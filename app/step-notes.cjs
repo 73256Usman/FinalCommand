@@ -176,6 +176,8 @@ function annotate(messages, turn, folder) {
   const lost = turn ? (turn.lost ??= new Set()) : new Set(), told = turn ? (turn.toldLost ??= new Set()) : new Set()
   const loose = turn ? (turn.loose ??= new Set()) : new Set(), scripted = turn ? (turn.scripted ??= new Map()) : new Map()
   const whole = () => require('./long-check.cjs').original(ask)
+  // In a long request the word "empty" stands somewhere without meaning this file.
+  const partOf = (file) => { const large = require('./long-check.cjs'); return large.isLong(whole()) ? large.about(whole(), file, 6000).join('\n') : whole() }
   // A file that the model filled itself says nothing new when it is read back. With a real source beside it, it does.
   const ownOnly = (args) => {
     const low = args.replace(/\\+/g, '/').toLowerCase(), names = [...low.matchAll(/[\w.()-]+\.(?:json|csv|tsv|md|txt|xlsx|docx|pptx|html?|xml)\b/g)].map((m) => m[0])
@@ -292,7 +294,7 @@ function annotate(messages, turn, folder) {
     if (f && !bad && folder && turn && !notes.has(m.tool_call_id)) {
       const wrong = require('./defects.cjs')
       for (const file of results(f.name, input, said, folder).slice(0, 8)) {
-        const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(whole()) ? whole() : '', twin: wrong.twin(file, whole(), folder), asked: whole() }
+        const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder), asked: whole() }
         const found = wrong.defects(file, given)
         if (goals.some((g) => base(g) === base(file))) gaps.remember(turn, file, found, given)
         if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}.${gaps.unused(turn, found)} If the source has ${/ has no value in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`

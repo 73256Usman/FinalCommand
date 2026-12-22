@@ -76,7 +76,8 @@ async function holds(file, parts, signal) {
   return `\nIt really holds ${n || 'no'} picture${n === 1 ? '' : 's'} or charts${got.tables !== undefined ? ` and ${got.tables || 'no'} table${got.tables === 1 ? '' : 's'}` : ''}.` + (asks && !n ? ' The request speaks of one, so it is missing.' : '')
 }
 // The questions that are still open: one for each result file of this turn that was not checked in its present state.
-async function* questions({ ask, folder, turn, signal, messages }) {
+// "only" picks the files that are looked at now, when the job itself is still running.
+async function* questions({ ask, folder, turn, signal, messages, only = () => true }) {
   const files = require('./harness-intel.cjs').requestedFiles(ask)
   const checked = (turn.checkedFiles ??= new Map())
   const there = files.slice(0, 40).filter((f) => { try { return fs.statSync(path.resolve(folder, f)).size < 30e6 } catch { return false } })
@@ -84,6 +85,7 @@ async function* questions({ ask, folder, turn, signal, messages }) {
   // Two results that do not fit together are only seen side by side.
   const others = (own) => there.filter((f) => f !== own).map((f) => `${f}: ${(inside[path.resolve(folder, f)] || 'exists').slice(0, 170)}`).join('\n').slice(0, 2600)
   for (const f of files) {
+    if (!only(f)) continue
     const file = path.resolve(folder, f)
     let info
     try { info = fs.statSync(file) } catch { continue }

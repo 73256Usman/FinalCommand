@@ -263,7 +263,7 @@ class Bridge {
       cwd: this.cwd,
       env: { ...this.env, ...(this.places?.Home && { FC_USER_HOME: this.places.Home }), DSH_PERMISSION_MODE: this.fullAccess() ? 'danger-full-access' : 'read-only' },
       windowsHide: true,
-      stdio: profile === 'web' ? ['ignore', 'pipe', 'pipe', 'ipc'] : [input, 'pipe', 'pipe'],
+      stdio: profile === 'web' ? ['ignore', 'pipe', 'pipe', 'ipc'] : [input, 'pipe', 'pipe', ...(input === 'pipe' ? ['ipc'] : [])],
     })
   }
   async request(req, res) {
@@ -757,7 +757,12 @@ class Bridge {
       const blind = vision.blind(body.messages, eng)
       if (blind) await vision.inWords(body.messages, blind, signal)
       let images = vision.inspect(body.messages)
-      if (images.count > 8) fail(400, 'Too many images in context. Use /compact before adding another image.')
+      // Pictures that were looked at before are given as text once there are many of them.
+      const settlePictures = async (more) => {
+        await vision.settle(body.messages, { done: (this.worded ||= new Set()), more, signal })
+        images = vision.inspect(body.messages)
+      }
+      if (images.count) await settlePictures(false)
       o.vision = images.count > 0
       o.allowResize = !compress && this.active === 1 && frame?.step === 1 && this.turns.size <= 1
       // A long chat may outgrow the context that fitted when the model started.
@@ -775,6 +780,12 @@ class Bridge {
         o.vision = false
         await eng.load(o)
       }
+      // After a new start everything is read once more. On the processor each picture takes many seconds.
+      if (images.count && eng.state.eyes !== 'card' && session) {
+        this.startOf ||= new Map()
+        if (this.startOf.has(session) && this.startOf.get(session) !== eng.readyAt) await settlePictures(true)
+      }
+      if (session) (this.startOf ||= new Map()).set(session, eng.readyAt)
       if (eng.state.model) {
         const caps = eng.state.capabilities || require('./model-library.cjs').capabilities(eng.state.model)
         if (!caps?.hasThink && !require('./model-library.cjs').profile(eng.state.model)) o.level = 0
@@ -868,7 +879,14 @@ class Bridge {
           m.content = rest.length ? [{ type: 'text', text: short }, ...rest] : short
         }
       }
+      const kept = (this.cuts ||= new Map()), gone = (this.gone ||= new Set())
+      if (!compress) require('./overflow.cjs').again(body.messages, { kept, gone })
       let used = await measurePrompt(body.messages)
+      // Close to the end of the room, old pictures are the first to go. They have been looked at.
+      if (images.count && used + 1280 > capacity) {
+        await settlePictures(true)
+        used = await measurePrompt(body.messages)
+      }
       if (compress && body.tools?.length && used > capacity - 1400) {
         // Then the history matters more than the cache.
         delete body.tools
@@ -896,7 +914,8 @@ class Bridge {
           over,
           tokens: async (content) => (await eng.json('/tokenize', { content, add_special: false }, signal))?.tokens?.length || 0,
           spill: spillText,
-          kept: (this.cuts ||= new Map()),
+          kept,
+          slack: capacity > 16384 ? Math.floor(capacity / 5) : 0,
           digest: mode === 'work' && about ? async (lines, title) => {
             const wanted = require('./long-request.cjs').cached(about, capacity) || about
             return require('./overflow.cjs').important(lines, {
@@ -920,9 +939,12 @@ class Bridge {
         if (!cap || used + cap + 256 > capacity) {
           used = await require('./overflow.cjs').trim(ms, {
             target: capacity - (mode === 'internal' ? 1280 : 1600),
+            low: capacity > 16384 && mode !== 'internal' ? Math.floor(capacity * 0.8) : undefined,
             measure: measurePrompt,
             spill: spillText,
             internal: mode === 'internal',
+            kept,
+            gone,
             free,
           })
           cap = mode === 'internal'
@@ -1005,6 +1027,22 @@ class Bridge {
         this.stats = { ...this.stats, status: 200 }
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
         return res.end(chunks)
+      }
+      // A finished result of a long job is compared with the request while the job goes on.
+      if (mode === 'work' && body.stream && !compress && !lookup && !planned && !structured && body.tools?.length && body.tool_choice !== 'required' && liveTurn && this.turns.get(session) === liveTurn) {
+        const found = await settle('early check', () => require('./final-check.cjs').early(eng, body, body, { folder: activeFolder, turn: liveTurn, signal, measure: measurePrompt, capacity }))
+        let input
+        try { input = JSON.parse(found.call.function.arguments) } catch {}
+        if (input && !require('./tool-safety.cjs').malformed(input) && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
+          const chunks = require('./structured-write.cjs').call(found.call.function.name, input, found.usage)
+          // The correction is known by the name of its step, which is made here.
+          const id = /"id":"(call_[0-9a-f]+)"/.exec(chunks)?.[1]
+          if (liveTurn.corrections?.has(found.call.id)) liveTurn.corrections.set(id, liveTurn.corrections.get(found.call.id)), liveTurn.corrections.delete(found.call.id)
+          ;(liveTurn.early ||= new Set()).add(id)
+          this.stats = { ...this.stats, status: 200, early: true }
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+          return res.end(chunks)
+        }
       }
       if (
         mode === 'work' &&

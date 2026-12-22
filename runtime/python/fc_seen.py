@@ -293,6 +293,8 @@ def watch_patterns():
                     it[0] += 1
                     if got:
                         it[1] = True
+                        if string and len(it) < 204:
+                            it.append(string[:2000])
                     elif string and len(it[2]) < 400:
                         it[2].append(string[:200_000])
             except Exception:
@@ -305,6 +307,53 @@ def watch_patterns():
 
     for name in ("search", "match", "fullmatch", "findall", "finditer"):
         wrap(name)
+
+
+def _ways(pattern):
+    """The words of which a pattern takes one: "(in|out)" gives in and out."""
+    from re import _constants as c
+    from re import _parser
+
+    out = []
+
+    def walk(tree):
+        for op, v in tree.data:
+            if op is c.BRANCH:
+                words = []
+                for one in v[1]:
+                    word = "".join(chr(x) if o is c.LITERAL else " " for o, x in one.data).strip()
+                    words.append(word if re.fullmatch(r"[^\W\d_][\w ]*", word) and len(word) > 1 else "")
+                if len(words) > 1 and all(words):
+                    out.append(words)
+                for one in v[1]:
+                    walk(one)
+            elif op is c.SUBPATTERN:
+                walk(v[3])
+
+    walk(_parser.parse(pattern))
+    return out
+
+
+def uneven():
+    """A pattern that names several words and never found one of them, although the text has it."""
+    import fc_marks
+
+    out = []
+    for pattern, (times, hit, texts, *found) in _TRIED.items():
+        if not hit or len(texts) < 5 or not found or "|" not in pattern:
+            continue
+        try:
+            for words in _ways(pattern):
+                has = lambda w, t: re.search(rf"(?<!\w){re.escape(w)}(?!\w)", t)
+                for w in words:
+                    lost = [t for t in texts if has(w, t) and not any(has(x, t) for x in words if x != w)]
+                    if len(lost) < 5 or any(has(w, t) for t in found):
+                        continue
+                    exact = fc_marks.breaks(pattern, lost, fc_marks._FLAGS.get(pattern, 0))
+                    out.append(f"The pattern {pattern!r} names {w!r} but never matched a line with it, for example {lost[0].strip()[:160]!r}. {exact + '. ' if exact else ''}All these lines are missing from every number of this script. Fit the pattern to both forms and run it again.")
+        except Exception:
+            continue
+    return out[:2]
 
 
 def _hollow(value, depth=0, left=None, blank=False):
@@ -321,7 +370,7 @@ def _hollow(value, depth=0, left=None, blank=False):
 def skipped():
     """Numbers that a pattern could not read while it read others. The rows behind them are gone without a word."""
     out = []
-    for pattern, (times, hit, texts) in [*_TRIED.items(), *_AMOUNTS.items()]:
+    for pattern, (times, hit, texts, *_) in [*_TRIED.items(), *_AMOUNTS.items()]:
         bare = re.sub(r"\\[a-zA-Z]|\(\?P?<\w+>|\[[^\]]*\]", " ", pattern)
         if not hit or not texts or re.search(r"[^\W\d_]{2,}", bare) or not ("\\d" in pattern or "0-9" in pattern):
             continue
@@ -341,7 +390,7 @@ def _partly():
         return []
     # The text in which most of these searches failed shows best what the script has not thought of.
     count = {}
-    for pattern, (_, _, texts) in some.items():
+    for pattern, (_, _, texts, *_) in some.items():
         for text in set(texts):
             count.setdefault(text, []).append(pattern)
     text, patterns = max(count.items(), key=lambda x: len(x[1]))
@@ -424,10 +473,10 @@ def missed():
     import fc_marks
 
     out = _partly()
-    never = [p for p, (_, hit, texts) in _TRIED.items() if not hit and texts][:4]
+    never = [p for p, (_, hit, texts, *_) in _TRIED.items() if not hit and texts][:4]
     meant = _by_meaning([p for p in never if _closest(p, _TRIED[p][2])[0] < 4])
     for pattern in never:
-        times, _, texts = _TRIED[pattern]
+        times, _, texts, *_ = _TRIED[pattern]
         exact = fc_marks.breaks(pattern, texts, fc_marks._FLAGS.get(pattern, 0))
         if exact or fc_marks.shown(pattern):
             out.append(f"The pattern {pattern!r} matched nothing in {times} tries. {exact + '.' if exact else ''}{(fc_marks.shown(pattern) if exact else fc_marks.shown(pattern).strip()) or ' Write the pattern to fit that.'}")

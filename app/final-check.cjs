@@ -151,7 +151,7 @@ function explain(messages, turn) {
     if (m.role === 'assistant' && m.tool_calls?.some((c) => ids.has(c.id)))
       return { ...m, content: '' } // Any sentence here turns up again in the final answer.
     if (m.role !== 'tool' || !ids.has(m.tool_call_id)) return m
-    const note = '\nThis change came from a check of the result against the request: something had been missed. Keep it. Finish with a short answer that describes the files as they are now.'
+    const note = '\nThis change came from a check of the result against the request: something had been missed. Keep it. ' + (turn.early?.has(m.tool_call_id) ? 'Now go on with the parts of the request that are still open.' : 'Finish with a short answer that describes the files as they are now.')
     return { ...m, content: typeof m.content === 'string' ? m.content + note : [...(m.content || []), { type: 'text', text: note }] }
   })
 }
@@ -405,14 +405,14 @@ function trace(about, asked, reply) {
   const m = reply?.choices?.[0]?.message
   try { fs.appendFileSync(process.env.FC_TRACE, JSON.stringify({ about, asked: String(asked).slice(0, 1500), said: String(m?.content || '').slice(0, 600), call: m?.tool_calls?.[0]?.function }) + '\n') } catch {}
 }
-async function checkLong(engine, body, sent, { folder, turn, signal, measure, capacity }) {
+async function checkLong(engine, body, sent, { folder, turn, signal, measure, capacity, only }) {
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion) return null
   const large = require('./long-check.cjs')
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   const ask = start < 0 ? '' : large.original(require('./added.cjs').request(body.messages, start))
   if (!large.isLong(ask)) return null
   const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
-  for await (const q of large.questions({ ask, folder, turn, signal, messages: body.messages.slice(start) })) {
+  for await (const q of large.questions({ ask, folder, turn, signal, messages: body.messages.slice(start), only })) {
     const request = {
       ...body,
       messages: [
@@ -439,6 +439,21 @@ async function checkLong(engine, body, sent, { folder, turn, signal, measure, ca
     return { reply: { ...reply, usage } }
   }
   return { reply: usage.total_tokens ? { usage } : null }
+}
+// A long job builds one result on another and often never reaches its end. So a result is checked as soon as the job
+// has gone on to something else. Returns the correction as the next step, or null.
+async function early(engine, body, sent, { folder, turn, signal, measure, capacity }) {
+  if (!folder || !turn || !body.tools?.length || body.messages.at(-1)?.role === 'user' && !/^\s*</.test(text(body.messages.at(-1)))) return null
+  const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  const calls = body.messages.slice(start + 1).flatMap((m) => m.tool_calls || [])
+  if (start < 0 || calls.length < 2 || turn.earlyAt === calls.length) return null
+  turn.earlyAt = calls.length
+  const last = String(calls.at(-1).function?.arguments || '').toLowerCase()
+  const wrote = (f) => calls.slice(0, -1).some((c) => fixes.has(c.function?.name) && String(c.function.arguments || '').toLowerCase().includes(path.basename(f).toLowerCase()))
+  const got = await checkLong(engine, body, sent, { folder, turn, signal, measure, capacity, only: (f) => !last.includes(path.basename(f).toLowerCase()) && wrote(f) })
+  const call = got?.reply?.choices?.[0]?.message?.tool_calls?.[0]
+  if (!call) return null
+  return { call, usage: got.reply.usage }
 }
 async function run(engine, body, sent, { folder, turn, signal, room, said, measure, capacity }) {
   const more = await resume(engine, body, sent, { folder, turn, signal, room, said, measure, capacity })
@@ -488,4 +503,4 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   if (calls?.length) (turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
   return reply
 }
-module.exports = { ORDER, uses0, HOLD, story, resume, question, notice, explain, undoes, run }
+module.exports = { early, ORDER, uses0, HOLD, story, resume, question, notice, explain, undoes, run }

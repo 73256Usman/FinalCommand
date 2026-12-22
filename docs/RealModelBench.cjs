@@ -336,6 +336,9 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   const started = Date.now()
   const child = bridge.spawn('headless', ['--json', '-'], 'pipe')
   child.stdin.on('error', () => {})
+  // As in the app: when the engine starts again with another size, the chat has to know when to summarise.
+  let size = 0
+  const tell = setInterval(() => { if (engine.state.loaded && engine.state.ctx !== size && child.connected) child.send({ type: 'fc-capacity', tokens: (size = engine.state.ctx) }, () => {}) }, 400)
   child.stdin.end(ask)
   let out = ''
   let err = ''
@@ -345,6 +348,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   const timer = setTimeout(() => ((late = true), child.kill()), process.env.FC_BENCH_LIMIT ? LIMIT : spec.limit || LIMIT)
   await new Promise((r) => child.on('close', r))
   clearTimeout(timer)
+  clearInterval(tell)
   const ms = Date.now() - started
   web?.close()
   bridge.server.close()

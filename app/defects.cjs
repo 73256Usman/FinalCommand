@@ -90,6 +90,15 @@ const bareName = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu
 function headed(head, rows) {
   const names = new Set(head.map(bareName).filter((n) => /\p{L}{2}/u.test(n)))
   const at = rows.findIndex((r) => { const n = head.filter((_, i) => names.has(bareName(r[i]))).length; return n >= 2 && n >= head.length * 0.4 })
+  // The names of another source: "e-mail" and "Ticket" in a table with "buyer_mail" and "ticket_type".
+  const words = [...new Set(head.flatMap((h) => [bareName(h), ...String(h ?? '').split(/[^\p{L}\p{N}]+|(?<=\p{Ll})(?=\p{Lu})/u).map(bareName)]))].filter((w) => /^\p{L}{4,}$/u.test(w))
+  const like = at >= 0 || head.length < 3 ? -1 : rows.findIndex((r) => {
+    const cells = r.map((v) => String(v ?? '').trim()).filter(Boolean)
+    if (cells.length < 3 || cells.some((v) => /\d/.test(v) || v.length > 30)) return false
+    const n = new Set(cells.map(bareName).filter((c) => words.some((w) => c === w || (c.length >= 4 && c.includes(w)) || (c.length >= 4 && w.includes(c))))).size
+    return n >= 3 && n >= cells.length * 0.6
+  })
+  if (like >= 0 && rows.length > 1) return `has a row of column names among its data (row ${like + 1}: ${few(rows[like].map((v) => String(v ?? '').slice(0, 30)), 6)}): one source has its own line with names there, so take that line as the header of that source and read its columns by name`
   return at < 0 ? '' : `has a row of column names among its data (row ${at + 1}: ${few(rows[at].map((v) => String(v ?? '').slice(0, 30)), 6)}): in one source the names stand further down, so take that line as the header there and read its columns by name`
 }
 // Bytes of a document that were read as if they were text.

@@ -44,6 +44,60 @@ function blind(messages, engine) {
   return ''
 }
 const words = new Map()
+const idOf = (url) => require('node:crypto').createHash('sha256').update(url).digest('hex').slice(0, 24)
+const isPicture = (p) => p.type === 'image_url' && PICTURE.test(p.image_url?.url || '')
+const said = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
+// The files whose pictures stand in this message, taken from the results right before it.
+function origins(messages, i) {
+  const out = []
+  for (let k = i - 1; k > 0 && messages[k].role === 'tool'; k--) {
+    const m = /^<path>(.*?)<\/path>\s*<type>image<\/type>/.exec(said(messages[k]))
+    if (m) out.unshift(m[1])
+  }
+  return out
+}
+// The chat engine hands on a picture that a tool opened as if the person had sent it. Say what it really is.
+const HANDED = /^\s*Attached image\(s\) from tool result:\s*$/
+function label(messages) {
+  for (const [i, m] of messages.entries()) {
+    if (m.role !== 'user' || !Array.isArray(m.content) || !m.content.some(isPicture)) continue
+    if (!HANDED.test(said(m))) continue
+    const files = origins(messages, i), many = m.content.filter(isPicture).length > 1
+    m.content = [{ type: 'text', text: `<system-reminder>${many ? 'The pictures' : 'The picture'} from the result above${files.length ? ': ' + files.join(', ') : ''}</system-reminder>` }, ...m.content.filter((p) => p.type !== 'text')]
+  }
+}
+// Pictures from earlier steps have been looked at. Each one costs about a thousand tokens and seconds to read again,
+// so in a long job their text takes their place. "done" keeps that the same at every later step.
+async function settle(messages, { done, more = false, most = 8, signal }) {
+  const seen = messages.findLastIndex((m) => m.role === 'assistant')
+  const all = messages.flatMap((m, i) => (Array.isArray(m.content) ? m.content.flatMap((p, k) => (isPicture(p) ? [{ i, k, id: idOf(p.image_url.url), url: p.image_url.url, own: !/^\s*<system-reminder>/.test(said(m)) }] : [])) : []))
+  const old = all.filter((x) => x.i < seen)
+  let left = all.length - old.filter((x) => done.has(x.id)).length
+  if (more || left > most) for (const x of old) if (!x.own && !done.has(x.id)) done.add(x.id), left--
+  // Then those of the person, the oldest first. The newest ones have not been looked at yet and stay.
+  for (const x of old) if (left > most && !done.has(x.id)) done.add(x.id), left--
+  const go = old.filter((x) => done.has(x.id))
+  for (const x of go) {
+    const m = messages[x.i], file = x.own ? '' : origins(messages, x.i)[m.content.slice(0, x.k).filter(isPicture).length]
+    x.text = `[${file ? file + ' was' : 'This picture was'} looked at in an earlier step, and what you said about it then still counts. ${await written(x.url, signal)}${file ? 'To look at it again, open it with read_image.' : ''}]`
+  }
+  for (const x of go) {
+    const m = messages[x.i]
+    messages[x.i] = { ...m, content: m.content.map((p, k) => (k === x.k ? { type: 'text', text: x.text } : p)) }
+  }
+  // More new pictures at once than the engine can hold: the last ones as text.
+  const rest = all.filter((x) => !go.includes(x))
+  for (const x of rest.slice(most)) {
+    const m = messages[x.i]
+    const text = `[This picture is given as text, because at most ${most} can be looked at together. ${await written(x.url, signal)}]`
+    messages[x.i] = { ...m, content: m.content.map((p, k) => (k === x.k ? { type: 'text', text } : p)) }
+  }
+  return go.length
+}
+async function written(url, signal) {
+  const text = await readText(url, signal)
+  return text ? 'The text in it, read by text recognition and not free of errors:\n' + text.slice(0, 3000) + '\n' : 'Text recognition found no text in it. '
+}
 async function readText(url, signal) {
   const data = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64')
   const id = require('node:crypto').createHash('sha256').update(data).digest('hex').slice(0, 24)
@@ -77,4 +131,4 @@ async function inWords(messages, reason, signal) {
     m.content = parts
   }
 }
-module.exports = { projector, location, exists, inspect, blind, inWords }
+module.exports = { projector, location, exists, inspect, blind, inWords, label, settle }

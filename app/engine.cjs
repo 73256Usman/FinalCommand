@@ -15,6 +15,7 @@ const { active: library, profile, capabilities } = require('./model-library.cjs'
   { logEngine, logEvent } = require('./logger.cjs'),
   models = library.models,
   MiB = 1048576
+const EYES = 1200 // MiB on the card for the part that reads pictures, measured with room to work
 const NO_ROOM = 'Image processing needs more free system memory. Close an unused app and retry.'
 const ram = () => Math.floor(os.freemem() / MiB)
 function cleanEnv() {
@@ -206,12 +207,22 @@ function plan(h, o, files = available()) {
     if (!gpu || gpu.shared) ctx = devicesKnown.raise(ctx, known, h, model, !!profile(model) || !!caps?.isQwen35)
     ctx = devicesKnown.limit(ctx, known, effectiveSpace)
   }
+  // On the card a picture is read in half a second, on the processor in fifteen. It costs room for the chat there,
+  // so it is used while enough is left for this chat.
+  let eyes = o.vision ? 'cpu' : undefined
+  if (o.vision && o.eyes !== 'cpu' && !eco && gpu && !gpu.shared && !gpu.unified && !useMultiGpu && !spread) {
+    const near = devicesKnown.limit(contextFor(h, model, margin + EYES, true, tuning.kvType), devicesKnown.recall(h, model), effectiveSpace)
+    if (o.autoContext ? near >= 32768 && near * 0.7 > (o.needs || 0) : near >= ctx) {
+      eyes = 'card'
+      if (o.autoContext) ctx = Math.min(ctx, near)
+    }
+  }
   if (caps?.ctxTrain > 0) ctx = Math.min(ctx, caps.ctxTrain)
   const cap = Math.max(1, Math.min(16, Math.floor(h.logical / 2)))
   const threads =
     Number.isInteger(o.threads) && o.threads > 0
       ? Math.min(o.threads, h.logical, 32)
-      : Math.max(1, Math.min(eco ? 4 : 16, Math.floor(cap * 0.85) || 1))
+      : Math.max(1, Math.min(eco ? 4 : 16, eyes === 'cpu' && gpu && !gpu.shared ? cap : Math.floor(cap * 0.85) || 1))
   const reason =
     o.quant !== 'auto'
       ? 'Manual choice'
@@ -269,6 +280,7 @@ function plan(h, o, files = available()) {
     model,
     ctx,
     spread,
+    eyes,
     expertCache: spread ? experts.cache || 0 : 0,
     margin,
     threads,
@@ -498,7 +510,12 @@ class Engine {
       const before = this.ver
       const to = await this.roomToGrow(o)
       if (before !== this.ver) return this.load({ ...o, allowGrow: false })
-      if (to) {
+      const wide = this.state.eyes === 'card' && !to && o.needs > this.state.ctx * 0.7
+      // Reading pictures on the card takes room that a long chat needs more. From here on the processor reads them.
+      if (wide) {
+        o = { ...o, eyes: 'cpu', grow: { model: this.state.quant, prior: 0 } }
+        this.stop('Making room for a longer chat')
+      } else if (to) {
         // The same model file stays, so a longer chat never changes its answers' style halfway.
         o = { ...o, vision: o.vision || this.state.vision, grow: { model: this.state.quant, prior: this.state.ctx } }
         this.stop('Making room for a longer chat')
@@ -702,7 +719,7 @@ class Engine {
       '--offline',
       '--no-ui',
       ...(c.vision
-        ? ['--mmproj', require('./vision.cjs').location, '--no-mmproj-offload', '--image-max-tokens', 1024]
+        ? ['--mmproj', require('./vision.cjs').location, ...(c.eyes === 'card' ? [] : ['--no-mmproj-offload']), '--image-max-tokens', 1024]
         : ['--no-mmproj']),
       ...(useCleanQwen35 ? ['--chat-template-file', cleanTemplate] : []),
       ...(useCleanQwen35 || caps?.hasThink ? ['--reasoning-format', 'deepseek'] : []),

@@ -83,7 +83,12 @@ def breaks(pattern, texts, flags=0):
             return ""
         m, text, one, count = best
         start = max(m.start(), m.end() - 70)
-        said = f"It fits only as far as {text[start:m.end()]!r}, but the text there is {text[start:m.end() + 60].rstrip()!r}"
+        # The rest of this line. A line that ends there has nothing that could be wrong.
+        rest = text[m.end() : m.end() + 60].split("\n")[0].rstrip()
+        if rest:
+            said = f"It fits only as far as {text[start:m.end()]!r}, but the text there is {text[start:m.end() + 60].rstrip()!r}"
+        else:
+            said = f"It fits as far as {text[start:m.end()]!r}. The line ends there, but the pattern still wants something behind it: make that part optional or leave it out"
         # Several wordings in one pattern: each of them goes on in its own way.
         if any(op is c.BRANCH or (op is c.SUBPATTERN and any(x is c.BRANCH for x, _ in v[3])) for op, v in one.data[:count]):
             find, ways = _prefix(one, count), {}

@@ -28,6 +28,7 @@ function fold(messages) {
 }
 function mark(messages, turn, session) {
   own(messages)
+  require('./vision.cjs').label(messages)
   if (turn && turn.opener === undefined) turn.opener = text(messages.findLast(real) || {})
   let known = seen.get(session)
   const at = turn?.opener ? messages.findLastIndex((m) => real(m) && text(m) === turn.opener) : -1

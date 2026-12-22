@@ -2,7 +2,7 @@
 // Derive a transient view from this conversation's current branch only. Follow
 // checkpoint provenance, never arbitrary raw log offsets or assistant instructions.
 let capacity = 0
-if (process.env.FINALCOMMAND_KEY && process.send)
+if (process.env.FINALCOMMAND_KEY && process.send) {
   process.on('message', (event) => {
     if (
       event?.type === 'fc-capacity' &&
@@ -12,6 +12,9 @@ if (process.env.FINALCOMMAND_KEY && process.send)
     )
       capacity = event.tokens
   })
+  // Listening must not keep a finished run alive.
+  process.channel?.unref?.()
+}
 function windowFor(provider, fallback) {
   return provider === 'finalcommand' && capacity ? capacity : fallback
 }
