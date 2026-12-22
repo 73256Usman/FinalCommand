@@ -102,6 +102,15 @@ function factual(ask) {
   if (NAMED.test(line)) return /\b(?:how|what|who|when|where|which|why|findings|summary|explain|describe)\b/i.test(line)
   return FACT.test(line) && !OPEN.test(bare)
 }
+// "When was the tower built and who paid for it" names what "it" is. "When did he die" does not.
+const PLAIN = /^(?:who|whos|whom|whose|when|where|wheres|which|what|whats|how|why|did|do|does|was|were|is|are|has|have|had|the|a|an|of|in|on|at|to|for|by|from|with|and|or|but|so|please|tell|give|show|me|about|many|much|old|tall|long|far|big|large|high|deep|heavy|fast|s)$/i
+function named(ask) {
+  const at = ask.search(BACK)
+  if (at < 0) return true
+  const front = ask.slice(0, at)
+  const words = (front.match(/[\p{L}\p{N}]+/gu) || []).filter((w) => !PLAIN.test(w)).length
+  return words > 1 || (words === 1 && /\S\s*(?:,|;|\band\b|\bbut\b)/i.test(front))
+}
 const LIMIT = -0.28
 // How sure the model is, read from its own word probabilities in a short answer without its rules and tools.
 // Known facts come out near 0, invented ones clearly lower. Returns undefined when it could not be measured.
@@ -132,7 +141,9 @@ function missingWords(ask, found) {
     return word.length > 3 && !USUAL.has(word) && !pages.includes(word.slice(0, Math.max(4, word.length - 3)))
   }).slice(0, 5)
 }
+// Returns the name in the question that no page contained, if there is one.
 function nameCheck(messages, start, ask) {
+  let last = []
   const names = new Map(messages.slice(start).flatMap((m) => (m.tool_calls || []).map((c) => [c.id, c.function?.name])))
   let pages = ''
   for (let i = start + 1; i < messages.length; i++) {
@@ -141,11 +152,13 @@ function nameCheck(messages, start, ask) {
     // The search repeats the question. That is no proof that the thing exists.
     const body = text(m)
     pages += ' ' + body.replace(/"query"\s*:\s*"(?:[^"\\]|\\.)*"/g, '')
-    const missing = missingWords(ask, pages)
+    const missing = (last = missingWords(ask, pages))
     if (!missing.length) continue
     const add = `\n\n[Compared with the question: "${missing.join('", "')}" appears in none of these results. If that is part of the name of what was asked about, these results are about something else. Then say that nothing was found about it, and do not answer about the similar thing as if it were the same.]`
     messages[i] = { ...m, content: typeof m.content === 'string' ? m.content + add : [...(m.content || []), { type: 'text', text: add }] }
   }
+  // An ordinary word that is missing says nothing. A name inside the sentence does.
+  return last.find((w) => /^\p{Lu}/u.test(w) && new RegExp('[\\p{L}\\p{N},"“]\\s*["“]?' + w.replace(/[^\p{L}\p{N}]/gu, '\\$&'), 'u').test(ask)) || ''
 }
 // Adds what has to be true before the answer. The result is kept for the whole turn, so later steps see the same text.
 async function prepare({ engine, body, turn, ask, folder, mode, signal, used, selected }) {
@@ -185,7 +198,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const context = back && last.length === 2 && last[0].role === 'user' && last[1].role === 'assistant' ? last : []
       // Without the memory for a second chat, a long one would have to be read again from the start.
       const cheap = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
-      if (cheap && (!back || context.length)) {
+      if (cheap && (!back || context.length || named(ask))) {
         const at = Date.now()
         const sure = await certainty(engine, ask, context, signal).catch(() => { signal.throwIfAborted() })
         turn.sure = { value: sure, ms: Date.now() - at }
@@ -203,7 +216,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       }
     }
   }
-  if (turn.sure || turn.truth?.tool === 'research_web') nameCheck(body.messages, start, ask)
+  if (turn.sure || turn.truth?.tool === 'research_web' || factual(ask)) turn.unknownName = nameCheck(body.messages, start, ask)
   if (!turn.truth) return
   if (turn.truth.note) body.messages.splice(start + 1, 0, note(turn.truth.note))
   if (first && turn.truth.act && tools.size) body.tool_choice = 'required'

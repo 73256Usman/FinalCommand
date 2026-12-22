@@ -73,11 +73,23 @@ function level(ctx, session) {
   if (!session) return 'ask'
   return ctx.get('permissionPresets')?.current(session) === 'full-files' ? 'full' : 'ask'
 }
+// Text saved as a Word file or a picture cannot be opened, and "[content of the report]" is no content.
+function unreal(file, content) {
+  const ext = /\.(docx?|xlsx?|pptx?|pdf|zip|7z|png|jpe?g|gif|webp|mp[34]|wav|mov|exe|parquet|sqlite|db)$/i.exec(file)?.[1].toLowerCase()
+  if (ext && !content.startsWith('%PDF'))
+    return `write only saves plain text, and a .${ext} file made that way cannot be opened. Nothing was created. ` +
+      (/^(?:docx?|xlsx?|pptx?|pdf)$/.test(ext) ? 'Make it with doc_analytics or run_python. ' : 'Make it with run_python. ') + 'To rename, move or copy a file, use pwsh. If the file it should come from does not exist, say so.'
+  if (/^\s*[[<({](?:the |your |insert |add |full |original |actual )*(?:contents?|text|data|body)\b[^\n\])}>]{0,120}[\])}>]\s*$/i.test(content))
+    return 'This is a placeholder, not real content. Nothing was created. Read the real source first. If it does not exist, say so and do not make a file in its place.'
+  return ''
+}
 function gate(ctx, exec, base) {
   if (!process.env.FINALCOMMAND_KEY || base.kind !== 'allow' || !exec.agent) return base
   // Small models try to make a folder by writing an empty file. The real files then land on it and are lost.
   if (exec.name === 'write' && !String(exec.arguments?.content ?? '') && /(?:^|[\\/])[^.\\/][^.\\/]*[\\/]?$/.test(String(exec.arguments?.file_path ?? '')))
     return { kind: 'deny', reason: 'write makes files, not folders. Nothing was created. A folder is made by itself when a file is written into it. To make an empty folder or sort files, use pwsh: New-Item -ItemType Directory -Force "PATH".' }
+  const wrong = exec.name === 'write' && unreal(String(exec.arguments?.file_path ?? ''), String(exec.arguments?.content ?? ''))
+  if (wrong) return { kind: 'deny', reason: wrong }
   const full = level(ctx, exec.agent.session) === 'full'
   if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })
   if (full || !needsReview(exec)) return base

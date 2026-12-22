@@ -70,6 +70,12 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       assert.equal(r.calls, 0)
       assert.match(r.said, /441052127/)
     })
+    await check('"it" can mean something in the question itself', async () => {
+      for (const ask of ['when was the tower of Belquar built and who paid for it', 'who wrote The Salt Ledger and when was it published', 'what is the Orvane protocol and what are its main parts', 'who was turing and when did he die'])
+        assert.equal((await go(ask, -0.6)).calls, 1, ask)
+      for (const ask of ['who wrote it', 'how tall is it', 'and where was she born']) assert.equal((await go(ask, -0.6)).calls, 0, ask)
+      assert.equal((await go('when was the tower of Belquar built and who paid for it', -0.6)).body.tool_choice, 'required')
+    })
     await check('"when did he die" uses the answer before it', async () => {
       assert.equal((await go('when did he die', -0.6)).calls, 0)
       assert.equal((await go('when did he die', -0.6, { before: [{ role: 'user', content: 'who was turing' }, { role: 'assistant', content: 'A mathematician.' }] })).calls, 1)

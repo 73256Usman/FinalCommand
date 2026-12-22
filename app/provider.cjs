@@ -462,9 +462,11 @@ class Bridge {
       if (mode === 'limited' && body.stream && currentTurn && !signal.aborted && !res.destroyed &&
           this.turns.get(session)===currentTurn && this.opts(session).mode==='work') {
         const limit = currentTurn.stalled
-        const notice = (limit ? 'I stopped because the last steps brought nothing new.' :
-          'I stopped after the same mutating operation was repeated five times.') +
-          ' The task is incomplete. Earlier changes may still be on disk. Check the last result before continuing.'
+        const claims = require('./claims.cjs'), why = claims.lastProblem(body.messages)
+        const changed = claims.steps(body.messages)?.list.some((s) => s.ok && !s.look)
+        const notice = (why ? why + '\n\n' : '') + (limit ? 'I stopped because the last steps brought nothing new.' :
+          'I stopped because the same step was repeated without a new result.') +
+          ' The task is not finished.' + (changed ? ' Changes made before that are still there, so check the last result before you go on.' : ' Nothing was changed.')
         res.writeHead(200, { 'content-type':'text/event-stream', 'cache-control':'no-store' })
         this.stats = { ...this.stats, status:200, repeated:!limit, limited:true }
         return res.end(require('./structured-write.cjs').text(notice))
@@ -1231,6 +1233,14 @@ class Bridge {
             if (liveTurn) liveTurn.skippedCalls = names
           },
         })
+      }
+      if ((mode === 'work' || mode === 'chat') && body.stream && !lookup && mime.includes('text/event-stream')) {
+        const claims = require('./claims.cjs')
+        const name = mode === 'work' && liveTurn?.unknownName
+        upstream = claims.guard(upstream, claims.watch({
+          ask: stepQuestion, messages: body.messages, folder: mode === 'work' ? activeFolder : '',
+          unknown: name ? `I found nothing under the name "${name}". This is only the closest match, and it may be about something else:` : '',
+        }), (k) => (this.problems = [...(this.problems || []).slice(-49), 'false ' + k]))
       }
       if (brief?.url && !body.tools?.length && mime.includes('text/event-stream')) {
         this.stats.webSummary = true

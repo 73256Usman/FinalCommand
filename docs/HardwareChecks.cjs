@@ -6,6 +6,9 @@ const assert = require('node:assert/strict'),
   path = require('node:path')
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-hardware-'))
 process.env.FINALCOMMAND_STATE = state
+// The result may not depend on what else runs on this PC right now.
+os.freemem = () => 24 * 1024 ** 3
+os.totalmem = () => 32 * 1024 ** 3
 const tuning = require('../app/device-tuning.cjs')
 const { chooseVulkan, plan, Engine, models } = require('../app/engine.cjs')
 let count = 0
