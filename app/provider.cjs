@@ -296,6 +296,7 @@ class Bridge {
         args,
         intent: turn.integrationIntent,
         current,
+        decide: (want, open) => require('./form-choices.cjs').decide(this.engine, want, open, this.abort.signal),
       }).catch((e) => ({ error: String(e.message || 'Unavailable').slice(0, 260) }))
       if (name === 'inspect_table' && !turn.integrationIntent.statusOnly) {
         turn.tableAnswer = require('./table-facts.cjs').missing(turn.integrationIntent, answer)
@@ -314,6 +315,10 @@ class Bridge {
       if (name === 'compare_sources' && !answer.error && turn.integrationIntent.select === name)
         turn.comparison = answer
       const ti = turn.integrationIntent
+      // The list of connections is a fact. It is shown as it is and not told again by the model.
+      if (name === 'set_up' && answer.signIn && ti.text.length < 90) turn.confirmation = answer.signIn
+      delete answer.signIn
+      if (name === 'set_up' && ti.setup?.op === 'list' && answer.report && ti.text.length < 120) turn.confirmation = require('./setup.cjs').table(answer.report)
       if (name === 'search_sources' && ti.market && !ti.market.compound && ti.select === name) {
         turn.marketDone = true
         turn.confirmation = require('./public-search.cjs').receipt(ti, answer)
@@ -452,6 +457,7 @@ class Bridge {
         }
       }
       const activeCtxHint = eng.state.loaded ? eng.state.ctx : Number(o.ctx) || 0
+      if (currentTurn) currentTurn.canBrowse = !!this.canBrowse
       const mode = require('./routing.cjs').route(
         body,
         o.mode,
@@ -593,9 +599,7 @@ class Bridge {
                   liveTurn,
                   projects.lookup(this.home, session)?.folder,
                 ))
-      if (mode === 'work' && !guided?.notice && body.messages.at(-1)?.role === 'tool') {
-        // Preserve raw <path>/<type>/<content> XML so project-evidence and KV cache remain intact.
-      }
+      if (mode === 'work') require('./outside.cjs').sift(body.messages)
       const publicPage =
         mode === 'work' &&
         body.stream &&
@@ -655,11 +659,14 @@ class Bridge {
         mode === 'work' &&
         liveTurn?.sourceProof &&
         require('./source-proof.cjs').proposal(liveTurn, projects.lookup(this.home, session)?.folder, body)
+      const needsWork = mode === 'chat' && require('./setup.cjs').wants(liveTurn?.chatQuery)
       const heading = mode === 'chat' && require('./passages.cjs').firstHeading(liveTurn?.chatQuery)
       const receipt = liveTurn?.userDenied
         ? 'You declined that action. I stopped without retrying it.'
         : chatInfo
           ? 'Chat has no callable tools. Switch to Work to use them. ' + chatInfo
+          : needsWork
+          ? 'Work can do this for you, Chat cannot. Choose Work beside the message box and send the same message again.'
           : guided?.notice ||
             heading ||
             proof ||
@@ -956,6 +963,14 @@ class Bridge {
         return res.end(require('./structured-write.cjs').text(brief.notice))
       }
       // A question about one short file: opening it needs no thought.
+      // The same for the one web page that a request is about.
+      if (liveTurn?.truth?.page && mode === 'work' && body.stream && body.tool_choice === 'required' && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
+        const { tool, input } = liveTurn.truth.page
+        liveTurn.truth.page = undefined
+        this.stats = { ...this.stats, status: 200 }
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+        return res.end(require('./structured-write.cjs').call(tool, input, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }))
+      }
       if (liveTurn?.truth?.open && mode === 'work' && body.stream && body.tool_choice === 'required' && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
         const chunks = require('./structured-write.cjs').readBack(liveTurn.truth.open, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 })
         liveTurn.truth.open = undefined
@@ -1019,6 +1034,7 @@ class Bridge {
           guided?.notice ||
           heading ||
           chatInfo ||
+          needsWork ||
           (mode === 'work' &&
             (inventory ||
               status ||
@@ -1235,6 +1251,8 @@ class Bridge {
           permits: (call) => require('./task-guard.cjs').permits(guided, call),
           undoes: (call) => require('./final-check.cjs').undoes(liveTurn, call),
           locate: (call) => {
+            require('./setup.cjs').first(call, liveTurn, new Set((body.tools || []).map((t) => t.function?.name)))
+            require('./web-way.cjs').redirect(call, stepQuestion, new Set((body.tools || []).map((t) => t.function?.name)))
             const given = JSON.parse(call.function.arguments)
             const args = require('./places.cjs').fix(given, this.places)
             if (args !== given) call.function.arguments = JSON.stringify(args)

@@ -1,0 +1,224 @@
+/* The stats page. One gray ramp from the app's own colors, brighter means more. */
+.st-page {
+  --s0: #29292a;
+  --s1: #4b4b4d;
+  --s2: #7b7b7e;
+  --s3: #b0b0b3;
+  --s4: #f2f2f4;
+  position: relative;
+  display: grid;
+  gap: 26px;
+  font-size: 13px;
+}
+.light .st-page {
+  --s0: #ebeaee;
+  --s1: #c3c2c8;
+  --s2: #929198;
+  --s3: #5f5e66;
+  --s4: #232228;
+}
+#dialog:has(.st-page) {
+  width: min(760px, 94vw);
+}
+.st-page h3 {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.st-page small,
+.st-page em {
+  color: var(--dim);
+  font-size: 12px;
+  font-style: normal;
+}
+.st-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+.st-tile {
+  display: grid;
+  gap: 5px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--box);
+}
+.st-tile b {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.st-cal {
+  display: grid;
+  gap: 6px;
+}
+.st-months,
+.st-days {
+  display: grid;
+  grid-template-columns: repeat(26, 1fr);
+  gap: 3px;
+}
+.st-days {
+  grid-template-rows: repeat(7, auto);
+  grid-auto-flow: column;
+}
+.st-months span {
+  color: var(--dim);
+  font-size: 11px;
+  width: 0;
+  white-space: nowrap;
+}
+.st-days i,
+.st-key i {
+  display: block;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--s0);
+}
+.st-days i:hover {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.st-page i.none {
+  visibility: hidden;
+}
+.st-page i.s1 {
+  background: var(--s1);
+}
+.st-page i.s2 {
+  background: var(--s2);
+}
+.st-page i.s3 {
+  background: var(--s3);
+}
+.st-page i.s4 {
+  background: var(--s4);
+}
+.st-key {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 10px;
+  color: var(--dim);
+  font-size: 11px;
+}
+.st-key i {
+  width: 14px;
+}
+.st-key span {
+  margin: 0 4px;
+}
+.st-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 28px;
+}
+.st-bars {
+  display: grid;
+}
+.st-bars > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px 10px;
+  padding: 6px 0;
+}
+.st-bars span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-bars b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.st-bars u {
+  grid-column: 1 / -1;
+  order: 3;
+  height: 6px;
+}
+.st-bars s {
+  display: block;
+  width: calc(var(--w) * 100%);
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: var(--s3);
+  transform-origin: left;
+  animation: st-grow 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.st-bars > div:hover s {
+  background: var(--s4);
+}
+.st-speed {
+  width: 100%;
+  border-collapse: collapse;
+}
+.st-speed th {
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 400;
+}
+.st-speed th,
+.st-speed td {
+  padding: 8px 10px 8px 0;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+.st-speed :is(th, td):nth-child(n + 3) {
+  padding-right: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.st-page .st-note {
+  display: block;
+  margin-top: 8px;
+}
+.st-first {
+  margin: 12px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.st-empty {
+  margin: 0;
+  color: var(--dim);
+  line-height: 1.5;
+}
+.st-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px #0006;
+}
+.st-tip[hidden] {
+  display: none;
+}
+@keyframes st-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+@media (max-width: 720px) {
+  .st-tiles {
+    grid-template-columns: 1fr 1fr;
+  }
+  .st-two {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-bars s {
+    animation: none;
+  }
+}

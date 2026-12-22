@@ -139,6 +139,8 @@ async function certainty(engine, ask, before, signal) {
 }
 
 const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</system-reminder>' })
+const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
+const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
 const UNSURE = 'You do not reliably know the answer to this question. What comes to mind may be made up, and the name or thing in the question may not exist.'
 // Web pages about something with a similar name read like an answer. Say which words were in none of them.
 const USUAL = new Set('about after also does from have into many more most much name named over tell than that their them then there these they this those very were what when where which while whose will with would year years explain describe summarize please give show main short first last'.split(' '))
@@ -224,6 +226,13 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const unread = names.filter((f) => folder && fs.existsSync(path.resolve(folder, f)) && !known.includes(path.basename(f)))
       if (unread.length && tools.has('read') && !/\b(?:how (?:do|can|would|to)|what (?:would|if))\b/i.test(ask)) turn.truth = { act: true, tool: /\.(?:pdf|docx?|xlsx?|pptx?)$/i.test(unread[0]) ? undefined : 'read', open: opens(ask, unread, names, folder) }
     }
+    // Setting something up starts with the setup list, never with opening the address that was given.
+    const want = mode === 'work' && tools.has('set_up') && turn.integrationIntent?.setup
+    if (want) turn.truth = { act: true, tool: 'set_up', page: { tool: 'set_up', input: require('./setup.cjs').input(want) } }
+    if (!turn.truth && mode === 'work') {
+      const page = require('./web-way.cjs').start(ask, tools, before.map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n'))
+      if (page) turn.truth = { act: true, tool: page.tool, page, note: page.input.action === 'check' ? CHECKED : page.tool === 'web_browser' ? PAGE : undefined }
+    }
     // The model writes down the steps, the app does the arithmetic. A file in the question has its own numbers.
     const cheapest = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
     if (!turn.truth && cheapest && !ask.match(FILE)) {
@@ -240,6 +249,11 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // "Text Tomas that I am late": small models take this for a riddle or for a file to write.
     const wish = !turn.truth && require('./claims.cjs').wish(ask)
     if (wish) turn.truth = { note: `The person asks you to ${wish}. If one of your tools can really do that, use it. If none can, write what is needed so that it is ready to copy, and say in one sentence that you could not do the last step yourself. Add no address, phone number or other fact about a place or person that you have not looked up.` }
+    // What changes every day is looked up first. No model knows it by heart.
+    if (!turn.truth && require('./live-facts.cjs').live(ask))
+      turn.truth = mode === 'work' && tools.size
+        ? { act: true, note: 'The answer to this changes from day to day, so you cannot know it. Look it up first with the tool that fits: a connected service, a web page or a web search. Then say only values that the result shows. If nothing shows it, say that you did not find it, and name the best place to look.' }
+        : { note: 'The answer to this changes from day to day, so you cannot know it, and nothing can be looked up in Chat. Say that in one sentence, give no value and no estimate, and mention that Work mode can look it up.' }
     if (!turn.truth && factual(ask)) {
       // "When did he die?" only makes sense with the answer before it.
       const last = before.filter((m) => (m.role === 'user' && !/^\s*</.test(text(m))) || (m.role === 'assistant' && text(m).trim())).slice(-2).map((m) => ({ role: m.role, content: text(m).slice(0, 400) }))

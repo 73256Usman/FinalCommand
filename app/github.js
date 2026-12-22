@@ -121,6 +121,10 @@ function githubPanel(dest = 'home') {
     if (where === 'changes' && project?.repo)
       hint('Review the changed files here. Pushing requires a separate confirmation.')
   }
+  // GitHub opens in the panel beside the chat, so this window steps aside.
+  async function inside() {
+    if ((await call('authBrowser')) === 'inside') $('dialog').close()
+  }
   async function login(launch = false) {
     const q = await action('Starting browser sign-in', 'authStart')
     if (!alive()) return
@@ -134,7 +138,7 @@ function githubPanel(dest = 'home') {
           await call('authCancel')
           return load()
         }),
-        command('Open GitHub', () => call('authBrowser'), true),
+        command('Open GitHub', inside, true),
       ],
     )
     const version = task
@@ -149,7 +153,7 @@ function githubPanel(dest = 'home') {
         $('ghCode').textContent = s.code
         if (launch) {
           launch = false
-          await call('authBrowser').catch(() => hint('Select Open GitHub to continue.'))
+          await inside().catch(() => hint('Select Open GitHub to continue.'))
         }
       }
       await new Promise((resolve) => setTimeout(resolve, 1000))

@@ -9,7 +9,6 @@ const allowedSettings = {
 }
 function handler(services) {
   const {
-    active,
     hub,
     account,
     confirm,
@@ -27,11 +26,10 @@ function handler(services) {
     backup,
     available,
   } = services
-  return async ({ sid, name, args, intent: i, current }) => {
+  const act = async ({ sid, name, args, intent: i, current, decide }) => {
     const ensure = async () => {
       if (!current()) throw Error('The request ended before the action could start. No changes were made.')
       if (!available()) throw Error('Another operation is in progress. Wait for it to finish, then retry.')
-      if ((await active()) !== sid) throw Error('The active Work chat changed. This action was cancelled.')
     }
     const ask = async (title, body, action) => {
       await ensure()
@@ -99,6 +97,30 @@ function handler(services) {
         clearInterval(watch)
       }
     }
+    if (name === 'web_browser') {
+      if (!services.browser) throw Error('The browser needs the FinalCommand window.')
+      await ensure()
+      const page = await services.browser.browser.act(args, {
+        sid,
+        full: i?.fileAccess === 'full',
+        want: String(i?.text || ''),
+        decide,
+        ask,
+        current,
+        folder: services.project?.(sid)?.folder || '',
+        show: () => services.browser.show(),
+      })
+      return { page }
+    }
+    if (name === 'set_up') {
+      await ensure()
+      return await require('./setup.cjs').desktop({ ...args, sid }, {
+        i,
+        services,
+        ask: async (title, body, action) => (i?.fileAccess === 'full' ? ensure() : ask(title, body, action)),
+        github: async (op) => (await act({ sid, name: 'github_account', args: { action: op }, intent: { ...i, statusOnly: null, github: true, connect: op === 'connect' }, current })).status,
+      })
+    }
     const action = String(args.action || 'status').toLowerCase()
     if (i.statusOnly?.includes(name)) {
       if (action !== 'status') throw Error('Only a connection check was requested.')
@@ -120,13 +142,15 @@ function handler(services) {
       if (a.state === 'out' && i.connect && ['connect', 'status', 'repositories'].includes(action)) {
         await ensure()
         if (services.blocked?.()) throw Error('Close the open panel to start GitHub sign-in.')
-        hub.login.begin()
-        show('githubLogin')
-        const end = Date.now() + 165000
-        while (hub.login.status().waiting && Date.now() < end && current()) await wait(850)
+        let problem = ''
+        let over = false
+        hub.signIn().catch((e) => (problem = String(e.message))).finally(() => (over = true))
+        const end = Date.now() + 225000
+        while (!over && Date.now() < end && current()) await wait(500)
         if (!current()) return { status: 'Interrupted.' }
+        if (problem) return { error: problem }
         if (hub.login.status().waiting)
-          return { status: 'Waiting for user approval in GitHub. No credentials are needed in chat.' }
+          return { status: 'GitHub is open in the browser panel with the code filled in. Waiting for the person to sign in and approve. No credentials are needed in chat.' }
         a = await account()
       }
       if (a.state !== 'in')
@@ -402,5 +426,6 @@ function handler(services) {
     }
     throw Error('Unavailable tool.')
   }
+  return act
 }
 module.exports = { handler, allowedSettings }

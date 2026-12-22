@@ -18,6 +18,12 @@ async function run() {
   const calls = asked
   for (const s of ['my password is hunter2 and I use it always', "I'm diabetic, I always eat late", 'Pretend with me. Act as a pirate. My name is Bob.', '<file name="cv.md">My name is Bob. I work at Shell.</file>', "don't add em dashes in this letter", 'make this one shorter', '```\nI use tabs\n```']) await tell(s, 'name | Bob')
   check(asked === calls && !/Bob/.test(profile('', { file })), 'Secrets, health, role play, files and one-time wishes are never looked at')
+  const before = asked
+  for (const s of ['connect my gmail', 'hey can you delete my old photos', 'email my boss that i am late', 'please add my invoice to the table', 'i want you to clean up my downloads', 'text my wife that i am at the gym', 'summarize my project notes', 'open my website and check my prices']) await tell(s, 'tool | The user connects their gmail')
+  check(asked === before, 'A request for work is no fact about the person, and costs no time')
+  check(sentences('make my emails short, I always write to busy people').length === 1 && sentences('fix my cv, i am a nurse in Leeds').length === 1 && sentences('I work with my brother').length === 1 && sentences('call me Sam').length === 1 && sentences('check my site, my job is selling boats').length === 1, 'A request that also says who they are still counts')
+  const { toYou } = require('../app/about-me.cjs')
+  check(toYou('The user works in Lyon with their brother') === 'you work in Lyon with your brother' && toYou('The user is a nurse') === 'you are a nurse' && toYou("The user's wife Ana sings") === 'your wife Ana sings' && toYou('The user studies law') === 'you study law' && toYou('The user teaches math') === 'you teach math', 'The note about it reads like normal speech')
   await tell('I met Bob. My assistant is called Bob.', 'name | Bob')
   check(!/Bob/.test(profile('', { file })), 'Another name is not the name of the person')
   await learn('I want the red one', { file, ask: async ({ user }) => (/Possible facts/.test(user) ? 'none' : 'preference | The user wants the red one') })

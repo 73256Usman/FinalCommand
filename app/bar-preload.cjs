@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 const api = { onStatus: (f) => ipcRenderer.on('status', (_, s) => f(s)) }
 for (const n of [
+  'browser',
   'localFile',
   'localLab',
   'github',
@@ -16,6 +17,7 @@ for (const n of [
   'saveMemory',
   'project',
   'storageInfo',
+  'stats',
   'doctor',
   'limits',
   'modelList',
@@ -44,6 +46,7 @@ for (const n of [
 api.onPDF = (f) => ipcRenderer.on('fc-pdf', (_, v) => f(v))
 api.onMemory = (f) => ipcRenderer.on('fc-memory', (_, m) => f(m))
 api.onAlert = (f) => ipcRenderer.on('fc-alert', (_, kind) => f(kind))
+api.onBrowser = (f) => ipcRenderer.on('fc-browser', (_, s) => f(s))
 api.onPanel = (f) => ipcRenderer.on('fc-panel', (_, which) => f(which))
 contextBridge.exposeInMainWorld('desk', api)
 

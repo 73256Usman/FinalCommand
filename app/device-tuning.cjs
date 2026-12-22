@@ -34,6 +34,18 @@ function save() {
     fs.renameSync(file + '.tmp', file)
   } catch {} // A full or read only drive must never stop an answer.
 }
+// Measured speeds for the stats page, newest first. A file path tells which model it was.
+function speeds(named = (file) => file) {
+  return Object.entries(all())
+    .filter(([, p]) => p.read || p.write)
+    .sort((a, b) => (b[1].seen || 0) - (a[1].seen || 0))
+    .slice(0, 12)
+    .map(([k, p]) => {
+      const [cpu, gpu, model] = k.split(' | '), at = String(model).lastIndexOf(' ')
+      const card = gpu === 'no gpu' ? '' : gpu.replace(/^(?:cuda|vulkan|gpu) /i, '').replace(/ \d+$/, '')
+      return { device: card || cpu.replace(/\((?:R|TM)\)|\bCPU\b|@.*$|\s\d+-Core Processor/gi, '').replace(/\s+/g, ' ').trim(), model: named(model.slice(0, at), Number(model.slice(at + 1))), read: p.read || 0, write: p.write || 0 }
+    })
+}
 function key(h, model) {
   if (!model?.name) return ''
   const g = h?.gpu
@@ -106,4 +118,4 @@ function meter(report) {
     }
   }
 }
-module.exports = { avoid, avoided, slower, recall, learn, tooBig, worked, limit, raise, meter, key, place, COMFORT, SMALLEST, reset: () => (cache = null) }
+module.exports = { speeds, avoid, avoided, slower, recall, learn, tooBig, worked, limit, raise, meter, key, place, COMFORT, SMALLEST, reset: () => (cache = null) }

@@ -16,6 +16,12 @@ const GROUPS = {
     guide:
       'For current prices, dates, versions, recent events, or any fact you are uncertain about, verify it live with research_web (web_search, fetch_url, arxiv_search, wiki_summary, github_api) instead of guessing. If that fails or returns nothing, say so clearly.',
   },
+  browser: {
+    tools: ['web_browser'],
+    about: 'a real browser panel: click, fill in forms, sign in, use sites and local pages',
+    words: /\b(?:browser|browse|sign(?:ing)? ?(?:in|up)|log(?:ging)? ?(?:in|on)|click|website|web ?page|web ?site|site|form|fill (?:in|out)|localhost|127\.0\.0\.1|screenshot|portal|dashboard|book|order|checkout|preview)\b|https?:\/\/|\bopen [\w-]+\.(?:com|org|net|io|dev|gov|edu|ai|app)\b/i,
+    guide: 'Use web_browser when a page has to be clicked, filled in, signed in to or tested. It answers with the page as text and numbers to use as ref.',
+  },
   git: {
     tools: ['git_ops'],
     about: 'Git and GitHub: status, diff, branch, commit, push, pull requests',

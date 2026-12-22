@@ -22,7 +22,7 @@ const harmless = new Set(
     // FinalCommand's own notes and status.
     'memory_save list_references find_reference case_review integration_status ' +
     // These open their own confirmation, or act only on something the user named.
-    'search_sources browse_page open_browser download_app compose_email save_reference reference_changes remove_reference case_record case_remove github_account github_repository github_activity library_docs devtools_check control_app transcribe_audio check_ledger check_invoices check_workbook analyze_model'
+    'search_sources browse_page open_browser download_app web_browser compose_email save_reference reference_changes remove_reference case_record case_remove github_account github_repository github_activity library_docs devtools_check control_app transcribe_audio check_ledger check_invoices check_workbook analyze_model'
   ).split(' '),
 )
 // Harmless actions of tools that can also change files, run programs or use the network.

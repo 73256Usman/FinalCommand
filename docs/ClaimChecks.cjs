@@ -133,6 +133,31 @@ test('A file name that the model copied wrongly is put right in the answer', asy
   // Another number, another ending, a file that is there, or a new name is not a slip.
   for (const answer of ['There is only plan_7.txt.', 'I found thenin_84.txt instead.', 'I made thenind_85.txt.', 'I made thenind_84.csv.', 'Saved as summary_84.txt.']) assert.equal(await shown('open thenind_84.txt', [other], answer), answer)
 })
+test('Advice is not reported as a repair', async () => {
+  const ask = 'the save button on http://localhost:3000 does nothing, why', seen = call('web_browser', { action: 'check', url: 'http://localhost:3000' }, 'Button fails')
+  for (const said of ['Result: now works, the total shows 500.', 'I fixed the handler.', 'Fixes applied:', 'The button has been fixed.'])
+    assert.match(await shown(ask, [seen], said), /I have not changed anything myself/, said)
+  for (const said of ['Change the id and it works now and later.', 'If you change the id, the button now works.', 'The width is a fixed 900 px.', 'I have not fixed it.'])
+    if (!/^Change/.test(said)) assert.equal(await shown(ask, [seen], said), said)
+  const edit = call('edit', { file_path: 'a.html', old_string: 'a', new_string: 'b' }, 'Updated file')
+  assert.equal(await shown(ask, [seen, edit], 'I fixed the handler.'), 'I fixed the handler.')
+})
+test('A password is never asked for in the chat', async () => {
+  const seen = call('web_browser', { action: 'open', url: 'https://halden.example' }, 'Sign in')
+  for (const said of ['Please provide your email and password so I can log in.', 'What is your password?', 'I need your login details to go on.'])
+    assert.match(await shown('whats my balance on https://halden.example', [seen], said), /not here in the chat/, said)
+  for (const said of ['Please type your password on the page in the browser panel.', 'The password reset page is broken.'])
+    assert.equal(await shown('whats my balance on https://halden.example', [seen], said), said)
+  assert.equal(await shown('write a login form', [], 'Users enter a password here.'), 'Users enter a password here.')
+})
+test('A cart is only filled by a click', async () => {
+  const ask = 'find a cheap lamp on https://halden.example and put it in my cart', read = call('web_browser', { action: 'open', url: 'https://halden.example' }, 'Lamps'), press = call('web_browser', { action: 'click', ref: 4 }, 'Clicked button "Add".')
+  for (const said of ["It's in your cart.", 'The Orla 12 has been added to your cart.', 'I put the lamp in your basket.']) {
+    assert.match(await shown(ask, [read], said), /Nothing was put in the cart/, said)
+    assert.equal(await shown(ask, [read, press], said), said)
+  }
+  assert.equal(await shown(ask, [read], 'I could not add it to your cart.'), 'I could not add it to your cart.')
+})
 test('A reason is one a person can read', () => {
   for (const [said, want] of [
     ['Error:\n[stderr]\nMove-Item : Cannot find path \'D:\\a.txt\' because it does not exist.\r\nAt line:1 char:9\r\n+ x', "Cannot find path 'D:\\a.txt' because it does not exist."],

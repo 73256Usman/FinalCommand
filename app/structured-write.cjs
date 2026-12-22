@@ -107,6 +107,7 @@ module.exports = {
   result,
   browse,
   extension,
+  call: (name, args, usage) => stream(tool(name, args), usage, true),
   readBack: (file, usage) => stream(tool('read', { file_path: file }), usage, true),
   text: (content, usage) => stream({ content }, usage),
 }

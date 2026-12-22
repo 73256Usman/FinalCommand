@@ -59,6 +59,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   let win,
     view,
+    side,
     server,
     bridge,
     engine,
@@ -97,6 +98,7 @@ if (!app.requestSingleInstanceLock()) {
     clicks: true,
     typing: false,
     volume: 28,
+    sideWidth: 0,
   }
   const modes = new Map(),
     turns = new Set()
@@ -152,6 +154,7 @@ if (!app.requestSingleInstanceLock()) {
     'clicks',
     'typing',
     'volume',
+    'sideWidth',
   ]
   function applyPrefs(p) {
     const allowed = {
@@ -162,6 +165,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     const ranges = {
       volume: [0, 100],
+      sideWidth: [0, 3000],
       temp: [0, 2],
       topP: [0.01, 1],
       topK: [1, 200],
@@ -232,15 +236,18 @@ if (!app.requestSingleInstanceLock()) {
   let repaintTimer
   function size() {
     if (!view || win.isDestroyed() || view.webContents.isDestroyed()) return
+    const [width, height] = win.getContentSize()
+    const small = win.isMinimized() || width < 2 || height <= 48
     if (!show || overlay) {
       view.setVisible(false)
+      if (!small) side?.layout(width, height, true)
       return
     }
-    if (win.isMinimized()) return
-    const [width, height] = win.getContentSize()
-    if (width < 2 || height <= 48) return
-    view.setBounds({ x: 0, y: 46, width, height: height - 46 })
-    view.setVisible(true)
+    if (small) return
+    // The browser panel takes its part from the right. On a small window it takes the place of the chat.
+    const left = width - (side?.layout(width, height, false) || 0)
+    if (left > 0) view.setBounds({ x: 0, y: 46, width: left, height: height - 46 })
+    view.setVisible(left > 0)
   }
   // A hidden workspace can finish rendering before Windows sends its first size
   // change. Give it real bounds and a fresh composite when the view becomes visible.
@@ -251,8 +258,8 @@ if (!app.requestSingleInstanceLock()) {
     const target = view,
       contents = target.webContents
     if (force) {
-      const [width, height] = win.getContentSize()
-      if (width > 2 && height > 48) target.setBounds({ x: 0, y: 46, width: width - 1, height: height - 46 })
+      const room = target.getBounds()
+      if (room.width > 2 && room.height > 2) target.setBounds({ ...room, width: room.width - 1 })
     }
     size()
     contents.invalidate()
@@ -344,6 +351,7 @@ if (!app.requestSingleInstanceLock()) {
       publish()
     }
     bridge.onWorkTool = act
+    bridge.canBrowse = true
     bridge.onEvent = (kind, sid) => {
       if (closed || id !== bootId) return
       if (kind !== 'approval' && view && !view.webContents.isDestroyed())
@@ -361,7 +369,7 @@ if (!app.requestSingleInstanceLock()) {
           for (const waiting of [...bridge.said.keys()]) saved.push(...(await bridge.learn(waiting)))
           if (!saved.length || closed || !view || view.webContents.isDestroyed()) return
           learned = saved
-          view.webContents.send('fc-note', 'Remembered: ' + saved.map((x) => (x.kind === 'name' ? 'your name is ' : '') + x.fact.replace(/^The user /, 'you ')).join(' · ').slice(0, 220), 'undo')
+          view.webContents.send('fc-note', 'Remembered: ' + saved.map((x) => (x.kind === 'name' ? 'your name is ' : '') + require('./about-me.cjs').toYou(x.fact)).join(' · ').slice(0, 220), 'undo')
         }, 1500)
       if (kind !== 'start' && kind !== 'stop') void notices.show(kind)
       publish()
@@ -609,6 +617,48 @@ if (!app.requestSingleInstanceLock()) {
             })
           ).response === 1,
       })
+      const { Side, GITHUB } = require('./side-panel.cjs')
+      side = new Side({
+        win,
+        View: WebContentsView,
+        // Sign-ins stay on this drive, one set for each computer.
+        partition: () => 'persist:browser-' + bridge.device.id,
+        own: () => [origin, bridge?.port && 'http://127.0.0.1:' + bridge.port],
+        downloads: () => app.getPath('downloads'),
+        askDownload: async ({ name, from, size, byModel, full }) =>
+          !byModel || full || hub.confirm('Download ' + name + '?', from + (size ? '\n' + (size / 1048576).toFixed(1) + ' MB' : '') + '\n\nIt is saved in Downloads and not opened.', 'Download'),
+        options,
+        save: () => save(),
+        relayout: size,
+        outside: (url) => shell.openExternal(url),
+      })
+      // Sign in to GitHub inside the app. The person types the password and gives the last yes.
+      hub.signIn = async () => {
+        if (hub.signingIn) return side.show()
+        hub.signingIn = true
+        try {
+          if (!hub.login.status().waiting) hub.login.begin()
+          for (let i = 0; i < 80 && hub.login.status().waiting && !hub.login.status().code; i++) await new Promise((r) => setTimeout(r, 250))
+          const { code, error } = hub.login.status()
+          if (!code) throw Error(error || 'GitHub did not answer. Check the internet connection and try again.')
+          const stayed = await side.signIn({
+            url: 'https://github.com/login/device',
+            text: 'Sign in and approve FinalCommand. Your code:',
+            code,
+            fill: GITHUB,
+            done: () => !hub.login.status().waiting,
+          })
+          if (!stayed) {
+            hub.login.cancel()
+            return { state: 'out', closed: true }
+          }
+          const account = await checkAccount()
+          if (view && online && !view.webContents.isDestroyed()) view.webContents.send('fc-note', account.state === 'in' ? 'GitHub is connected' + (account.login ? ' as ' + account.login : '') + '.' : 'GitHub is not connected yet.')
+          return account
+        } finally {
+          hub.signingIn = false
+        }
+      }
       notices = require('./notices.cjs').createNotices(win, options, Notification, at('app', 'mark.ico'))
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
       win.webContents.on('will-navigate', (e) => e.preventDefault())
@@ -618,6 +668,17 @@ if (!app.requestSingleInstanceLock()) {
           if (!key) return Object.entries(lab.helpers).map(([id, [description]]) => ({ id, description }))
           return lab.execute(key, input)
         },
+        browser: (op, value) => {
+          if (typeof op !== 'string' || !['undefined', 'string', 'number', 'boolean'].includes(typeof value)) throw Error('Unknown browser action.')
+          return side.do(op, value)
+        },
+        stats: () => ({
+          ...require('./usage-stats.cjs').summary(),
+          speeds: require('./device-tuning.cjs').speeds((file, bytes) => {
+            const m = models.find((x) => x.name === file && x.size === bytes) || models.find((x) => x.size === bytes)
+            return m ? modelLibrary.label(m.id) : file.replace(/\.gguf$/i, '')
+          }),
+        }),
         connectionHint: (hint, left) => {
           if (view && online && !overlay && typeof hint === 'string' && Number.isFinite(left))
             view.webContents.send('fc-hint', hint.slice(0, 160), left)
@@ -1011,7 +1072,6 @@ if (!app.requestSingleInstanceLock()) {
         }
       }
       act = require('./work-actions.cjs').handler({
-        active: activeSid,
         home,
         project: (sid) => require('./projects.cjs').lookup(home, sid),
         hub,
@@ -1019,6 +1079,7 @@ if (!app.requestSingleInstanceLock()) {
         confirm: hub.confirm,
         show: showSection,
         open: hub.openURL,
+        browser: side,
         options,
         downloads: at('workspace', 'Downloads'),
         details: (sid) => ({
@@ -1031,6 +1092,10 @@ if (!app.requestSingleInstanceLock()) {
           tools: toolLists.get(sid)?.length,
         }),
         links: () => [...runtimeLinks.values()].map(({ label, count, status }) => ({ label, count, status })),
+        ready: {
+          pictures: () => require('./vision.cjs').exists(),
+          recordings: () => fs.existsSync(at('runtime', 'speech')) && fs.readdirSync(at('runtime', 'speech')).length > 0,
+        },
         prepare: (sid, op) => deferred.set(sid, op),
         save,
         report: publish,
@@ -1166,7 +1231,7 @@ if (!app.requestSingleInstanceLock()) {
           view &&
           e.sender === view.webContents &&
           e.senderFrame === e.sender.mainFrame &&
-          ['device', 'storage', 'notifications', 'github', 'githubRepos', 'githubChanges'].includes(which) &&
+          ['device', 'storage', 'stats', 'notifications', 'github', 'githubRepos', 'githubChanges'].includes(which) &&
           !overlay
         )
           win.webContents.send('fc-panel', which)

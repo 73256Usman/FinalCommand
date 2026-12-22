@@ -244,7 +244,33 @@ function invented(said, messages, turn) {
   }
   return false
 }
+// The person wants to press the last button themselves. "I don't want ads" says nothing of the kind.
+const HOLD = /\b(?:(?:do not|don['’]?t|dont|never|without|but not|not) (?:yet |actually |really )?(?:send|submit|book|order|buy|pay|confirm|finish|press|click|post|publish|hand|place|save|sending|submitting|booking|ordering|buying|paying|confirming|finishing|pressing|clicking|posting|saving)\w*|before (?:you )?(?:send|submit|book|order|pay|confirm|press|click|post)\w*|(?:just|only) fill|let me (?:check|look|see|review|send|submit|press)|i(?:'ll| will| want to) (?:send|submit|press|check|review) (?:it )?)\b/i
+// A request that starts by telling to change something.
+const ORDER = /^(?:(?:hey|hi|ok(?:ay)?|so|please|pls|can you|could you|would you|i (?:want|need) (?:you )?to|i['’]?d like (?:you )?to|go (?:to|on) \S+ and|on \S+,?|just|now|then)[,:]?\s+)*(?:stop|turn (?:on|off)|switch (?:on|off)|disable|enable|activate|deactivate|unsubscribe|subscribe|delete|remove|cancel|change|update|set|put|add|book|reserve|hold|request|order|sign (?:me |us )?up|register|submit|send|post|save|rename|move|mark|tick|untick|vote|follow|unfollow|apply|fill|reply|assign|archive|close|approve|reject|upgrade|downgrade|clear|reset|make)\b/i
+// True when web_browser was used, and only to look.
+function uses0(messages) {
+  const all = messages.flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === 'web_browser')
+  return all.length > 0 && messages.every((m) => (m.tool_calls || []).every((c) => c.function?.name === 'web_browser')) && all.every((c) => /"action"\s*:\s*"(?:open|read|find|scroll|wait|tabs|back|forward|reload)"/.test(c.function.arguments || ''))
+}
+// Steps on a page that the answer tells about, and that no call of this job has done.
+function story(said, calls) {
+  const s = String(said || '')
+  const told = /(?:^|[.!?:\n]\s*)(?:\*\*)?(?:(?:now |then |next |first,? )?(?:clicking|pressing|tapping|typing|selecting|submitting|filling in)\b|i(?:'ve| have)? (?:now |then |also |just )?(?:clicked|pressed|tapped|typed|selected|submitted|filled in|ticked|unticked)\b)/i.test(s)
+  return told && !/"action"\s*:\s*"(?:click|press|type|fill|choose|select)"/.test(calls)
+}
 async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
+  const facts = require('./live-facts.cjs')
+  const from = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  // A time or a price of today that nothing in this job showed. It gets one more real look.
+  if (turn && !turn.userDenied && !turn.toldLive && from >= 0 && body.tools?.length && facts.live(typed(text(body.messages[from]))) && facts.unproven(String(said || ''), facts.evidence(body.messages)).length) {
+    turn.toldLive = true
+    const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 700, 700), messages: [...sent.messages, { role: 'user', content: '<system-reminder>No result in this job shows the value you were going to give, so it was a guess and was not shown. Look it up now with another tool or another source. Afterwards say only what the result shows.</system-reminder>' }] }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
+    const reply = await engine.json('/v1/chat/completions', request, signal)
+    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+  }
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion || (turn.resumes || 0) >= MORE) return null
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   if (start < 0) return null
@@ -257,6 +283,38 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     }
     delete request.stream_options
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
+    const reply = await engine.json('/v1/chat/completions', request, signal)
+    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+  }
+  // "Stop these emails", and the page was only opened: whatever the answer says, nothing has changed yet.
+  const only = uses0(body.messages.slice(start))
+  if (only && ORDER.test(ask) && !HOLD.test(ask) && !turn.toldIdle && !/\?\s*$|\b(?:can(?:no|['’]?)t|could not|couldn['’]?t|unable|sign in|log in|password|not possible|no such|does not exist|there is no|already)\b/i.test(String(said || '').trim())) {
+    turn.toldIdle = true
+    const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 512, 512), messages: [...sent.messages, { role: 'user', content: '<system-reminder>The page was only read so far. Nothing on it was clicked, filled in or saved, so the request is not done. Do it now with web_browser, up to the button that saves or sends it.</system-reminder>' }] }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 400) return null
+    const reply = await engine.json('/v1/chat/completions', request, signal)
+    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+  }
+  // "Clicking tab 2: open until 9" without any click is a story. What follows it was never seen.
+  const uses = body.messages.slice(start).flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === 'web_browser')
+  if (uses.length && !turn.toldStory && story(said, uses.map((c) => c.function.arguments).join('\n'))) {
+    turn.toldStory = true
+    const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 512, 512), messages: [...sent.messages, { role: 'user', content: '<system-reminder>You were going to write that you clicked or filled in something, but no such step happened, so nothing after it is known. Do that step now with web_browser, and then answer from what the page shows.</system-reminder>' }] }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 400) return null
+    const reply = await engine.json('/v1/chat/completions', request, signal)
+    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+  }
+  // A form that was filled in but never sent. The words "is now saved" would be false.
+  const steps = new Map(body.messages.slice(start).filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))
+  const page = body.messages.slice(start).flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === 'web_browser' && /"action"\s*:\s*"(?:click|type|choose|press)"/.test(c.function.arguments)).map((c) => steps.get(c.id) || '').at(-1)
+  const waits = /^Not sent yet\. It only counts after a click on (.+)\.$/m.exec(page || '')?.[1] || (/^(?:Typed\. )?Not sent yet\. (?:Compare|The request)/m.test(page || '') && (/\bclick (ref \d+) again\b/.exec(page)?.[1] || 'the button that sends it'))
+  if (waits && (turn.toldUnsent || 0) < 3 && !/\(private, only the person/.test(page) && !HOLD.test(ask)) {
+    turn.toldUnsent = (turn.toldUnsent || 0) + 1
+    const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 512, 512), messages: [...sent.messages, { role: 'user', content: `<system-reminder>The form is filled in but not sent, so nothing has changed yet and there is no result to report. Correct what differs from the request. If all of it is right, click ${waits} now.</system-reminder>` }] }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 400) return null
     const reply = await engine.json('/v1/chat/completions', request, signal)
     return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
   }
@@ -333,4 +391,4 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   if (calls?.length) (turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
   return reply
 }
-module.exports = { resume, question, notice, explain, undoes, run }
+module.exports = { ORDER, uses0, HOLD, story, resume, question, notice, explain, undoes, run }

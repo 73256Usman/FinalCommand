@@ -107,7 +107,9 @@ function track(state, messages) {
       state.onTool?.(c.function?.name)
       remember(state, c, results.get(c.id))
       if (mutation(c) && !unchanged(results.get(c.id))) (state.mutations ??= new Set()).add(identity(c))
-      const key = observation(c, results.get(c.id))
+      let key = observation(c, results.get(c.id))
+      // The same click on a page that has changed since is a new step. Only the same answer makes it a repeat.
+      if (c.function?.name === 'web_browser') key += '.' + require('node:crypto').createHash('sha256').update(JSON.stringify(results.get(c.id)?.content ?? '')).digest('base64')
       const count = 1 + (state.counts.get(key) || 0)
       state.counts.set(key, count)
       const isPure = pure.has(c.function?.name)

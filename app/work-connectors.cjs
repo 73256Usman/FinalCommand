@@ -28,7 +28,9 @@ const names = [
   'search_sources',
   'browse_page',
   'open_browser',
+  'web_browser',
   'control_app',
+  'set_up',
   'github_repository',
   'download_app',
   'compose_email',
@@ -40,7 +42,7 @@ function register(ctx, defineTool) {
     description,
     ...(required ? { required: true } : {}),
   })
-  const add = (name, description, parameters = {}) => {
+  const add = (name, description, parameters = {}, render = (value) => JSON.stringify(value)) => {
     ctx.tools.register(
       defineTool({
         name,
@@ -48,7 +50,7 @@ function register(ctx, defineTool) {
         parameters,
         output: {
           schema: { type: 'json' },
-          render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+          render: (_args, value) => [{ type: 'text', text: render(value) }],
         },
         async execute(args, exec) {
           const sid = exec.agent?.session?.id,
@@ -72,6 +74,33 @@ function register(ctx, defineTool) {
   }
 
   for (const [name, description] of Object.entries(pro.catalog)) add(name, description)
+  add(
+    'web_browser',
+    'Use a real web page in the browser panel beside the chat: sites that need a click, a form or a sign-in, and local pages under development. Every answer shows the page as text with numbers in square brackets. Use such a number as ref. For plain facts from the web use research_web, which is faster. The person types passwords, card numbers and codes in the panel: say what is needed, then use wait.',
+    {
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['open', 'read', 'find', 'click', 'type', 'choose', 'press', 'scroll', 'wait', 'back', 'forward', 'reload', 'tabs', 'switch', 'close', 'screenshot', 'pdf', 'size', 'errors', 'check'],
+        description: 'open (url), read (part for long pages), find (text), click (ref), type (ref, text, enter), choose (ref, text), or type with fields to fill in a whole form in one step, press (key), scroll (to: down, up, top, bottom), wait (text or a new page), switch or close (tab), screenshot or pdf (file), size (to: phone, tablet, desktop), errors, check (tries out a page under development: errors, dead buttons, phone width).',
+      },
+      url: string('Address for open.', false),
+      ref: { type: 'number', description: 'Number of the part to click, type into or choose from.' },
+      text: string('Text to type, find, choose or wait for.', false),
+      answer: string('The text for a small window in which the page asks for one.', false),
+      fields: string('For a form: every field at once as JSON, number to value, such as {"4": "Ana", "7": "Evening", "9": "off"}.', false),
+      enter: { type: 'boolean', description: 'Press Enter after typing.' },
+      key: string('Key for press, such as Enter or Escape.', false),
+      to: string('Direction or size.', false),
+      part: { type: 'number', description: 'Part of a long page.' },
+      all: { type: 'boolean', description: 'For open and read: read a list to its last page.' },
+      tab: { type: 'number', description: 'Tab number.' },
+      new_tab: { type: 'boolean', description: 'Open in a new tab.' },
+      file: string('File name inside the project for screenshot or pdf.', false),
+      seconds: { type: 'number', description: 'Longest time to wait.' },
+    },
+    (value) => (value?.error ? 'Error: ' + value.error : value?.page || JSON.stringify(value)),
+  )
   const file = string('Use the exact project-relative filename given by the user, including its extension.')
   const page = string('Optional 1-based page or section number.', false)
   add(
@@ -138,6 +167,42 @@ function register(ctx, defineTool) {
         false,
       ),
     },
+  )
+  // Connectors live in the chat program and windows in the desktop, so this tool uses both.
+  ctx.tools.register(
+    defineTool({
+      name: 'set_up',
+      description:
+        'Connect, check or disconnect a service, account, connector (MCP server) or part of the app that the person asks for. It does every step, opens the sign-in for the person and tests the result. Never ask for passwords, keys or codes in the chat.',
+      parameters: {
+        action: string('connect, status, disconnect or list.'),
+        service: string('Name of the service, such as notion, jira, gmail, project search or backup.', false),
+        address: string('Address of an MCP server, exactly as the person gave it.', false),
+        command: string('Command of a local MCP server, exactly as the person gave it.', false),
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: value.error ? 'Error: ' + value.error : value.report || JSON.stringify(value) }] },
+      async execute({ action, service, address, command }, exec) {
+        const sid = exec.agent?.session?.id
+        const tell = async (args) => {
+          const res = await fetch(new URL('/work-tool', process.env.FINALCOMMAND_PICKER), {
+            method: 'POST',
+            redirect: 'error',
+            headers: { authorization: 'Bearer ' + process.env.FINALCOMMAND_KEY, 'x-fc-session': sid },
+            body: JSON.stringify({ name: 'set_up', args }),
+            signal: AbortSignal.any([exec.signal, AbortSignal.timeout(240000)]),
+          })
+          return res.ok ? await res.json() : { error: 'This request is not available in the active Work session.' }
+        }
+        if (!sid || !process.env.FINALCOMMAND_KEY) return { error: 'This action needs the FinalCommand window.' }
+        const plan = await tell({ action, service, address, command })
+        if (!plan.connector) return plan
+        try {
+          return { report: await require('./setup.cjs').connect(ctx, plan.connector, { show: (url) => tell({ show: url }), stopped: () => exec.signal.aborted, signal: AbortSignal.any([exec.signal, AbortSignal.timeout(230000)]) }) }
+        } catch (e) {
+          return { error: String(e.message || e).slice(0, 400) }
+        }
+      },
+    }),
   )
   add(
     'github_repository',
@@ -794,6 +859,7 @@ const intent = (text) => {
     research,
     select,
     text,
+    setup: explicit || /\bwithout\b/.test(s) ? require('./setup.cjs').wants(text) : null,
   }
 }
 // An unanswered question ends this turn, including terminal and connector fallbacks.
@@ -852,7 +918,7 @@ function route(body, turn, text, calls) {
     i.readWeb = false
     if (i.fileTool !== helper) i.fileTool = ''
     if (helper) i.select = helper
-    else if (!['control_app', 'download_app', 'compose_email', 'github_account', 'integration_status'].includes(i.select)) {
+    else if (!['control_app', 'download_app', 'compose_email', 'github_account', 'integration_status', 'set_up'].includes(i.select)) {
       i.select = ''
     }
     const legacyRetired = new Set([
@@ -868,15 +934,23 @@ function route(body, turn, text, calls) {
       'transcribe_audio',
       'open_browser',
     ])
-    const desktopOnly = new Set(['control_app', 'download_app', 'compose_email', 'github_account', 'integration_status'])
+    // The list of everything that can be set up knows more than the older status tool.
+    if (i.setup && !(i.setup.kind === 'github' && i.connect)) {
+      if (['integration_status', 'control_app', 'github_account', 'download_app', ''].includes(i.select)) i.select = 'set_up'
+      i.integration = false
+    } else if (i.setup) i.setup = null
+    const desktopOnly = new Set(['set_up', 'control_app', 'download_app', 'compose_email', 'github_account', 'integration_status'])
     const wantDesktopAction =
       i.control || i.download || i.email || i.connect || i.integration
     body.tools = body.tools.filter((t) => {
       const n = t.function?.name || ''
       if (n && n === helper) return true
       if (!n || legacyRetired.has(n)) return false
+      // Only a window can show pages.
+      if (n === 'web_browser') return !!turn.canBrowse
       if (desktopOnly.has(n)) {
         if (n === 'control_app') return !!i.control
+        if (n === 'set_up') return !!i.setup || /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|do it|go ahead|please do)\b/i.test(i.text)
         if (n === 'download_app') return !!i.download
         if (n === 'compose_email') return !!i.email
         if (n === 'github_account') return !!i.connect

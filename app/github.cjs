@@ -272,7 +272,9 @@ class GitHub {
     }
     if (op === 'authBrowser') {
       check(this.login.status().waiting, 'Start sign-in first.')
-      return this.openURL('https://github.com/login/device')
+      if (!this.signIn) return this.openURL('https://github.com/login/device')
+      void this.signIn().catch(() => {})
+      return 'inside'
     }
     if (op === 'profile') return this.openURL('https://github.com/settings/applications')
     if (op === 'repos') {
