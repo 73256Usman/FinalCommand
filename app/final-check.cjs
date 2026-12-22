@@ -151,7 +151,8 @@ function question(messages, folder, turn, said = '') {
       '\nCreate the file now with a tool call. Use the exact names and format from the request. Every calculated value must come from a script, not from a guess.' + again
   }
   if (!changed.size) {
-    if (ran || !CHANGE.test(ask.replace(LIMITS, '')) || ADVICE.test(ask) || !named.some((f) => fs.existsSync(path.resolve(folder, f)))) return ''
+    // A script may have printed the right result without saving it.
+    if (!CHANGE.test(ask.replace(LIMITS, '')) || ADVICE.test(ask) || !named.some((f) => fs.existsSync(path.resolve(folder, f)))) return ''
     // The check starts fresh, so it needs the files and the change that was only shown in chat.
     let space = SIZE
     const files = named.slice(0, FILES).flatMap((f) => {

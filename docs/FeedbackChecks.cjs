@@ -171,6 +171,7 @@ check(asked(turnOf('Write totals.json with the total', ['run_python', { code: 'p
 const crashed = ['run_python', { code: 'row["id"]' }, '{"exitCode":1,"stderr":"KeyError: id"}']
 const retry = asked(turnOf('Write sum.json with the key "ledger_total"', crashed, sums), { finalChecks: 2 })
 check(retry.includes('5155.84') && retry.includes('KeyError: id') && retry.includes('row["id"]'), 'A script that crashed proves nothing, and its error is shown')
+check(asked(turnOf('Add a row to out.csv', ['run_python', { code: 'print(1)' }, '{"exitCode":0,"stdout":"a,b"}']), { at: Date.now() + 60000 }).startsWith('No file was changed'), 'A result that was only printed is noticed')
 const shownFix = final.question(turnOf('Fix page.html so the tests pass.'), desk, {}, '<h1>Fixed</h1>')
 check(shownFix.includes('Old Name plans') && shownFix.includes('<h1>Fixed</h1>'), 'A fix that was only shown is saved with the real file in sight')
 const script = '```python\nimport json\nprint(json.dumps({"total": 1 + 2}))\n# more\n```\n{"total": 4}'
