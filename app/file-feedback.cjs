@@ -32,6 +32,24 @@ function plain(value) {
   return `${m[1]}\n<content>\n${rows.map((r) => r.replace(/^\d+: /, '')).join('\n')}\n</content>\n${range}${m[4]}`
 }
 // The app keeps the numbered originals for its own checks. Only the outgoing copy changes.
+// The same call failed the same way again. Without a clear word a small model runs it a fifth time.
+function repeats(messages) {
+  const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
+  const seen = new Map()
+  const found = new Map()
+  for (const m of messages) {
+    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) seen.clear()
+    const f = m.role === 'tool' && calls.get(m.tool_call_id)
+    if (!f) continue
+    const value = text(m) || ''
+    if (!/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(value)) continue
+    const key = f.name + f.arguments
+    const times = (seen.get(key) || 0) + 1
+    seen.set(key, times)
+    if (times > 1) found.set(m, `\n\nThis is the same call as before, letter for letter, and it failed the same way (${times} times now). Running it again cannot work. Read the error, name the wrong value, and write the step in a different way.`)
+  }
+  return found
+}
 function forModel(messages, folder) {
   const asked = messages.findLast((m) => m.role === 'user' && !/^\s*</.test(text(m) || ''))
   const keep = /\bline numbers?\b|\blines? #?\d+|\b(?:which|what) lines?\b/i.test(text(asked) || '')
@@ -42,8 +60,10 @@ function forModel(messages, folder) {
     if (!m || !m[2].toLowerCase().startsWith(root.toLowerCase())) return value
     return m[1] + m[2].slice(root.length) + m[3] + value.slice(m[0].length)
   }
+  const again = repeats(messages)
   return messages.map((m) => {
     const value = m.role === 'tool' ? text(m) : undefined
+    if (again.has(m)) return { ...m, content: value + again.get(m) }
     if (value === undefined || !/^(?:<path>|The file )/.test(value)) return m
     const shown = brief(keep ? value : plain(value))
     return shown === value ? m : { ...m, content: typeof m.content === 'string' ? shown : [{ ...m.content[0], text: shown }, ...m.content.slice(1)] }
@@ -193,4 +213,4 @@ function locate(call, folder) {
     if (fs.existsSync(path.join(folder, rest))) return use(rest)
   }
 }
-module.exports = { stale, forModel, plain, edited, remaining, replaced, closest, missed, locate, numbered }
+module.exports = { repeats, stale, forModel, plain, edited, remaining, replaced, closest, missed, locate, numbered }

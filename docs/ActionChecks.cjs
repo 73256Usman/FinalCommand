@@ -1,0 +1,73 @@
+'use strict'
+// "Done" about downloads, folders and backups is compared with the disk.
+const test = require('node:test')
+const assert = require('node:assert')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { doubt, unfinished } = require('../app/action-check.cjs')
+const { repeats } = require('../app/file-feedback.cjs')
+const { question } = require('../app/final-check.cjs')
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-action-'))
+test.after(() => fs.rmSync(root, { recursive: true, force: true }))
+const places = { Home: root, Downloads: path.join(root, 'Downloads'), Documents: path.join(root, 'Documents'), drives: ['C:\\'] }
+const project = path.join(root, 'project')
+for (const f of [places.Downloads, places.Documents, project]) fs.mkdirSync(f, { recursive: true })
+const look = (ask, facts, more = {}) => doubt({ ask, facts, folder: project, places, ...more })
+const got = path.join(places.Downloads, 'prices.csv')
+
+test('One download in the right folder is not questioned', () => {
+  assert.equal(look('get prices.csv from the site and put it in my downloads folder', ['created ' + got]), undefined)
+})
+test('A result in another folder than the one asked for is noticed', () => {
+  const d = look('download it into my downloads', ['created prices.csv'])
+  assert.ok(d.sure && d.text.includes(places.Downloads))
+})
+test('A zip that was only downloaded is not unpacked', () => {
+  const zip = path.join(places.Documents, 'pack.zip')
+  const facts = [`created ${zip} (contains one.txt, data/two.csv)`]
+  const d = look('download the pack and unpack it in my documents', facts)
+  assert.ok(d.sure && d.text.includes('one.txt, data/two.csv'))
+  fs.mkdirSync(path.join(places.Documents, 'pack', 'data'), { recursive: true })
+  fs.writeFileSync(path.join(places.Documents, 'pack', 'one.txt'), '1')
+  fs.writeFileSync(path.join(places.Documents, 'pack', 'data', 'two.csv'), '2')
+  assert.equal(look('download the pack and unpack it in my documents', facts), undefined)
+})
+test('A backup and a sort job are compared with the request', () => {
+  const zip = path.join(places.Downloads, 'recipes.zip')
+  const d = look('make a zip backup of my recipes folder in downloads', [`created ${zip} (contains a.txt, b.txt)`])
+  assert.ok(!d.sure && d.text.includes('keeps its subfolders') && d.text.includes(`${places.Downloads} is the person's real Downloads folder`))
+  assert.ok(look('sort my files by type', ['moved a.jpg to Photos\\a.jpg']).text.includes('moved a.jpg'))
+})
+test('Work of a command that reports nothing is looked up in the folder', () => {
+  const since = Date.now() - 500
+  fs.writeFileSync(got, 'x')
+  assert.equal(look('save the price list to my downloads', [], { since }), undefined)
+  assert.ok(look('save the price list to my downloads', ['A script ran and changed no files.'], { since: Date.now() + 60000 }).text.includes('No file was created'))
+})
+test('A failed last step is told when the answer hides it', () => {
+  const failed = 'code\n\nError:\n{"stderr":"Traceback\\r\\nFileNotFoundError: [WinError 3] missing\\r\\n"}'
+  assert.match(unfinished('Sorted into Photos and Music.', failed), /Not confirmed.*FileNotFoundError/)
+  assert.equal(unfinished('The script failed, so nothing was moved.', failed), '')
+  assert.equal(unfinished('Sorted.', ''), '')
+})
+test('The end check asks for the missing step and forces it', () => {
+  const zip = path.join(root, 'x.zip')
+  const q = question([
+    { role: 'user', content: 'download the pack and unzip it' },
+    { role: 'assistant', tool_calls: [{ id: '1', function: { name: 'run_python', arguments: '{"code":"x"}' } }] },
+    { role: 'tool', tool_call_id: '1', content: JSON.stringify({ exitCode: 0, fileChanges: [`created ${zip} (contains q.txt)`] }) },
+  ], project, { places })
+  assert.ok(q.startsWith('Not done yet. ') && q.includes('q.txt'))
+})
+test('The same failed call is pointed out the second time', () => {
+  const call = (id, code) => [
+    { role: 'assistant', tool_calls: [{ id, function: { name: 'run_python', arguments: JSON.stringify({ code }) } }] },
+    { role: 'tool', tool_call_id: id, content: '{"exitCode":1,"stderr":"OSError"}' },
+  ]
+  const same = [{ role: 'user', content: 'go' }, ...call('1', 'a'), ...call('2', 'a'), ...call('3', 'b')]
+  const r = repeats(same)
+  assert.equal(r.size, 1)
+  assert.match(r.get(same[4]), /2 times now/)
+})

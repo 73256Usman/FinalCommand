@@ -6,8 +6,11 @@ const fs = require('node:fs')
 const path = require('node:path')
 const feedback = require('./file-feedback.cjs')
 const intel = require('./harness-intel.cjs')
+const { typed } = require('./places.cjs')
+const actions = require('./action-check.cjs')
 
 const ROUNDS = 2
+const SURE = 'Not done yet. '
 const SIZE = 8000
 const FILES = 4
 const fixes = new Set(['edit', 'write', 'run_python', 'pwsh', 'bash'])
@@ -16,6 +19,11 @@ const CHANGE = /\b(?:change|edit|update|fix|replace|rename|add|remove|delete|cor
 const ADVICE = /\b(?:how (?:do|can|would|should|to)|explain|suggest|propose|show me|what would|review only|read only)\b/i
 const COUNTS = /\b(?:total|sum|average|mean|median|weight|area|volume|cost|percent\w*|rate|difference|count|calculate|compute|round(?:ed)?|decimals?|convert|growth|margin|tax|interest|how (?:many|much))\b|%/i
 const TABLE = /\b(?:sort(?:ed)?|duplicates?|twice|dedup\w*|reconcile|compare|match(?:es|ing)?|missing|filter|only|group(?:ed)?|merge|join)\b/i
+// Requests to do something with files, folders or programs, wherever they are.
+const DO = /\b(?:download|get|fetch|save|install|unpack|unzip|extract|zip|compress|back ?up|copy|move|sort|tidy|organi[sz]e|clean|rename|delete|remove|merge|split|convert|make|create|put|export|set up)\b/i
+// Commands that only look.
+const LOOKS = /^\s*(?:(?:cd|Set-Location)[^;]*;\s*)?(?:Get-\w+|Test-Path|ls|dir|cat|type|gci|Select-String|Resolve-Path|where\.exe)\b(?!.*\|\s*(?:Remove|Move|Copy|Set|Out)-)[^;]*$/i
+const AUDIT = /\b(?:audit|review|inspect|check|analy[sz]e|go (?:through|over)|look (?:through|over|into))\b/i
 const LIMITS = /\b(?:do not|don['’]?t|never|without)\b[^.;!?\n]*/gi
 
 function text(m) {
@@ -42,6 +50,8 @@ function work(messages, folder) {
   const after = messages.slice(start + 1)
   const results = new Map(after.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))
   const changed = new Map()
+  const facts = []
+  let acted = false
   // A script that crashed calculated nothing, so only a finished one counts as proof.
   let ran = false
   let tried = false
@@ -57,6 +67,10 @@ function work(messages, folder) {
       changed.set(file, [...(changed.get(file) || []), ...(name === 'edit' ? [input] : [])])
     } else if (fixes.has(name)) {
       tried = true
+      acted ||= name === 'run_python' || !LOOKS.test(String(parse(call.function.arguments).command ?? ''))
+      const report = /"fileChanges":(\[(?:"(?:[^"\\]|\\.)*",?)*\])/.exec(said)
+      if (report) facts.push(...parse(report[1]))
+      else if (name === 'run_python') facts.push('A script ran and changed no files.')
       if (/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]/i.test(said)) {
         const input = parse(call.function.arguments)
         failed = `${String(input.code ?? input.command ?? '').slice(0, 2500)}\n\nError:\n${said.slice(-1200)}`
@@ -67,9 +81,9 @@ function work(messages, folder) {
     }
   }
   // A follow-up such as "do the same for the other page" only makes sense with what came before it.
-  const before = messages.slice(0, start).filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).slice(-2).map((m) => text(m).split('\n\nProject location check. ')[0].slice(0, 700))
-  const ask = text(messages[start]).split('\n\nProject location check. ')[0]
-  return { ask, before, changed, ran, tried, failed }
+  const before = messages.slice(0, start).filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).slice(-2).map((m) => typed(text(m)).slice(0, 700))
+  const ask = typed(text(messages[start]))
+  return { ask, before, changed, ran, tried, failed, facts, acted }
 }
 function leftovers(file, now, pairs, folder) {
   return pairs.flatMap((p, at) => {
@@ -87,9 +101,10 @@ function unproven(now, known) {
   return [...new Set(found)].slice(0, 8)
 }
 // For the person: a renamed word that is still in a changed file. A fact, not a judgement.
-function notice(messages, folder) {
+function notice(messages, folder, said = '') {
   const done = folder && work(messages, folder)
   if (!done) return ''
+  const open = actions.unfinished(said, done.failed)
   const seen = new Set()
   for (const [file, pairs] of done.changed) {
     const now = pairs.length ? load(file) : undefined
@@ -97,7 +112,7 @@ function notice(messages, folder) {
     for (const { words, rows, name } of leftovers(file, now, pairs, folder))
       if (!/\d/.test(words) && rows.length <= 5) seen.add(`"${words}" is still in ${name}: ` + rows.map((r) => '`' + r.trim().slice(0, 120).replaceAll('`', "'") + '`').join(', '))
   }
-  return seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : ''
+  return seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') + open : open
 }
 function written(file, since) {
   try {
@@ -129,7 +144,7 @@ function question(messages, folder, turn, said = '') {
   if (!folder || !turn || (turn.finalChecks || 0) > ROUNDS || turn.userDenied || turn.skippedQuestion) return ''
   const done = work(messages, folder)
   if (!done) return ''
-  const { ask, changed, ran, tried, failed } = done
+  const { ask, changed, ran, tried, failed, facts, acted } = done
   // One more round when a correction itself crashed.
   if (!ask || ask.length > 6000 || ((turn.finalChecks || 0) >= ROUNDS && !failed)) return ''
   const again = failed ? '\nThis script failed. Do not repeat it as it is. Find the cause of the error and run a corrected one:\n' + failed : ''
@@ -149,6 +164,11 @@ function question(messages, folder, turn, said = '') {
     return `The request asks for ${missing.join(', ')}, but that file does not exist yet, so the work is not done.` +
       (shown ? '\nThe last script printed:\n' + shown.slice(0, 1500) : '') +
       '\nCreate the file now with a tool call. Use the exact names and format from the request. Every calculated value must come from a script, not from a guess.' + again
+  }
+  if (!changed.size && acted && DO.test(ask.replace(LIMITS, '')) && !ADVICE.test(ask) && !named.some((f) => fs.existsSync(path.resolve(folder, f)))) {
+    const found = actions.doubt({ ask, facts, folder, places: turn.places, since: turn.at, failed })
+    if (!found) return ''
+    return (found.sure ? SURE : '') + found.text + again
   }
   if (!changed.size) {
     // A script may have printed the right result without saving it.
@@ -204,23 +224,50 @@ function question(messages, folder, turn, said = '') {
 // A long job can end too early: the model stops between two steps, or forgets the file it was asked
 // for after its older steps became notes. Then the chat itself has to go on, with everything it knows.
 const MORE = 12
+// File content in an answer that no tool ever showed. The model has written what such a file usually holds.
+function invented(said, messages, turn) {
+  if (!said || !turn?.ids?.size) return false
+  const flat = (s) => s.replace(/\\r?\\?n|\\"|["'`\s\\]+/g, ' ')
+  let known
+  for (const [, kind, body] of said.matchAll(/```([\w-]*)[^\n]*\n([\s\S]*?)```/g)) {
+    if (!/^(?:|csv|tsv|json|txt|text|xml|ya?ml|ini|log)$/i.test(kind)) continue
+    const rows = body.split('\n').map((r) => flat(r).trim()).filter((r) => r.length >= 6 && /[,:|\t=\d]/.test(r))
+    if (rows.length < 2) continue
+    known ??= flat(messages.map((m) => text(m) + ' ' + (m.tool_calls || []).map((c) => c.function?.arguments).join(' ')).join('\n'))
+    if (rows.filter((r) => known.includes(r)).length < rows.length / 2) return true
+  }
+  return false
+}
 async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion || (turn.resumes || 0) >= MORE) return null
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   if (start < 0) return null
-  const ask = text(body.messages[start]).split('\n\nProject location check. ')[0]
+  const ask = typed(text(body.messages[start]))
+  if (!turn.toldInvented && invented(said, body.messages, turn)) {
+    turn.toldInvented = true
+    const request = {
+      ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 1024, 1024),
+      messages: [...sent.messages, { role: 'user', content: '<system-reminder>Your answer was going to show file content that no tool has returned, so it would be made up. Read the real file now with a tool call. Then answer again and show only what it really contains.</system-reminder>' }],
+    }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
+    const reply = await engine.json('/v1/chat/completions', request, signal)
+    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+  }
   if (ADVICE.test(ask)) return null
   const missing = intel.requestedFiles(ask).filter((f) => !fs.existsSync(path.resolve(folder, f)))
   const stopped = /^(?:(?:now|next|then|ok(?:ay)?)[,.]? )?(?:(?:let me|i(?:'ll| will| am going to)) (?:now |next |then )?\w+|(?:reading|opening|checking|writing|creating|running|searching|continuing)\b)[^\n]{0,160}[.:…]?$/i.test(String(said || '').trim())
   // The notes know which listed files were never opened. Say so once, before the job counts as done.
-  const unread = !missing.length && !turn.toldUnread ? require('./job-notes.cjs').neverOpened(sent.messages) : []
+  const notes = require('./job-notes.cjs')
+  const review = AUDIT.test(ask) && /\b(?:folder|directory|project|repo\w*|codebase|files|everything)\b/i.test(ask)
+  const unread = missing.length || turn.toldUnread ? [] : [...new Set([...notes.neverOpened(sent.messages), ...(review ? notes.onlyListed(body.messages.slice(start)) : [])])]
   if (!unread.length && (!missing.length || !(turn.resumed || stopped))) return null
   // Stop when a round brought nothing new.
   const seen = turn.ids?.size || 0
   if (!unread.length && turn.resumes && seen <= turn.resumedAt) return null
   if (unread.length) turn.toldUnread = true
   // "Every report" leaves no choice when some were read and others not.
-  const needed = unread.length && /\b(?:every|all|each)\b/i.test(ask)
+  const needed = unread.length && (review || /\b(?:every|all|each)\b/i.test(ask))
   const messages = [
     ...sent.messages,
     ...(said?.trim() ? [{ role: 'assistant', content: said.trim().slice(0, 1200) }] : []),
@@ -256,7 +303,7 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
           (!ask.startsWith('No file was changed') && said?.trim() && said.length <= 1500 ? 'The person was already told:\n<told>\n' + said.trim() + '\n</told>\nA question in the request is answered there. Never write such an answer into a file unless the request asks for that. ' : '') + ask,
       },
     ],
-    tool_choice: 'auto',
+    tool_choice: ask.startsWith(SURE) ? 'required' : 'auto',
     parallel_tool_calls: false,
     stream: false,
     temperature: 0,

@@ -298,7 +298,7 @@ function register(ctx, defineTool) {
           if (file && /[\\/]/.test(file) && !path.isAbsolute(file))
             file = path.resolve(exec.agent?.session?.header?.cwd || process.cwd(), file)
           if (['undo', 'rollback', 'revert'].includes(act)) act = file ? 'undo_file' : 'undo_last'
-          return localTools.workspaceUndo(sid, { ...args, action: act, ...(file ? { file } : {}) })
+          return localTools.workspaceUndo(sid, { cwd: exec?.agent?.session?.header?.cwd || '', ...args, action: act, ...(file ? { file } : {}) })
         } catch (e) {
           return { error: String(e.message || e) }
         }

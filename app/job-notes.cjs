@@ -250,6 +250,21 @@ function neverOpened(messages) {
   const opened = messages.slice(at + 1).flatMap((m) => m.tool_calls || []).map((c) => String(c.function?.arguments || '').replace(/\\+/g, '/').toLowerCase()).join('\n')
   return row.slice(LEFT.length).split(LINK).map((s) => s.trim()).filter((s) => s && !/^and \d+ more$/.test(s) && !opened.includes(s.replaceAll('\\', '/').split('/').at(-1).toLowerCase()))
 }
+// A review that only looked at names has not reviewed anything. These text files were listed and never opened.
+function onlyListed(messages) {
+  const said = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
+  const results = new Map(messages.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, said(m)]))
+  const calls = messages.flatMap((m) => m.tool_calls || [])
+  const listed = calls.filter((c) => c.function?.name === 'glob').flatMap((c) => (results.get(c.id) || '').split(/\r?\n/)).map((s) => s.trim())
+    .filter((s) => /\.(?:txt|md|json|jsonc|csv|tsv|py|jsx?|cjs|mjs|tsx?|html?|css|xml|ya?ml|ini|toml|ps1|sh|bat|cmd|sql|java|cs|cpp|c|h|go|rs|php|rb|docx|pdf|xlsx|env|cfg|conf)$/i.test(s) && !/[\\/](?:node_modules|\.git|dist|build|__pycache__)[\\/]/.test(s))
+  const files = [...new Set(listed)]
+  if (!files.length || files.length > 30) return []
+  const others = calls.filter((c) => !['glob', 'grep'].includes(c.function?.name)).map((c) => String(c.function?.arguments || ''))
+  // A script that walks the folder and opens files has read them all.
+  if (others.some((a) => /walk\(|glob\(|listdir\(|iterdir\(|Get-ChildItem|gci\b/i.test(a) && /\bopen\(|read_text|read_bytes|Get-Content|\bcat\b/i.test(a))) return []
+  const opened = others.join('\n').replace(/\\+/g, '/').toLowerCase()
+  return files.filter((f) => !opened.includes(f.replaceAll('\\', '/').split('/').at(-1).toLowerCase()))
+}
 // ask({ system, user, max }) returns the model's text. keep(text) saves a file and returns its path.
 async function compact(messages, { request = '', capacity = 32768, ask, keep = () => '' }) {
   const state = collect(messages, request)
@@ -297,4 +312,4 @@ async function compact(messages, { request = '', capacity = 32768, ask, keep = (
     ...(record.length && request.trim() ? [FOR + JSON.stringify(opening(request))] : []),
   ].join('\n')
 }
-module.exports = { neverOpened, take, clean, compact, collect, parts, show, grounded, progress }
+module.exports = { onlyListed, neverOpened, take, clean, compact, collect, parts, show, grounded, progress }
