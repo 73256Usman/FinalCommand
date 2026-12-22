@@ -104,13 +104,16 @@ function forModel(messages, folder, turn) {
     const value = m.role === 'tool' ? text(m) : undefined
     if (again.has(m)) return { ...m, content: value + again.get(m) }
     if (value === undefined || !/^(?:<path>|The file )/.test(value)) return m
-    const shown = brief(keep ? value : plain(value))
+    const shown = flat(brief(keep ? value : plain(value)))
     return shown === value ? m : { ...m, content: typeof m.content === 'string' ? shown : [{ ...m.content[0], text: shown }, ...m.content.slice(1)] }
   })
 }
 
+// A picture written into a page as text costs thousands of tokens and tells nothing.
+const flat = (s) => s.replace(/[A-Za-z0-9+/=]{400,}/g, (m) => /[a-z]/.test(m) && /[A-Z]/.test(m) && /\d/.test(m) ? `[${m.length} characters of data left out]` : m)
 const LIMIT = 1600
 function clip(value) {
+  value = flat(value)
   return value.length <= LIMIT ? value : value.slice(0, LIMIT * 0.6) + '\n[…]\n' + value.slice(-LIMIT * 0.4)
 }
 // After an edit: the changed places with the lines around them.

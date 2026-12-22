@@ -66,7 +66,7 @@ def _show_values():
         def nothing():
             import fc_joins
 
-            said = seen.missed() + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
+            said = seen.missed() + seen.skipped() + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
             if told[0].count("\n") > 2:
                 import fc_typed
 
@@ -85,6 +85,10 @@ def _show_values():
         if entry and os.path.isfile(entry):
             with open(entry, encoding="utf-8-sig", errors="replace") as f:
                 told = (f.read(), vars(sys.modules["__main__"]))
+            if re_run(entry):
+                import fc_names
+
+                fc_names.supply(told[0], told[1])
             fc_branches.watch({entry, sys.argv[0], os.path.realpath(entry)}, fc_sums.watched(told[0]) if "*" in told[0] else None)
     except Exception:
         pass
@@ -142,6 +146,12 @@ def _show_values():
 
 
 _WROTE = {}
+
+
+def re_run(entry):
+    """A script of one step, not a file of the person that has to run without this help elsewhere."""
+    name = os.path.basename(entry)
+    return name.startswith("run-") and len(name) == 43 and os.path.basename(os.path.dirname(entry)) == "py"
 
 
 def _keep_files():

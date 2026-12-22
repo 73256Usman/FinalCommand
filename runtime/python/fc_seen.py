@@ -170,6 +170,8 @@ def _page(path):
 
         if not re.match(r"(?i)[a-z][a-z0-9+.-]*:|//|/", link) and "{" not in link and not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(path)), unquote(link))):
             lost.append(link)
+    if "\0" in text:
+        return "holds the bytes of a picture or program in the middle of the text, so no browser and no tool can read it. Show a picture with <img src='name.png'> and leave its bytes out"
     said = [f"{len(tables)} table{'s' if len(tables) != 1 else ''}" + (f" with {', '.join(map(str, tables[:6]))} rows" if tables else ""), f"{len(re.findall(r'(?i)<(?:img|svg|canvas)', bare))} pictures"]
     if lost:
         said.append(f"NOT there: {', '.join(lost[:5])}, which the page needs beside it")
@@ -258,7 +260,12 @@ def lost(old, new):
     return f" (LOST {' and '.join(said)}. pandas writes a new workbook. To change an existing one: wb = openpyxl.load_workbook(path), set the cells, wb.save(path). The old file is in workspace_undo.)"
 
 
-_TRIED = {}
+_TRIED, _AMOUNTS = {}, {}
+
+
+def re_amount(pattern):
+    """A pattern without a group that is meant for numbers with separators."""
+    return ("\\d" in pattern or "0-9" in pattern) and ("." in pattern.replace("\\.", ".") or "," in pattern) and "{4}" not in pattern
 
 
 def watch_patterns():
@@ -270,9 +277,12 @@ def watch_patterns():
         def call(pattern, *args, **more):
             out = real(pattern, *args, **more)
             try:
-                if isinstance(pattern, str) and "(" in pattern and sys._getframe(1).f_globals.get("__name__") == "__main__":
+                bare = isinstance(pattern, str) and "(" not in pattern
+                if bare and (name == "fullmatch" or not re_amount(pattern)):
+                    return out
+                if isinstance(pattern, str) and sys._getframe(1).f_globals.get("__name__") == "__main__":
                     string = args[0] if args else more.get("string")
-                    it = _TRIED.setdefault(pattern, [0, False, []])
+                    it = (_AMOUNTS if bare else _TRIED).setdefault(pattern, [0, False, []])
                     it[0] += 1
                     if out:
                         it[1] = True
@@ -299,6 +309,19 @@ def _hollow(value, depth=0, left=None, blank=False):
     if left[0] < 0 or depth > 3 or not isinstance(value, (list, tuple, dict)):
         return 0
     return sum(_hollow(x, depth + 1, left, blank) for x in (value.values() if isinstance(value, dict) else value))
+
+
+def skipped():
+    """Numbers that a pattern could not read while it read others. The rows behind them are gone without a word."""
+    out = []
+    for pattern, (times, hit, texts) in [*_TRIED.items(), *_AMOUNTS.items()]:
+        bare = re.sub(r"\\[a-zA-Z]|\(\?P?<\w+>|\[[^\]]*\]", " ", pattern)
+        if not hit or not texts or re.search(r"[^\W\d_]{2,}", bare) or not ("\\d" in pattern or "0-9" in pattern):
+            continue
+        cells = [t.strip() for t in texts if len(t) < 40 and re.fullmatch(r"[^\w\d]*\d[\d.,' \u00a0\u202f]*[^\w\d]*\w{0,3}", t.strip())]
+        if cells and len(cells) < times:
+            out.append(f"The pattern {pattern!r} could not read {len(cells)} of {times} values, for example {', '.join(map(repr, list(dict.fromkeys(cells))[:3]))}. Such rows are missing from every sum and list of this script. Read all of them the same way and run it again.")
+    return out[:2]
 
 
 def _partly():
@@ -483,8 +506,25 @@ def _elsewhere(name):
 _BYTES = "  A database that came as bytes, for example out of a zip: con = sqlite3.connect(':memory:'); con.deserialize(data)   Then con.execute('SELECT name, sql FROM sqlite_master').fetchall() lists its tables."
 
 
+def _tables(scope):
+    """The tables and columns that the open database really has."""
+    for value in list(scope.values()):
+        link = getattr(value, "connection", value)
+        if type(link).__name__ != "Connection" or type(link).__module__ != "sqlite3":
+            continue
+        try:
+            names = [r[0] for r in link.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%'").fetchall()]
+            shown = ["%s(%s)" % (n, ", ".join(str(c[1]) for c in link.execute('PRAGMA table_info("%s")' % n.replace('"', '""')).fetchall()[:30])) for n in names[:12]]
+        except Exception:
+            continue
+        return ["  The database really has: " + "; ".join(shown)] if shown else ["  This database is empty: it has no table at all. Is the path right? sqlite3.connect makes a new empty file when there is none."]
+    return []
+
+
 def _database(error, line, scope):
-    """sqlite3 or duckdb was given the content of a file, or something else than a path."""
+    """sqlite3 or duckdb was given the content of a file, or something else than a path. Or a name in the query is wrong."""
+    if type(error).__module__ == "sqlite3" and re.search(r"no such (?:column|table)|has no column", str(error)):
+        return _tables(scope)
     if not re.search(r"(?i)sqlite|connect|execut|duckdb", line):
         return []
     for name in dict.fromkeys(re.findall(r"[A-Za-z_]\w*", line)):

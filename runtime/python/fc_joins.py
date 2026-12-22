@@ -45,6 +45,7 @@ def _text(node):
 
 def never(source, scope):
     tree, said, comes = ast.parse(source), [], {}
+    values, again = {}, {}
 
     def loop(target, over):
         names = target.elts if isinstance(target, ast.Tuple) else [target]
@@ -56,12 +57,24 @@ def never(source, scope):
                 comes.setdefault(names[1].id, []).append((name, True))
             elif isinstance(first, ast.Name):
                 comes.setdefault(first.id, []).append((name, False))
+                if over.func.attr == "items" and len(names) == 2 and isinstance(names[1], ast.Name):
+                    values.setdefault(names[1].id, set()).add(name)
         elif isinstance(over, ast.Name) and isinstance(target, ast.Name):
             comes.setdefault(target.id, []).append((over.id, True))
 
     def source_of(node):
         """The name and the keys that this expression runs through."""
         field = None
+        # tenant = data["tenant"] and then paid.get(tenant): the name in between is the same thing.
+        for _ in range(3):
+            if isinstance(node, ast.Name) and len(again.get(node.id, [])) == 1 and node.id not in comes:
+                node = again[node.id][0]
+        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and len(values.get(node.value.id, ())) == 1:
+            name, field = next(iter(values[node.value.id])), _text(node.slice)
+            inner = scope.get(name)
+            if field is None or not isinstance(inner, dict):
+                return None
+            return f"{name}[…][{field!r}]", {v[field] for v in inner.values() if isinstance(v, dict) and isinstance(v.get(field), (str, int, float))}
         if isinstance(node, ast.Subscript):
             node, field = node.value, _text(node.slice)
             if field is None:
@@ -85,6 +98,8 @@ def never(source, scope):
     for node in ast.walk(tree):
         if isinstance(node, (ast.For, ast.comprehension)):
             loop(node.target, node.iter)
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            again.setdefault(node.targets[0].id, []).append(node.value)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             owner = node.func.value.id if isinstance(node.func.value, ast.Name) else None

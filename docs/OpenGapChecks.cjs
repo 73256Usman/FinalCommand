@@ -140,6 +140,44 @@ async function main() {
   assert.match(said, /deck\.pptx \(.*real PowerPoint file.*2 slides/); assert.match(said, /p\.png \(NOT a picture but plain text/); assert.match(said, /c\.ics \(1 entry: 20270101 Oak 1 ends/)
   pass('a new file says what it holds, and a database in bytes is opened the right way')
 
+  // Rows that go missing without an error, and a line that was forgotten.
+  put('own.py', "print(re.sub('a', 'b', 'a'))\n")
+  const [rowsGone, dates, file] = await Promise.all([
+    py("bank = [('ANN LEE', '800,00'), ('BO KIM', '1.275,00'), ('CY FOX', '1.700,00'), ('DI ROE', '900,50')]\nlease = {'A 1': {'who': 'Ann Lee'}, 'A 2': {'who': 'Bo Kim'}, 'A 3': {'who': 'Cy Fox'}}\npaid = {}\nfor n, a in bank:\n    m = re.search(r'-?\\d[\\d.,]*\\.\\d*', a)\n    if m:\n        paid[n] = m.group(0)\nowed = []\nfor unit, row in lease.items():\n    who = row['who']\n    if not paid.get(who):\n        owed.append(unit)\nprint(owed, Path('a/b').name, defaultdict(int)[1], datetime.now().year > 2000)"),
+    py("found = [d for d in ('2026-01-02', '02.01.2026', 'none') if re.search(r'\\d{4}-\\d\\d', d)]\nre2 = {}\nprint(found, datetime.datetime(2026, 1, 2).year)"),
+    runPython({ file: 'own.py', cwd: work, root: work }),
+  ])
+  assert.equal(rowsGone.exitCode, 0, rowsGone.stderr); assert.match(rowsGone.stderr, /could not read 2 of 4 values, for example '800,00', '900,50'/); assert.match(rowsGone.stderr, /paid\.get\(who\) found nothing .*written differently/)
+  assert.equal(dates.exitCode, 0, dates.stderr); assert.equal(dates.stderr.trim(), '')
+  assert.match(file.stderr, /name 're' is not defined/)
+  pass('rows that a pattern skips are named, a lookup through another name too, and a forgotten import costs no step')
+
+  // A piece of the sentence that came along with every value.
+  const { defects } = require('../app/defects.cjs'), bad = (f, s) => { put(f, s); return defects(path.join(work, f)).join() }
+  assert.match(bad('s.csv', 'flat,rent\nThe flat is Oak 1,1\nThe flat is Elm 2,2\nThe flat is Fir 3,3\n'), /"The flat is" before every value of "flat".*such as "Oak 1"/)
+  assert.match(bad('s.json', '{"The flat is Oak 1":1,"The flat is Elm 2":2,"The flat is Fir 3":3}'), /before every key/)
+  assert.equal(bad('s.csv', 'job,cost\nRepair of pump,1\nRepair of door,2\nRepair of roof,3\n'), '')
+  assert.match(bad('s.html', '<p>a</p>\0'), /<img src=/)
+  const t8 = {}, bin = [user('Change b.xlsx'), ...step('edit', { file_path: 'b.xlsx', old_string: 'a', new_string: 'b' }, 'Error: cannot edit "b.xlsx": binary file')]
+  assert.match(last(bin, t8), /openpyxl\.load_workbook/)
+  pass('words that came along with every value are called what they are, and an Office file is not changed as text')
+
+  // A wrong name in a query, and a picture that stands in a page as text.
+  {
+    const [column, empty] = await Promise.all([
+      py("import sqlite3\ncon = sqlite3.connect(':memory:')\ncon.execute('create table people (id, full_name)')\ncur = con.cursor()\ncur.execute('select name from people')"),
+      py("import sqlite3\ndef go():\n    con = sqlite3.connect(':memory:')\n    return con.execute('select * from people').fetchall()\ngo()"),
+    ])
+    assert.match(column.stderr, /really has: people\(id, full_name\)/)
+    assert.match(empty.stderr, /has no table at all/)
+    const feedback = require('../app/file-feedback.cjs'), shot = Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 37) % 251)).toString('base64')
+    const closest = feedback.closest('<h1>Rents</h1>\n<img src="data:image/png;base64,' + shot + '">\n', '<img src="data:image/png;base64,AAAA">\n<h1>Rents</h1>')
+    assert.ok(closest.length < 700 && !closest.includes(shot.slice(0, 200)), closest.slice(0, 300))
+    const view = feedback.forModel([user('Look at p.html'), ...step('read', { file_path: 'p.html' }, '<path>p.html</path>\n<type>file</type>\n<content>\n1: <img src="data:image/png;base64,' + shot + '">\n\n(End of file - total 1 lines)\n</content>')], work, {})
+    assert.match(view.at(-1).content, /\[4000 characters of data left out\]/)
+  }
+  pass('a wrong column is answered with the real ones, and pictures written as text are left out')
+
   // The same idea again and again.
   const t6 = {}, stuck = [user('Read old.db')], fail = (e) => JSON.stringify({ exitCode: 1, stdout: '', stderr: 'Traceback:\r\n' + e + '\r\n' })
   const tries = ['TypeError: a', 'ValueError: b', 'TypeError: c', 'KeyError: d'].map((e) => { stuck.push(...step('run_python', { code: "open('old.db')" }, fail(e))); return /scripts in a row failed at old\.db/.test(last(stuck, t6)) })

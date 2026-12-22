@@ -72,8 +72,22 @@ function split(value, mark) {
   if (cell || row.length) row.push(cell), rows.push(row)
   return rows.filter((r) => r.length > 1 || r[0]?.trim())
 }
+// A zero byte in the middle of text. UTF-16 has them everywhere and is fine.
+const holed = (b) => b.includes(0) && !(b[0] === 0xff && b[1] === 0xfe) && !(b[0] === 0xfe && b[1] === 0xff)
+// "The flat is Alder 3" in every row: a piece of the sentence came along, and no other file knows the thing by that name.
+function carried(values, name) {
+  const all = values.map((v) => String(v ?? '').trim()).filter(Boolean)
+  if (all.length < 3 || all.length < values.length * 0.8 || new Set(all).size < 3) return ''
+  const words = all[0].split(/\s+/)
+  let n = 0
+  while (n < words.length - 1 && all.every((v) => v.split(/\s+/)[n] === words[n] && v.split(/\s+/).length > n + 1)) n++
+  const same = words.slice(0, n).join(' ')
+  if (!/(?:^|\s)(?:is|are|was|were|named|called)$|[:=]$/i.test(same) || all.some((v) => v.length > 90)) return ''
+  return `has the words "${same}" before every ${name}, so it does not match the same thing in other files: keep only the value itself, such as "${words.slice(n).join(' ')}"`
+}
 function gaps(head, rows, id) {
   const out = []
+  head.forEach((name, i) => { const s = carried(rows.map((r) => r[i]), `value of "${name}"`); if (s) out.push(s) })
   head.forEach((name, i) => {
     // A script writes None or nan where it found nothing.
     const bare = rows.filter((r) => r[i] === undefined || r[i] === null || /^\s*(?:None|nan|NaN|NaT|null|undefined)?\s*$/.test(String(r[i])))
@@ -90,12 +104,14 @@ function defects(file, { about = '', twin = '' } = {}) {
     const ext = path.extname(file).slice(1).toLowerCase().replace('jpeg', 'jpg'), real = kind(file)
     if (real === 'empty') return ['is an empty file']
     if (['pdf', 'docx', 'pptx', 'xlsx', 'png', 'jpg', 'zip'].includes(ext) && real !== ext) return [`is really ${SAID[real]} and not ${SAID[ext]}, so no program can open it under this name`]
+    if (/^html?$/.test(ext) && /^(?:other|text)$/.test(real) && holed(fs.readFileSync(file))) return ['holds the bytes of a picture or program in the middle of its text, so nothing can read it: show a picture with <img src="name.png">']
     if (/^(?:csv|tsv|json|md|txt|html?|xml|ics)$/.test(ext) && real !== 'text') return [`is really ${SAID[real]} and no text`]
     if (ext === 'json' || ext === 'csv' || ext === 'tsv') {
       const value = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
       if (ext === 'json') {
         let data
         try { data = JSON.parse(value) } catch (e) { return [`is not valid JSON (${e.message.slice(0, 100)})`] }
+        if (data && typeof data === 'object' && !Array.isArray(data)) { const s = carried(Object.keys(data), 'key'); if (s) return [s] }
         const list = Array.isArray(data) ? data : data && typeof data === 'object' ? Object.values(data).find((x) => Array.isArray(x) && x.length > 2) : null
         if (list?.every((x) => x && typeof x === 'object' && !Array.isArray(x)) && !BLANK.test(about)) {
           const head = [...new Set(list.flatMap(Object.keys))].slice(0, 60)

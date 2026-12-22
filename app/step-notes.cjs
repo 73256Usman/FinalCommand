@@ -305,6 +305,11 @@ function annotate(messages, turn, folder) {
           note += `\nThis file was read in ${n} pieces now. To find a place in it use grep with a word on this file${require('./document-search.cjs').OPENS.test(key) ? ', or doc_analytics extract_doc with find or pages' : ''}. To take the same facts from all of it use run_python.`
       }
     }
+    if (bad && /^(?:read|edit|write)$/.test(f?.name) && /: binary file/.test(said)) {
+      const kind = path.extname(String(input.file_path || '')).toLowerCase()
+      const way = { '.xlsx': 'openpyxl: wb = openpyxl.load_workbook(path), set the cells, wb.save(path)', '.docx': 'python-docx: d = Document(path), change d.paragraphs and d.tables, d.save(path)', '.pptx': 'python-pptx: p = Presentation(path), change the shapes, p.save(path)', '.pdf': 'the script that made it: correct its input and make the PDF anew' }[kind]
+      note += way ? `\nThis tool only changes plain text. Change ${base(input.file_path)} with run_python and ${way}.` : !/^\.(?:html?|csv|tsv|json|md|txt|xml|svg|css|js|py|ics)$/.test(kind) ? '' : `\n${base(input.file_path)} holds bytes that are no text. If a script of this job wrote it, correct that script: text goes in as text, and a picture is only named by its path.`
+    }
     if (/Author identity unknown|unable to auto-detect email address/i.test(said))
       note += `\nNo name for commits is set on this PC. Do not make one up. Use the Windows name, for this repository only: git config user.name "${me()}" and git config user.email "${me().replace(/[^\w.-]+/g, '.')}@localhost". Mention it in your reply, so that it can be changed.`
     if (turn) {

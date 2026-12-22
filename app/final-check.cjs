@@ -149,7 +149,7 @@ function explain(messages, turn) {
   return messages.map((m) => {
     // Its earlier "Done" is no longer true. Left in place, the model tends to undo the correction to match it.
     if (m.role === 'assistant' && m.tool_calls?.some((c) => ids.has(c.id)))
-      return { ...m, content: 'I compared the result with the request. Something was missing, so I correct it now.' }
+      return { ...m, content: '' } // Any sentence here turns up again in the final answer.
     if (m.role !== 'tool' || !ids.has(m.tool_call_id)) return m
     const note = '\nThis change came from a check of the result against the request: something had been missed. Keep it. Finish with a short answer that describes the files as they are now.'
     return { ...m, content: typeof m.content === 'string' ? m.content + note : [...(m.content || []), { type: 'text', text: note }] }
@@ -417,7 +417,7 @@ async function checkLong(engine, body, sent, { folder, turn, signal, measure, ca
       ...body,
       messages: [
         ...sent.messages.slice(0, sent.messages[0]?.role === 'system' ? 1 : 0),
-        { role: 'user', content: `Another assistant works on a long request. You check one of its results, ${q.file}, and correct it if needed.\nThe request says about it:\n<request>\n${q.parts.join('\n\n')}\n</request>\n${q.file} now contains:\n<file>\n${q.value}\n</file>${q.facts}\n${q.others ? `The other results of the same job, as the app has counted them:\n<others>\n${q.others}\n</others>\n` : ''}Compare the file with each point of the request: name and order of the fields, units and formats, the number of entries, nothing empty or invented. You see only the parts of the request about this file, so something that you cannot judge is no mistake. If something is wrong or missing, fix it now with one tool call that takes the values from the sources. If all of it is right, reply only: OK` },
+        { role: 'user', content: `Another assistant works on a long request. You check one of its results, ${q.file}, and correct it if needed.\nThe request says about it:\n<request>\n${q.parts.join('\n\n')}\n</request>\n${q.file} now contains:\n<file>\n${q.value}\n</file>${q.facts}${/\.(?:xlsx|docx|pptx|pdf)$/i.test(q.file) ? '\nThis is its text only. edit and write cannot change such a file, run_python can.' : ''}\n${q.others ? `The other results of the same job, as the app has counted them:\n<others>\n${q.others}\n</others>\n` : ''}Compare the file with each point of the request: name and order of the fields, units and formats, the number of entries, nothing empty or invented. You see only the parts of the request about this file, so something that you cannot judge is no mistake. If something is wrong or missing, fix it now with one tool call that takes the values from the sources. If all of it is right, reply only: OK` },
       ],
       // What the app has proven is no matter of opinion. The first look has to act on it.
       tool_choice: q.proven ? 'required' : 'auto', parallel_tool_calls: false, stream: false, temperature: 0,
