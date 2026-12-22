@@ -509,6 +509,7 @@ function register(ctx, defineTool) {
         plan: string('Plan name for plan_tracker.', false),
         goal: string('Plan goal for plan_tracker create.', false),
         steps: { type: 'array', description: 'List of step titles for plan_tracker create.' },
+        title: string('Step title for plan_tracker add_step.', false),
         step: { type: 'number', description: '1-based step number for plan_tracker update_step.' },
         status: string('Step status (pending, in_progress, done, blocked) for plan_tracker update_step.', false),
         notes: string('Optional notes for plan_tracker.', false),
