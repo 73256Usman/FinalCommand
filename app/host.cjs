@@ -12,6 +12,10 @@ const {
 } = require('electron')
 const fs = require('node:fs'),
   path = require('node:path')
+// When each part of the start was done, in ms since the program was opened. One line per start in the log.
+const marks = {}
+const mark = (name) => (marks[name] ??= Math.round(process.uptime() * 1000))
+mark('code')
 const { Engine, at, models, ram, contextFor } = require('./engine.cjs')
 const { Bridge } = require('./provider.cjs')
 const modelLibrary = require('./model-library.cjs').active
@@ -287,6 +291,7 @@ if (!app.requestSingleInstanceLock()) {
     const selModel = sel ? models.find((m) => m.id === sel.id) : models[0]
     options.ctx = contextFor(hardware, selModel)
     engine.state.hardware = hardware
+    mark('hardware')
     publish()
     bridge = new Bridge(engine, (id) => ({ ...options, mode: modes.get(id) || 'chat' }), home, work)
     turns.clear()
@@ -376,6 +381,7 @@ if (!app.requestSingleInstanceLock()) {
       proc.stderr.on('data', read)
     })
     if (id !== bootId || closed) return
+    mark('harness')
     origin = new URL(url).origin
     view = new WebContentsView({
       webPreferences: {
@@ -422,12 +428,15 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.on('workspace-ready', notice)
     })
     await wc.loadURL(url)
+    mark('page')
     if (id !== bootId || closed) return
     await wc.insertCSS(fs.readFileSync(at('app', 'workspace.css'), 'utf8'))
     hue = ''
     const loaded =
       options.autoLoad && catalog.length ? engine.load(options).catch(() => {}) : Promise.resolve()
+    void loaded.then(() => mark('model'))
     await ready
+    mark('chat')
     if (closed || id !== bootId || last) return
     await Promise.race([
       loaded,
@@ -439,6 +448,10 @@ if (!app.requestSingleInstanceLock()) {
     enter = null
     if (closed || id !== bootId || last) return
     show = online = true
+    if (!marks.open) {
+      mark('open')
+      void loaded.then(() => require('./logger.cjs').logEvent('app_start', marks))
+    }
     void checkAccount()
     size()
     publish()
@@ -1150,6 +1163,7 @@ if (!app.requestSingleInstanceLock()) {
       win.on('closed', () => app.quit())
       await win.loadFile(at('app', 'bar.html'))
       win.show()
+      mark('window')
       repaint()
       setInterval(() => {
         if (!closed) {
