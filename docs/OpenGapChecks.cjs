@@ -178,6 +178,21 @@ async function main() {
   }
   pass('a wrong column is answered with the real ones, and pictures written as text are left out')
 
+  // The finished numbers against the rows they came from, whatever the script looks like.
+  {
+    for (let w = 1; w < 4; w++) put('shift' + w + '.csv', 'name,hours,rate\n' + ['Ada', 'Bo', 'Cleo', 'Dan'].map((n, i) => n + ',' + (20 + w * 3 + i) + ',' + (30 + w * 5 - i * 2)).join('\n') + '\n')
+    const read = "import csv, glob\nt = {}\nfor f in sorted(glob.glob('shift*.csv')):\n    for row in csv.reader(open(f)):\n        if row[0] == 'name': continue\n        old = t.get(row[0], (0, 0, 0))\n        h, r = int(row[1]), int(row[2])\n        t[row[0]] = (old[0] + h, old[1] + r, old[2] + h * r)\n"
+    const [wrongPay, rightPay, renamed] = await Promise.all([
+      py(read + "import operator\nopen('pay1.csv', 'w').write('name,pay\\n' + ''.join(f'{n},{operator.mul(*v[:2])}\\n' for n, v in t.items()))"),
+      py(read + "open('pay2.csv', 'w').write('name,pay,hours\\n' + ''.join(f'{n},{v[2]},{v[0]}\\n' for n, v in t.items()))"),
+      py("p = {}\nfor n, h, r in [('a', 1, 2), ('a', 3, 5), ('b', 2, 2), ('b', 4, 7)]:\n    p.setdefault(n, {'h': 0, 'r': 0})\n    p[n]['h'] += h\n    p[n]['r'] += r\nprint([(n, v['h'] * v['r']) for n, v in p.items()])"),
+    ])
+    assert.match(wrongPay.stderr, /Wrong total in pay1\.csv: pay is the sum of hours times the sum of rate.*is 3150\./)
+    assert.equal(rightPay.stderr.trim(), '')
+    assert.match(renamed.stderr, /multiplies two sums over the same rows/)
+  }
+  pass('a total is checked against its rows, also when the script hides how it was made')
+
   // The same idea again and again.
   const t6 = {}, stuck = [user('Read old.db')], fail = (e) => JSON.stringify({ exitCode: 1, stdout: '', stderr: 'Traceback:\r\n' + e + '\r\n' })
   const tries = ['TypeError: a', 'ValueError: b', 'TypeError: c', 'KeyError: d'].map((e) => { stuck.push(...step('run_python', { code: "open('old.db')" }, fail(e))); return /scripts in a row failed at old\.db/.test(last(stuck, t6)) })

@@ -61,6 +61,31 @@ class _Look(ast.NodeVisitor):
         self.source = source
         self.sums, self.last, self.counts, self.products = {}, {}, set(), []
         self.loops, self.depth, self.tables = [], 0, {}
+        self.other = {}
+
+    def same(self, key):
+        """p of "for n, p in person.items()" is person[n]."""
+        for _ in range(3):
+            real = self.other.get(key[0]) if key else None
+            if not real or len(real) != 1:
+                break
+            key = (*next(iter(real)), *key[1:])
+        return key
+
+    def through(self, target, over):
+        if isinstance(over, ast.Call) and isinstance(over.func, ast.Name) and over.func.id in ("sorted", "list", "reversed") and over.args:
+            over = over.args[0]
+        if not isinstance(over, ast.Call) or not isinstance(over.func, ast.Attribute) or over.func.attr not in ("items", "values"):
+            return
+        base = _key(over.func.value)
+        if over.func.attr == "items":
+            target = target.elts[1] if isinstance(target, ast.Tuple) and len(target.elts) == 2 else None
+        if base and isinstance(target, ast.Name) and base[0] != target.id:
+            self.other.setdefault(target.id, set()).add((*base, "[]"))
+
+    def visit_comprehension(self, n):
+        self.through(n.target, n.iter)
+        self.generic_visit(n)
 
     def text(self, node):
         return " ".join((ast.get_source_segment(self.source, node) or "").split())[:120]
@@ -74,6 +99,8 @@ class _Look(ast.NodeVisitor):
         self.loops = keep
 
     def loop(self, n):
+        if isinstance(n, ast.For):
+            self.through(n.target, n.iter)
         self.loops.append(n)
         self.generic_visit(n)
         self.loops.pop()
@@ -160,7 +187,7 @@ def watched(source):
         look = _look(source)
     except (SyntaxError, ValueError, RecursionError):
         return {}
-    used = {_key(s) for n, _ in look.products for s in (n.left, n.right)}
+    used = {look.same(_key(s)) for n, _ in look.products for s in (n.left, n.right)}
     names = {k[0] for k in used if k}
     for to, rows in look.last.items():
         if to[0] not in names:
@@ -216,7 +243,7 @@ def report(source, scope, seen):
 
 def _judge(look, n, scope):
     a, b = n.left, n.right
-    ka, kb = _key(a), _key(b)
+    ka, kb = look.same(_key(a)), look.same(_key(b))
     fix = "Multiply in every single row and add up the products, then write the result again."
     pair = [(s, look.sums.get(k) or ([(look.text(w[0]), look.text(w[1]))] if (w := _whole(s))[0] else [])) for s, k in ((a, ka), (b, kb))]
     for over, x in pair[0][1]:

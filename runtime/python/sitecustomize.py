@@ -71,6 +71,10 @@ def _show_values():
                 import fc_typed
 
                 said += fc_typed.report(told[0], list(_WROTE))
+            if _WROTE and not any(x.startswith("Wrong total") for x in said):
+                import fc_totals
+
+                said += fc_totals.report(list(_WROTE), list(_READ))
             if said:
                 print(*said, sep="\n", file=sys.stderr)
 
@@ -146,6 +150,7 @@ def _show_values():
 
 
 _WROTE = {}
+_READ = {}
 
 
 def re_run(entry):
@@ -269,6 +274,9 @@ def _keep_files():
             flags = args[2] if len(args) > 2 and isinstance(args[2], int) else 0
             mode = args[1] if isinstance(args[1], str) else ""
             if not (flags & (os.O_TRUNC | os.O_WRONLY | os.O_RDWR) or any(c in mode for c in "wax+")):
+                name = args[0]
+                if isinstance(name, str) and name.lower().endswith((".csv", ".tsv", ".json", ".xlsx")) and len(_READ) < 400:
+                    _READ.setdefault(os.path.abspath(name))
                 return
         state["busy"] = True
         try:
