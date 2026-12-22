@@ -85,6 +85,12 @@ d = Document(); d.add_heading('Summary', 1); d.add_heading('Sales', 1); d.add_pa
   ]) assert.match((await L.runPython({ code, cwd: path.join(home, 'work') })).stderr, want)
   assert.doesNotMatch((await L.runPython({ code: "row = {'a': 5}\nprint(row['zzz'])", cwd: path.join(home, 'work') })).stderr, /is written/)
   pass('a guessed column name is shown beside the real one')
+  const mode = /open\([^\n]*\) without a mode only reads\. To write the file: open\([^\n]*, "w"/
+  for (const code of ["import json\njson.dump({'a': 1}, open('new.json'), indent=2)", "import json\nwith open('new.json') as f:\n    json.dump({'a': 1}, f)", "open('new.txt').write('x')", "import csv\nf = open('new.csv', newline='')\ncsv.writer(f).writerow([1])", "from pathlib import Path\nopen('old.txt', 'w').close()\nwith open(Path('old.txt')) as f:\n    f.write('x')"])
+    assert.match((await L.runPython({ code, cwd: path.join(home, 'work') })).stderr, mode, code)
+  for (const code of ["print(open('none.csv').read())", "import json\nd = json.load(open('none.json'))\njson.dump(d, open('out.json', 'w'))", "with open('no/such/out.txt', 'w') as f:\n    f.write('x')"])
+    assert.doesNotMatch((await L.runPython({ code, cwd: path.join(home, 'work') })).stderr, /only reads/, code)
+  pass('a file opened only for reading is named as the reason')
   const seen = [{ role: 'user', content: [{ type: 'text', text: 'What does it say?' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,' + fs.readFileSync(path.join(home, 'work/p.png')).toString('base64') } }] }]
   await vision.inWords(seen, 'the computer has too little free memory for it right now')
   assert.ok(seen[0].content.every((p) => p.type === 'text'))

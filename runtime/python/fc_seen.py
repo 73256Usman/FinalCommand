@@ -804,6 +804,29 @@ def _list_as_text(error, line, scope):
     return []
 
 
+def _reads_only(error, line):
+    """json.dump(x, open("new.json")) opens for reading. "No such file" sends the model looking for a file that it should make."""
+    if not (isinstance(error, FileNotFoundError) or "not writable" in str(error)):
+        return []
+    try:
+        with open(sys.argv[0], encoding="utf-8") as script:
+            source = script.read()
+    except (OSError, IndexError, ValueError):
+        return []
+    opened = r"\bopen\(((?:[^()\n]|\([^()\n]*\))*)\)"
+    for found in re.finditer(opened, line if "open(" in line else source):
+        inner = found[1]
+        if re.search(r"""(?:,\s*|mode\s*=\s*)[rbf]*["'][rbt]*[wax+]""", inner):
+            continue
+        before, after = found.string[: found.start()].rsplit("\n", 1)[-1], found.string[found.end():]
+        name = re.match(r"\s*as\s+(\w+)", after) or re.search(r"(\w+)\s*=\s*$", before)
+        uses = rf"\bdump\([^\n]*,\s*{name[1]}\b|\b{name[1]}\.write|\b[wW]riter\(\s*{name[1]}\b|\bfile\s*=\s*{name[1]}\b" if name else ""
+        if re.search(r"\bdump\([^\n]*,\s*$|[wW]riter\(\s*$|\bfile\s*=\s*$", before) or re.match(r"\.write", after) or (uses and re.search(uses, source)):
+            first = re.split(r",(?![^(]*\))", inner)[0].strip()
+            return [f'  open({first}) without a mode only reads. To write the file: open({first}, "w", encoding="utf-8")']
+    return []
+
+
 def _names(error, line, scope):
     """Which column names differ, in one sentence. A guessed 'Price' for 'price' is mostly corrected in one place only."""
     if not isinstance(error, ValueError) or "not in fieldnames" not in str(error):
@@ -868,7 +891,9 @@ def help_for(error, line, scope):
     out += _names(error, line, scope)
     if isinstance(error, (TypeError, ValueError)) and re.search(r"\bdict\(\s*zip\(", line):
         out.append("  dict(zip(rows)) needs two lists. For rows of pairs write dict(rows).")
-    if isinstance(error, FileNotFoundError) and error.filename:
+    reads = _reads_only(error, line)
+    out += reads
+    if isinstance(error, FileNotFoundError) and error.filename and not reads:
         out += _elsewhere(os.fsdecode(error.filename))
     wanted, where = None, None
     if isinstance(error, AttributeError) and getattr(error, "name", None):
