@@ -222,15 +222,15 @@ def watch_patterns():
         wrap(name)
 
 
-def _hollow(value, depth=0, left=None):
+def _hollow(value, depth=0, left=None, blank=False):
     """How many None stand among the values that the script has collected."""
     left = left if left is not None else [4000]
     left[0] -= 1
-    if value is None:
+    if value is None or (blank and value == "" and depth):
         return 1
     if left[0] < 0 or depth > 3 or not isinstance(value, (list, tuple, dict)):
         return 0
-    return sum(_hollow(x, depth + 1, left) for x in (value.values() if isinstance(value, dict) else value))
+    return sum(_hollow(x, depth + 1, left, blank) for x in (value.values() if isinstance(value, dict) else value))
 
 
 def _partly():
@@ -239,7 +239,7 @@ def _partly():
     if not some:
         return []
     scope = vars(sys.modules["__main__"])
-    if not any(_hollow(v) for k, v in list(scope.items()) if not k.startswith("_") and isinstance(v, (list, dict))):
+    if not any(_hollow(v, blank=True) for k, v in list(scope.items()) if not k.startswith("_") and isinstance(v, (list, dict))):
         return []
     # The text in which most of these searches failed shows best what the script has not thought of.
     count = {}
@@ -249,10 +249,47 @@ def _partly():
     text, patterns = max(count.items(), key=lambda x: len(x[1]))
     near = [(_closest(p, [text]), p) for p in patterns]
     (score, line), pattern = max(near)
+    alike = _alike(pattern, some[pattern][2]) if score < 4 else []
+    if alike:
+        n = len(set(some[pattern][2]))
+        return [f"Some values stayed empty. {pattern!r} found nothing in {n} text{'s' if n > 1 else ''}, but the same kind of value stands there in other words: {' / '.join(map(repr, alike))}. Make the pattern fit these lines too, so that no value is missing."]
     if score < 2:
         return []
     texts = len(set.intersection(*(set(some[p][2]) for p in patterns)))
     return [f"Some values stayed None. {pattern!r} found nothing in {texts} text{"s" if texts > 1 else ""}. The closest line in one of them is: {line!r}. Fit the pattern to that form too, so that no value is missing."]
+
+
+def _group(pattern):
+    """The part in brackets that the script wants to have."""
+    for m in re.finditer(r"(?<!\\)\((?!\?[:=!<])|(?<!\\)\(\?P<\w+>", pattern):
+        depth, i = 1, m.end()
+        while i < len(pattern) and depth:
+            if pattern[i] == "\\":
+                i += 1
+            elif pattern[i] in "()":
+                depth += 1 if pattern[i] == "(" else -1
+            i += 1
+        inner = pattern[m.end() : i - 1]
+        if "\\d" in inner or "[0-9]" in inner:
+            return inner
+    return ""
+
+
+def _alike(pattern, texts):
+    """Lines with a value of the same form, a date or an amount, where the words around it did not fit."""
+    want, out = _group(pattern), {}
+    if not want:
+        return []
+    try:
+        find = re.compile(r"(?<![\w.,-])(?:" + want + r")(?![\w-])")
+        for text in dict.fromkeys(texts):
+            lines = [x.strip() for x in text[:200_000].splitlines() if any(len(m[0]) > 3 for m in find.finditer(x))]
+            # Several lines with such a value leave open which one is meant.
+            if len(lines) == 1:
+                out[re.sub(r"\d", "0", lines[0])] = lines[0][:200]
+    except re.error:
+        return []
+    return list(out.values())[:3]
 
 
 def _closest(pattern, texts):

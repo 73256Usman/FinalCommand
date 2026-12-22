@@ -29,7 +29,7 @@ def _allow_local_imports():
 _REPLACE = {
     "PyPDF2 fitz camelot tabula pdf2image": "pypdf, pdfplumber (tables) and pypdfium2 (pages as pictures)",
     "reportlab weasyprint pdfkit": "fpdf (write PDF files)",
-    "docx2pdf win32com pythoncom comtypes": "the convert_document tool (Word to PDF)",
+    "win32com pythoncom comtypes": "docx (python-docx) to write Word files and docx2pdf to turn them into PDF",
     "pytesseract easyocr rapidocr rapidocr_onnxruntime": "the ocr_page tool",
     "httpx aiohttp urllib2": "requests",
     "seaborn plotly": "matplotlib",
@@ -61,15 +61,26 @@ def _show_values():
 
         import fc_seen as seen
 
+        told = ("", {})
+
         def nothing():
             import fc_joins
 
-            said = seen.missed() + fc_joins.report()
+            said = seen.missed() + fc_joins.report() + fc_branches.report(*told)
             if said:
                 print(*said, sep="\n", file=sys.stderr)
 
         seen.watch_patterns()
         atexit.register(nothing)
+        import fc_branches
+        import fc_files
+
+        fc_files.ready()
+        entry = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0].lower().endswith(".py") else ""
+        if entry and os.path.isfile(entry):
+            with open(entry, encoding="utf-8-sig", errors="replace") as f:
+                told = (f.read(), vars(sys.modules["__main__"]))
+            fc_branches.watch({entry, sys.argv[0], os.path.realpath(entry)})
     except Exception:
         pass
 
@@ -170,6 +181,13 @@ def _keep_files():
                 return path
             return path if near.startswith("..") else near
 
+        real = {}
+        try:
+            import fc_files
+
+            real = fc_files.mend_all([p for p in state["first"] if os.path.isfile(p)])
+        except Exception:
+            pass
         for new, old in moved.items():
             if os.path.lexists(new) and old != new:
                 rows.append(f"moved {short(old)} to {short(new)}")
@@ -198,7 +216,7 @@ def _keep_files():
                     looked += bool(inside)
                 except Exception:
                     pass
-            rows.append(f"{word} {short(path)}{inside}")
+            rows.append(f"{word} {short(path)}" + (f" ({real[path]})" if path in real else "") + inside)
         with open(os.environ["FC_CHANGES"], "w", encoding="utf-8") as f:
             json.dump(rows[:40] + ([f"and {len(rows) - 40} more"] if len(rows) > 40 else []), f)
 
