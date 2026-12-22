@@ -804,6 +804,41 @@ def _list_as_text(error, line, scope):
     return []
 
 
+def _names(error, line, scope):
+    """Which column names differ, in one sentence. A guessed 'Price' for 'price' is mostly corrected in one place only."""
+    if not isinstance(error, ValueError) or "not in fieldnames" not in str(error):
+        return []
+    used = [scope[n] for n in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line)) if n in scope]
+    writer = next((v for v in used if type(v).__name__ == "DictWriter"), None)
+    fields = [str(x) for x in getattr(writer, "fieldnames", None) or []]
+    rows = [v for v in used if isinstance(v, dict)] or next(([r for r in v if isinstance(r, dict)] for v in used if isinstance(v, (list, tuple))), [])
+    if not fields or not rows:
+        return []
+    kinds = {}
+    for number, row in enumerate(rows, 1):
+        kinds.setdefault(tuple(str(k) for k in row), []).append(number)
+    most = max(kinds, key=lambda k: len(kinds[k]))
+    out = [f"  The writer has fieldnames={fields[:40]}, but the rows have {list(most)[:40]}." if set(most) - set(fields) else f"  fieldnames={fields[:40]} fits most rows."]
+    for keys, numbers in kinds.items():
+        if set(keys) != set(most):
+            out.append(f"  Row {numbers[0]}{f' and {len(numbers) - 1} more' if len(numbers) > 1 else ''} has other names: {list(keys)[:40]}.")
+    out.append("  Correct every place: the fieldnames, the rows you add and every later use must have the same names, best list(rows[0]) of the rows that were read.")
+    return out
+
+
+def _spelled(error, names):
+    """'Price' was asked for and 'price' is there."""
+    import difflib
+
+    wanted = error.args[0] if error.args else None
+    if not isinstance(wanted, str):
+        return ""
+    names = [n for n in names if isinstance(n, str)]
+    plain = lambda s: re.sub(r"[\W_]+", "", s).lower()
+    same = [n for n in names if plain(n) == plain(wanted)] or difflib.get_close_matches(wanted, names, 1, 0.75)
+    return f" {wanted!r} is written {same[0]!r} there." if same and same[0] != wanted else ""
+
+
 def help_for(error, line, scope):
     """How the failed function is really called, or which names the object really has."""
     import difflib
@@ -830,6 +865,7 @@ def help_for(error, line, scope):
     out += _list_as_text(error, line, scope)
     out += _unpacked(error, line, scope)
     out += _database(error, line, scope)
+    out += _names(error, line, scope)
     if isinstance(error, (TypeError, ValueError)) and re.search(r"\bdict\(\s*zip\(", line):
         out.append("  dict(zip(rows)) needs two lists. For rows of pairs write dict(rows).")
     if isinstance(error, FileNotFoundError) and error.filename:
@@ -866,9 +902,9 @@ def help_for(error, line, scope):
         for name in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line)):
             value = scope.get(name)
             if type(value).__name__ == "DataFrame":
-                out.append(f"  The columns of {name} are: {list(value.columns)[:40]}, {len(value)} rows")
+                out.append(f"  The columns of {name} are: {list(value.columns)[:40]}, {len(value)} rows.{_spelled(error, list(value.columns)) if isinstance(error, KeyError) else ''}")
             elif isinstance(value, dict) and isinstance(error, KeyError):
-                out.append(f"  The keys of {name} are: {[k for k in list(value)[:30]]}" + (f" and {len(value) - 30} more" if len(value) > 30 else ""))
+                out.append(f"  The keys of {name} are: {[k for k in list(value)[:30]]}" + (f" and {len(value) - 30} more" if len(value) > 30 else "") + ("." + _spelled(error, list(value)) if _spelled(error, list(value)) else ""))
     return out
 
 
