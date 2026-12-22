@@ -1,10 +1,11 @@
-"""Says who is signed in to Windows, and protects or opens data for that person.
+"""Says who is signed in to Windows and which drives exist, and protects or opens data for that person.
 
-One request per line: "who", "Protect <base64>" or "Unprotect <base64>". One base64 line answers
+One request per line: "who", "drives", "Protect <base64>" or "Unprotect <base64>". One base64 line answers
 each, or "!" when Windows refused. The program ends with its input.
 """
 import base64
 import ctypes
+import os
 import sys
 import winreg
 from ctypes import wintypes
@@ -70,6 +71,8 @@ for line in sys.stdin:
         action, _, value = line.strip().partition(" ")
         if action == "who":
             answer = who()
+        elif action == "drives":
+            answer = " ".join(os.listdrives()).encode()
         elif action in ("Protect", "Unprotect"):
             answer = seal(f"Crypt{action}Data", base64.b64decode(value, validate=True))
         else:
