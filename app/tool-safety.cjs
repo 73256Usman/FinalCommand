@@ -3,6 +3,14 @@
 function malformed(args) {
   if (!args || typeof args !== 'object') return false
   // Exempt free-text code/content fields so writing harness/parser code with tool tags isn't falsely blocked.
+  // Text that closes a call it never opened, or opens one without closing it, is a second
+  // request that leaked into the field. Complete examples in documentation and code pass.
+  const leaked = (v) => {
+    if (typeof v !== 'string' || !/<tool_call>\s*<function=/i.test(v)) return false
+    const open = v.search(/<tool_call>/i), close = v.search(/<\/tool_call>/i)
+    return close < 0 ? /^\s*<tool_call>/i.test(v) : close < open && /<\/tool_call>\s*<tool_call>\s*<function=/i.test(v)
+  }
+  if (['content', 'new_string'].some((k) => leaked(args[k]))) return true
   const checked = {}
   for (const [k, v] of Object.entries(args)) {
     if (['content', 'new_string', 'old_string', 'code', 'command'].includes(k)) continue
@@ -151,6 +159,9 @@ function keyOf(call) {
 }
 function remember(state, call, result) {
   const key = keyOf(call)
+  // Every connector reports a declined confirmation with this exact error.
+  if (result?.role === 'tool' && /^\s*\{"error":"Cancelled\. No action was taken\."\}\s*$/.test(String(result.content || '')))
+    state.userDenied = true
   // A command, edit or unknown plugin could change any of the earlier answers.
   if (
     result?.role === 'tool' &&
