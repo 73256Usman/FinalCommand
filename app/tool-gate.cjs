@@ -133,7 +133,7 @@ function encode(p) {
 const done = 'data: [DONE]\n\n'
 async function* gate(
   incoming,
-  { tools = [], insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
+  { tools = [], again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
 ) {
   const output = require('./answer-boundary.cjs')
   const inspect = output.inspector()
@@ -365,7 +365,15 @@ async function* gate(
       }
       if (made?.usage) usage = output.totals(usage, made.usage)
     }
-    if (rescue && !prose && !observed && reason !== 'token limit reached') {
+    if (again && !prose && reason === 'missing answer') {
+      let made
+      try { made = await again() } catch {}
+      const said = made?.choices?.[0]?.finish_reason === 'stop' ? String(made.choices[0].message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim() : ''
+      if (made?.usage) usage = output.totals(usage, made.usage)
+      if (!current()) throw Error('The request ended before recovery.')
+      if (said && !output.invalid(said)) replacement = { text: said }
+    }
+    if (!replacement?.text && rescue && !prose && !observed && reason !== 'token limit reached') {
       try { replacement = await rescue() } catch {}
       if (!current()) throw Error('The request ended before recovery.')
     }

@@ -112,6 +112,15 @@ function named(ask) {
   return words > 1 || (words === 1 && /\S\s*(?:,|;|\band\b|\bbut\b)/i.test(front))
 }
 const LIMIT = -0.28
+// A question about what one short text file says. The app opens it at once, so the model answers from the
+// text and never from the file's size or name.
+const OTHER = /\b(?:rename|delete|remove|move|copy|zip|convert|write|create|save|edit|change|fix|update|add|replace|run|execute|install|send|e-?mail|translate|export|bytes?|kb|mb|file ?size|big is (?:the|this) file|modified|encoding|lines?|rows?)\b/i
+function opens(ask, unread, names, folder) {
+  if (unread.length !== 1 || names.length !== 1 || ask.length > 300 || OTHER.test(ask) || !/\?|\b(?:who|whose|when|where|which|what|whats|how|why|summari[sz]e|tell me|give me|find|does|is|are|was)\b/i.test(ask)) return
+  const file = path.resolve(folder, unread[0])
+  if (!/\.(?:txt|md|log|html?|xml|ya?ml|ini|toml)$/i.test(file)) return
+  try { return fs.statSync(file).size <= 24000 ? unread[0] : undefined } catch {}
+}
 // How sure the model is, read from its own word probabilities in a short answer without its rules and tools.
 // Known facts come out near 0, invented ones clearly lower. Returns undefined when it could not be measured.
 async function certainty(engine, ask, before, signal) {
@@ -158,7 +167,43 @@ function nameCheck(messages, start, ask) {
     messages[i] = { ...m, content: typeof m.content === 'string' ? m.content + add : [...(m.content || []), { type: 'text', text: add }] }
   }
   // An ordinary word that is missing says nothing. A name inside the sentence does.
-  return last.find((w) => /^\p{Lu}/u.test(w) && new RegExp('[\\p{L}\\p{N},"“]\\s*["“]?' + w.replace(/[^\p{L}\p{N}]/gu, '\\$&'), 'u').test(ask)) || ''
+  return last.find((w) => /^\p{Lu}/u.test(w) && new RegExp('[\\p{L}\\p{N},"“]\\s*["“]?' + w.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), 'u').test(ask)) || ''
+}
+// Two words that differ by a slip of the pen.
+function near(a, b) {
+  if (a[0] !== b[0] || Math.abs(a.length - b.length) > 2) return false
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] !== b[j - 1]))
+    row = next
+  }
+  return row[b.length] <= 2
+}
+// People type names in small letters. A word that the model has to spell in pieces, that no page contains
+// and that is no slip of a word on those pages is a name nobody knows.
+async function typedName(messages, start, ask, pieces) {
+  const names = new Map(messages.slice(start).flatMap((m) => (m.tool_calls || []).map((c) => [c.id, c.function?.name])))
+  const pages = messages.slice(start + 1).filter((m) => m.role === 'tool' && /^(?:research_web|web_fetch|web_search)$/.test(names.get(m.tool_call_id) || ''))
+    .map((m) => text(m).replace(/"query"\s*:\s*"(?:[^"\\]|\\.)*"/g, '').replace(/\[Compared with the question:[^\]]*\]/g, '')).join(' ')
+  if (!/"(?:results|title|topic)"/.test(pages)) return ''
+  const seen = [...new Set(letters(pages).match(/[a-z]{4,}/g) || [])]
+  for (const w of missingWords(ask, pages)) {
+    const word = letters(w)
+    if (word.length < 5 || !/^[a-z'’-]+$/.test(word) || seen.some((s) => near(word, s))) continue
+    if ((await pieces(' ' + w)) >= 3) return w
+  }
+  return ''
+}
+// A name that the model has to spell in pieces is one it has hardly ever read. It then has to be much surer
+// of itself, because made-up things sound right to it too.
+const RARE_LIMIT = -0.12
+async function rareName(ask, pieces) {
+  for (const w of missingWords(ask, '')) {
+    const word = /^[\p{Lu}\d]+$/u.test(w) ? w.toLowerCase() : w
+    if (letters(word).length >= 5 && !/^\d/.test(word) && (await pieces(' ' + word)) >= 3) return w
+  }
+  return ''
 }
 // Adds what has to be true before the answer. The result is kept for the whole turn, so later steps see the same text.
 async function prepare({ engine, body, turn, ask, folder, mode, signal, used, selected }) {
@@ -167,6 +212,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   if (start < 0) return
   const first = !body.messages.slice(start + 1).some((m) => m.role === 'tool' || m.role === 'assistant')
   const tools = new Set((body.tools || []).map((t) => t.function?.name))
+  const pieces = async (content) => (await engine.json('/tokenize', { content, add_special: false }, signal))?.tokens?.length || 0
   if (first && turn.truth === undefined && !selected && !(Array.isArray(body.messages[start].content) && body.messages[start].content.some((p) => p.type !== 'text'))) {
     turn.truth = null
     const total = sum(ask)
@@ -176,7 +222,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const known = before.filter((m) => m.role === 'tool' || m.tool_calls).map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n')
       const names = [...new Set([...ask.matchAll(FILE)].map((m) => m[1]))]
       const unread = names.filter((f) => folder && fs.existsSync(path.resolve(folder, f)) && !known.includes(path.basename(f)))
-      if (unread.length && tools.has('read') && !/\b(?:how (?:do|can|would|to)|what (?:would|if))\b/i.test(ask)) turn.truth = { act: true, tool: /\.(?:pdf|docx?|xlsx?|pptx?)$/i.test(unread[0]) ? undefined : 'read' }
+      if (unread.length && tools.has('read') && !/\b(?:how (?:do|can|would|to)|what (?:would|if))\b/i.test(ask)) turn.truth = { act: true, tool: /\.(?:pdf|docx?|xlsx?|pptx?)$/i.test(unread[0]) ? undefined : 'read', open: opens(ask, unread, names, folder) }
     }
     // The model writes down the steps, the app does the arithmetic. A file in the question has its own numbers.
     const cheapest = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
@@ -191,6 +237,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
           turn.truth = { worked: true, note: 'The app calculated this exactly:\n' + made.rows.map((r) => `${r.name} = ${r.how} = ${r.value}`).join('\n') + '\nUse these results where they fit the question, rounded as usual, and never calculate in your head. Check that the steps mean what was asked. If something is missing or a step is wrong, ' + (tools.has('run_python') ? 'calculate it with run_python.' : 'say what is missing.') }
       }
     }
+    // "Text Tomas that I am late": small models take this for a riddle or for a file to write.
+    const wish = !turn.truth && require('./claims.cjs').wish(ask)
+    if (wish) turn.truth = { note: `The person asks you to ${wish}. If one of your tools can really do that, use it. If none can, write what is needed so that it is ready to copy, and say in one sentence that you could not do the last step yourself. Add no address, phone number or other fact about a place or person that you have not looked up.` }
     if (!turn.truth && factual(ask)) {
       // "When did he die?" only makes sense with the answer before it.
       const last = before.filter((m) => (m.role === 'user' && !/^\s*</.test(text(m))) || (m.role === 'assistant' && text(m).trim())).slice(-2).map((m) => ({ role: m.role, content: text(m).slice(0, 400) }))
@@ -201,8 +250,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       if (cheap && (!back || context.length || named(ask))) {
         const at = Date.now()
         const sure = await certainty(engine, ask, context, signal).catch(() => { signal.throwIfAborted() })
-        turn.sure = { value: sure, ms: Date.now() - at }
-        if (sure !== undefined && sure < LIMIT) {
+        const rare = sure !== undefined && sure >= LIMIT && sure < RARE_LIMIT && (await rareName(ask, pieces).catch(() => ''))
+        turn.sure = { value: sure, ms: Date.now() - at, ...(rare ? { rare } : {}) }
+        if (sure !== undefined && (sure < LIMIT || rare)) {
           const web = tools.has('research_web')
           turn.truth = {
             act: web,
@@ -216,9 +266,16 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       }
     }
   }
-  if (turn.sure || turn.truth?.tool === 'research_web' || factual(ask)) turn.unknownName = nameCheck(body.messages, start, ask)
+  if (turn.sure || turn.truth?.tool === 'research_web' || factual(ask)) {
+    turn.unknownName = nameCheck(body.messages, start, ask)
+    if (!turn.unknownName && !first)
+      turn.unknownName = await typedName(body.messages, start, ask, pieces).catch(() => '')
+  }
   if (!turn.truth) return
   if (turn.truth.note) body.messages.splice(start + 1, 0, note(turn.truth.note))
-  if (first && turn.truth.act && tools.size) body.tool_choice = 'required'
+  // Opening the group of web tools is not the look itself.
+  const calls = body.messages.slice(start + 1).flatMap((m) => m.tool_calls || []).map((c) => c.function?.name)
+  const opened = turn.truth.act && turn.truth.tool === 'research_web' && calls.length > 0 && calls.length < 3 && calls.every((n) => n === 'more_tools')
+  if ((first && turn.truth.act && tools.size) || (opened && tools.has('research_web'))) body.tool_choice = 'required'
 }
 module.exports = { missingWords, nameCheck, sum, factual, certainty, prepare, LIMIT }

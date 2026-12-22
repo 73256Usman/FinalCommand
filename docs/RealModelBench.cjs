@@ -381,6 +381,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
     blocked: bridge.problems || [],
     tools: bridge.stats.tools,
     answer: answer.slice(0, 600),
+    ended: answer ? undefined : (err + out).slice(-900),
     ask: String(ask).slice(0, 400),
     sure: [...bridge.turns.values()].at(-1)?.sure,
   }

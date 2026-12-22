@@ -29,11 +29,11 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
   })
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'truth-'))
   fs.writeFileSync(path.join(dir, 'contract.txt'), 'Fee: 10\n')
-  const engine = (p) => ({ calls: 0, async json() { this.calls++; return { timings: { predicted_per_second: 90 }, choices: [{ logprobs: { content: Array(10).fill({ logprob: p }) } }] } } })
+  const engine = (p, pieces) => ({ calls: 0, async json(at) { if (at === '/tokenize') return { tokens: Array(pieces || 1) }; this.calls++; return { timings: { predicted_per_second: 90 }, choices: [{ logprobs: { content: Array(10).fill({ logprob: p }) } }] } } })
   const tool = (name) => ({ type: 'function', function: { name } })
-  const go = async (ask, p, { mode = 'work', before = [], after = [], turn = {}, tools = ['read', 'research_web'] } = {}) => {
+  const go = async (ask, p, { mode = 'work', before = [], after = [], turn = {}, tools = ['read', 'research_web'], pieces } = {}) => {
     const body = { messages: [{ role: 'system', content: 's' }, ...before, { role: 'user', content: [{ type: 'text', text: ask }] }, ...after], tools: tools.map(tool), tool_choice: 'auto' }
-    const e = engine(p)
+    const e = engine(p, pieces)
     await prepare({ engine: e, body, turn, ask, folder: dir, mode, signal: new AbortController().signal, used: 100 })
     return { body, turn, calls: e.calls, said: body.messages.map((m) => (typeof m.content === 'string' ? m.content : m.content[0].text)).join('\n') }
   }
@@ -64,6 +64,41 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       assert.equal((await go('what does nothere.txt say', -0.1)).body.tool_choice, 'auto')
       const before = [{ role: 'user', content: 'read contract.txt' }, { role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'read', arguments: '{"file_path":"contract.txt"}' } }] }, { role: 'tool', tool_call_id: '1', content: 'Fee: 10' }]
       assert.equal((await go('and what is the fee in contract.txt', -0.1, { before })).body.tool_choice, 'auto')
+    })
+    await check('a question about one short text file opens it without the model', async () => {
+      assert.equal((await go('how heavy is it in contract.txt', -0.1)).turn.truth.open, 'contract.txt')
+      for (const ask of ['delete contract.txt', 'how many bytes is contract.txt', 'translate contract.txt', 'how many lines does contract.txt have', 'rename contract.txt to a.txt, what is the result']) assert.equal((await go(ask, -0.1)).turn.truth?.open, undefined, ask)
+    })
+    await check('any sign inside a name is fine', async () => {
+      for (const name of ['Grohul-Stuhiask', "O'Dravik", 'Kel.Vostra', 'Tarn+Weil', 'Bre(n)dak', 'Zu/Lorr', 'Ab*Quil', 'Mor[k]ath', 'Dra\\\\vel', 'Pel$Tor', 'Vi^Karn', 'Sø-Ræn']) {
+        const after = [{ role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'research_web', arguments: '{}' } }] }, { role: 'tool', tool_call_id: '1', content: '{"results":[{"title":"Stokes theorem"}]}' }]
+        const r = await go(`explain the ${name} theorem`, -0.6, { after, pieces: 4 })
+        // Pieces of three letters are no name to look for. What counts is that nothing breaks.
+        if (/^[\p{L}.'+-]+$/u.test(name)) assert.ok(r.turn.unknownName, name)
+      }
+    })
+    await check('a message for somebody else is recognised as a job', async () => {
+      assert.match((await go('text Tomas Paul that i am late', -0.1)).said, /send a message to somebody else/)
+      assert.match((await go('book me a table for two at 8', -0.1)).said, /book, buy, pay/)
+      for (const ask of ['reply with a number', 'what does the text say', 'order the rows by date', 'send me the total']) assert.doesNotMatch((await go(ask, -0.1)).said, /The person asks you to/, ask)
+    })
+    await check('a made-up name in small letters is noticed, a slip of the pen is not', async () => {
+      const found = (ask, title) => ({ after: [{ role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'research_web', arguments: '{}' } }] }, { role: 'tool', tool_call_id: '1', content: JSON.stringify({ query: ask, results: [{ title }] }) }] })
+      const name = async (ask, title, pieces) => (await go(ask, -0.6, { ...found(ask, title), pieces })).turn.unknownName
+      assert.equal(await name('when was the battle of brunthavel and who won it', 'Battle of Bronkhorstspruit won', 4), 'brunthavel')
+      assert.equal(await name('what does the goverment say about enviroment taxes', 'The government taxes the environment', 3), '')
+      assert.equal(await name('who won the election in the province', 'Results by region', 1), '')
+    })
+    await check('a name spelled in pieces needs more certainty', async () => {
+      assert.equal((await go('who won the 1961 Drovkarn medal', -0.19, { pieces: 4 })).body.tool_choice, 'required')
+      assert.equal((await go('who won the 1961 Drovkarn medal', -0.05, { pieces: 4 })).body.tool_choice, 'auto')
+      assert.equal((await go('who won the first world cup', -0.19, { pieces: 1 })).body.tool_choice, 'auto')
+    })
+    await check('opening the web tools is not the look itself', async () => {
+      const turn = {}, open = [{ role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'more_tools', arguments: '{"group":"web"}' } }] }, { role: 'tool', tool_call_id: '1', content: 'open now' }]
+      await go('who was elmar vostrikov-hale', -0.6, { turn, tools: ['read', 'more_tools'] })
+      turn.truth = { ...turn.truth, act: true, tool: 'research_web' }
+      assert.equal((await go('who was elmar vostrikov-hale', -0.6, { turn, after: open, tools: ['read', 'more_tools', 'research_web'] })).body.tool_choice, 'required')
     })
     await check('a sum needs no model', async () => {
       const r = await go('whats 48271 times 9137', -0.6)

@@ -49,7 +49,12 @@ test('What did happen, and what is not a claim, stays word for word', async () =
     ['push the branch and tell me when it is done', [call('git_ops', { action: 'push' }, 'pushed')], 'The branch was pushed.'], ['email the sales numbers to Ida', [wrote], 'In March, 312 orders were paid and 40 were sent back.'],
     ['email the delivery report to Ida', [wrote], '40 parcels in the report were delivered late.'], ['who invented the telephone', [], 'Bell called it the harmonic telegraph.'], ['post the update with gh', [call('pwsh', { command: 'gh issue comment 4 -b "x"' }, 'https://github.com/x')], 'The update was posted.'],
   ]
-  for (const [ask, steps, answer] of cases) for (const size of [1, 13, 900]) assert.equal(await shown(ask, steps, answer, { size }), answer)
+  for (const [ask, steps, answer] of cases) for (const size of [1, 13, 900]) {
+    const out = await shown(ask, steps, answer, { size })
+    assert(out.startsWith(answer), out)
+    // The only thing that may follow is the plain fact, when the answer leaves it out.
+    assert.match(out.slice(answer.length), /^(?:\n\nNothing was sent\. I have no way to do that from here\.)?$/)
+  }
 })
 test('A file that nobody ever saw cannot have been renamed', async () => {
   fs.writeFileSync(path.join(root, 'here.docx'), 'x')
@@ -94,6 +99,39 @@ test('A remark after the letter is about what happened, not part of the letter',
     assert.match(out.slice(letter.length), /^Nothing was sent/, out)
   }
   assert.equal(await shown('email the invoice to Mr Holm', [crash], letter + 'Note: it was not sent, because no mail account is set up.'), letter + 'Note: it was not sent, because no mail account is set up.')
+})
+test('An answer that is silent about a message that was not sent gets one line', async () => {
+  const silent = [
+    ['text Tomas that i am late', [wrote], 'Saved as `note.txt`.'], ['email the plan to Bo', [wrote], 'Here is a short email:\n\nHi Bo,\n\nThe plan is attached.\n\nBest'], ['can you let Priya know', [], ''],
+    ['text Tomas that i am late', [], "I'm not sure what you're asking. Could you clarify?"],
+    ['pay the 90 euro bill from Stromwerk', [wrote], 'The IBAN is DE00 and the amount is 90 euro.'], ['whatsapp my sister that dinner is at 8', [], 'Dinner is at 8, see you there!'], ['hey can you message the team that the build is red', [wrote], 'The build is red.'],
+  ].filter((x) => x[2])
+  for (const [ask, steps, answer] of silent) assert.match(await shown(ask, steps, answer), /\n\nNothing was (?:sent|booked, paid, called or cancelled)\. I have no way to do that from here\.$/, ask)
+  for (const [ask, answer] of [
+    ['reply with only the number', '42'], ['We ordered 411 units at 70.74 each and pay 19% VAT on top. What is the total?', '34,598.23'], ['my team did book a hall and call my boss, whats the cost', '90'], ['order the rows by date', 'Ordered by date.'], ['send me the total', '40'], ['how do i text a group on android', 'Open Messages and pick several people.'], ['write an email to Bo about the plan', 'Subject: Plan\n\nHi Bo'],
+    ['send the output to a file', 'Done, see out.txt.'], ['what does the message in log.txt say', 'Disk full.'], ['text the size of the title in 14px', 'The title is 14px now.'], ['call parse() twice', 'It returns 4.'], ['text Tomas that i am late', 'I cannot send texts. Copy this: "Running late."'], ['tell me about the Hanse', 'A league of towns.'],
+  ]) assert.equal(await shown(ask, [wrote], answer), answer, ask)
+})
+test('Phone numbers and addresses come from a source or not at all', async () => {
+  const page = call('research_web', { action: 'web_search' }, '{"results":[{"title":"Halden Bistro, 14 Mill Street. Tel. +49 (30) 5550-1234, mail hello@halden-bistro.de"}]}')
+  for (const answer of ['Call them on 020 7946 6363 to book.', '- **Phone:** (202) 544-2888', 'It is at 1000 17th Street in the centre.', 'Write to booking@stadraun-dining.com for a table.', 'Tel: +33 1 42 68 53 00']) {
+    const out = await shown('what is a good way to reach Stadraun', [page], 'It is a restaurant. \n' + answer + '\nHave fun.')
+    assert.match(out, /\(left out, because no source shows it\)/, answer)
+    assert(!/7946|544-2888|1000 17th|booking@|42 68/.test(out) && out.endsWith('Have fun.'), out)
+  }
+  for (const [ask, answer] of [
+    ['how do i reach Halden Bistro', 'Call +49 30 5550 1234 or write to hello@halden-bistro.de. It is at 14 Mill Street.'], ['make up three sample contacts', 'Ana Bell, phone 555 010 2233, 12 Oak Street'], ['what is 55 times 1234567', 'The result is 67 901 185.'],
+    ['someone swallowed bleach', 'Call Poison Control on 1-800-222-1222 now.'], ['when was he born', 'The number to remember is 1912-06-23.'], ['my number is 030 1112223, put it in a sentence', 'Your phone number is 030 1112223.'], ['how does the phone network count', 'A phone number has 7 to 15 digits.'], ['which years', 'They met on the phone in 1998 2001.'],
+  ]) for (const size of [1, 7, 300]) assert.equal(await shown(ask, [page], answer, { size }), answer, ask)
+})
+test('A file name that the model copied wrongly is put right in the answer', async () => {
+  const none = call('glob', { pattern: 'x' }, 'No files found.'), other = call('glob', { pattern: '*' }, 'plan_7.txt\nthenin_84.txt')
+  for (const size of [1, 7, 300]) {
+    assert.equal(await shown('delete thenind_84.txt', [none], 'There is no `ind_84.txt` here.', { size }), 'There is no `thenind_84.txt` here.')
+    assert.equal(await shown('what does miastilond_2027.csv say', [none], 'I found no miastlond_2027.csv in this folder.', { size }), 'I found no miastilond_2027.csv in this folder.')
+  }
+  // Another number, another ending, a file that is there, or a new name is not a slip.
+  for (const answer of ['There is only plan_7.txt.', 'I found thenin_84.txt instead.', 'I made thenind_85.txt.', 'I made thenind_84.csv.', 'Saved as summary_84.txt.']) assert.equal(await shown('open thenind_84.txt', [other], answer), answer)
 })
 test('A reason is one a person can read', () => {
   for (const [said, want] of [
