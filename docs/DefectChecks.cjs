@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const { execFileSync, spawnSync } = require('node:child_process')
 const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-defects-')))
-process.env.DSH_HOME = path.join(home, 'home')
+process.env.DSH_HOME = path.join(home, 'home'); process.env.FC_KEEP = path.join(home, 'keep')
 const D = require('../app/defects.cjs'), pro = require('../app/pro-workbench.cjs'), dev = require('../app/dev-workbench.cjs'), check = require('../app/final-check.cjs'), dashes = require('../app/dashes.cjs'), safety = require('../app/tool-safety.cjs')
 const { annotate } = require('../app/step-notes.cjs')
 const python = path.resolve(__dirname, '../runtime/python/python.exe')
@@ -84,6 +84,16 @@ async function main() {
   const old = spawnSync(path.join(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `. '${path.resolve(__dirname, '../app/keep.ps1')}'; pwsh -Command "'hello ' + 'there'"`], { encoding: 'utf8', env: { ...process.env, FC_KEEP: at('keep') } })
   assert.match(old.stdout, /hello there/, old.stderr)
   pass('a commit works without a name, pwsh exists, and the same error three times is enough')
+
+  // A pattern that finds nothing is shown the text it should have found, and a step without news is named at once.
+  put('lease.txt', 'Tenant: Birch Foods\nBase rent: EUR 4,250.00 per month\n')
+  const script = "import re,csv\nt=open('lease.txt',encoding='utf-8').read()\nr=[m.group(1) for m in [re.search(r'Base rent of EUR ([0-9]+)',t)] if m]\nw=csv.writer(open('out/rents.csv','w',newline=''));w.writerow(['rent'])\nw.writerows([x] for x in r)"
+  const tried = await require('../app/local-tools.cjs').runPython({ code: script, cwd: home })
+  assert.match(tried.stderr, /matched nothing[^]*Base rent: EUR 4,250\.00/); assert.match(JSON.stringify(tried.fileChanges), /ONLY the header/)
+  const { repeats } = require('../app/file-feedback.cjs'), empty = () => step('run_python', { code: script }, { exitCode: 0, stdout: '', durationMs: ++id }), notes = (m) => [...repeats(m).values()]
+  assert.equal(notes([ask, ...empty()]).length, 0); assert.match(notes([ask, ...empty(), ...empty()])[0], /same step as before/)
+  assert.equal(notes([ask, ...empty(), ...step('edit', { file_path: 'lease.txt' }, 'ok'), ...empty()]).length, 0)
+  pass('an empty match shows the real text, and an identical step is named unless a file was changed')
 
   // Dashes: the stream cut into single letters gives the same as the whole answer.
   const text = 'The plan — a good one — works.\n\n```\na — b\n```\nPages 3–5 stay. "She said — no" is quoted.'

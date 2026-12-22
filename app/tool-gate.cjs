@@ -132,6 +132,8 @@ function encode(p) {
 }
 const done = 'data: [DONE]\n\n'
 // Nothing of such a reply can be trusted, so the model starts this step again with any tool.
+// The way out of these is mostly another tool, so the next request may use any of them.
+const OPEN = new Set(['duplicate file change', 'undoes a correction', 'unchanged failed command'])
 const FRESH = new Set(['conflicting calls', 'missing tool request', 'legacy tool call', 'oversize tool request', 'unavailable tool', 'invalid identity'])
 async function* gate(
   incoming,
@@ -456,6 +458,7 @@ async function* gate(
       'interrupted tool request',
       'duplicate file change',
       'undoes a correction',
+      'unchanged failed command',
       'conflicting calls',
       'replayed tool request',
       'missing tool request',
@@ -466,10 +469,14 @@ async function* gate(
     ].includes(reason) &&
     (tools.some((t) => t.function?.name === call?.function?.name) || (tools.length && !['invalid parameters', 'expected an object', 'invalid JSON', 'invalid arguments'].includes(reason)))
   ) {
+    const free = FRESH.has(reason) || OPEN.has(reason)
+    for (let go = 0; go < (OPEN.has(reason) ? 2 : 1); go++) {
     let result
     try {
       const detail = reason === 'duplicate file change'
         ? 'That exact change was already made earlier in this turn. Do not repeat it. Make the next change that is still needed, or finish with the answer.'
+        : reason === 'unchanged failed command'
+        ? 'That exact command just failed, and nothing has changed since. Read its error above, then change the command, use another tool, or go on with the next part of the request.'
         : reason === 'undoes a correction'
         ? 'That would undo a change that the request needs. Keep the file as it is now and finish with a short answer in text.'
         : reason === 'unavailable tool'
@@ -480,7 +487,7 @@ async function* gate(
         ? 'Ask for one tool at a time, with complete arguments.'
         : args.explain(call, tools)
       const known = tools.some((t) => t.function?.name === call?.function?.name)
-      result = await retry(known ? call.function.name : '', reason, detail)
+      result = await retry(known && !free ? call.function.name : '', reason, detail, go)
     } catch {}
     const retryMsg = result?.choices?.[0]?.message
     const retryCall = retryMsg?.tool_calls
@@ -488,7 +495,7 @@ async function* gate(
       current() &&
       result?.choices?.[0]?.finish_reason === 'tool_calls' &&
       retryCall?.length === 1 &&
-      (retryCall[0]?.function?.name === call?.function?.name || FRESH.has(reason)) &&
+      (retryCall[0]?.function?.name === call?.function?.name || free) &&
       !seen?.has(retryCall[0].id) &&
       !validate(retryCall[0], tools) &&
       !replay(retryCall[0]) &&
@@ -513,6 +520,17 @@ async function* gate(
       return
     }
     usage = output.totals(usage, result?.usage)
+    }
+  }
+  // The model insists on a change that is already saved. Show it the file, so that a long job goes on from there.
+  const target = reason === 'duplicate file change' && current() && (() => { try { return JSON.parse(call.function.arguments).file_path } catch {} })()
+  if (target) {
+    const look = { id: 'call_' + require('node:crypto').randomUUID().replaceAll('-', ''), type: 'function', function: { name: 'read', arguments: JSON.stringify({ file_path: target, limit: 40 }) } }
+    if (!validate(look, tools) && permits(look)) {
+      record?.('looked')
+      yield* emit({ tool_calls: [{ ...look, index: 0 }] }, 'tool_calls', usage)
+      return
+    }
   }
   record?.('stopped')
   if (reason === 'unchanged failed command') {
@@ -551,7 +569,7 @@ async function* gate(
   )
 }
 function correction(engine, body, turn, signal, current, room) {
-  return async (name, reason, detail = '') => {
+  return async (name, reason, detail = '', go = 0) => {
     if (
       !turn ||
       (turn.correctedCount || 0) >= 3 ||
@@ -584,12 +602,13 @@ function correction(engine, body, turn, signal, current, room) {
     ]
     const request = {
       ...body,
-      tools: [tool],
+      tools: tool ? [tool] : body.tools,
       messages,
       tool_choice: 'auto',
       parallel_tool_calls: false,
       stream: false,
-      temperature: 0,
+      // The same words at the same temperature give the same call again.
+      temperature: go ? 0.8 : 0,
       chat_template_kwargs: { enable_thinking: false },
       reasoning_budget_tokens: 0,
     }

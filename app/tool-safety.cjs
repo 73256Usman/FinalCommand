@@ -80,9 +80,10 @@ function outcomes(messages) {
 }
 const mutation = (c) => ['write', 'edit', 'apply_patch'].includes(c.function?.name)
 // These errors are raised before anything is written, so trying again cannot apply a change twice.
-function unchanged(result) {
+function unchanged(result, name) {
   const c = result?.content
   const said = typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => p.text || '').join('') : ''
+  if (['write', 'edit'].includes(name) && /^Error: [^]*\b(?:Nothing was (?:created|changed|saved)|only saves plain text)/.test(said)) return true
   return /^Error: (?:old_string |invalid arguments|edit requires reading|cannot (?:edit|modify|write) "[^"\r\n]*": (?:not found|file has not been read|file changed since))/.test(said)
 }
 function replay(state, call) {
@@ -106,7 +107,7 @@ function track(state, messages) {
       state.ids.add(c.id)
       state.onTool?.(c.function?.name)
       remember(state, c, results.get(c.id))
-      if (mutation(c) && !unchanged(results.get(c.id))) (state.mutations ??= new Set()).add(identity(c))
+      if (mutation(c) && !unchanged(results.get(c.id), c.function.name)) (state.mutations ??= new Set()).add(identity(c))
       let key = observation(c, results.get(c.id))
       // The same click on a page that has changed since is a new step. Only the same answer makes it a repeat.
       if (c.function?.name === 'web_browser') key += '.' + require('node:crypto').createHash('sha256').update(JSON.stringify(results.get(c.id)?.content ?? '')).digest('base64')
@@ -118,7 +119,7 @@ function track(state, messages) {
       state.stalled = state.ids.size - (state.progress || 0) >= STALL || state.ids.size >= MOST
       // Running the tests again after a real change is work. Running them again without one is a loop.
       const loops = (state.loops ??= new Map())
-      if (count === 1 && mutation(c) && !unchanged(results.get(c.id))) loops.clear()
+      if (count === 1 && mutation(c) && !unchanged(results.get(c.id), c.function.name)) loops.clear()
       loops.set(key, 1 + (loops.get(key) || 0))
       // The same step with the same error will not go well the fourth time either.
       const said = results.get(c.id)?.content, bad = /"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error":/i.test(typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join(''))

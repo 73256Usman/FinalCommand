@@ -106,6 +106,8 @@ def _table(path):
         rows = [r for r in csv.reader(f, delimiter=mark) if r]
     if not rows:
         return "empty"
+    if len(rows) == 1:
+        return f"ONLY the header {_row(rows[0])}, NO rows. The script found nothing to write"
     odd = sum(len(r) != len(rows[0]) for r in rows)
     return f"{len(rows) - 1} rows under the header: " + " / ".join(_ends([_row(r) for r in rows])) + (f"; {odd} rows have another number of columns than the header" if odd else "")
 
@@ -162,6 +164,67 @@ def lost(old, new):
     if not said:
         return ""
     return f" (LOST {' and '.join(said)}. pandas writes a new workbook. To change an existing one: wb = openpyxl.load_workbook(path), set the cells, wb.save(path). The old file is in workspace_undo.)"
+
+
+_TRIED = {}
+
+
+def watch_patterns():
+    """Remember which searches of the script never matched anything. An empty result says nothing about its reason."""
+
+    def wrap(name):
+        real = getattr(re, name)
+
+        def call(pattern, *args, **more):
+            out = real(pattern, *args, **more)
+            try:
+                if isinstance(pattern, str) and "(" in pattern and sys._getframe(1).f_globals.get("__name__") == "__main__":
+                    string = args[0] if args else more.get("string")
+                    it = _TRIED.setdefault(pattern, [0, False, []])
+                    it[0] += 1
+                    if out:
+                        it[1], it[2] = True, []
+                    elif not it[1] and string and len(it[2]) < 400:
+                        it[2].append(string[:200_000])
+            except Exception:
+                pass
+            return out
+
+        call.__name__ = name
+        call.__doc__ = real.__doc__
+        setattr(re, name, call)
+
+    for name in ("search", "match", "fullmatch", "findall"):
+        wrap(name)
+
+
+def missed():
+    """For every search that never matched, the place in the text that comes closest to it."""
+    out = []
+    for pattern, (times, hit, texts) in list(_TRIED.items()):
+        if hit or not texts or len(out) == 4:
+            continue
+        bare = re.sub(r"\\[a-zA-Z]|\(\?P?<\w+>|\[[^\]]*\]", " ", pattern)
+        words = [w.lower() for w in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", bare))][:8]
+        number = "\\d" in pattern or "0-9" in pattern
+        best, seen = (0, ""), 0
+        for text in texts:
+            for line in text.splitlines():
+                seen += len(line)
+                if seen > 400_000:
+                    break
+                low = line.lower()
+                score = 2 * sum(w in low for w in words) + (1 if number and re.search(r"\d", line) else 0)
+                if score > best[0]:
+                    best = (score, line.strip())
+        if not best[0]:
+            out.append(f"The pattern {pattern!r} matched nothing in {times} tries.")
+            continue
+        line, low = best[1], best[1].lower()
+        at = min([low.find(w) for w in words if w in low] or [m.start() for m in [re.search(r"\d", line)] if m] or [0])
+        start = max(0, at - 60)
+        out.append(f"The pattern {pattern!r} matched nothing in {times} tries. The closest text is: {line[start:start + 200]!r}. Write the pattern to fit it.")
+    return out
 
 
 def _called(line, name, scope):

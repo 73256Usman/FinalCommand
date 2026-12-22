@@ -38,12 +38,24 @@ function repeats(messages) {
   const seen = new Map()
   const errors = new Map()
   const found = new Map()
+  const went = new Map()
   for (const m of messages) {
-    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { seen.clear(); errors.clear() }
+    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { seen.clear(); errors.clear(); went.clear() }
     const f = m.role === 'tool' && calls.get(m.tool_call_id)
     if (!f) continue
     const value = text(m) || ''
-    if (!/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(value)) continue
+    if (!/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(value)) {
+      // A step that went well and still brings nothing new. After a change to a file the same step is a new test.
+      if (/^(?:write|edit|str_replace\w*|apply_patch)$/.test(f.name)) went.clear()
+      if (!/^(?:run_python|pwsh|bash)$/.test(f.name)) continue
+      const key = f.name + f.arguments, said = value.replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '')
+      const last = went.get(key)
+      if (last?.said === said) {
+        last.times++
+        found.set(m, `\n\nThis is the same step as before, letter for letter, with the same result (${last.times} times now). It will never give another one. ${last.times > 2 ? 'Change the approach now: another tool, a simpler script, or go on with the next part of the request.' : 'If something is missing in the result, the step itself has to be written differently.'}`)
+      } else went.set(key, { said, times: 1 })
+      continue
+    }
     const key = f.name + f.arguments
     const times = (seen.get(key) || 0) + 1
     seen.set(key, times)

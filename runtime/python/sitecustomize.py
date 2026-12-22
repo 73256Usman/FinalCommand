@@ -56,6 +56,20 @@ def _show_values():
     if os.environ.get("FC_SHOW_VALUES") != "1":
         return
     default = sys.excepthook
+    try:
+        import atexit
+
+        import fc_seen as seen
+
+        def nothing():
+            said = seen.missed()
+            if said:
+                print(*said, sep="\n", file=sys.stderr)
+
+        seen.watch_patterns()
+        atexit.register(nothing)
+    except Exception:
+        pass
 
     def hook(kind, error, trace):
         default(kind, error, trace)

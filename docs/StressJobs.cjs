@@ -170,7 +170,7 @@ function digest(dir) {
   for (const f of fs.readdirSync(dir, { recursive: true }).map(String).sort()) {
     const p = path.join(dir, f)
     // Running a program may leave a cache next to it. That changes no source.
-    if (/__pycache__|\.pytest_cache/.test(f) || !fs.statSync(p).isFile()) continue
+    if (/__pycache__|\.pytest_cache|\.git[\\/]/.test(f) || !fs.statSync(p).isFile()) continue
     h.update(f).update(fs.readFileSync(p))
   }
   return h.digest('hex')

@@ -171,6 +171,12 @@ async function benchmark() {
       (await run(proposal(good), { replay })).calls.length === 1 && !safety.replay(safety.turn(), changedId),
       'A read and a future user turn remain independent',
     )
+    const refused = safety.turn(), pdf = piece('w1', 'write', '{"file":"a.pdf"}')
+    safety.track(refused, [{ role: 'user', content: 'x' }, { role: 'assistant', tool_calls: [pdf] }, { role: 'tool', tool_call_id: 'w1', content: 'Error: write only saves plain text, and a .pdf file made that way cannot be opened. Nothing was created. Make it with run_python.' }])
+    pass(!safety.replay(refused, { ...pdf, id: 'w2' }), 'A refused write is not taken for a change that was made')
+    const asked = []
+    const other = await run(proposal(changedId), { replay, retry: async (name, why, detail, go) => (asked.push([name, go]), { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [go ? good : changedId] } }] }) })
+    pass(other.calls.length === 1 && other.calls[0].function.name === 'read' && asked.join('|') === ',0|,1', 'After a repeated change any tool may follow, and it is asked for twice')
     const retryDup = await run(proposal(piece('badjson', 'write', '{"file"')), {
       replay,
       retry: async () => ({
@@ -355,6 +361,11 @@ async function benchmark() {
   await correct({ userDenied: true })('read', 'invalid JSON')
   await correct({ skippedQuestion: true })('read', 'invalid JSON')
   await correct({}, msg, 50)('read', 'invalid JSON')
+  {
+    let sent
+    await correction({ json: async (route, payload) => ((sent = payload), retry()) }, msg, {}, new AbortController().signal, () => true, 600)('', 'duplicate file change', '', 1)
+    pass(sent.tools.length === msg.tools.length && sent.temperature > 0, 'Without a name every tool stays available')
+  }
   pass(count === 3, 'Denied, skipped and low-context requests never trigger repair')
   {
     // A reply with 24 lookups once ended a whole job, because the gate knew only sixteen.
