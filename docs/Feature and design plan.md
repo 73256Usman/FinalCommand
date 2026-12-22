@@ -74,10 +74,14 @@ Marks: **Now** is the first round. **Next** follows it. **Later** comes after ve
 5. **Done.** A form says what is still missing, what was sent, and that it was not sent yet. Greyed out choices cannot be chosen.
 6. **Done.** A page under development is tried out: errors with their line, dead buttons with their code, dead links, and what is too wide for a phone.
 7. **Done.** Phone, tablet and desktop sizes, page to PDF, downloads that Windows checks before they are opened, optional cookies turned down.
-8. **Next.** Click any part of a page and leave a comment for the model, such as "make this button larger".
-9. **Next.** Live preview of a website under construction, which reloads after each edit.
-10. **Later.** Recorded steps that can be played again.
-11. **Later.** Watch a page and report when it changes.
+8. **Done.** Before a form is sent, every open box is settled from the words of the request, and a box the page had ticked by itself is pointed out.
+9. **Done.** The app compares, counts and adds up the rows of a page: cheapest, latest, "less than 10 left", "in March", "after 14:10". The model does not judge long lists by eye.
+10. **Done.** Passages in a page that give orders to AI programs are left out, and the answer says that there was one.
+11. **Done.** "Are you sure?" and other small windows of a page no longer stop a job. In Ask mode the person answers them.
+12. **Next.** Click any part of a page and leave a comment for the model, such as "make this button larger".
+13. **Next.** Live preview of a website under construction, which reloads after each edit.
+14. **Later.** Recorded steps that can be played again.
+15. **Later.** Watch a page and report when it changes.
 
 ### Files and live previews
 
@@ -197,7 +201,7 @@ The same list feeds the Connections page, so the page and the chat always show t
 
 To cover: GitHub, mail, calendar and cloud drives, MCP servers, plugins, skills, models and their settings, voice, image reading, the browser, VS Code and other installed programs, themes, memory, backups, and updates.
 
-Today GitHub sign-in can be started from chat and opens in the browser panel. The rest of the list is still to be built. Connectors and plugins can only be opened as a page.
+**Works today:** GitHub, connectors by name or address, removing them, and a list of what is connected. Their sign-in pages open in the browser panel. Real sign-ins of GitHub, Gmail and Linear were opened but not completed in tests. Voice, models, backups, plugins and other programs are still to come.
 
 ### Plain requests
 
