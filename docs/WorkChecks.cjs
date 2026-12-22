@@ -36,13 +36,52 @@ async function run() {
     list.length + ' distinct native Work definitions match the declared tool list',
   )
   ok(!list.includes('web_search'), 'Native search name remains unique')
+  // The unified tools replace the older routes tested below whenever both are present.
+  const unified = ['research_web', 'doc_analytics', 'git_ops']
+  {
+    const offered = (text) => {
+      const body = {
+        messages: [
+          { role: 'system', content: 'Test' },
+          { role: 'user', content: text },
+        ],
+        tools: [...list, 'read', 'write', 'pwsh'].map((name) => ({ function: { name } })),
+      }
+      const state = turn()
+      route(body, 'work', '', state)
+      return { names: body.tools?.map((t) => t.function.name) || [], intent: state.integrationIntent, body }
+    }
+    const usual = offered('Fix the failing test in parser.js')
+    ok(
+      ['read', 'write', 'pwsh', 'run_python', ...unified].every((n) => usual.names.includes(n)) &&
+        !usual.names.includes('search_sources') &&
+        !usual.names.includes('read_document'),
+      'Normal work gets the unified tools without the older duplicates',
+    )
+    for (const [text, name] of [
+      ['Transcribe demo.wav', 'transcribe_audio'],
+      ['OCR scan.png', 'ocr_page'],
+      ['calculate (0.1 + 0.2) * 10', 'calculate_exact'],
+      ['check ledger books.csv', 'check_ledger'],
+      ['Please open https://example.org in the browser', 'open_browser'],
+    ]) {
+      const r = offered(text)
+      ok(
+        r.names.includes(name) && r.intent.select === name && r.names.length === usual.names.length + 1,
+        name + ' is offered next to every usual tool',
+      )
+    }
+    ok(!offered('how do i transcribe demo.wav').names.includes('transcribe_audio'), 'A question about a helper does not offer it')
+    ok(offered('how do i sign in to github').names.includes('read'), 'Questions keep the usual tools')
+    ok(!offered('review app.py with bandit').names.includes('bandit_review'), 'Security helpers stay with their own tools')
+  }
   const test = (text, mode = 'work') => {
     const a = {
       messages: [
         { role: 'system', content: 'Test' },
         { role: 'user', content: text },
       ],
-      tools: [...list, 'read', 'pwsh', 'web_fetch'].map((name) => ({ function: { name } })),
+      tools: [...list.filter((n) => !unified.includes(n)), 'read', 'pwsh', 'web_fetch'].map((name) => ({ function: { name } })),
     }
     route(a, mode, '', turn())
     return a
