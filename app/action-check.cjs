@@ -1,0 +1,88 @@
+'use strict'
+// "Done" about files, folders and downloads is compared with what is really on the disk.
+// Everything here is looked up, not guessed. A job that is right is never questioned, because a
+// small model that is asked "are you sure?" starts to repair things that were fine.
+const fs = require('node:fs')
+const path = require('node:path')
+
+const PLACES = 'downloads?|desktop|documents?|pictures?'
+const TO = new RegExp(`\\b(?:in|into|to|on|onto)\\s+(?:my |the )?(${PLACES})\\b`, 'gi')
+const UNPACK = /\b(?:unpack|unzip|extract|decompress)/i
+const PACK = /\b(?:zip|compress|back ?up|archive)\b/i
+const MANY = /\b(?:sort|tidy|organi[sz]e|clean|move|merge|split|rename|delete|remove|copy|convert)\b|\b(?:every|all|each|both)\b/i
+
+const place = (word, places) => {
+  const k = Object.keys(places || {}).find((x) => x !== 'drives' && x.toLowerCase().startsWith(word.toLowerCase().replace(/s$/, '')))
+  return k && places[k]
+}
+const inside = (file, folder) => {
+  const rest = path.relative(folder, file)
+  return rest === '' || (!rest.startsWith('..') && !path.isAbsolute(rest))
+}
+// What a command left behind in the person's folders, when the command itself reported nothing.
+function recent(ask, places, since) {
+  if (!since) return []
+  const rows = []
+  for (const [, word] of ask.matchAll(new RegExp(`\\b(${PLACES})\\b`, 'gi'))) {
+    const folder = place(word, places)
+    if (!folder) continue
+    try {
+      for (const name of fs.readdirSync(folder).slice(0, 5000)) {
+        const s = fs.statSync(path.join(folder, name), { throwIfNoEntry: false })
+        if (s && Math.max(s.birthtimeMs, s.ctimeMs) >= since - 1000) rows.push(`created or changed ${path.join(folder, name)}`)
+        if (rows.length >= 40) return rows
+      }
+    } catch {}
+  }
+  return [...new Set(rows)]
+}
+function read(row, folder) {
+  const m = /^(moved|created folder|created or changed|created|changed|deleted) (.+?)(?: \(contains (.+)\)| \(not a readable zip file\))?$/.exec(row)
+  if (!m) return
+  const [from, to] = m[1] === 'moved' ? m[2].split(/ to (?=(?:[A-Za-z]:)?[^ ]*[\\/.])/) : ['', m[2]]
+  return { what: m[1], file: path.resolve(folder, to || m[2]), from, names: m[3]?.replace(/ and \d+ more$/, '').split(', '), broken: row.endsWith('(not a readable zip file)') }
+}
+// Files that are still only in the zip.
+function packed(zip, names, made) {
+  const dir = path.dirname(zip)
+  const roots = [dir, path.join(dir, path.basename(zip, path.extname(zip)))]
+  for (const { what, file } of made) if (what.startsWith('created')) roots.push(what === 'created folder' ? file : path.dirname(file))
+  const files = names.filter((n) => !/[\\/]$/.test(n))
+  return files.filter((n) => !roots.some((r) => fs.existsSync(path.join(r, n))) && !made.some((x) => x.what === 'created' && x.file.replaceAll('\\', '/').endsWith('/' + n)))
+}
+// Returns { text, sure } for the model, or nothing when the result holds.
+function doubt({ ask, facts, folder, places, since, failed }) {
+  const rows = facts.filter((f) => !/changed no files\.$/.test(f))
+  const seen = rows.length ? rows : recent(ask, places, since)
+  const made = seen.map((r) => read(r, folder)).filter(Boolean)
+  const kept = made.filter((x) => x.what !== 'deleted' && x.what !== 'created folder')
+  const told = 'What really happened to files:\n' + ([...new Set(seen)].slice(-40).join('\n') || 'No file was created, changed, moved or deleted.') + '\n'
+  const zip = made.find((x) => x.broken)
+  if (zip) return { sure: true, text: `${zip.file} is not a zip file that can be opened, so the job is not done. Look at what was really saved, then get or make the right file.` }
+  if (UNPACK.test(ask))
+    for (const z of kept.filter((x) => x.names)) {
+      const left = packed(z.file, z.names, made)
+      if (left.length) return { sure: true, text: `${told}The files ${left.slice(0, 6).join(', ')} are still only inside ${z.file}. They were not unpacked, so the job is not done. Unpack the zip now with run_python and zipfile extractall into ${path.join(path.dirname(z.file), path.basename(z.file, path.extname(z.file)))}, or the folder that the request names.` }
+    }
+  const goal = [...ask.matchAll(TO)].map((m) => place(m[1], places)).filter(Boolean)
+  if (goal.length && kept.length && !kept.some((x) => goal.some((g) => inside(x.file, g))))
+    return { sure: true, text: `${told}The request names the folder ${goal.at(-1)}, and nothing was put there. Put the result there now.` }
+  if (failed) return { sure: false, text: told }
+  if (!seen.length) return { sure: false, text: told + 'If the request asks for a change to files, a download or a new file, it is not done yet. Do it now with one tool call. If it does not, reply only: OK' }
+  const real = Object.entries(places || {}).filter(([k, v]) => k !== 'drives' && k !== 'Home' && made.some((x) => inside(x.file, v))).map(([k, v]) => `${v} is the person's real ${k} folder.`).join(' ')
+  // One download or one new file in the right place needs no second look.
+  if (!MANY.test(ask) && !PACK.test(ask)) return
+  return {
+    sure: false,
+    text: told + (real ? real + '\n' : '') +
+      'Compare this with every part of the request. ' + (PACK.test(ask) ? 'A backup keeps its subfolders and holds every file. ' : '') +
+      'If a file is missing, was left out or is in the wrong place, repair that now with one tool call. Never move a file that is already right. If everything is right, reply only: OK',
+  }
+}
+// For the person, when the last step failed and the answer does not say so.
+function unfinished(said, failed) {
+  if (!failed || !said || /\b(?:error|fail\w*|crash\w*|could(?:n['’]t| not)|can(?:['’]t|not)|did(?:n['’]t| not)|unable|not (?:done|finished|complete\w*)|incomplete|stopped|problem)\b/i.test(said)) return ''
+  const why = failed.split(/\\r?\\n|\r?\n/).map((s) => s.trim()).findLast((s) => /^[\w.]*(?:Error|Exception|Warning)\b/.test(s)) || ''
+  return '\n\n> **Not confirmed:** the last command stopped with an error' + (why ? ' (' + why.replace(/\\+/g, '\\').replaceAll('`', "'").slice(0, 160) + ')' : '') + ', so part of this may not be done.'
+}
+module.exports = { doubt, unfinished, recent }

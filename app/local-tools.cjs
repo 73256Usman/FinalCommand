@@ -52,6 +52,8 @@ function pyEnv() {
     PYTHONUTF8: '1',
     PYTHONIOENCODING: 'utf-8',
     FC_PROJECT_PYTHON: '1',
+    // Scripts that open "~/Downloads" must reach the person's own folder. Git keeps its private HOME.
+    ...(process.env.FC_USER_HOME && { USERPROFILE: process.env.FC_USER_HOME }),
     PYTHONDONTWRITEBYTECODE: '1',
     ...(extraPaths.length ? { PYTHONPATH: [...extraPaths, ...existingPyPath].join(path.delimiter) } : {}),
     PYTEST_ADDOPTS: '-o cache_dir=' + path.join(home, 'cache', 'pytest').replaceAll('\\', '/'),
@@ -134,6 +136,8 @@ function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signa
   let source = code
   if (!tempScript) try { source = fs.readFileSync(argv[1], 'utf8') } catch {}
   const kept = keepFiles(source, workdir)
+  const report = path.join(homeDir(), 'temp', 'py', 'changes-' + crypto.randomUUID() + '.json')
+  fs.mkdirSync(path.dirname(report), { recursive: true })
   const started = Date.now()
   return new Promise((resolve) => {
     const child = execFile(
@@ -141,7 +145,7 @@ function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signa
       argv,
       {
         cwd: workdir,
-        env: { ...pyEnv(), FC_SHOW_VALUES: '1' },
+        env: { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report },
         windowsHide: true,
         timeout: limitMs,
         maxBuffer: 4 * 1024 * 1024,
@@ -159,10 +163,17 @@ function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signa
         const errOut = boundStream('run_python_stderr', String(stderr || ''), 6000)
         if (restored.length)
           errOut.text += `\nThe script did not finish, so its changes to ${restored.join(', ')} were taken back. The file is as it was before the script. Correct the script and run all of it again.`
+        // The facts about files, whatever the script itself printed.
+        let fileChanges = []
+        try {
+          fileChanges = JSON.parse(fs.readFileSync(report, 'utf8'))
+          fs.unlinkSync(report)
+        } catch {}
         resolve({
           exitCode,
           stdout: out.text,
           stderr: errOut.text,
+          ...(fileChanges.length ? { fileChanges } : {}),
           timedOut,
           durationMs,
           ...(out.spillPath ? { spillPath: out.spillPath } : {}),
@@ -308,8 +319,42 @@ function storeOriginal(sid, original) {
   }
 }
 
-function workspaceUndo(sid, { action = 'list', file = '', steps = 1 } = {}) {
-  const stack = loadUndoStack(sid)
+// Copies that commands and scripts made of the files they deleted or replaced. They stay for a week.
+const keptDir = () => path.join(homeDir(), 'temp', 'undo', 'commands')
+function keptByCommands() {
+  const dir = keptDir()
+  let rows = []
+  try {
+    rows = fs.readFileSync(path.join(dir, 'list.jsonl'), 'utf8').split('\n').flatMap((x) => {
+      try { return [JSON.parse(x)] } catch { return [] }
+    })
+  } catch {}
+  return rows.filter((e) => typeof e.file === 'string' && typeof e.backupFile === 'string' && path.dirname(path.resolve(e.backupFile)) === path.resolve(dir) && fs.existsSync(e.backupFile))
+}
+function tidyKept(days = 7, most = 4 * 1024 ** 3) {
+  const dir = keptDir()
+  try {
+    let room = most
+    const files = fs.readdirSync(dir).filter((x) => x.endsWith('.bak')).map((x) => ({ file: path.join(dir, x), stat: fs.statSync(path.join(dir, x)) }))
+    // The copy keeps the date of the original in some cases, so its own creation date counts.
+    for (const { file, stat } of files.sort((a, b) => b.stat.birthtimeMs - a.stat.birthtimeMs)) {
+      room -= stat.size
+      if (room < 0 || Date.now() - stat.birthtimeMs > days * 86400000) fs.unlinkSync(file)
+    }
+    const rows = keptByCommands().map((e) => JSON.stringify(e) + '\n').join('')
+    fs.writeFileSync(path.join(dir, 'list.jsonl'), rows)
+  } catch {}
+}
+
+function workspaceUndo(sid, { action = 'list', file = '', steps = 1, cwd = '' } = {}) {
+  const own = loadUndoStack(sid)
+  const kept = keptByCommands().filter((e) => action !== 'undo_last' || (cwd && String(e.cwd).toLowerCase() === path.resolve(cwd).toLowerCase()))
+  const stack = [...own, ...kept].sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
+  const drop = (sidNow, rest) => {
+    saveUndoStack(sidNow, rest.filter((e) => own.includes(e)))
+    // A copy that was put back is used up.
+    for (const e of kept) if (!rest.includes(e)) try { fs.unlinkSync(e.backupFile) } catch {}
+  }
   if (action === 'list') {
     return {
       count: stack.length,
@@ -328,7 +373,7 @@ function workspaceUndo(sid, { action = 'list', file = '', steps = 1 } = {}) {
     if (idx < 0) return { error: `No saved undo snapshot found for "${file}".` }
     const entry = stack.splice(idx, 1)[0]
     restoreEntry(entry)
-    saveUndoStack(sid, stack)
+    drop(sid, stack)
     return { restored: [entry.file], action: entry.existed ? 'reverted_content' : 'removed_created_file', remaining: stack.length }
   }
   if (action === 'undo_last') {
@@ -340,7 +385,7 @@ function workspaceUndo(sid, { action = 'list', file = '', steps = 1 } = {}) {
       restoreEntry(entry)
       restored.push({ file: entry.file, action: entry.existed ? 'reverted_content' : 'removed_created_file' })
     }
-    saveUndoStack(sid, stack)
+    drop(sid, stack)
     return { restored, remaining: stack.length }
   }
   return { error: 'Unknown action. Use "list", "undo_last", or "undo_file".' }
@@ -357,4 +402,4 @@ function restoreEntry(entry) {
   }
 }
 
-module.exports = { runPython, postEditVerify, recordPreMutation, captureOriginal, saveUndo, workspaceUndo, spillOutput, boundStream }
+module.exports = { tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, saveUndo, workspaceUndo, spillOutput, boundStream }

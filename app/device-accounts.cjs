@@ -12,7 +12,7 @@ function askWindows(line) {
     const root = path.join(__dirname, '..')
     const c = execFile(
       path.join(root, 'runtime', 'python', 'python.exe'),
-      ['-I', '-S', path.join(root, 'app', 'vault_helper.py')],
+      ['-I', '-S', path.join(root, 'app', 'windows_helper.py')],
       { windowsHide: true, maxBuffer: Infinity },
     )
     const me = (helper = { c, waiting })
@@ -143,4 +143,5 @@ function storage(read, write) {
     },
   }
 }
-module.exports = { device, storage, answer }
+const drives = async () => Buffer.from(await askWindows('drives'), 'base64').toString('utf8').split(' ').filter(Boolean)
+module.exports = { device, storage, answer, drives }

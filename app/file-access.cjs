@@ -75,6 +75,9 @@ function level(ctx, session) {
 }
 function gate(ctx, exec, base) {
   if (!process.env.FINALCOMMAND_KEY || base.kind !== 'allow' || !exec.agent) return base
+  // Small models try to make a folder by writing an empty file. The real files then land on it and are lost.
+  if (exec.name === 'write' && !String(exec.arguments?.content ?? '') && /(?:^|[\\/])[^.\\/][^.\\/]*[\\/]?$/.test(String(exec.arguments?.file_path ?? '')))
+    return { kind: 'deny', reason: 'write makes files, not folders. Nothing was created. A folder is made by itself when a file is written into it. To make an empty folder or sort files, use pwsh: New-Item -ItemType Directory -Force "PATH".' }
   const full = level(ctx, exec.agent.session) === 'full'
   if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })
   if (full || !needsReview(exec)) return base

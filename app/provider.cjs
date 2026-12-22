@@ -51,6 +51,9 @@ function environment(home, token) {
     NODE_COMPILE_CACHE: path.join(home, 'cache', 'node'),
     DSH_TELEMETRY_MODE: 'DISABLED',
     FC_PROJECT_PYTHON: '1',
+    // Files that a command deletes or replaces are copied here first, so workspace_undo can bring them back.
+    FC_KEEP: path.join(home, 'temp', 'undo', 'commands'),
+    FC_KEEP_SCRIPT: at('app', 'keep.ps1'),
     PYTHONUTF8: '1',
     PYTHONIOENCODING: 'utf-8',
     PYTHONPATH: [at('runtime', 'research'), at('runtime', 'science')].join(';'),
@@ -256,7 +259,7 @@ class Bridge {
     }
     return spawn(node, [cli, '--profile', profile, '--patch', this.file, ...args], {
       cwd: this.cwd,
-      env: { ...this.env, DSH_PERMISSION_MODE: this.fullAccess() ? 'danger-full-access' : 'read-only' },
+      env: { ...this.env, ...(this.places?.Home && { FC_USER_HOME: this.places.Home }), DSH_PERMISSION_MODE: this.fullAccess() ? 'danger-full-access' : 'read-only' },
       windowsHide: true,
       stdio: profile === 'web' ? ['ignore', 'pipe', 'pipe', 'ipc'] : [input, 'pipe', 'pipe'],
     })
@@ -352,7 +355,7 @@ class Bridge {
         const type = signalEvent[1]
         if (type === 'start') {
           if (this.turns.size >= 256) this.turns.delete(this.turns.keys().next().value)
-          this.turns.set(sid, Object.assign(require('./tool-safety.cjs').turn(), { onTool: this.onTool }))
+          this.turns.set(sid, Object.assign(require('./tool-safety.cjs').turn(), { onTool: this.onTool, places: this.places }))
         } else if (type !== 'approval') this.turns.delete(sid)
         this.onEvent?.(type, sid)
       }
@@ -500,6 +503,7 @@ class Bridge {
         const project = activeProject
         if (project && !memory.enabled) project.note = ''
         projects.inject(body.messages, project, mode === 'work')
+        if (mode === 'work') require('./places.cjs').note(body.messages, this.places)
         if (mode === 'work') require('./file-access.cjs').hint(body.messages, frame?.access === 'full')
         if (
           mode === 'work' &&
@@ -1033,6 +1037,8 @@ class Bridge {
           : mode === 'work'
             ? Math.min(o.temp ?? 0.6, 0.2)
             : compress ? 0.1 : o.temp
+      // The same failed step twice: a higher temperature gets the model out of the loop.
+      if (mode === 'work' && body.messages.at(-1)?.role === 'tool' && require('./file-feedback.cjs').repeats(body.messages).has(body.messages.at(-1))) body.temperature = Math.max(body.temperature, 0.8)
       body.top_p = o.topP
       body.top_k = o.topK
       body.repeat_penalty = o.repeat
@@ -1188,7 +1194,7 @@ class Bridge {
             mode === 'work' && !lookup
               ? (proseText) =>
                   harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder) +
-                  require('./final-check.cjs').notice(body.messages, activeFolder)
+                  require('./final-check.cjs').notice(body.messages, activeFolder, proseText)
               : null,
           current,
           seen: liveTurn?.ids,
@@ -1197,7 +1203,13 @@ class Bridge {
           reuse: null,
           permits: (call) => require('./task-guard.cjs').permits(guided, call),
           undoes: (call) => require('./final-check.cjs').undoes(liveTurn, call),
-          locate: (call) => feedback.locate(call, activeFolder),
+          locate: (call) => {
+            const given = JSON.parse(call.function.arguments)
+            const args = require('./places.cjs').fix(given, this.places)
+            if (args !== given) call.function.arguments = JSON.stringify(args)
+            require('./typed-names.cjs').correct(call, stepQuestion, JSON.stringify(body.messages.filter((m) => m.role === 'tool')))
+            feedback.locate(call, activeFolder)
+          },
           retry: !lookup && body.tools?.length && boundary.correction(eng, sent, liveTurn, signal, current, capacity - used - cap),
           record: (k, why) => {
             this.stats.toolValidation = k

@@ -153,6 +153,8 @@ Described in part 4.
 5. **Next.** Faster answers through draft models where the engine and the memory allow it.
 6. **Next.** Live view of speed, memory and context, hidden until wanted.
 7. **Later.** Optional cloud model with the person's own key, always off by default.
+8. **Now.** Every Windows computer: NVIDIA through CUDA, AMD and Intel cards through Vulkan, graphics built into the processor where they are faster than the processor alone, and no graphics card at all. When one way does not start, the app moves to the next by itself and remembers which one worked.
+9. **Now.** A setting that this computer cannot run safely is grey, with the reason next to it, for example "Needs about 9 GB of graphics memory, 5.6 GB is free". The list is checked again when memory, power or a device changes. A choice brought along from a stronger computer falls back to Auto and says so.
 
 ### Ease of use
 
@@ -195,6 +197,27 @@ The same list feeds the Connections page, so the page and the chat always show t
 To cover: GitHub, mail, calendar and cloud drives, MCP servers, plugins, skills, models and their settings, voice, image reading, the browser, VS Code and other installed programs, themes, memory, backups, and updates.
 
 Today only GitHub sign-in can be started from chat. Connectors and plugins can only be opened as a page.
+
+### Plain requests
+
+Short and untidy requests have to work without naming a tool, a path or a format: "check this folder on my drive and audit it", "download this and put it in my downloads folder", "somewhere in my documents there is a bill, how much was it".
+
+1. The model gets the real places of the person's folders and drives with the request, and "~" means the person's own folder in every command.
+2. Text search ignores capitals and looks inside PDF, Word, Excel and PowerPoint files.
+3. A name that the person typed is put right when the model swaps two letters.
+4. Files that a command or script deletes or replaces are copied first and can be brought back for a week.
+5. A set of such requests runs with the real model as a test. Every request from daily use that fails is added to it.
+
+### No lies
+
+An answer is either checked, or it says what it rests on.
+
+1. **Facts about files and actions** come from what really happened. Every script reports which files it created, changed, moved or deleted. "Done" is compared with that report before the person sees it. After a failed last step the answer has to say so.
+2. **File content, numbers and quotes** in an answer have to stand in a file, a tool result or the request. If they do not, the model reads or calculates first.
+3. **Facts that change**, such as prices, versions, dates, laws and news, are looked up and get a source. Without a connection the answer says that it may be out of date.
+4. **General knowledge** is answered at once, as knowledge and not as something that was checked. When the model is not sure, it says that instead of guessing.
+5. **Speed.** Simple chat gets no extra step. The checks look at the finished answer in the app itself, which takes almost no time, and the model is asked again only when one of them finds something.
+6. **Measured.** A set of questions with traps, such as people and papers that do not exist, false premises, missing files and failed steps, gives a number for how often an answer is untrue. That number is published with each version. No local model reaches zero, so the plan never promises that.
 
 ### Trust
 

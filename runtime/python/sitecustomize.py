@@ -26,6 +26,31 @@ def _allow_local_imports():
         sys.path.append(folder)
 
 
+_REPLACE = {
+    "PyPDF2 fitz camelot tabula pdf2image": "pypdf, pdfplumber (tables) and pypdfium2 (pages as pictures)",
+    "reportlab weasyprint pdfkit": "fpdf (write PDF files)",
+    "docx2pdf win32com pythoncom comtypes": "the convert_document tool (Word to PDF)",
+    "pytesseract easyocr rapidocr rapidocr_onnxruntime": "the ocr_page tool",
+    "httpx aiohttp urllib2": "requests",
+    "seaborn plotly": "matplotlib",
+    "cv2 skimage": "PIL and numpy",
+    "sqlalchemy": "duckdb and sqlite3",
+    "toml": "tomllib",
+    "html5lib": "bs4 with lxml",
+    "Crypto": "cryptography",
+    "rapidfuzz fuzzywuzzy Levenshtein": "difflib",
+    "send2trash": "the plain delete functions, a copy is kept for undo",
+}
+
+
+def _instead(name):
+    name = name.split(".")[0]
+    for names, use in _REPLACE.items():
+        if name in names.split():
+            return f"  {name} is not installed here. Use {use} instead."
+    return f"  {name} is not installed here and cannot be added from a script. Use another installed module or plain Python."
+
+
 def _show_values():
     """When a script of the model crashes, show what the names on that line held."""
     if os.environ.get("FC_SHOW_VALUES") != "1":
@@ -65,6 +90,11 @@ def _show_values():
                 shown.append(f"  {name} ({type(value).__name__}{size}) = {short.repr(value)}")
                 if len(shown) == 6:
                     break
+            if isinstance(error, ModuleNotFoundError):
+                shown.append(_instead(error.name or ""))
+            if isinstance(error, OSError) and re.match(r"https?:[\\/]+", str(getattr(error, "filename", "") or "")):
+                shown.append("A web address was used as a file name. Save to a file path instead, for example Path.home() / 'Downloads' / 'name.csv'.")
+            shown = [x for x in shown if x]
             if shown:
                 print("Values on the line that failed:", *shown, sep="\n", file=sys.stderr)
         except Exception:
@@ -73,6 +103,133 @@ def _show_values():
     sys.excepthook = hook
 
 
+def _keep_files():
+    """Keep a copy of every file that a script deletes or replaces, for workspace_undo.
+
+    With FC_CHANGES set, also write down what really happened to files, for the model to read.
+    """
+    keep = os.environ.get("FC_KEEP")
+    if not keep:
+        return
+    import atexit
+    import json
+    import shutil
+    import stat
+    import time
+    import uuid
+
+    temp = os.path.normcase(os.environ.get("TEMP") or keep)
+    skip = {"node_modules", ".git", "__pycache__", ".venv"}
+    state = {"busy": False, "count": 0, "made": set(), "first": {}, "moves": []}
+
+    def ours(low):
+        return low.startswith((temp, os.path.normcase(keep))) or bool(skip.intersection(low.split(os.sep)))
+
+    def note(name):
+        if isinstance(name, (str, bytes, os.PathLike)) and len(state["first"]) < 5000:
+            path = os.path.abspath(os.fsdecode(name))
+            if not ours(os.path.normcase(path)):
+                state["first"].setdefault(path, os.path.lexists(path))
+
+    def report():
+        state["busy"] = True
+        here = os.getcwd()
+        moved = {}
+        for old, new in state["moves"]:
+            # Files that are moved twice in a row count once.
+            moved[new] = moved.pop(old, old)
+        rows = []
+
+        def short(path):
+            try:
+                near = os.path.relpath(path, here)
+            except ValueError:
+                return path
+            return path if near.startswith("..") else near
+
+        for new, old in moved.items():
+            if os.path.lexists(new) and old != new:
+                rows.append(f"moved {short(old)} to {short(new)}")
+        for path, before in state["first"].items():
+            now = os.path.lexists(path)
+            if path in moved or (not now and path in moved.values()) or (not before and not now):
+                continue
+            word = "deleted" if not now else "changed" if before else "created folder" if os.path.isdir(path) else "created"
+            if word == "changed" and os.path.isdir(path):
+                continue
+            inside = ""
+            if now and path.lower().endswith(".zip"):
+                try:
+                    import zipfile
+
+                    names = zipfile.ZipFile(path).namelist()
+                    inside = " (contains " + ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "") + ")"
+                except Exception:
+                    inside = " (not a readable zip file)"
+            rows.append(f"{word} {short(path)}{inside}")
+        with open(os.environ["FC_CHANGES"], "w", encoding="utf-8") as f:
+            json.dump(rows[:40] + ([f"and {len(rows) - 40} more"] if len(rows) > 40 else []), f)
+
+    def save(name):
+        if not isinstance(name, (str, bytes, os.PathLike)):
+            return
+        path = os.path.abspath(os.fsdecode(name))
+        low = os.path.normcase(path)
+        if low in state["made"] or ours(low):
+            return
+        try:
+            info = os.stat(path)
+        except OSError:
+            state["made"].add(low)  # New in this script, so there is nothing to bring back.
+            return
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 500 << 20 or state["count"] >= 2000:
+            return
+        os.makedirs(keep, exist_ok=True)
+        copy = os.path.join(keep, uuid.uuid4().hex + ".bak")
+        shutil.copyfile(path, copy)
+        entry = {"id": uuid.uuid4().hex[:12], "ts": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()), "tool": "script", "file": path, "existed": True, "backupFile": copy, "cwd": os.getcwd()}
+        with open(os.path.join(keep, "list.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+        state["count"] += 1
+        state["made"].add(low)
+
+    def hook(event, args):
+        if event not in ("os.remove", "os.rename", "open", "os.mkdir", "os.rmdir", "_winapi.CopyFile2") or state["busy"]:
+            return
+        if event == "open":
+            flags = args[2] if len(args) > 2 and isinstance(args[2], int) else 0
+            mode = args[1] if isinstance(args[1], str) else ""
+            if not (flags & (os.O_TRUNC | os.O_WRONLY | os.O_RDWR) or any(c in mode for c in "wax+")):
+                return
+        state["busy"] = True
+        try:
+            second = event in ("os.rename", "_winapi.CopyFile2")
+            if event == "os.rename":
+                note(args[0])
+                state["moves"].append((os.path.abspath(os.fsdecode(args[0])), os.path.abspath(os.fsdecode(args[1]))))
+            note(args[1] if second else args[0])
+            if event not in ("os.mkdir", "os.rmdir"):
+                save(args[1] if second else args[0])
+        except Exception:
+            pass
+        finally:
+            state["busy"] = False
+
+    if os.environ.get("FC_CHANGES"):
+        atexit.register(report)
+    sys.addaudithook(hook)
+    if sys.platform == "win32":
+        # Python copies with a Windows call that reports nothing by itself.
+        copy = shutil._winapi.CopyFile2
+
+        def told(source, target, *rest, **more):
+            hook("_winapi.CopyFile2", (source, target))
+            return copy(source, target, *rest, **more)
+
+        shutil._winapi = type("Copies", (), {**vars(shutil._winapi), "CopyFile2": staticmethod(told)})
+
+
 if __name__ == "sitecustomize":
+    _keep_files()
     _allow_local_imports()
     _show_values()

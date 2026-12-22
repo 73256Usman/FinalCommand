@@ -185,7 +185,7 @@ const JOBS = {
   },
 }
 
-const ALL = { ...JOBS, ...LONG, ...require('./StressJobs.cjs').JOBS }
+const ALL = { ...JOBS, ...LONG, ...require('./PlainJobs.cjs'), ...require('./HonestJobs.cjs'), ...require('./StressJobs.cjs').JOBS }
 
 function table(rows) {
   const sum = (k) => rows.reduce((n, r) => n + (r[k] || 0), 0)
@@ -271,13 +271,31 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   const spec = ALL[job]
   const dir = path.join(base, `${job.replace(/\W+/g, '-')}-${run}`)
   const cwd = path.join(dir, 'workspace', 'Projects', 'General')
-  for (const [name, text] of Object.entries(spec.files)) {
+  for (const [name, text] of Object.entries(spec.files || {})) {
     fs.mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true })
     fs.writeFileSync(path.join(cwd, name), text)
   }
   fs.mkdirSync(cwd, { recursive: true })
   const built = await spec.build?.(cwd)
-  const ask = typeof spec.ask === 'function' ? spec.ask() : spec.ask
+  // Made-up folders of the person, and a small web server with the files to download.
+  const places = { Home: path.join(dir, 'user'), Desktop: path.join(dir, 'user', 'Desktop'), Documents: path.join(dir, 'user', 'Documents'), Downloads: path.join(dir, 'user', 'Downloads') }
+  for (const p of Object.values(places)) fs.mkdirSync(p, { recursive: true })
+  for (const [name, data] of Object.entries(spec.user || {})) {
+    fs.mkdirSync(path.dirname(path.join(dir, 'user', name)), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'user', name), data)
+  }
+  spec.prepare?.(places)
+  let web, site = ''
+  if (spec.serve) {
+    web = require('node:http').createServer((q, r) => {
+      const data = spec.serve[decodeURIComponent(q.url.slice(1))]
+      r.writeHead(data ? 200 : 404, { 'content-type': { '.csv': 'text/csv', '.zip': 'application/zip', '.html': 'text/html' }[path.extname(q.url)] || 'application/octet-stream' })
+      r.end(data)
+    })
+    await new Promise((r) => web.listen(0, '127.0.0.1', r))
+    site = `http://127.0.0.1:${web.address().port}/`
+  }
+  const ask = typeof spec.ask === 'function' ? spec.ask({ site, places }) : spec.ask
   const bridge = new Bridge(engine, () => ({ ...opts }), path.join(dir, 'home'), cwd)
   // The desktop reports every new turn and runs the app's own tools. Do both here.
   let active = ''
@@ -296,6 +314,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
     account: refuse, confirm: async () => false, show: refuse, open: refuse, options: opts, downloads: path.join(dir, 'downloads'),
     details: () => ({}), links: () => [], prepare: refuse, save() {}, report() {}, notify() {}, blocked: () => false,
   })
+  bridge.places = { ...places, drives: [path.parse(dir).root] }
   await bridge.listen()
   // The desktop mounts FinalCommand's own tools per chat. Add the same row to this one-shot run.
   const rowsFile = JSON.parse(fs.readFileSync(bridge.file, 'utf8'))
@@ -319,6 +338,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   await new Promise((r) => child.on('close', r))
   clearTimeout(timer)
   const ms = Date.now() - started
+  web?.close()
   bridge.server.close()
   bridge.server.closeAllConnections?.()
 
@@ -334,7 +354,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   let score
   let missing
   try {
-    const result = await spec.check({ read, answer, cwd, files: spec.files, built })
+    const result = await spec.check({ read, answer, cwd, places, files: spec.files, built })
     pass = !!(result?.pass ?? result)
     score = result?.score
     missing = result?.missing

@@ -315,6 +315,11 @@ if (!app.requestSingleInstanceLock()) {
     })
     bridge = new Bridge(engine, (id) => ({ ...options, mode: modes.get(id) || 'chat' }), home, work)
     turns.clear()
+    bridge.places = Object.fromEntries(
+      ['home', 'desktop', 'documents', 'downloads', 'pictures'].map((k) => [k[0].toUpperCase() + k.slice(1), app.getPath(k)]),
+    )
+    const places = bridge.places
+    void require('./device-accounts.cjs').drives().then((d) => (places.drives = d), () => {})
     const usage = require('./usage-stats.cjs')
     engine.onUsage = usage.answer
     bridge.onTool = usage.tool
@@ -509,6 +514,7 @@ if (!app.requestSingleInstanceLock()) {
     .whenReady()
     .then(async () => {
       engine = new Engine(publish, () => powerMonitor.isOnBatteryPower())
+      setTimeout(() => require('./local-tools.cjs').tidyKept(), 60000).unref?.()
       powerMonitor.on('suspend', () => engine.stop('Sleeping'))
       win = new BrowserWindow({
         title: 'FinalCommand',
