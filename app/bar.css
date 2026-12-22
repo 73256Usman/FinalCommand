@@ -382,10 +382,6 @@ body.starting #note {
   color: #aaa;
   font-size: 13px;
 }
-body.starting #enter {
-  background: #272728;
-  border: 1px solid #383839;
-}
 body:not(.starting) header {
   animation: appear 0.24s ease-out;
 }

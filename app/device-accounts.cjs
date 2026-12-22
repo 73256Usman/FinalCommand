@@ -3,35 +3,98 @@ const { execFile } = require('node:child_process')
 const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto')
-function powershell(script, input = '') {
-  return new Promise((resolve, reject) => {
-    const bad = () => reject(Error('Windows could not open the account store for this user.'))
+// One helper says who is signed in and protects or opens data for that person. It is Python and not
+// PowerShell, because starting PowerShell froze the window for almost two seconds.
+let helper = null
+function askWindows(line) {
+  if (!helper) {
+    const waiting = []
+    const root = path.join(__dirname, '..')
     const c = execFile(
-      path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-      ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference='Stop';" + script],
-      { windowsHide: true, timeout: 20000, maxBuffer: 12 * 1024 ** 2 },
-      (e, out) => (e ? bad() : resolve(out.trim())),
+      path.join(root, 'runtime', 'python', 'python.exe'),
+      ['-I', '-S', path.join(root, 'app', 'vault_helper.py')],
+      { windowsHide: true, maxBuffer: Infinity },
     )
-    c.stdin.on('error', bad)
-    c.stdin.end(input)
+    const me = (helper = { c, waiting })
+    const fail = () => {
+      if (helper === me) helper = null
+      clearTimeout(me.quiet)
+      for (const w of waiting.splice(0)) w.reject(Error('Windows could not open the account store for this user.'))
+    }
+    let text = ''
+    c.stdout.on('data', (d) => {
+      text += d
+      for (let i; (i = text.indexOf('\n')) >= 0; text = text.slice(i + 1)) {
+        const w = waiting.shift()
+        const value = text.slice(0, i).trim()
+        if (value === '!') w?.reject(Error('Windows could not open the account store for this user.'))
+        else w?.resolve(value)
+      }
+    })
+    c.on('error', fail)
+    c.on('exit', fail)
+    c.stdin.on('error', fail)
+    me.stop = () => (fail(), c.kill())
+    // A quiet helper must not keep a finished program open.
+    me.hold = (on) => [c, c.stdin, c.stdout, c.stderr].forEach((x) => x[on ? 'ref' : 'unref']?.())
+  }
+  const { c, waiting, stop, hold } = helper
+  hold(true)
+  clearTimeout(helper.quiet)
+  helper.quiet = setTimeout(() => waiting.length || stop(), 60000)
+  helper.quiet.unref()
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(stop, 20000)
+    const end = (f) => (v) => (clearTimeout(timer), waiting.length || hold(false), f(v))
+    waiting.push({ resolve: end(resolve), reject: end(reject) })
+    c.stdin.write(line + '\n')
   })
 }
-const identityScript =
-  "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Cryptography','MachineGuid','')"
+// The chat server asks the desktop, which already has the helper running.
+let count = 0
+const asked = new Map()
+function askDesktop(line) {
+  if (!asked.size && !count)
+    process.on('message', (m) => {
+      if (m?.type !== 'fc-vault') return
+      asked.get(m.id)?.(m.value)
+      asked.delete(m.id)
+    })
+  const id = ++count
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => (asked.delete(id), reject(Error('The desktop did not answer.'))), 20000)
+    asked.set(id, (value) => (clearTimeout(timer), value ? resolve(value) : reject(Error('Windows could not open the account store for this user.'))))
+    process.send({ type: 'fc-vault', id, line }, (e) => e && asked.get(id)?.(''))
+  })
+}
+async function answer(m, send) {
+  let value = ''
+  if (/^(?:Protect|Unprotect) [A-Za-z0-9+/=]*$/.test(m.line)) value = await askWindows(m.line).catch(() => '')
+  send({ type: 'fc-vault', id: m.id, value })
+}
 const dpapi = async (operation, bytes) => {
-  const command =
-    'Add-Type -AssemblyName System.Security;$data=[Convert]::FromBase64String([Console]::In.ReadToEnd());[Convert]::ToBase64String([System.Security.Cryptography.ProtectedData]::' +
-    operation +
-    '($data,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser))'
-  const value = await powershell(command, bytes.toString('base64'))
+  const ask = process.env.FC_VAULT && process.send ? askDesktop : askWindows
+  const value = await ask(operation + ' ' + bytes.toString('base64'))
   if (!value) throw Error('Could not protect local accounts.')
   return Buffer.from(value, 'base64')
 }
-async function device(home, identity) {
+// The person does not change while the app runs, so a retry does not ask Windows again.
+const devices = new Map()
+function device(home, identity) {
+  if (identity) return check(home, identity)
+  if (!devices.has(home)) {
+    const found = check(home)
+    devices.set(home, found)
+    void found.then((d) => d.temporary && devices.delete(home), () => devices.delete(home))
+  }
+  return devices.get(home)
+}
+async function check(home, identity) {
   let id,
     temporary = false
   try {
-    const value = identity || (await powershell(identityScript))
+    // Keep the line endings. The name of the store is made from this exact text.
+    const value = identity || Buffer.from(await askWindows('who'), 'base64').toString('utf8').trim()
     if (!/^S-[0-9-]+\s+[a-fA-F0-9-]{32,40}$/.test(value)) throw Error('Missing Windows profile')
     id = crypto
       .createHash('sha256')
@@ -80,4 +143,4 @@ function storage(read, write) {
     },
   }
 }
-module.exports = { device, storage }
+module.exports = { device, storage, answer }

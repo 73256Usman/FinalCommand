@@ -356,6 +356,8 @@ No program can promise that it never fails. The aim is that a failure costs seco
 6. A failed start says what is wrong and offers the repair.
 7. The start itself gets shorter. Each part is timed first, and the slow parts are shortened or moved behind the first screen.
 
+The owner watched it open on 22 December 2026 and said it does not feel premium and the motion is not smooth. So the opening is the first screen to redo: from the first frame to the ready chat it must be one continuous movement, with no blank frame, no jump in size and no sudden swap between the loading screen and the chat.
+
 ### Stats page
 
 1. Lifetime tokens read and written, work time, jobs finished, favorite model, days in a row.

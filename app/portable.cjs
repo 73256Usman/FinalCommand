@@ -53,4 +53,35 @@ function rebase(location, roots) {
   }
   return location
 }
-module.exports = { prepare, rebase }
+// What the next start can reuse: the address of the chat page and the size of the last context.
+function lastStart(home, change) {
+  const file = path.join(home, 'storages', 'last-start.json')
+  let known = {}
+  try {
+    known = JSON.parse(fs.readFileSync(file, 'utf8')) || {}
+  } catch {}
+  const valid = (n, min, max) => (Number.isInteger(n) && n >= min && n <= max ? n : 0)
+  known = { port: valid(known.port, 1024, 65535), ctx: valid(known.ctx, 2048, 1048576) }
+  if (change && Object.keys(change).some((k) => change[k] !== known[k]))
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, JSON.stringify(Object.assign(known, change)))
+    } catch {} // Only a slower next start.
+  return known
+}
+// The chat page keeps the same address, so the window can reuse what it already loaded and
+// compiled. A busy address falls back to any free one.
+async function steadyPort(home) {
+  const free = (n) =>
+    new Promise((resolve) => {
+      const s = require('node:net').createServer()
+      s.once('error', () => resolve(0))
+      s.listen(n, '127.0.0.1', () => {
+        const got = s.address().port
+        s.close(() => resolve(got))
+      })
+    })
+  const { port } = lastStart(home)
+  return port ? free(port) : lastStart(home, { port: await free(0) }).port
+}
+module.exports = { prepare, rebase, steadyPort, lastStart }

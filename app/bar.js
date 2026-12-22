@@ -524,7 +524,6 @@ function update(s) {
   $('project').disabled = !s.online
   document.body.classList.toggle('starting', !s.online)
   $('splash').classList.toggle('ready', s.online)
-  $('enter').hidden = !s.canEnter || !!s.error || s.online
   $('note').textContent =
     s.error ||
     (!s.online && /^(Loading |Checking|Selecting)/.test(state.phase)
@@ -610,7 +609,6 @@ api.onPanel((which) =>
 )
 $('project').onclick = showProjects
 $('retry').onclick = () => api.retry()
-$('enter').onclick = () => api.enter()
 let overlayVisible = false
 function updateOverlay() {
   const open = $('dialog').open

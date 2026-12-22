@@ -99,6 +99,7 @@ if (!app.requestSingleInstanceLock()) {
     checking = null
   const runtimeLinks = new Map(),
     toolLists = new Map()
+  let timed = false
   let visibleSid = '',
     learned = []
   const registry = () => toolLists.get(visibleSid) || toolLists.get('') || []
@@ -169,8 +170,7 @@ if (!app.requestSingleInstanceLock()) {
   try {
     applyPrefs(JSON.parse(fs.readFileSync(settings, 'utf8')))
   } catch {}
-  let hue = '',
-    enter = null
+  let hue = ''
   function publish() {
     if (server?.connected && engine?.state.loaded && server.fcCapacity !== engine.state.ctx) {
       server.fcCapacity = engine.state.ctx
@@ -204,7 +204,6 @@ if (!app.requestSingleInstanceLock()) {
       links: [...runtimeLinks.values()],
       toolNames: registry(),
       githubState: hubState,
-      canEnter: !!enter,
       engine: engine.state,
       opts: options,
       catalog,
@@ -263,9 +262,29 @@ if (!app.requestSingleInstanceLock()) {
       if (!old.webContents.isDestroyed()) old.webContents.close()
     }
   }
+  async function prepareModel(id) {
+    const hardware = await engine.scan(options)
+    if (id !== bootId || closed) return
+    const sel = selectedModel(options.quant)
+    const selModel = sel ? models.find((m) => m.id === sel.id) : models[0]
+    options.ctx = contextFor(hardware, selModel)
+    engine.state.hardware = hardware
+    require('./portable.cjs').lastStart(home, { ctx: options.ctx })
+    mark('hardware')
+    // The model needs nothing from the chat pages, so both get ready at the same time.
+    if (options.autoLoad && catalog.length)
+      void engine.load(options).then(
+        () => {
+          mark('model')
+          if (!timed && marks.open) require('./logger.cjs').logEvent('app_start', marks)
+          timed = true
+        },
+        () => {},
+      )
+    publish()
+  }
   async function boot() {
     const id = ++bootId
-    enter = null
     show = false
     online = false
     last = ''
@@ -286,14 +305,14 @@ if (!app.requestSingleInstanceLock()) {
         }
       } catch {}
     }
-    const hardware = await engine.scan(options)
-    if (id !== bootId || closed) return
-    const sel = selectedModel(options.quant)
-    const selModel = sel ? models.find((m) => m.id === sel.id) : models[0]
-    options.ctx = contextFor(hardware, selModel)
-    engine.state.hardware = hardware
-    mark('hardware')
-    publish()
+    // The chat server, the hardware check and the model get ready at the same time. The server starts
+    // with the size from last time and hears the real one as soon as the model has loaded.
+    options.ctx = require('./portable.cjs').lastStart(home).ctx || options.ctx
+    void prepareModel(id).catch((e) => {
+      if (id !== bootId || closed) return
+      last = e.message
+      publish()
+    })
     bridge = new Bridge(engine, (id) => ({ ...options, mode: modes.get(id) || 'chat' }), home, work)
     turns.clear()
     const usage = require('./usage-stats.cjs')
@@ -334,7 +353,10 @@ if (!app.requestSingleInstanceLock()) {
     runtimeLinks.clear()
     toolLists.clear()
     visibleSid = ''
-    const proc = (server = bridge.spawn('web', ['--host', '127.0.0.1', '--port', '0', '--no-open']))
+    const port = await require('./portable.cjs').steadyPort(home)
+    bridge.env.FC_VAULT = '1'
+    if (id !== bootId || closed) return
+    const proc = (server = bridge.spawn('web', ['--host', '127.0.0.1', '--port', String(port), '--no-open']))
     proc.on('message', (m) => {
       if (id !== bootId || closed) return
       if (m?.type === 'fc-tool-list' && typeof m.sid === 'string' && Array.isArray(m.names)) {
@@ -348,6 +370,10 @@ if (!app.requestSingleInstanceLock()) {
           )
         else toolLists.delete(m.sid)
         publish()
+        return
+      }
+      if (m?.type === 'fc-vault' && typeof m.line === 'string') {
+        void require('./device-accounts.cjs').answer(m, (reply) => proc.connected && proc.send(reply, () => {}))
         return
       }
       require('./connections.cjs').accept(runtimeLinks, m)
@@ -443,25 +469,13 @@ if (!app.requestSingleInstanceLock()) {
     if (id !== bootId || closed) return
     await wc.insertCSS(fs.readFileSync(at('app', 'workspace.css'), 'utf8'))
     hue = ''
-    const loaded =
-      options.autoLoad && catalog.length ? engine.load(options).catch(() => {}) : Promise.resolve()
-    void loaded.then(() => mark('model'))
     await ready
     mark('chat')
-    if (closed || id !== bootId || last) return
-    await Promise.race([
-      loaded,
-      new Promise((resolve) => {
-        enter = resolve
-        publish()
-      }),
-    ])
-    enter = null
     if (closed || id !== bootId || last) return
     show = online = true
     if (!marks.open) {
       mark('open')
-      void loaded.then(() => require('./logger.cjs').logEvent('app_start', marks))
+      if (marks.model) require('./logger.cjs').logEvent('app_start', marks)
     }
     void checkAccount()
     size()
@@ -806,7 +820,6 @@ if (!app.requestSingleInstanceLock()) {
           if (online && view) view.webContents.send('fc-settings')
         },
         init: publish,
-        enter: () => enter?.(),
         retry: () => {
           if (!bridge?.active) start()
         },
