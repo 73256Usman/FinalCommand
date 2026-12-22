@@ -31,14 +31,14 @@ async function test(name, fn) {
     // 1. Register all tools via work-connectors and build OpenAI-format tool definitions
     const registered = new Map()
     workConnectors.register({ tools: { register: (t) => registered.set(t.name, t) }, on: () => () => {} }, (def) => def)
-    const core13 = [
+    const core = [
       'run_python', 'memory_save', 'memory_search', 'workspace_undo', 'repo_map',
       'net_recon', 'sec_lab', 'sec_cli', 'engagement_findings',
-      'research_web', 'doc_analytics', 'git_ops', 'desktop_ide',
+      'research_web', 'doc_analytics', 'git_ops', 'desktop_ide', 'this_pc',
     ]
-    await test('All 13 core native tools registered in work-connectors', async () => {
-      for (const n of core13) assert.ok(registered.has(n), 'Missing tool: ' + n)
-      return `totalRegistered=${registered.size}, core13=OK`
+    await test('All 14 core native tools registered in work-connectors', async () => {
+      for (const n of core) assert.ok(registered.has(n), 'Missing tool: ' + n)
+      return `totalRegistered=${registered.size}, core=OK`
     })
 
     // 2. tool-gate.cjs automatic scalar/array coercion across ALL tools/plugins

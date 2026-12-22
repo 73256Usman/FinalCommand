@@ -1223,3 +1223,38 @@ body:not([data-ds-dark-theme]) #fc-install .fc-stop {
     opacity: 0.4;
   }
 }
+
+/* A permission question: the sentence stands out, what will happen stands below it as it is. */
+.mna1RW_headline {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-weight: 400 !important;
+  font-size: 13.5px !important;
+  line-height: 21px !important;
+  color: #c9c9d2 !important;
+}
+.mna1RW_headline::first-line {
+  font-family: 'Segoe UI', sans-serif;
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 28px;
+  color: #f6f6fa;
+}
+.mna1RW_body[data-fc-code='twice'] .mna1RW_headline {
+  font-family: var(--ds-font-family-code);
+  font-size: 13px !important;
+}
+.mna1RW_body[data-fc-code='twice'] .mna1RW_command {
+  display: none;
+}
+/* The open project has the light of the theme, not blue. */
+.YDXeBa_folderActive {
+  color: var(--fc-accent) !important;
+}
+/* File names are read in the tab, so it may be wider before it fades out. */
+.RifKSG_tab {
+  max-width: 260px !important;
+}
+.RifKSG_tabActive {
+  flex-shrink: 0 !important;
+}

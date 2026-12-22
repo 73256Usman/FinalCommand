@@ -103,7 +103,7 @@ const parallelSafe = new Set([
   'read', 'glob', 'grep', 'read_image', 'search_sources', 'github_repository',
   'code_symbols', 'find_reference', 'file_identity', 'log_profile', 'data_profile',
   'inspect_table', 'read_document', 'memory_search', 'list_agents',
-  'repo_map', 'sec_lab', 'net_recon', 'research_web', 'git_ops',
+  'repo_map', 'this_pc', 'sec_lab', 'net_recon', 'research_web', 'git_ops',
 ])
 const fileChange = new Set(['write', 'edit'])
 // The engine runs a batch in the order given and never overlaps changes. Lookups and

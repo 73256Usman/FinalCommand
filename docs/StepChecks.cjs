@@ -77,6 +77,20 @@ d = Document(); d.add_heading('Summary', 1); d.add_heading('Sales', 1); d.add_pa
   for (const [code, want] of [["from docx import Document\nt = Document().add_table(1, 2)\nt.add_row(['a'])", /called like this: add_row\(\)/], ['import openpyxl\nopenpyxl.Workbook().active.addrow([1])', /has no addrow\. It has: [^\n]*\bappend\b/], ["import pandas as pd\nd = pd.DataFrame({'Price': [1]})\nprint(d['price'])", /columns of d are: \['Price'\]/]])
     assert.match((await L.runPython({ code, cwd: path.join(home, 'work') })).stderr, want)
   pass('a failed call shows how the function is really used')
+  for (const [code, want] of [
+    ["import csv, io\nrows = [{'item': 'A', 'price': '5'}, {'item': 'B', 'price': '7'}]\nrows.append({'Item': 'C', 'Price': 9})\nw = csv.DictWriter(io.StringIO(), fieldnames=['Item', 'Price'])\nw.writerows(rows)", /fieldnames=\['Item', 'Price'\], but the rows have \['item', 'price'\]\.\r?\n  Row 3 has other names: \['Item', 'Price'\]/],
+    ["import csv, io\nr = {'a': 1, 'b': 2}\nw = csv.DictWriter(io.StringIO(), fieldnames=['a'])\nw.writerow(r)", /fieldnames=\['a'\], but the rows have \['a', 'b'\]/],
+    ["row = {'net amount': 5, 'id': 1}\nprint(row['Net_Amount'])", /'Net_Amount' is written 'net amount' there/],
+    ["import pandas as pd\nd = pd.DataFrame({'price': [1]})\nprint(d['Price'])", /'Price' is written 'price' there/],
+  ]) assert.match((await L.runPython({ code, cwd: path.join(home, 'work') })).stderr, want)
+  assert.doesNotMatch((await L.runPython({ code: "row = {'a': 5}\nprint(row['zzz'])", cwd: path.join(home, 'work') })).stderr, /is written/)
+  pass('a guessed column name is shown beside the real one')
+  const mode = /open\([^\n]*\) without a mode only reads\. To write the file: open\([^\n]*, "w"/
+  for (const code of ["import json\njson.dump({'a': 1}, open('new.json'), indent=2)", "import json\nwith open('new.json') as f:\n    json.dump({'a': 1}, f)", "open('new.txt').write('x')", "import csv\nf = open('new.csv', newline='')\ncsv.writer(f).writerow([1])", "from pathlib import Path\nopen('old.txt', 'w').close()\nwith open(Path('old.txt')) as f:\n    f.write('x')"])
+    assert.match((await L.runPython({ code, cwd: path.join(home, 'work') })).stderr, mode, code)
+  for (const code of ["print(open('none.csv').read())", "import json\nd = json.load(open('none.json'))\njson.dump(d, open('out.json', 'w'))", "with open('no/such/out.txt', 'w') as f:\n    f.write('x')"])
+    assert.doesNotMatch((await L.runPython({ code, cwd: path.join(home, 'work') })).stderr, /only reads/, code)
+  pass('a file opened only for reading is named as the reason')
   const seen = [{ role: 'user', content: [{ type: 'text', text: 'What does it say?' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,' + fs.readFileSync(path.join(home, 'work/p.png')).toString('base64') } }] }]
   await vision.inWords(seen, 'the computer has too little free memory for it right now')
   assert.ok(seen[0].content.every((p) => p.type === 'text'))

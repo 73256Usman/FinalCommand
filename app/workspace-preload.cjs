@@ -916,6 +916,17 @@ function openFind() {
   void search()
 }
 ipcRenderer.on('fc-find', openFind)
+// The magnifier in the sidebar opens the same search, which also finds files, actions and words.
+document.addEventListener(
+  'click',
+  (e) => {
+    if (!e.isTrusted || !e.target.closest?.('.bhn1Oq_searchButton')) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if (!find) openFind()
+  },
+  true,
+)
 // The gear on a project row.
 document.addEventListener('fc-project', (e) => ipcRenderer.send('fc-project', String(e.detail)))
 window.addEventListener(
@@ -992,6 +1003,16 @@ window.addEventListener('DOMContentLoaded', () => {
       ipcRenderer.send('fc-wake')
     }
   }, true)
+  // A permission question for a command already holds the whole command. The page would write it a second time below.
+  const permission = () => {
+    for (const card of document.querySelectorAll('.mna1RW_body:not([data-fc-code])')) {
+      const flat = (el) => (el?.textContent || '').replace(/\s+/g, ' ').trim()
+      const asked = card.querySelector('.mna1RW_headline'), again = card.querySelector('.mna1RW_command'), command = flat(again)
+      if (!asked || !command) continue
+      card.dataset.fcCode = flat(asked).includes(command) ? 'twice' : 'once'
+    }
+  }
+  new MutationObserver(permission).observe(document.body, { childList: true, subtree: true })
   const watcher = new MutationObserver(enqueue)
   watcher.observe(document.body, {
     childList: true,

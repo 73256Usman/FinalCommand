@@ -40,6 +40,12 @@ const GROUPS = {
     about: 'helper agents that work on separate parts of a large job',
     words: /\b(?:sub-?agents?|agents?|delegate|in parallel|helpers?|team)\b/i,
   },
+  computer: {
+    tools: ['this_pc'],
+    about: 'facts about this computer: hardware, free space, memory, battery, running and installed programs, network',
+    words: /\b(?:(?:my|this|the) (?:pc|computer|laptop|machine|system|drives?|disks?)|windows version|ram|memory|cpu|processor|gpu|graphics card|battery|disk|drives?|free space|storage|running|installed|programs?|process(?:es)?|services?|uptime|wi-?fi|ip address|specs?|hardware|system info\w*)\b/i,
+    guide: 'Use this_pc for every question about this computer: hardware, free space, what runs, what is installed.',
+  },
   desktop: {
     tools: ['desktop_ide'],
     about: 'open the project in VS Code, Cursor, a terminal or a folder window',

@@ -17,6 +17,7 @@ const names = [
   'doc_analytics',
   'git_ops',
   'desktop_ide',
+  'this_pc',
   'check_python',
   'read_document',
   'inspect_table',
@@ -662,6 +663,26 @@ function register(ctx, defineTool) {
     }),
   )
 
+  // This computer: hardware, free space, what runs, what is installed. It only looks.
+  ctx.tools.register(
+    defineTool({
+      name: 'this_pc',
+      description:
+        'Facts about this computer right now, without a command: overview (Windows version, time since start, processor, memory, graphics, free space on every drive, battery, time zone), running (programs and services, or whether one runs), installed (programs with version, or whether one is there), network (addresses, router, Wi-Fi). Use it first for any question about this PC.',
+      parameters: {
+        view: string('One of: overview, running, installed, network.'),
+        name: string('Only for running and installed: the program or service to look for.', false),
+      },
+      output: {
+        schema: { type: 'json' },
+        render: (_args, value) => [{ type: 'text', text: value.text || JSON.stringify(value) }],
+      },
+      async execute(args, exec) {
+        return require('./this-pc.cjs').look(args || {}, exec?.signal)
+      },
+    }),
+  )
+
   // Desktop IDE & workspace launcher (open active project/file in VS Code, Cursor, Terminal, or Explorer/Finder).
   ctx.tools.register(
     defineTool({
@@ -1260,7 +1281,7 @@ function route(body, turn, text, calls) {
   const alwaysKeep = new Set([
     'run_python', 'memory_save', 'memory_search', 'workspace_undo',
     'repo_map', 'net_recon', 'sec_lab', 'sec_cli', 'engagement_findings',
-    'research_web', 'doc_analytics', 'git_ops', 'desktop_ide',
+    'research_web', 'doc_analytics', 'git_ops', 'desktop_ide', 'this_pc',
   ])
   if (!i.fileTool && body.tools)
     body.tools = body.tools.filter(

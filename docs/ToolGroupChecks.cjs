@@ -28,7 +28,7 @@ check(small.names.length < plain.names.length && everyday.every((x) => small.nam
 
 for (const [asked, name] of [
   ['Summarise report.pdf', 'doc_analytics'], ['What is the latest version of Node?', 'research_web'], ['Commit my changes', 'git_ops'],
-  ['Scan open ports on my network', 'net_recon'], ['Use subagents for this', 'subagent'], ['Open the project in VS Code', 'desktop_ide'],
+  ['Scan open ports on my network', 'net_recon'], ['Use subagents for this', 'subagent'], ['Open the project in VS Code', 'desktop_ide'], ['How much free space is on my drive', 'this_pc'], ['Is Chrome installed', 'this_pc'],
 ]) for (const ctx of [8192, 32768]) check(run(asked, { ctx }).names.includes(name), `"${asked}" shows ${name} at ${ctx}`)
 check(run('Remember that I like short answers', { ctx: 8192 }).names.includes('memory_save'), 'Memory opens on a small device when asked')
 
