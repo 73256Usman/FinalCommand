@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="opening.css" />
     <link rel="stylesheet" href="side.css" />
     <link rel="stylesheet" href="stats.css" />
+    <link rel="stylesheet" href="models.css" />
   </head>
   <body class="starting">
     <header class="drag">
@@ -42,12 +43,18 @@
       <div id="panel"></div>
       <div id="actions"></div>
     </dialog>
+    <dialog id="ask" role="alertdialog" aria-labelledby="askTitle" aria-describedby="askText">
+      <strong id="askTitle"></strong>
+      <p id="askText"></p>
+      <div><button id="askNo">Cancel</button><button id="askYes" class="primary"></button></div>
+    </dialog>
     <div id="toast" hidden></div>
     <script src="vendor/ui.js"></script>
     <script src="vendor/compare.js"></script>
     <script src="study.js"></script>
     <script src="opening.js"></script>
     <script src="bar.js"></script>
+    <script src="models.js"></script>
     <script src="side.js"></script>
     <script src="stats.js"></script>
     <script src="library.js"></script>

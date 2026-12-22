@@ -16,6 +16,8 @@ function nameOf(text, most = 44) {
     .replace(/```[\s\S]*?(?:```|$)/g, ' ')
     .replace(/^\s*(?:#+|[-*>]|\d+[.)])\s+/gm, '')
     .replace(/[*_`"“”]+/g, '')
+    // A model page is named by the model, any other link by its site.
+    .replace(/https?:\/\/(?:www\.)?(?:huggingface\.co|hf\.co|modelscope\.cn\/models|ollama\.com\/library)\/(?:[^\s/?#]+\/)?([^\s/?#:]+)\S*/g, (_, m) => m.replace(/[-_.]?gguf$/i, '').replace(/[-_]+/g, ' '))
     .replace(/https?:\/\/(?:www\.)?([^\s/]+)\S*/g, '$1')
     // A long path is named by its last part.
     .replace(/[A-Za-z]:[\\/](?:[^\n\\/:*?"<>|]+[\\/])*([^\s\\/:*?"<>|]+)[\\/]?/g, '$1')

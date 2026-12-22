@@ -29,6 +29,12 @@ require('../app/pro-bridge.cjs')
     const f = path.join(root, 'models', record.name)
     write([record])
     fs.writeFileSync(f, 'abc')
+    fs.rmSync(path.join(root, 'models', 'manifest.json'))
+    pass(doctor.weights(root).length === 0, 'A fresh installation without a model is healthy')
+    write([record])
+    fs.writeFileSync(path.join(root, 'models', 'pictures.json'), JSON.stringify({ example: { name: 'mmproj-' + 'a'.repeat(24) + '.gguf', size: 3, sha256: record.sha256 } }))
+    pass(doctor.weights(root).length === 2, 'The part that reads pictures is checked too')
+    fs.rmSync(path.join(root, 'models', 'pictures.json'))
     const row = doctor.weights(root)[0]
     pass(
       await doctor.verifyFile(row, true),

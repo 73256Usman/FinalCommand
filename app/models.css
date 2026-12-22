@@ -1,0 +1,257 @@
+/* Choosing, installing and keeping models. */
+#dialog.mdWide {
+  width: 620px;
+}
+.mdLead {
+  margin: 0 0 16px;
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1.5;
+}
+#mdPicks,
+#mdFound {
+  display: grid;
+  gap: 8px;
+}
+.mdCard {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  min-height: 82px;
+  padding: 13px 14px 13px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--box);
+}
+.mdCard > div {
+  flex: 1;
+  min-width: 0;
+}
+.mdCard b,
+.mdHead b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.mdCard p {
+  margin: 3px 0 4px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.mdCard small,
+.mdRow small,
+.mdFoot small {
+  color: var(--mut);
+  font-size: 12px;
+}
+.mdCard button {
+  flex: none;
+  padding: 8px 14px;
+  border-radius: 10px;
+}
+.mdCard button:not(.primary) {
+  background: var(--hover);
+}
+.mdCard.first {
+  border-color: color-mix(in srgb, var(--text) 34%, transparent);
+  box-shadow: 0 0 19px -6px color-mix(in srgb, var(--text) 40%, transparent);
+}
+.mdCard.wait {
+  background: linear-gradient(100deg, var(--box) 35%, var(--hover) 50%, var(--box) 65%) 0 0 / 300% 100%;
+}
+#mdFind {
+  display: flex;
+  gap: 8px;
+  margin: 14px 0 0;
+}
+#mdText {
+  flex: 1;
+  margin: 0 !important;
+  min-width: 0;
+  height: 40px;
+  padding: 0 14px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 12px !important;
+  background: var(--box);
+  color: var(--text);
+  font-size: 13px;
+}
+#mdText:focus {
+  outline: 0;
+  border-color: color-mix(in srgb, var(--text) 40%, transparent);
+  box-shadow: 0 0 19px -6px color-mix(in srgb, var(--text) 40%, transparent);
+}
+#mdFind button {
+  height: 40px;
+  margin: 0;
+  padding: 0 16px;
+  border-radius: 12px;
+  background: var(--hover);
+}
+#mdSay {
+  min-height: 18px;
+  margin: 8px 2px;
+  color: var(--dim);
+  font-size: 12.5px;
+}
+.bad,
+#mdSay.bad {
+  color: #ee8282;
+}
+.mdPick {
+  justify-content: space-between;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.mdPick small {
+  color: var(--mut);
+}
+#mdNow {
+  margin: 0 0 14px;
+  padding: 14px 16px 10px;
+  border: 1px solid color-mix(in srgb, var(--text) 26%, transparent);
+  border-radius: 14px;
+  background: var(--box);
+  box-shadow: 0 0 19px -6px color-mix(in srgb, var(--text) 40%, transparent);
+}
+#mdNow[hidden] {
+  display: none;
+}
+.mdHead,
+.mdFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mdHead span {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.mdLine {
+  height: 3px;
+  margin: 11px 0 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--line);
+}
+.mdLine i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--text) 45%, transparent), var(--text));
+  transform: scaleX(var(--done, 0));
+  transform-origin: 0 50%;
+}
+.mdFoot button {
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+#mdRows {
+  display: grid;
+  margin-top: 6px;
+}
+.mdRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0 10px 2px;
+  border-top: 1px solid var(--line);
+}
+.mdRow > div {
+  flex: 1;
+  min-width: 0;
+}
+.mdRow input {
+  display: block;
+  width: 100%;
+  margin: 0 0 2px -8px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 550;
+}
+.mdRow input:hover,
+.mdRow input:focus {
+  outline: 0;
+  border-color: var(--line);
+  background: var(--box);
+}
+.mdRow button {
+  padding: 7px 11px;
+  font-size: 12.5px;
+}
+.mdNone {
+  color: var(--mut);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mdLine i {
+    transition: transform var(--fc-slow) linear;
+  }
+  .mdCard:not(.wait),
+  .mdPick {
+    animation: fcDialogIn var(--fc-slow) var(--fc-in) backwards;
+  }
+  .mdCard:nth-child(2) {
+    animation-delay: var(--fc-instant);
+  }
+  .mdCard:nth-child(3) {
+    animation-delay: var(--fc-quick);
+  }
+  .mdCard.wait {
+    animation: mdWait 1.6s linear infinite;
+  }
+  .busy .mdLine i {
+    animation: mdBusy 1.6s ease-in-out infinite;
+  }
+}
+@keyframes mdWait {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@keyframes mdBusy {
+  50% {
+    opacity: 0.45;
+  }
+}
+/* A question of the app itself. */
+#ask {
+  width: min(440px, 90vw);
+  padding: 22px 24px 16px;
+}
+#ask strong {
+  font-size: 17px;
+  letter-spacing: -0.3px;
+}
+#ask p {
+  margin: 10px 0 20px;
+  color: var(--dim);
+  font-size: 13.5px;
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+#ask div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+#ask button {
+  padding: 9px 16px;
+  border-radius: 11px;
+  font-size: 13px;
+}
+#ask #askNo {
+  background: var(--hover);
+}
+#ask #askYes.danger {
+  background: #ee82821f;
+}

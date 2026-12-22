@@ -68,6 +68,8 @@ if (!app.requestSingleInstanceLock()) {
     show = false,
     overlay = false,
     overlayTurn = null,
+    setup = null,
+    questions = new Map(),
     online = false,
     origin = '',
     last = '',
@@ -224,6 +226,7 @@ if (!app.requestSingleInstanceLock()) {
         ctx: engine.state.loaded ? engine.state.ctx : options.ctx,
         work: areas.work(),
         area: areas.area,
+        install: setup?.status() || null,
       })
     win.webContents.send('status', {
       links: [...runtimeLinks.values()],
@@ -232,6 +235,8 @@ if (!app.requestSingleInstanceLock()) {
       engine: engine.state,
       opts: options,
       catalog,
+      install: setup?.status() || null,
+      installed: setup?.store.last || null,
       requests: bridge?.requests || 0,
       working: busy(),
       compacting: !!bridge?.compacting,
@@ -295,6 +300,9 @@ if (!app.requestSingleInstanceLock()) {
   async function prepareModel(id) {
     const hardware = await engine.scan(options)
     if (id !== bootId || closed) return
+    // The model that was chosen on this PC last time, when it is still here and still fits.
+    const chosen = options.quant === 'auto' && setup.choices.get(hardware)
+    if (chosen && catalog.some((c) => c.id === chosen) && !require('./device-limits.cjs').models(hardware, options, models)[chosen]) options.quant = chosen
     const sel = selectedModel(options.quant)
     const selModel = sel ? models.find((m) => m.id === sel.id) : models[0]
     options.ctx = contextFor(hardware, selModel)
@@ -303,7 +311,11 @@ if (!app.requestSingleInstanceLock()) {
     mark('hardware')
     // The model needs nothing from the chat pages, so both get ready at the same time.
     if (options.autoLoad && catalog.length)
-      void engine.load(options).then(
+      void engine.load(options).catch((e) => {
+        if (!chosen || options.quant !== chosen || closed || id !== bootId || engine.state.loaded) throw e
+        options.quant = 'auto'
+        return engine.load(options)
+      }).then(
         () => {
           mark('model')
           if (!timed && marks.open) require('./logger.cjs').logEvent('app_start', marks)
@@ -361,6 +373,7 @@ if (!app.requestSingleInstanceLock()) {
       publish()
     }
     bridge.onWorkTool = act
+    bridge.onModels = (q) => setup.message(q)
     bridge.canBrowse = true
     bridge.onEvent = (kind, sid) => {
       if (closed || id !== bootId) return
@@ -613,19 +626,25 @@ if (!app.requestSingleInstanceLock()) {
           view.webContents.send('project')
         },
         openURL: (url) => shell.openExternal(url),
-        confirm: async (message, detail, label) =>
-          (
-            await dialog.showMessageBox(win, {
-              type: 'question',
-              title: 'FinalCommand',
-              message,
-              detail,
-              buttons: ['Cancel', label],
-              defaultId: 0,
-              cancelId: 0,
-              noLink: true,
-            })
-          ).response === 1,
+        // The question appears in the window itself. Only a click there answers it.
+        confirm: (message, detail, label, signal) =>
+          new Promise((done) => {
+            if (closed || win.isDestroyed() || signal?.aborted) return done(false)
+            const id = require('node:crypto').randomUUID()
+            const end = (yes) => {
+              if (!questions.delete(id)) return
+              signal?.removeEventListener('abort', stop)
+              done(yes === true)
+            }
+            const stop = () => {
+              end(false)
+              if (!win.isDestroyed()) win.webContents.send('fc-ask', { id, over: true })
+            }
+            questions.set(id, end)
+            signal?.addEventListener('abort', stop, { once: true })
+            if (win.isMinimized()) win.flashFrame(true)
+            win.webContents.send('fc-ask', { id, message, detail, label })
+          }),
       })
       const { Side, GITHUB } = require('./side-panel.cjs')
       side = new Side({
@@ -892,17 +911,20 @@ if (!app.requestSingleInstanceLock()) {
           if (busy() || backingUp) throw Error('Wait for the current task to finish.')
           fs.mkdirSync(modelLibrary.dir, { recursive: true })
           const selected = await dialog.showOpenDialog(win, {
-            title: 'Choose a trusted GGUF inside the models folder',
-            defaultPath: modelLibrary.dir,
+            title: 'Choose a model file (GGUF)',
+            defaultPath: app.getPath('downloads'),
             properties: ['openFile'],
             filters: [{ name: 'GGUF', extensions: ['gguf'] }],
           })
           if (selected.canceled || !selected.filePaths.length) return
-          const label = await modelLibrary.register(selected.filePaths[0])
-          catalog = installedChoices()
-          publish()
-          return label
+          return setup.calls.bringModel(selected.filePaths[0])
         },
+        answer: (id, yes) => questions.get(id)?.(yes),
+        suggestModels: () => setup.calls.suggestModels(),
+        findModel: (text) => setup.calls.findModel(text),
+        installModel: (id) => setup.calls.installModel(String(id)),
+        stopInstall: () => setup.calls.stopInstall(),
+        removeModel: (id) => setup.calls.removeModel(String(id)),
         doctor: () => require('./doctor.cjs').inspect(),
         limits: async () => {
           const limits = require('./device-limits.cjs')
@@ -1035,6 +1057,7 @@ if (!app.requestSingleInstanceLock()) {
             threads: [0, 2, 4, 6, 8, 12, 16],
           }))
             if (values.includes(x[k])) options[k] = x[k]
+          if (x.quant !== undefined) setup.choices.set(engine.state.hardware, options.quant)
           save()
           engine.idle = options.idle
           publish()
@@ -1143,6 +1166,34 @@ if (!app.requestSingleInstanceLock()) {
           reportNote('Could not finish the queued action. ' + e.message.slice(0, 130))
         }
       }
+      setup = require('./model-setup.cjs').create({
+        engine,
+        library: modelLibrary,
+        options,
+        data,
+        hardware: async () => {
+          const h = engine.state.hardware || (engine.state.hardware = await engine.scan(options))
+          return require('./device-limits.cjs').machine(engine.state, ram()) || h
+        },
+        busy,
+        change: (x) => calls.change(x),
+        refresh: () => {
+          catalog = installedChoices()
+          publish()
+        },
+        confirm: hub.confirm,
+        note: (t) => {
+          if (view && online && show && !view.webContents.isDestroyed()) view.webContents.send('fc-note', t)
+        },
+        // While a file comes in this changes twice a second, so only the progress is sent.
+        changed: () => {
+          const s = setup.status()
+          if (win && !win.isDestroyed()) win.webContents.send('fc-install', s)
+          if (view && show && !view.webContents.isDestroyed()) view.webContents.send('fc-install', s)
+        },
+        closed: () => closed,
+      })
+      setup.resume()
       act = require('./work-actions.cjs').handler({
         home,
         project: (sid) => require('./projects.cjs').lookup(home, sid),
@@ -1192,6 +1243,7 @@ if (!app.requestSingleInstanceLock()) {
         }
       }
       app.on('will-quit', () => areas.flush())
+      app.on('before-quit', () => setup.store.close())
       ipcMain.on('fc-visible', (e, sid, blank) => {
         if (
           view &&
@@ -1250,8 +1302,6 @@ if (!app.requestSingleInstanceLock()) {
         }
         if (busy()) throw Error('Wait for the response or stop it first.')
         if (k === 'mode' && ['chat', 'work'].includes(v)) {
-          if (v === 'work' && !catalog.length)
-            throw Error('Please add a model first.')
           areas.set(sid, v)
           areas.go(v)
           publish()
@@ -1260,6 +1310,9 @@ if (!app.requestSingleInstanceLock()) {
         } else if (k === 'quant' && (v === 'auto' || catalog.some((m) => m.id === v)))
           await calls.change({ quant: v, reload: !engine.state.loaded })
         else throw Error('Unknown control.')
+      })
+      ipcMain.on('fc-stop-install', (e) => {
+        if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame) void setup.store.cancel()
       })
       ipcMain.on('fc-unlearn', (e) => {
         if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame || !learned.length) return

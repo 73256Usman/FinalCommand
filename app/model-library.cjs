@@ -110,7 +110,8 @@ function inspectGguf(file) {
 }
 function capabilities(m, rootDir = path.resolve(__dirname, '..')) {
   if (!m || !m.name) return null
-  const info = inspectGguf(path.join(rootDir, 'models', m.name))
+  // A model that is only being considered has no file yet. What its header said comes along.
+  const info = m.header || inspectGguf(path.join(rootDir, 'models', m.name))
   if (!info && !profile(m)) return null
   return {
     verified: !!profile(m),
@@ -295,7 +296,8 @@ function library(root) {
     view = rows
     return view
   }
-  async function register(file) {
+  // A download was already hashed while it arrived, so its files are not read a second time.
+  async function register(file, known) {
     if (importing || error || aliasError) throw Error(error || aliasError || 'Another import is running.')
     importing = true
     try {
@@ -347,7 +349,11 @@ function library(root) {
       if (found && !supported(found.arch, root))
         throw Error(`This model is of the type "${found.arch}", which the engine in this app does not know yet. It needs a newer engine first.`)
       const hashes = []
-      for (const p of paths) {
+      for (const [i, p] of paths.entries()) {
+        if (known?.length === paths.length && /^[a-f0-9]{64}$/.test(known[i])) {
+          hashes.push(known[i])
+          continue
+        }
         const h = crypto.createHash('sha256')
         for await (const chunk of fs.createReadStream(p, { highWaterMark: 1048576 })) h.update(chunk)
         hashes.push(h.digest('hex'))
@@ -373,7 +379,21 @@ function library(root) {
       importing = false
     }
   }
-  return { models, present, entries, label, list, setNames, register, error, aliasError, dir }
+  const filesFor = (id) => {
+    const m = models.find((x) => x.id === id)
+    return m ? (m.parts ? m.parts.map((p) => p.name) : [m.name]).map((n) => path.join(dir, path.basename(n))) : []
+  }
+  // The list goes first. A file that is left over does no harm, an entry without its file would.
+  function remove(id) {
+    if (importing || error) throw Error(error || 'Another import is running.')
+    const at = models.findIndex((m) => m.id === id)
+    if (at < 0) throw Error('This model is not in the list.')
+    const [m] = models.splice(at, 1)
+    persist(manifest, models)
+    view = names(models, stored)
+    for (const name of m.parts ? m.parts.map((p) => p.name) : [m.name]) fs.rmSync(path.join(dir, path.basename(name)), { force: true })
+  }
+  return { models, present, entries, label, list, setNames, register, remove, filesFor, error, aliasError, dir }
 }
 const active = library(path.resolve(__dirname, '..'))
 module.exports = { active, filesOf, profile, capabilities, inspectGguf, library, clean, valid, names }

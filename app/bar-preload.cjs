@@ -1,5 +1,5 @@
 const { contextBridge, ipcRenderer } = require('electron')
-const api = { onStatus: (f) => ipcRenderer.on('status', (_, s) => f(s)) }
+const api = { onStatus: (f) => ipcRenderer.on('status', (_, s) => f(s)), onAsk: (f) => ipcRenderer.on('fc-ask', (_, q) => f(q)), onInstall: (f) => ipcRenderer.on('fc-install', (_, s) => f(s)) }
 for (const n of [
   'browser',
   'localFile',
@@ -23,6 +23,12 @@ for (const n of [
   'modelList',
   'nameModels',
   'addModel',
+  'answer',
+  'suggestModels',
+  'findModel',
+  'installModel',
+  'stopInstall',
+  'removeModel',
   'openBackups',
   'verifyBackup',
   'backup',

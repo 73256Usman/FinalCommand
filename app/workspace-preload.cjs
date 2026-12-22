@@ -126,6 +126,47 @@ function note(text, action) {
   }, action ? 9000 : Math.min(9000, 2600 + text.length * 35))
 }
 ipcRenderer.on('fc-say', (_, text) => note(String(text)))
+// A model that is being installed, just above the message box. The line glides on while the text changes.
+let installing = null
+function installLine() {
+  const on = installing && !/^(?:done|failed|stopped)$/.test(installing.phase)
+  let n = $('#fc-install')
+  if (!on) {
+    if (n && !n.classList.contains('leave')) {
+      n.classList.add('leave')
+      setTimeout(() => n.remove(), 260)
+    }
+    return
+  }
+  if (!n) {
+    n = document.createElement('div')
+    n.id = 'fc-install'
+    n.role = 'status'
+    n.innerHTML = '<b></b><span></span><i><i></i></i>'
+    n.append(button('fc-stop', 'Stop', 'Stop the installation', () => ipcRenderer.send('fc-stop-install')))
+    document.body.append(n)
+  }
+  const part = installing.phase === 'download' && installing.total ? Math.min(1, installing.done / installing.total) : 1
+  n.children[0].textContent = installing.name
+  n.children[1].textContent = installing.phase === 'download' ? (installing.waiting ? 'Waiting for the connection' : Math.floor(part * 100) + '%') : { check: 'Checking', wait: 'Ready, waits for this answer', load: 'Loading', test: 'Testing' }[installing.phase] || ''
+  n.title = installing.text
+  n.classList.toggle('busy', installing.phase !== 'download')
+  n.style.setProperty('--done', Math.max(0.012, part))
+  installPlace()
+}
+function installPlace() {
+  const n = $('#fc-install'), card = n && $('.uV2eYG_card')?.getBoundingClientRect()
+  if (!card?.width) return
+  // A new chat has its greeting above the box, so the line goes below it there.
+  const below = !!$('.pXSMma_titleGroup')
+  n.style.left = Math.round(card.x + card.width / 2) + 'px'
+  n.style.top = Math.round(below ? card.bottom + 14 : card.y - 52) + 'px'
+}
+ipcRenderer.on('fc-install', (_, s) => {
+  installing = s
+  installLine()
+})
+window.addEventListener('resize', installPlace)
 function closePop() {
   if (pop) {
     const p = pop
@@ -321,9 +362,8 @@ function draw(row) {
   for (const b of [...left.children, ...right.children])
     b.disabled = !sid || current.busy || row.dataset.fcLocked === 'yes'
   if (current.chatOnly || !current.catalog?.length) {
-    left.children[0].disabled = true
     effort.disabled = true
-    effort.title = current.chatOnly ? 'This model can only chat.' : 'Add a model in Model and device.'
+    effort.title = current.chatOnly ? 'This model can only chat.' : 'Add a model first.'
   }
   if (current.busy && anchor && row.contains(anchor)) closePop()
 }
@@ -577,6 +617,7 @@ function refresh() {
   }
   tellArea()
   welcome()
+  installPlace()
   void fileLinks()
   onceOnly()
   integrations()
@@ -936,6 +977,10 @@ ipcRenderer.on('fc-status', (_, v) => {
   const lockChange = !current || current.area !== v.area || current.busy !== v.busy || current.work.join(',') !== v.work.join(',')
   models = [models[0], ...(v.catalog || []).map((r) => [r.id, r.label, r.hint, r.symbol])]
   current = v
+  if (v.install && !installing) {
+    installing = v.install
+    installLine()
+  }
   if (lockChange) for (const row of document.querySelectorAll('[data-fc-session]')) draw(row)
   enqueue()
 })
