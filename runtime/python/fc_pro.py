@@ -489,7 +489,19 @@ def action_convert_doc(req: dict) -> dict:
     if out.suffix.lower() == ".pdf":
         # Pure-Python portable PDF generation via fpdf2 (no LaTeX needed)
         from fpdf import FPDF
-        content = src.read_text(encoding="utf-8", errors="replace")
+        kind = src.suffix.lower()
+        if kind in (".docx", ".odt", ".rtf", ".html", ".htm", ".epub"):
+            if not PANDOC_EXE.is_file():
+                return {"error": f"pandoc.exe not found at {PANDOC_EXE}"}
+            proc = subprocess.run([str(PANDOC_EXE), str(src), "-t", "gfm-raw_html", "--wrap=none"], capture_output=True, text=True, encoding="utf-8", timeout=45)
+            if proc.returncode != 0:
+                return {"error": (proc.stderr or f"pandoc failed ({proc.returncode})")[:800]}
+            content = proc.stdout
+        else:
+            raw = src.read_bytes()
+            if b"\0" in raw[:8000] or raw[:4] in (b"PK\x03\x04", b"%PDF"):
+                return {"error": f"Cannot turn a {kind or 'binary'} file into a PDF. Supported: .docx, .odt, .rtf, .html, .epub, .md and plain text. Nothing was written."}
+            content = raw.decode("utf-8-sig", "replace")
         pdf = FPDF()
         pdf.set_auto_page_break(auto=True, margin=15)
         pdf.add_page()
@@ -508,7 +520,8 @@ def action_convert_doc(req: dict) -> dict:
             else:
                 pdf.multi_cell(pdf.epw, 6, safe if safe.strip() else " ", new_x="LMARGIN", new_y="NEXT")
         pdf.output(str(out))
-        return {"converted": str(out), "engine": "fpdf2", "bytes": out.stat().st_size}
+        note = {"note": "Text and headings only. Pictures, tables and page design of the original are simplified."} if kind not in (".md", ".txt") else {}
+        return {"converted": str(out), "engine": "fpdf2", "bytes": out.stat().st_size, **note}
     if not PANDOC_EXE.is_file():
         return {"error": f"pandoc.exe not found at {PANDOC_EXE}"}
     proc = subprocess.run([str(PANDOC_EXE), str(src), "-o", str(out)], capture_output=True, text=True, timeout=45)

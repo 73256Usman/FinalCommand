@@ -10,7 +10,7 @@ const plat = require('./platform-env.cjs')
 const root = path.resolve(__dirname, '..')
 const pyExe = plat.pythonBin(root)
 const proScript = path.join(root, 'runtime', 'python', 'fc_pro.py')
-const plansDbFile = path.join(root, 'data', 'plans.db')
+const plansDbFile = path.join(process.env.FINALCOMMAND_STATE || path.join(root, 'data'), 'plans.db')
 
 let planDb = null
 function openPlanDb(customPath) {
@@ -55,7 +55,7 @@ function planTracker(args = {}, customPath) {
   if (op === 'create') {
     const name = String(args.plan || args.name || '').trim()
     if (!name) return { error: 'plan name is required.' }
-    db.prepare('INSERT OR REPLACE INTO plans(name, goal, created_at, updated_at) VALUES (?, ?, ?, ?)').run(
+    db.prepare('INSERT INTO plans(name, goal, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET goal = excluded.goal, updated_at = excluded.updated_at').run(
       name, String(args.goal || '').slice(0, 1000), now, now,
     )
     if (Array.isArray(args.steps) && args.steps.length) {
@@ -83,6 +83,7 @@ function planTracker(args = {}, customPath) {
     const name = String(args.plan || args.name || '').trim()
     const title = String(args.title || '').trim()
     if (!name || !title) return { error: 'plan and title are required.' }
+    if (!db.prepare('SELECT 1 FROM plans WHERE name = ?').get(name)) return { error: `Plan "${name}" not found. Create it first.` }
     const maxRow = db.prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM plan_steps WHERE plan_name = ?').get(name)
     const seq = Number(maxRow?.m || 0) + 1
     db.prepare('INSERT INTO plan_steps(plan_name, seq, title, status, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(

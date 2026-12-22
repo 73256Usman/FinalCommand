@@ -241,7 +241,7 @@ async function run(home) {
     choose('Q6_K').ctx >= 24576 && choose('Q6_K').ctx < choose('Q4_K_M').ctx,
     'Sentinel preserves working space',
   )
-  check(choose('Q4_K_M', { vision: true }).ctx <= 32768, 'Vision reserves room for the projector')
+  check(choose('Q4_K_M', { vision: true }).ctx < choose('Q4_K_M').ctx, 'Vision reserves room for the projector')
   check(choose('Q4_K_M', {}, { battery: true }).ctx === 16384, 'Battery profile')
   check(choose('Q4_K_M', {}, { gpu: null }).ctx === 8192, 'CPU profile')
   check(

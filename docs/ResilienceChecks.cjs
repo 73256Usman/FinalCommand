@@ -197,8 +197,19 @@ async function main(root) {
     '5,000 historical calls · 1,000 unknown outcomes · no replay or double repair',
   )
   const q = turn()
-  for (let i = 1; i < 64; i++) assert.equal(track(q, [mk(i)]), false)
-  pass(track(q, [mk(64)]) && q.ids.size === 64, 'Turn limit survives transcript truncation')
+  for (let i = 1; i < 500; i++) assert.equal(!!track(q, [mk(i)]), false)
+  // The same 3 reads again and again, each time in a new and shorter transcript.
+  const again = (i) => ({ role: 'assistant', tool_calls: [{ id: 'again' + i, function: { name: 'read', arguments: JSON.stringify({ file: 'f' + (1 + (i % 3)) }) } }] })
+  let turns = 0
+  while (turns < 100 && !track(q, [again(turns)])) turns++
+  pass(turns === 23 && q.stalled, 'Going in circles stops, also when the transcript is shortened')
+  const suite = turn()
+  const run = (i, name, args) => ({ role: 'assistant', tool_calls: [{ id: name + i, function: { name, arguments: JSON.stringify(args) } }] })
+  let stopped = false
+  for (let i = 0; i < 12; i++) stopped ||= !!track(suite, [run(i, 'edit', { file_path: 'a.py', old_string: 'v' + i, new_string: 'w' + i })]) || !!track(suite, [run(i, 'pwsh', { command: 'pytest' })])
+  pass(!stopped, 'Running the tests after every change is not a loop')
+  for (let i = 20; i < 24; i++) stopped ||= !!track(suite, [run(i, 'pwsh', { command: 'pytest' })])
+  pass(stopped, 'Running the same command again without a change is a loop')
   const saved = {
     label: 'Test evidence',
     evidence: 'Z'.repeat(3700),

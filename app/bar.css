@@ -382,10 +382,6 @@ body.starting #note {
   color: #aaa;
   font-size: 13px;
 }
-body.starting #enter {
-  background: #272728;
-  border: 1px solid #383839;
-}
 body:not(.starting) header {
   animation: appear 0.24s ease-out;
 }
@@ -1144,4 +1140,25 @@ html.light .fcCheckLine .fcWarn {
 }
 #fcNameStatus:empty {
   display: none;
+}
+.known {
+  margin: 10px 0;
+  max-height: 190px;
+  overflow: auto;
+}
+.known p {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 6px 0;
+}
+.known p.gone span {
+  text-decoration: line-through;
+  opacity: 0.5;
+}
+.known button {
+  flex: none;
+  padding: 2px 10px;
+  font-size: 12px;
 }

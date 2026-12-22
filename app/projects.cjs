@@ -79,6 +79,27 @@ function inject(messages, project, work) {
     messages[0].content += context
   else messages.unshift({ role: 'system', content: context })
 }
+// The model keeps what it has read as long as the start of the prompt stays the same. Details that
+// differ per project or chat go into the first request, so changing project or notes does not make
+// it read every tool description again.
+const varying = /^(?:Active project: |User-saved project notes |Personal notes shared |Exact user notes pinned |Actual memory result |Do not claim you saved )/
+function settle(messages) {
+  const system = messages[0]
+  const first = messages.findIndex((m) => m.role === 'user')
+  if (system?.role !== 'system' || typeof system.content !== 'string' || first < 0) return messages
+  const lines = system.content.split('\n')
+  const moved = lines.filter((x) => varying.test(x))
+  if (!moved.length) return messages
+  const note = '<system-reminder>\n' + moved.join('\n') + '\n</system-reminder>'
+  const request = messages[first]
+  const content =
+    typeof request.content === 'string'
+      ? note + '\n' + request.content
+      : [{ type: 'text', text: note }, ...(request.content || [])]
+  return messages.map((m, i) =>
+    i === 0 ? { ...m, content: lines.filter((x) => !varying.test(x)).join('\n') } : i === first ? { ...m, content } : m,
+  )
+}
 function namedFiles(messages, project) {
   if (!project?.folder || !path.isAbsolute(project.folder)) return
   const text = (m) =>
@@ -120,4 +141,4 @@ function namedFiles(messages, project) {
     return true
   }
 }
-module.exports = { namedFiles, read, cached, atomic, lookup, inject }
+module.exports = { settle, namedFiles, read, cached, atomic, lookup, inject }

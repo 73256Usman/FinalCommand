@@ -20,6 +20,21 @@ function malformed(args) {
     JSON.stringify(checked).replace(/\\[nrt]/g, ' '),
   )
 }
+// The template ends one call and opens the next. When that lands inside the text of a file
+// change and the second call never closes, the first call is complete up to that point.
+// Text that closes every call it opens is ordinary content and is left alone.
+const SEAM = /\r?\n?(?:<\/(?:content|new_string|parameter)>\s*)?<\/function>\s*<\/tool_call>\s*<tool_call>\s*<function=([\w.-]{1,80})>/i
+function unleak(args) {
+  if (!args || typeof args !== 'object') return
+  for (const key of ['content', 'new_string']) {
+    const text = args[key]
+    const at = typeof text === 'string' && SEAM.exec(text)
+    if (!at) continue
+    const rest = text.slice(at.index + at[0].length)
+    if (/<tool_call>|<\/tool_call>/i.test(rest) || /<tool_call>/i.test(text.slice(0, at.index))) return
+    return { value: { ...args, [key]: text.slice(0, at.index) }, leaked: at[1] }
+  }
+}
 // Track completed reads by both request and observed file contents. IDs, changing
 // presentation and error text are never evidence of file changes. Keep only digests.
 function observation(call, result) {
@@ -64,6 +79,12 @@ function outcomes(messages) {
   return results
 }
 const mutation = (c) => ['write', 'edit', 'apply_patch'].includes(c.function?.name)
+// These errors are raised before anything is written, so trying again cannot apply a change twice.
+function unchanged(result) {
+  const c = result?.content
+  const said = typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => p.text || '').join('') : ''
+  return /^Error: (?:old_string |invalid arguments|edit requires reading|cannot (?:edit|modify|write) "[^"\r\n]*": (?:not found|file has not been read|file changed since))/.test(said)
+}
 function replay(state, call) {
   return !!(state?.mutations && mutation(call) && state.mutations.has(identity(call)))
 }
@@ -83,13 +104,21 @@ function track(state, messages) {
     for (const c of m.tool_calls || []) {
       if (!c.id || state.ids.has(c.id)) continue
       state.ids.add(c.id)
+      state.onTool?.(c.function?.name)
       remember(state, c, results.get(c.id))
-      if (mutation(c)) (state.mutations ??= new Set()).add(identity(c))
+      if (mutation(c) && !unchanged(results.get(c.id))) (state.mutations ??= new Set()).add(identity(c))
       const key = observation(c, results.get(c.id))
       const count = 1 + (state.counts.get(key) || 0)
       state.counts.set(key, count)
       const isPure = pure.has(c.function?.name)
-      if ((!isPure && count >= 5) || state.ids.size >= 64) {
+      // A long job may need hundreds of calls. It ends when nothing new comes back, not at a fixed number.
+      if (count === 1) state.progress = state.ids.size
+      state.stalled = state.ids.size - (state.progress || 0) >= STALL || state.ids.size >= MOST
+      // Running the tests again after a real change is work. Running them again without one is a loop.
+      const loops = (state.loops ??= new Map())
+      if (count === 1 && mutation(c) && !unchanged(results.get(c.id))) loops.clear()
+      loops.set(key, 1 + (loops.get(key) || 0))
+      if ((!isPure && loops.get(key) >= 5) || state.stalled) {
         state.limited = true
         return true
       }
@@ -97,8 +126,10 @@ function track(state, messages) {
   }
   return state.limited
 }
+const STALL = 24, // calls in a row without a new result
+  MOST = 2000 // only a guard against running forever
 function turn() {
-  return { ids: new Set(), counts: new Map(), mutations: new Set(), limited: false }
+  return { ids: new Set(), counts: new Map(), mutations: new Set(), limited: false, at: Date.now() }
 }
 function identity(c) {
   const fn = c.function || {}
@@ -249,4 +280,5 @@ function reuse(engine, turn, signal, current) {
     return fallback
   }
 }
-module.exports = { previous, reuse, keyOf, malformed, track, turn, identity, observation, outcomes, replay }
+module.exports = {
+  mutation, previous, reuse, keyOf, malformed, unleak, track, turn, identity, observation, outcomes, replay }

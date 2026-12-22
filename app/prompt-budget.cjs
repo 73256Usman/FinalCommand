@@ -262,7 +262,7 @@ function fit(body, turn, frame, mode) {
           try{const a=JSON.parse(c.function.arguments);return !a.path && ['*','**/*'].includes(a.pattern)}catch{return false}
         }))
       const caution=narrow?' Search filters can hide files. Check the project root with glob pattern "*" without a path before concluding that files are missing.':repeated?' An identical operation already ran twice. A third attempt stops this turn. Use existing results.':''
-      body.messages.push({role:'user',content:'<system-reminder>Current task for reference only. Do not restart. '+count+'/64 calls ('+activity+').'+caution+' Finish missing deliverables, verify them and stop. Report any gaps.\n'+JSON.stringify(q)+'\n</system-reminder>'})
+      body.messages.push({role:'user',content:'<system-reminder>Current task for reference only. Do not restart. '+count+' calls so far ('+activity+').'+caution+' Finish missing deliverables, verify them and stop. Report any gaps.\n'+JSON.stringify(q)+'\n</system-reminder>'})
     }
   }
   return { before, after: active.size, answerOnly }

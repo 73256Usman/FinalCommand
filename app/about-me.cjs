@@ -1,0 +1,185 @@
+'use strict'
+// What the app knows about the person, learned from their own words and used in every new chat.
+// Only what they typed counts: never a file, a web page, a tool result or an answer of the model.
+const db = require('./memory-db.cjs')
+const KEY = 'about:'
+// Facts with one value at a time. A new one replaces the old one.
+const SINGLE = new Set(['name', 'pronouns', 'job', 'employer', 'field', 'city', 'country', 'timezone', 'computer'])
+const KINDS = new Set([...SINGLE, 'tool', 'preference', 'project', 'goal', 'interest', 'person', 'pet', 'language', 'level', 'style'])
+const SELF = /\b(?:i|i'm|i’m|im|i've|i’ve|my|mine|me|we|our)\b/i
+const LASTING = /\b(?:my name(?:'s|’s| is)|call me|i(?:'m| am|’m)|im|i work|i(?:'ve| have|’ve) been|i live|i speak|i(?: just|'ve| have)? moved to|i(?:'m| am|’m)? based|i study|i run|i own|i teach|i manage|i build|i(?:'m| am|’m) building|i use|i (?:always|usually|mostly|never|only)|i (?:don'?t (?:want|like|need)|do not (?:want|like)|prefer|like|love|hate|want you to|need you to)|my (?:job|work|company|boss|team|business|project|goal|computer|laptop|pc|os|favou?rite|language|country|city|time ?zone|website|channel|clients?|customers?|field|degree|major|pronouns)|my \w+(?: \w+)?(?:'s| is| are)|we (?:use|are|work|build|sell|make|run|have)|i (?:work|sell|make|have|speak|need|write|play|collect|train|design|develop|drive)\w*|from now on|always (?:use|answer|reply|write|give|keep)|never (?:use|write|add|give)|don'?t ever)\b/i
+// How the person wants answers. "Don't add em dashes" says nothing about "me", and still counts in every chat.
+const STYLE = /\b(?:em[- ]?dash\w*|dash(?:es)?|hyphens?|emojis?|bullet\w*|bullet points?|lists?|tables?|headings?|headers?|bold|markdown|jargon|buzzwords?|short(?:er)?|brief\w*|concise\w*|long(?:er)?|lengthy|wordy|detail(?:s|ed)?|simpl[ey]\w*|plain|formal\w*|casual\w*|friendly|tone|human|robotic|ai[- ](?:sounding|like|typical)|natural\w*|direct\w*|polite\w*|step by step|examples?|comments?|sources?|citations?|links?|metric|imperial|celsius|fahrenheit|british|american|spelling|exclamation|apolog\w*|flatter\w*|compliment\w*|summar(?:y|ies)|repeat(?:ing)?|guess(?:ing)?|make (?:things |stuff )?up|swear\w*|sound(?:s|ing)? like)\b/i
+const ORDER = /(?:^|[,;:]\s*)(?:(?:and|also|but|please|pls|ok(?:ay)?|hey|so|next time|oh|btw|by the way|again|like i said|i (?:said|told you))[,:]?\s+)*(?:you should(?:n'?t)?|you (?:don'?t )?(?:need|have) to|don'?t|do not|dont|never|always|stop|avoid|no|quit|use|keep|be|write|answer|reply|respond|talk|speak|explain|give|make|format|sound|add|include|skip|leave out|cut)\b/i
+// Orders about how to talk, whatever the topic is.
+const TALK = /\b(?:answer(?:s|ing)?|repl(?:y|ies|ying)|respon(?:d|se|ses|ding)|say(?:ing)?|talk(?:ing)?|speak(?:ing)?|tell(?:ing)? me|call(?:ing)? me|explain(?:ing)?|ask(?:ing)?(?: me)?|start(?:ing)? (?:every|each|with)|intros?|introductions?|words?|sentences?|paragraphs?|the point|thank(?:ing)?|warn(?:ing)?s?|remind(?:ing|ers?)?)\b/i
+const FORBID = /\b(?:hate|dislike|can'?t stand|tired of|sick of|don'?t|do not|never|stop|avoid|no more|no|quit|without|skip|leave out)\b/i
+const FOREVER = /\b(?:always|never|from now on|in general|every time|in every|all (?:chats|answers|replies)|going forward|ever|stop|again|like i said|i (?:already )?(?:said|told you)|next time|when(?:ever)? you|with me|your (?:answers?|repl(?:y|ies)|responses?|explanations?)|that'?s (?:how|what) i (?:like|want)|in future|in the future|by default)\b/i
+// A date or a deadline passes. What depends on it is not lasting.
+const PASSING = /\b(?:today|tonight|tomorrow|yesterday|(?:this|next|by|on|until|before) (?:the )?(?:morning|afternoon|evening|week(?:end)?|month|end|noon|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|right now|deadline|due|asap|waiting|at \d{1,2}(?::\d\d)?(?: ?[ap]m)?)\b/i
+// What somebody else wants, and things that happened once, say nothing lasting about the person.
+const OTHERS = /\b(?:he|she|they|(?:my|the|our) (?:boss|manager|client|customer|teacher|professor|colleague|team|company|friend|landlord)) (?:\w+ )?(?:wants?|needs?|said|says|asked|asks|likes?|prefers?)\b/i
+const EVENT = /^the user (?:just |has |have )?(?:found|bought|got|saw|lost|met|went|had|received|ordered|broke|missed)\b/i
+// Words that tie a wish to the thing at hand.
+const HERE = /\b(?:this|these|that|here|above|below|the (?:first|second|third|last|next|above|text|letter|email|e-mail|report|essay|paragraph|document|file|code|slide|deck|post|intro\w*|title|section|list|table|summary|answer|message|story|script|page|version|draft)|for now|just once|this time|today|right now)\b/i
+
+// Is it a rule for every chat, a wish that counts once it is repeated, or only about the thing at hand?
+function reach(sentence) {
+  if (FOREVER.test(sentence)) return 'always'
+  if (HERE.test(sentence)) return 'once'
+  return FORBID.test(sentence) || /\bi (?:love|like|prefer|want|need)\b|\blike an? \w+/i.test(sentence) ? 'always' : 'maybe'
+}
+// Secrets, and what a person should decide about on their own before it is kept.
+const PRIVATE = /-----BEGIN|\b(?:gh[pousr]_|github_pat_|sk-|AKIA)\w+|\b(?:passwords?|passwd|passphrase|passcode|api[ _-]?key|access[ _-]?token|recovery code|pin|cvv|iban|account number|routing number|card number|ssn|social security|passport|driver'?s licen[cs]e)\b|\b\d{3}-\d{2}-\d{4}\b|(?:\d[ -]?){13,}/i
+const DELICATE = /\b(?:diagnos\w*|disease|illness|sick|cancer|diabet\w*|hiv|adhd|autis\w*|depress\w*|anxiety|bipolar|therap\w*|medicat\w*|pregnan\w*|abortion|disab\w*|suicid\w*|self[- ]harm|addict\w*|alcoholic|religio\w*|muslim|christian|jewish|hindu|buddhis\w*|atheis\w*|church|mosque|synagogue|vote[ds]?|republican|democrat|conservative|socialist|communist|union member|gay|lesbian|bisexual|transgender|queer|sexual\w*|ethnic\w*|race|immigra\w*|visa status|asylum|arrest\w*|convict\w*|prison|criminal|debt|bankrupt\w*|salary|abus\w*|divorc\w*)\b/i
+
+const words = (s) => String(s).toLowerCase().replaceAll('’', "'").match(/[\p{L}\p{N}][\p{L}\p{N}+#.'-]*/gu)?.map((w) => w.replace(/[.'-]+$/, '').replace(/'s$/, '')) || []
+const FILLER = new Set('the a an and or of in on at to for with from by as is are was be been has have had user person their they them he she his her its it this that who works work working lives live based name named called prefers prefer likes like wants want uses use using always never answers answer replies reply does do not no only currently now runs run building builds build owns own studies study speaks speak written writes write goal project language job tool interested interest into about told tell given called want wants should would when if'.split(' '))
+
+const PASTED = /^(?:please |can you |could you )?(?:write|translate|rewrite|rephrase|imagine|pretend|act as|suppose|proofread|correct)\b/i
+const styled = (s) => s.length <= 260 && ORDER.test(s) && (STYLE.test(s) || TALK.test(s) || /\b(?:always|never|from now on|ever)\b/i.test(s))
+// The person's own sentences that may hold something lasting. Pasted text, code and quotes are left out.
+// A slow device looks only at sentences with the usual words. Any other device lets the model judge.
+function sentences(text, slow = false) {
+  const own = String(text || '')
+    .replace(/<(\w[\w-]*)[^>]*>[\s\S]*?<\/\1>/g, ' ')
+    .replace(/```[\s\S]*?(?:```|$)/g, ' ')
+    .replace(/^\s*>.*$/gm, ' ')
+    // In a role play or a text to work on, "I" is somebody else.
+    .replace(/(?:^|[.!?\n]\s*)(?:please |can you |could you )?(?:translate|rewrite|rephrase|proofread|correct|imagine|pretend|act as|role ?play|suppose)\b[\s\S]*$/i, ' ')
+    .replace(/["“][^"”\n]{30,}["”]/g, ' ')
+  // A very long message is mostly material. What a person says about themselves stands at its start or end.
+  const near = own.length > 6000 ? own.slice(0, 2000) + '\n' + own.slice(-2000) : own
+  return near
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 6 && s.length <= 500 && !PASTED.test(s) && (!slow || ((SELF.test(s) || /^(?:always|never|from now on|don'?t ever|call me)\b/i.test(s)) && LASTING.test(s)) || (styled(s) && reach(s) !== 'once')) && !(ORDER.test(s) && reach(s) === 'once' && !SELF.test(s)) && !PRIVATE.test(s) && !DELICATE.test(s) && !/\?\s*$/.test(s))
+    .slice(0, 12)
+}
+const RULES = `You keep a short list of lasting facts about a person, taken from their own words.
+Write one line for each fact: kind | fact
+Kinds: name, pronouns, job, employer, field, city, country, language, timezone, computer, level, tool, preference, project, goal, interest, person, pet, style.
+A style is a rule for how you should always answer or behave. Write it as an order, such as: Do not use em dashes.
+A lasting fact is still true next month, such as who they are, what they work on, what they use, and how they always want answers.
+One sentence can hold several facts or styles. Write each on its own line.
+Leave out what only matters for this one task or this moment, feelings, guesses, and roles they ask you to play.
+Use the person's own words. Never add anything. Write facts about "the user".
+If there is no lasting fact, write only: nothing
+Example. Text: "I'm Sam, I do payroll for a bakery and I hate long emails. Fix this one." Lines:
+name | Sam
+job | The user does payroll for a bakery
+preference | The user hates long emails
+Example. Text: "dont add em dashes" Lines:
+style | Do not add em dashes
+Example. Text: "You keep thanking me, stop that. No tables, just talk normally." Lines:
+style | Do not thank the user
+style | Do not use tables
+style | Talk normally
+Example. Text: "My wife Ana does the books for our garage. The printer is broken again." Lines:
+person | The user's wife Ana does the books for the garage`
+
+const stem = (w) => (w.length > 3 ? w.replace(/(?:ies|ied)$/, 'y').replace(/(?:ing|ed|es|s|e)$/, '').replace(/([b-df-hj-np-tv-z])\1$/, '$1') : w)
+function parse(reply, source) {
+  const said = new Set(words(source)), out = []
+  // "building" and "builds" are the same word here.
+  const stems = new Set([...said].map(stem))
+  const known = (w) => FILLER.has(w) || said.has(w) || stems.has(stem(w)) || (w.length > 6 && [...stems].some((s) => s.length > 4 && s.slice(0, 5) === w.slice(0, 5)))
+  for (const line of String(reply || '').split('\n')) {
+    const m = line.replace(/^[\s*\-•\d.)]+/, '').match(/^([a-z ]{3,14}?)\s*\|\s*(.{2,220})$/i)
+    if (!m) continue
+    const kind = m[1].trim().toLowerCase(), fact = m[2].trim().replace(/^["“]|["”]$/g, '')
+    if (!KINDS.has(kind) || /^(?:nothing|none|unknown|not (?:said|stated|given)|n\/a)\b/i.test(fact)) continue
+    if (PRIVATE.test(fact) || DELICATE.test(fact) || PASSING.test(fact) || EVENT.test(fact)) continue
+    if ((kind === 'preference' || kind === 'style') && !source.trim().includes('\n') && OTHERS.test(source)) continue
+    // Every word must come from the person. A guess is worse than a gap.
+    if (words(fact).some((w) => !known(w))) continue
+    if (kind === 'name' && (fact.length > 60 || !named(fact, source))) continue
+    out.push({ kind, fact })
+  }
+  return out.slice(0, 8)
+}
+// "My assistant is called Mia" is not the person's name.
+function named(name, source) {
+  const n = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(?:\\bmy (?:\\w+ )?name(?:'?s| is)|\\bcall me|\\bi'?m|\\bi am|\\bthis is|^it'?s|\\bname:)\\s+(?:the |just |also )?${n}\\b`, 'im').test(source.replaceAll('’', "'")) || new RegExp(`(?:^|[,.!]\\s*)${n} (?:here|speaking)\\b`, 'im').test(source)
+}
+const list = (file) => db.listMemories({ scope: 'global', limit: 100 }, file).filter((m) => m.key?.startsWith(KEY))
+const strip = (s) => words(s).filter((w) => !FILLER.has(w))
+// The same fact in other words updates the old one instead of standing beside it.
+function place(kind, fact, known) {
+  if (SINGLE.has(kind)) return KEY + kind
+  const now = new Set(strip(fact))
+  for (const m of known) {
+    if (!m.key.startsWith(KEY + kind + ':')) continue
+    const old = strip(m.content), both = old.filter((w) => now.has(w)).length
+    if (both && both / Math.min(old.length, now.size) >= 0.6) return m.key
+  }
+  return KEY + kind + ':' + [...now].slice(0, 6).join('-').slice(0, 100)
+}
+// Look at one message of the person. ask({ system, user, max }) returns the model's text.
+async function learn(text, { ask, session = '', file, slow = false } = {}) {
+  const own = sentences(text, slow)
+  if (!own.length) return []
+  const source = own.join('\n')
+  const reply = await ask({ system: RULES, user: `Text:\n${source}\n\nLines:`, max: 220 })
+  let found = parse(reply, source)
+  // A second look keeps the list clean. What only mattered today would be in the way next month.
+  if (found.length) {
+    const kept = await ask({
+      system: 'You decide what is worth keeping in the long memory about a person. You answer with numbers only.',
+      user: `The person wrote:\n${source}\n\nPossible facts:\n${found.map((f, i) => `${i + 1}. ${f.kind}: ${f.fact}`).join('\n')}\n\nWhich of these are about the person themselves, or are their standing rule for every answer, and will still be true and useful in a new chat about something else next month? Leave out the task at hand, a choice between things in this chat, what other people want, and single events. Answer with the numbers only, such as: 1, 3. If there is none, answer: none`,
+      max: 30,
+    })
+    const yes = new Set((String(kept || '').match(/\d+/g) || []).map(Number))
+    found = found.filter((_, i) => yes.has(i + 1))
+  }
+  const saved = []
+  const rules = own.filter(styled)
+  for (const { kind, fact } of found) {
+    const known = list(file), key = place(kind, fact, known)
+    if (kind === 'style' || kind === 'preference') {
+      // The sentence this rule comes from decides how far it reaches.
+      const about = new Set(strip(fact)), near = (kind === 'style' && rules.length ? rules : own).map((s) => [strip(s).filter((w) => about.has(w)).length, s]).sort((a, b) => b[0] - a[0])[0]
+      const from = near?.[0] ? near[1] : source
+      if (reach(from) === 'once') continue
+      // "Keep it short" may be meant for one answer. Said in two chats, it is a habit.
+      if (kind === 'style' && reach(from) === 'maybe' && db.heard(key, session, file) < 2 && !known.some((m) => m.key === key)) continue
+    }
+    const before = known.find((m) => m.key.toLowerCase() === key.toLowerCase())
+    if (before?.content === fact) continue
+    // A preference that says less than the saved one adds nothing.
+    if (before && !SINGLE.has(kind) && before.content.toLowerCase().includes(fact.toLowerCase())) continue
+    const { id } = db.saveMemory({ scope: 'global', sessionId: session, key, content: fact, tags: 'about the user' }, file)
+    saved.push({ id, kind, fact, before: before?.content })
+  }
+  return saved
+}
+function undo(items, file) {
+  for (const x of items) {
+    if (x.before === undefined) db.deleteMemory(x.id, file)
+    else db.restore(x.id, x.before, file)
+  }
+}
+// The short profile for a new chat: who they are and how they like answers, then what fits the question.
+// Rules for answers are orders, so they stand apart from facts, which are only background.
+function profile(question = '', { file, room = 1100 } = {}) {
+  const all = list(file)
+  if (!all.length) return ''
+  const asked = new Set(strip(question))
+  const kind = (m) => m.key.slice(KEY.length).split(':')[0]
+  const score = (m) => ({ name: 100, pronouns: 95, style: 97, preference: 90, job: 80, language: 75, field: 70, employer: 60, level: 55 })[kind(m)] || strip(m.content).filter((w) => asked.has(w)).length * 40
+  const picked = all.map((m) => [score(m), m]).filter(([n]) => n > 0).sort((a, b) => b[0] - a[0])
+  const lines = [], rules = []
+  let size = 0
+  for (const [, m] of picked) {
+    const line = `- ${SINGLE.has(kind(m)) ? kind(m) + ': ' : ''}${m.content}`
+    if (size + line.length > room) break
+    ;(kind(m) === 'style' ? rules : lines).push(line)
+    size += line.length + 1
+  }
+  return [
+    rules.length && 'How the user wants every answer, said in earlier chats. Follow it unless the current message asks for something else:\n' + rules.join('\n'),
+    lines.length && 'What the user told you about themselves in earlier chats. Use it only where it changes the answer, and do not bring it up otherwise:\n' + lines.join('\n'),
+  ].filter(Boolean).join('\n')
+}
+module.exports = { reach, learn, undo, profile, list, sentences, parse }

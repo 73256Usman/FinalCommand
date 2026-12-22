@@ -32,6 +32,7 @@ const names = [
   'github_repository',
   'download_app',
   'compose_email',
+  'more_tools',
 ]
 function register(ctx, defineTool) {
   const string = (description, required = true) => ({
@@ -509,6 +510,7 @@ function register(ctx, defineTool) {
         plan: string('Plan name for plan_tracker.', false),
         goal: string('Plan goal for plan_tracker create.', false),
         steps: { type: 'array', description: 'List of step titles for plan_tracker create.' },
+        title: string('Step title for plan_tracker add_step.', false),
         step: { type: 'number', description: '1-based step number for plan_tracker update_step.' },
         status: string('Step status (pending, in_progress, done, blocked) for plan_tracker update_step.', false),
         notes: string('Optional notes for plan_tracker.', false),
@@ -553,6 +555,25 @@ function register(ctx, defineTool) {
       async execute(args, exec) {
         const wd = exec.agent?.session?.header?.cwd || process.cwd()
         return devWorkbench.gitOps(args || {}, wd, exec.signal)
+      },
+    }),
+  )
+
+  // Opens a group of special tools. tool-groups.cjs reads this call and shows them from the next step on.
+  ctx.tools.register(
+    defineTool({
+      name: 'more_tools',
+      description: 'Open more tools when the current ones cannot do the job.',
+      parameters: { group: string('The group to open.') },
+      output: {
+        schema: { type: 'json' },
+        render: (_args, value) => [{ type: 'text', text: value.note }],
+      },
+      async execute({ group }) {
+        const all = require('./tool-groups.cjs')
+        const known = { ...all.GROUPS, ...all.COMFORT }
+        if (!Object.hasOwn(known, group)) return { note: 'Error: no such group. Groups: ' + Object.keys(known).join(', ') + '.' }
+        return { note: 'The ' + group + ' tools are open now. Call the one you need.' }
       },
     }),
   )

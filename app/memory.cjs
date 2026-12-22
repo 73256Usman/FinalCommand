@@ -28,9 +28,12 @@ function state(home, sid) {
     shared: db.shared?.text || '',
     pinned: db['chat-' + sid]?.text || '',
     enabled: db.enabled !== false,
+    // Learning from what the person writes, and chats that stay private.
+    learn: db.learn !== false,
+    private: !!db['private-' + sid],
   }
 }
-function store(home, { sid, id, shared, local, enabled, pinned }) {
+function store(home, { sid, id, shared, local, enabled, pinned, learn, private: hidden, forget }) {
   const old = state(home, sid)
   if (id !== old.id) throw Error('The project changed. Open Memory again.')
   if (typeof shared !== 'string' || shared.length > 8000 || typeof local !== 'string' || local.length > 12000)
@@ -48,6 +51,16 @@ function store(home, { sid, id, shared, local, enabled, pinned }) {
   write('shared', shared)
   if (id && /^[0-9a-z-]{1,80}$/i.test(id)) write(id, local)
   db.enabled = !!enabled
+  if (learn !== undefined) db.learn = !!learn
+  if (hidden !== undefined && /^[a-zA-Z0-9_.-]{1,144}$/.test(sid || '')) {
+    if (hidden) db['private-' + sid] = true
+    else delete db['private-' + sid]
+  }
+  if (Array.isArray(forget)) {
+    // Only what the app knows about the person can go from here.
+    const mine = new Set(require('./about-me.cjs').list().map((x) => x.id))
+    for (const x of forget) if (mine.has(Number(x))) memoryDb.deleteMemory(Number(x))
+  }
   atomic(filename(home), db)
 }
 function before(home, sid, messages) {
@@ -116,6 +129,6 @@ function before(home, sid, messages) {
       }
     }
   }
-  return { shared: s.enabled ? s.shared : '', pinned: s.enabled ? s.pinned : '', enabled: s.enabled, hint }
+  return { shared: s.enabled ? s.shared : '', pinned: s.enabled ? s.pinned : '', enabled: s.enabled, private: s.private, learn: s.enabled && s.learn && !s.private && !draft, hint }
 }
 module.exports = { before, stage, store, state }

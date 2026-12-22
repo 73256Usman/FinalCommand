@@ -10,7 +10,7 @@ let dbInstance = null
 let dbPathCurrent = ''
 
 function dbFile(customPath) {
-  return customPath || path.join(root, 'data', 'memory.db')
+  return customPath || path.join(process.env.FINALCOMMAND_STATE || path.join(root, 'data'), 'memory.db')
 }
 
 function openDb(customPath) {
@@ -36,6 +36,18 @@ function openDb(customPath) {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS memory_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      memory_id INTEGER NOT NULL,
+      content TEXT NOT NULL,
+      valid_from TEXT NOT NULL,
+      replaced_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS memory_heard (key TEXT NOT NULL, session_id TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (key, session_id));
+    CREATE INDEX IF NOT EXISTS memory_history_of ON memory_history(memory_id, id);
+    CREATE TRIGGER IF NOT EXISTS memory_history_gone AFTER DELETE ON memories BEGIN
+      DELETE FROM memory_history WHERE memory_id = old.id;
+    END;
     CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
       key, content, tags,
       content='memories',
@@ -69,9 +81,16 @@ function saveMemory({ scope = 'project', projectId = '', sessionId = '', key = '
   const cleanTags = Array.isArray(tags) ? tags.join(', ') : String(tags || '').trim().slice(0, 240)
   if (cleanKey) {
     const existing = db
-      .prepare('SELECT id FROM memories WHERE scope = ? AND project_id = ? AND lower(key) = lower(?) LIMIT 1')
+      .prepare('SELECT id, content, updated_at FROM memories WHERE scope = ? AND project_id = ? AND lower(key) = lower(?) LIMIT 1')
       .get(cleanScope, String(projectId || ''), cleanKey)
     if (existing) {
+      // A replaced fact is kept with its dates, so the change can be explained. The newest ten are enough.
+      if (existing.content !== text) {
+        db.prepare('INSERT INTO memory_history(memory_id, content, valid_from, replaced_at) VALUES (?, ?, ?, ?)')
+          .run(existing.id, existing.content, existing.updated_at, now)
+        db.prepare('DELETE FROM memory_history WHERE memory_id = ? AND id NOT IN (SELECT id FROM memory_history WHERE memory_id = ? ORDER BY id DESC LIMIT 10)')
+          .run(existing.id, existing.id)
+      }
       db.prepare('UPDATE memories SET content = ?, tags = ?, session_id = ?, updated_at = ? WHERE id = ?')
         .run(text, cleanTags, String(sessionId || ''), now, existing.id)
       return { id: existing.id, updated: true, scope: cleanScope, key: cleanKey }
@@ -83,6 +102,29 @@ function saveMemory({ scope = 'project', projectId = '', sessionId = '', key = '
   return { id: Number(info.lastInsertRowid), updated: false, scope: cleanScope, key: cleanKey }
 }
 
+// In how many different chats was this wish heard? Older than half a year no longer counts.
+function heard(key, session, customPath) {
+  const db = openDb(customPath)
+  db.prepare('DELETE FROM memory_heard WHERE at < ?').run(new Date(Date.now() - 182 * 86400000).toISOString())
+  db.prepare('INSERT OR REPLACE INTO memory_heard(key, session_id, at) VALUES (?, ?, ?)').run(key, String(session || ''), new Date().toISOString())
+  return db.prepare('SELECT count(*) n FROM memory_heard WHERE key = ?').get(key).n
+}
+// Take back a change: the earlier text is true again.
+function restore(id, content, customPath) {
+  const db = openDb(customPath)
+  db.prepare('UPDATE memories SET content = ?, updated_at = ? WHERE id = ?').run(content, new Date().toISOString(), Number(id))
+  db.prepare('DELETE FROM memory_history WHERE id = (SELECT max(id) FROM memory_history WHERE memory_id = ? AND content = ?)').run(Number(id), content)
+}
+// Say what a fact replaced, clearly marked as no longer true.
+function dated(db, rows) {
+  const past = db.prepare('SELECT content, valid_from, replaced_at FROM memory_history WHERE memory_id = ? ORDER BY id DESC LIMIT 3')
+  return rows.map((r) => {
+    const old = past.all(r.id)
+    return old.length
+      ? { ...r, no_longer_true: old.map((o) => ({ content: o.content.slice(0, 300), from: o.valid_from.slice(0, 10), replaced_on: o.replaced_at.slice(0, 10) })) }
+      : r
+  })
+}
 function searchMemories(query, { projectId = '', limit = 10 } = {}, customPath) {
   const db = openDb(customPath)
   const cap = Math.max(1, Math.min(50, Number(limit) || 10))
@@ -108,10 +150,10 @@ function searchMemories(query, { projectId = '', limit = 10 } = {}, customPath) 
          LIMIT ?`,
       )
       .all(matchExpr, String(projectId || ''), cap)
-    if (rows.length) return rows
+    if (rows.length) return dated(db, rows)
   } catch {}
   const like = '%' + raw.slice(0, 80) + '%'
-  return db
+  return dated(db, db
     .prepare(
       `SELECT id, scope, project_id, key, content, tags, updated_at
        FROM memories
@@ -119,7 +161,7 @@ function searchMemories(query, { projectId = '', limit = 10 } = {}, customPath) 
          AND (scope = 'global' OR project_id = '' OR project_id = ?)
        ORDER BY updated_at DESC LIMIT ?`,
     )
-    .all(like, like, like, String(projectId || ''), cap)
+    .all(like, like, like, String(projectId || ''), cap))
 }
 
 function listMemories({ projectId = '', scope = '', limit = 20 } = {}, customPath) {
@@ -151,4 +193,4 @@ function deleteMemory(id, customPath) {
   return { deleted: info.changes > 0 }
 }
 
-module.exports = { openDb, saveMemory, searchMemories, listMemories, deleteMemory, dbFile }
+module.exports = { heard, restore, openDb, saveMemory, searchMemories, listMemories, deleteMemory, dbFile }

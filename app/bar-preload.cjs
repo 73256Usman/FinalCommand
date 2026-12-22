@@ -26,7 +26,6 @@ for (const n of [
   'init',
   'notifications',
   'notificationTest',
-  'enter',
   'overlay',
   'retry',
   'preferences',

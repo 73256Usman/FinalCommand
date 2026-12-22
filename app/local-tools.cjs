@@ -62,6 +62,42 @@ function pyEnv() {
   }
 }
 
+// The files that a script names. If it crashes halfway, they go back to what they were,
+// so a second attempt never starts from an emptied or half written file.
+function keepFiles(source, workdir) {
+  const kept = new Map()
+  let room = 20 * 1024 * 1024
+  for (const m of String(source || '').matchAll(/(['"])([^'"\r\n]{1,260})\1/g)) {
+    if (kept.size >= 20) break
+    try {
+      const file = path.resolve(workdir, m[2].replaceAll('\\\\', '\\'))
+      const stat = fs.statSync(file)
+      if (kept.has(file) || !stat.isFile() || stat.size > 5 * 1024 * 1024 || stat.size > room) continue
+      room -= stat.size
+      kept.set(file, fs.readFileSync(file))
+    } catch {}
+  }
+  return kept
+}
+function takeBack(kept, workdir) {
+  const done = []
+  for (const [file, before] of kept) {
+    try {
+      const now = fs.existsSync(file) ? fs.readFileSync(file) : null
+      if (now && now.equals(before)) continue
+      if (now?.length) {
+        // Nothing is thrown away: the unfinished version stays in the temporary folder.
+        const dir = path.join(homeDir(), 'temp', 'unfinished')
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(path.join(dir, Date.now() + '-' + path.basename(file)), now)
+      }
+      fs.writeFileSync(file, before)
+      done.push(path.relative(workdir, file) || file)
+    } catch {}
+  }
+  return done
+}
+
 function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signal) {
   const workdir = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
   const limitMs = Math.max(1000, Math.min(120000, Number(timeoutMs) || 30000))
@@ -95,6 +131,9 @@ function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signa
       durationMs: 0,
     })
   }
+  let source = code
+  if (!tempScript) try { source = fs.readFileSync(argv[1], 'utf8') } catch {}
+  const kept = keepFiles(source, workdir)
   const started = Date.now()
   return new Promise((resolve) => {
     const child = execFile(
@@ -102,7 +141,7 @@ function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signa
       argv,
       {
         cwd: workdir,
-        env: pyEnv(),
+        env: { ...pyEnv(), FC_SHOW_VALUES: '1' },
         windowsHide: true,
         timeout: limitMs,
         maxBuffer: 4 * 1024 * 1024,
@@ -116,7 +155,10 @@ function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signa
         const timedOut = !!(err && (err.killed || err.code === 'ETIMEDOUT'))
         const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0
         const out = boundStream('run_python_stdout', String(stdout || ''))
+        const restored = exitCode ? takeBack(kept, workdir) : []
         const errOut = boundStream('run_python_stderr', String(stderr || ''), 6000)
+        if (restored.length)
+          errOut.text += `\nThe script did not finish, so its changes to ${restored.join(', ')} were taken back. The file is as it was before the script. Correct the script and run all of it again.`
         resolve({
           exitCode,
           stdout: out.text,

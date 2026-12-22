@@ -13,7 +13,7 @@ const SEVERITIES = ['Critical', 'High', 'Medium', 'Low', 'Info']
 const SEV_ORDER = { Critical: 1, High: 2, Medium: 3, Low: 4, Info: 5 }
 
 function dbFile(customPath) {
-  return customPath || path.join(root, 'data', 'engagements.db')
+  return customPath || path.join(process.env.FINALCOMMAND_STATE || path.join(root, 'data'), 'engagements.db')
 }
 
 function openDb(customPath) {

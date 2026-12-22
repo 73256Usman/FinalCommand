@@ -40,7 +40,7 @@ async function test() {
   ok(choice().quant === 'Q6_K', 'Free desktop GPU')
   ok(choice({ gpu: { ...h.gpu, free: 6800 } }).quant === 'Q4_K_M', 'Busy GPU')
   ok(choice({ freeRam: 4300 }).quant === 'Q4_K_M', 'Low desktop system memory')
-  ok(choice({ battery: true }).eco && choice({ battery: true }).ctx === 4096, 'Laptop on battery')
+  ok(choice({ battery: true }).eco && choice({ battery: true }).ctx === 8192, 'Laptop on battery')
   ok(choice({ battery: true }, { eco: false }).ctx === 8192, 'Battery saving override')
   ok(choice({ logical: 2 }).threads === 1, 'Two logical cores')
   ok(choice({ logical: 4 }, { threads: 24 }).threads === 4, 'Thread count bounded')
@@ -74,7 +74,7 @@ async function test() {
   for (const [extra, ctx] of [
     [{ battery: true }, 16384],
     [{ gpu: null }, 8192],
-    [{ gpu: null, battery: true }, 4096],
+    [{ gpu: null, battery: true }, 8192],
     [{ gpu: { free: 3200 } }, 8192],
     [{ freeRam: 7400 }, 32768], // The model runs on the graphics card, so system memory does not limit it.
   ])

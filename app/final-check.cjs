@@ -1,0 +1,283 @@
+'use strict'
+// Small models often finish most of a job, miss one part and still answer "Done".
+// Before that answer counts, the app puts the request next to the real files and lets the model
+// correct what is missing. Old values that are still in a file are looked up here, not guessed.
+const fs = require('node:fs')
+const path = require('node:path')
+const feedback = require('./file-feedback.cjs')
+const intel = require('./harness-intel.cjs')
+
+const ROUNDS = 2
+const SIZE = 8000
+const FILES = 4
+const fixes = new Set(['edit', 'write', 'run_python', 'pwsh', 'bash'])
+const NAMED = /(?<![\w\\/:.])((?:[\w-]+[\\/])*[\w-]+\.(?:json|csv|tsv|txt|md|html?|css|jsx?|cjs|mjs|tsx?|py|sql|xml|ya?ml|ini|toml|ps1|sh|svg))\b/gi
+const CHANGE = /\b(?:change|edit|update|fix|replace|rename|add|remove|delete|correct|rewrite|set|insert|clean|move)\b/i
+const ADVICE = /\b(?:how (?:do|can|would|should|to)|explain|suggest|propose|show me|what would|review only|read only)\b/i
+const COUNTS = /\b(?:total|sum|average|mean|median|weight|area|volume|cost|percent\w*|rate|difference|count|calculate|compute|round(?:ed)?|decimals?|convert|growth|margin|tax|interest|how (?:many|much))\b|%/i
+const TABLE = /\b(?:sort(?:ed)?|duplicates?|twice|dedup\w*|reconcile|compare|match(?:es|ing)?|missing|filter|only|group(?:ed)?|merge|join)\b/i
+const LIMITS = /\b(?:do not|don['’]?t|never|without)\b[^.;!?\n]*/gi
+
+function text(m) {
+  return typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n')
+}
+function parse(value) {
+  try {
+    return JSON.parse(value || '{}')
+  } catch {
+    return {}
+  }
+}
+function load(file) {
+  try {
+    if (!fs.statSync(file).isFile() || fs.statSync(file).size > 400000) return
+    const value = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+    return value.includes('\0') ? undefined : value
+  } catch {}
+}
+// What this turn did: the changed files with their edits, and whether a script ran.
+function work(messages, folder) {
+  const start = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  if (start < 0) return null
+  const after = messages.slice(start + 1)
+  const results = new Map(after.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))
+  const changed = new Map()
+  // A script that crashed calculated nothing, so only a finished one counts as proof.
+  let ran = false
+  let tried = false
+  let failed = ''
+  for (const call of after.flatMap((m) => m.tool_calls || [])) {
+    const said = results.get(call.id)
+    if (said === undefined || /^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(said)) continue
+    const { name } = call.function || {}
+    if (name === 'edit' || name === 'write') {
+      const input = parse(call.function.arguments)
+      if (typeof input.file_path !== 'string') continue
+      const file = path.resolve(folder, input.file_path)
+      changed.set(file, [...(changed.get(file) || []), ...(name === 'edit' ? [input] : [])])
+    } else if (fixes.has(name)) {
+      tried = true
+      if (/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]/i.test(said)) {
+        const input = parse(call.function.arguments)
+        failed = `${String(input.code ?? input.command ?? '').slice(0, 2500)}\n\nError:\n${said.slice(-1200)}`
+      } else {
+        ran = true
+        failed = ''
+      }
+    }
+  }
+  // A follow-up such as "do the same for the other page" only makes sense with what came before it.
+  const before = messages.slice(0, start).filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).slice(-2).map((m) => text(m).split('\n\nProject location check. ')[0].slice(0, 700))
+  const ask = text(messages[start]).split('\n\nProject location check. ')[0]
+  return { ask, before, changed, ran, tried, failed }
+}
+function leftovers(file, now, pairs, folder) {
+  return pairs.flatMap((p, at) => {
+    const rest = feedback.stale(now, String(p.old_string ?? ''), String(p.new_string ?? ''))
+    // Words that a later edit put there on purpose are not leftovers.
+    if (rest && pairs.some((q, i) => i !== at && String(q.new_string ?? '').includes(rest.words))) return []
+    return rest ? [{ ...rest, name: path.relative(folder, file) }] : []
+  })
+}
+// Numbers in a new file that stand in no source and that no script calculated.
+function unproven(now, known) {
+  const plain = (s) => s.replace(/(?<=\d),(?=\d{3}\b)/g, '')
+  const seen = new Set((plain(known).match(/\d+(?:\.\d+)?/g) || []).map(Number))
+  const found = (plain(now).match(/(?<![\w.-])\d+\.\d+(?![\w.])|(?<![\w.-])\d{3,}(?![\w.-])/g) || []).filter((n) => !seen.has(Number(n)))
+  return [...new Set(found)].slice(0, 8)
+}
+// For the person: a renamed word that is still in a changed file. A fact, not a judgement.
+function notice(messages, folder) {
+  const done = folder && work(messages, folder)
+  if (!done) return ''
+  const seen = new Set()
+  for (const [file, pairs] of done.changed) {
+    const now = pairs.length ? load(file) : undefined
+    if (now === undefined) continue
+    for (const { words, rows, name } of leftovers(file, now, pairs, folder))
+      if (!/\d/.test(words) && rows.length <= 5) seen.add(`"${words}" is still in ${name}: ` + rows.map((r) => '`' + r.trim().slice(0, 120).replaceAll('`', "'") + '`').join(', '))
+  }
+  return seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : ''
+}
+function written(file, since) {
+  try {
+    return !since || fs.statSync(file).mtimeMs >= since - 1000
+  } catch {
+    return false
+  }
+}
+// The model did not ask for a correction itself, so tell it where the change came from.
+function explain(messages, turn) {
+  const ids = turn?.corrections
+  if (!ids?.size) return messages
+  return messages.map((m) => {
+    // Its earlier "Done" is no longer true. Left in place, the model tends to undo the correction to match it.
+    if (m.role === 'assistant' && m.tool_calls?.some((c) => ids.has(c.id)))
+      return { ...m, content: 'I compared the result with the request. Something was missing, so I correct it now.' }
+    if (m.role !== 'tool' || !ids.has(m.tool_call_id)) return m
+    const note = '\nThis change came from a check of the result against the request: something had been missed. Keep it. Finish with a short answer that describes the files as they are now.'
+    return { ...m, content: typeof m.content === 'string' ? m.content + note : [...(m.content || []), { type: 'text', text: note }] }
+  })
+}
+function undoes(turn, call) {
+  if (call?.function?.name !== 'edit' || !turn?.corrections?.size) return false
+  const input = parse(call.function.arguments)
+  return [...turn.corrections.values()].some((c) => c.old_string && c.old_string === input.new_string && c.new_string === input.old_string)
+}
+// The question for the model, or an empty string when there is nothing to check.
+function question(messages, folder, turn, said = '') {
+  if (!folder || !turn || (turn.finalChecks || 0) > ROUNDS || turn.userDenied || turn.skippedQuestion) return ''
+  const done = work(messages, folder)
+  if (!done) return ''
+  const { ask, changed, ran, tried, failed } = done
+  // One more round when a correction itself crashed.
+  if (!ask || ask.length > 6000 || ((turn.finalChecks || 0) >= ROUNDS && !failed)) return ''
+  const again = failed ? '\nThis script failed. Do not repeat it as it is. Find the cause of the error and run a corrected one:\n' + failed : ''
+  const topic = ask.replaceAll('_', ' ')
+  const named = [...new Set([...ask.matchAll(NAMED)].map((m) => m[1]))]
+  if (tried)
+    for (const f of [...named, ...intel.requestedFiles(ask)]) {
+      const file = path.resolve(folder, f)
+      // Only what this turn wrote. A source file next to its result confuses the check.
+      if (!changed.has(file) && written(file, turn.at) && !/\.(?:py|js|cjs|mjs|ts)$/i.test(f)) changed.set(file, [])
+    }
+  // The clearest gap of all: a file the request names was never made.
+  const missing = ADVICE.test(ask) ? [] : intel.requestedFiles(ask).filter((f) => !fs.existsSync(path.resolve(folder, f)))
+  if (missing.length) {
+    const runs = new Set(messages.flatMap((m) => m.tool_calls || []).filter((c) => ['run_python', 'pwsh', 'bash'].includes(c.function?.name)).map((c) => c.id))
+    const shown = messages.filter((m) => m.role === 'tool' && runs.has(m.tool_call_id)).map(text).at(-1) || ''
+    return `The request asks for ${missing.join(', ')}, but that file does not exist yet, so the work is not done.` +
+      (shown ? '\nThe last script printed:\n' + shown.slice(0, 1500) : '') +
+      '\nCreate the file now with a tool call. Use the exact names and format from the request. Every calculated value must come from a script, not from a guess.' + again
+  }
+  if (!changed.size) {
+    // A script may have printed the right result without saving it.
+    if (!CHANGE.test(ask.replace(LIMITS, '')) || ADVICE.test(ask) || !named.some((f) => fs.existsSync(path.resolve(folder, f)))) return ''
+    // The check starts fresh, so it needs the files and the change that was only shown in chat.
+    let space = SIZE
+    const files = named.slice(0, FILES).flatMap((f) => {
+      const now = load(path.resolve(folder, f))
+      if (now === undefined || now.length > space) return []
+      space -= now.length
+      return [`${f} contains:\n<file>\n${now}\n</file>`]
+    })
+    return (
+      'No file was changed in this turn. If the request asks you to change a file, the work is not done yet: make the change now with a tool call. If it does not, reply only: OK' +
+      (files.length ? '\n' + files.join('\n') : '') +
+      (said.trim() && said.length <= 4000 ? '\nThe other assistant only answered this in chat, nothing was saved:\n<answer>\n' + said.trim() + '\n</answer>' : '')
+    )
+  }
+  // Reading back its own file proves nothing.
+  const own = new Set(messages.flatMap((m) => m.tool_calls || []).filter((c) => changed.has(path.resolve(folder, String(parse(c.function?.arguments).file_path ?? '')))).map((c) => c.id))
+  const sources = ran ? '' : messages.filter((m) => m.role === 'user' || (m.role === 'tool' && !own.has(m.tool_call_id))).map(text).join('\n')
+  const guessed = []
+  let left = SIZE
+  let edits = 0
+  const shown = []
+  const stale = []
+  for (const [file, pairs] of [...changed].slice(0, FILES)) {
+    const now = load(file)
+    if (now === undefined) continue
+    const name = path.relative(folder, file)
+    if (!ran && /\.(?:json|csv|tsv|txt|md|xml|ya?ml)$/i.test(name) && COUNTS.test(topic)) guessed.push(...unproven(now, sources))
+    edits += pairs.length || 1
+    for (const { words, rows } of leftovers(file, now, pairs, folder))
+      stale.push(`"${words}" in ${name}:\n` + rows.slice(0, 6).map((r) => r.trim().slice(0, 160)).join('\n'))
+    if (now.length > left) continue
+    left -= now.length
+    shown.push(`${name} now contains:\n<file>\n${now}${now.endsWith('\n') ? '' : '\n'}</file>`)
+  }
+  if (!shown.length && !stale.length) return ''
+  if (guessed.length)
+    return `The numbers ${guessed.join(', ')} were written without running a calculation, so they are not proven. Calculate them from the source files with run_python and print the results. If the script shows other numbers, correct the file in the same script.` + again
+  // A table that was typed out by hand is redone by a script, which cannot skip or misplace a row.
+  if (!ran && TABLE.test(topic) && [...changed.keys()].some((x) => /\.(?:csv|tsv|jsonl?)$/i.test(x)) && named.some((n) => /\.(?:csv|tsv|jsonl?)$/i.test(n) && !changed.has(path.resolve(folder, n))))
+    return 'The result was written by hand, so rows may be wrong or out of order. Produce it with run_python: read the source file, apply every part of the request, write the result file and print it.' + again
+  // One plain change with nothing left over needs no second look.
+  if (edits === 1 && !stale.length && ask.length < 200 && !/,|;|\band\b|\b(?:every|all|both|each)\b/i.test(ask)) return ''
+  return (
+    '' + shown.join('\n') +
+    (stale.length ? '\nOld text that you replaced elsewhere is still here:\n' + [...new Set(stale)].slice(0, 4).join('\n') + '\nFor each of these lines, ask: is this line now out of date because of the request? If so, it was missed and must be changed too. Leave a line only if it is about something else or the request says it stays.' : '') +
+    '\nCompare this with every part of the request, and look for old text that should have been changed. If anything is missing or wrong, fix it now with a tool call. If everything is right, reply only: OK'
+  )
+}
+// A long job can end too early: the model stops between two steps, or forgets the file it was asked
+// for after its older steps became notes. Then the chat itself has to go on, with everything it knows.
+const MORE = 12
+async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
+  if (!folder || !turn || turn.userDenied || turn.skippedQuestion || (turn.resumes || 0) >= MORE) return null
+  const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  if (start < 0) return null
+  const ask = text(body.messages[start]).split('\n\nProject location check. ')[0]
+  if (ADVICE.test(ask)) return null
+  const missing = intel.requestedFiles(ask).filter((f) => !fs.existsSync(path.resolve(folder, f)))
+  const stopped = /^(?:(?:now|next|then|ok(?:ay)?)[,.]? )?(?:(?:let me|i(?:'ll| will| am going to)) (?:now |next |then )?\w+|(?:reading|opening|checking|writing|creating|running|searching|continuing)\b)[^\n]{0,160}[.:…]?$/i.test(String(said || '').trim())
+  // The notes know which listed files were never opened. Say so once, before the job counts as done.
+  const unread = !missing.length && !turn.toldUnread ? require('./job-notes.cjs').neverOpened(sent.messages) : []
+  if (!unread.length && (!missing.length || !(turn.resumed || stopped))) return null
+  // Stop when a round brought nothing new.
+  const seen = turn.ids?.size || 0
+  if (!unread.length && turn.resumes && seen <= turn.resumedAt) return null
+  if (unread.length) turn.toldUnread = true
+  // "Every report" leaves no choice when some were read and others not.
+  const needed = unread.length && /\b(?:every|all|each)\b/i.test(ask)
+  const messages = [
+    ...sent.messages,
+    ...(said?.trim() ? [{ role: 'assistant', content: said.trim().slice(0, 1200) }] : []),
+    { role: 'user', content: unread.length ? `<system-reminder>These files were listed but never read: ${unread.slice(0, 20).join(', ')}. ${needed ? 'The request asks for all of them, so the result is not complete yet. Read them now with a tool call, then correct the result.' : 'If the request needs them, read them now with a tool call and then correct the result. If it does not, just finish.'}</system-reminder>` : `<system-reminder>The work is not finished: ${missing.join(', ')} does not exist yet. Go on with the next open step now, with a tool call. If you have everything you need, create the file.</system-reminder>` },
+  ]
+  const free = measure ? capacity - (await measure(messages)) - 128 : room
+  if (free < 500) return null
+  const request = { ...body, messages, tool_choice: needed ? 'required' : 'auto', stream: false, max_tokens: Math.min(body.max_tokens || 2048, free) }
+  delete request.stream_options
+  turn.resumes = (turn.resumes || 0) + 1
+  turn.resumedAt = seen
+  const reply = await engine.json('/v1/chat/completions', request, signal)
+  return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+}
+async function run(engine, body, sent, { folder, turn, signal, room, said, measure, capacity }) {
+  const more = await resume(engine, body, sent, { folder, turn, signal, room, said, measure, capacity })
+  if (more) return more
+  const ask = question(body.messages, folder, turn, said)
+  if (!ask || (!measure && room < ask.length / 3 + 900)) return null
+  const done = work(body.messages, folder)
+  const request = {
+    ...body,
+    // A fresh view: only the request and the files. With its own history in sight, a small model
+    // defends what it did. The rules and tools stay in front, so they are not read again.
+    messages: [
+      ...sent.messages.slice(0, sent.messages[0]?.role === 'system' ? 1 : 0),
+      {
+        role: 'user',
+        content:
+          (done.before.length ? 'Earlier requests in this chat, already handled:\n<earlier>\n' + done.before.join('\n---\n') + '\n</earlier>\n' : '') +
+          'Another assistant worked on this request:\n<request>\n' + done.ask +
+          '\n</request>\nYou check the result and correct it. ' +
+          (!ask.startsWith('No file was changed') && said?.trim() && said.length <= 1500 ? 'The person was already told:\n<told>\n' + said.trim() + '\n</told>\nA question in the request is answered there. Never write such an answer into a file unless the request asks for that. ' : '') + ask,
+      },
+    ],
+    tool_choice: 'auto',
+    parallel_tool_calls: false,
+    stream: false,
+    temperature: 0,
+    // Without a moment to think, a small model approves everything.
+    chat_template_kwargs: { enable_thinking: true },
+    reasoning_budget_tokens: 500,
+  }
+  delete request.stream_options
+  if (measure) {
+    // This view leaves the chat out, so it often fits where the chat itself has no room left.
+    const free = capacity - (await measure(request.messages)) - 128
+    if (free < 700) return null
+    request.max_tokens = Math.min(body.max_tokens || 2048, free)
+    request.reasoning_budget_tokens = Math.min(500, Math.floor(free / 3))
+  }
+  turn.finalChecks = (turn.finalChecks || 0) + 1
+  const reply = await engine.json('/v1/chat/completions', request, signal)
+  const calls = reply?.choices?.[0]?.message?.tool_calls
+  // Only a correction counts. Another look at the file changes nothing.
+  if (calls && !fixes.has(calls[0]?.function?.name)) return { usage: reply.usage }
+  if (calls?.length) (turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
+  return reply
+}
+module.exports = { resume, question, notice, explain, undoes, run }

@@ -780,3 +780,20 @@ body:not([data-ds-dark-theme]) .fc-reason[data-maximum='true'] span {
     opacity: 1;
   }
 }
+#fc-notice.acts {
+  pointer-events: auto;
+}
+#fc-notice button {
+  margin-left: 12px;
+  padding: 2px 10px;
+  border: 1px solid #ffffff33;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+#fc-notice button:hover,
+#fc-notice button:focus-visible {
+  background: #ffffff1f;
+}

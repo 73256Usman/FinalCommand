@@ -3,7 +3,8 @@
 const fs = require('node:fs'),
   path = require('node:path')
 const root = path.resolve(__dirname, '..')
-const dir = path.join(root, 'logs')
+// Tests set this so their activity stays out of the user's own logs.
+const dir = process.env.FINALCOMMAND_LOGS || path.join(root, 'logs')
 const MAX_BYTES = 5 * 1024 * 1024
 
 function ensureDir() {

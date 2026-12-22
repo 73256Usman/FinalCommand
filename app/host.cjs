@@ -12,6 +12,10 @@ const {
 } = require('electron')
 const fs = require('node:fs'),
   path = require('node:path')
+// When each part of the start was done, in ms since the program was opened. One line per start in the log.
+const marks = {}
+const mark = (name) => (marks[name] ??= Math.round(process.uptime() * 1000))
+mark('code')
 const { Engine, at, models, ram, contextFor } = require('./engine.cjs')
 const { Bridge } = require('./provider.cjs')
 const modelLibrary = require('./model-library.cjs').active
@@ -95,7 +99,9 @@ if (!app.requestSingleInstanceLock()) {
     checking = null
   const runtimeLinks = new Map(),
     toolLists = new Map()
-  let visibleSid = ''
+  let timed = false
+  let visibleSid = '',
+    learned = []
   const registry = () => toolLists.get(visibleSid) || toolLists.get('') || []
   function checkAccount() {
     if (checking) return checking
@@ -164,8 +170,7 @@ if (!app.requestSingleInstanceLock()) {
   try {
     applyPrefs(JSON.parse(fs.readFileSync(settings, 'utf8')))
   } catch {}
-  let hue = '',
-    enter = null
+  let hue = ''
   function publish() {
     if (server?.connected && engine?.state.loaded && server.fcCapacity !== engine.state.ctx) {
       server.fcCapacity = engine.state.ctx
@@ -199,7 +204,6 @@ if (!app.requestSingleInstanceLock()) {
       links: [...runtimeLinks.values()],
       toolNames: registry(),
       githubState: hubState,
-      canEnter: !!enter,
       engine: engine.state,
       opts: options,
       catalog,
@@ -258,9 +262,29 @@ if (!app.requestSingleInstanceLock()) {
       if (!old.webContents.isDestroyed()) old.webContents.close()
     }
   }
+  async function prepareModel(id) {
+    const hardware = await engine.scan(options)
+    if (id !== bootId || closed) return
+    const sel = selectedModel(options.quant)
+    const selModel = sel ? models.find((m) => m.id === sel.id) : models[0]
+    options.ctx = contextFor(hardware, selModel)
+    engine.state.hardware = hardware
+    require('./portable.cjs').lastStart(home, { ctx: options.ctx })
+    mark('hardware')
+    // The model needs nothing from the chat pages, so both get ready at the same time.
+    if (options.autoLoad && catalog.length)
+      void engine.load(options).then(
+        () => {
+          mark('model')
+          if (!timed && marks.open) require('./logger.cjs').logEvent('app_start', marks)
+          timed = true
+        },
+        () => {},
+      )
+    publish()
+  }
   async function boot() {
     const id = ++bootId
-    enter = null
     show = false
     online = false
     last = ''
@@ -281,15 +305,19 @@ if (!app.requestSingleInstanceLock()) {
         }
       } catch {}
     }
-    const hardware = await engine.scan(options)
-    if (id !== bootId || closed) return
-    const sel = selectedModel(options.quant)
-    const selModel = sel ? models.find((m) => m.id === sel.id) : models[0]
-    options.ctx = contextFor(hardware, selModel)
-    engine.state.hardware = hardware
-    publish()
+    // The chat server, the hardware check and the model get ready at the same time. The server starts
+    // with the size from last time and hears the real one as soon as the model has loaded.
+    options.ctx = require('./portable.cjs').lastStart(home).ctx || options.ctx
+    void prepareModel(id).catch((e) => {
+      if (id !== bootId || closed) return
+      last = e.message
+      publish()
+    })
     bridge = new Bridge(engine, (id) => ({ ...options, mode: modes.get(id) || 'chat' }), home, work)
     turns.clear()
+    const usage = require('./usage-stats.cjs')
+    engine.onUsage = usage.answer
+    bridge.onTool = usage.tool
     bridge.onMemory = (hint) => {
       if (online && view) view.webContents.send('fc-note', hint)
     }
@@ -302,10 +330,21 @@ if (!app.requestSingleInstanceLock()) {
       if (closed || id !== bootId) return
       if (kind !== 'approval' && view && !view.webContents.isDestroyed())
         view.webContents.send('fc-turn-motion', sid, kind)
+      if (kind !== 'approval') usage.job(kind, sid)
       if (kind === 'start') turns.add(sid)
       else if (kind !== 'approval') turns.delete(sid)
       if (kind === 'complete' && deferred.has(sid)) void finishAction(sid, deferred.get(sid))
       if (kind !== 'approval') deferred.delete(sid)
+      if (kind === 'complete')
+        setTimeout(async () => {
+          if (closed || id !== bootId || busy()) return
+          // Also look at chats that had to wait because something else was running.
+          const saved = []
+          for (const waiting of [...bridge.said.keys()]) saved.push(...(await bridge.learn(waiting)))
+          if (!saved.length || closed || !view || view.webContents.isDestroyed()) return
+          learned = saved
+          view.webContents.send('fc-note', 'Remembered: ' + saved.map((x) => (x.kind === 'name' ? 'your name is ' : '') + x.fact.replace(/^The user /, 'you ')).join(' · ').slice(0, 220), 'undo')
+        }, 1500)
       if (kind !== 'start' && kind !== 'stop') void notices.show(kind)
       publish()
     }
@@ -314,7 +353,10 @@ if (!app.requestSingleInstanceLock()) {
     runtimeLinks.clear()
     toolLists.clear()
     visibleSid = ''
-    const proc = (server = bridge.spawn('web', ['--host', '127.0.0.1', '--port', '0', '--no-open']))
+    const port = await require('./portable.cjs').steadyPort(home)
+    bridge.env.FC_VAULT = '1'
+    if (id !== bootId || closed) return
+    const proc = (server = bridge.spawn('web', ['--host', '127.0.0.1', '--port', String(port), '--no-open']))
     proc.on('message', (m) => {
       if (id !== bootId || closed) return
       if (m?.type === 'fc-tool-list' && typeof m.sid === 'string' && Array.isArray(m.names)) {
@@ -328,6 +370,10 @@ if (!app.requestSingleInstanceLock()) {
           )
         else toolLists.delete(m.sid)
         publish()
+        return
+      }
+      if (m?.type === 'fc-vault' && typeof m.line === 'string') {
+        void require('./device-accounts.cjs').answer(m, (reply) => proc.connected && proc.send(reply, () => {}))
         return
       }
       require('./connections.cjs').accept(runtimeLinks, m)
@@ -372,6 +418,7 @@ if (!app.requestSingleInstanceLock()) {
       proc.stderr.on('data', read)
     })
     if (id !== bootId || closed) return
+    mark('harness')
     origin = new URL(url).origin
     view = new WebContentsView({
       webPreferences: {
@@ -418,23 +465,18 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.on('workspace-ready', notice)
     })
     await wc.loadURL(url)
+    mark('page')
     if (id !== bootId || closed) return
     await wc.insertCSS(fs.readFileSync(at('app', 'workspace.css'), 'utf8'))
     hue = ''
-    const loaded =
-      options.autoLoad && catalog.length ? engine.load(options).catch(() => {}) : Promise.resolve()
     await ready
-    if (closed || id !== bootId || last) return
-    await Promise.race([
-      loaded,
-      new Promise((resolve) => {
-        enter = resolve
-        publish()
-      }),
-    ])
-    enter = null
+    mark('chat')
     if (closed || id !== bootId || last) return
     show = online = true
+    if (!marks.open) {
+      mark('open')
+      if (marks.model) require('./logger.cjs').logEvent('app_start', marks)
+    }
     void checkAccount()
     size()
     publish()
@@ -778,7 +820,6 @@ if (!app.requestSingleInstanceLock()) {
           if (online && view) view.webContents.send('fc-settings')
         },
         init: publish,
-        enter: () => enter?.(),
         retry: () => {
           if (!bridge?.active) start()
         },
@@ -877,7 +918,7 @@ if (!app.requestSingleInstanceLock()) {
           const sid = await activeSid()
           if (sid)
             win.webContents.send('fc-memory', {
-              ...require('./memory.cjs').state(home, sid),
+              ...require('./memory.cjs').state(home, sid), about: require('./about-me.cjs').list().map(({ id, content }) => ({ id, content })),
               usage: bridge.contexts.get(sid),
               capacity: engine.state.loaded ? engine.state.ctx : options.ctx,
             })
@@ -1007,6 +1048,12 @@ if (!app.requestSingleInstanceLock()) {
           await calls.change({ quant: v, reload: !engine.state.loaded })
         else throw Error('Unknown control.')
       })
+      ipcMain.on('fc-unlearn', (e) => {
+        if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame || !learned.length) return
+        require('./about-me.cjs').undo(learned)
+        learned = []
+        view.webContents.send('fc-note', 'Forgotten.')
+      })
       ipcMain.on('fc-continue', (e) => {
         if (
           online &&
@@ -1056,7 +1103,7 @@ if (!app.requestSingleInstanceLock()) {
         ) {
           try {
             win.webContents.send('fc-memory', {
-              ...require('./memory.cjs').state(home, sid),
+              ...require('./memory.cjs').state(home, sid), about: require('./about-me.cjs').list().map(({ id, content }) => ({ id, content })),
               usage: bridge.contexts.get(sid),
               capacity: engine.state.loaded ? engine.state.ctx : options.ctx,
             })
@@ -1134,6 +1181,7 @@ if (!app.requestSingleInstanceLock()) {
         }
         hub.login.cancel()
         notices?.clear()
+        require('./usage-stats.cjs').flush()
         closed = true
         require('./desk-tools.cjs').stop()
         require('./pro-bridge.cjs').stop()
@@ -1145,6 +1193,7 @@ if (!app.requestSingleInstanceLock()) {
       win.on('closed', () => app.quit())
       await win.loadFile(at('app', 'bar.html'))
       win.show()
+      mark('window')
       repaint()
       setInterval(() => {
         if (!closed) {
