@@ -15,6 +15,8 @@ const harmless = new Set(
   (
     // Conversation, planning and progress of work the user already approved.
     'ask_user_question todo_write exit_plan_mode structured_output skill job_list job_output job_kill list_agents wait_agent list_subagent_models ' +
+    // Only shows more tool descriptions. Each opened tool is still reviewed on its own.
+    'more_tools ' +
     // Arithmetic on the supplied values only.
     'calculate_exact solve_equation convert_units cashflows sample_stats simulate_normal check_balance ' +
     // FinalCommand's own notes and status.

@@ -217,7 +217,8 @@ async function run(engine, body, sent, { folder, turn, signal, room, said }) {
         content:
           (done.before.length ? 'Earlier requests in this chat, already handled:\n<earlier>\n' + done.before.join('\n---\n') + '\n</earlier>\n' : '') +
           'Another assistant worked on this request:\n<request>\n' + done.ask +
-          '\n</request>\nYou check the result and correct it. ' + ask,
+          '\n</request>\nYou check the result and correct it. ' +
+          (!ask.startsWith('No file was changed') && said?.trim() && said.length <= 1500 ? 'The person was already told:\n<told>\n' + said.trim() + '\n</told>\nA question in the request is answered there. Never write such an answer into a file unless the request asks for that. ' : '') + ask,
       },
     ],
     tool_choice: 'auto',

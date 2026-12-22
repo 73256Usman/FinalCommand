@@ -1012,7 +1012,8 @@ class Bridge {
           this.turns.get(session) === liveTurn &&
           this.opts(session).mode === mode
         upstream = boundary.gate(incoming, {
-          tools: mode === 'work' ? body.tools || [] : [],
+          // A tool that exists but is not on the short list may still be called by name.
+          tools: mode === 'work' && body.tools?.length ? [...body.tools, ...(liveTurn?.hiddenTools || [])] : [],
           verified: mode === 'work' && !body.tools?.length ? body[Symbol.for('FinalCommand.verifiedLine')] : '',
           required: !lookup && mode === 'work' && body.tool_choice === 'required' && !!body.tools?.length,
           rescue: mode === 'work' && require('./answer-boundary.cjs').rescue(

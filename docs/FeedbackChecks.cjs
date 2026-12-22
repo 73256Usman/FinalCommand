@@ -153,6 +153,13 @@ fs.writeFileSync(path.join(desk, 'sum.json'), '{"total": 5155.84, "year": 2026}'
 check(asked(turnOf('Write sum.json with the total for 2026', sums)).includes('5155.84') && !asked(turnOf('Write sum.json with the total for 2026', sums)).includes('numbers 2026'), 'Numbers that nothing calculated are questioned')
 check(!asked(turnOf('Write sum.json with the total for 2026', ['run_python', { code: 'x' }, '{"exitCode":0}'], sums)).includes('5155.84, '), 'Calculated numbers are accepted')
 ;(async () => {
+const half = path.join(desk, 'half.csv')
+fs.writeFileSync(half, 'item,price\nA,5\n')
+const { runPython } = require('../app/local-tools.cjs')
+const broke = await runPython({ code: 'f = open("half.csv", "w")\nf.write("item")\nf.flush()\nraise ValueError("x")', cwd: desk })
+check(fs.readFileSync(half, 'utf8') === 'item,price\nA,5\n' && broke.stderr.includes('changes to half.csv were taken back'), 'A script that crashes leaves its files as they were')
+const fine = await runPython({ code: 'open("half.csv", "a").write("B,7\\n")', cwd: desk })
+check(fine.exitCode === 0 && fs.readFileSync(half, 'utf8').trim().endsWith('B,7'), 'A script that finishes keeps its changes')
 const crash = await require('../app/local-tools.cjs').runPython({ code: 'api_token = "abc123"\nrows = {"invoice": "amount"}\nprint(rows["x"], api_token)' })
 check(crash.exitCode === 1 && crash.stderr.includes("KeyError: 'x'") && crash.stderr.includes("rows (dict, 1 items) = {'invoice': 'amount'}") && !crash.stderr.includes('= \'abc123'), 'A crashed script shows what its variables held, without secrets')
 let sentBody
