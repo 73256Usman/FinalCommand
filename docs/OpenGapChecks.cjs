@@ -162,6 +162,14 @@ async function main() {
   assert.match(last(bin, t8), /openpyxl\.load_workbook/)
   pass('words that came along with every value are called what they are, and an Office file is not changed as text')
 
+  const same = [user('Fix b.json'), ...step('edit', { file_path: 'b.json', old_string: 'a', new_string: 'a' }, 'Error: invalid arguments: old_string and new_string must differ')]
+  assert.match(last(same, {}), /Nothing was changed.*Read b\.json/)
+  const none = [user('Commit it'), ...step('git_ops', { action: 'commit', folder: 'web', message: 'x' }, '{"action":"commit","exitCode":1,"stdout":"On branch main\\n\\nInitial commit\\n\\nnothing to commit (create/copy files and use \\"git add\\" to track)\\n"}')]
+  assert.match(last(none, {}), /holds no files yet.*the folder web first/)
+  const clean = [user('Commit it'), ...step('git_ops', { action: 'commit', folder: 'web', message: 'x' }, '{"action":"commit","exitCode":1,"stdout":"nothing to commit, working tree clean"}')]
+  assert.doesNotMatch(last(clean, {}), /holds no files yet/)
+  pass('an edit with two equal texts and a commit in an empty repository say what to do next')
+
   // A wrong name in a query, and a picture that stands in a page as text.
   {
     const [column, empty] = await Promise.all([

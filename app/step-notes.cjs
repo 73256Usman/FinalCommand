@@ -310,6 +310,10 @@ function annotate(messages, turn, folder) {
       const way = { '.xlsx': 'openpyxl: wb = openpyxl.load_workbook(path), set the cells, wb.save(path)', '.docx': 'python-docx: d = Document(path), change d.paragraphs and d.tables, d.save(path)', '.pptx': 'python-pptx: p = Presentation(path), change the shapes, p.save(path)', '.pdf': 'the script that made it: correct its input and make the PDF anew' }[kind]
       note += way ? `\nThis tool only changes plain text. Change ${base(input.file_path)} with run_python and ${way}.` : !/^\.(?:html?|csv|tsv|json|md|txt|xml|svg|css|js|py|ics)$/.test(kind) ? '' : `\n${base(input.file_path)} holds bytes that are no text. If a script of this job wrote it, correct that script: text goes in as text, and a picture is only named by its path.`
     }
+    if (bad && f?.name === 'edit' && /old_string and new_string must differ/.test(said))
+      note += `\nNothing was changed, and this says nothing about the file being right. Both texts you sent are the same. Read ${base(String(input.file_path || 'the file'))}, copy the part that is wrong exactly as it stands there into old_string, and put the corrected text into new_string.`
+    if (f?.name === 'git_ops' && /nothing to commit \(create\/copy files/.test(said))
+      note += `\nThis repository holds no files yet, so staging again changes nothing. Copy or write the files into ${input.folder ? `the folder ${input.folder}` : 'its folder'} first, then stage and commit.`
     if (/Author identity unknown|unable to auto-detect email address/i.test(said))
       note += `\nNo name for commits is set on this PC. Do not make one up. Use the Windows name, for this repository only: git config user.name "${me()}" and git config user.email "${me().replace(/[^\w.-]+/g, '.')}@localhost". Mention it in your reply, so that it can be changed.`
     if (turn) {
