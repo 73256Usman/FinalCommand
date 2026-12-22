@@ -17,6 +17,8 @@ const harmless = new Set(
     'ask_user_question todo_write exit_plan_mode structured_output skill job_list job_output job_kill list_agents wait_agent list_subagent_models ' +
     // Only shows more tool descriptions. Each opened tool is still reviewed on its own.
     'more_tools ' +
+    // Reads the state of this PC with fixed commands. Nothing of it leaves the PC.
+    'this_pc ' +
     // Arithmetic on the supplied values only.
     'calculate_exact solve_equation convert_units cashflows sample_stats simulate_normal check_balance ' +
     // FinalCommand's own notes and status.
@@ -44,10 +46,7 @@ function needsReview(exec) {
   if (!actions) return true
   return !actions.includes(String(exec.arguments?.action ?? '').trim().toLowerCase())
 }
-const plain = (value, max) => {
-  const s = String(value).replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]+/g, ' ')
-  return s.length > max ? s.slice(0, max) + ' … (' + (s.length - max) + ' more characters)' : s
-}
+const { words, plain } = require('./ask-words.cjs')
 function patchTargets(a) {
   const patch = String(a.patch || a.input || a.patch_text || '')
   return [...patch.matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)].map((x) => x[1])
@@ -56,11 +55,11 @@ function describe(exec) {
   const a = exec.arguments || {}
   if (writes.has(exec.name))
     return [exec.name === 'write' ? 'Write this file?' : 'Change this file?', plain(patchTargets(a).join(', ') || a.file_path || a.path || 'current project', 500)]
-  if (exec.name === 'pwsh' || exec.name === 'bash') return ['Run this command?', plain(a.command ?? '', 1200)]
+  if (exec.name === 'pwsh' || exec.name === 'bash') return ['Run this command?', plain(a.command ?? '', 4000, true)]
   if (exec.name === 'run_python') {
     const code = a.code || a.script || a.source
     const file = a.file || a.file_path || a.path
-    return ['Run this script?', plain(code || [file, ...(Array.isArray(a.args) ? a.args : [])].join(' '), 1200)]
+    return ['Run this script?', plain(code || [file, ...(Array.isArray(a.args) ? a.args : [])].join(' '), 4000, true)]
   }
   if (files.has(exec.name) || exec.name === 'repo_map')
     return [
@@ -68,7 +67,7 @@ function describe(exec) {
       plain(a.file_path || a.path || a.file || a.directory || a.folder || a.pattern || a.glob || a.query || 'current project', 500),
     ]
   // The name tells which app or service it is. Without it nobody could judge the rest.
-  return ['Allow ' + exec.name.replace(/^mcp__/, '').replace(/_+/g, ' ') + '?', plain(JSON.stringify(a), 1200)]
+  return words(exec.name, a)
 }
 function level(ctx, session) {
   if (!session) return 'ask'
@@ -103,7 +102,7 @@ function gate(ctx, exec, base) {
     return base
   }
   const [title, detail] = describe(exec)
-  return { kind: 'ask', reason: title + '\n' + detail }
+  return { kind: 'ask', reason: detail ? title + '\n' + detail : title }
 }
 // The engine calls this after approval, immediately before the tool runs. The undo copy
 // is taken here so that a declined change is never recorded as something to undo.
