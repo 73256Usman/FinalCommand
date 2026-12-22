@@ -329,6 +329,7 @@ class Engine {
     this.ver = 0
     this.retiring = new Set()
     this.state = { phase: 'Unloaded' }
+    this.keep = new (require('./chat-keep.cjs').Keep)(this)
     this.last = Date.now()
     this.lastPulse = 0
     this.idle = 10
@@ -772,6 +773,10 @@ class Engine {
       env: { ...cleanEnv(), LLAMA_API_KEY: this.key },
       stdio: ['ignore', 'pipe', 'pipe'],
     }))
+    this.keep.clear()
+    this.savedState = 0
+    // How much one saved state of this model takes. The engine says so whenever it replaces one.
+    const note = (s) => { const m = /context checkpoint[^\n]*size = ([\d.]+) MiB/.exec(s); if (m) this.savedState = +m[1] }
     let fail = '',
       info = ''
     proc.on('error', (e) => {
@@ -789,6 +794,7 @@ class Engine {
     function collect(d) {
       const s = d.toString()
       logEngine(s)
+      note(s)
       if (info.length < 160000) info += s
     }
     proc.stderr.on('data', collect)
@@ -838,8 +844,12 @@ class Engine {
             devicesKnown.learn(onCard ? hardware : { ...hardware, gpu: null }, c.model, x)
             this.onUsage?.(c.model.name, x)
           })
+          const inside = weights.of(c.model)
+          this.state.tokenBytes = Math.round((inside?.tokenBytes || 21000) * (kvType === 'q4_0' ? 0.53 : 1))
+          this.savedState ||= inside?.fixed ? 56 : 0
           const streamLog = (d) => {
             logEngine(d)
+            note(d.toString())
             measure(d.toString())
           }
           proc.stderr.off('data', collect)
@@ -861,6 +871,8 @@ class Engine {
   }
   async json(route, data, signal) {
     if (data?.messages && !this.ownTemplate) data = { ...data, messages: require('./added.cjs').fold(data.messages) }
+    const back = route === '/v1/chat/completions' && this.keep.before(data)
+    if (back) await this.json(route, back, signal).catch(() => signal?.throwIfAborted())
     const res = await fetch(this.url + route, {
       method: data ? 'POST' : 'GET',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + this.key },

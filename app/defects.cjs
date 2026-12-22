@@ -153,8 +153,10 @@ function inverted(data, keys, asked, file) {
   const quoted = (k) => new RegExp(`["'\`“‘]${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["'\`”’]`, 'i').test(part)
   return wants && keys.every(quoted) && !inner.some(quoted) ? `has ${few(keys.map((k) => `"${k}"`), 4)} at the top and ${few(inner, 4)} inside each, but the request wants one entry for each ${wants[1].trim().split(/\s+(?:with|and|in|that)\b/)[0]}: turn it around, with ${few(inner, 3)} at the top and ${few(keys.map((k) => `"${k}"`), 4)} inside each` : ''
 }
-function gaps(head, rows, id, asked = '') {
+function gaps(head, rows, id, asked = '', about = '') {
   const out = []
+  const twice = doubles(head, rows, about)
+  if (twice) out.push(twice)
   const moved = shifted(head, rows)
   if (moved) out.push(moved)
   const names = headed(head, rows)
@@ -169,6 +171,22 @@ function gaps(head, rows, id, asked = '') {
     else if (bare.length && rows.length >= 3 && bare.length <= rows.length * 0.7) out.push(`"${name}" has no value in ${bare.length} of ${rows.length} rows (${few(bare.map((r) => String(r[id] ?? '?').slice(0, 40)), 6)})`)
   })
   return out
+}
+// "Each guest once", and the same address stands there twice. Written differently it is still the same one.
+const ONCE = /\b(?:duplicates?|duplicated|only once|just once|exactly once|once each|(?:each|every|one) (?:\w+ ){1,3}(?:only )?once|twice|unique|distinct|dedup\w*|one (?:row|line|entry) (?:per|for each|for every))\b/i
+function doubles(head, rows, asked) {
+  if (rows.length < 8 || !ONCE.test(asked)) return ''
+  const same = (v) => String(v ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
+  for (const [i, name] of head.entries()) {
+    const values = rows.map((r) => same(r[i])).filter(Boolean)
+    // A column that tells the rows apart: long enough texts or numbers, and nearly all of them different.
+    if (values.length < rows.length * 0.9 || values.some((v) => v.length < 3) || !/mail|\bid\b|_id$|\bno\b|number|code|key|phone|sku|isbn|serial|reference|user/i.test(String(name))) continue
+    const count = new Map()
+    for (const v of values) count.set(v, (count.get(v) || 0) + 1)
+    const twice = [...count].filter(([, n]) => n > 1)
+    if (twice.length && count.size >= values.length * 0.6) return `has ${twice.length} values of "${name}" in more than one row (${few(twice.map(([v]) => v.slice(0, 40)), 4)}). If one row for each is wanted, make the values alike first (no spaces around them, all in small letters) and only then remove the duplicates`
+  }
+  return ''
 }
 // "about" is what the request says about this file, "twin" the file it was copied from.
 function defects(file, { about = '', twin = '', asked = about } = {}) {
@@ -198,7 +216,7 @@ function defects(file, { about = '', twin = '', asked = about } = {}) {
         const list = Array.isArray(data) ? data : data && typeof data === 'object' ? Object.values(data).find((x) => Array.isArray(x) && x.length > 2) : null
         if (list?.every((x) => x && typeof x === 'object' && !Array.isArray(x)) && !BLANK.test(about)) {
           const head = [...new Set(list.flatMap(Object.keys))].slice(0, 60)
-          out.push(...gaps(head, list.map((x) => head.map((k) => x[k])), 0, asked))
+          out.push(...gaps(head, list.map((x) => head.map((k) => x[k])), 0, asked, about))
         }
       } else {
         const first = value.slice(0, value.indexOf('\n') + 1 || undefined)
@@ -207,7 +225,7 @@ function defects(file, { about = '', twin = '', asked = about } = {}) {
         if (!head) return ['is empty']
         const odd = rest.filter((r) => r.length !== head.length)
         if (odd.length) out.push(`has ${odd.length} rows with another number of columns than the header (${few(odd.map((r) => String(r[0]).slice(0, 40)), 4)})`)
-        if (!BLANK.test(about) && head.length > 1) out.push(...gaps(head, rest, 0, asked))
+        if (!BLANK.test(about) && head.length > 1) out.push(...gaps(head, rest, 0, asked, about))
       }
     }
     if (ext === 'xlsx' && twin) {

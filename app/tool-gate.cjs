@@ -497,7 +497,7 @@ async function* gate(
       const detail = reason === 'duplicate file change'
         ? 'That exact change was already made earlier in this turn. Do not repeat it. Make the next change that is still needed, or finish with the answer.'
         : reason === 'unchanged failed command'
-        ? 'That exact command just failed, and nothing has changed since. Read its error above, then change the command, use another tool, or go on with the next part of the request.'
+        ? 'That exact step already ran, and nothing has changed since, so it would bring the same result. Read that result above, then write the step in a different way, use another tool, or go on with the next part of the request.'
         : reason === 'undoes a correction'
         ? 'That would undo a change that the request needs. Keep the file as it is now and finish with a short answer in text.'
         : reason === 'unavailable tool'
@@ -554,6 +554,11 @@ async function* gate(
     }
   }
   record?.('stopped')
+  // Twice asked for another way and none came. A long job does not end over this: the step runs once more.
+  if (reason === 'unchanged failed command' && call && current() && stalled(call) === 'again' && !validate(call, tools)) {
+    yield* emit({ tool_calls: [{ ...call, index: 0 }] }, 'tool_calls', usage)
+    return
+  }
   if (reason === 'unchanged failed command') {
     yield* emit({content:'The previous command failed. I stopped an identical retry before it ran. The task is incomplete. Review the command error above before continuing.'},'stop',usage)
     return

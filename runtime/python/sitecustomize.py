@@ -201,6 +201,14 @@ def _keep_files():
     except (ValueError, KeyError, TypeError):
         guarded = []
 
+    def copying():
+        frame = sys._getframe(2)
+        while frame:
+            if os.path.basename(frame.f_code.co_filename) in ("shutil.py", "zipfile", "tarfile.py"):
+                return True
+            frame = frame.f_back
+        return False
+
     def refuse(event, args):
         """The person said that these files stay as they are."""
         names = args[:2] if event == "os.rename" else args[1:2] if event == "_winapi.CopyFile2" else args[:1]
@@ -210,8 +218,11 @@ def _keep_files():
             path = os.path.abspath(os.fsdecode(name))
             low = os.path.normcase(path)
             for top, x in guarded:
+                # "Leave the tests as they are": files of one kind, wherever they lie. Copying the originals is fine.
+                if x.get("kind") and (os.path.basename(low) not in x["names"] or copying()):
+                    continue
                 if (low == top or low.startswith(top + os.sep)) and not (x.get("fresh") and not os.path.lexists(path)) and "__pycache__" not in low:
-                    raise PermissionError(errno.EACCES, f'{x["name"]} must stay as it is. The person said: "{x["said"]}" Nothing in it was changed. Copy what you need to the folder for the results first and change the copy there.')
+                    raise PermissionError(errno.EACCES, f'{x["name"]} must stay as it is. The person said: "{x["said"]}" Nothing in it was changed. ' + ("The same goes for its copies. Change the other files so that they fit to it." if x.get("kind") else "Copy what you need to the folder for the results first and change the copy there."))
 
     temp = os.path.normcase(os.environ.get("TEMP") or keep)
     skip = {"node_modules", ".git", "__pycache__", ".venv"}

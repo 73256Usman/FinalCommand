@@ -783,7 +783,7 @@ class Bridge {
       // After a new start everything is read once more. On the processor each picture takes many seconds.
       if (images.count && eng.state.eyes !== 'card' && session) {
         this.startOf ||= new Map()
-        if (this.startOf.has(session) && this.startOf.get(session) !== eng.readyAt) await settlePictures(true)
+        if ((this.startOf.has(session) && this.startOf.get(session) !== eng.readyAt) || eng.keep?.lost(session)) await settlePictures(true)
       }
       if (session) (this.startOf ||= new Map()).set(session, eng.readyAt)
       if (eng.state.model) {
@@ -1170,6 +1170,7 @@ class Bridge {
         body: JSON.stringify(sent),
       })
       this.stats.status = r.status
+      if (r.ok && !lookup?.args && session && mode !== 'internal' && !compress) this.stats.sent = sent
       if (!r.ok) {
         const msg = (await r.json().catch(() => ({}))).error?.message || 'Local inference failed'
         fail(r.status, msg.slice(0, 320))
@@ -1319,7 +1320,7 @@ class Bridge {
           current,
           seen: liveTurn?.ids,
           replay: (call) => require('./tool-safety.cjs').replay(liveTurn, call),
-          stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call),
+          stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call) || (mode === 'work' && feedback.stuck(body.messages, call) ? 'again' : false),
           reuse: null,
           permits: (call) => require('./task-guard.cjs').permits(guided, call),
           undoes: (call) => require('./final-check.cjs').undoes(liveTurn, call),
@@ -1379,6 +1380,7 @@ class Bridge {
         const u = this.stats.usage
         const pt = u?.prompt_tokens || this.stats.prompt || 0
         const cached = u?.prompt_tokens_details?.cached_tokens || 0
+        if (this.stats.sent && pt) eng.keep?.hold(this.stats.sent, pt + (u?.completion_tokens || 0), session)
         require('./logger.cjs').logEvent('turn_step', {
           session,
           mode: this.stats.mode,

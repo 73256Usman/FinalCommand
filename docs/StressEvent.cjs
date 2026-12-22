@@ -91,7 +91,7 @@ for i, x in enumerate(D['receipts']):
 const TASKS = [
   'material/registrations.xlsx has two sheets, and some people signed up twice (same e-mail, maybe written differently). The later sign up counts. Write ready/guests.csv with the header email,name,ticket,country,paid and one row per person, e-mails in small letters, sorted by email.',
   'Find the ticket prices in material/terms.pdf. Write ready/income.json with one entry for each ticket type: "guests" (all people with that ticket) and "income" (price times those who have paid). Use the cleaned list of guests.',
-  'Read all 14 files in material/talks. Write ready/talks.csv with the header id,title,speaker,minutes,needs, sorted by id. The id is the file name, needs is what the speaker needs on the stage.',
+  'Read all 14 files in material/talks. Write ready/talks.csv with the header id,title,speaker,minutes,needs, sorted by id. The id is the file name without its ending (T01), needs is what the speaker needs on the stage.',
   'Check material/programme.json for talks that overlap in the same room. Write ready/clashes.json as a list of pairs of ids, for example [["T01","T02"]].',
   'material/feedback.mbox holds mails from guests, each with a rating for one talk. Write ready/ratings.json with the average rating for each talk id, rounded to 2 decimals.',
   'material/door.log.gz records everyone who came in or went out on the first day. The house was empty at the start. Write ready/crowd.json with "peak", the largest number of people inside at the same time, and "time", when that was first reached, as HH:MM:SS.',

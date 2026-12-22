@@ -473,6 +473,8 @@ async function early(engine, body, sent, { folder, turn, signal, measure, capaci
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   const calls = body.messages.slice(start + 1).flatMap((m) => m.tool_calls || [])
   if (start < 0 || calls.length < 2 || turn.earlyAt === calls.length) return null
+  // Where the long chat cannot wait in memory, asking now would mean reading all of it again. The end check comes anyway.
+  if (engine.keep && !engine.keep.fits()) return null
   turn.earlyAt = calls.length
   const last = String(calls.at(-1).function?.arguments || '').toLowerCase()
   const wrote = (f) => calls.slice(0, -1).some((c) => fixes.has(c.function?.name) && String(c.function.arguments || '').toLowerCase().includes(path.basename(f).toLowerCase()))

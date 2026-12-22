@@ -1,0 +1,42 @@
+'use strict'
+// While a long job runs, the app asks small questions of its own, about a result or an answer. The engine keeps one
+// chat at a time and puts the others into memory of a fixed size. A few such questions in a row push the long chat out,
+// and then all of it is read again, every picture too: minutes on a slow PC. This keeps count and calls the long chat
+// back in time. Where it cannot fit at all, fits() says so and the questions wait for the end of the job.
+const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
+const MiB = 1048576
+class Keep {
+  constructor(engine) { this.engine = engine; this.clear() }
+  clear() { this.main = null; this.sides = 0; this.gone = false }
+  // Memory in MiB that a saved chat of this length takes: its tokens and its saved states.
+  size(tokens) {
+    const s = this.engine.state || {}, step = Math.min(8192, Math.max(1024, Math.ceil((s.ctx || 32768) / 16)))
+    return (tokens * (s.tokenBytes || 21000)) / MiB + Math.min(s.ctx <= 8192 ? 8 : 16, Math.ceil(tokens / step) + 2) * (this.engine.savedState || 0)
+  }
+  room() { return this.engine.state?.cacheRam ?? 4096 }
+  // Can the chat wait in memory while something else is asked? Small ones are read again in no time.
+  fits(tokens = this.main?.tokens || 0) { return tokens < 6000 || this.size(tokens) + this.size(3000) < this.room() }
+  // The chat on screen was just read by the engine.
+  hold(body, tokens, session) {
+    this.main = { body, tokens, session, start: this.start(body) }
+    this.sides = 0
+    this.gone = false
+  }
+  start(body) { const m = body?.messages || []; return text(m[0]).slice(0, 4000) + '\0' + text(m[1]).slice(0, 4000) }
+  // Before a question of the app. It returns the call that brings the long chat back, or null.
+  before(data) {
+    const m = this.main
+    if (!m || m.tokens < 6000 || !data?.messages || this.start(data) === m.start) return null
+    const own = this.size(data.messages.reduce((n, x) => n + text(x).length, 0) / 3.4 + (data.tools ? JSON.stringify(data.tools).length / 3.8 : 0) + (data.max_tokens || 500) / 2)
+    const back = !this.gone && this.sides > 0 && this.size(m.tokens) + this.sides + own > this.room() * 0.94
+    if (back) this.sides = 0
+    this.sides += own
+    if (this.size(m.tokens) + this.sides > this.room()) this.gone = true
+    if (!back) return null
+    const { stream, stream_options, tool_choice, ...rest } = m.body
+    return { ...rest, stream: false, max_tokens: 1, cache_prompt: true }
+  }
+  // Was the chat of this session pushed out, so that all of it is read again anyway?
+  lost(session) { return !!this.main && this.main.session === session && this.gone }
+}
+module.exports = { Keep }

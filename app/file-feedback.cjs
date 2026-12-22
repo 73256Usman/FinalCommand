@@ -36,23 +36,29 @@ function plain(value) {
 }
 // The app keeps the numbered originals for its own checks. Only the outgoing copy changes.
 // The same call failed the same way again. Without a clear word a small model runs it a fifth time.
-function repeats(messages) {
+function repeats(messages, state) {
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
   const seen = new Map()
   const errors = new Map()
   const found = new Map()
   const went = new Map()
+  const edits = new Map()
   // After a change to a file the same step is a new test, whether it failed or went well before.
   const changed = (own) => { for (const map of [seen, errors, went]) for (const k of map.keys()) if (k !== own) map.delete(k) }
   for (const m of messages) {
-    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { seen.clear(); errors.clear(); went.clear() }
+    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { seen.clear(); errors.clear(); went.clear(); edits.clear() }
     const f = m.role === 'tool' && calls.get(m.tool_call_id)
     if (!f) continue
     const value = text(m) || ''
     if (/"fileChanges":\s*\["/.test(value)) changed(f.name + f.arguments)
     if (!/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(value)) {
       // A step that went well and still brings nothing new.
-      if (/^(?:write|edit|str_replace\w*|apply_patch)$/.test(f.name)) changed()
+      if (/^(?:write|edit|str_replace\w*|apply_patch)$/.test(f.name)) {
+        changed()
+        const times = (edits.get(f.arguments) || 0) + 1
+        edits.set(f.arguments, times)
+        if (f.name === 'edit' && times > 1) found.set(m, `\n\nThis very change was already made before and taken back since (${times} times now). Going back and forth between two versions solves nothing: the cause lies in another place, so look for it there.`)
+      }
       if (!/^(?:run_python|pwsh|bash)$/.test(f.name)) continue
       const key = f.name + f.arguments, said = value.replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '')
       const last = went.get(key)
@@ -71,7 +77,17 @@ function repeats(messages) {
       if (same) found.set(m, same)
     }
   }
+  if (state) Object.assign(state, { went, seen })
   return found
+}
+// Would this step only bring what it brought before? Two identical failures or three identical results are enough.
+// A step that waits for something may well give another result later.
+function stuck(messages, call) {
+  const f = call?.function
+  if (!/^(?:run_python|pwsh|bash)$/.test(f?.name) || /\b(?:sleep|wait|poll|watch|retry|random|now|today|urlopen|requests|fetch|https?:)\b/i.test(f.arguments)) return false
+  const state = {}, key = f.name + f.arguments
+  repeats(messages, state)
+  return (state.went.get(key)?.times || 0) >= 3 || (state.seen.get(key) || 0) >= 2
 }
 // Other lines of the script were changed, but not the one that fails.
 function sameError(f, value, errors) {
@@ -258,4 +274,4 @@ function locate(call, folder) {
     if (fs.existsSync(path.join(folder, rest))) return use(rest)
   }
 }
-module.exports = { repeats, stale, forModel, plain, edited, remaining, replaced, closest, missed, locate, numbered }
+module.exports = { repeats, stuck, stale, forModel, plain, edited, remaining, replaced, closest, missed, locate, numbered }

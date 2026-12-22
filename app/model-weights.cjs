@@ -104,7 +104,12 @@ function measure(info, rows, total) {
   const experts = sum((r) => !table(r) && EXPERT.test(r.name) && !/shexp|gate_inp/.test(r.name))
   const disk = sum(table)
   const count = Math.max(0, ...[].concat(info.expert_count || 0))
-  return { arch: info['general.architecture'] || '', total, disk, resident: total - disk, moe: count > 1 && experts > 0, experts, always: total - disk - experts, tokenBytes: perToken(info, rows) }
+  return { arch: info['general.architecture'] || '', total, disk, resident: total - disk, moe: count > 1 && experts > 0, experts, always: total - disk - experts, tokenBytes: perToken(info, rows), fixed: hybrid(rows) }
+}
+// Some layers without keys of their own: they keep a state of fixed size, and the engine saves copies of it.
+const hybrid = (rows) => {
+  const all = new Set(rows.map((r) => /^blk\.(\d+)\./.exec(r.name)?.[1]).filter(Boolean))
+  return rows.some((r) => /^blk\.\d+\.(?:ssm|time_mix|shortconv)/.test(r.name)) && all.size > 0
 }
 // Bytes that one token of context takes with 8 bit memory. Zero when the file does not say it.
 function perToken(info, rows) {

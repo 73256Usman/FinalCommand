@@ -13,7 +13,7 @@ const { plain, view } = require('../app/plain-results.cjs')
 const { lost, says } = require('../app/coverage.cjs')
 const { defects } = require('../app/defects.cjs')
 const { annotate } = require('../app/step-notes.cjs')
-const { forModel } = require('../app/file-feedback.cjs')
+const { forModel, stuck } = require('../app/file-feedback.cjs')
 const { requestedFolders } = require('../app/harness-intel.cjs')
 const { runPython } = require('../app/local-tools.cjs')
 const { gitOps } = require('../app/dev-workbench.cjs')
@@ -184,6 +184,61 @@ async function looks() {
   pass('while a job runs, only a real correction counts, not another look')
 }
 
+function loops() {
+  const run = (id, code, out) => [call(id, 'run_python', { code }), told(id, { exitCode: 0, stdout: out, stderr: '' })]
+  const next = (code) => call('z', 'run_python', { code }).tool_calls[0]
+  const three = [{ role: 'user', content: 'Count the plants.' }, ...run('a', 'print(count())', '7'), ...run('b', 'print(count())', '7'), ...run('c', 'print(count())', '7')]
+  assert.equal(stuck(three, next('print(count())')), true)
+  assert.equal(stuck(three, next('print(count() + 1)')), false)
+  assert.equal(stuck(three.slice(0, 5), next('print(count())')), false)
+  assert.equal(stuck([...three, call('d', 'edit', { file_path: 'x.py', old_string: 'a', new_string: 'b' }), told('d', 'The file x.py has been updated successfully.')], next('print(count())')), false)
+  const wait = [{ role: 'user', content: 'Tell me when it is ready.' }, ...['a', 'b', 'c'].flatMap((i) => run(i, 'time.sleep(5); print(ready())', 'no'))]
+  assert.equal(stuck(wait, next('time.sleep(5); print(ready())')), false)
+  const bad = (id) => [call(id, 'run_python', { code: 'go()' }), told(id, { exitCode: 1, stdout: '', stderr: 'NameError: go' })]
+  assert.equal(stuck([three[0], ...bad('a'), ...bad('b')], next('go()')), true)
+  const edit = (id, a, b) => [call(id, 'edit', { file_path: 'x.py', old_string: a, new_string: b }), told(id, 'The file x.py has been updated successfully.')]
+  const back = forModel([three[0], ...edit('a', '1', '2'), ...edit('b', '2', '1'), ...edit('c', '1', '2')], work, {})
+  assert.deepEqual(back.map((m) => /taken back since/.test(m.content)), [false, false, false, false, false, false, true])
+  pass('a step that can bring nothing new is refused, and going back and forth is named')
+}
+function twice() {
+  const rows = Array.from({ length: 20 }, (_, i) => `L${100 + (i % 17)}${i > 16 ? ' ' : ''},${i}`)
+  const f = put('out/lockers.csv', ['Locker no,fee', ...rows].join('\n'))
+  assert.match(defects(f, { about: 'one row per locker' }).join(), /has 3 values of "Locker no" in more than one row \(l100, l101, l102\)/)
+  assert.doesNotMatch(defects(f, { about: 'all payments for the lockers' }).join(), /more than one row/)
+  put('out/lockers.csv', ['Locker no,fee', ...rows.slice(0, 17)].join('\n'))
+  assert.doesNotMatch(defects(f, { about: 'one row per locker' }).join(), /more than one row/)
+  pass('the same thing twice is named where each may stand there once')
+}
+async function memory() {
+  const { Keep } = require('../app/chat-keep.cjs')
+  const engine = { state: { ctx: 65536, tokenBytes: 20000, cacheRam: 4096 }, savedState: 50 }, keep = new Keep(engine)
+  const chat = { stream: true, stream_options: {}, tool_choice: 'required', tools: [{}], messages: [{ role: 'system', content: 'S' }, { role: 'user', content: 'Plan the harbour.' }] }
+  const ask = (i, n = 30000) => ({ messages: [{ role: 'system', content: 'Check ' + i }, { role: 'user', content: 'x'.repeat(n) }], max_tokens: 500 })
+  assert.equal(keep.before(ask(0)), null)
+  keep.hold(chat, 60000, 's')
+  const used = []
+  for (let i = 0; i < 12; i++) used.push(keep.before(ask(i)))
+  assert.ok(used.filter(Boolean).length >= 2 && !used[0] && !used[1])
+  assert.equal(keep.lost('s'), false)
+  const back = used.find(Boolean)
+  assert.deepEqual([back.max_tokens, back.stream, back.tool_choice, back.stream_options, back.messages, back.tools], [1, false, undefined, undefined, chat.messages, chat.tools])
+  // A question that goes on in the same chat keeps it in use by itself.
+  assert.equal(keep.before({ messages: [...chat.messages, { role: 'user', content: 'more' }] }), null)
+  // On a small PC the long chat has no room beside anything else.
+  engine.state.cacheRam = 512
+  keep.hold(chat, 60000, 's')
+  assert.equal(keep.fits(), false)
+  assert.equal(keep.before(ask(1)), null)
+  assert.equal(keep.lost('s'), true)
+  assert.equal(keep.lost('other'), false)
+  // A short chat is read again in no time.
+  keep.hold(chat, 3000, 's')
+  assert.equal(keep.fits(), true)
+  assert.equal(keep.before(ask(1)), null)
+  pass('small questions of the app never push the long chat out of memory')
+}
+
 async function main() {
   await views()
   await patterns()
@@ -192,6 +247,9 @@ async function main() {
   await folders()
   await pages()
   await looks()
+  loops()
+  twice()
+  await memory()
   console.log(n + ' checks passed')
 }
 main().then(() => fs.rmSync(home, { recursive: true, force: true }), (e) => { console.error(e); process.exitCode = 1 })

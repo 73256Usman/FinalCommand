@@ -23,7 +23,7 @@ async function main() {
     ['Write out/sum.csv from input/a.csv and leave input/a.csv as it is.', 'input/a.csv'],
   ]) assert.equal(names(ask), want, ask)
   pass('a folder or file that must stay as it is is found in the words of the person')
-  for (const ask of ['Fix src/main.py. Do not change the tests.', 'Do not change anything in src except main.py.', 'Do not delete notes.txt without asking me.', 'Update notes.txt but never change the title of the file.',
+  for (const ask of ['Do not change anything in src except main.py.', 'Do not delete notes.txt without asking me.', 'Update notes.txt but never change the title of the file.',
     'Read input/a.csv and write out/b.csv. Do not stop to ask me.', 'Rename the files in photos by date. Do not forget to write out/list.csv.', 'Never write to out/k.txt twice. Make docs/r.md better.', 'Make src/main.py faster. It must not change the results in out.',
     'Do not save the password in notes.txt.', "Edit docs/r.md so it doesn't change tone. Keep it short."]) assert.equal(names(ask), '', ask)
   pass('a rule about one thing, or with an exception, does not lock a whole file')
@@ -55,4 +55,35 @@ print(no, open('papers/x.pdf').read(), os.listdir('papers'), os.path.exists('out
   assert.equal(r.stdout.trim(), "6 x ['x.pdf'] True", r.stderr)
   pass('a script cannot change it either')
 }
-main().catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }))
+async function kinds() {
+  const list = guard.guarded([user('Get the tests green by repairing stats.py, and leave the tests as they are.')], work, {})
+  assert.deepEqual(list.map((r) => [r.kind, r.names.join()]), [['tests', 'test_stats.py,test_a.py']])
+  for (const [name, input, no] of [
+    ['edit', { file_path: 'test_stats.py' }, 1], ['write', { file_path: 'src/tests/test_a.py' }, 1], ['write', { file_path: 'stats.py' }, 0], ['write', { file_path: 'out/test_new.py' }, 0],
+    ['pwsh', { command: 'Copy-Item test_stats.py out\\test_stats.py' }, 0], ['pwsh', { command: 'Remove-Item test_stats.py' }, 1], ['read', { file_path: 'test_stats.py' }, 0],
+  ]) assert.equal(!!guard.refuse(name, input, list, work), !!no, name + ' ' + JSON.stringify(input))
+  const r = await runPython({ code: `import shutil
+shutil.copytree('src', 'out/src2')
+shutil.copytree('src', 'out/src2', dirs_exist_ok=True)
+open('out/src2/main.py', 'w').write('new')
+open('out/src2/tests/helper.py', 'w').write('new')
+try:
+    open('out/src2/tests/test_a.py', 'w').write('assert True')
+except PermissionError as e:
+    print('no' if 'so that they fit to it' in str(e) else e)
+print(open('out/src2/tests/test_a.py').read())`, cwd: work, protect: list, timeoutMs: 60000 })
+  assert.equal(r.stdout.replace(/\r/g, '').trim(), 'no\nx', r.stderr)
+  fs.rmSync(path.join(work, 'out/src2'), { recursive: true, force: true })
+  const kindsOf = (ask) => guard.guarded([user(ask)], work, {}).map((r) => r.kind || path.basename(r.path)).join()
+  assert.equal(kindsOf('Make a page out/album.html with my photos. Do not change the photos.'), 'pictures')
+  assert.equal(kindsOf('Fix src/main.py without touching any PDF files.'), 'PDF files')
+  assert.equal(kindsOf('Repair stats.py without changing notes.txt.'), 'notes.txt')
+  const names = (ask) => guard.guarded([user(ask)], work, {}).map((r) => r.names?.join()).join()
+  assert.equal(names('Fix src/tests/test_a.py and leave the other tests as they are.'), 'test_stats.py')
+  assert.equal(names('Fix stats.py so that test_a.py passes. Leave the tests as they are.'), 'test_stats.py,test_a.py')
+  assert.equal(kindsOf('Write good tests for stats.py. Do not forget edge cases.'), '')
+  assert.equal(kindsOf('Do not change the names of the tests.'), '')
+  assert.equal(kindsOf('Never write test results into notes.txt.'), 'notes.txt')
+  pass('"leave the tests as they are" covers every test, its copies too, and nothing else')
+}
+main().then(kinds).catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }))
