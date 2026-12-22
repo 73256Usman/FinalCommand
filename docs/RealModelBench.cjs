@@ -185,9 +185,12 @@ const JOBS = {
   },
 }
 
+const ALL = { ...JOBS, ...LONG, ...require('./StressJobs.cjs').JOBS }
+
 function table(rows) {
   const sum = (k) => rows.reduce((n, r) => n + (r[k] || 0), 0)
   return {
+    modelSeconds: Math.round(sum('modelMs') / 1000),
     solved: `${rows.filter((r) => r.pass).length}/${rows.length}`,
     toolErrors: sum('errors'), calls: sum('calls'), steps: sum('steps'),
     freshTokens: sum('fresh'), outputTokens: sum('output'), seconds: Math.round(sum('ms') / 1000),
@@ -197,7 +200,7 @@ function table(rows) {
 function compare(a, b) {
   const load = (n) => JSON.parse(fs.readFileSync(path.join(RESULTS, n + '.json'), 'utf8')).rows
   const [x, y] = [load(a), load(b)]
-  for (const job of [...Object.keys(JOBS), ...Object.keys(LONG)].filter((j) => [...x, ...y].some((r) => r.job === j))) {
+  for (const job of [...Object.keys(ALL)].filter((j) => [...x, ...y].some((r) => r.job === j))) {
     const of = (rows) => table(rows.filter((r) => r.job === job))
     console.log(job.padEnd(27), of(x).solved.padEnd(6), '->', of(y).solved.padEnd(6), `errors ${of(x).toolErrors} -> ${of(y).toolErrors}`, ` seconds ${of(x).seconds} -> ${of(y).seconds}`)
   }
@@ -219,7 +222,7 @@ async function main() {
   const ctx = Number(take('--ctx', 0))
   const free = Number(take('--free', 0))
   const chosen = args.length ? args : Object.keys(JOBS)
-  for (const job of chosen) if (!JOBS[job] && !LONG[job]) throw new Error(`No job called "${job}". Jobs: ${Object.keys({ ...JOBS, ...LONG }).join(', ')}`)
+  for (const job of chosen) if (!ALL[job]) throw new Error(`No job called "${job}". Jobs: ${Object.keys(ALL).join(', ')}`)
 
   const { Engine } = require('../app/engine.cjs')
   const { Bridge } = require('../app/provider.cjs')
@@ -265,7 +268,7 @@ async function main() {
 }
 
 async function one(job, run, { base, engine, Bridge, opts }) {
-  const spec = JOBS[job] || LONG[job]
+  const spec = ALL[job]
   const dir = path.join(base, `${job.replace(/\W+/g, '-')}-${run}`)
   const cwd = path.join(dir, 'workspace', 'Projects', 'General')
   for (const [name, text] of Object.entries(spec.files)) {
@@ -273,6 +276,8 @@ async function one(job, run, { base, engine, Bridge, opts }) {
     fs.writeFileSync(path.join(cwd, name), text)
   }
   fs.mkdirSync(cwd, { recursive: true })
+  const built = await spec.build?.(cwd)
+  const ask = typeof spec.ask === 'function' ? spec.ask() : spec.ask
   const bridge = new Bridge(engine, () => ({ ...opts }), path.join(dir, 'home'), cwd)
   // The desktop reports every new turn and runs the app's own tools. Do both here.
   let active = ''
@@ -298,14 +303,19 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   rowsFile.find((r) => r.id === 'llm-pi-ai').config.providers.finalcommand.models[0].contextWindow = engine.state.ctx
   rowsFile.push({ insert: [{ id: 'fc-tools', name: '@deepseek-ai/dsh-tool-present' }] })
   fs.writeFileSync(bridge.file, JSON.stringify(rowsFile))
+  // Time inside the model, so the rest of the time shows what the app itself costs.
+  let model = 0
+  engine.onUsage = (_, x) => { for (const k of ['read', 'write']) if (x[k]?.speed) model += (x[k].tokens / x[k].speed) * 1000 }
   const started = Date.now()
-  const child = bridge.spawn('headless', ['--json', spec.ask])
+  const child = bridge.spawn('headless', ['--json', '-'], 'pipe')
+  child.stdin.on('error', () => {})
+  child.stdin.end(ask)
   let out = ''
   let err = ''
   child.stdout.on('data', (d) => (out += d))
   child.stderr.on('data', (d) => (err += d))
   let late = false
-  const timer = setTimeout(() => ((late = true), child.kill()), LIMIT)
+  const timer = setTimeout(() => ((late = true), child.kill()), process.env.FC_BENCH_LIMIT ? LIMIT : spec.limit || LIMIT)
   await new Promise((r) => child.on('close', r))
   clearTimeout(timer)
   const ms = Date.now() - started
@@ -321,15 +331,21 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   const read = (f) => fs.readFileSync(path.join(cwd, f), 'utf8').replaceAll('\r\n', '\n').replace(/^\uFEFF/, '')
   let pass = false
   let why = ''
+  let score
+  let missing
   try {
-    pass = !!spec.check({ read, answer, cwd, files: spec.files })
-    if (!pass) why = 'wrong result'
+    const result = await spec.check({ read, answer, cwd, files: spec.files, built })
+    pass = !!(result?.pass ?? result)
+    score = result?.score
+    missing = result?.missing
+    if (!pass) why = missing ? `${score} ${JSON.stringify(missing)}` : 'wrong result'
   } catch (e) {
     why = e.message.replaceAll(cwd, '').slice(0, 120)
   }
   if (late) why = 'too slow. ' + why
   const row = {
     job, run, domain: spec.domain, pass, why, ms, steps: ends.length,
+    score, missing, modelMs: Math.round(model),
     calls: events.filter((e) => e.type === 'tool_call').length, errors: bad.length,
     fresh: ends.reduce((n, e) => n + (e.usage?.inputTokens || 0), 0),
     output: ends.reduce((n, e) => n + (e.usage?.outputTokens || 0), 0),
@@ -337,6 +353,15 @@ async function one(job, run, { base, engine, Bridge, opts }) {
     blocked: bridge.problems || [],
     tools: bridge.stats.tools,
     answer: answer.slice(0, 600),
+  }
+  if (spec.build) {
+    // A long job is worth a closer look afterwards.
+    const kept = path.join(RESULTS, 'kept', path.basename(dir))
+    fs.rmSync(kept, { recursive: true, force: true })
+    fs.mkdirSync(kept, { recursive: true })
+    fs.writeFileSync(path.join(kept, 'events.jsonl'), out)
+    fs.writeFileSync(path.join(kept, 'stderr.txt'), err)
+    if (fs.existsSync(path.join(cwd, 'out'))) fs.cpSync(path.join(cwd, 'out'), path.join(kept, 'out'), { recursive: true })
   }
   if (!pass || bad.length) {
     row.trace = events.filter((e) => /^tool_|^text$/.test(e.type)).map((e) => JSON.stringify(e.type === 'tool_call' ? { call: e.tool, input: e.input } : e.type === 'text' ? { text: e.text } : { status: e.status, result: e.result }).replaceAll(cwd.replaceAll('\\', '\\\\'), '').slice(0, 900))
