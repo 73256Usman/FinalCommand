@@ -127,7 +127,34 @@ def _plain_pdf(html, out):
     pdf.output(str(out))
 
 
-def convert(src, out, exe):
+BREAK = "FCPAGEBREAK"
+_BREAKS = re.compile(r"(?im)^[ \t]*(?:\\\\?(?:newpage|pagebreak|clearpage)\b(?:\{\})?|<!--\s*(?:new[ -]?page|page[ -]?break)\s*-->|<div[^>\n]*(?:page-)?break-(?:after|before)\s*:\s*(?:always|page)[^>\n]*>\s*(?:</div>)?|\f|\[?page ?break\]?)[ \t]*$")
+
+
+def _level(said):
+    m = re.search(r"[1-6]", str(said or ""))
+    return int(m[0]) if m else 0
+
+
+def _pages(path, level):
+    """Page breaks in a Word file: where the text asks for one, and before every heading of this level."""
+    import docx
+    from docx.enum.text import WD_BREAK
+
+    d, first = docx.Document(str(path)), True
+    for p in d.paragraphs:
+        if p.text.strip() == BREAK:
+            for r in p.runs:
+                r.text = ""
+            (p.runs[0] if p.runs else p.add_run()).add_break(WD_BREAK.PAGE)
+        elif level and p.style is not None and p.style.name == f"Heading {level}":
+            if not first:
+                p.paragraph_format.page_break_before = True
+            first = False
+    d.save(str(path))
+
+
+def convert(src, out, exe, level=0):
     kind, to = src.suffix.lower(), out.suffix.lower()
     if not Path(exe).is_file():
         return {"error": f"pandoc.exe not found at {exe}"}
@@ -139,11 +166,38 @@ def convert(src, out, exe):
     source = ["-f", "gfm+tex_math_dollars+implicit_figures"] if kind in (".md", ".markdown") and not re.match(rb"\xef?\xbb?\xbf?---\r?\n", raw) else []
     if kind in (".md", ".markdown") and not source:
         source = ["-f", "markdown+lists_without_preceding_blankline+pipe_tables"]
-    engine = "pandoc"
+    engine, breaks = "pandoc", 0
+    given = src
+    if kind in (".md", ".markdown"):
+        text = src.read_bytes().decode("utf-8-sig", "replace")
+        marked, breaks = _BREAKS.subn(f"\n{BREAK}\n", text)
+        if breaks and to in (".pdf", ".docx"):
+            # Beside the original, so that its pictures are still found.
+            given = src.with_name(f"~{src.stem}-{os.getpid()}.md")
+            given.write_text(marked, encoding="utf-8")
+    try:
+        got = _convert(src, given, out, exe, level, kind, to, source, engine)
+    finally:
+        if given != src:
+            given.unlink(missing_ok=True)
+    if "error" in got or to != ".pdf" or level or breaks or kind not in (".md", ".markdown"):
+        return got
+    # Seven name badges on two pages: nobody asked for a new page, so there is none.
+    bare = re.sub(r"(?ms)^```.*?^```", "", src.read_bytes().decode("utf-8-sig", "replace"))
+    for n in (1, 2, 3):
+        count = len(re.findall(rf"(?m)^#{{{n}}} \S", bare))
+        if count >= 4 and got.get("pages", count) < count:
+            got["note"] = " ".join(x for x in (got.get("note"), f"{count} headings of level {n} share {got['pages']} pages. If each of them is to have its own page, call convert_doc again with newPageAt: {n}.") if x)
+            break
+    return got
+
+
+def _convert(src, given, out, exe, level, kind, to, source, engine):
     if to == ".pdf":
         with tempfile.TemporaryDirectory(prefix="fc-pdf-", ignore_cleanup_errors=True) as tmp:
             page, style = Path(tmp) / "page.html", Path(tmp) / "style.html"
-            style.write_text(f"<style>{CSS}</style>", encoding="utf-8")
+            css = CSS + (f"h{level}{{break-before:page}}body>h{level}:first-child,header+h{level}{{break-before:auto}}" if level else "")
+            style.write_text(f"<style>{css}</style>", encoding="utf-8")
             if kind in (".txt", ".log", ".csv", ".tsv", ".json", ".py", ".js", ".sql", ".ini", ".yaml", ".yml", ".xml"):
                 import html
 
@@ -156,9 +210,11 @@ def convert(src, out, exe):
                 if own:
                     page, lost = src.resolve(), []
                 else:
-                    p, lost = _pandoc(exe, [*source, "-t", "html5", "-s", "--embed-resources", "--metadata", "pagetitle=" + src.stem, "-H", str(style), "-o", str(page)], src, out)
+                    p, lost = _pandoc(exe, [*source, "-t", "html5", "-s", "--embed-resources", "--metadata", "pagetitle=" + src.stem, "-H", str(style), "-o", str(page)], given, out)
                     if p.returncode:
                         return {"error": (p.stderr or f"pandoc failed ({p.returncode})")[:800]}
+                    if given != src:
+                        page.write_text(re.sub(rf"<p>\s*{BREAK}\s*</p>", "<div style='break-after:page'></div>", page.read_text(encoding="utf-8")), encoding="utf-8")
             engine = "browser"
             if not _print(page, out, tmp):
                 engine = "fpdf2"
@@ -167,11 +223,13 @@ def convert(src, out, exe):
         extra = ["-s"] if to in (".html", ".htm", ".tex", ".rtf") else []
         if to in (".html", ".htm"):
             extra += ["--embed-resources", "--metadata", "pagetitle=" + src.stem]
-        p, lost = _pandoc(exe, [*source, *extra, "-o", str(out)], src, out)
+        p, lost = _pandoc(exe, [*source, *extra, "-o", str(out)], given, out)
         if p.returncode:
             return {"error": (p.stderr or p.stdout or f"pandoc failed ({p.returncode})")[:800]}
         if to == ".docx":
             _dress(out)
+            if level or given != src:
+                _pages(out, level)
     got = {"converted": str(out), "engine": engine, "bytes": out.stat().st_size, **counts(out)}
     if lost:
         got["missingPictures"] = lost

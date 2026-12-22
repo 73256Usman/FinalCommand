@@ -18,6 +18,9 @@ def _allow_local_imports():
         folder = os.getcwd()
     elif entry.lower().endswith((".py", ".pyw")):
         folder = os.path.dirname(os.path.realpath(entry))
+        # A script of the model lies in a temporary folder, but it speaks about the modules of the project.
+        if os.environ.get("FC_SHOW_VALUES") == "1" and os.path.basename(entry).startswith("run-"):
+            folder = os.getcwd()
     else:
         return
     # Keep bundled dependencies ahead of project files. Never load a project's
@@ -48,6 +51,16 @@ def _instead(name):
     for names, use in _REPLACE.items():
         if name in names.split():
             return f"  {name} is not installed here. Use {use} instead."
+    places, seen = [], 0
+    for top, folders, files in os.walk(os.getcwd()):
+        folders[:] = [f for f in folders if f not in ("node_modules", ".git", ".venv", "__pycache__")][:60]
+        if name + ".py" in files or (name in folders and os.path.isfile(os.path.join(top, name, "__init__.py"))):
+            places.append(os.path.relpath(top).replace("\\", "/"))
+        seen += 1
+        if seen > 400 or len(places) > 3:
+            break
+    if places:
+        return f"  {name} is a file of this project, in {' and '.join(places)}. Put these lines before the import: import sys; sys.path.insert(0, {places[0]!r})"
     return f"  {name} is not installed here and cannot be added from a script. Use another installed module or plain Python."
 
 
@@ -107,13 +120,20 @@ def _show_values():
             import types
 
             entry = os.path.realpath(sys.argv[0]) if sys.argv else ""
-            frame = None
+            frame = last = None
             while trace:
+                last = (trace.tb_frame, trace.tb_lineno)
                 if os.path.realpath(trace.tb_frame.f_code.co_filename) == entry:
                     frame = (trace.tb_frame, trace.tb_lineno)
                 trace = trace.tb_next
             if not frame:
                 return
+            if isinstance(error, AssertionError) and not error.args and last:
+                import fc_seen
+
+                real = fc_seen.asserted(last[0], linecache.getline(last[0].f_code.co_filename, last[1]))
+                if real:
+                    print(real, file=sys.stderr)
             scope, number = frame
             line = linecache.getline(scope.f_code.co_filename, number)
             short = reprlib.Repr()
@@ -197,8 +217,10 @@ def _keep_files():
     skip = {"node_modules", ".git", "__pycache__", ".venv"}
     state = {"busy": False, "count": 0, "made": set(), "first": _WROTE, "moves": [], "copies": {}}
 
+    cache = os.path.normcase(os.path.dirname(os.environ.get("MPLCONFIGDIR") or "") or temp)
+
     def ours(low):
-        return low.startswith((temp, os.path.normcase(keep))) or bool(skip.intersection(low.split(os.sep)))
+        return low.startswith((temp, os.path.normcase(keep), cache)) or bool(skip.intersection(low.split(os.sep)))
 
     def note(name):
         if isinstance(name, (str, bytes, os.PathLike)) and len(state["first"]) < 5000:

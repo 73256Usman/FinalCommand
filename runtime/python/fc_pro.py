@@ -547,7 +547,7 @@ def action_convert_doc(req: dict) -> dict:
     import fc_office
     if len(files) > 1:
         return fc_office.merge(files, out, PANDOC_EXE)
-    return fc_office.convert(src, out, PANDOC_EXE)
+    return fc_office.convert(src, out, PANDOC_EXE, fc_office._level(req.get("newPageAt") or req.get("new_page_at") or req.get("pageBreak") or req.get("page_break")))
 
 
 def action_build_spreadsheet(req: dict) -> dict:

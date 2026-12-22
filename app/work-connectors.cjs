@@ -584,6 +584,7 @@ function register(ctx, defineTool) {
         find: string('For extract_doc: words or phrases separated by commas. Gives every place with its page and sentence.', false),
         pages: string('For extract_doc: pages, slides or sheets to read in full, for example "3" or "10-20".', false),
         outputPath: string('Output file path for convert_doc, build_spreadsheet, or build_slides.', false),
+        newPageAt: { type: 'number', description: 'For convert_doc to PDF or Word: start a new page at every heading of this level, for example 1 when each "# Name" gets its own page.' },
         sheets: { type: 'array', description: 'Array of {name, headers, rows} objects for build_spreadsheet.' },
         slides: { type: 'array', description: 'Array of {title, subtitle, bullets, image, table, notes} objects for build_slides. image is the path of a picture, table is a list of rows.' },
         op: string('For plan_tracker: create, list, summary, update_step, or add_step.', false),

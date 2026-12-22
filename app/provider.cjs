@@ -1156,7 +1156,7 @@ class Bridge {
         const guard = require('./protected.cjs')
         guard.save(this.home, session, guard.guarded(body.messages, activeFolder, liveTurn))
       }
-      const sent = mode === 'work' ? { ...body, messages: projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)) } : body
+      const sent = mode === 'work' ? { ...body, messages: require('./plain-results.cjs').view(projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)), activeFolder) } : body
       if (!eng.ownTemplate) sent.messages = require('./added.cjs').fold(sent.messages)
       if (mode === 'work' && !lookup && session && sent.messages[0]?.role === 'system' && body.tools?.length) {
         this.heads.delete(session)

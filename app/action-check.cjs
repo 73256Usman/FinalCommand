@@ -97,4 +97,24 @@ function refused(said, tries) {
   const why = last.said.replace(/^\s*(?:<[a-z_]+>)?\s*Error:?\s*/i, '').split(/\r?\n/)[0].replaceAll('`', "'").slice(0, 160)
   return `\n\n> **This did not happen:** every try with ${[...new Set(tries.map((t) => t.name))].join(' and ')} was refused` + (why ? ` (${why})` : '') + ', so ' + (tries.some((t) => /^(?:pwsh|bash|run_python)$/.test(t.name)) ? 'this is not confirmed.' : 'nothing was sent or changed.')
 }
-module.exports = { doubt, unfinished, refused, recent }
+// A commit that failed is no commit, however many other steps went well.
+const GIT = { commit: /\bcommit(?:ted|s)?\b/i, push: /\bpush(?:ed)?\b/i, pr_create: /\bpull request\b/i, clone: /\bcloned?\b/i, init: /\brepositor(?:y|ies)\b/i }
+function git(calls, said) {
+  const state = new Map()
+  for (const c of calls) {
+    if (c.function?.name !== 'git_ops') continue
+    const result = said.get(c.id)
+    let action = ''
+    try { action = String(JSON.parse(c.function.arguments).action || '').toLowerCase() } catch {}
+    if (result === undefined || !GIT[action]) continue
+    const bad = /"exitCode":\s*-?[1-9]|^\s*\{"error":|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(result)
+    if (!bad) state.set(action, '')
+    else if (state.get(action) !== '') state.set(action, (/"(?:error|stderr)":"((?:[^"\\]|\\.)*)"/.exec(result)?.[1] || result).replace(/\\r|\\n/g, ' ').replace(/\\(.)/g, '$1').trim().slice(0, 200) || 'it failed')
+  }
+  return [...state].filter(([, why]) => why).map(([action, why]) => ({ action, why }))
+}
+function uncommitted(text, open) {
+  const wrong = open.filter(({ action }) => text.replace(/```[\s\S]*?```|^>.*$/gm, ' ').split(/(?<=[.!?])\s+|\n+/).some((s) => GIT[action].test(s) && !NOT.test(s) && !/\?\s*$/.test(s)))
+  return wrong.length ? `\n\n> **This did not happen:** ${wrong.map(({ action, why }) => `every try of Git ${action.replace('_', ' ')} failed (${why.replaceAll('`', "'")})`).join(', and ')}.` : ''
+}
+module.exports = { git, uncommitted, doubt, unfinished, refused, recent }

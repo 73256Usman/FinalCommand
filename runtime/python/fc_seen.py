@@ -97,6 +97,14 @@ def _json(path):
     if not isinstance(data, (dict, list)):
         return ""
     said = "an empty list" if data == [] else "an empty object" if data == {} else f"{len(data)} {'entries' if isinstance(data, list) else 'keys'}"
+    # What the entries are called shows at once whether the file has the form that was asked for.
+    if isinstance(data, dict) and data:
+        said += f": {', '.join(_cut(k) for k in list(data)[:6])}" + (", …" if len(data) > 6 else "")
+        first = next(iter(data.values()))
+        if isinstance(first, dict) and first:
+            said += f"; in the first: {', '.join(_cut(k) for k in list(first)[:6])}"
+    elif data and isinstance(data[0], dict):
+        said += f", each with {', '.join(_cut(k) for k in list(data[0])[:8])}"
     gaps = _hollow(data)
     return said + (f"; {gaps} of the values {'is' if gaps == 1 else 'are'} null, so check whether they are really unknown" if gaps else "")
 
@@ -350,7 +358,7 @@ def uneven():
                     if len(lost) < 5 or any(has(w, t) for t in found):
                         continue
                     exact = fc_marks.breaks(pattern, lost, fc_marks._FLAGS.get(pattern, 0))
-                    out.append(f"The pattern {pattern!r} names {w!r} but never matched a line with it, for example {lost[0].strip()[:160]!r}. {exact + '. ' if exact else ''}All these lines are missing from every number of this script. Fit the pattern to both forms and run it again.")
+                    out.append(f"The pattern {_shown(pattern)} names {w!r} but never matched a line with it, for example {lost[0].strip()[:160]!r}. {exact + '. ' if exact else ''}All these lines are missing from every number of this script. Fit the pattern to both forms and run it again.")
         except Exception:
             continue
     return out[:2]
@@ -376,8 +384,32 @@ def skipped():
             continue
         cells = [t.strip() for t in texts if len(t) < 40 and re.fullmatch(r"[^\w\d]*\d[\d.,' \u00a0\u202f]*[^\w\d]*\w{0,3}", t.strip())]
         if cells and len(cells) < times:
-            out.append(f"The pattern {pattern!r} could not read {len(cells)} of {times} values, for example {', '.join(map(repr, list(dict.fromkeys(cells))[:3]))}. Such rows are missing from every sum and list of this script. Read all of them the same way and run it again.")
+            out.append(f"The pattern {_shown(pattern)} could not read {len(cells)} of {times} values, for example {', '.join(map(repr, list(dict.fromkeys(cells))[:3]))}. Such rows are missing from every sum and list of this script. Read all of them the same way and run it again.")
     return out[:2]
+
+
+def _shown(pattern):
+    """The pattern as it is written in a script: one backslash is one backslash."""
+    text = pattern if isinstance(pattern, str) else pattern.decode("latin-1")
+    return "'" + text.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "'"
+
+
+def _defaults(some):
+    """Rows that kept their 0 because the pattern did not fit that text. They look like real values."""
+    missed = max((len(set(it[2])) for p, it in some.items() if "\\d" in p or "0-9" in p), default=0)
+    if not missed:
+        return False
+    for name, rows in list(vars(sys.modules["__main__"]).items()):
+        if name.startswith("_") or not isinstance(rows, (list, dict)) or not 4 <= len(rows) <= 5000:
+            continue
+        rows = list(rows.values()) if isinstance(rows, dict) else rows
+        rows = [list(r.values()) if isinstance(r, dict) else r for r in rows]
+        if not all(isinstance(r, (list, tuple)) and len(r) == len(rows[0]) for r in rows):
+            continue
+        for column in zip(*rows):
+            if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in column) and 0 < sum(v == 0 for v in column) <= missed and sum(v == 0 for v in column) < len(column):
+                return True
+    return False
 
 
 def _partly():
@@ -386,7 +418,7 @@ def _partly():
     if not some:
         return []
     scope = vars(sys.modules["__main__"])
-    if not any(_hollow(v, blank=True) for k, v in list(scope.items()) if not k.startswith("_") and isinstance(v, (list, dict))):
+    if not any(_hollow(v, blank=True) for k, v in list(scope.items()) if not k.startswith("_") and isinstance(v, (list, dict))) and not _defaults(some):
         return []
     # The text in which most of these searches failed shows best what the script has not thought of.
     count = {}
@@ -399,11 +431,11 @@ def _partly():
     alike = _alike(pattern, some[pattern][2]) if score < 4 else []
     if alike:
         n = len(set(some[pattern][2]))
-        return [f"Some values stayed empty. {pattern!r} found nothing in {n} text{'s' if n > 1 else ''}, but the same kind of value stands there in other words: {' / '.join(map(repr, alike))}. Make the pattern fit these lines too, so that no value is missing."]
+        return [f"Some values stayed empty or 0. {_shown(pattern)} found nothing in {n} text{'s' if n > 1 else ''}, but the same kind of value stands there in other words: {' / '.join(map(repr, alike))}. Make the pattern fit these lines too, so that no value is missing."]
     if score < 2:
         return []
     texts = len(set.intersection(*(set(some[p][2]) for p in patterns)))
-    return [f"Some values stayed None. {pattern!r} found nothing in {texts} text{"s" if texts > 1 else ""}. The closest line in one of them is: {line!r}. Fit the pattern to that form too, so that no value is missing."]
+    return [f"Some values stayed empty or 0. {_shown(pattern)} found nothing in {texts} text{"s" if texts > 1 else ""}. The closest line in one of them is: {line!r}. Fit the pattern to that form too, so that no value is missing."]
 
 
 def _group(pattern):
@@ -479,10 +511,10 @@ def missed():
         times, _, texts, *_ = _TRIED[pattern]
         exact = fc_marks.breaks(pattern, texts, fc_marks._FLAGS.get(pattern, 0))
         if exact or fc_marks.shown(pattern):
-            out.append(f"The pattern {pattern!r} matched nothing in {times} tries. {exact + '.' if exact else ''}{(fc_marks.shown(pattern) if exact else fc_marks.shown(pattern).strip()) or ' Write the pattern to fit that.'}")
+            out.append(f"The pattern {_shown(pattern)} matched nothing in {times} tries. {exact + '.' if exact else ''}{(fc_marks.shown(pattern) if exact else fc_marks.shown(pattern).strip()) or ' Write the pattern to fit that.'}")
             continue
         if pattern in meant:
-            out.append(f"The pattern {pattern!r} matched nothing in {times} tries. Closest in meaning is: {meant[pattern][:240]!r}. Write the pattern to fit it.")
+            out.append(f"The pattern {_shown(pattern)} matched nothing in {times} tries. Closest in meaning is: {meant[pattern][:240]!r}. Write the pattern to fit it.")
             continue
         bare = re.sub(r"\\[a-zA-Z]|\(\?P?<\w+>|\[[^\]]*\]", " ", pattern)
         words = [w.lower() for w in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", bare))][:8]
@@ -498,12 +530,12 @@ def missed():
                 if score > best[0]:
                     best = (score, line.strip())
         if not best[0]:
-            out.append(f"The pattern {pattern!r} matched nothing in {times} tries.")
+            out.append(f"The pattern {_shown(pattern)} matched nothing in {times} tries.")
             continue
         line, low = best[1], best[1].lower()
         at = min([low.find(w) for w in words if w in low] or [m.start() for m in [re.search(r"\d", line)] if m] or [0])
         start = max(0, at - 60)
-        out.append(f"The pattern {pattern!r} matched nothing in {times} tries. The closest text is: {line[start:start + 200]!r}. Write the pattern to fit it.")
+        out.append(f"The pattern {_shown(pattern)} matched nothing in {times} tries. The closest text is: {line[start:start + 200]!r}. Write the pattern to fit it.")
     return out
 
 
@@ -727,3 +759,45 @@ def help_for(error, line, scope):
             elif isinstance(value, dict) and isinstance(error, KeyError):
                 out.append(f"  The keys of {name} are: {[k for k in list(value)[:30]]}" + (f" and {len(value) - 30} more" if len(value) > 30 else ""))
     return out
+
+
+def asserted(frame, line):
+    """'assert f(2) == 5' says only that it is wrong. This says what f(2) gives."""
+    import ast
+    import types
+
+    try:
+        node = ast.parse(line.strip()).body[0].test
+        if not isinstance(node, ast.Compare) or len(node.ops) != 1:
+            return ""
+        known = {**frame.f_globals, **frame.f_locals}
+
+        def plain(x):
+            if isinstance(x, ast.Constant):
+                return True
+            if isinstance(x, ast.Name):
+                return isinstance(known.get(x.id), (int, float, str, bytes, bool, tuple, list, dict, set, type(None)))
+            if isinstance(x, (ast.Tuple, ast.List)):
+                return all(map(plain, x.elts))
+            if isinstance(x, ast.UnaryOp):
+                return plain(x.operand)
+            # Only small functions of the project itself, with values that cannot be changed.
+            if isinstance(x, ast.Call) and not x.keywords and isinstance(x.func, ast.Name):
+                f = known.get(x.func.id)
+                fixed = all(isinstance(a, ast.Constant) or (isinstance(a, ast.UnaryOp) and isinstance(a.operand, ast.Constant)) for a in x.args)
+                if f in (len, sum, round, sorted, abs, min, max, str, int):
+                    return all(map(plain, x.args))
+                return isinstance(f, types.FunctionType) and "site-packages" not in f.__code__.co_filename and fixed
+            return False
+
+        said = []
+        for side, name in ((node.left, "left"), (node.comparators[0], "right")):
+            if isinstance(side, ast.Constant):
+                continue
+            if not plain(side):
+                return ""
+            value = eval(compile(ast.Expression(side), "<check>", "eval"), known)
+            said.append(f"{ast.unparse(side)} gives {_cut(repr(value), 160)}")
+        return "Really: " + "; ".join(said) + f". The test wants: {ast.unparse(node)}" if said else ""
+    except BaseException:
+        return ""

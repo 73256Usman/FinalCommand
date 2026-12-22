@@ -118,10 +118,13 @@ function notice(messages, folder, said = '', turn = null) {
     for (const { words, rows, name } of leftovers(file, now, pairs, folder))
       if (!/\d/.test(words) && rows.length <= 5) seen.add(`"${words}" is still in ${name}: ` + rows.map((r) => '`' + r.trim().slice(0, 120).replaceAll('`', "'") + '`').join(', '))
   }
-  return (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + still(done.ask, folder, turn)
+  const from = messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))) + 1)
+  const git = actions.uncommitted(said, actions.git(from.flatMap((m) => m.tool_calls || []), new Map(from.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))))
+  return (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, done.changed.size || done.tried ? said : null)
 }
+const absent = (whole, folder) => [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)].filter((f) => !fs.existsSync(path.resolve(folder, f)))
 // "All done" never stands alone when the app can see that a result is not in order.
-function still(ask, folder, turn) {
+function still(ask, folder, turn, said) {
   if (!turn) return ''
   const wrong = require('./defects.cjs'), whole = require('./long-check.cjs').original(ask), out = []
   for (const f of intel.requestedFiles(whole).slice(0, 40)) {
@@ -133,6 +136,9 @@ function still(ask, folder, turn) {
     if (typed.length) bad.push(`holds ${typed.length > 1 ? 'numbers that were' : 'a number that was'} not calculated or found in a source: ${wrong.few(typed, 5)}`)
     if (bad.length) out.push(`${f} ${bad.join(', and ')}`)
   }
+  // Something that was asked for and is not there. When the answer says so itself, it needs no second word.
+  const told = (f) => String(said || '').split(/(?<=[.!?])\s+|\n+/).some((s) => s.toLowerCase().includes(path.basename(f).toLowerCase()) && /\b(?:not|no|never|missing|without|unable|fail\w*|skipped|open)\b|n['’]t\b/i.test(s))
+  if (said) for (const f of absent(whole, folder)) if (!told(f)) out.push(`${f} does not exist`)
   return out.length ? `\n\n> **Checked by the app, still open:** ${out.slice(0, 6).join('. ')}${out.length > 6 ? `. And ${out.length - 6} more files` : ''}.` : ''
 }
 function written(file, since) {
@@ -367,7 +373,17 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   const whole = large.original(ask)
   // In a long request the word "suggest" stands somewhere without meaning anything for the job.
   if (!large.isLong(whole) && ADVICE.test(ask)) return null
-  const missing = intel.requestedFiles(whole).filter((f) => !fs.existsSync(path.resolve(folder, f)))
+  const missing = absent(whole, folder)
+  const since = body.messages.slice(start), failedGit = turn.toldGit ? [] : actions.git(since.flatMap((m) => m.tool_calls || []), new Map(since.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)])))
+  if (failedGit.length && new RegExp(failedGit.map((x) => x.action === 'pr_create' ? 'pull request' : x.action === 'init' ? 'repositor' : x.action).join('|'), 'i').test(whole)) {
+    turn.toldGit = true
+    const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 700, 700), messages: [...sent.messages, { role: 'user', content: `<system-reminder>The request is not done: every try of Git ${failedGit.map((x) => `${x.action} failed (${x.why})`).join(', and ')}. Do it now with git_ops, and give the folder of the repository.</system-reminder>` }] }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) >= 500) {
+      const reply = await engine.json('/v1/chat/completions', request, signal)
+      if (reply?.choices?.[0]?.message?.tool_calls?.length) return reply
+    }
+  }
   const stopped = /^(?:(?:now|next|then|ok(?:ay)?)[,.]? )?(?:(?:let me|i(?:'ll| will| am going to)) (?:now |next |then )?\w+|(?:reading|opening|checking|writing|creating|running|searching|continuing)\b)[^\n]{0,160}[.:…]?$/i.test(String(said || '').trim())
   // The notes know which listed files were never opened. Say so once, before the job counts as done.
   const notes = require('./job-notes.cjs')
@@ -405,6 +421,13 @@ function trace(about, asked, reply) {
   const m = reply?.choices?.[0]?.message
   try { fs.appendFileSync(process.env.FC_TRACE, JSON.stringify({ about, asked: String(asked).slice(0, 1500), said: String(m?.content || '').slice(0, 600), call: m?.tool_calls?.[0]?.function }) + '\n') } catch {}
 }
+const SAVES = /\bopen\([^)\n]*,\s*(?:mode\s*=\s*)?['"][wax]b?\+?t?['"]|\.(?:save|savefig|to_\w+|write\w*|dump|output|mkdir|rename|extractall|unlink|touch|execute)\(|\bshutil\.|\bos\.(?:remove|rename|replace|makedirs)|\bsubprocess\b|\bos\.system/
+function changes(call, file) {
+  const { name } = call.function, input = parse(call.function.arguments)
+  if (name === 'read') return false
+  if (name === 'edit' || name === 'write') return !/\.(?:xlsx|docx|pptx|pdf|png|jpe?g|zip)$/i.test(String(input.file_path || file))
+  return name !== 'run_python' || !input.code || SAVES.test(input.code)
+}
 async function checkLong(engine, body, sent, { folder, turn, signal, measure, capacity, only }) {
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion) return null
   const large = require('./long-check.cjs')
@@ -435,6 +458,9 @@ async function checkLong(engine, body, sent, { folder, turn, signal, measure, ca
     const call = reply?.choices?.[0]?.message?.tool_calls?.[0]
     trace(q.file, q.facts, reply)
     if (!call || !(fixes.has(call.function?.name) || call.function?.name === 'read')) continue
+    // While the job is running, only a step that changes the file helps. Another look at it costs time, and what is
+    // proven to be wrong stays wrong by looking at it.
+    if ((only || q.proven) && !changes(call, q.file)) continue
     if (fixes.has(call.function.name)) (turn.corrections ||= new Map()).set(call.id, parse(call.function.arguments))
     return { reply: { ...reply, usage } }
   }

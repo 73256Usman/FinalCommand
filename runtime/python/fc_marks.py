@@ -45,6 +45,9 @@ def breaks(pattern, texts, flags=0):
     from re import _parser
 
     some, room = [], 200_000
+    # Line ends copied from the way a result was printed. No text that a script reads has them.
+    if re.search(r"\\r|\r", pattern) and texts and not any("\r" in t for t in texts[:200]):
+        return "The text holds no \\r. Its lines end with \\n alone, so write \\n where the pattern has \\r\\n"
     for t in dict.fromkeys(texts):
         some.append(t[:room])
         room -= len(some[-1])

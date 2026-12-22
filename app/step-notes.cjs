@@ -65,6 +65,17 @@ const wanted = (messages, turn) => {
 }
 const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
 
+// How many rows of a typed table repeat what a result has shown. 0 for short ones and for the model's own ideas.
+function copied(file, value, messages, until) {
+  let first = []
+  try {
+    const all = require('./coverage.cjs').cells(file, value)
+    if (all.length < 25) return 0
+    first = all.map((r) => r.map((v) => String(v ?? '').trim()).find((v) => v.length > 2)).filter(Boolean)
+  } catch { return 0 }
+  const shown = messages.slice(0, messages.indexOf(until)).filter((m) => m.role === 'tool').map(text).join('\n').toLowerCase()
+  return first.length >= 25 && first.filter((v) => shown.includes(v.toLowerCase())).length >= first.length * 0.6 ? first.length : 0
+}
 // Names in a typed table that no message, file or result has ever shown. A small model that saw five
 // of fifteen suppliers writes the other ten by feeling, and every one of them looks right.
 const WORD = /\p{Lu}[\p{L}'’-]{3,}/gu
@@ -222,6 +233,9 @@ function annotate(messages, turn, folder) {
           blind.forEach((t) => told.add(t))
           note += `\nWithout a source? The last search for ${few(blind.map((t) => '"' + t + '"'), 6)} found nothing, but ${base(file)} has a value for ${blind.length > 1 ? 'them' : 'it'}. Look again with other words or read the pages. If it really stands nowhere, write that it was not found instead of a value.`
         }
+        // A long table that repeats what results have shown was copied line by line, and copies lose lines.
+        const list = f.name === 'write' && /\.(?:csv|tsv|json)$/i.test(file) ? copied(file, value, messages, m) : 0
+        if (list) note += `\nTyped by hand: you copied ${list} rows into ${base(file)}. Lines get lost and changed that way, and nobody sees it. Write this file again with run_python: read the source in the script, or take the script that already had these rows, save them from there and print how many rows were written.`
         if (!free(file)) {
           // The file as it is now: an edit shows only a part of a table.
           const names = strangers(file, String(input.content ?? input.new_string ?? ''), words)
@@ -292,12 +306,15 @@ function annotate(messages, turn, folder) {
       }
     }
     if (f && !bad && folder && turn && !notes.has(m.tool_call_id)) {
-      const wrong = require('./defects.cjs')
-      for (const file of results(f.name, input, said, folder).slice(0, 8)) {
+      const wrong = require('./defects.cjs'), cover = require('./coverage.cjs')
+      for (const file of results(f.name, input, said, folder).filter((x) => !/^\.\.|:/.test(path.relative(folder, x))).slice(0, 8)) {
         const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder), asked: whole() }
         const found = wrong.defects(file, given)
         if (goals.some((g) => base(g) === base(file))) gaps.remember(turn, file, found, given)
         if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}.${gaps.unused(turn, found)} If the source has ${/ has no value in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`
+        // What was typed by hand can lose a third. A script that leaves out a third does so on purpose.
+        const less = /\.(?:csv|tsv|json)$/i.test(file) ? cover.lost(file, folder, { least: /^(?:write|edit)$/.test(f.name) ? 0.6 : 0.85 }) : null
+        if (less) note += `\nNot all of it? ${base(file)} ${cover.says(less)}. If the request leaves these out on purpose, go on. If not, they were lost on the way${/Typed by hand/.test(note) ? '.' : ': write the file again with run_python from the source, so that no row is copied by hand.'}`
       }
     }
     if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + gaps.circles(turn, f.name, input, said, goals, goals.filter((g) => !saved.has(g))) + (bad ? '' : gaps.later(turn, messages, f.name, said) + gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder))

@@ -42,14 +42,17 @@ function repeats(messages) {
   const errors = new Map()
   const found = new Map()
   const went = new Map()
+  // After a change to a file the same step is a new test, whether it failed or went well before.
+  const changed = (own) => { for (const map of [seen, errors, went]) for (const k of map.keys()) if (k !== own) map.delete(k) }
   for (const m of messages) {
     if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { seen.clear(); errors.clear(); went.clear() }
     const f = m.role === 'tool' && calls.get(m.tool_call_id)
     if (!f) continue
     const value = text(m) || ''
+    if (/"fileChanges":\s*\["/.test(value)) changed(f.name + f.arguments)
     if (!/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(value)) {
-      // A step that went well and still brings nothing new. After a change to a file the same step is a new test.
-      if (/^(?:write|edit|str_replace\w*|apply_patch)$/.test(f.name)) went.clear()
+      // A step that went well and still brings nothing new.
+      if (/^(?:write|edit|str_replace\w*|apply_patch)$/.test(f.name)) changed()
       if (!/^(?:run_python|pwsh|bash)$/.test(f.name)) continue
       const key = f.name + f.arguments, said = value.replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '')
       const last = went.get(key)
@@ -62,7 +65,7 @@ function repeats(messages) {
     const key = f.name + f.arguments
     const times = (seen.get(key) || 0) + 1
     seen.set(key, times)
-    if (times > 1) found.set(m, `\n\nThis is the same call as before, letter for letter, and it failed the same way (${times} times now). Running it again cannot work. Read the error, name the wrong value, and write the step in a different way.`)
+    if (times > 1) found.set(m, `\n\nThis is the same call as before, letter for letter, and it failed again (${times} times now). No file was changed in between, so running it once more cannot work. Read the error, name the wrong value, and write the step in a different way.`)
     else {
       const same = sameError(f, value, errors)
       if (same) found.set(m, same)

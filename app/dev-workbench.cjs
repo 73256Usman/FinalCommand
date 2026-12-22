@@ -62,6 +62,22 @@ function gitWithCreds(args) {
   ]
 }
 
+const NEEDS = new Set(['status', 'diff', 'log', 'branch', 'checkout', 'stage', 'commit', 'pull', 'push', 'stash', 'pr_create'])
+// Repositories below a folder, not deeper than a project goes.
+function repositories(top) {
+  const out = []
+  const walk = (dir, deep) => {
+    let all = []
+    try { all = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+    if (deep && all.some((e) => e.name === '.git')) return void out.push(dir)
+    if (deep < 4 && out.length < 20) for (const e of all) if (e.isDirectory() && !/^(?:node_modules|\.git|\.venv|venv|__pycache__)$/i.test(e.name)) walk(path.join(dir, e.name), deep + 1)
+  }
+  walk(top, 0)
+  return out
+}
+const within = (dir) => { for (let d = path.dirname(dir); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) return d !== root // never the repository of this app
+    if (d === path.dirname(d)) return false } }
+
 async function gitOps(args = {}, cwd, signal) {
   let action = String(args.action || 'status').trim().toLowerCase()
   if (['account', 'auth', 'user', 'profile', 'login_status', 'me'].includes(action)) action = 'auth_status'
@@ -81,11 +97,20 @@ async function gitOps(args = {}, cwd, signal) {
   }
   args = norm
   const place = args.folder || args.cwd || args.dir || (action === 'init' ? args.dest || args.file : '')
-  const dir = place ? path.resolve(cwd || process.cwd(), String(place)) : (cwd || process.cwd())
+  let dir = place ? path.resolve(cwd || process.cwd(), String(place)) : (cwd || process.cwd())
   if (place && !fs.existsSync(dir)) {
     if (action !== 'init') return { error: `The folder ${place} does not exist.` }
     fs.mkdirSync(dir, { recursive: true })
   }
+  // Without a folder, Git would stop here, or worse, use a repository somewhere above the project.
+  let used = ''
+  if (NEEDS.has(action) && !place && !fs.existsSync(path.join(dir, '.git'))) {
+    const below = repositories(dir), name = (f) => path.relative(dir, f).replaceAll('\\', '/')
+    if (below.length === 1) (used = name(below[0])), (dir = below[0])
+    else if (below.length) return { error: `Which repository? This project holds ${below.length}: ${below.slice(0, 8).map(name).join(', ')}. Call git_ops again with the same action and folder set to one of them. Nothing was done.` }
+    else if (!within(dir)) return { error: `There is no Git repository in this project yet, so ${action} did nothing. Start one with action init and folder set to the folder that shall become the repository.` }
+  }
+  if (used) { const { error, ...rest } = await gitOps({ ...args, action, folder: used }, cwd, signal); return { ...(error ? { error } : {}), repositoryFolder: used, ...rest } }
 
   if (action === 'auth_status' || action === 'whoami') {
     const r = await runCmd(ghBin, ['auth', 'status'], dir, 15000, signal)

@@ -138,10 +138,20 @@ function shifted(head, rows) {
 function marked(name, values) {
   const all = values.map((v) => String(v ?? '').trim()).filter(Boolean)
   if (all.length < 3 || all.length < values.length * 0.8) return ''
-  if (all.every((v) => /^#{1,6} \S/.test(v))) return `has the heading mark "${all[0].match(/^#+ /)[0]}" before every ${name}: leave the mark out`
+  const heads = all.filter((v) => /^#{1,6} \S/.test(v))
+  if (heads.length >= 3 && heads.length >= all.length * 0.25) return `has the heading mark "${heads[0].match(/^#+ /)[0]}" before ${heads.length === all.length ? 'every' : `${heads.length} of ${all.length} values of`} ${name}: leave the mark out`
   if (/^(?:id|key|code|number|no|title|name|speaker|author)$/i.test(name) && all.every((v) => /^[^\s/\\]+\.(?:odt|rtf|docx?|pdf|txt|md|xlsx?|csv|json|html?|png|jpe?g)$/i.test(v)) && new Set(all.map((v) => v.split('.').at(-1).toLowerCase())).size > 1)
     return `has the ending of the file in every "${name}" (${few(all.slice(0, 3), 3)}): leave .${all[0].split('.').at(-1)} and the like out, unless the request wants the full file name`
   return ''
+}
+// "One entry for each boat with "length" and "fee"", and the file has "length" and "fee" at the top with the boats inside.
+function inverted(data, keys, asked, file) {
+  if (keys.length < 2 || !keys.every((k) => data[k] && typeof data[k] === 'object' && !Array.isArray(data[k]))) return ''
+  const inner = Object.keys(data[keys[0]])
+  if (inner.length < 2 || !keys.every((k) => Object.keys(data[k]).join() === inner.join())) return ''
+  const part = require('./long-check.cjs').about(asked, file).join('\n'), wants = /\bone (?:entry|key|object|record|item)\s+(?:for each|for every|per)\s+((?:[\w-]+\s?){1,4})/i.exec(part)
+  const quoted = (k) => new RegExp(`["'\`“‘]${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["'\`”’]`, 'i').test(part)
+  return wants && keys.every(quoted) && !inner.some(quoted) ? `has ${few(keys.map((k) => `"${k}"`), 4)} at the top and ${few(inner, 4)} inside each, but the request wants one entry for each ${wants[1].trim().split(/\s+(?:with|and|in|that)\b/)[0]}: turn it around, with ${few(inner, 3)} at the top and ${few(keys.map((k) => `"${k}"`), 4)} inside each` : ''
 }
 function gaps(head, rows, id, asked = '') {
   const out = []
@@ -182,6 +192,8 @@ function defects(file, { about = '', twin = '', asked = about } = {}) {
           const keys = Object.keys(data), open = keys.filter((k) => nothing(data[k]))
           if (!keys.length) return ['holds no entry at all']
           if (open.length && keys.length >= 2) out.push(`has no value in ${open.length} of ${keys.length} entries (${few(open, 6)})`)
+          const turned = inverted(data, keys, asked, file)
+          if (turned) out.push(turned)
         }
         const list = Array.isArray(data) ? data : data && typeof data === 'object' ? Object.values(data).find((x) => Array.isArray(x) && x.length > 2) : null
         if (list?.every((x) => x && typeof x === 'object' && !Array.isArray(x)) && !BLANK.test(about)) {

@@ -107,7 +107,7 @@ async function main() {
   // A pattern that fits only some texts, a lookup that never hits, None in a result, and other words for the same thing.
   const script2 = async (code) => { const r = await require('../app/local-tools.cjs').runPython({ code, cwd: home }); assert.equal(r.exitCode, 0, r.stderr); return r }
   const gap = await script2("import re\ntexts=['Ana Berg. Notice period: 30 days.','Bo Lind. Notice period: 60 days.','Cy Moe. Either side gives notice 90 days before.','Di Roy. Notice period: 14 days.']\nout=[]\nfor t in texts:\n    m=re.search(r'Notice period: (\\d+) days',t)\n    out.append((t[:6],m.group(1) if m else None))\nopen('out/notice.csv','w').write('name,days\\n'+'\\n'.join(f'{a},{b}' for a,b in out))")
-  assert.match(gap.stderr, /stayed None[^]*gives notice 90 days/); assert.match(JSON.stringify(gap.fileChanges), /days has NO value in 1 rows \(Cy Moe\)/)
+  assert.match(gap.stderr, /stayed empty or 0[^]*gives notice 90 days/); assert.match(JSON.stringify(gap.fileChanges), /days has NO value in 1 rows \(Cy Moe\)/)
   const lookup = await script2("staff={'E-01':5,'E-02':6,'E-03':7}\npaid={'e01':1,'e02':2}\nprint(sum(paid.get(k,0) for k in staff))")
   assert.match(lookup.stderr, /found nothing for any of the 3 entries of staff[^]*written differently/)
   const quiet = await script2("import re\nstaff={'a':5,'b':6}\npaid={'a':1}\nskip={'x','y'}\nprint(sum(paid.get(k,0) for k in staff if k not in skip))\nfound=[re.search('zz(\\\\d)',t) for t in ['zz1','zz2']]\nprint(len(found))")

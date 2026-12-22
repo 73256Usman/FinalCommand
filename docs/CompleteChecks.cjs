@@ -1,0 +1,197 @@
+'use strict'
+// Results that look complete and are not: lost rows, folders and commits that never happened, and script output
+// that a model can really read.
+const assert = require('node:assert/strict')
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
+const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-complete-')))
+process.env.DSH_HOME = path.join(home, 'home')
+process.env.FC_KEEP = path.join(home, 'keep')
+const work = path.join(home, 'work')
+for (const d of ['in/logs', 'out']) fs.mkdirSync(path.join(work, d), { recursive: true })
+fs.mkdirSync(path.join(process.env.DSH_HOME, 'temp'), { recursive: true })
+const { plain, view } = require('../app/plain-results.cjs')
+const { lost, says } = require('../app/coverage.cjs')
+const { defects } = require('../app/defects.cjs')
+const { annotate } = require('../app/step-notes.cjs')
+const { forModel } = require('../app/file-feedback.cjs')
+const { requestedFolders } = require('../app/harness-intel.cjs')
+const { runPython } = require('../app/local-tools.cjs')
+const { gitOps } = require('../app/dev-workbench.cjs')
+const { docAnalytics } = require('../app/pro-workbench.cjs')
+const actions = require('../app/action-check.cjs'), final = require('../app/final-check.cjs')
+let n = 0
+const pass = (name) => { n++; console.log('PASS ' + name) }
+const put = (name, value) => { const f = path.join(work, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, value); return f }
+const py = (code, more = {}) => runPython({ code, cwd: work, timeoutMs: 60000, ...more })
+const call = (id, name, input) => ({ role: 'assistant', content: '', tool_calls: [{ id, function: { name, arguments: JSON.stringify(input) } }] })
+const told = (id, content) => ({ role: 'tool', tool_call_id: id, content: typeof content === 'string' ? content : JSON.stringify(content) })
+
+async function views() {
+  put('in/harbour.txt', 'Berth: 12\nOwner: Ada "Red" Lund\nPath: C:\\boats\\ada\n\nBerth: 14\nOwner: Bo Falk\n')
+  const got = await py("print(open('in/harbour.txt').read())")
+  const said = plain(JSON.stringify(got) + '\n\nA remark of the app with out\\x.csv.')
+  assert.match(said, /^It ran to the end \(exit code 0\)\.\nOutput:\nBerth: 12\nOwner: Ada "Red" Lund\nPath: C:\\boats\\ada\n\nBerth: 14\nOwner: Bo Falk/)
+  assert.match(said, /A remark of the app with out\\x\.csv\.$/)
+  assert.doesNotMatch(said, /\\r|\\n|\\"|\\\\|durationMs/)
+  // A long output that had to be shortened on the way is no valid JSON any more.
+  const cut = JSON.stringify({ exitCode: 1, stdout: 'a "b"\r\nc\r\n', stderr: 'E: C:\\x\r\n', timedOut: false, durationMs: 4 }).replace('\\nc', '\\n\n[900 characters are left out here to save space. The complete output is in C:\\temp\\new.txt.]\nc')
+  assert.equal(plain(cut + '\nremark'), 'It failed (exit code 1).\nOutput:\na "b"\n\n[900 characters are left out here to save space. The complete output is in C:\\temp\\new.txt.]\nc\n\nMessages:\nE: C:\\x\n\nremark')
+  assert.equal(plain('{"a":1,"b":"two"}'), '{"a":1,"b":"two"}')
+  assert.equal(plain('<path>x.json</path>'), '<path>x.json</path>')
+  assert.match(plain(JSON.stringify({ exitCode: 0, stdout: '', stderr: '' })), /It printed nothing/)
+  const failed = await py('import helper\nhelper.go()').then(async () => { put('helper.py', 'def go():\n    raise ValueError("no berth")\n'); return py('import helper\nhelper.go()') })
+  const ms = [{ role: 'user', content: 'x' }, call('a', 'run_python', { code: 'x' }), told('a', failed)]
+  const shown = view(ms, work)[2].content
+  assert.match(shown, /File "your script", line 2/)
+  assert.match(shown, /File "helper\.py", line 2/)
+  assert.equal(ms[2].content, JSON.stringify(failed), 'the original stays for the checks of the app')
+  pass('script results reach the model as text, with single backslashes, line ends and short paths')
+}
+
+async function patterns() {
+  const wrong = await py("import re\nt = open('in/harbour.txt').read()\nprint(re.findall(r'Berth: (\\d+)\\r\\nOwner: (.+)', t))")
+  assert.match(wrong.stderr, /holds no \\r\. Its lines end with \\n alone/)
+  assert.match(wrong.stderr, /The pattern 'Berth: \(\\d\+\)\\r\\nOwner: \(\.\+\)' matched nothing/)
+  for (const [i, s] of ['Watering takes 5 minutes.', 'Watering takes 9 minutes.', 'Please give it 12 minutes of water.', 'Watering takes 7 minutes.', 'Please give it 20 minutes of water.'].entries()) put(`in/plants/p${i}.txt`, `Plant ${i}\n${s}\n`)
+  const loop = (skip) => `import re, glob\nrows = []\nfor f in sorted(glob.glob('in/plants/*.txt')):\n    t = open(f).read()\n    m = re.search(r'takes (\\d+) minutes', t)\n    rows.append((f, int(m.group(1)) if m else ${skip}))\nprint(rows)`
+  assert.match((await py(loop(0))).stderr, /Some values stayed empty or 0\..*Please give it/)
+  assert.match((await py(loop('None'))).stderr, /Some values stayed empty or 0\..*Please give it/)
+  assert.doesNotMatch((await py(loop(0).replace('takes (', '(').replace('minutes', 'minutes(?: of water)?'))).stderr, /Some values/)
+  pass('a pattern with a line end that no text has, and a 0 that only means "not found", are named')
+  put('locks.py', 'def code(n):\n    return "L" + str(n - 1)\n')
+  const why = await py('from locks import code\nassert code(3) == "L3"')
+  assert.match(why.stderr, /Really: code\(3\) gives 'L2'\. The test wants: code\(3\) == 'L3'/)
+  assert.doesNotMatch((await py('import os\nassert os.path.exists("nope.txt")')).stderr, /Really:/)
+  pass('a failed test says what the function really gave')
+  const chart = await py("import matplotlib\nmatplotlib.use('Agg')\nimport matplotlib.pyplot as plt\nplt.plot([1,2])\nplt.savefig('out/lines.png')")
+  assert.deepEqual((chart.fileChanges || []).filter((x) => /cache/i.test(x)), [])
+  assert.ok((chart.fileChanges || []).some((x) => /lines\.png/.test(x)))
+  pass('files that a library keeps for itself are not reported as results')
+}
+
+function tables() {
+  const boats = Array.from({ length: 40 }, (_, i) => `B-${100 + i},Boat ${String.fromCharCode(65 + (i % 26))}${i},${i % 3 ? 'paid' : 'open'}`)
+  put('in/boats.csv', 'number,name,state\n' + boats.join('\n'))
+  put('out/fees.csv', 'number,fee\n' + boats.map((b) => b.split(',')[0] + ',20').join('\n'))
+  assert.equal(lost(path.join(work, 'out/fees.csv'), work), null)
+  put('out/fees.csv', 'number,fee\n' + boats.filter((_, i) => i !== 7 && i !== 22).map((b) => b.split(',')[0] + ',20').join('\n'))
+  const gone = lost(path.join(work, 'out/fees.csv'), work)
+  assert.deepEqual([gone.has, gone.of, gone.gone], [38, 40, ['B-107', 'B-122']])
+  assert.match(says(gone), /38 of the 40 values under "number" in in\/boats\.csv\. Not in it: B-107, B-122/)
+  // The ones that are still open: a third of the list, left out on purpose by a script.
+  put('out/open.csv', 'number\n' + boats.filter((b) => b.endsWith('paid')).map((b) => b.split(',')[0]).join('\n'))
+  assert.equal(lost(path.join(work, 'out/open.csv'), work), null)
+  assert.equal(lost(path.join(work, 'out/open.csv'), work, { least: 0.6 }).has, 26)
+  // One file for each thing is a list, too.
+  for (let i = 1; i <= 9; i++) put(`in/logs/W0${i}.txt`, 'x')
+  put('out/wells.json', JSON.stringify(Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 9].map((i) => ['W0' + i, i]))))
+  assert.match(says(lost(path.join(work, 'out/wells.json'), work)), /8 of the 9 things that have a file in in\/logs\. Not in it: W08/)
+  assert.match(says(lost(path.join(work, 'out/x.docx'), work, { text: [1, 2, 3, 5, 6, 7, 8, 9].map((i) => `Well W0${i} is dry.`).join(' ') })), /Not in it: W04/)
+  assert.equal(lost(path.join(work, 'out/x.docx'), work, { text: 'Only W01 and W02 matter.' }), null)
+  put('out/size.csv', 'size,count\n' + [1, 2, 3, 4, 5, 6].map((x) => `${x},${x}`).join('\n'))
+  assert.equal(lost(path.join(work, 'out/size.csv'), work), null)
+  pass('rows that were lost on the way are named, and a wanted choice or plain numbers are left alone')
+
+  const list = 'number,name\n' + boats.slice(0, 30).map((b) => b.split(',').slice(0, 2).join(',')).join('\n')
+  put('out/list.csv', list)
+  const start = [{ role: 'user', content: 'Write out/list.csv with the number and name of every boat in in/boats.csv.' }, call('a', 'run_python', { code: "print(open('in/boats.csv').read())" }), told('a', { exitCode: 0, stdout: boats.join('\r\n'), stderr: '', timedOut: false, durationMs: 5 })]
+  const turn = { at: Date.now() - 60000 }, end = (more) => annotate([...start, ...more], turn, work).at(-1).content
+  const typed = end([call('w', 'write', { file_path: 'out/list.csv', content: list }), told('w', '<path>out\\list.csv</path>\nCreated file')])
+  assert.match(typed, /Typed by hand: you copied 30 rows into list\.csv/)
+  assert.match(typed, /Not all of it\? list\.csv holds 30 of the 40/)
+  put('out/words.csv', 'word,use\n' + Array.from({ length: 30 }, (_, i) => `idea ${i},x`).join('\n'))
+  assert.doesNotMatch(end([call('v', 'write', { file_path: 'out/words.csv', content: fs.readFileSync(path.join(work, 'out/words.csv'), 'utf8') }), told('v', 'Created file')]), /Typed by hand|Not all of it/)
+  pass('a long table copied by hand is sent back to a script')
+
+  const marks = 'plant,name\n1,# Rose\n2,Fern\n3,# Ivy\n4,Moss\n5,# Lily'
+  assert.match(defects(put('out/marks.csv', marks)).join(), /heading mark "# " before 3 of 5 values of name/)
+  assert.deepEqual(defects(put('out/marks.csv', marks.replaceAll('# ', '#'))), [])
+  const ask = 'Write out/dues.json with one entry for each boat class with "boats" and "dues".'
+  assert.match(defects(put('out/dues.json', '{"boats":{"sail":3,"motor":4},"dues":{"sail":30,"motor":80}}'), { asked: ask }).join(), /one entry for each boat class: turn it around, with sail, motor at the top/)
+  assert.deepEqual(defects(put('out/dues.json', '{"sail":{"boats":3,"dues":30},"motor":{"boats":4,"dues":80}}'), { asked: ask }), [])
+  pass('heading marks in a part of the values and a table that is the wrong way round')
+}
+
+function retries() {
+  const fail = { exitCode: 1, stdout: '', stderr: 'AssertionError\r\n', timedOut: false, durationMs: 5 }, test = { code: 'import test_locks' }
+  const ms = [{ role: 'user', content: 'Repair locks.py' }, call('a', 'run_python', test), told('a', fail)]
+  const last = (more) => forModel([...ms, ...more, call('z', 'run_python', test), told('z', fail)], work, { at: 1 }).at(-1).content
+  assert.match(last([]), /No file was changed in between/)
+  assert.doesNotMatch(last([call('b', 'edit', { file_path: 'locks.py', old_string: 'a', new_string: 'b' }), told('b', 'The file locks.py has been updated')]), /letter for letter|same error/)
+  assert.doesNotMatch(last([call('b', 'run_python', { code: 'fix()' }), told('b', { exitCode: 0, stdout: '', stderr: '', fileChanges: ['changed locks.py'], timedOut: false, durationMs: 5 })]), /letter for letter|same error/)
+  const same = { exitCode: 0, stdout: '3', stderr: '', fileChanges: ['changed out/x.txt'], timedOut: false, durationMs: 5 }
+  assert.match(forModel([...ms, call('b', 'run_python', { code: 'k' }), told('b', same), call('c', 'run_python', { code: 'k' }), told('c', same)], work, { at: 1 }).at(-1).content, /same step as before/)
+  pass('a test that runs again after a change is a new test')
+}
+
+async function folders() {
+  assert.deepEqual(requestedFolders('Copy the best photos to out/photos and write out/list.csv. Do not put anything into out/old.'), ['out/photos'])
+  assert.deepEqual(requestedFolders('Repair the script in "out/tool", keep the tests, and save out/a.json. The speed is 5 km/h and/or more.'), ['out/tool'])
+  assert.deepEqual(requestedFolders('Create a folder called archive. Make a folder for each month.'), ['archive'])
+  assert.deepEqual(requestedFolders('Read everything in src/lib and explain it.'), [])
+  const ask = 'Copy the best photos to out/photos and write out/fees.csv.', turn = { at: Date.now() - 60000 }
+  const ms = [{ role: 'user', content: ask }, call('a', 'run_python', { code: 'x' }), told('a', { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false, durationMs: 5 })]
+  assert.match(final.notice(ms, work, 'All photos are copied to out/photos.', turn), /still open:\*\* .*out\/photos does not exist/)
+  assert.doesNotMatch(final.notice(ms, work, 'The folder out/photos was not made.', turn), /photos does not exist/)
+  fs.mkdirSync(path.join(work, 'out/photos'))
+  assert.doesNotMatch(final.notice(ms, work, 'All photos are copied to out/photos.', turn), /photos does not exist/)
+  pass('a folder that was asked for and never made is noticed')
+
+  const repo = path.join(home, 'repo')
+  fs.mkdirSync(path.join(repo, 'made/tool'), { recursive: true }); fs.writeFileSync(path.join(repo, 'made/tool/a.txt'), 'a')
+  assert.match((await gitOps({ action: 'commit', message: 'first' }, repo)).error, /no Git repository in this project yet/)
+  await gitOps({ action: 'init', folder: 'made/tool' }, repo)
+  const done = await gitOps({ action: 'commit', message: 'first' }, repo)
+  assert.equal(done.repositoryFolder, 'made/tool')
+  assert.equal(done.exitCode, 0, done.stderr)
+  assert.match((await gitOps({ action: 'log' }, repo)).stdout || JSON.stringify(await gitOps({ action: 'log' }, repo)), /first/)
+  fs.mkdirSync(path.join(repo, 'made/two')); await gitOps({ action: 'init', folder: 'made/two' }, repo)
+  assert.match((await gitOps({ action: 'commit', message: 'x' }, repo)).error, /Which repository\? This project holds 2: made\/tool, made\/two/)
+  const bad = [call('a', 'git_ops', { action: 'commit', message: 'x' }), told('a', { action: 'commit', exitCode: 128, stdout: '', stderr: 'fatal: not a git repository\n' })]
+  const read = (ms) => actions.git(ms.flatMap((m) => m.tool_calls || []), new Map(ms.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, m.content])))
+  assert.match(actions.uncommitted('The tool is repaired and committed to Git.', read(bad)), /did not happen:\*\* every try of Git commit failed \(fatal: not a git repository/)
+  assert.equal(actions.uncommitted('The tool is repaired, but the commit did not work.', read(bad)), '')
+  assert.equal(actions.uncommitted('It is committed.', read([...bad, call('b', 'git_ops', { action: 'commit' }), told('b', { action: 'commit', exitCode: 0, stdout: '1 file', stderr: '' })])), '')
+  pass('Git finds the repository of the project and a failed commit is never called done')
+}
+
+async function pages() {
+  put('in/cards.md', ['Ada', 'Bo', 'Cy', 'Di', 'Ed'].map((x) => `# ${x}\n\nLocker ${x.length}\n`).join('\n'))
+  const make = (more) => docAnalytics({ action: 'convert_doc', file: 'in/cards.md', outputPath: 'out/cards.pdf', ...more }, work)
+  const one = await make({})
+  assert.match(one.note, /5 headings of level 1 share \d pages\. .*newPageAt: 1/)
+  const five = await make({ newPageAt: 1 })
+  assert.equal(five.pages, 5)
+  assert.equal(five.note, undefined)
+  put('in/two.md', '# One\n\ntext\n\n\\newpage\n\n# Two\n\ntext\n')
+  assert.equal((await docAnalytics({ action: 'convert_doc', file: 'in/two.md', outputPath: 'out/two.pdf' }, work)).pages, 2)
+  await docAnalytics({ action: 'convert_doc', file: 'in/two.md', outputPath: 'out/two.docx' }, work)
+  const inside = await py("import docx\nd = docx.Document('out/two.docx')\nprint('w:br w:type=\"page\"' in d.element.xml, 'FCPAGE' in d.element.xml)")
+  assert.match(inside.stdout, /True False/)
+  assert.deepEqual(fs.readdirSync(path.join(work, 'in')).filter((f) => f.startsWith('~')), [])
+  pass('each heading or marked place can start a new page in PDF and Word')
+}
+
+async function looks() {
+  const boats = 'number,fee\nB-1,\nB-2,\nB-3,4\nB-4,5\nB-5,6', ask = 'Do all of this.\n' + ['fees', 'open', 'wells', 'size', 'list'].map((x) => `- Write out/${x}.${x === 'wells' ? 'json' : 'csv'} with the number and fee.`).join('\n')
+  put('out/fees.csv', boats)
+  const body = { tools: [{}], messages: [{ role: 'system', content: 's' }, { role: 'user', content: ask }, call('a', 'write', { file_path: 'out/fees.csv', content: boats }), told('a', 'Created file'), call('b', 'grep', { pattern: 'x' }), told('b', 'nothing')] }
+  const go = (fix) => { const engine = { json: async () => ({ usage: {}, choices: [{ message: { tool_calls: [{ id: 'f', function: { name: fix.name, arguments: JSON.stringify(fix.input) } }] } }] }) }; return final.early(engine, body, body, { folder: work, turn: { at: Date.now() - 60000 }, capacity: 32000 }) }
+  assert.equal(await go({ name: 'read', input: { file_path: 'out/fees.csv' } }), null)
+  assert.equal(await go({ name: 'run_python', input: { code: "print(open('out/fees.csv').read())" } }), null)
+  assert.equal(await go({ name: 'edit', input: { file_path: 'out/card.pdf', old_string: 'a', new_string: 'b' } }), null)
+  assert.equal((await go({ name: 'run_python', input: { code: "open('out/fees.csv', 'w').write('x')" } })).call.id, 'f')
+  pass('while a job runs, only a real correction counts, not another look')
+}
+
+async function main() {
+  await views()
+  await patterns()
+  tables()
+  retries()
+  await folders()
+  await pages()
+  await looks()
+  console.log(n + ' checks passed')
+}
+main().then(() => fs.rmSync(home, { recursive: true, force: true }), (e) => { console.error(e); process.exitCode = 1 })
