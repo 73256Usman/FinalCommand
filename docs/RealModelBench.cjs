@@ -237,6 +237,8 @@ async function one(job, run, { base, engine, Bridge, opts }) {
     if (sid && !bridge.turns.has(sid)) bridge.turns.set(sid, require('../app/tool-safety.cjs').turn())
     return request(req, res)
   }
+  // The desktop also knows which project folder each chat belongs to.
+  require('../app/projects.cjs').lookup = () => ({ id: 'test', folder: cwd, title: 'General', note: '' })
   const refuse = async () => { throw Error('Not available in this test.') }
   bridge.onWorkTool = require('../app/work-actions.cjs').handler({
     active: () => active, available: () => true, home: bridge.home, project: () => ({ folder: cwd }), hub: { confirm: async () => false, openURL: refuse },
