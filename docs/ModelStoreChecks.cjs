@@ -184,10 +184,13 @@ const pc = (card, ram) => ({ gpu: card ? G(card) : null, gpus: card ? [G(card)] 
   const half = fs.statSync(path.join(p.dir, 'Tiny-7-3B-Q8_0.gguf.part')).size
   assert.ok(half > 200000 && half < eight.length); pass()
   trouble = null
-  const again = new Store({ library: library(p.root), notes: path.join(p.root, 'job.json'), hardware: async () => pc(8000, 20000), free: async () => 50e9 })
+  const shown = []
+  const again = new Store({ library: library(p.root), notes: path.join(p.root, 'job.json'), hardware: async () => pc(8000, 20000), free: async () => 50e9, changed: (x) => shown.push(x.done) })
   const mark = seen.length
   r = await again.resume(); assert.ok(r.ok, r.error); assert.equal(sha(fs.readFileSync(path.join(p.dir, 'Tiny-7-3B-Q8_0.gguf'))), sha(eight)); pass()
   assert.equal(seen.slice(mark).filter((s) => s.startsWith('files.')).length, 1); assert.equal(again.resume(), null); pass()
+  // The part that is already here counts from the start, not from zero.
+  assert.equal(shown.find((n) => n > 0), half); pass()
 
   // Stopped by the person: nothing stays behind.
   p = fresh(); trouble = ['slow']
@@ -199,7 +202,52 @@ const pc = (card, ram) => ({ gpu: card ? G(card) : null, gpus: card ? [G(card)] 
 
   // Too little room, a kind of model that cannot run, other places, several files.
   p = fresh({ free: async () => 1e9 })
-  o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF'); assert.match(o.full, /make some room/); assert.throws(() => p.store.start(o), /room/); pass()
+  o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF'); assert.match(o.full, /takes [\d.]+ GB, and this drive has 1\.0 GB free\. Please free up about 1\.0 GB/); assert.throws(() => p.store.start(o), /free up/); pass()
+
+  // Every failure says why and what helps, in a sentence or two.
+  const why = async (text, is, more) => { const e = await get(fresh(more), text).then((o) => ({ message: o.note || o.full || 'no reason' }), (e) => e); assert.match(e.message, is); assert.ok(e.message.length < 330, e.message); pass() }
+  await why('install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q8_0', /needs about [\d.]+ GB of memory, and this PC has about [\d.]+ GB free for it/, { hardware: async () => pc(0, 700) })
+  repo('maker/Original-3B', { 'model.safetensors': Buffer.from('x'), 'config.json': '{}' })
+  await why('install https://huggingface.co/maker/Original-3B', /only holds files in the safetensors format\. This app needs the GGUF format, and I found no converted copy/)
+  const real = finder.net.fetch, name = finder.net.lookup
+  for (const [code, is] of [[403, /signed in or accepted its terms/], [404, /no longer at this address/], [418, /refused the request \(answer 418\)/]]) {
+    finder.net.fetch = (url, o) => (/plain\/model/.test(url) ? Promise.resolve(new Response('', { status: code })) : real(url, o))
+    await why('install https://files.example.org/plain/model.gguf', code === 403 ? /sign(?:ed)? in|accept/ : is)
+    assert.match(finder.refused('a.org', code), is); pass()
+  }
+  finder.net.fetch = () => Promise.reject(Error('fetch failed'))
+  await why('install https://huggingface.co/unsloth/Tiny-7-3B-GGUF', /no internet connection/)
+  finder.net.lookup = async () => [{ address: '93.184.216.34' }]
+  await why('install https://huggingface.co/unsloth/Tiny-7-3B-GGUF', /does not answer, although the internet works/)
+  finder.net.fetch = real
+  finder.net.lookup = name
+  // The line is gone for long: what is here stays, and the next start of the app goes on by itself.
+  p = fresh(); p.store.tries = 3; trouble = ['cut']
+  o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q8_0'); o.eyes = null
+  let lost = false
+  finder.net.fetch = async (url, o) => { if (lost && /files\./.test(url)) throw Error('fetch failed'); const r = await real(url, o); if (/files\./.test(url)) lost = true; return r }
+  r = await p.store.start(o); assert.equal(r.ok, false); assert.match(r.error, /are kept, and the download goes on where it stopped/); assert.ok(fs.existsSync(path.join(p.root, 'job.json'))); pass()
+  finder.net.fetch = real
+  const later = new Store({ library: library(p.root), notes: path.join(p.root, 'job.json'), hardware: async () => pc(8000, 20000), free: async () => 50e9 })
+  r = await later.resume(); assert.ok(r.ok, r.error); assert.equal(sha(fs.readFileSync(path.join(p.dir, 'Tiny-7-3B-Q8_0.gguf'))), sha(eight)); pass()
+  // An address that cannot be looked up for a moment is a lost line too, not a wrong link.
+  blobs.set('/plain/model.gguf', model({ seed: 13 })); p = fresh(); o = await get(p, 'install https://files.example.org/plain/model.gguf')
+  let blind = 2
+  finder.net.lookup = async (h) => (blind-- > 0 ? [] : name(h))
+  r = await p.store.start(o); assert.ok(r.ok, r.error); finder.net.lookup = name; pass()
+  // A stick with FAT32 is noticed before the download.
+  p = fresh(); o = await get(p, 'install https://files.example.org/plain/model.gguf'); o.files[0].size = 5e9
+  p.store.stretch = () => { throw Object.assign(Error('no space'), { code: 'ENOSPC' }) }
+  r = await p.store.start(o); assert.match(r.error, /cannot hold files over 4 GB/); assert.equal(fs.readdirSync(p.dir).length, 0); pass()
+  p = fresh(); fs.mkdirSync(p.dir); p.store.large(); assert.equal(fs.readdirSync(p.dir).length, 0); pass()
+  // The drive fills up in the middle, or Windows does not allow writing.
+  for (const [code, is] of [['ENOSPC', /became full during the download\. [\d.]+ GB are still missing, so please free up/], ['EACCES', /does not allow writing to the models folder/]]) {
+    p = fresh(); o = await get(p, 'install https://files.example.org/plain/model.gguf')
+    p.store.stream = async () => { throw Object.assign(Error('x'), { code }) }
+    r = await p.store.start(o); assert.match(r.error, is); pass()
+  }
+  const { reason } = require('../app/model-setup.cjs')
+  for (const [text, is] of [['ggml_vulkan: Device memory allocation failed: ErrorOutOfDeviceMemory', /too little free memory/], ["error loading model: unknown model architecture: 'abc'", /newer kind/], ['tensor data is not within the file bounds, model is corrupted or incomplete', /incomplete or damaged/], ['It gave no readable answer in the test.', /no readable answer/], ['Model startup timed out. ', /too long/], ['srv x: 0xC0000005', /The engine stopped/]]) { assert.match(reason(text), is); assert.ok(reason(text).length < 200); pass() }
   p = fresh()
   await assert.rejects(get(p, 'install https://huggingface.co/sound/Voice-GGUF'), /cannot run/); pass()
   blobs.set('ollama', model({ seed: 11 })); blobs.set('scope', model({ seed: 12 })); blobs.set('/plain/model.gguf', model({ seed: 13 }))

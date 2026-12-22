@@ -34,6 +34,16 @@ class Choices {
     try { fs.writeFileSync(this.file, JSON.stringify(this.all)) } catch {} // A full drive must never stop an answer.
   }
 }
+// The engine writes for programmers. Its usual reasons in plain words, with what helps.
+function reason(text) {
+  const s = String(text || '')
+  if (/unable to allocate|out of memory|failed to allocate|low free memory|OutOfDeviceMemory|bad_alloc/i.test(s)) return 'There is too little free memory for it. Close other apps, or install a smaller version.'
+  if (/unknown model architecture|unknown (?:pre-)?tokenizer|unsupported|does not know yet/i.test(s)) return 'It is of a newer kind than the engine in this app knows. Another model works now, and a newer version of the app may bring this one.'
+  if (/corrupt|incomplete|not within|invalid magic|wrong number of tensors|missing tensor|tensor .*not found/i.test(s)) return 'Its file is incomplete or damaged. Delete it in Manage models and install it again.'
+  if (/no readable answer/i.test(s)) return 'It started, but wrote no readable answer in the short test. Another version of it may work.'
+  if (/timed? ?out|aborted due to timeout/i.test(s)) return 'It took too long to start or to answer. A smaller version is quicker on this PC.'
+  return /^[A-Z][^\n]{3,200}$/.test(s) && !/^Engine request/.test(s) ? s : 'The engine stopped while loading it. Another version of it may work.'
+}
 // A short real answer, and whether the model reaches for a tool when it needs one.
 async function trial(engine, signal) {
   const stop = AbortSignal.any([signal, AbortSignal.timeout(120000)])
@@ -109,7 +119,7 @@ function create({ engine, library, options, data, hardware, busy, change, refres
         return await trial(engine, signal)
       } catch (e) {
         signal.throwIfAborted()
-        const why = /^[A-Z][^\n]{3,200}$/.test(e.message) && !/^Engine request/.test(e.message) ? e.message : 'The engine could not start it.'
+        const why = reason(e.message)
         if (!before || before === id) throw new finder.Problem('It is on this drive but did not start. ' + why)
         await change({ quant: before, reload: true })
         return { kept: why }
@@ -226,4 +236,4 @@ function create({ engine, library, options, data, hardware, busy, change, refres
   }
   return { store, message, calls, status, choices, resume }
 }
-module.exports = { create, trial, Choices, release }
+module.exports = { reason, create, trial, Choices, release }

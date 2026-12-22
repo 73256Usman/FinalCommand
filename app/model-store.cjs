@@ -23,6 +23,8 @@ const place = (j) =>
   j?.place === 'card' ? 'It fits on the graphics card.' : j?.place === 'both' ? 'It shares the work between graphics card and normal memory.' : j?.place === 'slow' ? 'It is larger than the graphics memory, so answers will be slow.' : j?.place === 'processor' ? 'It runs on the processor.' : ''
 const time = (s) => (s < 60 ? 'less than a minute' : s < 5400 ? Math.round(s / 60) + (s < 90 ? ' minute' : ' minutes') : (s / 3600).toFixed(1) + ' hours')
 
+// Two gigabytes stay free for Windows, so that is part of what has to be made free.
+const short = (what, need, room) => `${what} ${gb(need)}, and this drive has ${gb(Math.max(0, room))} free. Please free up about ${gb(Math.max(1e8, need + KEEP - room))} (2 GB stay free for Windows), then ask again.`
 class Store {
   constructor({ library, dir = library.dir, notes, hardware, options = () => ({}), changed = () => {}, use, free }) {
     Object.assign(this, { library, dir, notes, hardware, options, changed, use })
@@ -48,8 +50,8 @@ class Store {
   }
   async dress(x) {
     if (x.judged && !x.judged.ok) {
-      if (x.judged.engine) throw new Problem(`${x.name} is of the type "${x.judged.engine}", which this app cannot run. It runs language models in the GGUF format.`)
-      const need = `${x.name} needs about ${gb((x.judged.need || x.size / 1048576) * 1048576)} of memory, more than this PC has free.`
+      if (x.judged.engine) throw new Problem(`${x.name} is of the type "${x.judged.engine}", which this app cannot run. It runs language models that write text, not ones that only make sound, pictures or search lists.`)
+      const need = `${x.name} needs about ${gb((x.judged.need || x.size / 1048576) * 1048576)} of memory, and this PC has ${x.judged.have ? 'about ' + gb(x.judged.have * 1048576) : 'less'} free${x.judged.have ? ' for it' : ''}.`
       if (!x.instead) throw new Problem(need + ' A smaller model fits. Say "install the best model for this PC" and I choose one.')
       x = { ...x.instead, note: need + ` ${x.instead.name} is a smaller relative that fits.`, other: true }
     }
@@ -61,7 +63,7 @@ class Store {
     const room = await this.free()
     const left = this.partly(files.concat(eyes ? [{ ...eyes, as: 'eyes-' + eyes.sha256.slice(0, 16) }] : []))
     if (!here && o.eyes && o.total - left + KEEP > room) (o.eyes = null), (o.total = o.size)
-    if (!here && o.total - left + KEEP > room) o.full = `${x.name} takes ${gb(o.total)}, and this drive has ${gb(room)} free. Please make some room first.`
+    if (!here && o.total - left + KEEP > room) o.full = short(x.name + ' takes', o.total - left, room)
     return o
   }
   // A file that is already somewhere on this PC. It is copied, so the original stays as it is.
@@ -72,13 +74,13 @@ class Store {
     const all = parts(file), missing = all.filter((p) => !fs.existsSync(p))
     if (missing.length) throw new Problem(`This model comes in ${all.length} files. Missing: ${missing.map((p) => path.basename(p)).slice(0, 3).join(', ')}.`)
     const w = inspect(file)
-    if (!w) throw new Problem('This file is not a complete model in the GGUF format.')
-    if (!supported(w.arch)) throw new Problem(`This model is of the type "${w.arch}", which the engine in this app does not know yet.`)
+    if (!w) throw new Problem('This file is not a complete model in the GGUF format. The download may have ended early. Please get the file again.')
+    if (!supported(w.arch)) throw new Problem(`This model is of the type "${w.arch}", which the engine in this app does not know yet. A newer version of the app may bring it.`)
     const files = all.map((p) => ({ local: p, url: '', size: fs.statSync(p).size, sha256: '', as: clean(p) }))
     const size = files.reduce((n, f) => n + f.size, 0), room = await this.free()
     const inside = path.dirname(path.resolve(file)).toLowerCase() === path.resolve(this.dir).toLowerCase()
     return { id: crypto.randomUUID(), name: finder.plainName(path.basename(file).replace(/-\d{5}-of-\d{5}(?=\.gguf$)/i, '').replace(/\.gguf$/i, '')), quant: '', repo: '', from: 'this PC', page: '', files, eyes: null, size, total: size, about: '', note: '', fit: '', checked: true, here: '', copy: true,
-      full: inside || size + KEEP <= room ? '' : `The copy takes ${gb(size)}, and this drive has ${gb(room)} free. Please make some room first.` }
+      full: inside || size + KEEP <= room ? '' : short('The copy takes', size, room) }
   }
   known(files) {
     const sums = files.map((f) => f.sha256)
@@ -103,7 +105,7 @@ class Store {
     this.state = { name: offer.name, done: 0, total: offer.total, speed: 0 }
     this.tell({ phase: 'download' })
     job.end = this.run(offer, stop.signal)
-      .then((result) => ({ ok: true, ...result }), (e) => ({ ok: false, stopped: stop.signal.aborted, error: stop.signal.aborted ? '' : e instanceof Problem ? e.message : plain(e) }))
+      .then((result) => ({ ok: true, ...result }), (e) => ({ ok: false, stopped: stop.signal.aborted, later: !!e.later, error: stop.signal.aborted ? '' : e instanceof Problem ? e.message : plain(e) }))
       .then((r) => {
         if (this.job === job) this.job = null
         this.last = { name: offer.name, ...r }
@@ -148,6 +150,7 @@ class Store {
     let id = offer.here
     if (!id) {
       fs.mkdirSync(this.dir, { recursive: true })
+      if (offer.files.some((f) => f.size > 4294967295)) this.large()
       if (!offer.copy) this.note(offer)
       const hashes = [], paths = []
       this.pace = { at: Date.now(), from: 0 }
@@ -180,6 +183,19 @@ class Store {
     const result = this.use ? await this.use(id, signal, (phase) => this.tell({ phase })) : {}
     return { id, ...result }
   }
+  // Many USB sticks use FAT32, where a file ends at 4 GB. Better to know before the download than after 4 GB of it.
+  large() {
+    const probe = path.join(this.dir, 'size-test.part')
+    try {
+      fs.writeFileSync(probe, '')
+      ;(this.stretch || fs.truncateSync)(probe, 4294967297)
+    } catch (e) {
+      if (WINDOWS[e.code]) throw e
+      throw new Problem('This drive cannot hold files over 4 GB. It is probably formatted as FAT32, as many USB sticks are. Choose a smaller model, or put the app on another drive.')
+    } finally {
+      fs.rmSync(probe, { force: true })
+    }
+  }
   async fetch(f, to, signal) {
     // Chosen inside the models folder: it only has to be read once.
     if (f.local && path.resolve(f.local).toLowerCase() === path.resolve(to).toLowerCase()) {
@@ -193,7 +209,7 @@ class Store {
       return { sha256: f.sha256 }
     }
     if (fs.existsSync(to)) throw new Problem(`There is already another file named ${path.basename(to)} in the models folder. Please rename or remove it first.`)
-    let fails = 0, restarts = 0
+    let fails = 0, restarts = 0, drive = 0
     for (;;) {
       signal.throwIfAborted()
       const hash = crypto.createHash('sha256')
@@ -201,7 +217,8 @@ class Store {
       if (fs.existsSync(part)) {
         at = fs.statSync(part).size
         if (f.size && at > f.size) fs.truncateSync(part, (at = 0))
-        if (at) await feed(part, hash, signal)
+        // Reading a big piece again takes seconds. It counts from the first moment, or it looks lost.
+        if (at) this.tell({ phase: 'download', done: before + at }), await feed(part, hash, signal)
       }
       const began = at
       this.pace = { at: Date.now(), from: at }
@@ -211,7 +228,7 @@ class Store {
         const sha256 = hash.digest('hex')
         if (f.sha256 && sha256 !== f.sha256) {
           fs.rmSync(part, { force: true })
-          if (restarts++) throw new Problem('The file arrived damaged twice, so it was thrown away. Please try again later.')
+          if (restarts++) throw new Problem('The file arrived twice with other content than the page promises, so it was thrown away. Something on the way changed or damaged it. Please try again later or use another link.')
           continue
         }
         fs.renameSync(part, to)
@@ -219,11 +236,17 @@ class Store {
         return { sha256 }
       } catch (e) {
         signal.throwIfAborted()
-        if (e instanceof Problem) throw e
-        if (e.code === 'ENOSPC') throw new Problem('The drive is full. Please make some room, then ask again. The download goes on where it stopped.')
+        if (e instanceof Problem && !e.lost) throw e
+        if (e.code === 'ENOSPC') {
+          const rest = (this.state.total || f.size) - before - (fs.existsSync(part) ? fs.statSync(part).size : 0)
+          throw new Problem(`The drive became full during the download. ${gb(Math.max(1e8, rest))} are still missing, so please free up about ${gb(Math.max(1e8, rest) + KEEP)} and ask again. The download goes on where it stopped.`)
+        }
         const now = fs.existsSync(part) ? fs.statSync(part).size : 0
         fails = now > began + 5e6 ? 1 : fails + 1
-        if (fails > 8) throw new Problem('The connection was lost several times. Ask again later and the download goes on where it stopped.')
+        // An antivirus check lets go after a moment. Anything else about the drive does not get better by waiting.
+        if (WINDOWS[e.code] && ++drive > 5) throw Object.assign(new Problem(WINDOWS[e.code]), { later: true })
+        // About half an hour without anything new. A router that restarts or a laptop on the way is back by then.
+        if (fails > (this.tries || 95)) throw Object.assign(new Problem(`${await finder.silent(new URL(f.url).hostname, e)} ${gb(before + now)} of ${gb(this.state.total)} are kept, and the download goes on where it stopped when you ask again or start the app the next time.`), { later: true })
         this.tell({ phase: 'download', speed: 0, waiting: true })
         await wait(this.pause ?? Math.min(20000, 700 * 2 ** (fails - 1)))
         this.tell({ waiting: false })
@@ -253,7 +276,7 @@ class Store {
     const r = await finder.follow(f.url, { headers: at ? { range: `bytes=${at}-` } : {}, signal: AbortSignal.any([signal, dead.signal]) })
     let out
     try {
-      if ([401, 403, 404, 410].includes(r.status)) throw new Problem(`${new URL(f.url).hostname} does not give out this file (answer ${r.status}).`)
+      if ([401, 403, 404, 410].includes(r.status)) throw new Problem(finder.refused(new URL(f.url).hostname, r.status))
       if (r.status !== 200 && r.status !== 206) throw Error('answer ' + r.status)
       if (at && r.status !== 206) throw (fs.rmSync(part, { force: true }), Error('It starts again.'))
       const length = Number(r.headers.get('content-length')) || 0
@@ -287,7 +310,10 @@ async function sum(file, signal) {
   await feed(file, h, signal)
   return h.digest('hex')
 }
-const plain = (e) => (/^[A-Z][^\n]{3,220}$/.test(e?.message || '') ? e.message : 'The model could not be installed. Please try again.')
+const WINDOWS = { EACCES: 'Windows does not allow writing to the models folder. Move the app to a folder of your own, such as Documents, or allow it in your antivirus program.', EROFS: 'This drive cannot be written to. Remove its write protection, or put the app on another drive.', EBUSY: 'Another program is using the file, often an antivirus check. Please wait a minute and ask again.', EIO: 'The drive reported an error while writing. Check its cable or try another drive.', ENOENT: 'The models folder is gone. Is the drive still connected?' }
+WINDOWS.EPERM = WINDOWS.EACCES
+WINDOWS.ENXIO = WINDOWS.ENODEV = WINDOWS.ENOENT
+const plain = (e) => WINDOWS[e?.code] || (/^[A-Z][^\n]{3,220}$/.test(e?.message || '') ? e.message : 'Something unexpected stopped the installation. Please try again. If it happens again, restart the app first.')
 
 // ---- What the person reads ----
 const amount = (o) => gb(o.total)
