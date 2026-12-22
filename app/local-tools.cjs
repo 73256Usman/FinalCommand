@@ -213,15 +213,38 @@ function saveUndoStack(sid, stack) {
   fs.writeFileSync(file, JSON.stringify(stack.slice(-100), null, 2), 'utf8')
 }
 
-function recordPreMutation(sid, toolName, filePath) {
+// Read the file as it is now. Nothing is stored until the change is known to have happened.
+function captureOriginal(toolName, filePath) {
   try {
     if (!filePath || typeof filePath !== 'string') return null
-    const resolved = path.resolve(filePath)
-    const existed = fs.existsSync(resolved) && fs.statSync(resolved).isFile()
+    const file = path.resolve(filePath)
+    const stat = fs.statSync(file, { throwIfNoEntry: false })
+    if (stat && (!stat.isFile() || stat.size > 20 * 1024 * 1024)) return null
+    return { tool: toolName, file, data: stat ? fs.readFileSync(file) : null }
+  } catch {
+    return null
+  }
+}
+
+// Store an undo point only when the file on disk really differs from the original.
+function saveUndo(sid, original) {
+  if (!original) return null
+  const now = captureOriginal(original.tool, original.file)
+  if (now && (now.data === null ? original.data === null : original.data?.equals(now.data))) return null
+  return storeOriginal(sid, original)
+}
+
+function recordPreMutation(sid, toolName, filePath) {
+  return storeOriginal(sid, captureOriginal(toolName, filePath))
+}
+
+function storeOriginal(sid, original) {
+  if (!original) return null
+  try {
+    const { tool: toolName, file: resolved, data } = original
+    const existed = data !== null
     let backupFile = ''
     if (existed) {
-      const data = fs.readFileSync(resolved)
-      if (data.length > 20 * 1024 * 1024) return null
       const hash = crypto.createHash('sha256').update(data).digest('hex').slice(0, 16)
       backupFile = path.join(undoDir(sid), `${Date.now()}-${hash}.bak`)
       fs.writeFileSync(backupFile, data)
@@ -292,4 +315,4 @@ function restoreEntry(entry) {
   }
 }
 
-module.exports = { runPython, postEditVerify, recordPreMutation, workspaceUndo, spillOutput, boundStream }
+module.exports = { runPython, postEditVerify, recordPreMutation, captureOriginal, saveUndo, workspaceUndo, spillOutput, boundStream }

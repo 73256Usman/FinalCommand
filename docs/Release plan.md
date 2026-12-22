@@ -2,6 +2,18 @@
 
 **This is a plan for a future public build.** The personal SSD installation contains research files, models, profiles and account data. It must stay separate from the public source tree.
 
+## Version 1 scope and installation (decided 2026-12-21)
+
+- Version 1 supports Windows only. macOS comes later.
+- The repository stays private until version 1 is ready for production, then becomes public.
+- People install with one PowerShell command. The repository holds source, not programs. The command downloads each program from its publisher at a pinned version, checks its SHA-256 and stops on a mismatch.
+- The installer needs no administrator rights, can resume after a lost connection, and never turns off or bypasses antivirus. Running it again repairs or updates the app without touching personal data.
+- Every engine file that carries FinalCommand edits is applied as a recorded patch on top of the pinned release.
+- A fresh install starts in Ask. Each device can choose Full access for new chats in Settings.
+- The app measures the PC and adapts model, context and speed settings. It remembers what worked for each device and each model.
+- Security tools stay as they are. No new ones are planned.
+- The clean Windows account test below must pass using only that command.
+
 ## 1. Create a clean source distribution
 
 - Start a new repository from an explicit list of source files, tests, compiled-in UI assets and build scripts. Omit all personal Git history and builds.

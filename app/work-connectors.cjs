@@ -291,7 +291,11 @@ function register(ctx, defineTool) {
         const sid = exec.agent?.session?.id || 'default'
         try {
           let act = String(args?.action || 'list').trim().toLowerCase()
-          const file = args?.file || args?.file_path || args?.path
+          const path = require('node:path')
+          let file = args?.file || args?.file_path || args?.path
+          // A bare name matches any folder. A relative path belongs to the active project.
+          if (file && /[\\/]/.test(file) && !path.isAbsolute(file))
+            file = path.resolve(exec.agent?.session?.header?.cwd || process.cwd(), file)
           if (['undo', 'rollback', 'revert'].includes(act)) act = file ? 'undo_file' : 'undo_last'
           return localTools.workspaceUndo(sid, { ...args, action: act, ...(file ? { file } : {}) })
         } catch (e) {
@@ -575,27 +579,17 @@ function register(ctx, defineTool) {
     }),
   )
 
-  // Pre-edit undo snapshot hook & fast post-edit syntax/lint verification hook.
+  // After a write or edit: store the undo point, then report syntax errors to the model.
+  // file-access.cjs copies the original once the change is approved and about to run.
   if (typeof ctx.on === 'function') {
-    const path = require('node:path')
-    ctx.on('tools/pre-execute', async (exec, next) => {
-      if (exec && (exec.name === 'write' || exec.name === 'edit') && exec.args?.file_path) {
-        const sid = exec.agent?.session?.id || 'default'
-        const wd = exec.agent?.session?.header?.cwd || process.cwd()
-        const target = path.isAbsolute(exec.args.file_path) ? exec.args.file_path : path.resolve(wd, exec.args.file_path)
-        localTools.recordPreMutation(sid, exec.name, target)
-      }
-      return next()
-    })
+    const access = require('./file-access.cjs')
     ctx.on('tools/post-execute', async (exec, result, next) => {
       const decision = await next()
-      if (!exec || (exec.name !== 'write' && exec.name !== 'edit') || result?.isError || decision?.kind !== 'accept')
-        return decision
-      const fp = exec.args?.file_path
-      if (!fp || typeof fp !== 'string') return decision
-      const wd = exec.agent?.session?.header?.cwd || process.cwd()
-      const target = path.isAbsolute(fp) ? fp : path.resolve(wd, fp)
-      const diag = await localTools.postEditVerify(target).catch(() => '')
+      const original = exec && access.takeOriginal(exec)
+      if (!original) return decision
+      localTools.saveUndo(exec.agent?.session?.id || 'default', original)
+      if (result?.isError || decision?.kind !== 'accept') return decision
+      const diag = await localTools.postEditVerify(original.file).catch(() => '')
       if (!diag) return decision
       const content = [...(decision.content ?? result.content ?? [])]
       content.push({ type: 'text', text: diag })
