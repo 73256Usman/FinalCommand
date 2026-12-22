@@ -181,6 +181,8 @@ function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signa
         })
       },
     )
+    // Nobody can type into a script. Without this, input() would wait until the time is up.
+    child.stdin?.end()
     child.on('error', () => {
       if (tempScript) {
         try { fs.unlinkSync(tempScript) } catch {}

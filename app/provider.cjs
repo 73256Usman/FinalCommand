@@ -462,9 +462,11 @@ class Bridge {
       if (mode === 'limited' && body.stream && currentTurn && !signal.aborted && !res.destroyed &&
           this.turns.get(session)===currentTurn && this.opts(session).mode==='work') {
         const limit = currentTurn.stalled
-        const notice = (limit ? 'I stopped because the last steps brought nothing new.' :
-          'I stopped after the same mutating operation was repeated five times.') +
-          ' The task is incomplete. Earlier changes may still be on disk. Check the last result before continuing.'
+        const claims = require('./claims.cjs'), why = claims.lastProblem(body.messages)
+        const changed = claims.steps(body.messages)?.list.some((s) => s.ok && !s.look)
+        const notice = (why ? why + '\n\n' : '') + (limit ? 'I stopped because the last steps brought nothing new.' :
+          'I stopped because the same step was repeated without a new result.') +
+          ' The task is not finished.' + (changed ? ' Changes made before that are still there, so check the last result before you go on.' : ' Nothing was changed.')
         res.writeHead(200, { 'content-type':'text/event-stream', 'cache-control':'no-store' })
         this.stats = { ...this.stats, status:200, repeated:!limit, limited:true }
         return res.end(require('./structured-write.cjs').text(notice))
@@ -808,11 +810,18 @@ class Bridge {
         }, signal)
         return reply?.choices?.[0]?.message?.content || ''
       }
+      const settle = async (name, work) => {
+        try { return await work() } catch (e) {
+          if (signal.aborted) throw e
+          this.problems = [...(this.problems || []).slice(-49), 'helper ' + name + ': ' + String(e.message).slice(0, 160)]
+        }
+      }
       // Sums, named files and the model's own certainty are settled before it answers.
       if (body.stream && !compress && !lookup && !planned && !structured && !receipt && !brief && !publicPage && !proposal && !guided?.namedRead && !guided?.read && this.turns.get(session) === liveTurn)
-        await require('./truth.cjs').prepare({
+        // A helper check that breaks must never cost the person the answer.
+        await settle('truth', () => require('./truth.cjs').prepare({
           engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, selected,
-        })
+        }))
       if (!compress && !lookup) {
         const long = require('./long-request.cjs')
         for (const m of body.messages) {
@@ -945,6 +954,14 @@ class Bridge {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
         this.stats = { ...this.stats, status: 200, webNotice: true }
         return res.end(require('./structured-write.cjs').text(brief.notice))
+      }
+      // A question about one short file: opening it needs no thought.
+      if (liveTurn?.truth?.open && mode === 'work' && body.stream && body.tool_choice === 'required' && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
+        const chunks = require('./structured-write.cjs').readBack(liveTurn.truth.open, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 })
+        liveTurn.truth.open = undefined
+        this.stats = { ...this.stats, status: 200 }
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+        return res.end(chunks)
       }
       if (
         mode === 'work' &&
@@ -1136,6 +1153,12 @@ class Bridge {
           insist: () => require('./required-call.cjs').insist(eng, sent, signal, { prefer: liveTurn?.calculate ? 'run_python' : liveTurn?.truth?.tool, max: Math.min(cap, 1200) }),
           rescue: mode === 'work' && require('./answer-boundary.cjs').rescue(
             eng, body, liveTurn, signal, current, Math.min(cap,capacity - used - 256)),
+          // A reply without a single word. Ask once more for the answer itself.
+          again: lookup || capacity - used < 700 ? null : async () => {
+            const more = { ...sent, messages: [...sent.messages, { role: 'user', content: '<system-reminder>Your last reply was empty. Answer the person now, in plain words, from what is known so far. If nothing was found or done, say exactly that.</system-reminder>' }], stream: false, tool_choice: body.tools?.length ? 'none' : undefined, max_tokens: Math.min(900, capacity - used - 300), chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0 }
+            delete more.stream_options
+            return eng.json('/v1/chat/completions', more, signal)
+          },
           codeExecGuard:
             mode === 'work' &&
             !lookup &&
@@ -1215,7 +1238,7 @@ class Bridge {
             const given = JSON.parse(call.function.arguments)
             const args = require('./places.cjs').fix(given, this.places)
             if (args !== given) call.function.arguments = JSON.stringify(args)
-            require('./typed-names.cjs').correct(call, stepQuestion, JSON.stringify(body.messages.filter((m) => m.role === 'tool')))
+            require('./typed-names.cjs').correct(call, stepQuestion, JSON.stringify(body.messages.filter((m) => m.role === 'tool')), activeFolder)
             feedback.locate(call, activeFolder)
           },
           retry: !lookup && body.tools?.length && boundary.correction(eng, sent, liveTurn, signal, current, capacity - used - cap),
@@ -1231,6 +1254,14 @@ class Bridge {
             if (liveTurn) liveTurn.skippedCalls = names
           },
         })
+      }
+      if ((mode === 'work' || mode === 'chat') && body.stream && !lookup && mime.includes('text/event-stream')) {
+        const claims = require('./claims.cjs')
+        const name = mode === 'work' && liveTurn?.unknownName
+        upstream = claims.guard(upstream, await settle('claims', () => claims.watch({
+          ask: stepQuestion, messages: body.messages, folder: mode === 'work' ? activeFolder : '',
+          unknown: name ? `I found nothing under the name "${name}". This is only the closest match, and it may be about something else:` : '',
+        })), (k) => (this.problems = [...(this.problems || []).slice(-49), 'false ' + k]))
       }
       if (brief?.url && !body.tools?.length && mime.includes('text/event-stream')) {
         this.stats.webSummary = true

@@ -214,6 +214,18 @@ async function benchmark() {
     (await consume(Array.from(Buffer.from(words), (v) => Buffer.from([v])))).text === words,
     'Pass through normal text one byte at a time',
   )
+  {
+    // A reply without words gets one more try. One with words, or with a call, does not.
+    let asked = 0
+    const again = async () => (asked++, { choices: [{ finish_reason: 'stop', message: { content: 'Nothing was found.' } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })
+    const none = await run(frame({ role: 'assistant' }) + frame({ content: '\n' }) + frame({}, 'stop') + 'data: [DONE]\n\n', { again })
+    pass(asked === 1 && none.text.includes('Nothing was found.') && none.marks.join() === 'blocked,recovered' && none.text.trim().endsWith('[DONE]'), 'An empty reply is asked for once more')
+    const broken = await run(frame({}, 'stop') + 'data: [DONE]\n\n', { again: async () => { throw Error('gone') } })
+    pass(/invalid response/.test(broken.text), 'The person never sees an empty reply')
+    await run(words, { again })
+    await run(proposal(good), { again })
+    pass(asked === 1, 'A reply with words or a call is left alone')
+  }
   let finished = false
   async function* held() {
     yield frame({ tool_calls: [good] })

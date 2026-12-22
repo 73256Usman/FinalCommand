@@ -270,7 +270,8 @@ async function main() {
   } finally {
     await engine.stop()
     await new Promise((r) => setTimeout(r, 1500))
-    fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+    // A program that a job left open may still hold the folder. The results are saved, so that is no failure.
+    try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }) } catch (e) { console.error('Left behind: ' + base + ' (' + e.code + ')') }
   }
 }
 
@@ -380,6 +381,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
     blocked: bridge.problems || [],
     tools: bridge.stats.tools,
     answer: answer.slice(0, 600),
+    ended: answer ? undefined : (err + out).slice(-900),
     ask: String(ask).slice(0, 400),
     sure: [...bridge.turns.values()].at(-1)?.sure,
   }

@@ -81,9 +81,9 @@ function doubt({ ask, facts, folder, places, since, failed }) {
 }
 // For the person, when the last step failed and the answer does not say so.
 function unfinished(said, failed) {
-  if (!failed || !said || /\b(?:error|fail\w*|crash\w*|could(?:n['’]t| not)|can(?:['’]t|not)|did(?:n['’]t| not)|unable|not (?:done|finished|complete\w*)|incomplete|stopped|problem)\b/i.test(said)) return ''
-  const why = failed.split(/\\r?\\n|\r?\n/).map((s) => s.trim()).findLast((s) => /^[\w.]*(?:Error|Exception|Warning)\b/.test(s)) || ''
-  return '\n\n> **Not confirmed:** the last command stopped with an error' + (why ? ' (' + why.replace(/\\+/g, '\\').replaceAll('`', "'").slice(0, 160) + ')' : '') + ', so part of this may not be done.'
+  if (!failed || !said || /\b(?:error|fail\w*|crash\w*|could(?:n['’]t| not)|can(?:['’]t|not)|did(?:n['’]t| not)|unable|(?:does|do|did|is|are|was|were) not\b|(?:does|do|is|are|was|were)n['’]t|no such|not (?:done|finished|complete\w*|found|there)|missing|nothing was|incomplete|stopped|problem)\b/i.test(said)) return ''
+  const why = require('./claims.cjs').reason(failed)
+  return '\n\n> **Not confirmed:** the last command stopped with an error' + (why ? ' (' + why + ')' : '') + ', so part of this may not be done.'
 }
 // "Delivered" after the only try to send was refused. The record of the calls decides, not the wording.
 const DONE = /\b(?:sent|delivered|posted|published|submitted|deleted|removed|renamed|moved|copied|saved|created|updated|changed|installed|downloaded|uploaded|pushed|committed|merged|closed|opened|started|stopped|scheduled|booked|paid|done|completed?)\b/i
