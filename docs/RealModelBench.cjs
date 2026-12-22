@@ -1,7 +1,7 @@
 'use strict'
 // Runs real jobs end to end: the real engine, tools and local model, in a temporary workspace.
 // Every job is judged by checking the files or the answer, never by another model.
-//   runtime/harness/node.exe docs/RealModelBench.cjs [--runs 2] [--save name] [--quant Q4_K_M|Q6_K] [job ...]
+//   runtime/harness/node.exe docs/RealModelBench.cjs [--runs 2] [--save name] [--quant Q4_K_M|Q6_K] [--ctx 8192] [job ...]
 // Results go to logs/bench/<name>.json. Compare two with: --compare before after
 const fs = require('node:fs')
 const os = require('node:os')
@@ -187,17 +187,23 @@ async function main() {
   const runs = Number(take('--runs', 2))
   const save = take('--save', 'latest')
   const quant = take('--quant', 'auto')
+  // A small context shows how the app behaves on a weak device.
+  const ctx = Number(take('--ctx', 0))
   const chosen = args.length ? args : Object.keys(JOBS)
   for (const job of chosen) if (!JOBS[job]) throw new Error(`No job called "${job}". Jobs: ${Object.keys(JOBS).join(', ')}`)
 
   const { Engine } = require('../app/engine.cjs')
   const { Bridge } = require('../app/provider.cjs')
   const saved = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'device.json'), 'utf8'))
-  const opts = { ...saved, mode: 'work', quant, backend: 'auto', autoContext: true, ctx: 32768, fullAccess: true, seed: 1 }
+  const opts = { ...saved, mode: 'work', quant, backend: 'auto', autoContext: !ctx, ctx: ctx || 32768, fullAccess: true, seed: 1 }
   const base = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-bench-'))
   const engine = new Engine(() => {}, () => false)
   const boot = engine.boot.bind(engine)
   engine.boot = (v, c) => boot(v, { ...c, noDiskCache: true })
+  // Keep notes, plans and findings away from the user's own.
+  process.env.FINALCOMMAND_STATE = path.join(RESULTS, 'state')
+  fs.rmSync(process.env.FINALCOMMAND_STATE, { recursive: true, force: true })
+  fs.mkdirSync(process.env.FINALCOMMAND_STATE, { recursive: true })
   const rows = []
   try {
     await engine.load(opts)
