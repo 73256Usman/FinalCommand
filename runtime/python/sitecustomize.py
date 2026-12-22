@@ -66,7 +66,7 @@ def _show_values():
         def nothing():
             import fc_joins
 
-            said = seen.missed() + seen.skipped() + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
+            said = fc_marks.report() + seen.missed() + seen.skipped() + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
             if told[0].count("\n") > 2:
                 import fc_typed
 
@@ -82,6 +82,7 @@ def _show_values():
         atexit.register(nothing)
         import fc_branches
         import fc_files
+        import fc_marks
         import fc_sums
 
         fc_files.ready()
@@ -93,7 +94,7 @@ def _show_values():
                 import fc_names
 
                 fc_names.supply(told[0], told[1])
-            fc_branches.watch({entry, sys.argv[0], os.path.realpath(entry)}, fc_sums.watched(told[0]) if "*" in told[0] else None)
+            fc_branches.watch({entry, sys.argv[0], os.path.realpath(entry)}, fc_marks.watched(told[0], fc_sums.watched(told[0]) if "*" in told[0] else None))
     except Exception:
         pass
 
@@ -173,6 +174,23 @@ def _keep_files():
     import stat
     import time
     import uuid
+
+    try:
+        guarded = [(os.path.normcase(os.path.abspath(x["path"])), x) for x in json.loads(os.environ.get("FC_PROTECT") or "[]")]
+    except (ValueError, KeyError, TypeError):
+        guarded = []
+
+    def refuse(event, args):
+        """The person said that these files stay as they are."""
+        names = args[:2] if event == "os.rename" else args[1:2] if event == "_winapi.CopyFile2" else args[:1]
+        for name in names:
+            if not isinstance(name, (str, bytes, os.PathLike)):
+                continue
+            path = os.path.abspath(os.fsdecode(name))
+            low = os.path.normcase(path)
+            for top, x in guarded:
+                if (low == top or low.startswith(top + os.sep)) and not (x.get("fresh") and not os.path.lexists(path)) and "__pycache__" not in low:
+                    raise PermissionError(f'{x["name"]} must stay as it is. The person said: "{x["said"]}" Nothing in it was changed. Copy what you need to the folder for the results first and change the copy there.')
 
     temp = os.path.normcase(os.environ.get("TEMP") or keep)
     skip = {"node_modules", ".git", "__pycache__", ".venv"}
@@ -278,6 +296,8 @@ def _keep_files():
                 if isinstance(name, str) and name.lower().endswith((".csv", ".tsv", ".json", ".xlsx")) and len(_READ) < 400:
                     _READ.setdefault(os.path.abspath(name))
                 return
+        if guarded:
+            refuse(event, args)
         state["busy"] = True
         try:
             second = event in ("os.rename", "_winapi.CopyFile2")

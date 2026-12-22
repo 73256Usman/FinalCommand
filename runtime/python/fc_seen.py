@@ -270,6 +270,7 @@ def re_amount(pattern):
 
 def watch_patterns():
     """Remember which searches of the script never matched anything. An empty result says nothing about its reason."""
+    import fc_marks
 
     def wrap(name):
         real = getattr(re, name)
@@ -277,6 +278,12 @@ def watch_patterns():
         def call(pattern, *args, **more):
             out = real(pattern, *args, **more)
             try:
+                got = bool(out)
+                if name == "finditer":
+                    got, out = fc_marks.first(out)
+                at = args[1] if len(args) > 1 else more.get("flags", 0)
+                if isinstance(pattern, str) and at and name != "split":
+                    fc_marks._FLAGS[pattern] = at
                 bare = isinstance(pattern, str) and "(" not in pattern
                 if bare and (name == "fullmatch" or not re_amount(pattern)):
                     return out
@@ -284,7 +291,7 @@ def watch_patterns():
                     string = args[0] if args else more.get("string")
                     it = (_AMOUNTS if bare else _TRIED).setdefault(pattern, [0, False, []])
                     it[0] += 1
-                    if out:
+                    if got:
                         it[1] = True
                     elif string and len(it[2]) < 400:
                         it[2].append(string[:200_000])
@@ -296,7 +303,7 @@ def watch_patterns():
         call.__doc__ = real.__doc__
         setattr(re, name, call)
 
-    for name in ("search", "match", "fullmatch", "findall"):
+    for name in ("search", "match", "fullmatch", "findall", "finditer"):
         wrap(name)
 
 
@@ -414,11 +421,17 @@ def _by_meaning(patterns):
 
 def missed():
     """For every search that never matched, the place in the text that comes closest to it."""
+    import fc_marks
+
     out = _partly()
     never = [p for p, (_, hit, texts) in _TRIED.items() if not hit and texts][:4]
     meant = _by_meaning([p for p in never if _closest(p, _TRIED[p][2])[0] < 4])
     for pattern in never:
         times, _, texts = _TRIED[pattern]
+        exact = fc_marks.breaks(pattern, texts, fc_marks._FLAGS.get(pattern, 0))
+        if exact or fc_marks.shown(pattern):
+            out.append(f"The pattern {pattern!r} matched nothing in {times} tries. {exact + '.' if exact else ''}{(fc_marks.shown(pattern) if exact else fc_marks.shown(pattern).strip()) or ' Write the pattern to fit that.'}")
+            continue
         if pattern in meant:
             out.append(f"The pattern {pattern!r} matched nothing in {times} tries. Closest in meaning is: {meant[pattern][:240]!r}. Write the pattern to fit it.")
             continue
@@ -591,6 +604,9 @@ def help_for(error, line, scope):
             out.append(f"  These bytes are {real or 'a program format'} and no text, so no encoding helps." + (_BYTES if real == "an SQLite database" else ""))
         elif isinstance(error, UnicodeDecodeError):
             out.append("  This file has another encoding. from read_any import text; text(path) reads it, or open it with encoding='cp1252'.")
+    import fc_marks
+
+    out += fc_marks.groups(error, line, scope)
     if isinstance(error, (KeyError, IndexError)):
         for name in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line)):
             value = scope.get(name)

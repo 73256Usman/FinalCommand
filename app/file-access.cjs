@@ -91,6 +91,8 @@ function gate(ctx, exec, base) {
   const wrong = exec.name === 'write' && unreal(String(exec.arguments?.file_path ?? ''), String(exec.arguments?.content ?? ''))
   if (wrong) return { kind: 'deny', reason: wrong }
   const full = level(ctx, exec.agent.session) === 'full'
+  const guard = require('./protected.cjs'), stop = guard.refuse(exec.name, exec.arguments, guard.load(exec.agent.session?.id), folderOf(exec))
+  if (stop) return { kind: 'deny', reason: stop }
   if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })
   if (full || !needsReview(exec)) return base
   const [title, detail] = describe(exec)

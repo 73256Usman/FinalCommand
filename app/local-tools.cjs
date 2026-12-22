@@ -120,7 +120,7 @@ function workplace(cwd, root, code) {
   return there && !here ? { dir: root, why: `the project folder, because ${there} is there and not in ${path.basename(dir)}. Leave out cwd` } : { dir }
 }
 
-function runPython({ code, file, args = [], cwd, root, timeoutMs = 30000 } = {}, signal) {
+function runPython({ code, file, args = [], cwd, root, protect = [], timeoutMs = 30000 } = {}, signal) {
   const place = workplace(cwd, root, code), workdir = place.dir
   const limitMs = Math.max(1000, Math.min(120000, Number(timeoutMs) || 30000))
   const extraArgs = Array.isArray(args) ? args.map(String) : []
@@ -165,7 +165,7 @@ function runPython({ code, file, args = [], cwd, root, timeoutMs = 30000 } = {},
       argv,
       {
         cwd: workdir,
-        env: { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_ROOT: root || workdir },
+        env: { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '' },
         windowsHide: true,
         timeout: limitMs,
         maxBuffer: 4 * 1024 * 1024,

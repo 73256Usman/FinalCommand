@@ -283,6 +283,7 @@ function register(ctx, defineTool) {
           file: args?.file || args?.file_path || args?.path,
           cwd: args?.cwd,
           root: wd,
+          protect: require('./protected.cjs').load(exec.agent?.session?.id),
         }
         return localTools.runPython(norm, exec.signal)
       },

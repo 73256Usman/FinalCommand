@@ -1114,6 +1114,10 @@ class Bridge {
       if (body.stream) body.stream_options = { include_usage: true }
       // What the model reads. Retries use the same view, so they also reuse the prompt cache.
       const feedback = require('./file-feedback.cjs')
+      if (mode === 'work' && !lookup && !compress && session && activeFolder) {
+        const guard = require('./protected.cjs')
+        guard.save(this.home, session, guard.guarded(body.messages, activeFolder, liveTurn))
+      }
       const sent = mode === 'work' ? { ...body, messages: projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)) } : body
       if (!eng.ownTemplate) sent.messages = require('./added.cjs').fold(sent.messages)
       if (mode === 'work' && !lookup && session && sent.messages[0]?.role === 'system' && body.tools?.length) {
