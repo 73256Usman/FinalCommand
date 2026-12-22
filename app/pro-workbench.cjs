@@ -160,6 +160,27 @@ async function researchWeb(args = {}, cwd, signal) {
 }
 
 const KNOWN = new Set(['sql_query', 'extract_doc', 'convert_doc', 'build_spreadsheet', 'build_slides', 'plan_tracker'])
+// Several files for one result: a list, a wildcard, or names with a separator between them.
+function several(value, base) {
+  const exists = (s) => { try { return fs.statSync(path.resolve(base, s)).isFile() } catch { return false } }
+  if (typeof value === 'string' && /^\s*\[/.test(value)) try { value = JSON.parse(value) } catch {}
+  if (typeof value === 'string') value = !value.trim() || exists(value) ? [] : /[|;\n]/.test(value) ? value.split(/[|;\n]/) : /[*?]/.test(value) && !value.includes(',') ? [value] : value.split(',').length > 1 && value.split(',').every((s) => /[*?]/.test(s) || exists(s.trim())) ? value.split(',') : []
+  if (!Array.isArray(value)) return []
+  const out = []
+  for (const one of value.map((s) => String(s).trim()).filter(Boolean)) {
+    if (!/[*?]/.test(one)) {
+      if (!exists(one)) return { error: `File not found: ${one}. Nothing was written.` }
+      out.push(path.resolve(base, one))
+      continue
+    }
+    const dir = path.resolve(base, path.dirname(one)), like = new RegExp('^' + path.basename(one).replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*').replaceAll('?', '.') + '$', 'i')
+    let names = []
+    try { names = fs.readdirSync(dir).filter((n) => like.test(n) && !n.startsWith('~$')) } catch {}
+    if (!names.length) return { error: `No file fits ${one}. Nothing was written.` }
+    out.push(...names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map((n) => path.join(dir, n)))
+  }
+  return [...new Set(out)]
+}
 async function docAnalytics(args = {}, cwd, signal) {
   let action = String(args.action || '').trim().toLowerCase()
   if (['sql', 'query', 'duckdb', 'analyze_csv'].includes(action)) action = 'sql_query'
@@ -168,6 +189,9 @@ async function docAnalytics(args = {}, cwd, signal) {
   else if (['spreadsheet', 'excel', 'build_xlsx', 'create_spreadsheet'].includes(action)) action = 'build_spreadsheet'
   else if (['slides', 'pptx', 'deck', 'build_pptx', 'create_slides'].includes(action)) action = 'build_slides'
   else if (['plan', 'planner', 'todo', 'tasks', 'checklist'].includes(action)) action = 'plan_tracker'
+  // Writing is something else than reading. Quietly reading instead would look like success.
+  else if (/write|edit|creat|updat|append|save|delet|replac|modif|fill/.test(action) && !KNOWN.has(action)) return { error: `doc_analytics has no action "${action}", so nothing was written. For a new Word or PDF file write the text as .md and use convert_doc. For .xlsx use build_spreadsheet, for .pptx build_slides. To change an existing .docx, .xlsx or .pptx use run_python with python-docx, openpyxl or python-pptx: open the file, change it, save it. That keeps its formulas, sheets and design.` }
+  else if (['merge', 'combine', 'join', 'merge_pdf', 'pdf_merge'].includes(action)) action = 'convert_doc'
   // A model that names a parameter as the action means the action that has this parameter.
   else if (!KNOWN.has(action) && args.file && (require('./document-search.cjs').OPENS.test(String(args.file)) || /\.(?:png|jpe?g|webp|bmp|tiff?|md|txt)$/i.test(String(args.file))) && !args.query && !args.to) action = 'extract_doc'
   else if (!KNOWN.has(action) && args.query && /^\s*(?:select|with|describe|summarize|show)\b/i.test(String(args.query))) action = 'sql_query'
@@ -178,6 +202,11 @@ async function docAnalytics(args = {}, cwd, signal) {
   const base = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
   const payload = { ...args, action }
   if (!payload.file && args.file_path) payload.file = args.file_path
+  if (action === 'convert_doc') {
+    const many = several(payload.files ?? payload.file ?? payload.inputPath ?? payload.input, base)
+    if (many.error) return many
+    if (many.length) (payload.files = many), (payload.file = many[0])
+  }
   for (const k of ['file', 'inputPath', 'input', 'outputPath', 'output', 'path']) {
     if (payload[k] && typeof payload[k] === 'string' && !path.isAbsolute(payload[k])) {
       payload[k] = path.resolve(base, payload[k])

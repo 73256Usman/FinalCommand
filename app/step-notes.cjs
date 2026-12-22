@@ -96,9 +96,52 @@ function strangers(file, value, words) {
   }
   return [...new Set(out)]
 }
+// What a file says, as far as that can be read without a program.
+function content(file) {
+  const fs = require('node:fs')
+  try {
+    if (fs.statSync(file).size > 3e6) return ''
+    if (/\.(?:docx|xlsx|pptx)$/i.test(file)) {
+      const z = require('./defects.cjs').unzip(file)
+      if (!z) return ''
+      const parts = z.names.filter((n) => /^(?:word\/document|xl\/sharedStrings|xl\/worksheets\/[^/]+|ppt\/slides\/slide\d+)\.xml$/.test(n)).slice(0, 60)
+      // Only what stands between the tags. Sizes and row numbers are no statements.
+      return parts.map((n) => [...z.read(n).matchAll(/<(?:w:t|a:t|t|v)(?:\s[^>]*)?>([^<]*)</g)].map((m) => m[1]).join(' ')).join('\n')
+    }
+    const value = fs.readFileSync(file, 'utf8')
+    return value.includes('\0') ? '' : value
+  } catch { return '' }
+}
+// Numbers in a file that the model typed and that nothing has shown or calculated.
+function typedNumbers(file, turn, code = null) {
+  if (!turn) return []
+  const loose = code || turn.loose
+  if (!loose?.size) return []
+  const seen = turn.numbers || new Set()
+  return [...new Set(claims(content(file)).filter(([, n, d, u]) => loose.has(n) && !known(n, d, seen, u)).map(([s]) => s))]
+}
+// The text of every value in a script. Calls and names of variables are no statements.
+const literals = (code) => [...code.matchAll(/"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g)].map((m) => m[0]).join('\n')
+// The files that a step made or changed, from its own report.
+function results(name, input, said, folder) {
+  const out = new Set(), cwd = path.resolve(folder, String(input.cwd || '.'))
+  const add = (s, from = cwd) => { const f = path.resolve(from, s); try { if (require('node:fs').statSync(f).isFile()) return out.add(f) } catch {} }
+  if (name === 'write' || name === 'edit') add(String(input.file_path || ''), folder)
+  const report = /"fileChanges":\s*(\[(?:"(?:[^"\\]|\\.)*",?\s*)*\])/.exec(said)
+  if (report) for (const line of parse(report[1])) {
+    const m = /^(?:created|changed|moved .+? to) (.+)$/.exec(line)
+    if (m) add(m[1]) || add(m[1].split(' (')[0])
+  }
+  for (const m of said.matchAll(/"(?:converted|created)":\s*("(?:[^"\\]|\\.)*")/g)) add(String(parse(m[1])), folder)
+  return [...out]
+}
 // What still stands in the files at the end of a job.
 function invented(turn, folder) {
   const out = []
+  for (const [file, own] of turn?.scripted || []) {
+    const names = strangers(file, content(file), turn.words).filter((c) => (c.match(WORD) || []).some((w) => own.has(w.toLowerCase()) && !turn.words.has(w.toLowerCase())))
+    if (names.length >= 3) out.push({ file, name: base(file), names })
+  }
   for (const file of turn?.typed || []) {
     try {
       const full = path.resolve(folder, file), names = strangers(full, require('node:fs').readFileSync(full, 'utf8'), turn.words)
@@ -109,7 +152,7 @@ function invented(turn, folder) {
 }
 const LOOK = 'Names are never filled in from the pattern of the others.'
 
-function annotate(messages, turn) {
+function annotate(messages, turn, folder) {
   const notes = turn ? (turn.notes ??= new Map()) : new Map()
   const seen = new Set(turn?.numbers || [])
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
@@ -118,6 +161,15 @@ function annotate(messages, turn) {
   let since = 0
   const words = turn ? (turn.words ??= new Set()) : new Set(), learned = turn ? (turn.learned ??= new WeakSet()) : new WeakSet()
   const ask = text(messages.findLast(person) || {})
+  const lost = turn ? (turn.lost ??= new Set()) : new Set(), told = turn ? (turn.toldLost ??= new Set()) : new Set()
+  const loose = turn ? (turn.loose ??= new Set()) : new Set(), scripted = turn ? (turn.scripted ??= new Map()) : new Map()
+  const whole = () => require('./long-check.cjs').original(ask)
+  // A file that the model filled itself says nothing new when it is read back. With a real source beside it, it does.
+  const ownOnly = (args) => {
+    const low = args.replace(/\\+/g, '/').toLowerCase(), names = [...low.matchAll(/[\w.()-]+\.(?:json|csv|tsv|md|txt|xlsx|docx|pptx|html?|xml)\b/g)].map((m) => m[0])
+    const mine = new Set([...(turn?.typed || []), ...scripted.keys()].map((x) => base(String(x))))
+    return names.length > 0 && names.every((x) => mine.has(x))
+  }
   // In a long request, only what it says about this file counts.
   const free = (file) => FREE.test(ask.length < 1500 ? ask : require('./long-check.cjs').about(require('./long-check.cjs').original(ask), file).join('\n'))
   const out = messages.map((m) => {
@@ -139,10 +191,22 @@ function annotate(messages, turn) {
     if (f?.name === 'write' || f?.name === 'edit') {
       const file = String(input.file_path || '')
       if (!bad && data && DATA.test(file)) {
-        const loose = claims(String(input.content ?? input.new_string ?? '')).filter(([, n, d, u]) => !known(n, d, seen, u)).map(([s]) => s)
-        const odd = [...new Set(loose)]
+        const guess = claims(String(input.content ?? input.new_string ?? '')).filter(([, n, d, u]) => !known(n, d, seen, u)).map(([s]) => s)
+        const odd = [...new Set(guess)]
+        for (const s of odd) loose.add(Number(s))
         if (odd.length)
           note += `\nNot proven: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ` and ${odd.length - 8} more` : ''} in ${base(file)} stand in no file, message or result so far. If ${odd.length > 1 ? 'they come' : 'it comes'} from your own calculation, do that calculation now with run_python on the source and correct the file. If ${odd.length > 1 ? 'they are' : 'it is'} only an example or a setting, go on.`
+        // A search came back empty, and still the field has a value.
+        const value = String(input.content ?? input.new_string ?? '')
+        const blind = [...lost].filter((t) => {
+          if (told.has(t) || !/[a-z]{3}/i.test(t)) return false
+          const m = new RegExp('(?:^|[\\s"{,|*])' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[ _-]') + '["*]*\\s*[:=|]\\s*(\\{[^{}]*\\}|"[^"\\n]*"|[^,\\n|]+)', 'i').exec(value)
+          return m && !/^["\s{]*(?:null|none|n\/?a|unknown|not found|missing|-|—|")?["\s}]*$|\b(?:not found|unknown|null|not stated)\b/i.test(m[1])
+        })
+        if (blind.length) {
+          blind.forEach((t) => told.add(t))
+          note += `\nWithout a source? The last search for ${few(blind.map((t) => '"' + t + '"'), 6)} found nothing, but ${base(file)} has a value for ${blind.length > 1 ? 'them' : 'it'}. Look again with other words or read the pages. If it really stands nowhere, write that it was not found instead of a value.`
+        }
         if (!free(file)) {
           // The file as it is now: an edit shows only a part of a table.
           const names = strangers(file, String(input.content ?? input.new_string ?? ''), words)
@@ -152,10 +216,42 @@ function annotate(messages, turn) {
         }
       }
     } else if (!bad) {
-      collect(seen, said)
-      // Reading back a table that it typed itself proves nothing about the names in it.
-      const own = f?.name === 'read' && [...(turn?.typed || [])].some((x) => base(x) === base(String(input.file_path || '')))
-      if (!own && !learned.has(m)) learned.add(m), learn(words, said)
+      // What a script prints only because it was typed into the script is not a result.
+      const code = /^(?:run_python|pwsh|bash)$/.test(f?.name) ? String(input.code ?? input.command ?? '') : ''
+      const got = new Set(), inCode = new Set(), codeWords = new Set()
+      // '"125000": not found' only repeats what was searched for.
+      for (const x of said.matchAll(/^"([^"\n]{2,80})": (?:not found|no place has)/gm)) lost.add(x[1].toLowerCase().replaceAll('_', ' ').trim())
+      const news = said.replace(/^"[^"\n]*": (?:not found|no place has|the same \d+ places|\d+ places?\b)[^\n]*$/gm, '')
+      collect(got, news)
+      if (code) collect(inCode, code), learn(codeWords, literals(code))
+      const own = ownOnly(String(f?.arguments || ''))
+      for (const n of got) if (!(inCode.has(n) && !seen.has(n)) && !(own && loose.has(n))) seen.add(n)
+      if (!learned.has(m)) {
+        learned.add(m)
+        const names = new Set()
+        // Reading back a table that it typed itself proves nothing about the names in it.
+        if (!(own && f?.name === 'read')) learn(names, news)
+        for (const w of names) if (!codeWords.has(w)) words.add(w)
+      }
+      // Twenty rows copied by hand from a document: one slip, and the total is wrong without any sign of it.
+      if (code && data) {
+        const rows = code.split('\n').filter((l) => /^\s*[[({]\s*["'].{1,160}\d.*[\])}],?\s*(?:#.*)?$/.test(l) || /^\s*["'][^"']{1,60}["']\s*:\s*[-\d."'[({].*,?\s*$/.test(l)).length
+        if (rows >= 8 && !(ask.length < 1500 && FREE.test(ask)) && (!turn || (turn.typedRows = (turn.typedRows || 0) + (notes.has(m.tool_call_id) ? 0 : 1)) <= 3)) note += `\nTyped by hand: this script holds ${rows} rows of data that you copied. One slip changes the result and nobody sees it. If they come from a file, let the script read them from it: from read_any import text, parts; parts(path) gives [(place, text)] for a PDF, Word or Excel file. Compare with your typed rows and correct the result if they differ.`
+      }
+      if (code && data && folder && turn && !notes.has(m.tool_call_id)) {
+        for (const file of results(f.name, input, said, folder).slice(0, 8)) {
+          const about = free(file) ? null : file
+          if (!about || !/\.(?:json|csv|tsv|md|txt|html?|xml|docx|xlsx|pptx)$/i.test(file)) continue
+          scripted.set(file, new Set([...(scripted.get(file) || []), ...codeWords]))
+          const odd = typedNumbers(file, { numbers: seen }, new Set([...inCode].filter((n) => !seen.has(n))))
+          for (const s of odd) loose.add(Number(s))
+          if (odd.length)
+            note += `\nNot proven: ${few(odd, 8)} in ${base(file)} ${odd.length > 1 ? 'were typed into the script, not calculated by it, and stand' : 'was typed into the script, not calculated by it, and stands'} in no file, message or result so far. Printing a typed number proves nothing. Let the script read the source, calculate ${odd.length > 1 ? 'them' : 'it'} from there and write the file again. If ${odd.length > 1 ? 'they are' : 'it is'} only a setting, go on.`
+          const names = invented({ scripted: new Map([[file, codeWords]]), words }, folder)[0]?.names
+          if (names)
+            note += `\nInvented? ${few(names, 10)} in ${base(file)} were typed into the script and stand in no message, file or result so far. ${LOOK} Read them from the source in the script and write the file again. Only if they are your own wording and not facts, go on.`
+        }
+      }
       data = true
     }
     if (f && !bad) {
@@ -173,6 +269,13 @@ function annotate(messages, turn) {
       if (f.name === 'glob') {
         const files = listing(said)
         if (files) lists.push({ files, opened: new Set() })
+      }
+    }
+    if (f && !bad && folder && turn && !notes.has(m.tool_call_id)) {
+      const wrong = require('./defects.cjs')
+      for (const file of results(f.name, input, said, folder).slice(0, 8)) {
+        const found = wrong.defects(file, { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(whole()) ? whole() : '', twin: wrong.twin(file, whole(), folder) })
+        if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}. If the source has ${/ is empty in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`
       }
     }
     if (f && !bad) {
@@ -207,4 +310,4 @@ function annotate(messages, turn) {
   if (turn) turn.numbers = seen
   return changed ? out : messages
 }
-module.exports = { annotate, strangers, invented, learn, LOOK, claims, known, collect, plain }
+module.exports = { typedNumbers, results, content, annotate, strangers, invented, learn, LOOK, claims, known, collect, plain }

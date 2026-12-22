@@ -197,57 +197,59 @@ def files(root, name):
     return sorted(found, key=lambda f: -os.path.getmtime(f))
 
 
-if sys.argv[1] == "--text":
-    # The whole text of one file, for the read tool.
+LEFT, END = 0, 0
+if __name__ == "__main__":
+    if sys.argv[1] == "--text":
+        # The whole text of one file, for the read tool.
+        try:
+            LEFT = 0
+            parts = text(sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 0)
+            print(json.dumps({"parts": parts, "left": LEFT}))
+        except Exception as e:
+            print(json.dumps({"error": f"{type(e).__name__}: {e}"[:300]}))
+        sys.exit()
+    root, pattern, name, cache, seconds = sys.argv[1:6]
+    END = time.monotonic() + float(seconds)
     try:
-        LEFT = 0
-        parts = text(sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 0)
-        print(json.dumps({"parts": parts, "left": LEFT}))
-    except Exception as e:
-        print(json.dumps({"error": f"{type(e).__name__}: {e}"[:300]}))
-    sys.exit()
-root, pattern, name, cache, seconds = sys.argv[1:6]
-END = time.monotonic() + float(seconds)
-try:
-    want = re.compile(pattern, 0 if re.search(r"[A-Z]", re.sub(r"\\.", "", pattern)) else re.I)
-except re.error:
-    want = re.compile(re.escape(pattern), re.I)
-out = {"found": [], "looked": 0, "left": 0, "unread": [], "more": {}, "words": {}}
-# The words of a pattern such as "notice_months|key_fee", for the case that it is found nowhere.
-single = [w for w in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", re.sub(r"\\[a-zA-Z]", " ", pattern).lower())) if w not in ("the", "and", "for")][:12]
-EACH = 60 if os.path.isfile(root) else 5
-todo = files(root, name)
-for i, path in enumerate(todo):
-    if time.monotonic() > END or len(out["found"]) >= 60:
-        out["left"] = len(todo) - i
-        break
-    try:
-        # The normal search already sees the words of a plain mail.
-        if path.lower().endswith((".eml", ".mbox")) and not more.encoded(path):
+        want = re.compile(pattern, 0 if re.search(r"[A-Z]", re.sub(r"\\.", "", pattern)) else re.I)
+    except re.error:
+        want = re.compile(re.escape(pattern), re.I)
+    out = {"found": [], "looked": 0, "left": 0, "unread": [], "more": {}, "words": {}}
+    # The words of a pattern such as "notice_months|key_fee", for the case that it is found nowhere.
+    single = [w for w in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", re.sub(r"\\[a-zA-Z]", " ", pattern).lower())) if w not in ("the", "and", "for")][:12]
+    EACH = 60 if os.path.isfile(root) else 5
+    todo = files(root, name)
+    for i, path in enumerate(todo):
+        if time.monotonic() > END or len(out["found"]) >= 60:
+            out["left"] = len(todo) - i
+            break
+        try:
+            # The normal search already sees the words of a plain mail.
+            if path.lower().endswith((".eml", ".mbox")) and not more.encoded(path):
+                continue
+            parts = text(path, cache)
+        except Exception:
+            out["unread"].append(path)
             continue
-        parts = text(path, cache)
-    except Exception:
-        out["unread"].append(path)
-        continue
-    out["looked"] += 1
-    if not any(t.strip() for _, t in parts):
-        out["unread"].append(path)
-    hits = 0
-    for place, body in parts:
-        lines = [x.strip() for x in body.splitlines()]
-        for at, line in enumerate(lines):
-            if want.search(line):
-                hits += 1
-                if hits <= EACH:
-                    out["found"].append({"file": path, "place": place, "line": line[:300]})
-            elif not out["found"]:
-                low = line.lower()
-                for w in single:
-                    if w in low:
-                        seen = out["words"].setdefault(w, {"n": 0, "at": []})
-                        seen["n"] += 1
-                        if len(seen["at"]) < 2:
-                            seen["at"].append([path, place, line[:200]])
-    if hits > EACH:
-        out["more"][path] = hits - EACH
-print(json.dumps(out))
+        out["looked"] += 1
+        if not any(t.strip() for _, t in parts):
+            out["unread"].append(path)
+        hits = 0
+        for place, body in parts:
+            lines = [x.strip() for x in body.splitlines()]
+            for at, line in enumerate(lines):
+                if want.search(line):
+                    hits += 1
+                    if hits <= EACH:
+                        out["found"].append({"file": path, "place": place, "line": line[:300]})
+                elif not out["found"]:
+                    low = line.lower()
+                    for w in single:
+                        if w in low:
+                            seen = out["words"].setdefault(w, {"n": 0, "at": []})
+                            seen["n"] += 1
+                            if len(seen["at"]) < 2:
+                                seen["at"].append([path, place, line[:200]])
+        if hits > EACH:
+            out["more"][path] = hits - EACH
+    print(json.dumps(out))

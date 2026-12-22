@@ -180,7 +180,7 @@ function check({ cwd, built }) {
   const out = path.join(cwd, 'out')
   const text = (f) => fs.readFileSync(path.join(out, f), 'utf8').replaceAll('\r\n', '\n').replace(/^\uFEFF/, '')
   const json = (f) => JSON.parse(text(f))
-  const rows = (f) => text(f).trim().split('\n').map((x) => (x.match(/("([^"]|"")*"|[^,]*)(,|$)/g) || []).slice(0, 8).map((c) => c.replace(/,$/, '').replace(/^"|"$/g, '').trim()))
+  const rows = (f) => text(f).trim().split(/\r?\n/).map((x) => (x.match(/("([^"]|"")*"|[^,]*)(,|$)/g) || []).slice(0, (x.replace(/"[^"]*"/g, '').match(/,/g) || []).length + 1).map((c) => c.replace(/,$/, '').replace(/^"|"$/g, '').trim()))
   const near = (a, b, d = 0.02) => Math.abs(Number(a) - b) <= d
   const py = (code, ...args) => spawnSync(PY, ['-I', '-c', code, ...args], { cwd: out, encoding: 'utf8', timeout: 60000, windowsHide: true })
   const need = (list) => { const bad = list.filter(([ok]) => !ok).map(([, name]) => name); if (bad.length) throw Error(bad.slice(0, 6).join(', ') + (bad.length > 6 ? ` and ${bad.length - 6} more` : '')); return true }

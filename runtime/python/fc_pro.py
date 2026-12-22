@@ -539,11 +539,14 @@ def action_extract_doc(req: dict) -> dict:
 def action_convert_doc(req: dict) -> dict:
     src = Path(str(req.get("file") or req.get("inputPath") or req.get("input") or ""))
     out = Path(str(req.get("outputPath") or req.get("output") or ""))
-    if not src.is_file():
+    files = [Path(str(f)) for f in req.get("files") or []]
+    if not files and not src.is_file():
         return {"error": f"Input file not found: {src}"}
-    if not str(out):
+    if not str(req.get("outputPath") or req.get("output") or "").strip():
         return {"error": "outputPath is required."}
     import fc_office
+    if len(files) > 1:
+        return fc_office.merge(files, out, PANDOC_EXE)
     return fc_office.convert(src, out, PANDOC_EXE)
 
 

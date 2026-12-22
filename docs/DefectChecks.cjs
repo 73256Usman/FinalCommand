@@ -1,0 +1,96 @@
+'use strict'
+// Results that look finished and are not: a presentation called .pdf, empty cells, a workbook that lost
+// its formulas, numbers that were typed into a script, a value for something that no search has found.
+const assert = require('node:assert/strict')
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
+const { execFileSync, spawnSync } = require('node:child_process')
+const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-defects-')))
+process.env.DSH_HOME = path.join(home, 'home')
+const D = require('../app/defects.cjs'), pro = require('../app/pro-workbench.cjs'), dev = require('../app/dev-workbench.cjs'), check = require('../app/final-check.cjs'), dashes = require('../app/dashes.cjs'), safety = require('../app/tool-safety.cjs')
+const { annotate } = require('../app/step-notes.cjs')
+const python = path.resolve(__dirname, '../runtime/python/python.exe')
+const env = { ...process.env, PYTHONIOENCODING: 'utf8', PYTHONUTF8: '1', TEMP: path.join(home, 'temp') }
+const py = (code, ...args) => execFileSync(python, ['-I', '-c', code, ...args], { cwd: home, encoding: 'utf8', env })
+const at = (f) => path.join(home, f), put = (f, s) => { fs.mkdirSync(path.dirname(at(f)), { recursive: true }); fs.writeFileSync(at(f), s) }
+const pass = (name) => console.log('PASS ' + name)
+let id = 0
+const step = (name, args, result) => { const i = 'c' + ++id; return [{ role: 'assistant', tool_calls: [{ id: i, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: i, content: typeof result === 'string' ? result : JSON.stringify(result) }] }
+const fresh = () => ({ ids: new Set(['x']), at: Date.now() - 60000 })
+async function main() {
+  fs.mkdirSync(at('home')); fs.mkdirSync(at('temp')); fs.mkdirSync(at('out'))
+  py('import openpyxl\nw=openpyxl.Workbook();s=w.active;s.title="Units"\nfor r in [["unit","rent"],["A1",950],["A2",870],["Total","=SUM(B2:B3)"]]: s.append(r)\nw.create_sheet("Notes")["A1"]="keep";w.save("units.xlsx")\nimport pandas as p;p.read_excel("units.xlsx").to_excel("out/units.xlsx",index=False)')
+  py('from pptx import Presentation as P;d=P();d.slides.add_slide(d.slide_layouts[6]);d.save("out/letters.pdf")')
+  assert.match(D.defects(at('out/letters.pdf'))[0], /really a PowerPoint file/)
+  const lost = D.defects(at('out/units.xlsx'), { twin: D.twin(at('out/units.xlsx'), 'Update units.xlsx and save it as out/units.xlsx.', home) }).join()
+  assert.match(lost, /lost the sheet/); assert.match(lost, /has no formulas, the original has 1/)
+  assert.deepEqual(D.defects(at('units.xlsx')), [])
+  put('out/t.csv', 'unit,tenant,end\nA,"Lee, Ann",2027\nB,Roy,\nC,Kim,\nD,Poe,2028\n')
+  assert.match(D.defects(at('out/t.csv')).join(), /"end" is empty in 2 of 4 rows \(B, C\)/)
+  assert.deepEqual(D.defects(at('out/t.csv'), { about: 'Leave the end blank where it is unknown.' }), [])
+  put('out/t2.csv', 'a;b\r\n1,5;2\r\n3;4,5\r\n5;6\r\n'); assert.deepEqual(D.defects(at('out/t2.csv')), [])
+  put('out/b.json', '{"a": 1,}'); assert.match(D.defects(at('out/b.json'))[0], /not valid JSON/)
+  put('out/n.json', JSON.stringify([{ a: 1, b: 0 }, { a: 2, b: false }, { a: 3, b: 0 }])); assert.deepEqual(D.defects(at('out/n.json')), [])
+  pass('wrong kinds of file, empty cells, lost formulas and broken JSON are seen, good files are left alone')
+
+  put('ledger.csv', 'id,amount\n' + Array.from({ length: 90 }, (_, i) => `${i},${i * 3}`).join('\n'))
+  const about = 'Add up ledger.csv and write out/sum.json', saw = step('read', { file_path: 'ledger.csv' }, 'id,amount'), ran = step('run_python', { code: 'import pandas as p;print(p.read_csv("ledger.csv").amount.sum())' }, { exitCode: 0, stdout: '1' })
+  assert.equal(D.byEye(saw, about, at('out/sum.json'), home).length, 1); assert.equal(D.byEye(ran, about, at('out/sum.json'), home).length, 0)
+  pass('a long table that only was looked at does not count as calculated')
+
+  // The model works out a total in its head, types it into a script and prints it.
+  const ask = { role: 'user', content: 'Read ledger.csv and write the total to out/sum.json.' }
+  const job = (code, file, more = {}) => { put('out/sum.json', file); return [ask, ...step('read', { file_path: 'ledger.csv' }, 'id,amount\n1,300\n2,512'), ...step('run_python', { code }, { exitCode: 0, stdout: 'Total 48213.55\n', fileChanges: ['created out\\sum.json'], ...more })] }
+  let turn = fresh(), said = annotate(job('import json\ntotal=48213.55\njson.dump({"total":total},open("out/sum.json","w"));print("Total",total)', '{"total": 48213.55}'), turn, home).at(-1).content
+  assert.match(said, /Not proven: 48213\.55 in sum\.json was typed into the script/)
+  const again = [...job('import json\ntotal=48213.55\nprint("Total",total)', '{"total": 48213.55}')]
+  assert.match(check.notice(again, home, 'All done.', turn), /still open:\*\* out\/sum\.json holds a number that was not calculated/)
+  turn = fresh(); said = annotate(job('import pandas as p,json\nt=float(p.read_csv("ledger.csv").amount.sum())\njson.dump({"total":t},open("out/sum.json","w"));print("Total",t)', '{"total": 48213.55}'), turn, home).at(-1).content
+  assert.doesNotMatch(said, /Not proven/); assert.equal(check.notice([ask], home, 'All done.', turn), '')
+  pass('a number that was typed into a script is no result, a calculated one is')
+
+  turn = fresh()
+  const find = [{ role: 'user', content: 'Write out/h.json with vacation_days and expense_limit from h.pdf.' }, ...step('doc_analytics', { action: 'extract_doc', file: 'h.pdf', find: 'vacation_days, expense_limit, 125000' }, 'h.pdf: 60 pages\n"vacation days": 1 place\n- page 9: 27 vacation days\n\n"expense limit": not found. Other words may be used for it.\n\n"125000": not found.')]
+  const wrote = (v) => annotate([...find, ...step('write', { file_path: 'out/h.json', content: v }, 'Created file')], turn = fresh(), home).at(-1).content
+  assert.match(wrote('{"vacation_days": {"value": 27, "page": 9}, "expense_limit": {"value": 500, "page": 9}}'), /Without a source\? The last search for "expense limit" found nothing/)
+  assert.doesNotMatch(wrote('{"vacation_days": 27, "expense_limit": null}'), /Without a source/)
+  assert.match(wrote('{"vacation_days": 27, "value": 125000}'), /Not proven: 125000/)
+  pass('searching for a guess does not prove it, and a field without a source is named')
+
+  const typed = 'rows = [\n' + Array.from({ length: 10 }, (_, i) => `    ("Team ${i}", ${i}.5),`).join('\n') + '\n]\nprint(sum(r[1] for r in rows))'
+  assert.match(annotate([{ role: 'user', content: 'What is the average score in survey.pdf?' }, ...step('read_document', { file_path: 'survey.pdf' }, 'Team 0 0.5'), ...step('run_python', { code: typed }, { exitCode: 0, stdout: '50.0' })], fresh(), home).at(-1).content, /Typed by hand: this script holds 10 rows/)
+  pass('a copied table is pointed out')
+
+  for (const a of ['write', 'edit_docx', 'create']) assert.match((await pro.docAnalytics({ action: a, file: 'units.xlsx' }, home)).error, /nothing was written/)
+  assert.match((await pro.docAnalytics({ action: 'build_slides', outputPath: 'out/x.pdf', slides: [{ title: 'a' }] }, home)).error, /makes PowerPoint files/); assert.ok(!fs.existsSync(at('out/x.pdf')))
+  put('letters/a2.md', '# Second\n\nHello Two'); put('letters/a10.md', '# Tenth\n\nHello Ten'); py('import docx;d=docx.Document();d.add_paragraph("Hello One");d.save("letters/a1.docx")')
+  const one = await pro.docAnalytics({ action: 'convert_doc', file: 'letters/a*.*', outputPath: 'out/all.pdf' }, home)
+  assert.deepEqual(one.firstPageOf, { 'a1.docx': 1, 'a2.md': 2, 'a10.md': 3 }, JSON.stringify(one)); assert.equal(one.pages, 3)
+  const word = await pro.docAnalytics({ action: 'convert_doc', file: 'letters/a2.md|letters/a10.md', outputPath: 'out/all.docx' }, home)
+  assert.deepEqual(word.headings, ['Second', 'Tenth'], JSON.stringify(word))
+  assert.match((await pro.docAnalytics({ action: 'convert_doc', file: 'letters/z*.md', outputPath: 'out/none.pdf' }, home)).error, /No file fits/)
+  pass('several files become one, unknown actions say so, slides never hide under another name')
+
+  assert.match(py('from read_any import text,parts\nprint(text("letters/a1.docx"),parts("out/all.pdf")[1],text("units.xlsx"),text("letters/a2.md"))'), /Hello One[\s\S]*page 2[\s\S]*Hello Two[\s\S]*A1[\s\S]*# Second/)
+  const seen = py('import sys,fc_seen\ntry: open("letters/a1.docx",encoding="utf-8").read()\nexcept Exception as e: print(fc_seen.help_for(e,\'open("letters/a1.docx")\',{}))\nprint(fc_seen.lost("units.xlsx","out/units.xlsx"));print("same",fc_seen.lost("units.xlsx","units.xlsx"))')
+  assert.match(seen, /from read_any import text/); assert.match(seen, /LOST the sheet Units, Notes and 1 of its 1 formulas/); assert.match(seen, /same\s*$/)
+  pass('scripts can read every document, and a workbook that lost something is named')
+
+  const where = at('repo'); fs.mkdirSync(where); put('repo/a.txt', 'x')
+  const none = { GIT_CONFIG_GLOBAL: at('none'), GIT_CONFIG_NOSYSTEM: '1' }; Object.assign(process.env, none)
+  await dev.gitOps({ action: 'init', folder: 'repo' }, home); const commit = await dev.gitOps({ action: 'commit', message: 'First', folder: 'repo' }, home)
+  assert.equal(commit.exitCode, 0, JSON.stringify(commit))
+  const state = { ids: new Set(), counts: new Map(), mutations: new Set(), limited: false, at: 0 }, fail = () => step('git_ops', { action: 'commit', message: 'x' }, { exitCode: 128, durationMs: ++id, stderr: 'fatal' })
+  const run = [ask, ...fail(), ...fail()]; assert.ok(!safety.track(state, run)); assert.ok(safety.track(state, [...run, ...fail()]))
+  const old = spawnSync(path.join(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `. '${path.resolve(__dirname, '../app/keep.ps1')}'; pwsh -Command "'hello ' + 'there'"`], { encoding: 'utf8', env: { ...process.env, FC_KEEP: at('keep') } })
+  assert.match(old.stdout, /hello there/, old.stderr)
+  pass('a commit works without a name, pwsh exists, and the same error three times is enough')
+
+  // Dashes: the stream cut into single letters gives the same as the whole answer.
+  const text = 'The plan — a good one — works.\n\n```\na — b\n```\nPages 3–5 stay. "She said — no" is quoted.'
+  const whole = dashes.clean(text, []); assert.doesNotMatch(whole.split('```')[0], /—/); assert.match(whole, /a — b/); assert.match(whole, /3–5/)
+  const { Readable } = require('node:stream'), wire = Readable.from([...text].map((c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: c } }] }) + '\n\n').concat('data: [DONE]\n\n'))
+  let got = ''; for await (const c of dashes.guard(wire, [ask])) got += c
+  assert.equal([...got.matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta?.content || '').join(''), whole)
+  pass('long dashes leave the prose and stay in code and quotes')
+}
+main().then(() => console.log('DefectChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch {} })

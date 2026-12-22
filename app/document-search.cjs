@@ -133,7 +133,7 @@ async function view(file, { pages, find } = {}, signal) {
   const count = list.length === 1 && kind === 'part' ? '' : `${list.length} ${kind}${list.length > 1 ? 's' : ''}, `
   const top = `${path.basename(file)}: ${count}${(all.match(/\S+/g) || []).length.toLocaleString('en-US')} words.` + unread(left).trimEnd()
   const say = (rows) => rows.map((p) => (p.place === 'text' ? '' : `[${p.place}]\n`) + p.text).join('\n\n')
-  const terms = (Array.isArray(find) ? find : String(find ?? '').split(/[,;\n|]+/)).map((t) => String(t).trim().replace(/^["'“]|["'”]$/g, '')).filter(Boolean).slice(0, 40)
+  const terms = (Array.isArray(find) ? find : String(find ?? '').split(/[,;\n|]+/)).map((t) => String(t).trim().replace(/^["'“]|["'”]$/g, '')).map((t) => (/^[a-z]+(?:_[a-z]+)+$/i.test(t) ? t.replaceAll('_', ' ') : t)).filter(Boolean).slice(0, 40)
   const some = pages != null && String(pages).trim() !== '' && !/^all$/i.test(String(pages).trim()) ? chosen(list, pages) : null
   if (some && !some.length) return `${top}\nThere is no ${kind} "${pages}". ${kind === 'sheet' ? 'Sheets: ' + list.map((p) => p.place.slice(6)).join(', ') : `They go from 1 to ${list.length}`}.`
   const within = some ? some.map((i) => list[i]) : list
@@ -150,7 +150,7 @@ async function view(file, { pages, find } = {}, signal) {
     let free = 12000, open = found.length
     for (const f of [...found].sort((a, b) => a.size - b.size)) (f.room = Math.max(700, Math.floor(free / open))), (free -= Math.min(f.size, f.room)), open--
     return top + '\n' + found.map(({ t, h, rows, twin, room }) => {
-      if (!h.length) return `"${t}": not found. Other words may be used for it.`
+      if (!h.length) return `"${t}": not found. Other words may be used for it, so search for those or read the pages. Do not write a value for it from feeling.`
       if (twin) return `"${t}": the same ${h.length} places as "${twin}"`
       let each = 0
       for (let n = 0; each < rows.length && (n += rows[each].length) <= room; ) each++
@@ -168,7 +168,7 @@ async function view(file, { pages, find } = {}, signal) {
     `This is too long for one look, so here are only ${map ? `the first lines of each ${kind}` : 'the beginning'}. Nothing below is the whole text. To get the rest:`,
     '- find: words or phrases separated by commas. It searches all of it and gives each place with its sentence.',
     list.length > 1 && `- pages: for example "1-10". It gives these ${kind}s in full.`,
-    saved && `- For the same facts from many ${kind}s, use run_python on the plain text, which starts each part with a line like "[${list[0].place}]": ${saved}`,
+    saved && `- For the same facts from many ${kind}s (lists, totals, averages), let run_python take them out of the plain text instead of typing them. Each part starts with a line like "[${list[0].place}]": ${saved}`,
     '',
     map || all.slice(0, 5000),
   ].filter((x) => x !== false && x !== '' || x === '').join('\n')

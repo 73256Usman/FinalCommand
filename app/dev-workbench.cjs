@@ -226,7 +226,15 @@ async function gitOps(args = {}, cwd, signal) {
     if (args.stageAll !== false) {
       await runCmd(gitBin, ['add', '-A'], dir, 15000, signal)
     }
-    return { action, ...(await runCmd(gitBin, ['commit', '-m', msg], dir, 20000, signal)) }
+    const done = await runCmd(gitBin, ['commit', '-m', msg], dir, 20000, signal)
+    if (!done.exitCode || !/Author identity unknown|unable to auto-detect email address|empty ident name/i.test(done.stderr)) return { action, ...done }
+    // Git on this PC knows no name yet. The Windows name is no invention, and it is only set for this repository.
+    let user = 'user'
+    try { user = require('node:os').userInfo().username || user } catch {}
+    const mail = (user.replace(/[^\w.-]+/g, '.').replace(/^\.+|\.+$/g, '') || 'user') + '@localhost'
+    await runCmd(gitBin, ['config', 'user.name', user], dir, 8000, signal)
+    await runCmd(gitBin, ['config', 'user.email', mail], dir, 8000, signal)
+    return { action, ...(await runCmd(gitBin, ['commit', '-m', msg], dir, 20000, signal)), note: `Git had no name for commits on this PC, so this repository now uses ${user} <${mail}>. Tell the person, so that they can change it.` }
   }
   if (action === 'pull') {
     const r = await runCmd(gitBin, gitWithCreds(['pull', '--ff-only']), dir, 60000, signal)

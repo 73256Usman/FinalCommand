@@ -1,0 +1,165 @@
+'use strict'
+// What is plainly wrong with a result file, found without any model: a presentation that is called .pdf,
+// a column that is empty in a third of the rows, a workbook that lost its formulas on the way.
+const fs = require('node:fs')
+const path = require('node:path')
+const zlib = require('node:zlib')
+const base = (s) => String(s).replace(/\\+/g, '/').split('/').at(-1).toLowerCase()
+const OFFICE = { 'word/': 'docx', 'ppt/': 'pptx', 'xl/': 'xlsx' }
+const SAID = { docx: 'a Word file', pptx: 'a PowerPoint file', xlsx: 'an Excel file', pdf: 'a PDF file', png: 'a PNG picture', jpg: 'a JPEG picture', zip: 'a zip archive', text: 'plain text', other: 'something else' }
+
+// Reads single entries of a zip file. Office files are zip files.
+function unzip(file) {
+  const b = fs.readFileSync(file)
+  let at = b.length - 22
+  while (at >= 0 && at > b.length - 66000 && b.readUInt32LE(at) !== 0x06054b50) at--
+  if (at < 0 || b.readUInt32LE(at) !== 0x06054b50) return null
+  const list = new Map()
+  let p = b.readUInt32LE(at + 16)
+  for (let i = b.readUInt16LE(at + 10); i > 0 && p + 46 <= b.length && b.readUInt32LE(p) === 0x02014b50; i--) {
+    const n = b.readUInt16LE(p + 28)
+    list.set(b.toString('utf8', p + 46, p + 46 + n), { how: b.readUInt16LE(p + 10), size: b.readUInt32LE(p + 20), at: b.readUInt32LE(p + 42) })
+    p += 46 + n + b.readUInt16LE(p + 30) + b.readUInt16LE(p + 32)
+  }
+  return {
+    names: [...list.keys()],
+    read(name) {
+      const e = list.get(name)
+      if (!e) return ''
+      const from = e.at + 30 + b.readUInt16LE(e.at + 26) + b.readUInt16LE(e.at + 28), raw = b.subarray(from, from + e.size)
+      return (e.how === 8 ? zlib.inflateRawSync(raw, { maxOutputLength: 60e6 }) : raw).toString('utf8')
+    },
+  }
+}
+function kind(file) {
+  const fd = fs.openSync(file, 'r'), head = Buffer.alloc(4096)
+  let n
+  try { n = fs.readSync(fd, head, 0, 4096, 0) } finally { fs.closeSync(fd) }
+  if (!n) return 'empty'
+  const s = head.toString('latin1', 0, n)
+  if (s.slice(0, 1024).includes('%PDF-')) return 'pdf'
+  if (s.startsWith('\x89PNG')) return 'png'
+  if (s.startsWith('\xff\xd8\xff')) return 'jpg'
+  if (/^(?:PK\x03\x04|PK\x05\x06)/.test(s)) {
+    const names = unzip(file)?.names || []
+    return OFFICE[Object.keys(OFFICE).find((x) => names.some((y) => y.startsWith(x)))] || 'zip'
+  }
+  return s.includes('\0') && !/^(?:\xff\xfe|\xfe\xff)/.test(s) ? 'other' : 'text'
+}
+// Formulas and sheets of a workbook.
+function book(file) {
+  const z = unzip(file)
+  if (!z) return null
+  const sheets = [...z.read('xl/workbook.xml').matchAll(/<sheet\b[^>]*\bname="([^"]*)"/g)].map((m) => m[1])
+  let formulas = 0, rows = 0
+  for (const n of z.names) if (/^xl\/worksheets\/[^/]+\.xml$/.test(n)) { const x = z.read(n); formulas += (x.match(/<f[\s>/]/g) || []).length; rows += (x.match(/<row\b/g) || []).length }
+  return { sheets, formulas, rows }
+}
+const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
+const BLANK = /\b(?:empty|blank|leave (?:it|them|out)|if (?:any|known|there)|optional|template|to fill in)\b/i
+
+function split(value, mark) {
+  const rows = []
+  let row = [], cell = '', open = false
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i]
+    if (open) { if (c === '"') { if (value[i + 1] === '"') (cell += '"'), i++; else open = false } else cell += c }
+    else if (c === '"' && !cell) open = true
+    else if (c === mark) row.push(cell), (cell = '')
+    else if (c === '\n') { row.push(cell.replace(/\r$/, '')); rows.push(row); row = []; cell = '' }
+    else cell += c
+  }
+  if (cell || row.length) row.push(cell), rows.push(row)
+  return rows.filter((r) => r.length > 1 || r[0]?.trim())
+}
+function gaps(head, rows, id) {
+  const out = []
+  head.forEach((name, i) => {
+    const bare = rows.filter((r) => r[i] === undefined || r[i] === null || !String(r[i]).trim())
+    if (bare.length && rows.length >= 3 && bare.length <= rows.length * 0.7) out.push(`"${name}" is empty in ${bare.length} of ${rows.length} rows (${few(bare.map((r) => String(r[id] ?? '?').slice(0, 40)), 6)})`)
+  })
+  return out
+}
+// "about" is what the request says about this file, "twin" the file it was copied from.
+function defects(file, { about = '', twin = '' } = {}) {
+  let out = []
+  try {
+    const info = fs.statSync(file)
+    if (!info.isFile() || info.size > 30e6) return []
+    const ext = path.extname(file).slice(1).toLowerCase().replace('jpeg', 'jpg'), real = kind(file)
+    if (real === 'empty') return ['is an empty file']
+    if (['pdf', 'docx', 'pptx', 'xlsx', 'png', 'jpg', 'zip'].includes(ext) && real !== ext) return [`is really ${SAID[real]} and not ${SAID[ext]}, so no program can open it under this name`]
+    if (/^(?:csv|tsv|json|md|txt|html?|xml|ics)$/.test(ext) && real !== 'text') return [`is really ${SAID[real]} and no text`]
+    if (ext === 'json' || ext === 'csv' || ext === 'tsv') {
+      const value = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+      if (ext === 'json') {
+        let data
+        try { data = JSON.parse(value) } catch (e) { return [`is not valid JSON (${e.message.slice(0, 100)})`] }
+        const list = Array.isArray(data) ? data : data && typeof data === 'object' ? Object.values(data).find((x) => Array.isArray(x) && x.length > 2) : null
+        if (list?.every((x) => x && typeof x === 'object' && !Array.isArray(x)) && !BLANK.test(about)) {
+          const head = [...new Set(list.flatMap(Object.keys))].slice(0, 60)
+          out = gaps(head, list.map((x) => head.map((k) => x[k])), 0)
+        }
+      } else {
+        const first = value.slice(0, value.indexOf('\n') + 1 || undefined)
+        const rows = split(value, ext === 'tsv' ? '\t' : (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',')
+        const [head, ...rest] = rows
+        if (!head) return ['is empty']
+        const odd = rest.filter((r) => r.length !== head.length)
+        if (odd.length) out.push(`has ${odd.length} rows with another number of columns than the header (${few(odd.map((r) => String(r[0]).slice(0, 40)), 4)})`)
+        if (!BLANK.test(about) && head.length > 1) out.push(...gaps(head, rest, 0))
+      }
+    }
+    if (ext === 'xlsx' && twin) {
+      const was = book(twin), now = book(file)
+      if (was && now) {
+        const gone = was.sheets.filter((s) => !now.sheets.includes(s))
+        if (gone.length) out.push(`lost the sheet ${few(gone, 4)}`)
+        if (now.formulas < was.formulas) out.push(`has ${now.formulas || 'no'} formulas, the original has ${was.formulas}`)
+      }
+    }
+  } catch {}
+  return out.slice(0, 5)
+}
+
+// Files that a text names. Names may hold spaces, so the longest one that really exists counts.
+const END = /\.(?:csv|tsv|xlsx|json|db|sqlite3?|parquet|log|txt|mbox|gz|xml)(?![\w])(?!\.\w)/gi
+function named(text, folder) {
+  const out = new Set()
+  for (const m of text.matchAll(END)) {
+    const words = text.slice(Math.max(0, m.index - 160), m.index + m[0].length).split('\n').at(-1).split(' ').slice(-9)
+    for (let i = 0; i < words.length; i++) {
+      const name = words.slice(i).join(' ').replace(/^["'`“‘(\[<*_]+/, '')
+      try {
+        const file = path.resolve(folder, name)
+        if (fs.statSync(file).isFile()) { out.add(file); break }
+      } catch {}
+    }
+  }
+  return [...out]
+}
+const twin = (file, text, folder) => named(text, folder).find((x) => base(x) === base(file) && path.resolve(x) !== path.resolve(file)) || ''
+function rows(file) {
+  const ext = path.extname(file).toLowerCase()
+  if (/^\.(?:db|sqlite3?|parquet|gz)$/.test(ext)) return Infinity
+  if (ext === '.xlsx') return book(file)?.rows || 0
+  if (fs.statSync(file).size > 3e6) return Infinity
+  return fs.readFileSync(file, 'utf8').split('\n').length
+}
+// Large tables that this part of the request is about and that no program has ever opened.
+// Whoever adds up three hundred lines by looking at them gets a number, but not the right one.
+function byEye(messages, about, file, folder) {
+  const calls = messages.flatMap((m) => m.tool_calls || []), said = new Map(messages.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, typeof m.content === 'string' ? m.content : JSON.stringify(m.content)]))
+  const ran = calls.filter((c) => /^(?:run_python|pwsh|bash|sql_query|query_database|inspect_table|analyze_data)$/.test(c.function?.name) || (c.function?.name === 'doc_analytics' && /"(?:sql|query|sql_query)"/.test(c.function.arguments || ''))).filter((c) => said.has(c.id) && !/^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(said.get(c.id))).map((c) => {
+    let more = ''
+    const f = /"file"\s*:\s*"((?:[^"\\]|\\.)+\.py)"/.exec(c.function.arguments || '')
+    if (f) try { more = fs.readFileSync(path.resolve(folder, JSON.parse(`"${f[1]}"`)), 'utf8') } catch {}
+    return ((c.function.arguments || '') + more).toLowerCase()
+  })
+  return named(about, folder).filter((x) => path.resolve(x) !== path.resolve(file) && base(x) !== base(file)).filter((x) => {
+    try { if (rows(x) <= 40) return false } catch { return false }
+    const name = base(x), ext = path.extname(x).toLowerCase()
+    return !ran.some((c) => c.includes(name) || c.includes('*' + ext) || c.includes(`endswith("${ext}`) || c.includes(`endswith(\\"${ext}`) || c.includes(`endswith('${ext}`))
+  })
+}
+module.exports = { defects, kind, unzip, book, named, twin, byEye, split, few }

@@ -1252,7 +1252,7 @@ class Bridge {
               ? (proseText) =>
                   (mode === 'work'
                     ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder) +
-                      require('./final-check.cjs').notice(body.messages, activeFolder, proseText)
+                      require('./final-check.cjs').notice(body.messages, activeFolder, proseText, liveTurn)
                     : '') + require('./worked-out.cjs').correct(proseText, stepQuestion)
               : null,
           current,
@@ -1294,6 +1294,8 @@ class Bridge {
           ask: stepQuestion, messages: body.messages, folder: mode === 'work' ? activeFolder : '',
           unknown: name ? `I found nothing under the name "${name}". This is only the closest match, and it may be about something else:` : '',
         })), (k) => (this.problems = [...(this.problems || []).slice(-49), 'false ' + k]))
+        // People do not write with long dashes everywhere. What stands in a file or was asked for stays as it is.
+        upstream = require('./dashes.cjs').guard(upstream, body.messages)
       }
       if (brief?.url && !body.tools?.length && mime.includes('text/event-stream')) {
         this.stats.webSummary = true

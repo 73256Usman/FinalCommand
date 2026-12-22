@@ -120,7 +120,9 @@ function track(state, messages) {
       const loops = (state.loops ??= new Map())
       if (count === 1 && mutation(c) && !unchanged(results.get(c.id))) loops.clear()
       loops.set(key, 1 + (loops.get(key) || 0))
-      if ((!isPure && loops.get(key) >= 5) || state.stalled) {
+      // The same step with the same error will not go well the fourth time either.
+      const said = results.get(c.id)?.content, bad = /"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error":/i.test(typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join(''))
+      if ((!isPure && loops.get(key) >= (bad ? 3 : 5)) || state.stalled) {
         state.limited = true
         return true
       }

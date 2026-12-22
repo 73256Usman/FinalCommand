@@ -135,6 +135,35 @@ def inside(path):
     return f" ({said[:900]})" if said else ""
 
 
+def _content(path):
+    """Sheets and formulas of a workbook, without the time that openpyxl needs for a large one."""
+    import zipfile
+
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        sheets = re.findall(r'<sheet\b[^>]*\bname="([^"]*)"', z.read("xl/workbook.xml").decode("utf-8", "replace"))
+        formulas = sum(len(re.findall(rb"<f[\s>/]", z.read(n))) for n in names if re.match(r"xl/worksheets/[^/]+\.xml$", n) and z.getinfo(n).file_size < 60 << 20)
+        charts = sum(1 for n in names if re.search(r"charts/chart\d*\.xml$", n))
+    return sheets, formulas, charts
+
+
+def lost(old, new):
+    """What a workbook had before the script changed it and does not have any more."""
+    try:
+        (sheets, formulas, charts), (now, left, shown) = _content(old), _content(new)
+    except Exception:
+        return ""
+    gone = [s for s in sheets if s not in now]
+    said = [f"the sheet {', '.join(gone[:4])}"] if gone else []
+    if left < formulas:
+        said.append(f"{formulas - left} of its {formulas} formulas")
+    if shown < charts:
+        said.append(f"{charts - shown} chart")
+    if not said:
+        return ""
+    return f" (LOST {' and '.join(said)}. pandas writes a new workbook. To change an existing one: wb = openpyxl.load_workbook(path), set the cells, wb.save(path). The old file is in workspace_undo.)"
+
+
 def _called(line, name, scope):
     """The function that the line wanted to call, found without calling anything."""
     for chain in re.findall(r"([A-Za-z_][\w.]*)\s*\(", line):
@@ -201,6 +230,13 @@ def help_for(error, line, scope):
         what = getattr(where, "__name__", None) or type(where).__name__
         if names:
             out.append(f"  {what} has no {wanted}. It has: " + ", ".join((near + rest)[:40]) + (f" and {len(names) - 40} more" if len(names) > 40 else ""))
+    kinds = r"(?i)\.(?:docx|pdf|xlsx|pptx|eml|odt|ods|odp|epub|rtf|xls|png|jpe?g)\b"
+    if isinstance(error, (UnicodeDecodeError, SyntaxError)) or type(error).__name__ in ("ParserError", "BadZipFile", "PackageNotFoundError", "InvalidFileException"):
+        near = line + " ".join(str(v) for k, v in scope.items() if k in line and isinstance(v, (str, os.PathLike)))
+        if isinstance(error, UnicodeDecodeError) and (re.search(kinds, near) or error.object[:4] in (b"PK\x03\x04", b"%PDF")):
+            out.append("  This file is no plain text. from read_any import text; text(path) gives the text of any PDF, Word, Excel, slides or mail file.")
+        elif isinstance(error, UnicodeDecodeError):
+            out.append("  This file has another encoding. from read_any import text; text(path) reads it, or open it with encoding='cp1252'.")
     if isinstance(error, (KeyError, IndexError)):
         for name in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line)):
             value = scope.get(name)

@@ -179,6 +179,47 @@ def convert(src, out, exe):
     return got
 
 
+def merge(files, out, exe):
+    """Several files become one. Each one starts on a new page in a PDF."""
+    to = out.suffix.lower()
+    if to != ".pdf":
+        kinds = {f.suffix.lower() for f in files}
+        if len(kinds) > 1 or not kinds <= {".md", ".markdown", ".docx", ".html", ".htm", ".odt", ".rtf", ".txt"}:
+            return {"error": "Several files become one .docx, .md or .html only when all of them are of the same kind of text file. A .pdf can be made from any mix. Nothing was written."}
+        out.parent.mkdir(parents=True, exist_ok=True)
+        p = subprocess.run([str(exe), *map(str, files), "--file-scope", "-s", "--resource-path", os.pathsep.join(dict.fromkeys(str(f.parent) for f in files)), "-o", str(out)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        if p.returncode:
+            return {"error": (p.stderr or "pandoc failed")[:800]}
+        if to == ".docx":
+            _dress(out)
+        return {"converted": str(out), "files": [f.name for f in files], "bytes": out.stat().st_size, **counts(out)}
+    from concurrent.futures import ThreadPoolExecutor
+
+    from pypdf import PdfWriter
+
+    with tempfile.TemporaryDirectory(prefix="fc-pdf-", ignore_cleanup_errors=True) as tmp:
+        def one(item):
+            n, f = item
+            if f.suffix.lower() == ".pdf":
+                return {"converted": str(f)}
+            return convert(f, Path(tmp) / f"{n}.pdf", exe)
+
+        with ThreadPoolExecutor(3) as pool:
+            made = list(pool.map(one, enumerate(files)))
+        bad = [f"{f.name}: {m['error']}" for f, m in zip(files, made) if m.get("error")]
+        if bad:
+            return {"error": "Nothing was written. " + " ".join(bad)[:800]}
+        writer, starts = PdfWriter(), {}
+        for f, m in zip(files, made):
+            starts[f.name] = len(writer.pages) + 1
+            writer.append(m["converted"], outline_item=f.stem)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        writer.write(str(out))
+        writer.close()
+    lost = [x for m in made for x in m.get("missingPictures", [])]
+    return {"converted": str(out), "firstPageOf": starts, "bytes": out.stat().st_size, **counts(out), **({"missingPictures": lost} if lost else {})}
+
+
 def _dress(path):
     """Tables with lines and a header, as a person would make them. Pandoc leaves them bare."""
     import docx
@@ -241,6 +282,10 @@ def slides(req, base):
         return {"error": 'outputPath and non-empty slides array are required. Example: slides=[{"title":"Summary","bullets":["Point 1","Point 2"],"image":"chart.png"}]'}
     specs = [s if isinstance(s, dict) else {"title": str(s)} for s in specs]
     out = Path(raw)
+    if out.suffix.lower() == ".pdf":
+        return {"error": f"build_slides makes PowerPoint files, so {out.name} was not written. For a PDF write the text as .md or .docx and use convert_doc, which also joins several files into one PDF."}
+    if out.suffix.lower() != ".pptx":
+        out = out.with_name(out.name + ".pptx") if out.suffix.lower() not in (".ppt", ".odp", ".key") else out.with_suffix(".pptx")
     find = lambda f: next((p for p in (Path(str(f)), Path(base) / str(f), out.parent / str(f)) if p.is_file()), None)
     pictures = []
     for i, s in enumerate(specs):

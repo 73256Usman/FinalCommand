@@ -252,7 +252,7 @@ function register(ctx, defineTool) {
     defineTool({
       name: 'run_python',
       description:
-        'Run Python code or a .py file directly with the bundled portable Python 3.13 runtime (UTF-8, pandas, numpy, scipy, sympy, duckdb, dpkt, pefile, pytest, ruff). Preferred over pwsh for scripts, math/physics/finance calculations, and log/PCAP/binary analysis. Use write/edit (not run_python) to create or edit project files.',
+        'Run Python code or a .py file directly with the bundled portable Python 3.13 runtime (UTF-8, pandas, numpy, scipy, sympy, duckdb, dpkt, pefile, pytest, ruff). from read_any import text; text(path) gives the text of any PDF, Word, Excel, slides, mail or scan. Preferred over pwsh for scripts, math/physics/finance calculations, and log/PCAP/binary analysis. Use write/edit (not run_python) to create or edit project files.',
       parameters: {
         code: { type: 'string', description: 'Inline Python source code to execute (mutually exclusive with file).' },
         file: { type: 'string', description: 'Path to an existing .py file to execute.' },
@@ -563,11 +563,11 @@ function register(ctx, defineTool) {
     defineTool({
       name: 'doc_analytics',
       description:
-        'Cross-domain analytics, writing & planning workbench: sql_query (DuckDB SQL over CSV/Parquet/JSON/Excel), extract_doc (all text of a PDF/DOCX/PPTX/XLSX, scans too; for long ones use find or pages), convert_doc (pandoc MD/DOCX/HTML/LaTeX/EPUB & PDF), build_spreadsheet (styled .xlsx with formulas), build_slides (.pptx deck), plan_tracker (persistent SQLite multi-step plans in data/plans.db).',
+        'Cross-domain analytics, writing & planning workbench: sql_query (DuckDB SQL over CSV/Parquet/JSON/Excel), extract_doc (all text of a PDF/DOCX/PPTX/XLSX, scans too; for long ones use find or pages), convert_doc (pandoc MD/DOCX/HTML/LaTeX/EPUB & PDF, also several files into one), build_spreadsheet (styled .xlsx with formulas), build_slides (.pptx deck), plan_tracker (persistent SQLite multi-step plans in data/plans.db).',
       parameters: {
         action: string('One of: sql_query, extract_doc, convert_doc, build_spreadsheet, build_slides, plan_tracker.'),
         sql: string('DuckDB SQL query for sql_query.', false),
-        file: string('Input file path for extract_doc or convert_doc.', false),
+        file: string('Input file path for extract_doc or convert_doc. For convert_doc also several, such as letters/*.docx or a.md|b.md, to make one file.', false),
         find: string('For extract_doc: words or phrases separated by commas. Gives every place with its page and sentence.', false),
         pages: string('For extract_doc: pages, slides or sheets to read in full, for example "3" or "10-20".', false),
         outputPath: string('Output file path for convert_doc, build_spreadsheet, or build_slides.', false),

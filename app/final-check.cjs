@@ -107,7 +107,7 @@ function unproven(now, known) {
   return [...new Set(found)].slice(0, 8)
 }
 // For the person: a renamed word that is still in a changed file. A fact, not a judgement.
-function notice(messages, folder, said = '') {
+function notice(messages, folder, said = '', turn = null) {
   const done = folder && work(messages, folder)
   if (!done) return ''
   const open = actions.unfinished(said, done.failed) || actions.refused(said, done.tries)
@@ -118,7 +118,22 @@ function notice(messages, folder, said = '') {
     for (const { words, rows, name } of leftovers(file, now, pairs, folder))
       if (!/\d/.test(words) && rows.length <= 5) seen.add(`"${words}" is still in ${name}: ` + rows.map((r) => '`' + r.trim().slice(0, 120).replaceAll('`', "'") + '`').join(', '))
   }
-  return seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') + open : open
+  return (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + still(done.ask, folder, turn)
+}
+// "All done" never stands alone when the app can see that a result is not in order.
+function still(ask, folder, turn) {
+  if (!turn) return ''
+  const wrong = require('./defects.cjs'), whole = require('./long-check.cjs').original(ask), out = []
+  for (const f of intel.requestedFiles(whole).slice(0, 40)) {
+    const file = path.resolve(folder, f)
+    if (!fs.existsSync(file) || !written(file, turn.at)) continue
+    const about = require('./long-check.cjs').about(whole, f).join('\n')
+    const bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder) })
+    const typed = require('./step-notes.cjs').typedNumbers(file, turn)
+    if (typed.length) bad.push(`holds ${typed.length > 1 ? 'numbers that were' : 'a number that was'} not calculated or found in a source: ${wrong.few(typed, 5)}`)
+    if (bad.length) out.push(`${f} ${bad.join(', and ')}`)
+  }
+  return out.length ? `\n\n> **Checked by the app, still open:** ${out.slice(0, 6).join('. ')}${out.length > 6 ? `. And ${out.length - 6} more files` : ''}.` : ''
 }
 function written(file, since) {
   try {
@@ -197,6 +212,16 @@ function question(messages, folder, turn, said = '') {
   if (strange.length) {
     turn.namesAsked = true
     return `In ${strange[0].name} these names stand in no message, file or tool result of this job: ${strange[0].names.slice(0, 20).join(', ')}. ${require('./step-notes.cjs').LOOK} Read the source completely with run_python, print the real names, and correct the file in the same script. If the source has no names for these rows, leave them empty. Only if they are wording of your own and no facts, reply only: OK`
+  }
+  // What is plainly wrong with a result: another kind of file than its name says, empty cells, lost formulas, typed numbers.
+  if (!turn.defectsAsked) {
+    const large = require('./long-check.cjs')
+    const files = [...new Set([...changed.keys(), ...intel.requestedFiles(ask).map((f) => path.resolve(folder, f))])].filter((f) => written(f, turn.at))
+    const found = files.map((f) => [path.relative(folder, f), large.facts(f, [ask], { ask, folder, turn })]).filter((x) => x[1])
+    if (found.length) {
+      turn.defectsAsked = true
+      return found.slice(0, 4).map(([f, s]) => `${f}:${s}`).join('\n') + '\nCorrect this now with a tool call, from the source. Only if the request wants it exactly like this, or the source has nothing more, reply only: OK' + again
+    }
   }
   // Reading back its own file proves nothing.
   const own = new Set(messages.flatMap((m) => m.tool_calls || []).filter((c) => changed.has(path.resolve(folder, String(parse(c.function?.arguments).file_path ?? '')))).map((c) => c.id))
@@ -362,7 +387,7 @@ async function checkLong(engine, body, sent, { folder, turn, signal, measure, ca
   const ask = start < 0 ? '' : large.original(typed(text(body.messages[start])))
   if (!large.isLong(ask)) return null
   const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
-  for await (const q of large.questions({ ask, folder, turn, signal })) {
+  for await (const q of large.questions({ ask, folder, turn, signal, messages: body.messages.slice(start) })) {
     const request = {
       ...body,
       messages: [

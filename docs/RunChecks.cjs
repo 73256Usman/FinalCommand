@@ -8,7 +8,7 @@ const fs = require('node:fs'),
   { spawn } = require('node:child_process')
 const root = path.resolve(__dirname, '..')
 const suites =
-  'BrowserChecks KindChecks OfficeChecks MoeChecks StepChecks AboutChecks AccessChecks Checks ArchiveChecks ContinuityChecks DeskChecks DoctorChecks DocumentChecks FeedbackChecks GitChecks HardwareChecks LibraryChecks ProjectPythonChecks ProtocolChecks QuantChecks RecordChecks ResearchChecks ResearchLabChecks ResilienceChecks RoutingChecks SetupChecks ScenarioChecks TaskChecks ToolGroupChecks TuningChecks JobNotesChecks LiveFactsChecks OutsideChecks PlacesChecks ActionChecks ClaimChecks TruthChecks WorkedOutChecks TurnChecks UsageChecks WorkChecks WorkPlanChecks Integration Regression'.split(
+  'DefectChecks BrowserChecks KindChecks OfficeChecks MoeChecks StepChecks AboutChecks AccessChecks Checks ArchiveChecks ContinuityChecks DeskChecks DoctorChecks DocumentChecks FeedbackChecks GitChecks HardwareChecks LibraryChecks ProjectPythonChecks ProtocolChecks QuantChecks RecordChecks ResearchChecks ResearchLabChecks ResilienceChecks RoutingChecks SetupChecks ScenarioChecks TaskChecks ToolGroupChecks TuningChecks JobNotesChecks LiveFactsChecks OutsideChecks PlacesChecks ActionChecks ClaimChecks TruthChecks WorkedOutChecks TurnChecks UsageChecks WorkChecks WorkPlanChecks Integration Regression'.split(
     ' ',
   )
 const args = process.argv.slice(2)

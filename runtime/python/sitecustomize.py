@@ -126,7 +126,7 @@ def _keep_files():
 
     temp = os.path.normcase(os.environ.get("TEMP") or keep)
     skip = {"node_modules", ".git", "__pycache__", ".venv"}
-    state = {"busy": False, "count": 0, "made": set(), "first": {}, "moves": []}
+    state = {"busy": False, "count": 0, "made": set(), "first": {}, "moves": [], "copies": {}}
 
     def ours(low):
         return low.startswith((temp, os.path.normcase(keep))) or bool(skip.intersection(low.split(os.sep)))
@@ -177,7 +177,8 @@ def _keep_files():
                 try:
                     import fc_seen
 
-                    inside = fc_seen.inside(path)
+                    before_it = state["copies"].get(os.path.normcase(path)) if path.lower().endswith((".xlsx", ".xlsm")) else None
+                    inside = (fc_seen.lost(before_it, path) if before_it else "") + fc_seen.inside(path)
                     looked += bool(inside)
                 except Exception:
                     pass
@@ -207,6 +208,7 @@ def _keep_files():
             f.write(json.dumps(entry) + "\n")
         state["count"] += 1
         state["made"].add(low)
+        state["copies"][low] = copy
 
     def hook(event, args):
         if event not in ("os.remove", "os.rename", "open", "os.mkdir", "os.rmdir", "_winapi.CopyFile2") or state["busy"]:

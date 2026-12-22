@@ -39,6 +39,17 @@ async function content(file, room, signal) {
   if (value.length <= room) return value
   return value.slice(0, room * 0.65) + `\n[… ${value.length - room} characters are left out here …]\n` + value.slice(-room * 0.35)
 }
+// What the app itself can see: a wrong kind of file, empty cells, lost formulas, typed numbers, tables that nothing ever counted.
+function facts(file, parts, { ask, folder, turn, messages }) {
+  const wrong = require('./defects.cjs'), out = []
+  const about = parts.join('\n'), bad = wrong.defects(file, { about, twin: wrong.twin(file, ask, folder) })
+  if (bad.length) out.push(`Checked by the app: this file ${bad.join('; it ')}.`)
+  const typed = require('./step-notes.cjs').typedNumbers(file, turn)
+  if (typed.length) out.push(`These numbers were typed by hand and no script has calculated them: ${wrong.few(typed, 12)}. Calculate them from the source with run_python and correct the file in the same script.`)
+  const eye = messages ? wrong.byEye(messages, about, file, folder) : []
+  if (eye.length) out.push(`No script has read ${wrong.few(eye.map((x) => path.relative(folder, x)), 4)} so far, so nothing in this file that depends on it is calculated. Read it with run_python, calculate, and correct the file in the same script.`)
+  return out.length ? '\n' + out.join('\n') : ''
+}
 const rows = (file, value) => (/\.(?:csv|tsv)$/i.test(file) ? ` It has ${Math.max(0, value.trim().split(/\r?\n/).length - 1)} rows under the header.` : '')
 const strange = (turn, folder, file) => {
   const notes = require('./step-notes.cjs'), found = turn.words ? notes.invented(turn, folder).find((x) => x.file === file) : null
@@ -56,7 +67,7 @@ async function holds(file, parts, signal) {
   return `\nIt really holds ${n || 'no'} picture${n === 1 ? '' : 's'} or charts${got.tables !== undefined ? ` and ${got.tables || 'no'} table${got.tables === 1 ? '' : 's'}` : ''}.` + (asks && !n ? ' The request speaks of one, so it is missing.' : '')
 }
 // The questions that are still open: one for each result file of this turn that was not checked in its present state.
-async function* questions({ ask, folder, turn, signal }) {
+async function* questions({ ask, folder, turn, signal, messages }) {
   const files = require('./harness-intel.cjs').requestedFiles(ask)
   const checked = (turn.checkedFiles ??= new Map())
   for (const f of files) {
@@ -73,7 +84,7 @@ async function* questions({ ask, folder, turn, signal }) {
     let value = ''
     try { value = await content(file, 7000, signal) } catch (e) { signal?.throwIfAborted(); value = `(cannot be opened: ${String(e.message).slice(0, 160)})` }
     if (!value.trim()) continue
-    yield { file: f, parts, value, facts: rows(file, value) + (await holds(file, parts, signal)) + strange(turn, folder, file) }
+    yield { file: f, parts, value, facts: rows(file, value) + (await holds(file, parts, signal)) + strange(turn, folder, file) + facts(file, parts, { ask, folder, turn, messages }) }
   }
 }
-module.exports = { isLong, original, about, content, questions, LONG }
+module.exports = { facts, isLong, original, about, content, questions, LONG }
