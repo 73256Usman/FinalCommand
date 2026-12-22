@@ -1,0 +1,165 @@
+/* The steps of an answer. Their light is the same white as the glow of the message box. Every icon has an outline (a), a part that moves while the step
+   runs (b) and a lit core (c). The drawings and names are in dsh-client-ui-primitives. */
+.fc-step-icon {
+  overflow: visible;
+  flex: none;
+  width: 18px !important;
+  height: 18px !important;
+  color: #9b9ca3;
+}
+.fc-step-icon .fc-b {
+  opacity: 0.78;
+}
+:is([data-variant], [data-process-activity]):hover .fc-step-icon {
+  color: #e4e5ea;
+}
+[data-variant][data-state='error'] .fc-step-icon {
+  color: #e59a9a;
+}
+:is([data-state='running'], [data-state='preparing'], [data-process-activity][data-closed='false']) .fc-step-icon {
+  color: var(--fc-accent);
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--fc-accent) 60%, transparent));
+}
+:is([data-state='running'], [data-state='preparing'], [data-process-activity][data-closed='false']) .fc-step-icon .fc-b {
+  opacity: 1;
+}
+body:not([data-ds-dark-theme]) .fc-step-icon {
+  color: #6b6c75;
+}
+body:not([data-ds-dark-theme]) :is([data-state='running'], [data-state='preparing'], [data-process-activity][data-closed='false']) .fc-step-icon {
+  color: var(--fc-accent);
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--fc-accent) 35%, transparent));
+}
+body:not([data-ds-dark-theme]) [data-variant][data-state='error'] .fc-step-icon {
+  color: #b23b3b;
+}
+/* A thin line of light leads from step to step. The row lets it and the glow out a little. */
+:is(.o3BgMG_row, .lcKema_row):is(.o3BgMG_row, .lcKema_row) {
+  overflow: clip;
+  overflow-clip-margin: 7px;
+}
+:is(.o3BgMG_leading, .lcKema_leading) {
+  position: relative;
+}
+:is(.o3BgMG_leading, .lcKema_leading)::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: calc(50% + 10px);
+  width: 1px;
+  height: 8px;
+  background: linear-gradient(to top, #9b9ca388, #9b9ca322);
+  pointer-events: none;
+}
+:is([data-state='running'], [data-state='preparing']) :is(.o3BgMG_leading, .lcKema_leading)::before {
+  background: linear-gradient(to top, var(--fc-accent), color-mix(in srgb, var(--fc-accent) 20%, transparent));
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* A step glides in while its icon draws itself. When it is done, the light goes out softly. */
+  [data-fc-arrive='step'],
+  [data-fc-arrive='stepFollow'] {
+    animation: fcStepGlide var(--fc-slow) var(--fc-in) backwards;
+  }
+  [data-fc-arrive] .fc-step-icon .fc-a {
+    stroke-dasharray: 1;
+    animation: fcStepDraw var(--fc-slow) var(--fc-in) backwards;
+  }
+  .fc-step-icon {
+    transition:
+      color var(--fc-slow) var(--fc-in),
+      filter var(--fc-slow) var(--fc-in);
+  }
+  .fc-step-icon :is(.fc-b, .fc-c) {
+    transform-box: view-box;
+    transform-origin: 50% 50%;
+    transition: opacity var(--fc-slow) var(--fc-in);
+  }
+  :is([data-state='running'], [data-state='preparing'], [data-process-activity][data-closed='false']) .fc-step-icon {
+    .fc-c {
+      animation: fcStepPulse 1.8s ease-in-out infinite;
+    }
+    .fc-b {
+      animation: fcStepBreathe 1.8s ease-in-out infinite;
+    }
+    &:is([data-kind='think'], [data-kind='tool']) .fc-b {
+      animation: fcStepTurn 3.6s linear infinite;
+    }
+    &[data-kind='search'] .fc-b {
+      transform-origin: 44% 44%;
+      animation: fcStepTurn 2.2s linear infinite;
+    }
+    &[data-kind='web'] .fc-b {
+      animation: fcStepGlobe 2.8s ease-in-out infinite;
+    }
+    &[data-kind='command'] .fc-b {
+      animation: fcStepCursor 1.1s steps(1) infinite;
+    }
+    &[data-kind='read'] .fc-b {
+      animation: fcStepScan 2s ease-in-out infinite;
+    }
+    &:is([data-kind='page'], [data-kind='write'], [data-kind='edit'], [data-kind='sheet'], [data-kind='app'], [data-kind='context']) .fc-b {
+      animation: fcStepFloat 1.8s ease-in-out infinite;
+    }
+    &[data-kind='data'] .fc-b {
+      transform-origin: 50% 70%;
+      animation: fcStepBars 1.6s ease-in-out infinite;
+    }
+  }
+}
+@keyframes fcStepGlide {
+  from {
+    opacity: 0;
+    translate: -4px 8px;
+  }
+}
+@keyframes fcStepDraw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes fcStepPulse {
+  50% {
+    opacity: 0.35;
+    scale: 0.7;
+  }
+}
+@keyframes fcStepBreathe {
+  50% {
+    opacity: 0.3;
+  }
+}
+@keyframes fcStepTurn {
+  to {
+    rotate: 360deg;
+  }
+}
+@keyframes fcStepGlobe {
+  50% {
+    scale: 0.15 1;
+  }
+}
+@keyframes fcStepCursor {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes fcStepScan {
+  0%,
+  100% {
+    translate: 0 -5px;
+  }
+  50% {
+    translate: 0 5px;
+  }
+}
+@keyframes fcStepFloat {
+  50% {
+    translate: 0 -1.4px;
+    opacity: 0.55;
+  }
+}
+@keyframes fcStepBars {
+  50% {
+    scale: 1 0.55;
+  }
+}
