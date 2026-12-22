@@ -182,6 +182,10 @@ def help_for(error, line, scope):
                     out.append(f"  It is called like this: {name if name != '__init__' else full.split('.')[-2]}{shown if len(shown) < 500 else shown[:500] + '…'}" + (f"  {says}" if says else ""))
                 except (TypeError, ValueError):
                     pass
+    if isinstance(error, ValueError):
+        found = re.match(r"(?:could not convert string to float|invalid literal for int\(\) with base 10): (.*)", str(error))
+        if found and re.search(r"\d", found[1]):
+            out.append("  The text holds a number with separators or words around it. Clean it first, for example: float(re.search(r'-?\\d[\\d,]*\\.?\\d*', text)[0].replace(',', ''))   (for 1.234,50 remove the points and turn the comma into a point)")
     wanted, where = None, None
     if isinstance(error, AttributeError) and getattr(error, "name", None):
         wanted, where = error.name, error.obj

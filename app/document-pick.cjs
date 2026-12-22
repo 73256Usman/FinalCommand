@@ -3,8 +3,10 @@
 // Of a long one it gets the passages that belong to the question, with their page.
 const COMMON = new Set('about after also and any are based can could did does document file for from give have how into its just list make more need our out page pages pdf please question say says should show tell than that the their them then there these they this those uploaded want was were what when where which who will with would you your'.split(' '))
 const stem = (w) => (w.length > 4 ? w.replace(/(?:ies|es|s|ing|ed|y)$/, '') : w)
-const words = (s) => (s.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}'-]*/gu) || []).map(stem)
-const keysOf = (q) => [...new Set((q.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}'-]*/gu) || []).filter((w) => w.length > 2 && !COMMON.has(w)).map(stem))].slice(0, 60)
+// "What's" and "the tenant's" are "what" and "tenant".
+const split = (s) => (s.toLowerCase().replaceAll('’', "'").match(/[\p{L}\p{N}][\p{L}\p{N}'-]*/gu) || []).map((w) => w.replace(/'(?:s|re|ll|ve|d|m)?$/, ''))
+const words = (s) => split(s).map(stem)
+const keysOf = (q) => [...new Set(split(q).filter((w) => w.length > 2 && !COMMON.has(w)).map(stem))].slice(0, 60)
 // Asks for the document as such, not for something in it.
 const WHOLE = /\b(?:summar\w*|overview|tl;?dr|gist|main (?:points|ideas?|topics?|findings)|key (?:points|takeaways|findings|facts)|takeaways|outline|review|audit|analy[sz]e|proof-?read|translate|rewrite|what(?:'s| is| does)? (?:this|it|the (?:file|document|pdf|report|paper|contract|book)) (?:about|say)|explain (?:this|the) (?:file|document|pdf|report|paper)|go (?:through|over)|read (?:this|it|the whole|all))\b/i
 
@@ -97,4 +99,4 @@ function room(question, tokens, small) {
   const big = Math.floor(tokens * 0.42 * 3.4)
   return WHOLE.test(question) || EVERY.test(question) ? big : Math.min(big, small)
 }
-module.exports = { pick, room, WHOLE, EVERY, keysOf }
+module.exports = { wordsOf: words, pick, room, WHOLE, EVERY, keysOf }

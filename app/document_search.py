@@ -14,7 +14,10 @@ import sys
 import time
 import zipfile
 
-KINDS = (".pdf", ".docx", ".xlsx", ".xlsm", ".pptx")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import document_kinds as more  # noqa: E402
+
+KINDS = (".pdf", ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", *more.SEARCHED)
 PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 SKIP = {"node_modules", ".git", "appdata", "$recycle.bin", "windows", "program files", "program files (x86)", "programdata", "system volume information"}
 
@@ -152,9 +155,11 @@ def sheets(path):
 
 def text(path, cache, seconds=0):
     info = os.stat(path)
-    key = hashlib.sha256(f"2|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
+    key = hashlib.sha256(f"3|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
     kept = os.path.join(cache, key + ".json")
     ext = os.path.splitext(path)[1].lower()
+    if ext in more.FRESH:
+        return more.READ[ext](path)
     parts = None
     try:
         with open(kept, encoding="utf-8") as f:
@@ -164,7 +169,7 @@ def text(path, cache, seconds=0):
             return parts
     except (OSError, ValueError):
         pass
-    parts = parts or (picture if ext in PICTURES else pdf if ext == ".pdf" else word if ext == ".docx" else slides if ext == ".pptx" else sheets)(path)
+    parts = parts or (picture if ext in PICTURES else more.READ[ext] if ext in more.READ else pdf if ext == ".pdf" else word if ext in (".docx", ".docm") else slides if ext in (".pptx", ".pptm") else sheets)(path)
     if ext == ".pdf" and seconds:
         left = scanned(path, parts, seconds)
         if left:
@@ -214,6 +219,9 @@ for i, path in enumerate(todo):
         out["left"] = len(todo) - i
         break
     try:
+        # The normal search already sees the words of a plain mail.
+        if path.lower().endswith((".eml", ".mbox")) and not more.encoded(path):
+            continue
         parts = text(path, cache)
     except Exception:
         out["unread"].append(path)

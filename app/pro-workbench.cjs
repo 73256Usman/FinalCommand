@@ -169,7 +169,7 @@ async function docAnalytics(args = {}, cwd, signal) {
   else if (['slides', 'pptx', 'deck', 'build_pptx', 'create_slides'].includes(action)) action = 'build_slides'
   else if (['plan', 'planner', 'todo', 'tasks', 'checklist'].includes(action)) action = 'plan_tracker'
   // A model that names a parameter as the action means the action that has this parameter.
-  else if (!KNOWN.has(action) && args.file && /\.(?:pdf|docx|pptx|xlsx|xlsm|png|jpe?g|webp|bmp|tiff?|md|txt)$/i.test(String(args.file)) && !args.query && !args.to) action = 'extract_doc'
+  else if (!KNOWN.has(action) && args.file && (require('./document-search.cjs').OPENS.test(String(args.file)) || /\.(?:png|jpe?g|webp|bmp|tiff?|md|txt)$/i.test(String(args.file))) && !args.query && !args.to) action = 'extract_doc'
   else if (!KNOWN.has(action) && args.query && /^\s*(?:select|with|describe|summarize|show)\b/i.test(String(args.query))) action = 'sql_query'
   if (action === 'plan_tracker') return planTracker(args)
   if (!['sql_query', 'extract_doc', 'convert_doc', 'build_spreadsheet', 'build_slides'].includes(action)) {
@@ -183,7 +183,7 @@ async function docAnalytics(args = {}, cwd, signal) {
       payload[k] = path.resolve(base, payload[k])
     }
   }
-  if (action === 'extract_doc' && /\.(?:pdf|docx|pptx|xlsx|xlsm|png|jpe?g|webp|bmp|tiff?)$/i.test(payload.file || '')) {
+  if (action === 'extract_doc' && (require('./document-search.cjs').OPENS.test(payload.file || '') || /\.(?:png|jpe?g|webp|bmp|tiff?)$/i.test(payload.file || ''))) {
     if (!fs.existsSync(payload.file)) return { error: `File not found: ${payload.file}` }
     try {
       return { document: await require('./document-search.cjs').view(payload.file, { pages: args.pages ?? args.page, find: args.find ?? args.query ?? args.search }, signal) }

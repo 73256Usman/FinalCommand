@@ -5,7 +5,21 @@ const { execFile } = require('node:child_process')
 const path = require('node:path')
 const root = path.resolve(__dirname, '..')
 const TESS = path.join(root, 'runtime', 'integrations', 'tessdata')
-const KINDS = /\.?(?:pdf|docx|xlsx|xlsm|pptx)\b/i
+const KINDS = /\.?(?:pdf|doc[xm]|xls[xm]?|ppt[xm]|eml|mbox|od[tsp]|epub|rtf)\b/i
+// Everything that is opened as text here. An archive or a database shows what is inside.
+const OPENS = /\.(?:pdf|doc[xm]|xls[xm]?|ppt[xm]|eml|mbox|od[tsp]|epub|rtf|zip|db3?|sqlite3?|parquet)$/i
+function opens(file) {
+  if (!OPENS.test(file)) return false
+  if (!/\.db3?$/i.test(file)) return true
+  // Many programs call their own files .db.
+  try {
+    const fs = require('node:fs'), fd = fs.openSync(file, 'r'), b = Buffer.alloc(15)
+    try { fs.readSync(fd, b, 0, 15, 0) } finally { fs.closeSync(fd) }
+    return b.toString('latin1') === 'SQLite format 3'
+  } catch {
+    return false
+  }
+}
 
 function search({ pattern, path: where, include }, cwd, signal) {
   // "*.py" asks for code. Documents are then of no interest.
@@ -57,8 +71,23 @@ const whole = (list) => list.map(({ place, text }) => (place === 'text' ? '' : `
 const unread = (left) => (left ? `\n${left} page${left > 1 ? 's are pictures and were' : ' is a picture and was'} not read in time. Open the file again to go on.\n` : '')
 // The text of one document for the read tool, or undefined for any other kind of file.
 function text(file, signal) {
-  if (!/\.(?:pdf|docx|xlsx|xlsm|pptx)$/i.test(file)) return
-  return parts(file, signal).then((r) => whole(r.list) + unread(r.left))
+  if (!opens(file)) return
+  return parts(file, signal).then((r) => {
+    const all = whole(r.list), pages = r.list.length
+    if (all.length < 60000) return all + unread(r.left)
+    // Reading a long document line by line fills the context before the job has begun.
+    return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + unread(r.left)
+  })
+}
+// The plain text of a document in a file, so that a script can work on all of it.
+function keep(file, all) {
+  const kept = path.join(process.env.DSH_HOME || path.join(root, 'data', 'harness'), 'cache', 'documents', path.basename(file) + '.txt')
+  try {
+    require('node:fs').writeFileSync(kept, all)
+    return kept
+  } catch {
+    return ''
+  }
 }
 const TOO_LONG = 14000
 // "3", "9-17", "1, 4 and 12" or the name of a sheet.
@@ -121,12 +150,7 @@ async function view(file, { pages, find } = {}, signal) {
   if (some) return `${top}\n\n${say(within)}`
   if (all.length <= TOO_LONG) return `${top}\n\n${all.trimEnd()}`
   // Too long for one look: the beginning, what stands where, and how to get the rest.
-  const kept = path.join(process.env.DSH_HOME || path.join(root, 'data', 'harness'), 'cache', 'documents', path.basename(file) + '.txt')
-  let saved = ''
-  try {
-    require('node:fs').writeFileSync(kept, all)
-    saved = kept
-  } catch {}
+  const saved = keep(file, all)
   const map = list.length > 1 ? list.slice(0, 150).map((p) => `${p.place}: ${opening(p.text, list)}`).join('\n') + (list.length > 150 ? `\nand ${list.length - 150} more` : '') : ''
   return [
     top,
@@ -151,4 +175,4 @@ function around(line, term) {
   const at = Math.max(0, line.toLowerCase().indexOf(term.toLowerCase().split(/\s+/)[0]) - 160)
   return (at ? '… ' : '') + line.slice(at, at + 400) + (at + 400 < line.length ? ' …' : '')
 }
-module.exports = { search, describe, text, parts, view }
+module.exports = { OPENS, opens, search, describe, text, parts, view }

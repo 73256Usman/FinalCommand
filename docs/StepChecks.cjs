@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-steps-'))
+const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-steps-')))
 process.env.DSH_HOME = path.join(home, 'home')
 const { annotate } = require('../app/step-notes.cjs')
 const { requestedFiles } = require('../app/harness-intel.cjs')
@@ -92,6 +92,42 @@ d = Document(); d.add_heading('Summary', 1); d.add_heading('Sales', 1); d.add_pa
   assert.ok(pick(pages.slice(0, 3), 'anything', 9000).full)
   assert.ok(room('which department is the lowest?', 32000, 9000) > room('what is the deposit?', 32000, 9000))
   pass('a long upload gives the passages that belong to the question')
+
+  // Long jobs: nothing saved, a file read piece by piece, a commit without a name
+  const goalsAsk = 'Read the papers and write out/a.csv, out/b.json and out/c.md.'
+  const looks = Array.from({ length: 15 }, (_, i) => ['read', { file_path: `papers/${i}.txt` }, 'some words'])
+  assert.match(last(chat(goalsAsk, ...looks)), /Still not saved: 15 steps have passed without the first of the 3 result files\. Open are: out\/a\.csv, out\/b\.json, out\/c\.md/)
+  const oneDone = last(chat(goalsAsk, ['write', { file_path: 'out/a.csv', content: 'x' }, 'Created file'], ...looks))
+  assert.match(oneDone, /without another of the 3.*Open are: out\/b\.json, out\/c\.md/)
+  assert.doesNotMatch(last(chat('Read the papers and tell me what they say', ...looks)), /Still not saved/)
+  assert.doesNotMatch(last(chat(goalsAsk, ...looks.slice(0, 14), ['run_python', { code: "open('out/b.json','w')" }, 'ok'])), /Still not saved/)
+  const piece = (offset) => ['read', { file_path: 'rules.pdf', offset, limit: 100 }, 'text']
+  assert.match(last(chat('What is the fee?', piece(101), piece(201), piece(301))), /read in 3 pieces.*grep.*extract_doc/)
+  assert.doesNotMatch(last(chat('What is the fee?', piece(1), piece(101), piece(201))), /pieces/)
+  assert.match(last(chat('Commit it', ['pwsh', { command: 'git commit -m x' }, 'Author identity unknown\n*** Please tell me who you are.'])), /Do not make one up.*git config user\.name/)
+  pass('unsaved work, piece by piece reading and a missing commit name are pointed out')
+
+  // A real PDF through the whole upload path, and a short question about it later
+  await L.runPython({ cwd: path.join(home, 'work'), code: `from fpdf import FPDF
+d = FPDF(); d.set_font('Helvetica', size=12)
+for i in range(40):
+    d.add_page(); d.cell(0, 10, f'House rules, page {i + 1}'); d.ln(); d.cell(0, 10, 'The hotline is 0800 5512, open from 7 to 19.' if i == 30 else 'Bicycles stay in the cellar. ' * 3)
+d.output('rules.pdf')` })
+  const uploads = require('../app/attachment-context.cjs')
+  const bytes = fs.readFileSync(path.join(home, 'work/rules.pdf'))
+  const ref = { name: 'rules.pdf', bytes: bytes.length, attachmentId: 'sha256:' + require('node:crypto').createHash('sha256').update(bytes).digest('hex') }
+  const stored = uploads.address(process.env.DSH_HOME, ref)
+  fs.mkdirSync(path.dirname(stored), { recursive: true })
+  fs.writeFileSync(stored, bytes)
+  const now = { current: true, question: 'which number do i call?', files: [ref], count: 1 }
+  const got = await uploads.gather(process.env.DSH_HOME, now, uploads.select(now), 32768)
+  assert.match(got.rows[0].document, /^40 pages$/)
+  assert.match(got.rows[0].text, /\[page 31\]\s+[^[]*0800 5512/)
+  const later = (question, distance = 2) => uploads.follow(process.env.DSH_HOME, { current: false, distance, question, files: [ref], count: 1 })
+  assert.ok(await later("and what's the hotline?"))
+  assert.equal(await later('what is the weather in Oslo tomorrow?'), undefined)
+  assert.equal(await later("and what's the hotline?", 30), undefined, 'an old upload is not opened again')
+  pass('an uploaded PDF is read with its pages, also for a short question later')
   console.log(`${n} checks passed.`)
 }
 main().finally(() => fs.rmSync(home, { recursive: true, force: true })).catch((e) => { console.error('FAIL', e); process.exitCode = 1 })

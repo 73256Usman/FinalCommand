@@ -29,7 +29,7 @@ function about(ask, file, max = 2200) {
 }
 async function content(file, room, signal) {
   const kind = path.extname(file).toLowerCase()
-  if (/^\.(?:pdf|docx|pptx|xlsx|xlsm)$/.test(kind)) {
+  if (require('./document-search.cjs').opens(file)) {
     const { list } = await require('./document-search.cjs').parts(file, signal)
     return list.map((p) => (p.place === 'text' ? '' : `[${p.place}]\n`) + p.text).join('\n\n').slice(0, room)
   }

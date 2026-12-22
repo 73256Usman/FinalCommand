@@ -46,15 +46,30 @@ function listing(said) {
   const rows = said.split(/\r?\n/).map((s) => s.trim()).filter((s) => /^[^<>|"*?]{1,240}\.\w{1,5}$/.test(s) && !/\s{2,}|^\w+:\s/.test(s))
   return rows.length >= 6 && rows.length <= 400 ? [...new Set(rows)] : null
 }
+const me = () => { try { return require('node:os').userInfo().username } catch { return 'user' } }
 const base = (s) => s.replace(/\\+/g, '/').split('/').at(-1).toLowerCase()
+
+// Result files that the request names, and which of them a step has worked on.
+const wanted = (messages, turn) => {
+  const ask = messages.findLast(person)
+  if (!ask) return []
+  const said = text(ask)
+  if (turn?.wanted?.said === said) return turn.wanted.files
+  const files = require('./harness-intel.cjs').requestedFiles(require('./long-check.cjs').original(said))
+  if (turn) turn.wanted = { said, files }
+  return files
+}
+const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
 
 function annotate(messages, turn) {
   const notes = turn ? (turn.notes ??= new Map()) : new Map()
   const seen = new Set(turn?.numbers || [])
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
   let lists = [], data = false, changed = false
+  const goals = wanted(messages, turn), saved = turn ? (turn.savedFiles ??= new Set()) : new Set(), pieces = new Map()
+  let since = 0
   const out = messages.map((m) => {
-    if (person(m)) lists = []
+    if (person(m)) (lists = []), (since = 0), pieces.clear()
     if (m.role === 'assistant') {
       // What a script holds was typed by the model, so it proves nothing. Its output does.
       return m
@@ -97,6 +112,25 @@ function annotate(messages, turn) {
         if (files) lists.push({ files, opened: new Set() })
       }
     }
+    if (f && !bad) {
+      const args = String(f.arguments || '').replace(/\\+/g, '/').toLowerCase()
+      const looks = /^(?:read|read_document|read_image|glob|grep|inspect_table|more_tools|todo_write)$/.test(f.name)
+      const made = looks ? [] : goals.filter((g) => !saved.has(g) && args.includes(base(g)))
+      if (made.length) (since = 0), made.forEach((g) => saved.add(g))
+      else since++
+      // Reading everything first loses it again: old results are shortened in a long job.
+      const open = goals.filter((g) => !saved.has(g))
+      if (goals.length >= 3 && open.length && since > 0 && since % 15 === 0)
+        note += `\nStill not saved: ${since} steps have passed without ${saved.size ? 'another' : 'the first'} of the ${goals.length} result files. Open are: ${few(open, 12)}. Older results get shortened in a long job, so finish and save one of them now from what you have, then go on with the next.`
+      if (f.name === 'read' && input.file_path && Number(input.offset) > 1) {
+        const key = base(String(input.file_path)), n = (pieces.get(key) || 0) + 1
+        pieces.set(key, n)
+        if (n === 3 || n === 8)
+          note += `\nThis file was read in ${n} pieces now. To find a place in it use grep with a word on this file${require('./document-search.cjs').OPENS.test(key) ? ', or doc_analytics extract_doc with find or pages' : ''}. To take the same facts from all of it use run_python.`
+      }
+    }
+    if (/Author identity unknown|unable to auto-detect email address/i.test(said))
+      note += `\nNo name for commits is set on this PC. Do not make one up. Use the Windows name, for this repository only: git config user.name "${me()}" and git config user.email "${me().replace(/[^\w.-]+/g, '.')}@localhost". Mention it in your reply, so that it can be changed.`
     if (turn) {
       // A note stays as it was when the model first saw it. That also keeps the prompt cache.
       if (notes.has(m.tool_call_id)) note = notes.get(m.tool_call_id)

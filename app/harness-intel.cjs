@@ -153,6 +153,10 @@ function requestedFiles(question) {
     const before = question.slice(Math.max(0, m.index - 200), m.index).split(/[.!?;:]\s|\n/).at(-1)
     if (/\b(?:do not|don['’]?t|dont|never|without|how (?:do|can|would|should|to))\b/i.test(before)) continue
     found.add(m[1])
+    // "Write a.csv, b.json (the totals) and c.md": one verb, several files.
+    const next = /(?:\s*\([^()\n]{0,160}\))?\s*(?:,|;|&|\band\b|\bplus\b)\s*(?:(?:and|also|a|an|the|then|as well as)\s+){0,3}[`"']?((?:[\w-]+[\\/])*[\w-]+\.(?!\d)[a-z]\w{1,4})\b[`"']?/iy
+    next.lastIndex = m.index + m[0].length + (/^[`"']/.test(question.slice(m.index + m[0].length)) ? 1 : 0)
+    for (let more; (more = next.exec(question)); ) found.add(more[1])
   }
   return [...found].slice(0, 60)
 }

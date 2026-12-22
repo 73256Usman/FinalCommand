@@ -415,7 +415,7 @@ class Bridge {
       const frame = !compress && session ? body.fc_session : null
       delete body.fc_session
       const attachments = require('./attachment-context.cjs')
-      const selected = attachments.select(frame, o.mode)
+      const selected = attachments.select(frame, o.mode) || (await attachments.follow(this.home, frame, signal))
       const reviewing =
         o.mode !== 'work' &&
         selected?.review &&

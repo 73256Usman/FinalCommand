@@ -3,7 +3,7 @@ const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto')
 const MiB = 1024 * 1024
-const DOCUMENT = /\.(?:pdf|docx|pptx|xlsx|xlsm)$/i
+const { OPENS: DOCUMENT } = require('./document-search.cjs')
 const escape = (s) => JSON.stringify(s).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
 const cleaned = (s) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ')
 function decode(b) {
@@ -189,6 +189,24 @@ function select(frame, mode = 'chat') {
     )
   if (!frame.current && !refers && actions) return
   return { question: q, review: mode !== 'work' && !actions, previous: !frame.current }
+}
+const DOING = new Set('write put make create save add give send build turn convert export show find check look search count sum calculate compare explain file csv table excel word sheet chart list report'.split(' '))
+// "And what is the hotline?" two messages after the upload names no file. It belongs to the
+// document when the words of the question stand in it. The tools stay, since this is a guess.
+async function follow(home, frame, signal) {
+  if (!frame?.files?.length || frame.current || !(frame.distance > 0 && frame.distance <= 8)) return
+  const picker = require('./document-pick.cjs')
+  const keys = picker.keysOf(frame.question || '').filter((k) => !DOING.has(k)).slice(0, 12)
+  if (!keys.length) return
+  const files = []
+  for (const ref of frame.files.slice(0, 12)) {
+    if (!DOCUMENT.test(ref?.name || '')) continue
+    const data = await snapshot(home, ref, 16 * MiB, signal)
+    if (!data.list) continue
+    const all = new Set(picker.wordsOf(data.list.map((p) => p.text).join('\n')))
+    if (keys.filter((k) => all.has(k)).length >= keys.length * 0.6) files.push(ref)
+  }
+  if (files.length) return { question: frame.question, review: false, previous: true }
 }
 async function gather(home, frame, choice, capacity, signal) {
   const refs = frame.files.slice(0, 64),
@@ -381,4 +399,5 @@ function insert(body, frame, choice, data) {
         : [{ type: 'text', text: quoted }, ...last.content]
   }
 }
-module.exports = { select, gather, reference, insert, organize, decode, terms, excerpts, snapshot, address }
+module.exports = {
+  follow, select, gather, reference, insert, organize, decode, terms, excerpts, snapshot, address }
