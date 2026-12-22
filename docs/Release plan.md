@@ -11,6 +11,8 @@ Cover as many workflows, tasks and professional fields as possible, with the few
 3. **Every tool stays reachable, but only the needed ones are shown.** This gives many capabilities without spending tokens on all of them.
 4. **Every change is measured** with `docs/RealModelBench.cjs`: jobs solved first, then tool errors, tokens and time.
 
+The features, the tools in depth, long jobs, the screens and the order of work are in [Feature and design plan](Feature%20and%20design%20plan.md).
+
 ## Version 1 scope and installation (decided 2026-12-21)
 
 - Version 1 supports Windows only. macOS comes later.
