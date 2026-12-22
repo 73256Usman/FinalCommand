@@ -146,7 +146,75 @@ def _picture(path):
         return size
 
 
-_LOOK = {".xlsx": _sheet, ".docx": _word, ".pptx": _slides, ".pdf": _pages, ".csv": _table, ".tsv": _table, ".json": _json, ".png": _picture, ".jpg": _picture, ".jpeg": _picture}
+def _calendar(path):
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        text = re.sub(r"\r?\n[ \t]", "", f.read(4 << 20))
+    said = []
+    for part in text.split("BEGIN:VEVENT")[1:]:
+        day, title = re.search(r"(?m)^DTSTART[^:\n]*:(\S+)", part), re.search(r"(?m)^SUMMARY[^:\n]*:(.*)", part)
+        said.append(f"{day[1] if day else 'NO start'} {_cut(title[1].strip() if title else 'NO title', 40)}")
+    if not said:
+        return "NO entries"
+    odd = [k for k in ("BEGIN:VCALENDAR", "VERSION:", "PRODID:", "UID:", "DTSTAMP:", "END:VCALENDAR") if k not in text]
+    return f"{len(said)} {'entry' if len(said) == 1 else 'entries'}: " + "; ".join(said[:14]) + (f" and {len(said) - 14} more" if len(said) > 14 else "") + (f"; {', '.join(odd)} is missing, so many calendars refuse it" if odd else "")
+
+
+def _page(path):
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        text = f.read(8 << 20)
+    bare = re.sub(r"(?s)<(script|style)\b.*?</\1>|<!--.*?-->", " ", text)
+    tables = [len(re.findall(r"<tr\b", t)) for t in re.findall(r"(?is)<table\b.*?</table>", bare)]
+    lost = []
+    for link in dict.fromkeys(re.findall(r"(?i)<(?:img|script|link|source|video|audio|iframe)\b[^>]*?\b(?:src|href)\s*=\s*[\"']([^\"'#?]+)", text)):
+        from urllib.parse import unquote
+
+        if not re.match(r"(?i)[a-z][a-z0-9+.-]*:|//|/", link) and "{" not in link and not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(path)), unquote(link))):
+            lost.append(link)
+    said = [f"{len(tables)} table{'s' if len(tables) != 1 else ''}" + (f" with {', '.join(map(str, tables[:6]))} rows" if tables else ""), f"{len(re.findall(r'(?i)<(?:img|svg|canvas)', bare))} pictures"]
+    if lost:
+        said.append(f"NOT there: {', '.join(lost[:5])}, which the page needs beside it")
+    return "; ".join(said)
+
+
+_TOOLS = {
+    ".pptx": ("PowerPoint file", "from pptx import Presentation; p = Presentation(); s = p.slides.add_slide(p.slide_layouts[5]); s.shapes.title.text = '…'; s.shapes.add_picture(…); p.save(path)"),
+    ".docx": ("Word file", "from docx import Document; d = Document(); d.add_heading('…'); d.add_paragraph('…'); d.save(path)"),
+    ".xlsx": ("Excel file", "import openpyxl; wb = openpyxl.Workbook(); wb.active.append([…]); wb.save(path)"),
+    ".pdf": ("PDF", "from fpdf import FPDF; p = FPDF(); p.add_page(); p.set_font('Helvetica', size=12); p.multi_cell(0, 6, '…'); p.output(path)"),
+    ".png": ("picture", "from PIL import Image, or plt.savefig(path)"),
+    ".jpg": ("picture", "from PIL import Image, or plt.savefig(path)"),
+}
+
+
+def what_is(data):
+    """What the first bytes of a file say about it."""
+    if data[:15] == b"SQLite format 3":
+        return "an SQLite database"
+    for head, name in ((b"%PDF", "a PDF"), (b"PK\x03\x04", "a zip or Office file"), (b"\x89PNG", "a PNG picture"), (b"\xff\xd8\xff", "a JPG picture"), (b"GIF8", "a GIF picture"), (b"\x1f\x8b", "a gzip file"), (b"Rar!", "a RAR archive"), (b"7z\xbc\xaf", "a 7z archive"), (b"MZ", "a Windows program"), (b"PAR1", "a parquet table"), (b"\xd0\xcf\x11\xe0", "an old Office file")):
+        if data.startswith(head):
+            return name
+    if re.match(rb"(?is)\s*(?:<!doctype html|<html|<body|<h1|<div)", data):
+        return "a web page (HTML text)"
+    if b"\0" in data[:2000]:
+        return ""
+    return "plain text" if data.strip() else "empty"
+
+
+def _really(path, error):
+    """The reason in plain words why a new file cannot be opened, and how such a file is made."""
+    kind = os.path.splitext(path)[1].lower().replace(".jpeg", ".jpg")
+    with open(path, "rb") as f:
+        real = what_is(f.read(2048))
+    want, how = _TOOLS.get(kind, ("", ""))
+    if want and real:
+        own = {".pdf": "a PDF", ".png": "a PNG picture", ".jpg": "a JPG picture"}.get(kind, "a zip or Office file")
+        if real != own:
+            return f"NOT a {want} but {real}, so nobody can open it. The library for it is installed: {how}"
+        return f"a damaged {want}: {_cut(error, 120)}"
+    return f"cannot be opened: {_cut(error, 120)}"
+
+
+_LOOK = {".ics": _calendar, ".html": _page, ".htm": _page, ".xlsx": _sheet, ".docx": _word, ".pptx": _slides, ".pdf": _pages, ".csv": _table, ".tsv": _table, ".json": _json, ".png": _picture, ".jpg": _picture, ".jpeg": _picture}
 
 
 def inside(path):
@@ -157,7 +225,7 @@ def inside(path):
     try:
         said = look(path)
     except Exception as error:
-        return f" (cannot be opened: {_cut(error, 120)})"
+        return f" ({_really(path, error)})"
     return f" ({said[:900]})" if said else ""
 
 
@@ -412,6 +480,24 @@ def _elsewhere(name):
     return [f"  There is no folder {folder} and no file of that name in the project."]
 
 
+_BYTES = "  A database that came as bytes, for example out of a zip: con = sqlite3.connect(':memory:'); con.deserialize(data)   Then con.execute('SELECT name, sql FROM sqlite_master').fetchall() lists its tables."
+
+
+def _database(error, line, scope):
+    """sqlite3 or duckdb was given the content of a file, or something else than a path."""
+    if not re.search(r"(?i)sqlite|connect|execut|duckdb", line):
+        return []
+    for name in dict.fromkeys(re.findall(r"[A-Za-z_]\w*", line)):
+        value = scope.get(name)
+        if hasattr(value, "getvalue"):
+            value = value.getvalue()
+        if isinstance(value, str) and value.startswith("SQLite format 3") or isinstance(value, (bytes, bytearray, memoryview)) and bytes(value[:15]) == b"SQLite format 3":
+            return [_BYTES]
+        if type(value).__name__ == "ZipExtFile":
+            return [_BYTES.replace("con = ", f"data = {name}.read(); con = ", 1)]
+    return []
+
+
 def help_for(error, line, scope):
     """How the failed function is really called, or which names the object really has."""
     import difflib
@@ -435,6 +521,9 @@ def help_for(error, line, scope):
         found = re.match(r"(?:could not convert string to float|invalid literal for int\(\) with base 10): (.*)", str(error))
         if found and re.search(r"\d", found[1]):
             out.append("  The text holds a number with separators or words around it. Clean it first, for example: float(re.search(r'-?\\d[\\d,]*\\.?\\d*', text)[0].replace(',', ''))   (for 1.234,50 remove the points and turn the comma into a point)")
+    out += _database(error, line, scope)
+    if isinstance(error, (TypeError, ValueError)) and re.search(r"\bdict\(\s*zip\(", line):
+        out.append("  dict(zip(rows)) needs two lists. For rows of pairs write dict(rows).")
     if isinstance(error, FileNotFoundError) and error.filename:
         out += _elsewhere(os.fsdecode(error.filename))
     wanted, where = None, None
@@ -457,6 +546,9 @@ def help_for(error, line, scope):
         near = line + " ".join(str(v) for k, v in scope.items() if k in line and isinstance(v, (str, os.PathLike)))
         if isinstance(error, UnicodeDecodeError) and (re.search(kinds, near) or error.object[:4] in (b"PK\x03\x04", b"%PDF")):
             out.append("  This file is no plain text. from read_any import text; text(path) gives the text of any PDF, Word, Excel, slides or mail file.")
+        elif isinstance(error, UnicodeDecodeError) and what_is(error.object[:4096]) not in ("plain text", "a web page (HTML text)"):
+            real = what_is(error.object[:4096])
+            out.append(f"  These bytes are {real or 'a program format'} and no text, so no encoding helps." + (_BYTES if real == "an SQLite database" else ""))
         elif isinstance(error, UnicodeDecodeError):
             out.append("  This file has another encoding. from read_any import text; text(path) reads it, or open it with encoding='cp1252'.")
     if isinstance(error, (KeyError, IndexError)):

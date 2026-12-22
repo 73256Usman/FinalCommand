@@ -6,7 +6,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PANDOC = HERE.parent / "tools" / "pandoc.exe"
-KINDS = {".docx": "Word file", ".pdf": "PDF", ".xlsx": "Excel file"}
+KINDS = {".docx": "Word file", ".pdf": "PDF", ".xlsx": "Excel file", ".pptx": "PowerPoint file"}
 COMMANDS = ("pandoc", "soffice", "libreoffice", "docx2pdf")
 
 
@@ -69,13 +69,13 @@ def mend(path):
                 return ""
         else:
             src, form = _source(text, tmp)
-            middle = out if kind == ".docx" else Path(tmp) / "page.html"
-            p = subprocess.run([str(PANDOC), str(src), "-f", form, *(["-s", "--metadata", "pagetitle=" + path.stem] if kind == ".pdf" else []), "-o", str(middle)], capture_output=True, timeout=60)
+            middle = out if kind in (".docx", ".pptx") else Path(tmp) / "page.html"
+            p = subprocess.run([str(PANDOC), str(src), "-f", form, "--resource-path", os.pathsep.join([str(path.parent), os.getcwd()]), *(["-s", "--metadata", "pagetitle=" + path.stem] if kind == ".pdf" else []), "-o", str(middle)], capture_output=True, timeout=60)
             if p.returncode:
                 return ""
             if kind == ".docx":
                 fc_office._dress(out)
-            elif fc_office.convert(middle, out, PANDOC).get("error"):
+            elif kind == ".pdf" and fc_office.convert(middle, out, PANDOC).get("error"):
                 return ""
         path.write_bytes(out.read_bytes())
     return f"the script wrote plain text under this name, the app made a real {KINDS[kind]} of it"

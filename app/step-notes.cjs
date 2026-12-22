@@ -118,7 +118,13 @@ function typedNumbers(file, turn, code = null) {
   const loose = code || turn.loose
   if (!loose?.size) return []
   const seen = turn.numbers || new Set()
-  return [...new Set(claims(content(file)).filter(([, n, d, u]) => loose.has(n) && !known(n, d, seen, u)).map(([s]) => s))]
+  const value = content(file)
+  const odd = claims(value).filter(([, n, d, u]) => loose.has(n) && !known(n, d, seen, u))
+  if (!odd.length) return []
+  // "Three months' rent" beside the rent: a small multiple of a proven number in the same row is right as it stands.
+  const lines = value.split('\n').map((l) => claims(l).map(([, n]) => n))
+  const multiple = (n) => lines.filter((l) => l.includes(n)).every((l) => l.some((x) => x !== n && x > 0 && seen.has(x) && Number.isInteger(Number((n / x).toFixed(9))) && n / x <= 12))
+  return [...new Set(odd.filter(([, n]) => !(n >= 1 && multiple(n))).map(([s]) => s))]
 }
 // The text of every value in a script. Calls and names of variables are no statements.
 const literals = (code) => [...code.matchAll(/"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g)].map((m) => m[0]).join('\n')
@@ -281,7 +287,7 @@ function annotate(messages, turn, folder) {
         if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}. If the source has ${/ has no value in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`
       }
     }
-    if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + (bad ? '' : gaps.later(turn, messages, f.name, said) + gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder))
+    if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + gaps.circles(turn, f.name, input, said, goals) + (bad ? '' : gaps.later(turn, messages, f.name, said) + gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder))
     if (f && !bad) {
       const args = String(f.arguments || '').replace(/\\+/g, '/').toLowerCase()
       const looks = /^(?:read|read_document|read_image|glob|grep|inspect_table|more_tools|todo_write)$/.test(f.name)

@@ -67,6 +67,10 @@ def _show_values():
             import fc_joins
 
             said = seen.missed() + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
+            if told[0].count("\n") > 2:
+                import fc_typed
+
+                said += fc_typed.report(told[0], list(_WROTE))
             if said:
                 print(*said, sep="\n", file=sys.stderr)
 
@@ -137,6 +141,9 @@ def _show_values():
     sys.excepthook = hook
 
 
+_WROTE = {}
+
+
 def _keep_files():
     """Keep a copy of every file that a script deletes or replaces, for workspace_undo.
 
@@ -154,7 +161,7 @@ def _keep_files():
 
     temp = os.path.normcase(os.environ.get("TEMP") or keep)
     skip = {"node_modules", ".git", "__pycache__", ".venv"}
-    state = {"busy": False, "count": 0, "made": set(), "first": {}, "moves": [], "copies": {}}
+    state = {"busy": False, "count": 0, "made": set(), "first": _WROTE, "moves": [], "copies": {}}
 
     def ours(low):
         return low.startswith((temp, os.path.normcase(keep))) or bool(skip.intersection(low.split(os.sep)))
@@ -208,7 +215,7 @@ def _keep_files():
                     inside = " (contains " + ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "") + ")"
                 except Exception:
                     inside = " (not a readable zip file)"
-            elif now and looked < 6 and time.time() < end and os.path.isfile(path):
+            elif now and looked < 8 and time.time() < end and os.path.isfile(path):
                 try:
                     import fc_seen
 

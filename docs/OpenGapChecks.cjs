@@ -124,6 +124,45 @@ async function main() {
   assert.match(last(z, t3), /wkhtmltopdf was already missing before.*wkhtmltopdf, fitz/)
   pass('a program that is not there is not tried in circles')
 
+  // Data typed from memory, databases that come as bytes, and what a new file really is.
+  put('units.csv', 'unit,rent,end\nOak 1,800,2027-01-01\nElm 5,900,2028-08-14\nFir 2,700,2027-05-31\n')
+  const [typed, meant, blob, page] = await Promise.all([
+    py("from datetime import date\nends = {'Oak 1': date(2027, 1, 31), 'Elm 5': date(2027, 8, 14), 'Fir 2': date(2027, 5, 31)}\nfor k in ends:\n    print(k)\nprint('end')"),
+    py("new_rent = {'Oak 1': 810, 'Elm 5': 920, 'Fir 2': 710}\nowed = {'Oak 1': 10, 'Elm 5': 20, 'Fir 2': 30}\nrent = {'Oak 1': 800, 'Elm 5': 900, 'Fir 2': 700}\nprint(owed)\nprint(rent)"),
+    py("import sqlite3, zipfile\nc = sqlite3.connect('o.db')\nc.execute('create table r(a)')\nc.commit()\nc.close()\nzipfile.ZipFile('o.zip', 'w').write('o.db')\ndata = zipfile.ZipFile('o.zip').read('o.db')\nprint(sqlite3.connect(data))"),
+    py("open('deck.pptx', 'w').write('<h1>Rents</h1><p>All paid</p><h1>Open</h1><p>Elm 5</p>')\nopen('p.png', 'w').write('a chart')\nopen('c.ics', 'w').write('BEGIN:VCALENDAR\\nBEGIN:VEVENT\\nDTSTART:20270101\\nSUMMARY:Oak 1 ends\\nEND:VEVENT\\nEND:VCALENDAR')"),
+  ])
+  assert.match(typed.stderr, /ends in line 2 holds 2 of 3 values that differ from end in units\.csv\. Oak 1: typed 2027-01-31, the file says 2027-01-01/)
+  assert.equal(meant.stderr.trim(), '')
+  pass('values typed from memory are held against the file that has them, new values are not')
+  assert.match(blob.stderr, /con\.deserialize\(data\)/)
+  const said = page.fileChanges.join('\n')
+  assert.match(said, /deck\.pptx \(.*real PowerPoint file.*2 slides/); assert.match(said, /p\.png \(NOT a picture but plain text/); assert.match(said, /c\.ics \(1 entry: 20270101 Oak 1 ends/)
+  pass('a new file says what it holds, and a database in bytes is opened the right way')
+
+  // The same idea again and again.
+  const t6 = {}, stuck = [user('Read old.db')], fail = (e) => JSON.stringify({ exitCode: 1, stdout: '', stderr: 'Traceback:\r\n' + e + '\r\n' })
+  const tries = ['TypeError: a', 'ValueError: b', 'TypeError: c', 'KeyError: d'].map((e) => { stuck.push(...step('run_python', { code: "open('old.db')" }, fail(e))); return /scripts in a row failed at old\.db/.test(last(stuck, t6)) })
+  assert.deepEqual(tries, [false, false, false, true]); assert.match(last(stuck, t6), /TypeError: a \| ValueError: b/)
+  pass('four failed scripts at one file are called what they are')
+
+  // A deposit of three rents is right, a sum made up is not.
+  const { typedNumbers } = require('../app/step-notes.cjs'), dep = path.join(work, 'dep.csv')
+  put('dep.csv', 'unit,rent,deposit\nOak,860,2580\nElm,915,1830\n')
+  const know = { numbers: new Set([860, 915]), loose: new Set([2580, 1830]) }
+  assert.deepEqual(typedNumbers(dep, know), []); put('dep.csv', 'unit,rent,deposit\nOak,860,2590\nElm,915,1830\n'); know.loose.add(2590)
+  assert.deepEqual(typedNumbers(dep, know), ['2590'])
+  pass('a small multiple of a proven number in the same row needs no proof')
+
+  // Many results are looked at one by one, each beside the others.
+  const large = require('../app/long-check.cjs'), many = ['a', 'b', 'c', 'd', 'e'].map((n) => `Write done/${n}.json with the numbers of ${n}.`).join('\n\n')
+  assert.equal(large.isLong(many), true); assert.equal(large.isLong('Write a.json and b.csv'), false)
+  fs.mkdirSync(path.join(work, 'done'), { recursive: true }); put('done/a.json', '{"x": 1}'); put('done/b.json', '{"x": 1, "y": 2}')
+  const asked = []
+  for await (const q of large.questions({ ask: many, folder: work, turn: {}, messages: [] })) asked.push(q)
+  assert.equal(asked.length, 2); assert.match(asked[0].facts, /counted: 1 keys/); assert.match(asked[0].others, /done\/b\.json: 2 keys/)
+  pass('a job with many results is checked file by file, with the others in sight')
+
   // Several scripts at once, each in its own folder part.
   put('bank.csv', 'Date,Text,Amount\n14.11.2026,Rent Elm 5,900\n02.11.2026,Rent Oak 1,800\n09.10.2026,Rent Oak 1,800\n')
   for (let i = 1; i < 7; i++) put(`l${i}.txt`, i < 6 ? `Lease ${i} runs until 2027-0${i}-15 as agreed.` : 'The last day of this lease is 2029-03-27.')

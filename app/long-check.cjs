@@ -4,7 +4,9 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const LONG = 6000
-const isLong = (ask) => ask.length > LONG
+// Many results do not fit into one look either, however short the request is.
+const MANY = 5
+const isLong = (ask) => ask.length > LONG || require('./harness-intel.cjs').requestedFiles(ask).length >= MANY
 // A message that was too long for the context is kept word for word in a file.
 function original(ask) {
   const { MARK } = require('./long-request.cjs')
@@ -56,6 +58,12 @@ const strange = (turn, folder, file) => {
   const notes = require('./step-notes.cjs'), found = turn.words ? notes.invented(turn, folder).find((x) => x.file === file) : null
   return found ? `\nThese names in it stand in no message, file or tool result of the job, so they are probably invented: ${found.names.slice(0, 20).join(', ')}. ${notes.LOOK} Correct the file with run_python from the source.` : ''
 }
+// What every result really holds: pages, slides, entries, rows. One program for all of them.
+async function look(files, signal) {
+  const { execFile } = require('node:child_process'), python = path.resolve(__dirname, '../runtime/python/python.exe')
+  const code = 'import sys,json,fc_seen\nout={}\nfor p in json.loads(sys.argv[1]):\n    try: out[p]=fc_seen.inside(p).strip()[1:-1]\n    except Exception: pass\nprint(json.dumps(out))'
+  return new Promise((done) => execFile(python, ['-I', '-c', code, JSON.stringify(files)], { windowsHide: true, timeout: 30000, maxBuffer: 4e6, signal }, (e, out) => { try { done(JSON.parse(out)) } catch { done({}) } }))
+}
 // Pictures and tables cannot be seen in the text of an Office file or a PDF, so they are counted.
 async function holds(file, parts, signal) {
   if (!/\.(?:docx|pptx|pdf|xlsx)$/i.test(file)) return ''
@@ -71,6 +79,10 @@ async function holds(file, parts, signal) {
 async function* questions({ ask, folder, turn, signal, messages }) {
   const files = require('./harness-intel.cjs').requestedFiles(ask)
   const checked = (turn.checkedFiles ??= new Map())
+  const there = files.slice(0, 40).filter((f) => { try { return fs.statSync(path.resolve(folder, f)).size < 30e6 } catch { return false } })
+  const inside = there.length ? await look(there.map((f) => path.resolve(folder, f)), signal) : {}
+  // Two results that do not fit together are only seen side by side.
+  const others = (own) => there.filter((f) => f !== own).map((f) => `${f}: ${(inside[path.resolve(folder, f)] || 'exists').slice(0, 170)}`).join('\n').slice(0, 2600)
   for (const f of files) {
     const file = path.resolve(folder, f)
     let info
@@ -86,7 +98,7 @@ async function* questions({ ask, folder, turn, signal, messages }) {
     try { value = await content(file, 7000, signal) } catch (e) { signal?.throwIfAborted(); value = `(cannot be opened: ${String(e.message).slice(0, 160)})` }
     if (!value.trim()) continue
     const proven = !times && require('./defects.cjs').defects(file, { about: parts.join('\n'), twin: require('./defects.cjs').twin(file, ask, folder) }).length > 0
-    yield { file: f, parts, value, proven, facts: rows(file, value) + (await holds(file, parts, signal)) + strange(turn, folder, file) + facts(file, parts, { ask, folder, turn, messages }) }
+    yield { file: f, parts, value, proven, others: others(f), facts: (inside[file] ? `\nThe app has counted: ${inside[file]}.` : rows(file, value)) + (await holds(file, parts, signal)) + strange(turn, folder, file) + facts(file, parts, { ask, folder, turn, messages }) }
   }
 }
 module.exports = { facts, isLong, original, about, content, questions, LONG }

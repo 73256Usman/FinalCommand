@@ -57,6 +57,29 @@ function absent(turn, name, said) {
     ? `\n${again} was already missing before, and it will not appear by trying again. Missing on this PC, as this job has seen: ${[...gone.keys()].slice(0, 12).join(', ')}. For Word, PDF, HTML and Markdown use convert_document, doc_analytics convert_doc, or in Python: import docx2pdf; docx2pdf.convert("a.docx", "a.pdf"). For the rest use a module that did work in this job.` : ''
 }
 
+// One script after the other fails at the same file. Each error is new, the idea stays the same.
+function circles(turn, name, input, said, goals = []) {
+  if (name !== 'run_python') return ''
+  const of = new Set((String(input.code || '').match(/[\w .()-]+\.(?!py\b)[a-z][a-z0-9]{1,5}(?=["'])/gi) || []).map((s) => s.trim().toLowerCase()))
+  // A result that is not written yet is not what the script fails at.
+  for (const g of goals) of.delete(base(g))
+  if (!of.size) return ''
+  const tries = (turn.circles ??= new Map())
+  if (/"exitCode":\s*0\b/.test(said)) { for (const f of of) tries.delete(f); return '' }
+  const error = [...said.replace(/\\r?\\n/g, '\n').replace(/\\"/g, '"').matchAll(/^([\w.]*(?:Error|Exception|Warning)): ?(.*)$/gm)].at(-1)
+  if (!error) return ''
+  let most = ''
+  for (const f of of) {
+    const list = tries.get(f) || []
+    list.push(`${error[1]}: ${error[2].slice(0, 90)}`)
+    tries.set(f, list)
+    if (list.length > (tries.get(most)?.length || 0)) most = f
+  }
+  const list = tries.get(most)
+  if (list.length < 4 || list.length % 4) return ''
+  return `\n${list.length} scripts in a row failed at ${most}. So far: ${[...new Set(list)].slice(-4).join(' | ')}. Do not vary the same idea again. First run a script of three lines that only prints type(x), the first 80 bytes and, for an archive, the list of names. Then choose the way that fits what is really there.`
+}
+
 // Results with holes. They come back when the job wants to move on, and every few steps, until they are filled or explained.
 function remember(turn, file, found, given) {
   const open = (turn.flaws ??= new Map())
@@ -92,4 +115,4 @@ function later(turn, messages, name, said) {
   if (turn.later.said++ >= 4) return ''
   return `\nThe person added later, and it counts more than the first request: "${more.length > 400 ? more.slice(0, 400) + '…' : more}". Check that the file you just wrote follows it.`
 }
-module.exports = { later, touched, silent, absent, remember, pending }
+module.exports = { circles, later, touched, silent, absent, remember, pending }
