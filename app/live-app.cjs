@@ -1,0 +1,195 @@
+'use strict'
+// Runs what was built: a web page, a site or a service of the project, on this PC only. It stays up after the job, starts
+// again by itself when its code changes, and is closed with FinalCommand.
+const fs = require('node:fs'), path = require('node:path'), http = require('node:http'), net = require('node:net')
+const { spawn, spawnSync } = require('node:child_process')
+const root = path.resolve(__dirname, '..')
+const TYPES = { html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript', mjs: 'text/javascript', json: 'application/json', map: 'application/json', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', txt: 'text/plain', md: 'text/plain', csv: 'text/csv', xml: 'text/xml', pdf: 'application/pdf', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', wasm: 'application/wasm' }
+const QUIET = /(?:^|[\\/])(?:node_modules|\.git|\.venv|venv|__pycache__|\.next|dist|build|coverage|logs?|uploads)(?:[\\/]|$)|\.(?:db|sqlite3?|db-\w+|log|tmp|bak)$|~$/i
+const CODE = /\.(?:js|mjs|cjs|ts|mts|py|env|sql)$/i, SHOWN = /\.(?:html?|css|js|mjs|jsx|tsx?|svg|vue|svelte|json|md|jinja2?|ejs|hbs)$/i
+const FRONT = /(?:^|[\\/])(?:public|static|assets|client|www|frontend|css|images?|tests?)[\\/]|\.test\.\w+$|(?:^|[\\/])test_/i
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+const clean = (s) => String(s).replace(/\x1b\[[\d;?]*[A-Za-z]/g, '').replace(/\r/g, '')
+
+function free(from) {
+  return new Promise((done) => {
+    const s = net.createServer()
+    s.once('error', () => done(from < 65000 ? free(from + 1) : 0))
+    s.listen(from, '127.0.0.1', () => s.close(() => done(from)))
+  })
+}
+function open(port) {
+  const one = (host) => new Promise((done) => {
+    const s = net.connect({ port, host })
+    const end = (v) => { s.destroy(); done(v) }
+    s.once('connect', () => end(true)); s.once('error', () => end(false)); s.setTimeout(700, () => end(false))
+  })
+  return Promise.all([one('127.0.0.1'), one('::1')]).then((x) => x.some(Boolean))
+}
+function environment(port, folder) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:FINALCOMMAND|FC_|DSH_|LLAMA|ELECTRON|PYTHONPATH|PYTHONHOME|NODE_OPTIONS)/i.test(k)))
+  const key = Object.keys(env).find((k) => /^path$/i.test(k)) || 'Path'
+  // An installed Node or Python of the person comes first, the ones on this drive make sure there always is one.
+  env[key] = [path.join(folder, 'node_modules', '.bin'), env[key], path.join(root, 'runtime', 'harness'), path.join(root, 'runtime', 'python')].filter(Boolean).join(path.delimiter)
+  if (process.env.FC_USER_HOME) env.USERPROFILE = process.env.FC_USER_HOME
+  return { ...env, PORT: String(port), HOST: '127.0.0.1', BROWSER: 'none', PYTHONUNBUFFERED: '1', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1', FORCE_COLOR: '0', NO_COLOR: '1' }
+}
+const has = (folder, f) => fs.existsSync(path.join(folder, f))
+// How a project wants to be started, read from its own files.
+function detect(folder) {
+  if (has(folder, 'package.json')) {
+    let p
+    try { p = JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf8').replace(/^\uFEFF/, '')) } catch (e) { throw Error('package.json is not valid JSON: ' + e.message) }
+    const script = p.scripts?.dev || p.scripts?.start || p.scripts?.serve
+    const needs = Object.keys({ ...p.dependencies, ...p.devDependencies }).filter((d) => !has(folder, 'node_modules/' + d))
+    if (script || p.main) {
+      if (needs.length) throw Error(`These packages of package.json are not installed: ${needs.slice(0, 8).join(', ')}. Run "npm install" in that folder with pwsh first. If there is no npm on this PC or no internet, write it without packages: Node has http, crypto and node:sqlite built in.`)
+      return { command: script || `node "${p.main}"` }
+    }
+  }
+  for (const f of ['server.js', 'server.mjs', 'server.cjs', 'app.js', 'index.js', 'main.js', 'server/index.js', 'src/server.js', 'backend/server.js'])
+    if (has(folder, f) && /\blisten\s*\(|createServer|\bserve\s*\(/.test(fs.readFileSync(path.join(folder, f), 'utf8'))) return { command: `node "${f}"` }
+  if (has(folder, 'manage.py')) return { command: 'python manage.py runserver 127.0.0.1:%PORT% --noreload' }
+  for (const f of ['app.py', 'server.py', 'main.py', 'run.py', 'backend/app.py', 'src/app.py'])
+    if (has(folder, f) && /serve_forever|\.run\s*\(|HTTPServer|uvicorn|serve\s*\(/.test(fs.readFileSync(path.join(folder, f), 'utf8'))) return { command: `python "${f}"` }
+  for (const d of ['', 'public', 'dist', 'build', 'www', 'site', 'docs', 'src']) if (has(folder, path.join(d, 'index.html'))) return { site: path.join(folder, d) }
+  const pages = fs.readdirSync(folder).filter((f) => /\.html?$/i.test(f))
+  if (pages.length) return { site: folder, page: pages[0] }
+  const below = fs.readdirSync(folder, { withFileTypes: true }).filter((d) => d.isDirectory() && !QUIET.test(d.name) && ['package.json', 'index.html', 'server.js', 'app.py', 'server.py'].some((f) => has(folder, path.join(d.name, f)))).map((d) => d.name)
+  throw Error(below.length ? `Nothing to start directly in this folder. Give folder as one of: ${below.join(', ')}.` : 'There is nothing to start here: no index.html, package.json, server.js, app.py or similar. Give the folder of the project, or the command that starts it.')
+}
+// Files of a site, for this PC only.
+function site(folder, page) {
+  const base = fs.realpathSync.native(folder)
+  return http.createServer((q, r) => {
+    const say = (code, text, type = 'text/plain') => { r.writeHead(code, { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store' }); r.end(q.method === 'HEAD' ? undefined : text) }
+    // Another web page that points a name of its own at this PC gets nothing.
+    if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(q.headers.host || '')) return say(403, 'Only for this PC.')
+    if (!['GET', 'HEAD'].includes(q.method)) return say(405, 'This is a plain site without a server program, so nothing can be sent to it.')
+    let file
+    try { file = path.join(base, decodeURIComponent(new URL(q.url, 'http://x').pathname)) } catch { return say(400, 'Wrong address.') }
+    if (file === base + path.sep && page) file = path.join(base, page)
+    try {
+      if (fs.statSync(file).isDirectory()) file = path.join(file, 'index.html')
+      const real = fs.realpathSync.native(file)
+      if ((real !== base && !real.startsWith(base + path.sep)) || real.slice(base.length).split(path.sep).some((p) => p.startsWith('.'))) return say(404, 'Not found')
+      const type = TYPES[path.extname(real).slice(1).toLowerCase()] || 'application/octet-stream', size = fs.statSync(real).size
+      const range = /^bytes=(\d*)-(\d*)$/.exec(q.headers.range || ''), start = range ? (range[1] ? +range[1] : Math.max(0, size - +range[2])) : 0, end = range && range[1] && range[2] ? Math.min(+range[2], size - 1) : size - 1
+      r.writeHead(range ? 206 : 200, { 'content-type': type + (/^text|json|svg/.test(type) ? '; charset=utf-8' : ''), 'cache-control': 'no-store', 'accept-ranges': 'bytes', 'content-length': Math.max(0, end - start + 1), ...(range && { 'content-range': `bytes ${start}-${end}/${size}` }) })
+      if (q.method === 'HEAD' || !size) return r.end()
+      fs.createReadStream(real, { start, end }).on('error', () => r.destroy()).pipe(r)
+    } catch { say(404, 'Not found: ' + decodeURI(q.url).slice(0, 200)) }
+  })
+}
+class Apps {
+  // changed(app): a page of it has to be loaded again. taken(): addresses that belong to FinalCommand.
+  constructor({ changed = () => {}, taken = () => [] } = {}) {
+    Object.assign(this, { changed, taken })
+    this.all = new Map()
+  }
+  of(folder) { return this.all.get(path.resolve(folder).toLowerCase()) }
+  // The app whose page this address belongs to.
+  at(url) { try { const u = new URL(url); return [...this.all.values()].find((a) => a.port === Number(u.port) && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)) } catch {} }
+  tail(a, n = 25) { return a.log.slice(-n).join('\n') }
+  hear(a, chunk) {
+    const parts = (a.rest + clean(chunk)).split('\n')
+    a.rest = parts.pop().slice(-2000)
+    a.log.push(...parts.filter((l) => l.trim()).map((l) => l.slice(0, 400)))
+    if (a.log.length > 400) a.log.splice(0, a.log.length - 400)
+  }
+  async start({ folder, command, port }) {
+    folder = path.resolve(folder)
+    if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) throw Error('There is no folder ' + folder + '.')
+    const old = this.of(folder), how = command ? { command } : old?.given ? { command: old.given } : detect(folder)
+    if (old) await this.stop(folder)
+    if (this.all.size >= 6) await this.stop([...this.all.values()].sort((a, b) => a.since - b.since)[0].folder)
+    const a = { folder, name: path.basename(folder), given: command || old?.given, how, log: [], rest: '', since: Date.now(), wanted: port || old?.port, port: 0 }
+    this.all.set(folder.toLowerCase(), a)
+    try { await this.run(a) } catch (e) { await this.stop(folder); throw e }
+    this.watch(a)
+    return a
+  }
+  async run(a) {
+    const mine = await free(a.wanted || 4310)
+    a.ended = undefined
+    if (a.how.site) {
+      a.server = site(a.how.site, a.how.page)
+      await new Promise((ok, no) => a.server.once('error', no).listen(mine, '127.0.0.1', ok))
+      a.port = mine; a.url = `http://localhost:${mine}/`
+      return
+    }
+    // A port that the program names itself. One that is busy already belongs to something else.
+    const named = new Set([...a.how.command.matchAll(/(?:--port[= ]|-p |:)(\d{4,5})\b/g)].map((m) => +m[1]))
+    const main = /["']?([\w./\\-]+\.(?:[mc]?js|ts|py))["']?/.exec(a.how.command)
+    if (main) try { for (const m of fs.readFileSync(path.join(a.folder, main[1]), 'utf8').matchAll(/(?:port\w*\s*[:=][^\n;]{0,60}?|listen\s*\(\s*|["'](?:localhost|127\.0\.0\.1|0\.0\.0\.0)?["']\s*,\s*)(\d{4,5})\b/gi)) named.add(+m[1]) } catch {}
+    const busy = new Set(); for (const p of named) if (p !== mine && (await open(p))) busy.add(p)
+    const child = a.child = spawn(a.how.command, { cwd: a.folder, shell: true, windowsHide: true, env: environment(mine, a.folder), stdio: ['ignore', 'pipe', 'pipe'] })
+    child.stdout.on('data', (d) => this.hear(a, d)); child.stderr.on('data', (d) => this.hear(a, d))
+    child.on('error', (e) => { this.hear(a, e.message + '\n'); if (a.child === child) a.ended = -1 })
+    child.on('exit', (code) => { if (a.child === child) a.ended = code ?? -1 })
+    const from = a.log.length
+    for (const end = Date.now() + 45000; Date.now() < end; await wait(120)) {
+      const said = a.log.slice(from).concat(a.rest).join('\n')
+      const ports = new Set([mine, ...[...said.matchAll(/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})|\bport:? (\d{4,5})\b/gi)].map((m) => +(m[1] || m[2])), ...named])
+      if (a.ended !== undefined) break
+      for (const p of ports) if (!busy.has(p) && !this.taken().includes(p) && (await open(p))) {
+        await wait(150)
+        if (a.ended !== undefined) break
+        a.port = p; a.url = `http://localhost:${p}/`
+        return
+      }
+    }
+    const taken = [...busy][0]
+    throw Error((a.ended !== undefined ? `"${a.how.command}" ended at once${a.ended ? ' with exit code ' + a.ended : ''}, so nothing is running.` : `"${a.how.command}" answers on no port after 45 seconds and was stopped.`) +
+      (taken ? ` Port ${taken} is used by another program. Let the program take its port from the variable PORT.` : a.ended === 0 ? ' A server has to keep running and listen on the port in the variable PORT.' : '') + '\nIt said:\n' + (this.tail(a) || a.rest || '(nothing)'))
+  }
+  // Code that changed is no longer what runs. Loading it again here means nobody tests an old version.
+  watch(a) {
+    try {
+      a.eye = fs.watch(a.folder, { recursive: true }, (_, f) => {
+        if (!f || QUIET.test(f) || !(CODE.test(f) || SHOWN.test(f))) return
+        // A program writes its own data as JSON. Only a page needs that.
+        const again = !!a.child && CODE.test(f) && !FRONT.test(f)
+        if (a.child && /\.json$/i.test(f)) return
+        a.again ||= again
+        clearTimeout(a.timer)
+        a.busy ||= new Promise((r) => (a.free = r))
+        a.timer = setTimeout(() => this.fresh(a), 500)
+      })
+      a.eye.on('error', () => {})
+    } catch {}
+  }
+  async fresh(a) {
+    const again = a.again
+    a.again = false
+    try {
+      if (again && this.of(a.folder) === a) { this.kill(a); a.wanted = a.port; a.problem = ''; await wait(150); await this.run(a) }
+    } catch (e) { a.problem = e.message } finally { a.busy = null; a.free?.() }
+    if (this.of(a.folder) === a) this.changed(a)
+  }
+  // Wait until a change of a moment ago is running.
+  async settled(url) {
+    const a = url ? this.at(url) : null
+    for (const x of a ? [a] : this.all.values()) for (let i = 0; x.busy && i < 3; i++) await x.busy
+    return a
+  }
+  kill(a) {
+    const pid = a.child?.pid
+    a.child?.removeAllListeners('exit'); a.child = null
+    if (pid) {
+      if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 })
+      else try { process.kill(pid) } catch {}
+    }
+    if (a.server) { a.server.close(); a.server.closeAllConnections?.(); a.server = null }
+  }
+  async stop(folder) {
+    const a = this.of(folder)
+    if (!a) return false
+    this.all.delete(a.folder.toLowerCase())
+    clearTimeout(a.timer); a.eye?.close(); a.busy = null; a.free?.()
+    this.kill(a)
+    return true
+  }
+  close() { for (const a of [...this.all.values()]) void this.stop(a.folder) }
+}
+module.exports = { Apps, detect, site }
