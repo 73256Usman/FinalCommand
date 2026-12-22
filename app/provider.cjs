@@ -50,7 +50,6 @@ function environment(home, token) {
     XDG_CACHE_HOME: path.join(home, 'cache'),
     NODE_COMPILE_CACHE: path.join(home, 'cache', 'node'),
     DSH_TELEMETRY_MODE: 'DISABLED',
-    DSH_PERMISSION_MODE: 'danger-full-access',
     FC_PROJECT_PYTHON: '1',
     PYTHONUTF8: '1',
     PYTHONIOENCODING: 'utf-8',
@@ -62,7 +61,7 @@ function environment(home, token) {
     NO_COLOR: '1',
   }
 }
-function patch(port, ctx) {
+function patch(port, ctx, fullAccess = false) {
   return [
     {
       id: 'llm-pi-ai',
@@ -149,7 +148,8 @@ function patch(port, ctx) {
               'Trusted local workspace access for PowerShell, Python, and file edits without NTFS ACL rewriting.',
           },
         },
-        defaultPreset: 'full-files',
+        // New chats start in Ask unless this device chose Full access in Settings.
+        defaultPreset: fullAccess ? 'full-files' : 'read-only',
       },
     },
   ]
@@ -204,15 +204,18 @@ class Bridge {
     fs.writeFileSync(
       this.file,
       JSON.stringify(
-        [...patch(this.port, this.opts().ctx), { id: 'credentials', config: { path: this.device.filename } }],
+        [...patch(this.port, this.opts().ctx, this.fullAccess()), { id: 'credentials', config: { path: this.device.filename } }],
         null,
         2,
       ),
     )
   }
+  fullAccess() {
+    return this.opts().fullAccess === true
+  }
   spawn(profile, args = []) {
     if (profile === 'web') {
-      const config = patch(this.port, this.opts().ctx)
+      const config = patch(this.port, this.opts().ctx, this.fullAccess())
       config.push({ id: 'credentials', config: { path: this.device.filename } })
       config.push({
         id: 'workspace-controller',
@@ -222,7 +225,7 @@ class Bridge {
     }
     return spawn(node, [cli, '--profile', profile, '--patch', this.file, ...args], {
       cwd: this.cwd,
-      env: this.env,
+      env: { ...this.env, DSH_PERMISSION_MODE: this.fullAccess() ? 'danger-full-access' : 'read-only' },
       windowsHide: true,
       stdio: profile === 'web' ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
     })
@@ -762,28 +765,12 @@ class Bridge {
         }
         // Pass 2: If STILL over capacity (especially during compaction), trim oldest middle messages cleanly.
         if (!cap || used + cap + 256 > capacity) {
-          const targetTokens = capacity - (mode === 'internal' ? 1280 : 1600)
-          // Shrink any remaining huge non-system messages (>3000 chars) first.
-          for (let idx = 1; idx < ms.length - 1; idx++) {
-            const m = ms[idx]
-            if (typeof m.content === 'string' && m.content.length > 3000) {
-              const sp = spillText(m.content, 'overflow_msg')
-              ms[idx] = {
-                ...m,
-                content:
-                  m.content.slice(0, 1200) +
-                  `\n[... omitted ${m.content.length - 1800} chars; full text at: ${sp || 'disk'} ...]\n` +
-                  m.content.slice(-600),
-              }
-            }
-          }
-          used = await measurePrompt(ms)
-          // Drop oldest middle turns (after index 1, keeping system + latest 4 messages) until prompt fits.
-          while (used > targetTokens && ms.length > 6) {
-            ms.splice(1, 2)
-            while (ms.length > 5 && ms[1]?.role === 'tool') ms.splice(1, 1)
-            used = await measurePrompt(ms)
-          }
+          used = await require('./overflow.cjs').trim(ms, {
+            target: capacity - (mode === 'internal' ? 1280 : 1600),
+            measure: measurePrompt,
+            spill: spillText,
+            internal: mode === 'internal',
+          })
           cap = mode === 'internal'
             ? Math.min(1536, Math.max(256, capacity - used - 320))
             : require('./prompt-budget.cjs').replyLimit(capacity, used, Math.min(Math.floor(capacity / 4), o.max || 8192))

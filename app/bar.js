@@ -416,6 +416,7 @@ function panelPrefs() {
       '<small>Standard includes a brief explanation. Choose Concise for the essentials or Detailed for more context.</small>' +
       toggle('eco', 'Battery saving', conf.eco) +
       toggle('autoLoad', 'Load the model at launch', conf.autoLoad) +
+      toggle('fullAccess', 'Start new chats with Full access (applies after a restart)', conf.fullAccess) +
       toggle('clicks', 'Soft tap on requests and model changes', conf.clicks) +
       '<label>Volume <span id="vol">' +
       conf.volume +

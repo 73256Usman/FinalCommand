@@ -14,12 +14,16 @@ Choose how to work
 Choose Chat or Work beside the input. Switching keeps the same conversation
 and project. New conversations and restarts begin in Chat. In Work, check
 which file permission is selected before starting a task.
-  Ask requests permission for each file read or change. Allow once covers
-  that operation. Reject stops it. Files you attach are already supplied.
+  Ask requests permission for each file read or change, command, script,
+  Git action, network request and connector call. The prompt shows what will
+  run. Allow once covers that operation. Reject stops it. Simple math, notes
+  and status checks run without a prompt. Files you attach are supplied.
+  A new installation starts chats in Ask. To change that on this device, open
+  Settings and turn on Start new chats with Full access, then restart.
   Full access lets the file tools read and change files anywhere Windows
   permits for your account, including other drives. Use it in trusted chats.
-  Select Ask to return to reviewing file requests. External connections,
-  desktop control and shell commands retain their own permission checks.
+  Commands, scripts and Git actions also run without a prompt.
+  Select Ask to return to reviewing each request.
   Use an exact path for a file outside your project. For example, ask
   to read D:\Lab\example.log. Use a full folder path to list files there.
 These controls do not isolate hostile files, command output or plugins. Use a

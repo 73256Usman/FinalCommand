@@ -1,6 +1,7 @@
 'use strict'
 // Bind file decisions to one invocation, after native argument validation and before dispatch.
 // The provider can describe a permission but cannot grant one through a prompt or via tool arguments.
+const path = require('node:path')
 const decisions = new WeakMap()
 const writes = new Set(['write', 'edit', 'apply_patch'])
 const files = new Set(
@@ -8,48 +9,100 @@ const files = new Set(
     ' ',
   ),
 )
-const hasFile = (exec) => writes.has(exec.name) || files.has(exec.name)
+// Ask mode asks before every tool that is not listed here. A tool or connector added
+// later is therefore reviewed until someone decides that it is harmless.
+const harmless = new Set(
+  (
+    // Conversation, planning and progress of work the user already approved.
+    'ask_user_question todo_write exit_plan_mode structured_output skill job_list job_output job_kill list_agents wait_agent list_subagent_models ' +
+    // Arithmetic on the supplied values only.
+    'calculate_exact solve_equation convert_units cashflows sample_stats simulate_normal check_balance ' +
+    // FinalCommand's own notes and status.
+    'memory_save list_references find_reference case_review integration_status ' +
+    // These open their own confirmation, or act only on something the user named.
+    'search_sources browse_page open_browser download_app compose_email save_reference reference_changes remove_reference case_record case_remove github_account github_repository github_activity library_docs devtools_check control_app'
+  ).split(' '),
+)
+// Harmless actions of tools that can also change files, run programs or use the network.
+const harmlessActions = {
+  memory_search: ['', 'search', 'list'],
+  workspace_undo: ['', 'list'],
+  engagement_findings: ['', 'list'],
+  net_recon: ['scope_status'],
+  sec_cli: ['list'],
+  sec_lab: ['crypto_codec'],
+  doc_analytics: ['plan_tracker'],
+  git_ops: ['auth_status'],
+  desktop_ide: ['', 'detect_ides'],
+}
+function needsReview(exec) {
+  // The bundled text lab works on supplied text. It has no file, shell or network access.
+  if (harmless.has(exec.name) || /^mcp__lab__[a-z0-9_]+$/.test(exec.name)) return false
+  const actions = Object.hasOwn(harmlessActions, exec.name) && harmlessActions[exec.name]
+  if (!actions) return true
+  return !actions.includes(String(exec.arguments?.action ?? '').trim().toLowerCase())
+}
+const plain = (value, max) => {
+  const s = String(value).replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]+/g, ' ')
+  return s.length > max ? s.slice(0, max) + ' … (' + (s.length - max) + ' more characters)' : s
+}
+function patchTargets(a) {
+  const patch = String(a.patch || a.input || a.patch_text || '')
+  return [...patch.matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)].map((x) => x[1])
+}
+function describe(exec) {
+  const a = exec.arguments || {}
+  if (writes.has(exec.name))
+    return ['Allow a file change', plain(patchTargets(a).join(', ') || a.file_path || a.path || 'current project', 500)]
+  if (exec.name === 'pwsh' || exec.name === 'bash') return ['Allow a command', plain(a.command ?? '', 1200)]
+  if (exec.name === 'run_python') {
+    const code = a.code || a.script || a.source
+    const file = a.file || a.file_path || a.path
+    return ['Allow code to run', plain(code || [file, ...(Array.isArray(a.args) ? a.args : [])].join(' '), 1200)]
+  }
+  if (files.has(exec.name) || exec.name === 'repo_map')
+    return [
+      'Allow a file read',
+      plain(a.file_path || a.path || a.file || a.directory || a.folder || a.pattern || a.glob || a.query || 'current project', 500),
+    ]
+  return ['Allow this action', plain(JSON.stringify(a), 1200)]
+}
 function level(ctx, session) {
   if (!session) return 'ask'
   return ctx.get('permissionPresets')?.current(session) === 'full-files' ? 'full' : 'ask'
 }
 function gate(ctx, exec, base) {
-  if (!process.env.FINALCOMMAND_KEY || base.kind !== 'allow' || !exec.agent || !hasFile(exec)) return base
+  if (!process.env.FINALCOMMAND_KEY || base.kind !== 'allow' || !exec.agent) return base
   const full = level(ctx, exec.agent.session) === 'full'
-  decisions.set(exec, { full, accepted: false })
-  if (full) return base
-  const a = exec.arguments || {},
-    patch = String(a.patch || a.input || a.patch_text || '')
-  const targets = [...patch.matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)].map(
-    (x) => x[1],
-  )
-  const value = targets.length
-    ? targets.join(', ')
-    : a.file_path ||
-      a.path ||
-      a.file ||
-      a.directory ||
-      a.folder ||
-      a.pattern ||
-      a.glob ||
-      a.query ||
-      'current project'
-  const location = String(value)
-    .replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, ' ')
-    .slice(0, 500)
-  return {
-    kind: 'ask',
-    reason:
-      (writes.has(exec.name) ? 'Allow a file change' : 'Allow a file read') +
-      ' using ' +
-      exec.name +
-      '?\n' +
-      location,
-  }
+  if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })
+  if (full || !needsReview(exec)) return base
+  const [title, detail] = describe(exec)
+  return { kind: 'ask', reason: title + ' using ' + exec.name + '?\n' + detail }
 }
+// The engine calls this after approval, immediately before the tool runs. The undo copy
+// is taken here so that a declined change is never recorded as something to undo.
+const originals = new WeakMap()
 function allow(exec) {
   const grant = decisions.get(exec)
   if (grant) grant.accepted = true
+  if (exec.name !== 'write' && exec.name !== 'edit') return
+  const file = target(exec)
+  const original = file && require('./local-tools.cjs').captureOriginal(exec.name, file)
+  if (original) originals.set(exec, original)
+}
+function target(exec) {
+  const file = exec.arguments?.file_path
+  if (!file || typeof file !== 'string') return ''
+  if (path.isAbsolute(file)) return file
+  return path.resolve(folderOf(exec), file)
+}
+// A chat keeps the folder it was created in. Follow it when the drive letter changed.
+const folderOf = (exec) =>
+  require('./portable.cjs').rebase(exec.agent?.session?.header?.cwd || process.cwd())
+function takeOriginal(exec) {
+  const original = originals.get(exec)
+  originals.delete(exec)
+  return original
 }
 function filePolicy(exec, standing) {
   const grant = decisions.get(exec)
@@ -63,7 +116,7 @@ function hint(messages, full) {
     '\nFinalCommand file access: ' +
     (full
       ? 'Full access. Use ordinary file tools for local paths on any drive without asking for file permission.'
-      : 'Ask. A separate file permission prompt is shown before each read or change. Use the normal file tools to request it. Never retry a declined action.') +
+      : 'Ask. The user reviews a prompt before each file read or change, command, script, Git action or network request. Call the normal tool to request it. Never retry a declined action.') +
     ' The active project is the default for relative paths. It does not limit ordinary absolute file reads. Windows access controls still apply. Never invent folders or claim a path is blocked without trying the file tool. If the location is unclear, ask for an exact path or an attachment. Prefer file tools over shell commands.'
 }
 
@@ -286,4 +339,4 @@ function verifyExport(body, turn, frame, folder) {
   turn.exportChecked = true
   return file
 }
-module.exports = { verifyExport, literal, focus, level, gate, allow, filePolicy, hint, hasFile }
+module.exports = { verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal }
