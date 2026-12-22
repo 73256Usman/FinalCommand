@@ -290,6 +290,9 @@ if (!app.requestSingleInstanceLock()) {
     publish()
     bridge = new Bridge(engine, (id) => ({ ...options, mode: modes.get(id) || 'chat' }), home, work)
     turns.clear()
+    const usage = require('./usage-stats.cjs')
+    engine.onUsage = usage.answer
+    bridge.onTool = usage.tool
     bridge.onMemory = (hint) => {
       if (online && view) view.webContents.send('fc-note', hint)
     }
@@ -302,6 +305,7 @@ if (!app.requestSingleInstanceLock()) {
       if (closed || id !== bootId) return
       if (kind !== 'approval' && view && !view.webContents.isDestroyed())
         view.webContents.send('fc-turn-motion', sid, kind)
+      if (kind !== 'approval') usage.job(kind, sid)
       if (kind === 'start') turns.add(sid)
       else if (kind !== 'approval') turns.delete(sid)
       if (kind === 'complete' && deferred.has(sid)) void finishAction(sid, deferred.get(sid))
@@ -1134,6 +1138,7 @@ if (!app.requestSingleInstanceLock()) {
         }
         hub.login.cancel()
         notices?.clear()
+        require('./usage-stats.cjs').flush()
         closed = true
         require('./desk-tools.cjs').stop()
         require('./pro-bridge.cjs').stop()

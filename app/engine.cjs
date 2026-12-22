@@ -691,9 +691,10 @@ class Engine {
           // Keep streaming engine stderr/stdout to logs/engine.log instead of detaching.
           const hardware = this.state.hardware,
             onCard = !!(c.device || c.multiGpu || c.backend === 'metal')
-          const measure = devicesKnown.meter((x) =>
-            devicesKnown.learn(onCard ? hardware : { ...hardware, gpu: null }, c.model, x),
-          )
+          const measure = devicesKnown.meter((x) => {
+            devicesKnown.learn(onCard ? hardware : { ...hardware, gpu: null }, c.model, x)
+            this.onUsage?.(c.model.name, x)
+          })
           const streamLog = (d) => {
             logEngine(d)
             measure(d.toString())

@@ -278,7 +278,7 @@ No program can promise that it never fails. The aim is that a failure costs seco
 
 ```
 +----------------------------------------------------------------------+
-| Logo   Project > Chat            Ctrl K search        model   panels |
+| Logo   [ Chat | Work ]           Ctrl K search        model   panels |
 +----------+--------------------------------------+--------------------+
 | New chat |                                      | Files  Browser     |
 | Search   |                                      | Preview  Changes   |
@@ -287,7 +287,7 @@ No program can promise that it never fails. The aim is that a failure costs seco
 |  chats   |                                      |    side panel      |
 |          |  +--------------------------------+  |                    |
 | Tasks    |  | Message                        |  |                    |
-| Settings |  | +  Chat/Work   model     send  |  |                    |
+| Settings |  | +  model                 send  |  |                    |
 +----------+--+--------------------------------+--+--------------------+
 ```
 
@@ -298,6 +298,7 @@ No program can promise that it never fails. The aim is that a failure costs seco
 5. The Tools window becomes a searchable grid by purpose: Documents, Data, Web, Code, Files, Connections, Security.
 6. The status at the top opens a small card with model, speed, memory and a link to the settings, not a full window.
 7. Everything can be reached with the keyboard.
+8. Chat and Work are two separate areas in one window, with the same look. Chat stays clean and quick. Work has the project folder, steps, approvals, changes and previews. Each area keeps its own list of chats. **Continue in Work** carries a chat over with everything said so far. The switch beside the message box goes away, since it made the wrong mode easy to miss.
 
 ### Motion
 
@@ -327,6 +328,13 @@ No program can promise that it never fails. The aim is that a failure costs seco
 4. The mark glides to its place at the top left and the chat rises in. No hard cut.
 5. The chat can be used while the model still loads. A first message waits in line.
 6. A failed start says what is wrong and offers the repair.
+7. The start itself gets shorter. Each part is timed first, and the slow parts are shortened or moved behind the first screen.
+
+### Stats page
+
+1. Lifetime tokens read and written, work time, jobs finished, favorite model, days in a row.
+2. A calendar of active days, the tools used most, and speed for each device and model.
+3. Counted on this drive only, in `data/usage.json`. It holds numbers and names of models and tools, never any text from a chat. Counting starts before the page exists, so the numbers are there when it opens.
 
 ### Wording
 
