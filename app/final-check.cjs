@@ -373,7 +373,10 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   const notes = require('./job-notes.cjs')
   const review = AUDIT.test(ask) && /\b(?:folder|directory|project|repo\w*|codebase|files|everything)\b/i.test(ask)
   const unread = missing.length || turn.toldUnread ? [] : [...new Set([...notes.neverOpened(sent.messages), ...(review ? notes.onlyListed(body.messages.slice(start)) : [])])]
-  if (!unread.length && (!missing.length || !(turn.resumed || stopped))) return null
+  // In a long request nothing else asks for a file that was never made.
+  const forgotten = missing.length > 0 && large.isLong(whole) && turn.askedMissing !== missing.join()
+  if (!unread.length && (!missing.length || !(turn.resumed || stopped || forgotten))) return null
+  if (forgotten) turn.askedMissing = missing.join()
   // Stop when a round brought nothing new.
   const seen = turn.ids?.size || 0
   if (!unread.length && turn.resumes && seen <= turn.resumedAt) return null
@@ -392,9 +395,16 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   turn.resumes = (turn.resumes || 0) + 1
   turn.resumedAt = seen
   const reply = await engine.json('/v1/chat/completions', request, signal)
+  trace('missing or unread', [...missing, ...unread].join(', '), reply)
   return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
 }
 // One result file after the other. The first correction goes back into the job, and the next round goes on from there.
+// With FC_TRACE set, every end check is written down. Tests read it to see what was asked and answered.
+function trace(about, asked, reply) {
+  if (!process.env.FC_TRACE) return
+  const m = reply?.choices?.[0]?.message
+  try { fs.appendFileSync(process.env.FC_TRACE, JSON.stringify({ about, asked: String(asked).slice(0, 1500), said: String(m?.content || '').slice(0, 600), call: m?.tool_calls?.[0]?.function }) + '\n') } catch {}
+}
 async function checkLong(engine, body, sent, { folder, turn, signal, measure, capacity }) {
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion) return null
   const large = require('./long-check.cjs')
@@ -409,7 +419,8 @@ async function checkLong(engine, body, sent, { folder, turn, signal, measure, ca
         ...sent.messages.slice(0, sent.messages[0]?.role === 'system' ? 1 : 0),
         { role: 'user', content: `Another assistant works on a long request. You check one of its results, ${q.file}, and correct it if needed.\nThe request says about it:\n<request>\n${q.parts.join('\n\n')}\n</request>\n${q.file} now contains:\n<file>\n${q.value}\n</file>${q.facts}\nCompare the file with each point of the request: name and order of the fields, units and formats, the number of entries, nothing empty or invented. You see only the parts of the request about this file, so something that you cannot judge is no mistake. If something is wrong or missing, fix it now with one tool call that takes the values from the sources. If all of it is right, reply only: OK` },
       ],
-      tool_choice: 'auto', parallel_tool_calls: false, stream: false, temperature: 0,
+      // What the app has proven is no matter of opinion. The first look has to act on it.
+      tool_choice: q.proven ? 'required' : 'auto', parallel_tool_calls: false, stream: false, temperature: 0,
       chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: 500,
     }
     delete request.stream_options
@@ -422,6 +433,7 @@ async function checkLong(engine, body, sent, { folder, turn, signal, measure, ca
     const reply = await engine.json('/v1/chat/completions', request, signal)
     for (const k of Object.keys(usage)) usage[k] += reply?.usage?.[k] || 0
     const call = reply?.choices?.[0]?.message?.tool_calls?.[0]
+    trace(q.file, q.facts, reply)
     if (!call || !(fixes.has(call.function?.name) || call.function?.name === 'read')) continue
     if (fixes.has(call.function.name)) (turn.corrections ||= new Map()).set(call.id, parse(call.function.arguments))
     return { reply: { ...reply, usage } }
@@ -469,6 +481,7 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   }
   turn.finalChecks = (turn.finalChecks || 0) + 1
   const reply = await engine.json('/v1/chat/completions', request, signal)
+  trace('', ask, reply)
   const calls = reply?.choices?.[0]?.message?.tool_calls
   // Only a correction counts. Another look at the file changes nothing.
   if (calls && !fixes.has(calls[0]?.function?.name)) return { usage: reply.usage }

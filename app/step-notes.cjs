@@ -153,6 +153,7 @@ function invented(turn, folder) {
 const LOOK = 'Names are never filled in from the pattern of the others.'
 
 function annotate(messages, turn, folder) {
+  const gaps = require('./open-gaps.cjs')
   const notes = turn ? (turn.notes ??= new Map()) : new Map()
   const seen = new Set(turn?.numbers || [])
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
@@ -274,10 +275,13 @@ function annotate(messages, turn, folder) {
     if (f && !bad && folder && turn && !notes.has(m.tool_call_id)) {
       const wrong = require('./defects.cjs')
       for (const file of results(f.name, input, said, folder).slice(0, 8)) {
-        const found = wrong.defects(file, { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(whole()) ? whole() : '', twin: wrong.twin(file, whole(), folder) })
+        const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(whole()) ? whole() : '', twin: wrong.twin(file, whole(), folder) }
+        const found = wrong.defects(file, given)
+        if (goals.some((g) => base(g) === base(file))) gaps.remember(turn, file, found, given)
         if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}. If the source has ${/ has no value in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`
       }
     }
+    if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + (bad ? '' : gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder))
     if (f && !bad) {
       const args = String(f.arguments || '').replace(/\\+/g, '/').toLowerCase()
       const looks = /^(?:read|read_document|read_image|glob|grep|inspect_table|more_tools|todo_write)$/.test(f.name)
@@ -307,7 +311,7 @@ function annotate(messages, turn, folder) {
     return { ...m, content: typeof m.content === 'string' ? m.content + note : [...(m.content || []), { type: 'text', text: note }] }
   })
   // Notes of a long job replace old results. The numbers in them stay known.
-  if (turn) turn.numbers = seen
+  if (turn) (turn.numbers = seen), (turn.lookedAt = Date.now())
   return changed ? out : messages
 }
 module.exports = { typedNumbers, results, content, annotate, strangers, invented, learn, LOOK, claims, known, collect, plain }

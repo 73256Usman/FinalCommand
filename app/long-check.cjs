@@ -85,7 +85,8 @@ async function* questions({ ask, folder, turn, signal, messages }) {
     let value = ''
     try { value = await content(file, 7000, signal) } catch (e) { signal?.throwIfAborted(); value = `(cannot be opened: ${String(e.message).slice(0, 160)})` }
     if (!value.trim()) continue
-    yield { file: f, parts, value, facts: rows(file, value) + (await holds(file, parts, signal)) + strange(turn, folder, file) + facts(file, parts, { ask, folder, turn, messages }) }
+    const proven = !times && require('./defects.cjs').defects(file, { about: parts.join('\n'), twin: require('./defects.cjs').twin(file, ask, folder) }).length > 0
+    yield { file: f, parts, value, proven, facts: rows(file, value) + (await holds(file, parts, signal)) + strange(turn, folder, file) + facts(file, parts, { ask, folder, turn, messages }) }
   }
 }
 module.exports = { facts, isLong, original, about, content, questions, LONG }

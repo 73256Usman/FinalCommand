@@ -23,12 +23,12 @@ const end = pack({},'stop')+'data: '+JSON.stringify({choices:[], usage})+'\n\nda
 let assertions=0, fragments=0, plans=0
 function test(value,label){assert.ok(value,label);assertions++}
 async function read(chunks,options={}) {
-  let raw=''
-  for await (const x of gate(chunks,{tools,current:()=>true,...options})) raw+=x
+  let raw='',spent
+  for await (const x of gate(chunks,{tools,current:()=>true,onUsage:u=>{spent=u},...options})) raw+=x
   const events = raw.trim().split('\n\n').filter(s=>s!=='data: [DONE]').map(s=>JSON.parse(s.slice(6)))
   const content=events.map(e=>e.choices?.[0]?.delta?.content||'').join('')
   const calls=events.flatMap(e=>e.choices?.[0]?.delta?.tool_calls||[])
-  return {raw,content,calls,usage:events.findLast(x=>x.usage)?.usage}
+  return {raw,content,calls,spent,usage:events.findLast(x=>x.usage)?.usage}
 }
 async function main(){
   const proto = [
@@ -45,8 +45,8 @@ async function main(){
       let n=0
       const r=await read([stream.subarray(0,i),stream.subarray(i)],{tools:available,
         rescue:async()=>{n++;return {text:'Verified summary.',usage}}})
-      test(r.content==='Verified summary.' && n===1 && !r.calls.length && r.usage.total_tokens===634 &&
-        r.usage.prompt_tokens_details.cached_tokens===144,'protocol split '+i+' '+p.slice(0,14))
+      test(r.content==='Verified summary.' && n===1 && !r.calls.length && r.spent.total_tokens===634 &&
+        r.spent.prompt_tokens_details.cached_tokens===144 && r.usage.prompt_tokens===308 && r.usage.total_tokens===326,'protocol split '+i+' '+p.slice(0,14))
       fragments++
     }
   }
@@ -307,7 +307,7 @@ async function main(){
     test(!missed.calls.length && !missed.content.includes(content) && missed.content.includes('not completed'),'missing mandatory call')
   }
   const interrupted=await read([pack({content:'Done.'})+end],{required:true, rescue:async()=>({text:'Partial: unavailable.',usage})})
-  test(interrupted.content==='Partial: unavailable.' && interrupted.usage.total_tokens===634,'one retry fully counted')
+  test(interrupted.content==='Partial: unavailable.' && interrupted.spent.total_tokens===634 && interrupted.usage.prompt_tokens===308,'one retry fully counted, and the chat is not called fuller than it is')
   for(const q of ['I have to deal with the current data','can you deal w current orders here','they deal in new and current equipment'])
     test(!work.intent(q).market,'no online shopping intent')
   for(const task of ['check the latest export','check the target directory','review the current numbers','find my build target','check the target again']) {

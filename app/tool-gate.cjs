@@ -318,7 +318,7 @@ async function* gate(
     if (u) onUsage?.(u)
     yield reply(delta)
     yield reply({}, finish)
-    if (u) yield encode({ ...first, choices: [], usage: u })
+    if (u) yield encode({ ...first, choices: [], usage: output.inChat(u) })
     yield done
   }
   if (!observed && !reason && (!closed || !terminal)) {

@@ -30,6 +30,8 @@ function environment(home, token) {
     at('runtime', 'python'),
     at('runtime', 'harness', 'node_modules', '@vscode', 'ripgrep-win32-x64', 'bin'),
     env[envPath],
+    // Converters that scripts expect. They come last, so a real one on this PC goes first.
+    at('app', 'commands'),
   ].join(';')
   for (const sub of ['local', 'roaming', 'temp', 'home', 'cache', 'config'])
     fs.mkdirSync(path.join(home, sub), { recursive: true })
