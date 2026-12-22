@@ -452,6 +452,7 @@ class Bridge {
         }
       }
       const activeCtxHint = eng.state.loaded ? eng.state.ctx : Number(o.ctx) || 0
+      if (currentTurn) currentTurn.canBrowse = !!this.canBrowse
       const mode = require('./routing.cjs').route(
         body,
         o.mode,
@@ -956,6 +957,14 @@ class Bridge {
         return res.end(require('./structured-write.cjs').text(brief.notice))
       }
       // A question about one short file: opening it needs no thought.
+      // The same for the one web page that a request is about.
+      if (liveTurn?.truth?.page && mode === 'work' && body.stream && body.tool_choice === 'required' && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
+        const { tool, input } = liveTurn.truth.page
+        liveTurn.truth.page = undefined
+        this.stats = { ...this.stats, status: 200 }
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+        return res.end(require('./structured-write.cjs').call(tool, input, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }))
+      }
       if (liveTurn?.truth?.open && mode === 'work' && body.stream && body.tool_choice === 'required' && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
         const chunks = require('./structured-write.cjs').readBack(liveTurn.truth.open, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 })
         liveTurn.truth.open = undefined
@@ -1235,6 +1244,7 @@ class Bridge {
           permits: (call) => require('./task-guard.cjs').permits(guided, call),
           undoes: (call) => require('./final-check.cjs').undoes(liveTurn, call),
           locate: (call) => {
+            require('./web-way.cjs').redirect(call, stepQuestion, new Set((body.tools || []).map((t) => t.function?.name)))
             const given = JSON.parse(call.function.arguments)
             const args = require('./places.cjs').fix(given, this.places)
             if (args !== given) call.function.arguments = JSON.stringify(args)

@@ -610,6 +610,8 @@ api.onPanel((which) =>
                       ? githubPanel(
                           which === 'githubRepos' ? 'repos' : which === 'githubChanges' ? 'changes' : 'home',
                         )
+                      : which === 'stats'
+                        ? window.showStats()
                       : which === 'storage'
                         ? storagePanel()
                         : which === 'notifications'

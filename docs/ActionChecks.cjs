@@ -61,6 +61,14 @@ test('The end check asks for the missing step and forces it', () => {
   ], project, { places })
   assert.ok(q.startsWith('Not done yet. ') && q.includes('q.txt'))
 })
+test('The same error from a changed script is named with its line', () => {
+  const fail = (id, code, line, why) => [{ role: 'assistant', tool_calls: [{ id, function: { name: 'run_python', arguments: JSON.stringify({ code }) } }] }, { role: 'tool', tool_call_id: id, content: JSON.stringify({ exitCode: 1, stderr: `Traceback (most recent call last):\r\n  File "C:\\x\\run.py", line 9, in <module>\r\n    ${line}\r\n    ^\r\n${why}\r\n` }) }]
+  const bad = 'best = [(q, w) for k, w in rows]'
+  const m = [{ role: 'user', content: 'go' }, ...fail('a', 'one', bad, "NameError: name 'q' is not defined"), ...fail('b', 'two', bad, "NameError: name 'q' is not defined"), ...fail('c', 'three', 'x = int(v)', 'ValueError: bad'), ...fail('d', 'four', 'y = int(v)', 'ValueError: bad')]
+  const r = repeats(m)
+  assert.equal(r.size, 1)
+  assert.match(r.get(m[4]), /2 times now[\s\S]*best = \[\(q, w\)[\s\S]*names its values k, w, but the line also uses q/)
+})
 test('The same failed call is pointed out the second time', () => {
   const call = (id, code) => [
     { role: 'assistant', tool_calls: [{ id, function: { name: 'run_python', arguments: JSON.stringify({ code }) } }] },

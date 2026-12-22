@@ -28,6 +28,7 @@ const names = [
   'search_sources',
   'browse_page',
   'open_browser',
+  'web_browser',
   'control_app',
   'github_repository',
   'download_app',
@@ -40,7 +41,7 @@ function register(ctx, defineTool) {
     description,
     ...(required ? { required: true } : {}),
   })
-  const add = (name, description, parameters = {}) => {
+  const add = (name, description, parameters = {}, render = (value) => JSON.stringify(value)) => {
     ctx.tools.register(
       defineTool({
         name,
@@ -48,7 +49,7 @@ function register(ctx, defineTool) {
         parameters,
         output: {
           schema: { type: 'json' },
-          render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+          render: (_args, value) => [{ type: 'text', text: render(value) }],
         },
         async execute(args, exec) {
           const sid = exec.agent?.session?.id,
@@ -72,6 +73,30 @@ function register(ctx, defineTool) {
   }
 
   for (const [name, description] of Object.entries(pro.catalog)) add(name, description)
+  add(
+    'web_browser',
+    'Use a real web page in the browser panel beside the chat: sites that need a click, a form or a sign-in, and local pages under development. Every answer shows the page as text with numbers in square brackets. Use such a number as ref. For plain facts from the web use research_web, which is faster. The person types passwords, card numbers and codes in the panel: say what is needed, then use wait.',
+    {
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['open', 'read', 'find', 'click', 'type', 'choose', 'press', 'scroll', 'wait', 'back', 'forward', 'reload', 'tabs', 'switch', 'close', 'screenshot', 'pdf', 'size', 'errors', 'check'],
+        description: 'open (url), read (part for long pages), find (text), click (ref), type (ref, text, enter), choose (ref, text), press (key), scroll (to: down, up, top, bottom), wait (text or a new page), switch or close (tab), screenshot or pdf (file), size (to: phone, tablet, desktop), errors, check (tries out a page under development: errors, dead buttons, phone width).',
+      },
+      url: string('Address for open.', false),
+      ref: { type: 'number', description: 'Number of the part to click, type into or choose from.' },
+      text: string('Text to type, find, choose or wait for.', false),
+      enter: { type: 'boolean', description: 'Press Enter after typing.' },
+      key: string('Key for press, such as Enter or Escape.', false),
+      to: string('Direction or size.', false),
+      part: { type: 'number', description: 'Part of a long page.' },
+      tab: { type: 'number', description: 'Tab number.' },
+      new_tab: { type: 'boolean', description: 'Open in a new tab.' },
+      file: string('File name inside the project for screenshot or pdf.', false),
+      seconds: { type: 'number', description: 'Longest time to wait.' },
+    },
+    (value) => (value?.error ? 'Error: ' + value.error : value?.page || JSON.stringify(value)),
+  )
   const file = string('Use the exact project-relative filename given by the user, including its extension.')
   const page = string('Optional 1-based page or section number.', false)
   add(
@@ -875,6 +900,8 @@ function route(body, turn, text, calls) {
       const n = t.function?.name || ''
       if (n && n === helper) return true
       if (!n || legacyRetired.has(n)) return false
+      // Only a window can show pages.
+      if (n === 'web_browser') return !!turn.canBrowse
       if (desktopOnly.has(n)) {
         if (n === 'control_app') return !!i.control
         if (n === 'download_app') return !!i.download

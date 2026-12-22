@@ -55,6 +55,7 @@ const icons = {
   branch: 'M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6M18 3a3 3 0 1 0 0 6 3 3 0 1 0 0-6m0 6q0 7-9 8',
   chat: 'M3.5 5.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-10l-5 3z',
   work: 'M3 5h18v14H3zM7 9l3 3-3 3m6 0h4',
+  chart: 'M4 20h16M6 20v-6m4 6V8m4 12v-9m4 9V4',
   gauge: 'M3 18a10 10 0 1 1 18 0M12 14l5-6M3 18h18',
   shield: 'M12 2 3.5 6v6Q4 19 12 22q8-3 8.5-10V6zM8 12l3 3 5-6',
   bolt: 'M14 2 4 14h7l-1 8 10-12h-7z',
@@ -323,7 +324,7 @@ async function page(dest) {
     ipcRenderer.send('fc-panel', 'memory', $('[data-fc-session]')?.dataset.fcSession)
     return
   }
-  if (dest === 'device' || dest === 'storage' || dest === 'notifications') {
+  if (dest === 'device' || dest === 'storage' || dest === 'stats' || dest === 'notifications') {
     ipcRenderer.send('fc-panel', dest)
     return
   }
@@ -356,6 +357,7 @@ function settings() {
     ['Connectors', 'Connectors', 'link'],
     ['memory', 'Memory', 'memory'],
     ['notifications', 'Notifications', 'bell'],
+    ['stats', 'Stats', 'chart'],
     ['storage', 'Storage & backup', 'storage'],
   ]) {
     const b = button('fc-nav', svg(ico) + '<span>' + name + '</span>', name, () => page(id))

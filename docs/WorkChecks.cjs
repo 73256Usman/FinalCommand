@@ -190,10 +190,12 @@ async function run() {
     links: () => [],
     prepare: (sid, x) => (prepared = x),
     hub: {
+      // The host opens the sign-in page in the browser panel.
+      async signIn() {
+        started = true
+        return { state: 'out', closed: true }
+      },
       login: {
-        begin() {
-          started = true
-        },
         status() {
           return { waiting: false }
         },
@@ -213,7 +215,7 @@ async function run() {
     'Status check cannot start browser sign-in',
   )
   await act('Connect my GitHub account', gh, { action: 'connect' })
-  ok(started && visible === 'githubLogin', 'Explicit sign-in opens the desktop authorization flow')
+  ok(started, 'Explicit sign-in opens the sign-in page in the browser panel')
   accountState = 'unknown'
   started = false
   ok(

@@ -36,9 +36,10 @@ function plain(value) {
 function repeats(messages) {
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
   const seen = new Map()
+  const errors = new Map()
   const found = new Map()
   for (const m of messages) {
-    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) seen.clear()
+    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { seen.clear(); errors.clear() }
     const f = m.role === 'tool' && calls.get(m.tool_call_id)
     if (!f) continue
     const value = text(m) || ''
@@ -47,8 +48,30 @@ function repeats(messages) {
     const times = (seen.get(key) || 0) + 1
     seen.set(key, times)
     if (times > 1) found.set(m, `\n\nThis is the same call as before, letter for letter, and it failed the same way (${times} times now). Running it again cannot work. Read the error, name the wrong value, and write the step in a different way.`)
+    else {
+      const same = sameError(f, value, errors)
+      if (same) found.set(m, same)
+    }
   }
   return found
+}
+// Other lines of the script were changed, but not the one that fails.
+function sameError(f, value, errors) {
+  if (!/^(?:run_python|pwsh|bash)$/.test(f.name)) return ''
+  const plainText = value.replace(/\\r|\r/g, '').replace(/\\n/g, '\n').replace(/\\"/g, '"')
+  const why = plainText.match(/^\w*(?:Error|Exception|Warning)\b.*$/gm)?.at(-1)?.trim()
+  if (!why) return ''
+  // The last line of code in the report that is not part of a library.
+  const at = [...plainText.matchAll(/File "([^"]+)", line \d+.*\n\s+(\S.*)/g)].filter((x) => !/site-packages|[\\/]Lib[\\/]/i.test(x[1])).at(-1)?.[2].trim() || ''
+  const key = why + '\n' + at
+  const times = (errors.get(key) || 0) + 1
+  errors.set(key, times)
+  if (times < 2 || !at) return ''
+  const name = /name '(\w+)' is not defined/.exec(why)?.[1]
+  const loop = name && /\bfor\s+(.+?)\s+in\b/.exec(at)?.[1]
+  return `\n\nThis is the same error as before (${times} times now), because this line is still the same:\n${at}\n` +
+    (loop && !loop.split(/\W+/).includes(name) ? `The loop in it names its values ${loop}, but the line also uses ${name}. ` : '') +
+    'Change exactly this line, or do this part in a simpler way. A change anywhere else cannot help.'
 }
 function forModel(messages, folder) {
   const asked = messages.findLast((m) => m.role === 'user' && !/^\s*</.test(text(m) || ''))

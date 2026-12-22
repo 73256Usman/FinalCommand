@@ -99,6 +99,19 @@ function handler(services) {
         clearInterval(watch)
       }
     }
+    if (name === 'web_browser') {
+      if (!services.browser) throw Error('The browser needs the FinalCommand window.')
+      await ensure()
+      const page = await services.browser.browser.act(args, {
+        sid,
+        full: i?.fileAccess === 'full',
+        ask,
+        current,
+        folder: services.project?.(sid)?.folder || '',
+        show: () => services.browser.show(),
+      })
+      return { page }
+    }
     const action = String(args.action || 'status').toLowerCase()
     if (i.statusOnly?.includes(name)) {
       if (action !== 'status') throw Error('Only a connection check was requested.')
@@ -120,13 +133,15 @@ function handler(services) {
       if (a.state === 'out' && i.connect && ['connect', 'status', 'repositories'].includes(action)) {
         await ensure()
         if (services.blocked?.()) throw Error('Close the open panel to start GitHub sign-in.')
-        hub.login.begin()
-        show('githubLogin')
-        const end = Date.now() + 165000
-        while (hub.login.status().waiting && Date.now() < end && current()) await wait(850)
+        let problem = ''
+        let over = false
+        hub.signIn().catch((e) => (problem = String(e.message))).finally(() => (over = true))
+        const end = Date.now() + 225000
+        while (!over && Date.now() < end && current()) await wait(500)
         if (!current()) return { status: 'Interrupted.' }
+        if (problem) return { error: problem }
         if (hub.login.status().waiting)
-          return { status: 'Waiting for user approval in GitHub. No credentials are needed in chat.' }
+          return { status: 'GitHub is open in the browser panel with the code filled in. Waiting for the person to sign in and approve. No credentials are needed in chat.' }
         a = await account()
       }
       if (a.state !== 'in')

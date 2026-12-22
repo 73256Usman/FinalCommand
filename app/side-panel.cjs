@@ -1,0 +1,126 @@
+'use strict'
+// Where the browser stands in the window, and what the panel around it shows.
+const { Browser } = require('./browser.cjs')
+const TOP = 46, HEAD = 80, CODE = 44, FILE = 36, IN = 240, OUT = 160, EDGE = 6
+class Side {
+  constructor({ win, View, partition, own, downloads, askDownload, options, save, relayout, outside }) {
+    Object.assign(this, { win, options, save, relayout, outside })
+    this.open = false
+    this.ready = false
+    this.code = null
+    this.browser = new Browser({ View, partition, own, downloads, askDownload, changed: () => this.tell() })
+    this.browser.gone = (view) => { try { win.contentView.removeChildView(view) } catch {} }
+  }
+  // How much of the window the panel takes. A small window shows either the chat or the browser.
+  room(width) {
+    if (!this.open) return 0
+    if (width < 1000) return width
+    return Math.round(Math.min(Math.max(this.options.sideWidth || width * 0.46, 400), width - 520))
+  }
+  fresh() {
+    const now = Date.now()
+    return this.browser.files.filter((f) => f.state === 'running' || now - (f.ended ||= now) < 6000).slice(-3)
+  }
+  layout(width, height, hidden) {
+    const room = this.room(width), now = this.browser.current
+    for (const t of this.browser.tabs) {
+      if (!t.placed) { this.win.contentView.addChildView(t.view); t.placed = true; t.view.setVisible(false) }
+      const show = this.open && this.ready && !hidden && !this.dragging && t === now && !!t.url && !t.error
+      if (show) {
+        const top = TOP + HEAD + (this.code ? CODE : 0), left = width - room + (room === width ? 0 : EDGE)
+        t.view.setBounds({ x: left, y: top, width: Math.max(1, width - left), height: Math.max(1, height - top - this.fresh().length * FILE) })
+      }
+      if (t.shown !== show) t.view.setVisible((t.shown = show))
+    }
+    return room
+  }
+  state() {
+    const [width] = this.win.getContentSize(), s = this.browser.state(), room = this.open ? this.room(width) : this.last || Math.round(width * 0.46)
+    this.last = room
+    const fresh = this.fresh()
+    return { ...s, open: this.open, width: room, alone: room >= width, code: this.code, working: !!this.browser.working, files: fresh.map(({ name, state, part }) => ({ name, state, part, fresh: true })) }
+  }
+  // Many small changes in a row become one message.
+  tell() {
+    if (this.told) return
+    this.told = setTimeout(() => {
+      this.told = null
+      if (this.win.isDestroyed()) return
+      this.win.webContents.send('fc-browser', this.state())
+      this.relayout()
+      clearTimeout(this.later)
+      if (this.fresh().some((f) => f.state !== 'running')) this.later = setTimeout(() => this.tell(), 6100)
+    }, 16)
+  }
+  async show() {
+    if (this.open) return
+    this.open = true
+    if (!this.browser.tabs.length) this.browser.open()
+    this.tell()
+    this.relayout()
+    await new Promise((r) => setTimeout(r, IN))
+    this.ready = true
+    this.relayout()
+  }
+  async hide() {
+    if (!this.open) return
+    const [width] = this.win.getContentSize()
+    this.last = this.room(width)
+    this.ready = false
+    this.relayout()
+    this.win.webContents.send('fc-browser', { ...this.state(), open: false })
+    await new Promise((r) => setTimeout(r, OUT))
+    this.open = false
+    this.tell()
+    this.relayout()
+  }
+  async do(op, value) {
+    const b = this.browser
+    if (op === 'show') await this.show()
+    else if (op === 'hide') await this.hide()
+    else if (op === 'new') b.open()
+    else if (op === 'select') b.select(value)
+    else if (op === 'close') { b.close(value); if (!b.tabs.length) await this.hide() }
+    else if (op === 'go') { await this.show(); b.go(String(value).slice(0, 4000)) }
+    else if (op === 'press' && value === 'outside') { const u = b.current?.url; if (/^https?:/i.test(u || '')) await this.outside(u) }
+    else if (op === 'press') b.press(value)
+    else if (op === 'drag') { this.dragging = !!value; if (!value) this.save() }
+    else if (op === 'width') this.options.sideWidth = Math.min(Math.max(Math.round(+value) || 0, 400), 3000)
+    else if (op !== 'state') throw Error('Unknown browser action.')
+    this.tell()
+    this.relayout()
+    return true
+  }
+  // A sign-in with a short code. The code is FinalCommand's own, so it can be filled in for the person.
+  // The password and the last "Authorize" stay with them.
+  async signIn({ url, text, code, done, fill }) {
+    const t = this.browser.open()
+    this.code = { text, value: code }
+    await this.show()
+    t.view.webContents.loadURL(url).catch(() => {})
+    this.tell()
+    let filled = false
+    while (!done()) {
+      await new Promise((r) => setTimeout(r, 700))
+      if (!this.browser.tab(t.id)) break
+      const wc = t.view.webContents
+      if (fill && !filled && !wc.isLoadingMainFrame() && fill.on.test(wc.getURL())) filled = await this.browser.run(t, `(${fill.how})(${JSON.stringify(code)})`).catch(() => false)
+    }
+    this.code = null
+    this.tell()
+    return !!this.browser.tab(t.id)
+  }
+}
+// github.com/login/device has one box for each character, or one box for all of them.
+const GITHUB = {
+  on: /^https:\/\/github\.com\/login\/device(?:[/?#]|$)/,
+  how: `(code) => {
+    const put = (e, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, v); e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })) }
+    const c = code.replace('-', ''), boxes = [...document.querySelectorAll('input[id^="user-code"],input[name^="user-code"]')].filter((e) => e.type !== 'hidden')
+    if (boxes.length >= 8) boxes.filter((e) => e.maxLength === 1).slice(0, 8).forEach((e, i) => put(e, c[i]))
+    else if (boxes.length === 1) put(boxes[0], code)
+    else return false
+    return true
+  }`,
+}
+module.exports = { Side, GITHUB }
