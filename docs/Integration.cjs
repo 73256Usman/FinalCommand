@@ -59,12 +59,12 @@ async function run() {
   check(route(fixture('Read file'), 'chat') === 'chat', 'Chat only override')
   check(route(fixture('Go ahead'), 'work') === 'work', 'Work mode enabled')
   check(
-    route(fixture('Work', ['a', 'b', 'a', 'b', 'a']), 'work') === 'limited',
+    route(fixture('Work', ['a', 'b', 'a', 'b', 'a', 'b', 'a']), 'work') === 'limited',
     'Stop repeated tool requests',
   )
   check(
-    route(fixture('Work', Array.from('abcdefghijklmnopqrstuvwx')), 'work') === 'limited',
-    'Stop after 24 tool calls',
+    route(fixture('Work', Array.from({ length: 64 }, (_, i) => 'c' + i)), 'work') === 'limited',
+    'Stop after 64 tool calls',
   )
 
   for (const [ram, vram, battery, want] of [
@@ -100,8 +100,8 @@ async function run() {
     os.freemem = originalFree
   }
   check(
-    eng.state.loaded && history.join(',') === 'cudaQ6_K,cudaQ4_K_M,cpuQ4_K_M',
-    'Device failure recovery through smaller model then CPU',
+    eng.state.loaded && history.join(',') === 'cudaQ6_K,cudaQ6_K,cudaQ4_K_M,cudaQ4_K_M,cpuQ4_K_M',
+    'Device failure recovery through simpler settings, a smaller model, then CPU',
   )
   eng.stop()
   fs.mkdirSync(cwd, { recursive: true })
@@ -163,7 +163,7 @@ async function run() {
         model: 'local',
         messages: [{ role: 'user', content: 'test' }],
         max_tokens: level === 2 ? 1 : 9000,
-        tools: [{ type: 'function' }],
+        tools: [{ type: 'function', function: { name: 'read', parameters: { type: 'object', properties: {} } } }],
       }),
     })
     await response.text()
@@ -173,7 +173,7 @@ async function run() {
     )
     check(
       body.chat_template_kwargs.enable_thinking === level > 0 &&
-        body.reasoning_budget_tokens === [0, 128, 512, 2703][level],
+        body.reasoning_budget_tokens === [0, 512, 1536, 2048][level],
       'Reasoning budget level ' + level,
     )
   }

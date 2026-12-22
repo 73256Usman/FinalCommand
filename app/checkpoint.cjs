@@ -133,10 +133,17 @@ function plan(messages) {
       const receipt = fileReceipt(raw, op)
       if (receipt?.file) {
         const { file, body, kind } = receipt
-        for (const saved of files.keys()) {
-          const a = saved.toLowerCase(),
-            b = file.toLowerCase()
-          if (a === b) {
+        // Tools may name one file by its full path and by its path in the project. A path
+        // with a folder identifies it. A bare name does only when a single file matches.
+        const b = file.toLowerCase()
+        const alike = [...files.keys()].filter((saved) => {
+          const a = saved.toLowerCase()
+          return a !== b && (a.endsWith('/' + b) || b.endsWith('/' + a))
+        })
+        for (const saved of [...files.keys()]) {
+          const a = saved.toLowerCase()
+          const short = a.length < b.length ? a : b
+          if (a === b || (alike.includes(saved) && (alike.length === 1 || short.includes('/')))) {
             files.delete(saved)
             const before = snapshots.get(saved)
             if (before !== undefined && transcript[before])

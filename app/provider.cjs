@@ -293,7 +293,7 @@ class Bridge {
         if (name === 'compare_sources' && !answer.error)
           turn.confirmation = require('./passages.cjs').agreement(ti.extension, answer)
         else if (
-          Object.hasOwn(require('./quantitative.cjs').descriptions, name) ||
+          (!ti.multiple && Object.hasOwn(require('./quantitative.cjs').descriptions, name)) ||
           Object.hasOwn(require('./web-archive.cjs').desc, name) ||
           Object.hasOwn(require('./casebook.cjs').desc, name) ||
           (!interpret && !ti.multiple) ||
@@ -1066,6 +1066,9 @@ class Bridge {
           },
           onUsage: (u) => {
             this.stats.usage = u
+          },
+          onSkipped: (names) => {
+            if (liveTurn) liveTurn.skippedCalls = names
           },
         })
       }

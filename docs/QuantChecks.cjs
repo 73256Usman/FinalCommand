@@ -14,6 +14,8 @@ function ok(v, text) {
   console.log('PASS  ' + text)
   n++
 }
+// The unified tools replace these older routes whenever both are present.
+const unified = ['research_web', 'doc_analytics', 'git_ops']
 async function test(folder) {
   const home = path.join(folder, 'home')
   const put = (f, s) => fs.writeFileSync(path.join(folder, f), s)
@@ -24,7 +26,7 @@ async function test(folder) {
           { role: 'system', content: 'system' },
           { role: 'user', content: text },
         ],
-        tools: [...work.names, 'read', 'write', 'pwsh'].map((name) => ({ function: { name } })),
+        tools: [...work.names.filter((n) => !unified.includes(n)), 'read', 'write', 'pwsh'].map((name) => ({ function: { name } })),
       }
     route(body, 'work', '', turn)
     const intent = turn.integrationIntent

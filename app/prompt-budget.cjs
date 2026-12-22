@@ -225,7 +225,8 @@ function fit(body, turn, frame, mode) {
       ' Check available files before asking the user to paste them. Read relevant files, separating observations from assumptions. Respect permissions and project guidance. Stay in the project unless the user requests another location.'
     if (active.has('pwsh')) system+=' Check each requested deliverable against the actual output. An exit without errors is not evidence of correctness. Use full input files in calculations. Verify claims about tests and version control with the appropriate command or state that they are unverified. Never infer a clean working tree from a file listing.'
   }
-  if (turn?.journal?.repeatedRoot && !turn.journal.halt && body.messages.at(-1)?.role === 'tool') {
+  if (turn?.journal?.repeatedRoot && !turn.journal.halt && !body.tool_choice && body.messages.at(-1)?.role === 'tool' &&
+      !/\b(?:repeat|twice|poll|keep checking|watch|interval)\b/i.test(q)) {
     body.messages.push({
       role: 'user',
       content: '<system-reminder>The project listing already returned these files. Use existing results to read missing files or finish the task without repeating the listing.</system-reminder>',

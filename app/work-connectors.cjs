@@ -597,6 +597,13 @@ function register(ctx, defineTool) {
     })
   }
 }
+const calculators = Object.keys(require('./quantitative.cjs').descriptions)
+function onDemand(i) {
+  if (!i.explicit || require('./request.cjs').advice(i.text)) return ''
+  if (i.extension) return i.extension.name === 'ocr_page' || calculators.includes(i.extension.name) ? i.extension.name : ''
+  if (i.fileTool === 'transcribe_audio') return i.fileTool
+  return i.browser ? 'open_browser' : ''
+}
 const intent = (text) => {
   const s = require('./request.cjs').normalize(text)
   const github = /\b(?:github|git hub|github_account)\b/.test(s)
@@ -816,11 +823,15 @@ function route(body, turn, text, calls) {
     ['research_web', 'doc_analytics', 'git_ops'].includes(t.function?.name),
   )
   if (hasModernStack) {
+    // Some retired helpers have no counterpart in the unified tools. Offer such a helper next to
+    // the other tools, and only when the request names its input.
+    const helper = onDemand(i)
     i.market = undefined
-    i.extension = undefined
+    if (i.extension?.name !== helper) i.extension = undefined
     i.readWeb = false
-    i.fileTool = ''
-    if (!['control_app', 'download_app', 'compose_email', 'github_account', 'integration_status'].includes(i.select)) {
+    if (i.fileTool !== helper) i.fileTool = ''
+    if (helper) i.select = helper
+    else if (!['control_app', 'download_app', 'compose_email', 'github_account', 'integration_status'].includes(i.select)) {
       i.select = ''
     }
     const legacyRetired = new Set([
@@ -841,6 +852,7 @@ function route(body, turn, text, calls) {
       i.control || i.download || i.email || i.connect || i.integration
     body.tools = body.tools.filter((t) => {
       const n = t.function?.name || ''
+      if (n && n === helper) return true
       if (!n || legacyRetired.has(n)) return false
       if (desktopOnly.has(n)) {
         if (n === 'control_app') return !!i.control
@@ -852,6 +864,11 @@ function route(body, turn, text, calls) {
       }
       return true
     })
+    if (helper && !calls.length && body.tools.some((t) => t.function?.name === helper))
+      body.messages.push({
+        role: 'user',
+        content: '<system-reminder>The ' + helper + ' tool can do this directly for the input named above.</system-reminder>',
+      })
     return
   }
   if (require('./public-search.cjs').route(body, turn, i, calls)) return

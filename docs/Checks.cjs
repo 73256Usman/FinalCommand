@@ -71,8 +71,14 @@ async function test() {
     'Page fragments omitted',
   )
   ok(contextFor(h) === 32768, 'Desktop context')
-  for (const extra of [{ battery: true }, { freeRam: 7400 }, { gpu: null }, { gpu: { free: 3200 } }])
-    ok(contextFor({ ...h, ...extra }) === 24576, 'Reduced memory budget ' + JSON.stringify(extra))
+  for (const [extra, ctx] of [
+    [{ battery: true }, 16384],
+    [{ gpu: null }, 8192],
+    [{ gpu: null, battery: true }, 4096],
+    [{ gpu: { free: 3200 } }, 8192],
+    [{ freeRam: 7400 }, 32768], // The model runs on the graphics card, so system memory does not limit it.
+  ])
+    ok(contextFor({ ...h, ...extra }) === ctx, 'Memory budget ' + JSON.stringify(extra))
   console.log(count + ' component checks passed.')
 }
 test().catch((e) => {

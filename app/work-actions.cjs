@@ -36,7 +36,13 @@ function handler(services) {
     const ask = async (title, body, action) => {
       await ensure()
       // Respect Full access mode for public read-only web searches/page reads instead of popping up blocking Win32 dialogs.
-      if (i?.fileAccess === 'full' && ['search_sources', 'browse_page'].includes(name)) return
+      // The same applies to local reads of a file that the user named.
+      if (
+        i?.fileAccess === 'full' &&
+        (['search_sources', 'browse_page', 'ocr_page', 'transcribe_audio'].includes(name) ||
+          Object.hasOwn(require('./quantitative.cjs').descriptions, name))
+      )
+        return
       if (!(await confirm(title, body, action))) throw Error('Cancelled. No action was taken.')
       await ensure()
     }

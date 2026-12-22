@@ -2,7 +2,7 @@
 // Provider protocol belongs only in a structured tool_calls delta. Never translate
 // model text into an operation. Preserve examples quoted as Markdown, including fences.
 const tags = ['<tool_call', '</tool_call', '<tool_calls', '<function=', '<parameter=', '<|tool_call', '<|python_tag|>', '<function_call', '<invoke ', '<antml:invoke', '<|im_start|>', '<|im_end|>']
-const jsonCall = /^(?:\[\s*)?\{\s*"(?:tool_calls?|function_call)"\s*:\s*[\[{]/i
+const jsonCall = /^(?:\[\s*)?\{\s*"(?:tool_calls?|function_call)"\s*:\s*[\[{]|^(?:\[\s*)?\{\s*"name"\s*:\s*"[\w.:-]+"\s*,\s*"arguments"\s*:\s*\{/i
 function inspector() {
   let line = '', fence = '', inline = false, sample = '', initial = true
   function push(piece) {

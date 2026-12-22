@@ -4,8 +4,10 @@ const memoryDb = require('./memory-db.cjs')
 const filename = (home) => path.join(home, 'storages', 'project-notes.json')
 const rules =
   /^remember (for this project|for this chat|across chats|that|my name is|my preferred name is)[,:]?\s+(.+)$/i
-// Only block raw private-key PEM blocks or live OAuth tokens; allow Git SHAs, UUIDs, paths, and technical notes.
-const sensitive = /-----BEGIN [^-\n]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,}/i
+// Block actual secrets: key blocks, live tokens and a stated password or key value.
+// Git SHAs, UUIDs, paths and technical notes that only mention such words are kept.
+const sensitive =
+  /-----BEGIN [^-\n]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,}|\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b|\b(?:passwords?|passwd|passphrase|api[ _-]?key|access[ _-]?token|recovery code|pin (?:number|code))\s*(?:[:=]|is\b)\s*\S/i
 const pending = new Map()
 function stage(sid, value) {
   if (typeof sid !== 'string' || typeof value !== 'string' || !sid) return
@@ -83,7 +85,7 @@ function before(home, sid, messages) {
             '$1',
           )
       if (!s.enabled) hint = 'Memory is turned off.'
-      else if (sensitive.test(fact)) hint = 'Private key or live OAuth token was not saved to memory.'
+      else if (sensitive.test(fact)) hint = 'Sensitive text, such as a password or key, was not saved to memory.'
       else if (target === 'local' && !s.id) hint = 'Open a project to save a project note.'
       else {
         let lines = s[target].split('\n').filter(Boolean)

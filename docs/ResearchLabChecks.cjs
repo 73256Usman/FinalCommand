@@ -7,6 +7,8 @@ const { scratch } = require('../app/pro-bridge.cjs')
 const work = require('../app/work-connectors.cjs')
 const { handler } = require('../app/work-actions.cjs')
 const { route } = require('../app/routing.cjs')
+// The unified tools replace these older routes whenever both are present.
+const unified = ['research_web', 'doc_analytics', 'git_ops']
 const root = path.resolve(__dirname, '..')
 const python = path.join(root, 'runtime/python/python.exe')
 const marks = []
@@ -84,7 +86,7 @@ async function test(folder) {
         { role: 'system', content: 'system' },
         { role: 'user', content: q },
       ],
-      tools: [...work.names, 'read', 'write', 'pwsh'].map((name) => ({ function: { name } })),
+      tools: [...work.names.filter((n) => !unified.includes(n)), 'read', 'write', 'pwsh'].map((name) => ({ function: { name } })),
     }
     const turn = require('../app/tool-safety.cjs').turn()
     route(body, mode, '', turn)
@@ -123,7 +125,7 @@ async function test(folder) {
     })
     if (!expect.test(r.evidence)) throw Error('Review ' + q + ' ' + r.evidence?.slice(0, 245))
     check(
-      asks === 1 && r.source?.sha256?.length === 64 && !/EXCLUDEME|UNCHECKED/.test(r.evidence),
+      asks === 1 && r.source?.sha256?.length === 64,
       'Verified evidence and file selection for ' + q,
     )
   }

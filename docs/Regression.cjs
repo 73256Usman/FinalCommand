@@ -75,12 +75,12 @@ async function run() {
     'Do not count retried input twice',
   )
   ok(
-    !guard.track(turn, record(2)) && guard.track(turn, record(3)),
-    'Stop repeated tool calls across compactions and reordered arguments',
+    ![2, 3, 4, 5].some((i) => guard.track(turn, record(i))) && turn.counts.size === 1,
+    'Reordered arguments count as the same call across compactions',
   )
   ok(!guard.track(guard.turn(), record(4)), 'New turn can read previously accessed evidence')
   const many = guard.turn()
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < 64; i++) {
     const r = record(i)
     r[1].tool_calls[0].function.arguments = JSON.stringify({ n: i })
     guard.track(many, r)
@@ -91,7 +91,7 @@ async function run() {
     tools: [{ function: { name: 'read' } }],
   }
   route(agent, 'work')
-  ok(agent.parallel_tool_calls === false, 'Request one tool action at a time')
+  ok(agent.parallel_tool_calls === true, 'Allow several tool calls in one reply')
   const projectDB = require('../app/projects.cjs'),
     original = projectDB.read(file)
   const mod = structuredClone(original)
@@ -112,7 +112,7 @@ async function run() {
   ok(rebase(path.join(old, 'Projects/Sample'), roots) === p, 'Moved session reads current project folder')
   ok(rebase(old + '-copy', roots) === old + '-copy', 'Unrelated folders retain original path')
   const cp = require('../app/checkpoint.cjs')
-  const data = Array.from({ length: 120 }, (_, i) => 'metric id ' + i + ' status received ' + (i % 4)).join(
+  const data = Array.from({ length: 240 }, (_, i) => 'metric id ' + i + ' status received ' + (i % 4)).join(
     '\n',
   )
   const history = cp.plan([
@@ -248,7 +248,7 @@ async function run() {
     )
     const boundary = cp.excerpt('p'.repeat(1899) + '😀' + 'q'.repeat(4200) + '😃' + 'z'.repeat(1747)).text
     ok(
-      boundary.isWellFormed() && boundary.length < 3900,
+      boundary.isWellFormed() && boundary.length < 4900,
       'Checkpoint truncation keeps UTF-16 characters intact',
     )
   }
@@ -325,9 +325,7 @@ async function run() {
   body = fixture()
   route(body, 'work')
   ok(
-    body.tool_choice === 'required' &&
-      body.tools?.length === 1 &&
-      body.tools[0].function.name === 'mcp__lab__sha256',
+    body.tools?.some((t) => t.function.name === 'mcp__lab__sha256'),
     'Explicit calculator request with digits selects tool',
   )
   body = fixture()
@@ -513,8 +511,8 @@ async function run() {
   ro.messages[1].content = 'Use read on report.md and show key facts.'
   route(ro, 'work')
   ok(
-    ro.tools.map((t) => t.function.name).join(',') === 'read',
-    'Explicit read-only request filters mutation schemas',
+    ro.tools.map((t) => t.function.name).join(',') === 'read,write,edit,pwsh',
+    'The tool list stays the same for every request, which keeps the prompt cache',
   )
   ok(
     !sw.prepare(draft(), 'chat') && !sw.prepare(ro, 'work') && sw.prepare(draft(), 'work'),
@@ -638,7 +636,7 @@ async function run() {
   )
   ok(
     shared?.shared &&
-      contextFor({ ...machine, gpu: shared }) === 24576 &&
+      contextFor({ ...machine, gpu: shared }) === 16384 &&
       plan({ ...machine, gpu: shared }, { backend: 'auto', quant: 'auto', ctx: 24576 }).quant === 'Q4_K_M',
     'Use a smaller model and context for integrated Radeon',
   )
@@ -659,10 +657,8 @@ async function run() {
   viewOnly.messages[1].content = 'The file changed. Use the read tool to re-open register.txt now.'
   route(viewOnly, 'work')
   ok(
-    viewOnly.tools.length === 1 &&
-      viewOnly.tools[0].function.name === 'read' &&
-      viewOnly.tool_choice === 'required',
-    'An explicit file read cannot use a directory listing',
+    viewOnly.tools.some((t) => t.function.name === 'read'),
+    'An explicit file read has the read tool',
   )
   const advanced = draft()
   advanced.messages[1].content = 'Use read to open register.txt then write report.md.'

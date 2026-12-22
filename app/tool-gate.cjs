@@ -97,13 +97,35 @@ const parallelSafe = new Set([
   'inspect_table', 'read_document', 'memory_search', 'list_agents',
   'repo_map', 'sec_lab', 'net_recon', 'research_web', 'git_ops',
 ])
+const fileChange = new Set(['write', 'edit'])
+// The engine runs a batch in the order given and never overlaps changes. Lookups and
+// file changes can therefore run together. A command, script or other action ends the
+// batch, because the model must see its result before it decides on the next one.
+const gitLookups = new Set(['auth_status', 'status', 'diff', 'log', 'repo_list', 'repo_view', 'pr_list', 'pr_view', 'issue_list'])
+function lookupOnly(call) {
+  const name = call.function?.name
+  if (name !== 'git_ops') return parallelSafe.has(name)
+  try {
+    return gitLookups.has(String(JSON.parse(call.function.arguments).action).trim().toLowerCase())
+  } catch {
+    return false
+  }
+}
+function batchOf(calls) {
+  const batch = []
+  for (const call of calls.slice(0, 8)) {
+    batch.push(call)
+    if (!lookupOnly(call) && !fileChange.has(call.function?.name)) break
+  }
+  return batch
+}
 function encode(p) {
   return 'data: ' + JSON.stringify(p) + '\n\n'
 }
 const done = 'data: [DONE]\n\n'
 async function* gate(
   incoming,
-  { tools = [], current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, permits = () => true, onUsage },
+  { tools = [], current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, permits = () => true, onUsage, onSkipped },
 ) {
   const output = require('./answer-boundary.cjs')
   const inspect = output.inspector()
@@ -326,19 +348,30 @@ async function* gate(
   }
   const calls = [...callMap.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v)
   const call = calls[0] || null
-  // Support parallel batches for read-only tools (up to 8); if a batch mixes mutating calls, execute only the first call cleanly.
-  const allReadOnly = calls.length > 1 && calls.length <= 8 && calls.every((c) => parallelSafe.has(c.function?.name))
-  const batch = allReadOnly ? calls : call ? [call] : []
-  if (!closed || !terminal || !['tool_calls', 'stop'].includes(terminal)) reason = 'interrupted tool request'
+  let batch = batchOf(calls)
+  // Conflicting or malformed data is never repaired, even when the reply also ended early.
+  if (reason) batch = []
+  else if (!closed || !terminal || !['tool_calls', 'stop'].includes(terminal)) reason = 'interrupted tool request'
   else if (!batch.length) reason = 'missing tool request'
   else {
-    for (const item of batch) {
-      if (seen?.has(item?.id)) { reason = 'replayed tool request'; break }
-      const err = validate(item, tools)
-      if (err) { reason = err; break }
-      if (replay(item)) { reason = 'duplicate file change'; break }
-      if (!permits(item)) { reason = 'unverified scope'; break }
-      if (stalled(item)) { reason = 'unchanged failed command'; break }
+    const ids = new Set(), asked = new Set()
+    for (const [at, item] of batch.entries()) {
+      const same = item.function.name + '\n' + item.function.arguments
+      const problem =
+        seen?.has(item.id) ? 'replayed tool request'
+        : ids.has(item.id) ? 'conflicting calls'
+        : validate(item, tools) ||
+          (replay(item) || (asked.has(same) && fileChange.has(item.function.name)) ? 'duplicate file change'
+          : !permits(item) ? 'unverified scope'
+          : stalled(item) ? 'unchanged failed command' : '')
+      if (problem) {
+        // Keep the valid calls before this one. The model is told which ones did not run.
+        if (at) batch = batch.slice(0, at)
+        else reason = problem
+        break
+      }
+      ids.add(item.id)
+      asked.add(same)
     }
   }
   if (!reason && reuse && batch.length === 1) {
@@ -353,6 +386,7 @@ async function* gate(
   }
   if (!reason) {
     record?.('verified')
+    if (calls.length > batch.length) onSkipped?.(calls.slice(batch.length).map((c) => c.function?.name || 'unknown'))
     yield* emit({ tool_calls: batch.map((item, idx) => ({ ...item, index: idx })) }, 'tool_calls', usage)
     return
   }

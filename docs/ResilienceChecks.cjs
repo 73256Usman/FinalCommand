@@ -160,8 +160,10 @@ async function main(root) {
               continue
             }
             assert.ok(
-              freeRam >= 1800 &&
-                [24576, 32768].includes(plan.ctx) &&
+              freeRam >= 1200 &&
+                plan.ctx >= 4096 &&
+                plan.ctx <= 262144 &&
+                plan.ctx % 256 === 0 &&
                 plan.model &&
                 plan.threads > 0 &&
                 plan.threads <= 12,
@@ -195,8 +197,8 @@ async function main(root) {
     '5,000 historical calls · 1,000 unknown outcomes · no replay or double repair',
   )
   const q = turn()
-  for (let i = 1; i < 24; i++) assert.equal(track(q, [mk(i)]), false)
-  pass(track(q, [mk(24)]) && q.ids.size === 24, 'Turn limit survives transcript truncation')
+  for (let i = 1; i < 64; i++) assert.equal(track(q, [mk(i)]), false)
+  pass(track(q, [mk(64)]) && q.ids.size === 64, 'Turn limit survives transcript truncation')
   const saved = {
     label: 'Test evidence',
     evidence: 'Z'.repeat(3700),
