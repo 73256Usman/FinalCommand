@@ -2,7 +2,8 @@
 // Validate before releasing the first tool byte. A broken generation has no effects.
 // The normal dispatcher remains responsible for every permission and action.
 const { StringDecoder } = require('node:string_decoder')
-const { malformed } = require('./tool-safety.cjs')
+const { malformed, unleak } = require('./tool-safety.cjs')
+const args = require('./tool-args.cjs')
 function fits(v, s, depth = 0) {
   if (!s || depth > 12) return true
   if (Array.isArray(s.enum) && !s.enum.includes(v)) return false
@@ -56,7 +57,7 @@ function coerceToSchema(v, s, depth = 0) {
   }
   return v
 }
-function validate(call, tools) {
+function validate(call, tools, leaked = []) {
   if (
     !call?.id ||
     typeof call.id !== 'string' ||
@@ -75,6 +76,13 @@ function validate(call, tools) {
     return 'invalid JSON'
   }
   if (!value || Array.isArray(value) || typeof value !== 'object') return 'expected an object'
+  // A second call that leaked into the text ends the first one there. The leaked call does not run.
+  const clean = unleak(value)
+  if (clean) {
+    leaked.push(clean.leaked)
+    value = clean.value
+    fn.arguments = JSON.stringify(value)
+  }
   const textWrite = ['write', 'edit', 'run_python', 'pwsh', 'bash'].includes(fn.name)
   if (
     malformed(value) ||
@@ -82,7 +90,7 @@ function validate(call, tools) {
   )
     return 'multiple actions'
   if (!fits(value, tool.function.parameters)) {
-    const coerced = coerceToSchema(value, tool.function.parameters)
+    const coerced = coerceToSchema(args.rename(value, tool.function.parameters), tool.function.parameters)
     if (fits(coerced, tool.function.parameters)) {
       fn.arguments = JSON.stringify(coerced)
       return ''
@@ -125,7 +133,7 @@ function encode(p) {
 const done = 'data: [DONE]\n\n'
 async function* gate(
   incoming,
-  { tools = [], current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, permits = () => true, onUsage, onSkipped },
+  { tools = [], current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, permits = () => true, locate, onUsage, onSkipped },
 ) {
   const output = require('./answer-boundary.cjs')
   const inspect = output.inspector()
@@ -307,8 +315,10 @@ async function* gate(
         gCalls?.length === 1 &&
         !seen?.has(gCalls[0].id) &&
         !validate(gCalls[0], tools) &&
+        !replay(gCalls[0]) &&
         permits(gCalls[0])
       ) {
+        locate?.(gCalls[0])
         record?.('code_exec_guarded')
         yield* emit({ tool_calls: [{ ...gCalls[0], index: 0 }] }, 'tool_calls', output.totals(usage, guarded.usage))
         return
@@ -349,6 +359,7 @@ async function* gate(
   const calls = [...callMap.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v)
   const call = calls[0] || null
   let batch = batchOf(calls)
+  const leaked = []
   // Conflicting or malformed data is never repaired, even when the reply also ended early.
   if (reason) batch = []
   else if (!closed || !terminal || !['tool_calls', 'stop'].includes(terminal)) reason = 'interrupted tool request'
@@ -356,11 +367,13 @@ async function* gate(
   else {
     const ids = new Set(), asked = new Set()
     for (const [at, item] of batch.entries()) {
+      const invalid = validate(item, tools, leaked)
+      if (!invalid) locate?.(item)
       const same = item.function.name + '\n' + item.function.arguments
       const problem =
         seen?.has(item.id) ? 'replayed tool request'
         : ids.has(item.id) ? 'conflicting calls'
-        : validate(item, tools) ||
+        : invalid ||
           (replay(item) || (asked.has(same) && fileChange.has(item.function.name)) ? 'duplicate file change'
           : !permits(item) ? 'unverified scope'
           : stalled(item) ? 'unchanged failed command' : '')
@@ -386,7 +399,8 @@ async function* gate(
   }
   if (!reason) {
     record?.('verified')
-    if (calls.length > batch.length) onSkipped?.(calls.slice(batch.length).map((c) => c.function?.name || 'unknown'))
+    const waiting = [...leaked, ...calls.slice(batch.length).map((c) => c.function?.name || 'unknown')]
+    if (waiting.length) onSkipped?.(waiting)
     yield* emit({ tool_calls: batch.map((item, idx) => ({ ...item, index: idx })) }, 'tool_calls', usage)
     return
   }
@@ -400,12 +414,16 @@ async function* gate(
       'multiple actions',
       'invalid parameters',
       'interrupted tool request',
+      'duplicate file change',
     ].includes(reason) &&
     tools.some((t) => t.function?.name === call?.function?.name)
   ) {
     let result
     try {
-      result = await retry(call.function.name, reason)
+      const detail = reason === 'duplicate file change'
+        ? 'That exact change was already made earlier in this turn. Do not repeat it. Make the next change that is still needed, or finish with the answer.'
+        : args.explain(call, tools)
+      result = await retry(call.function.name, reason, detail)
     } catch {}
     const retryMsg = result?.choices?.[0]?.message
     const retryCall = retryMsg?.tool_calls
@@ -475,7 +493,7 @@ async function* gate(
   )
 }
 function correction(engine, body, turn, signal, current, room) {
-  return async (name, reason) => {
+  return async (name, reason, detail = '') => {
     if (
       !turn ||
       (turn.correctedCount || 0) >= 3 ||
@@ -499,7 +517,9 @@ function correction(engine, body, turn, signal, current, room) {
           name +
           ') failed validation (' +
           reason +
-          ') and did not run. Emit one valid function call matching its schema, or answer clearly in text if no tool is needed.</system-reminder>',
+          ') and did not run. ' +
+          (detail ? detail + ' ' : '') +
+          'Emit one valid function call matching its schema, or answer clearly in text if no tool is needed.</system-reminder>',
       },
     ]
     const request = {

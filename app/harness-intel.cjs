@@ -142,6 +142,26 @@ function needsCodeExecution(question, assistantText, tools) {
 
 // End-of-turn deterministic truth check: verify edited code was tested if tests ran earlier,
 // and check that any explicitly written workspace deliverables exist on disk.
+// Files the user asked to have created: "write result.json", "save it as clean.csv".
+function requestedFiles(question) {
+  if (/\b(?:do not|don['’]?t|without|how (?:do|can|would|to))\b/i.test(question)) return []
+  const found = new Set()
+  const pattern = /\b(?:write|create|save|export|generate|produce|make)\b(?:[^.\n?!]|\.(?=\w)){0,60}?(?<![\w\\/:.])((?:[\w-]+[\\/])*[\w-]+\.(?:json|csv|tsv|txt|md|html|css|js|cjs|mjs|ts|tsx|py|sql|xml|ya?ml|ini|toml|docx|xlsx|pptx|pdf|png|svg))\b/gi
+  for (const m of question.matchAll(pattern)) found.add(m[1])
+  return [...found].slice(0, 8)
+}
+// Small models add up long columns in their head and state the result as fact. Say so before they start.
+function calculationHint(question, calls, results) {
+  if (!/\b(?:mean|averages?|sums?|totals?|median|percent(?:age)?s?|standard deviation|variance|count|how many|statistics|forecast|growth|correlation|per (?:group|month|region|category))\b/i.test(question || '')) return ''
+  if (calls.some((c) => ['run_python', 'pwsh', 'doc_analytics'].includes(c.function?.name))) return ''
+  const long = calls.some((c) => {
+    if (c.function?.name !== 'read') return false
+    const said = results.get(c.id)?.content
+    const text = typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join('\n')
+    return Number(/(?:total |of )(\d+)(?: lines?|\. Use)/.exec(text.slice(-400))?.[1]) > 15 && /\d/.test(text)
+  })
+  return long ? 'This file has many rows. Calculate from it with run_python, which reads the whole file exactly. Do not work the numbers out yourself.' : ''
+}
 function verifyTurnClaims(turn, messages, assistantText, folder) {
   if (!turn || !assistantText || !Array.isArray(messages)) return ''
   const lastUserIdx = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<system-reminder>/i.test(String(m.content || '')))
@@ -176,6 +196,14 @@ function verifyTurnClaims(turn, messages, assistantText, folder) {
       if (!fs.existsSync(full)) warnings.push(`Deliverable "${f}" does not exist on disk.`)
     }
   }
+  if (folder) {
+    const said = messages[lastUserIdx].content
+    const asked = typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join('\n')
+    for (const f of requestedFiles(asked)) {
+      const known = [...writtenFiles].some((w) => path.basename(w).toLowerCase() === path.basename(f).toLowerCase())
+      if (!known && !fs.existsSync(path.resolve(folder, f))) warnings.push(`You asked for "${f}", but it was not created.`)
+    }
+  }
   return warnings.length ? '\n\n> **[Harness verification notice]** ' + warnings.join(' ') : ''
 }
 
@@ -188,9 +216,9 @@ function needsFileWrite(question, assistantText, tools) {
     return false
   const wantsFile =
     /\b(?:write|create|save|implement|generate)\b/i.test(question) &&
-    /(?:["'`]?[\w./-]+\.(?:py|js|cjs|mjs|ts|tsx|go|rs|c|cpp|h|java|sh|ps1|svg|html|css|json|ya?ml|sql|md)["'`]?)/i.test(question)
+    /(?:["'`]?[\w./-]+\.(?:py|js|cjs|mjs|ts|tsx|go|rs|c|cpp|h|java|sh|ps1|svg|html|css|json|ya?ml|sql|md|csv|tsv|txt|ini|toml|xml)["'`]?)/i.test(question)
   if (!wantsFile) return false
-  return /```[a-z0-9_-]*\s*\r?\n[\s\S]{60,}?```/i.test(assistantText)
+  return /```[a-z0-9_-]*\s*\r?\n[\s\S]{12,}?```/i.test(assistantText)
 }
 
-module.exports = { buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims }
+module.exports = { buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, calculationHint }

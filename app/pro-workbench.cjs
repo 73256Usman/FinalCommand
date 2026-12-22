@@ -10,7 +10,7 @@ const plat = require('./platform-env.cjs')
 const root = path.resolve(__dirname, '..')
 const pyExe = plat.pythonBin(root)
 const proScript = path.join(root, 'runtime', 'python', 'fc_pro.py')
-const plansDbFile = path.join(root, 'data', 'plans.db')
+const plansDbFile = path.join(process.env.FINALCOMMAND_STATE || path.join(root, 'data'), 'plans.db')
 
 let planDb = null
 function openPlanDb(customPath) {

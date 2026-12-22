@@ -10,7 +10,7 @@ let dbInstance = null
 let dbPathCurrent = ''
 
 function dbFile(customPath) {
-  return customPath || path.join(root, 'data', 'memory.db')
+  return customPath || path.join(process.env.FINALCOMMAND_STATE || path.join(root, 'data'), 'memory.db')
 }
 
 function openDb(customPath) {

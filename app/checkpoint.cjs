@@ -26,7 +26,7 @@ function fileLabel(raw) {
 function fileReceipt(text, tool) {
   if (tool && !['read', 'edit', 'write'].includes(tool)) return
   const edit =
-    /^The file ([^<>\r\n]{1,1000}) has been updated(?: successfully\.|\. All occurrences were successfully replaced\.)$/.exec(
+    /^The file ([^<>\r\n]{1,1000}) has been updated(?: successfully\.|\. All occurrences were successfully replaced\.)(?:\r?\n|$)/.exec(
       text,
     )
   if (edit && tool === 'edit') return { file: fileLabel(edit[1]), kind: 'edited' }

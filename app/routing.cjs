@@ -78,7 +78,11 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
       }
     }
   }
-  if (consecutiveUnprod >= 3 && consecutiveUnprodTool) {
+  // Files, commands and scripts are how the work gets done, so they are never paused.
+  const basic = ['read', 'write', 'edit', 'glob', 'grep', 'pwsh', 'bash', 'run_python'].includes(consecutiveUnprodTool)
+  if (consecutiveUnprod >= 3 && basic) {
+    loopHint = `"${consecutiveUnprodTool}" failed or found nothing ${consecutiveUnprod} times in a row. Read the last error, check the real file or folder, then try something different.`
+  } else if (consecutiveUnprod >= 3 && consecutiveUnprodTool) {
     blockedStalledTools.add(consecutiveUnprodTool)
     loopHint = `Tool "${consecutiveUnprodTool}" returned empty or failed ${consecutiveUnprod} times in a row. It has been paused for this turn. Do NOT retry it; either use a completely different approach or answer honestly from verified evidence and state clearly what could not be retrieved.`
   } else if (consecutiveUnprod === 2 && consecutiveUnprodTool) {
@@ -212,6 +216,8 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
     })
     turn.skippedCalls = undefined
   }
+  if (!loopHint && body.tools?.some((t) => t.function?.name === 'run_python'))
+    loopHint = require('./harness-intel.cjs').calculationHint(content(messages[index]), calls, results)
   if (loopHint) {
     body.messages.push({ role: 'user', content: '<system-reminder>' + loopHint + '</system-reminder>' })
   }

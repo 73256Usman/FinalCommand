@@ -1,0 +1,151 @@
+'use strict'
+// What the model reads back after reading, editing and replacing files.
+const assert = require('node:assert/strict')
+const f = require('../app/file-feedback.cjs')
+let n = 0
+const check = (ok, label) => {
+  assert.ok(ok, label)
+  n++
+}
+const view = (rows, foot, from = 1) =>
+  `<path>G:/p/a.csv</path>\n<type>file</type>\n<content>\n${rows.map((r, i) => `${i + from}: ${r}`).join('\n')}\n\n(${foot})\n</content>`
+
+const shown = f.plain(view(['item,price', 'A,5', '', '  B,7'], 'End of file - total 4 lines'))
+check(shown.includes('<content>\nitem,price\nA,5\n\n  B,7\n</content>'), 'File text is shown exactly as stored')
+check(!/End of file/.test(shown) && shown.endsWith('Lines 1 to 4 of 4.'), 'The end marker is outside the file text')
+const part = f.plain(view(['x', 'y'], 'Showing lines 50-51 of 90. Use offset=52 to continue.', 50))
+check(part.endsWith('Lines 50 to 51 of 90. Use offset=52 to continue.'), 'A partial read keeps its place')
+const list = f.plain(view(['1: first', '2: second'], 'End of file - total 2 lines'))
+check(list.includes('<content>\n1: first\n2: second\n</content>'), 'Numbers that belong to the file stay')
+const receipt = '<path>G:/p/a.csv</path>\n<type>file</type>\n<content>\nUpdated file\n</content>'
+check(f.plain(receipt) === receipt, 'Write receipts are unchanged')
+check(f.plain('1: grep hit\n2: grep hit') === '1: grep hit\n2: grep hit', 'Other results are unchanged')
+
+const original = view(['A,5'], 'End of file - total 1 lines')
+const chat = (q, content = original) => [{ role: 'user', content: q }, { role: 'tool', tool_call_id: 'r', content }]
+const messages = chat('Add a row')
+check(!f.forModel(messages)[1].content.includes('1: A,5') && messages[1].content === original, 'Only the outgoing copy changes')
+check(f.forModel(chat('What is on line 1?'))[1].content === original, 'Line numbers stay when the user asks about lines')
+const block = [{ type: 'text', text: original }]
+check(f.forModel(chat('Add a row', block))[1].content[0].text.includes('\nA,5\n'), 'Text blocks are handled too')
+check(f.forModel([...messages, { role: 'user', content: '<system-reminder>line numbers</system-reminder>' }])[1].content !== original, 'App reminders do not count as the request')
+
+check(f.edited([{ newText: 'a\nB\nc\n' }]) === '\nThe changed part of the file now reads:\na\nB\nc', 'An edit shows the new text')
+check(f.edited([]) === '', 'No change, no extra text')
+check(f.edited(Array(9).fill({ newText: 'z' })).endsWith('[3 more changed places]'), 'Many changes are summarised')
+check(f.edited([{ newText: 'q'.repeat(90000) }]).length < 1800, 'A large change stays short')
+check(f.replaced('a\nb\nc', 'a\nB\nc').endsWith('1 earlier line is no longer in the file:\nb'), 'Lost lines are named')
+check(f.replaced('a\nb', 'a\nb\nc') === '' && f.replaced(null, 'a') === '', 'Added lines need no warning')
+
+const code = 'def total(items):\n    result = 0\n    for item in items:\n        result += item.price\n    return result\n'
+check(f.closest(code, 'result += item.cost').includes('        result += item.price\n'), 'A missed edit shows the closest text')
+check(f.closest(code, '  for item in items:\n    result += item.price').includes('    for item in items:\n        result += item.price\n'), 'Several lines are shown with real spacing')
+check(f.closest(code, 'SELECT zebra').includes('Nothing in the file looks similar'), 'Unrelated text is not guessed')
+const big = Array.from({ length: 20000 }, (_, i) => `row ${i} value ${i * 7}`).join('\n')
+const start = Date.now()
+f.closest(big, 'row 19000 value 1')
+check(Date.now() - start < 1500, 'Long files are searched quickly')
+
+// Names, paths and leaked calls
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
+const args = require('../app/tool-args.cjs'), gate = require('../app/tool-gate.cjs'), safety = require('../app/tool-safety.cjs')
+const write = { type: 'object', required: ['file_path', 'content'], properties: { file_path: { type: 'string' }, content: { type: 'string' }, mode: { type: 'string', enum: ['a', 'b'] } } }
+const tools = [{ type: 'function', function: { name: 'write', parameters: write } }, { type: 'function', function: { name: 'read', parameters: { type: 'object', required: ['file_path'], properties: { file_path: { type: 'string' } } } } }]
+const call = (name, a) => ({ id: 'c' + Math.random(), type: 'function', function: { name, arguments: typeof a === 'string' ? a : JSON.stringify(a) } })
+const other = call('write', { path: 'a.txt', text: 'hi' })
+check(gate.validate(other, tools) === '' && JSON.parse(other.function.arguments).file_path === 'a.txt', 'Common names for a field are accepted')
+check(gate.validate(call('write', { path: 'a', file: 'b', content: 'x' }), tools) !== '', 'Two possible files are never guessed between')
+const why = args.explain(call('write', { mode: 'z', content: 5 }), tools)
+check(why.includes('"file_path" is missing') && why.includes('"content" must be string, not number') && why.includes('must be one of: a, b'), 'Each problem is named')
+check(why.includes('file_path (string, required)'), 'The expected fields are listed')
+check(args.explain(call('write', '{"file_path":"a'), tools).includes('not complete JSON'), 'Broken JSON is explained')
+
+const seam = '\n</content>\n</function>\n</tool_call>\n<tool_call>\n<function=read>\n<parameter=file_path>\n'
+const two = call('write', { file_path: 'a.csv', content: 'x,y\n1,2\n' + seam + 'a.csv' })
+const leaked = []
+check(gate.validate(two, tools, leaked) === '' && JSON.parse(two.function.arguments).content === 'x,y\n1,2\n' && leaked[0] === 'read', 'A leaked second call is cut off and reported')
+check(!safety.unleak({ content: 'Example:\n<tool_call>\n<function=read>\n</function>\n</tool_call>\n<tool_call>\n<function=read>\n</function>\n</tool_call>\n' }), 'Complete examples in a document stay whole')
+check(!safety.unleak({ content: 'plain text' }), 'Ordinary text is untouched')
+
+const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-locate-'))
+const project = path.join(root, 'workspace', 'Projects', 'General')
+fs.mkdirSync(project, { recursive: true })
+fs.writeFileSync(path.join(project, 'core.py'), 'x = 1\n')
+const at = (name, file) => f.locate(call(name, { file_path: file }), project)
+check(at('edit', 'Projects\\General\\core.py') === 'core.py', 'A repeated project folder is dropped')
+check(at('read', path.join(root, 'Projects', 'General', 'core.py')) === 'core.py', 'A long path with a missing part finds the project file')
+check(at('write', 'Projects/General/new.txt') === 'new.txt', 'New files land in the project, not in a copy of its folders')
+check(at('read', 'Projects/General/absent.py') === undefined && at('read', 'C:/Other/General/core.py') === undefined, 'Nothing is guessed without a match')
+check(at('read', 'core.py') === undefined && at('read', '../General/core.py') === undefined, 'Correct and parent paths are left alone')
+check(at('read', path.join(root, 'workspace', 'core.py')) === 'core.py', 'A long path that leaves out a folder finds the project file')
+check(at('write', path.join(root, 'workspace', 'core.py')) === undefined, 'A new file is written exactly where it was asked for')
+check(at('read', path.join(path.parse(root).root, 'elsewhere', 'core.py')) === undefined, 'A path to another place is not redirected')
+fs.rmSync(root, { recursive: true, force: true })
+const page = '<h1>Welcome to Old Name</h1>\n<p>Old Name helps.</p>\n<title>Northwind | Home</title>'
+const left = f.remaining(page, '<title>Old Name | Home</title>', '<title>Northwind | Home</title>')
+check(left.includes('"Old Name" still appears on 2 other lines') && left.includes('<h1>Welcome to Old Name</h1>'), 'Leftover old words are pointed out')
+check(f.remaining('Fees: 30 days.\nNotice: 60 days.', 'Notice: 30 days.', 'Notice: 60 days.').includes('"30 days"'), 'A number is matched with its unit')
+check(f.remaining('calc_totals(x)\n', 'calc_total(x)', 'order_total(x)') === '', 'Part of a longer name is not a leftover')
+check(f.remaining('a = 2', 'a = 1', 'a = 2') === '' && f.remaining(page, 'x', '') === '', 'Small changes stay quiet')
+check(f.remaining('timeout = 30\n'.repeat(90), 'timeout = 30', 'timeout = 95') === '', 'Text that is everywhere is not reported')
+const short = f.forModel([{ role: 'user', content: 'Edit it' }, { role: 'tool', tool_call_id: 'e', content: [{ type: 'text', text: 'The file G:\\p\\src\\a.js has been updated successfully.' }, { type: 'text', text: 'note' }] }], 'G:\\p')
+check(short[1].content[0].text === 'The file src\\a.js has been updated successfully.' && short[1].content[1].text === 'note', 'Project files are shown by their short name')
+
+const again = (content) => {
+  const state = safety.turn()
+  const c = { id: 'e1', type: 'function', function: { name: 'edit', arguments: '{"file_path":"a","old_string":"x","new_string":"y"}' } }
+  safety.track(state, [{ role: 'user', content: 'Edit' }, { role: 'assistant', tool_calls: [c] }, { role: 'tool', tool_call_id: 'e1', content }])
+  return safety.replay(state, { ...c, id: 'e2' })
+}
+check(again('The file a has been updated successfully.'), 'A change that was made is never made twice')
+check(!again('Error: old_string was not found in "a"'), 'A change that did not happen may be tried again')
+check(again('Error: cannot write "a": disk full') && again('Request timed out'), 'An unclear outcome is never repeated')
+const { needsFileWrite } = require('../app/harness-intel.cjs')
+check(needsFileWrite('Write weights.json with the totals', '```json\n{"plate": 18.84, "bar": 15.7}\n```', tools), 'A short result shown in chat still belongs in its file')
+check(!needsFileWrite('What does weights.json hold?', '```json\n{"plate": 18.84}\n```', tools), 'A question about a file writes nothing')
+
+const intel = require('../app/harness-intel.cjs')
+const files = (q) => intel.requestedFiles(q).join()
+check(files('Write result.json with the totals') === 'result.json' && files('Clean staff.csv and save it as staff_clean.csv.') === 'staff_clean.csv', 'Requested files are recognised')
+check(files('Read notes.txt and explain it') === '' && files('How do I create a config.json?') === '' && files('Do not write out.txt') === '', 'Reading, advice and refusals request nothing')
+const nowhere = path.join(os.tmpdir(), 'fc-nowhere-' + process.pid)
+const claim = (q) => intel.verifyTurnClaims({}, [{ role: 'user', content: [{ type: 'text', text: q }] }], 'Done.', nowhere)
+check(claim('Write result.json with the totals').includes('"result.json", but it was not created') && claim('Explain totals') === '', 'A missing deliverable is reported')
+const reading = [{ id: 'r', function: { name: 'read', arguments: '{}' } }]
+const rows = new Map([['r', { content: view(Array.from({ length: 60 }, (_, i) => i + ',5'), 'End of file - total 60 lines') }]])
+check(intel.calculationHint('What is the average value?', reading, rows).includes('run_python'), 'Long columns are calculated with code')
+check(!intel.calculationHint('Summarise this', reading, rows) && !intel.calculationHint('What is the average?', [...reading, { id: 'p', function: { name: 'run_python' } }], rows), 'No hint when it is not needed')
+const projects = require('../app/projects.cjs')
+const ask = (title, content) => {
+  const m = [{ role: 'system', content: 'Rules' }, { role: 'user', content }]
+  projects.inject(m, { title, folder: 'C:/' + title, note: 'keep <b>' }, true)
+  m[0].content += '\nMore rules'
+  return m
+}
+const [here, there] = [projects.settle(ask('One', 'Hi')), projects.settle(ask('Two', [{ type: 'text', text: 'Hi' }]))]
+check(here[0].content === there[0].content && here[0].content.endsWith('Rules\nMore rules'), 'The start of the prompt is the same in every project')
+check(here[1].content.includes('"One"') && here[1].content.includes('keep <b>') && here[1].content.endsWith('Hi') && there[1].content[0].text.includes('"Two"') && there[1].content[1].text === 'Hi', 'Project details reach the model with the first request')
+// The check at the end of a job.
+const final = require('../app/final-check.cjs')
+const desk = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-final-'))
+fs.writeFileSync(path.join(desk, 'page.html'), '<h1>Northwind</h1>\n<p>Old Name plans</p>\n')
+fs.writeFileSync(path.join(desk, 'out.csv'), 'a,b\n1,2\n')
+const turnOf = (request, ...calls) => [
+  { role: 'user', content: request },
+  ...calls.flatMap(([name, input, said], i) => [
+    { role: 'assistant', tool_calls: [{ id: 'c' + i, function: { name, arguments: JSON.stringify(input) } }] },
+    { role: 'tool', tool_call_id: 'c' + i, content: said },
+  ]),
+]
+const change = ['edit', { file_path: 'page.html', old_string: '<h1>Old Name</h1>', new_string: '<h1>Northwind</h1>' }, 'The file page.html has been updated successfully.']
+const asked = (m, t = {}) => final.question(m, desk, t)
+const leftover = asked(turnOf('In page.html the company is now Northwind.', change))
+check(leftover.includes('"Old Name" in page.html') && leftover.includes('<p>Old Name plans</p>'), 'The check names the lines that kept the old text')
+check(final.notice(turnOf('Rename it in page.html', change), desk).includes('Left unchanged') && final.notice(turnOf('Hello'), desk) === '', 'The person sees leftover lines too')
+check(asked(turnOf('Change the title in page.html to Hi')).startsWith('No file was changed'), 'An edit that was only described is noticed')
+check(!asked(turnOf('How do I change the title in page.html?')) && !asked(turnOf('What is the title in page.html?')) && !asked(turnOf('Suggest a change to page.html')), 'Questions and advice are not turned into edits')
+check(asked(turnOf('Sort data and save it as out.csv', ['run_python', { code: 'x' }, '{"exitCode":0}'])).includes('1,2'), 'Files made by a script are checked')
+check(!asked(turnOf('Fix the typo in page.html', ['edit', { file_path: 'page.html', old_string: 'plabs', new_string: 'plans' }, 'The file has been updated.'])), 'One plain edit needs no second look')
+check(!asked(turnOf('In page.html the company is now Northwind.', change), { finalChecks: 2 }), 'The check runs at most twice')
+fs.rmSync(desk, { recursive: true })
+console.log(`PASS ${n} file feedback checks.`)

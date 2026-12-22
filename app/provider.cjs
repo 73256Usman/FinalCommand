@@ -939,11 +939,14 @@ class Bridge {
       body.cache_prompt = true
       if (lookup) body.temperature = 0
       if (body.stream) body.stream_options = { include_usage: true }
+      // What the model reads. Retries use the same view, so they also reuse the prompt cache.
+      const feedback = require('./file-feedback.cjs')
+      const sent = mode === 'work' ? { ...body, messages: projects.settle(feedback.forModel(body.messages, activeFolder)) } : body
       const r = lookup?.args ? {status:200,ok:true} : await fetch(eng.url + '/v1/chat/completions', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + eng.key, 'content-type': 'application/json' },
         signal,
-        body: JSON.stringify(body),
+        body: JSON.stringify(sent),
       })
       this.stats.status = r.status
       if (!r.ok) {
@@ -1017,12 +1020,16 @@ class Bridge {
           codeExecGuard:
             mode === 'work' &&
             !lookup &&
-            body.tools?.some((t) => ['run_python', 'write'].includes(t.function?.name)) &&
-            !liveTurn?.codeExecRetried
+            body.tools?.some((t) => ['run_python', 'write', 'edit'].includes(t.function?.name))
               ? async (proseText) => {
                   const wantWrite = harnessIntel.needsFileWrite(stepQuestion, proseText, body.tools)
                   const wantExec = !wantWrite && harnessIntel.needsCodeExecution(stepQuestion, proseText, body.tools)
-                  if (!wantWrite && !wantExec) return null
+                  if ((!wantWrite && !wantExec) || liveTurn?.codeExecRetried)
+                    return current()
+                      ? require('./final-check.cjs').run(eng, body, sent, {
+                          said: proseText, folder: activeFolder, turn: liveTurn, signal, room: capacity - used - cap,
+                        })
+                      : null
                   if (!current() || capacity - used - cap < 200) return null
                   if (liveTurn) liveTurn.codeExecRetried = true
                   const targetToolName = wantWrite ? 'write' : 'run_python'
@@ -1034,7 +1041,7 @@ class Bridge {
                   const reqBody = {
                     ...body,
                     messages: [
-                      ...body.messages,
+                      ...sent.messages,
                       { role: 'assistant', content: proseText },
                       { role: 'user', content: reminder },
                     ],
@@ -1052,7 +1059,9 @@ class Bridge {
               : null,
           truthVerify:
             mode === 'work' && !lookup
-              ? (proseText) => harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder)
+              ? (proseText) =>
+                  harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder) +
+                  require('./final-check.cjs').notice(body.messages, activeFolder)
               : null,
           current,
           seen: liveTurn?.ids,
@@ -1060,7 +1069,8 @@ class Bridge {
           stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call),
           reuse: null,
           permits: (call) => require('./task-guard.cjs').permits(guided, call),
-          retry: !lookup && body.tools?.length && boundary.correction(eng, body, liveTurn, signal, current, capacity - used - cap),
+          locate: (call) => feedback.locate(call, activeFolder),
+          retry: !lookup && body.tools?.length && boundary.correction(eng, sent, liveTurn, signal, current, capacity - used - cap),
           record: (k, why) => {
             this.stats.toolValidation = k
             // Fixed reason words only, never request text. Kept for diagnostics and tests.

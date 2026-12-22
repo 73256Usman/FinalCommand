@@ -1,0 +1,193 @@
+'use strict'
+const fs = require('node:fs')
+const path = require('node:path')
+// What the model reads back about files. Weak models copy whatever they see, so file
+// text is shown exactly as it is stored, and changes are reported with the real result.
+const text = (m) =>
+  typeof m?.content === 'string' ? m.content
+  : Array.isArray(m?.content) && m.content[0]?.type === 'text' ? m.content[0].text
+  : undefined
+const VIEW = /^(<path>[^<>\r\n]+<\/path>)\s*<type>file<\/type>\s*<content>\r?\n([\s\S]*?)\r?\n\r?\n(\([^\r\n]*\))\s*<\/content>([\s\S]*)$/
+
+// "12: some text" on every line, counting up without a gap.
+function numbered(rows) {
+  let n
+  for (const row of rows) {
+    const at = /^(\d+): /.exec(row)
+    if (!at || (n !== undefined && Number(at[1]) !== n + 1)) return false
+    n = Number(at[1])
+  }
+  return n !== undefined
+}
+function plain(value) {
+  const m = VIEW.exec(value)
+  if (!m) return value
+  const rows = m[2].split(/\r?\n/)
+  if (!numbered(rows)) return value
+  const first = /^\d+/.exec(rows[0])[0]
+  const last = /^\d+/.exec(rows.at(-1))[0]
+  const more = /Use offset=\d+ to continue/.exec(m[3])
+  const total = /(?:of|total) (\d+)/.exec(m[3])
+  const range = `Lines ${first} to ${last}${total ? ' of ' + total[1] : ''}.${more ? ' ' + more[0] + '.' : ''}`
+  return `${m[1]}\n<content>\n${rows.map((r) => r.replace(/^\d+: /, '')).join('\n')}\n</content>\n${range}${m[4]}`
+}
+// The app keeps the numbered originals for its own checks. Only the outgoing copy changes.
+function forModel(messages, folder) {
+  const asked = messages.findLast((m) => m.role === 'user' && !/^\s*</.test(text(m) || ''))
+  const keep = /\bline numbers?\b|\blines? #?\d+|\b(?:which|what) lines?\b/i.test(text(asked) || '')
+  // Long absolute paths cost tokens and get mistyped. Files in the project are shown by their short name.
+  const root = folder ? path.resolve(folder) + path.sep : ''
+  const brief = (value) => {
+    const m = root && /^(<path>|The file )([^<>\r\n]+?)(<\/path>| has been updated)/.exec(value)
+    if (!m || !m[2].toLowerCase().startsWith(root.toLowerCase())) return value
+    return m[1] + m[2].slice(root.length) + m[3] + value.slice(m[0].length)
+  }
+  return messages.map((m) => {
+    const value = m.role === 'tool' ? text(m) : undefined
+    if (value === undefined || !/^(?:<path>|The file )/.test(value)) return m
+    const shown = brief(keep ? value : plain(value))
+    return shown === value ? m : { ...m, content: typeof m.content === 'string' ? shown : [{ ...m.content[0], text: shown }, ...m.content.slice(1)] }
+  })
+}
+
+const LIMIT = 1600
+function clip(value) {
+  return value.length <= LIMIT ? value : value.slice(0, LIMIT * 0.6) + '\n[…]\n' + value.slice(-LIMIT * 0.4)
+}
+// After an edit: the changed places with the lines around them.
+function edited(hunks) {
+  const parts = hunks.slice(0, 6).map((h) => h.newText.replace(/\n$/, ''))
+  if (!parts.length) return ''
+  const rest = hunks.length > 6 ? `\n[${hunks.length - 6} more changed places]` : ''
+  return '\nThe changed part of the file now reads:\n' + clip(parts.join('\n[…]\n')) + rest
+}
+// The words that an edit swapped, without the text around them that stayed the same.
+function swapped(before, after) {
+  const cut = (s) => s.match(/[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu) || []
+  const [a, b] = [cut(before), cut(after)]
+  let from = 0
+  let end = 0
+  while (from < a.length && a[from] === b[from]) from++
+  while (end < a.length - from && end < b.length - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
+  // A bare number says little, so take the word after it along: "30 days".
+  let to = a.length - end
+  if (to > from && a.slice(from, to).join('').trim().length < 4) to = Math.min(a.length, to + 2)
+  return a.slice(from, to).join('').trim()
+}
+// After an edit: say where the replaced words still stand, so a rename is not left half done.
+function stale(after, oldText, newText) {
+  const words = swapped(oldText, newText)
+  if (words.length < 4 || words.length > 120 || /[\r\n]/.test(words) || !/\p{L}/u.test(words)) return null
+  const edge = (c) => /[\p{L}\p{N}_]/u.test(c || '')
+  const whole = (row) => {
+    for (let i = row.indexOf(words); i >= 0; i = row.indexOf(words, i + 1))
+      if (!(edge(words[0]) && edge(row[i - 1])) && !(edge(words.at(-1)) && edge(row[i + words.length]))) return true
+    return false
+  }
+  const rows = after.split(/\r?\n/).filter(whole)
+  return rows.length && rows.length <= 40 ? { words, rows } : null
+}
+function remaining(after, oldText, newText) {
+  const left = stale(after, oldText, newText)
+  if (!left) return ''
+  const { words, rows } = left
+  return `\nNote: "${words}" still appears on ${rows.length} other line${rows.length > 1 ? 's' : ''} of this file:\n` +
+    rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join('\n') + (rows.length > 5 ? '\n[…]' : '') +
+    '\nIf the old words are now wrong everywhere, such as a changed name, change these lines too. Leave a line only when the request excludes it.'
+}
+// After replacing a whole file: name the lines that disappeared, so a loss is noticed.
+function replaced(before, after) {
+  if (typeof before !== 'string') return ''
+  const kept = new Map()
+  for (const row of after.split(/\r?\n/)) kept.set(row, (kept.get(row) || 0) + 1)
+  const gone = []
+  for (const row of before.split(/\r?\n/)) {
+    const n = kept.get(row) || 0
+    if (n) kept.set(row, n - 1)
+    else if (row.trim()) gone.push(row)
+  }
+  if (!gone.length) return ''
+  return `\n${gone.length} earlier line${gone.length > 1 ? 's are' : ' is'} no longer in the file:\n` +
+    clip(gone.slice(0, 12).join('\n')) + (gone.length > 12 ? `\n[${gone.length - 12} more]` : '')
+}
+
+function pairs(s) {
+  const out = new Map()
+  for (let i = 0; i < s.length - 1; i++) out.set(s.slice(i, i + 2), (out.get(s.slice(i, i + 2)) || 0) + 1)
+  return out
+}
+function likeness(a, size, line) {
+  if (line.length < 2 || !size) return 0
+  let same = 0
+  for (const [k, n] of pairs(line)) same += Math.min(n, a.get(k) || 0)
+  return (2 * same) / (size + line.length - 1)
+}
+// The text to replace was not in the file: show the closest real text.
+function closest(content, wanted) {
+  const rows = content.split(/\r?\n/)
+  if (rows.length > 20000) return ''
+  const asked = wanted.split(/\r?\n/)
+  const key = asked.reduce((best, r, i) => (r.trim().length > asked[best].trim().length ? i : best), 0)
+  const target = asked[key].trim().slice(0, 400)
+  const grams = pairs(target)
+  let at = -1
+  let score = 0.45
+  for (const [i, row] of rows.entries()) {
+    const s = likeness(grams, target.length - 1, row.trim().slice(0, 400))
+    if (s > score) [at, score] = [i, s]
+  }
+  if (at < 0) return '\nNothing in the file looks similar. Read the file again before editing.'
+  const start = Math.max(0, at - key)
+  const shown = rows.slice(start, Math.min(rows.length, start + Math.min(asked.length, 30)))
+  return '\nThe closest text in the file is:\n' + clip(shown.join('\n')) + '\nCopy old_string exactly from the file, including spaces.'
+}
+function missed(file, wanted) {
+  try {
+    if (fs.statSync(file).size > 2e6) return ''
+    return closest(fs.readFileSync(file, 'utf8'), wanted)
+  } catch {
+    return ''
+  }
+}
+// Small models repeat the project folder inside a relative path, or drop a part of a long one.
+// When the place they name does not exist but the same file does in the project, use that file.
+function locate(call, folder) {
+  if (!folder || !['read', 'write', 'edit', 'read_image'].includes(call?.function?.name)) return
+  let args
+  try {
+    args = JSON.parse(call.function.arguments)
+  } catch {
+    return
+  }
+  const asked = args?.file_path
+  if (typeof asked !== 'string' || !asked.trim() || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(asked)) return
+  const full = path.resolve(folder, asked)
+  const writing = call.function.name === 'write'
+  if (fs.existsSync(full) || (writing && fs.existsSync(path.dirname(full)))) return
+  const use = (rest) => {
+    call.function.arguments = JSON.stringify({ ...args, file_path: rest })
+    return rest
+  }
+  const names = asked.split(/[\\/]+/).filter(Boolean)
+  const root = path.resolve(folder).split(/[\\/]+/).filter(Boolean)
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase()
+  for (let i = names.length - 2; i >= 0; i--) {
+    if (!same(names[i], root.at(-1))) continue
+    // One matching folder name could be a coincidence. Two in a row is the project folder.
+    if (i > 0 && !same(names[i - 1], root.at(-2) || '')) continue
+    if (i === 0 && path.isAbsolute(asked)) continue
+    const rest = names.slice(i + 1).join(path.sep)
+    const target = path.join(folder, rest)
+    if (fs.existsSync(writing ? path.dirname(target) : target)) return use(rest)
+  }
+  // A long path that starts like the project folder, but leaves out a folder on the way.
+  if (writing || !path.isAbsolute(asked)) return
+  let shared = 0
+  while (shared < names.length - 1 && same(names[shared], root[shared] || '')) shared++
+  if (shared < 2) return
+  for (let i = shared; i < names.length; i++) {
+    const rest = names.slice(i).join(path.sep)
+    if (fs.existsSync(path.join(folder, rest))) return use(rest)
+  }
+}
+module.exports = { stale, forModel, plain, edited, remaining, replaced, closest, missed, locate, numbered }
