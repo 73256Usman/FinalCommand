@@ -357,7 +357,7 @@ function allows(e, call) {
   const fn = call.function?.name
   if (fn === 'apply_patch') return false
   // Never block read-only inspection or cross-project work under trusted local mode.
-  if (['read', 'glob', 'grep', 'run_python', 'pwsh', 'bash', 'memory_save', 'memory_search', 'workspace_undo', 'repo_map', 'net_recon', 'sec_lab', 'sec_cli', 'engagement_findings', 'research_web', 'doc_analytics', 'git_ops', 'desktop_ide'].includes(fn)) return true
+  if (['read', 'glob', 'grep', 'run_python', 'pwsh', 'bash', 'memory_save', 'memory_search', 'workspace_undo', 'repo_map', 'net_recon', 'sec_lab', 'sec_cli', 'engagement_findings', 'research_web', 'doc_analytics', 'git_ops', 'desktop_ide', 'this_pc'].includes(fn)) return true
   if (!['edit', 'write'].includes(fn)) return true
   let options
   try {

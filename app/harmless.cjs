@@ -73,7 +73,11 @@ function looks(name, a, folder) {
     const text = fs.readFileSync(path.join(at, '.git', 'config'), 'utf8')
     return !/fsmonitor|\[\s*(?:filter|diff|gpg|include|alias)|textconv|external|program|hookspath|showsignature|pager|worktree/i.test(text)
   } catch {
-    return false
+    // No repository here or above: Git only says so.
+    for (let dir = at; ; dir = path.dirname(dir)) {
+      if (fs.existsSync(path.join(dir, '.git')) || (fs.existsSync(path.join(dir, 'HEAD')) && fs.existsSync(path.join(dir, 'objects')))) return false
+      if (path.dirname(dir) === dir) return true
+    }
   }
 }
 

@@ -81,6 +81,13 @@ async function main() {
   for (const wide of ['C:\\', os.homedir(), path.dirname(os.homedir()), '', undefined]) check(!calm.quiet('read', { file_path: 'a.txt' }, wide) && !calm.script({ code: 'print(1)' }, wide), `${wide} is no project, so everything is asked for`)
   put(path.join(dir, '.git', 'config'), '[core]\n\tfsmonitor = calc\n')
   check(!calm.quiet('git_ops', { action: 'status' }, dir), 'A repository that starts a program is asked for')
+  const bare = path.join(temp, 'bare')
+  for (const d of [path.join(bare, 'objects'), path.join(away, 'plain')]) fs.mkdirSync(d, { recursive: true })
+  check(calm.quiet('git_ops', { action: 'status' }, path.join(away, 'plain')), 'Git only says that there is no repository')
+  put(path.join(bare, 'HEAD'), 'ref: refs/heads/main')
+  check(!calm.quiet('git_ops', { action: 'log' }, bare), 'A folder that is a repository itself is asked for')
+  fs.mkdirSync(path.join(dir, 'data', 'inner'), { recursive: true })
+  check(!calm.quiet('git_ops', { action: 'status' }, path.join(dir, 'data', 'inner')), 'A repository further up is asked for')
   const before = state()
   const run = (code) => local.runPython({ code, root: dir, quiet: true })
   const some = async (list, fn) => { const rest = [...list]; await Promise.all(Array.from({ length: 4 }, async () => { while (rest.length) await fn(rest.shift()) })) }

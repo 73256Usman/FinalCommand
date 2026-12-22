@@ -29,15 +29,29 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
   })
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'truth-'))
   fs.writeFileSync(path.join(dir, 'contract.txt'), 'Fee: 10\n')
-  const engine = (p, pieces) => ({ calls: 0, async json(at) { if (at === '/tokenize') return { tokens: Array(pieces || 1) }; this.calls++; return { timings: { predicted_per_second: 90 }, choices: [{ logprobs: { content: Array(10).fill({ logprob: p }) } }] } } })
+  const engine = (p, pieces, kind = 'K') => ({ calls: 0, async json(at, body) { if (at === '/tokenize') return { tokens: Array(pieces || 1) }; if (body?.max_tokens === 1) return { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: kind, logprob: -0.1 }] }] } }] }; this.calls++; return { timings: { predicted_per_second: 90 }, choices: [{ logprobs: { content: Array(10).fill({ logprob: p }) } }] } } })
   const tool = (name) => ({ type: 'function', function: { name } })
-  const go = async (ask, p, { mode = 'work', before = [], after = [], turn = {}, tools = ['read', 'research_web'], pieces } = {}) => {
+  const go = async (ask, p, { mode = 'work', before = [], after = [], turn = {}, tools = ['read', 'research_web'], pieces, kind } = {}) => {
     const body = { messages: [{ role: 'system', content: 's' }, ...before, { role: 'user', content: [{ type: 'text', text: ask }] }, ...after], tools: tools.map(tool), tool_choice: 'auto' }
-    const e = engine(p, pieces)
+    const e = engine(p, pieces, kind)
     await prepare({ engine: e, body, turn, ask, folder: dir, mode, signal: new AbortController().signal, used: 100 })
     return { body, turn, calls: e.calls, said: body.messages.map((m) => (typeof m.content === 'string' ? m.content : m.content[0].text)).join('\n') }
   }
   try {
+    await check('a message that needs a look starts with a tool, small talk uses none', async () => {
+      const look = await go('disk usage please', -0.1, { kind: 'L' })
+      assert.equal(look.body.tool_choice, 'required')
+      assert.match(look.said, /Start with the tool that fits/)
+      const talk = await go('cheers', -0.1, { kind: 'T' })
+      assert.equal(talk.body.tool_choice, 'auto')
+      assert.match(talk.said, /holds no task/)
+      // Later in a chat the answer may stand above, and a single word may be a go ahead.
+      const later = [{ role: 'user', content: 'list it' }, { role: 'assistant', content: 'Shall I go on?' }]
+      assert.doesNotMatch((await go('ok', -0.1, { kind: 'T', before: later })).said, /holds no task/)
+      const seen = [...later, { role: 'tool', content: 'C: 80 GB free' }]
+      assert.equal((await go('disk usage please', -0.1, { kind: 'L', before: seen })).body.tool_choice, 'auto')
+      assert.equal((await go('disk usage please', -0.1, { kind: 'L', mode: 'chat', tools: [] })).body.tool_choice, 'auto')
+    })
     await check('a guess has to be looked up, a known fact is answered at once', async () => {
       const guess = await go('who was elmar vostrikov-hale', -0.6)
       assert.equal(guess.body.tool_choice, 'required')

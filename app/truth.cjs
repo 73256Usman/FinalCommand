@@ -141,6 +141,8 @@ async function certainty(engine, ask, before, signal) {
 const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</system-reminder>' })
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
+const LOOK = 'This request needs a look or an action outside this chat. Start with the tool that fits it. Say only what the results show, never a value from your own mind.'
+const TALK = 'This message holds no task. Reply with one short, friendly sentence and use no tool.'
 const UNSURE = 'You do not reliably know the answer to this question. What comes to mind may be made up, and the name or thing in the question may not exist.'
 // Web pages about something with a similar name read like an answer. Say which words were in none of them.
 const USUAL = new Set('about after also does from have into many more most much name named over tell than that their them then there these they this those very were what when where which while whose will with would year years explain describe summarize please give show main short first last'.split(' '))
@@ -254,6 +256,14 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       turn.truth = mode === 'work' && tools.size
         ? { act: true, note: 'The answer to this changes from day to day, so you cannot know it. Look it up first with the tool that fits: a connected service, a web page or a web search. Then say only values that the result shows. If nothing shows it, say that you did not find it, and name the best place to look.' }
         : { note: 'The answer to this changes from day to day, so you cannot know it, and nothing can be looked up in Chat. Say that in one sentence, give no value and no estimate, and mention that Work mode can look it up.' }
+    // The model itself sorts a short message first: look, knowledge or small talk.
+    if (!turn.truth && mode === 'work' && tools.size && cheapest && ask.length < 400) {
+      const need = await require('./need.cjs').sort(engine, ask, signal).catch(() => { signal.throwIfAborted() })
+      // Later in a chat the answer can already stand above, and "ok" can be a go ahead.
+      const fresh = !before.some((m) => m.role === 'tool'), alone = !before.some((m) => m.role === 'assistant')
+      if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK }
+      if (need === 'talk' && alone) turn.truth = { note: TALK }
+    }
     if (!turn.truth && factual(ask)) {
       // "When did he die?" only makes sense with the answer before it.
       const last = before.filter((m) => (m.role === 'user' && !/^\s*</.test(text(m))) || (m.role === 'assistant' && text(m).trim())).slice(-2).map((m) => ({ role: m.role, content: text(m).slice(0, 400) }))

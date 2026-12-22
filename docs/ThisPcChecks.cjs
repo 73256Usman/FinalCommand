@@ -1,0 +1,58 @@
+'use strict'
+// Short requests: what kind they are, in which order the model reads them, and the look at this PC.
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path')
+const pc = require('../app/this-pc.cjs'), { order } = require('../app/ask-order.cjs'), need = require('../app/need.cjs')
+const user = (content) => ({ role: 'user', content })
+const note = (s) => user(`<system-reminder>\n${s}\n</system-reminder>`)
+const session = note('The following information describes your current session:\nx'), clock = note('Time sampled while preparing turn 1, step 1: now'), hint = note('Look it up first.')
+test('The request comes after the general notes and before its own', () => {
+  const ask = user([{ type: 'text', text: '<system-reminder>\nActive project: "A".\n</system-reminder>' }, { type: 'text', text: 'git status' }])
+  const system = { role: 'system', content: 's' }, answer = { role: 'assistant', content: 'a' }
+  assert.deepEqual(order([system, ask, hint, session, clock]), [system, session, clock, ask, hint])
+  assert.deepEqual(order([system, ask, session, answer, user('and now?'), clock]), [system, session, ask, answer, clock, user('and now?')])
+  const long = user('x'.repeat(5000)), added = user('<added-by-person>also this</added-by-person>')
+  assert.deepEqual(order([long, session]), [long, session])
+  assert.deepEqual(order([ask, added, session]), [ask, added, session])
+  assert.deepEqual(order([user('one'), user('two'), clock]), [user('one'), clock, user('two')])
+  assert.equal(order([system, ask, hint, session, clock]).length, 5)
+})
+const engine = (letters, wait) => ({ asked: 0, json(_route, _body, signal) {
+  this.asked++
+  if (wait) return new Promise((_, fail) => signal.addEventListener('abort', () => fail(signal.reason)))
+  return Promise.resolve({ choices: [{ logprobs: { content: [{ top_logprobs: Object.entries(letters).map(([token, p]) => ({ token, logprob: Math.log(p) })) }] } }] })
+} })
+test('Only a clear answer sorts a message, and a slow computer is asked once', async () => {
+  assert.equal(await need.sort(engine({ L: 0.6, K: 0.3 }), 'x'), 'look')
+  assert.equal(await need.sort(engine({ ' T': 0.4, T: 0.3, K: 0.2 }), 'x'), 'talk')
+  assert.equal(await need.sort(engine({ K: 0.9 }), 'x'), '')
+  assert.equal(await need.sort(engine({ L: 0.4, K: 0.35 }), 'x'), '')
+  const slow = engine({}, true)
+  // A timer that keeps the process alive while the limit runs.
+  const alive = setInterval(() => {}, 100)
+  assert.equal(await need.sort(slow, 'x'), '')
+  assert.equal(await need.sort(slow, 'x'), '')
+  clearInterval(alive)
+  assert.equal(slow.asked, 1)
+})
+test('What the model asks for never becomes part of a command', () => {
+  for (const s of Object.values(pc.SCRIPTS)) assert.doesNotMatch(s, /\bname\b.*\$\{|Invoke-|Set-|Remove-|Stop-|Start-|New-Item/)
+  assert.deepEqual(pc.where('a & calc'), [])
+  assert.deepEqual(pc.where('..\\..\\x'), [])
+})
+test('Values are written in usual units', () => {
+  const GB = 1024 ** 3
+  const s = pc.overview({ name: 'PC', maker: 'Acme', model: 'Book', windows: 'Windows 11', build: '1.2', boot: '2026-01-01 08:00', up: 1571, zone: 'UTC', cpu: 'Chip', cores: 4, threads: 8, load: 7, total: 8 * 1024 ** 2, free: 2 * 1024 ** 2,
+    gpus: [{ name: 'Card', driver: '1' }], drives: [{ id: 'C:', size: 100 * GB, free: 25 * GB, kind: 3 }, { id: 'E:', size: null }], battery: [{ left: 60, status: 1, minutes: 95 }] }, [])
+  for (const part of ['1 day 2 h 11 min', '8.0 GB in total, 2.0 GB free, 75% used', 'Drive C: 25.0 GB free of 100.0 GB, 75% used', 'Battery: 60%, on battery, about 1 h 35 min left', '4 cores, 8 threads']) assert.ok(s.includes(part), part + '\n' + s)
+  assert.ok(!s.includes('Drive E'))
+})
+test('The PC really answers, and it is right', { skip: process.platform !== 'win32' }, async () => {
+  const [all, run, none, net] = await Promise.all([pc.look({}), pc.look({ view: 'running', name: 'node' }), pc.look({ name: 'no such program here' }), pc.look({ view: 'network' })])
+  assert.ok(all.text.includes(os.hostname()), all.text)
+  assert.ok(all.text.includes(`${os.cpus().length} threads`), all.text)
+  const disk = fs.statfsSync('C:\\'), free = (disk.bavail * disk.bsize) / 1024 ** 3, said = +/Drive C[^:]*: ([\d.]+) (GB|TB)/.exec(all.text)[1] * (/Drive C[^:]*: [\d.]+ TB/.test(all.text) ? 1024 : 1)
+  assert.ok(Math.abs(free - said) < Math.max(1, free * 0.02), `${free} and ${said}`)
+  assert.match(run.text, /^Running now: yes/)
+  assert.match(none.text, /^No running program is called/)
+  assert.ok(net.text)
+})
