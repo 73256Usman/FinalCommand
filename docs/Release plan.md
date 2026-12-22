@@ -14,6 +14,23 @@
 - Security tools stay as they are. No new ones are planned.
 - The clean Windows account test below must pass using only that command.
 
+## Lessons from the public harness leaderboard (read 2026-12-21)
+
+Source: the Harness Leaderboard and its article on Oppi, both on Hugging Face. The board runs 25 harnesses on the same open models. DeepSeek Harness, the base of FinalCommand, is in the group tied for first on tasks solved. FinalCommand itself has not been measured there.
+
+Oppi raised another harness from 50.4% to 53.6% with changes to what tools return and a much shorter prompt. Its authors note that it was tuned on the same tasks, so the gain may be smaller elsewhere. Adopt these in order, and measure each one with local models:
+
+1. After an edit, return the changed lines instead of only a success message.
+2. When a call has a wrong or missing argument, name the argument and list what the tool expects. Accept common alternative names.
+3. Shorten the system prompt and tool descriptions. Never mention a tool that is not offered.
+4. Allow several edits to one file in one call.
+5. Give every command a time limit, state it in the result, and leave background servers running after a timeout.
+6. For long output keep the start and a larger part of the end, with the full text in a file.
+7. Label images with their file name. Never send images to a model without vision.
+8. Let the model recover from repeated identical failures before the turn ends.
+
+Measure with several attempts per task. On the board, repeating the same harness changes about a quarter of the results.
+
 ## 1. Create a clean source distribution
 
 - Start a new repository from an explicit list of source files, tests, compiled-in UI assets and build scripts. Omit all personal Git history and builds.
