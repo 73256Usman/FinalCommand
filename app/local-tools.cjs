@@ -102,7 +102,7 @@ function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signa
       argv,
       {
         cwd: workdir,
-        env: pyEnv(),
+        env: { ...pyEnv(), FC_SHOW_VALUES: '1' },
         windowsHide: true,
         timeout: limitMs,
         maxBuffer: 4 * 1024 * 1024,

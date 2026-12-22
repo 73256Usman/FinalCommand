@@ -152,26 +152,29 @@ function missed(file, wanted) {
 // Small models repeat the project folder inside a relative path, or drop a part of a long one.
 // When the place they name does not exist but the same file does in the project, use that file.
 function locate(call, folder) {
-  if (!folder || !['read', 'write', 'edit', 'read_image'].includes(call?.function?.name)) return
+  const search = ['grep', 'glob'].includes(call?.function?.name)
+  if (!folder || (!search && !['read', 'write', 'edit', 'read_image'].includes(call?.function?.name))) return
   let args
   try {
     args = JSON.parse(call.function.arguments)
   } catch {
     return
   }
-  const asked = args?.file_path
+  const field = search ? 'path' : 'file_path'
+  const asked = args?.[field]
   if (typeof asked !== 'string' || !asked.trim() || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(asked)) return
   const full = path.resolve(folder, asked)
   const writing = call.function.name === 'write'
   if (fs.existsSync(full) || (writing && fs.existsSync(path.dirname(full)))) return
   const use = (rest) => {
-    call.function.arguments = JSON.stringify({ ...args, file_path: rest })
+    call.function.arguments = JSON.stringify({ ...args, [field]: rest || '.' })
     return rest
   }
   const names = asked.split(/[\\/]+/).filter(Boolean)
   const root = path.resolve(folder).split(/[\\/]+/).filter(Boolean)
   const same = (a, b) => a.toLowerCase() === b.toLowerCase()
-  for (let i = names.length - 2; i >= 0; i--) {
+  // A search may name the project folder itself.
+  for (let i = names.length - (search ? 1 : 2); i >= 0; i--) {
     if (!same(names[i], root.at(-1))) continue
     // One matching folder name could be a coincidence. Two in a row is the project folder.
     if (i > 0 && !same(names[i - 1], root.at(-2) || '')) continue

@@ -133,7 +133,7 @@ function encode(p) {
 const done = 'data: [DONE]\n\n'
 async function* gate(
   incoming,
-  { tools = [], current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, permits = () => true, locate, onUsage, onSkipped },
+  { tools = [], current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
 ) {
   const output = require('./answer-boundary.cjs')
   const inspect = output.inspector()
@@ -375,6 +375,7 @@ async function* gate(
         : ids.has(item.id) ? 'conflicting calls'
         : invalid ||
           (replay(item) || (asked.has(same) && fileChange.has(item.function.name)) ? 'duplicate file change'
+          : undoes(item) ? 'undoes a correction'
           : !permits(item) ? 'unverified scope'
           : stalled(item) ? 'unchanged failed command' : '')
       if (problem) {
@@ -415,6 +416,7 @@ async function* gate(
       'invalid parameters',
       'interrupted tool request',
       'duplicate file change',
+      'undoes a correction',
     ].includes(reason) &&
     tools.some((t) => t.function?.name === call?.function?.name)
   ) {
@@ -422,6 +424,8 @@ async function* gate(
     try {
       const detail = reason === 'duplicate file change'
         ? 'That exact change was already made earlier in this turn. Do not repeat it. Make the next change that is still needed, or finish with the answer.'
+        : reason === 'undoes a correction'
+        ? 'That would undo a change that the request needs. Keep the file as it is now and finish with a short answer in text.'
         : args.explain(call, tools)
       result = await retry(call.function.name, reason, detail)
     } catch {}
@@ -436,6 +440,7 @@ async function* gate(
       !validate(retryCall[0], tools) &&
       !replay(retryCall[0]) &&
       !stalled(retryCall[0]) &&
+      !undoes(retryCall[0]) &&
       permits(retryCall[0])
     ) {
       record?.('corrected')

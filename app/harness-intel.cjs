@@ -152,8 +152,12 @@ function requestedFiles(question) {
 }
 // Small models add up long columns in their head and state the result as fact. Say so before they start.
 function calculationHint(question, calls, results) {
-  if (!/\b(?:mean|averages?|sums?|totals?|median|percent(?:age)?s?|standard deviation|variance|count|how many|statistics|forecast|growth|correlation|per (?:group|month|region|category))\b/i.test(question || '')) return ''
+  if (!/\b(?:mean|averages?|sums?|totals?|median|percent(?:age)?s?|standard deviation|variance|count|how many|statistics|forecast|growth|correlation|per (?:group|month|region|category)|sort(?:ed|s)?|duplicates?|twice|dedup\w*|reconcile|compare|match(?:es|ing)?|missing (?:in|from)|join|weights?|calculate|convert)\b/i.test(question || '')) return ''
   if (calls.some((c) => ['run_python', 'pwsh', 'doc_analytics'].includes(c.function?.name))) return ''
+  // Sorting, matching and removing duplicates by hand goes wrong even in short tables.
+  const table = calls.some((c) => c.function?.name === 'read' && /\.(?:csv|tsv|jsonl?)"/i.test(c.function.arguments || '') && results.has(c.id))
+  if (table) return 'Do the calculation, sorting or matching with run_python. It reads the file exactly. If a result file is requested, let the same script write it and print what it wrote. Do not work the values out yourself.' +
+    (/\b(?:mm|cm|km|kg|grams?|lit(?:er|re)s?|ml|cubic|square|met(?:er|re)s?|inch(?:es)?|feet|miles?|pounds?|minutes|hours|celsius|fahrenheit)\b/i.test(question) ? ' Convert each value to the base unit of the answer before you multiply, and check that the size of the result is plausible.' : '')
   const long = calls.some((c) => {
     if (c.function?.name !== 'read') return false
     const said = results.get(c.id)?.content
@@ -161,6 +165,19 @@ function calculationHint(question, calls, results) {
     return Number(/(?:total |of )(\d+)(?: lines?|\. Use)/.exec(text.slice(-400))?.[1]) > 15 && /\d/.test(text)
   })
   return long ? 'This file has many rows. Calculate from it with run_python, which reads the whole file exactly. Do not work the numbers out yourself.' : ''
+}
+// The request wants a data file or a result, and the reply holds a Python script instead of running it.
+function unrunScript(question, assistantText, tools) {
+  if (!question || !assistantText || !tools?.some((t) => t.function?.name === 'run_python')) return false
+  if (/\.py\b|\b(?:script|code|program|function|example|show me|how (?:do|can|to))\b/i.test(question)) return false
+  return /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText) && requestedFiles(question).length > 0
+}
+// The only Python script in a reply, ready to run as it stands. Asking a small model to repeat it costs time and can loop.
+function shownScript(assistantText) {
+  const blocks = [...String(assistantText || '').matchAll(/```(?:python|py)\s*\r?\n([\s\S]*?)```/gi)].map((m) => m[1].trim())
+  if (blocks.length !== 1 || blocks[0].length < 40) return ''
+  if (/^\s*\.\.\.\s*$|\binput\s*\(|\byour[_ -](?:file|path|code|key)/im.test(blocks[0])) return ''
+  return blocks[0]
 }
 function verifyTurnClaims(turn, messages, assistantText, folder) {
   if (!turn || !assistantText || !Array.isArray(messages)) return ''
@@ -221,4 +238,4 @@ function needsFileWrite(question, assistantText, tools) {
   return /```[a-z0-9_-]*\s*\r?\n[\s\S]{12,}?```/i.test(assistantText)
 }
 
-module.exports = { buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, calculationHint }
+module.exports = { buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, calculationHint, unrunScript, shownScript }

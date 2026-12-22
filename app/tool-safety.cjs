@@ -119,7 +119,7 @@ function track(state, messages) {
   return state.limited
 }
 function turn() {
-  return { ids: new Set(), counts: new Map(), mutations: new Set(), limited: false }
+  return { ids: new Set(), counts: new Map(), mutations: new Set(), limited: false, at: Date.now() }
 }
 function identity(c) {
   const fn = c.function || {}

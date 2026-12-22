@@ -153,11 +153,33 @@ fs.writeFileSync(path.join(desk, 'sum.json'), '{"total": 5155.84, "year": 2026}'
 check(asked(turnOf('Write sum.json with the total for 2026', sums)).includes('5155.84') && !asked(turnOf('Write sum.json with the total for 2026', sums)).includes('numbers 2026'), 'Numbers that nothing calculated are questioned')
 check(!asked(turnOf('Write sum.json with the total for 2026', ['run_python', { code: 'x' }, '{"exitCode":0}'], sums)).includes('5155.84, '), 'Calculated numbers are accepted')
 ;(async () => {
+const crash = await require('../app/local-tools.cjs').runPython({ code: 'api_token = "abc123"\nrows = {"invoice": "amount"}\nprint(rows["x"], api_token)' })
+check(crash.exitCode === 1 && crash.stderr.includes("KeyError: 'x'") && crash.stderr.includes("rows (dict, 1 items) = {'invoice': 'amount'}") && !crash.stderr.includes('= \'abc123'), 'A crashed script shows what its variables held, without secrets')
 let sentBody
 const engine = { json: async (_, b) => ((sentBody = b), { choices: [{ message: { tool_calls: [{ function: { name: 'read' } }] } }], usage: {} }) }
 const talk = [{ role: 'system', content: 'Rules' }, { role: 'user', content: 'Our brand is Northwind now.' }, { role: 'assistant', content: 'Noted.' }, ...turnOf('Apply that in page.html, everywhere', change)]
 const reply = await final.run(engine, { messages: talk, tools: [] }, { messages: talk }, { folder: desk, turn: {}, room: 9000 })
 check(!reply.choices && sentBody.messages.length === 2 && sentBody.messages[1].content.includes('Our brand is Northwind now.') && sentBody.messages[1].content.includes('Apply that in page.html'), 'The check sees the requests, not the work history, and only corrections count')
+const typed = ['write', { file_path: 'out.csv', content: 'a,b' }, 'Created file']
+check(asked(turnOf('Sort in.csv by date and save it as out.csv', typed)).startsWith('The result was written by hand'), 'A table typed by hand is redone by a script')
+const fixedTurn = { corrections: new Map([['c0', change[1]]]) }
+check(final.explain(turnOf('x', change), fixedTurn)[2].content.includes('Keep it.') && final.explain(turnOf('x', change), {})[2].content === change[2], 'The model learns where a correction came from')
+const back = { function: { name: 'edit', arguments: JSON.stringify({ file_path: 'page.html', old_string: change[1].new_string, new_string: change[1].old_string }) } }
+check(final.undoes(fixedTurn, back) && !final.undoes({}, back) && final.explain(turnOf('x', change), fixedTurn)[1].content.startsWith('I compared'), 'A correction is not undone')
+check(asked(turnOf('Write sum.json with the total for 2026', sums, ['read', { file_path: 'sum.json' }, '5155.84'])).includes('5155.84'), 'Reading back its own file proves nothing')
+check(asked(turnOf('Write totals.json with the total', ['run_python', { code: 'print(12.5)' }, '{"stdout":"12.5"}'])).match(/totals\.json, but that file does not exist[\s\S]*12\.5/), 'A requested file that was never made is noticed')
+const crashed = ['run_python', { code: 'row["id"]' }, '{"exitCode":1,"stderr":"KeyError: id"}']
+const retry = asked(turnOf('Write sum.json with the key "ledger_total"', crashed, sums), { finalChecks: 2 })
+check(retry.includes('5155.84') && retry.includes('KeyError: id') && retry.includes('row["id"]'), 'A script that crashed proves nothing, and its error is shown')
+const shownFix = final.question(turnOf('Fix page.html so the tests pass.'), desk, {}, '<h1>Fixed</h1>')
+check(shownFix.includes('Old Name plans') && shownFix.includes('<h1>Fixed</h1>'), 'A fix that was only shown is saved with the real file in sight')
+const script = '```python\nimport json\nprint(json.dumps({"total": 1 + 2}))\n# more\n```\n{"total": 4}'
+const python = [{ function: { name: 'run_python' } }]
+check(intel.unrunScript('Write sum.json with the total', script, python) && !intel.unrunScript('Write a script total.py', script, python), 'A script that was only shown is run')
+check(intel.shownScript(script).startsWith('import json') && !intel.shownScript(script + '\n' + script) && !intel.shownScript(script.replace('# more', '...')), 'Only one complete script is run as it stands')
+const find = { function: { name: 'grep', arguments: JSON.stringify({ pattern: 'x', path: path.join(path.basename(path.dirname(desk)), path.basename(desk)) }) } }
+f.locate(find, desk)
+check(JSON.parse(find.function.arguments).path === '.', 'A search in a repeated project path is repaired')
 fs.rmSync(desk, { recursive: true })
 console.log(`PASS ${n} file feedback checks.`)
 })().catch((e) => { console.error(e); process.exit(1) })
