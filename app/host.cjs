@@ -99,7 +99,8 @@ if (!app.requestSingleInstanceLock()) {
     checking = null
   const runtimeLinks = new Map(),
     toolLists = new Map()
-  let visibleSid = ''
+  let visibleSid = '',
+    learned = []
   const registry = () => toolLists.get(visibleSid) || toolLists.get('') || []
   function checkAccount() {
     if (checking) return checking
@@ -315,6 +316,16 @@ if (!app.requestSingleInstanceLock()) {
       else if (kind !== 'approval') turns.delete(sid)
       if (kind === 'complete' && deferred.has(sid)) void finishAction(sid, deferred.get(sid))
       if (kind !== 'approval') deferred.delete(sid)
+      if (kind === 'complete')
+        setTimeout(async () => {
+          if (closed || id !== bootId || busy()) return
+          // Also look at chats that had to wait because something else was running.
+          const saved = []
+          for (const waiting of [...bridge.said.keys()]) saved.push(...(await bridge.learn(waiting)))
+          if (!saved.length || closed || !view || view.webContents.isDestroyed()) return
+          learned = saved
+          view.webContents.send('fc-note', 'Remembered: ' + saved.map((x) => (x.kind === 'name' ? 'your name is ' : '') + x.fact.replace(/^The user /, 'you ')).join(' · ').slice(0, 220), 'undo')
+        }, 1500)
       if (kind !== 'start' && kind !== 'stop') void notices.show(kind)
       publish()
     }
@@ -894,7 +905,7 @@ if (!app.requestSingleInstanceLock()) {
           const sid = await activeSid()
           if (sid)
             win.webContents.send('fc-memory', {
-              ...require('./memory.cjs').state(home, sid),
+              ...require('./memory.cjs').state(home, sid), about: require('./about-me.cjs').list().map(({ id, content }) => ({ id, content })),
               usage: bridge.contexts.get(sid),
               capacity: engine.state.loaded ? engine.state.ctx : options.ctx,
             })
@@ -1024,6 +1035,12 @@ if (!app.requestSingleInstanceLock()) {
           await calls.change({ quant: v, reload: !engine.state.loaded })
         else throw Error('Unknown control.')
       })
+      ipcMain.on('fc-unlearn', (e) => {
+        if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame || !learned.length) return
+        require('./about-me.cjs').undo(learned)
+        learned = []
+        view.webContents.send('fc-note', 'Forgotten.')
+      })
       ipcMain.on('fc-continue', (e) => {
         if (
           online &&
@@ -1073,7 +1090,7 @@ if (!app.requestSingleInstanceLock()) {
         ) {
           try {
             win.webContents.send('fc-memory', {
-              ...require('./memory.cjs').state(home, sid),
+              ...require('./memory.cjs').state(home, sid), about: require('./about-me.cjs').list().map(({ id, content }) => ({ id, content })),
               usage: bridge.contexts.get(sid),
               capacity: engine.state.loaded ? engine.state.ctx : options.ctx,
             })

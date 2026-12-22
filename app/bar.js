@@ -158,6 +158,7 @@ async function storagePanel() {
   }
 }
 api.onMemory((m) => {
+  const forget = []
   modal(
     'Memory',
     (m.usage
@@ -200,6 +201,13 @@ api.onMemory((m) => {
         m.capacity.toLocaleString() +
         ' tokens available for this session. Usage appears after a request.</small>') +
       toggle('enabled', 'Use saved notes', m.enabled) +
+      toggle('learn', 'Remember lasting things I say about myself and how I like answers', m.learn) +
+      (m.sid ? toggle('private', 'Private chat: learn nothing from it and use nothing about me', m.private) : '') +
+      '<div class="known"><b>About you</b>' +
+      (m.about?.length
+        ? m.about.map((x) => '<p data-id="' + Number(x.id) + '"><span>' + esc(x.content) + '</span><button title="Forget this" aria-label="Forget this">Forget</button></p>').join('')
+        : '<small>Nothing yet. Tell the model your name or how you like answers, and it appears here.</small>') +
+      '</div>' +
       (m.id
         ? '<label>Pinned to this chat<textarea id="pinned" maxlength="1500" rows="3" placeholder="Remember for this chat…"></textarea></label>'
         : '') +
@@ -219,6 +227,10 @@ api.onMemory((m) => {
           try {
             await api.saveMemory({
               ...m,
+              about: undefined,
+              forget,
+              learn: $('f_learn').checked,
+              private: $('f_private')?.checked,
               enabled: $('f_enabled').checked,
               shared: $('shared').value,
               pinned: $('pinned')?.value || '',
@@ -233,6 +245,13 @@ api.onMemory((m) => {
       ),
     ],
   )
+  for (const b of document.querySelectorAll('.known button'))
+    b.onclick = () => {
+      const row = b.parentElement, gone = row.classList.toggle('gone'), id = Number(row.dataset.id)
+      if (gone) forget.push(id)
+      else forget.splice(forget.indexOf(id), 1)
+      b.textContent = gone ? 'Keep' : 'Forget'
+    }
   $('shared').value = m.shared
   if (m.id) $('pinned').value = m.pinned
   if (m.id) $('localNotes').value = m.local

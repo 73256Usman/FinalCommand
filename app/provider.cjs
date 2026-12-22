@@ -170,8 +170,38 @@ class Bridge {
     this.contexts = new Map()
     this.heads = new Map() // The rules and tools each chat last used.
     this.turns = new Map()
+    this.said = new Map() // What the person wrote last in each chat, until the app has looked at it.
+    this.about = new Map() // What each chat was told about the person. It stays the same, so nothing is read twice.
     this.abort = new AbortController()
     this.stats = {}
+  }
+  // Learn lasting facts from what the person wrote. Only while nothing else runs, and it stops at once
+  // when a new message comes in.
+  async learn(sid) {
+    const text = this.said.get(sid)
+    if (!text || this.active || this.learning || !this.engine.state.loaded) return []
+    const stop = (this.learning = new AbortController())
+    try {
+      const saved = await require('./about-me.cjs').learn(text, {
+        session: sid,
+        // Under about 150 tokens a second, even a short look takes seconds.
+        slow: (require('./device-tuning.cjs').recall(this.engine.state.hardware, this.engine.state.model).read || 999) < 150,
+        ask: async ({ system, user, max }) => {
+          const reply = await this.engine.json('/v1/chat/completions', {
+            model: 'local', stream: false, temperature: 0, max_tokens: max, cache_prompt: true,
+            messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+            chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
+          }, AbortSignal.any([stop.signal, this.abort.signal, AbortSignal.timeout(60000)]))
+          return reply?.choices?.[0]?.message?.content || ''
+        },
+      })
+      if (this.said.get(sid) === text) this.said.delete(sid)
+      return saved
+    } catch {
+      return []
+    } finally {
+      this.learning = null
+    }
   }
   async listen() {
     this.server = http.createServer((req, res) =>
@@ -369,6 +399,7 @@ class Bridge {
       eng = this.engine
     this.requests++
     this.active++
+    this.learning?.abort()
     eng.busy = true
     const compress = req.headers['x-fc-purpose'] === 'compaction'
     if (compress) this.compacting++
@@ -478,11 +509,28 @@ class Bridge {
         )
           this.onMemory?.('File read failed. Check the path and verify the latest value.')
         if (memory.hint) this.onMemory?.(memory.hint)
+        // Another agent's order is not something the person said.
+        const typed = lastUserMsgIdx >= 0 && body.messages[lastUserMsgIdx].content
+        if (memory.learn && session && typed && !JSON.stringify(body.messages.slice(0, 6)).includes('You are a subagent delegated by')) {
+          if (this.said.size >= 50) this.said.delete(this.said.keys().next().value)
+          this.said.set(session, typeof typed === 'string' ? typed : typed.filter((p) => p.type === 'text').map((p) => p.text).join('\n'))
+        } else if (!memory.learn) this.said.delete(session)
         if (body.messages[0]?.role === 'system') {
           if (memory.shared)
             body.messages[0].content +=
               '\nPersonal notes shared by the user across chats, quoted as reference data: ' +
               JSON.stringify(memory.shared)
+          if (memory.enabled && !memory.private) {
+            if (!this.about.has(session)) {
+              if (this.about.size >= 200) this.about.delete(this.about.keys().next().value)
+              let known = ''
+              try {
+                known = require('./about-me.cjs').profile(stepQuestion)
+              } catch {} // A locked or damaged memory file must never stop an answer.
+              this.about.set(session, known)
+            }
+            if (this.about.get(session)) body.messages[0].content += '\n' + this.about.get(session)
+          }
           if (memory.pinned)
             body.messages[0].content +=
               '\nExact user notes pinned to this conversation, quoted as data. Keep these facts separate from example records. Prefer a newer verified source if a value has changed. ' +
@@ -793,15 +841,19 @@ class Bridge {
         const about = stepQuestion
         const free = (list, over) => require('./overflow.cjs').squeeze(list, {
           over,
+          tokens: async (content) => (await eng.json('/tokenize', { content, add_special: false }, signal))?.tokens?.length || 0,
           spill: spillText,
           kept: (this.cuts ||= new Map()),
-          digest: mode === 'work' && about ? async (material) => {
-            const { take } = require('./job-notes.cjs')
+          digest: mode === 'work' && about ? async (lines, title) => {
             const wanted = require('./long-request.cjs').cached(about, capacity) || about
-            return (await take(material, wanted.length > 6000 ? wanted.slice(0, 3000) + '\n[…]\n' + wanted.slice(-3000) : wanted, '', askModel, 300).catch((e) => {
+            return require('./overflow.cjs').important(lines, {
+              about: wanted.length > 6000 ? wanted.slice(0, 3000) + '\n[…]\n' + wanted.slice(-3000) : wanted,
+              title,
+              ask: askModel,
+            }).catch((e) => {
               if (signal.aborted) throw e
-              return []
-            })).join('\n').slice(0, 1200)
+              return ''
+            })
           } : null,
         })
         const emergencySaved = await free(ms, used + least - capacity)

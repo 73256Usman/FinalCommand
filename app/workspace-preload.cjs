@@ -87,7 +87,7 @@ function button(css, html, label, fn) {
   })
   return b
 }
-function note(text) {
+function note(text, action) {
   let n = $('#fc-notice')
   if (!n) {
     n = document.createElement('div')
@@ -96,12 +96,19 @@ function note(text) {
     document.body.append(n)
   }
   n.textContent = text
+  n.classList.toggle('acts', action === 'undo')
+  if (action === 'undo') {
+    const b = document.createElement('button')
+    b.textContent = 'Undo'
+    b.onclick = () => ipcRenderer.send('fc-unlearn')
+    n.append(b)
+  }
   n.hidden = false
   n.classList.remove('arrive')
   void n.offsetWidth
   n.classList.add('arrive')
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => (n.hidden = true), 2950)
+  toastTimer = setTimeout(() => (n.hidden = true), action ? 9000 : 2950)
 }
 function closePop() {
   if (pop) {
@@ -427,7 +434,7 @@ function enqueue() {
     requestAnimationFrame(once)
   }
 }
-ipcRenderer.on('fc-note', (_, v) => note(v))
+ipcRenderer.on('fc-note', (_, v, action) => note(v, action))
 ipcRenderer.on('fc-settings', () => {
   closePop()
   if (!$('.VOzbGW_close')) $('.VOzbGW_trigger')?.click()

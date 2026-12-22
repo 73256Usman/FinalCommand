@@ -31,6 +31,17 @@ try {
   fs.writeFileSync(file, '{broken')
   s = fresh()
   check(s.summary().tokens === 0 && fs.existsSync(file + '.damaged'), 'A damaged file is set aside')
+  // Memory keeps replaced facts, marked with their dates.
+  const m = require('../app/memory-db.cjs'), db = path.join(dir, 'memory.db')
+  const put = (content) => m.saveMemory({ scope: 'global', key: 'office', content }, db)
+  const { id } = put('The office is in Leeds')
+  put('The office is in Leeds')
+  put('The office is in York')
+  const hit = m.searchMemories('office', {}, db)[0]
+  check(hit.content.includes('York') && hit.no_longer_true.length === 1 && hit.no_longer_true[0].content.includes('Leeds') && /^\d{4}-\d\d-\d\d$/.test(hit.no_longer_true[0].replaced_on), 'A replaced fact is shown as no longer true')
+  m.deleteMemory(id, db)
+  check(m.openDb(db).prepare('SELECT count(*) n FROM memory_history').get().n === 0, 'Forgetting a memory forgets its history')
+  m.openDb(db).close()
   console.log(n + ' usage checks passed.')
 } finally {
   fs.rmSync(dir, { recursive: true, force: true })
