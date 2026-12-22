@@ -2,6 +2,15 @@
 
 **This is a plan for a future public build.** The personal SSD installation contains research files, models, profiles and account data. It must stay separate from the public source tree.
 
+## The goal (set by the project owner on 2026-12-21)
+
+Cover as many workflows, tasks and professional fields as possible, with the fewest tokens and the fastest responses, and never lose quality or accuracy.
+
+1. **Accuracy comes first.** A change that saves tokens or time but solves fewer jobs is not kept.
+2. **The app never claims what it has not checked.** Results are compared with the real files, commands and sources. Anything that could not be checked is named as such. A model can always be wrong, so the app checks its work instead of trusting it.
+3. **Every tool stays reachable, but only the needed ones are shown.** This gives many capabilities without spending tokens on all of them.
+4. **Every change is measured** with `docs/RealModelBench.cjs`: jobs solved first, then tool errors, tokens and time.
+
 ## Version 1 scope and installation (decided 2026-12-21)
 
 - Version 1 supports Windows only. macOS comes later.
