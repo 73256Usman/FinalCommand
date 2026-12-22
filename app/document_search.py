@@ -15,6 +15,7 @@ import time
 import zipfile
 
 KINDS = (".pdf", ".docx", ".xlsx", ".xlsm", ".pptx")
+PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 SKIP = {"node_modules", ".git", "appdata", "$recycle.bin", "windows", "program files", "program files (x86)", "programdata", "system volume information"}
 
 
@@ -27,25 +28,106 @@ def pdf(path):
 
     doc = pypdfium2.PdfDocument(path)
     try:
-        return [[f"page {i + 1}", doc[i].get_textpage().get_text_range()] for i in range(min(len(doc), 2000))]
+        return [[f"page {i + 1}", doc[i].get_textpage().get_text_range()] for i in range(min(len(doc), 5000))]
     finally:
         doc.close()
 
 
+def scanned(path, parts, seconds):
+    """Reads the pages that are only pictures. Returns how many were left when the time was over."""
+    empty = [i for i, (_, t) in enumerate(parts) if len(t.strip()) < 12]
+    if not empty:
+        return 0
+    # Text recognition lives beside the integrations, which use the same Python version.
+    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "integrations", "py", "Lib", "site-packages"))
+    try:
+        import pypdfium2
+        import tesserocr
+    except ImportError:
+        return len(empty)
+    end = time.monotonic() + seconds
+    doc = pypdfium2.PdfDocument(path)
+    left = 0
+    try:
+        with tesserocr.PyTessBaseAPI(path=os.environ["TESSDATA_PREFIX"], lang="eng", psm=tesserocr.PSM.AUTO) as api:
+            for i in empty:
+                if time.monotonic() > end:
+                    left += 1
+                    continue
+                page = doc[i]
+                # A page that is really blank has nothing drawn on it.
+                if not any(True for _ in page.get_objects(max_depth=2)):
+                    continue
+                width, height = page.get_size()
+                api.SetImage(page.render(scale=min(2.5, 4200 / max(width, height, 1))).to_pil().convert("RGB"))
+                said = (api.GetUTF8Text() or "").strip()
+                if said:
+                    parts[i] = [parts[i][0] + ", read from the picture", said]
+    except (KeyError, RuntimeError):
+        return len(empty)
+    finally:
+        doc.close()
+    return left
+
+
+def picture(path):
+    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "integrations", "py", "Lib", "site-packages"))
+    import tesserocr
+    from PIL import Image, ImageOps
+
+    im = Image.open(path)
+    out = []
+    with tesserocr.PyTessBaseAPI(path=os.environ["TESSDATA_PREFIX"], lang="eng", psm=tesserocr.PSM.AUTO) as api:
+        for i in range(min(getattr(im, "n_frames", 1), 200)):
+            im.seek(i)
+            page = ImageOps.exif_transpose(im).convert("RGB")
+            if max(page.size) < 1600:
+                page = page.resize((page.width * 2, page.height * 2))
+            page.thumbnail((5000, 5000))
+            api.SetImage(page)
+            out.append([f"page {i + 1}, read from the picture", (api.GetUTF8Text() or "").strip()])
+    return out
+
+
 def word(path):
     with zipfile.ZipFile(path) as z:
-        parts = [n for n in z.namelist() if re.fullmatch(r"word/(?:document|header\d*|footer\d*|footnotes)\.xml", n)]
+        parts = [n for n in z.namelist() if re.fullmatch(r"word/(?:document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml", n)]
         rows = []
         for n in parts:
             xml = z.read(n).decode("utf-8", "replace")
-            rows += [plain(re.sub(r"<w:(?:tab|br)\b[^>]*>", " ", p)) for p in re.split(r"</w:p>", xml)]
+            xml = re.sub(r"<w:(?:tab|br)\b[^>]*>", " ", xml)
+            # A table row is one line, so that a value stays beside its name.
+            xml = re.sub(
+                r"<w:tr\b(?:(?!<w:tr\b).)*?</w:tr>",
+                lambda m: "<w:p>" + html.escape(" | ".join(re.sub(r"\s+", " ", plain(c.replace("</w:p>", " "))).strip() for c in re.split(r"</w:tc>", m[0])[:-1])) + "</w:p>",
+                xml,
+                flags=re.S,
+            )
+            if n.endswith("comments.xml") and "</w:comment>" in xml:
+                rows.append("Comments in the document:")
+            for p in re.split(r"</w:p>", xml):
+                head = re.search(r'<w:pStyle w:val="(?:Heading|berschrift|Titre)(\d)"', p)
+                rows.append(("#" * int(head[1]) + " " if head else "") + plain(p).strip())
         return [["text", "\n".join(r for r in rows if r.strip())]]
 
 
 def slides(path):
     with zipfile.ZipFile(path) as z:
         names = sorted((int(m[1]), n) for n in z.namelist() if (m := re.fullmatch(r"ppt/slides/slide(\d+)\.xml", n)))
-        return [[f"slide {i}", "\n".join(plain(p) for p in re.split(r"</a:p>", z.read(n).decode("utf-8", "replace")) if plain(p).strip())] for i, n in names]
+
+        def said(n):
+            return "\n".join(plain(p) for p in re.split(r"</a:p>", z.read(n).decode("utf-8", "replace")) if plain(p).strip())
+
+        out = []
+        for i, n in names:
+            body = said(n)
+            try:
+                notes = re.search(r'Target="\.\./(notesSlides/[^"]+)"', z.read(f"ppt/slides/_rels/slide{i}.xml.rels").decode())
+                spoken = said("ppt/" + notes[1]) if notes else ""
+            except KeyError:
+                spoken = ""
+            out.append([f"slide {i}", body + ("\nSpeaker notes: " + spoken if re.search(r"[^\d\s]", spoken) else "")])
+        return out
 
 
 def sheets(path):
@@ -68,17 +150,26 @@ def sheets(path):
         book.close()
 
 
-def text(path, cache):
+def text(path, cache, seconds=0):
     info = os.stat(path)
-    key = hashlib.sha256(f"1|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
+    key = hashlib.sha256(f"2|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
     kept = os.path.join(cache, key + ".json")
+    ext = os.path.splitext(path)[1].lower()
+    parts = None
     try:
         with open(kept, encoding="utf-8") as f:
-            return json.load(f)
+            parts = json.load(f)
+        # Pictures of pages are only read when somebody opens the file, not in a search over many files.
+        if ext != ".pdf" or not seconds or all(len(t.strip()) >= 12 for _, t in parts):
+            return parts
     except (OSError, ValueError):
         pass
-    ext = os.path.splitext(path)[1].lower()
-    parts = (pdf if ext == ".pdf" else word if ext == ".docx" else slides if ext == ".pptx" else sheets)(path)
+    parts = parts or (picture if ext in PICTURES else pdf if ext == ".pdf" else word if ext == ".docx" else slides if ext == ".pptx" else sheets)(path)
+    if ext == ".pdf" and seconds:
+        left = scanned(path, parts, seconds)
+        if left:
+            global LEFT
+            LEFT = left
     os.makedirs(cache, exist_ok=True)
     with open(kept + str(os.getpid()), "w", encoding="utf-8") as f:
         json.dump(parts, f)
@@ -104,7 +195,9 @@ def files(root, name):
 if sys.argv[1] == "--text":
     # The whole text of one file, for the read tool.
     try:
-        print(json.dumps(text(sys.argv[2], sys.argv[3])))
+        LEFT = 0
+        parts = text(sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 0)
+        print(json.dumps({"parts": parts, "left": LEFT}))
     except Exception as e:
         print(json.dumps({"error": f"{type(e).__name__}: {e}"[:300]}))
     sys.exit()

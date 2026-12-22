@@ -179,6 +179,14 @@ async function docAnalytics(args = {}, cwd, signal) {
       payload[k] = path.resolve(base, payload[k])
     }
   }
+  if (action === 'extract_doc' && /\.(?:pdf|docx|pptx|xlsx|xlsm|png|jpe?g|webp|bmp|tiff?)$/i.test(payload.file || '')) {
+    if (!fs.existsSync(payload.file)) return { error: `File not found: ${payload.file}` }
+    try {
+      return { document: await require('./document-search.cjs').view(payload.file, { pages: args.pages ?? args.page, find: args.find ?? args.query ?? args.search }, signal) }
+    } catch (e) {
+      return { error: e.message }
+    }
+  }
   return runProPython(payload, base, signal, args.timeoutMs || 45000)
 }
 

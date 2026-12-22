@@ -101,10 +101,13 @@ async function benchmark() {
     )
     const route = require('../app/routing.cjs').route
     const many = (values, opts = {}) => {
-      const sample = { messages: [{ role: 'user', content: 'Check the file.' }], tools }
+      // One step after the other on the same turn, as in a real job.
+      const turn = safety.turn(), history = [{ role: 'user', content: opts.ask || 'Check the file.' }]
+      let end = 'work', notices = 0
       values.forEach((x, i) => {
         const id = 'n' + i
-        sample.messages.push(
+        if (end === 'limited') return
+        history.push(
           { role: 'assistant', tool_calls: [piece(id, opts.method || 'read', '{"file_path":"file.txt"}')] },
           {
             role: 'tool',
@@ -115,11 +118,15 @@ async function benchmark() {
               '\n(End of file - total 1 line)\n</content>',
           },
         )
+        const sample = { messages: structuredClone(history), tools: structuredClone(tools) }
+        end = route(sample, 'work', '', turn)
+        if (end === 'work' && /round in circles/.test(JSON.stringify(sample.messages))) notices++
       })
-      return route(sample, 'work', '', safety.turn())
+      return end === 'work' && notices ? 'notice' : end
     }
+    const same = (n) => Array(n).fill(1)
     pass(
-      many([1, 2, 3, 4]) === 'work' && many([1, 2, 1, 2, 1, 2, 1]) === 'limited',
+      many([1, 2, 3, 4]) === 'work' && many([1, 2, 1, 2, 1, 2, 1]) === 'notice',
       'Router distinguishes changing data from alternating reread loops',
     )
     for (const [label, options] of [
@@ -129,10 +136,15 @@ async function benchmark() {
       ['mutating', { method: 'edit' }],
     ]) {
       pass(
-        many([1, 2, 3], options) === 'work' && many([1, 2, 3, 4], options) === 'limited',
+        many([1, 2, 3], options) === 'work' && many([1, 2, 3, 4], options) === 'notice',
         'Varying ' + label + ' results cannot reset the repeat guard',
       )
     }
+    pass(many(same(40)) === 'limited' && many(same(40), { ask: 'Do all of this. ' + 'One more part of a long request. '.repeat(60) }) === 'limited', 'A step repeated for ever ends the job')
+    pass(
+      many([...same(4), ...Array.from({ length: 30 }, (_, i) => 10 + i), ...Array(4).fill(99), ...Array.from({ length: 30 }, (_, i) => 200 + i)]) === 'notice',
+      'A job that goes on differently after the notice is not stopped',
+    )
     pass(
       many(Array.from({ length: 400 }, (_, i) => i)) === 'work',
       'A long job with new results goes on for hundreds of calls',

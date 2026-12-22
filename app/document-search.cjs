@@ -4,6 +4,7 @@
 const { execFile } = require('node:child_process')
 const path = require('node:path')
 const root = path.resolve(__dirname, '..')
+const TESS = path.join(root, 'runtime', 'integrations', 'tessdata')
 const KINDS = /\.?(?:pdf|docx|xlsx|xlsm|pptx)\b/i
 
 function search({ pattern, path: where, include }, cwd, signal) {
@@ -35,21 +36,119 @@ function describe({ found, left, unread }, cwd) {
   if (unread.length) parts.push(`No text could be read in: ${unread.slice(0, 10).map(short).join(', ')}${unread.length > 10 ? ` and ${unread.length - 10} more` : ''}. These may be scans, or locked.`)
   return parts.join('\n\n')
 }
-// The text of one document for the read tool, or undefined for any other kind of file.
-function text(file, signal) {
-  if (!/\.(?:pdf|docx|xlsx|xlsm|pptx)$/i.test(file)) return
+// The parts of a document (pages, slides, sheets) with all their text.
+function parts(file, signal) {
   const home = process.env.DSH_HOME || path.join(root, 'data', 'harness')
-  const argv = ['-I', path.join(root, 'app', 'document_search.py'), '--text', path.resolve(file), path.join(home, 'cache', 'documents')]
+  const argv = ['-I', path.join(root, 'app', 'document_search.py'), '--text', path.resolve(file), path.join(home, 'cache', 'documents'), '60']
+  const env = { ...process.env, TESSDATA_PREFIX: process.env.TESSDATA_PREFIX || TESS }
   return new Promise((resolve, reject) =>
-    execFile(path.join(root, 'runtime', 'python', 'python.exe'), argv, { windowsHide: true, timeout: 60000, maxBuffer: 256 * 1024 ** 2, signal }, (e, out) => {
-      let parts
+    execFile(path.join(root, 'runtime', 'python', 'python.exe'), argv, { windowsHide: true, timeout: 120000, maxBuffer: 256 * 1024 ** 2, signal, env }, (e, out) => {
+      let r
       try {
-        parts = JSON.parse(out)
+        r = JSON.parse(out)
       } catch {}
-      if (!Array.isArray(parts)) return reject(Error(`"${path.basename(file)}" could not be opened${parts?.error ? ': ' + parts.error : ''}. It may be damaged or locked with a password.`))
-      if (!parts.some(([, t]) => t.trim())) return reject(Error(`"${path.basename(file)}" has no text inside. It is probably a scan. Read it with ocr_page.`))
-      resolve(parts.map(([place, t]) => (place === 'text' ? '' : `[${place}]\n`) + t.replace(/\r\n?/g, '\n').trim()).join('\n\n') + '\n')
+      if (!Array.isArray(r?.parts)) return reject(Error(`"${path.basename(file)}" could not be opened${r?.error ? ': ' + r.error : ''}. It may be damaged or locked with a password.`))
+      if (!r.parts.some(([, t]) => t.trim())) return reject(Error(`"${path.basename(file)}" has no text inside, also not in its pictures.`))
+      resolve({ left: r.left, list: r.parts.map(([place, t]) => ({ place, text: t.replace(/\r\n?/g, '\n').replace(/[\ufffe\uffff]/g, '').trim() })) })
     }),
   )
 }
-module.exports = { search, describe, text }
+const whole = (list) => list.map(({ place, text }) => (place === 'text' ? '' : `[${place}]\n`) + text).join('\n\n') + '\n'
+const unread = (left) => (left ? `\n${left} page${left > 1 ? 's are pictures and were' : ' is a picture and was'} not read in time. Open the file again to go on.\n` : '')
+// The text of one document for the read tool, or undefined for any other kind of file.
+function text(file, signal) {
+  if (!/\.(?:pdf|docx|xlsx|xlsm|pptx)$/i.test(file)) return
+  return parts(file, signal).then((r) => whole(r.list) + unread(r.left))
+}
+const TOO_LONG = 14000
+// "3", "9-17", "1, 4 and 12" or the name of a sheet.
+function chosen(list, pages) {
+  const said = String(pages), out = new Set()
+  for (const m of said.matchAll(/(\d+)(?:\s*(?:-|–|to|bis)\s*(\d+))?/g))
+    for (let n = Number(m[1]); n <= Math.min(Number(m[2] ?? m[1]), list.length); n++) if (list[n - 1]) out.add(n - 1)
+  if (!/^[\d\s,;–-]+$|\b(?:pages?|slides?|to|and|bis)\b/i.test(said)) list.forEach((p, i) => p.place.toLowerCase().includes(said.toLowerCase()) && out.add(i))
+  return [...out].sort((a, b) => a - b)
+}
+// Where a word or a phrase stands, with the sentence around it. The same word in another form counts too.
+function hits(list, term) {
+  const words = term.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}.,'-]*/gu) || []
+  const stem = (w) => (w.length > 4 ? w.replace(/(?:ies|es|s|ing|ed|y)$/, '') : w)
+  const found = []
+  for (const { place, text } of list) {
+    // Sentences may run over several lines. Rows of a table are lines of their own.
+    for (const s of text.split(/\n{2,}|\n(?=[^\n]* \| )|(?<=[.!?])\s+(?=[\p{Lu}\d"“])/u)) {
+      const line = s.replace(/\s+/g, ' ').trim(), low = line.toLowerCase()
+      if (!line) continue
+      if (low.includes(term.toLowerCase())) found.push({ place, line, exact: 2 })
+      else if (words.length && words.every((w) => low.includes(stem(w)))) found.push({ place, line, exact: 1 })
+    }
+  }
+  if (found.length) return found.some((f) => f.exact === 2) ? found.filter((f) => f.exact === 2) : found
+  // No place has all the words. The sentences with the rarest of them are the likeliest ones.
+  if (words.length < 2) return []
+  const every = list.flatMap(({ place, text }) => text.split(/\n{2,}|(?<=[.!?])\s+(?=[\p{Lu}\d"“])/u).map((s) => ({ place, line: s.replace(/\s+/g, ' ').trim() }))).filter((x) => x.line)
+  const weight = new Map(words.map((w) => [stem(w), 0]))
+  for (const x of every) for (const w of weight.keys()) if (w.length > 2 && x.line.toLowerCase().includes(w)) weight.set(w, weight.get(w) + 1)
+  return every
+    .map((x) => ({ ...x, close: true, score: [...weight].reduce((n, [w, c]) => n + (c && c < every.length / 5 && x.line.toLowerCase().includes(w) ? Math.log(1 + every.length / c) : 0), 0) }))
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+}
+// What the model gets to see of a document. It always says how much there is and what was left out.
+async function view(file, { pages, find } = {}, signal) {
+  const { list, left } = await parts(file, signal)
+  const kind = (/^(page|slide|sheet)/.exec(list[0].place) || [, 'part'])[1], all = whole(list)
+  const count = list.length === 1 && kind === 'part' ? '' : `${list.length} ${kind}${list.length > 1 ? 's' : ''}, `
+  const top = `${path.basename(file)}: ${count}${(all.match(/\S+/g) || []).length.toLocaleString('en-US')} words.` + unread(left).trimEnd()
+  const say = (rows) => rows.map((p) => (p.place === 'text' ? '' : `[${p.place}]\n`) + p.text).join('\n\n')
+  const terms = (Array.isArray(find) ? find : String(find ?? '').split(/[,;\n|]+/)).map((t) => String(t).trim().replace(/^["'“]|["'”]$/g, '')).filter(Boolean).slice(0, 40)
+  const some = pages != null && String(pages).trim() !== '' && !/^all$/i.test(String(pages).trim()) ? chosen(list, pages) : null
+  if (some && !some.length) return `${top}\nThere is no ${kind} "${pages}". ${kind === 'sheet' ? 'Sheets: ' + list.map((p) => p.place.slice(6)).join(', ') : `They go from 1 to ${list.length}`}.`
+  const within = some ? some.map((i) => list[i]) : list
+  if (terms.length) {
+    const room = Math.max(700, Math.floor(10000 / terms.length))
+    return top + '\n' + terms.map((t) => {
+      const h = hits(within, t)
+      if (!h.length) return `"${t}": not found. Other words may be used for it.`
+      const rows = h.map((x) => `- ${x.place === 'text' ? '' : x.place + ': '}${x.line.length > 420 ? around(x.line, t) : x.line}`)
+      let each = 0
+      for (let n = 0; each < rows.length && (n += rows[each].length) <= room; ) each++
+      each ||= 1
+      return (h[0].close ? `"${t}": no place has all these words. The closest:\n` : `"${t}": ${h.length} place${h.length > 1 ? 's' : ''}\n`) + rows.slice(0, each).join('\n') + (h.length > each ? `\n- and ${h.length - each} more on ${[...new Set(h.slice(each).map((x) => x.place))].slice(0, 25).join(', ')}` : '')
+    }).join('\n\n')
+  }
+  if (some) return `${top}\n\n${say(within)}`
+  if (all.length <= TOO_LONG) return `${top}\n\n${all.trimEnd()}`
+  // Too long for one look: the beginning, what stands where, and how to get the rest.
+  const kept = path.join(process.env.DSH_HOME || path.join(root, 'data', 'harness'), 'cache', 'documents', path.basename(file) + '.txt')
+  let saved = ''
+  try {
+    require('node:fs').writeFileSync(kept, all)
+    saved = kept
+  } catch {}
+  const map = list.length > 1 ? list.slice(0, 150).map((p) => `${p.place}: ${opening(p.text, list)}`).join('\n') + (list.length > 150 ? `\nand ${list.length - 150} more` : '') : ''
+  return [
+    top,
+    `This is too long for one look, so here are only ${map ? `the first lines of each ${kind}` : 'the beginning'}. Nothing below is the whole text. To get the rest:`,
+    '- find: words or phrases separated by commas. It searches all of it and gives each place with its sentence.',
+    list.length > 1 && `- pages: for example "1-10". It gives these ${kind}s in full.`,
+    saved && `- For the same facts from many ${kind}s, use run_python on the plain text, which starts each part with a line like "[${list[0].place}]": ${saved}`,
+    '',
+    map || all.slice(0, 5000),
+  ].filter((x) => x !== false && x !== '' || x === '').join('\n')
+}
+// The first line that is not the same on every page.
+function opening(text, list) {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean)
+  // Page headers repeat with nothing but another page number. "Chapter 3" and "Contract 12" do tell something.
+  const bare = (s) => s.replace(/\b(?:page|seite|p\.)\s*\d+(?:\s*(?:of|von|\/)\s*\d+)?|^\s*\d+\s*$/gim, '#').trim()
+  const usual = (l) => bare(l).length < 3 || (list.length > 3 && list.slice(0, 12).filter((p) => bare(p.text).includes(bare(l))).length > 3)
+  const own = lines.filter((l) => !usual(l))
+  return ((own[0]?.length < 45 && own[1] ? own[0] + ' / ' + own[1] : own[0]) || lines[0] || '(empty)').slice(0, 110)
+}
+function around(line, term) {
+  const at = Math.max(0, line.toLowerCase().indexOf(term.toLowerCase().split(/\s+/)[0]) - 160)
+  return (at ? '… ' : '') + line.slice(at, at + 400) + (at + 400 < line.length ? ' …' : '')
+}
+module.exports = { search, describe, text, parts, view }

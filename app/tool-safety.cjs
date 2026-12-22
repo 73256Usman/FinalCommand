@@ -128,6 +128,30 @@ function track(state, messages) {
   }
   return state.limited
 }
+// A repeated step is a reason to do it differently or to leave it for later. It is no reason to give up the rest of a job.
+// Each notice has to lead to something new. After three in a row that did not, the job ends.
+function aside(state, messages, calls, results, size = 0) {
+  if (!state || state.userDenied) return ''
+  const fresh = state.ids.size - (state.asideAt ?? -99)
+  const news = state.counts.size - (state.asideKnown ?? 0)
+  state.asides = state.asideAt !== undefined && (news < 3 || fresh < 4) ? (state.asides || 0) + 1 : 1
+  state.asideTotal = (state.asideTotal || 0) + 1
+  if (state.asides > 3 || state.asideTotal > (size > 1200 ? 40 : 6)) return ''
+  const last = calls.at(-1)
+  state.asideAt = state.ids.size
+  state.asideKnown = state.counts.size
+  state.asideFrom = last?.id
+  state.limited = state.stalled = false
+  state.progress = state.ids.size
+  state.loops?.clear()
+  let args = String(last?.function?.arguments ?? '')
+  if (args.length > 300) args = args.slice(0, 300) + '…'
+  const said = results.get(last?.id)?.content
+  const text = (typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join('')).trim()
+  return `You are going round in circles. ${last?.function?.name} with ${args} has already given the same result several times and will give it again: "${text.slice(0, 200).replace(/\s+/g, ' ')}${text.length > 200 ? '…' : ''}". Do not run it again. ` +
+    'Do one of these now. Use what you already have. Or get the missing part in a different way: another tool, a short script, another search word, another part of the file. ' +
+    (size > 1200 ? 'Or leave this part open for now and go on with the next part of the request. Come back to it at the end, and say so if it stays open.' : 'Or tell the person plainly what could not be found.')
+}
 const STALL = 24, // calls in a row without a new result
   MOST = 2000 // only a guard against running forever
 function turn() {
@@ -283,4 +307,6 @@ function reuse(engine, turn, signal, current) {
   }
 }
 module.exports = {
-  mutation, previous, reuse, keyOf, malformed, unleak, track, turn, identity, observation, outcomes, replay }
+  mutation, previous, reuse, keyOf, malformed, unleak, track, turn, identity, observation, outcomes, replay,
+  aside,
+}
