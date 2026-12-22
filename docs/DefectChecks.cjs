@@ -25,7 +25,7 @@ async function main() {
   assert.match(lost, /lost the sheet/); assert.match(lost, /has no formulas, the original has 1/)
   assert.deepEqual(D.defects(at('units.xlsx')), [])
   put('out/t.csv', 'unit,tenant,end\nA,"Lee, Ann",2027\nB,Roy,\nC,Kim,\nD,Poe,2028\n')
-  assert.match(D.defects(at('out/t.csv')).join(), /"end" is empty in 2 of 4 rows \(B, C\)/)
+  assert.match(D.defects(at('out/t.csv')).join(), /"end" has no value in 2 of 4 rows \(B, C\)/)
   assert.deepEqual(D.defects(at('out/t.csv'), { about: 'Leave the end blank where it is unknown.' }), [])
   put('out/t2.csv', 'a;b\r\n1,5;2\r\n3;4,5\r\n5;6\r\n'); assert.deepEqual(D.defects(at('out/t2.csv')), [])
   put('out/b.json', '{"a": 1,}'); assert.match(D.defects(at('out/b.json'))[0], /not valid JSON/)
@@ -94,6 +94,20 @@ async function main() {
   assert.equal(notes([ask, ...empty()]).length, 0); assert.match(notes([ask, ...empty(), ...empty()])[0], /same step as before/)
   assert.equal(notes([ask, ...empty(), ...step('edit', { file_path: 'lease.txt' }, 'ok'), ...empty()]).length, 0)
   pass('an empty match shows the real text, and an identical step is named unless a file was changed')
+
+  // A pattern that fits only some texts, a lookup that never hits, None in a result, and other words for the same thing.
+  const script2 = async (code) => { const r = await require('../app/local-tools.cjs').runPython({ code, cwd: home }); assert.equal(r.exitCode, 0, r.stderr); return r }
+  const gap = await script2("import re\ntexts=['Ana Berg. Notice period: 30 days.','Bo Lind. Notice period: 60 days.','Cy Moe. Either side gives notice 90 days before.','Di Roy. Notice period: 14 days.']\nout=[]\nfor t in texts:\n    m=re.search(r'Notice period: (\\d+) days',t)\n    out.append((t[:6],m.group(1) if m else None))\nopen('out/notice.csv','w').write('name,days\\n'+'\\n'.join(f'{a},{b}' for a,b in out))")
+  assert.match(gap.stderr, /stayed None[^]*gives notice 90 days/); assert.match(JSON.stringify(gap.fileChanges), /days has NO value in 1 rows \(Cy Moe\)/)
+  const lookup = await script2("staff={'E-01':5,'E-02':6,'E-03':7}\npaid={'e01':1,'e02':2}\nprint(sum(paid.get(k,0) for k in staff))")
+  assert.match(lookup.stderr, /found nothing for any of the 3 entries of staff[^]*written differently/)
+  const quiet = await script2("import re\nstaff={'a':5,'b':6}\npaid={'a':1}\nskip={'x','y'}\nprint(sum(paid.get(k,0) for k in staff if k not in skip))\nfound=[re.search('zz(\\\\d)',t) for t in ['zz1','zz2']]\nprint(len(found))")
+  assert.equal(quiet.stderr.trim(), '')
+  py("import docx;d=docx.Document();[d.add_paragraph(x) for x in ['Employees receive their salary on the last Friday.','Bicycles may be left in the cellar.','Charcoal grills are allowed in the garden on Sundays.','The lift is serviced every March.','Parcels are kept at the front desk.','Windows are cleaned twice a year.']];d.save('rules.docx')")
+  const other = require('../app/document-search.cjs')
+  const meant = await other.view(at('rules.docx'), { find: 'bbq, submarine licence' }); assert.match(meant, /do not stand there[^]*Charcoal grills/); assert.match(meant, /"submarine licence": not found/)
+  assert.match(await other.search({ pattern: 'barbecue', path: at('rules.docx') }, home), /In other words[^]*Charcoal grills/)
+  pass('partly fitting patterns, lookups without a hit, None as a value and other words are all named')
 
   // Dashes: the stream cut into single letters gives the same as the whole answer.
   const text = 'The plan — a good one — works.\n\n```\na — b\n```\nPages 3–5 stay. "She said — no" is quoted.'

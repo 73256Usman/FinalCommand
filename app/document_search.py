@@ -197,8 +197,23 @@ def files(root, name):
     return sorted(found, key=lambda f: -os.path.getmtime(f))
 
 
+def near(terms, docs, seconds=6):
+    """For words that stand nowhere: the sentences that mean the same. docs: [(path, parts)]."""
+    try:
+        import fc_meaning
+
+        rows = fc_meaning.sentences([((path, place), body) for path, parts in docs for place, body in parts])
+        return {t: [[*where, line] for _, where, line in found] for t, found in fc_meaning.nearest(terms, rows, 2, seconds).items()}
+    except Exception:
+        return {}
+
+
 LEFT, END = 0, 0
 if __name__ == "__main__":
+    if sys.argv[1] == "--near":
+        # file, cache, words: where a document says this in other words.
+        print(json.dumps(near(sys.argv[4:16], [(sys.argv[2], text(sys.argv[2], sys.argv[3]))])))
+        sys.exit()
     if sys.argv[1] == "--text":
         # The whole text of one file, for the read tool.
         try:
@@ -218,6 +233,15 @@ if __name__ == "__main__":
     # The words of a pattern such as "notice_months|key_fee", for the case that it is found nowhere.
     single = [w for w in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", re.sub(r"\\[a-zA-Z]", " ", pattern).lower())) if w not in ("the", "and", "for")][:12]
     EACH = 60 if os.path.isfile(root) else 5
+    # "bike|bbq|key" are three questions. A hit for one says nothing about the others.
+    asked = [w for w in re.split(r"\|", re.sub(r"^\(\??:?|\)$", "", pattern)) if re.search(r"[^\W\d_]{3,}", w)][:8] if not re.search(r"\([^)]*\|", pattern[1:]) else [pattern]
+    each = {}
+    for w in asked:
+        try:
+            each[w] = re.compile(w, want.flags & re.I)
+        except re.error:
+            pass
+    docs, size = [], 0
     todo = files(root, name)
     for i, path in enumerate(todo):
         if time.monotonic() > END or len(out["found"]) >= 60:
@@ -232,6 +256,11 @@ if __name__ == "__main__":
             out["unread"].append(path)
             continue
         out["looked"] += 1
+        size += sum(len(t) for _, t in parts)
+        if size < 1_500_000:
+            docs.append((path, parts))
+        for w in [w for w, one in each.items() if any(one.search(t) for _, t in parts)]:
+            del each[w]
         if not any(t.strip() for _, t in parts):
             out["unread"].append(path)
         hits = 0
@@ -252,4 +281,11 @@ if __name__ == "__main__":
                                 seen["at"].append([path, place, line[:200]])
         if hits > EACH:
             out["more"][path] = hits - EACH
+    if not docs and os.path.isfile(root) and root.lower().endswith((".txt", ".md", ".eml")):
+        docs = [(root, more.READ[".eml"](root) if root.lower().endswith(".eml") and ".eml" in more.READ else [["text", open(root, encoding="utf-8", errors="replace").read(1_500_000)]])]
+        each = {w: one for w, one in each.items() if not any(one.search(t) for _, t in docs[0][1])}
+    # Never for code: only words that a person would use, and only while there is time.
+    if each and docs and time.monotonic() < END - 4:
+        out["near"] = near([w for w in each if not re.search(r"[=;{}<>]|\(\)|\b(?:def|import|function|class|const)\b", w)], docs)
+        out["none"] = [w for w in each if w not in out["near"]] if len(asked) > 1 or not out["found"] else []
     print(json.dumps(out))

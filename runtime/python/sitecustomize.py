@@ -62,7 +62,9 @@ def _show_values():
         import fc_seen as seen
 
         def nothing():
-            said = seen.missed()
+            import fc_joins
+
+            said = seen.missed() + fc_joins.report()
             if said:
                 print(*said, sep="\n", file=sys.stderr)
 
@@ -237,7 +239,10 @@ def _keep_files():
             second = event in ("os.rename", "_winapi.CopyFile2")
             if event == "os.rename":
                 note(args[0])
-                state["moves"].append((os.path.abspath(os.fsdecode(args[0])), os.path.abspath(os.fsdecode(args[1]))))
+                old, new = (os.path.abspath(os.fsdecode(x)) for x in args[:2])
+                # Helpers write their own caches in the temporary folder. That is no change of the person's files.
+                if not (ours(os.path.normcase(old)) and ours(os.path.normcase(new))):
+                    state["moves"].append((old, new))
             note(args[1] if second else args[0])
             if event not in ("os.mkdir", "os.rmdir"):
                 save(args[1] if second else args[0])

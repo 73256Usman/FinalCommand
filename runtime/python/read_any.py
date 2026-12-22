@@ -3,6 +3,7 @@
 from read_any import text, parts
 text("lease.docx")            all of it as one string
 parts("report.pdf")           [("page 1", "..."), ("page 2", "...")]
+find("rules.pdf", "pets")     [("page 9", "Dogs are welcome ...")]  the sentences that say it, also in other words
 """
 import os
 import sys
@@ -34,3 +35,11 @@ def parts(path):
 
 def text(path):
     return "\n\n".join(body for _, body in parts(path))
+
+
+def find(path, words):
+    import fc_meaning
+
+    rows = fc_meaning.sentences(parts(path))
+    exact = [(place, line) for place, line in rows if str(words).lower() in line.lower()]
+    return exact[:20] or [(place, line) for _, place, line in fc_meaning.nearest([str(words)], rows, 3).get(str(words), [])]

@@ -275,7 +275,7 @@ function annotate(messages, turn, folder) {
       const wrong = require('./defects.cjs')
       for (const file of results(f.name, input, said, folder).slice(0, 8)) {
         const found = wrong.defects(file, { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(whole()) ? whole() : '', twin: wrong.twin(file, whole(), folder) })
-        if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}. If the source has ${/ is empty in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`
+        if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}. If the source has ${/ has no value in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`
       }
     }
     if (f && !bad) {

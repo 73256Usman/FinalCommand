@@ -37,7 +37,7 @@ function search({ pattern, path: where, include }, cwd, signal) {
     }),
   )
 }
-function describe({ found, left, unread, more = {}, words = {} }, cwd) {
+function describe({ found, left, unread, more = {}, words = {}, near = {}, none = [] }, cwd) {
   const short = (f) => {
     const r = path.relative(cwd, f)
     return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : f
@@ -48,6 +48,9 @@ function describe({ found, left, unread, more = {}, words = {} }, cwd) {
   if (by.size) parts.push('Inside documents:\n\n' + [...by].map(([f, rows]) => short(f) + '\n' + rows.join('\n') + (more[f] ? `\nNOT SHOWN: ${more[f]} more in this file. To see all of them, search in this file alone.` : '')).join('\n\n'))
   else if (Object.keys(words).length)
     parts.push('Nothing inside documents has this pattern. Single words of it that do occur there:\n' + Object.entries(words).map(([w, x]) => `"${w}" ${x.n} time${x.n > 1 ? 's' : ''}, for example ` + x.at.map(([f, place, line]) => `${short(f)}, ${place}: ${line}`).join(' / ')).join('\n') + '\nDocuments speak in sentences, so search for such ordinary words and not for the names of fields.')
+  const meant = Object.entries(near).map(([w, rows]) => `"${w}" does not stand there, but this means it most closely:\n` + rows.map(([f, place, line]) => `${short(f)}\n${place}: ${line}`).join('\n'))
+  if (meant.length) parts.push('In other words:\n\n' + meant.join('\n'))
+  if (none.length && (by.size || meant.length)) parts.push(`Not found, also not in other words: ${none.map((w) => `"${w}"`).join(', ')}`)
   if (left) parts.push(`${left} more document${left > 1 ? 's were' : ' was'} not searched yet. Search a smaller folder, or run the same search again to go on.`)
   if (unread.length) parts.push(`No text could be read in: ${unread.slice(0, 10).map(short).join(', ')}${unread.length > 10 ? ` and ${unread.length - 10} more` : ''}. These may be scans, or locked.`)
   return parts.join('\n\n')
@@ -126,6 +129,16 @@ function hits(list, term) {
     .sort((a, b) => b.score - a.score)
     .slice(0, 3)
 }
+// For words that stand nowhere in a document: the sentences that mean the same.
+function near(file, terms, signal) {
+  if (!terms.length) return Promise.resolve({})
+  const home = process.env.DSH_HOME || path.join(root, 'data', 'harness')
+  return new Promise((done) =>
+    execFile(path.join(root, 'runtime', 'python', 'python.exe'), ['-I', path.join(root, 'app', 'document_search.py'), '--near', path.resolve(file), path.join(home, 'cache', 'documents'), ...terms.slice(0, 12)], { windowsHide: true, timeout: 25000, maxBuffer: 4 * 1024 ** 2, signal }, (e, out) => {
+      try { done(JSON.parse(out)) } catch { done({}) }
+    }),
+  )
+}
 // What the model gets to see of a document. It always says how much there is and what was left out.
 async function view(file, { pages, find } = {}, signal) {
   const { list, left } = await parts(file, signal)
@@ -138,9 +151,11 @@ async function view(file, { pages, find } = {}, signal) {
   if (some && !some.length) return `${top}\nThere is no ${kind} "${pages}". ${kind === 'sheet' ? 'Sheets: ' + list.map((p) => p.place.slice(6)).join(', ') : `They go from 1 to ${list.length}`}.`
   const within = some ? some.map((i) => list[i]) : list
   if (terms.length) {
-    const same = new Map()
-    const found = terms.map((t) => {
-      const h = hits(within, t)
+    const same = new Map(), all = terms.map((t) => hits(within, t))
+    const other = await near(file, terms.filter((_, i) => !all[i].length || all[i][0].close), signal), places = new Set(within.map((p) => p.place))
+    const found = terms.map((t, i) => {
+      const meant = (other[t] || []).filter(([, place]) => places.has(place)).map(([, place, line]) => ({ place, line, close: true, meant: true }))
+      const h = meant.length ? meant : all[i]
       const rows = h.map((x) => `- ${x.place === 'text' ? '' : x.place + ': '}${x.line.length > 420 ? around(x.line, t) : x.line}`)
       const key = rows.join('\n'), twin = rows.length > 1 && same.get(key)
       if (!twin) same.set(key, t)
@@ -155,7 +170,7 @@ async function view(file, { pages, find } = {}, signal) {
       let each = 0
       for (let n = 0; each < rows.length && (n += rows[each].length) <= room; ) each++
       each ||= 1
-      return (h[0].close ? `"${t}": no place has all these words. The closest:\n` : `"${t}": ${h.length} place${h.length > 1 ? 's' : ''}\n`) + rows.slice(0, each).join('\n') + (h.length > each ? `\n- NOT SHOWN: ${h.length - each} more on ${[...new Set(h.slice(each).map((x) => x.place))].slice(0, 25).join(', ')}. Do not fill these in from what you saw above. Search again with pages, or with a longer phrase that only fits the lines you need.` : '')
+      return (h[0].meant ? `"${t}": these words do not stand there. This means it most closely:\n` : h[0].close ? `"${t}": no place has all these words. The closest:\n` : `"${t}": ${h.length} place${h.length > 1 ? 's' : ''}\n`) + rows.slice(0, each).join('\n') + (h.length > each ? `\n- NOT SHOWN: ${h.length - each} more on ${[...new Set(h.slice(each).map((x) => x.place))].slice(0, 25).join(', ')}. Do not fill these in from what you saw above. Search again with pages, or with a longer phrase that only fits the lines you need.` : '')
     }).join('\n\n')
   }
   if (some) return `${top}\n\n${say(within)}`
@@ -186,4 +201,4 @@ function around(line, term) {
   const at = Math.max(0, line.toLowerCase().indexOf(term.toLowerCase().split(/\s+/)[0]) - 160)
   return (at ? '… ' : '') + line.slice(at, at + 400) + (at + 400 < line.length ? ' …' : '')
 }
-module.exports = { OPENS, opens, search, describe, text, parts, view }
+module.exports = { OPENS, opens, search, near, describe, text, parts, view }

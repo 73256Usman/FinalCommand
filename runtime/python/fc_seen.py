@@ -87,6 +87,30 @@ def _pages(path):
     return f"{len(pages)} pages, starts with: {_cut(text, 90)}" if text.strip() else f"{len(pages)} pages, no text on the first one"
 
 
+def _json(path):
+    import json
+
+    if os.path.getsize(path) > 8 << 20:
+        return ""
+    with open(path, encoding="utf-8-sig") as f:
+        data = json.load(f)
+    if not isinstance(data, (dict, list)):
+        return ""
+    said = "an empty list" if data == [] else "an empty object" if data == {} else f"{len(data)} {'entries' if isinstance(data, list) else 'keys'}"
+    gaps = _hollow(data)
+    return said + (f"; {gaps} of the values {'is' if gaps == 1 else 'are'} null, so check whether they are really unknown" if gaps else "")
+
+
+def _bare(rows):
+    """Columns in which some rows hold nothing, or only the word None that a script writes for nothing."""
+    out = []
+    for i, name in enumerate(rows[0]):
+        gone = [r for r in rows[1:] if len(r) > i and r[i].strip() in ("", "None", "nan", "NaN", "NaT", "null", "undefined")]
+        if gone and len(rows) > 3 and len(gone) <= 0.7 * len(rows):
+            out.append(f"{_cut(name)} has NO value in {len(gone)} rows ({', '.join(_cut(r[0]) for r in gone[:4])})")
+    return "; " + "; ".join(out[:3]) if out else ""
+
+
 def _table(path):
     import csv
 
@@ -109,7 +133,7 @@ def _table(path):
     if len(rows) == 1:
         return f"ONLY the header {_row(rows[0])}, NO rows. The script found nothing to write"
     odd = sum(len(r) != len(rows[0]) for r in rows)
-    return f"{len(rows) - 1} rows under the header: " + " / ".join(_ends([_row(r) for r in rows])) + (f"; {odd} rows have another number of columns than the header" if odd else "")
+    return f"{len(rows) - 1} rows under the header: " + " / ".join(_ends([_row(r) for r in rows])) + _bare(rows) + (f"; {odd} rows have another number of columns than the header" if odd else "")
 
 
 def _picture(path):
@@ -122,7 +146,7 @@ def _picture(path):
         return size
 
 
-_LOOK = {".xlsx": _sheet, ".docx": _word, ".pptx": _slides, ".pdf": _pages, ".csv": _table, ".tsv": _table, ".png": _picture, ".jpg": _picture, ".jpeg": _picture}
+_LOOK = {".xlsx": _sheet, ".docx": _word, ".pptx": _slides, ".pdf": _pages, ".csv": _table, ".tsv": _table, ".json": _json, ".png": _picture, ".jpg": _picture, ".jpeg": _picture}
 
 
 def inside(path):
@@ -183,8 +207,8 @@ def watch_patterns():
                     it = _TRIED.setdefault(pattern, [0, False, []])
                     it[0] += 1
                     if out:
-                        it[1], it[2] = True, []
-                    elif not it[1] and string and len(it[2]) < 400:
+                        it[1] = True
+                    elif string and len(it[2]) < 400:
                         it[2].append(string[:200_000])
             except Exception:
                 pass
@@ -198,11 +222,77 @@ def watch_patterns():
         wrap(name)
 
 
+def _hollow(value, depth=0, left=None):
+    """How many None stand among the values that the script has collected."""
+    left = left if left is not None else [4000]
+    left[0] -= 1
+    if value is None:
+        return 1
+    if left[0] < 0 or depth > 3 or not isinstance(value, (list, tuple, dict)):
+        return 0
+    return sum(_hollow(x, depth + 1, left) for x in (value.values() if isinstance(value, dict) else value))
+
+
+def _partly():
+    """Searches that worked for some texts and not for others, when the gaps ended up in the result as None."""
+    some = {p: it for p, it in _TRIED.items() if it[1] and it[2]}
+    if not some:
+        return []
+    scope = vars(sys.modules["__main__"])
+    if not any(_hollow(v) for k, v in list(scope.items()) if not k.startswith("_") and isinstance(v, (list, dict))):
+        return []
+    # The text in which most of these searches failed shows best what the script has not thought of.
+    count = {}
+    for pattern, (_, _, texts) in some.items():
+        for text in set(texts):
+            count.setdefault(text, []).append(pattern)
+    text, patterns = max(count.items(), key=lambda x: len(x[1]))
+    near = [(_closest(p, [text]), p) for p in patterns]
+    (score, line), pattern = max(near)
+    if score < 2:
+        return []
+    texts = len(set.intersection(*(set(some[p][2]) for p in patterns)))
+    return [f"Some values stayed None. {pattern!r} found nothing in {texts} text{"s" if texts > 1 else ""}. The closest line in one of them is: {line!r}. Fit the pattern to that form too, so that no value is missing."]
+
+
+def _closest(pattern, texts):
+    bare = re.sub(r"\\[a-zA-Z]|\(\?P?<\w+>|\[[^\]]*\]", " ", pattern)
+    words = [w.lower() for w in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", bare))][:8]
+    number = "\\d" in pattern or "0-9" in pattern
+    best = (0, "")
+    for text in texts:
+        for line in text[:200_000].splitlines():
+            low = line.lower()
+            score = 2 * sum(w in low for w in words) + (1 if number and re.search(r"\d", line) else 0)
+            # Of two lines with the same words the shorter one is about it.
+            if (score, -len(line)) > (best[0], -len(best[1]) if best[1] else -10**9):
+                best = (score, line.strip()[:300])
+    return best
+
+
+def _by_meaning(patterns):
+    """For searches whose words stand nowhere: the sentence that means it."""
+    texts = {t for p in patterns for t in _TRIED[p][2]}
+    if not patterns or sum(map(len, texts)) > 600_000:
+        return {}
+    try:
+        import fc_meaning
+
+        rows = fc_meaning.sentences([("", t) for t in texts], 4000)
+        return {p: found[0][2] for p, found in fc_meaning.nearest(patterns, rows, 1, 4).items()}
+    except Exception:
+        return {}
+
+
 def missed():
     """For every search that never matched, the place in the text that comes closest to it."""
-    out = []
-    for pattern, (times, hit, texts) in list(_TRIED.items()):
-        if hit or not texts or len(out) == 4:
+    out = _partly()
+    never = [p for p, (_, hit, texts) in _TRIED.items() if not hit and texts][:4]
+    meant = _by_meaning([p for p in never if _closest(p, _TRIED[p][2])[0] < 4])
+    for pattern in never:
+        times, _, texts = _TRIED[pattern]
+        if pattern in meant:
+            out.append(f"The pattern {pattern!r} matched nothing in {times} tries. Closest in meaning is: {meant[pattern][:240]!r}. Write the pattern to fit it.")
             continue
         bare = re.sub(r"\\[a-zA-Z]|\(\?P?<\w+>|\[[^\]]*\]", " ", pattern)
         words = [w.lower() for w in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", bare))][:8]

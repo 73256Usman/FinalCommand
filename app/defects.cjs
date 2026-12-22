@@ -75,8 +75,9 @@ function split(value, mark) {
 function gaps(head, rows, id) {
   const out = []
   head.forEach((name, i) => {
-    const bare = rows.filter((r) => r[i] === undefined || r[i] === null || !String(r[i]).trim())
-    if (bare.length && rows.length >= 3 && bare.length <= rows.length * 0.7) out.push(`"${name}" is empty in ${bare.length} of ${rows.length} rows (${few(bare.map((r) => String(r[id] ?? '?').slice(0, 40)), 6)})`)
+    // A script writes None or nan where it found nothing.
+    const bare = rows.filter((r) => r[i] === undefined || r[i] === null || /^\s*(?:None|nan|NaN|NaT|null|undefined)?\s*$/.test(String(r[i])))
+    if (bare.length && rows.length >= 3 && bare.length <= rows.length * 0.7) out.push(`"${name}" has no value in ${bare.length} of ${rows.length} rows (${few(bare.map((r) => String(r[id] ?? '?').slice(0, 40)), 6)})`)
   })
   return out
 }
