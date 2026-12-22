@@ -201,10 +201,9 @@ function question(messages, folder, turn, said = '') {
     '\nCompare this with every part of the request, and look for old text that should have been changed. If anything is missing or wrong, fix it now with a tool call. If everything is right, reply only: OK'
   )
 }
-async function run(engine, body, sent, { folder, turn, signal, room, said }) {
+async function run(engine, body, sent, { folder, turn, signal, room, said, measure, capacity }) {
   const ask = question(body.messages, folder, turn, said)
-  if (!ask || room < ask.length / 3 + 900) return null
-  turn.finalChecks = (turn.finalChecks || 0) + 1
+  if (!ask || (!measure && room < ask.length / 3 + 900)) return null
   const done = work(body.messages, folder)
   const request = {
     ...body,
@@ -230,6 +229,14 @@ async function run(engine, body, sent, { folder, turn, signal, room, said }) {
     reasoning_budget_tokens: 500,
   }
   delete request.stream_options
+  if (measure) {
+    // This view leaves the chat out, so it often fits where the chat itself has no room left.
+    const free = capacity - (await measure(request.messages)) - 128
+    if (free < 700) return null
+    request.max_tokens = Math.min(body.max_tokens || 2048, free)
+    request.reasoning_budget_tokens = Math.min(500, Math.floor(free / 3))
+  }
+  turn.finalChecks = (turn.finalChecks || 0) + 1
   const reply = await engine.json('/v1/chat/completions', request, signal)
   const calls = reply?.choices?.[0]?.message?.tool_calls
   // Only a correction counts. Another look at the file changes nothing.

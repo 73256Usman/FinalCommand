@@ -1,7 +1,8 @@
 'use strict'
 // Runs real jobs end to end: the real engine, tools and local model, in a temporary workspace.
 // Every job is judged by checking the files or the answer, never by another model.
-//   runtime/harness/node.exe docs/RealModelBench.cjs [--runs 2] [--save name] [--quant Q4_K_M|Q6_K] [--ctx 8192] [job ...]
+//   runtime/harness/node.exe docs/RealModelBench.cjs [--runs 2] [--save name] [--quant Q4_K_M|Q6_K] [--ctx 8192 | --free 6500] [job ...]
+//   --free imitates a graphics card with that much free memory (MiB), and lets the app choose the size.
 // Results go to logs/bench/<name>.json. Compare two with: --compare before after
 const fs = require('node:fs')
 const os = require('node:os')
@@ -189,6 +190,7 @@ async function main() {
   const quant = take('--quant', 'auto')
   // A small context shows how the app behaves on a weak device.
   const ctx = Number(take('--ctx', 0))
+  const free = Number(take('--free', 0))
   const chosen = args.length ? args : Object.keys(JOBS)
   for (const job of chosen) if (!JOBS[job]) throw new Error(`No job called "${job}". Jobs: ${Object.keys(JOBS).join(', ')}`)
 
@@ -200,6 +202,17 @@ async function main() {
   const engine = new Engine(() => {}, () => false)
   const boot = engine.boot.bind(engine)
   engine.boot = (v, c) => boot(v, { ...c, noDiskCache: true })
+  if (free) {
+    const scan = engine.scan.bind(engine), sample = engine.sampleMemory.bind(engine)
+    let hidden
+    engine.scan = async (o) => {
+      const h = await scan(o)
+      hidden ??= Math.max(0, h.gpu.free - free)
+      const left = Math.max(0, h.gpu.free - hidden)
+      return { ...h, totalGpuFree: left, gpu: { ...h.gpu, free: left } }
+    }
+    engine.sampleMemory = async () => (await sample()) - (hidden || 0)
+  }
   // Keep notes, plans and findings away from the user's own.
   process.env.FINALCOMMAND_STATE = path.join(RESULTS, 'state')
   fs.rmSync(process.env.FINALCOMMAND_STATE, { recursive: true, force: true })
@@ -233,7 +246,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
     fs.writeFileSync(path.join(cwd, name), text)
   }
   fs.mkdirSync(cwd, { recursive: true })
-  const bridge = new Bridge(engine, () => ({ ...opts, ctx: engine.state.ctx }), path.join(dir, 'home'), cwd)
+  const bridge = new Bridge(engine, () => ({ ...opts }), path.join(dir, 'home'), cwd)
   // The desktop reports every new turn and runs the app's own tools. Do both here.
   let active = ''
   const request = bridge.request.bind(bridge)
@@ -254,6 +267,8 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   await bridge.listen()
   // The desktop mounts FinalCommand's own tools per chat. Add the same row to this one-shot run.
   const rowsFile = JSON.parse(fs.readFileSync(bridge.file, 'utf8'))
+  // The desktop tells the chat engine the real size once the model has started. The settings stay as they are.
+  rowsFile.find((r) => r.id === 'llm-pi-ai').config.providers.finalcommand.models[0].contextWindow = engine.state.ctx
   rowsFile.push({ insert: [{ id: 'fc-tools', name: '@deepseek-ai/dsh-tool-present' }] })
   fs.writeFileSync(bridge.file, JSON.stringify(rowsFile))
   const started = Date.now()

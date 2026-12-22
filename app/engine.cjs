@@ -5,6 +5,7 @@ const fs = require('fs'),
   crypto = require('crypto')
 const budget = require('./context-budget.cjs')
 const plat = require('./platform-env.cjs')
+const devicesKnown = require('./device-tuning.cjs')
 const { spawn, execFile } = require('child_process')
 const { setTimeout: wait } = require('timers/promises')
 const root = path.resolve(__dirname, '..'),
@@ -107,7 +108,7 @@ function plan(h, o, files = available()) {
   let ctx = valid(
     o.ctx,
     [4096, 8192, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 196608, 262144],
-    eco || (!gpu && free < 10000) || (space < 5500 && free < 6500) ? 4096 : 8192,
+    8192,
   )
   const totalGpuFree = h.totalGpuFree || space
   const multiGpu = Array.isArray(h.gpus) && h.gpus.filter((g) => !g.shared && !g.unified && g.free >= 2000).length > 1
@@ -152,7 +153,12 @@ function plan(h, o, files = available()) {
   const tuning = plat.tuneForHardware(h, model.size / MiB, useMultiGpu ? totalGpuFree : space, root)
   if (!knownModel) ctx = Math.min(ctx, 8192)
   else if (o.autoContext)
+  {
     ctx = contextFor(useMultiGpu ? { ...h, gpu: { ...gpu, free: totalGpuFree } } : h, model, margin, o.vision, tuning.kvType)
+    const known = devicesKnown.recall(h, model)
+    if (!gpu || gpu.shared) ctx = devicesKnown.raise(ctx, known, h, model, !!profile(model) || !!caps?.isQwen35)
+    ctx = devicesKnown.limit(ctx, known, effectiveSpace)
+  }
   if (caps?.ctxTrain > 0) ctx = Math.min(ctx, caps.ctxTrain)
   const cap = Math.max(1, Math.min(16, Math.floor(h.logical / 2)))
   const threads =
@@ -223,16 +229,16 @@ function plan(h, o, files = available()) {
   }
 }
 function contextFor(h, model, margin = 768, vision = false, kvType = 'q8_0') {
-  if (!h.gpu || h.gpu.free < 1800) {
-    return h.freeRam >= 10000 && !h.battery ? 8192 : 4096
-  }
+  if (!h.gpu || h.gpu.free < 1800) return 8192
   if (h.gpu.shared) return h.freeRam >= 12000 && !h.battery ? 16384 : 8192
   const caps = model ? capabilities(model) : null
   const isHybrid = !!profile(model) || !!caps?.isQwen35
   const fullBudget = isHybrid || !!(caps && caps.arch && caps.ctxTrain >= 8192)
   const maxCtx = caps?.ctxTrain > 0 ? Math.min(budget.ceiling, caps.ctxTrain) : budget.ceiling
   if (h.battery) return Math.min(maxCtx, h.gpu.free >= 8000 ? 16384 : 8192)
-  if (!fullBudget || vision) return Math.min(maxCtx, h.gpu.free >= 8000 ? 32768 : 8192)
+  if (!fullBudget) return Math.min(maxCtx, h.gpu.free >= 8000 ? 32768 : 8192)
+  // The image reader runs on the processor. Only its larger work buffers need graphics memory.
+  if (vision) margin += 384
   const raw = budget.initial(h.gpu.free, model ? model.size / MiB : 6000, margin, { isHybrid, maxCtx, kvType })
   return Math.min(raw, maxCtx)
 }
@@ -279,6 +285,10 @@ class Engine {
 
   async sampleMemory() {
     const gpu = this.state.hardware?.gpu
+    if (gpu?.type === 'vulkan' && !gpu.shared) {
+      const same = (await devices('vulkan')).filter((g) => g.name === gpu.name && Math.abs(g.total - gpu.total) < 32)
+      return same.length === 1 ? same[0].free : undefined
+    }
     if (!gpu || gpu.type !== 'cuda') return
     const rows = (await nvidiaInfo()).filter(
       ([name, total]) => name === gpu.name && Math.abs(gpu.total - Number(total)) < 32,
@@ -292,7 +302,6 @@ class Engine {
       !this.proc ||
       this.state.backend !== 'cuda' ||
       !this.adaptive ||
-      this.state.vision ||
       this.state.phase !== 'Ready'
     )
       return
@@ -317,6 +326,20 @@ class Engine {
     } finally {
       this.polling = false
     }
+  }
+  // A chat that fills half of its context gets more, if memory has become free since the model started.
+  async roomToGrow(o) {
+    const s = this.state
+    if (!this.adaptive || !s.model || !(o.needs > s.ctx * 0.5) || this.onBattery()) return 0
+    if (Date.now() - (this.grewAt || 0) < 60000) return 0
+    this.grewAt = Date.now()
+    const free = await this.sampleMemory().catch(() => undefined)
+    if (!Number.isFinite(free)) return 0
+    const most = s.capabilities?.ctxTrain > 0 ? Math.min(budget.ceiling, s.capabilities.ctxTrain) : budget.ceiling
+    const perMiB = profile(s.model) || s.capabilities?.isQwen35 ? 34 : 14
+    const spare = free - Math.max(512, s.margin || 0)
+    const to = devicesKnown.limit(budget.align(s.ctx + spare * perMiB, most), devicesKnown.recall(s.hardware, s.model), free)
+    return to >= s.ctx * 1.25 ? to : 0
   }
   async scan(o) {
     let backend = valid(o.backend, ['cpu', 'cuda', 'vulkan', 'metal'], 'auto'),
@@ -392,12 +415,20 @@ class Engine {
       this.state.resize < this.state.ctx &&
       (this.state.liveFree ?? 9999) < 400 &&
       o.allowResize &&
-      !o.vision &&
       !this.loading
     ) {
       // Only retire and resize a warm worker on genuine VRAM pressure, preserving KV cache otherwise.
       o = { ...o, resize: { model: this.state.quant, target: this.state.resize, prior: this.state.ctx } }
       this.stop('Adjusting context')
+    } else if (this.proc && this.state.loaded && o.allowGrow) {
+      const before = this.ver
+      const to = await this.roomToGrow(o)
+      if (before !== this.ver) return this.load({ ...o, allowGrow: false })
+      if (to) {
+        // The same model file stays, so a longer chat never changes its answers' style halfway.
+        o = { ...o, vision: o.vision || this.state.vision, grow: { model: this.state.quant, prior: this.state.ctx } }
+        this.stop('Making room for a longer chat')
+      }
     }
     if (this.proc && this.state.loaded) {
       if (!o.vision || this.state.vision) return
@@ -430,8 +461,13 @@ class Engine {
     const h = await this.scan(o)
     if (v !== this.ver) throw Error('Stopped')
     this.status('Selecting model', { hardware: h })
-    const first = plan(h, o),
+    const first = plan(h, o.grow ? { ...o, quant: o.grow.model } : o),
       options = [first]
+    if (o.grow) {
+      // The earlier size was running a moment ago, so it is always a safe minimum.
+      first.ctx = Math.max(first.ctx, o.grow.prior)
+      first.reason = 'More room for a longer chat'
+    }
     if (o.resize?.model === first.quant && o.resize.target < o.resize.prior)
       first.ctx = Math.min(first.ctx, o.resize.target)
     if (o.autoContext && first.device && first.ctx > 32768)
@@ -452,7 +488,8 @@ class Engine {
       }
       options.push(null)
     }
-    let fail = ''
+    let fail = '',
+      refused = null
     for (let choice of options) {
       if (v !== this.ver) throw Error('Stopped')
       if (choice === null) {
@@ -493,11 +530,18 @@ class Engine {
         this.readyAt = Date.now()
         this.adaptive = !!o.autoContext
         this.status('Ready', { loaded: true, liveFree: null, resize: null })
+        // Remember a size that failed only when a smaller one then worked with the same file and device.
+        if (o.autoContext) {
+          if (refused && refused.quant === choice.quant && refused.device === choice.device && refused.ctx > choice.ctx)
+            devicesKnown.tooBig(h, choice.model, refused.ctx)
+          else if (choice.device) devicesKnown.worked(h, choice.model, choice.ctx)
+        }
         void this.pulse().catch(() => {})
         return
       } catch (e) {
         if (v !== this.ver) throw Error('Stopped')
         fail = e.message
+        refused ??= choice
         this.retire()
         await this.drain(v)
         await wait(900)
@@ -645,7 +689,15 @@ class Engine {
             specType: this.state.specType,
           })
           // Keep streaming engine stderr/stdout to logs/engine.log instead of detaching.
-          const streamLog = (d) => logEngine(d)
+          const hardware = this.state.hardware,
+            onCard = !!(c.device || c.multiGpu || c.backend === 'metal')
+          const measure = devicesKnown.meter((x) =>
+            devicesKnown.learn(onCard ? hardware : { ...hardware, gpu: null }, c.model, x),
+          )
+          const streamLog = (d) => {
+            logEngine(d)
+            measure(d.toString())
+          }
           proc.stderr.off('data', collect)
           proc.stdout.off('data', collect)
           proc.stderr.on('data', streamLog)

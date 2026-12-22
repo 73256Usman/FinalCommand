@@ -167,6 +167,14 @@ const engine = { json: async (_, b) => ((sentBody = b), { choices: [{ message: {
 const talk = [{ role: 'system', content: 'Rules' }, { role: 'user', content: 'Our brand is Northwind now.' }, { role: 'assistant', content: 'Noted.' }, ...turnOf('Apply that in page.html, everywhere', change)]
 const reply = await final.run(engine, { messages: talk, tools: [] }, { messages: talk }, { folder: desk, turn: {}, room: 9000 })
 check(!reply.choices && sentBody.messages.length === 2 && sentBody.messages[1].content.includes('Our brand is Northwind now.') && sentBody.messages[1].content.includes('Apply that in page.html'), 'The check sees the requests, not the work history, and only corrections count')
+// On a small context the chat may be full while this short view still fits.
+const tight = { folder: desk, turn: {}, room: -500, capacity: 8192 }
+await final.run(engine, { messages: talk, tools: [], max_tokens: 2048 }, { messages: talk }, { ...tight, measure: async () => 6000 })
+check(tight.turn.finalChecks === 1 && sentBody.max_tokens === 2048 && sentBody.reasoning_budget_tokens === 500, 'The check runs when only the chat itself is full')
+await final.run(engine, { messages: talk, tools: [], max_tokens: 2048 }, { messages: talk }, { ...tight, turn: {}, measure: async () => 7000 })
+check(sentBody.max_tokens === 1064 && sentBody.reasoning_budget_tokens === 354, 'It uses only the room that is left')
+const none = {}
+check((await final.run(engine, { messages: talk, tools: [] }, { messages: talk }, { ...tight, turn: none, measure: async () => 7600 })) === null && !none.finalChecks, 'Without any room it is skipped')
 const typed = ['write', { file_path: 'out.csv', content: 'a,b' }, 'Created file']
 check(asked(turnOf('Sort in.csv by date and save it as out.csv', typed)).startsWith('The result was written by hand'), 'A table typed by hand is redone by a script')
 const fixedTurn = { corrections: new Map([['c0', change[1]]]) }

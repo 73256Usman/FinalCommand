@@ -3,7 +3,7 @@
 // 4 GB VRAM / 8 GB RAM budget laptops -> 10 GB RTX 3080 -> Apple Silicon Metal -> 24-48 GB workstations,
 // and ANY GGUF architecture (hybrid Qwen3.5 or arbitrary dense/MoE user models).
 const page = 256,
-  minFloor = 4096,
+  minFloor = 8192, // Rules and tools take about 4,300 tokens, so Work mode cannot run with less.
   floor = 24576,
   ceiling = 262144
 
@@ -14,11 +14,11 @@ function initial(free, weights, margin, { isHybrid = true, maxCtx = ceiling, kvT
   const base = Math.ceil(weights * (isHybrid ? 0.92 : 1.06) + (isHybrid ? 340 : 520))
   const room = free - base - Math.max(512, margin)
   if (!Number.isFinite(room) || room <= 200) {
-    // Low-VRAM / partial-offload fallback: stay safe at 4K-8K so model still loads cleanly.
-    return Math.min(maxCtx, free >= 5500 ? 8192 : 4096)
+    // Low-VRAM / partial-offload fallback: the smallest size that still leaves room for a job.
+    return Math.min(maxCtx, minFloor)
   }
   const kvMult = kvType === 'q4_0' ? 1.55 : 1.0
-  const lo = free >= 8000 ? floor : free >= 5500 ? 8192 : minFloor
+  const lo = free >= 8000 ? floor : minFloor
   if (isHybrid) {
     const extra = Math.max(0, room - 750)
     return align((room - 0.16 * extra) * 44 * kvMult, maxCtx, Math.min(lo, maxCtx))

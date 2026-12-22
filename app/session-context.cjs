@@ -8,12 +8,19 @@ if (process.env.FINALCOMMAND_KEY && process.send)
       event?.type === 'fc-capacity' &&
       Number.isInteger(event.tokens) &&
       event.tokens > 0 &&
-      event.tokens <= 131072
+      event.tokens <= 1048576
     )
       capacity = event.tokens
   })
 function windowFor(provider, fallback) {
   return provider === 'finalcommand' && capacity ? capacity : fallback
+}
+// When to summarise. The reply that the engine reserves was set for the size chosen at the start,
+// which can be larger than the whole context that this device really got.
+function pressure(provider, window, reserved, headroom) {
+  if (provider !== 'finalcommand') return { reserved, headroom }
+  if (window <= 12288) return { reserved: Math.floor((window * 3) / 16), headroom: Math.min(headroom, 512) }
+  return { reserved: Math.min(reserved, Math.floor(window / 4)), headroom: Math.min(headroom, Math.floor(window / 16)) }
 }
 const text = (parts) =>
   parts
@@ -135,4 +142,4 @@ function project(session, messages, position) {
     },
   }
 }
-module.exports = { project, recent, windowFor }
+module.exports = { project, recent, windowFor, pressure }
