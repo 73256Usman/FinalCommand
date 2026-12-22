@@ -106,13 +106,14 @@ function weights(root) {
     )
       throw Error('Invalid model entry')
     seen.add(m.name.toLowerCase())
-    return {
-      label: m.id ? lib.label(m.id) : 'Vision',
-      path: path.join(root, 'models', m.name),
-      size: m.size,
-      sha256: m.sha256,
-    }
-  })
+    const label = m.id ? lib.label(m.id) : 'Vision'
+    return require('./model-library.cjs').filesOf(m).map((p, i, all) => ({
+      label: all.length > 1 ? `${label} (file ${i + 1} of ${all.length})` : label,
+      path: path.join(root, 'models', p.name),
+      size: p.size,
+      sha256: p.sha256,
+    }))
+  }).flat()
 }
 async function verifyFile(row, full) {
   try {

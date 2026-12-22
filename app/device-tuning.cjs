@@ -101,7 +101,7 @@ function slower(h, model) {
 // Without a graphics card the first size is careful. A processor that proved fast gets more.
 function raise(ctx, known, h, model, hybrid) {
   if (!(known.read > 0) || h.battery) return ctx
-  const room = h.freeRam - model.size / 1048576 - 4000
+  const room = h.freeRam - require('./model-weights.cjs').resident(model) - 4000
   const fits = Math.floor((room * (hybrid ? 22 : 12)) / 256) * 256
   return Math.max(ctx, Math.min(32768, Math.floor((known.read * COMFORT) / 256) * 256, fits))
 }

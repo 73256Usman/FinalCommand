@@ -6,6 +6,7 @@ const fs = require('fs'),
 const budget = require('./context-budget.cjs')
 const plat = require('./platform-env.cjs')
 const devicesKnown = require('./device-tuning.cjs')
+const weights = require('./model-weights.cjs')
 const { spawn, execFile } = require('child_process')
 const { setTimeout: wait } = require('timers/promises')
 const root = path.resolve(__dirname, '..'),
@@ -148,12 +149,17 @@ function plan(h, o, files = available()) {
     [512, 768, 1024, 1536, 2048],
     space > 15000 ? 1536 : space > 9800 ? 1024 : space < 6500 ? 512 : 768,
   )
-  const approved = files.filter((m) => profile(m))
+  const wanted = o.quant && o.quant !== 'auto' && files.find((m) => m.id === o.quant)
+  const unknown = (m) => { const w = weights.of(m); return w && !weights.supported(w.arch) ? w.arch : '' }
+  if (wanted && unknown(wanted))
+    throw Error(`This model is of the type "${unknown(wanted)}", which the engine in this app does not know yet. It needs a newer engine first.`)
+  if (!wanted) files = files.filter((m) => !unknown(m))
   const allOrdered = files.slice().sort((a, b) => a.size - b.size)
+  const approved = files.filter((m) => profile(m))
   const ordered = (approved.length ? approved : files).slice().sort((a, b) => a.size - b.size)
   const manual = !!o.quant && o.quant !== 'auto'
   const effectiveSpace = multiGpu ? totalGpuFree : space
-  const allFits = allOrdered.filter((m) => m.size / MiB + margin + Math.ceil(ctx / 32) <= effectiveSpace)
+  const allFits = allOrdered.filter((m) => weights.resident(m) + margin + Math.ceil(ctx / 32) <= effectiveSpace)
   // The larger file is a little more precise. That is not worth a chat that has to be shortened early.
   const roomy = () => !o.autoContext || !ordered.length || contextFor(multiGpu ? { ...h, gpu: { ...gpu, free: totalGpuFree } } : h, ordered.at(-1), margin, o.vision) >= 32768
   const high = !!gpu && !gpu.shared && free >= 6200 && !eco && effectiveSpace >= 7450 + margin + Math.ceil(ctx / 32) && roomy()
@@ -182,12 +188,20 @@ function plan(h, o, files = available()) {
     )
   const caps = capabilities(model)
   const knownModel = !!profile(model) || !!(caps && caps.arch && caps.ctxTrain >= 8192)
-  const useMultiGpu = multiGpu && gpu && !gpu.shared && !gpu.unified && model.size / MiB + margin + 1024 > space && model.size / MiB + margin <= totalGpuFree
-  const tuning = plat.tuneForHardware(h, model.size / MiB, useMultiGpu ? totalGpuFree : space, root)
+  const size = weights.resident(model),
+    inside = weights.of(model)
+  const useMultiGpu = multiGpu && gpu && !gpu.shared && !gpu.unified && size + margin + 1024 > space && (inside?.moe || size + margin <= totalGpuFree)
+  const cardFree = useMultiGpu ? totalGpuFree : space
+  // A mixture of experts may be far larger than the card. Its experts then wait in normal memory.
+  const experts = weights.layout(inside, { free: cardFree, margin, most: Math.min(budget.ceiling, caps?.ctxTrain || budget.ceiling), shared: !!(gpu?.shared || gpu?.unified), freeRam: free, cuda: gpu?.type === 'cuda' })
+  const spread = !!experts?.split && !!experts.card
+  const tuning = spread
+    ? { ...plat.tuneForHardware({ ...h, freeRam: Math.max(0, free - experts.ram) }, 0, cardFree, root), allowSpec: false }
+    : plat.tuneForHardware(h, size, cardFree, root)
   if (!knownModel) ctx = Math.min(ctx, 8192)
   else if (o.autoContext)
   {
-    ctx = contextFor(useMultiGpu ? { ...h, gpu: { ...gpu, free: totalGpuFree } } : h, model, margin, o.vision, tuning.kvType)
+    ctx = experts?.ctx && !eco ? experts.ctx : contextFor(useMultiGpu ? { ...h, gpu: { ...gpu, free: totalGpuFree } } : h, model, margin, o.vision, tuning.kvType)
     const known = devicesKnown.recall(h, model)
     if (!gpu || gpu.shared) ctx = devicesKnown.raise(ctx, known, h, model, !!profile(model) || !!caps?.isQwen35)
     ctx = devicesKnown.limit(ctx, known, effectiveSpace)
@@ -224,20 +238,22 @@ function plan(h, o, files = available()) {
     : (tuning.kvType === 'q4_0' ? 36 : 24)
   const kvRam = !gpu || gpu.shared || gpu.unified ? ctx / kvDiv : 0
   const modelRamNeed = gpu?.unified
-    ? Math.max(0, model.size / MiB - 250)
-    : Math.max(0, model.size / MiB - 450 - Math.max(0, effectiveSpace - margin))
+    ? Math.max(0, size - 250)
+    : spread
+      ? experts.ram
+      : Math.max(0, size - 450 - Math.max(0, effectiveSpace - margin))
   const required = modelRamNeed + kvRam + (free < 5000 ? 400 : 650)
-  const minTotalRam = Math.max(3200, Math.floor(model.size / MiB + 1200))
+  const minTotalRam = Math.max(3200, Math.floor(size + 1200))
   if (
-    (gpu?.shared && free < model.size / MiB + 2600 + ctx / kvDiv) ||
+    (gpu?.shared && free < size + 2600 + ctx / kvDiv) ||
     (!gpu && t < minTotalRam) ||
     free < 1200 ||
     (!gpu?.unified && required > free + 550) ||
-    (gpu?.unified && model.size / MiB + kvRam > effectiveSpace + 768)
+    (gpu?.unified && size + kvRam > effectiveSpace + 768)
   )
     throw Error(
       'Low free memory for this model (' +
-        Math.round(model.size / MiB) +
+        Math.round(size) +
         ' MiB). Close unused apps or pick a smaller GGUF (e.g. 3B-4B Q4).',
     )
   return {
@@ -252,6 +268,8 @@ function plan(h, o, files = available()) {
     quant: model.id,
     model,
     ctx,
+    spread,
+    expertCache: spread ? experts.cache || 0 : 0,
     margin,
     threads,
     cacheRam: tuning.cacheRam,
@@ -266,6 +284,13 @@ function contextFor(h, model, margin = 768, vision = false, kvType = 'q8_0') {
   if (h.gpu.shared) return h.freeRam >= 12000 && !h.battery ? 16384 : 8192
   const caps = model ? capabilities(model) : null
   const isHybrid = !!profile(model) || !!caps?.isQwen35
+  // The file itself says how much each token takes. A guess is only for files that do not.
+  const inside = model && !profile(model) && !h.battery ? weights.of(model) : null
+  if (inside?.tokenBytes && !inside.moe) {
+    const room = h.gpu.free - margin - 900 - (vision ? 384 : 0) - inside.resident
+    const most = Math.min(budget.ceiling, caps?.ctxTrain || 32768)
+    if (room > 0) return Math.max(Math.min(8192, most), Math.min(most, Math.floor((room * MiB) / (inside.tokenBytes * 1.15) / 256) * 256))
+  }
   const fullBudget = isHybrid || !!(caps && caps.arch && caps.ctxTrain >= 8192)
   const maxCtx = caps?.ctxTrain > 0 ? Math.min(budget.ceiling, caps.ctxTrain) : budget.ceiling
   if (h.battery) return Math.min(maxCtx, h.gpu.free >= 8000 ? 16384 : 8192)
@@ -605,18 +630,19 @@ class Engine {
         try {
           await this.boot(v, choice)
         } catch (specErr) {
-          if (v !== this.ver || (choice.noSpec && choice.noDiskCache) || !choice.device) throw specErr
+          if (v !== this.ver || (choice.noSpec && choice.noDiskCache && !choice.expertCache) || !choice.device) throw specErr
           logEvent('engine_spec_fallback', { model: choice.model.name, error: specErr.message })
           this.retire()
           await this.drain(v)
           await wait(450)
-          await this.boot(v, { ...choice, noSpec: true, noDiskCache: true })
+          await this.boot(v, { ...choice, noSpec: true, noDiskCache: true, expertCache: 0 })
         }
         if (v !== this.ver) throw Error('Stopped')
         this.last = Date.now()
         this.trend = {}
         this.readyAt = Date.now()
-        this.adaptive = !!o.autoContext
+        // A spread model fills the card on purpose, so its free memory says nothing about the context.
+        this.adaptive = !!o.autoContext && !choice.spread
         this.status('Ready', { loaded: true, liveFree: null, resize: null })
         // Only a way that failed without a memory problem is left out for a while.
         const lost = h.lost || (!choice.device && !choice.multiGpu && choice.backend === 'cpu' && first.device ? h.gpu : null)
@@ -697,8 +723,10 @@ class Engine {
       c.ubatch || 512,
       ...(hasGpuExec ? ['-fa', 'on', '-ctk', kvType, '-ctv', kvType] : []),
       ...(specType ? ['--spec-type', specType] : []),
+      ...(c.expertCache ? ['--cpu-moe', '--moe-cache-mib', c.expertCache] : []),
       '--fit-target',
-      c.margin,
+      // Spread over card and memory, the engine takes about 500 MiB more than it plans.
+      c.spread && !c.expertCache ? c.margin + 512 : c.margin,
       ...(c.backend === 'metal' ? ['-ngl', 99] : c.device ? ['--device', c.device] : c.multiGpu ? [] : ['-ngl', 0]),
       '-lv',
       3,
@@ -714,6 +742,7 @@ class Engine {
       batch: c.batch || 2048,
       specType: specType || 'none',
       diskCache: useDiskCache,
+      expertCache: c.expertCache || 0,
       cleanTemplate: useCleanQwen35,
     })
     const proc = (this.proc = spawn(exe(c.backend), args.map(String), {
@@ -744,8 +773,10 @@ class Engine {
     proc.stderr.on('data', collect)
     proc.stdout.on('data', collect)
     const started = Date.now()
-    for (let i = 0; i < 550; i++) {
-      if (Date.now() - started > 150000) break
+    // A large file on a slow drive may read 100 MB a second.
+    const patience = Math.max(150000, weights.resident(c.model) * 11)
+    for (;;) {
+      if (Date.now() - started > patience) break
       if (v !== this.ver) throw Error('Stopped')
       if (fail) break
       try {
