@@ -253,7 +253,7 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
 function focus(messages) {
   const raw = (m) =>
     typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n')
-  const index = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<system-reminder>/i.test(raw(m)))
+  const index = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person)>/i.test(raw(m)))
   if (index < 0 || !messages.some((m) => m.role === 'assistant' && raw(m).includes('<compacted-summary>')))
     return
   const m = messages[index]

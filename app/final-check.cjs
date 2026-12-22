@@ -88,7 +88,7 @@ function work(messages, folder) {
   }
   // A follow-up such as "do the same for the other page" only makes sense with what came before it.
   const before = messages.slice(0, start).filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).slice(-2).map((m) => typed(text(m)).slice(0, 700))
-  const ask = typed(text(messages[start]))
+  const ask = require('./added.cjs').request(messages, start)
   return { ask, before, changed, ran, tried, failed, facts, acted, tries }
 }
 function leftovers(file, now, pairs, folder) {
@@ -304,7 +304,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion || (turn.resumes || 0) >= MORE) return null
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   if (start < 0) return null
-  const ask = typed(text(body.messages[start]))
+  const ask = require('./added.cjs').request(body.messages, start)
   if (!turn.toldInvented && invented(said, body.messages, turn)) {
     turn.toldInvented = true
     const request = {
@@ -348,6 +348,21 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     const reply = await engine.json('/v1/chat/completions', request, signal)
     return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
   }
+  // What was built is started and tried out by the app itself, then compared with what a finished product does.
+  const project = require('./whole-project.cjs')
+  const live = project.start({ messages: body.messages, folder, turn, tools: [...(body.tools || []), ...(turn.hiddenTools || [])] })
+  if (live) return live
+  const open = await project.review({ engine, messages: body.messages, folder, turn, signal, measure, capacity })
+  if (open) {
+    const request = { ...body, stream: false, tool_choice: 'required', messages: [...sent.messages, { role: 'user', content: `<system-reminder>${open}</system-reminder>` }] }
+    delete request.stream_options
+    const free = measure ? capacity - (await measure(request.messages)) - 128 : room
+    if (free >= 900) {
+      request.max_tokens = Math.min(body.max_tokens || 4096, free)
+      const reply = await engine.json('/v1/chat/completions', request, signal)
+      if (reply?.choices?.[0]?.message?.tool_calls?.length) return reply
+    }
+  }
   const large = require('./long-check.cjs')
   const whole = large.original(ask)
   // In a long request the word "suggest" stands somewhere without meaning anything for the job.
@@ -384,7 +399,7 @@ async function checkLong(engine, body, sent, { folder, turn, signal, measure, ca
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion) return null
   const large = require('./long-check.cjs')
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
-  const ask = start < 0 ? '' : large.original(typed(text(body.messages[start])))
+  const ask = start < 0 ? '' : large.original(require('./added.cjs').request(body.messages, start))
   if (!large.isLong(ask)) return null
   const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
   for await (const q of large.questions({ ask, folder, turn, signal, messages: body.messages.slice(start) })) {

@@ -97,9 +97,30 @@ function handler(services) {
         clearInterval(watch)
       }
     }
+    if (name === 'run_app') {
+      if (!services.browser || !services.apps) throw Error('Showing an app needs the FinalCommand window.')
+      await ensure()
+      const fs = require('node:fs'), path = require('node:path')
+      const base = services.project?.(sid)?.folder, full = i?.fileAccess === 'full'
+      if (!base) throw Error('Choose a project first.')
+      const folder = path.resolve(base, String(args.folder || '.'))
+      if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) throw Error('There is no folder ' + args.folder + ' in this project.')
+      const way = path.relative(fs.realpathSync.native(base), fs.realpathSync.native(folder))
+      if (!full && (way.startsWith('..') || path.isAbsolute(way))) throw Error('That folder is outside the project.')
+      if (args.stop) return { page: (await services.apps.stop(folder)) ? 'It is stopped.' : 'Nothing was running in that folder.' }
+      const command = String(args.command || '').trim() || undefined
+      const how = command || services.apps.of(folder)?.given || require('./live-app.cjs').detect(folder).command
+      // A program can do anything on this PC, so it needs a yes. Plain pages cannot.
+      if (how && !full) await ask('Start this app?', how + '\nin ' + folder + '\n\nIt runs on this PC until FinalCommand is closed, and starts again by itself when its code changes.', 'Start')
+      const app = await services.apps.start({ folder, command }), browser = services.browser.browser
+      browser.allowed.set(sid, (browser.allowed.get(sid) || new Set()).add(new URL(app.url).host))
+      const page = await browser.act({ action: 'check', url: app.url }, { sid, full, ask, current, folder: base, show: () => services.browser.show() })
+      return { page: `Running at ${app.url}${how ? ' with ' + how : ''}. It stays live in the browser panel, and changed code is loaded by itself.\n${services.apps.heard(app, true)}${page}` }
+    }
     if (name === 'web_browser') {
       if (!services.browser) throw Error('The browser needs the FinalCommand window.')
       await ensure()
+      await services.apps?.settled(args.url || services.browser.browser.current?.url)
       const page = await services.browser.browser.act(args, {
         sid,
         full: i?.fileAccess === 'full',
@@ -110,7 +131,8 @@ function handler(services) {
         folder: services.project?.(sid)?.folder || '',
         show: () => services.browser.show(),
       })
-      return { page }
+      const app = services.apps?.at(services.browser.browser.current?.url)
+      return { page: page + (app ? services.apps.heard(app) : '') }
     }
     if (name === 'set_up') {
       await ensure()

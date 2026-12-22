@@ -10,7 +10,8 @@ function original(ask) {
   const { MARK } = require('./long-request.cjs')
   if (!ask.startsWith(MARK)) return ask
   try {
-    return fs.readFileSync(/The complete text is in (.+?) \(\d+ lines\)/.exec(ask)[1], 'utf8')
+    const later = ask.indexOf('\n\nAdded later, and it counts more')
+    return fs.readFileSync(/The complete text is in (.+?) \(\d+ lines\)/.exec(ask)[1], 'utf8') + (later < 0 ? '' : ask.slice(later))
   } catch {
     return ask
   }

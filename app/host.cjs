@@ -60,6 +60,7 @@ if (!app.requestSingleInstanceLock()) {
   let win,
     view,
     side,
+    apps,
     server,
     bridge,
     engine,
@@ -632,6 +633,11 @@ if (!app.requestSingleInstanceLock()) {
         relayout: size,
         outside: (url) => shell.openExternal(url),
       })
+      // What the person has built stays live beside the chat. A changed file is on the page at once.
+      apps = new (require('./live-app.cjs').Apps)({
+        taken: () => [origin, bridge?.port && 'http://127.0.0.1:' + bridge.port].filter(Boolean).map((u) => Number(new URL(u).port)),
+        changed: (a) => { for (const t of side.browser.tabs) if (apps.at(t.url) === a) t.view.webContents.reload() },
+      })
       // Sign in to GitHub inside the app. The person types the password and gives the last yes.
       hub.signIn = async () => {
         if (hub.signingIn) return side.show()
@@ -1080,6 +1086,7 @@ if (!app.requestSingleInstanceLock()) {
         show: showSection,
         open: hub.openURL,
         browser: side,
+        apps,
         options,
         downloads: at('workspace', 'Downloads'),
         details: (sid) => ({
@@ -1299,6 +1306,7 @@ if (!app.requestSingleInstanceLock()) {
         closed = true
         require('./desk-tools.cjs').stop()
         require('./pro-bridge.cjs').stop()
+        apps?.close()
         bootId++
         detach()
         bridge?.close()

@@ -91,10 +91,20 @@ class Apps {
   // The app whose page this address belongs to.
   at(url) { try { const u = new URL(url); return [...this.all.values()].find((a) => a.port === Number(u.port) && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)) } catch {} }
   tail(a, n = 25) { return a.log.slice(-n).join('\n') }
+  // What the program itself said since the last look: all of it, or only what sounds like a fault.
+  heard(a, all) {
+    const fresh = a.log.slice(Math.max(0, a.log.length - (a.said - (a.shown || 0))))
+    a.shown = a.said
+    const from = fresh.findIndex((l) => /\b(?:\w*error|exception|traceback|unhandled|cannot|failed)\b/i.test(l))
+    const lines = all ? fresh.slice(-12) : from < 0 ? [] : fresh.slice(from, from + 14)
+    return (a.problem ? `\nThe last change broke the program, so it does not run any more: ${a.problem}\n` : '') + (lines.length ? `${all ? '' : '\n'}The program itself says:\n${lines.join('\n')}\n` : '')
+  }
   hear(a, chunk) {
     const parts = (a.rest + clean(chunk)).split('\n')
     a.rest = parts.pop().slice(-2000)
-    a.log.push(...parts.filter((l) => l.trim()).map((l) => l.slice(0, 400)))
+    const lines = parts.filter((l) => l.trim()).map((l) => l.slice(0, 400))
+    a.said = (a.said || 0) + lines.length
+    a.log.push(...lines)
     if (a.log.length > 400) a.log.splice(0, a.log.length - 400)
   }
   async start({ folder, command, port }) {

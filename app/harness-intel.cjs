@@ -192,7 +192,7 @@ function shownScript(assistantText) {
 const said = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
 function verifyTurnClaims(turn, messages, assistantText, folder) {
   if (!turn || !assistantText || !Array.isArray(messages)) return ''
-  const lastUserIdx = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<system-reminder>/i.test(String(m.content || '')))
+  const lastUserIdx = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person)>/i.test(String(m.content || '')))
   if (lastUserIdx < 0) return ''
   const slice = messages.slice(lastUserIdx + 1)
   let lastEditIdx = -1

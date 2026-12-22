@@ -29,6 +29,7 @@ const names = [
   'browse_page',
   'open_browser',
   'web_browser',
+  'run_app',
   'control_app',
   'set_up',
   'github_repository',
@@ -98,6 +99,16 @@ function register(ctx, defineTool) {
       new_tab: { type: 'boolean', description: 'Open in a new tab.' },
       file: string('File name inside the project for screenshot or pdf.', false),
       seconds: { type: 'number', description: 'Longest time to wait.' },
+    },
+    (value) => (value?.error ? 'Error: ' + value.error : value?.page || JSON.stringify(value)),
+  )
+  add(
+    'run_app',
+    'Start a web page, web app, game or server of this project and show it live in the browser panel. It finds out by itself how to start it, keeps it running, loads changed code by itself, and reports errors, dead buttons and the width on a phone. Use this and never pwsh to start something with a page.',
+    {
+      folder: string('Folder of the app inside the project. Leave out for the project folder itself.', false),
+      command: string('Only when it cannot be found out: the command that starts the server. The port is in the variable PORT.', false),
+      stop: { type: 'boolean', description: 'Stop it.' },
     },
     (value) => (value?.error ? 'Error: ' + value.error : value?.page || JSON.stringify(value)),
   )
@@ -950,7 +961,7 @@ function route(body, turn, text, calls) {
       if (n && n === helper) return true
       if (!n || legacyRetired.has(n)) return false
       // Only a window can show pages.
-      if (n === 'web_browser') return !!turn.canBrowse
+      if (n === 'web_browser' || n === 'run_app') return !!turn.canBrowse
       if (desktopOnly.has(n)) {
         if (n === 'control_app') return !!i.control
         if (n === 'set_up') return !!i.setup || /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|do it|go ahead|please do)\b/i.test(i.text)

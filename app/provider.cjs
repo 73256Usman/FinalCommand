@@ -426,6 +426,11 @@ class Bridge {
       if (selected && !reviewing) selected.review = false
       const registered = body.tools?.map((t) => t.function?.name).filter(Boolean)
       const currentTurn = this.turns.get(session)
+      if (session && !compress && o.mode === 'work') {
+        require('./added.cjs').mark(body.messages, currentTurn, session)
+        // The job is still the one it began with.
+        if (currentTurn && frame) frame.question = currentTurn.question ??= frame.question
+      }
       if (currentTurn && !compress && frame) {
         currentTurn.searchHistory = frame.recent
         currentTurn.fileAccess = frame.access
@@ -497,7 +502,7 @@ class Bridge {
       const activeProject = mode !== 'internal' ? projects.lookup(this.home, session) : null
       const activeFolder = activeProject?.folder || frame?.cwd || ''
       const lastUserMsgIdx = body.messages.findLastIndex(
-        (m) => m.role === 'user' && !/^\s*<system-reminder>/i.test(typeof m.content === 'string' ? m.content : m.content?.[0]?.text || ''),
+        (m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person)>/i.test(typeof m.content === 'string' ? m.content : m.content?.[0]?.text || ''),
       )
       const stepQuestion =
         frame?.question ||
@@ -834,6 +839,15 @@ class Bridge {
           if (signal.aborted) throw e
           this.problems = [...(this.problems || []).slice(-49), 'helper ' + name + ': ' + String(e.message).slice(0, 160)]
         }
+      }
+      // A few words that ask for a whole program: first what the finished one has to do.
+      const whole = require('./whole-project.cjs'), short = require('./places.cjs').typed(stepQuestion || '')
+      if (mode === 'work' && body.stream && !compress && !lookup && activeFolder && body.tools?.length) {
+        if (liveTurn && !liveTurn.plannedProject && whole.maybe(short)) {
+          liveTurn.plannedProject = true
+          await settle('project', () => whole.plan({ engine: eng, ask: short, folder: activeFolder, signal }))
+        }
+        body.messages = whole.mark(body.messages, !!liveTurn?.canBrowse)
       }
       // Sums, named files and the model's own certainty are settled before it answers.
       if (body.stream && !compress && !lookup && !planned && !structured && !receipt && !brief && !publicPage && !proposal && !guided?.namedRead && !guided?.read && this.turns.get(session) === liveTurn)
