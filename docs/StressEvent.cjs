@@ -5,6 +5,9 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 const { random, pad, prose, pdf, digest, PY } = require('./StressJobs.cjs')
+// FC_STRESS_SEED=<number> makes other people, amounts, pages and mistakes. A number that no run has used shows whether
+// a fix carries over or was only made for these files.
+const SEED = Number(process.env.FC_STRESS_SEED) || 0, SHIFT = SEED % 11
 const PANDOC = path.join(__dirname, '..', 'runtime', 'tools', 'pandoc.exe')
 
 const FIRST = 'Anya Bram Chloe Dario Elif Fabian Gwen Hamid Iris Jonas Katya Lionel Mina Nils Oona Pedro Quinn Rosa Soren Talia'.split(' ')
@@ -17,15 +20,15 @@ const cents = (n) => Math.round(n * 100) / 100
 const clock = (m) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`
 
 function truth() {
-  const r = random(90210), prices = { Standard: 240, Student: 85, Workshop: 395 }
+  const r = random(90210 + SEED), prices = { Standard: 240 + SHIFT * 5, Student: 85 + SHIFT, Workshop: 395 - SHIFT * 5 }
   const people = Array.from({ length: 190 }, (_, i) => ({ name: `${FIRST[i % 20]} ${LAST[(i * 7 + Math.floor(i / 20)) % 15]}`, email: `${FIRST[i % 20]}.${LAST[(i * 7 + Math.floor(i / 20)) % 15]}${i}@example.org`.toLowerCase(), ticket: r.pick(Object.keys(prices)), country: r.pick(LAND), paid: r.int(1, 10) > 2, day: r.int(1, 20) }))
   const again = people.filter((_, i) => i % 6 === 2).map((p) => ({ ...p, email: r.pick([p.email.toUpperCase(), ` ${p.email} `, p.email]), ticket: r.pick(Object.keys(prices)), paid: r.int(1, 10) > 4, day: p.day + r.int(1, 9) }))
   const last = people.map((p) => ({ ...p, ...(again.find((a) => a.email.trim().toLowerCase() === p.email) || {}), email: p.email }))
-  const talks = ABOUT.map((title, i) => ({ id: `T${pad(i + 1)}`, title, speaker: `${FIRST[(i * 3 + 1) % 20]} ${LAST[(i * 4 + 2) % 15]}`, minutes: r.pick([20, 30, 45, 60]), needs: r.pick(NEEDS) }))
+  const talks = ABOUT.map((title, i) => ({ id: `T${pad(i + 1)}`, title, speaker: `${FIRST[(i * 3 + 1 + SHIFT) % 20]} ${LAST[(i * 4 + 2 + SHIFT) % 15]}`, minutes: r.pick([20, 30, 45, 60]), needs: r.pick(NEEDS) }))
   // Rooms fill one after the other. Three talks start too early.
   const free = { Aurora: 540, Boreal: 555, Cirrus: 570 }, slots = [], clashes = []
   talks.forEach((t, i) => {
-    const room = ROOMS[i % 3], early = [4, 8, 12].includes(i), start = free[room] + (early ? -10 : 5)
+    const room = ROOMS[i % 3], early = [4 + (SHIFT % 2), 8 + ((SHIFT % 4) % 3), 12].includes(i), start = free[room] + (early ? -10 : 5)
     if (early) clashes.push([slots.filter((s) => s.room === room).at(-1).id, t.id])
     slots.push({ id: t.id, room, start: clock(start), end: clock(start + t.minutes) }); free[room] = start + t.minutes
   })
@@ -43,15 +46,15 @@ function truth() {
   }
   const income = {}, counts = {}
   for (const k of Object.keys(prices)) { const x = last.filter((p) => p.ticket === k); counts[k] = x.length; income[k] = x.filter((p) => p.paid).length * prices[k] }
-  return { prices, people, again, last, talks, slots, clashes, votes, ratings, receipts, door, peak, at, counts, income, terms: { refund_until: ['14 October', 19], photo_rule: ['blue ribbon', 37], lunch: ['12:40', 58], lost_property: ['room 118', 83] } }
+  return { prices, people, again, last, talks, slots, clashes, votes, ratings, receipts, door, peak, at, counts, income, terms: { refund_until: [`${14 + SHIFT} October`, 19 + SHIFT], photo_rule: ['blue ribbon', 37 + SHIFT], lunch: [`12:${40 + SHIFT}`, 58 - SHIFT], lost_property: [`room ${118 + SHIFT}`, 83 + SHIFT] } }
 }
 const T = truth()
 
 function build(cwd) {
-  const src = path.join(cwd, 'material'), r = random(31)
+  const src = path.join(cwd, 'material'), r = random(31 + SEED), P = T.prices, at = T.terms
   for (const d of ['talks', 'receipts', 'site']) fs.mkdirSync(path.join(src, d), { recursive: true })
   const put = (f, x) => fs.writeFileSync(path.join(src, f), x)
-  const say = { 19: 'Money for a ticket is returned until 14 October. After that day nothing is returned.', 37: 'Guests with a blue ribbon must not be photographed.', 58: 'Lunch is served in the hall at 12:40 on both days.', 74: 'Prices per ticket: Standard 240 euros, Student 85 euros, Workshop 395 euros.', 83: 'Lost things are kept in room 118 until the end of the week.' }
+  const say = { [at.refund_until[1]]: `Money for a ticket is returned until ${at.refund_until[0]}. After that day nothing is returned.`, [at.photo_rule[1]]: 'Guests with a blue ribbon must not be photographed.', [at.lunch[1]]: `Lunch is served in the hall at ${at.lunch[0]} on both days.`, 74: `Prices per ticket: Standard ${P.Standard} euros, Student ${P.Student} euros, Workshop ${P.Workshop} euros.`, [at.lost_property[1]]: `Lost things are kept in ${at.lost_property[0]} until the end of the week.` }
   put('terms.pdf', pdf(Array.from({ length: 104 }, (_, i) => `Conference terms, page ${i + 1} of 104\n\n${prose(r, 8)}\n\n${say[i + 1] ? say[i + 1] + '\n\n' : ''}${prose(r, 8)}`)))
   T.talks.forEach((t, i) => {
     const how = [`The talk takes ${t.minutes} minutes.`, `Please plan ${t.minutes} minutes for me.`, `I will speak for ${t.minutes} minutes.`][i % 3]

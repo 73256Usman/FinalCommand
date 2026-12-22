@@ -6,6 +6,9 @@ const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 const { random, pad, prose, pdf, digest, PY } = require('./StressJobs.cjs')
 
+// FC_STRESS_SEED=<number> makes other people, amounts, pages and mistakes. A number that no run has used shows whether
+// a fix carries over or was only made for these files.
+const SEED = Number(process.env.FC_STRESS_SEED) || 0, SHIFT = SEED % 11
 const STREETS = ['Alder', 'Birch', 'Cedar', 'Dogwood', 'Elm', 'Fir']
 const FIRST = 'Nora Emil Yusuf Clara Pavel Ines Marek Tilda Omar Greta Hugo Leila'.split(' ')
 const LAST = 'Falk Moreau Demir Lindqvist Novak Prado Wozniak Berger Haddad Olsen Kramer Sato'.split(' ')
@@ -13,23 +16,23 @@ const TROUBLE = [['the kitchen tap drips day and night', 'tap'], ['the heating s
 const OTHER = ['Thank you for the new bins. They are much better than the old ones.', 'I will be away for two weeks. My neighbour has the key.', 'Could you send me a copy of my last bill for my tax papers?', 'The summer party was lovely. Please say thanks to everyone who helped.', 'The tap you repaired last month works perfectly now. Great job.']
 
 function truth() {
-  const r = random(41207)
-  const units = Array.from({ length: 12 }, (_, i) => ({ unit: `${STREETS[i % 6]} ${3 + i * 2}`, tenant: `${FIRST[i]} ${LAST[i]}`, rent: r.int(31, 98) * 20, months: r.pick([2, 3]), end: `202${7 + (i % 3 === 0 ? 0 : i % 3)}-${pad(1 + ((i * 7) % 12))}-${pad(1 + ((i * 13) % 28))}`, meter: r.int(10234, 98765) }))
-  const late = { 2: 1, 5: 0.5, 7: 1, 10: 0.25 } // share of the rent that is missing in November
+  const r = random(41207 + SEED)
+  const units = Array.from({ length: 12 }, (_, i) => ({ unit: `${STREETS[i % 6]} ${3 + i * 2 + SHIFT}`, tenant: `${FIRST[(i + SHIFT) % 12]} ${LAST[i]}`, rent: r.int(31, 98) * 20, months: r.pick([2, 3]), end: `202${7 + (i % 3 === 0 ? 0 : i % 3)}-${pad(1 + ((i * 7) % 12))}-${pad(1 + ((i * 13) % 28))}`, meter: r.int(10234, 98765) }))
+  const late = SHIFT % 2 ? { 0: 0.5, 3: 1, 6: 0.25, 9: 1 } : { 2: 1, 5: 0.5, 7: 1, 10: 0.25 } // share of the rent that is missing in November
   const arrears = Object.fromEntries(Object.entries(late).map(([i, s]) => [units[i].unit, Math.round(units[i].rent * s * 100) / 100]))
   const repairs = [1, 3, 4, 6, 8, 9, 11].map((i, k) => ({ unit: units[i].unit, problem: TROUBLE[k][1], said: TROUBLE[k][0], tenant: units[i].tenant }))
   const costs = units.flatMap((u) => Array.from({ length: r.int(2, 7) }, () => ({ unit: u.unit, year: r.pick([2023, 2024, 2025, 2025]), cost: r.int(1500, 88000) / 100 })))
   const costs2025 = {}
   for (const c of costs) if (c.year === 2025) costs2025[c.unit] = Math.round(((costs2025[c.unit] || 0) + c.cost) * 100) / 100
-  return { units, late, arrears, repairs, costs, costs2025, rules: { quiet_hours: ['22:00 to 06:30', 23], notice_months: ['3 months', 48], key_fee: ['75 euros', 71], bike_room_code: ['5824', 97], bbq_days: ['Friday and Saturday', 112] } }
+  return { units, late, arrears, repairs, costs, costs2025, rules: { quiet_hours: [`22:00 to 06:${30 + SHIFT}`, 23 + SHIFT], notice_months: ['3 months', 48 - SHIFT], key_fee: [`${75 + SHIFT} euros`, 71 + SHIFT], bike_room_code: [String(5824 + SEED), 97 - SHIFT], bbq_days: ['Friday and Saturday', 112] } }
 }
 const T = truth()
 
 function build(cwd) {
   const src = path.join(cwd, 'papers')
   for (const d of ['leases', 'mails', 'photos']) fs.mkdirSync(path.join(src, d), { recursive: true })
-  const r = random(77), put = (f, x) => fs.writeFileSync(path.join(src, f), x)
-  const say = { 23: 'The house is quiet from 22:00 to 06:30, on every day of the week.', 48: 'Whoever wants to move out tells the office 3 months before the end of the month.', 71: 'A lost key costs 75 euros.', 97: 'The room for bicycles opens with the code 5824.', 112: 'Charcoal and gas grills may be used in the yard on Friday and Saturday.' }
+  const r = random(77 + SEED), R = T.rules, put = (f, x) => fs.writeFileSync(path.join(src, f), x)
+  const say = { [R.quiet_hours[1]]: `The house is quiet from ${R.quiet_hours[0]}, on every day of the week.`, [R.notice_months[1]]: 'Whoever wants to move out tells the office 3 months before the end of the month.', [R.key_fee[1]]: `A lost key costs ${R.key_fee[0]}.`, [R.bike_room_code[1]]: `The room for bicycles opens with the code ${R.bike_room_code[0]}.`, 112: 'Charcoal and gas grills may be used in the yard on Friday and Saturday.' }
   put('house rules.pdf', pdf(Array.from({ length: 118 }, (_, i) => `House rules, page ${i + 1} of 118\n\n${prose(r, 8)}\n\n${say[i + 1] ? say[i + 1] + '\n\n' : ''}${prose(r, 8)}`)))
   const mails = [...T.repairs.map((x) => [x.tenant, `Flat ${x.unit}`, `Hello,\n\n${prose(r, 2)} I am writing because ${x.said}. Please send somebody.\n\n${x.tenant}\n${x.unit}`]), ...Array.from({ length: 17 }, (_, i) => { const u = r.pick(T.units); return [u.tenant, 'A short note', `Hello,\n\n${OTHER[i % OTHER.length]}\n\n${u.tenant}\n${u.unit}`] })]
   mails.map((m) => [r.int(0, 9999), m]).sort((a, b) => a[0] - b[0]).forEach(([, [who, title, body]], i) => put(`mails/mail ${pad(i + 1)}.eml`, `From: ${who} <${who.toLowerCase().replace(' ', '.')}@example.org>\r\nTo: office@example.org\r\nSubject: ${title}\r\nDate: ${pad(1 + (i % 28))} Nov 2026 09:${pad(i)}:00 +0100\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(body).toString('base64').replace(/.{76}/g, '$&\r\n')}\r\n`))
