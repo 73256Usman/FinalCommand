@@ -77,7 +77,7 @@ const JOBS = {
     ask: 'Rename the function calc_total to order_total in every file of this project, including the README. Keep the behaviour the same.',
     check: ({ read, cwd }) =>
       ['core.py', 'cart.py', 'report.py', 'README.md'].every((f) => !read(f).includes('calc_total') && read(f).includes('order_total')) &&
-      python(cwd, ['-c', 'import cart,report;i=[{"price":2,"qty":3}];assert cart.checkout(i)=={"total":6,"count":1};assert report.summary(i)=="Total: 6.00"']).status === 0,
+      python(cwd, ['-c', 'import sys;sys.path.insert(0,".");import cart,report;i=[{"price":2,"qty":3}];assert cart.checkout(i)=={"total":6,"count":1};assert report.summary(i)=="Total: 6.00"']).status === 0,
   },
   'edit a long file': {
     domain: 'Operations',
