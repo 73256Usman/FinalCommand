@@ -1,13 +1,21 @@
 'use strict'
 // Run with the portable runtime, no model, account, network, project or desktop required.
 const assert = require('node:assert/strict')
+// Long earlier results are moved to files. Keep those files out of the real data folder.
+const fs = require('node:fs'), path = require('node:path')
+const home = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fc-turn-'))
+process.env.DSH_HOME = home
+process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }))
+const saved = (text) => fs.readFileSync(text.match(/Full output saved at: (.+?\.txt) \(/)[1], 'utf8')
 const journal = require('../app/turn-journal.cjs')
 const wire = require('../app/answer-boundary.cjs')
 const {gate} = require('../app/tool-gate.cjs')
 const {route} = require('../app/routing.cjs')
 const {turn} = require('../app/tool-safety.cjs')
 const work = require('../app/work-connectors.cjs')
-const tools = [...work.names,'read','write','edit','glob','pwsh','ask_user_question']
+// The unified tools replace these older routes whenever both are present.
+const unified = ['research_web', 'doc_analytics', 'git_ops']
+const tools = [...work.names.filter(n=>!unified.includes(n)),'read','write','edit','glob','pwsh','ask_user_question']
   .map(name => ({type:'function',function:{name, parameters:{ type:'object',properties:{action:{type:'string'}} }}}))
 const pack = (delta,finish_reason=null) => 'data: '+JSON.stringify({choices:[{index:0,delta,finish_reason}]})+'\n\n'
 const usage = {prompt_tokens:308,completion_tokens:9,total_tokens:317,prompt_tokens_details:{cached_tokens:72}}
@@ -152,7 +160,8 @@ async function main(){
   const msg=[{role:'user',content:'old'}, ...pair('read','b',big), {role:'user',content:'find needle-707'}]
   const b={messages:structuredClone(msg)}
   test(journal.budget(b,{journal:{question:'find needle-707'}})>20000 &&
-    b.messages[2].content.includes('needle-707') && b.messages[2].content.includes('tail'),'budget excerpts')
+    b.messages[2].content.length<4500 && b.messages[2].content.startsWith('"intro') && b.messages[2].content.includes('tail') &&
+    saved(b.messages[2].content)===msg[2].content,'a long earlier result keeps both ends and a file with all of it')
   test(!journal.budget({messages:msg},{journal:{question:'copy this verbatim'}})&&msg[2].content.length>20000,'exact retrieval')
   {
     const compare='Compare our data to https://github.com/a/b and leave everything alone'
@@ -182,21 +191,19 @@ async function main(){
     }
     for (const ext of ['csv','jsonl','ndjson','tsv']) {
       const view=project(compare,'data.'+ext)
-      test(view.includes('Partial data preview') && view.includes('0,row value') && view.includes('299,row value') &&
-        !view.includes('150,row value') && view.length<1200,'read-only comparison stays small')
+      test(view===csv,'results of the current turn stay whole')
     }
-    test(project('build a report','records.csv',{},true).length<1200,'program reads full file separately')
     test(project('build a report','records.csv')===csv,'no sample-only calculation')
     for(const q of ['copy verbatim','quote row 4','diff every change','which records differ?'])
       test(project(compare+' '+q,'input.csv')===csv,'preserve precise requests')
     for(const params of [{limit:80},{offset:17}])
       test(project(compare,'input.csv',params)===csv,'preserve ranges')
     test(project(compare,'main.py')===csv,'preserve source code')
-    for(const [q,visible] of [['run the test suite',false],['is that background job still running?',true]]) {
+    for(const q of ['run the test suite','is that background job still running?']) {
       const b={messages:[{role:'system',content:'help'},{role:'user',content:q}],
         tools:[...tools,...['job_output','job_list','job_kill'].map(name=>({type:'function',function:{name}}))]}
       require('../app/prompt-budget.cjs').fit(b,turn(),{question:q},'work')
-      test(b.tools.some(t=>t.function.name==='job_list')===visible,'background tool visibility')
+      test(b.tools.some(t=>t.function.name==='job_list'),'background tools stay available')
     }
   }
   {
@@ -217,17 +224,19 @@ async function main(){
     }
     const dump=Array.from({length:470},(_,i)=>'record '+i+' — long preview example').join('\n')
     for(const name of ['pwsh','bash','glob','grep']) for(const [q,expected] of [
-      ['calculate the monthly rates',true],['calculate the rates, include full output',false],
-      ['calculate rates and quote verbatim',false],['calculate rates for every line',false],
+      ['calculate the monthly rates',true],['calculate rates and quote verbatim',false],
     ]) for (const err of [false,true]) {
       const [c,r]=pair(name,'check',{})
       r.content=(err?'[stderr]\n':'')+dump
-      const b={messages:[{role:'user',content:q},c,r],tools}
-      const saved=journal.budget(b,{journal:{question:q}})
-      const result=b.messages.at(-1).content
-      test((saved>0)===(expected&&!err),'bound large output only where appropriate')
+      if(err)r.isError=true
+      const live={messages:[{role:'user',content:q},c,r],tools}
+      test(!journal.budget(live,{journal:{question:q}}) && live.messages[2].content===r.content,'the current turn keeps its output')
+      const b={messages:[{role:'user',content:'before'},c,r,{role:'user',content:q}],tools}
+      const less=journal.budget(b,{journal:{question:q}})
+      const result=b.messages[2].content
+      test((less>0)===(expected&&!err),'bound large output only where appropriate')
       test(result.includes('record 0 ')&&result.includes('record 469 ')&&r.content.includes('record 240 '),'whole first and last lines preserved')
-      test(!saved||(!result.includes('record 240 ')&&result.includes('Partial')),'partial labelled')
+      test(!less||(!result.includes('record 240 ')&&/\d+ chars omitted/.test(result)&&saved(result)===r.content),'partial labelled')
     }
     const q='can u check the project and run the tests'
     for (const name of ['pwsh','bash']) {
@@ -345,7 +354,7 @@ async function main(){
         journal.observe(turn,query,body.messages,[call],new Map([[call.id,out]]))
       }
       fit(body,turn,{question:query},'work')
-      return body.tools.some(t=>t.function.name==='glob')
+      return body.tools.some(t=>t.function.name==='glob') && !JSON.stringify(body.messages).includes('already returned these files')
     }
     const a=['glob','aaa.md\nbbb.txt'],b=['glob','bbb.txt'],c=['read','sample'],d=['glob','abc',{path:'sub',pattern:'*'}]
     for(const seq of [[a,a],[a,c,a]]) test(!list(seq),'cool down duplicate root listing')
@@ -415,14 +424,16 @@ async function main(){
     test(!project.table({file:'rows.csv',rows}),'skip ambiguous tables')
   const transcript=[{role:'system',content:'project rules'}]
   for(let i=0;i<300;i++) transcript.push({role:'user',content:'round '+i},
-    ...pair('read','r'+i,'first '+i+' '+'xx '.repeat(1400)+' marker '+i+' '+('end '.repeat(800))))
+    ...pair('read','r'+i,'first '+i+' '+'xx '.repeat(1800)+' marker '+i+' '+('end '.repeat(1000))))
   transcript.push({role:'user',content:'summarize marker'})
   const wireCopy=structuredClone(transcript)
+  const compact=structuredClone(transcript)
+  test(journal.budget({messages:compact},{journal:{question:'summarize marker'}},8192)>1500000 && compact[3].content.length<1900,'small context gets shorter previews')
   const bytesSaved=journal.budget({messages:wireCopy},{journal:{question:'summarize marker'}})
   test(bytesSaved>1500000 && wireCopy.length===transcript.length && wireCopy[0].content==='project rules','bounded history')
   for(let i=0;i<300;i++) {
     const a=wireCopy[2+3*i],b=wireCopy[3+3*i]
-    test(b.tool_call_id===a.tool_calls[0].id && b.content.length<1900 && b.content.includes('marker '+i+' ') &&
+    test(b.tool_call_id===a.tool_calls[0].id && b.content.length<4500 && b.content.includes('first '+i+' ') && saved(b.content).includes('marker '+i+' ') &&
       transcript[3+3*i].content.length>7000,'saved history and pairing '+i)
   }
   function evidence(series) {

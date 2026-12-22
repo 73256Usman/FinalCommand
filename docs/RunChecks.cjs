@@ -58,13 +58,16 @@ function clean() {
   if (links.some((x) => fs.existsSync(path.join(copy, x)))) return console.error('Temporary links remain in ' + copy)
   fs.rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }
+// This one inspects the real installation, including files that the copy leaves out. It only reads there.
+const inPlace = new Set(at < 0 ? ['DoctorChecks'] : [])
 function run(name) {
   return new Promise((resolve) => {
+    const base = inPlace.has(name) ? root : copy
     const started = Date.now(),
       // Keep engine imports inside the copy, so it loads the copied app and not the real one.
       flags = ['--preserve-symlinks', ...(everything ? ['-r', path.join(copy, 'docs', 'RunChecks.cjs')] : [])]
-    const child = spawn(process.execPath, [...flags, path.join(copy, 'docs', name + '.cjs')], {
-      cwd: copy,
+    const child = spawn(process.execPath, [...flags, path.join(base, 'docs', name + '.cjs')], {
+      cwd: base,
       windowsHide: true,
       env: { ...process.env, ...(everything ? { FC_COLLECT_FAILURES: '1' } : {}) },
     })

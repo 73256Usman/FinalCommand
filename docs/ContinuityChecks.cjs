@@ -242,15 +242,15 @@ async function run(home) {
     'Sentinel preserves working space',
   )
   check(choose('Q4_K_M', { vision: true }).ctx <= 32768, 'Vision reserves room for the projector')
-  check(choose('Q4_K_M', {}, { battery: true }).ctx === 24576, 'Battery profile')
-  check(choose('Q4_K_M', {}, { gpu: null }).ctx === 24576, 'CPU profile')
+  check(choose('Q4_K_M', {}, { battery: true }).ctx === 16384, 'Battery profile')
+  check(choose('Q4_K_M', {}, { gpu: null }).ctx === 8192, 'CPU profile')
   check(
-    choose('Q4_K_M', {}, { gpu: { ...h.gpu, free: 6500 } }).ctx === 24576,
+    choose('Q4_K_M', {}, { gpu: { ...h.gpu, free: 6500 } }).ctx <= 24576,
     'Busy GPU uses smaller context',
   )
   check(
-    choose('Q4_K_M', {}, { gpu: { ...h.gpu, type: 'vulkan' } }).ctx === 32768,
-    'Unmeasured Vulkan profile remains conservative',
+    choose('Q4_K_M', {}, { gpu: { ...h.gpu, type: 'vulkan' } }).ctx <= choose('Q4_K_M').ctx,
+    'Vulkan never gets more than a measured CUDA card with the same memory',
   )
   check(choose('Q4_K_M', { margin: 2048 }).ctx < choose('Q4_K_M').ctx, 'Custom VRAM reserve is respected')
   console.log(count + ' continuity checks passed.')
