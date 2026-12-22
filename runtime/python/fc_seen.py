@@ -382,6 +382,36 @@ def _by_name(full):
     return None
 
 
+def _elsewhere(name):
+    """Where a file really is, or what lies in the folder instead."""
+    import difflib
+
+    if re.match(r"https?:", name):
+        return []
+    hole = re.search(r"\{[A-Za-z_][^{}]*\}", name)
+    if hole:
+        return [f"  {hole[0]} stands in the name as plain text. The string needs an f before its quotes: f'…{hole[0]}…'"]
+    here, root = os.getcwd(), os.environ.get("FC_ROOT") or os.getcwd()
+    want = os.path.basename(name.rstrip("\\/")).lower()
+    found, looked = [], 0
+    for top, folders, files in os.walk(root):
+        folders[:] = [f for f in folders if f not in ("node_modules", ".git", "__pycache__", ".venv")]
+        looked += len(files) + len(folders)
+        found += [os.path.join(top, f) for f in files + folders if f.lower() == want]
+        if len(found) > 3 or looked > 8000:
+            break
+    if found:
+        return [f"  It is not there, but here: {', '.join(os.path.relpath(f, here).replace(os.sep, '/') for f in found[:3])}   (the script runs in {here})"]
+    folder = os.path.dirname(os.path.abspath(name))
+    if os.path.isdir(folder):
+        names = sorted(os.listdir(folder))
+        near = difflib.get_close_matches(want, names, 4, 0.6)
+        rest = [n for n in names if n not in near]
+        shown = (near + rest)[:12]
+        return [f"  In {folder} there is: {', '.join(shown)}{f' and {len(names) - len(shown)} more' if len(names) > len(shown) else ''}"] if names else [f"  The folder {folder} is empty."]
+    return [f"  There is no folder {folder} and no file of that name in the project."]
+
+
 def help_for(error, line, scope):
     """How the failed function is really called, or which names the object really has."""
     import difflib
@@ -405,6 +435,8 @@ def help_for(error, line, scope):
         found = re.match(r"(?:could not convert string to float|invalid literal for int\(\) with base 10): (.*)", str(error))
         if found and re.search(r"\d", found[1]):
             out.append("  The text holds a number with separators or words around it. Clean it first, for example: float(re.search(r'-?\\d[\\d,]*\\.?\\d*', text)[0].replace(',', ''))   (for 1.234,50 remove the points and turn the comma into a point)")
+    if isinstance(error, FileNotFoundError) and error.filename:
+        out += _elsewhere(os.fsdecode(error.filename))
     wanted, where = None, None
     if isinstance(error, AttributeError) and getattr(error, "name", None):
         wanted, where = error.name, error.obj

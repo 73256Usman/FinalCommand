@@ -81,4 +81,15 @@ function pending(turn, name, input, folder) {
   }
   return out.length ? `\nNot done yet: ${out.join('. ')}. Open the source for exactly these rows, read how the value is written there, and fill it in before you go on. Leave it empty only if the source really has none, and then say so in the answer.` : ''
 }
-module.exports = { touched, silent, absent, remember, pending }
+// What the person added while the job runs is far up after a few steps, and an old plan comes back.
+function later(turn, messages, name, said) {
+  if (!/^(?:write|edit)$/.test(name) && !/"fileChanges":\s*\["(?:created|changed|moved)/.test(said)) return ''
+  const { OPEN, added } = require('./added.cjs')
+  const start = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(typeof m.content === 'string' ? m.content : m.content?.[0]?.text || ''))
+  const more = added(messages.slice(start + 1)).at(-1)
+  if (!more) return ''
+  if (turn.later?.of !== more) turn.later = { of: more, said: 0 }
+  if (turn.later.said++ >= 4) return ''
+  return `\nThe person added later, and it counts more than the first request: "${more.length > 400 ? more.slice(0, 400) + '…' : more}". Check that the file you just wrote follows it.`
+}
+module.exports = { later, touched, silent, absent, remember, pending }

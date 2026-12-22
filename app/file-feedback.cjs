@@ -11,9 +11,12 @@ const VIEW = /^(<path>[^<>\r\n]+<\/path>)\s*<type>file<\/type>\s*<content>\r?\n(
 
 // "12: some text" on every line, counting up without a gap.
 function numbered(rows) {
-  let n
+  let n, seen = false
   for (const row of rows) {
+    // Lines that were left out to save space.
+    if (/^\[(?:Lines \d+-\d+ are left out here|\.\.\. omitted )/.test(row)) { n = undefined; seen = true; continue }
     const at = /^(\d+): /.exec(row)
+    if (!at && seen && n === undefined) continue
     if (!at || (n !== undefined && Number(at[1]) !== n + 1)) return false
     n = Number(at[1])
   }

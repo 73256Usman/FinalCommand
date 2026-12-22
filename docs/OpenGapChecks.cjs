@@ -23,6 +23,68 @@ async function main() {
   assert.equal(all.prompt_tokens, 46000); assert.deepEqual(inChat(all), { prompt_tokens: 18000, completion_tokens: 200, total_tokens: 18200 }); assert.equal(inChat(chat), chat)
   pass('the harness hears how full the chat is, not what the checks beside it cost')
 
+  // The rules at the top are the same in every step, also in one that has to use a tool.
+  const { fit } = require('../app/prompt-budget.cjs')
+  const tops = [undefined, 'required', 'auto'].map((tool_choice) => {
+    const body = { messages: [{ role: 'system', content: 'You help.' }, user('Sum the bills in the folder and write total.json')], tools: ['read', 'glob', 'pwsh', 'write'].map((name) => ({ type: 'function', function: { name } })), ...(tool_choice && { tool_choice }) }
+    fit(body, null, { question: 'Sum the bills in the folder and write total.json' }, 'work')
+    return JSON.stringify([body.messages[0], body.tools])
+  })
+  assert.equal(new Set(tops).size, 1)
+  pass('the start of the prompt does not change when a step has to use a tool')
+
+  // A script in the wrong folder, and files that are somewhere else.
+  const { workplace } = require('../app/local-tools.cjs')
+  fs.mkdirSync(path.join(work, 'hours'), { recursive: true }); put('hours/week1.csv', 'name,hours\nAnn,3\n')
+  const at = (cwd, code) => path.relative(work, workplace(cwd, work, code).dir) || '.'
+  assert.equal(at('hours', "open(f'hours/week{n}.csv')"), '.'); assert.equal(at(path.join(work, 'hours'), 'open("hours\\\\week1.csv")'), '.')
+  assert.equal(at('hours', "open('week1.csv')"), 'hours'); assert.equal(at('hours', "print('a/b')"), 'hours'); assert.equal(at('none', '1'), '.'); assert.equal(at(undefined, '1'), '.')
+  const moved = await runPython({ code: "print(open('hours/week1.csv').read())\nopen('hours/out.txt', 'w').write('x')", cwd: 'hours', root: work })
+  assert.equal(moved.exitCode, 0, moved.stderr); assert.match(moved.ranIn, /project folder, because hours is there/); assert.match(moved.fileChanges.join(), /hours.out\.txt/)
+  const [lost, hole, near] = await Promise.all(["open('data/week1.csv')", "n = 1\nopen('hours/week{n}.csv')", "open('hours/weeks1.csv')"].map((code) => runPython({ code, root: work })))
+  assert.match(lost.stderr, /It is not there, but here: hours\/week1\.csv/); assert.match(hole.stderr, /needs an f before its quotes/); assert.match(near.stderr, /In .*hours there is: week1\.csv/)
+  pass('a script in the wrong folder finds its files, and a missing file is answered with the real place')
+
+  // What the person adds while the job runs.
+  const { mark } = require('../app/added.cjs'), t0 = {}, talk = [user('Write pay.csv with the pay, highest first')]
+  mark(talk, t0, 's1'); talk.push(...step('run_python', { code: '1' }, '{"exitCode":0,"fileChanges":["created pay.csv"]}'))
+  assert.ok(!/added later/.test(last(talk, t0)))
+  talk.push(user('sort it by name instead')); mark(talk, t0, 's1')
+  talk.push(...step('read', { file_path: 'x.csv' })); assert.ok(!/added later/.test(last(talk, t0)))
+  talk.push(...step('run_python', { code: '1' }, '{"exitCode":0,"fileChanges":["changed pay.csv"]}'))
+  assert.match(last(talk, t0), /added later, and it counts more than the first request: "sort it by name instead"/)
+  talk.push({ role: 'assistant', content: 'Done.' }, user('Now write b.csv')); const t9 = {}; mark(talk, t9, 's1')
+  talk.push(...step('write', { file_path: 'b.csv', content: 'a' })); assert.ok(!/added later/.test(last(talk, t9)))
+  pass('what the person added while the job ran stays in view when a file is written, and ends with that job')
+
+  // Remarks of the harness are not the words of the person, and they do not start a new question.
+  const { fold } = require('../app/added.cjs'), t5 = {}, loop = [user('Count the files')]
+  mark(loop, t5, 's2'); loop.push(...step('glob', { pattern: '*' }), user('You are repeating the exact same tool call with identical arguments. Carefully analyze it.'))
+  mark(loop, t5, 's2'); assert.match(loop.at(-1).content, /^<system-reminder>You are repeating/)
+  const folded = fold(loop); assert.equal(folded.length, 3); assert.match(folded.at(-1).content, /^ok\n\n<system-reminder>You are repeating/); assert.equal(loop.length, 4)
+  const person = [...loop.slice(0, 3), user('<added-by-person>\nstop\n</added-by-person>')]; assert.equal(fold(person), person)
+  assert.match(fs.readFileSync(path.join(app, 'templates', 'qwen35-clean.jinja'), 'utf8'), /not content\.startswith\('<system-reminder>'\)/)
+  pass('a remark of the harness is marked as one and keeps the prompt as it was')
+
+  // A shortened view of a file reads like the whole one did.
+  const { plain } = require('../app/file-feedback.cjs'), view = (rows) => '<path>a.csv</path>\n<type>file</type>\n<content>\n' + rows.join('\n') + '\n\n(End of file - total 9 lines)\n</content>'
+  assert.equal(plain(view(['1: a', '2: b', '[... omitted 90 chars; full text at: x ...]', 'lf', '8: h', '9: i'])), '<path>a.csv</path>\n<content>\na\nb\n[... omitted 90 chars; full text at: x ...]\nlf\nh\ni\n</content>\nLines 1 to 9 of 9.')
+  assert.match(plain(view(['1: a', '3: b'])), /1: a/)
+  pass('a shortened file view has no line numbers in its text')
+
+  // Sum times sum.
+  const rows = "rows = [('Ann', 10, 20), ('Ann', 5, 40), ('Bo', 8, 30)]\n", sum = (code) => runPython({ code: rows + code, cwd: work, timeoutMs: 60000 }).then((r) => (assert.equal(r.exitCode, 0, r.stderr), r.stderr))
+  const frame = "import pandas as pd\nd = pd.DataFrame(rows, columns=['n', 'h', 'r'])\n"
+  const wrong = await Promise.all([
+    "p = {}\nfor n, h, r in rows:\n    q = p.setdefault(n, {'h': 0, 'r': 0})\n    p[n]['h'] += h\n    p[n]['r'] += r\nprint([p[n]['h'] * p[n]['r'] for n in p])",
+    "h, r = 0, 0\nfor x in rows:\n    h += x[1]\n    rate = x[2]\nprint(h * rate)", 'print(sum(x[1] for x in rows) * sum(x[2] for x in rows))',
+    frame + "g = d.groupby('n').agg({'h': 'sum', 'r': 'mean'})\ng['pay'] = g['h'] * g['r']",
+  ].map(sum))
+  for (const said of wrong) assert.match(said, /Wrong total in line \d+: .*Multiply in every single row/)
+  const fine = await Promise.all(["t = {}\nfor n, h, r in rows:\n    t[n] = t.get(n, 0) + h * r\nprint(t)", "h = 0\nfor x in rows:\n    h += x[1]\n    rate = 20\nprint(h * rate, h * 0.19)", frame.replace('rows,', "[('a', 1, 5), ('a', 2, 5)],") + "g = d.groupby('n').agg({'h': 'sum', 'r': 'first'})\ng['pay'] = g['h'] * g['r']"].map(sum))
+  assert.deepEqual(fine.map((s) => s.trim()), ['', '', ''])
+  pass('a product of two sums is called wrong, and a rate that never changes is not')
+
   // A hole in a result stays open.
   const table = 'flat,rent,end\nA,1,2027-01-01\nB,2,\nC,3,2028-01-01\nD,4,\n'
   put('ends.csv', table)

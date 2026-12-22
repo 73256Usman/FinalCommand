@@ -281,7 +281,8 @@ function register(ctx, defineTool) {
           ...args,
           code: args?.code || args?.script || args?.source,
           file: args?.file || args?.file_path || args?.path,
-          cwd: args?.cwd || wd,
+          cwd: args?.cwd,
+          root: wd,
         }
         return localTools.runPython(norm, exec.signal)
       },

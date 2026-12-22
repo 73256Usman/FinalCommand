@@ -676,6 +676,7 @@ class Engine {
     const cleanTemplate = at('app', 'templates', 'qwen35-clean.jinja')
     const useCleanQwen35 =
       fs.existsSync(cleanTemplate) && (!!profile(c.model) || !!caps?.hasQwythosTemplate || !!caps?.isQwen35)
+    this.ownTemplate = useCleanQwen35
     const hasGpuExec = !!(c.device || c.multiGpu || c.backend === 'metal')
     const specType = !c.noSpec && hasGpuExec && c.allowSpec !== false ? (caps?.hasMtp ? 'draft-mtp' : 'ngram-cache') : ''
     const kvCacheDir = at('data', 'cache', 'kv')
@@ -711,6 +712,9 @@ class Engine {
         : []),
       '--ctx-checkpoints',
       c.ctx <= 8192 ? 8 : 16,
+      // Saved states spread over the whole context, so a change in the middle costs only the part behind it.
+      '--checkpoint-min-step',
+      Math.min(8192, Math.max(1024, Math.ceil(c.ctx / 16))),
       '-np',
       1,
       '-t',
@@ -839,6 +843,7 @@ class Engine {
     throw Error((fail || 'Model startup timed out.') + ' ' + why)
   }
   async json(route, data, signal) {
+    if (data?.messages && !this.ownTemplate) data = { ...data, messages: require('./added.cjs').fold(data.messages) }
     const res = await fetch(this.url + route, {
       method: data ? 'POST' : 'GET',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + this.key },

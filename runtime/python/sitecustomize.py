@@ -66,7 +66,7 @@ def _show_values():
         def nothing():
             import fc_joins
 
-            said = seen.missed() + fc_joins.report() + fc_branches.report(*told)
+            said = seen.missed() + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
             if said:
                 print(*said, sep="\n", file=sys.stderr)
 
@@ -74,13 +74,14 @@ def _show_values():
         atexit.register(nothing)
         import fc_branches
         import fc_files
+        import fc_sums
 
         fc_files.ready()
         entry = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0].lower().endswith(".py") else ""
         if entry and os.path.isfile(entry):
             with open(entry, encoding="utf-8-sig", errors="replace") as f:
                 told = (f.read(), vars(sys.modules["__main__"]))
-            fc_branches.watch({entry, sys.argv[0], os.path.realpath(entry)})
+            fc_branches.watch({entry, sys.argv[0], os.path.realpath(entry)}, fc_sums.watched(told[0]) if "*" in told[0] else None)
     except Exception:
         pass
 

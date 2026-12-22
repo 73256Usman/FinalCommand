@@ -1115,6 +1115,7 @@ class Bridge {
       // What the model reads. Retries use the same view, so they also reuse the prompt cache.
       const feedback = require('./file-feedback.cjs')
       const sent = mode === 'work' ? { ...body, messages: projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)) } : body
+      if (!eng.ownTemplate) sent.messages = require('./added.cjs').fold(sent.messages)
       if (mode === 'work' && !lookup && session && sent.messages[0]?.role === 'system' && body.tools?.length) {
         this.heads.delete(session)
         this.heads.set(session, { system: { ...sent.messages[0] }, tools: body.tools })

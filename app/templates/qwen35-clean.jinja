@@ -114,7 +114,7 @@
     {%- set index = (messages|length - 1) - loop.index0 %}
     {%- if ns.multi_step_tool and message.role == "user" %}
         {%- set content = render_content(message.content, false)|trim %}
-        {%- if not(content.startswith('<tool_response>') and content.endswith('</tool_response>')) %}
+        {%- if not(content.startswith('<tool_response>') and content.endswith('</tool_response>')) and not content.startswith('<system-reminder>') and not content.startswith('<added-by-person>') %}
             {%- set ns.multi_step_tool = false %}
             {%- set ns.last_query_index = index %}
         {%- endif %}

@@ -124,7 +124,7 @@ function typedNumbers(file, turn, code = null) {
 const literals = (code) => [...code.matchAll(/"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g)].map((m) => m[0]).join('\n')
 // The files that a step made or changed, from its own report.
 function results(name, input, said, folder) {
-  const out = new Set(), cwd = path.resolve(folder, String(input.cwd || '.'))
+  const out = new Set(), cwd = path.resolve(folder, /^\s*\{\s*"ranIn":/.test(said) ? '.' : String(input.cwd || '.'))
   const add = (s, from = cwd) => { const f = path.resolve(from, s); try { if (require('node:fs').statSync(f).isFile()) return out.add(f) } catch {} }
   if (name === 'write' || name === 'edit') add(String(input.file_path || ''), folder)
   const report = /"fileChanges":\s*(\[(?:"(?:[^"\\]|\\.)*",?\s*)*\])/.exec(said)
@@ -281,7 +281,7 @@ function annotate(messages, turn, folder) {
         if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}. If the source has ${/ has no value in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`
       }
     }
-    if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + (bad ? '' : gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder))
+    if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + (bad ? '' : gaps.later(turn, messages, f.name, said) + gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder))
     if (f && !bad) {
       const args = String(f.arguments || '').replace(/\\+/g, '/').toLowerCase()
       const looks = /^(?:read|read_document|read_image|glob|grep|inspect_table|more_tools|todo_write)$/.test(f.name)

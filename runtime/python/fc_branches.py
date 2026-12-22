@@ -11,17 +11,19 @@ _FINE = re.compile(r"err|miss|problem|issue|invalid|bad|wrong|dup|skip|fail|warn
 _MUTATE = {"append", "add", "extend", "update", "write", "writerow", "insert", "setdefault", "appendleft"}
 
 
-def watch(entry):
+def watch(entry, also=None):
     """Count the lines of the script itself. Lines of modules are looked at once and then left alone."""
     mon = sys.monitoring
     try:
         mon.use_tool_id(_TOOL, "fc")
     except ValueError:
         return False
-    event = mon.events
+    event, also = mon.events, also or {}
 
     def line(code, number):
         n = _seen[number] = _seen.get(number, 0) + 1
+        if number in also:
+            also[number](sys._getframe(1))
         return mon.DISABLE if n >= _MOST else None
 
     def start(code, offset):
