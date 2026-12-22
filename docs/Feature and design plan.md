@@ -26,14 +26,14 @@ Marks: **Now** is the first round. **Next** follows it. **Later** comes after ve
 
 | Tool | What is weak today | What it needs |
 |---|---|---|
-| Convert document | Making a PDF reads any input as plain text. A Word or Excel file therefore becomes a PDF of unreadable characters. | Real conversion for each file type. A clear refusal when a type is not supported. |
+| Convert document | Making a PDF read any input as plain text, so a Word file became a PDF of unreadable characters. **Repaired 2026-12-21** for Word, web and book files, and other types are refused. Pictures and page design are still lost. | Conversion that keeps the design. |
 | Read document | A PDF stops after 25 pages and 2,500 characters a page. A workbook shows 35 rows and 20 columns a sheet. Nothing tells the model how to read on. Scanned pages come back empty. | Page and row ranges, a note of what was left out, automatic text recognition for scanned pages, headers, footers, comments and tracked changes in Word. |
 | Build spreadsheet | One fixed style. No number formats, charts, frozen rows, tables or data checks. Formulas have no saved result, so the preview shows empty cells. | All of these, plus a recalculation so that values show everywhere. |
 | Build slides | Plain white template, title and bullets only, 40 slides at most, extra slides dropped without a word. | Themes, pictures, charts, tables, speaker notes, a picture check of each slide. |
 | Web page reader | 1 MB and 16,000 characters, no way to read on, no PDF from the web, no pages that need scripts. | Reading in parts, PDF support, a real browser as the second attempt. |
 | Web search | 12 short excerpts from one search. Wikipedia in English only. | Deep research, described in part 4. |
 | Text from images | English only, one page or image at a time. | More languages, whole documents, the vision model as second opinion. |
-| Plan tracker | The add step action needs a title, but the tool never offers a title field, so it cannot work. Two projects with the same plan name overwrite each other. | Repair both. Better: replace it with the job record from part 3. |
+| Plan tracker | Adding a step could not work, because the tool never offered a title field. **Repaired 2026-12-21.** Two projects with the same plan name still share one plan. | Replace it with the job record from part 3. |
 | Memory | Finds exact words only. Tied to the folder path with its drive letter, so a new drive letter hides every memory. Backups leave the memory file out. | A project identity that travels with the folder, search by meaning, a screen to view, edit and delete, and a place in the backup. |
 | SQL | 500 rows at most. | Paging and saving a full result to a file. |
 | Python | 120 seconds at most. | Long scripts in the background, with progress and a stop button. |
@@ -174,7 +174,7 @@ Described in part 4.
 
 ### Connections and extensions
 
-1. **Now.** Tools on demand: only the needed tools are sent to the model, and the rest stay one call away.
+1. **Now.** Tools on demand for small contexts: only the needed tools are sent to the model, and the rest stay one call away. Roomy devices keep the full list. It is cached there, and changing it solved fewer jobs.
 2. **Next.** One page for connections, with a clear state and a test button for each.
 3. **Next.** Skills: write, import, test and share instructions for repeated work.
 4. **Next.** Hooks: run something of your own before or after a step.
@@ -370,8 +370,8 @@ Hardware drawing is tested first, since smooth motion depends on it. The app sta
 
 | Step | Content | Why here |
 |---|---|---|
-| 1 | Accurate edits, clear tool errors, end of job check | Under way. Better results in every job |
-| 2 | Tools on demand | Fewer tokens in every request |
+| 1 | Accurate edits, clear tool errors, end of job check | Done. Real job test: 25 of 36 solved before, 34 of 36 after |
+| 2 | Tools on demand | In use on small contexts. Rejected for roomy devices: 28 of 36 |
 | 3 | Job record, new compaction, recall, crash tests | The base for long jobs |
 | 4 | Drawing speed, one window, motion system, start screen, welcome lines | The premium feel, and the base for all new panels |
 | 5 | Previews, change view, browser tab, command palette, one settings page | The features used every day |
@@ -389,3 +389,16 @@ Hardware drawing is tested first, since smooth motion depends on it. The app sta
 - [Harnesses for long running agents](https://anthropic.com/engineering/effective-harnesses-for-long-running-agents)
 - [Context management in agent harnesses](https://arize.com/blog/context-management-in-agent-harnesses.md)
 - [Structured removal of old context, paper 2606.11213](https://huggingface.co/papers/2606.11213.md). Its results come from a large cloud model, so they must be measured again with local ones.
+
+## Measurements
+
+Twelve jobs, three rounds each, one local model at 32K context, 2026-12-21. The same jobs guided the fixes, so new kinds of jobs may gain less. More job types are part of the plan.
+
+| Version | Solved | Tool errors | Tokens read again | Seconds |
+|---|---|---|---|---|
+| Before | 25 of 36 | 6 | 554,224 | 450 |
+| Clear edit results and tool errors | 28 of 36 | 2 | 105,637 | 350 |
+| End of job check, proof of numbers, values after a crash | 34 of 36 | 3 | 137,873 | 399 |
+| The same with tools on demand | 28 of 36 | 0 | 179,449 | 394 |
+
+A script that crashes now leaves the files it names as they were. In one run a crashed script had emptied a price list, and the model carried on with the empty file.
