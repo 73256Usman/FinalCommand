@@ -128,7 +128,7 @@ function still(ask, folder, turn) {
     const file = path.resolve(folder, f)
     if (!fs.existsSync(file) || !written(file, turn.at)) continue
     const about = require('./long-check.cjs').about(whole, f).join('\n')
-    const bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder) })
+    const bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder), asked: whole })
     const typed = require('./step-notes.cjs').typedNumbers(file, turn)
     if (typed.length) bad.push(`holds ${typed.length > 1 ? 'numbers that were' : 'a number that was'} not calculated or found in a source: ${wrong.few(typed, 5)}`)
     if (bad.length) out.push(`${f} ${bad.join(', and ')}`)

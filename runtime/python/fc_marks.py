@@ -75,15 +75,25 @@ def breaks(pattern, texts, flags=0):
                     continue
             # Only words of the pattern show that this is the right place.
             words = "".join(chr(v) if op is c.LITERAL else " " for op, v in one.data[:count])
-            if not re.search(r"[^\W\d_]{3,}", words) and not any(op is c.SUBPATTERN and re.search(r"[^\W\d_]{3,}", m[0]) for op, _ in one.data[:count]):
+            if not re.search(r"[^\W\d_]{3,}", words) and not any(op in (c.SUBPATTERN, c.BRANCH) and re.search(r"[^\W\d_]{3,}", m[0]) for op, _ in one.data[:count]):
                 continue
             if not best or len(m[0]) > len(best[0][0]):
-                best = (m, text)
+                best = (m, text, one, count)
         if not best:
             return ""
-        m, text = best
+        m, text, one, count = best
         start = max(m.start(), m.end() - 70)
-        return f"It fits only as far as {text[start:m.end()]!r}, but the text there is {text[start:m.end() + 60].rstrip()!r}"
+        said = f"It fits only as far as {text[start:m.end()]!r}, but the text there is {text[start:m.end() + 60].rstrip()!r}"
+        # Several wordings in one pattern: each of them goes on in its own way.
+        if any(op is c.BRANCH or (op is c.SUBPATTERN and any(x is c.BRANCH for x, _ in v[3])) for op, v in one.data[:count]):
+            find, ways = _prefix(one, count), {}
+            for t in some:
+                for hit in itertools.islice(find.finditer(t), 200):
+                    ways.setdefault(re.sub(r"\d+", "0", hit[0]), t[hit.start():hit.end() + 40].split("\n")[0].rstrip())
+            more = [w for k, w in ways.items() if k != re.sub(r"\d+", "0", m[0])][:3]
+            if more:
+                said += ". Other places go on like this: " + ", ".join(map(repr, more)) + ". Write one pattern for each wording"
+        return said
     except Exception:
         return ""
 

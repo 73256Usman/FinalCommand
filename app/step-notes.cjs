@@ -11,6 +11,10 @@ const FAILED = /^\s*(?:<[a-z_]+>)?\s*Error\b/i
 function plain(s) {
   return s.replace(/(?<=\d)[,\u00a0\u202f'](?=\d{3}(?!\d))/g, '').replace(/(?<![\d.])(\d{1,3}(?:\.\d{3})+),(\d{1,2})(?!\d)/g, (_, a, b) => a.replaceAll('.', '') + '.' + b).replace(/(?<![\d.,])(\d+),(\d{1,2})(?![\d,])/g, '$1.$2')
 }
+// What the app itself reports beside a result: how long it took, ids, the folder of the person. No fact stands there.
+const bare = (s) => s.replace(/\\?"(?:durationMs|exitCode|elapsed\w*)\\?":\s*[\d.]+/g, ' ').replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b|[a-z]:[\\/]+users[\\/]+[^\\/\s"']+/gi, ' ')
+// Reminders of the harness repeat the words of the model, scripts included, so they are no source.
+const REPEATS = /^\s*(?:<system-reminder>\s*)?(?:You are repeating the exact same tool call|Repeated tool call detected:)/
 function collect(into, value) {
   for (const n of value.match(/\d[\d.,\u00a0\u202f']*/g) || []) {
     for (const x of plain(n).match(/\d+(?:\.\d+)?/g) || []) into.add(Number(x))
@@ -188,7 +192,8 @@ function annotate(messages, turn, folder) {
     }
     const said = text(m)
     if (m.role !== 'tool') {
-      collect(seen, said)
+      if (REPEATS.test(said)) return m
+      collect(seen, bare(said))
       if (!learned.has(m)) learned.add(m), learn(words, said)
       return m
     }
@@ -229,7 +234,7 @@ function annotate(messages, turn, folder) {
       const got = new Set(), inCode = new Set(), codeWords = new Set()
       // '"125000": not found' only repeats what was searched for.
       for (const x of said.matchAll(/^"([^"\n]{2,80})": (?:not found|no place has)/gm)) lost.add(x[1].toLowerCase().replaceAll('_', ' ').trim())
-      const news = said.replace(/^"[^"\n]*": (?:not found|no place has|the same \d+ places|\d+ places?\b)[^\n]*$/gm, '')
+      const news = bare(said).replace(/^"[^"\n]*": (?:not found|no place has|the same \d+ places|\d+ places?\b)[^\n]*$/gm, '')
       collect(got, news)
       if (code) collect(inCode, code), learn(codeWords, literals(code))
       const own = ownOnly(String(f?.arguments || ''))
@@ -262,6 +267,8 @@ function annotate(messages, turn, folder) {
       }
       data = true
     }
+    // Said before the script is repaired, not only once its result is saved.
+    if (f?.name === 'run_python' && !notes.has(m.tool_call_id)) note += gaps.credited(turn, input, before, folder)
     if (f && !bad) {
       gaps.answers(turn, f.name, said)
       if (/^(?:write|run_python)$/.test(f.name)) note += gaps.unopened(lists, input, f.name, before)
@@ -285,7 +292,7 @@ function annotate(messages, turn, folder) {
     if (f && !bad && folder && turn && !notes.has(m.tool_call_id)) {
       const wrong = require('./defects.cjs')
       for (const file of results(f.name, input, said, folder).slice(0, 8)) {
-        const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(whole()) ? whole() : '', twin: wrong.twin(file, whole(), folder) }
+        const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(whole()) ? whole() : '', twin: wrong.twin(file, whole(), folder), asked: whole() }
         const found = wrong.defects(file, given)
         if (goals.some((g) => base(g) === base(file))) gaps.remember(turn, file, found, given)
         if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}.${gaps.unused(turn, found)} If the source has ${/ has no value in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`

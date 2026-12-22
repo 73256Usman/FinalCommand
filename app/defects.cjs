@@ -101,20 +101,58 @@ function garbled(value) {
   return `holds unreadable characters (first in line ${line}), as if a document had been opened like a plain text file: in a script use from read_any import text; text(path) for Word, RTF, OpenDocument, PDF and mail`
 }
 const nothing = (v) => v === null || v === undefined || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0 && ('value' in v ? nothing(v.value) : Object.values(v).every(nothing)))
-function gaps(head, rows, id) {
+// Two sources with their columns in another order, joined by position: a mail address stands under "ticket".
+const KINDS = [
+  ['an e-mail address', /^\s*[^\s@,;]+@[^\s@,;]+\.[a-z]{2,}\s*$/i],
+  ['a date', /^\s*(?:\d{4}-\d\d?-\d\d?(?:[T ]\d\d:\d\d.*)?|\d\d?[./]\d\d?[./]\d{4})\s*$/],
+  ['a web address', /^\s*https?:\/\/\S+\s*$/i],
+  ['yes or no', /^\s*(?:yes|no|true|false)\s*$/i],
+]
+function shifted(head, rows) {
+  if (rows.length < 6 || head.length < 3) return ''
+  const some = rows.slice(0, 5000)
+  for (const [what, is] of KINDS) {
+    const share = head.map((_, i) => some.filter((r) => is.test(String(r[i] ?? ''))).length / some.length)
+    const home = share.findIndex((x) => x >= 0.5)
+    if (home < 0) continue
+    // This row has its address in another column, and something else stands where the address belongs.
+    const at = some.findIndex((r) => String(r[home] ?? '').trim() && !is.test(String(r[home])) && r.some((v, i) => i !== home && share[i] < 0.5 && is.test(String(v ?? ''))))
+    if (at < 0) continue
+    const lost = some.filter((r) => String(r[home] ?? '').trim() && !is.test(String(r[home])) && r.some((v, i) => i !== home && share[i] < 0.5 && is.test(String(v ?? ''))))
+    if (lost.length < 2) continue
+    const other = some[at].findIndex((v, i) => i !== home && share[i] < 0.5 && is.test(String(v ?? '')))
+    return `has ${lost.length} rows with values under the wrong names (row ${at + 1}: "${head[home]}" holds '${String(some[at][home]).trim().slice(0, 40)}' and ${what} stands under "${head[other]}"). The sources have their columns in another order, so take every value by the column name of its own source and never by its position`
+  }
+  return ''
+}
+// "# Title" and "T01.odt" are marks of the page and of the file, not part of the value.
+function marked(name, values) {
+  const all = values.map((v) => String(v ?? '').trim()).filter(Boolean)
+  if (all.length < 3 || all.length < values.length * 0.8) return ''
+  if (all.every((v) => /^#{1,6} \S/.test(v))) return `has the heading mark "${all[0].match(/^#+ /)[0]}" before every ${name}: leave the mark out`
+  if (/^(?:id|key|code|number|no|title|name|speaker|author)$/i.test(name) && all.every((v) => /^[^\s/\\]+\.(?:odt|rtf|docx?|pdf|txt|md|xlsx?|csv|json|html?|png|jpe?g)$/i.test(v)) && new Set(all.map((v) => v.split('.').at(-1).toLowerCase())).size > 1)
+    return `has the ending of the file in every "${name}" (${few(all.slice(0, 3), 3)}): leave .${all[0].split('.').at(-1)} and the like out, unless the request wants the full file name`
+  return ''
+}
+function gaps(head, rows, id, asked = '') {
   const out = []
+  const moved = shifted(head, rows)
+  if (moved) out.push(moved)
   const names = headed(head, rows)
   if (names) out.push(names)
   head.forEach((name, i) => { const s = carried(rows.map((r) => r[i]), `value of "${name}"`); if (s) out.push(s) })
+  head.forEach((name, i) => { const s = marked(String(name), rows.map((r) => r[i])); if (s) out.push(s) })
   head.forEach((name, i) => {
     // A script writes None or nan where it found nothing.
     const bare = rows.filter((r) => r[i] === undefined || r[i] === null || /^\s*(?:None|nan|NaN|NaT|null|undefined)?\s*$/.test(String(r[i])))
-    if (bare.length && rows.length >= 3 && bare.length <= rows.length * 0.7) out.push(`"${name}" has no value in ${bare.length} of ${rows.length} rows (${few(bare.map((r) => String(r[id] ?? '?').slice(0, 40)), 6)})`)
+    // The request names this column, and it is empty from top to bottom.
+    if (rows.length >= 3 && bare.length === rows.length && String(name).trim().length > 2 && new RegExp(`(?:^|[^\\p{L}\\p{N}])${String(name).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(asked)) out.push(`"${name}" has no value in any of the ${rows.length} rows, although the request asks for it: look at one source again and see in which words it says this`)
+    else if (bare.length && rows.length >= 3 && bare.length <= rows.length * 0.7) out.push(`"${name}" has no value in ${bare.length} of ${rows.length} rows (${few(bare.map((r) => String(r[id] ?? '?').slice(0, 40)), 6)})`)
   })
   return out
 }
 // "about" is what the request says about this file, "twin" the file it was copied from.
-function defects(file, { about = '', twin = '' } = {}) {
+function defects(file, { about = '', twin = '', asked = about } = {}) {
   let out = []
   try {
     const info = fs.statSync(file)
@@ -139,7 +177,7 @@ function defects(file, { about = '', twin = '' } = {}) {
         const list = Array.isArray(data) ? data : data && typeof data === 'object' ? Object.values(data).find((x) => Array.isArray(x) && x.length > 2) : null
         if (list?.every((x) => x && typeof x === 'object' && !Array.isArray(x)) && !BLANK.test(about)) {
           const head = [...new Set(list.flatMap(Object.keys))].slice(0, 60)
-          out.push(...gaps(head, list.map((x) => head.map((k) => x[k])), 0))
+          out.push(...gaps(head, list.map((x) => head.map((k) => x[k])), 0, asked))
         }
       } else {
         const first = value.slice(0, value.indexOf('\n') + 1 || undefined)
@@ -148,7 +186,7 @@ function defects(file, { about = '', twin = '' } = {}) {
         if (!head) return ['is empty']
         const odd = rest.filter((r) => r.length !== head.length)
         if (odd.length) out.push(`has ${odd.length} rows with another number of columns than the header (${few(odd.map((r) => String(r[0]).slice(0, 40)), 4)})`)
-        if (!BLANK.test(about) && head.length > 1) out.push(...gaps(head, rest, 0))
+        if (!BLANK.test(about) && head.length > 1) out.push(...gaps(head, rest, 0, asked))
       }
     }
     if (ext === 'xlsx' && twin) {

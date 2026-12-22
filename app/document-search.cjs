@@ -73,6 +73,26 @@ function parts(file, signal) {
   )
 }
 const whole = (list) => list.map(({ place, text }) => (place === 'text' ? '' : `[${place}]\n`) + text).join('\n\n') + '\n'
+// Two sheets with the same columns in another order, or with a title above them. Joined by position, the values get mixed up.
+function orders(list) {
+  const bare = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), heads = []
+  for (const { place, text } of list.slice(0, 30)) {
+    if (!/^sheet /.test(place)) continue
+    const rows = [...text.slice(0, 4000).matchAll(/^row (\d+): (.+)$/gm)].slice(0, 8).map((m) => [Number(m[1]), m[2].split(' | ').map((s) => s.trim())])
+    const row = rows.find(([, c]) => c.filter(Boolean).length >= 3 && c.every((v) => !/^[-\d.,]+$|@|^\d{4}-/.test(v)) && new Set(c).size === c.length)
+    if (row) heads.push({ place, row: row[0], names: row[1] })
+  }
+  for (const a of heads) for (const b of heads) {
+    if (a === b) break
+    const same = a.names.filter((n) => bare(n) && b.names.some((x) => bare(x) === bare(n)))
+    if (same.length < 3) continue
+    const order = b.names.filter((n) => same.some((x) => bare(x) === bare(n)))
+    if (a.row === b.row && same.every((n, i) => bare(n) === bare(order[i]))) continue
+    const say = (x) => `[${x.place}] row ${x.row}: ${x.names.slice(0, 12).join(' | ')}`
+    return `[Careful: these sheets hold the same columns, but not at the same places. ${say(b)}. ${say(a)}. In a script find the row with the names in each sheet and take the values by name, never by position.]\n`
+  }
+  return ''
+}
 const unread = (left) => (left ? `\n${left} page${left > 1 ? 's are pictures and were' : ' is a picture and was'} not read in time. Open the file again to go on.\n` : '')
 // The text of one document for the read tool, or undefined for any other kind of file.
 function text(file, signal) {
@@ -81,7 +101,7 @@ function text(file, signal) {
     const all = whole(r.list), pages = r.list.length
     if (all.length < 60000) {
       const mark = pages > 1 && all.includes(`[${r.list[0].place}]`) ? ` The marks like [${r.list[0].place}] stand only here, not in the file.` : ''
-      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}]\n` + all + unread(r.left)
+      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}]\n` + orders(r.list) + all + unread(r.left)
     }
     // Reading a long document line by line fills the context before the job has begun.
     return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + unread(r.left)

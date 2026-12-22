@@ -86,7 +86,7 @@ function sameError(f, value, errors) {
   const loop = name && /\bfor\s+(.+?)\s+in\b/.exec(at)?.[1]
   return `\n\nThis is the same error as before (${times} times now), because this line is still the same:\n${at}\n` +
     (loop && !loop.split(/\W+/).includes(name) ? `The loop in it names its values ${loop}, but the line also uses ${name}. ` : '') +
-    'Change exactly this line, or do this part in a simpler way. A change anywhere else cannot help.'
+    (loop || /^(?:Syntax|Indentation|ModuleNotFound|Import)/.test(why) ? 'Change exactly this line, or do this part in a simpler way. A change anywhere else cannot help.' : 'What this line gets does not fit it. Compare it with the values shown above, then change this line or the line that makes those values, or do this part in a simpler way.')
 }
 function forModel(messages, folder, turn) {
   messages = require('./step-notes.cjs').annotate(messages, turn, folder)

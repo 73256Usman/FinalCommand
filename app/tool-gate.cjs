@@ -363,6 +363,7 @@ async function* gate(
   if (blocked && closed) {
     record?.('blocked', reason)
     let replacement
+    const fit = (call) => call && current() && !seen?.has(call.id) && !validate(call, tools) && !replay(call) && permits(call) && !stalled(call) && !undoes(call)
     if (insist && reason === 'required tool missing' && current()) {
       let made
       try { made = await insist() } catch {}
@@ -375,17 +376,37 @@ async function* gate(
       }
       if (made?.usage) usage = output.totals(usage, made.usage)
     }
-    if (again && !prose && reason === 'missing answer') {
+    if (again && (/^(?:missing answer|text protocol)$/.test(reason) || (reason === 'token limit reached' && tools.length))) {
       let made
       try { made = await again() } catch {}
       const said = made?.choices?.[0]?.finish_reason === 'stop' ? String(made.choices[0].message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim() : ''
       if (made?.usage) usage = output.totals(usage, made.usage)
       if (!current()) throw Error('The request ended before recovery.')
-      if (said && !output.invalid(said)) replacement = { text: said }
+      const next = made?.choices?.[0]?.message?.tool_calls
+      if (next?.length === 1 && fit(next[0])) {
+        locate?.(next[0])
+        record?.('resumed')
+        yield* emit({ tool_calls: [{ ...next[0], index: 0 }] }, 'tool_calls', usage)
+        return
+      }
+      if (said && !prose && !output.invalid(said)) replacement = { text: said }
     }
     if (!replacement?.text && rescue && !prose && !observed && reason !== 'token limit reached') {
       try { replacement = await rescue() } catch {}
       if (!current()) throw Error('The request ended before recovery.')
+    }
+    // An answer that was only asked for because a reply broke off still has to pass the check at the end of a job.
+    if (replacement?.text && codeExecGuard && current()) {
+      let guarded
+      try { guarded = await codeExecGuard(replacement.text) } catch {}
+      const next = guarded?.choices?.[0]?.message?.tool_calls
+      if (guarded?.usage) usage = output.totals(usage, guarded.usage)
+      if (next?.length === 1 && fit(next[0])) {
+        locate?.(next[0])
+        record?.('code_exec_guarded')
+        yield* emit({ tool_calls: [{ ...next[0], index: 0 }] }, 'tool_calls', output.totals(usage, replacement.usage))
+        return
+      }
     }
     record?.(replacement?.text ? 'recovered' : 'stopped')
     const notice = reason === 'required tool missing'

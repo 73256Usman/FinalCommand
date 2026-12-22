@@ -1204,7 +1204,9 @@ class Bridge {
             eng, body, liveTurn, signal, current, Math.min(cap,capacity - used - 256)),
           // A reply without a single word. Ask once more for the answer itself.
           again: lookup || capacity - used < 700 ? null : async () => {
-            const more = { ...sent, messages: [...sent.messages, { role: 'user', content: '<system-reminder>Your last reply was empty. Answer the person now, in plain words, from what is known so far. If nothing was found or done, say exactly that.</system-reminder>' }], stream: false, tool_choice: body.tools?.length ? 'none' : undefined, max_tokens: Math.min(900, capacity - used - 300), chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0 }
+            // In the middle of a job the next step is asked for again. Only a chat without tools has to answer.
+            const goes = mode === 'work' && !!body.tools?.length
+            const more = { ...sent, messages: [...sent.messages, { role: 'user', content: goes ? '<system-reminder>Your last reply held no usable answer and no usable tool call, so nothing happened. If a part of the request is still open, make the next tool call now. If all of it is done, tell the person in plain words what was done and what was not.</system-reminder>' : '<system-reminder>Your last reply was empty. Answer the person now, in plain words, from what is known so far. If nothing was found or done, say exactly that.</system-reminder>' }], stream: false, tool_choice: goes ? 'auto' : body.tools?.length ? 'none' : undefined, ...(goes && { parallel_tool_calls: false }), max_tokens: Math.min(goes ? cap : 900, capacity - used - 300), chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0 }
             delete more.stream_options
             return eng.json('/v1/chat/completions', more, signal)
           },

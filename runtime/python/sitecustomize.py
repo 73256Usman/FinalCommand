@@ -30,7 +30,7 @@ _REPLACE = {
     "PyPDF2 fitz camelot tabula pdf2image": "pypdf, pdfplumber (tables) and pypdfium2 (pages as pictures)",
     "reportlab weasyprint pdfkit": "fpdf (write PDF files)",
     "win32com pythoncom comtypes": "docx (python-docx) to write Word files and docx2pdf to turn them into PDF",
-    "pytesseract easyocr rapidocr rapidocr_onnxruntime": "the ocr_page tool",
+    "pytesseract easyocr rapidocr rapidocr_onnxruntime": "from read_any import text; text('photo.png') (it reads the text of a picture or a scan) in the script",
     "httpx aiohttp urllib2": "requests",
     "seaborn plotly": "matplotlib",
     "cv2 skimage": "PIL and numpy",
@@ -169,6 +169,7 @@ def _keep_files():
     if not keep:
         return
     import atexit
+    import errno
     import json
     import shutil
     import stat
@@ -190,7 +191,7 @@ def _keep_files():
             low = os.path.normcase(path)
             for top, x in guarded:
                 if (low == top or low.startswith(top + os.sep)) and not (x.get("fresh") and not os.path.lexists(path)) and "__pycache__" not in low:
-                    raise PermissionError(f'{x["name"]} must stay as it is. The person said: "{x["said"]}" Nothing in it was changed. Copy what you need to the folder for the results first and change the copy there.')
+                    raise PermissionError(errno.EACCES, f'{x["name"]} must stay as it is. The person said: "{x["said"]}" Nothing in it was changed. Copy what you need to the folder for the results first and change the copy there.')
 
     temp = os.path.normcase(os.environ.get("TEMP") or keep)
     skip = {"node_modules", ".git", "__pycache__", ".venv"}

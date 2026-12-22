@@ -112,6 +112,29 @@ function unused(turn, found) {
   return out.length ? ` An earlier search of this job did find something for it. ${out.slice(0, 5).map(([n, s]) => `${n}: ${s}`).join(' | ')}` : ''
 }
 // Rows about files that were listed and never opened. Whatever stands in such a row was made up.
+// "# Prices from terms.pdf (page 1)" above typed numbers, and nothing has ever read terms.pdf.
+const CREDIT = /\b(?:from|in|per|see|source|according to|based on|taken from|read (?:from|in)|listed in)\b[^\n]{0,40}?([\w()-][\w ()-]*\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|rtf|csv|tsv|json|txt|md|mbox|eml|html?|png|jpe?g))\b/i
+function credited(turn, input, calls, folder) {
+  const code = String(input.code || '')
+  if (!turn || !code) return ''
+  const told = (turn.credited ??= new Set())
+  const lines = code.split('\n'), bare = lines.map((l) => l.replace(/(^|\s)#.*$/, '')).join('\n').toLowerCase()
+  for (const [i, l] of lines.entries()) {
+    const m = CREDIT.exec(/(?:^|\s)#(.*)$/.exec(l)?.[1] || '')
+    if (!m) continue
+    // The last words before the dot belong to the name. Which ones, only the folder knows.
+    const file = m[1].trim().split(' ').at(-1).toLowerCase()
+    if (told.has(file) || bare.includes(file)) continue
+    const typed = [l.replace(/#.*$/, ''), ...lines.slice(i + 1, i + 8)].join('\n').match(/[=:(\[,]\s*-?\d+(?:\.\d+)?\b/g) || []
+    if (!typed.length) continue
+    const ext = file.split('.').at(-1)
+    const looked = calls.some((c) => { const a = String(c.function?.arguments || '').toLowerCase().replace(/(^|\s|\\n)#[^\n\\]*/g, ' '); return !/^(?:glob|todo_write|more_tools)$/.test(c.function?.name) && (a.includes(file) || (/^(?:run_python|pwsh|bash|grep)$/.test(c.function?.name) && ALL.test(a) && (a.includes('*.' + ext) || a.includes('*"') || a.includes("*'")))) })
+    if (looked) continue
+    told.add(file)
+    return `\nMade up? A comment in this script says that its values come from ${file}, but no step of this job has read that file. Typed numbers are then only a guess. Find the real ones first: doc_analytics extract_doc with find, or in the script from read_any import find; find(path, "words to look for"). Then use what stands there.`
+  }
+  return ''
+}
 const ALL = /\b(?:listdir|scandir|glob|rglob|iterdir|walk|Get-ChildItem|gci|dir|ls)\b|\*/
 function unopened(lists, input, name, calls) {
   const code = String((name === 'write' ? input.content : input.code) || '')
@@ -152,7 +175,7 @@ function pending(turn, name, input, folder) {
   for (const [file, flaw] of open) {
     flaw.steps++
     if (flaw.said >= 3 || !(done ? flaw.steps > 1 || !flaw.said : flaw.steps % 8 === 0)) continue
-    const found = wrong.defects(file, { about: flaw.about, twin: flaw.twin })
+    const found = wrong.defects(file, { about: flaw.about, twin: flaw.twin, asked: flaw.asked })
     if (!found.length) { open.delete(file); continue }
     flaw.said++
     flaw.steps = 0
@@ -172,4 +195,4 @@ function later(turn, messages, name, said) {
   if (turn.later.said++ >= 4) return ''
   return `\nThe person added later, and it counts more than the first request: "${more.length > 400 ? more.slice(0, 400) + '…' : more}". Check that the file you just wrote follows it.`
 }
-module.exports = { answers, unused, unopened, circles, later, touched, silent, absent, remember, pending }
+module.exports = { credited, answers, unused, unopened, circles, later, touched, silent, absent, remember, pending }

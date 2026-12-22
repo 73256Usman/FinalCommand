@@ -551,6 +551,68 @@ def _database(error, line, scope):
     return []
 
 
+def _unpacked(error, line, scope):
+    """"expected 5, got 4": which names, which item, and where the missing value went."""
+    import ast
+    import reprlib
+
+    if not isinstance(error, ValueError) or "values to unpack" not in str(error):
+        return []
+    code = line.strip()
+    try:
+        tree = ast.parse(code + " pass" if code.endswith(":") else code).body[0]
+    except SyntaxError:
+        return []
+    if isinstance(tree, ast.For):
+        names, source, each = tree.target, tree.iter, True
+    elif isinstance(tree, ast.Assign):
+        names, source, each = tree.targets[0], tree.value, False
+    else:
+        return []
+    if not isinstance(names, (ast.Tuple, ast.List)):
+        return []
+    way = ""
+    if isinstance(source, ast.Call) and isinstance(source.func, ast.Attribute) and isinstance(source.func.value, ast.Name) and source.func.attr in ("values", "items") and not source.args:
+        held, way = scope.get(source.func.value.id), source.func.attr
+        name = source.func.value.id
+        if not isinstance(held, dict):
+            return []
+        held = list(held.values() if way == "values" else held.items())
+    elif isinstance(source, ast.Name):
+        held, name = scope.get(source.id), source.id
+    else:
+        return []
+    want = len(names.elts)
+    if any(isinstance(n, ast.Starred) for n in names.elts):
+        return []
+    bad = next((x for x in held if isinstance(x, (tuple, list)) and len(x) != want), None) if each and isinstance(held, (list, tuple, set, dict)) else held
+    if not isinstance(bad, (tuple, list)):
+        return []
+    short = reprlib.Repr()
+    short.maxtuple = short.maxlist = 12
+    told = ", ".join(ast.unparse(n) for n in names.elts)
+    out = f"  This line takes {want} values ({told}), but {'an item of ' if each else ''}{name} holds {len(bad)}: {short.repr(bad)}. Take exactly those, in this order, or change the line that fills {name}."
+    if way == "values" and len(bad) == want - 1:
+        first = ast.unparse(names.elts[0])
+        rest = ", ".join(ast.unparse(n) for n in names.elts[1:])
+        out += f" The keys are not in .values(): write for {first}, ({rest}) in {name}.items():"
+    elif not way and len(bad) < want:
+        made = _made_from(name, scope)
+        if made:
+            out += f" {name} was made from {made}.values(), and that leaves out the keys of {made}. {made}.items() gives both."
+    return [out]
+
+
+def _made_from(name, scope):
+    """The dict whose values went into this name without their keys."""
+    try:
+        with open(os.path.abspath(sys.argv[0]), encoding="utf-8", errors="replace") as f:
+            found = re.findall(r"(?m)^\s*" + re.escape(name) + r"\s*=.*?\b([A-Za-z_]\w*)\.values\(\)", f.read())
+    except OSError:
+        return ""
+    return found[-1] if found and isinstance(scope.get(found[-1]), dict) else ""
+
+
 def help_for(error, line, scope):
     """How the failed function is really called, or which names the object really has."""
     import difflib
@@ -574,6 +636,7 @@ def help_for(error, line, scope):
         found = re.match(r"(?:could not convert string to float|invalid literal for int\(\) with base 10): (.*)", str(error))
         if found and re.search(r"\d", found[1]):
             out.append("  The text holds a number with separators or words around it. Clean it first, for example: float(re.search(r'-?\\d[\\d,]*\\.?\\d*', text)[0].replace(',', ''))   (for 1.234,50 remove the points and turn the comma into a point)")
+    out += _unpacked(error, line, scope)
     out += _database(error, line, scope)
     if isinstance(error, (TypeError, ValueError)) and re.search(r"\bdict\(\s*zip\(", line):
         out.append("  dict(zip(rows)) needs two lists. For rows of pairs write dict(rows).")

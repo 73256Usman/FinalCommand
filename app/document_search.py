@@ -22,6 +22,9 @@ PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 SKIP = {"node_modules", ".git", "appdata", "$recycle.bin", "windows", "program files", "program files (x86)", "programdata", "system volume information"}
 
 
+TESS = os.environ.get("TESSDATA_PREFIX") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "integrations", "tessdata")
+
+
 def plain(xml):
     return html.unescape(re.sub(r"<[^>]+>", "", xml))
 
@@ -52,7 +55,7 @@ def scanned(path, parts, seconds):
     doc = pypdfium2.PdfDocument(path)
     left = 0
     try:
-        with tesserocr.PyTessBaseAPI(path=os.environ["TESSDATA_PREFIX"], lang="eng", psm=tesserocr.PSM.AUTO) as api:
+        with tesserocr.PyTessBaseAPI(path=TESS, lang="eng", psm=tesserocr.PSM.AUTO) as api:
             for i in empty:
                 if time.monotonic() > end:
                     left += 1
@@ -80,7 +83,7 @@ def picture(path):
 
     im = Image.open(path)
     out = []
-    with tesserocr.PyTessBaseAPI(path=os.environ["TESSDATA_PREFIX"], lang="eng", psm=tesserocr.PSM.AUTO) as api:
+    with tesserocr.PyTessBaseAPI(path=TESS, lang="eng", psm=tesserocr.PSM.AUTO) as api:
         for i in range(min(getattr(im, "n_frames", 1), 200)):
             im.seek(i)
             page = ImageOps.exif_transpose(im).convert("RGB")
