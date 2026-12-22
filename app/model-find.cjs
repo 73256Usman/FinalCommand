@@ -101,6 +101,24 @@ const compound = (s) => THEN.test(s)
 
 // ---- Looking it up ----
 class Problem extends Error {}
+// Every refusal says what happened, why, and what helps.
+const refused = (host, status) =>
+  status === 401 || status === 403
+    ? `${host} only gives this file to people who signed in or accepted its terms. Another copy of the model often works: tell me its name and I look for one.`
+    : status === 404 || status === 410
+      ? `The file is no longer at this address on ${host}. Please check the link, or tell me the name of the model.`
+      : status === 429
+        ? `${host} has had too many requests and asks for a pause. Please try again in a few minutes.`
+        : status >= 500
+          ? `${host} has a problem of its own right now (answer ${status}). Please try again later.`
+          : `${host} refused the request (answer ${status}). Please try again later or use another link.`
+// Why nothing arrives: this PC is offline, or only that one site does not answer.
+const silent = async (host, e) => {
+  const status = Number(/^answer (\d{3})$/.exec(e?.message || '')?.[1])
+  if (status) return refused(host, status)
+  const online = await Promise.any(['huggingface.co', 'www.microsoft.com'].map((h) => net.lookup(h).then((r) => r.length || Promise.reject()))).catch(() => 0)
+  return online ? `${host} does not answer, although the internet works. Please try again later. A firewall or VPN can also block it.` : 'This PC has no internet connection right now. Please connect it and try again.'
+}
 const net = { fetch: (...a) => fetch(...a), lookup: (host) => require('node:dns').promises.lookup(host, { all: true }) }
 const OWN = /^(?:0|10|127|169\.254|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.|^(?:::1?$|f[cd]|fe[89ab]|::ffff:)/i
 const SITES = /(?:^|\.)(?:huggingface\.co|hf\.co|modelscope\.cn|modelscope\.ai|ollama\.ai|ollama\.com)$/
@@ -111,7 +129,7 @@ async function follow(url, options = {}) {
     if (u.protocol !== 'https:' || u.username || u.password) throw new Problem('Only links that start with https are used.')
     if (!SITES.test(u.hostname)) {
       const all = await net.lookup(u.hostname.replace(/^\[|\]$/g, '')).catch(() => [])
-      if (!all.length) throw new Problem(`${u.hostname} was not found. Please check the link and the internet connection.`)
+      if (!all.length) throw Object.assign(new Problem(`${u.hostname} was not found. Please check the link and the internet connection.`), { lost: true })
       if (all.some((a) => OWN.test(a.address))) throw new Problem('This link leads into a private network, not to a public page.')
     }
     const r = await net.fetch(u.href, { ...options, redirect: 'manual' })
@@ -136,7 +154,7 @@ async function ask(url, options = {}) {
       await new Promise((r) => setTimeout(r, 400 * (i + 1)))
     }
   }
-  throw new Problem(`${new URL(url).hostname} did not answer. Please check the internet connection and try again.`, { cause: last })
+  throw new Problem(await silent(new URL(url).hostname, last), { cause: last })
 }
 async function json(url, what) {
   const r = await ask(url)
@@ -144,7 +162,7 @@ async function json(url, what) {
     await r.body?.cancel()
     return null
   }
-  if (!r.ok) throw new Problem(`${what} could not be read (answer ${r.status}).`)
+  if (!r.ok) throw new Problem(refused(new URL(url).hostname, r.status))
   return r.json()
 }
 const HF = 'https://huggingface.co'
@@ -157,7 +175,7 @@ async function listing(at) {
     for (let n = 0; url && n < 6; n++) {
       const r = await ask(url)
       if (r.status === 401 || r.status === 403 || r.status === 404) return null
-      if (!r.ok) throw new Problem(`The files of ${at.repo} could not be read (answer ${r.status}).`)
+      if (!r.ok) throw new Problem(refused('huggingface.co', r.status))
       rows.push(...(await r.json()))
       const next = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get('link') || '')?.[1]
       url = next && new URL(next).origin === HF ? next : ''
@@ -238,7 +256,7 @@ async function head(file) {
   const r = await ask(file.url, { headers: { range: `bytes=0-${Math.min(most, file.size || most) - 1}` }, signal: AbortSignal.any([stop.signal, AbortSignal.timeout(90000)]) })
   try {
     if (r.status === 401 || r.status === 403) throw new Problem('locked')
-    if (r.status !== 206 && r.status !== 200) throw new Problem(`The file ${path.basename(file.path)} could not be opened (answer ${r.status}).`)
+    if (r.status !== 206 && r.status !== 200) throw new Problem(refused(new URL(file.url).hostname, r.status))
     const total = Number(/\/(\d+)$/.exec(r.headers.get('content-range') || '')?.[1] || (r.status === 200 ? r.headers.get('content-length') : 0))
     if (total) file.size ||= total
     const pieces = []
@@ -263,7 +281,7 @@ async function head(file) {
     }
     const done = n ? attempt() : null
     if (done) return done
-    throw new Problem('The file could not be understood. It may be damaged or of a newer kind.', { cause: why })
+    throw new Problem('The start of the file could not be read. It is damaged, or made for a newer engine than the one in this app. Another version of the model may work.', { cause: why })
   } finally {
     stop.abort()
   }
@@ -289,16 +307,16 @@ function weigh(v, seen, h, options = {}) {
   const model = { id: 'candidate', name: 'candidate.gguf', size: v.size, sha256: '0'.repeat(64), inside, header: seen.caps }
   if (!weights.supported(inside.arch)) return { ok: false, engine: inside.arch }
   if (!h) return { ok: true, ctx: 0, place: 'processor' }
+  const card = h.gpu && !h.gpu.shared && h.gpu.free >= 1800 ? h.totalGpuFree || h.gpu.free : 0
   try {
     const p = require('./engine.cjs').plan(h, { ...options, quant: 'candidate', backend: 'auto', margin: 0, ctx: 8192, autoContext: true, vision: false }, [model])
-    const card = h.gpu && !h.gpu.shared && h.gpu.free >= 1800 ? h.totalGpuFree || h.gpu.free : 0
     const place = !card ? 'processor' : inside.resident + 900 + 512 < card ? 'card' : inside.moe ? 'both' : 'slow'
     // What the processor has to read for every word decides the speed there. Windows and other apps keep their share of memory.
     const each = inside.moe ? inside.always + inside.experts / 8 : inside.resident
     const easy = place === 'card' || (inside.resident < (card + h.freeRam) * 0.85 - 1000 && (place === 'both' || (place === 'processor' && each < 3400)))
     return { ok: true, ctx: p.ctx, place, easy }
   } catch (e) {
-    return { ok: false, need: inside.resident }
+    return { ok: false, need: inside.resident, have: card + (h.freeRam || 0) }
   }
 }
 const FIRST = ['Q4_K_M', 'UD-Q4_K_M', 'UD-Q4_K_XL', 'Q4_K_XL', 'Q4_K_L', 'UD-Q4_K_S', 'Q4_K_S', 'Q4_0', 'IQ4_XS']
@@ -362,7 +380,10 @@ async function open(at, h, options, quant) {
       }
     }
   }
-  if (!list.length) throw new Problem(`${repo || at.file} has no file in the GGUF format, which this app needs.`)
+  if (!list.length) {
+    const kind = [[/\.safetensors$/i, 'safetensors'], [/\.onnx$/i, 'ONNX'], [/(?:pytorch_model.*\.bin|\.pth?|\.ckpt)$/i, 'PyTorch']].find(([is]) => files.some((f) => is.test(f.path)))?.[1]
+    throw new Problem(`${repo || at.file} ${kind ? `only holds files in the ${kind} format` : 'holds no model file'}. This app needs the GGUF format${at.site === 'huggingface' ? ', and I found no converted copy of this model' : ''}. Another model of the same size may suit you: say "install the best model for this PC".`)
+  }
   if (at.folder) list = list.filter((v) => v.key.startsWith(at.folder + '/')).length ? list.filter((v) => v.key.startsWith(at.folder + '/')) : list
   let fixed = null
   if (at.file) {
@@ -424,4 +445,4 @@ async function find(want, h, options = {}) {
   if (!list.length) throw new Problem('No suggested model fits into the free memory of this PC. Close some apps and try again.')
   return want.small ? list[Math.min(1, list.length - 1)] : list[0]
 }
-module.exports = { wants, source, find, picks, open, search, matches, variants, choose, weigh, quantOf, bitsOf, eyesOf, QUANT, plainName, gb, net, follow, Problem, PICKS }
+module.exports = { refused, silent, wants, source, find, picks, open, search, matches, variants, choose, weigh, quantOf, bitsOf, eyesOf, QUANT, plainName, gb, net, follow, Problem, PICKS }
