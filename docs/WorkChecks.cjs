@@ -173,10 +173,8 @@ async function run() {
     opened = '',
     prepared,
     accountState = 'in',
-    started = false,
-    active = 'a'
+    started = false
   const handle = handler({
-    active: async () => active,
     available: () => true,
     account: async () => ({ state: accountState }),
     confirm: async () => allow,
@@ -202,8 +200,8 @@ async function run() {
       },
     },
   })
-  const act = (text, name, args = {}) =>
-    handle({ sid: 'a', current: () => true, name, args, intent: tools.intent(text) })
+  const act = (text, name, args = {}, live = true) =>
+    handle({ sid: 'a', current: () => live, name, args, intent: tools.intent(text) })
   const gh = 'github_account'
   ok(
     (await act('Check GitHub', gh, { action: 'status' })).status.includes('verified'),
@@ -311,12 +309,12 @@ async function run() {
     /Unsupported/,
     'No permission elevation through controls',
   )
-  active = 'b'
   await stop(
-    () => act('Show my GitHub repositories', gh, { action: 'repositories' }),
-    /active Work/,
-    'Work action cancelled when chat changes',
+    () => act('Show my GitHub repositories', gh, { action: 'repositories' }, false),
+    /request ended/,
+    'An ended request cannot act anymore',
   )
+  ok(await act('Check GitHub', gh, { action: 'status' }), 'A job goes on while another chat is on screen')
   const reader = require('../app/reader.cjs'),
     sources = require('../app/sources.cjs')
   const start = 'https://reference.example.org/topic',

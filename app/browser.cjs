@@ -47,6 +47,8 @@ class Browser {
     return this.tab(this.active)
   }
   blocked(url) {
+    // A sign-in of a connector ends on this one page of the app.
+    try { if (/^\/mcp\/oauth\/callback\/[0-9a-f]{64}$/.test(new URL(url).pathname)) return false } catch {}
     try { return this.own().filter(Boolean).some((o) => new URL(o).host === new URL(url).host) } catch { return true }
   }
   place() {

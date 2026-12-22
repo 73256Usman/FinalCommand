@@ -9,7 +9,6 @@ const allowedSettings = {
 }
 function handler(services) {
   const {
-    active,
     hub,
     account,
     confirm,
@@ -27,11 +26,10 @@ function handler(services) {
     backup,
     available,
   } = services
-  return async ({ sid, name, args, intent: i, current }) => {
+  const act = async ({ sid, name, args, intent: i, current }) => {
     const ensure = async () => {
       if (!current()) throw Error('The request ended before the action could start. No changes were made.')
       if (!available()) throw Error('Another operation is in progress. Wait for it to finish, then retry.')
-      if ((await active()) !== sid) throw Error('The active Work chat changed. This action was cancelled.')
     }
     const ask = async (title, body, action) => {
       await ensure()
@@ -112,6 +110,15 @@ function handler(services) {
         show: () => services.browser.show(),
       })
       return { page }
+    }
+    if (name === 'set_up') {
+      await ensure()
+      return await require('./setup.cjs').desktop({ ...args, sid }, {
+        i,
+        services,
+        ask: async (title, body, action) => (i?.fileAccess === 'full' ? ensure() : ask(title, body, action)),
+        github: async (op) => (await act({ sid, name: 'github_account', args: { action: op }, intent: { ...i, statusOnly: null, github: true, connect: op === 'connect' }, current })).status,
+      })
     }
     const action = String(args.action || 'status').toLowerCase()
     if (i.statusOnly?.includes(name)) {
@@ -418,5 +425,6 @@ function handler(services) {
     }
     throw Error('Unavailable tool.')
   }
+  return act
 }
 module.exports = { handler, allowedSettings }

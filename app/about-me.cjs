@@ -36,6 +36,16 @@ const DELICATE = /\b(?:diagnos\w*|disease|illness|sick|cancer|diabet\w*|hiv|adhd
 const words = (s) => String(s).toLowerCase().replaceAll('’', "'").match(/[\p{L}\p{N}][\p{L}\p{N}+#.'-]*/gu)?.map((w) => w.replace(/[.'-]+$/, '').replace(/'s$/, '')) || []
 const FILLER = new Set('the a an and or of in on at to for with from by as is are was be been has have had user person their they them he she his her its it this that who works work working lives live based name named called prefers prefer likes like wants want uses use using always never answers answer replies reply does do not no only currently now runs run building builds build owns own studies study speaks speak written writes write goal project language job tool interested interest into about told tell given called want wants should would when if'.split(' '))
 
+// "Connect my gmail" and "email my boss" ask for something. That is work and no fact about the person,
+// unless the same sentence also says who they are or what they always want.
+const TASK = /^(?:(?:hey|hi|ok(?:ay)?|so|and|then|now|also|please|pls|plz|just|quickly|can you|could you|would you|will you|i (?:want|need) you to|i(?:'d| would) like you to|help me(?: to)?|let'?s|go(?: ahead)?(?: and)?)[,:]?\s+)*(?:connect|link|disconnect|sign|log|add|put|remove|delete|clear|open|close|show|list|find|search|look|check|read|scan|audit|review|test|try|run|start|stop|restart|install|uninstall|download|upload|update|upgrade|back ?up|restore|rename|move|copy|sort|clean|merge|split|convert|zip|unzip|extract|export|import|save|send|e-?mail|text|message|call|book|order|buy|pay|cancel|schedule|remind|set ?up|configure|turn|enable|disable|create|make|build|generate|draw|plot|calculate|count|compare|analy[sz]e|summari[sz]e|fix|debug|repair|change|edit|finish|continue|deploy|push|pull|commit|clone|plan|research|get|give me|tell me|pick|choose|suggest|recommend)\b/i
+// What a message to somebody else should say is not about the person, and "my boss" there is only who gets it.
+const FOR_OTHERS = /\b(?:e-?mail|text|message|tell|remind|write (?:to )?|call|let)(?! me\b)\b[^,;]*/gi
+const ABOUT_ME = (s) => {
+  const rest = s.replace(FOR_OTHERS, ' ').replace(/\bi (?:want|need) you to\b|\bi(?:'d| would) like you to\b/gi, ' ')
+  return [...rest.matchAll(new RegExp(LASTING.source, 'gi'))].some((m) => !/^my /i.test(m[0]) || /^my (?:name|pronouns)\b|(?:'s|\s(?:is|are))$/i.test(m[0]) || /^(?:'s|’s| is| are)\b/i.test(rest.slice(m.index + m[0].length)))
+}
+const task = (s) => TASK.test(s) && !(styled(s) && reach(s) !== 'once') && !ABOUT_ME(s)
 const PASTED = /^(?:please |can you |could you )?(?:write|translate|rewrite|rephrase|imagine|pretend|act as|suppose|proofread|correct)\b/i
 const styled = (s) => s.length <= 260 && ORDER.test(s) && (STYLE.test(s) || TALK.test(s) || /\b(?:always|never|from now on|ever)\b/i.test(s))
 // The person's own sentences that may hold something lasting. Pasted text, code and quotes are left out.
@@ -53,7 +63,7 @@ function sentences(text, slow = false) {
   return near
     .split(/(?<=[.!?])\s+|\n+/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 6 && s.length <= 500 && !PASTED.test(s) && (!slow || ((SELF.test(s) || /^(?:always|never|from now on|don'?t ever|call me)\b/i.test(s)) && LASTING.test(s)) || (styled(s) && reach(s) !== 'once')) && !(ORDER.test(s) && reach(s) === 'once' && !SELF.test(s)) && !PRIVATE.test(s) && !DELICATE.test(s) && !/\?\s*$/.test(s))
+    .filter((s) => s.length >= 6 && s.length <= 500 && !PASTED.test(s) && !task(s) && (!slow || ((SELF.test(s) || /^(?:always|never|from now on|don'?t ever|call me)\b/i.test(s)) && LASTING.test(s)) || (styled(s) && reach(s) !== 'once')) && !(ORDER.test(s) && reach(s) === 'once' && !SELF.test(s)) && !PRIVATE.test(s) && !DELICATE.test(s) && !/\?\s*$/.test(s))
     .slice(0, 12)
 }
 const RULES = `You keep a short list of lasting facts about a person, taken from their own words.
@@ -182,4 +192,7 @@ function profile(question = '', { file, room = 1100 } = {}) {
     lines.length && 'What the user told you about themselves in earlier chats. Use it only where it changes the answer, and do not bring it up otherwise:\n' + lines.join('\n'),
   ].filter(Boolean).join('\n')
 }
-module.exports = { reach, learn, undo, profile, list, sentences, parse }
+// How the note reads for the person: "The user works in Lyon" becomes "you work in Lyon".
+const IRREGULAR = { is: 'are', was: 'were', has: 'have', does: 'do', goes: 'go' }
+const toYou = (fact) => fact.replace(/^The user(?:'s|’s)\b/, 'your').replace(/^The user (\w+)/, (_, v) => 'you ' + (IRREGULAR[v] || v.replace(/([^aeiou])ies$/, '$1y').replace(/(ss|sh|ch|x|z)es$/, '$1').replace(/([^s])s$/, '$1'))).replace(/\btheir\b/g, 'your').replace(/\bthemselves\b/g, 'yourself')
+module.exports = { toYou, reach, learn, undo, profile, list, sentences, parse }

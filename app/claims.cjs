@@ -168,6 +168,15 @@ function watch({ ask, messages, folder, unknown = '' }) {
       say: kind.no + (draft ? ' The draft is open, and you send it yourself.' : tries.length ? ' The attempt ended with an error.' : ' No step in this job did that, and I have no way to do it from here.'),
     })
   }
+  // The price of today or the time of the next train is read somewhere, or it is not said.
+  const facts = require('./live-facts.cjs')
+  if (facts.live(ask)) {
+    let seen
+    rules.push({
+      test: (s) => facts.unproven(s, (seen ??= facts.evidence(messages))).length > 0,
+      say: folder ? 'I found no source that shows this value, so I leave it out.' : 'Chat has no live information, so I cannot give this value. Work can look it up.',
+    })
+  }
   // Advice how to repair something is not a repair.
   if (now.list.length && !now.list.some((s) => s.ok && !s.look && onPage(s)))
     rules.push({

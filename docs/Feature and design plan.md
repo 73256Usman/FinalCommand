@@ -67,16 +67,17 @@ Marks: **Now** is the first round. **Next** follows it. **Later** comes after ve
 
 ### Browser
 
-1. **Now, ready made.** Browser tabs beside the chat, with back, forward, reload and address bar.
-2. **Now.** The model can open, read, click, fill and photograph pages in that same tab while the person watches.
-3. **Now.** Approval for each website in Ask mode, with a list of allowed sites.
-4. **Next.** Click any part of a page and leave a comment for the model, such as "make this button larger".
-5. **Next.** Live preview of a website under construction, which reloads after each edit.
-6. **Next.** Console errors and failed requests go to the model by themselves.
-7. **Next.** Phone, tablet and desktop sizes.
-8. **Next.** Page to PDF, page to clean text, download with a virus scan by Windows.
-9. **Later.** Recorded steps that can be played again.
-10. **Later.** Watch a page and report when it changes.
+1. **Done.** Browser tabs beside the chat, with back, forward, reload and address bar.
+2. **Done.** The model opens, reads, clicks, fills and photographs pages in that same tab while the person watches. A single address in a request is opened by the app itself.
+3. **Done.** Approval for each website in Ask mode. Paying asks in every mode. Passwords, cards and codes are typed only by the person.
+4. **Done.** Lists are read to their last page, with "load more" and endless scrolling, and words of the request are counted by the app and not by the model.
+5. **Done.** A form says what is still missing, what was sent, and that it was not sent yet. Greyed out choices cannot be chosen.
+6. **Done.** A page under development is tried out: errors with their line, dead buttons with their code, dead links, and what is too wide for a phone.
+7. **Done.** Phone, tablet and desktop sizes, page to PDF, downloads that Windows checks before they are opened, optional cookies turned down.
+8. **Next.** Click any part of a page and leave a comment for the model, such as "make this button larger".
+9. **Next.** Live preview of a website under construction, which reloads after each edit.
+10. **Later.** Recorded steps that can be played again.
+11. **Later.** Watch a page and report when it changes.
 
 ### Files and live previews
 
@@ -196,7 +197,7 @@ The same list feeds the Connections page, so the page and the chat always show t
 
 To cover: GitHub, mail, calendar and cloud drives, MCP servers, plugins, skills, models and their settings, voice, image reading, the browser, VS Code and other installed programs, themes, memory, backups, and updates.
 
-Today only GitHub sign-in can be started from chat. Connectors and plugins can only be opened as a page.
+Today GitHub sign-in can be started from chat and opens in the browser panel. The rest of the list is still to be built. Connectors and plugins can only be opened as a page.
 
 ### Plain requests
 
@@ -382,6 +383,8 @@ No program can promise that it never fails. The aim is that a failure costs seco
 The owner watched it open on 22 December 2026 and said it does not feel premium and the motion is not smooth. So the opening is the first screen to redo: from the first frame to the ready chat it must be one continuous movement, with no blank frame, no jump in size and no sudden swap between the loading screen and the chat.
 
 ### Stats page
+
+Done.
 
 1. Lifetime tokens read and written, work time, jobs finished, favorite model, days in a row.
 2. A calendar of active days, the tools used most, and speed for each device and model.

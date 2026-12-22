@@ -245,6 +245,17 @@ function invented(said, messages, turn) {
   return false
 }
 async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
+  const facts = require('./live-facts.cjs')
+  const from = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  // A time or a price of today that nothing in this job showed. It gets one more real look.
+  if (turn && !turn.userDenied && !turn.toldLive && from >= 0 && body.tools?.length && facts.live(typed(text(body.messages[from]))) && facts.unproven(String(said || ''), facts.evidence(body.messages)).length) {
+    turn.toldLive = true
+    const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 700, 700), messages: [...sent.messages, { role: 'user', content: '<system-reminder>No result in this job shows the value you were going to give, so it was a guess and was not shown. Look it up now with another tool or another source. Afterwards say only what the result shows.</system-reminder>' }] }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
+    const reply = await engine.json('/v1/chat/completions', request, signal)
+    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+  }
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion || (turn.resumes || 0) >= MORE) return null
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   if (start < 0) return null

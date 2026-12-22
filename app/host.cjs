@@ -369,7 +369,7 @@ if (!app.requestSingleInstanceLock()) {
           for (const waiting of [...bridge.said.keys()]) saved.push(...(await bridge.learn(waiting)))
           if (!saved.length || closed || !view || view.webContents.isDestroyed()) return
           learned = saved
-          view.webContents.send('fc-note', 'Remembered: ' + saved.map((x) => (x.kind === 'name' ? 'your name is ' : '') + x.fact.replace(/^The user /, 'you ')).join(' · ').slice(0, 220), 'undo')
+          view.webContents.send('fc-note', 'Remembered: ' + saved.map((x) => (x.kind === 'name' ? 'your name is ' : '') + require('./about-me.cjs').toYou(x.fact)).join(' · ').slice(0, 220), 'undo')
         }, 1500)
       if (kind !== 'start' && kind !== 'stop') void notices.show(kind)
       publish()
@@ -1072,7 +1072,6 @@ if (!app.requestSingleInstanceLock()) {
         }
       }
       act = require('./work-actions.cjs').handler({
-        active: activeSid,
         home,
         project: (sid) => require('./projects.cjs').lookup(home, sid),
         hub,
@@ -1093,6 +1092,10 @@ if (!app.requestSingleInstanceLock()) {
           tools: toolLists.get(sid)?.length,
         }),
         links: () => [...runtimeLinks.values()].map(({ label, count, status }) => ({ label, count, status })),
+        ready: {
+          pictures: () => require('./vision.cjs').exists(),
+          recordings: () => fs.existsSync(at('runtime', 'speech')) && fs.readdirSync(at('runtime', 'speech')).length > 0,
+        },
         prepare: (sid, op) => deferred.set(sid, op),
         save,
         report: publish,

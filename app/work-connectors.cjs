@@ -30,6 +30,7 @@ const names = [
   'open_browser',
   'web_browser',
   'control_app',
+  'set_up',
   'github_repository',
   'download_app',
   'compose_email',
@@ -164,6 +165,42 @@ function register(ctx, defineTool) {
         false,
       ),
     },
+  )
+  // Connectors live in the chat program and windows in the desktop, so this tool uses both.
+  ctx.tools.register(
+    defineTool({
+      name: 'set_up',
+      description:
+        'Connect, check or disconnect a service, account, connector (MCP server) or part of the app that the person asks for. It does every step, opens the sign-in for the person and tests the result. Never ask for passwords, keys or codes in the chat.',
+      parameters: {
+        action: string('connect, status, disconnect or list.'),
+        service: string('Name of the service, such as notion, jira, gmail, project search or backup.', false),
+        address: string('Address of an MCP server, exactly as the person gave it.', false),
+        command: string('Command of a local MCP server, exactly as the person gave it.', false),
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: value.error ? 'Error: ' + value.error : value.report || JSON.stringify(value) }] },
+      async execute({ action, service, address, command }, exec) {
+        const sid = exec.agent?.session?.id
+        const tell = async (args) => {
+          const res = await fetch(new URL('/work-tool', process.env.FINALCOMMAND_PICKER), {
+            method: 'POST',
+            redirect: 'error',
+            headers: { authorization: 'Bearer ' + process.env.FINALCOMMAND_KEY, 'x-fc-session': sid },
+            body: JSON.stringify({ name: 'set_up', args }),
+            signal: AbortSignal.any([exec.signal, AbortSignal.timeout(240000)]),
+          })
+          return res.ok ? await res.json() : { error: 'This request is not available in the active Work session.' }
+        }
+        if (!sid || !process.env.FINALCOMMAND_KEY) return { error: 'This action needs the FinalCommand window.' }
+        const plan = await tell({ action, service, address, command })
+        if (!plan.connector) return plan
+        try {
+          return { report: await require('./setup.cjs').connect(ctx, plan.connector, { show: (url) => tell({ show: url }), stopped: () => exec.signal.aborted, signal: AbortSignal.any([exec.signal, AbortSignal.timeout(230000)]) }) }
+        } catch (e) {
+          return { error: String(e.message || e).slice(0, 400) }
+        }
+      },
+    }),
   )
   add(
     'github_repository',
@@ -820,6 +857,7 @@ const intent = (text) => {
     research,
     select,
     text,
+    setup: explicit || /\bwithout\b/.test(s) ? require('./setup.cjs').wants(text) : null,
   }
 }
 // An unanswered question ends this turn, including terminal and connector fallbacks.
@@ -878,7 +916,7 @@ function route(body, turn, text, calls) {
     i.readWeb = false
     if (i.fileTool !== helper) i.fileTool = ''
     if (helper) i.select = helper
-    else if (!['control_app', 'download_app', 'compose_email', 'github_account', 'integration_status'].includes(i.select)) {
+    else if (!['control_app', 'download_app', 'compose_email', 'github_account', 'integration_status', 'set_up'].includes(i.select)) {
       i.select = ''
     }
     const legacyRetired = new Set([
@@ -894,7 +932,12 @@ function route(body, turn, text, calls) {
       'transcribe_audio',
       'open_browser',
     ])
-    const desktopOnly = new Set(['control_app', 'download_app', 'compose_email', 'github_account', 'integration_status'])
+    // The list of everything that can be set up knows more than the older status tool.
+    if (i.setup && !(i.setup.kind === 'github' && i.connect)) {
+      if (['integration_status', 'control_app', 'github_account', 'download_app', ''].includes(i.select)) i.select = 'set_up'
+      i.integration = false
+    } else if (i.setup) i.setup = null
+    const desktopOnly = new Set(['set_up', 'control_app', 'download_app', 'compose_email', 'github_account', 'integration_status'])
     const wantDesktopAction =
       i.control || i.download || i.email || i.connect || i.integration
     body.tools = body.tools.filter((t) => {
@@ -905,6 +948,7 @@ function route(body, turn, text, calls) {
       if (n === 'web_browser') return !!turn.canBrowse
       if (desktopOnly.has(n)) {
         if (n === 'control_app') return !!i.control
+        if (n === 'set_up') return !!i.setup || /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|do it|go ahead|please do)\b/i.test(i.text)
         if (n === 'download_app') return !!i.download
         if (n === 'compose_email') return !!i.email
         if (n === 'github_account') return !!i.connect
