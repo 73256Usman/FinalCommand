@@ -98,11 +98,13 @@ async function run() {
   check((await resume(engine, chat, chat, options)) === null, 'It does not go on when the result is there')
   fs.rmSync(folder, { recursive: true })
   // Too little room: only the missing space goes, and findings of unseen text stay.
-  const { squeeze } = require('../app/overflow.cjs')
+  const { squeeze, important } = require('../app/overflow.cjs')
+  let titled = ''
   const file = '<path>visits/3.md</path>\n<content>\n' + Array.from({ length: 60 }, (_, i) => `${i + 1}: ${i === 30 ? 'FACT owner Aisha' : 'Nothing special was seen in this part of the building today.'}`).join('\n') + '\n</content>'
   const tight = [{ role: 'system', content: 's' }, { role: 'user', content: 'q' }, { role: 'assistant', content: '' }, { role: 'tool', content: file }]
   const cuts = new Map()
-  await squeeze(tight, { over: 500, spill: () => 'x', kept: cuts, digest: async (t) => t.split('\n').filter((l) => /FACT/.test(l)).join('\n') })
+  await squeeze(tight, { over: 500, spill: () => 'x', kept: cuts, digest: async (l, title) => { titled = title; return important(l, { about: 'q', title, ask: async ({ user: u }) => (/^(\d+): FACT/m.exec(u) || [0, 'none'])[1] + ', 99999, 1-9000' }) } })
+  check(titled === 'the file visits/3.md', 'The right file is named')
   check(tight[3].content.length > file.length - 3300 && file.length - tight[3].content.length >= 1600, 'Only the missing space is freed')
   check(tight[3].content.includes('FACT owner Aisha') && /read the same file with offset \d+ and limit \d+/.test(tight[3].content) && !/spill/.test(tight[3].content), 'The finding in the middle stays, with the lines to open')
   const twice = [...tight.slice(0, 3), { role: 'tool', content: file }]
@@ -114,6 +116,14 @@ async function run() {
   const newest = full.at(-2).content
   await trim(full, { target: 3300, measure: async (l) => Math.ceil(l.reduce((n, m) => n + m.content.length, 0) / 3.2), spill: () => 'x' })
   check(full.some((m) => m.content === newest && /FACT/.test(m.content)), 'Older steps make room first, the newest result stays whole')
+  // The notes of earlier steps are the last thing to go.
+  const memo = { role: 'assistant', content: '<compacted-summary>\nNOTE owner Priya\n</compacted-summary>' }
+  const packed = [{ role: 'system', content: 's' }, memo, { role: 'user', content: 'q' }, { role: 'assistant', content: '' }, { role: 'tool', content: file }, { role: 'tool', content: file }]
+  await trim(packed, { target: 2200, measure: async (l) => Math.ceil(l.reduce((n, m) => n + m.content.length, 0) / 3.2), spill: () => 'x' })
+  check(packed.some((m) => m.content === memo.content), 'Job notes survive when space runs out')
+  const roomy = [{ role: 'user', content: 'q' }, { role: 'assistant', content: '' }, { role: 'tool', content: file }]
+  await squeeze(roomy, { over: 300, tokens: async (t) => t.length / 5, spill: () => 'x' })
+  check(file.length - roomy[2].content.length >= 1500, 'Space is measured on the text itself')
   const { neverOpened } = require('../app/job-notes.cjs')
   const noted = 'Listed but not read yet: visits/9.md | visits/10.md\nThese steps belong to the request that begins with: "q"'
   check(neverOpened([{ role: 'assistant', content: noted }, { role: 'assistant', tool_calls: [{ function: { name: 'read', arguments: JSON.stringify({ file_path: 'C:\\w\\visits\\9.md' }) } }] }]).join() === 'visits/10.md', 'A listed file that was never opened is known at the end')

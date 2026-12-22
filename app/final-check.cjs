@@ -219,14 +219,16 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   const seen = turn.ids?.size || 0
   if (!unread.length && turn.resumes && seen <= turn.resumedAt) return null
   if (unread.length) turn.toldUnread = true
+  // "Every report" leaves no choice when some were read and others not.
+  const needed = unread.length && /\b(?:every|all|each)\b/i.test(ask)
   const messages = [
     ...sent.messages,
     ...(said?.trim() ? [{ role: 'assistant', content: said.trim().slice(0, 1200) }] : []),
-    { role: 'user', content: unread.length ? `<system-reminder>These files were listed but never read: ${unread.slice(0, 20).join(', ')}. If the request needs them, read them now with a tool call and then correct the result. If it does not, just finish.</system-reminder>` : `<system-reminder>The work is not finished: ${missing.join(', ')} does not exist yet. Go on with the next open step now, with a tool call. If you have everything you need, create the file.</system-reminder>` },
+    { role: 'user', content: unread.length ? `<system-reminder>These files were listed but never read: ${unread.slice(0, 20).join(', ')}. ${needed ? 'The request asks for all of them, so the result is not complete yet. Read them now with a tool call, then correct the result.' : 'If the request needs them, read them now with a tool call and then correct the result. If it does not, just finish.'}</system-reminder>` : `<system-reminder>The work is not finished: ${missing.join(', ')} does not exist yet. Go on with the next open step now, with a tool call. If you have everything you need, create the file.</system-reminder>` },
   ]
   const free = measure ? capacity - (await measure(messages)) - 128 : room
   if (free < 500) return null
-  const request = { ...body, messages, tool_choice: 'auto', stream: false, max_tokens: Math.min(body.max_tokens || 2048, free) }
+  const request = { ...body, messages, tool_choice: needed ? 'required' : 'auto', stream: false, max_tokens: Math.min(body.max_tokens || 2048, free) }
   delete request.stream_options
   turn.resumes = (turn.resumes || 0) + 1
   turn.resumedAt = seen

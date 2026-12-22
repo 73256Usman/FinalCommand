@@ -214,7 +214,7 @@ class Bridge {
   fullAccess() {
     return this.opts().fullAccess === true
   }
-  spawn(profile, args = []) {
+  spawn(profile, args = [], input = 'ignore') {
     if (profile === 'web') {
       const config = patch(this.port, this.opts().ctx, this.fullAccess())
       config.push({ id: 'credentials', config: { path: this.device.filename } })
@@ -228,7 +228,7 @@ class Bridge {
       cwd: this.cwd,
       env: { ...this.env, DSH_PERMISSION_MODE: this.fullAccess() ? 'danger-full-access' : 'read-only' },
       windowsHide: true,
-      stdio: profile === 'web' ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
+      stdio: profile === 'web' ? ['ignore', 'pipe', 'pipe', 'ipc'] : [input, 'pipe', 'pipe'],
     })
   }
   async request(req, res) {
