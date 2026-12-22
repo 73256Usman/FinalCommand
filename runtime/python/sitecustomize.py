@@ -79,7 +79,11 @@ def _show_values():
         def nothing():
             import fc_joins
 
-            said = fc_marks.report() + seen.missed() + seen.uneven() + seen.skipped() + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
+            said = fc_marks.report() + seen.missed() + seen.same_place() + seen.uneven() + seen.skipped() + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
+            if told[0]:
+                import fc_loops
+
+                said += fc_loops.report(*told, fc_branches._seen)
             if told[0].count("\n") > 2:
                 import fc_typed
 

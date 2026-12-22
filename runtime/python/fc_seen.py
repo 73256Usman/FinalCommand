@@ -268,7 +268,29 @@ def lost(old, new):
     return f" (LOST {' and '.join(said)}. pandas writes a new workbook. To change an existing one: wb = openpyxl.load_workbook(path), set the cells, wb.save(path). The old file is in workspace_undo.)"
 
 
-_TRIED, _AMOUNTS = {}, {}
+_TRIED, _AMOUNTS, _PLACES = {}, {}, {}
+
+
+def _place(pattern, string, found):
+    """Where in the text a match stands, seen from its end, so that text[100:] and text[200:] give the same place."""
+    if len(string) < 40 or not found or not found[0]:
+        return
+    it = _PLACES.setdefault(pattern, [0, {}])
+    it[0] += 1
+    if len(it[1]) < 3000:
+        it[1].setdefault((len(string) - found.start(), found[0][:80], string[-40:]), set()).add(len(string))
+
+
+def same_place():
+    """text[m.end():] runs to the end of everything, so an entry without the value gets that of a later one."""
+    out = []
+    for pattern, (times, places) in _PLACES.items():
+        again = {k: len(v) for k, v in places.items() if len(v) > 1}
+        more = sum(again.values()) - len(again)
+        if more >= 2 or (more and times <= 8):
+            what = max(again, key=again.get)[1]
+            out.append(f"{more} of {times} searches with {_shown(pattern)} found the very same place in the text as another one, for example {what!r}. The text that was searched runs on to the end, so an entry without this value gets the value of a later entry. Cut the text where the next entry begins, and search only in that part.")
+    return out[:1]
 
 
 def re_amount(pattern):
@@ -289,6 +311,8 @@ def watch_patterns():
                 got = bool(out)
                 if name == "finditer":
                     got, out = fc_marks.first(out)
+                if got and name == "search" and isinstance(pattern, str) and sys._getframe(1).f_globals.get("__name__") == "__main__":
+                    _place(pattern, args[0] if args else more.get("string"), out)
                 at = args[1] if len(args) > 1 else more.get("flags", 0)
                 if isinstance(pattern, str) and at and name != "split":
                     fc_marks._FLAGS[pattern] = at
@@ -419,7 +443,7 @@ def _partly():
         return []
     scope = vars(sys.modules["__main__"])
     if not any(_hollow(v, blank=True) for k, v in list(scope.items()) if not k.startswith("_") and isinstance(v, (list, dict))) and not _defaults(some):
-        return []
+        return _few_missed(some)
     # The text in which most of these searches failed shows best what the script has not thought of.
     count = {}
     for pattern, (_, _, texts, *_) in some.items():
@@ -436,6 +460,18 @@ def _partly():
         return []
     texts = len(set.intersection(*(set(some[p][2]) for p in patterns)))
     return [f"Some values stayed empty or 0. {_shown(pattern)} found nothing in {texts} text{"s" if texts > 1 else ""}. The closest line in one of them is: {line!r}. Fit the pattern to that form too, so that no value is missing."]
+
+
+def _few_missed(some):
+    """The pattern fits most of the documents. Those that it does not fit are missing from the result without a word."""
+    for pattern, (times, _, texts, *_) in some.items():
+        whole = [t for t in dict.fromkeys(texts) if t.count("\n") >= 3]
+        if times < 4 or not whole or len(whole) < len(set(texts)) or len(whole) > times * 0.4:
+            continue
+        alike = _alike(pattern, whole)
+        if alike:
+            return [f"{_shown(pattern)} found nothing in {len(whole)} of {times} texts, so they are missing from the result. The same kind of value stands there in other words: {' / '.join(map(repr, alike))}. Make the pattern fit these too, and print how many texts gave a value."]
+    return []
 
 
 def _group(pattern):

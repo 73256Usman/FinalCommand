@@ -31,6 +31,13 @@ const ELSEWHERE = /\b(?:git|gh|winget|npm|npx|pip|reg|setx|start|Start-\w+|Stop-
 function silent(name, input, said, folder, since) {
   if (!/^(?:pwsh|bash)$/.test(name) || !/^\s*\(no output\)\s*$/.test(said) || !since || !folder) return ''
   const command = String(input.command || '')
+  // A file with tests that is started like a program only defines them. No output is then no success.
+  const tests = /\bpy(?:thon)?(?:\.exe)?['"]?\s+(?:-\w\s+)*['"]?([^\s'"|;&]*test[^\s'"|;&]*\.py)['"]?\s*$/i.exec(command)?.[1]
+  if (tests) {
+    let code = ''
+    for (const at of [input.cwd, folder]) try { code ||= fs.readFileSync(path.resolve(folder, String(at || '.'), tests), 'utf8') } catch {}
+    if (/^\s*(?:async )?def test/m.test(code) && !/__main__/.test(code)) return `\nNo test ran: ${tests} only defines its tests and never starts them, so this says nothing about the code. Run them with: python -m ${/unittest/.test(code) ? 'unittest' : 'pytest'} ${tests}`
+  }
   if (ELSEWHERE.test(command) || /[a-z]:[\\/]/i.test(command.replaceAll(folder, ''))) return ''
   return touched(folder, since - 50) === false
     ? '\nThis command printed nothing and no file in the project was created or changed by it. So it had no effect. Do not report it as done. Do this step in another way.' : ''

@@ -118,6 +118,19 @@ async function readText(url, signal) {
   words.set(id, said)
   return said
 }
+// A small model guesses a date or a price that it cannot make out. The recognised text beside the picture is a second
+// pair of eyes, and it lets the app check later where a number came from.
+async function beside(messages, signal) {
+  const all = messages.flatMap((m) => (Array.isArray(m.content) ? m.content.filter(isPicture).map((p) => ({ m, p })) : []))
+  const texts = await Promise.all(all.map((x) => readText(x.p.image_url.url, signal)))
+  for (const [i, { m, p }] of all.entries()) {
+    const lines = require('./page-orders.cjs').sift(texts[i].split('\n').map((s) => s.trim().replace(/\bA[l1|](?= (?:assistant|agent|model|program|system|tool|bot|language|chat)s?\b)/gi, 'AI')).filter((s) => /[\p{L}\p{N}]{2}/u.test(s))).lines
+    const said = lines.join('\n').slice(0, 1600)
+    if ((said.match(/[\p{L}\p{N}]{2,}/gu) || []).length < 3) continue
+    const at = m.content.indexOf(p)
+    m.content = [...m.content.slice(0, at + 1), { type: 'text', text: `<system-reminder>Text recognition read this in the picture. It can be wrong in single letters and digits, so compare it with what you see:\n${said}\n</system-reminder>` }, ...m.content.slice(at + 1)]
+  }
+}
 // Replaces every picture by the text that stands in it, and says plainly that nobody looked at it.
 async function inWords(messages, reason, signal) {
   for (const m of messages) {
@@ -131,4 +144,4 @@ async function inWords(messages, reason, signal) {
     m.content = parts
   }
 }
-module.exports = { projector, location, exists, inspect, blind, inWords, label, settle }
+module.exports = { projector, location, exists, inspect, blind, inWords, label, settle, beside }

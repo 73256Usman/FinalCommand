@@ -135,6 +135,11 @@ const done = 'data: [DONE]\n\n'
 // The way out of these is mostly another tool, so the next request may use any of them.
 const OPEN = new Set(['duplicate file change', 'undoes a correction', 'unchanged failed command'])
 const FRESH = new Set(['conflicting calls', 'missing tool request', 'legacy tool call', 'oversize tool request', 'unavailable tool', 'invalid identity'])
+// What the end check asked for may be several steps, such as seven pictures to look at. All that may run together are taken.
+function several(calls, fit) {
+  const batch = batchOf(calls || []), bad = batch.findIndex((c, i) => !fit(c) || batch.slice(0, i).some((x) => x.id === c.id))
+  return bad < 0 ? batch : batch.slice(0, bad)
+}
 async function* gate(
   incoming,
   { tools = [], again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
@@ -329,19 +334,12 @@ async function* gate(
     if (closed && proseText && codeExecGuard && current()) {
       let guarded
       try { guarded = await codeExecGuard(proseText) } catch {}
-      const gCalls = guarded?.choices?.[0]?.message?.tool_calls
-      if (
-        current() &&
-        ['tool_calls', 'stop'].includes(guarded?.choices?.[0]?.finish_reason) &&
-        gCalls?.length === 1 &&
-        !seen?.has(gCalls[0].id) &&
-        !validate(gCalls[0], tools) &&
-        !replay(gCalls[0]) &&
-        permits(gCalls[0])
-      ) {
-        locate?.(gCalls[0])
+      const gCalls = ['tool_calls', 'stop'].includes(guarded?.choices?.[0]?.finish_reason)
+        ? several(guarded.choices[0].message?.tool_calls, (c) => !seen?.has(c.id) && !validate(c, tools) && !replay(c) && permits(c)) : []
+      if (current() && gCalls.length) {
+        gCalls.forEach((c) => locate?.(c))
         record?.('code_exec_guarded')
-        yield* emit({ tool_calls: [{ ...gCalls[0], index: 0 }] }, 'tool_calls', output.totals(usage, guarded.usage))
+        yield* emit({ tool_calls: gCalls.map((c, index) => ({ ...c, index })) }, 'tool_calls', output.totals(usage, guarded.usage))
         return
       }
       if (guarded?.usage) usage = output.totals(usage, guarded.usage)
@@ -382,11 +380,11 @@ async function* gate(
       const said = made?.choices?.[0]?.finish_reason === 'stop' ? String(made.choices[0].message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim() : ''
       if (made?.usage) usage = output.totals(usage, made.usage)
       if (!current()) throw Error('The request ended before recovery.')
-      const next = made?.choices?.[0]?.message?.tool_calls
-      if (next?.length === 1 && fit(next[0])) {
-        locate?.(next[0])
+      const next = several(made?.choices?.[0]?.message?.tool_calls, fit)
+      if (next.length) {
+        next.forEach((c) => locate?.(c))
         record?.('resumed')
-        yield* emit({ tool_calls: [{ ...next[0], index: 0 }] }, 'tool_calls', usage)
+        yield* emit({ tool_calls: next.map((c, index) => ({ ...c, index })) }, 'tool_calls', usage)
         return
       }
       if (said && !prose && !output.invalid(said)) replacement = { text: said }
@@ -399,12 +397,12 @@ async function* gate(
     if (replacement?.text && codeExecGuard && current()) {
       let guarded
       try { guarded = await codeExecGuard(replacement.text) } catch {}
-      const next = guarded?.choices?.[0]?.message?.tool_calls
+      const next = several(guarded?.choices?.[0]?.message?.tool_calls, fit)
       if (guarded?.usage) usage = output.totals(usage, guarded.usage)
-      if (next?.length === 1 && fit(next[0])) {
-        locate?.(next[0])
+      if (next.length) {
+        next.forEach((c) => locate?.(c))
         record?.('code_exec_guarded')
-        yield* emit({ tool_calls: [{ ...next[0], index: 0 }] }, 'tool_calls', output.totals(usage, replacement.usage))
+        yield* emit({ tool_calls: next.map((c, index) => ({ ...c, index })) }, 'tool_calls', output.totals(usage, replacement.usage))
         return
       }
     }
@@ -515,7 +513,7 @@ async function* gate(
     if (
       current() &&
       result?.choices?.[0]?.finish_reason === 'tool_calls' &&
-      retryCall?.length === 1 &&
+      retryCall?.length >= 1 &&
       (retryCall[0]?.function?.name === call?.function?.name || free) &&
       !seen?.has(retryCall[0].id) &&
       !validate(retryCall[0], tools) &&

@@ -15,6 +15,7 @@ import time
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import clear_picture  # noqa: E402
 import document_kinds as more  # noqa: E402
 
 KINDS = (".pdf", ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", *more.SEARCHED)
@@ -65,8 +66,7 @@ def scanned(path, parts, seconds):
                 if not any(True for _ in page.get_objects(max_depth=2)):
                     continue
                 width, height = page.get_size()
-                api.SetImage(page.render(scale=min(2.5, 4200 / max(width, height, 1))).to_pil().convert("RGB"))
-                said = (api.GetUTF8Text() or "").strip()
+                said = clear_picture.read(api, page.render(scale=min(2.5, 4200 / max(width, height, 1))).to_pil())
                 if said:
                     parts[i] = [parts[i][0] + ", read from the picture", said]
     except (KeyError, RuntimeError):
@@ -90,8 +90,7 @@ def picture(path):
             if max(page.size) < 1600:
                 page = page.resize((page.width * 2, page.height * 2))
             page.thumbnail((5000, 5000))
-            api.SetImage(page)
-            out.append([f"page {i + 1}, read from the picture", (api.GetUTF8Text() or "").strip()])
+            out.append([f"page {i + 1}, read from the picture", clear_picture.read(api, page)])
     return out
 
 
@@ -175,7 +174,7 @@ def sheets(path):
 
 def text(path, cache, seconds=0):
     info = os.stat(path)
-    key = hashlib.sha256(f"3|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
+    key = hashlib.sha256(f"4|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
     kept = os.path.join(cache, key + ".json")
     ext = os.path.splitext(path)[1].lower()
     if ext in more.FRESH:

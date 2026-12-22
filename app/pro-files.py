@@ -47,6 +47,10 @@ def ocr(p, page):
     with tesserocr.PyTessBaseAPI(path=os.environ['TESSDATA_PREFIX'],lang='eng',psm=tesserocr.PSM.AUTO) as api:
         api.SetImage(image)
         text = (api.GetUTF8Text() or '').strip()
+        if api.MeanTextConf() < 86:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import clear_picture
+            text = clear_picture.read(api, image)
         if not text:
             api.SetPageSegMode(tesserocr.PSM.SPARSE_TEXT)
             api.SetImage(image)

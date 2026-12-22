@@ -101,6 +101,16 @@ function headed(head, rows) {
   if (like >= 0 && rows.length > 1) return `has a row of column names among its data (row ${like + 1}: ${few(rows[like].map((v) => String(v ?? '').slice(0, 30)), 6)}): one source has its own line with names there, so take that line as the header of that source and read its columns by name`
   return at < 0 ? '' : `has a row of column names among its data (row ${at + 1}: ${few(rows[at].map((v) => String(v ?? '').slice(0, 30)), 6)}): in one source the names stand further down, so take that line as the header there and read its columns by name`
 }
+// "One page for each speaker", and the file has a single page.
+function onePage(file, ext, about) {
+  if (!/^(?:pdf|pptx)$/.test(ext)) return ''
+  const thing = ext === 'pdf' ? 'page' : 'slide'
+  const wants = new RegExp(`\\b(?:one|a|own|separate|single) ${thing} (?:per|for each|for every|each for) (?:of the )?((?:[\\w-]+ ?){1,3})|\\beach ((?:[\\w-]+ ){1,3}?)(?:gets |has |goes |stands |starts )?(?:on |with )?(?:a|an|its|their|one) (?:own|new|separate) ${thing}\\b`, 'i').exec(about)
+  if (!wants) return ''
+  const raw = fs.readFileSync(file, 'latin1')
+  const n = ext === 'pdf' ? (raw.match(/\/Type\s*\/Page(?![\w])/g) || []).length : new Set(raw.match(/ppt\/slides\/slide\d+\.xml/g) || []).size
+  return n === 1 ? `has only 1 ${thing}, but the request wants one ${thing} for each ${(wants[1] || wants[2]).trim().split(/\s+(?:with|and|in|that|the|on|of|showing)\b/)[0]}: start a new ${thing} for every one of them` : ''
+}
 // Bytes of a document that were read as if they were text.
 const GARBLED = /\uFFFD|[\x00-\x08\x0e-\x1a\x1c-\x1f]|\\(?:rtf1|pard?|fonttbl|ansicpg)\b|word\/document\.xml|PK\x03\x04/g
 function garbled(value) {
@@ -138,6 +148,9 @@ function shifted(head, rows) {
 function marked(name, values) {
   const all = values.map((v) => String(v ?? '').trim()).filter(Boolean)
   if (all.length < 3 || all.length < values.length * 0.8) return ''
+  // "row 77: Anya Abbott" is how a reader shows a table. The place in front is none of its data.
+  const places = all.filter((v) => /^(?:row|line|page|cell|sheet) \d+: \S/i.test(v))
+  if (places.length >= 3 && places.length >= all.length * 0.5 && new Set(places.map((v) => v.split(':')[0])).size > places.length * 0.8) return `has the place in the source before the value of ${name} (${few(places.slice(0, 2), 2)}): keep only what stands after the colon, best by reading the file itself with csv or openpyxl`
   const heads = all.filter((v) => /^#{1,6} \S/.test(v))
   if (heads.length >= 3 && heads.length >= all.length * 0.25) return `has the heading mark "${heads[0].match(/^#+ /)[0]}" before ${heads.length === all.length ? 'every' : `${heads.length} of ${all.length} values of`} ${name}: leave the mark out`
   if (/^(?:id|key|code|number|no|title|name|speaker|author)$/i.test(name) && all.every((v) => /^[^\s/\\]+\.(?:odt|rtf|docx?|pdf|txt|md|xlsx?|csv|json|html?|png|jpe?g)$/i.test(v)) && new Set(all.map((v) => v.split('.').at(-1).toLowerCase())).size > 1)
@@ -228,6 +241,8 @@ function defects(file, { about = '', twin = '', asked = about, part = about } = 
         if (!BLANK.test(about) && head.length > 1) out.push(...gaps(head, rest, 0, asked, part))
       }
     }
+    const single = onePage(file, ext, part)
+    if (single) out.push(single)
     if (ext === 'xlsx' && twin) {
       const was = book(twin), now = book(file)
       if (was && now) {

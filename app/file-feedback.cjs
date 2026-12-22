@@ -42,11 +42,11 @@ function repeats(messages, state) {
   const errors = new Map()
   const found = new Map()
   const went = new Map()
-  const edits = new Map()
+  const edits = new Map(), scripts = new Map()
   // After a change to a file the same step is a new test, whether it failed or went well before.
   const changed = (own) => { for (const map of [seen, errors, went]) for (const k of map.keys()) if (k !== own) map.delete(k) }
   for (const m of messages) {
-    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { seen.clear(); errors.clear(); went.clear(); edits.clear() }
+    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { seen.clear(); errors.clear(); went.clear(); edits.clear(); scripts.clear() }
     const f = m.role === 'tool' && calls.get(m.tool_call_id)
     if (!f) continue
     const value = text(m) || ''
@@ -59,7 +59,18 @@ function repeats(messages, state) {
         edits.set(f.arguments, times)
         if (f.name === 'edit' && times > 1) found.set(m, `\n\nThis very change was already made before and taken back since (${times} times now). Going back and forth between two versions solves nothing: the cause lies in another place, so look for it there.`)
       }
-      if (!/^(?:run_python|pwsh|bash)$/.test(f.name)) continue
+      if (!/^(?:run_python|pwsh|bash)$/.test(f.name)) {
+        // Which scripts wrote this file before it was corrected by hand.
+        if (/^(?:write|edit)$/.test(f.name)) for (const s of scripts.values()) if (s.files.some((x) => f.arguments.includes(x))) s.hand = s.files.find((x) => f.arguments.includes(x))
+        continue
+      }
+      const files = [...value.matchAll(/"(?:created|changed) ([^"\\(]+?)(?: \([^"]*)?"/g)].map((x) => x[1].split(/[\\/]/).at(-1)).filter((x) => x.length > 3)
+      if (files.length) {
+        const old = scripts.get(f.arguments)
+        if (old?.hand && files.includes(old.hand)) found.set(m, `\n\nThis script already wrote ${old.hand} before, and you corrected that file by hand afterwards. Your correction is gone now, because the script wrote the old values again. Put the correction into the script itself, or make it once more and do not run this script again.`)
+        scripts.set(f.arguments, { files, hand: '' })
+        if (old?.hand && found.has(m)) continue
+      }
       const key = f.name + f.arguments, said = value.replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '')
       const last = went.get(key)
       if (last?.said === said) {

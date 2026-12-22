@@ -36,12 +36,14 @@ function calls(m) {
 const FILES = new Set(['Read', 'Wrote', 'Edited', 'Could not write', 'Could not edit'])
 const failed = (m, said) => !!m.isError || /^Error\b/.test(said) || /\[exit code: (?!0\])-?\d+\]/.test(said.slice(-300)) || /"(?:error|exit_code|exitCode)":\s*(?:"[^"]|[1-9])/.test(said.slice(0, 400))
 
+// Tools that show what is in one file. A picture that was looked at counts as read like any text.
+const OPENS = new Set(['read', 'read_image', 'read_document', 'inspect_table'])
 // One short line for the record of finished steps: the group it belongs to and what it was about.
 function step(call, bad) {
   const a = call.args
   const file = a.file_path || a.path || a.file
   const range = a.offset || a.limit ? ` (from line ${a.offset || 1}${a.limit ? `, ${a.limit} lines` : ''})` : ''
-  if (call.name === 'read' && file) return bad ? null : ['Read', line(file, 160) + range]
+  if (OPENS.has(call.name) && file) return bad ? null : ['Read', line(file, 160) + range]
   if (call.name === 'write' && file) return [bad ? 'Could not write' : 'Wrote', line(file, 160)]
   if (call.name === 'edit' && file) return [bad ? 'Could not edit' : 'Edited', line(file, 160)]
   if (['glob', 'grep', 'todo_write', 'more_tools', 'job_list'].includes(call.name)) return null
@@ -85,7 +87,7 @@ function parse(old, state) {
   }
 }
 function collect(messages, request) {
-  const state = { notes: [], record: new Map(), facts: new Set(), todo: [], full: '', items: [], listed: new Set() }
+  const state = { notes: [], record: new Map(), facts: new Set(), todo: [], full: '', items: [], listed: new Set(), scripts: [] }
   const open = new Map(), latest = new Map()
   for (const m of messages) {
     if (m.role === 'system') continue
@@ -114,6 +116,7 @@ function collect(messages, request) {
     const did = step(c, bad)
     if (did) add(state.record, ...did)
     if (c.name === 'todo_write' || c.name === 'more_tools') continue
+    if (!bad && /^(?:run_python|pwsh|bash|doc_analytics)$/.test(c.name)) state.scripts.push(JSON.stringify(c.args).replace(/\\+/g, '/').toLowerCase())
     if (c.name === 'glob' && !bad) {
       const found = said.split('\n').map((s) => s.trim().replaceAll('\\', '/')).filter((s) => /^[^<>|*?"]+\.\w{1,8}$/.test(s))
       if (found.length <= 300) for (const f of found) state.listed.add(f)
@@ -139,7 +142,13 @@ function collect(messages, request) {
 function unread(state) {
   const plain = (s) => s.replaceAll('\\', '/').replace(/^\.?\//, '').toLowerCase()
   const seen = ['Read', 'Wrote', 'Edited'].flatMap((g) => state.record.get(g) || []).map(plain)
-  return [...state.listed].filter((f) => !seen.some((s) => s === plain(f) || s.endsWith('/' + plain(f)) || plain(f).endsWith('/' + s)))
+  // A script opens files by their names, or all of one kind in a folder.
+  const walks = state.scripts.filter((s) => /glob\(|listdir|scandir|iterdir|walk\(|get-childitem|\bgci\b|\bls\b/.test(s) && /open\(|read_text|read_bytes|text\(|parts\(|read_csv|load_|get-content|\bcat\b/.test(s))
+  const script = (f) => {
+    const [name, folder] = plain(f).split('/').reverse(), kind = name.split('.').at(-1)
+    return state.scripts.some((s) => s.includes(name)) || walks.some((s) => (!folder || s.includes(folder)) && (s.includes('.' + kind) || !/\*\.\w|endswith|\.suffix/.test(s)))
+  }
+  return [...state.listed].filter((f) => !script(f) && !seen.some((s) => s === plain(f) || s.endsWith('/' + plain(f)) || plain(f).endsWith('/' + s)))
 }
 function parts(items, size) {
   const out = []
@@ -312,4 +321,4 @@ async function compact(messages, { request = '', capacity = 32768, ask, keep = (
     ...(record.length && request.trim() ? [FOR + JSON.stringify(opening(request))] : []),
   ].join('\n')
 }
-module.exports = { onlyListed, neverOpened, take, clean, compact, collect, parts, show, grounded, progress }
+module.exports = { onlyListed, neverOpened, unread, take, clean, compact, collect, parts, show, grounded, progress }

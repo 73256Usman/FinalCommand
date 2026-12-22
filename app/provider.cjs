@@ -764,7 +764,10 @@ class Bridge {
         await vision.settle(body.messages, { done: (this.worded ||= new Set()), more, signal })
         images = vision.inspect(body.messages)
       }
-      if (images.count) await settlePictures(false)
+      if (images.count) {
+        await settlePictures(false)
+        await vision.beside(body.messages, signal)
+      }
       o.vision = images.count > 0
       o.allowResize = !compress && this.active === 1 && frame?.step === 1 && this.turns.size <= 1
       // A long chat may outgrow the context that fitted when the model started.
