@@ -6,7 +6,7 @@ const LINK = /https?:\/\/[^\s<>"'`)\]]+|(?<![\w@./:-])(?:localhost|127\.0\.0\.1)
 // Something has to happen on the page, or its look and behaviour is the question.
 const TOUCH = /\b(?:book|reserve|order|buy|add|put|cart|basket|checkout|fill|sign(?:ed)? ?(?:in|up|out)?|log ?(?:in|on|out)|click|tap|press|buttons?|menu|type|submit|register|apply|upload|select|choose|vote|play|test|try|broken|looks?|layout|design|phones?|mobile|tablet|responsive|works?|working|screenshots?|forms?|portal|dashboard|(?:in|from|on|to|of) my|my (?:\w+ )?(?:account|orders?|invoices?|bills?|balance|profile|settings|messages|inbox))\b/i
 // Work on the server or its files, or a question about how something is done.
-const OTHER = /\b(?:download|clone|install|curl|wget|git|repo(?:sitory)?|api|endpoint|json|headers?|requests?|status code|scan|nmap|ping|ports?|pentest\w*|vuln\w*|exploit\w*|fuzz\w*|sqli|xss|security|audit|scraper?|script|code|program|function|how (?:do|can|would|should) (?:i|you|we|one))\b/i
+const OTHER = /\b(?:download|clone|install|curl|wget|git|repo(?:sitory)?|api|endpoint|json|headers?|(?:http|https|get|post|web|network|api) requests?|status code|scan|nmap|ping|(?:open|scan|tcp|udp|which) ports?|port \d+|pentest\w*|vuln\w*|exploit\w*|fuzz\w*|sqli|xss|security (?:audit|check|test|scan|holes?|headers?)|audit|scraper?|scripts?|(?:source|html|css|js|javascript|python|the site'?s|write|the) code (?:of|for|behind)|(?:source|html|css|js) code|write (?:a|me|some) \w+|how (?:do|can|would|should) (?:i|you|we|one))\b/i
 const DATA = /\.(?:zip|7z|rar|gz|tgz|exe|msi|iso|dmg|gguf|bin|pdf|docx?|xlsx?|pptx?|csv|json|xml|txt|md|png|jpe?g|gif|webp|svg|mp[34]|wav|git)(?:[?#]|$)/i
 
 // A part of the page fails, or the page has to be tried out. "My order came broken" is no such request.
@@ -52,8 +52,10 @@ function redirect(call, ask, tools) {
   if (!tools.has('web_browser') || (name !== 'web_fetch' && name !== 'research_web')) return false
   let args
   try { args = JSON.parse(call.function.arguments) } catch { return false }
-  if (name === 'research_web' && args.action !== 'fetch_url') return false
-  const u = parse(String(args.url || args.query || ''))
+  // A search for the address that the person gave means that page.
+  const inside = name === 'research_web' && args.action !== 'fetch_url' && links(String(args.query || ''))
+  if (inside && !(inside.length === 1 && links(ask).some((l) => l.href === inside[0].href))) return false
+  const u = inside ? inside[0] : parse(String(args.url || args.query || ''))
   if (!u || !(local(u) || links(ask).some((l) => l.host === u.host)) || !browser(u, ask)) return false
   call.function = { ...call.function, name: 'web_browser', arguments: JSON.stringify({ action: 'open', url: u.href, ...(WHOLE.test(around(ask)) && { all: true }) }) }
   return true

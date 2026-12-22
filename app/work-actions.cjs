@@ -26,7 +26,7 @@ function handler(services) {
     backup,
     available,
   } = services
-  const act = async ({ sid, name, args, intent: i, current }) => {
+  const act = async ({ sid, name, args, intent: i, current, decide }) => {
     const ensure = async () => {
       if (!current()) throw Error('The request ended before the action could start. No changes were made.')
       if (!available()) throw Error('Another operation is in progress. Wait for it to finish, then retry.')
@@ -104,6 +104,7 @@ function handler(services) {
         sid,
         full: i?.fileAccess === 'full',
         want: String(i?.text || ''),
+        decide,
         ask,
         current,
         folder: services.project?.(sid)?.folder || '',

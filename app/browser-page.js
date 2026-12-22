@@ -60,10 +60,30 @@
     const own = /^(?:INPUT|SELECT|TEXTAREA)$/.test(e.tagName) || e.isContentEditable
       ? [...(e.labels || [])].map(label).join(' ') || e.placeholder || (/^(?:submit|button|reset)$/.test(e.type) ? e.value : '') || e.name
       : e.innerText || e.querySelector('img[alt]')?.alt || e.querySelector('svg title')?.textContent
-    return cut(clean(e.getAttribute('aria-label') || said || own || e.title || e.alt), 110)
+    // A star or a cross alone says nothing. The note that a person sees over it does.
+    const sign = clean(own), told = e.getAttribute('aria-label') || said
+    return cut(clean(told || (e.title && !/[\p{L}\p{N}]/u.test(sign) ? e.title : own) || e.title || e.alt), 110)
+  }
+  // Many buttons can carry the same word. Then the row it stands in tells which one it is.
+  let twins = null
+  const alike = () => {
+    if (twins) return twins
+    twins = new Map()
+    for (const e of document.querySelectorAll('button,a,input,select,textarea,[role=button],[role=link],[role=checkbox],[onclick]')) if (kind(e) && seen(e)) { const k = kind(e) + name(e); twins.set(k, (twins.get(k) || 0) + 1) }
+    setTimeout(() => (twins = null), 0)
+    return twins
+  }
+  const place = (e, k) => {
+    const own = name(e)
+    if (k === 'radio' || (alike().get(k + own) || 0) < 2) return ''
+    for (let p = e.parentElement, i = 0; p && p !== document.body && i < 7; p = p.parentElement, i++) {
+      const t = clean([...p.querySelectorAll('button,[role=button],select')].reduce((s, b) => s.replace(clean(b.innerText) || '\u0000', ' '), clean(p.innerText)))
+      if (t && t.toLowerCase() !== own.toLowerCase()) return [...p.querySelectorAll(e.tagName)].filter((x) => x !== e && kind(x) === k && name(x) === own).length ? '' : ` for "${cut(t, 60)}"`
+    }
+    return ''
   }
   const about = (e, k) => {
-    let s = `[${id(e)}] ${k} "${name(e)}"`
+    let s = `[${id(e)}] ${k} "${name(e)}"${place(e, k)}`
     if (k === 'field') s += secret(e) ? (e.value ? ' (private, filled in)' : ' (private, only the person fills this in)') : ` = "${cut(clean(e.isContentEditable ? e.innerText : e.value), 90)}"`
     if (k === 'choice' && e.options) s += ` = "${clean(e.selectedOptions[0]?.text)}" of ${e.options.length}: ${cut([...e.options].slice(0, 60).map(option).join(' | '), 900)}`
     if (['checkbox', 'radio', 'switch'].includes(k)) s += (e.checked ?? e.getAttribute('aria-checked') === 'true') ? ' (on)' : ' (off)'
@@ -118,6 +138,16 @@
     }
     walk(over || document.body || document.documentElement)
     end()
+    // What stands behind the other tabs of a page is there already, only not shown.
+    if (!over) for (const l of document.querySelectorAll('[role=tablist]')) {
+      const tabs = [...l.querySelectorAll('[role=tab]')], panels = [...document.querySelectorAll('[role=tabpanel]')]
+      if (!seen(l) || !panels.length) continue
+      tabs.forEach((t, i) => {
+        const p = (t.getAttribute('aria-controls') && document.getElementById(t.getAttribute('aria-controls'))) || panels.find((x) => t.id && x.getAttribute('aria-labelledby') === t.id) || (panels.length === tabs.length ? panels[i] : null)
+        const said = p && !seen(p) ? clean(p.textContent) : ''
+        if (said) out.push(`(behind the tab "${name(t)}") ${cut(said, 900)}`)
+      })
+    }
     return { over: !!over, lines: out.filter((l, i) => l !== out[i - 1] && /[^\s|\-#]/.test(l)) }
   }
   const find = (n) => {
@@ -217,8 +247,19 @@
     },
     choose(n, want) {
       const e = find(n)
+      const w = clean(want).toLowerCase()
+      // A choice made of round buttons or boxes is chosen by pressing the right one.
+      if (e && ['radio', 'checkbox', 'switch'].includes(kind(e))) {
+        const group = e.type === 'radio' && e.name ? [...(e.form || document).querySelectorAll('input[type=radio]')].filter((x) => x.name === e.name) : [e]
+        const hit = group.find((x) => name(x).toLowerCase() === w) || group.find((x) => w && name(x).toLowerCase().includes(w)) || (group.length === 1 || !w || /^(?:on|yes|true|1|x|checked)$/.test(w) ? e : null)
+        if (!hit) return { error: 'no such choice', choices: group.map(name) }
+        const on = hit.checked ?? hit.getAttribute('aria-checked') === 'true'
+        // Without a word a box is switched over, as a click would do.
+        const off = /^(?:off|no|false|0|unchecked|none)$/.test(w) || (!w && on && hit.type !== 'radio')
+        return { press: on === off ? id(hit) : 0, chosen: name(hit) + (off ? ' (off)' : ' (on)') }
+      }
       if (!e?.options) return { error: e ? 'no list' : 'gone' }
-      const w = clean(want).toLowerCase(), all = [...e.options]
+      const all = [...e.options]
       const o = all.find((x) => clean(x.text).toLowerCase() === w || x.value.toLowerCase() === w) || all.filter((x) => clean(x.text).toLowerCase().includes(w))
       const hit = Array.isArray(o) ? (o.length === 1 ? o[0] : null) : o
       if (!hit) return { error: 'no such choice', choices: all.slice(0, 40).map(option) }
@@ -228,6 +269,8 @@
       e.dispatchEvent(new Event('change', { bubbles: true }))
       return { chosen: clean(hit.text) }
     },
+    what: (n) => { const e = find(n); return e && { kind: kind(e), name: name(e) || kind(e), typed: kind(e) === 'choice' && !e.options && e.isContentEditable } },
+    now: (n) => { const e = find(n), k = e && kind(e); return !e ? 'gone' : secret(e) ? '(private)' : k === 'radio' || k === 'checkbox' || k === 'switch' ? ((e.checked ?? e.getAttribute('aria-checked') === 'true') ? 'on' : 'off') : '"' + cut(clean(e.options ? e.selectedOptions[0]?.text : e.isContentEditable ? e.innerText : e.value), 90) + '"' },
     value: (n) => { const e = find(n); return e && !secret(e) ? clean(e.isContentEditable ? e.innerText : e.value) : null },
     scroll(to) {
       const box = [document.scrollingElement, ...document.querySelectorAll('main,[role=main],div,section')].filter((e) => e && e.scrollHeight > e.clientHeight + 40 && (e === document.scrollingElement || /auto|scroll/.test(getComputedStyle(e).overflowY))).sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0] || document.scrollingElement
@@ -250,6 +293,69 @@
         const k = kind(e), v = k === 'checkbox' ? (e.checked ? 'on' : 'off') : secret(e) ? (e.value ? '(private)' : '') : k === 'choice' ? (e.value ? clean(e.selectedOptions?.[0]?.text) : '') : clean(e.value)
         return { name: name(e) || k, value: cut(v, 120), empty: !v }
       })
+    },
+    // What a person would look over once more before pressing the button: everything that is empty, open or ticked.
+    before(n) {
+      const f = find(n)?.form
+      if (!f) return null
+      const all = [...f.elements].filter((e) => kind(e) && kind(e) !== 'button' && !e.disabled && seen(e))
+      if (all.length < 2 || all.some(secret)) return null
+      const rows = [], done = new Set()
+      let open = 0
+      for (const e of all) {
+        const k = kind(e), need = e.required ? ', required' : ''
+        if (k === 'radio') {
+          if (done.has(e.name)) continue
+          done.add(e.name)
+          const g = all.filter((x) => x.type === 'radio' && x.name === e.name), on = g.find((x) => x.checked)
+          if (!on) open++
+          rows.push(`${clean(e.closest('fieldset')?.querySelector('legend')?.innerText) || e.name}: ${on ? name(on) : 'NOTHING CHOSEN' + need + ', possible: ' + g.map((x) => `[${id(x)}] ${name(x)}`).join(' | ')}`)
+        } else if (k === 'checkbox' || k === 'switch') { open++; rows.push(`[${id(e)}] ${name(e)}: ${(e.checked ?? e.getAttribute('aria-checked') === 'true') ? 'on' + (e.checked && e.defaultChecked ? ' (the page had ticked this by itself; if the person does not want it, choose it with text "off")' : '') : 'off'}`) }
+        else {
+          const v = k === 'choice' ? (e.value ? clean(e.selectedOptions?.[0]?.text) : '') : k === 'file' ? [...e.files].map((x) => x.name).join(', ') : clean(e.isContentEditable ? e.innerText : e.value)
+          if (!v) open++
+          rows.push(`[${id(e)}] ${name(e) || k}: ${v ? '"' + cut(v, 90) + '"' : 'EMPTY' + need}`)
+        }
+      }
+      return open ? rows.slice(0, 40) : null
+    },
+    // Boxes and open choices of a form that nobody has decided yet.
+    undecided(n) {
+      const f = find(n)?.form, out = [], done = new Set()
+      for (const e of f ? f.elements : []) {
+        const k = kind(e)
+        if (e.disabled || !k || !seen(e) || secret(e)) continue
+        if (k === 'checkbox') { if (e.checked === e.defaultChecked) out.push({ n: id(e), kind: 'box', name: cut(name(e), 160), now: e.checked ? 'on' : 'off' }) }
+        else if (k === 'radio' && !done.has(e.name)) {
+          done.add(e.name)
+          const g = [...f.elements].filter((x) => x.type === 'radio' && x.name === e.name && !x.disabled && seen(x))
+          if (!g.some((x) => x.checked)) out.push({ n: id(e), kind: 'one', name: cut(clean(e.closest('fieldset')?.querySelector('legend')?.innerText) || e.name, 100), of: g.slice(0, 20).map((x) => cut(name(x), 80)) })
+        } else if (e.tagName === 'SELECT' && !e.value && !e.multiple) out.push({ n: id(e), kind: 'one', name: cut(name(e), 100), of: [...e.options].filter((o) => o.value && !o.disabled).slice(0, 40).map((o) => cut(clean(o.text), 80)) })
+      }
+      return out.filter((x) => x.kind === 'box' || (x.of.length && new Set(x.of).size === x.of.length)).slice(0, 12)
+    },
+    // Open choices for which the request already names the answer.
+    named(n, ask) {
+      const f = find(n)?.form, a = ' ' + clean(ask).toLowerCase().replace(/https?:\S+/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ') + ' ', out = [], done = new Set()
+      const said = (s) => { const w = clean(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); return w.length > 2 && a.includes(' ' + w + ' ') }
+      for (const e of f ? f.elements : []) {
+        if (e.disabled || !seen(e)) continue
+        if (e.tagName === 'SELECT' && !e.value) { const o = [...e.options].filter((x) => x.value && said(x.text)); if (o.length === 1) out.push(`[${id(e)}] ${name(e)}: "${clean(o[0].text)}"`) }
+        if (e.type === 'radio' && !done.has(e.name)) { done.add(e.name); const g = [...f.elements].filter((x) => x.type === 'radio' && x.name === e.name), o = g.filter((x) => said(name(x))); if (!g.some((x) => x.checked) && o.length === 1) out.push(`[${id(o[0])}] "${name(o[0])}"`) }
+      }
+      return out
+    },
+    // What was typed into the other forms of this page. It is lost when the page loads again.
+    others(n) {
+      const f = find(n)?.form
+      window.fcSame = true
+      return !f ? [] : [...document.querySelectorAll('input,select,textarea')].filter((e) => e.form !== f && kind(e) && kind(e) !== 'button' && !secret(e) && seen(e) && (/^(?:checkbox|radio)$/.test(e.type) ? e.checked !== e.defaultChecked : e.tagName === 'SELECT' ? [...e.options].some((o) => o.selected && !o.defaultSelected) && [...e.options].some((o) => o.defaultSelected) : e.value !== e.defaultValue)).slice(0, 12).map((e) => `"${name(e) || kind(e)}"${place(e, kind(e))}: ${/^(?:checkbox|radio)$/.test(e.type) ? (e.checked ? 'on' : 'off') : '"' + cut(clean(e.value), 80) + '"'}`)
+    },
+    // Where Enter would go.
+    active() {
+      let e = document.activeElement
+      while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement
+      return e?.form && e.tagName !== 'TEXTAREA' && !/^(?:search)$/.test(e.type) ? id(e) : 0
     },
     // The button that a filled in form still waits for.
     unsent(n) {

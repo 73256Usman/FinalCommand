@@ -296,6 +296,7 @@ class Bridge {
         args,
         intent: turn.integrationIntent,
         current,
+        decide: (want, open) => require('./form-choices.cjs').decide(this.engine, want, open, this.abort.signal),
       }).catch((e) => ({ error: String(e.message || 'Unavailable').slice(0, 260) }))
       if (name === 'inspect_table' && !turn.integrationIntent.statusOnly) {
         turn.tableAnswer = require('./table-facts.cjs').missing(turn.integrationIntent, answer)
@@ -598,9 +599,7 @@ class Bridge {
                   liveTurn,
                   projects.lookup(this.home, session)?.folder,
                 ))
-      if (mode === 'work' && !guided?.notice && body.messages.at(-1)?.role === 'tool') {
-        // Preserve raw <path>/<type>/<content> XML so project-evidence and KV cache remain intact.
-      }
+      if (mode === 'work') require('./outside.cjs').sift(body.messages)
       const publicPage =
         mode === 'work' &&
         body.stream &&
