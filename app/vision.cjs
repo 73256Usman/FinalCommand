@@ -6,12 +6,43 @@ const projector = {
   sha256: 'd0df2dbaae1bb80c794fc0400fb830d7c0a95159e6883d95b2d169c0a67f3888',
 }
 const location = path.resolve(__dirname, '../models', projector.name)
-function exists() {
+// Models that came with a picture part of their own, by their id.
+const pairs = (dir = path.dirname(location)) => {
   try {
-    return fs.statSync(location).size === projector.size
+    const all = JSON.parse(fs.readFileSync(path.join(dir, 'pictures.json'), 'utf8'))
+    return all && typeof all === 'object' && !Array.isArray(all) ? all : {}
+  } catch {
+    return {}
+  }
+}
+function pair(id, eyes, dir = path.dirname(location)) {
+  const all = { ...pairs(dir) }
+  if (eyes) all[id] = eyes
+  else delete all[id]
+  const tmp = path.join(dir, 'pictures.json.tmp')
+  fs.writeFileSync(tmp, JSON.stringify(all, null, 2) + '\n', { flush: true })
+  fs.renameSync(tmp, path.join(dir, 'pictures.json'))
+}
+const whole = (file, size) => {
+  try {
+    return fs.statSync(file).size === size
   } catch {
     return false
   }
+}
+// The picture part that belongs to this model, or an empty string. The two verified models share one.
+function eyesOf(model) {
+  if (!model) return ''
+  if (require('./model-library.cjs').profile(model)) return whole(location, projector.size) ? location : ''
+  const own = pairs()[model.id]
+  if (!own || !/^mmproj-[a-f0-9]{24}\.gguf$/.test(own.name)) return ''
+  const file = path.join(path.dirname(location), own.name)
+  return whole(file, own.size) ? file : ''
+}
+// With a model: can this one see. Without: can any model here see.
+function exists(model) {
+  if (model) return !!eyesOf(model)
+  return whole(location, projector.size) || Object.values(pairs()).some((p) => typeof p?.name === 'string' && whole(path.join(path.dirname(location), path.basename(p.name)), p.size))
 }
 function inspect(messages) {
   let count = 0
@@ -40,6 +71,8 @@ const PICTURE = /^data:image\/(png|jpe?g|webp|gif|bmp);base64,/i
 function blind(messages, engine) {
   if (!messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url' && PICTURE.test(p.image_url?.url || '')))) return ''
   if (!exists()) return 'the part of the app that looks at pictures is not installed'
+  const model = engine?.state?.loaded && require('./engine.cjs').models.find((m) => m.id === engine.state.quant)
+  if (model && !eyesOf(model)) return 'the model in use cannot look at pictures'
   if (!engine?.state?.vision && require('./engine.cjs').ram() < 2600) return 'the computer has too little free memory for it right now'
   return ''
 }
@@ -144,4 +177,4 @@ async function inWords(messages, reason, signal) {
     m.content = parts
   }
 }
-module.exports = { projector, location, exists, inspect, blind, inWords, label, settle, beside }
+module.exports = { projector, location, exists, eyesOf, pair, pairs, inspect, blind, inWords, label, settle, beside }

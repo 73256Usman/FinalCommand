@@ -347,94 +347,6 @@ function notificationPanel() {
     $('actions').firstChild.disabled = true
   }
 }
-async function manageModels() {
-  try {
-    const pending = $('dialog')
-    const { rows, error } = await api.modelList()
-    if (!pending.open) return
-    const form = rows
-      .map(
-        (r, i) =>
-          '<label class="fcNameRow"><span><b>' +
-          esc(r.base) +
-          '</b><small>' +
-          esc((r.size / 2 ** 30).toFixed(2)) +
-          ' GB · ' +
-          esc(r.installed ? r.hint : 'File missing') +
-          '</small></span><input aria-label="' +
-          esc(r.base) +
-          ' display name" type="text" id="fcName' +
-          i +
-          '" maxlength="30" value="' +
-          esc(r.label) +
-          '" placeholder="' +
-          esc(r.base) +
-          '" autocomplete="off" spellcheck="false"></label>',
-      )
-      .join('')
-    modal(
-      'Manage models',
-      '<div class="alertRows"><p>Give a model any name you like. An empty name brings back the original one.</p><div>' +
-        form +
-        '</div><small>To add a model, choose its GGUF file.</small><small id="fcNameStatus" role="status">' +
-        esc(error || (!rows.length ? 'No models yet.' : '')) +
-        '</small></div>',
-      [
-        btn('Back', null, panelPrefs),
-        btn('Add GGUF', null, async (e) => {
-          const info = $('fcNameStatus'),
-            buttons = [...$('actions').children]
-          if (rows.some((r, i) => $('fcName' + i).value !== r.label)) {
-            info.textContent = 'Save the names first, then add a file.'
-            return
-          }
-          buttons.forEach((b) => (b.disabled = true))
-          info.textContent =
-            'Checking the file. This can take a few minutes.'
-          try {
-            const name = await api.addModel()
-            if (info.isConnected && $('dialog').open) {
-              if (name) {
-                await manageModels()
-                if ($('fcNameStatus'))
-                  $('fcNameStatus').textContent = 'Added ' + name + '. Choose it beside the message box.'
-              } else info.textContent = ''
-            }
-          } catch (e) {
-            info.textContent = err(e)
-          } finally {
-            buttons.forEach((b) => (b.disabled = false))
-          }
-        }),
-        btn(
-          'Save names',
-          null,
-          async (e) => {
-            const b = e.currentTarget,
-              info = $('fcNameStatus')
-            b.disabled = true
-            try {
-              await api.nameModels(rows.map((r, i) => ({ id: r.id, label: $('fcName' + i).value })))
-              if (info.isConnected && $('dialog').open) {
-                panelPrefs()
-                toast('Model names saved')
-              }
-            } catch (e) {
-              info.textContent = err(e)
-            } finally {
-              b.disabled = false
-            }
-          },
-          'primary',
-        ),
-      ],
-    )
-    if (!rows.length || error) $('actions').lastElementChild.disabled = true
-    if (error) $('actions').children[1].disabled = true
-  } catch (e) {
-    toast(err(e))
-  }
-}
 function panelPrefs() {
   modal(
     'Model and device',
@@ -506,7 +418,7 @@ function panelPrefs() {
       btn('Save', 'Check', () => apply(false), 'primary'),
     ],
   )
-  $('fcModels').onclick = manageModels
+  $('fcModels').onclick = () => window.modelWindows.manage()
   // What this PC cannot run safely turns grey, with the reason beside it.
   api.limits().then((no) => {
     for (const key of ['backend', 'margin', 'threads'])
@@ -547,6 +459,7 @@ function panelPrefs() {
 }
 function update(s) {
   window.paintConnections?.(s)
+  window.modelWindows?.update(s)
   const before = state
   state = { ...s.engine, working: s.working }
   conf = s.opts
@@ -593,7 +506,7 @@ function update(s) {
   document.body.dataset.area = s.area
   for (const b of $('areas').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.area === s.area))
   if (d && !s.catalog?.length) {
-    d.textContent = 'There is no model yet. Add one in Manage models.'
+    d.textContent = 'There is no model yet. Open Manage models to add one.'
     return
   }
   if (d && state.error) {
@@ -719,12 +632,41 @@ api.onPanel((which) =>
 $('retry').onclick = () => api.retry()
 let overlayVisible = false
 function updateOverlay() {
-  const open = $('dialog').open
+  const open = $('dialog').open || $('ask').open
   if (open === overlayVisible) return
   overlayVisible = open
   void api.overlay(open)
 }
 $('dialog').addEventListener('close', updateOverlay)
+// Questions from the app, one after the other. Closing one means no.
+const asked = []
+function nextQuestion() {
+  const box = $('ask'), q = asked[0]
+  if (box.open || !q) return
+  $('askTitle').textContent = q.message
+  $('askText').textContent = q.detail || ''
+  $('askYes').textContent = q.label
+  const negative = /^(?:delete|remove|discard|reset|overwrite|force|disconnect|sign out)\b/i.test(q.label)
+  $('askYes').className = negative ? 'danger' : 'primary'
+  box.returnValue = ''
+  box.showModal()
+  $('askNo').focus()
+  updateOverlay()
+}
+$('askNo').onclick = () => $('ask').close('no')
+$('askYes').onclick = (e) => e.isTrusted && $('ask').close('yes')
+$('ask').addEventListener('close', () => {
+  const q = asked.shift()
+  if (q) void api.answer(q.id, $('ask').returnValue === 'yes')
+  if (asked.length) nextQuestion()
+  else updateOverlay()
+})
+api.onAsk((q) => {
+  if (!q.over) return asked.push(q), nextQuestion()
+  const at = asked.findIndex((x) => x.id === q.id)
+  if (at === 0) $('ask').close('no')
+  else if (at > 0) asked.splice(at, 1)
+})
 window.addEventListener('unhandledrejection', (e) => toast(err(e.reason)))
 api.onStatus(update)
 api.init()
@@ -761,6 +703,7 @@ function mini(sym, title, fn) {
 }
 function modal(title, html, actions = []) {
   $('dialog').classList.toggle('models', title === 'Local model')
+  $('dialog').classList.remove('mdWide')
   $('heading').textContent = title
   $('panel').innerHTML = html
   $('actions').replaceChildren(...actions)

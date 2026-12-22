@@ -634,7 +634,7 @@ class Engine {
         }
       }
       if (!choice.model) continue
-      if (o.vision && !profile(choice.model))
+      if (o.vision && !require('./vision.cjs').exists(choice.model))
         throw Error('This model cannot see pictures. Please choose another one.')
       choice.vision = !!o.vision
       if (choice.vision && ram() < 2600)
@@ -720,7 +720,7 @@ class Engine {
       '--offline',
       '--no-ui',
       ...(c.vision
-        ? ['--mmproj', require('./vision.cjs').location, ...(c.eyes === 'card' ? [] : ['--no-mmproj-offload']), '--image-max-tokens', 1024]
+        ? ['--mmproj', require('./vision.cjs').eyesOf(c.model), ...(c.eyes === 'card' ? [] : ['--no-mmproj-offload']), '--image-max-tokens', 1024]
         : ['--no-mmproj']),
       ...(useCleanQwen35 ? ['--chat-template-file', cleanTemplate] : []),
       ...(useCleanQwen35 || caps?.hasThink ? ['--reasoning-format', 'deepseek'] : []),

@@ -126,7 +126,7 @@ function perToken(info, rows) {
   const both = (most(info['attention.key_length']) || embd / heads) + (most(info['attention.value_length']) || embd / heads)
   return own.reduce((sum, n) => sum + (Array.isArray(kv) ? kv[n] || 0 : kv), 0) * both * 1.0625
 }
-const of = (m, root = path.resolve(__dirname, '..')) => (m?.name ? inspect(path.join(root, 'models', m.name)) : null)
+const of = (m, root = path.resolve(__dirname, '..')) => m?.inside || (m?.name ? inspect(path.join(root, 'models', m.name)) : null)
 // Memory in MiB that a model takes when all of it is loaded.
 const resident = (m) => { const w = module.exports.of(m); return w?.disk ? w.resident : (m?.size || 0) / MiB }
 
@@ -166,4 +166,4 @@ function supported(arch, root = path.resolve(__dirname, '..')) {
   const [text] = known.values()
   return !text || text.includes(`\0${arch}\0`)
 }
-module.exports = { inspect, measure, of, resident, layout, parts, supported, PART, forget: () => known.clear() }
+module.exports = { inspect, parse, measure, of, resident, layout, parts, supported, PART, forget: () => known.clear() }

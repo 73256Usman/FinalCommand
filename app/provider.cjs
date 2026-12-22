@@ -492,6 +492,23 @@ class Bridge {
           400,
           'Stopped repeated tool use without progress. Check the last result and files before retrying a smaller step.',
         )
+      // "Install this model" is something the app does itself, also when no model is there to read the request.
+      const fresh = body.messages.at(-1)
+      if (session && !compress && body.stream && this.onModels && fresh?.role === 'user' && currentTurn && !currentTurn.modelsAsked) {
+        currentTurn.modelsAsked = true
+        const own = typeof fresh.content === 'string' ? fresh.content : (fresh.content || []).map((p) => p.text || '').join('\n')
+        const answer = await this.onModels({ sid: session, text: frame?.question || own, full: frame?.access === 'full', signal })
+        if (answer && !signal.aborted && !res.destroyed) {
+          if (!answer.more) {
+            this.stats = { ...this.stats, mode, status: 200, receipt: true, tools: 0 }
+            res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+            return res.end(require('./structured-write.cjs').text(answer.said))
+          }
+          const told = `\n<system-reminder>The app itself has started to install the model ${answer.name}. That part is done, so do not do anything for it. Say in one sentence that it is being installed, then do the rest of the request.</system-reminder>`
+          if (typeof fresh.content === 'string') fresh.content += told
+          else fresh.content.push({ type: 'text', text: told })
+        }
+      }
       const directRead =
         mode === 'work' && !selected && require('./file-access.cjs').focus(body, currentTurn, frame)
       const projects = require('./projects.cjs')
