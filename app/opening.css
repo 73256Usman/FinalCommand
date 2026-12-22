@@ -1,0 +1,160 @@
+/* The opening: the mark draws itself, real steps fill the line, then the mark glides to its place and the chat rises. */
+#splash {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  height: auto !important;
+  padding: 0;
+  overflow: hidden;
+  background: #161617;
+  -webkit-app-region: drag;
+}
+#splash button {
+  -webkit-app-region: no-drag;
+}
+#splash.ready {
+  display: none;
+}
+#splash.ready.leaving {
+  display: flex;
+  background: none;
+  pointer-events: none;
+}
+#splash > * {
+  position: relative;
+}
+#splash.leaving > *:not([hidden]) {
+  visibility: visible;
+}
+#splash #aura {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 44%, #ffffff12, #ffffff05 24%, transparent 46%),
+    linear-gradient(#ffffff13 1px, transparent 1px) 50% 50% / 44px 44px,
+    linear-gradient(90deg, #ffffff13 1px, transparent 1px) 50% 50% / 44px 44px;
+  mask: radial-gradient(circle at 50% 46%, #000, transparent 60%);
+  animation: openFade 1.1s 0.05s ease-out backwards;
+}
+#splash #mark {
+  width: 74px;
+  height: 74px;
+  overflow: visible;
+}
+#mark .line path {
+  fill: none;
+  stroke: #f2f2f4;
+  stroke-width: 7;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation:
+    openDraw 0.78s cubic-bezier(0.6, 0, 0.2, 1) forwards,
+    openGone 0.4s 0.72s ease-out forwards;
+}
+#mark .line path:nth-child(2) {
+  animation-delay: 0.2s, 0.72s;
+}
+#mark .fill {
+  animation: openFade 0.5s 0.5s ease-out backwards;
+}
+#mark .fill path {
+  fill: #c9c9cc;
+}
+#mark .fill .shine {
+  fill: #fff;
+}
+#splash h1#splashTitle {
+  margin: 24px 0 20px;
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -1px;
+  white-space: nowrap;
+  transform-origin: 0 50%;
+  animation: openRise 0.55s 0.34s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+#splash #progress,
+body.starting #splash #progress {
+  width: 190px;
+  height: 2px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #303032;
+  animation: openRise 0.5s 0.46s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+#progress i {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #77777b, #f4f4f6);
+  transform: scaleX(var(--done, 0.04));
+  transform-origin: 0 50%;
+  transition: transform 0.9s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+#splash #note,
+body.starting #splash #note {
+  margin: 16px 0 0;
+  min-height: 20px;
+  font-size: 13px;
+  color: #a9a9ad;
+  animation: openRise 0.5s 0.54s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+#splash #retry {
+  margin-top: 14px;
+}
+/* The top bar keeps its place while it is hidden, so the mark knows where to go. */
+body.starting header {
+  display: flex !important;
+  visibility: hidden;
+}
+body:not(.starting) header {
+  animation: none;
+}
+@keyframes openDraw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes openGone {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes openFade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes openRise {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+}
+html.light #splash:not(.leaving) {
+  background: #f6f6f7;
+}
+html.light #mark .fill path {
+  fill: #3a3a3e;
+}
+html.light #mark .line path {
+  stroke: #3a3a3e;
+}
+#progress.slow i {
+  transition: transform 3.6s cubic-bezier(0.16, 0.6, 0.4, 1);
+}
+html.light #splash #progress {
+  background: #dcdcdf;
+}
+html.light #progress i {
+  background: #3a3a3e;
+}
+@media (prefers-reduced-motion: reduce) {
+  #splash *,
+  #splash #aura {
+    animation-duration: 0.01s !important;
+    animation-delay: 0s !important;
+  }
+}

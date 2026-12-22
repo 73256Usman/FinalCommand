@@ -463,6 +463,16 @@ function panelPrefs() {
     ],
   )
   $('fcModels').onclick = manageModels
+  // What this PC cannot run safely turns grey, with the reason beside it.
+  api.limits().then((no) => {
+    for (const key of ['backend', 'margin', 'threads'])
+      for (const option of $('f_' + key)?.options || []) {
+        const why = no[key]?.[option.value]
+        if (!why || option.selected) continue
+        option.disabled = true
+        option.textContent += ' · ' + why
+      }
+  }, () => {})
   $('menu').append(
     btn('General folder', 'Folder', () => api.folder()),
     btn('Verify models', 'ShieldCheck', async (e) => {
@@ -523,14 +533,13 @@ function update(s) {
   $('status').dataset.ready = String(phase === 'Ready')
   $('project').disabled = !s.online
   document.body.classList.toggle('starting', !s.online)
-  $('splash').classList.toggle('ready', s.online)
-  $('note').textContent =
-    s.error ||
-    (!s.online && /^(Loading |Checking|Selecting)/.test(state.phase)
-      ? state.phase + '…'
-      : 'Opening your projects…')
+  if (s.online) window.opening.leave()
+  else {
+    window.opening.back()
+    window.opening.step(s.step, s.error)
+  }
   $('retry').hidden = !s.error
-  $('splashTitle').textContent = s.error ? 'Could not open your projects' : 'Opening FinalCommand'
+  $('splashTitle').textContent = s.error ? 'Could not open your projects' : 'FinalCommand'
   if (state.error && before.error !== state.error) toast(state.error)
   const d = $('details'),
     h = state.hardware
@@ -549,7 +558,7 @@ function update(s) {
       ' · ' +
       esc(alias || 'Auto') +
       '</b><small>' +
-      esc(state.reason || 'Auto checks this device before each load') +
+      esc(state.notice || state.reason || 'Auto checks this device before each load') +
       '<br>' +
       esc(h?.gpu?.name || h?.cpu || 'Device') +
       ' · ' +

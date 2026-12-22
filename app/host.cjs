@@ -15,6 +15,7 @@ const fs = require('node:fs'),
 // When each part of the start was done, in ms since the program was opened. One line per start in the log.
 const marks = {}
 const mark = (name) => (marks[name] ??= Math.round(process.uptime() * 1000))
+let stage = 'window'
 mark('code')
 const { Engine, at, models, ram, contextFor } = require('./engine.cjs')
 const { Bridge } = require('./provider.cjs')
@@ -43,7 +44,15 @@ for (const [name, sub] of Object.entries({
 }
 app.setName('FinalCommand')
 app.setAppUserModelId('FinalCommand.Portable.Desktop')
-app.disableHardwareAcceleration()
+const drawing = require('./drawing.cjs').drawing(data)
+let cardDraws = drawing.begin()
+if (!cardDraws) app.disableHardwareAcceleration()
+let drawingLost = 0
+app.on('child-process-gone', (_e, gone) => {
+  // The card's helper restarts by itself once. If it keeps failing, the next start draws without the card.
+  if (gone.type === 'GPU' && gone.reason !== 'clean-exit' && ++drawingLost > 1) drawing.fails()
+})
+app.on('will-quit', () => drawing.left())
 nativeTheme.themeSource = 'dark'
 if (!app.requestSingleInstanceLock()) {
   app.quit()
@@ -186,6 +195,8 @@ if (!app.requestSingleInstanceLock()) {
       }
     }
     if (!win || win.isDestroyed()) return
+    const deviceLimits = require('./device-limits.cjs')
+    const cannot = deviceLimits.models(deviceLimits.machine(engine.state, ram()), options, models.filter((m) => catalog.some((c) => c.id === m.id)))
     if (view && show && !view.webContents.isDestroyed())
       view.webContents.send('fc-status', {
         loaded: !!engine.state.loaded,
@@ -193,6 +204,7 @@ if (!app.requestSingleInstanceLock()) {
         quant: options.quant,
         actual: engine.state.quant,
         catalog,
+        cannot,
         chatOnly: false,
         level: options.level,
         accountProfile: bridge.device.temporary ? 'temporary' : bridge.device.first ? 'new' : 'current',
@@ -211,6 +223,7 @@ if (!app.requestSingleInstanceLock()) {
       working: busy(),
       compacting: !!bridge?.compacting,
       online,
+      step: stage,
       error: last,
       work,
       ram: ram(),
@@ -424,6 +437,8 @@ if (!app.requestSingleInstanceLock()) {
     })
     if (id !== bootId || closed) return
     mark('harness')
+    stage = 'harness'
+    publish()
     origin = new URL(url).origin
     view = new WebContentsView({
       webPreferences: {
@@ -436,6 +451,8 @@ if (!app.requestSingleInstanceLock()) {
         devTools: false,
       },
     })
+    // See-through until the chat has arrived, so the opening can go on behind it.
+    view.setBackgroundColor('#00000000')
     win.contentView.addChildView(view)
     size()
     const wc = view.webContents
@@ -471,6 +488,8 @@ if (!app.requestSingleInstanceLock()) {
     })
     await wc.loadURL(url)
     mark('page')
+    stage = 'page'
+    publish()
     if (id !== bootId || closed) return
     await wc.insertCSS(fs.readFileSync(at('app', 'workspace.css'), 'utf8'))
     hue = ''
@@ -483,10 +502,22 @@ if (!app.requestSingleInstanceLock()) {
       if (marks.model) require('./logger.cjs').logEvent('app_start', marks)
     }
     void checkAccount()
+    stage = 'window'
     size()
     publish()
     repaint(true)
+    wc.send('fc-enter')
     if (win.isFocused()) wc.focus()
+    setTimeout(async () => {
+      if (closed || id !== bootId || wc.isDestroyed()) return
+      if (view?.webContents === wc) view.setBackgroundColor('#161617')
+      if (!cardDraws || win.isMinimized() || !win.isVisible()) return
+      const picture = await wc.capturePage().catch(() => null)
+      if (closed) return
+      // No picture to look at, but the driver has not failed either.
+      if (drawingLost > 1 || (picture && !picture.isEmpty() && require('./drawing.cjs').empty(picture.toBitmap()))) drawing.fails()
+      else drawing.works()
+    }, 1600)
   }
   function start() {
     boot().catch((e) => {
@@ -781,6 +812,11 @@ if (!app.requestSingleInstanceLock()) {
           return label
         },
         doctor: () => require('./doctor.cjs').inspect(),
+        limits: async () => {
+          const limits = require('./device-limits.cjs')
+          const found = await limits.look()
+          return limits.settings(limits.machine(engine.state, ram()), options, models.filter((m) => catalog.some((c) => c.id === m.id)), found)
+        },
         storageInfo: () => require('./recovery.cjs').info(data),
         openBackups: async () => {
           const r = require('./recovery.cjs'),
@@ -851,6 +887,13 @@ if (!app.requestSingleInstanceLock()) {
         change: async (x) => {
           if (busy()) throw Error('Stop the current reply before changing models.')
           const old = { ...options }
+          const limits = require('./device-limits.cjs')
+          const refused = limits.refuse(
+            limits.settings(limits.machine(engine.state, ram()), options, models.filter((m) => catalog.some((c) => c.id === m.id))),
+            options,
+            x,
+          )
+          if (refused) throw Error(refused)
           applyPrefs(x)
           for (const [k, values] of Object.entries({
             quant: ['auto', ...catalog.map((r) => r.id)],
