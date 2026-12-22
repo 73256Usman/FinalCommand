@@ -392,7 +392,7 @@ Hardware drawing is tested first, since smooth motion depends on it. The app sta
 
 ## Measurements
 
-Twelve jobs, three rounds each, one local model at 32K context, 2026-12-21. The same jobs guided the fixes, so new kinds of jobs may gain less. More job types are part of the plan.
+Twelve jobs, three rounds each, one local model (Q4_K_M), 2026-12-21. The app chose the context itself from the free graphics memory on a 10 GB RTX 3080: between 67K and 82K, slightly different in each run. The same jobs guided the fixes, so new kinds of jobs may gain less. More job types are part of the plan.
 
 | Version | Solved | Tool errors | Tokens read again | Seconds |
 |---|---|---|---|---|
