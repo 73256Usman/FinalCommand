@@ -158,7 +158,7 @@
         const f = w.frameElement.getBoundingClientRect()
         x += f.left; y += f.top
       }
-      return { x, y, say, name: name(e), kind: kind(e), secret: secret(e), covered: free ? '' : cut(clean(top.innerText || top.getAttribute('aria-label') || top.tagName.toLowerCase()), 80), link: e.closest('a')?.href || '', submit: e.type === 'submit' || (e.tagName === 'BUTTON' && !!e.form && e.type !== 'button') }
+      return { x, y, say, code: e.getAttribute('onclick') || '', name: name(e), kind: kind(e), secret: secret(e), covered: free ? '' : cut(clean(top.innerText || top.getAttribute('aria-label') || top.tagName.toLowerCase()), 80), link: e.closest('a')?.href || '', submit: e.type === 'submit' || (e.tagName === 'BUTTON' && !!e.form && e.type !== 'button') }
     },
     // A window that is hidden or minimised gets no mouse and no keys. So each one is watched for,
     // and done in the page itself when it did not arrive.
@@ -233,6 +233,8 @@
       const box = [document.scrollingElement, ...document.querySelectorAll('main,[role=main],div,section')].filter((e) => e && e.scrollHeight > e.clientHeight + 40 && (e === document.scrollingElement || /auto|scroll/.test(getComputedStyle(e).overflowY))).sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0] || document.scrollingElement
       const step = box.clientHeight * 0.85
       box.scrollTo({ top: to === 'top' ? 0 : to === 'bottom' ? box.scrollHeight : box.scrollTop + (to === 'up' ? -step : step), behavior: 'instant' })
+      // A page that is not on the screen does not hear that it was scrolled.
+      if (document.hidden || !document.hasFocus()) (box === document.scrollingElement ? document : box).dispatchEvent(new Event('scroll', { bubbles: true }))
       return { at: Math.round(box.scrollTop), of: box.scrollHeight - box.clientHeight }
     },
     // A form that is not complete does not send. The browser says why in a small bubble outside the page.
@@ -249,7 +251,24 @@
         return { name: name(e) || k, value: cut(v, 120), empty: !v }
       })
     },
+    // The button that a filled in form still waits for.
+    unsent(n) {
+      const f = find(n)?.form
+      const b = f && [...f.elements].find((e) => (e.type === 'submit' || e.type === 'image') && seen(e))
+      return b ? `[${id(b)}] button "${name(b)}"` : ''
+    },
     options: (n) => { const e = find(n); return e?.tagName === 'SELECT' ? [...e.options].filter((o) => o.value && !/greyed out/.test(option(o))).slice(0, 40).map((o) => clean(o.text)) : null },
+    // Optional cookies are turned down for the person, the way they would do it themselves.
+    noCookies() {
+      const e = [...document.querySelectorAll('button,[role=button],a')].find((e) => seen(e) && /^(?:(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:reject|decline|refuse|deny)(?: all| optional| non-essential| cookies| all cookies)?|continue without (?:accepting|agreeing)|(?:alle )?ablehnen|nur notwendige(?: cookies)?|tout refuser|rechazar(?: todo)?)$/i.test(name(e)))
+      let box = e
+      for (let i = 0; box && i < 7 && !/cookie|consent|tracking/i.test(box.innerText || ''); i++) box = box.parentElement
+      if (!box || box === document.body || !/cookie|consent|tracking/i.test(box.innerText || '')) return ''
+      e.click()
+      return name(e)
+    },
+    // The names a script on this page could have meant.
+    ids: () => [...document.querySelectorAll('[id]')].map((e) => e.id).filter(Boolean).slice(0, 40),
     buttons: () => [...document.querySelectorAll('button,[role=button],[onclick],summary,input[type=button]')].filter((e) => seen(e) && kind(e) === 'button').map((e) => ({ n: id(e), name: name(e), form: !!e.form && e.type !== 'button', code: e.getAttribute('onclick') || '', off: !!e.disabled })),
     // Faults that can be seen without pressing anything.
     faults() {

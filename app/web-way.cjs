@@ -9,8 +9,14 @@ const TOUCH = /\b(?:book|reserve|order|buy|add|put|cart|basket|checkout|fill|sig
 const OTHER = /\b(?:download|clone|install|curl|wget|git|repo(?:sitory)?|api|endpoint|json|headers?|requests?|status code|scan|nmap|ping|ports?|pentest\w*|vuln\w*|exploit\w*|fuzz\w*|sqli|xss|security|audit|scraper?|script|code|program|function|how (?:do|can|would|should) (?:i|you|we|one))\b/i
 const DATA = /\.(?:zip|7z|rar|gz|tgz|exe|msi|iso|dmg|gguf|bin|pdf|docx?|xlsx?|pptx?|csv|json|xml|txt|md|png|jpe?g|gif|webp|svg|mp[34]|wav|git)(?:[?#]|$)/i
 
-// Something is wrong with the page, or it has to be tried out.
-const FAULT = /\b(?:broken|bugs?|wrong|off|weird|errors?|fails?|crash\w*|responsive|mobile|phones?|does nothing|(?:does|do|is|are)(?:n['’]?t| not) (?:\w+ )?(?:work\w*|open\w*|load\w*|show\w*|respond\w*|fit)|not working|test|check (?:my|the|this|it|if|for|what)|whats? wrong)\b/i
+// A part of the page fails, or the page has to be tried out. "My order came broken" is no such request.
+const PART = String.raw`(?:page|site|web ?site|app|button|menu|link|form|layout|design|image|picture|table|header|nav\w*|slider|popup|script|search|filter|it|this)`
+const FAILS = String.raw`(?:broken|bugg?y?|wrong|off|weird|fail\w*|crash\w*|does nothing|dead|(?:does|do|did|is|are|was)(?:n['’]?t| not)|not (?:work|show|open|load|respond)\w*|errors?)`
+const FAULT = new RegExp(String.raw`\b${PART}\b[^.!?\n]{0,60}\b${FAILS}\b|\b(?:broken|wrong|errors?|bugs?)\b[^.!?\n]{0,25}\b(?:on|with|in) (?:my |the |this )?${PART}\b|\b(?:responsive|on (?:a |my |the )?(?:phones?|mobile|tablet))\b|\b(?:test|try out|check) (?:my|our|the|this) (?:\w+ )?${PART}\b`, 'i')
+// Something has to be done there first, whatever else the words say.
+const ERRAND = /\b(?:write to|contact|message|send|book|reserve|buy|purchase|sign (?:in|up)|log ?in|fill (?:in|out)|submit|register|give me|tell me (?:the|what|how many))\b/i
+// Only the whole list answers these.
+const WHOLE = /\b(?:how many|count|number of|all|every(?:one|body|thing)?|each|complete|entire|total|sum|average|most|least|fewest|cheapest|highest|lowest|biggest|largest|smallest|longest|shortest|oldest|newest|latest|best|worst|list (?:of|the|all)|export|csv|table|spreadsheet|find|which|who)\b/i
 function parse(raw) {
   try {
     const u = new URL(/^https?:/i.test(raw) ? raw : 'http://' + raw)
@@ -30,19 +36,26 @@ function start(ask, tools, known = '') {
   const all = links(ask)
   if (all.length !== 1 || DATA.test(all[0].pathname) || known.includes(all[0].host)) return null
   const u = all[0]
-  if (browser(u, ask) && tools.has('web_browser')) return { tool: 'web_browser', input: { action: FAULT.test(around(ask)) && (local(u) || /\b(?:my|our) (?:\w+ )?(?:site|web ?site|page|app|shop|form)\b/i.test(ask)) ? 'check' : 'open', url: u.href } }
+  if (browser(u, ask) && tools.has('web_browser')) return { tool: 'web_browser', input: FAULT.test(around(ask)) && !ERRAND.test(around(ask)) && (local(u) || /\b(?:my|our) (?:\w+ )?(?:site|web ?site|page|app|shop|form)\b/i.test(ask)) ? { action: 'check', url: u.href } : { action: 'open', url: u.href, ...(WHOLE.test(around(ask)) && { all: true }) } }
   return tools.has('web_fetch') && !local(u) ? { tool: 'web_fetch', input: { url: u.href } } : null
 }
 // A call that only reads, for a page that has to be used. It becomes the call that can do both.
 function redirect(call, ask, tools) {
   const name = call.function?.name
+  if (name === 'web_browser') {
+    // A list is read to its end when the request is about all of it.
+    let given
+    try { given = JSON.parse(call.function.arguments) } catch { return false }
+    if (given.action === 'open' && given.all === undefined && WHOLE.test(around(ask))) call.function = { ...call.function, arguments: JSON.stringify({ ...given, all: true }) }
+    return false
+  }
   if (!tools.has('web_browser') || (name !== 'web_fetch' && name !== 'research_web')) return false
   let args
   try { args = JSON.parse(call.function.arguments) } catch { return false }
   if (name === 'research_web' && args.action !== 'fetch_url') return false
   const u = parse(String(args.url || args.query || ''))
   if (!u || !(local(u) || links(ask).some((l) => l.host === u.host)) || !browser(u, ask)) return false
-  call.function = { ...call.function, name: 'web_browser', arguments: JSON.stringify({ action: 'open', url: u.href }) }
+  call.function = { ...call.function, name: 'web_browser', arguments: JSON.stringify({ action: 'open', url: u.href, ...(WHOLE.test(around(ask)) && { all: true }) }) }
   return true
 }
 module.exports = { start, redirect, links, touches, local }

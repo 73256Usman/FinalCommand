@@ -105,6 +105,7 @@ function handler(services) {
       const page = await services.browser.browser.act(args, {
         sid,
         full: i?.fileAccess === 'full',
+        want: String(i?.text || ''),
         ask,
         current,
         folder: services.project?.(sid)?.folder || '',

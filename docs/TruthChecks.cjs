@@ -105,13 +105,15 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       const page = async (ask, tools = web, more = {}) => { const r = await go(ask, -0.05, { tools, ...more }); return r.turn.truth?.page && r.turn.truth.page.tool + ' ' + r.turn.truth.page.input.url }
       assert.equal(await page('book me in at https://halden.example/visits for tuesday'), 'web_browser https://halden.example/visits')
       assert.equal(await page('localhost:5173/login looks wrong on my phone, why'), 'web_browser http://localhost:5173/login')
-      for (const [ask, want] of [['localhost:5173/login looks wrong on my phone, why', 'check'], ['the save button on http://localhost:3000/edit doesnt do anything, its broken', 'check'], ['open http://localhost:3000/ and tell me the title', 'open'], ['my shop https://halden.example/ is not working on mobile', 'check'], ['sign in to https://halden.example/ and fix the wrong address in my profile', 'open']])
+      for (const [ask, want] of [['localhost:5173/login looks wrong on my phone, why', 'check'], ['the save button on http://localhost:3000/edit doesnt do anything, its broken', 'check'], ['open http://localhost:3000/ and tell me the title', 'open'], ['write to https://halden.example/help that my lamp came broken', 'open'], ['the total on my page http://localhost:3000/bill does not show', 'check'], ['my shop https://halden.example/ is not working on mobile', 'check'], ['sign in to https://halden.example/ and fix the wrong address in my profile', 'open']])
         assert.equal((await go(ask, -0.05, { tools: web })).turn.truth.page.input.action, want, ask)
       assert.equal(await page('summarize https://halden.example/news/42.'), 'web_fetch https://halden.example/news/42')
       assert.equal(await page('summarize https://halden.example/news/42', ['read']), undefined)
       assert.equal(await page('book me in at https://halden.example/visits', ['read', 'web_fetch']), 'web_fetch https://halden.example/visits')
       for (const ask of ['download https://halden.example/tool.zip', 'how do i fill in https://halden.example/form', 'write a script that reads http://localhost:3000/users', 'compare https://a.example/x and https://b.example/y', 'scan the ports of http://192.168.1.20', 'get https://halden.example/data.csv and add a column', 'clone https://halden.example/me/app', 'open https://me:secret@halden.example/'])
         assert.equal(await page(ask), undefined, ask)
+      assert.equal((await go('how many boats are on https://halden.example/click-list', -0.05, { tools: web })).turn.truth.page.input.all, undefined)
+      assert.equal((await go('put every boat from my dashboard http://localhost:3000/b in a csv', -0.05, { tools: web })).turn.truth.page.input.all, true)
       const { redirect } = require('../app/web-way.cjs'), set = new Set(web)
       const turned = (name, args, ask, tools = set) => { const c = { function: { name, arguments: JSON.stringify(args) } }; redirect(c, ask, tools); return c.function.name }
       assert.equal(turned('web_fetch', { url: 'http://127.0.0.1:8000/' }, 'is my page ok'), 'web_browser')

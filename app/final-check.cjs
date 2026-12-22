@@ -260,6 +260,18 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     const reply = await engine.json('/v1/chat/completions', request, signal)
     return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
   }
+  // A form that was filled in but never sent. The words "is now saved" would be false.
+  const steps = new Map(body.messages.slice(start).filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))
+  const page = body.messages.slice(start).flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === 'web_browser' && /"action"\s*:\s*"(?:click|type|choose|press)"/.test(c.function.arguments)).map((c) => steps.get(c.id) || '').at(-1)
+  const waits = /^Not sent yet\. It only counts after a click on (.+)\.$/m.exec(page || '')?.[1]
+  if (waits && !turn.toldUnsent && !/\(private, only the person/.test(page) && !/\b(?:do not|don['’]?t|dont|without|before you|but not|only fill)\b/i.test(ask)) {
+    turn.toldUnsent = true
+    const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 512, 512), messages: [...sent.messages, { role: 'user', content: `<system-reminder>The form is filled in but not sent, so nothing has changed yet. If all of it is right, click ${waits} now.</system-reminder>` }] }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 400) return null
+    const reply = await engine.json('/v1/chat/completions', request, signal)
+    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+  }
   if (ADVICE.test(ask)) return null
   const missing = intel.requestedFiles(ask).filter((f) => !fs.existsSync(path.resolve(folder, f)))
   const stopped = /^(?:(?:now|next|then|ok(?:ay)?)[,.]? )?(?:(?:let me|i(?:'ll| will| am going to)) (?:now |next |then )?\w+|(?:reading|opening|checking|writing|creating|running|searching|continuing)\b)[^\n]{0,160}[.:…]?$/i.test(String(said || '').trim())

@@ -218,7 +218,7 @@ class Browser {
     await Promise.race([this.run(t, 'fcPage.settle()').catch(() => {}), new Promise((r) => setTimeout(r, 4500))])
   }
   // The whole page the first time, afterwards only what is new. That keeps long jobs small.
-  async look(t, { full = false, part = 1, find = '' } = {}) {
+  async look(t, { full = false, part = 1, find = '', all = false } = {}) {
     if (t.error) return `The page did not load: ${t.error}\n${t.url}`
     let p
     try {
@@ -229,17 +229,35 @@ class Browser {
         p = await this.run(t, 'fcPage.read()')
       }
     } catch { return 'This page cannot be read as text. Take a screenshot instead.' }
+    let cookies = ''
+    if (p.lines.some((l) => /cookie|consent/i.test(l))) {
+      cookies = await this.run(t, 'fcPage.noCookies()').catch(() => '')
+      if (cookies) { await this.settled(t, 4000); p = await this.run(t, 'fcPage.read()').catch(() => p); cookies = `\nThe app answered the cookie question with "${cookies}".` }
+    }
     const same = t.seen === p.url.split('#')[0], before = new Set(t.lines)
     // A page under development says what is broken at once. On other sites errors are everyday noise.
     const told = same ? t.told || new Set() : new Set(), fresh = t.trouble.filter((x) => !told.has(x))
     t.told = new Set([...told, ...t.trouble])
+    if (fresh.length) await this.explain(t, fresh)
     const broken = (always) => fresh.length && (always || local({ hostname: new URL(p.url).hostname })) ? '\nErrors on the page:\n' + fresh.slice(-4).join('\n') : ''
     t.seen = p.url.split('#')[0]
     t.lines = p.lines
-    const head = `${p.title || 'Page without a title'}\n${p.url}${p.over ? '\nA window lies over the page. Only it is shown here.' : ''}${broken(false)}`
+    const head = `${p.title || 'Page without a title'}\n${p.url}${p.over ? '\nA window lies over the page. Only it is shown here.' : ''}${cookies}${broken(false)}`
+    // A list that was read to its end stays readable part by part until something else happens.
+    let list = ''
+    if (all && !p.over) {
+      const g = await this.gather(t, p.lines)
+      t.whole = g.pages > 1 ? { ...g, url: t.view.webContents.getURL() } : null
+      t.lines = g.last || p.lines
+    } else if (!full && !find) t.whole = null
+    if (t.whole && t.whole.url === t.view.webContents.getURL()) {
+      p = { ...p, lines: t.whole.lines }
+      list = `This is the whole list, put together from ${t.whole.pages} pages.${t.whole.stopped ? ' It is even longer: the app stopped there. Say so.' : ''} To click something on it, use action "reload" first.\n`
+    } else t.whole = null
+    list += [this.counted(p.lines, this.want || '')].filter(Boolean).map((x) => x + '\n').join('')
     const secret = p.lines.some((l) => /\(private, only the person fills this in\)/.test(l))
-    const goes = (secret && !find ? 'The person signs in or pays on this page themselves, in the browser panel. Never ask for a password, code or card number in the chat.\n' : '') + (find ? '' : this.pages(p.lines))
-    const say = (list, note) => head + '\n' + (note ? note + '\n' : '') + '\n' + list.join('\n') + (goes ? '\n\n' + goes : '')
+    const goes = (secret && !find ? 'The person signs in or pays on this page themselves, in the browser panel. Never ask for a password, code or card number in the chat.\n' : '') + (find || t.whole ? '' : this.pages(p.lines))
+    const say = (rows, note) => head + '\n' + list + (note ? note + '\n' : '') + '\n' + rows.join('\n') + (goes ? '\n\n' + goes : '')
     if (find) {
       const w = String(find).toLowerCase(), hits = p.lines.map((l, i) => (l.toLowerCase().includes(w) ? i : -1)).filter((i) => i >= 0)
       if (!hits.length) return head + `\n\n"${find}" is not on this page.`
@@ -266,14 +284,79 @@ class Browser {
     const n = Math.max(1, Math.floor(part) || 1)
     return say(parts[n - 1], parts.length > 1 ? `Part ${n} of ${parts.length}. Use action "read" with part ${n < parts.length ? n + 1 : 1}, or with find, for the rest.` : '')
   }
+  // An error alone names a line number. On a page under development the line itself is what helps.
+  async explain(t, list) {
+    const wc = t.view.webContents
+    if (!local({ hostname: new URL(wc.getURL()).hostname })) return
+    for (const [i, x] of list.entries()) {
+      const at = /\(line (\d+) of (\/\S*)\)$/.exec(x)
+      if (!at) continue
+      const code = await wc.session.fetch(new URL(at[2], wc.getURL()).href, { signal: AbortSignal.timeout(3000) }).then((r) => (r.ok ? r.text() : '')).catch(() => '')
+      let line = (code.split('\n')[at[1] - 1] || '').trim()
+      if (line.length > 260) {
+        // In a long line, the place with the name from the error.
+        const word = (/(?:reading|setting) '([\w$]+)'/.exec(x) || /([\w$]+) is not /.exec(x))?.[1], from = word ? line.search(new RegExp('(?<![\\w$])' + word.replace(/\$/g, '\\$') + '(?![\\w$])')) : -1
+        line = from < 0 ? '' : '…' + line.slice(Math.max(0, from - 110), from + 130) + '…'
+      }
+      let hint = ''
+      const lost = /([\w$]+) is not defined/.exec(x)?.[1] || (/of null/.test(x) && [...line.matchAll(/getElementById\(\s*['"]([^'"]+)['"]|querySelector\(\s*['"]#([\w-]+)['"]/g)].map((m) => m[1] || m[2]))
+      if (lost?.length) {
+        const ids = await this.run(t, 'fcPage.ids()').catch(() => [])
+        const gone = [].concat(lost).filter((n) => !ids.includes(n))
+        if (gone.length) hint = `\n  Nothing on this page is called ${gone.join(' or ')}.${ids.length ? ' Ids that exist: ' + ids.join(', ') : ''}`
+      }
+      if (line) list[i] = x + '\n  ' + line + hint
+    }
+  }
+  // Reads a list to its end: further pages, "load more", or more rows on scrolling down.
+  async gather(t, first) {
+    const row = (l) => !/^\[\d+\] button "(?:prev|next|back|load|show|more|first|last|\d+\b|[‹›«»<>]+)/i.test(l) && !/^(?:page|seite)\s*\d+/i.test(l)
+    const all = [...first], end = Date.now() + 40000
+    let last = first, pages = 1, stopped = ''
+    for (; pages < 40; ) {
+      if (Date.now() > end) { stopped = 'time'; break }
+      const more = this.more(last)
+      const url = t.view.webContents.getURL()
+      if (more) await this.run(t, `fcPage.press(${more.ref})`).catch(() => {})
+      else await this.run(t, "fcPage.scroll('bottom')").catch(() => {})
+      await this.settled(t, 8000)
+      const now = (await this.run(t, 'fcPage.read()').catch(() => null))?.lines
+      if (!now || t.view.webContents.getURL().split('/')[2] !== url.split('/')[2]) break
+      // What stands above and below the list is the same on every page.
+      let a = 0, b = 0
+      while (a < last.length && a < now.length && last[a] === now[a]) a++
+      while (b < last.length - a && b < now.length - a && last.at(-1 - b) === now.at(-1 - b)) b++
+      const news = now.slice(a, now.length - b).filter(row)
+      if (!news.length) break
+      all.push(...news)
+      last = now
+      pages++
+    }
+    if (pages >= 40) stopped = 'length'
+    return { lines: pages > 1 ? all.filter((l, i) => i < first.length ? row(l) : true) : first, pages, stopped, last }
+  }
+  more(lines) {
+    const all = lines.join('\n')
+    const m = /\[(\d+)\] button "((?:go to )?(?:next|more|load more|show more|see more|weiter|suivant|siguiente)\b[^"]{0,30}|[›»>]+)"(?! \(greyed out\))/i.exec(all) || /((?:Next|Load more|Show more|More results)(?: page)?|[›»])\s?\[(\d+)\](?! \(greyed out\))/.exec(all)
+    return m && (/^\d+$/.test(m[1]) ? { ref: +m[1], name: m[2] } : { ref: +m[2], name: m[1] })
+  }
+  // Counting by eye goes wrong. Words of the request that stand in several lines are counted here.
+  counted(lines, want) {
+    if (!/\b(?:how many|count|number of)\b/i.test(want)) return ''
+    const words = [...new Set((want.replace(/https?:\/\/\S+/g, ' ').match(/[\p{L}\p{N}][\p{L}\p{N}.'’-]*[\p{L}\p{N}]/gu) || []).filter((w) => w.length > 2 && !/^(?:how|many|count|number|the|and|are|there|with|from|have|has|does|for|that|this|page|all|what|was|were|you|can|tell|please|list|each|which|who|site|website)$/i.test(w)))].slice(0, 12)
+    const test = (w) => new RegExp('(?<![\\p{L}\\p{N}])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/(?<=\p{L}{3})s$/iu, 's?') + '(?![\\p{L}\\p{N}])', 'iu')
+    const hit = words.map((w) => ({ w, on: new Set(lines.flatMap((l, i) => (test(w).test(l) ? [i] : []))) })).filter((x) => x.on.size > 1 && x.on.size < lines.length)
+    if (!hit.length) return ''
+    const both = hit.length > 1 && lines.filter((_l, i) => hit.every((x) => x.on.has(i))).length
+    return 'Counted by the app: ' + hit.map((x) => `"${x.w}" stands in ${x.on.size} lines`).join(', ') + (both ? `, all of them together in ${both} lines` : '') + '.'
+  }
   // Long lists come in pages of their own. Without a word a model takes the first one for all of it.
   pages(lines) {
     const all = lines.join('\n')
     const m = /\b(?:page|seite|p[aá]gina)\s*(\d+)\s*(?:of|\/|von|de|sur)\s*(\d+)\b/i.exec(all) || /\b\d+\s*(?:-|–|to)\s*(\d+)\s+(?:of|von|de)\s+(\d+)\b/i.exec(all.replace(/(\d)[,.](?=\d{3}\b)/g, '$1'))
-    const more = /\[(\d+)\] button "((?:go to )?(?:next|more|load more|show more|see more|weiter|suivant|siguiente)\b[^"]{0,30}|[›»>]+)"(?! \(greyed out\))/i.exec(all) || /((?:Next|Load more|Show more|More results)(?: page)?|[›»])\s?\[(\d+)\](?! \(greyed out\))/.exec(all)
+    const more = this.more(lines)
     if (!more || (m && +m[1] >= +m[2])) return ''
-    const [n, name] = /^\d+$/.test(more[1]) ? [more[1], more[2]] : [more[2], more[1]]
-    return `The list goes on${m ? ': this is ' + m[0].toLowerCase() : ''}. The rest is not shown here. Click ref ${n} ("${name}") to see it.`
+    return `The list goes on${m ? ': this is ' + m[0].toLowerCase() : ''}. The rest is not shown here. Click ref ${more.ref} ("${more.name}") to see it, or use action "read" with all set to true to get every page at once.`
   }
   // Tries out a page under development: what fails, which buttons do nothing, what is too wide for a phone.
   async check(t) {
@@ -281,6 +364,7 @@ class Browser {
     const again = async () => { wc.reload(); await this.settled(t, 8000) }
     found.push(...(await this.run(t, 'fcPage.faults()').catch(() => [])))
     const early = [...t.trouble]
+    await this.explain(t, early)
     const all = (await this.run(t, 'fcPage.buttons()').catch(() => [])).slice(0, 14), tried = []
     for (let i = 0; i < all.length && Date.now() - start < 25000; i++) {
       const b = (await this.run(t, 'fcPage.buttons()').catch(() => []))[i]
@@ -296,6 +380,7 @@ class Browser {
       await this.settled(t, 5000)
       const moved = wc.getURL() !== url, after = moved ? '' : JSON.stringify((await this.run(t, 'fcPage.read()').catch(() => ({}))).lines)
       const wrong = moved ? [] : t.trouble.slice(known)
+      await this.explain(t, wrong)
       let code = ''
       if (b.code && (wrong.length || after === before)) {
         const names = [...b.code.matchAll(/(?<![.\w])([A-Za-z_$][\w$]*)\s*\(/g)].map((x) => x[1]).slice(0, 2)
@@ -315,7 +400,7 @@ class Browser {
     return ['What the check found:', ...(early.length ? early.map((x) => 'Error while loading: ' + x) : ['No errors while loading.']), ...found, ...tried, 'On a phone: ' + (wide || 'could not be measured')].join('\n- ')
   }
   // access: 'full' does what was asked at once, anything else asks for each site and each final step.
-  async act(args, { sid = '', full = false, ask, current = () => true, folder = '', show = () => {} }) {
+  async act(args, { sid = '', full = false, want = '', ask, current = () => true, folder = '', show = () => {} }) {
     const action = String(args.action || (args.url ? 'open' : 'read')).toLowerCase()
     const host = (u) => { try { return new URL(u).host } catch { return '' } }
     const sites = this.allowed.get(sid) || this.allowed.set(sid, new Set()).get(sid)
@@ -346,7 +431,14 @@ class Browser {
       await permit(u)
       return this.look(t, how)
     }
+    // What is only filled in changes nothing yet.
+    const waits = async (n) => {
+      const b = await this.run(t0(), `fcPage.unsent(${n})`).catch(() => '')
+      return b ? `Not sent yet. It only counts after a click on ${b}.\n` : ''
+    }
+    const t0 = () => this.current
     this.working = { full }
+    this.want = want
     this.changed()
     try {
       if (action === 'open' || (action === 'check' && args.url)) {
@@ -365,7 +457,7 @@ class Browser {
         if (this.files.length > files) { t.error = ''; return await this.downloaded(files) }
         await this.settled(t)
         if (action === 'check' && !t.error) { await permit(t.view.webContents.getURL()); const said = await this.check(t); return (await shown(t, { full: true })) + '\n\n' + said }
-        return await shown(t, { full: true })
+        return await shown(t, { full: true, all: args.all === true })
       }
       if (action === 'tabs') return this.tabs.length ? this.tabs.map((t) => `${t.id}${t.id === this.active ? ' (current)' : ''}: ${t.title} ${t.url}`).join('\n') : 'No tabs are open.'
       if (action === 'switch' || action === 'close') {
@@ -381,7 +473,7 @@ class Browser {
       await show()
       const wc = t.view.webContents
       if (action === 'check') { const said = await this.check(t); return (await this.look(t, { full: true })) + '\n\n' + said }
-      if (action === 'read') return await this.look(t, { full: true, part: Number(args.part) || 1, find: args.find })
+      if (action === 'read') return await this.look(t, { full: true, part: Number(args.part) || 1, find: args.find, all: args.all === true })
       if (action === 'find') return await this.look(t, { find: args.find || args.text })
       if (['back', 'forward', 'reload'].includes(action)) {
         if (action !== 'reload' && !wc.navigationHistory[action === 'back' ? 'canGoBack' : 'canGoForward']()) throw Error('There is no page to go ' + action + ' to.')
@@ -424,7 +516,8 @@ class Browser {
         if (this.tabs.length > tabs) { await this.settled(this.current); return did + ' It opened in a new tab.\n' + (await shown(this.current, { full: true })) }
         if (t.popup) return did + ' A sign-in window opened. The person finishes it there. Then use action "wait" or "read".'
         const need = r.submit ? await this.run(t, `fcPage.missing(${n})`).catch(() => []) : []
-        return did + (need.length ? '\nIt was not sent. This is still missing:\n' + need.join('\n') : sent.length ? '\nThe form held: ' + sent.map((x) => x.name + ' = ' + (x.empty ? '(empty)' : '"' + x.value + '"')).join(', ') + (sent.some((x) => x.empty) ? '. What is empty was not given. Say so, and do not report a value for it.' : '') : '') + '\n' + (await shown(t))
+        const tick = ['checkbox', 'radio', 'switch'].includes(r.kind) ? '\n' + (await waits(n)).trimEnd() : ''
+        return did + tick + (need.length ? '\nIt was not sent. This is still missing:\n' + need.join('\n') : sent.length ? '\nThis was sent: ' + sent.map((x) => x.name + ' = ' + (x.empty ? '(empty)' : '"' + x.value + '"')).join(', ') + (sent.some((x) => x.empty) ? '. What is empty was not given. Say so, and do not report a value for it.' : '') : '') + '\n' + (await shown(t))
       }
       if (action === 'type' || action === 'fill') {
         const n = ref(), text = String(args.text ?? args.value ?? '')
@@ -441,7 +534,7 @@ class Browser {
         if (args.enter) await this.key(t, 'Enter')
         await this.settled(t)
         const want = text.replace(/\s+/g, ' ').trim()
-        return (now === null || now === want ? 'Typed.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + (args.enter ? ' Pressed Enter.' : '') + '\n' + (await shown(t))
+        return (now === null || now === want ? 'Typed.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + (args.enter ? ' Pressed Enter.\n' : '\n' + (await waits(n))) + (await shown(t))
       }
       if (action === 'choose' || action === 'select') {
         const n = ref(), r = await this.run(t, `fcPage.choose(${n}, ${JSON.stringify(String(args.text ?? args.value ?? ''))})`)
@@ -450,7 +543,7 @@ class Browser {
         if (r.choices) throw Error('There is no such choice. It offers: ' + r.choices.join(' | '))
         if (r.error) throw Error('This is not a simple list. Click it, then click the choice.')
         await this.settled(t)
-        return `Chose "${r.chosen}".\n` + (await shown(t))
+        return `Chose "${r.chosen}".\n` + (await waits(n)) + (await shown(t))
       }
       if (action === 'press' || action === 'key') {
         const key = String(args.key || args.text || '').trim()

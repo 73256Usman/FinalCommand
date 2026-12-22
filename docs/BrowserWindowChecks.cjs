@@ -14,7 +14,7 @@ const PAGES = {
   '/react': `<title>Kept</title><input aria-label=Upper oninput="this.value=this.value.toUpperCase()"><p id=o></p>`,
   '/late': `<title>Late</title><div id=a>Loading</div><script>setTimeout(()=>{a.innerHTML='<button onclick="b.textContent=\\'Saved it\\'">Save</button><p id=b></p>'},900)</script>`,
   '/tab': `<title>Second</title><p>I am the second page</p>`,
-  '/over': `<title>Over</title><button id=u onclick="document.title='Under pressed'">Under</button><div style="position:fixed;inset:0;background:#0008" id=c>Cookie wall <button onclick="c.remove()">Reject all</button></div>`,
+  '/over': `<title>Over</title><button id=u onclick="document.title='Under pressed'">Under</button><div style="position:fixed;inset:0;background:#0008" id=c>Newsletter <button onclick="c.remove()">Not now</button></div>`,
   '/dialog': `<title>Dialog</title><p>Behind text</p><button>Behind</button><dialog id=d><p>Sure?</p><button onclick="d.close()">No</button></dialog><script>d.showModal()</script>`,
   '/deep': `<title>Deep</title><my-box></my-box><iframe src=/inner width=300 height=120></iframe><script>customElements.define('my-box',class extends HTMLElement{constructor(){super();this.attachShadow({mode:'open'}).innerHTML='<button>Inside shadow</button><slot></slot>';this.shadowRoot.querySelector('button').onclick=()=>document.title='Shadow pressed'}})</script>`,
   '/inner': `<button onclick="this.textContent='Frame pressed'">Inside frame</button>`,
@@ -23,6 +23,10 @@ const PAGES = {
   '/bad': `<title>Bad</title><img src=/missing.png><script>setTimeout(()=>nothing.here(),50)</script>`,
   '/wide': `<title>Wide</title><meta name=viewport content='width=device-width'><button onclick="missingThing()">Menu</button><div class=bar style="width:900px">Opening hours</div>`,
   '/visit': `<title>Visit</title><meta name=viewport content='width=device-width'><form method=get action=/tab><label>Hour <select name=h required><option value=''>Pick</option><option value=8 disabled>8:00</option><option value=9>9:00</option></select></label><label>Note <input name=x></label><label><input type=checkbox name=ok required> Rules read</label><button>Ask for it</button></form>`,
+  '/cookies': `<title>Garden</title><h1>Tulips</h1><div style="position:fixed;inset:0;background:#fff" id=c><p>We use cookies for ads.</p><button onclick="c.remove();document.title='all'">Accept all</button><button onclick="c.remove()">Reject all</button></div>`,
+  '/more': `<title>More</title><h1>Boats</h1><div id=l></div><button id=m>Load more</button><script>const d=Array.from({length:23},(_,i)=>'Boat '+i+(i%3?' (red)':' (blue)'));let n=0;m.onclick=()=>{n+=6;l.innerHTML=d.slice(0,n).map(x=>'<p>'+x+'</p>').join('');m.hidden=n>=23};m.onclick()</script>`,
+  '/scroll': `<title>Endless</title><div id=l></div><script>let n=0;const add=()=>{for(let i=0;i<20&&n<70;i++)l.insertAdjacentHTML('beforeend','<p style="height:60px">Entry '+(++n)+'</p>')};add();addEventListener('scroll',()=>{if(innerHeight+scrollY>document.body.scrollHeight-80)setTimeout(add,120)})</script>`,
+  '/role': `<title>Role</title><form method=post action=/tab><label>Role <select name=r><option>viewer</option><option>editor</option></select></label><button>Save</button></form>`,
   '/list': `<title>List</title><p id=a></p><p id=s></p><button id=n>Next</button><script>let i=1;const s=()=>{a.textContent='Row '+i;document.getElementById('s').textContent='Page '+i+' of 2';n.disabled=i===2};n.onclick=()=>{i++;s()};s()</script>`,
   '/faulty': `<title>Faulty</title><button onclick="openPanel()">Panel</button><button onclick="document.body.append('More text')">Good</button><button>Delete all</button><a href="#gone">Prices</a><div class=band style="width:1200px">Band</div><script>function openPanel(){document.getElementById('pannel').hidden=false}</script>`,
   '/popup': `<title>Main</title><button onclick="w=window.open('/child','x','width=400,height=300')">Sign in with X</button><p id=r></p><script>onmessage=e=>r.textContent='Back: '+e.data</script>`,
@@ -135,8 +139,8 @@ app.whenReady().then(async () => {
   await check('A page that is empty at first', async () => assert.match(await go('/empty'), /only came after/))
   await check('Something in the way is named, not clicked by mistake', async () => {
     const t = await go('/over')
-    await assert.rejects(act({ action: 'click', ref: ref(t, 'Under') }), /behind something else.*Cookie wall/)
-    await act({ action: 'click', ref: ref(t, 'Reject all') })
+    await assert.rejects(act({ action: 'click', ref: ref(t, 'Under') }), /behind something else.*Newsletter/)
+    await act({ action: 'click', ref: ref(t, 'Not now') })
     assert.match(await act({ action: 'click', ref: ref(t, 'Under') }), /Under pressed/)
   })
   await check('With a window over the page only the window is read', async () => {
@@ -225,16 +229,38 @@ app.whenReady().then(async () => {
     assert.match(await act({ action: 'click', ref: ref(t, 'Ask for it') }), /was not sent[\s\S]*choice "Hour"[\s\S]*checkbox "Rules read"/)
     await assert.rejects(act({ action: 'click', ref: ref(t, 'Hour') }), /Use action "choose" with ref \d+ and text set to one of these: 9:00/)
     await act({ action: 'choose', ref: ref(t, 'Hour'), text: '9:00' }); await act({ action: 'click', ref: ref(t, 'Rules read') })
-    assert.match(await act({ action: 'click', ref: ref(t, 'Ask for it') }), /The form held: Hour = "9:00", Note = \(empty\), Rules read = "on"\. What is empty was not given/)
+    assert.match(await act({ action: 'click', ref: ref(t, 'Ask for it') }), /This was sent: Hour = "9:00", Note = \(empty\), Rules read = "on"\. What is empty was not given/)
     const l = await go('/list')
     assert.match(l, /The list goes on: this is page 1 of 2[\s\S]*Click ref \d+ \("Next"\)/)
     assert.match(await act({ action: 'read', part: 2 }), /only one part[\s\S]*The list goes on/)
     assert.doesNotMatch(await act({ action: 'click', ref: ref(l, 'Next') }), /The list goes on/)
   })
+  await check('A list is read to its end and counted', async () => {
+    const a = await act({ action: 'open', url: base + '/list', all: true })
+    assert.match(a, /whole list, put together from 2 pages/); assert.match(a, /Row 1\n/); assert.match(a, /Row 2/); assert.doesNotMatch(a, /The list goes on/)
+    const m = await act({ action: 'open', url: base + '/more', all: true }, { want: 'how many red boats are there' })
+    for (const i of [0, 5, 6, 17, 22]) assert.equal(m.split('\n').filter((l) => l.startsWith('Boat ' + i + ' ')).length, 1, 'Boat ' + i)
+    assert.match(m, /"red" stands in 15 lines/)
+    assert.match(await act({ action: 'find', find: 'blue' }), /8 places with "blue"/)
+    const s = await act({ action: 'open', url: base + '/scroll', all: true })
+    assert.match(s, /Entry 70/); assert.equal(s.match(/Entry \d+/g).length, 70)
+    assert.doesNotMatch(await go('/tab'), /whole list/)
+  })
+  await check('Optional cookies are turned down', async () => {
+    const t = await go('/cookies')
+    assert.match(t, /^Garden[\s\S]*answered the cookie question with "Reject all"[\s\S]*Tulips/); assert.doesNotMatch(t, /Accept all/)
+  })
+  await check('What is only filled in is not sent', async () => {
+    const t = await go('/role'), r = await act({ action: 'choose', ref: ref(t, 'Role'), text: 'editor' })
+    assert.match(r, /Not sent yet\. It only counts after a click on \[\d+\] button "Save"\./)
+  })
   await check('A page under development is tried out', async () => {
     const r = await act({ action: 'check', url: base + '/faulty' })
     assert.match(r, /viewport/); assert.match(r, /#gone, which is not on the page/)
     assert.match(r, /Button "Panel": fails with [^\n]*null[\s\S]*getElementById\('pannel'\)/)
+    assert.match(r, /Nothing on this page is called pannel/)
+    const c = await go('/faulty'), e = await act({ action: 'click', ref: ref(c, 'Panel') })
+    assert.match(e, /null[^\n]*\n[^\n]*pannel/)
     assert.match(r, /Button "Good": works/); assert.match(r, /Button "Delete all": not pressed/)
     assert.match(r, /On a phone: Too wide[^\n]*band> 1200 px/)
     assert.equal(b.current.size, null)

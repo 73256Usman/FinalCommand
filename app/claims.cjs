@@ -17,6 +17,7 @@ const FILE = /(?<![\w\\/:.@])((?:[\w-]+[\\/])*[\w-]+(?:\.[\w-]+)*\.(?:json|csv|t
 // Where a request starts: at the beginning, after a stop or "and", or after "can you".
 const START = String.raw`(?:^|[.,;:!?\n]\s*|\b(?:and|then|also|please|pls|just|you|to|now|hey|ok|quickly)\s+)`
 const SECRET = /\b(?:provide|give|send|share|tell|enter|supply|paste|type|need|what(?:['’]?s| is| are)|let me (?:have|know))\b[^.!?\n]{0,60}\b(?:passwords?|passcode|pin|credentials|log ?in details|verification code|card number)\b|^\W*password\W*:\W*\?/i
+const REPAIRED = /\b(?:now works|works now|now working|(?:is|are) now (?:fixed|resolved|corrected|gone|updated)|(?:i|we)(?:['’]ve| have)? (?:just |now |also |already )?(?:fixed|corrected|repaired|patched|changed|updated|replaced|added|removed|moved|wrapped|applied)|(?:has|have) been (?:fixed|corrected|repaired|patched|applied|resolved)|(?:fix(?:es)?|changes?|patch) applied)\b/i
 const KINDS = [
   {
     ask: new RegExp(START + String.raw`(?:e-?mail|mail|text(?!\s+(?:file|box|field|editor|in|from|on|of|is|to\s+(?:speech|csv|json))\b)|sms|whatsapp|message|dm|ping|notify|forward|reply|send|invite|tell (?!me\b|us\b|\w+ (?:what|how|why|if|which|about))|let (?!me\b|us\b|it\b|the\b)\w+(?: \w+)? know)\b(?!\s+me\b)`, 'i'),
@@ -167,6 +168,12 @@ function watch({ ask, messages, folder, unknown = '' }) {
       say: kind.no + (draft ? ' The draft is open, and you send it yourself.' : tries.length ? ' The attempt ended with an error.' : ' No step in this job did that, and I have no way to do it from here.'),
     })
   }
+  // Advice how to repair something is not a repair.
+  if (now.list.length && !now.list.some((s) => s.ok && !s.look && onPage(s)))
+    rules.push({
+      test: (s, inDraft) => !inDraft && REPAIRED.test(s) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
+      say: 'I have not changed anything myself.',
+    })
   // What belongs to the person alone is typed on the page, not into a chat that is kept.
   if (now.list.some((s) => s.name === 'web_browser'))
     rules.push({

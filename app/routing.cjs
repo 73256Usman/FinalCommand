@@ -187,6 +187,7 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
     if (!team) body.tools = body.tools.filter((t) => !/^(?:send_message|list_agents|wait_agent)$/.test(t.function?.name || ''))
     body.parallel_tool_calls = true
   }
+  require('./tidy.cjs').tidy(body)
   require('./work-connectors.cjs').route(body, turn, content(messages[index]), calls)
   require('./work-plan.cjs').prepare(body, turn, calls)
   // On a small context, show only the special tools this chat needs, and explain only those.

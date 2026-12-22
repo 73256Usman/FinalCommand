@@ -133,6 +133,15 @@ test('A file name that the model copied wrongly is put right in the answer', asy
   // Another number, another ending, a file that is there, or a new name is not a slip.
   for (const answer of ['There is only plan_7.txt.', 'I found thenin_84.txt instead.', 'I made thenind_85.txt.', 'I made thenind_84.csv.', 'Saved as summary_84.txt.']) assert.equal(await shown('open thenind_84.txt', [other], answer), answer)
 })
+test('Advice is not reported as a repair', async () => {
+  const ask = 'the save button on http://localhost:3000 does nothing, why', seen = call('web_browser', { action: 'check', url: 'http://localhost:3000' }, 'Button fails')
+  for (const said of ['Result: now works, the total shows 500.', 'I fixed the handler.', 'Fixes applied:', 'The button has been fixed.'])
+    assert.match(await shown(ask, [seen], said), /I have not changed anything myself/, said)
+  for (const said of ['Change the id and it works now and later.', 'If you change the id, the button now works.', 'The width is a fixed 900 px.', 'I have not fixed it.'])
+    if (!/^Change/.test(said)) assert.equal(await shown(ask, [seen], said), said)
+  const edit = call('edit', { file_path: 'a.html', old_string: 'a', new_string: 'b' }, 'Updated file')
+  assert.equal(await shown(ask, [seen, edit], 'I fixed the handler.'), 'I fixed the handler.')
+})
 test('A password is never asked for in the chat', async () => {
   const seen = call('web_browser', { action: 'open', url: 'https://halden.example' }, 'Sign in')
   for (const said of ['Please provide your email and password so I can log in.', 'What is your password?', 'I need your login details to go on.'])

@@ -61,6 +61,14 @@ test('The end check asks for the missing step and forces it', () => {
   ], project, { places })
   assert.ok(q.startsWith('Not done yet. ') && q.includes('q.txt'))
 })
+test('Notes for developers of the base program do not reach the model', () => {
+  const { tidy } = require('../app/tidy.cjs')
+  const system = 'You are FinalCommand.\n\nUse the grep tool well.\n\nTrack every background job id you start.\n\nYou are interacting with the user through the DeepSeek Harness Web GUI whose URL. The apps/web shell.\nYou are in FinalCommand Work mode.\nActive project: "x".'
+  const body = { tools: [{ function: { name: 'job_output' } }], messages: [{ role: 'system', content: system }, { role: 'user', content: '<system-reminder>\nThe following information describes your current session:\n\nCurrent working directory: "x".\n\nYou are the root agent. Your name is "lead".\n\n</system-reminder>' }] }
+  tidy(body)
+  assert.equal(body.messages[0].content, 'You are FinalCommand.\n\nTrack every background job id you start.\n\nYou are in FinalCommand Work mode.\nActive project: "x".')
+  assert.match(body.messages[1].content, /working directory/); assert.doesNotMatch(body.messages[1].content, /lead/)
+})
 test('The same error from a changed script is named with its line', () => {
   const fail = (id, code, line, why) => [{ role: 'assistant', tool_calls: [{ id, function: { name: 'run_python', arguments: JSON.stringify({ code }) } }] }, { role: 'tool', tool_call_id: id, content: JSON.stringify({ exitCode: 1, stderr: `Traceback (most recent call last):\r\n  File "C:\\x\\run.py", line 9, in <module>\r\n    ${line}\r\n    ^\r\n${why}\r\n` }) }]
   const bad = 'best = [(q, w) for k, w in rows]'

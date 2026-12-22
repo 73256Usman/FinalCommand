@@ -90,6 +90,7 @@ function register(ctx, defineTool) {
       key: string('Key for press, such as Enter or Escape.', false),
       to: string('Direction or size.', false),
       part: { type: 'number', description: 'Part of a long page.' },
+      all: { type: 'boolean', description: 'For open and read: read a list to its last page.' },
       tab: { type: 'number', description: 'Tab number.' },
       new_tab: { type: 'boolean', description: 'Open in a new tab.' },
       file: string('File name inside the project for screenshot or pdf.', false),
