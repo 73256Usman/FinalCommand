@@ -9,7 +9,7 @@ const maxFiles = 1800,
 const supported =
   /\.(?:txt|log|csv|tsv|md|rst|toml|ini|cfg|conf|yml|yaml|jsonl?|xml|html?|css|[cm]?[jt]sx?|pyi?|ps1|psm1|rb|php|sh|bash|go|rs|java|kt|cs|cpp|hpp|cc|h|c|swift|sql|pdf|docx)$/i
 const avoid =
-  /^\.|^(?:vendor|out|node_modules|target|build|venv|dist|__pycache__|coverage|cache|obj|bin|backups|runtime|models|AppData|Windows|Program Files(?: \(x86\))?|System Volume Information)$|\.min\.[^.]+$|lock\.json$/i
+  /^\.|^(?:vendor|out|node_modules|target|build|venv|dist|__pycache__|coverage|cache|obj|bin|backups|runtime|models|AppData|Windows|Program Files(?: \(x86\))?|System Volume Information)$|\.min\.[^.]+$|lock\.json$|^(?:secrets?|credentials?|passwords?|private[_-]?keys?)\.(?:txt|log|csv|tsv|md|toml|ini|cfg|conf|ya?ml|json|xml|pdf|docx)$/i
 function eligible(rel) {
   return supported.test(rel) && !rel.split(/[\\/]/).some((s) => avoid.test(s) || /[\x00-\x1f]/.test(s))
 }
