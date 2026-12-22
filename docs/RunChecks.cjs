@@ -1,0 +1,106 @@
+'use strict'
+// Run every offline suite: node docs/RunChecks.cjs [--all-failures] [--app <folder>] [Suite ...]
+// Suites run in a temporary copy, so chats, settings and models are never touched.
+// --all-failures lists every failed assertion instead of stopping at the first one.
+const fs = require('node:fs'),
+  os = require('node:os'),
+  path = require('node:path'),
+  { spawn } = require('node:child_process')
+const root = path.resolve(__dirname, '..')
+const suites =
+  'AccessChecks Checks ArchiveChecks ContinuityChecks DeskChecks DoctorChecks GitChecks LibraryChecks ProjectPythonChecks ProtocolChecks QuantChecks RecordChecks ResearchChecks ResearchLabChecks ResilienceChecks RoutingChecks ScenarioChecks TaskChecks TurnChecks WorkChecks WorkPlanChecks Integration Regression'.split(
+    ' ',
+  )
+const args = process.argv.slice(2)
+const everything = args.includes('--all-failures')
+const at = args.indexOf('--app')
+const app = at < 0 ? path.join(root, 'app') : path.resolve(args[at + 1])
+const named = args.filter((x, i) => !x.startsWith('--') && (at < 0 || i !== at + 1))
+const unknown = named.filter((x) => !suites.includes(x))
+if (unknown.length) throw Error('Unknown suite: ' + unknown.join(', '))
+
+function collectFailures() {
+  const assert = require('node:assert'),
+    strict = require('node:assert/strict')
+  let failed = 0
+  const soften = (f) =>
+    function (...a) {
+      const note = (e) => {
+        failed++
+        const line = (e.stack || '').split('\n').find((s) => /[\\/]docs[\\/]\w+\.cjs/.test(s) && !/\b(?:ok|check|pass|good)\b \(/.test(s))
+        console.log('FAILED ' + String(e.message).split('\n')[0].slice(0, 220) + '  @' + (line?.match(/(\w+\.cjs:\d+)/)?.[1] || '?'))
+      }
+      try {
+        const r = f.apply(this, a)
+        return r?.catch ? r.catch(note) : r
+      } catch (e) {
+        note(e)
+      }
+    }
+  for (const target of new Set([assert, strict]))
+    for (const k of ['ok', 'equal', 'strictEqual', 'notEqual', 'notStrictEqual', 'deepEqual', 'deepStrictEqual', 'match', 'doesNotMatch', 'throws', 'doesNotThrow', 'rejects'])
+      target[k] = soften(target[k])
+  process.on('exit', () => {
+    if (failed) process.exitCode = 1
+  })
+}
+if (process.env.FC_COLLECT_FAILURES && require.main !== module) return collectFailures()
+
+// Windows may give the temp folder a short 8.3 name. The app compares full names.
+const copy = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-checks-'))
+const links = ['runtime', 'models'].filter((x) => fs.existsSync(path.join(root, x)))
+function clean() {
+  // Remove the links themselves first. Their targets are the real installation.
+  for (const x of links) {
+    const link = path.join(copy, x)
+    if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(link)
+  }
+  if (links.some((x) => fs.existsSync(path.join(copy, x)))) return console.error('Temporary links remain in ' + copy)
+  fs.rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+}
+function run(name) {
+  return new Promise((resolve) => {
+    const started = Date.now(),
+      // Keep engine imports inside the copy, so it loads the copied app and not the real one.
+      flags = ['--preserve-symlinks', ...(everything ? ['-r', path.join(copy, 'docs', 'RunChecks.cjs')] : [])]
+    const child = spawn(process.execPath, [...flags, path.join(copy, 'docs', name + '.cjs')], {
+      cwd: copy,
+      windowsHide: true,
+      env: { ...process.env, ...(everything ? { FC_COLLECT_FAILURES: '1' } : {}) },
+    })
+    let out = ''
+    child.stdout.on('data', (d) => (out += d))
+    child.stderr.on('data', (d) => (out += d))
+    const timer = setTimeout(() => child.kill(), 120000)
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolve({ name, code, out, ms: Date.now() - started })
+    })
+  })
+}
+async function main() {
+  for (const d of ['data/harness', 'data/temp', 'workspace']) fs.mkdirSync(path.join(copy, d), { recursive: true })
+  fs.cpSync(app, path.join(copy, 'app'), { recursive: true })
+  fs.cpSync(path.join(root, 'docs'), path.join(copy, 'docs'), { recursive: true })
+  fs.copyFileSync(path.join(root, 'START HERE.txt'), path.join(copy, 'START HERE.txt'))
+  for (const x of links) fs.symlinkSync(path.join(root, x), path.join(copy, x), 'junction')
+  const queue = named.length ? [...named] : [...suites]
+  let bad = 0
+  const worker = async () => {
+    for (let name; (name = queue.shift()); ) {
+      const r = await run(name)
+      if (r.code !== 0) bad++
+      console.log((r.code === 0 ? 'PASS  ' : 'FAIL  ') + r.name + '  ' + (r.ms / 1000).toFixed(1) + ' s')
+      if (r.code !== 0) {
+        const lines = r.out.split(/\r?\n/).filter((s) => s.trim() && !/^PASS|node:internal/.test(s))
+        const failures = lines.filter((s) => s.startsWith('FAILED '))
+        const crash = lines.filter((s) => !s.startsWith('FAILED ')).slice(everything ? -8 : 0).slice(0, 8)
+        for (const s of [...failures, ...(failures.length && !/Error/.test(crash.join()) ? [] : crash)]) console.log('      ' + s.replaceAll(copy, '.').slice(0, 260))
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(2, Math.min(6, os.cpus().length >> 1)) }, worker))
+  console.log(bad ? bad + ' suites failed.' : 'All suites passed.')
+  process.exitCode = bad ? 1 : 0
+}
+main().finally(clean)
