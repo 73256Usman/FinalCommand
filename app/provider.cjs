@@ -1061,8 +1061,10 @@ class Bridge {
           reuse: null,
           permits: (call) => require('./task-guard.cjs').permits(guided, call),
           retry: !lookup && body.tools?.length && boundary.correction(eng, body, liveTurn, signal, current, capacity - used - cap),
-          record: (k) => {
+          record: (k, why) => {
             this.stats.toolValidation = k
+            // Fixed reason words only, never request text. Kept for diagnostics and tests.
+            if (why) this.problems = [...(this.problems || []).slice(-49), why]
           },
           onUsage: (u) => {
             this.stats.usage = u

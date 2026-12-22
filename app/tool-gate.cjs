@@ -330,7 +330,7 @@ async function* gate(
   }
   if (!current()) throw Error('Tool request ended before dispatch.')
   if (blocked && closed) {
-    record?.('blocked')
+    record?.('blocked', reason)
     let replacement
     if (rescue && !prose && !observed && reason !== 'token limit reached') {
       try { replacement = await rescue() } catch {}
@@ -390,7 +390,7 @@ async function* gate(
     yield* emit({ tool_calls: batch.map((item, idx) => ({ ...item, index: idx })) }, 'tool_calls', usage)
     return
   }
-  record?.('blocked')
+  record?.('blocked', `${call?.function?.name || 'no tool'}: ${reason}`)
   if (
     retry &&
     [
