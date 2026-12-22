@@ -85,7 +85,7 @@ async function run() {
     r[1].tool_calls[0].function.arguments = JSON.stringify({ n: i })
     guard.track(many, r)
   }
-  ok(many.limited, 'Bound the per-turn call count across history changes')
+  ok(!many.limited, 'New results keep a long turn going across history changes')
   const agent = {
     messages: [{ role: 'user', content: 'Compare notes.' }],
     tools: [{ function: { name: 'read' } }],

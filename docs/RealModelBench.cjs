@@ -3,6 +3,7 @@
 // Every job is judged by checking the files or the answer, never by another model.
 //   runtime/harness/node.exe docs/RealModelBench.cjs [--runs 2] [--save name] [--quant Q4_K_M|Q6_K] [--ctx 8192 | --free 6500] [job ...]
 //   --free imitates a graphics card with that much free memory (MiB), and lets the app choose the size.
+//   Long jobs run only when named: "long site review"
 // Results go to logs/bench/<name>.json. Compare two with: --compare before after
 const fs = require('node:fs')
 const os = require('node:os')
@@ -10,7 +11,7 @@ const path = require('node:path')
 
 const ROOT = path.resolve(__dirname, '..')
 const RESULTS = path.join(ROOT, 'logs', 'bench')
-const LIMIT = 150000
+const LIMIT = Number(process.env.FC_BENCH_LIMIT) || 150000
 
 const lines = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('\n')
 const near = (a, b, d = 0.01) => typeof a === 'number' && Math.abs(a - b) <= d
@@ -26,6 +27,32 @@ const ledger = [
 const bank = [
   ['INV-101', 1200.5], ['INV-102', 304], ['INV-104', 2210.1], ['INV-105', 640], ['INV-106', 75.25], ['INV-109', 55],
 ]
+
+// Ten reports that do not fit together in a small context, so the chat is summarised on the way.
+const SITES = ['Harbour', 'Millfield', 'Oakdale', 'Ridgeway', 'Stonebridge', 'Eastgate', 'Fairview', 'Granton', 'Kingsway', 'Lakeside']
+const HAZARDS = ['a blocked fire exit', 'a leaking roof', 'exposed wiring', 'a broken guard rail', 'missing first aid supplies', 'an expired extinguisher', 'a cracked window', 'a faulty alarm', 'loose floor tiles', 'a jammed lift door']
+const OWNERS = ['Priya', 'Tomas', 'Aisha', 'Ken', 'Marta', 'Owen', 'Lena', 'Raj', 'Sofia', 'Ben']
+const filler = (n) => lines(14, (i) => `The inspector walked through area ${i + 1} at ${8 + (i % 9)}:${10 + ((i * 7 + n) % 49)}, spoke with the staff on duty, looked at the storage, lighting and signs, and noted that nothing there needed further action this month.`)
+const report = (site, n) => `# ${site} site visit\n\n${filler(n)}\n\nThe one serious problem was ${HAZARDS[n]}. After discussion, ${OWNERS[n]} agreed to have it repaired within ${n + 5} days.\n\n${filler(n + 20)}\n`
+const LONG = {
+  'long site review': {
+    domain: 'Operations',
+    files: Object.fromEntries([
+      ['brief.md', 'The report is prepared for Dana Whitlock. The reference number is QX-7731. Dates are not needed.\n'],
+      ...SITES.map((s, i) => [`visits/${String(i + 1).padStart(2, '0')}-${s.toLowerCase()}.md`, report(s, i)]),
+    ]),
+    ask: 'Read brief.md first. Then read every report in the visits folder yourself, one at a time, without a script. When you have read them all, write summary.json with: "prepared_for", "reference", and "sites", a list with one entry for each report in file order, each with "site", "problem", "owner" and "days" (number).',
+    check: ({ read }) => {
+      const r = json(read, 'summary.json')
+      const wrong = SITES.filter((s, i) => {
+        const x = r.sites?.[i] || {}
+        return !(String(x.site).includes(s) && String(x.problem).toLowerCase().includes(HAZARDS[i].replace(/^an? /, '')) && String(x.owner).includes(OWNERS[i]) && Number(x.days) === i + 5)
+      })
+      if (wrong.length) throw Error('wrong or missing: ' + wrong.join(', '))
+      return r.prepared_for === 'Dana Whitlock' && r.reference === 'QX-7731' && r.sites.length === 10
+    },
+  },
+}
 
 const JOBS = {
   'small edit': {
@@ -170,7 +197,7 @@ function table(rows) {
 function compare(a, b) {
   const load = (n) => JSON.parse(fs.readFileSync(path.join(RESULTS, n + '.json'), 'utf8')).rows
   const [x, y] = [load(a), load(b)]
-  for (const job of Object.keys(JOBS)) {
+  for (const job of [...Object.keys(JOBS), ...Object.keys(LONG)].filter((j) => [...x, ...y].some((r) => r.job === j))) {
     const of = (rows) => table(rows.filter((r) => r.job === job))
     console.log(job.padEnd(27), of(x).solved.padEnd(6), '->', of(y).solved.padEnd(6), `errors ${of(x).toolErrors} -> ${of(y).toolErrors}`, ` seconds ${of(x).seconds} -> ${of(y).seconds}`)
   }
@@ -192,7 +219,7 @@ async function main() {
   const ctx = Number(take('--ctx', 0))
   const free = Number(take('--free', 0))
   const chosen = args.length ? args : Object.keys(JOBS)
-  for (const job of chosen) if (!JOBS[job]) throw new Error(`No job called "${job}". Jobs: ${Object.keys(JOBS).join(', ')}`)
+  for (const job of chosen) if (!JOBS[job] && !LONG[job]) throw new Error(`No job called "${job}". Jobs: ${Object.keys({ ...JOBS, ...LONG }).join(', ')}`)
 
   const { Engine } = require('../app/engine.cjs')
   const { Bridge } = require('../app/provider.cjs')
@@ -238,7 +265,7 @@ async function main() {
 }
 
 async function one(job, run, { base, engine, Bridge, opts }) {
-  const spec = JOBS[job]
+  const spec = JOBS[job] || LONG[job]
   const dir = path.join(base, `${job.replace(/\W+/g, '-')}-${run}`)
   const cwd = path.join(dir, 'workspace', 'Projects', 'General')
   for (const [name, text] of Object.entries(spec.files)) {

@@ -245,14 +245,14 @@ class Bridge {
       const chunks = []
       let size = 0
       for await (const data of req) {
-        if ((size += data.length) > 5500) fail(413, 'Request too long.')
+        if ((size += data.length) > 1048576) fail(413, 'Request too long.')
         chunks.push(data)
       }
       const { name, args } = JSON.parse(Buffer.concat(chunks).toString())
       if (!require('./work-connectors.cjs').names.includes(name) || !args || typeof args !== 'object')
         fail(400, 'Unknown action.')
       turn.workCalls ??= []
-      if (turn.workCalls.length >= 12) fail(400, 'Tool limit reached.')
+      if (turn.workCalls.length >= 400) fail(400, 'Tool limit reached.')
       turn.workCalls.push(name)
       const current = () => this.turns.get(sid) === turn && this.opts(sid).mode === 'work' && !res.destroyed
       turn.integrationIntent.fileReviewed = ['full', 'ask'].includes(turn.fileAccess)
@@ -322,7 +322,7 @@ class Bridge {
         const type = signalEvent[1]
         if (type === 'start') {
           if (this.turns.size >= 256) this.turns.delete(this.turns.keys().next().value)
-          this.turns.set(sid, require('./tool-safety.cjs').turn())
+          this.turns.set(sid, Object.assign(require('./tool-safety.cjs').turn(), { onTool: this.onTool }))
         } else if (type !== 'approval') this.turns.delete(sid)
         this.onEvent?.(type, sid)
       }
@@ -363,7 +363,7 @@ class Bridge {
       fail(400, 'Choose FinalCommand Local in the model menu.')
     const cancel = new AbortController()
     res.on('close', () => cancel.abort())
-    const signal = AbortSignal.any([this.abort.signal, cancel.signal, AbortSignal.timeout(900000)])
+    const signal = AbortSignal.any([this.abort.signal, cancel.signal, AbortSignal.timeout(3600000)])
     const session = req.headers['x-fc-session'] || ''
     const o = { ...this.opts(session) },
       eng = this.engine
@@ -427,8 +427,8 @@ class Bridge {
       )
       if (mode === 'limited' && body.stream && currentTurn && !signal.aborted && !res.destroyed &&
           this.turns.get(session)===currentTurn && this.opts(session).mode==='work') {
-        const limit = currentTurn.ids.size >= 64
-        const notice = (limit ? 'I reached the 64-call limit for this turn.' :
+        const limit = currentTurn.stalled
+        const notice = (limit ? 'I stopped because the last steps brought nothing new.' :
           'I stopped after the same mutating operation was repeated five times.') +
           ' The task is incomplete. Earlier changes may still be on disk. Check the last result before continuing.'
         res.writeHead(200, { 'content-type':'text/event-stream', 'cache-control':'no-store' })
@@ -438,7 +438,7 @@ class Bridge {
       if (mode === 'limited')
         fail(
           400,
-          'Stopped repeated tool use or reached 64 tool calls. Check the last result and files before retrying a smaller step.',
+          'Stopped repeated tool use without progress. Check the last result and files before retrying a smaller step.',
         )
       const directRead =
         mode === 'work' && !selected && require('./file-access.cjs').focus(body, currentTurn, frame)
@@ -692,7 +692,7 @@ class Bridge {
       o.allowGrow = !compress && this.active === 1
       o.needs = Math.max(
         this.contexts.get(session)?.used || 0,
-        body.messages.reduce((n, m) => n + (typeof m.content === 'string' ? m.content.length : 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) / 4,
+        body.messages.reduce((n, m) => n + (typeof m.content === 'string' ? m.content.length : (m.content || []).reduce((k, p) => k + (p.text?.length || 0), 0)) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) / 4,
       )
       await eng.load(o)
       if (eng.state.model) {
@@ -747,6 +747,26 @@ class Bridge {
         )
         return tok.tokens.length + imgs.count * 1024
       }
+      // A short question to the model that has nothing to do with the chat on screen.
+      const askModel = async ({ system, user, max }) => {
+        const reply = await eng.json('/v1/chat/completions', {
+          model: body.model, stream: false, temperature: 0.1, max_tokens: max, cache_prompt: true,
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
+        }, signal)
+        return reply?.choices?.[0]?.message?.content || ''
+      }
+      if (!compress && !lookup) {
+        const long = require('./long-request.cjs')
+        for (const m of body.messages) {
+          if (m.role !== 'user') continue
+          const whole = typeof m.content === 'string' ? m.content : (m.content || []).filter((p) => p.type === 'text').map((p) => p.text).join('\n')
+          if (/^\s*<|^This is an automatically generated/.test(whole) || !long.isLong(whole, capacity)) continue
+          const rest = typeof m.content === 'string' ? [] : m.content.filter((p) => p.type !== 'text')
+          const short = await long.shorten(whole, { capacity, ask: askModel, note: (part, of) => this.onReading?.(session, part, of) })
+          m.content = rest.length ? [{ type: 'text', text: short }, ...rest] : short
+        }
+      }
       let used = await measurePrompt(body.messages)
       if (compress && body.tools?.length && used > capacity - 1400) {
         // Then the history matters more than the cache.
@@ -768,19 +788,23 @@ class Bridge {
       if (!cap || used + cap + 256 > capacity) {
         const { spillText } = require('./turn-journal.cjs')
         const ms = body.messages
-        let emergencySaved = 0
-        // Pass 1: Spill any bulky role='tool' outputs (>2400 chars) to disk with exact file pointers.
-        for (let idx = 0; idx < ms.length; idx++) {
-          const m = ms[idx]
-          if (m.role !== 'tool' || typeof m.content !== 'string' || m.content.length <= 2400) continue
-          const sp = spillText(m.content, 'overflow_tool')
-          const preview =
-            m.content.slice(0, 900) +
-            `\n\n[... ${m.content.length - 1300} chars spilled to disk due to context window limit. Full output saved at: ${sp || 'spill-unavailable'} ...]\n\n` +
-            m.content.slice(-400)
-          emergencySaved += m.content.length - preview.length
-          ms[idx] = { ...m, content: preview }
-        }
+        // First free only the space that is missing. What the model has not seen yet keeps its findings.
+        const least = mode === 'internal' ? 576 : Math.min(1024, Math.floor(capacity / 4)) + 256
+        const about = stepQuestion
+        const free = (list, over) => require('./overflow.cjs').squeeze(list, {
+          over,
+          spill: spillText,
+          kept: (this.cuts ||= new Map()),
+          digest: mode === 'work' && about ? async (material) => {
+            const { take } = require('./job-notes.cjs')
+            const wanted = require('./long-request.cjs').cached(about, capacity) || about
+            return (await take(material, wanted.length > 6000 ? wanted.slice(0, 3000) + '\n[…]\n' + wanted.slice(-3000) : wanted, '', askModel, 300).catch((e) => {
+              if (signal.aborted) throw e
+              return []
+            })).join('\n').slice(0, 1200)
+          } : null,
+        })
+        const emergencySaved = await free(ms, used + least - capacity)
         if (emergencySaved > 0) {
           used = await measurePrompt(ms)
           cap = mode === 'internal'
@@ -794,6 +818,7 @@ class Bridge {
             measure: measurePrompt,
             spill: spillText,
             internal: mode === 'internal',
+            free,
           })
           cap = mode === 'internal'
             ? Math.min(1536, Math.max(256, capacity - used - 320))
@@ -955,7 +980,7 @@ class Bridge {
           ? Math.min(o.temp ?? 0.6, 0.12)
           : mode === 'work'
             ? Math.min(o.temp ?? 0.6, 0.2)
-            : o.temp
+            : compress ? 0.1 : o.temp
       body.top_p = o.topP
       body.top_k = o.topK
       body.repeat_penalty = o.repeat

@@ -63,8 +63,8 @@ async function run() {
     'Stop repeated tool requests',
   )
   check(
-    route(fixture('Work', Array.from({ length: 64 }, (_, i) => 'c' + i)), 'work') === 'limited',
-    'Stop after 64 tool calls',
+    route(fixture('Work', Array.from({ length: 64 }, (_, i) => 'c' + i)), 'work') === 'work',
+    'A long job is not cut off after 64 tool calls',
   )
 
   for (const [ram, vram, battery, want] of [

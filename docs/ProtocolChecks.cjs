@@ -134,9 +134,8 @@ async function benchmark() {
       )
     }
     pass(
-      many(Array.from({ length: 63 }, (_, i) => i)) === 'work' &&
-        many(Array.from({ length: 64 }, (_, i) => i)) === 'limited',
-      'Actual file changes do not remove the per-turn ceiling',
+      many(Array.from({ length: 400 }, (_, i) => i)) === 'work',
+      'A long job with new results goes on for hundreds of calls',
     )
     const oldWrite = piece('write1', 'write', '{"file":"notes","limit":7}')
     const changedId = piece('write2', 'write', '{"limit":7, "file":"notes"}')

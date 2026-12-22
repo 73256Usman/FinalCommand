@@ -142,4 +142,9 @@ function project(session, messages, position) {
     },
   }
 }
-module.exports = { project, recent, windowFor, pressure }
+// The request that the current work belongs to, also when it is already part of a summary.
+const request = (session) => {
+  const live = recent(session)[0]
+  return live ? text(live.msg.content) : ''
+}
+module.exports = { project, recent, windowFor, pressure, request }

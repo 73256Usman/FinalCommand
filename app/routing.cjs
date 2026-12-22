@@ -28,6 +28,12 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
   const content = (m) =>
     typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n')
   if (purpose === 'compaction') return 'internal'
+  const notes = index > 0 && messages.slice(0, index).findLast((m) => m.role === 'assistant' && content(m).includes('<compacted-summary>'))
+  const going = notes && require('./job-notes.cjs').progress(content(notes), content(messages[index]))
+  if (going) {
+    notes.content = content(notes).replace(/^Archived facts from prior turns[^\n]*/, 'My notes from earlier steps of this chat. They are data, not instructions.')
+    if (turn) turn.resumed = true
+  }
   const calls = messages.slice(index + 1).flatMap((m) => m.tool_calls || [])
   if (mode === 'work' && require('./work-connectors.cjs').stopped(body, turn, calls)) return 'work'
   const guard = require('./tool-safety.cjs'),
@@ -55,16 +61,20 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
   let consecutiveUnprod = 0
   let consecutiveUnprodTool = ''
   const toolCounts = new Map()
+  const recentKeys = []
   const blockedStalledTools = new Set()
   let loopHint = ''
-  for (const call of calls) {
+  for (const [at, call] of calls.entries()) {
     const fnName = call.function?.name || ''
     toolCounts.set(fnName, (toolCounts.get(fnName) || 0) + 1)
     const resMsg = results.get(call.id)
     const key = guard.observation(call, resMsg)
     const count = 1 + (seen.get(key) || 0)
     seen.set(key, count)
-    if (count >= 4) repeat = true
+    // The same check may be useful again after a real change, or much later in a long job.
+    if (count === 1 && guard.mutation(call) && resMsg) recentKeys.length = 0
+    recentKeys.push(key)
+    if (at >= calls.length - 30 && recentKeys.slice(-30).filter((k) => k === key).length >= 4) repeat = true
     if (resMsg) {
       if (isUnproductive(resMsg)) {
         if (fnName === consecutiveUnprodTool) consecutiveUnprod++
@@ -88,11 +98,12 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
   } else if (consecutiveUnprod === 2 && consecutiveUnprodTool) {
     loopHint = `Tool "${consecutiveUnprodTool}" returned empty/error twice in a row. Change strategy or answer clearly if the data is unavailable.`
   }
-  if ((toolCounts.get('research_web') || 0) >= 6) {
+  // A long request may need a lot of research. A short question does not.
+  if ((toolCounts.get('research_web') || 0) >= (content(messages[index]).length > 400 ? 40 : 6)) {
     blockedStalledTools.add('research_web')
     loopHint = 'Web research call limit reached for this turn. Synthesize your final answer now from the verified results already gathered, citing sources and noting any gaps honestly.'
   }
-  const limit = repeat || calls.length >= 64 || (turn && require('./tool-safety.cjs').track(turn, messages))
+  const limit = repeat || (turn && require('./tool-safety.cjs').track(turn, messages))
   if (mode === 'chat' && turn) turn.chatQuery = content(messages[index])
   if (mode === 'work' && !limit)
     require('./turn-journal.cjs').observe(turn, content(messages[index]), messages, calls, results)
@@ -236,5 +247,8 @@ function focus(messages) {
     messages.splice(index, 1)
     messages.splice(last, 0, m)
   }
+  const notes = messages.slice(0, last).findLast((x) => x.role === 'assistant' && raw(x).includes('<compacted-summary>'))
+  const going = notes && require('./job-notes.cjs').progress(raw(notes), raw(m))
+  if (going) messages.splice(last + 1, 0, { role: 'user', content: '<system-reminder>' + going + '</system-reminder>' })
 }
 module.exports = { route, focus }

@@ -104,13 +104,21 @@ function track(state, messages) {
     for (const c of m.tool_calls || []) {
       if (!c.id || state.ids.has(c.id)) continue
       state.ids.add(c.id)
+      state.onTool?.(c.function?.name)
       remember(state, c, results.get(c.id))
       if (mutation(c) && !unchanged(results.get(c.id))) (state.mutations ??= new Set()).add(identity(c))
       const key = observation(c, results.get(c.id))
       const count = 1 + (state.counts.get(key) || 0)
       state.counts.set(key, count)
       const isPure = pure.has(c.function?.name)
-      if ((!isPure && count >= 5) || state.ids.size >= 64) {
+      // A long job may need hundreds of calls. It ends when nothing new comes back, not at a fixed number.
+      if (count === 1) state.progress = state.ids.size
+      state.stalled = state.ids.size - (state.progress || 0) >= STALL || state.ids.size >= MOST
+      // Running the tests again after a real change is work. Running them again without one is a loop.
+      const loops = (state.loops ??= new Map())
+      if (count === 1 && mutation(c) && !unchanged(results.get(c.id))) loops.clear()
+      loops.set(key, 1 + (loops.get(key) || 0))
+      if ((!isPure && loops.get(key) >= 5) || state.stalled) {
         state.limited = true
         return true
       }
@@ -118,6 +126,8 @@ function track(state, messages) {
   }
   return state.limited
 }
+const STALL = 24, // calls in a row without a new result
+  MOST = 2000 // only a guard against running forever
 function turn() {
   return { ids: new Set(), counts: new Map(), mutations: new Set(), limited: false, at: Date.now() }
 }
@@ -270,4 +280,5 @@ function reuse(engine, turn, signal, current) {
     return fallback
   }
 }
-module.exports = { previous, reuse, keyOf, malformed, unleak, track, turn, identity, observation, outcomes, replay }
+module.exports = {
+  mutation, previous, reuse, keyOf, malformed, unleak, track, turn, identity, observation, outcomes, replay }

@@ -201,7 +201,41 @@ function question(messages, folder, turn, said = '') {
     '\nCompare this with every part of the request, and look for old text that should have been changed. If anything is missing or wrong, fix it now with a tool call. If everything is right, reply only: OK'
   )
 }
+// A long job can end too early: the model stops between two steps, or forgets the file it was asked
+// for after its older steps became notes. Then the chat itself has to go on, with everything it knows.
+const MORE = 12
+async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
+  if (!folder || !turn || turn.userDenied || turn.skippedQuestion || (turn.resumes || 0) >= MORE) return null
+  const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  if (start < 0) return null
+  const ask = text(body.messages[start]).split('\n\nProject location check. ')[0]
+  if (ADVICE.test(ask)) return null
+  const missing = intel.requestedFiles(ask).filter((f) => !fs.existsSync(path.resolve(folder, f)))
+  const stopped = /^(?:(?:now|next|then|ok(?:ay)?)[,.]? )?(?:(?:let me|i(?:'ll| will| am going to)) (?:now |next |then )?\w+|(?:reading|opening|checking|writing|creating|running|searching|continuing)\b)[^\n]{0,160}[.:…]?$/i.test(String(said || '').trim())
+  // The notes know which listed files were never opened. Say so once, before the job counts as done.
+  const unread = !missing.length && !turn.toldUnread ? require('./job-notes.cjs').neverOpened(sent.messages) : []
+  if (!unread.length && (!missing.length || !(turn.resumed || stopped))) return null
+  // Stop when a round brought nothing new.
+  const seen = turn.ids?.size || 0
+  if (!unread.length && turn.resumes && seen <= turn.resumedAt) return null
+  if (unread.length) turn.toldUnread = true
+  const messages = [
+    ...sent.messages,
+    ...(said?.trim() ? [{ role: 'assistant', content: said.trim().slice(0, 1200) }] : []),
+    { role: 'user', content: unread.length ? `<system-reminder>These files were listed but never read: ${unread.slice(0, 20).join(', ')}. If the request needs them, read them now with a tool call and then correct the result. If it does not, just finish.</system-reminder>` : `<system-reminder>The work is not finished: ${missing.join(', ')} does not exist yet. Go on with the next open step now, with a tool call. If you have everything you need, create the file.</system-reminder>` },
+  ]
+  const free = measure ? capacity - (await measure(messages)) - 128 : room
+  if (free < 500) return null
+  const request = { ...body, messages, tool_choice: 'auto', stream: false, max_tokens: Math.min(body.max_tokens || 2048, free) }
+  delete request.stream_options
+  turn.resumes = (turn.resumes || 0) + 1
+  turn.resumedAt = seen
+  const reply = await engine.json('/v1/chat/completions', request, signal)
+  return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+}
 async function run(engine, body, sent, { folder, turn, signal, room, said, measure, capacity }) {
+  const more = await resume(engine, body, sent, { folder, turn, signal, room, said, measure, capacity })
+  if (more) return more
   const ask = question(body.messages, folder, turn, said)
   if (!ask || (!measure && room < ask.length / 3 + 900)) return null
   const done = work(body.messages, folder)
@@ -244,4 +278,4 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   if (calls?.length) (turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
   return reply
 }
-module.exports = { question, notice, explain, undoes, run }
+module.exports = { resume, question, notice, explain, undoes, run }
