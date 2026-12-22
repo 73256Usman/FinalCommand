@@ -11,7 +11,8 @@ function classify(q) {
     q.length > 16000 ||
     /\b(?:only explain|just explain|just tell|should i|how (?:can|do|would) i|no (?:tools|changes|edits|commands|scripts|writes)|read[ -]?only|plan only|example only)\b/i.test(
       q,
-    )
+    ) ||
+    /\b(?:do not|don['’]?t|never|without)\s+(?:\w+\s+){0,2}?(?:fix|repair|change|edit|modify|touch|run|execute|test)(?:ing)?\b|\b(?:later|tomorrow|next time)\s*[.!?]?\s*$/i.test(q)
   )
     return
   const tests =
