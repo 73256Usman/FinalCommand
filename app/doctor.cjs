@@ -84,13 +84,19 @@ const helpers = [
   ],
 ]
 function weights(root) {
-  const rows = JSON.parse(fs.readFileSync(path.join(root, 'models', 'manifest.json'), 'utf8'))
-  if (!Array.isArray(rows) || !rows.length || rows.length > 64) throw Error('Invalid model list')
+  const list = path.join(root, 'models', 'manifest.json')
+  // A fresh installation has no model yet. That is not a fault.
+  if (!fs.existsSync(list)) return []
+  const rows = JSON.parse(fs.readFileSync(list, 'utf8'))
+  if (!Array.isArray(rows) || rows.length > 64) throw Error('Invalid model list')
   const seen = new Set()
   const lib = require('./model-library.cjs').library(root)
+  const pictures = require('./vision.cjs').pairs(path.join(root, 'models')), used = new Set()
   const items = [
     ...rows,
-    ...(rows.some((m) => require('./model-library.cjs').profile(m))
+    // The part of a model that reads pictures. Two models can share one.
+    ...rows.map((m) => pictures[m.id]).filter((p) => p && !used.has(p.name) && used.add(p.name)),
+    ...(rows.some((m) => require('./model-library.cjs').profile(m) && !pictures[m.id])
       ? [require('./vision.cjs').projector]
       : []),
   ]
