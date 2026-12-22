@@ -8,16 +8,18 @@ const COMFORT = 60 // Reading a full context again should take about a minute at
 const SMALLEST = 8192 // Below this, Work mode has no room for a job.
 const FORGET = 7 * 86400000
 const place = () => path.join(process.env.FINALCOMMAND_STATE || path.join(root, 'data'), 'devices.json')
-let cache, from
+let cache, from, ways = {}
 
 function all() {
   const file = place()
   if (cache && from === file) return cache
   from = file
   cache = {}
+  ways = {}
   try {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
     if (saved && typeof saved.pairs === 'object' && !Array.isArray(saved.pairs)) cache = saved.pairs || {}
+    if (saved?.avoid && typeof saved.avoid === 'object') ways = saved.avoid
   } catch {}
   return cache
 }
@@ -28,7 +30,7 @@ function save() {
     const rows = Object.entries(all()).sort((a, b) => (b[1].seen || 0) - (a[1].seen || 0)).slice(0, 60)
     cache = Object.fromEntries(rows)
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file + '.tmp', JSON.stringify({ version: 1, pairs: cache }, null, 1))
+    fs.writeFileSync(file + '.tmp', JSON.stringify({ version: 1, pairs: cache, avoid: ways }, null, 1))
     fs.renameSync(file + '.tmp', file)
   } catch {} // A full or read only drive must never stop an answer.
 }
@@ -66,6 +68,24 @@ function limit(ctx, known, free) {
     most = Math.max(4096, Math.floor((f.ctx * 0.75) / 256) * 256)
   return Math.min(ctx, most)
 }
+const way = (gpu) => `${gpu.type} ${gpu.name}`
+function avoid(gpu) {
+  all()
+  ways[way(gpu)] = Date.now()
+  save()
+}
+function avoided(gpu) {
+  all()
+  return Date.now() - (ways[way(gpu)] || 0) < 2 * 86400000
+}
+// A typical step reads 3000 and writes 300 tokens. True when the processor alone does that faster,
+// or when the built-in graphics are slow and the processor was never tried.
+function slower(h, model) {
+  const time = (k) => (k.read > 0 && k.write > 0 ? 3000 / k.read + 300 / k.write : 0)
+  const graphics = time(recall(h, model)), processor = time(recall({ ...h, gpu: null }, model))
+  if (!graphics) return false
+  return processor ? processor < graphics : graphics > 45
+}
 // Without a graphics card the first size is careful. A processor that proved fast gets more.
 function raise(ctx, known, h, model, hybrid) {
   if (!(known.read > 0) || h.battery) return ctx
@@ -86,4 +106,4 @@ function meter(report) {
     }
   }
 }
-module.exports = { recall, learn, tooBig, worked, limit, raise, meter, key, place, COMFORT, SMALLEST, reset: () => (cache = null) }
+module.exports = { avoid, avoided, slower, recall, learn, tooBig, worked, limit, raise, meter, key, place, COMFORT, SMALLEST, reset: () => (cache = null) }

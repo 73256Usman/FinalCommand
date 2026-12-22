@@ -54,7 +54,7 @@ async function run() {
     'Build a parser',
   ]) {
     const f = fixture(text)
-    check(route(f, 'work') === 'work' && f.tools.length === 3, 'Work tools for ' + text)
+    check(route(f, 'work') === 'work' && f.tools.length === 2, 'Work tools for ' + text)
   }
   check(route(fixture('Read file'), 'chat') === 'chat', 'Chat only override')
   check(route(fixture('Go ahead'), 'work') === 'work', 'Work mode enabled')
@@ -78,6 +78,7 @@ async function run() {
     check(c.quant === want && c.ctx === 32768, '32K auto profile ' + [ram, vram, battery].join(' / '))
   }
   eng.scan = async () => h
+  eng.cards = async () => [{ type: 'vulkan', id: 'Vulkan0', name: 'Test card', uma: false, free: 9000, total: 10240 }]
   let history = []
   eng.boot = async (_v, c) => {
     history.push(c.backend + c.quant)
@@ -100,8 +101,8 @@ async function run() {
     os.freemem = originalFree
   }
   check(
-    eng.state.loaded && history.join(',') === 'cudaQ6_K,cudaQ6_K,cudaQ4_K_M,cudaQ4_K_M,cpuQ4_K_M',
-    'Device failure recovery through simpler settings, a smaller model, then CPU',
+    eng.state.loaded && /^cudaQ6_K,cudaQ6_K,cudaQ4_K_M,cudaQ4_K_M,(vulkanQ\w+),\1,cpuQ4_K_M$/.test(history.join(',')),
+    'Device failure recovery through simpler settings, a smaller model, Vulkan, then CPU: ' + history,
   )
   eng.stop()
   fs.mkdirSync(cwd, { recursive: true })

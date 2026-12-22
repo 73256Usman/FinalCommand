@@ -50,11 +50,25 @@ async function nvidiaInfo() {
     ),
   )
 }
+// What Windows counts for all programs together, for cards of every brand.
+async function realMemory() {
+  if (process.platform !== 'win32') return []
+  return new Promise((resolve) =>
+    execFile(plat.pythonBin(root), ['-I', '-S', at('app', 'gpu_memory.py')], { windowsHide: true, timeout: 4000, env: cleanEnv() }, (e, out) => {
+      try {
+        resolve(JSON.parse(out))
+      } catch {
+        resolve([])
+      }
+    }),
+  )
+}
 async function devices(type) {
   const result = await new Promise((done) =>
     execFile(
       exe(type),
-      ['--list-devices'],
+      // The list ends the program, so the detail level has to come first.
+      type === 'vulkan' ? ['-lv', '5', '--list-devices'] : ['--list-devices'],
       { cwd: path.dirname(exe(type)), windowsHide: true, env: cleanEnv(), timeout: 9000 },
       (err, out, msg) => done(err ? '' : out + '\n' + msg),
     ),
@@ -62,6 +76,18 @@ async function devices(type) {
   const gpus = [...result.matchAll(/(CUDA\d+|Vulkan\d+): (.+?) \((\d+) MiB, (\d+) MiB free\)/g)].map(
     ([, id, name, total, free]) => ({ type, id, name, total: +total, free: +free }),
   )
+  if (type === 'vulkan' && gpus.length) {
+    for (const [, n, uma] of result.matchAll(/ggml_vulkan: (\d+) = [^\n]*?\| uma: ([01])/g)) {
+      const g = gpus.find((x) => x.id === 'Vulkan' + n)
+      if (g) g.uma = uma === '1'
+    }
+    const real = await realMemory()
+    for (const g of gpus) {
+      const rows = real.filter((r) => r.name === g.name && Number.isFinite(r.used))
+      // Two equal cards cannot be told apart, so the fuller one counts for both.
+      if (g.uma === false && rows.length) g.free = Math.min(g.free, Math.max(0, g.total - Math.max(...rows.map((r) => r.used))))
+    }
+  }
   if (type === 'cuda' && gpus.length) {
     const matches = await nvidiaInfo()
     for (const g of gpus) {
@@ -74,20 +100,24 @@ async function devices(type) {
   }
   return gpus.sort((a, b) => b.free - a.free)
 }
+// Built-in graphics that beat a processor. A plain "AMD Radeon(TM) Graphics" wrote 1.6 tokens a second here, its processor 10.5.
+const FAST = /Radeon.*\b[6-9]\d{2}M\b|Arc|Iris.*Xe/i
 function chooseVulkan(list, auto, free, battery) {
   // Vulkan heaps on integrated devices can represent the same physical RAM as Windows.
   // Dedicated models are preferred even when the shared heap looks larger.
-  const discrete = /GeForce|Quadro|RTX |Radeon(?:\s*\(TM\))?\s+(?:RX|Pro)\b|Intel.*Arc.*[AB]\d{3}/i
+  // The driver says which one a card is. Names are only used when it does not.
+  const byName = /GeForce|Quadro|RTX |NVIDIA|Radeon(?:\s*\(TM\))?\s+(?:RX|Pro)\b(?!.*Graphics)|Intel.*Arc.*[AB]\d{2,3}\b/i
+  const own = (g) => (typeof g.uma === 'boolean' ? !g.uma : byName.test(g.name))
   const byFree = (a, b) => b.free - a.free
-  const dedicated = list.filter((g) => discrete.test(g.name) && (!auto || g.free >= 1800)).sort(byFree)
+  const dedicated = list.filter((g) => own(g) && (!auto || g.free >= 1800)).sort(byFree)
   if (dedicated.length) return dedicated[0]
   const integrated = list
-    .filter((g) => /Radeon|Intel.*(Graphics|Iris|UHD|Arc)/i.test(g.name) && !discrete.test(g.name))
+    .filter((g) => !own(g) && (g.uma || /Radeon|Intel.*(Graphics|Iris|UHD|Arc)/i.test(g.name)) && !/llvmpipe|swiftshader|Basic Render/i.test(g.name))
     .sort(byFree)
   const candidate = integrated[0]
   if (
     candidate &&
-    (!auto || (!battery && free >= 12500 && candidate.free >= 5200 && /Radeon/i.test(candidate.name)))
+    (!auto || (!battery && free >= 12500 && candidate.free >= 5200 && FAST.test(candidate.name)))
   ) {
     return { ...candidate, shared: true, free: Math.min(candidate.free, Math.max(0, free - 4500)) }
   }
@@ -123,7 +153,9 @@ function plan(h, o, files = available()) {
   const manual = !!o.quant && o.quant !== 'auto'
   const effectiveSpace = multiGpu ? totalGpuFree : space
   const allFits = allOrdered.filter((m) => m.size / MiB + margin + Math.ceil(ctx / 32) <= effectiveSpace)
-  const high = !!gpu && !gpu.shared && free >= 6200 && !eco && effectiveSpace >= 7450 + margin + Math.ceil(ctx / 32)
+  // The larger file is a little more precise. That is not worth a chat that has to be shortened early.
+  const roomy = () => !o.autoContext || !ordered.length || contextFor(multiGpu ? { ...h, gpu: { ...gpu, free: totalGpuFree } } : h, ordered.at(-1), margin, o.vision) >= 32768
+  const high = !!gpu && !gpu.shared && free >= 6200 && !eco && effectiveSpace >= 7450 + margin + Math.ceil(ctx / 32) && roomy()
   // Auto model selection across ALL hardware tiers:
   // - High-VRAM (>=14 GB): pick largest fitting GGUF (supports user-dropped 14B/32B/70B models).
   // - Tight/low-RAM or low-VRAM (<6.5 GB): pick smallest fitting GGUF (e.g. 1.5B/3B/4B/Q4) so weak laptops run smoothly.
@@ -286,8 +318,8 @@ class Engine {
   async sampleMemory() {
     const gpu = this.state.hardware?.gpu
     if (gpu?.type === 'vulkan' && !gpu.shared) {
-      const same = (await devices('vulkan')).filter((g) => g.name === gpu.name && Math.abs(g.total - gpu.total) < 32)
-      return same.length === 1 ? same[0].free : undefined
+      const same = (await realMemory()).filter((g) => g.name === gpu.name && Number.isFinite(g.used))
+      return same.length === 1 ? Math.max(0, gpu.total - same[0].used) : undefined
     }
     if (!gpu || gpu.type !== 'cuda') return
     const rows = (await nvidiaInfo()).filter(
@@ -300,7 +332,8 @@ class Engine {
       this.polling ||
       !this.state.loaded ||
       !this.proc ||
-      this.state.backend !== 'cuda' ||
+      !['cuda', 'vulkan'].includes(this.state.backend) ||
+      this.state.hardware?.gpu?.shared ||
       !this.adaptive ||
       this.state.phase !== 'Ready'
     )
@@ -341,10 +374,14 @@ class Engine {
     const to = devicesKnown.limit(budget.align(s.ctx + spare * perMiB, most), devicesKnown.recall(s.hardware, s.model), free)
     return to >= s.ctx * 1.25 ? to : 0
   }
+  cards(type) {
+    return devices(type)
+  }
   async scan(o) {
     let backend = valid(o.backend, ['cpu', 'cuda', 'vulkan', 'metal'], 'auto'),
       gpu,
-      gpus = []
+      gpus = [],
+      notice = ''
     const totalRam = Math.floor(os.totalmem() / MiB)
     const freeRam = ram()
     if (plat.isMac && (backend === 'metal' || backend === 'auto')) {
@@ -355,16 +392,25 @@ class Engine {
       }
     }
     if (!gpu && !plat.isMac && (backend === 'cuda' || backend === 'auto') && fs.existsSync(exe('cuda'))) {
-      gpus = await devices('cuda')
+      gpus = await this.cards('cuda')
       gpu = gpus[0]
+      // This way failed a short time ago for a reason other than memory. Do not lose time on it again.
+      if (gpu && backend === 'auto' && devicesKnown.avoided(gpu)) (gpu = undefined), (gpus = [])
+    }
+    if (!gpu && backend === 'cuda') {
+      notice = 'No NVIDIA card can be used on this PC, so Auto chose the best way.'
+      backend = 'auto'
     }
     if (!gpu && (backend === 'vulkan' || (!gpu && backend === 'auto')) && fs.existsSync(exe('vulkan'))) {
-      gpus = await devices('vulkan')
+      gpus = await this.cards('vulkan')
       gpu = chooseVulkan(gpus, backend === 'auto', freeRam, this.onBattery())
+      if (gpu && backend === 'auto' && devicesKnown.avoided(gpu)) gpu = undefined
     }
-    if (!gpu && ['cuda', 'vulkan', 'metal'].includes(backend))
-      throw Error('Selected GPU backend is unavailable. Choose Auto or CPU.')
-    const discreteGpus = gpus.filter((g) => !g.shared && g.free >= 1800)
+    if (!gpu && ['vulkan', 'metal'].includes(backend)) {
+      notice = 'No graphics card can be used this way on this PC, so Auto chose the best way.'
+      backend = 'auto'
+    }
+    const discreteGpus = gpus.filter((g) => !g.shared && !g.uma && g.free >= 1800)
     const totalGpuFree = discreteGpus.reduce((sum, g) => sum + g.free, 0) || gpu?.free || 0
     return {
       cpu: os.cpus()[0]?.model.trim(),
@@ -375,6 +421,8 @@ class Engine {
       gpu,
       gpus: discreteGpus,
       totalGpuFree,
+      backend,
+      notice,
     }
   }
   retire() {
@@ -458,11 +506,33 @@ class Engine {
     if (v !== this.ver) throw Error('Stopped')
     this.state = {}
     this.status('Checking hardware')
-    const h = await this.scan(o)
+    let h = await this.scan(o)
     if (v !== this.ver) throw Error('Stopped')
-    this.status('Selecting model', { hardware: h })
-    const first = plan(h, o.grow ? { ...o, quant: o.grow.model } : o),
-      options = [first]
+    if (h.notice) o = { ...o, backend: h.backend }
+    const wish = o.grow ? { ...o, quant: o.grow.model } : o
+    let first
+    try {
+      first = plan(h, wish)
+    } catch (e) {
+      // A device picked by hand that cannot hold the model right now. The best other way is better than no start.
+      if (!['cuda', 'vulkan', 'cpu'].includes(o.backend)) throw e
+      const name = o.backend === 'cpu' ? 'The processor alone' : h.gpu?.name || 'This way of computing'
+      o = { ...o, backend: 'auto' }
+      h = await this.scan(o)
+      if (v !== this.ver) throw Error('Stopped')
+      h.notice = name + ' has too little free memory for this model now, so Auto chose the best way.'
+      first = plan(h, o.grow ? { ...o, quant: o.grow.model } : o)
+    }
+    // Graphics inside the processor are not always faster than the processor. The measured speeds decide.
+    if (o.backend === 'auto' && h.gpu?.shared && devicesKnown.slower(h, first.model)) {
+      try {
+        const without = { ...h, gpu: null }
+        first = { ...plan(without, wish), reason: 'The processor is faster than its built-in graphics' }
+        h = without
+      } catch {}
+    }
+    this.status('Selecting model', { hardware: h, notice: h.notice || null })
+    const options = [first]
     if (o.grow) {
       // The earlier size was running a moment ago, so it is always a safe minimum.
       first.ctx = Math.max(first.ctx, o.grow.prior)
@@ -486,12 +556,29 @@ class Engine {
             reason: 'GPU retry with smaller model',
           })
       }
+      // The same card through Vulkan is much faster than the processor.
+      if (first.backend === 'cuda' && fs.existsSync(exe('vulkan'))) options.push('vulkan')
       options.push(null)
     }
     let fail = '',
       refused = null
     for (let choice of options) {
       if (v !== this.ver) throw Error('Stopped')
+      if (choice === 'vulkan') {
+        const gpus = (await this.cards('vulkan')).filter((g) => !g.uma)
+        const gpu = chooseVulkan(gpus, true, ram(), this.onBattery())
+        if (v !== this.ver) throw Error('Stopped')
+        if (!gpu) continue
+        try {
+          const other = { ...h, freeRam: ram(), gpu, gpus, totalGpuFree: gpu.free }
+          choice = { ...plan(other, o), reason: 'NVIDIA start failed · using Vulkan' }
+          this.status('Selecting model', { hardware: other })
+          other.lost = h.gpu
+          h = other
+        } catch {
+          continue
+        }
+      }
       if (choice === null) {
         try {
           choice = {
@@ -530,6 +617,9 @@ class Engine {
         this.readyAt = Date.now()
         this.adaptive = !!o.autoContext
         this.status('Ready', { loaded: true, liveFree: null, resize: null })
+        // Only a way that failed without a memory problem is left out for a while.
+        const lost = h.lost || (!choice.device && !choice.multiGpu && choice.backend === 'cpu' && first.device ? h.gpu : null)
+        if (lost && o.backend === 'auto' && fail && !/memory|alloc|timed out/i.test(fail)) devicesKnown.avoid(lost)
         // Remember a size that failed only when a smaller one then worked with the same file and device.
         if (o.autoContext) {
           if (refused && refused.quant === choice.quant && refused.device === choice.device && refused.ctx > choice.ctx)
@@ -733,4 +823,4 @@ class Engine {
     return res.json()
   }
 }
-module.exports = { chooseVulkan, Engine, contextFor, plan, available, at, ram, models }
+module.exports = { chooseVulkan, devices, realMemory, Engine, contextFor, plan, available, at, ram, models }
