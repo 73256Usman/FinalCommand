@@ -96,21 +96,21 @@ async function benchmark() {
     )
     pass(
       !trackFile(active, '5', 'totals.txt', 'revision 4') &&
-        trackFile(active, '6', 'totals.txt', 'revision 4'),
-      'Stop repeated unchanged outcomes even after real progress',
+        !trackFile(active, '6', 'totals.txt', 'revision 4'),
+      'Rereading a file is left to the router, which sees the whole turn',
     )
     const route = require('../app/routing.cjs').route
-    const many = (values) => {
+    const many = (values, opts = {}) => {
       const sample = { messages: [{ role: 'user', content: 'Check the file.' }], tools }
       values.forEach((x, i) => {
         const id = 'n' + i
         sample.messages.push(
-          { role: 'assistant', tool_calls: [piece(id, 'read', '{"file_path":"file.txt"}')] },
+          { role: 'assistant', tool_calls: [piece(id, opts.method || 'read', '{"file_path":"file.txt"}')] },
           {
             role: 'tool',
-            tool_call_id: id,
+            tool_call_id: opts.unpaired ? 'other' + i : id,
             content:
-              '<path>file.txt</path><type>file</type><content>\n1: ' +
+              (opts.error ? 'Error ' : '') + '<path>' + (opts.actual || 'file.txt') + '</path><type>file</type><content>\n1: ' +
               x +
               '\n(End of file - total 1 line)\n</content>',
           },
@@ -119,7 +119,7 @@ async function benchmark() {
       return route(sample, 'work', '', safety.turn())
     }
     pass(
-      many([1, 2, 3, 4]) === 'work' && many([1, 2, 1, 2, 1]) === 'limited',
+      many([1, 2, 3, 4]) === 'work' && many([1, 2, 1, 2, 1, 2, 1]) === 'limited',
       'Router distinguishes changing data from alternating reread loops',
     )
     for (const [label, options] of [
@@ -128,15 +128,14 @@ async function benchmark() {
       ['error', { error: true }],
       ['mutating', { method: 'edit' }],
     ]) {
-      const instance = safety.turn()
       pass(
-        [1, 2, 3].map((i) => trackFile(instance, String(i), 'data.txt', i, options)).join() ===
-          'false,false,true',
+        many([1, 2, 3], options) === 'work' && many([1, 2, 3, 4], options) === 'limited',
         'Varying ' + label + ' results cannot reset the repeat guard',
       )
     }
     pass(
-      many(Array.from({ length: 24 }, (_, i) => i)) === 'limited',
+      many(Array.from({ length: 63 }, (_, i) => i)) === 'work' &&
+        many(Array.from({ length: 64 }, (_, i) => i)) === 'limited',
       'Actual file changes do not remove the per-turn ceiling',
     )
     const oldWrite = piece('write1', 'write', '{"file":"notes","limit":7}')
@@ -240,20 +239,67 @@ async function benchmark() {
   })
   pass(!twice.calls.length && twice.marks.includes('stopped'), 'A second malformed proposal is terminal')
   const failCases = [
-    ['two operations', frame({ tool_calls: [good, { ...good, index: 1 }] }) + close],
     [
       'conflicting IDs',
       frame({ tool_calls: [good] }) + frame({ tool_calls: [{ ...good, id: 'other' }] }) + close,
     ],
-    ['truncated stream', frame({ tool_calls: [good] })],
-    ['missing final reason', frame({ tool_calls: [good] }) + 'data: [DONE]\n\n'],
-    ['length stop', frame({ tool_calls: [good] }, 'length') + 'data: [DONE]\n\n'],
     ['malformed transport', 'data: {"broken"\n\n' + proposal(good)],
     ['unexpected tool', proposal(piece('x', 'new_tool', '{}'))],
   ]
   attempts = 0
   for (const [label, text] of failCases) pass(!(await run(text, { retry })).calls.length, 'Reject ' + label)
-  pass(!attempts, 'No conflict, interruption or unknown tool triggers a fresh action')
+  pass(!attempts, 'No conflict, bad transport or unknown tool triggers a fresh action')
+  for (const [label, text] of [
+    ['truncated stream', frame({ tool_calls: [good] })],
+    ['missing final reason', frame({ tool_calls: [good] }) + 'data: [DONE]\n\n'],
+    ['length stop', frame({ tool_calls: [good] }, 'length') + 'data: [DONE]\n\n'],
+  ]) {
+    pass(!(await run(text)).calls.length, 'Nothing runs from a ' + label)
+    const before = attempts
+    const again = await run(text, { retry })
+    pass(attempts === before + 1 && again.calls.length === 1, 'One complete replacement after a ' + label)
+  }
+  {
+    // Several calls in one reply. The engine runs them in order.
+    const [a, b, c, d] = [
+      piece('b1', 'read', '{"file_path":"a.txt"}'),
+      piece('b2', 'write', '{"file_path":"b.txt","content":"1"}'),
+      piece('b3', 'write', '{"file_path":"c.txt","content":"2"}'),
+      piece('b4', 'pwsh', '{"command":"test"}'),
+    ]
+    const any = { type: 'object', properties: {} }
+    const git = (id, action) => piece(id, 'git_ops', JSON.stringify({ action }))
+    const kit = ['read', 'write', 'pwsh', 'git_ops'].map((name) => ({ type: 'function', function: { name, parameters: any } }))
+    const batch = async (calls, options = {}) => {
+      let missed = []
+      const r = await run(frame({ tool_calls: calls.map((x, index) => ({ ...x, index })) }) + close, {
+        tools: kit,
+        onSkipped: (names) => (missed = names),
+        ...options,
+      })
+      return r.calls.map((x) => x.id).join() + '|' + missed.join()
+    }
+    pass((await batch([a, b, c])) === 'b1,b2,b3|', 'A read and two writes in one reply all run')
+    pass((await batch([b, c, d])) === 'b2,b3,b4|', 'A command may follow the file changes')
+    pass((await batch([d, b, c])) === 'b4|write,write', 'Calls after a command wait, and the model is told')
+    pass(
+      (await batch([git('g1', 'status'), git('g2', 'commit'), git('g3', 'push')])) === 'g1,g2|git_ops',
+      'A push waits for the result of the commit before it',
+    )
+    pass((await batch([b, { ...b, id: 'b9' }])) === 'b2|write', 'The same file change never runs twice')
+    pass((await batch([a, { ...b, id: 'b1' }])) === 'b1|write', 'A reused call ID never runs')
+    pass(
+      (await batch([a, b, c], { permits: (x) => x.id !== 'b2' })) === 'b1|write,write',
+      'A refused call stops the calls after it',
+    )
+    const body = { messages: [{ role: 'system', content: 's' }, { role: 'user', content: 'do it' }], tools: kit }
+    const live = { ...require('../app/tool-safety.cjs').turn(), skippedCalls: ['write'] }
+    require('../app/routing.cjs').route(body, 'work', '', live)
+    pass(
+      JSON.stringify(body.messages).includes('did NOT run: write') && !live.skippedCalls,
+      'The next request names the calls that did not run, once',
+    )
+  }
   pass(
     !(await run(proposal(good), { seen: new Set(['a']), retry })).calls.length,
     'Reject an ID already used in this turn',
@@ -279,16 +325,12 @@ async function benchmark() {
     }
   const correct = (state, body = msg, room = 600) =>
     correction(engine, body, state, new AbortController().signal, () => true, room)
-  await correct(state)('read', 'invalid JSON')
-  await correct(state)('read', 'invalid JSON')
-  pass(count === 1, 'At most one local regeneration across the turn')
-  await correct({}, { ...msg, messages: [...msg.messages, { role: 'tool', content: 'Permission denied' }] })(
-    'write',
-    'invalid JSON',
-  )
+  for (let i = 0; i < 6; i++) await correct(state)('read', 'invalid JSON')
+  pass(count === 3, 'At most three local regenerations across the turn')
+  await correct({ userDenied: true })('read', 'invalid JSON')
   await correct({ skippedQuestion: true })('read', 'invalid JSON')
   await correct({}, msg, 50)('read', 'invalid JSON')
-  pass(count === 1, 'Denied, skipped and low-context requests never trigger repair')
+  pass(count === 3, 'Denied, skipped and low-context requests never trigger repair')
   for (let i = 0; i < 10000; i++) {
     const x = piece('n' + i, tools[i % 4].function.name, JSON.stringify({ file: 'input-' + i, limit: i }))
     assert.equal(validate(x, tools), '')
