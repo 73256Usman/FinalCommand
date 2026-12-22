@@ -619,7 +619,7 @@ async function run() {
   await source('clear')
   const { chooseVulkan, contextFor, plan } = require('../app/engine.cjs')
   const integrated = {
-    name: 'AMD Radeon(TM) Graphics',
+    name: 'AMD Radeon(TM) 780M Graphics',
     type: 'vulkan',
     id: 'Vulkan1',
     free: 15000,
@@ -629,6 +629,7 @@ async function run() {
   const machine = { battery: false, freeRam: 16400, totalRam: 32768, logical: 12 }
   const amdCard = chooseVulkan([integrated, rx], true, 16400, false)
   const shared = chooseVulkan([integrated], true, 16400, false)
+  ok(!chooseVulkan([{ ...integrated, name: 'AMD Radeon(TM) Graphics' }], true, 16400, false), 'Small built-in graphics are slower than the processor')
   ok(amdCard?.name === rx.name, 'Prefer discrete Radeon to a larger shared heap')
   ok(
     plan({ ...machine, gpu: amdCard }, { backend: 'auto', quant: 'auto', ctx: 32768 }).quant === 'Q6_K',

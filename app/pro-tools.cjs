@@ -15,7 +15,7 @@ const report = (label, text, extra = {}) => ({
 })
 // Do not render markup, images, links, or commands from a source as a trusted receipt.
 function receipt(r) {
-  if (r.error) return 'Action stopped. ' + only(r.error)
+  if (r.error) return 'That did not work. ' + only(r.error)
   if (!r.label || typeof r.evidence !== 'string') return
   const body = r.evidence.replace(/\r/g, '').replace(/<\/?(?:think|tool_call|function)[^>]*>/gi, '[tag]')
   const short = body.slice(0, 7200)
@@ -170,8 +170,12 @@ async function osv(dir, x, src, { ask, check, signal }) {
     { signal, accept: [0, 1] },
   )
   const rows = r.results?.flatMap((v) => v.packages || []) || []
-  if (rows.length !== list.length || rows.some((row) => !row.package?.name || !row.package.version))
-    throw Error('OSV could not verify the full package list. No clean result was recorded.')
+  // OSV also reports the packages that the listed ones pull in, and writes 2.10 as 2.10.0.
+  const plain = (name, version) => name.toLowerCase().replace(/[-_.]+/g, '-') + '@' + String(version).replace(/(?:\.0)+$/, '')
+  const seen = new Set(rows.filter((row) => row.package?.name && row.package.version).map((row) => plain(row.package.name, row.package.version)))
+  const absent = list.filter((s) => { const [name, version] = s.split(/==|@/); return !seen.has(plain(name, version)) })
+  if (absent.length || rows.some((row) => !row.package?.name || !row.package.version))
+    throw Error('OSV did not answer for ' + (absent.slice(0, 5).join(', ') || 'every package') + '. No clean result was recorded.')
   const entries = rows.map(
     (row) =>
       only(row.package.name, 92) +
@@ -188,7 +192,7 @@ async function osv(dir, x, src, { ask, check, signal }) {
   const hits = rows.filter((row) => row.vulnerabilities?.length).length
   entries.sort((a, b) => Number(a.includes('No advisories')) - Number(b.includes('No advisories')))
   return report(
-    'OSV · ' + rows.length + ' checked · ' + hits + ' with advisories',
+    'OSV · ' + list.length + ' listed' + (rows.length > list.length ? ' and ' + (rows.length - list.length) + ' that they bring along' : '') + ' · ' + hits + ' with advisories',
     entries.slice(0, 35).join('\n'),
     { partial: entries.length > 35, count: rows.length },
   )

@@ -17,6 +17,7 @@ for (const n of [
   'project',
   'storageInfo',
   'doctor',
+  'limits',
   'modelList',
   'nameModels',
   'addModel',

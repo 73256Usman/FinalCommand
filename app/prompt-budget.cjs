@@ -44,7 +44,7 @@ function requestText(m) {
 // Everything after the Work boundary includes project, policy and memory data.
 function manual(system, active, runtime) {
   const stop = system.indexOf('\nYou are in FinalCommand Work mode.')
-  if (!system.startsWith('You are FinalCommand, a local assistant for security studies and software engineering.') ||
+  if (!system.startsWith('You are FinalCommand, a local assistant for professional work, research, writing, software and security studies.') ||
       stop < 0 || /AGENTS\.md|CLAUDE\.md|project instructions|custom instructions|user preferences/i.test(system.slice(0,stop))) return system
   const ids = [...active].join(' ')
   const sections = [
@@ -199,7 +199,7 @@ function fit(body, turn, frame, mode) {
     const anchor = system.indexOf('\nActive project: ')
     if (
       system.startsWith(
-        'You are FinalCommand, a local assistant for security studies and software engineering.',
+        'You are FinalCommand, a local assistant for professional work, research, writing, software and security studies.',
       ) &&
       anchor >= 0 &&
       system.indexOf('\nYou are in FinalCommand Work mode.') >= 0 &&

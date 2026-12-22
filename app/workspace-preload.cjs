@@ -168,14 +168,15 @@ function chooseModel(row, btn) {
   const p = panel(btn, 'Local model')
   if (!p) return
   models.forEach(([key, label, hint, symbol]) => {
-    const active = key === current.quant
+    const active = key === current.quant,
+      why = !active && current.cannot?.[key]
     const b = button(
       'fc-option',
       svg(symbol, 18) +
         '<span>' +
         modelText(label) +
         '<small>' +
-        modelText(hint) +
+        modelText(why || hint) +
         '</small></span>' +
         (active ? svg('check') : ''),
       label,
@@ -186,6 +187,10 @@ function chooseModel(row, btn) {
     )
     b.dataset.quant = key
     b.setAttribute('aria-pressed', String(active))
+    if (why) {
+      b.disabled = true
+      b.setAttribute('aria-label', label + '. ' + why)
+    }
     p.append(b)
   })
   position()
@@ -357,6 +362,51 @@ function settings() {
     area.append(b)
   }
 }
+// The welcome line changes with the time of day and stays the same for one chat.
+const welcomes = {
+  any: ['What are you investigating?', 'Where do we start?', 'What needs an answer?', 'Ready when you are.', 'Give me the hard one.', 'What are we building?', 'What should be true by tonight?', 'Name the problem.'],
+  early: ['Morning. What is first?', 'Good morning. Where do we start?'],
+  day: ['What needs to get done today?', 'What is next?'],
+  evening: ['Good evening. What are we solving?', 'One more thing before the day ends?'],
+  late: ['Late shift. What is left?', 'Quiet hours. Give me the hard one.'],
+}
+const lines = new Map()
+let lastLine = ''
+let lineShown = { text: '', at: 0 }
+function welcomeLine(sid, hour = new Date().getHours()) {
+  if (lines.has(sid)) return lines.get(sid)
+  // A new chat gets its name a moment after it is shown. Its line stays.
+  if (sid !== 'new' && lines.has('new')) {
+    lines.set(sid, lines.get('new'))
+    lines.delete('new')
+    return lines.get(sid)
+  }
+  const part = hour < 5 ? 'late' : hour < 11 ? 'early' : hour < 18 ? 'day' : hour < 22 ? 'evening' : 'late'
+  const pool = [...welcomes.any, ...welcomes[part], ...welcomes[part]].filter((x) => x !== lastLine)
+  lastLine = pool[Math.floor(Math.random() * pool.length)]
+  lines.set(sid, lastLine)
+  return lastLine
+}
+function welcome() {
+  for (const title of document.querySelectorAll('.pXSMma_titleGroup > :first-child')) {
+    const sid = $('[data-fc-session]')?.dataset.fcSession || 'new'
+    if (title.dataset.fcLine === sid || (!title.dataset.fcLine && title.textContent !== 'What are you investigating?')) continue
+    title.dataset.fcLine = sid
+    const line = welcomeLine(sid)
+    if (title.getAttribute('aria-label') === line) continue
+    const again = lineShown.text === line && Date.now() - lineShown.at < 4000
+    if (!again) lineShown = { text: line, at: Date.now() }
+    title.setAttribute('aria-label', line)
+    title.replaceChildren(...line.split(' ').flatMap((word, i) => {
+      const s = document.createElement('span')
+      s.className = 'fc-word'
+      // The page may build its title twice while it loads. The words go on where they were.
+      s.style.animationDelay = 80 + i * 45 - (again ? Date.now() - lineShown.at : 0) + 'ms'
+      s.textContent = word
+      return [s, ' ']
+    }))
+  }
+}
 let visibleSid = null
 let lastTheme = ''
 function refresh() {
@@ -400,6 +450,7 @@ function refresh() {
     visibleSid = shownSid
     ipcRenderer.send('fc-visible', visibleSid)
   }
+  welcome()
   integrations()
   settings()
   if (pop) position()
@@ -621,6 +672,8 @@ function integrations() {
     heading.parentElement.before(hint)
   }
 }
+// The chat rises while the opening screen makes room for it.
+ipcRenderer.on('fc-enter', () => requestAnimationFrame(() => document.documentElement.classList.add('fc-in')))
 ipcRenderer.on('fc-redraw', () => {
   requestAnimationFrame(() => {
     window.dispatchEvent(new Event('resize'))

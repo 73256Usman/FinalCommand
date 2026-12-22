@@ -9,20 +9,25 @@
     <title>FinalCommand</title>
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="bar.css" />
+    <link rel="stylesheet" href="opening.css" />
   </head>
   <body class="starting">
     <header class="drag">
-      <div class="brand"><img src="mark.ico" width="22" />FinalCommand</div>
+      <div class="brand"><img src="mark.ico" width="22" /><span>FinalCommand</span></div>
       <span class="grow"></span>
       <nav id="fcLinks" aria-label="Connections"></nav>
       <button id="status"></button><button id="changesBtn" title="Workspace diff & Git"></button><button id="vscodeBtn" title="Launch VS Code IDE"></button><button id="project" title="New project"></button
       ><button id="tools" title="Research tools"></button><button id="prefs" title="Settings"></button>
     </header>
     <div id="splash">
-      <img src="mark.ico" width="40" />
-      <h1 id="splashTitle">Opening FinalCommand</h1>
-      <div id="progress"></div>
-      <p id="note">Opening your projects…</p>
+      <div id="aura"></div>
+      <svg id="mark" viewBox="0 0 512 512" aria-hidden="true">
+        <g class="fill"><path d="M56 44H470L390 155H188V228H360L275 339H188V470H56Z" /><path d="M464 222V470H268Z" /><path class="shine" d="M56 44H232L56 128Z" /></g>
+        <g class="line"><path pathLength="1" d="M56 470V44H470L390 155H188V228H360L275 339H188V470Z" /><path pathLength="1" d="M268 470L464 222V470Z" /></g>
+      </svg>
+      <h1 id="splashTitle">FinalCommand</h1>
+      <div id="progress"><i></i></div>
+      <p id="note" aria-live="polite">Checking files</p>
       <button id="retry" hidden>Retry</button>
     </div>
     <dialog id="dialog">
@@ -34,6 +39,7 @@
     <script src="vendor/ui.js"></script>
     <script src="vendor/compare.js"></script>
     <script src="study.js"></script>
+    <script src="opening.js"></script>
     <script src="bar.js"></script>
     <script src="library.js"></script>
     <script src="documents.js"></script>

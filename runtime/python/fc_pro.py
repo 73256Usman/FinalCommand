@@ -139,20 +139,78 @@ def action_web_search(req: dict) -> dict:
     return {"query": query, "provider": provider, "count": len(results), "results": results}
 
 
+def _openalex(query: str, limit: int) -> list[dict]:
+    # Papers of every field: medicine, law, economics, engineering and more.
+    status, _, raw = _http_get("https://api.openalex.org/works?" + urllib.parse.urlencode({
+        "search": query, "per-page": limit,
+        "select": "id,display_name,publication_date,doi,authorships,abstract_inverted_index,cited_by_count,primary_location,open_access",
+    }), timeout=10.0, max_bytes=4 * 1024 * 1024)
+    if status != 200:
+        raise RuntimeError(f"OpenAlex HTTP {status}")
+    papers = []
+    for w in json.loads(raw.decode("utf-8", "replace")).get("results", []):
+        words = {i: t for t, places in (w.get("abstract_inverted_index") or {}).items() for i in places}
+        source = ((w.get("primary_location") or {}).get("source") or {}).get("display_name") or ""
+        papers.append({
+            "id": w.get("doi") or w.get("id"),
+            "title": re.sub(r"<[^>]+>|\s+", " ", w.get("display_name") or "").strip(),
+            "authors": [(a.get("author") or {}).get("display_name") for a in (w.get("authorships") or [])[:6]],
+            "published": w.get("publication_date") or "",
+            "journal": source,
+            "citedBy": w.get("cited_by_count"),
+            "url": w.get("doi") or w.get("id"),
+            "pdfUrl": (w.get("open_access") or {}).get("oa_url") or "",
+            "summary": " ".join(words[i] for i in sorted(words))[:500],
+        })
+    return papers
+
+
 def action_arxiv_search(req: dict) -> dict:
     query = str(req.get("query", "")).strip()
     limit = max(1, min(12, int(req.get("limit", 6) or 6)))
     if not query:
         return {"error": "query is required."}
+    # Both sources at once. One that is down or slow must not cost the answer.
+    from concurrent.futures import ThreadPoolExecutor, wait
+    pool = ThreadPoolExecutor(2)
+    jobs = {"OpenAlex": pool.submit(_openalex, query, limit), "arXiv": pool.submit(_arxiv, query, limit)}
+    first = jobs["OpenAlex"]
+    wait([first], timeout=11)
+    good = first.done() and not first.exception() and first.result()
+    wait([jobs["arXiv"]], timeout=1.5 if good else 11)
+    papers, seen, failed = [], set(), []
+    for name, job in jobs.items():
+        if not job.done() or job.exception():
+            failed.append(name)
+            continue
+        for p in job.result():
+            key = re.sub(r"\W+", "", p["title"].lower())
+            if key and key not in seen:
+                seen.add(key)
+                papers.append({**p, "source": name})
+    pool.shutdown(wait=False, cancel_futures=True)
+    if len(failed) == 2:
+        return {"query": query, "error": "The paper databases OpenAlex and arXiv could not be reached. Try web_search, or say that this could not be checked."}
+    # Titles that hold the words of the query come first.
+    asked = set(re.findall(r"\w{3,}", query.lower()))
+    papers.sort(key=lambda p: -len(asked & set(re.findall(r"\w{3,}", p["title"].lower()))) / max(1, len(asked)))
+    out = {"query": query, "count": len(papers[:limit + 2]), "papers": papers[:limit + 2]}
+    if failed:
+        out["notReached"] = failed
+    out["note"] = "Search results can be about something else. Only a paper whose title really matches is the one that was asked for."
+    return out
+
+
+def _arxiv(query: str, limit: int) -> list[dict]:
     url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
         "search_query": f"all:{query}",
         "start": 0,
         "max_results": limit,
         "sortBy": "relevance",
     })
-    status, _, raw = _http_get(url, timeout=15.0)
+    status, _, raw = _http_get(url, timeout=10.0)
     if status != 200:
-        return {"query": query, "error": f"arXiv HTTP {status}"}
+        raise RuntimeError(f"arXiv HTTP {status}")
     root = ET.fromstring(raw.decode("utf-8", "replace"))
     ns = {"a": "http://www.w3.org/2005/Atom"}
     papers = []
@@ -171,7 +229,7 @@ def action_arxiv_search(req: dict) -> dict:
             "pdfUrl": pid.replace("/abs/", "/pdf/") if "/abs/" in pid else "",
             "summary": summary,
         })
-    return {"query": query, "count": len(papers), "papers": papers}
+    return papers
 
 
 def action_wiki_summary(req: dict) -> dict:
@@ -641,7 +699,9 @@ def main():
         res = fn(req)
     except Exception as e:
         res = {"error": f"{type(e).__name__}: {e}"}
-    print(json.dumps(res, ensure_ascii=False))
+    print(json.dumps(res, ensure_ascii=False), flush=True)
+    # A source that still hangs must not hold the finished answer back.
+    os._exit(0)
 
 
 if __name__ == "__main__":

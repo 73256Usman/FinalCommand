@@ -133,10 +133,11 @@ function encode(p) {
 const done = 'data: [DONE]\n\n'
 async function* gate(
   incoming,
-  { tools = [], current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
+  { tools = [], insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
 ) {
   const output = require('./answer-boundary.cjs')
   const inspect = output.inspector()
+  let early = 0
   let held = [], prose = false, proseText = '', blocked = false, deferredTerminal = null, deferredUsage = null
   const dec = new StringDecoder('utf8')
   let pending = '',
@@ -241,7 +242,17 @@ async function* gate(
       reason = 'required tool missing'
       blocked = true
     }
-    if (required && !observed && !reason && delta?.content) continue
+    if (required && !observed && !reason && delta?.content) {
+      // An answer without the needed look. It could never end, so it is stopped here and the call is asked for again.
+      early += delta.content.length
+      if (insist && early > require('./required-call.cjs').PATIENCE) {
+        reason = 'required tool missing'
+        blocked = true
+        closed = true
+        break
+      }
+      continue
+    }
     if (!observed && !reason && terminal &&
         (terminal === 'tool_calls' || terminal === 'function_call' ||
          (!prose && !delta?.content?.trim() && !held.some(x => x.choices?.[0]?.delta?.content?.trim())))) {
@@ -342,6 +353,18 @@ async function* gate(
   if (blocked && closed) {
     record?.('blocked', reason)
     let replacement
+    if (insist && reason === 'required tool missing' && current()) {
+      let made
+      try { made = await insist() } catch {}
+      const call = made?.choices?.[0]?.message?.tool_calls?.[0]
+      if (call && current() && !seen?.has(call.id) && !validate(call, tools) && !replay(call) && permits(call) && !stalled(call)) {
+        locate?.(call)
+        record?.('insisted')
+        yield* emit({ tool_calls: [{ ...call, index: 0 }] }, 'tool_calls', output.totals(usage, made.usage))
+        return
+      }
+      if (made?.usage) usage = output.totals(usage, made.usage)
+    }
     if (rescue && !prose && !observed && reason !== 'token limit reached') {
       try { replacement = await rescue() } catch {}
       if (!current()) throw Error('The request ended before recovery.')
@@ -542,4 +565,4 @@ function correction(engine, body, turn, signal, current, room) {
     return engine.json('/v1/chat/completions', request, signal)
   }
 }
-module.exports = { gate, validate, correction }
+module.exports = { gate, validate, correction, lookupOnly }
