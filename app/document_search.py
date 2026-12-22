@@ -101,6 +101,13 @@ def files(root, name):
     return sorted(found, key=lambda f: -os.path.getmtime(f))
 
 
+if sys.argv[1] == "--text":
+    # The whole text of one file, for the read tool.
+    try:
+        print(json.dumps(text(sys.argv[2], sys.argv[3])))
+    except Exception as e:
+        print(json.dumps({"error": f"{type(e).__name__}: {e}"[:300]}))
+    sys.exit()
 root, pattern, name, cache, seconds = sys.argv[1:6]
 END = time.monotonic() + float(seconds)
 try:

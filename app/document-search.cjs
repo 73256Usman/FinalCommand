@@ -35,4 +35,21 @@ function describe({ found, left, unread }, cwd) {
   if (unread.length) parts.push(`No text could be read in: ${unread.slice(0, 10).map(short).join(', ')}${unread.length > 10 ? ` and ${unread.length - 10} more` : ''}. These may be scans, or locked.`)
   return parts.join('\n\n')
 }
-module.exports = { search, describe }
+// The text of one document for the read tool, or undefined for any other kind of file.
+function text(file, signal) {
+  if (!/\.(?:pdf|docx|xlsx|xlsm|pptx)$/i.test(file)) return
+  const home = process.env.DSH_HOME || path.join(root, 'data', 'harness')
+  const argv = ['-I', path.join(root, 'app', 'document_search.py'), '--text', path.resolve(file), path.join(home, 'cache', 'documents')]
+  return new Promise((resolve, reject) =>
+    execFile(path.join(root, 'runtime', 'python', 'python.exe'), argv, { windowsHide: true, timeout: 60000, maxBuffer: 256 * 1024 ** 2, signal }, (e, out) => {
+      let parts
+      try {
+        parts = JSON.parse(out)
+      } catch {}
+      if (!Array.isArray(parts)) return reject(Error(`"${path.basename(file)}" could not be opened${parts?.error ? ': ' + parts.error : ''}. It may be damaged or locked with a password.`))
+      if (!parts.some(([, t]) => t.trim())) return reject(Error(`"${path.basename(file)}" has no text inside. It is probably a scan. Read it with ocr_page.`))
+      resolve(parts.map(([place, t]) => (place === 'text' ? '' : `[${place}]\n`) + t.replace(/\r\n?/g, '\n').trim()).join('\n\n') + '\n')
+    }),
+  )
+}
+module.exports = { search, describe, text }

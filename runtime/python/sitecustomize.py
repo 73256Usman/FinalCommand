@@ -26,6 +26,31 @@ def _allow_local_imports():
         sys.path.append(folder)
 
 
+_REPLACE = {
+    "PyPDF2 fitz camelot tabula pdf2image": "pypdf, pdfplumber (tables) and pypdfium2 (pages as pictures)",
+    "reportlab weasyprint pdfkit": "fpdf (write PDF files)",
+    "docx2pdf win32com pythoncom comtypes": "the convert_document tool (Word to PDF)",
+    "pytesseract easyocr rapidocr rapidocr_onnxruntime": "the ocr_page tool",
+    "httpx aiohttp urllib2": "requests",
+    "seaborn plotly": "matplotlib",
+    "cv2 skimage": "PIL and numpy",
+    "sqlalchemy": "duckdb and sqlite3",
+    "toml": "tomllib",
+    "html5lib": "bs4 with lxml",
+    "Crypto": "cryptography",
+    "rapidfuzz fuzzywuzzy Levenshtein": "difflib",
+    "send2trash": "the plain delete functions, a copy is kept for undo",
+}
+
+
+def _instead(name):
+    name = name.split(".")[0]
+    for names, use in _REPLACE.items():
+        if name in names.split():
+            return f"  {name} is not installed here. Use {use} instead."
+    return f"  {name} is not installed here and cannot be added from a script. Use another installed module or plain Python."
+
+
 def _show_values():
     """When a script of the model crashes, show what the names on that line held."""
     if os.environ.get("FC_SHOW_VALUES") != "1":
@@ -65,8 +90,11 @@ def _show_values():
                 shown.append(f"  {name} ({type(value).__name__}{size}) = {short.repr(value)}")
                 if len(shown) == 6:
                     break
+            if isinstance(error, ModuleNotFoundError):
+                shown.append(_instead(error.name or ""))
             if isinstance(error, OSError) and re.match(r"https?:[\\/]+", str(getattr(error, "filename", "") or "")):
                 shown.append("A web address was used as a file name. Save to a file path instead, for example Path.home() / 'Downloads' / 'name.csv'.")
+            shown = [x for x in shown if x]
             if shown:
                 print("Values on the line that failed:", *shown, sep="\n", file=sys.stderr)
         except Exception:
