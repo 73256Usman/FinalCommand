@@ -349,6 +349,8 @@ No program can promise that it never fails. The aim is that a failure costs seco
 +----------+--+--------------------------------+--+--------------------+
 ```
 
+Built on 22 December 2026: the Chat and Work switch, the Ctrl K search, the More menu, the status card, the context ring inside the message box, and a settings page for each project. The owner does not want grid or square lines on the start screen, nor a line of numbers under the message box.
+
 1. One place for each thing. Settings at the bottom left. Tools, Diff and the editor become tabs of the side panel. New project stays with Projects.
 2. The side panel slides in from the right beside the chat. The chat keeps a readable width. In a small window the panel lies over the chat with a dimmed edge.
 3. Panels can be dragged to resize, split, moved, widened to full screen and folded away. Each project remembers its layout.
@@ -357,6 +359,16 @@ No program can promise that it never fails. The aim is that a failure costs seco
 6. The status at the top opens a small card with model, speed, memory and a link to the settings, not a full window.
 7. Everything can be reached with the keyboard.
 8. Chat and Work are two separate areas in one window, with the same look. Chat stays clean and quick. Work has the project folder, steps, approvals, changes and previews. Each area keeps its own list of chats. **Continue in Work** carries a chat over with everything said so far. The switch beside the message box goes away, since it made the wrong mode easy to miss.
+
+### Settings of a project
+
+Each project has its own page, reached from the button on its row in the sidebar or with Ctrl K.
+
+1. **Instructions.** The model follows them in every chat of the project, in Chat and in Work.
+2. **Files.** Known in every chat of the project and always read in their newest version. Files that fit are given whole. Of long ones the model gets the start and opens the rest when it needs it. In Chat, the lines that fit the question come along.
+3. **Notes.** Facts worth keeping, also written by "Remember for this project".
+
+All three stand in the first part of the prompt, so they are read once per chat and are still there after a compaction. They take about a seventh of the context at most, apart from the instructions, which always come whole. Orders to AI programs inside the files are left out.
 
 ### Motion
 

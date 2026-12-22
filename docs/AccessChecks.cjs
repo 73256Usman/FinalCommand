@@ -45,6 +45,7 @@ async function pipeline() {
         ...definition,
         execute: async (args, exec) => {
           world.ran.push(definition.name)
+          world.guarded = require('../app/harmless.cjs').silent.has(exec)
           return definition.name === 'workspace_undo' ? definition.execute(args, exec) : { ok: true }
         },
       }),
@@ -90,7 +91,8 @@ async function pipeline() {
 
 async function askMode({ world, call }) {
   const risky = [
-    ['run_python', { code: 'print(1)' }, 'print(1)'],
+    ['run_python', { code: 'open("a.txt", "w")' }, 'a.txt'],
+    ['run_python', { code: 'import subprocess' }, 'subprocess'],
     ['git_ops', { action: 'push' }, 'push'],
     ['git_ops', { action: 'commit', message: 'm' }, 'commit'],
     ['sec_cli', { action: 'run', tool: 'jq', args: ['--version'] }, 'jq'],
@@ -102,7 +104,7 @@ async function askMode({ world, call }) {
     ['workspace_undo', { action: 'undo_last' }, 'undo_last'],
     ['memory_search', { action: 'delete', id: 1 }, 'delete'],
     ['engagement_findings', { action: 'export_report' }, 'export_report'],
-    ['repo_map', {}, 'current project'],
+    ['repo_map', { path: 'C:\\Windows' }, 'Windows'],
     ['write', { file_path: 'a.txt', content: 'x' }, 'a.txt'],
     ['connector_added_later', { note: 'hello' }, 'hello'],
   ]
@@ -129,9 +131,13 @@ async function askMode({ world, call }) {
     ['sec_cli', { action: 'list' }],
     ['desktop_ide', { action: 'detect_ides' }],
     ['git_ops', { action: 'auth_status' }],
+    ['repo_map', {}],
+    ['run_python', { code: 'print(1)' }],
+    ['research_web', { action: 'web_search', query: 'VAT rate Norway' }],
   ]) {
     const r = await call(name, args)
     check(r.asked === 0 && r.ran, 'Ask: harmless call has no prompt: ' + name + ' ' + JSON.stringify(args))
+    if (name === 'run_python') check(world.guarded, 'Ask: a script without a prompt runs under the guard')
   }
   for (const [name, args] of [
     ['git_ops', {}],
@@ -144,7 +150,7 @@ async function askMode({ world, call }) {
   ])
     check(access.needsReview({ name, arguments: args }), 'Unclear or unknown calls are reviewed: ' + name)
   check(!access.needsReview({ name: 'mcp__lab__sha256', arguments: {} }), 'The bundled text lab needs no review')
-  const long = await call('run_python', { code: 'a'.repeat(5000) + 'HIDDEN' })
+  const long = await call('run_python', { code: 'import subprocess  # ' + 'a'.repeat(5000) + 'HIDDEN' })
   check(/more characters\)/.test(long.reason), 'A shortened prompt says that it is shortened')
   const spoof = await call('run_python', { code: 'x\u202e\nrm' })
   check(!/[\u202e]/.test(spoof.reason), 'Direction characters cannot disguise a prompt')

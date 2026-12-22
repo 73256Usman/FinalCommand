@@ -266,6 +266,7 @@ function register(ctx, defineTool) {
         'Run Python code or a .py file directly with the bundled portable Python 3.13 runtime (UTF-8, pandas, numpy, scipy, sympy, duckdb, dpkt, pefile, pytest, ruff). from read_any import text; text(path) gives the text of any PDF, Word, Excel, slides, mail or scan. Preferred over pwsh for scripts, math/physics/finance calculations, and log/PCAP/binary analysis. Use write/edit (not run_python) to create or edit project files.',
       parameters: {
         code: { type: 'string', description: 'Inline Python source code to execute (mutually exclusive with file).' },
+        change: { type: 'array', items: { type: 'object', properties: { old: { type: 'string' }, new: { type: 'string' } }, additionalProperties: false }, description: 'Correct the last script without writing it again: lines as they are now (old) and as they should be (new). The complete script then runs again.' },
         file: { type: 'string', description: 'Path to an existing .py file to execute.' },
         args: { type: 'array', items: { type: 'string' }, description: 'Optional CLI arguments passed to the script.' },
         cwd: { type: 'string', description: 'Optional working directory (defaults to active workspace).' },
@@ -283,6 +284,7 @@ function register(ctx, defineTool) {
           file: args?.file || args?.file_path || args?.path,
           cwd: args?.cwd,
           root: wd,
+          quiet: require('./harmless.cjs').silent.has(exec),
           protect: require('./protected.cjs').load(exec.agent?.session?.id),
         }
         return localTools.runPython(norm, exec.signal)

@@ -13,7 +13,7 @@ async function readPdf(source) {
   const asText = btn('Add text', null, () => attach(false))
   modal(
     'Read a PDF',
-    '<div class="pdfBody"><label class="choosePDF">Choose a local PDF<input type="file" id="pdfFile" accept="application/pdf,.pdf"></label><div class="pdfBar"><span id="pdfStatus" role="status">Select a file up to 45 MB.</span><label>Page <input type="number" value="1" min="1" id="pdfPage" disabled></label></div><canvas id="pdfView" hidden></canvas><textarea id="pdfText" hidden maxlength="9000" rows="5" aria-label="Selected page text"></textarea><small>Use Attach page for scans or diagrams. Use Add text for an editable excerpt. Review before sending.</small></div>',
+    '<div class="pdfBody"><label class="choosePDF">Choose a local PDF<input type="file" id="pdfFile" accept="application/pdf,.pdf"></label><div class="pdfBar"><span id="pdfStatus" role="status">Select a file up to 45 MB.</span><label>Page <input type="number" value="1" min="1" id="pdfPage" disabled></label></div><canvas id="pdfView" hidden></canvas><textarea id="pdfText" hidden maxlength="9000" rows="5" aria-label="Selected page text"></textarea><small>Attach page takes the page as a picture, Add text takes its words.</small></div>',
     [back, next, asText, asImage],
   )
   const file = $('pdfFile'),
@@ -50,7 +50,7 @@ async function readPdf(source) {
       if (!alive()) return
       const viewport = p.getViewport({ scale: 1 }),
         max = Math.max(viewport.width, viewport.height)
-      if (!Number.isFinite(max) || max <= 0) throw Error('Page size is not supported.')
+      if (!Number.isFinite(max) || max <= 0) throw Error('This page is too large to show.')
       const fit = p.getViewport({ scale: Math.min(3, 1450 / max) })
       canvas.width = Math.ceil(fit.width)
       canvas.height = Math.ceil(fit.height)
@@ -75,7 +75,7 @@ async function readPdf(source) {
             : ' · ' + text.length.toLocaleString() + ' characters')
       p.cleanup()
     } catch (e) {
-      status.textContent = 'Could not render this page. ' + e.message.slice(0, 110)
+      status.textContent = 'This page could not be shown. ' + e.message.slice(0, 110)
     } finally {
       busy = false
       buttons()
@@ -91,7 +91,7 @@ async function readPdf(source) {
     try {
       if (task) await task.destroy()
       doc = null
-      if (f.size > 45 * 1024 ** 2) throw Error('Split large documents into files under 45 MB.')
+      if (f.size > 45 * 1024 ** 2) throw Error('This file is too large. The limit is 45 MB.')
       const pdf = await import('./vendor/pdf.min.mjs')
       pdf.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs'
       caption = f.name.replace(/[\r\n<>]/g, ' ').slice(0, 110)
@@ -110,7 +110,7 @@ async function readPdf(source) {
       await show(1)
     } catch (e) {
       status.textContent =
-        e.name === 'PasswordException' ? 'Open an unlocked copy of this document.' : e.message.slice(0, 160)
+        e.name === 'PasswordException' ? 'This PDF is locked. Please open a copy without a password.' : e.message.slice(0, 160)
     } finally {
       busy = false
       buttons()

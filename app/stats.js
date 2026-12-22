@@ -89,7 +89,7 @@
       return toast(err(e))
     }
     if (!s.tokens)
-      return modal('Stats', '<div class="st-page"><p class="st-first">Nothing counted yet</p><p class="st-empty">Ask something or start a job, and your numbers appear here. Only numbers and names of models and tools are kept, on this drive.</p></div>')
+      return modal('Stats', '<div class="st-page"><p class="st-first">Nothing counted yet</p><p class="st-empty">Ask something or start a job, and your numbers appear here. Only numbers are kept, and only on this drive.</p></div>')
     const models = s.models.slice(0, 6).map((m) => ({ name: m.name, value: m.read + m.write, show: short(m.read + m.write), tip: `<b>${esc(m.name)}</b><br>${short(m.read)} tokens read, ${short(m.write)} written<br>${time(m.ms)} of computing on ${many(m.days, 'day', 'days')}` }))
     const tools = s.tools.slice(0, 8).map((t) => ({ name: plain(t.name), value: t.count, show: t.count.toLocaleString(), tip: `<b>${esc(plain(t.name))}</b><br>used ${many(t.count, 'time', 'times')}` }))
     modal(

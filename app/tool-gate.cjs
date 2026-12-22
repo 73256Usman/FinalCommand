@@ -142,9 +142,11 @@ function several(calls, fit) {
 }
 async function* gate(
   incoming,
-  { tools = [], again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
+  { tools = [], again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
 ) {
   const output = require('./answer-boundary.cjs')
+  // A call that only names changes to the last script becomes the complete script, before anything looks at it.
+  const check = (call, list, leaked) => validate(call, list, leaked) || (expand?.(call), '')
   const inspect = output.inspector()
   let early = 0
   let held = [], prose = false, proseText = '', blocked = false, deferredTerminal = null, deferredUsage = null
@@ -335,7 +337,7 @@ async function* gate(
       let guarded
       try { guarded = await codeExecGuard(proseText) } catch {}
       const gCalls = ['tool_calls', 'stop'].includes(guarded?.choices?.[0]?.finish_reason)
-        ? several(guarded.choices[0].message?.tool_calls, (c) => !seen?.has(c.id) && !validate(c, tools) && !replay(c) && permits(c)) : []
+        ? several(guarded.choices[0].message?.tool_calls, (c) => !seen?.has(c.id) && !check(c, tools) && !replay(c) && permits(c)) : []
       if (current() && gCalls.length) {
         gCalls.forEach((c) => locate?.(c))
         record?.('code_exec_guarded')
@@ -361,12 +363,12 @@ async function* gate(
   if (blocked && closed) {
     record?.('blocked', reason)
     let replacement
-    const fit = (call) => call && current() && !seen?.has(call.id) && !validate(call, tools) && !replay(call) && permits(call) && !stalled(call) && !undoes(call)
+    const fit = (call) => call && current() && !seen?.has(call.id) && !check(call, tools) && !replay(call) && permits(call) && !stalled(call) && !undoes(call)
     if (insist && reason === 'required tool missing' && current()) {
       let made
       try { made = await insist() } catch {}
       const call = made?.choices?.[0]?.message?.tool_calls?.[0]
-      if (call && current() && !seen?.has(call.id) && !validate(call, tools) && !replay(call) && permits(call) && !stalled(call)) {
+      if (call && current() && !seen?.has(call.id) && !check(call, tools) && !replay(call) && permits(call) && !stalled(call)) {
         locate?.(call)
         record?.('insisted')
         yield* emit({ tool_calls: [{ ...call, index: 0 }] }, 'tool_calls', output.totals(usage, made.usage))
@@ -427,7 +429,7 @@ async function* gate(
   else {
     const ids = new Set(), asked = new Set()
     for (const [at, item] of batch.entries()) {
-      const invalid = validate(item, tools, leaked)
+      const invalid = check(item, tools, leaked)
       if (!invalid) locate?.(item)
       const same = item.function.name + '\n' + item.function.arguments
       const problem =
@@ -516,7 +518,7 @@ async function* gate(
       retryCall?.length >= 1 &&
       (retryCall[0]?.function?.name === call?.function?.name || free) &&
       !seen?.has(retryCall[0].id) &&
-      !validate(retryCall[0], tools) &&
+      !check(retryCall[0], tools) &&
       !replay(retryCall[0]) &&
       !stalled(retryCall[0]) &&
       !undoes(retryCall[0]) &&
@@ -545,7 +547,7 @@ async function* gate(
   const target = reason === 'duplicate file change' && current() && (() => { try { return JSON.parse(call.function.arguments).file_path } catch {} })()
   if (target) {
     const look = { id: 'call_' + require('node:crypto').randomUUID().replaceAll('-', ''), type: 'function', function: { name: 'read', arguments: JSON.stringify({ file_path: target, limit: 40 }) } }
-    if (!validate(look, tools) && permits(look)) {
+    if (!check(look, tools) && permits(look)) {
       record?.('looked')
       yield* emit({ tool_calls: [{ ...look, index: 0 }] }, 'tool_calls', usage)
       return
@@ -553,7 +555,7 @@ async function* gate(
   }
   record?.('stopped')
   // Twice asked for another way and none came. A long job does not end over this: the step runs once more.
-  if (reason === 'unchanged failed command' && call && current() && stalled(call) === 'again' && !validate(call, tools)) {
+  if (reason === 'unchanged failed command' && call && current() && stalled(call) === 'again' && !check(call, tools)) {
     yield* emit({ tool_calls: [{ ...call, index: 0 }] }, 'tool_calls', usage)
     return
   }

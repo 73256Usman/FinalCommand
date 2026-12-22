@@ -181,7 +181,7 @@ function plan(h, o, files = available()) {
           : !eco && gpu && !gpu.shared && free >= 6200 && allFits.length
             ? allFits.at(-1)
             : ordered[0]
-  if (!model && manual) throw Error('Selected file is missing or incomplete. Use Auto or verify model files.')
+  if (!model && manual) throw Error('The model file is missing or damaged. Choose Auto or add the file again.')
   if (!model)
     throw Error(
       library.error ||
@@ -476,7 +476,7 @@ class Engine {
   async drain(v) {
     for (let n = 0; this.retiring.size > 0; n++) {
       if (v !== this.ver) throw Error('Stopped')
-      if (n >= 150) throw Error('Waiting for the previous model to close. Use Recheck after it exits.')
+      if (n >= 150) throw Error('The last model is still closing. Please try again in a moment.')
       await wait(60)
     }
   }
@@ -506,7 +506,7 @@ class Engine {
     ) {
       // Only retire and resize a warm worker on genuine VRAM pressure, preserving KV cache otherwise.
       o = { ...o, resize: { model: this.state.quant, target: this.state.resize, prior: this.state.ctx } }
-      this.stop('Adjusting context')
+      this.stop('Adjusting')
     } else if (this.proc && this.state.loaded && o.allowGrow) {
       const before = this.ver
       const to = await this.roomToGrow(o)
@@ -526,14 +526,14 @@ class Engine {
       if (!o.vision || this.state.vision) return
       if (ram() < 2600)
         throw Error(NO_ROOM)
-      this.stop('Preparing vision')
+      this.stop('Getting ready for pictures')
     }
     const v = ++this.ver
     this.loading = this.start(v, o)
       .catch((err) => {
         if (v === this.ver) {
           this.retire()
-          this.status('Check setup', { error: err.message, loaded: false })
+          this.status('Needs attention', { error: err.message, loaded: false })
         }
         throw err
       })
@@ -549,7 +549,7 @@ class Engine {
     }
     if (v !== this.ver) throw Error('Stopped')
     this.state = {}
-    this.status('Checking hardware')
+    this.status('Checking this PC')
     let h = await this.scan(o)
     if (v !== this.ver) throw Error('Stopped')
     if (h.notice) o = { ...o, backend: h.backend }
@@ -575,7 +575,7 @@ class Engine {
         h = without
       } catch {}
     }
-    this.status('Selecting model', { hardware: h, notice: h.notice || null })
+    this.status('Choosing a model', { hardware: h, notice: h.notice || null })
     const options = [first]
     if (o.grow) {
       // The earlier size was running a moment ago, so it is always a safe minimum.
@@ -585,7 +585,7 @@ class Engine {
     if (o.resize?.model === first.quant && o.resize.target < o.resize.prior)
       first.ctx = Math.min(first.ctx, o.resize.target)
     if (o.autoContext && first.device && first.ctx > 32768)
-      options.push({ ...first, ctx: 32768, reason: 'Retry with less context' })
+      options.push({ ...first, ctx: 32768, reason: 'Shorter chats fit better' })
     if (o.backend === 'auto' && first.device) {
       if (o.quant === 'auto') {
         const smaller = available()
@@ -597,7 +597,7 @@ class Engine {
             quant: smaller.id,
             ctx: Math.min(first.ctx, 32768),
             model: smaller,
-            reason: 'GPU retry with smaller model',
+            reason: 'A smaller model fits better',
           })
       }
       // The same card through Vulkan is much faster than the processor.
@@ -615,8 +615,8 @@ class Engine {
         if (!gpu) continue
         try {
           const other = { ...h, freeRam: ram(), gpu, gpus, totalGpuFree: gpu.free }
-          choice = { ...plan(other, o), reason: 'NVIDIA start failed · using Vulkan' }
-          this.status('Selecting model', { hardware: other })
+          choice = { ...plan(other, o), reason: 'The NVIDIA way did not start, so another one is used' }
+          this.status('Choosing a model', { hardware: other })
           other.lost = h.gpu
           h = other
         } catch {
@@ -627,7 +627,7 @@ class Engine {
         try {
           choice = {
             ...plan({ ...h, freeRam: ram(), gpu: null }, o),
-            reason: 'GPU load failed · CPU fallback',
+            reason: 'The graphics card did not work, so the processor is used',
           }
         } catch (e) {
           throw Error(fail + ' ' + e.message)
@@ -635,10 +635,10 @@ class Engine {
       }
       if (!choice.model) continue
       if (o.vision && !profile(choice.model))
-        throw Error('This model has no verified vision projector. Use text or switch models.')
+        throw Error('This model cannot see pictures. Please choose another one.')
       choice.vision = !!o.vision
       if (choice.vision && ram() < 2600)
-        throw Error('Close an unused app to free memory for image processing.')
+        throw Error('There is too little free memory to read pictures. Closing another app helps.')
       this.status('Loading ' + library.label(choice.quant), {
         ...choice,
         loaded: false,
@@ -788,7 +788,7 @@ class Engine {
       logEvent('engine_exit', { code })
       if (this.proc === proc && v === this.ver && this.state.loaded) {
         this.proc = null
-        this.status('Check setup', { loaded: false, error: fail + ' Recheck memory and reload.' })
+        this.status('Needs attention', { loaded: false, error: fail + ' Close another app and try again.' })
       }
     })
     function collect(d) {

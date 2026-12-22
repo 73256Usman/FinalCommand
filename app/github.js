@@ -90,15 +90,15 @@ function githubPanel(dest = 'home') {
       '<span class="ghIdentity">' +
       ghSymbol() +
       '<span><strong>' +
-      esc(ok ? '@' + account.login : unknown ? 'Couldn’t verify account' : 'Not signed in on this PC') +
+      esc(ok ? '@' + account.login : unknown ? 'Could not check the account' : 'Not signed in on this PC') +
       '</strong><small>' +
       esc(
         ok
           ? account.stored
-            ? 'Connected · Windows Credential Manager'
-            : 'Connected · Check GitHub CLI credential storage'
+            ? 'Connected'
+            : 'Connected'
           : unknown
-            ? 'Check your internet connection and account access.'
+            ? 'Please check your internet connection.'
             : 'GitHub.com · Sign in with your browser',
       ) +
       '</small></span></span>'
@@ -119,7 +119,7 @@ function githubPanel(dest = 'home') {
     home()
     if (where === 'push' && p?.remote && p?.head && p?.valid && a.state === 'in') return review()
     if (where === 'changes' && project?.repo)
-      hint('Review the changed files here. Pushing requires a separate confirmation.')
+      hint('Check your changes here. Uploading always asks you first.')
   }
   // GitHub opens in the panel beside the chat, so this window steps aside.
   async function inside() {
@@ -169,16 +169,16 @@ function githubPanel(dest = 'home') {
       body.append(
         el('div', 'ghEmpty', esc(p?.failed || 'Choose a project chat to see changes, branches and commits.')),
       )
-      sub('Clone a repository to start a project on this SSD. Local chat works without GitHub.')
+      sub('Copy a repository to this PC to start a project.')
     } else if (!p.repo) {
       body.append(
         el('div', 'ghRepo', '<strong>' + esc(p.title) + '</strong><small>' + esc(p.folder) + '</small>'),
       )
       if (p.title === 'General' || /[/\\]General$/i.test(p.folder))
-        sub('Start a dedicated project for version control, or clone a repository.')
+        sub('Start a project of its own, or copy a repository to this PC.')
       else {
         sub(
-          'This project has no Git repository. Initializing creates a local main branch. No files are uploaded.',
+          'This project keeps no history yet. Starting one uploads nothing.',
         )
         actions.append(
           command(
@@ -211,21 +211,21 @@ function githubPanel(dest = 'home') {
             hint('Up to date with ' + p.remote + ' · ' + p.branch)
           })
           pull.disabled = !!p.total
-          if (p.total) pull.title = 'Commit or set aside your changes first.'
+          if (p.total) pull.title = 'Please save your changes first.'
           branches.append(pull)
         }
       } else if (!p.other && !p.unfinished) branches.append(command('Link repository', () => form('', true)))
       section.append(branches)
       body.append(section)
-      if (p.other) sub('Origin is not a single GitHub.com HTTPS address. Review your remote in Git.')
-      if (p.unfinished) sub('Finish the pending Git operation before changing this repository.')
-      if (!p.valid) sub('Select a named local branch to commit or push.')
+      if (p.other) sub('This project is linked to an address the app cannot use. Please check it in Git.')
+      if (p.unfinished) sub('Git is still busy with something else. Please finish that first.')
+      if (!p.valid) sub('Please choose a branch first.')
       const selected = new Map()
       const changes = el(
         'div',
         'ghLine ghSummary',
         '<strong>' +
-          esc(p.total ? p.total + ' changed file' + (p.total === 1 ? '' : 's') : 'No uncommitted changes') +
+          esc(p.total ? p.total + ' changed file' + (p.total === 1 ? '' : 's') : 'No changes') +
           '</strong>',
       )
       body.append(changes)
@@ -240,7 +240,7 @@ function githubPanel(dest = 'home') {
             const message = $('ghMessage').value.trim()
             if (!message) {
               $('ghMessage').focus()
-              return hint('Enter a short commit message.')
+              return hint('Please describe the change in a few words.')
             }
             const res = await action('Reviewing selected files', 'commit', {
               files: [...selected.keys()],
@@ -249,7 +249,7 @@ function githubPanel(dest = 'home') {
             })
             if (!res.cancelled) {
               await load()
-              hint('Committed locally. Review the push when you’re ready.')
+              hint('Saved on this PC. You can upload it when you are ready.')
             }
           },
           true,
@@ -272,8 +272,8 @@ function githubPanel(dest = 'home') {
             if (select && box.checked) selected.set(row.file, v.stamp)
             if (id !== viewId) return
             preview.textContent =
-              (v.text || 'No text changes.') +
-              (v.long ? '\n\nPreview shortened. Review the full file before committing.' : '')
+              (v.text || 'No changes in the text.') +
+              (v.long ? '\n\nShortened. Open the file to see all of it.' : '')
             preview.hidden = false
           }
           box.onchange = () =>
@@ -300,7 +300,7 @@ function githubPanel(dest = 'home') {
         if (p.total > p.files.length)
           sub('Showing the first ' + p.files.length + ' paths. Use Git to review additional files.')
         if (p.files.some((f) => f.blocked))
-          sub('Review disabled paths separately in Git. Check every file for private data.')
+          sub('Files that are greyed out need Git itself. Check for private data.')
         if (p.valid && !p.unfinished) {
           body.append(
             el(
@@ -318,7 +318,7 @@ function githubPanel(dest = 'home') {
       } else if (p.remote && !signed) sub('Sign in on this PC to pull or push.')
     }
     if (!actions.childElementCount) actions.append(command('Done', hide, true))
-    sub('Type /github to open this panel. Sign-in details stay out of chat.')
+    sub('Type /github to open this panel.')
   }
   function branchPicker() {
     put(
@@ -350,7 +350,7 @@ function githubPanel(dest = 'home') {
       $('ghBranches').append(b)
     }
     if (project.total)
-      sub('Commit or set aside changes before switching. Creating a new branch keeps uncommitted edits.')
+      sub('Save your changes before you switch. A new branch keeps them.')
     if (!project.head || project.unfinished) {
       actions.lastChild.disabled = true
       sub('Finish the current operation and make a first commit before creating another branch.')
@@ -363,7 +363,7 @@ function githubPanel(dest = 'home') {
       command('Clone by URL', () => form('', false), true),
     ])
     if (!ok) {
-      sub('Sign in for your repositories or paste a public GitHub.com URL.')
+      sub('Sign in to see your repositories, or paste a public address.')
       return
     }
     body.append(
@@ -408,7 +408,7 @@ function githubPanel(dest = 'home') {
     put(
       'clone',
       '<strong>' +
-        (link ? 'Link this project to an existing repository' : 'Clone to this SSD') +
+        (link ? 'Link this project to an existing repository' : 'Copy to this PC') +
         '</strong><label>GitHub repository<input id="ghRepo" maxlength="200" placeholder="owner/repository or HTTPS URL" value="' +
         esc(name) +
         '"></label>' +
@@ -426,17 +426,17 @@ function githubPanel(dest = 'home') {
               await load()
               hint('Repository linked. No files were uploaded.')
             } else {
-              await action('Cloning to the SSD', 'clone', { name, folderName: $('ghFolder').value.trim() })
+              await action('Copying to this PC', 'clone', { name, folderName: $('ghFolder').value.trim() })
               hide()
-              toast('Cloned to Projects. Open the project to start working.')
+              toast('Copied. Open the project to start.')
             }
           },
           true,
         ),
       ],
     )
-    if (link) sub('Adds an origin to this project. No files are sent or downloaded.')
-    else sub('Only open repositories you trust. Submodules require separate setup.')
+    if (link) sub('Links this project to the repository. Nothing is uploaded.')
+    else sub('Only open repositories you trust.')
     if (name) {
       line(command('Open on GitHub', () => call('browse', { name })))
       if (project?.repo && !project.remote && !project.other && !project.unfinished)
@@ -447,7 +447,7 @@ function githubPanel(dest = 'home') {
   async function review() {
     const v = await action('Checking the remote branch', 'review')
     if (!v.count) {
-      hint('Already up to date. There are no outgoing commits.')
+      hint('Everything is already uploaded.')
       return
     }
     put(
@@ -482,8 +482,8 @@ function githubPanel(dest = 'home') {
     )
     sub(
       (v.count > 25 ? 'Showing the latest 25 commits. ' : '') +
-        (v.base ? '' : 'A new branch publishes its reachable history. ') +
-        'Check for private data. Uncommitted files stay on this PC. A confirmation follows.',
+        (v.base ? '' : 'A new branch uploads its whole history. ') +
+        'Check for private data. You are asked once more before anything is uploaded.',
     )
   }
   const cancel = (e) => {

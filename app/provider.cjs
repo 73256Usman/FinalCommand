@@ -100,6 +100,7 @@ function patch(port, ctx, fullAccess = false) {
     { id: 'session-title-llm', disabled: true },
     ...[
       'ui-cua',
+      'ui-trajectory',
       'cua-runtime',
       'tool-agent-team',
       'tool-goal',
@@ -520,6 +521,20 @@ class Bridge {
         const project = activeProject
         if (project && !memory.enabled) project.note = ''
         projects.inject(body.messages, project, mode === 'work')
+        // Instructions and files of the project. About a seventh of the context at most, so the work keeps its room.
+        if (project) {
+          const own = require('./project-settings.cjs')
+          const size = eng.state.loaded ? eng.state.ctx : o.ctx
+          own.inject(
+            body.messages,
+            await own.context(this.home, project, {
+              work: mode === 'work',
+              room: Math.min(60000, Math.max(2000, Math.round((size || 16384) * 0.45))),
+              question: stepQuestion,
+              signal,
+            }),
+          )
+        }
         if (mode === 'work') require('./places.cjs').note(body.messages, this.places)
         if (mode === 'work') require('./file-access.cjs').hint(body.messages, frame?.access === 'full')
         if (
@@ -673,9 +688,9 @@ class Bridge {
       const receipt = liveTurn?.userDenied
         ? 'You declined that action. I stopped without retrying it.'
         : chatInfo
-          ? 'Chat has no callable tools. Switch to Work to use them. ' + chatInfo
+          ? 'Chat has no callable tools. Press Continue in Work beside the message box to use them. ' + chatInfo
           : needsWork
-          ? 'Work can do this for you, Chat cannot. Choose Work beside the message box and send the same message again.'
+          ? 'Work can do this for you, Chat cannot. Press Continue in Work beside the message box and send the same message again.'
           : guided?.notice ||
             heading ||
             proof ||
@@ -1161,7 +1176,7 @@ class Bridge {
         const guard = require('./protected.cjs')
         guard.save(this.home, session, guard.guarded(body.messages, activeFolder, liveTurn))
       }
-      const sent = mode === 'work' ? { ...body, messages: require('./plain-results.cjs').view(projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)), activeFolder) } : body
+      const sent = mode === 'work' ? { ...body, messages: require('./script-change.cjs').view(require('./plain-results.cjs').view(projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)), activeFolder), this.small) } : body
       if (!eng.ownTemplate) sent.messages = require('./added.cjs').fold(sent.messages)
       if (mode === 'work' && !lookup && session && sent.messages[0]?.role === 'system' && body.tools?.length) {
         this.heads.delete(session)
@@ -1240,6 +1255,7 @@ class Bridge {
           this.turns.get(session) === liveTurn &&
           this.opts(session).mode === mode
         upstream = boundary.gate(incoming, {
+          expand: mode === 'work' ? (call) => require('./script-change.cjs').expand(call, body.messages, (this.small ||= new Map())) : undefined,
           // A tool that exists but is not on the short list may still be called by name.
           tools: mode === 'work' && body.tools?.length ? [...body.tools, ...(liveTurn?.hiddenTools || [])] : [],
           verified: mode === 'work' && !body.tools?.length ? body[Symbol.for('FinalCommand.verifiedLine')] : '',

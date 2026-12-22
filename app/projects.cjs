@@ -87,8 +87,12 @@ function settle(messages) {
   const system = messages[0]
   const first = messages.findIndex((m) => m.role === 'user')
   if (system?.role !== 'system' || typeof system.content !== 'string' || first < 0) return messages
-  const lines = system.content.split('\n')
+  // The settings of a project span many lines and move as one block.
+  let own = ''
+  const start = system.content.replace(/\n?<project-settings>\n[\s\S]*?\n<\/project-settings>/g, (block) => ((own += block), ''))
+  const lines = start.split('\n')
   const moved = lines.filter((x) => varying.test(x))
+  if (own) moved.push(own.replace(/^\n/, '').replace(/<\/?project-settings>\n?/g, '').trim())
   if (!moved.length) return messages
   const note = '<system-reminder>\n' + moved.join('\n') + '\n</system-reminder>'
   const request = messages[first]

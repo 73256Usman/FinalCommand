@@ -91,14 +91,14 @@ function repeats(messages, state) {
   if (state) Object.assign(state, { went, seen })
   return found
 }
-// Would this step only bring what it brought before? Two identical failures or three identical results are enough.
+// Would this step only bring what it brought before? One failure of a script, two of a command or three identical results are enough.
 // A step that waits for something may well give another result later.
 function stuck(messages, call) {
   const f = call?.function
   if (!/^(?:run_python|pwsh|bash)$/.test(f?.name) || /\b(?:sleep|wait|poll|watch|retry|random|now|today|urlopen|requests|fetch|https?:)\b/i.test(f.arguments)) return false
   const state = {}, key = f.name + f.arguments
   repeats(messages, state)
-  return (state.went.get(key)?.times || 0) >= 3 || (state.seen.get(key) || 0) >= 2
+  return (state.went.get(key)?.times || 0) >= 3 || (state.seen.get(key) || 0) >= (f.name === 'run_python' ? 1 : 2)
 }
 // Other lines of the script were changed, but not the one that fails.
 function sameError(f, value, errors) {

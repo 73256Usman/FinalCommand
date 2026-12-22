@@ -331,6 +331,10 @@ def _keep_files():
             mode = args[1] if isinstance(args[1], str) else ""
             if not (flags & (os.O_TRUNC | os.O_WRONLY | os.O_RDWR) or any(c in mode for c in "wax+")):
                 name = args[0]
+                if isinstance(name, str) and len(_READ) < 400 and not name.lower().endswith((".py", ".pyc", ".pyd", ".dll", ".xlsx", ".docx", ".pptx", ".pdf", ".zip", ".png", ".jpg", ".ttf")):
+                    seen = sys.modules.get("fc_seen")
+                    if seen and len(seen._OPENED) < 40 and not ours(os.path.normcase(os.path.abspath(name))) and not os.path.normcase(os.path.abspath(name)).startswith(os.path.normcase(sys.prefix)):
+                        seen._OPENED.setdefault(os.path.abspath(name))
                 if isinstance(name, str) and name.lower().endswith((".csv", ".tsv", ".json", ".xlsx")) and len(_READ) < 400:
                     _READ.setdefault(os.path.abspath(name))
                 return
@@ -371,3 +375,7 @@ if __name__ == "sitecustomize":
     _keep_files()
     _allow_local_imports()
     _show_values()
+    if os.environ.get("FC_QUIET") == "1":
+        import fc_quiet
+
+        fc_quiet.guard()

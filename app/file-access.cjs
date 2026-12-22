@@ -55,19 +55,20 @@ function patchTargets(a) {
 function describe(exec) {
   const a = exec.arguments || {}
   if (writes.has(exec.name))
-    return ['Allow a file change', plain(patchTargets(a).join(', ') || a.file_path || a.path || 'current project', 500)]
-  if (exec.name === 'pwsh' || exec.name === 'bash') return ['Allow a command', plain(a.command ?? '', 1200)]
+    return [exec.name === 'write' ? 'Write this file?' : 'Change this file?', plain(patchTargets(a).join(', ') || a.file_path || a.path || 'current project', 500)]
+  if (exec.name === 'pwsh' || exec.name === 'bash') return ['Run this command?', plain(a.command ?? '', 1200)]
   if (exec.name === 'run_python') {
     const code = a.code || a.script || a.source
     const file = a.file || a.file_path || a.path
-    return ['Allow code to run', plain(code || [file, ...(Array.isArray(a.args) ? a.args : [])].join(' '), 1200)]
+    return ['Run this script?', plain(code || [file, ...(Array.isArray(a.args) ? a.args : [])].join(' '), 1200)]
   }
   if (files.has(exec.name) || exec.name === 'repo_map')
     return [
-      'Allow a file read',
+      'Read this?',
       plain(a.file_path || a.path || a.file || a.directory || a.folder || a.pattern || a.glob || a.query || 'current project', 500),
     ]
-  return ['Allow this action', plain(JSON.stringify(a), 1200)]
+  // The name tells which app or service it is. Without it nobody could judge the rest.
+  return ['Allow ' + exec.name.replace(/^mcp__/, '').replace(/_+/g, ' ') + '?', plain(JSON.stringify(a), 1200)]
 }
 function level(ctx, session) {
   if (!session) return 'ask'
@@ -95,8 +96,14 @@ function gate(ctx, exec, base) {
   if (stop) return { kind: 'deny', reason: stop }
   if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })
   if (full || !needsReview(exec)) return base
+  // Looking at the open project and calculating changes nothing, so nobody is asked for it.
+  const calm = require('./harmless.cjs'), a = exec.arguments || {}
+  if (exec.host === undefined && (exec.name === 'run_python' ? !a.change && calm.script(a, folderOf(exec)) : calm.quiet(exec.name, a, folderOf(exec)))) {
+    calm.silent.add(exec)
+    return base
+  }
   const [title, detail] = describe(exec)
-  return { kind: 'ask', reason: title + ' using ' + exec.name + '?\n' + detail }
+  return { kind: 'ask', reason: title + '\n' + detail }
 }
 // The engine calls this after approval, immediately before the tool runs. The undo copy
 // is taken here so that a declined change is never recorded as something to undo.
@@ -135,7 +142,7 @@ function hint(messages, full) {
     '\nFinalCommand file access: ' +
     (full
       ? 'Full access. Use ordinary file tools for local paths on any drive without asking for file permission.'
-      : 'Ask. The user reviews a prompt before each file read or change, command, script, Git action or network request. Call the normal tool to request it. Never retry a declined action.') +
+      : 'Ask. Reading in the project, calculations and web searches run at once. The user is asked before a file changes, a command or script does more than look, something is sent, or a place outside the project is read. Call the normal tool to request it. Never retry a declined action.') +
     ' The active project is the default for relative paths. It does not limit ordinary absolute file reads. Windows access controls still apply. Never invent folders or claim a path is blocked without trying the file tool. If the location is unclear, ask for an exact path or an attachment. Prefer file tools over shell commands.'
 }
 

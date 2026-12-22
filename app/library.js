@@ -223,7 +223,7 @@ async function showLibrary() {
     groups.push(['Other integrations', extra.join(' '), 'Available through installed extensions.'])
   modal(
     'Work tools',
-    '<div id="library"><div class="libintro"><small id="libStatus"></small><button id="quickLab">Text utilities</button></div><input id="filterTools" aria-label="Search tools" placeholder="Search by capability or tool name"><small id="toolCount"></small><dl id="libraryRows"></dl><small>Chat does not use tools. Some Work tools require a separate account, connection or installed program.</small></div>',
+    '<div id="library"><div class="libintro"><small id="libStatus"></small><button id="quickLab">Text utilities</button></div><input id="filterTools" aria-label="Search tools" placeholder="Search by capability or tool name"><small id="toolCount"></small><dl id="libraryRows"></dl><small>These are used in Work. Some need an account or another program.</small></div>',
     [btn('Back', null, toolbox), btn('Done', 'Check', hide, 'primary')],
   )
   $('quickLab').onclick = () => localLab()
@@ -242,8 +242,8 @@ async function showLibrary() {
       list = $('libraryRows')
     let count = 0
     $('libStatus').textContent = live.length
-      ? live.length + ' tools registered for this session'
-      : window.bundledToolCount + ' tools in the catalog · Waiting for a session'
+      ? live.length + ' tools in this chat'
+      : window.bundledToolCount + ' tools'
     list.replaceChildren()
     for (const [group, keys, hint] of groups) {
       const match = (group + ' ' + hint).toLowerCase().includes(q)
@@ -280,7 +280,7 @@ async function showLibrary() {
     }
     $('toolCount').textContent = q
       ? count + ' matching tool' + (count === 1 ? '' : 's')
-      : 'Select a tool to copy its exact name. Access depends on your Work permissions.'
+      : 'Choose a tool to copy its name.'
   }
   $('libraryRows').onclick = (e) => {
     const b = e.target.closest('.libTool')

@@ -44,18 +44,19 @@ let current = null,
 const $ = (s) => document.querySelector(s)
 const names = ['Ping', 'Triage', 'Analysis', 'Forensics']
 const hints = [
-  'Quick answers to straightforward questions.',
-  'A brief review to identify what needs attention.',
-  'A closer look at evidence and possible causes.',
-  'A detailed investigation of complex cases.',
+  'A quick answer to a simple question.',
+  'A short look at what matters.',
+  'A closer look, with reasons.',
+  'The most thorough answer. Takes longer.',
 ]
-let models = [['auto', 'Auto', 'Choose for this computer', 'gauge']]
+let models = [['auto', 'Auto', 'The best fit for this PC', 'gauge']]
 const modelText = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const icons = {
   branch: 'M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6M18 3a3 3 0 1 0 0 6 3 3 0 1 0 0-6m0 6q0 7-9 8',
   chat: 'M3.5 5.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-10l-5 3z',
   work: 'M3 5h18v14H3zM7 9l3 3-3 3m6 0h4',
   chart: 'M4 20h16M6 20v-6m4 6V8m4 12v-9m4 9V4',
+  power: 'M12 3v9M7 6.5a8 8 0 1 0 10 0',
   gauge: 'M3 18a10 10 0 1 1 18 0M12 14l5-6M3 18h18',
   shield: 'M12 2 3.5 6v6Q4 19 12 22q8-3 8.5-10V6zM8 12l3 3 5-6',
   bolt: 'M14 2 4 14h7l-1 8 10-12h-7z',
@@ -99,6 +100,9 @@ function note(text, action) {
     n.role = 'status'
     document.body.append(n)
   }
+  // Over the chat, not over the middle of the window.
+  const box = document.querySelector('[data-composer-input=true]')?.getBoundingClientRect()
+  n.style.left = box?.width ? Math.round(box.x + box.width / 2) + 'px' : ''
   n.textContent = text
   n.classList.toggle('acts', action === 'undo')
   if (action === 'undo') {
@@ -107,13 +111,21 @@ function note(text, action) {
     b.onclick = () => ipcRenderer.send('fc-unlearn')
     n.append(b)
   }
-  n.hidden = false
-  n.classList.remove('arrive')
-  void n.offsetWidth
-  n.classList.add('arrive')
+  // A message that follows another one takes its place. Only a new one glides in.
+  if (n.hidden || !n.classList.contains('arrive')) {
+    n.hidden = false
+    n.classList.remove('arrive', 'leave')
+    void n.offsetWidth
+    n.classList.add('arrive')
+  }
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => (n.hidden = true), action ? 9000 : 2950)
+  // Long enough to read it, then it fades away.
+  toastTimer = setTimeout(() => {
+    n.classList.replace('arrive', 'leave')
+    toastTimer = setTimeout(() => (n.hidden = true), 260)
+  }, action ? 9000 : Math.min(9000, 2600 + text.length * 35))
 }
+ipcRenderer.on('fc-say', (_, text) => note(String(text)))
 function closePop() {
   if (pop) {
     const p = pop
@@ -159,9 +171,9 @@ function panel(btn, title) {
 }
 async function set(row, k, v) {
   const sid = row.dataset.fcSession
-  if (!sid) return note('Wait for the project to open.')
+  if (!sid) return note('Please wait until the project is open.')
   if (row.querySelector('[aria-label="Stop generating"]') || current?.busy)
-    return note('Stop the current response first.')
+    return note('Please stop the current reply first.')
   try {
     await ipcRenderer.invoke('fc-choose', sid, k, v)
   } catch (e) {
@@ -243,21 +255,13 @@ function draw(row) {
     if (anchor && row.contains(anchor)) closePop()
     row.dataset.fcKey = sid
   }
+  // A chat that needs files, tools or commands moves to Work with everything said so far.
   if (!left.childElementCount) {
-    left.setAttribute('role', 'group')
-    left.setAttribute('aria-label', 'Chat mode')
-    for (const [key, label, hint] of [
-      ['chat', 'Chat', 'Discuss your question without using tools.'],
-      ['work', 'Work', 'Use project tools and commands with your selected permissions.'],
-    ]) {
-      const b = button('fc-tab', svg(key, 15) + '<span>' + label + '</span>', label, () =>
-        set(row, 'mode', key),
-      )
-      b.dataset.mode = key
-      b.title = hint
-      left.append(b)
-    }
+    const b = button('fc-chip fc-move', svg('work', 15) + '<span>Continue in Work</span>', 'Continue in Work', () => set(row, 'mode', 'work'))
+    b.title = 'Continue this chat with files and tools'
+    left.append(b)
   }
+  left.hidden = work || !sid || isBlank(sid)
   if (!right.childElementCount) {
     const a = button('fc-chip fc-model', '', 'Local model', (b) => chooseModel(row, b)),
       b = button('fc-chip fc-reason', '', 'Reasoning', (b) => reasoning(row, b))
@@ -279,7 +283,6 @@ function draw(row) {
   const tag = work ? 'work' : 'chat'
   if (row.dataset.fcMode !== tag) {
     row.dataset.fcMode = tag
-    for (const b of left.children) b.setAttribute('aria-pressed', String(b.dataset.mode === tag))
   }
   const [model, effort, memory] = right.children
   if (memory && current.ctx) {
@@ -318,12 +321,10 @@ function draw(row) {
   for (const b of [...left.children, ...right.children])
     b.disabled = !sid || current.busy || row.dataset.fcLocked === 'yes'
   if (current.chatOnly || !current.catalog?.length) {
-    left.children[1].disabled = true
+    left.children[0].disabled = true
     effort.disabled = true
-    effort.title = left.children[1].title = current.chatOnly
-      ? 'This model supports text Chat only.'
-      : 'Add a model in Local model settings.'
-  } else left.children[1].title = 'Use project tools and commands with your selected permissions.'
+    effort.title = current.chatOnly ? 'This model can only chat.' : 'Add a model in Model and device.'
+  }
   if (current.busy && anchor && row.contains(anchor)) closePop()
 }
 // How full the memory is, and how much was read and written. The page keeps these numbers in a hidden line.
@@ -347,7 +348,7 @@ function fullness(row, btn) {
   }
   p.append(
     card,
-    button('fc-option', svg('memory', 18) + '<span>Open memory and context<small>See and change what is remembered</small></span>', 'Open memory and context', () => {
+    button('fc-option', svg('memory', 18) + '<span>Open memory and context<small>See what is remembered</small></span>', 'Open memory and context', () => {
       closePop()
       ipcRenderer.send('fc-panel', 'memory', row.dataset.fcSession)
     }),
@@ -377,7 +378,7 @@ async function page(dest) {
   if (!tab()) plugins?.click()
   for (let i = 0; i < 30 && !tab(); i++) await pause(120)
   if (tab()) tab().click()
-  else note('Open Plugins from the sidebar to manage integrations.')
+  else note('Open Plugins in the sidebar.')
 }
 function settings() {
   const first = $('button.VOzbGW_navCell')
@@ -395,7 +396,7 @@ function settings() {
     ['memory', 'Memory', 'memory'],
     ['notifications', 'Notifications', 'bell'],
     ['stats', 'Stats', 'chart'],
-    ['storage', 'Storage & backup', 'storage'],
+    ['storage', 'Storage and backup', 'storage'],
   ]) {
     const b = button('fc-nav', svg(ico) + '<span>' + name + '</span>', name, () => page(id))
     area.append(b)
@@ -458,6 +459,35 @@ const read = new WeakMap()
 function chatFolder(sid) {
   document.dispatchEvent(new CustomEvent('fc-file', { detail: JSON.stringify({ sid }) }))
   return document.documentElement.dataset.fcFolder || ''
+}
+// The app checks a finished job and the model then gives its answer once more. The last one stays, the same words above it go.
+const repeated = (before, after) => {
+  const words = (s) => s.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}.,_-]*/gu)?.map((w) => w.replace(/[.,_-]+$/, '')) || []
+  const a = words(before), b = new Set(words(after))
+  if (!a.length || a.length > 400) return false
+  // A number or a file that the last answer leaves out is news, so it stays readable.
+  if (a.some((w) => /\d/.test(w) && !b.has(w))) return false
+  return a.filter((w) => b.has(w)).length >= a.length * 0.8
+}
+const compared = new WeakMap()
+function onceOnly() {
+  if (document.querySelector('[data-chat-running]')) return
+  let last = null
+  for (const row of [...document.querySelectorAll('[data-chat-flow-kind]')].reverse()) {
+    if (/^(?:user|steering)$/.test(row.dataset.chatFlowKind)) last = null
+    const body = row.querySelector('.hWmORq_root:not([data-streaming]) .hWmORq_body')
+    if (!body || row.closest('[data-chat-group-part=process]')) continue
+    const text = body.textContent
+    if (last && !body.querySelector('pre,table')) {
+      const key = text.length + '|' + last.length
+      if (compared.get(row) !== key) {
+        compared.set(row, key)
+        row.toggleAttribute('data-fc-said', repeated(text, last))
+      }
+      if (row.hasAttribute('data-fc-said')) continue
+    }
+    last = text
+  }
 }
 async function fileLinks() {
   if (!linked) return
@@ -541,10 +571,14 @@ function refresh() {
   const shownSid = $('[data-fc-session]')?.dataset.fcSession || ''
   if (shownSid !== visibleSid) {
     visibleSid = shownSid
-    ipcRenderer.send('fc-visible', visibleSid)
+    const blank = isBlank(visibleSid)
+    if (visibleSid && !blank && current) lastIn[current.work.includes(visibleSid) ? 'work' : 'chat'] = visibleSid
+    ipcRenderer.send('fc-visible', visibleSid, blank)
   }
+  tellArea()
   welcome()
   void fileLinks()
+  onceOnly()
   integrations()
   settings()
   if (pop) position()
@@ -553,15 +587,15 @@ function refresh() {
     if (node.querySelector('.fc-resume')) continue
     const resume = button('fc-chip fc-resume', 'Continue reply', 'Continue reply', () => {
       const input = $('[contenteditable=true]')
-      if (!input || !input.offsetWidth || current?.busy) return note('Open an idle chat first.')
-      if (input.innerText.trim()) return note('Finish or clear your current draft first.')
+      if (!input || !input.offsetWidth || current?.busy) return note('Please wait until this chat is finished.')
+      if (input.innerText.trim()) return note('Please send or clear your draft first.')
       input.focus()
       ipcRenderer.send('fc-continue')
     })
-    resume.title = 'Add a continuation request to this chat for review'
+    resume.title = 'Ask for the rest of the answer'
     const hint = document.createElement('small')
     hint.className = 'fc-resume-help'
-    hint.textContent = 'Continue the missing part, or ask for one smaller step if the answer repeated itself.'
+    hint.textContent = 'The answer was cut off. Continue it, or ask for a smaller step.'
     node.append(hint, resume)
   }
 }
@@ -582,15 +616,19 @@ function enqueue() {
 ipcRenderer.on('fc-note', (_, v, action) => note(v, action))
 // The menu of the top bar. Its button is outside this page, so it hangs from the top right corner.
 let menuGone = 0
-ipcRenderer.on('fc-more', (_, items) => {
-  if (Date.now() - menuGone < 300) return
+function cornerAt(right) {
   let corner = $('#fc-corner')
   if (!corner) {
     corner = document.createElement('i')
     corner.id = 'fc-corner'
     document.body.append(corner)
   }
-  const p = panel(corner, 'More')
+  corner.style.right = Math.max(10, Number(right) || 0) + 'px'
+  return corner
+}
+ipcRenderer.on('fc-more', (_, items) => {
+  if (Date.now() - menuGone < 300) return
+  const p = panel(cornerAt(14), 'More')
   if (!p) return
   p.classList.add('fc-menu')
   p.setAttribute('role', 'menu')
@@ -609,7 +647,282 @@ ipcRenderer.on('fc-more', (_, items) => {
   position()
   p.querySelector('button')?.focus({ preventScroll: true })
 })
+// Chat and Work are two areas. The page lists the chats of the open one, so it is told which that is.
+const askPage = (q) => document.dispatchEvent(new CustomEvent('fc-chats', { detail: JSON.stringify(q) }))
+function isBlank(sid) {
+  delete document.documentElement.dataset.fcBlank
+  askPage({ now: true })
+  return !!sid && document.documentElement.dataset.fcBlank === sid
+}
+let asked = 0
+const answers = new Map()
+document.addEventListener('fc-chats-are', (e) => {
+  try {
+    const q = JSON.parse(e.detail)
+    answers.get(q.n)?.(q)
+    answers.delete(q.n)
+  } catch {}
+})
+const fromPage = (q) =>
+  new Promise((done) => {
+    const n = ++asked
+    answers.set(n, done)
+    setTimeout(() => answers.delete(n) && done({}), 9000)
+    askPage({ ...q, n })
+  })
+function tellArea() {
+  if (!current?.area) return
+  const key = current.area + '|' + current.work.join()
+  if (document.documentElement.dataset.fcAreaKey !== key)
+    document.dispatchEvent(new CustomEvent('fc-area', { detail: JSON.stringify({ key, area: current.area, work: current.work }) }))
+  document.body.dataset.fcArea = current.area
+}
+const lastIn = {}
+async function goArea(area) {
+  if (!current || current.area === area) return
+  const sid = visibleSid,
+    fresh = isBlank(sid)
+  ipcRenderer.send('fc-area', area)
+  if (fresh) {
+    // An empty chat simply moves along.
+    visibleSid = null
+    enqueue()
+    return
+  }
+  const { chats = [] } = await fromPage({})
+  const inside = chats.filter((c) => current.work.includes(c.id) === (area === 'work'))
+  const next = inside.find((c) => c.id === lastIn[area]) || inside[0]
+  askPage(next ? { open: next.id } : { fresh: true })
+}
+ipcRenderer.on('fc-area', (_, area) => void goArea(area))
+
+// One search for everything: what the app can do, the chats, the files of the project and the words inside the chats.
+const actions = [
+  ['New chat', 'chat', 'start begin conversation', () => askPage({ fresh: true })],
+  ['New project', 'folder', 'create open folder', 'project'],
+  ['Project settings', 'gear', 'instructions context files notes rules', 'projectOwn'],
+  ['Browser', 'work', 'web page site internet', 'browser'],
+  ['Changes', 'code', 'diff git edited files', 'changes'],
+  ['Tools', 'work', 'documents research data', 'tools'],
+  ['Web research', 'focus', 'search the internet sources', 'research'],
+  ['Connections', 'link', 'github accounts sign in connectors', 'connections'],
+  ['GitHub', 'link', 'repositories push pull clone', 'github'],
+  ['Model and device', 'gauge', 'gpu speed context quant', 'device'],
+  ['Manage models', 'gauge', 'add download gguf', 'models'],
+  ['Unload the model', 'power', 'free memory stop close eject', 'unload'],
+  ['Load the model', 'power', 'start wake', 'load'],
+  ['Stats', 'chart', 'tokens usage time', 'stats'],
+  ['Storage and backup', 'storage', 'disk space restore', 'storage'],
+  ['Notifications', 'bell', 'sounds alerts', 'notifications'],
+  ['Open in VS Code', 'code', 'editor', 'editor'],
+  ['Settings', 'gear', 'preferences theme look memory', 'settings'],
+]
+let find = null
+function closeFind() {
+  if (!find) return
+  const f = find
+  find = null
+  f.box.classList.add('fc-leaving')
+  setTimeout(() => f.box.remove(), 140)
+  f.before?.isConnected && f.before.focus?.({ preventScroll: true })
+}
+const ago = (at) => {
+  const m = Math.max(0, (Date.now() - new Date(at)) / 60000)
+  return !Number.isFinite(m) ? '' : m < 1 ? 'now' : m < 60 ? Math.floor(m) + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + ' d'
+}
+function openFind() {
+  if (find) return closeFind()
+  if (!current || document.querySelector('._7dXmda_dialog')) return
+  closePop()
+  const box = document.createElement('div'),
+    sheet = document.createElement('div'),
+    input = document.createElement('input'),
+    list = document.createElement('div')
+  box.className = 'fc-find'
+  sheet.setAttribute('role', 'dialog')
+  sheet.setAttribute('aria-label', 'Search')
+  input.placeholder = 'Search chats, files and actions'
+  input.spellcheck = false
+  input.setAttribute('role', 'combobox')
+  input.setAttribute('aria-expanded', 'true')
+  input.setAttribute('aria-controls', 'fc-found')
+  list.id = 'fc-found'
+  list.setAttribute('role', 'listbox')
+  sheet.append(input, list)
+  box.append(sheet)
+  find = { box, before: document.activeElement, turn: 0 }
+  const mine = find,
+    sid = visibleSid
+  let on = 0,
+    shownItems = []
+  const groups = { actions: [], chats: [], files: [], words: [] }
+  const titles = { actions: 'Actions', chats: 'Chats', files: 'Files in this project', words: 'Said in a chat' }
+  const run = (item) => {
+    closeFind()
+    typeof item.run === 'string' ? ipcRenderer.send('fc-more', item.run) : item.run()
+  }
+  const mark = () => {
+    const rows = [...list.querySelectorAll('[role=option]')]
+    on = Math.max(0, Math.min(on, rows.length - 1))
+    rows.forEach((r, i) => r.setAttribute('aria-selected', String(i === on)))
+    rows[on]?.scrollIntoView({ block: 'nearest' })
+    if (rows[on]) input.setAttribute('aria-activedescendant', rows[on].id)
+  }
+  const paint = () => {
+    const words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean),
+      rows = []
+    let i = 0
+    shownItems = []
+    for (const [key, items] of Object.entries(groups)) {
+      if (!items.length) continue
+      const head = document.createElement('small')
+      head.textContent = titles[key]
+      rows.push(head)
+      for (const item of items) {
+        const r = document.createElement('div'),
+          name = document.createElement('span'),
+          hint = document.createElement('em')
+        r.id = 'fc-found-' + i
+        r.setAttribute('role', 'option')
+        r.innerHTML = svg(item.icon, 17)
+        // The words that were typed stand out. Everything is set as text, never as markup.
+        const at = words.length ? new RegExp('(' + words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi') : null
+        for (const part of at ? item.label.split(at) : [item.label]) {
+          if (!part) continue
+          if (words.includes(part.toLowerCase())) {
+            const b = document.createElement('b')
+            b.textContent = part
+            name.append(b)
+          } else name.append(part)
+        }
+        hint.textContent = item.hint || ''
+        r.append(name, hint)
+        const n = i++
+        shownItems.push(item)
+        r.onpointermove = () => on !== n && ((on = n), mark())
+        r.onclick = (e) => e.isTrusted && run(item)
+        rows.push(r)
+      }
+    }
+    if (!i) {
+      const none = document.createElement('p')
+      none.textContent = mine.waiting ? 'Searching' : 'Nothing found. Try fewer words.'
+      rows.push(none)
+    }
+    list.replaceChildren(...rows)
+    mark()
+  }
+  const area = (id) => (current.work.includes(id) ? 'Work' : 'Chat')
+  const search = async () => {
+    const turn = ++mine.turn,
+      q = input.value.trim(),
+      words = q.toLowerCase().split(/\s+/).filter(Boolean),
+      fits = (text) => words.every((w) => text.toLowerCase().includes(w))
+    on = 0
+    const all = [...actions, current.area === 'work' ? ['Go to Chat', 'chat', 'area switch', () => goArea('chat')] : ['Go to Work', 'work', 'area switch', () => goArea('work')]]
+    groups.actions = all
+      .filter(([label, , more]) => fits(label + ' ' + more))
+      .sort((a, b) => fits(b[0]) - fits(a[0]))
+      .slice(0, q ? 5 : 7)
+      .map(([label, icon, , go]) => ({ label, icon, run: go }))
+    mine.chats ||= fromPage({}).then((r) => r.chats || [])
+    const chats = await mine.chats
+    if (turn !== mine.turn || find !== mine) return
+    groups.chats = chats
+      .filter((c) => c.id !== sid && fits((c.title || 'Untitled chat') + ' ' + c.folder))
+      .slice(0, 6)
+      .map((c) => ({ label: c.title || 'Untitled chat', icon: 'chat', hint: area(c.id) + ' · ' + ago(c.at), run: () => askPage({ open: c.id }) }))
+    if (!q) groups.files = groups.words = []
+    mine.waiting = !!q
+    paint()
+    if (!q) return
+    await new Promise((r) => setTimeout(r, 130))
+    if (turn !== mine.turn || find !== mine) return
+    const [files, said] = await Promise.all([
+      sid ? ipcRenderer.invoke('fc-find-files', chatFolder(sid), q).catch(() => []) : [],
+      q.length > 2 ? fromPage({ find: q }) : {},
+    ])
+    if (turn !== mine.turn || find !== mine) return
+    groups.files = files.map((f) => ({ label: f.name, icon: 'folder', hint: f.place, run: () => document.dispatchEvent(new CustomEvent('fc-file', { detail: JSON.stringify({ sid, path: f.path }) })) }))
+    const shown = new Set(groups.chats.map((c) => c.label))
+    groups.words = (said.found?.items || [])
+      .filter((x) => x.snippet)
+      .slice(0, 5)
+      .map((x) => ({ label: String(x.snippet).replace(/\s+/g, ' ').trim().slice(0, 160), icon: 'memory', hint: chats.find((c) => c.id === x.sessionId)?.title || '', run: () => askPage({ open: x.sessionId }) }))
+      .filter((x) => !shown.has(x.label))
+    mine.waiting = false
+    paint()
+  }
+  input.oninput = () => void search()
+  box.addEventListener('keydown', (e) => {
+    e.stopPropagation()
+    if (e.key === 'Escape' || (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey))) {
+      e.preventDefault()
+      closeFind()
+    } else if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault()
+      const n = list.querySelectorAll('[role=option]').length
+      if (n) on = (on + (e.key === 'ArrowDown' ? 1 : n - 1)) % n
+      mark()
+    } else if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault()
+      if (e.isTrusted && shownItems[on]) run(shownItems[on])
+    } else if (e.key === 'Tab') e.preventDefault()
+  })
+  box.addEventListener('pointerdown', (e) => e.target === box && closeFind())
+  document.body.append(box)
+  input.focus({ preventScroll: true })
+  void search()
+}
+ipcRenderer.on('fc-find', openFind)
+// The gear on a project row.
+document.addEventListener('fc-project', (e) => ipcRenderer.send('fc-project', String(e.detail)))
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (!e.isTrusted || find || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'k') return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    openFind()
+  },
+  true,
+)
+
+// The state of the model hangs below its place in the top bar.
+ipcRenderer.on('fc-card', (_, card) => {
+  if (Date.now() - menuGone < 300) return
+  const p = panel(cornerAt(card.right), card.title)
+  if (!p) return
+  p.classList.add('fc-menu', 'fc-card')
+  p.dataset.live = String(card.live)
+  for (const [name, value] of card.rows) {
+    const row = document.createElement('p'),
+      a = document.createElement('span'),
+      b = document.createElement('span')
+    a.textContent = name
+    b.textContent = value
+    row.append(a, b)
+    p.append(row)
+  }
+  if (card.note) {
+    const note = document.createElement('small')
+    note.textContent = card.note
+    p.append(note)
+  }
+  for (const action of card.actions) {
+    const b = button('fc-option', svg(action.symbol, 17) + '<span></span>', action.label, () => {
+      closePop()
+      ipcRenderer.send('fc-more', action.id)
+    })
+    b.querySelector('span').textContent = action.label
+    b.disabled = !!action.off
+    b.classList.toggle('fc-soft-red', !!action.red)
+    p.append(b)
+  }
+  position()
+})
 window.addEventListener('blur', () => {
+  closeFind()
   if (pop?.classList.contains('fc-menu')) {
     menuGone = Date.now()
     closePop()
@@ -620,13 +933,20 @@ ipcRenderer.on('fc-settings', () => {
   if (!$('.VOzbGW_close')) $('.VOzbGW_trigger')?.click()
 })
 ipcRenderer.on('fc-status', (_, v) => {
-  const lockChange = !current || current.busy !== v.busy || current.work.join(',') !== v.work.join(',')
+  const lockChange = !current || current.area !== v.area || current.busy !== v.busy || current.work.join(',') !== v.work.join(',')
   models = [models[0], ...(v.catalog || []).map((r) => [r.id, r.label, r.hint, r.symbol])]
   current = v
   if (lockChange) for (const row of document.querySelectorAll('[data-fc-session]')) draw(row)
   enqueue()
 })
 window.addEventListener('DOMContentLoaded', () => {
+  // Whoever writes will send. The model starts now, so the first answer does not wait for it.
+  document.addEventListener('input', (e) => {
+    if (current?.asleep && e.target.closest?.('[data-composer-input=true]') && e.target.textContent.trim().length > 2) {
+      current.asleep = false
+      ipcRenderer.send('fc-wake')
+    }
+  }, true)
   const watcher = new MutationObserver(enqueue)
   watcher.observe(document.body, {
     childList: true,
@@ -711,7 +1031,7 @@ for (const type of ['change', 'drop', 'paste'])
       try {
         ipcRenderer.send('fc-pdf', { name: files[0].name, bytes: await files[0].arrayBuffer() })
       } catch {
-        note('Failed to open this PDF.')
+        note('This PDF could not be opened.')
       }
     },
     true,
@@ -772,10 +1092,10 @@ function checkGithub(card) {
       card.dataset.state = state
       label.textContent =
         state === 'in'
-          ? 'Signed in on this PC · Repositories, branches and changes'
+          ? 'Signed in on this PC'
           : state === 'out'
             ? 'Not signed in on this PC'
-            : 'Couldn’t verify account · Check your connection'
+            : 'Could not check the account. Are you online?'
       tag.textContent = state === 'in' ? 'Open' : state === 'out' ? 'Sign in' : 'Check'
     })
 }
@@ -797,13 +1117,13 @@ function integrations() {
     hint.className = 'fc-account-info'
     hint.textContent =
       (current?.accountProfile === 'temporary'
-        ? 'Session only · Windows account storage is unavailable. '
+        ? 'You stay signed in until you close the app. '
         : current?.accountProfile === 'new'
-          ? 'New profile · Check sign-ins on this PC. '
+          ? 'New on this PC. Please check your accounts. '
           : '') +
       (head
-        ? 'Enabled connectors may need sign-in. Open one to check its account.'
-        : 'Enabled plugins can still require account access or local tools. Open a plugin for its runtime status.')
+        ? 'Open a connector to sign in or check it.'
+        : 'Open a plugin to see how it is doing.')
     heading.parentElement.before(hint)
   }
 }

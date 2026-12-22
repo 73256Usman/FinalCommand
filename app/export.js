@@ -6,7 +6,7 @@ async function exportPanel() {
   const pdf = btn('Save PDF', null, () => save('pdf'), 'primary')
   modal(
     'Export report',
-    '<label>Report title<input id="reportTitle" maxlength="128" placeholder="Enter a title"></label><label>Report text<textarea rows="12" id="reportText" maxlength="65000" placeholder="Paste a draft here, or use the latest answer."></textarea></label><small id="reportHint" role="status">Opening this chat…</small><div class="reportNote">Use ## for headings and - for bullets. Review before saving. Each export creates a new file.</div>',
+    '<label>Report title<input id="reportTitle" maxlength="128" placeholder="Enter a title"></label><label>Report text<textarea rows="12" id="reportText" maxlength="65000" placeholder="Paste a draft here, or use the latest answer."></textarea></label><small id="reportHint" role="status">Opening this chat…</small><div class="reportNote">Use ## for headings and - for bullets. Each save makes a new file.</div>',
     [btn('Back', null, toolbox), word, pdf],
   )
   const title = $('reportTitle'),
@@ -46,7 +46,7 @@ async function exportPanel() {
       })
       if (valid())
         hint.textContent = out.canceled
-          ? 'Export cancelled. Your draft is here.'
+          ? 'Not saved. Your draft is still here.'
           : 'Saved ' + out.name + '  ·  ' + Math.ceil(out.size / 1024) + ' KB'
     } catch (e) {
       hint.textContent = err(e)

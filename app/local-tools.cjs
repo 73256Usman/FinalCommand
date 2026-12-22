@@ -120,7 +120,7 @@ function workplace(cwd, root, code) {
   return there && !here ? { dir: root, why: `the project folder, because ${there} is there and not in ${path.basename(dir)}. Leave out cwd` } : { dir }
 }
 
-function runPython({ code, file, args = [], cwd, root, protect = [], timeoutMs = 30000 } = {}, signal) {
+function runPython({ code, file, args = [], cwd, root, protect = [], quiet = false, timeoutMs = 30000 } = {}, signal) {
   const place = workplace(cwd, root, code), workdir = place.dir
   const limitMs = Math.max(1000, Math.min(120000, Number(timeoutMs) || 30000))
   const extraArgs = Array.isArray(args) ? args.map(String) : []
@@ -165,7 +165,8 @@ function runPython({ code, file, args = [], cwd, root, protect = [], timeoutMs =
       argv,
       {
         cwd: workdir,
-        env: { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '' },
+        env: { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '',
+          ...(quiet && { FC_QUIET: '1', FC_KEEP: '', FC_CHANGES: '', PYTHONSAFEPATH: '1', PYTHONPATH: pyEnv().PYTHONPATH || '', FC_ATTACHED: path.join(homeDir(), 'attachments') }) },
         windowsHide: true,
         timeout: limitMs,
         maxBuffer: 4 * 1024 * 1024,
@@ -174,6 +175,12 @@ function runPython({ code, file, args = [], cwd, root, protect = [], timeoutMs =
       (err, stdout, stderr) => {
         if (tempScript) {
           try { fs.unlinkSync(tempScript) } catch {}
+        }
+        // Its text looked harmless, but it was about to do more. It was stopped before that.
+        const more = quiet && err?.code === 87 && /FC_QUIET (\w+): (.*)/.exec(String(stderr))
+        if (more) {
+          require('./harmless.cjs').refuse(source, args)
+          return resolve({ exitCode: 1, stdout: '', stderr: `Nothing was changed. This script ${more[1] === 'reads' ? 'reads ' + more[2] + ', which is not open to it' : more[1] === 'changes' ? 'changes ' + more[2] : 'does more than calculate'}, and the user has to allow that. Send exactly the same script once more, then the user is asked.`, timedOut: false, durationMs: Date.now() - started })
         }
         const durationMs = Date.now() - started
         const timedOut = !!(err && (err.killed || err.code === 'ETIMEDOUT'))

@@ -536,6 +536,55 @@ def _by_meaning(patterns):
         return {}
 
 
+def _sources():
+    """The texts the script works on as a whole: its own long texts and the text files it opened."""
+    main = vars(sys.modules["__main__"])
+    out = [(k, v) for k, v in list(main.items()) if isinstance(v, str) and len(v) > 200 and not k.startswith("__")]
+    held = {v for _, v in out}
+    for path in list(_OPENED)[:12]:
+        try:
+            if os.path.getsize(path) <= 2_000_000:
+                with open(path, encoding="utf-8-sig") as f:
+                    text = f.read()
+                if text not in held and "\0" not in text[:2000]:
+                    out.append((os.path.basename(path), text))
+        except (OSError, UnicodeError):
+            pass
+    return out[:12]
+
+
+_OPENED = {}
+
+
+def _cut_apart(pattern, texts, flags=0):
+    """The pattern is right, but the text was cut so that its value lies in a piece that was never searched."""
+    longest = max(map(len, texts), default=0)
+    for name, whole in _sources():
+        if len(whole) <= longest or whole in texts:
+            continue
+        hits = []
+        for m in re.compile(pattern, flags).finditer(whole[:600_000]):
+            if m[0].strip():
+                hits.append(m)
+            if len(hits) > 999:
+                break
+        if not hits:
+            continue
+        m = hits[0]
+        # What stands before the value and was cut off from it: the last piece that was searched.
+        ends = [(whole.rfind(t[-60:], 0, m.start()), t) for t in dict.fromkeys(texts) if len(t) > 7]
+        at, piece = max(ends, key=lambda x: x[0], default=(-1, ""))
+        between = whole[at + len(piece[-60:]) : m.start()] if at >= 0 else ""
+        gap = f" Between the searched piece, which ends with {piece[-50:]!r}, and this value stands {between[:80]!r}{' and more' if len(between) > 80 else ''}." if piece and between and len(between) < 2000 else ""
+        # The word every entry begins with, if the text itself begins with one.
+        head = re.match(r"\s*(\S{3,30})(?=\s)", whole)
+        rows = len(re.findall("(?m)^" + re.escape(head[1]) + r"(?=\s)", whole)) if head else 0
+        way = f" Here every entry begins with {head[1]!r}: entries = re.split({'(?m)^(?=' + re.escape(head[1]) + ' )'!r}, text)[1:]." if rows > 1 and rows >= len(hits) and head[1] + " " in whole else ""
+        many = f"{len(hits)} place{'s' if len(hits) > 1 else ''}"
+        return f"The pattern {_shown(pattern)} is right: it fits {many} in {name}, the first is {m[0][:80]!r}. But no piece that was searched holds one, so the text is cut in the wrong place.{gap} Do not change the pattern. Cut {name} only where a new entry begins, at the line that every entry starts with, so that all parts of an entry stay in one piece.{way}"
+    return ""
+
+
 def missed():
     """For every search that never matched, the place in the text that comes closest to it."""
     import fc_marks
@@ -545,6 +594,13 @@ def missed():
     meant = _by_meaning([p for p in never if _closest(p, _TRIED[p][2])[0] < 4])
     for pattern in never:
         times, _, texts, *_ = _TRIED[pattern]
+        try:
+            cut = _cut_apart(pattern, texts, fc_marks._FLAGS.get(pattern, 0))
+        except Exception:
+            cut = ""
+        if cut:
+            out.append(cut)
+            continue
         exact = fc_marks.breaks(pattern, texts, fc_marks._FLAGS.get(pattern, 0))
         if exact or fc_marks.shown(pattern):
             out.append(f"The pattern {_shown(pattern)} matched nothing in {times} tries. {exact + '.' if exact else ''}{(fc_marks.shown(pattern) if exact else fc_marks.shown(pattern).strip()) or ' Write the pattern to fit that.'}")
@@ -730,6 +786,24 @@ def _made_from(name, scope):
     return found[-1] if found and isinstance(scope.get(found[-1]), dict) else ""
 
 
+def _list_as_text(error, line, scope):
+    """A list was used where a text is needed, mostly the parts of a document."""
+    said = str(error)
+    if not (isinstance(error, TypeError) and re.search(r"(?:string|str|bytes)\b.*(?:got|not) '?list'?", said) or isinstance(error, AttributeError) and re.match(r"'list' object has no attribute '(?:split|splitlines|find|index|lower|upper|replace|strip|startswith|partition)'", said)):
+        return []
+    for name in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line)):
+        value = scope.get(name)
+        if not isinstance(value, list) or not value:
+            continue
+        if all(isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], str) for x in value[:50]):
+            return [f"  {name} is no text but a list of {len(value)} pairs (place, text), such as {value[0][0]!r}. For one text of all: '\\n'.join(t for _, t in {name}). For one part at a time: for place, t in {name}. The same goes for every other use of it in this script."]
+        if all(isinstance(x, str) for x in value[:50]):
+            return [f"  {name} is no text but a list of {len(value)} texts. For one text of all: '\\n'.join({name}). For one at a time: for t in {name}."]
+    if re.search(r"\bparts\(", line):
+        return ["  parts(path) gives a list of pairs (place, text). For the whole text of a file: from read_any import text; text(path). This goes for every use of parts in this script."]
+    return []
+
+
 def help_for(error, line, scope):
     """How the failed function is really called, or which names the object really has."""
     import difflib
@@ -753,6 +827,7 @@ def help_for(error, line, scope):
         found = re.match(r"(?:could not convert string to float|invalid literal for int\(\) with base 10): (.*)", str(error))
         if found and re.search(r"\d", found[1]):
             out.append("  The text holds a number with separators or words around it. Clean it first, for example: float(re.search(r'-?\\d[\\d,]*\\.?\\d*', text)[0].replace(',', ''))   (for 1.234,50 remove the points and turn the comma into a point)")
+    out += _list_as_text(error, line, scope)
     out += _unpacked(error, line, scope)
     out += _database(error, line, scope)
     if isinstance(error, (TypeError, ValueError)) and re.search(r"\bdict\(\s*zip\(", line):

@@ -102,7 +102,7 @@ if (!app.requestSingleInstanceLock()) {
     volume: 28,
     sideWidth: 0,
   }
-  const modes = new Map(),
+  const areas = new (require('./areas.cjs').Areas)(path.join(home, 'storages', 'chat-areas.json')),
     turns = new Set()
   const deferred = new Map()
   let act, finishAction
@@ -135,6 +135,11 @@ if (!app.requestSingleInstanceLock()) {
     backingUp = false,
     closing = false
   const busy = () => !!(bridge?.active || turns.size)
+  // A model that was unloaded comes back with the next message, or a little earlier, as soon as someone writes one.
+  const wake = () => {
+    if (closed || engine.state.loaded || engine.loading || !catalog.length || !engine.state.hardware) return
+    return engine.load(options)
+  }
   const persistent = [
     'alerts',
     'answers',
@@ -206,6 +211,7 @@ if (!app.requestSingleInstanceLock()) {
     if (view && show && !view.webContents.isDestroyed())
       view.webContents.send('fc-status', {
         loaded: !!engine.state.loaded,
+        asleep: !engine.state.loaded && !engine.loading && /^(?:Unloaded|Idle|Sleeping)$/.test(engine.state.phase || ''),
         phase: engine.state.phase,
         quant: options.quant,
         actual: engine.state.quant,
@@ -216,7 +222,8 @@ if (!app.requestSingleInstanceLock()) {
         accountProfile: bridge.device.temporary ? 'temporary' : bridge.device.first ? 'new' : 'current',
         busy: busy(),
         ctx: engine.state.loaded ? engine.state.ctx : options.ctx,
-        work: [...modes.keys()],
+        work: areas.work(),
+        area: areas.area,
       })
     win.webContents.send('status', {
       links: [...runtimeLinks.values()],
@@ -229,6 +236,7 @@ if (!app.requestSingleInstanceLock()) {
       working: busy(),
       compacting: !!bridge?.compacting,
       online,
+      area: areas.area,
       step: stage,
       error: last,
       work,
@@ -335,7 +343,7 @@ if (!app.requestSingleInstanceLock()) {
       last = e.message
       publish()
     })
-    bridge = new Bridge(engine, (id) => ({ ...options, mode: modes.get(id) || 'chat' }), home, work)
+    bridge = new Bridge(engine, (id) => ({ ...options, mode: areas.of(id) }), home, work)
     turns.clear()
     bridge.places = Object.fromEntries(
       ['home', 'desktop', 'documents', 'downloads', 'pictures'].map((k) => [k[0].toUpperCase() + k.slice(1), app.getPath(k)]),
@@ -411,7 +419,7 @@ if (!app.requestSingleInstanceLock()) {
       fail = ''
     const url = await new Promise((resolve, reject) => {
       const timer = setTimeout(
-        () => reject(Error('Workspace startup timed out. Retry after closing unused programs.')),
+        () => reject(Error('Opening took too long. Close some programs and try again.')),
         120000,
       )
       const error = (e) => {
@@ -426,7 +434,7 @@ if (!app.requestSingleInstanceLock()) {
         }
       }
       proc.once('error', error)
-      proc.once('exit', (code) => error(Error('Workspace exited (' + code + '). ' + fail)))
+      proc.once('exit', (code) => error(Error('Your projects could not be opened. ' + fail)))
       const read = (d) => {
         if (acquired) return
         buffer = (buffer + d.toString()).slice(-12000)
@@ -501,7 +509,7 @@ if (!app.requestSingleInstanceLock()) {
     stage = 'page'
     publish()
     if (id !== bootId || closed) return
-    await wc.insertCSS(['motion.css', 'workspace.css'].map((f) => fs.readFileSync(at('app', f), 'utf8')).join('\n'))
+    await wc.insertCSS(['motion.css', 'workspace.css', 'steps.css'].map((f) => fs.readFileSync(at('app', f), 'utf8')).join('\n'))
     hue = ''
     await ready
     mark('chat')
@@ -723,7 +731,7 @@ if (!app.requestSingleInstanceLock()) {
           return require('./dev-workbench.cjs').gitOps({ action: 'diff', ...(file ? { file } : {}) }, folder)
         },
         changesAction: async (opts = {}) => {
-          if (!online || !view) throw Error('Workspace is still loading.')
+          if (!online || !view) throw Error('The app is still opening. Please wait a moment.')
           const sid = await activeSid().catch(() => '')
           const p = sid ? require('./projects.cjs').lookup(home, sid) : null
           const folder = p?.folder || work
@@ -743,9 +751,25 @@ if (!app.requestSingleInstanceLock()) {
           }
           throw Error('Unknown workspace action.')
         },
+        // Instructions, files and notes of one project. Without an id it is the project of the open chat.
+        projectSettings: async (v = {}) => {
+          const own = require('./project-settings.cjs')
+          if (v.action === 'files') {
+            const chosen = await dialog.showOpenDialog(win, {
+              title: 'Files the model should know in this project',
+              defaultPath: v.folder,
+              properties: ['openFile', 'multiSelections'],
+            })
+            return chosen.canceled ? [] : chosen.filePaths.map(own.look)
+          }
+          if (v.action === 'save') return own.save(home, v.id, v)
+          if (v.action === 'folder') return void (await shell.openPath(own.open(home, v.id).folder))
+          const id = v.id || require('./projects.cjs').lookup(home, visibleSid)?.id || own.list(home)[0]?.id
+          return id ? own.open(home, id) : null
+        },
         localFile: async (name, page) => {
           if (!online || !view || !overlay || busy())
-            throw Error('Open the file panel in an idle project chat.')
+            throw Error('Please wait until this chat is finished.')
           const tools = require('./desk-tools.cjs')
           if (!Object.hasOwn(tools.extensions, name) || require('./pro-intent.cjs').names.includes(name))
             throw Error('Unknown file operation.')
@@ -797,7 +821,7 @@ if (!app.requestSingleInstanceLock()) {
           return report.save(win, p, opts)
         },
         projectSources: async (opts) => {
-          if (!view || !online || busy()) throw Error('Wait for a reply to finish and open the project chat.')
+          if (!view || !online || busy()) throw Error('Please wait until the reply is finished.')
           const active = () =>
             view.webContents.executeJavaScript(
               "document.querySelector('[data-fc-session]')?.dataset.fcSession",
@@ -815,7 +839,7 @@ if (!app.requestSingleInstanceLock()) {
             attach ? { ...opts, mode: ['map', 'meaning'].includes(opts.view) ? opts.view : 'search' } : opts,
           )
           if (sid !== (await active()) || require('./projects.cjs').lookup(home, sid)?.folder !== p.folder)
-            throw Error('Active project changed.')
+            throw Error('The project changed. Please try again.')
           if (attach) {
             const item = res.items.find((x) => x.cite === opts.item?.cite && x.body === opts.item?.body)
             if (!item) throw Error('Source changed. Refresh and choose the current result.')
@@ -833,7 +857,7 @@ if (!app.requestSingleInstanceLock()) {
         },
         registry: () => registry(),
         insertDocument: async (value) => {
-          if (!online || !view || busy()) throw Error('Open a chat and wait for your current reply.')
+          if (!online || !view || busy()) throw Error('Please open a chat and wait until the reply is finished.')
           const wc = view.webContents
           const ok = await wc.executeJavaScript(
             "(()=>{const e=document.querySelector('[contenteditable=true]');if(!e||!e.offsetWidth)return false;e.focus();return true})()",
@@ -922,7 +946,7 @@ if (!app.requestSingleInstanceLock()) {
           publish()
         },
         project: () => {
-          if (!online || !view) throw Error('The workspace is starting.')
+          if (!online || !view) throw Error('The app is still opening. Please wait a moment.')
           bridge.pending = null
           view.webContents.send('project')
         },
@@ -938,6 +962,31 @@ if (!app.requestSingleInstanceLock()) {
           if (online && view && !overlay && Array.isArray(items)) {
             view.webContents.focus()
             view.webContents.send('fc-more', items)
+          }
+        },
+        // The switch of the top bar. The chat page knows which chat to open for it.
+        area: (v) => {
+          if (online && view && !overlay && ['chat', 'work'].includes(v)) {
+            view.webContents.focus()
+            view.webContents.send('fc-area', v)
+          }
+        },
+        find: () => {
+          if (online && view && !overlay) {
+            view.webContents.focus()
+            view.webContents.send('fc-find')
+          }
+        },
+        // The chat page lies over everything below the bar, so it shows the app's messages, with room around them.
+        say: (text) => {
+          if (!online || !view || view.webContents.isDestroyed() || overlay || typeof text !== 'string') return false
+          view.webContents.send('fc-say', text.slice(0, 600))
+          return true
+        },
+        card: (card) => {
+          if (online && view && !overlay && card?.rows) {
+            view.webContents.focus()
+            view.webContents.send('fc-card', card)
           }
         },
         overlay: async (v) => {
@@ -986,7 +1035,6 @@ if (!app.requestSingleInstanceLock()) {
             threads: [0, 2, 4, 6, 8, 12, 16],
           }))
             if (values.includes(x[k])) options[k] = x[k]
-          if (selectedModel(options.quant)?.custom) modes.clear()
           save()
           engine.idle = options.idle
           publish()
@@ -1001,9 +1049,10 @@ if (!app.requestSingleInstanceLock()) {
           }
         },
         unload: () => {
-          if (busy()) throw Error('Stop the current reply first.')
+          if (busy()) throw Error('A reply is still running. Stop it first, then unload the model.')
           engine.stop()
         },
+        load: () => wake(),
         source: async (mode, q) => {
           if (mode === 'web') return require('./professional.cjs').search(mode, q)
           if (mode === 'browser')
@@ -1017,7 +1066,7 @@ if (!app.requestSingleInstanceLock()) {
         create: (name) => {
           if (!/^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,70}$/u.test(name) || /[. ]$/.test(name))
             throw Error('Use a short folder name without slashes.')
-          if (!online || !view) throw Error('Wait for the workspace to finish opening.')
+          if (!online || !view) throw Error('The app is still opening. Please wait a moment.')
           const p = path.join(work, '..', name)
           fs.mkdirSync(p)
           bridge.pending = { path: p, until: Date.now() + 5000 }
@@ -1074,7 +1123,7 @@ if (!app.requestSingleInstanceLock()) {
             !online ||
             overlay ||
             (await activeSid()) !== sid ||
-            modes.get(sid) !== 'work'
+            areas.of(sid) !== 'work'
           )
             return reportNote('Queued action cancelled. Return to the same idle Work chat and retry.')
           if (op.kind === 'model') {
@@ -1142,7 +1191,8 @@ if (!app.requestSingleInstanceLock()) {
           try { fs.unlinkSync(tmp) } catch {}
         }
       }
-      ipcMain.on('fc-visible', (e, sid) => {
+      app.on('will-quit', () => areas.flush())
+      ipcMain.on('fc-visible', (e, sid, blank) => {
         if (
           view &&
           e.sender === view.webContents &&
@@ -1151,19 +1201,37 @@ if (!app.requestSingleInstanceLock()) {
           sid.length < 160
         ) {
           visibleSid = sid
+          if (/^[a-zA-Z0-9_.-]{1,144}$/.test(sid)) areas.shown(sid, blank === true)
           publish()
         }
+      })
+      ipcMain.on('fc-project', (e, id) => {
+        if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame && (id === undefined || /^[0-9a-z_-]{1,80}$/i.test(id)))
+          win.webContents.send('project', id || '')
+      })
+      ipcMain.on('fc-area', (e, area) => {
+        if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame && ['chat', 'work'].includes(area)) {
+          areas.go(area)
+          publish()
+        }
+      })
+      ipcMain.handle('fc-find-files', (e, folder, words) => {
+        if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame) return []
+        return require('./file-names.cjs').like(folder, words)
       })
       ipcMain.handle('fc-files', (e, folder, names) => {
         if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame) return {}
         return require('./file-names.cjs').find(folder, names)
+      })
+      ipcMain.on('fc-wake', (e) => {
+        if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame) void Promise.resolve(wake()).catch(() => {})
       })
       ipcMain.on('fc-more', (e, id) => {
         if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame && typeof id === 'string') win.webContents.send('fc-more', id)
       })
       ipcMain.handle('fc-hub-state', async (e) => {
         if (!online || !view || e.sender !== view.webContents || e.senderFrame !== view.webContents.mainFrame)
-          throw Error('Workspace unavailable')
+          throw Error('This is not ready yet. Please try again.')
         return (await checkAccount()).state
       })
       ipcMain.handle('fc-choose', async (e, sid, k, v) => {
@@ -1174,7 +1242,7 @@ if (!app.requestSingleInstanceLock()) {
           new URL(e.sender.getURL()).origin !== origin ||
           !online
         )
-          throw Error('Workspace unavailable.')
+          throw Error('This is not ready yet. Please try again.')
         if (!/^[a-zA-Z0-9_.-]{1,144}$/.test(sid)) throw Error('Start a chat first.')
         if (k === 'sync') {
           publish()
@@ -1183,9 +1251,9 @@ if (!app.requestSingleInstanceLock()) {
         if (busy()) throw Error('Wait for the response or stop it first.')
         if (k === 'mode' && ['chat', 'work'].includes(v)) {
           if (v === 'work' && !catalog.length)
-            throw Error('Install a local GGUF model first.')
-          if (v === 'work') modes.set(sid, 'work')
-          else modes.delete(sid)
+            throw Error('Please add a model first.')
+          areas.set(sid, v)
+          areas.go(v)
           publish()
         } else if (k === 'level' && Number.isInteger(v) && v >= 0 && v <= 3) {
           calls.level(v)

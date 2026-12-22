@@ -31,11 +31,17 @@ for (const n of [
   'notificationTest',
   'overlay',
   'more',
+  'area',
+  'projectSettings',
+  'find',
+  'card',
+  'say',
   'retry',
   'preferences',
   'level',
   'change',
   'unload',
+  'load',
   'source',
   'copy',
   'folder',
@@ -48,6 +54,7 @@ api.onPDF = (f) => ipcRenderer.on('fc-pdf', (_, v) => f(v))
 api.onMemory = (f) => ipcRenderer.on('fc-memory', (_, m) => f(m))
 api.onAlert = (f) => ipcRenderer.on('fc-alert', (_, kind) => f(kind))
 api.onBrowser = (f) => ipcRenderer.on('fc-browser', (_, s) => f(s))
+api.onProject = (f) => ipcRenderer.on('project', (_, id) => f(id))
 api.onMore = (f) => ipcRenderer.on('fc-more', (_, id) => f(id))
 api.onBehind = (f) => ipcRenderer.on('fc-behind', (_, s) => f(s))
 api.onPanel = (f) => ipcRenderer.on('fc-panel', (_, which) => f(which))

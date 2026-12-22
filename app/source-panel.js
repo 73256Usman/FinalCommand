@@ -42,10 +42,10 @@ async function sourcePanel(first = 'search') {
     auto.checked = !!state?.auto
     auto.disabled = first || loading
     $('srcHelp').textContent = first
-      ? 'Add .harnessignore to exclude project files. Indexed excerpts are stored as plain text on this drive.'
+      ? 'Files named in .harnessignore are left out.'
       : view === 'meaning'
-        ? 'Compare up to 384 excerpts by meaning. Exact matches appear first. Automatic search uses keywords.'
-        : 'Search respects .harnessignore. Work can use up to three matches. Chat uses only excerpts you add.'
+        ? 'Finds passages that mean the same, even in other words.'
+        : 'Work uses good matches by itself. Chat uses what you add.'
     for (const e of [refresh, remove, $('srcRun'), $('srcMeaning'), $('srcMap'), $('srcFiles')])
       e.disabled = loading
     $('srcAuto').parentElement.hidden = first
@@ -61,7 +61,7 @@ async function sourcePanel(first = 'search') {
     const opts = { mode, query: activeQuery, offset, sid: state?.sid, ...more }
     const r = await api.projectSources(opts)
     if (!valid()) return
-    if (state && state.sid !== r.sid) throw Error('Chat changed. Open Project sources again.')
+    if (state && state.sid !== r.sid) throw Error('The chat changed. Please open this again.')
     state = r
     $('srcName').textContent = r.title
     return r
@@ -74,7 +74,7 @@ async function sourcePanel(first = 'search') {
     if (!confirm) {
       confirm = true
       remove.textContent = 'Confirm clear'
-      hint('The index will be removed. Your files and chats will stay in place.')
+      hint('Only the search index is removed. Your files and chats stay.')
       return
     }
     reset()
@@ -93,13 +93,13 @@ async function sourcePanel(first = 'search') {
         if (!r) return
         results.replaceChildren()
         if (!r.enabled) {
-          hint('Local indexing is off')
-          card('Build an index to find files, lines of code and PDF pages in this project.')
+          hint('Search is not set up yet')
+          card('Prepare the search to find anything in this project’s files.')
           return
         }
       }
       activeQuery = q.value.trim()
-      hint('Checking local files…')
+      hint('Reading the files…')
       const r = await request(view)
       if (!r) return
       const s = r.stats
@@ -109,13 +109,13 @@ async function sourcePanel(first = 'search') {
           s.semantic
             ? s.semantic + (s.semantic === 1 ? ' passage compared on CPU' : ' passages compared on CPU')
             : '',
-          s.partialMeaning ? 'Partial comparison · narrow the project' : '',
-          s.unavailable ? 'Meaning search unavailable · keyword matches only' : '',
+          s.partialMeaning ? 'Only a part was compared' : '',
+          s.unavailable ? 'Exact matches only' : '',
           s.mapped + (s.mapped === 1 ? ' code file' : ' code files'),
           s.pages ? s.pages + (s.pages === 1 ? ' PDF page' : ' PDF pages') + ' without indexed text' : '',
           s.excluded ? s.excluded + ' excluded' : '',
           s.skipped ? s.skipped + ' skipped' : '',
-          s.limited ? 'Partial index · size limit' : '',
+          s.limited ? 'Only a part of the files fits' : '',
         ]
           .filter(Boolean)
           .join(' · '),
@@ -124,7 +124,7 @@ async function sourcePanel(first = 'search') {
       if (!r.items.length)
         card(
           view !== 'map' && !activeQuery
-            ? 'Search by keyword or identifier. Choose a match to add a cited excerpt to your draft.'
+            ? 'Search for a word and add a match to your message.'
             : view === 'map' && !activeQuery
               ? 'No supported code files found.'
               : 'No matches. Try a shorter name or another keyword.',
@@ -191,7 +191,7 @@ async function sourcePanel(first = 'search') {
     paint()
     try {
       await request(on ? 'enable' : 'disable')
-      hint(on ? 'Work will use matching sources from this project.' : 'Automatic retrieval is off.')
+      hint(on ? 'Work will use matching sources from this project.' : 'Work does not search by itself.')
     } catch (e) {
       hint(err(e))
     } finally {
