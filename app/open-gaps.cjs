@@ -58,15 +58,26 @@ function absent(turn, name, said) {
 }
 
 // One script after the other fails at the same file. Each error is new, the idea stays the same.
-function circles(turn, name, input, said, goals = []) {
+// A script that ends without an error and finds nothing has failed as well, only more quietly.
+function hollow(said) {
+  const files = /"fileChanges":\s*\[(.*?)\]\s*(?:,\s*"\w+":|\})/s.exec(said)?.[1] || ''
+  const made = files.match(/"(?:created|changed|replaced)[^"]*"/g) || []
+  if (made.some((x) => !/\(an empty (?:object|list|file)|\(0 (?:rows|bytes)/.test(x))) return 'made'
+  const out = (/"stdout":\s*"((?:[^"\\]|\\.)*)"/.exec(said)?.[1] ?? '').replace(/\\[rnt]/g, ' ').trim()
+  return /^(?:(?:\{\}|\[\]|\(\)|set\(\)|None|nan|0(?:\.0+)?)\s*)*$/.test(out) ? 'empty' : 'shown'
+}
+function circles(turn, name, input, said, goals = [], open = []) {
   if (name !== 'run_python') return ''
   const of = new Set((String(input.code || '').match(/[\w .()-]+\.(?!py\b)[a-z][a-z0-9]{1,5}(?=["'])/gi) || []).map((s) => s.trim().toLowerCase()))
   // A result that is not written yet is not what the script fails at.
   for (const g of goals) of.delete(base(g))
   if (!of.size) return ''
   const tries = (turn.circles ??= new Map())
-  if (/"exitCode":\s*0\b/.test(said)) { for (const f of of) tries.delete(f); return '' }
-  const error = [...said.replace(/\\r?\\n/g, '\n').replace(/\\"/g, '"').matchAll(/^([\w.]*(?:Error|Exception|Warning)): ?(.*)$/gm)].at(-1)
+  const end = /"exitCode":\s*0\b/.test(said) && hollow(said)
+  if (end === 'made') { for (const f of of) tries.delete(f); return '' }
+  // Something was printed. That may be the way out, or only one more look at the same text.
+  if (end === 'shown') { for (const f of of) { const list = tries.get(f); if (list) list.length > 2 ? list.splice(0, 2) : tries.delete(f) } return '' }
+  const error = end ? [0, 'No error', 'but nothing was found, the result was empty'] : [...said.replace(/\\r?\\n/g, '\n').replace(/\\"/g, '"').matchAll(/^([\w.]*(?:Error|Exception|Warning)): ?(.*)$/gm)].at(-1)
   if (!error) return ''
   let most = ''
   for (const f of of) {
@@ -77,7 +88,53 @@ function circles(turn, name, input, said, goals = []) {
   }
   const list = tries.get(most)
   if (list.length < 4 || list.length % 4) return ''
-  return `\n${list.length} scripts in a row failed at ${most}. So far: ${[...new Set(list)].slice(-4).join(' | ')}. Do not vary the same idea again. First run a script of three lines that only prints type(x), the first 80 bytes and, for an archive, the list of names. Then choose the way that fits what is really there.`
+  const so = `\n${list.length} scripts ${end || list.some((x) => x.startsWith('No error')) ? 'got nothing out of' : 'in a row failed at'} ${most}. So far: ${[...new Set(list)].slice(-4).join(' | ')}. `
+  const here = (String(input.code) + said).toLowerCase()
+  const next = open.filter((g) => base(g) !== most && !here.includes(base(g)))
+  if (list.length >= 8 && next.length)
+    return so + `Leave this part open now, it has cost enough. Go on with ${next.slice(0, 3).join(', ')}${next.length > 3 ? ` and then the other ${next.length - 3} open files` : ''}. Come back to ${most} at the very end, and say so in your answer if it stays open.`
+  return so + `Do not vary the same idea again. First run a script of three lines that only prints type(x), the first 80 bytes and, for an archive, the list of names. Then choose the way that fits what is really there.`
+}
+
+// What a search in a document already said about a word, for the moment when its value is left empty after all.
+const plainName = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+function answers(turn, name, said) {
+  if (name !== 'doc_analytics' || !turn) return
+  const known = (turn.answers ??= new Map())
+  for (const m of said.replace(/\\n/g, '\n').replace(/\\"/g, '"').matchAll(/^"([^"\n]{2,80})": ([^\n]*)\n- ([^\n]{10,})/gm))
+    if (known.size < 300 || known.has(plainName(m[1]))) known.set(plainName(m[1]), m[3].slice(0, 260))
+}
+function unused(turn, found) {
+  const known = turn?.answers
+  if (!known?.size) return ''
+  const names = found.flatMap((s) => [.../has no value in \d+ of \d+ entries \(([^)]*)\)/.exec(s)?.[1].split(/,\s*| and /) || [], .../^"([^"]+)" has no value in/.exec(s)?.slice(1) || []])
+  const out = names.map((n) => [n, known.get(plainName(n))]).filter(([, s]) => s)
+  return out.length ? ` An earlier search of this job did find something for it. ${out.slice(0, 5).map(([n, s]) => `${n}: ${s}`).join(' | ')}` : ''
+}
+// Rows about files that were listed and never opened. Whatever stands in such a row was made up.
+const ALL = /\b(?:listdir|scandir|glob|rglob|iterdir|walk|Get-ChildItem|gci|dir|ls)\b|\*/
+function unopened(lists, input, name, calls) {
+  const code = String((name === 'write' ? input.content : input.code) || '')
+  if (!code || (name === 'run_python' && ALL.test(code))) return ''
+  for (const l of lists) {
+    if (l.accused || l.opened.size < 3) continue
+    const left = l.files.filter((x) => !l.opened.has(x))
+    if (!left.length || left.length > l.files.length * 0.7) continue
+    const mine = left.filter((x) => {
+      const b = base(x), stem = b.replace(/\.[^.]+$/, '')
+      if (stem.length < 2 || /^\d$/.test(stem) || code.toLowerCase().includes(b)) return false
+      const s = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      return new RegExp(`(?:^|[\\n"'])${s}(?:["',;\\t|]|\\s*:)`, 'i').test(code)
+    })
+    // The others have to stand there in the same way, so that the names are really those of the files.
+    const known = [...l.opened].filter((x) => code.toLowerCase().includes(base(x).replace(/\.[^.]+$/, ''))).length
+    if (!mine.length || known < 3) continue
+    const dir = (x) => String(x).replace(/\\+/g, '/').split('/').at(-2)?.toLowerCase()
+    if (calls.some((c) => { const a = String(c.function?.arguments || '').toLowerCase(); return /^(?:run_python|pwsh|bash)$/.test(c.function?.name) && (mine.some((x) => a.includes(base(x))) || (ALL.test(a) && dir(mine[0]) && a.includes(dir(mine[0])))) })) continue
+    l.accused = true
+    return `\nInvented? This writes rows for ${mine.slice(0, 12).map(base).join(', ')}, but ${mine.length > 1 ? 'these files were' : 'this file was'} never opened in this job. Open ${mine.length > 1 ? 'them' : 'it'} now and put in what really stands there. Do not guess it from the other rows.`
+  }
+  return ''
 }
 
 // Results with holes. They come back when the job wants to move on, and every few steps, until they are filled or explained.
@@ -115,4 +172,4 @@ function later(turn, messages, name, said) {
   if (turn.later.said++ >= 4) return ''
   return `\nThe person added later, and it counts more than the first request: "${more.length > 400 ? more.slice(0, 400) + '…' : more}". Check that the file you just wrote follows it.`
 }
-module.exports = { circles, later, touched, silent, absent, remember, pending }
+module.exports = { answers, unused, unopened, circles, later, touched, silent, absent, remember, pending }

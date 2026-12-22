@@ -66,6 +66,47 @@ async function main() {
   assert.match(fs.readFileSync(path.join(app, 'templates', 'qwen35-clean.jinja'), 'utf8'), /not content\.startswith\('<system-reminder>'\)/)
   pass('a remark of the harness is marked as one and keeps the prompt as it was')
 
+  // A search that finds nothing says how far it fits, and which marks the file never had.
+  put('mails.mbox', 'From ann@example.org Mon\nSubject: Boats\n\nFine.\nI would say 4 points of 5.\n\nFrom bo@example.org Tue\nSubject: Clay\n\nOnly 3 points of 5.\n')
+  const looked = await Promise.all([
+    "import re\nt = open('mails.mbox').read()\nprint([m[1] for m in re.finditer(r'(?:I would say|Only)\\s+(\\d)\\s*/\\s*5', t)])",
+    "t = open('mails.mbox').read()\nprint(t.split('[mail ')[1:])", "import re\nt = open('mails.mbox').read()\nP = re.compile(r'would say (\\d) of')\nprint(P.findall(t))",
+    "import re\nt = open('mails.mbox').read()\nm = re.search(r'(?:Sub)ject: (.+)', t)\nprint(m.group(2))",
+    "import re\nt = open('mails.mbox').read()\nprint([m[1] for m in re.finditer(r'(\\d) points of', t)], len(t.split('From ')))\nfor x in t.split('\\n'): x.partition('Subject: ')",
+  ].map(py))
+  assert.match(looked[0].stderr, /fits only as far as 'I would say 4 ', but the text there is 'I would say 4 points of 5\./)
+  assert.match(looked[1].stderr, /Line 2 cuts the text at '\[mail '.*nowhere in it.*A mark like \[mail 1\] stands only in the view/); assert.match(looked[2].stderr, /fits only as far as 'would say 4 '/)
+  assert.match(looked[3].stderr, /has 1 group in round brackets: group\(1\) = 'Boats'/); assert.equal(looked[4].stderr.trim(), ''); assert.match(looked[4].stdout, /\['4', '3'\] 3/)
+  pass('a search without a result says how far it fits and which marks the file never had')
+
+  // Scripts that end well and find nothing go round in circles too.
+  const calm = [user('Read notes.log and write a.json, b.json and c.json')], tQuiet = {}, empty = (n) => step('run_python', { code: `open('notes.log'); "${n}"` }, '{"exitCode":0,"stdout":"{}\\r\\n","stderr":"","fileChanges":["changed a.json (an empty object)"],"timedOut":false}')
+  const heard = Array.from({ length: 8 }, (_, i) => { calm.push(...empty(i)); return last(calm, tQuiet) })
+  assert.doesNotMatch(heard[2], /got nothing out of/); assert.match(heard[3], /4 scripts got nothing out of notes\.log/); assert.match(heard[7], /Leave this part open now.*Go on with b\.json, c\.json/)
+  const good = [user('Read notes.log')], tGood = {}; for (let i = 0; i < 6; i++) good.push(...step('run_python', { code: `open('notes.log'); "${i}"` }, '{"exitCode":0,"stdout":"","stderr":"","fileChanges":["created out' + i + '.csv (4 rows)"],"timedOut":false}'))
+  assert.doesNotMatch(last(good, tGood), /got nothing/)
+  pass('scripts that end well and find nothing are counted, and the job goes on with the other files')
+
+  // One stuck part does not end a long job.
+  const { aside } = require('../app/tool-safety.cjs'), stuckCall = { id: 'x1', function: { name: 'git_ops', arguments: '{"action":"commit"}' } }
+  const turns = (state, size) => { let n = 0; while (n < 20 && aside(state, [], [stuckCall], new Map([['x1', { content: 'nothing to commit' }]]), size)) n++; return n }
+  const state = (more) => ({ ids: new Set(), counts: new Map(), ...more })
+  assert.equal(turns(state(), 5000), 3); assert.equal(turns(state({ wanted: { files: ['a.pdf', 'b.zip'] }, savedFiles: new Set(['a.pdf']) }), 5000), 8); assert.equal(turns(state({ wanted: { files: ['a.pdf'] } }), 100), 3)
+  const going = state({ wanted: { files: ['a.pdf', 'b.zip'] }, savedFiles: new Set(['a.pdf']) }); aside(going, [], [stuckCall], new Map(), 5000)
+  assert.match(aside(going, [], [stuckCall], new Map(), 5000), /not written yet: b\.zip.*begin with it/)
+  pass('a long job leaves a stuck part and begins the files that are still open')
+
+  // An empty field whose answer a search had already found, and rows about files that nobody opened.
+  const tFound = {}, search = [user('Fill terms.json from the contract'), ...step('doc_analytics', { action: 'extract_doc', find: 'notice_period' }, 'c.pdf: 9 pages\n"notice period": the name of a field never stands in a text like that. This says it:\n- page 4: Either side may end this with eight weeks of warning.\n- page 6: x')]
+  put('terms.json', '{"notice_period": null, "deposit": 300}')
+  search.push(...step('write', { file_path: 'terms.json', content: '{"notice_period": null, "deposit": 300}' }, 'The file was created'))
+  assert.match(last(search, tFound), /has no value in 1 of 2 entries \(notice_period\)\. An earlier search of this job did find something for it\. notice_period: page 4: Either side may end this with eight weeks/)
+  const names = ['K1.docx', 'K2.docx', 'K3.docx', 'K6.docx', 'K7.docx', 'K4.odt', 'K5.rtf'], open = [user('List the letters'), ...step('glob', { pattern: 'letters/*' }, names.map((n) => 'letters/' + n).join('\n')), ...names.slice(0, 5).flatMap((n) => step('read', { file_path: 'letters/' + n }, 'Dear ' + n))]
+  const table2 = 'id,who\nK1,Ann\nK2,Bo\nK3,Cy\nK4,Di\nK5,Ed\nK6,Fi\nK7,Gus\n'; put('letters.csv', table2)
+  assert.match(last([...open, ...step('write', { file_path: 'letters.csv', content: table2 }, 'The file was created')], {}), /writes rows for k4\.odt, k5\.rtf, but these files were never opened/)
+  assert.doesNotMatch(last([...open, ...step('run_python', { code: "import glob\nfor f in glob.glob('letters/*'): print(f)" }, 'ok'), ...step('write', { file_path: 'letters.csv', content: table2 }, 'The file was created')], {}), /never opened/)
+  pass('an answer that was found is not left out, and nobody writes about a file that was never opened')
+
   // A shortened view of a file reads like the whole one did.
   const { plain } = require('../app/file-feedback.cjs'), view = (rows) => '<path>a.csv</path>\n<type>file</type>\n<content>\n' + rows.join('\n') + '\n\n(End of file - total 9 lines)\n</content>'
   assert.equal(plain(view(['1: a', '2: b', '[... omitted 90 chars; full text at: x ...]', 'lf', '8: h', '9: i'])), '<path>a.csv</path>\n<content>\na\nb\n[... omitted 90 chars; full text at: x ...]\nlf\nh\ni\n</content>\nLines 1 to 9 of 9.')

@@ -79,7 +79,10 @@ function text(file, signal) {
   if (!opens(file)) return
   return parts(file, signal).then((r) => {
     const all = whole(r.list), pages = r.list.length
-    if (all.length < 60000) return all + unread(r.left)
+    if (all.length < 60000) {
+      const mark = pages > 1 && all.includes(`[${r.list[0].place}]`) ? ` The marks like [${r.list[0].place}] stand only here, not in the file.` : ''
+      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}]\n` + all + unread(r.left)
+    }
     // Reading a long document line by line fills the context before the job has begun.
     return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + unread(r.left)
   })
@@ -140,22 +143,27 @@ function near(file, terms, signal) {
   )
 }
 // What the model gets to see of a document. It always says how much there is and what was left out.
+// "refund_until" is the name of a field that somebody wants filled. No text says it like that.
+const KEY = /^[a-z]+(?:_[a-z]+)+$/i
 async function view(file, { pages, find } = {}, signal) {
   const { list, left } = await parts(file, signal)
   const kind = (/^(page|slide|sheet)/.exec(list[0].place) || [, 'part'])[1], all = whole(list)
   const count = list.length === 1 && kind === 'part' ? '' : `${list.length} ${kind}${list.length > 1 ? 's' : ''}, `
   const top = `${path.basename(file)}: ${count}${(all.match(/\S+/g) || []).length.toLocaleString('en-US')} words.` + unread(left).trimEnd()
   const say = (rows) => rows.map((p) => (p.place === 'text' ? '' : `[${p.place}]\n`) + p.text).join('\n\n')
-  const terms = (Array.isArray(find) ? find : String(find ?? '').split(/[,;\n|]+/)).map((t) => String(t).trim().replace(/^["'“]|["'”]$/g, '')).map((t) => (/^[a-z]+(?:_[a-z]+)+$/i.test(t) ? t.replaceAll('_', ' ') : t)).filter(Boolean).slice(0, 40)
+  const keys = new Set()
+  const terms = (Array.isArray(find) ? find : String(find ?? '').split(/[,;\n|]+/)).map((t) => String(t).trim().replace(/^["'“]|["'”]$/g, '')).filter(Boolean).slice(0, 40).map((t) => (KEY.test(t) ? (keys.add(t.replaceAll('_', ' ')), t.replaceAll('_', ' ')) : t))
   const some = pages != null && String(pages).trim() !== '' && !/^all$/i.test(String(pages).trim()) ? chosen(list, pages) : null
   if (some && !some.length) return `${top}\nThere is no ${kind} "${pages}". ${kind === 'sheet' ? 'Sheets: ' + list.map((p) => p.place.slice(6)).join(', ') : `They go from 1 to ${list.length}`}.`
   const within = some ? some.map((i) => list[i]) : list
   if (terms.length) {
     const same = new Map(), all = terms.map((t) => hits(within, t))
-    const other = await near(file, terms.filter((_, i) => !all[i].length || all[i][0].close), signal), places = new Set(within.map((p) => p.place))
+    const other = await near(file, terms.filter((t, i) => !all[i].length || all[i][0].close || (all[i].length > 8 && (keys.has(t) || /\s/.test(t)))), signal), places = new Set(within.map((p) => p.place))
     const found = terms.map((t, i) => {
       const meant = (other[t] || []).filter(([, place]) => places.has(place)).map(([, place, line]) => ({ place, line, close: true, meant: true }))
-      const h = meant.length ? meant : all[i]
+      const many = all[i].length > 0 && !all[i][0].close
+      // Many places with the same words may all be beside the point. What fits best by its meaning stands first.
+      const h = !meant.length ? all[i] : many ? [...meant.map((x) => ({ ...x, close: false, meant: false, first: true })), ...all[i].filter((x) => !meant.some((y) => y.place === x.place && y.line === x.line))] : meant
       const rows = h.map((x) => `- ${x.place === 'text' ? '' : x.place + ': '}${x.line.length > 420 ? around(x.line, t) : x.line}`)
       const key = rows.join('\n'), twin = rows.length > 1 && same.get(key)
       if (!twin) same.set(key, t)
@@ -170,7 +178,8 @@ async function view(file, { pages, find } = {}, signal) {
       let each = 0
       for (let n = 0; each < rows.length && (n += rows[each].length) <= room; ) each++
       each ||= 1
-      return (h[0].meant ? `"${t}": these words do not stand there. This means it most closely:\n` : h[0].close ? `"${t}": no place has all these words. The closest:\n` : `"${t}": ${h.length} place${h.length > 1 ? 's' : ''}\n`) + rows.slice(0, each).join('\n') + (h.length > each ? `\n- NOT SHOWN: ${h.length - each} more on ${[...new Set(h.slice(each).map((x) => x.place))].slice(0, 25).join(', ')}. Do not fill these in from what you saw above. Search again with pages, or with a longer phrase that only fits the lines you need.` : '')
+      const best = h.filter((x) => x.first).length
+      return (h[0].meant ? `"${t}": ${keys.has(t) ? 'the name of a field never stands in a text like that. This says it, so take the value from here if it answers' : 'these words do not stand there. This means it most closely'}:\n` : best ? `"${t}": ${h.length} places. The first ${best > 1 ? best + ' fit' : 'one fits'} best by meaning:\n` : h[0].close ? `"${t}": no place has all these words. The closest:\n` : `"${t}": ${h.length} place${h.length > 1 ? 's' : ''}\n`) + rows.slice(0, each).join('\n') + (h.length > each ? `\n- NOT SHOWN: ${h.length - each} more on ${[...new Set(h.slice(each).map((x) => x.place))].slice(0, 25).join(', ')}. Do not fill these in from what you saw above. Search again with pages, or with a longer phrase that only fits the lines you need.` : '')
     }).join('\n\n')
   }
   if (some) return `${top}\n\n${say(within)}`

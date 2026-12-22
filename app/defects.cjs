@@ -85,8 +85,26 @@ function carried(values, name) {
   if (!/(?:^|\s)(?:is|are|was|were|named|called)$|[:=]$/i.test(same) || all.some((v) => v.length > 90)) return ''
   return `has the words "${same}" before every ${name}, so it does not match the same thing in other files: keep only the value itself, such as "${words.slice(n).join(' ')}"`
 }
+// A sheet with a title above its columns: the row with the names was read as if it were data.
+const bareName = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+function headed(head, rows) {
+  const names = new Set(head.map(bareName).filter((n) => /\p{L}{2}/u.test(n)))
+  const at = rows.findIndex((r) => { const n = head.filter((_, i) => names.has(bareName(r[i]))).length; return n >= 2 && n >= head.length * 0.4 })
+  return at < 0 ? '' : `has a row of column names among its data (row ${at + 1}: ${few(rows[at].map((v) => String(v ?? '').slice(0, 30)), 6)}): in one source the names stand further down, so take that line as the header there and read its columns by name`
+}
+// Bytes of a document that were read as if they were text.
+const GARBLED = /\uFFFD|[\x00-\x08\x0e-\x1a\x1c-\x1f]|\\(?:rtf1|pard?|fonttbl|ansicpg)\b|word\/document\.xml|PK\x03\x04/g
+function garbled(value) {
+  const m = value.match(GARBLED) || []
+  if (m.length < 3) return ''
+  const line = value.split('\n').findIndex((l) => l.search(GARBLED) >= 0) + 1
+  return `holds unreadable characters (first in line ${line}), as if a document had been opened like a plain text file: in a script use from read_any import text; text(path) for Word, RTF, OpenDocument, PDF and mail`
+}
+const nothing = (v) => v === null || v === undefined || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0 && ('value' in v ? nothing(v.value) : Object.values(v).every(nothing)))
 function gaps(head, rows, id) {
   const out = []
+  const names = headed(head, rows)
+  if (names) out.push(names)
   head.forEach((name, i) => { const s = carried(rows.map((r) => r[i]), `value of "${name}"`); if (s) out.push(s) })
   head.forEach((name, i) => {
     // A script writes None or nan where it found nothing.
@@ -107,15 +125,21 @@ function defects(file, { about = '', twin = '' } = {}) {
     if (/^html?$/.test(ext) && /^(?:other|text)$/.test(real) && holed(fs.readFileSync(file))) return ['holds the bytes of a picture or program in the middle of its text, so nothing can read it: show a picture with <img src="name.png">']
     if (/^(?:csv|tsv|json|md|txt|html?|xml|ics)$/.test(ext) && real !== 'text') return [`is really ${SAID[real]} and no text`]
     if (ext === 'json' || ext === 'csv' || ext === 'tsv') {
-      const value = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+      const value = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''), raw = garbled(value)
+      if (raw) return [raw]
       if (ext === 'json') {
         let data
         try { data = JSON.parse(value) } catch (e) { return [`is not valid JSON (${e.message.slice(0, 100)})`] }
         if (data && typeof data === 'object' && !Array.isArray(data)) { const s = carried(Object.keys(data), 'key'); if (s) return [s] }
+        if (data && typeof data === 'object' && !Array.isArray(data) && !BLANK.test(about)) {
+          const keys = Object.keys(data), open = keys.filter((k) => nothing(data[k]))
+          if (!keys.length) return ['holds no entry at all']
+          if (open.length && keys.length >= 2) out.push(`has no value in ${open.length} of ${keys.length} entries (${few(open, 6)})`)
+        }
         const list = Array.isArray(data) ? data : data && typeof data === 'object' ? Object.values(data).find((x) => Array.isArray(x) && x.length > 2) : null
         if (list?.every((x) => x && typeof x === 'object' && !Array.isArray(x)) && !BLANK.test(about)) {
           const head = [...new Set(list.flatMap(Object.keys))].slice(0, 60)
-          out = gaps(head, list.map((x) => head.map((k) => x[k])), 0)
+          out.push(...gaps(head, list.map((x) => head.map((k) => x[k])), 0))
         }
       } else {
         const first = value.slice(0, value.indexOf('\n') + 1 || undefined)

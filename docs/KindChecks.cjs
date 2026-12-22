@@ -69,7 +69,7 @@ async function main() {
   assert.match(got['e.ods'], /\[sheet Rent & more\]\s+Flat \| 7 \| 7 \|  \| end\n/); assert.match(got['e.ods'], /\[sheet Second\]\s+x/)
   assert.match(got['f.odp'], /\[slide 2\]\s+Goal 2027/)
   assert.match(got['g.epub'], /\[part 1\]\s+First[\s\S]*\[part 2\]\s+Second[\s\S]*under the pot/)
-  assert.match(got['h.rtf'], /^Price: € 1\.250\nGrüße „quoted“\nDesk \| 990/); assert.doesNotMatch(got['h.rtf'], /Arial|Word/)
+  assert.match(got['h.rtf'], /^\[This is the text taken out of h\.rtf\. A script gets the same with: from read_any import text; text\(path\)\]\nPrice: € 1\.250\nGrüße „quoted“\nDesk \| 990/); assert.doesNotMatch(got['h.rtf'], /Arial|Word/)
   pass('OpenDocument, e-books and rich text')
 
   assert.match(got['i.db'], /2 tables: repairs, dear[\s\S]*\[table repairs\]\s+40 rows\. Columns: id INTEGER, flat TEXT, cost REAL\nid \| flat \| cost\n1 \| Flat 1 \| 10\.5/)

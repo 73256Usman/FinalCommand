@@ -85,6 +85,15 @@ async function main() {
   assert.match(old.stdout, /hello there/, old.stderr)
   pass('a commit works without a name, pwsh exists, and the same error three times is enough')
 
+  // Names of columns among the data, unreadable text and fields without a value.
+  const defects = require('../app/defects.cjs').defects, faults = (f, s) => { put(f, s); return defects(at(f)).join('; ') }
+  assert.match(faults('g1.csv', 'mail,person,seat\na@x.org,Ann,4\nMail,Person,row\nb@x.org,Bo,7\n'), /row of column names among its data \(row 2/)
+  assert.equal(faults('g2.csv', 'mail,person,seat\na@x.org,Mail,4\nb@x.org,Bo,7\n'), '')
+  assert.match(faults('g3.csv', 'id,title\n1,{\\rtf1\\ansi\n2,Good \\par}\n3,\\pard Fine\n'), /unreadable characters.*read_any import text/)
+  assert.match(faults('g4.json', '{"rent":{"value":12,"page":3},"notice":{"value":null,"page":null},"pets":null}'), /no value in 2 of 3 entries \(notice(?:,| and) pets\)/)
+  assert.match(faults('g5.json', '{}'), /no entry at all/); assert.equal(faults('g6.json', '[]'), ''); assert.equal(faults('g7.json', '{"rent":0,"pets":false,"note":""}'), '')
+  pass('column names read as data, unreadable text and empty fields are named')
+
   // A pattern that finds nothing is shown the text it should have found, and a step without news is named at once.
   put('lease.txt', 'Tenant: Birch Foods\nBase rent: EUR 4,250.00 per month\n')
   const script = "import re,csv\nt=open('lease.txt',encoding='utf-8').read()\nr=[m.group(1) for m in [re.search(r'Base rent of EUR ([0-9]+)',t)] if m]\nw=csv.writer(open('out/rents.csv','w',newline=''));w.writerow(['rent'])\nw.writerows([x] for x in r)"

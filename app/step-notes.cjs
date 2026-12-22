@@ -164,6 +164,7 @@ function annotate(messages, turn, folder) {
   const seen = new Set(turn?.numbers || [])
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
   let lists = [], data = false, changed = false
+  const before = []
   const goals = wanted(messages, turn), saved = turn ? (turn.savedFiles ??= new Set()) : new Set(), pieces = new Map()
   let since = 0
   const words = turn ? (turn.words ??= new Set()) : new Set(), learned = turn ? (turn.learned ??= new WeakSet()) : new WeakSet()
@@ -262,6 +263,9 @@ function annotate(messages, turn, folder) {
       data = true
     }
     if (f && !bad) {
+      gaps.answers(turn, f.name, said)
+      if (/^(?:write|run_python)$/.test(f.name)) note += gaps.unopened(lists, input, f.name, before)
+      before.push({ function: f })
       const args = String(f.arguments || '').replace(/\\+/g, '/').toLowerCase()
       const single = /^(?:read|read_document|read_image|doc_analytics|inspect_table)$/.test(f.name)
       for (const l of lists) {
@@ -284,10 +288,10 @@ function annotate(messages, turn, folder) {
         const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(whole()) ? whole() : '', twin: wrong.twin(file, whole(), folder) }
         const found = wrong.defects(file, given)
         if (goals.some((g) => base(g) === base(file))) gaps.remember(turn, file, found, given)
-        if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}. If the source has ${/ has no value in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`
+        if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}.${gaps.unused(turn, found)} If the source has ${/ has no value in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`
       }
     }
-    if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + gaps.circles(turn, f.name, input, said, goals) + (bad ? '' : gaps.later(turn, messages, f.name, said) + gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder))
+    if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + gaps.circles(turn, f.name, input, said, goals, goals.filter((g) => !saved.has(g))) + (bad ? '' : gaps.later(turn, messages, f.name, said) + gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder))
     if (f && !bad) {
       const args = String(f.arguments || '').replace(/\\+/g, '/').toLowerCase()
       const looks = /^(?:read|read_document|read_image|glob|grep|inspect_table|more_tools|todo_write)$/.test(f.name)

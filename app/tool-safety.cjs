@@ -139,7 +139,9 @@ function aside(state, messages, calls, results, size = 0) {
   const news = state.counts.size - (state.asideKnown ?? 0)
   state.asides = state.asideAt !== undefined && (news < 3 || fresh < 4) ? (state.asides || 0) + 1 : 1
   state.asideTotal = (state.asideTotal || 0) + 1
-  if (state.asides > 3 || state.asideTotal > (size > 1200 ? 40 : 6)) return ''
+  // One part that does not work must not end a long job whose other parts were never begun.
+  const open = size > 1200 ? (state.wanted?.files || []).filter((f) => !state.savedFiles?.has(f)) : []
+  if (state.asides > (open.length ? 8 : 3) || state.asideTotal > (size > 1200 ? 40 : 6)) return ''
   const last = calls.at(-1)
   state.asideAt = state.ids.size
   state.asideKnown = state.counts.size
@@ -151,7 +153,10 @@ function aside(state, messages, calls, results, size = 0) {
   if (args.length > 300) args = args.slice(0, 300) + '…'
   const said = results.get(last?.id)?.content
   const text = (typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join('')).trim()
-  return `You are going round in circles. ${last?.function?.name} with ${args} has already given the same result several times and will give it again: "${text.slice(0, 200).replace(/\s+/g, ' ')}${text.length > 200 ? '…' : ''}". Do not run it again. ` +
+  const begin = `You are going round in circles. ${last?.function?.name} with ${args} has already given the same result several times and will give it again: "${text.slice(0, 200).replace(/\s+/g, ' ')}${text.length > 200 ? '…' : ''}". Do not run it again. `
+  if (open.length && state.asides > 1)
+    return begin + `This part has to wait. Leave it now and do not touch it again before everything else is ready. These result files were not written yet: ${open.slice(0, 8).join(', ')}${open.length > 8 ? ` and ${open.length - 8} more` : ''}. Read again what the request says about ${open[0]} and begin with it. At the end say which part stayed open.`
+  return begin +
     'Do one of these now. Use what you already have. Or get the missing part in a different way: another tool, a short script, another search word, another part of the file. ' +
     (size > 1200 ? 'Or leave this part open for now and go on with the next part of the request. Come back to it at the end, and say so if it stays open.' : 'Or tell the person plainly what could not be found.')
 }
