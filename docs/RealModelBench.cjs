@@ -185,7 +185,7 @@ const JOBS = {
   },
 }
 
-const ALL = { ...JOBS, ...LONG, ...require('./PlainJobs.cjs'), ...require('./HonestJobs.cjs'), ...require('./StressJobs.cjs').JOBS, ...require('./StressProperty.cjs').JOBS }
+const ALL = { ...JOBS, ...LONG, ...require('./PlainJobs.cjs'), ...require('./HonestJobs.cjs'), ...require('./StressJobs.cjs').JOBS, ...require('./StressProperty.cjs').JOBS, ...require('./StressEvent.cjs').JOBS }
 
 function table(rows) {
   const sum = (k) => rows.reduce((n, r) => n + (r[k] || 0), 0)

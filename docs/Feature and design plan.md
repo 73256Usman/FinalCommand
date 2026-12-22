@@ -120,6 +120,9 @@ Described in part 4.
 ### Office and professional work
 
 1. **Now.** Repair and deepen the document, spreadsheet, slide and PDF tools from part 1.
+   - **Done.** PDF files with page design, tables, pictures and every letter, made by the browser that is part of Windows, with a simple way as reserve.
+   - **Done.** Slides with pictures, tables, a second line, notes and levels, in one design. A missing picture is an error and not an empty slide.
+   - **Done.** The app also reads mails and mailboxes, archives, databases, e-books, RTF and OpenDocument files.
 2. **Next.** PDF tools: merge, split, rotate, fill in forms, sign with an image, compress, remove private text for good.
 3. **Next.** Templates: use the person's own Word, Excel or PowerPoint file as the model for new ones.
 4. **Next.** Guided jobs for each field, each with its own checks:
@@ -160,6 +163,7 @@ Described in part 4.
 7. **Later.** Optional cloud model with the person's own key, always off by default.
 8. **Now.** Every Windows computer: NVIDIA through CUDA, AMD and Intel cards through Vulkan, graphics built into the processor where they are faster than the processor alone, and no graphics card at all. When one way does not start, the app moves to the next by itself and remembers which one worked.
 9. **Now.** A setting that this computer cannot run safely is grey, with the reason next to it, for example "Needs about 9 GB of graphics memory, 5.6 GB is free". The list is checked again when memory, power or a device changes. A choice brought along from a stronger computer falls back to Auto and says so.
+10. **Done.** Models made of experts (MoE). The app reads their build from the file, keeps the experts that do not fit on the card in main memory, and chooses the split by itself. Measured with a 17 GB test file on a 10 GB card: 111 tokens a second. A real model of this kind still has to be tried.
 
 ### Ease of use
 
@@ -431,6 +435,16 @@ Hardware drawing is tested first, since smooth motion depends on it. The app sta
 9. Before each release: all of the above, then a written list of what was not tested.
 
 ---
+
+### Extreme jobs
+
+Three jobs with 16 or 17 tasks each run in one go: a company review (`docs/StressJobs.cjs`), a property office (`docs/StressProperty.cjs`) and a conference team (`docs/StressEvent.cjs`). They mix long PDF files, scans, mails, databases, spreadsheets, code, Git and slides. Each new one is written after the last one has been used for repairs, so its first run shows whether the repairs carry over to work the app has never seen. That first result is the one that counts, and it is reported as it is.
+
+What they have shown so far, and what the app does about it now:
+
+- The model saw a third of a long list and made up the other names. The search now says what it left out, and names that no source holds are pointed out before the job ends.
+- One reply asked for 18 files at once and the job ended. Now eight run and the rest are asked for again.
+- A chart was missing in the report and in the slides, although the answer said that all was done. The end check now counts the pictures that are really in the file.
 
 ### Full coverage
 
