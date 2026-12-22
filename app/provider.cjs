@@ -808,6 +808,11 @@ class Bridge {
         }, signal)
         return reply?.choices?.[0]?.message?.content || ''
       }
+      // Sums, named files and the model's own certainty are settled before it answers.
+      if (body.stream && !compress && !lookup && !planned && !structured && !receipt && !brief && !publicPage && !proposal && !guided?.namedRead && !guided?.read && this.turns.get(session) === liveTurn)
+        await require('./truth.cjs').prepare({
+          engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, selected,
+        })
       if (!compress && !lookup) {
         const long = require('./long-request.cjs')
         for (const m of body.messages) {
@@ -1128,6 +1133,7 @@ class Bridge {
           tools: mode === 'work' && body.tools?.length ? [...body.tools, ...(liveTurn?.hiddenTools || [])] : [],
           verified: mode === 'work' && !body.tools?.length ? body[Symbol.for('FinalCommand.verifiedLine')] : '',
           required: !lookup && mode === 'work' && body.tool_choice === 'required' && !!body.tools?.length,
+          insist: () => require('./required-call.cjs').insist(eng, sent, signal, { prefer: liveTurn?.calculate ? 'run_python' : liveTurn?.truth?.tool, max: Math.min(cap, 1200) }),
           rescue: mode === 'work' && require('./answer-boundary.cjs').rescue(
             eng, body, liveTurn, signal, current, Math.min(cap,capacity - used - 256)),
           codeExecGuard:
@@ -1191,10 +1197,12 @@ class Bridge {
                 }
               : null,
           truthVerify:
-            mode === 'work' && !lookup
+            !lookup
               ? (proseText) =>
-                  harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder) +
-                  require('./final-check.cjs').notice(body.messages, activeFolder, proseText)
+                  (mode === 'work'
+                    ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder) +
+                      require('./final-check.cjs').notice(body.messages, activeFolder, proseText)
+                    : '') + require('./worked-out.cjs').correct(proseText, stepQuestion)
               : null,
           current,
           seen: liveTurn?.ids,

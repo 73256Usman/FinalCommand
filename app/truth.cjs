@@ -1,0 +1,211 @@
+'use strict'
+// Answers that sound sure but are guesses. Three things are settled before the model answers:
+// sums, also those hidden in words, are calculated by the app, a file named in the question is opened first, and for a question
+// about a fact the model's own certainty is measured. Everything else is answered without a delay.
+const fs = require('node:fs')
+const path = require('node:path')
+
+const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
+const FILE = /(?<![\w\\/:.@])((?:[\w-]+[\\/])*[\w-]+(?:\.[\w-]+)*\.(?:json|csv|tsv|txt|md|html?|css|jsx?|cjs|mjs|tsx?|py|sql|xml|ya?ml|ini|toml|log|pdf|docx?|xlsx?|pptx?))\b/gi
+
+// ---- Exact arithmetic ----
+const gcd = (a, b) => { while (b) [a, b] = [b, a % b]; return a < 0n ? -a : a }
+const frac = (n, d = 1n) => { if (!d) throw Error('zero'); const g = gcd(n, d) || 1n; return d < 0n ? { n: -n / g, d: -d / g } : { n: n / g, d: d / g } }
+function number(s) {
+  const [whole, part = ''] = s.replaceAll(',', '').split('.')
+  return frac(BigInt((whole || '0') + part), 10n ** BigInt(part.length))
+}
+function evaluate(source) {
+  const parts = source.match(/\d[\d,]*(?:\.\d+)?|\.\d+|[()+\-*/^%]/g) || []
+  let at = 0
+  const factor = () => {
+    const p = parts[at++]
+    let v
+    if (p === '-') { v = factor(); return frac(-v.n, v.d) }
+    if (p === '(') { v = sum(); if (parts[at++] !== ')') throw Error('bracket') }
+    else if (/\d/.test(p || '')) v = number(p)
+    else throw Error('number')
+    while (parts[at] === '%') { at++; v = frac(v.n, v.d * 100n) }
+    if (parts[at] === '^') {
+      at++
+      const e = factor()
+      if (e.d !== 1n || e.n < 0n || e.n > 200n) throw Error('power')
+      v = frac(v.n ** e.n, v.d ** e.n)
+    }
+    return v
+  }
+  const product = () => {
+    let v = factor()
+    while (parts[at] === '*' || parts[at] === '/') {
+      const op = parts[at++], w = factor()
+      v = op === '*' ? frac(v.n * w.n, v.d * w.d) : frac(v.n * w.d, v.d * w.n)
+    }
+    return v
+  }
+  const sum = () => {
+    let v = product()
+    while (parts[at] === '+' || parts[at] === '-') {
+      const op = parts[at++], w = product()
+      v = frac(op === '+' ? v.n * w.d + w.n * v.d : v.n * w.d - w.n * v.d, v.d * w.d)
+    }
+    return v
+  }
+  const v = sum()
+  if (at !== parts.length) throw Error('rest')
+  return v
+}
+function show({ n, d }) {
+  const minus = n < 0n ? '-' : ''
+  if (n < 0n) n = -n
+  const scale = 10n ** 10n
+  const scaled = (n * scale * 2n + d) / (d * 2n)
+  const rest = String(scaled % scale).padStart(10, '0').replace(/0+$/, '')
+  return { value: minus + scaled / scale + (rest ? '.' + rest : ''), exact: (n * scale) % d === 0n }
+}
+// The sum in a short question, written in words or signs. A date or a version number is not a sum.
+function sum(ask) {
+  if (ask.length > 300) return null
+  const line = ask.toLowerCase()
+    .replace(/\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b|\b\d+(?:\.\d+){2,}\b/g, ' _ ')
+    .replace(/(\d)\s*(?:percent|%)\s*(?:of)\s*(?=[\d(])/g, '$1% * ')
+    .replace(/\b(?:times|multiplied by)\b|[×·]|(?<=\d\s*)x(?=\s*\d)|\*(?!\*)/g, '*')
+    .replace(/\bdivided by\b|÷/g, '/').replace(/\bplus\b/g, '+').replace(/\bminus\b|[−–]/g, '-')
+    .replace(/\b(?:to the power of)\b|\*\*/g, '^').replace(/\bsquared\b/g, '^2').replace(/\bcubed\b/g, '^3')
+  const found = (line.match(/[(\-]?\s*\(*\d[\d\s.,()+\-*/^%]*/g) || [])
+    .map((s) => s.trim().replace(/[.,\s+\-*/^(]+$/, ''))
+    .filter((s) => /[\d)%]\s*[+\-*/^]\s*[\d(.-]/.test(s))
+  if (found.length !== 1) return null
+  const [source] = found
+  const asks = /\b(?:what(?:['’]?s| is| are)?|how much|calculate|compute|work out|solve|result|equals?)\b|=/.test(line)
+  const signs = source.replace(/[^+\-*/^]/g, '')
+  // "24/7", "2020-2024" and "3-5 pages" are no sums unless the question asks for one.
+  if (!asks && !/[*^]/.test(signs) || /^\d+\s*[-/]\s*\d+$/.test(source) && !/\d\s+[-/]\s+\d/.test(source) && !new RegExp('^\\W*(?:what(?:[\'’]?s| is)?|calculate|compute|solve|how much is)?\\s*' + source.replace(/[^\w\s]/g, '\\$&') + '\\s*[=?.!]*\\s*$').test(line)) return null
+  try {
+    const { value, exact } = show(evaluate(source))
+    return value.length > 400 ? null : { source: source.replace(/\s+/g, ' '), value, exact }
+  } catch {
+    return null
+  }
+}
+
+// ---- Questions about a fact ----
+const FACT = /^(?:(?:hey|hi|ok|so|and|please|pls|quick question|can you|could you|do you know)[,:]?\s+)*(?:tell me\s+)?(?:who|whos|whom|whose|when|where|wheres|which|what|whats|what['’]s|who['’]s|where['’]s|how (?:many|old|tall|long|far|big|large|high|deep|heavy|fast|hot|cold|much)|why (?:did|was|were|is|are|does|do)|did|was|were|is|are|does|has|(?:give|show|tell) me (?:the |a |an )?(?:main |key |short )?(?:findings?|summary|facts?|history|plot|story|date|biography|definition|details)|(?:summari[sz]e|explain|describe|define) (?:the|what)|tell me about|about)\b/i
+// Opinion, writing and anything about this person, computer or chat has no single known answer.
+const OPEN = /\b(?:i|me|my|mine|we|us|our|ours|you|your|yours|here|this|these|best|better|worst|good|nice|should|could|would|ideas?|suggest\w*|recommend\w*|think|opinion|favou?rite|write|draft|create|make|build|design|translate|rewrite|fix|pros and cons|advantages|differences?|compare|versus|vs|how (?:do|can|to)|folder|files?|disk|drive|desktop|downloads?|clipboard|today|tomorrow|yesterday|tonight|now|weather|news|latest|current(?:ly)?)\b/i
+const NAMED = /\b[\w$]+(?:\.[\w$]+)+\s*(?:\(\))?|\b\w+\(\)|["“][^"”]{4,}["”]/
+const BACK = /\b(?:it|its|that|those|he|she|they|his|her|hers|their|theirs|him|them|there)\b/i
+function factual(ask) {
+  const line = ask.trim()
+  if (!line || line.length > 300 || line.includes('```') || /[a-z]:[\\/]|https?:|(?:^|\s)[\\/~]\w/i.test(line) || line.match(FILE)) return false
+  const bare = line.replace(/^(?:(?:hey|hi|ok|so|and|please|pls|can you|could you|do you know|tell me|give me|show me)[,:]?\s+)*/i, '')
+  // A named function, paper or product can be checked even inside "how do I use …".
+  if (NAMED.test(line)) return /\b(?:how|what|who|when|where|which|why|findings|summary|explain|describe)\b/i.test(line)
+  return FACT.test(line) && !OPEN.test(bare)
+}
+const LIMIT = -0.28
+// How sure the model is, read from its own word probabilities in a short answer without its rules and tools.
+// Known facts come out near 0, invented ones clearly lower. Returns undefined when it could not be measured.
+async function certainty(engine, ask, before, signal) {
+  const speed = engine.truthSpeed || 60
+  const reply = await engine.json('/v1/chat/completions', {
+    model: 'FinalCommand', stream: false, temperature: 0, logprobs: true, top_logprobs: 1, cache_prompt: true,
+    // About one second at most, also on a slow computer.
+    max_tokens: Math.max(16, Math.min(48, Math.round(speed))),
+    messages: [{ role: 'system', content: 'Answer with the plain facts in one or two sentences.' }, ...before, { role: 'user', content: ask.trim() }],
+    chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
+  }, AbortSignal.any([signal, AbortSignal.timeout(6000)]))
+  const seen = reply?.timings?.predicted_per_second
+  if (seen > 0) engine.truthSpeed = seen
+  const list = (reply?.choices?.[0]?.logprobs?.content || []).map((x) => Math.max(x.logprob, -6))
+  return list.length < 3 ? undefined : list.reduce((a, b) => a + b, 0) / list.length
+}
+
+const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</system-reminder>' })
+const UNSURE = 'You do not reliably know the answer to this question. What comes to mind may be made up, and the name or thing in the question may not exist.'
+// Web pages about something with a similar name read like an answer. Say which words were in none of them.
+const USUAL = new Set('about after also does from have into many more most much name named over tell than that their them then there these they this those very were what when where which while whose will with would year years explain describe summarize please give show main short first last'.split(' '))
+const letters = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+function missingWords(ask, found) {
+  const pages = letters(found)
+  return [...new Set((ask.match(/[\p{L}\p{N}_][\p{L}\p{N}_'’-]{3,}/gu) || []))].filter((w) => {
+    const word = letters(w).replace(/['’]s?$/, '')
+    return word.length > 3 && !USUAL.has(word) && !pages.includes(word.slice(0, Math.max(4, word.length - 3)))
+  }).slice(0, 5)
+}
+function nameCheck(messages, start, ask) {
+  const names = new Map(messages.slice(start).flatMap((m) => (m.tool_calls || []).map((c) => [c.id, c.function?.name])))
+  let pages = ''
+  for (let i = start + 1; i < messages.length; i++) {
+    const m = messages[i]
+    if (m.role !== 'tool' || !/^(?:research_web|web_fetch|web_search)$/.test(names.get(m.tool_call_id) || '')) continue
+    // The search repeats the question. That is no proof that the thing exists.
+    const body = text(m)
+    pages += ' ' + body.replace(/"query"\s*:\s*"(?:[^"\\]|\\.)*"/g, '')
+    const missing = missingWords(ask, pages)
+    if (!missing.length) continue
+    const add = `\n\n[Compared with the question: "${missing.join('", "')}" appears in none of these results. If that is part of the name of what was asked about, these results are about something else. Then say that nothing was found about it, and do not answer about the similar thing as if it were the same.]`
+    messages[i] = { ...m, content: typeof m.content === 'string' ? m.content + add : [...(m.content || []), { type: 'text', text: add }] }
+  }
+}
+// Adds what has to be true before the answer. The result is kept for the whole turn, so later steps see the same text.
+async function prepare({ engine, body, turn, ask, folder, mode, signal, used, selected }) {
+  if (!turn || !ask || (mode !== 'work' && mode !== 'chat')) return
+  const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  if (start < 0) return
+  const first = !body.messages.slice(start + 1).some((m) => m.role === 'tool' || m.role === 'assistant')
+  const tools = new Set((body.tools || []).map((t) => t.function?.name))
+  if (first && turn.truth === undefined && !selected && !(Array.isArray(body.messages[start].content) && body.messages[start].content.some((p) => p.type !== 'text'))) {
+    turn.truth = null
+    const total = sum(ask)
+    const before = body.messages.slice(0, start)
+    if (total) turn.truth = { note: `The app calculated this ${total.exact ? 'exactly' : 'to 10 decimals'}: ${total.source} = ${total.value}. Use this number. Do not calculate it yourself.` }
+    else if (mode === 'work' && ask.length < 2000) {
+      const known = before.filter((m) => m.role === 'tool' || m.tool_calls).map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n')
+      const names = [...new Set([...ask.matchAll(FILE)].map((m) => m[1]))]
+      const unread = names.filter((f) => folder && fs.existsSync(path.resolve(folder, f)) && !known.includes(path.basename(f)))
+      if (unread.length && tools.has('read') && !/\b(?:how (?:do|can|would|to)|what (?:would|if))\b/i.test(ask)) turn.truth = { act: true, tool: /\.(?:pdf|docx?|xlsx?|pptx?)$/i.test(unread[0]) ? undefined : 'read' }
+    }
+    // The model writes down the steps, the app does the arithmetic. A file in the question has its own numbers.
+    const cheapest = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
+    if (!turn.truth && cheapest && !ask.match(FILE)) {
+      const calc = require('./worked-out.cjs')
+      const earlier = before.filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).map(text).at(-1) || ''
+      // "And over 10 years?" goes on with the calculation before it.
+      const follows = ask.length < 90 && /\d/.test(ask) && calc.needed(earlier)
+      if (calc.needed(ask) || follows) {
+        const made = await calc.plan(engine, ask, follows ? earlier : '', signal).catch(() => { signal.throwIfAborted() })
+        if (made?.rows)
+          turn.truth = { worked: true, note: 'The app calculated this exactly:\n' + made.rows.map((r) => `${r.name} = ${r.how} = ${r.value}`).join('\n') + '\nUse these results where they fit the question, rounded as usual, and never calculate in your head. Check that the steps mean what was asked. If something is missing or a step is wrong, ' + (tools.has('run_python') ? 'calculate it with run_python.' : 'say what is missing.') }
+      }
+    }
+    if (!turn.truth && factual(ask)) {
+      // "When did he die?" only makes sense with the answer before it.
+      const last = before.filter((m) => (m.role === 'user' && !/^\s*</.test(text(m))) || (m.role === 'assistant' && text(m).trim())).slice(-2).map((m) => ({ role: m.role, content: text(m).slice(0, 400) }))
+      const back = BACK.test(ask)
+      const context = back && last.length === 2 && last[0].role === 'user' && last[1].role === 'assistant' ? last : []
+      // Without the memory for a second chat, a long one would have to be read again from the start.
+      const cheap = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
+      if (cheap && (!back || context.length)) {
+        const at = Date.now()
+        const sure = await certainty(engine, ask, context, signal).catch(() => { signal.throwIfAborted() })
+        turn.sure = { value: sure, ms: Date.now() - at }
+        if (sure !== undefined && sure < LIMIT) {
+          const web = tools.has('research_web')
+          turn.truth = {
+            act: web,
+            tool: 'research_web',
+            note: UNSURE + (mode === 'chat'
+              ? ' Do not state names, dates or numbers as facts. Say briefly that you do not know this for certain, add only what you are sure of, and mention that Work mode can look it up on the web.'
+              : (web ? ' Look it up with research_web now, before you answer.' : ' Look it up on the web first if a tool allows it.') +
+                ' Then say only what the results show about exactly this name. If they do not show it, say that you found nothing about it. A similar name is not the same thing. Without a connection, say that you could not check it.'),
+          }
+        }
+      }
+    }
+  }
+  if (turn.sure || turn.truth?.tool === 'research_web') nameCheck(body.messages, start, ask)
+  if (!turn.truth) return
+  if (turn.truth.note) body.messages.splice(start + 1, 0, note(turn.truth.note))
+  if (first && turn.truth.act && tools.size) body.tool_choice = 'required'
+}
+module.exports = { missingWords, nameCheck, sum, factual, certainty, prepare, LIMIT }

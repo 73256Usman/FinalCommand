@@ -71,3 +71,31 @@ test('The same failed call is pointed out the second time', () => {
   assert.equal(r.size, 1)
   assert.match(r.get(same[4]), /2 times now/)
 })
+test('A success is not claimed when every try was refused', () => {
+  const { refused } = require('../app/action-check.cjs')
+  const no = [{ name: 'git_ops', ok: false, said: 'Error: remote rejected' }]
+  assert.match(refused('Everything was pushed.', no), /did not happen.*remote rejected/)
+  assert.equal(refused('It could not be pushed.', no), '')
+  assert.equal(refused('Nothing was pushed, the remote said no.', no), '')
+  assert.equal(refused('Everything was pushed.', [...no, { name: 'pwsh', ok: true, said: '' }]), '')
+  assert.equal(refused('Everything was pushed.', []), '')
+})
+test('Helper tools only show once there is a helper, and a table is calculated by a script', () => {
+  const { route } = require('../app/routing.cjs'), guard = require('../app/tool-safety.cjs')
+  const tools = () => ['read', 'run_python', 'send_message', 'list_agents', 'subagent'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } }))
+  const names = (b) => b.tools.map((t) => t.function.name)
+  const plain = { messages: [{ role: 'user', content: 'text Bo that I am late' }], tools: tools() }
+  route(plain, 'work', '', guard.turn())
+  assert.ok(!names(plain).includes('send_message') && names(plain).includes('subagent'))
+  const call = (id, name, args, said) => [{ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: id, content: said }]
+  const helped = { messages: [{ role: 'user', content: 'split this over two helpers' }, ...call('a', 'subagent', { prompt: 'x' }, 'started h1')], tools: tools() }
+  route(helped, 'work', '', guard.turn())
+  assert.ok(names(helped).includes('send_message'))
+  const table = [{ role: 'user', content: 'what is the total of the price column in stock.csv' }, ...call('b', 'read', { file_path: 'stock.csv' }, 'name,price\na,3\nb,4')]
+  const sum = { messages: [...table], tools: tools() }
+  route(sum, 'work', '', guard.turn())
+  assert.equal(sum.tool_choice, 'required')
+  const after = { messages: [...table, ...call('c', 'run_python', { code: 'print(7)' }, '{"exitCode":0,"stdout":"7"}')], tools: tools() }
+  route(after, 'work', '', guard.turn())
+  assert.notEqual(after.tool_choice, 'required')
+})

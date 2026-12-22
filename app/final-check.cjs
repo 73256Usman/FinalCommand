@@ -8,6 +8,9 @@ const feedback = require('./file-feedback.cjs')
 const intel = require('./harness-intel.cjs')
 const { typed } = require('./places.cjs')
 const actions = require('./action-check.cjs')
+const gate = require('./tool-gate.cjs')
+// Looking and planning are not something that can be claimed as done.
+const QUIET = new Set(['todo_write', 'more_tools', 'ask_user_question', 'web_fetch', 'job_output', 'job_list', 'wait_agent'])
 
 const ROUNDS = 2
 const SURE = 'Not done yet. '
@@ -51,6 +54,7 @@ function work(messages, folder) {
   const results = new Map(after.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))
   const changed = new Map()
   const facts = []
+  const tries = []
   let acted = false
   // A script that crashed calculated nothing, so only a finished one counts as proof.
   let ran = false
@@ -58,6 +62,8 @@ function work(messages, folder) {
   let failed = ''
   for (const call of after.flatMap((m) => m.tool_calls || [])) {
     const said = results.get(call.id)
+    if (said !== undefined && !gate.lookupOnly(call) && !QUIET.has(call.function?.name))
+      tries.push({ name: call.function?.name, ok: !/^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(said), said })
     if (said === undefined || /^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(said)) continue
     const { name } = call.function || {}
     if (name === 'edit' || name === 'write') {
@@ -83,7 +89,7 @@ function work(messages, folder) {
   // A follow-up such as "do the same for the other page" only makes sense with what came before it.
   const before = messages.slice(0, start).filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).slice(-2).map((m) => typed(text(m)).slice(0, 700))
   const ask = typed(text(messages[start]))
-  return { ask, before, changed, ran, tried, failed, facts, acted }
+  return { ask, before, changed, ran, tried, failed, facts, acted, tries }
 }
 function leftovers(file, now, pairs, folder) {
   return pairs.flatMap((p, at) => {
@@ -104,7 +110,7 @@ function unproven(now, known) {
 function notice(messages, folder, said = '') {
   const done = folder && work(messages, folder)
   if (!done) return ''
-  const open = actions.unfinished(said, done.failed)
+  const open = actions.unfinished(said, done.failed) || actions.refused(said, done.tries)
   const seen = new Set()
   for (const [file, pairs] of done.changed) {
     const now = pairs.length ? load(file) : undefined

@@ -85,4 +85,16 @@ function unfinished(said, failed) {
   const why = failed.split(/\\r?\\n|\r?\n/).map((s) => s.trim()).findLast((s) => /^[\w.]*(?:Error|Exception|Warning)\b/.test(s)) || ''
   return '\n\n> **Not confirmed:** the last command stopped with an error' + (why ? ' (' + why.replace(/\\+/g, '\\').replaceAll('`', "'").slice(0, 160) + ')' : '') + ', so part of this may not be done.'
 }
-module.exports = { doubt, unfinished, recent }
+// "Delivered" after the only try to send was refused. The record of the calls decides, not the wording.
+const DONE = /\b(?:sent|delivered|posted|published|submitted|deleted|removed|renamed|moved|copied|saved|created|updated|changed|installed|downloaded|uploaded|pushed|committed|merged|closed|opened|started|stopped|scheduled|booked|paid|done|completed?)\b/i
+const NOT = /\b(?:not|never|no|nothing|none|unable|fail\w*|refused|rejected|denied|error|cannot|without|instead)\b|n['’]t\b/i
+function refused(said, tries) {
+  if (!said || !tries.length || tries.some((t) => t.ok)) return ''
+  // Only a sentence that reports success and has no "not" in it is a claim.
+  const claim = said.replace(/```[\s\S]*?```|^>.*$/gm, ' ').split(/(?<=[.!?])\s+|\n+/).find((s) => DONE.test(s) && !NOT.test(s) && !/\?\s*$/.test(s))
+  if (!claim) return ''
+  const last = tries.at(-1)
+  const why = last.said.replace(/^\s*(?:<[a-z_]+>)?\s*Error:?\s*/i, '').split(/\r?\n/)[0].replaceAll('`', "'").slice(0, 160)
+  return `\n\n> **This did not happen:** every try with ${[...new Set(tries.map((t) => t.name))].join(' and ')} was refused` + (why ? ` (${why})` : '') + ', so ' + (tries.some((t) => /^(?:pwsh|bash|run_python)$/.test(t.name)) ? 'this is not confirmed.' : 'nothing was sent or changed.')
+}
+module.exports = { doubt, unfinished, refused, recent }

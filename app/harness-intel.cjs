@@ -179,6 +179,7 @@ function shownScript(assistantText) {
   if (/^\s*\.\.\.\s*$|\binput\s*\(|\byour[_ -](?:file|path|code|key)/im.test(blocks[0])) return ''
   return blocks[0]
 }
+const said = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
 function verifyTurnClaims(turn, messages, assistantText, folder) {
   if (!turn || !assistantText || !Array.isArray(messages)) return ''
   const lastUserIdx = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<system-reminder>/i.test(String(m.content || '')))
@@ -187,6 +188,8 @@ function verifyTurnClaims(turn, messages, assistantText, folder) {
   let lastEditIdx = -1
   let lastTestIdx = -1
   const writtenFiles = new Set()
+  // A change that was refused made no file, and the answer does not have to explain that.
+  const refused = new Set(slice.filter((m) => m.role === 'tool' && /^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(said(m))).map((m) => m.tool_call_id))
   for (let i = 0; i < slice.length; i++) {
     const m = slice[i]
     if (m.role !== 'assistant') continue
@@ -194,7 +197,7 @@ function verifyTurnClaims(turn, messages, assistantText, folder) {
       const n = tc.function?.name
       let args = {}
       try { args = JSON.parse(tc.function.arguments || '{}') } catch {}
-      if (n === 'write' || n === 'edit') {
+      if ((n === 'write' || n === 'edit') && !refused.has(tc.id)) {
         lastEditIdx = i
         if (args.file_path) writtenFiles.add(args.file_path)
       }
@@ -214,8 +217,7 @@ function verifyTurnClaims(turn, messages, assistantText, folder) {
     }
   }
   if (folder) {
-    const said = messages[lastUserIdx].content
-    const asked = typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join('\n')
+    const asked = said(messages[lastUserIdx])
     for (const f of requestedFiles(asked)) {
       const known = [...writtenFiles].some((w) => path.basename(w).toLowerCase() === path.basename(f).toLowerCase())
       if (!known && !fs.existsSync(path.resolve(folder, f))) warnings.push(`You asked for "${f}", but it was not created.`)

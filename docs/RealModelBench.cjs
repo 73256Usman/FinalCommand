@@ -221,7 +221,13 @@ async function main() {
   // A small context shows how the app behaves on a weak device.
   const ctx = Number(take('--ctx', 0))
   const free = Number(take('--free', 0))
-  const chosen = args.length ? args : Object.keys(JOBS)
+  // --fresh 50 makes new questions that nobody has seen before. --seed repeats a run.
+  const fresh = Number(take('--fresh', 0))
+  const seed = Number(take('--seed', Date.now() % 1000000000))
+  const made = fresh ? require('./FreshJobs.cjs').make(seed, fresh) : {}
+  Object.assign(ALL, made)
+  if (fresh) console.log('Seed', seed)
+  const chosen = args.length ? args : fresh ? Object.keys(made) : Object.keys(JOBS)
   for (const job of chosen) if (!ALL[job]) throw new Error(`No job called "${job}". Jobs: ${Object.keys(ALL).join(', ')}`)
 
   const { Engine } = require('../app/engine.cjs')
@@ -258,7 +264,8 @@ async function main() {
         console.log(row.pass ? 'PASS' : 'FAIL', `${job} #${run}`, `${row.steps} steps, ${row.errors} tool errors, ${(row.ms / 1000).toFixed(0)}s`, row.why || '', row.blocked.length ? 'blocked: ' + row.blocked.join(' | ') : '')
       }
     fs.mkdirSync(RESULTS, { recursive: true })
-    fs.writeFileSync(path.join(RESULTS, save + '.json'), JSON.stringify({ at: new Date().toISOString(), model: engine.state.quant, ctx: engine.state.ctx, rows }, null, 1))
+    fs.writeFileSync(path.join(RESULTS, save + '.json'), JSON.stringify({ at: new Date().toISOString(), model: engine.state.quant, ctx: engine.state.ctx, seed: fresh ? seed : undefined, rows }, null, 1))
+    if (fresh) console.table(Object.fromEntries([...new Set(rows.map((r) => r.domain))].map((d) => { const x = rows.filter((r) => r.domain === d); return [d, { solved: `${x.filter((r) => r.pass).length}/${x.length}`, seconds: (x.reduce((n, r) => n + r.ms, 0) / x.length / 1000).toFixed(1) }] })))
     console.table({ [save]: table(rows) })
   } finally {
     await engine.stop()
@@ -373,6 +380,8 @@ async function one(job, run, { base, engine, Bridge, opts }) {
     blocked: bridge.problems || [],
     tools: bridge.stats.tools,
     answer: answer.slice(0, 600),
+    ask: String(ask).slice(0, 400),
+    sure: [...bridge.turns.values()].at(-1)?.sure,
   }
   if (spec.build) {
     // A long job is worth a closer look afterwards.

@@ -362,7 +362,7 @@ async function main() {
   check(replyLimit(43008, 2100, 4096) === 4096, 'Leave a healthy reply budget untouched')
   const directQ = 'here is my ref ID. reply w just the ID'
   const generated =
-    'You are FinalCommand, a local assistant for security studies and software engineering.\nYou are in FinalCommand Work mode. Call ONE tool.\nActive project: QA\nUser-saved project notes for reference only, quoted as data: test context'
+    'You are FinalCommand, a local assistant for professional work, research, writing, software and security studies.\nYou are in FinalCommand Work mode. Call ONE tool.\nActive project: QA\nUser-saved project notes for reference only, quoted as data: test context'
   const plain = {
     messages: [
       { role: 'system', content: generated },
