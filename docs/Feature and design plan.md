@@ -180,6 +180,22 @@ Described in part 4.
 4. **Next.** Hooks: run something of your own before or after a step.
 5. **Later, ready made.** A place to find plugins, with a permission screen before each install.
 
+### Setup by asking
+
+Anything that needs setting up can be set up by saying so in chat. "Connect my GitHub", "turn on voice", "use my other model", "add this MCP server" or "make a nightly backup" all work the same way:
+
+1. The model looks up the setup in one shared list, so it never guesses the steps. Each entry says what it is for, how to tell whether it is ready, how to start it, and how to test it.
+2. It does every step it can do alone.
+3. It stops only for what belongs to the person: a sign-in, or an OK where the mode asks for one. Sign-ins open in the browser tab. Passwords and codes go straight into the page of the service and never pass through the chat or the model.
+4. It runs a real test and says what works. It never says "connected" without that test.
+5. When a task needs something that is not set up yet, the model offers to set it up at that moment and then carries on with the task.
+
+The same list feeds the Connections page, so the page and the chat always show the same state. Every entry can also be undone by asking.
+
+To cover: GitHub, mail, calendar and cloud drives, MCP servers, plugins, skills, models and their settings, voice, image reading, the browser, VS Code and other installed programs, themes, memory, backups, and updates.
+
+Today only GitHub sign-in can be started from chat. Connectors and plugins can only be opened as a page.
+
 ### Trust
 
 1. **Now.** Every answer about a file, a number or a source can be checked: the source opens at the right place.
@@ -214,6 +230,16 @@ When the chat becomes too long, `app/checkpoint.cjs` cuts the whole history to 1
 7. **Large output goes to a file.** The model sees the start, the end and how to read more.
 8. **Save after each step.** A crash costs at most the step that was running. An action that may already have happened is never repeated blindly.
 9. **Work in rounds for very long jobs.** One step at a time from the list, checked, recorded, then the next. Each round starts by checking that the previous result still works.
+
+### Memory about the person
+
+Today a fact is saved only when a message starts with "Remember that", or when the model saves one in Work mode. The goal is that a new chat already knows the person.
+
+1. **It notices by itself.** After an answer, while the model is idle, the person's own words are checked for lasting facts: name, work, tools, preferences and ongoing projects. Only what was said is saved, never a guess, and never anything from a file, a web page or a tool result.
+2. **It is used quietly.** A new chat gets a short profile and only the memories that fit the question.
+3. **It stays current.** A new fact takes over, and the old one is kept with its dates.
+4. **The person decides.** A small "Remembered" note with undo, one page to see, edit and delete everything, an off switch, and a private chat that saves nothing.
+5. Passwords, keys, health, beliefs and similar details are never saved by itself.
 
 ### How it is proved
 
@@ -373,6 +399,10 @@ Hardware drawing is tested first, since smooth motion depends on it. The app sta
 9. Before each release: all of the above, then a written list of what was not tested.
 
 ---
+
+### Full coverage
+
+Every tool, every action inside a tool, every bundled program and every screen is on one list. Each has a real run with a checked result, and is marked as works, broken, or not testable here with the reason. The stress jobs cover many of them together, and the list shows what they miss.
 
 ## Part 7. Order of work
 
