@@ -39,6 +39,14 @@ with zipfile.ZipFile('g.epub', 'w') as z:
     z.writestr('OEBPS/two b.xhtml', '<html><body><h1>Second</h1><p>The key is under the pot.</p></body></html>')
     z.writestr('OEBPS/one.xhtml', '<html><body><h1>First</h1><p>Hello</p></body></html>')
 open('h.rtf','wb').write(rb"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}}{\*\generator Word 2.0;}\f0 Price: \'80 1.250\par Gr\'fc\'dfe \u8222?quoted\u8220?\par\trowd Desk\cell 990\cell\row}")
+open('m.rtf','wb').write(rb"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\pard\b\fs36 Well report\b0\fs22\par\pard Pump one runs since May without any fault at all.\par\pard\b Costs\b0\par\pard\b Note:\b0  the price holds.\line second line\par}")
+import docx
+from docx.shared import Pt
+w = docx.Document(); w.add_paragraph().add_run('Harbour rules').font.size = Pt(20)
+w.add_paragraph('Boats must leave the harbour before noon on every first Monday of the month, without exception.')
+w.add_paragraph().add_run('Fees').bold = True
+q = w.add_paragraph(); q.add_run('Note: ').bold = True; q.add_run('fees rise in May, and nobody is told about it before then.')
+w.add_paragraph('Annex', style='Title'); w.save('n.docx')
 db = sqlite3.connect('i.db'); db.execute('create table repairs(id integer primary key, flat text, cost real)'); db.executemany('insert into repairs(flat,cost) values(?,?)', [(f'Flat {i}', i * 10.5) for i in range(1, 41)]); db.execute('create view dear as select * from repairs where cost>300'); db.commit(); db.close()
 open('other.db','wb').write(b'\x00\x01notes of another program' * 9)
 with zipfile.ZipFile('j.zip', 'w') as z:
@@ -56,7 +64,7 @@ async function main() {
   fs.writeFileSync(path.join(home, 'make.py'), MAKE)
   execFileSync(path.resolve(__dirname, '../runtime/python/python.exe'), ['-I', path.join(home, 'make.py'), work], { stdio: 'inherit' })
   const at = (f) => path.join(work, f)
-  const names = ['a.eml', 'b.eml', 'c.mbox', 'd.odt', 'e.ods', 'f.odp', 'g.epub', 'h.rtf', 'i.db', 'j.zip', 'k.parquet', 'long.pdf']
+  const names = ['a.eml', 'b.eml', 'c.mbox', 'd.odt', 'e.ods', 'f.odp', 'g.epub', 'h.rtf', 'm.rtf', 'n.docx', 'i.db', 'j.zip', 'k.parquet', 'long.pdf']
   const got = Object.fromEntries(await Promise.all(names.map(async (f) => [f, await docs.text(at(f))])))
 
   assert.match(got['a.eml'], /From: Zoë Ångström <zoe@example\.org>/); assert.match(got['a.eml'], /Subject: Überweisung für Flat 7/)
@@ -70,7 +78,10 @@ async function main() {
   assert.match(got['f.odp'], /\[slide 2\]\s+Goal 2027/)
   assert.match(got['g.epub'], /\[part 1\]\s+First[\s\S]*\[part 2\]\s+Second[\s\S]*under the pot/)
   assert.match(got['h.rtf'], /^\[This is the text taken out of h\.rtf\. A script gets the same with: from read_any import text; text\(path\)\]\nPrice: € 1\.250\nGrüße „quoted“\nDesk \| 990/); assert.doesNotMatch(got['h.rtf'], /Arial|Word/)
+  assert.match(got['m.rtf'], /\]\n# Well report\nPump one[^\n]*\n## Costs\nNote: the price holds\.\nsecond line/)
+  assert.match(got['n.docx'], /# Harbour rules\nBoats[^\n]*\n## Fees\nNote: fees[^\n]*\n# Annex/)
   pass('OpenDocument, e-books and rich text')
+  pass('a heading is known by its style, its size or its bold letters')
 
   assert.match(got['i.db'], /2 tables: repairs, dear[\s\S]*\[table repairs\]\s+40 rows\. Columns: id INTEGER, flat TEXT, cost REAL\nid \| flat \| cost\n1 \| Flat 1 \| 10\.5/)
   assert.equal(docs.text(at('other.db')), undefined, 'a file of another program is left alone')

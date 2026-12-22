@@ -13,14 +13,14 @@
   transform: translateX(102%);
   visibility: hidden;
   transition:
-    transform 0.16s cubic-bezier(0.4, 0, 1, 1),
-    visibility 0s 0.16s;
+    transform var(--fc-quick) var(--fc-out),
+    visibility 0s var(--fc-quick);
   font-size: 13px;
 }
 #side.open {
   transform: none;
   visibility: visible;
-  transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform var(--fc-smooth) var(--fc-in);
 }
 #side.alone {
   border-left: 0;
@@ -31,16 +31,13 @@
   border-radius: 9px;
   color: var(--dim);
   transition:
-    background 0.09s,
-    color 0.09s,
-    transform 0.09s;
+    background var(--fc-instant),
+    color var(--fc-instant),
+    scale var(--fc-quick) var(--fc-in);
 }
 #side button:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
-}
-#side button:active:not(:disabled) {
-  transform: scale(0.94);
 }
 #side button:disabled {
   opacity: 0.35;
@@ -68,7 +65,7 @@
   width: 2px;
   background: var(--accent);
   opacity: 0;
-  transition: opacity 0.16s;
+  transition: opacity var(--fc-quick);
 }
 .sd-grip:hover::after,
 .drag .sd-grip::after {
@@ -105,8 +102,8 @@
   border-radius: 9px;
   color: var(--dim);
   cursor: pointer;
-  transition: background 0.09s;
-  animation: sd-tab 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: background var(--fc-instant);
+  animation: sd-tab var(--fc-quick) var(--fc-in);
 }
 .sd-tab:hover {
   background: var(--hover);
@@ -202,7 +199,7 @@
   text-align: center;
   color: var(--dim);
   line-height: 1.55;
-  animation: sd-tab 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: sd-tab var(--fc-smooth) var(--fc-in);
 }
 .sd-empty h2 {
   margin: 0 0 8px;
@@ -244,7 +241,7 @@
   background: var(--accent);
   transform: scaleX(var(--w));
   transform-origin: left;
-  transition: transform 0.24s;
+  transition: transform var(--fc-smooth);
 }
 #side [hidden] {
   display: none;

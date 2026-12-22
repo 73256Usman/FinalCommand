@@ -308,8 +308,10 @@ function annotate(messages, turn, folder) {
     if (f && !bad && folder && turn && !notes.has(m.tool_call_id)) {
       const wrong = require('./defects.cjs'), cover = require('./coverage.cjs')
       for (const file of results(f.name, input, said, folder).filter((x) => !/^\.\.|:/.test(path.relative(folder, x))).slice(0, 8)) {
-        const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder), asked: whole() }
+        const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder), asked: whole(), part: partOf(file) }
         const found = wrong.defects(file, given)
+        const other = cover.miskeyed(file, folder, partOf(file))
+        if (other) found.push(other)
         if (goals.some((g) => base(g) === base(file))) gaps.remember(turn, file, found, given)
         if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}.${gaps.unused(turn, found)} If the source has ${/ has no value in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`
         // What was typed by hand can lose a third. A script that leaves out a third does so on purpose.

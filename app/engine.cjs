@@ -878,6 +878,7 @@ class Engine {
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + this.key },
       body: data ? JSON.stringify(data) : undefined,
       signal,
+      ...require('./patience.cjs').unlimited(),
     })
     if (!res.ok)
       throw Error(

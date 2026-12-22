@@ -66,6 +66,9 @@ const icons = {
   plug: 'M7 8H17v5a5 5 0 0 1-10 0zM9 8V3m6 5V3m-3 15v4',
   memory: 'M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 17h14M9 7h6M9 11h4',
   bell: 'M5 11V8a7 7 0 0 1 14 0v3l2 5H3zM9 20a3 3 0 0 0 6 0',
+  code: 'M16 18l6-6-6-6M8 6l-6 6 6 6',
+  folder: 'M3 6a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10.5v5M9.5 13h5',
+  gear: 'M4 7h9m5 0h2M4 17h2m5 0h9M15.5 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8.500 14.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z',
   link: 'M9 14l6-6m-4 0L7 12a4 4 0 0 0 6 6l3-3m-3 1 4-4a4 4 0 1 0-6-6l-3 3',
 }
 const svg = (key, size = 16) =>
@@ -262,10 +265,14 @@ function draw(row) {
       n.setAttribute('aria-haspopup', 'dialog')
       n.setAttribute('aria-expanded', 'false')
     }
-    const pin = button('fc-chip fc-memory', svg('memory', 16), 'Memory and context', () => {
-      closePop()
-      ipcRenderer.send('fc-panel', 'memory', row.dataset.fcSession)
-    })
+    const pin = button(
+      'fc-chip fc-memory',
+      '<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><circle cx="9" cy="9" r="6.5"/><circle class="fc-full" cx="9" cy="9" r="6.5" pathLength="100"/></svg>',
+      'Memory and context',
+      (b) => fullness(row, b),
+    )
+    pin.setAttribute('aria-haspopup', 'dialog')
+    pin.setAttribute('aria-expanded', 'false')
     pin.title = 'Memory and context'
     right.append(a, b, pin)
   }
@@ -276,11 +283,13 @@ function draw(row) {
   }
   const [model, effort, memory] = right.children
   if (memory && current.ctx) {
-    const hint =
-      'Memory and context · ' +
-      Number(current.ctx).toLocaleString() +
-      ' tokens' +
-      (current.loaded ? '' : ' estimated')
+    const part = usedPart()
+    if (memory.dataset.part !== String(part)) {
+      memory.dataset.part = String(part)
+      memory.style.setProperty('--part', part)
+      memory.dataset.high = String(part >= 75)
+    }
+    const hint = part + '% of this chat\'s memory is in use'
     if (memory.title !== hint) {
       memory.title = hint
       memory.setAttribute('aria-label', hint)
@@ -316,6 +325,34 @@ function draw(row) {
       : 'Add a model in Local model settings.'
   } else left.children[1].title = 'Use project tools and commands with your selected permissions.'
   if (current.busy && anchor && row.contains(anchor)) closePop()
+}
+// How full the memory is, and how much was read and written. The page keeps these numbers in a hidden line.
+const usedPart = () => Math.min(100, parseInt($('[data-composer-dock] .JObwrW_trigger')?.textContent, 10) || 0)
+const short = (n) => (n >= 1000 ? Math.round(n / 1000) + 'K' : String(Math.round(n)))
+function fullness(row, btn) {
+  const p = panel(btn, 'Memory of this chat')
+  if (!p) return
+  const part = usedPart(),
+    all = Number(current.ctx) || 0,
+    card = document.createElement('div')
+  card.className = 'fc-full-card'
+  card.innerHTML = '<div class="fc-bar"><i></i></div><p></p><ul></ul>'
+  card.querySelector('i').style.setProperty('--part', part / 100)
+  card.querySelector('p').textContent =
+    part + '% in use, about ' + short((all * part) / 100) + ' of ' + short(all) + ' tokens' + (current.loaded ? '' : ' (estimated)') + '. When it gets full, the oldest parts are summed up to make room.'
+  for (const stat of document.querySelectorAll('[data-composer-dock] [data-composer-stat]')) {
+    const line = document.createElement('li')
+    line.textContent = stat.textContent.replace(/\btok\b/g, 'tokens')
+    card.querySelector('ul').append(line)
+  }
+  p.append(
+    card,
+    button('fc-option', svg('memory', 18) + '<span>Open memory and context<small>See and change what is remembered</small></span>', 'Open memory and context', () => {
+      closePop()
+      ipcRenderer.send('fc-panel', 'memory', row.dataset.fcSession)
+    }),
+  )
+  position()
 }
 const pause = (ms) => new Promise((r) => setTimeout(r, ms))
 async function page(dest) {
@@ -409,6 +446,80 @@ function welcome() {
     }))
   }
 }
+// Files named in an answer can be opened with a click. The text itself stays untouched: it is only marked.
+const kinds =
+  'pdf|docx?|xlsx?|xlsm|pptx?|csv|tsv|json|jsonl|md|txt|log|html?|css|jsx?|tsx?|cjs|mjs|py|ps1|bat|sh|sql|ya?ml|toml|xml|ini|rtf|odt|ods|epub|eml|ics|png|jpe?g|gif|webp|svg|bmp|zip|c|h|cpp|cs|java|go|rs|rb|php|ipynb|tex'
+const wholeName = new RegExp('^[^<>|?*"\\n]{1,300}\\.(?:' + kinds + ')$', 'i')
+const inText = new RegExp('(?:[A-Za-z]:[\\\\/])?[^\\s<>|?*"\'`(),;:]+\\.(?:' + kinds + ')(?![\\w/\\\\-]|\\.\\w)', 'gi')
+const linked = globalThis.Highlight && CSS.highlights ? new Highlight() : null
+if (linked) CSS.highlights.set('fc-file', linked)
+let places = []
+const read = new WeakMap()
+function chatFolder(sid) {
+  document.dispatchEvent(new CustomEvent('fc-file', { detail: JSON.stringify({ sid }) }))
+  return document.documentElement.dataset.fcFolder || ''
+}
+async function fileLinks() {
+  if (!linked) return
+  const sid = $('[data-fc-session]')?.dataset.fcSession
+  if (!sid) return
+  const fresh = [...document.querySelectorAll('.hWmORq_root:not([data-streaming]) .hWmORq_body')].filter(
+    (e) => read.get(e) !== e.textContent.length,
+  )
+  if (!fresh.length) return
+  const spots = []
+  for (const body of fresh) {
+    read.set(body, body.textContent.length)
+    const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+    for (let n = walk.nextNode(); n && spots.length < 400; n = walk.nextNode()) {
+      const text = n.data,
+        parent = n.parentElement
+      if (text.length < 4 || parent.closest('a,button,pre,.hWmORq_reasoning')) continue
+      if (parent.matches('code,strong,td') && parent.childNodes.length === 1 && wholeName.test(text.trim())) {
+        const from = text.indexOf(text.trim())
+        spots.push({ body, n, from, to: from + text.trim().length, name: text.trim() })
+        continue
+      }
+      for (const m of text.matchAll(inText)) if (!/^\w+:\/\/|^www\./i.test(m[0])) spots.push({ body, n, from: m.index, to: m.index + m[0].length, name: m[0] })
+    }
+  }
+  const files = spots.length ? await ipcRenderer.invoke('fc-files', chatFolder(sid), [...new Set(spots.map((s) => s.name))]).catch(() => ({})) : {}
+  const keep = []
+  for (const p of places)
+    if (p.range.startContainer.isConnected && !fresh.includes(p.body)) keep.push(p)
+    else linked.delete(p.range)
+  for (const s of spots) {
+    if (!files[s.name] || !s.n.isConnected || s.n.length < s.to) continue
+    const range = document.createRange()
+    range.setStart(s.n, s.from)
+    range.setEnd(s.n, s.to)
+    linked.add(range)
+    keep.push({ body: s.body, range, sid, path: files[s.name] })
+  }
+  places = keep
+}
+function fileAt(e) {
+  if (!places.length || !e.target.closest?.('.hWmORq_body')) return
+  return places.find(
+    (p) =>
+      p.range.startContainer.isConnected &&
+      e.target.contains(p.range.startContainer) &&
+      [...p.range.getClientRects()].some((r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top - 2 && e.clientY <= r.bottom + 2),
+  )
+}
+let pointed = null
+function pointAt(e) {
+  const p = fileAt(e) || null
+  if (p === pointed) return
+  pointed?.body.removeAttribute('data-fc-point')
+  CSS.highlights.delete('fc-file-on')
+  if (pointed) pointed.body.title = ''
+  pointed = p
+  if (!p) return
+  p.body.dataset.fcPoint = 'yes'
+  p.body.title = 'Open ' + p.path
+  CSS.highlights.set('fc-file-on', new Highlight(p.range))
+}
 let visibleSid = null
 let lastTheme = ''
 function refresh() {
@@ -426,26 +537,6 @@ function refresh() {
       dock.dataset.fcSid = sid || ''
       delete dock.dataset.details
     }
-    let toggle = dock.querySelector('.fc-details')
-    if (!toggle && dock.querySelector('[data-composer-stat]')) {
-      toggle = button(
-        'fc-chip fc-details',
-        '<svg viewBox="0 0 20 16" width="18" height="16" fill="currentColor" aria-hidden="true"><circle cx="4" cy="8" r="1.35"/><circle cx="10" cy="8" r="1.35"/><circle cx="16" cy="8" r="1.35"/></svg>',
-        'Show usage details',
-        (b) => {
-          dock.dataset.details = String(dock.dataset.details !== 'true')
-          enqueue()
-        },
-      )
-      dock.append(toggle)
-    }
-    if (toggle) {
-      const active = dock.dataset.details === 'true'
-      toggle.hidden = !dock.querySelector('[data-composer-stat]')
-      toggle.setAttribute('aria-expanded', String(active))
-      toggle.title = active ? 'Hide usage details' : 'Show speed and token usage'
-      toggle.setAttribute('aria-label', toggle.title)
-    }
   }
   const shownSid = $('[data-fc-session]')?.dataset.fcSession || ''
   if (shownSid !== visibleSid) {
@@ -453,6 +544,7 @@ function refresh() {
     ipcRenderer.send('fc-visible', visibleSid)
   }
   welcome()
+  void fileLinks()
   integrations()
   settings()
   if (pop) position()
@@ -488,6 +580,41 @@ function enqueue() {
   }
 }
 ipcRenderer.on('fc-note', (_, v, action) => note(v, action))
+// The menu of the top bar. Its button is outside this page, so it hangs from the top right corner.
+let menuGone = 0
+ipcRenderer.on('fc-more', (_, items) => {
+  if (Date.now() - menuGone < 300) return
+  let corner = $('#fc-corner')
+  if (!corner) {
+    corner = document.createElement('i')
+    corner.id = 'fc-corner'
+    document.body.append(corner)
+  }
+  const p = panel(corner, 'More')
+  if (!p) return
+  p.classList.add('fc-menu')
+  p.setAttribute('role', 'menu')
+  p.querySelector('strong').remove()
+  for (const item of items) {
+    const b = button('fc-option', svg(item.symbol, 18) + '<span><b></b><small></small></span>', item.label, () => {
+      closePop()
+      ipcRenderer.send('fc-more', item.id)
+    })
+    b.setAttribute('role', 'menuitem')
+    b.querySelector('b').textContent = item.label
+    b.querySelector('small').textContent = item.hint
+    if (item.warn) b.dataset.warn = 'yes'
+    p.append(b)
+  }
+  position()
+  p.querySelector('button')?.focus({ preventScroll: true })
+})
+window.addEventListener('blur', () => {
+  if (pop?.classList.contains('fc-menu')) {
+    menuGone = Date.now()
+    closePop()
+  }
+})
 ipcRenderer.on('fc-settings', () => {
   closePop()
   if (!$('.VOzbGW_close')) $('.VOzbGW_trigger')?.click()
@@ -538,6 +665,12 @@ window.addEventListener('DOMContentLoaded', () => {
     },
     true,
   )
+  document.addEventListener('pointermove', pointAt, { passive: true })
+  document.addEventListener('click', (e) => {
+    const p = fileAt(e)
+    if (!p || String(getSelection())) return
+    document.dispatchEvent(new CustomEvent('fc-file', { detail: JSON.stringify({ sid: p.sid, path: p.path }) }))
+  })
   document.addEventListener('focusin', (e) => {
     if (pop && !pop.contains(e.target) && !anchor.contains(e.target)) closePop()
   })

@@ -1,0 +1,66 @@
+'use strict'
+// Finds the files that an answer names, so that a click can open them beside the chat.
+const fs = require('node:fs'),
+  path = require('node:path')
+const skipped = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', 'dist-info', 'site-packages'])
+const isFile = (p) => {
+  try {
+    return fs.statSync(p).isFile()
+  } catch {
+    return false
+  }
+}
+// Another computer's address is never touched: only looking at it would already send it a sign-in.
+const elsewhere = (p) => /^[\\/]{2}/.test(p)
+
+/** Full path of each name that is a real file now. A bare name is looked for inside the folder; the newest one wins. */
+function find(folder, names, { most = 6000, deep = 7, ms = 250 } = {}) {
+  const found = {},
+    wanted = new Map()
+  if (!Array.isArray(names) || typeof folder !== 'string' || elsewhere(folder)) return found
+  for (const name of new Set(names.slice(0, 200))) {
+    if (typeof name !== 'string' || !name || name.length > 400 || elsewhere(name) || /[\0<>|?*"]/.test(name)) continue
+    const whole = path.isAbsolute(name) ? path.normalize(name) : folder && path.isAbsolute(folder) ? path.resolve(folder, name) : ''
+    if (!whole || elsewhere(whole)) continue
+    if (isFile(whole)) found[name] = whole
+    else if (!path.isAbsolute(name)) {
+      const tail = path.normalize(name).toLowerCase()
+      const base = path.basename(tail)
+      wanted.set(base, [...(wanted.get(base) || []), { name, tail }])
+    }
+  }
+  if (!wanted.size || !path.isAbsolute(folder)) return found
+  const best = new Map(),
+    end = Date.now() + ms
+  let seen = 0,
+    level = [folder]
+  for (let depth = 0; depth < deep && level.length; depth++) {
+    const next = []
+    for (const dir of level) {
+      if (seen > most || Date.now() > end) return Object.assign(found, Object.fromEntries([...best].map(([n, b]) => [n, b.file])))
+      let entries = []
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true })
+      } catch {}
+      for (const e of entries) {
+        seen++
+        if (e.isDirectory()) {
+          if (!skipped.has(e.name)) next.push(path.join(dir, e.name))
+          continue
+        }
+        for (const { name, tail } of (e.isFile() && wanted.get(e.name.toLowerCase())) || []) {
+          const file = path.join(dir, e.name)
+          if (!file.toLowerCase().endsWith(path.sep + tail)) continue
+          let when = 0
+          try {
+            when = fs.statSync(file).mtimeMs
+          } catch {}
+          if (!best.has(name) || best.get(name).when < when) best.set(name, { file, when })
+        }
+      }
+    }
+    level = next
+  }
+  return Object.assign(found, Object.fromEntries([...best].map(([n, b]) => [n, b.file])))
+}
+module.exports = { find }

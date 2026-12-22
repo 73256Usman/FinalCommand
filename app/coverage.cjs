@@ -132,5 +132,25 @@ function lost(file, folder, { text = '', least = 0.85 } = {}) {
   const best = found.sort((a, b) => !!b.all - !!a.all || b.has / b.set.size - a.has / a.set.size)[0]
   return best ? { file: best.file, name: best.name, has: best.has, of: best.set.size, gone: best.gone } : null
 }
+// "For each boat number", and the entries stand under the names of the boats.
+const KEY = /\b(?:each|every|per|by|for (?:the|all)|keys?(?: (?:is|are))?(?: the)?)\s+(?:[\w-]+\s+){0,2}?(ids?|numbers?|codes?|sku|isbn|no)\b/i
+function miskeyed(file, folder, about) {
+  const want = /\.json$/i.test(file) && KEY.exec(about)?.[1].toLowerCase().replace(/s$/, '')
+  if (!want) return ''
+  let data
+  try { data = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) } catch { return '' }
+  const mine = data && typeof data === 'object' && !Array.isArray(data) ? Object.keys(data) : []
+  if (mine.length < 3) return ''
+  const isKey = new RegExp(`(?:^|[^a-z])${want}(?:$|[^a-z])`, 'i'), own = path.resolve(file)
+  for (const s of sources(folder, own)) {
+    if (!s.name || isKey.test(s.name) || !/\.(?:csv|tsv|json|xlsx)$/i.test(s.file)) continue
+    if (mine.filter((k) => s.set.has(norm(k))).length < Math.max(3, mine.length * 0.7)) continue
+    const all = columns(path.resolve(folder, s.file)), here = all.find((c) => c.name === s.name), id = all.find((c) => isKey.test(c.name) && c.values.length === here?.values.length)
+    if (!id || mine.some((k) => id.values.some((v) => norm(v) === norm(k)))) continue
+    const at = here.values.findIndex((v) => mine.some((k) => norm(k) === norm(v)))
+    return `uses the "${s.name}" as the name of each entry (${here.values[at]}), but the request wants the "${id.name}": take it from ${s.file}, there it is ${id.values[at]}`
+  }
+  return ''
+}
 const says = (l) => `holds ${l.has} of the ${l.of} ${l.name ? `values under "${l.name}" in ${l.file}` : `things that have a file in ${l.file}`}. Not in it: ${few(l.gone, 12)}`
-module.exports = { cells, lost, says, columns, keys, few }
+module.exports = { cells, lost, miskeyed, says, columns, keys, few }

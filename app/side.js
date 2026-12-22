@@ -22,6 +22,7 @@
   const at = (q) => side.querySelector(q), list = at('.sd-list'), input = at('input')
   const open = document.getElementById('browserBtn')
   open.innerHTML = I.globe + '<span>Browser</span>'
+  open.setAttribute('aria-label', 'Browser')
   let now = { tabs: [] }, shown = false
   const run = (op, value) => api.browser(op, value).catch((e) => toast(err(e)))
   open.onclick = () => run(shown ? 'hide' : 'show')

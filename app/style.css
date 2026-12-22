@@ -61,8 +61,8 @@ label.search {
   white-space: nowrap;
   justify-content: center;
   transition:
-    background 0.15s,
-    color 0.15s;
+    background var(--fc-quick),
+    color var(--fc-quick);
 }
 button:hover {
   background: var(--hover);
@@ -987,7 +987,6 @@ body.empty:has(#chips:not(:empty)) #ideas {
 }
 .chooser:not([hidden]),
 dialog[open] {
-  animation: menuIn 0.16s ease-out;
   transform-origin: center;
 }
 .chooser:not([hidden]) {
@@ -996,20 +995,17 @@ dialog[open] {
 .arrive,
 #chips button,
 .reason[open] div {
-  animation: appear 0.19s ease-out;
+  animation: appear var(--fc-quick) var(--fc-in);
 }
 #model.changedModel {
-  animation: choose 0.52s ease-out;
+  animation: choose var(--fc-slow) var(--fc-in);
 }
 
 #model.busyModel {
   color: var(--accent);
 }
-button:active:not(:disabled) {
-  transform: scale(0.98);
-}
 .thread {
-  transition: background-color 0.15s;
+  transition: background-color var(--fc-quick);
 }
 #prompt {
   scrollbar-gutter: stable;
@@ -1112,8 +1108,8 @@ button:active:not(:disabled) {
   border-color: color-mix(in srgb, var(--line), var(--mut) 22%);
   box-shadow: 0 5px 26px #00000012;
   transition:
-    box-shadow 0.4s ease,
-    border-color 0.4s ease;
+    box-shadow var(--fc-slow) var(--fc-in),
+    border-color var(--fc-slow) var(--fc-in);
 }
 #composer:has(#prompt:focus),
 #composer.dragging {
@@ -1129,7 +1125,7 @@ button:active:not(:disabled) {
   pointer-events: none;
   overflow: hidden;
   opacity: 0;
-  transition: opacity 0.38s ease;
+  transition: opacity var(--fc-slow) var(--fc-in);
   mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
@@ -1205,8 +1201,8 @@ button:active:not(:disabled) {
   padding: 8px 11px;
   gap: 6px;
   transition:
-    color 0.32s,
-    background 0.32s;
+    color var(--fc-slow),
+    background var(--fc-slow);
 }
 #model:hover {
   background: color-mix(in srgb, var(--fc) 12%, transparent);
@@ -1305,11 +1301,11 @@ button:active:not(:disabled) {
 }
 #model {
   transition:
-    background-color 0.27s,
-    color 0.27s;
+    background-color var(--fc-smooth),
+    color var(--fc-smooth);
 }
 #model.changedModel {
-  animation-duration: 0.38s;
+  animation-duration: var(--fc-slow);
 }
 .vector #model.changedModel {
   animation-name: blueChoose;

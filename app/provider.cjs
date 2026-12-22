@@ -212,6 +212,7 @@ class Bridge {
     this.server = http.createServer((req, res) =>
       this.request(req, res).catch((err) => {
         if (res.destroyed) return
+        if (res.failLate?.({ message: err.message, type: 'server_error', code: err.message.includes('Context length exceeded') ? 'context_length_exceeded' : undefined })) return
         if (res.headersSent) {
           res.destroy()
           return
@@ -402,8 +403,9 @@ class Bridge {
     if (!Array.isArray(body?.messages) || body.model !== 'local')
       fail(400, 'Choose FinalCommand Local in the model menu.')
     const cancel = new AbortController()
+    if (body.stream) require('./patience.cjs').alive(res)
     res.on('close', () => cancel.abort())
-    const signal = AbortSignal.any([this.abort.signal, cancel.signal, AbortSignal.timeout(3600000)])
+    const signal = AbortSignal.any([this.abort.signal, cancel.signal, AbortSignal.timeout(6 * 3600000)])
     const session = req.headers['x-fc-session'] || ''
     const o = { ...this.opts(session) },
       eng = this.engine
@@ -1168,6 +1170,7 @@ class Bridge {
         headers: { Authorization: 'Bearer ' + eng.key, 'content-type': 'application/json' },
         signal,
         body: JSON.stringify(sent),
+        ...require('./patience.cjs').unlimited(),
       })
       this.stats.status = r.status
       if (r.ok && !lookup?.args && session && mode !== 'internal' && !compress) this.stats.sent = sent

@@ -119,24 +119,66 @@ def book(path):
         return out
 
 
+def headed(rows):
+    """Marks the headings of a text whose author only made them bigger or bold. rows: [text, level or 0, size, bold]"""
+    weight = {}
+    for said, _, size, _ in rows:
+        weight[size] = weight.get(size, 0) + len(said)
+    usual = max(weight, key=weight.get) if weight else 0
+    thick = sum(len(r[0]) for r in rows if r[3]) > sum(len(r[0]) for r in rows) / 2
+    big = sorted({r[2] for r in rows if usual and r[2] >= usual * 1.15}, reverse=True)
+    out = []
+    for said, level, size, bold in rows:
+        short = 1 < len(said) <= 120 and "\n" not in said and " | " not in said and re.search(r"[^\W_]", said)
+        if not level and short and size in big:
+            level = big.index(size) + 1
+        elif not level and short and bold and not thick and said[-1] not in ".,;:" and len(rows) > 2:
+            level = len(big) + 1
+        out.append("#" * min(level, 6) + " " + said if level and said and not said.startswith("#") else said)
+    return out
+
+
 def rich(path):
     with open(path, "rb") as f:
         raw = f.read().decode("latin-1")
     code = re.search(r"\\ansicpg(\d+)", raw)
     code = "cp" + (code[1] if code and code[1] != "0" else "1252")
     out, stack, quiet, skip = [], [], False, 0
+    # What the text looks like now: heading level of the paragraph, size and bold. Each paragraph is kept with it.
+    look, rows, first = {"level": 0, "size": 24, "bold": False}, [], None
+
+    def close():
+        nonlocal first
+        said = re.sub(r"(?: \| )+$", "", "".join(out)).strip()
+        seen = first or look
+        rows.append([said, seen["level"], seen["size"], seen["bold"]])
+        out.clear()
+        first = None
+
     for m in re.finditer(r"\\([a-z]{1,32})(-?\d{1,10})? ?|\\'([0-9a-fA-F]{2})|\\([^a-zA-Z])|([{}])|[\r\n]+|([^\\{}\r\n]+)", raw):
         word, number, hexed, sign, brace, plain = m[1], m[2], m[3], m[4], m[5], m[6]
         if brace == "{":
-            stack.append(quiet)
+            stack.append((quiet, dict(look)))
         elif brace == "}":
-            quiet = stack.pop() if stack else False
+            quiet, look = stack.pop() if stack else (False, look)
         elif sign == "*" or word in ("fonttbl", "colortbl", "stylesheet", "info", "pict", "header", "footer", "object", "themedata", "datastore"):
             quiet = True
         elif quiet:
             continue
-        elif word in ("par", "line", "row", "sect", "page"):
+        elif word in ("par", "row", "sect", "page"):
+            close()
+        elif word == "line":
             out.append("\n")
+        elif word == "pard":
+            look["level"] = 0
+        elif word == "plain":
+            look.update(size=24, bold=False)
+        elif word == "outlinelevel":
+            look["level"] = int(number or 0) + 1 if int(number or 0) < 9 else 0
+        elif word == "fs":
+            look["size"] = int(number or 24)
+        elif word == "b":
+            look["bold"] = number != "0"
         elif word in ("tab", "cell"):
             out.append(" | " if word == "cell" else "\t")
         elif word == "u":
@@ -153,9 +195,12 @@ def rich(path):
         elif sign in ("~", "{", "}", "\\"):
             out.append(" " if sign == "~" else sign)
         elif plain:
+            if plain.strip():
+                first = dict(first, bold=first["bold"] and look["bold"], size=min(first["size"], look["size"])) if first else dict(look)
             out.append(plain[skip:])
             skip = 0
-    text = "".join(out).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    close()
+    text = "\n".join(headed(rows)).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
     return [["text", re.sub(r"\n{3,}", "\n\n", re.sub(r"(?: \| )+\n", "\n", text)).strip()]]
 
 

@@ -210,6 +210,20 @@ function twice() {
   assert.doesNotMatch(defects(f, { about: 'one row per locker' }).join(), /more than one row/)
   pass('the same thing twice is named where each may stand there once')
 }
+function wrongKeys() {
+  const { miskeyed } = require('../app/coverage.cjs')
+  put('keys/boats.csv', 'number,boat,owner\nB-1,Swift,Ada\nB-2,Heron,Bo\nB-3,Gull,Cy\nB-4,Tern,Di\nB-5,Wren,Ed\n')
+  const f = put('keys/fees.json', JSON.stringify({ Swift: 4, Heron: 5, Gull: 6, Tern: 7, Wren: 1 })), at = path.join(work, 'keys')
+  assert.match(miskeyed(f, at, 'fees.json with the fee for each boat number'), /uses the "boat" .*\(Swift\).* wants the "number": take it from boats\.csv, there it is B-1/)
+  assert.equal(miskeyed(f, at, 'fees.json with the fee for each boat'), '')
+  put('keys/fees.json', JSON.stringify({ 'B-1': 4, 'B-2': 5, 'B-3': 6, 'B-4': 7 }))
+  assert.equal(miskeyed(f, at, 'fees.json with the fee for each boat number'), '')
+  const rows = Array.from({ length: 12 }, (_, i) => `p${i % 10}@x.org,${i}`).join('\n')
+  const made = put('out/members.csv', 'email,fee\n' + rows)
+  const said = annotate([{ role: 'user', content: 'Write out/members.csv with email and fee, one row per member.' }, call('a', 'write', { file_path: made, content: 'email,fee\n' + rows }), told('a', 'Created file')], { at: Date.now() - 60000 }, work).at(-1).content
+  assert.match(said, /2 values of "email" in more than one row/)
+  pass('entries under the wrong name and doubled rows are named right after the step')
+}
 async function memory() {
   const { Keep } = require('../app/chat-keep.cjs')
   const engine = { state: { ctx: 65536, tokenBytes: 20000, cacheRam: 4096 }, savedState: 50 }, keep = new Keep(engine)
@@ -249,6 +263,7 @@ async function main() {
   await looks()
   loops()
   twice()
+  wrongKeys()
   await memory()
   console.log(n + ' checks passed')
 }

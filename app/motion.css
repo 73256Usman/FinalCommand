@@ -1,0 +1,62 @@
+/* One way of moving for the whole app, in the main window and on the chat page.
+   Four times, one curve for entering, one for leaving. Only place, size and opacity
+   move, so nothing has to be laid out again. A weak device or Windows' own setting
+   for less motion turns all of it off. */
+:root {
+  --fc-instant: 90ms;
+  --fc-quick: 160ms;
+  --fc-smooth: 240ms;
+  --fc-slow: 420ms;
+  --fc-in: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --fc-out: cubic-bezier(0.4, 0, 1, 1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Menus grow out of the place that was clicked. */
+  ._62tZbq_surface[data-menu-phase='enter'] > *,
+  ._62tZbq_backing[data-menu-phase='enter'],
+  .chooser:not([hidden]) {
+    animation: fcMenuIn var(--fc-quick) var(--fc-in);
+  }
+  /* Dialogs rise over the living page, the page behind them dims. */
+  ._7dXmda_dialog,
+  dialog[open] {
+    animation: fcDialogIn var(--fc-smooth) var(--fc-in);
+  }
+  ._7dXmda_mask::after,
+  dialog[open]::backdrop {
+    animation: fcFadeIn var(--fc-smooth) var(--fc-in);
+  }
+  /* Everything that can be pressed gives a little, at once. */
+  :where(button:not(:disabled)) {
+    transition:
+      background-color var(--fc-instant) linear,
+      color var(--fc-instant) linear,
+      border-color var(--fc-instant) linear,
+      box-shadow var(--fc-quick) var(--fc-in),
+      opacity var(--fc-quick) linear,
+      scale var(--fc-quick) var(--fc-in);
+  }
+  button:active:not(:disabled) {
+    scale: 0.97;
+    transition-duration: var(--fc-instant);
+  }
+}
+@keyframes fcMenuIn {
+  from {
+    opacity: 0;
+    scale: 0.97;
+    translate: 0 4px;
+  }
+}
+@keyframes fcDialogIn {
+  from {
+    opacity: 0;
+    scale: 0.985;
+    translate: 0 10px;
+  }
+}
+@keyframes fcFadeIn {
+  from {
+    opacity: 0;
+  }
+}

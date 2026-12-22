@@ -99,7 +99,17 @@ def word(path):
     with zipfile.ZipFile(path) as z:
         parts = [n for n in z.namelist() if re.fullmatch(r"word/(?:document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml", n)]
         rows = []
+        levels, usual = {}, 22
+        if "word/styles.xml" in z.namelist():
+            styles = z.read("word/styles.xml").decode("utf-8", "replace")
+            for s in re.findall(r'<w:style\b[^>]*w:type="paragraph".*?</w:style>', styles, re.S):
+                name, depth = re.search(r'w:styleId="([^"]+)"', s), re.search(r'<w:outlineLvl w:val="(\d)"', s)
+                if name and depth and int(depth[1]) < 9:
+                    levels[name[1]] = int(depth[1]) + 1
+                elif name and re.search(r'<w:name w:val="title"', s, re.I):
+                    levels[name[1]] = 1
         for n in parts:
+            looks = []
             xml = z.read(n).decode("utf-8", "replace")
             xml = re.sub(r"<w:(?:tab|br)\b[^>]*>", " ", xml)
             # A table row is one line, so that a value stays beside its name.
@@ -112,8 +122,15 @@ def word(path):
             if n.endswith("comments.xml") and "</w:comment>" in xml:
                 rows.append("Comments in the document:")
             for p in re.split(r"</w:p>", xml):
-                head = re.search(r'<w:pStyle w:val="(?:Heading|berschrift|Titre)(\d)"', p)
-                rows.append(("#" * int(head[1]) + " " if head else "") + plain(p).strip())
+                style = re.search(r'<w:pStyle w:val="([^"]+)"', p)
+                head = style and re.fullmatch(r"(?:Heading|berschrift|Titre)(\d)", style[1])
+                own = re.search(r'<w:outlineLvl w:val="(\d)"', p)
+                level = int(head[1]) if head else int(own[1]) + 1 if own and int(own[1]) < 9 else levels.get(style[1], 0) if style else 0
+                runs = [r for r in re.findall(r"<w:r\b.*?</w:r>", p, re.S) if plain(r).strip()]
+                sizes = [int(m[1]) if (m := re.search(r'<w:sz w:val="(\d+)"', r)) else usual for r in runs]
+                bold = bool(runs) and all(re.search(r'<w:b(?: w:val="(?:1|true)")?/>', r) for r in runs)
+                looks.append([plain(p).strip(), level, min(sizes, default=usual), bold and n == "word/document.xml"])
+            rows += more.headed(looks)
         return [["text", "\n".join(r for r in rows if r.strip())]]
 
 

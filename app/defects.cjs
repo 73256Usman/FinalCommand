@@ -189,7 +189,7 @@ function doubles(head, rows, asked) {
   return ''
 }
 // "about" is what the request says about this file, "twin" the file it was copied from.
-function defects(file, { about = '', twin = '', asked = about } = {}) {
+function defects(file, { about = '', twin = '', asked = about, part = about } = {}) {
   let out = []
   try {
     const info = fs.statSync(file)
@@ -216,7 +216,7 @@ function defects(file, { about = '', twin = '', asked = about } = {}) {
         const list = Array.isArray(data) ? data : data && typeof data === 'object' ? Object.values(data).find((x) => Array.isArray(x) && x.length > 2) : null
         if (list?.every((x) => x && typeof x === 'object' && !Array.isArray(x)) && !BLANK.test(about)) {
           const head = [...new Set(list.flatMap(Object.keys))].slice(0, 60)
-          out.push(...gaps(head, list.map((x) => head.map((k) => x[k])), 0, asked, about))
+          out.push(...gaps(head, list.map((x) => head.map((k) => x[k])), 0, asked, part))
         }
       } else {
         const first = value.slice(0, value.indexOf('\n') + 1 || undefined)
@@ -225,7 +225,7 @@ function defects(file, { about = '', twin = '', asked = about } = {}) {
         if (!head) return ['is empty']
         const odd = rest.filter((r) => r.length !== head.length)
         if (odd.length) out.push(`has ${odd.length} rows with another number of columns than the header (${few(odd.map((r) => String(r[0]).slice(0, 40)), 4)})`)
-        if (!BLANK.test(about) && head.length > 1) out.push(...gaps(head, rest, 0, asked, about))
+        if (!BLANK.test(about) && head.length > 1) out.push(...gaps(head, rest, 0, asked, part))
       }
     }
     if (ext === 'xlsx' && twin) {

@@ -46,6 +46,8 @@ async function content(file, room, signal) {
 function facts(file, parts, { ask, folder, turn, messages, value = '' }) {
   const wrong = require('./defects.cjs'), out = []
   const about = parts.join('\n'), bad = wrong.defects(file, { about, twin: wrong.twin(file, ask, folder), asked: ask })
+  const other = require('./coverage.cjs').miskeyed(file, folder, about)
+  if (other) bad.push(other)
   if (bad.length) out.push(`Checked by the app: this file ${bad.join('; it ')}.`)
   const typed = require('./step-notes.cjs').typedNumbers(file, turn)
   if (typed.length) out.push(`These numbers were typed by hand and no script has calculated them: ${wrong.few(typed, 12)}. Calculate them from the source with run_python and correct the file in the same script.`)

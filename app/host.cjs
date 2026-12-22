@@ -67,6 +67,7 @@ if (!app.requestSingleInstanceLock()) {
     closed = false,
     show = false,
     overlay = false,
+    overlayTurn = null,
     online = false,
     origin = '',
     last = '',
@@ -500,7 +501,7 @@ if (!app.requestSingleInstanceLock()) {
     stage = 'page'
     publish()
     if (id !== bootId || closed) return
-    await wc.insertCSS(fs.readFileSync(at('app', 'workspace.css'), 'utf8'))
+    await wc.insertCSS(['motion.css', 'workspace.css'].map((f) => fs.readFileSync(at('app', f), 'utf8')).join('\n'))
     hue = ''
     await ready
     mark('chat')
@@ -932,7 +933,23 @@ if (!app.requestSingleInstanceLock()) {
         retry: () => {
           if (!bridge?.active) start()
         },
-        overlay: (v) => {
+        // The menu lies over the chat, so the chat page draws it.
+        more: (items) => {
+          if (online && view && !overlay && Array.isArray(items)) {
+            view.webContents.focus()
+            view.webContents.send('fc-more', items)
+          }
+        },
+        overlay: async (v) => {
+          const turn = (overlayTurn = {})
+          if (v && show && view?.getVisible?.()) {
+            const { width, height } = view.getBounds()
+            const picture = await Promise.race([view.webContents.capturePage().catch(() => null), new Promise((r) => setTimeout(r, 160))])
+            if (turn !== overlayTurn) return
+            if (picture && !picture.isEmpty())
+              win.webContents.send('fc-behind', { url: 'data:image/jpeg;base64,' + picture.toJPEG(82).toString('base64'), width, height })
+          }
+          if (!v) setTimeout(() => turn === overlayTurn && !closed && !win.isDestroyed() && win.webContents.send('fc-behind', null), 120)
           overlay = v
           if (view && !view.webContents.isDestroyed())
             view.webContents.setBackgroundThrottling(!!v || win.isMinimized())
@@ -1136,6 +1153,13 @@ if (!app.requestSingleInstanceLock()) {
           visibleSid = sid
           publish()
         }
+      })
+      ipcMain.handle('fc-files', (e, folder, names) => {
+        if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame) return {}
+        return require('./file-names.cjs').find(folder, names)
+      })
+      ipcMain.on('fc-more', (e, id) => {
+        if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame && typeof id === 'string') win.webContents.send('fc-more', id)
       })
       ipcMain.handle('fc-hub-state', async (e) => {
         if (!online || !view || e.sender !== view.webContents || e.senderFrame !== view.webContents.mainFrame)
