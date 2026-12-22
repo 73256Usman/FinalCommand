@@ -1027,7 +1027,7 @@ class Bridge {
                   if ((!wantWrite && !wantExec) || liveTurn?.codeExecRetried)
                     return current()
                       ? require('./final-check.cjs').run(eng, body, sent, {
-                          said: proseText, folder: activeFolder, turn: liveTurn, signal, room: capacity - used - cap,
+                          folder: activeFolder, turn: liveTurn, signal, room: capacity - used - cap,
                         })
                       : null
                   if (!current() || capacity - used - cap < 200) return null

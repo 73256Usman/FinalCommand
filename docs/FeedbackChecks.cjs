@@ -147,5 +147,17 @@ check(!asked(turnOf('How do I change the title in page.html?')) && !asked(turnOf
 check(asked(turnOf('Sort data and save it as out.csv', ['run_python', { code: 'x' }, '{"exitCode":0}'])).includes('1,2'), 'Files made by a script are checked')
 check(!asked(turnOf('Fix the typo in page.html', ['edit', { file_path: 'page.html', old_string: 'plabs', new_string: 'plans' }, 'The file has been updated.'])), 'One plain edit needs no second look')
 check(!asked(turnOf('In page.html the company is now Northwind.', change), { finalChecks: 2 }), 'The check runs at most twice')
+check(asked(turnOf('Fix page.html so the tests pass. Do not change the tests.')).startsWith('No file was changed'), 'A limit in the request is not mistaken for advice')
+const sums = ['write', { file_path: 'sum.json', content: '{}' }, 'Created file']
+fs.writeFileSync(path.join(desk, 'sum.json'), '{"total": 5155.84, "year": 2026}')
+check(asked(turnOf('Write sum.json with the total for 2026', sums)).includes('5155.84') && !asked(turnOf('Write sum.json with the total for 2026', sums)).includes('numbers 2026'), 'Numbers that nothing calculated are questioned')
+check(!asked(turnOf('Write sum.json with the total for 2026', ['run_python', { code: 'x' }, '{"exitCode":0}'], sums)).includes('5155.84, '), 'Calculated numbers are accepted')
+;(async () => {
+let sentBody
+const engine = { json: async (_, b) => ((sentBody = b), { choices: [{ message: { tool_calls: [{ function: { name: 'read' } }] } }], usage: {} }) }
+const talk = [{ role: 'system', content: 'Rules' }, { role: 'user', content: 'Our brand is Northwind now.' }, { role: 'assistant', content: 'Noted.' }, ...turnOf('Apply that in page.html, everywhere', change)]
+const reply = await final.run(engine, { messages: talk, tools: [] }, { messages: talk }, { folder: desk, turn: {}, room: 9000 })
+check(!reply.choices && sentBody.messages.length === 2 && sentBody.messages[1].content.includes('Our brand is Northwind now.') && sentBody.messages[1].content.includes('Apply that in page.html'), 'The check sees the requests, not the work history, and only corrections count')
 fs.rmSync(desk, { recursive: true })
 console.log(`PASS ${n} file feedback checks.`)
+})().catch((e) => { console.error(e); process.exit(1) })
