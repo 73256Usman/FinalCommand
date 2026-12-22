@@ -152,7 +152,7 @@ function question(messages, folder, turn, said = '') {
   if (!done) return ''
   const { ask, changed, ran, tried, failed, facts, acted } = done
   // One more round when a correction itself crashed.
-  if (!ask || ask.length > 6000 || ((turn.finalChecks || 0) >= ROUNDS && !failed)) return ''
+  if (!ask || require('./long-check.cjs').isLong(ask) || ((turn.finalChecks || 0) >= ROUNDS && !failed)) return ''
   const again = failed ? '\nThis script failed. Do not repeat it as it is. Find the cause of the error and run a corrected one:\n' + failed : ''
   const topic = ask.replaceAll('_', ' ')
   const named = [...new Set([...ask.matchAll(NAMED)].map((m) => m[1]))]
@@ -318,8 +318,11 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     const reply = await engine.json('/v1/chat/completions', request, signal)
     return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
   }
-  if (ADVICE.test(ask)) return null
-  const missing = intel.requestedFiles(ask).filter((f) => !fs.existsSync(path.resolve(folder, f)))
+  const large = require('./long-check.cjs')
+  const whole = large.original(ask)
+  // In a long request the word "suggest" stands somewhere without meaning anything for the job.
+  if (!large.isLong(whole) && ADVICE.test(ask)) return null
+  const missing = intel.requestedFiles(whole).filter((f) => !fs.existsSync(path.resolve(folder, f)))
   const stopped = /^(?:(?:now|next|then|ok(?:ay)?)[,.]? )?(?:(?:let me|i(?:'ll| will| am going to)) (?:now |next |then )?\w+|(?:reading|opening|checking|writing|creating|running|searching|continuing)\b)[^\n]{0,160}[.:…]?$/i.test(String(said || '').trim())
   // The notes know which listed files were never opened. Say so once, before the job counts as done.
   const notes = require('./job-notes.cjs')
@@ -346,9 +349,45 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   const reply = await engine.json('/v1/chat/completions', request, signal)
   return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
 }
+// One result file after the other. The first correction goes back into the job, and the next round goes on from there.
+async function checkLong(engine, body, sent, { folder, turn, signal, measure, capacity }) {
+  if (!folder || !turn || turn.userDenied || turn.skippedQuestion) return null
+  const large = require('./long-check.cjs')
+  const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  const ask = start < 0 ? '' : large.original(typed(text(body.messages[start])))
+  if (!large.isLong(ask)) return null
+  const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
+  for await (const q of large.questions({ ask, folder, turn, signal })) {
+    const request = {
+      ...body,
+      messages: [
+        ...sent.messages.slice(0, sent.messages[0]?.role === 'system' ? 1 : 0),
+        { role: 'user', content: `Another assistant works on a long request. You check one of its results, ${q.file}, and correct it if needed.\nThe request says about it:\n<request>\n${q.parts.join('\n\n')}\n</request>\n${q.file} now contains:\n<file>\n${q.value}\n</file>${q.facts}\nCompare the file with each point of the request: name and order of the fields, units and formats, the number of entries, nothing empty or invented. You see only the parts of the request about this file, so something that you cannot judge is no mistake. If something is wrong or missing, fix it now with one tool call that takes the values from the sources. If all of it is right, reply only: OK` },
+      ],
+      tool_choice: 'auto', parallel_tool_calls: false, stream: false, temperature: 0,
+      chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: 500,
+    }
+    delete request.stream_options
+    if (measure) {
+      const free = capacity - (await measure(request.messages)) - 128
+      if (free < 700) continue
+      request.max_tokens = Math.min(body.max_tokens || 2048, free)
+      request.reasoning_budget_tokens = Math.min(500, Math.floor(free / 3))
+    }
+    const reply = await engine.json('/v1/chat/completions', request, signal)
+    for (const k of Object.keys(usage)) usage[k] += reply?.usage?.[k] || 0
+    const call = reply?.choices?.[0]?.message?.tool_calls?.[0]
+    if (!call || !(fixes.has(call.function?.name) || call.function?.name === 'read')) continue
+    if (fixes.has(call.function.name)) (turn.corrections ||= new Map()).set(call.id, parse(call.function.arguments))
+    return { reply: { ...reply, usage } }
+  }
+  return { reply: usage.total_tokens ? { usage } : null }
+}
 async function run(engine, body, sent, { folder, turn, signal, room, said, measure, capacity }) {
   const more = await resume(engine, body, sent, { folder, turn, signal, room, said, measure, capacity })
   if (more) return more
+  const long = await checkLong(engine, body, sent, { folder, turn, signal, measure, capacity })
+  if (long) return long.reply
   const ask = question(body.messages, folder, turn, said)
   if (!ask || (!measure && room < ask.length / 3 + 900)) return null
   const done = work(body.messages, folder)

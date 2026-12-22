@@ -185,7 +185,7 @@ const JOBS = {
   },
 }
 
-const ALL = { ...JOBS, ...LONG, ...require('./PlainJobs.cjs'), ...require('./HonestJobs.cjs'), ...require('./StressJobs.cjs').JOBS }
+const ALL = { ...JOBS, ...LONG, ...require('./PlainJobs.cjs'), ...require('./HonestJobs.cjs'), ...require('./StressJobs.cjs').JOBS, ...require('./StressProperty.cjs').JOBS }
 
 function table(rows) {
   const sum = (k) => rows.reduce((n, r) => n + (r[k] || 0), 0)
@@ -395,7 +395,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
     if (fs.existsSync(path.join(cwd, 'out'))) fs.cpSync(path.join(cwd, 'out'), path.join(kept, 'out'), { recursive: true })
   }
   if (!pass || bad.length) {
-    row.trace = events.filter((e) => /^tool_|^text$/.test(e.type)).map((e) => JSON.stringify(e.type === 'tool_call' ? { call: e.tool, input: e.input } : e.type === 'text' ? { text: e.text } : { status: e.status, result: e.result }).replaceAll(cwd.replaceAll('\\', '\\\\'), '').slice(0, 900))
+    row.trace = events.filter((e) => /^tool_|^text$/.test(e.type)).map((e) => JSON.stringify(e.type === 'tool_call' ? { call: e.tool, input: e.input } : e.type === 'text' ? { text: e.text } : { status: e.status, result: e.result }).replaceAll(cwd.replaceAll('\\', '\\\\'), '').slice(0, 6000))
     if (!events.length) row.stderr = err.slice(0, 600)
   }
   return row

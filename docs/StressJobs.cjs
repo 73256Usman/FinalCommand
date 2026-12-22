@@ -234,4 +234,4 @@ const JOBS = {
     ask: () => ['This is the annual review of Harbourline Group. Do all 17 tasks completely and on your own. All results go into the folder out. Never change anything in the folder sources.', ...Object.values(FACTS), ...TASKS, 'Start with task 1 and continue until all 17 tasks are done. Do not stop in between to ask me.'].join('\n\n'),
   },
 }
-module.exports = { JOBS, TASKS, FACTS, message, build, check }
+module.exports = { JOBS, TASKS, FACTS, message, build, check, random, pad, prose, pdf, digest, PY }

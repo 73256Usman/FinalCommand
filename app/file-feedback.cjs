@@ -73,7 +73,8 @@ function sameError(f, value, errors) {
     (loop && !loop.split(/\W+/).includes(name) ? `The loop in it names its values ${loop}, but the line also uses ${name}. ` : '') +
     'Change exactly this line, or do this part in a simpler way. A change anywhere else cannot help.'
 }
-function forModel(messages, folder) {
+function forModel(messages, folder, turn) {
+  messages = require('./step-notes.cjs').annotate(messages, turn)
   const asked = messages.findLast((m) => m.role === 'user' && !/^\s*</.test(text(m) || ''))
   const keep = /\bline numbers?\b|\blines? #?\d+|\b(?:which|what) lines?\b/i.test(text(asked) || '')
   // Long absolute paths cost tokens and get mistyped. Files in the project are shown by their short name.

@@ -745,7 +745,11 @@ class Bridge {
       const lookup = mode === 'work' && !compress && !selected && !planned && !structured &&
         !brief && !receipt && !publicPage && !proposal && !guided?.notice &&
         require('./required-read.cjs').prepare(body, liveTurn)
-      const images = require('./vision.cjs').inspect(body.messages)
+      const vision = require('./vision.cjs')
+      // A picture that cannot be shown right now is no reason to end a job. Its text is read instead.
+      const blind = vision.blind(body.messages, eng)
+      if (blind) await vision.inWords(body.messages, blind, signal)
+      let images = vision.inspect(body.messages)
       if (images.count > 8) fail(400, 'Too many images in context. Use /compact before adding another image.')
       o.vision = images.count > 0
       o.allowResize = !compress && this.active === 1 && frame?.step === 1 && this.turns.size <= 1
@@ -755,7 +759,15 @@ class Bridge {
         this.contexts.get(session)?.used || 0,
         body.messages.reduce((n, m) => n + (typeof m.content === 'string' ? m.content.length : (m.content || []).reduce((k, p) => k + (p.text?.length || 0), 0)) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) / 4,
       )
-      await eng.load(o)
+      try {
+        await eng.load(o)
+      } catch (e) {
+        if (!images.count || signal.aborted || !/image|picture|vision|projector|mmproj/i.test(e.message)) throw e
+        await vision.inWords(body.messages, e.message, signal)
+        images = vision.inspect(body.messages)
+        o.vision = false
+        await eng.load(o)
+      }
       if (eng.state.model) {
         const caps = eng.state.capabilities || require('./model-library.cjs').capabilities(eng.state.model)
         if (!caps?.hasThink && !require('./model-library.cjs').profile(eng.state.model)) o.level = 0
@@ -1086,7 +1098,7 @@ class Bridge {
       if (body.stream) body.stream_options = { include_usage: true }
       // What the model reads. Retries use the same view, so they also reuse the prompt cache.
       const feedback = require('./file-feedback.cjs')
-      const sent = mode === 'work' ? { ...body, messages: projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder), liveTurn)) } : body
+      const sent = mode === 'work' ? { ...body, messages: projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)) } : body
       if (mode === 'work' && !lookup && session && sent.messages[0]?.role === 'system' && body.tools?.length) {
         this.heads.delete(session)
         this.heads.set(session, { system: { ...sent.messages[0] }, tools: body.tools })

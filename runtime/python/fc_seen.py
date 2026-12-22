@@ -1,0 +1,207 @@
+"""What a script really left behind, and what a failed call would have needed. For the model to read."""
+import os
+import re
+import sys
+
+
+def _cut(value, size=28):
+    text = "" if value is None else " ".join(str(value).split())
+    return text if len(text) <= size else text[: size - 1] + "…"
+
+
+def _row(cells):
+    return " | ".join(_cut(c) for c in cells[:8]) + (" | …" if len(cells) > 8 else "")
+
+
+def _ends(rows):
+    return rows if len(rows) <= 8 else rows[:4] + ["…"] + rows[-3:]
+
+
+def _sheet(path):
+    import openpyxl
+
+    book = openpyxl.load_workbook(path)
+    out = []
+    for sheet in book.worksheets[:5]:
+        rows = [_row(list(r)) for r in sheet.iter_rows(max_row=min(sheet.max_row, 4 if sheet.max_row > 8 else 8), values_only=True)]
+        if sheet.max_row > 8:
+            rows += ["…"] + [_row(list(r)) for r in sheet.iter_rows(min_row=sheet.max_row - 2, values_only=True)]
+        extra = f", {len(sheet._charts)} chart" if getattr(sheet, "_charts", None) else ""
+        out.append(f'sheet "{sheet.title}", {sheet.max_row} rows{extra}: ' + " / ".join(rows))
+    return "; ".join(out)
+
+
+def _word(path):
+    import docx
+
+    doc = docx.Document(path)
+    parts, empty, last = [], [], None
+    for item in doc.element.body:
+        kind = item.tag.rsplit("}", 1)[-1]
+        if kind == "p":
+            from docx.text.paragraph import Paragraph
+
+            p = Paragraph(item, doc)
+            level = re.match(r"(?:Heading|Title)\s*(\d*)", p.style.name or "") if p.style is not None else None
+            if level and p.text.strip():
+                depth = int(level[1] or 0)
+                if last and depth <= last[1] and depth:
+                    empty.append(last[0])
+                last = (_cut(p.text, 40), depth) if depth else None
+                parts.append(_cut(p.text, 40))
+            elif p.text.strip() or item.xpath(".//*[local-name()='drawing']"):
+                last = None
+        elif kind == "tbl":
+            last = None
+    if last:
+        empty.append(last[0])
+    said = [f"headings: {', '.join(parts[:14])}" if parts else "no headings", f"{sum(len(p.text.split()) for p in doc.paragraphs)} words"]
+    if doc.tables:
+        said.append("tables: " + ", ".join(f"{len(t.rows)}x{len(t.columns)}" for t in doc.tables[:6]))
+    said.append(f"{len(doc.inline_shapes)} pictures")
+    if empty:
+        said.append("NOTHING stands under: " + ", ".join(empty[:8]))
+    return "; ".join(said)
+
+
+def _slides(path):
+    import pptx
+
+    show, bare = pptx.Presentation(path), []
+    said = []
+    for number, slide in enumerate(show.slides, 1):
+        title = slide.shapes.title.text_frame.text if slide.shapes.title is not None else ""
+        words = [s.text_frame.text for s in slide.shapes if s.has_text_frame and s.text_frame.text.strip()]
+        more = [n for n, k in (("picture", 13), ("table", 19), ("chart", 3)) if any(s.shape_type == k for s in slide.shapes)]
+        said.append(f"{number} {_cut(title or (words[0] if words else '(no text)'), 34)}" + (f" [{', '.join(more)}]" if more else ""))
+        if number > 1 and len(words) < 2 and not more:
+            bare.append(str(number))
+    return f"{len(said)} slides: " + "; ".join(said[:14]) + (f"; NOTHING but a title on slide {', '.join(bare[:8])}" if bare else "")
+
+
+def _pages(path):
+    import pypdf
+
+    pages = pypdf.PdfReader(path).pages
+    text = pages[0].extract_text() if len(pages) else ""
+    return f"{len(pages)} pages, starts with: {_cut(text, 90)}" if text.strip() else f"{len(pages)} pages, no text on the first one"
+
+
+def _table(path):
+    import csv
+
+    if os.path.getsize(path) == 0:
+        # A file that the script never closed is still empty at this moment.
+        import gc
+
+        for item in gc.get_objects():
+            if type(item).__name__ == "TextIOWrapper" and not item.closed and item.writable():
+                item.flush()
+    if os.path.getsize(path) > 30 << 20:
+        return ""
+    with open(path, encoding="utf-8-sig", errors="replace", newline="") as f:
+        sample = f.read(4096)
+        f.seek(0)
+        mark = "\t" if path.lower().endswith(".tsv") else ";" if sample.split("\n")[0].count(";") > sample.split("\n")[0].count(",") else ","
+        rows = [r for r in csv.reader(f, delimiter=mark) if r]
+    if not rows:
+        return "empty"
+    odd = sum(len(r) != len(rows[0]) for r in rows)
+    return f"{len(rows) - 1} rows under the header: " + " / ".join(_ends([_row(r) for r in rows])) + (f"; {odd} rows have another number of columns than the header" if odd else "")
+
+
+def _picture(path):
+    from PIL import Image
+
+    with Image.open(path) as image:
+        size = f"{image.width}x{image.height} pixels"
+        if image.width * image.height < 40_000_000 and len(image.convert("RGB").resize((64, 64)).getcolors(4096) or []) == 1:
+            return size + ", only one colour, so it is EMPTY"
+        return size
+
+
+_LOOK = {".xlsx": _sheet, ".docx": _word, ".pptx": _slides, ".pdf": _pages, ".csv": _table, ".tsv": _table, ".png": _picture, ".jpg": _picture, ".jpeg": _picture}
+
+
+def inside(path):
+    """A line about the content of a file that the script just wrote. Empty when there is nothing to say."""
+    look = _LOOK.get(os.path.splitext(path)[1].lower())
+    if not look:
+        return ""
+    try:
+        said = look(path)
+    except Exception as error:
+        return f" (cannot be opened: {_cut(error, 120)})"
+    return f" ({said[:900]})" if said else ""
+
+
+def _called(line, name, scope):
+    """The function that the line wanted to call, found without calling anything."""
+    for chain in re.findall(r"([A-Za-z_][\w.]*)\s*\(", line):
+        steps = chain.split(".")
+        if steps[-1] != name and not (len(steps) == 1 and name == "__init__"):
+            continue
+        value = scope.get(steps[0])
+        try:
+            for step in steps[1:]:
+                value = getattr(value, step)
+        except Exception:
+            continue
+        if callable(value):
+            return value
+    return None
+
+
+def _by_name(full):
+    owner, _, name = full.rpartition(".")
+    if not owner:
+        return None
+    for module in list(sys.modules.values()):
+        kind = getattr(module, "__dict__", {}).get(owner.split(".")[-1])
+        if isinstance(kind, type) and callable(getattr(kind, name, None)):
+            return getattr(kind, name)
+    return None
+
+
+def help_for(error, line, scope):
+    """How the failed function is really called, or which names the object really has."""
+    import difflib
+    import inspect
+
+    out = []
+    if isinstance(error, TypeError):
+        found = re.match(r"([\w.<>]+)\(\) (?:takes|got|missing)", str(error))
+        if found:
+            full = found[1].replace("<locals>.", "")
+            name = full.rsplit(".", 1)[-1]
+            call = _called(line, name, scope) or _by_name(full)
+            if call:
+                try:
+                    says = " ".join((inspect.getdoc(call) or "").split())[:220]
+                    shown = str(inspect.signature(call))
+                    out.append(f"  It is called like this: {name if name != '__init__' else full.split('.')[-2]}{shown if len(shown) < 500 else shown[:500] + '…'}" + (f"  {says}" if says else ""))
+                except (TypeError, ValueError):
+                    pass
+    wanted, where = None, None
+    if isinstance(error, AttributeError) and getattr(error, "name", None):
+        wanted, where = error.name, error.obj
+    elif isinstance(error, ImportError) and not isinstance(error, ModuleNotFoundError):
+        found = re.match(r"cannot import name '(\w+)'", str(error))
+        if found:
+            wanted, where = found[1], sys.modules.get(error.name or "")
+    if wanted and where is not None:
+        # Constants and borrowed names only hide the useful ones.
+        names = [n for n in dir(where) if not n.startswith("_") and not n.isupper()]
+        near = difflib.get_close_matches(wanted, names, 5, 0.5)
+        rest = [n for n in names if n not in near]
+        what = getattr(where, "__name__", None) or type(where).__name__
+        if names:
+            out.append(f"  {what} has no {wanted}. It has: " + ", ".join((near + rest)[:40]) + (f" and {len(names) - 40} more" if len(names) > 40 else ""))
+    if isinstance(error, (KeyError, IndexError)):
+        for name in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line)):
+            value = scope.get(name)
+            if type(value).__name__ == "DataFrame":
+                out.append(f"  The columns of {name} are: {list(value.columns)[:40]}, {len(value)} rows")
+            elif isinstance(value, dict) and isinstance(error, KeyError):
+                out.append(f"  The keys of {name} are: {[k for k in list(value)[:30]]}" + (f" and {len(value) - 30} more" if len(value) > 30 else ""))
+    return out

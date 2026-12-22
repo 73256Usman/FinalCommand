@@ -14,6 +14,7 @@ const { active: library, profile, capabilities } = require('./model-library.cjs'
   { logEngine, logEvent } = require('./logger.cjs'),
   models = library.models,
   MiB = 1048576
+const NO_ROOM = 'Image processing needs more free system memory. Close an unused app and retry.'
 const ram = () => Math.floor(os.freemem() / MiB)
 function cleanEnv() {
   let env = { ...process.env }
@@ -481,7 +482,7 @@ class Engine {
     if (this.proc && this.state.loaded) {
       if (!o.vision || this.state.vision) return
       if (ram() < 2600)
-        throw Error('Image processing needs more free system memory. Close an unused app and retry.')
+        throw Error(NO_ROOM)
       this.stop('Preparing vision')
     }
     const v = ++this.ver

@@ -159,6 +159,7 @@ async function researchWeb(args = {}, cwd, signal) {
   return runProPython(norm, cwd, signal, args.timeoutMs || 30000)
 }
 
+const KNOWN = new Set(['sql_query', 'extract_doc', 'convert_doc', 'build_spreadsheet', 'build_slides', 'plan_tracker'])
 async function docAnalytics(args = {}, cwd, signal) {
   let action = String(args.action || '').trim().toLowerCase()
   if (['sql', 'query', 'duckdb', 'analyze_csv'].includes(action)) action = 'sql_query'
@@ -167,6 +168,9 @@ async function docAnalytics(args = {}, cwd, signal) {
   else if (['spreadsheet', 'excel', 'build_xlsx', 'create_spreadsheet'].includes(action)) action = 'build_spreadsheet'
   else if (['slides', 'pptx', 'deck', 'build_pptx', 'create_slides'].includes(action)) action = 'build_slides'
   else if (['plan', 'planner', 'todo', 'tasks', 'checklist'].includes(action)) action = 'plan_tracker'
+  // A model that names a parameter as the action means the action that has this parameter.
+  else if (!KNOWN.has(action) && args.file && /\.(?:pdf|docx|pptx|xlsx|xlsm|png|jpe?g|webp|bmp|tiff?|md|txt)$/i.test(String(args.file)) && !args.query && !args.to) action = 'extract_doc'
+  else if (!KNOWN.has(action) && args.query && /^\s*(?:select|with|describe|summarize|show)\b/i.test(String(args.query))) action = 'sql_query'
   if (action === 'plan_tracker') return planTracker(args)
   if (!['sql_query', 'extract_doc', 'convert_doc', 'build_spreadsheet', 'build_slides'].includes(action)) {
     return { error: `Unknown doc_analytics action "${action}". Valid actions: sql_query, extract_doc, convert_doc, build_spreadsheet, build_slides, plan_tracker.` }

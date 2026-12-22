@@ -1,0 +1,113 @@
+'use strict'
+// Short facts next to a result, at the moment when they still help:
+// a number that stands in no source and was never calculated, and files of a list that were left out.
+const path = require('node:path')
+const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
+const parse = (v) => { try { return JSON.parse(v || '{}') } catch { return {} } }
+const person = (m) => m.role === 'user' && !/^\s*</.test(text(m))
+const DATA = /\.(?:json|csv|tsv|md|txt|xml|ya?ml|html?)$/i
+const FAILED = /^\s*(?:<[a-z_]+>)?\s*Error\b/i
+// "4,096,502.27", "4.096.502,27" and "4096502.27" are one number.
+function plain(s) {
+  return s.replace(/(?<=\d)[,\u00a0\u202f'](?=\d{3}(?!\d))/g, '').replace(/(?<![\d.])(\d{1,3}(?:\.\d{3})+),(\d{1,2})(?!\d)/g, (_, a, b) => a.replaceAll('.', '') + '.' + b).replace(/(?<![\d.,])(\d+),(\d{1,2})(?![\d,])/g, '$1.$2')
+}
+function collect(into, value) {
+  for (const n of value.match(/\d[\d.,\u00a0\u202f']*/g) || []) {
+    for (const x of plain(n).match(/\d+(?:\.\d+)?/g) || []) into.add(Number(x))
+    // A date such as 14.11.2026 or a version is made of its parts.
+    if (/[.,]/.test(n)) for (const x of n.match(/\d+/g)) into.add(Number(x))
+  }
+}
+// Known as it stands or rounded. Percent and "4.1 million" are only compared where they are written.
+function known(n, digits, seen, unit = '') {
+  if (seen.has(n)) return true
+  const step = 10 ** -digits / 2 + 1e-9
+  const scales = [1]
+  if (unit === '%') scales.push(100)
+  else if (/^k|^th/i.test(unit)) scales.push(0.001)
+  else if (/^m/i.test(unit)) scales.push(0.000001)
+  else if (n < 1) scales.push(0.01)
+  for (const x of seen) for (const f of scales) if (Math.abs(x * f - n) <= step && (digits || Math.abs(n) >= 10)) return true
+  return false
+}
+// Numbers that say something: with decimals, or with three digits and more. Years and round sizes do not count.
+function claims(value) {
+  const shown = plain(value.replace(/<(style|script)\b[\s\S]*?<\/\1>|<[^>]+>|https?:\/\/\S+|#[0-9a-f]{3,8}\b/gi, ' '))
+  const out = []
+  for (const m of shown.matchAll(/(?<![\w.:/#-])\d+(?:\.\d+)?(?:\s?(%|k\b|thousand|m\b|million|mn\b))?(?![\w:/]|\.\d|-\d)/gi)) {
+    const word = m[0].match(/^[\d.]+/)[0], n = Number(word), digits = word.split('.')[1]?.length || 0
+    if ((!digits && n < 100) || (!digits && n >= 1900 && n <= 2100) || digits > 6) continue
+    out.push([word, n, digits, m[1]])
+  }
+  return out
+}
+// Lists of files that a tool has shown, each with the files that were opened since.
+function listing(said) {
+  const rows = said.split(/\r?\n/).map((s) => s.trim()).filter((s) => /^[^<>|"*?]{1,240}\.\w{1,5}$/.test(s) && !/\s{2,}|^\w+:\s/.test(s))
+  return rows.length >= 6 && rows.length <= 400 ? [...new Set(rows)] : null
+}
+const base = (s) => s.replace(/\\+/g, '/').split('/').at(-1).toLowerCase()
+
+function annotate(messages, turn) {
+  const notes = turn ? (turn.notes ??= new Map()) : new Map()
+  const seen = new Set(turn?.numbers || [])
+  const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
+  let lists = [], data = false, changed = false
+  const out = messages.map((m) => {
+    if (person(m)) lists = []
+    if (m.role === 'assistant') {
+      // What a script holds was typed by the model, so it proves nothing. Its output does.
+      return m
+    }
+    const said = text(m)
+    if (m.role !== 'tool') {
+      collect(seen, said)
+      return m
+    }
+    const f = calls.get(m.tool_call_id)
+    const input = f ? parse(f.arguments) : {}
+    const bad = FAILED.test(said)
+    let note = ''
+    if (f?.name === 'write' || f?.name === 'edit') {
+      const file = String(input.file_path || '')
+      if (!bad && data && DATA.test(file)) {
+        const loose = claims(String(input.content ?? input.new_string ?? '')).filter(([, n, d, u]) => !known(n, d, seen, u)).map(([s]) => s)
+        const few = [...new Set(loose)]
+        if (few.length)
+          note += `\nNot proven: ${few.slice(0, 8).join(', ')}${few.length > 8 ? ` and ${few.length - 8} more` : ''} in ${base(file)} stand in no file, message or result so far. If ${few.length > 1 ? 'they come' : 'it comes'} from your own calculation, do that calculation now with run_python on the source and correct the file. If ${few.length > 1 ? 'they are' : 'it is'} only an example or a setting, go on.`
+      }
+    } else if (!bad) {
+      collect(seen, said)
+      data = true
+    }
+    if (f && !bad) {
+      const args = String(f.arguments || '').replace(/\\+/g, '/').toLowerCase()
+      const single = /^(?:read|read_document|read_image|doc_analytics|inspect_table)$/.test(f.name)
+      for (const l of lists) {
+        if (single) for (const x of l.files) if (args.includes(base(x))) l.opened.add(x)
+        const left = l.files.filter((x) => !l.opened.has(x))
+        // Most of a list was read one by one, and now something else begins.
+        if (!single && !l.told && !/^(?:todo_write|glob|grep|more_tools)$/.test(f.name) && l.opened.size >= 5 && left.length && l.opened.size >= l.files.length * 0.5) {
+          l.told = true
+          note += `\nLeft out: ${l.opened.size} of the ${l.files.length} listed files were read. Not read yet: ${left.slice(0, 25).join(', ')}${left.length > 25 ? ` and ${left.length - 25} more` : ''}. If the request is about all of them, read these now and then correct the result.`
+        }
+      }
+      if (f.name === 'glob') {
+        const files = listing(said)
+        if (files) lists.push({ files, opened: new Set() })
+      }
+    }
+    if (turn) {
+      // A note stays as it was when the model first saw it. That also keeps the prompt cache.
+      if (notes.has(m.tool_call_id)) note = notes.get(m.tool_call_id)
+      else notes.set(m.tool_call_id, note)
+    }
+    if (!note) return m
+    changed = true
+    return { ...m, content: typeof m.content === 'string' ? m.content + note : [...(m.content || []), { type: 'text', text: note }] }
+  })
+  // Notes of a long job replace old results. The numbers in them stay known.
+  if (turn) turn.numbers = seen
+  return changed ? out : messages
+}
+module.exports = { annotate, claims, known, collect, plain }

@@ -144,11 +144,17 @@ function needsCodeExecution(question, assistantText, tools) {
 // and check that any explicitly written workspace deliverables exist on disk.
 // Files the user asked to have created: "write result.json", "save it as clean.csv".
 function requestedFiles(question) {
-  if (/\b(?:do not|don['’]?t|without|how (?:do|can|would|to))\b/i.test(question)) return []
   const found = new Set()
-  const pattern = /\b(?:write|create|save|export|generate|produce|make)\b(?:[^.\n?!]|\.(?=\w)){0,60}?(?<![\w\\/:.])((?:[\w-]+[\\/])*[\w-]+\.(?:json|csv|tsv|txt|md|html|css|js|cjs|mjs|ts|tsx|py|sql|xml|ya?ml|ini|toml|docx|xlsx|pptx|pdf|png|svg))\b/gi
-  for (const m of question.matchAll(pattern)) found.add(m[1])
-  return [...found].slice(0, 8)
+  const pattern = /\b(?:write|create|save|export|generate|produce|make)\b(?:[^.\n?!]|\.(?=\w)){0,60}?(?<![\w\\/:.])((?:[\w-]+[\\/])*[\w-]+\.(?:ps1|bat|sh|ics|json|csv|tsv|txt|md|html|css|js|cjs|mjs|ts|tsx|py|sql|xml|ya?ml|ini|toml|docx|xlsx|pptx|pdf|png|svg))\b/gi
+  // "Turn the report into out/report.pdf", "run it so that it writes out/list.csv".
+  const goal = /\b(?:turn|convert|copy|draw|store|put|writes?|creates?|makes?|saves?|exports?|packs?|zips?|compress|merge|combine)\b(?:[^.\n?!]|\.(?=\w)){0,200}?\b(?:to|into|as|in|writes|creates|makes|script|file)\s+(?<![\w\\/:.])((?:[\w-]+[\\/])*[\w-]+\.(?:ps1|bat|sh|ics|json|csv|tsv|txt|md|html|css|js|cjs|mjs|ts|tsx|py|sql|xml|ya?ml|ini|toml|docx|xlsx|pptx|pdf|png|svg))\b/gi
+  for (const m of [...question.matchAll(pattern), ...question.matchAll(goal)].sort((a, b) => a.index - b.index)) {
+    // "Do not write x.json" is a different matter from "do not stop to ask me" three lines above.
+    const before = question.slice(Math.max(0, m.index - 200), m.index).split(/[.!?;:]\s|\n/).at(-1)
+    if (/\b(?:do not|don['’]?t|dont|never|without|how (?:do|can|would|should|to))\b/i.test(before)) continue
+    found.add(m[1])
+  }
+  return [...found].slice(0, 60)
 }
 // Small models add up long columns in their head and state the result as fact. Say so before they start.
 function calculationHint(question, calls, results) {

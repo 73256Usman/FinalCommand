@@ -94,6 +94,12 @@ def _show_values():
                 shown.append(_instead(error.name or ""))
             if isinstance(error, OSError) and re.match(r"https?:[\\/]+", str(getattr(error, "filename", "") or "")):
                 shown.append("A web address was used as a file name. Save to a file path instead, for example Path.home() / 'Downloads' / 'name.csv'.")
+            try:
+                import fc_seen
+
+                shown += fc_seen.help_for(error, line, {**scope.f_globals, **scope.f_locals})
+            except Exception:
+                pass
             shown = [x for x in shown if x]
             if shown:
                 print("Values on the line that failed:", *shown, sep="\n", file=sys.stderr)
@@ -135,6 +141,7 @@ def _keep_files():
         state["busy"] = True
         here = os.getcwd()
         moved = {}
+        looked, end = 0, time.time() + 3
         for old, new in state["moves"]:
             # Files that are moved twice in a row count once.
             moved[new] = moved.pop(old, old)
@@ -166,6 +173,14 @@ def _keep_files():
                     inside = " (contains " + ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "") + ")"
                 except Exception:
                     inside = " (not a readable zip file)"
+            elif now and looked < 6 and time.time() < end and os.path.isfile(path):
+                try:
+                    import fc_seen
+
+                    inside = fc_seen.inside(path)
+                    looked += bool(inside)
+                except Exception:
+                    pass
             rows.append(f"{word} {short(path)}{inside}")
         with open(os.environ["FC_CHANGES"], "w", encoding="utf-8") as f:
             json.dump(rows[:40] + ([f"and {len(rows) - 40} more"] if len(rows) > 40 else []), f)

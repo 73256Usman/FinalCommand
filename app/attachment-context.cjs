@@ -3,6 +3,7 @@ const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto')
 const MiB = 1024 * 1024
+const DOCUMENT = /\.(?:pdf|docx|pptx|xlsx|xlsm)$/i
 const escape = (s) => JSON.stringify(s).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
 const cleaned = (s) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ')
 function decode(b) {
@@ -41,10 +42,11 @@ function address(home, ref) {
     return
   return path.resolve(home, 'attachments', 'v1', 'files', digest.slice(0, 2), digest, name)
 }
-async function snapshot(home, ref, left) {
+async function snapshot(home, ref, left, signal) {
   const file = address(home, ref)
   if (!file) return { issue: 'invalid reference' }
-  if (ref.bytes > 8 * MiB || ref.bytes > left) return { issue: 'too large for preview', file }
+  const document = DOCUMENT.test(ref.name)
+  if (document ? ref.bytes > 512 * MiB : ref.bytes > 8 * MiB || ref.bytes > left) return { issue: 'too large for preview', file }
   let fd
   try {
     const base = path.resolve(home)
@@ -66,6 +68,15 @@ async function snapshot(home, ref, left) {
     }
     if ('sha256:' + crypto.createHash('sha256').update(data).digest('hex') !== ref.attachmentId)
       return { issue: 'content changed' }
+    if (document) {
+      try {
+        const r = await require('./document-search.cjs').parts(file, signal)
+        return { ...r, file }
+      } catch (e) {
+        signal?.throwIfAborted()
+        return { issue: String(e.message).slice(0, 200), file }
+      }
+    }
     const value = decode(data)
     if (value == null) return { issue: 'binary or unsupported text encoding', file }
     return { value, file }
@@ -186,18 +197,33 @@ async function gather(home, frame, choice, capacity, signal) {
   let left = 16 * MiB,
     read = 0,
     partial = 0
-  const budget = Math.max(
+  const picker = require('./document-pick.cjs')
+  const documents = refs.some((r) => DOCUMENT.test(r?.name || ''))
+  const usual = Math.max(
     3000,
     Math.min(choice.review ? 24000 : 7800, Math.floor(capacity * (choice.review ? 0.46 : 0.18))),
   )
+  // A document may take more of the context when the question is about all of it.
+  const budget = documents ? Math.max(usual, picker.room(choice.question, capacity, choice.review ? 30000 : 9000)) : usual
   let room = budget
   for (const [i, ref] of refs.entries()) {
     signal?.throwIfAborted()
-    const data = await snapshot(home, ref, left)
+    const data = await snapshot(home, ref, left, signal)
     const row = { id: i + 1, name: ref?.name, bytes: ref?.bytes }
     const max = Math.max(48, Math.floor(room / (refs.length - i)))
     if (data.issue) row.issue = data.issue
-    else {
+    else if (data.list) {
+      read++
+      const part = picker.pick(data.list, choice.question, max)
+      room -= part.text.length
+      if (!part.full) partial++
+      const kind = /^(page|slide|sheet)/.exec(data.list[0]?.place)?.[1] || 'part'
+      Object.assign(row, { text: part.text, full: true, document: `${data.list.length} ${kind}${data.list.length > 1 ? 's' : ''}` })
+      if (!part.full)
+        row.shown = `Only passages from ${part.shown} of ${data.list.length} ${kind}${data.list.length > 1 ? 's' : ''}, about ${Math.max(1, Math.round(part.share * 100))} percent of the text. "…" marks what is left out.` +
+          (choice.review ? ' Say so if the answer may depend on the rest.' : ' For the rest use doc_analytics extract_doc with this readOnlyCopy and find or pages.')
+      if (data.left) row.unread = `${data.left} pages are pictures and were not read yet.`
+    } else {
       read++
       const part = excerpts(data.value, keys, max)
       if (!part.full) partial++
@@ -249,7 +275,7 @@ function organize(rows, question) {
       const key = row.full && !row.readOnlyCopy ? row.text : null
       if (key != null && grouped.has(key)) grouped.get(key).copies.push(source)
       else if (key != null) {
-        const entry = { ...source, text: key, copies: [] }
+        const entry = { ...source, document: row.document, shown: row.shown, unread: row.unread, text: key, copies: [] }
         grouped.set(key, entry)
         other.push(entry)
       } else other.push(row)
@@ -295,7 +321,7 @@ function insert(body, frame, choice, data) {
     data.total +
     ' as text. ' +
     data.partial +
-    ' shown as selected excerpts (# is the line number).'
+    ' shown as selected excerpts (# is the line number).' + (data.rows.some((r) => r.document) ? ' Name the page when you use a document.' : '')
   const records = label + '\n' + organize(data.rows, choice.question)
   if (choice.review) {
     const notes = (body.messages[0]?.content || '')
