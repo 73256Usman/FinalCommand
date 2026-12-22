@@ -322,6 +322,19 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     const reply = await engine.json('/v1/chat/completions', request, signal)
     return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
   }
+  // A sum from before a row was added is wrong now.
+  const older = said && (turn.toldOld || 0) < 2 && require('./old-value.cjs').find(said, require('./claims.cjs').steps(body.messages)?.list || [], ask)
+  if (older) {
+    turn.toldOld = (turn.toldOld || 0) + 1
+    const same = body.tools?.some((t) => t.function?.name === 'run_python') && require('./old-value.cjs').again(older, folder)
+    if (same) return same
+    const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 1024, 1024), messages: [...sent.messages, { role: 'user', content: `<system-reminder>The value ${older.value} was worked out before ${older.file} was changed, so it no longer holds. Work it out again from the file as it is now, then answer with the new result.</system-reminder>` }] }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) >= 500) {
+      const reply = await engine.json('/v1/chat/completions', request, signal)
+      if (reply?.choices?.[0]?.message?.tool_calls?.length) return reply
+    }
+  }
   // "Stop these emails", and the page was only opened: whatever the answer says, nothing has changed yet.
   const only = uses0(body.messages.slice(start))
   if (only && ORDER.test(ask) && !HOLD.test(ask) && !turn.toldIdle && !/\?\s*$|\b(?:can(?:no|['’]?)t|could not|couldn['’]?t|unable|sign in|log in|password|not possible|no such|does not exist|there is no|already)\b/i.test(String(said || '').trim())) {
