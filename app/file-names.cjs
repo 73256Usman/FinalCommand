@@ -63,4 +63,38 @@ function find(folder, names, { most = 6000, deep = 7, ms = 250 } = {}) {
   }
   return Object.assign(found, Object.fromEntries([...best].map(([n, b]) => [n, b.file])))
 }
-module.exports = { find }
+
+/** Files whose name or folder holds every word, the best and newest first. */
+function like(folder, words, { most = 12000, deep = 8, ms = 220, count = 8 } = {}) {
+  const parts = String(words || '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6)
+  if (!parts.length || typeof folder !== 'string' || !path.isAbsolute(folder) || elsewhere(folder)) return []
+  const hits = [],
+    end = Date.now() + ms
+  let seen = 0,
+    level = [folder]
+  for (let depth = 0; depth < deep && level.length; depth++) {
+    const next = []
+    for (const dir of level) {
+      if (seen > most || Date.now() > end) break
+      let entries = []
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true })
+      } catch {}
+      for (const e of entries) {
+        seen++
+        const whole = path.join(dir, e.name)
+        if (e.isDirectory()) {
+          if (!skipped.has(e.name)) next.push(whole)
+          continue
+        }
+        const name = e.name.toLowerCase(),
+          place = path.relative(folder, whole).toLowerCase()
+        if (!e.isFile() || !parts.every((p) => place.includes(p))) continue
+        hits.push({ path: whole, name: e.name, place: path.relative(folder, dir), rank: (name.startsWith(parts[0]) ? 0 : parts.every((p) => name.includes(p)) ? 1 : 2) + depth / 10 })
+      }
+    }
+    level = next
+  }
+  return hits.sort((a, b) => a.rank - b.rank || a.name.length - b.name.length).slice(0, count).map(({ rank, ...hit }) => hit)
+}
+module.exports = { find, like }

@@ -44,14 +44,14 @@ async function filePanel() {
   now.setMinutes(0, 0, 0)
   $('fileTime').value = new Date(+now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
   const hints = {
-    xlsx: 'Paste one Markdown, CSV or tab-separated table with column names. Formulas are saved as text.',
+    xlsx: 'Paste one table with column names. Formulas are saved as text.',
     chart:
-      'Include a header and up to 24 rows. Put labels in column one and values in column two.',
-    code: 'Check the file extension. Saving code does not run it.',
-    eml: 'Review the draft in your mail app before sending.',
-    ics: 'Save an event for import. No invitations will be sent.',
-    markdown: 'Retain headings and Markdown formatting.',
-    text: 'Save the text as UTF-8.',
+      'Names in the first column, values in the second. Up to 24 rows.',
+    code: 'Saving code does not run it.',
+    eml: 'The draft opens in your mail app. Nothing is sent.',
+    ics: 'Saves an event for your calendar. No invitations are sent.',
+    markdown: 'Keeps headings and formatting.',
+    text: 'Saves the text only.',
   }
   const blocks = []
   const aliases = {
@@ -129,7 +129,7 @@ async function filePanel() {
         language: $('f_language').value,
       })
       note.textContent = r.canceled
-        ? 'Save cancelled. Your draft is still here.'
+        ? 'Not saved. Your draft is still here.'
         : 'Saved ' + r.name + ' · ' + r.size.toLocaleString() + ' bytes'
     } catch (e) {
       note.textContent = err(e)
@@ -143,7 +143,7 @@ async function localFilesPanel() {
   const add = btn('Add to chat', null, async () => {
     if (!sid || !answer.value.trim()) return
     if (answer.value.length > 8900) {
-      toast('Select a shorter excerpt first.')
+      toast('Please select a shorter passage.')
       return
     }
     const cur = await api.report({ type: 'load' })
@@ -175,7 +175,7 @@ async function localFilesPanel() {
         'read_document',
       ) +
       '<label id="pageLabel">Page or section<input type="number" id="pageNo" min="1" max="5000" step="1" value="1"></label></div>' +
-      '<small id="fileStatus">Choose a project file. Only excerpts you select enter the chat.</small>' +
+      '<small id="fileStatus">Choose a file of this project. Only what you select goes into the chat.</small>' +
       '<label>Excerpt<textarea rows="11" maxlength="30000" id="localAnswer"></textarea></label>',
     [btn('Back', null, toolbox), add, read],
   )
@@ -189,8 +189,8 @@ async function localFilesPanel() {
     $('pageNo').value = 1
     status.textContent =
       kind.value === 'transcribe_audio'
-        ? 'Choose an authorized recording up to 30 minutes and 96 MiB. Transcription runs locally on the CPU.'
-        : 'Only files inside the current project are available here.'
+        ? 'Choose a recording of up to 30 minutes. It is transcribed on this PC.'
+        : 'Only files of this project are shown.'
     answer.value = ''
     add.disabled = true
   }
@@ -209,7 +209,7 @@ async function localFilesPanel() {
       const { text, ...rest } = r.result
       answer.value =
         text === undefined ? JSON.stringify(rest, null, 2) : text + '\n\n' + JSON.stringify(rest, null, 2)
-      status.textContent = file + ' · Review the excerpt before adding it to the chat.'
+      status.textContent = file + ' · Check the text before you add it to the chat.'
     } catch (e) {
       status.textContent = err(e)
     } finally {

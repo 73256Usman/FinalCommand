@@ -115,18 +115,40 @@ header button span {
     margin-right: 2px;
   }
 }
-header #toast {
-  top: 4px;
+#toast {
+  top: 66px;
   bottom: auto;
-  max-width: 54%;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  -webkit-app-region: no-drag;
-}
-#dialog #toast {
-  max-width: 96%;
   width: max-content;
+  max-width: min(88vw, 520px);
+  padding: 11px 17px;
+  border: 1px solid #404042;
+  border-radius: 12px;
+  background: #202021;
+  color: #f5f5f6;
+  box-shadow: 0 12px 34px #0007;
+  font: 500 13px/1.45 'Segoe UI';
+  text-align: center;
+  z-index: 60;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #toast:not([hidden]) {
+    animation: fcToastIn var(--fc-slow) var(--fc-in);
+  }
+  #toast.leave:not([hidden]) {
+    animation: fcToastOut var(--fc-smooth) var(--fc-out) forwards;
+  }
+}
+@keyframes fcToastIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.97);
+  }
+}
+@keyframes fcToastOut {
+  to {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.98);
+  }
 }
 header .dot.live {
   background: #76d5ad;
@@ -1167,4 +1189,243 @@ body.starting header .split {
 #dialog::backdrop {
   background: #0a0a0b99;
   backdrop-filter: blur(5px);
+}
+
+/* Chat and Work, and one search for everything. */
+#areas {
+  position: relative;
+  display: flex;
+  flex: none;
+  margin-left: 6px;
+  padding: 3px;
+  border-radius: 11px;
+  background: #0f0f10;
+  box-shadow: inset 0 0 0 1px #ffffff12;
+  -webkit-app-region: no-drag;
+}
+#areas button {
+  position: relative;
+  width: 64px;
+  height: 26px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 8px;
+  background: none;
+  color: #9a9aa3;
+  font-size: 13px;
+  font-weight: 500;
+}
+#areas button[aria-pressed='true'] {
+  color: #fff;
+}
+#areas i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 64px;
+  height: 26px;
+  border-radius: 8px;
+  background: #2f2f33;
+  box-shadow:
+    inset 0 0 0 1px #ffffff14,
+    0 1px 6px #0006;
+}
+#areas[data-area='work'] i {
+  transform: translateX(64px);
+}
+#findBtn {
+  width: min(340px, 27vw);
+  justify-content: flex-start;
+  gap: 8px;
+  background: #1c1c1e;
+  box-shadow: inset 0 0 0 1px #ffffff10;
+  color: #8d8d97;
+  font-size: 13px;
+  font-weight: 400;
+}
+#findBtn:hover {
+  background: #232326;
+  color: #c9c9d1;
+}
+#findBtn b,
+#findBtn svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+#findBtn span {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#findBtn kbd {
+  font: 500 11px 'Segoe UI', sans-serif;
+  color: #77777f;
+}
+body[data-area='chat'] #changesBtn {
+  display: none;
+}
+body.starting #areas {
+  visibility: hidden;
+}
+@media (max-width: 860px) {
+  #findBtn {
+    width: 34px;
+    min-width: 34px;
+    justify-content: center;
+    background: none;
+    box-shadow: none;
+  }
+  #findBtn span,
+  #findBtn kbd {
+    display: none !important;
+  }
+}
+html.light #areas {
+  background: #e4e4e8;
+  box-shadow: none;
+}
+html.light #areas i {
+  background: #fff;
+  box-shadow: 0 1px 3px #0002;
+}
+html.light #areas button[aria-pressed='true'] {
+  color: #1c1c1f;
+}
+html.light #findBtn {
+  background: #ececef;
+  color: #66666e;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #areas i {
+    transition: transform var(--fc-smooth) var(--fc-in);
+  }
+}
+
+/* Settings of one project. */
+#dialog:has(#projectOwn) {
+  width: min(640px, calc(100vw - 40px));
+}
+#projectOwn section {
+  margin-top: 22px;
+}
+#projectOwn h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+#projectOwn section > p {
+  margin: 3px 0 9px;
+  font-size: 13px;
+  color: #9a9aa3;
+}
+#projectOwn textarea {
+  width: 100%;
+  resize: vertical;
+  line-height: 1.5;
+}
+#ownFiles {
+  display: grid;
+  gap: 5px;
+}
+#ownFiles > button {
+  justify-self: start;
+  margin-top: 3px;
+}
+.ownFile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 0 5px 0 12px;
+  border-radius: 10px;
+  background: #ffffff0a;
+}
+.ownFile > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  opacity: 0.65;
+}
+.ownFile span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+}
+.ownFile small {
+  flex: none;
+  color: #8b8b94;
+}
+.ownFile.missing span {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+.ownFile.missing small {
+  color: #ff9b9b;
+}
+html.light .ownFile {
+  background: #0000000a;
+}
+/* Numbers about the model, for those who open Advanced. */
+#numbers p {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 0;
+  padding: 5px 0;
+  font-size: 13px;
+}
+#numbers p span:first-child {
+  flex: none;
+  color: #9a9aa3;
+}
+#numbers p span:last-child {
+  text-align: right;
+}
+#numbers {
+  margin: 10px 0 14px;
+}
+#actions button.left {
+  margin-right: auto;
+}
+#actions button.softRed:not(:disabled) {
+  color: #e59a9a;
+}
+#actions button.softRed:not(:disabled):hover {
+  background: rgb(229 154 154 / 11%);
+}
+header #status[data-away='true'] {
+  color: #9a9aa3;
+}
+/* In a dialog the message comes up from the buttons, so the title stays readable. */
+#dialog #toast {
+  top: auto;
+  bottom: 84px;
+  max-width: 88%;
+  background: #2b2b2d;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #dialog #toast:not([hidden]) {
+    animation-name: fcToastUp;
+  }
+  #dialog #toast.leave:not([hidden]) {
+    animation-name: fcToastDown;
+  }
+}
+@keyframes fcToastUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 18px) scale(0.97);
+  }
+}
+@keyframes fcToastDown {
+  to {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.98);
+  }
 }

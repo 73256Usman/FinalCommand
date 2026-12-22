@@ -1,0 +1,35 @@
+'use strict'
+// "Write the name into top.txt" does not say where. A result counts wherever in the project it was made.
+const fs = require('node:fs'), path = require('node:path')
+const SKIP = /^(?:node_modules|\.git|\.venv|__pycache__|\.dsh|dist|build)$/i
+let last = { key: '', at: 0, map: null }
+// Files by name, in the folders of the project, nearest first. A few hundred folders at most.
+function names(folder) {
+  if (last.key === folder && Date.now() - last.at < 400) return last.map
+  const map = new Map(), queue = [[folder, 0]]
+  for (let seen = 0, i = 0; i < queue.length && i < 400 && seen < 6000; i++) {
+    const [dir, deep] = queue[i]
+    let rows = []
+    try { rows = fs.readdirSync(dir, { withFileTypes: true }) } catch {}
+    for (const r of rows) {
+      seen++
+      const low = r.name.toLowerCase(), full = path.join(dir, r.name)
+      map.has(low) ? map.get(low).push(full) : map.set(low, [full])
+      if (r.isDirectory() && deep < 5 && !SKIP.test(r.name)) queue.push([full, deep + 1])
+    }
+  }
+  last = { key: folder, at: Date.now(), map }
+  return map
+}
+/** Where a file or folder of the request is. Without one, where it was expected. */
+function place(folder, file, since = 0) {
+  const straight = path.resolve(folder, file)
+  if (/[\\/]/.test(file) || fs.existsSync(straight)) return straight
+  const made = (names(folder).get(file.toLowerCase()) || []).map((f) => { try { return [f, fs.statSync(f).mtimeMs] } catch { return [f, -1] } })
+    .filter(([, at]) => at >= 0 && at >= since - 1000).sort((a, b) => b[1] - a[1])
+  return made[0]?.[0] || straight
+}
+const there = (folder, file, since) => fs.existsSync(place(folder, file, since))
+// Every file of that name in the project.
+const all = (folder, name) => (names(folder).get(name.toLowerCase()) || []).filter((f) => { try { return fs.statSync(f).isFile() } catch { return false } })
+module.exports = { place, there, all }

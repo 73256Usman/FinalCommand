@@ -37,7 +37,7 @@ function showProjects() {
   if (!$('splash').classList.contains('ready')) return toast('Please wait for the app to open.')
   modal(
     'New project',
-    '<label>Project name<input id="pn" maxlength="71" placeholder="Log review" autocomplete="off"></label><small>Each project has its own files and chats on this drive. Open only trusted folders.</small>',
+    '<label>Project name<input id="pn" maxlength="71" placeholder="Log review" autocomplete="off"></label><small>A project keeps its files and chats together. Only open folders you trust.</small>',
     [
       btn('Clone from GitHub', 'GitBranch', () => githubPanel('repos')),
       btn('Open existing', 'Folder', () => {
@@ -55,7 +55,7 @@ function showProjects() {
             hide()
           } catch (e) {
             button.disabled = false
-            toast(e.message.includes('EEXIST') ? 'That folder exists. Choose Open existing.' : err(e))
+            toast(e.message.includes('EEXIST') ? 'This folder already exists. Choose Open existing instead.' : err(e))
           }
         },
         'primary',
@@ -71,7 +71,7 @@ function showProjects() {
 async function deviceCheck() {
   modal(
     'Installation check',
-    '<small id="fcCheck" role="status">Checking this device and the files on the drive…</small>',
+    '<small id="fcCheck" role="status">Checking this PC and the app’s files…</small>',
     [btn('Back', null, storagePanel)],
   )
   const current = $('fcCheck')
@@ -93,10 +93,10 @@ async function deviceCheck() {
     modal(
       'Installation check',
       '<div class="alertRows"><strong id="fcCheckResult" role="status">' +
-        (report.ok ? 'All quick checks passed' : 'Some items need attention') +
+        (report.ok ? 'Everything is in order' : 'A few things need your attention') +
         '</strong><div>' +
         display +
-        '</div><small>Checks key files and model sizes. Verify account access in Connectors. For a full model checksum, see the guide.</small></div>',
+        '</div><small>This is a quick check. Accounts are checked in Connections.</small></div>',
       [btn('Back', null, storagePanel), btn('Check again', null, deviceCheck, 'primary')],
     )
   } catch (e) {
@@ -107,23 +107,21 @@ async function storagePanel() {
   try {
     const i = await api.storageInfo()
     modal(
-      'Storage & backup',
+      'Storage and backup',
       '<div class="alertRows"><strong>' +
         esc((i.free / 1073741824).toFixed(1)) +
-        ' GB available</strong><p class="path">' +
-        esc(i.data) +
-        '</p><p>Save and verify chats, notes, the project list and device preferences on this drive.</p><p>Backups can contain private chats. Keep a separate copy of your projects and backups on another drive.</p><small id="savedBackup" role="status">' +
-        (i.last ? 'Latest backup · ' + esc(i.last) : 'No chat backups yet') +
-        '</small><small>Finish tasks and close FinalCommand before ejecting this drive.</small><button id="fcCheckStart">Check installation</button></div>',
+        ' GB free</strong><p>A backup saves your chats, memories and settings. Your project files are not part of it, so keep a copy of those on another drive.</p><small id="savedBackup" role="status">' +
+        (i.last ? 'Last backup: ' + esc(i.last) : 'No backup yet') +
+        '</small><small>Close FinalCommand before you unplug this drive.</small><button id="fcCheckStart">Check installation</button></div>',
       [
-        btn('Verify latest', null, async (e) => {
+        btn('Check last backup', null, async (e) => {
           const b = e.currentTarget,
             info = $('savedBackup')
           b.disabled = true
-          info.textContent = 'Checking the file list and checksums…'
+          info.textContent = 'Checking the backup…'
           try {
             const t = await api.verifyBackup()
-            info.textContent = 'Verified ' + t.count + ' files · ' + t.name
+            info.textContent = 'This backup is complete. ' + t.count + ' files checked.'
           } catch (error) {
             info.textContent = err(error)
           } finally {
@@ -138,10 +136,10 @@ async function storagePanel() {
             const b = e.currentTarget,
               info = $('savedBackup')
             b.disabled = true
-            info.textContent = 'Copying and verifying…'
+            info.textContent = 'Saving your backup…'
             try {
               const t = await api.backup()
-              info.textContent = 'Verified ' + t.count + ' files · ' + t.name
+              info.textContent = 'Backup saved. ' + t.count + ' files checked.'
             } catch (e) {
               info.textContent = err(e)
             } finally {
@@ -162,66 +160,36 @@ api.onMemory((m) => {
   modal(
     'Memory',
     (m.usage
-      ? '<div class="contextInfo"><b>Last ' +
-        esc(m.usage.mode === 'work' ? 'Work' : 'Chat') +
-        ' request</b><span>' +
+      ? '<div class="contextInfo"><b>Memory of this chat</b><span>' +
         Math.ceil((100 * m.usage.used) / m.usage.capacity) +
-        '% of context</span><meter min="0" max="' +
+        '% full</span><meter min="0" max="' +
         m.usage.capacity +
         '" value="' +
         Math.min(m.usage.used, m.usage.capacity) +
-        '"></meter><small>' +
-        m.usage.used.toLocaleString() +
-        ' of ' +
-        m.usage.capacity.toLocaleString() +
-        ' tokens for input · ' +
-        m.usage.cap.toLocaleString() +
-        ' reserved for a reply · ' +
-        m.usage.tools +
-        ' tools</small>' +
-        (m.usage.attachments
-          ? '<small>Attachments · ' +
-            Number(m.usage.attachments.read) +
-            ' of ' +
-            Number(m.usage.attachments.total) +
-            ' read as text' +
-            (m.usage.attachments.partial ? ' · ' + Number(m.usage.attachments.partial) + ' excerpted' : '') +
-            '</small>'
-          : '') +
-        (m.usage.capacity !== m.capacity
-          ? '<small>Current model · ' +
-            Number(m.capacity).toLocaleString() +
-            ' tokens. Usage updates on the next message.</small>'
-          : '') +
-        (m.usage.sources?.length
-          ? '<small>Project sources · ' + esc(m.usage.sources.join(' · ')) + '</small>'
-          : '') +
-        '</div>'
-      : '<small>' +
-        m.capacity.toLocaleString() +
-        ' tokens available for this session. Usage appears after a request.</small>') +
-      toggle('enabled', 'Use saved notes', m.enabled) +
-      toggle('learn', 'Remember lasting things I say about myself and how I like answers', m.learn) +
-      (m.sid ? toggle('private', 'Private chat: learn nothing from it and use nothing about me', m.private) : '') +
+        '"></meter><small>When it is full, older parts are summed up and the chat goes on.</small></div>'
+      : '') +
+      toggle('enabled', 'Use memories in new chats', m.enabled) +
+      toggle('learn', 'Remember what I say about myself and how I like answers', m.learn) +
+      (m.sid ? toggle('private', 'Keep this chat private and remember nothing from it', m.private) : '') +
       '<div class="known"><b>About you</b>' +
       (m.about?.length
         ? m.about.map((x) => '<p data-id="' + Number(x.id) + '"><span>' + esc(x.content) + '</span><button title="Forget this" aria-label="Forget this">Forget</button></p>').join('')
-        : '<small>Nothing yet. Tell the model your name or how you like answers, and it appears here.</small>') +
+        : '<small>Nothing yet. Mention your name or how you like your answers, and it appears here.</small>') +
       '</div>' +
       (m.id
-        ? '<label>Pinned to this chat<textarea id="pinned" maxlength="1500" rows="3" placeholder="Remember for this chat…"></textarea></label>'
+        ? '<label>Only in this chat<textarea id="pinned" maxlength="1500" rows="3" placeholder="Remember for this chat…"></textarea></label>'
         : '') +
-      '<label>Across chats<textarea id="shared" maxlength="1200" rows="4" placeholder="Remember that my name is…"></textarea></label>' +
+      '<label>In every chat<textarea id="shared" maxlength="1200" rows="4" placeholder="Remember that my name is…"></textarea></label>' +
       (m.id
         ? '<label>' +
           esc(m.project) +
           ' only<textarea id="localNotes" maxlength="1800" rows="5" placeholder="Remember for this project…"></textarea></label>'
-        : '<p>Select a project to edit its notes.</p>') +
-      '<small>Use “Remember for this chat”, “Remember for this project” or “Remember that” for all chats. Notes persist after compaction. Avoid secrets. Deleting a note leaves earlier chats and backups intact.</small>',
+        : '<p>Open a project to add notes for it.</p>') +
+      '<small>You can also write “Remember that…” in any chat. Please leave out passwords.</small>',
     [
       btn('Cancel', null, hide),
       btn(
-        'Save notes',
+        'Save',
         'Check',
         async () => {
           try {
@@ -256,13 +224,89 @@ api.onMemory((m) => {
   if (m.id) $('pinned').value = m.pinned
   if (m.id) $('localNotes').value = m.local
 })
+// What one project knows and how the model works in it. Used in every chat of the project, in Chat and in Work.
+async function projectPanel(id) {
+  let p
+  try {
+    p = await api.projectSettings({ id: id || undefined })
+  } catch (e) {
+    return toast(err(e))
+  }
+  if (!p) return toast('Create or open a project first.')
+  let files = p.files,
+    dirty = false
+  const size = (n) => (n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB')
+  const save = btn(
+    'Save',
+    'Check',
+    async () => {
+      save.disabled = true
+      try {
+        await api.projectSettings({ action: 'save', id: p.id, instructions: $('own').value, note: $('ownNote').value, files: files.map((f) => f.path) })
+        dirty = false
+        hide()
+        toast('Saved. ' + p.title + ' uses this from your next message.')
+      } catch (e) {
+        toast(err(e))
+        save.disabled = false
+      }
+    },
+    'primary',
+  )
+  modal(
+    p.title,
+    '<div id="projectOwn"><section><h3>Instructions</h3><p>Followed in every chat of this project.</p><textarea id="own" rows="6" maxlength="' +
+      p.limits.instructions +
+      '" placeholder="Write amounts in euros. Keep reports to one page. Always run the tests before you say it works."></textarea></section><section><h3>Files</h3><p>Known in every chat of this project, always in the latest version.</p><div id="ownFiles"></div></section><section><h3>Notes</h3><p>Facts worth keeping.</p><textarea id="ownNote" rows="4" maxlength="' +
+      p.limits.note +
+      '" placeholder="The client is based in Porto. The deadline is 14 March."></textarea></section></div>',
+    [btn('Open folder', 'Folder', () => api.projectSettings({ action: 'folder', id: p.id }).catch((e) => toast(err(e))), 'left'), btn('Cancel', null, hide), save],
+  )
+  $('own').value = p.instructions
+  $('ownNote').value = p.note
+  save.disabled = true
+  const change = () => {
+    dirty = true
+    save.disabled = false
+  }
+  $('own').oninput = $('ownNote').oninput = change
+  const draw = () => {
+    const rows = files.map((f) => {
+      const row = el('div', 'ownFile' + (f.missing ? ' missing' : ''), icon('FileText') + '<span title="' + esc(f.path) + '">' + esc(f.name) + '</span><small>' + (f.missing ? 'Not found' : size(f.size)) + '</small>')
+      row.append(
+        mini('X', 'Take ' + f.name + ' out of the project', () => {
+          files = files.filter((x) => x !== f)
+          change()
+          draw()
+        }),
+      )
+      return row
+    })
+    const add = btn(files.length ? 'Add more files' : 'Add files', 'Plus', async () => {
+      try {
+        const chosen = await api.projectSettings({ action: 'files', folder: p.folder })
+        const have = new Set(files.map((f) => f.path.toLowerCase())),
+          fresh = chosen.filter((f) => !have.has(f.path.toLowerCase()))
+        if (!fresh.length) return
+        files = [...files, ...fresh].slice(0, p.limits.files)
+        change()
+        draw()
+      } catch (e) {
+        toast(err(e))
+      }
+    })
+    $('ownFiles').replaceChildren(...rows, add)
+  }
+  draw()
+}
+api.onProject((id) => projectPanel(id))
 function notificationPanel() {
   const keys = ['alerts', 'answers', 'approvals', 'errors', 'alertSound']
   modal(
     'Notifications',
     '<div class="alertRows">' +
       toggle('alerts', 'Desktop notifications', conf.alerts) +
-      '<p>Windows can show a banner and flash the taskbar. Alerts omit messages and file names.</p><div class="alertOptions">' +
+      '<p>Windows tells you when a reply is ready. Your messages are never shown in it.</p><div class="alertOptions">' +
       toggle('approvals', 'Permission needed', conf.approvals) +
       toggle('answers', 'Reply ready', conf.answers) +
       toggle('errors', 'Task failed', conf.errors) +
@@ -278,10 +322,10 @@ function notificationPanel() {
           if ($('testInfo'))
             $('testInfo').textContent =
               s === 'taskbar'
-                ? 'Windows banners are unavailable here. The taskbar will still flash.'
+                ? 'Windows cannot show banners here. The taskbar will flash instead.'
                 : s === 'shown'
-                  ? 'Windows accepted the test. Check Do not disturb if no banner appears.'
-                  : 'Sent to Windows. Banner visibility depends on Windows settings.'
+                  ? 'Test sent. If nothing appears, check Do not disturb in Windows.'
+                  : 'Test sent. Windows settings decide whether it appears.'
         } catch (e) {
           toast(err(e))
         } finally {
@@ -315,7 +359,7 @@ async function manageModels() {
           esc(r.base) +
           '</b><small>' +
           esc((r.size / 2 ** 30).toFixed(2)) +
-          ' GiB · ' +
+          ' GB · ' +
           esc(r.installed ? r.hint : 'File missing') +
           '</small></span><input aria-label="' +
           esc(r.base) +
@@ -330,10 +374,10 @@ async function manageModels() {
       .join('')
     modal(
       'Manage models',
-      '<div class="alertRows"><p>Choose the names shown in FinalCommand. Names stay on this drive. Clearing a name restores its default.</p><div>' +
+      '<div class="alertRows"><p>Give a model any name you like. An empty name brings back the original one.</p><div>' +
         form +
-        '</div><small>To add a model, place one trusted GGUF in the models folder. New models start in text Chat. Work, vision and reasoning require a compatible profile.</small><small id="fcNameStatus" role="status">' +
-        esc(error || (!rows.length ? 'No registered models.' : '')) +
+        '</div><small>To add a model, choose its GGUF file.</small><small id="fcNameStatus" role="status">' +
+        esc(error || (!rows.length ? 'No models yet.' : '')) +
         '</small></div>',
       [
         btn('Back', null, panelPrefs),
@@ -341,12 +385,12 @@ async function manageModels() {
           const info = $('fcNameStatus'),
             buttons = [...$('actions').children]
           if (rows.some((r, i) => $('fcName' + i).value !== r.label)) {
-            info.textContent = 'Save or discard name changes before adding a file.'
+            info.textContent = 'Save the names first, then add a file.'
             return
           }
           buttons.forEach((b) => (b.disabled = true))
           info.textContent =
-            'Checking the file and calculating its checksum. Large files may take several minutes.'
+            'Checking the file. This can take a few minutes.'
           try {
             const name = await api.addModel()
             if (info.isConnected && $('dialog').open) {
@@ -393,8 +437,42 @@ async function manageModels() {
 }
 function panelPrefs() {
   modal(
-    'Local model settings',
+    'Model and device',
     '<div class="readout" id="details"></div><button id="fcModels" type="button">Manage models</button><div class="grid">' +
+      field(
+        'idle',
+        'Unload when unused for',
+        [
+          [0, 'Never'],
+          [2, '2 minutes'],
+          [5, '5 minutes'],
+          [10, '10 minutes'],
+          [20, '20 minutes'],
+          [60, '1 hour'],
+        ],
+        conf.idle,
+      ) +
+      '</div>' +
+      field(
+        'replyStyle',
+        'Reply style',
+        [
+          ['concise', 'Concise'],
+          ['standard', 'Standard'],
+          ['detailed', 'Detailed'],
+        ],
+        conf.replyStyle,
+      ) +
+      '<small>How much detail an answer should have.</small>' +
+      toggle('eco', 'Battery saving', conf.eco) +
+      toggle('autoLoad', 'Load the model at launch', conf.autoLoad) +
+      toggle('fullAccess', 'Start new chats with Full access (after a restart)', conf.fullAccess) +
+      toggle('clicks', 'Play a soft sound when you send', conf.clicks) +
+      '<label>Volume <span id="vol">' +
+      conf.volume +
+      '%</span><input id="f_volume" type="range" min="0" max="100" value="' +
+      conf.volume +
+      '"></label><details><summary>Advanced</summary><small>Auto picks what runs best on this PC. Your own choice stays until you close the app.</small><div id="numbers"></div><div class="grid">' +
       field(
         'backend',
         'Compute',
@@ -406,49 +484,15 @@ function panelPrefs() {
         ],
         conf.backend,
       ) +
-      field('threads', 'CPU threads', [[0, 'Auto'], 2, 4, 6, 8, 12, 16], conf.threads) +
-      field('margin', 'VRAM reserve (MiB)', [[0, 'Auto'], 512, 768, 1024, 1536, 2048], conf.margin) +
-      field(
-        'idle',
-        'Unload after',
-        [
-          [0, 'Never'],
-          [2, '2 minutes'],
-          [5, '5 minutes'],
-          [10, '10 minutes'],
-          [20, '20 minutes'],
-          [60, '1 hour'],
-        ],
-        conf.idle,
-      ) +
-      '</div><small>Auto checks available memory and battery status at launch. Manual model and hardware choices apply until you close the app.</small>' +
-      field(
-        'replyStyle',
-        'Reply style',
-        [
-          ['concise', 'Concise'],
-          ['standard', 'Standard'],
-          ['detailed', 'Detailed'],
-        ],
-        conf.replyStyle,
-      ) +
-      '<small>Standard includes a brief explanation. Choose Concise for the essentials or Detailed for more context.</small>' +
-      toggle('eco', 'Battery saving', conf.eco) +
-      toggle('autoLoad', 'Load the model at launch', conf.autoLoad) +
-      toggle('fullAccess', 'Start new chats with Full access (applies after a restart)', conf.fullAccess) +
-      toggle('clicks', 'Soft tap on requests and model changes', conf.clicks) +
-      '<label>Volume <span id="vol">' +
-      conf.volume +
-      '%</span><input id="f_volume" type="range" min="0" max="100" value="' +
-      conf.volume +
-      '"></label><details><summary>Sampling & output</summary><div class="grid">' +
-      field('max', 'Max reply tokens', [512, 1024, 2048, 4096], conf.max) +
+      field('threads', 'Processor threads', [[0, 'Auto'], 2, 4, 6, 8, 12, 16], conf.threads) +
+      field('margin', 'Graphics memory to keep free (MB)', [[0, 'Auto'], 512, 768, 1024, 1536, 2048], conf.margin) +
+      field('max', 'Longest reply (tokens)', [512, 1024, 2048, 4096], conf.max) +
       number('temp', 'Temperature', 0, 2, 0.01) +
       number('topP', 'Top P', 0.01, 1, 0.01) +
       number('topK', 'Top K', 1, 200, 1) +
       number('repeat', 'Repeat penalty', 0.5, 2, 0.01) +
-      number('seed', 'Seed (−1 random)', -1, 2147483647, 1) +
-      '</div></details><div id="menu"></div><small>Tools can access files and online services. Use trusted projects and plugins. Review each request.</small>',
+      number('seed', 'Seed (−1 is random)', -1, 2147483647, 1) +
+      '</div></details><div id="menu"></div>',
     [
       btn('Unload', 'Power', async () => {
         try {
@@ -457,8 +501,8 @@ function panelPrefs() {
         } catch (e) {
           toast(err(e))
         }
-      }),
-      btn('Recheck', 'RefreshCw', () => apply(true)),
+      }, 'softRed'),
+      btn('Reload model', 'RefreshCw', () => apply(true)),
       btn('Save', 'Check', () => apply(false), 'primary'),
     ],
   )
@@ -491,7 +535,7 @@ function panelPrefs() {
   )
   async function apply(reload) {
     try {
-      if (working) throw Error('Wait for this response to finish.')
+      if (working) throw Error('Please wait until this reply is finished.')
       const o = readFields(conf)
       hide()
       await api.change({ ...o, reload })
@@ -520,16 +564,19 @@ function update(s) {
     window.soundTime = Date.now()
   }
   previousCount = s.requests
+  window.modelName = alias
+  window.freeRam = s.ram
   const phase = s.error
     ? 'Retry'
     : s.compacting
-      ? 'Compacting'
+      ? 'Tidying up the chat'
       : working && state.loaded
-        ? 'Processing'
-        : state.phase
+        ? 'Working'
+        : /^(?:Idle|Sleeping)$/.test(state.phase) ? 'Unloaded' : state.phase
   $('status').innerHTML =
     '<b class="dot ' + (state.loaded ? 'live' : '') + '"></b><span>' + esc(phase) + '</span>'
   $('status').title = state.error || phase
+  $('status').dataset.away = String(phase === 'Unloaded')
   $('status').dataset.ready = String(phase === 'Ready')
   document.body.classList.toggle('starting', !s.online)
   if (s.online) window.opening.leave()
@@ -542,8 +589,11 @@ function update(s) {
   if (state.error && before.error !== state.error) toast(state.error)
   const d = $('details'),
     h = state.hardware
+  $('areas').dataset.area = s.area
+  document.body.dataset.area = s.area
+  for (const b of $('areas').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.area === s.area))
   if (d && !s.catalog?.length) {
-    d.textContent = 'No model is available. Use Manage models to add a GGUF.'
+    d.textContent = 'There is no model yet. Add one in Manage models.'
     return
   }
   if (d && state.error) {
@@ -557,38 +607,62 @@ function update(s) {
       ' · ' +
       esc(alias || 'Auto') +
       '</b><small>' +
-      esc(state.notice || state.reason || 'Auto checks this device before each load') +
-      '<br>' +
-      esc(h?.gpu?.name || h?.cpu || 'Device') +
-      ' · ' +
-      (s.ram / 1024).toFixed(1) +
-      ' GiB RAM free<br>' +
-      esc(state.backend?.toUpperCase() || 'Auto') +
-      (state.layers ? ' · ' + esc(state.layers) + ' GPU layers' : '') +
-      ' · ' +
-      (state.loaded ? state.ctx : conf.ctx).toLocaleString() +
-      ' context · ' +
-      (state.threads || 'Auto') +
-      ' threads' +
-      (state.loaded && state.vision ? ' · Vision active' : '') +
-      (state.loaded && Number.isFinite(state.liveFree)
-        ? '<br>' +
-          (state.liveFree / 1024).toFixed(1) +
-          ' GiB VRAM free · ' +
-          (state.resize ? 'Adjusting on next message' : 'Adaptive context')
-        : '') +
+      esc(state.notice || (state.loaded ? 'Runs on the ' + (state.backend === 'cpu' ? 'processor' : 'graphics card') + '.' : 'Loads with your next message.')) +
       '</small>'
+  if ($('numbers'))
+    $('numbers').innerHTML = [
+      ['Device', h?.gpu?.name || h?.cpu],
+      ['Engine', state.backend?.toUpperCase()],
+      ['Chat length', state.loaded && Number(state.ctx).toLocaleString() + ' tokens'],
+      ['Graphics layers', state.layers],
+      ['Free graphics memory', state.loaded && Number.isFinite(state.liveFree) && (state.liveFree / 1024).toFixed(1) + ' GB'],
+      ['Free memory', (s.ram / 1024).toFixed(1) + ' GB'],
+      ['Chosen because', state.reason],
+    ]
+      .filter((r) => r[1])
+      .map(([a, b]) => '<p><span>' + a + '</span><span>' + esc(b) + '</span></p>')
+      .join('')
 }
 $('moreBtn').innerHTML =
   '<svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="4.5" cy="10" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="15.5" cy="10" r="1.4"/></svg>'
 $('close').innerHTML = icon('X')
 
-$('status').onclick = panelPrefs
+for (const b of $('areas').querySelectorAll('button')) b.onclick = () => api.area(b.dataset.area)
+$('findBtn').querySelector('b').innerHTML = icon('Search')
+$('findBtn').onclick = () => api.find()
+addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k' && !$('dialog').open) {
+    e.preventDefault()
+    api.find()
+  }
+})
+// What the model is doing, in a small card. Everything that can be changed is one click further.
+$('status').onclick = () => {
+  if (!$('splash').classList.contains('ready')) return panelPrefs()
+  const rows = [
+    ['Model', window.modelName || 'Chosen for this device'],
+    ['State', state.error || $('status').title],
+    ['Runs on', state.loaded ? (state.backend === 'cpu' ? 'Processor' : 'Graphics card') : ''],
+  ].filter((r) => r[1])
+  const away = !state.loaded && /^(?:Unloaded|Idle|Sleeping)$/.test(state.phase || '')
+  api.card({ title: 'Model', rows, note: away ? 'The model loads when you write your next message.' : '', right: Math.round(innerWidth - $('status').getBoundingClientRect().right), live: !!state.loaded, actions: [
+      ...(state.loaded ? [{ id: 'unload', label: working ? 'Unload model after this reply' : 'Unload model', symbol: 'power', off: !!working, red: true }] : away ? [{ id: 'load', label: 'Load model', symbol: 'power' }] : []),
+      { id: 'device', label: 'Model and device settings', symbol: 'gear' },
+    ] })
+}
+async function switchModel(what) {
+  try {
+    if ((what === 'load') === !!state.loaded) return toast(what === 'load' ? 'The model is already loaded.' : 'The model is already unloaded.')
+    await api[what]()
+    if (what === 'unload') toast('Model unloaded. It loads again with your next message.')
+  } catch (e) {
+    toast(err(e))
+  }
+}
 // Everything that is not needed all the time is in one menu. The chat page draws it, since it lies over this bar.
 const more = {
   tools: ['Tools', 'Documents, research, code and more', 'work', () => toolbox()],
   editor: ['Open in VS Code', 'The folder of this project', 'code', () => openEditor()],
-  project: ['New project', 'Choose a folder to work in', 'folder', () => showProjects()],
   connections: ['Connections', '', 'link', () => window.showConnections()],
   stats: ['Stats', 'Your use of this app so far', 'chart', () => window.showStats()],
   settings: ['Settings', 'Look, model, memory and storage', 'gear', () => api.preferences()],
@@ -602,7 +676,8 @@ $('moreBtn').onclick = () => {
     }),
   )
 }
-api.onMore((id) => more[id]?.[3]())
+const direct = { project: () => showProjects(), unload: () => switchModel('unload'), load: () => switchModel('load'), projectOwn: () => projectPanel(), device: () => panelPrefs(), browser: () => $('browserBtn').click(), changes: () => $('changesBtn').click(), models: () => manageModels(), research: () => webPanel(), library: () => showLibrary(), reports: () => exportPanel(), sources: () => sourcePanel(), github: () => githubPanel('home'), storage: () => storagePanel(), notifications: () => notificationPanel() }
+api.onMore((id) => (more[id]?.[3] || direct[id])?.())
 // A picture of the chat stays behind a dialog, so the window never turns black.
 api.onBehind((s) => {
   const back = $('behind')
@@ -653,13 +728,18 @@ $('dialog').addEventListener('close', updateOverlay)
 window.addEventListener('unhandledrejection', (e) => toast(err(e.reason)))
 api.onStatus(update)
 api.init()
-function toast(t) {
-  const parent = $('dialog').open ? $('dialog') : document.querySelector('header')
-  parent.append($('toast'))
-  $('toast').textContent = t
-  $('toast').hidden = false
+async function toast(t) {
+  if (!$('dialog').open && (await api.say(String(t)).catch(() => false))) return
+  const n = $('toast')
+  ;($('dialog').open ? $('dialog') : document.body).append(n)
+  n.textContent = t
+  n.classList.remove('leave')
+  n.hidden = false
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => ($('toast').hidden = true), 4300)
+  toastTimer = setTimeout(() => {
+    n.classList.add('leave')
+    toastTimer = setTimeout(() => (n.hidden = true), 260)
+  }, 4300)
 }
 
 function el(tag, cls, html) {
@@ -872,41 +952,41 @@ function toolbox() {
   if (block()) return
   modal(
     'Tools',
-    '<div id="toolList"></div><small>Ask directly in Work or choose a tool here. GitHub and web research use the internet.</small>',
+    '<div id="toolList"></div><small>In Work you can simply ask. Or choose a tool here.</small>',
   )
   const tools = $('toolList')
   for (const [title, subtitle, ico, fn] of [
-    ['Work tools', 'View tools available in this chat', 'ListFilter', showLibrary],
-    ['Text utilities', 'Check logs, timestamps, hashes and JSON', 'FlaskConical', () => localLab()],
+    ['Work tools', 'See everything Work can use', 'ListFilter', showLibrary],
+    ['Text utilities', 'Work with logs, dates and JSON', 'FlaskConical', () => localLab()],
     [
       'Connections',
-      'View live account and plugin status',
+      'See which accounts are connected',
       'SlidersHorizontal',
       () => window.showConnections(),
     ],
-    ['GitHub', 'Sign in, clone, review changes and push', 'GitBranch', () => githubPanel()],
-    ['Project search', 'Find excerpts with file, line and PDF citations', 'TextSearch', () => sourcePanel()],
-    ['Code map', 'Browse functions, classes and imports by file', 'GitBranch', () => sourcePanel('map')],
+    ['GitHub', 'Your repositories, changes and pull requests', 'GitBranch', () => githubPanel()],
+    ['Project search', 'Find a passage in the project’s files', 'TextSearch', () => sourcePanel()],
+    ['Code map', 'See how the code is built up', 'GitBranch', () => sourcePanel('map')],
     [
       'Inspect a local file',
-      'Read documents, check tables and code, or transcribe audio',
+      'Read a document, table, code or recording',
       'TextSearch',
       localFilesPanel,
     ],
-    ['Save from chat', 'Excel, charts, code, email drafts, calendar events and text', 'FileText', filePanel],
-    ['Export report', 'Review a draft and save a new Word document or PDF', 'FileText', exportPanel],
+    ['Save from chat', 'Turn an answer into a file, email or event', 'FileText', filePanel],
+    ['Export report', 'Save an answer as Word or PDF', 'FileText', exportPanel],
     ['Security coursework', 'Start a report, code review or security analysis', 'FlaskConical', studies],
-    ['Read a PDF', 'Select text or attach a page for visual analysis', 'FileText', () => readPdf()],
-    ['Log review', 'Count events or redact common sensitive fields', 'TextSearch', logs],
+    ['Read a PDF', 'Read a PDF and take pages into the chat', 'FileText', () => readPdf()],
+    ['Log review', 'Count events or hide private data', 'TextSearch', logs],
     [
       'Web & research',
-      'Browse public pages, Wikipedia and research papers',
+      'Search pages, Wikipedia and papers',
       'BookOpen',
       () => webPanel('web'),
     ],
-    ['Read a page', 'Save text from a public HTTPS page', 'FileText', () => webPanel('read')],
-    ['Compare text', 'Inspect changes between two files or snippets', 'GitBranch', () => localPanel(true)],
-    ['Format JSON', 'Check and indent a JSON document locally', 'ListFilter', () => localPanel(false)],
+    ['Read a page', 'Take the text of a web page', 'FileText', () => webPanel('read')],
+    ['Compare text', 'See what differs between two texts', 'GitBranch', () => localPanel(true)],
+    ['Format JSON', 'Check JSON and make it readable', 'ListFilter', () => localPanel(false)],
   ]) {
     const b = el(
       'button',
@@ -923,8 +1003,8 @@ function localPanel(diff) {
     diff ? 'Compare text' : 'Format JSON',
     '<small>Runs on this PC. ' +
       (diff
-        ? 'Paste both versions, up to 100,000 characters each.'
-        : 'Uses standard JavaScript JSON parsing. Very large numbers can round and duplicate keys can merge.') +
+        ? 'Paste both versions.'
+        : 'Very large numbers can be rounded.') +
       '</small><div class="' +
       (diff ? 'grid' : '') +
       '"><label>' +
@@ -945,7 +1025,7 @@ function localPanel(diff) {
             let out
             if (diff) {
               const parts = window.compareLines(left, $('right').value, { timeout: 800, maxEditLength: 2000 })
-              if (!parts) throw Error('The comparison is too large. Compare a smaller section.')
+              if (!parts) throw Error('These texts are too long. Please compare a smaller part.')
               out = parts
                 .map((p) =>
                   (p.value.endsWith('\n') ? p.value : p.value + '\n').replace(
@@ -955,7 +1035,7 @@ function localPanel(diff) {
                 )
                 .join('')
             } else out = JSON.stringify(JSON.parse(left), null, 2)
-            if (!out.trim()) throw Error('Enter some text first.')
+            if (!out.trim()) throw Error('Please enter some text first.')
             const pre = el('pre', '', '')
             pre.textContent = out
             result.append(
@@ -988,16 +1068,16 @@ function webPanel(mode = 'web', initial = '', history = [], saved = null, auto =
       (readingPage ? 'https://…' : 'Enter a search') +
       '"></label><small>' +
       (readingPage
-        ? 'Reads public text without cookies. To ask about a page, you can also paste its link in Work.'
+        ? 'Reads the text of a public page. You can also paste a link in Work.'
         : mode === 'web'
-          ? 'Search public pages using DuckDuckGo. Choose a result to read it here.'
+          ? 'Search the web with DuckDuckGo and read the results here.'
           : browser
-            ? 'Opens DuckDuckGo in your browser. Use Read page to bring a selected result into chat.'
+            ? 'Opens the search in your own browser.'
             : 'Sends only the query to ' +
               (mode === 'wiki'
                 ? 'Wikipedia.'
-                : 'Crossref. Results are citation metadata, not full papers.')) +
-      ' Keep private links and secrets out of searches.</small><div id="results"></div>',
+                : 'Crossref. You see the details of a paper, not its full text.')) +
+      ' Please leave private information out of a search.</small><div id="results"></div>',
     [
       btn(history.length ? 'Previous page' : 'Back', '', () => {
         if (!history.length) return toolbox()
@@ -1036,7 +1116,7 @@ function webPanel(mode = 'web', initial = '', history = [], saved = null, auto =
     const q = input.value.trim()
     if (!q) return input.focus()
     if (!api.source) {
-      results.textContent = 'Use the FinalCommand desktop app for online sources.'
+      results.textContent = 'Online sources need the FinalCommand app.'
       return
     }
     go.disabled = true
@@ -1141,7 +1221,7 @@ async function openEditor() {
 }
 
 function renderDiffHtml(raw) {
-  if (!raw || !raw.trim()) return '<div class="fc-diff-empty">No unstaged diff to preview.</div>'
+  if (!raw || !raw.trim()) return '<div class="fc-diff-empty">Nothing to show for this file.</div>'
   return raw
     .split(/\r?\n/)
     .slice(0, 450)
@@ -1162,7 +1242,7 @@ function renderDiffHtml(raw) {
 
 async function openChangesPanel(selectedFile = '') {
   if (!$('splash').classList.contains('ready')) return toast('Please wait for the app to open.')
-  modal('Workspace Diff', '<small>Scanning working tree…</small>', [btn('Close', null, hide)])
+  modal('Changes', '<small>Looking for changes…</small>', [btn('Close', null, hide)])
   try {
     const info = await api.changesSummary()
     const badge = $('changesBadge')
@@ -1173,14 +1253,14 @@ async function openChangesPanel(selectedFile = '') {
     }
     const quickBar =
       '<div class="fc-quick-row">' +
-      '<span class="fc-branch-pill">' + esc(info.isRepo ? (info.branch || 'HEAD') : 'Not a Git repo') + '</span>' +
+      '<span class="fc-branch-pill">' + esc(info.isRepo ? (info.branch || 'HEAD') : 'No history yet') + '</span>' +
       '<span class="fc-folder-lbl" title="' + esc(info.folder || '') + '">' + esc(info.title || '') + '</span>' +
       '</div>'
     let listHtml = ''
     if (!info.isRepo) {
-      listHtml = '<p class="fc-diff-empty">This project folder is not initialized as a Git repository yet. You can open it directly in VS Code or Terminal below.</p>'
+      listHtml = '<p class="fc-diff-empty">This project does not keep a history of changes yet. You can start one in GitHub.</p>'
     } else if (!info.files.length) {
-      listHtml = '<p class="fc-diff-empty">Working tree is clean. No uncommitted changes.</p>'
+      listHtml = '<p class="fc-diff-empty">No changes. Everything is saved.</p>'
     } else {
       listHtml =
         '<div class="fc-chg-list">' +
@@ -1215,7 +1295,7 @@ async function openChangesPanel(selectedFile = '') {
         ? '<div class="fc-commit-row"><input id="fcCommitMsg" placeholder="Commit message…" autocomplete="off"><button type="button" id="fcDoCommit" class="primary">Commit</button><button type="button" id="fcDoPush">Push</button></div>'
         : ''
     modal(
-      'Workspace Diff',
+      'Changes',
       '<div class="fc-changes-wrap">' +
         quickBar +
         listHtml +
@@ -1265,7 +1345,7 @@ async function openChangesPanel(selectedFile = '') {
         for (const r2 of $('panel').querySelectorAll('.fc-chg-row')) r2.classList.toggle('active', r2 === row)
         const box = $('fcDiffBox')
         if (box) {
-          box.innerHTML = '<div class="fc-diff-empty">Loading diff…</div>'
+          box.innerHTML = '<div class="fc-diff-empty">Loading…</div>'
           const d = await api.changesDiff(f).catch(() => ({ diff: '' }))
           box.innerHTML = renderDiffHtml(d.diff)
         }
@@ -1275,11 +1355,11 @@ async function openChangesPanel(selectedFile = '') {
     if (cBtn) {
       cBtn.onclick = async () => {
         const msg = ($('fcCommitMsg')?.value || '').trim()
-        if (!msg) return toast('Enter a commit message first.')
+        if (!msg) return toast('Please describe the change first.')
         cBtn.disabled = true
         try {
           const r = await api.changesAction({ op: 'commit', message: msg })
-          toast(r.exitCode === 0 ? 'Committed changes' : r.stderr || 'Commit failed')
+          toast(r.exitCode === 0 ? 'Changes saved' : r.stderr || 'Could not save the changes')
           openChangesPanel('')
         } catch (ex) {
           toast(err(ex))
@@ -1294,7 +1374,7 @@ async function openChangesPanel(selectedFile = '') {
         pBtn.disabled = true
         try {
           const r = await api.changesAction({ op: 'push' })
-          toast(r.exitCode === 0 ? 'Pushed to origin' : r.stderr || 'Push failed')
+          toast(r.exitCode === 0 ? 'Uploaded' : r.stderr || 'Could not upload')
         } catch (ex) {
           toast(err(ex))
         } finally {

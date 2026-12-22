@@ -63,6 +63,13 @@ const wanted = (messages, turn) => {
   if (turn) turn.wanted = { said, files }
   return files
 }
+function elsewhere(said, folder) {
+  const lost = /(?:cannot (?:read|open|find)|no such file[^"'\n]*?|not found:?|does not exist:?)\s*\\*["']([^"'\n]+?)\\*["']/i.exec(said)?.[1]
+  if (!lost || !/not found|no such file|does not exist|cannot find/i.test(said)) return ''
+  const at = require('./file-place.cjs').all(folder, path.basename(lost.replace(/\\+/g, '/')))
+  if (!at.length) return ''
+  return `\nIt is not in that folder. ${at.length > 1 ? 'Files with this name' : 'The file with this name'} in the project: ${at.slice(0, 4).map((x) => path.relative(folder, x).replaceAll('\\', '/')).join(', ')}. Use ${at.length > 1 ? 'the right one' : 'this path'}.`
+}
 const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
 
 // How many rows of a typed table repeat what a result has shown. 0 for short ones and for the model's own ideas.
@@ -181,7 +188,7 @@ function annotate(messages, turn, folder) {
   let lists = [], data = false, changed = false
   const before = []
   const goals = wanted(messages, turn), saved = turn ? (turn.savedFiles ??= new Set()) : new Set(), pieces = new Map()
-  let since = 0
+  let since = 0, runs = []
   const words = turn ? (turn.words ??= new Set()) : new Set(), learned = turn ? (turn.learned ??= new WeakSet()) : new WeakSet()
   const ask = text(messages.findLast(person) || {})
   const lost = turn ? (turn.lost ??= new Set()) : new Set(), told = turn ? (turn.toldLost ??= new Set()) : new Set()
@@ -198,7 +205,7 @@ function annotate(messages, turn, folder) {
   // In a long request, only what it says about this file counts.
   const free = (file) => FREE.test(ask.length < 1500 ? ask : require('./long-check.cjs').about(require('./long-check.cjs').original(ask), file).join('\n'))
   const out = messages.map((m) => {
-    if (person(m)) (lists = []), (since = 0), pieces.clear()
+    if (person(m)) (lists = []), (since = 0), (runs = []), pieces.clear()
     if (m.role === 'assistant') {
       // What a script holds was typed by the model, so it proves nothing. Its output does.
       return m
@@ -284,6 +291,11 @@ function annotate(messages, turn, folder) {
       data = true
     }
     // Said before the script is repaired, not only once its result is saved.
+    if (f?.name === 'run_python') {
+      runs.push(said)
+      const change = require('./script-change.cjs')
+      if (!notes.has(m.tool_call_id)) note += change.stillEmpty(runs) + change.hint(String(input.code || ''), said, whole())
+    }
     if (f?.name === 'run_python' && !notes.has(m.tool_call_id)) note += gaps.credited(turn, input, before, folder)
     if (f && !bad) {
       gaps.answers(turn, f.name, said)
@@ -319,6 +331,8 @@ function annotate(messages, turn, folder) {
         if (less) note += `\nNot all of it? ${base(file)} ${cover.says(less)}. If the request leaves these out on purpose, go on. If not, they were lost on the way${/Typed by hand/.test(note) ? '.' : ': write the file again with run_python from the source, so that no row is copied by hand.'}`
       }
     }
+    // "Not found" where the same file lies one folder further: say where, or the model asks again and again.
+    if (f && bad && folder && !notes.has(m.tool_call_id) && /^(?:read|edit|read_document|read_image|inspect_table|doc_analytics|convert_document|inspect_local)$/.test(f.name)) note += elsewhere(said, folder)
     if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + gaps.circles(turn, f.name, input, said, goals, goals.filter((g) => !saved.has(g))) + (bad ? '' : gaps.later(turn, messages, f.name, said) + gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder))
     if (f && !bad) {
       const args = String(f.arguments || '').replace(/\\+/g, '/').toLowerCase()

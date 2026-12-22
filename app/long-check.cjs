@@ -58,8 +58,8 @@ function facts(file, parts, { ask, folder, turn, messages, value = '' }) {
   // "All done" in a report about files that are not there.
   if (value && /\.(?:md|txt|docx|html?)$/i.test(file)) {
     const intel = require('./harness-intel.cjs')
-    const gone = [...intel.requestedFiles(ask), ...intel.requestedFolders(ask)].filter((f) => path.resolve(folder, f) !== path.resolve(file) && !fs.existsSync(path.resolve(folder, f)))
-    const bad = intel.requestedFiles(ask).filter((f) => path.resolve(folder, f) !== path.resolve(file)).map((f) => [f, wrong.defects(path.resolve(folder, f), { about: about0(ask, f), asked: ask })]).filter(([, x]) => x.length)
+    const gone = [...intel.requestedFiles(ask), ...intel.requestedFolders(ask)].filter((f) => path.resolve(folder, f) !== path.resolve(file) && !require('./file-place.cjs').there(folder, f, turn?.at))
+    const bad = intel.requestedFiles(ask).filter((f) => path.resolve(folder, f) !== path.resolve(file)).map((f) => [f, wrong.defects(require('./file-place.cjs').place(folder, f, turn?.at), { about: about0(ask, f), asked: ask })]).filter(([, x]) => x.length)
     if (/\b(?:check|status|report|summary|done|finished|complete\w*|open)\b/i.test(about) && (gone.length || bad.length)) out.push(`The real state right now: ${gone.length ? `these do not exist: ${wrong.few(gone, 8)}. ` : ''}${bad.length ? `These are not in order: ${bad.slice(0, 6).map(([f, x]) => `${f} ${x[0]}`).join('; ')}. ` : ''}If this file calls them done, that is not true, so say there what is open.`)
   }
   return out.length ? '\n' + out.join('\n') : ''

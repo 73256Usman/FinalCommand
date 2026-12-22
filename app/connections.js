@@ -3,15 +3,15 @@
   const labels = {
     in: 'Connected',
     out: 'Sign in on this PC',
-    unknown: 'Couldn’t verify account',
+    unknown: 'Could not check the account',
     checking: 'Checking this PC…',
     connected: 'Connected',
     connecting: 'Connecting…',
-    'waiting-credentials': 'Credentials needed',
+    'waiting-credentials': 'Sign in needed',
     'waiting-authorization': 'Sign in on this PC',
     failed: 'Connection failed',
     running: 'Running',
-    enabled: 'Enabled · Access unverified',
+    enabled: 'On, not checked yet',
     disconnected: 'Disconnected',
   }
   const assets = {
@@ -87,7 +87,7 @@
   function showLinks() {
     modal(
       'Connections',
-      '<div id="linkList"></div><small>Green means the account or server is connected. A running plugin may still need a sign-in.</small>',
+      '<div id="linkList"></div><small>Green means connected.</small>',
       [
         btn('Refresh', null, () => api.integrations('refresh')),
         btn('Plugins', null, () => open({ kind: 'plugin' })),
@@ -152,7 +152,7 @@ async function localLab() {
       'Text utilities',
       '<small>' +
         catalog.length +
-        ' utilities run on this PC without a model or an account.</small><div id="labCatalog"></div>',
+        ' tools that run on this PC.</small><div id="labCatalog"></div>',
       [btn('All Work tools', 'ListFilter', showLibrary), btn('Done', 'Check', hide, 'primary')],
     )
     for (const t of catalog) {
@@ -187,7 +187,7 @@ async function localLab() {
         }),
         btn('Copy result', 'Copy', () => {
           if (!$('labOutput').hidden) copy($('labOutput').textContent)
-          else toast('Run the tool first.')
+          else toast('Please run the tool first.')
         }),
         btn(
           'Run',
@@ -195,7 +195,7 @@ async function localLab() {
           async () => {
             const field = $('labInput'),
               result = $('labOutput')
-            if (!field.value) return toast('Paste text or choose Example first.')
+            if (!field.value) return toast('Paste some text or choose Example.')
             try {
               let v = await api.localLab(t.id, field.value)
               if (['text_stats', 'json_check', 'jsonl_check', 'log_counts', 'frequencies'].includes(t.id))

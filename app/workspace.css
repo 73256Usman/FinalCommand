@@ -335,21 +335,28 @@
 .fc-level small {
   margin: 11px 0 5px;
 }
-#fc-notice {
+/* One look and one way of moving for every small message, the page's own and the app's. */
+#fc-notice,
+.Qxl3iq_toast {
   position: fixed;
   pointer-events: none;
-  top: 12px;
+  top: 66px !important;
   left: 50%;
   transform: translateX(-50%);
   z-index: 23000;
-  max-width: min(88vw, 480px);
-  background: #27272afa;
-  color: #f5f5f6;
-  border: 1px solid #ffffff22;
-  box-shadow: 0 6px 22px #0003;
-  border-radius: 12px;
-  padding: 10px 15px;
-  font: 13px/1.4 'Segoe UI';
+  width: max-content;
+  max-width: min(88vw, 520px) !important;
+  background: #202021 !important;
+  color: #f5f5f6 !important;
+  border: 1px solid #404042;
+  box-shadow: 0 12px 34px #0007 !important;
+  border-radius: 12px !important;
+  padding: 11px 17px !important;
+  font: 500 13px/1.45 'Segoe UI' !important;
+  text-align: center;
+}
+#fc-notice[hidden] {
+  display: none;
 }
 .fc-nav {
   padding: 10px 12px;
@@ -504,24 +511,23 @@ body:not([data-ds-dark-theme]) .fc-pop {
 .fc-memory:hover {
   background: #ffffff10;
 }
-#fc-notice {
-  border-radius: 999px;
-  font-size: 12.5px;
-  padding: 8px 15px;
-  font-weight: 500;
-}
 @media (prefers-reduced-motion: no-preference) {
   #fc-notice.arrive {
-    animation: fcTopNotice var(--fc-smooth) var(--fc-in);
+    animation: fcTopNotice var(--fc-slow) var(--fc-in);
+  }
+  #fc-notice.leave {
+    animation: fcTopNoticeOut var(--fc-smooth) var(--fc-out) forwards;
   }
   @keyframes fcTopNotice {
     from {
       opacity: 0;
-      transform: translate(-50%, -8px);
+      transform: translate(-50%, -18px) scale(0.97);
     }
+  }
+  @keyframes fcTopNoticeOut {
     to {
-      opacity: 1;
-      transform: translate(-50%, 0);
+      opacity: 0;
+      transform: translate(-50%, -10px) scale(0.98);
     }
   }
 }
@@ -929,4 +935,213 @@ html.fc-in .uV2eYG_card {
 .fc-menu {
   overflow: hidden auto;
   scrollbar-width: none;
+}
+
+/* One search over the living page. */
+.fc-find {
+  position: fixed;
+  inset: 0;
+  z-index: 20001;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 9vh 16px 16px;
+  background: #0a0a0b8c;
+  font-family: 'Segoe UI', sans-serif;
+}
+.fc-find > div {
+  width: min(620px, 100%);
+  max-height: 74vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 18px;
+  background: #1d1d1f;
+  border: 1px solid #ffffff1c;
+  box-shadow:
+    0 30px 90px #000a,
+    0 0 60px color-mix(in srgb, var(--fc-accent) 9%, transparent);
+  color: #ececee;
+}
+.fc-find input {
+  flex: none;
+  height: 56px;
+  padding: 0 20px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: 400 16px 'Segoe UI', sans-serif;
+  border-bottom: 1px solid #ffffff14;
+}
+.fc-find input::placeholder {
+  color: #85858d;
+}
+#fc-found {
+  overflow: auto;
+  padding: 6px 8px 10px;
+  scrollbar-width: thin;
+}
+#fc-found small {
+  display: block;
+  padding: 11px 12px 5px;
+  font-size: 11.5px;
+  color: #8b8b94;
+}
+#fc-found p {
+  margin: 0;
+  padding: 26px 12px;
+  text-align: center;
+  font-size: 13.5px;
+  color: #9a9aa3;
+}
+#fc-found [role='option'] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 14px;
+  color: #d4d4d9;
+}
+#fc-found [role='option'] svg {
+  flex: none;
+  opacity: 0.7;
+}
+#fc-found [role='option'] span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#fc-found [role='option'] b {
+  font-weight: 650;
+  color: #fff;
+}
+#fc-found [role='option'] em {
+  flex: none;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: normal;
+  font-size: 12px;
+  color: #85858d;
+}
+#fc-found [aria-selected='true'] {
+  background: #ffffff12;
+  color: #fff;
+}
+.fc-switch {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.fc-switch[hidden] {
+  display: none;
+}
+.fc-card {
+  width: 300px;
+}
+.fc-card p {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: #ececee;
+}
+.fc-card p span:first-child {
+  flex: none;
+  color: #9a9aa3;
+}
+.fc-card p span:last-child {
+  text-align: right;
+}
+.fc-card small {
+  display: block;
+  padding: 2px 10px 8px;
+  color: #9a9aa3;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.fc-card .fc-option:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.fc-card :not(.fc-option) + .fc-option {
+  margin-top: 6px;
+}
+[data-fc-said] {
+  display: none !important;
+}
+body:not([data-ds-dark-theme]) .fc-find > div {
+  background: #fff;
+  color: #1c1c1f;
+  border-color: #0000001a;
+}
+body:not([data-ds-dark-theme]) #fc-found :is([role='option'], b) {
+  color: #2b2b2f;
+}
+body:not([data-ds-dark-theme]) #fc-found [aria-selected='true'] {
+  background: #0000000d;
+}
+body:not([data-ds-dark-theme]) .fc-card p {
+  color: #1c1c1f;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fc-find {
+    animation: fcFadeIn var(--fc-quick) linear;
+  }
+  .fc-find > div {
+    animation: fcDialogIn var(--fc-smooth) var(--fc-in);
+  }
+  .fc-find.fc-leaving {
+    opacity: 0;
+    transition: opacity var(--fc-quick) linear;
+    pointer-events: none;
+  }
+}
+
+/* A finished group of steps gets a check mark that draws itself. */
+[data-process-activity]::after {
+  content: '';
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-left: 7px;
+  align-self: center;
+  background: var(--fc-accent);
+  opacity: 0.75;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 13l5.5 5.5L20 7'/%3E%3C/svg%3E") center / contain no-repeat;
+  clip-path: inset(0 100% 0 0);
+}
+[data-process-activity][data-closed='true']::after {
+  clip-path: inset(0);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-process-activity]::after {
+    transition: clip-path var(--fc-smooth) var(--fc-in) var(--fc-instant);
+  }
+}
+
+/* Unloading: a calm red. Nothing is lost by it, so the strong red stays with deleting. */
+.fc-card .fc-option.fc-soft-red:not(:disabled) {
+  color: #e59a9a;
+}
+.fc-card .fc-option.fc-soft-red:not(:disabled):hover {
+  background: rgb(229 154 154 / 11%);
+}
+body:not([data-ds-dark-theme]) .fc-card .fc-option.fc-soft-red:not(:disabled) {
+  color: #b23b3b;
+}
+body:not([data-ds-dark-theme]) :is(#fc-notice, .Qxl3iq_toast) {
+  background: #fff !important;
+  color: #1c1c1f !important;
+  border-color: #0000001a;
+  box-shadow: 0 12px 34px #0002 !important;
 }

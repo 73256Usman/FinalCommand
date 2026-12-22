@@ -4,6 +4,11 @@ const assert = require('node:assert/strict')
 const { nameOf } = require('../app/chat-title.cjs')
 const jobs = ['sort the invoices by date', 'compare both contracts and list the changes', 'translate the letter to french', 'build a small game about ants', 'explain how tides work']
 const openings = ['', 'please ', 'hey, can you please ', 'ok so could u ', 'i want you to ', 'Hello there! I need to ', 'In the folder march26 are the files of the month. ', 'inside the project folder there is a file sales.xlsx. ', 'also just ']
+// Things that are told first do not become the name, whatever they are about.
+const told = ['in the folder trip77 are photos of 5 people ', 'I have a file called depot.pdf in my downloads ', 'there is a big spreadsheet from the garage, ', 'my cousin sent me these papers. ', 'you know the list in this project? ']
+for (const t of told) for (const job of jobs.filter((j) => !/^explain/.test(j)))
+  assert.equal(nameOf(t + (/[,.?] $/.test(t) ? '' : 'can you ') + job).toLowerCase(), nameOf(job).toLowerCase(), t + job)
+console.log('PASS what is told first does not become the name')
 for (const job of jobs) {
   const plain = nameOf(job)
   assert.ok(plain.length >= 12 && plain[0] === job[0].toUpperCase(), plain)

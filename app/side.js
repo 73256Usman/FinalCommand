@@ -16,7 +16,7 @@
     <div class="sd-tabs"><div class="sd-list" role="tablist"></div><button class="sd-new" title="New tab">${I.plus}</button><span class="grow"></span><button class="sd-hide" title="Hide the browser">${I.hide}</button></div>
     <div class="sd-bar"><button data-do="back" title="Back">${I.back}</button><button data-do="forward" title="Forward">${I.forward}</button><button data-do="reload" title="Reload">${I.reload}</button><form><input aria-label="Address" placeholder="Search or type an address" spellcheck="false" autocomplete="off" /></form><button data-do="outside" title="Open in your own browser">${I.out}</button><i class="sd-line"></i></div>
     <div class="sd-code" hidden></div>
-    <div class="sd-empty"><h2>Where to?</h2><p>Type an address or a search above. FinalCommand uses these same tabs, so you can watch it work and take over at any time.</p></div>
+    <div class="sd-empty"><h2>Where to?</h2><p>Type an address or a search above. FinalCommand works in these same tabs, and you can take over at any time.</p></div>
     <div class="sd-files" aria-live="polite"></div>`
   document.body.append(side)
   const at = (q) => side.querySelector(q), list = at('.sd-list'), input = at('input')
@@ -92,7 +92,7 @@
     const empty = at('.sd-empty')
     empty.hidden = !!t?.url && !t.error
     if (t?.error) empty.innerHTML = `<h2>This page did not open</h2><p>${esc(t.error)}</p><p>Check the address and the connection, then reload.</p>`
-    else if (!t?.url) empty.innerHTML = '<h2>Where to?</h2><p>Type an address or a search above. FinalCommand uses these same tabs, so you can watch it work and take over at any time.</p>'
+    else if (!t?.url) empty.innerHTML = '<h2>Where to?</h2><p>Type an address or a search above. FinalCommand works in these same tabs, and you can take over at any time.</p>'
     const code = at('.sd-code')
     code.hidden = !s.code
     if (s.code) code.innerHTML = `<span>${esc(s.code.text)}</span>${s.code.value ? `<b>${esc(s.code.value)}</b>` : ''}`

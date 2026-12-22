@@ -122,13 +122,13 @@ function notice(messages, folder, said = '', turn = null) {
   const git = actions.uncommitted(said, actions.git(from.flatMap((m) => m.tool_calls || []), new Map(from.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))))
   return (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, done.changed.size || done.tried ? said : null)
 }
-const absent = (whole, folder) => [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)].filter((f) => !fs.existsSync(path.resolve(folder, f)))
+const absent = (whole, folder, since) => [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)].filter((f) => !require('./file-place.cjs').there(folder, f, since))
 // "All done" never stands alone when the app can see that a result is not in order.
 function still(ask, folder, turn, said) {
   if (!turn) return ''
   const wrong = require('./defects.cjs'), whole = require('./long-check.cjs').original(ask), out = []
   for (const f of intel.requestedFiles(whole).slice(0, 40)) {
-    const file = path.resolve(folder, f)
+    const file = require('./file-place.cjs').place(folder, f, turn.at)
     if (!fs.existsSync(file) || !written(file, turn.at)) continue
     const about = require('./long-check.cjs').about(whole, f).join('\n')
     const bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder), asked: whole })
@@ -138,7 +138,7 @@ function still(ask, folder, turn, said) {
   }
   // Something that was asked for and is not there. When the answer says so itself, it needs no second word.
   const told = (f) => String(said || '').split(/(?<=[.!?])\s+|\n+/).some((s) => s.toLowerCase().includes(path.basename(f).toLowerCase()) && /\b(?:not|no|never|missing|without|unable|fail\w*|skipped|open)\b|n['’]t\b/i.test(s))
-  if (said) for (const f of absent(whole, folder)) if (!told(f)) out.push(`${f} does not exist`)
+  if (said) for (const f of absent(whole, folder, turn.at)) if (!told(f)) out.push(`${f} does not exist`)
   return out.length ? `\n\n> **Checked by the app, still open:** ${out.slice(0, 6).join('. ')}${out.length > 6 ? `. And ${out.length - 6} more files` : ''}.` : ''
 }
 function written(file, since) {
@@ -179,12 +179,12 @@ function question(messages, folder, turn, said = '') {
   const named = [...new Set([...ask.matchAll(NAMED)].map((m) => m[1]))]
   if (tried)
     for (const f of [...named, ...intel.requestedFiles(ask)]) {
-      const file = path.resolve(folder, f)
+      const file = require('./file-place.cjs').place(folder, f, turn.at)
       // Only what this turn wrote. A source file next to its result confuses the check.
       if (!changed.has(file) && written(file, turn.at) && !/\.(?:py|js|cjs|mjs|ts)$/i.test(f)) changed.set(file, [])
     }
   // The clearest gap of all: a file the request names was never made.
-  const missing = ADVICE.test(ask) ? [] : intel.requestedFiles(ask).filter((f) => !fs.existsSync(path.resolve(folder, f)))
+  const missing = ADVICE.test(ask) ? [] : intel.requestedFiles(ask).filter((f) => !require('./file-place.cjs').there(folder, f, turn.at))
   if (missing.length) {
     const runs = new Set(messages.flatMap((m) => m.tool_calls || []).filter((c) => ['run_python', 'pwsh', 'bash'].includes(c.function?.name)).map((c) => c.id))
     const shown = messages.filter((m) => m.role === 'tool' && runs.has(m.tool_call_id)).map(text).at(-1) || ''
@@ -222,7 +222,7 @@ function question(messages, folder, turn, said = '') {
   // What is plainly wrong with a result: another kind of file than its name says, empty cells, lost formulas, typed numbers.
   if (!turn.defectsAsked) {
     const large = require('./long-check.cjs')
-    const files = [...new Set([...changed.keys(), ...intel.requestedFiles(ask).map((f) => path.resolve(folder, f))])].filter((f) => written(f, turn.at))
+    const files = [...new Set([...changed.keys(), ...intel.requestedFiles(ask).map((f) => require('./file-place.cjs').place(folder, f, turn.at))])].filter((f) => written(f, turn.at))
     const found = files.map((f) => [path.relative(folder, f), large.facts(f, [ask], { ask, folder, turn })]).filter((x) => x[1])
     if (found.length) {
       turn.defectsAsked = true
@@ -373,7 +373,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   const whole = large.original(ask)
   // In a long request the word "suggest" stands somewhere without meaning anything for the job.
   if (!large.isLong(whole) && ADVICE.test(ask)) return null
-  const missing = absent(whole, folder)
+  const missing = absent(whole, folder, turn.at)
   const since = body.messages.slice(start), failedGit = turn.toldGit ? [] : actions.git(since.flatMap((m) => m.tool_calls || []), new Map(since.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)])))
   if (failedGit.length && new RegExp(failedGit.map((x) => x.action === 'pr_create' ? 'pull request' : x.action === 'init' ? 'repositor' : x.action).join('|'), 'i').test(whole)) {
     turn.toldGit = true
@@ -531,4 +531,4 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   if (calls?.length) (turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
   return reply
 }
-module.exports = { early, ORDER, uses0, HOLD, story, resume, question, notice, explain, undoes, run }
+module.exports = { early, ORDER, uses0, HOLD, story, resume, question, still, notice, explain, undoes, run }
