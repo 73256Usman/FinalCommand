@@ -90,7 +90,7 @@ function handler(services) {
         return out
       } catch (e) {
         if (e.code === 'ENOENT' || e.code === 'ENOTDIR')
-          throw Error('Project file not found. Check the relative path. Put paths with spaces in quotes.')
+          throw Error((e.path ? require('node:path').basename(String(e.path)) + ' was not found' : 'That file was not found') + ' in this folder. Check the name and the path.')
         if (e instanceof SyntaxError)
           throw Error('That file or response was not valid. Check the format and retry.')
         if (e.code === 'EACCES' || e.code === 'EPERM') throw Error('File access was denied.')
