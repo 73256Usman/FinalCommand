@@ -2,7 +2,7 @@
 // Which settings this PC cannot run safely, each with a short reason. The same rules as a real start,
 // so what is grey would have failed, and what is not grey has room.
 const { plan, devices } = require('./engine.cjs')
-const MiB = 1048576
+const weights = require('./model-weights.cjs')
 const gib = (mib) => (mib / 1024).toFixed(1) + ' GB'
 
 let ways = null
@@ -23,11 +23,13 @@ function models(h, options, files) {
   for (const m of files) {
     try {
       plan(h, { ...options, quant: m.id }, files)
-    } catch {
+    } catch (e) {
       const total = h.totalRam + (h.gpu && !h.gpu.shared ? h.gpu.total : 0)
       no[m.id] =
-        m.size / MiB + 3000 > total
-          ? `Too large for this PC (${gib(m.size / MiB)} file)`
+        /does not know yet/.test(e.message)
+          ? 'Needs a newer engine first'
+          : weights.resident(m) + 3000 > total
+          ? `Too large for this PC (${gib(weights.resident(m))} in memory)`
           : `Needs more free memory (${gib(h.freeRam)} free now). Close some apps`
     }
   }
@@ -50,7 +52,7 @@ function settings(h, options, files, found) {
   for (const mib of [512, 768, 1024, 1536, 2048]) {
     if (!card) no.margin[mib] = 'only for a separate graphics card'
     // Up to here the smallest useful context still fits on the card. Beyond it, everything becomes slow.
-    else if (file && mib > 512 && file.size / MiB + mib + 256 > (h.totalGpuFree || card.free)) no.margin[mib] = 'model would not fit'
+    else if (file && mib > 512 && (weights.of(file)?.moe ? weights.of(file).always : weights.resident(file)) + mib + 256 > (h.totalGpuFree || card.free)) no.margin[mib] = 'model would not fit'
   }
   for (const n of [2, 4, 6, 8, 12, 16]) if (n > h.logical) no.threads[n] = `this processor has ${h.logical}`
   return no

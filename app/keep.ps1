@@ -3,6 +3,8 @@ $global:FcKept = 0
 # Nobody can type into these commands. A password window would only wait, out of sight, until the time is up.
 function global:Get-Credential { throw 'Nobody can type a password into this command, so nothing was done. Tell the person which sign-in is needed and let them do it.' }
 function global:Out-GridView { throw 'No window can be shown from this command. Print the result as text.' }
+# Models often type pwsh. Where only the PowerShell of Windows exists, that one is meant.
+if (-not (Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue)) { function global:pwsh { & "$PSHOME\powershell.exe" -NoProfile @args } }
 function global:Save-FcFile([string[]]$Item) {
   foreach ($root in $Item) {
     foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue)) {

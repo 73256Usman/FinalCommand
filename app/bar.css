@@ -169,7 +169,7 @@ header .brand img,
 }
 header #model.changedModel,
 .vector header #model.changedModel {
-  animation: silver-in 0.38s ease-out;
+  animation: silver-in var(--fc-slow) var(--fc-in);
 }
 header .dot.live {
   background: #dedede;
@@ -178,8 +178,7 @@ header .dot.live {
 #toolList button:nth-child(2) svg {
   color: #eee;
 }
-#changesBtn,
-#vscodeBtn {
+#changesBtn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -194,8 +193,7 @@ header .dot.live {
   color: #f4f4f6;
 }
 @media (max-width: 1110px) {
-  #changesBtn span,
-  #vscodeBtn span {
+  #changesBtn span {
     display: none !important;
   }
 }
@@ -367,7 +365,7 @@ body.starting header {
 }
 body.starting #splash {
   height: 100vh;
-  animation: appear 0.3s ease-out;
+  animation: appear var(--fc-smooth) var(--fc-in);
   -webkit-app-region: drag;
 }
 body.starting #splash button {
@@ -383,7 +381,7 @@ body.starting #note {
   font-size: 13px;
 }
 body:not(.starting) header {
-  animation: appear 0.24s ease-out;
+  animation: appear var(--fc-smooth) var(--fc-in);
 }
 @keyframes fcSweep {
   from {
@@ -697,45 +695,6 @@ html.light .alertOptions {
   margin-top: 10px;
 }
 
-#fcLinks {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  -webkit-app-region: no-drag;
-  border-right: 1px solid var(--line);
-  padding-right: 11px;
-  margin-right: 1px;
-}
-#fcLinks:empty {
-  display: none;
-}
-#fcLinks button {
-  height: 32px;
-  min-width: 32px;
-  position: relative;
-  color: var(--text);
-  padding: 6px;
-}
-#fcLinks .linkBadge::after {
-  content: '';
-  position: absolute;
-  bottom: 3px;
-  right: 3px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  outline: 2px solid var(--side);
-  background: var(--mut);
-}
-#fcLinks .good::after {
-  background: #65dca1;
-}
-#fcLinks .local::after {
-  background: #b9bfcb;
-}
-#fcLinks .warn::after {
-  background: #ecb05b;
-}
 .linkMonogram {
   font:
     600 11px/1.4 'Segoe UI',
@@ -918,10 +877,6 @@ html.light .alertOptions {
   justify-content: center;
 }
 #gitPanel button:focus-visible,
-#fcLinks button:focus-visible {
-  outline: 2px solid var(--text);
-  outline-offset: -2px;
-}
 
 .libintro {
   display: flex;
@@ -1161,4 +1116,55 @@ html.light .fcCheckLine .fcWarn {
   flex: none;
   padding: 2px 10px;
   font-size: 12px;
+}
+
+/* The top bar: the state of the model, the browser, the changes and one menu. */
+header {
+  gap: 2px;
+}
+header > button {
+  height: 32px;
+  min-width: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  justify-content: center;
+}
+header .split {
+  width: 1px;
+  height: 16px;
+  margin: 0 8px;
+  background: #ffffff1f;
+}
+#moreBtn {
+  position: relative;
+  padding: 0;
+  margin-right: 10px;
+}
+#moreBtn.warn::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ecb05b;
+}
+body.starting header > button:not(#status),
+body.starting header .split {
+  visibility: hidden;
+}
+/* The chat stays in sight behind a dialog. */
+#behind {
+  position: fixed;
+  top: 46px;
+  left: 0;
+  background-size: 100% 100%;
+}
+#behind[hidden] {
+  display: none;
+}
+#dialog::backdrop {
+  background: #0a0a0b99;
+  backdrop-filter: blur(5px);
 }

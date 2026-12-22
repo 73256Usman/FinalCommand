@@ -7,6 +7,7 @@
       content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';img-src 'self' data:; object-src 'none';base-uri 'none'"
     />
     <title>FinalCommand</title>
+    <link rel="stylesheet" href="motion.css" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="bar.css" />
     <link rel="stylesheet" href="opening.css" />
@@ -17,9 +18,9 @@
     <header class="drag">
       <div class="brand"><img src="mark.ico" width="22" /><span>FinalCommand</span></div>
       <span class="grow"></span>
-      <nav id="fcLinks" aria-label="Connections"></nav>
-      <button id="status"></button><button id="browserBtn" title="Browser"></button><button id="changesBtn" title="Workspace diff & Git"></button><button id="vscodeBtn" title="Launch VS Code IDE"></button><button id="project" title="New project"></button
-      ><button id="tools" title="Research tools"></button><button id="prefs" title="Settings"></button>
+      <button id="status"></button>
+      <span class="split"></span>
+      <button id="browserBtn" title="Browser"></button><button id="changesBtn" title="Changes in this project"></button><button id="moreBtn" title="More" aria-haspopup="menu" aria-label="More"></button>
     </header>
     <div id="splash">
       <div id="aura"></div>
@@ -32,6 +33,7 @@
       <p id="note" aria-live="polite">Checking files</p>
       <button id="retry" hidden>Retry</button>
     </div>
+    <div id="behind" hidden></div>
     <dialog id="dialog">
       <div class="dialoghead"><strong id="heading"></strong><button id="close" title="Close"></button></div>
       <div id="panel"></div>

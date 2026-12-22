@@ -101,10 +101,13 @@ async function benchmark() {
     )
     const route = require('../app/routing.cjs').route
     const many = (values, opts = {}) => {
-      const sample = { messages: [{ role: 'user', content: 'Check the file.' }], tools }
+      // One step after the other on the same turn, as in a real job.
+      const turn = safety.turn(), history = [{ role: 'user', content: opts.ask || 'Check the file.' }]
+      let end = 'work', notices = 0
       values.forEach((x, i) => {
         const id = 'n' + i
-        sample.messages.push(
+        if (end === 'limited') return
+        history.push(
           { role: 'assistant', tool_calls: [piece(id, opts.method || 'read', '{"file_path":"file.txt"}')] },
           {
             role: 'tool',
@@ -115,11 +118,15 @@ async function benchmark() {
               '\n(End of file - total 1 line)\n</content>',
           },
         )
+        const sample = { messages: structuredClone(history), tools: structuredClone(tools) }
+        end = route(sample, 'work', '', turn)
+        if (end === 'work' && /round in circles/.test(JSON.stringify(sample.messages))) notices++
       })
-      return route(sample, 'work', '', safety.turn())
+      return end === 'work' && notices ? 'notice' : end
     }
+    const same = (n) => Array(n).fill(1)
     pass(
-      many([1, 2, 3, 4]) === 'work' && many([1, 2, 1, 2, 1, 2, 1]) === 'limited',
+      many([1, 2, 3, 4]) === 'work' && many([1, 2, 1, 2, 1, 2, 1]) === 'notice',
       'Router distinguishes changing data from alternating reread loops',
     )
     for (const [label, options] of [
@@ -129,10 +136,15 @@ async function benchmark() {
       ['mutating', { method: 'edit' }],
     ]) {
       pass(
-        many([1, 2, 3], options) === 'work' && many([1, 2, 3, 4], options) === 'limited',
+        many([1, 2, 3], options) === 'work' && many([1, 2, 3, 4], options) === 'notice',
         'Varying ' + label + ' results cannot reset the repeat guard',
       )
     }
+    pass(many(same(40)) === 'limited' && many(same(40), { ask: 'Do all of this. ' + 'One more part of a long request. '.repeat(60) }) === 'limited', 'A step repeated for ever ends the job')
+    pass(
+      many([...same(4), ...Array.from({ length: 30 }, (_, i) => 10 + i), ...Array(4).fill(99), ...Array.from({ length: 30 }, (_, i) => 200 + i)]) === 'notice',
+      'A job that goes on differently after the notice is not stopped',
+    )
     pass(
       many(Array.from({ length: 400 }, (_, i) => i)) === 'work',
       'A long job with new results goes on for hundreds of calls',
@@ -159,6 +171,12 @@ async function benchmark() {
       (await run(proposal(good), { replay })).calls.length === 1 && !safety.replay(safety.turn(), changedId),
       'A read and a future user turn remain independent',
     )
+    const refused = safety.turn(), pdf = piece('w1', 'write', '{"file":"a.pdf"}')
+    safety.track(refused, [{ role: 'user', content: 'x' }, { role: 'assistant', tool_calls: [pdf] }, { role: 'tool', tool_call_id: 'w1', content: 'Error: write only saves plain text, and a .pdf file made that way cannot be opened. Nothing was created. Make it with run_python.' }])
+    pass(!safety.replay(refused, { ...pdf, id: 'w2' }), 'A refused write is not taken for a change that was made')
+    const asked = []
+    const other = await run(proposal(changedId), { replay, retry: async (name, why, detail, go) => (asked.push([name, go]), { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [go ? good : changedId] } }] }) })
+    pass(other.calls.length === 1 && other.calls[0].function.name === 'read' && asked.join('|') === ',0|,1', 'After a repeated change any tool may follow, and it is asked for twice')
     const retryDup = await run(proposal(piece('badjson', 'write', '{"file"')), {
       replay,
       retry: async () => ({
@@ -258,8 +276,10 @@ async function benchmark() {
     ['unexpected tool', proposal(piece('x', 'new_tool', '{}'))],
   ]
   attempts = 0
-  for (const [label, text] of failCases) pass(!(await run(text, { retry })).calls.length, 'Reject ' + label)
-  pass(!attempts, 'No conflict, bad transport or unknown tool triggers a fresh action')
+  for (const [label, text] of failCases) pass(!(await run(text)).calls.length, 'Reject ' + label)
+  const once = []
+  for (const [, text] of failCases) once.push((await run(text, { retry })).calls.map((c) => c.function.name).join())
+  pass(attempts === 2 && once.join('|') === 'read||read', 'A conflict or an unknown tool is asked for once more, a broken transport is not')
   for (const [label, text] of [
     ['truncated stream', frame({ tool_calls: [good] })],
     ['missing final reason', frame({ tool_calls: [good] }) + 'data: [DONE]\n\n'],
@@ -341,7 +361,22 @@ async function benchmark() {
   await correct({ userDenied: true })('read', 'invalid JSON')
   await correct({ skippedQuestion: true })('read', 'invalid JSON')
   await correct({}, msg, 50)('read', 'invalid JSON')
+  {
+    let sent
+    await correction({ json: async (route, payload) => ((sent = payload), retry()) }, msg, {}, new AbortController().signal, () => true, 600)('', 'duplicate file change', '', 1)
+    pass(sent.tools.length === msg.tools.length && sent.temperature > 0, 'Without a name every tool stays available')
+  }
   pass(count === 3, 'Denied, skipped and low-context requests never trigger repair')
+  {
+    // A reply with 24 lookups once ended a whole job, because the gate knew only sixteen.
+    const lots = Array.from({ length: 24 }, (_, i) => piece('m' + i, 'read', JSON.stringify({ file: `mail ${i}.eml` }), i))
+    const skipped = []
+    const r = await run(frame({ role: 'assistant' }) + lots.map((c) => frame({ tool_calls: [c] })).join('') + close, { onSkipped: (x) => skipped.push(...x) })
+    pass(r.calls.length === 8 && r.calls.at(-1).function.arguments.includes('mail 7') && skipped.length === 16, 'Twenty four lookups in one reply: eight run and sixteen are asked for again')
+    const mixed = frame({ role: 'assistant' }) + frame({ tool_calls: [piece('a', 'read', '{"fi')] }) + frame({ tool_calls: [piece('b', 'write', 'le":"x"}')] }) + close
+    const again = await run(mixed, { retry: async () => ({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [good] } }] }) })
+    pass(again.calls.length === 1 && again.marks.includes('corrected'), 'Two mixed up requests are asked for once more instead of ending the job')
+  }
   for (let i = 0; i < 10000; i++) {
     const x = piece('n' + i, tools[i % 4].function.name, JSON.stringify({ file: 'input-' + i, limit: i }))
     assert.equal(validate(x, tools), '')

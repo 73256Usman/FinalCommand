@@ -102,7 +102,7 @@ async function enrich(home, project, body, signal) {
   if (!project || !state(home, project).auto) return
   const text = (m) =>
     typeof m.content === 'string' ? m.content : (m.content || []).map((x) => x.text || '').join('\n')
-  const last = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*<system-reminder>/.test(text(m)))
+  const last = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person)>/.test(text(m)))
   if (last < 0 || body.messages.slice(last + 1).some((m) => m.tool_calls?.length)) return
   const query = text(body.messages[last])
     .replace(/^Current request\..*?\n/, '')

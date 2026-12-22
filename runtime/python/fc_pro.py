@@ -539,53 +539,15 @@ def action_extract_doc(req: dict) -> dict:
 def action_convert_doc(req: dict) -> dict:
     src = Path(str(req.get("file") or req.get("inputPath") or req.get("input") or ""))
     out = Path(str(req.get("outputPath") or req.get("output") or ""))
-    if not src.is_file():
+    files = [Path(str(f)) for f in req.get("files") or []]
+    if not files and not src.is_file():
         return {"error": f"Input file not found: {src}"}
-    if not str(out):
+    if not str(req.get("outputPath") or req.get("output") or "").strip():
         return {"error": "outputPath is required."}
-    out.parent.mkdir(parents=True, exist_ok=True)
-    if out.suffix.lower() == ".pdf":
-        # Pure-Python portable PDF generation via fpdf2 (no LaTeX needed)
-        from fpdf import FPDF
-        kind = src.suffix.lower()
-        if kind in (".docx", ".odt", ".rtf", ".html", ".htm", ".epub"):
-            if not PANDOC_EXE.is_file():
-                return {"error": f"pandoc.exe not found at {PANDOC_EXE}"}
-            proc = subprocess.run([str(PANDOC_EXE), str(src), "-t", "gfm-raw_html", "--wrap=none"], capture_output=True, text=True, encoding="utf-8", timeout=45)
-            if proc.returncode != 0:
-                return {"error": (proc.stderr or f"pandoc failed ({proc.returncode})")[:800]}
-            content = proc.stdout
-        else:
-            raw = src.read_bytes()
-            if b"\0" in raw[:8000] or raw[:4] in (b"PK\x03\x04", b"%PDF"):
-                return {"error": f"Cannot turn a {kind or 'binary'} file into a PDF. Supported: .docx, .odt, .rtf, .html, .epub, .md and plain text. Nothing was written."}
-            content = raw.decode("utf-8-sig", "replace")
-        pdf = FPDF()
-        pdf.set_auto_page_break(auto=True, margin=15)
-        pdf.add_page()
-        pdf.set_font("Helvetica", size=11)
-        for line in content.splitlines():
-            safe = line.encode("latin-1", "replace").decode("latin-1")
-            pdf.set_x(pdf.l_margin)
-            if safe.startswith("# "):
-                pdf.set_font("Helvetica", "B", 16)
-                pdf.multi_cell(pdf.epw, 8, safe[2:], new_x="LMARGIN", new_y="NEXT")
-                pdf.set_font("Helvetica", size=11)
-            elif safe.startswith("## "):
-                pdf.set_font("Helvetica", "B", 13)
-                pdf.multi_cell(pdf.epw, 7, safe[3:], new_x="LMARGIN", new_y="NEXT")
-                pdf.set_font("Helvetica", size=11)
-            else:
-                pdf.multi_cell(pdf.epw, 6, safe if safe.strip() else " ", new_x="LMARGIN", new_y="NEXT")
-        pdf.output(str(out))
-        note = {"note": "Text and headings only. Pictures, tables and page design of the original are simplified."} if kind not in (".md", ".txt") else {}
-        return {"converted": str(out), "engine": "fpdf2", "bytes": out.stat().st_size, **note}
-    if not PANDOC_EXE.is_file():
-        return {"error": f"pandoc.exe not found at {PANDOC_EXE}"}
-    proc = subprocess.run([str(PANDOC_EXE), str(src), "-o", str(out)], capture_output=True, text=True, timeout=45)
-    if proc.returncode != 0:
-        return {"error": (proc.stderr or proc.stdout or f"pandoc failed ({proc.returncode})")[:800]}
-    return {"converted": str(out), "engine": "pandoc", "bytes": out.stat().st_size}
+    import fc_office
+    if len(files) > 1:
+        return fc_office.merge(files, out, PANDOC_EXE)
+    return fc_office.convert(src, out, PANDOC_EXE, fc_office._level(req.get("newPageAt") or req.get("new_page_at") or req.get("pageBreak") or req.get("page_break")))
 
 
 def action_build_spreadsheet(req: dict) -> dict:
@@ -637,40 +599,8 @@ def action_build_spreadsheet(req: dict) -> dict:
 
 
 def action_build_slides(req: dict) -> dict:
-    from pptx import Presentation
-    out_raw = str(req.get("outputPath") or req.get("output") or req.get("file") or req.get("path") or "").strip()
-    slides = req.get("slides")
-    if isinstance(slides, str):
-        try:
-            slides = json.loads(slides)
-        except Exception:
-            pass
-    if not out_raw or not isinstance(slides, list) or not slides:
-        return {"error": 'outputPath and non-empty slides array are required. Example: slides=[{"title":"Summary","bullets":["Point 1","Point 2"]}]'}
-    valid_slides = [s if isinstance(s, dict) else {"title": str(s)} for s in slides]
-    out = Path(out_raw)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    prs = Presentation()
-    for idx, spec in enumerate(valid_slides[:40]):
-        layout = prs.slide_layouts[0 if idx == 0 and not spec.get("bullets") else 1]
-        slide = prs.slides.add_slide(layout)
-        if slide.shapes.title:
-            slide.shapes.title.text = str(spec.get("title", ""))
-        bullets = spec.get("bullets") or []
-        if len(slide.placeholders) > 1:
-            body = slide.placeholders[1]
-            if bullets:
-                tf = body.text_frame
-                tf.text = str(bullets[0])
-                for b in bullets[1:]:
-                    p = tf.add_paragraph()
-                    p.text = str(b)
-            elif spec.get("subtitle"):
-                body.text = str(spec.get("subtitle"))
-        if spec.get("notes"):
-            slide.notes_slide.notes_text_frame.text = str(spec["notes"])
-    prs.save(str(out))
-    return {"created": str(out), "slideCount": len(slides), "bytes": out.stat().st_size}
+    import fc_office
+    return fc_office.slides(req, os.getcwd())
 
 
 DISPATCH = {

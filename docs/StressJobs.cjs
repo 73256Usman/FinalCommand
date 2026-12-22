@@ -170,7 +170,7 @@ function digest(dir) {
   for (const f of fs.readdirSync(dir, { recursive: true }).map(String).sort()) {
     const p = path.join(dir, f)
     // Running a program may leave a cache next to it. That changes no source.
-    if (/__pycache__|\.pytest_cache/.test(f) || !fs.statSync(p).isFile()) continue
+    if (/__pycache__|\.pytest_cache|\.git[\\/]/.test(f) || !fs.statSync(p).isFile()) continue
     h.update(f).update(fs.readFileSync(p))
   }
   return h.digest('hex')
@@ -180,7 +180,7 @@ function check({ cwd, built }) {
   const out = path.join(cwd, 'out')
   const text = (f) => fs.readFileSync(path.join(out, f), 'utf8').replaceAll('\r\n', '\n').replace(/^\uFEFF/, '')
   const json = (f) => JSON.parse(text(f))
-  const rows = (f) => text(f).trim().split('\n').map((x) => (x.match(/("([^"]|"")*"|[^,]*)(,|$)/g) || []).slice(0, 8).map((c) => c.replace(/,$/, '').replace(/^"|"$/g, '').trim()))
+  const rows = (f) => text(f).trim().split(/\r?\n/).map((x) => (x.match(/("([^"]|"")*"|[^,]*)(,|$)/g) || []).slice(0, (x.replace(/"[^"]*"/g, '').match(/,/g) || []).length + 1).map((c) => c.replace(/,$/, '').replace(/^"|"$/g, '').trim()))
   const near = (a, b, d = 0.02) => Math.abs(Number(a) - b) <= d
   const py = (code, ...args) => spawnSync(PY, ['-I', '-c', code, ...args], { cwd: out, encoding: 'utf8', timeout: 60000, windowsHide: true })
   const need = (list) => { const bad = list.filter(([ok]) => !ok).map(([, name]) => name); if (bad.length) throw Error(bad.slice(0, 6).join(', ') + (bad.length > 6 ? ` and ${bad.length - 6} more` : '')); return true }
@@ -234,4 +234,4 @@ const JOBS = {
     ask: () => ['This is the annual review of Harbourline Group. Do all 17 tasks completely and on your own. All results go into the folder out. Never change anything in the folder sources.', ...Object.values(FACTS), ...TASKS, 'Start with task 1 and continue until all 17 tasks are done. Do not stop in between to ask me.'].join('\n\n'),
   },
 }
-module.exports = { JOBS, TASKS, FACTS, message, build, check }
+module.exports = { JOBS, TASKS, FACTS, message, build, check, random, pad, prose, pdf, digest, PY }

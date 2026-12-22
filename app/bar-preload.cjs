@@ -30,6 +30,7 @@ for (const n of [
   'notifications',
   'notificationTest',
   'overlay',
+  'more',
   'retry',
   'preferences',
   'level',
@@ -47,6 +48,8 @@ api.onPDF = (f) => ipcRenderer.on('fc-pdf', (_, v) => f(v))
 api.onMemory = (f) => ipcRenderer.on('fc-memory', (_, m) => f(m))
 api.onAlert = (f) => ipcRenderer.on('fc-alert', (_, kind) => f(kind))
 api.onBrowser = (f) => ipcRenderer.on('fc-browser', (_, s) => f(s))
+api.onMore = (f) => ipcRenderer.on('fc-more', (_, id) => f(id))
+api.onBehind = (f) => ipcRenderer.on('fc-behind', (_, s) => f(s))
 api.onPanel = (f) => ipcRenderer.on('fc-panel', (_, which) => f(which))
 contextBridge.exposeInMainWorld('desk', api)
 

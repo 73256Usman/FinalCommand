@@ -88,7 +88,7 @@ function work(messages, folder) {
   }
   // A follow-up such as "do the same for the other page" only makes sense with what came before it.
   const before = messages.slice(0, start).filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).slice(-2).map((m) => typed(text(m)).slice(0, 700))
-  const ask = typed(text(messages[start]))
+  const ask = require('./added.cjs').request(messages, start)
   return { ask, before, changed, ran, tried, failed, facts, acted, tries }
 }
 function leftovers(file, now, pairs, folder) {
@@ -107,7 +107,7 @@ function unproven(now, known) {
   return [...new Set(found)].slice(0, 8)
 }
 // For the person: a renamed word that is still in a changed file. A fact, not a judgement.
-function notice(messages, folder, said = '') {
+function notice(messages, folder, said = '', turn = null) {
   const done = folder && work(messages, folder)
   if (!done) return ''
   const open = actions.unfinished(said, done.failed) || actions.refused(said, done.tries)
@@ -118,7 +118,28 @@ function notice(messages, folder, said = '') {
     for (const { words, rows, name } of leftovers(file, now, pairs, folder))
       if (!/\d/.test(words) && rows.length <= 5) seen.add(`"${words}" is still in ${name}: ` + rows.map((r) => '`' + r.trim().slice(0, 120).replaceAll('`', "'") + '`').join(', '))
   }
-  return seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') + open : open
+  const from = messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))) + 1)
+  const git = actions.uncommitted(said, actions.git(from.flatMap((m) => m.tool_calls || []), new Map(from.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))))
+  return (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, done.changed.size || done.tried ? said : null)
+}
+const absent = (whole, folder) => [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)].filter((f) => !fs.existsSync(path.resolve(folder, f)))
+// "All done" never stands alone when the app can see that a result is not in order.
+function still(ask, folder, turn, said) {
+  if (!turn) return ''
+  const wrong = require('./defects.cjs'), whole = require('./long-check.cjs').original(ask), out = []
+  for (const f of intel.requestedFiles(whole).slice(0, 40)) {
+    const file = path.resolve(folder, f)
+    if (!fs.existsSync(file) || !written(file, turn.at)) continue
+    const about = require('./long-check.cjs').about(whole, f).join('\n')
+    const bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder), asked: whole })
+    const typed = require('./step-notes.cjs').typedNumbers(file, turn)
+    if (typed.length) bad.push(`holds ${typed.length > 1 ? 'numbers that were' : 'a number that was'} not calculated or found in a source: ${wrong.few(typed, 5)}`)
+    if (bad.length) out.push(`${f} ${bad.join(', and ')}`)
+  }
+  // Something that was asked for and is not there. When the answer says so itself, it needs no second word.
+  const told = (f) => String(said || '').split(/(?<=[.!?])\s+|\n+/).some((s) => s.toLowerCase().includes(path.basename(f).toLowerCase()) && /\b(?:not|no|never|missing|without|unable|fail\w*|skipped|open)\b|n['’]t\b/i.test(s))
+  if (said) for (const f of absent(whole, folder)) if (!told(f)) out.push(`${f} does not exist`)
+  return out.length ? `\n\n> **Checked by the app, still open:** ${out.slice(0, 6).join('. ')}${out.length > 6 ? `. And ${out.length - 6} more files` : ''}.` : ''
 }
 function written(file, since) {
   try {
@@ -134,9 +155,9 @@ function explain(messages, turn) {
   return messages.map((m) => {
     // Its earlier "Done" is no longer true. Left in place, the model tends to undo the correction to match it.
     if (m.role === 'assistant' && m.tool_calls?.some((c) => ids.has(c.id)))
-      return { ...m, content: 'I compared the result with the request. Something was missing, so I correct it now.' }
+      return { ...m, content: '' } // Any sentence here turns up again in the final answer.
     if (m.role !== 'tool' || !ids.has(m.tool_call_id)) return m
-    const note = '\nThis change came from a check of the result against the request: something had been missed. Keep it. Finish with a short answer that describes the files as they are now.'
+    const note = '\nThis change came from a check of the result against the request: something had been missed. Keep it. ' + (turn.early?.has(m.tool_call_id) ? 'Now go on with the parts of the request that are still open.' : 'Finish with a short answer that describes the files as they are now.')
     return { ...m, content: typeof m.content === 'string' ? m.content + note : [...(m.content || []), { type: 'text', text: note }] }
   })
 }
@@ -152,7 +173,7 @@ function question(messages, folder, turn, said = '') {
   if (!done) return ''
   const { ask, changed, ran, tried, failed, facts, acted } = done
   // One more round when a correction itself crashed.
-  if (!ask || ask.length > 6000 || ((turn.finalChecks || 0) >= ROUNDS && !failed)) return ''
+  if (!ask || require('./long-check.cjs').isLong(ask) || ((turn.finalChecks || 0) >= ROUNDS && !failed)) return ''
   const again = failed ? '\nThis script failed. Do not repeat it as it is. Find the cause of the error and run a corrected one:\n' + failed : ''
   const topic = ask.replaceAll('_', ' ')
   const named = [...new Set([...ask.matchAll(NAMED)].map((m) => m[1]))]
@@ -192,6 +213,21 @@ function question(messages, folder, turn, said = '') {
       (files.length ? '\n' + files.join('\n') : '') +
       (said.trim() && said.length <= 4000 ? '\nThe other assistant only answered this in chat, nothing was saved:\n<answer>\n' + said.trim() + '\n</answer>' : '')
     )
+  }
+  const strange = turn.words && !turn.namesAsked ? require('./step-notes.cjs').invented(turn, folder) : []
+  if (strange.length) {
+    turn.namesAsked = true
+    return `In ${strange[0].name} these names stand in no message, file or tool result of this job: ${strange[0].names.slice(0, 20).join(', ')}. ${require('./step-notes.cjs').LOOK} Read the source completely with run_python, print the real names, and correct the file in the same script. If the source has no names for these rows, leave them empty. Only if they are wording of your own and no facts, reply only: OK`
+  }
+  // What is plainly wrong with a result: another kind of file than its name says, empty cells, lost formulas, typed numbers.
+  if (!turn.defectsAsked) {
+    const large = require('./long-check.cjs')
+    const files = [...new Set([...changed.keys(), ...intel.requestedFiles(ask).map((f) => path.resolve(folder, f))])].filter((f) => written(f, turn.at))
+    const found = files.map((f) => [path.relative(folder, f), large.facts(f, [ask], { ask, folder, turn })]).filter((x) => x[1])
+    if (found.length) {
+      turn.defectsAsked = true
+      return found.slice(0, 4).map(([f, s]) => `${f}:${s}`).join('\n') + '\nCorrect this now with a tool call, from the source. Only if the request wants it exactly like this, or the source has nothing more, reply only: OK' + again
+    }
   }
   // Reading back its own file proves nothing.
   const own = new Set(messages.flatMap((m) => m.tool_calls || []).filter((c) => changed.has(path.resolve(folder, String(parse(c.function?.arguments).file_path ?? '')))).map((c) => c.id))
@@ -274,7 +310,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion || (turn.resumes || 0) >= MORE) return null
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   if (start < 0) return null
-  const ask = typed(text(body.messages[start]))
+  const ask = require('./added.cjs').request(body.messages, start)
   if (!turn.toldInvented && invented(said, body.messages, turn)) {
     turn.toldInvented = true
     const request = {
@@ -318,14 +354,45 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     const reply = await engine.json('/v1/chat/completions', request, signal)
     return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
   }
-  if (ADVICE.test(ask)) return null
-  const missing = intel.requestedFiles(ask).filter((f) => !fs.existsSync(path.resolve(folder, f)))
+  // What was built is started and tried out by the app itself, then compared with what a finished product does.
+  const project = require('./whole-project.cjs')
+  const live = project.start({ messages: body.messages, folder, turn, tools: [...(body.tools || []), ...(turn.hiddenTools || [])] })
+  if (live) return live
+  const open = await project.review({ engine, messages: body.messages, folder, turn, signal, measure, capacity })
+  if (open) {
+    const request = { ...body, stream: false, tool_choice: 'required', messages: [...sent.messages, { role: 'user', content: `<system-reminder>${open}</system-reminder>` }] }
+    delete request.stream_options
+    const free = measure ? capacity - (await measure(request.messages)) - 128 : room
+    if (free >= 900) {
+      request.max_tokens = Math.min(body.max_tokens || 4096, free)
+      const reply = await engine.json('/v1/chat/completions', request, signal)
+      if (reply?.choices?.[0]?.message?.tool_calls?.length) return reply
+    }
+  }
+  const large = require('./long-check.cjs')
+  const whole = large.original(ask)
+  // In a long request the word "suggest" stands somewhere without meaning anything for the job.
+  if (!large.isLong(whole) && ADVICE.test(ask)) return null
+  const missing = absent(whole, folder)
+  const since = body.messages.slice(start), failedGit = turn.toldGit ? [] : actions.git(since.flatMap((m) => m.tool_calls || []), new Map(since.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)])))
+  if (failedGit.length && new RegExp(failedGit.map((x) => x.action === 'pr_create' ? 'pull request' : x.action === 'init' ? 'repositor' : x.action).join('|'), 'i').test(whole)) {
+    turn.toldGit = true
+    const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 700, 700), messages: [...sent.messages, { role: 'user', content: `<system-reminder>The request is not done: every try of Git ${failedGit.map((x) => `${x.action} failed (${x.why})`).join(', and ')}. Do it now with git_ops, and give the folder of the repository.</system-reminder>` }] }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) >= 500) {
+      const reply = await engine.json('/v1/chat/completions', request, signal)
+      if (reply?.choices?.[0]?.message?.tool_calls?.length) return reply
+    }
+  }
   const stopped = /^(?:(?:now|next|then|ok(?:ay)?)[,.]? )?(?:(?:let me|i(?:'ll| will| am going to)) (?:now |next |then )?\w+|(?:reading|opening|checking|writing|creating|running|searching|continuing)\b)[^\n]{0,160}[.:…]?$/i.test(String(said || '').trim())
   // The notes know which listed files were never opened. Say so once, before the job counts as done.
   const notes = require('./job-notes.cjs')
   const review = AUDIT.test(ask) && /\b(?:folder|directory|project|repo\w*|codebase|files|everything)\b/i.test(ask)
   const unread = missing.length || turn.toldUnread ? [] : [...new Set([...notes.neverOpened(sent.messages), ...(review ? notes.onlyListed(body.messages.slice(start)) : [])])]
-  if (!unread.length && (!missing.length || !(turn.resumed || stopped))) return null
+  // In a long request nothing else asks for a file that was never made.
+  const forgotten = missing.length > 0 && large.isLong(whole) && turn.askedMissing !== missing.join()
+  if (!unread.length && (!missing.length || !(turn.resumed || stopped || forgotten))) return null
+  if (forgotten) turn.askedMissing = missing.join()
   // Stop when a round brought nothing new.
   const seen = turn.ids?.size || 0
   if (!unread.length && turn.resumes && seen <= turn.resumedAt) return null
@@ -344,11 +411,83 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   turn.resumes = (turn.resumes || 0) + 1
   turn.resumedAt = seen
   const reply = await engine.json('/v1/chat/completions', request, signal)
+  trace('missing or unread', [...missing, ...unread].join(', '), reply)
   return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+}
+// One result file after the other. The first correction goes back into the job, and the next round goes on from there.
+// With FC_TRACE set, every end check is written down. Tests read it to see what was asked and answered.
+function trace(about, asked, reply) {
+  if (!process.env.FC_TRACE) return
+  const m = reply?.choices?.[0]?.message
+  try { fs.appendFileSync(process.env.FC_TRACE, JSON.stringify({ about, asked: String(asked).slice(0, 1500), said: String(m?.content || '').slice(0, 600), call: m?.tool_calls?.[0]?.function }) + '\n') } catch {}
+}
+const SAVES = /\bopen\([^)\n]*,\s*(?:mode\s*=\s*)?['"][wax]b?\+?t?['"]|\.(?:save|savefig|to_\w+|write\w*|dump|output|mkdir|rename|extractall|unlink|touch|execute)\(|\bshutil\.|\bos\.(?:remove|rename|replace|makedirs)|\bsubprocess\b|\bos\.system/
+function changes(call, file) {
+  const { name } = call.function, input = parse(call.function.arguments)
+  if (name === 'read') return false
+  if (name === 'edit' || name === 'write') return !/\.(?:xlsx|docx|pptx|pdf|png|jpe?g|zip)$/i.test(String(input.file_path || file))
+  return name !== 'run_python' || !input.code || SAVES.test(input.code)
+}
+async function checkLong(engine, body, sent, { folder, turn, signal, measure, capacity, only }) {
+  if (!folder || !turn || turn.userDenied || turn.skippedQuestion) return null
+  const large = require('./long-check.cjs')
+  const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  const ask = start < 0 ? '' : large.original(require('./added.cjs').request(body.messages, start))
+  if (!large.isLong(ask)) return null
+  const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
+  for await (const q of large.questions({ ask, folder, turn, signal, messages: body.messages.slice(start), only })) {
+    const request = {
+      ...body,
+      messages: [
+        ...sent.messages.slice(0, sent.messages[0]?.role === 'system' ? 1 : 0),
+        { role: 'user', content: `Another assistant works on a long request. You check one of its results, ${q.file}, and correct it if needed.\nThe request says about it:\n<request>\n${q.parts.join('\n\n')}\n</request>\n${q.file} now contains:\n<file>\n${q.value}\n</file>${q.facts}${/\.(?:xlsx|docx|pptx|pdf)$/i.test(q.file) ? '\nThis is its text only. edit and write cannot change such a file, run_python can.' : ''}\n${q.others ? `The other results of the same job, as the app has counted them:\n<others>\n${q.others}\n</others>\n` : ''}Compare the file with each point of the request: name and order of the fields, units and formats, the number of entries, nothing empty or invented. You see only the parts of the request about this file, so something that you cannot judge is no mistake. If something is wrong or missing, fix it now with one tool call that takes the values from the sources. If all of it is right, reply only: OK` },
+      ],
+      // What the app has proven is no matter of opinion. The first look has to act on it.
+      tool_choice: q.proven ? 'required' : 'auto', parallel_tool_calls: false, stream: false, temperature: 0,
+      chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: 500,
+    }
+    delete request.stream_options
+    if (measure) {
+      const free = capacity - (await measure(request.messages)) - 128
+      if (free < 700) continue
+      request.max_tokens = Math.min(body.max_tokens || 2048, free)
+      request.reasoning_budget_tokens = Math.min(500, Math.floor(free / 3))
+    }
+    const reply = await engine.json('/v1/chat/completions', request, signal)
+    for (const k of Object.keys(usage)) usage[k] += reply?.usage?.[k] || 0
+    const call = reply?.choices?.[0]?.message?.tool_calls?.[0]
+    trace(q.file, q.facts, reply)
+    if (!call || !(fixes.has(call.function?.name) || call.function?.name === 'read')) continue
+    // While the job is running, only a step that changes the file helps. Another look at it costs time, and what is
+    // proven to be wrong stays wrong by looking at it.
+    if ((only || q.proven) && !changes(call, q.file)) continue
+    if (fixes.has(call.function.name)) (turn.corrections ||= new Map()).set(call.id, parse(call.function.arguments))
+    return { reply: { ...reply, usage } }
+  }
+  return { reply: usage.total_tokens ? { usage } : null }
+}
+// A long job builds one result on another and often never reaches its end. So a result is checked as soon as the job
+// has gone on to something else. Returns the correction as the next step, or null.
+async function early(engine, body, sent, { folder, turn, signal, measure, capacity }) {
+  if (!folder || !turn || !body.tools?.length || body.messages.at(-1)?.role === 'user' && !/^\s*</.test(text(body.messages.at(-1)))) return null
+  const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  const calls = body.messages.slice(start + 1).flatMap((m) => m.tool_calls || [])
+  if (start < 0 || calls.length < 2 || turn.earlyAt === calls.length) return null
+  // Where the long chat cannot wait in memory, asking now would mean reading all of it again. The end check comes anyway.
+  if (engine.keep && !engine.keep.fits()) return null
+  turn.earlyAt = calls.length
+  const last = String(calls.at(-1).function?.arguments || '').toLowerCase()
+  const wrote = (f) => calls.slice(0, -1).some((c) => fixes.has(c.function?.name) && String(c.function.arguments || '').toLowerCase().includes(path.basename(f).toLowerCase()))
+  const got = await checkLong(engine, body, sent, { folder, turn, signal, measure, capacity, only: (f) => !last.includes(path.basename(f).toLowerCase()) && wrote(f) })
+  const call = got?.reply?.choices?.[0]?.message?.tool_calls?.[0]
+  if (!call) return null
+  return { call, usage: got.reply.usage }
 }
 async function run(engine, body, sent, { folder, turn, signal, room, said, measure, capacity }) {
   const more = await resume(engine, body, sent, { folder, turn, signal, room, said, measure, capacity })
   if (more) return more
+  const long = await checkLong(engine, body, sent, { folder, turn, signal, measure, capacity })
+  if (long) return long.reply
   const ask = question(body.messages, folder, turn, said)
   if (!ask || (!measure && room < ask.length / 3 + 900)) return null
   const done = work(body.messages, folder)
@@ -385,10 +524,11 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   }
   turn.finalChecks = (turn.finalChecks || 0) + 1
   const reply = await engine.json('/v1/chat/completions', request, signal)
+  trace('', ask, reply)
   const calls = reply?.choices?.[0]?.message?.tool_calls
   // Only a correction counts. Another look at the file changes nothing.
   if (calls && !fixes.has(calls[0]?.function?.name)) return { usage: reply.usage }
   if (calls?.length) (turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
   return reply
 }
-module.exports = { ORDER, uses0, HOLD, story, resume, question, notice, explain, undoes, run }
+module.exports = { early, ORDER, uses0, HOLD, story, resume, question, notice, explain, undoes, run }

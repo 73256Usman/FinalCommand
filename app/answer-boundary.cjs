@@ -55,7 +55,15 @@ function totals(a, b) {
     for (const k of Object.keys({ ...a[group], ...b[group] }))
       amount[group][k] = (Number(a[group]?.[k]) || 0) + (Number(b[group]?.[k]) || 0)
   }
+  // The first reply is the chat itself. Checks beside it cost tokens, but they do not fill the chat.
+  amount.chat_tokens = a.chat_tokens ?? (Number(a.prompt_tokens) || 0)
   return amount
+}
+// What the harness is told: how full the chat is. With the checks counted in, it clears a chat that is half empty.
+function inChat(u) {
+  if (u?.chat_tokens === undefined) return u
+  const { chat_tokens, ...rest } = u, cached = rest.prompt_tokens_details?.cached_tokens
+  return { ...rest, prompt_tokens: chat_tokens, total_tokens: chat_tokens + (Number(rest.completion_tokens) || 0), ...(cached && { prompt_tokens_details: { ...rest.prompt_tokens_details, cached_tokens: Math.min(cached, chat_tokens) } }) }
 }
 function rescue(engine, body, turn, signal, current, room) {
   // Only one answer attempt per top-level turn. No tools, no credentials,
@@ -80,4 +88,4 @@ function rescue(engine, body, turn, signal, current, room) {
     return { usage: reply?.usage, text: ok ? m.content.trim() : '' }
   }
 }
-module.exports = { inspector, invalid, totals, rescue }
+module.exports = { inspector, invalid, totals, inChat, rescue }

@@ -131,6 +131,15 @@ function encode(p) {
   return 'data: ' + JSON.stringify(p) + '\n\n'
 }
 const done = 'data: [DONE]\n\n'
+// Nothing of such a reply can be trusted, so the model starts this step again with any tool.
+// The way out of these is mostly another tool, so the next request may use any of them.
+const OPEN = new Set(['duplicate file change', 'undoes a correction', 'unchanged failed command'])
+const FRESH = new Set(['conflicting calls', 'missing tool request', 'legacy tool call', 'oversize tool request', 'unavailable tool', 'invalid identity'])
+// What the end check asked for may be several steps, such as seven pictures to look at. All that may run together are taken.
+function several(calls, fit) {
+  const batch = batchOf(calls || []), bad = batch.findIndex((c, i) => !fit(c) || batch.slice(0, i).some((x) => x.id === c.id))
+  return bad < 0 ? batch : batch.slice(0, bad)
+}
 async function* gate(
   incoming,
   { tools = [], again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
@@ -148,6 +157,7 @@ async function* gate(
     reason = '',
     count = 0,
     callMap = new Map(),
+    more = [],
     usage
   // Keep words and reasoning responsive. Once a tool begins, hold the rest
   // until the complete request has a valid end, JSON arguments and known schema.
@@ -215,9 +225,14 @@ async function* gate(
         for (const piece of fragments) {
           const fn = piece?.function
           const idx = piece?.index ?? 0
-          if (!piece || !Number.isInteger(idx) || idx < 0 || idx > 15 || (piece.type && piece.type !== 'function') || !fn) {
+          if (!piece || !Number.isInteger(idx) || idx < 0 || idx > 255 || (piece.type && piece.type !== 'function') || !fn) {
             reason = 'conflicting calls'
             break
+          }
+          // Twenty lookups in one reply are fine. The first ones run, the others are asked for again.
+          if (idx > 15) {
+            if (fn.name && more.length < 240) more.push(fn.name)
+            continue
           }
           let entry = callMap.get(idx)
           if (!entry) {
@@ -308,7 +323,7 @@ async function* gate(
     if (u) onUsage?.(u)
     yield reply(delta)
     yield reply({}, finish)
-    if (u) yield encode({ ...first, choices: [], usage: u })
+    if (u) yield encode({ ...first, choices: [], usage: output.inChat(u) })
     yield done
   }
   if (!observed && !reason && (!closed || !terminal)) {
@@ -319,19 +334,12 @@ async function* gate(
     if (closed && proseText && codeExecGuard && current()) {
       let guarded
       try { guarded = await codeExecGuard(proseText) } catch {}
-      const gCalls = guarded?.choices?.[0]?.message?.tool_calls
-      if (
-        current() &&
-        ['tool_calls', 'stop'].includes(guarded?.choices?.[0]?.finish_reason) &&
-        gCalls?.length === 1 &&
-        !seen?.has(gCalls[0].id) &&
-        !validate(gCalls[0], tools) &&
-        !replay(gCalls[0]) &&
-        permits(gCalls[0])
-      ) {
-        locate?.(gCalls[0])
+      const gCalls = ['tool_calls', 'stop'].includes(guarded?.choices?.[0]?.finish_reason)
+        ? several(guarded.choices[0].message?.tool_calls, (c) => !seen?.has(c.id) && !validate(c, tools) && !replay(c) && permits(c)) : []
+      if (current() && gCalls.length) {
+        gCalls.forEach((c) => locate?.(c))
         record?.('code_exec_guarded')
-        yield* emit({ tool_calls: [{ ...gCalls[0], index: 0 }] }, 'tool_calls', output.totals(usage, guarded.usage))
+        yield* emit({ tool_calls: gCalls.map((c, index) => ({ ...c, index })) }, 'tool_calls', output.totals(usage, guarded.usage))
         return
       }
       if (guarded?.usage) usage = output.totals(usage, guarded.usage)
@@ -353,6 +361,7 @@ async function* gate(
   if (blocked && closed) {
     record?.('blocked', reason)
     let replacement
+    const fit = (call) => call && current() && !seen?.has(call.id) && !validate(call, tools) && !replay(call) && permits(call) && !stalled(call) && !undoes(call)
     if (insist && reason === 'required tool missing' && current()) {
       let made
       try { made = await insist() } catch {}
@@ -365,17 +374,37 @@ async function* gate(
       }
       if (made?.usage) usage = output.totals(usage, made.usage)
     }
-    if (again && !prose && reason === 'missing answer') {
+    if (again && (/^(?:missing answer|text protocol)$/.test(reason) || (reason === 'token limit reached' && tools.length))) {
       let made
       try { made = await again() } catch {}
       const said = made?.choices?.[0]?.finish_reason === 'stop' ? String(made.choices[0].message?.content || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim() : ''
       if (made?.usage) usage = output.totals(usage, made.usage)
       if (!current()) throw Error('The request ended before recovery.')
-      if (said && !output.invalid(said)) replacement = { text: said }
+      const next = several(made?.choices?.[0]?.message?.tool_calls, fit)
+      if (next.length) {
+        next.forEach((c) => locate?.(c))
+        record?.('resumed')
+        yield* emit({ tool_calls: next.map((c, index) => ({ ...c, index })) }, 'tool_calls', usage)
+        return
+      }
+      if (said && !prose && !output.invalid(said)) replacement = { text: said }
     }
     if (!replacement?.text && rescue && !prose && !observed && reason !== 'token limit reached') {
       try { replacement = await rescue() } catch {}
       if (!current()) throw Error('The request ended before recovery.')
+    }
+    // An answer that was only asked for because a reply broke off still has to pass the check at the end of a job.
+    if (replacement?.text && codeExecGuard && current()) {
+      let guarded
+      try { guarded = await codeExecGuard(replacement.text) } catch {}
+      const next = several(guarded?.choices?.[0]?.message?.tool_calls, fit)
+      if (guarded?.usage) usage = output.totals(usage, guarded.usage)
+      if (next.length) {
+        next.forEach((c) => locate?.(c))
+        record?.('code_exec_guarded')
+        yield* emit({ tool_calls: next.map((c, index) => ({ ...c, index })) }, 'tool_calls', output.totals(usage, replacement.usage))
+        return
+      }
     }
     record?.(replacement?.text ? 'recovered' : 'stopped')
     const notice = reason === 'required tool missing'
@@ -431,7 +460,7 @@ async function* gate(
   }
   if (!reason) {
     record?.('verified')
-    const waiting = [...leaked, ...calls.slice(batch.length).map((c) => c.function?.name || 'unknown')]
+    const waiting = [...leaked, ...calls.slice(batch.length).map((c) => c.function?.name || 'unknown'), ...more]
     if (waiting.length) onSkipped?.(waiting)
     yield* emit({ tool_calls: batch.map((item, idx) => ({ ...item, index: idx })) }, 'tool_calls', usage)
     return
@@ -448,25 +477,44 @@ async function* gate(
       'interrupted tool request',
       'duplicate file change',
       'undoes a correction',
+      'unchanged failed command',
+      'conflicting calls',
+      'replayed tool request',
+      'missing tool request',
+      'legacy tool call',
+      'oversize tool request',
+      'unavailable tool',
+      'invalid identity',
     ].includes(reason) &&
-    tools.some((t) => t.function?.name === call?.function?.name)
+    (tools.some((t) => t.function?.name === call?.function?.name) || (tools.length && !['invalid parameters', 'expected an object', 'invalid JSON', 'invalid arguments'].includes(reason)))
   ) {
+    const free = FRESH.has(reason) || OPEN.has(reason)
+    for (let go = 0; go < (OPEN.has(reason) ? 2 : 1); go++) {
     let result
     try {
       const detail = reason === 'duplicate file change'
         ? 'That exact change was already made earlier in this turn. Do not repeat it. Make the next change that is still needed, or finish with the answer.'
+        : reason === 'unchanged failed command'
+        ? 'That exact step already ran, and nothing has changed since, so it would bring the same result. Read that result above, then write the step in a different way, use another tool, or go on with the next part of the request.'
         : reason === 'undoes a correction'
         ? 'That would undo a change that the request needs. Keep the file as it is now and finish with a short answer in text.'
+        : reason === 'unavailable tool'
+        ? `There is no tool named ${String(call?.function?.name).slice(0, 60)} here. Your tools are: ${tools.map((t) => t.function?.name).join(', ')}.`
+        : reason === 'replayed tool request'
+        ? 'That request already ran. Use its result above and go on with the next step.'
+        : FRESH.has(reason)
+        ? 'Ask for one tool at a time, with complete arguments.'
         : args.explain(call, tools)
-      result = await retry(call.function.name, reason, detail)
+      const known = tools.some((t) => t.function?.name === call?.function?.name)
+      result = await retry(known && !free ? call.function.name : '', reason, detail, go)
     } catch {}
     const retryMsg = result?.choices?.[0]?.message
     const retryCall = retryMsg?.tool_calls
     if (
       current() &&
       result?.choices?.[0]?.finish_reason === 'tool_calls' &&
-      retryCall?.length === 1 &&
-      retryCall[0]?.function?.name === call.function.name &&
+      retryCall?.length >= 1 &&
+      (retryCall[0]?.function?.name === call?.function?.name || free) &&
       !seen?.has(retryCall[0].id) &&
       !validate(retryCall[0], tools) &&
       !replay(retryCall[0]) &&
@@ -491,8 +539,24 @@ async function* gate(
       return
     }
     usage = output.totals(usage, result?.usage)
+    }
+  }
+  // The model insists on a change that is already saved. Show it the file, so that a long job goes on from there.
+  const target = reason === 'duplicate file change' && current() && (() => { try { return JSON.parse(call.function.arguments).file_path } catch {} })()
+  if (target) {
+    const look = { id: 'call_' + require('node:crypto').randomUUID().replaceAll('-', ''), type: 'function', function: { name: 'read', arguments: JSON.stringify({ file_path: target, limit: 40 }) } }
+    if (!validate(look, tools) && permits(look)) {
+      record?.('looked')
+      yield* emit({ tool_calls: [{ ...look, index: 0 }] }, 'tool_calls', usage)
+      return
+    }
   }
   record?.('stopped')
+  // Twice asked for another way and none came. A long job does not end over this: the step runs once more.
+  if (reason === 'unchanged failed command' && call && current() && stalled(call) === 'again' && !validate(call, tools)) {
+    yield* emit({ tool_calls: [{ ...call, index: 0 }] }, 'tool_calls', usage)
+    return
+  }
   if (reason === 'unchanged failed command') {
     yield* emit({content:'The previous command failed. I stopped an identical retry before it ran. The task is incomplete. Review the command error above before continuing.'},'stop',usage)
     return
@@ -529,10 +593,11 @@ async function* gate(
   )
 }
 function correction(engine, body, turn, signal, current, room) {
-  return async (name, reason, detail = '') => {
+  return async (name, reason, detail = '', go = 0) => {
     if (
       !turn ||
       (turn.correctedCount || 0) >= 3 ||
+      (turn.correctedInAll || 0) >= 40 ||
       room < 140 ||
       !current() ||
       turn.userDenied ||
@@ -542,8 +607,9 @@ function correction(engine, body, turn, signal, current, room) {
     )
       return
     const tool = body.tools.find((t) => t.function?.name === name)
-    if (!tool) return
+    if (!tool && name) return
     turn.correctedCount = (turn.correctedCount || 0) + 1
+    turn.correctedInAll = (turn.correctedInAll || 0) + 1
     const messages = [
       ...body.messages,
       {
@@ -560,12 +626,13 @@ function correction(engine, body, turn, signal, current, room) {
     ]
     const request = {
       ...body,
-      tools: [tool],
+      tools: tool ? [tool] : body.tools,
       messages,
       tool_choice: 'auto',
       parallel_tool_calls: false,
       stream: false,
-      temperature: 0,
+      // The same words at the same temperature give the same call again.
+      temperature: go ? 0.8 : 0,
       chat_template_kwargs: { enable_thinking: false },
       reasoning_budget_tokens: 0,
     }

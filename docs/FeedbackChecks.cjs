@@ -180,7 +180,7 @@ check(asked(turnOf('Sort in.csv by date and save it as out.csv', typed)).startsW
 const fixedTurn = { corrections: new Map([['c0', change[1]]]) }
 check(final.explain(turnOf('x', change), fixedTurn)[2].content.includes('Keep it.') && final.explain(turnOf('x', change), {})[2].content === change[2], 'The model learns where a correction came from')
 const back = { function: { name: 'edit', arguments: JSON.stringify({ file_path: 'page.html', old_string: change[1].new_string, new_string: change[1].old_string }) } }
-check(final.undoes(fixedTurn, back) && !final.undoes({}, back) && final.explain(turnOf('x', change), fixedTurn)[1].content.startsWith('I compared'), 'A correction is not undone')
+check(final.undoes(fixedTurn, back) && !final.undoes({}, back) && final.explain(turnOf('x', change), fixedTurn)[1].content === '', 'A correction is not undone')
 check(asked(turnOf('Write sum.json with the total for 2026', sums, ['read', { file_path: 'sum.json' }, '5155.84'])).includes('5155.84'), 'Reading back its own file proves nothing')
 check(asked(turnOf('Write totals.json with the total', ['run_python', { code: 'print(12.5)' }, '{"stdout":"12.5"}'])).match(/totals\.json, but that file does not exist[\s\S]*12\.5/), 'A requested file that was never made is noticed')
 const crashed = ['run_python', { code: 'row["id"]' }, '{"exitCode":1,"stderr":"KeyError: id"}']

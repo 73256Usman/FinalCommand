@@ -14,8 +14,16 @@ import sys
 import time
 import zipfile
 
-KINDS = (".pdf", ".docx", ".xlsx", ".xlsm", ".pptx")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import clear_picture  # noqa: E402
+import document_kinds as more  # noqa: E402
+
+KINDS = (".pdf", ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", *more.SEARCHED)
+PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 SKIP = {"node_modules", ".git", "appdata", "$recycle.bin", "windows", "program files", "program files (x86)", "programdata", "system volume information"}
+
+
+TESS = os.environ.get("TESSDATA_PREFIX") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "integrations", "tessdata")
 
 
 def plain(xml):
@@ -27,25 +35,121 @@ def pdf(path):
 
     doc = pypdfium2.PdfDocument(path)
     try:
-        return [[f"page {i + 1}", doc[i].get_textpage().get_text_range()] for i in range(min(len(doc), 2000))]
+        return [[f"page {i + 1}", doc[i].get_textpage().get_text_range()] for i in range(min(len(doc), 5000))]
     finally:
         doc.close()
 
 
+def scanned(path, parts, seconds):
+    """Reads the pages that are only pictures. Returns how many were left when the time was over."""
+    empty = [i for i, (_, t) in enumerate(parts) if len(t.strip()) < 12]
+    if not empty:
+        return 0
+    # Text recognition lives beside the integrations, which use the same Python version.
+    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "integrations", "py", "Lib", "site-packages"))
+    try:
+        import pypdfium2
+        import tesserocr
+    except ImportError:
+        return len(empty)
+    end = time.monotonic() + seconds
+    doc = pypdfium2.PdfDocument(path)
+    left = 0
+    try:
+        with tesserocr.PyTessBaseAPI(path=TESS, lang="eng", psm=tesserocr.PSM.AUTO) as api:
+            for i in empty:
+                if time.monotonic() > end:
+                    left += 1
+                    continue
+                page = doc[i]
+                # A page that is really blank has nothing drawn on it.
+                if not any(True for _ in page.get_objects(max_depth=2)):
+                    continue
+                width, height = page.get_size()
+                said = clear_picture.read(api, page.render(scale=min(2.5, 4200 / max(width, height, 1))).to_pil())
+                if said:
+                    parts[i] = [parts[i][0] + ", read from the picture", said]
+    except (KeyError, RuntimeError):
+        return len(empty)
+    finally:
+        doc.close()
+    return left
+
+
+def picture(path):
+    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "integrations", "py", "Lib", "site-packages"))
+    import tesserocr
+    from PIL import Image, ImageOps
+
+    im = Image.open(path)
+    out = []
+    with tesserocr.PyTessBaseAPI(path=TESS, lang="eng", psm=tesserocr.PSM.AUTO) as api:
+        for i in range(min(getattr(im, "n_frames", 1), 200)):
+            im.seek(i)
+            page = ImageOps.exif_transpose(im).convert("RGB")
+            if max(page.size) < 1600:
+                page = page.resize((page.width * 2, page.height * 2))
+            page.thumbnail((5000, 5000))
+            out.append([f"page {i + 1}, read from the picture", clear_picture.read(api, page)])
+    return out
+
+
 def word(path):
     with zipfile.ZipFile(path) as z:
-        parts = [n for n in z.namelist() if re.fullmatch(r"word/(?:document|header\d*|footer\d*|footnotes)\.xml", n)]
+        parts = [n for n in z.namelist() if re.fullmatch(r"word/(?:document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml", n)]
         rows = []
+        levels, usual = {}, 22
+        if "word/styles.xml" in z.namelist():
+            styles = z.read("word/styles.xml").decode("utf-8", "replace")
+            for s in re.findall(r'<w:style\b[^>]*w:type="paragraph".*?</w:style>', styles, re.S):
+                name, depth = re.search(r'w:styleId="([^"]+)"', s), re.search(r'<w:outlineLvl w:val="(\d)"', s)
+                if name and depth and int(depth[1]) < 9:
+                    levels[name[1]] = int(depth[1]) + 1
+                elif name and re.search(r'<w:name w:val="title"', s, re.I):
+                    levels[name[1]] = 1
         for n in parts:
+            looks = []
             xml = z.read(n).decode("utf-8", "replace")
-            rows += [plain(re.sub(r"<w:(?:tab|br)\b[^>]*>", " ", p)) for p in re.split(r"</w:p>", xml)]
+            xml = re.sub(r"<w:(?:tab|br)\b[^>]*>", " ", xml)
+            # A table row is one line, so that a value stays beside its name.
+            xml = re.sub(
+                r"<w:tr\b(?:(?!<w:tr\b).)*?</w:tr>",
+                lambda m: "<w:p>" + html.escape(" | ".join(re.sub(r"\s+", " ", plain(c.replace("</w:p>", " "))).strip() for c in re.split(r"</w:tc>", m[0])[:-1])) + "</w:p>",
+                xml,
+                flags=re.S,
+            )
+            if n.endswith("comments.xml") and "</w:comment>" in xml:
+                rows.append("Comments in the document:")
+            for p in re.split(r"</w:p>", xml):
+                style = re.search(r'<w:pStyle w:val="([^"]+)"', p)
+                head = style and re.fullmatch(r"(?:Heading|berschrift|Titre)(\d)", style[1])
+                own = re.search(r'<w:outlineLvl w:val="(\d)"', p)
+                level = int(head[1]) if head else int(own[1]) + 1 if own and int(own[1]) < 9 else levels.get(style[1], 0) if style else 0
+                runs = [r for r in re.findall(r"<w:r\b.*?</w:r>", p, re.S) if plain(r).strip()]
+                sizes = [int(m[1]) if (m := re.search(r'<w:sz w:val="(\d+)"', r)) else usual for r in runs]
+                bold = bool(runs) and all(re.search(r'<w:b(?: w:val="(?:1|true)")?/>', r) for r in runs)
+                looks.append([plain(p).strip(), level, min(sizes, default=usual), bold and n == "word/document.xml"])
+            rows += more.headed(looks)
         return [["text", "\n".join(r for r in rows if r.strip())]]
 
 
 def slides(path):
     with zipfile.ZipFile(path) as z:
         names = sorted((int(m[1]), n) for n in z.namelist() if (m := re.fullmatch(r"ppt/slides/slide(\d+)\.xml", n)))
-        return [[f"slide {i}", "\n".join(plain(p) for p in re.split(r"</a:p>", z.read(n).decode("utf-8", "replace")) if plain(p).strip())] for i, n in names]
+
+        def said(n):
+            return "\n".join(plain(p) for p in re.split(r"</a:p>", z.read(n).decode("utf-8", "replace")) if plain(p).strip())
+
+        out = []
+        for i, n in names:
+            body = said(n)
+            try:
+                notes = re.search(r'Target="\.\./(notesSlides/[^"]+)"', z.read(f"ppt/slides/_rels/slide{i}.xml.rels").decode())
+                spoken = said("ppt/" + notes[1]) if notes else ""
+            except KeyError:
+                spoken = ""
+            out.append([f"slide {i}", body + ("\nSpeaker notes: " + spoken if re.search(r"[^\d\s]", spoken) else "")])
+        return out
 
 
 def sheets(path):
@@ -68,17 +172,28 @@ def sheets(path):
         book.close()
 
 
-def text(path, cache):
+def text(path, cache, seconds=0):
     info = os.stat(path)
-    key = hashlib.sha256(f"1|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
+    key = hashlib.sha256(f"4|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
     kept = os.path.join(cache, key + ".json")
+    ext = os.path.splitext(path)[1].lower()
+    if ext in more.FRESH:
+        return more.READ[ext](path)
+    parts = None
     try:
         with open(kept, encoding="utf-8") as f:
-            return json.load(f)
+            parts = json.load(f)
+        # Pictures of pages are only read when somebody opens the file, not in a search over many files.
+        if ext != ".pdf" or not seconds or all(len(t.strip()) >= 12 for _, t in parts):
+            return parts
     except (OSError, ValueError):
         pass
-    ext = os.path.splitext(path)[1].lower()
-    parts = (pdf if ext == ".pdf" else word if ext == ".docx" else slides if ext == ".pptx" else sheets)(path)
+    parts = parts or (picture if ext in PICTURES else more.READ[ext] if ext in more.READ else pdf if ext == ".pdf" else word if ext in (".docx", ".docm") else slides if ext in (".pptx", ".pptm") else sheets)(path)
+    if ext == ".pdf" and seconds:
+        left = scanned(path, parts, seconds)
+        if left:
+            global LEFT
+            LEFT = left
     os.makedirs(cache, exist_ok=True)
     with open(kept + str(os.getpid()), "w", encoding="utf-8") as f:
         json.dump(parts, f)
@@ -101,38 +216,95 @@ def files(root, name):
     return sorted(found, key=lambda f: -os.path.getmtime(f))
 
 
-if sys.argv[1] == "--text":
-    # The whole text of one file, for the read tool.
+def near(terms, docs, seconds=6):
+    """For words that stand nowhere: the sentences that mean the same. docs: [(path, parts)]."""
     try:
-        print(json.dumps(text(sys.argv[2], sys.argv[3])))
-    except Exception as e:
-        print(json.dumps({"error": f"{type(e).__name__}: {e}"[:300]}))
-    sys.exit()
-root, pattern, name, cache, seconds = sys.argv[1:6]
-END = time.monotonic() + float(seconds)
-try:
-    want = re.compile(pattern, 0 if re.search(r"[A-Z]", re.sub(r"\\.", "", pattern)) else re.I)
-except re.error:
-    want = re.compile(re.escape(pattern), re.I)
-out = {"found": [], "looked": 0, "left": 0, "unread": []}
-todo = files(root, name)
-for i, path in enumerate(todo):
-    if time.monotonic() > END or len(out["found"]) >= 60:
-        out["left"] = len(todo) - i
-        break
-    try:
-        parts = text(path, cache)
+        import fc_meaning
+
+        rows = fc_meaning.sentences([((path, place), body) for path, parts in docs for place, body in parts])
+        return {t: [[*where, line] for _, where, line in found] for t, found in fc_meaning.nearest(terms, rows, 2, seconds).items()}
     except Exception:
-        out["unread"].append(path)
-        continue
-    out["looked"] += 1
-    if not any(t.strip() for _, t in parts):
-        out["unread"].append(path)
-    hits = 0
-    for place, body in parts:
-        lines = [x.strip() for x in body.splitlines()]
-        for at, line in enumerate(lines):
-            if hits < 5 and want.search(line):
-                out["found"].append({"file": path, "place": place, "line": line[:300]})
-                hits += 1
-print(json.dumps(out))
+        return {}
+
+
+LEFT, END = 0, 0
+if __name__ == "__main__":
+    if sys.argv[1] == "--near":
+        # file, cache, words: where a document says this in other words.
+        print(json.dumps(near(sys.argv[4:16], [(sys.argv[2], text(sys.argv[2], sys.argv[3]))])))
+        sys.exit()
+    if sys.argv[1] == "--text":
+        # The whole text of one file, for the read tool.
+        try:
+            LEFT = 0
+            parts = text(sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 0)
+            print(json.dumps({"parts": parts, "left": LEFT}))
+        except Exception as e:
+            print(json.dumps({"error": f"{type(e).__name__}: {e}"[:300]}))
+        sys.exit()
+    root, pattern, name, cache, seconds = sys.argv[1:6]
+    END = time.monotonic() + float(seconds)
+    try:
+        want = re.compile(pattern, 0 if re.search(r"[A-Z]", re.sub(r"\\.", "", pattern)) else re.I)
+    except re.error:
+        want = re.compile(re.escape(pattern), re.I)
+    out = {"found": [], "looked": 0, "left": 0, "unread": [], "more": {}, "words": {}}
+    # The words of a pattern such as "notice_months|key_fee", for the case that it is found nowhere.
+    single = [w for w in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", re.sub(r"\\[a-zA-Z]", " ", pattern).lower())) if w not in ("the", "and", "for")][:12]
+    EACH = 60 if os.path.isfile(root) else 5
+    # "bike|bbq|key" are three questions. A hit for one says nothing about the others.
+    asked = [w for w in re.split(r"\|", re.sub(r"^\(\??:?|\)$", "", pattern)) if re.search(r"[^\W\d_]{3,}", w)][:8] if not re.search(r"\([^)]*\|", pattern[1:]) else [pattern]
+    each = {}
+    for w in asked:
+        try:
+            each[w] = re.compile(w, want.flags & re.I)
+        except re.error:
+            pass
+    docs, size = [], 0
+    todo = files(root, name)
+    for i, path in enumerate(todo):
+        if time.monotonic() > END or len(out["found"]) >= 60:
+            out["left"] = len(todo) - i
+            break
+        try:
+            # The normal search already sees the words of a plain mail.
+            if path.lower().endswith((".eml", ".mbox")) and not more.encoded(path):
+                continue
+            parts = text(path, cache)
+        except Exception:
+            out["unread"].append(path)
+            continue
+        out["looked"] += 1
+        size += sum(len(t) for _, t in parts)
+        if size < 1_500_000:
+            docs.append((path, parts))
+        for w in [w for w, one in each.items() if any(one.search(t) for _, t in parts)]:
+            del each[w]
+        if not any(t.strip() for _, t in parts):
+            out["unread"].append(path)
+        hits = 0
+        for place, body in parts:
+            lines = [x.strip() for x in body.splitlines()]
+            for at, line in enumerate(lines):
+                if want.search(line):
+                    hits += 1
+                    if hits <= EACH:
+                        out["found"].append({"file": path, "place": place, "line": line[:300]})
+                elif not out["found"]:
+                    low = line.lower()
+                    for w in single:
+                        if w in low:
+                            seen = out["words"].setdefault(w, {"n": 0, "at": []})
+                            seen["n"] += 1
+                            if len(seen["at"]) < 2:
+                                seen["at"].append([path, place, line[:200]])
+        if hits > EACH:
+            out["more"][path] = hits - EACH
+    if not docs and os.path.isfile(root) and root.lower().endswith((".txt", ".md", ".eml")):
+        docs = [(root, more.READ[".eml"](root) if root.lower().endswith(".eml") and ".eml" in more.READ else [["text", open(root, encoding="utf-8", errors="replace").read(1_500_000)]])]
+        each = {w: one for w, one in each.items() if not any(one.search(t) for _, t in docs[0][1])}
+    # Never for code: only words that a person would use, and only while there is time.
+    if each and docs and time.monotonic() < END - 4:
+        out["near"] = near([w for w in each if not re.search(r"[=;{}<>]|\(\)|\b(?:def|import|function|class|const)\b", w)], docs)
+        out["none"] = [w for w in each if w not in out["near"]] if len(asked) > 1 or not out["found"] else []
+    print(json.dumps(out))

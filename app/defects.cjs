@@ -1,0 +1,298 @@
+'use strict'
+// What is plainly wrong with a result file, found without any model: a presentation that is called .pdf,
+// a column that is empty in a third of the rows, a workbook that lost its formulas on the way.
+const fs = require('node:fs')
+const path = require('node:path')
+const zlib = require('node:zlib')
+const base = (s) => String(s).replace(/\\+/g, '/').split('/').at(-1).toLowerCase()
+const OFFICE = { 'word/': 'docx', 'ppt/': 'pptx', 'xl/': 'xlsx' }
+const SAID = { docx: 'a Word file', pptx: 'a PowerPoint file', xlsx: 'an Excel file', pdf: 'a PDF file', png: 'a PNG picture', jpg: 'a JPEG picture', zip: 'a zip archive', text: 'plain text', other: 'something else' }
+
+// Reads single entries of a zip file. Office files are zip files.
+function unzip(file) {
+  const b = fs.readFileSync(file)
+  let at = b.length - 22
+  while (at >= 0 && at > b.length - 66000 && b.readUInt32LE(at) !== 0x06054b50) at--
+  if (at < 0 || b.readUInt32LE(at) !== 0x06054b50) return null
+  const list = new Map()
+  let p = b.readUInt32LE(at + 16)
+  for (let i = b.readUInt16LE(at + 10); i > 0 && p + 46 <= b.length && b.readUInt32LE(p) === 0x02014b50; i--) {
+    const n = b.readUInt16LE(p + 28)
+    list.set(b.toString('utf8', p + 46, p + 46 + n), { how: b.readUInt16LE(p + 10), size: b.readUInt32LE(p + 20), at: b.readUInt32LE(p + 42) })
+    p += 46 + n + b.readUInt16LE(p + 30) + b.readUInt16LE(p + 32)
+  }
+  return {
+    names: [...list.keys()],
+    read(name) {
+      const e = list.get(name)
+      if (!e) return ''
+      const from = e.at + 30 + b.readUInt16LE(e.at + 26) + b.readUInt16LE(e.at + 28), raw = b.subarray(from, from + e.size)
+      return (e.how === 8 ? zlib.inflateRawSync(raw, { maxOutputLength: 60e6 }) : raw).toString('utf8')
+    },
+  }
+}
+function kind(file) {
+  const fd = fs.openSync(file, 'r'), head = Buffer.alloc(4096)
+  let n
+  try { n = fs.readSync(fd, head, 0, 4096, 0) } finally { fs.closeSync(fd) }
+  if (!n) return 'empty'
+  const s = head.toString('latin1', 0, n)
+  if (s.slice(0, 1024).includes('%PDF-')) return 'pdf'
+  if (s.startsWith('\x89PNG')) return 'png'
+  if (s.startsWith('\xff\xd8\xff')) return 'jpg'
+  if (/^(?:PK\x03\x04|PK\x05\x06)/.test(s)) {
+    const names = unzip(file)?.names || []
+    return OFFICE[Object.keys(OFFICE).find((x) => names.some((y) => y.startsWith(x)))] || 'zip'
+  }
+  return s.includes('\0') && !/^(?:\xff\xfe|\xfe\xff)/.test(s) ? 'other' : 'text'
+}
+// Formulas and sheets of a workbook.
+function book(file) {
+  const z = unzip(file)
+  if (!z) return null
+  const sheets = [...z.read('xl/workbook.xml').matchAll(/<sheet\b[^>]*\bname="([^"]*)"/g)].map((m) => m[1])
+  let formulas = 0, rows = 0
+  for (const n of z.names) if (/^xl\/worksheets\/[^/]+\.xml$/.test(n)) { const x = z.read(n); formulas += (x.match(/<f[\s>/]/g) || []).length; rows += (x.match(/<row\b/g) || []).length }
+  return { sheets, formulas, rows }
+}
+const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
+const BLANK = /\b(?:empty|blank|leave (?:it|them|out)|if (?:any|known|there)|optional|template|to fill in)\b/i
+
+function split(value, mark) {
+  const rows = []
+  let row = [], cell = '', open = false
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i]
+    if (open) { if (c === '"') { if (value[i + 1] === '"') (cell += '"'), i++; else open = false } else cell += c }
+    else if (c === '"' && !cell) open = true
+    else if (c === mark) row.push(cell), (cell = '')
+    else if (c === '\n') { row.push(cell.replace(/\r$/, '')); rows.push(row); row = []; cell = '' }
+    else cell += c
+  }
+  if (cell || row.length) row.push(cell), rows.push(row)
+  return rows.filter((r) => r.length > 1 || r[0]?.trim())
+}
+// A zero byte in the middle of text. UTF-16 has them everywhere and is fine.
+const holed = (b) => b.includes(0) && !(b[0] === 0xff && b[1] === 0xfe) && !(b[0] === 0xfe && b[1] === 0xff)
+// "The flat is Alder 3" in every row: a piece of the sentence came along, and no other file knows the thing by that name.
+function carried(values, name) {
+  const all = values.map((v) => String(v ?? '').trim()).filter(Boolean)
+  if (all.length < 3 || all.length < values.length * 0.8 || new Set(all).size < 3) return ''
+  const words = all[0].split(/\s+/)
+  let n = 0
+  while (n < words.length - 1 && all.every((v) => v.split(/\s+/)[n] === words[n] && v.split(/\s+/).length > n + 1)) n++
+  const same = words.slice(0, n).join(' ')
+  if (!/(?:^|\s)(?:is|are|was|were|named|called)$|[:=]$/i.test(same) || all.some((v) => v.length > 90)) return ''
+  return `has the words "${same}" before every ${name}, so it does not match the same thing in other files: keep only the value itself, such as "${words.slice(n).join(' ')}"`
+}
+// A sheet with a title above its columns: the row with the names was read as if it were data.
+const bareName = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+function headed(head, rows) {
+  const names = new Set(head.map(bareName).filter((n) => /\p{L}{2}/u.test(n)))
+  const at = rows.findIndex((r) => { const n = head.filter((_, i) => names.has(bareName(r[i]))).length; return n >= 2 && n >= head.length * 0.4 })
+  // The names of another source: "e-mail" and "Ticket" in a table with "buyer_mail" and "ticket_type".
+  const words = [...new Set(head.flatMap((h) => [bareName(h), ...String(h ?? '').split(/[^\p{L}\p{N}]+|(?<=\p{Ll})(?=\p{Lu})/u).map(bareName)]))].filter((w) => /^\p{L}{4,}$/u.test(w))
+  const like = at >= 0 || head.length < 3 ? -1 : rows.findIndex((r) => {
+    const cells = r.map((v) => String(v ?? '').trim()).filter(Boolean)
+    if (cells.length < 3 || cells.some((v) => /\d/.test(v) || v.length > 30)) return false
+    const n = new Set(cells.map(bareName).filter((c) => words.some((w) => c === w || (c.length >= 4 && c.includes(w)) || (c.length >= 4 && w.includes(c))))).size
+    return n >= 3 && n >= cells.length * 0.6
+  })
+  if (like >= 0 && rows.length > 1) return `has a row of column names among its data (row ${like + 1}: ${few(rows[like].map((v) => String(v ?? '').slice(0, 30)), 6)}): one source has its own line with names there, so take that line as the header of that source and read its columns by name`
+  return at < 0 ? '' : `has a row of column names among its data (row ${at + 1}: ${few(rows[at].map((v) => String(v ?? '').slice(0, 30)), 6)}): in one source the names stand further down, so take that line as the header there and read its columns by name`
+}
+// "One page for each speaker", and the file has a single page.
+function onePage(file, ext, about) {
+  if (!/^(?:pdf|pptx)$/.test(ext)) return ''
+  const thing = ext === 'pdf' ? 'page' : 'slide'
+  const wants = new RegExp(`\\b(?:one|a|own|separate|single) ${thing} (?:per|for each|for every|each for) (?:of the )?((?:[\\w-]+ ?){1,3})|\\beach ((?:[\\w-]+ ){1,3}?)(?:gets |has |goes |stands |starts )?(?:on |with )?(?:a|an|its|their|one) (?:own|new|separate) ${thing}\\b`, 'i').exec(about)
+  if (!wants) return ''
+  const raw = fs.readFileSync(file, 'latin1')
+  const n = ext === 'pdf' ? (raw.match(/\/Type\s*\/Page(?![\w])/g) || []).length : new Set(raw.match(/ppt\/slides\/slide\d+\.xml/g) || []).size
+  return n === 1 ? `has only 1 ${thing}, but the request wants one ${thing} for each ${(wants[1] || wants[2]).trim().split(/\s+(?:with|and|in|that|the|on|of|showing)\b/)[0]}: start a new ${thing} for every one of them` : ''
+}
+// Bytes of a document that were read as if they were text.
+const GARBLED = /\uFFFD|[\x00-\x08\x0e-\x1a\x1c-\x1f]|\\(?:rtf1|pard?|fonttbl|ansicpg)\b|word\/document\.xml|PK\x03\x04/g
+function garbled(value) {
+  const m = value.match(GARBLED) || []
+  if (m.length < 3) return ''
+  const line = value.split('\n').findIndex((l) => l.search(GARBLED) >= 0) + 1
+  return `holds unreadable characters (first in line ${line}), as if a document had been opened like a plain text file: in a script use from read_any import text; text(path) for Word, RTF, OpenDocument, PDF and mail`
+}
+const nothing = (v) => v === null || v === undefined || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0 && ('value' in v ? nothing(v.value) : Object.values(v).every(nothing)))
+// Two sources with their columns in another order, joined by position: a mail address stands under "ticket".
+const KINDS = [
+  ['an e-mail address', /^\s*[^\s@,;]+@[^\s@,;]+\.[a-z]{2,}\s*$/i],
+  ['a date', /^\s*(?:\d{4}-\d\d?-\d\d?(?:[T ]\d\d:\d\d.*)?|\d\d?[./]\d\d?[./]\d{4})\s*$/],
+  ['a web address', /^\s*https?:\/\/\S+\s*$/i],
+  ['yes or no', /^\s*(?:yes|no|true|false)\s*$/i],
+]
+function shifted(head, rows) {
+  if (rows.length < 6 || head.length < 3) return ''
+  const some = rows.slice(0, 5000)
+  for (const [what, is] of KINDS) {
+    const share = head.map((_, i) => some.filter((r) => is.test(String(r[i] ?? ''))).length / some.length)
+    const home = share.findIndex((x) => x >= 0.5)
+    if (home < 0) continue
+    // This row has its address in another column, and something else stands where the address belongs.
+    const at = some.findIndex((r) => String(r[home] ?? '').trim() && !is.test(String(r[home])) && r.some((v, i) => i !== home && share[i] < 0.5 && is.test(String(v ?? ''))))
+    if (at < 0) continue
+    const lost = some.filter((r) => String(r[home] ?? '').trim() && !is.test(String(r[home])) && r.some((v, i) => i !== home && share[i] < 0.5 && is.test(String(v ?? ''))))
+    if (lost.length < 2) continue
+    const other = some[at].findIndex((v, i) => i !== home && share[i] < 0.5 && is.test(String(v ?? '')))
+    return `has ${lost.length} rows with values under the wrong names (row ${at + 1}: "${head[home]}" holds '${String(some[at][home]).trim().slice(0, 40)}' and ${what} stands under "${head[other]}"). The sources have their columns in another order, so take every value by the column name of its own source and never by its position`
+  }
+  return ''
+}
+// "# Title" and "T01.odt" are marks of the page and of the file, not part of the value.
+function marked(name, values) {
+  const all = values.map((v) => String(v ?? '').trim()).filter(Boolean)
+  if (all.length < 3 || all.length < values.length * 0.8) return ''
+  // "row 77: Anya Abbott" is how a reader shows a table. The place in front is none of its data.
+  const places = all.filter((v) => /^(?:row|line|page|cell|sheet) \d+: \S/i.test(v))
+  if (places.length >= 3 && places.length >= all.length * 0.5 && new Set(places.map((v) => v.split(':')[0])).size > places.length * 0.8) return `has the place in the source before the value of ${name} (${few(places.slice(0, 2), 2)}): keep only what stands after the colon, best by reading the file itself with csv or openpyxl`
+  const heads = all.filter((v) => /^#{1,6} \S/.test(v))
+  if (heads.length >= 3 && heads.length >= all.length * 0.25) return `has the heading mark "${heads[0].match(/^#+ /)[0]}" before ${heads.length === all.length ? 'every' : `${heads.length} of ${all.length} values of`} ${name}: leave the mark out`
+  if (/^(?:id|key|code|number|no|title|name|speaker|author)$/i.test(name) && all.every((v) => /^[^\s/\\]+\.(?:odt|rtf|docx?|pdf|txt|md|xlsx?|csv|json|html?|png|jpe?g)$/i.test(v)) && new Set(all.map((v) => v.split('.').at(-1).toLowerCase())).size > 1)
+    return `has the ending of the file in every "${name}" (${few(all.slice(0, 3), 3)}): leave .${all[0].split('.').at(-1)} and the like out, unless the request wants the full file name`
+  return ''
+}
+// "One entry for each boat with "length" and "fee"", and the file has "length" and "fee" at the top with the boats inside.
+function inverted(data, keys, asked, file) {
+  if (keys.length < 2 || !keys.every((k) => data[k] && typeof data[k] === 'object' && !Array.isArray(data[k]))) return ''
+  const inner = Object.keys(data[keys[0]])
+  if (inner.length < 2 || !keys.every((k) => Object.keys(data[k]).join() === inner.join())) return ''
+  const part = require('./long-check.cjs').about(asked, file).join('\n'), wants = /\bone (?:entry|key|object|record|item)\s+(?:for each|for every|per)\s+((?:[\w-]+\s?){1,4})/i.exec(part)
+  const quoted = (k) => new RegExp(`["'\`“‘]${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["'\`”’]`, 'i').test(part)
+  return wants && keys.every(quoted) && !inner.some(quoted) ? `has ${few(keys.map((k) => `"${k}"`), 4)} at the top and ${few(inner, 4)} inside each, but the request wants one entry for each ${wants[1].trim().split(/\s+(?:with|and|in|that)\b/)[0]}: turn it around, with ${few(inner, 3)} at the top and ${few(keys.map((k) => `"${k}"`), 4)} inside each` : ''
+}
+function gaps(head, rows, id, asked = '', about = '') {
+  const out = []
+  const twice = doubles(head, rows, about)
+  if (twice) out.push(twice)
+  const moved = shifted(head, rows)
+  if (moved) out.push(moved)
+  const names = headed(head, rows)
+  if (names) out.push(names)
+  head.forEach((name, i) => { const s = carried(rows.map((r) => r[i]), `value of "${name}"`); if (s) out.push(s) })
+  head.forEach((name, i) => { const s = marked(String(name), rows.map((r) => r[i])); if (s) out.push(s) })
+  head.forEach((name, i) => {
+    // A script writes None or nan where it found nothing.
+    const bare = rows.filter((r) => r[i] === undefined || r[i] === null || /^\s*(?:None|nan|NaN|NaT|null|undefined)?\s*$/.test(String(r[i])))
+    // The request names this column, and it is empty from top to bottom.
+    if (rows.length >= 3 && bare.length === rows.length && String(name).trim().length > 2 && new RegExp(`(?:^|[^\\p{L}\\p{N}])${String(name).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(asked)) out.push(`"${name}" has no value in any of the ${rows.length} rows, although the request asks for it: look at one source again and see in which words it says this`)
+    else if (bare.length && rows.length >= 3 && bare.length <= rows.length * 0.7) out.push(`"${name}" has no value in ${bare.length} of ${rows.length} rows (${few(bare.map((r) => String(r[id] ?? '?').slice(0, 40)), 6)})`)
+  })
+  return out
+}
+// "Each guest once", and the same address stands there twice. Written differently it is still the same one.
+const ONCE = /\b(?:duplicates?|duplicated|only once|just once|exactly once|once each|(?:each|every|one) (?:\w+ ){1,3}(?:only )?once|twice|unique|distinct|dedup\w*|one (?:row|line|entry) (?:per|for each|for every))\b/i
+function doubles(head, rows, asked) {
+  if (rows.length < 8 || !ONCE.test(asked)) return ''
+  const same = (v) => String(v ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
+  for (const [i, name] of head.entries()) {
+    const values = rows.map((r) => same(r[i])).filter(Boolean)
+    // A column that tells the rows apart: long enough texts or numbers, and nearly all of them different.
+    if (values.length < rows.length * 0.9 || values.some((v) => v.length < 3) || !/mail|\bid\b|_id$|\bno\b|number|code|key|phone|sku|isbn|serial|reference|user/i.test(String(name))) continue
+    const count = new Map()
+    for (const v of values) count.set(v, (count.get(v) || 0) + 1)
+    const twice = [...count].filter(([, n]) => n > 1)
+    if (twice.length && count.size >= values.length * 0.6) return `has ${twice.length} values of "${name}" in more than one row (${few(twice.map(([v]) => v.slice(0, 40)), 4)}). If one row for each is wanted, make the values alike first (no spaces around them, all in small letters) and only then remove the duplicates`
+  }
+  return ''
+}
+// "about" is what the request says about this file, "twin" the file it was copied from.
+function defects(file, { about = '', twin = '', asked = about, part = about } = {}) {
+  let out = []
+  try {
+    const info = fs.statSync(file)
+    if (!info.isFile() || info.size > 30e6) return []
+    const ext = path.extname(file).slice(1).toLowerCase().replace('jpeg', 'jpg'), real = kind(file)
+    if (real === 'empty') return ['is an empty file']
+    if (['pdf', 'docx', 'pptx', 'xlsx', 'png', 'jpg', 'zip'].includes(ext) && real !== ext) return [`is really ${SAID[real]} and not ${SAID[ext]}, so no program can open it under this name`]
+    if (/^html?$/.test(ext) && /^(?:other|text)$/.test(real) && holed(fs.readFileSync(file))) return ['holds the bytes of a picture or program in the middle of its text, so nothing can read it: show a picture with <img src="name.png">']
+    if (/^(?:csv|tsv|json|md|txt|html?|xml|ics)$/.test(ext) && real !== 'text') return [`is really ${SAID[real]} and no text`]
+    if (ext === 'json' || ext === 'csv' || ext === 'tsv') {
+      const value = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''), raw = garbled(value)
+      if (raw) return [raw]
+      if (ext === 'json') {
+        let data
+        try { data = JSON.parse(value) } catch (e) { return [`is not valid JSON (${e.message.slice(0, 100)})`] }
+        if (data && typeof data === 'object' && !Array.isArray(data)) { const s = carried(Object.keys(data), 'key'); if (s) return [s] }
+        if (data && typeof data === 'object' && !Array.isArray(data) && !BLANK.test(about)) {
+          const keys = Object.keys(data), open = keys.filter((k) => nothing(data[k]))
+          if (!keys.length) return ['holds no entry at all']
+          if (open.length && keys.length >= 2) out.push(`has no value in ${open.length} of ${keys.length} entries (${few(open, 6)})`)
+          const turned = inverted(data, keys, asked, file)
+          if (turned) out.push(turned)
+        }
+        const list = Array.isArray(data) ? data : data && typeof data === 'object' ? Object.values(data).find((x) => Array.isArray(x) && x.length > 2) : null
+        if (list?.every((x) => x && typeof x === 'object' && !Array.isArray(x)) && !BLANK.test(about)) {
+          const head = [...new Set(list.flatMap(Object.keys))].slice(0, 60)
+          out.push(...gaps(head, list.map((x) => head.map((k) => x[k])), 0, asked, part))
+        }
+      } else {
+        const first = value.slice(0, value.indexOf('\n') + 1 || undefined)
+        const rows = split(value, ext === 'tsv' ? '\t' : (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',')
+        const [head, ...rest] = rows
+        if (!head) return ['is empty']
+        const odd = rest.filter((r) => r.length !== head.length)
+        if (odd.length) out.push(`has ${odd.length} rows with another number of columns than the header (${few(odd.map((r) => String(r[0]).slice(0, 40)), 4)})`)
+        if (!BLANK.test(about) && head.length > 1) out.push(...gaps(head, rest, 0, asked, part))
+      }
+    }
+    const single = onePage(file, ext, part)
+    if (single) out.push(single)
+    if (ext === 'xlsx' && twin) {
+      const was = book(twin), now = book(file)
+      if (was && now) {
+        const gone = was.sheets.filter((s) => !now.sheets.includes(s))
+        if (gone.length) out.push(`lost the sheet ${few(gone, 4)}`)
+        if (now.formulas < was.formulas) out.push(`has ${now.formulas || 'no'} formulas, the original has ${was.formulas}`)
+      }
+    }
+  } catch {}
+  return out.slice(0, 5)
+}
+
+// Files that a text names. Names may hold spaces, so the longest one that really exists counts.
+const END = /\.(?:csv|tsv|xlsx|json|db|sqlite3?|parquet|log|txt|mbox|gz|xml)(?![\w])(?!\.\w)/gi
+function named(text, folder) {
+  const out = new Set()
+  for (const m of text.matchAll(END)) {
+    const words = text.slice(Math.max(0, m.index - 160), m.index + m[0].length).split('\n').at(-1).split(' ').slice(-9)
+    for (let i = 0; i < words.length; i++) {
+      const name = words.slice(i).join(' ').replace(/^["'`“‘(\[<*_]+/, '')
+      try {
+        const file = path.resolve(folder, name)
+        if (fs.statSync(file).isFile()) { out.add(file); break }
+      } catch {}
+    }
+  }
+  return [...out]
+}
+const twin = (file, text, folder) => named(text, folder).find((x) => base(x) === base(file) && path.resolve(x) !== path.resolve(file)) || ''
+function rows(file) {
+  const ext = path.extname(file).toLowerCase()
+  if (/^\.(?:db|sqlite3?|parquet|gz)$/.test(ext)) return Infinity
+  if (ext === '.xlsx') return book(file)?.rows || 0
+  if (fs.statSync(file).size > 3e6) return Infinity
+  return fs.readFileSync(file, 'utf8').split('\n').length
+}
+// Large tables that this part of the request is about and that no program has ever opened.
+// Whoever adds up three hundred lines by looking at them gets a number, but not the right one.
+function byEye(messages, about, file, folder) {
+  const calls = messages.flatMap((m) => m.tool_calls || []), said = new Map(messages.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, typeof m.content === 'string' ? m.content : JSON.stringify(m.content)]))
+  const ran = calls.filter((c) => /^(?:run_python|pwsh|bash|sql_query|query_database|inspect_table|analyze_data)$/.test(c.function?.name) || (c.function?.name === 'doc_analytics' && /"(?:sql|query|sql_query)"/.test(c.function.arguments || ''))).filter((c) => said.has(c.id) && !/^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(said.get(c.id))).map((c) => {
+    let more = ''
+    const f = /"file"\s*:\s*"((?:[^"\\]|\\.)+\.py)"/.exec(c.function.arguments || '')
+    if (f) try { more = fs.readFileSync(path.resolve(folder, JSON.parse(`"${f[1]}"`)), 'utf8') } catch {}
+    return ((c.function.arguments || '') + more).toLowerCase()
+  })
+  return named(about, folder).filter((x) => path.resolve(x) !== path.resolve(file) && base(x) !== base(file)).filter((x) => {
+    try { if (rows(x) <= 40) return false } catch { return false }
+    const name = base(x), ext = path.extname(x).toLowerCase()
+    return !ran.some((c) => c.includes(name) || c.includes('*' + ext) || c.includes(`endswith("${ext}`) || c.includes(`endswith(\\"${ext}`) || c.includes(`endswith('${ext}`))
+  })
+}
+module.exports = { defects, kind, unzip, book, named, twin, byEye, split, few }

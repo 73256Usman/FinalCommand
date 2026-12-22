@@ -74,10 +74,14 @@ Marks: **Now** is the first round. **Next** follows it. **Later** comes after ve
 5. **Done.** A form says what is still missing, what was sent, and that it was not sent yet. Greyed out choices cannot be chosen.
 6. **Done.** A page under development is tried out: errors with their line, dead buttons with their code, dead links, and what is too wide for a phone.
 7. **Done.** Phone, tablet and desktop sizes, page to PDF, downloads that Windows checks before they are opened, optional cookies turned down.
-8. **Next.** Click any part of a page and leave a comment for the model, such as "make this button larger".
-9. **Next.** Live preview of a website under construction, which reloads after each edit.
-10. **Later.** Recorded steps that can be played again.
-11. **Later.** Watch a page and report when it changes.
+8. **Done.** Before a form is sent, every open box is settled from the words of the request, and a box the page had ticked by itself is pointed out.
+9. **Done.** The app compares, counts and adds up the rows of a page: cheapest, latest, "less than 10 left", "in March", "after 14:10". The model does not judge long lists by eye.
+10. **Done.** Passages in a page that give orders to AI programs are left out, and the answer says that there was one.
+11. **Done.** "Are you sure?" and other small windows of a page no longer stop a job. In Ask mode the person answers them.
+12. **Next.** Click any part of a page and leave a comment for the model, such as "make this button larger".
+13. **Next.** Live preview of a website under construction, which reloads after each edit.
+14. **Later.** Recorded steps that can be played again.
+15. **Later.** Watch a page and report when it changes.
 
 ### Files and live previews
 
@@ -116,6 +120,9 @@ Described in part 4.
 ### Office and professional work
 
 1. **Now.** Repair and deepen the document, spreadsheet, slide and PDF tools from part 1.
+   - **Done.** PDF files with page design, tables, pictures and every letter, made by the browser that is part of Windows, with a simple way as reserve.
+   - **Done.** Slides with pictures, tables, a second line, notes and levels, in one design. A missing picture is an error and not an empty slide.
+   - **Done.** The app also reads mails and mailboxes, archives, databases, e-books, RTF and OpenDocument files.
 2. **Next.** PDF tools: merge, split, rotate, fill in forms, sign with an image, compress, remove private text for good.
 3. **Next.** Templates: use the person's own Word, Excel or PowerPoint file as the model for new ones.
 4. **Next.** Guided jobs for each field, each with its own checks:
@@ -156,6 +163,7 @@ Described in part 4.
 7. **Later.** Optional cloud model with the person's own key, always off by default.
 8. **Now.** Every Windows computer: NVIDIA through CUDA, AMD and Intel cards through Vulkan, graphics built into the processor where they are faster than the processor alone, and no graphics card at all. When one way does not start, the app moves to the next by itself and remembers which one worked.
 9. **Now.** A setting that this computer cannot run safely is grey, with the reason next to it, for example "Needs about 9 GB of graphics memory, 5.6 GB is free". The list is checked again when memory, power or a device changes. A choice brought along from a stronger computer falls back to Auto and says so.
+10. **Done.** Models made of experts (MoE). The app reads their build from the file, keeps the experts that do not fit on the card in main memory, and chooses the split by itself. Measured with a 17 GB test file on a 10 GB card: 111 tokens a second. A real model of this kind still has to be tried.
 
 ### Ease of use
 
@@ -197,7 +205,7 @@ The same list feeds the Connections page, so the page and the chat always show t
 
 To cover: GitHub, mail, calendar and cloud drives, MCP servers, plugins, skills, models and their settings, voice, image reading, the browser, VS Code and other installed programs, themes, memory, backups, and updates.
 
-Today GitHub sign-in can be started from chat and opens in the browser panel. The rest of the list is still to be built. Connectors and plugins can only be opened as a page.
+**Works today:** GitHub, connectors by name or address, removing them, and a list of what is connected. Their sign-in pages open in the browser panel. Real sign-ins of GitHub, Gmail and Linear were opened but not completed in tests. Voice, models, backups, plugins and other programs are still to come.
 
 ### Plain requests
 
@@ -427,6 +435,16 @@ Hardware drawing is tested first, since smooth motion depends on it. The app sta
 9. Before each release: all of the above, then a written list of what was not tested.
 
 ---
+
+### Extreme jobs
+
+Three jobs with 16 or 17 tasks each run in one go: a company review (`docs/StressJobs.cjs`), a property office (`docs/StressProperty.cjs`) and a conference team (`docs/StressEvent.cjs`). They mix long PDF files, scans, mails, databases, spreadsheets, code, Git and slides. Each new one is written after the last one has been used for repairs, so its first run shows whether the repairs carry over to work the app has never seen. That first result is the one that counts, and it is reported as it is.
+
+What they have shown so far, and what the app does about it now:
+
+- The model saw a third of a long list and made up the other names. The search now says what it left out, and names that no source holds are pointed out before the job ends.
+- One reply asked for 18 files at once and the job ended. Now eight run and the rest are asked for again.
+- A chart was missing in the report and in the slides, although the answer said that all was done. The end check now counts the pictures that are really in the file.
 
 ### Full coverage
 

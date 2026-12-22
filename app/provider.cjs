@@ -30,6 +30,8 @@ function environment(home, token) {
     at('runtime', 'python'),
     at('runtime', 'harness', 'node_modules', '@vscode', 'ripgrep-win32-x64', 'bin'),
     env[envPath],
+    // Converters that scripts expect. They come last, so a real one on this PC goes first.
+    at('app', 'commands'),
   ].join(';')
   for (const sub of ['local', 'roaming', 'temp', 'home', 'cache', 'config'])
     fs.mkdirSync(path.join(home, sub), { recursive: true })
@@ -210,6 +212,7 @@ class Bridge {
     this.server = http.createServer((req, res) =>
       this.request(req, res).catch((err) => {
         if (res.destroyed) return
+        if (res.failLate?.({ message: err.message, type: 'server_error', code: err.message.includes('Context length exceeded') ? 'context_length_exceeded' : undefined })) return
         if (res.headersSent) {
           res.destroy()
           return
@@ -261,7 +264,7 @@ class Bridge {
       cwd: this.cwd,
       env: { ...this.env, ...(this.places?.Home && { FC_USER_HOME: this.places.Home }), DSH_PERMISSION_MODE: this.fullAccess() ? 'danger-full-access' : 'read-only' },
       windowsHide: true,
-      stdio: profile === 'web' ? ['ignore', 'pipe', 'pipe', 'ipc'] : [input, 'pipe', 'pipe'],
+      stdio: profile === 'web' ? ['ignore', 'pipe', 'pipe', 'ipc'] : [input, 'pipe', 'pipe', ...(input === 'pipe' ? ['ipc'] : [])],
     })
   }
   async request(req, res) {
@@ -400,8 +403,9 @@ class Bridge {
     if (!Array.isArray(body?.messages) || body.model !== 'local')
       fail(400, 'Choose FinalCommand Local in the model menu.')
     const cancel = new AbortController()
+    if (body.stream) require('./patience.cjs').alive(res)
     res.on('close', () => cancel.abort())
-    const signal = AbortSignal.any([this.abort.signal, cancel.signal, AbortSignal.timeout(3600000)])
+    const signal = AbortSignal.any([this.abort.signal, cancel.signal, AbortSignal.timeout(6 * 3600000)])
     const session = req.headers['x-fc-session'] || ''
     const o = { ...this.opts(session) },
       eng = this.engine
@@ -415,7 +419,7 @@ class Bridge {
       const frame = !compress && session ? body.fc_session : null
       delete body.fc_session
       const attachments = require('./attachment-context.cjs')
-      const selected = attachments.select(frame, o.mode)
+      const selected = attachments.select(frame, o.mode) || (await attachments.follow(this.home, frame, signal))
       const reviewing =
         o.mode !== 'work' &&
         selected?.review &&
@@ -426,6 +430,11 @@ class Bridge {
       if (selected && !reviewing) selected.review = false
       const registered = body.tools?.map((t) => t.function?.name).filter(Boolean)
       const currentTurn = this.turns.get(session)
+      if (session && !compress && o.mode === 'work') {
+        require('./added.cjs').mark(body.messages, currentTurn, session)
+        // The job is still the one it began with.
+        if (currentTurn && frame) frame.question = currentTurn.question ??= frame.question
+      }
       if (currentTurn && !compress && frame) {
         currentTurn.searchHistory = frame.recent
         currentTurn.fileAccess = frame.access
@@ -497,7 +506,7 @@ class Bridge {
       const activeProject = mode !== 'internal' ? projects.lookup(this.home, session) : null
       const activeFolder = activeProject?.folder || frame?.cwd || ''
       const lastUserMsgIdx = body.messages.findLastIndex(
-        (m) => m.role === 'user' && !/^\s*<system-reminder>/i.test(typeof m.content === 'string' ? m.content : m.content?.[0]?.text || ''),
+        (m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person)>/i.test(typeof m.content === 'string' ? m.content : m.content?.[0]?.text || ''),
       )
       const stepQuestion =
         frame?.question ||
@@ -745,8 +754,20 @@ class Bridge {
       const lookup = mode === 'work' && !compress && !selected && !planned && !structured &&
         !brief && !receipt && !publicPage && !proposal && !guided?.notice &&
         require('./required-read.cjs').prepare(body, liveTurn)
-      const images = require('./vision.cjs').inspect(body.messages)
-      if (images.count > 8) fail(400, 'Too many images in context. Use /compact before adding another image.')
+      const vision = require('./vision.cjs')
+      // A picture that cannot be shown right now is no reason to end a job. Its text is read instead.
+      const blind = vision.blind(body.messages, eng)
+      if (blind) await vision.inWords(body.messages, blind, signal)
+      let images = vision.inspect(body.messages)
+      // Pictures that were looked at before are given as text once there are many of them.
+      const settlePictures = async (more) => {
+        await vision.settle(body.messages, { done: (this.worded ||= new Set()), more, signal })
+        images = vision.inspect(body.messages)
+      }
+      if (images.count) {
+        await settlePictures(false)
+        await vision.beside(body.messages, signal)
+      }
       o.vision = images.count > 0
       o.allowResize = !compress && this.active === 1 && frame?.step === 1 && this.turns.size <= 1
       // A long chat may outgrow the context that fitted when the model started.
@@ -755,7 +776,21 @@ class Bridge {
         this.contexts.get(session)?.used || 0,
         body.messages.reduce((n, m) => n + (typeof m.content === 'string' ? m.content.length : (m.content || []).reduce((k, p) => k + (p.text?.length || 0), 0)) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0) / 4,
       )
-      await eng.load(o)
+      try {
+        await eng.load(o)
+      } catch (e) {
+        if (!images.count || signal.aborted || !/image|picture|vision|projector|mmproj/i.test(e.message)) throw e
+        await vision.inWords(body.messages, e.message, signal)
+        images = vision.inspect(body.messages)
+        o.vision = false
+        await eng.load(o)
+      }
+      // After a new start everything is read once more. On the processor each picture takes many seconds.
+      if (images.count && eng.state.eyes !== 'card' && session) {
+        this.startOf ||= new Map()
+        if ((this.startOf.has(session) && this.startOf.get(session) !== eng.readyAt) || eng.keep?.lost(session)) await settlePictures(true)
+      }
+      if (session) (this.startOf ||= new Map()).set(session, eng.readyAt)
       if (eng.state.model) {
         const caps = eng.state.capabilities || require('./model-library.cjs').capabilities(eng.state.model)
         if (!caps?.hasThink && !require('./model-library.cjs').profile(eng.state.model)) o.level = 0
@@ -823,6 +858,15 @@ class Bridge {
           this.problems = [...(this.problems || []).slice(-49), 'helper ' + name + ': ' + String(e.message).slice(0, 160)]
         }
       }
+      // A few words that ask for a whole program: first what the finished one has to do.
+      const whole = require('./whole-project.cjs'), short = require('./places.cjs').typed(stepQuestion || '')
+      if (mode === 'work' && body.stream && !compress && !lookup && activeFolder && body.tools?.length) {
+        if (liveTurn && !liveTurn.plannedProject && whole.maybe(short)) {
+          liveTurn.plannedProject = true
+          await settle('project', () => whole.plan({ engine: eng, ask: short, folder: activeFolder, signal }))
+        }
+        body.messages = whole.mark(body.messages, !!liveTurn?.canBrowse)
+      }
       // Sums, named files and the model's own certainty are settled before it answers.
       if (body.stream && !compress && !lookup && !planned && !structured && !receipt && !brief && !publicPage && !proposal && !guided?.namedRead && !guided?.read && this.turns.get(session) === liveTurn)
         // A helper check that breaks must never cost the person the answer.
@@ -840,7 +884,14 @@ class Bridge {
           m.content = rest.length ? [{ type: 'text', text: short }, ...rest] : short
         }
       }
+      const kept = (this.cuts ||= new Map()), gone = (this.gone ||= new Set())
+      if (!compress) require('./overflow.cjs').again(body.messages, { kept, gone })
       let used = await measurePrompt(body.messages)
+      // Close to the end of the room, old pictures are the first to go. They have been looked at.
+      if (images.count && used + 1280 > capacity) {
+        await settlePictures(true)
+        used = await measurePrompt(body.messages)
+      }
       if (compress && body.tools?.length && used > capacity - 1400) {
         // Then the history matters more than the cache.
         delete body.tools
@@ -868,7 +919,8 @@ class Bridge {
           over,
           tokens: async (content) => (await eng.json('/tokenize', { content, add_special: false }, signal))?.tokens?.length || 0,
           spill: spillText,
-          kept: (this.cuts ||= new Map()),
+          kept,
+          slack: capacity > 16384 ? Math.floor(capacity / 5) : 0,
           digest: mode === 'work' && about ? async (lines, title) => {
             const wanted = require('./long-request.cjs').cached(about, capacity) || about
             return require('./overflow.cjs').important(lines, {
@@ -892,9 +944,12 @@ class Bridge {
         if (!cap || used + cap + 256 > capacity) {
           used = await require('./overflow.cjs').trim(ms, {
             target: capacity - (mode === 'internal' ? 1280 : 1600),
+            low: capacity > 16384 && mode !== 'internal' ? Math.floor(capacity * 0.8) : undefined,
             measure: measurePrompt,
             spill: spillText,
             internal: mode === 'internal',
+            kept,
+            gone,
             free,
           })
           cap = mode === 'internal'
@@ -977,6 +1032,22 @@ class Bridge {
         this.stats = { ...this.stats, status: 200 }
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
         return res.end(chunks)
+      }
+      // A finished result of a long job is compared with the request while the job goes on.
+      if (mode === 'work' && body.stream && !compress && !lookup && !planned && !structured && body.tools?.length && body.tool_choice !== 'required' && liveTurn && this.turns.get(session) === liveTurn) {
+        const found = await settle('early check', () => require('./final-check.cjs').early(eng, body, body, { folder: activeFolder, turn: liveTurn, signal, measure: measurePrompt, capacity }))
+        let input
+        try { input = JSON.parse(found.call.function.arguments) } catch {}
+        if (input && !require('./tool-safety.cjs').malformed(input) && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
+          const chunks = require('./structured-write.cjs').call(found.call.function.name, input, found.usage)
+          // The correction is known by the name of its step, which is made here.
+          const id = /"id":"(call_[0-9a-f]+)"/.exec(chunks)?.[1]
+          if (liveTurn.corrections?.has(found.call.id)) liveTurn.corrections.set(id, liveTurn.corrections.get(found.call.id)), liveTurn.corrections.delete(found.call.id)
+          ;(liveTurn.early ||= new Set()).add(id)
+          this.stats = { ...this.stats, status: 200, early: true }
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+          return res.end(chunks)
+        }
       }
       if (
         mode === 'work' &&
@@ -1086,7 +1157,12 @@ class Bridge {
       if (body.stream) body.stream_options = { include_usage: true }
       // What the model reads. Retries use the same view, so they also reuse the prompt cache.
       const feedback = require('./file-feedback.cjs')
-      const sent = mode === 'work' ? { ...body, messages: projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder), liveTurn)) } : body
+      if (mode === 'work' && !lookup && !compress && session && activeFolder) {
+        const guard = require('./protected.cjs')
+        guard.save(this.home, session, guard.guarded(body.messages, activeFolder, liveTurn))
+      }
+      const sent = mode === 'work' ? { ...body, messages: require('./plain-results.cjs').view(projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)), activeFolder) } : body
+      if (!eng.ownTemplate) sent.messages = require('./added.cjs').fold(sent.messages)
       if (mode === 'work' && !lookup && session && sent.messages[0]?.role === 'system' && body.tools?.length) {
         this.heads.delete(session)
         this.heads.set(session, { system: { ...sent.messages[0] }, tools: body.tools })
@@ -1097,8 +1173,10 @@ class Bridge {
         headers: { Authorization: 'Bearer ' + eng.key, 'content-type': 'application/json' },
         signal,
         body: JSON.stringify(sent),
+        ...require('./patience.cjs').unlimited(),
       })
       this.stats.status = r.status
+      if (r.ok && !lookup?.args && session && mode !== 'internal' && !compress) this.stats.sent = sent
       if (!r.ok) {
         const msg = (await r.json().catch(() => ({}))).error?.message || 'Local inference failed'
         fail(r.status, msg.slice(0, 320))
@@ -1171,7 +1249,9 @@ class Bridge {
             eng, body, liveTurn, signal, current, Math.min(cap,capacity - used - 256)),
           // A reply without a single word. Ask once more for the answer itself.
           again: lookup || capacity - used < 700 ? null : async () => {
-            const more = { ...sent, messages: [...sent.messages, { role: 'user', content: '<system-reminder>Your last reply was empty. Answer the person now, in plain words, from what is known so far. If nothing was found or done, say exactly that.</system-reminder>' }], stream: false, tool_choice: body.tools?.length ? 'none' : undefined, max_tokens: Math.min(900, capacity - used - 300), chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0 }
+            // In the middle of a job the next step is asked for again. Only a chat without tools has to answer.
+            const goes = mode === 'work' && !!body.tools?.length
+            const more = { ...sent, messages: [...sent.messages, { role: 'user', content: goes ? '<system-reminder>Your last reply held no usable answer and no usable tool call, so nothing happened. If a part of the request is still open, make the next tool call now. If all of it is done, tell the person in plain words what was done and what was not.</system-reminder>' : '<system-reminder>Your last reply was empty. Answer the person now, in plain words, from what is known so far. If nothing was found or done, say exactly that.</system-reminder>' }], stream: false, tool_choice: goes ? 'auto' : body.tools?.length ? 'none' : undefined, ...(goes && { parallel_tool_calls: false }), max_tokens: Math.min(goes ? cap : 900, capacity - used - 300), chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0 }
             delete more.stream_options
             return eng.json('/v1/chat/completions', more, signal)
           },
@@ -1240,13 +1320,13 @@ class Bridge {
               ? (proseText) =>
                   (mode === 'work'
                     ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder) +
-                      require('./final-check.cjs').notice(body.messages, activeFolder, proseText)
+                      require('./final-check.cjs').notice(body.messages, activeFolder, proseText, liveTurn)
                     : '') + require('./worked-out.cjs').correct(proseText, stepQuestion)
               : null,
           current,
           seen: liveTurn?.ids,
           replay: (call) => require('./tool-safety.cjs').replay(liveTurn, call),
-          stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call),
+          stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call) || (mode === 'work' && feedback.stuck(body.messages, call) ? 'again' : false),
           reuse: null,
           permits: (call) => require('./task-guard.cjs').permits(guided, call),
           undoes: (call) => require('./final-check.cjs').undoes(liveTurn, call),
@@ -1262,6 +1342,8 @@ class Bridge {
           retry: !lookup && body.tools?.length && boundary.correction(eng, sent, liveTurn, signal, current, capacity - used - cap),
           record: (k, why) => {
             this.stats.toolValidation = k
+            // A good step ends a series of bad ones, however long the job is.
+            if (k === 'verified' && liveTurn) liveTurn.correctedCount = 0
             // Fixed reason words only, never request text. Kept for diagnostics and tests.
             if (why) this.problems = [...(this.problems || []).slice(-49), why]
           },
@@ -1280,6 +1362,8 @@ class Bridge {
           ask: stepQuestion, messages: body.messages, folder: mode === 'work' ? activeFolder : '',
           unknown: name ? `I found nothing under the name "${name}". This is only the closest match, and it may be about something else:` : '',
         })), (k) => (this.problems = [...(this.problems || []).slice(-49), 'false ' + k]))
+        // People do not write with long dashes everywhere. What stands in a file or was asked for stays as it is.
+        upstream = require('./dashes.cjs').guard(upstream, body.messages)
       }
       if (brief?.url && !body.tools?.length && mime.includes('text/event-stream')) {
         this.stats.webSummary = true
@@ -1302,6 +1386,7 @@ class Bridge {
         const u = this.stats.usage
         const pt = u?.prompt_tokens || this.stats.prompt || 0
         const cached = u?.prompt_tokens_details?.cached_tokens || 0
+        if (this.stats.sent && pt) eng.keep?.hold(this.stats.sent, pt + (u?.completion_tokens || 0), session)
         require('./logger.cjs').logEvent('turn_step', {
           session,
           mode: this.stats.mode,

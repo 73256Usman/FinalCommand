@@ -219,7 +219,8 @@ function fit(body, turn, frame, mode) {
     system +=
       '\nThis reply has no tools. Answer the latest request only. For a follow-up, use relevant details across earlier turns and sources. Connect related records by matching identifiers. Keep exact names and values, and label uncertainty. Do not start a separate task.'
   }
-  if (active.has('read') && (active.has('pwsh') || active.has('glob')) && !body.tool_choice) {
+  // The same in every step, also in one that has to use a tool. A change up here makes the model read everything again.
+  if (active.has('read') && (active.has('pwsh') || active.has('glob'))) {
     system+='\nStart in the active project. Use relative paths.' +
       (active.has('glob') ? ' For work on an unfamiliar project, list its root once with glob pattern "*" and no path.' : '') +
       ' Check available files before asking the user to paste them. Read relevant files, separating observations from assumptions. Respect permissions and project guidance. Stay in the project unless the user requests another location.'

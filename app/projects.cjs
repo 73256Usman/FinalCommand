@@ -104,7 +104,7 @@ function namedFiles(messages, project) {
   if (!project?.folder || !path.isAbsolute(project.folder)) return
   const text = (m) =>
     typeof m.content === 'string' ? m.content : (m.content || []).map((x) => x.text || '').join('\n')
-  const index = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<system-reminder>/.test(text(m)))
+  const index = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person)>/.test(text(m)))
   if (index < 0) return
   const request = messages[index],
     s = text(request)

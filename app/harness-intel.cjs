@@ -144,11 +144,36 @@ function needsCodeExecution(question, assistantText, tools) {
 // and check that any explicitly written workspace deliverables exist on disk.
 // Files the user asked to have created: "write result.json", "save it as clean.csv".
 function requestedFiles(question) {
-  if (/\b(?:do not|don['’]?t|without|how (?:do|can|would|to))\b/i.test(question)) return []
   const found = new Set()
-  const pattern = /\b(?:write|create|save|export|generate|produce|make)\b(?:[^.\n?!]|\.(?=\w)){0,60}?(?<![\w\\/:.])((?:[\w-]+[\\/])*[\w-]+\.(?:json|csv|tsv|txt|md|html|css|js|cjs|mjs|ts|tsx|py|sql|xml|ya?ml|ini|toml|docx|xlsx|pptx|pdf|png|svg))\b/gi
-  for (const m of question.matchAll(pattern)) found.add(m[1])
-  return [...found].slice(0, 8)
+  const pattern = /\b(?:write|create|save|export|generate|produce|make)\b(?:[^.\n?!]|\.(?=\w)){0,60}?(?<![\w\\/:.])((?:[\w-]+[\\/])*[\w-]+\.(?:ps1|bat|sh|ics|json|csv|tsv|txt|md|html|css|js|cjs|mjs|ts|tsx|py|sql|xml|ya?ml|ini|toml|docx|xlsx|pptx|pdf|png|svg))\b/gi
+  // "Turn the report into out/report.pdf", "run it so that it writes out/list.csv".
+  const goal = /\b(?:turn|convert|copy|draw|store|put|writes?|creates?|makes?|saves?|exports?|packs?|zips?|compress|merge|combine)\b(?:[^.\n?!]|\.(?=\w)){0,200}?\b(?:to|into|as|in|writes|creates|makes|script|file)\s+(?<![\w\\/:.])((?:[\w-]+[\\/])*[\w-]+\.(?:ps1|bat|sh|ics|json|csv|tsv|txt|md|html|css|js|cjs|mjs|ts|tsx|py|sql|xml|ya?ml|ini|toml|docx|xlsx|pptx|pdf|png|svg))\b/gi
+  for (const m of [...question.matchAll(pattern), ...question.matchAll(goal)].sort((a, b) => a.index - b.index)) {
+    // "Do not write x.json" is a different matter from "do not stop to ask me" three lines above.
+    const before = question.slice(Math.max(0, m.index - 200), m.index).split(/[.!?;:]\s|\n/).at(-1)
+    if (/\b(?:do not|don['’]?t|dont|never|without|how (?:do|can|would|should|to))\b/i.test(before)) continue
+    found.add(m[1])
+    // "Write a.csv, b.json (the totals) and c.md": one verb, several files.
+    const next = /(?:\s*\([^()\n]{0,160}\))?\s*(?:,|;|&|\band\b|\bplus\b)\s*(?:(?:and|also|a|an|the|then|as well as)\s+){0,3}[`"']?((?:[\w-]+[\\/])*[\w-]+\.(?!\d)[a-z]\w{1,4})\b[`"']?/iy
+    next.lastIndex = m.index + m[0].length + (/^[`"']/.test(question.slice(m.index + m[0].length)) ? 1 : 0)
+    for (let more; (more = next.exec(question)); ) found.add(more[1])
+  }
+  return [...found].slice(0, 60)
+}
+// Folders that the request wants as a result: "copy every photo to ready/photos", "create a folder named archive".
+// They have no ending, so a path only counts when its first part is a folder for other results too.
+function requestedFolders(question) {
+  const found = new Set(), roots = new Set(requestedFiles(question).filter((f) => /[\\/]/.test(f)).map((f) => f.split(/[\\/]/)[0].toLowerCase()))
+  const does = /\b(?:cop(?:y|ies)|move|put|save|store|create|make|unpack|extract|unzip|write|repair|fix|sort|collect|place|export|build|set up|initiali[sz]e)\b/i
+  for (const line of String(question).split(/[!?;]\s|\.\s|\n/)) {
+    if (!does.test(line)) continue
+    const deny = (at) => /\b(?:do not|don['’]?t|dont|never|without)\b/i.test(line.slice(0, at))
+    for (const m of line.matchAll(/\b(?:to|into|in|inside|under|as)\s+(?:(?:the|a|new|folder)\s+){0,3}[`"']?((?:[\w-]+[\\/])+[\w-]+)(?=[\\/]?(?:[`"',.:)]|\s|$))(?!\.\w)/gi))
+      if (roots.has(m[1].split(/[\\/]/)[0].toLowerCase()) && !deny(m.index)) found.add(m[1].replaceAll('\\', '/'))
+    for (const m of line.matchAll(/\b(?:create|make)\s+(?:(?:a|the|new|empty)\s+){0,3}(?:sub)?folder\s+(?:(?:called|named)\s+)?[`"']?((?:[\w-]+[\\/])*[\w-]+)/gi))
+      if (!/^(?:for|with|that|in|on|and|to|per|where|of|inside|under|from|structure|which|there|called|named|next|if|when|or|as|by|at|only|again|first|now|then|using)$/i.test(m[1]) && !deny(m.index)) found.add(m[1].replaceAll('\\', '/'))
+  }
+  return [...found].slice(0, 20)
 }
 // Small models add up long columns in their head and state the result as fact. Say so before they start.
 function calculationHint(question, calls, results) {
@@ -182,7 +207,7 @@ function shownScript(assistantText) {
 const said = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
 function verifyTurnClaims(turn, messages, assistantText, folder) {
   if (!turn || !assistantText || !Array.isArray(messages)) return ''
-  const lastUserIdx = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<system-reminder>/i.test(String(m.content || '')))
+  const lastUserIdx = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person)>/i.test(String(m.content || '')))
   if (lastUserIdx < 0) return ''
   const slice = messages.slice(lastUserIdx + 1)
   let lastEditIdx = -1
@@ -240,4 +265,4 @@ function needsFileWrite(question, assistantText, tools) {
   return /```[a-z0-9_-]*\s*\r?\n[\s\S]{12,}?```/i.test(assistantText)
 }
 
-module.exports = { buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, calculationHint, unrunScript, shownScript }
+module.exports = { buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, unrunScript, shownScript }

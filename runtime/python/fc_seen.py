@@ -1,0 +1,839 @@
+"""What a script really left behind, and what a failed call would have needed. For the model to read."""
+import os
+import re
+import sys
+
+
+def _cut(value, size=28):
+    text = "" if value is None else " ".join(str(value).split())
+    return text if len(text) <= size else text[: size - 1] + "…"
+
+
+def _row(cells):
+    return " | ".join(_cut(c) for c in cells[:8]) + (" | …" if len(cells) > 8 else "")
+
+
+def _ends(rows):
+    return rows if len(rows) <= 8 else rows[:4] + ["…"] + rows[-3:]
+
+
+def _sheet(path):
+    import openpyxl
+
+    book = openpyxl.load_workbook(path)
+    out = []
+    for sheet in book.worksheets[:5]:
+        rows = [_row(list(r)) for r in sheet.iter_rows(max_row=min(sheet.max_row, 4 if sheet.max_row > 8 else 8), values_only=True)]
+        if sheet.max_row > 8:
+            rows += ["…"] + [_row(list(r)) for r in sheet.iter_rows(min_row=sheet.max_row - 2, values_only=True)]
+        extra = f", {len(sheet._charts)} chart" if getattr(sheet, "_charts", None) else ""
+        out.append(f'sheet "{sheet.title}", {sheet.max_row} rows{extra}: ' + " / ".join(rows))
+    return "; ".join(out)
+
+
+def _word(path):
+    import docx
+
+    doc = docx.Document(path)
+    parts, empty, last = [], [], None
+    for item in doc.element.body:
+        kind = item.tag.rsplit("}", 1)[-1]
+        if kind == "p":
+            from docx.text.paragraph import Paragraph
+
+            p = Paragraph(item, doc)
+            level = re.match(r"(?:Heading|Title)\s*(\d*)", p.style.name or "") if p.style is not None else None
+            if level and p.text.strip():
+                depth = int(level[1] or 0)
+                if last and depth <= last[1] and depth:
+                    empty.append(last[0])
+                last = (_cut(p.text, 40), depth) if depth else None
+                parts.append(_cut(p.text, 40))
+            elif p.text.strip() or item.xpath(".//*[local-name()='drawing']"):
+                last = None
+        elif kind == "tbl":
+            last = None
+    if last:
+        empty.append(last[0])
+    said = [f"headings: {', '.join(parts[:14])}" if parts else "no headings", f"{sum(len(p.text.split()) for p in doc.paragraphs)} words"]
+    if doc.tables:
+        said.append("tables: " + ", ".join(f"{len(t.rows)}x{len(t.columns)}" for t in doc.tables[:6]))
+    said.append(f"{len(doc.inline_shapes)} pictures")
+    if empty:
+        said.append("NOTHING stands under: " + ", ".join(empty[:8]))
+    return "; ".join(said)
+
+
+def _slides(path):
+    import pptx
+
+    show, bare = pptx.Presentation(path), []
+    said = []
+    for number, slide in enumerate(show.slides, 1):
+        title = slide.shapes.title.text_frame.text if slide.shapes.title is not None else ""
+        words = [s.text_frame.text for s in slide.shapes if s.has_text_frame and s.text_frame.text.strip()]
+        more = [n for n, k in (("picture", 13), ("table", 19), ("chart", 3)) if any(s.shape_type == k for s in slide.shapes)]
+        said.append(f"{number} {_cut(title or (words[0] if words else '(no text)'), 34)}" + (f" [{', '.join(more)}]" if more else ""))
+        if number > 1 and len(words) < 2 and not more:
+            bare.append(str(number))
+    return f"{len(said)} slides: " + "; ".join(said[:14]) + (f"; NOTHING but a title on slide {', '.join(bare[:8])}" if bare else "")
+
+
+def _pages(path):
+    import pypdf
+
+    pages = pypdf.PdfReader(path).pages
+    text = pages[0].extract_text() if len(pages) else ""
+    return f"{len(pages)} pages, starts with: {_cut(text, 90)}" if text.strip() else f"{len(pages)} pages, no text on the first one"
+
+
+def _json(path):
+    import json
+
+    if os.path.getsize(path) > 8 << 20:
+        return ""
+    with open(path, encoding="utf-8-sig") as f:
+        data = json.load(f)
+    if not isinstance(data, (dict, list)):
+        return ""
+    said = "an empty list" if data == [] else "an empty object" if data == {} else f"{len(data)} {'entries' if isinstance(data, list) else 'keys'}"
+    # What the entries are called shows at once whether the file has the form that was asked for.
+    if isinstance(data, dict) and data:
+        said += f": {', '.join(_cut(k) for k in list(data)[:6])}" + (", …" if len(data) > 6 else "")
+        first = next(iter(data.values()))
+        if isinstance(first, dict) and first:
+            said += f"; in the first: {', '.join(_cut(k) for k in list(first)[:6])}"
+    elif data and isinstance(data[0], dict):
+        said += f", each with {', '.join(_cut(k) for k in list(data[0])[:8])}"
+    gaps = _hollow(data)
+    return said + (f"; {gaps} of the values {'is' if gaps == 1 else 'are'} null, so check whether they are really unknown" if gaps else "")
+
+
+def _bare(rows):
+    """Columns in which some rows hold nothing, or only the word None that a script writes for nothing."""
+    out = []
+    for i, name in enumerate(rows[0]):
+        gone = [r for r in rows[1:] if len(r) > i and r[i].strip() in ("", "None", "nan", "NaN", "NaT", "null", "undefined")]
+        if gone and len(rows) > 3 and len(gone) <= 0.7 * len(rows):
+            out.append(f"{_cut(name)} has NO value in {len(gone)} rows ({', '.join(_cut(r[0]) for r in gone[:4])})")
+    return "; " + "; ".join(out[:3]) if out else ""
+
+
+def _table(path):
+    import csv
+
+    if os.path.getsize(path) == 0:
+        # A file that the script never closed is still empty at this moment.
+        import gc
+
+        for item in gc.get_objects():
+            if type(item).__name__ == "TextIOWrapper" and not item.closed and item.writable():
+                item.flush()
+    if os.path.getsize(path) > 30 << 20:
+        return ""
+    with open(path, encoding="utf-8-sig", errors="replace", newline="") as f:
+        sample = f.read(4096)
+        f.seek(0)
+        mark = "\t" if path.lower().endswith(".tsv") else ";" if sample.split("\n")[0].count(";") > sample.split("\n")[0].count(",") else ","
+        rows = [r for r in csv.reader(f, delimiter=mark) if r]
+    if not rows:
+        return "empty"
+    if len(rows) == 1:
+        return f"ONLY the header {_row(rows[0])}, NO rows. The script found nothing to write"
+    odd = sum(len(r) != len(rows[0]) for r in rows)
+    return f"{len(rows) - 1} rows under the header: " + " / ".join(_ends([_row(r) for r in rows])) + _bare(rows) + (f"; {odd} rows have another number of columns than the header" if odd else "")
+
+
+def _picture(path):
+    from PIL import Image
+
+    with Image.open(path) as image:
+        size = f"{image.width}x{image.height} pixels"
+        if image.width * image.height < 40_000_000 and len(image.convert("RGB").resize((64, 64)).getcolors(4096) or []) == 1:
+            return size + ", only one colour, so it is EMPTY"
+        return size
+
+
+def _calendar(path):
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        text = re.sub(r"\r?\n[ \t]", "", f.read(4 << 20))
+    said = []
+    for part in text.split("BEGIN:VEVENT")[1:]:
+        day, title = re.search(r"(?m)^DTSTART[^:\n]*:(\S+)", part), re.search(r"(?m)^SUMMARY[^:\n]*:(.*)", part)
+        said.append(f"{day[1] if day else 'NO start'} {_cut(title[1].strip() if title else 'NO title', 40)}")
+    if not said:
+        return "NO entries"
+    odd = [k for k in ("BEGIN:VCALENDAR", "VERSION:", "PRODID:", "UID:", "DTSTAMP:", "END:VCALENDAR") if k not in text]
+    return f"{len(said)} {'entry' if len(said) == 1 else 'entries'}: " + "; ".join(said[:14]) + (f" and {len(said) - 14} more" if len(said) > 14 else "") + (f"; {', '.join(odd)} is missing, so many calendars refuse it" if odd else "")
+
+
+def _page(path):
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        text = f.read(8 << 20)
+    bare = re.sub(r"(?s)<(script|style)\b.*?</\1>|<!--.*?-->", " ", text)
+    tables = [len(re.findall(r"<tr\b", t)) for t in re.findall(r"(?is)<table\b.*?</table>", bare)]
+    lost = []
+    for link in dict.fromkeys(re.findall(r"(?i)<(?:img|script|link|source|video|audio|iframe)\b[^>]*?\b(?:src|href)\s*=\s*[\"']([^\"'#?]+)", text)):
+        from urllib.parse import unquote
+
+        if not re.match(r"(?i)[a-z][a-z0-9+.-]*:|//|/", link) and "{" not in link and not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(path)), unquote(link))):
+            lost.append(link)
+    if "\0" in text:
+        return "holds the bytes of a picture or program in the middle of the text, so no browser and no tool can read it. Show a picture with <img src='name.png'> and leave its bytes out"
+    said = [f"{len(tables)} table{'s' if len(tables) != 1 else ''}" + (f" with {', '.join(map(str, tables[:6]))} rows" if tables else ""), f"{len(re.findall(r'(?i)<(?:img|svg|canvas)', bare))} pictures"]
+    if lost:
+        said.append(f"NOT there: {', '.join(lost[:5])}, which the page needs beside it")
+    return "; ".join(said)
+
+
+_TOOLS = {
+    ".pptx": ("PowerPoint file", "from pptx import Presentation; p = Presentation(); s = p.slides.add_slide(p.slide_layouts[5]); s.shapes.title.text = '…'; s.shapes.add_picture(…); p.save(path)"),
+    ".docx": ("Word file", "from docx import Document; d = Document(); d.add_heading('…'); d.add_paragraph('…'); d.save(path)"),
+    ".xlsx": ("Excel file", "import openpyxl; wb = openpyxl.Workbook(); wb.active.append([…]); wb.save(path)"),
+    ".pdf": ("PDF", "from fpdf import FPDF; p = FPDF(); p.add_page(); p.set_font('Helvetica', size=12); p.multi_cell(0, 6, '…'); p.output(path)"),
+    ".png": ("picture", "from PIL import Image, or plt.savefig(path)"),
+    ".jpg": ("picture", "from PIL import Image, or plt.savefig(path)"),
+}
+
+
+def what_is(data):
+    """What the first bytes of a file say about it."""
+    if data[:15] == b"SQLite format 3":
+        return "an SQLite database"
+    for head, name in ((b"%PDF", "a PDF"), (b"PK\x03\x04", "a zip or Office file"), (b"\x89PNG", "a PNG picture"), (b"\xff\xd8\xff", "a JPG picture"), (b"GIF8", "a GIF picture"), (b"\x1f\x8b", "a gzip file"), (b"Rar!", "a RAR archive"), (b"7z\xbc\xaf", "a 7z archive"), (b"MZ", "a Windows program"), (b"PAR1", "a parquet table"), (b"\xd0\xcf\x11\xe0", "an old Office file")):
+        if data.startswith(head):
+            return name
+    if re.match(rb"(?is)\s*(?:<!doctype html|<html|<body|<h1|<div)", data):
+        return "a web page (HTML text)"
+    if b"\0" in data[:2000]:
+        return ""
+    return "plain text" if data.strip() else "empty"
+
+
+def _really(path, error):
+    """The reason in plain words why a new file cannot be opened, and how such a file is made."""
+    kind = os.path.splitext(path)[1].lower().replace(".jpeg", ".jpg")
+    with open(path, "rb") as f:
+        real = what_is(f.read(2048))
+    want, how = _TOOLS.get(kind, ("", ""))
+    if want and real:
+        own = {".pdf": "a PDF", ".png": "a PNG picture", ".jpg": "a JPG picture"}.get(kind, "a zip or Office file")
+        if real != own:
+            return f"NOT a {want} but {real}, so nobody can open it. The library for it is installed: {how}"
+        return f"a damaged {want}: {_cut(error, 120)}"
+    return f"cannot be opened: {_cut(error, 120)}"
+
+
+_LOOK = {".ics": _calendar, ".html": _page, ".htm": _page, ".xlsx": _sheet, ".docx": _word, ".pptx": _slides, ".pdf": _pages, ".csv": _table, ".tsv": _table, ".json": _json, ".png": _picture, ".jpg": _picture, ".jpeg": _picture}
+
+
+def inside(path):
+    """A line about the content of a file that the script just wrote. Empty when there is nothing to say."""
+    look = _LOOK.get(os.path.splitext(path)[1].lower())
+    if not look:
+        return ""
+    try:
+        said = look(path)
+    except Exception as error:
+        return f" ({_really(path, error)})"
+    return f" ({said[:900]})" if said else ""
+
+
+def _content(path):
+    """Sheets and formulas of a workbook, without the time that openpyxl needs for a large one."""
+    import zipfile
+
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        sheets = re.findall(r'<sheet\b[^>]*\bname="([^"]*)"', z.read("xl/workbook.xml").decode("utf-8", "replace"))
+        formulas = sum(len(re.findall(rb"<f[\s>/]", z.read(n))) for n in names if re.match(r"xl/worksheets/[^/]+\.xml$", n) and z.getinfo(n).file_size < 60 << 20)
+        charts = sum(1 for n in names if re.search(r"charts/chart\d*\.xml$", n))
+    return sheets, formulas, charts
+
+
+def lost(old, new):
+    """What a workbook had before the script changed it and does not have any more."""
+    try:
+        (sheets, formulas, charts), (now, left, shown) = _content(old), _content(new)
+    except Exception:
+        return ""
+    gone = [s for s in sheets if s not in now]
+    said = [f"the sheet {', '.join(gone[:4])}"] if gone else []
+    if left < formulas:
+        said.append(f"{formulas - left} of its {formulas} formulas")
+    if shown < charts:
+        said.append(f"{charts - shown} chart")
+    if not said:
+        return ""
+    return f" (LOST {' and '.join(said)}. pandas writes a new workbook. To change an existing one: wb = openpyxl.load_workbook(path), set the cells, wb.save(path). The old file is in workspace_undo.)"
+
+
+_TRIED, _AMOUNTS, _PLACES = {}, {}, {}
+
+
+def _place(pattern, string, found):
+    """Where in the text a match stands, seen from its end, so that text[100:] and text[200:] give the same place."""
+    if len(string) < 40 or not found or not found[0]:
+        return
+    it = _PLACES.setdefault(pattern, [0, {}])
+    it[0] += 1
+    if len(it[1]) < 3000:
+        it[1].setdefault((len(string) - found.start(), found[0][:80], string[-40:]), set()).add(len(string))
+
+
+def same_place():
+    """text[m.end():] runs to the end of everything, so an entry without the value gets that of a later one."""
+    out = []
+    for pattern, (times, places) in _PLACES.items():
+        again = {k: len(v) for k, v in places.items() if len(v) > 1}
+        more = sum(again.values()) - len(again)
+        if more >= 2 or (more and times <= 8):
+            what = max(again, key=again.get)[1]
+            out.append(f"{more} of {times} searches with {_shown(pattern)} found the very same place in the text as another one, for example {what!r}. The text that was searched runs on to the end, so an entry without this value gets the value of a later entry. Cut the text where the next entry begins, and search only in that part.")
+    return out[:1]
+
+
+def re_amount(pattern):
+    """A pattern without a group that is meant for numbers with separators."""
+    return ("\\d" in pattern or "0-9" in pattern) and ("." in pattern.replace("\\.", ".") or "," in pattern) and "{4}" not in pattern
+
+
+def watch_patterns():
+    """Remember which searches of the script never matched anything. An empty result says nothing about its reason."""
+    import fc_marks
+
+    def wrap(name):
+        real = getattr(re, name)
+
+        def call(pattern, *args, **more):
+            out = real(pattern, *args, **more)
+            try:
+                got = bool(out)
+                if name == "finditer":
+                    got, out = fc_marks.first(out)
+                if got and name == "search" and isinstance(pattern, str) and sys._getframe(1).f_globals.get("__name__") == "__main__":
+                    _place(pattern, args[0] if args else more.get("string"), out)
+                at = args[1] if len(args) > 1 else more.get("flags", 0)
+                if isinstance(pattern, str) and at and name != "split":
+                    fc_marks._FLAGS[pattern] = at
+                bare = isinstance(pattern, str) and "(" not in pattern
+                if bare and (name == "fullmatch" or not re_amount(pattern)):
+                    return out
+                if isinstance(pattern, str) and sys._getframe(1).f_globals.get("__name__") == "__main__":
+                    string = args[0] if args else more.get("string")
+                    it = (_AMOUNTS if bare else _TRIED).setdefault(pattern, [0, False, []])
+                    it[0] += 1
+                    if got:
+                        it[1] = True
+                        if string and len(it) < 204:
+                            it.append(string[:2000])
+                    elif string and len(it[2]) < 400:
+                        it[2].append(string[:200_000])
+            except Exception:
+                pass
+            return out
+
+        call.__name__ = name
+        call.__doc__ = real.__doc__
+        setattr(re, name, call)
+
+    for name in ("search", "match", "fullmatch", "findall", "finditer"):
+        wrap(name)
+
+
+def _ways(pattern):
+    """The words of which a pattern takes one: "(in|out)" gives in and out."""
+    from re import _constants as c
+    from re import _parser
+
+    out = []
+
+    def walk(tree):
+        for op, v in tree.data:
+            if op is c.BRANCH:
+                words = []
+                for one in v[1]:
+                    word = "".join(chr(x) if o is c.LITERAL else " " for o, x in one.data).strip()
+                    words.append(word if re.fullmatch(r"[^\W\d_][\w ]*", word) and len(word) > 1 else "")
+                if len(words) > 1 and all(words):
+                    out.append(words)
+                for one in v[1]:
+                    walk(one)
+            elif op is c.SUBPATTERN:
+                walk(v[3])
+
+    walk(_parser.parse(pattern))
+    return out
+
+
+def uneven():
+    """A pattern that names several words and never found one of them, although the text has it."""
+    import fc_marks
+
+    out = []
+    for pattern, (times, hit, texts, *found) in _TRIED.items():
+        if not hit or len(texts) < 5 or not found or "|" not in pattern:
+            continue
+        try:
+            for words in _ways(pattern):
+                has = lambda w, t: re.search(rf"(?<!\w){re.escape(w)}(?!\w)", t)
+                for w in words:
+                    lost = [t for t in texts if has(w, t) and not any(has(x, t) for x in words if x != w)]
+                    if len(lost) < 5 or any(has(w, t) for t in found):
+                        continue
+                    exact = fc_marks.breaks(pattern, lost, fc_marks._FLAGS.get(pattern, 0))
+                    out.append(f"The pattern {_shown(pattern)} names {w!r} but never matched a line with it, for example {lost[0].strip()[:160]!r}. {exact + '. ' if exact else ''}All these lines are missing from every number of this script. Fit the pattern to both forms and run it again.")
+        except Exception:
+            continue
+    return out[:2]
+
+
+def _hollow(value, depth=0, left=None, blank=False):
+    """How many None stand among the values that the script has collected."""
+    left = left if left is not None else [4000]
+    left[0] -= 1
+    if value is None or (blank and value == "" and depth):
+        return 1
+    if left[0] < 0 or depth > 3 or not isinstance(value, (list, tuple, dict)):
+        return 0
+    return sum(_hollow(x, depth + 1, left, blank) for x in (value.values() if isinstance(value, dict) else value))
+
+
+def skipped():
+    """Numbers that a pattern could not read while it read others. The rows behind them are gone without a word."""
+    out = []
+    for pattern, (times, hit, texts, *_) in [*_TRIED.items(), *_AMOUNTS.items()]:
+        bare = re.sub(r"\\[a-zA-Z]|\(\?P?<\w+>|\[[^\]]*\]", " ", pattern)
+        if not hit or not texts or re.search(r"[^\W\d_]{2,}", bare) or not ("\\d" in pattern or "0-9" in pattern):
+            continue
+        cells = [t.strip() for t in texts if len(t) < 40 and re.fullmatch(r"[^\w\d]*\d[\d.,' \u00a0\u202f]*[^\w\d]*\w{0,3}", t.strip())]
+        if cells and len(cells) < times:
+            out.append(f"The pattern {_shown(pattern)} could not read {len(cells)} of {times} values, for example {', '.join(map(repr, list(dict.fromkeys(cells))[:3]))}. Such rows are missing from every sum and list of this script. Read all of them the same way and run it again.")
+    return out[:2]
+
+
+def _shown(pattern):
+    """The pattern as it is written in a script: one backslash is one backslash."""
+    text = pattern if isinstance(pattern, str) else pattern.decode("latin-1")
+    return "'" + text.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "'"
+
+
+def _defaults(some):
+    """Rows that kept their 0 because the pattern did not fit that text. They look like real values."""
+    missed = max((len(set(it[2])) for p, it in some.items() if "\\d" in p or "0-9" in p), default=0)
+    if not missed:
+        return False
+    for name, rows in list(vars(sys.modules["__main__"]).items()):
+        if name.startswith("_") or not isinstance(rows, (list, dict)) or not 4 <= len(rows) <= 5000:
+            continue
+        rows = list(rows.values()) if isinstance(rows, dict) else rows
+        rows = [list(r.values()) if isinstance(r, dict) else r for r in rows]
+        if not all(isinstance(r, (list, tuple)) and len(r) == len(rows[0]) for r in rows):
+            continue
+        for column in zip(*rows):
+            if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in column) and 0 < sum(v == 0 for v in column) <= missed and sum(v == 0 for v in column) < len(column):
+                return True
+    return False
+
+
+def _partly():
+    """Searches that worked for some texts and not for others, when the gaps ended up in the result as None."""
+    some = {p: it for p, it in _TRIED.items() if it[1] and it[2]}
+    if not some:
+        return []
+    scope = vars(sys.modules["__main__"])
+    if not any(_hollow(v, blank=True) for k, v in list(scope.items()) if not k.startswith("_") and isinstance(v, (list, dict))) and not _defaults(some):
+        return _few_missed(some)
+    # The text in which most of these searches failed shows best what the script has not thought of.
+    count = {}
+    for pattern, (_, _, texts, *_) in some.items():
+        for text in set(texts):
+            count.setdefault(text, []).append(pattern)
+    text, patterns = max(count.items(), key=lambda x: len(x[1]))
+    near = [(_closest(p, [text]), p) for p in patterns]
+    (score, line), pattern = max(near)
+    alike = _alike(pattern, some[pattern][2]) if score < 4 else []
+    if alike:
+        n = len(set(some[pattern][2]))
+        return [f"Some values stayed empty or 0. {_shown(pattern)} found nothing in {n} text{'s' if n > 1 else ''}, but the same kind of value stands there in other words: {' / '.join(map(repr, alike))}. Make the pattern fit these lines too, so that no value is missing."]
+    if score < 2:
+        return []
+    texts = len(set.intersection(*(set(some[p][2]) for p in patterns)))
+    return [f"Some values stayed empty or 0. {_shown(pattern)} found nothing in {texts} text{"s" if texts > 1 else ""}. The closest line in one of them is: {line!r}. Fit the pattern to that form too, so that no value is missing."]
+
+
+def _few_missed(some):
+    """The pattern fits most of the documents. Those that it does not fit are missing from the result without a word."""
+    for pattern, (times, _, texts, *_) in some.items():
+        whole = [t for t in dict.fromkeys(texts) if t.count("\n") >= 3]
+        if times < 4 or not whole or len(whole) < len(set(texts)) or len(whole) > times * 0.4:
+            continue
+        alike = _alike(pattern, whole)
+        if alike:
+            return [f"{_shown(pattern)} found nothing in {len(whole)} of {times} texts, so they are missing from the result. The same kind of value stands there in other words: {' / '.join(map(repr, alike))}. Make the pattern fit these too, and print how many texts gave a value."]
+    return []
+
+
+def _group(pattern):
+    """The part in brackets that the script wants to have."""
+    for m in re.finditer(r"(?<!\\)\((?!\?[:=!<])|(?<!\\)\(\?P<\w+>", pattern):
+        depth, i = 1, m.end()
+        while i < len(pattern) and depth:
+            if pattern[i] == "\\":
+                i += 1
+            elif pattern[i] in "()":
+                depth += 1 if pattern[i] == "(" else -1
+            i += 1
+        inner = pattern[m.end() : i - 1]
+        if "\\d" in inner or "[0-9]" in inner:
+            return inner
+    return ""
+
+
+def _alike(pattern, texts):
+    """Lines with a value of the same form, a date or an amount, where the words around it did not fit."""
+    want, out = _group(pattern), {}
+    if not want:
+        return []
+    try:
+        find = re.compile(r"(?<![\w.,-])(?:" + want + r")(?![\w-])")
+        for text in dict.fromkeys(texts):
+            lines = [x.strip() for x in text[:200_000].splitlines() if any(len(m[0]) > 3 for m in find.finditer(x))]
+            # Several lines with such a value leave open which one is meant.
+            if len(lines) == 1:
+                out[re.sub(r"\d", "0", lines[0])] = lines[0][:200]
+    except re.error:
+        return []
+    return list(out.values())[:3]
+
+
+def _closest(pattern, texts):
+    bare = re.sub(r"\\[a-zA-Z]|\(\?P?<\w+>|\[[^\]]*\]", " ", pattern)
+    words = [w.lower() for w in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", bare))][:8]
+    number = "\\d" in pattern or "0-9" in pattern
+    best = (0, "")
+    for text in texts:
+        for line in text[:200_000].splitlines():
+            low = line.lower()
+            score = 2 * sum(w in low for w in words) + (1 if number and re.search(r"\d", line) else 0)
+            # Of two lines with the same words the shorter one is about it.
+            if (score, -len(line)) > (best[0], -len(best[1]) if best[1] else -10**9):
+                best = (score, line.strip()[:300])
+    return best
+
+
+def _by_meaning(patterns):
+    """For searches whose words stand nowhere: the sentence that means it."""
+    texts = {t for p in patterns for t in _TRIED[p][2]}
+    if not patterns or sum(map(len, texts)) > 600_000:
+        return {}
+    try:
+        import fc_meaning
+
+        rows = fc_meaning.sentences([("", t) for t in texts], 4000)
+        return {p: found[0][2] for p, found in fc_meaning.nearest(patterns, rows, 1, 4).items()}
+    except Exception:
+        return {}
+
+
+def missed():
+    """For every search that never matched, the place in the text that comes closest to it."""
+    import fc_marks
+
+    out = _partly()
+    never = [p for p, (_, hit, texts, *_) in _TRIED.items() if not hit and texts][:4]
+    meant = _by_meaning([p for p in never if _closest(p, _TRIED[p][2])[0] < 4])
+    for pattern in never:
+        times, _, texts, *_ = _TRIED[pattern]
+        exact = fc_marks.breaks(pattern, texts, fc_marks._FLAGS.get(pattern, 0))
+        if exact or fc_marks.shown(pattern):
+            out.append(f"The pattern {_shown(pattern)} matched nothing in {times} tries. {exact + '.' if exact else ''}{(fc_marks.shown(pattern) if exact else fc_marks.shown(pattern).strip()) or ' Write the pattern to fit that.'}")
+            continue
+        if pattern in meant:
+            out.append(f"The pattern {_shown(pattern)} matched nothing in {times} tries. Closest in meaning is: {meant[pattern][:240]!r}. Write the pattern to fit it.")
+            continue
+        bare = re.sub(r"\\[a-zA-Z]|\(\?P?<\w+>|\[[^\]]*\]", " ", pattern)
+        words = [w.lower() for w in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", bare))][:8]
+        number = "\\d" in pattern or "0-9" in pattern
+        best, seen = (0, ""), 0
+        for text in texts:
+            for line in text.splitlines():
+                seen += len(line)
+                if seen > 400_000:
+                    break
+                low = line.lower()
+                score = 2 * sum(w in low for w in words) + (1 if number and re.search(r"\d", line) else 0)
+                if score > best[0]:
+                    best = (score, line.strip())
+        if not best[0]:
+            out.append(f"The pattern {_shown(pattern)} matched nothing in {times} tries.")
+            continue
+        line, low = best[1], best[1].lower()
+        at = min([low.find(w) for w in words if w in low] or [m.start() for m in [re.search(r"\d", line)] if m] or [0])
+        start = max(0, at - 60)
+        out.append(f"The pattern {_shown(pattern)} matched nothing in {times} tries. The closest text is: {line[start:start + 200]!r}. Write the pattern to fit it.")
+    return out
+
+
+def _called(line, name, scope):
+    """The function that the line wanted to call, found without calling anything."""
+    for chain in re.findall(r"([A-Za-z_][\w.]*)\s*\(", line):
+        steps = chain.split(".")
+        if steps[-1] != name and not (len(steps) == 1 and name == "__init__"):
+            continue
+        value = scope.get(steps[0])
+        try:
+            for step in steps[1:]:
+                value = getattr(value, step)
+        except Exception:
+            continue
+        if callable(value):
+            return value
+    return None
+
+
+def _by_name(full):
+    owner, _, name = full.rpartition(".")
+    if not owner:
+        return None
+    for module in list(sys.modules.values()):
+        kind = getattr(module, "__dict__", {}).get(owner.split(".")[-1])
+        if isinstance(kind, type) and callable(getattr(kind, name, None)):
+            return getattr(kind, name)
+    return None
+
+
+def _elsewhere(name):
+    """Where a file really is, or what lies in the folder instead."""
+    import difflib
+
+    if re.match(r"https?:", name):
+        return []
+    hole = re.search(r"\{[A-Za-z_][^{}]*\}", name)
+    if hole:
+        return [f"  {hole[0]} stands in the name as plain text. The string needs an f before its quotes: f'…{hole[0]}…'"]
+    here, root = os.getcwd(), os.environ.get("FC_ROOT") or os.getcwd()
+    want = os.path.basename(name.rstrip("\\/")).lower()
+    found, looked = [], 0
+    for top, folders, files in os.walk(root):
+        folders[:] = [f for f in folders if f not in ("node_modules", ".git", "__pycache__", ".venv")]
+        looked += len(files) + len(folders)
+        found += [os.path.join(top, f) for f in files + folders if f.lower() == want]
+        if len(found) > 3 or looked > 8000:
+            break
+    if found:
+        return [f"  It is not there, but here: {', '.join(os.path.relpath(f, here).replace(os.sep, '/') for f in found[:3])}   (the script runs in {here})"]
+    folder = os.path.dirname(os.path.abspath(name))
+    if os.path.isdir(folder):
+        names = sorted(os.listdir(folder))
+        near = difflib.get_close_matches(want, names, 4, 0.6)
+        rest = [n for n in names if n not in near]
+        shown = (near + rest)[:12]
+        return [f"  In {folder} there is: {', '.join(shown)}{f' and {len(names) - len(shown)} more' if len(names) > len(shown) else ''}"] if names else [f"  The folder {folder} is empty."]
+    return [f"  There is no folder {folder} and no file of that name in the project."]
+
+
+_BYTES = "  A database that came as bytes, for example out of a zip: con = sqlite3.connect(':memory:'); con.deserialize(data)   Then con.execute('SELECT name, sql FROM sqlite_master').fetchall() lists its tables."
+
+
+def _tables(scope):
+    """The tables and columns that the open database really has."""
+    for value in list(scope.values()):
+        link = getattr(value, "connection", value)
+        if type(link).__name__ != "Connection" or type(link).__module__ != "sqlite3":
+            continue
+        try:
+            names = [r[0] for r in link.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%'").fetchall()]
+            shown = ["%s(%s)" % (n, ", ".join(str(c[1]) for c in link.execute('PRAGMA table_info("%s")' % n.replace('"', '""')).fetchall()[:30])) for n in names[:12]]
+        except Exception:
+            continue
+        return ["  The database really has: " + "; ".join(shown)] if shown else ["  This database is empty: it has no table at all. Is the path right? sqlite3.connect makes a new empty file when there is none."]
+    return []
+
+
+def _database(error, line, scope):
+    """sqlite3 or duckdb was given the content of a file, or something else than a path. Or a name in the query is wrong."""
+    if type(error).__module__ == "sqlite3" and re.search(r"no such (?:column|table)|has no column", str(error)):
+        return _tables(scope)
+    if not re.search(r"(?i)sqlite|connect|execut|duckdb", line):
+        return []
+    for name in dict.fromkeys(re.findall(r"[A-Za-z_]\w*", line)):
+        value = scope.get(name)
+        if hasattr(value, "getvalue"):
+            value = value.getvalue()
+        if isinstance(value, str) and value.startswith("SQLite format 3") or isinstance(value, (bytes, bytearray, memoryview)) and bytes(value[:15]) == b"SQLite format 3":
+            return [_BYTES]
+        if type(value).__name__ == "ZipExtFile":
+            return [_BYTES.replace("con = ", f"data = {name}.read(); con = ", 1)]
+    return []
+
+
+def _unpacked(error, line, scope):
+    """"expected 5, got 4": which names, which item, and where the missing value went."""
+    import ast
+    import reprlib
+
+    if not isinstance(error, ValueError) or "values to unpack" not in str(error):
+        return []
+    code = line.strip()
+    try:
+        tree = ast.parse(code + " pass" if code.endswith(":") else code).body[0]
+    except SyntaxError:
+        return []
+    if isinstance(tree, ast.For):
+        names, source, each = tree.target, tree.iter, True
+    elif isinstance(tree, ast.Assign):
+        names, source, each = tree.targets[0], tree.value, False
+    else:
+        return []
+    if not isinstance(names, (ast.Tuple, ast.List)):
+        return []
+    way = ""
+    if isinstance(source, ast.Call) and isinstance(source.func, ast.Attribute) and isinstance(source.func.value, ast.Name) and source.func.attr in ("values", "items") and not source.args:
+        held, way = scope.get(source.func.value.id), source.func.attr
+        name = source.func.value.id
+        if not isinstance(held, dict):
+            return []
+        held = list(held.values() if way == "values" else held.items())
+    elif isinstance(source, ast.Name):
+        held, name = scope.get(source.id), source.id
+    else:
+        return []
+    want = len(names.elts)
+    if any(isinstance(n, ast.Starred) for n in names.elts):
+        return []
+    bad = next((x for x in held if isinstance(x, (tuple, list)) and len(x) != want), None) if each and isinstance(held, (list, tuple, set, dict)) else held
+    if not isinstance(bad, (tuple, list)):
+        return []
+    short = reprlib.Repr()
+    short.maxtuple = short.maxlist = 12
+    told = ", ".join(ast.unparse(n) for n in names.elts)
+    out = f"  This line takes {want} values ({told}), but {'an item of ' if each else ''}{name} holds {len(bad)}: {short.repr(bad)}. Take exactly those, in this order, or change the line that fills {name}."
+    if way == "values" and len(bad) == want - 1:
+        first = ast.unparse(names.elts[0])
+        rest = ", ".join(ast.unparse(n) for n in names.elts[1:])
+        out += f" The keys are not in .values(): write for {first}, ({rest}) in {name}.items():"
+    elif not way and len(bad) < want:
+        made = _made_from(name, scope)
+        if made:
+            out += f" {name} was made from {made}.values(), and that leaves out the keys of {made}. {made}.items() gives both."
+    return [out]
+
+
+def _made_from(name, scope):
+    """The dict whose values went into this name without their keys."""
+    try:
+        with open(os.path.abspath(sys.argv[0]), encoding="utf-8", errors="replace") as f:
+            found = re.findall(r"(?m)^\s*" + re.escape(name) + r"\s*=.*?\b([A-Za-z_]\w*)\.values\(\)", f.read())
+    except OSError:
+        return ""
+    return found[-1] if found and isinstance(scope.get(found[-1]), dict) else ""
+
+
+def help_for(error, line, scope):
+    """How the failed function is really called, or which names the object really has."""
+    import difflib
+    import inspect
+
+    out = []
+    if isinstance(error, TypeError):
+        found = re.match(r"([\w.<>]+)\(\) (?:takes|got|missing)", str(error))
+        if found:
+            full = found[1].replace("<locals>.", "")
+            name = full.rsplit(".", 1)[-1]
+            call = _called(line, name, scope) or _by_name(full)
+            if call:
+                try:
+                    says = " ".join((inspect.getdoc(call) or "").split())[:220]
+                    shown = str(inspect.signature(call))
+                    out.append(f"  It is called like this: {name if name != '__init__' else full.split('.')[-2]}{shown if len(shown) < 500 else shown[:500] + '…'}" + (f"  {says}" if says else ""))
+                except (TypeError, ValueError):
+                    pass
+    if isinstance(error, ValueError):
+        found = re.match(r"(?:could not convert string to float|invalid literal for int\(\) with base 10): (.*)", str(error))
+        if found and re.search(r"\d", found[1]):
+            out.append("  The text holds a number with separators or words around it. Clean it first, for example: float(re.search(r'-?\\d[\\d,]*\\.?\\d*', text)[0].replace(',', ''))   (for 1.234,50 remove the points and turn the comma into a point)")
+    out += _unpacked(error, line, scope)
+    out += _database(error, line, scope)
+    if isinstance(error, (TypeError, ValueError)) and re.search(r"\bdict\(\s*zip\(", line):
+        out.append("  dict(zip(rows)) needs two lists. For rows of pairs write dict(rows).")
+    if isinstance(error, FileNotFoundError) and error.filename:
+        out += _elsewhere(os.fsdecode(error.filename))
+    wanted, where = None, None
+    if isinstance(error, AttributeError) and getattr(error, "name", None):
+        wanted, where = error.name, error.obj
+    elif isinstance(error, ImportError) and not isinstance(error, ModuleNotFoundError):
+        found = re.match(r"cannot import name '(\w+)'", str(error))
+        if found:
+            wanted, where = found[1], sys.modules.get(error.name or "")
+    if wanted and where is not None:
+        # Constants and borrowed names only hide the useful ones.
+        names = [n for n in dir(where) if not n.startswith("_") and not n.isupper()]
+        near = difflib.get_close_matches(wanted, names, 5, 0.5)
+        rest = [n for n in names if n not in near]
+        what = getattr(where, "__name__", None) or type(where).__name__
+        if names:
+            out.append(f"  {what} has no {wanted}. It has: " + ", ".join((near + rest)[:40]) + (f" and {len(names) - 40} more" if len(names) > 40 else ""))
+    kinds = r"(?i)\.(?:docx|pdf|xlsx|pptx|eml|odt|ods|odp|epub|rtf|xls|png|jpe?g)\b"
+    if isinstance(error, (UnicodeDecodeError, SyntaxError)) or type(error).__name__ in ("ParserError", "BadZipFile", "PackageNotFoundError", "InvalidFileException"):
+        near = line + " ".join(str(v) for k, v in scope.items() if k in line and isinstance(v, (str, os.PathLike)))
+        if isinstance(error, UnicodeDecodeError) and (re.search(kinds, near) or error.object[:4] in (b"PK\x03\x04", b"%PDF")):
+            out.append("  This file is no plain text. from read_any import text; text(path) gives the text of any PDF, Word, Excel, slides or mail file.")
+        elif isinstance(error, UnicodeDecodeError) and what_is(error.object[:4096]) not in ("plain text", "a web page (HTML text)"):
+            real = what_is(error.object[:4096])
+            out.append(f"  These bytes are {real or 'a program format'} and no text, so no encoding helps." + (_BYTES if real == "an SQLite database" else ""))
+        elif isinstance(error, UnicodeDecodeError):
+            out.append("  This file has another encoding. from read_any import text; text(path) reads it, or open it with encoding='cp1252'.")
+    import fc_marks
+
+    out += fc_marks.groups(error, line, scope)
+    if isinstance(error, (KeyError, IndexError)):
+        for name in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line)):
+            value = scope.get(name)
+            if type(value).__name__ == "DataFrame":
+                out.append(f"  The columns of {name} are: {list(value.columns)[:40]}, {len(value)} rows")
+            elif isinstance(value, dict) and isinstance(error, KeyError):
+                out.append(f"  The keys of {name} are: {[k for k in list(value)[:30]]}" + (f" and {len(value) - 30} more" if len(value) > 30 else ""))
+    return out
+
+
+def asserted(frame, line):
+    """'assert f(2) == 5' says only that it is wrong. This says what f(2) gives."""
+    import ast
+    import types
+
+    try:
+        node = ast.parse(line.strip()).body[0].test
+        if not isinstance(node, ast.Compare) or len(node.ops) != 1:
+            return ""
+        known = {**frame.f_globals, **frame.f_locals}
+
+        def plain(x):
+            if isinstance(x, ast.Constant):
+                return True
+            if isinstance(x, ast.Name):
+                return isinstance(known.get(x.id), (int, float, str, bytes, bool, tuple, list, dict, set, type(None)))
+            if isinstance(x, (ast.Tuple, ast.List)):
+                return all(map(plain, x.elts))
+            if isinstance(x, ast.UnaryOp):
+                return plain(x.operand)
+            # Only small functions of the project itself, with values that cannot be changed.
+            if isinstance(x, ast.Call) and not x.keywords and isinstance(x.func, ast.Name):
+                f = known.get(x.func.id)
+                fixed = all(isinstance(a, ast.Constant) or (isinstance(a, ast.UnaryOp) and isinstance(a.operand, ast.Constant)) for a in x.args)
+                if f in (len, sum, round, sorted, abs, min, max, str, int):
+                    return all(map(plain, x.args))
+                return isinstance(f, types.FunctionType) and "site-packages" not in f.__code__.co_filename and fixed
+            return False
+
+        said = []
+        for side, name in ((node.left, "left"), (node.comparators[0], "right")):
+            if isinstance(side, ast.Constant):
+                continue
+            if not plain(side):
+                return ""
+            value = eval(compile(ast.Expression(side), "<check>", "eval"), known)
+            said.append(f"{ast.unparse(side)} gives {_cut(repr(value), 160)}")
+        return "Really: " + "; ".join(said) + f". The test wants: {ast.unparse(node)}" if said else ""
+    except BaseException:
+        return ""

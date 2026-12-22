@@ -54,7 +54,6 @@
         : ['out', 'failed', 'waiting-credentials', 'waiting-authorization', 'unknown'].includes(x.status)
           ? 'warn'
           : ''
-  const nav = $('fcLinks')
   let last = '',
     lastStatus,
     links = []
@@ -97,50 +96,31 @@
     )
     entries()
   }
-  function chip(html, tip, fn, cls = '') {
-    const b = el('button', 'linkBadge ' + cls, html)
-    b.setAttribute('aria-label', tip)
-    b.dataset.hint = tip
-    const show = () => {
-      const r = b.getBoundingClientRect()
-      api.connectionHint(tip, r.left + r.width / 2)
-    }
-    const clear = () => api.connectionHint('', 0)
-    b.onpointerenter = show
-    b.onfocus = show
-    b.onblur = clear
-    b.onpointerleave = clear
-    b.onpointerdown = clear
-
-    b.onclick = fn
-    return b
-  }
   window.showConnections = showLinks
+  window.linkSummary = () => {
+    const good = links.filter((x) => tone(x) === 'good' && x.id !== 'connector/lab').map((x) => x.label),
+      bad = links.filter((x) => x.status === 'failed').map((x) => x.label)
+    return {
+      warn: bad.length > 0,
+      text: bad.length ? bad.join(', ') + ' could not connect' : good.length ? good.join(', ') + ' connected' : 'GitHub, mail, notes and more',
+    }
+  }
   window.paintConnections = (s) => {
     lastStatus = s
-    const count = window.innerWidth < 1020 ? 2 : window.innerWidth < 1260 ? 3 : 4
-    const key = JSON.stringify([s.online, s.githubState, s.links, count, s.toolNames])
+    const key = JSON.stringify([s.online, s.githubState, s.links, s.toolNames])
     if ($('dialog').open && $('library')) window.updateToolList?.(s.toolNames || [])
     if (last === key) return
     last = key
-    if (!s.online) {
-      nav.replaceChildren()
-      return
-    }
+    if (!s.online) return
     links = [
       { id: 'github', label: 'GitHub', status: s.githubState || 'checking' },
       ...(s.links || []).sort(
         (a, b) => (a.id === 'connector/lab') - (b.id === 'connector/lab') || a.label.localeCompare(b.label),
       ),
     ]
-    const shown = links.slice(0, count)
-    nav.replaceChildren(...shown.map((x) => chip(iconFor(x), label(x), () => open(x), tone(x))))
-    if (links.length > count) nav.append(chip('+' + (links.length - count), 'All connections', showLinks))
+    $('moreBtn').classList.toggle('warn', links.some((x) => x.status === 'failed'))
     entries()
   }
-  window.addEventListener('resize', () => {
-    if (lastStatus) window.paintConnections(lastStatus)
-  })
   window.addEventListener('online', () => api.integrations('refresh'))
   window.addEventListener('offline', () => api.integrations('refresh'))
 })()

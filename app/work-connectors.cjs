@@ -29,6 +29,7 @@ const names = [
   'browse_page',
   'open_browser',
   'web_browser',
+  'run_app',
   'control_app',
   'set_up',
   'github_repository',
@@ -98,6 +99,16 @@ function register(ctx, defineTool) {
       new_tab: { type: 'boolean', description: 'Open in a new tab.' },
       file: string('File name inside the project for screenshot or pdf.', false),
       seconds: { type: 'number', description: 'Longest time to wait.' },
+    },
+    (value) => (value?.error ? 'Error: ' + value.error : value?.page || JSON.stringify(value)),
+  )
+  add(
+    'run_app',
+    'Start a web page, web app, game or server of this project and show it live in the browser panel. It finds out by itself how to start it, keeps it running, loads changed code by itself, and reports errors, dead buttons and the width on a phone. Use this and never pwsh to start something with a page.',
+    {
+      folder: string('Folder of the app inside the project. Leave out for the project folder itself.', false),
+      command: string('Only when it cannot be found out: the command that starts the server. The port is in the variable PORT.', false),
+      stop: { type: 'boolean', description: 'Stop it.' },
     },
     (value) => (value?.error ? 'Error: ' + value.error : value?.page || JSON.stringify(value)),
   )
@@ -252,7 +263,7 @@ function register(ctx, defineTool) {
     defineTool({
       name: 'run_python',
       description:
-        'Run Python code or a .py file directly with the bundled portable Python 3.13 runtime (UTF-8, pandas, numpy, scipy, sympy, duckdb, dpkt, pefile, pytest, ruff). Preferred over pwsh for scripts, math/physics/finance calculations, and log/PCAP/binary analysis. Use write/edit (not run_python) to create or edit project files.',
+        'Run Python code or a .py file directly with the bundled portable Python 3.13 runtime (UTF-8, pandas, numpy, scipy, sympy, duckdb, dpkt, pefile, pytest, ruff). from read_any import text; text(path) gives the text of any PDF, Word, Excel, slides, mail or scan. Preferred over pwsh for scripts, math/physics/finance calculations, and log/PCAP/binary analysis. Use write/edit (not run_python) to create or edit project files.',
       parameters: {
         code: { type: 'string', description: 'Inline Python source code to execute (mutually exclusive with file).' },
         file: { type: 'string', description: 'Path to an existing .py file to execute.' },
@@ -270,7 +281,9 @@ function register(ctx, defineTool) {
           ...args,
           code: args?.code || args?.script || args?.source,
           file: args?.file || args?.file_path || args?.path,
-          cwd: args?.cwd || wd,
+          cwd: args?.cwd,
+          root: wd,
+          protect: require('./protected.cjs').load(exec.agent?.session?.id),
         }
         return localTools.runPython(norm, exec.signal)
       },
@@ -563,14 +576,17 @@ function register(ctx, defineTool) {
     defineTool({
       name: 'doc_analytics',
       description:
-        'Cross-domain analytics, writing & planning workbench: sql_query (DuckDB SQL over CSV/Parquet/JSON/Excel), extract_doc (PDF/DOCX/PPTX/XLSX text & tables), convert_doc (pandoc MD/DOCX/HTML/LaTeX/EPUB & PDF), build_spreadsheet (styled .xlsx with formulas), build_slides (.pptx deck), plan_tracker (persistent SQLite multi-step plans in data/plans.db).',
+        'Cross-domain analytics, writing & planning workbench: sql_query (DuckDB SQL over CSV/Parquet/JSON/Excel), extract_doc (all text of a PDF/DOCX/PPTX/XLSX, scans too; for long ones use find or pages), convert_doc (pandoc MD/DOCX/HTML/LaTeX/EPUB & PDF, also several files into one), build_spreadsheet (styled .xlsx with formulas), build_slides (.pptx deck), plan_tracker (persistent SQLite multi-step plans in data/plans.db).',
       parameters: {
         action: string('One of: sql_query, extract_doc, convert_doc, build_spreadsheet, build_slides, plan_tracker.'),
         sql: string('DuckDB SQL query for sql_query.', false),
-        file: string('Input file path for extract_doc or convert_doc.', false),
+        file: string('Input file path for extract_doc or convert_doc. For convert_doc also several, such as letters/*.docx or a.md|b.md, to make one file.', false),
+        find: string('For extract_doc: words or phrases separated by commas. Gives every place with its page and sentence.', false),
+        pages: string('For extract_doc: pages, slides or sheets to read in full, for example "3" or "10-20".', false),
         outputPath: string('Output file path for convert_doc, build_spreadsheet, or build_slides.', false),
+        newPageAt: { type: 'number', description: 'For convert_doc to PDF or Word: start a new page at every heading of this level, for example 1 when each "# Name" gets its own page.' },
         sheets: { type: 'array', description: 'Array of {name, headers, rows} objects for build_spreadsheet.' },
-        slides: { type: 'array', description: 'Array of {title, subtitle, bullets, notes} objects for build_slides.' },
+        slides: { type: 'array', description: 'Array of {title, subtitle, bullets, image, table, notes} objects for build_slides. image is the path of a picture, table is a list of rows.' },
         op: string('For plan_tracker: create, list, summary, update_step, or add_step.', false),
         plan: string('Plan name for plan_tracker.', false),
         goal: string('Plan goal for plan_tracker create.', false),
@@ -582,7 +598,7 @@ function register(ctx, defineTool) {
       },
       output: {
         schema: { type: 'json' },
-        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+        render: (_args, value) => [{ type: 'text', text: value?.document || JSON.stringify(value) }],
       },
       async execute(args, exec) {
         const wd = exec.agent?.session?.header?.cwd || process.cwd()
@@ -609,6 +625,7 @@ function register(ctx, defineTool) {
         message: string('Commit message (for commit).', false),
         title: string('Pull request title (for pr_create).', false),
         body: string('Pull request body (for pr_create).', false),
+        folder: string('Folder of the repository, for example "out". Without it the work folder itself is used.', false),
         staged: { type: 'boolean', description: 'Inspect staged diff when true.' },
         setUpstream: { type: 'boolean', description: 'Set upstream origin branch on push.' },
         limit: { type: 'number', description: 'Result limit for log or repo_list (default 12-25).' },
@@ -947,7 +964,7 @@ function route(body, turn, text, calls) {
       if (n && n === helper) return true
       if (!n || legacyRetired.has(n)) return false
       // Only a window can show pages.
-      if (n === 'web_browser') return !!turn.canBrowse
+      if (n === 'web_browser' || n === 'run_app') return !!turn.canBrowse
       if (desktopOnly.has(n)) {
         if (n === 'control_app') return !!i.control
         if (n === 'set_up') return !!i.setup || /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|do it|go ahead|please do)\b/i.test(i.text)

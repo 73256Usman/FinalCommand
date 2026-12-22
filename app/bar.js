@@ -531,7 +531,6 @@ function update(s) {
     '<b class="dot ' + (state.loaded ? 'live' : '') + '"></b><span>' + esc(phase) + '</span>'
   $('status').title = state.error || phase
   $('status').dataset.ready = String(phase === 'Ready')
-  $('project').disabled = !s.online
   document.body.classList.toggle('starting', !s.online)
   if (s.online) window.opening.leave()
   else {
@@ -580,13 +579,37 @@ function update(s) {
         : '') +
       '</small>'
 }
-$('tools').innerHTML = icon('SlidersHorizontal') + '<span>Tools</span>'
-$('prefs').innerHTML = icon('Settings')
-$('project').innerHTML = icon('Folder') + '<span>New project</span>'
+$('moreBtn').innerHTML =
+  '<svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="4.5" cy="10" r="1.4"/><circle cx="10" cy="10" r="1.4"/><circle cx="15.5" cy="10" r="1.4"/></svg>'
 $('close').innerHTML = icon('X')
 
 $('status').onclick = panelPrefs
-$('prefs').onclick = () => api.preferences()
+// Everything that is not needed all the time is in one menu. The chat page draws it, since it lies over this bar.
+const more = {
+  tools: ['Tools', 'Documents, research, code and more', 'work', () => toolbox()],
+  editor: ['Open in VS Code', 'The folder of this project', 'code', () => openEditor()],
+  project: ['New project', 'Choose a folder to work in', 'folder', () => showProjects()],
+  connections: ['Connections', '', 'link', () => window.showConnections()],
+  stats: ['Stats', 'Your use of this app so far', 'chart', () => window.showStats()],
+  settings: ['Settings', 'Look, model, memory and storage', 'gear', () => api.preferences()],
+}
+$('moreBtn').onclick = () => {
+  if (!$('splash').classList.contains('ready')) return toolbox()
+  api.more(
+    Object.entries(more).map(([id, [label, hint, symbol]]) => {
+      const links = id === 'connections' ? window.linkSummary?.() : null
+      return { id, label, hint: links?.text || hint, symbol, warn: !!links?.warn }
+    }),
+  )
+}
+api.onMore((id) => more[id]?.[3]())
+// A picture of the chat stays behind a dialog, so the window never turns black.
+api.onBehind((s) => {
+  const back = $('behind')
+  back.hidden = !s
+  back.style.backgroundImage = s ? 'url(' + s.url + ')' : ''
+  if (s) Object.assign(back.style, { width: s.width + 'px', height: s.height + 'px' })
+})
 api.onPanel((which) =>
   which === 'githubLogin'
     ? githubPanel('login')
@@ -618,7 +641,6 @@ api.onPanel((which) =>
                           ? notificationPanel()
                           : panelPrefs(),
 )
-$('project').onclick = showProjects
 $('retry').onclick = () => api.retry()
 let overlayVisible = false
 function updateOverlay() {
@@ -1100,28 +1122,21 @@ function webPanel(mode = 'web', initial = '', history = [], saved = null, auto =
     }
   }
 }
-$('tools').onclick = toolbox
 
 // Minimal monochrome Codex-style Changes/Diff drawer & one-click VS Code launcher.
 const diffIcon =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/></svg>'
-const codeIcon =
-  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>'
 
 if ($('changesBtn')) {
-  $('changesBtn').innerHTML = diffIcon + '<span>Diff</span><b id="changesBadge" hidden>0</b>'
+  $('changesBtn').innerHTML = diffIcon + '<span>Changes</span><b id="changesBadge" hidden>0</b>'
   $('changesBtn').onclick = () => openChangesPanel()
 }
-if ($('vscodeBtn')) {
-  $('vscodeBtn').innerHTML = codeIcon + '<span>IDE</span>'
-  $('vscodeBtn').onclick = async () => {
-    try {
-      const r = await api.changesAction({ op: 'open_vscode' })
-      if (r?.error) toast(r.error)
-      else toast('Launched VS Code')
-    } catch (e) {
-      toast(err(e))
-    }
+async function openEditor() {
+  try {
+    const r = await api.changesAction({ op: 'open_vscode' })
+    toast(r?.error || 'VS Code is open.')
+  } catch (e) {
+    toast(err(e))
   }
 }
 

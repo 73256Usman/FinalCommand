@@ -80,9 +80,10 @@ function outcomes(messages) {
 }
 const mutation = (c) => ['write', 'edit', 'apply_patch'].includes(c.function?.name)
 // These errors are raised before anything is written, so trying again cannot apply a change twice.
-function unchanged(result) {
+function unchanged(result, name) {
   const c = result?.content
   const said = typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => p.text || '').join('') : ''
+  if (['write', 'edit'].includes(name) && /^Error: [^]*\b(?:Nothing was (?:created|changed|saved)|only saves plain text)/.test(said)) return true
   return /^Error: (?:old_string |invalid arguments|edit requires reading|cannot (?:edit|modify|write) "[^"\r\n]*": (?:not found|file has not been read|file changed since))/.test(said)
 }
 function replay(state, call) {
@@ -106,10 +107,10 @@ function track(state, messages) {
       state.ids.add(c.id)
       state.onTool?.(c.function?.name)
       remember(state, c, results.get(c.id))
-      if (mutation(c) && !unchanged(results.get(c.id))) (state.mutations ??= new Set()).add(identity(c))
+      if (mutation(c) && !unchanged(results.get(c.id), c.function.name)) (state.mutations ??= new Set()).add(identity(c))
       let key = observation(c, results.get(c.id))
       // The same click on a page that has changed since is a new step. Only the same answer makes it a repeat.
-      if (c.function?.name === 'web_browser') key += '.' + require('node:crypto').createHash('sha256').update(JSON.stringify(results.get(c.id)?.content ?? '')).digest('base64')
+      if (c.function?.name === 'web_browser' || c.function?.name === 'run_app') key += '.' + require('node:crypto').createHash('sha256').update(JSON.stringify(results.get(c.id)?.content ?? '')).digest('base64')
       const count = 1 + (state.counts.get(key) || 0)
       state.counts.set(key, count)
       const isPure = pure.has(c.function?.name)
@@ -118,15 +119,46 @@ function track(state, messages) {
       state.stalled = state.ids.size - (state.progress || 0) >= STALL || state.ids.size >= MOST
       // Running the tests again after a real change is work. Running them again without one is a loop.
       const loops = (state.loops ??= new Map())
-      if (count === 1 && mutation(c) && !unchanged(results.get(c.id))) loops.clear()
+      if (count === 1 && mutation(c) && !unchanged(results.get(c.id), c.function.name)) loops.clear()
       loops.set(key, 1 + (loops.get(key) || 0))
-      if ((!isPure && loops.get(key) >= 5) || state.stalled) {
+      // The same step with the same error will not go well the fourth time either.
+      const said = results.get(c.id)?.content, bad = /"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error":/i.test(typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join(''))
+      if ((!isPure && loops.get(key) >= (bad ? 3 : 5)) || state.stalled) {
         state.limited = true
         return true
       }
     }
   }
   return state.limited
+}
+// A repeated step is a reason to do it differently or to leave it for later. It is no reason to give up the rest of a job.
+// Each notice has to lead to something new. After three in a row that did not, the job ends.
+function aside(state, messages, calls, results, size = 0) {
+  if (!state || state.userDenied) return ''
+  const fresh = state.ids.size - (state.asideAt ?? -99)
+  const news = state.counts.size - (state.asideKnown ?? 0)
+  state.asides = state.asideAt !== undefined && (news < 3 || fresh < 4) ? (state.asides || 0) + 1 : 1
+  state.asideTotal = (state.asideTotal || 0) + 1
+  // One part that does not work must not end a long job whose other parts were never begun.
+  const open = size > 1200 ? (state.wanted?.files || []).filter((f) => !state.savedFiles?.has(f)) : []
+  if (state.asides > (open.length ? 8 : 3) || state.asideTotal > (size > 1200 ? 40 : 6)) return ''
+  const last = calls.at(-1)
+  state.asideAt = state.ids.size
+  state.asideKnown = state.counts.size
+  state.asideFrom = last?.id
+  state.limited = state.stalled = false
+  state.progress = state.ids.size
+  state.loops?.clear()
+  let args = String(last?.function?.arguments ?? '')
+  if (args.length > 300) args = args.slice(0, 300) + '…'
+  const said = results.get(last?.id)?.content
+  const text = (typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join('')).trim()
+  const begin = `You are going round in circles. ${last?.function?.name} with ${args} has already given the same result several times and will give it again: "${text.slice(0, 200).replace(/\s+/g, ' ')}${text.length > 200 ? '…' : ''}". Do not run it again. `
+  if (open.length && state.asides > 1)
+    return begin + `This part has to wait. Leave it now and do not touch it again before everything else is ready. These result files were not written yet: ${open.slice(0, 8).join(', ')}${open.length > 8 ? ` and ${open.length - 8} more` : ''}. Read again what the request says about ${open[0]} and begin with it. At the end say which part stayed open.`
+  return begin +
+    'Do one of these now. Use what you already have. Or get the missing part in a different way: another tool, a short script, another search word, another part of the file. ' +
+    (size > 1200 ? 'Or leave this part open for now and go on with the next part of the request. Come back to it at the end, and say so if it stays open.' : 'Or tell the person plainly what could not be found.')
 }
 const STALL = 24, // calls in a row without a new result
   MOST = 2000 // only a guard against running forever
@@ -283,4 +315,6 @@ function reuse(engine, turn, signal, current) {
   }
 }
 module.exports = {
-  mutation, previous, reuse, keyOf, malformed, unleak, track, turn, identity, observation, outcomes, replay }
+  mutation, previous, reuse, keyOf, malformed, unleak, track, turn, identity, observation, outcomes, replay,
+  aside,
+}

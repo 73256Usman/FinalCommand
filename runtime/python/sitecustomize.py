@@ -18,6 +18,9 @@ def _allow_local_imports():
         folder = os.getcwd()
     elif entry.lower().endswith((".py", ".pyw")):
         folder = os.path.dirname(os.path.realpath(entry))
+        # A script of the model lies in a temporary folder, but it speaks about the modules of the project.
+        if os.environ.get("FC_SHOW_VALUES") == "1" and os.path.basename(entry).startswith("run-"):
+            folder = os.getcwd()
     else:
         return
     # Keep bundled dependencies ahead of project files. Never load a project's
@@ -29,8 +32,8 @@ def _allow_local_imports():
 _REPLACE = {
     "PyPDF2 fitz camelot tabula pdf2image": "pypdf, pdfplumber (tables) and pypdfium2 (pages as pictures)",
     "reportlab weasyprint pdfkit": "fpdf (write PDF files)",
-    "docx2pdf win32com pythoncom comtypes": "the convert_document tool (Word to PDF)",
-    "pytesseract easyocr rapidocr rapidocr_onnxruntime": "the ocr_page tool",
+    "win32com pythoncom comtypes": "docx (python-docx) to write Word files and docx2pdf to turn them into PDF",
+    "pytesseract easyocr rapidocr rapidocr_onnxruntime": "from read_any import text; text('photo.png') (it reads the text of a picture or a scan) in the script",
     "httpx aiohttp urllib2": "requests",
     "seaborn plotly": "matplotlib",
     "cv2 skimage": "PIL and numpy",
@@ -48,6 +51,16 @@ def _instead(name):
     for names, use in _REPLACE.items():
         if name in names.split():
             return f"  {name} is not installed here. Use {use} instead."
+    places, seen = [], 0
+    for top, folders, files in os.walk(os.getcwd()):
+        folders[:] = [f for f in folders if f not in ("node_modules", ".git", ".venv", "__pycache__")][:60]
+        if name + ".py" in files or (name in folders and os.path.isfile(os.path.join(top, name, "__init__.py"))):
+            places.append(os.path.relpath(top).replace("\\", "/"))
+        seen += 1
+        if seen > 400 or len(places) > 3:
+            break
+    if places:
+        return f"  {name} is a file of this project, in {' and '.join(places)}. Put these lines before the import: import sys; sys.path.insert(0, {places[0]!r})"
     return f"  {name} is not installed here and cannot be added from a script. Use another installed module or plain Python."
 
 
@@ -56,6 +69,51 @@ def _show_values():
     if os.environ.get("FC_SHOW_VALUES") != "1":
         return
     default = sys.excepthook
+    try:
+        import atexit
+
+        import fc_seen as seen
+
+        told = ("", {})
+
+        def nothing():
+            import fc_joins
+
+            said = fc_marks.report() + seen.missed() + seen.same_place() + seen.uneven() + seen.skipped() + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
+            if told[0]:
+                import fc_loops
+
+                said += fc_loops.report(*told, fc_branches._seen)
+            if told[0].count("\n") > 2:
+                import fc_typed
+
+                said += fc_typed.report(told[0], list(_WROTE))
+            if _WROTE and not any(x.startswith("Wrong total") for x in said):
+                import fc_totals
+
+                said += fc_totals.report(list(_WROTE), list(_READ))
+            if said:
+                print(*said, sep="\n", file=sys.stderr)
+
+        seen.watch_patterns()
+        atexit.register(nothing)
+        import fc_branches
+        import fc_files
+        import fc_marks
+        import fc_sums
+
+        fc_files.ready()
+        entry = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0].lower().endswith(".py") else ""
+        if entry and os.path.isfile(entry):
+            with open(entry, encoding="utf-8-sig", errors="replace") as f:
+                told = (f.read(), vars(sys.modules["__main__"]))
+            if re_run(entry):
+                import fc_names
+
+                fc_names.supply(told[0], told[1])
+            fc_branches.watch({entry, sys.argv[0], os.path.realpath(entry)}, fc_marks.watched(told[0], fc_sums.watched(told[0]) if "*" in told[0] else None))
+    except Exception:
+        pass
 
     def hook(kind, error, trace):
         default(kind, error, trace)
@@ -66,13 +124,20 @@ def _show_values():
             import types
 
             entry = os.path.realpath(sys.argv[0]) if sys.argv else ""
-            frame = None
+            frame = last = None
             while trace:
+                last = (trace.tb_frame, trace.tb_lineno)
                 if os.path.realpath(trace.tb_frame.f_code.co_filename) == entry:
                     frame = (trace.tb_frame, trace.tb_lineno)
                 trace = trace.tb_next
             if not frame:
                 return
+            if isinstance(error, AssertionError) and not error.args and last:
+                import fc_seen
+
+                real = fc_seen.asserted(last[0], linecache.getline(last[0].f_code.co_filename, last[1]))
+                if real:
+                    print(real, file=sys.stderr)
             scope, number = frame
             line = linecache.getline(scope.f_code.co_filename, number)
             short = reprlib.Repr()
@@ -94,6 +159,12 @@ def _show_values():
                 shown.append(_instead(error.name or ""))
             if isinstance(error, OSError) and re.match(r"https?:[\\/]+", str(getattr(error, "filename", "") or "")):
                 shown.append("A web address was used as a file name. Save to a file path instead, for example Path.home() / 'Downloads' / 'name.csv'.")
+            try:
+                import fc_seen
+
+                shown += fc_seen.help_for(error, line, {**scope.f_globals, **scope.f_locals})
+            except Exception:
+                pass
             shown = [x for x in shown if x]
             if shown:
                 print("Values on the line that failed:", *shown, sep="\n", file=sys.stderr)
@@ -101,6 +172,16 @@ def _show_values():
             pass
 
     sys.excepthook = hook
+
+
+_WROTE = {}
+_READ = {}
+
+
+def re_run(entry):
+    """A script of one step, not a file of the person that has to run without this help elsewhere."""
+    name = os.path.basename(entry)
+    return name.startswith("run-") and len(name) == 43 and os.path.basename(os.path.dirname(entry)) == "py"
 
 
 def _keep_files():
@@ -112,18 +193,49 @@ def _keep_files():
     if not keep:
         return
     import atexit
+    import errno
     import json
     import shutil
     import stat
     import time
     import uuid
 
+    try:
+        guarded = [(os.path.normcase(os.path.abspath(x["path"])), x) for x in json.loads(os.environ.get("FC_PROTECT") or "[]")]
+    except (ValueError, KeyError, TypeError):
+        guarded = []
+
+    def copying():
+        frame = sys._getframe(2)
+        while frame:
+            if os.path.basename(frame.f_code.co_filename) in ("shutil.py", "zipfile", "tarfile.py"):
+                return True
+            frame = frame.f_back
+        return False
+
+    def refuse(event, args):
+        """The person said that these files stay as they are."""
+        names = args[:2] if event == "os.rename" else args[1:2] if event == "_winapi.CopyFile2" else args[:1]
+        for name in names:
+            if not isinstance(name, (str, bytes, os.PathLike)):
+                continue
+            path = os.path.abspath(os.fsdecode(name))
+            low = os.path.normcase(path)
+            for top, x in guarded:
+                # "Leave the tests as they are": files of one kind, wherever they lie. Copying the originals is fine.
+                if x.get("kind") and (os.path.basename(low) not in x["names"] or copying()):
+                    continue
+                if (low == top or low.startswith(top + os.sep)) and not (x.get("fresh") and not os.path.lexists(path)) and "__pycache__" not in low:
+                    raise PermissionError(errno.EACCES, f'{x["name"]} must stay as it is. The person said: "{x["said"]}" Nothing in it was changed. ' + ("The same goes for its copies. Change the other files so that they fit to it." if x.get("kind") else "Copy what you need to the folder for the results first and change the copy there."))
+
     temp = os.path.normcase(os.environ.get("TEMP") or keep)
     skip = {"node_modules", ".git", "__pycache__", ".venv"}
-    state = {"busy": False, "count": 0, "made": set(), "first": {}, "moves": []}
+    state = {"busy": False, "count": 0, "made": set(), "first": _WROTE, "moves": [], "copies": {}}
+
+    cache = os.path.normcase(os.path.dirname(os.environ.get("MPLCONFIGDIR") or "") or temp)
 
     def ours(low):
-        return low.startswith((temp, os.path.normcase(keep))) or bool(skip.intersection(low.split(os.sep)))
+        return low.startswith((temp, os.path.normcase(keep), cache)) or bool(skip.intersection(low.split(os.sep)))
 
     def note(name):
         if isinstance(name, (str, bytes, os.PathLike)) and len(state["first"]) < 5000:
@@ -135,6 +247,7 @@ def _keep_files():
         state["busy"] = True
         here = os.getcwd()
         moved = {}
+        looked, end = 0, time.time() + 3
         for old, new in state["moves"]:
             # Files that are moved twice in a row count once.
             moved[new] = moved.pop(old, old)
@@ -147,6 +260,13 @@ def _keep_files():
                 return path
             return path if near.startswith("..") else near
 
+        real = {}
+        try:
+            import fc_files
+
+            real = fc_files.mend_all([p for p in state["first"] if os.path.isfile(p)])
+        except Exception:
+            pass
         for new, old in moved.items():
             if os.path.lexists(new) and old != new:
                 rows.append(f"moved {short(old)} to {short(new)}")
@@ -166,7 +286,16 @@ def _keep_files():
                     inside = " (contains " + ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "") + ")"
                 except Exception:
                     inside = " (not a readable zip file)"
-            rows.append(f"{word} {short(path)}{inside}")
+            elif now and looked < 8 and time.time() < end and os.path.isfile(path):
+                try:
+                    import fc_seen
+
+                    before_it = state["copies"].get(os.path.normcase(path)) if path.lower().endswith((".xlsx", ".xlsm")) else None
+                    inside = (fc_seen.lost(before_it, path) if before_it else "") + fc_seen.inside(path)
+                    looked += bool(inside)
+                except Exception:
+                    pass
+            rows.append(f"{word} {short(path)}" + (f" ({real[path]})" if path in real else "") + inside)
         with open(os.environ["FC_CHANGES"], "w", encoding="utf-8") as f:
             json.dump(rows[:40] + ([f"and {len(rows) - 40} more"] if len(rows) > 40 else []), f)
 
@@ -192,6 +321,7 @@ def _keep_files():
             f.write(json.dumps(entry) + "\n")
         state["count"] += 1
         state["made"].add(low)
+        state["copies"][low] = copy
 
     def hook(event, args):
         if event not in ("os.remove", "os.rename", "open", "os.mkdir", "os.rmdir", "_winapi.CopyFile2") or state["busy"]:
@@ -200,13 +330,21 @@ def _keep_files():
             flags = args[2] if len(args) > 2 and isinstance(args[2], int) else 0
             mode = args[1] if isinstance(args[1], str) else ""
             if not (flags & (os.O_TRUNC | os.O_WRONLY | os.O_RDWR) or any(c in mode for c in "wax+")):
+                name = args[0]
+                if isinstance(name, str) and name.lower().endswith((".csv", ".tsv", ".json", ".xlsx")) and len(_READ) < 400:
+                    _READ.setdefault(os.path.abspath(name))
                 return
+        if guarded:
+            refuse(event, args)
         state["busy"] = True
         try:
             second = event in ("os.rename", "_winapi.CopyFile2")
             if event == "os.rename":
                 note(args[0])
-                state["moves"].append((os.path.abspath(os.fsdecode(args[0])), os.path.abspath(os.fsdecode(args[1]))))
+                old, new = (os.path.abspath(os.fsdecode(x)) for x in args[:2])
+                # Helpers write their own caches in the temporary folder. That is no change of the person's files.
+                if not (ours(os.path.normcase(old)) and ours(os.path.normcase(new))):
+                    state["moves"].append((old, new))
             note(args[1] if second else args[0])
             if event not in ("os.mkdir", "os.rmdir"):
                 save(args[1] if second else args[0])

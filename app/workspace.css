@@ -47,8 +47,8 @@
   border-radius: 24px !important;
   background-color: #242425 !important;
   transition:
-    box-shadow 0.38s ease,
-    background-color 0.35s !important;
+    box-shadow var(--fc-slow) var(--fc-in),
+    background-color var(--fc-slow) !important;
   box-shadow: inset 0 0 0 1px #404041 !important;
 }
 .uV2eYG_card:has(.uV2eYG_input:focus) {
@@ -80,7 +80,7 @@
     linear-gradient(#000 0 0);
   mask-composite: exclude;
   opacity: 0;
-  transition: opacity 0.35s;
+  transition: opacity var(--fc-slow);
 }
 .uV2eYG_card:has(.uV2eYG_input:focus)::before {
   opacity: 1;
@@ -202,9 +202,9 @@
   white-space: nowrap;
   border-radius: 9px;
   transition:
-    background 0.18s,
-    color 0.16s,
-    box-shadow 0.18s;
+    background var(--fc-quick),
+    color var(--fc-quick),
+    box-shadow var(--fc-quick);
 }
 .fc-tab {
   height: 27px;
@@ -410,7 +410,7 @@
 @media (prefers-reduced-motion: no-preference) {
   .fc-pop,
   .fc-changed {
-    animation: fcRise 0.2s ease-out;
+    animation: fcRise var(--fc-quick) var(--fc-in);
   }
   @keyframes fcRise {
     from {
@@ -504,11 +504,6 @@ body:not([data-ds-dark-theme]) .fc-pop {
 .fc-memory:hover {
   background: #ffffff10;
 }
-@container (max-width:420px) {
-  .fc-memory {
-    display: none;
-  }
-}
 #fc-notice {
   border-radius: 999px;
   font-size: 12.5px;
@@ -517,7 +512,7 @@ body:not([data-ds-dark-theme]) .fc-pop {
 }
 @media (prefers-reduced-motion: no-preference) {
   #fc-notice.arrive {
-    animation: fcTopNotice 0.21s ease-out;
+    animation: fcTopNotice var(--fc-smooth) var(--fc-in);
   }
   @keyframes fcTopNotice {
     from {
@@ -530,44 +525,71 @@ body:not([data-ds-dark-theme]) .fc-pop {
     }
   }
 }
-[data-composer-dock]:not([data-details='true']) [data-composer-stat],
-.fc-details[hidden] {
-  display: none !important;
-}
+/* The page still counts in this line. The app shows it as a ring in the message box. */
 [data-composer-dock] {
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px !important;
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden;
+  clip-path: inset(50%);
+  visibility: hidden;
 }
-[data-composer-dock] .fc-details {
-  flex: none;
-  order: 50;
-  height: 23px;
-  min-width: 24px;
-  padding: 0 4px;
-  color: inherit;
-  opacity: 0.75;
+.fc-memory circle {
+  fill: none;
+  stroke: #ffffff24;
+  stroke-width: 2.4;
 }
-[data-composer-dock] .JObwrW_trigger {
-  gap: 5px;
-  font-size: 12px;
-  white-space: nowrap;
-  min-width: max-content;
+.fc-memory .fc-full {
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-dasharray: calc(var(--part, 0) * 1) 100;
+  transform: rotate(-90deg);
+  transform-origin: center;
+  transition: stroke-dasharray var(--fc-slow) var(--fc-in);
 }
-[data-composer-dock] .JObwrW_trigger::before {
-  content: 'Context';
-  font-weight: 450;
+.fc-memory[data-part='0'] .fc-full {
+  stroke: none;
 }
-[data-composer-dock] .JObwrW_trigger::after {
-  content: 'used';
-  font-weight: 400;
+.fc-memory[data-high='true'] {
+  color: #e8b465;
 }
-[data-composer-dock][data-details='true'] .JObwrW_trigger::before,
-[data-composer-dock][data-details='true'] .JObwrW_trigger::after {
+.fc-full-card {
+  padding: 4px 10px 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #bdbdbf;
+}
+.fc-full-card p {
+  margin: 10px 0 0;
+}
+.fc-full-card ul {
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid #ffffff14;
+  list-style: none;
+}
+.fc-full-card ul:empty {
   display: none;
 }
-[data-composer-dock][data-details='true'] {
-  flex-wrap: wrap;
+.fc-bar {
+  height: 5px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #ffffff1c;
+}
+.fc-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #8d8d92, #f4f4f6);
+  transform: scaleX(var(--part));
+  transform-origin: 0 50%;
+  animation: fcFill var(--fc-slow) var(--fc-in);
+}
+@keyframes fcFill {
+  from {
+    transform: scaleX(0);
+  }
 }
 
 .fc-github {
@@ -656,7 +678,7 @@ body:not([data-ds-dark-theme]) .fc-pop {
 }
 @media (prefers-reduced-motion: no-preference) {
   #fc-hint {
-    animation: fc-hint-fade 0.14s ease-out;
+    animation: fc-hint-fade var(--fc-quick) var(--fc-in);
   }
 }
 @keyframes fc-hint-fade {
@@ -714,20 +736,20 @@ body:not([data-ds-dark-theme]) .fc-reason[data-maximum='true'] span {
 /* Motion follows the active reply. No animated heights or scripted scrolling. */
 @media (prefers-reduced-motion: no-preference) {
   [data-fc-arrive] {
-    animation: fcStepIn 182ms cubic-bezier(0.18, 0.72, 0.2, 1) backwards;
+    animation: fcStepIn var(--fc-quick) var(--fc-in) backwards;
   }
   [data-fc-arrive='stepFollow'] {
     animation-delay: 36ms;
   }
   [data-fc-arrive='reply'] {
-    animation: fcReplyIn 204ms cubic-bezier(0.2, 0.74, 0.21, 1) backwards;
+    animation: fcReplyIn var(--fc-quick) var(--fc-in) backwards;
   }
   [data-fc-arrive='block'] {
-    animation: fcBlockIn 194ms ease-out backwards;
+    animation: fcBlockIn var(--fc-quick) var(--fc-in) backwards;
   }
   [data-fc-arrive='done'],
   [data-fc-arrive='busy'] {
-    animation: fcSettle 150ms ease-out backwards;
+    animation: fcSettle var(--fc-quick) var(--fc-in) backwards;
   }
   ::highlight(fc-ink-0) {
     color: color-mix(in srgb, currentColor 57%, transparent);
@@ -855,4 +877,56 @@ html.fc-in .uV2eYG_card {
   html.fc-in :is(body, .hHd-Xa_root, .pXSMma_titleGroup, .uV2eYG_card, .fc-word) {
     animation: none;
   }
+}
+
+/* Files named in an answer. A click opens them beside the chat. */
+::highlight(fc-file) {
+  text-decoration: underline 1px;
+  text-decoration-color: #ffffff59;
+}
+::highlight(fc-file-on) {
+  color: #fff;
+  background: #ffffff14;
+  text-decoration: underline 1px;
+  text-decoration-color: #fff;
+}
+[data-fc-point] {
+  cursor: pointer;
+}
+
+/* The menu of the top bar. */
+#fc-corner {
+  position: fixed;
+  top: 0;
+  right: 14px;
+  width: 1px;
+  height: 1px;
+}
+.fc-menu {
+  width: 268px;
+  transform-origin: 100% 0;
+}
+.fc-menu .fc-option b {
+  font-weight: 500;
+  color: #ececee;
+}
+.fc-menu .fc-option[data-warn] svg {
+  color: #ecb05b;
+}
+
+/* A preview shows the name of its file. The folder is in the hint. */
+[data-textpreview-path] [class$='_directory'] {
+  display: none;
+}
+
+/* A spreadsheet is a dark sheet too. Turning the hue back keeps its own colors recognisable. */
+[data-ds-dark-theme] [data-excel-preview] {
+  filter: invert(0.915) hue-rotate(180deg);
+}
+[data-ds-dark-theme] [data-excel-preview] img {
+  filter: invert(1) hue-rotate(180deg);
+}
+.fc-menu {
+  overflow: hidden auto;
+  scrollbar-width: none;
 }

@@ -100,8 +100,28 @@ function takeBack(kept, workdir) {
   return done
 }
 
-function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signal) {
-  const workdir = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
+// The folder a script runs in. A model that knows "hours/week1.csv" likes to give "hours" as the folder as well,
+// and then nothing in the script fits. Where its own paths only fit the project folder, it runs there.
+function workplace(cwd, root, code) {
+  root = root && fs.existsSync(root) ? root : process.cwd()
+  if (!cwd) return { dir: root }
+  const dir = path.resolve(root, cwd)
+  if (!fs.existsSync(dir)) return { dir: root, why: `the project folder, because there is no folder ${cwd}` }
+  if (path.relative(root, dir) === '' || typeof code !== 'string') return { dir }
+  let there = '', here = false
+  for (const m of code.matchAll(/(["'])((?:\\.|(?!\1)[^\\\n])+)\1/g)) {
+    const s = m[2].replace(/\\+/g, '/')
+    if (/^(?:\/|\.|[a-z][\w+.-]*:)/i.test(s)) continue
+    const first = /^([^/{}*?<>|":]+)(?:\/|$)/.exec(s)?.[1]
+    if (!first || (!s.includes('/') && !/\.\w{1,5}$/.test(s))) continue
+    if (fs.existsSync(path.join(dir, first))) here = true
+    else if (fs.existsSync(path.join(root, first))) there ||= first
+  }
+  return there && !here ? { dir: root, why: `the project folder, because ${there} is there and not in ${path.basename(dir)}. Leave out cwd` } : { dir }
+}
+
+function runPython({ code, file, args = [], cwd, root, protect = [], timeoutMs = 30000 } = {}, signal) {
+  const place = workplace(cwd, root, code), workdir = place.dir
   const limitMs = Math.max(1000, Math.min(120000, Number(timeoutMs) || 30000))
   const extraArgs = Array.isArray(args) ? args.map(String) : []
   let tempScript = ''
@@ -145,7 +165,7 @@ function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signa
       argv,
       {
         cwd: workdir,
-        env: { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report },
+        env: { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '' },
         windowsHide: true,
         timeout: limitMs,
         maxBuffer: 4 * 1024 * 1024,
@@ -170,6 +190,7 @@ function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signa
           fs.unlinkSync(report)
         } catch {}
         resolve({
+          ...(place.why ? { ranIn: place.why } : {}),
           exitCode,
           stdout: out.text,
           stderr: errOut.text,
@@ -404,4 +425,5 @@ function restoreEntry(entry) {
   }
 }
 
-module.exports = { tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, saveUndo, workspaceUndo, spillOutput, boundStream }
+module.exports = {
+  workplace, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, saveUndo, workspaceUndo, spillOutput, boundStream }

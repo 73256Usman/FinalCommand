@@ -52,7 +52,7 @@ function note(messages, places) {
   }
 }
 // What the user wrote, without the notes that the app added behind it.
-const typed = (value) => value.split(/\n\n(?:Project location check|Folders on this computer)\. /)[0]
+const typed = (value) => value.split(/\n\n(?:(?:Project location check|Folders on this computer)\. |<system-reminder>This is a whole project\. )/)[0]
 function describe(places) {
   const { drives = [], ...folders } = places
   return (

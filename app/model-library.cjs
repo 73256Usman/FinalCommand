@@ -3,6 +3,7 @@
 const path = require('node:path'),
   fs = require('node:fs'),
   crypto = require('node:crypto')
+const { parts, PART, inspect, supported } = require('./model-weights.cjs')
 const profiles = new Map([
   [
     'a289c02933eed000fbb233abefb22345c89a6b9d4888f054b16997553c33de4c',
@@ -122,6 +123,19 @@ function capabilities(m, rootDir = path.resolve(__dirname, '..')) {
   }
 }
 const equal = (x, y) => x.normalize('NFKC').toLowerCase() === y.normalize('NFKC').toLowerCase()
+// A model in several files is known by its first one and lists them all.
+function wholeSet(m) {
+  if (!PART.test(m.name)) return m.parts === undefined
+  const names = parts(m.name)
+  return (
+    /-00001-of-/.test(m.name) &&
+    Array.isArray(m.parts) &&
+    m.parts.length === names.length &&
+    m.parts.every((p, i) => p?.name === names[i] && Number.isSafeInteger(p.size) && p.size > 0 && /^[a-f0-9]{64}$/.test(p.sha256)) &&
+    m.parts.reduce((n, p) => n + p.size, 0) === m.size
+  )
+}
+const filesOf = (m) => m.parts || [m]
 function valid(m) {
   return (
     !!m &&
@@ -130,7 +144,8 @@ function valid(m) {
     !equal(m.id, 'auto') &&
     typeof m.name === 'string' &&
     /^[\p{L}\p{N}_][\p{L}\p{N}()_+ .-]{0,190}\.gguf$/iu.test(m.name) &&
-    !/^mmproj|-\d{5}-of-\d{5}\.gguf$/i.test(m.name) &&
+    !/^mmproj/i.test(m.name) &&
+    wholeSet(m) &&
     Number.isSafeInteger(m.size) &&
     m.size > 0 &&
     /^[a-f0-9]{64}$/.test(m.sha256)
@@ -173,6 +188,7 @@ function fallback(m) {
   if (known) return known.label
   const file = m.name
     .replace(/\.gguf$/i, '')
+    .replace(/-\d{5}-of-\d{5}$/, '')
     .replace(/[_ ]+/g, ' ')
     .slice(0, 30)
     .trim()
@@ -245,11 +261,12 @@ function library(root) {
     stored = {}
     aliasError = e.message
   }
-  const fileFor = (m) => path.join(dir, m.name)
   const present = (m) => {
     try {
-      const info = fs.lstatSync(fileFor(m))
-      return info.isFile() && info.size === m.size && info.nlink === 1
+      return filesOf(m).every((p) => {
+        const info = fs.lstatSync(path.join(dir, p.name))
+        return info.isFile() && info.size === p.size && info.nlink === 1
+      })
     } catch {
       return false
     }
@@ -290,48 +307,63 @@ function library(root) {
         !equal(fs.realpathSync.native(file), file)
       )
         throw Error('Place the file directly in the models folder on this drive.')
-      const stat = fs.lstatSync(file),
-        name = path.basename(file)
-      if (
-        !stat.isFile() ||
-        stat.nlink !== 1 ||
-        stat.size < 1024 * 1024 ||
-        !valid({ id: 'check', name, size: stat.size, sha256: '0'.repeat(64) })
-      )
+      if (/^mmproj/i.test(path.basename(file)))
+        throw Error('This file only reads pictures for another model. Choose the model itself.')
+      // Any part may be chosen. The first one stands for the model.
+      const paths = parts(file), name = path.basename(paths[0])
+      const missing = paths.filter((p) => !fs.existsSync(p))
+      if (missing.length)
         throw Error(
-          'Choose a complete, single GGUF with a simple filename. Projectors and split parts are unsupported.',
+          `This model comes in ${paths.length} files. Put all of them in the models folder. Missing: ${missing.map((p) => path.basename(p)).slice(0, 3).join(', ')}.`,
         )
+      const stats = paths.map((p) => fs.lstatSync(p)),
+        size = stats.reduce((n, s) => n + s.size, 0)
+      const pieces = (hash) => (paths.length > 1 ? { parts: paths.map((p, i) => ({ name: path.basename(p), size: stats[i].size, sha256: hash(i) })) } : {})
+      if (
+        stats.some((s) => !s.isFile() || s.nlink !== 1) ||
+        size < 1024 * 1024 ||
+        !valid({ id: 'check', name, size, sha256: '0'.repeat(64), ...pieces(() => '0'.repeat(64)) })
+      )
+        throw Error('Choose a complete GGUF model with a simple filename.')
       if (models.length >= 64 || models.some((m) => equal(m.name, name)))
         throw Error('Already registered or the model list is full.')
-      const header = Buffer.alloc(24)
-      const fd = fs.openSync(file, 'r')
-      try {
-        fs.readSync(fd, header)
-      } finally {
-        fs.closeSync(fd)
+      for (const p of paths) {
+        const header = Buffer.alloc(24)
+        const fd = fs.openSync(p, 'r')
+        try {
+          fs.readSync(fd, header)
+        } finally {
+          fs.closeSync(fd)
+        }
+        if (
+          header.toString('ascii', 0, 4) !== 'GGUF' ||
+          ![2, 3].includes(header.readUInt32LE(4)) ||
+          (paths.length === 1 && header.readBigUInt64LE(8) < 1n) ||
+          header.readBigUInt64LE(16) < 1n
+        )
+          throw Error('The file does not have a supported GGUF header.')
       }
-      if (
-        header.toString('ascii', 0, 4) !== 'GGUF' ||
-        ![2, 3].includes(header.readUInt32LE(4)) ||
-        header.readBigUInt64LE(8) < 1n ||
-        header.readBigUInt64LE(16) < 1n
-      )
-        throw Error('The file does not have a supported GGUF header.')
-      const h = crypto.createHash('sha256')
-      for await (const chunk of fs.createReadStream(file, { highWaterMark: 1048576 })) h.update(chunk)
-      const sha256 = h.digest('hex')
+      const found = inspect(paths[0])
+      if (found && !supported(found.arch, root))
+        throw Error(`This model is of the type "${found.arch}", which the engine in this app does not know yet. It needs a newer engine first.`)
+      const hashes = []
+      for (const p of paths) {
+        const h = crypto.createHash('sha256')
+        for await (const chunk of fs.createReadStream(p, { highWaterMark: 1048576 })) h.update(chunk)
+        hashes.push(h.digest('hex'))
+      }
+      const sha256 = hashes.length === 1 ? hashes[0] : crypto.createHash('sha256').update(hashes.join('\n')).digest('hex')
       if (models.some((m) => m.sha256 === sha256))
         throw Error('This model is already registered under another filename.')
-      const after = fs.lstatSync(file)
       if (
-        !after.isFile() ||
-        stat.size !== after.size ||
-        stat.ino !== after.ino ||
-        stat.mtimeMs !== after.mtimeMs ||
+        paths.some((p, i) => {
+          const after = fs.lstatSync(p), stat = stats[i]
+          return !after.isFile() || stat.size !== after.size || stat.ino !== after.ino || stat.mtimeMs !== after.mtimeMs
+        }) ||
         JSON.stringify(read(manifest, [])) !== JSON.stringify(models)
       )
         throw Error('The file or model list changed. Try again.')
-      const m = { id: 'local_' + sha256.slice(0, 24), name, size: stat.size, sha256 }
+      const m = { id: 'local_' + sha256.slice(0, 24), name, size, sha256, ...pieces((i) => hashes[i]) }
       if (models.some((n) => equal(n.id, m.id))) throw Error('This identifier is already in use.')
       persist(manifest, [...models, m])
       models.push(m)
@@ -344,7 +376,7 @@ function library(root) {
   return { models, present, entries, label, list, setNames, register, error, aliasError, dir }
 }
 const active = library(path.resolve(__dirname, '..'))
-module.exports = { active, profile, capabilities, inspectGguf, library, clean, valid, names }
+module.exports = { active, filesOf, profile, capabilities, inspectGguf, library, clean, valid, names }
 
 // Compare a requested label as plain data. Never turn a model name into a regular expression.
 function requested(text, rows = active.entries()) {

@@ -11,9 +11,12 @@ const VIEW = /^(<path>[^<>\r\n]+<\/path>)\s*<type>file<\/type>\s*<content>\r?\n(
 
 // "12: some text" on every line, counting up without a gap.
 function numbered(rows) {
-  let n
+  let n, seen = false
   for (const row of rows) {
+    // Lines that were left out to save space.
+    if (/^\[(?:Lines \d+-\d+ are left out here|\.\.\. omitted )/.test(row)) { n = undefined; seen = true; continue }
     const at = /^(\d+): /.exec(row)
+    if (!at && seen && n === undefined) continue
     if (!at || (n !== undefined && Number(at[1]) !== n + 1)) return false
     n = Number(at[1])
   }
@@ -33,27 +36,69 @@ function plain(value) {
 }
 // The app keeps the numbered originals for its own checks. Only the outgoing copy changes.
 // The same call failed the same way again. Without a clear word a small model runs it a fifth time.
-function repeats(messages) {
+function repeats(messages, state) {
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
   const seen = new Map()
   const errors = new Map()
   const found = new Map()
+  const went = new Map()
+  const edits = new Map(), scripts = new Map()
+  // After a change to a file the same step is a new test, whether it failed or went well before.
+  const changed = (own) => { for (const map of [seen, errors, went]) for (const k of map.keys()) if (k !== own) map.delete(k) }
   for (const m of messages) {
-    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { seen.clear(); errors.clear() }
+    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { seen.clear(); errors.clear(); went.clear(); edits.clear(); scripts.clear() }
     const f = m.role === 'tool' && calls.get(m.tool_call_id)
     if (!f) continue
     const value = text(m) || ''
-    if (!/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(value)) continue
+    if (/"fileChanges":\s*\["/.test(value)) changed(f.name + f.arguments)
+    if (!/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(value)) {
+      // A step that went well and still brings nothing new.
+      if (/^(?:write|edit|str_replace\w*|apply_patch)$/.test(f.name)) {
+        changed()
+        const times = (edits.get(f.arguments) || 0) + 1
+        edits.set(f.arguments, times)
+        if (f.name === 'edit' && times > 1) found.set(m, `\n\nThis very change was already made before and taken back since (${times} times now). Going back and forth between two versions solves nothing: the cause lies in another place, so look for it there.`)
+      }
+      if (!/^(?:run_python|pwsh|bash)$/.test(f.name)) {
+        // Which scripts wrote this file before it was corrected by hand.
+        if (/^(?:write|edit)$/.test(f.name)) for (const s of scripts.values()) if (s.files.some((x) => f.arguments.includes(x))) s.hand = s.files.find((x) => f.arguments.includes(x))
+        continue
+      }
+      const files = [...value.matchAll(/"(?:created|changed) ([^"\\(]+?)(?: \([^"]*)?"/g)].map((x) => x[1].split(/[\\/]/).at(-1)).filter((x) => x.length > 3)
+      if (files.length) {
+        const old = scripts.get(f.arguments)
+        if (old?.hand && files.includes(old.hand)) found.set(m, `\n\nThis script already wrote ${old.hand} before, and you corrected that file by hand afterwards. Your correction is gone now, because the script wrote the old values again. Put the correction into the script itself, or make it once more and do not run this script again.`)
+        scripts.set(f.arguments, { files, hand: '' })
+        if (old?.hand && found.has(m)) continue
+      }
+      const key = f.name + f.arguments, said = value.replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '')
+      const last = went.get(key)
+      if (last?.said === said) {
+        last.times++
+        found.set(m, `\n\nThis is the same step as before, letter for letter, with the same result (${last.times} times now). It will never give another one. ${last.times > 2 ? 'Change the approach now: another tool, a simpler script, or go on with the next part of the request.' : 'If something is missing in the result, the step itself has to be written differently.'}`)
+      } else went.set(key, { said, times: 1 })
+      continue
+    }
     const key = f.name + f.arguments
     const times = (seen.get(key) || 0) + 1
     seen.set(key, times)
-    if (times > 1) found.set(m, `\n\nThis is the same call as before, letter for letter, and it failed the same way (${times} times now). Running it again cannot work. Read the error, name the wrong value, and write the step in a different way.`)
+    if (times > 1) found.set(m, `\n\nThis is the same call as before, letter for letter, and it failed again (${times} times now). No file was changed in between, so running it once more cannot work. Read the error, name the wrong value, and write the step in a different way.`)
     else {
       const same = sameError(f, value, errors)
       if (same) found.set(m, same)
     }
   }
+  if (state) Object.assign(state, { went, seen })
   return found
+}
+// Would this step only bring what it brought before? Two identical failures or three identical results are enough.
+// A step that waits for something may well give another result later.
+function stuck(messages, call) {
+  const f = call?.function
+  if (!/^(?:run_python|pwsh|bash)$/.test(f?.name) || /\b(?:sleep|wait|poll|watch|retry|random|now|today|urlopen|requests|fetch|https?:)\b/i.test(f.arguments)) return false
+  const state = {}, key = f.name + f.arguments
+  repeats(messages, state)
+  return (state.went.get(key)?.times || 0) >= 3 || (state.seen.get(key) || 0) >= 2
 }
 // Other lines of the script were changed, but not the one that fails.
 function sameError(f, value, errors) {
@@ -71,9 +116,10 @@ function sameError(f, value, errors) {
   const loop = name && /\bfor\s+(.+?)\s+in\b/.exec(at)?.[1]
   return `\n\nThis is the same error as before (${times} times now), because this line is still the same:\n${at}\n` +
     (loop && !loop.split(/\W+/).includes(name) ? `The loop in it names its values ${loop}, but the line also uses ${name}. ` : '') +
-    'Change exactly this line, or do this part in a simpler way. A change anywhere else cannot help.'
+    (loop || /^(?:Syntax|Indentation|ModuleNotFound|Import)/.test(why) ? 'Change exactly this line, or do this part in a simpler way. A change anywhere else cannot help.' : 'What this line gets does not fit it. Compare it with the values shown above, then change this line or the line that makes those values, or do this part in a simpler way.')
 }
-function forModel(messages, folder) {
+function forModel(messages, folder, turn) {
+  messages = require('./step-notes.cjs').annotate(messages, turn, folder)
   const asked = messages.findLast((m) => m.role === 'user' && !/^\s*</.test(text(m) || ''))
   const keep = /\bline numbers?\b|\blines? #?\d+|\b(?:which|what) lines?\b/i.test(text(asked) || '')
   // Long absolute paths cost tokens and get mistyped. Files in the project are shown by their short name.
@@ -88,13 +134,16 @@ function forModel(messages, folder) {
     const value = m.role === 'tool' ? text(m) : undefined
     if (again.has(m)) return { ...m, content: value + again.get(m) }
     if (value === undefined || !/^(?:<path>|The file )/.test(value)) return m
-    const shown = brief(keep ? value : plain(value))
+    const shown = flat(brief(keep ? value : plain(value)))
     return shown === value ? m : { ...m, content: typeof m.content === 'string' ? shown : [{ ...m.content[0], text: shown }, ...m.content.slice(1)] }
   })
 }
 
+// A picture written into a page as text costs thousands of tokens and tells nothing.
+const flat = (s) => s.replace(/[A-Za-z0-9+/=]{400,}/g, (m) => /[a-z]/.test(m) && /[A-Z]/.test(m) && /\d/.test(m) ? `[${m.length} characters of data left out]` : m)
 const LIMIT = 1600
 function clip(value) {
+  value = flat(value)
   return value.length <= LIMIT ? value : value.slice(0, LIMIT * 0.6) + '\n[…]\n' + value.slice(-LIMIT * 0.4)
 }
 // After an edit: the changed places with the lines around them.
@@ -236,4 +285,4 @@ function locate(call, folder) {
     if (fs.existsSync(path.join(folder, rest))) return use(rest)
   }
 }
-module.exports = { repeats, stale, forModel, plain, edited, remaining, replaced, closest, missed, locate, numbered }
+module.exports = { repeats, stuck, stale, forModel, plain, edited, remaining, replaced, closest, missed, locate, numbered }

@@ -146,7 +146,7 @@
   border-radius: 0 4px 4px 0;
   background: var(--s3);
   transform-origin: left;
-  animation: st-grow 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: st-grow var(--fc-slow) var(--fc-in) both;
 }
 .st-bars > div:hover s {
   background: var(--s4);

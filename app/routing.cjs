@@ -65,6 +65,8 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
   const recentKeys = []
   const blockedStalledTools = new Set()
   let loopHint = ''
+  // Steps from before the last notice have been dealt with.
+  const from = turn?.asideFrom ? calls.findIndex((c) => c.id === turn.asideFrom) + 1 : 0
   for (const [at, call] of calls.entries()) {
     const fnName = call.function?.name || ''
     toolCounts.set(fnName, (toolCounts.get(fnName) || 0) + 1)
@@ -74,8 +76,9 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
     seen.set(key, count)
     // The same check may be useful again after a real change, or much later in a long job.
     if (count === 1 && guard.mutation(call) && resMsg) recentKeys.length = 0
+    if (at === from) recentKeys.length = 0
     recentKeys.push(key)
-    if (at >= calls.length - 30 && recentKeys.slice(-30).filter((k) => k === key).length >= 4) repeat = true
+    if (at >= calls.length - 30 && recentKeys.slice(-30).filter((k) => k === key).length >= 4) repeat = at >= from
     if (resMsg) {
       if (isUnproductive(resMsg)) {
         if (fnName === consecutiveUnprodTool) consecutiveUnprod++
@@ -104,7 +107,14 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
     blockedStalledTools.add('research_web')
     loopHint = 'Web research call limit reached for this turn. Synthesize your final answer now from the verified results already gathered, citing sources and noting any gaps honestly.'
   }
-  const limit = repeat || (turn && require('./tool-safety.cjs').track(turn, messages))
+  let limit = (turn && require('./tool-safety.cjs').track(turn, messages)) || repeat
+  if (limit && turn && mode === 'work') {
+    const other = require('./tool-safety.cjs').aside(turn, messages, calls, results, content(messages[index]).length)
+    if (other) {
+      limit = false
+      loopHint = other
+    }
+  }
   if (mode === 'chat' && turn) turn.chatQuery = content(messages[index])
   if (mode === 'work' && !limit)
     require('./turn-journal.cjs').observe(turn, content(messages[index]), messages, calls, results)
@@ -243,7 +253,7 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
 function focus(messages) {
   const raw = (m) =>
     typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n')
-  const index = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<system-reminder>/i.test(raw(m)))
+  const index = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person)>/i.test(raw(m)))
   if (index < 0 || !messages.some((m) => m.role === 'assistant' && raw(m).includes('<compacted-summary>')))
     return
   const m = messages[index]
