@@ -1,0 +1,401 @@
+FinalCommand for Windows x64
+Desktop validation on December 20–21, 2026
+
+Decision
+Use this build for supervised work on trusted projects. Keep copies of important
+files. Verify consequential claims and inspect every edit before relying on it.
+This is a locally modified preview with an unsigned launcher. It has no formal
+production certification or independent security audit.
+
+Scope
+The host is a Windows PC with 32 GB of RAM, an RTX 3080 with 10 GB VRAM and
+integrated AMD Radeon graphics. Normal launch tests use the G drive. Desktop
+interaction tests used an isolated copy, synthetic projects and the same model
+files and inference binaries. These fixtures did not use private project data.
+Automated dialogs supplied file names only in the test workspace. Results
+combine targeted integration checks during development and release checks.
+No claim of identical speed or behavior on another PC is implied.
+
+Long chats and recovery
+Each model received 21 batches of 235 synthetic log lines. The first 29 turns
+included a project note, a chat pin, 4,935 rows, evidence reads, replacements
+and recall checks. The batch task asked for receipt acknowledgements. It tests
+retention under pressure, not comprehension of every line. Each run crossed
+four automatic compactions. Both returned all three requested identifiers at
+the end. Their full session logs remained separate from the active context.
+
+After relaunch, each model reopened its own project and answered six more
+requests. Both retained the early scope, read two sources, created a report,
+processed a revised register, reread the report under Read Only and answered
+a Chat follow-up. A seventh request used a new chat in the same project.
+It retained the project note without the original chat pin. On disk both
+reports contained 440 checks, 10 issues, WILLOW-943 and all three requested
+identifiers. The previous review code was absent. A separate test carried a
+synthetic personal name across a restart and an unrelated project. Its local
+project tag did not follow. Pausing and deleting notes were checked separately.
+
+What went wrong during testing
+An earlier long request stalled under context pressure. Its recovery went
+from 98,094 input tokens before compaction to 711 afterward. The current
+compactor uses bounded excerpts for repetitive rows and a short summary for
+ordinary text. An independent 15-checkpoint test retained short literal notes.
+The local memory lookup test used 150 projects, 15,000 synthetic session IDs
+and 1,500 notes. These were index entries, not 15,000 full conversations.
+The cached lookup median fell from about 5.2 ms to 0.05 ms on this computer.
+
+An earlier write contained a second tool instruction and duplicate content.
+The bridge now checks for known compound patterns. Explicit single-file write
+requests can use structured output and still pass through workspace approval.
+Earlier runs also repeated old replies, hit a generation cap, or stalled on
+approval. The harness now distinguishes multipart archives from the latest
+request, reserves reply space, limits tool loops across compactions and offers
+a reviewable continuation draft. Check disk contents before retrying an edit.
+
+One intermediate Sentinel lookup in the long run used an invented subfolder
+twice and returned an old value. After adding project name checks and read
+warnings, a repeated Vector request listed the directory instead of reading
+the file. The app now narrows unambiguous explicit reads to the read tool.
+In the next ten changes across the same long chats, both models read
+the actual new contents and returned five correct identifiers each.
+An ambiguous or indirect request can still produce an incorrect response.
+Use an exact path and inspect the tool result for critical work.
+
+Permissions and outputs
+A real denied write left no file. A separate one-time approval created only
+the intended file in the test project. A real PowerShell calculation returned
+49. Workspace Write allowed project changes. Read Only remained selected after
+a manual export. A follow-up agent write prompted for approval, was rejected,
+and created no test file. Permissions do not contain malicious software.
+Use an isolated machine for untrusted content. No exposure to malicious code
+or live security testing was part of this evaluation.
+
+The local model compared two synthetic JSON registers and wrote a first draft.
+The sample was reviewed, edited and exported through the new report controls.
+The cancel test created no file. A repeated save preserved the existing file.
+Microsoft Word 16 opened the short and six-page DOCX files. All 14 paragraphs
+in the short Word document matched the app PDF and the Word-rendered PDF
+after normalization. All 55 references appeared once in both six-page PDF
+renders. The project index found the exported DOCX paragraphs and PDF page.
+This is a new-document exporter. It does not modify an original PDF in place.
+
+Retrieval and tools
+A two-page test PDF supplied a searchable reference on page 1 and a scanned
+page on page 2. The regular reader supported page images. A separate vision
+fixture passed on both quantizations. Some earlier visual responses were
+incorrect. Inspect images and validate extracted values. Search skipped the
+image-only page. Code map found JavaScript imports and methods and Python
+classes and functions. A changed result could not be added from stale search
+results. Automatic retrieval cited audit.md and followed SILVER-617 changing
+to MAPLE-927. Removing the index left the original files in place.
+
+The earlier build registered 44 Work tools. Specific requests
+may use a smaller set. Chat presents no callable tools. The eight Local Lab
+text utilities have deterministic checks. Explicit SHA-256 tool requests were
+exercised with both models. Wikipedia, Crossref and public page retrieval were
+tested online. Local URLs were rejected. External service availability varies.
+A tool being listed does not establish that every action or plugin works.
+Windows notification requests, cooldown, sound toggles, foreground behavior
+and taskbar fallback were tested. Windows settings can suppress delivery.
+
+Hardware and reasoning
+Both text models and the vision projector matched their recorded SHA-256
+digests and sizes. Each text model ran on CUDA with 34 of 34 layers offloaded.
+In a monitored handoff sequence the maximum observed model worker count was
+one. We tested unload, recovery after terminating the test worker, the next
+prompt, a duplicate launch and window close. Background applications affect
+available VRAM. Model file size excludes the GPU cache and runtime overhead.
+
+Vulkan generated the correct sum of 440 on the RTX 3080. With other adapters
+filtered out in the test, Auto selected the physical AMD Radeon integrated
+chip, Vector and 24,576 tokens. It also returned 440 and stopped cleanly.
+Dedicated Radeon RX and PRO selection and missing-driver CPU planning used
+synthetic profiles. No separate discrete AMD PC or laptop was tested.
+
+One fixed arithmetic problem had an expected answer of 72. Counts below
+are measured reasoning tokens, followed by the returned answer. The test
+used a fixed prompt and configuration. It is not an accuracy benchmark.
+
+                     Ping         Triage       Analysis       Forensics
+  Vector             0 / 8        127 / 144    267 / 72       267 / 72
+  Sentinel           0 / 8         90 / 72      90 / 72        90 / 72
+
+Under the default 4,096 output allowance the observed reasoning caps were
+0, 128, 512 and 2,703 tokens. The last cap reflects the shared response
+budget. A higher ceiling does not force the model to use more tokens.
+
+Optional component decisions
+The integrated project search uses SQLite FTS5. The code map uses Acorn and
+line patterns. No second frontend is needed. Context Mode 2.2.22 and Mem0
+3.3.1 were tried separately from the portable app. They are not enabled.
+The Context Mode MCP server advertised nine tools. Direct FinalCommand agent
+selection could not index a source. A control using its supported OpenCode
+adapter found an exact label in 92,814 bytes and returned 166 bytes. That
+result measures a single lookup. It does not establish permission compatibility.
+Mem0 was tested with CPU MiniLM embeddings, manual facts and extraction off.
+Four of five lookups ranked the intended record first. A corrected seven-day
+retention fact ranked below an obsolete 30-day fact even after reopening.
+Neither result justifies a default background service on this drive.
+
+Portability and remaining limits
+Drive path rebasing was tested by reopening a relocated synthetic project
+while the old path still held conflicting evidence. A separate test used a
+simulated drive-letter change. A verified snapshot was created on the SSD.
+That snapshot cannot protect against a lost drive. Save another copy elsewhere.
+The app requires writable storage and 64-bit Windows. No native macOS support.
+Sudden removal during a write, real power loss, every sleep cycle, all third-
+party integrations, every language and indefinite use have not been verified.
+
+See START HERE.txt for the workflow and recovery instructions. docs\Checks.txt
+records the deterministic suite. It is separate from the live tests above.
+
+Earlier installed build checks
+The release file list matched all 55 recorded file hashes after copying.
+A second comparison of 531 app files, harness entry points and check scripts
+found no differences from the tested staging copy. The isolated automation
+driver and its test chats were excluded.
+
+On the SSD, 32 component checks, 36 integration checks and 81 regression
+checks passed. The normal desktop launcher selected Vector at 32,768 tokens.
+Its three listeners used IPv4 loopback. A protected request without the key
+returned HTTP 401. The duplicate launcher exited. There was one model worker.
+Closing the window left zero related processes. In this run free graphics
+memory rose from 2,645 MiB before closing to 8,661 MiB afterward.
+
+The last two long test chats reached 43 completed turns each. Each had four
+automatic compactions and a separate fresh-chat check. The final verification
+checked ten live file reads against independent on-disk values. These results
+describe those fixtures only. A short stress test cannot verify months of use.
+
+
+
+
+GitHub, Work tools and response update · December 20, 2026
+
+Interpretation
+  The sections above include earlier checks on the same RTX 3080 desktop.
+  The cases below exercise the updated local app. A desktop test profile was
+  used for Work, file and account dialogs. It uses separate conversations,
+  test projects and settings. The normal SSD launcher is checked separately.
+  These are observed examples. Review results before using them professionally.
+
+Git and accounts
+  A signed-in account returned a live repository page. A public sample clone
+  opened as a project. A test branch and one-file commit were inspected. A
+  private HEAD read succeeded without publishing changes. A separate profile
+  reached GitHub's device-code flow and remained signed out after cancellation.
+  That test intercepted the browser handoff. No authorization was completed.
+  The automated tests include two pushes to disposable local remotes. No
+  remote GitHub push, PR publication or change to an account was performed.
+  The local profile is only a simulation of moving to another PC.
+
+  GitHub is checked against the current device. Other integrations report
+  registered, enabled or running states where the provider exposes them.
+  Third-party login is not universally probed. No assumption of a valid
+  sign-in follows from an enabled plugin. Raw third-party plugin configuration
+  can include sensitive data outside managed credential protection.
+
+Live tools
+  In this configuration 58 Work tools were registered after startup. Eight
+  local text helpers are included. The count can change with the session.
+  All eight helpers were called on test text. Account and registry queries
+  were tested on both chat models. A public web search for pathlib returned
+  Python documentation. The desktop capability query exposed Windows UI and
+  screenshot support. It reported no native browser provider. No live Gmail
+  account was driven. Draft and download cancellation were checked. Windows
+  Package Manager retrieved a signed Google Chrome installer in a test folder.
+  It was never installed or executed. No emails or invitations were sent.
+
+  The desktop test saved XLSX, PNG, EML, ICS, Markdown, Python and plain text
+  to an isolated project. Native file pickers were directed at prepared test
+  paths. The actual read and write implementations ran. PDF, DOCX, XLSX, an
+  English WAV recording, a Python file and a sample skill were read through
+  the local file panel. The transcript identified 9 o'clock and a blue folder.
+  One short, clean recording cannot establish transcription accuracy in noise.
+  Ruff reported I001 and F401 on the sample source. Each model was also
+  tested with ordinary phrasing on the document and table workflow.
+
+Search and context
+  A deliberately small English retrieval test used twelve documents, twelve
+  paraphrases and twelve precise identifiers. Keyword retrieval alone missed
+  all twelve paraphrases in its first three results and found all identifiers.
+  A standalone Haystack trial with CPU MiniLM put 11 of 12 paraphrases and
+  10 of 12 identifiers in the first three results. The integrated approach
+  mixes exact, keyword and semantic ranking. It placed the target first on
+  all 24 fixture questions. These examples informed development and are not
+  an independent benchmark. Larger and multilingual collections need testing.
+  Meaning search runs on demand. No second desktop, vector service or cloud
+  memory product is installed. The desktop test also found a seven-day
+  retention policy in a project containing unrelated code and documents.
+
+  A question about tool count caused a 4,096-token loop in an earlier test.
+  Standalone inventory questions now use the active registry. Both models
+  returned a correct count in the desktop retest. Longer prose is checked
+  for consecutive repeated paragraphs. Code, tools and literal output are
+  exempt. Unusual loops and legitimate long replies can still reach the cap.
+
+Windows
+  The test observed a visible editor with nonblank pixels at first display,
+  after minimize and restore, small window, maximize, unmaximize and return
+  to normal size. Six different panels hid the workspace while open and
+  revealed the editor after closing. Not all Windows or display combinations
+  were available. An intermittent problem may still recur.
+
+Vector stress test
+  A new test ran Vector on the RTX 3080 in an isolated project. All 20
+  scripted checks passed. The main chat had 19 turns and one automatic
+  compaction. A fresh chat recalled the project tag. Nine synthetic input
+  batches each contained 196 entries. They tested context pressure, not the
+  accuracy of analyzing each row. The test checked a saved case ID, a project
+  tag, a real public repository fetch and two changes to the spreadsheet.
+  Vector reported QA-407, then QA-488, then QA-963. Disk and tool records
+  were checked separately. No reply hit the output limit on that rerun.
+  The highest reasoning setting with Detailed and a 512-token reply limit
+  used 121 output tokens on one backup question. This is a sample only.
+
+  An earlier run had guessed a README suffix, repeated a skipped question
+  and hit a generation limit when selecting a reader late in the chat.
+  The current build uses the repository README endpoint for generic README
+  requests, suppresses a repeated question in one turn and uses the current
+  request to choose arguments for a focused file lookup. An earlier window
+  test also had a delayed mode change after a turn. Controls now update on
+  changes to the active state, including when animation frames are delayed.
+  The QA driver waits for the requested mode before submitting each task.
+  The live status text showed Cooking during generation.
+
+  The model correctly copied all 13 bytes in a test but displayed an
+  unexecuted example comparison command. For supported exact-copy requests,
+  the bridge now checks the original bytes against the current file after
+  the approved local read. An incomplete source, denied operation or wrong
+  file cannot produce this verified result. Other model-generated commands
+  and claims should still be checked against the trajectory and files.
+
+  After restarting FinalCommand, Vector reopened the same long chat and
+  recalled COBALT-692 and FERN-752. It checked the current file for QA-963.
+  A later live retest reproduced a missing newline. The comparison correctly
+  reported a mismatch. For an explicit request to save and verify a complete
+  README as a new plain text file at the project root, the current bridge can
+  now use the fetched bytes as the proposal to the original Work write tool.
+  The normal permission checks still apply. This path is deliberately narrow.
+  A fresh run on Vector produced the exact 13 bytes, including the newline.
+  The new test also covered a second automatic compaction on this chat.
+
+  The default style is Standard. Settings showed the expected three choices.
+  QA exercised switching back and forth and confirmed that the editor was
+  visible again after closing Settings and the tool library.
+
+Final Windows release check, December 20
+  This section updates the earlier tool counts and checks. The checks ran
+  against the installed files on the SSD as well as the development copy.
+  385 checks passed across six suites. The detailed log is Checks.txt.
+  Component 32, integration 36, regression 93, Git and device 43,
+  Work tool 102, desk and response 79.
+
+  The normal launcher opened the workspace at its normal window size.
+  Ready was green. Auto used Vector at 32,768 tokens. The second launch
+  exited. One model worker and three IPv4 loopback listeners were present.
+  The health check succeeded. The model list without credentials returned
+  401. Free GPU memory was 2,354 MiB with the app open and 8,450 MiB after
+  closing. No related app process remained. Values vary with other GPU use.
+
+  The updated Work session exposed 59 tools including the eight local text
+  utilities. The number can change with plugins and session startup. Chat has
+  no callable tools. A visible tool name alone does not prove it can access
+  the current file, account or application.
+
+  Both models fetched the sample repository README and independently
+  produced the same 13 bytes as revision 7fd1a60b0 after the project was
+  reopened. The comparison included the final newline. Real remote access
+  was tested for reads. Push tests used disposable local remotes only.
+
+  The signed-out Gmail handoff carried a test address, subject and body
+  to the review flow. The isolated browser reached Google sign-in with a
+  return path to Gmail. No login, mailbox draft or email delivery was
+  verified. No email was sent. The Windows computer-use provider returned
+  capabilities. A separate attempt to edit a disposable desktop draft stopped
+  during first-use approval and timed out. End-to-end desktop editing remains
+  unverified. The temporary draft pad and test drivers are not installed.
+
+Public web browsing and cancellation
+  A direct link summary originally returned invented claims and a repeated
+  block despite the reply style instruction. The page tool had not run. The
+  single-link dispatch and response checks now take place in the harness.
+  Both Vector and Sentinel opened the test page and followed the actual
+  Domains link from the prior result. Each of the four final answers included
+  one source line. The tests used a disposable approval handler permitting
+  only two public IANA URLs and denying other addresses. The pages were live.
+  The handoff and approval logic were tested separately from a human consent
+  decision. A denial was followed by a new request after a model switch.
+  The fresh request completed. One earlier build had reused the denial.
+  A question about GitHub sign-in returned instructions without starting
+  authentication. Manual search returned six results and Previous page
+  returned to the cached source.
+
+  The model can still include unrelated details from a source. A count check
+  can detect some invented numbers. It cannot establish semantic accuracy.
+  A factual answer should be checked against the source. The reader is a
+  text browser for public pages. It cannot interact with account-protected
+  sites, execute page scripts, or type in a personal browser tab.
+
+Long workflow and recovery
+  An initial Vector run passed 18 of 19 checks. The model interpreted two
+  populated cells as missing despite the correct tool result. The scanner
+  now returns counts and representative row identifiers for supported direct
+  questions. With changed fixture data the rerun passed 22 of 22 checks.
+  The conversation included 12 batches of 196 synthetic events. The session
+  archive recorded two completed compactions. The issue lacking an owner
+  changed from QA-516 to QA-804 and then QA-137. The last check still identified
+  QA-137 at row 4. The original chat recalled APRICOT-596 and DUNE-218. A new
+  chat in the same project returned APRICOT-596. These are synthetic data.
+  File, permission and compaction tests do not measure months of reliability.
+
+  The recovery suite covers interrupted calls, no duplicate history repair,
+  file collisions, missing or updated sources, changed drive letters, Unicode
+  boundaries and observations after an edit. No privileged desktop
+  authorization, live destructive operation or physical cable pull was tested.
+
+Interface review
+  The final isolated profile checked 21 panel states at 1180 x 800 and
+  880 x 600. All 42 fit horizontally, stayed within window bounds and
+  passed a visible-text check for the previous product name. The workspace
+  returned after closing panels at both sizes. Desktop permission text was
+  checked in the host and renderer bundles. These tests do not cover every
+  third-party screen, language, operating system dialog or generated answer.
+
+See Harness review.md and Tool choices.md for evidence and limitations.
+
+ 
+21 December 2026    Latest harness, integration and model library checks
+
+  The first 14 suites on the SSD passed 734 checks. The
+  installed logs are Checks.txt (668) and Extension results.txt (66). The
+  latter used live public requests. These counts exclude desktop scenarios.
+  The full integration manifest matched 23,519 entries. Both GGUFs and the
+  vision projector matched the local hashes. See Integration results.md for
+  test conditions, defects found, comparison details and remaining limits.
+
+  Shared changes include tool stream validation, scoped tool selection and
+  project reads, separation of viewer markup from editable text, guarded
+  read-back, explicit clarification and current versus historical evidence.
+  The physical host remained the same. Another Windows PC, removal during
+  work, macOS and arbitrary model compatibility remain unverified.
+
+  Model names are keyed by SHA-256. A real name change, duplicate rejection,
+  natural-language model change and reset passed on disposable desktop data.
+  A separate GGUF from another model family registered and answered in Chat.
+  Imported models without a qualified profile remain limited to text Chat.
+
+Keep the original installation separate from test projects. A comparison
+of two files cannot by itself establish what either file contained earlier.
+The new checks cover separate source observations, a scoped retry before a
+write and the distinction between live values and documented history.
+
+Additional installed checks
+  Scenario results.txt           36 checks
+  WorkPlan results.txt           58 checks
+  Research lab results.txt       61 checks
+  Calculations results.txt       41 checks
+  Archive results.txt            26 checks, including public page checks
+  Science results.txt            32 offline component checks
+  These six suites add 254 checks to the 734 above, for 988 scripted
+  checks in 20 suites. Desktop model runs are scored separately. See
+  Integration results.md for failed attempts and limitations.

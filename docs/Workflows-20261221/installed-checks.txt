@@ -1,0 +1,24 @@
+Checks 32 component checks passed.
+Integration 37 integration checks passed.
+Regression 93 regression checks passed.
+WorkChecks 102 Work tool checks passed.
+ResilienceChecks 28 resilience checks passed. 2732 ms
+TaskChecks 96 workflow checks passed.
+ProtocolChecks 41 protocol checks passed.
+RecordChecks 35 record checks passed.
+LibraryChecks 30 model library checks passed.
+ContinuityChecks 47 continuity checks passed.
+RoutingChecks 129 routing and adaptation checks passed.
+GitChecks 43 Git and device checks passed.
+DeskChecks 79 desk and response checks passed.
+ResearchChecks 43 research checks passed.
+DoctorChecks 9 diagnostic checks passed.
+ScenarioChecks 36 scenario checks passed.
+TurnChecks 1961 turn checks passed, including 604 stream split cases and 64 capability combinations.
+ArchiveChecks 23 archive checks passed.
+ExtensionChecks 52 extension checks passed. 8 verified requests · 35841 ms · offline
+QuantChecks 41 quantitative checks passed.
+ResearchLabChecks 61 research lab checks passed.
+WorkPlanChecks 58 work plan checks passed.
+ProjectPythonChecks 14 portable Python import checks passed.
+VerifyIntegrations Verified 23519 integration files · 1297633728 bytes

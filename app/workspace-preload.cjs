@@ -1,0 +1,866 @@
+const { ipcRenderer } = require('electron')
+ipcRenderer.on('project', () => {
+  const plus = document.querySelector('button[aria-label="Add project"],button[aria-label="Add workspace"]')
+  if (plus?.offsetWidth) plus.click()
+  else {
+    document.querySelector('button[aria-label="Open sidebar"]')?.click()
+    setTimeout(
+      () =>
+        document
+          .querySelector('button[aria-label="Add project"],button[aria-label="Add workspace"]')
+          ?.click(),
+      400,
+    )
+  }
+})
+window.addEventListener('DOMContentLoaded', () => {
+  const ready = () => {
+    if (
+      !document.querySelector(
+        '[data-fc-session]:not([data-fc-session=""]) [class*=add], [role=dialog], .VOzbGW_navCell',
+      )
+    )
+      return
+    observer.disconnect()
+    ipcRenderer.send('workspace-ready')
+  }
+  const observer = new MutationObserver(ready)
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['data-fc-session'],
+  })
+  ready()
+})
+// Embedded workspace controls. Runs only in the isolated preload world.
+// The chat surface never receives the desktop API, credentials, or a generic IPC method.
+let current = null,
+  pop = null,
+  anchor = null,
+  placement = null,
+  scheduled = false,
+  toastTimer
+const $ = (s) => document.querySelector(s)
+const names = ['Ping', 'Triage', 'Analysis', 'Forensics']
+const hints = [
+  'Quick answers to straightforward questions.',
+  'A brief review to identify what needs attention.',
+  'A closer look at evidence and possible causes.',
+  'A detailed investigation of complex cases.',
+]
+let models = [['auto', 'Auto', 'Choose for this computer', 'gauge']]
+const modelText = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const icons = {
+  branch: 'M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6M18 3a3 3 0 1 0 0 6 3 3 0 1 0 0-6m0 6q0 7-9 8',
+  chat: 'M3.5 5.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-10l-5 3z',
+  work: 'M3 5h18v14H3zM7 9l3 3-3 3m6 0h4',
+  gauge: 'M3 18a10 10 0 1 1 18 0M12 14l5-6M3 18h18',
+  shield: 'M12 2 3.5 6v6Q4 19 12 22q8-3 8.5-10V6zM8 12l3 3 5-6',
+  bolt: 'M14 2 4 14h7l-1 8 10-12h-7z',
+  focus: 'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6m-7-9h8m-4-4v8',
+  down: 'M6 9l6 6 6-6',
+  check: 'M5 12l4 4 10-10',
+  storage: 'M3 12l3-8h12l3 8v7H3zM3 12h18m-14 3.5h.3m3 0h.3',
+  plug: 'M7 8H17v5a5 5 0 0 1-10 0zM9 8V3m6 5V3m-3 15v4',
+  memory: 'M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 17h14M9 7h6M9 11h4',
+  bell: 'M5 11V8a7 7 0 0 1 14 0v3l2 5H3zM9 20a3 3 0 0 0 6 0',
+  link: 'M9 14l6-6m-4 0L7 12a4 4 0 0 0 6 6l3-3m-3 1 4-4a4 4 0 1 0-6-6l-3 3',
+}
+const svg = (key, size = 16) =>
+  '<svg aria-hidden="true" viewBox="0 0 24 24" width="' +
+  size +
+  '" height="' +
+  size +
+  '" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="' +
+  icons[key] +
+  '"/></svg>'
+function button(css, html, label, fn) {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.className = css
+  b.innerHTML = html
+  b.setAttribute('aria-label', label)
+  b.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (e.isTrusted) fn(b)
+  })
+  return b
+}
+function note(text) {
+  let n = $('#fc-notice')
+  if (!n) {
+    n = document.createElement('div')
+    n.id = 'fc-notice'
+    n.role = 'status'
+    document.body.append(n)
+  }
+  n.textContent = text
+  n.hidden = false
+  n.classList.remove('arrive')
+  void n.offsetWidth
+  n.classList.add('arrive')
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => (n.hidden = true), 2950)
+}
+function closePop() {
+  if (pop) {
+    const p = pop
+    pop = null
+    p.remove()
+    anchor?.setAttribute('aria-expanded', 'false')
+    anchor = null
+  }
+}
+function position() {
+  if (!pop || !anchor) return
+  if (!anchor.isConnected || !anchor.offsetWidth) {
+    closePop()
+    return
+  }
+  const r = anchor.getBoundingClientRect(),
+    x = r.right - pop.offsetWidth
+  pop.style.left = Math.max(10, Math.min(x, innerWidth - pop.offsetWidth - 10)) + 'px'
+  pop.style.top =
+    Math.max(
+      8,
+      Math.min(
+        innerHeight - pop.offsetHeight - 8,
+        r.top > pop.offsetHeight + 12 ? r.top - pop.offsetHeight - 8 : r.bottom + 8,
+      ),
+    ) + 'px'
+}
+function panel(btn, title) {
+  if (anchor === btn) {
+    closePop()
+    return
+  }
+  closePop()
+  anchor = btn
+  btn.setAttribute('aria-expanded', 'true')
+  pop = document.createElement('div')
+  pop.className = 'fc-pop'
+  pop.setAttribute('role', 'dialog')
+  pop.setAttribute('aria-label', title)
+  pop.innerHTML = '<strong>' + title + '</strong>'
+  document.body.append(pop)
+  return pop
+}
+async function set(row, k, v) {
+  const sid = row.dataset.fcSession
+  if (!sid) return note('Wait for the project to open.')
+  if (row.querySelector('[aria-label="Stop generating"]') || current?.busy)
+    return note('Stop the current response first.')
+  try {
+    await ipcRenderer.invoke('fc-choose', sid, k, v)
+  } catch (e) {
+    note(e.message.split('Error: ').pop().slice(0, 200))
+  }
+}
+function chooseModel(row, btn) {
+  const p = panel(btn, 'Local model')
+  if (!p) return
+  models.forEach(([key, label, hint, symbol]) => {
+    const active = key === current.quant
+    const b = button(
+      'fc-option',
+      svg(symbol, 18) +
+        '<span>' +
+        modelText(label) +
+        '<small>' +
+        modelText(hint) +
+        '</small></span>' +
+        (active ? svg('check') : ''),
+      label,
+      () => {
+        closePop()
+        set(row, 'quant', key)
+      },
+    )
+    b.dataset.quant = key
+    b.setAttribute('aria-pressed', String(active))
+    p.append(b)
+  })
+  position()
+  p.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true })
+}
+function reasoning(row, btn) {
+  const p = panel(btn, 'Reasoning')
+  if (!p) return
+  const card = document.createElement('div')
+  card.className = 'fc-level'
+  card.innerHTML =
+    '<input aria-label="Reasoning level" type="range" min="0" max="3" step="1"><div></div><small></small>'
+  p.append(card)
+  const range = card.querySelector('input'),
+    ticks = card.querySelector('div')
+  function paint(v) {
+    range.value = v
+    range.style.setProperty('--value', (v * 100) / 3 + '%')
+    range.setAttribute('aria-valuetext', names[v])
+    card.querySelector('small').textContent = hints[v]
+    ;[...ticks.children].forEach((x, i) => x.setAttribute('aria-pressed', String(i === +v)))
+  }
+  names.forEach((n, i) =>
+    ticks.append(
+      button('fc-tick', n, n, () => {
+        paint(i)
+        set(row, 'level', i)
+      }),
+    ),
+  )
+  range.oninput = () => paint(range.value)
+  range.onchange = (e) => {
+    if (e.isTrusted) set(row, 'level', +range.value)
+  }
+  paint(current.level)
+  position()
+  range.focus({ preventScroll: true })
+}
+function draw(row) {
+  const left = row.querySelector('.fc-switch'),
+    right = row.querySelector('.fc-config')
+  if (!left || !right) return
+  const sid = row.dataset.fcSession,
+    work = current.work.includes(sid)
+  if (row.dataset.fcKey !== sid) {
+    if (anchor && row.contains(anchor)) closePop()
+    row.dataset.fcKey = sid
+  }
+  if (!left.childElementCount) {
+    left.setAttribute('role', 'group')
+    left.setAttribute('aria-label', 'Chat mode')
+    for (const [key, label, hint] of [
+      ['chat', 'Chat', 'Discuss your question without using tools.'],
+      ['work', 'Work', 'Use project tools and commands with your selected permissions.'],
+    ]) {
+      const b = button('fc-tab', svg(key, 15) + '<span>' + label + '</span>', label, () =>
+        set(row, 'mode', key),
+      )
+      b.dataset.mode = key
+      b.title = hint
+      left.append(b)
+    }
+  }
+  if (!right.childElementCount) {
+    const a = button('fc-chip fc-model', '', 'Local model', (b) => chooseModel(row, b)),
+      b = button('fc-chip fc-reason', '', 'Reasoning', (b) => reasoning(row, b))
+    for (const n of [a, b]) {
+      n.setAttribute('aria-haspopup', 'dialog')
+      n.setAttribute('aria-expanded', 'false')
+    }
+    const pin = button('fc-chip fc-memory', svg('memory', 16), 'Memory and context', () => {
+      closePop()
+      ipcRenderer.send('fc-panel', 'memory', row.dataset.fcSession)
+    })
+    pin.title = 'Memory and context'
+    right.append(a, b, pin)
+  }
+  const tag = work ? 'work' : 'chat'
+  if (row.dataset.fcMode !== tag) {
+    row.dataset.fcMode = tag
+    for (const b of left.children) b.setAttribute('aria-pressed', String(b.dataset.mode === tag))
+  }
+  const [model, effort, memory] = right.children
+  if (memory && current.ctx) {
+    const hint =
+      'Memory and context · ' +
+      Number(current.ctx).toLocaleString() +
+      ' tokens' +
+      (current.loaded ? '' : ' estimated')
+    if (memory.title !== hint) {
+      memory.title = hint
+      memory.setAttribute('aria-label', hint)
+    }
+  }
+  const q = current.actual || current.quant,
+    active = models.find((m) => m[0] === q) || models[0]
+  const label = (current.quant === 'auto' && q !== 'auto' ? 'Auto · ' : '') + active[1]
+  if (model.dataset.label !== label) {
+    model.title = 'Local model · ' + label
+    model.dataset.label = label
+    model.setAttribute('aria-label', model.title)
+    model.innerHTML = svg(active[3]) + '<span>' + modelText(label) + '</span>' + svg('down', 12)
+    model.classList.remove('fc-changed')
+    void model.offsetWidth
+    model.classList.add('fc-changed')
+  }
+  const level = current.chatOnly ? 'Off' : names[current.level]
+  if (effort.dataset.label !== level) {
+    effort.title = 'Reasoning · ' + level
+    effort.dataset.label = level
+    effort.dataset.maximum = String(+current.level === names.length - 1)
+    effort.setAttribute('aria-label', effort.title)
+    effort.innerHTML = svg('focus') + '<span>' + level + '</span>' + svg('down', 12)
+  }
+  for (const b of [...left.children, ...right.children])
+    b.disabled = !sid || current.busy || row.dataset.fcLocked === 'yes'
+  if (current.chatOnly || !current.catalog?.length) {
+    left.children[1].disabled = true
+    effort.disabled = true
+    effort.title = left.children[1].title = current.chatOnly
+      ? 'This model supports text Chat only.'
+      : 'Add a model in Local model settings.'
+  } else left.children[1].title = 'Use project tools and commands with your selected permissions.'
+  if (current.busy && anchor && row.contains(anchor)) closePop()
+}
+const pause = (ms) => new Promise((r) => setTimeout(r, ms))
+async function page(dest) {
+  closePop()
+  if (dest === 'memory') {
+    ipcRenderer.send('fc-panel', 'memory', $('[data-fc-session]')?.dataset.fcSession)
+    return
+  }
+  if (dest === 'device' || dest === 'storage' || dest === 'notifications') {
+    ipcRenderer.send('fc-panel', dest)
+    return
+  }
+  $('.VOzbGW_close')?.click()
+  await pause(180)
+  let plugins = $('.hHd-Xa_panelRow[aria-label="Plugins"]')
+  if (!plugins?.offsetWidth) {
+    $('[aria-label="Open sidebar"]')?.click()
+    await pause(360)
+    plugins = $('.hHd-Xa_panelRow[aria-label="Plugins"]')
+  }
+  const tab = () => [...document.querySelectorAll('button.yWcH_q_pill')].find((x) => x.innerText === dest)
+  if (!tab()) plugins?.click()
+  for (let i = 0; i < 30 && !tab(); i++) await pause(120)
+  if (tab()) tab().click()
+  else note('Open Plugins from the sidebar to manage integrations.')
+}
+function settings() {
+  const first = $('button.VOzbGW_navCell')
+  if (!first || $('.fc-nav')) return
+  const area = first.parentElement
+  // This build's desktop controls and labels are available in English.
+  const language = [...document.querySelectorAll('.hVGvvW_row')].find((e) =>
+    e.innerText.startsWith('Language'),
+  )
+  if (language) language.hidden = true
+  for (const [id, name, ico] of [
+    ['device', 'Model & device', 'gauge'],
+    ['Installed', 'Plugins', 'plug'],
+    ['Connectors', 'Connectors', 'link'],
+    ['memory', 'Memory', 'memory'],
+    ['notifications', 'Notifications', 'bell'],
+    ['storage', 'Storage & backup', 'storage'],
+  ]) {
+    const b = button('fc-nav', svg(ico) + '<span>' + name + '</span>', name, () => page(id))
+    area.append(b)
+  }
+}
+let visibleSid = null
+let lastTheme = ''
+function refresh() {
+  scheduled = false
+  const theme = document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'
+  if (current && lastTheme !== theme) {
+    lastTheme = theme
+    ipcRenderer.send('fc-theme', theme)
+  }
+  if (current) for (const row of document.querySelectorAll('[data-fc-session]')) draw(row)
+  for (const dock of document.querySelectorAll('[data-composer-dock]')) {
+    const sid =
+      dock.closest('[data-fc-session]')?.dataset.fcSession || $('[data-fc-session]')?.dataset.fcSession
+    if (dock.dataset.fcSid !== sid) {
+      dock.dataset.fcSid = sid || ''
+      delete dock.dataset.details
+    }
+    let toggle = dock.querySelector('.fc-details')
+    if (!toggle && dock.querySelector('[data-composer-stat]')) {
+      toggle = button(
+        'fc-chip fc-details',
+        '<svg viewBox="0 0 20 16" width="18" height="16" fill="currentColor" aria-hidden="true"><circle cx="4" cy="8" r="1.35"/><circle cx="10" cy="8" r="1.35"/><circle cx="16" cy="8" r="1.35"/></svg>',
+        'Show usage details',
+        (b) => {
+          dock.dataset.details = String(dock.dataset.details !== 'true')
+          enqueue()
+        },
+      )
+      dock.append(toggle)
+    }
+    if (toggle) {
+      const active = dock.dataset.details === 'true'
+      toggle.hidden = !dock.querySelector('[data-composer-stat]')
+      toggle.setAttribute('aria-expanded', String(active))
+      toggle.title = active ? 'Hide usage details' : 'Show speed and token usage'
+      toggle.setAttribute('aria-label', toggle.title)
+    }
+  }
+  const shownSid = $('[data-fc-session]')?.dataset.fcSession || ''
+  if (shownSid !== visibleSid) {
+    visibleSid = shownSid
+    ipcRenderer.send('fc-visible', visibleSid)
+  }
+  integrations()
+  settings()
+  if (pop) position()
+  for (const title of document.querySelectorAll('.Sixlwa_maxTokensTitle')) {
+    const node = title.parentElement
+    if (node.querySelector('.fc-resume')) continue
+    const resume = button('fc-chip fc-resume', 'Continue reply', 'Continue reply', () => {
+      const input = $('[contenteditable=true]')
+      if (!input || !input.offsetWidth || current?.busy) return note('Open an idle chat first.')
+      if (input.innerText.trim()) return note('Finish or clear your current draft first.')
+      input.focus()
+      ipcRenderer.send('fc-continue')
+    })
+    resume.title = 'Add a continuation request to this chat for review'
+    const hint = document.createElement('small')
+    hint.className = 'fc-resume-help'
+    hint.textContent = 'Continue the missing part, or ask for one smaller step if the answer repeated itself.'
+    node.append(hint, resume)
+  }
+}
+function enqueue() {
+  if (!scheduled) {
+    scheduled = true
+    let drawn = false
+    const once = () => {
+      if (drawn) return
+      drawn = true
+      clearTimeout(delay)
+      refresh()
+    }
+    const delay = setTimeout(once, 220)
+    requestAnimationFrame(once)
+  }
+}
+ipcRenderer.on('fc-note', (_, v) => note(v))
+ipcRenderer.on('fc-settings', () => {
+  closePop()
+  if (!$('.VOzbGW_close')) $('.VOzbGW_trigger')?.click()
+})
+ipcRenderer.on('fc-status', (_, v) => {
+  const lockChange = !current || current.busy !== v.busy || current.work.join(',') !== v.work.join(',')
+  models = [models[0], ...(v.catalog || []).map((r) => [r.id, r.label, r.hint, r.symbol])]
+  current = v
+  if (lockChange) for (const row of document.querySelectorAll('[data-fc-session]')) draw(row)
+  enqueue()
+})
+window.addEventListener('DOMContentLoaded', () => {
+  const watcher = new MutationObserver(enqueue)
+  watcher.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['data-fc-session', 'data-fc-locked', 'data-ds-dark-theme'],
+  })
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (pop && !pop.contains(e.target) && !anchor.contains(e.target)) closePop()
+    },
+    true,
+  )
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (!pop) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        const b = anchor
+        closePop()
+        b?.focus()
+        return
+      }
+      if (e.target.closest?.('.fc-pop')) {
+        const buttons = [...pop.querySelectorAll('.fc-option')],
+          index = buttons.indexOf(e.target)
+        if (index >= 0 && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+          e.preventDefault()
+          buttons[(index + (e.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length].focus()
+        }
+        if (e.key !== 'Tab') e.stopPropagation()
+      }
+    },
+    true,
+  )
+  document.addEventListener('focusin', (e) => {
+    if (pop && !pop.contains(e.target) && !anchor.contains(e.target)) closePop()
+  })
+  addEventListener('resize', position)
+  document.addEventListener(
+    'scroll',
+    () => {
+      if (pop) position()
+    },
+    true,
+  )
+  enqueue()
+})
+
+ipcRenderer.on('fc-page', (_, value) => {
+  const area = $('[contenteditable=true]')
+  if (!area) return note('Open a chat to attach a page.')
+  const dt = new DataTransfer()
+  dt.items.add(
+    new File([Uint8Array.from(atob(value.image.split(',')[1]), (c) => c.charCodeAt(0))], value.name, {
+      type: 'image/jpeg',
+    }),
+  )
+  area.focus()
+  area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+})
+for (const type of ['change', 'drop', 'paste'])
+  window.addEventListener(
+    type,
+    async (e) => {
+      if (!e.isTrusted) return
+      const files = Array.from((e.dataTransfer || e.clipboardData || e.target)?.files || [])
+      if (files.length !== 1 || !/\.pdf$/i.test(files[0].name)) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (type === 'change') e.target.value = ''
+      if (files[0].size > 45 * 1024 ** 2) return note('Choose a PDF under 45 MB.')
+      try {
+        ipcRenderer.send('fc-pdf', { name: files[0].name, bytes: await files[0].arrayBuffer() })
+      } catch {
+        note('Failed to open this PDF.')
+      }
+    },
+    true,
+  )
+
+// Treat only standalone, trusted user gestures as navigation. Model output, code,
+// quoted text and ordinary questions never start authentication or publish work.
+function githubShortcut(e) {
+  if (!e.isTrusted || e.defaultPrevented || e.isComposing || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey)
+    return
+  const editor = $('[data-composer-input=true][contenteditable=true]')
+  if (!editor?.offsetWidth) return
+  if (e.type === 'keydown' && (e.key !== 'Enter' || !editor.contains(e.target))) return
+  if (e.type === 'click' && !e.target.closest?.('button[aria-label="Send message"]')) return
+  const draft = editor.innerText.trim()
+  if (draft.length > 125 || /[\n\r]/.test(draft)) return
+  const q = draft
+    .toLowerCase()
+    .replace(/[.!?]+$/, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^(?:please |(?:can|could|would) you )/, '')
+    .replace(/ please$/, '')
+  const panel =
+    /^(?:\/github(?: login| connect)?|(?:connect|link|open|add|log ?in(?: to)?|sign ?in(?: to)?) (?:me (?:in )?(?:to )?)?(?:my )?github(?: account| connector)?|(?:log|sign) me (?:in to|into) github|github (?:sign ?in|login))$/.test(
+      q,
+    )
+      ? 'github'
+      : /^(?:\/github repos|(?:open|show|list|browse|view) (?:me )?(?:my )?github (?:repos|repositories)|clone (?:a )?github repo(?:sitory)?)$/.test(
+            q,
+          )
+        ? 'githubRepos'
+        : /^(?:\/github (?:changes|push|status)|(?:show |review )?(?:my )?git(?:hub)? (?:status|changes)|push (?:(?:my |these |the )?(?:code|changes|commits) )?to github)$/.test(
+              q,
+            )
+          ? 'githubChanges'
+          : ''
+  if (!panel) return
+  if (!q.startsWith('/') && $('[data-fc-session]')?.dataset.fcMode === 'work') return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  if (e.repeat) return
+  editor.focus()
+  editor.dispatchEvent(new Event('fc-clear-command'))
+  ipcRenderer.send('fc-panel', panel)
+}
+for (const type of ['keydown', 'click']) window.addEventListener(type, githubShortcut, true)
+function checkGithub(card) {
+  if (!card?.isConnected || card.dataset.loading === 'true') return
+  const label = card.querySelector('small'),
+    tag = card.querySelector('b')
+  card.dataset.loading = 'true'
+  ipcRenderer
+    .invoke('fc-hub-state')
+    .catch(() => 'unknown')
+    .then((state) => {
+      if (!card.isConnected) return
+      card.dataset.loading = 'false'
+      card.dataset.state = state
+      label.textContent =
+        state === 'in'
+          ? 'Signed in on this PC · Repositories, branches and changes'
+          : state === 'out'
+            ? 'Not signed in on this PC'
+            : 'Couldn’t verify account · Check your connection'
+      tag.textContent = state === 'in' ? 'Open' : state === 'out' ? 'Sign in' : 'Check'
+    })
+}
+function integrations() {
+  const head = $('h3.F9khaW_heading')
+  if (head && !$('.fc-github')) {
+    const b = button(
+      'fc-github',
+      '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="currentColor" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656" /></svg><span>GitHub<small>Checking this PC…</small></span><b>Open</b>',
+      'Open GitHub',
+      () => ipcRenderer.send('fc-panel', 'github'),
+    )
+    head.parentElement.after(b)
+    checkGithub(b)
+  }
+  const heading = head || $('h3.X_2TxG_groupTitle')
+  if (heading && !$('.fc-account-info')) {
+    const hint = document.createElement('div')
+    hint.className = 'fc-account-info'
+    hint.textContent =
+      (current?.accountProfile === 'temporary'
+        ? 'Session only · Windows account storage is unavailable. '
+        : current?.accountProfile === 'new'
+          ? 'New profile · Check sign-ins on this PC. '
+          : '') +
+      (head
+        ? 'Enabled connectors may need sign-in. Open one to check its account.'
+        : 'Enabled plugins can still require account access or local tools. Open a plugin for its runtime status.')
+    heading.parentElement.before(hint)
+  }
+}
+ipcRenderer.on('fc-redraw', () => {
+  requestAnimationFrame(() => {
+    window.dispatchEvent(new Event('resize'))
+    enqueue()
+  })
+})
+let hideHint
+ipcRenderer.on('fc-hint', (_, label, x) => {
+  clearTimeout(hideHint)
+  $('#fc-hint')?.remove()
+  if (!label) return
+  const hint = document.createElement('div')
+  hint.id = 'fc-hint'
+  hint.textContent = label
+  hint.role = 'tooltip'
+  document.body.append(hint)
+  hint.style.left = Math.max(6, Math.min(innerWidth - hint.offsetWidth - 8, x - hint.offsetWidth / 2)) + 'px'
+  hideHint = setTimeout(() => hint.remove(), 4500)
+})
+ipcRenderer.on('fc-integrations', (_, section) => page(section))
+ipcRenderer.on('fc-hub-refresh', () => checkGithub($('.fc-github')))
+window.addEventListener('focus', () => {
+  if ($('.fc-github')) checkGithub($('.fc-github'))
+})
+
+// Live arrivals only. Keep message text, scroll anchoring, selection, and the
+// workspace's own expand/collapse transitions entirely under its control.
+;(() => {
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
+  const activeRow =
+    '[data-chat-flow-kind="tool-call"], [data-chat-flow-kind="assistant-step"], [data-chat-flow-kind="turn-tail"], [data-chat-running]'
+  const streamText = '[data-streaming] :is(p,li),.lcKema_summary[data-streaming] .lcKema_summaryText'
+  let active = null
+  function stop() {
+    if (!active) return
+    active.observer.disconnect()
+    cancelAnimationFrame(active.frame)
+    clearTimeout(active.until)
+    for (const id of active.timers) clearTimeout(id)
+    for (const n of active.live) delete n.dataset.fcArrive
+    for (const name of active.paints.keys()) CSS.highlights.delete(name)
+    active = null
+  }
+  function pulse(state, node, kind) {
+    if (state.live.has(node) || node.closest('[hidden], [data-chat-motion], [data-turn-process-hidden]'))
+      return
+    state.live.add(node)
+    node.dataset.fcArrive = kind
+    const id = setTimeout(() => {
+      state.live.delete(node)
+      state.timers.delete(id)
+      delete node.dataset.fcArrive
+    }, 305)
+    state.timers.add(id)
+  }
+  // Paint only freshly appended prose. Static ranges don't split text nodes,
+  // insert spans, delay tokens, reflow code, or change the clipboard.
+  function reveal(s, now) {
+    if (!s.paints.size) return
+    for (const [node, offset] of s.extra) {
+      if (!node.isConnected || offset >= node.length || node.length - offset > 240) continue
+      const el = node.parentElement
+      if (!el?.matches(streamText) || el.closest('code,pre,a,button,table,[hidden]')) continue
+      s.ranges.push({ node, offset, end: node.length, time: now })
+    }
+    s.extra.clear()
+    s.ranges = s.ranges
+      .filter((x) => now - x.time < 132 && x.node.isConnected && x.node.length >= x.end)
+      .slice(-32)
+    for (const highlight of s.paints.values()) highlight.clear()
+    for (const x of s.ranges) {
+      const band = Math.min(3, Math.floor((now - x.time) / 33))
+      s.paints.get('fc-ink-' + band).add(
+        new StaticRange({
+          startContainer: x.node,
+          startOffset: x.offset,
+          endContainer: x.node,
+          endOffset: x.end,
+        }),
+      )
+    }
+    if (s.ranges.length) s.frame = requestAnimationFrame((t) => paint(s, t))
+  }
+  function paint(s, now) {
+    if (active !== s) return
+    s.frame = 0
+    if (document.hidden || reduce.matches || $('[data-fc-session]')?.dataset.fcSession !== s.sid) {
+      stop()
+      return
+    }
+    if (!document.querySelector('[data-chat-following-tail]')) {
+      s.rows.clear()
+      s.extra.clear()
+      s.ranges = []
+      for (const h of s.paints.values()) h.clear()
+      return
+    }
+    let steps = 0
+    for (const row of s.rows) {
+      if (!row.isConnected || row.closest('[hidden],[data-turn-process-hidden]')) continue
+      const data = row.dataset
+      const kind = data.chatFlowKind === 'assistant-step' ? data.chatGroupPart : data.chatFlowKind
+      const key = data.chatFlowKey || 'running'
+      const id = (data.chatTurn || '') + '|' + key + '|' + kind
+      if (s.prior.has(id) || !row.firstElementChild) continue
+      if (!s.seen.has(id)) {
+        s.seen.add(id)
+        const type =
+          kind === 'tool-call' || kind === 'reasoning'
+            ? 'step'
+            : kind === 'response'
+              ? 'reply'
+              : kind === 'turn-tail'
+                ? 'done'
+                : 'busy'
+        pulse(s, row, type === 'step' && steps++ ? 'stepFollow' : type)
+      }
+      if (kind === 'response') {
+        let i = 0
+        for (const block of row.querySelectorAll('pre, table')) {
+          const part = id + '|' + block.tagName + '|' + i++
+          if (s.seen.has(part)) continue
+          s.seen.add(part)
+          pulse(s, block.closest('.G5Nw3G_fenceSeat') || block.closest('.md-code-block') || block, 'block')
+        }
+      }
+    }
+    s.rows.clear()
+    reveal(s, now)
+  }
+  function start(sid) {
+    stop()
+    if (!sid || document.hidden || reduce.matches || $('[data-fc-session]')?.dataset.fcSession !== sid) return
+    const s = {
+      sid,
+      prior: new Set(),
+      seen: new Set(),
+      rows: new Set(),
+      extra: new Map(),
+      paints: new Map(),
+      ranges: [],
+      timers: new Set(),
+      live: new Set(),
+      frame: 0,
+      until: 0,
+    }
+    for (const row of document.querySelectorAll(activeRow)) {
+      if (row.hasAttribute('data-chat-running')) continue
+      const d = row.dataset
+      s.prior.add(
+        (d.chatTurn || '') +
+          '|' +
+          d.chatFlowKey +
+          '|' +
+          (d.chatFlowKind === 'assistant-step' ? d.chatGroupPart : d.chatFlowKind),
+      )
+    }
+    if (window.CSS?.highlights && window.Highlight && window.StaticRange) {
+      for (let i = 0; i < 4; i++) {
+        const name = 'fc-ink-' + i,
+          h = new Highlight()
+        CSS.highlights.set(name, h)
+        s.paints.set(name, h)
+      }
+    }
+    s.observer = new MutationObserver((changes) => {
+      if (active !== s) return
+      for (const m of changes) {
+        const el = m.target.nodeType === 3 ? m.target.parentElement : m.target
+        if (!el || el.nodeType !== 1) continue
+        if (m.attributeName === 'data-fc-session' && el.dataset.fcSession !== s.sid) {
+          stop()
+          return
+        }
+        if (m.type === 'characterData') {
+          if (!s.paints.size || m.target.length > 8192 || !el.matches(streamText)) continue
+          const prior = m.oldValue || ''
+          if (prior && !s.extra.has(m.target) && m.target.data.startsWith(prior))
+            s.extra.set(m.target, prior.length)
+          continue
+        }
+        const parent = el.closest(activeRow)
+        if (parent) s.rows.add(parent)
+        for (const node of m.addedNodes) {
+          if (node.nodeType !== 1) continue
+          if (node.matches(activeRow)) s.rows.add(node)
+          else if (!parent && node.childElementCount && node.closest('[data-chat-flow]'))
+            for (const row of node.querySelectorAll(activeRow)) s.rows.add(row)
+        }
+      }
+      if (!s.frame && (s.rows.size || s.extra.size)) s.frame = requestAnimationFrame((t) => paint(s, t))
+    })
+    active = s
+    s.observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      characterDataOldValue: true,
+      attributes: true,
+      attributeFilter: ['data-streaming', 'data-chat-group-part', 'data-chat-flow-kind', 'data-fc-session'],
+    })
+    const running = $('[data-chat-running]')
+    if (running) {
+      s.rows.add(running)
+      s.frame = requestAnimationFrame((t) => paint(s, t))
+    }
+  }
+  ipcRenderer.on('fc-turn-motion', (_, sid, kind) => {
+    if (kind === 'start') start(sid)
+    else if (active?.sid === sid) {
+      clearTimeout(active.until)
+      active.until = setTimeout(stop, 450)
+    }
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stop()
+  })
+  window.addEventListener('pagehide', stop)
+  reduce.addEventListener('change', stop)
+
+  // Cleanly hide repetitive internal harness "Context injection · runtime-context / skill-catalog / time-context" trace rows.
+  const hideInternalNoise = (rootNode) => {
+    const scope = rootNode && rootNode.querySelectorAll ? rootNode : document
+    for (const el of scope.querySelectorAll('[data-chat-flow-kind], [data-chat-group-part], [class*="Step"], [class*="step"], [class*="Row"], [class*="row"], li')) {
+      if (el.dataset.fcInternal === '1') continue
+      const t = (el.textContent || '').replace(/\s+/g, ' ').trim()
+      if (t.length > 140 || !t) continue
+      if (/Context injection/i.test(t) && /(?:runtime-context|skill-catalog|time-context)/i.test(t)) {
+        // Hide the exact step container rather than the entire turn wrapper.
+        const target = el.closest('[data-chat-group-part], [data-chat-flow-kind]') || el
+        if ((target.textContent || '').trim().length < 160) target.dataset.fcInternal = '1'
+        else el.dataset.fcInternal = '1'
+      }
+    }
+  }
+  const noiseObs = new MutationObserver((muts) => {
+    for (const m of muts) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType === 1) hideInternalNoise(n)
+      }
+    }
+  })
+  const startNoiseFilter = () => {
+    if (!document.body) return
+    hideInternalNoise(document.body)
+    noiseObs.observe(document.body, { childList: true, subtree: true })
+  }
+  if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', startNoiseFilter)
+  else startNoiseFilter()
+})()

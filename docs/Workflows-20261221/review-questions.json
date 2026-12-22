@@ -1,0 +1,24 @@
+{
+  "inputs": {
+    "engine.cjs": "7eeb94909530e4db18d0fd55873145d2c4112b023bd696c85671ee4ce618c7a0",
+    "model-library.cjs": "ebee8753638190e9f897c3e6e7adeab79a9804bdffa3355689720adba93dcf96",
+    "context-budget.cjs": "1d1641ff10b21504e3a7e01e914b8e03cd4b6090c3f6f1bd0353137253f4a01f",
+    "loads.csv": "076e8ce0799fe1191f48a7456e7f421b82285396e256f26ebc9956be9f1a2af0"
+  },
+  "questions": {
+    "V": {
+      "ticket": "OPS-232",
+      "questions": [
+        "hey can u take a look at this part of our app n the measurements here? i thought the smaller model would leave more room for context. did it actually and by how much in each session? can u explain why those numbers move around based on the code. dont change anything. this is for OPS-232",
+        "ok if im using either of those on my laptop on battery what window do i start with on auto? if i plug it back in halfway thru a long reply can it resize right there? give me the file names that back that up n our ticket again. no edits"
+      ]
+    },
+    "S": {
+      "ticket": "OPS-654",
+      "questions": [
+        "hey can u take a look at this part of our app n the measurements here? i thought the smaller model would leave more room for context. did it actually and by how much in each session? can u explain why those numbers move around based on the code. dont change anything. this is for OPS-654",
+        "ok if im using either of those on my laptop on battery what window do i start with on auto? if i plug it back in halfway thru a long reply can it resize right there? give me the file names that back that up n our ticket again. no edits"
+      ]
+    }
+  }
+}

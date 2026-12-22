@@ -1,0 +1,59 @@
+PASS  Incomplete reply ends pending tool access [{"selected":[]}]
+PASS  Skip survives a compacted request
+PASS  Incomplete reply ends pending tool access []
+PASS  Skip survives a compacted request
+PASS  Incomplete reply ends pending tool access [{"selected":["ok"]},{"selected":[]}]
+PASS  Skip survives a compacted request
+PASS  Incomplete reply ends pending tool access [{"custom":" "}]
+PASS  Skip survives a compacted request
+PASS  Incomplete reply ends pending tool access null
+PASS  Skip survives a compacted request
+PASS  Incomplete reply ends pending tool access "skipped"
+PASS  Skip survives a compacted request
+PASS  A real answer is handled normally
+PASS  A real answer is handled normally
+PASS  A new turn has its own permission state
+PASS  No local compound plan for how can i fix this and run the tests
+PASS  No local compound plan for fix and run the tests later
+PASS  No local compound plan for do not fix it or run tests
+PASS  No local compound plan for fix it and run tests on github
+PASS  No local compound plan for fix and run tests, read-only
+PASS  No local compound plan for explain a log
+PASS  No local compound plan for open the browser
+PASS  No local compound plan for just explain how to investigate logs
+PASS  Local request starts one scoped evidence record
+PASS  History stage limits offered tools
+PASS  A structured write cannot skip the history stage
+PASS  Commit titles alone cannot support blame
+PASS  Patch evidence restores editing
+PASS  Evidence retained without full turn text
+PASS  Unread original is protected
+PASS  Read-before-edit resolves relative and absolute paths
+PASS  Parent directory outside project blocked
+PASS  External working directory rejected
+PASS  Alternate stream rejected
+PASS  Malformed arguments rejected
+PASS  Changed project stops work
+PASS  A passing marker is tracked once
+PASS  Repeated evidence does not count twice
+PASS  Preserve exact observed check counts through context reduction
+PASS  Mixed outcomes invalidate the previous result
+PASS  Editing invalidates a previous test marker
+PASS  Large results preserve both ends and disclose omission
+PASS  Repeated empty searches trigger a change of strategy
+PASS  No blind edits following an unsuccessful read
+PASS  Partial capability sets do not enter the terminal plan
+PASS  Discover actual log filename before terminal use
+PASS  Scope the next suggestion to the returned name
+PASS  Untrusted filenames cannot become command suggestions
+PASS  No raw cookie or agent values returned
+PASS  Reject malformed and duplicate-key records
+PASS  A rare record is visible outside the initial sample
+PASS  Output stays bounded on high cardinality
+PASS  Numeric extremes include source lines
+PASS  Follow-up filters scan the full file
+PASS  Private filters rejected
+PASS  Oversized sample rejected
+PASS  Outside path rejected
+PASS  Absolute path rejected
+58 work plan checks passed.

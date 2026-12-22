@@ -1,0 +1,33 @@
+PASS  NetworkX dependency order
+PASS  Shapely triangle area
+PASS  SimPy simulated clock
+PASS  XlsxWriter workbook reopened with supplied cache
+PASS  PowerPoint title survives round trip
+PASS  Control system steady-state gain
+PASS  Scikit-learn held-out regression
+PASS  Statsmodels known slope and intercept
+PASS  Polars and Arrow round trip
+PASS  Astropy distance conversion
+PASS  Beancount balanced journal
+PASS  Beancount detects changed credit
+PASS  QuantLib periodic discount factor
+PASS  xlrd rejects incompatible XLSX
+PASS  scikit-rf frequency units
+PASS  QuTiP state normalization
+PASS  HiGHS and PuLP bounded optimum
+PASS  CoolProp water fixture
+PASS  GeoPandas and PROJ reference systems
+PASS  OFX timestamp
+PASS  BeautifulSoup title
+PASS  Selectolax Lexbor title
+PASS  Readability article
+PASS  Markdownify and html2text heading
+PASS  DeepDiff changed value
+PASS  Gzipped WARC round trip
+PASS  SQLite vector encoding
+PASS  PDF text read-back
+PASS  OpenAlex query built without contacting the service
+PASS  BibTeX parser
+PASS  Requests URL encoding without network
+PASS  RSS feed extraction
+32 offline module checks passed.

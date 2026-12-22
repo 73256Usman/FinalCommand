@@ -1,0 +1,295 @@
+'use strict'
+// Portable local execution, post-edit verification, and workspace undo primitives.
+const fs = require('node:fs'),
+  path = require('node:path'),
+  crypto = require('node:crypto')
+const { execFile } = require('node:child_process')
+
+const plat = require('./platform-env.cjs')
+const root = path.resolve(__dirname, '..')
+const pyExe = plat.pythonBin(root)
+const ruffExe = plat.ruffBin(root)
+const nodeExe = plat.nodeBin(root)
+
+function homeDir() {
+  return process.env.DSH_HOME || path.join(root, 'data', 'harness')
+}
+
+function spillOutput(label, text) {
+  try {
+    const dir = path.join(homeDir(), 'temp', 'spill')
+    fs.mkdirSync(dir, { recursive: true })
+    const hash = crypto.createHash('sha1').update(text).digest('hex').slice(0, 12)
+    const file = path.join(dir, `${label}-${hash}.txt`)
+    fs.writeFileSync(file, text, 'utf8')
+    return file
+  } catch {
+    return ''
+  }
+}
+
+function boundStream(label, text, limit = 12000) {
+  if (!text || text.length <= limit) return { text: text || '', spillPath: '' }
+  const spillPath = spillOutput(label, text)
+  const lines = text.split(/\r?\n/).length
+  const head = text.slice(0, Math.floor(limit * 0.6))
+  const tail = text.slice(-Math.floor(limit * 0.3))
+  const note = spillPath
+    ? `\n\n[... ${text.length - head.length - tail.length} chars omitted (${lines} total lines). Full output saved at: ${spillPath} ...]\n\n`
+    : `\n\n[... ${text.length - head.length - tail.length} chars omitted (${lines} total lines) ...]\n\n`
+  return { text: head + note + tail, spillPath }
+}
+
+function pyEnv() {
+  const home = homeDir()
+  const extraPaths = [
+    path.join(root, 'runtime', 'research'),
+    path.join(root, 'runtime', 'science'),
+  ].filter((d) => fs.existsSync(d))
+  const existingPyPath = process.env.PYTHONPATH ? [process.env.PYTHONPATH] : []
+  return {
+    ...process.env,
+    PYTHONUTF8: '1',
+    PYTHONIOENCODING: 'utf-8',
+    FC_PROJECT_PYTHON: '1',
+    PYTHONDONTWRITEBYTECODE: '1',
+    ...(extraPaths.length ? { PYTHONPATH: [...extraPaths, ...existingPyPath].join(path.delimiter) } : {}),
+    PYTEST_ADDOPTS: '-o cache_dir=' + path.join(home, 'cache', 'pytest').replaceAll('\\', '/'),
+    RUFF_CACHE_DIR: path.join(home, 'cache', 'ruff'),
+    MPLCONFIGDIR: path.join(home, 'cache', 'charts'),
+    TEMP: path.join(home, 'temp'),
+    TMP: path.join(home, 'temp'),
+  }
+}
+
+function runPython({ code, file, args = [], cwd, timeoutMs = 30000 } = {}, signal) {
+  const workdir = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
+  const limitMs = Math.max(1000, Math.min(120000, Number(timeoutMs) || 30000))
+  const extraArgs = Array.isArray(args) ? args.map(String) : []
+  let tempScript = ''
+  let argv = []
+  if (typeof code === 'string' && code.trim()) {
+    const dir = path.join(homeDir(), 'temp', 'py')
+    fs.mkdirSync(dir, { recursive: true })
+    tempScript = path.join(dir, 'run-' + crypto.randomUUID() + '.py')
+    fs.writeFileSync(tempScript, code, 'utf8')
+    argv = ['-B', tempScript, ...extraArgs]
+  } else if (typeof file === 'string' && file.trim()) {
+    const target = path.isAbsolute(file) ? file : path.resolve(workdir, file)
+    if (!fs.existsSync(target)) {
+      return Promise.resolve({
+        exitCode: 2,
+        stdout: '',
+        stderr: `Python file not found: ${target}`,
+        timedOut: false,
+        durationMs: 0,
+      })
+    }
+    argv = ['-B', target, ...extraArgs]
+  } else {
+    return Promise.resolve({
+      exitCode: 2,
+      stdout: '',
+      stderr: 'Provide either "code" (Python source string) or "file" (path to a .py script).',
+      timedOut: false,
+      durationMs: 0,
+    })
+  }
+  const started = Date.now()
+  return new Promise((resolve) => {
+    const child = execFile(
+      pyExe,
+      argv,
+      {
+        cwd: workdir,
+        env: pyEnv(),
+        windowsHide: true,
+        timeout: limitMs,
+        maxBuffer: 4 * 1024 * 1024,
+        signal,
+      },
+      (err, stdout, stderr) => {
+        if (tempScript) {
+          try { fs.unlinkSync(tempScript) } catch {}
+        }
+        const durationMs = Date.now() - started
+        const timedOut = !!(err && (err.killed || err.code === 'ETIMEDOUT'))
+        const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0
+        const out = boundStream('run_python_stdout', String(stdout || ''))
+        const errOut = boundStream('run_python_stderr', String(stderr || ''), 6000)
+        resolve({
+          exitCode,
+          stdout: out.text,
+          stderr: errOut.text,
+          timedOut,
+          durationMs,
+          ...(out.spillPath ? { spillPath: out.spillPath } : {}),
+          ...(errOut.spillPath ? { stderrSpillPath: errOut.spillPath } : {}),
+        })
+      },
+    )
+    child.on('error', () => {
+      if (tempScript) {
+        try { fs.unlinkSync(tempScript) } catch {}
+      }
+    })
+  })
+}
+
+function execQuick(exe, args, cwd, timeout = 8000) {
+  return new Promise((resolve) => {
+    execFile(
+      exe,
+      args,
+      { cwd, env: pyEnv(), windowsHide: true, timeout, maxBuffer: 256 * 1024 },
+      (err, stdout, stderr) => {
+        resolve({
+          ok: !err,
+          code: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
+          output: (String(stdout || '') + '\n' + String(stderr || '')).trim(),
+        })
+      },
+    )
+  })
+}
+
+async function postEditVerify(filePath) {
+  if (!filePath || typeof filePath !== 'string' || !fs.existsSync(filePath)) return ''
+  const ext = path.extname(filePath).toLowerCase()
+  const cwd = path.dirname(filePath)
+  if (ext === '.py' || ext === '.pyi') {
+    const comp = await execQuick(pyExe, ['-B', '-m', 'py_compile', filePath], cwd)
+    const findings = []
+    if (!comp.ok && comp.output) findings.push('[py_compile error]\n' + comp.output.slice(0, 1200))
+    if (fs.existsSync(ruffExe)) {
+      const lint = await execQuick(
+        ruffExe,
+        ['check', '--no-cache', '--isolated', '--select', 'E9,F63,F7,F82', '--output-format=concise', '--', filePath],
+        cwd,
+      )
+      if (!lint.ok && lint.output) findings.push('[ruff critical checks]\n' + lint.output.slice(0, 1200))
+    }
+    return findings.length ? '\n\n[Post-edit verification]\n' + findings.join('\n') : ''
+  }
+  if (ext === '.js' || ext === '.cjs' || ext === '.mjs') {
+    const chk = await execQuick(nodeExe, ['--check', filePath], cwd)
+    return !chk.ok && chk.output
+      ? '\n\n[Post-edit verification]\n[node --check error]\n' + chk.output.slice(0, 1200)
+      : ''
+  }
+  if (ext === '.json') {
+    try {
+      JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''))
+      return ''
+    } catch (e) {
+      return '\n\n[Post-edit verification]\n[JSON syntax error] ' + String(e.message || e).slice(0, 600)
+    }
+  }
+  return ''
+}
+
+// Per-session atomic pre-mutation file snapshot store for reliable workspace undo/rollback.
+function undoDir(sid) {
+  const safe = String(sid || 'default').replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 96)
+  const dir = path.join(homeDir(), 'temp', 'undo', safe)
+  fs.mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+function undoManifestPath(sid) {
+  return path.join(undoDir(sid), 'stack.json')
+}
+
+function loadUndoStack(sid) {
+  try {
+    return JSON.parse(fs.readFileSync(undoManifestPath(sid), 'utf8'))
+  } catch {
+    return []
+  }
+}
+
+function saveUndoStack(sid, stack) {
+  const file = undoManifestPath(sid)
+  fs.writeFileSync(file, JSON.stringify(stack.slice(-100), null, 2), 'utf8')
+}
+
+function recordPreMutation(sid, toolName, filePath) {
+  try {
+    if (!filePath || typeof filePath !== 'string') return null
+    const resolved = path.resolve(filePath)
+    const existed = fs.existsSync(resolved) && fs.statSync(resolved).isFile()
+    let backupFile = ''
+    if (existed) {
+      const data = fs.readFileSync(resolved)
+      if (data.length > 20 * 1024 * 1024) return null
+      const hash = crypto.createHash('sha256').update(data).digest('hex').slice(0, 16)
+      backupFile = path.join(undoDir(sid), `${Date.now()}-${hash}.bak`)
+      fs.writeFileSync(backupFile, data)
+    }
+    const entry = {
+      id: crypto.randomUUID().slice(0, 12),
+      ts: new Date().toISOString(),
+      tool: toolName,
+      file: resolved,
+      existed,
+      backupFile,
+    }
+    const stack = loadUndoStack(sid)
+    stack.push(entry)
+    saveUndoStack(sid, stack)
+    return entry
+  } catch {
+    return null
+  }
+}
+
+function workspaceUndo(sid, { action = 'list', file = '', steps = 1 } = {}) {
+  const stack = loadUndoStack(sid)
+  if (action === 'list') {
+    return {
+      count: stack.length,
+      entries: stack.slice(-20).reverse().map((e) => ({
+        id: e.id,
+        ts: e.ts,
+        tool: e.tool,
+        file: e.file,
+        existedBefore: e.existed,
+      })),
+    }
+  }
+  if (action === 'undo_file' && file) {
+    const target = path.resolve(file).toLowerCase()
+    const idx = stack.findLastIndex((e) => e.file.toLowerCase() === target || path.basename(e.file).toLowerCase() === file.toLowerCase())
+    if (idx < 0) return { error: `No saved undo snapshot found for "${file}".` }
+    const entry = stack.splice(idx, 1)[0]
+    restoreEntry(entry)
+    saveUndoStack(sid, stack)
+    return { restored: [entry.file], action: entry.existed ? 'reverted_content' : 'removed_created_file', remaining: stack.length }
+  }
+  if (action === 'undo_last') {
+    const n = Math.max(1, Math.min(20, Number(steps) || 1))
+    if (!stack.length) return { error: 'Undo stack is empty; no recorded file edits to revert.' }
+    const restored = []
+    for (let i = 0; i < n && stack.length > 0; i++) {
+      const entry = stack.pop()
+      restoreEntry(entry)
+      restored.push({ file: entry.file, action: entry.existed ? 'reverted_content' : 'removed_created_file' })
+    }
+    saveUndoStack(sid, stack)
+    return { restored, remaining: stack.length }
+  }
+  return { error: 'Unknown action. Use "list", "undo_last", or "undo_file".' }
+}
+
+function restoreEntry(entry) {
+  if (entry.existed) {
+    if (!entry.backupFile || !fs.existsSync(entry.backupFile))
+      throw new Error(`Backup blob missing for ${entry.file}`)
+    fs.mkdirSync(path.dirname(entry.file), { recursive: true })
+    fs.copyFileSync(entry.backupFile, entry.file)
+  } else {
+    try { fs.unlinkSync(entry.file) } catch {}
+  }
+}
+
+module.exports = { runPython, postEditVerify, recordPreMutation, workspaceUndo, spillOutput, boundStream }

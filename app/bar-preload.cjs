@@ -1,0 +1,50 @@
+const { contextBridge, ipcRenderer } = require('electron')
+const api = { onStatus: (f) => ipcRenderer.on('status', (_, s) => f(s)) }
+for (const n of [
+  'localFile',
+  'localLab',
+  'github',
+  'changesSummary',
+  'changesDiff',
+  'changesAction',
+  'connectionHint',
+  'integrations',
+  'report',
+  'projectSources',
+  'registry',
+  'insertDocument',
+  'saveMemory',
+  'project',
+  'storageInfo',
+  'doctor',
+  'modelList',
+  'nameModels',
+  'addModel',
+  'openBackups',
+  'verifyBackup',
+  'backup',
+  'init',
+  'notifications',
+  'notificationTest',
+  'enter',
+  'overlay',
+  'retry',
+  'preferences',
+  'level',
+  'change',
+  'unload',
+  'source',
+  'copy',
+  'folder',
+  'create',
+  'reference',
+  'verify',
+])
+  api[n] = (...a) => ipcRenderer.invoke(n, ...a)
+api.onPDF = (f) => ipcRenderer.on('fc-pdf', (_, v) => f(v))
+api.onMemory = (f) => ipcRenderer.on('fc-memory', (_, m) => f(m))
+api.onAlert = (f) => ipcRenderer.on('fc-alert', (_, kind) => f(kind))
+api.onPanel = (f) => ipcRenderer.on('fc-panel', (_, which) => f(which))
+contextBridge.exposeInMainWorld('desk', api)
+
+ipcRenderer.on('fc-theme', (_, light) => document.documentElement.classList.toggle('light', light))

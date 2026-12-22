@@ -1,0 +1,103 @@
+{
+  "model": "https://huggingface.co/bartowski/xtools-at_Qwensploit-V2-9B-CyberSecurity-Qwen3.5-GGUF/tree/fd4b06461df46d10ba39839db2d7a606b0df4e91",
+  "modelLicense": "See upstream notes and dataset terms before redistribution",
+  "engine": "https://github.com/ggml-org/llama.cpp/releases/tag/b13559",
+  "assets": [
+    {
+      "name": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+      "digest": "sha256:8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+    },
+    {
+      "name": "llama-b13559-bin-win-cpu-x64.zip",
+      "digest": "sha256:12006875947be52fd210d0b764162e86838ad7624d6e837f9978f5da8a8c8344"
+    },
+    {
+      "name": "llama-b13559-bin-win-cuda-12.4-x64.zip",
+      "digest": "sha256:c17e364dd0e6c81c05fb2216486a383db5f53b65eb650224225b43cec9383439"
+    },
+    {
+      "name": "llama-b13559-bin-win-vulkan-x64.zip",
+      "digest": "sha256:4d21c498e36e6ae685ad5a42deffb3b1824957e4fce7b522069fa341ee137031"
+    }
+  ],
+  "desktop": "https://github.com/electron/electron/releases/tag/v45.8.2",
+  "desktopHash": "995589212d0daceb6e37e828dcc565765c343aba9bf2b7acbc4f912c8b1be3b3 *electron-v45.8.2-win32-x64.zip",
+  "renderer": "See app/vendor/NOTICES.txt for third-party notices",
+  "runtime": "Microsoft Visual C++ runtime 14.51.36247.0 (x64)",
+  "vision": {
+    "name": "mmproj-xtools-at_Qwensploit-V2-9B-CyberSecurity-Qwen3.5-f16.gguf",
+    "size": 918168160,
+    "sha256": "d0df2dbaae1bb80c794fc0400fb830d7c0a95159e6883d95b2d169c0a67f3888",
+    "revision": "fd4b06461df46d10ba39839db2d7a606b0df4e91"
+  },
+  "gitForWindows": {
+    "source": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip",
+    "sha256": "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28"
+  },
+  "githubCli": {
+    "source": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_windows_amd64.zip",
+    "sha256": "fbf16c540c4c167fd0b55da15e52cd62ee47a36bdb54e3092583699eff301ef7"
+  },
+  "githubMark": {
+    "source": "https://github.com/primer/octicons/blob/main/icons/mark-github-16.svg",
+    "license": "docs/Octicons-LICENSE.txt"
+  },
+  "patchedDesktop": {
+    "file": "runtime/desktop/FinalCommand.Desktop.exe",
+    "description": "Silver FinalCommand F with 17 grayscale sizes",
+    "sha256": "20ea2047146462c33efa01e64b1cf6c52eb8775bd2f6ee6018702cd85cebd938"
+  },
+  "python": {
+    "url": "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip",
+    "sha256": "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38",
+    "packages": "docs/Portable packages.json"
+  },
+  "retrieval": {
+    "url": "https://huggingface.co/Xenova/all-MiniLM-L6-v2/tree/751bff37182d3f1213fa05d7196b954e230abad9",
+    "files": [
+      {
+        "name": "model.onnx",
+        "sha256": "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1"
+      },
+      {
+        "name": "tokenizer.json",
+        "sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
+      }
+    ]
+  },
+  "audio": {
+    "url": "https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+    "files": [
+      {
+        "name": "config.json",
+        "sha256": "56a6d8110d311f19c8f0471e562832c7527f146b567275bfca59fcf7c184da9a"
+      },
+      {
+        "name": "model.bin",
+        "sha256": "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"
+      },
+      {
+        "name": "README.md",
+        "sha256": "b922acef3616e27b1d416260b63ba7114c732f0315012006781af2da69cd1ebf"
+      },
+      {
+        "name": "tokenizer.json",
+        "sha256": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"
+      },
+      {
+        "name": "vocabulary.txt",
+        "sha256": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+      }
+    ]
+  },
+  "desktopLauncher": {
+    "file": "FinalCommand.exe",
+    "description": "Silver FinalCommand F with 17 grayscale sizes",
+    "sha256": "b6a7532eceb2f1c816f17050cad6a0d5fd2a0440a0a5772fa55c23049e401ffa"
+  },
+  "desktopIcon": {
+    "file": "app/mark.ico",
+    "description": "Silver FinalCommand F with 17 grayscale sizes",
+    "sha256": "ceb84e35c8cfb004d0106198e13531954a8f6fae472599cc4dac75d38867d0ef"
+  }
+}

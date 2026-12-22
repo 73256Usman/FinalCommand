@@ -1,0 +1,118 @@
+FinalCommand desktop build
+Windows x64, writable portable drive. Desktop entry point is FinalCommand.exe.
+The launcher uses a Windows Job and a private user-data directory. The single
+window has a sandboxed local toolbar and a separate sandboxed workspace view.
+The model bridge, workspace server and model worker listen on loopback only.
+
+Core references
+https://github.com/deepseek-ai/deepseek-harness
+https://www.deepseek.com/en/harness/
+https://github.com/deepseek-ai/deepseek-harness/blob/master/SAFETY.md
+https://nodejs.org/dist/v24.24.0/
+The GGUF repository revision and llama.cpp asset records are in Sources.json.
+The complete Harness dependency graph is in runtime\harness\package-lock.json.
+See docs\harness\LICENSE, the dependency directories and vendor notices.
+
+Local integration changes
+The bundled @deepseek-ai/dsh 0.3.0-rc.4 runtime includes local alterations.
+An npm reinstall or an upstream update would replace them. Keep a backup.
+  dsh-client-locale and dsh-client-ui-* English interface strings use
+  FinalCommand conventions for projects, chats and the welcome notice.
+  dsh-host-directory-picker-native accepts a one-use project selection
+  after the user creates a folder. Ordinary choices use the OS picker.
+  dsh-api-workspace-controller locates the default project in Projects\General.
+  dsh-compaction-basic submits a bounded visible transcript for summarization
+  and carries up to three short explicit remember notes from the selected span.
+The app creates a private per-launch provider configuration in data\harness.
+Runtime keys are random. Do not share the data directory, including credentials,
+with other users. Tools can access files and the network independently of the
+local model. Plugins may run code. Treat the entire installation as trusted code.
+
+Regression checks from the app root
+runtime\harness\node.exe docs\Checks.cjs
+runtime\harness\node.exe docs\Integration.cjs
+Checks use synthetic hardware profiles, mock inference, and a disposable project
+under data\temp. They do not establish model accuracy, performance or security.
+
+Local desktop release updates
+  dsh-llm-pi-ai forwards FinalCommand session and compaction metadata to loopback.
+  dsh-client-ui-conversation adds composer placement for mode and device controls.
+  dsh-client-ui-brand-official, dsh-client-ui-settings-general and the permission
+  preset UI use local branding and Work labels. dsh-official-bundles omits the
+  optional cloud voice add-ons from the local catalog. Vendor attribution remains.
+  dsh-working-directory and dsh-workspace rebase portable roots without rewriting
+  historical chat content. dsh-client-ui-session-status and dsh-user-approval
+  send authenticated activity events. dsh-pwsh-local checks language mode before
+  encoding setup. dsh-compaction-basic preserves short notes through summaries.
+  app/lab.cjs is a first-party, local stdio MCP server with eight text utilities.
+  app/documents.js uses the included PDF.js build. app/vision.cjs identifies the
+  matching F16 projector. See Sources.json and models/manifest.json.
+
+Additional local regression suite from this directory’s parent folder
+runtime\harness\node.exe docs\Regression.cjs
+
+Local workflow changes
+  app/checkpoint.cjs bounds archived notes, file observations and repeated rows.
+  app/projects.cjs refreshes the session index when disk metadata changes.
+  app/memory.cjs stores personal, project and conversation notes on the drive.
+  The bridge tracks turn limits across compaction. dsh-llm-pi-ai calls the
+  validator in app/tool-safety.cjs before returning a completed tool request.
+  The workspace preload collapses detailed counters and uses a top notification.
+  Local 12-hour times appear in chat, workspace, questions, plugin manager,
+  tool display, schedule summaries and timeline. Machine timestamps are unchanged.
+
+
+Project sources and report export
+  The local index runs in the bundled Node runtime with SQLite FTS5.
+  Project search and code maps use PDF.js, Acorn, built-in text matching,
+  yauzl and saxes for supported file types. Files are never run for indexing.
+  The Word template was generated using python-docx. Export uses fflate to
+  package Open XML, or an isolated Electron view to print the PDF.
+  Context Mode and Mem0 are excluded. No additional model services are used.
+  A single explicitly requested write can use a JSON schema. Its proposal
+  is sent to the existing permission and tool execution path.
+
+GitHub and Work tools update
+  The app uses MinGit and GitHub CLI for Windows, with device identity and
+  account checks separate from the chat model. The launcher icon and the
+  Windows desktop runtime use the local silver F. See Sources.json for
+  upstream archives and the hash of the locally updated executable.
+  The renderer toolbar and workspace are isolated. The host rechecks
+  bounds and schedules a fresh paint on startup, restore, focus, wake
+  and return from a modal window. No conversation reload is needed.
+
+  Native Work tool definitions are registered through the bundled workspace.
+  The local bridge narrows schemas for focused requests. Inventory answers
+  use the active catalog. Permission decisions belong to the host or the
+  workspace. The app never needs a pasted GitHub password or access token.
+  The managed account vault uses Windows user protection on a per-device
+  path. GitHub CLI uses the current PC's credential configuration. Plugin
+  settings written independently by a third party can contain plain text.
+
+  The embedded interpreter runs file and retrieval helpers. The model
+  server still loads only one chat model at a time. MiniLM and Whisper
+  use CPU helpers on demand. Meaning search and the optional file matcher
+  use local ONNX inference. Neither Semantic Router nor Haystack runs as
+  an additional service. Reviewed patterns for individual skill files
+  are implemented locally. No third-party autonomous security suite is
+  included. Python wheel hashes are listed in Portable packages.json.
+  Avoid updating vendor files or the Python distribution in place.
+
+Run the remaining checks from the FinalCommand folder
+  runtime\harness\node.exe docs\GitChecks.cjs
+  runtime\harness\node.exe docs\WorkChecks.cjs
+  runtime\harness\node.exe docs\DeskChecks.cjs
+  Test fixtures use temporary folders. No GitHub publish step is required.
+  See Release plan.md for the separate clean distribution proposal.
+
+The Work public page reader and manual Web & research panel use the same
+public HTTPS retrieval code. Direct single-link requests enter the normal
+tool dispatcher and approval path. Request matching preserves original user
+text and file names. The summary display guard does not rewrite tool inputs.
+The history adapter can mark an unanswered call from a prior turn as having
+an unknown outcome. It never runs that operation or modifies session files.
+File observations in compacted context now carry folder information.
+Client localization and desktop notices use the FinalCommand name. Retain
+upstream dependency names, protocol fields, attribution and licenses.
+See Harness review.md for the source comparison and Tool choices.md for
+integration recommendations.

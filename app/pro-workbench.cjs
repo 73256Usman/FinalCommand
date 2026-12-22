@@ -1,0 +1,184 @@
+'use strict'
+// Cross-domain research, document, spreadsheet, slides, SQL analytics, and persistent plan tracker.
+const fs = require('node:fs'),
+  path = require('node:path')
+const { execFile } = require('node:child_process')
+const { DatabaseSync } = require('node:sqlite')
+const localTools = require('./local-tools.cjs')
+const plat = require('./platform-env.cjs')
+
+const root = path.resolve(__dirname, '..')
+const pyExe = plat.pythonBin(root)
+const proScript = path.join(root, 'runtime', 'python', 'fc_pro.py')
+const plansDbFile = path.join(root, 'data', 'plans.db')
+
+let planDb = null
+function openPlanDb(customPath) {
+  const file = customPath || plansDbFile
+  if (planDb && planDb._fcPath === file) return planDb
+  if (planDb) { try { planDb.close() } catch {} }
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const db = new DatabaseSync(file)
+  db._fcPath = file
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS plans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      goal TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS plan_steps (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      plan_name TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      notes TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+  `)
+  planDb = db
+  return db
+}
+
+function planTracker(args = {}, customPath) {
+  let op = String(args.op || 'list').trim().toLowerCase()
+  if (['new', 'init'].includes(op)) op = 'create'
+  else if (['update', 'complete', 'done', 'mark_done', 'mark', 'set'].includes(op)) op = 'update_step'
+  else if (['add', 'append'].includes(op)) op = 'add_step'
+  else if (['get', 'show', 'status', 'view', 'read'].includes(op)) op = 'summary'
+  const db = openPlanDb(customPath)
+  const now = new Date().toISOString()
+  if (op === 'create') {
+    const name = String(args.plan || args.name || '').trim()
+    if (!name) return { error: 'plan name is required.' }
+    db.prepare('INSERT OR REPLACE INTO plans(name, goal, created_at, updated_at) VALUES (?, ?, ?, ?)').run(
+      name, String(args.goal || '').slice(0, 1000), now, now,
+    )
+    if (Array.isArray(args.steps) && args.steps.length) {
+      db.prepare('DELETE FROM plan_steps WHERE plan_name = ?').run(name)
+      const ins = db.prepare('INSERT INTO plan_steps(plan_name, seq, title, status, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      args.steps.forEach((st, idx) => {
+        const title = typeof st === 'string' ? st : String(st?.title || `Step ${idx + 1}`)
+        ins.run(name, idx + 1, title.slice(0, 240), 'pending', '', now)
+      })
+    }
+    return { plan: name, steps: db.prepare('SELECT id, seq, title, status, notes FROM plan_steps WHERE plan_name = ? ORDER BY seq').all(name) }
+  }
+  if (op === 'update_step') {
+    const name = String(args.plan || args.name || '').trim()
+    const seq = Number(args.step || args.seq || 0)
+    const status = String(args.status || 'done').trim().toLowerCase()
+    if (!name || !seq) return { error: 'plan and step (1-based sequence) are required.' }
+    const info = db
+      .prepare('UPDATE plan_steps SET status = ?, notes = COALESCE(?, notes), updated_at = ? WHERE plan_name = ? AND seq = ?')
+      .run(status, args.notes !== undefined ? String(args.notes).slice(0, 1000) : null, now, name, seq)
+    db.prepare('UPDATE plans SET updated_at = ? WHERE name = ?').run(now, name)
+    return { updated: info.changes > 0, plan: name, seq, status }
+  }
+  if (op === 'add_step') {
+    const name = String(args.plan || args.name || '').trim()
+    const title = String(args.title || '').trim()
+    if (!name || !title) return { error: 'plan and title are required.' }
+    const maxRow = db.prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM plan_steps WHERE plan_name = ?').get(name)
+    const seq = Number(maxRow?.m || 0) + 1
+    db.prepare('INSERT INTO plan_steps(plan_name, seq, title, status, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+      name, seq, title.slice(0, 240), 'pending', String(args.notes || '').slice(0, 1000), now,
+    )
+    return { added: true, plan: name, seq, title }
+  }
+  if (op === 'list' || op === 'summary') {
+    const name = String(args.plan || args.name || '').trim()
+    if (name) {
+      const p = db.prepare('SELECT * FROM plans WHERE name = ?').get(name)
+      if (!p) return { error: `Plan "${name}" not found.` }
+      const steps = db.prepare('SELECT seq, title, status, notes FROM plan_steps WHERE plan_name = ? ORDER BY seq').all(name)
+      return { ...p, total: steps.length, done: steps.filter((s) => s.status === 'done').length, steps }
+    }
+    const plans = db.prepare('SELECT name, goal, updated_at FROM plans ORDER BY updated_at DESC LIMIT 20').all()
+    return { plans }
+  }
+  return { error: 'Unknown plan_tracker op. Use: create, list, summary, update_step, or add_step.' }
+}
+
+function runProPython(payload, cwd, signal, timeoutMs = 45000) {
+  return new Promise((resolve) => {
+    const child = execFile(
+      pyExe,
+      ['-B', proScript],
+      {
+        cwd: cwd && fs.existsSync(cwd) ? cwd : process.cwd(),
+        env: {
+          ...process.env,
+          PYTHONUTF8: '1',
+          PYTHONIOENCODING: 'utf-8',
+          PYTHONDONTWRITEBYTECODE: '1',
+        },
+        windowsHide: true,
+        timeout: Math.max(3000, Math.min(120000, Number(timeoutMs) || 45000)),
+        maxBuffer: 8 * 1024 * 1024,
+        signal,
+      },
+      (err, stdout, stderr) => {
+        if (stdout && stdout.trim()) {
+          try {
+            const parsed = JSON.parse(stdout)
+            if (typeof parsed.text === 'string' && parsed.text.length > 12000) {
+              const bounded = localTools.boundStream('research_web', parsed.text, 10000)
+              parsed.text = bounded.text
+              if (bounded.spillPath) parsed.spillPath = bounded.spillPath
+            }
+            return resolve(parsed)
+          } catch {}
+        }
+        resolve({ error: String(stderr || err?.message || 'Workbench helper failed').slice(0, 800) })
+      },
+    )
+    child.stdin.end(JSON.stringify(payload))
+  })
+}
+
+async function researchWeb(args = {}, cwd, signal) {
+  let action = String(args.action || '').trim().toLowerCase()
+  if (['search', 'web', 'google', 'ddg', 'lookup', 'find'].includes(action)) action = 'web_search'
+  else if (['arxiv', 'papers', 'paper_search', 'scholar'].includes(action)) action = 'arxiv_search'
+  else if (['wiki', 'wikipedia', 'encyclopedia'].includes(action)) action = 'wiki_summary'
+  else if (['fetch', 'read', 'get', 'browse', 'open', 'page', 'read_url'].includes(action)) action = 'fetch_url'
+  else if (['github', 'gh', 'repo', 'github_repo', 'github_user'].includes(action)) action = 'github_api'
+  if (!['web_search', 'arxiv_search', 'wiki_summary', 'fetch_url', 'github_api'].includes(action)) {
+    return { error: `Unknown research_web action "${action}". Valid actions: web_search, arxiv_search, wiki_summary, fetch_url, github_api.` }
+  }
+  const norm = { ...args, action }
+  if (!norm.query && (args.q || args.topic || args.term)) norm.query = args.q || args.topic || args.term
+  if (!norm.url && args.target && /^https?:\/\//i.test(String(args.target))) norm.url = args.target
+  if (!norm.repo && (args.repository || args.username || args.user)) norm.repo = args.repository || args.username || args.user
+  return runProPython(norm, cwd, signal, args.timeoutMs || 30000)
+}
+
+async function docAnalytics(args = {}, cwd, signal) {
+  let action = String(args.action || '').trim().toLowerCase()
+  if (['sql', 'query', 'duckdb', 'analyze_csv'].includes(action)) action = 'sql_query'
+  else if (['extract', 'read', 'read_doc', 'inspect', 'parse', 'pdf', 'docx', 'xlsx'].includes(action)) action = 'extract_doc'
+  else if (['convert', 'pandoc', 'export_pdf', 'export_docx'].includes(action)) action = 'convert_doc'
+  else if (['spreadsheet', 'excel', 'build_xlsx', 'create_spreadsheet'].includes(action)) action = 'build_spreadsheet'
+  else if (['slides', 'pptx', 'deck', 'build_pptx', 'create_slides'].includes(action)) action = 'build_slides'
+  else if (['plan', 'planner', 'todo', 'tasks', 'checklist'].includes(action)) action = 'plan_tracker'
+  if (action === 'plan_tracker') return planTracker(args)
+  if (!['sql_query', 'extract_doc', 'convert_doc', 'build_spreadsheet', 'build_slides'].includes(action)) {
+    return { error: `Unknown doc_analytics action "${action}". Valid actions: sql_query, extract_doc, convert_doc, build_spreadsheet, build_slides, plan_tracker.` }
+  }
+  const base = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
+  const payload = { ...args, action }
+  if (!payload.file && args.file_path) payload.file = args.file_path
+  for (const k of ['file', 'inputPath', 'input', 'outputPath', 'output', 'path']) {
+    if (payload[k] && typeof payload[k] === 'string' && !path.isAbsolute(payload[k])) {
+      payload[k] = path.resolve(base, payload[k])
+    }
+  }
+  return runProPython(payload, base, signal, args.timeoutMs || 45000)
+}
+
+module.exports = { researchWeb, docAnalytics, planTracker }

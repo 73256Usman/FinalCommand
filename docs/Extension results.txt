@@ -1,0 +1,67 @@
+PASS  No implicit action · do not ocr scan.pdf
+PASS  No implicit action · never use Playwright on page.html
+PASS  No implicit action · how do I run Bandit on sample.py
+PASS  No implicit action · dont check dependencies in requirements.txt
+PASS  No implicit action · skip Context7 React
+PASS  No implicit action · what if I use devtools on page.html
+PASS  No implicit action · no tools, use Playwright on page.html
+PASS  No implicit action · compare scan.png and scan.pdf
+PASS  No implicit action · use context7 for react password=not-real
+PASS  Chat has no action definitions
+PASS  No helper overhead on an unrelated turn
+PASS  Route hey can u ocr scan.png
+PASS  ocr_page returned expected evidence · 459 ms
+PASS  Route ocr page 1 of scan.pdf
+PASS  ocr_page returned expected evidence · 530 ms
+PASS  Past the last PDF page
+PASS  Path traversal rejected
+PASS  Sensitive filename rejected
+PASS  Wrong chat blocked
+PASS  Rewritten target rejected
+PASS  Route show my classes in sample.py
+PASS  code_symbols returned expected evidence · 8665 ms
+PASS  Route run bandit on sample.py
+PASS  bandit_review returned expected evidence · 1070 ms
+PASS  Syntax failure cannot return clean
+PASS  Route read demo.pptx
+PASS  convert_document returned expected evidence · 5321 ms
+PASS  Route convert book.xlsx to markdown
+PASS  convert_document returned expected evidence · 1922 ms
+PASS  Complete document section 1
+PASS  Complete document section 2
+PASS  Complete document section 3
+PASS  All Word sections joined with no lost characters
+PASS  Reject past last section
+PASS  Local file checks require no remote request
+PASS  Approval denied · use playwright on page.html
+PASS  Approval denied · check page.html with devtools
+PASS  Approval denied · show open issues for github microsoft/vscode
+PASS  Approval denied · Context7 react useState
+PASS  Approval denied · check dependencies in requirements.txt
+PASS  First review declined
+PASS  No repeat after denial
+PASS  Changed project during review
+PASS  OSV refuses includes, direct URLs and local paths
+PASS  Route use playwright on page.html and click "Show total"
+PASS  browser_check returned expected evidence · 2920 ms
+PASS  Route devtools check page.html
+PASS  devtools_check returned expected evidence · 3446 ms
+PASS  Missing button rejected
+PASS  Ambiguous click rejected
+PASS  Local network URL rejected
+PASS  Suppress special markup in tool receipt
+PASS  Route show open issues for github microsoft/vscode
+PASS  github_activity returned expected evidence · 1021 ms
+PASS  Route show pull requests for GitHub microsoft/vscode
+PASS  github_activity returned expected evidence · 608 ms
+PASS  Route show CI runs for GitHub microsoft/vscode
+PASS  github_activity returned expected evidence · 809 ms
+PASS  Route use Context7 for React useState documentation
+PASS  library_docs returned expected evidence · 7212 ms
+PASS  Route check dependencies in requirements.txt
+PASS  dependency_review returned expected evidence · 1729 ms
+PASS  Route check dependencies in package-lock.json
+PASS  dependency_review returned expected evidence · 441 ms
+PASS  Route use Playwright on https://www.iana.org/help/example-domains
+PASS  browser_check returned expected evidence · 919 ms
+66 extension checks passed. 15 verified requests · 49049 ms · live

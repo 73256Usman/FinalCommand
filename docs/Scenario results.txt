@@ -1,0 +1,38 @@
+PASS  Shared regression reproduces on every fifth input in three callers
+PASS  Git search across 200,000 lines of synthetic padding finds exactly three importers
+PASS  Git blame and the parent revision isolate the changed line
+PASS  The faulty formula passes lint, so a behavior test is necessary
+PASS  20 fresh Python processes verify 6,000 outputs and only the intended tracked file changed
+PASS  FinalCommand runs Ruff on the corrected file
+PASS  Inventory and dependency-first traversal of 40 manifests
+PASS  Incompatible reader at package 17 rolls back to the original bytes
+PASS  On checkpoint reload all earlier changes survive and later files remain untouched
+PASS  All 40 manifests pass independent Python contract checks after one recovery
+PASS  Incorrect join yields plausible groups and loses 17 units
+PASS  Customer key restores correct group totals and reconciles all 105 units
+PASS  SQLite query plan moves from a scan to an indexed lookup
+PASS  All 120 before/after query results match independent arithmetic
+INFO  SQLite microbenchmark p95 in milliseconds across 100 warm calls, scan 1.0815, indexed 0.0071
+PASS  Reconcile out-of-order CSV revisions with reordered columns and a superseded status
+PASS  Conflicting ranks and duplicate identifiers are not merged
+PASS  Spreadsheet round trip verifies row count and independently computed total
+PASS  Python email parser verifies the local recipient, subject and corrected value without delivery
+PASS  A single calendar draft preserves the requested duration and value
+PASS  Impossible meeting dates fail before export
+PASS  Deduplicate file references while retaining the policy input
+PASS  Synthetic two-rule policy identifies exact violations without flagging the compliant record
+PASS  Reparse a corrected disposable manifest, preserving its clean record and original input
+PASS  Project search key survives simulated SSD relocation and isolates other project IDs
+PASS  Default exclusions remain active in an optional search index
+PASS  Search evicts five previously indexed sources with root, name, case and recursive rules
+PASS  Excluded functions disappear from the project code map
+PASS  Automatic retrieval omits newly excluded files
+PASS  Detect edits to exclusions during refresh and skip excluded subtrees
+PASS  Invalid, parent and over-limit rules stop search instead of serving the old index
+PASS  A corrected ignore file restores normal project search
+PASS  Moving the disposable app tree rebases its two internal project paths
+PASS  Session association and project note survive relocation without rewriting external paths
+PASS  The relocated index resumes automatic search without rebuilding unchanged files
+PASS  Clear index removes cached search state and leaves the source folder unchanged
+PASS  No temporary repository remains after the run
+36 scenario checks passed.

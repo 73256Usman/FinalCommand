@@ -1,0 +1,42 @@
+PASS  hey can u calculate (0.1 + 0.2) * 10 · (0.1 + 0.2) * 10 = 3
+PASS  what's -5 * -(4-7) · -5 * -(4-7) = -15
+PASS  calc 1/3 + 1/6 · 1/3 + 1/6 = 1/2 ≈ 0.5
+PASS  calculate 2^10 · 2^10 = 1024
+PASS  Rejected calculate 1/0
+PASS  Rejected calculate 9^999
+PASS  solve x^2 - 5*x + 6 = 0 · x^2 - 5*x + 6 = 0 · x = 2 · substitution verified
+PASS  solve 2x+3=7 · 2x+3=7 · x = 2 · substitution verified
+PASS  solve x^2+4=0 · x^2+4=0 · No real roots.
+PASS  convert 72 km/h to m/s · 72 kilometer / hour = 20 meter / second · Dimensions and reverse conversion verified.
+PASS  convert 32 degF to degC · 32 degree_Fahrenheit = 5.68434188608e-14 degree_Celsius · Dimensions and reverse conversion verified.
+PASS  Rejected convert 12 kg to m
+PASS  npv at 10% for -100, 55, 60.5 · NPV · 0.00 at 10% per period · Cash flows start at time zero. Each step is one equal period.
+PASS  irr for -100, 110 · IRR · 10% per period · residual NPV -1.42e-14 · Cash flows start at time zero. Each step is one equal period.
+PASS  Rejected irr for -100, 220, -120
+PASS  stats for 1, 2, 3 · n = 3 · mean 2 · median 2 · Sample standard deviation 1
+PASS  simulate normal mean 10 sd 2 samples 100000 · Normal distribution · mean 10 · SD 2 · 100,000 draws · seed 2026 · p5 6.71961287651 · p50 10.0049719336 · p95 13.2859939425
+PASS  Repeatable 100,000-draw simulation
+PASS  check assets 100 liabilities 20 equity 80 · Balanced · assets 100.00 · liabilities 20.00 · equity 80.00 · Difference 0.00
+PASS  check assets 100 liabilities 20 equity 80.01 · Out of balance · assets 100.00 · liabilities 20.00 · equity 80.01 · Difference -0.01
+PASS  check ledger.csv · ledger.csv · 3 journal groups · 4 postings · 2 unbalanced
+PASS  audit ledger.csv · ledger.csv · 1 journal groups · 3 postings · 0 unbalanced
+PASS  Rejected check ledger.csv
+PASS  review invoices.csv · invoices.csv · 3 rows · 1 repeated vendor, invoice and currency groups
+PASS  Decline stops local invoice review
+PASS  check workbook example.xlsx · example.xlsx · 1 sheets · 2 recalculated · 4 errors · 1 unverified
+PASS  run scenario plan.json · plan.json · Linear system · solution 2, 1
+PASS  run scenario plan.json · plan.json · Maximum 10 · continuous allocation
+PASS  run scenario plan.json · plan.json · Minimum duration 8 · precedence only · parallel tasks allowed
+PASS  run scenario plan.json · plan.json · Final value 36.7879441171 · verified by numerical integration and exponential decay.
+PASS  run scenario plan.json · plan.json · Box volume 24 · surface area 52 · 12 triangles
+PASS  Rejected run scenario plan.json
+PASS  Rejected run scenario plan.json
+PASS  No automatic route for calc __import__("os")
+PASS  No automatic route for solve x + eval(foo) = 0
+PASS  No automatic route for do not check ledger.csv
+PASS  No automatic route for if i run scenario plan.json
+PASS  No automatic route for convert 5 kg to m; test
+PASS  No automatic route for run scenario ../plan.json
+PASS  No automatic route for IRR for 3, xyz
+PASS  No automatic route for calc 6 and save a file
+41 quantitative checks passed.

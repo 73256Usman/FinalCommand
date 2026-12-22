@@ -1,0 +1,119 @@
+const path = require('node:path')
+const { atomic, read, cached, lookup } = require('./projects.cjs')
+const memoryDb = require('./memory-db.cjs')
+const filename = (home) => path.join(home, 'storages', 'project-notes.json')
+const rules =
+  /^remember (for this project|for this chat|across chats|that|my name is|my preferred name is)[,:]?\s+(.+)$/i
+// Only block raw private-key PEM blocks or live OAuth tokens; allow Git SHAs, UUIDs, paths, and technical notes.
+const sensitive = /-----BEGIN [^-\n]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,}/i
+const pending = new Map()
+function stage(sid, value) {
+  if (typeof sid !== 'string' || typeof value !== 'string' || !sid) return
+  const t = value.trim()
+  if (t.length <= 350 && rules.test(t)) {
+    if (pending.size >= 32) pending.delete(pending.keys().next().value)
+    pending.set(sid, t)
+  } else pending.delete(sid)
+}
+function state(home, sid) {
+  const proj = lookup(home, sid),
+    db = cached(filename(home))
+  return {
+    sid,
+    id: proj?.id,
+    project: proj?.title,
+    local: proj?.note || '',
+    shared: db.shared?.text || '',
+    pinned: db['chat-' + sid]?.text || '',
+    enabled: db.enabled !== false,
+  }
+}
+function store(home, { sid, id, shared, local, enabled, pinned }) {
+  const old = state(home, sid)
+  if (id !== old.id) throw Error('The project changed. Open Memory again.')
+  if (typeof shared !== 'string' || shared.length > 8000 || typeof local !== 'string' || local.length > 12000)
+    throw Error('Shorten the notes (max 8,000 shared / 12,000 project characters) and try again.')
+  const db = read(filename(home))
+  function write(k, s) {
+    if (s.trim()) db[k] = { text: s.trim(), time: new Date().toISOString() }
+    else delete db[k]
+  }
+  if (pinned !== undefined) {
+    if (typeof pinned !== 'string' || pinned.length > 8000)
+      throw Error('Use up to 8,000 characters in this chat.')
+    if (/^[a-zA-Z0-9_.-]{1,144}$/.test(sid || '')) write('chat-' + sid, pinned)
+  }
+  write('shared', shared)
+  if (id && /^[0-9a-z-]{1,80}$/i.test(id)) write(id, local)
+  db.enabled = !!enabled
+  atomic(filename(home), db)
+}
+function before(home, sid, messages) {
+  let s = state(home, sid),
+    hint = ''
+  const draft = pending.get(sid)
+  if (draft) {
+    const m = messages.findLast(
+      (m) =>
+        m.role === 'user' &&
+        !/^<system-reminder>/i.test(typeof m.content === 'string' ? m.content : m.content?.[0]?.text || ''),
+    )
+    const input =
+      typeof m?.content === 'string'
+        ? m.content
+        : m?.content
+            ?.filter((p) => p.type === 'text')
+            .map((p) => p.text)
+            .join('\n')
+    const match = draft.match(rules)
+    if (match && input?.trim() === draft && messages.at(-1)?.role === 'user') {
+      pending.delete(sid)
+      const target =
+        match[1].toLowerCase() === 'for this project'
+          ? 'local'
+          : match[1].toLowerCase() === 'for this chat'
+            ? 'pinned'
+            : 'shared'
+      const fact =
+        (/^my /i.test(match[1]) ? match[1] + ' ' : '') +
+        match[2]
+          .trim()
+          .replace(
+            /([.!?])\s+(?:please )?(?:reply|respond|answer) (?:with|only|just|in) [^.!?]{1,95}[.!?]?$/i,
+            '$1',
+          )
+      if (!s.enabled) hint = 'Memory is turned off.'
+      else if (sensitive.test(fact)) hint = 'Private key or live OAuth token was not saved to memory.'
+      else if (target === 'local' && !s.id) hint = 'Open a project to save a project note.'
+      else {
+        let lines = s[target].split('\n').filter(Boolean)
+        if (/^my (?:preferred )?name is /i.test(fact))
+          lines = lines.filter((line) => !/^my (?:preferred )?name is /i.test(line))
+        if (!lines.includes(fact)) lines.push(fact)
+        s[target] = lines.join('\n')
+        try {
+          store(home, s)
+          try {
+            memoryDb.saveMemory({
+              scope: target === 'local' ? 'project' : target === 'pinned' ? 'chat' : 'global',
+              projectId: s.id || '',
+              sessionId: sid || '',
+              content: fact,
+            })
+          } catch {}
+          hint =
+            target === 'local'
+              ? 'Saved for this project.'
+              : target === 'pinned'
+                ? 'Pinned to this chat.'
+                : 'Saved across chats.'
+        } catch (err) {
+          hint = err?.message || 'Could not save. Check Settings → Memory.'
+          s = state(home, sid)
+        }
+      }
+    }
+  }
+  return { shared: s.enabled ? s.shared : '', pinned: s.enabled ? s.pinned : '', enabled: s.enabled, hint }
+}
+module.exports = { before, stage, store, state }

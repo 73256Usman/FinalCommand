@@ -1,0 +1,32 @@
+# Personal and machine data. Never commit.
+/data/
+/workspace/
+/logs/
+/exports/
+/backups/
+/finalcommand_audit.zip
+.env
+*.key
+*.pem
+*.vault
+.credentials*
+
+# Local benchmark output that records paths from one PC.
+/docs/MillionTokenBenchReport.json
+
+# Models and downloaded programs. Setup fetches these.
+/models/
+*.gguf
+/FinalCommand.exe
+
+# The runtime is downloaded. Only our own files inside it are tracked
+# (added with "git add -f"): fc_*.py, sitecustomize.py, the desktop shell,
+# and the engine packages that carry FinalCommand edits.
+/runtime/
+
+# Caches
+__pycache__/
+*.pyc
+node_modules/
+.pytest_cache/
+.ruff_cache/

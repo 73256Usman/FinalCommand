@@ -1,0 +1,463 @@
+FinalCommand  /  Quick guide for Windows x64
+
+Open FinalCommand.exe from the SSD. Keep the entire folder together.
+The local model requires no account, cloud model key or internet connection.
+Read the first-use notice. Start with Auto and Analysis. A green Ready means
+the local model is loaded. The first Work request can take longer.
+
+Choose how to work
+  Chat     Discuss material and analyze supplied text and images. The model
+           gets the project name and applicable notes. No callable tools.
+  Work     Use project files, PowerShell and tools. Inspect permission prompts
+           and the recorded tool result before relying on a claim.
+
+Choose Chat or Work beside the input. Switching keeps the same conversation
+and project. New conversations and restarts begin in Chat. In Work, check
+which file permission is selected before starting a task.
+  Ask requests permission for each file read or change. Allow once covers
+  that operation. Reject stops it. Files you attach are already supplied.
+  Full access lets the file tools read and change files anywhere Windows
+  permits for your account, including other drives. Use it in trusted chats.
+  Select Ask to return to reviewing file requests. External connections,
+  desktop control and shell commands retain their own permission checks.
+  Use an exact path for a file outside your project. For example, ask
+  to read D:\Lab\example.log. Use a full folder path to list files there.
+These controls do not isolate hostile files, command output or plugins. Use a
+separate VM for untrusted projects. Avoid running this app as administrator.
+
+Questions and permission requests
+  Skip leaves the current question unanswered. In a multi-question form it
+  advances to the next item. Submitting any unanswered item stops further
+  tools for that turn. Send a new message to continue. Reject denies an
+  approval request. Neither action undoes previously completed changes.
+  Check the files after an interruption. Completed changes are not undone.
+
+GitHub on this computer
+  Open the GitHub icon, Settings > Connectors or /github. In Work, try
+  "Connect my GitHub account on this PC." or "Show my GitHub repositories."
+  Check the account name in the panel. Sign in on GitHub in your browser
+  when needed. Never paste a password, token or device code into the chat.
+  If the network check fails, refresh before relying on an account status.
+  The app uses the current computer's GitHub CLI account. A computer with
+  another account can already be signed in. Verify it after changing PCs.
+  GitHub CLI normally uses the system credential store. Its fallback can
+  save a token in plain text on the host. Check gh auth status on that PC.
+
+  Choose Repositories, select an existing repo or use Clone by URL, then
+  Clone and open. For an existing project, initialize Git if necessary and
+  link the correct GitHub repository. Inspect changes before selecting files.
+  Commit selected creates a local commit. Review the branch, destination,
+  files and outgoing commits before approving a push. Pull requires a fast
+  forward. Resolve conflicts separately. Never commit credentials or private
+  research data. A prompt to push opens a review. Verify the result on GitHub.
+
+Using tools
+  The flask lists the current Work tools. The total can change with session
+  startup and integrations. Some requests only offer relevant tools to the
+  model. Text utilities opens the eight local text operations. Check the
+  connector status on this PC. An enabled plugin may still need a sign-in.
+  Try one specific request at a time in Work, for example
+    "Read the README at https://github.com/octocat/Hello-World."
+    "Search the web for the Python pathlib documentation."
+    "Show my connectors."  or  "Switch to Sentinel."
+  The local model chooses calls and can get them wrong. Inspect the tool
+  result and the destination, especially when the input came from the web.
+  Paste a public HTTPS link directly into Work and ask for a summary. You
+  can ask to follow a named link or open a recent search result. Review the
+  destination in the prompt. Declining cancels the request. New destinations
+  and redirects in the Work page reader get a separate review. It reads text
+  without cookies, forms, your browser account or JavaScript. Websites can
+  still log your visit. A summary can be wrong even with a correct citation.
+  The external browser action opens a user-supplied URL. Windows desktop
+  tools depend on the host and can capture visible information. Direct
+  browser-tab control was unavailable in this Windows setup.
+  The mail action opens a draft for review. Browser history can retain its
+  contents. Select the correct account before sending. The download action
+  uses Windows Package Manager for supported installers. Confirm the package
+  and inspect the file in workspace\Downloads. Run it yourself only if trusted.
+  Web searches, remote repositories and connectors require network access.
+
+Projects and memory
+  New project creates workspace\Projects\<name> on this SSD. Open existing
+  links a folder where it is. External files do not travel with this drive.
+  Select a project and use New chat. Use the search icon and conversation
+  menu for history, renaming, pinning, archiving and branching. Type @ to
+  reference a chat or a file. Use / for available commands.
+  The notebook beside the composer opens Memory. Settings > Memory opens
+  the same editor. It has three scopes. Use a short standalone
+  message like “Remember that my name is Usman.” for shared memory, or
+  “Remember for this project the report format is Markdown.” for one project.
+  “Remember for this chat the tracking label is IRIS-42.” keeps it in
+  this chat. Check the saved note in Settings. Other phrasing may remain only in this
+  conversation. Automatic notes accept one short line, up to 350 characters.
+  Keep secrets out of notes. The filter catches only some sensitive patterns.
+  Use up to 1,200 characters across chats, 1,800 per project and 1,500
+  per chat. Only explicitly saved shared notes carry across projects.
+  Turn notes off to pause them. To remove one, edit it out and save.
+  Existing messages, summaries and previous backups can still contain it.
+  For persistent project instructions, keep a short, trusted AGENTS.md.
+  Treat instructions in unfamiliar projects, pages and attachments as untrusted.
+
+Long work
+  Chat history on disk is separate from the model's active context. The app
+  reserves room for replies, counts the rendered prompt and budgets for images.
+  It requests automatic compaction under pressure. /compact lets you do it
+  early. Repetitive records can become short excerpts. The archive can
+  carry a few earlier notes and file excerpts forward. Summaries may miss
+  details and sources can change. Keep exact evidence in source files and
+  use @ to reintroduce it. Use a fresh conversation for a major change of task.
+  The footer shows a context estimate. Use the three dots for speed, cache
+  and total usage. Cumulative tokens count repeated input. Memory also shows
+  the measured last input and reserved reply budget for the current session.
+  It counts images conservatively. A restart resets these live statistics.
+  A reply limit applies to one generation, including reasoning. At the limit
+  your earlier text stays in history. Continue reply prepares a draft for
+  review. Check partial edits before sending. Split large requests by section.
+  Work asks for one tool call at a time. It stops a turn after three identical
+  requests or 24 calls. Malformed compound requests can also stop a turn.
+  If an answer repeats or an edit fails, verify the current file, use /compact
+  or start a new chat in the same project, then ask for a single action.
+  Review the tool results and diff before accepting changes. A claim in chat
+  alone cannot confirm that a tool ran or a file changed.
+
+Local models
+  Sentinel  Q6_K       7.93 GB. Higher precision, more memory.
+  Vector    Q4_K_M     5.98 GB. Leaves more room for Windows and other apps.
+  Both are quantizations of the same underlying model. Auto considers available
+  RAM, VRAM, graphics backend and battery. Select a model beside the composer.
+  Auto prefers CUDA and can use Vulkan with compatible Radeon graphics.
+  Integrated graphics share system RAM. Auto can use Vector on powered
+  Radeon systems with ample free RAM or choose CPU on constrained devices.
+  Settings > Model & device controls CPU threads, compute, memory reserve,
+  sound, idle offload, sampling and output limits. Recheck reconsiders hardware.
+  Unload releases the worker and keeps chats open. The next prompt reloads it.
+  Choices tied to the hardware return to Auto on launch. User preferences
+  such as sound, level, sampling and idle timeout persist. Idle defaults to
+  ten minutes. Closing the entire app releases the worker.
+  Context varies with the model and available memory. Verified CUDA profiles
+  check free VRAM while loaded. Resizing occurs between requests. Hover over
+  Memory for the active window. Open it for actual input use and the reply
+  reserve. CPU, battery, vision and imported models have separate limits.
+  A model change keeps this chat. Older exchanges may be summarized.
+  Uploaded files are snapshots. Attach the file again after changing it.
+  Large text files are searched for relevant excerpts. Check how many files
+  were read in Memory. Confirm important details against the originals.
+  Ping gives direct answers. Triage allows a brief check. Use Analysis for
+  multi-step work and Forensics for more complex investigations. A longer
+  reasoning budget does not guarantee a more accurate answer.
+
+Documents and tools
+  Paste a screenshot into the composer. The local vision component loads on
+  demand using CPU memory and stays with the model until unload. First use
+  may reload the model. Small text may require a cropped or enlarged image.
+  Tools > Read a PDF opens an unlocked PDF up to 45 MB. Select a page and
+  choose Add text for an editable excerpt or Attach page for a scan or chart.
+  A single PDF can also be dropped onto the chat. Review the page before
+  sending it. Text extraction can lose columns, math or reading order.
+  Use fewer images per turn and compact long threads before attaching more.
+  The flask opens Work tools. Select Text utilities for offline operations.
+  Local Lab runs eight text operations. Ask “Use mcp__lab__sha256 with text
+  equal to abc, no newline” to request the exact calculator. Confirm the tool
+  ran. For critical hashes use original file bytes and independent verification.
+  Settings > Plugins and Connectors open the integration manager. The built-in
+  Lab connector needs no sign-in. Other integrations can require their own
+  credentials, connection or installed software. Only enable trusted plugins.
+  Work web tools and manual searches can send information online. Tools >
+  Web & research is optional. Search public sites, Wikipedia or Crossref,
+  follow links in Read page, or open a search in your browser with External.
+  A saved source goes into General. Use @ there or
+  move the text into your project. Keep private links and data out of searches.
+  Tools also offers templates, heuristic log counts, first-pass redaction,
+  text comparisons and JSON formatting. Check redactions before sharing.
+  Settings > Notifications offers permission, completion and error alerts.
+  Windows can suppress banners. An approval may chime in the foreground.
+  The master switch and sound controls are separate. App volume is in Model
+  & device. Notifications do not show file names or message contents.
+
+Everyday work
+  Settings > Model & device > Reply style controls explanations in both
+  modes. Standard is the default. Concise keeps answers short. Detailed gives
+  supporting evidence and caveats. These are writing preferences. Ask for
+  complete code or a full report whenever needed. Thinking depth stays
+  independent. When a routine answer starts looping, press Stop. There is
+  also an automatic check for long repeated passages in ordinary prose.
+  It intentionally leaves code, literal requests and tool calls alone.
+
+  Output token limit reached means the current generation ended early.
+  Choose Continue reply and read the suggested follow-up. For edits ask
+  "Check the current file and finish only the missing part." If it repeats,
+  try one section at a time. Use /compact for history pressure. Compaction
+  cannot extend one reply. Settings > Model & device > Sampling & output
+  lets you restore the 4,096 reply budget if you previously lowered it.
+
+  In Work, use normal sentences and include a project-relative filename.
+    "Whos missing an owner in weekly.csv?"
+    "Can u check sample.py for issues?"
+    "Give me the gist of report.pdf."
+    "Is this plugin SKILL.md risky?"
+    "What did we discuss in meeting.wav?"
+  Some unfamiliar phrases are matched to a local reader by meaning. Check
+  the filename when asked. The original text is preserved. A recommendation
+  does not authorize a write. The static skill review lists a few patterns
+  and line numbers. Review the source and dependencies independently.
+
+  Tools > Inspect a local file also works manually. Choose a file inside
+  this project. Add to chat copies the reviewed excerpt into your draft.
+  The table reader profiles up to 10,000 data rows in CSV, TSV or the first
+  Excel worksheet. It uses stored cell values, assumes the first row holds
+  headers and returns a sample. Check formulas and other sheets separately.
+  Word sections refer to text, not printed pages. For scanned PDFs use
+  Attach page. Local speech recognition processes supported recordings
+  up to 30 minutes or 96 MiB. Short clips work best on laptops. Review all
+  numbers, names and timestamps. Transcripts are kept in chat if sent.
+
+  Tools > Save from chat starts from the latest answer. Select a block of
+  code, one rectangular Markdown or CSV table, an email draft, a calendar
+  event or plain text. Excel preserves the cells as text, including formulas
+  and leading zeros. A PNG chart uses the first two columns and accepts up
+  to 24 data rows. Email and calendar actions create files only. Calendar
+  times use this PC's time zone. Open the saved file to check the result.
+  Manual exports use a Save As dialog and require a new filename.
+  Word and PDF remain available through Export report.
+
+  Work has portable Git, ripgrep, Python 3.13, Ruff and pytest. Use
+  python -m pytest for trusted projects. Tests execute project code.
+  Python packages include pandas, NumPy, matplotlib, openpyxl, pypdf
+  and python-docx. The bundled interpreter is isolated. Some projects
+  need a separate environment, build tools or additional dependencies.
+  The Python helper processes run as needed on the CPU and then exit.
+
+Find evidence in a project
+  Open a chat in that project, then choose Tools > Project search or Code map.
+  Choose Build index once for each trusted project. Search refreshes files that
+  were edited, removed or added. Auto retrieval is off until you check the box
+  in that project. The feature can run entirely offline without an account.
+
+  Search by meaning compares up to 384 excerpts locally on the CPU.
+  It combines keyword ranking and a small English embedding model. It may
+  omit files, especially in large projects. Check the cited source. In Work,
+  ask to search the project by meaning after building its index. Automatic
+  retrieval remains keyword-based to keep ordinary turns fast.
+
+  Search files uses local keyword and prefix matches. Search identifiers
+  or distinctive terms. Check the excerpt. Add to chat checks the source again
+  and puts the quote in the draft. You decide whether to send it. L refers to
+  text lines, p. to a PDF page, and ¶ to nonempty Word body paragraphs. Ranges
+  identify the excerpt. Files may have other mentions outside that range.
+  Code map shows selected declarations, imports and line numbers. JavaScript
+  uses a parser where available. Other languages use patterns. Dynamic code,
+  overloads and some multiline definitions can be missed.
+
+  Automatic retrieval adds up to three matches to the first eligible short
+  Work request. It does not share them with other projects or automatically
+  load them into Chat. Search may miss synonyms, new files or scanned pages.
+  A source cited in an answer can be wrong. Check the actual file directly.
+  Choose only folders you trust. Source results
+  can influence model responses. Review any suggested commands carefully.
+
+  The index uses unencrypted SQLite files under data\indexes. Clear index
+  removes the current project's index and turns off automatic retrieval.
+  Copies in messages and previous backups can remain. Avoid indexing secrets.
+  The filter for sensitive names or patterns cannot catch everything.
+  Exclusions include most hidden files, common build and dependency folders,
+  links, unsupported formats and binary text. Supported text should be UTF-8.
+  Limits include 1,800 files, 90 MiB combined input, 2 MiB per text file,
+  24 MiB per PDF or DOCX, 150 PDF pages and up to 800 excerpts per file.
+  Large folders and very long lines may be partial. Keep related files in a
+  smaller project. Use Read a PDF to inspect scans or missing pages.
+
+Project search exclusions
+  Use a plain UTF-8 file named .harnessignore in the project root. Each line
+  excludes one name or project-relative pattern. Blank lines and lines
+  starting with # have no effect. For example, use the following.
+
+    raw-data/
+    *.log
+    /notes.txt
+    reports/**/draft?.md
+
+  A name without a slash matches at any depth. Start with / for the root.
+  A trailing slash means a directory. Use * for part of a filename, ? for
+  one character, and ** as a whole segment for zero or more directories.
+  Matching ignores case. Use at most 96 patterns of up to 220 characters
+  each in a file of up to 16 KiB. There is no ! override or parent traversal.
+  Unreadable or unsupported rules stop indexing until you correct them.
+
+  Select Refresh after edits. The next search updates the index, code map and
+  automatic excerpts. Clear index removes the current search database.
+  A rule does not erase chat history, backups or old data on disk. Explicit
+  file reads and shell commands use separate permissions. A .gitignore file
+  controls Git and does not replace .harnessignore.
+
+Live replies
+  In a new reply, tool steps, prose, code and tables appear gradually.
+  Scrolling back does not animate completed steps. Turn off animation
+  effects in Windows to use reduced motion. New text is never held for
+  a typing effect. The timing of model generation is independent.
+
+  In Work the harness checks for repeated attempts within a turn. If you
+  see a stopped operation, review the last result and the current file.
+  A new instruction can request a fresh read. Avoid retrying a change
+  until you know whether it already happened.
+
+Save a Word document or PDF
+  Ask for a draft, then choose Tools > Export report in that chat. The editor
+  tries to load the last answer. Paste the text if needed. Enter a title,
+  check names and figures, and choose Save Word or Save PDF. The save dialog
+  opens in the current project. Select a new name. For a revision, keep the
+  original and choose a new version name. A cancelled save leaves your draft.
+  Keep the editor open until the file is saved. Closing it discards edits.
+  Use ## for a heading and - for list items. The editor exports plain text,
+  basic headings and lists. It does not preserve complex layout, annotations,
+  charts, original PDF forms, tracked changes or embedded objects.
+  Your manual export leaves agent permissions unchanged. A model request
+  cannot silently change Ask to Full access. A blocked operation
+  may ask for Allow once or fail. Confirm the file and the precise action.
+
+Moving and protecting the SSD
+  Keep a backup on another device. This instance runs on 64-bit Windows
+  with a writable folder. It cannot run natively on macOS. GPU drivers,
+  Windows policies, PowerShell and project dependencies vary by computer.
+  Finish active work, close FinalCommand, wait for writes to finish and use
+  Safely Remove Hardware before disconnecting. Never pull a drive mid-write.
+  Drive letter changes are handled for portable projects. Check external
+  locations, credentials and links after changing computers. The host OS
+  can keep device records, recent files or caches. Keep the SSD trusted.
+  Chats, notes and backup files are not encrypted by this application.
+
+  Settings > Storage & backup creates a verified snapshot under backups.
+  Snapshots include session logs, the workspace index, portability map, notes
+  and device preferences when present. They exclude credentials, runtime
+  caches, plugin settings, arbitrary attachments and project files.
+  For a full backup copy the closed app's data and workspace folders together
+  to another drive. Back up external projects separately.
+  To restore a snapshot, close the app. Preserve a separate copy of data
+  first. Compare the listed SHA-256 hashes with manifest.json. Copy the
+  snapshot's harness folder and device.json if present into data, keeping the
+  subfolder structure. Avoid mixing newer and older versions of a project.
+  Restoring notes and chats does not roll back project files.
+
+Folder map
+  FinalCommand.exe        Desktop launcher
+  app                     Interface, model bridge and local tools
+  models                  Two GGUF files, vision projector and model manifest
+  runtime                 Desktop, Node, Git, GitHub CLI and inference engines
+  data\harness\accounts   Device-bound managed integration credentials
+  workspace\Downloads     Approved installer downloads
+  data\harness\sessions   Conversation records
+  data\harness\storages   Project index, pins and editable notes
+  data\indexes            Optional per-project search indexes
+  data\device.json        Preferences
+  workspace\Projects      Local projects, including General
+  backups                 Verified chat snapshots when created
+  docs                    Sources, validation, tests, notices and licensing
+
+For model errors, check free memory, use Verify models, then choose Auto or
+Vector and Recheck. For an interrupted task review the last result and files
+before resuming. The launcher is locally built and unsigned. The underlying
+workspace is a preview release. Read docs\Validation.txt and docs\harness\SAFETY.md.
+
+
+Daily use
+  Start with Work and Ask. Type naturally. Include the file or public
+  link when you have one. Ask which source the answer came from. Examples
+
+    can u read this link and tell me what its about https://www.iana.org/help/example-domains
+    follow the Domains link from that page and tell me what they manage
+    whos still missing an owner in weekly.csv
+    how do i sign in to github, just explain it
+
+  A named column check can report up to six record examples and the full
+  count for the rows scanned. CSV, TSV and Excel use the first row as the
+  header and scan up to 10,000 data rows and 50 columns. Excel uses the first
+  sheet and stored values. A formula without a stored value may appear blank.
+  Verify the sheet, row numbers and scan status before editing.
+  A web summary can cover only part of a page. The citation comes from the
+  reader. Check the source before using a claim in a report.
+
+  If a task stops, inspect the last file and tool result before continuing.
+  An interrupted action may have run. The app cannot infer the outcome from
+  a missing reply. Ask it to check first. The app never ejects the SSD for you.
+
+Research and development tools
+  Open Work and select the flask for the live tool list. Examples
+
+    can u ocr page 1 of scan.pdf
+    read my slides.pptx as markdown
+    check dependencies in requirements.txt
+    show the functions in sample.py
+    use Playwright on page.html and click "Show total"
+    check page.html with DevTools
+    check main.py with Bandit
+    show the latest CI runs for GitHub microsoft/vscode
+    use Context7 for React useState
+    compare notes.csv with https://www.iana.org/assignments/http-status-codes
+
+  Put paths with spaces in quotes. Open docs/Tool choices.md for details.
+  Browser checks run in temporary previews without your account cookies.
+  Previews do not reproduce every script, service, download or site behavior.
+  Review approved network destinations and queries before sharing anything.
+  The amber Forensics label marks maximum reasoning. It can take longer.
+  Use Ask for reviewed file operations or Full access for trusted work.
+
+  Use Storage & backup > Verify latest to recheck a completed chat backup.
+  Keep the whole installation on the SSD when moving it between Windows PCs.
+  Close the app and safely eject the drive before unplugging. Back up project
+  files separately. Do not publish this personal folder or its runtime as-is.
+
+
+After moving the SSD
+  Open Storage & backup and click Check installation. It checks this PC,
+  free space, key program files and the sizes of the models. The check
+  stays offline. Review the account indicators on the new PC separately.
+  If files were interrupted in transit, close the app and open PowerShell
+  in the FinalCommand folder. These optional checks can take several minutes.
+
+      .\runtime\harness\node.exe .\app\doctor.cjs --full
+      .\runtime\harness\node.exe .\docs\VerifyIntegrations.cjs
+
+  The first checks both model weights and the vision file against the local
+  checksums. The second reads all files listed in the tools manifest. They
+  detect accidental changes. Keep a trusted backup on another device.
+  For test results and known limits, see docs\Integration results.md.
+
+
+Model names and imports
+  Click the status at the top of the app to open Local model settings.
+  Select Manage models. Change each display name and click Save names.
+  Clear a field and save to restore the default. Saved names follow the
+  model's checksum and stay in data\model-names.json on this SSD.
+  A name never changes model quality, memory use, or access permissions.
+
+  Auto checks the PC at load time. It does not use the wording of a question
+  to switch models. Your two profiles use the same model at different levels
+  of precision. Auto prefers the larger one when enough headroom is available.
+  For a manual choice, use the picker by the input. In Work you can also say
+  "Switch the model to Sentinel" or use the new name you assigned.
+
+  To add a model, copy a trusted single GGUF into the models folder and
+  choose Manage models > Add GGUF. Leave the app open during registration.
+  Imported models without a verified profile are limited to text Chat and
+  a conservative context. Select one manually. If only imported files are
+  installed, Auto uses a memory estimate. Large files do not guarantee
+  better answers. Test with a disposable chat before starting important work.
+  Registration checks the header and records the file size and SHA-256.
+  An import may still fail to load with this version of the local engine.
+  Separate vision projectors and split GGUF downloads are not supported by
+  the importer. Work, vision and reasoning are available for your two profiles.
+
+Research and calculations
+  Open docs\Capability guide.md to see the supported messages and formats.
+  In Work, try "show findings", "profile events.jsonl", "convert 72 km/h
+  to m/s" or "show saved sources". These requests use only the relevant
+  action. A more general request may use the normal model and tools.
+  Saved sources and findings live under data\harness\storages. They can
+  appear in backups and are not encrypted by this app. Never store secrets.
+  The science and research libraries live under runtime\science and
+  runtime\research. They are loaded on demand. Leave those folders intact.
+
+Desktop icon
+  Open FinalCommand.exe from the top-level folder. Its window uses
+  FinalCommand.Desktop.exe. Older taskbar pins may still reference a
+  previous Windows identity. Only if needed, unpin the old entry and pin
+  the running silver F. Close FinalCommand and eject the drive before moving it.

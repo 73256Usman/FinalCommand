@@ -1,0 +1,196 @@
+'use strict'
+// Frontier harness intelligence primitives for FinalCommand:
+// 1. Fast AST/symbol repo_map (Aider/Codex-style compact repo overview)
+// 2. Automatic FTS5 memory recall + AGENTS.md / ENGAGEMENT.md / scope.json context reminder
+// 3. Code-block execution guard ("no unexecuted Python scripts" on computation turns)
+// 4. End-of-turn deliverable & test-freshness truth verifier
+const fs = require('node:fs'),
+  path = require('node:path')
+const memoryDb = require('./memory-db.cjs')
+const scopeGuard = require('./scope-guard.cjs')
+
+const IGNORE_DIRS = new Set([
+  '.git', 'node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build',
+  'target', 'coverage', '.pytest_cache', '.ruff_cache', 'backups', 'models', 'runtime',
+])
+const CODE_EXT = /\.(?:py|pyi|js|cjs|mjs|ts|tsx|jsx|go|rs|c|h|cpp|hpp|cs|java|ps1|sh|sql|json|ya?ml|toml|md)$/i
+
+function extractSymbols(ext, text) {
+  const syms = []
+  const lines = text.split(/\r?\n/)
+  for (let i = 0; i < lines.length && syms.length < 28; i++) {
+    const line = lines[i]
+    let m
+    if (ext === '.py' || ext === '.pyi') {
+      m = /^(?:async\s+)?(?:def|class)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line)
+    } else if (/^\.(?:[cm]?js|tsx?|jsx)$/.test(ext)) {
+      m = /^(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)/.exec(line) ||
+          /^(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>/.exec(line)
+    } else if (ext === '.go') {
+      m = /^func\s+(?:\([^)]+\)\s+)?([A-Za-z_][A-Za-z0-9_]*)|^type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:struct|interface)/.exec(line)
+    } else if (ext === '.rs') {
+      m = /^(?:pub\s+)?(?:async\s+)?(?:fn|struct|enum|trait)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line)
+    } else if (ext === '.ps1') {
+      m = /^function\s+([A-Za-z_][A-Za-z0-9_-]*)/i.exec(line)
+    } else if (/^\.(?:c|h|cpp|hpp)$/.test(ext)) {
+      m = /^(?:static\s+|inline\s+)?(?:struct|class|enum)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line)
+    }
+    if (m) syms.push(`${m[1] || m[2]}:${i + 1}`)
+  }
+  return syms
+}
+
+function buildRepoMap(targetDir, { maxFiles = 60, maxDepth = 4 } = {}) {
+  const base = path.resolve(targetDir || process.cwd())
+  if (!fs.existsSync(base) || !fs.statSync(base).isDirectory()) {
+    return { error: `Directory not found: ${base}` }
+  }
+  const files = []
+  function walk(dir, depth) {
+    if (depth > maxDepth || files.length >= maxFiles) return
+    let entries = []
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      if (files.length >= maxFiles) break
+      if (e.name.startsWith('.') && e.name !== '.env.example') continue
+      const full = path.join(dir, e.name)
+      if (e.isDirectory()) {
+        if (!IGNORE_DIRS.has(e.name)) walk(full, depth + 1)
+      } else if (e.isFile()) {
+        const rel = path.relative(base, full).replaceAll('\\', '/')
+        const st = fs.statSync(full)
+        const ext = path.extname(e.name).toLowerCase()
+        let symbols = []
+        let lineCount = 0
+        if (CODE_EXT.test(ext) && st.size <= 256 * 1024) {
+          try {
+            const text = fs.readFileSync(full, 'utf8')
+            lineCount = text.split(/\r?\n/).length
+            symbols = extractSymbols(ext, text)
+          } catch {}
+        }
+        files.push({ file: rel, bytes: st.size, lines: lineCount, symbols })
+      }
+    }
+  }
+  walk(base, 0)
+  const summaryLines = files.map((f) => {
+    const symPart = f.symbols.length ? ' -> ' + f.symbols.slice(0, 12).join(', ') : ''
+    return `${f.file} (${f.lines ? f.lines + 'L, ' : ''}${f.bytes}B)${symPart}`
+  })
+  return {
+    root: base,
+    count: files.length,
+    truncated: files.length >= maxFiles,
+    map: summaryLines.join('\n'),
+  }
+}
+
+// Build a trailing Step-1 context reminder (auto-memory + project AGENTS.md/ENGAGEMENT.md/scope.json).
+// Appended AFTER the user message so system prompt & KV cache from token 1 stay untouched.
+function buildTurnContextReminder(folder, question) {
+  const parts = []
+  if (folder && fs.existsSync(folder)) {
+    for (const guide of ['ENGAGEMENT.md', 'AGENTS.md', 'PROJECT.md']) {
+      const p = path.join(folder, guide)
+      try {
+        if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+          const text = fs.readFileSync(p, 'utf8').trim().slice(0, 2400)
+          if (text) parts.push(`[${guide}]\n${text}`)
+        }
+      } catch {}
+    }
+    const sc = scopeGuard.loadScope(folder)
+    if (sc.files.length) {
+      parts.push(
+        `[Authorized scope.json active (${sc.engagement})]: domains=[${[...sc.domains].join(', ')}], hosts=[${[...sc.hosts].join(', ')}], cidrs=[${sc.cidrs.join(', ')}]`,
+      )
+    }
+  }
+  if (question && question.length >= 12) {
+    try {
+      const hits = memoryDb.searchMemories(question, { projectId: folder || '', limit: 4 })
+      if (hits.length) {
+        const lines = hits.map((h) => `- [${h.scope}${h.key ? ':' + h.key : ''}] ${String(h.content).slice(0, 240)}`)
+        parts.push('[Relevant persistent memories from memory.db]\n' + lines.join('\n'))
+      }
+    } catch {}
+  }
+  if (!parts.length) return ''
+  return '<system-reminder>\n' + parts.join('\n\n') + '\n</system-reminder>'
+}
+
+// Detect when a model emits an unexecuted runnable Python code block instead of calling run_python
+// on a prompt that explicitly asks for computation, solving, analysis, or verification.
+function needsCodeExecution(question, assistantText, tools) {
+  if (!question || !assistantText || !Array.isArray(tools)) return false
+  if (!tools.some((t) => t.function?.name === 'run_python')) return false
+  if (/\b(?:example only|just show|show me the code|do not run|don['’]t run|without running|explain how)\b/i.test(question))
+    return false
+  const wantsCompute =
+    /\b(?:run_python|calculate|compute|solve|derive|verify|analyze|parse|simulate|evaluate|check|reconcile|count|sum|npv|irr|integral|ode|differential|frequency|entropy|pcap|scan|pytest)\b/i.test(
+      question,
+    )
+  if (!wantsCompute) return false
+  const hasPythonBlock = /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText)
+  return hasPythonBlock
+}
+
+// End-of-turn deterministic truth check: verify edited code was tested if tests ran earlier,
+// and check that any explicitly written workspace deliverables exist on disk.
+function verifyTurnClaims(turn, messages, assistantText, folder) {
+  if (!turn || !assistantText || !Array.isArray(messages)) return ''
+  const lastUserIdx = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<system-reminder>/i.test(String(m.content || '')))
+  if (lastUserIdx < 0) return ''
+  const slice = messages.slice(lastUserIdx + 1)
+  let lastEditIdx = -1
+  let lastTestIdx = -1
+  const writtenFiles = new Set()
+  for (let i = 0; i < slice.length; i++) {
+    const m = slice[i]
+    if (m.role !== 'assistant') continue
+    for (const tc of m.tool_calls || []) {
+      const n = tc.function?.name
+      let args = {}
+      try { args = JSON.parse(tc.function.arguments || '{}') } catch {}
+      if (n === 'write' || n === 'edit') {
+        lastEditIdx = i
+        if (args.file_path) writtenFiles.add(args.file_path)
+      }
+      if ((n === 'run_python' || n === 'pwsh') && /pytest|unittest|test_/i.test(JSON.stringify(args))) {
+        lastTestIdx = i
+      }
+    }
+  }
+  const warnings = []
+  if (lastEditIdx >= 0 && lastTestIdx >= 0 && lastEditIdx > lastTestIdx && /\b(?:tests?\s+(?:now\s+)?pass|all\s+\d+\s+tests?\s+pass)/i.test(assistantText)) {
+    warnings.push('Code was edited after the last test run; test-pass claim was not re-verified after the final edit.')
+  }
+  if (folder) {
+    for (const f of writtenFiles) {
+      const full = path.isAbsolute(f) ? f : path.resolve(folder, f)
+      if (!fs.existsSync(full)) warnings.push(`Deliverable "${f}" does not exist on disk.`)
+    }
+  }
+  return warnings.length ? '\n\n> **[Harness verification notice]** ' + warnings.join(' ') : ''
+}
+
+// Detect when a model emits a raw code block in prose instead of calling write
+// on a prompt that explicitly asks to write/create/save a named file.
+function needsFileWrite(question, assistantText, tools) {
+  if (!question || !assistantText || !Array.isArray(tools)) return false
+  if (!tools.some((t) => t.function?.name === 'write')) return false
+  if (/\b(?:example only|just show|do not (?:write|save|create) (?:any )?(?:files?|to disk)|don['’]t (?:write|save|create) (?:any )?(?:files?|to disk)|without (?:writing|saving) (?:any )?files?)\b/i.test(question))
+    return false
+  const wantsFile =
+    /\b(?:write|create|save|implement|generate)\b/i.test(question) &&
+    /(?:["'`]?[\w./-]+\.(?:py|js|cjs|mjs|ts|tsx|go|rs|c|cpp|h|java|sh|ps1|svg|html|css|json|ya?ml|sql|md)["'`]?)/i.test(question)
+  if (!wantsFile) return false
+  return /```[a-z0-9_-]*\s*\r?\n[\s\S]{60,}?```/i.test(assistantText)
+}
+
+module.exports = { buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims }

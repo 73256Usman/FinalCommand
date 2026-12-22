@@ -1,0 +1,27 @@
+PASS  Block invalid or ambiguous archive request dont archive https://example.org/article
+PASS  Block invalid or ambiguous archive request archive https://127.0.0.1/data
+PASS  Block invalid or ambiguous archive request archive https://example.org/?token=X
+PASS  Block invalid or ambiguous archive request archive https://example.org/?utm_source=x&password=abc
+PASS  Block invalid or ambiguous archive request archive http://example.org
+PASS  Block invalid or ambiguous archive request save reference https://u:p@example.org
+PASS  Block invalid or ambiguous archive request archive https://example.org/article and send it
+PASS  Block invalid or ambiguous archive request find in archive "**"
+PASS  Canonical address excludes tracking fields and fragment
+PASS  Decline prevents snapshot writes
+PASS  Page saved with reviewed destination and content checksum
+PASS  A new offline lookup quotes the source
+PASS  Scripts excluded
+PASS  Navigation excluded
+PASS  Unchanged text detected
+PASS  Updated text detected
+PASS  Updated number survives reopening the database
+PASS  Superseded text removed from live search
+PASS  New project has independent archive
+PASS  Cross-project retrieval blocked
+PASS  More than one archived source in a project
+PASS  Explicit removal reflected in search
+PASS  No implicit fetch on missing change baseline
+PASS  Live public HTML saved through the Work handler
+PASS  Live source found offline with a timestamp and matching excerpt
+PASS  Public source change check returned a concrete result
+26 archive checks passed.

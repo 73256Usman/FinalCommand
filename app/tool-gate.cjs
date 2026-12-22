@@ -1,0 +1,486 @@
+'use strict'
+// Validate before releasing the first tool byte. A broken generation has no effects.
+// The normal dispatcher remains responsible for every permission and action.
+const { StringDecoder } = require('node:string_decoder')
+const { malformed } = require('./tool-safety.cjs')
+function fits(v, s, depth = 0) {
+  if (!s || depth > 12) return true
+  if (Array.isArray(s.enum) && !s.enum.includes(v)) return false
+  if (s.type) {
+    const t = Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v
+    const allowed = [s.type].flat()
+    if (!allowed.includes(t) && !(allowed.includes('integer') && Number.isSafeInteger(v))) return false
+  }
+  if (Array.isArray(v)) return v.every((item) => fits(item, s.items, depth + 1))
+  if (v && typeof v === 'object') {
+    if (Array.isArray(s.required) && s.required.some((k) => !Object.hasOwn(v, k))) return false
+    for (const key of Object.keys(v)) {
+      if (key === '__proto__') return false
+      if (s.properties && Object.hasOwn(s.properties, key)) {
+        if (!fits(v[key], s.properties[key], depth + 1)) return false
+      } else if (s.additionalProperties === false) return false
+    }
+  }
+  return typeof v !== 'number' || Number.isFinite(v)
+}
+// Safe scalar/array coercion for minor local-model type slips (e.g. "443" -> 443, "true" -> true, "-v" -> ["-v"]).
+// Applies across ALL native tools, MCP servers, and plugins before schema validation and dispatch.
+function coerceToSchema(v, s, depth = 0) {
+  if (!s || depth > 8 || v === null || v === undefined) return v
+  const allowed = s.type ? [s.type].flat() : []
+  if ((allowed.includes('number') || allowed.includes('integer')) && typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v.trim())) {
+    const n = Number(v.trim())
+    if (Number.isFinite(n) && (!allowed.includes('integer') || allowed.includes('number') || Number.isSafeInteger(n))) return n
+  }
+  if (allowed.includes('boolean') && typeof v === 'string') {
+    if (v.trim().toLowerCase() === 'true') return true
+    if (v.trim().toLowerCase() === 'false') return false
+  }
+  if (allowed.includes('array') && typeof v === 'string') {
+    const t = v.trim()
+    if (t.startsWith('[') && t.endsWith(']')) {
+      try {
+        const parsed = JSON.parse(t)
+        if (Array.isArray(parsed)) return parsed
+      } catch {}
+    }
+    if (s.items?.type === 'string' && t) return t.split(/\s+/)
+  }
+  if (Array.isArray(v) && s.items) return v.map((item) => coerceToSchema(item, s.items, depth + 1))
+  if (v && typeof v === 'object' && !Array.isArray(v) && s.properties) {
+    const out = { ...v }
+    for (const key of Object.keys(out)) {
+      if (Object.hasOwn(s.properties, key)) out[key] = coerceToSchema(out[key], s.properties[key], depth + 1)
+    }
+    return out
+  }
+  return v
+}
+function validate(call, tools) {
+  if (
+    !call?.id ||
+    typeof call.id !== 'string' ||
+    call.id.length > 256 ||
+    (call.type && call.type !== 'function')
+  )
+    return 'invalid identity'
+  const fn = call.function
+  const tool = tools.find((t) => t.function?.name === fn?.name)
+  if (!tool || typeof fn.name !== 'string' || !fn.name) return 'unavailable tool'
+  if (typeof fn.arguments !== 'string' || fn.arguments.length > 524288) return 'invalid arguments'
+  let value
+  try {
+    value = JSON.parse(fn.arguments)
+  } catch {
+    return 'invalid JSON'
+  }
+  if (!value || Array.isArray(value) || typeof value !== 'object') return 'expected an object'
+  const textWrite = ['write', 'edit', 'run_python', 'pwsh', 'bash'].includes(fn.name)
+  if (
+    malformed(value) ||
+    (!textWrite && Object.values(value).some((x) => typeof x === 'string' && /<\/?tool_call>\s*<function=/.test(x)))
+  )
+    return 'multiple actions'
+  if (!fits(value, tool.function.parameters)) {
+    const coerced = coerceToSchema(value, tool.function.parameters)
+    if (fits(coerced, tool.function.parameters)) {
+      fn.arguments = JSON.stringify(coerced)
+      return ''
+    }
+    return 'invalid parameters'
+  }
+  return ''
+}
+const parallelSafe = new Set([
+  'read', 'glob', 'grep', 'read_image', 'search_sources', 'github_repository',
+  'code_symbols', 'find_reference', 'file_identity', 'log_profile', 'data_profile',
+  'inspect_table', 'read_document', 'memory_search', 'list_agents',
+  'repo_map', 'sec_lab', 'net_recon', 'research_web', 'git_ops',
+])
+function encode(p) {
+  return 'data: ' + JSON.stringify(p) + '\n\n'
+}
+const done = 'data: [DONE]\n\n'
+async function* gate(
+  incoming,
+  { tools = [], current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, permits = () => true, onUsage },
+) {
+  const output = require('./answer-boundary.cjs')
+  const inspect = output.inspector()
+  let held = [], prose = false, proseText = '', blocked = false, deferredTerminal = null, deferredUsage = null
+  const dec = new StringDecoder('utf8')
+  let pending = '',
+    observed = false,
+    terminal = '',
+    closed = false,
+    first,
+    reason = '',
+    count = 0,
+    callMap = new Map(),
+    usage
+  // Keep words and reasoning responsive. Once a tool begins, hold the rest
+  // until the complete request has a valid end, JSON arguments and known schema.
+  async function* lines() {
+    for await (const chunk of incoming) {
+      pending += dec.write(Buffer.from(chunk))
+      if (pending.length > 4000000) throw Error('Unexpectedly large server event.')
+      let at
+      while ((at = pending.indexOf('\n')) >= 0) {
+        const line = pending.slice(0, at).replace(/\r$/, '')
+        pending = pending.slice(at + 1)
+        yield line
+      }
+    }
+    pending += dec.end()
+    if (pending.trim()) yield pending
+  }
+  for await (const line of lines()) {
+    if (!line.trim() || line.startsWith(':')) continue
+    if (!line.startsWith('data:')) {
+      reason = 'invalid server event'
+      continue
+    }
+    const data = line.slice(5).trim()
+    if (data === '[DONE]') {
+      closed = true
+      break
+    }
+    let packet
+    try {
+      packet = JSON.parse(data)
+    } catch {
+      reason = 'invalid server event'
+      continue
+    }
+    if (!packet || typeof packet !== 'object' || packet.error)
+      throw Error('Model stream failed. No pending tool was dispatched.')
+    if (!first)
+      first = { id: packet.id, created: packet.created, object: 'chat.completion.chunk', model: packet.model }
+    if (packet.usage) usage = packet.usage
+    const list = packet.choices || []
+    if (list.length > 1 || (list.length && list[0].index !== undefined && list[0].index !== 0))
+      reason = 'unexpected choices'
+    const c = list[0],
+      delta = c?.delta
+    const fragments = delta?.tool_calls
+    let wait = false
+    if (delta?.content != null && !reason) {
+      const verdict = typeof delta.content === 'string' ? inspect.push(delta.content) : 'block'
+      wait = verdict === 'hold'
+      if (verdict === 'block') {
+        reason = 'text protocol'
+        blocked = true
+        held = []
+      }
+    }
+    if (delta?.function_call) {
+      observed = true
+      reason = 'legacy tool call'
+    }
+    if (fragments && (!Array.isArray(fragments) || fragments.length)) {
+      observed = true
+      if (terminal || !Array.isArray(fragments)) reason = 'conflicting calls'
+      else {
+        for (const piece of fragments) {
+          const fn = piece?.function
+          const idx = piece?.index ?? 0
+          if (!piece || !Number.isInteger(idx) || idx < 0 || idx > 15 || (piece.type && piece.type !== 'function') || !fn) {
+            reason = 'conflicting calls'
+            break
+          }
+          let entry = callMap.get(idx)
+          if (!entry) {
+            entry = { id: '', type: 'function', function: { name: '', arguments: '' } }
+            callMap.set(idx, entry)
+          }
+          if (piece.id && entry.id && piece.id !== entry.id) reason = 'conflicting calls'
+          if (piece.id) entry.id = piece.id
+          if (fn.name) {
+            if (entry.function.name && fn.name !== entry.function.name) reason = 'conflicting calls'
+            entry.function.name = fn.name
+          }
+          if (fn.arguments != null) {
+            if (typeof fn.arguments !== 'string') reason = 'invalid arguments'
+            else entry.function.arguments += fn.arguments
+          }
+        }
+      }
+    }
+    if (c?.finish_reason) terminal = c.finish_reason
+    if (required && !observed && !reason && terminal) {
+      reason = 'required tool missing'
+      blocked = true
+    }
+    if (required && !observed && !reason && delta?.content) continue
+    if (!observed && !reason && terminal &&
+        (terminal === 'tool_calls' || terminal === 'function_call' ||
+         (!prose && !delta?.content?.trim() && !held.some(x => x.choices?.[0]?.delta?.content?.trim())))) {
+      reason = terminal === 'length' ? 'token limit reached' : 'missing answer'
+      blocked = true
+    }
+    if (!observed && !reason) {
+      if (delta?.reasoning_content && !delta?.content && !terminal) {
+        yield encode(packet)
+        continue
+      }
+      if (wait || (held.length && !delta?.content && !terminal)) {
+        held.push(packet)
+        if (held.length > 8192) reason = 'invalid server event'
+        continue
+      }
+      if (verified && !tools.length && !prose) {
+        const firstText = [...held,packet].find(h => h.choices?.[0]?.delta?.content?.trim())
+        if (firstText) firstText.choices[0].delta.content = verified + '\n\n' + firstText.choices[0].delta.content
+      }
+      for (const h of held) {
+        const hc = h.choices?.[0]?.delta?.content
+        if (typeof hc === 'string') proseText += hc
+        if (hc?.trim()) prose = true
+        yield encode(h)
+      }
+      held = []
+      if (typeof delta?.content === 'string') proseText += delta.content
+      if (delta?.content?.trim()) prose = true
+      if (c?.finish_reason && (codeExecGuard || truthVerify)) {
+        if (delta?.content || delta?.reasoning_content) {
+          yield encode({ ...packet, choices: [{ ...c, finish_reason: null }] })
+        }
+        deferredTerminal = packet
+        continue
+      }
+      if (deferredTerminal && !c && packet.usage) {
+        deferredUsage = packet
+        continue
+      }
+      yield encode(packet)
+      continue
+    }
+    count += line.length
+    if (count > 4000000) {
+      reason = 'oversize tool request'
+      break
+    }
+  }
+  const reply = (delta, finish_reason = null) =>
+    encode({ ...first, choices: [{ index: 0, delta, finish_reason }] })
+  const emit = async function* (delta, finish, u) {
+    if (u) onUsage?.(u)
+    yield reply(delta)
+    yield reply({}, finish)
+    if (u) yield encode({ ...first, choices: [], usage: u })
+    yield done
+  }
+  if (!observed && !reason && (!closed || !terminal)) {
+    if (rescue) throw Error('The local model stream ended early. Check the partial response before continuing.')
+    for (const h of held) yield encode(h)
+  }
+  if (!observed && !reason) {
+    if (closed && proseText && codeExecGuard && current()) {
+      let guarded
+      try { guarded = await codeExecGuard(proseText) } catch {}
+      const gCalls = guarded?.choices?.[0]?.message?.tool_calls
+      if (
+        current() &&
+        ['tool_calls', 'stop'].includes(guarded?.choices?.[0]?.finish_reason) &&
+        gCalls?.length === 1 &&
+        !seen?.has(gCalls[0].id) &&
+        !validate(gCalls[0], tools) &&
+        permits(gCalls[0])
+      ) {
+        record?.('code_exec_guarded')
+        yield* emit({ tool_calls: [{ ...gCalls[0], index: 0 }] }, 'tool_calls', output.totals(usage, guarded.usage))
+        return
+      }
+      if (guarded?.usage) usage = output.totals(usage, guarded.usage)
+    }
+    if (closed && proseText && truthVerify) {
+      let warn = ''
+      try { warn = truthVerify(proseText) || '' } catch {}
+      if (warn) yield reply({ content: warn })
+    }
+    if (deferredTerminal) {
+      yield encode({ ...deferredTerminal, choices: [{ ...deferredTerminal.choices[0], delta: {} }] })
+    }
+    if (deferredUsage) yield encode(deferredUsage)
+    if (usage) onUsage?.(usage)
+    if (closed) yield done
+    return
+  }
+  if (!current()) throw Error('Tool request ended before dispatch.')
+  if (blocked && closed) {
+    record?.('blocked')
+    let replacement
+    if (rescue && !prose && !observed && reason !== 'token limit reached') {
+      try { replacement = await rescue() } catch {}
+      if (!current()) throw Error('The request ended before recovery.')
+    }
+    record?.(replacement?.text ? 'recovered' : 'stopped')
+    const notice = reason === 'required tool missing'
+      ? 'The model did not request the required tool. This step was not completed.'
+      : reason === 'token limit reached'
+        ? 'Reached the output token limit during reasoning. Increase Max tokens or lower Reasoning level and send "continue" to resume.'
+        : 'The model returned an invalid response. No action ran from that response. Check the earlier tool results before continuing.'
+    yield* emit({ content: replacement?.text || (prose ? '\n\n' : '') + notice },
+      'stop', output.totals(usage, replacement?.usage))
+    return
+  }
+  const calls = [...callMap.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v)
+  const call = calls[0] || null
+  // Support parallel batches for read-only tools (up to 8); if a batch mixes mutating calls, execute only the first call cleanly.
+  const allReadOnly = calls.length > 1 && calls.length <= 8 && calls.every((c) => parallelSafe.has(c.function?.name))
+  const batch = allReadOnly ? calls : call ? [call] : []
+  if (!closed || !terminal || !['tool_calls', 'stop'].includes(terminal)) reason = 'interrupted tool request'
+  else if (!batch.length) reason = 'missing tool request'
+  else {
+    for (const item of batch) {
+      if (seen?.has(item?.id)) { reason = 'replayed tool request'; break }
+      const err = validate(item, tools)
+      if (err) { reason = err; break }
+      if (replay(item)) { reason = 'duplicate file change'; break }
+      if (!permits(item)) { reason = 'unverified scope'; break }
+      if (stalled(item)) { reason = 'unchanged failed command'; break }
+    }
+  }
+  if (!reason && reuse && batch.length === 1) {
+    const prior = await reuse(batch[0])
+    if (prior) {
+      if (!current()) throw Error('Request ended before the earlier result could be used.')
+      record?.('reused')
+      const totals = output.totals(usage, prior.usage)
+      yield* emit({ content: prior.text }, 'stop', totals)
+      return
+    }
+  }
+  if (!reason) {
+    record?.('verified')
+    yield* emit({ tool_calls: batch.map((item, idx) => ({ ...item, index: idx })) }, 'tool_calls', usage)
+    return
+  }
+  record?.('blocked')
+  if (
+    retry &&
+    [
+      'invalid arguments',
+      'invalid JSON',
+      'expected an object',
+      'multiple actions',
+      'invalid parameters',
+      'interrupted tool request',
+    ].includes(reason) &&
+    tools.some((t) => t.function?.name === call?.function?.name)
+  ) {
+    let result
+    try {
+      result = await retry(call.function.name, reason)
+    } catch {}
+    const retryMsg = result?.choices?.[0]?.message
+    const retryCall = retryMsg?.tool_calls
+    if (
+      current() &&
+      result?.choices?.[0]?.finish_reason === 'tool_calls' &&
+      retryCall?.length === 1 &&
+      retryCall[0]?.function?.name === call.function.name &&
+      !seen?.has(retryCall[0].id) &&
+      !validate(retryCall[0], tools) &&
+      !replay(retryCall[0]) &&
+      !stalled(retryCall[0]) &&
+      permits(retryCall[0])
+    ) {
+      record?.('corrected')
+      const tokens = output.totals(usage, result.usage)
+      yield* emit({ tool_calls: [{ ...retryCall[0], index: 0 }] }, 'tool_calls', tokens)
+      return
+    }
+    if (
+      current() &&
+      result?.choices?.[0]?.finish_reason === 'stop' &&
+      typeof retryMsg?.content === 'string' &&
+      retryMsg.content.trim() &&
+      !output.invalid(retryMsg.content)
+    ) {
+      record?.('recovered')
+      yield* emit({ content: retryMsg.content.trim() }, 'stop', output.totals(usage, result.usage))
+      return
+    }
+    usage = output.totals(usage, result?.usage)
+  }
+  record?.('stopped')
+  if (reason === 'unchanged failed command') {
+    yield* emit({content:'The previous command failed. I stopped an identical retry before it ran. The task is incomplete. Review the command error above before continuing.'},'stop',usage)
+    return
+  }
+  if (reason === 'duplicate file change') {
+    yield* emit(
+      {
+        content:
+          'I stopped a duplicate file change. Check the last tool result and the saved file before retrying.',
+      },
+      'stop',
+      usage,
+    )
+    return
+  }
+  if (reason === 'unverified scope') {
+    yield* emit(
+      {
+        content:
+          '\n\nI couldn’t confirm this change against the selected file. This request was stopped before dispatch. Review the current text and destination.',
+      },
+      'stop',
+      usage,
+    )
+    return
+  }
+  yield* emit(
+    {
+      content:
+        '\n\nFinalCommand stopped an incomplete or conflicting tool request before it ran. Check earlier results before continuing.',
+    },
+    'stop',
+    usage,
+  )
+}
+function correction(engine, body, turn, signal, current, room) {
+  return async (name, reason) => {
+    if (
+      !turn ||
+      (turn.correctedCount || 0) >= 3 ||
+      room < 140 ||
+      !current() ||
+      turn.userDenied ||
+      turn.skippedQuestion ||
+      turn.integrationIntent?.webCancelled ||
+      signal.aborted
+    )
+      return
+    const tool = body.tools.find((t) => t.function?.name === name)
+    if (!tool) return
+    turn.correctedCount = (turn.correctedCount || 0) + 1
+    const messages = [
+      ...body.messages,
+      {
+        role: 'user',
+        content:
+          '<system-reminder>Your previous tool call (' +
+          name +
+          ') failed validation (' +
+          reason +
+          ') and did not run. Emit one valid function call matching its schema, or answer clearly in text if no tool is needed.</system-reminder>',
+      },
+    ]
+    const request = {
+      ...body,
+      tools: [tool],
+      messages,
+      tool_choice: 'auto',
+      parallel_tool_calls: false,
+      stream: false,
+      temperature: 0,
+      chat_template_kwargs: { enable_thinking: false },
+      reasoning_budget_tokens: 0,
+    }
+    delete request.stream_options
+    return engine.json('/v1/chat/completions', request, signal)
+  }
+}
+module.exports = { gate, validate, correction }

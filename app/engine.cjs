@@ -1,0 +1,683 @@
+const fs = require('fs'),
+  os = require('os'),
+  path = require('path'),
+  net = require('net'),
+  crypto = require('crypto')
+const budget = require('./context-budget.cjs')
+const plat = require('./platform-env.cjs')
+const { spawn, execFile } = require('child_process')
+const { setTimeout: wait } = require('timers/promises')
+const root = path.resolve(__dirname, '..'),
+  at = (...p) => path.join(root, ...p)
+const { active: library, profile, capabilities } = require('./model-library.cjs'),
+  { logEngine, logEvent } = require('./logger.cjs'),
+  models = library.models,
+  MiB = 1048576
+const ram = () => Math.floor(os.freemem() / MiB)
+function cleanEnv() {
+  let env = { ...process.env }
+  for (const k of Object.keys(env))
+    if (/^(LLAMA_|GGML_|HF_|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NODE_USE_ENV_PROXY)/i.test(k)) delete env[k]
+  return {
+    ...env,
+    NO_PROXY: '127.0.0.1',
+    LLAMA_CACHE: at('data', 'cache'),
+    HF_HOME: at('data', 'cache'),
+    CUDA_CACHE_PATH: at('data', 'cuda'),
+  }
+}
+const exe = (type) => plat.llamaServerBin(root, type)
+async function nvidiaInfo() {
+  if (process.platform !== 'win32' || !process.env.SystemRoot) return []
+  const smi = path.join(process.env.SystemRoot, 'System32', 'nvidia-smi.exe')
+  if (!fs.existsSync(smi)) return []
+  return new Promise((resolve) =>
+    execFile(
+      smi,
+      ['--query-gpu=name,memory.total,memory.free', '--format=csv,noheader,nounits'],
+      { windowsHide: true, timeout: 3000, env: cleanEnv() },
+      (e, out) => {
+        if (e) return resolve([])
+        resolve(
+          String(out)
+            .trim()
+            .split(/\r?\n/)
+            .map((s) => s.split(/,\s*/))
+            .filter((p) => p.length === 3 && Number.isFinite(+p[2])),
+        )
+      },
+    ),
+  )
+}
+async function devices(type) {
+  const result = await new Promise((done) =>
+    execFile(
+      exe(type),
+      ['--list-devices'],
+      { cwd: path.dirname(exe(type)), windowsHide: true, env: cleanEnv(), timeout: 9000 },
+      (err, out, msg) => done(err ? '' : out + '\n' + msg),
+    ),
+  )
+  const gpus = [...result.matchAll(/(CUDA\d+|Vulkan\d+): (.+?) \((\d+) MiB, (\d+) MiB free\)/g)].map(
+    ([, id, name, total, free]) => ({ type, id, name, total: +total, free: +free }),
+  )
+  if (type === 'cuda' && gpus.length) {
+    const matches = await nvidiaInfo()
+    for (const g of gpus) {
+      const rows = matches.filter(([name, mb]) => g.name === name && Math.abs(g.total - Number(mb)) < 32)
+      if (rows.length === 1) {
+        g.free = Math.min(g.free, Number(rows[0][2]))
+        g.source = 'NVIDIA'
+      }
+    }
+  }
+  return gpus.sort((a, b) => b.free - a.free)
+}
+function chooseVulkan(list, auto, free, battery) {
+  // Vulkan heaps on integrated devices can represent the same physical RAM as Windows.
+  // Dedicated models are preferred even when the shared heap looks larger.
+  const discrete = /GeForce|Quadro|RTX |Radeon(?:\s*\(TM\))?\s+(?:RX|Pro)\b|Intel.*Arc.*[AB]\d{3}/i
+  const byFree = (a, b) => b.free - a.free
+  const dedicated = list.filter((g) => discrete.test(g.name) && (!auto || g.free >= 1800)).sort(byFree)
+  if (dedicated.length) return dedicated[0]
+  const integrated = list
+    .filter((g) => /Radeon|Intel.*(Graphics|Iris|UHD|Arc)/i.test(g.name) && !discrete.test(g.name))
+    .sort(byFree)
+  const candidate = integrated[0]
+  if (
+    candidate &&
+    (!auto || (!battery && free >= 12500 && candidate.free >= 5200 && /Radeon/i.test(candidate.name)))
+  ) {
+    return { ...candidate, shared: true, free: Math.min(candidate.free, Math.max(0, free - 4500)) }
+  }
+  if (!auto) return list[0]
+}
+function available() {
+  return models.filter(library.present)
+}
+const valid = (x, arr, d) => (arr.includes(x) ? x : d)
+function plan(h, o, files = available()) {
+  const t = h.totalRam,
+    free = h.freeRam,
+    eco = h.battery && o.eco !== false
+  let gpu = h.gpu,
+    space = gpu?.free || 0
+  if (space < 1800 && o.backend === 'auto') gpu = null
+  if (!gpu) space = 0
+  let ctx = valid(
+    o.ctx,
+    [4096, 8192, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 196608, 262144],
+    eco || (!gpu && free < 10000) || (space < 5500 && free < 6500) ? 4096 : 8192,
+  )
+  const totalGpuFree = h.totalGpuFree || space
+  const multiGpu = Array.isArray(h.gpus) && h.gpus.filter((g) => !g.shared && !g.unified && g.free >= 2000).length > 1
+  const margin = valid(
+    o.margin,
+    [512, 768, 1024, 1536, 2048],
+    space > 15000 ? 1536 : space > 9800 ? 1024 : space < 6500 ? 512 : 768,
+  )
+  const approved = files.filter((m) => profile(m))
+  const allOrdered = files.slice().sort((a, b) => a.size - b.size)
+  const ordered = (approved.length ? approved : files).slice().sort((a, b) => a.size - b.size)
+  const manual = !!o.quant && o.quant !== 'auto'
+  const effectiveSpace = multiGpu ? totalGpuFree : space
+  const allFits = allOrdered.filter((m) => m.size / MiB + margin + Math.ceil(ctx / 32) <= effectiveSpace)
+  const high = !!gpu && !gpu.shared && free >= 6200 && !eco && effectiveSpace >= 7450 + margin + Math.ceil(ctx / 32)
+  // Auto model selection across ALL hardware tiers:
+  // - High-VRAM (>=14 GB): pick largest fitting GGUF (supports user-dropped 14B/32B/70B models).
+  // - Tight/low-RAM or low-VRAM (<6.5 GB): pick smallest fitting GGUF (e.g. 1.5B/3B/4B/Q4) so weak laptops run smoothly.
+  // - Mid-range (8-12 GB): prefer verified profile that fits cleanly.
+  const model = manual
+    ? files.find((m) => m.id === o.quant)
+    : !eco && gpu && !gpu.shared && free >= 6200 && effectiveSpace >= 14000 && allFits.length
+      ? allFits.at(-1)
+      : (!gpu && free < 7500) || (gpu && effectiveSpace < 6500)
+        ? allOrdered[0]
+        : approved.length
+          ? high
+            ? ordered.at(-1)
+            : ordered[0]
+          : !eco && gpu && !gpu.shared && free >= 6200 && allFits.length
+            ? allFits.at(-1)
+            : ordered[0]
+  if (!model && manual) throw Error('Selected file is missing or incomplete. Use Auto or verify model files.')
+  if (!model)
+    throw Error(
+      library.error ||
+        'Model files are missing or incomplete. Open Local model settings, then Manage models.',
+    )
+  const caps = capabilities(model)
+  const knownModel = !!profile(model) || !!(caps && caps.arch && caps.ctxTrain >= 8192)
+  const useMultiGpu = multiGpu && gpu && !gpu.shared && !gpu.unified && model.size / MiB + margin + 1024 > space && model.size / MiB + margin <= totalGpuFree
+  const tuning = plat.tuneForHardware(h, model.size / MiB, useMultiGpu ? totalGpuFree : space, root)
+  if (!knownModel) ctx = Math.min(ctx, 8192)
+  else if (o.autoContext)
+    ctx = contextFor(useMultiGpu ? { ...h, gpu: { ...gpu, free: totalGpuFree } } : h, model, margin, o.vision, tuning.kvType)
+  if (caps?.ctxTrain > 0) ctx = Math.min(ctx, caps.ctxTrain)
+  const cap = Math.max(1, Math.min(16, Math.floor(h.logical / 2)))
+  const threads =
+    Number.isInteger(o.threads) && o.threads > 0
+      ? Math.min(o.threads, h.logical, 32)
+      : Math.max(1, Math.min(eco ? 4 : 16, Math.floor(cap * 0.85) || 1))
+  const reason =
+    o.quant !== 'auto'
+      ? 'Manual choice'
+      : eco
+        ? 'Battery saver'
+        : useMultiGpu
+          ? 'Multi-GPU auto-split'
+          : gpu?.unified
+            ? 'Apple Silicon unified memory'
+            : high
+              ? files.length > 1
+                ? 'Room for higher precision'
+                : 'Device memory available'
+              : free < 6200
+                ? 'Conserving system memory'
+                : gpu
+                  ? 'Conserving GPU memory'
+                  : 'Conserving system memory'
+  // Proportional memory check: never reject a 6-8 GB laptop running a small 1.5B-4B GGUF,
+  // and use accurate KV density for hybrid (Qwen3.5) vs standard dense models on unified Metal memory.
+  const isHybridModel = !!profile(model) || !!caps?.isQwen35
+  const kvDiv = isHybridModel
+    ? (tuning.kvType === 'q4_0' ? 68 : 44)
+    : (tuning.kvType === 'q4_0' ? 36 : 24)
+  const kvRam = !gpu || gpu.shared || gpu.unified ? ctx / kvDiv : 0
+  const modelRamNeed = gpu?.unified
+    ? Math.max(0, model.size / MiB - 250)
+    : Math.max(0, model.size / MiB - 450 - Math.max(0, effectiveSpace - margin))
+  const required = modelRamNeed + kvRam + (free < 5000 ? 400 : 650)
+  const minTotalRam = Math.max(3200, Math.floor(model.size / MiB + 1200))
+  if (
+    (gpu?.shared && free < model.size / MiB + 2600 + ctx / kvDiv) ||
+    (!gpu && t < minTotalRam) ||
+    free < 1200 ||
+    (!gpu?.unified && required > free + 550) ||
+    (gpu?.unified && model.size / MiB + kvRam > effectiveSpace + 768)
+  )
+    throw Error(
+      'Low free memory for this model (' +
+        Math.round(model.size / MiB) +
+        ' MiB). Close unused apps or pick a smaller GGUF (e.g. 3B-4B Q4).',
+    )
+  return {
+    backend: gpu?.type || 'cpu',
+    device: useMultiGpu || gpu?.type === 'metal' ? null : gpu?.id,
+    multiGpu: useMultiGpu,
+    unified: !!gpu?.unified,
+    tier: tuning.tier,
+    kvType: tuning.kvType,
+    allowSpec: tuning.allowSpec,
+    diskCacheCapMiB: tuning.diskCacheCapMiB,
+    quant: model.id,
+    model,
+    ctx,
+    margin,
+    threads,
+    cacheRam: tuning.cacheRam,
+    batch: tuning.batch,
+    ubatch: tuning.ubatch,
+    reason,
+    eco,
+  }
+}
+function contextFor(h, model, margin = 768, vision = false, kvType = 'q8_0') {
+  if (!h.gpu || h.gpu.free < 1800) {
+    return h.freeRam >= 10000 && !h.battery ? 8192 : 4096
+  }
+  if (h.gpu.shared) return h.freeRam >= 12000 && !h.battery ? 16384 : 8192
+  const caps = model ? capabilities(model) : null
+  const isHybrid = !!profile(model) || !!caps?.isQwen35
+  const fullBudget = isHybrid || !!(caps && caps.arch && caps.ctxTrain >= 8192)
+  const maxCtx = caps?.ctxTrain > 0 ? Math.min(budget.ceiling, caps.ctxTrain) : budget.ceiling
+  if (h.battery) return Math.min(maxCtx, h.gpu.free >= 8000 ? 16384 : 8192)
+  if (!fullBudget || vision) return Math.min(maxCtx, h.gpu.free >= 8000 ? 32768 : 8192)
+  const raw = budget.initial(h.gpu.free, model ? model.size / MiB : 6000, margin, { isHybrid, maxCtx, kvType })
+  return Math.min(raw, maxCtx)
+}
+function freePort() {
+  return new Promise((ok, bad) => {
+    let s = net.createServer()
+    s.on('error', bad)
+    s.listen(0, '127.0.0.1', () => {
+      const n = s.address().port
+      s.close(() => ok(n))
+    })
+  })
+}
+class Engine {
+  constructor(send, onBattery) {
+    this.send = send
+    this.onBattery = onBattery
+    this.ver = 0
+    this.retiring = new Set()
+    this.state = { phase: 'Unloaded' }
+    this.last = Date.now()
+    this.lastPulse = 0
+    this.idle = 10
+    this.timer = setInterval(() => {
+      if (this.proc && this.state.loaded && Date.now() - this.lastPulse >= 30000) {
+        this.lastPulse = Date.now()
+        void this.pulse().catch(() => {})
+      }
+      if (
+        !this.busy &&
+        this.proc &&
+        this.state.phase === 'Ready' &&
+        this.idle &&
+        Date.now() - this.last > this.idle * 60000
+      )
+        this.stop('Idle')
+    }, 5000)
+    this.timer.unref()
+  }
+  status(phase, extra = {}) {
+    this.state = { ...this.state, phase, ...extra }
+    this.send('state', this.state)
+  }
+
+  async sampleMemory() {
+    const gpu = this.state.hardware?.gpu
+    if (!gpu || gpu.type !== 'cuda') return
+    const rows = (await nvidiaInfo()).filter(
+      ([name, total]) => name === gpu.name && Math.abs(gpu.total - Number(total)) < 32,
+    )
+    if (rows.length === 1) return Number(rows[0][2])
+  }
+  async pulse() {
+    if (
+      this.polling ||
+      !this.state.loaded ||
+      !this.proc ||
+      this.state.backend !== 'cuda' ||
+      !this.adaptive ||
+      this.state.vision ||
+      this.state.phase !== 'Ready'
+    )
+      return
+    const version = this.ver
+    this.polling = true
+    try {
+      const free = await this.sampleMemory()
+      if (version !== this.ver || !this.state.loaded || !Number.isFinite(free)) return
+      const pending = this.busy
+        ? this.trend
+        : budget.next(
+            this.state,
+            free,
+            Date.now() - this.readyAt,
+            this.trend,
+            this.onBattery() || ram() < 8500,
+          )
+      this.trend = pending
+      const resize = pending.capacity || null
+      if (this.state.resize !== resize || Math.abs((this.state.liveFree ?? -10000) - free) >= 64)
+        this.status(this.state.phase, { liveFree: free, resize })
+    } finally {
+      this.polling = false
+    }
+  }
+  async scan(o) {
+    let backend = valid(o.backend, ['cpu', 'cuda', 'vulkan', 'metal'], 'auto'),
+      gpu,
+      gpus = []
+    const totalRam = Math.floor(os.totalmem() / MiB)
+    const freeRam = ram()
+    if (plat.isMac && (backend === 'metal' || backend === 'auto')) {
+      const mGpu = plat.appleUnifiedGpu(totalRam, freeRam)
+      if (mGpu && fs.existsSync(exe('metal'))) {
+        gpu = mGpu
+        gpus = [mGpu]
+      }
+    }
+    if (!gpu && !plat.isMac && (backend === 'cuda' || backend === 'auto') && fs.existsSync(exe('cuda'))) {
+      gpus = await devices('cuda')
+      gpu = gpus[0]
+    }
+    if (!gpu && (backend === 'vulkan' || (!gpu && backend === 'auto')) && fs.existsSync(exe('vulkan'))) {
+      gpus = await devices('vulkan')
+      gpu = chooseVulkan(gpus, backend === 'auto', freeRam, this.onBattery())
+    }
+    if (!gpu && ['cuda', 'vulkan', 'metal'].includes(backend))
+      throw Error('Selected GPU backend is unavailable. Choose Auto or CPU.')
+    const discreteGpus = gpus.filter((g) => !g.shared && g.free >= 1800)
+    const totalGpuFree = discreteGpus.reduce((sum, g) => sum + g.free, 0) || gpu?.free || 0
+    return {
+      cpu: os.cpus()[0]?.model.trim(),
+      logical: os.availableParallelism(),
+      totalRam,
+      freeRam,
+      battery: this.onBattery(),
+      gpu,
+      gpus: discreteGpus,
+      totalGpuFree,
+    }
+  }
+  retire() {
+    const p = this.proc
+    this.proc = null
+    if (!p || p.exitCode != null || p.signalCode != null || !p.pid) return
+    this.retiring.add(p)
+    p.once('exit', () => this.retiring.delete(p))
+    p.once('close', () => this.retiring.delete(p))
+    p.kill()
+  }
+  async drain(v) {
+    for (let n = 0; this.retiring.size > 0; n++) {
+      if (v !== this.ver) throw Error('Stopped')
+      if (n >= 150) throw Error('Waiting for the previous model to close. Use Recheck after it exits.')
+      await wait(60)
+    }
+  }
+  stop(phase = 'Unloaded') {
+    this.ver++
+    this.op?.abort()
+    this.op = null
+    this.retire()
+    this.key = null
+    this.loading = null
+    this.status(phase, { error: null, loaded: false, layers: null, quant: null, reason: null, ctx: null })
+  }
+  async load(o) {
+    if (Number.isInteger(o.idle)) this.idle = o.idle
+    if (this.loading) {
+      await this.loading
+      if (!o.vision || this.state.vision) return
+    }
+    if (
+      this.proc &&
+      this.state.loaded &&
+      this.state.resize &&
+      this.state.resize < this.state.ctx &&
+      (this.state.liveFree ?? 9999) < 400 &&
+      o.allowResize &&
+      !o.vision &&
+      !this.loading
+    ) {
+      // Only retire and resize a warm worker on genuine VRAM pressure, preserving KV cache otherwise.
+      o = { ...o, resize: { model: this.state.quant, target: this.state.resize, prior: this.state.ctx } }
+      this.stop('Adjusting context')
+    }
+    if (this.proc && this.state.loaded) {
+      if (!o.vision || this.state.vision) return
+      if (ram() < 2600)
+        throw Error('Image processing needs more free system memory. Close an unused app and retry.')
+      this.stop('Preparing vision')
+    }
+    const v = ++this.ver
+    this.loading = this.start(v, o)
+      .catch((err) => {
+        if (v === this.ver) {
+          this.retire()
+          this.status('Check setup', { error: err.message, loaded: false })
+        }
+        throw err
+      })
+      .finally(() => {
+        if (v === this.ver) this.loading = null
+      })
+    return this.loading
+  }
+  async start(v, o) {
+    if (this.retiring.size) {
+      await this.drain(v)
+      await wait(480)
+    }
+    if (v !== this.ver) throw Error('Stopped')
+    this.state = {}
+    this.status('Checking hardware')
+    const h = await this.scan(o)
+    if (v !== this.ver) throw Error('Stopped')
+    this.status('Selecting model', { hardware: h })
+    const first = plan(h, o),
+      options = [first]
+    if (o.resize?.model === first.quant && o.resize.target < o.resize.prior)
+      first.ctx = Math.min(first.ctx, o.resize.target)
+    if (o.autoContext && first.device && first.ctx > 32768)
+      options.push({ ...first, ctx: 32768, reason: 'Retry with less context' })
+    if (o.backend === 'auto' && first.device) {
+      if (o.quant === 'auto') {
+        const smaller = available()
+          .filter((m) => !!profile(m) === !!profile(first.model) && m.size < first.model.size)
+          .sort((a, b) => a.size - b.size)[0]
+        if (smaller)
+          options.push({
+            ...first,
+            quant: smaller.id,
+            ctx: Math.min(first.ctx, 32768),
+            model: smaller,
+            reason: 'GPU retry with smaller model',
+          })
+      }
+      options.push(null)
+    }
+    let fail = ''
+    for (let choice of options) {
+      if (v !== this.ver) throw Error('Stopped')
+      if (choice === null) {
+        try {
+          choice = {
+            ...plan({ ...h, freeRam: ram(), gpu: null }, o),
+            reason: 'GPU load failed · CPU fallback',
+          }
+        } catch (e) {
+          throw Error(fail + ' ' + e.message)
+        }
+      }
+      if (!choice.model) continue
+      if (o.vision && !profile(choice.model))
+        throw Error('This model has no verified vision projector. Use text or switch models.')
+      choice.vision = !!o.vision
+      if (choice.vision && ram() < 2600)
+        throw Error('Close an unused app to free memory for image processing.')
+      this.status('Loading ' + library.label(choice.quant), {
+        ...choice,
+        loaded: false,
+        error: null,
+      })
+      try {
+        try {
+          await this.boot(v, choice)
+        } catch (specErr) {
+          if (v !== this.ver || (choice.noSpec && choice.noDiskCache) || !choice.device) throw specErr
+          logEvent('engine_spec_fallback', { model: choice.model.name, error: specErr.message })
+          this.retire()
+          await this.drain(v)
+          await wait(450)
+          await this.boot(v, { ...choice, noSpec: true, noDiskCache: true })
+        }
+        if (v !== this.ver) throw Error('Stopped')
+        this.last = Date.now()
+        this.trend = {}
+        this.readyAt = Date.now()
+        this.adaptive = !!o.autoContext
+        this.status('Ready', { loaded: true, liveFree: null, resize: null })
+        void this.pulse().catch(() => {})
+        return
+      } catch (e) {
+        if (v !== this.ver) throw Error('Stopped')
+        fail = e.message
+        this.retire()
+        await this.drain(v)
+        await wait(900)
+      }
+    }
+    throw Error(fail || 'Could not load a model.')
+  }
+  async boot(v, c) {
+    if (this.retiring.size || this.proc) throw Error('The previous model is still closing.')
+    const port = await freePort()
+    if (v !== this.ver) throw Error('Stopped')
+    this.url = 'http://127.0.0.1:' + port
+    this.key = crypto.randomBytes(32).toString('hex')
+    const caps = capabilities(c.model)
+    const cleanTemplate = at('app', 'templates', 'qwen35-clean.jinja')
+    const useCleanQwen35 =
+      fs.existsSync(cleanTemplate) && (!!profile(c.model) || !!caps?.hasQwythosTemplate || !!caps?.isQwen35)
+    const hasGpuExec = !!(c.device || c.multiGpu || c.backend === 'metal')
+    const specType = !c.noSpec && hasGpuExec && c.allowSpec !== false ? (caps?.hasMtp ? 'draft-mtp' : 'ngram-cache') : ''
+    const kvCacheDir = at('data', 'cache', 'kv')
+    const diskCap = Number(c.diskCacheCapMiB ?? 4096)
+    let useDiskCache = !c.noDiskCache && (c.cacheRam ?? 4096) > 0 && diskCap >= 512
+    if (useDiskCache) {
+      try {
+        fs.mkdirSync(kvCacheDir, { recursive: true })
+      } catch {
+        useDiskCache = false
+      }
+    }
+    const kvType = c.kvType || 'q8_0'
+    const args = [
+      '-m',
+      at('models', c.model.name),
+      '--alias',
+      'FinalCommand',
+      '--host',
+      '127.0.0.1',
+      '--port',
+      port,
+      '--offline',
+      '--no-ui',
+      ...(c.vision
+        ? ['--mmproj', require('./vision.cjs').location, '--no-mmproj-offload', '--image-max-tokens', 1024]
+        : ['--no-mmproj']),
+      ...(useCleanQwen35 ? ['--chat-template-file', cleanTemplate] : []),
+      ...(useCleanQwen35 || caps?.hasThink ? ['--reasoning-format', 'deepseek'] : []),
+      ...((c.cacheRam ?? 4096) > 0 ? ['--cache-idle-slots', '--cache-ram', c.cacheRam ?? 4096] : ['--cache-ram', 0]),
+      ...(useDiskCache
+        ? ['--cache-disk', kvCacheDir, '--cache-disk-max-size', diskCap, '--cache-disk-min-tokens', 1024]
+        : []),
+      '--ctx-checkpoints',
+      c.ctx <= 8192 ? 8 : 16,
+      '-np',
+      1,
+      '-t',
+      c.threads,
+      '-c',
+      c.ctx,
+      '-b',
+      c.batch || 2048,
+      '-ub',
+      c.ubatch || 512,
+      ...(hasGpuExec ? ['-fa', 'on', '-ctk', kvType, '-ctv', kvType] : []),
+      ...(specType ? ['--spec-type', specType] : []),
+      '--fit-target',
+      c.margin,
+      ...(c.backend === 'metal' ? ['-ngl', 99] : c.device ? ['--device', c.device] : c.multiGpu ? [] : ['-ngl', 0]),
+      '-lv',
+      3,
+    ]
+    logEvent('engine_boot', {
+      model: c.model.name,
+      backend: c.backend,
+      tier: c.tier || 'standard',
+      device: c.device || (c.backend === 'metal' ? 'metal' : c.multiGpu ? 'multi-gpu' : 'cpu'),
+      ctx: c.ctx,
+      kvType,
+      cacheRam: c.cacheRam ?? 4096,
+      batch: c.batch || 2048,
+      specType: specType || 'none',
+      diskCache: useDiskCache,
+      cleanTemplate: useCleanQwen35,
+    })
+    const proc = (this.proc = spawn(exe(c.backend), args.map(String), {
+      cwd: path.dirname(exe(c.backend)),
+      windowsHide: true,
+      env: { ...cleanEnv(), LLAMA_API_KEY: this.key },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }))
+    let fail = '',
+      info = ''
+    proc.on('error', (e) => {
+      fail = e.message
+      logEvent('engine_error', { error: e.message })
+    })
+    proc.on('exit', (code) => {
+      fail = 'Engine exited (' + code + ').'
+      logEvent('engine_exit', { code })
+      if (this.proc === proc && v === this.ver && this.state.loaded) {
+        this.proc = null
+        this.status('Check setup', { loaded: false, error: fail + ' Recheck memory and reload.' })
+      }
+    })
+    function collect(d) {
+      const s = d.toString()
+      logEngine(s)
+      if (info.length < 160000) info += s
+    }
+    proc.stderr.on('data', collect)
+    proc.stdout.on('data', collect)
+    const started = Date.now()
+    for (let i = 0; i < 550; i++) {
+      if (Date.now() - started > 150000) break
+      if (v !== this.ver) throw Error('Stopped')
+      if (fail) break
+      try {
+        const r = await fetch(this.url + '/health', { signal: AbortSignal.timeout(1000) })
+        if (!r.ok) {
+          await r.body?.cancel()
+          await wait(450)
+          continue
+        }
+        if ((await r.json()).status === 'ok') {
+          const check = await fetch(this.url + '/v1/models', { signal: AbortSignal.timeout(3000) })
+          await check.body?.cancel()
+          if (check.status !== 401) {
+            fail = 'Local access key check failed.'
+            break
+          }
+          const served = await this.json('/v1/models', null, AbortSignal.timeout(3000))
+          const trained = Number(served?.data?.[0]?.meta?.n_ctx_train)
+          if (Number.isInteger(trained) && trained > 0) this.state.ctx = Math.min(trained, c.ctx)
+          const match = info.match(/offloaded (\d+\/\d+) layers/i)
+          this.state.layers = match?.[1] || null
+          const slots = await this.json('/props', null, AbortSignal.timeout(2000)).catch(() => null)
+          const allocated = Number(slots?.default_generation_settings?.n_ctx)
+          if (Number.isInteger(allocated) && allocated > 0)
+            this.state.ctx = Math.min(allocated, this.state.ctx)
+          this.state.specType = specType || 'none'
+          this.state.capabilities = caps
+          logEvent('engine_ready', {
+            model: c.model.name,
+            ctx: this.state.ctx,
+            layers: this.state.layers,
+            specType: this.state.specType,
+          })
+          // Keep streaming engine stderr/stdout to logs/engine.log instead of detaching.
+          const streamLog = (d) => logEngine(d)
+          proc.stderr.off('data', collect)
+          proc.stdout.off('data', collect)
+          proc.stderr.on('data', streamLog)
+          proc.stdout.on('data', streamLog)
+          return
+        }
+      } catch {}
+      await wait(250)
+    }
+    const why = info
+      .split('\n')
+      .filter((x) => /error|failed|invalid argument|cannot|out of memory/i.test(x))
+      .slice(-2)
+      .join(' ')
+      .slice(-350)
+    throw Error((fail || 'Model startup timed out.') + ' ' + why)
+  }
+  async json(route, data, signal) {
+    const res = await fetch(this.url + route, {
+      method: data ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + this.key },
+      body: data ? JSON.stringify(data) : undefined,
+      signal,
+    })
+    if (!res.ok)
+      throw Error(
+        'Engine request failed (' +
+          res.status +
+          '). ' +
+          (await res.json().catch(() => ({}))).error?.message?.slice(0, 250),
+      )
+    return res.json()
+  }
+}
+module.exports = { chooseVulkan, Engine, contextFor, plan, available, at, ram, models }

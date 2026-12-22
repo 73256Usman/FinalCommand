@@ -1,0 +1,681 @@
+PASS  Both expected model sizes present
+PASS  Free desktop GPU
+PASS  Busy GPU
+PASS  Low desktop system memory
+PASS  Laptop on battery
+PASS  Battery saving override
+PASS  Two logical cores
+PASS  Thread count bounded
+PASS  No GPU detected
+PASS  Nearly full GPU
+PASS  Vulkan selection
+PASS  Manual context
+PASS  Invalid context fallback
+PASS  VRAM reserve
+PASS  Memory exhaustion blocked
+PASS  Both files absent
+PASS  One file absent in Auto
+PASS  Missing manual selection explained
+PASS  Reject file reference #18
+PASS  Reject http reference #19
+PASS  Reject https reference #20
+PASS  Reject https reference #21
+PASS  Reject https reference #22
+PASS  Reject https reference #23
+PASS  Reject https reference #24
+PASS  Reject invalid reference #25
+PASS  Page fragments omitted
+PASS  Desktop context
+PASS  Reduced memory budget {"battery":true}
+PASS  Reduced memory budget {"freeRam":7400}
+PASS  Reduced memory budget {"gpu":null}
+PASS  Reduced memory budget {"gpu":{"free":3200}}
+32 component checks passed.
+PASS  Direct response for Hello
+PASS  Direct response for Remember my tag
+PASS  Direct response for Explain a security policy
+PASS  Direct response for What was my tag?
+PASS  Direct response for Give a short explanation of timestamps
+PASS  Work tools for read_file sample.txt
+PASS  Work tools for Create a file called A.md
+PASS  Work tools for Review the attached log
+PASS  Work tools for Build a parser
+PASS  Chat only override
+PASS  Work mode enabled
+PASS  Stop repeated tool requests
+PASS  Stop after 24 tool calls
+PASS  32K auto profile 14500 / 9500 / false
+PASS  32K auto profile 14500 / 7800 / false
+PASS  32K auto profile 14200 / 9900 / true
+PASS  32K auto profile 5300 / 9700 / false
+PASS  32K auto profile 11500 / 0 / false
+PASS  Low memory stops a simulated fallback before the CPU worker starts
+PASS  Device failure recovery through smaller model then CPU
+PASS  Rebase portable projects on drive letter change
+PASS  Keep external project unchanged
+PASS  Restart is idempotent
+PASS  Reject missing local key
+PASS  Reject cross-origin access
+PASS  Reject unknown routes
+PASS  Key absent from provider patch
+PASS  No inherited cloud credentials
+PASS  Translate model, cap output, preserve tools level 0
+PASS  Reasoning budget level 0
+PASS  Translate model, cap output, preserve tools level 1
+PASS  Reasoning budget level 1
+PASS  Translate model, cap output, preserve tools level 2
+PASS  Reasoning budget level 2
+PASS  Translate model, cap output, preserve tools level 3
+PASS  Reasoning budget level 3
+PASS  Release generation lock
+37 integration checks passed.
+PASS  Move project index and preserve original
+PASS  Rebase recovery file
+PASS  Reject a second tool request inside a file before execution
+PASS  Allow ordinary XML and markup inside file content
+PASS  Do not count retried input twice
+PASS  Stop repeated tool calls across compactions and reordered arguments
+PASS  New turn can read previously accessed evidence
+PASS  Bound the per-turn call count across history changes
+PASS  Request one tool action at a time
+PASS  Refresh cached workspace after rename
+PASS  A damaged new index cannot silently return the previous project
+PASS  Reopen a restored workspace index
+PASS  Moved session reads current project folder
+PASS  Unrelated folders retain original path
+PASS  Bounded repeated input retains explicit notes and source evidence
+PASS  Checkpoints distinguish identically named files
+PASS  Edit removes the obsolete observation without losing a sibling file
+PASS  A later check from a new drive letter supersedes the same file
+PASS  A denied edit never records a change
+PASS  Write receipt requests a fresh read
+PASS  Keep a bounded public source excerpt without query details
+PASS  Long common path suffixes retain distinct records
+PASS  Never settle an active pending tool from history
+PASS  An interrupted write has an unknown result on the next turn
+PASS  A replay cannot duplicate a result or consume the new request
+PASS  Reconcile outgoing Work requests without overwriting the archive
+PASS  Checkpoint truncation keeps UTF-16 characters intact
+PASS  Missing generated summary uses exact excerpts
+PASS  Preserve short facts through 15 consecutive checkpoints without unbounded growth
+PASS  Checkpoint and current request have separate roles
+PASS  Unmarked context cannot create memories
+PASS  Chat pin stays out of other conversations, even in the same project
+PASS  Chat pins return from disk after restart
+PASS  Persisted memory available across projects
+PASS  Local notes unique to the active project
+PASS  Reject obvious secrets from automatic notes
+PASS  Pause saved memory
+PASS  Delete personal and project memory
+PASS  Chat has zero tools even for explicit tool prompts
+PASS  Explicit calculator request with digits selects tool
+PASS  Allow final reply after a tool result
+PASS  Local MCP sha256
+PASS  Local MCP utc
+PASS  Local MCP json_check
+PASS  Local MCP jsonl_check
+PASS  Local MCP frequencies
+PASS  Local MCP text_stats
+PASS  Local MCP log_counts
+PASS  Local MCP redact
+PASS  Malformed JSON gives explicit error
+PASS  Vision projector present and correct length
+PASS  Only inline image attachments accepted
+PASS  Backup includes session, preferences if present, project notes, map and index
+PASS  Reopen copy, check every hash and exclude unrelated files
+PASS  Foreground approval chimes without a desktop banner
+PASS  Suppress duplicate approval chime
+PASS  Taskbar fallback when desktop banners unavailable
+PASS  Notification master switch
+PASS  A worker being stopped remains tracked
+PASS  Confirmed worker exit before model handoff
+PASS  No initial project index
+PASS  Source retrieval includes the correct file and line range
+PASS  Skip excluded folders, sensitive file names and matching sensitive lines
+PASS  Search stays inside a single project
+PASS  Code map lists JavaScript and Python declarations with line numbers
+PASS  Filter the code map
+PASS  Punctuation and query characters are not SQL
+PASS  Automatic Work lookup is opt-in
+PASS  Cited source included only in enabled project
+PASS  Replace stale index entries
+PASS  Remove results for deleted documents
+PASS  Clear the index and its automatic lookup flag without losing originals
+PASS  Explicit read-only request filters mutation schemas
+PASS  Structured single-file proposals require Work and the write tool
+PASS  Single-file proposals use the existing harness tool path
+PASS  Truncated, compound or empty proposals never dispatch
+PASS  Word round trip includes title, heading, raw text, ampersand, dollar sign and list item
+PASS  Search inside a real Word body and cite its paragraphs
+PASS  Keep generated export names local and Windows-compatible
+PASS  Reject broken DOCX, DTD declarations and empty titles
+PASS  Name check includes only existing project-root files
+PASS  Warn on failed read instead of relying on an old result
+PASS  Handle multipart summaries and keep the user request after reminders
+PASS  Structured write accepts desktop multipart messages
+PASS  Prefer discrete Radeon to a larger shared heap
+PASS  High-memory dedicated Radeon profile can select Sentinel
+PASS  Use a smaller model and context for integrated Radeon
+PASS  Bypass shared GPU with tight system memory or battery
+PASS  No drivers leads to CPU planning
+PASS  Select a workstation Radeon
+PASS  An explicit file read cannot use a directory listing
+PASS  Multi-step file tasks retain write capability under the selected policy
+PASS  Follow-up to a forced read can return a normal answer
+93 regression checks passed.
+PASS  Plain GitHub.com HTTPS input
+PASS  No credential URLs, traversal, devices or extra hosts
+PASS  Branch input validation
+PASS  Sensitive, partially staged, conflicted and renamed paths are disabled
+PASS  Host credentials excluded from child environment overrides
+PASS  Project without Git
+PASS  Empty main branch
+PASS  Stale chat refused
+PASS  Busy session refuses changes
+PASS  Local status and file screening
+PASS  Disabled file cannot be selected
+PASS  Read untracked text diff with literal brackets
+PASS  Draft changed after review
+PASS  Cancelled commit leaves HEAD untouched
+PASS  Only selected file committed
+PASS  Unrelated staged changes preserved
+PASS  Create separate review branch
+PASS  Dirty branch switch blocked
+PASS  Branch switch restores correct working copy
+PASS  Single HTTPS origin linked
+PASS  Existing origin preserved
+PASS  Separate push URL refused
+PASS  New branch review covers full history
+PASS  Cancelled push creates no branch
+PASS  Account change blocks push
+PASS  Confirmed push matches exact reviewed commit on isolated bare remote
+PASS  Up-to-date push is empty
+PASS  PR action opens review URL only
+PASS  Newer remote branch is protected
+PASS  Fast-forward pull of independent edit
+PASS  Existing branch shows just one unpublished commit
+PASS  Stale remote preview cannot publish
+PASS  Repeated reviewed push and file deletion verified
+PASS  Clone destination must stay under Projects
+PASS  Clone cannot overwrite an existing folder
+PASS  Signed out is distinct from verification failure
+PASS  Only the expected browser code is displayed
+PASS  Cancelling clears temporary sign-in state
+PASS  Live plugin and tool badges contain no credential data
+PASS  Disabled integrations disappear
+PASS  Changed Windows device and different user start separate profiles
+PASS  Managed records protected on disk or session only
+PASS  Same profile can restore its managed record
+43 Git and device checks passed.
+PASS  51 distinct native Work definitions match the declared tool list
+PASS  Native search name remains unique
+PASS  Registered inventory is counted once per name
+PASS  Lab tools are only one part of the live inventory
+PASS  Specific third-party inventory questions go to the model
+PASS  A missing registry is never replaced by a fixed count
+PASS  Keep multiple tasks separate from inventory shortcuts
+PASS  read_document available for a direct request
+PASS  inspect_table available for a direct request
+PASS  check_python available for a direct request
+PASS  review_skill available for a direct request
+PASS  transcribe_audio available for a direct request
+PASS  project_lookup available for a direct request
+PASS  github_account available for a direct request
+PASS  github_account available for a direct request
+PASS  integration_status available for a direct request
+PASS  control_app available for a direct request
+PASS  control_app available for a direct request
+PASS  open_browser available for a direct request
+PASS  browse_page available for a direct request
+PASS  github_repository available for a direct request
+PASS  download_app available for a direct request
+PASS  search_sources available for a direct request
+PASS  browse_page available for a direct request
+PASS  search_sources available for a direct request
+PASS  compose_email available for a direct request
+PASS  Repository retrieval precedes local file requests
+PASS  File tools remain available after retrieval
+PASS  Chat excludes all executable tools
+PASS  An explanation does not initiate account access
+PASS  Negative sign-in instruction respected
+PASS  Local search does not imply web search
+PASS  Verified account result returned to Work
+PASS  Status check cannot start browser sign-in
+PASS  Explicit sign-in opens the desktop authorization flow
+PASS  Offline status remains unverified
+PASS  Repository picker opens without returning private repository names
+PASS  Push request routes to review only
+PASS  Decline email handoff
+PASS  No browser on rejected action
+PASS  Gmail draft encoding and recipient containment
+PASS  Outlook and default mail drafts
+PASS  Substituted recipient refused
+PASS  Browser refuses localhost
+PASS  Browser must match requested URL
+PASS  Approved browser handoff to a test double
+PASS  Package substitution rejected
+PASS  No download without approval
+PASS  Declined web request sends no query
+PASS  Cross-repository reads require an explicit name
+PASS  Repository reader rejects traversal
+PASS  Model change deferred until reply ends
+PASS  Explicit reasoning preference updated
+PASS  Substituted setting refused
+PASS  No permission elevation through controls
+PASS  Work action cancelled when chat changes
+PASS  Unique public links only, resolved against the current page
+PASS  Skip script and form contents
+PASS  A named link is resolved and approved separately
+PASS  An observed link and a later page section
+PASS  Find on a cached page without a second network request
+PASS  Invalid page section
+PASS  Guessed paths are refused
+PASS  Links expire with the turn
+PASS  Negative request
+PASS  Declined read
+PASS  No retry after cancellation
+PASS  Unavailable link label reported
+PASS  Declined redirect
+PASS  Redirect review stops the turn
+PASS  Open an observed search result
+PASS  External browser stays available
+PASS  Spelling corrections leave the requested URL and original message intact
+PASS  Search with transposed letters
+PASS  A request for guidance runs no tools
+PASS  A hypothetical account question is informational
+PASS  No execution for explanation only
+PASS  Keep tools for actionable project questions
+PASS  Never guess the target for a comparison
+PASS  Follow-up uses a verified link from the preceding tool
+PASS  Unrelated tools cannot supply web links
+PASS  Declined follow-up stays local
+PASS  Duplicate labels require clarification
+PASS  Second result resolves in the current chat
+PASS  Summary length follows the chosen style
+PASS  No evidence means no generated summary
+PASS  Canceled read has a clear status
+PASS  Deduplicate a web answer and append the verified citation once
+PASS  Hide malformed template output
+PASS  A direct URL produces a reader call only
+PASS  Detect unsupported totals in a short summary
+PASS  Accept number words supported by the source
+PASS  Use matching evidence instead of a questionable total
+PASS  Do not cap requested reports as page summaries
+PASS  Stream boundaries preserve UTF-8 and isolate reasoning
+PASS  One paragraph and one source after a repeated stream
+PASS  A routine Standard page answer respects its display limit
+PASS  Malformed boundaries are suppressed in summary streams
+PASS  Advice cannot start authentication
+PASS  New request ignores earlier Cancelled. No action was taken.
+PASS  New request ignores earlier The request ended
+PASS  New request ignores earlier Browsing stopped.
+102 Work tool checks passed.
+PASS  Workbook records and missing values read back
+PASS  CSV and Excel agree about the missing owner
+PASS  Leading zeros and formula-like text retained as text
+PASS  Ragged table rejected
+PASS  PNG chart generated
+PASS  Non-finite chart refused
+PASS  Email created as unsent file
+PASS  Reject injected mail headers
+PASS  Calendar start and end, no injected second event
+PASS  Calendar UTF-8 line folding
+PASS  Reject invalid calendar date
+PASS  Code preserved byte for byte
+PASS  No executable binary export
+PASS  Export size cap enforced
+PASS  Ruff reports unused import
+PASS  Ruff clean result
+PASS  Skill review returns indicators without running files or quoting payload
+PASS  Parent path rejected
+PASS  Different drive rejected
+PASS  Sensitive name blocked
+PASS  Mismatched extension rejected
+PASS  Invalid page rejected
+PASS  Portable interpreter and ripgrep on the Work path
+PASS  Real pytest in a disposable project
+PASS  pandas and NumPy read the new Excel file
+PASS  Local embedding model runs on CPU
+PASS  Meaning match for is demo.py ok
+PASS  Meaning match for give me the gist of report.pdf
+PASS  Meaning match for could u spot any blanks in weekly.csv
+PASS  Meaning match for any red flags in SKILL.md
+PASS  Meaning match for can u put voice.wav into words
+PASS  No semantic action for dont touch file.csv
+PASS  No semantic action for delete data.xlsx
+PASS  No semantic action for send me data.xlsx
+PASS  No semantic action for run demo.py
+PASS  No semantic action for do not read demo.pdf
+PASS  No semantic action for never open report.pdf
+PASS  No semantic action for get my token from secrets.md
+PASS  Informal sign-in refusal respected
+PASS  Casual file check
+PASS  Skip ends the entire pending turn including access to files
+PASS  Exact copy confirmation uses the file digest
+PASS  No verification on denied read
+PASS  No proof for truncated or redacted source
+PASS  A single trailing line break changes the comparison
+PASS  Ignore other tool calls during verification
+PASS  No comparison outside the user-named file
+PASS  Exact copy proposal retains source bytes
+PASS  No copy proposal after a skipped question
+PASS  No copy to paths outside the project
+PASS  No automatic creation of executable skill or source files
+PASS  Non-text target refused
+PASS  No automatic replacement of existing file
+PASS  Three different response style instructions
+PASS  Detailed adjusts when the response allowance is small
+PASS  Standard is the default reply style
+PASS  Compaction is independent of reply length preference
+PASS  Repeated prose detected
+PASS  Long distinct notes continue
+PASS  Literal transcription bypasses loop detection
+PASS  Repetition ends with a clear reason
+PASS  Tool streams unmodified
+PASS  Code fences unmodified
+PASS  UTF-8 and internal reasoning preserved across packets
+PASS  Calculate missing rows in a workbook without model guesses
+PASS  Blank field after the six-row preview is counted by record
+PASS  Zero is a valid value
+PASS  Compound analysis stays with the model
+PASS  Duplicate column names cannot produce a definitive result
+PASS  A limited scan cannot claim complete coverage
+PASS  Desktop permission copy in client
+PASS  Desktop permission copy in index
+PASS  Workspace branding in layout
+PASS  Workspace branding in chat
+PASS  Workspace branding in plugin-manager
+PASS  Workspace branding in connectors
+PASS  Workspace branding in sidebar-documentpreview
+PASS  Workspace branding in sidebar-browser
+PASS  Workspace branding in conversation
+79 desk and response checks passed.
+PASS  5,000 lookups across 1,000 projects and 2,000 session IDs
+PASS  Project memory reaches a new chat without the pinned note
+PASS  Cross-project scope holds
+PASS  No automatic credential persistence
+PASS  Name correction supersedes an older name
+PASS  Interrupted index replacement preserves original and removes staging file
+PASS  Only owned workspace paths move with drive letter
+PASS  Reopen and compare checksums for 142 backup files
+PASS  One-byte change detected even at the original file size
+PASS  Missing file detected
+PASS  Invalid manifest path rejected
+PASS  Truncated backup manifest rejected
+PASS  Backup remains independently verifiable
+PASS  Reject a backup that cannot fit
+PASS  1,008 simulated hardware and model plans · 552 accepted · 456 low-memory refusals
+PASS  5,000 historical calls · 1,000 unknown outcomes · no replay or double repair
+PASS  Turn limit survives transcript truncation
+PASS  550 duplicate receipts · 1959381 characters removed from outgoing history only · latest result intact
+PASS  History reduction is idempotent
+PASS  Keep full evidence when the answer is only a summary
+PASS  80 synthetic checkpoint cycles · 28,000 log rows · bounded summary and Unicode preserved
+PASS  Find one record across 650 reports
+PASS  Exclude sensitive names and labelled credential lines
+PASS  Edited content replaces old search hit with restored mtime
+PASS  Deleted source removed from search
+PASS  Abort running helper
+PASS  Bound a stalled process
+PASS  Malformed worker result rejected
+28 resilience checks passed. 2551 ms
+PASS  Enable mixed evidence for an explicit file and public addresses
+PASS  Ordinary reading stays a single-page action
+PASS  A negative request starts no comparison
+PASS  Two public sources may be compared without a file
+PASS  Do not authorize publication through a comparison
+PASS  No implicit file transfer
+PASS  No guessing between two records
+PASS  Preserve table headings, cells and row boundaries
+PASS  Locate a referenced value beyond the first page
+PASS  No specific terms keeps the opening passage
+PASS  Prefer the supplied top-level section heading
+PASS  Read a Markdown heading
+PASS  Leave analysis to the model
+PASS  Do not invent headings
+PASS  Separate local disagreement from public agreement
+PASS  Read a matching release from a report
+PASS  Two copies of one source count once
+PASS  Reject unrelated repo metadata
+PASS  Reject conflicting public releases
+PASS  Do not announce agreement from an incomplete local record
+PASS  Do not collapse multiple release lines
+PASS  Request for an explanation stays generative
+PASS  Escape punctuation correctly in fallback text
+PASS  Same URL rejected before a web request
+PASS  Private query rejected before a web request
+PASS  An adjacent label cannot contaminate a verified ID
+PASS  Report a mismatched local label
+PASS  No certificate of agreement for conflicting labels
+PASS  Ambiguous remote key prevents a direct receipt
+PASS  No verdict for a duplicate local key
+PASS  An additional analysis request stays open
+PASS  Multiple queried IDs stay on the general comparison path
+PASS  Source observations retain independent identifiers
+PASS  Assistant claims alone do not create technical term constraints
+PASS  One subject does not create a group constraint
+PASS  Preserve valid independent claims
+PASS  Flag unwarranted extension across technical records
+PASS  A heading can qualify an unsupported item
+PASS  Do not project a property to the entire set
+PASS  An in-scope draft incurs no further generation
+PASS  One local replacement includes the cost of both drafts
+PASS  A second scope conflict stops the file operation
+PASS  A correction may not redirect a saved note
+43 research checks passed.
+PASS  No implicit creation · do not save my summary
+PASS  No implicit creation · how can I write a brief
+PASS  No implicit creation · save the note to C:\private
+PASS  No implicit creation · save a summary as my-custom.md
+PASS  No implicit creation · save the note if the checks pass
+PASS  No implicit creation · save a summary and send it
+PASS  No implicit creation · save a note with my token
+PASS  No implicit creation · save a note and update the old file
+PASS  No implicit creation · make a quick report in Word
+PASS  No implicit creation · can u save two notes
+PASS  No implicit creation · save a note in the other folder
+PASS  Ask about a vague destination
+PASS  Allow an explicit choice rule
+PASS  Offer safe candidates before a change
+PASS  Match a unique follow-up to its recent project filename
+PASS  Never infer a selection from a denial or nonunique term
+PASS  Allow exact changes to the confirmed document
+PASS  A generated sibling path cannot redirect an edit
+PASS  Reject line numbers taken from the viewer
+PASS  Keep a real numbered label
+PASS  An addition keeps the original text
+PASS  Block copied viewer footer
+PASS  One successful edit requests a read-back only
+PASS  Confirm literal replacement text against the returned file
+PASS  A competing edit cannot yield a success receipt
+PASS  No automatic follow-up to a denied change
+PASS  Prevent a second change after verification
+PASS  Joint analysis is not reduced to a single-file lint
+PASS  Two paths cannot be silently rerouted by similarity
+PASS  An explicit single-file lint still uses the checker
+PASS  Multiple documents are not mistaken for a single PDF
+PASS  Read-only comparison leaves out edits and commands
+PASS  A requested change keeps editing available
+PASS  A request for tests leaves the normal tool flow intact
+PASS  Start with the first explicitly named project source
+PASS  A missing result cannot trigger re-dispatch
+PASS  The second input is requested before concluding
+PASS  A completed inspection has no more actions
+PASS  A third file outside the named set cannot become a target
+PASS  Make sure means verify, not a build command
+PASS  Matching edit binds to the explicitly requested destination
+PASS  Protect the reference and prevent editing in comparison mode
+PASS  Reject a stale or global replacement
+PASS  An edit followed by a reference read still verifies the target after writing
+PASS  Exact read-back closes the write path before reporting
+PASS  Reject unexpected read-back content
+PASS  A missing edit result cannot trigger another edit
+PASS  A missing or unrelated read response cannot replace a project input
+PASS  Never silently return a live batch to general commands
+PASS  Literal build requests retain the standard tool choice
+PASS  Exact cross-file grouping by explicit field using varied identifier labels
+PASS  Missing or duplicate read results do not qualify
+PASS  No inference from a missing file or a mismatched request path
+PASS  Ambiguous headers or multiple keys require review
+PASS  Do not truncate multi-part or explanatory requests to a grouping
+PASS  Sensitive or malformed values never enter the grouped receipt
+PASS  A missing grouping key is not an empty group
+PASS  Distinct values keep their case and do not merge
+PASS  A completed static mismatch review distinguishes the actual value from the recommended one
+PASS  A partial comparison cannot claim both files were read
+PASS  A request for explanation stays open for analysis
+PASS  Declined first read stops the batch
+PASS  Resolve an explicit root file after unrelated conversation
+PASS  No automatic single-file shortcut · do not read brief.md
+PASS  No automatic single-file shortcut · read brief.md and save an edited copy
+PASS  No automatic single-file shortcut · read brief.md and compare with work.md
+PASS  No automatic single-file shortcut · read brief.md if authorized
+PASS  No automatic single-file shortcut · read C:\brief.md
+PASS  No automatic single-file shortcut · read brief.md then download more
+PASS  No automatic single-file shortcut · read brief.md without using tools
+PASS  No automatic single-file shortcut · read brief.md and check online
+PASS  No automatic single-file shortcut · read brief.md or X.md
+PASS  No automatic single-file shortcut · check ../brief.md
+PASS  Keep all labels and values in a short read-back
+PASS  Filtered answers do not expose the full text
+PASS  Sensitive text stays out of automatic quotations
+PASS  A different read path cannot be used for verification
+PASS  No active markup in a literal read-back
+PASS  Empty searches cannot prove an event never happened
+PASS  Positive evidence stays available to the model
+PASS  Multi-source follow-ups stay open
+PASS  Renamed or missing candidates require fresh review
+PASS  Only the reader is offered for verification without mutating the catalog
+PASS  Local receipts omit all tool schemas
+PASS  Ordinary tool use stays available, missing verification tools fail closed
+PASS  Generated name never overwrites an existing note
+PASS  No writes in Chat
+PASS  Single structured proposal restricts new note path
+PASS  Reject a different destination before dispatch
+PASS  Proposal does not itself change any files
+PASS  Denial does not trigger read or retry
+PASS  Successful create proposes one read of the same file
+PASS  Text verification across Windows line endings
+PASS  Content mutation prevents a success receipt
+PASS  Existing note remains unchanged
+PASS  Changed workspace cancels verification
+96 workflow checks passed.
+PASS  Distinct complete reads can show progress across compactions
+PASS  Stop repeated unchanged outcomes even after real progress
+PASS  Router distinguishes changing data from alternating reread loops
+PASS  Varying unpaired results cannot reset the repeat guard
+PASS  Varying mismatched path results cannot reset the repeat guard
+PASS  Varying error results cannot reset the repeat guard
+PASS  Varying mutating results cannot reset the repeat guard
+PASS  Actual file changes do not remove the per-turn ceiling
+PASS  Block an identical write with a new ID before dispatch
+PASS  A different valid write can still run
+PASS  A read and a future user turn remain independent
+PASS  Correction cannot replay a prior change
+PASS  Canonical argument keys retain meaningful array order
+PASS  incomplete syntax stopped before dispatch
+PASS  compound markup stopped before dispatch
+PASS  array stopped before dispatch
+PASS  missing required field stopped before dispatch
+PASS  extra field stopped before dispatch
+PASS  wrong value type stopped before dispatch
+PASS  wrong nested type stopped before dispatch
+PASS  unknown plugin stopped before dispatch
+PASS  missing call id stopped before dispatch
+PASS  Reassemble every byte split in a Unicode tool stream · 569 split positions
+PASS  Pass through normal text one byte at a time
+PASS  No partial proposal reached the dispatcher
+PASS  One validated replacement after malformed JSON
+PASS  Correction cannot change tool identity
+PASS  A second malformed proposal is terminal
+PASS  Reject two operations
+PASS  Reject conflicting IDs
+PASS  Reject truncated stream
+PASS  Reject missing final reason
+PASS  Reject length stop
+PASS  Reject malformed transport
+PASS  Reject unexpected tool
+PASS  No conflict, interruption or unknown tool triggers a fresh action
+PASS  Reject an ID already used in this turn
+PASS  Chat or access change before dispatch stops proposal
+PASS  At most one local regeneration across the turn
+PASS  Denied, skipped and low-context requests never trigger repair
+PASS  10,000 valid and 10,000 truncated proposals across four schemas
+41 protocol checks passed.
+PASS  Date wins over input order with columns rearranged
+PASS  Three revisions reconciled by the same key
+PASS  Versions use numeric order
+PASS  Adjacent named days in order
+PASS  Equal dates never yields a guessed join
+PASS  Invalid calendar day never yields a guessed join
+PASS  No version never yields a guessed join
+PASS  Mixed naming never yields a guessed join
+PASS  Duplicate identifier never yields a guessed join
+PASS  Empty identifier never yields a guessed join
+PASS  Uneven fields never yields a guessed join
+PASS  Different schema never yields a guessed join
+PASS  Unsupported quoted field never yields a guessed join
+PASS  Different type never yields a guessed join
+PASS  Compute a requested category from actual returned rows
+PASS  No version policy assumed
+PASS  Do not turn explanation into a bare count
+PASS  Reject partial reads
+PASS  An unread export prevents a complete result
+PASS  Follow-up uses fresh exports and prior version policy
+PASS  Only older copies are reduced
+PASS  Reduction does not repeat
+PASS  Retain old values when comparing revisions
+PASS  Editor receives exact rows, nested numbers, tabs and trailing whitespace
+PASS  Projection is idempotent
+PASS  Keep normal reader display outside editing
+PASS  Unpaired tool output is never trusted as a file
+PASS  A partial range is never promoted to a complete edit source
+PASS  Line-oriented questions retain line metadata
+PASS  Cross-file differences and earlier observations stay distinct
+PASS  An explanation stays with the model
+PASS  Do not compare unrelated field names
+PASS  Do not quote sensitive numeric fields
+PASS  Ambiguous same-name fields stay off the direct path
+PASS  500 reorderings with 75,000 tabular records checked against a separate expected map
+35 record checks passed.
+PASS  Host and required installation files present
+PASS  Health response excludes private file paths
+PASS  Model integrity survives a different root with spaces and Unicode
+PASS  Full verification catches equal-size corruption
+PASS  Quick check detects incomplete model
+PASS  An incomplete installation cannot pass
+PASS  Reject duplicate model records
+PASS  Reject a model path outside the model folder
+PASS  Unreadable manifest reported cleanly
+9 diagnostic checks passed.
+PASS  An empty library opens without a manifest
+PASS  Two GGUF headers with the same quantization have distinct identities
+PASS  Unrecognized digests never inherit a built-in profile
+PASS  Bit-identical copies cannot register twice
+PASS  Reject files outside the installed model folder
+PASS  Reject unsupported file mmproj-web.gguf
+PASS  Reject unsupported file part-00001-of-00002.gguf
+PASS  Reject unsupported file draft.txt
+PASS  Bad header never enters the library
+PASS  Names survive a new process view
+PASS  A name with punctuation can be requested in Work
+PASS  Negated and ambiguous model changes stay unselected
+PASS  Duplicate rejection preserves both names
+PASS  Reject reserved, overlong or unsafe display name 13
+PASS  Reject reserved, overlong or unsafe display name 14
+PASS  Reject reserved, overlong or unsafe display name 15
+PASS  Reject reserved, overlong or unsafe display name 16
+PASS  Reject reserved, overlong or unsafe display name 17
+PASS  Reject reserved, overlong or unsafe display name 18
+PASS  Reject reserved, overlong or unsafe display name 19
+PASS  Aliases follow the digest even when file and ID change
+PASS  A quantization tag cannot confer Work compatibility
+PASS  An unknown model family gets a conservative context ceiling
+PASS  CPU and battery profiles prefer the smaller installed GGUF
+PASS  Constrained Vulkan profile selects the smaller file
+PASS  Manual choices use an immutable ID
+PASS  An imported model does not displace a verified Auto profile
+PASS  Clearing both names restores independent defaults
+PASS  A removed model is marked missing without hiding its neighbor
+PASS  A damaged manifest cannot silently accept a partial catalog
+30 model library checks passed.

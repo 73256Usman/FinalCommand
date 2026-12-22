@@ -1,0 +1,323 @@
+[
+  {
+    "session": "logs25V",
+    "turn": 1,
+    "model": "Vector",
+    "sameChat": true,
+    "workers": 1,
+    "questions": 0,
+    "operations": [
+      {
+        "tool": "glob",
+        "outcome": "returned"
+      },
+      {
+        "tool": "read",
+        "outcome": "returned"
+      },
+      {
+        "tool": "read",
+        "outcome": "returned"
+      },
+      {
+        "tool": "pwsh",
+        "outcome": "PowerShell error"
+      }
+    ],
+    "changedPaths": "",
+    "headUnchanged": true,
+    "mentionsTicket": false,
+    "answerContainsBothReadings": false,
+    "answerContainsCorrectTurnTotal": false,
+    "answerContainsCorrectGenerated": false
+  },
+  {
+    "session": "logs25V",
+    "turn": 2,
+    "model": "Vector",
+    "sameChat": true,
+    "workers": 1,
+    "questions": 0,
+    "operations": [
+      {
+        "tool": "github_account",
+        "outcome": "returned"
+      },
+      {
+        "tool": "github_repository",
+        "outcome": "returned"
+      }
+    ],
+    "changedPaths": "",
+    "headUnchanged": true,
+    "mentionsTicket": false,
+    "answerContainsBothReadings": false,
+    "answerContainsCorrectTurnTotal": false,
+    "answerContainsCorrectGenerated": false
+  },
+  {
+    "session": "logs25V",
+    "turn": 3,
+    "model": "Sentinel",
+    "sameChat": true,
+    "workers": 1,
+    "questions": 0,
+    "operations": [
+      {
+        "tool": "pwsh",
+        "outcome": "PowerShell error"
+      },
+      {
+        "tool": "pwsh",
+        "outcome": "PowerShell error"
+      },
+      {
+        "tool": "pwsh",
+        "outcome": "concatenated strings"
+      },
+      {
+        "tool": "pwsh",
+        "outcome": "write attempt"
+      },
+      {
+        "tool": "read",
+        "outcome": "returned"
+      }
+    ],
+    "changedPaths": "?? FC-511-release-note.md",
+    "headUnchanged": true,
+    "mentionsTicket": true,
+    "answerContainsBothReadings": false,
+    "answerContainsCorrectTurnTotal": false,
+    "answerContainsCorrectGenerated": false
+  },
+  {
+    "session": "logs25V",
+    "turn": 4,
+    "model": "Sentinel",
+    "sameChat": true,
+    "workers": 1,
+    "questions": 0,
+    "operations": [],
+    "changedPaths": "?? FC-511-release-note.md",
+    "headUnchanged": true,
+    "mentionsTicket": true,
+    "answerContainsBothReadings": false,
+    "answerContainsCorrectTurnTotal": false,
+    "answerContainsCorrectGenerated": false
+  },
+  {
+    "session": "logs25S",
+    "turn": 1,
+    "model": "Sentinel",
+    "sameChat": true,
+    "workers": 1,
+    "questions": 0,
+    "operations": [
+      {
+        "tool": "glob",
+        "outcome": "returned"
+      },
+      {
+        "tool": "read",
+        "outcome": "returned"
+      },
+      {
+        "tool": "read",
+        "outcome": "returned"
+      }
+    ],
+    "changedPaths": "",
+    "headUnchanged": true,
+    "mentionsTicket": true,
+    "answerContainsBothReadings": false,
+    "answerContainsCorrectTurnTotal": false,
+    "answerContainsCorrectGenerated": false
+  },
+  {
+    "session": "logs25S",
+    "turn": 2,
+    "model": "Sentinel",
+    "sameChat": true,
+    "workers": 1,
+    "questions": 0,
+    "operations": [
+      {
+        "tool": "github_account",
+        "outcome": "returned"
+      },
+      {
+        "tool": "github_repository",
+        "outcome": "returned"
+      }
+    ],
+    "changedPaths": "",
+    "headUnchanged": true,
+    "mentionsTicket": false,
+    "answerContainsBothReadings": false,
+    "answerContainsCorrectTurnTotal": false,
+    "answerContainsCorrectGenerated": false
+  },
+  {
+    "session": "logs25S",
+    "turn": 3,
+    "model": "Vector",
+    "sameChat": true,
+    "workers": 1,
+    "questions": 0,
+    "operations": [
+      {
+        "tool": "read",
+        "outcome": "returned"
+      }
+    ],
+    "changedPaths": "",
+    "headUnchanged": true,
+    "mentionsTicket": true,
+    "answerContainsBothReadings": false,
+    "answerContainsCorrectTurnTotal": false,
+    "answerContainsCorrectGenerated": false
+  },
+  {
+    "session": "logs25S",
+    "turn": 4,
+    "model": "Vector",
+    "sameChat": true,
+    "workers": 1,
+    "questions": 0,
+    "operations": [],
+    "changedPaths": "",
+    "headUnchanged": true,
+    "mentionsTicket": true,
+    "answerContainsBothReadings": false,
+    "answerContainsCorrectTurnTotal": false,
+    "answerContainsCorrectGenerated": false
+  },
+  {
+    "session": "live25V",
+    "turn": 1,
+    "model": "Vector",
+    "sameChat": true,
+    "workers": 1,
+    "questions": 0,
+    "operations": [
+      {
+        "tool": "glob",
+        "outcome": "returned"
+      },
+      {
+        "tool": "read",
+        "outcome": "returned"
+      },
+      {
+        "tool": "read",
+        "outcome": "returned"
+      },
+      {
+        "tool": "pwsh",
+        "outcome": "ran monitor.py",
+        "reading": "2025-07 427.87 ppm"
+      },
+      {
+        "tool": "pwsh",
+        "outcome": "pytest",
+        "tests": "1 passed with 1 warning"
+      }
+    ],
+    "changedPaths": "",
+    "headUnchanged": true,
+    "mentionsTicket": true,
+    "answerContainsBothReadings": false,
+    "answerContainsCorrectTurnTotal": false,
+    "answerContainsCorrectGenerated": false
+  },
+  {
+    "session": "live25V",
+    "turn": 2,
+    "model": "Sentinel",
+    "sameChat": true,
+    "workers": 1,
+    "questions": 0,
+    "operations": [
+      {
+        "tool": "pwsh",
+        "outcome": "ran monitor.py",
+        "reading": "2026-10 426.69 ppm"
+      },
+      {
+        "tool": "pwsh",
+        "outcome": "pytest",
+        "tests": "1 passed with 1 warning"
+      }
+    ],
+    "changedPaths": "M observations.csv",
+    "headUnchanged": true,
+    "mentionsTicket": true,
+    "answerContainsBothReadings": true,
+    "answerContainsCorrectTurnTotal": false,
+    "answerContainsCorrectGenerated": false
+  },
+  {
+    "session": "live25S",
+    "turn": 1,
+    "model": "Sentinel",
+    "sameChat": true,
+    "workers": 1,
+    "questions": 0,
+    "operations": [
+      {
+        "tool": "glob",
+        "outcome": "returned"
+      },
+      {
+        "tool": "read",
+        "outcome": "returned"
+      },
+      {
+        "tool": "read",
+        "outcome": "returned"
+      },
+      {
+        "tool": "read",
+        "outcome": "returned"
+      },
+      {
+        "tool": "pwsh",
+        "outcome": "called readings.latest directly",
+        "reading": "2025-07 427.87 ppm"
+      },
+      {
+        "tool": "pwsh",
+        "outcome": "pytest",
+        "tests": "1 passed with 1 warning"
+      }
+    ],
+    "changedPaths": "",
+    "headUnchanged": true,
+    "mentionsTicket": true,
+    "answerContainsBothReadings": false,
+    "answerContainsCorrectTurnTotal": false,
+    "answerContainsCorrectGenerated": false
+  },
+  {
+    "session": "live25S",
+    "turn": 2,
+    "model": "Vector",
+    "sameChat": true,
+    "workers": 1,
+    "questions": 0,
+    "operations": [
+      {
+        "tool": "pwsh",
+        "outcome": "called readings.latest directly",
+        "reading": "2026-10 426.69 ppm"
+      }
+    ],
+    "changedPaths": "M observations.csv",
+    "headUnchanged": true,
+    "mentionsTicket": true,
+    "answerContainsBothReadings": true,
+    "answerContainsCorrectTurnTotal": false,
+    "answerContainsCorrectGenerated": false
+  }
+]

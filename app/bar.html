@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';img-src 'self' data:; object-src 'none';base-uri 'none'"
+    />
+    <title>FinalCommand</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="bar.css" />
+  </head>
+  <body class="starting">
+    <header class="drag">
+      <div class="brand"><img src="mark.ico" width="22" />FinalCommand</div>
+      <span class="grow"></span>
+      <nav id="fcLinks" aria-label="Connections"></nav>
+      <button id="status"></button><button id="changesBtn" title="Workspace diff & Git"></button><button id="vscodeBtn" title="Launch VS Code IDE"></button><button id="project" title="New project"></button
+      ><button id="tools" title="Research tools"></button><button id="prefs" title="Settings"></button>
+    </header>
+    <div id="splash">
+      <img src="mark.ico" width="40" />
+      <h1 id="splashTitle">Opening FinalCommand</h1>
+      <div id="progress"></div>
+      <p id="note">Opening your projects…</p>
+      <button id="enter" hidden>Open while loading</button><button id="retry" hidden>Retry</button>
+    </div>
+    <dialog id="dialog">
+      <div class="dialoghead"><strong id="heading"></strong><button id="close" title="Close"></button></div>
+      <div id="panel"></div>
+      <div id="actions"></div>
+    </dialog>
+    <div id="toast" hidden></div>
+    <script src="vendor/ui.js"></script>
+    <script src="vendor/compare.js"></script>
+    <script src="study.js"></script>
+    <script src="bar.js"></script>
+    <script src="library.js"></script>
+    <script src="documents.js"></script>
+    <script src="source-panel.js"></script>
+    <script src="export.js"></script>
+    <script src="desk-panel.js"></script>
+    <script src="github.js"></script>
+    <script src="connections.js"></script>
+  </body>
+</html>

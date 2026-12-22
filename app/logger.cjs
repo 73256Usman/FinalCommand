@@ -1,0 +1,47 @@
+'use strict'
+// Portable rotating logger writing under <FinalCommand>/logs/.
+const fs = require('node:fs'),
+  path = require('node:path')
+const root = path.resolve(__dirname, '..')
+const dir = path.join(root, 'logs')
+const MAX_BYTES = 5 * 1024 * 1024
+
+function ensureDir() {
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+  } catch {}
+}
+
+function rotateIfNeeded(file) {
+  try {
+    const st = fs.statSync(file)
+    if (st.size >= MAX_BYTES) {
+      const prev = file + '.1'
+      try { fs.unlinkSync(prev) } catch {}
+      fs.renameSync(file, prev)
+    }
+  } catch {}
+}
+
+function append(name, text) {
+  try {
+    ensureDir()
+    const file = path.join(dir, name)
+    rotateIfNeeded(file)
+    fs.appendFileSync(file, text, 'utf8')
+  } catch {}
+}
+
+function logEngine(chunk) {
+  if (!chunk) return
+  const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+  if (!text) return
+  append('engine.log', text)
+}
+
+function logEvent(kind, payload = {}) {
+  const line = JSON.stringify({ ts: new Date().toISOString(), kind, ...payload }) + '\n'
+  append('proxy-turns.jsonl', line)
+}
+
+module.exports = { dir, logEngine, logEvent }

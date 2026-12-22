@@ -1,0 +1,62 @@
+PASS  Coverage.py exercised an isolated Python fixture
+PASS  Scoped Work route for hey can u profile events.jsonl
+PASS  Verified evidence and file selection for hey can u profile events.jsonl
+PASS  Scoped Work route for profile events.jsonl top bytes
+PASS  Verified evidence and file selection for profile events.jsonl top bytes
+PASS  Scoped Work route for profile events.jsonl where action=open
+PASS  Verified evidence and file selection for profile events.jsonl where action=open
+PASS  Scoped Work route for profile costs.csv with DuckDB
+PASS  Verified evidence and file selection for profile costs.csv with DuckDB
+PASS  Scoped Work route for check missing values in costs.tsv
+PASS  Verified evidence and file selection for check missing values in costs.tsv
+PASS  Scoped Work route for inspect sample.pcap
+PASS  Verified evidence and file selection for inspect sample.pcap
+PASS  Scoped Work route for check app.exe metadata
+PASS  Verified evidence and file selection for check app.exe metadata
+PASS  Scoped Work route for review coverage.json
+PASS  Verified evidence and file selection for review coverage.json
+PASS  Scoped Work route for summarize sbom.json
+PASS  Verified evidence and file selection for summarize sbom.json
+PASS  Scoped Work route for show spdx.json inventory
+PASS  Verified evidence and file selection for show spdx.json inventory
+PASS  Scoped Work route for show syft.json inventory
+PASS  Verified evidence and file selection for show syft.json inventory
+PASS  Scoped Work route for can u find "error budget" in notes.md
+PASS  Verified evidence and file selection for can u find "error budget" in notes.md
+PASS  Scoped Work route for find "error budget" in "notes with spaces.txt"
+PASS  Verified evidence and file selection for find "error budget" in "notes with spaces.txt"
+PASS  No tool access in Chat
+PASS  No automatic file action for do not inspect sample.pcap
+PASS  No automatic file action for can u just explain how to profile events.jsonl
+PASS  No automatic file action for profile ../events.jsonl
+PASS  No automatic file action for profile txt.jsonl and write a report
+PASS  No automatic file action for profile a.csv b.csv
+PASS  No automatic file action for inspect https://example.com/sample.pcap
+PASS  No automatic file action for run app.exe and check metadata
+PASS  No automatic file action for profile private.jsonl
+PASS  No automatic file action for profile events.jsonl where key=x;run
+PASS  No automatic file action for search "hello" in ../notes.md
+PASS  No automatic file action for check c:\windows\file.exe metadata
+PASS  No automatic file action for review coverage.json then send it
+PASS  Unreadable or inconsistent input rejected for profile bad.csv
+PASS  Unreadable or inconsistent input rejected for profile empty.csv
+PASS  Unreadable or inconsistent input rejected for check bad.exe metadata
+PASS  Unreadable or inconsistent input rejected for inspect bad.pcap
+PASS  Unreadable or inconsistent input rejected for show inventory unknown.json
+PASS  Decline prevents processing
+PASS  A project change during confirmation cancels the tool
+PASS  Change while reading invalidates verification
+PASS  A named finding has a dedicated route
+PASS  Rejecting a finding leaves no journal
+PASS  Confirmed entry saved and reread
+PASS  Link one finding to another
+PASS  A referenced record cannot be removed accidentally
+PASS  Fresh request reads both findings
+PASS  Status filter excludes confirmed records
+PASS  Findings stay separate across projects
+PASS  Replace a finding after review
+PASS  Project change between review and save cancels the change
+PASS  Explicit removal verified on disk
+PASS  Refuse sensitive labels in finding text
+PASS  Research package checksums match all 226 installed files
+61 research lab checks passed.

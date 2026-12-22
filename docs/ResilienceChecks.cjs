@@ -1,0 +1,307 @@
+'use strict'
+// Reproducible fault injection on disposable data. No user projects, accounts or requests.
+const assert = require('node:assert/strict'),
+  path = require('node:path'),
+  fs = require('node:fs')
+const r = require('../app/recovery.cjs'),
+  h = require('../app/history.cjs'),
+  cp = require('../app/checkpoint.cjs')
+const b = require('../app/pro-bridge.cjs'),
+  ev = require('../app/evidence.cjs'),
+  projects = require('../app/projects.cjs')
+const engine = require('../app/engine.cjs'),
+  index = require('../app/project-index.cjs'),
+  memory = require('../app/memory.cjs')
+const { track, turn } = require('../app/tool-safety.cjs'),
+  portable = require('../app/portable.cjs')
+let n = 0
+const start = Date.now()
+function pass(condition, desc) {
+  assert.ok(condition, desc)
+  console.log('PASS  ' + desc)
+  n++
+}
+async function throws(f, desc) {
+  await assert.rejects(f)
+  pass(true, desc)
+}
+async function main(root) {
+  const file = (...args) => path.join(root, ...args),
+    data = file('data'),
+    home = file('data', 'harness'),
+    db = file('data', 'harness', 'storages', 'workspace.json')
+  fs.mkdirSync(path.dirname(db), { recursive: true })
+  const workspaces = Object.fromEntries(
+    Array.from({ length: 1000 }, (_, i) => [
+      'p' + i,
+      { path: file('workspace', 'projects', 'p' + i), title: 'Project ' + i, sessionIds: ['a' + i, 'b' + i] },
+    ]),
+  )
+  projects.atomic(db, { tables: { workspaces } })
+  let ok = true
+  for (let i = 0; i < 5000; i++) {
+    const j = (i * 37) % 1000
+    ok &&= projects.lookup(home, (i % 2 ? 'a' : 'b') + j).id === 'p' + j
+  }
+  pass(ok, '5,000 lookups across 1,000 projects and 2,000 session IDs')
+  const save = (sid, txt) => {
+    memory.stage(sid, txt)
+    return memory.before(home, sid, [{ role: 'user', content: txt }])
+  }
+  save('a1', 'remember for this project amber-562')
+  save('a1', 'remember for this chat north-01')
+  save('a1', 'remember across chats I prefer timestamps in UTC')
+  pass(
+    memory.state(home, 'b1').local === 'amber-562' && !memory.state(home, 'b1').pinned,
+    'Project memory reaches a new chat without the pinned note',
+  )
+  const external = memory.state(home, 'a2')
+  pass(
+    !external.pinned && !external.local && external.shared === 'I prefer timestamps in UTC',
+    'Cross-project scope holds',
+  )
+  pass(
+    /not saved/i.test(save('a1', 'remember that my password is placeholder').hint),
+    'No automatic credential persistence',
+  )
+  save('a1', 'remember my name is Alex')
+  save('a1', 'remember my name is Sam')
+  pass(
+    !memory.state(home, 'b1').shared.includes('Alex') && memory.state(home, 'b1').shared.includes('Sam'),
+    'Name correction supersedes an older name',
+  )
+  const keep = fs.readFileSync(db, 'utf8'),
+    rename = fs.renameSync
+  try {
+    fs.renameSync = () => {
+      throw Object.assign(Error('test interruption'), { code: 'EBUSY' })
+    }
+    assert.throws(() => projects.atomic(db, {}))
+  } finally {
+    fs.renameSync = rename
+  }
+  pass(
+    fs.readFileSync(db, 'utf8') === keep &&
+      !fs.readdirSync(path.dirname(db)).some((n) => n.includes('pending-')),
+    'Interrupted index replacement preserves original and removes staging file',
+  )
+  const old = 'Z:\\Portable\\workspace',
+    now = file('workspace')
+  pass(
+    portable.rebase(old + '\\projects\\p1', [now, old]) === workspaces.p1.path &&
+      portable.rebase('Z:\\outside\\x', [now, old]) === 'Z:\\outside\\x',
+    'Only owned workspace paths move with drive letter',
+  )
+  for (let i = 0; i < 140; i++) {
+    const loc = path.join(home, 'sessions', 'case-' + i)
+    fs.mkdirSync(loc, { recursive: true })
+    fs.writeFileSync(
+      path.join(loc, 'session.v1.jsonl'),
+      JSON.stringify({ text: 'Entry ' + i + ' 🔎' }) + '\n',
+    )
+  }
+  const actual = await r.snapshot(data)
+  pass(
+    actual.count === 142 && (await r.verifyLast(data)).count === 142,
+    'Reopen and compare checksums for 142 backup files',
+  )
+  const backup = file('backups', actual.name),
+    manifest = path.join(backup, 'manifest.json')
+  const contents = fs.readFileSync(manifest, 'utf8'),
+    m = JSON.parse(contents)
+  const first = path.join(backup, m.files[0].path),
+    bytes = fs.readFileSync(first)
+  const altered = Buffer.from(bytes)
+  altered[0] ^= 1
+  fs.writeFileSync(first, altered)
+  await throws(() => r.verifyLast(data), 'One-byte change detected even at the original file size')
+  fs.unlinkSync(first)
+  await throws(() => r.verifyLast(data), 'Missing file detected')
+  fs.writeFileSync(first, bytes)
+  m.files[0].path = '..\\outside.txt'
+  fs.writeFileSync(manifest, JSON.stringify(m))
+  await throws(() => r.verifyLast(data), 'Invalid manifest path rejected')
+  fs.writeFileSync(manifest, '{')
+  await throws(() => r.verifyLast(data), 'Truncated backup manifest rejected')
+  fs.writeFileSync(manifest, contents)
+  pass((await r.verifyLast(data)).count === 142, 'Backup remains independently verifiable')
+  assert.throws(() => r.checkSpace(data, Number.MAX_SAFE_INTEGER))
+  pass(true, 'Reject a backup that cannot fit')
+  const files = engine.models
+  let accepted = 0,
+    rejected = 0
+  for (const battery of [true, false])
+    for (const freeRam of [1200, 3000, 5200, 8100, 14500, 23200])
+      for (const type of ['cpu', 'cuda', 'vulkan', 'shared'])
+        for (const free of [0, 1200, 3200, 6400, 8250, 10000, 16000])
+          for (const quant of ['auto', 'Q6_K', 'Q4_K_M']) {
+            const hardware = {
+              totalRam: 32768,
+              logical: 12,
+              battery,
+              freeRam,
+              gpu:
+                type === 'cpu'
+                  ? null
+                  : {
+                      type: type === 'shared' ? 'vulkan' : type,
+                      free,
+                      shared: type === 'shared',
+                      id: 'Test',
+                    },
+            }
+            const ctx = engine.contextFor(hardware)
+            let plan
+            try {
+              plan = engine.plan(hardware, { ctx, backend: 'auto', quant }, files)
+            } catch (e) {
+              assert.match(e.message, /Low free memory/)
+              rejected++
+              continue
+            }
+            assert.ok(
+              freeRam >= 1800 &&
+                [24576, 32768].includes(plan.ctx) &&
+                plan.model &&
+                plan.threads > 0 &&
+                plan.threads <= 12,
+            )
+            if (quant === 'auto' && plan.quant === 'Q6_K')
+              assert.ok(!battery && type !== 'shared' && free >= 8900)
+            if (free < 1800) assert.equal(plan.backend, 'cpu')
+            if (quant !== 'auto') assert.equal(plan.quant, quant)
+            accepted++
+          }
+  pass(
+    accepted + rejected === 1008 && accepted && rejected,
+    '1,008 simulated hardware and model plans · ' +
+      accepted +
+      ' accepted · ' +
+      rejected +
+      ' low-memory refusals',
+  )
+  const mk = (id, name = 'read') => ({
+    role: 'assistant',
+    tool_calls: [{ id: String(id), function: { name, arguments: JSON.stringify({ file: 'f' + id }) } }],
+  })
+  const z = []
+  for (let i = 1; i <= 5000; i++) {
+    z.push({ role: 'user', content: 'task ' + i }, mk(i))
+    if (i % 5) z.push({ role: 'tool', tool_call_id: String(i), content: 'done' })
+  }
+  z.push({ role: 'user', content: 'current' }, mk(5001))
+  pass(
+    h.repair(z) === 1000 && h.repair(z) === 0 && z.at(-1).role === 'assistant',
+    '5,000 historical calls · 1,000 unknown outcomes · no replay or double repair',
+  )
+  const q = turn()
+  for (let i = 1; i < 24; i++) assert.equal(track(q, [mk(i)]), false)
+  pass(track(q, [mk(24)]) && q.ids.size === 24, 'Turn limit survives transcript truncation')
+  const saved = {
+    label: 'Test evidence',
+    evidence: 'Z'.repeat(3700),
+    source: { file: 'x.pdf', sha256: 'a'.repeat(64) },
+  }
+  const doc = []
+  for (let i = 0; i < 550; i++)
+    doc.push(
+      { role: 'user', content: 'OCR x.pdf' },
+      mk(i, 'ocr_page'),
+      { role: 'tool', tool_call_id: String(i), content: JSON.stringify(saved) },
+      { role: 'assistant', content: saved.label + '\n\n    ' + saved.evidence },
+    )
+  doc.push({ role: 'user', content: 'What was the code on the last scan?' })
+  const copy = structuredClone(doc)
+  const delta = ev.reduce(copy)
+  pass(
+    delta > 1800000 &&
+      JSON.parse(copy[2].content).historical &&
+      doc[2].content !== copy[2].content &&
+      doc.at(-3).content === copy.at(-3).content,
+    '550 duplicate receipts · ' +
+      delta +
+      ' characters removed from outgoing history only · latest result intact',
+  )
+  pass(ev.reduce(copy) === 0, 'History reduction is idempotent')
+  const unverified = structuredClone(doc.slice(0, 9))
+  unverified[3].content = 'Summary only'
+  pass(ev.reduce(unverified) === 0, 'Keep full evidence when the answer is only a summary')
+  let prior = '',
+    fine = true
+  for (let i = 0; i < 80; i++) {
+    const messages = [
+      {
+        role: 'user',
+        content: i
+          ? 'This is an automatically generated checkpoint\n<compacted-summary>' +
+            prior +
+            '</compacted-summary>'
+          : 'Remember the case tag is CEDAR-620',
+      },
+      {
+        role: 'user',
+        content:
+          Array.from(
+            { length: 350 },
+            (_, j) => 'Batch ' + i + ' | event ' + j + ' | host AAA | time 12:00 | routine',
+          ).join('\n') +
+          '\nRare observation 🔍 ' +
+          i,
+      },
+      { role: 'user', content: 'Current task ' + i },
+    ]
+    const plan = cp.plan(messages)
+    prior = plan.summary('')[0].text
+    fine &&=
+      prior.length < 7000 &&
+      prior.includes('CEDAR-620') &&
+      prior.includes('Current task ' + i) &&
+      prior.isWellFormed() &&
+      plan.prompt.length < 18000
+  }
+  pass(fine, '80 synthetic checkpoint cycles · 28,000 log rows · bounded summary and Unicode preserved')
+  const dir = file('case-files'),
+    sql = file('search.sqlite')
+  fs.mkdirSync(dir)
+  for (let i = 0; i < 650; i++)
+    fs.writeFileSync(
+      path.join(dir, 'report-' + i + '.txt'),
+      'Case ' + i + ' status ' + (i === 613 ? 'uniqueamber' : 'routine') + '\n',
+    )
+  fs.writeFileSync(path.join(dir, 'credentials.txt'), 'neverindexed')
+  fs.writeFileSync(path.join(dir, 'report.txt'), 'password=neverindexed')
+  const search = (query) => index.search({ dir, file: sql, query })
+  const match = await search('uniqueamber')
+  pass(
+    match.items.length === 1 && match.items[0].cite.includes('report-613.txt'),
+    'Find one record across 650 reports',
+  )
+  pass(!(await search('neverindexed')).items.length, 'Exclude sensitive names and labelled credential lines')
+  const source = path.join(dir, 'report-613.txt'),
+    stamp = fs.statSync(source)
+  fs.writeFileSync(source, 'Case 613 status uniqueblack\n')
+  fs.utimesSync(source, stamp.atime, stamp.mtime)
+  pass(
+    !(await search('uniqueamber')).items.length && (await search('uniqueblack')).items.length === 1,
+    'Edited content replaces old search hit with restored mtime',
+  )
+  fs.unlinkSync(source)
+  pass(!(await search('uniqueblack')).items.length, 'Deleted source removed from search')
+  const ctl = new AbortController()
+  const job = b.local(root, process.execPath, ['-e', 'setTimeout(()=>{},30000)'], { signal: ctl.signal })
+  setTimeout(() => ctl.abort(), 200)
+  await throws(() => job, 'Abort running helper')
+  await throws(
+    () => b.local(root, process.execPath, ['-e', 'setTimeout(()=>{},30000)'], { timeout: 250 }),
+    'Bound a stalled process',
+  )
+  await throws(
+    () => b.local(root, process.execPath, ['-e', 'console.log("bad response")']),
+    'Malformed worker result rejected',
+  )
+  console.log(n + ' resilience checks passed. ' + (Date.now() - start) + ' ms')
+}
+b.scratch(main).catch((e) => {
+  console.error(e.message, e.stack?.split('\n').slice(1, 4).join('\n'))
+  process.exitCode = 1
+})

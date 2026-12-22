@@ -1,0 +1,498 @@
+{
+  "scope": "Private desktop QA on one Windows x64 host. Synthetic projects only. No actual user files or personal chats.",
+  "units": "Elapsed wall time in ms includes desktop polling. Template counts sum input layouts, including locally answered steps. Shared prefixes are not measured cache hits.",
+  "runs": [
+    {
+      "model": "Vector",
+      "logAndSQL": [
+        {
+          "step": "timeline",
+          "request": "hey can u compare auth.log egress.log n storage.log for me. which two go together by host and which is unrelated? lmk both hostnames and all the event ids",
+          "recordedTools": [
+            "read",
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 7163
+        },
+        {
+          "step": "lineage",
+          "request": "hey the totals in rollup.sql seem off. can u read schema.md n rollup.sql and tell me which join is wrong n what keys it should use",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 8780
+        },
+        {
+          "step": "repair",
+          "request": "ok can u fix that join in rollup.sql to match schema.md. keep everything else the same n read it back n make sure its right",
+          "recordedTools": [
+            "read",
+            "read",
+            "edit",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 6949
+        },
+        {
+          "step": "reopen",
+          "request": "hey can u double check rollup.sql against schema.md and confirm what keys its actually joining on right now?",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 3665
+        },
+        {
+          "step": "totals",
+          "request": "can u look at sample.txt and rollup.sql together n work out the result? lmk each name with their total",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 3678
+        },
+        {
+          "step": "revisedTotals",
+          "request": "looks like they changed sample.txt. read whats there now n check rollup.sql again. whats each name and total now?",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 2842
+        },
+        {
+          "step": "render",
+          "request": "can u show me the exact sql saved in rollup.sql now as a code block n a quick table of the results for the latest sample.txt?",
+          "recordedTools": [],
+          "passed": true,
+          "durationMs": 7523
+        }
+      ],
+      "independentChecks": {
+        "logGroupsVerified": {
+          "wk-638": [
+            "L232",
+            "N466"
+          ],
+          "wk-751": [
+            "F735"
+          ]
+        },
+        "savedQuery": "SELECT c.name, SUM(i.amount) AS total\nFROM invoices i\nJOIN customers c ON i.customer_id = c.id\nGROUP BY c.name\nORDER BY c.name;",
+        "sqlProof": [
+          {
+            "invoiceAmounts": [
+              85,
+              14,
+              26
+            ],
+            "expected": [
+              40,
+              85
+            ],
+            "savedQueryResult": [
+              {
+                "name": "East",
+                "total": 40
+              },
+              {
+                "name": "West",
+                "total": 85
+              }
+            ],
+            "comparedToAnswer": true
+          },
+          {
+            "invoiceAmounts": [
+              87,
+              21,
+              21
+            ],
+            "expected": [
+              42,
+              87
+            ],
+            "savedQueryResult": [
+              {
+                "name": "East",
+                "total": 42
+              },
+              {
+                "name": "West",
+                "total": 87
+              }
+            ],
+            "comparedToAnswer": true
+          }
+        ],
+        "maxWorkers": 1,
+        "activityAnimations": {
+          "fcSettle": 14,
+          "fcStepIn": 26,
+          "fcReplyIn": 7,
+          "fcBlockIn": 2
+        },
+        "temporaryMarkersAfter": 0,
+        "temporaryPaintAfter": 0,
+        "selectionConsistent": true,
+        "scrollStable": true
+      },
+      "changingProject": [
+        {
+          "step": "inspect",
+          "request": "hey i think the pagination in pager.py doesnt line up w approved.md. can u look at both n tell me the actual and expected row count and which setting is wrong? leave the files as is",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 4099
+        },
+        {
+          "step": "structure",
+          "request": "what classes n functions are in pager.py btw",
+          "recordedTools": [
+            "code_symbols"
+          ],
+          "passed": true,
+          "durationMs": 6106
+        },
+        {
+          "step": "apply",
+          "request": "ok fix that one setting in pager.py to match approved.md. leave retries n mirror.py alone and read the file back to be sure it stuck",
+          "recordedTools": [
+            "read",
+            "read",
+            "edit",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 6320
+        },
+        {
+          "step": "newRevision",
+          "request": "they just changed approved.md. read it again and bring pager.py in line w it now. please double check the saved code and tell me the before and after values",
+          "recordedTools": [
+            "read",
+            "read",
+            "edit",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 7087
+        },
+        {
+          "step": "recheck",
+          "request": "is mirror.py still on the old value? compare it to pager.py on disk and lmk both numbers",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 1438
+        },
+        {
+          "step": "fresh",
+          "request": "read approved.md and pager.py and check if the row limit matches. lmk the build tag too",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 8974
+        }
+      ],
+      "promptLayoutComparison": [
+        {
+          "variant": "actual",
+          "requests": 21,
+          "totalInput": 138711,
+          "outsideImmediateSharedPrefixes": 91435
+        },
+        {
+          "variant": "fixed",
+          "requests": 21,
+          "totalInput": 363054,
+          "outsideImmediateSharedPrefixes": 46786
+        },
+        {
+          "variant": "narrow",
+          "requests": 21,
+          "totalInput": 123066,
+          "outsideImmediateSharedPrefixes": 35358
+        },
+        {
+          "variant": "sorted",
+          "requests": 21,
+          "totalInput": 138421,
+          "outsideImmediateSharedPrefixes": 91315
+        }
+      ],
+      "earlierWebSession": {
+        "checkpoints": 22,
+        "passed": 22,
+        "sourceCalls": 7,
+        "sourceRequests": 13,
+        "firstFile": true,
+        "lastFile": true,
+        "sourceCheck": true,
+        "historyCheck": true,
+        "workers": 1
+      }
+    },
+    {
+      "model": "Sentinel",
+      "logAndSQL": [
+        {
+          "step": "timeline",
+          "request": "hey can u compare auth.log egress.log n storage.log for me. which two go together by host and which is unrelated? lmk both hostnames and all the event ids",
+          "recordedTools": [
+            "read",
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 7509
+        },
+        {
+          "step": "lineage",
+          "request": "hey the totals in rollup.sql seem off. can u read schema.md n rollup.sql and tell me which join is wrong n what keys it should use",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 9763
+        },
+        {
+          "step": "repair",
+          "request": "ok can u fix that join in rollup.sql to match schema.md. keep everything else the same n read it back n make sure its right",
+          "recordedTools": [
+            "read",
+            "read",
+            "edit",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 7926
+        },
+        {
+          "step": "reopen",
+          "request": "hey can u double check rollup.sql against schema.md and confirm what keys its actually joining on right now?",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 3463
+        },
+        {
+          "step": "totals",
+          "request": "can u look at sample.txt and rollup.sql together n work out the result? lmk each name with their total",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 3874
+        },
+        {
+          "step": "revisedTotals",
+          "request": "looks like they changed sample.txt. read whats there now n check rollup.sql again. whats each name and total now?",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 3062
+        },
+        {
+          "step": "render",
+          "request": "can u show me the exact sql saved in rollup.sql now as a code block n a quick table of the results for the latest sample.txt?",
+          "recordedTools": [],
+          "passed": true,
+          "durationMs": 7181
+        }
+      ],
+      "independentChecks": {
+        "logGroupsVerified": {
+          "wk-466": [
+            "L249",
+            "N462"
+          ],
+          "wk-787": [
+            "F755"
+          ]
+        },
+        "savedQuery": "SELECT c.name, SUM(i.amount) AS total\nFROM invoices i\nJOIN customers c ON i.customer_id = c.id\nGROUP BY c.name\nORDER BY c.name;",
+        "sqlProof": [
+          {
+            "invoiceAmounts": [
+              69,
+              15,
+              29
+            ],
+            "expected": [
+              44,
+              69
+            ],
+            "savedQueryResult": [
+              {
+                "name": "East",
+                "total": 44
+              },
+              {
+                "name": "West",
+                "total": 69
+              }
+            ],
+            "comparedToAnswer": true
+          },
+          {
+            "invoiceAmounts": [
+              71,
+              22,
+              24
+            ],
+            "expected": [
+              46,
+              71
+            ],
+            "savedQueryResult": [
+              {
+                "name": "East",
+                "total": 46
+              },
+              {
+                "name": "West",
+                "total": 71
+              }
+            ],
+            "comparedToAnswer": true
+          }
+        ],
+        "maxWorkers": 1,
+        "activityAnimations": {
+          "fcSettle": 14,
+          "fcStepIn": 26,
+          "fcReplyIn": 7,
+          "fcBlockIn": 2
+        },
+        "temporaryMarkersAfter": 0,
+        "temporaryPaintAfter": 0,
+        "selectionConsistent": true,
+        "scrollStable": true
+      },
+      "changingProject": [
+        {
+          "step": "inspect",
+          "request": "hey i think the pagination in pager.py doesnt line up w approved.md. can u look at both n tell me the actual and expected row count and which setting is wrong? leave the files as is",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 4087
+        },
+        {
+          "step": "structure",
+          "request": "what classes n functions are in pager.py btw",
+          "recordedTools": [
+            "code_symbols"
+          ],
+          "passed": true,
+          "durationMs": 5312
+        },
+        {
+          "step": "apply",
+          "request": "ok fix that one setting in pager.py to match approved.md. leave retries n mirror.py alone and read the file back to be sure it stuck",
+          "recordedTools": [
+            "read",
+            "read",
+            "edit",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 7745
+        },
+        {
+          "step": "newRevision",
+          "request": "they just changed approved.md. read it again and bring pager.py in line w it now. please double check the saved code and tell me the before and after values",
+          "recordedTools": [
+            "read",
+            "read",
+            "edit",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 8163
+        },
+        {
+          "step": "recheck",
+          "request": "is mirror.py still on the old value? compare it to pager.py on disk and lmk both numbers",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 1451
+        },
+        {
+          "step": "fresh",
+          "request": "read approved.md and pager.py and check if the row limit matches. lmk the build tag too",
+          "recordedTools": [
+            "read",
+            "read"
+          ],
+          "passed": true,
+          "durationMs": 9543
+        }
+      ],
+      "promptLayoutComparison": [
+        {
+          "variant": "actual",
+          "requests": 21,
+          "totalInput": 138763,
+          "outsideImmediateSharedPrefixes": 91479
+        },
+        {
+          "variant": "fixed",
+          "requests": 21,
+          "totalInput": 363106,
+          "outsideImmediateSharedPrefixes": 46840
+        },
+        {
+          "variant": "narrow",
+          "requests": 21,
+          "totalInput": 123118,
+          "outsideImmediateSharedPrefixes": 35412
+        },
+        {
+          "variant": "sorted",
+          "requests": 21,
+          "totalInput": 138473,
+          "outsideImmediateSharedPrefixes": 91359
+        }
+      ],
+      "earlierWebSession": {
+        "checkpoints": 22,
+        "passed": 22,
+        "sourceCalls": 7,
+        "sourceRequests": 13,
+        "firstFile": true,
+        "lastFile": true,
+        "sourceCheck": true,
+        "historyCheck": true,
+        "workers": 1
+      }
+    }
+  ]
+}

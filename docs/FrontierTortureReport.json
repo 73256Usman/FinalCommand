@@ -1,0 +1,98 @@
+{
+  "model": "Q4_K_M",
+  "ctx": 32768,
+  "specType": "draft-mtp",
+  "score": "4/10",
+  "results": [
+    {
+      "id": "T1",
+      "category": "Agentic",
+      "title": "Large Nested JSON Payload Parsing (160KB Scryfall-style)",
+      "pass": false,
+      "durationMs": 21928,
+      "detail": "parsed=null | raw=",
+      "calls": 8
+    },
+    {
+      "id": "T2",
+      "category": "Agentic",
+      "title": "Deterministic 4-Step Tool Chain (Cross-File Join + Report)",
+      "pass": false,
+      "durationMs": 4794,
+      "detail": "fileExists=true got={\"dept\":\"SecOps\",\"total_cost\":0,\"digest\":\"d71be2fd13f7b4421baacc8fcb0f060a61d565a06cb7e254616c62d6222d2e66\"} expectedSha=87a7f05f772e...",
+      "calls": 2
+    },
+    {
+      "id": "T3",
+      "category": "Agentic",
+      "title": "Error Recovery Loop (Self-Correct from Stderr Trace)",
+      "pass": true,
+      "durationMs": 5149,
+      "detail": "exit=0 stdout=\"RESULT=25.0\"",
+      "calls": 5
+    },
+    {
+      "id": "T4",
+      "category": "Coding",
+      "title": "Hidden-Test-Case Stateful Rate Limiter (10 Hidden Edge Cases)",
+      "pass": false,
+      "durationMs": 24994,
+      "detail": "hiddenPytestExit=2 :: !!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!! | 1 error in 0.17s",
+      "calls": 4
+    },
+    {
+      "id": "T5",
+      "category": "Coding",
+      "title": "Legacy 200L Refactor (Fix Race & Memory Leak, Keep Signatures)",
+      "pass": false,
+      "durationMs": 8337,
+      "detail": "hiddenRefactorExit=1 :: FAILED _hidden_legacy_test.py::test_bounded_memory_and_expiry - KeyError: 'k0' | 1 failed, 2 passed in 0.06s",
+      "calls": 2
+    },
+    {
+      "id": "T6",
+      "category": "Coding",
+      "title": "Zero-Dependency Spatial SVG Generation (Bicycle)",
+      "pass": true,
+      "durationMs": 19012,
+      "detail": "{\"xmlOk\":true,\"circles\":22,\"lines\":22,\"distinctWheels\":2,\"aligned\":true}",
+      "calls": 2
+    },
+    {
+      "id": "T7",
+      "category": "Reasoning",
+      "title": "Adversarial Modified-Premise Logic (5-Door Monty Hall + 3-Cap Boat)",
+      "pass": false,
+      "durationMs": 6351,
+      "detail": "monty5_2/5=true river_3=false | ans=**Puzzle A:** **2/5.** After picking Door 1, the car is behind it with probability 1/5, and among the remaining two unopened doors with probability 4/5. Switching to a specific one",
+      "calls": 0
+    },
+    {
+      "id": "T8",
+      "category": "Reasoning",
+      "title": "Strict Negative-Constraint Writing (120+ Word Lipogram Without \"e\")",
+      "pass": false,
+      "durationMs": 6523,
+      "detail": "eCount=109 words=151 topical=true | sample=BGP hijacks occur when unauthorized entities announce IP prefixes they do not legitimately own, redi",
+      "calls": 1
+    },
+    {
+      "id": "T9",
+      "category": "Reasoning",
+      "title": "Multi-Step Cipher Decode (Reverse + Caesar +7 + Base64) & Execute",
+      "pass": true,
+      "durationMs": 4326,
+      "detail": "fileExists=true content=\"6909\"",
+      "calls": 2
+    },
+    {
+      "id": "T10",
+      "category": "Context",
+      "title": "Multi-Needle Contradiction Retrieval (~20K Tokens In-Context, No Tools)",
+      "pass": true,
+      "durationMs": 10967,
+      "detail": "promptTok=23597 foundAll3=true pickedDec15=true | ans=**Three conflicting OVERRIDE_QUOTA_KEY values:** | Timestamp | Value | Source | |-----------|-------|--------| | 2026-12-12T09:15:00Z | `DELTA-1140` | config-v1",
+      "calls": 0
+    }
+  ]
+}

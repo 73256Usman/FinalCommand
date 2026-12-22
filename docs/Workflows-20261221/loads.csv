@@ -1,0 +1,5 @@
+session,load,profile,allocated_context_tokens
+A,1,Vector,100608
+A,2,Sentinel,39168
+B,1,Sentinel,43520
+B,2,Vector,102656

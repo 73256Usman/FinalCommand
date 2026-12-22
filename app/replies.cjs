@@ -1,0 +1,210 @@
+'use strict'
+const { StringDecoder } = require('node:string_decoder')
+const guidance = {
+  concise:
+    'Be concise by default. Lead with the answer. Aim for one to four sentences for routine questions and a short list for steps. Omit recaps, unnecessary background and follow-up offers.',
+  standard:
+    'Answer directly. For ordinary questions give one short paragraph or a few steps. Usually stay under 100 words. Omit repeated conclusions, unrelated security commentary and closing offers.',
+  detailed:
+    'Give the answer first, then provide focused evidence, the reasoning behind the conclusion, and meaningful caveats. Aim for under 300 words on ordinary questions. Omit background, repetition and closing offers. Short questions still deserve short answers.',
+}
+function style(messages, value, mode, max = 4096, level = 2) {
+  if (mode === 'internal' || messages[0]?.role !== 'system' || typeof messages[0].content !== 'string') return
+  const tip = Object.hasOwn(guidance, value) ? guidance[value] : guidance.standard
+  const reserved = Math.min([0, 128, 512, 3072][level] || 0, Math.floor(max * 0.66))
+  const words = Math.min(
+    value === 'concise' ? 60 : value === 'detailed' ? 300 : 160,
+    Math.floor((max - reserved) * 0.4),
+  )
+  const lengthHint =
+    words < 160 ? ' Keep an ordinary answer under ' + words + ' words. Do not start extra sections.' : ''
+  messages[0].content +=
+    '\n' +
+    tip +
+    lengthHint +
+    ' Follow the user’s requested length and format first. Preserve complete requested code, reports, exact text and important warnings. Avoid repeating previous answers, tool catalogs and internal instructions.'
+}
+// Catch the start of a repeated long paragraph, and short sections repeated three times.
+// Exact output, deliberate repetitions, code, tool arguments and reasoning are exempt.
+function repeating(text) {
+  if (text.length >= 350) {
+    const sample = text.slice(-164)
+    const at = text.lastIndexOf(sample, text.length - 328)
+    if (at >= 0 && /[.!?]\s|\n\n/.test(sample) && sample.split(/\s+/).length > 16) return true
+  }
+  if (text.length < 384) return false
+  const end = text.length,
+    last = text.slice(-36)
+  for (
+    let p = text.lastIndexOf(last, end - 36 - 128);
+    p >= 0 && end - 36 - p <= 2048;
+    p = text.lastIndexOf(last, p - 1)
+  ) {
+    const n = end - 36 - p
+    if (n * 3 > end) break
+    const piece = text.slice(-n)
+    if (
+      piece === text.slice(-2 * n, -n) &&
+      piece === text.slice(-3 * n, -2 * n) &&
+      piece.trim().length >= 104 &&
+      /\p{L}/u.test(piece)
+    )
+      return true
+    if (!p) break
+  }
+  return false
+}
+function enabled(messages) {
+  const last = messages.findLast(
+    (m) =>
+      m.role === 'user' &&
+      !/^\s*<[^>]*(?:reminder|context|environment)/i.test(
+        typeof m.content === 'string' ? m.content : m.content?.[0]?.text || '',
+      ),
+  )
+  const q =
+    typeof last?.content === 'string' ? last.content : (last?.content || []).map((p) => p.text).join(' ')
+  return (
+    !/<\/?think>/i.test(q) &&
+    !/\b(?:repeat|verbatim|exact(?:ly)?|literal|same line|duplicate|(?<!\.)csv|reproduce|transcribe|(?<!\.)json|(?<!\.)xml|template|raw data)\b/i.test(
+      q,
+    )
+  )
+}
+// Some local templates send a separate reasoning channel, then emit a second
+// closing delimiter and replay the answer. Only suppress an isolated delimiter
+// in prose. Hold possible split markers, never whole answers or tool calls.
+function answerText() {
+  let printed = '',
+    pending = '',
+    replay = null,
+    literal = false
+  function send(s) {
+    const edge = printed.slice(-2) + s
+    if (edge.includes('\x60\x60\x60') || edge.includes('~~~') || printed.length + s.length > 65536)
+      literal = true
+    if (!literal) printed += s
+    return s
+  }
+  function push(s, final = false) {
+    let part = pending + s
+    pending = ''
+    if (literal) return part
+    if (replay !== null) {
+      const rest = part.trimStart()
+      if (!final && rest.length <= replay.length && replay.startsWith(rest)) {
+        pending = part
+        return ''
+      }
+      const repeated =
+        replay &&
+        rest.startsWith(replay) &&
+        (rest.length === replay.length || /^\s/.test(rest.slice(replay.length)))
+      part = repeated ? rest.slice(replay.length) : rest
+      replay = null
+    }
+    const marker = '</think>'
+    for (let i = part.indexOf('<'); i >= 0; i = part.indexOf('<', i + 1)) {
+      const before = part.slice(0, i),
+        after = part.slice(i)
+      if (!/(?:^|\n)[ \t]*$/.test(printed.slice(-80) + before) || /~~~|\x60\x60\x60/.test(before)) continue
+      if (!final && (marker.startsWith(after.toLowerCase()) || /^<\/think>[ \t]*\r?$/i.test(after))) {
+        pending = after
+        return send(before)
+      }
+      const matched = /^<\/think>[ \t]*(?:\r?\n|$)/i.exec(after)
+      if (!matched) continue
+      const current = send(before)
+      replay = printed.trim()
+      return current + push(after.slice(matched[0].length), final)
+    }
+    return send(part)
+  }
+  return push
+}
+async function* protect(source, onLoop) {
+  const clean = answerText()
+  let separate = false
+  let tail = '',
+    carry = '',
+    count = 0,
+    skip = false
+  const decoder = new StringDecoder('utf8')
+  for await (const chunk of source) {
+    carry += decoder.write(Buffer.from(chunk))
+    let end
+    while ((end = carry.indexOf('\n')) >= 0) {
+      let row = carry.slice(0, end + 1)
+      carry = carry.slice(end + 1)
+      if (row.startsWith('data:')) {
+        let packet
+        try {
+          packet = JSON.parse(row.slice(5))
+        } catch {}
+        const c = packet?.choices?.[0],
+          d = c?.delta
+        if (d?.reasoning_content || d?.reasoning) separate = true
+        const done = !!(
+          d?.tool_calls?.length ||
+          d?.function_call ||
+          c?.finish_reason ||
+          row.slice(5).trim() === '[DONE]'
+        )
+        if (separate) {
+          if (typeof d?.content === 'string') {
+            const value = clean(d.content, done)
+            if (value !== d.content) {
+              d.content = value
+              row = 'data: ' + JSON.stringify(packet) + '\n'
+            }
+          } else if (done) {
+            const content = clean('', true)
+            if (content)
+              yield 'data: ' +
+                JSON.stringify({
+                  ...(packet || {}),
+                  choices: [{ index: 0, delta: { content }, finish_reason: null }],
+                }) +
+                '\n\n'
+          }
+        }
+        if (done) separate = false
+        if (done) skip = true
+        if (!skip && typeof d?.content === 'string') {
+          tail = (tail + d.content).slice(-6400)
+          count += d.content.length
+          if (
+            tail.includes(String.fromCharCode(96).repeat(3)) ||
+            tail.includes('~~~') ||
+            tail.includes('<tool_call>')
+          )
+            skip = true
+          if (!skip && count >= 32) {
+            count = 0
+            if (repeating(tail)) {
+              onLoop?.()
+              const format = (delta, finish_reason) =>
+                'data: ' +
+                JSON.stringify({ ...packet, choices: [{ index: 0, delta, finish_reason }] }) +
+                '\n\n'
+              yield format(
+                {
+                  content:
+                    '\n\n*FinalCommand stopped this reply because it began repeating. Check any completed steps before asking for the next one.*',
+                },
+                null,
+              ) +
+                format({}, 'stop') +
+                'data: [DONE]\n\n'
+              return
+            }
+          }
+        }
+      }
+      yield row
+    }
+  }
+  carry += decoder.end()
+  if (carry) yield carry
+}
+module.exports = { style, enabled, protect, repeating }

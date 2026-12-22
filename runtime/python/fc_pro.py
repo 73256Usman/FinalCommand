@@ -1,0 +1,635 @@
+"""Universal cross-domain research, document, spreadsheet, slides, and SQL analytics helper.
+Uses bundled Python 3.13 + duckdb, openpyxl, python-docx, python-pptx, pdfplumber, pypdf, fpdf2,
+trafilatura, beautifulsoup4, and portable pandoc.exe. Invoked via JSON on stdin.
+"""
+from __future__ import annotations
+
+import base64
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+PANDOC_EXE = ROOT / "runtime" / "tools" / ("pandoc.exe" if sys.platform == "win32" else "pandoc")
+UA = "FinalCommand-Research/1.0 (+https://localhost)"
+
+
+def _http_get(url: str, headers: dict | None = None, timeout: float = 12.0, max_bytes: int = 512 * 1024) -> tuple[int, dict, bytes]:
+    hdrs = {"User-Agent": UA, **(headers or {})}
+    req = urllib.request.Request(url, headers=hdrs)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, dict(resp.headers.items()), resp.read(max_bytes)
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers.items()), (e.read(65536) if e.fp else b"")
+
+
+BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+
+def action_web_search(req: dict) -> dict:
+    query = str(req.get("query", "")).strip()
+    limit = max(1, min(12, int(req.get("limit", 8) or 8)))
+    if not query:
+        return {"error": "query is required."}
+    from bs4 import BeautifulSoup
+    results = []
+    provider = ""
+
+    # Provider 1: Startpage (fast, Google-indexed results + snippets, zero API key)
+    try:
+        sp_url = "https://www.startpage.com/do/dsearch?" + urllib.parse.urlencode({"query": query})
+        st, _, raw = _http_get(sp_url, headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"}, timeout=7.0)
+        if st == 200 and raw:
+            soup = BeautifulSoup(raw.decode("utf-8", "replace"), "html.parser")
+            seen_urls = set()
+            for card in soup.select(".result, .w-gl__result"):
+                a = card.select_one("a.result-title, a.w-gl__result-title, a.result-link")
+                if not a:
+                    for cand in card.select("a[href]"):
+                        h = cand.get("href", "")
+                        if h.startswith("http") and "startpage.com" not in h:
+                            a = cand
+                            break
+                if not a:
+                    continue
+                href = a.get("href", "").strip()
+                if not href.startswith("http") or "startpage.com" in href or href in seen_urls:
+                    continue
+                title = a.get_text(" ", strip=True)
+                if not title or title.startswith("http"):
+                    h3 = card.select_one("h2, h3")
+                    if h3:
+                        title = h3.get_text(" ", strip=True)
+                p = card.select_one("p.description, p.w-gl__description, p")
+                snippet = p.get_text(" ", strip=True) if p else ""
+                if title:
+                    seen_urls.add(href)
+                    results.append({"title": title[:180], "url": href, "snippet": snippet[:320]})
+                    if len(results) >= limit:
+                        break
+            if results:
+                provider = "startpage"
+    except Exception:
+        pass
+
+    # Provider 2: DuckDuckGo HTML fallback (short 5s timeout)
+    if not results:
+        try:
+            url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})
+            status, _, raw = _http_get(url, headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"}, timeout=5.0)
+            if status == 200:
+                soup = BeautifulSoup(raw.decode("utf-8", "replace"), "html.parser")
+                for res in soup.select(".result")[:limit]:
+                    a = res.select_one("a.result__a")
+                    snip = res.select_one(".result__snippet")
+                    if not a:
+                        continue
+                    href = a.get("href", "")
+                    m = re.search(r"uddg=([^&]+)", href)
+                    clean_url = urllib.parse.unquote(m.group(1)) if m else href
+                    results.append({
+                        "title": a.get_text(" ", strip=True)[:180],
+                        "url": clean_url,
+                        "snippet": snip.get_text(" ", strip=True)[:320] if snip else "",
+                    })
+                if results:
+                    provider = "duckduckgo_html"
+        except Exception:
+            pass
+
+    # Provider 3: DuckDuckGo Lite fallback (short 5s timeout)
+    if not results:
+        try:
+            lite_url = "https://lite.duckduckgo.com/lite/?" + urllib.parse.urlencode({"q": query})
+            st2, _, raw2 = _http_get(lite_url, headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"}, timeout=5.0)
+            if st2 == 200:
+                soup2 = BeautifulSoup(raw2.decode("utf-8", "replace"), "html.parser")
+                anchors = soup2.select("a.result-link")
+                snips = soup2.select("td.result-snippet")
+                for idx, a in enumerate(anchors[:limit]):
+                    href = a.get("href", "")
+                    m = re.search(r"uddg=([^&]+)", href)
+                    clean_url = urllib.parse.unquote(m.group(1)) if m else href
+                    results.append({
+                        "title": a.get_text(" ", strip=True)[:180],
+                        "url": clean_url,
+                        "snippet": snips[idx].get_text(" ", strip=True)[:320] if idx < len(snips) else "",
+                    })
+                if results:
+                    provider = "duckduckgo_lite"
+        except Exception:
+            pass
+
+    if not results:
+        return {
+            "query": query,
+            "count": 0,
+            "results": [],
+            "error": "Live web search returned no results or timed out across all providers. Do NOT repeat web_search with similar queries; inform the user clearly or try wiki_summary / arxiv_search.",
+        }
+    return {"query": query, "provider": provider, "count": len(results), "results": results}
+
+
+def action_arxiv_search(req: dict) -> dict:
+    query = str(req.get("query", "")).strip()
+    limit = max(1, min(12, int(req.get("limit", 6) or 6)))
+    if not query:
+        return {"error": "query is required."}
+    url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
+        "search_query": f"all:{query}",
+        "start": 0,
+        "max_results": limit,
+        "sortBy": "relevance",
+    })
+    status, _, raw = _http_get(url, timeout=15.0)
+    if status != 200:
+        return {"query": query, "error": f"arXiv HTTP {status}"}
+    root = ET.fromstring(raw.decode("utf-8", "replace"))
+    ns = {"a": "http://www.w3.org/2005/Atom"}
+    papers = []
+    for entry in root.findall("a:entry", ns):
+        pid = (entry.findtext("a:id", "", ns) or "").strip()
+        title = re.sub(r"\s+", " ", (entry.findtext("a:title", "", ns) or "").strip())
+        summary = re.sub(r"\s+", " ", (entry.findtext("a:summary", "", ns) or "").strip())[:500]
+        published = (entry.findtext("a:published", "", ns) or "")[:10]
+        authors = [a.findtext("a:name", "", ns) for a in entry.findall("a:author", ns)][:6]
+        papers.append({
+            "id": pid.rsplit("/", 1)[-1],
+            "title": title,
+            "authors": authors,
+            "published": published,
+            "url": pid,
+            "pdfUrl": pid.replace("/abs/", "/pdf/") if "/abs/" in pid else "",
+            "summary": summary,
+        })
+    return {"query": query, "count": len(papers), "papers": papers}
+
+
+def action_wiki_summary(req: dict) -> dict:
+    topic = str(req.get("query") or req.get("topic") or "").strip()
+    if not topic:
+        return {"error": "query/topic is required."}
+
+    def _opensearch(term: str, limit: int = 6) -> list[dict]:
+        st_os, _, raw_os = _http_get(
+            "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+                "action": "opensearch", "search": term, "limit": limit, "format": "json"
+            }),
+            timeout=10.0,
+        )
+        if st_os != 200:
+            return []
+        arr = json.loads(raw_os.decode("utf-8", "replace"))
+        titles = arr[1] if len(arr) >= 2 and isinstance(arr[1], list) else []
+        urls = arr[3] if len(arr) >= 4 and isinstance(arr[3], list) else []
+        return [{"title": t, "url": urls[i] if i < len(urls) else ""} for i, t in enumerate(titles)]
+
+    slug = urllib.parse.quote(topic.replace(" ", "_"))
+    status, _, raw = _http_get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug}", timeout=10.0)
+    alternatives = []
+    if status == 404:
+        alternatives = _opensearch(topic, 5)
+        if alternatives:
+            slug2 = urllib.parse.quote(alternatives[0]["title"].replace(" ", "_"))
+            status, _, raw = _http_get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug2}", timeout=10.0)
+    if status != 200:
+        return {"topic": topic, "error": f"Wikipedia HTTP {status}"}
+    data = json.loads(raw.decode("utf-8", "replace"))
+
+    # Handle Wikipedia disambiguation pages (e.g. "Python" -> "Python may refer to:")
+    disambiguated_from = ""
+    if data.get("type") == "disambiguation" or len(data.get("extract", "").strip()) < 60:
+        orig_title = data.get("title", topic)
+        alternatives = _opensearch(topic, 6)
+        for cand in alternatives:
+            ct = cand["title"]
+            if ct.lower() == orig_title.lower() or "disambiguation" in ct.lower():
+                continue
+            slug_c = urllib.parse.quote(ct.replace(" ", "_"))
+            st_c, _, raw_c = _http_get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug_c}", timeout=10.0)
+            if st_c == 200:
+                cand_data = json.loads(raw_c.decode("utf-8", "replace"))
+                if cand_data.get("type") != "disambiguation" and len(cand_data.get("extract", "").strip()) >= 60:
+                    disambiguated_from = orig_title
+                    data = cand_data
+                    break
+
+    out = {
+        "title": data.get("title", ""),
+        "description": data.get("description", ""),
+        "extract": data.get("extract", "")[:3500],
+        "url": data.get("content_urls", {}).get("desktop", {}).get("page", ""),
+    }
+    if disambiguated_from:
+        out["disambiguatedFrom"] = disambiguated_from
+        out["alternatives"] = alternatives[:5]
+    return out
+
+
+def action_fetch_url(req: dict) -> dict:
+    url = str(req.get("url") or req.get("query") or "").strip()
+    if url and not re.match(r"^https?://", url, re.I) and re.match(r"^[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:/.*)?$", url):
+        url = "https://" + url
+    if not re.match(r"^https?://", url, re.I):
+        return {"error": "url must start with http:// or https://"}
+    status, hdrs, raw = _http_get(url, timeout=15.0, max_bytes=1024 * 1024)
+    if status in (403, 406):
+        status, hdrs, raw = _http_get(
+            url,
+            headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"},
+            timeout=15.0,
+            max_bytes=1024 * 1024,
+        )
+    ctype = next((v for k, v in hdrs.items() if k.lower() == "content-type"), "")
+    text = raw.decode("utf-8", "replace")
+    if "application/json" in ctype.lower():
+        return {"url": url, "status": status, "contentType": ctype, "text": text[:16000]}
+    extracted = ""
+    title = ""
+    links = []
+    try:
+        import trafilatura
+        extracted = trafilatura.extract(text, include_links=False, include_tables=True) or ""
+    except Exception:
+        pass
+    try:
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(text, "html.parser")
+        if soup.title:
+            title = soup.title.get_text(" ", strip=True)[:200]
+        for a in soup.find_all("a", href=True):
+            href = urllib.parse.urljoin(url, a["href"])
+            if href.startswith(("http://", "https://")):
+                lbl = a.get_text(" ", strip=True)[:80]
+                if lbl:
+                    links.append({"text": lbl, "url": href})
+            if len(links) >= 25:
+                break
+        if not extracted:
+            for tag in soup(["script", "style", "noscript"]):
+                tag.decompose()
+            extracted = re.sub(r"\n{3,}", "\n\n", soup.get_text("\n", strip=True))
+    except Exception:
+        if not extracted:
+            extracted = html.unescape(re.sub(r"<[^>]+>", " ", text))
+    return {
+        "url": url,
+        "status": status,
+        "title": title,
+        "contentType": ctype,
+        "chars": len(extracted),
+        "text": extracted[:16000],
+        "truncated": len(extracted) > 16000,
+        "links": links[:20],
+    }
+
+
+def action_github_api(req: dict) -> dict:
+    raw_ref = str(req.get("repo") or req.get("repository") or req.get("user") or req.get("username") or req.get("url") or "").strip()
+    raw_ref = re.sub(r"^https?://(?:www\.)?github\.com/", "", raw_ref, flags=re.I).strip("/")
+    raw_ref = re.sub(r"\.git$", "", raw_ref, flags=re.I)
+    sub = str(req.get("op") or "overview").strip().lower()
+    subpath = str(req.get("path") or "").strip().lstrip("/")
+    # Handle pasted deep GitHub URLs like owner/repo/blob/main/path or owner/repo/issues
+    parts = raw_ref.split("/")
+    if len(parts) >= 3:
+        kind = parts[2].lower()
+        raw_ref = f"{parts[0]}/{parts[1]}"
+        if kind == "blob" and len(parts) >= 5 and sub == "overview":
+            sub = "file"
+            subpath = subpath or "/".join(parts[4:])
+        elif kind == "tree" and len(parts) >= 5 and sub == "overview":
+            sub = "tree"
+            subpath = subpath or "/".join(parts[4:])
+        elif kind == "issues" and sub == "overview":
+            sub = "issues"
+        elif kind == "releases" and sub == "overview":
+            sub = "releases"
+    hdrs = {"Accept": "application/vnd.github+json"}
+
+    # Support username-only profile & repository listing (e.g. "73256Usman" or "https://github.com/73256Usman")
+    if re.match(r"^[A-Za-z0-9-]+$", raw_ref):
+        st_u, _, raw_u = _http_get(f"https://api.github.com/users/{raw_ref}", headers=hdrs)
+        if st_u != 200:
+            return {"user": raw_ref, "error": f"GitHub user lookup HTTP {st_u}"}
+        u = json.loads(raw_u.decode("utf-8", "replace"))
+        st_r, _, raw_r = _http_get(f"https://api.github.com/users/{raw_ref}/repos?sort=updated&per_page=25", headers=hdrs)
+        repos = []
+        if st_r == 200:
+            for x in json.loads(raw_r.decode("utf-8", "replace")):
+                repos.append({
+                    "repo": x.get("full_name"),
+                    "description": (x.get("description") or "")[:120],
+                    "language": x.get("language") or "",
+                    "stars": x.get("stargazers_count", 0),
+                    "updatedAt": x.get("updated_at", ""),
+                    "url": x.get("html_url", ""),
+                })
+        return {
+            "user": u.get("login"),
+            "name": u.get("name") or "",
+            "bio": u.get("bio") or "",
+            "publicRepos": u.get("public_repos", 0),
+            "followers": u.get("followers", 0),
+            "url": u.get("html_url", ""),
+            "repos": repos,
+        }
+
+    repo = raw_ref
+    if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+        return {"error": "Provide a GitHub username (e.g. 'octocat') or owner/repo (e.g. 'owner/name')."}
+    base = f"https://api.github.com/repos/{repo}"
+    if sub == "overview":
+        st, _, raw = _http_get(base, headers=hdrs)
+        if st != 200:
+            return {"repo": repo, "error": f"GitHub HTTP {st}"}
+        d = json.loads(raw.decode("utf-8", "replace"))
+        st_r, _, raw_r = _http_get(f"{base}/readme", headers=hdrs)
+        readme = ""
+        if st_r == 200:
+            rd = json.loads(raw_r.decode("utf-8", "replace"))
+            if rd.get("content"):
+                readme = base64.b64decode(rd["content"]).decode("utf-8", "replace")[:4500]
+        return {
+            "repo": d.get("full_name"),
+            "description": d.get("description"),
+            "stars": d.get("stargazers_count"),
+            "forks": d.get("forks_count"),
+            "language": d.get("language"),
+            "defaultBranch": d.get("default_branch"),
+            "license": (d.get("license") or {}).get("spdx_id"),
+            "updatedAt": d.get("updated_at"),
+            "readmeExcerpt": readme,
+        }
+    if sub == "file":
+        if not subpath:
+            return {"error": "path is required for op='file'."}
+        st, _, raw = _http_get(f"{base}/contents/{urllib.parse.quote(subpath)}", headers=hdrs)
+        if st != 200:
+            return {"repo": repo, "path": subpath, "error": f"GitHub HTTP {st}"}
+        d = json.loads(raw.decode("utf-8", "replace"))
+        content = base64.b64decode(d["content"]).decode("utf-8", "replace") if d.get("content") else ""
+        return {"repo": repo, "path": subpath, "size": d.get("size"), "content": content[:14000], "truncated": len(content) > 14000}
+    if sub == "releases":
+        st, _, raw = _http_get(f"{base}/releases?per_page=8", headers=hdrs)
+        if st != 200:
+            return {"repo": repo, "error": f"GitHub HTTP {st}"}
+        arr = json.loads(raw.decode("utf-8", "replace"))
+        return {"repo": repo, "releases": [{"tag": r.get("tag_name"), "name": r.get("name"), "published": r.get("published_at"), "url": r.get("html_url")} for r in arr]}
+    if sub == "issues":
+        st, _, raw = _http_get(f"{base}/issues?per_page=10&state=open", headers=hdrs)
+        if st != 200:
+            return {"repo": repo, "error": f"GitHub HTTP {st}"}
+        arr = json.loads(raw.decode("utf-8", "replace"))
+        return {"repo": repo, "issues": [{"number": i.get("number"), "title": i.get("title"), "isPR": "pull_request" in i, "url": i.get("html_url")} for i in arr]}
+    if sub == "tree":
+        st, _, raw = _http_get(f"{base}/contents/{urllib.parse.quote(subpath)}" if subpath else f"{base}/contents", headers=hdrs)
+        if st != 200:
+            return {"repo": repo, "error": f"GitHub HTTP {st}"}
+        arr = json.loads(raw.decode("utf-8", "replace"))
+        if isinstance(arr, dict):
+            arr = [arr]
+        return {"repo": repo, "path": subpath or "/", "entries": [{"name": e.get("name"), "type": e.get("type"), "size": e.get("size")} for e in arr[:80]]}
+    return {"error": f"Unknown github_api op '{sub}'. Use overview, tree, file, releases, or issues."}
+
+
+def action_sql_query(req: dict) -> dict:
+    import duckdb
+    sql = str(req.get("sql") or req.get("query") or "").strip()
+    limit = max(1, min(500, int(req.get("limit", 100) or 100)))
+    if not sql:
+        return {"error": "sql query is required."}
+    con = duckdb.connect(database=":memory:")
+    try:
+        rel = con.execute(sql)
+        cols = [d[0] for d in (rel.description or [])]
+        rows = rel.fetchmany(limit + 1)
+        truncated = len(rows) > limit
+        rows = rows[:limit]
+        records = [
+            {cols[i]: (v if isinstance(v, (str, int, float, bool, type(None))) else str(v)) for i, v in enumerate(r)}
+            for r in rows
+        ]
+        return {"columns": cols, "rowCount": len(records), "truncated": truncated, "rows": records}
+    finally:
+        con.close()
+
+
+def action_extract_doc(req: dict) -> dict:
+    fp = Path(str(req.get("file", "")))
+    if not fp.is_file():
+        return {"error": f"File not found: {fp}"}
+    ext = fp.suffix.lower()
+    if ext == ".pdf":
+        pages = []
+        tables = []
+        try:
+            import pdfplumber
+            with pdfplumber.open(str(fp)) as pdf:
+                total = len(pdf.pages)
+                for idx, p in enumerate(pdf.pages[:25], 1):
+                    txt = (p.extract_text() or "").strip()
+                    pages.append({"page": idx, "text": txt[:2500]})
+                    for t in (p.extract_tables() or [])[:3]:
+                        tables.append({"page": idx, "rows": t[:20]})
+            return {"file": str(fp), "type": "pdf", "totalPages": total, "pages": pages, "tablesCount": len(tables), "tables": tables[:6]}
+        except Exception:
+            from pypdf import PdfReader
+            r = PdfReader(str(fp))
+            for idx, p in enumerate(r.pages[:25], 1):
+                pages.append({"page": idx, "text": (p.extract_text() or "")[:2500]})
+            return {"file": str(fp), "type": "pdf", "totalPages": len(r.pages), "pages": pages}
+    if ext == ".docx":
+        import docx
+        d = docx.Document(str(fp))
+        paras = [p.text.strip() for p in d.paragraphs if p.text.strip()]
+        tbls = [[[c.text.strip() for c in row.cells] for row in t.rows[:25]] for t in d.tables[:8]]
+        return {"file": str(fp), "type": "docx", "paragraphs": len(paras), "text": "\n".join(paras)[:14000], "tables": tbls}
+    if ext == ".pptx":
+        from pptx import Presentation
+        prs = Presentation(str(fp))
+        slides = []
+        for idx, s in enumerate(prs.slides, 1):
+            texts = [sh.text.strip() for sh in s.shapes if getattr(sh, "has_text_frame", False) and sh.text.strip()]
+            slides.append({"slide": idx, "text": texts})
+        return {"file": str(fp), "type": "pptx", "slideCount": len(slides), "slides": slides[:40]}
+    if ext in (".xlsx", ".xlsm"):
+        import openpyxl
+        wb = openpyxl.load_workbook(str(fp), data_only=True, read_only=True)
+        sheets = {}
+        for name in wb.sheetnames[:10]:
+            ws = wb[name]
+            rows = []
+            for r in ws.iter_rows(max_row=35, values_only=True):
+                if any(v is not None for v in r):
+                    rows.append([v if isinstance(v, (str, int, float, bool, type(None))) else str(v) for v in r[:20]])
+            sheets[name] = {"sampleRows": rows, "maxRow": ws.max_row, "maxCol": ws.max_column}
+        wb.close()
+        return {"file": str(fp), "type": "xlsx", "sheetNames": list(sheets.keys()), "sheets": sheets}
+    return {"error": f"Unsupported document type '{ext}'. Supported: .pdf, .docx, .pptx, .xlsx"}
+
+
+def action_convert_doc(req: dict) -> dict:
+    src = Path(str(req.get("file") or req.get("inputPath") or req.get("input") or ""))
+    out = Path(str(req.get("outputPath") or req.get("output") or ""))
+    if not src.is_file():
+        return {"error": f"Input file not found: {src}"}
+    if not str(out):
+        return {"error": "outputPath is required."}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.suffix.lower() == ".pdf":
+        # Pure-Python portable PDF generation via fpdf2 (no LaTeX needed)
+        from fpdf import FPDF
+        content = src.read_text(encoding="utf-8", errors="replace")
+        pdf = FPDF()
+        pdf.set_auto_page_break(auto=True, margin=15)
+        pdf.add_page()
+        pdf.set_font("Helvetica", size=11)
+        for line in content.splitlines():
+            safe = line.encode("latin-1", "replace").decode("latin-1")
+            pdf.set_x(pdf.l_margin)
+            if safe.startswith("# "):
+                pdf.set_font("Helvetica", "B", 16)
+                pdf.multi_cell(pdf.epw, 8, safe[2:], new_x="LMARGIN", new_y="NEXT")
+                pdf.set_font("Helvetica", size=11)
+            elif safe.startswith("## "):
+                pdf.set_font("Helvetica", "B", 13)
+                pdf.multi_cell(pdf.epw, 7, safe[3:], new_x="LMARGIN", new_y="NEXT")
+                pdf.set_font("Helvetica", size=11)
+            else:
+                pdf.multi_cell(pdf.epw, 6, safe if safe.strip() else " ", new_x="LMARGIN", new_y="NEXT")
+        pdf.output(str(out))
+        return {"converted": str(out), "engine": "fpdf2", "bytes": out.stat().st_size}
+    if not PANDOC_EXE.is_file():
+        return {"error": f"pandoc.exe not found at {PANDOC_EXE}"}
+    proc = subprocess.run([str(PANDOC_EXE), str(src), "-o", str(out)], capture_output=True, text=True, timeout=45)
+    if proc.returncode != 0:
+        return {"error": (proc.stderr or proc.stdout or f"pandoc failed ({proc.returncode})")[:800]}
+    return {"converted": str(out), "engine": "pandoc", "bytes": out.stat().st_size}
+
+
+def action_build_spreadsheet(req: dict) -> dict:
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    out_raw = str(req.get("outputPath") or req.get("output") or req.get("file") or req.get("path") or "").strip()
+    sheets = req.get("sheets")
+    if isinstance(sheets, str):
+        try:
+            sheets = json.loads(sheets)
+        except Exception:
+            pass
+    if isinstance(sheets, dict):
+        sheets = [{"name": k, "rows": v if isinstance(v, list) else [[v]]} for k, v in sheets.items()]
+    if not out_raw or not isinstance(sheets, list) or not sheets:
+        return {"error": 'outputPath and non-empty sheets array are required. Example: sheets=[{"name":"Summary","headers":["Metric","Value"],"rows":[["Revenue",450000],["Net","=B2-B3"]]}]'}
+    valid_sheets = [s for s in sheets if isinstance(s, dict)]
+    if not valid_sheets:
+        return {"error": 'Each item in sheets must be an object {name, headers, rows}. Example: sheets=[{"name":"Summary","headers":["Metric","Value"],"rows":[["Revenue",450000]]}]'}
+    out = Path(out_raw)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    hdr_font = Font(bold=True, color="FFFFFF")
+    hdr_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+    for s in valid_sheets[:20]:
+        ws = wb.create_sheet(title=str(s.get("name", "Sheet"))[:31])
+        headers = s.get("headers") or []
+        raw_rows = s.get("rows") or []
+        if not headers and raw_rows and isinstance(raw_rows[0], dict):
+            headers = list(raw_rows[0].keys())
+        if headers:
+            ws.append(headers)
+            for cell in ws[1]:
+                cell.font = hdr_font
+                cell.fill = hdr_fill
+        for row in raw_rows:
+            if isinstance(row, dict):
+                ws.append([row.get(h, "") for h in headers] if headers else list(row.values()))
+            elif isinstance(row, (list, tuple)):
+                ws.append(list(row))
+            else:
+                ws.append([row])
+        for col in ws.columns:
+            max_len = max((len(str(c.value or "")) for c in col), default=8)
+            ws.column_dimensions[col[0].column_letter].width = min(48, max(10, max_len + 3))
+    wb.save(str(out))
+    return {"created": str(out), "sheets": [s.get("name", "Sheet") for s in valid_sheets], "bytes": out.stat().st_size}
+
+
+def action_build_slides(req: dict) -> dict:
+    from pptx import Presentation
+    out_raw = str(req.get("outputPath") or req.get("output") or req.get("file") or req.get("path") or "").strip()
+    slides = req.get("slides")
+    if isinstance(slides, str):
+        try:
+            slides = json.loads(slides)
+        except Exception:
+            pass
+    if not out_raw or not isinstance(slides, list) or not slides:
+        return {"error": 'outputPath and non-empty slides array are required. Example: slides=[{"title":"Summary","bullets":["Point 1","Point 2"]}]'}
+    valid_slides = [s if isinstance(s, dict) else {"title": str(s)} for s in slides]
+    out = Path(out_raw)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    prs = Presentation()
+    for idx, spec in enumerate(valid_slides[:40]):
+        layout = prs.slide_layouts[0 if idx == 0 and not spec.get("bullets") else 1]
+        slide = prs.slides.add_slide(layout)
+        if slide.shapes.title:
+            slide.shapes.title.text = str(spec.get("title", ""))
+        bullets = spec.get("bullets") or []
+        if len(slide.placeholders) > 1:
+            body = slide.placeholders[1]
+            if bullets:
+                tf = body.text_frame
+                tf.text = str(bullets[0])
+                for b in bullets[1:]:
+                    p = tf.add_paragraph()
+                    p.text = str(b)
+            elif spec.get("subtitle"):
+                body.text = str(spec.get("subtitle"))
+        if spec.get("notes"):
+            slide.notes_slide.notes_text_frame.text = str(spec["notes"])
+    prs.save(str(out))
+    return {"created": str(out), "slideCount": len(slides), "bytes": out.stat().st_size}
+
+
+DISPATCH = {
+    "web_search": action_web_search,
+    "arxiv_search": action_arxiv_search,
+    "wiki_summary": action_wiki_summary,
+    "fetch_url": action_fetch_url,
+    "github_api": action_github_api,
+    "sql_query": action_sql_query,
+    "extract_doc": action_extract_doc,
+    "convert_doc": action_convert_doc,
+    "build_spreadsheet": action_build_spreadsheet,
+    "build_slides": action_build_slides,
+}
+
+
+def main():
+    raw = sys.stdin.read()
+    req = json.loads(raw) if raw.strip() else {}
+    action = str(req.get("action", "")).strip().lower()
+    fn = DISPATCH.get(action)
+    if not fn:
+        print(json.dumps({"error": f"Unknown action '{action}'. Available: {', '.join(DISPATCH)}"}))
+        return
+    try:
+        res = fn(req)
+    except Exception as e:
+        res = {"error": f"{type(e).__name__}: {e}"}
+    print(json.dumps(res, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
