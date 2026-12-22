@@ -80,7 +80,12 @@ async function gitOps(args = {}, cwd, signal) {
     file: args.file || args.file_path || args.path || '',
   }
   args = norm
-  const dir = args.cwd ? (path.isAbsolute(args.cwd) ? args.cwd : path.resolve(cwd || process.cwd(), args.cwd)) : (cwd || process.cwd())
+  const place = args.folder || args.cwd || args.dir || (action === 'init' ? args.dest || args.file : '')
+  const dir = place ? path.resolve(cwd || process.cwd(), String(place)) : (cwd || process.cwd())
+  if (place && !fs.existsSync(dir)) {
+    if (action !== 'init') return { error: `The folder ${place} does not exist.` }
+    fs.mkdirSync(dir, { recursive: true })
+  }
 
   if (action === 'auth_status' || action === 'whoami') {
     const r = await runCmd(ghBin, ['auth', 'status'], dir, 15000, signal)
@@ -250,7 +255,8 @@ async function gitOps(args = {}, cwd, signal) {
   }
   if (action === 'init') {
     const r = await runCmd(gitBin, ['init', '-b', String(args.name || 'main')], dir, 15000, signal)
-    return { action, ...r }
+    // The model has to see at once when this is not the folder it was asked for.
+    return { action, repositoryFolder: dir, holds: fs.readdirSync(dir).filter((f) => f !== '.git').slice(0, 12), ...r }
   }
   if (action === 'stash') {
     const sub = String(args.op || 'push').toLowerCase()

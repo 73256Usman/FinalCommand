@@ -131,6 +131,8 @@ function encode(p) {
   return 'data: ' + JSON.stringify(p) + '\n\n'
 }
 const done = 'data: [DONE]\n\n'
+// Nothing of such a reply can be trusted, so the model starts this step again with any tool.
+const FRESH = new Set(['conflicting calls', 'missing tool request', 'legacy tool call', 'oversize tool request', 'unavailable tool', 'invalid identity'])
 async function* gate(
   incoming,
   { tools = [], again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
@@ -148,6 +150,7 @@ async function* gate(
     reason = '',
     count = 0,
     callMap = new Map(),
+    more = [],
     usage
   // Keep words and reasoning responsive. Once a tool begins, hold the rest
   // until the complete request has a valid end, JSON arguments and known schema.
@@ -215,9 +218,14 @@ async function* gate(
         for (const piece of fragments) {
           const fn = piece?.function
           const idx = piece?.index ?? 0
-          if (!piece || !Number.isInteger(idx) || idx < 0 || idx > 15 || (piece.type && piece.type !== 'function') || !fn) {
+          if (!piece || !Number.isInteger(idx) || idx < 0 || idx > 255 || (piece.type && piece.type !== 'function') || !fn) {
             reason = 'conflicting calls'
             break
+          }
+          // Twenty lookups in one reply are fine. The first ones run, the others are asked for again.
+          if (idx > 15) {
+            if (fn.name && more.length < 240) more.push(fn.name)
+            continue
           }
           let entry = callMap.get(idx)
           if (!entry) {
@@ -431,7 +439,7 @@ async function* gate(
   }
   if (!reason) {
     record?.('verified')
-    const waiting = [...leaked, ...calls.slice(batch.length).map((c) => c.function?.name || 'unknown')]
+    const waiting = [...leaked, ...calls.slice(batch.length).map((c) => c.function?.name || 'unknown'), ...more]
     if (waiting.length) onSkipped?.(waiting)
     yield* emit({ tool_calls: batch.map((item, idx) => ({ ...item, index: idx })) }, 'tool_calls', usage)
     return
@@ -448,8 +456,15 @@ async function* gate(
       'interrupted tool request',
       'duplicate file change',
       'undoes a correction',
+      'conflicting calls',
+      'replayed tool request',
+      'missing tool request',
+      'legacy tool call',
+      'oversize tool request',
+      'unavailable tool',
+      'invalid identity',
     ].includes(reason) &&
-    tools.some((t) => t.function?.name === call?.function?.name)
+    (tools.some((t) => t.function?.name === call?.function?.name) || (tools.length && !['invalid parameters', 'expected an object', 'invalid JSON', 'invalid arguments'].includes(reason)))
   ) {
     let result
     try {
@@ -457,8 +472,15 @@ async function* gate(
         ? 'That exact change was already made earlier in this turn. Do not repeat it. Make the next change that is still needed, or finish with the answer.'
         : reason === 'undoes a correction'
         ? 'That would undo a change that the request needs. Keep the file as it is now and finish with a short answer in text.'
+        : reason === 'unavailable tool'
+        ? `There is no tool named ${String(call?.function?.name).slice(0, 60)} here. Your tools are: ${tools.map((t) => t.function?.name).join(', ')}.`
+        : reason === 'replayed tool request'
+        ? 'That request already ran. Use its result above and go on with the next step.'
+        : FRESH.has(reason)
+        ? 'Ask for one tool at a time, with complete arguments.'
         : args.explain(call, tools)
-      result = await retry(call.function.name, reason, detail)
+      const known = tools.some((t) => t.function?.name === call?.function?.name)
+      result = await retry(known ? call.function.name : '', reason, detail)
     } catch {}
     const retryMsg = result?.choices?.[0]?.message
     const retryCall = retryMsg?.tool_calls
@@ -466,7 +488,7 @@ async function* gate(
       current() &&
       result?.choices?.[0]?.finish_reason === 'tool_calls' &&
       retryCall?.length === 1 &&
-      retryCall[0]?.function?.name === call.function.name &&
+      (retryCall[0]?.function?.name === call?.function?.name || FRESH.has(reason)) &&
       !seen?.has(retryCall[0].id) &&
       !validate(retryCall[0], tools) &&
       !replay(retryCall[0]) &&
@@ -533,6 +555,7 @@ function correction(engine, body, turn, signal, current, room) {
     if (
       !turn ||
       (turn.correctedCount || 0) >= 3 ||
+      (turn.correctedInAll || 0) >= 40 ||
       room < 140 ||
       !current() ||
       turn.userDenied ||
@@ -542,8 +565,9 @@ function correction(engine, body, turn, signal, current, room) {
     )
       return
     const tool = body.tools.find((t) => t.function?.name === name)
-    if (!tool) return
+    if (!tool && name) return
     turn.correctedCount = (turn.correctedCount || 0) + 1
+    turn.correctedInAll = (turn.correctedInAll || 0) + 1
     const messages = [
       ...body.messages,
       {

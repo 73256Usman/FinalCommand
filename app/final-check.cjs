@@ -193,6 +193,11 @@ function question(messages, folder, turn, said = '') {
       (said.trim() && said.length <= 4000 ? '\nThe other assistant only answered this in chat, nothing was saved:\n<answer>\n' + said.trim() + '\n</answer>' : '')
     )
   }
+  const strange = turn.words && !turn.namesAsked ? require('./step-notes.cjs').invented(turn, folder) : []
+  if (strange.length) {
+    turn.namesAsked = true
+    return `In ${strange[0].name} these names stand in no message, file or tool result of this job: ${strange[0].names.slice(0, 20).join(', ')}. ${require('./step-notes.cjs').LOOK} Read the source completely with run_python, print the real names, and correct the file in the same script. If the source has no names for these rows, leave them empty. Only if they are wording of your own and no facts, reply only: OK`
+  }
   // Reading back its own file proves nothing.
   const own = new Set(messages.flatMap((m) => m.tool_calls || []).filter((c) => changed.has(path.resolve(folder, String(parse(c.function?.arguments).file_path ?? '')))).map((c) => c.id))
   const sources = ran ? '' : messages.filter((m) => m.role === 'user' || (m.role === 'tool' && !own.has(m.tool_call_id))).map(text).join('\n')

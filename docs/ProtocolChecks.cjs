@@ -270,8 +270,10 @@ async function benchmark() {
     ['unexpected tool', proposal(piece('x', 'new_tool', '{}'))],
   ]
   attempts = 0
-  for (const [label, text] of failCases) pass(!(await run(text, { retry })).calls.length, 'Reject ' + label)
-  pass(!attempts, 'No conflict, bad transport or unknown tool triggers a fresh action')
+  for (const [label, text] of failCases) pass(!(await run(text)).calls.length, 'Reject ' + label)
+  const once = []
+  for (const [, text] of failCases) once.push((await run(text, { retry })).calls.map((c) => c.function.name).join())
+  pass(attempts === 2 && once.join('|') === 'read||read', 'A conflict or an unknown tool is asked for once more, a broken transport is not')
   for (const [label, text] of [
     ['truncated stream', frame({ tool_calls: [good] })],
     ['missing final reason', frame({ tool_calls: [good] }) + 'data: [DONE]\n\n'],
@@ -354,6 +356,16 @@ async function benchmark() {
   await correct({ skippedQuestion: true })('read', 'invalid JSON')
   await correct({}, msg, 50)('read', 'invalid JSON')
   pass(count === 3, 'Denied, skipped and low-context requests never trigger repair')
+  {
+    // A reply with 24 lookups once ended a whole job, because the gate knew only sixteen.
+    const lots = Array.from({ length: 24 }, (_, i) => piece('m' + i, 'read', JSON.stringify({ file: `mail ${i}.eml` }), i))
+    const skipped = []
+    const r = await run(frame({ role: 'assistant' }) + lots.map((c) => frame({ tool_calls: [c] })).join('') + close, { onSkipped: (x) => skipped.push(...x) })
+    pass(r.calls.length === 8 && r.calls.at(-1).function.arguments.includes('mail 7') && skipped.length === 16, 'Twenty four lookups in one reply: eight run and sixteen are asked for again')
+    const mixed = frame({ role: 'assistant' }) + frame({ tool_calls: [piece('a', 'read', '{"fi')] }) + frame({ tool_calls: [piece('b', 'write', 'le":"x"}')] }) + close
+    const again = await run(mixed, { retry: async () => ({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [good] } }] }) })
+    pass(again.calls.length === 1 && again.marks.includes('corrected'), 'Two mixed up requests are asked for once more instead of ending the job')
+  }
   for (let i = 0; i < 10000; i++) {
     const x = piece('n' + i, tools[i % 4].function.name, JSON.stringify({ file: 'input-' + i, limit: i }))
     assert.equal(validate(x, tools), '')

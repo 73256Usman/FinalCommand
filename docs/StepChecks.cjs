@@ -93,6 +93,17 @@ d = Document(); d.add_heading('Summary', 1); d.add_heading('Sales', 1); d.add_pa
   assert.ok(room('which department is the lowest?', 32000, 9000) > room('what is the deposit?', 32000, 9000))
   pass('a long upload gives the passages that belong to the question')
 
+  // Names that the model fills in by feeling after it saw only the first ones
+  const seenFive = ['doc_analytics', { action: 'extract_doc', file: 'deals.pdf' }, 'Contract 1 with Northgate Ltd. Contract 2 with Papermill Ltd. Contract 3 with Quillon Ltd.']
+  const typedTable = (names) => ['write', { file_path: 'out/deals.csv', content: 'contract,supplier,state\n' + names.map((x, i) => `${i + 1},${x},Open`).join('\n') }, 'Created file']
+  const wish = 'Write out/deals.csv with every contract of deals.pdf and its supplier.'
+  assert.match(last(chat(wish, seenFive, typedTable(['Northgate', 'Papermill', 'Quillon', 'Redfern', 'Silverline', 'Timberco']))), /Invented\? Redfern, Silverline, Timberco in deals\.csv/)
+  assert.doesNotMatch(last(chat(wish, seenFive, typedTable(['Northgate', 'Papermill', 'Quillon']))), /Invented/)
+  assert.doesNotMatch(last(chat('Write out/deals.csv with sample suppliers.', seenFive, typedTable(['Redfern', 'Silverline', 'Timberco']))), /Invented/)
+  assert.match(last(chat(wish, seenFive, ['write', { file_path: 'out/deals.json', content: JSON.stringify([{ s: 'Northgate' }, { s: 'Redfern' }, { s: 'Tamarack' }, { s: 'Upland' }]) }, 'Created file'])), /Invented\? Redfern, Tamarack, Upland/)
+  assert.doesNotMatch(last(chat(wish, seenFive, ['write', { file_path: 'out/plan.md', content: '| Step | State |\n|---|---|\n| Read | Done |\n| Check | Done |\n| Send | Done |' }, 'Created file'])), /Invented/)
+  pass('names in a typed table that no source has shown are pointed out')
+
   // Long jobs: nothing saved, a file read piece by piece, a commit without a name
   const goalsAsk = 'Read the papers and write out/a.csv, out/b.json and out/c.md.'
   const looks = Array.from({ length: 15 }, (_, i) => ['read', { file_path: `papers/${i}.txt` }, 'some words'])

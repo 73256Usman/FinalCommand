@@ -212,7 +212,10 @@ try:
     want = re.compile(pattern, 0 if re.search(r"[A-Z]", re.sub(r"\\.", "", pattern)) else re.I)
 except re.error:
     want = re.compile(re.escape(pattern), re.I)
-out = {"found": [], "looked": 0, "left": 0, "unread": []}
+out = {"found": [], "looked": 0, "left": 0, "unread": [], "more": {}, "words": {}}
+# The words of a pattern such as "notice_months|key_fee", for the case that it is found nowhere.
+single = [w for w in dict.fromkeys(re.findall(r"[^\W\d_]{3,}", re.sub(r"\\[a-zA-Z]", " ", pattern).lower())) if w not in ("the", "and", "for")][:12]
+EACH = 60 if os.path.isfile(root) else 5
 todo = files(root, name)
 for i, path in enumerate(todo):
     if time.monotonic() > END or len(out["found"]) >= 60:
@@ -233,7 +236,18 @@ for i, path in enumerate(todo):
     for place, body in parts:
         lines = [x.strip() for x in body.splitlines()]
         for at, line in enumerate(lines):
-            if hits < 5 and want.search(line):
-                out["found"].append({"file": path, "place": place, "line": line[:300]})
+            if want.search(line):
                 hits += 1
+                if hits <= EACH:
+                    out["found"].append({"file": path, "place": place, "line": line[:300]})
+            elif not out["found"]:
+                low = line.lower()
+                for w in single:
+                    if w in low:
+                        seen = out["words"].setdefault(w, {"n": 0, "at": []})
+                        seen["n"] += 1
+                        if len(seen["at"]) < 2:
+                            seen["at"].append([path, place, line[:200]])
+    if hits > EACH:
+        out["more"][path] = hits - EACH
 print(json.dumps(out))

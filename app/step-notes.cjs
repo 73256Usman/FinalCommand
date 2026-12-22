@@ -61,6 +61,54 @@ const wanted = (messages, turn) => {
 }
 const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
 
+// Names in a typed table that no message, file or result has ever shown. A small model that saw five
+// of fifteen suppliers writes the other ten by feeling, and every one of them looks right.
+const WORD = /\p{Lu}[\p{L}'’-]{3,}/gu
+const FREE = /\b(?:samples?|examples?|demo|fake|dummy|fictional|fictitious|made[- ]up|invent|mock|placeholder|test data|random|imagin\w*|brainstorm\w*|ideas?|suggest\w*|translat\w*|names? for|come up with)\b/i
+const learn = (into, value) => { for (const w of value.match(/[\p{L}][\p{L}'’-]{3,}/gu) || []) into.add(w.toLowerCase()) }
+function columns(file, value) {
+  const out = new Map(), add = (k, v) => out.set(k, [...(out.get(k) || []), v])
+  if (/\.(?:csv|tsv)$/i.test(file)) {
+    const cut = /\.tsv$/i.test(file) ? /\t/ : /,(?=(?:[^"]*"[^"]*")*[^"]*$)/
+    for (const row of value.trim().split(/\r?\n/).slice(1, 2000)) row.split(cut).forEach((c, i) => add(i, c.replace(/^\s*"|"\s*$/g, '').trim()))
+  } else if (/\.json$/i.test(file)) {
+    const walk = (x, k) => { if (Array.isArray(x)) x.forEach((y) => walk(y, k)); else if (x && typeof x === 'object') for (const [n, y] of Object.entries(x)) walk(y, n); else if (typeof x === 'string') add(k, x) }
+    try { walk(JSON.parse(value), '') } catch {}
+  } else if (/\.md$/i.test(file)) {
+    let head = true
+    for (const line of value.split(/\r?\n/)) {
+      if (!/^\s*\|.*\|\s*$/.test(line)) { head = true; continue }
+      if (!head && !/^[\s|:-]+$/.test(line)) line.trim().slice(1, -1).split('|').forEach((c, i) => add(i, c.replace(/[*_`]/g, '').trim()))
+      head = false
+    }
+  }
+  return out
+}
+function strangers(file, value, words) {
+  const out = []
+  for (const cells of columns(file, value).values()) {
+    const short = cells.filter((c) => c && c.length <= 60 && WORD.test(c) | (WORD.lastIndex = 0))
+    // A label such as "High" stands in many rows. A name stands for one thing.
+    const once = short.filter((c) => short.indexOf(c) === short.lastIndexOf(c))
+    const odd = once.filter((c) => (c.match(WORD) || []).some((w) => !words.has(w.toLowerCase())))
+    // A table in a text is often the writer's own wording. There, real names have to stand next to the strange ones.
+    if (odd.length >= 3 && (odd.length < once.length || !/\.md$/i.test(file))) out.push(...odd)
+  }
+  return [...new Set(out)]
+}
+// What still stands in the files at the end of a job.
+function invented(turn, folder) {
+  const out = []
+  for (const file of turn?.typed || []) {
+    try {
+      const full = path.resolve(folder, file), names = strangers(full, require('node:fs').readFileSync(full, 'utf8'), turn.words)
+      if (names.length) out.push({ file: full, name: base(file), names })
+    } catch {}
+  }
+  return out
+}
+const LOOK = 'Names are never filled in from the pattern of the others.'
+
 function annotate(messages, turn) {
   const notes = turn ? (turn.notes ??= new Map()) : new Map()
   const seen = new Set(turn?.numbers || [])
@@ -68,6 +116,10 @@ function annotate(messages, turn) {
   let lists = [], data = false, changed = false
   const goals = wanted(messages, turn), saved = turn ? (turn.savedFiles ??= new Set()) : new Set(), pieces = new Map()
   let since = 0
+  const words = turn ? (turn.words ??= new Set()) : new Set(), learned = turn ? (turn.learned ??= new WeakSet()) : new WeakSet()
+  const ask = text(messages.findLast(person) || {})
+  // In a long request, only what it says about this file counts.
+  const free = (file) => FREE.test(ask.length < 1500 ? ask : require('./long-check.cjs').about(require('./long-check.cjs').original(ask), file).join('\n'))
   const out = messages.map((m) => {
     if (person(m)) (lists = []), (since = 0), pieces.clear()
     if (m.role === 'assistant') {
@@ -77,6 +129,7 @@ function annotate(messages, turn) {
     const said = text(m)
     if (m.role !== 'tool') {
       collect(seen, said)
+      if (!learned.has(m)) learned.add(m), learn(words, said)
       return m
     }
     const f = calls.get(m.tool_call_id)
@@ -87,12 +140,22 @@ function annotate(messages, turn) {
       const file = String(input.file_path || '')
       if (!bad && data && DATA.test(file)) {
         const loose = claims(String(input.content ?? input.new_string ?? '')).filter(([, n, d, u]) => !known(n, d, seen, u)).map(([s]) => s)
-        const few = [...new Set(loose)]
-        if (few.length)
-          note += `\nNot proven: ${few.slice(0, 8).join(', ')}${few.length > 8 ? ` and ${few.length - 8} more` : ''} in ${base(file)} stand in no file, message or result so far. If ${few.length > 1 ? 'they come' : 'it comes'} from your own calculation, do that calculation now with run_python on the source and correct the file. If ${few.length > 1 ? 'they are' : 'it is'} only an example or a setting, go on.`
+        const odd = [...new Set(loose)]
+        if (odd.length)
+          note += `\nNot proven: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ` and ${odd.length - 8} more` : ''} in ${base(file)} stand in no file, message or result so far. If ${odd.length > 1 ? 'they come' : 'it comes'} from your own calculation, do that calculation now with run_python on the source and correct the file. If ${odd.length > 1 ? 'they are' : 'it is'} only an example or a setting, go on.`
+        if (!free(file)) {
+          // The file as it is now: an edit shows only a part of a table.
+          const names = strangers(file, String(input.content ?? input.new_string ?? ''), words)
+          if (turn) (turn.typed ??= new Set()).add(file)
+          if (names.length)
+            note += `\nInvented? ${few(names, 10)} in ${base(file)} stand in no message, file or result so far. ${LOOK} Get them from the source now, best with run_python over all of it so that nothing is cut, and write the file again. Only if they are your own wording and not facts, go on.`
+        }
       }
     } else if (!bad) {
       collect(seen, said)
+      // Reading back a table that it typed itself proves nothing about the names in it.
+      const own = f?.name === 'read' && [...(turn?.typed || [])].some((x) => base(x) === base(String(input.file_path || '')))
+      if (!own && !learned.has(m)) learned.add(m), learn(words, said)
       data = true
     }
     if (f && !bad) {
@@ -144,4 +207,4 @@ function annotate(messages, turn) {
   if (turn) turn.numbers = seen
   return changed ? out : messages
 }
-module.exports = { annotate, claims, known, collect, plain }
+module.exports = { annotate, strangers, invented, learn, LOOK, claims, known, collect, plain }

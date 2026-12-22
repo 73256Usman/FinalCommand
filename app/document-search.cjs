@@ -37,7 +37,7 @@ function search({ pattern, path: where, include }, cwd, signal) {
     }),
   )
 }
-function describe({ found, left, unread }, cwd) {
+function describe({ found, left, unread, more = {}, words = {} }, cwd) {
   const short = (f) => {
     const r = path.relative(cwd, f)
     return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : f
@@ -45,7 +45,9 @@ function describe({ found, left, unread }, cwd) {
   const by = new Map()
   for (const x of found) by.set(x.file, [...(by.get(x.file) || []), `${x.place}: ${x.line}`])
   const parts = []
-  if (by.size) parts.push('Inside documents:\n\n' + [...by].map(([f, rows]) => short(f) + '\n' + rows.join('\n')).join('\n\n'))
+  if (by.size) parts.push('Inside documents:\n\n' + [...by].map(([f, rows]) => short(f) + '\n' + rows.join('\n') + (more[f] ? `\nNOT SHOWN: ${more[f]} more in this file. To see all of them, search in this file alone.` : '')).join('\n\n'))
+  else if (Object.keys(words).length)
+    parts.push('Nothing inside documents has this pattern. Single words of it that do occur there:\n' + Object.entries(words).map(([w, x]) => `"${w}" ${x.n} time${x.n > 1 ? 's' : ''}, for example ` + x.at.map(([f, place, line]) => `${short(f)}, ${place}: ${line}`).join(' / ')).join('\n') + '\nDocuments speak in sentences, so search for such ordinary words and not for the names of fields.')
   if (left) parts.push(`${left} more document${left > 1 ? 's were' : ' was'} not searched yet. Search a smaller folder, or run the same search again to go on.`)
   if (unread.length) parts.push(`No text could be read in: ${unread.slice(0, 10).map(short).join(', ')}${unread.length > 10 ? ` and ${unread.length - 10} more` : ''}. These may be scans, or locked.`)
   return parts.join('\n\n')
@@ -136,15 +138,24 @@ async function view(file, { pages, find } = {}, signal) {
   if (some && !some.length) return `${top}\nThere is no ${kind} "${pages}". ${kind === 'sheet' ? 'Sheets: ' + list.map((p) => p.place.slice(6)).join(', ') : `They go from 1 to ${list.length}`}.`
   const within = some ? some.map((i) => list[i]) : list
   if (terms.length) {
-    const room = Math.max(700, Math.floor(10000 / terms.length))
-    return top + '\n' + terms.map((t) => {
+    const same = new Map()
+    const found = terms.map((t) => {
       const h = hits(within, t)
-      if (!h.length) return `"${t}": not found. Other words may be used for it.`
       const rows = h.map((x) => `- ${x.place === 'text' ? '' : x.place + ': '}${x.line.length > 420 ? around(x.line, t) : x.line}`)
+      const key = rows.join('\n'), twin = rows.length > 1 && same.get(key)
+      if (!twin) same.set(key, t)
+      return { t, h, rows, twin, size: twin ? 0 : key.length }
+    })
+    // Words with few places leave their space to the others, so that a list is cut only when it must be.
+    let free = 12000, open = found.length
+    for (const f of [...found].sort((a, b) => a.size - b.size)) (f.room = Math.max(700, Math.floor(free / open))), (free -= Math.min(f.size, f.room)), open--
+    return top + '\n' + found.map(({ t, h, rows, twin, room }) => {
+      if (!h.length) return `"${t}": not found. Other words may be used for it.`
+      if (twin) return `"${t}": the same ${h.length} places as "${twin}"`
       let each = 0
       for (let n = 0; each < rows.length && (n += rows[each].length) <= room; ) each++
       each ||= 1
-      return (h[0].close ? `"${t}": no place has all these words. The closest:\n` : `"${t}": ${h.length} place${h.length > 1 ? 's' : ''}\n`) + rows.slice(0, each).join('\n') + (h.length > each ? `\n- and ${h.length - each} more on ${[...new Set(h.slice(each).map((x) => x.place))].slice(0, 25).join(', ')}` : '')
+      return (h[0].close ? `"${t}": no place has all these words. The closest:\n` : `"${t}": ${h.length} place${h.length > 1 ? 's' : ''}\n`) + rows.slice(0, each).join('\n') + (h.length > each ? `\n- NOT SHOWN: ${h.length - each} more on ${[...new Set(h.slice(each).map((x) => x.place))].slice(0, 25).join(', ')}. Do not fill these in from what you saw above. Search again with pages, or with a longer phrase that only fits the lines you need.` : '')
     }).join('\n\n')
   }
   if (some) return `${top}\n\n${say(within)}`

@@ -40,6 +40,21 @@ async function content(file, room, signal) {
   return value.slice(0, room * 0.65) + `\n[… ${value.length - room} characters are left out here …]\n` + value.slice(-room * 0.35)
 }
 const rows = (file, value) => (/\.(?:csv|tsv)$/i.test(file) ? ` It has ${Math.max(0, value.trim().split(/\r?\n/).length - 1)} rows under the header.` : '')
+const strange = (turn, folder, file) => {
+  const notes = require('./step-notes.cjs'), found = turn.words ? notes.invented(turn, folder).find((x) => x.file === file) : null
+  return found ? `\nThese names in it stand in no message, file or tool result of the job, so they are probably invented: ${found.names.slice(0, 20).join(', ')}. ${notes.LOOK} Correct the file with run_python from the source.` : ''
+}
+// Pictures and tables cannot be seen in the text of an Office file or a PDF, so they are counted.
+async function holds(file, parts, signal) {
+  if (!/\.(?:docx|pptx|pdf|xlsx)$/i.test(file)) return ''
+  const { execFile } = require('node:child_process'), python = path.resolve(__dirname, '../runtime/python/python.exe')
+  const got = await new Promise((done) => execFile(python, ['-I', '-c', 'import sys,json,fc_office;print(json.dumps(fc_office.counts(sys.argv[1])))', file], { windowsHide: true, timeout: 30000, signal }, (e, out) => { try { done(JSON.parse(out)) } catch { done(null) } }))
+  if (!got || got.pictures === undefined) return ''
+  const n = got.pictures + (got.charts || 0), asks = /\b(?:chart|graph|picture|image|diagram|photo|logo|plot|figure|screenshot)s?\b/i.test(parts.join('\n'))
+  // Drawn shapes in a PDF are no pictures, so an empty count proves nothing there.
+  if (/\.pdf$/i.test(file)) return n ? `\nIt holds ${n} picture${n > 1 ? 's' : ''}.` : ''
+  return `\nIt really holds ${n || 'no'} picture${n === 1 ? '' : 's'} or charts${got.tables !== undefined ? ` and ${got.tables || 'no'} table${got.tables === 1 ? '' : 's'}` : ''}.` + (asks && !n ? ' The request speaks of one, so it is missing.' : '')
+}
 // The questions that are still open: one for each result file of this turn that was not checked in its present state.
 async function* questions({ ask, folder, turn, signal }) {
   const files = require('./harness-intel.cjs').requestedFiles(ask)
@@ -58,7 +73,7 @@ async function* questions({ ask, folder, turn, signal }) {
     let value = ''
     try { value = await content(file, 7000, signal) } catch (e) { signal?.throwIfAborted(); value = `(cannot be opened: ${String(e.message).slice(0, 160)})` }
     if (!value.trim()) continue
-    yield { file: f, parts, value, facts: rows(file, value) }
+    yield { file: f, parts, value, facts: rows(file, value) + (await holds(file, parts, signal)) + strange(turn, folder, file) }
   }
 }
 module.exports = { isLong, original, about, content, questions, LONG }

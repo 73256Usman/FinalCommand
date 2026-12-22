@@ -1274,6 +1274,8 @@ class Bridge {
           retry: !lookup && body.tools?.length && boundary.correction(eng, sent, liveTurn, signal, current, capacity - used - cap),
           record: (k, why) => {
             this.stats.toolValidation = k
+            // A good step ends a series of bad ones, however long the job is.
+            if (k === 'verified' && liveTurn) liveTurn.correctedCount = 0
             // Fixed reason words only, never request text. Kept for diagnostics and tests.
             if (why) this.problems = [...(this.problems || []).slice(-49), why]
           },

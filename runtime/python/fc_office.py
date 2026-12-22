@@ -1,0 +1,345 @@
+"""Word, PDF and PowerPoint files with their tables, pictures and design. Used by fc_pro.py."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+INK, ACCENT, SOFT = "1F2A37", "1F4E78", "F3F6FA"
+CSS = """@page{size:A4;margin:20mm 18mm}
+body{font:10.5pt/1.5 'Segoe UI',Calibri,Arial,sans-serif;color:#1f2a37;margin:0}
+h1,h2,h3,h4{color:#1f4e78;line-height:1.25;break-after:avoid}h1{font-size:20pt;margin:0 0 10pt}h2{font-size:14.5pt;margin:18pt 0 6pt}h3{font-size:12pt;margin:14pt 0 4pt}
+p{margin:0 0 7pt}table{border-collapse:collapse;width:100%;margin:6pt 0 12pt;font-size:9.5pt}thead{display:table-header-group}tr{break-inside:avoid}
+th,td{border:1px solid #cbd5e1;padding:4pt 6pt;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#1f4e78;color:#fff}tbody tr:nth-child(even){background:#f3f6fa}
+img{max-width:100%;max-height:220mm}figure{margin:8pt 0;break-inside:avoid}figcaption{font-size:9pt;color:#64748b}
+pre{background:#f3f6fa;padding:8pt;white-space:pre-wrap;overflow-wrap:anywhere;font-size:9pt}code{font-family:Consolas,monospace}blockquote{border-left:3px solid #cbd5e1;margin:0 0 8pt;padding-left:10pt;color:#475569}"""
+
+
+def counts(path):
+    """What a finished file really holds, so that nobody has to believe that a picture is in it."""
+    ext, got = Path(path).suffix.lower(), {}
+    try:
+        if ext == ".docx":
+            import docx
+
+            d = docx.Document(str(path))
+            got = {"pictures": len(d.inline_shapes), "tables": len(d.tables), "headings": [p.text for p in d.paragraphs if p.style.name.startswith(("Heading", "Title"))][:40]}
+        elif ext == ".pptx":
+            from pptx import Presentation
+
+            shapes = [x for s in Presentation(str(path)).slides for x in s.shapes]
+            got = {"pictures": sum(1 for x in shapes if x.shape_type == 13 or getattr(x, "has_chart", False)), "tables": sum(1 for x in shapes if getattr(x, "has_table", False))}
+        elif ext == ".pdf":
+            from pypdf import PdfReader
+
+            r = PdfReader(str(path))
+            got = {"pages": len(r.pages), "pictures": sum(len(p.images) for p in r.pages[:60])}
+        elif ext == ".xlsx":
+            with zipfile.ZipFile(path) as z:
+                names = z.namelist()
+            got = {"charts": sum(1 for n in names if re.search(r"charts/chart\d*\.xml$", n)), "pictures": sum(1 for n in names if n.startswith("xl/media/"))}
+    except Exception:
+        pass
+    return got
+
+
+def _pandoc(exe, args, src, out):
+    where = os.pathsep.join(dict.fromkeys([str(src.resolve().parent), str(out.resolve().parent), os.getcwd()]))
+    p = subprocess.run([str(exe), str(src), "--resource-path", where, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+    lost = re.findall(r"Could not fetch resource\s+'?([^\s':]+)", p.stderr or "")
+    return p, lost
+
+
+def _browser():
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+        for name in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
+            if base and (Path(base) / name).is_file():
+                return str(Path(base) / name)
+
+
+def _print(page, out, folder):
+    exe = _browser()
+    if not exe:
+        return False
+    made = Path(folder) / "out.pdf"
+    try:
+        subprocess.run([exe, "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-sync", "--no-pdf-header-footer", "--host-resolver-rules=MAP * ~NOTFOUND", f"--user-data-dir={Path(folder) / 'profile'}", f"--print-to-pdf={made}", page.as_uri()], capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    # On Windows this program only starts the real one and is gone at once.
+    data, end = b"", time.monotonic() + 40
+    while time.monotonic() < end:
+        try:
+            data = made.read_bytes()
+        except OSError:
+            data = b""
+        if data.rstrip().endswith(b"%%EOF"):
+            break
+        time.sleep(0.1)
+    else:
+        return False
+    out.write_bytes(data)
+    for _ in range(30):
+        shutil.rmtree(Path(folder) / "profile", ignore_errors=True)
+        if not (Path(folder) / "profile").exists():
+            break
+        time.sleep(0.1)
+    return True
+
+
+def _width(src):
+    import base64
+    import io
+
+    from PIL import Image
+
+    try:
+        return min(520, Image.open(io.BytesIO(base64.b64decode(src.split(",", 1)[1])) if src.startswith("data:") else src).width)
+    except Exception:
+        return 520
+
+
+def _plain_pdf(html, out):
+    """Without a browser: the same page with simpler design."""
+    from fpdf import FPDF
+
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    family = "Helvetica"
+    if (fonts / "arial.ttf").is_file():
+        family = "Arial_"
+        for style, name in (("", "arial.ttf"), ("B", "arialbd.ttf"), ("I", "ariali.ttf"), ("BI", "arialbi.ttf")):
+            pdf.add_font(family, style, str(fonts / name))
+    pdf.add_page()
+    pdf.set_font(family, size=11)
+    body = re.search(r"(?is)<body[^>]*>(.*)</body>", html)
+    body = re.sub(r"(?is)<(style|script)\b.*?</\1>|</?(?:figure|figcaption|colgroup|col|div|span|section|header)\b[^>]*>", "", body[1] if body else html)
+    # A picture without a width would run over the edge of the page.
+    body = re.sub(r"(?i)<img\b[^>]*?\bsrc=(\"[^\"]*\"|'[^']*')[^>]*>", lambda m: f"<img src={m[1]} width='{_width(m[1][1:-1])}'>", body)
+    if family == "Helvetica":
+        body = body.encode("latin-1", "replace").decode("latin-1")
+    pdf.write_html(body, font_family=family)
+    pdf.output(str(out))
+
+
+def convert(src, out, exe):
+    kind, to = src.suffix.lower(), out.suffix.lower()
+    if not Path(exe).is_file():
+        return {"error": f"pandoc.exe not found at {exe}"}
+    raw = src.read_bytes()[:8000]
+    known = (".docx", ".odt", ".rtf", ".html", ".htm", ".epub")
+    if kind not in known and (b"\0" in raw or raw[:4] in (b"PK\x03\x04", b"%PDF")):
+        return {"error": f"Cannot convert a {kind or 'binary'} file. Supported: .docx, .odt, .rtf, .html, .epub, .md and plain text. Nothing was written."}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    source = ["-f", "gfm+tex_math_dollars+implicit_figures"] if kind in (".md", ".markdown") and not re.match(rb"\xef?\xbb?\xbf?---\r?\n", raw) else []
+    if kind in (".md", ".markdown") and not source:
+        source = ["-f", "markdown+lists_without_preceding_blankline+pipe_tables"]
+    engine = "pandoc"
+    if to == ".pdf":
+        with tempfile.TemporaryDirectory(prefix="fc-pdf-", ignore_cleanup_errors=True) as tmp:
+            page, style = Path(tmp) / "page.html", Path(tmp) / "style.html"
+            style.write_text(f"<style>{CSS}</style>", encoding="utf-8")
+            if kind in (".txt", ".log", ".csv", ".tsv", ".json", ".py", ".js", ".sql", ".ini", ".yaml", ".yml", ".xml"):
+                import html
+
+                text = src.read_bytes().decode("utf-8-sig", "replace")
+                page.write_text(f"<!DOCTYPE html><html><head><meta charset='utf-8'><style>{CSS}</style></head><body><pre style='background:none;padding:0'>{html.escape(text)}</pre></body></html>", encoding="utf-8")
+                lost = []
+            else:
+                # Pages of the person keep their own design.
+                own = kind in (".html", ".htm") and re.search(rb"(?i)<style|stylesheet", src.read_bytes())
+                if own:
+                    page, lost = src.resolve(), []
+                else:
+                    p, lost = _pandoc(exe, [*source, "-t", "html5", "-s", "--embed-resources", "--metadata", "pagetitle=" + src.stem, "-H", str(style), "-o", str(page)], src, out)
+                    if p.returncode:
+                        return {"error": (p.stderr or f"pandoc failed ({p.returncode})")[:800]}
+            engine = "browser"
+            if not _print(page, out, tmp):
+                engine = "fpdf2"
+                _plain_pdf(page.read_text(encoding="utf-8", errors="replace"), out)
+    else:
+        extra = ["-s"] if to in (".html", ".htm", ".tex", ".rtf") else []
+        if to in (".html", ".htm"):
+            extra += ["--embed-resources", "--metadata", "pagetitle=" + src.stem]
+        p, lost = _pandoc(exe, [*source, *extra, "-o", str(out)], src, out)
+        if p.returncode:
+            return {"error": (p.stderr or p.stdout or f"pandoc failed ({p.returncode})")[:800]}
+        if to == ".docx":
+            _dress(out)
+    got = {"converted": str(out), "engine": engine, "bytes": out.stat().st_size, **counts(out)}
+    if lost:
+        got["missingPictures"] = lost
+        got["note"] = "These pictures were not found, so they are not in the file. Correct their path in the source, relative to the source file, and convert again."
+    return got
+
+
+def _dress(path):
+    """Tables with lines and a header, as a person would make them. Pandoc leaves them bare."""
+    import docx
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import RGBColor
+
+    d = docx.Document(str(path))
+    if not d.tables:
+        return
+    for t in d.tables:
+        pr = t._tbl.tblPr
+        for old in pr.findall(qn("w:tblBorders")):
+            pr.remove(old)
+        box = OxmlElement("w:tblBorders")
+        for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+            line = OxmlElement(f"w:{side}")
+            for k, v in (("val", "single"), ("sz", "4"), ("space", "0"), ("color", "BFC9D6")):
+                line.set(qn(f"w:{k}"), v)
+            box.append(line)
+        # The order of these entries is fixed in the file format.
+        after = next((e for e in pr if e.tag in {qn(f"w:{x}") for x in ("shd", "tblLayout", "tblCellMar", "tblLook", "tblCaption", "tblDescription")}), None)
+        after.addprevious(box) if after is not None else pr.append(box)
+        for cell in t.rows[0].cells if t.rows else []:
+            cp = cell._tc.get_or_add_tcPr()
+            for old in cp.findall(qn("w:shd")):
+                cp.remove(old)
+            shade = OxmlElement("w:shd")
+            for k, v in (("val", "clear"), ("color", "auto"), ("fill", ACCENT)):
+                shade.set(qn(f"w:{k}"), v)
+            later = next((e for e in cp if e.tag in {qn(f"w:{x}") for x in ("noWrap", "tcMar", "textDirection", "tcFitText", "vAlign", "hideMark")}), None)
+            later.addprevious(shade) if later is not None else cp.append(shade)
+            for p in cell.paragraphs:
+                for r in p.runs:
+                    r.font.bold, r.font.color.rgb = True, RGBColor(255, 255, 255)
+    d.save(str(path))
+
+
+def _list(v):
+    if isinstance(v, str):
+        return [re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", x) for x in v.splitlines() if x.strip()]
+    return [x for x in v or [] if x not in (None, "")] if isinstance(v, (list, tuple)) else [v] if v else []
+
+
+def slides(req, base):
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import MSO_ANCHOR
+    from pptx.util import Emu, Inches, Pt
+
+    raw = str(req.get("outputPath") or req.get("output") or req.get("file") or req.get("path") or "").strip()
+    specs = req.get("slides")
+    if isinstance(specs, str):
+        try:
+            specs = json.loads(specs)
+        except ValueError:
+            pass
+    if not raw or not isinstance(specs, list) or not specs:
+        return {"error": 'outputPath and non-empty slides array are required. Example: slides=[{"title":"Summary","bullets":["Point 1","Point 2"],"image":"chart.png"}]'}
+    specs = [s if isinstance(s, dict) else {"title": str(s)} for s in specs]
+    out = Path(raw)
+    find = lambda f: next((p for p in (Path(str(f)), Path(base) / str(f), out.parent / str(f)) if p.is_file()), None)
+    pictures = []
+    for i, s in enumerate(specs):
+        names = [x.get("path") or x.get("file") if isinstance(x, dict) else x for k in ("image", "images", "picture", "chart") for x in _list(s.get(k) if not isinstance(s.get(k), dict) else [s.get(k)])]
+        files = [(n, find(n)) for n in names if isinstance(n, str)]
+        lost = [n for n, p in files if not p]
+        if lost:
+            return {"error": f"Slide {i + 1} asks for the picture {lost[0]}, which does not exist. Nothing was written. Make the picture first or correct its path."}
+        pictures.append([p for _, p in files][:4])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    W, H, M = prs.slide_width, prs.slide_height, Inches(0.7)
+    ink, accent = RGBColor.from_string(INK), RGBColor.from_string(ACCENT)
+
+    def place(shape, x, y, w, h):
+        shape.left, shape.top, shape.width, shape.height = Emu(int(x)), Emu(int(y)), Emu(int(w)), Emu(int(h))
+
+    def say(shape, lines, size, color, bold=False):
+        tf = shape.text_frame
+        tf.word_wrap = True
+        for i, line in enumerate(lines):
+            level = 0
+            if isinstance(line, dict):
+                level, line = int(line.get("level") or 0), line.get("text") or next(iter(line.values()), "")
+            p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+            p.level = min(4, max(0, level))
+            # **Bold** is bold, not two stars.
+            for n, part in enumerate(re.split(r"\*\*(.+?)\*\*", str(line))):
+                if part:
+                    r = p.add_run()
+                    r.text, r.font.size, r.font.color.rgb, r.font.bold = part, Pt(size), color, bold or n % 2 == 1
+            p.space_after = Pt(size * 0.4)
+
+    made = 0
+    for i, (spec, files) in enumerate(zip(specs, pictures)):
+        points, sub, table = _list(spec.get("bullets") or spec.get("points") or spec.get("content") or spec.get("text") or spec.get("body")), str(spec.get("subtitle") or ""), spec.get("table")
+        if isinstance(table, dict):
+            table = [table.get("headers") or []] + list(table.get("rows") or [])
+        table = [list(r.values()) if isinstance(r, dict) else list(r) for r in table or [] if isinstance(r, (list, tuple, dict))]
+        table = [r for r in table if r]
+        cover = i == 0 and not (points or files or table)
+        s = prs.slides.add_slide(prs.slide_layouts[0 if cover else 1 if points else 5])
+        made += 1
+        bar = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, Inches(0.22), H)
+        bar.fill.solid()
+        bar.fill.fore_color.rgb = accent
+        bar.line.fill.background()
+        title = s.shapes.title
+        text = str(spec.get("title") or spec.get("heading") or "")
+        if cover:
+            place(title, M, H * 0.3, W - 2 * M, H * 0.24)
+            title.text_frame.vertical_anchor = MSO_ANCHOR.BOTTOM
+            say(title, [text], 44, accent, True)
+            title.text_frame.paragraphs[0].alignment = 1
+            place(s.placeholders[1], M, H * 0.56, W - 2 * M, H * 0.18)
+            if sub:
+                say(s.placeholders[1], [sub], 22, ink)
+                s.placeholders[1].text_frame.paragraphs[0].alignment = 1
+        else:
+            place(title, M, Inches(0.4), W - 2 * M, Inches(0.95))
+            title.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+            say(title, [text], 30 if len(text) < 55 else 24, accent, True)
+            title.text_frame.paragraphs[0].alignment = 1
+            top = Inches(1.45)
+            if sub:
+                box = s.shapes.add_textbox(M, top, W - 2 * M, Inches(0.5))
+                say(box, [sub], 18, RGBColor(0x64, 0x74, 0x8B))
+                top += Inches(0.55)
+            room, side = H - top - Inches(0.5), bool(files or table)
+            left = (W - 2 * M) * (0.42 if side else 1)
+            if points:
+                size = 22 if len(points) <= 6 and not side else 18 if len(points) <= 9 else 14
+                place(s.placeholders[1], M, top, left, room)
+                say(s.placeholders[1], points, size, ink)
+            x = M + (left + Inches(0.3) if points else 0)
+            wide = W - M - x
+            blocks = len(files) + bool(table)
+            for n in range(blocks):
+                h = room / blocks - Inches(0.1)
+                y = top + n * room / blocks
+                if n < len(files):
+                    pic = s.shapes.add_picture(str(files[n]), 0, 0)
+                    f = min(wide / pic.width, h / pic.height)
+                    place(pic, x + (wide - pic.width * f) / 2, y + (h - pic.height * f) / 2, pic.width * f, pic.height * f)
+                    pic._element.nvPicPr.cNvPr.set("descr", text or files[n].stem)
+                else:
+                    rows, cols = min(len(table), 16), max(len(r) for r in table)
+                    t = s.shapes.add_table(rows, cols, int(x), int(y), int(wide), int(min(h, Inches(0.42) * rows))).table
+                    for a in range(rows):
+                        for b in range(cols):
+                            cell = t.cell(a, b)
+                            cell.text = str(table[a][b]) if b < len(table[a]) else ""
+                            for p in cell.text_frame.paragraphs:
+                                for r in p.runs:
+                                    r.font.size = Pt(14 if rows <= 8 else 11)
+                    if len(table) > rows:
+                        spec["notes"] = (str(spec.get("notes") or "") + f"\nThe table on this slide shows {rows - 1} of {len(table) - 1} rows.").strip()
+        if spec.get("notes"):
+            s.notes_slide.notes_text_frame.text = str(spec["notes"])
+    prs.save(str(out))
+    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **counts(out)}
