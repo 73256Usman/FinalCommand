@@ -224,10 +224,12 @@ async function main() {
   // --fresh 50 makes new questions that nobody has seen before. --seed repeats a run.
   const fresh = Number(take('--fresh', 0))
   const seed = Number(take('--seed', Date.now() % 1000000000))
-  const made = fresh ? require('./FreshJobs.cjs').make(seed, fresh) : {}
+  // --soc 17 makes that many security cases: every kind as an attack and as its harmless twin, and three that stay open.
+  const soc = Number(take('--soc', 0))
+  const made = soc ? require('./SocCases.cjs').make(seed, soc) : fresh ? require('./FreshJobs.cjs').make(seed, fresh) : {}
   Object.assign(ALL, made)
-  if (fresh) console.log('Seed', seed)
-  const chosen = args.length ? args : fresh ? Object.keys(made) : Object.keys(JOBS)
+  if (fresh || soc) console.log('Seed', seed)
+  const chosen = args.length ? args : fresh || soc ? Object.keys(made) : Object.keys(JOBS)
   for (const job of chosen) if (!ALL[job]) throw new Error(`No job called "${job}". Jobs: ${Object.keys(ALL).join(', ')}`)
 
   const { Engine } = require('../app/engine.cjs')
@@ -265,9 +267,10 @@ async function main() {
         console.log(row.pass ? 'PASS' : 'FAIL', `${job} #${run}`, `${row.steps} steps, ${row.errors} tool errors, ${(row.ms / 1000).toFixed(0)}s`, row.why || '', row.blocked.length ? 'blocked: ' + row.blocked.join(' | ') : '')
       }
     fs.mkdirSync(RESULTS, { recursive: true })
-    fs.writeFileSync(path.join(RESULTS, save + '.json'), JSON.stringify({ at: new Date().toISOString(), model: engine.state.quant, ctx: engine.state.ctx, seed: fresh ? seed : undefined, rows }, null, 1))
+    fs.writeFileSync(path.join(RESULTS, save + '.json'), JSON.stringify({ at: new Date().toISOString(), model: engine.state.quant, ctx: engine.state.ctx, seed: fresh || soc ? seed : undefined, rows }, null, 1))
     if (fresh) console.table(Object.fromEntries([...new Set(rows.map((r) => r.domain))].map((d) => { const x = rows.filter((r) => r.domain === d); return [d, { solved: `${x.filter((r) => r.pass).length}/${x.length}`, seconds: (x.reduce((n, r) => n + r.ms, 0) / x.length / 1000).toFixed(1) }] })))
     console.table({ [save]: table(rows) })
+    if (soc) console.table(require('./SocCases.cjs').summary(rows))
   } finally {
     await engine.stop()
     await new Promise((r) => setTimeout(r, 1500))
@@ -366,11 +369,13 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   let why = ''
   let score
   let missing
+  let soc
   try {
-    const result = await spec.check({ read, answer, cwd, places, files: spec.files, built })
+    const result = await spec.check({ read, answer, cwd, places, files: spec.files, built, asked: events.filter((e) => e.type === 'tool_call').map((e) => JSON.stringify(e.input)).join('\n') })
     pass = !!(result?.pass ?? result)
     score = result?.score
     missing = result?.missing
+    soc = result?.soc
     if (!pass) why = missing ? `${score} ${JSON.stringify(missing)}` : 'wrong result'
   } catch (e) {
     why = e.message.replaceAll(cwd, '').slice(0, 120)
@@ -378,7 +383,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   if (late) why = 'too slow. ' + why
   const row = {
     job, run, domain: spec.domain, pass, why, ms, steps: ends.length,
-    score, missing, modelMs: Math.round(model),
+    score, missing, soc, modelMs: Math.round(model),
     calls: events.filter((e) => e.type === 'tool_call').length, errors: bad.length,
     fresh: ends.reduce((n, e) => n + (e.usage?.inputTokens || 0), 0),
     output: ends.reduce((n, e) => n + (e.usage?.outputTokens || 0), 0),
