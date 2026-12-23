@@ -111,7 +111,22 @@ function menus() {
     ok(!lost.length, page + ' calls what does not exist: ' + lost.map((x) => x.join(' in ')).join(', '))
   }
 }
-const all = { documents, web, map, shown, menus }
+// Stopping an app finds the one that is meant, says what it did, and the port is free afterwards.
+async function stopping() {
+  const { Apps, meant } = app('live-app.cjs'), home = at('apps')
+  put('apps/site/index.html', '<h1>One</h1>'); put('apps/other/index.html', '<h1>Two</h1>'); put('apps/deep/public/index.html', '<h1>Three</h1>')
+  const apps = new Apps({ first: 26000 + (process.pid % 60) * 50, changed: () => {} }), up = (u) => fetch(u, { signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false)
+  try {
+    const one = await apps.start({ folder: at('apps/site') }), two = await apps.start({ folder: at('apps/other') })
+    ok(await up(one.url) && await up(two.url), 'both run')
+    let r = await apps.halt(home); ok(!r.stopped.length && r.left.length === 2, 'two run below: neither is guessed')
+    r = await apps.halt(at('apps/site')); ok(r.stopped[0] === one.url && r.left.length === 1 && !(await up(one.url)) && (await up(two.url)), 'only the named one')
+    r = await apps.halt(home); ok(r.stopped[0] === two.url && !(await up(two.url)), 'the only one below the project folder')
+  } finally { apps.close() }
+  ok(meant(home, home, 'start the web app inside the site folder') === at('apps/site'), 'the named folder is started')
+  ok(meant(home, home, 'compare site and other') === home && meant(home, at('apps/other'), 'start site') === at('apps/other') && meant(home, home, 'start it') === home, 'nothing else is changed')
+}
+const all = { documents, web, map, shown, menus, stopping }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }

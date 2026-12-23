@@ -346,6 +346,10 @@ app.whenReady().then(async () => {
     assert.match(await act({ action: 'click', ref: n('Delete') }), /asked: "Delete this draft\?" The answer was yes[^]*Deleted/)
     assert.match(await act({ action: 'click', ref: n('Rename') }), /asked for a text: "New name\?" It got none/)
     assert.match(await act({ action: 'click', ref: n('Rename'), answer: 'Plan B' }), /Name Plan B/)
+    // Models forget the answer or give it another name. The request says it, and the hint gives the whole step.
+    assert.match(await act({ action: 'click', ref: n('Rename') }, { want: 'click Rename and answer the prompt dialog with "Plan C"' }), /answer was "Plan C"[^]*Name Plan C/)
+    assert.match(await act({ action: 'click', ref: n('Rename'), value: 'Plan D' }), /Name Plan D/)
+    assert.match(await act({ action: 'click', ref: n('Rename') }, { want: 'click "Rename" and "Go"' }), /It got none[^]*"action":"click","ref":\d+,"answer":"the text"/)
     asks.length = 0; assert.match(await act({ action: 'click', ref: n('Go') }), /from the person/); assert(asks.some((x) => /The page asks/.test(x)))
     assert.match(await act({ action: 'click', ref: n('Delete') }, { full: false, ask: async (t) => { if (/The page asks/.test(t)) throw Error('Cancelled') } }), /answer was no from the person[^]*Kept/)
   })

@@ -161,6 +161,8 @@ class Apps {
     const main = /["']?([\w./\\-]+\.(?:[mc]?js|ts|py))["']?/.exec(a.how.command)
     if (main) try { for (const m of fs.readFileSync(path.join(a.folder, main[1]), 'utf8').matchAll(/(?:port\w*\s*[:=][^\n;]{0,60}?|listen\s*\(\s*|["'](?:localhost|127\.0\.0\.1|0\.0\.0\.0)?["']\s*,\s*)(\d{4,5})\b/gi)) named.add(+m[1]) } catch {}
     const busy = new Set(); for (const p of named) if (p !== mine && (await open(p))) busy.add(p)
+    // What another app of this window answers says nothing about this one.
+    const others = new Set([...this.all.values()].filter((x) => x !== a && x.port !== mine).map((x) => x.port))
     const child = a.child = spawn(a.how.command, { cwd: a.folder, shell: true, windowsHide: true, env: environment(mine, a.folder), stdio: ['ignore', 'pipe', 'pipe'] })
     child.stdout.on('data', (d) => this.hear(a, d)); child.stderr.on('data', (d) => this.hear(a, d))
     child.on('error', (e) => { this.hear(a, e.message + '\n'); if (a.child === child) a.ended = -1 })
@@ -170,7 +172,7 @@ class Apps {
       const said = a.log.slice(from).concat(a.rest).join('\n')
       const ports = new Set([mine, ...[...said.matchAll(/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})|\bport:? (\d{4,5})\b/gi)].map((m) => +(m[1] || m[2])), ...named])
       if (a.ended !== undefined) break
-      for (const p of ports) if (!busy.has(p) && !this.taken().includes(p) && (await open(p))) {
+      for (const p of ports) if (!busy.has(p) && !others.has(p) && !this.taken().includes(p) && (await open(p))) {
         await wait(150)
         if (a.ended !== undefined) break
         a.port = p; a.url = `http://localhost:${p}/`
@@ -231,6 +233,30 @@ class Apps {
     this.kill(a)
     return true
   }
+  // Stops what the person means: the app of this folder, one inside it, or the only one there is. Plain files that are
+  // shown in the browser are served by a small server as well, and that one has to go too. Gives what was stopped and what still runs.
+  async halt(folder) {
+    const at = path.resolve(folder).toLowerCase() + path.sep, own = (a) => a.folder.toLowerCase() + path.sep, plain = (a) => a.key.endsWith('|page')
+    const all = [...this.all.values()], real = all.filter((a) => !plain(a))
+    let hit = all.filter((a) => own(a) === at || (plain(a) && (own(a).startsWith(at) || at.startsWith(own(a)))))
+    if (!hit.some((a) => !plain(a))) {
+      const inside = real.filter((a) => own(a).startsWith(at))
+      if (inside.length === 1) hit.push(inside[0])
+      else if (!hit.length && !inside.length && real.length === 1 && at.startsWith(own(real[0]))) hit = real
+    }
+    for (const a of hit) await this.stop(a)
+    return { stopped: hit.map((a) => a.url), left: [...this.all.values()].filter((a) => !plain(a)) }
+  }
   close() { for (const a of [...this.all.values()]) void this.stop(a) }
 }
-module.exports = { Apps, detect, site }
+// The person named a folder, and the model started the project folder above it: then the named one is meant.
+function meant(base, folder, said) {
+  if (path.resolve(base) !== path.resolve(folder)) return folder
+  const found = new Set()
+  for (const m of String(said || '').matchAll(/[\p{L}\d_.-]+(?:[\\/][\p{L}\d_.-]+)*/gu)) {
+    const name = m[0].replace(/[.\\/]+$/, ''), full = path.resolve(base, name)
+    if (!/^\.*$/.test(name) && full.toLowerCase().startsWith(path.resolve(base).toLowerCase() + path.sep) && fs.statSync(full, { throwIfNoEntry: false })?.isDirectory()) try { detect(full); found.add(full) } catch {}
+  }
+  return found.size === 1 ? [...found][0] : folder
+}
+module.exports = { Apps, detect, site, meant }

@@ -32,6 +32,11 @@ function typed(raw) {
 }
 
 const siteOf = (u) => { try { return new URL(u).host } catch { return '' } }
+// The one text in quotes of a request, such as: answer it with "SAVE25".
+function quoted(s) {
+  const all = [...new Set([...String(s || '').matchAll(/["“”]([^"“”\n]{1,200})["“”]/g)].map((m) => m[1].trim()))].filter((x) => !/\.\w{2,5}$/.test(x))
+  return all.length === 1 ? all[0] : ''
+}
 class Browser {
   // own(): addresses of FinalCommand itself, which no page and no model may open.
   constructor({ View, partition, changed = () => {}, own = () => [], downloads, askDownload = async () => true, note = () => {}, serve }) {
@@ -484,7 +489,7 @@ class Browser {
       if (t.error) return await this.look(t, how)
       await permit(u)
       const asked = await t.view.webContents.executeJavaScript('(window.fcAsked || []).splice(0)').catch(() => [])
-      for (const m of Array.isArray(asked) ? asked.slice(0, 5) : []) (t.dialogs ??= []).push(`The page asked for a text: "${short(String(m), 300)}" ` + (args.answer ? `The answer was "${short(String(args.answer), 200)}".` : 'It got none. Do the step again and give the text as "answer".'))
+      for (const m of Array.isArray(asked) ? asked.slice(0, 5) : []) (t.dialogs ??= []).push(`The page asked for a text: "${short(String(m), 300)}" ` + (args.answer ? `The answer was "${short(String(args.answer), 200)}".` : 'It got none, so the step counts as cancelled and what the page shows now is not the result. Do it again now: ' + JSON.stringify({ action, ...(args.ref ? { ref: args.ref } : {}), ...(args.key ? { key: args.key } : {}), answer: quoted(want) || 'the text' })))
       const said = (t.dialogs || []).splice(0).map((x) => x + '\n').join('')
       return said + (await this.look(t, how))
     }
@@ -526,6 +531,10 @@ class Browser {
     }
     this.working = { full, ask }
     this.want = want
+    // A small window of the page that asks for a text gets it with the click. Models also call this text or value.
+    if (/^(?:click|press|key)$/.test(action) && args.answer === undefined && args.value !== undefined) args = { ...args, answer: args.value }
+    // The person said in the request what to answer there.
+    if (action === 'click' && args.answer === undefined && quoted(want) && /\b(?:prompts?|dialogs?|pop-?ups?|answer|when (?:it|the page) asks|asks? for)\b/i.test(want)) args = { ...args, answer: quoted(want) }
     this.changed()
     try {
       if (action === 'open' || (action === 'check' && args.url)) {
