@@ -382,7 +382,7 @@ function annotate(messages, turn, folder) {
       const change = require('./script-change.cjs')
       if (!notes.has(m.tool_call_id)) note += change.stillEmpty(runs) + change.hint(String(input.code || ''), said, whole())
     }
-    if (f?.name === 'run_python' && !notes.has(m.tool_call_id)) note += gaps.credited(turn, input, before, folder)
+    if (f?.name === 'run_python' && !notes.has(m.tool_call_id)) note += require('./expected.cjs').note(lastCode, (() => { try { return JSON.parse(said).stdout } catch { return '' } })()) + gaps.credited(turn, input, before, folder)
     if (f && !bad) {
       gaps.answers(turn, f.name, said)
       if (/^(?:write|run_python)$/.test(f.name)) note += gaps.unopened(lists, input, f.name, before)
@@ -450,7 +450,7 @@ function annotate(messages, turn, folder) {
       note += way ? `\nThis tool only changes plain text. Change ${base(input.file_path)} with run_python and ${way}.` : !/^\.(?:html?|csv|tsv|json|md|txt|xml|svg|css|js|py|ics)$/.test(kind) ? '' : `\n${base(input.file_path)} holds bytes that are no text. If a script of this job wrote it, correct that script: text goes in as text, and a picture is only named by its path.`
     }
     if (bad && f?.name === 'edit' && /old_string and new_string must differ/.test(said))
-      note += `\nNothing was changed, and this says nothing about the file being right. Both texts you sent are the same. Read ${base(String(input.file_path || 'the file'))}, copy the part that is wrong exactly as it stands there into old_string, and put the corrected text into new_string.` + (() => { const x = stopped(runs.at(-1)); return x && String(input.old_string || '').includes(x.line) || x && content(path.resolve(folder || '.', String(input.file_path || ''))).includes(x.line) ? `\nThe last script stopped at this line: ${x.line}\nThe reason: ${x.why}. So this line, or what fills its values, has to read differently. Send only the lines that change.` : '' })()
+      note += (turn && !notes.has(m.tool_call_id) && (turn.sameTexts ??= new Map()).set(base(String(input.file_path)), (turn.sameTexts.get(base(String(input.file_path))) || 0) + 1), (turn?.sameTexts?.get(base(String(input.file_path))) || 0) > 1 && !/\.(?:docx|xlsx|pptx)$/i.test(String(input.file_path))) ? `\nNothing was changed. You sent the same text as old and new again, because the old lines were copied. Do not use edit on ${base(String(input.file_path))} now. Use write with the whole new content, thought out anew from what the request says and not from the old lines.` : `\nNothing was changed, and this says nothing about the file being right. Both texts you sent are the same. Read ${base(String(input.file_path || 'the file'))}, copy the part that is wrong exactly as it stands there into old_string, and put the corrected text into new_string.` + (() => { const x = stopped(runs.at(-1)); return x && String(input.old_string || '').includes(x.line) || x && content(path.resolve(folder || '.', String(input.file_path || ''))).includes(x.line) ? `\nThe last script stopped at this line: ${x.line}\nThe reason: ${x.why}. So this line, or what fills its values, has to read differently. Send only the lines that change.` : '' })()
     if (f?.name === 'git_ops' && /nothing to commit \(create\/copy files/.test(said))
       note += `\nThis repository holds no files yet, so staging again changes nothing. Copy or write the files into ${input.folder ? `the folder ${input.folder}` : 'its folder'} first, then stage and commit.`
     if (/Author identity unknown|unable to auto-detect email address/i.test(said))

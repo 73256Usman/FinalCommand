@@ -15,6 +15,7 @@ const QUIET = new Set(['todo_write', 'more_tools', 'ask_user_question', 'web_fet
 const ROUNDS = 2
 const SURE = 'Not done yet. '
 const SIZE = 8000
+const PAIRS = 'The app compares the two.'
 const FILES = 4
 const fixes = new Set(['edit', 'write', 'run_python', 'pwsh', 'bash'])
 const NAMED = /(?<![\w\\/:.])((?:[\w-]+[\\/])*[\w-]+\.(?:json|csv|tsv|txt|md|html?|css|jsx?|cjs|mjs|tsx?|py|sql|xml|ya?ml|ini|toml|ps1|sh|svg))\b/gi
@@ -23,6 +24,9 @@ const ADVICE = /\b(?:how (?:do|can|would|should|to)|explain|suggest|propose|show
 const COUNTS = /\b(?:total|sum|average|mean|median|weight|area|volume|cost|percent\w*|rate|difference|count|calculate|compute|round(?:ed)?|decimals?|convert|growth|margin|tax|interest|how (?:many|much))\b|%/i
 const TABLE = /\b(?:sort(?:ed)?|duplicates?|twice|dedup\w*|reconcile|compare|match(?:es|ing)?|missing|filter|only|group(?:ed)?|merge|join)\b/i
 // Requests to do something with files, folders or programs, wherever they are.
+// A server or a window runs on without end. The app starts those by itself.
+const LIVES = /^\s*(?:from|import) (?:flask|fastapi|django|bottle|aiohttp|tornado|uvicorn|streamlit|gradio|http\.server|socketserver|tkinter|pygame|PyQt\d|PySide\d|curses)\b/m
+const NOTRY = /\b(?:do not|don['’]?t|never|without) (?:\w+ ){0,2}(?:run|execut|try|start)\w*/i
 const DO = /\b(?:download|get|fetch|save|install|unpack|unzip|extract|zip|compress|back ?up|copy|move|sort|tidy|organi[sz]e|clean|rename|delete|remove|merge|split|convert|make|create|put|export|set up)\b/i
 // Commands that only look.
 const LOOKS = /^\s*(?:(?:cd|Set-Location)[^;]*;\s*)?(?:Get-\w+|Test-Path|ls|dir|cat|type|gci|Select-String|Resolve-Path|where\.exe)\b(?!.*\|\s*(?:Remove|Move|Copy|Set|Out)-)[^;]*$/i
@@ -87,6 +91,7 @@ function work(messages, folder) {
   let ran = false
   let tried = false
   let failed = ''
+  const runs = []
   for (const call of after.flatMap((m) => m.tool_calls || [])) {
     const said = results.get(call.id)
     if (said !== undefined && !gate.lookupOnly(call) && !QUIET.has(call.function?.name))
@@ -113,13 +118,14 @@ function work(messages, folder) {
       } else {
         ran = true
         failed = ''
+        runs.push(String(parse(call.function.arguments).code ?? parse(call.function.arguments).command ?? ''))
       }
     }
   }
   // A follow-up such as "do the same for the other page" only makes sense with what came before it.
   const before = messages.slice(0, start).filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).slice(-2).map((m) => typed(text(m)).slice(0, 700))
   const ask = require('./added.cjs').request(messages, start)
-  return { ask, before, changed, ran, tried, failed, facts, acted, tries }
+  return { ask, before, changed, ran, runs, tried, failed, facts, acted, tries }
 }
 function leftovers(file, now, pairs, folder) {
   return pairs.flatMap((p, at) => {
@@ -312,6 +318,14 @@ function question(messages, folder, turn, said = '') {
     shown.push(`${name} now contains:\n<file>\n${now}${now.endsWith('\n') ? '' : '\n'}</file>`)
   }
   if (!shown.length && !stale.length) return ''
+  // Functions that were only written down. Reading them again overlooks the same case again, a run does not.
+  const code = [...changed.keys()].filter((f) => /\.py$/i.test(f) && /^(?:async )?(?:def|class) \w/m.test(load(f) || ''))
+  // One friendly example proves little: it often comes out right by chance.
+  const runs = done.runs.filter((s) => code.some((f) => s.includes(path.basename(f, '.py')))), cases = runs.reduce((n, s) => n + (s.match(/^\s*(?:print|assert)\b/gm)?.length || 0), 0)
+  if (code.length && code.length < 4 && cases < 5 && !turn.codeTried && !NOTRY.test(ask) && !code.some((f) => LIVES.test(load(f)))) {
+    turn.codeTried = true
+    return SURE + shown.join('\n') + `\n${runs.length ? `So far only this was tried:\n<tried>\n${runs.at(-1).slice(0, 1200)}\n</tried>\nThat does not show every rule of the request.` : `Nothing has run ${code.map((f) => path.basename(f)).join(', ')} yet, so nobody knows if it does what the request says.`} Try it now with run_python: import it and call it with small examples of your own, one for every rule in the request, chosen so that a mistake in that rule shows (for an order, give the input in another order than the right one), and also with odd input such as capitals, punctuation, equal values and nothing at all. Write one print per line at the start of the line, and behind each as a comment only the value that the request wants, such as print(area(2, 3))  # 6. ${PAIRS} Save no test file, open no window and start no server.`
+  }
   if (guessed.length)
     return `The numbers ${guessed.join(', ')} were written without running a calculation, so they are not proven. Calculate them with run_python from ${require('./step-notes.cjs').attached(messages)} and print the results. If the script shows other numbers, correct the file in the same script. If that source cannot be read, change nothing and reply only: OK` + again
   // A table that was typed out by hand is redone by a script, which cannot skip or misplace a row.
@@ -387,6 +401,19 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     const request = {
       ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 2048, 2048),
       messages: [...sent.messages, { role: 'user', content: '<system-reminder>Your answer was going to say that the person declined. Nobody was asked in this job and nobody has declined anything. Do the requested step now with the right tool. The app asks the person itself where that is needed.</system-reminder>' }],
+    }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
+    const reply = await engine.json('/v1/chat/completions', request, signal)
+    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+  }
+  // The answer names results that the run did not show. They are put next to the real ones before anybody reads them.
+  const claimed = !turn.toldRun && body.tools?.length ? require('./expected.cjs').claims(said, body.messages.slice(start)) : []
+  if (claimed.length) {
+    turn.toldRun = true
+    const request = {
+      ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 2048, 2048),
+      messages: [...sent.messages, { role: 'user', content: `<system-reminder>Your answer was going to say ${claimed.slice(0, 4).map((c) => `that ${c.call.slice(0, 120)} gives ${c.want.slice(0, 120)}, but the run printed ${c.got.slice(0, 120) || 'an empty text'}`).join('; ')}. So it was not shown. Read the request again: which of the two does it ask for, also in form and unit? If the code gives the wrong one, correct the file now. If the code is right, run it once more and then give the results exactly as they are printed.</system-reminder>` }],
     }
     delete request.stream_options
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
@@ -610,12 +637,21 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
     reasoning_budget_tokens: 500,
   }
   delete request.stream_options
+  // Writing a few examples needs no long thoughts, and a model that rambles here only costs time.
+  const short = ask.startsWith(SURE) && ask.includes(PAIRS)
+  if (short) {
+    request.chat_template_kwargs = { enable_thinking: false }
+    request.reasoning_budget_tokens = 0
+    request.max_tokens = Math.min(body.max_tokens || 700, 700)
+  }
   if (measure) {
     // This view leaves the chat out, so it often fits where the chat itself has no room left.
     const free = capacity - (await measure(request.messages)) - 128
     if (free < 700) return null
-    request.max_tokens = Math.min(body.max_tokens || 2048, free)
-    request.reasoning_budget_tokens = Math.min(500, Math.floor(free / 3))
+    if (!short) {
+      request.max_tokens = Math.min(body.max_tokens || 2048, free)
+      request.reasoning_budget_tokens = Math.min(500, Math.floor(free / 3))
+    }
   }
   turn.finalChecks = (turn.finalChecks || 0) + 1
   const reply = await engine.json('/v1/chat/completions', request, signal)

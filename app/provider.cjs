@@ -1192,7 +1192,7 @@ class Bridge {
             ? Math.min(o.temp ?? 0.6, 0.2)
             : compress ? 0.1 : o.temp
       // The same failed step twice: a higher temperature gets the model out of the loop.
-      if (mode === 'work' && body.messages.at(-1)?.role === 'tool' && require('./file-feedback.cjs').repeats(body.messages).has(body.messages.at(-1))) body.temperature = Math.max(body.temperature, 0.8)
+      if (mode === 'work' && body.messages.at(-1)?.role === 'tool' && (require('./file-feedback.cjs').repeats(body.messages).has(body.messages.at(-1)) || /old_string and new_string must differ/.test(String(body.messages.at(-1).content)))) body.temperature = Math.max(body.temperature, 0.8)
       body.top_p = o.topP
       body.top_k = o.topK
       body.repeat_penalty = o.repeat

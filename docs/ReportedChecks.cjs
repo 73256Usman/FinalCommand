@@ -339,7 +339,34 @@ function asAsked() {
     fs.copyFileSync(at("bins.xlsx.bak"), at("read.xlsx")); const read = py(`import sys; sys.path.insert(0, r"${path.join(root, 'app')}"); import document_search as s; print(s.sheets("read.xlsx")[0][1])`); ok(/row 4: Total \| =SUM\(B2:B3\)/.test(read) && /formulas: B4 =SUM/.test(read), read)
   } finally { local.keptBefore = was }
 }
-const all = { asAsked, nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+// What a script says has to come out is compared with what came out. Nothing is said where it is not sure.
+function expected() {
+  const same = (a, b, why) => ok(JSON.stringify(a) === JSON.stringify(b), why || JSON.stringify(a)), { differs } = app('expected.cjs'), bad = (code, out) => differs(code, out).map((x) => x.want)
+  const code = 'from m import f\n# first\nprint(f("b a"))  # ["a", "b"]\nprint(f(""))  # -> []\nprint(rate(3))  # 0.33\nprint(name(1))  # expected: \'Ann\'\nprint(ok(2))  # True, because it is even\n'
+  same(bad(code, "['a', 'b']\r\n[]\r\n0.3333333\r\nAnn\r\nTrue\r\n"), []); same(bad(code, "['b', 'a']\n[]\n0.35\nBob\nFalse\n"), ['["a", "b"]', '0.33', 'Ann', 'True'])
+  same(bad(code, "['a', 'b']\n[1]\n"), ['[]'], 'the lines before an error'); same(bad('print(f(1))  # 5', '7'), ['5'])
+  for (const [c, o] of [['for x in a:\n    print(x)  # 5', '1\n2'], ['print(f(1))  # five', '7'], ['print(f(1))  # 5 rows are right', '7'], ['print(a, end="")  # 5', '7'], ['print(f(1))  # [x for x in a]', '[1]'], ['print(f(1))  # [1, 2, ...]', '[1, 2, 3]'], ['print(f(1))  # 5\nshow()', '7\n8'], ['print(f(1))  # (see above)', '7'], ['print(f(1))  # 2. second case', '7'], ['print(f(7))  # 7 / 3 -> [3]*1 + [2]*2', '[3, 2, 2]'], ['print(f(7))  # 7 by 3 -> [3, 2, 2]', '[3, 2, 2]']]) same(bad(c, o), [], c)
+  same(bad('print(f(7))  # 7 by 3, so 2.33... -> [3, 2, 2]', '[7]'), ['[3, 2, 2]'], 'behind the arrow')
+  // What the answer says a call gives, next to what the last run of that call printed.
+  const { claims } = app('expected.cjs'), run = (code, stdout, id = 'a') => [{ role: 'assistant', content: '', tool_calls: [{ id, function: { name: 'run_python', arguments: JSON.stringify({ code }) } }] }, { role: 'tool', tool_call_id: id, content: JSON.stringify({ exitCode: 0, stdout }) + '\nA note.' }]
+  const chat = [...run('from w import grams\nprint(grams("2 kg"))\nprint(grams("5 g"))  # five', '2\r\n5\r\n')], told = (s, c = chat) => claims(s, c).map((x) => x.want + '/' + x.got)
+  same(told('Works: `grams("2 kg")` → `2000`, `grams(\'5 g\')` → `5`.'), ['2000/2']); same(told('grams("2 kg") returns 2 and grams("5 g") gives 5'), []); same(told('grams("3 kg") → 3000'), [], 'never run'); same(told('grams("2 kg") gives the weight'), [])
+  same(told('grams("2 kg") → 2000', [...chat, ...run('from w import grams\nprint(grams("2 kg"))', '2000\n', 'b')]), [], 'the last run counts')
+}
+// Only what was asked: a page that is just to be shown stays as it is, a missing file is called missing, and written functions are tried once.
+function plainAsk() {
+  const { onlyShow } = app('enough.cjs')
+  for (const s of ['start the flask server in tools/fix_board and show me the page', 'open the garden site in the browser', 'run the api folder and tell me the port']) ok(onlyShow(s), s)
+  for (const s of ['start the site and fix what is broken', 'build a tip calculator and open it', 'open the page and check it on a phone', 'make the header blue, then run it', 'go on', '']) ok(!onlyShow(s), s)
+  const { noFile } = app('file-feedback.cjs')
+  put('site/server.py', 'PAGE = """<h1>Harbour times</h1>"""'); put('site/a.html', 'x')
+  ok(/no such file, so nothing was changed\. The text "<h1>Harbour times<\/h1>" stands in server\.py/.test(noFile(at('site/index.html'), '<body>\n<h1>Harbour times</h1>')), 'says where the text is'); ok(noFile(at('site/a.html'), 'x') === '' && /Look with glob/.test(noFile(at('site/b.html'), 'zz')), 'only for a missing file')
+  const final = app('final-check.cjs'), dirOf = at('code'), done = (ask, file, code, more = [], turn = { at: 0 }) => final.question([{ role: 'user', content: ask }, { role: 'assistant', content: '', tool_calls: [{ id: 'w', function: { name: 'write', arguments: JSON.stringify({ file_path: file, content: code }) } }, ...more] }, { role: 'tool', tool_call_id: 'w', content: 'Created file' }, ...more.map((c) => ({ role: 'tool', tool_call_id: c.id, content: '{"exitCode":0,"stdout":"ok"}' }))], dirOf, turn)
+  const code = 'def spread(xs):\n    return max(xs) - min(xs)\n', ask = 'write spread.py with a function that gives the spread of a list, 0 for an empty one'; put('code/spread.py', code); put('code/notes.md', '# def of terms\n')
+  const turn = { at: 0 }; ok(/^Not done yet\. [^]*Nothing has run spread\.py yet/.test(done(ask, 'spread.py', code, [], turn)), 'tried once'); ok(!/Nothing has run/.test(done(ask, 'spread.py', code, [], turn)), 'and only once')
+  ok(!/Nothing has run/.test(done(ask, 'spread.py', code, [{ id: 'r', function: { name: 'run_python', arguments: '{"code":"from spread import spread as s\\nprint(s([1,5]))\\nprint(s([]))\\nprint(s([3]))\\nprint(s([2,2]))\\nprint(s([-1,4]))"}' } }])), 'it was run already'); ok(/So far only this was tried:[^]*spread\(\[1,5\]\)/.test(done(ask, 'spread.py', code, [{ id: 'r', function: { name: 'run_python', arguments: '{"code":"import spread\\nprint(spread.spread([1,5]))"}' } }])), 'one example is not enough'); ok(!/Nothing has run/.test(done(ask + ', do not run it', 'spread.py', code)), 'the person wants no run'); ok(!/Nothing has run/.test(done('write notes.md with the terms, and a title', 'notes.md', '# def of terms\n')), 'a text')
+}
+const all = { expected, plainAsk, asAsked, nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
