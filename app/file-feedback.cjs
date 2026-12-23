@@ -71,7 +71,7 @@ function repeats(messages, state) {
         scripts.set(f.arguments, { files, hand: '' })
         if (old?.hand && found.has(m)) continue
       }
-      const key = f.name + f.arguments, said = value.replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '')
+      const key = f.name + f.arguments, said = value.replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '').replace(/"(?:created|changed) (?=[^"]*")/g, '"wrote ') // The first run makes a file, the next ones change it.
       const last = went.get(key)
       if (last?.said === said) {
         last.times++
