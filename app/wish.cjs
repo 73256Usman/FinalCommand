@@ -1,0 +1,37 @@
+'use strict'
+// What a request asks for in plain words, kept for the tools, which only see their own call:
+// whether totals are wanted, and which kinds of file.
+const fs = require('node:fs'), path = require('node:path')
+const TOTALS = /\b(?:(?:sub|grand )?totals?|sums?|add(?:s|ed)? (?:it|them|everything|all)?\s*up|altogether|in total|overall)\b/i, NONE = /\b(?:no|without|not) (?:any )?(?:totals?|sums?)\b/i
+// "The total per month" is one number for each month. "Totals per person and per season" goes both ways.
+const EACH = /\b(?:total|sum)s? (?:per|for each|for every|of each|by)\b/i, BOTH = /\b(?:totals\b.*\band|grand|overall|altogether|with totals)\b/i
+// "How much did we earn?" is a question for the sum, too.
+const MUCH = /\bhow much (?:did|do|does|have|has|will|would|is|are)\b.{0,30}\b(?:earn|spen[dt]|make|made|cost|pay|paid|owe|sell|sold|take in|bring in)\w*\b(?!.{0,12}\b(?:each|per)\b)|\bhow much (?:is|are|was|will|would) (?:that|it|this|they|all|everything)\b(?!.{0,12}\b(?:each|per)\b)/i
+const totals = (ask) => { const s = String(ask || ''); return !(TOTALS.test(s) || MUCH.test(s)) || NONE.test(s) ? '' : EACH.test(s) && !BOTH.test(s) ? 'each' : 'all' }
+const where = (home, session) => path.join(home, 'temp', 'wish', String(session).replace(/[^\w.-]/g, '_') + '.json')
+function save(home, session, ask) {
+  if (!home || !session) return
+  const now = JSON.stringify({ totals: totals(ask), kinds: require('./wanted-kind.cjs').wanted(ask).map((k) => k.ext[0]), ask: String(ask || '').slice(0, 4000), files: /\.(?:xlsx|csv|tsv|docx|pdf|pptx)\b/i.test(ask) }), file = where(home, session)
+  try { if (fs.readFileSync(file, 'utf8') === now) return } catch {}
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, now) } catch {}
+}
+function load(session, home = process.env.DSH_HOME) {
+  try { return JSON.parse(fs.readFileSync(where(home, session), 'utf8')) } catch { return { totals: '', kinds: [] } }
+}
+// "Shall I make the file, or just show the numbers?" after a request that says it wants the file.
+function answered(questions, wish) {
+  let list = questions
+  if (typeof list === 'string') try { list = JSON.parse(list) } catch {}
+  if (!wish?.kinds?.length || !Array.isArray(list) || list.length !== 1) return ''
+  const labels = (Array.isArray(list[0]?.options) ? list[0].options : []).map((o) => String(o?.label ?? o ?? '').trim())
+  const go = labels.filter((l) => /^(?:yes\b.*|(?:please )?(?:create|make|generate|build|export|save|write|produce)\b.*\b(?:file|sheet|spread ?sheet|workbook|excel|word|document|pdf|slides?|presentation|deck|page|it)\b.*)$/i.test(l))
+  // "Excel or CSV?" The request asked for a spreadsheet, and that is what opens for everybody.
+  const pick = (re) => labels.find((l) => re.test(l))
+  if (wish.kinds.includes('.xlsx') && labels.length >= 2 && labels.some((l) => /\b(?:excel|xlsx)\b/i.test(l)) && !labels.some((l) => /^(?:add|append|insert|put|merge|include|replace|overwrite)\b/i.test(l)) && labels.every((l) => /\b(?:excel|xlsx|csv|tsv|google sheets?|ods|text table|markdown)\b/i.test(l))) return pick(/\b(?:excel|xlsx)\b/i)
+  // "Make a new one, or put it into the budget that is there?" The request named no other file.
+  const into = labels.filter((l) => /^(?:add|append|insert|put|merge|include)\b/i.test(l)).length
+  if (go.length === 1 && into && into + 1 === labels.length && !wish.files) return go[0]
+  const not = labels.filter((l) => /^(?:no\b|not\b|just\b|only\b|show\b|display\b|skip\b|cancel\b|don.?t\b|keep\b|text\b|in (?:the )?chat\b)/i.test(l))
+  return labels.length === 2 && go.length === 1 && not.length === 1 && /\b(?:creat|mak|generat|build|export|sav|writ|produc|want|like|need)/i.test(String(list[0].question ?? '') + ' ' + go[0]) ? go[0] : ''
+}
+module.exports = { totals, save, load, answered }

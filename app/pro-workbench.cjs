@@ -181,7 +181,7 @@ function several(value, base) {
   }
   return [...new Set(out)]
 }
-async function docAnalytics(args = {}, cwd, signal) {
+async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   let action = String(args.action || '').trim().toLowerCase()
   if (['sql', 'query', 'duckdb', 'analyze_csv'].includes(action)) action = 'sql_query'
   else if (['extract', 'read', 'read_doc', 'inspect', 'parse', 'pdf', 'docx', 'xlsx'].includes(action)) action = 'extract_doc'
@@ -219,6 +219,22 @@ async function docAnalytics(args = {}, cwd, signal) {
     } catch (e) {
       return { error: e.message }
     }
+  }
+  if (action === 'build_spreadsheet' && payload.sheets) {
+    const sums = require('./sheet-sums.cjs').settle(payload.sheets, wish.totals, wish.ask)
+    if (sums.lost.length) return { error: `There are no numbers to add up for ${sums.lost.slice(0, 6).join(', ')}, so nothing was written. ABOVE means the numbers over the cell in the same column, LEFT the numbers before it in the same row. Put the formula into the column or row that holds the numbers.` }
+    const file = String(payload.outputPath || payload.output || payload.path || payload.file || ''), again = require('./sheet-again.cjs').merge(file, sums.sheets)
+    if (again.error) return { error: again.error }
+    payload.sheets = again.sheets
+    const done = await runProPython(payload, base, signal, args.timeoutMs || 45000)
+    const results = require('./sheet-results.cjs')
+    if (done?.created) await results.fill(done.created, signal).catch(() => {}), (done.nowHolds = results.table(done.created))
+    if (done?.created) require('./sheet-again.cjs').keep(done.created, payload.sheets)
+    if (done?.created && again.note) done.kept = again.note
+    const left = done?.created && require('./given.cjs').hint(require('./defects.cjs').grids(done.created), wish.ask)
+    if (left) done.missing = left
+    if (sums.added.length && done?.created) done.added = `These were missing and were filled in: ${sums.added.slice(0, 12).join('; ')}`
+    return sums.fixed.length && done?.created ? { ...done, corrected: `These totals added up the wrong cells and were put right: ${sums.fixed.slice(0, 12).join('; ')}${sums.fixed.length > 12 ? ` and ${sums.fixed.length - 12} more` : ''}` } : done
   }
   return runProPython(payload, base, signal, args.timeoutMs || 45000)
 }

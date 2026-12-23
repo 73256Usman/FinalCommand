@@ -7,7 +7,7 @@ const MAKE = /\b(?:make|makes|create|creates|build|generate|prepare|produce|draf
 // The word for the file has to be the thing itself: "a spreadsheet with ...", never "a spreadsheet formula".
 const END = String.raw`(?=\s*(?:$|[.,;:!?)\n]|(?:with|for|from|that|which|about|of|on|to|in|into|and|or|where|so|using|please|pls|plz|i|we|containing|listing|showing|called|named|by|at|as|including|it|if|then|based|out|comparing|summari[sz]ing|explaining)\b))`
 const KINDS = [
-  { name: 'an Excel file', ext: ['.xlsx', '.xlsm'], words: String.raw`(?:excel|xlsx)(?: (?:file|sheet|spread ?sheet|workbook|table|document))?|spread ?sheets?|workbook`, how: 'doc_analytics with build_spreadsheet, or run_python' },
+  { name: 'an Excel file', ext: ['.xlsx', '.xlsm'], words: String.raw`(?:excel|xlsx)(?: (?:file|list|overview|sheet|spread ?sheet|workbook|table|document))?|spread ?sheets?|workbook`, how: 'doc_analytics with build_spreadsheet, or run_python' },
   { name: 'a Word file', ext: ['.docx'], words: String.raw`(?:(?:ms|microsoft) )?word(?: (?:file|document|doc))?|docx(?: file)?`, how: 'doc_analytics with convert_doc from a .md file, or run_python', only: /\b(?:word (?:file|document|doc)|docx|(?:in|into|to|as|for) (?:(?:ms|microsoft) )?word)\b/i },
   { name: 'a PDF file', ext: ['.pdf'], words: String.raw`pdf(?: (?!files|tools?|readers?|viewers?|editors?|converters?|mergers?)[\p{L}-]+)?`, how: 'doc_analytics with convert_doc from a .md file, or run_python' },
   { name: 'a PowerPoint file', ext: ['.pptx'], words: String.raw`(?:power ?point|pptx)(?: (?:file|presentation|slides|deck))?|presentation|slide ?(?:deck|show)|slides`, how: 'doc_analytics with build_slides, or run_python' },
@@ -17,7 +17,10 @@ const KINDS = [
   ...k,
   // "a budget spreadsheet", "as a Word file", "into slides", "in excel". Words such as "of the" between them mean something else.
   find: new RegExp(String.raw`(?:\b(?:a|an|another|new|one|me|some)\s+(?:to[ -]do\s+|(?!(?:of|from|in|for|with|about|the|this|that|these|my|our|your|his|her|their|to|on|and|or|how|what)\b)[\p{L}\d'’-]+,?\s+){0,6}|\b(?:as|into|to|in)\s+(?:(?:a|an|one)\s+)?(?:[\p{L}\d-]+\s+)?)(?:${k.words})` + END, 'iu'),
+  into: new RegExp(String.raw`^(?:(?:please|pls|can you|could you|now|and|then|hi|hey|hello)[, ]+)*(?:compare|list|put|show|track|plan|calculate|work out|sort|collect|sum up|add up|organi[sz]e|lay out|write down|set out|record)\b[^?]*?\b(?:in|into|as|on|to) (?:an?|one|a new) (?:[\p{L}-]+ ){0,2}?(?:${k.words})` + END, 'iu'),
+  first: new RegExp(String.raw`^\s*(?:(?:hi|hey|hello|please|pls|plz)[,!]?\s+)*(?:(?!(?:the|my|our|your|his|her|their|in|on|from|for|with|of|to|about)\b)[\p{L}\d'’-]+\s+){0,3}?(?:${k.words})` + END, 'iu'),
 }))
+const OTHER = /\b(?:open|read|check|look|fix|repair|summari[sz]e|explain|delete|send|change|update|tell|find|remove|rename|move|compare|print|broken|wrong|problem|error|attached|this|that|my last|review|proofread|translate)\b/i
 const CODE = /\b(?:script|code|function|macro|formula|component|scraper|parser|class|query|regex)\b/i
 const NOT = /\b(?:how (?:do|can|could|would|should|to)|do not|don['’]?t|dont|never|without|no need|what (?:is|are|would)|why|explain|should i|instead of)\b/i
 // The kinds of file that a request wants to have made. Only the clear ones.
@@ -26,7 +29,12 @@ function wanted(ask) {
   if (all.length > 4000) return []
   const out = []
   for (const line of all.split(/(?<=[.!?;])\s+|\n+/)) {
-    if (!MAKE.test(line) || NOT.test(line) || CODE.test(line)) continue
+    if (NOT.test(line) || CODE.test(line)) continue
+    // "Excel sheet for our trip please" has no verb and is as clear.
+    if ((/\b(?:please|pls|plz)\b|:/i.test(line) || (line.match(/\d+(?:[.,]\d+)*/g) || []).length >= 3) && !/\?/.test(line) && !OTHER.test(line)) for (const k of KINDS) if (k.first.test(line) && !out.includes(k)) out.push(k)
+    // "Compare the two plans in a spreadsheet": "a" is a new one.
+    for (const k of KINDS) if (k.into.test(line) && !out.includes(k)) out.push(k)
+    if (!MAKE.test(line)) continue
     for (const k of KINDS) {
       const m = k.find.exec(line)
       if (!m || (k.only && !k.only.test(line)) || !MAKE.test(line.slice(0, m.index + 4))) continue

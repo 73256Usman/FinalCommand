@@ -299,7 +299,7 @@ def spreadsheet(q):
                 c = sh.cell(i, j, v)
                 c.data_type = "s"
                 if i == 1:
-                    c.font = Font(color="FFFFFF", bold=True)
+                    c.font = Font(name="Calibri", size=11, color="FFFFFF", bold=True)
                     c.fill = PatternFill("solid", fgColor="34495E")
         for j, col in enumerate(zip(*rows), 1):
             sh.column_dimensions[get_column_letter(j)].width = max(

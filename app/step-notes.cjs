@@ -151,6 +151,7 @@ function typedNumbers(file, turn, code = null) {
 // The text of every value in a script. Calls and names of variables are no statements.
 const literals = (code) => [...code.matchAll(/"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g)].map((m) => m[0]).join('\n')
 // The files that a step made or changed, from its own report.
+const SOURCE = /\.(?:py|js|cjs|mjs|ts|tsx|jsx|html?|css|bat|ps1|sh)$/i
 function results(name, input, said, folder) {
   const out = new Set(), cwd = path.resolve(folder, /^\s*\{\s*"ranIn":/.test(said) ? '.' : String(input.cwd || '.'))
   const add = (s, from = cwd) => { const f = path.resolve(from, s); try { if (require('node:fs').statSync(f).isFile()) return out.add(f) } catch {} }
@@ -370,7 +371,10 @@ function annotate(messages, turn, folder) {
       const wrong = require('./defects.cjs'), cover = require('./coverage.cjs')
       for (const file of results(f.name, input, said, folder).filter((x) => !/^\.\.|:/.test(path.relative(folder, x))).slice(0, 8)) {
         const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder), asked: whole(), part: partOf(file) }
+        // Most people never name the file they want. What this job made is checked at the end all the same.
+        try { if (!SOURCE.test(file) && require('node:fs').statSync(file).birthtimeMs >= (turn.at || Infinity) - 1000) (given.fresh = true), (given.folder = folder), (turn.made ??= new Map()).set(file, given) } catch {}
         const found = wrong.defects(file, given)
+        if (f.name === 'run_python' && /\.xlsx$/i.test(file)) { const now = require('./sheet-results.cjs').worked(file); if (now) note += `\nThe formulas in ${base(file)} give: ${now}. If one is not what it should be, put the cells right. Only these results are true for your answer.` }
         const other = cover.miskeyed(file, folder, partOf(file))
         if (other) found.push(other)
         if (goals.some((g) => base(g) === base(file))) gaps.remember(turn, file, found, given)

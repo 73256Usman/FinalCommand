@@ -139,11 +139,16 @@ function still(ask, folder, turn, said) {
     if (typed.length) bad.push(`holds ${typed.length > 1 ? 'numbers that were' : 'a number that was'} not calculated or found in a source: ${wrong.few(typed, 5)}`)
     if (bad.length) out.push(`${f} ${bad.join(', and ')}`)
   }
+  for (const [file, list] of faulty(turn, folder)) if (!intel.requestedFiles(whole).some((f) => path.basename(f).toLowerCase() === path.basename(file).toLowerCase())) out.push(`${path.relative(folder, file).replaceAll('\\', '/')} ${list.join(', and ')}`)
   // Something that was asked for and is not there. When the answer says so itself, it needs no second word.
   const told = (f) => String(said || '').split(/(?<=[.!?])\s+|\n+/).some((s) => s.toLowerCase().includes(path.basename(f).toLowerCase()) && /\b(?:not|no|never|missing|without|unable|fail\w*|skipped|open)\b|n['’]t\b/i.test(s))
   if (said) for (const f of absent(whole, folder, turn.at)) if (!told(f)) out.push(`${f} does not exist`)
   if (said) for (const k of require('./wanted-kind.cjs').missing(whole, folder, turn.at, said)) if (!/\b(?:not|no|unable|fail\w*)\b|n['’]t\b/i.test(said)) out.push(`${k.name.replace(/^an? /, 'The ')} was not made`)
   return out.length ? `\n\n> **Checked by the app, still open:** ${out.slice(0, 6).join('. ')}${out.length > 6 ? `. And ${out.length - 6} more files` : ''}.` : ''
+}
+// Files this job made that still have a fault, also when the request never named them.
+function faulty(turn, folder) {
+  return [...(turn?.made || [])].slice(-20).filter(([file]) => fs.existsSync(file) && !path.relative(folder, file).startsWith('..')).map(([file, given]) => [file, require('./defects.cjs').defects(file, given)]).filter((x) => x[1].length)
 }
 function written(file, since) {
   try {
@@ -202,20 +207,21 @@ function question(messages, folder, turn, said = '') {
     turn.kindAsked = true
     return `The request asks for ${kind.list(lacks)}, but no such file was made, so the work is not done.\n${kind.note(lacks)}` + again
   }
+  // A script changed a file that the request does not name. The app has read what stands there now, and it does the sums itself.
+  const now = facts.filter((f) => /^changed .*\d rows?: /.test(f)).slice(-3)
+  if (!changed.size && (now.length || turn.made?.size) && !failed && !ADVICE.test(ask) && !turn.defectsAsked) {
+    const files = [...new Set(now.map((f) => /^changed (.+?\.(?:xlsx|csv|tsv|json)) \(/.exec(f)?.[1]).filter(Boolean))]
+    const wrong = files.map((f) => [f, require('./defects.cjs').defects(path.resolve(folder, f), { about: ask })]).filter((x) => x[1].length)
+    for (const [file, list] of faulty(turn, folder)) if (!files.some((f) => path.resolve(folder, f) === file)) wrong.push([path.relative(folder, file).replaceAll('\\', '/'), list])
+    if (wrong.length) {
+      turn.defectsAsked = true
+      return wrong.map(([f, list]) => list.map((s) => `${f} ${s}.`).join('\n')).join('\n') + `\n${require('./truth.cjs').onward(ask)}${now.length ? `\nThe files hold now:\n${now.join('\n')}` : ''}\nCorrect this now with one tool call. Look at the rows first if you are not sure about a cell. Only if it was like this before and the request does not touch it, reply only: OK`
+    }
+  }
   if (!changed.size && acted && DO.test(ask.replace(LIMITS, '')) && !ADVICE.test(ask) && !named.some((f) => fs.existsSync(path.resolve(folder, f)))) {
     const found = actions.doubt({ ask, facts, folder, places: turn.places, since: turn.at, failed })
     if (!found) return ''
     return (found.sure ? SURE : '') + found.text + again
-  }
-  // A script changed a file that the request does not name. The app has read what stands there now, and it does the sums itself.
-  const now = facts.filter((f) => /^changed .*\d rows?: /.test(f)).slice(-3)
-  if (!changed.size && now.length && !failed && !ADVICE.test(ask) && !turn.defectsAsked) {
-    const files = [...new Set(now.map((f) => /^changed (.+?\.(?:xlsx|csv|tsv|json)) \(/.exec(f)?.[1]).filter(Boolean))]
-    const wrong = files.map((f) => [f, require('./defects.cjs').defects(path.resolve(folder, f), { about: ask })]).filter((x) => x[1].length)
-    if (wrong.length) {
-      turn.defectsAsked = true
-      return wrong.map(([f, list]) => list.map((s) => `${f} ${s}.`).join('\n')).join('\n') + `\n${require('./truth.cjs').onward(ask)}\nThe files hold now:\n${now.join('\n')}\nCorrect this now with one tool call. Look at the rows first if you are not sure about a cell. Only if it was like this before and the request does not touch it, reply only: OK`
-    }
   }
   if (!changed.size && now.length && !failed && CHANGE.test(ask.replace(LIMITS, '')) && !ADVICE.test(ask) && !turn.changeAsked) {
     turn.changeAsked = true

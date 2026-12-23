@@ -571,7 +571,7 @@ def action_build_spreadsheet(req: dict) -> dict:
     out.parent.mkdir(parents=True, exist_ok=True)
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
-    hdr_font = Font(bold=True, color="FFFFFF")
+    hdr_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     hdr_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
     for s in valid_sheets[:20]:
         ws = wb.create_sheet(title=str(s.get("name", "Sheet"))[:31])

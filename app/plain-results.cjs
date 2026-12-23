@@ -73,9 +73,20 @@ function plain(value) {
 const text = (m) => typeof m.content === 'string' ? m.content : m.content?.[0]?.type === 'text' ? m.content[0].text : ''
 // In an error report long paths cost tokens and tell nothing.
 const SCRIPT = /File "[^"\n]*[\\/]run-[0-9a-f-]{36}\.py"/gi
+// A question that the request had answered already. As an error it is asked again and again, so it reads like any
+// other answered question. The person sees the same in the chat: nobody was asked.
+const SETTLED = /^(?:Error: )?The answer to this question is: "([\s\S]*?)"\. That stands in the request/
+function answer(value, id, messages) {
+  const said = SETTLED.exec(value)?.[1]
+  if (!said) return ''
+  let own = 'answer'
+  try { const q = JSON.parse(messages.flatMap((m) => m.tool_calls || []).find((c) => c.id === id).function.arguments).questions; own = (typeof q === 'string' ? JSON.parse(q) : q)[0].id || own } catch {}
+  return JSON.stringify({ answers: [{ id: own, selected: [said] }] })
+}
 const view = (messages, folder) => messages.map((m) => {
   if (m.role !== 'tool') return m
-  const value = text(m)
+  const value = text(m), settled = answer(value, m.tool_call_id, messages)
+  if (settled) return { ...m, content: settled }
   let shown = plain(value)
   if (shown !== value && shown.includes('File "')) {
     const root = folder ? path.resolve(folder).toLowerCase() + path.sep : ''
