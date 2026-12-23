@@ -479,15 +479,17 @@ class Setup {
       ['Python', at('python', 'python.exe'), ['-c', 'import numpy, pandas, openpyxl, docx, pypdf']],
       ['The document tools', at('integrations', 'py', 'python.exe'), ['-c', 'import markitdown, tesserocr']],
       ['Git', at('git', 'cmd', 'git.exe'), ['--version']],
-      ['The files', at('harness', 'node.exe'), ['-e', "require('./app/doctor.cjs').inspect().then((r)=>{const b=r.checks.filter((c)=>!c.ok&&c.label!=='Drive').map((c)=>c.label);if(b.length){console.log(b.join(', '));process.exit(1)}})"]],
+      ['The files', at('harness', 'node.exe'), ['-e', OWN_FILES]],
     ]
     const bad = (await Promise.all((this.tests || tests).map(async ([name, ...t]) => ({ name, ...(await this.exec(...t)) })))).filter((r) => r.code)
     for (const b of bad) this.say({ e: 'file', part: 'Check', name: b.name, host: '', size: 0, note: 'failed: ' + b.out.trim().split('\n').slice(-1)[0].slice(0, 160) })
     if (bad.length) throw Object.assign(new Problem(`${bad.map((b) => b.name).join(', ')} did not start on this PC.`, 'An antivirus program may have stopped it. Allow the FinalCommand folder there, then try again.'), { start: true })
   }
 }
+// Only what the setup brings. A model that was deleted, or that lies on a drive that is not connected, never stops an update.
+const OWN_FILES = "require('./app/doctor.cjs').inspect({models:false}).then((r)=>{const b=r.checks.filter((c)=>!c.ok&&c.label!=='Drive').map((c)=>c.label);if(b.length){console.log(b.join(', '));process.exit(1)}})"
 const plain = (e) => (e instanceof Problem ? [e.message, e.help] : DRIVE[e?.code] || ['Something unexpected stopped the setup.', 'Please try again. It goes on where it stopped.'])
-module.exports = { Setup, Problem, plain }
+module.exports = { Setup, Problem, plain, OWN_FILES }
 
 if (require.main === module) {
   const { undo, ...o } = JSON.parse(process.env.FC_SETUP), say = (x) => process.stdout.write(JSON.stringify(x) + '\n')

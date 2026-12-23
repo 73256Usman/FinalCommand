@@ -1,7 +1,7 @@
 'use strict'
 // The setup against a small server that behaves like the real internet: cut lines, silence, damaged files.
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), os = require('node:os'), zlib = require('node:zlib'), http = require('node:http'), crypto = require('node:crypto')
-const { Setup, plain } = require('../setup/install.cjs'), { unzip, untar, clean } = require('../setup/unpack.cjs')
+const { Setup, plain, OWN_FILES } = require('../setup/install.cjs'), { unzip, untar, clean } = require('../setup/unpack.cjs')
 let done = 0
 const pass = () => done++, sha = (b) => crypto.createHash('sha256').update(b).digest('hex')
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-setup-'))
@@ -156,6 +156,14 @@ async function fails(s) { try { await s.run() } catch (e) { return plain(e).join
   // A program that does not start is named, and the setup does not claim to be ready.
   p = place(); s = setup(p, { list: { parts: [] }, tests: [['Python', process.execPath, ['-e', 'console.log("no such module");process.exit(1)']], ['Git', process.execPath, ['-e', '0']]] })
   assert.match(await fails(s), /^Python did not start on this PC\./); assert.ok(s.said.some((x) => /no such module/.test(x.note || ''))); assert.ok(!s.said.some((x) => x.e === 'done')); pass()
+  // A model that was deleted by hand, or whose list is damaged, does not stop an update. The person's models are not part of it.
+  {
+    p = place(); fs.cpSync(path.join(__dirname, '..', 'app'), path.join(p.root, 'app'), { recursive: true, filter: (f) => !path.extname(f) || f.endsWith('.cjs') })
+    const look = () => { const r = require('node:child_process').spawnSync(process.execPath, ['-e', OWN_FILES], { cwd: p.root, encoding: 'utf8' }); return r.stdout + r.stderr }
+    const none = look(); assert.match(none, /Local inference/, 'A missing program is still named')
+    for (const text of [JSON.stringify([{ id: 'gone', name: 'gone.gguf', size: 5, sha256: 'a'.repeat(64) }]), '{']) { p.mine('models/manifest.json', text); assert.equal(look(), none) }
+    pass()
+  }
   // An update changes everything together or nothing at all.
   const state = (q) => { const out = {}; const walk = (d) => { for (const e of fs.readdirSync(path.join(q.root, d), { withFileTypes: true })) { const n = d ? d + '/' + e.name : e.name; if (n === '.setup') continue; if (e.isDirectory()) walk(n); else out[n] = crypto.createHash('sha256').update(fs.readFileSync(path.join(q.root, n))).digest('hex') } }; walk(''); return out }
   const newer = (q) => {

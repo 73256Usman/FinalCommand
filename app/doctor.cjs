@@ -136,7 +136,8 @@ async function verifyFile(row, full) {
     return false
   }
 }
-async function inspect({ root = base, full = false } = {}) {
+// The setup leaves the models out: they belong to the person, and an update does not touch them.
+async function inspect({ root = base, full = false, models = true } = {}) {
   const checks = []
   const push = (label, ok, detail) => checks.push({ label, ok, detail })
   push(
@@ -167,7 +168,7 @@ async function inspect({ root = base, full = false } = {}) {
     push(label, i === -1, i === -1 ? files.length + ' files found' : 'Check ' + path.basename(files[i]))
   }
   try {
-    for (const entry of weights(root)) {
+    for (const entry of models ? weights(root) : []) {
       const ok = await verifyFile(entry, full)
       push(
         entry.label,
