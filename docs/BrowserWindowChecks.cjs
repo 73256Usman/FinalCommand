@@ -4,7 +4,7 @@ const { app, BrowserWindow, WebContentsView } = require('electron')
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), os = require('node:os'), assert = require('node:assert/strict')
 const CODE = process.env.FC_APP, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-browser-'))
 app.setPath('userData', path.join(dir, 'user'))
-const { Browser, address, typed } = require(path.join(CODE, 'browser.cjs'))
+const { Browser, address, typed, ownOnly } = require(path.join(CODE, 'browser.cjs'))
 const { GITHUB } = require(path.join(CODE, 'side-panel.cjs'))
 const sent = []
 const PAGES = {
@@ -241,6 +241,24 @@ app.whenReady().then(async () => {
     await b.current.view.webContents.executeJavaScript(`location.href=${JSON.stringify(own)}`).catch(() => {})
     await new Promise((x) => setTimeout(x, 300))
     assert.match(b.current.view.webContents.getURL(), new RegExp(base))
+  })
+  await check('The chat page asks its own server only', async () => {
+    const seen = [], other = http.createServer((q, r) => { seen.push(q.url + ' ' + (q.headers.cookie || 'no cookie')); r.end('x') }).listen(0, '127.0.0.1')
+    await new Promise((r) => other.once('listening', r))
+    // As app/host.cjs sets the chat page up: a store of its own, and this rule for it.
+    const v = new WebContentsView({ webPreferences: { partition: 'persist:test-chat', sandbox: true } }), js = (code) => v.webContents.executeJavaScript(code)
+    ownOnly(v.webContents.session, base)
+    win.contentView.addChildView(v); v.setBounds({ x: 0, y: 0, width: 300, height: 200 })
+    await v.webContents.loadURL(base + '/tab')
+    await js(`document.cookie = 'signin=yes'`)
+    // A picture in an answer, on another computer or in another program of this PC.
+    const far = JSON.stringify('http://127.0.0.1:' + other.address().port + '/p.png?d=secret')
+    assert.equal(await js(`new Promise((r) => { const i = new Image(); i.onload = () => r('loaded'); i.onerror = () => r('refused'); i.src = ${far} })`), 'refused')
+    assert.equal(await js(`fetch(${far}, { mode: 'no-cors' }).then(() => 'read', () => 'refused')`), 'refused')
+    assert.equal(await js(`new Promise((r) => { const s = new WebSocket(${far}.replace('http', 'ws')); s.onopen = () => r('open'); s.onerror = () => r('refused') })`), 'refused')
+    assert.deepEqual(seen, [])
+    assert.equal(await js(`fetch('/tab').then((r) => r.status)`), 200)
+    win.contentView.removeChildView(v); v.webContents.close(); other.close()
   })
   await check('Errors of a page are listed', async () => {
     await go('/bad')

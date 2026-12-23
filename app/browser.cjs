@@ -792,4 +792,13 @@ class Browser {
     return r.state === 'done' ? `Downloaded ${r.to} (${r.size.toLocaleString('en-US')} bytes). It was not opened.` : `The download of ${r.name} was stopped. No file was saved.`
   }
 }
-module.exports = { Browser, address, typed, FINAL, MONEY }
+// The chat page asks its own server only. A picture address in an answer would carry what the model has read to
+// another computer, and to another program on this PC it would carry the sign-in of the chat page as well.
+function ownOnly(session, origin) {
+  session.webRequest.onBeforeRequest((d, done) => {
+    let other = true
+    try { other = new URL(d.url.replace(/^ws/i, 'http')).origin !== origin } catch {}
+    done({ cancel: /^(?:https?|wss?):/i.test(d.url) && other })
+  })
+}
+module.exports = { Browser, address, typed, FINAL, MONEY, ownOnly }

@@ -493,6 +493,7 @@ if (!app.requestSingleInstanceLock()) {
     view.setBounds({ x: 0, y: 46, width: Math.max(880, w), height: Math.max(534, h - 46) })
     wc.session.setPermissionRequestHandler((_w, _p, cb) => cb(false))
     wc.session.setPermissionCheckHandler(() => false)
+    require('./browser.cjs').ownOnly(wc.session, origin)
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', (ev, target) => {
       if (new URL(target).origin !== origin) ev.preventDefault()
