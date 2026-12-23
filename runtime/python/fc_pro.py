@@ -251,11 +251,26 @@ def action_wiki_summary(req: dict) -> dict:
         urls = arr[3] if len(arr) >= 4 and isinstance(arr[3], list) else []
         return [{"title": t, "url": urls[i] if i < len(urls) else ""} for i, t in enumerate(titles)]
 
+    def _search(term: str, limit: int = 5) -> list[dict]:
+        """By all words of the request. The list above only knows how a title begins."""
+        st, _, raw_s = _http_get(
+            "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+                "action": "query", "list": "search", "srsearch": term, "srlimit": limit, "format": "json"
+            }),
+            timeout=10.0,
+        )
+        if st != 200:
+            return []
+        hits = (json.loads(raw_s.decode("utf-8", "replace")).get("query") or {}).get("search") or []
+        return [{"title": h["title"], "url": "https://en.wikipedia.org/wiki/" + urllib.parse.quote(h["title"].replace(" ", "_"))} for h in hits if h.get("title")]
+
     slug = urllib.parse.quote(topic.replace(" ", "_"))
     status, _, raw = _http_get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug}", timeout=10.0)
     alternatives = []
     if status == 404:
-        alternatives = _opensearch(topic, 5)
+        alternatives = _opensearch(topic, 5) or _search(topic)
+        if not alternatives:
+            return {"topic": topic, "error": f'Wikipedia has no article about "{topic}". Try the plain name of the thing, or web_search.'}
         if alternatives:
             slug2 = urllib.parse.quote(alternatives[0]["title"].replace(" ", "_"))
             status, _, raw = _http_get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug2}", timeout=10.0)
@@ -265,9 +280,11 @@ def action_wiki_summary(req: dict) -> dict:
 
     # Handle Wikipedia disambiguation pages (e.g. "Python" -> "Python may refer to:")
     disambiguated_from = ""
+    searched = bool(alternatives)
     if data.get("type") == "disambiguation" or len(data.get("extract", "").strip()) < 60:
         orig_title = data.get("title", topic)
         alternatives = _opensearch(topic, 6)
+        alternatives += [a for a in _search(topic) if a["title"] not in {x["title"] for x in alternatives}]
         for cand in alternatives:
             ct = cand["title"]
             if ct.lower() == orig_title.lower() or "disambiguation" in ct.lower():
@@ -290,6 +307,9 @@ def action_wiki_summary(req: dict) -> dict:
     if disambiguated_from:
         out["disambiguatedFrom"] = disambiguated_from
         out["alternatives"] = alternatives[:5]
+    elif searched:
+        out["searchedFor"] = topic
+        out["alternatives"] = [a for a in alternatives if a["title"] != out["title"]][:4]
     return out
 
 
@@ -314,6 +334,7 @@ def action_fetch_url(req: dict) -> dict:
     extracted = ""
     title = ""
     links = []
+    headings = []
     try:
         import trafilatura
         extracted = trafilatura.extract(text, include_links=False, include_tables=True) or ""
@@ -324,6 +345,11 @@ def action_fetch_url(req: dict) -> dict:
         soup = BeautifulSoup(text, "html.parser")
         if soup.title:
             title = soup.title.get_text(" ", strip=True)[:200]
+        # The reader of the main text leaves headings out that stand in the head of a page or of a card.
+        for h in soup.find_all(["h1", "h2", "h3"]):
+            said = re.sub(r"\s+", " ", h.get_text(" ", strip=True))[:160]
+            if said and len(headings) < 40:
+                headings.append(f"{h.name}: {said}")
         for a in soup.find_all("a", href=True):
             href = urllib.parse.urljoin(url, a["href"])
             if href.startswith(("http://", "https://")):
@@ -345,6 +371,7 @@ def action_fetch_url(req: dict) -> dict:
         "title": title,
         "contentType": ctype,
         "chars": len(extracted),
+        **({"headings": headings} if any(h[4:] not in re.sub(r"\s+", " ", extracted) for h in headings) else {}),
         "text": extracted[:16000],
         "truncated": len(extracted) > 16000,
         "links": links[:20],
@@ -460,6 +487,55 @@ def action_github_api(req: dict) -> dict:
     return {"error": f"Unknown github_api op '{sub}'. Use overview, tree, file, releases, or issues."}
 
 
+_TABLES = (".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".parquet", ".xlsx", ".xlsm")
+
+
+def _bare(name) -> str:
+    return re.sub(r"[^0-9a-z]+", "_", str(name).lower()).strip("_")
+
+
+def _as_table(con, name: str, file: Path) -> None:
+    """The content of a file under the name that the query uses for it."""
+    ext, label = file.suffix.lower(), '"' + name.replace('"', '""') + '"'
+    if ext in (".xlsx", ".xlsm"):
+        import pandas as pd
+        book = pd.read_excel(file, sheet_name=None)
+        frame = next((v for k, v in book.items() if _bare(k) == _bare(name)), None)
+        frame = next(iter(book.values())) if frame is None else frame
+        con.register("_fc_" + _bare(name), frame)
+        con.execute(f'CREATE VIEW {label} AS SELECT * FROM "_fc_{_bare(name)}"')
+        return
+    how = {".parquet": "read_parquet", ".csv": "read_csv_auto", ".tsv": "read_csv_auto"}.get(ext, "read_json_auto")
+    where = str(file).replace("'", "''")
+    con.execute(f"CREATE VIEW {label} AS SELECT * FROM {how}('{where}')")
+
+
+def _run_sql(con, sql: str, req: dict):
+    """Runs the query. A table that is not there yet is a file: the one that was given, or one of this folder with that name."""
+    import duckdb
+    given = []
+    for value in [req.get("file"), req.get("path"), *(req.get("files") if isinstance(req.get("files"), list) else [req.get("files")])]:
+        if value and Path(str(value)).is_file() and Path(str(value)) not in given:
+            given.append(Path(str(value)))
+    for _ in range(12):
+        try:
+            return con.execute(sql)
+        except duckdb.CatalogException as error:
+            name = re.search(r"Table with name (.+?) does not exist", str(error))
+            if not name:
+                raise
+            name = name.group(1).strip('"')
+            here = sorted(f for f in Path.cwd().iterdir() if f.is_file() and f.suffix.lower() in _TABLES and not f.name.startswith("~$"))
+            fits = [f for f in given + here if _bare(name) in (_bare(f.stem), _bare(f.name))]
+            if not fits and len(given) == 1:
+                fits = given
+            if not fits:
+                files = ", ".join(f.name for f in (given or here)[:12])
+                raise ValueError(f"There is no table {name}." + (f" Files that can be queried by their name, without the ending: {files}." if files else " Give the path of the data file as file.")) from None
+            _as_table(con, name, fits[0].resolve())
+    return con.execute(sql)
+
+
 def action_sql_query(req: dict) -> dict:
     import duckdb
     sql = str(req.get("sql") or req.get("query") or "").strip()
@@ -468,7 +544,7 @@ def action_sql_query(req: dict) -> dict:
         return {"error": "sql query is required."}
     con = duckdb.connect(database=":memory:")
     try:
-        rel = con.execute(sql)
+        rel = _run_sql(con, sql, req)
         cols = [d[0] for d in (rel.description or [])]
         rows = rel.fetchmany(limit + 1)
         truncated = len(rows) > limit
