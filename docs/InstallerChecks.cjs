@@ -1,0 +1,155 @@
+'use strict'
+// The setup against a small server that behaves like the real internet: cut lines, silence, damaged files.
+const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), os = require('node:os'), zlib = require('node:zlib'), http = require('node:http'), crypto = require('node:crypto')
+const { Setup, plain } = require('../setup/install.cjs'), { unzip, untar, clean } = require('../setup/unpack.cjs')
+let done = 0
+const pass = () => done++, sha = (b) => crypto.createHash('sha256').update(b).digest('hex')
+const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-setup-'))
+function zip(files) {
+  const rows = [], list = []
+  let at = 0
+  for (const [name, text] of Object.entries(files)) {
+    const data = Buffer.from(text), body = data.length > 20 ? zlib.deflateRawSync(data) : data, n = Buffer.from(name), h = Buffer.alloc(30), c = Buffer.alloc(46)
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(body === data ? 0 : 8, 8); h.writeUInt32LE(zlib.crc32(data), 14); h.writeUInt32LE(body.length, 18); h.writeUInt32LE(data.length, 22); h.writeUInt16LE(n.length, 26)
+    c.writeUInt32LE(0x02014b50, 0); h.copy(c, 10, 8, 28); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(at, 42)
+    rows.push(h, n, body); list.push(c, n); at += 30 + n.length + body.length
+  }
+  const dir = Buffer.concat(list), e = Buffer.alloc(22)
+  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(Object.keys(files).length, 10); e.writeUInt32LE(dir.length, 12); e.writeUInt32LE(at, 16)
+  return Buffer.concat([...rows, dir, e])
+}
+function tgz(files) {
+  const out = []
+  for (const [name, text] of Object.entries(files)) {
+    const data = Buffer.from(text), h = Buffer.alloc(512), long = name.length > 99
+    if (long) { const row = ` path=${name}\n`, n = String(row.length + 3), x = Buffer.from((n.length === 3 ? n : String(row.length + 2)) + row), k = Buffer.alloc(512); k.write('pax'); k.write(x.length.toString(8).padStart(11, '0'), 124); k.write('x', 156); out.push(k, x, Buffer.alloc((512 - (x.length % 512)) % 512)) }
+    h.write(long ? 'short' : name); h.write(data.length.toString(8).padStart(11, '0'), 124); h.write('0', 156); h.write('ustar', 257)
+    out.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512))
+  }
+  return zlib.gzipSync(Buffer.concat([...out, Buffer.alloc(1024)]))
+}
+const blobs = new Map(), asked = []
+let trouble = []
+const server = http.createServer((q, r) => {
+  const url = decodeURIComponent(q.url.slice(1)), b = blobs.get(url), from = Number(/bytes=(\d+)/.exec(q.headers.range || '')?.[1] || 0)
+  asked.push([url, from])
+  const plan = trouble.shift()
+  if (!b || typeof plan === 'number') return r.writeHead(plan || 404).end()
+  const part = plan === 'fresh' ? b : b.subarray(from)
+  if (plan === 'silent') return void r.writeHead(200).write(b.subarray(0, 10))
+  r.writeHead(from && plan !== 'fresh' ? 206 : 200)
+  if (plan === 'cut') return r.write(part.subarray(0, Math.ceil(part.length / 2)), () => setTimeout(() => r.destroy(), 20))
+  if (plan === 'damaged') return r.end(Buffer.concat([part.subarray(0, part.length - 3), Buffer.from('xyz')]))
+  if (plan === 'more') return r.end(Buffer.concat([part, part]))
+  r.end(part)
+})
+const file = (url, b, more = {}) => { blobs.set(url, b); return { url, size: b.length, sha256: sha(b), ...more } }
+const npm = (url, b, more) => { const f = file(url, b, { unpack: 'tgz', ...more }); delete f.sha256; return { ...f, sri: 'sha512-' + crypto.createHash('sha512').update(b).digest('base64') } }
+const big = crypto.randomBytes(400000).toString('hex')
+const long = 'package/' + 'deep/'.repeat(24) + 'end.js'
+const list = () => ({ parts: [
+  { id: 'python', name: 'Python', to: 'runtime/python', check: 'python.exe', room: 1e6, write: { 'python._pth': 'import site\n' }, files: [
+    file('https://a.example/python.zip', zip({ 'python.exe': 'exe', 'sub/x.txt': big }), { unpack: 'zip' }),
+    file('https://a.example/one-1.whl', zip({ 'one/__init__.py': 'one = 1', 'one-1.data/platlib/two.pyd': 'two', 'one-1.data/data/share/man.1': 'man', 'one-1.data/scripts/run.exe': 'no' }), { unpack: 'wheel', to: 'Lib/site-packages', base: '.' })] },
+  { id: 'web', name: 'Workspace', to: 'runtime/harness', check: 'node_modules/a/index.js', room: 1e6, files: [
+    npm('https://b.example/a.tgz', tgz({ 'package/index.js': 'maker', 'package/lib/b.js': 'maker b' }), { to: 'node_modules/a' }),
+    npm('https://b.example/long.tgz', tgz({ [long]: 'far away' }), { to: 'node_modules/@s/long' })] },
+  { id: 'cuda', name: 'NVIDIA', only: 'nvidia', to: 'runtime/cuda', check: 'e.exe', room: 1e6, files: [file('https://a.example/cuda.zip', zip({ 'e.exe': 'cuda' }), { unpack: 'zip' })] },
+  { id: 'tools', name: 'Tools', to: 'runtime/tools', check: 'pandoc.exe', beside: true, room: 1e6, files: [
+    file('https://a.example/pandoc.zip', zip({ 'pandoc-3/pandoc.exe': 'pandoc', 'pandoc-3/manual.html': 'no' }), { unpack: 'pick', pick: ['pandoc.exe'] }),
+    file('https://a.example/plain.bin', Buffer.from('plain'), { as: 'data/plain.bin' })] },
+  { id: 'film', name: 'Browser', to: 'runtime/b/one', check: 'c.exe', done: 'READY', room: 1e6, files: [{ ...file('https://a.example/film.zip', zip({ 'c.exe': 'film' }), { unpack: 'zip', inside: { 'c.exe': sha('film') } }), sha256: undefined }] },
+] })
+let nr = 0
+function place() {
+  const at = path.join(base, 'pc ü ' + ++nr), root = path.join(at, 'My App'), source = path.join(at, 'source')
+  const put = (n, t, dir = source) => { fs.mkdirSync(path.dirname(path.join(dir, n)), { recursive: true }); fs.writeFileSync(path.join(dir, n), t) }
+  put('app/host.cjs', 'v1'); put('app/old.cjs', 'old'); put('docs/a.txt', 'a'); put('runtime/harness/node_modules/a/lib/b.js', 'ours'); put('runtime/python/fc.py', 'ours')
+  fs.mkdirSync(root, { recursive: true })
+  return { root, source, put, mine: (n, t) => put(n, t, root), text: (n) => fs.readFileSync(path.join(root, n), 'utf8'), has: (n) => fs.existsSync(path.join(root, n)) }
+}
+function setup(p, more = {}) {
+  const said = [], s = new Setup({ root: p.root, source: p.source, node: process.execPath, list: list(), cards: 'none', pause: 2, silence: 250, tests: [], mirror: 'http://127.0.0.1:' + server.address().port, say: (x) => said.push(x), ...more })
+  s.program = async () => {}
+  return Object.assign(s, { said })
+}
+async function fails(s) { try { await s.run() } catch (e) { return plain(e).join(' ') } throw Error('It should have failed.') }
+
+;(async () => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  // A fresh PC.
+  let p = place(), s = setup(p)
+  p.mine('workspace/letter.txt', 'mine'); p.mine('models/m.gguf', 'model')
+  await s.run()
+  assert.equal(p.text('runtime/python/python.exe'), 'exe'); assert.equal(p.text('runtime/python/sub/x.txt'), big); pass()
+  assert.equal(p.text('runtime/python/Lib/site-packages/one/__init__.py'), 'one = 1'); assert.equal(p.text('runtime/python/Lib/site-packages/two.pyd'), 'two'); assert.equal(p.text('runtime/python/share/man.1'), 'man'); assert.ok(!p.has('runtime/python/Lib/site-packages/one-1.data')); pass()
+  assert.equal(p.text('runtime/python/python._pth'), 'import site\n'); assert.equal(p.text('runtime/python/fc.py'), 'ours'); pass()
+  assert.equal(p.text('runtime/harness/node_modules/a/index.js'), 'maker'); assert.equal(p.text('runtime/harness/node_modules/a/lib/b.js'), 'ours'); pass()
+  assert.equal(p.text('runtime/harness/node_modules/@s/long/' + long.slice(8)), 'far away'); pass()
+  assert.equal(p.text('runtime/tools/pandoc.exe'), 'pandoc'); assert.ok(!p.has('runtime/tools/manual.html')); assert.equal(p.text('runtime/tools/data/plain.bin'), 'plain'); pass()
+  assert.ok(p.has('runtime/b/one/READY') && !p.has('runtime/cuda')); assert.equal(fs.statSync(path.join(p.root, 'runtime/harness/node.exe')).size, fs.statSync(process.execPath).size); pass()
+  assert.equal(p.text('workspace/letter.txt'), 'mine'); assert.equal(p.text('models/m.gguf'), 'model'); pass()
+  assert.deepEqual(fs.readdirSync(path.join(p.root, '.setup')), []); pass()
+  const last = s.said.filter((x) => x.e === 'tick').pop(), plan = s.said.find((x) => x.e === 'plan')
+  assert.equal(last.share, 1); assert.equal(last.got, plan.total); assert.ok(Object.values(last.parts).every((x) => x[0] === 'done' && x[1] === 1)); pass()
+  assert.ok(s.said.filter((x) => x.e === 'tick').every((x, i, a) => !i || x.share >= a[i - 1].share), 'The bar never runs backwards'); pass()
+  assert.equal(s.said.filter((x) => x.e === 'file' && x.note === 'checked').length, 7); assert.equal(s.said.pop().e, 'done'); pass()
+  assert.ok(s.said.some((x) => x.text === 'Downloading: Python') || s.said.some((x) => /^(?:Downloading|Unpacking): /.test(x.text))); pass()
+  // The same line again changes nothing and downloads nothing.
+  asked.length = 0; p.mine('runtime/tools/own.exe', 'my tool')
+  s = setup(p); await s.run(); assert.equal(asked.length, 0); assert.equal(s.said.pop().fresh, 0); pass()
+  // An antivirus program took one file, another one was cut short: only those parts come again.
+  fs.rmSync(path.join(p.root, 'runtime/python/two.pyd'), { force: true }); fs.rmSync(path.join(p.root, 'runtime/python/Lib/site-packages/two.pyd')); p.mine('runtime/tools/pandoc.exe', 'pan')
+  s = setup(p); await s.run(); assert.deepEqual([...new Set(asked.map((x) => x[0].split('/').pop()))].sort(), ['one-1.whl', 'pandoc.zip', 'plain.bin', 'python.zip']); pass()
+  assert.equal(p.text('runtime/tools/pandoc.exe'), 'pandoc'); assert.equal(p.text('runtime/tools/own.exe'), 'my tool'); assert.equal(p.text('runtime/python/Lib/site-packages/two.pyd'), 'two'); pass()
+  // An update: new files come, removed ones go, our change inside a part does not make it look broken.
+  p.put('app/host.cjs', 'version two'); fs.rmSync(path.join(p.source, 'app/old.cjs')); p.put('runtime/harness/node_modules/a/lib/b.js', 'ours, but longer now'); p.mine('app/mine.txt', 'my own file')
+  asked.length = 0; s = setup(p); await s.run(); assert.equal(asked.length, 0); assert.equal(p.text('app/host.cjs'), 'version two'); assert.ok(!p.has('app/old.cjs')); assert.equal(p.text('app/mine.txt'), 'my own file'); pass()
+  s = setup(p); await s.run(); assert.equal(asked.length, 0); assert.equal(p.text('runtime/harness/node_modules/a/lib/b.js'), 'ours, but longer now'); pass()
+  fs.rmSync(path.join(p.source, 'runtime/harness/node_modules/a/lib/b.js')); s = setup(p); await s.run(); assert.equal(p.text('runtime/harness/node_modules/a/lib/b.js'), 'maker b'); pass()
+  // An NVIDIA card was added later.
+  asked.length = 0; s = setup(p, { cards: 'nvidia' }); await s.run(); assert.deepEqual(asked.map((x) => x[0]), ['https://a.example/cuda.zip']); assert.equal(p.text('runtime/cuda/e.exe'), 'cuda'); pass()
+
+  // Everything that goes wrong on the way.
+  for (const [name, plan] of Object.entries({ cut: ['cut', 'cut', 'cut', 'cut'], silent: ['silent', 'silent'], damaged: ['damaged'], more: ['more'], busy: [503, 429, 500], again: ['cut', 'fresh'] })) {
+    p = place(); s = setup(p, { wide: 4 }); trouble = [...plan]; await s.run()
+    assert.equal(p.text('runtime/python/sub/x.txt'), big, name); assert.equal(s.said.filter((x) => x.e === 'tick').pop().share, 1, name); pass()
+  }
+  const one = () => ({ parts: list().parts.slice(0, 1) })
+  p = place(); s = setup(p, { list: one(), wide: 4 }); trouble = Array(12).fill('damaged'); assert.match(await fails(s), /arrived damaged three times\. .*antivirus/); assert.ok(!p.has('runtime/python')); trouble = []; pass()
+  p = place(); s = setup(p, { list: one() }); trouble = Array(20).fill(404); assert.match(await fails(s), /no longer hands out .*Try another network/); trouble = []; pass()
+  p = place(); s = setup(p, { list: one(), proxy: true }); trouble = Array(40).fill(407); assert.match(await fails(s), /wants a sign-in/); trouble = []; pass()
+  for (const [code, want] of [['CERT_NOT_YET_VALID', /date or time of this PC/], ['SELF_SIGNED_CERT_IN_CHAIN', /being changed on the way.*antivirus/]]) {
+    const real = globalThis.fetch
+    globalThis.fetch = async () => { throw Object.assign(TypeError('fetch failed'), { cause: { code } }) }
+    p = place(); s = setup(p, { list: one() }); const said = await fails(s); globalThis.fetch = real; assert.match(said, want); pass()
+  }
+  // The line stays away: it says so while it waits, keeps what it has, and goes on there.
+  p = place(); s = setup(p, { list: one(), tries: 3 }); trouble = ['cut', 'cut', ...Array(12).fill(503)]
+  assert.match(await fails(s), /(?:does not answer|no internet connection).*are kept\. Try again/); assert.ok(s.said.some((x) => x.offline)); trouble = []; pass()
+  asked.length = 0; s = setup(p, { list: one() }); await s.run(); assert.ok(asked.some((x) => x[1] > 100000), 'It goes on where it stopped'); assert.equal(p.text('runtime/python/sub/x.txt'), big); pass()
+  // Four parts with the same package: it comes once and is right in all of them.
+  { const f = file('https://a.example/same.zip', zip({ 'x.exe': big }), { unpack: 'zip' }), parts = [1, 2, 3, 4].map((n) => ({ id: 'n' + n, name: 'N' + n, to: 'runtime/n' + n, check: 'x.exe', room: 1e6, files: [{ ...f }] })); p = place(); s = setup(p, { list: { parts } }) }
+  asked.length = 0; await s.run(); assert.equal(asked.length, 1); assert.ok([1, 2, 3, 4].every((n) => p.text(`runtime/n${n}/x.exe`) === big)); pass()
+  // Too little room, before anything is downloaded.
+  p = place(); s = setup(p); s.free = async () => 5e8; asked.length = 0; assert.match(await fails(s), /has 500 MB free, and FinalCommand needs 1\.0 GB\. Please free up about \d+ MB or choose another drive/); assert.equal(asked.length, 0); pass()
+  // Other content than expected in a package without a checksum of its own.
+  p = place(); { const l = list(); l.parts = l.parts.slice(4); l.parts[0].files[0].inside['c.exe'] = sha('other'); s = setup(p, { list: l }) } assert.match(await fails(s), /not the version that belongs/); assert.ok(!p.has('runtime/b/one')); pass()
+  // A package that would write into the person's folders is refused.
+  p = place(); p.put('data/x', 'x'); s = setup(p, { list: { parts: [] } }); assert.match(await fails(s), /folders that belong to you/); pass()
+  for (const bad of ['../x', '/x', 'C:/x', 'a/../../x', 'a/b:c', 'a/.. /x']) { assert.throws(() => clean(bad), /unusable name/); pass() }
+  fs.writeFileSync(path.join(base, 'bad.zip'), zip({ '../../evil.txt': 'x' })); await assert.rejects(unzip(path.join(base, 'bad.zip'), (n) => path.join(base, 'q', n)), /unusable name/); pass()
+  fs.writeFileSync(path.join(base, 'bad.tgz'), tgz({ 'package/../../../evil.txt': 'x' })); await assert.rejects(untar(path.join(base, 'bad.tgz'), (n) => path.join(base, 'q', n)), /unusable name/); pass()
+  { const b = zip({ 'a.txt': big }); b[2000] ^= 255; fs.writeFileSync(path.join(base, 'broken.zip'), b); await assert.rejects(unzip(path.join(base, 'broken.zip'), (n) => path.join(base, 'q', n))); pass() }
+  // A program that does not start is named, and the setup does not claim to be ready.
+  p = place(); s = setup(p, { list: { parts: [] }, tests: [['Python', process.execPath, ['-e', 'console.log("no such module");process.exit(1)']], ['Git', process.execPath, ['-e', '0']]] })
+  assert.match(await fails(s), /^Python did not start on this PC\./); assert.ok(s.said.some((x) => /no such module/.test(x.note || ''))); assert.ok(!s.said.some((x) => x.e === 'done')); pass()
+  // The real list: every file has a checksum and a size, comes from a known maker, and no two parts share a folder.
+  const real = require('../setup/parts.json'), all = real.parts.flatMap((x) => x.files), hosts = new Set(all.map((f) => new URL(f.url).hostname))
+  assert.ok(all.every((f) => f.size > 0 && (/^[a-f0-9]{64}$/.test(f.sha256 || '') || /^sha512-/.test(f.sri || '') || Object.keys(f.inside || {}).length))); pass()
+  assert.ok(all.every((f) => f.url.startsWith('https://') && !/\/(?:latest|main|master)\//.test(f.url))); assert.deepEqual([...hosts].sort(), ['cdn.playwright.dev', 'files.pythonhosted.org', 'github.com', 'huggingface.co', 'raw.githubusercontent.com', 'registry.npmjs.org', 'www.python.org']); pass()
+  assert.equal(new Set(real.parts.map((x) => x.to)).size, real.parts.length); assert.ok(real.parts.every((a) => !real.parts.some((b) => a !== b && a.to.startsWith(b.to + '/')))); assert.ok(real.parts.every((x) => x.room > 1e5)); pass()
+  server.closeAllConnections(); server.close()
+  fs.rmSync(base, { recursive: true, force: true })
+  console.log(`Installer: ${done} checks passed`)
+})().catch((e) => { console.error(e); process.exit(1) })

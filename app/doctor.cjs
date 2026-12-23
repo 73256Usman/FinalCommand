@@ -32,7 +32,8 @@ const helpers = [
     'Local inference',
     'runtime/cpu/llama-server.exe',
     'runtime/vulkan/llama-server.exe',
-    'runtime/cuda/llama-server.exe',
+    // Only PCs with an NVIDIA card get this one.
+    ...(fs.existsSync(path.join(base, 'runtime', 'cuda')) ? ['runtime/cuda/llama-server.exe'] : []),
   ],
   [
     'Git and GitHub',

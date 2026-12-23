@@ -30,3 +30,7 @@ __pycache__/
 node_modules/
 .pytest_cache/
 .ruff_cache/
+
+# What the setup installed on this PC.
+/setup/installed.json
+/.setup/

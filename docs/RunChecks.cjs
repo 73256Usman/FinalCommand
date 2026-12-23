@@ -8,7 +8,7 @@ const fs = require('node:fs'),
   { spawn } = require('node:child_process')
 const root = path.resolve(__dirname, '..')
 const suites =
-  'ThisPcChecks OldValueChecks ModelStoreChecks CompleteChecks AreaChecks ScriptChangeChecks SilentSlipChecks PatienceChecks FileNameChecks ChatTitleChecks LongJobChecks MixupChecks ProtectChecks MotionChecks StepNameChecks DefectChecks LiveAppChecks ProjectChecks OpenGapChecks BrowserChecks KindChecks OfficeChecks MoeChecks StepChecks AboutChecks AccessChecks Checks ArchiveChecks ContinuityChecks DeskChecks DoctorChecks DocumentChecks FeedbackChecks GitChecks HardwareChecks LibraryChecks ProjectPythonChecks ProtocolChecks QuantChecks RecordChecks ResearchChecks ResearchLabChecks ResilienceChecks RoutingChecks SetupChecks ScenarioChecks TaskChecks ToolGroupChecks TuningChecks JobNotesChecks LiveFactsChecks OutsideChecks PlacesChecks ActionChecks ClaimChecks TruthChecks WorkedOutChecks TurnChecks UsageChecks WorkChecks WorkPlanChecks Integration Regression'.split(
+  'InstallerChecks ThisPcChecks OldValueChecks ModelStoreChecks CompleteChecks AreaChecks ScriptChangeChecks SilentSlipChecks PatienceChecks FileNameChecks ChatTitleChecks LongJobChecks MixupChecks ProtectChecks MotionChecks StepNameChecks DefectChecks LiveAppChecks ProjectChecks OpenGapChecks BrowserChecks KindChecks OfficeChecks MoeChecks StepChecks AboutChecks AccessChecks Checks ArchiveChecks ContinuityChecks DeskChecks DoctorChecks DocumentChecks FeedbackChecks GitChecks HardwareChecks LibraryChecks ProjectPythonChecks ProtocolChecks QuantChecks RecordChecks ResearchChecks ResearchLabChecks ResilienceChecks RoutingChecks SetupChecks ScenarioChecks TaskChecks ToolGroupChecks TuningChecks JobNotesChecks LiveFactsChecks OutsideChecks PlacesChecks ActionChecks ClaimChecks TruthChecks WorkedOutChecks TurnChecks UsageChecks WorkChecks WorkPlanChecks Integration Regression'.split(
     ' ',
   )
 const args = process.argv.slice(2)
@@ -85,6 +85,7 @@ async function main() {
   for (const d of ['data/harness', 'data/temp', 'workspace']) fs.mkdirSync(path.join(copy, d), { recursive: true })
   fs.cpSync(app, path.join(copy, 'app'), { recursive: true })
   fs.cpSync(path.join(root, 'docs'), path.join(copy, 'docs'), { recursive: true })
+  fs.cpSync(path.join(root, 'setup'), path.join(copy, 'setup'), { recursive: true })
   fs.copyFileSync(path.join(root, 'START HERE.txt'), path.join(copy, 'START HERE.txt'))
   for (const x of links) fs.symlinkSync(path.join(root, x), path.join(copy, x), 'junction')
   const queue = named.length ? [...named] : [...suites]
