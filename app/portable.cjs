@@ -81,7 +81,8 @@ async function steadyPort(home) {
         s.close(() => resolve(got))
       })
     })
-  const { port } = lastStart(home)
-  return port ? free(port) : lastStart(home, { port: await free(0) }).port
+  const { REFUSED, free: any } = require('./ports.cjs'), { port } = lastStart(home)
+  // A remembered number that no window may open would keep the app from starting for good.
+  return port && !REFUSED.has(port) ? free(port) : lastStart(home, { port: await any() }).port
 }
 module.exports = { prepare, rebase, steadyPort, lastStart }

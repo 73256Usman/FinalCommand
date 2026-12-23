@@ -177,7 +177,7 @@ function steady() {
 async function insisting() {
   const http = require('node:http'), seen = [], { insist } = app('required-call.cjs')
   const server = http.createServer((q, r) => { let s = ''; q.on('data', (d) => (s += d)).on('end', () => { const b = JSON.parse(s); seen.push([q.url, b]); r.end(q.url.endsWith('completions') ? 'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'x', function: { name: 'read', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }) + '\n\n' : '{}') }) })
-  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  await app('ports.cjs').listen(server)
   const url = 'http://127.0.0.1:' + server.address().port, tools = ['read', 'run_python', 'glob'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: { code: { type: 'string' } } } } })), asked = []
   const engine = { url, key: 'k', json: async (p, b) => { asked.push([p, b]); return p === '/apply-template' ? { prompt: 'P' } : { content: '{"code":"print(1)"}', tokens_predicted: 3 } } }
   const r = await insist(engine, { messages: [{ role: 'user', content: 'x' }], tools }, new AbortController().signal, { prefer: 'run_python' }); server.close()
@@ -231,7 +231,32 @@ function untouched() {
   const turn = { at: Date.now() - 5000 }; ok(look('update deck.pptx with the new date', null, turn, 'peek') && look('update deck.pptx with the new date', null, turn) && !look('update deck.pptx with the new date', null, turn), 'told once, looked at as often as needed')
   fs.utimesSync(at('paper/deck.pptx'), new Date(), new Date()); ok(!look('update deck.pptx from rates.xlsx', ['changed deck.pptx']), 'the source stays as it is')
 }
-const all = { untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+// A step that brings nothing for the third time is a loop, whatever its report calls the files. The answer after it is checked too.
+async function repeating() {
+  const { stuck } = app('file-feedback.cjs'), { gate } = app('tool-gate.cjs')
+  const call = (id) => ({ id, type: 'function', function: { name: 'run_python', arguments: '{"code":"make()"}' } })
+  const run = (id, word) => [{ role: 'assistant', content: '', tool_calls: [call(id)] }, { role: 'tool', tool_call_id: id, content: JSON.stringify({ exitCode: 0, durationMs: Number(id) * 7, stdout: 'Records: 0', fileChanges: [`${word} sum.xlsx (sheet "S", 1 rows: a)`] }) }]
+  const ask = { role: 'user', content: 'reconcile the ledger' }
+  ok(!stuck([ask, ...run('1', 'created'), ...run('2', 'changed')], call('3')) && stuck([ask, ...run('1', 'created'), ...run('2', 'changed'), ...run('3', 'changed')], call('4')), 'created, changed, changed is three times the same')
+  const tools = [{ type: 'function', function: { name: 'run_python', parameters: { type: 'object', properties: { code: { type: 'string' } } } } }], pack = (x) => Buffer.from('data: ' + JSON.stringify(x) + '\n\n')
+  const answer = async (guard) => { let out = ''; const input = [pack({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...call('9') }] }, finish_reason: null }] }), pack({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }), Buffer.from('data: [DONE]\n\n')]
+    for await (const x of gate(input, { tools, current: () => true, stalled: (c) => c.function.arguments.includes('make'), permits: () => true, retry: async () => ({ choices: [{ finish_reason: 'stop', message: { content: 'All is right, here is the script to run.' } }] }), codeExecGuard: guard, truthVerify: () => ' NOTE' })) out += x
+    return out }
+  const plain = await answer(async () => null), fixed = await answer(async () => ({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'n1', type: 'function', function: { name: 'run_python', arguments: '{"code":"other()"}' } }] } }] }))
+  ok(/here is the script/.test(plain) && / NOTE/.test(plain), 'an answer with its check'); ok(/other\(\)/.test(fixed) && !/here is the script/.test(fixed), 'the check can go on with the work')
+}
+// A port that browsers refuse is passed over, whatever the computer hands out.
+async function portsOpen() {
+  const http = require('node:http'), { REFUSED, listen, free } = app('ports.cjs')
+  for (const p of REFUSED) await assert.rejects(fetch('http://127.0.0.1:' + p), (e) => /bad port/.test(e.cause?.message)), checks++
+  // The first number is refused here, so another one has to come.
+  const s = http.createServer((q, r) => r.end('yes')); let first; const port = await listen(s, '127.0.0.1', { has: (n) => (first ??= n) === n })
+  ok(port !== first && (await (await fetch('http://127.0.0.1:' + port)).text()) === 'yes', 'answers on the next one'); s.close()
+  ok(!REFUSED.has(await free()), 'free')
+  const { steadyPort, lastStart } = app('portable.cjs'); fs.mkdirSync(at('steady-home')); lastStart(at('steady-home'), { port: 6000 }); const kept = await steadyPort(at('steady-home'))
+  ok(kept && kept !== 6000 && (await steadyPort(at('steady-home'))) === kept, 'a bad number is not kept')
+}
+const all = { portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }

@@ -137,7 +137,7 @@ async function run() {
     res.setHeader('Content-Type', 'application/json')
     res.end('{"status":"ok"}')
   })
-  await new Promise((r) => mock.listen(0, '127.0.0.1', r))
+  await require('../app/ports.cjs').listen(mock)
   eng.json = async (url) => (url === '/apply-template' ? { prompt: 'sample' } : { tokens: [0, 1] })
   eng.load = async () => {}
   eng.state = { ctx: 32768, loaded: true }

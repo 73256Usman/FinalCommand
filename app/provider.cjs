@@ -6,7 +6,7 @@ const http = require('node:http'),
   path = require('node:path')
 const { spawn } = require('node:child_process'),
   { at } = require('./engine.cjs')
-const { once } = require('node:events'),
+const
   { Readable } = require('node:stream'),
   { pipeline } = require('node:stream/promises')
 const portOf = (s) => s.address().port
@@ -231,8 +231,7 @@ class Bridge {
         )
       }),
     )
-    this.server.listen(0, loopback)
-    await once(this.server, 'listening')
+    await require('./ports.cjs').listen(this.server, loopback)
     this.port = portOf(this.server)
     this.ahead.start()
     this.env.FINALCOMMAND_PICKER = 'http://127.0.0.1:' + this.port + '/project'
@@ -1447,8 +1446,10 @@ class Bridge {
     } finally {
       if (this.stats?.started) {
         const u = this.stats.usage
-        const pt = u?.prompt_tokens || this.stats.prompt || 0
-        const cached = u?.prompt_tokens_details?.cached_tokens || 0
+        // How full the chat is. What checks beside it have read is a number of its own.
+        const own = require('./answer-boundary.cjs').inChat(u)
+        const pt = own?.prompt_tokens || this.stats.prompt || 0
+        const cached = own?.prompt_tokens_details?.cached_tokens || 0
         if (this.stats.sent && pt) eng.keep?.hold(this.stats.sent, pt + (u?.completion_tokens || 0), session)
         require('./logger.cjs').logEvent('turn_step', {
           session,
@@ -1457,6 +1458,7 @@ class Bridge {
           ctx: this.stats.ctx,
           tools: this.stats.tools,
           promptTokens: pt,
+          ...(u?.prompt_tokens > pt && { promptTokensWithChecks: u.prompt_tokens }),
           cachedTokens: cached,
           cacheHitPct: pt > 0 ? Number(((cached * 100) / pt).toFixed(1)) : 0,
           completionTokens: u?.completion_tokens || 0,

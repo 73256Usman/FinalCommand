@@ -18,7 +18,7 @@ async function free(from) {
     s.once('error', (e) => done(host === '::1' && e.code !== 'EADDRINUSE' && e.code !== 'EACCES'))
     s.listen(port, host, () => s.close(() => done(true)))
   })
-  for (; from < 65000; from++) if ((await can(from, '127.0.0.1')) && (await can(from, '::1'))) return from
+  for (; from < 65000; from++) if (!require('./ports.cjs').REFUSED.has(from) && (await can(from, '127.0.0.1')) && (await can(from, '::1'))) return from
   return 0
 }
 function open(port) {
