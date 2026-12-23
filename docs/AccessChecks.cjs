@@ -268,7 +268,7 @@ function defaults() {
   const at = (fullAccess) => Bridge.prototype.fullAccess.call({ opts: () => ({ fullAccess }) })
   check(!at(undefined) && !at(false) && !at('true') && at(true), 'Only an explicit setting starts chats in Full access')
   const host = fs.readFileSync(path.join(__dirname, '../app/host.cjs'), 'utf8')
-  check(/fullAccess: false,/.test(host), 'A fresh install starts in Ask')
+  check(require('../app/start-options.cjs')().fullAccess === false && /const options = require\('\.\/start-options\.cjs'\)\(\)/.test(host), 'A fresh install starts in Ask')
 }
 
 async function main() {

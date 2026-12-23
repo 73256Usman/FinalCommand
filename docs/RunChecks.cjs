@@ -61,7 +61,7 @@ function clean(place) {
   fs.rmSync(place, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }
 // This one inspects the real installation, including files that the copy leaves out. It only reads there.
-const inPlace = new Set(at < 0 ? ['DoctorChecks', 'SameInstallChecks'] : [])
+const inPlace = new Set(at < 0 ? ['DoctorChecks', 'PageViewChecks', 'SameInstallChecks'] : [])
 function run(name) {
   return new Promise((resolve) => {
     const base = inPlace.has(name) ? root : copy

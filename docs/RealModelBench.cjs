@@ -232,7 +232,8 @@ async function main() {
 
   const { Engine } = require('../app/engine.cjs')
   const { Bridge } = require('../app/provider.cjs')
-  const saved = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'device.json'), 'utf8'))
+  // A new installation has no settings yet and uses the ones the app starts with.
+  const own = path.join(ROOT, 'data', 'device.json'), saved = fs.existsSync(own) ? JSON.parse(fs.readFileSync(own, 'utf8')) : require('../app/start-options.cjs')()
   const opts = { ...saved, mode: 'work', quant, backend: 'auto', autoContext: !ctx, ctx: ctx || 32768, fullAccess: true, seed: 1 }
   const base = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-bench-'))
   const engine = new Engine(() => {}, () => false)

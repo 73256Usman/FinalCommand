@@ -143,7 +143,7 @@ async function fails(s) { try { await s.run() } catch (e) { return plain(e).join
   { const f = file('https://a.example/same.zip', zip({ 'x.exe': big }), { unpack: 'zip' }), parts = [1, 2, 3, 4].map((n) => ({ id: 'n' + n, name: 'N' + n, to: 'runtime/n' + n, check: 'x.exe', room: 1e6, files: [{ ...f }] })); p = place(); s = setup(p, { list: { parts } }) }
   asked.length = 0; await s.run(); assert.equal(asked.length, 1); assert.ok([1, 2, 3, 4].every((n) => p.text(`runtime/n${n}/x.exe`) === big)); pass()
   // Too little room, before anything is downloaded.
-  p = place(); s = setup(p); s.free = async () => 5e8; asked.length = 0; assert.match(await fails(s), /has 500 MB free, and FinalCommand needs 1\.0 GB\. Please free up about \d+ MB or choose another drive/); assert.equal(asked.length, 0); pass()
+  p = place(); s = setup(p); s.free = async () => 5e8; asked.length = 0; assert.match(await fails(s), /has 500 MB free, and FinalCommand needs 1\.4 GB\. Please free up about \d+ MB or choose another drive/); assert.equal(asked.length, 0); pass()
   // Other content than expected in a package without a checksum of its own.
   p = place(); { const l = list(); l.parts = l.parts.slice(5); l.parts[0].files[0].inside['c.exe'] = sha('other'); s = setup(p, { list: l }) } assert.match(await fails(s), /not the version that belongs/); assert.ok(!p.has('runtime/b/one')); pass()
   // A package that would write into the person's folders is refused.
@@ -156,6 +156,12 @@ async function fails(s) { try { await s.run() } catch (e) { return plain(e).join
   // A program that does not start is named, and the setup does not claim to be ready.
   p = place(); s = setup(p, { list: { parts: [] }, tests: [['Python', process.execPath, ['-e', 'console.log("no such module");process.exit(1)']], ['Git', process.execPath, ['-e', '0']]] })
   assert.match(await fails(s), /^Python did not start on this PC\./); assert.ok(s.said.some((x) => /no such module/.test(x.note || ''))); assert.ok(!s.said.some((x) => x.e === 'done')); pass()
+  // Python libraries are prepared once, each by its own Python. A missing folder or a file that cannot be read stops nothing.
+  p = place(); p.mine('runtime/python/Lib/good.py', 'a = 1'); p.mine('runtime/python/Lib/bad.py', 'print "old"'); p.mine('runtime/science/deep/x.py', 'b = 2'); p.mine('runtime/integrations/py/Lib/none.py', ''); p.mine('runtime/python/python.exe', '')
+  { const run = [], q = setup(p), python = path.join(__dirname, '../runtime/python/python.exe')
+    assert.equal((await q.exec(path.join(p.root, 'runtime/python/python.exe'), [])).code, -1); pass(); q.exec = async (exe, args) => { run.push([path.relative(p.root, exe), ...args]); return { code: 1 } }
+    await q.quick(); assert.equal(run.length, 1); assert.deepEqual(run[0].slice(-2).map((x) => path.basename(x)), ['Lib', 'science']); pass()
+    if (fs.existsSync(python)) { require('node:child_process').spawnSync(python, run[0].slice(1)); assert.deepEqual(['python/Lib/__pycache__', 'science/deep/__pycache__'].map((d) => fs.readdirSync(path.join(p.root, 'runtime', d)).length), [1, 1]); pass() } }
   // The real list: every file has a checksum and a size, comes from a known maker, and no two parts share a folder.
   const real = require('../setup/parts.json'), all = real.parts.flatMap((x) => x.files), hosts = new Set(all.map((f) => new URL(f.url).hostname))
   assert.ok(all.every((f) => f.size > 0 && (/^[a-f0-9]{64}$/.test(f.sha256 || '') || /^sha512-/.test(f.sri || '') || Object.keys(f.inside || {}).length))); pass()

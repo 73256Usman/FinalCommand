@@ -74,36 +74,7 @@ if (!app.requestSingleInstanceLock()) {
     origin = '',
     last = '',
     bootId = 0
-  const options = {
-    quant: 'auto',
-    mode: 'chat',
-    level: 2,
-    backend: 'auto',
-    margin: 0,
-    threads: 0,
-    ctx: 32768,
-    autoContext: true,
-    max: 8192,
-    replyStyle: 'standard',
-    temp: 0.6,
-    topP: 0.95,
-    topK: 20,
-    repeat: 1.04,
-    seed: -1,
-    eco: true,
-    idle: 10,
-    autoLoad: true,
-    fullAccess: false,
-    alerts: true,
-    answers: true,
-    approvals: true,
-    errors: true,
-    alertSound: true,
-    clicks: true,
-    typing: false,
-    volume: 28,
-    sideWidth: 0,
-  }
+  const options = require('./start-options.cjs')()
   const areas = new (require('./areas.cjs').Areas)(path.join(home, 'storages', 'chat-areas.json')),
     turns = new Set()
   const deferred = new Map()

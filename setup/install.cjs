@@ -86,7 +86,7 @@ class Setup {
     const here = todo.flatMap((p) => p.files).reduce((n, f) => { const w = this.where(f); return n + (fs.existsSync(w) ? f.size : fs.existsSync(w + '.part') ? fs.statSync(w + '.part').size : 0) }, 0)
     this.say({ e: 'plan', parts: this.parts.map((p) => ({ id: p.id, name: p.name, size: this.state.get(p.id).total, done: this.state.get(p.id).phase === 'done' })), total: this.total, here, update: !!this.have.app })
     // The packages go away as soon as they are unpacked, so only the largest few lie beside the result.
-    const need = todo.reduce((n, p) => n + p.room, 0) + Math.min(this.total, 1e9) - here * 0.5 + 1e9, free = await this.free()
+    const need = todo.reduce((n, p) => n + p.room, 0) + Math.min(this.total, 1e9) - here * 0.5 + 1.4e9, free = await this.free()
     if (todo.length && free < need) throw new Problem(`This drive has ${gb(free)} free, and FinalCommand needs ${gb(need)}.`, `Please free up about ${gb(need - free)} or choose another drive.`)
     await this.closed()
     await this.fetchAll(todo)
@@ -97,6 +97,10 @@ class Setup {
     fs.rmSync(this.work + '/new', { recursive: true, force: true })
     this.say({ e: 'step', text: 'Checking that everything works' })
     await this.check()
+    if (todo.length) {
+      this.say({ e: 'step', text: 'Making it start quickly' })
+      await this.quick()
+    }
     this.have.app = this.version || '1'
     this.write()
     this.say({ e: 'done', fresh: todo.length, missed: this.missed })
@@ -314,7 +318,9 @@ class Setup {
   }
   exec(file, args, more = {}) {
     return new Promise((done) => {
-      const p = spawn(file, args, { cwd: this.root, windowsHide: true, ...more })
+      let p
+      // Windows refuses a damaged program at once, before there is a process.
+      try { p = spawn(file, args, { cwd: this.root, windowsHide: true, ...more }) } catch (e) { return done({ code: -1, out: e.message, e }) }
       let out = ''
       const alarm = setTimeout(() => p.kill(), 90000)
       for (const s of [p.stdout, p.stderr]) s.on('data', (c) => { out = (out + c).slice(-4000) })
@@ -332,6 +338,16 @@ class Setup {
     if (r.code || !fs.existsSync(fresh)) throw new Problem('Windows did not let the setup create the start program.', 'This is usual on company PCs with strict rules, or if an antivirus program removed it. Allow FinalCommand there, then try again.')
     await patient(() => fs.promises.rename(fresh, exe))
     this.have.start = print
+  }
+  // Python reads its libraries much faster once it has prepared them. The app never writes there itself, so it happens here.
+  // Files that cannot be prepared (examples for old versions) are only slower, so the result does not matter.
+  async quick() {
+    const at = (...p) => path.join(this.root, 'runtime', ...p)
+    const work = [['python', at('python', 'Lib'), at('science'), at('research')], [path.join('integrations', 'py'), at('integrations', 'py', 'Lib')], [path.join('integrations', 'symbols'), at('integrations', 'symbols', 'Lib')]]
+    for (const [p, ...dirs] of work) {
+      const exe = at(p, 'python.exe'), there = dirs.filter((d) => fs.existsSync(d))
+      if (fs.existsSync(exe) && there.length) await this.exec(exe, ['-I', '-m', 'compileall', '-qq', '-j', '0', ...there])
+    }
   }
   async check() {
     const at = (...p) => path.join(this.root, 'runtime', ...p), env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
