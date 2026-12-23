@@ -292,7 +292,8 @@ function question(messages, folder, turn, said = '') {
   }
   // Reading back its own file proves nothing.
   const own = new Set(messages.flatMap((m) => m.tool_calls || []).filter((c) => changed.has(path.resolve(folder, String(parse(c.function?.arguments).file_path ?? '')))).map((c) => c.id))
-  const sources = ran ? '' : messages.filter((m) => m.role === 'user' || (m.role === 'tool' && !own.has(m.tool_call_id))).map(text).join('\n')
+  const began = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  const sources = ran ? '' : messages.filter((m, i) => m.role === 'user' || (m.role === 'assistant' && i < began && !m.tool_calls?.length) || (m.role === 'tool' && !own.has(m.tool_call_id))).map(text).join('\n')
   const guessed = []
   let left = SIZE
   let edits = 0
@@ -302,7 +303,7 @@ function question(messages, folder, turn, said = '') {
     const now = load(file)
     if (now === undefined) continue
     const name = path.relative(folder, file)
-    if (!ran && /\.(?:json|csv|tsv|txt|md|xml|ya?ml)$/i.test(name) && COUNTS.test(topic)) guessed.push(...unproven(now, sources))
+    if (!ran && /\.(?:json|csv|tsv|txt|md|xml|ya?ml)$/i.test(name) && COUNTS.test(topic)) guessed.push(...(pairs.length ? unproven(pairs.map((p) => String(p.new_string ?? '')).join('\n'), sources + '\n' + pairs.map((p) => String(p.old_string ?? '')).join('\n')) : unproven(now, sources)))
     edits += pairs.length || 1
     for (const { words, rows } of leftovers(file, now, pairs, folder))
       stale.push(`"${words}" in ${name}:\n` + rows.slice(0, 6).map((r) => r.trim().slice(0, 160)).join('\n'))
@@ -312,7 +313,7 @@ function question(messages, folder, turn, said = '') {
   }
   if (!shown.length && !stale.length) return ''
   if (guessed.length)
-    return `The numbers ${guessed.join(', ')} were written without running a calculation, so they are not proven. Calculate them from the source files with run_python and print the results. If the script shows other numbers, correct the file in the same script.` + again
+    return `The numbers ${guessed.join(', ')} were written without running a calculation, so they are not proven. Calculate them with run_python from ${require('./step-notes.cjs').attached(messages)} and print the results. If the script shows other numbers, correct the file in the same script. If that source cannot be read, change nothing and reply only: OK` + again
   // A table that was typed out by hand is redone by a script, which cannot skip or misplace a row.
   if (!ran && TABLE.test(topic) && [...changed.keys()].some((x) => /\.(?:csv|tsv|jsonl?)$/i.test(x)) && named.some((n) => /\.(?:csv|tsv|jsonl?)$/i.test(n) && !changed.has(path.resolve(folder, n))))
     return 'The result was written by hand, so rows may be wrong or out of order. Produce it with run_python: read the source file, apply every part of the request, write the result file and print it.' + again

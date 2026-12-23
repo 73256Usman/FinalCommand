@@ -256,7 +256,40 @@ async function portsOpen() {
   const { steadyPort, lastStart } = app('portable.cjs'); fs.mkdirSync(at('steady-home')); lastStart(at('steady-home'), { port: 6000 }); const kept = await steadyPort(at('steady-home'))
   ok(kept && kept !== 6000 && (await steadyPort(at('steady-home'))) === kept, 'a bad number is not kept')
 }
-const all = { portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+// A number the person has seen before, or that stood in the edited line already, is no guess. And the calculation goes to the attached file.
+function provenNumbers() {
+  const { annotate, attached } = app('step-notes.cjs')
+  const file = at('board/minutes.md'); put('board/minutes.md', 'Total: 73,918.25\nRent 9,417.33 paid\nRent 5,521.75\n')
+  const chat = (before, input, name = 'edit') => [{ role: 'user', content: 'What is the total?' }, { role: 'assistant', content: before }, { role: 'user', content: 'Write it into minutes.md' },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'n0', type: 'function', function: { name: 'read', arguments: '{"file_path":"costs.csv"}' } }] }, { role: 'tool', tool_call_id: 'n0', content: '1\titem,cost\n2\trent,311.20\n3\tpower,87.45' },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'n1', type: 'function', function: { name, arguments: JSON.stringify({ file_path: file, ...input }) } }] }, { role: 'tool', tool_call_id: 'n1', content: 'The file was updated.' }]
+  const note = (...x) => String(annotate(chat(...x), {}, at('board')).at(-1).content)
+  ok(!/Not proven/.test(note('It is 73,918.25.', { content: 'Total: 73,918.25' }, 'write')), 'from the last answer')
+  ok(!/Not proven/.test(note('Yes.', { old_string: 'Rent 9,417.33 open', new_string: 'Rent 9,417.33 paid' })), 'stood there before')
+  ok(/Not proven: 5521.75/.test(note('Yes.', { old_string: 'Rent 9,417.33', new_string: 'Rent 5,521.75' })), 'a new one is still asked about')
+  // The check at the end keeps to the same rule.
+  const end = (before, input) => { const m = chat(before, input).filter((x) => !/^n0$/.test(x.tool_call_id || x.tool_calls?.[0].id || '')); m[0].content = 'What is the total of the rents?'; m[2].content = 'Put the total into minutes.md'; return String(app('final-check.cjs').question(m, at('board'), { at: 0, defectsAsked: true }, 'Done.')) }
+  ok(!/not proven/.test(end('It is 73,918.25.', { old_string: 'Total: 1', new_string: 'Total: 73,918.25' })), 'end: from the last answer')
+  ok(/5521.75 were written without/.test(end('Yes.', { old_string: 'Rent 9,417.33', new_string: 'Rent 5,521.75' })), 'end: a new one is asked about')
+  ok(attached([{ role: 'user', content: '{"path":"a.csv","readOnlyCopy":"C:\\\\data\\\\a.csv"}' }]).includes('C:/data/a.csv') && !/attached/.test(attached([])), 'the attached file is named')
+}
+// The Python check is there whatever words ask for it, and stays inside the project.
+async function linting() {
+  const w = app('work-connectors.cjs'), folder = at('lint')
+  put('lint/tool.py', 'import os\nprint(1)\n')
+  for (const q of ['lint tool.py', 'fix the bug in tool.py', 'use check_python on every file here']) {
+    const tools = [...w.names, 'read', 'write'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), body = { messages: [{ role: 'system', content: 's' }, { role: 'user', content: q }], tools }
+    w.route(body, { integrationIntent: w.intent(q) }, q, []); ok(body.tools.some((t) => t.function.name === 'check_python'), q)
+  }
+  ok(/F401/.test((await app('desk-tools.cjs').inspect(folder, 'check_python', 'tool.py')).findings), 'finds the unused import')
+  await assert.rejects(app('desk-tools.cjs').inspect(folder, 'check_python', '..\\tool.py')); checks++
+  const intent = { text: 'is anything wrong in this project', fileTool: '' }
+  const act = app('work-actions.cjs').handler({ home: dir, available: () => true, project: () => ({ id: 'p', folder }), confirm: async () => true })
+  const use = (file, name = 'check_python') => act({ sid: 's', name, args: { file }, intent, current: () => true })
+  for (const file of ['tool.py', './tool.py', at('lint/tool.py')]) ok(/F401/.test((await use(file)).findings), 'runs for ' + file)
+  await assert.rejects(use(at('tool.py'))); await assert.rejects(use('tool.py', 'review_skill')); checks += 2
+}
+const all = { linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
