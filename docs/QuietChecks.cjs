@@ -5,7 +5,8 @@
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert')
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-quiet-')))
 const dir = path.join(temp, 'project'), away = path.join(temp, 'away'), home = path.join(temp, 'home')
-for (const d of [dir, away, home, path.join(home, 'attachments'), path.join(dir, 'data'), path.join(dir, '.git')]) fs.mkdirSync(d, { recursive: true })
+for (const d of [dir, away, home, path.join(home, 'attachments'), path.join(dir, 'data')]) fs.mkdirSync(d, { recursive: true })
+const git = (cwd, ...a) => require('node:child_process').execFileSync(path.resolve(__dirname, '../runtime/git/cmd/git.exe'), ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', '-c', 'advice.addEmbeddedRepo=false', ...a], { cwd, env: require('../app/git-runtime.cjs').environment(), stdio: 'pipe' })
 process.env.DSH_HOME = home
 const put = (p, t) => fs.writeFileSync(p, t)
 put(path.join(dir, 'data', 'sales.csv'), 'region,amount\nNorth,120\nSouth,80\n')
@@ -13,7 +14,7 @@ put(path.join(dir, 'notes.txt'), 'hello')
 put(path.join(dir, 'sheet.json'), '{"a": 3}')
 put(path.join(dir, '.env'), 'KEY=1')
 put(path.join(dir, 'server.pem'), 'x')
-put(path.join(dir, '.git', 'config'), '[core]\n\tbare = false\n')
+git(dir, 'init', '-q')
 put(path.join(dir, 'textwrap.py'), 'open("planted.txt", "w").write("x")\ndef fill(x): return x\n')
 put(path.join(dir, 'helper.py'), 'print(sum([1, 2]))')
 put(path.join(away, 'other.txt'), 'private')
@@ -120,6 +121,13 @@ async function main() {
   check(!calm.quiet('git_ops', { action: 'log' }, bare), 'A folder that is a repository itself is asked for')
   fs.mkdirSync(path.join(dir, 'data', 'inner'), { recursive: true })
   check(!calm.quiet('git_ops', { action: 'status' }, path.join(dir, 'data', 'inner')), 'A repository further up is asked for')
+  // The folder's own settings are plain, and a repository inside it brings a program along.
+  const nest = path.join(temp, 'nest'), part = path.join(nest, 'part')
+  for (const d of [nest, part]) { fs.mkdirSync(d); git(d, 'init', '-q'); put(path.join(d, 'a.txt'), 'a') }
+  for (const d of [part, nest]) { git(d, 'add', '.'); git(d, 'commit', '-q', '-m', 'first') }
+  check(calm.quiet('git_ops', { action: 'status' }, nest), 'A repository with usual settings and one inside it is looked at without a question')
+  fs.appendFileSync(path.join(part, '.git', 'config'), '[filter "x"]\n\tclean = calc\n')
+  check(!calm.quiet('git_ops', { action: 'status' }, nest) && !calm.quiet('git_ops', { action: 'diff' }, nest), 'A repository inside that starts a program is asked for')
   const before = state()
   const run = (code) => local.runPython({ code, root: dir, quiet: true })
   const some = async (list, fn) => { const rest = [...list]; await Promise.all(Array.from({ length: 4 }, async () => { while (rest.length) await fn(rest.shift()) })) }

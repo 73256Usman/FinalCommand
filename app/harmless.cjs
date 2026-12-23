@@ -70,8 +70,8 @@ function looks(name, a, folder) {
   if (/^-/.test(String(a.ref || '').trim()) || a.dest || !project(folder)) return false
   const at = path.resolve(folder, String(a.folder || a.cwd || a.dir || '.'))
   try {
-    const text = fs.readFileSync(path.join(at, '.git', 'config'), 'utf8')
-    return !/fsmonitor|\[\s*(?:filter|diff|gpg|include|alias)|textconv|external|program|hookspath|showsignature|pager|worktree/i.test(text)
+    fs.readFileSync(path.join(at, '.git', 'config'))
+    return require('./git-runtime.cjs').plain(at)
   } catch {
     // No repository here or above: Git only says so.
     for (let dir = at; ; dir = path.dirname(dir)) {

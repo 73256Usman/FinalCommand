@@ -20,15 +20,19 @@ const ghBin = plat.isWin
       : 'gh.exe')
   : 'gh'
 
-function runCmd(bin, args, cwd, timeoutMs = 45000, signal) {
+async function runCmd(bin, args, cwd, timeoutMs = 45000, signal) {
   const started = Date.now()
-  const env = plat.isWin ? gitRuntime.environment(false) : { ...process.env, GIT_TERMINAL_PROMPT: '0', NO_COLOR: '1' }
+  // As in the GitHub panel: nothing that the folder itself brings along is started, by Git or by gh, which starts Git.
+  const env = { ...(plat.isWin ? gitRuntime.environment(false) : { ...process.env, GIT_TERMINAL_PROMPT: '0', NO_COLOR: '1' }), ...gitRuntime.calmEnv }
+  const at = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
+  const no = await gitRuntime.refused(at, gitBin)
+  if (no) return { exitCode: 1, durationMs: Date.now() - started, stdout: '', stderr: no }
   return new Promise((resolve) => {
     execFile(
       bin,
       args,
       {
-        cwd: cwd && fs.existsSync(cwd) ? cwd : process.cwd(),
+        cwd: at,
         env,
         windowsHide: true,
         timeout: timeoutMs,
@@ -111,6 +115,10 @@ async function gitOps(args = {}, cwd, signal) {
     else if (!within(dir)) return { error: `There is no Git repository in this project yet, so ${action} did nothing. Start one with action init and folder set to the folder that shall become the repository.` }
   }
   if (used) { const { error, ...rest } = await gitOps({ ...args, action, folder: used }, cwd, signal); return { ...(error ? { error } : {}), repositoryFolder: used, ...rest } }
+
+  // Said once and in words, instead of an empty result from each call below.
+  const no = await gitRuntime.refused(dir, gitBin)
+  if (no) return { action, error: no }
 
   if (action === 'auth_status' || action === 'whoami') {
     const r = await runCmd(ghBin, ['auth', 'status'], dir, 15000, signal)
