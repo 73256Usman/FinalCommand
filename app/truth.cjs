@@ -209,6 +209,7 @@ async function rareName(ask, pieces) {
   }
   return ''
 }
+const OPENED = 'The app opened the file that the request names in the browser panel, so this part is done. The result shows what is in it. Now do the rest of the request and say the answer. If the result does not show enough, read the file itself with a tool.'
 const SHOWN = 'The app opened the file of this chat that the person means. The result shows whether that worked. If it did, say so in one short sentence with the name of the file but without its address, and change nothing. If it did not, say what the result says.'
 // Adds what has to be true before the answer. The result is kept for the whole turn, so later steps see the same text.
 // "From February" is February and all that follows. Small models change only the one place that was named.
@@ -237,7 +238,10 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const known = before.filter((m) => m.role === 'tool' || m.tool_calls).map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n')
       const names = [...new Set([...ask.matchAll(FILE)].map((m) => m[1]))]
       const unread = names.filter((f) => folder && fs.existsSync(path.resolve(folder, f)) && !known.includes(path.basename(f)))
-      if (unread.length && tools.has('read') && !/\b(?:how (?:do|can|would|to)|what (?:would|if))\b/i.test(ask)) turn.truth = { act: true, tool: /\.(?:pdf|docx?|xlsx?|pptx?)$/i.test(unread[0]) ? undefined : 'read', open: opens(ask, unread, names, folder) }
+      // "Open sales.xlsx in the browser and tell me which region is ahead": the first half needs no thought.
+      const show = names.length && names.length === 1 && require('./open-again.cjs').start(ask, before, folder, tools)
+      if (show?.input && require('./open-again.cjs').asked(ask) === 'browser') turn.truth = { act: true, tool: show.tool, page: show, note: /\?|\b(?:and|then|also)\b[^]*\b(?:tell|say|find|list|sum\w*|calculate|check|compare|which|what|who|how|why|give|make|change|fix|add|write|count|explain|save|create)\b/i.test(ask) ? OPENED : SHOWN }
+      if (!turn.truth && unread.length && tools.has('read') && !/\b(?:how (?:do|can|would|to)|what (?:would|if))\b/i.test(ask)) turn.truth = { act: true, tool: /\.(?:pdf|docx?|xlsx?|pptx?)$/i.test(unread[0]) ? undefined : 'read', open: opens(ask, unread, names, folder) }
     }
     // Setting something up starts with the setup list, never with opening the address that was given.
     const want = mode === 'work' && tools.has('set_up') && turn.integrationIntent?.setup

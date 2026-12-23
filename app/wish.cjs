@@ -34,4 +34,23 @@ function answered(questions, wish) {
   const not = labels.filter((l) => /^(?:no\b|not\b|just\b|only\b|show\b|display\b|skip\b|cancel\b|don.?t\b|keep\b|text\b|in (?:the )?chat\b)/i.test(l))
   return labels.length === 2 && go.length === 1 && not.length === 1 && /\b(?:creat|mak|generat|build|export|sav|writ|produc|want|like|need)/i.test(String(list[0].question ?? '') + ' ' + go[0]) ? go[0] : ''
 }
-module.exports = { totals, save, load, answered }
+// Questions that no person has to answer: their own question handed back, one single choice, or a menu of what could come next.
+const plain = (s) => String(s || '').toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}_.]+/gu) || []
+const NEXT = /\bwhat(?:['’]?s| is| do| would| should| can| shall)?\b.{0,30}\b(?:next|else)\b|\banything else\b|\b(?:how|what) (?:would|do) you (?:want|like) (?:me )?to (?:proceed|continue|do now)\b/i
+function needless(questions, wish) {
+  let list = questions
+  if (typeof list === 'string') try { list = JSON.parse(list) } catch {}
+  if (!Array.isArray(list) || !list.length || !wish?.ask) return ''
+  const ask = ' ' + plain(wish.ask).join(' ') + ' '
+  const why = list.map((q) => {
+    const said = String(q?.question ?? q ?? ''), options = (Array.isArray(q?.options) ? q.options : []).map((o) => String(o?.label ?? o ?? '').trim()).filter(Boolean)
+    if (options.length === 1 && !/^(?:other|type|enter|custom|something else)\b/i.test(options[0])) return `There is only one choice, "${options[0].slice(0, 120)}", so it is taken.`
+    if (NEXT.test(said) && !/\b(?:ask me|let me (?:choose|pick|decide)|give me (?:options|choices)|suggest)\b/i.test(wish.ask)) return 'The request says what to do. Do what is still missing of it, or give the answer in words now if you have it.'
+    // "Which region missed its target?" stands in the request word for word. The person wants to know it.
+    const words = plain(said), at = words.findIndex((w) => /^(?:which|what|who|whose|where|when|how|why)$/.test(w))
+    if (at >= 0 && words.length - at >= 4 && ask.includes(' ' + words.slice(at, at + Math.max(4, Math.ceil((words.length - at) * 0.6))).join(' ') + ' ')) return 'This is the question of the person. They want the answer from you. Find it with the tools, in the files that the request names.'
+    return ''
+  })
+  return why.every(Boolean) ? [...new Set(why)].join(' ') : ''
+}
+module.exports = { totals, save, load, answered, needless }
