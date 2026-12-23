@@ -88,6 +88,19 @@ function recheckTools(messages, last, turn, q) {
   }
   return keep
 }
+// The same for the steps below: what the app does by itself still happens, but the model keeps its list and its rules.
+// What was added to the rules comes as a note at the end instead, where it does not undo what was read before.
+function steady(body, turn, folder) {
+  const { tools, tool_choice, parallel_tool_calls, messages } = body, head = messages[0]?.content
+  const step = narrow(body, turn, folder)
+  if (step && (step.notice || step.read || step.verifyEdit || step.namedRead || step.discover || step.note || step.selected || step.projectJob || (step.batchPaths && step.edit !== false))) return step
+  if (body.messages !== messages) return step
+  const now = messages[0]?.content, more = typeof head === 'string' && typeof now === 'string' && now.startsWith(head) ? now.slice(head.length).trim() : ''
+  if (now !== head) messages[0].content = head
+  for (const [k, v] of Object.entries({ tools, tool_choice, parallel_tool_calls })) if (v === undefined) delete body[k]; else body[k] = v
+  if (more) messages.push({ role: 'user', content: '<system-reminder>' + more + '</system-reminder>' })
+  return step?.batchPaths ? {} : step
+}
 function narrow(body, turn, folder) {
   const i = turn?.integrationIntent
   if (!i || i.select || i.adviceReply || !body.tools?.length) return
@@ -303,6 +316,8 @@ function narrow(body, turn, folder) {
   if (
     (fileQuestion || follow) &&
     q.length < 410 &&
+    // Making, starting and calculating need their own tools.
+    (follow || !/(?<!\b(?:the|my|our|this|that|last|latest|a|an|current) )\b(?:build|generate|produce|prepare|export|convert|draw|plot|chart|start|stop|serve|preview|launch|play)\b|\b(?:server|panel|browser|compute|sums?|totals?|average|mean|median|percent(?:age)?|growth|sorted)\b/i.test(q)) &&
     !/\b(?:run|terminal|shell|code|command|script|edit|save|write|change|delete|make|create|add|rename|draft|update|github|install|test|web|online|open (?:a|the) browser|calculate|computer|download|send|mail|git|python|merge|fix|patch|execute|everywhere|research|search the internet|explain how|how to)\b|https?:|\b(?:do not|don['’]?t|avoid|never|no tools)\b/i.test(
       (follow ? q.replace(/\b(?:made (?:a |one )?(?:little |small )?change|changed|updated)\b/gi, '') : q)
         .replace(/\bno (?:terminal|shell|commands?|scripts?|execution|tests?)\b/gi, ''),
@@ -354,7 +369,7 @@ function proposed(n, parsed) {
     throw Error('The proposed filename or size changed. No note was written.')
   n.hash = digest(parsed.content)
 }
-module.exports = { narrow, newNote, ambiguity, proposed }
+module.exports = { narrow, steady, newNote, ambiguity, proposed }
 
 function optionsFor(folder, q) {
   const key = q.match(/\b(draft|report|note|spreadsheet|version|document)s\b/i)?.[1]

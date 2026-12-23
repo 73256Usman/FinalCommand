@@ -89,6 +89,13 @@ function unchanged(result, name) {
 function replay(state, call) {
   return !!(state?.mutations && mutation(call) && state.mutations.has(identity(call)))
 }
+// Steps in the browser that only look. The same answer twice means that a third look gives nothing either.
+const LOOKS = /"action"\s*:\s*"(?:read|find|tabs|errors|screenshot|pdf)"/i
+// "Saved page 7.pdf (45 KB)" is no news after "Saved page 6.pdf (44 KB)".
+function told(content) {
+  const s = JSON.stringify(content ?? '')
+  return /^"(?:Saved|Downloaded) /.test(s) ? s.replace(/\d+(?:[.,]\d+)*/g, '#').replace(/ #(?=\.\w+ )/, '') : s
+}
 // Only inspect this turn. Stable IDs avoid crediting the same history twice.
 function track(state, messages) {
   const start = messages.findLastIndex(
@@ -112,7 +119,7 @@ function track(state, messages) {
       if (mutation(c) && !unchanged(results.get(c.id), c.function.name)) (state.mutations ??= new Set()).add(identity(c))
       let key = observation(c, results.get(c.id))
       // The same click on a page that has changed since is a new step. Only the same answer makes it a repeat.
-      if (c.function?.name === 'web_browser' || c.function?.name === 'run_app') key += '.' + require('node:crypto').createHash('sha256').update(JSON.stringify(results.get(c.id)?.content ?? '')).digest('base64')
+      if (c.function?.name === 'web_browser' || c.function?.name === 'run_app') key += '.' + require('node:crypto').createHash('sha256').update(told(results.get(c.id)?.content)).digest('base64')
       const count = 1 + (state.counts.get(key) || 0)
       state.counts.set(key, count)
       const isPure = pure.has(c.function?.name)
@@ -126,7 +133,7 @@ function track(state, messages) {
       // The same step with the same error will not go well the fourth time either.
       const said = results.get(c.id)?.content, bad = /"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error":/i.test(typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join(''))
       // A command may meet a program that is still starting. Every other tool gives the same error for the same words again.
-      const most = !bad ? 5 : /^(?:pwsh|bash|run_python)$/.test(c.function?.name) ? 3 : 2
+      const most = !bad ? (LOOKS.test(String(c.function?.arguments && (typeof c.function.arguments === 'string' ? c.function.arguments : JSON.stringify(c.function.arguments)))) && c.function?.name === 'web_browser' ? 3 : 5) : /^(?:pwsh|bash|run_python)$/.test(c.function?.name) ? 3 : 2
       // It was told so before, did something else in between and came back to the very same failing step.
       if (bad && !isPure && state.dead?.has(key)) state.stubborn = (state.stubborn || 0) + 1
       if ((!isPure && loops.get(key) >= most) || (state.stubborn && state.dead?.has(key)) || state.stalled) {

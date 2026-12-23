@@ -1,0 +1,193 @@
+'use strict'
+// Faults that people reported, each checked in more forms than the reported one.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict'), { execFileSync } = require('node:child_process')
+const root = path.resolve(__dirname, '..'), app = (f) => require(path.join(root, 'app', f))
+const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-reported-')), at = (...p) => path.join(dir, ...p)
+const put = (f, s) => { fs.mkdirSync(path.dirname(at(f)), { recursive: true }); fs.writeFileSync(at(f), s) }
+const py = (code) => execFileSync(path.join(root, 'runtime', 'python', process.platform === 'win32' ? 'python.exe' : 'python3'), ['-B', '-c', code], { cwd: dir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } })
+let checks = 0
+const ok = (v, why) => { checks++; assert.ok(v, why) }
+
+async function documents() {
+  const { docAnalytics, planTracker } = app('pro-workbench.cjs'), doc = (a) => docAnalytics(a, dir)
+  put('grants.json', JSON.stringify([{ org: 'A', sum: 10 }, { org: 'B', sum: 5 }]))
+  put('Q3 sales-2026.csv', 'region,qty\nnorth,3\nsouth,4\n')
+  put('sub/plain.csv', 'x\n1\n2\n')
+  // A file is a table under its own name, whether it was given or lies in the folder.
+  const sql = await Promise.all([
+    doc({ action: 'sql_query', path: 'grants.json', sql: 'SELECT sum("sum") AS t FROM grants' }),
+    doc({ action: 'sql_query', sql: 'SELECT sum(qty) AS t FROM q3_sales_2026' }),
+    doc({ action: 'sql_query', file: 'sub/plain.csv', sql: 'SELECT sum(x) AS t FROM data' }),
+    doc({ action: 'sql_query', sql: 'SELECT count(*) AS t FROM grants g JOIN q3_sales_2026 s ON true' }),
+    doc({ action: 'sql_query', sql: "SELECT sum(qty) AS t FROM 'Q3 sales-2026.csv'" }),
+    doc({ action: 'sql_query', sql: 'SELECT * FROM nowhere' }),
+  ])
+  assert.deepEqual(sql.slice(0, 5).map((r) => Number(r.rows?.[0]?.t)), [15, 7, 3, 4, 7], JSON.stringify(sql)); checks++
+  ok(/no table nowhere/.test(sql[5].error) && /grants\.json/.test(sql[5].error), sql[5].error)
+  // The source under every usual name, and never a dot as the name of a file.
+  put('note.md', '# Plan\n\nText of the plan.\n')
+  const made = await Promise.all([['path', 'output_path'], ['sourcePath', 'destination'], ['source', 'output'], ['file', 'path'], ['input_path', 'out']].map(async ([a, b], i) => [await doc({ action: 'convert_doc', [a]: 'note.md', [b]: `n${i}.docx` }), fs.existsSync(at(`n${i}.docx`))]))
+  ok(made.every((x) => x[1] && !x[0].error), JSON.stringify(made))
+  for (const key of ['path', 'sourcePath', 'document', 'filename']) { const r = await doc({ action: 'extract_doc', [key]: 'n0.docx' }); ok(/Text of the plan/.test(JSON.stringify(r)), key + JSON.stringify(r)) }
+  for (const action of ['extract_doc', 'convert_doc']) { const r = await doc({ action }); ok(/Give its path as file/.test(r.error), r.error) }
+  // Plans in the words that models use.
+  const plan = (a) => planTracker(a, at('plans.db'))
+  ok(plan({ op: 'create', title: 'Move', tasks: ['Pack', { name: 'Drive' }, 'Unpack boxes'] }).steps.length === 3, 'title and tasks')
+  ok(plan({ op: 'done', title: 'pack' }).seq === 1, 'a whole title wins over a part of another')
+  ok(plan({ op: 'complete_step', plan: 'Move', id: 2 }).updated, 'id')
+  ok(plan({ op: 'update', task: 'boxes', status: 'completed' }).seq === 3, 'words of a step')
+  ok(plan({ op: 'status' }).done === 3, 'all three are done')
+  const wrong = plan({ op: 'update_step', plan: 'Move', step: 9 })
+  ok(/no step of plan/.test(wrong.error) && /1 Pack/.test(wrong.error), 'a wrong step names the real ones')
+  ok(/"Move"/.test(plan({ op: 'add_step', plan: 'Trip', task: 'Book' }).error), 'a wrong plan names the real ones')
+  ok(plan({ op: 'add_step', plan: 'Move', task: 'Rest' }).seq === 4, 'task as the title of a new step')
+  planTracker({ op: 'list' }, ':memory:')
+}
+async function web() {
+  // The network is played by a small stand in, so this holds without internet.
+  const run = (code) => JSON.parse(py(`import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(root, 'runtime', 'python'))}); import fc_pro\n${code}`))
+  const wiki = run(`
+PAGES = {"Jaguar": {"title": "Jaguar", "extract": "The jaguar is a large cat and the only living member of the genus Panthera in the Americas.", "type": "standard"}}
+def get(url, **k):
+    import urllib.parse as u
+    if "/page/summary/" in url:
+        t = u.unquote(url.rsplit("/", 1)[1]).replace("_", " ")
+        return (200, {}, json.dumps(PAGES[t]).encode()) if t in PAGES else (404, {}, b"")
+    if "opensearch" in url: return 200, {}, b'["x", [], [], []]'
+    return 200, {}, json.dumps({"query": {"search": [{"title": "Jaguar"}] if "Panthera" in url else []}}).encode()
+fc_pro._http_get = get
+print(json.dumps([fc_pro.action_wiki_summary({"query": "Jaguar Panthera onca big cat"}), fc_pro.action_wiki_summary({"query": "qzx nothing"})]))`)
+  ok(wiki[0].title === 'Jaguar' && wiki[0].searchedFor, JSON.stringify(wiki))
+  ok(/no article/.test(wiki[1].error), JSON.stringify(wiki))
+  const page = run(`
+html = "<html><head><title>T</title></head><body><header><h1>Prices 2026</h1></header><main><section><h2>Plan <b>Pro</b></h2><p>" + "It costs 20 a month and holds all functions of the app for one person. " * 6 + "</p></section></main></body></html>"
+fc_pro._http_get = lambda url, **k: (200, {"Content-Type": "text/html"}, html.encode())
+print(json.dumps(fc_pro.action_fetch_url({"url": "https://example.com"})))`)
+  ok(['Prices 2026', 'Plan Pro'].every((h) => JSON.stringify([page.headings, page.text]).includes(h)), JSON.stringify(page))
+}
+// The map of a project names methods as well, in every language that it knows.
+function map() {
+  const { buildRepoMap } = app('harness-intel.cjs')
+  const code = {
+    'a.py': 'class Shop(Base):\n    rate = 2\n\n    @property\n    def total(self):\n        def inner():\n            pass\n        return 1\n\n    async def pay(self,\n                  a):\n        pass\n\ndef main():\n    pass\n',
+    'b.ts': 'export class Cart<T> {\n  constructor(x: number) {\n    if (x) {\n    }\n  }\n  async add(item: T): Promise<void> {\n    for (const a of b) {\n    }\n  }\n}\nexport const run = async (a: string) => {\n}\nconst n = (1 + 2) * 3\n',
+    'c.rs': 'pub struct P { x: i32 }\nimpl<T> Draw for P {\n    pub fn draw(&self) {\n    }\n}\n',
+    'D.cs': 'namespace A\n{\n    public class Bill\n    {\n        public async Task<List<int>> Load(string s)\n        {\n            Run(s);\n            return new List<int>();\n        }\n    }\n}\n',
+    'E.java': 'public class E {\n    @Override\n    public String name() {\n        return foo(1);\n    }\n}\n',
+  }
+  for (const [f, s] of Object.entries(code)) put('map/' + f, s)
+  const names = Object.fromEntries(buildRepoMap(at('map')).map.split('\n').map((l) => [l.split(' ')[0], (l.split(' -> ')[1] || '').replace(/:\d+/g, '')]))
+  assert.deepEqual(names, { 'a.py': 'Shop, Shop.total, Shop.pay, main', 'b.ts': 'Cart, Cart.constructor, Cart.add, run', 'c.rs': 'P, P.draw', 'D.cs': 'Bill, Bill.Load', 'E.java': 'E, E.name' }); checks++
+}
+// After a change only the program or page that the changed file belongs to is shown.
+function shown() {
+  const whole = app('whole-project.cjs'), tools = [{ function: { name: 'run_app' } }, { function: { name: 'web_browser' } }]
+  const home = at('web'), after = (...files) => {
+    const m = [{ role: 'user', content: 'fix it' }]
+    files.forEach((f, i) => m.push({ role: 'assistant', content: '', tool_calls: [{ id: 'c' + i, function: { name: 'edit', arguments: JSON.stringify({ file_path: f }) } }] }, { role: 'tool', tool_call_id: 'c' + i, content: 'ok' }))
+    return whole.start({ messages: m, folder: home, turn: {}, tools })?.choices[0].message.tool_calls[0].function.arguments
+  }
+  put('web/index.html', '<script src="js/main.js"></script><link href="look.css">'); put('web/js/main.js', "import { a } from './part.js'"); put('web/js/part.js', 'export const a = 1'); put('web/look.css', '')
+  put('web/calc.py', 'print(1)'); put('web/tools/clean.py', 'print(1)'); put('web/tools/node-sum.js', 'console.log(1)'); put('web/tools/other.css', '')
+  put('web/api/app.py', "from flask import Flask\nfrom prices import total\napp = Flask(__name__)\napp.run(port=1)"); put('web/api/prices.py', 'def total(): pass'); put('web/api/report.py', 'print(2)'); put('web/api/test_prices.py', ''); put('web/api/static/site.css', '')
+  for (const f of ['calc.py', 'tools/clean.py', 'tools/node-sum.js', 'tools/other.css', 'api/report.py', 'api/test_prices.py']) ok(after(f) === undefined, f + ' opened ' + after(f))
+  for (const f of ['js/main.js', 'js/part.js', 'look.css']) ok(after(f) === '{"folder":"."}', f + ' ' + after(f))
+  for (const f of ['api/app.py', 'api/prices.py', 'api/static/site.css']) ok(after(f) === '{"folder":"api"}', f + ' ' + after(f))
+  ok(/index\.html/.test(after('calc.py', 'index.html')), 'the page itself was changed')
+}
+// Nothing in the window calls a function that does not exist.
+function menus() {
+  const mods = path.join(root, 'runtime', 'harness', 'node_modules'), acorn = require(path.join(mods, 'acorn')), walk = require(path.join(mods, 'acorn-walk'))
+  for (const page of fs.readdirSync(path.join(root, 'app')).filter((f) => f.endsWith('.html'))) {
+    const html = fs.readFileSync(path.join(root, 'app', page), 'utf8'), known = new Set(), used = []
+    const own = [...html.matchAll(/<script src="((?!vendor\/)[^"]+)"/g)].map((m) => m[1]), lent = [...html.matchAll(/<script src="(vendor\/[^"]+)"/g)].map((m) => { try { return fs.readFileSync(path.join(root, 'app', m[1]), 'utf8') } catch { return '' } }).join('\n')
+    const name = (p) => { if (!p) return; if (p.type === 'Identifier') known.add(p.name); else if (p.type === 'ObjectPattern') p.properties.forEach((x) => name(x.value || x.argument)); else if (p.type === 'ArrayPattern') p.elements.forEach(name); else if (p.type === 'AssignmentPattern') name(p.left); else if (p.type === 'RestElement') name(p.argument) }
+    for (const f of own) {
+      const tree = acorn.parse(fs.readFileSync(path.join(root, 'app', f), 'utf8'), { ecmaVersion: 'latest', sourceType: 'script', allowAwaitOutsideFunction: true })
+      const fn = (n) => { name(n.id); n.params.forEach(name) }
+      walk.simple(tree, { VariableDeclarator: (n) => name(n.id), FunctionDeclaration: fn, FunctionExpression: fn, ArrowFunctionExpression: fn, ClassDeclaration: (n) => name(n.id), CatchClause: (n) => name(n.param), AssignmentExpression: (n) => { if (n.left.type === 'MemberExpression' && n.left.object.name === 'window') known.add(n.left.property.name); else name(n.left) }, CallExpression: (n) => n.callee.type === 'Identifier' && used.push([n.callee.name, f]) })
+    }
+    const lost = used.filter(([n]) => !known.has(n) && !(n in globalThis) && !/^(?:requestAnimationFrame|cancelAnimationFrame|addEventListener|removeEventListener|getComputedStyle|matchMedia|confirm|alert|getSelection|requestIdleCallback|scrollTo|open|close|focus|api)$/.test(n) && !new RegExp('\\b' + n.replace(/\$/g, '\\$') + '\\b').test(lent))
+    ok(!lost.length, page + ' calls what does not exist: ' + lost.map((x) => x.join(' in ')).join(', '))
+  }
+}
+// Stopping an app finds the one that is meant, says what it did, and the port is free afterwards.
+async function stopping() {
+  const { Apps, meant } = app('live-app.cjs'), home = at('apps')
+  put('apps/site/index.html', '<h1>One</h1>'); put('apps/other/index.html', '<h1>Two</h1>'); put('apps/deep/public/index.html', '<h1>Three</h1>')
+  const apps = new Apps({ first: 26000 + (process.pid % 60) * 50, changed: () => {} }), up = (u) => fetch(u, { signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false)
+  try {
+    const one = await apps.start({ folder: at('apps/site') }), two = await apps.start({ folder: at('apps/other') })
+    ok(await up(one.url) && await up(two.url), 'both run')
+    let r = await apps.halt(home); ok(!r.stopped.length && r.left.length === 2, 'two run below: neither is guessed')
+    r = await apps.halt(at('apps/site')); ok(r.stopped[0] === one.url && r.left.length === 1 && !(await up(one.url)) && (await up(two.url)), 'only the named one')
+    r = await apps.halt(home); ok(r.stopped[0] === two.url && !(await up(two.url)), 'the only one below the project folder')
+  } finally { apps.close() }
+  ok(meant(home, home, 'start the web app inside the site folder') === at('apps/site'), 'the named folder is started')
+  ok(meant(home, home, 'compare site and other') === home && meant(home, at('apps/other'), 'start site') === at('apps/other') && meant(home, home, 'start it') === home, 'nothing else is changed')
+}
+// The clock, however the parts of the question are put together.
+function clock() {
+  const { answer } = app('clock.cjs')
+  for (const s of ['what is the current date and local time right now?', "what's today's date and the exact time", 'current time, date and time zone', 'tell me the day of the week and the date', 'time & date please']) ok(/clock of this PC/.test(answer(s)), s)
+  for (const s of ['what date and time format does the report use', 'what is the date and the total in the invoice', 'time and materials']) ok(!answer(s), s)
+}
+// The same look at the same page ends early, also when only a number in the answer changes.
+function circles() {
+  const { track, turn } = app('tool-safety.cjs')
+  const run = (args, say, name = 'web_browser') => { const s = turn(), m = [{ role: 'user', content: 'open both pages' }]; for (let i = 1; i < 30; i++) { m.push({ role: 'assistant', content: '', tool_calls: [{ id: 'c' + i, function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: 'c' + i, content: say(i) }); if (track(s, m)) return i } return 99 }
+  ok(run({ action: 'pdf', file: 'a.xlsx' }, (i) => `Saved a.xlsx${i > 1 ? ' ' + i : ''}.pdf (${40 + i} KB) of http://127.0.0.1:1/`) <= 4, 'numbered copies')
+  ok(run({ action: 'read', part: 1 }, () => 'South wing 38 psf') === 3, 'the same page read again')
+  ok(run({ action: 'click', ref: 3 }, (i) => 'Count ' + i) === 99, 'a click that changes something is work')
+}
+// A question that needs no person is not shown to one.
+function questions() {
+  const { needless } = app('wish.cjs'), { unseen, settled } = app('asked-enough.cjs'), { NEEDLESS } = app('file-access.cjs')
+  const q = (ask, question, ...options) => needless([{ question, options: options.map((label) => ({ label })) }], { ask })
+  ok(q('open summary.xlsx in the browser panel, and tell me which region missed its target and by how much', 'Which region missed its target and by how much?'), 'the own question')
+  ok(q('open the csv in the browser panel', 'Preview the csv in the browser panel?', 'Preview CSV (Recommended)'), 'one choice')
+  ok(q('read lab.csv and tell me the purity of batch C', 'What do you want next?', 'Summarize the file', 'Filter by batch', 'Something else'), 'a menu')
+  for (const [ask, question, ...o] of [['delete the old file', 'Which old file should I delete?', 'a.txt', 'b.txt'], ['make a logo for my shop', 'What colours do you like?'], ['plan my trip', 'Where do you want to go?', 'Rome', 'Oslo'], ['book a table', 'For how many people?', 'Other']]) ok(!q(ask, question, ...o), question)
+  put('ask/invoices.csv', 'a,b\n1,2\n')
+  const m = [{ role: 'user', content: 'profile invoices.csv' }], look = { role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'read', arguments: '{"file_path":"invoices.csv"}' } }] }
+  ok(unseen(m, 'profile invoices.csv in this folder', at('ask')) && !unseen([...m, look], 'profile invoices.csv in this folder', at('ask')) && !unseen(m, 'profile my invoices', at('ask')), 'first look, then ask')
+  ok(settled([...m, look, { role: 'tool', tool_call_id: '1', content: 'Error: ' + NEEDLESS }]), 'not a second time')
+}
+// Opening a named file in the browser needs no thought, also when more is asked in the same sentence.
+async function opening() {
+  put('open/sales.xlsx', 'x'); put('open/notes.txt', 'hello'); const truth = app('truth.cjs')
+  const first = async (ask) => { const turn = {}, body = { tools: ['read', 'web_browser', 'write'].map((name) => ({ function: { name } })), messages: [{ role: 'system', content: '' }, { role: 'user', content: ask }] }; await truth.prepare({ engine: { json: async () => ({}) }, body, turn, ask, folder: at('open'), mode: 'work', signal: new AbortController().signal, used: 100 }); return turn.truth }
+  for (let i = 0; i < 3; i++) { const t = await first('open notes.txt in the browser panel'); ok(t.page?.input.url === at('open/notes.txt'), 'every time') }
+  const more = await first('open sales.xlsx in the browser panel so i can look at it, and tell me which region is ahead'); ok(more.page?.input.action === 'open' && /rest of the request/.test(more.note), 'the rest is not forgotten')
+  ok(!(await first('read notes.txt and tell me what it says'))?.page, 'reading is reading')
+}
+// On a roomy device the list of tools and the rules never change inside a chat. On a small one they keep what the job needs.
+function steady() {
+  const guard = app('task-guard.cjs'), { wanted } = app('wanted-kind.cjs'), names = ['read', 'glob', 'grep', 'ask_user_question', 'run_python', 'write', 'edit', 'run_app', 'web_browser', 'doc_analytics']
+  put('steady/base.csv', 'a,b\n1,2\n'); put('steady/kv.md', 'x'); put('steady/kv.csv', 'a\n1\n')
+  const go = (how, text, before = []) => { const body = { tools: names.map((name) => ({ function: { name } })), messages: [{ role: 'system', content: 'rules' }, { role: 'user', content: text }, ...before] }, tools = body.tools; const step = guard[how](body, { integrationIntent: { text, crossFiles: true } }, at('steady')); return { body, step, same: body.tools === tools && body.messages[0].content === 'rules' } }
+  const read = (f, i) => [{ role: 'assistant', content: '', tool_calls: [{ id: 'r' + i, function: { name: 'read', arguments: JSON.stringify({ file_path: f }) } }] }, { role: 'tool', tool_call_id: 'r' + i, content: `<path>${at('steady/' + f)}</path>\n<type>file</type>\n<content>\n1: x\n</content>` }]
+  for (const s of ['check the records here and tell me who is missing', 'which of the reports here is the newest, look at the files']) { const r = go('steady', s, read('kv.md', 1)); ok(r.same, 'fixed: ' + s); ok(!go('narrow', s, read('kv.md', 1)).same, 'small: ' + s) }
+  for (const s of ['read base.csv in this folder and build both forecast.xlsx (with Revenue formula) and forecast_note.md', 'start the Node server inside the portal folder so it previews live in the browser panel, and check what version string is displayed', 'look at the files here and tell me the total of all invoices']) ok(go('narrow', s).body.tools.some((t) => t.function.name === 'run_python'), s)
+  const kinds = (s) => wanted(s).map((k) => k.ext[0]).join()
+  ok(kinds('read base.csv and build both forecast.xlsx (with Revenue formula) and note.md') === '.xlsx', 'a named file'); ok(kinds('convert data.csv to report.pdf') === '.pdf', 'to')
+  for (const s of ['fix the totals in budget.xlsx', 'read a.csv and tell me the sum', 'write an excel formula that adds column A', 'make the chart in sales.xlsx bigger']) ok(!kinds(s), s + ' ' + kinds(s))
+}
+// Asking again for a tool sends the same list, so the engine reads nothing twice.
+async function insisting() {
+  const http = require('node:http'), seen = [], { insist } = app('required-call.cjs')
+  const server = http.createServer((q, r) => { let s = ''; q.on('data', (d) => (s += d)).on('end', () => { const b = JSON.parse(s); seen.push([q.url, b]); r.end(q.url.endsWith('completions') ? 'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'x', function: { name: 'read', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }) + '\n\n' : '{}') }) })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const url = 'http://127.0.0.1:' + server.address().port, tools = ['read', 'run_python', 'glob'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: { code: { type: 'string' } } } } })), asked = []
+  const engine = { url, key: 'k', json: async (p, b) => { asked.push([p, b]); return p === '/apply-template' ? { prompt: 'P' } : { content: '{"code":"print(1)"}', tokens_predicted: 3 } } }
+  const r = await insist(engine, { messages: [{ role: 'user', content: 'x' }], tools }, new AbortController().signal, { prefer: 'run_python' }); server.close()
+  ok(r.choices[0].message.tool_calls[0].function.name === 'run_python', 'the tool that is meant'); ok(seen[0][1].tools.length === 3 && asked[0][1].tools.length === 3, 'the whole list')
+  ok(/run_python/.test(seen[0][1].messages.at(-1).content), 'named in words')
+}
+const all = { documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+;(async () => {
+  const only = process.env.FC_ONLY
+  try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
+  console.log(`Reported faults: ${checks} checks passed.`)
+  process.exit(process.exitCode || 0)
+})().catch((e) => { console.error(e); process.exit(1) })

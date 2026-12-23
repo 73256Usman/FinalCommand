@@ -120,9 +120,11 @@
     }
   }
   async function manage() {
+    // Coming from another window, it only goes on while that one is still open. From the menu there is none.
+    const from = $('dialog').open
     try {
       const { rows, error } = await api.modelList()
-      if (!$('dialog').open) return
+      if (from && !$('dialog').open) return
       modal('Models', '<div id="mdNow" hidden></div>' + finder + '<div id="mdRows"></div>' + (error ? '<p class="bad">' + esc(error) + '</p>' : ''), [
         btn('Back', null, panelPrefs),
         btn('Choose a file on this PC', null, own),

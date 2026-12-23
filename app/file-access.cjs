@@ -86,6 +86,7 @@ function unreal(file, content) {
 }
 const ANSWERED = 'The answer to this question is'
 const OWN_QUESTION = 'The app asks the person itself'
+const NEEDLESS = 'Nobody was asked, because nothing has to be asked here'
 // "Delete plan.docx?" with "Yes, delete it" and "Cancel" chooses nothing. "Which of the two?" does.
 function confirms(questions) {
   let list = questions
@@ -116,6 +117,10 @@ function gate(ctx, exec, base) {
   // In Ask the app asks before every change. The same question from the model would mean two answers for one step.
   const said = exec.name === 'ask_user_question' && require('./wish.cjs').answered(exec.arguments?.questions, require('./wish.cjs').load(exec.agent.session?.id))
   if (said) return { kind: 'deny', reason: `${ANSWERED}: "${said}". That stands in the request, so nobody was asked again. Go on with it now and do not ask this a second time: make the file.` }
+  const own = exec.name === 'ask_user_question' && require('./wish.cjs').needless(exec.arguments?.questions, require('./wish.cjs').load(exec.agent.session?.id))
+  if (own) return { kind: 'deny', reason: `${NEEDLESS}. ${own} Go on now without asking again.` }
+  // With full access the person has said yes to the steps of the request once and for all.
+  if (full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${NEEDLESS}. The person gave full access. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
   if (!full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${OWN_QUESTION} before anything is changed, deleted or sent. So this question was not shown, and nobody has said no. Do not ask it again. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
   const guard = require('./protected.cjs'), stop = guard.refuse(exec.name, exec.arguments, guard.load(exec.agent.session?.id), folderOf(exec))
   if (stop) return { kind: 'deny', reason: stop }
@@ -212,7 +217,10 @@ function literal(q) {
   )
     return found[0][1]
 }
-function focus(body, turn, frame) {
+// On a roomy device the tools and the start of the prompt stay the same for a whole chat, so they are read only once.
+// There the file that is named is still opened at once, and nothing else changes.
+function focus(body, turn, frame, roomy) {
+  if (roomy) return focus({ ...body }, turn, frame)
   if (!turn || !frame || !body.tools?.length || turn.integrationIntent?.select) return
   const q = frame.question || ''
   const named = literal(q)
@@ -395,5 +403,5 @@ function verifyExport(body, turn, frame, folder) {
   return file
 }
 module.exports = {
-  confirms, OWN_QUESTION, ANSWERED,
+  confirms, OWN_QUESTION, ANSWERED, NEEDLESS,
   startOf, verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal }

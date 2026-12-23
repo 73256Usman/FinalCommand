@@ -15,27 +15,52 @@ const IGNORE_DIRS = new Set([
 ])
 const CODE_EXT = /\.(?:py|pyi|js|cjs|mjs|ts|tsx|jsx|go|rs|c|h|cpp|hpp|cs|java|ps1|sh|sql|json|ya?ml|toml|md)$/i
 
-function extractSymbols(ext, text) {
-  const syms = []
+const KEYWORDS = /^(?:if|for|while|switch|catch|return|function|else|do|with|new|throw|await|typeof|super|using|lock|foreach|match|sizeof|defined|assert)$/
+const JS = /^\.(?:[cm]?js|tsx?|jsx)$/
+// What a line begins: its name, and whether other names stand inside it.
+function begins(ext, line, inside) {
+  let m
+  if (ext === '.py' || ext === '.pyi') return (m = /^\s*(?:async\s+)?(def|class)\s+([A-Za-z_]\w*)/.exec(line)) && { name: m[2], holds: m[1] === 'class' }
+  if (JS.test(ext)) {
+    if ((m = /^\s*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(class|interface|enum|namespace)\s+([A-Za-z_$][\w$]*)/.exec(line))) return { name: m[2], holds: m[1] === 'class' }
+    if ((m = /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/.exec(line) || /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\b\s*)?(?:function\b|(?:<[^>]*>\s*)?\(.*(?:=>|[({,]\s*$)|[A-Za-z_$][\w$]*\s*=>)/.exec(line) || /^\s*export\s+type\s+([A-Za-z_$][\w$]*)/.exec(line))) return { name: m[1] }
+    if (inside && (m = /^\s+(?:(?:public|private|protected|static|readonly|override|async|get|set|abstract)\s+)*\*?\s*(#?[A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?(?:\([^;]*$|\([^)]*\)\s*(?::[^{;]+)?\{|\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>)/.exec(line)) && !KEYWORDS.test(m[1])) return { name: m[1] }
+    return
+  }
+  if (ext === '.go') return (m = /^func\s+(?:\(\s*(?:\w+\s+)?\*?([A-Za-z_]\w*)[^)]*\)\s+)?([A-Za-z_]\w*)|^type\s+([A-Za-z_]\w*)\s+(?:struct|interface)/.exec(line)) && { name: m[3] || (m[1] ? m[1] + '.' : '') + m[2] }
+  if (ext === '.rs') {
+    if ((m = /^\s*(?:unsafe\s+)?impl\b(?:\s*<[^>]*>)?\s+(?:[\w:<>', ]+?\s+for\s+)?([A-Za-z_]\w*)/.exec(line))) return { name: m[1], holds: true, silent: true }
+    return (m = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe|extern(?:\s+"[^"]*")?)\s+)*(fn|struct|enum|trait|mod)\s+([A-Za-z_]\w*)/.exec(line)) && { name: m[2], holds: m[1] === 'trait' || m[1] === 'mod' }
+  }
+  if (ext === '.cs' || ext === '.java') {
+    const own = '(?:(?:public|private|protected|internal|static|final|virtual|override|async|abstract|sealed|partial|readonly|synchronized|native|default|unsafe)\\s+)'
+    if ((m = new RegExp('^\\s*(?:@\\w+\\s+)*' + own + '*(?:class|interface|struct|record|enum)\\s+([A-Za-z_]\\w*)').exec(line))) return { name: m[1], holds: true }
+    return inside && (m = new RegExp('^\\s+(?:@\\w+\\s+)*(?:' + own + '+(?:<[^>]*>\\s*)?(?:[\\w.<>\\[\\],?]+(?:, ?[\\w.<>\\[\\]?]+)*\\s+)?|[\\w.<>\\[\\],?]+\\s+)([A-Za-z_]\\w*)\\s*(?:<[^>]*>)?\\([^=]*$').exec(line)) && !KEYWORDS.test(m[1]) && !/^\s*(?:return|new|throw|await|else|yield)\b/.test(line) ? { name: m[1] } : undefined
+  }
+  if (ext === '.ps1') return (m = /^\s*(function|class)\s+([A-Za-z_][\w-]*)/i.exec(line)) && { name: m[2] }
+  if (/^\.(?:c|h|cpp|hpp)$/.test(ext)) {
+    if ((m = /^(?:static\s+|inline\s+|typedef\s+)?(?:struct|class|enum(?:\s+class)?)\s+([A-Za-z_]\w*)(?!.*;)/.exec(line))) return { name: m[1] }
+    return (m = /^(?!return\b|else\b|typedef\b|using\b)[A-Za-z_][\w\s*&:<>,]*?[\s*&]((?:[A-Za-z_]\w*::)?~?[A-Za-z_]\w*)\s*\([^;]*$/.exec(line)) && !KEYWORDS.test(m[1]) ? { name: m[1] } : undefined
+  }
+}
+// The functions, classes and methods of a file with their lines. A method carries the name of its class.
+function extractSymbols(ext, text, most = 60) {
+  const syms = [], open = []
   const lines = text.split(/\r?\n/)
-  for (let i = 0; i < lines.length && syms.length < 28; i++) {
+  for (let i = 0; i < lines.length && syms.length < most; i++) {
     const line = lines[i]
-    let m
-    if (ext === '.py' || ext === '.pyi') {
-      m = /^(?:async\s+)?(?:def|class)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line)
-    } else if (/^\.(?:[cm]?js|tsx?|jsx)$/.test(ext)) {
-      m = /^(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)/.exec(line) ||
-          /^(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>/.exec(line)
-    } else if (ext === '.go') {
-      m = /^func\s+(?:\([^)]+\)\s+)?([A-Za-z_][A-Za-z0-9_]*)|^type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:struct|interface)/.exec(line)
-    } else if (ext === '.rs') {
-      m = /^(?:pub\s+)?(?:async\s+)?(?:fn|struct|enum|trait)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line)
-    } else if (ext === '.ps1') {
-      m = /^function\s+([A-Za-z_][A-Za-z0-9_-]*)/i.exec(line)
-    } else if (/^\.(?:c|h|cpp|hpp)$/.test(ext)) {
-      m = /^(?:static\s+|inline\s+)?(?:struct|class|enum)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line)
-    }
-    if (m) syms.push(`${m[1] || m[2]}:${i + 1}`)
+    if (!line.trim() || /^\s*(?:\{|\/\/|\/?\*|#(?!\w))/.test(line)) continue
+    const deep = /^\s*/.exec(line)[0].replace(/\t/g, '    ').length
+    while (open.length && open.at(-1).deep >= deep) open.pop()
+    const within = open.at(-1)
+    // Only what stands directly in the class is a part of it. What lies deeper belongs to one of its methods.
+    if (within && within.inner === undefined && !/^\s*(?:\}|@|["'])/.test(line)) within.inner = deep
+    if (within ? deep !== within.inner : deep && !/^\.(?:cs|java|rs)$/.test(ext)) continue
+    const found = begins(ext, line, !!within)
+    if (!found) continue
+    const name = (within ? within.name + '.' : '') + found.name
+    if (!found.silent) syms.push(`${name}:${i + 1}`)
+    if (found.holds && !/\}\s*$/.test(line)) open.push({ deep, name })
   }
   return syms
 }
@@ -78,8 +103,11 @@ function buildRepoMap(targetDir, { maxFiles = 60, maxDepth = 4 } = {}) {
     }
   }
   walk(base, 0)
+  // A small project is shown completely, a large one stays short.
+  const each = Math.max(12, Math.min(60, Math.floor(480 / (files.filter((f) => f.symbols.length).length || 1))))
   const summaryLines = files.map((f) => {
-    const symPart = f.symbols.length ? ' -> ' + f.symbols.slice(0, 12).join(', ') : ''
+    const more = f.symbols.length - each
+    const symPart = f.symbols.length ? ' -> ' + f.symbols.slice(0, each).join(', ') + (more > 0 ? `, and ${more} more` : '') : ''
     return `${f.file} (${f.lines ? f.lines + 'L, ' : ''}${f.bytes}B)${symPart}`
   })
   return {

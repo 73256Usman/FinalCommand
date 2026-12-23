@@ -66,6 +66,55 @@ function mark(messages, live) {
   })
 }
 
+// Is this file a part of what would be started there? A script that only calculates lies in many projects next to a page,
+// and showing that page after a change to the script would show something that nobody asked about.
+const PAGE = /\.html?$/i, SERVED = /(?:^|[\\/])(?:public|static|templates|views|assets|client|www|frontend|pages|src)[\\/]/i
+function parts(d) {
+  const all = []
+  const walk = (at, deep) => {
+    let list = []
+    try { list = fs.readdirSync(at, { withFileTypes: true }) } catch {}
+    for (const e of list) {
+      if (all.length >= 300) return
+      const f = path.join(at, e.name)
+      if (e.name.startsWith('.') || SKIP.test(path.relative(d, f) + path.sep)) continue
+      if (e.isDirectory()) deep < 5 && walk(f, deep + 1)
+      else if (WEB.test(e.name)) all.push(f)
+    }
+  }
+  walk(d, 0)
+  return all
+}
+function speaksOf(code, file) {
+  const name = path.basename(file), bare = name.replace(/\.\w+$/, ''), esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  if (/\.py$/i.test(name)) {
+    const own = bare === '__init__' ? path.basename(path.dirname(file)) : bare
+    return new RegExp(`^\\s*(?:from|import)\\b[^\\n]*\\b${esc(own)}\\b|["'/\\\\]${esc(name)}\\b`, 'm').test(code)
+  }
+  return new RegExp(`["'\`(/\\\\]${esc(bare)}(?:\\.\\w+)?(?:[?#][^"'\`)]*)?["'\`)]`).test(code)
+}
+function belongs(file, d, how) {
+  const inside = (at) => { const r = path.relative(at, file); return !r.startsWith('..') && !path.isAbsolute(r) }
+  if (/(?:^|[\\/])tests?[\\/]|\.(?:test|spec|config)\.\w+$|(?:^|[\\/])(?:test_[^\\/]*|[^\\/]*_test|conftest)\.py$/i.test(path.relative(d, file))) return false
+  if (how.site && (!inside(how.site) || /\.py$/i.test(file))) return false
+  if (how.site && PAGE.test(file)) return true
+  const main = /["']?([\w./\\-]+\.(?:[mc]?js|ts|py))["']?/.exec(how.command || '')?.[1]
+  // Built by a tool of its own, or a framework that finds its parts by their place.
+  if (how.command && !main) return !/\.py$/i.test(file)
+  if (main && /manage\.py$/i.test(main)) return true
+  if (main && !/\.py$/i.test(file) && SERVED.test(path.relative(d, file))) return true
+  const all = parts(d), reached = main ? [path.resolve(d, main), ...all.filter((f) => PAGE.test(f))] : all.filter((f) => PAGE.test(f))
+  for (let i = 0; i < reached.length && i < 200; i++) {
+    let code = ''
+    try { if (fs.statSync(reached[i]).size < 1e6) code = fs.readFileSync(reached[i], 'utf8') } catch {}
+    if (reached[i] === file && (!main || !i)) return true
+    // A server that gives out whole folders names no single page.
+    if (!i && main && PAGE.test(file) && path.dirname(file) === d && (/^index\./i.test(path.basename(file)) || /static|send_?file|createReadStream|readFile|SimpleHTTPRequestHandler/i.test(code))) return true
+    if (speaksOf(code, file)) return true
+    for (const f of all) if (!reached.includes(f) && speaksOf(code, f)) reached.push(f)
+  }
+  return false
+}
 // Where the files that this job wrote can be started, seen from the files upwards.
 function made(messages, folder) {
   const { detect } = require('./live-app.cjs')
@@ -83,14 +132,18 @@ function made(messages, folder) {
   })
   const inside = (d) => { const r = path.relative(folder, d); return !r.startsWith('..') && !path.isAbsolute(r) }
   let best = null
-  for (const f of files.keys()) {
+  for (const f of [...files.keys()]) {
     if (!inside(f) || !fs.existsSync(f)) continue
+    let shown = false
     for (let d = path.dirname(f); inside(d); d = path.dirname(d)) {
       let how
       try { how = detect(d) } catch { continue }
+      if ((how.site && shown) || !belongs(f, d, how)) continue
+      shown = true
       // A program that serves the pages comes before the bare pages.
       if (!best || (how.command && !best.how.command) || (!!how.command === !!best.how.command && d.length < best.folder.length)) best = { folder: d, how }
     }
+    if (!shown) files.delete(f)
   }
   // A script that only calculates is nothing to look at.
   return { app: best, files, ran, looked, tried, last: Math.max(-1, ...files.values()), shown: app }

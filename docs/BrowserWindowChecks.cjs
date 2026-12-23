@@ -346,8 +346,25 @@ app.whenReady().then(async () => {
     assert.match(await act({ action: 'click', ref: n('Delete') }), /asked: "Delete this draft\?" The answer was yes[^]*Deleted/)
     assert.match(await act({ action: 'click', ref: n('Rename') }), /asked for a text: "New name\?" It got none/)
     assert.match(await act({ action: 'click', ref: n('Rename'), answer: 'Plan B' }), /Name Plan B/)
+    // Models forget the answer or give it another name. The request says it, and the hint gives the whole step.
+    assert.match(await act({ action: 'click', ref: n('Rename') }, { want: 'click Rename and answer the prompt dialog with "Plan C"' }), /answer was "Plan C"[^]*Name Plan C/)
+    assert.match(await act({ action: 'click', ref: n('Rename'), value: 'Plan D' }), /Name Plan D/)
+    assert.match(await act({ action: 'click', ref: n('Rename') }, { want: 'click "Rename" and "Go"' }), /It got none[^]*"action":"click","ref":\d+,"answer":"the text"/)
     asks.length = 0; assert.match(await act({ action: 'click', ref: n('Go') }), /from the person/); assert(asks.some((x) => /The page asks/.test(x)))
     assert.match(await act({ action: 'click', ref: n('Delete') }, { full: false, ask: async (t) => { if (/The page asks/.test(t)) throw Error('Cancelled') } }), /answer was no from the person[^]*Kept/)
+  })
+  await check('Saving never copies the wrong page, and looking again says so', async () => {
+    const { Apps } = require(path.join(CODE, 'live-app.cjs')), apps = new Apps({ first: 46000 + ((process.pid >> 2) % 60) * 150 })
+    b.serve = (f, d, r) => apps.page(f, d, r)
+    try {
+    fs.writeFileSync(path.join(project, 'units.csv'), 'Item;Units\nBasic;50\n')
+    await go('/'); const all = () => fs.readdirSync(project).filter((f) => /\.pdf$/.test(f)).sort(), before = all()
+    assert.match(await act({ action: 'pdf', file: 'units.csv' }), /Nothing was saved[^]*file itself was opened[^]*Basic/); assert.deepEqual(all(), before)
+    await go('/'); assert.match(await act({ action: 'pdf', file: 'once' }), /^Saved once\.pdf/); assert.match(await act({ action: 'pdf', file: 'once' }), /saved already/); assert.equal(all().length, before.length + 1)
+    await act({ action: 'open', url: base + '/tab', new_tab: true })
+    const one = await act({ action: 'read' }); assert.match(one, /second page[^]*Also open: tab (\d+) "Shop"/); assert.doesNotMatch(one, /same text/); assert.match(await act({ action: 'read' }), /nothing new/)
+    assert.match(await act({ action: 'read', tab: +/tab (\d+) "Shop"/.exec(one)[1] }), /Hello there/)
+    } finally { apps.close(); b.serve = undefined }
   })
   await check('Text behind other tabs is there at once', async () => {
     assert.match(await go('/tabs'), /First text[^]*behind the tab "Two"\) Second secret text/)

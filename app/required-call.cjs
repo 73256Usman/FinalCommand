@@ -17,16 +17,17 @@ function simple(schema, depth = 0, name = '') {
   if (out.type === 'string' && !out.enum && !out.maxLength && !/^(?:code|content|script|text|new_string|old_string)$/.test(name)) out.maxLength = 400
   return out
 }
+const only = (name) => (name ? ` Use the tool ${name} for it.` : '')
 const REMIND = 'This step needs a tool before any answer. You have not seen the needed facts yet, so do not answer and do not guess. Make the tool call now that finds out or does what the user asked for.'
 // Asks once more in the model's own form and stops reading as soon as it writes an answer instead of a call.
-async function again(engine, request, signal, max) {
+async function again(engine, request, signal, max, prefer) {
   const stop = new AbortController()
   const res = await fetch(engine.url + '/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + engine.key },
     body: JSON.stringify({
       ...request, stream: true, stream_options: { include_usage: true }, temperature: 0, max_tokens: max, tool_choice: 'required', parallel_tool_calls: false,
-      messages: [...request.messages, { role: 'user', content: '<system-reminder>' + REMIND + '</system-reminder>' }],
+      messages: [...request.messages, { role: 'user', content: '<system-reminder>' + REMIND + only(prefer) + '</system-reminder>' }],
       chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
     }),
     signal: AbortSignal.any([signal, stop.signal]),
@@ -70,17 +71,17 @@ async function again(engine, request, signal, max) {
 // Returns a chat reply with one call, or undefined. "prefer" names the tool that the step is about.
 async function insist(engine, request, signal, { prefer, max = 1200 } = {}) {
   const all = (request.tools || []).filter((t) => t.function?.name)
-  const named = all.filter((t) => t.function.name === prefer)
-  const tools = named.length ? named : all
+  // The list stays whole, also when one tool is meant: with another list the engine reads the whole chat once more.
+  const tools = all, wish = all.some((t) => t.function.name === prefer) ? prefer : ''
   if (!tools.length) return
-  const own = await again(engine, { ...request, tools }, signal, max)
-  if (own) return own
+  const own = await again(engine, request, signal, max, wish)
+  if (own && (!wish || own.choices[0].message.tool_calls[0].function.name === wish)) return own
   const { prompt } = await engine.json('/apply-template', {
-    messages: [...request.messages, { role: 'user', content: '<system-reminder>This step needs a tool before any answer. Do not answer yet. Write the one tool call that finds out or does what the user asked for, as JSON: {"tool": name, "arguments": {...}}</system-reminder>' }],
+    messages: [...request.messages, { role: 'user', content: '<system-reminder>This step needs a tool before any answer. Do not answer yet. Write the one tool call that finds out or does what the user asked for, as JSON: {"tool": name, "arguments": {...}}' + only(wish) + '</system-reminder>' }],
     tools, chat_template_kwargs: { enable_thinking: false },
   }, signal)
   const ask = (text, schema, n) => engine.json('/completion', { prompt: text, json_schema: schema, n_predict: n, temperature: 0, cache_prompt: true, stream: false }, signal)
-  let name = tools.length === 1 ? tools[0].function.name : ''
+  let name = wish || (tools.length === 1 ? tools[0].function.name : '')
   let start = prompt + '{"tool": '
   let spent = 0
   if (!name) {

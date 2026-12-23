@@ -21,7 +21,7 @@ const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content ||
 const asked = (ask) => {
   const s = String(ask || '').trim()
   if (!s || s.length > 200 || NOT.test(s)) return ''
-  if (HERE.test(s) && (SHOW.test(s) || THING.test(s))) return THING.test(s) || KINDS.some(([w]) => w.test(s.replace(HERE, ' '))) || FILE.test(s) ? 'browser' : ''
+  if (HERE.test(s) && (SHOW.test(s) || THING.test(s))) return THING.test(s) || KINDS.some(([w]) => w.test(s.replace(HERE, ' '))) || s.search(FILE) >= 0 ? 'browser' : ''
   return BARE.test(s) ? 'bare' : ''
 }
 // The files that this chat speaks of, the newest first.
