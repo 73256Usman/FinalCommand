@@ -458,6 +458,11 @@ def guard():
         except anything:
             stop("does", "something the guard could not look at")
 
+    # Python asks Windows which version it is and, when Windows is too busy to answer, starts the program "ver" for
+    # it. No program starts without a question, so here that step gives nothing and Python takes what it knows itself.
+    import platform
+
+    platform._syscmd_ver = lambda system="", release="", version="", *rest, **more: (system, release, version)
     _watch()
     sys.addaudithook(hook)
 

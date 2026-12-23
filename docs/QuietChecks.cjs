@@ -155,6 +155,9 @@ async function main() {
   check(now === before, 'The guard alone lets no script change a file: ' + JSON.parse(now).flat().filter((x) => !before.includes(JSON.stringify(x))).join(' | ').slice(0, 300))
   const r = await run('import textwrap\nprint(textwrap.shorten("a b", 5))')
   check(r.stdout.includes('a b') && state() === before, 'A project file cannot take the place of a known module: ' + r.stdout + r.stderr)
+  // Windows is too busy to say which version it is, as happens while the model works. Python must not start a program to find out.
+  const busy = await run('import platform\ndef no(*a):\n    raise OSError("busy")\nplatform._wmi_query = no\nprint(platform.uname().system, bool(platform.win32_ver()[1]))')
+  check(busy.exitCode === 0 && busy.stdout.includes('Windows True'), 'A busy PC is no reason for a question: ' + busy.stdout + busy.stderr)
   check(calm.script({ file: 'helper.py' }, dir) && !calm.script({ file: '../away/x.py' }, dir), 'A script file of the project is read before it runs')
   const wrong = 'def f(x):\n    return x + 1\nassert f(2) == 5', told = calm.script({ code: wrong }, dir) && await run(wrong)
   check(told && /f\(2\) gives 3/.test(told.stderr), 'A wrong result is explained and not asked about: ' + (told && told.stderr))
