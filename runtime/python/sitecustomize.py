@@ -341,6 +341,10 @@ def _keep_files():
                 if isinstance(name, str) and name.lower().endswith((".csv", ".tsv", ".json", ".xlsx")) and len(_READ) < 400:
                     _READ.setdefault(os.path.abspath(name))
                 return
+        # The copy from before the job is the only way back, so no script may write over it.
+        for name in args[:2] if event == "os.rename" else args[1:2] if event == "_winapi.CopyFile2" else args[:1]:
+            if isinstance(name, (str, bytes, os.PathLike)) and os.path.normcase(os.path.abspath(os.fsdecode(name))).startswith(os.path.normcase(keep) + os.sep):
+                raise PermissionError("This is the kept original. Nothing was written to it. Copy it to the real name first and change that file.")
         if guarded:
             refuse(event, args)
         state["busy"] = True

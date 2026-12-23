@@ -108,10 +108,12 @@ function gate(ctx, exec, base) {
   // Small models try to make a folder by writing an empty file. The real files then land on it and are lost.
   if (exec.name === 'write' && !String(exec.arguments?.content ?? '') && /(?:^|[\\/])[^.\\/][^.\\/]*[\\/]?$/.test(String(exec.arguments?.file_path ?? '')))
     return { kind: 'deny', reason: 'write makes files, not folders. Nothing was created. A folder is made by itself when a file is written into it. To make an empty folder or sort files, use pwsh: New-Item -ItemType Directory -Force "PATH".' }
-  const wrong = exec.name === 'write' && unreal(String(exec.arguments?.file_path ?? ''), String(exec.arguments?.content ?? ''))
+  // A Word, Excel or PowerPoint file that is there is changed by its text, see office-edit.cjs.
+  const office = ['edit', 'write'].includes(exec.name) && exec.host === undefined && require('./office-edit.cjs').takes(target(exec))
+  const wrong = exec.name === 'write' && !office && unreal(String(exec.arguments?.file_path ?? ''), String(exec.arguments?.content ?? ''))
   if (wrong) return { kind: 'deny', reason: wrong }
   // These files are packed. The text tools cannot change them, so nobody has to be asked for it.
-  const packed = ['edit', 'write'].includes(exec.name) && /\.(xlsx|xlsm|docx|pptx|pdf)$/i.exec(String(exec.arguments?.file_path ?? ''))
+  const packed = !office && ['edit', 'write'].includes(exec.name) && /\.(xlsx|xlsm|docx|pptx|pdf)$/i.exec(String(exec.arguments?.file_path ?? ''))
   if (packed) return { kind: 'deny', reason: `${exec.name} works on plain text, not on .${packed[1].toLowerCase()} files. Nothing was changed. ${PACKED[packed[1].toLowerCase().replace('xlsm', 'xlsx')]}` }
   const full = level(ctx, exec.agent.session) === 'full'
   // In Ask the app asks before every change. The same question from the model would mean two answers for one step.

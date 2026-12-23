@@ -322,6 +322,7 @@ function asAsked() {
     const crew = 'edit crew.docx in place: change 14 days to 21 days and add a row with the site Harbour East and the lead Ines Vogt'
     const word = (test) => `from docx import Document\nd=Document("crew.docx")\nfor p in d.paragraphs:\n    p.text = p.text.replace("14 days", "21 days")\nfor t in d.tables:\n    if ${test} in t.rows[0].cells[0].text:\n        r = t.add_row()\n        r.cells[0].text = "Harbour East"\n        r.cells[1].text = "Ines Vogt"\nd.save("crew.docx")\nprint("Done.")`
     const skipped = step('crew.docx', crew, word('"Site | Lead"')); ok(/does not hold "Harbour East", "Ines Vogt"/.test(skipped), skipped)
+    const joined = 'from docx import Document\nd=Document("crew.docx")\nfor p in d.paragraphs:\n    if "Site | Lead" in p.text:\n        d.add_paragraph("Harbour East | Ines Vogt")\nd.save("crew.docx")'; since++; const one = step('crew.docx', crew, joined); ok(/does not hold "Harbour East \| Ines Vogt"/.test(one) && /with edit on this file/.test(one), one); since++
     const right = step('crew.docx', crew, word('"Site"')); ok(!right, right)
     const again = step('crew.docx', crew, word('"Site"')); ok(/holds "Harbour East" 2 times/.test(again) && again.includes('crew.docx.bak'), again)
     const fresh = step('crew.docx', crew, word('"Site"').replace('Document("crew.docx")', `Document(open(r"${at('crew.docx.bak')}","rb"))`)); ok(!fresh, fresh)

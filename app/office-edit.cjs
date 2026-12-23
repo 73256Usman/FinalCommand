@@ -1,0 +1,29 @@
+'use strict'
+// "edit" and "write" for Word, Excel and PowerPoint. The reader shows such a file as text, so a model changes it as text.
+// The change is carried over to the real file, with its look, charts, formulas and pictures left as they are.
+const fs = require('node:fs'), path = require('node:path'), { execFile } = require('node:child_process')
+const root = path.resolve(__dirname, '..'), KIND = /\.(?:docx|docm|xlsx|xlsm|pptx|pptm)$/i
+const exists = (file) => { try { return fs.statSync(file).isFile() } catch { return false } }
+const takes = (file) => KIND.test(file) && exists(file)
+const OTHER = { x: 'If it cannot be done with edit, use run_python with openpyxl and set only the cells that change.', d: 'If it cannot be done with edit, use run_python with python-docx.', p: 'If it cannot be done with edit, use run_python with python-pptx.' }
+const few = (list, n) => list.slice(0, n).join('; ') + (list.length > n ? `; and ${list.length - n} more` : '')
+const python = (job, signal) => new Promise((resolve, reject) => {
+  const child = execFile(path.join(root, 'runtime', 'python', process.platform === 'win32' ? 'python.exe' : 'python3'), ['-I', '-B', path.join(root, 'app', 'office_edit.py')], { windowsHide: true, timeout: 60000, maxBuffer: 256 * 1024 ** 2, signal, env: { ...process.env, PYTHONUTF8: '1' } }, (e, out) => {
+    try { resolve(JSON.parse(out)) } catch { reject(e || Error('The file could not be changed. Nothing was changed.')) }
+  })
+  child.stdin.on('error', () => {})
+  child.stdin.end(JSON.stringify(job))
+})
+// job: { old, new, all } or { content }. Gives the text before and after, and what was done.
+async function apply(file, job, signal) {
+  const home = process.env.DSH_HOME || path.join(root, 'data', 'harness'), docs = require('./document-search.cjs')
+  const done = await python({ path: path.resolve(file), cache: path.join(home, 'cache', 'documents'), ...job }, signal)
+  if (done.error) throw Error(`${done.error} ${OTHER[/\.(.)[^.]*$/.exec(file)[1].toLowerCase()]}`)
+  if (/\.xls[xm]$/i.test(file)) await require('./sheet-results.cjs').fill(path.resolve(file), signal)
+  const after = docs.whole((await docs.parts(file, signal)).list)
+  const kept = done.kept?.length ? `\nKept as formulas, because their numbers come from other cells: ${few(done.kept, 6)}. To replace one, give a new formula that begins with =.` : ''
+  return { before: done.before + '\n', after, note: `\nDone in the real file, everything else in it stayed as it was: ${few(done.said, 12)}.${kept}${after.length < 3000 ? `\nIt holds now:\n${after.trim()}` : ''}` }
+}
+// How to go on from the copy that was kept before a script spoiled the file.
+const again = (kept, file) => `Put the kept original back with run_python: import shutil; shutil.copyfile(r"${kept}", r"${path.basename(file)}"). Then make every change of the request with edit on ${path.basename(file)}, line by line as read shows it. Formulas and totals move along by themselves`
+module.exports = { takes, apply, again, KIND }

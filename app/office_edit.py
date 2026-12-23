@@ -1,0 +1,786 @@
+"""Changes a Word, Excel or PowerPoint file by its text, the way a plain text file is changed.
+
+The reader shows such a file as lines. A model that wants to change something sends back the lines as they should be.
+Here the difference between both texts is carried over to the file itself: only the parts that changed are touched, and
+everything else (look, charts, pictures, macros, other sheets) stays byte for byte as it was. When a row of a sheet is
+added or taken out, the formulas, charts, names and ranges of the whole workbook move along.
+"""
+import copy
+import difflib
+import json
+import os
+import posixpath
+import re
+import sys
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import document_search as reader  # noqa: E402
+from lxml import etree  # noqa: E402
+
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+SPACE = "{http://www.w3.org/XML/1998/namespace}space"
+MARK = re.compile(r"^\[((?:sheet|slide) .+|text)\]$")
+
+
+class No(Exception):
+    """Why nothing was changed."""
+
+
+def local(e):
+    return etree.QName(e).localname if isinstance(e.tag, str) else ""
+
+
+def flat(s):
+    return re.sub(r"\s+", " ", s).strip()
+
+
+class Package:
+    """The parts of the file. A part that was not opened is written back exactly as it was."""
+
+    def __init__(self, path):
+        self.path = path
+        with zipfile.ZipFile(path) as z:
+            self.items = [(i, z.read(i.filename)) for i in z.infolist()]
+        self.names = {i.filename: n for n, (i, _) in enumerate(self.items)}
+        self.trees, self.gone = {}, set()
+
+    def raw(self, name):
+        return self.items[self.names[name]][1]
+
+    def tree(self, name):
+        if name not in self.trees:
+            self.trees[name] = etree.fromstring(self.raw(name), etree.XMLParser(resolve_entities=False, huge_tree=True))
+        return self.trees[name]
+
+    def rels(self, name):
+        """[(id, kind, part)] of one part."""
+        at = posixpath.join(posixpath.dirname(name), "_rels", posixpath.basename(name) + ".rels")
+        if at not in self.names:
+            return []
+        return [(r.get("Id"), r.get("Type", "").rsplit("/", 1)[-1], posixpath.normpath(posixpath.join(posixpath.dirname(name), r.get("Target"))) if not r.get("Target").startswith("/") else r.get("Target")[1:]) for r in self.tree(at) if r.get("TargetMode") != "External"]
+
+    def save(self):
+        kept = f"{self.path}.{os.getpid()}.tmp"
+        try:
+            with zipfile.ZipFile(kept, "w", zipfile.ZIP_DEFLATED) as z:
+                for info, data in self.items:
+                    if info.filename in self.gone:
+                        continue
+                    tree = self.trees.get(info.filename)
+                    z.writestr(info, data if tree is None else etree.tostring(tree, xml_declaration=True, encoding="UTF-8", standalone=True))
+            os.replace(kept, self.path)
+        except PermissionError:
+            raise No(f"{os.path.basename(self.path)} is open in another program, so it cannot be saved. Nothing was changed. Ask the person to close it there.")
+        finally:
+            if os.path.exists(kept):
+                os.remove(kept)
+
+
+# ---------------------------------------------------------------- which line became which
+
+
+def alike(a, b):
+    a, b = re.sub(r"^#+ ", "", a), re.sub(r"^#+ ", "", b)
+    first = lambda s: s.split(" | ")[0].strip().lower()
+    if " | " in a + b and first(a) and first(a) == first(b):
+        return 1.0
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def pairs(old, new):
+    """[(place in old or None, place in new or None)] in order. A line that only changed keeps its partner."""
+    out = []
+    for kind, a, b, c, d in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if kind == "equal":
+            out += zip(range(a, b), range(c, d))
+        elif b - a == d - c:
+            out += zip(range(a, b), range(c, d))
+        elif (b - a) * (d - c) > 40000:
+            raise No("Too many lines changed at once. Change one part after the other.")
+        else:
+            n, m = b - a, d - c
+            best = [[0.0] * (m + 1) for _ in range(n + 1)]
+            like = [[alike(old[a + i], new[c + j]) for j in range(m)] for i in range(n)]
+            for i in range(n - 1, -1, -1):
+                for j in range(m - 1, -1, -1):
+                    best[i][j] = max(best[i + 1][j], best[i][j + 1], best[i + 1][j + 1] + like[i][j] if like[i][j] >= 0.45 else 0)
+            i = j = 0
+            while i < n or j < m:
+                if i < n and j < m and like[i][j] >= 0.45 and best[i][j] == best[i + 1][j + 1] + like[i][j]:
+                    out.append((a + i, c + j))
+                    i, j = i + 1, j + 1
+                elif j < m and (i == n or best[i][j] == best[i][j + 1]):
+                    out.append((None, c + j))
+                    j += 1
+                else:
+                    out.append((a + i, None))
+                    i += 1
+    return out
+
+
+def split(text):
+    """{part of the document: its lines}. Notes of the reader itself are no content."""
+    out, at = {}, "text"
+    for line in text.replace("\r\n", "\n").split("\n"):
+        m = MARK.match(line.strip())
+        if m:
+            at = m[1]
+            out.setdefault(at, [])
+        elif line.strip() and not re.match(r"\s*\[(?:This is the text taken out of|Careful: these sheets)|\s*formulas: [A-Z]+\d+ =", line):
+            out.setdefault(at, []).append(line.strip())
+    return out
+
+
+def bare(line):
+    return flat(re.sub(r"^\s*(?:\d+: )?row \d+: ", "", line)).lower()
+
+
+def replaced(text, old, new, every):
+    """The text with old replaced. Small slips in the old text (line numbers, spaces) do not matter while the place is clear."""
+    old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
+    count = text.count(old)
+    if count > 1 and not every:
+        lines = [x for x in text.split("\n") if old.split("\n")[0] in x][:5]
+        raise No(f"old_string stands {count} times in it. Nothing was changed. Give the whole line, or a line more before it, so that only one place fits. It stands in: " + " // ".join(lines))
+    if count:
+        return text.replace(old, new)
+    lines, want = text.split("\n"), [bare(x) for x in re.split(r"\n| / ", old) if x.strip()]
+    shown = [i for i, x in enumerate(lines) if x.strip()]
+    found = [n for n in range(len(shown) - len(want) + 1) if want and all(bare(lines[shown[n + k]]) == w for k, w in enumerate(want))]
+    if len(found) == 1 or (found and every):
+        put = [x for x in re.split(r"\n| / ", new)] if "\n" not in old and " / " in old else new.split("\n")
+        for n in reversed(found):
+            lines[shown[n] : shown[n + len(want) - 1] + 1] = put
+        return "\n".join(lines)
+    near = difflib.get_close_matches(want[0] if want else "", [bare(x) for x in lines if x.strip()], 3, 0.5)
+    raise No("old_string does not stand in it. Nothing was changed. " + ("The closest lines are: " + " // ".join(x for x in lines if bare(x) in near)[:600] if near else "Read the file again and copy the line as it is shown."))
+
+
+# ---------------------------------------------------------------- Word and PowerPoint
+
+
+class Words:
+    """Every paragraph and every table row of the document, beside the line that the reader shows for it."""
+
+    def __init__(self, pack, slides):
+        self.pack, self.slides, self.p = pack, slides, (A if slides else W) + "p"
+        self.t, self.r = (A + "t", A + "r") if slides else (W + "t", W + "r")
+
+    def rows_of(self, root):
+        if self.slides:
+            return list(root.iter(self.p))
+        out = []
+
+        def walk(e):
+            for c in e:
+                if c.tag == W + "tr":
+                    out.append(c)
+                elif c.tag == self.p:
+                    out.append(c)
+                elif isinstance(c.tag, str):
+                    walk(c)
+
+        walk(root)
+        return out
+
+    def nodes(self, e):
+        """[(element, text)]. An element that is no text itself, such as a tab, counts as one space."""
+        out = []
+        for c in e.iter():
+            if c.tag == self.t:
+                out.append((c, c.text or ""))
+            elif not self.slides and c.tag in (W + "tab", W + "br") and local(c.getparent()) == "r":
+                out.append((c, " "))
+            elif c.tag in (W + "delText", W + "instrText"):
+                out.append((None, c.text or ""))
+        return out
+
+    def said(self, e):
+        if e.tag == W + "tr":
+            return " | ".join(self.cell(c) for c in e.iterfind(W + "tc"))
+        return "".join(t for _, t in self.nodes(e))
+
+    def cell(self, c):
+        return flat(" ".join(self.said(p) for p in c.iter(self.p)))
+
+    def beside(self, lines, root):
+        rows = [e for e in self.rows_of(root) if self.said(e).strip()]
+        clean = [flat(re.sub(r"^#+ ", "", x)) for x in lines]
+        out = [None] * len(lines)
+        for a, b, n in difflib.SequenceMatcher(None, clean, [flat(self.said(e)) for e in rows], autojunk=False).get_matching_blocks():
+            out[a : a + n] = rows[b : b + n]
+        return out
+
+    def rewrite(self, paragraphs, new):
+        """Puts a new text into place word by word, so that bold words and links around it keep their look."""
+        nodes = []
+        for i, p in enumerate(paragraphs):
+            nodes += ([(None, " ")] if i else []) + self.nodes(p)
+        raw = "".join(t for _, t in nodes)
+        cut = lambda s: re.findall(r"\s+|\w+|[^\w\s]", s)
+        start, body = len(raw) - len(raw.lstrip()), raw.strip()
+        a, b = cut(body), cut(new.strip())
+        same = lambda x: [" " if not t.strip() else t for t in x]
+        if not any(e is not None and e.tag == self.t for e, _ in nodes):
+            self.fill(paragraphs[0], new.strip())
+            return
+        at = [start]
+        for t in a:
+            at.append(at[-1] + len(t))
+        values = {id(e): t for e, t in nodes if e is not None}
+        ops = [o for o in difflib.SequenceMatcher(None, same(a), same(b), autojunk=False).get_opcodes() if o[0] != "equal"]
+        for _, i, j, k, m in reversed(ops):
+            lo, hi, put, pos, done = at[i], at[j], "".join(b[k:m]), 0, False
+            touched = []
+            for e, t in nodes:
+                end = pos + len(t)
+                if pos < hi and end > lo:
+                    if e is None and t.strip():
+                        raise No("This paragraph holds tracked changes or a field, so its text cannot be changed this way.")
+                    touched.append((e, max(lo - pos, 0), min(hi - pos, len(t))))
+                pos = end
+            texts = [x for x in touched if x[0] is not None and x[0].tag == self.t]
+            if put and not texts:
+                pos = 0
+                for e, t in nodes:
+                    if e is not None and e.tag == self.t and pos <= lo <= pos + len(t):
+                        texts = [(e, lo - pos, lo - pos)]
+                        break
+                    pos += len(t)
+                if not texts:
+                    raise No("The place for the new words could not be found in this paragraph.")
+            for e, x, y in touched:
+                if e is not None and e.tag != self.t and hi > lo:
+                    e.getparent().remove(e)
+            for n, (e, x, y) in enumerate(texts):
+                now = values[id(e)]
+                values[id(e)] = now[:x] + (put if n == 0 and not done else "") + now[y:]
+                done = True
+        for e, _ in nodes:
+            if e is not None and e.tag == self.t and (e.text or "") != values[id(e)]:
+                e.text = values[id(e)]
+                if not self.slides:
+                    e.set(SPACE, "preserve")
+
+    def fill(self, p, text):
+        """One text for a whole paragraph, in the look of its first words."""
+        runs = [r for r in p.iter(self.r)]
+        keep = next((r for r in runs if r.find(self.t) is not None), None)
+        look = None if keep is None else keep.find((A if self.slides else W) + "rPr")
+        for c in list(p):
+            if local(c) not in ("pPr", "endParaRPr"):
+                p.remove(c)
+        run = etree.Element(self.r)
+        if look is not None:
+            run.append(copy.deepcopy(look))
+        t = etree.SubElement(run, self.t)
+        t.text = text
+        if not self.slides:
+            t.set(SPACE, "preserve")
+        end = p.find(A + "endParaRPr")
+        p.insert(p.index(end), run) if end is not None else p.append(run)
+
+    def change(self, e, old, new):
+        if e is None:
+            raise No(f'The line "{old[:80]}" stands in a part that cannot be changed this way (a note, a comment, a text box or a field).')
+        new = re.sub(r"^#+ ", "", re.sub(r"\*\*(.+?)\*\*", r"\1", new))
+        if e.tag != W + "tr":
+            return self.rewrite([e], new)
+        cells, parts = list(e.iterfind(W + "tc")), [x.strip() for x in new.strip().strip("|").split("|")] if " | " in new else [new.strip()]
+        if len(parts) != len(cells):
+            raise No(f'The table row "{old[:80]}" has {len(cells)} cells and the new line has {len(parts)}. Keep the number of cells, divided by " | ".')
+        for c, now in zip(cells, parts):
+            if self.cell(c) != flat(now):
+                self.rewrite([p for p in c.iter(self.p)], now)
+
+    def add(self, line, before, after, levels):
+        """A new line behind the element 'before', or ahead of 'after' where nothing stands before it."""
+        text, depth = re.sub(r"^#+ ", "", re.sub(r"\*\*(.+?)\*\*", r"\1", line)), len(re.match(r"#*", line)[0])
+        cells = [x.strip() for x in line.strip().strip("|").split("|")] if " | " in line else []
+        rows = [e for e in (before, after) if e is not None and e.tag == W + "tr" and len(e.findall(W + "tc")) == len(cells)]
+        if cells and rows:
+            # The look comes from a row of the body, not from the row with the names.
+            body = [r for r in rows[0].getparent().iterfind(W + "tr") if len(r.findall(W + "tc")) == len(cells)]
+            at = rows[0]
+            model = at if at is not body[0] or len(body) == 1 else body[1]
+            row = copy.deepcopy(model)
+            for x in list(row.iter(W + "tblHeader")):
+                x.getparent().remove(x)
+            for c, value in zip(row.iterfind(W + "tc"), cells):
+                ps = c.findall(self.p)
+                for extra in ps[1:]:
+                    c.remove(extra)
+                self.fill(ps[0], value)
+            at.addnext(row) if at is before else at.addprevious(row)
+            return row
+        if cells and not self.slides:
+            raise No(f'There is no table row with {len(cells)} cells beside the new line "{line[:80]}". Put it directly under a row of its table and keep the same number of cells.')
+        near = [e for e in (before, after) if e is not None]
+        if not near:
+            raise No("There is no place for the new line. Put it beside a line that exists.")
+        whole = lambda e: e.getparent() if e.tag == W + "tr" else e
+        same = next((e for e, d in levels if d == depth and e.tag == self.p), None)
+        style = next((e for e in near if e.tag == self.p and not depth and dict((id(x), d) for x, d in levels).get(id(e)) == 0), None)
+        model = style if style is not None else same
+        p = copy.deepcopy(model) if model is not None else etree.Element(self.p)
+        for x in list(p.iter(W + "sectPr")):
+            x.getparent().remove(x)
+        if model is None and depth and not self.slides:
+            etree.SubElement(etree.SubElement(p, W + "pPr"), W + "pStyle").set(W + "val", f"Heading{depth}")
+        self.fill(p, text)
+        for name in list(p.attrib):
+            if local_name(name) in ("paraId", "textId"):
+                del p.attrib[name]
+        whole(before).addnext(p) if before is not None else whole(after).addprevious(p)
+        return p
+
+    def drop(self, e, line):
+        if e is None or any(local(x) in ("sectPr", "drawing", "pict", "object") for x in e.iter()):
+            raise No(f'The line "{line[:80]}" cannot be taken out this way, because a picture or the page layout hangs on it.')
+        up = e.getparent()
+        if e.tag == W + "tr" and len(up.findall(W + "tr")) == 1:
+            up.getparent().remove(up)
+        elif len(up.findall(e.tag)) == 1 and local(up) in ("tc", "txBody"):
+            for t in e.iter(self.t):
+                t.text = ""
+        else:
+            up.remove(e)
+
+
+def local_name(name):
+    return name.rsplit("}", 1)[-1]
+
+
+def edit_words(pack, was, now, slides):
+    doc, said = Words(pack, slides), []
+    for part, lines in was.items():
+        new = now.get(part)
+        if new is None or new == lines:
+            continue
+        if slides:
+            names = sorted((int(m[1]), n) for n in pack.names if (m := re.fullmatch(r"ppt/slides/slide(\d+)\.xml", n)))
+            roots = [pack.tree(n) for i, n in names if f"slide {i}" == part]
+        else:
+            roots = [pack.tree(n) for n in pack.names if re.fullmatch(r"word/(?:document|header\d*|footer\d*)\.xml", n)]
+        beside = [None] * len(lines)
+        for root in roots:
+            for i, e in enumerate(doc.beside(lines, root)):
+                if e is not None and beside[i] is None:
+                    beside[i] = e
+        levels = [(e, len(re.match(r"#*(?= )|", lines[i])[0])) for i, e in enumerate(beside) if e is not None]
+        steps, last = pairs(lines, new), None
+        # Old elements stay in place until the end, so that every new line finds its neighbour.
+        drops = []
+        for n, (i, j) in enumerate(steps):
+            if i is None:
+                follow = next((beside[x] for x, _ in steps[n + 1 :] if x is not None and beside[x] is not None), None)
+                last = doc.add(new[j], last, follow, levels)
+                said.append(f'added "{new[j][:80]}"')
+            elif j is None:
+                drops.append((beside[i], lines[i]))
+                last = beside[i] if beside[i] is not None else last
+                said.append(f'took out "{lines[i][:80]}"')
+            else:
+                if lines[i] != new[j]:
+                    doc.change(beside[i], lines[i], new[j])
+                    said.append(f'"{lines[i][:70]}" is now "{new[j][:70]}"')
+                last = beside[i] if beside[i] is not None else last
+        for e, line in drops:
+            doc.drop(e, line)
+    return said
+
+
+# ---------------------------------------------------------------- Excel
+
+REF = re.compile(r"(?<![\w.!$'\"\]])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([A-Z]{1,3})(\$?)(\d+)(?::(\$?)([A-Z]{1,3})(\$?)(\d+))?(?![\w(.!])")
+LINES = re.compile(r"(?<![\w.!$'\"\]:])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)(\d+):(\$?)(\d+)(?![\w(.!:])")
+
+
+def number(letters):
+    n = 0
+    for c in letters:
+        n = n * 26 + ord(c) - 64
+    return n
+
+
+def letter(n):
+    return (letter((n - 1) // 26) if n > 26 else "") + chr(65 + (n - 1) % 26)
+
+
+class Shift:
+    """A row more or a row less at one place of one sheet, for every reference in the workbook."""
+
+    def __init__(self, sheet, row, by):
+        self.sheet, self.row, self.by, self.grown, self.broken = sheet, row, by, 0, False
+
+    def ends(self, lo, hi, grow):
+        if self.by > 0:
+            more = grow and hi == self.row - 1
+            self.grown += more
+            return lo + (lo >= self.row), hi + (hi >= self.row or more)
+        if lo == hi == self.row:
+            self.broken = True
+            return None
+        return lo - (lo > self.row), hi - (hi >= self.row)
+
+    def text(self, formula, own="", grow=lambda lo, hi: False):
+        mine = lambda s: (s[:-1].strip("'").replace("''", "'") if s else own).lower() == self.sheet.lower()
+
+        def cell(m):
+            if not mine(m[1]):
+                return m[0]
+            lo, hi = int(m[5]), int(m[9] or m[5])
+            to = self.ends(lo, hi, bool(m[9]) and grow(lo, hi))
+            if not to:
+                return "#REF!"
+            return f"{m[1] or ''}{m[2]}{m[3]}{m[4]}{to[0]}" + (f":{m[6]}{m[7]}{m[8]}{to[1]}" if m[9] else "")
+
+        def rows(m):
+            if not mine(m[1]):
+                return m[0]
+            to = self.ends(int(m[3]), int(m[5]), False)
+            return "#REF!" if not to else f"{m[1] or ''}{m[2]}{to[0]}:{m[4]}{to[1]}"
+
+        # A text inside a formula is no reference.
+        return "".join(x if x.startswith('"') else LINES.sub(rows, REF.sub(cell, x)) for x in re.split(r'("(?:[^"]|"")*")', formula))
+
+
+class Book:
+    def __init__(self, pack):
+        import openpyxl
+
+        self.pack, self.said = pack, []
+        self.main = next(p for _, kind, p in Package.rels(pack, "") if kind == "officeDocument") if "_rels/.rels" in pack.names else "xl/workbook.xml"
+        parts = {i: p for i, _, p in pack.rels(self.main)}
+        self.sheets = {s.get("name"): parts[s.get(R + "id")] for s in pack.tree(self.main).iter(S + "sheet") if "worksheets/" in parts.get(s.get(R + "id"), "")}
+        self.values, own = {}, reader.formulas(pack.path)
+        book = openpyxl.load_workbook(pack.path, read_only=True, data_only=True)
+        try:
+            for s in book.worksheets:
+                rows, sums = [], own.get(s.title, {})
+                for n, r in enumerate(s.iter_rows(), 1):
+                    cells = {i: (str(sums.get((n, i), "") if c.value is None else c.value), getattr(c, "is_date", False)) for i, c in enumerate(r, 1) if c.value is not None or (n, i) in sums}
+                    if cells:
+                        rows.append((n, cells))
+                    if len(rows) >= 20000 or n >= 300000:
+                        break
+                self.values[s.title] = rows
+        finally:
+            book.close()
+
+    def cells(self, sheet):
+        return {(int(r.get("r")), number(re.match(r"[A-Z]+", c.get("r"))[0])): c for r in self.pack.tree(self.sheets[sheet]).iter(S + "row") for c in r.iterfind(S + "c")}
+
+    def plain_formulas(self):
+        """Formulas that lean on a neighbour are written out, so that each one can move alone."""
+        from openpyxl.formula.translate import Translator
+
+        for part in self.sheets.values():
+            heads = {}
+            for f in self.pack.tree(part).iter(S + "f"):
+                if f.get("t") != "shared":
+                    continue
+                at = f.getparent().get("r")
+                if f.text:
+                    heads[f.get("si")] = (f.text, at)
+                elif f.get("si") in heads:
+                    text, origin = heads[f.get("si")]
+                    f.text = Translator("=" + text, origin).translate_formula(at)[1:]
+                for name in ("t", "si", "ref"):
+                    f.attrib.pop(name, None)
+
+    def put(self, c, text, like=None):
+        """like: what stands in the same column: number, date or text."""
+        text = text.strip()
+        for x in list(c):
+            c.remove(x)
+        c.attrib.pop("t", None)
+        c.attrib.pop("cm", None)
+        plain = re.sub(r"^[$€£]\s?|(?<=\d),(?=\d{3}(?!\d))", "", text)
+        if text.startswith("=") and len(text) > 1:
+            etree.SubElement(c, S + "f").text = text[1:]
+            return
+        if like == "date" and (m := re.fullmatch(r"(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d)(?::(\d\d))?)?", text)):
+            import datetime
+
+            from openpyxl.utils.datetime import to_excel
+
+            etree.SubElement(c, S + "v").text = repr(to_excel(datetime.datetime(*[int(x or 0) for x in m.groups()]))).removesuffix(".0")
+            return
+        if like != "text" and re.fullmatch(r"-?(?:0|[1-9]\d{0,14})(?:\.\d+)?|-?\.\d+", plain if like == "number" else text):
+            etree.SubElement(c, S + "v").text = plain
+        elif like == "number" and re.fullmatch(r"-?\d+(?:\.\d+)?\s?%", text):
+            etree.SubElement(c, S + "v").text = repr(round(float(text.rstrip("% ")) / 100, 12))
+        elif text in ("TRUE", "FALSE", "True", "False"):
+            c.set("t", "b")
+            etree.SubElement(c, S + "v").text = str(int(text.upper() == "TRUE"))
+        elif text:
+            c.set("t", "inlineStr")
+            t = etree.SubElement(etree.SubElement(c, S + "is"), S + "t")
+            t.text = text
+            t.set(SPACE, "preserve")
+
+    def kind(self, c, date=False):
+        if c is None:
+            return None
+        if date:
+            return "date"
+        if c.find(S + "f") is not None:
+            return "formula"
+        return "text" if c.get("t") in ("s", "inlineStr", "str") else "number" if c.find(S + "v") is not None else None
+
+    def cell(self, sheet, row, col):
+        """The cell at this place, made where there is none yet."""
+        data = self.pack.tree(self.sheets[sheet]).find(S + "sheetData")
+        line = next((r for r in data if int(r.get("r")) == row), None)
+        if line is None:
+            line = etree.Element(S + "row", r=str(row))
+            data.insert(next((i for i, r in enumerate(data) if int(r.get("r")) > row), len(data)), line)
+        at = lambda c: number(re.match(r"[A-Z]+", c.get("r"))[0])
+        found = next((c for c in line if at(c) == col), None)
+        if found is None:
+            found = etree.Element(S + "c", r=f"{letter(col)}{row}")
+            line.insert(next((i for i, c in enumerate(line) if at(c) > col), len(line)), found)
+            line.attrib.pop("spans", None)
+        return found
+
+    def move(self, sheet, row, by, amounts=()):
+        """Makes room for a row, or closes the gap of one that was taken out."""
+        move = Shift(sheet, row, by)
+        for name, part in self.sheets.items():
+            tree, own = self.pack.tree(part), name.lower() == sheet.lower()
+            for f in tree.iter(S + "f"):
+                if not f.text:
+                    continue
+                at = int(re.search(r"\d+", f.getparent().get("r"))[0])
+                if own and by < 0 and at == row:
+                    continue
+                before, col = f.text, re.match(r"[A-Z]+", f.getparent().get("r"))[0]
+                # A sum that ends right above the new row is meant to hold it. One in or above that row is a running sum.
+                grow = lambda lo, hi: not own or at >= row
+                f.text = move.text(f.text, name, grow)
+                if move.broken:
+                    raise No(f'The formula ={before} in {col}{at} on the sheet "{name}" uses row {row}, which would be gone. Nothing was changed. Change that formula first or keep the row.')
+                if move.grown:
+                    self.said.append(f'{col}{at + (own and at >= row)}{"" if own else f" on {name}"} ={before} is now ={f.text}')
+                    move.grown = 0
+            for e in tree.iter():
+                tag = local(e)
+                if own and e.tag not in (S + "c", S + "row", S + "f"):
+                    for a in ("ref", "sqref", "activeCell"):
+                        if e.get(a):
+                            got = [move.text(x, name, lambda lo, hi: a == "sqref" and hi > lo and tag != "selection") for x in e.get(a).split()]
+                            got = [x for x in got if x != "#REF!"]
+                            if got:
+                                e.set(a, " ".join(got))
+                            elif tag in ("mergeCell", "hyperlink", "conditionalFormatting", "dataValidation"):
+                                e.set("gone", "1")
+                if tag in ("formula", "formula1", "formula2") or (tag in ("f", "sqref") and e.tag != S + "f"):
+                    if e.text:
+                        e.text = move.text(e.text, name, lambda lo, hi: hi > lo)
+            for e in [x for x in tree.iter() if x.get("gone")]:
+                e.getparent().remove(e)
+            if not own:
+                continue
+            data = tree.find(S + "sheetData")
+            for r in list(data):
+                n = int(r.get("r"))
+                if by < 0 and n == row:
+                    data.remove(r)
+                elif n >= row:
+                    r.set("r", str(n + by))
+                    for c in r.iterfind(S + "c"):
+                        c.set("r", re.match(r"[A-Z]+", c.get("r"))[0] + str(n + by))
+            for _, kind, p in self.pack.rels(part):
+                if p not in self.pack.names:
+                    continue
+                if kind == "table":
+                    for e in self.pack.tree(p).iter():
+                        if e.get("ref"):
+                            e.set("ref", move.text(e.get("ref"), name, lambda lo, hi: hi > lo))
+                elif kind in ("comments", "threadedComment"):
+                    for e in self.pack.tree(p).iter():
+                        if e.get("ref"):
+                            e.set("ref", move.text(e.get("ref"), name))
+                elif kind == "drawing":
+                    for e in self.pack.tree(p).iter():
+                        if local(e) == "row" and e.text and int(e.text) >= row - 1:
+                            e.text = str(max(int(e.text) + by, 0))
+        move.grown = 0
+        for p in self.pack.names:
+            if re.search(r"/charts/[^/]+\.xml$", p):
+                for e in self.pack.tree(p).iter():
+                    if local(e) == "f" and e.text and (now := move.text(e.text, "", lambda lo, hi: hi > lo)) != e.text:
+                        e.text = now
+                        for x in list(e.getparent()):
+                            if local(x).endswith("Cache"):
+                                e.getparent().remove(x)
+            elif re.search(r"/pivotCache/pivotCacheDefinition\d*\.xml$", p):
+                for e in self.pack.tree(p).iter():
+                    if local(e) == "worksheetSource" and (e.get("sheet") or "").lower() == sheet.lower() and e.get("ref"):
+                        e.set("ref", move.text(e.get("ref"), sheet, lambda lo, hi: hi > lo))
+        if move.grown:
+            self.said.append("the chart now holds the new row too")
+        for e in self.pack.tree(self.main).iter(S + "definedName"):
+            if e.text:
+                e.text = move.text(e.text, "", lambda lo, hi: hi > lo)
+
+    def change(self, sheet, row, cells, new, head):
+        parts, cols, kept = new, sorted(cells), []
+        shown = [cells[c][0] for c in cols]
+        if len(parts) != len(cols):
+            if len(parts) > len(cols) and parts[: len(cols) - 1] == shown[:-1] and all(p for p in parts):
+                cols += [c for c in range(cols[-1] + 1, cols[-1] + 1 + len(parts) - len(cols))]
+            elif len(parts) == len(head):
+                cols = list(head)
+            else:
+                raise No(f'Row {row} on the sheet "{sheet}" has {len(cells)} filled cells ({" | ".join(shown)[:120]}) and the new line has {len(parts)}. Keep one value per cell, divided by " | ".')
+        there = self.cells(sheet)
+        for col, value in zip(cols, parts):
+            was, date = cells.get(col, ("", False))
+            if flat(value) == flat(was):
+                continue
+            at, c = f"{letter(col)}{row}", there.get((row, col))
+            f = c.find(S + "f") if c is not None else None
+            if f is not None and not value.startswith("="):
+                kept.append(f"{at} ={f.text}")
+                continue
+            if c is None:
+                c = self.cell(sheet, row, col)
+            like = self.kind(c, date)
+            # Text that looks like a number stays text, such as an article number.
+            self.put(c, value, None if like == "formula" or like == "text" and not re.fullmatch(r"[\d.,-]+", was) else like)
+            self.said.append(f"{at} {was or '(empty)'} is now {value or '(empty)'}")
+        return kept
+
+    def add(self, sheet, row, new, prev, follow, head):
+        """prev and follow: the rows around it as they stand now, (number, cells) or None."""
+        numeric = lambda x: x and any(self.kind(there.get((x[0], c)), d) in ("number", "date", "formula") for c, (_, d) in x[1].items())
+        there = self.cells(sheet)
+        total = lambda x: x and re.match(r"(?:grand |sub)?\s*-?\s*(?:total|sum)\b", next(iter(x[1].values()))[0], re.I)
+        near = [x for x in (prev, follow) if x]
+        model = next((x for x in near if numeric(x) and not total(x)), next((x for x in near if len(x[1]) == len(new)), near[0] if near else None))
+        cols = sorted(model[1]) if model else []
+        if len(cols) != len(new):
+            cols = list(head) if len(head) == len(new) else cols[: len(new)] if len(new) < len(cols) else list(range(cols[0] if cols else 1, (cols[0] if cols else 1) + len(new)))
+        looks = {}
+        if model:
+            line = next(r for r in self.pack.tree(self.sheets[sheet]).iter(S + "row") if int(r.get("r")) == model[0])
+            looks = {number(re.match(r"[A-Z]+", c.get("r"))[0]): (c.get("s"), self.kind(c, model[1].get(number(re.match(r"[A-Z]+", c.get("r"))[0]), ("", False))[1]), c.findtext(S + "f")) for c in line.iterfind(S + "c")}
+        self.move(sheet, row, 1)
+        from openpyxl.formula.translate import Translator
+
+        shown, source = [], model and model[0] + (model[0] >= row)
+        for col, value in zip(cols, new):
+            style, like, f = looks.get(col, (None, None, None))
+            # A column that is worked out in the rows around it is worked out here too.
+            if f and like == "formula" and not value.startswith("=") and re.search(rf"\$?[A-Z]{{1,3}}\$?{model[0]}\b", f):
+                value = Translator("=" + Shift(sheet, row, 1).text(f, sheet), f"{letter(col)}{source}").translate_formula(f"{letter(col)}{row}")
+            if value.strip():
+                self.put(self.cell(sheet, row, col), value, None if like in ("formula", "text") else like)
+            shown.append(value)
+        for col, (style, _, _) in looks.items():
+            if style:
+                self.cell(sheet, row, col).set("s", style)
+        self.said.append(f"row {row} is new: {' | '.join(shown)}")
+        return {c: (v, False) for c, v in zip(cols, new) if v.strip()}
+
+    def finish(self):
+        # Old results are no longer true. They are worked out anew.
+        for part in self.sheets.values():
+            for f in self.pack.tree(part).iter(S + "f"):
+                c = f.getparent()
+                for v in c.findall(S + "v"):
+                    c.remove(v)
+                c.attrib.pop("t", None)
+            for e in self.pack.tree(part).iter(S + "dimension"):
+                e.getparent().remove(e)
+                break
+        main = self.pack.tree(self.main)
+        calc = main.find(S + "calcPr")
+        if calc is not None:
+            calc.set("fullCalcOnLoad", "1")
+        chain = next((p for _, kind, p in self.pack.rels(self.main) if kind == "calcChain"), None)
+        if chain:
+            self.pack.gone.add(chain)
+            for name, key in (("[Content_Types].xml", "PartName"), (posixpath.join(posixpath.dirname(self.main), "_rels", posixpath.basename(self.main) + ".rels"), "Target")):
+                tree = self.pack.tree(name)
+                for e in list(tree):
+                    if (e.get(key) or "").endswith("calcChain.xml"):
+                        tree.remove(e)
+
+
+def edit_book(pack, was, now):
+    book, kept = Book(pack), []
+    book.plain_formulas()
+    cut = lambda line: [x.strip() for x in re.split(r"(?:^|(?<=\s))\|(?=\s|$)", re.sub(r"^\s*row \d+:\s*", "", line).strip())]
+    for part, lines in was.items():
+        new, name = now.get(part), part.removeprefix("sheet ")
+        if new is None or [cut(x) for x in new] == [cut(x) for x in lines]:
+            continue
+        rows = book.values.get(name, [])
+        if name not in book.sheets or len(rows) != len(lines):
+            raise No(f'The sheet "{name}" cannot be changed this way.')
+        head = sorted(max((r[1] for r in rows[:5]), key=len, default={}))
+        steps, off, last = pairs([" | ".join(cut(x)) for x in lines], [" | ".join(cut(x)) for x in new]), 0, None
+        for n, (i, j) in enumerate(steps):
+            if i is None:
+                ahead = next((rows[x] for x, _ in steps[n + 1 :] if x is not None), None)
+                ahead = ahead and (ahead[0] + off, ahead[1])
+                at = last[0] + 1 if last else ahead[0] if ahead else 1
+                last = (at, book.add(name, at, cut(new[j]), last, ahead, head))
+                off += 1
+                continue
+            row, cells = rows[i][0] + off, rows[i][1]
+            if j is None:
+                book.move(name, row, -1)
+                book.said.append(f"row {row} is gone: {' | '.join(v for v, _ in cells.values())[:100]}")
+                off -= 1
+                continue
+            if cut(lines[i]) != cut(new[j]):
+                kept += book.change(name, row, cells, cut(new[j]), head)
+            last = (row, cells)
+    if kept and not book.said:
+        raise No(f"{', '.join(kept[:4])} {'are formulas' if len(kept) > 1 else 'is a formula'}, so the number comes from the cells it uses. Nothing was changed. Change those cells, or give a new formula that begins with =.")
+    book.finish()
+    return book.said, [k for k in kept]
+
+
+def run(job):
+    path, ext = job["path"], os.path.splitext(job["path"])[1].lower()
+    book = ext in (".xlsx", ".xlsm")
+    parts = reader.text(path, job["cache"])
+    text = "\n\n".join(("" if place == "text" else f"[{place}]\n") + body.replace("\r\n", "\n").strip() for place, body in parts)
+    now = job["content"] if "content" in job else replaced(text, job["old"], job["new"], job.get("all"))
+    a, b = split(text), split(now)
+    if "content" in job:
+        size, left = sum(map(len, a.values())), sum(1 for k, v in a.items() for i, j in pairs(v, b.get(k, v)) if i is not None and j is not None)
+        if "text" in b and "text" not in a or left < size * 0.5:
+            raise No("The new content is another text than the one in the file, and most of the file would be lost. Nothing was changed. To change single places use edit with the lines as read shows them.")
+    extra = [k for k in b if k not in a and k != "text"]
+    if extra:
+        raise No(f"There is no {extra[0]} in the file. Nothing was changed. A new {extra[0].split()[0]} is added with run_python ({'openpyxl' if book else 'python-pptx'}).")
+    if a == b:
+        raise No("Both texts are the same for this file. Nothing was changed.")
+    pack = Package(path)
+    said, kept = edit_book(pack, a, b) if book else (edit_words(pack, a, b, ext in (".pptx", ".pptm")), [])
+    if not said:
+        raise No("Nothing in the file would change. Nothing was changed.")
+    pack.save()
+    return {"before": text, "said": said, "kept": kept}
+
+
+if __name__ == "__main__":
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        out = run(json.load(sys.stdin))
+    except No as e:
+        out = {"error": str(e)}
+    except Exception as e:
+        out = {"error": f"The file could not be changed this way ({type(e).__name__}: {str(e)[:200]}). Nothing was changed."}
+    print(json.dumps(out))

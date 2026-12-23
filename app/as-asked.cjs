@@ -36,7 +36,8 @@ function note(file, code, asked, since) {
   if (jobs.size > 100) jobs.delete(jobs.keys().next().value)
   const want = squash(asked), again = !/\.bak\b/i.test(code) && ADDS.test(code)
   if (/\.bak\b/i.test(code)) for (const k of job.puts.keys()) job.puts.set(k, 0)
-  for (const s of written(code)) if (want.includes(squash(s))) job.puts.set(s, (job.puts.get(s) || 0) + (again || !job.puts.has(s) ? 1 : 0))
+  // "Dana Ortiz | Counsel" holds two things that the request names.
+  for (const s of written(code)) if (s.split(/\s*\|\s*/).every((x) => want.includes(squash(x)))) job.puts.set(s, (job.puts.get(s) || 0) + (again || !job.puts.has(s) ? 1 : 0))
 }
 // Files of an earlier request are not measured by it any more.
 function begin(since) {
@@ -44,14 +45,13 @@ function begin(since) {
 }
 const numbers = (s) => (String(s).replace(/(?<=\d),(?=\d{3}(?!\d))/g, '').match(/\d+(?:\.\d+)?/g) || []).map(Number)
 const FROM = /\b(?:chang|updat|rais|lower|increas|reduc|correct|set|replac|mov|adjust|cut|bump|edit)\w*\b[^!?\n;]{0,140}?\bfrom\s+[^\w\s]{0,2}(\d[\d,]*(?:\.\d+)?)(?:\s?%|\s+[a-z]+){0,2}\s+to\s+[^\w\s]{0,2}(\d[\d,]*(?:\.\d+)?)/gi
-const start = (kept) => (/\.docx/i.test(kept.kind) ? `doc = Document(open(r"${kept.path}", "rb"))` : /\.pptx/i.test(kept.kind) ? `prs = Presentation(open(r"${kept.path}", "rb"))` : `wb = openpyxl.load_workbook(open(r"${kept.path}", "rb"))`)
 function faults(file, asked = '') {
   const job = jobs.get(key(file)), copy = job && require('./local-tools.cjs').keptBefore(file, job.since), kept = copy ? { path: copy, kind: path.extname(file) } : null
   if (!job) return []
   const out = [], raw = text(file), now = squash(raw), before = text(kept), was = squash(before), want = squash(job.asked)
-  const back = kept ? ` Start again from the kept original in one script: ${start(kept)}, make every change of the request there and save it under the real name` : ''
-  const gone = [...job.puts.keys()].filter((s) => !now.includes(squash(s)))
-  if (gone.length) out.push(`does not hold ${gone.slice(0, 5).map((s) => `"${s.slice(0, 60)}"`).join(', ')}, although the script was to write ${gone.length > 1 ? 'them' : 'it'}. The line was skipped: a condition was never true or a loop found nothing. Print what the condition compares with (for a table every cell of its first row, cell by cell), then write ${gone.length > 1 ? 'them' : 'it'}`)
+  const back = kept ? ` ${require('./office-edit.cjs').again(kept.path, file)}` : ''
+  const gone = [...job.puts.keys()].filter((s) => s.split(/\s*\|\s*/).some((x) => !now.includes(squash(x))))
+  if (gone.length) out.push(`does not hold ${gone.slice(0, 5).map((s) => `"${s.slice(0, 60)}"`).join(', ')}, although the script was to write ${gone.length > 1 ? 'them' : 'it'}. The line was skipped: a condition was never true or a loop found nothing. Put ${gone.length > 1 ? 'them' : 'it'} in with edit on this file: old_string is the line before the new one as read shows it, new_string is that line and the new line below it`)
   const twice = [...job.puts].filter(([s, n]) => n > 1 && times(want, squash(s)) === 1 && times(now, squash(s)) - times(was, squash(s)) > 1).map(([s]) => s)
   if (twice.length) out.push(`holds "${twice[0].slice(0, 60)}" ${times(now, squash(twice[0]))} times, because the script that adds it ran again on a file it had changed already.${back}`)
   if (kept) {

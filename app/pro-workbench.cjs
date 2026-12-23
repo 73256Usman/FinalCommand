@@ -210,7 +210,7 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   else if (['slides', 'pptx', 'deck', 'build_pptx', 'create_slides'].includes(action)) action = 'build_slides'
   else if (['plan', 'planner', 'todo', 'tasks', 'checklist'].includes(action)) action = 'plan_tracker'
   // Writing is something else than reading. Quietly reading instead would look like success.
-  else if (/write|edit|creat|updat|append|save|delet|replac|modif|fill/.test(action) && !KNOWN.has(action)) return { error: `doc_analytics has no action "${action}", so nothing was written. For a new Word or PDF file write the text as .md and use convert_doc. For .xlsx use build_spreadsheet, for .pptx build_slides. To change an existing .docx, .xlsx or .pptx use run_python with python-docx, openpyxl or python-pptx: open the file, change it, save it. That keeps its formulas, sheets and design.` }
+  else if (/write|edit|creat|updat|append|save|delet|replac|modif|fill/.test(action) && !KNOWN.has(action)) return { error: `doc_analytics has no action "${action}", so nothing was written. For a new Word or PDF file write the text as .md and use convert_doc. For .xlsx use build_spreadsheet, for .pptx build_slides. To change an existing .docx, .xlsx or .pptx use edit on it with the lines as read shows them. That keeps its formulas, sheets and design.` }
   else if (['merge', 'combine', 'join', 'merge_pdf', 'pdf_merge'].includes(action)) action = 'convert_doc'
   // A model that names a parameter as the action means the action that has this parameter.
   else if (!KNOWN.has(action) && args.file && (require('./document-search.cjs').OPENS.test(String(args.file)) || /\.(?:png|jpe?g|webp|bmp|tiff?|md|txt)$/i.test(String(args.file))) && !args.query && !args.to) action = 'extract_doc'

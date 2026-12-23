@@ -1,0 +1,117 @@
+'use strict'
+// Word, Excel and PowerPoint files changed by their text: what was asked for is there, and nothing else moved.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict'), { execFileSync } = require('node:child_process')
+const root = path.resolve(__dirname, '..'), dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-office-')), at = (f) => path.join(dir, f)
+process.env.DSH_HOME = at('home')
+const office = require('../app/office-edit.cjs'), docs = require('../app/document-search.cjs')
+const py = (code) => execFileSync(path.join(root, 'runtime', 'python', process.platform === 'win32' ? 'python.exe' : 'python3'), ['-B', '-c', code], { cwd: dir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } })
+let checks = 0
+const ok = (v, why) => { checks++; assert.ok(v, why) }, is = (a, b, why) => { checks++; assert.deepEqual(a, b, why) }
+const edit = (f, old, now, all) => office.apply(at(f), { old, new: now, all })
+const no = async (f, job, want) => { const was = fs.readFileSync(at(f)); await assert.rejects(office.apply(at(f), job), (e) => { assert.match(e.message, want); return true }); checks++; ok(was.equals(fs.readFileSync(at(f))), f + ' stayed as it was') }
+const line = async (f, sheet, start) => docs.whole((await docs.parts(at(f))).list).split(`[sheet ${sheet}]`)[1].split('\n').find((x) => x.includes(': ' + start))
+const cells = (f, sheet) => JSON.parse(py(`import openpyxl,json; w=openpyxl.load_workbook("${f}"); print(json.dumps([[str(c) if c is not None and not isinstance(c,(int,float,str)) else c for c in r] for r in w["${sheet}"].iter_rows(values_only=True)]))`))
+
+async function sheets() {
+  py(`import openpyxl
+from openpyxl.chart import BarChart, Reference
+from openpyxl.styles import Font, PatternFill
+from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.formatting.rule import CellIsRule
+from openpyxl.workbook.defined_name import DefinedName
+w=openpyxl.Workbook(); o=w.active; o.title="Overview"
+for r in (["Part","Cost"],["Works","=Works!B5"],["Plant","='Plant hire'!C4"],["All","=SUM(B2:B3)"]): o.append(r)
+s=w.create_sheet("Works")
+for r in (["Item","Cost","Share","Running"],["Walls",300000,"=B2/B$5","=SUM(B$2:B2)"],["Roofing",210000,"=B3/B$5","=SUM(B$2:B3)"],["Doors",40000,"=B4/B$5","=SUM(B$2:B4)"],["Total","=SUM(B2:B4)"],[None],["Note","row 5 holds the total"]): s.append(r)
+s["B3"].font=Font(bold=True); s["B4"].number_format="#,##0"; s["B4"].fill=PatternFill("solid",fgColor="FFFF00"); s.merge_cells("B7:C7")
+c=BarChart(); c.add_data(Reference(s,min_col=2,min_row=1,max_row=4),titles_from_data=True); c.set_categories(Reference(s,min_col=1,min_row=2,max_row=4)); s.add_chart(c,"F9")
+v=DataValidation(type="whole",operator="greaterThan",formula1="0"); v.add("B2:B4"); s.add_data_validation(v)
+s.conditional_formatting.add("B2:B4",CellIsRule(operator="greaterThan",formula=["$B$5/2"],font=Font(color="FF0000")))
+w.defined_names["AllCosts"]=DefinedName("AllCosts",attr_text="Works!$B$2:$B$4")
+p=w.create_sheet("Plant hire")
+for r in (["Item","Days","Cost"],["Pumps",3,90000],["Crane",5,"=B3*1000"],["Total",None,"=SUM(C2:C3)"]): p.append(r)
+import datetime; d=w.create_sheet("Dates"); d.append(["Step","When","Code"]); d.append(["Start",datetime.date(2026,3,1),"007"]); d["B2"].number_format="yyyy-mm-dd"
+w.save("budget.xlsx")`)
+  const text = docs.whole((await docs.parts(at('budget.xlsx'))).list)
+  ok(/row 5: Total \| =SUM\(B2:B4\)/.test(text) && /formulas: B2 =Works!B5/.test(text), text)
+  fs.copyFileSync(at('budget.xlsx'), at('whole.xlsx')); fs.copyFileSync(at('budget.xlsx'), at('first.xlsx'))
+  // One line changed and one added, with the lines as they are shown.
+  const r = await edit('budget.xlsx', 'row 3: Roofing | 210000', 'row 3: Roofing | 236000')
+  ok(/B3 210000 is now 236000/.test(r.note), r.note)
+  const add = await edit('budget.xlsx', /row 5: Total \|.*/.exec(r.after)[0], 'row 5: Insulation | 18000\nrow 6: Total')
+    .catch((e) => e)
+  ok(/filled cells|formula/.test(add.message || add.note), 'a cell that went missing is told: ' + (add.message || add.note))
+  const door = await line('budget.xlsx', 'Works', 'Doors'), b = await edit('budget.xlsx', door, door + '\nInsulation | 18000')
+  const works = cells('budget.xlsx', 'Works')
+  is(works.slice(0, 6).map((x) => x.slice(0, 2)), [['Item', 'Cost'], ['Walls', 300000], ['Roofing', 236000], ['Doors', 40000], ['Insulation', 18000], ['Total', '=SUM(B2:B5)']], b.note)
+  is(works.map((x) => x[2]).slice(1, 4), ['=B2/B$6', '=B3/B$6', '=B4/B$6']); is(works.map((x) => x[3]).slice(1, 4), ['=SUM(B$2:B2)', '=SUM(B$2:B3)', '=SUM(B$2:B4)'], 'a running sum stays one')
+  is(cells('budget.xlsx', 'Overview').map((x) => x[1]), ['Cost', '=Works!B6', "='Plant hire'!C4", '=SUM(B2:B3)'], 'another sheet follows')
+  ok(/B5 =SUM\(B2:B4\) is now =SUM\(B2:B5\)|B6 =SUM\(B2:B4\) is now =SUM\(B2:B5\)/.test(b.note) && /Total \| 594000/.test(b.after), b.note)
+  const kept = JSON.parse(py(`import openpyxl,json,zipfile,re
+w=openpyxl.load_workbook("budget.xlsx"); s=w["Works"]; z=zipfile.ZipFile("budget.xlsx")
+print(json.dumps(dict(bold=s["B3"].font.b,like=s["B5"].number_format,fill=s["B5"].fill.fgColor.rgb,merged=str(s.merged_cells.ranges[0] if isinstance(s.merged_cells.ranges,list) else list(s.merged_cells.ranges)[0]),check=str(s.data_validations.dataValidation[0].sqref),cf=[str(x.sqref) for x in s.conditional_formatting],cff=[x.rules[0].formula for x in s.conditional_formatting],name=w.defined_names["AllCosts"].attr_text,chart=re.findall(r"<(?:c:)?f>([^<]*)",z.read("xl/charts/chart1.xml").decode()),place=re.findall(r"<(?:xdr:)?row>(\\d+)",z.read("xl/drawings/drawing1.xml").decode())[0],bad=z.testzip())))`))
+  is(kept, { bold: true, like: '#,##0', fill: '00FFFF00', merged: 'B8:C8', check: 'B2:B5', cf: ['B2:B5'], cff: [['$B$6/2']], name: 'Works!$B$2:$B$5', chart: ["'Works'!B1", "'Works'!$A$2:$A$5", "'Works'!$B$2:$B$5"], place: '9', bad: null })
+  // The whole text sent back, renumbered or not, with a number in place of a formula.
+  const one = text.replace('Roofing | 210000', 'Roofing | 236000').replace(/row 5: Total \| =SUM\(B2:B4\)/, 'row 5: Insulation | 18000\nrow 6: Total | 594000'), w = await office.apply(at('whole.xlsx'), { content: one })
+  is(cells('whole.xlsx', 'Works').slice(2, 6).map((x) => x.slice(0, 2)), [['Roofing', 236000], ['Doors', 40000], ['Insulation', 18000], ['Total', '=SUM(B2:B5)']], w.note); ok(/Kept as formulas.*=SUM/.test(w.note), w.note)
+  // A calculated column goes on in a new row, a date stays a date, a code stays a text.
+  const p = await edit('first.xlsx', /row 3: Crane.*/.exec(text)[0], (x) => x).catch(() => 0); ok(!p, 'no text to put in')
+  const crane = /row 3: Crane.*/.exec(text)[0]; await edit('first.xlsx', crane, crane + '\nLift | 2 | 1')
+  is(cells('first.xlsx', 'Plant hire').slice(2), [['Crane', 5, '=B3*1000'], ['Lift', 2, '=B4*1000'], ['Total', null, '=SUM(C2:C4)']])
+  const day = /row 2: Start.*/.exec(text)[0]; await edit('first.xlsx', day, day + '\nEnd | 2026-04-15 | 008'); is(cells('first.xlsx', 'Dates')[2], ['End', '2026-04-15 00:00:00', '008'])
+  // A row taken out, and one that a formula needs.
+  await edit('first.xlsx', (await line('first.xlsx', 'Works', 'Doors')) + '\n', ''); is(cells('first.xlsx', 'Works')[3].slice(0, 2), ['Total', '=SUM(B2:B3)'])
+  await no('first.xlsx', { old: (await line('first.xlsx', 'Works', 'Total')) + '\n', new: '' }, /uses row 4, which would be gone/)
+  await no('first.xlsx', { old: 'Walls | 300000 |', new: 'Walls | 300000 | 5 | 6 | 7 | 8 |' }, /one value per cell/); await no('first.xlsx', { old: 'Total', new: 'Sum' }, /stands \d+ times/); await no('first.xlsx', { old: 'Windows | 5', new: 'Windows | 6' }, /does not stand in it/)
+  await no('first.xlsx', { content: '# Something else\n\nA new text.' }, /most of the file would be lost|another text/); await no('first.xlsx', { content: text + '\n[sheet New]\nrow 1: a | b\n' }, /no sheet New/)
+  const formula = await edit('first.xlsx', 'Walls | 300000', 'Walls | =100*3'); ok(cells('first.xlsx', 'Works')[1][1] === '=100*3' && /Walls \| 300/.test(formula.after), formula.note)
+}
+// A sum over the rows above is a total, whatever it is called. Without one the note still comes.
+function totals() {
+  py(`import openpyxl
+for name,last in (("all",["All","=SUM(B2:B4)"]),("without",None),("beside",None)):
+    w=openpyxl.Workbook(); s=w.active; s.append(["Part","Cost","Twice"]); [s.append(["p%d"%i,i*10,"=SUM(B%d:B%d)"%(i+1,i+1) if name=="beside" else i]) for i in (1,2,3)]
+    if last: s.append(last+["=SUM(C2:C4)"])
+    w.save(name+".xlsx")`)
+  const { grids } = require('../app/defects.cjs'), { lacking } = require('../app/sheet-sums.cjs'), of = (f) => lacking(grids(at(f))[0].rows, 'any')
+  ok(!of('all.xlsx'), 'All is a total'); ok(of('without.xlsx')?.row === 5, 'one is missing'); ok(of('beside.xlsx'), 'a sum of another column is no total')
+}
+async function words() {
+  py(`import docx
+d=docx.Document(); d.add_heading("Terms",1); d.add_heading("Notice",2); p=d.add_paragraph("Either side may end this with "); p.add_run("30 days").bold=True; p.add_run(" notice in writing."); d.add_paragraph("First point",style="List Bullet"); d.add_paragraph("Second point",style="List Bullet"); d.add_heading("Contacts",2)
+t=d.add_table(2,2); t.style="Table Grid"; [setattr(t.cell(i,j),"text",x) for i,r in enumerate([["Name","Role"],["Lee Park","Buyer"]]) for j,x in enumerate(r)]
+t.cell(1,1).paragraphs[0].runs[0].italic=True; d.sections[0].header.paragraphs[0].text="Draft 1"; d.save("terms.docx")`)
+  fs.copyFileSync(at('terms.docx'), at('full.docx'))
+  const a = await edit('terms.docx', 'with 30 days notice', 'with 45 days notice'), b = await edit('terms.docx', 'Lee Park | Buyer', 'Lee Park | Buyer\nDana Ortiz | Counsel')
+  await edit('terms.docx', 'Second point', 'Second point\nThird point'); await edit('terms.docx', '# Contacts', '# Payment\nPay within 14 days.\n## Contacts'.replace('# Payment', '# Payment')).catch(() => {})
+  await edit('terms.docx', 'Draft 1', 'Draft 2')
+  const look = JSON.parse(py(`import docx,json; d=docx.Document("terms.docx"); print(json.dumps(dict(runs=[[r.text,bool(r.bold)] for p in d.paragraphs if "Either" in p.text for r in p.runs],rows=[[c.text for c in r.cells] for r in d.tables[0].rows],italic=bool(d.tables[0].cell(2,1).paragraphs[0].runs[0].italic),list=[p.text for p in d.paragraphs if p.style.name=="List Bullet"],heads=[[p.text,p.style.name] for p in d.paragraphs if p.style.name.startswith("Heading")],pay=[p.style.name for p in d.paragraphs if p.text.startswith("Pay within")],top=d.sections[0].header.paragraphs[0].text)))`))
+  is(look.runs, [['Either side may end this with ', false], ['45 days', true], [' notice in writing.', false]], a.note); is(look.rows, [['Name', 'Role'], ['Lee Park', 'Buyer'], ['Dana Ortiz', 'Counsel']], b.note)
+  ok(look.italic && look.top === 'Draft 2', 'the look of the row above'); is(look.list, ['First point', 'Second point', 'Third point']); ok(look.heads.some(([t, s]) => t === 'Payment' && /Heading/.test(s)) && look.pay.length === 1 && !/Heading/.test(look.pay[0]), JSON.stringify(look))
+  // The whole document sent back with changes, and what cannot be done.
+  const text = docs.whole((await docs.parts(at('full.docx'))).list), w = await office.apply(at('full.docx'), { content: text.replace('First point\n', '').replace('Buyer', 'Head of buying') }); ok(/took out "First point"/.test(w.note) && /Lee Park \| Head of buying/.test(w.after) && !/First point/.test(w.after), w.note)
+  await no('full.docx', { old: 'Lee Park | Head of buying', new: 'Lee Park | Head | of buying' }, /has 2 cells/); await no('full.docx', { old: 'Second point', new: 'Second point' }, /same/); await no('full.docx', { content: 'Only this.' }, /most of the file would be lost/)
+}
+async function slides() {
+  py(`from pptx import Presentation
+p=Presentation(); s=p.slides.add_slide(p.slide_layouts[1]); s.shapes.title.text="Plan"; f=s.placeholders[1].text_frame; f.text="Cost 5 M"; f.add_paragraph().text="Start in May"; f.paragraphs[0].runs[0].font.bold=True
+q=p.slides.add_slide(p.slide_layouts[1]); q.shapes.title.text="Risks"; q.placeholders[1].text_frame.text="Rain"; p.save("deck.pptx")`)
+  await edit('deck.pptx', 'Cost 5 M', 'Cost 6 M'); const r = await edit('deck.pptx', 'Rain', 'Rain\nLate steel')
+  is(JSON.parse(py('from pptx import Presentation\nimport json; p=Presentation("deck.pptx"); print(json.dumps([[x.text for sh in s.shapes for x in sh.text_frame.paragraphs] for s in p.slides]+[p.slides[0].placeholders[1].text_frame.paragraphs[0].runs[0].font.bold]))')), [['Plan', 'Cost 6 M', 'Start in May'], ['Risks', 'Rain', 'Late steel'], true], r.note)
+  await no('deck.pptx', { content: docs.whole((await docs.parts(at('deck.pptx'))).list) + '\n[slide 3]\nMore\n' }, /no slide 3/)
+}
+// Who may do it, and what is left to other tools.
+function rules() {
+  const access = require('../app/file-access.cjs'), key = process.env.FINALCOMMAND_KEY; process.env.FINALCOMMAND_KEY = 'x'
+  fs.writeFileSync(at('a.pdf'), '%PDF-1.4'); fs.writeFileSync(at('x.docx'), 'PK')
+  const ask = (level, name, args) => access.gate({ get: () => ({ current: () => level }) }, { name, arguments: args, agent: { session: { id: 's', header: { cwd: dir } } } }, { kind: 'allow' })
+  try {
+    ok(ask('full-files', 'edit', { file_path: 'x.docx', old_string: 'a', new_string: 'b' }).kind === 'allow', 'full access'); ok(ask('ask', 'edit', { file_path: 'x.docx', old_string: 'a', new_string: 'b' }).kind === 'ask', 'asks first')
+    ok(/only saves plain text/.test(ask('full-files', 'write', { file_path: 'new.docx', content: 'a' }).reason), 'a new one is made another way'); ok(/not on \.pdf/.test(ask('full-files', 'edit', { file_path: 'a.pdf', old_string: 'a', new_string: 'b' }).reason), 'no PDF')
+  } finally { if (key === undefined) delete process.env.FINALCOMMAND_KEY; else process.env.FINALCOMMAND_KEY = key }
+}
+;(async () => {
+  try { rules(); totals(); const all = await Promise.allSettled([sheets(), words(), slides()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
+  console.log(`Office edits: ${checks} checks ${process.exitCode ? 'done, with faults' : 'passed'}.`)
+  process.exit(process.exitCode || 0)
+})().catch((e) => { console.error(e); process.exit(1) })

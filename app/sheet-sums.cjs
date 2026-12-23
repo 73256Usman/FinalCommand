@@ -137,6 +137,8 @@ function products(rows) {
 function lacking(rows, want) {
   const at = open(rows), last = Math.max(0, ...rows.keys())
   if (!want || !at.top || [...rows.keys()].some((r) => at.label(r)) || (want === 'each' && [...rows.get(at.top).values()].some((o) => /total|sum/i.test(o.v)))) return null
+  // A row that adds up the rows above it is the total, whatever it is called.
+  if ([...rows].some(([r, row]) => [...row].some(([c, o]) => [...String(o.x || '').matchAll(/\bSUM\(\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)\)/gi)].some((m) => m[1].toUpperCase() === letter(c) && m[1].toUpperCase() === m[3].toUpperCase() && +m[4] < r && +m[2] <= at.top + 1 && +m[4] >= r - 2)))) return null
   const body = [...rows.keys()].filter((r) => r > at.top), cols = []
   if (body.length < 2 || body.length !== last - at.top) return null
   for (const [c, o] of rows.get(at.top)) if (o.v && (!UNIT.test(o.v) || PART.test(o.v)) && body.filter((r) => at.number(at.cell(c, r))).length >= Math.max(2, body.length * 0.6) && at.number(at.cell(c, last))) cols.push(c)
