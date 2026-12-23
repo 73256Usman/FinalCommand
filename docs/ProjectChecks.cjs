@@ -36,6 +36,12 @@ async function main() {
   assert.equal(forced([user, ...step('write', { file_path: 'sum.py', content: '' })]), undefined, 'a script that only calculates')
   const tired = {}; for (let i = 0; i < 3; i++) forced(wrote, tired); assert.equal(forced(wrote, tired), undefined)
   pass('what was built and never looked at is started, also after a change, and a plain script is not')
+  put('todo/list.html', '<h1>List</h1>'); put('todo/other.html', '<h1>Other</h1>')
+  const both = [...tools, { function: { name: 'web_browser' } }], page = (m) => whole.start({ messages: m, folder: home, turn: {}, tools: both })?.choices[0].message.tool_calls[0].function
+  const one1 = [user, ...step('write', { file_path: 'todo/list.html', content: '' })], tried = [...one1, ...step('web_browser', { action: 'check', url: 'todo/list.html' }, 'List\nhttp://localhost:4310/list.html')]
+  assert.deepEqual([page(one1).name, JSON.parse(page(one1).arguments)], ['web_browser', { action: 'check', url: 'todo/list.html' }])
+  assert.equal(page(tried), undefined); assert.equal(page([...tried, ...step('edit', { file_path: 'todo/list.html', old_string: 'a', new_string: 'b' })]).name, 'web_browser')
+  pass('one page is tried out itself, once, and again only after a change')
 
   let shown = ''
   const judge = (states) => ({ json: async (_, r) => { shown = r.messages[1].content; return { choices: [{ message: { content: JSON.stringify(Object.fromEntries(states.map((s, i) => [i + 1, { where: 'server.js', state: s }]))) } }] } } })

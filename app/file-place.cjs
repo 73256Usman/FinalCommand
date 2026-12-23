@@ -32,4 +32,14 @@ function place(folder, file, since = 0) {
 const there = (folder, file, since) => fs.existsSync(place(folder, file, since))
 // Every file of that name in the project.
 const all = (folder, name) => (names(folder).get(name.toLowerCase()) || []).filter((f) => { try { return fs.statSync(f).isFile() } catch { return false } })
-module.exports = { place, there, all }
+// Files whose name shares a word with a missing one: "report-final.html" and "Final report v2.docx".
+function alike(folder, name) {
+  const parts = (s) => new Set(s.toLowerCase().replace(/\.[a-z]\w{1,4}$/, '').match(/\p{L}{3,}|\d{2,}/gu) || []), want = parts(name), rows = []
+  for (const list of names(folder).values()) for (const f of list) {
+    const same = [...parts(path.basename(f))].filter((w) => want.has(w)).length
+    if (same) rows.push([same, f])
+  }
+  const best = Math.max(0, ...rows.map((r) => r[0]))
+  return rows.filter((r) => r[0] === best && fs.statSync(r[1], { throwIfNoEntry: false })?.isFile()).map((r) => path.relative(folder, r[1]).replaceAll('\\', '/')).slice(0, 5)
+}
+module.exports = { place, there, all, alike }

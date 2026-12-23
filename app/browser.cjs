@@ -1,6 +1,6 @@
 'use strict'
 const { local } = require('./web-way.cjs')
-const orders = require('./page-orders.cjs'), { ranked, within, totals } = require('./extremes.cjs')
+const ownFile = require('./own-file.cjs'), orders = require('./page-orders.cjs'), { ranked, within, totals } = require('./extremes.cjs')
 // What sticks out on the right of a small screen, widest first.
 const WIDE = `(() => { const w = document.documentElement.clientWidth, all = [...document.body.querySelectorAll('*')].map((e) => ({ e, r: e.getBoundingClientRect() })).filter((x) => x.r.width && x.r.right > w + 2 && getComputedStyle(x.e).position !== 'fixed'), top = all.filter((x) => !all.some((y) => y.e !== x.e && y.e.contains(x.e))).sort((a, b) => b.r.right - a.r.right).slice(0, 4); return top.length ? 'Too wide for this screen (' + w + ' px), so the page scrolls sideways: ' + top.map((x) => '<' + x.e.tagName.toLowerCase() + (x.e.id ? '#' + x.e.id : x.e.classList.length ? '.' + x.e.classList[0] : '') + '> ' + Math.round(x.r.width) + ' px' + (x.e.getAttribute('style') ? ' with style ' + x.e.getAttribute('style').slice(0, 80) : '') + (x.e.textContent.trim() ? ' "' + x.e.textContent.trim().replace(/\\s+/g, ' ').slice(0, 40) + '"' : '')).join('; ') : 'Nothing is wider than the screen.' })()`
 // The browser beside the chat. The person and the model use the same tabs, so everything the model
@@ -20,7 +20,7 @@ function address(raw) {
   else if (!/^[a-z][a-z\d+.-]*:/i.test(s) || /^[\w.-]+\.[a-z]{2,}:\d+/i.test(s)) s = 'https://' + s
   let u
   try { u = new URL(s) } catch { throw Error('That is not a web address. Use one like https://example.com, or search with research_web first.') }
-  if (!/^https?:$/.test(u.protocol)) throw Error('Only web pages (http and https) open in the browser. Use the file tools for files on this PC.')
+  if (!/^https?:$/.test(u.protocol)) throw Error('Only web pages (http and https) and files of this PC open in the browser.')
   if (u.username || u.password) throw Error('Leave the user name and password out of the address. The person signs in on the page.')
   return u
 }
@@ -34,8 +34,9 @@ function typed(raw) {
 const siteOf = (u) => { try { return new URL(u).host } catch { return '' } }
 class Browser {
   // own(): addresses of FinalCommand itself, which no page and no model may open.
-  constructor({ View, partition, changed = () => {}, own = () => [], downloads, askDownload = async () => true, note = () => {} }) {
-    Object.assign(this, { View, partition, changed, own, downloads, askDownload, note })
+  constructor({ View, partition, changed = () => {}, own = () => [], downloads, askDownload = async () => true, note = () => {}, serve }) {
+    // serve(file, folder, rest): shows a file of this PC and gives its address.
+    Object.assign(this, { View, partition, changed, own, downloads, askDownload, note, serve })
     this.tabs = []
     this.active = null
     this.count = 0
@@ -151,6 +152,8 @@ class Browser {
     this.changed()
   }
   go(raw, id = this.active) {
+    const mine = this.serve && ownFile.open(raw, '')
+    if (mine) return this.serve(mine.file, '', mine.rest).then((url) => this.go(url, id))
     const u = typed(raw)
     if (this.blocked(u)) throw Error('FinalCommand itself does not open in its browser.')
     const t = this.tab(id) || this.open()
@@ -245,6 +248,9 @@ class Browser {
     let p
     try {
       p = await this.run(t, 'fcPage.read()')
+      // A picture, sound or film has no text to wait for.
+      const kind = p.lines.length ? '' : /^(image|audio|video)\//.exec(await t.view.webContents.executeJavaScript('document.contentType').catch(() => ''))?.[1]
+      if (kind) return `The ${{ image: 'picture', audio: 'sound file', video: 'film' }[kind]} is open in the browser panel now, so the person can see it there. It has no text to read.\n${t.view.webContents.getURL()}`
       // Some sites show nothing at first and fill the page a few seconds later.
       for (let i = 0; i < 12 && !p.lines.length; i++) {
         await new Promise((r) => setTimeout(r, 500))
@@ -517,7 +523,10 @@ class Browser {
     this.changed()
     try {
       if (action === 'open' || (action === 'check' && args.url)) {
-        const u = address(args.url)
+        const mine = this.serve && ownFile.open(args.url, folder)
+        if (mine && !mine.own && !full) await ask('Open this file in the browser?', mine.file, 'Open')
+        const u = mine ? new URL(await this.serve(mine.file, mine.own ? folder : '', mine.rest)) : address(args.url)
+        if (mine) sites.add(u.host)
         if (this.blocked(u)) throw Error('FinalCommand itself does not open in its browser.')
         await permit(u)
         const t = args.new_tab || !this.current ? this.open() : this.current

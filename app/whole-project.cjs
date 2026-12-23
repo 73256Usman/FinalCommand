@@ -72,12 +72,12 @@ function made(messages, folder) {
   const start = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   const calls = messages.slice(start + 1).flatMap((m) => m.tool_calls || []), said = new Map(messages.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))
   const files = new Map()
-  let ran = -1, looked = -1, app = ''
+  let ran = -1, looked = -1, tried = -1, app = ''
   calls.forEach((c, i) => {
     const name = c.function?.name, input = parse(c.function?.arguments), out = said.get(c.id)
     if (out === undefined || /^\s*Error\b/i.test(out)) return
     if (name === 'run_app' && !input.stop) { ran = looked = i; app = path.resolve(folder, String(input.folder || '.')) }
-    if (name === 'web_browser' && /localhost|127\.0\.0\.1/.test(out)) looked = i
+    if (name === 'web_browser' && /localhost|127\.0\.0\.1/.test(out)) { looked = i; if (input.action === 'check') tried = i }
     const wrote = name === 'write' || name === 'edit' ? [String(input.file_path || '')] : name === 'run_python' ? [...out.matchAll(/"(?:created|changed) ([^"(]+?)(?: \(|")/g)].map((m) => m[1]) : []
     for (const f of wrote) if (WEB.test(f) && !SKIP.test(f)) files.set(path.resolve(folder, f), i)
   })
@@ -93,14 +93,21 @@ function made(messages, folder) {
     }
   }
   // A script that only calculates is nothing to look at.
-  return { app: best, files, ran, looked, last: Math.max(-1, ...files.values()), shown: app }
+  return { app: best, files, ran, looked, tried, last: Math.max(-1, ...files.values()), shown: app }
 }
 // The app starts what was built itself. A result that nobody has started is not finished.
 function start({ messages, folder, turn, tools }) {
   if (!tools?.some((t) => t.function?.name === 'run_app') || (turn.startedApp || 0) >= 3) return null
   const m = made(messages, folder)
   if (!m.app || (m.ran >= 0 && m.last <= m.looked)) return null
+  // One plain page among others: that very page is shown, not the first one of the folder.
+  const pages = [...m.files.keys()].filter((f) => /\.html?$/i.test(f) && fs.existsSync(f))
+  const plain = !m.app.how.command && pages.length === 1 && tools.some((t) => t.function?.name === 'web_browser')
+  // Tried out since the last change. Once is enough.
+  if (plain && m.last <= m.tried) return null
   turn.startedApp = (turn.startedApp || 0) + 1
+  if (plain)
+    return { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: '', tool_calls: [{ id: 'call_' + crypto.randomUUID().replaceAll('-', ''), type: 'function', function: { name: 'web_browser', arguments: JSON.stringify({ action: 'check', url: path.relative(folder, pages[0]).replaceAll('\\', '/') }) } }] } }] }
   return { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: '', tool_calls: [{ id: 'call_' + crypto.randomUUID().replaceAll('-', ''), type: 'function', function: { name: 'run_app', arguments: JSON.stringify({ folder: path.relative(folder, m.app.folder).replaceAll('\\', '/') || '.' }) } }] } }] }
 }
 // All code of the project, the pages and programs first.

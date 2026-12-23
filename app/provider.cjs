@@ -1318,6 +1318,11 @@ class Bridge {
             !lookup &&
             body.tools?.some((t) => ['run_python', 'write', 'edit'].includes(t.function?.name))
               ? async (proseText) => {
+                  const page = !liveTurn?.pageSaved && current() && activeFolder && harnessIntel.shownPage(stepQuestion, proseText, body.tools, (f) => require('node:fs').existsSync(require('node:path').join(activeFolder, f)))
+                  if (page) {
+                    if (liveTurn) liveTurn.pageSaved = true
+                    return { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'call_' + require('node:crypto').randomUUID().replaceAll('-', ''), type: 'function', function: { name: 'write', arguments: JSON.stringify(page) } }] } }] }
+                  }
                   // A script shown in chat with its supposed output was never run. Saving that output would save a guess.
                   const wantRun = harnessIntel.unrunScript(stepQuestion, proseText, body.tools)
                   const wantWrite = !wantRun && harnessIntel.needsFileWrite(stepQuestion, proseText, body.tools)

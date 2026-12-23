@@ -91,7 +91,9 @@ async function main() {
   const { aside } = require('../app/tool-safety.cjs'), stuckCall = { id: 'x1', function: { name: 'git_ops', arguments: '{"action":"commit"}' } }
   const turns = (state, size) => { let n = 0; while (n < 20 && aside(state, [], [stuckCall], new Map([['x1', { content: 'nothing to commit' }]]), size)) n++; return n }
   const state = (more) => ({ ids: new Set(), counts: new Map(), ...more })
-  assert.equal(turns(state(), 5000), 3); assert.equal(turns(state({ wanted: { files: ['a.pdf', 'b.zip'] }, savedFiles: new Set(['a.pdf']) }), 5000), 8); assert.equal(turns(state({ wanted: { files: ['a.pdf'] } }), 100), 3)
+  assert.equal(turns(state(), 5000), 3); assert.equal(turns(state({ wanted: { files: ['a.pdf', 'b.zip'] }, savedFiles: new Set(['a.pdf']) }), 5000), 8)
+  // A short request with nothing new since the first notice ends there.
+  assert.equal(turns(state({ wanted: { files: ['a.pdf'] } }), 100), 1)
   const going = state({ wanted: { files: ['a.pdf', 'b.zip'] }, savedFiles: new Set(['a.pdf']) }); aside(going, [], [stuckCall], new Map(), 5000)
   assert.match(aside(going, [], [stuckCall], new Map(), 5000), /not written yet: b\.zip.*begin with it/)
   pass('a long job leaves a stuck part and begins the files that are still open')

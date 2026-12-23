@@ -34,7 +34,9 @@
     if (input.value.trim()) run('go', input.value)
     input.blur()
   }
-  input.onfocus = () => { const t = tab(); input.value = t?.url || input.value; input.select() }
+  let typed = false, had = ''
+  input.oninput = () => { typed = true }
+  input.onfocus = () => { const t = tab(); typed = false; had = t?.url || ''; input.value = t?.url || input.value; input.select() }
   input.onblur = () => paint(now)
   input.onkeydown = (e) => { if (e.key === 'Escape') { input.value = tab()?.url || ''; input.blur() } }
   const tab = () => now.tabs.find((t) => t.id === now.active)
@@ -74,12 +76,14 @@
       side.inert = !shown
       side.classList.toggle('open', shown)
       open.classList.toggle('on', shown)
-      if (shown && !tab()?.url) setTimeout(() => input.focus(), 260)
+      if (shown && !tab()?.url) setTimeout(() => { if (shown && !tab()?.url) input.focus() }, 260)
     }
     side.style.width = s.width + 'px'
     side.classList.toggle('alone', !!s.alone)
     tabs(s)
     const t = tab()
+    // Another page arrived while the cursor only waited in the field. What somebody is typing stays.
+    if (document.activeElement === input && !typed && (t?.url || '') !== had) input.blur()
     if (document.activeElement !== input) input.value = nice(t?.url)
     at('[data-do=back]').disabled = !t?.back
     at('[data-do=forward]').disabled = !t?.forward

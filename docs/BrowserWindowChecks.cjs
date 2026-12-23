@@ -86,6 +86,22 @@ app.whenReady().then(async () => {
     assert.match(typed('what is node.js').href, /duckduckgo/)
     for (const bad of ['file:///c:/x', 'javascript:alert(1)', 'https://me:pw@x.com', '']) assert.throws(() => address(bad), Error, bad)
   })
+  await check('A file of the project opens like any page, a missing one is reported', async () => {
+    const { Apps } = require(path.join(process.env.FC_APP || path.join(__dirname, '..', 'app'), 'live-app.cjs')), apps = new Apps({ first: 36000 + ((process.pid >> 2) % 60) * 150 })
+    b.serve = (f, d, r) => apps.page(f, d, r)
+    try {
+      fs.writeFileSync(path.join(project, 'todo.html'), '<title>My list</title><h1>Milk</h1><button onclick="this.after(\'Added\')">Add</button>')
+      fs.writeFileSync(path.join(dir, 'other.html'), '<title>Other</title><h1>Not of the project</h1>')
+      fs.writeFileSync(path.join(project, 'dot.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>')
+      let t = await act({ action: 'open', url: 'file:///' + path.join(project, 'todo.html').replaceAll('\\', '/') }, { full: false })
+      assert.match(t.replaceAll('\n', ' / '), /Milk/, t.replaceAll('\n', ' / ')); assert.deepEqual(asks, [])
+      assert.match(await act({ action: 'click', ref: ref(t, 'Add') }), /Added/)
+      assert.match(await act({ action: 'open', url: 'dot.svg' }), /The picture is open in the browser panel now[^]*dot\.svg/)
+      await assert.rejects(act({ action: 'open', url: 'gone.html' }), /gone\.html does not exist, so nothing was opened\. Pages in that folder: dot\.svg, todo\.html/)
+      await act({ action: 'open', url: path.join(dir, 'other.html') }, { full: false }); assert.deepEqual(asks, ['Open this file in the browser?'])
+      await b.go(path.join(project, 'todo.html')); await new Promise((r) => setTimeout(r, 400)); assert.match(await act({ action: 'read' }), /Milk/)
+    } finally { apps.close(); b.serve = undefined }
+  })
   await check('A page becomes readable text without hidden parts', async () => {
     const t = await go('/')
     assert.match(t, /# Shop/); assert.match(t, /Hello there, 3 items/); assert.match(t, /Pen \| 2\.50/); assert.match(t, /Form\[\d+\] Late\[\d+\]/)

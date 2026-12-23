@@ -100,6 +100,8 @@ function track(state, messages) {
   )
   const live = messages.slice(start + 1),
     results = outcomes(live)
+  // A short request that brings nothing new for a few steps is going round in circles already.
+  const asked = messages[start]?.content, still = (typeof asked === 'string' ? asked : (asked || []).map((p) => p.text || '').join('')).length > SHORT ? STALL : 6
   for (const m of live) {
     if (m.role !== 'assistant') continue
     for (const c of m.tool_calls || []) {
@@ -116,7 +118,7 @@ function track(state, messages) {
       const isPure = pure.has(c.function?.name)
       // A long job may need hundreds of calls. It ends when nothing new comes back, not at a fixed number.
       if (count === 1) state.progress = state.ids.size
-      state.stalled = state.ids.size - (state.progress || 0) >= STALL || state.ids.size >= MOST
+      state.stalled = state.ids.size - (state.progress || 0) >= still || state.ids.size >= MOST
       // Running the tests again after a real change is work. Running them again without one is a loop.
       const loops = (state.loops ??= new Map())
       if (count === 1 && mutation(c) && !unchanged(results.get(c.id), c.function.name)) loops.clear()
@@ -139,6 +141,8 @@ function aside(state, messages, calls, results, size = 0) {
   const news = state.counts.size - (state.asideKnown ?? 0)
   state.asides = state.asideAt !== undefined && (news < 3 || fresh < 4) ? (state.asides || 0) + 1 : 1
   state.asideTotal = (state.asideTotal || 0) + 1
+  // Told once, and since then the same steps again without a single new result: the next notice would not help either.
+  if (size <= SHORT && state.asides > 1 && news === 0) return ''
   // One part that does not work must not end a long job whose other parts were never begun.
   const open = size > 1200 ? (state.wanted?.files || []).filter((f) => !state.savedFiles?.has(f)) : []
   if (state.asides > (open.length ? 8 : 3) || state.asideTotal > (size > 1200 ? 40 : 6)) return ''
@@ -160,7 +164,8 @@ function aside(state, messages, calls, results, size = 0) {
     'Do one of these now. Use what you already have. Or get the missing part in a different way: another tool, a short script, another search word, another part of the file. ' +
     (size > 1200 ? 'Or leave this part open for now and go on with the next part of the request. Come back to it at the end, and say so if it stays open.' : 'Or tell the person plainly what could not be found.')
 }
-const STALL = 24, // calls in a row without a new result
+const SHORT = 1200, // characters of a request with one clear task
+  STALL = 24, // calls in a row without a new result
   MOST = 2000 // only a guard against running forever
 function turn() {
   return { ids: new Set(), counts: new Map(), mutations: new Set(), limited: false, at: Date.now() }

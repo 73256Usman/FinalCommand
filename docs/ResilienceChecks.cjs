@@ -200,9 +200,9 @@ async function main(root) {
   for (let i = 1; i < 500; i++) assert.equal(!!track(q, [mk(i)]), false)
   // The same 3 reads again and again, each time in a new and shorter transcript.
   const again = (i) => ({ role: 'assistant', tool_calls: [{ id: 'again' + i, function: { name: 'read', arguments: JSON.stringify({ file: 'f' + (1 + (i % 3)) }) } }] })
-  let turns = 0
-  while (turns < 100 && !track(q, [again(turns)])) turns++
-  pass(turns === 23 && q.stalled, 'Going in circles stops, also when the transcript is shortened')
+  const rounds = (q, content) => { let n = 0; while (n < 100 && !track(q, [{ role: 'user', content }, again(n)])) n++; return n }
+  const small = turn(); for (let i = 1; i < 9; i++) track(small, [{ role: 'user', content: 'Open the page' }, mk(i)])
+  pass(rounds(q, 'A long job. '.repeat(200)) === 23 && q.stalled && rounds(small, 'Open the page') === 5 && small.stalled, 'Going in circles stops, a short request sooner, also when the transcript is shortened')
   const suite = turn()
   const run = (i, name, args) => ({ role: 'assistant', tool_calls: [{ id: name + i, function: { name, arguments: JSON.stringify(args) } }] })
   let stopped = false

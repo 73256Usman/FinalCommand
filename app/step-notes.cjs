@@ -70,6 +70,18 @@ function elsewhere(said, folder) {
   if (!at.length) return ''
   return `\nIt is not in that folder. ${at.length > 1 ? 'Files with this name' : 'The file with this name'} in the project: ${at.slice(0, 4).map((x) => path.relative(folder, x).replaceAll('\\', '/')).join(', ')}. Use ${at.length > 1 ? 'the right one' : 'this path'}.`
 }
+// Asked to open or read a file that is not there, a model likes to write one and then shows its own invention.
+const MAKES = /\b(?:create|creating|new|start|set up|add|append|log|otherwise|if (?:it|there|you|none))\b/i
+function absent(said, asked, folder) {
+  if (!asked || !/not found|no such file|does not exist|cannot find/i.test(said)) return ''
+  const results = require('./harness-intel.cjs').requestedFiles(asked).map((f) => path.basename(f.replaceAll('\\', '/')).toLowerCase())
+  const gone = [...asked.matchAll(/(?<![\w@/\\-])(?:[\w-]+[\\/])*[\w-][\w.-]*\.(?!com\b|org\b|net\b|io\b)[a-z]\w{1,4}\b/gi)].map((m) => path.basename(m[0].replaceAll('\\', '/')))
+    .find((n) => said.toLowerCase().includes(n.toLowerCase()) && !MAKES.test(asked.replaceAll(n, ' ')) && !results.includes(n.toLowerCase()) && !require('./file-place.cjs').all(folder, n).length)
+  if (!gone) return ''
+  const near = require('./file-place.cjs').alike(folder, gone)
+  return `\n${gone} is not in this project, and the request only asks for the one that exists. Do not write a file with this name, and do not make up what it says. ` +
+    (near.length ? `Files with a similar name: ${near.join(', ')}. If one of them is clearly meant, use it and say which one it was. If not, tell the person that ${gone} was not found and name these.` : `No file has a similar name either. So the true answer is: I could not find ${gone} in this project. Where is it saved?`)
+}
 const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
 
 // How many rows of a typed table repeat what a result has shown. 0 for short ones and for the model's own ideas.
@@ -209,6 +221,18 @@ function stopped(said) {
 }
 const LOOK = 'Names are never filled in from the pattern of the others.'
 
+// Windows opens a browser with a missing page without any error. Then the answer says that the page is open.
+function notThere(command, folder) {
+  if (!/(?:^|[;&|\n{(])\s*(?:cmd(?:\.exe)?\s+\/c\s+)?(?:Start-Process|saps|start|Invoke-Item|ii|explorer(?:\.exe)?)\s/i.test(command)) return ''
+  const fs = require('node:fs'), gone = []
+  for (const m of command.matchAll(/(["'])((?:(?!\1)[^\r\n])+)\1|[^\s"',;|]+/g)) {
+    let s = (m[2] ?? m[0]).replace(/^file:\/*/i, '')
+    if (/[$*?<>|%]/.test(s) || !/\.(?:html?|pdf|docx?|xlsx?|pptx?|csv|txt|md|png|jpe?g|gif|svg|mp[34])$/i.test(s) || /^[a-z][a-z\d+.-]+:/i.test(s) || /^\\\\/.test(s)) continue
+    if (!/^[a-z]:[\\/]/i.test(s) && !folder) continue
+    if (!fs.existsSync(path.resolve(folder || '.', s))) gone.push(path.basename(s))
+  }
+  return gone.length ? `\n${few([...new Set(gone)], 4)} does not exist, so nothing useful was opened. Do not say that it is open. Create the file first, then open it.` : ''
+}
 function annotate(messages, turn, folder) {
   const gaps = require('./open-gaps.cjs')
   const notes = turn ? (turn.notes ??= new Map()) : new Map()
@@ -386,6 +410,8 @@ function annotate(messages, turn, folder) {
     }
     // "Not found" where the same file lies one folder further: say where, or the model asks again and again.
     if (f && bad && folder && !notes.has(m.tool_call_id) && /^(?:read|edit|read_document|read_image|inspect_table|doc_analytics|convert_document|inspect_local)$/.test(f.name)) note += elsewhere(said, folder)
+    if (f && bad && folder && !notes.has(m.tool_call_id)) note += absent(said, whole(), folder)
+    if (/^(?:pwsh|bash)$/.test(f?.name) && !bad && turn && !notes.has(m.tool_call_id)) note += notThere(String(input.command || ''), folder)
     if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + gaps.circles(turn, f.name, input, said, goals, goals.filter((g) => !saved.has(g))) + (bad ? '' : gaps.later(turn, messages, f.name, said) + gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder))
     if (f && !bad) {
       const args = String(f.arguments || '').replace(/\\+/g, '/').toLowerCase()
@@ -428,4 +454,4 @@ function annotate(messages, turn, folder) {
   if (turn) (turn.numbers = seen), (turn.lookedAt = Date.now())
   return changed ? out : messages
 }
-module.exports = { readsBack, stopped, typedNumbers, results, content, annotate, strangers, invented, learn, LOOK, claims, known, collect, plain }
+module.exports = { absent, notThere, readsBack, stopped, typedNumbers, results, content, annotate, strangers, invented, learn, LOOK, claims, known, collect, plain }
