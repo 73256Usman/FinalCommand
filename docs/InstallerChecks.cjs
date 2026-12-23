@@ -5,6 +5,7 @@ const { Setup, plain } = require('../setup/install.cjs'), { unzip, untar, clean 
 let done = 0
 const pass = () => done++, sha = (b) => crypto.createHash('sha256').update(b).digest('hex')
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-setup-'))
+process.on('exit', () => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
 function zip(files) {
   const rows = [], list = []
   let at = 0
@@ -50,7 +51,8 @@ const long = 'package/' + 'deep/'.repeat(24) + 'end.js'
 const list = () => ({ parts: [
   { id: 'python', name: 'Python', to: 'runtime/python', check: 'python.exe', room: 1e6, write: { 'python._pth': 'import site\n' }, files: [
     file('https://a.example/python.zip', zip({ 'python.exe': 'exe', 'sub/x.txt': big }), { unpack: 'zip' }),
-    file('https://a.example/one-1.whl', zip({ 'one/__init__.py': 'one = 1', 'one-1.data/platlib/two.pyd': 'two', 'one-1.data/data/share/man.1': 'man', 'one-1.data/scripts/run.exe': 'no' }), { unpack: 'wheel', to: 'Lib/site-packages', base: '.' })] },
+    file('https://a.example/one-1.whl', zip({ 'one/__init__.py': 'one = 1', 'one-1.data/platlib/two.pyd': 'two', 'one-1.data/data/share/man.1': 'man', 'one-1.data/scripts/run.exe': 'no' }), { unpack: 'wheel', to: 'Lib/site-packages', base: '.' }),
+    file('https://a.example/ruff-1.whl', zip({ 'ruff-1.data/scripts/ruff.exe': 'ruff', 'ruff-1.data/scripts/ruff.sh': 'no' }), { unpack: 'wheel', to: 'Lib/site-packages', base: '.', exe: true })] },
   { id: 'web', name: 'Workspace', to: 'runtime/harness', check: 'node_modules/a/index.js', room: 1e6, files: [
     npm('https://b.example/a.tgz', tgz({ 'package/index.js': 'maker', 'package/lib/b.js': 'maker b' }), { to: 'node_modules/a' }),
     npm('https://b.example/long.tgz', tgz({ [long]: 'far away' }), { to: 'node_modules/@s/long' })] },
@@ -58,6 +60,9 @@ const list = () => ({ parts: [
   { id: 'tools', name: 'Tools', to: 'runtime/tools', check: 'pandoc.exe', beside: true, room: 1e6, files: [
     file('https://a.example/pandoc.zip', zip({ 'pandoc-3/pandoc.exe': 'pandoc', 'pandoc-3/manual.html': 'no' }), { unpack: 'pick', pick: ['pandoc.exe'] }),
     file('https://a.example/plain.bin', Buffer.from('plain'), { as: 'data/plain.bin' })] },
+  { id: 'security', name: 'Security tools', need: false, to: 'runtime/sec', check: 'hog.exe', room: 1e6, files: [
+    file('https://a.example/hog.tar.gz', tgz({ 'hog.exe': 'hog', 'LICENSE': 'no' }), { unpack: 'pick', pick: ['hog.exe'] }),
+    file('https://a.example/deep.zip', zip({ 'deep_1/bin/deep.exe': 'deep', 'deep_1/note.md': 'no' }), { unpack: 'pick', pick: ['deep.exe'] })] },
   { id: 'film', name: 'Browser', to: 'runtime/b/one', check: 'c.exe', done: 'READY', room: 1e6, files: [{ ...file('https://a.example/film.zip', zip({ 'c.exe': 'film' }), { unpack: 'zip', inside: { 'c.exe': sha('film') } }), sha256: undefined }] },
 ] })
 let nr = 0
@@ -86,6 +91,8 @@ async function fails(s) { try { await s.run() } catch (e) { return plain(e).join
   assert.equal(p.text('runtime/python/python._pth'), 'import site\n'); assert.equal(p.text('runtime/python/fc.py'), 'ours'); pass()
   assert.equal(p.text('runtime/harness/node_modules/a/index.js'), 'maker'); assert.equal(p.text('runtime/harness/node_modules/a/lib/b.js'), 'ours'); pass()
   assert.equal(p.text('runtime/harness/node_modules/@s/long/' + long.slice(8)), 'far away'); pass()
+  assert.equal(p.text('runtime/python/ruff.exe'), 'ruff'); assert.ok(!p.has('runtime/python/ruff.sh') && !p.has('runtime/python/run.exe')); pass()
+  assert.deepEqual(fs.readdirSync(path.join(p.root, 'runtime/sec')).sort(), ['deep.exe', 'hog.exe']); assert.equal(p.text('runtime/sec/hog.exe'), 'hog'); assert.deepEqual(s.said.at(-1).missed, []); pass()
   assert.equal(p.text('runtime/tools/pandoc.exe'), 'pandoc'); assert.ok(!p.has('runtime/tools/manual.html')); assert.equal(p.text('runtime/tools/data/plain.bin'), 'plain'); pass()
   assert.ok(p.has('runtime/b/one/READY') && !p.has('runtime/cuda')); assert.equal(fs.statSync(path.join(p.root, 'runtime/harness/node.exe')).size, fs.statSync(process.execPath).size); pass()
   assert.equal(p.text('workspace/letter.txt'), 'mine'); assert.equal(p.text('models/m.gguf'), 'model'); pass()
@@ -93,14 +100,14 @@ async function fails(s) { try { await s.run() } catch (e) { return plain(e).join
   const last = s.said.filter((x) => x.e === 'tick').pop(), plan = s.said.find((x) => x.e === 'plan')
   assert.equal(last.share, 1); assert.equal(last.got, plan.total); assert.ok(Object.values(last.parts).every((x) => x[0] === 'done' && x[1] === 1)); pass()
   assert.ok(s.said.filter((x) => x.e === 'tick').every((x, i, a) => !i || x.share >= a[i - 1].share), 'The bar never runs backwards'); pass()
-  assert.equal(s.said.filter((x) => x.e === 'file' && x.note === 'checked').length, 7); assert.equal(s.said.pop().e, 'done'); pass()
-  assert.ok(s.said.some((x) => x.text === 'Downloading: Python') || s.said.some((x) => /^(?:Downloading|Unpacking): /.test(x.text))); pass()
+  assert.equal(s.said.filter((x) => x.e === 'file' && x.note === 'checked').length, 10); assert.equal(s.said.pop().e, 'done'); pass()
+  assert.ok(s.said.some((x) => /^(?:Downloading FinalCommand|Setting it up)$/.test(x.text))); pass()
   // The same line again changes nothing and downloads nothing.
   asked.length = 0; p.mine('runtime/tools/own.exe', 'my tool')
   s = setup(p); await s.run(); assert.equal(asked.length, 0); assert.equal(s.said.pop().fresh, 0); pass()
   // An antivirus program took one file, another one was cut short: only those parts come again.
   fs.rmSync(path.join(p.root, 'runtime/python/two.pyd'), { force: true }); fs.rmSync(path.join(p.root, 'runtime/python/Lib/site-packages/two.pyd')); p.mine('runtime/tools/pandoc.exe', 'pan')
-  s = setup(p); await s.run(); assert.deepEqual([...new Set(asked.map((x) => x[0].split('/').pop()))].sort(), ['one-1.whl', 'pandoc.zip', 'plain.bin', 'python.zip']); pass()
+  s = setup(p); await s.run(); assert.deepEqual([...new Set(asked.map((x) => x[0].split('/').pop()))].sort(), ['one-1.whl', 'pandoc.zip', 'plain.bin', 'python.zip', 'ruff-1.whl']); pass()
   assert.equal(p.text('runtime/tools/pandoc.exe'), 'pandoc'); assert.equal(p.text('runtime/tools/own.exe'), 'my tool'); assert.equal(p.text('runtime/python/Lib/site-packages/two.pyd'), 'two'); pass()
   // An update: new files come, removed ones go, our change inside a part does not make it look broken.
   p.put('app/host.cjs', 'version two'); fs.rmSync(path.join(p.source, 'app/old.cjs')); p.put('runtime/harness/node_modules/a/lib/b.js', 'ours, but longer now'); p.mine('app/mine.txt', 'my own file')
@@ -125,31 +132,41 @@ async function fails(s) { try { await s.run() } catch (e) { return plain(e).join
     p = place(); s = setup(p, { list: one() }); const said = await fails(s); globalThis.fetch = real; assert.match(said, want); pass()
   }
   // The line stays away: it says so while it waits, keeps what it has, and goes on there.
-  p = place(); s = setup(p, { list: one(), tries: 3 }); trouble = ['cut', 'cut', ...Array(12).fill(503)]
+  p = place(); s = setup(p, { list: one(), tries: 3 }); trouble = ['cut', 'cut', 'cut', ...Array(12).fill(503)]
   assert.match(await fails(s), /(?:does not answer|no internet connection).*are kept\. Try again/); assert.ok(s.said.some((x) => x.offline)); trouble = []; pass()
   asked.length = 0; s = setup(p, { list: one() }); await s.run(); assert.ok(asked.some((x) => x[1] > 100000), 'It goes on where it stopped'); assert.equal(p.text('runtime/python/sub/x.txt'), big); pass()
+  // A network or a protection program refuses the security tools: everything else arrives, and it says so. Later they can still come.
+  p = place(); s = setup(p); { const real = globalThis.fetch; globalThis.fetch = (u, o) => (/hog/.test(decodeURIComponent(u)) ? Promise.resolve(new Response('', { status: 403 })) : real(u, o)); await s.run(); globalThis.fetch = real }
+  assert.deepEqual(s.said.at(-1).missed, ['Security tools']); assert.ok(!p.has('runtime/sec/deep.exe') && p.has('runtime/b/one/c.exe') && p.has('runtime/tools/pandoc.exe')); assert.equal(s.said.filter((x) => x.e === 'tick').pop().share, 1); assert.ok(s.said.some((x) => /^left out: .*no longer hands out/.test(x.note))); pass()
+  asked.length = 0; s = setup(p); await s.run(); assert.equal(p.text('runtime/sec/hog.exe'), 'hog'); assert.deepEqual(s.said.at(-1).missed, []); assert.ok(asked.every((x) => /hog|deep/.test(x[0]))); pass()
   // Four parts with the same package: it comes once and is right in all of them.
   { const f = file('https://a.example/same.zip', zip({ 'x.exe': big }), { unpack: 'zip' }), parts = [1, 2, 3, 4].map((n) => ({ id: 'n' + n, name: 'N' + n, to: 'runtime/n' + n, check: 'x.exe', room: 1e6, files: [{ ...f }] })); p = place(); s = setup(p, { list: { parts } }) }
   asked.length = 0; await s.run(); assert.equal(asked.length, 1); assert.ok([1, 2, 3, 4].every((n) => p.text(`runtime/n${n}/x.exe`) === big)); pass()
   // Too little room, before anything is downloaded.
-  p = place(); s = setup(p); s.free = async () => 5e8; asked.length = 0; assert.match(await fails(s), /has 500 MB free, and FinalCommand needs 1\.0 GB\. Please free up about \d+ MB or choose another drive/); assert.equal(asked.length, 0); pass()
+  p = place(); s = setup(p); s.free = async () => 5e8; asked.length = 0; assert.match(await fails(s), /has 500 MB free, and FinalCommand needs 1\.4 GB\. Please free up about \d+ MB or choose another drive/); assert.equal(asked.length, 0); pass()
   // Other content than expected in a package without a checksum of its own.
-  p = place(); { const l = list(); l.parts = l.parts.slice(4); l.parts[0].files[0].inside['c.exe'] = sha('other'); s = setup(p, { list: l }) } assert.match(await fails(s), /not the version that belongs/); assert.ok(!p.has('runtime/b/one')); pass()
+  p = place(); { const l = list(); l.parts = l.parts.slice(5); l.parts[0].files[0].inside['c.exe'] = sha('other'); s = setup(p, { list: l }) } assert.match(await fails(s), /not the version that belongs/); assert.ok(!p.has('runtime/b/one')); pass()
   // A package that would write into the person's folders is refused.
   p = place(); p.put('data/x', 'x'); s = setup(p, { list: { parts: [] } }); assert.match(await fails(s), /folders that belong to you/); pass()
-  for (const bad of ['../x', '/x', 'C:/x', 'a/../../x', 'a/b:c', 'a/.. /x']) { assert.throws(() => clean(bad), /unusable name/); pass() }
+  assert.equal(clean('package/./dist/index.js'), 'package/dist/index.js'); assert.equal(clean('./a//b/././c'), 'a/b/c'); pass()
+  for (const bad of ['../x', 'a/./../../x', '/x', 'C:/x', 'a/../../x', 'a/b:c', 'a/.. /x']) { assert.throws(() => clean(bad), /unusable name/); pass() }
   fs.writeFileSync(path.join(base, 'bad.zip'), zip({ '../../evil.txt': 'x' })); await assert.rejects(unzip(path.join(base, 'bad.zip'), (n) => path.join(base, 'q', n)), /unusable name/); pass()
   fs.writeFileSync(path.join(base, 'bad.tgz'), tgz({ 'package/../../../evil.txt': 'x' })); await assert.rejects(untar(path.join(base, 'bad.tgz'), (n) => path.join(base, 'q', n)), /unusable name/); pass()
   { const b = zip({ 'a.txt': big }); b[2000] ^= 255; fs.writeFileSync(path.join(base, 'broken.zip'), b); await assert.rejects(unzip(path.join(base, 'broken.zip'), (n) => path.join(base, 'q', n))); pass() }
   // A program that does not start is named, and the setup does not claim to be ready.
   p = place(); s = setup(p, { list: { parts: [] }, tests: [['Python', process.execPath, ['-e', 'console.log("no such module");process.exit(1)']], ['Git', process.execPath, ['-e', '0']]] })
   assert.match(await fails(s), /^Python did not start on this PC\./); assert.ok(s.said.some((x) => /no such module/.test(x.note || ''))); assert.ok(!s.said.some((x) => x.e === 'done')); pass()
+  // Python libraries are prepared once, each by its own Python. A missing folder or a file that cannot be read stops nothing.
+  p = place(); p.mine('runtime/python/Lib/good.py', 'a = 1'); p.mine('runtime/python/Lib/bad.py', 'print "old"'); p.mine('runtime/science/deep/x.py', 'b = 2'); p.mine('runtime/integrations/py/Lib/none.py', ''); p.mine('runtime/python/python.exe', '')
+  { const run = [], q = setup(p), python = path.join(__dirname, '../runtime/python/python.exe')
+    assert.equal((await q.exec(path.join(p.root, 'runtime/python/python.exe'), [])).code, -1); pass(); q.exec = async (exe, args) => { run.push([path.relative(p.root, exe), ...args]); return { code: 1 } }
+    await q.quick(); assert.equal(run.length, 1); assert.deepEqual(run[0].slice(-2).map((x) => path.basename(x)), ['Lib', 'science']); pass()
+    if (fs.existsSync(python)) { require('node:child_process').spawnSync(python, run[0].slice(1)); assert.deepEqual(['python/Lib/__pycache__', 'science/deep/__pycache__'].map((d) => fs.readdirSync(path.join(p.root, 'runtime', d)).length), [1, 1]); pass() } }
   // The real list: every file has a checksum and a size, comes from a known maker, and no two parts share a folder.
   const real = require('../setup/parts.json'), all = real.parts.flatMap((x) => x.files), hosts = new Set(all.map((f) => new URL(f.url).hostname))
   assert.ok(all.every((f) => f.size > 0 && (/^[a-f0-9]{64}$/.test(f.sha256 || '') || /^sha512-/.test(f.sri || '') || Object.keys(f.inside || {}).length))); pass()
   assert.ok(all.every((f) => f.url.startsWith('https://') && !/\/(?:latest|main|master)\//.test(f.url))); assert.deepEqual([...hosts].sort(), ['cdn.playwright.dev', 'files.pythonhosted.org', 'github.com', 'huggingface.co', 'raw.githubusercontent.com', 'registry.npmjs.org', 'www.python.org']); pass()
   assert.equal(new Set(real.parts.map((x) => x.to)).size, real.parts.length); assert.ok(real.parts.every((a) => !real.parts.some((b) => a !== b && a.to.startsWith(b.to + '/')))); assert.ok(real.parts.every((x) => x.room > 1e5)); pass()
   server.closeAllConnections(); server.close()
-  fs.rmSync(base, { recursive: true, force: true })
   console.log(`Installer: ${done} checks passed`)
 })().catch((e) => { console.error(e); process.exit(1) })

@@ -178,6 +178,34 @@ function invented(turn, folder) {
   }
   return out
 }
+// Does this script read the file, or does it only write it? A made up value that is read back is still made up.
+function readsBack(code, name) {
+  const low = String(code || '').toLowerCase(), esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  for (let at = low.indexOf(name); at >= 0; at = low.indexOf(name, at + 1)) {
+    if (/[\w.-]/.test(low[at - 1] || '')) continue
+    const before = low.slice(Math.max(0, at - 160), at).split('\n').at(-1), after = low.slice(at + name.length, at + name.length + 60)
+    if (/^["'][)\s]*,\s*(?:mode\s*=\s*)?["'][rb+]*[wax]/.test(after) || /^["']\s*\)+\s*\.(?:write|open\(\s*["'][wax])/.test(after)) continue
+    if (/(?:\bto_\w+|\bsave\w*|\bwrite\w*|\bprint)\([^()]*$/.test(before)) continue
+    const held = /^\s*(\w+)\s*=[^=]/.exec(before)?.[1]
+    if (held) {
+      const v = esc(held), writes = new RegExp(`open\\(\\s*${v}\\s*,\\s*(?:mode\\s*=\\s*)?["'][rb+]*[wax]|\\b${v}\\.write|(?:to_\\w+|save\\w*)\\(\\s*${v}\\b`), reads = new RegExp(`open\\(\\s*${v}\\s*(?:\\)|,\\s*(?:mode\\s*=\\s*)?["']r|,\\s*(?:encoding|newline))|read\\w*\\(\\s*${v}\\b|\\b${v}\\.read`)
+      if (writes.test(low) && !reads.test(low)) continue
+    }
+    return true
+  }
+  return false
+}
+// The code of a step together with the script files that it starts.
+function withFiles(code, input, folder) {
+  const names = new Set([input.file, input.path, ...[...String(code).matchAll(/[\w./\\:-]+\.py\b/g)].map((m) => m[0])].filter((x) => /\.py$/i.test(String(x || ''))))
+  return [code, ...[...names].slice(0, 4).map((x) => { try { return require('node:fs').readFileSync(path.resolve(folder || '.', String(input.cwd || '.'), x), 'utf8').slice(0, 200000) } catch { return '' } })].join('\n')
+}
+// The line at which the last script stopped, with the reason.
+function stopped(said) {
+  const err = String(parse(said)?.stderr || '')
+  const all = [...err.matchAll(/^[ \t]+(\S[^\n]*)\r?\n[ \t]*[~^]+[ \t]*\r?$/gm)], why = /^(\w+(?:Error|Exception)\b[^\r\n]*)/m.exec(err)?.[1]
+  return all.length && why ? { line: all.at(-1)[1].trim().slice(0, 200), why: why.slice(0, 160) } : null
+}
 const LOOK = 'Names are never filled in from the pattern of the others.'
 
 function annotate(messages, turn, folder) {
@@ -192,6 +220,9 @@ function annotate(messages, turn, folder) {
   const words = turn ? (turn.words ??= new Set()) : new Set(), learned = turn ? (turn.learned ??= new WeakSet()) : new WeakSet()
   const ask = text(messages.findLast(person) || {})
   const lost = turn ? (turn.lost ??= new Set()) : new Set(), told = turn ? (turn.toldLost ??= new Set()) : new Set()
+  const looseAt = turn ? (turn.looseAt ??= new Map()) : new Map()
+  const doubt = (file, list) => { const key = base(String(file)), had = looseAt.get(key) || new Set(); looseAt.set(key, had); for (const x of list) loose.add(Number(x)), had.add(Number(x)) }
+  let material = false, lastCode = ''
   const loose = turn ? (turn.loose ??= new Set()) : new Set(), scripted = turn ? (turn.scripted ??= new Map()) : new Map()
   const whole = () => require('./long-check.cjs').original(ask)
   // In a long request the word "empty" stands somewhere without meaning this file.
@@ -226,8 +257,11 @@ function annotate(messages, turn, folder) {
       if (!bad && data && DATA.test(file)) {
         const guess = claims(String(input.content ?? input.new_string ?? '')).filter(([, n, d, u]) => !known(n, d, seen, u)).map(([s]) => s)
         const odd = [...new Set(guess)]
-        for (const s of odd) loose.add(Number(s))
-        if (odd.length)
+        doubt(file, odd)
+        // Real sources were read, and still the values of an asked file come from nowhere: that is no example.
+        if (odd.length >= 3 && material && /\.(?:json|csv|tsv)$/i.test(file) && goals.some((g) => base(g) === base(file)) && !free(file))
+          note += `\nMade up: ${few(odd, 8)} in ${base(file)} stand in nothing that was read, and no script has calculated them. A file with made up numbers is worse than an open one. Write it again now with run_python: read the source, calculate every value there and print how many entries each one rests on. If the last script found too little, repair its search. Do this before any other task, and use this file for nothing until then.`
+        else if (odd.length)
           note += `\nNot proven: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ` and ${odd.length - 8} more` : ''} in ${base(file)} stand in no file, message or result so far. If ${odd.length > 1 ? 'they come' : 'it comes'} from your own calculation, do that calculation now with run_python on the source and correct the file. If ${odd.length > 1 ? 'they are' : 'it is'} only an example or a setting, go on.`
         // A search came back empty, and still the field has a value.
         const value = String(input.content ?? input.new_string ?? '')
@@ -254,14 +288,23 @@ function annotate(messages, turn, folder) {
     } else if (!bad) {
       // What a script prints only because it was typed into the script is not a result.
       const code = /^(?:run_python|pwsh|bash)$/.test(f?.name) ? String(input.code ?? input.command ?? '') : ''
+      // A script that is only corrected runs again as a whole.
+      if (f?.name === 'run_python') {
+        if (Array.isArray(input.change)) for (const c of input.change) lastCode = lastCode.replace(String(c?.old ?? ''), () => String(c?.new ?? ''))
+        else lastCode = withFiles(code, input, folder)
+      }
+      const ran = f?.name === 'run_python' ? lastCode : code ? withFiles(code, input, folder) : ''
       const got = new Set(), inCode = new Set(), codeWords = new Set()
       // '"125000": not found' only repeats what was searched for.
       for (const x of said.matchAll(/^"([^"\n]{2,80})": (?:not found|no place has)/gm)) lost.add(x[1].toLowerCase().replaceAll('_', ' ').trim())
       const news = bare(said).replace(/^"[^"\n]*": (?:not found|no place has|the same \d+ places|\d+ places?\b)[^\n]*$/gm, '')
       collect(got, news)
-      if (code) collect(inCode, code), learn(codeWords, literals(code))
+      if (ran) collect(inCode, ran), learn(codeWords, literals(ran))
       const own = ownOnly(String(f?.arguments || ''))
-      for (const n of got) if (!(inCode.has(n) && !seen.has(n)) && !(own && loose.has(n))) seen.add(n)
+      // A made up number stays made up when a script reads it back, also when a real source is read beside it.
+      const back = new Set(ran ? [...looseAt].filter(([name]) => readsBack(ran, name)).flatMap(([, list]) => [...list]) : own ? loose : [])
+      for (const n of got) if (!(inCode.has(n) && !seen.has(n)) && !back.has(n)) seen.add(n)
+      if (!own && /^(?:read|read_document|read_image|grep|doc_analytics|inspect_table)$/.test(f?.name) && /\.(?!py|c?js|mjs|ts|html?|css)\w{2,5}\b/i.test(String(input.file_path || input.path || ''))) material = true
       if (!learned.has(m)) {
         learned.add(m)
         const names = new Set()
@@ -274,13 +317,19 @@ function annotate(messages, turn, folder) {
         const rows = code.split('\n').filter((l) => /^\s*[[({]\s*["'].{1,160}\d.*[\])}],?\s*(?:#.*)?$/.test(l) || /^\s*["'][^"']{1,60}["']\s*:\s*[-\d."'[({].*,?\s*$/.test(l)).length
         if (rows >= 8 && !(ask.length < 1500 && FREE.test(ask)) && (!turn || (turn.typedRows = (turn.typedRows || 0) + (notes.has(m.tool_call_id) ? 0 : 1)) <= 3)) note += `\nTyped by hand: this script holds ${rows} rows of data that you copied. One slip changes the result and nobody sees it. If they come from a file, let the script read them from it: from read_any import text, parts; parts(path) gives [(place, text)] for a PDF, Word or Excel file. Compare with your typed rows and correct the result if they differ.`
       }
-      if (code && data && folder && turn && !notes.has(m.tool_call_id)) {
+      if (ran && data && folder && turn && !notes.has(m.tool_call_id)) {
         for (const file of results(f.name, input, said, folder).slice(0, 8)) {
           const about = free(file) ? null : file
           if (!about || !/\.(?:json|csv|tsv|md|txt|html?|xml|docx|xlsx|pptx)$/i.test(file)) continue
           scripted.set(file, new Set([...(scripted.get(file) || []), ...codeWords]))
+          // Written anew by a script that does not lean on the made up values: these are calculated now, printed or not.
+          const was = looseAt.get(base(file))
+          if (was?.size) {
+            const holds = new Set(claims(content(file)).map(([, n]) => n))
+            for (const n of was) if (holds.has(n) && !inCode.has(n) && !back.has(n)) seen.add(n), loose.delete(n), was.delete(n)
+          }
           const odd = typedNumbers(file, { numbers: seen }, new Set([...inCode].filter((n) => !seen.has(n))))
-          for (const s of odd) loose.add(Number(s))
+          doubt(file, odd)
           if (odd.length)
             note += `\nNot proven: ${few(odd, 8)} in ${base(file)} ${odd.length > 1 ? 'were typed into the script, not calculated by it, and stand' : 'was typed into the script, not calculated by it, and stands'} in no file, message or result so far. Printing a typed number proves nothing. Let the script read the source, calculate ${odd.length > 1 ? 'them' : 'it'} from there and write the file again. If ${odd.length > 1 ? 'they are' : 'it is'} only a setting, go on.`
           const names = invented({ scripted: new Map([[file, codeWords]]), words }, folder)[0]?.names
@@ -357,7 +406,7 @@ function annotate(messages, turn, folder) {
       note += way ? `\nThis tool only changes plain text. Change ${base(input.file_path)} with run_python and ${way}.` : !/^\.(?:html?|csv|tsv|json|md|txt|xml|svg|css|js|py|ics)$/.test(kind) ? '' : `\n${base(input.file_path)} holds bytes that are no text. If a script of this job wrote it, correct that script: text goes in as text, and a picture is only named by its path.`
     }
     if (bad && f?.name === 'edit' && /old_string and new_string must differ/.test(said))
-      note += `\nNothing was changed, and this says nothing about the file being right. Both texts you sent are the same. Read ${base(String(input.file_path || 'the file'))}, copy the part that is wrong exactly as it stands there into old_string, and put the corrected text into new_string.`
+      note += `\nNothing was changed, and this says nothing about the file being right. Both texts you sent are the same. Read ${base(String(input.file_path || 'the file'))}, copy the part that is wrong exactly as it stands there into old_string, and put the corrected text into new_string.` + (() => { const x = stopped(runs.at(-1)); return x && String(input.old_string || '').includes(x.line) || x && content(path.resolve(folder || '.', String(input.file_path || ''))).includes(x.line) ? `\nThe last script stopped at this line: ${x.line}\nThe reason: ${x.why}. So this line, or what fills its values, has to read differently. Send only the lines that change.` : '' })()
     if (f?.name === 'git_ops' && /nothing to commit \(create\/copy files/.test(said))
       note += `\nThis repository holds no files yet, so staging again changes nothing. Copy or write the files into ${input.folder ? `the folder ${input.folder}` : 'its folder'} first, then stage and commit.`
     if (/Author identity unknown|unable to auto-detect email address/i.test(said))
@@ -375,4 +424,4 @@ function annotate(messages, turn, folder) {
   if (turn) (turn.numbers = seen), (turn.lookedAt = Date.now())
   return changed ? out : messages
 }
-module.exports = { typedNumbers, results, content, annotate, strangers, invented, learn, LOOK, claims, known, collect, plain }
+module.exports = { readsBack, stopped, typedNumbers, results, content, annotate, strangers, invented, learn, LOOK, claims, known, collect, plain }

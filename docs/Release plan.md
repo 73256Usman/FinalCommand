@@ -19,7 +19,8 @@ The features, the tools in depth, long jobs, the screens and the order of work a
 - The repository stays private until version 1 is ready for production, then becomes public.
 - People install with one PowerShell command. The repository holds source, not programs. The command downloads each program from its publisher at a pinned version, checks its SHA-256 and stops on a mismatch.
 - The installer needs no administrator rights, can resume after a lost connection, and never turns off or bypasses antivirus. Running it again repairs or updates the app without touching personal data.
-- Every engine file that carries FinalCommand edits is applied as a recorded patch on top of the pinned release.
+- Every engine file that carries FinalCommand edits is tracked in git and laid over the pinned release.
+- A new installation has the same functions and versions as the maintainer's copy (decided 2026-12-22). `docs/SameInstallChecks.cjs` stops a change that git does not have. Before a release, install into an empty folder and run `docs/CompareInstall.cjs`, which compares every file by content, then run all suites inside that folder.
 - A fresh install starts in Ask. Each device can choose Full access for new chats in Settings.
 - The app measures each device and adapts model, context and speed settings in both directions. A weak device stays smooth, and a powerful one gets a larger model, more context and faster settings. It remembers what worked for each device and each model.
 - Security tools stay as they are. No new ones are planned.

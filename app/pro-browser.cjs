@@ -42,8 +42,8 @@ module.exports = async function preview(dir, html, { kind, button, signal, trace
       .replaceAll(dir, '(temporary)')
       .replace(/(?:### )?page url: .*/gi, '')
       .trim()
-  try {
-    return await mcp(
+  const once = () =>
+    mcp(
       dir,
       kind,
       { signal, proxy: 'http://127.0.0.1:' + proxy.address().port, trace },
@@ -96,6 +96,13 @@ module.exports = async function preview(dir, html, { kind, button, signal, trace
         return clean(snap).slice(0, 2300) + '\n\n' + clean(log).slice(0, 2300)
       },
     )
+  try {
+    // The first start of the browser on a PC can be slow. If the page was never asked for, nothing happened yet, so it is safe to try again.
+    return await once().catch((e) => {
+      if (served || signal?.aborted) throw e
+      trace?.('second try: ' + e.message)
+      return once()
+    })
   } finally {
     proxy.close()
     proxy.closeAllConnections()

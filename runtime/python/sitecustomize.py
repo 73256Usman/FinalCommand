@@ -79,7 +79,7 @@ def _show_values():
         def nothing():
             import fc_joins
 
-            said = fc_marks.report() + seen.missed() + seen.same_place() + seen.uneven() + seen.skipped() + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
+            said = fc_marks.report() + seen.missed() + seen.swallowed() + seen.same_place() + seen.uneven() + seen.skipped() + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
             if told[0]:
                 import fc_loops
 
@@ -247,7 +247,8 @@ def _keep_files():
         state["busy"] = True
         here = os.getcwd()
         moved = {}
-        looked, end = 0, time.time() + 3
+        # Its own working time counts. On a busy disk the clock alone would cut these facts away.
+        looked, end, latest = 0, time.process_time() + 3, time.time() + 12
         for old, new in state["moves"]:
             # Files that are moved twice in a row count once.
             moved[new] = moved.pop(old, old)
@@ -286,7 +287,7 @@ def _keep_files():
                     inside = " (contains " + ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "") + ")"
                 except Exception:
                     inside = " (not a readable zip file)"
-            elif now and looked < 8 and time.time() < end and os.path.isfile(path):
+            elif now and looked < 8 and time.process_time() < end and time.time() < latest and os.path.isfile(path):
                 try:
                     import fc_seen
 

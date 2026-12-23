@@ -13,9 +13,9 @@ irm https://raw.githubusercontent.com/73256Usman/FinalCommand/main/setup/install
 
 3. A window opens. Choose the drive and click **Install**.
 
-The window shows what is being downloaded, how fast, and how long it still takes. **Show details** lists every file, where it comes from and whether its check passed. When it is ready, FinalCommand opens and helps you choose a model that suits your PC.
+The window shows how far it is and how long it still takes. If you want to know more, **Show details** lists every file, where it comes from and whether its check passed. When it is ready, FinalCommand opens and helps you choose a model that suits your PC.
 
-**What you need:** 64 bit Windows 10 (version 1809) or 11, about 9 GB of free space, and more for models. No administrator rights and no other programs. With an NVIDIA card the download is about 2.6 GB, otherwise about 1.8 GB.
+**What you need:** 64 bit Windows 10 (version 1809) or 11, about 10 GB of free space, and more for models. No administrator rights and no other programs. With an NVIDIA card the download is about 2.8 GB, otherwise about 2 GB.
 
 ## Good to know
 

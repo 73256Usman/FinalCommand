@@ -33,6 +33,7 @@ class Setup {
     this.flying = new Map()
     this.got = 0
     this.opened = 0
+    this.missed = []
   }
   read() {
     try { const x = JSON.parse(fs.readFileSync(this.note, 'utf8')); return x && typeof x.parts === 'object' ? x : { parts: {} } } catch { return { parts: {} } }
@@ -43,7 +44,7 @@ class Setup {
     fs.renameSync(this.note + '.new', this.note)
   }
   print(p) {
-    return crypto.createHash('sha256').update(JSON.stringify([p.to, p.brand, p.write, p.files.map((f) => [f.url, f.sha256 || f.sri, f.unpack, f.to, f.as])])).digest('hex').slice(0, 24)
+    return crypto.createHash('sha256').update(JSON.stringify([p.to, p.brand, p.write, p.files.map((f) => [f.url, f.sha256 || f.sri, f.unpack, f.to, f.as, f.exe])])).digest('hex').slice(0, 24)
   }
   // A part is complete if it is the wanted version and none of its files is missing or cut short.
   // Antivirus programs like to take single files away, so this looks at each one.
@@ -85,7 +86,7 @@ class Setup {
     const here = todo.flatMap((p) => p.files).reduce((n, f) => { const w = this.where(f); return n + (fs.existsSync(w) ? f.size : fs.existsSync(w + '.part') ? fs.statSync(w + '.part').size : 0) }, 0)
     this.say({ e: 'plan', parts: this.parts.map((p) => ({ id: p.id, name: p.name, size: this.state.get(p.id).total, done: this.state.get(p.id).phase === 'done' })), total: this.total, here, update: !!this.have.app })
     // The packages go away as soon as they are unpacked, so only the largest few lie beside the result.
-    const need = todo.reduce((n, p) => n + p.room, 0) + Math.min(this.total, 1e9) - here * 0.5 + 1e9, free = await this.free()
+    const need = todo.reduce((n, p) => n + p.room, 0) + Math.min(this.total, 1e9) - here * 0.5 + 1.4e9, free = await this.free()
     if (todo.length && free < need) throw new Problem(`This drive has ${gb(free)} free, and FinalCommand needs ${gb(need)}.`, `Please free up about ${gb(need - free)} or choose another drive.`)
     await this.closed()
     await this.fetchAll(todo)
@@ -96,9 +97,13 @@ class Setup {
     fs.rmSync(this.work + '/new', { recursive: true, force: true })
     this.say({ e: 'step', text: 'Checking that everything works' })
     await this.check()
+    if (todo.length) {
+      this.say({ e: 'step', text: 'Making it start quickly' })
+      await this.quick()
+    }
     this.have.app = this.version || '1'
     this.write()
-    this.say({ e: 'done', fresh: todo.length })
+    this.say({ e: 'done', fresh: todo.length, missed: this.missed })
   }
   async free() { const s = await fs.promises.statfs(this.root); return s.bavail * s.bsize }
   // Windows locks the files of a running program.
@@ -118,9 +123,20 @@ class Setup {
     const left = new Map(todo.map((p) => [p, p.files.length])), stop = new AbortController()
     let bad, chain = Promise.resolve()
     const fail = (e) => { bad ||= e; stop.abort() }
+    // Some protection programs and networks refuse the security tools. The rest works without them.
+    const miss = (p, x, e) => {
+      if (p.need !== false || bad || stop.signal.aborted || e.code === 'ENOSPC') return fail(e)
+      if (x.left) return
+      this.got += x.total - x.got; this.opened += x.total
+      x.left = true; x.phase = 'done'; x.got = x.total
+      this.missed.push(p.name)
+      this.say({ e: 'file', part: p.name, name: p.name, host: '', size: 0, note: 'left out: ' + plain(e)[0] })
+      this.now(); this.tick(true)
+    }
     const lane = async (pick) => {
       for (let j; !bad && (j = pick()); ) {
         const x = this.state.get(j.p.id)
+        if (x.left) continue
         try {
           if (x.phase === 'wait') { x.phase = 'load'; this.now() }
           // Several parts share a package. It is loaded once, and the others wait for it.
@@ -130,8 +146,8 @@ class Setup {
           this.flying.set(j.f.url, way)
           await way
           left.set(j.p, left.get(j.p) - 1)
-          if (!left.get(j.p)) chain = chain.then(() => bad || this.unpack(j.p, x)).catch(fail)
-        } catch (e) { fail(e) }
+          if (!left.get(j.p) && !x.left) chain = chain.then(() => bad || this.unpack(j.p, x)).catch((e) => miss(j.p, x, e))
+        } catch (e) { miss(j.p, x, e) }
       }
     }
     await Promise.all([...Array.from({ length: 4 }, () => lane(() => jobs.shift())), ...Array.from({ length: this.wide - 4 }, () => lane(() => jobs.pop()))])
@@ -139,11 +155,11 @@ class Setup {
     if (bad) throw bad
     this.tick(true)
   }
-  // What the person reads while it runs: the largest part that is on its way.
+  // What the person reads while it runs. Which of the many packages it is does not matter to them.
   now() {
-    const busy = this.parts.filter((p) => this.state.get(p.id).phase === 'open')[0] || this.parts.filter((p) => this.state.get(p.id).phase === 'load').sort((a, b) => this.state.get(b.id).total - this.state.get(a.id).total)[0]
-    if (!busy) return
-    const text = (this.state.get(busy.id).phase === 'open' ? 'Unpacking: ' : 'Downloading: ') + busy.name
+    const at = [...this.state.values()].map((x) => x.phase)
+    if (!at.some((x) => x === 'load' || x === 'open')) return
+    const text = at.includes('load') ? 'Downloading FinalCommand' : 'Setting it up'
     if (text !== this.line) this.say({ e: 'step', text: (this.line = text) })
   }
   async fetch({ p, f }, x, signal) {
@@ -224,8 +240,8 @@ class Setup {
       const from = this.where(f), dir = path.join(fresh, f.to || '.')
       try {
         if (f.unpack === 'zip') add(await unzip(from, (n) => path.join(dir, n)))
-        else if (f.unpack === 'wheel') add(await unzip(from, wheel(dir, f.base ? fresh : dir)))
-        else if (f.unpack === 'pick') add(await unzip(from, (n) => { const b = n.split('/').pop(); return f.pick.includes(b.toLowerCase()) ? path.join(dir, b.toLowerCase()) : '' }))
+        else if (f.unpack === 'wheel') add(await unzip(from, wheel(dir, f.base ? fresh : dir, f.exe)))
+        else if (f.unpack === 'pick') add(await (/gz$/.test(f.url) ? untar : unzip)(from, (n) => { const b = n.split('/').pop(); return f.pick.includes(b.toLowerCase()) ? path.join(dir, b.toLowerCase()) : '' }, undefined, 0))
         else if (f.unpack === 'tgz') add(await untar(from, (n) => (!f.only || n.startsWith(f.only) ? path.join(dir, n) : '')))
         else {
           const to = path.join(fresh, clean(f.as))
@@ -302,7 +318,9 @@ class Setup {
   }
   exec(file, args, more = {}) {
     return new Promise((done) => {
-      const p = spawn(file, args, { cwd: this.root, windowsHide: true, ...more })
+      let p
+      // Windows refuses a damaged program at once, before there is a process.
+      try { p = spawn(file, args, { cwd: this.root, windowsHide: true, ...more }) } catch (e) { return done({ code: -1, out: e.message, e }) }
       let out = ''
       const alarm = setTimeout(() => p.kill(), 90000)
       for (const s of [p.stdout, p.stderr]) s.on('data', (c) => { out = (out + c).slice(-4000) })
@@ -321,6 +339,16 @@ class Setup {
     await patient(() => fs.promises.rename(fresh, exe))
     this.have.start = print
   }
+  // Python reads its libraries much faster once it has prepared them. The app never writes there itself, so it happens here.
+  // Files that cannot be prepared (examples for old versions) are only slower, so the result does not matter.
+  async quick() {
+    const at = (...p) => path.join(this.root, 'runtime', ...p)
+    const work = [['python', at('python', 'Lib'), at('science'), at('research')], [path.join('integrations', 'py'), at('integrations', 'py', 'Lib')], [path.join('integrations', 'symbols'), at('integrations', 'symbols', 'Lib')]]
+    for (const [p, ...dirs] of work) {
+      const exe = at(p, 'python.exe'), there = dirs.filter((d) => fs.existsSync(d))
+      if (fs.existsSync(exe) && there.length) await this.exec(exe, ['-I', '-m', 'compileall', '-qq', '-j', '0', ...there])
+    }
+  }
   async check() {
     const at = (...p) => path.join(this.root, 'runtime', ...p), env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
     const tests = [
@@ -333,10 +361,10 @@ class Setup {
     ]
     const bad = (await Promise.all((this.tests || tests).map(async ([name, ...t]) => ({ name, ...(await this.exec(...t)) })))).filter((r) => r.code)
     for (const b of bad) this.say({ e: 'file', part: 'Check', name: b.name, host: '', size: 0, note: 'failed: ' + b.out.trim().split('\n').slice(-1)[0].slice(0, 160) })
-    if (bad.length) throw new Problem(`${bad.map((b) => b.name).join(', ')} did not start on this PC.`, 'An antivirus program may have stopped it. Allow the FinalCommand folder there, then try again. The details show the exact message.')
+    if (bad.length) throw new Problem(`${bad.map((b) => b.name).join(', ')} did not start on this PC.`, 'An antivirus program may have stopped it. Allow the FinalCommand folder there, then try again.')
   }
 }
-const plain = (e) => (e instanceof Problem ? [e.message, e.help] : DRIVE[e?.code] || ['Something unexpected stopped the setup.', 'Try again. The details show the exact message.'])
+const plain = (e) => (e instanceof Problem ? [e.message, e.help] : DRIVE[e?.code] || ['Something unexpected stopped the setup.', 'Please try again. It goes on where it stopped.'])
 module.exports = { Setup, Problem, plain }
 
 if (require.main === module) {

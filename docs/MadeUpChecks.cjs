@@ -1,0 +1,89 @@
+'use strict'
+// Made up values stay made up until a script has really worked them out, and scripts are told when a search or a sheet was read wrongly.
+const assert = require('node:assert/strict')
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
+const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-madeup-')))
+process.env.DSH_HOME = path.join(home, 'home')
+const work = path.join(home, 'work')
+fs.mkdirSync(path.join(work, 'out'), { recursive: true })
+fs.mkdirSync(path.join(home, 'home', 'temp'), { recursive: true })
+const { annotate, readsBack, stopped } = require('../app/step-notes.cjs')
+const check = require('../app/final-check.cjs')
+const { runPython } = require('../app/local-tools.cjs')
+let n = 0
+const pass = (name) => { n++; console.log('PASS ' + name) }
+const put = (name, value) => fs.writeFileSync(path.join(work, name), value)
+const py = async (code) => runPython({ code, cwd: work, timeoutMs: 60000 })
+const ran = (more = {}) => JSON.stringify({ exitCode: 0, stdout: '', stderr: '', ...more })
+const chat = (ask, ...steps) => [{ role: 'user', content: ask }, ...steps.flatMap(([name, input, result], i) => [
+  { role: 'assistant', content: '', tool_calls: [{ id: 'c' + i, function: { name, arguments: JSON.stringify(input) } }] },
+  { role: 'tool', tool_call_id: 'c' + i, content: result },
+])]
+
+async function main() {
+  const ask = 'Read logs/pumps.txt and write out/hours.json with the average hours of each pump.'
+  const source = ['read', { file_path: 'logs/pumps.txt' }, 'P1 ran 3 hours\nP1 ran 4 hours\nP2 ran 9 hours']
+  const made = '{"P1": 6.25, "P2": 7.75, "P3": 5.35, "P4": 8.15}'
+  const typed = ['write', { file_path: 'out/hours.json', content: made }, 'Created file']
+  put('out/hours.json', made)
+  // Step by step with one turn, the way a real job runs.
+  const walk = (steps, words = ask) => { const turn = {}; let said = []; for (let i = 1; i <= steps.length; i++) said = annotate(chat(words, ...steps.slice(0, i)), turn, work); return { turn, last: said.at(-1).content } }
+  const first = walk([source, typed])
+  assert.match(first.last, /Made up: 6\.25, 7\.75, 5\.35, 8\.15 in hours\.json/)
+  assert.doesNotMatch(first.last, /go on\./, 'no way out is offered')
+  pass('several made up values in an asked file are named without a way out')
+  assert.doesNotMatch(walk([source, typed], 'Read logs/pumps.txt and write out/hours.json with made up sample values in the same form.').last, /Made up:/)
+  assert.doesNotMatch(walk([typed]).last, /Made up:/, 'nothing was read, so nothing can be compared')
+  assert.doesNotMatch(walk([source, ['write', { file_path: 'out/hours.json', content: '{"P1": 3, "P2": 9}' }, 'Created file']]).last, /Made up:|Not proven/)
+  pass('samples, first drafts and values from the source are left alone')
+
+  const open = (turn) => check.notice(chat(ask), work, 'All done.', turn)
+  assert.match(open(first.turn), /still open/)
+  const code = "import json\nprint(json.load(open('out/hours.json')))\nprint(open('logs/pumps.txt').read())"
+  assert.match(open(walk([source, typed, ['run_python', { code }, ran({ stdout: made })]]).turn), /still open/, 'reading it back proves nothing')
+  pass('a script that reads made up values back does not prove them')
+  const real = "import json\nr = work_out(open('logs/pumps.txt').read())\njson.dump(r, open('out/hours.json', 'w'))"
+  assert.equal(open(walk([source, typed, ['run_python', { code: real }, ran({ fileChanges: ['changed out/hours.json'] })]]).turn), '')
+  pass('values that a script works out from the source count, printed or not')
+  put('fill.py', "import json\njson.dump({'P1': 6.25, 'P2': 7.75, 'P3': 5.35, 'P4': 8.15}, open('out/hours.json', 'w'))\n")
+  assert.match(open(walk([source, typed, ['pwsh', { command: 'python fill.py' }, ran({ fileChanges: ['changed out/hours.json'] })]]).turn), /still open/)
+  const later = ['run_python', { change: [{ old: 'P1', new: 'P1' }] }, ran({ fileChanges: ['changed out/hours.json'] })]
+  assert.match(open(walk([source, typed, ['run_python', { code: "import json\nd = json.load(open('out/hours.json'))\njson.dump(d, open('out/hours.json', 'w'))" }, ran({ exitCode: 1 })], later]).turn), /still open/)
+  assert.equal(open(walk([source, typed, ['run_python', { code: real }, ran({ exitCode: 1 })], later]).turn), '')
+  pass('a corrected script is judged as a whole')
+  pass('typing them into a script file instead changes nothing')
+
+  for (const c of ["json.load(open('out/r.json'))", "p = 'out/r.json'\nd = json.load(open(p))", "pd.read_json('out/r.json')", "Path('out/r.json').read_text()"]) assert.equal(readsBack(c, 'r.json'), true, c)
+  for (const c of ["json.dump(x, open('out/r.json', 'w'))", "p = 'out/r.json'\nwith open(p, 'w') as f:\n    f.write(x)", "df.to_csv('out/r.json')", "Path('out/r.json').write_text(x)", "open('out/other_r.json')", 'print(1)']) assert.equal(readsBack(c, 'r.json'), false, c)
+  pass('reading a file and writing it are told apart')
+
+  const err = 'Traceback (most recent call last):\r\n  File "a.py", line 4, in <module>\r\n    mean = total[k] / total[k][1]\r\n           ~~~~~~~~~^~~~~~~~~~~\r\nTypeError: unsupported operand type(s)\r\n'
+  assert.deepEqual(stopped(ran({ exitCode: 1, stderr: err })), { line: 'mean = total[k] / total[k][1]', why: 'TypeError: unsupported operand type(s)' })
+  assert.equal(stopped(ran()), null)
+  const same = (file) => walk([source, ['run_python', { file: 'a.py' }, ran({ exitCode: 1, stderr: err })], ['edit', { file_path: file, old_string: 'x = 1', new_string: 'x = 1' }, 'Error: old_string and new_string must differ']]).last
+  put('a.py', 'for k in total:\n    mean = total[k] / total[k][1]\n'); put('b.py', 'x = 1\n')
+  assert.match(same('a.py'), /last script stopped at this line: mean = total\[k\] \/ total\[k\]\[1\]/)
+  assert.doesNotMatch(same('b.py'), /last script stopped/)
+  pass('an edit that changes nothing is told which line has to change')
+
+  // Searches that swallow what lies between
+  put('notes.txt', Array.from({ length: 20 }, (_, i) => `Machine: M${i}\nHours\nIt ran ${i + 3} hours today\n`).join('\n'))
+  const find = async (pattern, flags = 're.S') => (await py(`import re\nprint(len(re.findall(r'${pattern}', open('notes.txt').read(), ${flags})))`))
+  let r = await find('Machine: (.+)\\n.*?ran (\\d+) hours')
+  assert.match(r.stdout, /^1\s*$/); assert.match(r.stderr, /found only 1 place, but .* finds 20/)
+  for (const fine of [['Machine: (.+?)\\n.*?ran (\\d+) hours'], ['Machine: (.+)', '0'], ['Machine: M0(.*)'], ['Machine: ([^\\n]+)\\n.*?ran (\\d+) hours']]) assert.equal((await find(...fine)).stderr.trim(), '', fine[0])
+  pass('a greedy pattern that swallows the entries between is named, others are not')
+
+  // Rows of sheets by the names of their columns
+  r = await py("import openpyxl, datetime\nw = openpyxl.Workbook(); a = w.active; a.title = 'North'; b = w.create_sheet('South')\nfor x in (['Part', 'Bought', 'Price'], ['pump', datetime.date(2026, 3, 1), 12.5], ['valve', '2026-04-02', 3]): a.append(x)\nfor x in (['List of the south store'], ['Bought', 'Part', 'Price'], ['2026-05-01', 'hose', 7]): b.append(x)\nw.save('stock.xlsx')\nopen('s.csv', 'w').write('Part;Price\\npump;3\\n')")
+  assert.equal(r.exitCode, 0, r.stderr)
+  r = await py("import json\nfrom read_any import table\nprint(json.dumps([table('stock.xlsx'), table('stock.xlsx', 'south'), table('s.csv')]))")
+  const hose = { Bought: '2026-05-01', Part: 'hose', Price: 7 }
+  assert.deepEqual(JSON.parse(r.stdout), [[{ Part: 'pump', Bought: '2026-03-01', Price: 12.5 }, { Part: 'valve', Bought: '2026-04-02', Price: 3 }, hose], [hose], [{ Part: 'pump', Price: '3' }]])
+  assert.match((await py("from read_any import table\ntable('stock.xlsx', 'East')")).stderr, /no sheet 'East'.*It has: North, South/)
+  assert.match((await py("from read_any import parts\nfor r in parts('stock.xlsx'):\n    print(r['Part'])")).stderr, /from read_any import table/)
+  assert.match(await require('../app/document-search.cjs').text(path.join(work, 'stock.xlsx')), /table\(path, "North"\)/)
+  pass('rows come by column name from every sheet, whatever their order or title')
+  console.log(`MadeUpChecks: ${n} passed`)
+}
+main().finally(() => fs.rmSync(home, { recursive: true, force: true })).catch((e) => { console.error(e); process.exit(1) })

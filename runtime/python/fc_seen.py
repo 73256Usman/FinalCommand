@@ -271,6 +271,29 @@ def lost(old, new):
 _TRIED, _AMOUNTS, _PLACES = {}, {}, {}
 
 
+_SWALLOWED = {}
+
+
+def _greedy(pattern, flags, string, count):
+    """With re.S a greedy .+ runs over the line ends, so one match can swallow all the entries between."""
+    if pattern in _SWALLOWED or not isinstance(string, str) or not 200 < len(string) < 300_000:
+        return
+    if not (int(flags or 0) & re.S or "(?s" in pattern) or re.search(r"\[[^\]]*\.[+*]", pattern):
+        return
+    end = re.search(r"\.[+*]\)*$", pattern)
+    head = pattern[: end.start()] if end else pattern
+    lazy = re.sub(r"(?<!\\)\.([+*])(?![?+])", r".\1?", head) + pattern[len(head) :]
+    _SWALLOWED[pattern] = None
+    if lazy != pattern:
+        few, many = count(pattern, string, flags), count(lazy, string, flags)
+        if few and many >= max(3, 3 * few):
+            _SWALLOWED[pattern] = (few, many, lazy)
+
+
+def swallowed():
+    return [f"The pattern {_shown(p)} found only {few} place{'s' if few > 1 else ''}, but {_shown(lazy)} finds {many}. With re.S a greedy .+ or .* runs over line ends and swallows the entries between, so the result is far too small. Write .+? there and run it again." for p, (few, many, lazy) in ((p, x) for p, x in _SWALLOWED.items() if x)][:2]
+
+
 def _place(pattern, string, found):
     """Where in the text a match stands, seen from its end, so that text[100:] and text[200:] give the same place."""
     if len(string) < 40 or not found or not found[0]:
@@ -316,6 +339,8 @@ def watch_patterns():
                 at = args[1] if len(args) > 1 else more.get("flags", 0)
                 if isinstance(pattern, str) and at and name != "split":
                     fc_marks._FLAGS[pattern] = at
+                if got and name in ("findall", "finditer") and isinstance(pattern, str) and sys._getframe(1).f_globals.get("__name__") == "__main__":
+                    _greedy(pattern, at, args[0] if args else more.get("string"), lambda p, t, f: sum(1 for _ in re.compile(p, f).finditer(t)))
                 bare = isinstance(pattern, str) and "(" not in pattern
                 if bare and (name == "fullmatch" or not re_amount(pattern)):
                     return out
@@ -786,6 +811,18 @@ def _made_from(name, scope):
     return found[-1] if found and isinstance(scope.get(found[-1]), dict) else ""
 
 
+def _rows_wanted(error, line, scope):
+    """The text of a sheet was used as if it were a table."""
+    if not isinstance(error, (TypeError, AttributeError, KeyError, IndexError, ValueError)):
+        return []
+    values = [scope.get(n) for n in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line))]
+    pairs = [v[0] if isinstance(v, list) and v else v for v in values]
+    sheet = next((v[0] for v in pairs if isinstance(v, tuple) and len(v) == 2 and isinstance(v[0], str) and v[0].startswith("sheet ") and isinstance(v[1], str)), "")
+    if sheet or re.search(r"\bparts\([^)]*sheet", line):
+        return [f"  parts() gives text, not rows. For the rows of a sheet by column name: from read_any import table; for r in table(path, {(sheet[6:] or 'the sheet')!r}): r['column name']. Without a sheet name it gives the rows of all sheets."]
+    return []
+
+
 def _list_as_text(error, line, scope):
     """A list was used where a text is needed, mostly the parts of a document."""
     said = str(error)
@@ -885,7 +922,7 @@ def help_for(error, line, scope):
         found = re.match(r"(?:could not convert string to float|invalid literal for int\(\) with base 10): (.*)", str(error))
         if found and re.search(r"\d", found[1]):
             out.append("  The text holds a number with separators or words around it. Clean it first, for example: float(re.search(r'-?\\d[\\d,]*\\.?\\d*', text)[0].replace(',', ''))   (for 1.234,50 remove the points and turn the comma into a point)")
-    out += _list_as_text(error, line, scope)
+    out += _rows_wanted(error, line, scope) or _list_as_text(error, line, scope)
     out += _unpacked(error, line, scope)
     out += _database(error, line, scope)
     out += _names(error, line, scope)
