@@ -1,7 +1,7 @@
 'use strict'
 // Installs, repairs and updates FinalCommand. install.ps1 starts this file and shows what it reports.
 // Everything comes from its maker's own address, and every file is checked against the list in parts.json.
-const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), dns = require('node:dns')
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), crypto = require('node:crypto'), dns = require('node:dns')
 const { spawn } = require('node:child_process')
 const { unzip, untar, wheel, clean, patient, forget, each } = require('./unpack.cjs')
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -23,6 +23,7 @@ async function hashOf(file, kind, into) {
   for await (const c of fs.createReadStream(file, { highWaterMark: 1 << 21 })) h.update(c)
   return h
 }
+const OURS = /^(?:app|docs|setup|scripts)\/[^:]+$/
 class Setup {
   constructor(o) {
     Object.assign(this, { pause: 700, tries: 100, silence: 45000, say: () => {}, cards: 'all', wide: 14 }, o)
@@ -34,6 +35,10 @@ class Setup {
     this.got = 0
     this.opened = 0
     this.missed = []
+    this.prepared = []
+    this.journal = path.join(this.work, 'swap.json')
+    try { this.version = JSON.parse(fs.readFileSync(path.join(this.source, 'app', 'version.json'), 'utf8')).version } catch {}
+    this.version ||= '1'
   }
   read() {
     try { const x = JSON.parse(fs.readFileSync(this.note, 'utf8')); return x && typeof x.parts === 'object' ? x : { parts: {} } } catch { return { parts: {} } }
@@ -71,6 +76,8 @@ class Setup {
     this.say({ e: 'tick', share, got: this.got, total: all, speed: Math.max(0, speed), left, offline: !!this.offline, parts: Object.fromEntries([...this.state].map(([id, x]) => [id, [x.phase, Math.min(1, x.got / (x.total || 1))]])) })
   }
   async run() {
+    // An update that was cut off, for example by a power cut, is taken back first.
+    await this.undo()
     this.have = this.read()
     fs.mkdirSync(path.join(this.work, 'files'), { recursive: true })
     this.say({ e: 'step', text: this.have.app ? 'Checking what is already here' : 'Getting ready' })
@@ -88,20 +95,22 @@ class Setup {
     // The packages go away as soon as they are unpacked, so only the largest few lie beside the result.
     const need = todo.reduce((n, p) => n + p.room, 0) + Math.min(this.total, 1e9) - here * 0.5 + 1.4e9, free = await this.free()
     if (todo.length && free < need) throw new Problem(`This drive has ${gb(free)} free, and FinalCommand needs ${gb(need)}.`, `Please free up about ${gb(need - free)} or choose another drive.`)
-    await this.closed()
+    if (!this.have.app) await this.closed()
     await this.fetchAll(todo)
-    this.say({ e: 'step', text: 'Putting everything in place' })
-    this.app()
-    await this.program()
-    fs.rmSync(this.work + '/files', { recursive: true, force: true })
-    fs.rmSync(this.work + '/new', { recursive: true, force: true })
-    this.say({ e: 'step', text: 'Checking that everything works' })
-    await this.check()
+    if (this.have.app) await this.swap()
+    else {
+      this.say({ e: 'step', text: 'Putting everything in place' })
+      this.app()
+      await this.program()
+      this.say({ e: 'step', text: 'Checking that everything works' })
+      await this.check()
+    }
+    for (const d of ['files', 'new', 'old', 'gone']) fs.rmSync(path.join(this.work, d), { recursive: true, force: true })
     if (todo.length) {
       this.say({ e: 'step', text: 'Making it start quickly' })
       await this.quick()
     }
-    this.have.app = this.version || '1'
+    this.have.app = this.version
     this.write()
     this.say({ e: 'done', fresh: todo.length, missed: this.missed })
   }
@@ -112,7 +121,7 @@ class Setup {
     for (let told = false; ; await wait(700)) {
       try { if (fs.existsSync(exe)) fs.closeSync(fs.openSync(exe, 'r+')); return } catch (e) {
         if (!/^(?:EBUSY|EPERM|EACCES|ETXTBSY)$/.test(e.code)) throw e
-        if (!told) this.say({ e: 'step', text: 'Please close FinalCommand. The setup goes on by itself.', ask: true })
+        if (!told) this.say({ e: 'step', text: this.update ? 'FinalCommand restarts as soon as your current job is done' : 'Please close FinalCommand. The setup goes on by itself.', ask: true })
         told = true
       }
     }
@@ -269,6 +278,13 @@ class Setup {
       fs.rmSync(from); delete files[p.brand]; files[p.check] = fs.statSync(to).size
     }
     if (!(p.check in files)) throw new Problem(`${p.name} arrived without its main file.`, 'Try again. If it stays like this, the setup needs an update.')
+    // An update only gets everything ready here. All parts change places together at the end.
+    if (this.have.app) {
+      for (const n of this.over(p.to, fresh)) files[n] = fs.statSync(path.join(fresh, n)).size
+      this.prepared.push({ p, files })
+      x.phase = 'done'; x.got = x.total; this.line = ''; this.now(); this.tick(true)
+      return
+    }
     // The old version stays until the new one is complete, so a power cut never leaves half a part.
     delete this.have.parts[p.id]
     if (fs.existsSync(home)) this.write()
@@ -294,15 +310,97 @@ class Setup {
     if (fs.existsSync(dir)) walk(dir, '')
     return out
   }
-  over(to) {
+  over(to, into = path.join(this.root, to)) {
     const from = path.join(this.source, to), list = this.under(from)
-    for (const n of list) { const file = path.join(this.root, to, n); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.copyFileSync(path.join(from, n), file) }
+    for (const n of list) { const file = path.join(into, n); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.copyFileSync(path.join(from, n), file) }
     return list
+  }
+  // The new version takes the place of the old one in one go. The journal says what belongs where,
+  // so a failed check or a power cut leads back to the version that worked.
+  async swap() {
+    const list = this.under(this.source), had = new Set(this.have.own || []), now = new Set(list), units = []
+    this.mine(list)
+    for (const { p, files } of this.prepared) {
+      const from = '.setup/new/' + p.id
+      if (p.to === 'runtime/harness') fs.copyFileSync(this.node, path.join(this.root, from, 'node.exe'))
+      if (p.beside) for (const n of Object.keys(files)) units.push({ to: p.to + '/' + n, from: from + '/' + n })
+      else units.push({ to: p.to, from })
+    }
+    const fresh = (n) => this.prepared.some(({ p }) => n.startsWith(p.to + '/'))
+    const same = (a, b) => fs.existsSync(b) && fs.statSync(a).size === fs.statSync(b).size && fs.readFileSync(a).equals(fs.readFileSync(b))
+    for (const n of list) if (!fresh(n) && !same(path.join(this.source, n), path.join(this.root, n))) units.push({ to: n, copy: path.join(this.source, n) })
+    for (const n of had) if (!now.has(n) && OURS.test(n) && !n.includes('..')) units.push({ to: n })
+    if (!fresh('runtime/harness/node.exe') && !same(this.node, path.join(this.root, 'runtime/harness/node.exe'))) units.push({ to: 'runtime/harness/node.exe', copy: this.node })
+    units.push({ to: 'FinalCommand.exe', keep: true })
+    for (const u of units) u.was = fs.existsSync(path.join(this.root, u.to))
+    const ready = path.join(this.work, 'ready')
+    const taken = () => { if (fs.existsSync(this.journal)) throw new Problem('Another setup of FinalCommand is still at work.', 'Please wait until it is done, then try again.') }
+    taken()
+    fs.writeFileSync(ready, String(process.pid))
+    try { await this.closed() } finally { fs.rmSync(ready, { force: true }) }
+    this.say({ e: 'last' })
+    this.say({ e: 'step', text: 'Putting everything in place' })
+    // The notes for the way back are never written over: they belong to whoever is moving files.
+    taken()
+    const old = path.join(this.work, 'old'), at = (n) => path.join(this.root, n)
+    fs.rmSync(old, { recursive: true, force: true }); fs.mkdirSync(old, { recursive: true })
+    fs.writeFileSync(this.journal + '.new', JSON.stringify({ pid: process.pid, time: Date.now(), have: this.have, units: units.map(({ to, was }) => ({ to, was })) }), { flush: true })
+    fs.renameSync(this.journal + '.new', this.journal)
+    const before = structuredClone(this.have)
+    try {
+      for (const [i, u] of units.entries()) {
+        const aside = path.join(old, String(i))
+        if (u.was && u.keep) { fs.copyFileSync(at(u.to), aside + '.new'); fs.renameSync(aside + '.new', aside) }
+        else if (u.was) await this.move(at(u.to), aside)
+        if (u.from || u.copy) fs.mkdirSync(path.dirname(at(u.to)), { recursive: true })
+        if (u.from) await this.move(at(u.from), at(u.to))
+        else if (u.copy) fs.copyFileSync(u.copy, at(u.to))
+      }
+      for (const { p, files } of this.prepared) this.have.parts[p.id] = { print: this.print(p), files }
+      for (const n of list) for (const q of this.parts) if (n.startsWith(q.to + '/') && this.have.parts[q.id]) this.have.parts[q.id].files[n.slice(q.to.length + 1)] = fs.statSync(at(n)).size
+      this.have.own = list
+      await this.program()
+      this.say({ e: 'step', text: 'Checking that everything works' })
+      await this.check()
+    } catch (e) {
+      this.say({ e: 'step', text: 'Putting the version from before back' })
+      await this.undo()
+      this.have = before
+      const [why, help] = /^(?:EPERM|EBUSY|EACCES|ENOTEMPTY)$/.test(e?.code) ? ['Another program is using FinalCommand right now.', 'Close open terminals and folders of FinalCommand, then try again.'] : e.start ? ['The new version did not start properly, so it was not kept.', 'You can carry on as usual and try the update again later.'] : plain(e)
+      throw Object.assign(new Problem(why, help), { back: true, cause: e })
+    }
+    this.have.app = this.version
+    this.write()
+    fs.rmSync(this.journal, { force: true })
+  }
+  move(from, to) { return patient(() => fs.promises.rename(from, to)) }
+  // Goes back to the version from before. It can itself be cut off and started again.
+  async undo() {
+    let log
+    try { log = JSON.parse(fs.readFileSync(this.journal, 'utf8')) } catch { return false }
+    for (const [i, u] of [...log.units.entries()].reverse()) {
+      const aside = path.join(this.work, 'old', String(i)), to = path.join(this.root, u.to), gone = path.join(this.work, 'gone', i + '-' + process.pid)
+      if (u.was && !fs.existsSync(aside)) continue
+      // A program that runs right now cannot be deleted, but it can be moved out of the way.
+      if (fs.existsSync(to)) {
+        fs.mkdirSync(path.dirname(gone), { recursive: true })
+        await this.move(to, gone)
+      }
+      if (u.was) await this.move(aside, to)
+    }
+    this.have = log.have
+    this.write()
+    fs.rmSync(this.journal, { force: true })
+    for (const d of ['old', 'gone']) await fs.promises.rm(path.join(this.work, d), { recursive: true, force: true }).catch(() => {})
+    return true
+  }
+  mine(list) {
+    if (list.some((n) => /^(?:data|workspace|models|logs|exports|backups)\//.test(n))) throw new Problem('The package of the app holds folders that belong to you.', 'Nothing was changed. Please report this.')
   }
   // The app itself. Chats, projects, models and settings lie in other folders and are never touched.
   app() {
     const list = this.under(this.source)
-    if (list.some((n) => /^(?:data|workspace|models|logs|exports|backups)\//.test(n))) throw new Problem('The package of the app holds folders that belong to you.', 'Nothing was changed. Please report this.')
+    this.mine(list)
     for (const n of list) {
       const to = path.join(this.root, n)
       fs.mkdirSync(path.dirname(to), { recursive: true })
@@ -310,7 +408,7 @@ class Setup {
       for (const q of this.parts) if (n.startsWith(q.to + '/') && this.have.parts[q.id]) this.have.parts[q.id].files[n.slice(q.to.length + 1)] = fs.statSync(to).size
     }
     const kept = new Set(list)
-    for (const n of this.have.own || []) if (!kept.has(n) && /^(?:app|docs|setup|scripts)\/[^:]+$/.test(n) && !n.includes('..')) fs.rmSync(path.join(this.root, n), { force: true })
+    for (const n of this.have.own || []) if (!kept.has(n) && OURS.test(n) && !n.includes('..')) fs.rmSync(path.join(this.root, n), { force: true })
     this.have.own = list
     const node = path.join(this.root, 'runtime', 'harness', 'node.exe')
     if (!fs.existsSync(node) || fs.statSync(node).size !== fs.statSync(this.node).size) fs.copyFileSync(this.node, node)
@@ -349,7 +447,19 @@ class Setup {
       if (fs.existsSync(exe) && there.length) await this.exec(exe, ['-I', '-m', 'compileall', '-qq', '-j', '0', ...there])
     }
   }
+  // A program file that was damaged or released with a mistake would keep the app from opening.
+  readable() {
+    for (const n of this.have.own || []) {
+      const file = path.join(this.root, n)
+      if (!/^app\/[^/]+\.(?:c?js|json)$/.test(n)) continue
+      const text = fs.readFileSync(file, 'utf8')
+      try { n.endsWith('.json') ? JSON.parse(text) : new vm.Script(n.endsWith('.cjs') ? '(function(exports,require,module,__filename,__dirname){' + text.replace(/^#!.*/, '') + '\n})' : text) } catch (e) {
+        throw new Problem('This version has a mistake in it and would not open.', 'Please try again later. A corrected version usually follows soon.')
+      }
+    }
+  }
   async check() {
+    this.readable()
     const at = (...p) => path.join(this.root, 'runtime', ...p), env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
     const tests = [
       ['The app window', at('desktop', 'FinalCommand.Desktop.exe'), ['-p', '1'], { env }],
@@ -361,20 +471,26 @@ class Setup {
     ]
     const bad = (await Promise.all((this.tests || tests).map(async ([name, ...t]) => ({ name, ...(await this.exec(...t)) })))).filter((r) => r.code)
     for (const b of bad) this.say({ e: 'file', part: 'Check', name: b.name, host: '', size: 0, note: 'failed: ' + b.out.trim().split('\n').slice(-1)[0].slice(0, 160) })
-    if (bad.length) throw new Problem(`${bad.map((b) => b.name).join(', ')} did not start on this PC.`, 'An antivirus program may have stopped it. Allow the FinalCommand folder there, then try again.')
+    if (bad.length) throw Object.assign(new Problem(`${bad.map((b) => b.name).join(', ')} did not start on this PC.`, 'An antivirus program may have stopped it. Allow the FinalCommand folder there, then try again.'), { start: true })
   }
 }
 const plain = (e) => (e instanceof Problem ? [e.message, e.help] : DRIVE[e?.code] || ['Something unexpected stopped the setup.', 'Please try again. It goes on where it stopped.'])
 module.exports = { Setup, Problem, plain }
 
 if (require.main === module) {
-  const o = JSON.parse(process.env.FC_SETUP), say = (x) => process.stdout.write(JSON.stringify(x) + '\n')
+  const { undo, ...o } = JSON.parse(process.env.FC_SETUP), say = (x) => process.stdout.write(JSON.stringify(x) + '\n')
   const s = new Setup({ ...o, node: process.execPath, source: path.resolve(__dirname, '..'), list: require('./parts.json'), say })
-  // The window went away: stop, and keep what is there for the next time.
-  process.stdin.on('end', () => process.exit(3)).resume()
+  process.stdout.on('error', () => {})
+  // A swap that never ended is taken back. Whoever asks for it holds the lock, so no other setup is at work here.
+  if (undo) {
+    s.undo().then(() => process.exit(0), () => process.exit(2))
+    return
+  }
+  // The window went away: stop, and keep what is there for the next time. The last few seconds are always finished.
+  process.stdin.on('end', () => { if (!fs.existsSync(s.journal)) process.exit(3) }).resume()
   s.run().then(() => process.exit(0), (e) => {
     const [why, help] = plain(e)
-    say({ e: 'problem', why, help, detail: e instanceof Problem ? '' : String(e?.stack || e).slice(0, 900) })
+    say({ e: 'problem', why, help, back: !!e.back, detail: e instanceof Problem ? (e.back ? String(e.cause?.message || '') : '') : String(e?.stack || e).slice(0, 900) })
     process.exit(2)
   })
 }

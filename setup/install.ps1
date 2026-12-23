@@ -1,9 +1,9 @@
 # Installs, repairs or updates FinalCommand. No administrator rights are needed.
-#   irm https://raw.githubusercontent.com/73256Usman/FinalCommand/main/setup/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/73256Usman/FinalCommand/release/setup/install.ps1 | iex
 # It opens a window that shows every step. Set $env:FC_PLAIN = 1 first for text only.
 & {
 $ErrorActionPreference = 'Stop'
-$repo = '73256Usman/FinalCommand'; $branch = 'main'
+$repo = '73256Usman/FinalCommand'; $branch = 'release'
 $nodeUrl = 'https://nodejs.org/dist/v24.24.0/win-x64/node.exe'
 $nodeSum = '48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e'
 
@@ -78,6 +78,26 @@ $work = {
     $root = $c.root; $tmp = Join-Path $root '.setup'; $src = Join-Path $tmp 'source'
     [void][IO.Directory]::CreateDirectory($tmp)
     (Get-Item -LiteralPath $tmp -Force).Attributes = 'Directory, Hidden'
+    # One setup at a time in a folder. The program that moves the files inherits this lock, and Windows opens it when both have ended.
+    for ($i = 0; !$lock; $i++) {
+      try { $lock = [IO.FileStream]::new((Join-Path $tmp 'lock'), 'OpenOrCreate', 'ReadWrite', 'Inheritable', 8, 'DeleteOnClose') }
+      catch {
+        $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }
+        if ($x.HResult -ne -2147024864) { throw }
+        if ($i -eq 4) { Say @{ e = 'step'; text = 'Waiting for another setup to finish' } }
+        if ($i -ge 100) { Stop-Here 'FinalCommand is already being set up in another window.' 'Please wait until that one is done.' }
+        Start-Sleep -Milliseconds 250
+        if ($c.stop) { return }
+      }
+    }
+    # An update that was cut off is taken back while its own tools are still here.
+    if ((Test-Path -LiteralPath (Join-Path $tmp 'swap.json')) -and (Test-Path -LiteralPath (Join-Path $tmp 'node.exe')) -and (Test-Path -LiteralPath (Join-Path $src 'setup\install.cjs'))) {
+      Say @{ e = 'step'; text = 'Putting the version from before back' }
+      $i = [Diagnostics.ProcessStartInfo]::new((Join-Path $tmp 'node.exe'), '"' + (Join-Path $src 'setup\install.cjs') + '"')
+      $i.UseShellExecute = $false; $i.CreateNoWindow = $true; $i.WorkingDirectory = $tmp
+      $i.EnvironmentVariables.Remove('NODE_OPTIONS'); $i.EnvironmentVariables['FC_SETUP'] = (@{ undo = $true; root = $root } | ConvertTo-Json -Compress)
+      $p = [Diagnostics.Process]::Start($i); $p.WaitForExit()
+    }
     # The app itself always comes fresh, so the same line also brings updates.
     foreach ($d in $src, "$src.zip", (Join-Path $tmp 'open')) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
     Get-Piece "https://codeload.github.com/$($c.repo)/zip/refs/heads/$($c.branch)" "$src.zip" 'Getting the app' ''
@@ -95,15 +115,17 @@ $work = {
     $gate = [Net.WebRequest]::GetSystemWebProxy().GetProxy('https://github.com/')
     $proxy = $gate -and $gate.Host -ne 'github.com'
     if ($proxy) { $i.EnvironmentVariables['NODE_USE_ENV_PROXY'] = '1'; $i.EnvironmentVariables['HTTPS_PROXY'] = $gate.AbsoluteUri; $i.EnvironmentVariables['NO_PROXY'] = 'localhost,127.0.0.1' }
-    $i.EnvironmentVariables['FC_SETUP'] = (@{ root = $root; cards = $c.cards; mirror = $c.mirror; proxy = [bool]$proxy } | ConvertTo-Json -Compress)
+    $i.EnvironmentVariables['FC_SETUP'] = (@{ root = $root; cards = $c.cards; mirror = $c.mirror; proxy = [bool]$proxy; update = $c.update } | ConvertTo-Json -Compress)
     $p = $c.process = [Diagnostics.Process]::Start($i)
     $err = $p.StandardError.ReadToEndAsync(); $told = $false; $missed = @()
     while ($null -ne ($line = $p.StandardOutput.ReadLine())) {
       try { $o = $line | ConvertFrom-Json } catch { continue }
-      if ($o.e -eq 'problem') { $told = $true }
+      if ($o.e -eq 'problem') { $told = $true; $c.last = $false }
+      if ($o.e -eq 'last') { $c.last = $true }
       if ($o.e -eq 'done') { $missed = @($o.missed) } else { $c.queue.Enqueue($o) }
     }
     $p.WaitForExit()
+    $c.last = $false
     if ($c.stop) { return }
     if ($p.ExitCode) {
       if (!$told) { Say @{ e = 'problem'; why = 'The setup was stopped from outside.'; help = 'An antivirus program may have done that. Allow the FinalCommand folder there, then try again.'; detail = $err.Result } }
@@ -115,17 +137,20 @@ $work = {
       $sh = New-Object -ComObject WScript.Shell
       foreach ($d in [Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop')) {
         try {
+          # A shortcut that the person removed stays away.
+          if ($c.update -and !(Test-Path -LiteralPath (Join-Path $d 'FinalCommand.lnk'))) { continue }
           $l = $sh.CreateShortcut((Join-Path $d 'FinalCommand.lnk'))
           $l.TargetPath = $exe; $l.WorkingDirectory = $root; $l.IconLocation = (Join-Path $root 'app\mark.ico'); $l.Description = 'AI on your own PC'; $l.Save()
         } catch { Say @{ e = 'file'; part = 'Setup'; name = 'Shortcut'; host = ''; size = 0; note = 'not made: ' + $_.Exception.Message } }
       }
       $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FinalCommand'
       [void](New-Item -Path $k -Force)
-      $set = @{ DisplayName = 'FinalCommand'; DisplayIcon = (Join-Path $root 'app\mark.ico'); InstallLocation = $root; Publisher = 'FinalCommand'; DisplayVersion = '1.0'
+      $set = @{ DisplayName = 'FinalCommand'; DisplayIcon = (Join-Path $root 'app\mark.ico'); InstallLocation = $root; Publisher = 'FinalCommand'; DisplayVersion = $(try { (Get-Content -Raw -LiteralPath (Join-Path $root 'app\version.json') | ConvertFrom-Json).version } catch { '1' })
         UninstallString = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $root 'setup\uninstall.ps1') + '"' }
       foreach ($n in $set.Keys) { [void](New-ItemProperty -Path $k -Name $n -Value $set[$n] -Force) }
       foreach ($n in 'NoModify', 'NoRepair') { [void](New-ItemProperty -Path $k -Name $n -Value 1 -PropertyType DWord -Force) }
     }
+    $lock.Close()
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     Say @{ e = 'done'; missed = ($missed -join ' and ') }
   } catch {
@@ -133,7 +158,7 @@ $work = {
     $w = $x.Message.Split('|')
     if ($w.Count -eq 2) { Say @{ e = 'problem'; why = $w[0]; help = $w[1]; detail = '' } }
     else { Say @{ e = 'problem'; why = 'Something unexpected stopped the setup.'; help = 'Please try again. It goes on where it stopped.'; detail = "$($x.Message) $($_.InvocationInfo.PositionMessage)" } }
-  }
+  } finally { if ($lock) { $lock.Dispose() } }
 }
 
 # ---- Where it can go ----
@@ -155,13 +180,13 @@ $places = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.Driv
   $label = if ($own) { 'This PC' } elseif ($_.VolumeLabel) { $_.VolumeLabel } else { 'Drive' }
   [pscustomobject]@{ dir = $dir; name = "$label ($($_.Name.Substring(0, 2)))"; free = $_.AvailableFreeSpace; own = $own; here = (Test-Path -LiteralPath (Join-Path $dir 'setup\installed.json')); begun = (Test-Path -LiteralPath (Join-Path $dir '.setup')) }
 })
-if ($env:FC_FOLDER) { $places = @([pscustomobject]@{ dir = $env:FC_FOLDER; name = 'Your folder'; free = ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:FC_FOLDER))).AvailableFreeSpace; own = $false; here = (Test-Path -LiteralPath (Join-Path $env:FC_FOLDER 'setup\installed.json')); begun = $false }) }
+if ($env:FC_FOLDER) { $places = @([pscustomobject]@{ dir = $env:FC_FOLDER; name = 'Your folder'; free = ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:FC_FOLDER))).AvailableFreeSpace; own = ([IO.Path]::GetPathRoot($env:FC_FOLDER) -eq $home1); here = (Test-Path -LiteralPath (Join-Path $env:FC_FOLDER 'setup\installed.json')); begun = $false }) }
 $pick = @($places | Where-Object here) + @($places | Where-Object begun) + @($places | Where-Object { $_.own -and $_.free -gt 9.5e9 }) + @($places | Sort-Object free -Descending) | Select-Object -First 1
 $dot = '  ' + [char]0xB7 + '  '
 $nvidia = [bool](Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object Name -Match 'NVIDIA')
 function New-Work($place) {
   # A drive that travels between PCs gets every engine, so it works on all of them.
-  $c = [hashtable]::Synchronized(@{ root = $place.dir; repo = $repo; branch = $branch; nodeUrl = $nodeUrl; nodeSum = $nodeSum; mirror = $env:FC_MIRROR; links = !$env:FC_NOLINKS; stop = $false; process = $null
+  $c = [hashtable]::Synchronized(@{ root = $place.dir; repo = $repo; branch = $branch; nodeUrl = $nodeUrl; nodeSum = $nodeSum; mirror = $env:FC_MIRROR; links = !$env:FC_NOLINKS; update = [bool]$env:FC_UPDATE; stop = $false; last = $false; process = $null
     cards = $(if (!$place.own) { 'all' } elseif ($nvidia) { 'nvidia' } else { 'none' }); queue = [Collections.Concurrent.ConcurrentQueue[object]]::new() })
   $r = [runspacefactory]::CreateRunspace(); $r.ApartmentState = 'STA'; $r.Open()
   $c.shell = [powershell]::Create(); $c.shell.Runspace = $r
@@ -169,7 +194,8 @@ function New-Work($place) {
   $c.run = $c.shell.BeginInvoke()
   $c
 }
-function Stop-Work($c) { if ($c) { $c.stop = $true; if ($c.process -and !$c.process.HasExited) { try { $c.process.StandardInput.Close(); if (!$c.process.WaitForExit(1500)) { $c.process.Kill() } } catch {} } } }
+# The last few seconds of an update are always finished.
+function Stop-Work($c) { if ($c -and !$c.last) { $c.stop = $true; if ($c.process -and !$c.process.HasExited) { try { $c.process.StandardInput.Close(); if (!$c.process.WaitForExit(1500)) { $c.process.Kill() } } catch {} } } }
 
 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Write-Host 'The rules of this PC do not allow setups from PowerShell. Ask the person who manages it. Nothing was changed.' -ForegroundColor Red; return }
 if (![Environment]::Is64BitOperatingSystem -or [Environment]::OSVersion.Version.Build -lt 17763) { Write-Host 'FinalCommand needs 64 bit Windows 10 (version 1809) or newer. Nothing was changed.' -ForegroundColor Red; return }
@@ -256,18 +282,17 @@ $xaml = @'
         </Grid>
 
         <Grid x:Name="busy" Grid.Row="1" Margin="0,24,0,0" Opacity="0" Visibility="Collapsed">
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <Grid><TextBlock x:Name="step" Text="Getting ready" FontSize="14.5" TextTrimming="CharacterEllipsis" Margin="0,0,60,0"/><TextBlock x:Name="percent" Text="" FontSize="14.5" FontWeight="SemiBold" HorizontalAlignment="Right"/></Grid>
-          <Grid x:Name="track" Grid.Row="1" Height="4" Margin="0,12,0,11">
+          <Grid.RowDefinitions><RowDefinition x:Name="gap" Height="0.7*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <Grid Grid.Row="1"><TextBlock x:Name="step" Text="Getting ready" FontSize="14.5" TextTrimming="CharacterEllipsis" Margin="0,0,60,0"/><TextBlock x:Name="percent" Text="" FontSize="14.5" FontWeight="SemiBold" HorizontalAlignment="Right"/></Grid>
+          <Grid x:Name="track" Grid.Row="2" Height="4" Margin="0,12,0,11">
             <Border CornerRadius="2" Background="#2A2A2D"/>
             <Border x:Name="bar" CornerRadius="2" HorizontalAlignment="Left" Width="4">
               <Border.Background><LinearGradientBrush x:Name="shine" StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#BDBDC2" Offset="0"/><GradientStop Color="#FFFFFF" Offset="1"/></LinearGradientBrush></Border.Background>
               <Border.Effect><DropShadowEffect x:Name="glow" Color="White" ShadowDepth="0" BlurRadius="14" Opacity="0.7"/></Border.Effect>
             </Border>
           </Grid>
-          <Grid Grid.Row="2"><TextBlock x:Name="amount" Foreground="#97979C" FontSize="12.5" Visibility="Hidden"/><TextBlock x:Name="left" Foreground="#97979C" FontSize="12.5" HorizontalAlignment="Right"/></Grid>
-          <Grid Grid.Row="3" Margin="0,16,0,8">
-            <UniformGrid x:Name="list" Columns="2" VerticalAlignment="Center" Margin="70,0,0,14"/>
+          <Grid Grid.Row="3"><TextBlock x:Name="amount" Foreground="#97979C" FontSize="12.5" Visibility="Hidden"/><TextBlock x:Name="left" Foreground="#97979C" FontSize="12.5" HorizontalAlignment="Right"/></Grid>
+          <Grid Grid.Row="4" Margin="0,16,0,8">
             <Border x:Name="log" CornerRadius="10" Background="#111112" BorderBrush="#262629" BorderThickness="1" Opacity="0" Visibility="Collapsed" Padding="4,6">
               <ListBox x:Name="rows" Background="Transparent" BorderThickness="0" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" Foreground="#A9A9AE" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" Focusable="False">
                 <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Focusable" Value="False"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter Margin="8,2"/></ControlTemplate></Setter.Value></Setter></Style></ListBox.ItemContainerStyle>
@@ -276,7 +301,7 @@ $xaml = @'
               </ListBox>
             </Border>
           </Grid>
-          <Grid Grid.Row="4"><Button x:Name="more" Style="{StaticResource plain}" Content="Show details" HorizontalAlignment="Left" Margin="-14,0,0,0"/><Button x:Name="stop" Style="{StaticResource plain}" Foreground="#E8646A" Content="Stop" HorizontalAlignment="Right" Margin="0,0,-14,0"/></Grid>
+          <Grid Grid.Row="5"><Button x:Name="more" Style="{StaticResource plain}" Content="Show details" HorizontalAlignment="Left" Margin="-14,0,0,0"/><Button x:Name="stop" Style="{StaticResource plain}" Foreground="#E8646A" Content="Stop" HorizontalAlignment="Right" Margin="0,0,-14,0"/></Grid>
         </Grid>
 
         <StackPanel x:Name="end" Grid.Row="1" VerticalAlignment="Center" Margin="0,0,0,40" HorizontalAlignment="Center" Opacity="0" Visibility="Collapsed">
@@ -298,10 +323,10 @@ $xaml = @'
 function Start-Window {
   Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
   $w = [Windows.Markup.XamlReader]::Parse($xaml)
-  $s = @{ w = $w; c = $null; page = 'choose'; parts = @{}; rows = [Collections.ObjectModel.ObservableCollection[object]]::new(); pick = $pick; share = 0.0; glow = 0 }
+  $s = @{ w = $w; c = $null; page = 'choose'; rows = [Collections.ObjectModel.ObservableCollection[object]]::new(); pick = $pick; share = 0.0; glow = 0 }
   foreach ($n in [regex]::Matches($xaml, 'x:Name="(\w+)"')) { $s[$n.Groups[1].Value + '_'] = $w.FindName($n.Groups[1].Value) }
   $brush = { param($h) $b = [Windows.Media.BrushConverter]::new().ConvertFromString($h); $b.Freeze(); $b }
-  $ink = & $brush '#ECECEE'; $dim = & $brush '#6E6E73'; $mid = & $brush '#A9A9AE'; $good = & $brush '#8FD6A8'; $red = & $brush '#E8646A'
+  $dim = & $brush '#6E6E73'; $mid = & $brush '#A9A9AE'; $good = & $brush '#8FD6A8'; $red = & $brush '#E8646A'
   $calm = ![Windows.SystemParameters]::ClientAreaAnimation
   $ease = [Windows.Media.Animation.CubicEase]::new(); $ease.EasingMode = 'EaseOut'
   function Move-It($o, $what, $to, $ms, $wait = 0, $from = $null) {
@@ -346,55 +371,23 @@ function Start-Window {
     $all = !$s.pick.own -or $nvidia
     $s.fine_.Text = if ($s.pick.here) { 'Your chats, projects and models stay as they are.' } else { "$(if ($all) { '2.8' } else { '2.0' }) GB to download." }
   }
-  # The many parts behind a few plain lines: a ring, a glowing dot while it is on its way, a tick at the end.
-  $kinds = [ordered]@{ 'The app' = 'window', 'workspace'; 'AI engine' = 'cpu', 'vulkan', 'cuda', 'meaning'; 'Documents and pictures' = 'python', 'research', 'science', 'documents', 'letters', 'tools'; 'Web browser' = 'browser', 'film'; 'Voice' = 'speech'; 'Tools and connections' = @() }
-  function Add-Part($p) {
-    $kind = @($kinds.Keys | Where-Object { $p.id -in $kinds[$_] }) + 'Tools and connections' | Select-Object -First 1
-    $s.parts[$p.id] = @{ kind = $kind; phase = 'wait' }
-    if ($p.done) { $s.parts[$p.id].phase = 'done' }
-  }
-  function Add-Kind($name) {
-    $g = [Windows.Controls.Grid]::new(); $g.Height = 40
-    $k = [Windows.Shapes.Path]::new(); $k.Width = 12; $k.Height = 12; $k.HorizontalAlignment = 'Left'; $k.StrokeThickness = 1.3; $k.Stroke = & $brush '#4A4A4E'; $k.Data = [Windows.Media.Geometry]::Parse('M6,2 A4,4 0 1 1 5.99,2 Z')
-    $t = [Windows.Controls.TextBlock]::new(); $t.Text = $name; $t.Margin = '26,0,0,0'; $t.VerticalAlignment = 'Center'; $t.FontSize = 14; $t.Foreground = $dim
-    foreach ($x in $k, $t) { [void]$g.Children.Add($x) }
-    $s.kinds[$name] = @{ mark = $k; name = $t; phase = 'wait' }
-    $g.Opacity = 0; [void]$s.list_.Children.Add($g); Move-It $g $fade 1 420 (60 * $s.list_.Children.Count)
-  }
-  function Show-Kinds {
-    foreach ($name in $s.kinds.Keys) {
-      $x = $s.kinds[$name]; $all = @($s.parts.Values | Where-Object { $_.kind -eq $name } | ForEach-Object { $_.phase })
-      $phase = if (!($all -ne 'done')) { 'done' } elseif ($all -ne 'wait') { 'load' } else { 'wait' }
-      if ($x.phase -eq $phase -or $phase -eq 'wait') { continue }
-      $x.phase = $phase
-      if ($phase -eq 'done') {
-        $x.mark.BeginAnimation($fade, $null); $x.mark.Effect = $null; $x.mark.Fill = $null; $x.mark.Stroke = $good; $x.mark.StrokeThickness = 1.6
-        $x.mark.Data = [Windows.Media.Geometry]::Parse('M1.5,6.5 L4.8,9.6 L10.6,2.8'); $x.name.Foreground = $mid
-        Move-It $x.mark $fade 1 300 0 0
-      } else {
-        $x.name.Foreground = $ink; $x.mark.Fill = [Windows.Media.Brushes]::White; $x.mark.Stroke = $null; $x.mark.Data = [Windows.Media.Geometry]::Parse('M6,3 A3,3 0 1 1 5.99,3 Z')
-        $e = [Windows.Media.Effects.DropShadowEffect]::new(); $e.Color = 'White'; $e.ShadowDepth = 0; $e.BlurRadius = 10; $e.Opacity = 0.9; $x.mark.Effect = $e
-        if (!$calm) { $a = [Windows.Media.Animation.DoubleAnimation]::new(0.45, 1, [TimeSpan]::FromMilliseconds(850)); $a.AutoReverse = $true; $a.RepeatBehavior = 'Forever'; $x.mark.BeginAnimation($fade, $a) }
-      }
-    }
-  }
   function Start-It {
-    $s.share = 0; $s.parts = @{}; $s.kinds = [ordered]@{}; $s.list_.Children.Clear(); $s.bar_.BeginAnimation([Windows.FrameworkElement]::WidthProperty, $null); $s.bar_.Width = 4; $s.percent_.Text = ''; $s.amount_.Text = ''; $s.left_.Text = ''; $s.step_.Text = 'Getting ready'
-    $s.title_.Text = 'FinalCommand'; $s.under_.Text = 'You can keep using your PC. The setup goes on in this window.'
+    $s.share = 0; $s.bar_.BeginAnimation([Windows.FrameworkElement]::WidthProperty, $null); $s.bar_.Width = 4; $s.percent_.Text = ''; $s.amount_.Text = ''; $s.left_.Text = ''; $s.step_.Text = 'Getting ready'
+    $s.title_.Text = 'FinalCommand'; $s.under_.Text = if ($env:FC_UPDATE) { 'You can keep working. FinalCommand restarts for a moment at the end.' } else { 'You can keep using your PC. The setup goes on in this window.' }
+    $s.stop_.Visibility = 'Visible'
     Show-Page 'busy'; $s.c = New-Work $s.pick
   }
   function Read-News($o) {
     switch ($o.e) {
       'step' { $s.step_.Text = $o.text; Move-It $s.step_ $fade 1 260 0 0.25 }
       'early' { $s.amount_.Text = "$(Get-Size $o.got)$(if ($o.total) { " of $(Get-Size $o.total)" })$dot$(Get-Size $o.speed)/s" }
+      'last' { $s.stop_.Visibility = 'Hidden'; $s.left_.Text = '' }
       'offline' { $s.step_.Text = 'Waiting for the internet connection'; $s.left_.Text = 'It goes on by itself' }
-      'plan' { $s.amount_.Text = ''; foreach ($p in $o.parts) { Add-Part $p }; foreach ($k in $kinds.Keys) { if ($s.parts.Values | Where-Object { $_.kind -eq $k }) { Add-Kind $k } }; Show-Kinds }
+      'plan' { $s.amount_.Text = '' }
       'tick' {
         Set-Share ([double]$o.share)
         $s.amount_.Text = "$(Get-Size $o.got) of $(Get-Size $o.total)" + $(if ($o.speed -gt 1e4) { "$dot$(Get-Size $o.speed)/s" })
         $s.left_.Text = if ($o.offline) { 'Waiting for the internet connection. It goes on by itself.' } elseif ($o.left -gt 0) { Get-Time $o.left } else { '' }
-        foreach ($p in $o.parts.PSObject.Properties) { if ($s.parts[$p.Name]) { $s.parts[$p.Name].phase = $p.Value[0] } }
-        Show-Kinds
         $s.w.TaskbarItemInfo.ProgressValue = [double]$o.share
       }
       'file' {
@@ -402,12 +395,15 @@ function Start-Window {
         $s.scroll = $true
       }
       'problem' {
-        $s.title_.Text = 'The setup could not finish'; $s.under_.Text = 'What is already here is kept.'; $s.why_.Text = $o.why; $s.help_.Text = $o.help
+        $s.title_.Text = if ($o.back) { 'Your version is still here' } elseif ($env:FC_UPDATE) { 'The update could not finish' } else { 'The setup could not finish' }
+        $s.under_.Text = if ($o.back) { 'Nothing was changed. Your chats, projects and models are as they were.' } else { 'What is already here is kept.' }
+        $s.back = [bool]$o.back; $s.again_.Content, $s.quit_.Content = if ($o.back) { 'Open FinalCommand', 'Try again' } else { 'Try again', 'Close' }; $s.why_.Text = $o.why; $s.help_.Text = $o.help
         $s.detail = "$($o.why)`r`n$($o.detail)"; $s.exact_.Content = 'Copy details for support'; $s.exact_.Visibility = if ($o.detail) { 'Visible' } else { 'Collapsed' }; $s.w.TaskbarItemInfo.ProgressState = 'Error'; Show-Page 'bad'
       }
       'done' {
         Set-Share 1; $s.title_.Text = 'FinalCommand is ready'; $s.under_.Text = if ($o.missed) { "$($o.missed) could not be added because this PC or network blocks them. Everything else works." } else { 'It helps you choose a model for this PC when it opens.' }; $s.w.TaskbarItemInfo.ProgressState = 'None'
-        if ($env:FC_NOLINKS) { $s.hint_.Text = '' }
+        if ($env:FC_NOLINKS -or $env:FC_UPDATE) { $s.hint_.Text = '' }
+        if ($env:FC_UPDATE) { $s.title_.Text = 'FinalCommand is up to date'; if (!$o.missed) { $s.under_.Text = 'It opens by itself.' }; $s.leave = [DateTime]::Now.AddSeconds(1.8) }
         Show-Page 'end'; Move-It $s.aura_ $fade 1 900; [void]$s.w.Activate()
       }
     }
@@ -418,17 +414,19 @@ function Start-Window {
   Set-Pick
   $s.frame_.Add_MouseLeftButtonDown({ if ($_.OriginalSource -isnot [Windows.Controls.TextBlock] -or $_.GetPosition($s.frame_).Y -lt 60) { try { $s.w.DragMove() } catch {} } })
   $s.small_.Add_Click({ $s.w.WindowState = 'Minimized' })
-  $s.close_.Add_Click({ $s.w.Close() }); $s.quit_.Add_Click({ $s.w.Close() })
+  $s.close_.Add_Click({ $s.w.Close() }); $s.quit_.Add_Click({ if ($s.back) { & $s.retry } else { $s.w.Close() } })
   $s.go_.Add_Click({ $s.w.TaskbarItemInfo.ProgressState = 'Normal'; Start-It })
-  $s.again_.Add_Click({ Stop-Work $s.c; $s.w.TaskbarItemInfo.ProgressState = 'Normal'; Start-It })
+  $s.retry = { Stop-Work $s.c; $s.w.TaskbarItemInfo.ProgressState = 'Normal'; Start-It }
+  $s.again_.Add_Click({ if ($s.back) { & $s.start } else { & $s.retry } })
   $s.exact_.Add_Click({ try { [Windows.Clipboard]::SetText($s.detail); $s.exact_.Content = 'Copied' } catch {} })
   $s.stop_.Add_Click({ Stop-Work $s.c; $s.w.Close() })
-  $s.open_.Add_Click({ Start-Process -FilePath (Join-Path $s.pick.dir 'FinalCommand.exe') -WorkingDirectory $s.pick.dir; $s.w.Close() })
+  $s.start = { foreach ($n in 'FC_UPDATE', 'FC_FOLDER') { Remove-Item "env:$n" -ErrorAction SilentlyContinue }; Start-Process -FilePath (Join-Path $s.pick.dir 'FinalCommand.exe') -WorkingDirectory $s.pick.dir; $s.w.Close() }
+  $s.open_.Add_Click({ & $s.start })
   $s.more_.Add_Click({
     $on = $s.log_.Visibility -ne 'Visible'
-    $a, $b = if ($on) { $s.log_, $s.list_ } else { $s.list_, $s.log_ }
     $s.amount_.Visibility = if ($on) { 'Visible' } else { 'Hidden' }
-    $b.Visibility = 'Collapsed'; $a.Visibility = 'Visible'; Move-It $a $fade 1 320 0 0; $s.more_.Content = if ($on) { 'Hide details' } else { 'Show details' }; $s.scroll = $true
+    $s.gap_.Height = if ($on) { [Windows.GridLength]::new(0) } else { [Windows.GridLength]::new(0.7, 'Star') }
+    $s.log_.Visibility = if ($on) { 'Visible' } else { 'Collapsed' }; if ($on) { Move-It $s.log_ $fade 1 320 0 0 }; $s.more_.Content = if ($on) { 'Hide details' } else { 'Show details' }; $s.scroll = $true
   })
   $w.Add_Loaded({
     $d = [Windows.Shapes.Shape]::StrokeDashOffsetProperty
@@ -436,6 +434,7 @@ function Start-Window {
     Move-It $s.aura_ $fade 0.85 1400 200; Move-It $s.title_ $fade 1 520 520; Move-It $s.under_ $fade 1 520 640
     $s.choose_.RenderTransform = [Windows.Media.TranslateTransform]::new(0, 16); Move-It $s.choose_ $fade 1 560 760; Move-It $s.choose_.RenderTransform ([Windows.Media.TranslateTransform]::YProperty) 0 640 760
     [void]$s.go_.Focus()
+    if ($env:FC_UPDATE) { $s.w.TaskbarItemInfo.ProgressState = 'Normal'; Start-It }
   })
   $w.Add_Closing({ Stop-Work $s.c })
   $t = [Windows.Threading.DispatcherTimer]::new(); $t.Interval = [TimeSpan]::FromMilliseconds(60)
@@ -446,6 +445,7 @@ function Start-Window {
         for ($i = 0; $i -lt 60 -and $s.c.queue.TryDequeue([ref]$o); $i++) { Read-News $o }
         if ($s.scroll -and $s.rows.Count -and $s.log_.Visibility -eq 'Visible') { $s.scroll = $false; $s.rows_.ScrollIntoView($s.rows[$s.rows.Count - 1]) }
       }
+      if ($s.leave -and [DateTime]::Now -gt $s.leave) { $s.leave = $null; & $s.start }
       #hook
     } catch { $s.oops = $_ }
   })

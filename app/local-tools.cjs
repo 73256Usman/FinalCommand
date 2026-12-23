@@ -293,7 +293,10 @@ function loadUndoStack(sid) {
 
 function saveUndoStack(sid, stack) {
   const file = undoManifestPath(sid)
-  fs.writeFileSync(file, JSON.stringify(stack.slice(-100), null, 2), 'utf8')
+  // The first copy of every file stays in the list, however long a chat gets. It shows what the chat changed.
+  const seen = new Set(), from = stack.length - 100
+  const keep = stack.filter((e, i) => { const k = String(e.file).toLowerCase(), first = !seen.has(k); seen.add(k); return first || i >= from })
+  fs.writeFileSync(file, JSON.stringify(keep, null, 2), 'utf8')
 }
 
 // Read the file as it is now. Nothing is stored until the change is known to have happened.
@@ -433,4 +436,4 @@ function restoreEntry(entry) {
 }
 
 module.exports = {
-  workplace, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, saveUndo, workspaceUndo, spillOutput, boundStream }
+  workplace, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, storeOriginal, undoDir, loadUndoStack, keptByCommands, saveUndo, workspaceUndo, spillOutput, boundStream }

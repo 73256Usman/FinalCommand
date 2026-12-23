@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="side.css" />
     <link rel="stylesheet" href="stats.css" />
     <link rel="stylesheet" href="models.css" />
+    <link rel="stylesheet" href="changes.css" />
   </head>
   <body class="starting">
     <header class="drag">
@@ -22,9 +23,10 @@
       <span class="grow"></span>
       <button id="findBtn" title="Search (Ctrl+K)" aria-label="Search"><b></b><span>Search chats, files and actions</span><kbd>Ctrl K</kbd></button>
       <span class="grow"></span>
+      <button id="updateBtn" hidden></button>
       <button id="status"></button>
       <span class="split"></span>
-      <button id="browserBtn" title="Browser"></button><button id="changesBtn" title="Changes in this project"></button><button id="moreBtn" title="More" aria-haspopup="menu" aria-label="More"></button>
+      <button id="browserBtn" title="Browser"></button><button id="changesBtn" hidden></button><button id="moreBtn" title="More" aria-haspopup="menu" aria-label="More"></button>
     </header>
     <div id="splash">
       <div id="aura"></div>
@@ -57,6 +59,8 @@
     <script src="models.js"></script>
     <script src="side.js"></script>
     <script src="stats.js"></script>
+    <script src="updates.js"></script>
+    <script src="changes.js"></script>
     <script src="library.js"></script>
     <script src="documents.js"></script>
     <script src="source-panel.js"></script>

@@ -110,8 +110,8 @@ async function fails(s) { try { await s.run() } catch (e) { return plain(e).join
   s = setup(p); await s.run(); assert.deepEqual([...new Set(asked.map((x) => x[0].split('/').pop()))].sort(), ['one-1.whl', 'pandoc.zip', 'plain.bin', 'python.zip', 'ruff-1.whl']); pass()
   assert.equal(p.text('runtime/tools/pandoc.exe'), 'pandoc'); assert.equal(p.text('runtime/tools/own.exe'), 'my tool'); assert.equal(p.text('runtime/python/Lib/site-packages/two.pyd'), 'two'); pass()
   // An update: new files come, removed ones go, our change inside a part does not make it look broken.
-  p.put('app/host.cjs', 'version two'); fs.rmSync(path.join(p.source, 'app/old.cjs')); p.put('runtime/harness/node_modules/a/lib/b.js', 'ours, but longer now'); p.mine('app/mine.txt', 'my own file')
-  asked.length = 0; s = setup(p); await s.run(); assert.equal(asked.length, 0); assert.equal(p.text('app/host.cjs'), 'version two'); assert.ok(!p.has('app/old.cjs')); assert.equal(p.text('app/mine.txt'), 'my own file'); pass()
+  p.put('app/host.cjs', 'version_two'); fs.rmSync(path.join(p.source, 'app/old.cjs')); p.put('runtime/harness/node_modules/a/lib/b.js', 'ours, but longer now'); p.mine('app/mine.txt', 'my own file')
+  asked.length = 0; s = setup(p); await s.run(); assert.equal(asked.length, 0); assert.equal(p.text('app/host.cjs'), 'version_two'); assert.ok(!p.has('app/old.cjs')); assert.equal(p.text('app/mine.txt'), 'my own file'); pass()
   s = setup(p); await s.run(); assert.equal(asked.length, 0); assert.equal(p.text('runtime/harness/node_modules/a/lib/b.js'), 'ours, but longer now'); pass()
   fs.rmSync(path.join(p.source, 'runtime/harness/node_modules/a/lib/b.js')); s = setup(p); await s.run(); assert.equal(p.text('runtime/harness/node_modules/a/lib/b.js'), 'maker b'); pass()
   // An NVIDIA card was added later.
@@ -156,6 +156,58 @@ async function fails(s) { try { await s.run() } catch (e) { return plain(e).join
   // A program that does not start is named, and the setup does not claim to be ready.
   p = place(); s = setup(p, { list: { parts: [] }, tests: [['Python', process.execPath, ['-e', 'console.log("no such module");process.exit(1)']], ['Git', process.execPath, ['-e', '0']]] })
   assert.match(await fails(s), /^Python did not start on this PC\./); assert.ok(s.said.some((x) => /no such module/.test(x.note || ''))); assert.ok(!s.said.some((x) => x.e === 'done')); pass()
+  // An update changes everything together or nothing at all.
+  const state = (q) => { const out = {}; const walk = (d) => { for (const e of fs.readdirSync(path.join(q.root, d), { withFileTypes: true })) { const n = d ? d + '/' + e.name : e.name; if (n === '.setup') continue; if (e.isDirectory()) walk(n); else out[n] = crypto.createHash('sha256').update(fs.readFileSync(path.join(q.root, n))).digest('hex') } }; walk(''); return out }
+  const newer = (q) => {
+    q.put('app/version.json', '{"version":"1.2"}'); q.put('app/host.cjs', 'version_two'); q.put('app/new.cjs', 'fresh'); fs.rmSync(path.join(q.source, 'app/old.cjs'), { force: true }); q.put('runtime/python/fc.py', 'ours, newer')
+    // Three parts have a new version: one folder, one with our file inside, one that lies beside other files.
+    const l = list(); for (const x of l.parts) if (/python|harness|tools/.test(x.to)) x.brandless = 1, x.write = { ...x.write, 'made-new.txt': 'new part' }
+    return l
+  }
+  p = place(); p.put('app/version.json', '{"version":"1.0"}'); s = setup(p); await s.run(); p.mine('data/chat.db', 'my chats'); p.mine('models/m.gguf', 'model'); p.mine('workspace/w.txt', 'work'); p.mine('FinalCommand.exe', 'old start')
+  const before = state(p), l2 = newer(p)
+  const bad = setup(p, { list: l2, tests: [['The AI engine', process.execPath, ['-e', 'process.exit(1)']]] })
+  let said2; try { await bad.run() } catch (e) { said2 = e }
+  assert.match(plain(said2).join(' '), /new version did not start properly.*carry on as usual/); assert.match(said2.cause.message, /^The AI engine did not start/); assert.equal(said2.back, true); assert.deepEqual(state(p), before, 'A version that does not start leaves no trace'); assert.ok(!fs.existsSync(path.join(p.root, '.setup/swap.json'))); pass()
+  // A mistake in a released program file is noticed before anyone sees it.
+  for (const [n, text] of [['app/new.cjs', 'const a = ;'], ['app/view.js', 'function ('], ['app/set.json', '{"a":']]) { const kept = fs.existsSync(path.join(p.source, n)) ? fs.readFileSync(path.join(p.source, n)) : null; p.put(n, text); assert.match(await fails(setup(p, { list: l2 })), /has a mistake/); assert.deepEqual(state(p), before, n); kept ? fs.writeFileSync(path.join(p.source, n), kept) : fs.rmSync(path.join(p.source, n)); pass() }
+  // The power goes after every single step. The next start finds the old version, complete.
+  let cuts = 0
+  for (let stop = 1; stop < 60; stop++) {
+    const q = setup(p, { list: l2 }); let n = 0
+    const cut = () => { if (++n === stop) throw Object.assign(new Error('power'), { code: 'POWER' }) }
+    const move = q.move.bind(q); q.move = async (...x) => { cut(); await move(...x); cut() }
+    q.program = async () => cut(); q.check = async () => cut()
+    const undo = q.undo.bind(q); let first = true; q.undo = async () => { if (first) { first = false; return undo() } throw Error('no power') }
+    let done = true; try { await q.run() } catch { done = false }
+    if (done) break
+    cuts++
+    // Every second time the way back is cut off as well.
+    const r = setup(p, { list: l2 })
+    if (stop % 2) { const m = r.move.bind(r); let k = 0; r.move = async (...x) => { if (++k === 2) throw Error('power again'); return m(...x) }; await r.undo().catch(() => {}); r.move = m }
+    assert.equal(await r.undo() || !fs.existsSync(r.journal), true)
+    assert.deepEqual(state(p), before, 'cut after step ' + stop)
+  }
+  assert.ok(cuts > 8, 'cuts: ' + cuts); pass()
+  assert.equal(p.text('app/host.cjs'), 'version_two'); assert.equal(p.text('runtime/python/fc.py'), 'ours, newer'); assert.equal(p.text('runtime/tools/made-new.txt'), 'new part'); assert.ok(!p.has('app/old.cjs') && p.has('app/new.cjs')); pass()
+  assert.deepEqual(['data/chat.db', 'models/m.gguf', 'workspace/w.txt'].map(p.text), ['my chats', 'model', 'work']); assert.equal(JSON.parse(p.text('setup/installed.json')).app, '1.2'); assert.deepEqual(fs.readdirSync(path.join(p.root, '.setup')), []); pass()
+  asked.length = 0; s = setup(p, { list: l2 }); await s.run(); assert.equal(asked.length, 0); pass()
+  // The start program asks for the way back in a process of its own, and so does the setup window.
+  { const { spawnSync } = require('node:child_process'), was = state(p), q = setup(p, { list: l2 }), app = path.join(p.root, 'app/host.cjs'), old = path.join(p.root, '.setup/old'); fs.mkdirSync(old, { recursive: true }); fs.renameSync(app, path.join(old, '0')); fs.writeFileSync(app, 'half new'); p.mine('app/extra.cjs', 'half new')
+    fs.writeFileSync(q.journal, JSON.stringify({ pid: process.pid, time: Date.now(), have: q.read(), units: [{ to: 'app/host.cjs', was: true }, { to: 'app/extra.cjs', was: false }] }))
+    const r = spawnSync(process.execPath, [path.join(__dirname, '../setup/install.cjs')], { env: { ...process.env, FC_SETUP: JSON.stringify({ undo: true, root: p.root.replaceAll('\\', '/') }) }, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); assert.deepEqual(state(p), was); assert.ok(!fs.existsSync(q.journal)); pass() }
+  // Notes for the way back that belong to another setup are never written over.
+  { const q = setup(p, { list: l2 }), log = path.join(p.root, '.setup/swap.json'); q.have = q.read(); q.prepared = []; fs.writeFileSync(log, 'theirs'); assert.match(await q.swap().then(() => '', (e) => e.message), /Another setup/); assert.equal(fs.readFileSync(log, 'utf8'), 'theirs'); fs.rmSync(log); pass() }
+  // Two setups never work in one folder. The lock outlives a window that was killed, as long as its program still moves files.
+  { const { spawn, spawnSync } = require('node:child_process'), code = fs.readFileSync(path.join(__dirname, '../setup/install.ps1'), 'utf8'), line = /\$lock = \[IO\.FileStream\]::new\(.*'DeleteOnClose'\)/.exec(code)[0], dir = path.join(base, 'lock ü'), ps = (x) => ['-NoProfile', '-Command', "$ErrorActionPreference='Stop'; $tmp=$env:FC_T; " + x], env = { ...process.env, FC_T: dir, FC_N: process.execPath }
+    fs.mkdirSync(dir)
+    const take = () => /taken (-?\d+)/.exec(spawnSync('powershell.exe', ps(`try { ${line}; 'taken 0' } catch { $x=$_.Exception; while($x.InnerException){$x=$x.InnerException}; "taken $($x.HResult)" }`), { env, encoding: 'utf8' }).stdout)[1]
+    assert.equal(take(), '0')
+    const window = spawn('powershell.exe', ps(line + "; $i=[Diagnostics.ProcessStartInfo]::new($env:FC_N,'-e \"setTimeout(()=>{},60000)\"'); $i.UseShellExecute=$false; $i.CreateNoWindow=$true; $i.RedirectStandardInput=$true; $p=[Diagnostics.Process]::Start($i); \"pid $($p.Id)\"; Start-Sleep 60"), { env })
+    const pid = await new Promise((r) => { let s = ''; window.stdout.on('data', (d) => { s += d; const m = /pid (\d+)\s/.exec(s); if (m) r(+m[1]) }) })
+    assert.equal(take(), '-2147024864'); assert.ok(code.includes('-ne -2147024864'))
+    const gone = new Promise((r) => window.on('exit', r)); window.kill(); await gone
+    assert.equal(take(), '-2147024864', 'the program still works'); process.kill(pid); await new Promise((r) => setTimeout(r, 300)); assert.equal(take(), '0'); pass() }
   // Python libraries are prepared once, each by its own Python. A missing folder or a file that cannot be read stops nothing.
   p = place(); p.mine('runtime/python/Lib/good.py', 'a = 1'); p.mine('runtime/python/Lib/bad.py', 'print "old"'); p.mine('runtime/science/deep/x.py', 'b = 2'); p.mine('runtime/integrations/py/Lib/none.py', ''); p.mine('runtime/python/python.exe', '')
   { const run = [], q = setup(p), python = path.join(__dirname, '../runtime/python/python.exe')

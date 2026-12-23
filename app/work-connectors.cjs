@@ -711,6 +711,8 @@ function register(ctx, defineTool) {
     const access = require('./file-access.cjs')
     ctx.on('tools/post-execute', async (exec, result, next) => {
       const decision = await next()
+      const began = exec && access.startOf(exec), calm = require('./harmless.cjs')
+      if (began && exec.agent && !calm.silent.has(exec) && !calm.quiet(exec.name, exec.arguments || {}, exec.agent.session?.header?.cwd || '')) require('./changes.cjs').record(exec.agent.session?.id || 'default', began)
       const original = exec && access.takeOriginal(exec)
       if (!original) return decision
       localTools.saveUndo(exec.agent?.session?.id || 'default', original)
