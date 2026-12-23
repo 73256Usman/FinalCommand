@@ -377,7 +377,8 @@
     ids: () => [...document.querySelectorAll('[id]')].map((e) => e.id).filter(Boolean).slice(0, 40),
     buttons: () => [...document.querySelectorAll('button,[role=button],[onclick],summary,input[type=button]')].filter((e) => seen(e) && kind(e) === 'button').map((e) => ({ n: id(e), name: name(e), form: !!e.form && e.type !== 'button', code: e.getAttribute('onclick') || '', off: !!e.disabled })),
     // A button next to an empty field does nothing. For the check of an own page the fields get a word first.
-    plain: () => fetch(location.href, { method: 'HEAD' }).then((r) => r.headers.get('x-plain-site') === '1', () => false),
+    // Many small servers know no HEAD, and their "501" would look like a fault of the page.
+    plain: () => fetch(location.href).then((r) => { r.body?.cancel(); return r.headers.get('x-plain-site') === '1' }, () => false),
     fill() {
       let n = 0
       for (const e of [...document.querySelectorAll('input,textarea')].filter((e) => seen(e) && !secret(e) && !e.disabled && !e.readOnly && !e.value && /^(?:text|search|textarea|number)$/.test(e.type)).slice(0, 12)) if (this.set(id(e), e.type === 'number' ? '1' : 'Test')) n++

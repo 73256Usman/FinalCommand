@@ -292,6 +292,7 @@ app.whenReady().then(async () => {
   })
   await check('A page under development is tried out', async () => {
     const r = await act({ action: 'check', url: base + '/faulty' })
+    const shown = await act({ action: 'check', url: base + '/faulty' }, { want: 'start the site and show it' }); assert.doesNotMatch(shown, /viewport|#gone/); assert.match(shown, /change no file/)
     assert.match(r, /viewport/); assert.match(r, /#gone, which is not on the page/)
     assert.match(r, /Button "Panel": fails with [^\n]*null[\s\S]*getElementById\('pannel'\)/)
     assert.match(r, /Nothing on this page is called pannel/)
