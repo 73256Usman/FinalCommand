@@ -462,6 +462,7 @@ function update(s) {
   window.paintConnections?.(s)
   window.paintUpdate?.(s.update)
   window.paintChanges?.(s)
+  window.paintProblem?.(s)
   window.modelWindows?.update(s)
   const before = state
   state = { ...s.engine, working: s.working }
@@ -582,6 +583,7 @@ const more = {
   connections: ['Connections', '', 'link', () => window.showConnections()],
   stats: ['Stats', 'Your use of this app so far', 'chart', () => window.showStats()],
   settings: ['Settings', 'Look, model, memory and storage', 'gear', () => api.preferences()],
+  problem: ['Report a problem', 'You see everything before it is sent', 'flag', () => window.openProblem()],
 }
 $('moreBtn').onclick = () => {
   if (!$('splash').classList.contains('ready')) return toolbox()

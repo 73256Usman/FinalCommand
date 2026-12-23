@@ -1289,7 +1289,7 @@ header #status[data-away='true'] {
 }
 
 /* A newer version is ready. */
-header #updateBtn {
+header :is(#updateBtn, #problemBtn) {
   height: 26px;
   padding: 0 12px;
   border-radius: 13px;
@@ -1302,7 +1302,7 @@ header #updateBtn {
   animation: updateIn var(--fc-slow) var(--fc-in);
   transition: background var(--fc-quick), box-shadow var(--fc-quick);
 }
-header #updateBtn:hover {
+header :is(#updateBtn, #problemBtn):hover {
   background: #ffffff26;
   box-shadow: 0 0 16px #ffffff38;
 }
@@ -1320,7 +1320,7 @@ header #updateBtn.busy {
     opacity: 0.55;
   }
 }
-html.light header #updateBtn {
+html.light header :is(#updateBtn, #problemBtn) {
   border-color: #0000002e;
   background: #0000000d;
   color: #1c1c1e;
@@ -1343,8 +1343,44 @@ html.light header #updateBtn {
   flex: 1;
 }
 @media (prefers-reduced-motion: reduce) {
-  header #updateBtn,
+  header :is(#updateBtn, #problemBtn),
   header #updateBtn.busy {
     animation: none;
   }
+}
+/* Report a problem */
+header #problemBtn {
+  border-color: #ee8c8c52;
+  background: #ee8c8c14;
+  color: #f3b1b1;
+  box-shadow: 0 0 12px #ee8c8c1c;
+}
+header #problemBtn:hover {
+  background: #ee8c8c26;
+  box-shadow: 0 0 16px #ee8c8c33;
+}
+header :is(#updateBtn, #problemBtn)[hidden] {
+  display: none;
+}
+#dialog:has(#tell) {
+  width: min(680px, 92vw);
+}
+#tell {
+  display: grid;
+  gap: 8px;
+}
+#tell label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+#tell textarea {
+  width: 100%;
+  margin-bottom: 8px;
+  resize: vertical;
+}
+#tellText {
+  font: 12px/1.55 'Cascadia Mono', Consolas, monospace;
+  color: var(--dim);
 }
