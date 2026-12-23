@@ -184,7 +184,23 @@ async function insisting() {
   ok(r.choices[0].message.tool_calls[0].function.name === 'run_python', 'the tool that is meant'); ok(seen[0][1].tools.length === 3 && asked[0][1].tools.length === 3, 'the whole list')
   ok(/run_python/.test(seen[0][1].messages.at(-1).content), 'named in words')
 }
-const all = { documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+// What a script says about a file it just wrote has to be true, or the model "repairs" what is right.
+async function slides() {
+  const code = `import sys; sys.path.insert(0, r"${root}/runtime/python")
+import fc_seen, pptx
+from pptx.util import Inches
+p = pptx.Presentation(); blank = p.slide_layouts[6]
+def box(text):
+    s = p.slides.add_slide(blank); s.shapes.add_textbox(Inches(1), Inches(1), Inches(6), Inches(4)).text_frame.text = text
+box("Start"); box("Q3 results\\nSales up 4 percent\\nCosts flat"); box("Only a title")
+s = p.slides.add_slide(p.slide_layouts[1]); s.shapes.title.text = "Plan"; s.placeholders[1].text_frame.text = "One point"
+s = p.slides.add_slide(p.slide_layouts[1]); s.shapes.title.text = "Two\\nlines"
+p.save("deck.pptx"); print(fc_seen.inside("deck.pptx"))`
+  put('slides/run.py', code)
+  const said = require('node:child_process').execFileSync(path.join(root, 'runtime/python/python.exe'), ['run.py'], { cwd: at('slides'), encoding: 'utf8' })
+  ok(/NOTHING but a title on slide 3, 5\)/.test(said), said)
+}
+const all = { slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }

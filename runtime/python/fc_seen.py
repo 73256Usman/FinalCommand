@@ -70,11 +70,15 @@ def _slides(path):
     show, bare = pptx.Presentation(path), []
     said = []
     for number, slide in enumerate(show.slides, 1):
-        title = slide.shapes.title.text_frame.text if slide.shapes.title is not None else ""
+        head = slide.shapes.title
+        title = head.text_frame.text if head is not None else ""
         words = [s.text_frame.text for s in slide.shapes if s.has_text_frame and s.text_frame.text.strip()]
+        # One text box may hold the title and all points, so lines count and not boxes.
+        lines = [x for s in slide.shapes if s.has_text_frame and (head is None or s.shape_id != head.shape_id) for x in s.text_frame.text.splitlines() if x.strip()]
+        full = len(lines) > (0 if title.strip() else 1) or any(len(x) > 120 for x in lines)
         more = [n for n, k in (("picture", 13), ("table", 19), ("chart", 3)) if any(s.shape_type == k for s in slide.shapes)]
         said.append(f"{number} {_cut(title or (words[0] if words else '(no text)'), 34)}" + (f" [{', '.join(more)}]" if more else ""))
-        if number > 1 and len(words) < 2 and not more:
+        if number > 1 and not full and not more:
             bare.append(str(number))
     return f"{len(said)} slides: " + "; ".join(said[:14]) + (f"; NOTHING but a title on slide {', '.join(bare[:8])}" if bare else "")
 
