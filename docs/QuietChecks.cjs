@@ -150,6 +150,12 @@ async function main() {
   check(calm.script({ file: 'helper.py' }, dir) && !calm.script({ file: '../away/x.py' }, dir), 'A script file of the project is read before it runs')
   const wrong = 'def f(x):\n    return x + 1\nassert f(2) == 5', told = calm.script({ code: wrong }, dir) && await run(wrong)
   check(told && /f\(2\) gives 3/.test(told.stderr), 'A wrong result is explained and not asked about: ' + (told && told.stderr))
+  // What the app keeps for itself reaches no script. One that nobody was asked about gets no name that looks like a secret either.
+  process.env.FINALCOMMAND_KEY = 'app-key'; process.env.MY_SERVICE_TOKEN = 'own-token'
+  const names = 'import os\nprint(os.environ.get("FINALCOMMAND_KEY"), os.environ.get("MY_SERVICE_TOKEN"))'
+  const silent = await run(names), open = await local.runPython({ code: names, root: dir })
+  check(silent.stdout.trim() === 'None None' && open.stdout.trim() === 'None own-token' && !('FINALCOMMAND_KEY' in local.plainEnv()), 'The key of the app reaches no script: ' + silent.stdout + open.stdout)
+  delete process.env.FINALCOMMAND_KEY; delete process.env.MY_SERVICE_TOKEN
   if (bad.length) throw Error(bad.length + ' of ' + n + ' failed:\n\n' + bad.join('\n\n'))
   console.log(n + ' checks for steps without a question passed.')
 }

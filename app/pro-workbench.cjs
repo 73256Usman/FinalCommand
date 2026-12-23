@@ -133,7 +133,7 @@ function runProPython(payload, cwd, signal, timeoutMs = 45000) {
       {
         cwd: cwd && fs.existsSync(cwd) ? cwd : process.cwd(),
         env: {
-          ...process.env,
+          ...localTools.plainEnv(),
           PYTHONUTF8: '1',
           PYTHONIOENCODING: 'utf-8',
           PYTHONDONTWRITEBYTECODE: '1',
