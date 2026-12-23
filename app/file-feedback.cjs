@@ -114,6 +114,11 @@ function sameError(f, value, errors) {
   const times = (errors.get(key) || 0) + 1
   errors.set(key, times)
   if (times < 2 || !at) return ''
+  // The code turned the value down by itself. That line is right, a case before it is missing.
+  if (/^raise\b/.test(at)) {
+    const values = plainText.split('Values on the line that failed:')[1]?.match(/^\s+\w+ \([^)\n]+\) = .*$/gm)?.slice(0, 3).map((s) => s.trim()).join(', ')
+    return `\n\nThis is the same error as before (${times} times now). Every run reads the files as they stand now, nothing old is kept, so the last change did not help. The code refuses this value itself with: ${at.slice(0, 160)}\nNo case before that line takes it${values ? ` (${values})` : ''}. Leave the cases that work as they are, and add one of its own for this value before that line. Do not say that it works until a run shows it.`
+  }
   const name = /name '(\w+)' is not defined/.exec(why)?.[1]
   const loop = name && /\bfor\s+(.+?)\s+in\b/.exec(at)?.[1]
   return `\n\nThis is the same error as before (${times} times now), because this line is still the same:\n${at}\n` +
@@ -238,6 +243,18 @@ function closest(content, wanted) {
   if (whole) return '\n' + whole
   return '\nThe closest text in the file is:\n' + clip(shown.join('\n')) + '\nCopy old_string exactly from the file, including spaces.'
 }
+// An edit of a file that is not there. Its text often stands in the program that makes it.
+function noFile(file, wanted) {
+  if (fs.existsSync(file)) return ''
+  const line = String(wanted || '').split('\n').map((s) => s.trim()).filter((s) => s.length > 5).sort((a, b) => b.length - a.length)[0], dir = path.dirname(file), at = []
+  try {
+    if (line) for (const f of fs.readdirSync(dir, { withFileTypes: true }).filter((x) => x.isFile()).slice(0, 200)) {
+      const p = path.join(dir, f.name)
+      if (fs.statSync(p).size < 1e6 && fs.readFileSync(p, 'utf8').includes(line)) at.push(f.name)
+    }
+  } catch {}
+  return `cannot edit "${file}": there is no such file, so nothing was changed. ${at.length ? `The text "${line.slice(0, 80)}" stands in ${at.slice(0, 4).join(', ')} in the same folder.` : 'Look with glob which files there are, or with grep where the text stands.'}`
+}
 function missed(file, wanted) {
   try {
     if (fs.statSync(file).size > 2e6) return ''
@@ -290,4 +307,4 @@ function locate(call, folder) {
     if (fs.existsSync(path.join(folder, rest))) return use(rest)
   }
 }
-module.exports = { repeats, stuck, stale, forModel, plain, edited, remaining, replaced, closest, missed, locate, numbered }
+module.exports = { repeats, stuck, stale, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }

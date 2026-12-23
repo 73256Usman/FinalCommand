@@ -99,6 +99,14 @@ const again = (content) => {
 }
 check(again('The file a has been updated successfully.'), 'A change that was made is never made twice')
 check(!again('Error: old_string was not found in "a"'), 'A change that did not happen may be tried again')
+{
+  const { forModel } = require('../app/file-feedback.cjs'), err = (line) => JSON.stringify({ exitCode: 1, stdout: '', stderr: `Traceback (most recent call last):\r\n  File "C:\\w\\run.py", line 2, in <module>\r\n    parse(s)\r\n  File "C:\\w\\size.py", line 9, in parse\r\n    ${line}\r\nValueError: bad size 3XL\r\nValues on the line that failed:\r\n  s (str) = '3XL'\r\n` })
+  const chat = (line, n) => [{ role: 'user', content: 'write size.py' }, ...Array.from({ length: n }, (_, i) => [{ role: 'assistant', content: '', tool_calls: [{ id: 'z' + i, function: { name: 'run_python', arguments: JSON.stringify({ code: 'from size import parse\nparse("3XL")  #' + i }) } }] }, { role: 'tool', tool_call_id: 'z' + i, content: err(line) }]).flat()]
+  const said = (line, n) => String(forModel(chat(line, n), os.tmpdir(), {}).at(-1).content)
+  check(/refuses this value itself with: raise ValueError[^]*s \(str\) = '3XL'[^]*add one of its own/.test(said('raise ValueError(f"bad size {s}")', 2)), 'A value that the code refuses by itself needs a case of its own')
+  check(!/refuses this value/.test(said('raise ValueError(f"bad size {s}")', 1)), 'Not at the first time')
+  check(/this line is still the same/.test(said('return int(s)', 2)), 'Any other line is named as before')
+}
 check(again('Error: cannot write "a": disk full') && again('Request timed out'), 'An unclear outcome is never repeated')
 const { needsFileWrite } = require('../app/harness-intel.cjs')
 check(needsFileWrite('Write weights.json with the totals', '```json\n{"plate": 18.84, "bar": 15.7}\n```', tools), 'A short result shown in chat still belongs in its file')
