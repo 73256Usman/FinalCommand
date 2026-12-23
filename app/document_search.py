@@ -152,20 +152,51 @@ def slides(path):
         return out
 
 
+def formulas(path):
+    """The formulas of every sheet by place. Only for a workbook that has some and is not too large to read twice."""
+    import openpyxl
+
+    out = {}
+    try:
+        with zipfile.ZipFile(path) as z:
+            parts = [n for n in z.namelist() if re.match(r"xl/worksheets/[^/]+\.xml$", n)]
+            if sum(z.getinfo(n).file_size for n in parts) > 8 << 20 or not any(re.search(rb"<f[\s>/]", z.read(n)) for n in parts):
+                return out
+        book = openpyxl.load_workbook(path, read_only=True)
+        try:
+            for s in book.worksheets:
+                for n, r in enumerate(s.iter_rows(values_only=True), 1):
+                    for i, c in enumerate(r, 1):
+                        if isinstance(c, str) and c.startswith("="):
+                            out.setdefault(s.title, {})[(n, i)] = c
+        finally:
+            book.close()
+    except Exception:
+        pass
+    return out
+
+
 def sheets(path):
     import openpyxl
 
     book = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    sums = formulas(path)
     try:
         out = []
         for s in book.worksheets:
-            rows = []
+            rows, own = [], sums.get(s.title, {})
             for n, r in enumerate(s.iter_rows(values_only=True), 1):
-                cells = [str(c) for c in r if c is not None]
+                # A formula whose result was never stored would look like an empty cell.
+                cells = [str(own.get((n, i), "") if c is None else c) for i, c in enumerate(r, 1) if c is not None or (n, i) in own]
                 if cells:
                     rows.append(f"row {n}: " + " | ".join(cells))
-                if n >= 20000:
+                if len(rows) >= 20000 or n >= 300000:
                     break
+            if own:
+                from openpyxl.utils import get_column_letter as letter
+
+                some = [f"{letter(c)}{r} {f}" for (r, c), f in list(own.items())[:20]]
+                rows.append("formulas: " + ", ".join(some) + (f" and {len(own) - 20} more" if len(own) > 20 else ""))
             out.append([f"sheet {s.title}", "\n".join(rows)])
         return out
     finally:

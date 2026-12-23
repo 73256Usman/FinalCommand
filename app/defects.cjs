@@ -385,6 +385,8 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     }
     if (fresh && folder && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = unpriced(file, folder); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) out.push(...missummed(file))
+    if (ext === 'xlsx' && info.size < 3e6) { const s = require('./as-asked.cjs').astray(grids(file)); if (s) out.unshift(s) }
+    out.unshift(...require('./as-asked.cjs').faults(file))
     const single = onePage(file, ext, part)
     if (single) out.push(single)
     if (/^xls[xm]$/.test(ext) && twin) {

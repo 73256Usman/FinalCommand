@@ -131,11 +131,11 @@ function strangers(file, value, words) {
   return [...new Set(out)]
 }
 // What a file says, as far as that can be read without a program.
-function content(file) {
+function content(file, kind = file) {
   const fs = require('node:fs')
   try {
     if (fs.statSync(file).size > 3e6) return ''
-    if (/\.(?:docx|xlsx|pptx)$/i.test(file)) {
+    if (/\.(?:docx|xlsx|xlsm|pptx)$/i.test(kind)) {
       const z = require('./defects.cjs').unzip(file)
       if (!z) return ''
       const parts = z.names.filter((n) => /^(?:word\/document|xl\/sharedStrings|xl\/worksheets\/[^/]+|ppt\/slides\/slide\d+)\.xml$/.test(n)).slice(0, 60)
@@ -254,6 +254,7 @@ function annotate(messages, turn, folder) {
   const looseAt = turn ? (turn.looseAt ??= new Map()) : new Map()
   const doubt = (file, list) => { const key = base(String(file)), had = looseAt.get(key) || new Set(); looseAt.set(key, had); for (const x of list) loose.add(Number(x)), had.add(Number(x)) }
   let material = false, lastCode = ''
+  if (turn) require('./as-asked.cjs').begin(turn.at)
   const loose = turn ? (turn.loose ??= new Set()) : new Set(), scripted = turn ? (turn.scripted ??= new Map()) : new Map()
   const whole = () => require('./long-check.cjs').original(ask)
   // In a long request the word "empty" stands somewhere without meaning this file.
@@ -405,6 +406,7 @@ function annotate(messages, turn, folder) {
     if (f && !bad && folder && turn && !notes.has(m.tool_call_id)) {
       const wrong = require('./defects.cjs'), cover = require('./coverage.cjs')
       for (const file of results(f.name, input, said, folder).filter((x) => !/^\.\.|:/.test(path.relative(folder, x))).slice(0, 8)) {
+        if (/^(?:run_python|pwsh|bash)$/.test(f.name)) require('./as-asked.cjs').note(file, f.name === 'run_python' ? lastCode : String(input.command ?? ''), whole(), turn.at)
         const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder, turn.at), asked: whole(), part: partOf(file) }
         if (/\.bak$/i.test(given.twin)) (turn.redone ??= new Map()).set(file, { twin: given.twin, asked: given.asked })
         // Most people never name the file they want. What this job made is checked at the end all the same.

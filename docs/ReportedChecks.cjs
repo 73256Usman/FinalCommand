@@ -310,7 +310,35 @@ async function nextStep() {
   const gone = await go({ action: 'checkout', name: 'notes' }); ok(gone.exitCode && /no branch notes.*action "branch" with name "notes"/.test(gone.note), 'how to make the branch')
   await go({ action: 'branch', name: 'notes' }); ok(!(await go({ action: 'checkout', name: 'notes' })).note, 'an existing one opens as before')
 }
-const all = { nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+// A script that skipped its own work, took a value for a row, or ran twice on its own result says "done" all the same.
+function asAsked() {
+  const wrong = app('defects.cjs'), local = app('local-tools.cjs'), own = app('as-asked.cjs'), notes = app('step-notes.cjs'), was = local.keptBefore
+  let since = Date.now(); const kept = new Map(); local.keptBefore = (f) => kept.get(path.basename(f)) || ''
+  // One step as the app sees it: the script runs, then its report is looked at.
+  const step = (file, ask, code) => { if (!kept.has(file)) { fs.copyFileSync(at(file), at(file + '.bak')); kept.set(file, at(file + '.bak')) } py(code); own.begin(since); own.note(at(file), code, ask, since); return wrong.defects(at(file), { asked: ask }).join('; ') }
+  try {
+    const make = () => py('import docx,openpyxl\nd=docx.Document(); d.add_paragraph("Pay within 14 days."); t=d.add_table(1,2); t.rows[0].cells[0].text="Site"; t.rows[0].cells[1].text="Lead"; d.save("crew.docx")\nw=openpyxl.Workbook(); s=w.active; s.title="Stock"; [s.append(r) for r in (["Part","Pieces"],["Bolts",1200],["Nuts",3400],["Total","=SUM(B2:B3)"])]; w.save("bins.xlsx")')
+    make()
+    const crew = 'edit crew.docx in place: change 14 days to 21 days and add a row with the site Harbour East and the lead Ines Vogt'
+    const word = (test) => `from docx import Document\nd=Document("crew.docx")\nfor p in d.paragraphs:\n    p.text = p.text.replace("14 days", "21 days")\nfor t in d.tables:\n    if ${test} in t.rows[0].cells[0].text:\n        r = t.add_row()\n        r.cells[0].text = "Harbour East"\n        r.cells[1].text = "Ines Vogt"\nd.save("crew.docx")\nprint("Done.")`
+    const skipped = step('crew.docx', crew, word('"Site | Lead"')); ok(/does not hold "Harbour East", "Ines Vogt"/.test(skipped), skipped)
+    const right = step('crew.docx', crew, word('"Site"')); ok(!right, right)
+    const again = step('crew.docx', crew, word('"Site"')); ok(/holds "Harbour East" 2 times/.test(again) && again.includes('crew.docx.bak'), again)
+    const fresh = step('crew.docx', crew, word('"Site"').replace('Document("crew.docx")', `Document(open(r"${at('crew.docx.bak')}","rb"))`)); ok(!fresh, fresh)
+    const bins = 'in bins.xlsx change Bolts from 1200 to 1500 and add a row Washers 800 before the total'
+    const sheet = (set) => `import openpyxl\nw=openpyxl.load_workbook("bins.xlsx"); s=w["Stock"]\nfor r in s.iter_rows(min_row=2):\n    if r[0].value == "Bolts":\n        ${set}\ns.insert_rows(4)\ns.cell(row=4, column=1).value = "Washers"\ns.cell(row=4, column=2).value = 800\ns["B5"] = "=SUM(B2:B4)"\nw.save("bins.xlsx")`
+    const far = step('bins.xlsx', bins, sheet('s.cell(row=r[1].value, column=2).value = 1500')); ok(/B1201 \(1500\)|B1200 \(1500\)/.test(far) && /still holds 1200/.test(far), far)
+    const twice = step('bins.xlsx', bins, sheet('r[1].value = 1500')); ok(/holds "Washers" 2 times/.test(twice), twice)
+    fs.copyFileSync(at('bins.xlsx.bak'), at('bins.xlsx')); since++; const good = step('bins.xlsx', bins, sheet('r[1].value = 1500')); ok(!good, good)
+    // Not a word about what was asked to be there twice, was there before, or belongs to an earlier request.
+    fs.copyFileSync(at('bins.xlsx.bak'), at('bins.xlsx')); since++; const two = 'import openpyxl\nw=openpyxl.load_workbook("bins.xlsx"); s=w["Stock"]\ns.append(["Nuts", 5])\nw.save("bins.xlsx")'
+    ok(!step('bins.xlsx', 'add another row Nuts 5 to bins.xlsx', two), 'once more on purpose'); since++; own.begin(since); ok(!own.faults(at('bins.xlsx')).length, 'an earlier request')
+    ok(!/below the table/.test(wrong.defects(at('bins.xlsx')).join()), 'a normal sheet')
+    // The reader shows a formula whose result was never stored, and where it stands.
+    fs.copyFileSync(at("bins.xlsx.bak"), at("read.xlsx")); const read = py(`import sys; sys.path.insert(0, r"${path.join(root, 'app')}"); import document_search as s; print(s.sheets("read.xlsx")[0][1])`); ok(/row 4: Total \| =SUM\(B2:B3\)/.test(read) && /formulas: B4 =SUM/.test(read), read)
+  } finally { local.keptBefore = was }
+}
+const all = { asAsked, nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
