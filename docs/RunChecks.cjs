@@ -101,7 +101,7 @@ async function main() {
       if (r.code !== 0) bad++
       console.log((r.code === 0 ? 'PASS  ' : 'FAIL  ') + r.name + '  ' + (r.ms / 1000).toFixed(1) + ' s')
       if (r.code !== 0) {
-        const lines = r.out.split(/\r?\n/).filter((s) => s.trim() && !/^PASS|node:internal/.test(s))
+        const lines = r.out.split(/\r?\n/).filter((s) => s.trim() && !/^PASS|^ok  |node:internal/.test(s))
         const failures = lines.filter((s) => s.startsWith('FAILED '))
         const crash = lines.filter((s) => !s.startsWith('FAILED ')).slice(everything ? -8 : 0).slice(0, 8)
         for (const s of [...failures, ...(failures.length && !/Error/.test(crash.join()) ? [] : crash)]) console.log('      ' + s.replaceAll(copy, '.').slice(0, 260))

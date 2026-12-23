@@ -77,7 +77,7 @@ function register(ctx, defineTool) {
   for (const [name, description] of Object.entries(pro.catalog)) add(name, description)
   add(
     'web_browser',
-    'Use a real web page in the browser panel beside the chat: sites that need a click, a form or a sign-in, and local pages under development. Every answer shows the page as text with numbers in square brackets. Use such a number as ref. For plain facts from the web use research_web, which is faster. The person types passwords, card numbers and codes in the panel: say what is needed, then use wait.',
+    'Use a real web page in the browser panel beside the chat: sites that need a click, a form or a sign-in, and local pages under development. It also opens a page or picture file of this PC: give its path as url. Every answer shows the page as text with numbers in square brackets. Use such a number as ref. For plain facts from the web use research_web, which is faster. The person types passwords, card numbers and codes in the panel: say what is needed, then use wait.',
     {
       action: {
         type: 'string',
@@ -85,7 +85,7 @@ function register(ctx, defineTool) {
         enum: ['open', 'read', 'find', 'click', 'type', 'choose', 'press', 'scroll', 'wait', 'back', 'forward', 'reload', 'tabs', 'switch', 'close', 'screenshot', 'pdf', 'size', 'errors', 'check'],
         description: 'open (url), read (part for long pages), find (text), click (ref), type (ref, text, enter), choose (ref, text), or type with fields to fill in a whole form in one step, press (key), scroll (to: down, up, top, bottom), wait (text or a new page), switch or close (tab), screenshot or pdf (file), size (to: phone, tablet, desktop), errors, check (tries out a page under development: errors, dead buttons, phone width).',
       },
-      url: string('Address for open.', false),
+      url: string('Address for open, or the path of a file such as page.html.', false),
       ref: { type: 'number', description: 'Number of the part to click, type into or choose from.' },
       text: string('Text to type, find, choose or wait for.', false),
       answer: string('The text for a small window in which the page asks for one.', false),

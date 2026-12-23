@@ -3,12 +3,12 @@
 const { Browser } = require('./browser.cjs')
 const TOP = 46, HEAD = 80, CODE = 44, FILE = 36, IN = 240, OUT = 160, EDGE = 6
 class Side {
-  constructor({ win, View, partition, own, downloads, askDownload, options, save, relayout, outside }) {
+  constructor({ win, View, partition, own, downloads, askDownload, options, save, relayout, outside, serve }) {
     Object.assign(this, { win, options, save, relayout, outside })
     this.open = false
     this.ready = false
     this.code = null
-    this.browser = new Browser({ View, partition, own, downloads, askDownload, changed: () => this.tell() })
+    this.browser = new Browser({ View, partition, own, downloads, askDownload, serve, changed: () => this.tell() })
     this.browser.gone = (view) => { try { win.contentView.removeChildView(view) } catch {} }
   }
   // How much of the window the panel takes. A small window shows either the chat or the browser.
@@ -81,7 +81,7 @@ class Side {
     else if (op === 'new') b.open()
     else if (op === 'select') b.select(value)
     else if (op === 'close') { b.close(value); if (!b.tabs.length) await this.hide() }
-    else if (op === 'go') { await this.show(); b.go(String(value).slice(0, 4000)) }
+    else if (op === 'go') { await this.show(); await b.go(String(value).slice(0, 4000)) }
     else if (op === 'press' && value === 'outside') { const u = b.current?.url; if (/^https?:/i.test(u || '')) await this.outside(u) }
     else if (op === 'press') b.press(value)
     else if (op === 'drag') { this.dragging = !!value; if (!value) this.save() }

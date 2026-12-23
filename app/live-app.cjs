@@ -11,12 +11,15 @@ const FRONT = /(?:^|[\\/])(?:public|static|assets|client|www|frontend|css|images
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const clean = (s) => String(s).replace(/\x1b\[[\d;?]*[A-Za-z]/g, '').replace(/\r/g, '')
 
-function free(from) {
-  return new Promise((done) => {
+// Free on both addresses of this PC. "localhost" may mean either, and another program on one of them would answer instead.
+async function free(from) {
+  const can = (port, host) => new Promise((done) => {
     const s = net.createServer()
-    s.once('error', () => done(from < 65000 ? free(from + 1) : 0))
-    s.listen(from, '127.0.0.1', () => s.close(() => done(from)))
+    s.once('error', (e) => done(host === '::1' && e.code !== 'EADDRINUSE' && e.code !== 'EACCES'))
+    s.listen(port, host, () => s.close(() => done(true)))
   })
+  for (; from < 65000; from++) if ((await can(from, '127.0.0.1')) && (await can(from, '::1'))) return from
+  return 0
 }
 function open(port) {
   const one = (host) => new Promise((done) => {
@@ -83,11 +86,25 @@ function site(folder, page) {
 }
 class Apps {
   // changed(app): a page of it has to be loaded again. taken(): addresses that belong to FinalCommand.
-  constructor({ changed = () => {}, taken = () => [] } = {}) {
-    Object.assign(this, { changed, taken })
+  constructor({ changed = () => {}, taken = () => [], first = 4310 } = {}) {
+    Object.assign(this, { changed, taken, first })
     this.all = new Map()
   }
   of(folder) { return this.all.get(path.resolve(folder).toLowerCase()) }
+  // One file as a page, without starting any program of its folder. Gives the address.
+  async page(file, folder, rest = '') {
+    const dir = require('./own-file.cjs').base(file, folder), key = dir.toLowerCase() + '|page'
+    let a = [this.of(dir), this.all.get(key)].find((x) => x?.server && x.how.site === dir)
+    if (!a) {
+      await this.room()
+      a = { key, folder: dir, name: path.basename(dir), how: { site: dir }, log: [], rest: '', since: Date.now(), port: 0 }
+      this.all.set(key, a)
+      try { await this.run(a) } catch (e) { await this.stop(a); throw e }
+      this.watch(a)
+    }
+    return a.url + path.relative(dir, file).split(path.sep).map(encodeURIComponent).join('/') + rest
+  }
+  async room() { if (this.all.size >= 6) await this.stop([...this.all.values()].sort((a, b) => a.since - b.since)[0]) }
   // The app whose page this address belongs to.
   at(url) { try { const u = new URL(url); return [...this.all.values()].find((a) => a.port === Number(u.port) && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)) } catch {} }
   tail(a, n = 25) { return a.log.slice(-n).join('\n') }
@@ -112,19 +129,25 @@ class Apps {
     if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) throw Error('There is no folder ' + folder + '.')
     const old = this.of(folder), how = command ? { command } : old?.given ? { command: old.given } : detect(folder)
     if (old) await this.stop(folder)
-    if (this.all.size >= 6) await this.stop([...this.all.values()].sort((a, b) => a.since - b.since)[0].folder)
-    const a = { folder, name: path.basename(folder), given: command || old?.given, how, log: [], rest: '', since: Date.now(), wanted: port || old?.port, port: 0 }
-    this.all.set(folder.toLowerCase(), a)
-    try { await this.run(a) } catch (e) { await this.stop(folder); throw e }
+    await this.room()
+    const a = { key: folder.toLowerCase(), folder, name: path.basename(folder), given: command || old?.given, how, log: [], rest: '', since: Date.now(), wanted: port || old?.port, port: 0 }
+    this.all.set(a.key, a)
+    try { await this.run(a) } catch (e) { await this.stop(a); throw e }
     this.watch(a)
     return a
   }
-  async run(a) {
-    const mine = await free(a.wanted || 4310)
+  async run(a, next = 0, tries = 0) {
+    let mine = await free(next || a.wanted || this.first)
     a.ended = undefined
     if (a.how.site) {
-      a.server = site(a.how.site, a.how.page)
-      await new Promise((ok, no) => a.server.once('error', no).listen(mine, '127.0.0.1', ok))
+      // Another program may take the same port in this very moment. Then the next one is used.
+      for (let i = 0; ; i++) {
+        a.server = site(a.how.site, a.how.page)
+        const why = await new Promise((done) => a.server.once('error', done).listen(mine, '127.0.0.1', () => done(null)))
+        if (!why) break
+        if (why.code !== 'EADDRINUSE' || i > 20) throw why
+        mine = await free(mine + 1)
+      }
       a.port = mine; a.url = `http://localhost:${mine}/`
       return
     }
@@ -150,6 +173,8 @@ class Apps {
       }
     }
     const taken = [...busy][0]
+    // The port was free a moment ago and went to another program that started at the same time.
+    if (a.ended !== undefined && !taken && !named.has(mine) && tries < 8 && /EADDRINUSE|address already in use|WinError 10048|only one usage of each socket/i.test(a.log.slice(from).concat(a.rest).join('\n')) && this.all.get(a.key) === a) return this.run(a, mine + 1, tries + 1)
     throw Error((a.ended !== undefined ? `"${a.how.command}" ended at once${a.ended ? ' with exit code ' + a.ended : ''}, so nothing is running.` : `"${a.how.command}" answers on no port after 45 seconds and was stopped.`) +
       (taken ? ` Port ${taken} is used by another program. Let the program take its port from the variable PORT.` : a.ended === 0 ? ' A server has to keep running and listen on the port in the variable PORT.' : '') + '\nIt said:\n' + (this.tail(a) || a.rest || '(nothing)'))
   }
@@ -173,9 +198,9 @@ class Apps {
     const again = a.again
     a.again = false
     try {
-      if (again && this.of(a.folder) === a) { this.kill(a); a.wanted = a.port; a.problem = ''; await wait(150); await this.run(a) }
+      if (again && this.all.get(a.key) === a) { this.kill(a); a.wanted = a.port; a.problem = ''; await wait(150); await this.run(a) }
     } catch (e) { a.problem = e.message } finally { a.busy = null; a.free?.() }
-    if (this.of(a.folder) === a) this.changed(a)
+    if (this.all.get(a.key) === a) this.changed(a)
   }
   // Wait until a change of a moment ago is running.
   async settled(url) {
@@ -193,13 +218,13 @@ class Apps {
     if (a.server) { a.server.close(); a.server.closeAllConnections?.(); a.server = null }
   }
   async stop(folder) {
-    const a = this.of(folder)
+    const a = typeof folder === 'string' ? this.of(folder) : folder
     if (!a) return false
-    this.all.delete(a.folder.toLowerCase())
+    this.all.delete(a.key)
     clearTimeout(a.timer); a.eye?.close(); a.busy = null; a.free?.()
     this.kill(a)
     return true
   }
-  close() { for (const a of [...this.all.values()]) void this.stop(a.folder) }
+  close() { for (const a of [...this.all.values()]) void this.stop(a) }
 }
 module.exports = { Apps, detect, site }

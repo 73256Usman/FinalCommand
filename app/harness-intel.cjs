@@ -270,4 +270,18 @@ function needsFileWrite(question, assistantText, tools) {
   return /```[a-z0-9_-]*\s*\r?\n[\s\S]{12,}?```/i.test(assistantText)
 }
 
-module.exports = { buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, unrunScript, shownScript }
+// "Make me a to do list" was answered with a complete page in the chat. The person cannot open that, so it becomes a file.
+function shownPage(question, assistantText, tools, exists = () => false) {
+  if (!question || question.length > 4000 || !tools?.some((t) => t.function?.name === 'write')) return null
+  if (!/\b(?:make|build|create|write|design|generate|code|develop|program|need|want|give me|get me)\b/i.test(question)) return null
+  if (/\b(?:example|just show|only show|show me (?:the|how)|snippet|explain|how (?:do|can|could|would|to)|in (?:the|this) chat|(?:do not|don['’]?t|without) (?:write|writing|save|saving|create|creating))\b/i.test(question)) return null
+  const blocks = [...String(assistantText || '').matchAll(/```(?:html?)?[ \t]*\r?\n([\s\S]*?)\r?\n```/gi)].filter((m) => /<html[\s>]/i.test(m[1]) && /<\/html>\s*$/i.test(m[1]))
+  if (blocks.length !== 1) return null
+  const page = blocks[0][1].trim(), around = assistantText.replace(blocks[0][0], ' ')
+  const title = /<title[^>]*>([^<]{1,80})/i.exec(page)?.[1] || ''
+  const name = /(?<![\w./\\-])([\w-]{1,60}\.html?)\b/i.exec(question + ' ' + around)?.[1] || (title.normalize('NFKD').toLowerCase().replace(/&\w+;/g, ' ').replace(/[^a-z\d]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') || 'page') + '.html'
+  // A file with that name is there already. Whether it may be replaced is not decided here.
+  return exists(name) ? null : { file_path: name, content: page + '\n' }
+}
+
+module.exports = { shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, unrunScript, shownScript }

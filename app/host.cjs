@@ -662,6 +662,7 @@ if (!app.requestSingleInstanceLock()) {
         save: () => save(),
         relayout: size,
         outside: (url) => shell.openExternal(url),
+        serve: (file, folder, rest) => apps.page(file, folder, rest),
       })
       // What the person has built stays live beside the chat. A changed file is on the page at once.
       apps = new (require('./live-app.cjs').Apps)({

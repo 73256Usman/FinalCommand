@@ -1,6 +1,10 @@
 {
-  "version": "0.9.0",
+  "version": "0.9.1",
   "notes": [
-    "The first public test version."
+    "Pages and pictures on your PC now open in the built in browser.",
+    "A page you ask for is always saved as a file and tried out once.",
+    "A file that is missing is reported, never made up.",
+    "Short requests that go round in circles stop much sooner.",
+    "One time requests are no longer remembered as facts about you."
   ]
 }

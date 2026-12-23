@@ -105,6 +105,33 @@ check(needsFileWrite('Write weights.json with the totals', '```json\n{"plate": 1
 check(!needsFileWrite('What does weights.json hold?', '```json\n{"plate": 18.84}\n```', tools), 'A question about a file writes nothing')
 
 const intel = require('../app/harness-intel.cjs')
+// A finished page belongs in a file, a piece of code that was asked about stays in the chat.
+const doc = '<!DOCTYPE html>\n<html><head><title>Lena — Shopping & Plan</title></head><body>x</body></html>', asPage = (q, a, has) => intel.shownPage(q, a, [...tools, { function: { name: 'write' } }], has)
+check(asPage('can you make me a shopping list page in green', '```html\n' + doc + '\n```\nSave as `shop.html`.')?.file_path === 'shop.html' && asPage('build me a timer', 'Here:\n```html\n' + doc + '\n```')?.file_path === 'lena-shopping-plan.html', 'A complete page shown in chat becomes a file')
+check(!asPage('show me how to make a page', '```html\n' + doc + '\n```') && !asPage('why does this fail?', '```html\n' + doc + '\n```') && !asPage('make me a button', '```html\n<button>x</button>\n```') && !asPage('make me a page', '```html\n' + doc + '\n```', () => true), 'Explanations, pieces of code and files that exist stay as they are')
+{
+  const { notThere } = require('../app/step-notes.cjs'), here = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-there-'))
+  fs.writeFileSync(path.join(here, 'a b.html'), 'x')
+  fs.writeFileSync(path.join(here, 'Budget plan 2025.xlsx'), 'x')
+  const file = 'file:///' + here.replaceAll('\\', '/')
+  check(/none\.html does not exist/.test(notThere(`Start-Process "chrome.exe" -ArgumentList "${file}/none.html"`, here)) && /none\.pdf does not exist/.test(notThere('start none.pdf', here)), 'Opening a file that is not there is no success')
+  check(!notThere(`Start-Process "${here}\\a b.html"`, here) && !notThere('Start-Process https://example.com/none.html', here) && !notThere('Get-Content none.html', here) && !notThere('Start-Process $file.html', here), 'Files that exist, web pages and other commands get no such remark')
+  const { absent } = require('../app/step-notes.cjs'), gone = (q, name) => absent(`Error: cannot read "${path.join(here, name)}": not found`, q, here)
+  check([['open final.html in the browser', 'final.html'], ['fix app.js please', 'app.js'], ['read notes.txt and write the total to sum.txt', 'notes.txt']].every((x) => /Do not write a file with this name[^]*could not find/.test(gone(...x))), 'A file that is only asked for is reported as missing, not made up')
+  check(/similar name: Budget plan 2025\.xlsx\./.test(gone('open budget-2026.xlsx', 'budget-2026.xlsx')) && /No file has a similar name either/.test(gone('open final.html', 'final.html')), 'Files with a similar name are named right away')
+  check([['read notes.txt and write the total to sum.txt', 'sum.txt'], ['create todo.html', 'todo.html'], ['add milk to list.txt', 'list.txt'], ['open list.txt, if it does not exist create it', 'list.txt'], ['open the menu', 'menu.html']].every((x) => !gone(...x)), 'A file that the request wants made gets no such remark')
+  fs.rmSync(here, { recursive: true, force: true })
+  // Four different steps in turn, each with its known result: one warning, then the end.
+  const guard = require('../app/tool-safety.cjs'), circle = (size, n) => {
+    const list = [{ role: 'user', content: 'x'.repeat(size) }], state = guard.turn()
+    for (let i = 0; i < 60; i++) {
+      list.push({ role: 'assistant', tool_calls: [{ id: 'k' + i, function: { name: 'desktop_ide', arguments: `{"action":"${i % n}"}` } }] }, { role: 'tool', tool_call_id: 'k' + i, content: i % 2 ? '{"error":"was not found"}' : '{"opened":"x"}' })
+      if (guard.track(state, list) && !guard.aside(state, list, list.flatMap((m) => m.tool_calls || []), guard.outcomes(list), size)) return i + 1
+    }
+    return 99
+  }
+  check(circle(30, 4) <= 16 && circle(30, 60) === 99 && circle(5000, 4) > circle(30, 4), 'A short job that goes in circles ends soon, new steps and long jobs go on')
+}
 const files = (q) => intel.requestedFiles(q).join()
 check(files('Write result.json with the totals') === 'result.json' && files('Clean staff.csv and save it as staff_clean.csv.') === 'staff_clean.csv', 'Requested files are recognised')
 check(files('Read notes.txt and explain it') === '' && files('How do I create a config.json?') === '' && files('Do not write out.txt') === '', 'Reading, advice and refusals request nothing')

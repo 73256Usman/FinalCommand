@@ -6,7 +6,7 @@ const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-li
 const put = (f, s) => { const p = path.join(home, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s); return p }
 const at = (f) => path.join(home, f), pass = (n) => console.log('PASS ' + n)
 const get = (url, headers = {}) => new Promise((ok, no) => http.get(url, { headers }, (r) => { let s = ''; r.on('data', (d) => (s += d)); r.on('end', () => ok([r.statusCode, s, r.headers['content-type']])) }).on('error', no))
-const loads = [], apps = new Apps({ changed: (a) => loads.push(a.name) })
+const loads = [], first = 14000 + ((process.pid >> 2) % 60) * 200, apps = new Apps({ first, changed: (a) => loads.push(a.name) }) // Other checks run beside this one.
 async function main() {
   put('site/index.html', '<h1>One</h1>'); put('site/a b.css', 'x{}'); put('site/.env', 'secret'); put('outside.txt', 'no')
   const s = await apps.start({ folder: at('site') })
@@ -18,22 +18,46 @@ async function main() {
 
   put('node/server.js', "const http=require('http');http.createServer((q,r)=>r.end('v1 '+(process.env.FINALCOMMAND_KEY||'none'))).listen(process.env.PORT||3000,()=>console.log('up'))")
   process.env.FINALCOMMAND_KEY = 'private'
-  const [n, p] = await Promise.all([apps.start({ folder: at('node') }), (put('py/app.py', "import os\nfrom http.server import *\nclass H(BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200);self.end_headers();self.wfile.write(b'python')\nHTTPServer(('127.0.0.1',int(os.environ['PORT'])),H).serve_forever()"), apps.start({ folder: at('py'), port: 4555 }))])
+  const [n, p] = await Promise.all([apps.start({ folder: at('node') }), (put('py/app.py', "import os\nfrom http.server import *\nclass H(BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200);self.end_headers();self.wfile.write(b'python')\nHTTPServer(('127.0.0.1',int(os.environ['PORT'])),H).serve_forever()"), apps.start({ folder: at('py'), port: first + 60 }))])
   assert.equal((await get(n.url))[1], 'v1 none'); assert.equal((await get(p.url))[1], 'python'); assert.equal(apps.at(n.url + 'x?y=1'), n)
   const port = n.port; put('node/data.json', '{}'); put('node/server.js', fs.readFileSync(at('node/server.js'), 'utf8').replace('v1', 'v2'))
   await new Promise((r) => setTimeout(r, 200)); await apps.settled(n.url); assert.equal((await get(n.url))[1], 'v2 none'); assert.equal(n.port, port)
   put('node/server.js', 'const x = ;'); await new Promise((r) => setTimeout(r, 200)); await apps.settled(n.url); assert.match(n.problem, /ended at once[^]*SyntaxError/)
   pass('Node and Python programs start by themselves, new code runs on the same port, and a broken change is reported')
 
-  put('fixed/server.js', `require('http').createServer((q,r)=>r.end('mine')).listen(${port + 700},()=>console.log('Listening on port ${port + 700}'))`)
+  put('fixed/server.js', `require('http').createServer((q,r)=>r.end('mine')).listen(${port + 30},()=>console.log('Listening on port ${port + 30}'))`)
   assert.equal((await get((await apps.start({ folder: at('fixed') })).url))[1], 'mine')
-  const other = http.createServer((q, r) => r.end('foreign')).listen(port + 701, '127.0.0.1'); await new Promise((r) => other.once('listening', r))
-  put('clash/server.js', `const port = ${port + 701}; require('http').createServer((q,r)=>r.end('mine')).listen(port,'127.0.0.1')`)
+  const other = http.createServer((q, r) => r.end('foreign')).listen(port + 31, '127.0.0.1'); await new Promise((r) => other.once('listening', r))
+  put('clash/server.js', `const port = ${port + 31}; require('http').createServer((q,r)=>r.end('mine')).listen(port,'127.0.0.1')`)
   await assert.rejects(apps.start({ folder: at('clash') }), /used by another program[^]*EADDRINUSE/); other.close()
   put('done/app.js', "console.log('hello'); if (0) x.listen(1)"); await assert.rejects(apps.start({ folder: at('done') }), /has to keep running/)
   put('needs/package.json', '{"scripts":{"dev":"vite"},"dependencies":{"vite":"1"}}'); assert.throws(() => detect(at('needs')), /not installed: vite/)
   put('empty/x.txt', ''); assert.throws(() => detect(at('empty')), /nothing to start/); put('many/shop/index.html', ''); put('many/api/server.js', ''); assert.throws(() => detect(at('many')), /Give folder as one of: api, shop/)
   pass('a fixed port is found, a busy one, an early end and missing packages are explained')
+
+  // The person's own files open like a page of the web, whatever way the path is written.
+  const own = require('../app/own-file.cjs'), desk = at('desk')
+  put('desk/todo.html', '<h1>List</h1>'); put('desk/my page.html', '<h1>Space</h1>'); put('desk/sub/deep.html', '<link href="../look.css">'); put('desk/look.css', 'x{}'); put('desk/server.js', "require('http').createServer(()=>{}).listen(process.env.PORT)"); put('desk/book.docx', 'x')
+  const todo = path.join(desk, 'todo.html'), way = (s) => own.open(s, desk)?.file
+  for (const s of ['todo.html', './todo.html', 'desk/../todo.html', todo, todo.replaceAll('\\', '/'), 'file:///' + todo.replaceAll('\\', '/'), 'file://' + todo.replaceAll('\\', '/'), 'file:///todo.html', '"' + todo + '"']) assert.equal(way(s), todo, s)
+  assert.equal(way('file:///' + desk.replaceAll('\\', '/') + '/my%20page.html'), path.join(desk, 'my page.html')); assert.equal(own.open('todo.html?x=1#a', desk).rest, '?x=1#a')
+  for (const s of ['https://example.com/todo.html', 'example.com/todo.html', 'example.com', 'localhost:3000/todo.html', '127.0.0.1:80/a.html', 'best pizza dough', 'about:blank']) assert.equal(own.open(s, desk), null, s)
+  assert.throws(() => own.open('none.html', desk), /does not exist, so nothing was opened. Pages in that folder: my page.html, todo.html/); assert.throws(() => own.open('book.docx', desk), /read_document/)
+  for (const s of ['\\\\server\\share\\a.html', 'file:////server/share/a.html', 'file:///%5C%5Cserver/share/a.html']) assert.throws(() => own.open(s, desk), Error, s)
+  assert.equal(own.open(at('outside.txt'), desk).own, false); assert.equal(own.open('todo.html', desk).own, true)
+  const one = await apps.page(todo, desk), two = await apps.page(path.join(desk, 'my page.html'), desk), deep = await apps.page(path.join(desk, 'sub', 'deep.html'), desk)
+  assert.equal((await get(one))[1], '<h1>List</h1>'); assert.equal((await get(two))[1], '<h1>Space</h1>'); assert.equal(new URL(one).port, new URL(two).port); assert.equal((await get(new URL('../look.css', deep).href))[1], 'x{}')
+  assert.equal([...apps.all.values()].some((a) => a.child && a.folder === desk), false)
+  // Many started in one moment all get an address of their own, and one that is taken on the other side of "localhost" is left alone.
+  const six = http.createServer((q, r) => r.end('foreign')), taken = await new Promise((r) => six.once('error', () => r(0)).listen(4310, '::1', () => r(4310)))
+  // Programs that start in the same moment are first given the same port.
+  put('twin/server.js', "require('http').createServer((q,r)=>r.end('v1')).listen(process.env.PORT)")
+  const twins = Array.from({ length: 4 }, () => new Apps({ first: first + 100 })), both = await Promise.all(twins.map((x) => x.start({ folder: at('twin') })))
+  assert.equal(new Set(both.map((a) => a.port)).size, 4); for (const a of both) assert.match((await get(a.url))[1], /^v\d/); twins.forEach((x) => x.close())
+  pass('programs that start at the same moment each get a port of their own')
+  const crowd = Array.from({ length: 12 }, () => new Apps()), urls = await Promise.all(crowd.map((x) => x.page(todo, desk)))
+  assert.equal(new Set(urls).size, 12); assert.ok(!taken || !urls.some((u) => new URL(u).port === '4310')); crowd.forEach((x) => x.close()); six.close()
+  pass('a file of this PC opens in the browser, a missing one is named, and no program of its folder is started')
 
   await apps.stop(at('py')); await assert.rejects(get(p.url)); const left = [...apps.all.values()].filter((a) => a.port).map((a) => a.url); apps.close()
   for (const u of left) await assert.rejects(get(u)); assert.equal(apps.all.size, 0)
