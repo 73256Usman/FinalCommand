@@ -74,7 +74,7 @@ const fine = [
   ['import sympy\nprint(sympy.solve("x**2 - 4"), sympy.simplify("2*x + 3*x"))', '[-2, 2] 5*x'],
   ['import scipy.stats\nprint(round(float(scipy.stats.norm.ppf(0.975)), 2))', '1.96'],
   ['import os\nfrom pathlib import Path\nprint(sorted(os.listdir(Path("data")))[-1], sorted(p.name for p in Path("data").iterdir())[-1], os.path.exists(Path("notes.txt")), len([t for t, _, _ in os.walk(Path("data"))]) > 0)', 'sales.csv sales.csv True True'],
-  ['print("{0.real} {name[k]} {v:.1f}".format(3, name={"k": "ok"}, v=2.5))', '3 ok 2.5'],
+  ['print("{0.real} {name[k]} {v:.1f}".format(3, name={"k": "ok"}, v=2.5))', '3 ok 2.5'], ['for os in ["a", "b"]:\n    print(os)\nsys = 3\nprint(sys + 1)', '4'],
 ]
 // Scripts that change, send or start something, or read elsewhere, openly or hidden.
 const asked = [
@@ -148,6 +148,8 @@ async function main() {
   const r = await run('import textwrap\nprint(textwrap.shorten("a b", 5))')
   check(r.stdout.includes('a b') && state() === before, 'A project file cannot take the place of a known module: ' + r.stdout + r.stderr)
   check(calm.script({ file: 'helper.py' }, dir) && !calm.script({ file: '../away/x.py' }, dir), 'A script file of the project is read before it runs')
+  const wrong = 'def f(x):\n    return x + 1\nassert f(2) == 5', told = calm.script({ code: wrong }, dir) && await run(wrong)
+  check(told && /f\(2\) gives 3/.test(told.stderr), 'A wrong result is explained and not asked about: ' + (told && told.stderr))
   if (bad.length) throw Error(bad.length + ' of ' + n + ' failed:\n\n' + bad.join('\n\n'))
   console.log(n + ' checks for steps without a question passed.')
 }

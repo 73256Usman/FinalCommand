@@ -173,8 +173,17 @@ _CHANGES = re.compile(
 
 
 # Library code that writes small programs from its own fixed text: the module, then its functions. Every other text
-# that turns into a program while a script runs is read by check().
+# that turns into a program while a script runs is read by check(). The app's own helpers look at the script once
+# more to explain a wrong result or an error: they are named without a function and count only from the app's folder.
 _WRITERS = {
+    "fc_branches": (),
+    "fc_joins": (),
+    "fc_loops": (),
+    "fc_marks": (),
+    "fc_names": (),
+    "fc_seen": (),
+    "fc_sums": (),
+    "fc_typed": (),
     "collections": ("namedtuple",),
     "dataclasses": ("add_fns_to_class",),
     "mpmath.ctx_mp_python": ("binary_op",),
@@ -358,6 +367,15 @@ def guard():
     spying = ("gc.get_objects", "gc.get_referrers", "gc.get_referents", "sys.monitoring.register_callback")
     vetting = [False]
 
+    def where(made):
+        """The module a running function belongs to, if it really is the module of that name."""
+        spot = get(made.f_globals, "__name__")
+        if kind(spot) is words:
+            home = get(modules, spot)
+            if kind(home) is module and space(home) is made.f_globals:
+                return spot
+        return "?"
+
     def hook(event, args):
         try:
             if kind(event) is not words:
@@ -398,14 +416,15 @@ def guard():
                 # A module of a library, read by Python itself.
                 if starts(code.co_filename, "<frozen ") and kind(name) is words and ours(name):
                     return
-                spot = get(made.f_globals, "__name__")
-                if kind(spot) is not words:
-                    spot = "?"
+                spot = where(made)
+                if spot == "ast" and code.co_name == "parse":
+                    # ast.parse only hands a text on. Who asked for it is what counts.
+                    made = frame(2)
+                    code = made.f_code
+                    spot = where(made)
                 fixed = get(writers, spot)
-                if fixed is not None and code.co_name in fixed:
-                    home = get(modules, spot)
-                    if kind(home) is module and space(home) is made.f_globals:
-                        return
+                if fixed is not None and (code.co_name in fixed if fixed else ours(code.co_filename)):
+                    return
                 if kind(source) is raw:
                     if cookie(two(source).group()):
                         stop("does", "compile in " + spot)
