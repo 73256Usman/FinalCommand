@@ -84,6 +84,7 @@ function unreal(file, content) {
     return 'This is a placeholder, not real content. Nothing was created. Read the real source first. If it does not exist, say so and do not make a file in its place.'
   return ''
 }
+const ANSWERED = 'The answer to this question is'
 const OWN_QUESTION = 'The app asks the person itself'
 // "Delete plan.docx?" with "Yes, delete it" and "Cancel" chooses nothing. "Which of the two?" does.
 function confirms(questions) {
@@ -113,7 +114,9 @@ function gate(ctx, exec, base) {
   if (packed) return { kind: 'deny', reason: `${exec.name} works on plain text, not on .${packed[1].toLowerCase()} files. Nothing was changed. ${PACKED[packed[1].toLowerCase().replace('xlsm', 'xlsx')]}` }
   const full = level(ctx, exec.agent.session) === 'full'
   // In Ask the app asks before every change. The same question from the model would mean two answers for one step.
-  if (!full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${OWN_QUESTION} before anything is changed, deleted or sent. So this question was not shown, and nobody has said no. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
+  const said = exec.name === 'ask_user_question' && require('./wish.cjs').answered(exec.arguments?.questions, require('./wish.cjs').load(exec.agent.session?.id))
+  if (said) return { kind: 'deny', reason: `${ANSWERED}: "${said}". That stands in the request, so nobody was asked again. Go on with it now and do not ask this a second time: make the file.` }
+  if (!full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${OWN_QUESTION} before anything is changed, deleted or sent. So this question was not shown, and nobody has said no. Do not ask it again. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
   const guard = require('./protected.cjs'), stop = guard.refuse(exec.name, exec.arguments, guard.load(exec.agent.session?.id), folderOf(exec))
   if (stop) return { kind: 'deny', reason: stop }
   if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })
@@ -392,5 +395,5 @@ function verifyExport(body, turn, frame, folder) {
   return file
 }
 module.exports = {
-  confirms, OWN_QUESTION,
+  confirms, OWN_QUESTION, ANSWERED,
   startOf, verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal }

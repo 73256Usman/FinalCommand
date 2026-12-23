@@ -586,7 +586,7 @@ function register(ctx, defineTool) {
         pages: string('For extract_doc: pages, slides or sheets to read in full, for example "3" or "10-20".', false),
         outputPath: string('Output file path for convert_doc, build_spreadsheet, or build_slides.', false),
         newPageAt: { type: 'number', description: 'For convert_doc to PDF or Word: start a new page at every heading of this level, for example 1 when each "# Name" gets its own page.' },
-        sheets: { type: 'array', description: 'Array of {name, headers, rows} objects for build_spreadsheet. A cell may hold a formula, such as "=SUM(B2:B4)" in a Total row.' },
+        sheets: { type: 'array', description: 'Array of {name, headers, rows} objects for build_spreadsheet. A cell may hold a formula. For totals never count cells yourself: write "=SUM(ABOVE)" in a Total row and "=SUM(LEFT)" in a Total column, and the right cells are put in.' },
         slides: { type: 'array', description: 'Array of {title, subtitle, bullets, image, table, notes} objects for build_slides. image is the path of a picture, table is a list of rows.' },
         op: string('For plan_tracker: create, list, summary, update_step, or add_step.', false),
         plan: string('Plan name for plan_tracker.', false),
@@ -603,7 +603,7 @@ function register(ctx, defineTool) {
       },
       async execute(args, exec) {
         const wd = exec.agent?.session?.header?.cwd || process.cwd()
-        return proWorkbench.docAnalytics(args || {}, wd, exec.signal)
+        return proWorkbench.docAnalytics(args || {}, wd, exec.signal, require('./wish.cjs').load(exec.agent?.session?.id))
       },
     }),
   )
@@ -915,7 +915,7 @@ function stopped(body, turn, calls) {
         const raw =
           typeof result.content === 'string' ? result.content : result.content.map((x) => x.text).join('\n')
         // The app put this question aside, since it asks for the permission itself.
-        if (raw.includes(require('./file-access.cjs').OWN_QUESTION)) continue
+        if ([require('./file-access.cjs').OWN_QUESTION, require('./file-access.cjs').ANSWERED].some((x) => raw.includes(x))) continue
         const answers = JSON.parse(raw)?.answers
         if (
           hits.length === 1 &&

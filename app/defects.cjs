@@ -57,10 +57,15 @@ function book(file) {
 }
 // A request that wants totals, and a workbook that adds up nothing.
 const TOTALS = /\b(?:(?:sub|grand )?totals?|sums?|add(?:s|ed)? (?:it|them|everything|all)?\s*up)\b/i, ADDED = /\b(?:(?:sub)?totals?|sums?|overall|altogether|combined|all together|balance)\b/i
-function unsummed(file, about) {
+function unsummed(file, about, made) {
+  // A new file that the request did not name: every sheet with columns of numbers and no total at all.
+  if (!about && made?.fresh) {
+    const { lacking, letter } = require('./sheet-sums.cjs'), found = grids(file).map(({ name, rows }) => ({ name, more: lacking(rows, require('./wish.cjs').totals(made.asked)) })).filter((x) => x.more)
+    return found.length ? `has no totals, although the request asks for them. Add ${found.slice(0, 4).map(({ name, more }) => `in row ${more.row}${found.length > 1 ? ` on the sheet "${name}"` : ''}: ${letter(more.label)}${more.row} Total, ${more.cols.slice(0, 8).map((c) => `${letter(c)}${more.row} =SUM(${letter(c)}${more.row - more.count}:${letter(c)}${more.row - 1})`).join(', ')}`).join('; ')}` : ''
+  }
   if (!TOTALS.test(about) || /\b(?:no|without|not) (?:any )?(?:totals?|sums?)\b/i.test(about)) return ''
-  const made = book(file)
-  if (!made || made.formulas) return ''
+  const has = book(file)
+  if (!has || has.formulas) return ''
   const sheets = require('./coverage.cjs').xlsx(file), rows = sheets.flat()
   if (rows.some((r) => r.some((c) => ADDED.test(String(c)))) || rows.filter((r) => r.filter((c) => /^-?\d[\d.,]*$/.test(String(c).trim())).length).length < 2) return ''
   return 'has no totals, although the request asks for them. Add them as formulas such as =SUM(B2:B4), with a label'
@@ -85,7 +90,7 @@ function grids(file) {
       for (const c of r[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const at = [...(/\br="([A-Z]+)/.exec(c[1])?.[1] || '')].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0), raw = /<v>([\s\S]*?)<\/v>/.exec(c[2] || '')?.[1]
         const v = String((/\bt="s"/.test(c[1]) ? shared[raw] : /\bt="inlineStr"/.test(c[1]) ? plain(c[2] || '') : raw && plain(raw)) ?? '').trim(), f = /<f[\s>/]/.test(c[2] || '')
-        if (at && (v || f)) row.set(at, { v, f })
+        if (at && (v || f)) row.set(at, { v, f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '' })
       }
       if (row.size) rows.set(Number(/\br="(\d+)"/.exec(r[1])?.[1]), row)
     }
@@ -93,14 +98,27 @@ function grids(file) {
   })
 }
 const letter = (n) => (n > 26 ? letter(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
+// The total was written into the row of the last entry. Told only that the sum is off, a model changes the total.
+function covered(file, folder, sheets) {
+  const here = sheets.flatMap(({ rows }) => [...rows.values()].map((r) => new Set([...r.values()].map((o) => o.v.toLowerCase()))))
+  for (const source of folder ? beside(file, folder) : []) try {
+    for (const [head, ...rows] of table(source)) {
+      const cells = (r) => r.map((v) => String(v ?? '').trim().toLowerCase()).filter((v) => v && !/^\d{4}-\d\d-\d\d/.test(v)).map((v) => (Number.isNaN(digits(v)) ? v : String(Number(v))))
+      const gone = rows.filter((r) => { const c = cells(r); return c.length >= 2 && !here.some((h) => c.every((v) => h.has(v))) })
+      if (head && rows.length >= 3 && gone.length && gone.length <= 2) return `, because the row "${gone[0].join(', ')}" of ${path.basename(source)} is not in the file. The total was written over it. Keep the total, write that row too, and put the total one row further down (ws.max_row + 1)`
+    }
+  } catch {}
+  return '. If the total was written over the last entry, put it one row further down'
+}
 // A typed total that is not the sum of its column, and a number that landed beside the table.
-function miscounted(file) {
+function miscounted(file, folder) {
   const out = [], sheets = grids(file), num = (c) => (c && !c.f && /^-?\d+(?:\.\d+)?(?:e-?\d+)?$/i.test(c.v) ? Number(c.v) : NaN)
   for (const { name, rows } of sheets) {
-    const where = sheets.length > 1 ? ` on the sheet "${name}"` : '', total = (r) => [...(rows.get(r)?.values() || [])].some((c) => /^\W*(?:(?:sub|grand|overall) ?)?totals?\b/i.test(c.v))
-    const top = [...rows].find(([, r]) => [...r.values()].filter((c) => /\p{L}/u.test(c.v)).length >= 2)
+    const where = sheets.length > 1 ? ` on the sheet "${name}"` : '', top = [...rows].find(([, r]) => [...r.values()].filter((c) => /\p{L}/u.test(c.v)).length >= 2)
+    // A heading such as "Total pieces" is no total.
+    const total = (r) => r !== top?.[0] && [...(rows.get(r)?.values() || [])].some((c) => /^\W*(?:(?:sub|grand|overall) ?)?totals?\b/i.test(c.v))
     for (const [at, row] of rows) {
-      if (!total(at) || at === top?.[0]) continue
+      if (!total(at)) continue
       for (const [col, cell] of row) {
         const said = num(cell), list = []
         if (Number.isNaN(said) || /price|rate|average|avg|mean|share|percent|%|year|median/i.test(top?.[1].get(col)?.v || '')) continue
@@ -109,15 +127,61 @@ function miscounted(file) {
         // A total above this one: which rows belong together is not certain.
         if (list.length < 2 || total(r)) continue
         const sum = list.reduce((a, b) => a + b, 0)
-        if (Math.abs(sum - said) > 0.006 * list.length) out.push(`says ${said} as the total in ${letter(col)}${at}${where}, but ${letter(col)}${r + 1} to ${letter(col)}${at - 1} add up to ${+sum.toFixed(2)}`)
+        if (Math.abs(sum - said) > 0.006 * list.length) out.push(`says ${said} as the total in ${letter(col)}${at}${where}, but ${letter(col)}${r + 1} to ${letter(col)}${at - 1} add up to ${+sum.toFixed(2)}${said > sum ? covered(file, folder, sheets) : ''}`)
       }
     }
+    // "$36.00" typed as text: Excel shows it and cannot count with it.
+    const words = [...rows].flatMap(([r, row]) => [...row].filter(([, c]) => !c.f && r !== top?.[0] && /^\s*-?(?:[$€£¥]|USD|EUR|GBP)\s?-?\d[\d,.]*\s*$|^\s*-?\d[\d,.]*\s?(?:[$€£]|USD|EUR|GBP)\s*$/.test(c.v)).map(([c]) => letter(c) + r))
+    if (words.length >= 2 && /\.xlsx$/i.test(file)) out.push(`has amounts of money as text in ${few(words, 5)}${where}, so nothing can be added up with them. Write plain numbers there and set the money look with number_format`)
     if (!top) continue
     const named = [...top[1].keys()], end = Math.max(...named)
     for (const [at, row] of rows) for (const [col, cell] of row)
       if (at > top[0] && col > end && !Number.isNaN(num(cell)) && [...rows.values()].filter((r) => r.has(col)).length <= 2) out.push(`has ${cell.v} in ${letter(col)}${at}${where}, beside the table in a column without a name. Put it into the cell where it belongs and empty this one`)
   }
   return out.slice(0, 4)
+}
+// Formulas that add up the wrong cells, each with the right one where that is certain. And cells that show an error.
+function missummed(file) {
+  const found = new Map(), put = [], say = (key, one) => found.set(key, [...(found.get(key) || []), one]), sheets = grids(file)
+  for (const { name, rows } of sheets) {
+    const where = sheets.length > 1 ? ` on the sheet "${name}"` : ''
+    for (const [r, row] of rows) for (const [c, { v, f }] of row) if (f && /^#(?:REF|DIV\/0|VALUE|NAME|N\/A|NUM|NULL)/.test(v)) say('shows an error', `${letter(c)}${r}${where} (${v})`)
+    for (const bad of require('./sheet-sums.cjs').check(rows)) {
+      if (bad.right && bad.right !== bad.x) put.push(`${bad.here}${where} =${bad.right}`)
+      say(bad.what, `${bad.here}${where} ${bad.cells ? `is =${bad.x} without ${bad.cells.join(', ')}${bad.title ? ` ("${bad.title}")` : ''}, which is right only if it does not belong in this sum` : `(=${bad.x})`}`)
+    }
+  }
+  const out = [...found].map(([what, all]) => `has ${all.length > 1 ? all.length + ' cells' : 'a cell'} where the formula ${what}: ${few(all, 3)}`)
+  if (put.length) out[out.length - 1] += `. The right formula${put.length > 1 ? 's are' : ' is'}: ${few(put, 16)}`
+  return out
+}
+// The price of one piece added up as if it were the amount. True when a column makes exactly the sum of all prices of the source.
+const PRICE = /\bprice|\brate\b|per (?:unit|piece|hour|item)|unit ?cost|preis|tarif/i, PIECES = /quantit|\bqty\b|pieces?\b|units?\b|hours?\b|count\b|menge|st(?:ü|ue)ck|anzahl/i, AMOUNT = /revenue|amount|sales|total|value|turnover|umsatz|betrag|\bsum\b|earned|income/i
+const table = (file) => {
+  if (/\.xlsx$/i.test(file)) return grids(file).map(({ rows }) => [...rows.values()].map((r) => { const row = []; for (const [c, o] of r) row[c - 1] = o.v; return row }))
+  const value = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''), first = value.split('\n')[0]
+  return [split(value, /\.tsv$/i.test(file) ? '\t' : (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',')]
+}
+const digits = (v) => (/^\s*-?\d+(?:\.\d+)?(?:e-?\d+)?\s*$/i.test(String(v ?? '')) ? Number(v) : NaN)
+// The tables that were in the folder before this file was made.
+const beside = (file, folder) => { try { return fs.readdirSync(folder).filter((f) => /\.(?:csv|tsv|xlsx)$/i.test(f) && !f.startsWith('~$') && path.resolve(folder, f) !== path.resolve(file)).map((f) => path.join(folder, f)).filter((f) => { const s = fs.statSync(f); return s.size < 1e6 && s.mtimeMs < fs.statSync(file).birthtimeMs }).slice(0, 12) } catch { return [] } }
+function unpriced(file, folder) {
+  const near = beside(file, folder)
+  let made
+  for (const source of near) try {
+    for (const [head, ...rows] of table(source)) {
+      const p = head?.findIndex((h) => PRICE.test(h)) ?? -1, q = head?.findIndex((h, i) => i !== p && PIECES.test(h) && !PRICE.test(h)) ?? -1
+      if (p < 0 || q < 0) continue
+      const both = rows.map((r) => [digits(r[p]), digits(r[q])]).filter(([a, b]) => !Number.isNaN(a) && !Number.isNaN(b)), one = both.reduce((n, [a]) => n + a, 0), all = both.reduce((n, [a, b]) => n + a * b, 0)
+      if (both.length < 3 || Math.abs(all - one) < 0.01) continue
+      for (const [top, ...body] of (made ??= table(file))) for (const [k, name] of (top || []).entries()) {
+        if (!AMOUNT.test(name || '') || PRICE.test(name) || PIECES.test(name)) continue
+        const sums = (r) => r.some((c) => /^\W*(?:(?:sub|grand|overall) ?)?totals?\b/i.test(c || '')), of = (rs) => rs.map((r) => digits(r[k])).filter((n) => !Number.isNaN(n)), list = of(body.filter((r) => !sums(r)))
+        if (list.length >= 2 && [list.reduce((a, b) => a + b, 0), ...of(body.filter(sums))].some((n) => Math.abs(n - one) < 0.006)) return `has ${+one.toFixed(2)} in all under "${name}", which is only the column "${head[p]}" of ${path.basename(source)} added up, the price of one piece. The amount of a row is ${head[p]} × ${head[q]}, together ${+all.toFixed(2)}`
+      }
+    }
+  } catch {}
+  return ''
 }
 const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
 const BLANK = /\b(?:empty|blank|leave (?:it|them|out)|if (?:any|known|there)|optional|template|to fill in)\b/i
@@ -266,7 +330,7 @@ function doubles(head, rows, asked) {
   return ''
 }
 // "about" is what the request says about this file, "twin" the file it was copied from.
-function defects(file, { about = '', twin = '', asked = about, part = about } = {}) {
+function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '' } = {}) {
   let out = []
   try {
     const info = fs.statSync(file)
@@ -305,8 +369,21 @@ function defects(file, { about = '', twin = '', asked = about, part = about } = 
         if (!BLANK.test(about) && head.length > 1) out.push(...gaps(head, rest, 0, asked, part))
       }
     }
-    if (ext === 'xlsx') { const s = unsummed(file, about); if (s) out.push(s) }
-    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) out.push(...miscounted(file))
+    if (ext === 'xlsx') { const s = unsummed(file, about, { fresh, asked }); if (s) out.push(s) }
+    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) out.push(...miscounted(file, folder))
+    if (fresh && ext === 'xlsx' && info.size < 3e6) for (const { name, rows } of grids(file).slice(0, 8)) {
+      const { products, letter } = require('./sheet-sums.cjs'), list = products(rows)
+      if (list.length) { out.push(`has an empty column "${rows.get(Math.min(...rows.keys()))?.get(list[0].col)?.v || letter(list[0].col)}" on the sheet "${name}" although the numbers for it are there. Put in ${few(list.map((x) => `${letter(x.col)}${x.row} =${x.x}`), 12)}`); break }
+    }
+    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) { const s = require('./per-group.cjs').missing(grids(file), asked); if (s) out.push(s) }
+    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) { const given = require('./given.cjs'), table = grids(file), s = given.missing(table, asked) || given.person(table, asked); if (s) out.push(s) }
+    // "Total cost" stands above a column, and nothing stands under it.
+    if (fresh && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && !BLANK.test(asked)) for (const { rows } of grids(file).slice(0, 8)) {
+      const top = Math.min(...rows.keys()), body = [...rows.keys()].filter((r) => r > top), bare = body.length > 1 ? [...rows.get(top)].filter(([c, o]) => AMOUNT.test(o.v) && !body.some((r) => rows.get(r).has(c))).map(([, o]) => `"${o.v}"`) : []
+      if (bare.length && !out.some((s) => /empty column/.test(s))) out.push(`has nothing under ${few(bare, 4)}. Fill ${bare.length > 1 ? 'these columns' : 'this column'} from the request, or check whether the numbers stand under the wrong heading`)
+    }
+    if (fresh && folder && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = unpriced(file, folder); if (s) out.push(s) }
+    if (ext === 'xlsx' && info.size < 3e6) out.push(...missummed(file))
     const single = onePage(file, ext, part)
     if (single) out.push(single)
     if (ext === 'xlsx' && twin) {
@@ -361,4 +438,4 @@ function byEye(messages, about, file, folder) {
     return !ran.some((c) => c.includes(name) || c.includes('*' + ext) || c.includes(`endswith("${ext}`) || c.includes(`endswith(\\"${ext}`) || c.includes(`endswith('${ext}`))
   })
 }
-module.exports = { defects, kind, unzip, book, named, twin, byEye, split, few }
+module.exports = { defects, kind, unzip, book, named, twin, byEye, split, few, grids }

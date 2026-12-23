@@ -269,7 +269,8 @@ function narrow(body, turn, folder) {
   }
   // Limit narrow, read-only inspection requests to project tools. An ordinary Work
   // request still keeps its complete toolbox, including the shell when requested.
-  const fileQuestion =
+  // "Compare two phone plans in a spreadsheet" is no question about files that are there. It wants a new one.
+  const fileQuestion = !require('./wanted-kind.cjs').wanted(q).length &&
     (/\b(?:files?|exports?|(?:spread)?sheets?|folders?|drafts?|records?|logs?|documents?|reports?|tables?|datasets?)\b/i.test(q) ||
       (/\b(?:here|in this project|in this workspace|in this directory)\b/i.test(q) &&
        /\b(?:look|read|find|review|check|compare|inspect|go thro?u(?:gh)?)\b/i.test(q))) &&

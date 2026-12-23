@@ -263,11 +263,41 @@ def _letters(module):
     pdf.normalize_text = normal
 
 
+MONEY = re.compile(r"^\s*(-|\()?\s*(?:([$€£])\s?)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?\s?([€£$])?\s*\)?\s*$")
+
+
+def _amounts(module):
+    """"$475.00" written as text cannot be added up. It is saved as the number 475 that looks the same."""
+    book = module.Workbook
+    real = book.save
+
+    def save(self, filename):
+        try:
+            if not self.write_only and not self.read_only:
+                for sheet in self.worksheets:
+                    if sheet.max_row * sheet.max_column > 100000:
+                        continue
+                    for row in sheet.iter_rows():
+                        for cell in row:
+                            got = MONEY.match(cell.value) if isinstance(cell.value, str) and len(cell.value) < 24 else None
+                            if not got or bool(got[2]) == bool(got[5]):
+                                continue
+                            number = float(got[3].replace(",", "") + (got[4] or ""))
+                            look = "#,##0" + (".00" if got[4] else "")
+                            cell.value = -number if got[1] else number
+                            cell.number_format = f'"{got[2]}"{look}' if got[2] else f'{look} "{got[5]}"'
+        except Exception:
+            pass
+        return real(self, filename)
+
+    book.save = save
+
+
 class _After:
     """Runs a small addition right after a module was loaded for the first time."""
 
     def find_spec(self, name, path=None, target=None):
-        if name not in ("fpdf.fpdf", "subprocess"):
+        if name not in ("fpdf.fpdf", "subprocess", "openpyxl.workbook.workbook"):
             return None
         for finder in sys.meta_path:
             if finder is self or not hasattr(finder, "find_spec"):
@@ -279,7 +309,7 @@ class _After:
                 def run(module):
                     load(module)
                     try:
-                        _letters(module) if name == "fpdf.fpdf" else _commands()
+                        _letters(module) if name == "fpdf.fpdf" else _amounts(module) if name.startswith("openpyxl") else _commands()
                     except Exception:
                         pass
 

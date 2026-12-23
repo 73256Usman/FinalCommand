@@ -1,0 +1,167 @@
+'use strict'
+// A script writes formulas without their results. Excel works them out when it opens the file, but the preview, a script
+// that reads the file again and the model see empty cells. So the results are worked out right away and put beside the
+// formulas. Nothing else in the file changes.
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), zlib = require('node:zlib')
+const { execFile } = require('node:child_process')
+const LIMIT = 8e6, SHEET = /^xl\/worksheets\/[^/]+\.xml$/, CELL = /<c\b([^>]*?)>((?:(?!<\/c>)[\s\S])*?<f[\s>/](?:(?!<\/c>)[\s\S])*?)<\/c>/g
+const empty = (inside) => !/<v[^>/]*>[^<]/.test(inside), at = (attrs) => /\br="([A-Z]+\d+)"/.exec(attrs)?.[1]
+// A function this PC does not know is left to Excel. An error the file really has is worth seeing.
+const UNKNOWN = /#NAME\?|^Err:/
+
+function entries(b) {
+  let p = b.length - 22
+  while (p >= 0 && b.readUInt32LE(p) !== 0x06054b50) p--
+  if (p < 0) return null
+  const out = []
+  let c = b.readUInt32LE(p + 16)
+  for (let i = b.readUInt16LE(p + 10); i > 0; i--) {
+    const n = b.readUInt16LE(c + 28), more = b.readUInt16LE(c + 30) + b.readUInt16LE(c + 32), from = b.readUInt32LE(c + 42)
+    const start = from + 30 + b.readUInt16LE(from + 26) + b.readUInt16LE(from + 28)
+    out.push({ name: b.toString('utf8', c + 46, c + 46 + n), head: Buffer.from(b.subarray(c, c + 46 + n)), how: b.readUInt16LE(c + 10), data: b.subarray(start, start + b.readUInt32LE(c + 20)) })
+    c += 46 + n + more
+  }
+  return out
+}
+const text = (e) => (e.how === 8 ? zlib.inflateRawSync(e.data, { maxOutputLength: 60e6 }) : e.data).toString('utf8')
+function put(e, value) {
+  const raw = Buffer.from(value, 'utf8')
+  e.data = zlib.deflateRawSync(raw)
+  e.how = 8
+  e.head.writeUInt16LE(8, 10)
+  e.head.writeUInt32LE(zlib.crc32(raw), 16)
+  e.head.writeUInt32LE(e.data.length, 20)
+  e.head.writeUInt32LE(raw.length, 24)
+}
+function pack(list) {
+  const parts = [], heads = []
+  let size = 0
+  for (const e of list) {
+    const name = e.head.subarray(46), local = Buffer.alloc(30)
+    // Sizes stand in the head of each part, so no part has them behind its data.
+    e.head.writeUInt16LE(e.head.readUInt16LE(8) & ~8, 8)
+    e.head.writeUInt16LE(0, 30)
+    e.head.writeUInt16LE(0, 32)
+    e.head.writeUInt32LE(size, 42)
+    local.writeUInt32LE(0x04034b50, 0)
+    e.head.copy(local, 4, 6, 28)
+    local.writeUInt16LE(name.length, 26)
+    parts.push(local, name, e.data)
+    size += 30 + name.length + e.data.length
+    heads.push(e.head)
+  }
+  const dir = Buffer.concat(heads), end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(list.length, 8)
+  end.writeUInt16LE(list.length, 10)
+  end.writeUInt32LE(dir.length, 12)
+  end.writeUInt32LE(size, 16)
+  return Buffer.concat([...parts, dir, end])
+}
+// The sheets of a workbook by their name, because another program numbers the parts anew.
+function sheets(list) {
+  const get = (n) => { const e = list.find((x) => x.name === n); return e ? text(e) : '' }
+  const goes = new Map([...get('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b[^>]*>/g)].map((m) => [/\bId="([^"]*)"/.exec(m[0])?.[1], /\bTarget="\/?(?:xl\/)?([^"]*)"/.exec(m[0])?.[1]]))
+  return new Map([...get('xl/workbook.xml').matchAll(/<sheet\b[^>]*>/g)].map((m) => [/\bname="([^"]*)"/.exec(m[0])?.[1], 'xl/' + goes.get(/\br:id="([^"]*)"/.exec(m[0])?.[1])]))
+}
+function open(file) {
+  try {
+    const info = fs.statSync(file)
+    if (!/\.xlsx$/i.test(file) || !info.isFile() || info.size > LIMIT) return null
+    const list = entries(fs.readFileSync(file))
+    const bare = list?.some((e) => SHEET.test(e.name) && [...text(e).matchAll(CELL)].some((m) => empty(m[2])))
+    return bare ? { list, at: info.mtimeMs, size: info.size } : null
+  } catch { return null }
+}
+function calculate(from, to, signal) {
+  return new Promise((resolve) => {
+    const node = path.join(__dirname, '../runtime/harness/node.exe')
+    execFile(fs.existsSync(node) ? node : process.execPath, [__filename, from, to], { windowsHide: true, timeout: 25000, signal }, (e) => resolve(!e && fs.existsSync(to)))
+  })
+}
+const seen = new Map()
+// Works out one workbook. Says how many results were put in.
+async function fill(file, signal) {
+  const was = open(file)
+  if (!was || seen.get(file) === was.at) return 0
+  seen.set(file, was.at)
+  if (seen.size > 200) seen.delete(seen.keys().next().value)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-sheet-'))
+  try {
+    fs.copyFileSync(file, path.join(dir, 'in.xlsx'))
+    if (!(await calculate(path.join(dir, 'in.xlsx'), path.join(dir, 'out.xlsx'), signal))) return 0
+    const done = entries(fs.readFileSync(path.join(dir, 'out.xlsx'))), there = sheets(done)
+    let count = 0
+    for (const [name, part] of sheets(was.list)) {
+      const mine = was.list.find((e) => e.name === part), other = done.find((e) => e.name === there.get(name))
+      if (!mine || !other) continue
+      const values = new Map([...text(other).matchAll(CELL)].map((m) => [at(m[1]), { type: /\bt="(\w+)"/.exec(m[1])?.[1], v: /<v[^>]*>([^<]*)<\/v>/.exec(m[2])?.[1] }]))
+      const before = count
+      const xml = text(mine).replace(CELL, (all, attrs, inside) => {
+        const got = values.get(at(attrs))
+        if (!empty(inside) || !got || got.v === undefined || got.type === 's' || UNKNOWN.test(got.v)) return all
+        count++
+        const type = /^(?:str|b|e)$/.test(got.type) ? ` t="${got.type}"` : ''
+        return `<c${attrs.replace(/\s*\bt="\w*"/, '')}${type}>${inside.replace(/<v\b[^>]*\/>|<v\b[^>]*>\s*<\/v>/, '')}<v>${got.v}</v></c>`
+      })
+      if (count > before) put(mine, xml)
+    }
+    const now = fs.statSync(file)
+    // Someone saved the file meanwhile: theirs counts.
+    if (!count || now.mtimeMs !== was.at || now.size !== was.size) return 0
+    const next = path.join(dir, 'next.xlsx')
+    fs.writeFileSync(next, pack(was.list))
+    fs.copyFileSync(next, file)
+    return count
+  } catch {
+    return 0
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch {}
+  }
+}
+// The workbooks that the last steps made or changed.
+async function settle(messages, folder, signal) {
+  if (!folder) return
+  const last = messages.findLastIndex((m) => m.role === 'assistant'), calls = new Map((messages[last]?.tool_calls || []).map((c) => [c.id, c.function]))
+  for (const m of messages.slice(last + 1)) {
+    const f = m.role === 'tool' && calls.get(m.tool_call_id), said = typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.map((x) => x.text || '').join('') : ''
+    if (!f || !/\.xlsx\b/i.test(said + f.arguments)) continue
+    let input = {}
+    try { input = JSON.parse(f.arguments) } catch {}
+    for (const file of require('./step-notes.cjs').results(f.name, input, said, folder).slice(0, 6)) if (!/^\.\.|:/.test(path.relative(folder, file))) await fill(file, signal)
+  }
+}
+// What a person sees when the file is opened. Without it a model guesses what its formulas give, and says so.
+const letter = (n) => (n > 26 ? letter(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
+const round = (v) => (/^-?\d+\.\d{5,}$/.test(v) ? String(+Number(v).toFixed(4)) : v)
+function table(file, most = 1600) {
+  try {
+    const all = require('./defects.cjs').grids(file), parts = []
+    for (const { name, rows } of all.slice(0, 4)) {
+      const list = [...rows].map(([r, row]) => `row ${r}: ${Array.from({ length: Math.min(12, Math.max(...row.keys())) }, (_, i) => { const c = row.get(i + 1); return c ? (c.f ? `${round(c.v) || '?'} (=${c.x.slice(0, 60)})` : round(c.v).slice(0, 60)) : '' }).join(' | ')}`)
+      const short = list.length > 22 ? [...list.slice(0, 6), `... ${list.length - 16} rows more ...`, ...list.slice(-10)] : list
+      parts.push((all.length > 1 ? `Sheet "${name}"\n` : '') + short.join('\n'))
+    }
+    return parts.join('\n').slice(0, most)
+  } catch { return '' }
+}
+// The results of the formulas alone, the last ones first of all, since totals stand there.
+function worked(file) {
+  try {
+    const all = require('./defects.cjs').grids(file), list = all.flatMap(({ name, rows }) => [...rows].flatMap(([r, row]) => [...row].filter(([, c]) => c.f && c.v).map(([c, o]) => `${all.length > 1 ? `${name}!` : ''}${letter(c)}${r} is ${round(o.v)} (=${o.x.slice(0, 60)})`)))
+    return list.slice(-10).join(', ')
+  } catch { return '' }
+}
+module.exports = { fill, settle, table, worked }
+
+if (require.main === module) {
+  const kit = path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js')
+  import(require('node:url').pathToFileURL(kit).href)
+    .then(async (k) => {
+      const c = await k.createConverter({ timeoutMs: 20000 })
+      await c.recalculate({ inputPath: process.argv[2], outputPath: process.argv[3], format: 'xlsx' })
+      await c.dispose()
+      process.exit(0)
+    })
+    .catch(() => process.exit(1))
+}

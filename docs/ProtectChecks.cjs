@@ -86,4 +86,4 @@ print(open('out/src2/tests/test_a.py').read())`, cwd: work, protect: list, timeo
   assert.equal(kindsOf('Never write test results into notes.txt.'), 'notes.txt')
   pass('"leave the tests as they are" covers every test, its copies too, and nothing else')
 }
-main().then(kinds).catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }))
+main().then(kinds).catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }))

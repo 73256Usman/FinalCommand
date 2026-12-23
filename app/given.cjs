@@ -1,0 +1,27 @@
+'use strict'
+// "24 muffins at 2.50, 18 brownies at 3, 30 cookies at 1.20, costs 38": numbers that the person typed have to be in
+// the table made from them. When a good part of them is nowhere in it, rows were left out.
+const NUMBER = /(?<![\p{L}\d.,:/_-])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\p{L}\d:/_-])|(?<![\p{L}\d.,:/_-])\d+(?:[.,]\d{1,4})?(?![\p{L}\d:/_-]|[.,]\d)/gu
+const value = (s) => Number(/^\d{1,3}(?:,\d{3})+/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.'))
+function missing(sheets, ask) {
+  const typed = [...new Map([...String(ask || '').slice(0, 4000).matchAll(NUMBER)].map((m) => [value(m[0]), m[0]])).entries()].filter(([n]) => !(n >= 1900 && n < 2100))
+  if (typed.length < 4) return ''
+  const there = new Set(sheets.flatMap((s) => [...s.rows.values()].flatMap((r) => [...r.values()].flatMap((o) => (`${o.v} ${o.x || ''}`.match(/\d+(?:\.\d+)?/g) || []).map(Number)))))
+  const gone = typed.filter(([n]) => !there.has(n) && !there.has(+(n / 100).toFixed(6)))
+  return gone.length >= 2 && gone.length * 3 >= typed.length ? `has these numbers of the request nowhere in it: ${gone.slice(0, 12).map(([, s]) => s).join(', ')}. The rows they belong to are missing. Make the file again with all of them` : ''
+}
+// Anna, Ben, Cleo and Dan: three of them are in the table and one is not.
+function person(sheets, ask) {
+  const named = [...new Set([...String(ask || '').slice(0, 4000).matchAll(/(?:[:,;]|\band\b|\n)\s+(\p{Lu}\p{Ll}+(?:-\p{Lu}\p{Ll}+)?)(?=\s)/gu)].map((m) => m[1]))], all = sheets.flatMap((s) => [...s.rows.values()].flatMap((r) => [...r.values()].map((o) => ` ${o.v} `.toLowerCase())))
+  const gone = named.filter((n) => !all.some((v) => v.includes(n.toLowerCase())))
+  return gone.length && named.length - gone.length >= 2 && gone.length <= named.length / 2 ? `leaves out ${gone.slice(0, 6).join(', ')} from the request, although the others are in it. Add the missing row${gone.length > 1 ? 's' : ''}, and let the totals count them` : ''
+}
+// One number alone may be left out on purpose, so this is only a hint.
+function hint(sheets, ask) {
+  const typed = [...String(ask || '').slice(0, 4000).matchAll(NUMBER)].map((m) => [value(m[0]), m[0]]).filter(([n]) => !(n >= 1900 && n < 2100))
+  if (typed.length < 4 || missing(sheets, ask)) return ''
+  const cells = sheets.flatMap((s) => [...s.rows.values()].flatMap((r) => [...r.values()].flatMap((o) => (`${o.v} ${o.x || ''}`.match(/\d+(?:\.\d+)?/g) || []).map(Number))))
+  const gone = [...new Map(typed).entries()].filter(([n]) => !cells.includes(n) && !cells.includes(+(n / 100).toFixed(6)))
+  return gone.length ? `${gone.map(([, s]) => s).join(' and ')} from the request ${gone.length > 1 ? 'are' : 'is'} nowhere in this file. If the request wants something worked out with ${gone.length > 1 ? 'them' : 'it'}, such as what is left, put that into the file too, with a label.` : ''
+}
+module.exports = { missing, person, hint }
