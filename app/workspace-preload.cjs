@@ -52,6 +52,7 @@ const hints = [
 let models = [['auto', 'Auto', 'The best fit for this PC', 'gauge']]
 const modelText = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const icons = {
+  flag: 'M6 21V4M6 4c4-2 7 2 12 0v9c-5 2-8-2-12 0',
   branch: 'M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6M18 3a3 3 0 1 0 0 6 3 3 0 1 0 0-6m0 6q0 7-9 8',
   chat: 'M3.5 5.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-10l-5 3z',
   work: 'M3 5h18v14H3zM7 9l3 3-3 3m6 0h4',
@@ -757,6 +758,7 @@ const actions = [
   ['Notifications', 'bell', 'sounds alerts', 'notifications'],
   ['Open in VS Code', 'code', 'editor', 'editor'],
   ['Settings', 'gear', 'preferences theme look memory', 'settings'],
+  ['Report a problem', 'flag', 'bug crash error issue feedback help', 'problem'],
 ]
 let find = null
 function closeFind() {

@@ -89,6 +89,23 @@ if (!app.requestSingleInstanceLock()) {
   let visibleSid = '',
     learned = []
   const updates = new (require('./updates.cjs').Updates)({ root: at('.'), tell: () => publish(), on: () => options.updates })
+  const problems = new (require('./problems.cjs').Problems)({ root: at('.'), folder: data, version: updates.version })
+  problems.begin()
+  setInterval(() => problems.alive(), 60000).unref()
+  // An error inside the app is written down, and the app goes on where it can.
+  process.on('uncaughtException', (e) => {
+    problems.note('app', e)
+    if (!win) {
+      dialog.showErrorBox('FinalCommand', 'The app could not open.\n\n' + e.message)
+      app.exit(1)
+    } else if (!closed) publish()
+  })
+  process.on('unhandledRejection', (e) => problems.slip(e) && problems.note('app', e))
+  app.on('will-quit', () => problems.end())
+  app.on('child-process-gone', (_e, gone) => {
+    if (gone.type === 'GPU' && !['clean-exit', 'killed'].includes(gone.reason)) problems.note('graphics', gone.reason + ' (' + gone.exitCode + ')')
+  })
+  let told = ''
   const registry = () => toolLists.get(visibleSid) || toolLists.get('') || []
   function checkAccount() {
     if (checking) return checking
@@ -167,6 +184,12 @@ if (!app.requestSingleInstanceLock()) {
   } catch {}
   let hue = ''
   function publish() {
+    // Every trouble is written down once, when it shows up.
+    const trouble = [last && 'start', last || engine?.state.error || '']
+    if (trouble[1] !== told) {
+      told = trouble[1]
+      if (told) problems.note(trouble[0] || 'engine', told)
+    }
     if (server?.connected && engine?.state.loaded && server.fcCapacity !== engine.state.ctx) {
       server.fcCapacity = engine.state.ctx
       server.send({ type: 'fc-capacity', tokens: engine.state.ctx }, (error) => {
@@ -219,6 +242,7 @@ if (!app.requestSingleInstanceLock()) {
       area: areas.area,
       step: stage,
       error: last,
+      problem: problems.fresh,
       work,
       ram: ram(),
     })
@@ -471,7 +495,8 @@ if (!app.requestSingleInstanceLock()) {
     wc.on('will-navigate', (ev, target) => {
       if (new URL(target).origin !== origin) ev.preventDefault()
     })
-    wc.on('render-process-gone', () => {
+    wc.on('render-process-gone', (_e, gone) => {
+      if (!closed && gone.reason !== 'clean-exit') problems.note('view', gone.reason + ' (' + gone.exitCode + ')')
       if (!closed && id === bootId) {
         online = false
         show = false
@@ -884,6 +909,11 @@ if (!app.requestSingleInstanceLock()) {
           return limits.settings(limits.machine(engine.state, ram()), options, models.filter((m) => catalog.some((c) => c.id === m.id)), found)
         },
         lookForUpdate: () => updates.look(true),
+        problem: async (op, words, text) => {
+          if (op === 'seen') problems.seen()
+          if (op === 'text') return problems.text({ hardware: engine?.state.hardware, model: ((m) => m?.label || m?.name)(engine && (selectedModel(engine.state.quant) || selectedModel(options.quant))), ctx: engine?.state.ctx, loaded: engine?.state.loaded, options })
+          if (op === 'open') return shell.openExternal(problems.link(words, text))
+        },
         // The new version is ready beside this one. A running job is always finished first.
         installUpdate: () => updates.install(() => {
           if (!closed && !busy() && !backingUp && !hub.writing) app.quit()
@@ -1349,7 +1379,16 @@ if (!app.requestSingleInstanceLock()) {
         ipcMain.handle(k, (e, ...args) => {
           if (e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame)
             throw Error('Unknown view')
-          return f(...args)
+          const slipped = (e) => {
+            if (problems.slip(e)) problems.note('app', e)
+            throw e
+          }
+          try {
+            const r = f(...args)
+            return typeof r?.then === 'function' ? r.catch(slipped) : r
+          } catch (e) {
+            slipped(e)
+          }
         })
       win.on('focus', () => {
         if (online && !hub.login.child && Date.now() - hubTime > 60000) void checkAccount()
@@ -1413,6 +1452,13 @@ if (!app.requestSingleInstanceLock()) {
         detach()
         bridge?.close()
         server?.kill()
+      })
+      // Windows ends the app itself when the person signs out or turns the PC off.
+      win.on('session-end', () => problems.end())
+      win.webContents.on('render-process-gone', (_e, gone) => {
+        if (closed || gone.reason === 'clean-exit') return
+        problems.note('window', gone.reason + ' (' + gone.exitCode + ')')
+        setTimeout(() => !closed && !win.isDestroyed() && win.webContents.reload(), 500)
       })
       win.on('closed', () => app.quit())
       await win.loadFile(at('app', 'bar.html'))

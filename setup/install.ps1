@@ -163,6 +163,13 @@ $work = {
 
 # ---- Where it can go ----
 function Get-Size($n) { if ($n -ge 1e12) { '{0:0.0} TB' -f ($n / 1e12) } elseif ($n -ge 995e6) { '{0:0.0} GB' -f ($n / 1e9) } else { '{0} MB' -f [Math]::Max(1, [Math]::Round($n / 1e6)) } }
+# What a problem report says. Folders and names are taken out, and the person sees the text before it is sent.
+function Get-Report($detail) {
+  $t = "$detail" -replace '(?i)file:/+', '' -replace '(?i)(?:\b[a-z]:[\\/]|\\\\[\w?.])[^\r\n"''<>|]*?(?=(?::\d+){1,2}\)?(?:\s|$)|["''<>|\r\n]|$)', '<path>' -replace '\?[\w%.~-]+=[^\s"'']+', ''
+  foreach ($n in (@($env:USERNAME, $env:COMPUTERNAME, (Split-Path "$env:USERPROFILE" -Leaf)) | Where-Object { "$_".Length -gt 2 } | Select-Object -Unique)) { $t = $t -replace ('(?i)(?<!\w)' + [regex]::Escape($n) + '(?!\w)'), '<name>' }
+  $t = $t.Substring(0, [Math]::Min(3000, $t.Length)).Trim()
+  "What happened:`n`n`nWindows: $([Environment]::OSVersion.Version)`nPowerShell: $($PSVersionTable.PSVersion)`nMode: $(if ($env:FC_UPDATE) { 'update' } else { 'setup' })`n`n$t"
+}
 function Get-Time($s) { if ($s -lt 50) { 'less than a minute left' } elseif ($s -lt 5400) { $m = [Math]::Max(1, [Math]::Round($s / 60)); "about $m minute$(if ($m -ne 1) { 's' }) left" } else { "about $([Math]::Round($s / 3600)) hours left" } }
 # A folder that belongs to something else is never touched.
 function Find-Place($base) {
@@ -313,7 +320,7 @@ $xaml = @'
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
           <StackPanel><TextBlock x:Name="why" Foreground="#E8646A" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center"/><TextBlock x:Name="help" Foreground="#C6C6CA" TextWrapping="Wrap" TextAlignment="Center" Margin="0,10,0,0" LineHeight="21"/></StackPanel>
           <StackPanel Grid.Row="1" VerticalAlignment="Center"><Button x:Name="again" Style="{StaticResource main}" Content="Try again" MinWidth="170" HorizontalAlignment="Center"/><Button x:Name="quit" Style="{StaticResource plain}" Content="Close" HorizontalAlignment="Center" Margin="0,8,0,0"/></StackPanel>
-          <Button x:Name="exact" Grid.Row="2" Style="{StaticResource plain}" Foreground="#77777C" FontSize="12" Content="Copy details for support" HorizontalAlignment="Center" Visibility="Collapsed"/>
+          <Button x:Name="exact" Grid.Row="2" Style="{StaticResource plain}" Foreground="#77777C" FontSize="12" Content="Report this problem" HorizontalAlignment="Center" Visibility="Collapsed"/>
         </Grid>
       </Grid>
     </Grid>
@@ -398,7 +405,7 @@ function Start-Window {
         $s.title_.Text = if ($o.back) { 'Your version is still here' } elseif ($env:FC_UPDATE) { 'The update could not finish' } else { 'The setup could not finish' }
         $s.under_.Text = if ($o.back) { 'Nothing was changed. Your chats, projects and models are as they were.' } else { 'What is already here is kept.' }
         $s.back = [bool]$o.back; $s.again_.Content, $s.quit_.Content = if ($o.back) { 'Open FinalCommand', 'Try again' } else { 'Try again', 'Close' }; $s.why_.Text = $o.why; $s.help_.Text = $o.help
-        $s.detail = "$($o.why)`r`n$($o.detail)"; $s.exact_.Content = 'Copy details for support'; $s.exact_.Visibility = if ($o.detail) { 'Visible' } else { 'Collapsed' }; $s.w.TaskbarItemInfo.ProgressState = 'Error'; Show-Page 'bad'
+        $s.detail = "$($o.why)`r`n$($o.detail)"; $s.exact_.Content = 'Report this problem'; $s.exact_.Visibility = 'Visible'; $s.w.TaskbarItemInfo.ProgressState = 'Error'; Show-Page 'bad'
       }
       'done' {
         Set-Share 1; $s.title_.Text = 'FinalCommand is ready'; $s.under_.Text = if ($o.missed) { "$($o.missed) could not be added because this PC or network blocks them. Everything else works." } else { 'It helps you choose a model for this PC when it opens.' }; $s.w.TaskbarItemInfo.ProgressState = 'None'
@@ -418,7 +425,12 @@ function Start-Window {
   $s.go_.Add_Click({ $s.w.TaskbarItemInfo.ProgressState = 'Normal'; Start-It })
   $s.retry = { Stop-Work $s.c; $s.w.TaskbarItemInfo.ProgressState = 'Normal'; Start-It }
   $s.again_.Add_Click({ if ($s.back) { & $s.start } else { & $s.retry } })
-  $s.exact_.Add_Click({ try { [Windows.Clipboard]::SetText($s.detail); $s.exact_.Content = 'Copied' } catch {} })
+  $s.exact_.Add_Click({
+    $text = Get-Report $s.detail
+    try { [Windows.Clipboard]::SetText($text) } catch {}
+    $s.exact_.Content = 'The details are copied'
+    if (!$env:FC_NOLINKS) { try { Start-Process ('https://github.com/' + $repo + '/issues/new?title=' + [Uri]::EscapeDataString($s.title_.Text) + '&body=' + [Uri]::EscapeDataString($text)); $s.exact_.Content = 'Opened in your browser' } catch {} }
+  })
   $s.stop_.Add_Click({ Stop-Work $s.c; $s.w.Close() })
   $s.start = { foreach ($n in 'FC_UPDATE', 'FC_FOLDER') { Remove-Item "env:$n" -ErrorAction SilentlyContinue }; Start-Process -FilePath (Join-Path $s.pick.dir 'FinalCommand.exe') -WorkingDirectory $s.pick.dir; $s.w.Close() }
   $s.open_.Add_Click({ & $s.start })

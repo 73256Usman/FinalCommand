@@ -23,7 +23,7 @@
       <span class="grow"></span>
       <button id="findBtn" title="Search (Ctrl+K)" aria-label="Search"><b></b><span>Search chats, files and actions</span><kbd>Ctrl K</kbd></button>
       <span class="grow"></span>
-      <button id="updateBtn" hidden></button>
+      <button id="problemBtn" title="The app had a problem" hidden>Report a problem</button><button id="updateBtn" hidden></button>
       <button id="status"></button>
       <span class="split"></span>
       <button id="browserBtn" title="Browser"></button><button id="changesBtn" hidden></button><button id="moreBtn" title="More" aria-haspopup="menu" aria-label="More"></button>
@@ -37,7 +37,7 @@
       <h1 id="splashTitle">FinalCommand</h1>
       <div id="progress"><i></i></div>
       <p id="note" aria-live="polite">Checking files</p>
-      <button id="retry" hidden>Retry</button>
+      <div class="tries"><button id="retry" hidden>Retry</button><button id="tellBtn" hidden>Report a problem</button></div>
     </div>
     <div id="behind" hidden></div>
     <dialog id="dialog">
@@ -61,6 +61,7 @@
     <script src="stats.js"></script>
     <script src="updates.js"></script>
     <script src="changes.js"></script>
+    <script src="problems.js"></script>
     <script src="library.js"></script>
     <script src="documents.js"></script>
     <script src="source-panel.js"></script>

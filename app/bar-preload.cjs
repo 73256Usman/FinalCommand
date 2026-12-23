@@ -6,6 +6,7 @@ for (const n of [
   'localLab',
   'github',
   'changes',
+  'problem',
   'openEditor',
   'connectionHint',
   'integrations',
