@@ -1,10 +1,6 @@
 {
-  "version": "0.9.2",
+  "version": "0.9.3",
   "notes": [
-    "Excel, Word, PowerPoint and PDF files now open in the built in browser.",
-    "\"Open it\" now means the last thing in this chat, not an old memory.",
-    "The time is given in your own time zone.",
-    "The model no longer reloads by itself in the middle of a chat.",
-    "A step that fails twice the same way is no longer repeated."
+    "Opening hours, prices and dates now read as \"9:00 a.m. to 6:00 p.m.\", no longer as a list with a comma."
   ]
 }

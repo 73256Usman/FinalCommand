@@ -11,6 +11,20 @@ const AHEAD = 12
 const plain = (m) => typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map((p) => p?.text || '').join('\n') : ''
 const flat = (s) => s.replace(/\s+/g, ' ')
 
+// From one time, price, measure, day or month to another: there the dash means "to" and not a pause.
+const CLOCK = /\d\s?[ap]\.?m\.?$|\b(?:noon|midnight)$/i, TILL = /^(?:\d{1,2}(?:[:.]\d\d)?\s?[ap]\.?m\b|noon\b|midnight\b)/i
+const PRICE = /([$€£¥])\s?\d[\d.,]*[km]?$/i, MEASURE = /\d\s?(%|°[CF]?|[€£$¥]|\p{L}{1,3})$/u
+const DAY = '(?:mon|tue|wed|thu|fri|sat|sun)[a-z]{0,6}', MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}\\.?(?: \\d{1,2}(?:st|nd|rd|th)?)?(?:,? \\d{4})?'
+const SPANS = [DAY, MONTH].map((x) => [new RegExp('(?:^|[^\\p{L}])' + x + '$', 'iu'), new RegExp('^' + x + '(?=$|[\\s*_]*(?:[.,;:)|]|\\d|$))', 'iu')])
+function range(said, next) {
+  const a = said.replace(/[*_]+$/, ''), b = next.replace(/^[*_]+/, '')
+  if (CLOCK.test(a) && TILL.test(b)) return true
+  const price = PRICE.exec(a)?.[1], unit = MEASURE.exec(a)?.[1]
+  if (price && b.startsWith(price) && /^.\s?\d/.test(b)) return true
+  if (unit && /^\d[\d.,]*\s?(%|°[CF]?|[€£$¥]|\p{L}+)/u.exec(b)?.[1] === unit) return true
+  return SPANS.some(([from, to]) => from.test(a) && to.test(b))
+}
+
 // What stands in place of one dash. "line" is the line up to it, "next" the text behind it.
 function instead(line, dash, next) {
   const said = line.trimEnd()
@@ -22,6 +36,7 @@ function instead(line, dash, next) {
     if (!/\s/.test(dash)) return '–'
     if (dash.includes('–')) return dash
   }
+  if (range(said, next)) return ' to '
   if (/^[)\]}.,;:!?]/.test(next)) return ''
   if (/[,;:(\[]$/.test(said)) return ' '
   const mark = /^(\s*(?:[-*+]|\d{1,3}[.)])\s+|\s*#{1,6}\s+|\s*(?=\*\*|`|\[))(.*)$/s.exec(said)
