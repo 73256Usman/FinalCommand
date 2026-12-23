@@ -55,6 +55,70 @@ function book(file) {
   for (const n of z.names) if (/^xl\/worksheets\/[^/]+\.xml$/.test(n)) { const x = z.read(n); formulas += (x.match(/<f[\s>/]/g) || []).length; rows += (x.match(/<row\b/g) || []).length }
   return { sheets, formulas, rows }
 }
+// A request that wants totals, and a workbook that adds up nothing.
+const TOTALS = /\b(?:(?:sub|grand )?totals?|sums?|add(?:s|ed)? (?:it|them|everything|all)?\s*up)\b/i, ADDED = /\b(?:(?:sub)?totals?|sums?|overall|altogether|combined|all together|balance)\b/i
+function unsummed(file, about) {
+  if (!TOTALS.test(about) || /\b(?:no|without|not) (?:any )?(?:totals?|sums?)\b/i.test(about)) return ''
+  const made = book(file)
+  if (!made || made.formulas) return ''
+  const sheets = require('./coverage.cjs').xlsx(file), rows = sheets.flat()
+  if (rows.some((r) => r.some((c) => ADDED.test(String(c)))) || rows.filter((r) => r.filter((c) => /^-?\d[\d.,]*$/.test(String(c).trim())).length).length < 2) return ''
+  return 'has no totals, although the request asks for them. Add them as formulas such as =SUM(B2:B4), with a label'
+}
+// Every table of a file with the place of each cell: [{ name, rows: Map(row number, Map(column number, { v, f })) }]
+function grids(file) {
+  const ext = path.extname(file).toLowerCase()
+  if (ext === '.csv' || ext === '.tsv') {
+    const value = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''), first = value.split('\n')[0]
+    const rows = split(value, ext === '.tsv' ? '\t' : (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',')
+    return [{ name: '', rows: new Map(rows.map((r, i) => [i + 1, new Map(r.map((v, c) => [c + 1, { v: v.trim(), f: false }]).filter((x) => x[1].v))])) }]
+  }
+  const z = unzip(file)
+  if (!z) return []
+  const plain = (s) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
+  const shared = [...z.read('xl/sharedStrings.xml').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => plain(m[1]))
+  const goes = new Map([...z.read('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b[^>]*>/g)].map((m) => [/\bId="([^"]*)"/.exec(m[0])?.[1], /\bTarget="\/?(?:xl\/)?([^"]*)"/.exec(m[0])?.[1]]))
+  return [...z.read('xl/workbook.xml').matchAll(/<sheet\b[^>]*>/g)].slice(0, 40).map((m) => {
+    const rows = new Map()
+    for (const r of [...z.read('xl/' + goes.get(/\br:id="([^"]*)"/.exec(m[0])?.[1])).matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)].slice(0, 5000)) {
+      const row = new Map()
+      for (const c of r[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const at = [...(/\br="([A-Z]+)/.exec(c[1])?.[1] || '')].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0), raw = /<v>([\s\S]*?)<\/v>/.exec(c[2] || '')?.[1]
+        const v = String((/\bt="s"/.test(c[1]) ? shared[raw] : /\bt="inlineStr"/.test(c[1]) ? plain(c[2] || '') : raw && plain(raw)) ?? '').trim(), f = /<f[\s>/]/.test(c[2] || '')
+        if (at && (v || f)) row.set(at, { v, f })
+      }
+      if (row.size) rows.set(Number(/\br="(\d+)"/.exec(r[1])?.[1]), row)
+    }
+    return { name: plain(/\bname="([^"]*)"/.exec(m[0])?.[1] || ''), rows }
+  })
+}
+const letter = (n) => (n > 26 ? letter(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
+// A typed total that is not the sum of its column, and a number that landed beside the table.
+function miscounted(file) {
+  const out = [], sheets = grids(file), num = (c) => (c && !c.f && /^-?\d+(?:\.\d+)?(?:e-?\d+)?$/i.test(c.v) ? Number(c.v) : NaN)
+  for (const { name, rows } of sheets) {
+    const where = sheets.length > 1 ? ` on the sheet "${name}"` : '', total = (r) => [...(rows.get(r)?.values() || [])].some((c) => /^\W*(?:(?:sub|grand|overall) ?)?totals?\b/i.test(c.v))
+    const top = [...rows].find(([, r]) => [...r.values()].filter((c) => /\p{L}/u.test(c.v)).length >= 2)
+    for (const [at, row] of rows) {
+      if (!total(at) || at === top?.[0]) continue
+      for (const [col, cell] of row) {
+        const said = num(cell), list = []
+        if (Number.isNaN(said) || /price|rate|average|avg|mean|share|percent|%|year|median/i.test(top?.[1].get(col)?.v || '')) continue
+        let r = at - 1
+        while (r > 0 && !total(r) && !Number.isNaN(num(rows.get(r)?.get(col)))) list.push(num(rows.get(r--).get(col)))
+        // A total above this one: which rows belong together is not certain.
+        if (list.length < 2 || total(r)) continue
+        const sum = list.reduce((a, b) => a + b, 0)
+        if (Math.abs(sum - said) > 0.006 * list.length) out.push(`says ${said} as the total in ${letter(col)}${at}${where}, but ${letter(col)}${r + 1} to ${letter(col)}${at - 1} add up to ${+sum.toFixed(2)}`)
+      }
+    }
+    if (!top) continue
+    const named = [...top[1].keys()], end = Math.max(...named)
+    for (const [at, row] of rows) for (const [col, cell] of row)
+      if (at > top[0] && col > end && !Number.isNaN(num(cell)) && [...rows.values()].filter((r) => r.has(col)).length <= 2) out.push(`has ${cell.v} in ${letter(col)}${at}${where}, beside the table in a column without a name. Put it into the cell where it belongs and empty this one`)
+  }
+  return out.slice(0, 4)
+}
 const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
 const BLANK = /\b(?:empty|blank|leave (?:it|them|out)|if (?:any|known|there)|optional|template|to fill in)\b/i
 
@@ -241,6 +305,8 @@ function defects(file, { about = '', twin = '', asked = about, part = about } = 
         if (!BLANK.test(about) && head.length > 1) out.push(...gaps(head, rest, 0, asked, part))
       }
     }
+    if (ext === 'xlsx') { const s = unsummed(file, about); if (s) out.push(s) }
+    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) out.push(...miscounted(file))
     const single = onePage(file, ext, part)
     if (single) out.push(single)
     if (ext === 'xlsx' && twin) {

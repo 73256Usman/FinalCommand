@@ -1,0 +1,85 @@
+'use strict'
+// Every new chat starts with the same rules and tools. A PC without a graphics card needs minutes to read them,
+// so the app reads them while nobody is waiting. The engine keeps what it has read, even when it is interrupted
+// halfway, and the first message goes on from there.
+const fs = require('fs'),
+  path = require('path')
+const SHIPPED = path.join(__dirname, 'opening.json')
+const MOST = 4
+const file = (home) => path.join(home, 'opening.json')
+const list = (at) => {
+  try {
+    const l = JSON.parse(fs.readFileSync(at, 'utf8'))
+    return Array.isArray(l) ? l.filter((x) => x?.ctx > 0 && x.system?.content && Array.isArray(x.tools)) : []
+  } catch { return [] }
+}
+// Small and large contexts start with different tools, so the closest size counts.
+function pick(home, ctx) {
+  const far = (x) => Math.abs(Math.log(x.ctx / ctx))
+  for (const l of [list(file(home)), list(SHIPPED)]) {
+    const best = l.sort((a, b) => far(a) - far(b))[0]
+    if (best && far(best) < 0.7) return best
+  }
+}
+const same = (a, b) => JSON.stringify([a.system, a.tools]) === JSON.stringify([b.system, b.tools])
+// Called with the start of a real new chat. The file follows by itself when an update or a setting changes it.
+function keep(home, head) {
+  const all = list(file(home)), known = all.find((x) => Math.abs(Math.log(x.ctx / head.ctx)) < 0.2)
+  if (known && same(known, head)) return false
+  const next = [head, ...all.filter((x) => x !== known)].slice(0, MOST), at = file(home), tmp = at + '.new'
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(next))
+    fs.renameSync(tmp, at)
+    return true
+  } catch { return false }
+}
+class Ahead {
+  constructor(bridge) {
+    this.bridge = bridge
+    this.done = ''
+  }
+  start() {
+    this.timer ||= setInterval(() => void this.look(), 1200)
+    this.timer.unref?.()
+  }
+  stop() {
+    clearInterval(this.timer)
+    this.timer = null
+    this.pause()
+  }
+  // A person comes first. What was read so far is not lost.
+  pause() { this.now?.abort() }
+  // One start of the engine is read into once, except when something else had to be read in between.
+  key() {
+    const e = this.bridge.engine
+    return e.state?.loaded ? [e.readyAt, e.state.ctx].join() : ''
+  }
+  again() { this.done = '' }
+  async look() {
+    const b = this.bridge, e = b.engine, key = this.key()
+    if (!key || key === this.done || this.now || b.active || b.learning || e.busy) return false
+    const head = pick(b.home, e.state.ctx)
+    if (!head) return (this.done = key), false
+    const stop = (this.now = new AbortController())
+    try {
+      await e.json('/v1/chat/completions', {
+        model: 'FinalCommand', stream: false, max_tokens: 1, temperature: 0, cache_prompt: true,
+        messages: [head.system, { role: 'user', content: 'Hello' }], tools: head.tools, chat_template_kwargs: head.think,
+      }, AbortSignal.any([stop.signal, b.abort.signal]))
+      if (this.key() === key) this.done = key
+      return true
+    } catch {
+      // A real message came in, or this model refuses it. Only the first one is worth another try.
+      if (!stop.signal.aborted) this.done = key
+      return false
+    } finally {
+      this.now = null
+    }
+  }
+}
+// Under about 300 tokens a second even the shortest chat takes half a minute to begin.
+const slow = (engine) => {
+  const s = engine.state || {}
+  return !!engine.sortsSlowly || ((s.read || require('./device-tuning.cjs').recall(s.hardware, s.model).read || (s.backend === 'cpu' ? 1 : 999)) < 300)
+}
+module.exports = { Ahead, keep, pick, slow }

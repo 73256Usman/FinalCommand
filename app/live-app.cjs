@@ -75,7 +75,7 @@ function site(folder, page) {
       if ((real !== base && !real.startsWith(base + path.sep)) || real.slice(base.length).split(path.sep).some((p) => p.startsWith('.'))) return say(404, 'Not found')
       const type = TYPES[path.extname(real).slice(1).toLowerCase()] || 'application/octet-stream', size = fs.statSync(real).size
       const range = /^bytes=(\d*)-(\d*)$/.exec(q.headers.range || ''), start = range ? (range[1] ? +range[1] : Math.max(0, size - +range[2])) : 0, end = range && range[1] && range[2] ? Math.min(+range[2], size - 1) : size - 1
-      r.writeHead(range ? 206 : 200, { 'content-type': type + (/^text|json|svg/.test(type) ? '; charset=utf-8' : ''), 'cache-control': 'no-store', 'accept-ranges': 'bytes', 'content-length': Math.max(0, end - start + 1), ...(range && { 'content-range': `bytes ${start}-${end}/${size}` }) })
+      r.writeHead(range ? 206 : 200, { 'content-type': type + (/^text|json|svg/.test(type) ? '; charset=utf-8' : ''), 'cache-control': 'no-store', 'x-plain-site': '1', 'accept-ranges': 'bytes', 'content-length': Math.max(0, end - start + 1), ...(range && { 'content-range': `bytes ${start}-${end}/${size}` }) })
       if (q.method === 'HEAD' || !size) return r.end()
       fs.createReadStream(real, { start, end }).on('error', () => r.destroy()).pipe(r)
     } catch { say(404, 'Not found: ' + decodeURI(q.url).slice(0, 200)) }

@@ -52,7 +52,7 @@
         n.dataset.id = t.id
         n.setAttribute('role', 'tab')
         n.tabIndex = 0
-        n.innerHTML = `<i></i><span></span><button title="Close tab" tabindex="-1">${I.close}</button>`
+        n.innerHTML = `<i>${I.globe}</i><span></span><button title="Close tab" tabindex="-1">${I.close}</button>`
         n.onclick = (e) => run(e.target.closest('button') ? 'close' : 'select', t.id)
         n.onauxclick = (e) => { if (e.button === 1) run('close', t.id) }
         n.onkeydown = (e) => { if (e.key === 'Enter') run('select', t.id); if (e.key === 'Delete') run('close', t.id) }
@@ -60,7 +60,7 @@
       }
       const title = t.title && t.url ? t.title : 'New tab'
       if (n.lastTitle !== title) { n.querySelector('span').textContent = n.title = n.lastTitle = title }
-      if (n.lastIcon !== t.icon) { n.lastIcon = t.icon; n.querySelector('i').style.backgroundImage = t.icon ? `url(${JSON.stringify(t.icon)})` : '' }
+      if (n.lastIcon !== t.icon) { n.lastIcon = t.icon; const i = n.querySelector('i'); i.classList.toggle('own', !!t.icon); i.style.backgroundImage = t.icon ? `url(${JSON.stringify(t.icon)})` : '' }
       n.classList.toggle('on', t.id === s.active)
       n.classList.toggle('busy', t.loading)
       n.setAttribute('aria-selected', String(t.id === s.active))

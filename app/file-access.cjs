@@ -4,6 +4,7 @@
 const path = require('node:path')
 const decisions = new WeakMap()
 const writes = new Set(['write', 'edit', 'apply_patch'])
+const commands = new Set(['pwsh', 'bash'])
 const files = new Set(
   'read read_image grep glob pwsh present inspect_table check_python review_skill read_document project_lookup transcribe_audio bandit_review browser_check capture_summary check_invoices check_ledger check_workbook code_symbols compare_sources convert_document data_profile dependency_review file_identity inspect_table inventory_summary log_profile ocr_page test_coverage'.split(
     ' ',
@@ -83,6 +84,23 @@ function unreal(file, content) {
     return 'This is a placeholder, not real content. Nothing was created. Read the real source first. If it does not exist, say so and do not make a file in its place.'
   return ''
 }
+const OWN_QUESTION = 'The app asks the person itself'
+// "Delete plan.docx?" with "Yes, delete it" and "Cancel" chooses nothing. "Which of the two?" does.
+function confirms(questions) {
+  let list = questions
+  if (typeof list === 'string') try { list = JSON.parse(list) } catch {}
+  return Array.isArray(list) && list.length > 0 && list.every((q) => {
+    const labels = (Array.isArray(q?.options) ? q.options : []).map((o) => String(o?.label ?? o ?? '').trim())
+    const yes = labels.filter((l) => /^(?:yes|ok(?:ay)?|sure|confirm|proceed|go ahead|allow|approve|continue|delete|remove|overwrite|replace|send|push|run|save)\b/i.test(l)), no = labels.filter((l) => /^(?:no|cancel|keep|don.?t|do not|stop|leave|abort|skip|never ?mind)\b/i.test(l))
+    return labels.length === 2 && yes.length === 1 && no.length === 1 && /\b(?:delet|remov|overwrit|replac|mov|renam|send|push|run|sav|chang|updat|creat|proceed|continu|sure|confirm|go ahead)/i.test(String(q.question ?? '') + ' ' + yes[0])
+  })
+}
+const PACKED = {
+  xlsx: 'To change it, use run_python with openpyxl: print every sheet with its rows first, then set the right cells, totals too, and save. To make a new one, use doc_analytics build_spreadsheet.',
+  docx: 'To change it, use run_python with python-docx and keep the rest as it is. To make a new one, write the text to a .md file and turn it into .docx with doc_analytics convert_doc.',
+  pptx: 'To change it, use run_python with python-pptx. To make a new one, use doc_analytics build_slides.',
+  pdf: 'Change its source and make the PDF again. To make a new one, write the text to a .md file and turn it into .pdf with doc_analytics convert_doc.',
+}
 function gate(ctx, exec, base) {
   if (!process.env.FINALCOMMAND_KEY || base.kind !== 'allow' || !exec.agent) return base
   // Small models try to make a folder by writing an empty file. The real files then land on it and are lost.
@@ -90,7 +108,12 @@ function gate(ctx, exec, base) {
     return { kind: 'deny', reason: 'write makes files, not folders. Nothing was created. A folder is made by itself when a file is written into it. To make an empty folder or sort files, use pwsh: New-Item -ItemType Directory -Force "PATH".' }
   const wrong = exec.name === 'write' && unreal(String(exec.arguments?.file_path ?? ''), String(exec.arguments?.content ?? ''))
   if (wrong) return { kind: 'deny', reason: wrong }
+  // These files are packed. The text tools cannot change them, so nobody has to be asked for it.
+  const packed = ['edit', 'write'].includes(exec.name) && /\.(xlsx|xlsm|docx|pptx|pdf)$/i.exec(String(exec.arguments?.file_path ?? ''))
+  if (packed) return { kind: 'deny', reason: `${exec.name} works on plain text, not on .${packed[1].toLowerCase()} files. Nothing was changed. ${PACKED[packed[1].toLowerCase().replace('xlsm', 'xlsx')]}` }
   const full = level(ctx, exec.agent.session) === 'full'
+  // In Ask the app asks before every change. The same question from the model would mean two answers for one step.
+  if (!full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${OWN_QUESTION} before anything is changed, deleted or sent. So this question was not shown, and nobody has said no. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
   const guard = require('./protected.cjs'), stop = guard.refuse(exec.name, exec.arguments, guard.load(exec.agent.session?.id), folderOf(exec))
   if (stop) return { kind: 'deny', reason: stop }
   if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })
@@ -102,6 +125,8 @@ function gate(ctx, exec, base) {
     return base
   }
   const [title, detail] = describe(exec)
+  // A yes counts for the whole command, so only for one that was shown whole.
+  if (commands.has(exec.name) && String(a.command ?? '').length <= 4000) decisions.set(exec, { full, accepted: false })
   return { kind: 'ask', reason: detail ? title + '\n' + detail : title }
 }
 // The engine calls this after approval, immediately before the tool runs. The undo copy
@@ -133,8 +158,8 @@ function takeOriginal(exec) {
 }
 function filePolicy(exec, standing) {
   const grant = decisions.get(exec)
-  if (!grant?.accepted || !writes.has(exec.name) || exec.host !== undefined || !standing) return
-  // File-only decision. The terminal and all other tools keep their independent policies.
+  if (!grant?.accepted || !(writes.has(exec.name) || commands.has(exec.name)) || exec.host !== undefined || !standing) return
+  // Only for the change or the command that was shown. Everything else keeps its own policy.
   return { ...standing, mode: 'danger-full-access' }
 }
 function hint(messages, full) {
@@ -367,4 +392,5 @@ function verifyExport(body, turn, frame, folder) {
   return file
 }
 module.exports = {
+  confirms, OWN_QUESTION,
   startOf, verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal }

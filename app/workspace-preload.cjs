@@ -696,6 +696,35 @@ function isBlank(sid) {
   askPage({ now: true })
   return !!sid && document.documentElement.dataset.fcBlank === sid
 }
+// A deleted chat disappears from the list at once. The chat program itself forgets it at its next start.
+const goneChats = new Set()
+let goneRows
+const hideChats = (ids) => {
+  for (const id of ids) if (/^[\w-]+$/.test(id)) goneChats.add(id)
+  if (!document.documentElement) return
+  document.documentElement.dataset.fcGone = [...goneChats].join(' ')
+  // The row goes right after the answer, the page itself needs a moment to close a chat.
+  if (!goneRows) document.documentElement.append((goneRows = document.createElement('style')))
+  goneRows.textContent = [...goneChats].map((id) => '[data-row-key="session:' + id + '"]').join(',') + '{display:none!important}'
+}
+ipcRenderer.invoke('fc-delete-chat', 'list').then(hideChats, () => {})
+document.addEventListener('fc-delete-chat', async (e) => {
+  let id, title
+  try {
+    ;({ id, title } = JSON.parse(e.detail))
+    if (!(await ipcRenderer.invoke('fc-delete-chat', { id, title }))) return
+    hideChats([id])
+    const { family = [], failed } = await fromPage({ gone: id })
+    if (failed) throw Error(failed)
+    hideChats(family)
+    await ipcRenderer.invoke('fc-delete-chat', { id, family, closed: true })
+    note('Chat deleted')
+  } catch {
+    goneChats.delete(id)
+    hideChats([])
+    note('The chat could not be deleted. Please try again.')
+  }
+})
 let asked = 0
 const answers = new Map()
 document.addEventListener('fc-chats-are', (e) => {
@@ -1085,26 +1114,6 @@ ipcRenderer.on('fc-page', (_, value) => {
   area.focus()
   area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
 })
-for (const type of ['change', 'drop', 'paste'])
-  window.addEventListener(
-    type,
-    async (e) => {
-      if (!e.isTrusted) return
-      const files = Array.from((e.dataTransfer || e.clipboardData || e.target)?.files || [])
-      if (files.length !== 1 || !/\.pdf$/i.test(files[0].name)) return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      if (type === 'change') e.target.value = ''
-      if (files[0].size > 45 * 1024 ** 2) return note('Choose a PDF under 45 MB.')
-      try {
-        ipcRenderer.send('fc-pdf', { name: files[0].name, bytes: await files[0].arrayBuffer() })
-      } catch {
-        note('This PDF could not be opened.')
-      }
-    },
-    true,
-  )
-
 // Treat only standalone, trusted user gestures as navigation. Model output, code,
 // quoted text and ordinary questions never start authentication or publish work.
 function githubShortcut(e) {

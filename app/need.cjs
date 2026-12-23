@@ -22,7 +22,7 @@ translate "good night" into Greek = K`
 // A computer that needs longer than this for one word is not asked again: there it would cost more than it helps.
 const PATIENCE = 1500
 async function kind(engine, ask, signal) {
-  if (engine.sortsSlowly) return null
+  if (engine.sortsSlowly || require('./read-ahead.cjs').slow(engine)) return null
   const late = AbortSignal.timeout(PATIENCE)
   const r = await engine.json('/v1/chat/completions', {
     model: 'FinalCommand', stream: false, max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: 12, cache_prompt: true,
@@ -41,9 +41,18 @@ async function kind(engine, ask, signal) {
   }
   return p
 }
+// A plain greeting or thank you needs no model to be recognised. On a slow PC that saves minutes.
+const HELLO = new Set(`hi hello hey heya hiya yo howdy sup hola hallo salut bonjour bonsoir ciao ola olá oi namaste salam salaam merhaba selam hej hei ahoj cześć привет 你好 您好 こんにちは 안녕하세요
+thanks thank thx ty cheers merci danke gracias grazie obrigado obrigada bye goodbye cya good morning afternoon evening night day guten morgen tag abend buenos dias días
+there you so much a lot very again all everyone friend mate how are u r doing today whats what's up test testing ok okay cool nice great perfect awesome`.split(/\s+/))
+const FIRST = /^\W*(?:hi|hello|hey|heya|hiya|yo|howdy|sup|hola|hallo|salut|bonjour|bonsoir|ciao|ola|olá|oi|namaste|salam|salaam|merhaba|selam|hej|hei|ahoj|cześć|привет|你好|您好|こんにちは|안녕하세요|thanks|thank|thx|ty|cheers|merci|danke|gracias|grazie|obrigad[oa]|bye|goodbye|cya|good (?:morning|afternoon|evening|night|day)|guten|buenos|how are (?:you|u)|what'?s up)(?![\p{L}\p{N}])/iu
+const greeting = (ask) => {
+  const said = String(ask).trim(), words = said.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}']+/gu) || []
+  return words.length > 0 && words.length < 8 && FIRST.test(said) && words.every((w) => HELLO.has(w))
+}
 // 'look', 'talk' or '' for everything else and for every doubt.
 async function sort(engine, ask, signal) {
   const p = await kind(engine, ask, signal)
   return !p ? '' : p.L > 0.5 ? 'look' : p.T > 0.5 ? 'talk' : ''
 }
-module.exports = { kind, sort }
+module.exports = { kind, sort, greeting }

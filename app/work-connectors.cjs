@@ -60,15 +60,14 @@ function register(ctx, defineTool) {
             key = process.env.FINALCOMMAND_KEY
           if (!sid || !key || !/^http:\/\/127\.0\.0\.1:\d+\/project$/.test(base || ''))
             return { error: 'This action needs the active FinalCommand project.' }
-          const res = await fetch(new URL('/work-tool', base), {
+          const res = await require('./asking.cjs').call(new URL('/work-tool', base), {
             method: 'POST',
             redirect: 'error',
             headers: { authorization: 'Bearer ' + key, 'x-fc-session': sid },
             body: JSON.stringify({ name, args }),
-            signal: AbortSignal.any([exec.signal, AbortSignal.timeout(240000)]),
-          })
+          }, exec.signal)
           return res.ok
-            ? await res.json()
+            ? res.value
             : { error: 'This request is not available in the active Work session.' }
         },
       }),
@@ -196,14 +195,13 @@ function register(ctx, defineTool) {
       async execute({ action, service, address, command }, exec) {
         const sid = exec.agent?.session?.id
         const tell = async (args) => {
-          const res = await fetch(new URL('/work-tool', process.env.FINALCOMMAND_PICKER), {
+          const res = await require('./asking.cjs').call(new URL('/work-tool', process.env.FINALCOMMAND_PICKER), {
             method: 'POST',
             redirect: 'error',
             headers: { authorization: 'Bearer ' + process.env.FINALCOMMAND_KEY, 'x-fc-session': sid },
             body: JSON.stringify({ name: 'set_up', args }),
-            signal: AbortSignal.any([exec.signal, AbortSignal.timeout(240000)]),
-          })
-          return res.ok ? await res.json() : { error: 'This request is not available in the active Work session.' }
+          }, exec.signal)
+          return res.ok ? res.value : { error: 'This request is not available in the active Work session.' }
         }
         if (!sid || !process.env.FINALCOMMAND_KEY) return { error: 'This action needs the FinalCommand window.' }
         const plan = await tell({ action, service, address, command })
@@ -588,7 +586,7 @@ function register(ctx, defineTool) {
         pages: string('For extract_doc: pages, slides or sheets to read in full, for example "3" or "10-20".', false),
         outputPath: string('Output file path for convert_doc, build_spreadsheet, or build_slides.', false),
         newPageAt: { type: 'number', description: 'For convert_doc to PDF or Word: start a new page at every heading of this level, for example 1 when each "# Name" gets its own page.' },
-        sheets: { type: 'array', description: 'Array of {name, headers, rows} objects for build_spreadsheet.' },
+        sheets: { type: 'array', description: 'Array of {name, headers, rows} objects for build_spreadsheet. A cell may hold a formula, such as "=SUM(B2:B4)" in a Total row.' },
         slides: { type: 'array', description: 'Array of {title, subtitle, bullets, image, table, notes} objects for build_slides. image is the path of a picture, table is a list of rows.' },
         op: string('For plan_tracker: create, list, summary, update_step, or add_step.', false),
         plan: string('Plan name for plan_tracker.', false),
@@ -916,6 +914,8 @@ function stopped(body, turn, calls) {
       try {
         const raw =
           typeof result.content === 'string' ? result.content : result.content.map((x) => x.text).join('\n')
+        // The app put this question aside, since it asks for the permission itself.
+        if (raw.includes(require('./file-access.cjs').OWN_QUESTION)) continue
         const answers = JSON.parse(raw)?.answers
         if (
           hits.length === 1 &&

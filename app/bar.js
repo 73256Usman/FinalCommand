@@ -651,7 +651,8 @@ function nextQuestion() {
   $('askTitle').textContent = q.message
   $('askText').textContent = q.detail || ''
   $('askYes').textContent = q.label
-  const negative = /^(?:delete|remove|discard|reset|overwrite|force|disconnect|sign out)\b/i.test(q.label)
+  $('askNo').textContent = q.no || 'Cancel'
+  const negative = /^(?:delete|remove|discard|reset|overwrite|force|stop|disconnect|sign out)\b/i.test(q.label)
   $('askYes').className = negative ? 'danger' : 'primary'
   box.returnValue = ''
   box.showModal()

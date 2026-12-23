@@ -53,6 +53,12 @@ require('../app/pro-bridge.cjs')
     await assert.rejects(x.register(bad))
     pass(true, 'Bad header never enters the library')
     const rows = (p, q) => x.models.map((m, i) => ({ id: m.id, label: i ? q : p }))
+    // The name of a new model holds no technical ending. Two versions of one model are told apart by it.
+    {
+      const { names } = require('../app/model-library.cjs'), m = (name, n) => ({ id: 'i' + n, name, size: 1, sha256: String(n).repeat(64) }), of = (...l) => names(l.map(m)).map((x) => x.label)
+      assert.deepEqual(of('Qwen3.5-4B-Q4_K_M.gguf', 'gemma-3-12b-it-UD-Q4_K_XL.gguf', 'Mistral_Small-IQ3_XXS.gguf', 'phi-4-f16.gguf', 'Big-Model-Q4_K_M-00001-of-00003.gguf'), ['Qwen3.5 4B', 'gemma 3 12b it', 'Mistral Small', 'phi 4', 'Big Model'])
+      assert.deepEqual(of('Qwen3.5-4B-Q4_K_M.gguf', 'Qwen3.5-4B-Q8_0.gguf'), ['Qwen3.5 4B Q4_K_M', 'Qwen3.5 4B Q8_0'])
+    }
     x.setNames(rows('Delta 1', 'Echo+2'))
     const reopened = library(root)
     pass(reopened.label(x.models[1].id) === 'Echo+2', 'Names survive a new process view')

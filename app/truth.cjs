@@ -210,6 +210,14 @@ async function rareName(ask, pieces) {
   return ''
 }
 // Adds what has to be true before the answer. The result is kept for the whole turn, so later steps see the same text.
+// "From February" is February and all that follows. Small models change only the one place that was named.
+const DAY = String.raw`(?:next|this) (?:week|month|year|quarter)|(?:the )?(?:\d{1,2}(?:st|nd|rd|th)?(?: of)? )?(?:jan(?:uary)?|feb(?:ruary)?|march|april|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?: \d{1,2}(?:st|nd|rd|th)?)?(?:,? \d{4})?|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:19|20)\d\d(?:-\d\d){0,2}|(?:week|month|day|quarter|year|page|chapter|row|line|section|step) \d+`
+const FROM = new RegExp(`\\b(?:from|starting(?: in| on| from| with)?|beginning(?: in| on| from| with)?|as of|since) (${DAY})\\b(?!\\s*(?:to|until|till|through|and|or|-|–)\\b|\\s*[-–])`, 'i')
+function onward(ask) {
+  const m = FROM.exec(ask)
+  if (!m || !/\b(?:chang|updat|edit|adjust|correct|rais|increas|lower|reduc|set|replac|goes? (?:up|down)|go up|costs?|make|renam|add|remov|move)/i.test(ask) || /\b(?:until|till|only|just (?:in|for))\b/i.test(ask)) return ''
+  return `"${m[0]}" means ${m[1]} and everything after it. What comes before it stays as it is.`
+}
 async function prepare({ engine, body, turn, ask, folder, mode, signal, used, selected }) {
   if (!turn || !ask || (mode !== 'work' && mode !== 'chat')) return
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -235,6 +243,13 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const page = require('./web-way.cjs').start(ask, tools, before.map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n'))
       if (page) turn.truth = { act: true, tool: page.tool, page, note: page.input.action === 'check' ? CHECKED : page.tool === 'web_browser' ? PAGE : undefined }
     }
+    // A spreadsheet, a document or a page that was asked for is a file, also when nobody gave it a name.
+    const kinds = mode === 'work' && !turn.truth && tools.size ? require('./wanted-kind.cjs').wanted(ask) : []
+    if (kinds.length) turn.truth = { act: true, note: require('./wanted-kind.cjs').note(kinds) }
+    const script = !kinds.length && mode === 'work' && !turn.truth && tools.has('write') ? require('./wanted-kind.cjs').script(ask) : ''
+    if (script) turn.truth = { act: true, note: script }
+    const later = mode === 'work' && tools.size ? onward(ask) : ''
+    if (later) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, later].filter(Boolean).join('\n') }
     // The model writes down the steps, the app does the arithmetic. A file in the question has its own numbers.
     const cheapest = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
     if (!turn.truth && cheapest && !ask.match(FILE)) {
@@ -258,11 +273,16 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         : { note: 'The answer to this changes from day to day, so you cannot know it, and nothing can be looked up in Chat. Say that in one sentence, give no value and no estimate, and mention that Work mode can look it up.' }
     // The model itself sorts a short message first: look, knowledge or small talk.
     if (!turn.truth && mode === 'work' && tools.size && cheapest && ask.length < 400) {
-      const need = await require('./need.cjs').sort(engine, ask, signal).catch(() => { signal.throwIfAborted() })
+      const alone = !before.some((m) => m.role === 'assistant')
+      const need = alone && require('./need.cjs').greeting(ask) ? 'talk' : await require('./need.cjs').sort(engine, ask, signal).catch(() => { signal.throwIfAborted() })
       // Later in a chat the answer can already stand above, and "ok" can be a go ahead.
-      const fresh = !before.some((m) => m.role === 'tool'), alone = !before.some((m) => m.role === 'assistant')
+      const fresh = !before.some((m) => m.role === 'tool')
       if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK }
-      if (need === 'talk' && alone) turn.truth = { note: TALK }
+      if (need === 'talk' && alone) {
+        turn.truth = { note: TALK }
+        // A slow PC answers this without its long list of tools.
+        turn.greeting = [{ role: 'system', content: 'You are FinalCommand, a helpful assistant on this PC. ' + TALK }, { role: 'user', content: ask }]
+      }
     }
     if (!turn.truth && factual(ask)) {
       // "When did he die?" only makes sense with the answer before it.
@@ -302,4 +322,4 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   const opened = turn.truth.act && turn.truth.tool === 'research_web' && calls.length > 0 && calls.length < 3 && calls.every((n) => n === 'more_tools')
   if ((first && turn.truth.act && tools.size) || (opened && tools.has('research_web'))) body.tool_choice = 'required'
 }
-module.exports = { missingWords, nameCheck, sum, factual, certainty, prepare, LIMIT }
+module.exports = { onward, missingWords, nameCheck, sum, factual, certainty, prepare, LIMIT }

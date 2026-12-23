@@ -71,6 +71,9 @@ function work(messages, folder) {
       if (typeof input.file_path !== 'string') continue
       const file = path.resolve(folder, input.file_path)
       changed.set(file, [...(changed.get(file) || []), ...(name === 'edit' ? [input] : [])])
+    } else if (name === 'doc_analytics') {
+      const made = /"created":\s*"((?:[^"\\]|\\.)*)"/.exec(said)
+      if (made) changed.set(path.resolve(folder, parse(`"${made[1]}"`)), [])
     } else if (fixes.has(name)) {
       tried = true
       acted ||= name === 'run_python' || !LOOKS.test(String(parse(call.function.arguments).command ?? ''))
@@ -139,6 +142,7 @@ function still(ask, folder, turn, said) {
   // Something that was asked for and is not there. When the answer says so itself, it needs no second word.
   const told = (f) => String(said || '').split(/(?<=[.!?])\s+|\n+/).some((s) => s.toLowerCase().includes(path.basename(f).toLowerCase()) && /\b(?:not|no|never|missing|without|unable|fail\w*|skipped|open)\b|n['’]t\b/i.test(s))
   if (said) for (const f of absent(whole, folder, turn.at)) if (!told(f)) out.push(`${f} does not exist`)
+  if (said) for (const k of require('./wanted-kind.cjs').missing(whole, folder, turn.at, said)) if (!/\b(?:not|no|unable|fail\w*)\b|n['’]t\b/i.test(said)) out.push(`${k.name.replace(/^an? /, 'The ')} was not made`)
   return out.length ? `\n\n> **Checked by the app, still open:** ${out.slice(0, 6).join('. ')}${out.length > 6 ? `. And ${out.length - 6} more files` : ''}.` : ''
 }
 function written(file, since) {
@@ -192,10 +196,30 @@ function question(messages, folder, turn, said = '') {
       (shown ? '\nThe last script printed:\n' + shown.slice(0, 1500) : '') +
       '\nCreate the file now with a tool call. Use the exact names and format from the request. Every calculated value must come from a script, not from a guess.' + again
   }
+  // The same for a file that was only named by its kind: a spreadsheet, a Word file, a web page.
+  const kind = require('./wanted-kind.cjs'), lacks = kind.missing(ask, folder, turn.at, JSON.stringify(facts) + messages.slice(-40).map(text).join('\n').slice(-60000))
+  if (lacks.length && !turn.kindAsked) {
+    turn.kindAsked = true
+    return `The request asks for ${kind.list(lacks)}, but no such file was made, so the work is not done.\n${kind.note(lacks)}` + again
+  }
   if (!changed.size && acted && DO.test(ask.replace(LIMITS, '')) && !ADVICE.test(ask) && !named.some((f) => fs.existsSync(path.resolve(folder, f)))) {
     const found = actions.doubt({ ask, facts, folder, places: turn.places, since: turn.at, failed })
     if (!found) return ''
     return (found.sure ? SURE : '') + found.text + again
+  }
+  // A script changed a file that the request does not name. The app has read what stands there now, and it does the sums itself.
+  const now = facts.filter((f) => /^changed .*\d rows?: /.test(f)).slice(-3)
+  if (!changed.size && now.length && !failed && !ADVICE.test(ask) && !turn.defectsAsked) {
+    const files = [...new Set(now.map((f) => /^changed (.+?\.(?:xlsx|csv|tsv|json)) \(/.exec(f)?.[1]).filter(Boolean))]
+    const wrong = files.map((f) => [f, require('./defects.cjs').defects(path.resolve(folder, f), { about: ask })]).filter((x) => x[1].length)
+    if (wrong.length) {
+      turn.defectsAsked = true
+      return wrong.map(([f, list]) => list.map((s) => `${f} ${s}.`).join('\n')).join('\n') + `\n${require('./truth.cjs').onward(ask)}\nThe files hold now:\n${now.join('\n')}\nCorrect this now with one tool call. Look at the rows first if you are not sure about a cell. Only if it was like this before and the request does not touch it, reply only: OK`
+    }
+  }
+  if (!changed.size && now.length && !failed && CHANGE.test(ask.replace(LIMITS, '')) && !ADVICE.test(ask) && !turn.changeAsked) {
+    turn.changeAsked = true
+    return `What the files hold now:\n${now.join('\n')}\n${require('./truth.cjs').onward(ask)}\nCompare every value and its row and column with the request. If a value is wrong, missing or in the wrong place, correct it now with one tool call. If everything is right, reply only: OK`
   }
   if (!changed.size) {
     // A script may have printed the right result without saving it.
@@ -295,6 +319,15 @@ function story(said, calls) {
   const told = /(?:^|[.!?:\n]\s*)(?:\*\*)?(?:(?:now |then |next |first,? )?(?:clicking|pressing|tapping|typing|selecting|submitting|filling in)\b|i(?:'ve| have)? (?:now |then |also |just )?(?:clicked|pressed|tapped|typed|selected|submitted|filled in|ticked|unticked)\b)/i.test(s)
   return told && !/"action"\s*:\s*"(?:click|press|type|fill|choose|select)"/.test(calls)
 }
+// "You declined that", and nobody was asked. A small model repeats such a line from earlier in the conversation.
+const DECLINED = /\byou(?:['’]ve| have| just)?\s+(?:declined|rejected|denied|refused|cancell?ed|said no)\b/i
+function falseNo(said, messages, turn, ask) {
+  if (!DECLINED.test(String(said || '')) || turn?.userDenied || turn?.skippedQuestion) return false
+  // A question about an earlier no gets its answer.
+  if (/\b(?:declin|reject|den(?:y|ied)|refus|cancel|why|what happened|said no)/i.test(ask)) return false
+  const start = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  return !messages.slice(start + 1).some((m) => m.role === 'tool' && /user rejected|APPROVAL_REJECTED|cancelled\b|declined/i.test(text(m)))
+}
 async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
   const facts = require('./live-facts.cjs')
   const from = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -311,6 +344,17 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   if (start < 0) return null
   const ask = require('./added.cjs').request(body.messages, start)
+  if (!turn.toldNo && body.tools?.length && falseNo(said, body.messages, turn, typed(ask))) {
+    turn.toldNo = true
+    const request = {
+      ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 2048, 2048),
+      messages: [...sent.messages, { role: 'user', content: '<system-reminder>Your answer was going to say that the person declined. Nobody was asked in this job and nobody has declined anything. Do the requested step now with the right tool. The app asks the person itself where that is needed.</system-reminder>' }],
+    }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
+    const reply = await engine.json('/v1/chat/completions', request, signal)
+    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+  }
   if (!turn.toldInvented && invented(said, body.messages, turn)) {
     turn.toldInvented = true
     const request = {
@@ -544,4 +588,4 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   if (calls?.length) (turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
   return reply
 }
-module.exports = { early, ORDER, uses0, HOLD, story, resume, question, still, notice, explain, undoes, run }
+module.exports = { early, falseNo, ORDER, uses0, HOLD, story, resume, question, still, notice, explain, undoes, run }

@@ -1,11 +1,18 @@
 // A fixed set of messages keeps the contents of projects out of Windows notifications.
 const messages = {
-  complete: 'Your reply is ready.',
-  approval: 'Review a permission request in Work.',
-  error: 'A task needs attention. Open FinalCommand for details.',
-  test: 'Notifications are working.',
+  complete: ['Your reply is ready', 'Click to read it.'],
+  approval: ['Waiting for your OK', 'The next step needs your permission.'],
+  error: ['A task needs attention', 'Click to see what happened.'],
+  test: ['Notifications are on', 'You will see messages like this one.'],
 }
-function createNotices(win, prefs, Notification, icon) {
+// Windows shows the name and icon that are registered for an app. Without that it shows the name of the program file.
+const ID = 'FinalCommand.Portable.Desktop'
+function register(icon, run = require('node:child_process').execFile) {
+  const key = 'HKCU\\Software\\Classes\\AppUserModelId\\' + ID
+  for (const [name, value] of [['DisplayName', 'FinalCommand'], ['IconUri', icon]])
+    run('reg.exe', ['add', key, '/v', name, '/t', 'REG_SZ', '/d', value, '/f'], { windowsHide: true, timeout: 10000 }, () => {})
+}
+function createNotices(win, prefs, Notification) {
   let current,
     last = 0,
     previous = '',
@@ -51,9 +58,8 @@ function createNotices(win, prefs, Notification, icon) {
       if (!Notification.isSupported()) return 'taskbar'
       try {
         const item = (current = new Notification({
-          title: 'FinalCommand',
-          body: messages[kind],
-          icon,
+          title: messages[kind][0],
+          body: messages[kind][1],
           silent: true,
           timeoutType: 'default',
         }))
@@ -87,4 +93,4 @@ function createNotices(win, prefs, Notification, icon) {
     },
   }
 }
-module.exports = { createNotices }
+module.exports = { createNotices, register, ID }

@@ -34,6 +34,9 @@ class Areas {
     else if (known !== this.area) this.go(known)
     else if ([...this.chats.keys()].pop() !== sid) this.set(sid, known)
   }
+  forget(sid) {
+    if (this.chats.delete(sid)) this.save()
+  }
   go(area) {
     this.area = area
     this.save()

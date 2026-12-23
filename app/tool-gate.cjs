@@ -142,7 +142,7 @@ function several(calls, fit) {
 }
 async function* gate(
   incoming,
-  { tools = [], again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
 ) {
   const output = require('./answer-boundary.cjs')
   // A call that only names changes to the last script becomes the complete script, before anything looks at it.
@@ -421,6 +421,19 @@ async function* gate(
   const calls = [...callMap.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v)
   const call = calls[0] || null
   let batch = batchOf(calls)
+  if (!reason && closed && ['tool_calls', 'stop'].includes(terminal) && enough?.(batch, proseText)) {
+    record?.('enough')
+    let guarded
+    if (codeExecGuard) try { guarded = await codeExecGuard(proseText) } catch {}
+    if (!current()) throw Error('The request ended before its last step.')
+    const next = several(guarded?.choices?.[0]?.message?.tool_calls, (c) => !seen?.has(c.id) && !check(c, tools) && !replay(c) && permits(c))
+    if (guarded?.usage) usage = output.totals(usage, guarded.usage)
+    if (next.length) {
+      next.forEach((c) => locate?.(c))
+      yield* emit({ tool_calls: next.map((c, index) => ({ ...c, index })) }, 'tool_calls', usage)
+    } else yield* emit({}, 'stop', usage)
+    return
+  }
   const leaked = []
   // Conflicting or malformed data is never repaired, even when the reply also ended early.
   if (reason) batch = []

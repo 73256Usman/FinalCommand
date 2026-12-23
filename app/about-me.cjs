@@ -42,7 +42,8 @@ const TASK = /^(?:(?:hey|hi|ok(?:ay)?|so|and|then|now|also|please|pls|plz|just|q
 // What a message to somebody else should say is not about the person, and "my boss" there is only who gets it.
 const FOR_OTHERS = /\b(?:e-?mail|text|message|tell|remind|write (?:to )?|call|let)(?! me\b)\b[^,;]*/gi
 const ABOUT_ME = (s) => {
-  const rest = s.replace(FOR_OTHERS, ' ').replace(/\bi (?:want|need) you to\b|\bi(?:'d| would) like you to\b/gi, ' ')
+  // "I don't need it anymore" speaks of the thing at hand.
+  const rest = s.replace(FOR_OTHERS, ' ').replace(/\bi (?:(?:do not|don['’]?t|no longer|really|just|only|still) )*(?:need|want|like|use|have) (?:it|this|that|them|those|these|one)\b/gi, ' ').replace(/\bi (?:want|need) you to\b|\bi(?:'d| would) like you to\b/gi, ' ')
   return [...rest.matchAll(new RegExp(LASTING.source, 'gi'))].some((m) => !/^my /i.test(m[0]) || /^my (?:name|pronouns)\b|(?:'s|\s(?:is|are))$/i.test(m[0]) || /^(?:'s|’s| is| are)\b/i.test(rest.slice(m.index + m[0].length)))
 }
 const task = (s) => TASK.test(s) && !(styled(s) && reach(s) !== 'once') && !ABOUT_ME(s)
@@ -100,6 +101,9 @@ function parse(reply, source) {
     const kind = m[1].trim().toLowerCase(), fact = m[2].trim().replace(/^["“]|["”]$/g, '')
     if (!KINDS.has(kind) || /^(?:nothing|none|unknown|not (?:said|stated|given)|n\/a)\b/i.test(fact)) continue
     if (PRIVATE.test(fact) || DELICATE.test(fact) || PASSING.test(fact) || EVENT.test(fact)) continue
+    // "The user wants to delete the contract file" is the job of this moment. A goal is something larger.
+    const wish = /^(?:the user )?(?:wants?|needs?|asks?|asked|would like|is (?:going|trying|planning))(?: you)? to (.+)$/i.exec(fact)
+    if (wish && TASK.test(wish[1]) && !(/^(?:goal|project)$/.test(kind) && /^(?:build|make|create|write|start|run|plan|get|open|finish|set ?up|research|fix|find|save|pay|buy|change)\b/i.test(wish[1]) && ABOUT_ME(source))) continue
     if ((kind === 'preference' || kind === 'style') && !source.trim().includes('\n') && OTHERS.test(source)) continue
     // Every word must come from the person. A guess is worse than a gap.
     if (words(fact).some((w) => !known(w))) continue
