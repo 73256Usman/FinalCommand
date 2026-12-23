@@ -300,7 +300,17 @@ function saidInChat() {
   for (const q of ['zebra', 'orbital zebra', 'x OR orbital', 'NOT orbital', '*', '"', '-']) ok(hit(q) === 0, 'does not find ' + q)
   ok(/id: 'session-query-sqlite', config: \{[^}]*openAt: 'first-search'/.test(fs.readFileSync(path.join(root, 'app/provider.cjs'), 'utf8')), 'switched on')
 }
-const all = { saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+// A step that failed says what is there and how to go on, so that no extra step is needed to find out.
+async function nextStep() {
+  const { closest } = app('file-feedback.cjs'), git = app('dev-workbench.cjs')
+  ok(/whole file reads:\n# Demo/.test(closest('# Demo\n', '# General')), 'a short file is shown'); ok(/it is empty/.test(closest('', '# General')), 'an empty one too')
+  ok(/Read the file again/.test(closest('SELECT 1\n'.repeat(60), 'zebra')), 'a long one is not')
+  fs.mkdirSync(at('repo')); put('repo/a.txt', 'x\n'); const go = (a) => git.gitOps(a, at('repo'))
+  await go({ action: 'init' }); await go({ action: 'stage', file: 'a.txt' }); await go({ action: 'commit', message: 'first' })
+  const gone = await go({ action: 'checkout', name: 'notes' }); ok(gone.exitCode && /no branch notes.*action "branch" with name "notes"/.test(gone.note), 'how to make the branch')
+  await go({ action: 'branch', name: 'notes' }); ok(!(await go({ action: 'checkout', name: 'notes' })).note, 'an existing one opens as before')
+}
+const all = { nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
