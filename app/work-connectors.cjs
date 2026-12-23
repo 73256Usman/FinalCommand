@@ -264,7 +264,7 @@ function register(ctx, defineTool) {
     defineTool({
       name: 'run_python',
       description:
-        'Run Python code or a .py file directly with the bundled portable Python 3.13 runtime (UTF-8, pandas, numpy, scipy, sympy, duckdb, dpkt, pefile, pytest, ruff). from read_any import text; text(path) gives the text of any PDF, Word, Excel, slides, mail or scan. Preferred over pwsh for scripts, math/physics/finance calculations, and log/PCAP/binary analysis. Use write/edit (not run_python) to create or edit project files.',
+        'Run Python code or a .py file directly with the bundled portable Python 3.13 runtime (UTF-8, pandas, numpy, scipy, sympy, duckdb, dpkt, pefile, pytest, ruff). from read_any import text; text(path) gives the text of any PDF, Word, Excel, slides, mail or scan; table(path) gives the rows of a workbook or csv as dicts by column name. Preferred over pwsh for scripts, math/physics/finance calculations, and log/PCAP/binary analysis. Use write/edit (not run_python) to create or edit project files.',
       parameters: {
         code: { type: 'string', description: 'Inline Python source code to execute (mutually exclusive with file).' },
         change: { type: 'array', items: { type: 'object', properties: { old: { type: 'string' }, new: { type: 'string' } }, additionalProperties: false }, description: 'Correct the last script without writing it again: lines as they are now (old) and as they should be (new). The complete script then runs again.' },
