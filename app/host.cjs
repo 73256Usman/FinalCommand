@@ -58,6 +58,8 @@ nativeTheme.themeSource = 'dark'
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
+  // The first start of the day takes much longer without this.
+  require('./early.cjs').start()
   let win,
     view,
     side,
