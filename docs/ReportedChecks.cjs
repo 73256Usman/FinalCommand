@@ -65,7 +65,53 @@ fc_pro._http_get = lambda url, **k: (200, {"Content-Type": "text/html"}, html.en
 print(json.dumps(fc_pro.action_fetch_url({"url": "https://example.com"})))`)
   ok(['Prices 2026', 'Plan Pro'].every((h) => JSON.stringify([page.headings, page.text]).includes(h)), JSON.stringify(page))
 }
-const all = { documents, web }
+// The map of a project names methods as well, in every language that it knows.
+function map() {
+  const { buildRepoMap } = app('harness-intel.cjs')
+  const code = {
+    'a.py': 'class Shop(Base):\n    rate = 2\n\n    @property\n    def total(self):\n        def inner():\n            pass\n        return 1\n\n    async def pay(self,\n                  a):\n        pass\n\ndef main():\n    pass\n',
+    'b.ts': 'export class Cart<T> {\n  constructor(x: number) {\n    if (x) {\n    }\n  }\n  async add(item: T): Promise<void> {\n    for (const a of b) {\n    }\n  }\n}\nexport const run = async (a: string) => {\n}\nconst n = (1 + 2) * 3\n',
+    'c.rs': 'pub struct P { x: i32 }\nimpl<T> Draw for P {\n    pub fn draw(&self) {\n    }\n}\n',
+    'D.cs': 'namespace A\n{\n    public class Bill\n    {\n        public async Task<List<int>> Load(string s)\n        {\n            Run(s);\n            return new List<int>();\n        }\n    }\n}\n',
+    'E.java': 'public class E {\n    @Override\n    public String name() {\n        return foo(1);\n    }\n}\n',
+  }
+  for (const [f, s] of Object.entries(code)) put('map/' + f, s)
+  const names = Object.fromEntries(buildRepoMap(at('map')).map.split('\n').map((l) => [l.split(' ')[0], (l.split(' -> ')[1] || '').replace(/:\d+/g, '')]))
+  assert.deepEqual(names, { 'a.py': 'Shop, Shop.total, Shop.pay, main', 'b.ts': 'Cart, Cart.constructor, Cart.add, run', 'c.rs': 'P, P.draw', 'D.cs': 'Bill, Bill.Load', 'E.java': 'E, E.name' }); checks++
+}
+// After a change only the program or page that the changed file belongs to is shown.
+function shown() {
+  const whole = app('whole-project.cjs'), tools = [{ function: { name: 'run_app' } }, { function: { name: 'web_browser' } }]
+  const home = at('web'), after = (...files) => {
+    const m = [{ role: 'user', content: 'fix it' }]
+    files.forEach((f, i) => m.push({ role: 'assistant', content: '', tool_calls: [{ id: 'c' + i, function: { name: 'edit', arguments: JSON.stringify({ file_path: f }) } }] }, { role: 'tool', tool_call_id: 'c' + i, content: 'ok' }))
+    return whole.start({ messages: m, folder: home, turn: {}, tools })?.choices[0].message.tool_calls[0].function.arguments
+  }
+  put('web/index.html', '<script src="js/main.js"></script><link href="look.css">'); put('web/js/main.js', "import { a } from './part.js'"); put('web/js/part.js', 'export const a = 1'); put('web/look.css', '')
+  put('web/calc.py', 'print(1)'); put('web/tools/clean.py', 'print(1)'); put('web/tools/node-sum.js', 'console.log(1)'); put('web/tools/other.css', '')
+  put('web/api/app.py', "from flask import Flask\nfrom prices import total\napp = Flask(__name__)\napp.run(port=1)"); put('web/api/prices.py', 'def total(): pass'); put('web/api/report.py', 'print(2)'); put('web/api/test_prices.py', ''); put('web/api/static/site.css', '')
+  for (const f of ['calc.py', 'tools/clean.py', 'tools/node-sum.js', 'tools/other.css', 'api/report.py', 'api/test_prices.py']) ok(after(f) === undefined, f + ' opened ' + after(f))
+  for (const f of ['js/main.js', 'js/part.js', 'look.css']) ok(after(f) === '{"folder":"."}', f + ' ' + after(f))
+  for (const f of ['api/app.py', 'api/prices.py', 'api/static/site.css']) ok(after(f) === '{"folder":"api"}', f + ' ' + after(f))
+  ok(/index\.html/.test(after('calc.py', 'index.html')), 'the page itself was changed')
+}
+// Nothing in the window calls a function that does not exist.
+function menus() {
+  const mods = path.join(root, 'runtime', 'harness', 'node_modules'), acorn = require(path.join(mods, 'acorn')), walk = require(path.join(mods, 'acorn-walk'))
+  for (const page of fs.readdirSync(path.join(root, 'app')).filter((f) => f.endsWith('.html'))) {
+    const html = fs.readFileSync(path.join(root, 'app', page), 'utf8'), known = new Set(), used = []
+    const own = [...html.matchAll(/<script src="((?!vendor\/)[^"]+)"/g)].map((m) => m[1]), lent = [...html.matchAll(/<script src="(vendor\/[^"]+)"/g)].map((m) => { try { return fs.readFileSync(path.join(root, 'app', m[1]), 'utf8') } catch { return '' } }).join('\n')
+    const name = (p) => { if (!p) return; if (p.type === 'Identifier') known.add(p.name); else if (p.type === 'ObjectPattern') p.properties.forEach((x) => name(x.value || x.argument)); else if (p.type === 'ArrayPattern') p.elements.forEach(name); else if (p.type === 'AssignmentPattern') name(p.left); else if (p.type === 'RestElement') name(p.argument) }
+    for (const f of own) {
+      const tree = acorn.parse(fs.readFileSync(path.join(root, 'app', f), 'utf8'), { ecmaVersion: 'latest', sourceType: 'script', allowAwaitOutsideFunction: true })
+      const fn = (n) => { name(n.id); n.params.forEach(name) }
+      walk.simple(tree, { VariableDeclarator: (n) => name(n.id), FunctionDeclaration: fn, FunctionExpression: fn, ArrowFunctionExpression: fn, ClassDeclaration: (n) => name(n.id), CatchClause: (n) => name(n.param), AssignmentExpression: (n) => { if (n.left.type === 'MemberExpression' && n.left.object.name === 'window') known.add(n.left.property.name); else name(n.left) }, CallExpression: (n) => n.callee.type === 'Identifier' && used.push([n.callee.name, f]) })
+    }
+    const lost = used.filter(([n]) => !known.has(n) && !(n in globalThis) && !/^(?:requestAnimationFrame|cancelAnimationFrame|addEventListener|removeEventListener|getComputedStyle|matchMedia|confirm|alert|getSelection|requestIdleCallback|scrollTo|open|close|focus|api)$/.test(n) && !new RegExp('\\b' + n.replace(/\$/g, '\\$') + '\\b').test(lent))
+    ok(!lost.length, page + ' calls what does not exist: ' + lost.map((x) => x.join(' in ')).join(', '))
+  }
+}
+const all = { documents, web, map, shown, menus }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
