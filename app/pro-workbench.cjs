@@ -44,35 +44,55 @@ function openPlanDb(customPath) {
   return db
 }
 
+const first = (args, ...names) => { for (const n of names) if (args[n] !== undefined && args[n] !== null && String(args[n]).trim()) return args[n] }
+const titleOf = (st) => String(typeof st === 'object' && st ? first(st, 'title', 'name', 'step', 'task', 'text', 'content', 'description') ?? '' : st ?? '').trim()
+// The steps as a list, however they were given: a list, a list written as text, or one step per line.
+function stepsOf(value) {
+  if (typeof value === 'string' && /^\s*\[/.test(value)) try { value = JSON.parse(value) } catch {}
+  if (typeof value === 'string') value = value.split(/\r?\n|;/).map((s) => s.replace(/^\s*(?:[-*]|\d+[.)])\s+/, ''))
+  return Array.isArray(value) ? value.filter((st) => titleOf(st)) : []
+}
+const STATES = { complete: 'done', completed: 'done', finished: 'done', started: 'in_progress', doing: 'in_progress', active: 'in_progress', todo: 'pending', open: 'pending' }
+const state = (value) => { const s = String(value || 'done').trim().toLowerCase().replace(/[\s-]+/g, '_'); return STATES[s] || s }
 function planTracker(args = {}, customPath) {
-  let op = String(args.op || 'list').trim().toLowerCase()
-  if (['new', 'init'].includes(op)) op = 'create'
-  else if (['update', 'complete', 'done', 'mark_done', 'mark', 'set'].includes(op)) op = 'update_step'
-  else if (['add', 'append'].includes(op)) op = 'add_step'
-  else if (['get', 'show', 'status', 'view', 'read'].includes(op)) op = 'summary'
+  let op = String(args.op || args.operation || 'list').trim().toLowerCase().replace(/[\s-]+/g, '_')
+  if (['new', 'init', 'create_plan', 'start_plan'].includes(op)) op = 'create'
+  else if (['update', 'complete', 'done', 'mark_done', 'mark', 'set', 'finish', 'complete_step', 'finish_step', 'mark_step', 'set_status', 'update_status', 'start', 'start_step', 'check'].includes(op)) {
+    if (/^start/.test(op)) args = { status: 'in_progress', ...args }
+    op = 'update_step'
+  }
+  else if (['add', 'append', 'add_task', 'add_steps', 'insert'].includes(op)) op = 'add_step'
+  else if (['get', 'show', 'status', 'view', 'read', 'get_plan', 'progress'].includes(op)) op = 'summary'
   const db = openPlanDb(customPath)
   const now = new Date().toISOString()
+  // Without a name it is the plan that was worked on last. The answer always says which one that was.
+  const named = String(first(args, 'plan', 'name', 'plan_name', 'planName') ?? '').trim()
+  const latest = () => db.prepare('SELECT name FROM plans ORDER BY updated_at DESC LIMIT 1').get()?.name || ''
+  const have = () => { const all = db.prepare('SELECT name FROM plans ORDER BY updated_at DESC LIMIT 8').all().map((p) => `"${p.name}"`); return all.length ? ` There is ${all.join(', ')}.` : ' There is no plan yet. Use op "create" with plan and steps.' }
   if (op === 'create') {
-    const name = String(args.plan || args.name || '').trim()
-    if (!name) return { error: 'plan name is required.' }
+    const name = named || String(first(args, 'title', 'goal') ?? '').trim().slice(0, 120)
+    if (!name) return { error: 'Give the name of the plan as plan.' }
+    const list = stepsOf(first(args, 'steps', 'tasks', 'items', 'step_titles') ?? args.steps ?? args.tasks ?? args.items)
     db.prepare('INSERT INTO plans(name, goal, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET goal = excluded.goal, updated_at = excluded.updated_at').run(
       name, String(args.goal || '').slice(0, 1000), now, now,
     )
-    if (Array.isArray(args.steps) && args.steps.length) {
+    if (list.length) {
       db.prepare('DELETE FROM plan_steps WHERE plan_name = ?').run(name)
       const ins = db.prepare('INSERT INTO plan_steps(plan_name, seq, title, status, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-      args.steps.forEach((st, idx) => {
-        const title = typeof st === 'string' ? st : String(st?.title || `Step ${idx + 1}`)
-        ins.run(name, idx + 1, title.slice(0, 240), 'pending', '', now)
-      })
+      list.forEach((st, idx) => ins.run(name, idx + 1, titleOf(st).slice(0, 240), st?.status ? state(st.status) : 'pending', String(st?.notes || '').slice(0, 1000), now))
     }
     return { plan: name, steps: db.prepare('SELECT id, seq, title, status, notes FROM plan_steps WHERE plan_name = ? ORDER BY seq').all(name) }
   }
   if (op === 'update_step') {
-    const name = String(args.plan || args.name || '').trim()
-    const seq = Number(args.step || args.seq || 0)
-    const status = String(args.status || 'done').trim().toLowerCase()
-    if (!name || !seq) return { error: 'plan and step (1-based sequence) are required.' }
+    const name = named || latest()
+    const status = state(args.status)
+    const steps = db.prepare('SELECT seq, title FROM plan_steps WHERE plan_name = ? ORDER BY seq').all(name)
+    if (!steps.length) return { error: `${named ? `Plan "${named}" was not found or has no steps.` : 'No plan was named.'} Nothing was changed.${have()}` }
+    // A step is named by its number or by its words.
+    const said = String(first(args, 'step', 'seq', 'step_number', 'number', 'id', 'step_id', 'index', 'task', 'title') ?? '').trim(), low = said.toLowerCase()
+    const near = steps.filter((s) => s.title.toLowerCase().includes(low)), number = Number(/^(?:step|task|#|no\.?)?\s*(\d+)$/i.exec(said)?.[1] || 0)
+    const seq = number || steps.find((s) => s.title.toLowerCase() === low)?.seq || (low && near.length === 1 ? near[0].seq : 0)
+    if (!steps.some((s) => s.seq === seq)) return { error: `${said ? `"${said}" is no step of plan "${name}"` : 'No step was named'}, so nothing was changed. Give step as one of: ${steps.map((s) => `${s.seq} ${s.title.slice(0, 60)}`).join('; ')}.` }
     const info = db
       .prepare('UPDATE plan_steps SET status = ?, notes = COALESCE(?, notes), updated_at = ? WHERE plan_name = ? AND seq = ?')
       .run(status, args.notes !== undefined ? String(args.notes).slice(0, 1000) : null, now, name, seq)
@@ -80,22 +100,22 @@ function planTracker(args = {}, customPath) {
     return { updated: info.changes > 0, plan: name, seq, status }
   }
   if (op === 'add_step') {
-    const name = String(args.plan || args.name || '').trim()
-    const title = String(args.title || '').trim()
-    if (!name || !title) return { error: 'plan and title are required.' }
-    if (!db.prepare('SELECT 1 FROM plans WHERE name = ?').get(name)) return { error: `Plan "${name}" not found. Create it first.` }
+    const name = named || latest()
+    const one = titleOf(first(args, 'title', 'task', 'text', 'content') ?? (Number.isFinite(Number(args.step)) ? '' : args.step)), list = one ? [one] : stepsOf(first(args, 'steps', 'tasks', 'items')).map(titleOf)
+    if (!list.length) return { error: 'Give the new step as title. Nothing was added.' }
+    if (!name || !db.prepare('SELECT 1 FROM plans WHERE name = ?').get(name)) return { error: `Plan "${name}" not found, so nothing was added.${have()}` }
     const maxRow = db.prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM plan_steps WHERE plan_name = ?').get(name)
     const seq = Number(maxRow?.m || 0) + 1
-    db.prepare('INSERT INTO plan_steps(plan_name, seq, title, status, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-      name, seq, title.slice(0, 240), 'pending', String(args.notes || '').slice(0, 1000), now,
-    )
-    return { added: true, plan: name, seq, title }
+    const ins = db.prepare('INSERT INTO plan_steps(plan_name, seq, title, status, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+    list.forEach((title, i) => ins.run(name, seq + i, title.slice(0, 240), args.status ? state(args.status) : 'pending', String(args.notes || '').slice(0, 1000), now))
+    db.prepare('UPDATE plans SET updated_at = ? WHERE name = ?').run(now, name)
+    return { added: true, plan: name, seq, title: list[0], ...(list.length > 1 && { count: list.length }) }
   }
   if (op === 'list' || op === 'summary') {
-    const name = String(args.plan || args.name || '').trim()
+    const name = named || (op === 'summary' ? String(args.title || '').trim() || latest() : '')
     if (name) {
       const p = db.prepare('SELECT * FROM plans WHERE name = ?').get(name)
-      if (!p) return { error: `Plan "${name}" not found.` }
+      if (!p) return { error: `Plan "${name}" not found.${have()}` }
       const steps = db.prepare('SELECT seq, title, status, notes FROM plan_steps WHERE plan_name = ? ORDER BY seq').all(name)
       return { ...p, total: steps.length, done: steps.filter((s) => s.status === 'done').length, steps }
     }
@@ -201,7 +221,18 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   }
   const base = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
   const payload = { ...args, action }
-  if (!payload.file && args.file_path) payload.file = args.file_path
+  // The source and the result under the names that models give them. "path" is the result when a source is there already.
+  if (/^(?:sql_query|extract_doc|convert_doc)$/.test(action)) {
+    if (action === 'convert_doc' && !first(args, 'outputPath', 'output')) {
+      const to = first(args, 'output_path', 'outputFile', 'output_file', 'out', 'destination', 'dest', 'destinationPath', 'target', 'targetPath', 'saveAs', 'save_as') ?? (first(args, 'file', 'files', 'file_path', 'inputPath', 'input', 'source', 'sourcePath') ? args.path : undefined)
+      if (to) payload.outputPath = String(to)
+    }
+    if (!payload.file && !(Array.isArray(args.files) ? args.files.length : args.files)) {
+      const from = first(args, 'file_path', 'filePath', 'sourcePath', 'source_path', 'source', 'inputPath', 'input_path', 'input', 'inputFile', 'input_file', 'filename', 'fileName', 'document', 'path')
+      if (from && from !== payload.outputPath) payload.file = from
+    }
+    if (action !== 'sql_query' && !payload.file && !(Array.isArray(payload.files) ? payload.files.length : payload.files)) return { error: `${action} needs the document. Give its path as file. Nothing was ${action === 'convert_doc' ? 'written' : 'read'}.` }
+  } else if (!payload.file && args.file_path) payload.file = args.file_path
   if (action === 'convert_doc') {
     const many = several(payload.files ?? payload.file ?? payload.inputPath ?? payload.input, base)
     if (many.error) return many
