@@ -269,7 +269,7 @@ def lost(old, new):
         said.append(f"{charts - shown} chart")
     if not said:
         return ""
-    return f" (LOST {' and '.join(said)}. pandas writes a new workbook. To change an existing one: wb = openpyxl.load_workbook(path), set the cells, wb.save(path). The old file is in workspace_undo.)"
+    return f" (LOST {' and '.join(said)}. The file on disk no longer has them, so do not go on with it. Start again from the kept original: wb = openpyxl.load_workbook(open(r'{old}', 'rb')), set only the cells that change, then wb.save(path). pandas cannot change a workbook, it writes a new one.)"
 
 
 _TRIED, _AMOUNTS, _PLACES = {}, {}, {}

@@ -52,8 +52,9 @@ function book(file) {
   if (!z) return null
   const sheets = [...z.read('xl/workbook.xml').matchAll(/<sheet\b[^>]*\bname="([^"]*)"/g)].map((m) => m[1])
   let formulas = 0, rows = 0
+  const charts = z.names.filter((n) => /charts\/chart\d*\.xml$/.test(n)).length
   for (const n of z.names) if (/^xl\/worksheets\/[^/]+\.xml$/.test(n)) { const x = z.read(n); formulas += (x.match(/<f[\s>/]/g) || []).length; rows += (x.match(/<row\b/g) || []).length }
-  return { sheets, formulas, rows }
+  return { sheets, formulas, rows, charts }
 }
 // A request that wants totals, and a workbook that adds up nothing.
 const TOTALS = /\b(?:(?:sub|grand )?totals?|sums?|add(?:s|ed)? (?:it|them|everything|all)?\s*up)\b/i, ADDED = /\b(?:(?:sub)?totals?|sums?|overall|altogether|combined|all together|balance)\b/i
@@ -386,12 +387,17 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'xlsx' && info.size < 3e6) out.push(...missummed(file))
     const single = onePage(file, ext, part)
     if (single) out.push(single)
-    if (ext === 'xlsx' && twin) {
+    if (/^xls[xm]$/.test(ext) && twin) {
       const was = book(twin), now = book(file)
       if (was && now) {
-        const gone = was.sheets.filter((s) => !now.sheets.includes(s))
-        if (gone.length) out.push(`lost the sheet ${few(gone, 4)}`)
-        if (now.formulas < was.formulas) out.push(`has ${now.formulas || 'no'} formulas, the original has ${was.formulas}`)
+        const gone = was.sheets.filter((s) => !now.sheets.includes(s)), kept = /\.bak$/i.test(twin), less = []
+        // What the person wants to have taken out is no loss.
+        const wanted = (what) => new RegExp(`\\b(?:delete|remove|drop|without|get rid of|take out|clear|merge|combine|rename|replace)\\b[^.\\n]{0,80}\\b(?:${what})`, 'i').test(asked)
+        if (gone.length && !(kept && wanted('sheets?|tabs?'))) less.push(`lost the sheet ${few(gone, 4)}`)
+        if (now.formulas < was.formulas && !(kept && (wanted('formulas?|sheets?|tabs?') || (now.formulas && wanted('rows?|columns?|duplicates?|entr(?:y|ies)|lines?')) || /\b(?:values only|as (?:plain )?values|formulas? (?:to|into|with) (?:plain |fixed )?values)\b/i.test(asked)))) less.push(`has ${now.formulas || 'no'} formulas, the original has ${was.formulas}`)
+        if (now.charts < was.charts && !(kept && wanted('charts?|graphs?|diagrams?|sheets?|tabs?'))) less.push(`has ${now.charts || 'no'} chart${now.charts === 1 ? '' : 's'}, the original has ${was.charts}`)
+        if (kept && less.length) less[less.length - 1] += `. Before this job it was complete, and the file on disk cannot give that back. Start again from the kept original in one script: wb = openpyxl.load_workbook(open(r"${twin}", "rb")), make every change of the request there, then wb.save to ${path.basename(file)}`
+        out.unshift(...less)
       }
     }
   } catch {}
@@ -414,7 +420,9 @@ function named(text, folder) {
   }
   return [...out]
 }
-const twin = (file, text, folder) => named(text, folder).find((x) => base(x) === base(file) && path.resolve(x) !== path.resolve(file)) || ''
+// "since" is when the job began. A workbook that was changed in its place is compared with what it was then,
+// not with the last step, which may already have broken it.
+const twin = (file, text, folder, since) => named(text, folder).find((x) => base(x) === base(file) && path.resolve(x) !== path.resolve(file)) || (since && /\.xls[xm]$/i.test(file) ? require('./local-tools.cjs').keptBefore(file, since) : '')
 function rows(file) {
   const ext = path.extname(file).toLowerCase()
   if (/^\.(?:db|sqlite3?|parquet|gz)$/.test(ext)) return Infinity

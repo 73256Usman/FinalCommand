@@ -200,7 +200,25 @@ p.save("deck.pptx"); print(fc_seen.inside("deck.pptx"))`
   const said = require('node:child_process').execFileSync(path.join(root, 'runtime/python/python.exe'), ['run.py'], { cwd: at('slides'), encoding: 'utf8' })
   ok(/NOTHING but a title on slide 3, 5\)/.test(said), said)
 }
-const all = { slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+// A workbook that is changed in its place is compared with what it was before the job, not before the last step.
+async function workbooks() {
+  const wrong = app('defects.cjs'), local = app('local-tools.cjs')
+  py('import openpyxl\nfrom openpyxl.chart import BarChart, Reference\nw=openpyxl.Workbook(); s=w.active; s.title="Sum"; s.append(["Part","Cost"]); s["A2"]="Steel"; s["B2"]="=Data!B4"; d=w.create_sheet("Data"); [d.append(r) for r in (["Item","Cost"],["a",1],["b",2],["Total","=SUM(B2:B3)"])]; c=BarChart(); c.add_data(Reference(s,min_col=2,min_row=1,max_row=2)); s.add_chart(c,"D2"); w.save("tower.xlsx")')
+  const since = Date.now(), old = at('first.bak'), last = at('second.bak'); fs.copyFileSync(at('tower.xlsx'), old)
+  py('import pandas as pd\nb=pd.read_excel("tower.xlsx",sheet_name=None)\nwith pd.ExcelWriter("tower.xlsx") as x:\n  [f.to_excel(x,sheet_name=n,index=False) for n,f in b.items()]'); fs.copyFileSync(at('tower.xlsx'), last)
+  const look = (asked, twin = old) => wrong.defects(at('tower.xlsx'), { twin, asked }).join('; ')
+  ok(/no formulas, the original has 2/.test(look('change the cost of a to 5')) && /no charts, the original has 1/.test(look('change the cost of a to 5')) && look('change it').includes(old), look('change the cost of a to 5'))
+  ok(!/formulas/.test(look('replace all formulas with values and remove the chart')) && !/chart/.test(look('replace all formulas with values and remove the chart')), 'wanted')
+  // Starting again from the kept file works as the note says, chart included.
+  py(`import openpyxl\nw=openpyxl.load_workbook(open(r"${old}","rb")); w["Data"]["B2"]=5; w.save("tower.xlsx")`); ok(!look('change it'), look('change it'))
+  const was = local.keptBefore; try { local.keptBefore = (f, t) => (t === since && f === at('tower.xlsx') ? old : ''); ok(wrong.twin(at('tower.xlsx'), 'update tower.xlsx in place', dir, since) === old && !wrong.twin(at('tower.xlsx'), 'x', dir), 'since the job began') } finally { local.keptBefore = was }
+  const home = process.env.DSH_HOME; process.env.DSH_HOME = at('home')
+  try {
+    for (const [i, t] of [-60000, 1000, 5000].entries()) { put(`home/temp/undo/commands/${i}.bak`, 'x'); fs.appendFileSync(at('home/temp/undo/commands/list.jsonl'), JSON.stringify({ ts: new Date(since + t).toISOString(), file: at('tower.xlsx'), backupFile: at(`home/temp/undo/commands/${i}.bak`), existed: true }) + '\n') }
+    ok(path.basename(local.keptBefore(at('tower.xlsx'), since)) === '1.bak' && !local.keptBefore(at('other.xlsx'), since), 'the oldest copy of this job')
+  } finally { if (home === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = home }
+}
+const all = { workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }

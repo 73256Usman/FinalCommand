@@ -394,7 +394,8 @@ function annotate(messages, turn, folder) {
     if (f && !bad && folder && turn && !notes.has(m.tool_call_id)) {
       const wrong = require('./defects.cjs'), cover = require('./coverage.cjs')
       for (const file of results(f.name, input, said, folder).filter((x) => !/^\.\.|:/.test(path.relative(folder, x))).slice(0, 8)) {
-        const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder), asked: whole(), part: partOf(file) }
+        const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder, turn.at), asked: whole(), part: partOf(file) }
+        if (/\.bak$/i.test(given.twin)) (turn.redone ??= new Map()).set(file, { twin: given.twin, asked: given.asked })
         // Most people never name the file they want. What this job made is checked at the end all the same.
         try { if (!SOURCE.test(file) && require('node:fs').statSync(file).birthtimeMs >= (turn.at || Infinity) - 1000) (given.fresh = true), (given.folder = folder), (turn.made ??= new Map()).set(file, given) } catch {}
         const found = wrong.defects(file, given)

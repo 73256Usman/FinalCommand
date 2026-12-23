@@ -134,7 +134,7 @@ function still(ask, folder, turn, said) {
     const file = require('./file-place.cjs').place(folder, f, turn.at)
     if (!fs.existsSync(file) || !written(file, turn.at)) continue
     const about = require('./long-check.cjs').about(whole, f).join('\n')
-    const bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder), asked: whole })
+    const bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder, turn.at), asked: whole })
     const typed = require('./step-notes.cjs').typedNumbers(file, turn)
     if (typed.length) bad.push(`holds ${typed.length > 1 ? 'numbers that were' : 'a number that was'} not calculated or found in a source: ${wrong.few(typed, 5)}`)
     if (bad.length) out.push(`${f} ${bad.join(', and ')}`)
@@ -148,7 +148,7 @@ function still(ask, folder, turn, said) {
 }
 // Files this job made that still have a fault, also when the request never named them.
 function faulty(turn, folder) {
-  return [...(turn?.made || [])].slice(-20).filter(([file]) => fs.existsSync(file) && !path.relative(folder, file).startsWith('..')).map(([file, given]) => [file, require('./defects.cjs').defects(file, given)]).filter((x) => x[1].length)
+  return [...new Map([...(turn?.redone || []), ...(turn?.made || [])])].slice(-20).filter(([file]) => fs.existsSync(file) && !path.relative(folder, file).startsWith('..')).map(([file, given]) => [file, require('./defects.cjs').defects(file, given)]).filter((x) => x[1].length)
 }
 function written(file, since) {
   try {
@@ -209,9 +209,9 @@ function question(messages, folder, turn, said = '') {
   }
   // A script changed a file that the request does not name. The app has read what stands there now, and it does the sums itself.
   const now = facts.filter((f) => /^changed .*\d rows?: /.test(f)).slice(-3)
-  if (!changed.size && (now.length || turn.made?.size) && !failed && !ADVICE.test(ask) && !turn.defectsAsked) {
+  if (!changed.size && (now.length || turn.made?.size || turn.redone?.size) && !failed && !ADVICE.test(ask) && !turn.defectsAsked) {
     const files = [...new Set(now.map((f) => /^changed (.+?\.(?:xlsx|csv|tsv|json)) \(/.exec(f)?.[1]).filter(Boolean))]
-    const wrong = files.map((f) => [f, require('./defects.cjs').defects(path.resolve(folder, f), { about: ask })]).filter((x) => x[1].length)
+    const wrong = files.map((f) => [f, require('./defects.cjs').defects(path.resolve(folder, f), { about: ask, twin: require('./defects.cjs').twin(path.resolve(folder, f), ask, folder, turn.at) })]).filter((x) => x[1].length)
     for (const [file, list] of faulty(turn, folder)) if (!files.some((f) => path.resolve(folder, f) === file)) wrong.push([path.relative(folder, file).replaceAll('\\', '/'), list])
     if (wrong.length) {
       turn.defectsAsked = true
