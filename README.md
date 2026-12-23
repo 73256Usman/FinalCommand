@@ -5,7 +5,17 @@
 
 # FinalCommand
 
-**Your own AI, on your own Windows PC.** Ask for something in plain words and FinalCommand does the work: it reads your documents, makes real files, builds small apps and looks things up on the web. The part that thinks runs on your computer, so there is no account and no monthly limit.
+**A harness that turns a local AI model into something that gets real work done.**
+
+FinalCommand is not an AI model. A model on its own can only write text. FinalCommand is everything around it: the tools, the files, the browser, the memory and the checks. You plug in the model you like and swap it whenever you want. Both run on your own Windows PC, so there is no account and no monthly limit.
+
+## Why it exists
+
+Many AI tools depend on big online models, so your files leave your PC. Others run locally but expect you to put the pieces together yourself. FinalCommand brings three things together:
+
+- **Plug and play.** One line installs everything. It looks at your PC, suggests a model that suits it and sets it up.
+- **Your data stays with you.** The model, your files and your chats are on your PC. Something leaves it only when you use the web or a service you connected yourself.
+- **It helps small models do more.** It gives them the right tools, checks much of what they make and sends them back to fix what went wrong.
 
 ## What it does well
 
@@ -15,9 +25,19 @@
 - **Looks things up.** For questions about today it searches the web and shows where the answer came from.
 - **Changes nothing behind your back.** It asks before it changes or deletes a file. You can see every change afterwards and undo it with one click.
 - **Remembers you.** Say "remember that I like short answers" and every chat knows it. You can read and delete what it remembers.
-- **Fits your PC.** It looks at your computer, suggests a model that suits it and sets everything up. A strong graphics card makes it fast, but it also runs without one.
+- **Fits your PC.** A strong graphics card makes it fast, but it also runs without one.
 - **Works without internet.** Once a model is on your PC, chatting and working with files needs no connection.
 - **Fits in one folder.** Put it on a fast USB drive and use it on another Windows PC.
+
+## Where it is going
+
+The vision is a harness that security teams can run on their own machines, so logs and evidence never have to go to an online AI. It is meant for the people in a security operations center (SOC), who go through alerts all day.
+
+The goal is to work next to the tools a team already has, such as Splunk and other SIEM and EDR products. It would read an alert, collect what belongs to it, explain what happened, build the timeline, suggest the next step and draft the report. A person decides before anything is blocked or shut off.
+
+**This is a work in progress.** Today FinalCommand has basic tools that look at suspicious files, saved network traffic, open connections and risky code. It does not connect to a SIEM or EDR product yet, and it does not replace one.
+
+Everyday work stays part of it: documents, spreadsheets, research and small apps.
 
 ## Install
 
