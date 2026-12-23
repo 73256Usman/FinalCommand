@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="docs/media/trailer.webp" width="100%" alt="FinalCommand makes a budget spreadsheet, answers a question about a rental contract, builds a to-do page and looks up opening hours.">
+</p>
+<p align="center"><sub>Real recordings of the app. The waiting is shortened.</sub></p>
+
 # FinalCommand
 
 **Your own AI, on your own Windows PC.** Ask for something in plain words and FinalCommand does the work: it reads your documents, makes real files, builds small apps and looks things up on the web. The part that thinks runs on your computer, so there is no account and no monthly limit.

@@ -8,7 +8,7 @@ const DO = {
     clone: 'Download this repository?', stage: 'Mark the changes for the next commit?', commit: 'Commit the changes?', pull: 'Fetch the newest version into this folder?', push: 'Push the commits to the server?',
     pr_create: 'Open this pull request?', issue_create: 'Open this issue?',
   },
-  doc_analytics: { sql_query: 'Run this query on the data?', extract_doc: 'Read this document?', convert_doc: 'Convert this document?', build_spreadsheet: 'Create this workbook?', build_slides: 'Create these slides?' },
+  doc_analytics: { sql_query: 'Run this query on the data?', extract_doc: 'Read this document?', convert_doc: 'Convert this document?', build_spreadsheet: 'Create this spreadsheet?', build_slides: 'Create these slides?' },
   research_web: { fetch_url: 'Open this web page?', github_api: 'Look this up on GitHub?', web_search: 'Search the web?' },
   desktop_ide: { open_vscode: 'Open VS Code?', open_cursor: 'Open Cursor?', open_terminal: 'Open a terminal window?', open_folder: 'Open the folder in Explorer?' },
   workspace_undo: { undo_last: 'Undo the last changes?', undo_file: 'Undo the changes to this file?' },
@@ -28,10 +28,36 @@ const label = (key) => {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 const own = (o, k) => (o && Object.hasOwn(o, k) ? o[k] : undefined)
-function show(value) {
+const flat = (x) => x === null || x === undefined || typeof x !== 'object'
+const cell = (x) => (x === null || x === undefined ? '' : typeof x === 'boolean' ? (x ? 'yes' : 'no') : plain(x, Infinity))
+const row = (list) => list.map(cell).join(' | ')
+const inside = (text) => text.replace(/^(?=.)/gm, '  ')
+// Tables become rows, lists and settings become lines. Nobody should have to read brackets to say yes or no.
+function show(value, deep = 0) {
   if (typeof value === 'boolean') return value ? 'yes' : 'no'
-  if (Array.isArray(value) && value.every((x) => typeof x !== 'object')) return value.join(', ')
-  return typeof value === 'object' && value ? JSON.stringify(value) : String(value)
+  if (flat(value)) return String(value ?? '')
+  if (deep > 5) return JSON.stringify(value)
+  if (!Object.keys(value).length) return 'none'
+  if (!Array.isArray(value)) {
+    const list = Object.entries(value).filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => [k, show(v, deep + 1), v])
+    // Column names that the table below repeats as its first row are said once.
+    return list.filter(([, text, v]) => flat(v) || !list.some(([, other]) => other.startsWith(text + '\n'))).map(([k, text, v]) => pair(k, text, v)).join('\n')
+  }
+  if (value.every(flat)) return value.map(cell).join(deep ? ' | ' : ', ')
+  if (value.every((x) => Array.isArray(x) && x.every(flat))) return value.map(row).join('\n')
+  if (value.length > 1 && value.every((x) => !flat(x) && !Array.isArray(x) && Object.values(x).every(flat))) {
+    const keys = [...new Set(value.flatMap(Object.keys))]
+    return [row(keys), ...value.map((x) => row(keys.map((k) => own(x, k))))].join('\n')
+  }
+  return value.map((x) => show(x, deep + 1)).join('\n\n')
+}
+function pair(key, text, value) {
+  return !flat(value) && text.includes('\n') ? `${label(key)}:\n${inside(text)}` : `${label(key)}: ${text}`
+}
+// Some models send the tables and slides as text.
+const opened = (key, value) => {
+  if (!/^(?:sheets|slides)$/.test(key) || typeof value !== 'string') return value
+  try { return JSON.parse(value) } catch { return value }
 }
 function words(name, args) {
   const action = String(args.action ?? '').trim(), known = own(own(DO, name), action.toLowerCase()) || own(ONE, name)
@@ -41,7 +67,10 @@ function words(name, args) {
   const lines = Object.entries(args)
     .filter(([key, value]) => value !== undefined && value !== null && value !== '' && !(key === 'action' && known))
     // Further lines of a value stand further in, so they never look like a line of the question itself.
-    .map(([key, value]) => `${label(key)}: ${plain(show(value), 800, true).replace(/\n/g, '\n    ')}`)
+    .map(([key, value]) => {
+      const v = opened(key, value), text = plain(show(v), 800, true)
+      return `${label(key)}:${!flat(v) && text.includes('\n') ? '\n    ' : ' '}${text.replace(/\n/g, '\n    ')}`
+    })
   return [title, plain(lines.join('\n'), 4000, true)]
 }
 module.exports = { words, plain }

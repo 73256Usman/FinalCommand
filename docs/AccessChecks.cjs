@@ -107,6 +107,10 @@ async function askMode({ world, call }) {
     ['repo_map', { path: 'C:\\Windows' }, 'Windows'],
     ['write', { file_path: 'a.txt', content: 'x' }, 'a.txt'],
     ['connector_added_later', { note: 'hello' }, 'hello'],
+    ['connector_added_later', { note: 'n', to: ['a@b.c', 'd@e.f'], options: { draft: false, tags: ['x', 'y'] }, list: [] }, 'To: a@b.c, d@e.f\nOptions:\n    Draft: no\n    Tags: x | y\nList: none'],
+    ['connector_added_later', { note: 'n', items: [{ part: 'Pen', price: 2 }, { part: 'Ink', price: null, note: 'blue\nFile: other' }] }, 'Items:\n    part | price | note\n    Pen | 2 | \n    Ink |  | blue File: other'],
+    ['connector_added_later', { note: 'n', mix: [1, { a: { b: [[1, 2], [3, 4]] } }] }, 'Mix:\n    1\n    \n    A:\n      B:\n        1 | 2\n        3 | 4'],
+    ['doc_analytics', { action: 'build_spreadsheet', outputPath: 'b.xlsx', sheets: [{ name: 'Costs', headers: ['Month', 'Rent'], rows: [{ Month: 'May', Rent: 9 }, { Month: 'June', Rent: 8 }] }] }, 'Name: Costs\n    Rows:\n      Month | Rent\n      May | 9\n      June | 8'],
   ]
   for (const [name, args, shown] of risky) {
     const label = name + ' ' + JSON.stringify(args)
@@ -152,6 +156,8 @@ async function askMode({ world, call }) {
   check(!access.needsReview({ name: 'mcp__lab__sha256', arguments: {} }), 'The bundled text lab needs no review')
   const long = await call('run_python', { code: 'import subprocess  # ' + 'a'.repeat(5000) + 'HIDDEN' })
   check(/more characters\)/.test(long.reason), 'A shortened prompt says that it is shortened')
+  const text = require('../app/ask-words.cjs').words('doc_analytics', { action: 'build_spreadsheet', sheets: '[{"name":"Costs","headers":["Month","Rent"],"rows":[["May",9],["June",8]]}]' })[1]
+  check(text === 'Sheets:\n    Name: Costs\n    Headers: Month | Rent\n    Rows:\n      May | 9\n      June | 8', 'Tables sent as text are shown as tables too: ' + text)
   const spoof = await call('run_python', { code: 'x\u202e\nrm' })
   check(!/[\u202e]/.test(spoof.reason), 'Direction characters cannot disguise a prompt')
   world.answer = 'allowed-once'
