@@ -125,5 +125,13 @@ async function main() {
   let got = ''; for await (const c of dashes.guard(wire, [ask])) got += c
   assert.equal([...got.matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta?.content || '').join(''), whole)
   pass('long dashes leave the prose and stay in code and quotes')
+
+  // From one value to the next the dash means "to". Between two thoughts it is a pause.
+  for (const [said, reads] of [['- **Weekdays:** 9:00 a.m. – 6:00 p.m.', '- **Weekdays:** 9:00 a.m. to 6:00 p.m.'], ['**9am** — **noon**', '**9am** to **noon**'], ['Costs $5 – $10 per head', 'Costs $5 to $10 per head'], ['Rent is 900 € – 1200 €', 'Rent is 900 € to 1200 €'], ['about 10% – 20% more', 'about 10% to 20% more'], ['Monday – Friday: closed', 'Monday to Friday: closed'], ['March 3 – April 5, 2027', 'March 3 to April 5, 2027'],
+    ['It costs $5 — 3 people came', 'It costs $5, 3 people came'], ['We met in May — June was too hot', 'We met in May, June was too hot'], ['It took 5 min — 3 of them wasted', 'It took 5 min, 3 of them wasted']]) {
+    assert.equal(dashes.clean(said, ''), reads)
+    const c = dashes.cleaner(''); assert.equal([...said].map((x) => c.push(x)).join('') + c.end(), reads)
+  }
+  pass('a dash between two times, prices, days or months reads as "to"')
 }
 main().then(() => console.log('DefectChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch {} })
