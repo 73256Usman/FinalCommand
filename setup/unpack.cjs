@@ -6,7 +6,7 @@ const BIG = 16 * 1024 * 1024
 
 // A name inside a package may only lead into the folder it is unpacked to.
 function clean(name) {
-  const n = name.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')
+  const n = name.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/(?:\.?\/)+/g, '/')
   if (!n || n.startsWith('/') || /[:\0<>"|?*]/.test(n) || n.split('/').some((x) => x === '..' || /[. ]$/.test(x))) throw Error('The package holds an unusable name: ' + name.slice(0, 80))
   return n
 }
@@ -107,23 +107,23 @@ function* tar(b) {
     if (kind === '0' || kind === '7') yield { name, data: b.subarray(at, at + size) }
   }
 }
-// The first folder in the package is only a wrapper.
-async function untar(file, place) {
+// The first folder in a package of npm is only a wrapper.
+async function untar(file, place, tell, skip = 1) {
   const all = [...tar(zlib.gunzipSync(await fs.promises.readFile(file), { maxOutputLength: 2 ** 30 }))], out = []
   await each(all, 16, async (e) => {
-    const name = clean(e.name).split('/').slice(1).join('/'), to = name && place(name)
+    const name = clean(e.name).split('/').slice(skip).join('/'), to = name && place(name)
     if (!to) return
     await save(to, e.data)
     out.push([to, e.data.length])
   })
   return out
 }
-// Where the pieces of a Python package belong.
-function wheel(dir, base) {
+// Where the pieces of a Python package belong. Its programs are only kept if the list asks for them.
+function wheel(dir, base, exe) {
   return (name) => {
     const m = /^[^/]+\.data\/(purelib|platlib|data|scripts|headers)\/(.+)$/.exec(name)
     if (!m) return path.join(dir, name)
-    return /lib$/.test(m[1]) ? path.join(dir, m[2]) : m[1] === 'data' ? path.join(base, m[2]) : ''
+    return /lib$/.test(m[1]) ? path.join(dir, m[2]) : m[1] === 'data' ? path.join(base, m[2]) : exe && /\.exe$/.test(m[2]) ? path.join(base, m[2]) : ''
   }
 }
 module.exports = { unzip, untar, wheel, clean, patient, folder, forget: () => made.clear(), each }

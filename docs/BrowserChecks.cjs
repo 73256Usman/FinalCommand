@@ -5,7 +5,9 @@ const fs = require('node:fs'), path = require('node:path'), { spawn } = require(
 const root = path.resolve(process.env.FINALCOMMAND_ROOT || path.join(__dirname, '..'))
 const PARTS = 4
 let from = path.join(root, 'runtime', 'desktop')
-if (process.platform !== 'win32' || !fs.existsSync(path.join(from, 'electron.exe'))) {
+// A new installation only has the window program under the name of the app. The copy never opens the app itself.
+const main = ['electron.exe', 'FinalCommand.Desktop.exe'].find((n) => fs.existsSync(path.join(from, n)))
+if (process.platform !== 'win32' || !main) {
   console.log('Skipped: the window program is not here.')
   process.exit(0)
 }
@@ -18,8 +20,8 @@ const copy = fs.mkdtempSync(path.join(logs, 'browser-check-'))
 function link(a, b) {
   fs.mkdirSync(b, { recursive: true })
   for (const e of fs.readdirSync(a, { withFileTypes: true })) {
-    if (e.name === 'app' || e.name === 'debug.log') continue
-    const x = path.join(a, e.name), y = path.join(b, e.name)
+    if (e.name === 'app' || e.name === 'debug.log' || (/\.exe$/.test(e.name) && e.name !== main)) continue
+    const x = path.join(a, e.name), y = path.join(b, e.name === main ? 'electron.exe' : e.name)
     if (e.isDirectory()) link(x, y)
     else try { fs.linkSync(x, y) } catch { fs.copyFileSync(x, y) }
   }

@@ -97,11 +97,11 @@ $work = {
     if ($proxy) { $i.EnvironmentVariables['NODE_USE_ENV_PROXY'] = '1'; $i.EnvironmentVariables['HTTPS_PROXY'] = $gate.AbsoluteUri; $i.EnvironmentVariables['NO_PROXY'] = 'localhost,127.0.0.1' }
     $i.EnvironmentVariables['FC_SETUP'] = (@{ root = $root; cards = $c.cards; mirror = $c.mirror; proxy = [bool]$proxy } | ConvertTo-Json -Compress)
     $p = $c.process = [Diagnostics.Process]::Start($i)
-    $err = $p.StandardError.ReadToEndAsync(); $told = $false
+    $err = $p.StandardError.ReadToEndAsync(); $told = $false; $missed = @()
     while ($null -ne ($line = $p.StandardOutput.ReadLine())) {
       try { $o = $line | ConvertFrom-Json } catch { continue }
       if ($o.e -eq 'problem') { $told = $true }
-      if ($o.e -ne 'done') { $c.queue.Enqueue($o) }
+      if ($o.e -eq 'done') { $missed = @($o.missed) } else { $c.queue.Enqueue($o) }
     }
     $p.WaitForExit()
     if ($c.stop) { return }
@@ -127,12 +127,12 @@ $work = {
       foreach ($n in 'NoModify', 'NoRepair') { [void](New-ItemProperty -Path $k -Name $n -Value 1 -PropertyType DWord -Force) }
     }
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    Say @{ e = 'done' }
+    Say @{ e = 'done'; missed = ($missed -join ' and ') }
   } catch {
     $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }
     $w = $x.Message.Split('|')
     if ($w.Count -eq 2) { Say @{ e = 'problem'; why = $w[0]; help = $w[1]; detail = '' } }
-    else { Say @{ e = 'problem'; why = 'Something unexpected stopped the setup.'; help = 'Try again. The details show the exact message.'; detail = "$($x.Message) $($_.InvocationInfo.PositionMessage)" } }
+    else { Say @{ e = 'problem'; why = 'Something unexpected stopped the setup.'; help = 'Please try again. It goes on where it stopped.'; detail = "$($x.Message) $($_.InvocationInfo.PositionMessage)" } }
   }
 }
 
@@ -156,7 +156,7 @@ $places = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.Driv
   [pscustomobject]@{ dir = $dir; name = "$label ($($_.Name.Substring(0, 2)))"; free = $_.AvailableFreeSpace; own = $own; here = (Test-Path -LiteralPath (Join-Path $dir 'setup\installed.json')); begun = (Test-Path -LiteralPath (Join-Path $dir '.setup')) }
 })
 if ($env:FC_FOLDER) { $places = @([pscustomobject]@{ dir = $env:FC_FOLDER; name = 'Your folder'; free = ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:FC_FOLDER))).AvailableFreeSpace; own = $false; here = (Test-Path -LiteralPath (Join-Path $env:FC_FOLDER 'setup\installed.json')); begun = $false }) }
-$pick = @($places | Where-Object here) + @($places | Where-Object begun) + @($places | Where-Object { $_.own -and $_.free -gt 9e9 }) + @($places | Sort-Object free -Descending) | Select-Object -First 1
+$pick = @($places | Where-Object here) + @($places | Where-Object begun) + @($places | Where-Object { $_.own -and $_.free -gt 9.5e9 }) + @($places | Sort-Object free -Descending) | Select-Object -First 1
 $dot = '  ' + [char]0xB7 + '  '
 $nvidia = [bool](Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object Name -Match 'NVIDIA')
 function New-Work($place) {
@@ -185,7 +185,7 @@ function Start-Plain {
         'step' { Write-Host ("`r" + ' ' * 78 + "`r  " + $o.text) }
         'tick' { $n = "  {0,3:0}%  {1} of {2}  {3}/s" -f ($o.share * 100), (Get-Size $o.got), (Get-Size $o.total), (Get-Size $o.speed); if ($n -ne $line) { $line = $n; Write-Host ("`r" + $n.PadRight(78)) -NoNewline } }
         'problem' { Write-Host "`n`n  $($o.why)" -ForegroundColor Red; Write-Host "  $($o.help)"; if ($o.detail) { Write-Host "  $($o.detail)" -ForegroundColor DarkGray }; return }
-        'done' { Write-Host "`n`n  FinalCommand is ready. You find it in the start menu.`n"; return }
+        'done' { Write-Host "`n`n  FinalCommand is ready. You find it in the start menu.`n"; if ($o.missed) { Write-Host "  $($o.missed) could not be added because this PC or network blocks them. Everything else works.`n" }; return }
       }
     }
   } finally { Stop-Work $c }
@@ -265,9 +265,9 @@ $xaml = @'
               <Border.Effect><DropShadowEffect x:Name="glow" Color="White" ShadowDepth="0" BlurRadius="14" Opacity="0.7"/></Border.Effect>
             </Border>
           </Grid>
-          <Grid Grid.Row="2"><TextBlock x:Name="amount" Foreground="#97979C" FontSize="12.5"/><TextBlock x:Name="left" Foreground="#97979C" FontSize="12.5" HorizontalAlignment="Right"/></Grid>
+          <Grid Grid.Row="2"><TextBlock x:Name="amount" Foreground="#97979C" FontSize="12.5" Visibility="Hidden"/><TextBlock x:Name="left" Foreground="#97979C" FontSize="12.5" HorizontalAlignment="Right"/></Grid>
           <Grid Grid.Row="3" Margin="0,16,0,8">
-            <UniformGrid x:Name="list" Columns="2" VerticalAlignment="Top"/>
+            <UniformGrid x:Name="list" Columns="2" VerticalAlignment="Center" Margin="70,0,0,14"/>
             <Border x:Name="log" CornerRadius="10" Background="#111112" BorderBrush="#262629" BorderThickness="1" Opacity="0" Visibility="Collapsed" Padding="4,6">
               <ListBox x:Name="rows" Background="Transparent" BorderThickness="0" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" Foreground="#A9A9AE" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" Focusable="False">
                 <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Focusable" Value="False"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter Margin="8,2"/></ControlTemplate></Setter.Value></Setter></Style></ListBox.ItemContainerStyle>
@@ -287,8 +287,8 @@ $xaml = @'
         <Grid x:Name="bad" Grid.Row="1" Margin="0,24,0,0" Opacity="0" Visibility="Collapsed">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
           <StackPanel><TextBlock x:Name="why" Foreground="#E8646A" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center"/><TextBlock x:Name="help" Foreground="#C6C6CA" TextWrapping="Wrap" TextAlignment="Center" Margin="0,10,0,0" LineHeight="21"/></StackPanel>
-          <TextBox x:Name="exact" Grid.Row="1" Margin="0,18,0,14" IsReadOnly="True" TextWrapping="Wrap" Background="#111112" Foreground="#8E8E93" BorderBrush="#262629" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" Padding="10" VerticalScrollBarVisibility="Auto" Visibility="Collapsed"/>
-          <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center"><Button x:Name="again" Style="{StaticResource main}" Content="Try again" MinWidth="150"/><Button x:Name="quit" Style="{StaticResource plain}" Content="Close" Margin="10,0,0,0"/></StackPanel>
+          <StackPanel Grid.Row="1" VerticalAlignment="Center"><Button x:Name="again" Style="{StaticResource main}" Content="Try again" MinWidth="170" HorizontalAlignment="Center"/><Button x:Name="quit" Style="{StaticResource plain}" Content="Close" HorizontalAlignment="Center" Margin="0,8,0,0"/></StackPanel>
+          <Button x:Name="exact" Grid.Row="2" Style="{StaticResource plain}" Foreground="#77777C" FontSize="12" Content="Copy details for support" HorizontalAlignment="Center" Visibility="Collapsed"/>
         </Grid>
       </Grid>
     </Grid>
@@ -344,36 +344,42 @@ function Start-Window {
     }
     $s.go_.Content = if ($s.pick.here) { 'Update or repair' } elseif ($s.pick.begun) { 'Continue' } else { 'Install' }
     $all = !$s.pick.own -or $nvidia
-    $s.fine_.Text = if ($s.pick.here) { 'Your chats, projects and models stay as they are.' } else { "$(if ($all) { '2.6' } else { '1.8' }) GB to download. No administrator rights needed." }
+    $s.fine_.Text = if ($s.pick.here) { 'Your chats, projects and models stay as they are.' } else { "$(if ($all) { '2.8' } else { '2.0' }) GB to download." }
   }
-  # One line per part: a ring, a glowing dot while it is on its way, a tick at the end.
+  # The many parts behind a few plain lines: a ring, a glowing dot while it is on its way, a tick at the end.
+  $kinds = [ordered]@{ 'The app' = 'window', 'workspace'; 'AI engine' = 'cpu', 'vulkan', 'cuda', 'meaning'; 'Documents and pictures' = 'python', 'research', 'science', 'documents', 'letters', 'tools'; 'Web browser' = 'browser', 'film'; 'Voice' = 'speech'; 'Tools and connections' = @() }
   function Add-Part($p) {
-    $g = [Windows.Controls.Grid]::new(); $g.Margin = '0,0,18,0'; $g.Height = 22
-    $k = [Windows.Shapes.Path]::new(); $k.Width = 12; $k.Height = 12; $k.HorizontalAlignment = 'Left'; $k.StrokeThickness = 1.3; $k.Stroke = & $brush '#4A4A4E'; $k.Data = [Windows.Media.Geometry]::Parse('M6,2 A4,4 0 1 1 5.99,2 Z')
-    $t = [Windows.Controls.TextBlock]::new(); $t.Text = $p.name; $t.Margin = '22,0,58,0'; $t.VerticalAlignment = 'Center'; $t.FontSize = 12.5; $t.Foreground = $dim; $t.TextTrimming = 'CharacterEllipsis'
-    $n = [Windows.Controls.TextBlock]::new(); $n.Text = Get-Size $p.size; $n.HorizontalAlignment = 'Right'; $n.VerticalAlignment = 'Center'; $n.FontSize = 11.5; $n.Foreground = $dim
-    foreach ($x in $k, $t, $n) { [void]$g.Children.Add($x) }
-    $s.parts[$p.id] = @{ mark = $k; name = $t; size = $n; long = $p.size; phase = 'wait' }
-    $g.Opacity = 0; [void]$s.list_.Children.Add($g); Move-It $g $fade 1 380 (28 * $s.list_.Children.Count)
-    if ($p.done) { Set-Part $p.id 'done' 1 }
+    $kind = @($kinds.Keys | Where-Object { $p.id -in $kinds[$_] }) + 'Tools and connections' | Select-Object -First 1
+    $s.parts[$p.id] = @{ kind = $kind; phase = 'wait' }
+    if ($p.done) { $s.parts[$p.id].phase = 'done' }
   }
-  function Set-Part($id, $phase, $share) {
-    $x = $s.parts[$id]; if (!$x) { return }
-    if ($phase -eq 'load') { $x.size.Text = '{0:0}%' -f [Math]::Floor($share * 100) } elseif ($phase -eq 'open') { $x.size.Text = 'unpacking' }
-    if ($x.phase -eq $phase) { return }
-    $x.phase = $phase
-    if ($phase -eq 'done') {
-      $x.mark.BeginAnimation($fade, $null); $x.mark.Effect = $null; $x.mark.Fill = $null; $x.mark.Stroke = $good; $x.mark.StrokeThickness = 1.6
-      $x.mark.Data = [Windows.Media.Geometry]::Parse('M1.5,6.5 L4.8,9.6 L10.6,2.8'); $x.name.Foreground = $mid; $x.size.Foreground = $dim; $x.size.Text = Get-Size $x.long
-      Move-It $x.mark $fade 1 300 0 0
-    } elseif ($x.mark.Fill -eq $null) {
-      $x.name.Foreground = $ink; $x.size.Foreground = $mid; $x.mark.Fill = [Windows.Media.Brushes]::White; $x.mark.Stroke = $null; $x.mark.Data = [Windows.Media.Geometry]::Parse('M6,3 A3,3 0 1 1 5.99,3 Z')
-      $e = [Windows.Media.Effects.DropShadowEffect]::new(); $e.Color = 'White'; $e.ShadowDepth = 0; $e.BlurRadius = 10; $e.Opacity = 0.9; $x.mark.Effect = $e
-      if (!$calm) { $a = [Windows.Media.Animation.DoubleAnimation]::new(0.45, 1, [TimeSpan]::FromMilliseconds(850)); $a.AutoReverse = $true; $a.RepeatBehavior = 'Forever'; $x.mark.BeginAnimation($fade, $a) }
+  function Add-Kind($name) {
+    $g = [Windows.Controls.Grid]::new(); $g.Height = 40
+    $k = [Windows.Shapes.Path]::new(); $k.Width = 12; $k.Height = 12; $k.HorizontalAlignment = 'Left'; $k.StrokeThickness = 1.3; $k.Stroke = & $brush '#4A4A4E'; $k.Data = [Windows.Media.Geometry]::Parse('M6,2 A4,4 0 1 1 5.99,2 Z')
+    $t = [Windows.Controls.TextBlock]::new(); $t.Text = $name; $t.Margin = '26,0,0,0'; $t.VerticalAlignment = 'Center'; $t.FontSize = 14; $t.Foreground = $dim
+    foreach ($x in $k, $t) { [void]$g.Children.Add($x) }
+    $s.kinds[$name] = @{ mark = $k; name = $t; phase = 'wait' }
+    $g.Opacity = 0; [void]$s.list_.Children.Add($g); Move-It $g $fade 1 420 (60 * $s.list_.Children.Count)
+  }
+  function Show-Kinds {
+    foreach ($name in $s.kinds.Keys) {
+      $x = $s.kinds[$name]; $all = @($s.parts.Values | Where-Object { $_.kind -eq $name } | ForEach-Object { $_.phase })
+      $phase = if (!($all -ne 'done')) { 'done' } elseif ($all -ne 'wait') { 'load' } else { 'wait' }
+      if ($x.phase -eq $phase -or $phase -eq 'wait') { continue }
+      $x.phase = $phase
+      if ($phase -eq 'done') {
+        $x.mark.BeginAnimation($fade, $null); $x.mark.Effect = $null; $x.mark.Fill = $null; $x.mark.Stroke = $good; $x.mark.StrokeThickness = 1.6
+        $x.mark.Data = [Windows.Media.Geometry]::Parse('M1.5,6.5 L4.8,9.6 L10.6,2.8'); $x.name.Foreground = $mid
+        Move-It $x.mark $fade 1 300 0 0
+      } else {
+        $x.name.Foreground = $ink; $x.mark.Fill = [Windows.Media.Brushes]::White; $x.mark.Stroke = $null; $x.mark.Data = [Windows.Media.Geometry]::Parse('M6,3 A3,3 0 1 1 5.99,3 Z')
+        $e = [Windows.Media.Effects.DropShadowEffect]::new(); $e.Color = 'White'; $e.ShadowDepth = 0; $e.BlurRadius = 10; $e.Opacity = 0.9; $x.mark.Effect = $e
+        if (!$calm) { $a = [Windows.Media.Animation.DoubleAnimation]::new(0.45, 1, [TimeSpan]::FromMilliseconds(850)); $a.AutoReverse = $true; $a.RepeatBehavior = 'Forever'; $x.mark.BeginAnimation($fade, $a) }
+      }
     }
   }
   function Start-It {
-    $s.share = 0; $s.parts = @{}; $s.list_.Children.Clear(); $s.bar_.BeginAnimation([Windows.FrameworkElement]::WidthProperty, $null); $s.bar_.Width = 4; $s.percent_.Text = ''; $s.amount_.Text = ''; $s.left_.Text = ''; $s.step_.Text = 'Getting ready'
+    $s.share = 0; $s.parts = @{}; $s.kinds = [ordered]@{}; $s.list_.Children.Clear(); $s.bar_.BeginAnimation([Windows.FrameworkElement]::WidthProperty, $null); $s.bar_.Width = 4; $s.percent_.Text = ''; $s.amount_.Text = ''; $s.left_.Text = ''; $s.step_.Text = 'Getting ready'
     $s.title_.Text = 'FinalCommand'; $s.under_.Text = 'You can keep using your PC. The setup goes on in this window.'
     Show-Page 'busy'; $s.c = New-Work $s.pick
   }
@@ -382,12 +388,13 @@ function Start-Window {
       'step' { $s.step_.Text = $o.text; Move-It $s.step_ $fade 1 260 0 0.25 }
       'early' { $s.amount_.Text = "$(Get-Size $o.got)$(if ($o.total) { " of $(Get-Size $o.total)" })$dot$(Get-Size $o.speed)/s" }
       'offline' { $s.step_.Text = 'Waiting for the internet connection'; $s.left_.Text = 'It goes on by itself' }
-      'plan' { $s.amount_.Text = ''; foreach ($p in $o.parts) { Add-Part $p } }
+      'plan' { $s.amount_.Text = ''; foreach ($p in $o.parts) { Add-Part $p }; foreach ($k in $kinds.Keys) { if ($s.parts.Values | Where-Object { $_.kind -eq $k }) { Add-Kind $k } }; Show-Kinds }
       'tick' {
         Set-Share ([double]$o.share)
         $s.amount_.Text = "$(Get-Size $o.got) of $(Get-Size $o.total)" + $(if ($o.speed -gt 1e4) { "$dot$(Get-Size $o.speed)/s" })
         $s.left_.Text = if ($o.offline) { 'Waiting for the internet connection. It goes on by itself.' } elseif ($o.left -gt 0) { Get-Time $o.left } else { '' }
-        foreach ($p in $o.parts.PSObject.Properties) { Set-Part $p.Name $p.Value[0] $p.Value[1] }
+        foreach ($p in $o.parts.PSObject.Properties) { if ($s.parts[$p.Name]) { $s.parts[$p.Name].phase = $p.Value[0] } }
+        Show-Kinds
         $s.w.TaskbarItemInfo.ProgressValue = [double]$o.share
       }
       'file' {
@@ -396,10 +403,10 @@ function Start-Window {
       }
       'problem' {
         $s.title_.Text = 'The setup could not finish'; $s.under_.Text = 'What is already here is kept.'; $s.why_.Text = $o.why; $s.help_.Text = $o.help
-        $s.exact_.Text = $o.detail; $s.exact_.Visibility = if ($o.detail) { 'Visible' } else { 'Collapsed' }; $s.w.TaskbarItemInfo.ProgressState = 'Error'; Show-Page 'bad'
+        $s.detail = "$($o.why)`r`n$($o.detail)"; $s.exact_.Content = 'Copy details for support'; $s.exact_.Visibility = if ($o.detail) { 'Visible' } else { 'Collapsed' }; $s.w.TaskbarItemInfo.ProgressState = 'Error'; Show-Page 'bad'
       }
       'done' {
-        Set-Share 1; $s.title_.Text = 'FinalCommand is ready'; $s.under_.Text = 'It helps you choose a model for this PC when it opens.'; $s.w.TaskbarItemInfo.ProgressState = 'None'
+        Set-Share 1; $s.title_.Text = 'FinalCommand is ready'; $s.under_.Text = if ($o.missed) { "$($o.missed) could not be added because this PC or network blocks them. Everything else works." } else { 'It helps you choose a model for this PC when it opens.' }; $s.w.TaskbarItemInfo.ProgressState = 'None'
         if ($env:FC_NOLINKS) { $s.hint_.Text = '' }
         Show-Page 'end'; Move-It $s.aura_ $fade 1 900; [void]$s.w.Activate()
       }
@@ -414,11 +421,13 @@ function Start-Window {
   $s.close_.Add_Click({ $s.w.Close() }); $s.quit_.Add_Click({ $s.w.Close() })
   $s.go_.Add_Click({ $s.w.TaskbarItemInfo.ProgressState = 'Normal'; Start-It })
   $s.again_.Add_Click({ Stop-Work $s.c; $s.w.TaskbarItemInfo.ProgressState = 'Normal'; Start-It })
+  $s.exact_.Add_Click({ try { [Windows.Clipboard]::SetText($s.detail); $s.exact_.Content = 'Copied' } catch {} })
   $s.stop_.Add_Click({ Stop-Work $s.c; $s.w.Close() })
   $s.open_.Add_Click({ Start-Process -FilePath (Join-Path $s.pick.dir 'FinalCommand.exe') -WorkingDirectory $s.pick.dir; $s.w.Close() })
   $s.more_.Add_Click({
     $on = $s.log_.Visibility -ne 'Visible'
     $a, $b = if ($on) { $s.log_, $s.list_ } else { $s.list_, $s.log_ }
+    $s.amount_.Visibility = if ($on) { 'Visible' } else { 'Hidden' }
     $b.Visibility = 'Collapsed'; $a.Visibility = 'Visible'; Move-It $a $fade 1 320 0 0; $s.more_.Content = if ($on) { 'Hide details' } else { 'Show details' }; $s.scroll = $true
   })
   $w.Add_Loaded({

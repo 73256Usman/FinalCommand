@@ -30,7 +30,7 @@ const parts = [
   { id: 'cpu', name: 'AI engine for the processor', need: true, to: 'runtime/cpu', check: 'llama-server.exe', files: [llama('llama-b13559-bin-win-cpu-x64.zip'), vc] },
   { id: 'vulkan', name: 'AI engine for AMD and Intel graphics', need: true, to: 'runtime/vulkan', check: 'llama-server.exe', files: [llama('llama-b13559-bin-win-vulkan-x64.zip'), vc] },
   { id: 'cuda', name: 'AI engine for NVIDIA graphics', need: true, only: 'nvidia', to: 'runtime/cuda', check: 'llama-server.exe', files: [llama('llama-b13559-bin-win-cuda-12.4-x64.zip'), llama('cudart-llama-bin-win-cuda-12.4-x64.zip'), vc] },
-  { id: 'python', name: 'Calculations and documents', need: true, to: 'runtime/python', check: 'python.exe', write: { 'python313._pth': text('runtime/python/python313._pth') }, files: [python, ...wheels(read('docs/Portable packages.json')).map((w) => ({ ...w, to: 'Lib/site-packages', base: '.' }))] },
+  { id: 'python', name: 'Calculations and documents', need: true, to: 'runtime/python', check: 'python.exe', write: { 'python313._pth': text('runtime/python/python313._pth') }, files: [python, ...wheels(read('docs/Portable packages.json')).map((w) => ({ ...w, to: 'Lib/site-packages', base: '.', ...(/\/ruff-/.test(w.url) && { exe: true }) }))] },
   { id: 'git', name: 'Git', need: true, to: 'runtime/git', check: 'cmd/git.exe', files: [{ url: S.gitForWindows.source, sha256: S.gitForWindows.sha256, unpack: 'zip' }] },
   { id: 'github', name: 'GitHub sign-in', need: true, to: 'runtime/github', check: 'bin/gh.exe', files: [{ url: S.githubCli.source, sha256: S.githubCli.sha256, unpack: 'zip' }] },
   { id: 'research', name: 'Data tools', need: true, to: 'runtime/research', check: 'duckdb/__init__.py', files: wheels(read('docs/Research packages.json').wheels) },
@@ -48,6 +48,24 @@ const parts = [
     release('jgm/pandoc', '3.15', 'pandoc-3.15-windows-x86_64.zip', 'e2a4ef90759932b574f4e4afcf624b7f8b9b14cbba8744e86266a9096d351247', { unpack: 'pick', pick: ['pandoc.exe'] }),
     release('duckdb/duckdb', 'v2.0.1', 'duckdb-cli-windows-amd64.zip', '9df372514a06e9edbdca294cc43fdfbfc4e80799c8292d0964239cfcbb8718cf', { unpack: 'pick', pick: ['duckdb.exe'] }),
     release('ast-grep/ast-grep', '0.51.4', 'app-x86_64-pc-windows-msvc.zip', '815abb95d923b4468dc5cae419b8e5af337de2622711cff51545539294114295', { unpack: 'pick', pick: ['ast-grep.exe'] }),
+  ] },
+  // The same versions as in the maintainer's copy. Not needed for the rest, so a refusal does not stop the setup.
+  { id: 'security', name: 'Security tools', need: false, to: 'runtime/sec', check: 'gitleaks.exe', files: [
+    release('aquasecurity/trivy', 'v0.77.0', 'trivy_0.77.0_windows-64bit.zip', 'a9edb7f1fa8cc1617368dc9012a949448f37e0649f3995028bf15d0915115ceb', { unpack: 'pick', pick: ['trivy.exe'] }),
+    release('anchore/grype', 'v0.124.0', 'grype_0.124.0_windows_amd64.zip', 'e9d699622f579ee1b0d59b2bac2a1acdde839a47f7fe38226310c694c278bcbb', { unpack: 'pick', pick: ['grype.exe'] }),
+    release('google/osv-scanner', 'v2.8.0', 'osv-scanner_windows_amd64.exe', 'ab2fb619a98d3288f99d275e4076054abf70d0acdc79b27a88c083533d2aed47', { unpack: undefined, as: 'osv-scanner.exe' }),
+    release('gitleaks/gitleaks', 'v8.30.1', 'gitleaks_8.30.1_windows_x64.zip', 'd29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e', { unpack: 'pick', pick: ['gitleaks.exe'] }),
+    release('trufflesecurity/trufflehog', 'v3.100.2', 'trufflehog_3.100.2_windows_amd64.tar.gz', 'f36a5a58cb39741ada5f0d972a947a1efc5c9574bde2e0a6b4e4de609eee3e6c', { unpack: 'pick', pick: ['trufflehog.exe'] }),
+    release('VirusTotal/yara', 'v4.6.0', 'yara-4.6.0-2443-win64.zip', '5e7124f173ed442458429ac0f79a4db2c024cc183c595737d477a7575d81e6dc', { unpack: 'pick', pick: ['yara64.exe', 'yarac64.exe'] }),
+    release('anchore/syft', 'v1.58.0', 'syft_1.58.0_windows_amd64.zip', 'ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f', { unpack: 'pick', pick: ['syft.exe'] }),
+    release('projectdiscovery/nuclei', 'v3.11.1', 'nuclei_3.11.1_windows_amd64.zip', 'bb6cb9ff8939b753f6fcab06fd30a15f5bc61d8382a597871334c007a85ff9d2', { unpack: 'pick', pick: ['nuclei.exe'] }),
+    release('projectdiscovery/dnsx', 'v1.3.1', 'dnsx_1.3.1_windows_amd64.zip', '112c2d62d67d26a1b940ed9d10d500d2aa1ee3e3e18393d181ac4969936b9d96', { unpack: 'pick', pick: ['dnsx.exe'] }),
+    release('projectdiscovery/subfinder', 'v2.17.0', 'subfinder_2.17.0_windows_amd64.zip', 'a3fd612928d591fb31c1e59a2e06055e364421ba32251e553073f5673a2d3103', { unpack: 'pick', pick: ['subfinder.exe'] }),
+    release('ffuf/ffuf', 'v2.3.0', 'ffuf_2.3.0_windows_amd64.zip', '091c8a22d0c7fbe07d343b3ae2c213dbd37b38a8a2ed40631fcd3128ea1764fb', { unpack: 'pick', pick: ['ffuf.exe'] }),
+    release('smallstep/cli', 'v0.31.1', 'step_windows_0.31.1_amd64.zip', '14fb724b041adea20ceac5d356366a0b93d56eb8d156d7e800f6609601ad901d', { unpack: 'pick', pick: ['step.exe'] }),
+    release('jqlang/jq', 'jq-1.8.2', 'jq-windows-amd64.exe', 'a6fc67fedaf9128a3309a1e2ebb8b986aeccf70122ee46d2cb4849e423f0c627', { unpack: undefined, as: 'jq.exe' }),
+    release('mikefarah/yq', 'v4.55.1', 'yq_windows_amd64.exe', 'a9d709afb70d6ac5dc1a4e710560158c856b62041ca2759aa7fdb2b1f8929878', { unpack: undefined, as: 'yq.exe' }),
+    release('sharkdp/fd', 'v10.5.2', 'fd-v10.5.2-x86_64-pc-windows-msvc.zip', '7edac75ef96b7e9a01ebb251a21ee86ea365a09adcfb865f1ec3346a906153b6', { unpack: 'pick', pick: ['fd.exe'] }),
   ] },
 ]
 const node = { url: 'https://nodejs.org/dist/v24.24.0/win-x64/node.exe', sha256: sha('runtime/harness/node.exe'), as: 'node.exe' }

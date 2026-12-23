@@ -136,6 +136,7 @@ const pc = (card, ram) => ({ gpu: card ? G(card) : null, gpus: card ? [G(card)] 
 
   // ---- Bringing it here ----
   const folder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-store-')))
+process.on('exit', () => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
   const fresh = (more = {}) => {
     const root = fs.mkdtempSync(path.join(folder, 'pc-')), lib = library(root), told = []
     const store = new Store({ library: lib, notes: path.join(root, 'job.json'), hardware: async () => pc(8000, 20000), changed: (s) => s && told.push({ ...s }), free: async () => 50e9, ...more })
@@ -331,6 +332,5 @@ const pc = (card, ram) => ({ gpu: card ? G(card) : null, gpus: card ? [G(card)] 
   const texts = [begun(o), question(o).body, progress({ phase: 'download', name: 'A', done: 1e9, total: 5e9, speed: 2e7 }), progress({ phase: 'wait', name: 'A' }), progress(null, null), ended({ phase: 'done', name: 'A', speed2: 40, tools: false }), ended({ phase: 'done', name: 'A', kept: 'The memory was too small.' }), ended({ phase: 'failed', name: 'A', error: 'No room.' })]
   for (const t of texts) { assert.doesNotMatch(t, /[—–]|[A-Z]:\\|undefined|null|NaN/, t); assert.match(t, /[.)A-Za-z]$/); pass() }
   server.closeAllConnections(); server.close()
-  fs.rmSync(folder, { recursive: true, force: true })
   console.log(`Model store: ${done} checks passed`)
 })().catch((e) => { console.error(e); process.exit(1) })

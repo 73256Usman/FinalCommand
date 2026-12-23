@@ -8,7 +8,7 @@ const fs = require('node:fs'),
   { spawn } = require('node:child_process')
 const root = path.resolve(__dirname, '..')
 const suites =
-  'MadeUpChecks InstallerChecks ThisPcChecks OldValueChecks ModelStoreChecks CompleteChecks AreaChecks ScriptChangeChecks SilentSlipChecks PatienceChecks FileNameChecks ChatTitleChecks LongJobChecks MixupChecks ProtectChecks MotionChecks StepNameChecks DefectChecks LiveAppChecks ProjectChecks OpenGapChecks BrowserChecks KindChecks OfficeChecks MoeChecks StepChecks AboutChecks AccessChecks Checks ArchiveChecks ContinuityChecks DeskChecks DoctorChecks DocumentChecks FeedbackChecks GitChecks HardwareChecks LibraryChecks ProjectPythonChecks ProtocolChecks QuantChecks RecordChecks ResearchChecks ResearchLabChecks ResilienceChecks RoutingChecks SetupChecks ScenarioChecks TaskChecks ToolGroupChecks TuningChecks JobNotesChecks LiveFactsChecks OutsideChecks PlacesChecks ActionChecks ClaimChecks TruthChecks WorkedOutChecks TurnChecks UsageChecks WorkChecks WorkPlanChecks Integration Regression'.split(
+  'SameInstallChecks MadeUpChecks InstallerChecks ThisPcChecks OldValueChecks ModelStoreChecks CompleteChecks AreaChecks ScriptChangeChecks SilentSlipChecks PatienceChecks FileNameChecks ChatTitleChecks LongJobChecks MixupChecks ProtectChecks MotionChecks StepNameChecks DefectChecks LiveAppChecks ProjectChecks OpenGapChecks BrowserChecks KindChecks OfficeChecks MoeChecks StepChecks AboutChecks AccessChecks Checks ArchiveChecks ContinuityChecks DeskChecks DoctorChecks DocumentChecks FeedbackChecks GitChecks HardwareChecks LibraryChecks ProjectPythonChecks ProtocolChecks QuantChecks RecordChecks ResearchChecks ResearchLabChecks ResilienceChecks RoutingChecks SetupChecks ScenarioChecks TaskChecks ToolGroupChecks TuningChecks JobNotesChecks LiveFactsChecks OutsideChecks PlacesChecks ActionChecks ClaimChecks TruthChecks WorkedOutChecks TurnChecks UsageChecks WorkChecks WorkPlanChecks Integration Regression'.split(
     ' ',
   )
 const args = process.argv.slice(2)
@@ -47,19 +47,21 @@ function collectFailures() {
 if (process.env.FC_COLLECT_FAILURES && require.main !== module) return collectFailures()
 
 // Windows may give the temp folder a short 8.3 name. The app compares full names.
-const copy = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-checks-'))
+// Everything a suite creates lies in the same folder and goes with it, also if the suite was stopped.
+const away = fs.realpathSync.native(os.tmpdir()), place = fs.mkdtempSync(path.join(away, 'fc-checks-')), copy = path.join(place, 'app'), temp = path.join(place, 'temp')
 const links = ['runtime', 'models'].filter((x) => fs.existsSync(path.join(root, x)))
-function clean() {
+function clean(place) {
+  const copy = path.join(place, 'app')
   // Remove the links themselves first. Their targets are the real installation.
-  for (const x of links) {
+  for (const x of ['runtime', 'models']) {
     const link = path.join(copy, x)
     if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(link)
   }
-  if (links.some((x) => fs.existsSync(path.join(copy, x)))) return console.error('Temporary links remain in ' + copy)
-  fs.rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  if (['runtime', 'models'].some((x) => fs.existsSync(path.join(copy, x)))) return console.error('Temporary links remain in ' + copy)
+  fs.rmSync(place, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }
 // This one inspects the real installation, including files that the copy leaves out. It only reads there.
-const inPlace = new Set(at < 0 ? ['DoctorChecks'] : [])
+const inPlace = new Set(at < 0 ? ['DoctorChecks', 'SameInstallChecks'] : [])
 function run(name) {
   return new Promise((resolve) => {
     const base = inPlace.has(name) ? root : copy
@@ -69,7 +71,7 @@ function run(name) {
     const child = spawn(process.execPath, [...flags, path.join(base, 'docs', name + '.cjs')], {
       cwd: base,
       windowsHide: true,
-      env: { ...process.env, ...(everything ? { FC_COLLECT_FAILURES: '1' } : {}) },
+      env: { ...process.env, TEMP: temp, TMP: temp, ...(everything ? { FC_COLLECT_FAILURES: '1' } : {}) },
     })
     let out = ''
     child.stdout.on('data', (d) => (out += d))
@@ -82,6 +84,9 @@ function run(name) {
   })
 }
 async function main() {
+  fs.mkdirSync(temp, { recursive: true })
+  // What a run left behind that was stopped by force.
+  for (const n of fs.readdirSync(away)) if (/^fc-checks-/.test(n) && fs.existsSync(path.join(away, n, 'temp')) && Date.now() - fs.statSync(path.join(away, n)).mtimeMs > 2 * 3600e3) try { clean(path.join(away, n)) } catch {}
   for (const d of ['data/harness', 'data/temp', 'workspace']) fs.mkdirSync(path.join(copy, d), { recursive: true })
   fs.cpSync(app, path.join(copy, 'app'), { recursive: true })
   fs.cpSync(path.join(root, 'docs'), path.join(copy, 'docs'), { recursive: true })
@@ -107,4 +112,4 @@ async function main() {
   console.log(bad ? bad + ' suites failed.' : 'All suites passed.')
   process.exitCode = bad ? 1 : 0
 }
-main().finally(clean)
+main().finally(() => clean(place))
