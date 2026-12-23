@@ -96,6 +96,8 @@ function patch(port, ctx, fullAccess = false) {
       config: { headroomTokens: 1024, maxTokens: 2048, thresholdRatio: 0.8, retainRatio: 0.14 },
     },
     { id: 'tool-fs', config: { applyPatch: false } },
+    // Reads the chats for the first search only, so the start stays as fast as before.
+    { id: 'session-query-sqlite', config: { path: ':memory:', openAt: 'first-search' } },
     { id: 'spill-policy', config: { maxInlineTokens: 4000 } },
     { id: 'session-title-llm', disabled: true },
     ...[

@@ -878,7 +878,7 @@ function openFind() {
     }
     if (!i) {
       const none = document.createElement('p')
-      none.textContent = mine.waiting ? 'Searching' : 'Nothing found. Try fewer words.'
+      none.textContent = mine.waiting ? 'Searching' : mine.unread ? 'Nothing found by name. What was said in chats could not be searched right now.' : 'Nothing found. Try fewer words.'
       rows.push(none)
     }
     list.replaceChildren(...rows)
@@ -917,8 +917,10 @@ function openFind() {
     if (turn !== mine.turn || find !== mine) return
     groups.files = files.map((f) => ({ label: f.name, icon: 'folder', hint: f.place, run: () => document.dispatchEvent(new CustomEvent('fc-file', { detail: JSON.stringify({ sid, path: f.path }) })) }))
     const shown = new Set(groups.chats.map((c) => c.label))
+    mine.unread = q.length > 2 && !said.found?.items
     groups.words = (said.found?.items || [])
-      .filter((x) => x.snippet)
+      // A deleted chat is not offered.
+      .filter((x) => x.snippet && chats.some((c) => c.id === x.sessionId))
       .slice(0, 5)
       .map((x) => ({ label: String(x.snippet).replace(/\s+/g, ' ').trim().slice(0, 160), icon: 'memory', hint: chats.find((c) => c.id === x.sessionId)?.title || '', run: () => askPage({ open: x.sessionId }) }))
       .filter((x) => !shown.has(x.label))

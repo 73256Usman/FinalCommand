@@ -289,7 +289,18 @@ async function linting() {
   for (const file of ['tool.py', './tool.py', at('lint/tool.py')]) ok(/F401/.test((await use(file)).findings), 'runs for ' + file)
   await assert.rejects(use(at('tool.py'))); await assert.rejects(use('tool.py', 'review_skill')); checks += 2
 }
-const all = { linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+// What was said in a chat is found by any of its words, in any order, the last one half typed.
+function saidInChat() {
+  const file = path.join(root, 'runtime/harness/node_modules/@deepseek-ai/dsh-session-query-sqlite/lib/index.js')
+  const words = eval('(' + fs.readFileSync(file, 'utf8').match(/^function quoteFtsData[\s\S]*?^}/m)[0] + ')')
+  const db = new (require('node:sqlite').DatabaseSync)(':memory:'); db.exec("CREATE VIRTUAL TABLE t USING fts5(x, tokenize = 'unicode61')")
+  db.prepare('INSERT INTO t VALUES (?)').run('Acknowledged, project reference code ORBITAL-QUARTZ-991 received. Größe und "Preis" passen.')
+  const hit = (q) => db.prepare('SELECT count(*) n FROM t WHERE t MATCH ?').get(words(q)).n
+  for (const q of ['ORBITAL', 'quartz orbit', '991', 'orbital-quartz-991', 'größ', '"preis"', 'code - refer', 'proj']) ok(hit(q) === 1, 'finds ' + q)
+  for (const q of ['zebra', 'orbital zebra', 'x OR orbital', 'NOT orbital', '*', '"', '-']) ok(hit(q) === 0, 'does not find ' + q)
+  ok(/id: 'session-query-sqlite', config: \{[^}]*openAt: 'first-search'/.test(fs.readFileSync(path.join(root, 'app/provider.cjs'), 'utf8')), 'switched on')
+}
+const all = { saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
