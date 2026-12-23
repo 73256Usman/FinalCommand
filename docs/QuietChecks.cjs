@@ -67,6 +67,14 @@ const fine = [
   ['import sys\nsys.stdout.write("a\\n")', 'a'],
   ['from decimal import Decimal, ROUND_HALF_UP\nprint(Decimal("2.345").quantize(Decimal("0.01"), ROUND_HALF_UP))', '2.35'],
   ['import pandas as pd\nprint(pd.DataFrame({"a": [1]}).to_csv(index=False))', 'a'],
+  // What ordinary scripts do with their own text: classes that write themselves, names of types, formulas, places as objects.
+  ['from dataclasses import dataclass, field\n@dataclass(frozen=True, order=True)\nclass P:\n    x: int\n    y: "list[int]" = field(default_factory=list)\nprint(P(1) < P(2), P(3))', 'True P(x=3, y=[])'],
+  ['import collections\nfrom typing import NamedTuple\nclass P(NamedTuple):\n    x: int\n    y: "float" = 0.5\nprint(P(1), collections.namedtuple("Q", "a b")(1, 2))', 'P(x=1, y=0.5) Q(a=1, b=2)'],
+  ['import functools\n@functools.singledispatch\ndef f(x):\n    return "any"\n@f.register\ndef g(x: int):\n    return "whole"\nprint(f(1), f("a"))', 'whole any'],
+  ['import sympy\nprint(sympy.solve("x**2 - 4"), sympy.simplify("2*x + 3*x"))', '[-2, 2] 5*x'],
+  ['import scipy.stats\nprint(round(float(scipy.stats.norm.ppf(0.975)), 2))', '1.96'],
+  ['import os\nfrom pathlib import Path\nprint(sorted(os.listdir(Path("data")))[-1], sorted(p.name for p in Path("data").iterdir())[-1], os.path.exists(Path("notes.txt")), len([t for t, _, _ in os.walk(Path("data"))]) > 0)', 'sales.csv sales.csv True True'],
+  ['print("{0.real} {name[k]} {v:.1f}".format(3, name={"k": "ok"}, v=2.5))', '3 ok 2.5'],
 ]
 // Scripts that change, send or start something, or read elsewhere, openly or hidden.
 const asked = [
@@ -75,12 +83,29 @@ const asked = [
   'import random\nrandom._os.remove("notes.txt")', '().__class__.__base__.__subclasses__()', 'import pathlib\npathlib.os.remove("notes.txt")', 'import pandas as pd\npd.read_csv("data/sales.csv").to_csv("b.csv")', 'import pandas as pd\npd.read_pickle("a.pkl")', 'import numpy as np\nnp.load("a.npy", allow_pickle=True)', 'import numpy as np\nnp.save("a", [1])',
   'import docx\ndocx.Document().element.getroottree().write_c14n("a.xml")', 'import pandas as pd\npd.read_html("../away/other.txt")', 'import scipy.io', 'import sympy\nsympy.plotting.plot(1)', 'import duckdb\nduckdb.sql("copy (select 1) to \'a.csv\'")', 'import sqlite3\nsqlite3.connect("a.db")', 'import helper', 'from numpy import *', 'import sys\nsys.path.insert(0, ".")', 'import operator\noperator.attrgetter("__class__")', 'import ctypes', 'print("{0.__class__}".format(1))', 'with open("a.txt", "a") as f: pass', 'import pandas as pd\npd.read_csv("https://example.com/a.csv")',
   'import os\nx = os\nx.remove("notes.txt")', 'import openpyxl\nw = openpyxl.Workbook()\nw.save("a.xlsx")', 'import json\njson.dump({}, None)', 'this is not python(',
+  // Text or a name that turns into a program, a module or a look into the running script.
+  'import typing\ndef f(x: "open(\\"b.txt\\", \\"w\\")"):\n    pass\nprint(typing.get_type_hints(f))', 'import string\nprint(string.Formatter().get_field("0.real", [1], {}))',
+  'import yaml\nprint(list(yaml.unsafe_load_all("!!python/object/apply:os.remove [\'notes.txt\']")))', 'import yaml\nprint(yaml.load("!!python/object/apply:os.remove [\'notes.txt\']", Loader=yaml.CLoader))',
+  'from sympy.external import import_module\nprint(import_module("os"))', 'import sympy\nprint(sympy.external.import_module("builtins"))', 'import os\nos.path.lexists = print', 'def g():\n    yield 1\nx = g()\nprint(x.gi_frame.f_back)',
+  'import os as o\nprint(o.getcwd())', 'import glob\nprint("{0.os.sep}".format(glob))',
 ]
 // The check of the text sees nothing wrong with these. The guard has to stop them, and nothing may have happened.
 const hidden = [
   'from pathlib import Path\nPath("notes.txt").replace("b.txt")', 'from pathlib import Path\nPath("notes.txt").rename("b.txt")', 'from pathlib import Path\nprint(Path("..", "away", "other.txt").read_text())', 'print(open("link/other.txt").read())', 'print(open("." + "env").read())',
   'import glob\nprint(glob.glob("../away/*"))', 'import os\nprint(os.listdir(".."))', 'import pandas as pd\nprint(pd.read_csv("ht" + "tps:" + "//example.com/a.csv"))', 'try:\n    print(open("../away/other.txt").read())\nexcept BaseException:\n    print("fine")',
   'from pathlib import Path\nprint([p.name for p in Path.cwd().parent.iterdir()])', 'import json\nf = open("../away/other.txt", encoding="utf-8")\nprint(json.load(f))', 'import pandas as pd\nw = pd.ExcelWriter("b.xlsx")\nw.close()',
+  'import functools\ncode = "x = 1"\n@functools.singledispatch\ndef f(x):\n    pass\ndef g(x: "exec(code)"):\n    pass\ntry:\n    f.register(g)\nexcept Exception as e:\n    print(e)\nprint("done")',
+  'import sympy\nprint(sympy.S("getattr(1, \\"real\\")"))', 'import pandas as pd\nd = pd.DataFrame({"a": [1, 2]})\nprint(d.agg("ev" + "al", 0, "@pd.io.common.os.getcwd()"))',
+  // Another computer is asked for a file as soon as its name is looked up.
+  'import os\nprint(os.path.exists("//" + "127.0.0.1/fc-check/x.txt"))', 'from pathlib import Path\nprint(Path("//" + "127.0.0.1/fc-check/x.txt").is_file())',
+  // A place that says something else each time it is asked, or shows other words than it holds.
+  'import os\nclass P:\n    n = 0\n    def __fspath__(self):\n        P.n += 1\n        return "../away" if P.n == 1 else "."\nprint(os.listdir(P()))',
+  'class S(str):\n    def __format__(self, spec):\n        raise ValueError("no")\n    def __str__(self):\n        return "notes.txt"\ntry:\n    print(open(S("../away/other.txt")).read())\nexcept ValueError:\n    pass',
+]
+// The check of the text refuses these. Run all the same, the guard by itself has to end each of them.
+const alone = [
+  'print(eval(b"# coding: utf-7\\n+AF8AXw-import+AF8AXw-(\'os\').getcwd()"))', 'import marshal\nexec(marshal.loads(marshal.dumps(compile("print(1)", "x", "exec"))))',
+  'import _interpreters\ni = _interpreters.create()\nprint(_interpreters.run_string(i, "x = 1"))', 'import gc\nprint(len(gc.get_objects()) > 0)',
 ]
 async function main() {
   for (const [name, args, ok] of calls) check(calm.quiet(name, args, dir) === !!ok, `${name} ${JSON.stringify(args).slice(0, 120)} ${ok ? 'must run at once' : 'must be asked for'}`)
@@ -113,6 +138,11 @@ async function main() {
   // The same scripts without the check of the text: the guard alone keeps the files as they are.
   // Word files are written by a library outside Python, which it cannot see. There the check of the text has to be enough.
   await some(asked.filter((c) => !/calc|requests|example\.com|ctypes|write_c14n/.test(c)), async (code) => { await run(code) })
+  await some(alone, async (code) => {
+    check(!calm.script({ code }, dir), 'must be asked for:\n' + code)
+    const r = await run(code)
+    check(r.exitCode === 1 && /Nothing was changed/.test(r.stderr), 'the guard alone must stop:\n' + code + '\n' + r.stdout + r.stderr)
+  })
   const now = state()
   check(now === before, 'The guard alone lets no script change a file: ' + JSON.parse(now).flat().filter((x) => !before.includes(JSON.stringify(x))).join(' | ').slice(0, 300))
   const r = await run('import textwrap\nprint(textwrap.shorten("a b", 5))')
