@@ -29,13 +29,24 @@ Many AI tools depend on big online models, so your files leave your PC. Others r
 - **Works without internet.** Once a model is on your PC, chatting and working with files needs no connection.
 - **Fits in one folder.** Put it on a fast USB drive and use it on another Windows PC.
 
-## Where it is going
+## Where it is going: a security team's own assistant
 
-The vision is a harness that security teams can run on their own machines, so logs and evidence never have to go to an online AI. It is meant for the people in a security operations center (SOC), who go through alerts all day.
+**The goal: an alert goes in, a finished case comes out, and every claim points to the log line that proves it.**
 
-The goal is to work next to the tools a team already has, such as Splunk and other SIEM and EDR products. It would read an alert, collect what belongs to it, explain what happened, build the timeline, suggest the next step and draft the report. A person decides before anything is blocked or shut off.
+Security teams drown in alerts, and their logs are often too sensitive for an online AI. FinalCommand runs on their own machine, so the evidence can stay there. We want it to help with every step of a security operations center (SOC):
 
-**This is a work in progress.** Today FinalCommand has basic tools that look at suspicious files, saved network traffic, open connections and risky code. It does not connect to a SIEM or EDR product yet, and it does not replace one.
+- **Prepare:** turn notes into clear playbooks and check software for known weak spots.
+- **Detect:** write detection rules and test them on sample logs before anyone relies on them.
+- **Triage:** sort alerts, group the ones that belong together and say why one matters.
+- **Investigate:** search logs, files and network traffic, and build the timeline of what happened.
+- **Phishing:** take a reported email apart, with its sender, links and attachments.
+- **Respond:** suggest what to block or isolate, with the exact steps. A person always decides.
+- **Report:** write the case report, the handover and a short version for management.
+- **Hunt and improve:** look for new threats in old logs and turn past cases into better rules.
+
+It is meant to work next to Splunk and other SIEM and EDR products, not to replace them.
+
+**This is the plan, not a finished product.** Today FinalCommand can go through a log file, look inside saved network traffic, check a suspicious file, read a saved email and write a report. These are separate, basic tools. Putting them together into one case, checking every claim against the logs and connecting to SIEM and EDR products are still to come.
 
 Everyday work stays part of it: documents, spreadsheets, research and small apps.
 
