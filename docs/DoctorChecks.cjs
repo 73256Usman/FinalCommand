@@ -48,6 +48,8 @@ require('../app/pro-bridge.cjs')
     fs.writeFileSync(f, 'a')
     pass(!(await doctor.verifyFile(row, false)), 'Quick check detects incomplete model')
     pass(!(await doctor.inspect({ root })).ok, 'An incomplete installation cannot pass')
+    const rows = async (o) => (await doctor.inspect({ root, ...o })).checks.length
+    pass((await rows({ models: false })) === (await rows()) - 1, 'The setup looks at the app and leaves the models out')
     write([record, record])
     assert.throws(() => doctor.weights(root))
     pass(true, 'Reject duplicate model records')
