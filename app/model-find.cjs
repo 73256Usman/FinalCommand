@@ -119,7 +119,23 @@ const silent = async (host, e) => {
   const online = await Promise.any(['huggingface.co', 'www.microsoft.com'].map((h) => net.lookup(h).then((r) => r.length || Promise.reject()))).catch(() => 0)
   return online ? `${host} does not answer, although the internet works. Please try again later. A firewall or VPN can also block it.` : 'This PC has no internet connection right now. Please connect it and try again.'
 }
-const net = { fetch: (...a) => fetch(...a), lookup: (host) => require('node:dns').promises.lookup(host, { all: true }) }
+// The way to the web follows Windows: the certificates it trusts (antivirus programs and company networks add
+// their own) and the proxy it uses. Prepared once, with the first request, so the start stays quick.
+let way
+async function prepare(proxyFor = (url) => (process.versions.electron && !process.env.ELECTRON_RUN_AS_NODE ? require('electron').session.defaultSession.resolveProxy(url) : '')) {
+  try {
+    const tls = require('node:tls'), known = tls.getCACertificates('default')
+    tls.setDefaultCACertificates([...new Set([...known, ...tls.getCACertificates('system')])])
+  } catch {}
+  try {
+    const at = /^(?:PROXY|HTTPS) ([^\s;]+)/.exec((await proxyFor('https://huggingface.co/')) || '')?.[1]
+    if (at) require('node:http').setGlobalProxyFromEnv({ HTTPS_PROXY: 'http://' + at, NO_PROXY: 'localhost,127.0.0.1,::1' })
+    return at || ''
+  } catch {
+    return ''
+  }
+}
+const net = { fetch: async (...a) => (await (way ??= prepare()), fetch(...a)), lookup: (host) => require('node:dns').promises.lookup(host, { all: true }) }
 const OWN = /^(?:0|10|127|169\.254|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.|^(?:::1?$|f[cd]|fe[89ab]|::ffff:)/i
 const SITES = /(?:^|\.)(?:huggingface\.co|hf\.co|modelscope\.cn|modelscope\.ai|ollama\.ai|ollama\.com)$/
 // Every step of the way has to be https on the public web. A link must never reach a device in the home network.
@@ -445,4 +461,4 @@ async function find(want, h, options = {}) {
   if (!list.length) throw new Problem('No suggested model fits into the free memory of this PC. Close some apps and try again.')
   return want.small ? list[Math.min(1, list.length - 1)] : list[0]
 }
-module.exports = { refused, silent, wants, source, find, picks, open, search, matches, variants, choose, weigh, quantOf, bitsOf, eyesOf, QUANT, plainName, gb, net, follow, Problem, PICKS }
+module.exports = { prepare, refused, silent, wants, source, find, picks, open, search, matches, variants, choose, weigh, quantOf, bitsOf, eyesOf, QUANT, plainName, gb, net, follow, Problem, PICKS }
