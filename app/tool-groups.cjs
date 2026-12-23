@@ -62,7 +62,7 @@ const GROUPS = {
 const COMFORT = {
   notes: { tools: ['memory_save', 'memory_search'], about: 'save and search lasting notes', words: /\b(?:remember|memory|memories|notes?|recall|forget|last time|previously)\b/i, guide: 'Use memory_save and memory_search for persistent notes.' },
   planning: { tools: ['todo_write'], about: 'a visible task list for long jobs', words: /\b(?:plan|steps?|project|build|everything|all of|then)\b/i },
-  project: { tools: ['repo_map', 'workspace_undo'], about: 'code map of the project, undo recent file changes', words: /\b(?:project|codebase|repo|architecture|structure|refactor|rename|undo|revert|restore|roll ?back)\b/i, guide: 'Use repo_map to get oriented in a codebase and workspace_undo to take back file changes.' },
+  project: { tools: ['repo_map', 'workspace_undo', 'check_python'], about: 'code map of the project, lint a Python file, undo recent file changes', words: /\b(?:check_python|ruff|lint\w*|static(?:ally)? (?:check|analy\w+|review)|project|codebase|repo|architecture|structure|refactor|rename|undo|revert|restore|roll ?back)\b/i, guide: 'Use repo_map to get oriented in a codebase and workspace_undo to take back file changes.' },
   jobs: { tools: ['job_output', 'job_list', 'job_kill'], about: 'follow or stop commands running in the background', words: /\b(?:server|background|watch|long[- ]running|dev|start|run)\b/i },
 }
 const SMALL = 12288

@@ -108,6 +108,8 @@ function sameError(f, value, errors) {
   if (!why) return ''
   // The last line of code in the report that is not part of a library.
   const at = [...plainText.matchAll(/File "([^"]+)", line \d+.*\n\s+(\S.*)/g)].filter((x) => !/site-packages|[\\/]Lib[\\/]/i.test(x[1])).at(-1)?.[2].trim() || ''
+  // Ruff is a program, no library. A script that tries to import it can only fail again.
+  if (/^(?:ImportError|ModuleNotFoundError|AttributeError)\b.*\bruff\b/.test(why)) return '\n\nRuff cannot be imported in a script. Use the tool check_python with the name of the file. It returns the findings and changes nothing.'
   const key = why + '\n' + at
   const times = (errors.get(key) || 0) + 1
   errors.set(key, times)
