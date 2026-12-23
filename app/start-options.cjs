@@ -20,6 +20,7 @@ module.exports = () => ({
   idle: 10,
   autoLoad: true,
   fullAccess: false,
+  updates: true,
   alerts: true,
   answers: true,
   approvals: true,

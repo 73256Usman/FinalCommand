@@ -314,30 +314,6 @@ async function gitOps(args = {}, cwd, signal) {
 }
 
 // Live diff summary for the minimal dark Changes/Diff UI panel
-async function uiChangesSummary(folder) {
-  if (!folder || !fs.existsSync(folder)) return { isRepo: false, folder: folder || '' }
-  const st = await gitOps({ action: 'status' }, folder)
-  if (!st.isRepo) return { isRepo: false, folder }
-  const numstat = await runCmd(gitBin, ['diff', '--numstat'], folder, 10000)
-  const stagedStat = await runCmd(gitBin, ['diff', '--cached', '--numstat'], folder, 10000)
-  const statsMap = new Map()
-  for (const raw of [numstat.stdout, stagedStat.stdout]) {
-    for (const line of raw.split(/\r?\n/)) {
-      const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line)
-      if (!m) continue
-      const prev = statsMap.get(m[3]) || { added: 0, removed: 0 }
-      prev.added += m[1] === '-' ? 0 : Number(m[1])
-      prev.removed += m[2] === '-' ? 0 : Number(m[2])
-      statsMap.set(m[3], prev)
-    }
-  }
-  const files = (st.files || []).map((f) => {
-    const s = statsMap.get(f.file) || { added: 0, removed: 0 }
-    return { ...f, added: s.added, removed: s.removed }
-  })
-  return { isRepo: true, folder, branch: st.branch, remote: st.remote, files }
-}
-
 function detectDesktopIdes() {
   const found = {}
   const localApp = process.env.LOCALAPPDATA || ''
@@ -442,4 +418,4 @@ async function desktopIde(args = {}, cwd) {
   return { error: 'Unknown desktop_ide action. Use: detect_ides, open_vscode, open_cursor, open_terminal, or open_folder.' }
 }
 
-module.exports = { gitOps, desktopIde, uiChangesSummary, detectDesktopIdes }
+module.exports = { gitOps, desktopIde, detectDesktopIdes }

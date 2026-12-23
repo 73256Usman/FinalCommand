@@ -110,7 +110,7 @@ async function storagePanel() {
       'Storage and backup',
       '<div class="alertRows"><strong>' +
         esc((i.free / 1073741824).toFixed(1)) +
-        ' GB free</strong><p>A backup saves your chats, memories and settings. Your project files are not part of it, so keep a copy of those on another drive.</p><small id="savedBackup" role="status">' +
+        ' GB free</strong>' + window.updateLine(conf) + '<p>A backup saves your chats, memories and settings. Your project files are not part of it, so keep a copy of those on another drive.</p><small id="savedBackup" role="status">' +
         (i.last ? 'Last backup: ' + esc(i.last) : 'No backup yet') +
         '</small><small>Close FinalCommand before you unplug this drive.</small><button id="fcCheckStart">Check installation</button></div>',
       [
@@ -151,6 +151,7 @@ async function storagePanel() {
       ],
     )
     $('fcCheckStart').onclick = deviceCheck
+    window.updateLine.ready((change) => api.change(change))
   } catch (e) {
     toast(err(e))
   }
@@ -459,6 +460,8 @@ function panelPrefs() {
 }
 function update(s) {
   window.paintConnections?.(s)
+  window.paintUpdate?.(s.update)
+  window.paintChanges?.(s)
   window.modelWindows?.update(s)
   const before = state
   state = { ...s.engine, working: s.working }
@@ -1146,200 +1149,11 @@ function webPanel(mode = 'web', initial = '', history = [], saved = null, auto =
   }
 }
 
-// Minimal monochrome Codex-style Changes/Diff drawer & one-click VS Code launcher.
-const diffIcon =
-  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/></svg>'
-
-if ($('changesBtn')) {
-  $('changesBtn').innerHTML = diffIcon + '<span>Changes</span><b id="changesBadge" hidden>0</b>'
-  $('changesBtn').onclick = () => openChangesPanel()
-}
 async function openEditor() {
   try {
-    const r = await api.changesAction({ op: 'open_vscode' })
+    const r = await api.openEditor()
     toast(r?.error || 'VS Code is open.')
   } catch (e) {
     toast(err(e))
   }
 }
-
-function renderDiffHtml(raw) {
-  if (!raw || !raw.trim()) return '<div class="fc-diff-empty">Nothing to show for this file.</div>'
-  return raw
-    .split(/\r?\n/)
-    .slice(0, 450)
-    .map((line) => {
-      const cls = line.startsWith('+++') || line.startsWith('---')
-        ? 'fc-d-meta'
-        : line.startsWith('@@')
-          ? 'fc-d-hunk'
-          : line.startsWith('+')
-            ? 'fc-d-add'
-            : line.startsWith('-')
-              ? 'fc-d-del'
-              : 'fc-d-ctx'
-      return '<div class="' + cls + '">' + esc(line || ' ') + '</div>'
-    })
-    .join('')
-}
-
-async function openChangesPanel(selectedFile = '') {
-  if (!$('splash').classList.contains('ready')) return toast('Please wait for the app to open.')
-  modal('Changes', '<small>Looking for changes…</small>', [btn('Close', null, hide)])
-  try {
-    const info = await api.changesSummary()
-    const badge = $('changesBadge')
-    if (badge) {
-      const n = info.files?.length || 0
-      badge.textContent = String(n)
-      badge.hidden = !n
-    }
-    const quickBar =
-      '<div class="fc-quick-row">' +
-      '<span class="fc-branch-pill">' + esc(info.isRepo ? (info.branch || 'HEAD') : 'No history yet') + '</span>' +
-      '<span class="fc-folder-lbl" title="' + esc(info.folder || '') + '">' + esc(info.title || '') + '</span>' +
-      '</div>'
-    let listHtml = ''
-    if (!info.isRepo) {
-      listHtml = '<p class="fc-diff-empty">This project does not keep a history of changes yet. You can start one in GitHub.</p>'
-    } else if (!info.files.length) {
-      listHtml = '<p class="fc-diff-empty">No changes. Everything is saved.</p>'
-    } else {
-      listHtml =
-        '<div class="fc-chg-list">' +
-        info.files
-          .map(
-            (f) =>
-              '<div class="fc-chg-row' +
-              (selectedFile === f.file ? ' active' : '') +
-              '" data-file="' +
-              esc(f.file) +
-              '"><span class="fc-chg-code">' +
-              esc(f.code) +
-              '</span><span class="fc-chg-name" title="' +
-              esc(f.file) +
-              '">' +
-              esc(f.file) +
-              '</span><span class="fc-chg-stat">' +
-              (f.added ? '<b class="fc-d-add">+' + f.added + '</b>' : '') +
-              (f.removed ? '<b class="fc-d-del">-' + f.removed + '</b>' : '') +
-              '</span><button type="button" class="fc-mini-act" data-op="open_vscode" data-f="' +
-              esc(f.file) +
-              '" title="Open in VS Code">Code</button><button type="button" class="fc-mini-act" data-op="revert" data-f="' +
-              esc(f.file) +
-              '" title="Revert file">Undo</button></div>',
-          )
-          .join('') +
-        '</div>'
-    }
-    const diffRes = info.isRepo ? await api.changesDiff(selectedFile || (info.files?.[0]?.file || '')) : { diff: '' }
-    const commitHtml =
-      info.isRepo && info.files.length
-        ? '<div class="fc-commit-row"><input id="fcCommitMsg" placeholder="Commit message…" autocomplete="off"><button type="button" id="fcDoCommit" class="primary">Commit</button><button type="button" id="fcDoPush">Push</button></div>'
-        : ''
-    modal(
-      'Changes',
-      '<div class="fc-changes-wrap">' +
-        quickBar +
-        listHtml +
-        (info.isRepo ? '<div class="fc-diff-box" id="fcDiffBox">' + renderDiffHtml(diffRes.diff) + '</div>' : '') +
-        commitHtml +
-        '</div>',
-      [
-        btn('VS Code', null, async () => {
-          const r = await api.changesAction({ op: 'open_vscode', file: selectedFile || '' })
-          toast(r?.error || 'Opened in VS Code')
-        }),
-        btn('Terminal', null, async () => {
-          const r = await api.changesAction({ op: 'open_terminal' })
-          toast(r?.error || 'Opened Terminal')
-        }),
-        btn('Folder', 'Folder', async () => {
-          const r = await api.changesAction({ op: 'open_folder' })
-          toast(r?.error || 'Opened Folder')
-        }),
-        btn('Refresh', null, () => openChangesPanel(selectedFile)),
-        btn('Done', null, hide, 'primary'),
-      ],
-    )
-    const dlg = $('dialog')
-    dlg.classList.add('fc-changes-dlg')
-    dlg.addEventListener('close', () => dlg.classList.remove('fc-changes-dlg'), { once: true })
-
-    for (const row of $('panel').querySelectorAll('.fc-chg-row')) {
-      row.onclick = async (e) => {
-        const actBtn = e.target.closest('.fc-mini-act')
-        if (actBtn) {
-          e.stopPropagation()
-          const op = actBtn.dataset.op, f = actBtn.dataset.f
-          try {
-            const res = await api.changesAction({ op, file: f })
-            if (res?.error) toast(res.error)
-            else {
-              toast(op === 'revert' ? 'Reverted ' + f : 'Opened ' + f)
-              if (op === 'revert') openChangesPanel('')
-            }
-          } catch (ex) {
-            toast(err(ex))
-          }
-          return
-        }
-        const f = row.dataset.file
-        for (const r2 of $('panel').querySelectorAll('.fc-chg-row')) r2.classList.toggle('active', r2 === row)
-        const box = $('fcDiffBox')
-        if (box) {
-          box.innerHTML = '<div class="fc-diff-empty">Loading…</div>'
-          const d = await api.changesDiff(f).catch(() => ({ diff: '' }))
-          box.innerHTML = renderDiffHtml(d.diff)
-        }
-      }
-    }
-    const cBtn = $('fcDoCommit')
-    if (cBtn) {
-      cBtn.onclick = async () => {
-        const msg = ($('fcCommitMsg')?.value || '').trim()
-        if (!msg) return toast('Please describe the change first.')
-        cBtn.disabled = true
-        try {
-          const r = await api.changesAction({ op: 'commit', message: msg })
-          toast(r.exitCode === 0 ? 'Changes saved' : r.stderr || 'Could not save the changes')
-          openChangesPanel('')
-        } catch (ex) {
-          toast(err(ex))
-        } finally {
-          cBtn.disabled = false
-        }
-      }
-    }
-    const pBtn = $('fcDoPush')
-    if (pBtn) {
-      pBtn.onclick = async () => {
-        pBtn.disabled = true
-        try {
-          const r = await api.changesAction({ op: 'push' })
-          toast(r.exitCode === 0 ? 'Uploaded' : r.stderr || 'Could not upload')
-        } catch (ex) {
-          toast(err(ex))
-        } finally {
-          pBtn.disabled = false
-        }
-      }
-    }
-  } catch (e) {
-    toast(err(e))
-  }
-}
-
-// Keep subtle modified-file badge updated periodically while app is open & idle.
-setInterval(async () => {
-  if (working || !$('splash')?.classList.contains('ready') || $('dialog')?.open) return
-  try {
-    const info = await api.changesSummary()
-    const b = $('changesBadge')
-    if (b) {
-      const n = info?.files?.length || 0
-      b.textContent = String(n)
-      b.hidden = !n
-    }
-  } catch {}
-}, 8000)

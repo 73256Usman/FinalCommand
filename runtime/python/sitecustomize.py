@@ -193,6 +193,7 @@ def _keep_files():
     if not keep:
         return
     import atexit
+    import datetime
     import errno
     import json
     import shutil
@@ -317,7 +318,7 @@ def _keep_files():
         os.makedirs(keep, exist_ok=True)
         copy = os.path.join(keep, uuid.uuid4().hex + ".bak")
         shutil.copyfile(path, copy)
-        entry = {"id": uuid.uuid4().hex[:12], "ts": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()), "tool": "script", "file": path, "existed": True, "backupFile": copy, "cwd": os.getcwd()}
+        entry = {"id": uuid.uuid4().hex[:12], "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z", "tool": "script", "file": path, "existed": True, "backupFile": copy, "cwd": os.getcwd()}
         with open(os.path.join(keep, "list.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
         state["count"] += 1

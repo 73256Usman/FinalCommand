@@ -8,7 +8,7 @@ An AI workspace that runs on your own Windows PC. It reads and writes documents,
 2. Paste this line and press Enter:
 
 ```powershell
-irm https://raw.githubusercontent.com/73256Usman/FinalCommand/main/setup/install.ps1 | iex
+irm https://raw.githubusercontent.com/73256Usman/FinalCommand/release/setup/install.ps1 | iex
 ```
 
 3. A window opens. Choose the drive and click **Install**.
@@ -20,7 +20,8 @@ The window shows how far it is and how long it still takes. If you want to know 
 ## Good to know
 
 - **Interrupted?** Paste the same line again. It goes on where it stopped.
-- **Update or repair?** The same line again. Your chats, projects and models stay as they are.
+- **Update?** When a new version is out, a small **Update** button appears at the top of the app. Click it and carry on working. The app restarts once at the end. Your chats, projects, settings and models stay as they are, and if the new version does not start, you get the old one back.
+- **Repair?** Paste the same line again.
 - **On a USB drive?** Choose the drive in the window. It then works on other PCs too.
 - **Remove it?** Windows Settings, Apps, FinalCommand. Your projects stay.
 - **No window?** Some PCs do not allow it. The setup then continues as text in PowerShell.

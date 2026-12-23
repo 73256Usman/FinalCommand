@@ -200,145 +200,6 @@ header .dot.live {
 #toolList button:nth-child(2) svg {
   color: #eee;
 }
-#changesBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-#changesBadge {
-  font-size: 11px;
-  line-height: 1;
-  padding: 2px 5px;
-  border-radius: 999px;
-  background: #38383d;
-  color: #f4f4f6;
-}
-@media (max-width: 1110px) {
-  #changesBtn span {
-    display: none !important;
-  }
-}
-#dialog.fc-changes-dlg {
-  width: min(860px, 92vw);
-  max-height: 86vh;
-}
-.fc-changes-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.fc-quick-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.fc-branch-pill {
-  font: 600 11.5px/1 'Cascadia Mono', Consolas, monospace;
-  padding: 4px 8px;
-  border-radius: 7px;
-  background: #27272a;
-  color: #e4e4e7;
-  border: 1px solid #3a3a3f;
-}
-.fc-folder-lbl {
-  font-size: 12px;
-  color: #9e9ea6;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fc-chg-list {
-  max-height: 170px;
-  overflow: auto;
-  border: 1px solid #2f2f34;
-  border-radius: 10px;
-  background: #1a1a1c;
-}
-.fc-chg-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  cursor: pointer;
-  border-bottom: 1px solid #252529;
-  font-size: 12.5px;
-}
-.fc-chg-row:last-child {
-  border-bottom: 0;
-}
-.fc-chg-row:hover,
-.fc-chg-row.active {
-  background: #27272b;
-}
-.fc-chg-code {
-  width: 20px;
-  text-align: center;
-  font: 600 11px/1 'Cascadia Mono', Consolas, monospace;
-  color: #d4d4d8;
-}
-.fc-chg-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: 'Cascadia Mono', Consolas, monospace;
-}
-.fc-chg-stat {
-  display: inline-flex;
-  gap: 5px;
-  font: 600 11px/1 'Cascadia Mono', Consolas, monospace;
-}
-.fc-mini-act {
-  font-size: 11px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: #2e2e33;
-  color: #e4e4e7;
-  border: 1px solid #3f3f46;
-}
-.fc-mini-act:hover {
-  background: #3d3d44;
-}
-.fc-diff-box {
-  max-height: 280px;
-  overflow: auto;
-  padding: 10px;
-  border-radius: 10px;
-  background: #111113;
-  border: 1px solid #2d2d32;
-  font: 400 12px/1.45 'Cascadia Mono', Consolas, monospace;
-  white-space: pre;
-}
-.fc-d-add {
-  color: #4ade80;
-}
-.fc-d-del {
-  color: #f87171;
-}
-.fc-d-hunk {
-  color: #93c5fd;
-}
-.fc-d-meta {
-  color: #a1a1aa;
-}
-.fc-d-ctx {
-  color: #d4d4d8;
-}
-.fc-diff-empty {
-  color: #8f8f99;
-  font-size: 12.5px;
-  padding: 8px 4px;
-}
-.fc-commit-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.fc-commit-row input {
-  flex: 1;
-  margin: 0;
-}
 #toolList button:nth-child(3) svg {
   color: #aaa;
 }
@@ -1264,9 +1125,6 @@ body.starting header .split {
   font: 500 11px 'Segoe UI', sans-serif;
   color: #77777f;
 }
-body[data-area='chat'] #changesBtn {
-  display: none;
-}
 body.starting #areas {
   visibility: hidden;
 }
@@ -1427,5 +1285,66 @@ header #status[data-away='true'] {
   to {
     opacity: 0;
     transform: translate(-50%, 10px) scale(0.98);
+  }
+}
+
+/* A newer version is ready. */
+header #updateBtn {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 13px;
+  border: 1px solid #ffffff3d;
+  background: #ffffff14;
+  color: #f4f4f5;
+  font-size: 12px;
+  white-space: nowrap;
+  box-shadow: 0 0 12px #ffffff1f;
+  animation: updateIn var(--fc-slow) var(--fc-in);
+  transition: background var(--fc-quick), box-shadow var(--fc-quick);
+}
+header #updateBtn:hover {
+  background: #ffffff26;
+  box-shadow: 0 0 16px #ffffff38;
+}
+header #updateBtn.busy {
+  animation: updateBusy 1.8s ease-in-out infinite;
+}
+@keyframes updateIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+}
+@keyframes updateBusy {
+  50% {
+    opacity: 0.55;
+  }
+}
+html.light header #updateBtn {
+  border-color: #0000002e;
+  background: #0000000d;
+  color: #1c1c1e;
+  box-shadow: none;
+}
+.updateNews ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.versionRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.versionRow small {
+  flex: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  header #updateBtn,
+  header #updateBtn.busy {
+    animation: none;
   }
 }

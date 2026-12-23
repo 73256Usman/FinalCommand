@@ -88,6 +88,7 @@ if (!app.requestSingleInstanceLock()) {
   let timed = false
   let visibleSid = '',
     learned = []
+  const updates = new (require('./updates.cjs').Updates)({ root: at('.'), tell: () => publish(), on: () => options.updates })
   const registry = () => toolLists.get(visibleSid) || toolLists.get('') || []
   function checkAccount() {
     if (checking) return checking
@@ -131,6 +132,7 @@ if (!app.requestSingleInstanceLock()) {
     'eco',
     'autoLoad',
     'fullAccess',
+    'updates',
     'clicks',
     'typing',
     'volume',
@@ -208,8 +210,10 @@ if (!app.requestSingleInstanceLock()) {
       catalog,
       install: setup?.status() || null,
       installed: setup?.store.last || null,
+      update: updates.state(),
       requests: bridge?.requests || 0,
       working: busy(),
+      chat: visibleSid,
       compacting: !!bridge?.compacting,
       online,
       area: areas.area,
@@ -704,42 +708,19 @@ if (!app.requestSingleInstanceLock()) {
           if (opts?.op === 'account') return checkAccount()
           return hub.handle(opts)
         },
-        changesSummary: async () => {
-          if (!online || !view) return { isRepo: false, folder: work, ides: [] }
-          const sid = await activeSid().catch(() => '')
-          const p = sid ? require('./projects.cjs').lookup(home, sid) : null
-          const folder = p?.folder || work
-          const dev = require('./dev-workbench.cjs')
-          const summary = await dev.uiChangesSummary(folder)
-          return { ...summary, title: p?.title || path.basename(folder), ides: Object.keys(dev.detectDesktopIdes()) }
+        // What the open chat changed in its files, and the way back.
+        changes: async (op = 'list', file = '') => {
+          if (!online || !view || !visibleSid) return { files: [], added: 0, removed: 0 }
+          const sid = visibleSid, folder = require('./projects.cjs').lookup(home, sid)?.folder || work, changes = require('./changes.cjs'), { ask } = changes
+          changes.home = home
+          if (op === 'show') return void shell.showItemInFolder((await ask('find', sid, folder, file)).file)
+          if (['undo', 'redo'].includes(op) && busy()) throw Error('Please wait until the current job is finished.')
+          if (['list', 'detail', 'undo', 'redo'].includes(op)) return ask(op, sid, folder, file)
         },
-        changesDiff: async (file) => {
-          if (!online || !view) return { diff: '', stat: '' }
-          const sid = await activeSid().catch(() => '')
-          const p = sid ? require('./projects.cjs').lookup(home, sid) : null
-          const folder = p?.folder || work
-          return require('./dev-workbench.cjs').gitOps({ action: 'diff', ...(file ? { file } : {}) }, folder)
-        },
-        changesAction: async (opts = {}) => {
+        openEditor: async () => {
           if (!online || !view) throw Error('The app is still opening. Please wait a moment.')
           const sid = await activeSid().catch(() => '')
-          const p = sid ? require('./projects.cjs').lookup(home, sid) : null
-          const folder = p?.folder || work
-          const dev = require('./dev-workbench.cjs')
-          const op = String(opts.op || '')
-          if (['open_vscode', 'open_cursor', 'open_terminal', 'open_folder'].includes(op)) {
-            return dev.desktopIde({ action: op, file: opts.file, line: opts.line }, folder)
-          }
-          if (op === 'revert' && opts.file) {
-            return dev.gitOps({ action: 'checkout', file: opts.file }, folder)
-          }
-          if (op === 'commit') {
-            return dev.gitOps({ action: 'commit', message: opts.message || 'Update workspace', stageAll: true }, folder)
-          }
-          if (op === 'push') {
-            return dev.gitOps({ action: 'push' }, folder)
-          }
-          throw Error('Unknown workspace action.')
+          return require('./dev-workbench.cjs').desktopIde({ action: 'open_vscode' }, (sid && require('./projects.cjs').lookup(home, sid)?.folder) || work)
         },
         // Instructions, files and notes of one project. Without an id it is the project of the open chat.
         projectSettings: async (v = {}) => {
@@ -902,6 +883,11 @@ if (!app.requestSingleInstanceLock()) {
           const found = await limits.look()
           return limits.settings(limits.machine(engine.state, ram()), options, models.filter((m) => catalog.some((c) => c.id === m.id)), found)
         },
+        lookForUpdate: () => updates.look(true),
+        // The new version is ready beside this one. A running job is always finished first.
+        installUpdate: () => updates.install(() => {
+          if (!closed && !busy() && !backingUp && !hub.writing) app.quit()
+        }),
         storageInfo: () => require('./recovery.cjs').info(data),
         openBackups: async () => {
           const r = require('./recovery.cjs'),
@@ -1440,6 +1426,7 @@ if (!app.requestSingleInstanceLock()) {
         }
       }, 5000).unref()
       start()
+      updates.begin()
     })
     .catch((e) => {
       dialog.showErrorBox('FinalCommand', e.message)

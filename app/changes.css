@@ -1,0 +1,231 @@
+/* What a chat changed in its files. */
+header #changesBtn {
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  animation: chIn var(--fc-smooth) var(--fc-in);
+}
+#changesBtn[hidden] {
+  display: none;
+}
+#changesBtn b,
+#chView b {
+  font-weight: 600;
+}
+.plus,
+.chLines .add s {
+  color: #86d9a8;
+}
+.minus,
+.chLines .del s {
+  color: #ee8c8c;
+}
+@keyframes chIn {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.96);
+  }
+}
+#dialog:has(#chView) {
+  width: min(1120px, 94vw);
+}
+#panel:has(#chView) {
+  padding: 0;
+  overflow: hidden;
+}
+#chView {
+  display: grid;
+  gap: 0;
+  grid-template-columns: minmax(210px, 272px) minmax(0, 1fr);
+  height: min(600px, 66vh);
+}
+#chView aside {
+  display: flex;
+  width: auto;
+  margin: 0;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+}
+#chSum {
+  display: flex;
+  gap: 8px;
+  padding: 14px 18px 10px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+#chSum span {
+  flex: 1;
+  color: var(--mut);
+}
+#chList {
+  overflow: auto;
+  padding: 0 8px 10px;
+}
+.chFile {
+  display: flex;
+  width: 100%;
+  padding: 8px 10px;
+  gap: 10px;
+  text-align: left;
+  transition: background var(--fc-quick);
+}
+.chFile span {
+  flex: 1;
+  min-width: 0;
+}
+.chFile :is(b, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chFile span b {
+  font-size: 13.5px;
+  color: var(--text);
+}
+.chFile small {
+  margin-top: 1px;
+  font-size: 11.5px;
+  color: var(--mut);
+}
+.chFile em {
+  display: flex;
+  gap: 6px;
+  font-size: 12px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--mut);
+}
+.chFile:hover {
+  background: #ffffff0a;
+}
+.chFile.on {
+  background: #ffffff14;
+}
+.chFile.off b {
+  color: var(--mut);
+  text-decoration: line-through;
+}
+#chView section {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+#chHead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 52px;
+  padding: 7px 14px 7px 20px;
+  border-bottom: 1px solid var(--line);
+}
+#chHead div {
+  min-width: 0;
+}
+#chHead :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#chHead strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+#chHead small {
+  font-size: 12px;
+  color: var(--mut);
+}
+#chHead button {
+  flex: none;
+  font-size: 13px;
+}
+button.quietRed {
+  color: #ee8c8c;
+}
+button.quietRed:hover {
+  background: #ee8c8c1c;
+}
+#chBody {
+  flex: 1;
+  overflow: auto;
+  outline: none;
+}
+.chLines {
+  width: max-content;
+  min-width: 100%;
+  padding: 8px 0;
+  font: 12.5px/1.6 'Cascadia Mono', Consolas, monospace;
+  color: var(--dim);
+  animation: chLinesIn var(--fc-quick) var(--fc-in);
+}
+@keyframes chLinesIn {
+  from {
+    opacity: 0;
+  }
+}
+.chLines > div {
+  display: flex;
+  padding-right: 20px;
+}
+.chLines i {
+  flex: none;
+  width: 44px;
+  padding-right: 10px;
+  text-align: right;
+  font-style: normal;
+  color: #6d6d76;
+  user-select: none;
+}
+.chLines s {
+  flex: none;
+  width: 18px;
+  text-decoration: none;
+  user-select: none;
+}
+.chLines span {
+  white-space: pre;
+  tab-size: 4;
+}
+.chLines .add {
+  background: #86d9a814;
+  color: var(--text);
+}
+.chLines .del {
+  background: #ee8c8c14;
+  color: var(--text);
+}
+.chLines .gap {
+  padding: 5px 20px 5px 106px;
+  font: 12px 'Segoe UI', sans-serif;
+  color: var(--mut);
+}
+.chNone {
+  margin: 0;
+  padding: 22px 20px;
+  font-size: 13.5px;
+}
+@media (max-width: 760px) {
+  #chView {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(90px, 34%) minmax(0, 1fr);
+  }
+  #chView aside {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  header #changesBtn,
+  .chLines {
+    animation: none;
+  }
+}

@@ -106,10 +106,12 @@ function gate(ctx, exec, base) {
 }
 // The engine calls this after approval, immediately before the tool runs. The undo copy
 // is taken here so that a declined change is never recorded as something to undo.
-const originals = new WeakMap()
+const originals = new WeakMap(), started = new WeakMap()
+const startOf = (exec) => started.get(exec)
 function allow(exec) {
   const grant = decisions.get(exec)
   if (grant) grant.accepted = true
+  started.set(exec, Date.now())
   if (exec.name !== 'write' && exec.name !== 'edit') return
   const file = target(exec)
   const original = file && require('./local-tools.cjs').captureOriginal(exec.name, file)
@@ -364,4 +366,5 @@ function verifyExport(body, turn, frame, folder) {
   turn.exportChecked = true
   return file
 }
-module.exports = { verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal }
+module.exports = {
+  startOf, verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal }
