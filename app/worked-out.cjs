@@ -122,7 +122,7 @@ function work(written, ask) {
 async function plan(engine, ask, context, signal) {
   const reply = await engine.json('/v1/chat/completions', {
     model: 'FinalCommand', stream: false, temperature: 0, max_tokens: 260, cache_prompt: true, grammar: GRAMMAR,
-    messages: [{ role: 'system', content: RULES }, { role: 'user', content: `Today is ${new Date().toISOString().slice(0, 10)}.\n${context ? context + '\n' : ''}Question: ${ask.trim()}` }],
+    messages: [{ role: 'system', content: RULES }, { role: 'user', content: `Today is ${require('./clock.cjs').day()}.\n${context ? context + '\n' : ''}Question: ${ask.trim()}` }],
     chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
   }, AbortSignal.any([signal, AbortSignal.timeout(9000)]))
   const choice = reply?.choices?.[0]

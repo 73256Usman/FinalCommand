@@ -76,6 +76,8 @@ function site(folder, page) {
       if (fs.statSync(file).isDirectory()) file = path.join(file, 'index.html')
       const real = fs.realpathSync.native(file)
       if ((real !== base && !real.startsWith(base + path.sep)) || real.slice(base.length).split(path.sep).some((p) => p.startsWith('.'))) return say(404, 'Not found')
+      const docs = require('./doc-page.cjs')
+      if (docs.shows(real) && new URL(q.url, 'http://x').searchParams.has(docs.MARK)) return void docs.html(real).then((page) => say(200, page, 'text/html'), (e) => say(500, e.message))
       const type = TYPES[path.extname(real).slice(1).toLowerCase()] || 'application/octet-stream', size = fs.statSync(real).size
       const range = /^bytes=(\d*)-(\d*)$/.exec(q.headers.range || ''), start = range ? (range[1] ? +range[1] : Math.max(0, size - +range[2])) : 0, end = range && range[1] && range[2] ? Math.min(+range[2], size - 1) : size - 1
       r.writeHead(range ? 206 : 200, { 'content-type': type + (/^text|json|svg/.test(type) ? '; charset=utf-8' : ''), 'cache-control': 'no-store', 'x-plain-site': '1', 'accept-ranges': 'bytes', 'content-length': Math.max(0, end - start + 1), ...(range && { 'content-range': `bytes ${start}-${end}/${size}` }) })
@@ -102,6 +104,9 @@ class Apps {
       try { await this.run(a) } catch (e) { await this.stop(a); throw e }
       this.watch(a)
     }
+    const docs = require('./doc-page.cjs')
+    // Worked out before the page opens, so that a damaged file is said here and is no empty page.
+    if (docs.shows(file)) { await docs.html(file); rest = '?' + docs.MARK }
     return a.url + path.relative(dir, file).split(path.sep).map(encodeURIComponent).join('/') + rest
   }
   async room() { if (this.all.size >= 6) await this.stop([...this.all.values()].sort((a, b) => a.since - b.since)[0]) }
@@ -182,7 +187,8 @@ class Apps {
   watch(a) {
     try {
       a.eye = fs.watch(a.folder, { recursive: true }, (_, f) => {
-        if (!f || QUIET.test(f) || !(CODE.test(f) || SHOWN.test(f))) return
+        const paper = !a.child && f && !/(?:^|[\\/])~\$/.test(f) && (/\.pdf$/i.test(f) || require('./doc-page.cjs').shows(f))
+        if (!f || QUIET.test(f) || !(paper || CODE.test(f) || SHOWN.test(f))) return
         // A program writes its own data as JSON. Only a page needs that.
         const again = !!a.child && CODE.test(f) && !FRONT.test(f)
         if (a.child && /\.json$/i.test(f)) return

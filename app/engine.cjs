@@ -130,6 +130,7 @@ function available() {
   return models.filter(library.present)
 }
 const valid = (x, arr, d) => (arr.includes(x) ? x : d)
+const START = 65536 // words of a chat that have room from the start on, on a card of a normal size
 function plan(h, o, files = available()) {
   const t = h.totalRam,
     free = h.freeRam,
@@ -217,6 +218,10 @@ function plan(h, o, files = available()) {
       if (o.autoContext) ctx = Math.min(ctx, near)
     }
   }
+  // Room for a chat that is far from needing it takes the last graphics memory away from everything else. Windows then
+  // moves parts of the model out of it, and every answer becomes slow. The room grows with the chat instead.
+  if (o.autoContext && gpu && !gpu.shared && !gpu.unified && !spread && cardFree < 15000)
+    ctx = Math.min(ctx, Math.max(START, budget.align((o.needs || 0) * 3.5)))
   if (caps?.ctxTrain > 0) ctx = Math.min(ctx, caps.ctxTrain)
   const cap = Math.max(1, Math.min(16, Math.floor(h.logical / 2)))
   const threads =
@@ -389,7 +394,7 @@ class Engine {
             free,
             Date.now() - this.readyAt,
             this.trend,
-            this.onBattery() || ram() < 8500,
+            this.onBattery(), // Little normal memory is no reason for a shorter chat on the card.
           )
       this.trend = pending
       const resize = pending.capacity || null
@@ -407,7 +412,10 @@ class Engine {
     this.grewAt = Date.now()
     const free = await this.sampleMemory().catch(() => undefined)
     if (!Number.isFinite(free)) return 0
-    const most = s.capabilities?.ctxTrain > 0 ? Math.min(budget.ceiling, s.capabilities.ctxTrain) : budget.ceiling
+    let most = s.capabilities?.ctxTrain > 0 ? Math.min(budget.ceiling, s.capabilities.ctxTrain) : budget.ceiling
+    // This size was too much a short time ago. Going back to it would only start the same circle again.
+    const tight = this.tight && Date.now() < this.tight.until ? this.tight.ctx * 0.85 : 0
+    if (tight && o.needs < tight * 0.7) most = Math.min(most, tight)
     const perMiB = profile(s.model) || s.capabilities?.isQwen35 ? 34 : 14
     const spare = free - Math.max(512, s.margin || 0)
     const to = devicesKnown.limit(budget.align(s.ctx + spare * perMiB, most), devicesKnown.recall(s.hardware, s.model), free)
@@ -502,10 +510,15 @@ class Engine {
       this.state.resize < this.state.ctx &&
       (this.state.liveFree ?? 9999) < 400 &&
       o.allowResize &&
-      !this.loading
+      !this.loading &&
+      // A smaller chat that this one hardly fits in would have to grow again at once.
+      Math.max(this.state.resize, budget.align((o.needs || 0) * 2)) < this.state.ctx * 0.85
     ) {
+      const target = Math.max(this.state.resize, budget.align((o.needs || 0) * 2))
+      this.tight = { ctx: this.state.ctx, until: Date.now() + 1800000 }
+      logEvent('engine_resize', { ctx: this.state.ctx, target, free: this.state.liveFree })
       // Only retire and resize a warm worker on genuine VRAM pressure, preserving KV cache otherwise.
-      o = { ...o, resize: { model: this.state.quant, target: this.state.resize, prior: this.state.ctx } }
+      o = { ...o, resize: { model: this.state.quant, target, prior: this.state.ctx } }
       this.stop('Adjusting')
     } else if (this.proc && this.state.loaded && o.allowGrow) {
       const before = this.ver
@@ -553,7 +566,9 @@ class Engine {
     let h = await this.scan(o)
     if (v !== this.ver) throw Error('Stopped')
     if (h.notice) o = { ...o, backend: h.backend }
-    const wish = o.grow ? { ...o, quant: o.grow.model } : o
+    // The same file stays. Unloading has just made room, and Auto would take that for room for a larger one.
+    const same = o.grow?.model || o.resize?.model
+    const wish = same ? { ...o, quant: same } : o
     let first
     try {
       first = plan(h, wish)
@@ -582,8 +597,10 @@ class Engine {
       first.ctx = Math.max(first.ctx, o.grow.prior)
       first.reason = 'More room for a longer chat'
     }
-    if (o.resize?.model === first.quant && o.resize.target < o.resize.prior)
+    if (o.resize?.model === first.quant && o.resize.target < o.resize.prior) {
       first.ctx = Math.min(first.ctx, o.resize.target)
+      first.reason = 'Other programs need graphics memory'
+    }
     if (o.autoContext && first.device && first.ctx > 32768)
       options.push({ ...first, ctx: 32768, reason: 'Shorter chats fit better' })
     if (o.backend === 'auto' && first.device) {

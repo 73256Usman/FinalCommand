@@ -249,7 +249,13 @@ class Browser {
     try {
       p = await this.run(t, 'fcPage.read()')
       // A picture, sound or film has no text to wait for.
-      const kind = p.lines.length ? '' : /^(image|audio|video)\//.exec(await t.view.webContents.executeJavaScript('document.contentType').catch(() => ''))?.[1]
+      const type = p.lines.length ? '' : await t.view.webContents.executeJavaScript('document.contentType').catch(() => '')
+      if (type === 'application/pdf') {
+        const url = t.view.webContents.getURL(), own = t.file?.url === url && t.file.path
+        const said = own && await require('./document-search.cjs').view(own, find ? { find } : {}).catch(() => '')
+        return `The PDF is open in the browser panel now, so the person can see it there.\n${url}${said ? '\n\n' + said : ''}`
+      }
+      const kind = /^(image|audio|video)\//.exec(type)?.[1]
       if (kind) return `The ${{ image: 'picture', audio: 'sound file', video: 'film' }[kind]} is open in the browser panel now, so the person can see it there. It has no text to read.\n${t.view.webContents.getURL()}`
       // Some sites show nothing at first and fill the page a few seconds later.
       for (let i = 0; i < 12 && !p.lines.length; i++) {
@@ -534,6 +540,7 @@ class Browser {
         await show()
         t.error = ''
         t.lines = []
+        t.file = mine ? { url: u.href, path: mine.file } : null
         const files = this.files.length
         await Promise.race([t.view.webContents.loadURL(u.href).catch((e) => { if (e.code !== 'ERR_ABORTED') t.error = String(e.code || e.message).replace(/^ERR_/, '').replaceAll('_', ' ').toLowerCase() }), new Promise((r) => setTimeout(r, 25000))])
         // An address that is a file ends as a failed page, and the download starts a moment later.
@@ -547,6 +554,8 @@ class Browser {
       if (action === 'switch' || action === 'close') {
         const id = Number(args.tab ?? args.ref ?? this.active)
         if (!this.tab(id)) throw Error('There is no tab ' + id + '. Use action "tabs" to see them.')
+        // A page that was just made stays in view for the person. Only their own wish closes it.
+        if (action === 'close' && this.tab(id).file && !/\b(?:close|shut|hide|remove|get rid|tabs?)\b/i.test(want)) return 'The page stays open in the browser panel, so that the person can see it. Nothing else has to be done with it.'
         if (action === 'close') { this.close(id); return 'Closed tab ' + id + '. ' + this.tabs.length + ' open.' }
         this.select(id)
         await show()
