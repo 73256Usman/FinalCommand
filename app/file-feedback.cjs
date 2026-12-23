@@ -71,7 +71,7 @@ function repeats(messages, state) {
         scripts.set(f.arguments, { files, hand: '' })
         if (old?.hand && found.has(m)) continue
       }
-      const key = f.name + f.arguments, said = value.replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '')
+      const key = f.name + f.arguments, said = value.replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '').replace(/"(?:created|changed) (?=[^"]*")/g, '"wrote ') // The first run makes a file, the next ones change it.
       const last = went.get(key)
       if (last?.said === said) {
         last.times++
@@ -108,6 +108,8 @@ function sameError(f, value, errors) {
   if (!why) return ''
   // The last line of code in the report that is not part of a library.
   const at = [...plainText.matchAll(/File "([^"]+)", line \d+.*\n\s+(\S.*)/g)].filter((x) => !/site-packages|[\\/]Lib[\\/]/i.test(x[1])).at(-1)?.[2].trim() || ''
+  // Ruff is a program, no library. A script that tries to import it can only fail again.
+  if (/^(?:ImportError|ModuleNotFoundError|AttributeError)\b.*\bruff\b/.test(why)) return '\n\nRuff cannot be imported in a script. Use the tool check_python with the name of the file. It returns the findings and changes nothing.'
   const key = why + '\n' + at
   const times = (errors.get(key) || 0) + 1
   errors.set(key, times)
@@ -228,11 +230,12 @@ function closest(content, wanted) {
     const s = likeness(grams, target.length - 1, row.trim().slice(0, 400))
     if (s > score) [at, score] = [i, s]
   }
-  if (at < 0) return '\nNothing in the file looks similar. Read the file again before editing.'
+  // A short file is shown whole, which saves reading it again.
+  const whole = rows.length <= 40 && content.length <= 1500 ? 'The whole file reads:\n' + (content.trimEnd() || '(it is empty)') + '\nCopy old_string exactly from it, including spaces.' : ''
+  if (at < 0) return '\nNothing in the file looks similar. ' + (whole || 'Read the file again before editing.')
   const start = Math.max(0, at - key)
   const shown = rows.slice(start, Math.min(rows.length, start + Math.min(asked.length, 30)))
-  // A short file is shown whole, which saves reading it again.
-  if (rows.length <= 40 && content.length <= 1500) return '\nThe whole file reads:\n' + content.trimEnd() + '\nCopy old_string exactly from it, including spaces.'
+  if (whole) return '\n' + whole
   return '\nThe closest text in the file is:\n' + clip(shown.join('\n')) + '\nCopy old_string exactly from the file, including spaces.'
 }
 function missed(file, wanted) {

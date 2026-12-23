@@ -549,8 +549,22 @@ async function* gate(
       retryMsg.content.trim() &&
       !output.invalid(retryMsg.content)
     ) {
+      // An answer instead of a blocked step passes the same checks as any other answer.
+      const words = retryMsg.content.trim()
+      let guarded, warn = ''
+      try { guarded = codeExecGuard && (await codeExecGuard(words)) } catch {}
+      if (!current()) throw Error('The request ended before recovery.')
+      const next = several(guarded?.choices?.[0]?.message?.tool_calls, (c) => !seen?.has(c.id) && !check(c, tools) && !replay(c) && !stalled(c) && permits(c))
+      const spent = output.totals(usage, guarded?.usage ? output.totals(result.usage, guarded.usage) : result.usage)
+      if (next.length) {
+        next.forEach((c) => locate?.(c))
+        record?.('code_exec_guarded')
+        yield* emit({ tool_calls: next.map((c, index) => ({ ...c, index })) }, 'tool_calls', spent)
+        return
+      }
+      try { warn = truthVerify?.(words) || '' } catch {}
       record?.('recovered')
-      yield* emit({ content: retryMsg.content.trim() }, 'stop', output.totals(usage, result.usage))
+      yield* emit({ content: words + warn }, 'stop', spent)
       return
     }
     usage = output.totals(usage, result?.usage)

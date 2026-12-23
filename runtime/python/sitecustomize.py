@@ -284,8 +284,9 @@ def _keep_files():
                 try:
                     import zipfile
 
-                    names = zipfile.ZipFile(path).namelist()
-                    inside = " (contains " + ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "") + ")"
+                    parts = zipfile.ZipFile(path).infolist()
+                    names, bare = [x.filename for x in parts], [x.filename for x in parts if not x.file_size and not x.is_dir() and not x.filename.endswith(("__init__.py", ".gitkeep"))]
+                    inside = " (contains " + ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "") + (f"; EMPTY, 0 bytes: {', '.join(bare[:8])}" if bare else "") + ")"
                 except Exception:
                     inside = " (not a readable zip file)"
             elif now and looked < 8 and time.process_time() < end and time.time() < latest and os.path.isfile(path):

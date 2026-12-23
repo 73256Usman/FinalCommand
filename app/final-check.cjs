@@ -46,6 +46,33 @@ function load(file) {
     return value.includes('\0') ? undefined : value
   } catch {}
 }
+// Office files in the project that the request names, also with spaces in the name.
+function papers(ask, folder) {
+  const out = new Set()
+  for (const m of ask.matchAll(/\.(?:docx|xls[xm]|pptx|pdf)\b/gi)) {
+    const words = ask.slice(Math.max(0, m.index - 160), m.index + m[0].length).split('\n').at(-1).split(' ').slice(-9)
+    for (let i = 0; i < words.length; i++) {
+      const name = words.slice(i).join(' ').replace(/^["'`“‘(\[<*_]+/, '')
+      try { if (fs.statSync(path.resolve(folder, name)).isFile()) { out.add(name); break } } catch {}
+    }
+  }
+  return [...out]
+}
+const REWORK = /\b(?:change|edit|update|fix|replace|add|remove|delete|correct|rewrite|set|insert|modify|revise|adjust|append|swap|fill in|put)\b/i
+// The request changes a named Office file, and that file is exactly as it was before.
+function untouched(ask, folder, turn, facts) {
+  if (turn.paperAsked || ADVICE.test(ask) || !REWORK.test(ask.replace(LIMITS, '')) || !turn.at) return ''
+  const all = papers(ask, folder)
+  // One of them was changed, or something else was made or changed as the request says: then the others were only read.
+  if (!all.length || all.some((f) => written(path.resolve(folder, f), turn.at)) || intel.requestedFiles(ask).length || facts.some((f) => /^(?:changed|moved) /.test(f) && !copyOf(f, all))) return ''
+  const copies = [...new Set(facts.filter((f) => copyOf(f, all)).map((f) => /^\w+ (.+?\.\w+)\b/.exec(f)[1]))]
+  turn.paperAsked = true
+  const f = all[0], ext = path.extname(f).toLowerCase()
+  const way = { '.docx': `doc = docx.Document("${f}"), change the text of the runs, paragraphs and table cells that are meant, doc.save("${f}")`, '.pptx': `p = pptx.Presentation("${f}"), change the text of the shapes that are meant, p.save("${f}")` }[ext] || (ext === '.pdf' ? 'read it with pypdf or pymupdf, make the change and save it under the same name' : `wb = openpyxl.load_workbook("${f}"), set the cells that are meant, wb.save("${f}")`)
+  return `No file was changed in this turn that the request names: ${all.join(', ')} ${all.length > 1 ? 'are' : 'is'} exactly as before.${copies.length ? ` The script wrote to ${copies.join(', ')} instead.` : ''} If the request asks you to change ${f}, the work is not done yet: do it now with run_python: ${way}. Keep everything else in it, and print the changed places. Only if the request does not ask for a change of that file itself, reply only: OK`
+}
+// "created msa_edited.docx" next to msa.docx.
+const copyOf = (fact, all) => { const m = /^(?:created|changed) (.+?)(\.\w+)\b/.exec(fact); return !!m && all.some((f) => path.extname(f).toLowerCase() === m[2].toLowerCase() && path.basename(m[1]).toLowerCase().includes(path.basename(f, path.extname(f)).toLowerCase()) && path.basename(m[1] + m[2]).toLowerCase() !== path.basename(f).toLowerCase()) }
 // What this turn did: the changed files with their edits, and whether a script ran.
 function work(messages, folder) {
   const start = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -134,7 +161,7 @@ function still(ask, folder, turn, said) {
     const file = require('./file-place.cjs').place(folder, f, turn.at)
     if (!fs.existsSync(file) || !written(file, turn.at)) continue
     const about = require('./long-check.cjs').about(whole, f).join('\n')
-    const bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder), asked: whole })
+    const bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder, turn.at), asked: whole })
     const typed = require('./step-notes.cjs').typedNumbers(file, turn)
     if (typed.length) bad.push(`holds ${typed.length > 1 ? 'numbers that were' : 'a number that was'} not calculated or found in a source: ${wrong.few(typed, 5)}`)
     if (bad.length) out.push(`${f} ${bad.join(', and ')}`)
@@ -148,7 +175,7 @@ function still(ask, folder, turn, said) {
 }
 // Files this job made that still have a fault, also when the request never named them.
 function faulty(turn, folder) {
-  return [...(turn?.made || [])].slice(-20).filter(([file]) => fs.existsSync(file) && !path.relative(folder, file).startsWith('..')).map(([file, given]) => [file, require('./defects.cjs').defects(file, given)]).filter((x) => x[1].length)
+  return [...new Map([...(turn?.redone || []), ...(turn?.made || [])])].slice(-20).filter(([file]) => fs.existsSync(file) && !path.relative(folder, file).startsWith('..')).map(([file, given]) => [file, require('./defects.cjs').defects(file, given)]).filter((x) => x[1].length)
 }
 function written(file, since) {
   try {
@@ -175,6 +202,8 @@ function undoes(turn, call) {
   const input = parse(call.function.arguments)
   return [...turn.corrections.values()].some((c) => c.old_string && c.old_string === input.new_string && c.new_string === input.old_string)
 }
+// Only a look. Each reminder is given once, so a look must not use it up.
+const peek = (messages, folder, turn) => question(messages, folder, turn && { ...turn })
 // The question for the model, or an empty string when there is nothing to check.
 function question(messages, folder, turn, said = '') {
   if (!folder || !turn || (turn.finalChecks || 0) > ROUNDS || turn.userDenied || turn.skippedQuestion) return ''
@@ -207,11 +236,13 @@ function question(messages, folder, turn, said = '') {
     turn.kindAsked = true
     return `The request asks for ${kind.list(lacks)}, but no such file was made, so the work is not done.\n${kind.note(lacks)}` + again
   }
+  const idle = !changed.size && untouched(ask, folder, turn, facts)
+  if (idle) return idle + again
   // A script changed a file that the request does not name. The app has read what stands there now, and it does the sums itself.
   const now = facts.filter((f) => /^changed .*\d rows?: /.test(f)).slice(-3)
-  if (!changed.size && (now.length || turn.made?.size) && !failed && !ADVICE.test(ask) && !turn.defectsAsked) {
+  if (!changed.size && (now.length || turn.made?.size || turn.redone?.size) && !failed && !ADVICE.test(ask) && !turn.defectsAsked) {
     const files = [...new Set(now.map((f) => /^changed (.+?\.(?:xlsx|csv|tsv|json)) \(/.exec(f)?.[1]).filter(Boolean))]
-    const wrong = files.map((f) => [f, require('./defects.cjs').defects(path.resolve(folder, f), { about: ask })]).filter((x) => x[1].length)
+    const wrong = files.map((f) => [f, require('./defects.cjs').defects(path.resolve(folder, f), { about: ask, twin: require('./defects.cjs').twin(path.resolve(folder, f), ask, folder, turn.at) })]).filter((x) => x[1].length)
     for (const [file, list] of faulty(turn, folder)) if (!files.some((f) => path.resolve(folder, f) === file)) wrong.push([path.relative(folder, file).replaceAll('\\', '/'), list])
     if (wrong.length) {
       turn.defectsAsked = true
@@ -261,7 +292,8 @@ function question(messages, folder, turn, said = '') {
   }
   // Reading back its own file proves nothing.
   const own = new Set(messages.flatMap((m) => m.tool_calls || []).filter((c) => changed.has(path.resolve(folder, String(parse(c.function?.arguments).file_path ?? '')))).map((c) => c.id))
-  const sources = ran ? '' : messages.filter((m) => m.role === 'user' || (m.role === 'tool' && !own.has(m.tool_call_id))).map(text).join('\n')
+  const began = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  const sources = ran ? '' : messages.filter((m, i) => m.role === 'user' || (m.role === 'assistant' && i < began && !m.tool_calls?.length) || (m.role === 'tool' && !own.has(m.tool_call_id))).map(text).join('\n')
   const guessed = []
   let left = SIZE
   let edits = 0
@@ -271,7 +303,7 @@ function question(messages, folder, turn, said = '') {
     const now = load(file)
     if (now === undefined) continue
     const name = path.relative(folder, file)
-    if (!ran && /\.(?:json|csv|tsv|txt|md|xml|ya?ml)$/i.test(name) && COUNTS.test(topic)) guessed.push(...unproven(now, sources))
+    if (!ran && /\.(?:json|csv|tsv|txt|md|xml|ya?ml)$/i.test(name) && COUNTS.test(topic)) guessed.push(...(pairs.length ? unproven(pairs.map((p) => String(p.new_string ?? '')).join('\n'), sources + '\n' + pairs.map((p) => String(p.old_string ?? '')).join('\n')) : unproven(now, sources)))
     edits += pairs.length || 1
     for (const { words, rows } of leftovers(file, now, pairs, folder))
       stale.push(`"${words}" in ${name}:\n` + rows.slice(0, 6).map((r) => r.trim().slice(0, 160)).join('\n'))
@@ -281,7 +313,7 @@ function question(messages, folder, turn, said = '') {
   }
   if (!shown.length && !stale.length) return ''
   if (guessed.length)
-    return `The numbers ${guessed.join(', ')} were written without running a calculation, so they are not proven. Calculate them from the source files with run_python and print the results. If the script shows other numbers, correct the file in the same script.` + again
+    return `The numbers ${guessed.join(', ')} were written without running a calculation, so they are not proven. Calculate them with run_python from ${require('./step-notes.cjs').attached(messages)} and print the results. If the script shows other numbers, correct the file in the same script. If that source cannot be read, change nothing and reply only: OK` + again
   // A table that was typed out by hand is redone by a script, which cannot skip or misplace a row.
   if (!ran && TABLE.test(topic) && [...changed.keys()].some((x) => /\.(?:csv|tsv|jsonl?)$/i.test(x)) && named.some((n) => /\.(?:csv|tsv|jsonl?)$/i.test(n) && !changed.has(path.resolve(folder, n))))
     return 'The result was written by hand, so rows may be wrong or out of order. Produce it with run_python: read the source file, apply every part of the request, write the result file and print it.' + again
@@ -594,4 +626,4 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   if (calls?.length) (turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
   return reply
 }
-module.exports = { early, falseNo, ORDER, uses0, HOLD, story, resume, question, still, notice, explain, undoes, run }
+module.exports = { early, falseNo, ORDER, uses0, HOLD, story, resume, question, peek, still, notice, explain, undoes, run }

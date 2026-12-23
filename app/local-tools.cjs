@@ -364,6 +364,11 @@ function keptByCommands() {
   } catch {}
   return rows.filter((e) => typeof e.file === 'string' && typeof e.backupFile === 'string' && path.dirname(path.resolve(e.backupFile)) === path.resolve(dir) && fs.existsSync(e.backupFile))
 }
+// The oldest copy of a file since a moment: how it was before this job touched it.
+function keptBefore(file, since) {
+  const own = path.resolve(file).toLowerCase()
+  return keptByCommands().find((e) => path.resolve(e.file).toLowerCase() === own && Date.parse(e.ts) >= since - 1000)?.backupFile || ''
+}
 function tidyKept(days = 7, most = 4 * 1024 ** 3) {
   const dir = keptDir()
   try {
@@ -436,4 +441,4 @@ function restoreEntry(entry) {
 }
 
 module.exports = {
-  workplace, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, storeOriginal, undoDir, loadUndoStack, keptByCommands, saveUndo, workspaceUndo, spillOutput, boundStream }
+  workplace, keptBefore, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, storeOriginal, undoDir, loadUndoStack, keptByCommands, saveUndo, workspaceUndo, spillOutput, boundStream }

@@ -233,6 +233,12 @@ function notThere(command, folder) {
   }
   return gone.length ? `\n${few([...new Set(gone)], 4)} does not exist, so nothing useful was opened. Do not say that it is open. Create the file first, then open it.` : ''
 }
+// An attached file lies outside the project. Without its path the model calculates from whatever lies nearby.
+function attached(messages) {
+  const found = new Set()
+  for (const m of messages) if (m.role === 'user') for (const x of text(m).matchAll(/\\?"readOnlyCopy\\?":\s*\\?"((?:[^"\\]|\\.)+?)\\?"/g)) found.add(x[1].replace(/\\+/g, '/'))
+  return found.size ? `the attached file (${[...found].slice(-4).join(', ')})` : 'the source the request is about (never on another file that only lies nearby)'
+}
 function annotate(messages, turn, folder) {
   const gaps = require('./open-gaps.cjs')
   const notes = turn ? (turn.notes ??= new Map()) : new Map()
@@ -260,10 +266,13 @@ function annotate(messages, turn, folder) {
   }
   // In a long request, only what it says about this file counts.
   const free = (file) => FREE.test(ask.length < 1500 ? ask : require('./long-check.cjs').about(require('./long-check.cjs').original(ask), file).join('\n'))
-  const out = messages.map((m) => {
+  const asking = messages.findLastIndex(person)
+  const out = messages.map((m, at) => {
     if (person(m)) (lists = []), (since = 0), (runs = []), pieces.clear()
     if (m.role === 'assistant') {
       // What a script holds was typed by the model, so it proves nothing. Its output does.
+      // An answer the person has got before is what the next request speaks of: "save the approved total".
+      if (at < asking && !m.tool_calls?.length) collect(seen, bare(text(m)))
       return m
     }
     const said = text(m)
@@ -280,14 +289,16 @@ function annotate(messages, turn, folder) {
     if (f?.name === 'write' || f?.name === 'edit') {
       const file = String(input.file_path || '')
       if (!bad && data && DATA.test(file)) {
-        const guess = claims(String(input.content ?? input.new_string ?? '')).filter(([, n, d, u]) => !known(n, d, seen, u)).map(([s]) => s)
+        // In an edit only what is new counts. The rest stood there before.
+        const stood = new Set(claims(String(input.old_string ?? '')).map(([s]) => s))
+        const guess = claims(String(input.content ?? input.new_string ?? '')).filter(([s, n, d, u]) => !stood.has(s) && !known(n, d, seen, u)).map(([s]) => s)
         const odd = [...new Set(guess)]
         doubt(file, odd)
         // Real sources were read, and still the values of an asked file come from nowhere: that is no example.
         if (odd.length >= 3 && material && /\.(?:json|csv|tsv)$/i.test(file) && goals.some((g) => base(g) === base(file)) && !free(file))
           note += `\nMade up: ${few(odd, 8)} in ${base(file)} stand in nothing that was read, and no script has calculated them. A file with made up numbers is worse than an open one. Write it again now with run_python: read the source, calculate every value there and print how many entries each one rests on. If the last script found too little, repair its search. Do this before any other task, and use this file for nothing until then.`
         else if (odd.length)
-          note += `\nNot proven: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ` and ${odd.length - 8} more` : ''} in ${base(file)} stand in no file, message or result so far. If ${odd.length > 1 ? 'they come' : 'it comes'} from your own calculation, do that calculation now with run_python on the source and correct the file. If ${odd.length > 1 ? 'they are' : 'it is'} only an example or a setting, go on.`
+          note += `\nNot proven: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ` and ${odd.length - 8} more` : ''} in ${base(file)} stand in no file, message or result so far. If ${odd.length > 1 ? 'they come' : 'it comes'} from your own calculation, do that calculation now with run_python on ${attached(messages)} and correct the file. If ${odd.length > 1 ? 'they are' : 'it is'} only an example or a setting, go on.`
         // A search came back empty, and still the field has a value.
         const value = String(input.content ?? input.new_string ?? '')
         const blind = [...lost].filter((t) => {
@@ -394,7 +405,8 @@ function annotate(messages, turn, folder) {
     if (f && !bad && folder && turn && !notes.has(m.tool_call_id)) {
       const wrong = require('./defects.cjs'), cover = require('./coverage.cjs')
       for (const file of results(f.name, input, said, folder).filter((x) => !/^\.\.|:/.test(path.relative(folder, x))).slice(0, 8)) {
-        const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder), asked: whole(), part: partOf(file) }
+        const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder, turn.at), asked: whole(), part: partOf(file) }
+        if (/\.bak$/i.test(given.twin)) (turn.redone ??= new Map()).set(file, { twin: given.twin, asked: given.asked })
         // Most people never name the file they want. What this job made is checked at the end all the same.
         try { if (!SOURCE.test(file) && require('node:fs').statSync(file).birthtimeMs >= (turn.at || Infinity) - 1000) (given.fresh = true), (given.folder = folder), (turn.made ??= new Map()).set(file, given) } catch {}
         const found = wrong.defects(file, given)
@@ -454,4 +466,4 @@ function annotate(messages, turn, folder) {
   if (turn) (turn.numbers = seen), (turn.lookedAt = Date.now())
   return changed ? out : messages
 }
-module.exports = { absent, notThere, readsBack, stopped, typedNumbers, results, content, annotate, strangers, invented, learn, LOOK, claims, known, collect, plain }
+module.exports = { attached, absent, notThere, readsBack, stopped, typedNumbers, results, content, annotate, strangers, invented, learn, LOOK, claims, known, collect, plain }

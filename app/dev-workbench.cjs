@@ -230,7 +230,13 @@ async function gitOps(args = {}, cwd, signal) {
   if (action === 'checkout') {
     if (!args.ref && !args.name && !args.file) return { error: 'ref/name or file is required for checkout.' }
     const cmd = args.file ? ['checkout', '--', String(args.file)] : ['checkout', String(args.ref || args.name)]
-    return { action, ...(await runCmd(gitBin, cmd, dir, 15000, signal)) }
+    const r = await runCmd(gitBin, cmd, dir, 15000, signal), to = String(args.ref || args.name || '')
+    // Not made on its own: the name may as well be mistyped.
+    if (!args.file && /did not match any file/.test(r.stderr)) {
+      const there = (await runCmd(gitBin, ['branch', '--format=%(refname:short)'], dir, 10000, signal)).stdout.trim().split(/\r?\n/).filter(Boolean)
+      r.note = `There is no branch ${to}. Branches here: ${there.slice(0, 20).join(', ') || 'none'}. To make it and switch to it in one step use action "branch" with name "${to}".`
+    }
+    return { action, ...r }
   }
   if (action === 'clone') {
     const repo = String(args.repo || args.url || '').trim()

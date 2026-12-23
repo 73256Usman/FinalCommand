@@ -131,7 +131,7 @@ function track(state, messages) {
       if (count === 1 && mutation(c) && !unchanged(results.get(c.id), c.function.name)) loops.clear(), state.dead?.clear(), (state.stubborn = 0)
       loops.set(key, 1 + (loops.get(key) || 0))
       // The same step with the same error will not go well the fourth time either.
-      const said = results.get(c.id)?.content, bad = /"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error":/i.test(typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join(''))
+      const said = results.get(c.id)?.content, bad = /"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error":|\bstayed empty: (?:the condition|none of)/i.test(typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join(''))
       // A command may meet a program that is still starting. Every other tool gives the same error for the same words again.
       const most = !bad ? (LOOKS.test(String(c.function?.arguments && (typeof c.function.arguments === 'string' ? c.function.arguments : JSON.stringify(c.function.arguments)))) && c.function?.name === 'web_browser' ? 3 : 5) : /^(?:pwsh|bash|run_python)$/.test(c.function?.name) ? 3 : 2
       // It was told so before, did something else in between and came back to the very same failing step.

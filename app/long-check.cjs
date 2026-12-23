@@ -45,7 +45,7 @@ async function content(file, room, signal) {
 // What the app itself can see: a wrong kind of file, empty cells, lost formulas, typed numbers, tables that nothing ever counted.
 function facts(file, parts, { ask, folder, turn, messages, value = '' }) {
   const wrong = require('./defects.cjs'), out = []
-  const about = parts.join('\n'), bad = wrong.defects(file, { about, twin: wrong.twin(file, ask, folder), asked: ask })
+  const about = parts.join('\n'), bad = wrong.defects(file, { about, twin: wrong.twin(file, ask, folder, turn?.at), asked: ask })
   const other = require('./coverage.cjs').miskeyed(file, folder, about)
   if (other) bad.push(other)
   if (bad.length) out.push(`Checked by the app: this file ${bad.join('; it ')}.`)
@@ -116,7 +116,7 @@ async function* questions({ ask, folder, turn, signal, messages, only = () => tr
       value = full && full.length <= 7000 ? full : await content(file, 7000, signal)
     } catch (e) { signal?.throwIfAborted(); value = `(cannot be opened: ${String(e.message).slice(0, 160)})` }
     if (!value.trim()) continue
-    const proven = !times && require('./defects.cjs').defects(file, { about: parts.join('\n'), twin: require('./defects.cjs').twin(file, ask, folder), asked: ask }).length > 0
+    const proven = !times && require('./defects.cjs').defects(file, { about: parts.join('\n'), twin: require('./defects.cjs').twin(file, ask, folder, turn.at), asked: ask }).length > 0
     yield { file: f, parts, value, proven, others: others(f), facts: (inside[file] ? `\nThe app has counted: ${inside[file]}.` : rows(file, value)) + (await holds(file, parts, signal)) + strange(turn, folder, file) + facts(file, parts, { ask, folder, turn, messages, value: full }) }
   }
 }

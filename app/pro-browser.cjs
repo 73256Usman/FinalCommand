@@ -31,10 +31,7 @@ module.exports = async function preview(dir, html, { kind, button, signal, trace
   })
   proxy.on('connect', (_req, s) => s.destroy())
   proxy.on('upgrade', (_req, s) => s.destroy())
-  await new Promise((resolve, reject) => {
-    proxy.once('error', reject)
-    proxy.listen(0, '127.0.0.1', resolve)
-  })
+  await require('./ports.cjs').listen(proxy)
   url = 'http://127.0.0.1:' + proxy.address().port + route
   const clean = (s) =>
     s

@@ -1,7 +1,6 @@
 const fs = require('fs'),
   os = require('os'),
   path = require('path'),
-  net = require('net'),
   crypto = require('crypto')
 const budget = require('./context-budget.cjs')
 const plat = require('./platform-env.cjs')
@@ -317,16 +316,7 @@ function contextFor(h, model, margin = 768, vision = false, kvType = 'q8_0') {
   const raw = budget.initial(h.gpu.free, model ? model.size / MiB : 6000, margin, { isHybrid, maxCtx, kvType })
   return Math.min(raw, maxCtx)
 }
-function freePort() {
-  return new Promise((ok, bad) => {
-    let s = net.createServer()
-    s.on('error', bad)
-    s.listen(0, '127.0.0.1', () => {
-      const n = s.address().port
-      s.close(() => ok(n))
-    })
-  })
-}
+const freePort = () => require('./ports.cjs').free('127.0.0.1')
 class Engine {
   constructor(send, onBattery) {
     this.send = send

@@ -177,14 +177,140 @@ function steady() {
 async function insisting() {
   const http = require('node:http'), seen = [], { insist } = app('required-call.cjs')
   const server = http.createServer((q, r) => { let s = ''; q.on('data', (d) => (s += d)).on('end', () => { const b = JSON.parse(s); seen.push([q.url, b]); r.end(q.url.endsWith('completions') ? 'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'x', function: { name: 'read', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }) + '\n\n' : '{}') }) })
-  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  await app('ports.cjs').listen(server)
   const url = 'http://127.0.0.1:' + server.address().port, tools = ['read', 'run_python', 'glob'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: { code: { type: 'string' } } } } })), asked = []
   const engine = { url, key: 'k', json: async (p, b) => { asked.push([p, b]); return p === '/apply-template' ? { prompt: 'P' } : { content: '{"code":"print(1)"}', tokens_predicted: 3 } } }
   const r = await insist(engine, { messages: [{ role: 'user', content: 'x' }], tools }, new AbortController().signal, { prefer: 'run_python' }); server.close()
   ok(r.choices[0].message.tool_calls[0].function.name === 'run_python', 'the tool that is meant'); ok(seen[0][1].tools.length === 3 && asked[0][1].tools.length === 3, 'the whole list')
   ok(/run_python/.test(seen[0][1].messages.at(-1).content), 'named in words')
 }
-const all = { documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+// What a script says about a file it just wrote has to be true, or the model "repairs" what is right.
+async function slides() {
+  const code = `import sys; sys.path.insert(0, r"${root}/runtime/python")
+import fc_seen, pptx
+from pptx.util import Inches
+p = pptx.Presentation(); blank = p.slide_layouts[6]
+def box(text):
+    s = p.slides.add_slide(blank); s.shapes.add_textbox(Inches(1), Inches(1), Inches(6), Inches(4)).text_frame.text = text
+box("Start"); box("Q3 results\\nSales up 4 percent\\nCosts flat"); box("Only a title")
+s = p.slides.add_slide(p.slide_layouts[1]); s.shapes.title.text = "Plan"; s.placeholders[1].text_frame.text = "One point"
+s = p.slides.add_slide(p.slide_layouts[1]); s.shapes.title.text = "Two\\nlines"
+p.save("deck.pptx"); print(fc_seen.inside("deck.pptx"))`
+  put('slides/run.py', code)
+  const said = require('node:child_process').execFileSync(path.join(root, 'runtime/python/python.exe'), ['run.py'], { cwd: at('slides'), encoding: 'utf8' })
+  ok(/NOTHING but a title on slide 3, 5\)/.test(said), said)
+}
+// A workbook that is changed in its place is compared with what it was before the job, not before the last step.
+async function workbooks() {
+  const wrong = app('defects.cjs'), local = app('local-tools.cjs')
+  py('import openpyxl\nfrom openpyxl.chart import BarChart, Reference\nw=openpyxl.Workbook(); s=w.active; s.title="Sum"; s.append(["Part","Cost"]); s["A2"]="Steel"; s["B2"]="=Data!B4"; d=w.create_sheet("Data"); [d.append(r) for r in (["Item","Cost"],["a",1],["b",2],["Total","=SUM(B2:B3)"])]; c=BarChart(); c.add_data(Reference(s,min_col=2,min_row=1,max_row=2)); s.add_chart(c,"D2"); w.save("tower.xlsx")')
+  const since = Date.now(), old = at('first.bak'), last = at('second.bak'); fs.copyFileSync(at('tower.xlsx'), old)
+  py('import pandas as pd\nb=pd.read_excel("tower.xlsx",sheet_name=None)\nwith pd.ExcelWriter("tower.xlsx") as x:\n  [f.to_excel(x,sheet_name=n,index=False) for n,f in b.items()]'); fs.copyFileSync(at('tower.xlsx'), last)
+  const look = (asked, twin = old) => wrong.defects(at('tower.xlsx'), { twin, asked }).join('; ')
+  ok(/no formulas, the original has 2/.test(look('change the cost of a to 5')) && /no charts, the original has 1/.test(look('change the cost of a to 5')) && look('change it').includes(old), look('change the cost of a to 5'))
+  ok(!/formulas/.test(look('replace all formulas with values and remove the chart')) && !/chart/.test(look('replace all formulas with values and remove the chart')), 'wanted')
+  // Starting again from the kept file works as the note says, chart included.
+  py(`import openpyxl\nw=openpyxl.load_workbook(open(r"${old}","rb")); w["Data"]["B2"]=5; w.save("tower.xlsx")`); ok(!look('change it'), look('change it'))
+  const was = local.keptBefore; try { local.keptBefore = (f, t) => (t === since && f === at('tower.xlsx') ? old : ''); ok(wrong.twin(at('tower.xlsx'), 'update tower.xlsx in place', dir, since) === old && !wrong.twin(at('tower.xlsx'), 'x', dir), 'since the job began') } finally { local.keptBefore = was }
+  const home = process.env.DSH_HOME; process.env.DSH_HOME = at('home')
+  try {
+    for (const [i, t] of [-60000, 1000, 5000].entries()) { put(`home/temp/undo/commands/${i}.bak`, 'x'); fs.appendFileSync(at('home/temp/undo/commands/list.jsonl'), JSON.stringify({ ts: new Date(since + t).toISOString(), file: at('tower.xlsx'), backupFile: at(`home/temp/undo/commands/${i}.bak`), existed: true }) + '\n') }
+    ok(path.basename(local.keptBefore(at('tower.xlsx'), since)) === '1.bak' && !local.keptBefore(at('other.xlsx'), since), 'the oldest copy of this job')
+  } finally { if (home === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = home }
+}
+// "Done" about an Office file that nobody touched.
+function untouched() {
+  const final = app('final-check.cjs')
+  for (const f of ['msa_template.docx', 'plan b.xlsx', 'deck.pptx', 'rates.xlsx']) { put('paper/' + f, 'PK'); fs.utimesSync(at('paper/' + f), 1e9, 1e9) }
+  const look = (ask, facts, turn = { at: Date.now() - 5000 }, how = 'question') => final[how]([{ role: 'user', content: ask }, { role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'run_python', arguments: '{"code":"x"}' } }] }, { role: 'tool', tool_call_id: '1', content: JSON.stringify({ exitCode: 0, stdout: 'Done', ...(facts && { fileChanges: facts }) }) }], at('paper'), turn)
+  const a = look('edit the existing msa_template.docx file in place: change the cap from $250,000 to $400,000', ['created msa_template_edited.docx (0 words)'])
+  ok(/^No file was changed/.test(a) && /msa_template_edited\.docx instead/.test(a), a)
+  ok(/plan b\.xlsx/.test(look('please update the totals in plan b.xlsx')), 'a name with a space'); ok(/deck\.pptx/.test(look('add a slide about costs to deck.pptx')), 'slides')
+  for (const [ask, facts] of [['summarize msa_template.docx', null], ['how can I change the logo in deck.pptx', null], ['add the numbers of rates.xlsx to notes.md', ['changed notes.md']], ['read rates.xlsx and write out.csv with the sums added', ['created out.csv']], ['do not change deck.pptx, only tell me the title', null]]) ok(!/^No file was changed in this turn that/.test(look(ask, facts)), ask)
+  // Looking does not use up the reminder.
+  const turn = { at: Date.now() - 5000 }; ok(look('update deck.pptx with the new date', null, turn, 'peek') && look('update deck.pptx with the new date', null, turn) && !look('update deck.pptx with the new date', null, turn), 'told once, looked at as often as needed')
+  fs.utimesSync(at('paper/deck.pptx'), new Date(), new Date()); ok(!look('update deck.pptx from rates.xlsx', ['changed deck.pptx']), 'the source stays as it is')
+}
+// A step that brings nothing for the third time is a loop, whatever its report calls the files. The answer after it is checked too.
+async function repeating() {
+  const { stuck } = app('file-feedback.cjs'), { gate } = app('tool-gate.cjs')
+  const call = (id) => ({ id, type: 'function', function: { name: 'run_python', arguments: '{"code":"make()"}' } })
+  const run = (id, word) => [{ role: 'assistant', content: '', tool_calls: [call(id)] }, { role: 'tool', tool_call_id: id, content: JSON.stringify({ exitCode: 0, durationMs: Number(id) * 7, stdout: 'Records: 0', fileChanges: [`${word} sum.xlsx (sheet "S", 1 rows: a)`] }) }]
+  const ask = { role: 'user', content: 'reconcile the ledger' }
+  ok(!stuck([ask, ...run('1', 'created'), ...run('2', 'changed')], call('3')) && stuck([ask, ...run('1', 'created'), ...run('2', 'changed'), ...run('3', 'changed')], call('4')), 'created, changed, changed is three times the same')
+  const tools = [{ type: 'function', function: { name: 'run_python', parameters: { type: 'object', properties: { code: { type: 'string' } } } } }], pack = (x) => Buffer.from('data: ' + JSON.stringify(x) + '\n\n')
+  const answer = async (guard) => { let out = ''; const input = [pack({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...call('9') }] }, finish_reason: null }] }), pack({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }), Buffer.from('data: [DONE]\n\n')]
+    for await (const x of gate(input, { tools, current: () => true, stalled: (c) => c.function.arguments.includes('make'), permits: () => true, retry: async () => ({ choices: [{ finish_reason: 'stop', message: { content: 'All is right, here is the script to run.' } }] }), codeExecGuard: guard, truthVerify: () => ' NOTE' })) out += x
+    return out }
+  const plain = await answer(async () => null), fixed = await answer(async () => ({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'n1', type: 'function', function: { name: 'run_python', arguments: '{"code":"other()"}' } }] } }] }))
+  ok(/here is the script/.test(plain) && / NOTE/.test(plain), 'an answer with its check'); ok(/other\(\)/.test(fixed) && !/here is the script/.test(fixed), 'the check can go on with the work')
+}
+// A port that browsers refuse is passed over, whatever the computer hands out.
+async function portsOpen() {
+  const http = require('node:http'), { REFUSED, listen, free } = app('ports.cjs')
+  for (const p of REFUSED) await assert.rejects(fetch('http://127.0.0.1:' + p), (e) => /bad port/.test(e.cause?.message)), checks++
+  // The first number is refused here, so another one has to come.
+  const s = http.createServer((q, r) => r.end('yes')); let first; const port = await listen(s, '127.0.0.1', { has: (n) => (first ??= n) === n })
+  ok(port !== first && (await (await fetch('http://127.0.0.1:' + port)).text()) === 'yes', 'answers on the next one'); s.close()
+  ok(!REFUSED.has(await free()), 'free')
+  const { steadyPort, lastStart } = app('portable.cjs'); fs.mkdirSync(at('steady-home')); lastStart(at('steady-home'), { port: 6000 }); const kept = await steadyPort(at('steady-home'))
+  ok(kept && kept !== 6000 && (await steadyPort(at('steady-home'))) === kept, 'a bad number is not kept')
+}
+// A number the person has seen before, or that stood in the edited line already, is no guess. And the calculation goes to the attached file.
+function provenNumbers() {
+  const { annotate, attached } = app('step-notes.cjs')
+  const file = at('board/minutes.md'); put('board/minutes.md', 'Total: 73,918.25\nRent 9,417.33 paid\nRent 5,521.75\n')
+  const chat = (before, input, name = 'edit') => [{ role: 'user', content: 'What is the total?' }, { role: 'assistant', content: before }, { role: 'user', content: 'Write it into minutes.md' },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'n0', type: 'function', function: { name: 'read', arguments: '{"file_path":"costs.csv"}' } }] }, { role: 'tool', tool_call_id: 'n0', content: '1\titem,cost\n2\trent,311.20\n3\tpower,87.45' },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'n1', type: 'function', function: { name, arguments: JSON.stringify({ file_path: file, ...input }) } }] }, { role: 'tool', tool_call_id: 'n1', content: 'The file was updated.' }]
+  const note = (...x) => String(annotate(chat(...x), {}, at('board')).at(-1).content)
+  ok(!/Not proven/.test(note('It is 73,918.25.', { content: 'Total: 73,918.25' }, 'write')), 'from the last answer')
+  ok(!/Not proven/.test(note('Yes.', { old_string: 'Rent 9,417.33 open', new_string: 'Rent 9,417.33 paid' })), 'stood there before')
+  ok(/Not proven: 5521.75/.test(note('Yes.', { old_string: 'Rent 9,417.33', new_string: 'Rent 5,521.75' })), 'a new one is still asked about')
+  // The check at the end keeps to the same rule.
+  const end = (before, input) => { const m = chat(before, input).filter((x) => !/^n0$/.test(x.tool_call_id || x.tool_calls?.[0].id || '')); m[0].content = 'What is the total of the rents?'; m[2].content = 'Put the total into minutes.md'; return String(app('final-check.cjs').question(m, at('board'), { at: 0, defectsAsked: true }, 'Done.')) }
+  ok(!/not proven/.test(end('It is 73,918.25.', { old_string: 'Total: 1', new_string: 'Total: 73,918.25' })), 'end: from the last answer')
+  ok(/5521.75 were written without/.test(end('Yes.', { old_string: 'Rent 9,417.33', new_string: 'Rent 5,521.75' })), 'end: a new one is asked about')
+  ok(attached([{ role: 'user', content: '{"path":"a.csv","readOnlyCopy":"C:\\\\data\\\\a.csv"}' }]).includes('C:/data/a.csv') && !/attached/.test(attached([])), 'the attached file is named')
+}
+// The Python check is there whatever words ask for it, and stays inside the project.
+async function linting() {
+  const w = app('work-connectors.cjs'), folder = at('lint')
+  put('lint/tool.py', 'import os\nprint(1)\n')
+  for (const q of ['lint tool.py', 'fix the bug in tool.py', 'use check_python on every file here']) {
+    const tools = [...w.names, 'read', 'write'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), body = { messages: [{ role: 'system', content: 's' }, { role: 'user', content: q }], tools }
+    w.route(body, { integrationIntent: w.intent(q) }, q, []); ok(body.tools.some((t) => t.function.name === 'check_python'), q)
+  }
+  ok(/F401/.test((await app('desk-tools.cjs').inspect(folder, 'check_python', 'tool.py')).findings), 'finds the unused import')
+  await assert.rejects(app('desk-tools.cjs').inspect(folder, 'check_python', '..\\tool.py')); checks++
+  const intent = { text: 'is anything wrong in this project', fileTool: '' }
+  const act = app('work-actions.cjs').handler({ home: dir, available: () => true, project: () => ({ id: 'p', folder }), confirm: async () => true })
+  const use = (file, name = 'check_python') => act({ sid: 's', name, args: { file }, intent, current: () => true })
+  for (const file of ['tool.py', './tool.py', at('lint/tool.py')]) ok(/F401/.test((await use(file)).findings), 'runs for ' + file)
+  await assert.rejects(use(at('tool.py'))); await assert.rejects(use('tool.py', 'review_skill')); checks += 2
+}
+// What was said in a chat is found by any of its words, in any order, the last one half typed.
+function saidInChat() {
+  const file = path.join(root, 'runtime/harness/node_modules/@deepseek-ai/dsh-session-query-sqlite/lib/index.js')
+  const words = eval('(' + fs.readFileSync(file, 'utf8').match(/^function quoteFtsData[\s\S]*?^}/m)[0] + ')')
+  const db = new (require('node:sqlite').DatabaseSync)(':memory:'); db.exec("CREATE VIRTUAL TABLE t USING fts5(x, tokenize = 'unicode61')")
+  db.prepare('INSERT INTO t VALUES (?)').run('Acknowledged, project reference code ORBITAL-QUARTZ-991 received. Größe und "Preis" passen.')
+  const hit = (q) => db.prepare('SELECT count(*) n FROM t WHERE t MATCH ?').get(words(q)).n
+  for (const q of ['ORBITAL', 'quartz orbit', '991', 'orbital-quartz-991', 'größ', '"preis"', 'code - refer', 'proj']) ok(hit(q) === 1, 'finds ' + q)
+  for (const q of ['zebra', 'orbital zebra', 'x OR orbital', 'NOT orbital', '*', '"', '-']) ok(hit(q) === 0, 'does not find ' + q)
+  ok(/id: 'session-query-sqlite', config: \{[^}]*openAt: 'first-search'/.test(fs.readFileSync(path.join(root, 'app/provider.cjs'), 'utf8')), 'switched on')
+}
+// A step that failed says what is there and how to go on, so that no extra step is needed to find out.
+async function nextStep() {
+  const { closest } = app('file-feedback.cjs'), git = app('dev-workbench.cjs')
+  ok(/whole file reads:\n# Demo/.test(closest('# Demo\n', '# General')), 'a short file is shown'); ok(/it is empty/.test(closest('', '# General')), 'an empty one too')
+  ok(/Read the file again/.test(closest('SELECT 1\n'.repeat(60), 'zebra')), 'a long one is not')
+  fs.mkdirSync(at('repo')); put('repo/a.txt', 'x\n'); const go = (a) => git.gitOps(a, at('repo'))
+  await go({ action: 'init' }); await go({ action: 'stage', file: 'a.txt' }); await go({ action: 'commit', message: 'first' })
+  const gone = await go({ action: 'checkout', name: 'notes' }); ok(gone.exitCode && /no branch notes.*action "branch" with name "notes"/.test(gone.note), 'how to make the branch')
+  await go({ action: 'branch', name: 'notes' }); ok(!(await go({ action: 'checkout', name: 'notes' })).note, 'an existing one opens as before')
+}
+const all = { nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
