@@ -140,7 +140,51 @@ function circles() {
   ok(run({ action: 'read', part: 1 }, () => 'South wing 38 psf') === 3, 'the same page read again')
   ok(run({ action: 'click', ref: 3 }, (i) => 'Count ' + i) === 99, 'a click that changes something is work')
 }
-const all = { documents, web, map, shown, menus, stopping, clock, circles }
+// A question that needs no person is not shown to one.
+function questions() {
+  const { needless } = app('wish.cjs'), { unseen, settled } = app('asked-enough.cjs'), { NEEDLESS } = app('file-access.cjs')
+  const q = (ask, question, ...options) => needless([{ question, options: options.map((label) => ({ label })) }], { ask })
+  ok(q('open summary.xlsx in the browser panel, and tell me which region missed its target and by how much', 'Which region missed its target and by how much?'), 'the own question')
+  ok(q('open the csv in the browser panel', 'Preview the csv in the browser panel?', 'Preview CSV (Recommended)'), 'one choice')
+  ok(q('read lab.csv and tell me the purity of batch C', 'What do you want next?', 'Summarize the file', 'Filter by batch', 'Something else'), 'a menu')
+  for (const [ask, question, ...o] of [['delete the old file', 'Which old file should I delete?', 'a.txt', 'b.txt'], ['make a logo for my shop', 'What colours do you like?'], ['plan my trip', 'Where do you want to go?', 'Rome', 'Oslo'], ['book a table', 'For how many people?', 'Other']]) ok(!q(ask, question, ...o), question)
+  put('ask/invoices.csv', 'a,b\n1,2\n')
+  const m = [{ role: 'user', content: 'profile invoices.csv' }], look = { role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'read', arguments: '{"file_path":"invoices.csv"}' } }] }
+  ok(unseen(m, 'profile invoices.csv in this folder', at('ask')) && !unseen([...m, look], 'profile invoices.csv in this folder', at('ask')) && !unseen(m, 'profile my invoices', at('ask')), 'first look, then ask')
+  ok(settled([...m, look, { role: 'tool', tool_call_id: '1', content: 'Error: ' + NEEDLESS }]), 'not a second time')
+}
+// Opening a named file in the browser needs no thought, also when more is asked in the same sentence.
+async function opening() {
+  put('open/sales.xlsx', 'x'); put('open/notes.txt', 'hello'); const truth = app('truth.cjs')
+  const first = async (ask) => { const turn = {}, body = { tools: ['read', 'web_browser', 'write'].map((name) => ({ function: { name } })), messages: [{ role: 'system', content: '' }, { role: 'user', content: ask }] }; await truth.prepare({ engine: { json: async () => ({}) }, body, turn, ask, folder: at('open'), mode: 'work', signal: new AbortController().signal, used: 100 }); return turn.truth }
+  for (let i = 0; i < 3; i++) { const t = await first('open notes.txt in the browser panel'); ok(t.page?.input.url === at('open/notes.txt'), 'every time') }
+  const more = await first('open sales.xlsx in the browser panel so i can look at it, and tell me which region is ahead'); ok(more.page?.input.action === 'open' && /rest of the request/.test(more.note), 'the rest is not forgotten')
+  ok(!(await first('read notes.txt and tell me what it says'))?.page, 'reading is reading')
+}
+// On a roomy device the list of tools and the rules never change inside a chat. On a small one they keep what the job needs.
+function steady() {
+  const guard = app('task-guard.cjs'), { wanted } = app('wanted-kind.cjs'), names = ['read', 'glob', 'grep', 'ask_user_question', 'run_python', 'write', 'edit', 'run_app', 'web_browser', 'doc_analytics']
+  put('steady/base.csv', 'a,b\n1,2\n'); put('steady/kv.md', 'x'); put('steady/kv.csv', 'a\n1\n')
+  const go = (how, text, before = []) => { const body = { tools: names.map((name) => ({ function: { name } })), messages: [{ role: 'system', content: 'rules' }, { role: 'user', content: text }, ...before] }, tools = body.tools; const step = guard[how](body, { integrationIntent: { text, crossFiles: true } }, at('steady')); return { body, step, same: body.tools === tools && body.messages[0].content === 'rules' } }
+  const read = (f, i) => [{ role: 'assistant', content: '', tool_calls: [{ id: 'r' + i, function: { name: 'read', arguments: JSON.stringify({ file_path: f }) } }] }, { role: 'tool', tool_call_id: 'r' + i, content: `<path>${at('steady/' + f)}</path>\n<type>file</type>\n<content>\n1: x\n</content>` }]
+  for (const s of ['check the records here and tell me who is missing', 'which of the reports here is the newest, look at the files']) { const r = go('steady', s, read('kv.md', 1)); ok(r.same, 'fixed: ' + s); ok(!go('narrow', s, read('kv.md', 1)).same, 'small: ' + s) }
+  for (const s of ['read base.csv in this folder and build both forecast.xlsx (with Revenue formula) and forecast_note.md', 'start the Node server inside the portal folder so it previews live in the browser panel, and check what version string is displayed', 'look at the files here and tell me the total of all invoices']) ok(go('narrow', s).body.tools.some((t) => t.function.name === 'run_python'), s)
+  const kinds = (s) => wanted(s).map((k) => k.ext[0]).join()
+  ok(kinds('read base.csv and build both forecast.xlsx (with Revenue formula) and note.md') === '.xlsx', 'a named file'); ok(kinds('convert data.csv to report.pdf') === '.pdf', 'to')
+  for (const s of ['fix the totals in budget.xlsx', 'read a.csv and tell me the sum', 'write an excel formula that adds column A', 'make the chart in sales.xlsx bigger']) ok(!kinds(s), s + ' ' + kinds(s))
+}
+// Asking again for a tool sends the same list, so the engine reads nothing twice.
+async function insisting() {
+  const http = require('node:http'), seen = [], { insist } = app('required-call.cjs')
+  const server = http.createServer((q, r) => { let s = ''; q.on('data', (d) => (s += d)).on('end', () => { const b = JSON.parse(s); seen.push([q.url, b]); r.end(q.url.endsWith('completions') ? 'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'x', function: { name: 'read', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }) + '\n\n' : '{}') }) })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const url = 'http://127.0.0.1:' + server.address().port, tools = ['read', 'run_python', 'glob'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: { code: { type: 'string' } } } } })), asked = []
+  const engine = { url, key: 'k', json: async (p, b) => { asked.push([p, b]); return p === '/apply-template' ? { prompt: 'P' } : { content: '{"code":"print(1)"}', tokens_predicted: 3 } } }
+  const r = await insist(engine, { messages: [{ role: 'user', content: 'x' }], tools }, new AbortController().signal, { prefer: 'run_python' }); server.close()
+  ok(r.choices[0].message.tool_calls[0].function.name === 'run_python', 'the tool that is meant'); ok(seen[0][1].tools.length === 3 && asked[0][1].tools.length === 3, 'the whole list')
+  ok(/run_python/.test(seen[0][1].messages.at(-1).content), 'named in words')
+}
+const all = { documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }

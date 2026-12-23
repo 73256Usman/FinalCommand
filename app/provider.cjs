@@ -521,7 +521,7 @@ class Bridge {
         }
       }
       const directRead =
-        mode === 'work' && !selected && require('./file-access.cjs').focus(body, currentTurn, frame)
+        mode === 'work' && !selected && require('./file-access.cjs').focus(body, currentTurn, frame, activeCtxHint > require('./tool-groups.cjs').SMALL)
       const projects = require('./projects.cjs')
       const harnessIntel = require('./harness-intel.cjs')
       // A summary starts with the same rules and tools as the chat. The full catalog alone can be
@@ -646,7 +646,7 @@ class Bridge {
               }
             : directRead
               ? { namedRead: directRead }
-              : require('./task-guard.cjs').narrow(
+              : require('./task-guard.cjs')[activeCtxHint > require('./tool-groups.cjs').SMALL ? 'steady' : 'narrow'](
                   body,
                   liveTurn,
                   projects.lookup(this.home, session)?.folder,
@@ -1209,7 +1209,7 @@ class Bridge {
       }
       const sent = mode === 'work' ? { ...body, messages: require('./script-change.cjs').view(require('./plain-results.cjs').view(projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)), activeFolder), this.small) } : body
       if (mode === 'work' && !lookup && !compress) sent.messages = require('./ask-order.cjs').order(sent.messages)
-      if (mode === 'work' && !lookup && !compress) await require('./asked-enough.cjs').stop(eng, sent, body.messages, stepQuestion, signal).catch(() => {})
+      if (mode === 'work' && !lookup && !compress) await require('./asked-enough.cjs').stop(eng, sent, body.messages, stepQuestion, signal, activeFolder).catch(() => {})
       if (!eng.ownTemplate) sent.messages = require('./added.cjs').fold(sent.messages)
       if (mode === 'work' && !lookup && session && sent.messages[0]?.role === 'system' && body.tools?.length) {
         this.heads.delete(session)

@@ -26,13 +26,23 @@ const ELSEWHERE = /\b(?:excel|xlsx|spr[ea]+d[ -]?sh?[ea]+ts?|word|docx?|pdf|powe
 const OTHER = /\b(?:open|read|check|look|fix|repair|summari[sz]e|explain|delete|send|change|update|tell|find|remove|rename|move|compare|print|broken|wrong|problem|error|attached|this|that|my last|review|proofread|translate)\b/i
 const CODE = /\b(?:script|code|function|macro|formula|component|scraper|parser|class|query|regex)\b/i
 const NOT = /\b(?:how (?:do|can|could|would|should|to)|do not|don['’]?t|dont|never|without|no need|what (?:is|are|would)|why|explain|should i|instead of)\b/i
+// "Build both forecast.xlsx and note.pdf from inputs.csv": the word that stands closest before a name says whether it is made or used.
+const NEW = /\b(?:build|create|generate|produce|make|making|prepare|(?:save|export|convert|turn|write|put)\b[^!?\n]*?\b(?:as|to|into)|called|named)\b/gi, USED = /\b(?:from|in|inside|of|with|using|based on|open|read|update|edit|change|fix|check|convert|compare|the|my|our|this|that|existing|attached)\b/gi
+const lastOf = (re, s) => [...s.matchAll(re)].reduce((n, m) => Math.max(n, m.index + m[0].length), -1)
+const byName = (line, k) => [...line.matchAll(/(?:^|[\s"'(\x60])([\w-][\w .-]{0,80}?(\.(?:xls[xm]|docx|pdf|pptx|csv|html?)))\b/gi)].some((m) => {
+  if (!k.ext.includes(m[2].toLowerCase())) return false
+  const before = line.slice(0, m.index + m[0].length - /[\w-]+\.\w+$/.exec(m[0])[0].length)
+  return lastOf(NEW, before) > lastOf(USED, before)
+})
 // The kinds of file that a request wants to have made. Only the clear ones.
 function wanted(ask) {
   const all = String(ask || '')
   if (all.length > 4000) return []
   const out = []
   for (const line of all.split(/(?<=[.!?;])\s+|\n+/)) {
-    if (NOT.test(line) || CODE.test(line)) continue
+    // A sheet with "a Revenue formula" is still a sheet.
+    if (NOT.test(line) || CODE.test(/\.xls[xm]\b/i.test(line) ? line.replace(/\bformula\b/gi, '') : line)) continue
+    for (const k of KINDS) if (byName(line, k) && !out.includes(k)) out.push(k)
     // "Excel sheet for our trip please" has no verb and is as clear.
     if ((/\b(?:please|pls|plz)\b|:/i.test(line) || (line.match(/\d+(?:[.,]\d+)*/g) || []).length >= 3) && !/\?/.test(line) && !OTHER.test(line)) for (const k of KINDS) if (k.first.test(line) && !out.includes(k)) out.push(k)
     // "A to do list with a black and white theme": colours and buttons only exist on a page.
