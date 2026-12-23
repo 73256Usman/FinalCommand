@@ -234,14 +234,14 @@ async function run(home) {
   const choose = (quant, extra = {}, hardware = {}) =>
     plan({ ...h, ...hardware }, { autoContext: true, backend: 'auto', quant, ctx: 32768, ...extra }, models)
   check(
-    choose('Q4_K_M').ctx > 65536 && choose('Q4_K_M').ctx % 256 === 0,
+    choose('Q4_K_M', { needs: 60000 }).ctx > 65536 && choose('Q4_K_M', { needs: 60000 }).ctx % 256 === 0,
     'Vector expands with measured CUDA headroom',
   )
   check(
     choose('Q6_K').ctx >= 24576 && choose('Q6_K').ctx < choose('Q4_K_M').ctx,
     'Sentinel preserves working space',
   )
-  check(choose('Q4_K_M', { vision: true }).ctx < choose('Q4_K_M').ctx, 'Vision reserves room for the projector')
+  check(choose('Q4_K_M', { vision: true, needs: 60000 }).ctx < choose('Q4_K_M', { needs: 60000 }).ctx, 'Vision reserves room for the projector')
   check(choose('Q4_K_M', {}, { battery: true }).ctx === 16384, 'Battery profile')
   check(choose('Q4_K_M', {}, { gpu: null }).ctx === 8192, 'CPU profile')
   check(

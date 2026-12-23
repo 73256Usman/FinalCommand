@@ -7,7 +7,7 @@ const helpers = {
     (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex'),
   ],
   utc: [
-    'Convert Unix seconds, Unix milliseconds or ISO 8601 with zone to UTC.',
+    'Convert Unix seconds, Unix milliseconds or ISO 8601 with zone to UTC. Not for the time now: the person wants the local time of this PC, which is already in the chat.',
     (s) => {
       const v = s.trim()
       if (!/^(?:-?\d{1,10}|-?\d{13}|\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d))$/.test(v))

@@ -37,17 +37,26 @@ async function main() {
 
   // The person's own files open like a page of the web, whatever way the path is written.
   const own = require('../app/own-file.cjs'), desk = at('desk')
-  put('desk/todo.html', '<h1>List</h1>'); put('desk/my page.html', '<h1>Space</h1>'); put('desk/sub/deep.html', '<link href="../look.css">'); put('desk/look.css', 'x{}'); put('desk/server.js', "require('http').createServer(()=>{}).listen(process.env.PORT)"); put('desk/book.docx', 'x')
+  put('desk/todo.html', '<h1>List</h1>'); put('desk/my page.html', '<h1>Space</h1>'); put('desk/sub/deep.html', '<link href="../look.css">'); put('desk/look.css', 'x{}'); put('desk/server.js', "require('http').createServer(()=>{}).listen(process.env.PORT)"); put('desk/book.psd', ''); put('desk/book.docx', 'x')
   const todo = path.join(desk, 'todo.html'), way = (s) => own.open(s, desk)?.file
   for (const s of ['todo.html', './todo.html', 'desk/../todo.html', todo, todo.replaceAll('\\', '/'), 'file:///' + todo.replaceAll('\\', '/'), 'file://' + todo.replaceAll('\\', '/'), 'file:///todo.html', '"' + todo + '"']) assert.equal(way(s), todo, s)
   assert.equal(way('file:///' + desk.replaceAll('\\', '/') + '/my%20page.html'), path.join(desk, 'my page.html')); assert.equal(own.open('todo.html?x=1#a', desk).rest, '?x=1#a')
   for (const s of ['https://example.com/todo.html', 'example.com/todo.html', 'example.com', 'localhost:3000/todo.html', '127.0.0.1:80/a.html', 'best pizza dough', 'about:blank']) assert.equal(own.open(s, desk), null, s)
-  assert.throws(() => own.open('none.html', desk), /does not exist, so nothing was opened. Pages in that folder: my page.html, todo.html/); assert.throws(() => own.open('book.docx', desk), /read_document/)
+  assert.throws(() => own.open('none.html', desk), /does not exist, so nothing was opened. Pages in that folder: my page.html, todo.html/); assert.throws(() => own.open('book.psd', desk), /cannot show|not something the browser can show, so nothing was opened/)
   for (const s of ['\\\\server\\share\\a.html', 'file:////server/share/a.html', 'file:///%5C%5Cserver/share/a.html']) assert.throws(() => own.open(s, desk), Error, s)
   assert.equal(own.open(at('outside.txt'), desk).own, false); assert.equal(own.open('todo.html', desk).own, true)
   const one = await apps.page(todo, desk), two = await apps.page(path.join(desk, 'my page.html'), desk), deep = await apps.page(path.join(desk, 'sub', 'deep.html'), desk)
   assert.equal((await get(one))[1], '<h1>List</h1>'); assert.equal((await get(two))[1], '<h1>Space</h1>'); assert.equal(new URL(one).port, new URL(two).port); assert.equal((await get(new URL('../look.css', deep).href))[1], 'x{}')
   assert.equal([...apps.all.values()].some((a) => a.child && a.folder === desk), false)
+  // Excel, Word and CSV files open as well. What stands in them never becomes a part of the page that runs.
+  require('node:child_process').execFileSync(path.join(__dirname, '..', 'runtime', 'python', 'python.exe'), ['-c', "import openpyxl,docx,datetime,sys\nw=openpyxl.Workbook();s=w.active;s.append(['Date','Sum']);s.append([datetime.date(2026,1,2),1234.5]);s['B2'].number_format='$#,##0.00';s.append(['<script>x()</script>','=B2*2']);t=w.create_sheet('Second');t['A1']='Hidden first';w.save('book.xlsx')\nd=docx.Document();d.add_heading('Letter',1);d.add_paragraph('Dear Bo');d.save('letter.docx')"], { cwd: desk })
+  put('desk/list.csv', 'Name;Sum\nBo;12,5\n')
+  const shownAs = async (f) => (await get(await apps.page(own.open(f, desk).file, desk)))[1]
+  const book = await shownAs('book.xlsx'); assert.match(book, />2026-01-02<[^]*>\$1,234\.50<[^]*&lt;script&gt;[^]*=B2\*2[^]*Hidden first/); assert.match(book, /<nav><button[^>]*>Sheet<[^]*>Second</); assert.doesNotMatch(book, /<script>x/)
+  assert.match(await shownAs('letter.docx'), /<h1[^>]*>Letter<\/h1>[^]*Dear Bo/); assert.match(await shownAs('list.csv'), />Bo<[^]*>12,5</)
+  assert.match((await fetch(new URL('book.xlsx', one))).headers.get('content-type'), /octet-stream/)
+  put('desk/broken.xlsx', 'nothing'); await assert.rejects(shownAs('broken.xlsx'), /broken\.xlsx could not be shown/)
+  pass('Excel, Word and CSV files open as a page, and a damaged one is said')
   // Many started in one moment all get an address of their own, and one that is taken on the other side of "localhost" is left alone.
   const six = http.createServer((q, r) => r.end('foreign')), taken = await new Promise((r) => six.once('error', () => r(0)).listen(4310, '::1', () => r(4310)))
   // Programs that start in the same moment are first given the same port.

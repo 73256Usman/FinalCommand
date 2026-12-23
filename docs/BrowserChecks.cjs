@@ -27,10 +27,13 @@ function link(a, b) {
   }
 }
 link(from, copy)
+// The window program holds its files until it has ended, so its own folder goes together with the copy.
+const temp = path.join(copy, 'temp')
+fs.mkdirSync(temp)
 const run = (part) => new Promise((done) => {
   let out = ''
   const p = spawn(path.join(copy, 'electron.exe'), [path.join(__dirname, 'BrowserWindowChecks.cjs')], {
-    env: { ...process.env, FC_APP: path.join(root, 'app'), FC_PART: part + '/' + PARTS },
+    env: { ...process.env, FC_APP: path.join(root, 'app'), FC_PART: part + '/' + PARTS, TEMP: temp, TMP: temp },
     windowsHide: true,
   })
   p.stdout.on('data', (d) => (out += d))

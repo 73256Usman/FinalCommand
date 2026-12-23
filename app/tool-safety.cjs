@@ -121,11 +121,16 @@ function track(state, messages) {
       state.stalled = state.ids.size - (state.progress || 0) >= still || state.ids.size >= MOST
       // Running the tests again after a real change is work. Running them again without one is a loop.
       const loops = (state.loops ??= new Map())
-      if (count === 1 && mutation(c) && !unchanged(results.get(c.id), c.function.name)) loops.clear()
+      if (count === 1 && mutation(c) && !unchanged(results.get(c.id), c.function.name)) loops.clear(), state.dead?.clear(), (state.stubborn = 0)
       loops.set(key, 1 + (loops.get(key) || 0))
       // The same step with the same error will not go well the fourth time either.
       const said = results.get(c.id)?.content, bad = /"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error":/i.test(typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join(''))
-      if ((!isPure && loops.get(key) >= (bad ? 3 : 5)) || state.stalled) {
+      // A command may meet a program that is still starting. Every other tool gives the same error for the same words again.
+      const most = !bad ? 5 : /^(?:pwsh|bash|run_python)$/.test(c.function?.name) ? 3 : 2
+      // It was told so before, did something else in between and came back to the very same failing step.
+      if (bad && !isPure && state.dead?.has(key)) state.stubborn = (state.stubborn || 0) + 1
+      if ((!isPure && loops.get(key) >= most) || (state.stubborn && state.dead?.has(key)) || state.stalled) {
+        if (bad && !isPure) (state.dead ??= new Set()).add(key)
         state.limited = true
         return true
       }
@@ -143,6 +148,7 @@ function aside(state, messages, calls, results, size = 0) {
   state.asideTotal = (state.asideTotal || 0) + 1
   // Told once, and since then the same steps again without a single new result: the next notice would not help either.
   if (size <= SHORT && state.asides > 1 && news === 0) return ''
+  if (state.stubborn > (size <= SHORT ? 0 : 3)) return ''
   // One part that does not work must not end a long job whose other parts were never begun.
   const open = size > 1200 ? (state.wanted?.files || []).filter((f) => !state.savedFiles?.has(f)) : []
   if (state.asides > (open.length ? 8 : 3) || state.asideTotal > (size > 1200 ? 40 : 6)) return ''

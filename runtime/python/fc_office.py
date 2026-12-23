@@ -154,8 +154,78 @@ def _pages(path, level):
     d.save(str(path))
 
 
+PICTURES = (".png", ".jpg", ".jpeg", ".webp")
+WRITES = (".pdf", ".docx", ".odt", ".rtf", ".html", ".htm", ".epub", ".md", ".markdown", ".txt", ".tex", ".pptx", ".rst", ".adoc", ".ipynb", ".org", ".csv", *PICTURES)
+
+
+def _paper(src, tmp):
+    """An Excel or PowerPoint file as a page, the way the browser beside the chat shows it."""
+    import sys
+
+    helper = Path(__file__).resolve().parents[2] / "app" / "document_page.py"
+    p = subprocess.run([sys.executable, "-I", str(helper), str(src)], capture_output=True, timeout=90)
+    if p.returncode or not p.stdout:
+        return None
+    page = Path(tmp) / (src.stem + ".html")
+    page.write_bytes(p.stdout)
+    return page
+
+
+def _pictures(pdf, out):
+    """The pages of a PDF as pictures. One page keeps the name, more get a number."""
+    import pypdfium2
+    from PIL import Image, ImageChops
+
+    doc, made = pypdfium2.PdfDocument(str(pdf)), []
+    try:
+        for i in range(min(len(doc), 60)):
+            im = doc[i].render(scale=2).to_pil().convert("RGB")
+            if len(doc) == 1:
+                # A small table on a large empty sheet: only the table is wanted.
+                box = ImageChops.difference(im, Image.new("RGB", im.size, im.getpixel((0, 0)))).getbbox()
+                if box:
+                    im = im.crop((max(0, box[0] - 40), max(0, box[1] - 40), min(im.width, box[2] + 40), min(im.height, box[3] + 40)))
+            name = out if len(doc) == 1 else out.with_name(f"{out.stem}-{i + 1}{out.suffix}")
+            im.save(str(name))
+            made.append(str(name))
+    finally:
+        doc.close()
+    return made
+
+
 def convert(src, out, exe, level=0):
     kind, to = src.suffix.lower(), out.suffix.lower()
+    if to not in WRITES:
+        return {"error": f"convert_doc cannot write a {to or 'file without an ending'}. It writes .pdf, .docx, .odt, .rtf, .html, .epub, .md, .txt, .png and .jpg. Nothing was written."}
+    if to in PICTURES or (kind in (".xlsx", ".xlsm", ".csv", ".tsv", ".pptx") and to in (".pdf", ".html", ".htm")):
+        if kind in (*PICTURES, ".gif", ".bmp"):
+            from PIL import Image
+
+            out.parent.mkdir(parents=True, exist_ok=True)
+            Image.open(src).convert("RGB" if to in (".jpg", ".jpeg") else "RGBA").save(str(out))
+            return {"converted": str(out), "engine": "picture", "bytes": out.stat().st_size}
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fc-page-", ignore_cleanup_errors=True) as tmp:
+            page = _paper(src, tmp) if kind in (".xlsx", ".xlsm", ".csv", ".tsv", ".pptx") else src
+            if not page:
+                return {"error": f"{src.name} could not be read. Nothing was written."}
+            if to in (".html", ".htm"):
+                shutil.copyfile(page, out)
+                return {"converted": str(out), "engine": "page", "bytes": out.stat().st_size}
+            paper = out if to == ".pdf" else Path(tmp) / "paper.pdf"
+            if page == src and kind == ".pdf":
+                paper = src
+            elif page != src:
+                if not _print(page, paper, tmp):
+                    _plain_pdf(page.read_text(encoding="utf-8", errors="replace"), paper)
+            else:
+                got = convert(src, paper, exe, level)
+                if "error" in got:
+                    return got
+            if to == ".pdf":
+                return {"converted": str(out), "engine": "browser", "bytes": out.stat().st_size, **counts(out)}
+            made = _pictures(paper, out)
+        return {"converted": made[0] if len(made) == 1 else made, "engine": "picture", "bytes": sum(Path(m).stat().st_size for m in made)}
     if not Path(exe).is_file():
         return {"error": f"pandoc.exe not found at {exe}"}
     raw = src.read_bytes()[:8000]

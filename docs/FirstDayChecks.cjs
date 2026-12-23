@@ -161,6 +161,14 @@ const me = require('../app/about-me.cjs')
   engine.state.ctx = 900000; engine.readyAt = 3; check(!(await ahead.look()), 'Nothing that fits')
   check(slowPc({ state: { backend: 'cpu' } }) && slowPc({ sortsSlowly: true }) && !slowPc({ state: { backend: 'cuda' } }), 'What a slow PC is')
   for (const x of JSON.parse(read('app', 'opening.json'))) check(x.tools.length > 3 && !/[A-Z]:\\+Users|\/home\/|@[a-z]+\.com/i.test(JSON.stringify(x)), 'The shipped start holds nothing of a person')
+  // It only saves time while it is word for word what the app sends. After a change of a tool, a new one has to be shipped.
+  const now = {}, ctx = new Proxy({ tools: { register: (t) => (now[t.name] = t) } }, { get: (o, k) => o[k] ?? (() => {}) }); require('../app/work-connectors.cjs').register(ctx, (t) => t)
+  let same = 0
+  for (const { function: f } of JSON.parse(read('app', 'opening.json')).flatMap((x) => x.tools)) {
+    const own = now[f.name]; if (!own || f.name === 'more_tools') continue
+    same++; check(own.description === f.description && Object.entries(f.parameters.properties || {}).every(([k, v]) => (own.parameters[k]?.description || '') === (v.description || '')), 'The shipped start still fits the tool ' + f.name)
+  }
+  check(same > 10, 'The shipped start was compared')
   // Without internet one look settles it, and the model hears it once.
   const { tell, NOTE } = require('../app/offline.cjs'), web = (...said) => [U('what is the weather in Oslo'), ...said.flatMap((t, i) => [{ role: 'assistant', content: '', tool_calls: [{ id: 'w' + i, function: { name: 'web_fetch' } }] }, { role: 'tool', tool_call_id: 'w' + i, content: t }])]
   const dead = async () => false, alive = async (h) => h === 'github.com', lost = 'Error: web fetch failed: getaddrinfo ENOTFOUND www.bbc.com'

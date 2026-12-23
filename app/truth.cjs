@@ -209,6 +209,7 @@ async function rareName(ask, pieces) {
   }
   return ''
 }
+const SHOWN = 'The app opened the file of this chat that the person means. The result shows whether that worked. If it did, say so in one short sentence with the name of the file but without its address, and change nothing. If it did not, say what the result says.'
 // Adds what has to be true before the answer. The result is kept for the whole turn, so later steps see the same text.
 // "From February" is February and all that follows. Small models change only the one place that was named.
 const DAY = String.raw`(?:next|this) (?:week|month|year|quarter)|(?:the )?(?:\d{1,2}(?:st|nd|rd|th)?(?: of)? )?(?:jan(?:uary)?|feb(?:ruary)?|march|april|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?: \d{1,2}(?:st|nd|rd|th)?)?(?:,? \d{4})?|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:19|20)\d\d(?:-\d\d){0,2}|(?:week|month|day|quarter|year|page|chapter|row|line|section|step) \d+`
@@ -229,7 +230,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     turn.truth = null
     const total = sum(ask)
     const before = body.messages.slice(0, start)
-    if (total) turn.truth = { note: `The app calculated this ${total.exact ? 'exactly' : 'to 10 decimals'}: ${total.source} = ${total.value}. Use this number. Do not calculate it yourself.` }
+    const clock = !total && require('./clock.cjs').answer(ask)
+    if (clock) turn.truth = { note: clock }
+    else if (total) turn.truth = { note: `The app calculated this ${total.exact ? 'exactly' : 'to 10 decimals'}: ${total.source} = ${total.value}. Use this number. Do not calculate it yourself.` }
     else if (mode === 'work' && ask.length < 2000) {
       const known = before.filter((m) => m.role === 'tool' || m.tool_calls).map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n')
       const names = [...new Set([...ask.matchAll(FILE)].map((m) => m[1]))]
@@ -239,6 +242,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // Setting something up starts with the setup list, never with opening the address that was given.
     const want = mode === 'work' && tools.has('set_up') && turn.integrationIntent?.setup
     if (want) turn.truth = { act: true, tool: 'set_up', page: { tool: 'set_up', input: require('./setup.cjs').input(want) } }
+    const again = !turn.truth && mode === 'work' && require('./open-again.cjs').start(ask, before, folder, tools)
+    if (again) turn.truth = again.note ? { act: true, note: again.note } : { act: true, tool: again.tool, page: again, note: SHOWN }
     if (!turn.truth && mode === 'work') {
       const page = require('./web-way.cjs').start(ask, tools, before.map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n'))
       if (page) turn.truth = { act: true, tool: page.tool, page, note: page.input.action === 'check' ? CHECKED : page.tool === 'web_browser' ? PAGE : undefined }

@@ -19,6 +19,10 @@ async function run() {
   // Memory and speed together
   const full = size(desk)
   check(full > 60000, 'A roomy card gets a large context')
+  // The last graphics memory is only taken by a chat that needs it.
+  const long = { needs: 60000 }, most = size(desk, long)
+  check(full === 65536 && most > full, 'A new chat leaves graphics memory free, a long one gets all of it')
+  check(size({ ...desk, gpu: { ...desk.gpu, total: 24576, free: 22000 } }) > full, 'A large card is not held back')
   tuning.learn(desk, model, { read: { tokens: 100, speed: 5 } })
   check(size(desk) === full, 'A short prompt is no measure of speed')
   tuning.learn(desk, model, { read: { tokens: 9000, speed: 300 } })
@@ -41,17 +45,17 @@ async function run() {
 
   // Sizes that did not start
   const odd = { ...desk, cpu: 'Odd' }
-  tuning.tooBig(odd, model, full)
-  check(size(odd) < full && size(odd) >= full * 0.7, 'A size that failed is not tried again')
-  check(size({ ...odd, gpu: { ...odd.gpu, free: 9400 } }) > full, 'More free memory lifts that limit')
-  tuning.worked(odd, model, full)
-  check(size(odd) === full, 'It is lifted once the size works')
+  tuning.tooBig(odd, model, most)
+  check(size(odd, long) < most && size(odd, long) >= most * 0.7, 'A size that failed is not tried again')
+  check(size({ ...odd, gpu: { ...odd.gpu, free: 9400 } }, long) > most, 'More free memory lifts that limit')
+  tuning.worked(odd, model, most)
+  check(size(odd, long) === most, 'It is lifted once the size works')
   check(size(desk, { autoContext: false, ctx: 32768 }) === 32768, 'A size chosen by hand is never changed')
 
   // Pictures
   const fresh = { ...desk, cpu: 'Pictures' }
-  const seen = size(fresh, { vision: true })
-  check(seen > 32768 && seen < size(fresh), 'A picture keeps most of the context')
+  const seen = size(fresh, { vision: true, ...long })
+  check(seen > 32768 && seen < size(fresh, long), 'A picture keeps most of the context')
   check(contextFor({ ...fresh, gpu: { ...fresh.gpu, free: 6000 } }, model, 512, true) === 8192, 'Little graphics memory stays careful with pictures')
 
   // The engine's own lines, in broken pieces
@@ -104,6 +108,29 @@ async function run() {
   await e.load({ ...auto, allowGrow: true, needs: held * 0.9 })
   check(e.state.ctx >= held, 'A resize for more room never ends with less')
   e.stop()
+
+  // Other programs fill the card while a chat runs
+  const g = engine(), pick = { ...auto, quant: 'auto' }
+  g.free = 8600
+  await g.load(pick)
+  const first = g.state.quant, wide = g.state.ctx, ran = boots
+  const press = async (free) => { g.spare = free; g.readyAt = Date.now() - 100000; g.trend = {}; await g.pulse(); await g.pulse() }
+  await press(350)
+  check(g.state.resize < wide, 'Pressure on the card is noticed')
+  await g.load({ ...pick, allowResize: true, needs: wide * 0.45 })
+  check(boots === ran && g.state.ctx === wide, 'No restart for a size that this chat would outgrow at once')
+  // Unloading frees so much that the larger file would fit.
+  g.free = 9900
+  check(plan({ ...desk, cpu: 'Grow', gpu: { ...desk.gpu, free: 9900 } }, pick).quant !== first, 'Auto alone would now take the larger file')
+  await g.load({ ...pick, allowResize: true, needs: 14000 })
+  check(boots === ran + 1 && g.state.ctx < wide && g.state.ctx >= 28000, 'It takes less room, and still enough for the chat')
+  check(g.state.quant === first, 'Under pressure the same file stays')
+  const less = g.state.ctx
+  g.spare = 6000
+  g.grewAt = 0
+  await g.load({ ...pick, allowGrow: true, needs: less * 0.55 })
+  check(g.state.ctx <= wide * 0.85, 'It does not go back to the size that was too much')
+  g.stop()
 
   // Learning from a failed start
   const f = engine()

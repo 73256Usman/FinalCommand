@@ -96,7 +96,14 @@ app.whenReady().then(async () => {
       let t = await act({ action: 'open', url: 'file:///' + path.join(project, 'todo.html').replaceAll('\\', '/') }, { full: false })
       assert.match(t.replaceAll('\n', ' / '), /Milk/, t.replaceAll('\n', ' / ')); assert.deepEqual(asks, [])
       assert.match(await act({ action: 'click', ref: ref(t, 'Add') }), /Added/)
+      assert.match(await act({ action: 'close' }, { want: 'make me a list' }), /stays open/); assert.match(await act({ action: 'read' }), /Milk/)
       assert.match(await act({ action: 'open', url: 'dot.svg' }), /The picture is open in the browser panel now[^]*dot\.svg/)
+      const pdf = 'BT /F1 18 Tf 40 100 Td (Invoice 4711) Tj ET', parts = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>', `<</Length ${pdf.length}>>stream\n${pdf}\nendstream`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>']
+      let body = '%PDF-1.4\n'; const at = parts.map((p, i) => { const n = body.length; body += `${i + 1} 0 obj${p}endobj\n`; return n }), start = body.length
+      fs.writeFileSync(path.join(project, 'bill.pdf'), body + 'xref\n0 6\n0000000000 65535 f \n' + at.map((n) => String(n).padStart(10, '0') + ' 00000 n \n').join('') + `trailer<</Size 6/Root 1 0 R>>\nstartxref\n${start}\n%%EOF`)
+      assert.match(await act({ action: 'open', url: 'bill.pdf' }), /The PDF is open in the browser panel now[^]*Invoice 4711/)
+      fs.unlinkSync(path.join(project, 'bill.pdf'))
+      fs.writeFileSync(path.join(project, 'sums.csv'), 'Name,Reps\nBo,15\n'); assert.match(await act({ action: 'open', url: 'sums.csv' }), /sums\.csv[^]*Bo[^]*15/); fs.unlinkSync(path.join(project, 'sums.csv'))
       await assert.rejects(act({ action: 'open', url: 'gone.html' }), /gone\.html does not exist, so nothing was opened\. Pages in that folder: dot\.svg, todo\.html/)
       await act({ action: 'open', url: path.join(dir, 'other.html') }, { full: false }); assert.deepEqual(asks, ['Open this file in the browser?'])
       await b.go(path.join(project, 'todo.html')); await new Promise((r) => setTimeout(r, 400)); assert.match(await act({ action: 'read' }), /Milk/)

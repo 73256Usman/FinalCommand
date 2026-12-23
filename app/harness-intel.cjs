@@ -90,6 +90,18 @@ function buildRepoMap(targetDir, { maxFiles = 60, maxDepth = 4 } = {}) {
   }
 }
 
+// Words that stand in every second request say nothing about which memory it is about.
+const COMMON = new Set(`a about above add after again all also always an and another any app are around as ask at back be because been before best better between big both bring browser but by call can change chat check code come computer could create day details did do does doing done down each else email even every example excel explain fast file files final finalcommand find first fix folder for from full get give go going good got great had has have he hello help her here hey hi him his how i idea if image in info information into is isnt it item its job just keep know last latest left let like line link list little live local long look lot made main make many may me mean message might mine more most much must my name need never new next nice no not note notes now of off ok old on one online only open or other our out over page paper part pdf people person picture place plan please pls problem project put question quick read really remember report result right run said same save saw say screen search second see send set she should show simple sheet small so some something soon spreadsheet start stop such sure system table take task tell test text than thank thanks that the their them then there these they thing things think this those time to today tomorrow too try turn two under until up update us use used user using very want was way we web website well were what whats when where which while who whole why will window with without word words work working would write yes yesterday yet you your`.split(' '))
+const bare = (w) => w.toLowerCase().replace(/['’]s$/, '').replace(/(?<=\w{3})(?:ies|es|s|ing|ed)$/, '')
+const telling = (s) => (String(s).match(/[\p{L}\p{N}][\p{L}\p{N}'’]*/gu) || []).filter((w) => (w.length > 2 || /\d/.test(w)) && !COMMON.has(w.toLowerCase().replace(/['’]/g, '')))
+// Only memories that share a telling word with the request. "Can you open it" is about this chat and about no memory.
+function fitting(question, folder) {
+  const words = [...new Set(telling(question).map(bare))].filter((w) => w.length > 2 || /\d/.test(w))
+  if (!words.length) return []
+  return memoryDb.searchMemories(telling(question).slice(0, 8).join(' '), { projectId: folder || '', limit: 12 })
+    .map((h) => { const has = new Set(telling(`${h.key} ${h.content} ${h.tags}`).map(bare)); return { h, n: words.filter((w) => has.has(w)).length } })
+    .filter((x) => x.n > 0 && (x.n > 1 || words.length < 8)).sort((a, b) => b.n - a.n).slice(0, 4).map((x) => x.h)
+}
 // Build a trailing Step-1 context reminder (auto-memory + project AGENTS.md/ENGAGEMENT.md/scope.json).
 // Appended AFTER the user message so system prompt & KV cache from token 1 stay untouched.
 function buildTurnContextReminder(folder, question) {
@@ -113,10 +125,10 @@ function buildTurnContextReminder(folder, question) {
   }
   if (question && question.length >= 12) {
     try {
-      const hits = memoryDb.searchMemories(question, { projectId: folder || '', limit: 4 })
+      const hits = fitting(question, folder)
       if (hits.length) {
         const lines = hits.map((h) => `- [${h.scope}${h.key ? ':' + h.key : ''}] ${String(h.content).slice(0, 240)}`)
-        parts.push('[Relevant persistent memories from memory.db]\n' + lines.join('\n'))
+        parts.push('[Saved memories that share words with this request. Use one only if it really is about the same thing. "It" and "this" mean the last thing in this chat, never a memory.]\n' + lines.join('\n'))
       }
     } catch {}
   }
@@ -284,4 +296,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, unrunScript, shownScript }
+module.exports = { fitting, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, unrunScript, shownScript }

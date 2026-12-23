@@ -80,7 +80,7 @@ async function main() {
   await dev.gitOps({ action: 'init', folder: 'repo' }, home); const commit = await dev.gitOps({ action: 'commit', message: 'First', folder: 'repo' }, home)
   assert.equal(commit.exitCode, 0, JSON.stringify(commit))
   const state = { ids: new Set(), counts: new Map(), mutations: new Set(), limited: false, at: 0 }, fail = () => step('git_ops', { action: 'commit', message: 'x' }, { exitCode: 128, durationMs: ++id, stderr: 'fatal' })
-  const run = [ask, ...fail(), ...fail()]; assert.ok(!safety.track(state, run)); assert.ok(safety.track(state, [...run, ...fail()]))
+  const run = [ask, ...fail()]; assert.ok(!safety.track(state, run)); assert.ok(safety.track(state, [...run, ...fail()]))
   const old = spawnSync(path.join(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `. '${path.resolve(__dirname, '../app/keep.ps1')}'; pwsh -Command "'hello ' + 'there'"`], { encoding: 'utf8', env: { ...process.env, FC_KEEP: at('keep') } })
   assert.match(old.stdout, /hello there/, old.stderr)
   pass('a commit works without a name, pwsh exists, and the same error three times is enough')

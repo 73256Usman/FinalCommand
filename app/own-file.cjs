@@ -3,7 +3,7 @@
 // and "todo.html" all mean the same file. It is shown through a small address of this PC, so the page works as on the web.
 const fs = require('node:fs'), path = require('node:path')
 const PAGE = /\.(?:html?|svg)$/i
-const SHOWN = /\.(?:html?|svg|png|jpe?g|gif|webp|avif|ico|txt|md|json|xml|css|m?js|mp3|wav|ogg|mp4|webm)$/i
+const SHOWN = /\.(?:html?|svg|png|jpe?g|gif|webp|avif|ico|txt|md|json|xml|css|m?js|mp3|wav|ogg|mp4|webm|pdf|log|yaml|yml)$/i
 const there = (f) => { try { return fs.statSync(f) } catch { return null } }
 const inside = (file, top) => { const r = path.relative(top, file); return !r || (!/^\.\.(?:[\\/]|$)/.test(r) && !path.isAbsolute(r)) }
 
@@ -43,7 +43,7 @@ function open(raw, folder) {
     try { near = fs.readdirSync(path.dirname(file)).filter((f) => PAGE.test(f)).slice(0, 8) } catch {}
     throw Error(`${path.basename(file)} does not exist, so nothing was opened. ${near.length ? 'Pages in that folder: ' + near.join(', ') + '. ' : ''}Only if you showed this very page in the chat before, save it with write and open it then. Never make one up.`)
   }
-  if (!SHOWN.test(file)) throw Error(`${path.basename(file)} is not something the browser can show. It opens pages, pictures, plain text, sound and video. Read documents with read_document.`)
+  if (!SHOWN.test(file) && !require('./doc-page.cjs').shows(file)) throw Error(`${path.basename(file)} is not something the browser can show, so nothing was opened. It shows pages, pictures, PDF, Excel, Word, PowerPoint and text files, sound and video. No other way opens it there either.`)
   return { file: fs.realpathSync.native(file), rest, own: !!folder && inside(fs.realpathSync.native(file), fs.realpathSync.native(folder)) }
 }
 // The folder that is served: the one of the file. A page of the project that uses "../style.css" needs the one above too.

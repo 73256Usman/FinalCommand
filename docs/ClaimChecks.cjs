@@ -166,3 +166,20 @@ test('A reason is one a person can read', () => {
     ['nothing special', ''],
   ]) assert.equal(reason(said), want)
 })
+
+test('Nothing is called open in the browser when opening it failed', async () => {
+  const bad = call('web_browser', { action: 'open', url: 'a.psd' }, 'Error: a.psd is not something the browser can show'), good = call('web_browser', { action: 'open', url: 'a.html' }, 'A page\nhttp://localhost:4310/a.html')
+  for (const answer of ['Open in the browser panel. Add a row each day.', 'The file is now open in your browser.', 'It is showing in the built-in browser.', "I've opened a.psd in the browser."]) {
+    assert.match(await shown('open it in the browser', [bad], answer), /^It did not open in the browser\./, answer)
+    assert.match(await shown('open it in the browser', [good, bad], answer), /^It did not open/, answer)
+    assert.match(await shown('can you open it in the browser', [], answer), /^It did not open/, answer)
+    assert.equal(await shown('open it in the browser', [bad, good], answer), answer)
+  }
+  for (const answer of ['It could not be opened in the browser.', 'You can open it in the browser with a double click.', 'Do you want it opened in the browser?']) assert.equal(await shown('open it in the browser', [bad], answer), answer)
+  assert.equal(await shown('make me a page', [wrote], 'The page is ready. Open in the browser to see it.'), 'The page is ready. Open in the browser to see it.')
+})
+
+test('A long drive is no street', async () => {
+  for (const answer of ['A 2–3 hour drive to a small town, or a 45 minute drive to the lake.', 'It is a 30 Minute Drive.', 'Plan 5 miles on a quiet lane, 2 hours by road.', 'Take 3 friends to the town square.']) assert.equal(await shown('3 ideas for a weekend trip', [], answer), answer)
+  for (const place of ['12 Mill Lane', '4711 N Garden Grove Street', '88 5th Avenue', '9b Old Oak Rd']) assert.match(await shown('where can i eat', [], `Go to ${place} today.`), /^Go to \(left out/, place)
+})

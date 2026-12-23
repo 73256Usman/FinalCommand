@@ -18,6 +18,8 @@ const FILE = /(?<![\w\\/:.@])((?:[\w-]+[\\/])*[\w-]+(?:\.[\w-]+)*\.(?:json|csv|t
 const START = String.raw`(?:^|[.,;:!?\n]\s*|\b(?:and|then|also|please|pls|just|you|to|now|hey|ok|quickly)\s+)`
 const SECRET = /\b(?:provide|give|send|share|tell|enter|supply|paste|type|need|what(?:['’]?s| is| are)|let me (?:have|know))\b[^.!?\n]{0,60}\b(?:passwords?|passcode|pin|credentials|log ?in details|verification code|card number)\b|^\W*password\W*:\W*\?/i
 const REPAIRED = /\b(?:now works|works now|now working|(?:is|are) now (?:fixed|resolved|corrected|gone|updated)|(?:i|we)(?:['’]ve| have)? (?:just |now |also |already )?(?:fixed|corrected|repaired|patched|changed|updated|replaced|added|removed|moved|wrapped|applied)|(?:has|have) been (?:fixed|corrected|repaired|patched|applied|resolved)|(?:fix(?:es)?|changes?|patch) applied)\b/i
+const OPENS = /\b(?:open|show|display|view|see)\b[^.!?\n]{0,80}\bbrowser\b/i
+const OPENED = /\b(?:open(?:ed)?|show(?:n|s|ing)|displayed|visible|loaded|up)\b(?:[^.!?\n]|\.(?=\w)){0,80}\b(?:in|on) (?:the |your |my )?(?:[\w-]+ ){0,2}(?:browser|side panel)\b|\bbrowser(?: panel)? (?:now )?(?:shows|displays|has opened|opened)\b/i
 const KINDS = [
   {
     ask: new RegExp(START + String.raw`(?:e-?mail|mail|text(?!\s+(?:file|box|field|editor|in|from|on|of|is|to\s+(?:speech|csv|json))\b)|sms|whatsapp|message|dm|ping|notify|forward|reply|send|invite|tell (?!me\b|us\b|\w+ (?:what|how|why|if|which|about))|let (?!me\b|us\b|it\b|the\b)\w+(?: \w+)? know)\b(?!\s+me\b)`, 'i'),
@@ -120,7 +122,9 @@ const wish = (ask) => KINDS.find((k) => asked(k, ask))?.wish || ''
 const PHONE = /(?<![\w.,$€£#-])(?:\+\d{1,3}[ .-]?)?(?:\(\d{1,5}\)[ .-]?)?\d{2,5}(?:[ .-]\d{2,5}){1,4}(?![\w,]|\.\d)/g
 const CALL = /\b(?:phone|tel(?:ephone)?|call|fax|mobile|cell|hotline|whatsapp|dial|number)\b|☎|📞/i
 const MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g
-const STREET = /\b\d{1,5}[a-z]? (?:[NSEW]{1,2} )?(?:[\p{L}\p{N}.'’-]+ ){1,3}(?:st(?:reet)?|ave(?:nue)?|r(?:oa)?d|blvd|boulevard|lane|ln|drive|dr|square|sq|plaza|highway)\b/giu
+// The words of a street begin with a capital letter: "12 Mill Lane", never "a 3 hour drive".
+const STREET = /(?<![\p{L}\d.,–-])\d{1,5}[a-z]? (?:[NSEW]{1,2} )?(?:(?:\p{Lu}[\p{L}.'’-]*|\d{1,3}(?:st|nd|rd|th)) ){1,3}(?:[Ss]t(?:reet)?|[Aa]ve(?:nue)?|[Rr](?:oa)?d|[Bb]lvd|[Bb]oulevard|[Ll]ane|[Ll]n|[Dd]rive|[Dd]r|[Ss]quare|[Ss]q|[Pp]laza|[Hh]ighway)\b/gu
+const LENGTH = /^\d+[a-z]? (?:Hours?|Hrs?|Minutes?|Mins?|Miles?|Kilomet(?:er|re)s?|Km|Days?|Weeks?|Years?|Seconds?)\b/i
 const SAMPLE = /\b(?:sample|example|fake|dummy|made[- ]up|fictional|placeholder|random|imaginary|mock|test data|invent|template|generate|character|story)\b/i
 const EMERGENCY = /\b(?:emergency|poison|suicide|crisis|police|ambulance|fire brigade|911|112|999|988)\b/i
 const digits = (s) => s.replace(/\D/g, '')
@@ -133,7 +137,7 @@ function madeUp(sentence, source) {
     const n = digits(m)
     if (n.length >= 7 && n.length <= 15 && !/^\d{4}[ .-]\d{2}[ .-]\d{2}$/.test(m) && !/^(?:19|20)\d\d[ .-](?:19|20)\d\d$/.test(m) && !source.digits.includes(n.slice(-7))) all.push(m)
   }
-  for (const m of sentence.match(STREET) || []) if (!source.words.includes(m.toLowerCase())) all.push(m)
+  for (const m of sentence.match(STREET) || []) if (!LENGTH.test(m) && !source.words.includes(m.toLowerCase())) all.push(m)
   return all
 }
 
@@ -177,6 +181,14 @@ function watch({ ask, messages, folder, unknown = '' }) {
       say: folder ? 'I found no source that shows this value, so I leave it out.' : 'Chat has no live information, so I cannot give this value. Work can look it up.',
     })
   }
+  // "Open in the browser panel", although the attempt to open it had failed.
+  const tried = now.list.filter((s) => s.name === 'web_browser' && !/"action"\s*:\s*"(?:close|tabs)"/.test(s.args))
+  const shows = tried.length ? tried.at(-1).ok && !/^\s*The page did not load/.test(tried.at(-1).said) : !OPENS.test(ask) || now.list.some((s) => s.ok && /^(?:run_app|pwsh|bash|run_python|cua_run_code|open_\w+)$/.test(s.name)) || messages.some((m) => m.role === 'tool' && /panel now|localhost:\d+/.test(text(m)))
+  if (!shows && !now.list.some((s, i) => s.ok && /^(?:run_app|cua_run_code|open_\w+)$/.test(s.name) && i > now.list.indexOf(tried.at(-1))))
+    rules.push({
+      test: (s, inDraft) => !inDraft && OPENED.test(s) && !NOT.test(s) && !LATER.test(s.slice(0, OPENED.exec(s).index)) && !/\?\W*$/.test(s),
+      say: 'It did not open in the browser.',
+    })
   // Advice how to repair something is not a repair.
   if (now.list.length && !now.list.some((s) => s.ok && !s.look && onPage(s)))
     rules.push({

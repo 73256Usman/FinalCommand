@@ -7,7 +7,7 @@ const MAKE = /\b(?:make|makes|create|creates|build|generate|prepare|produce|draf
 // The word for the file has to be the thing itself: "a spreadsheet with ...", never "a spreadsheet formula".
 const END = String.raw`(?=\s*(?:$|[.,;:!?)\n]|(?:with|for|from|that|which|about|of|on|to|in|into|and|or|where|so|using|please|pls|plz|i|we|containing|listing|showing|called|named|by|at|as|including|it|if|then|based|out|comparing|summari[sz]ing|explaining)\b))`
 const KINDS = [
-  { name: 'an Excel file', ext: ['.xlsx', '.xlsm'], words: String.raw`(?:excel|xlsx)(?: (?:file|list|overview|sheet|spread ?sheet|workbook|table|document))?|spread ?sheets?|workbook`, how: 'doc_analytics with build_spreadsheet, or run_python' },
+  { name: 'an Excel file', ext: ['.xlsx', '.xlsm'], words: String.raw`(?:excel|xlsx)(?: (?:file|list|overview|sheet|spread ?sheet|workbook|table|document))?|spr[ea]+d[ -]?sh?[ea]+ts?|workbook`, how: 'doc_analytics with build_spreadsheet, or run_python' },
   { name: 'a Word file', ext: ['.docx'], words: String.raw`(?:(?:ms|microsoft) )?word(?: (?:file|document|doc))?|docx(?: file)?`, how: 'doc_analytics with convert_doc from a .md file, or run_python', only: /\b(?:word (?:file|document|doc)|docx|(?:in|into|to|as|for) (?:(?:ms|microsoft) )?word)\b/i },
   { name: 'a PDF file', ext: ['.pdf'], words: String.raw`pdf(?: (?!files|tools?|readers?|viewers?|editors?|converters?|mergers?)[\p{L}-]+)?`, how: 'doc_analytics with convert_doc from a .md file, or run_python' },
   { name: 'a PowerPoint file', ext: ['.pptx'], words: String.raw`(?:power ?point|pptx)(?: (?:file|presentation|slides|deck))?|presentation|slide ?(?:deck|show)|slides`, how: 'doc_analytics with build_slides, or run_python' },
@@ -20,6 +20,9 @@ const KINDS = [
   into: new RegExp(String.raw`^(?:(?:please|pls|can you|could you|now|and|then|hi|hey|hello)[, ]+)*(?:compare|list|put|show|track|plan|calculate|work out|sort|collect|sum up|add up|organi[sz]e|lay out|write down|set out|record)\b[^?]*?\b(?:in|into|as|on|to) (?:an?|one|a new) (?:[\p{L}-]+ ){0,2}?(?:${k.words})` + END, 'iu'),
   first: new RegExp(String.raw`^\s*(?:(?:hi|hey|hello|please|pls|plz)[,!]?\s+)*(?:(?!(?:the|my|our|your|his|her|their|in|on|from|for|with|of|to|about)\b)[\p{L}\d'’-]+\s+){0,3}?(?:${k.words})` + END, 'iu'),
 }))
+const DESIGNED = /\b(?:a|an|another|new|one|me|my|us)\s+(?:[\p{L}\d'’-]+,?\s+){0,6}?(?:to[ -]?do(?:s| list)?|(?:check|shopping|grocery|wish|reading|packing|guest|task)[ -]?lists?|lists?|planner|calendar|schedule|timetable|tracker|timer|stop ?watch|countdown|clock|calculator|quiz|game|menu|invitation|invite|flyer|card|dashboard|form|gallery|portfolio|cv|resume|profile|board|notes? app|app)\b/iu
+const STYLED = /\b(?:themed?|dark mode|light mode|colou?rs?|colou?red|design(?:ed)?|styled?|styling|animated|animations?|gradient|neon|glow\w*|minimalist|aesthetic|clickable|interactive|buttons?|tick (?:off|boxes)|check ?box(?:es)?|(?:black|white|blue|red|green|yellow|orange|purple|pink|gr[ae]y|brown|gold|silver)(?: (?:and|&|on|n) |[-/ ]+)(?:black|white|blue|red|green|yellow|orange|purple|pink|gr[ae]y|brown|gold|silver))\b/i
+const ELSEWHERE = /\b(?:excel|xlsx|spr[ea]+d[ -]?sh?[ea]+ts?|word|docx?|pdf|power ?point|slides?|csv|markdown|python|java|react|flutter|android|ios|swift|kotlin|rust|c\+\+|c#|powershell|bash|image|picture|photo|poem|story|names?|ideas?|in (?:the|this) chat|existing|change|edit|update)\b/i
 const OTHER = /\b(?:open|read|check|look|fix|repair|summari[sz]e|explain|delete|send|change|update|tell|find|remove|rename|move|compare|print|broken|wrong|problem|error|attached|this|that|my last|review|proofread|translate)\b/i
 const CODE = /\b(?:script|code|function|macro|formula|component|scraper|parser|class|query|regex)\b/i
 const NOT = /\b(?:how (?:do|can|could|would|should|to)|do not|don['’]?t|dont|never|without|no need|what (?:is|are|would)|why|explain|should i|instead of)\b/i
@@ -32,6 +35,8 @@ function wanted(ask) {
     if (NOT.test(line) || CODE.test(line)) continue
     // "Excel sheet for our trip please" has no verb and is as clear.
     if ((/\b(?:please|pls|plz)\b|:/i.test(line) || (line.match(/\d+(?:[.,]\d+)*/g) || []).length >= 3) && !/\?/.test(line) && !OTHER.test(line)) for (const k of KINDS) if (k.first.test(line) && !out.includes(k)) out.push(k)
+    // "A to do list with a black and white theme": colours and buttons only exist on a page.
+    if (MAKE.test(line) && !out.length && DESIGNED.test(line) && STYLED.test(line.replace(/\bof\b.*?(?=\b(?:with|in|for|that|and has)\b|$)/gi, ' ')) && !ELSEWHERE.test(line)) out.push(KINDS.at(-1))
     // "Compare the two plans in a spreadsheet": "a" is a new one.
     for (const k of KINDS) if (k.into.test(line) && !out.includes(k)) out.push(k)
     if (!MAKE.test(line)) continue
