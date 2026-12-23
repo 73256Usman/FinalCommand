@@ -180,6 +180,7 @@ class Bridge {
     this.about = new Map() // What each chat was told about the person. It stays the same, so nothing is read twice.
     this.abort = new AbortController()
     this.stats = {}
+    this.ahead = new (require('./read-ahead.cjs').Ahead)(this)
   }
   // Learn lasting facts from what the person wrote. Only while nothing else runs, and it stops at once
   // when a new message comes in.
@@ -233,7 +234,10 @@ class Bridge {
     this.server.listen(0, loopback)
     await once(this.server, 'listening')
     this.port = portOf(this.server)
+    this.ahead.start()
     this.env.FINALCOMMAND_PICKER = 'http://127.0.0.1:' + this.port + '/project'
+    this.removed = new (require('./remove-chat.cjs').RemovedChats)(this.home)
+    this.removed.start()
     require('./portable.cjs').prepare(this.home, this.cwd)
     this.device = await require('./device-accounts.cjs').device(this.home)
     this.env.FINALCOMMAND_ROOTS = JSON.stringify(
@@ -294,14 +298,20 @@ class Bridge {
       const current = () => this.turns.get(sid) === turn && this.opts(sid).mode === 'work' && !res.destroyed
       turn.integrationIntent.fileReviewed = ['full', 'ask'].includes(turn.fileAccess)
       turn.integrationIntent.fileAccess = turn.fileAccess
-      const answer = await this.onWorkTool({
+      // Spaces before the answer change nothing in it. They tell the waiting tool that a person is being asked.
+      const beat = () => {
+        if (res.destroyed) return
+        if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/json' })
+        res.write(' ')
+      }
+      const answer = await require('./asking.cjs').run({ current, beat }, () => this.onWorkTool({
         sid,
         name,
         args,
         intent: turn.integrationIntent,
         current,
         decide: (want, open) => require('./form-choices.cjs').decide(this.engine, want, open, this.abort.signal),
-      }).catch((e) => ({ error: String(e.message || 'Unavailable').slice(0, 260) }))
+      })).catch((e) => ({ error: String(e.message || 'Unavailable').slice(0, 260) }))
       if (name === 'inspect_table' && !turn.integrationIntent.statusOnly) {
         turn.tableAnswer = require('./table-facts.cjs').missing(turn.integrationIntent, answer)
         delete answer.missing_examples
@@ -344,7 +354,7 @@ class Bridge {
         )
           turn.confirmation = require('./pro-tools.cjs').receipt(answer)
       }
-      res.setHeader('content-type', 'application/json')
+      if (!res.headersSent) res.setHeader('content-type', 'application/json')
       return res.end(JSON.stringify(answer))
     }
     const signalEvent = /^\/event\/(approval|complete|error|start|stop|memory)$/.exec(req.url)
@@ -413,6 +423,7 @@ class Bridge {
     this.requests++
     this.active++
     this.learning?.abort()
+    this.ahead.pause()
     eng.busy = true
     const compress = req.headers['x-fc-purpose'] === 'compaction'
     if (compress) this.compacting++
@@ -899,6 +910,7 @@ class Bridge {
         }
         body.messages = whole.mark(body.messages, !!liveTurn?.canBrowse)
       }
+      if (body.stream && !compress && !lookup && liveTurn) await settle('offline', () => require('./offline.cjs').tell(body.messages, liveTurn))
       // Sums, named files and the model's own certainty are settled before it answers.
       if (body.stream && !compress && !lookup && !planned && !structured && !receipt && !brief && !publicPage && !proposal && !guided?.namedRead && !guided?.read && this.turns.get(session) === liveTurn)
         // A helper check that breaks must never cost the person the answer.
@@ -1200,6 +1212,14 @@ class Bridge {
         this.heads.delete(session)
         this.heads.set(session, { system: { ...sent.messages[0] }, tools: body.tools })
         if (this.heads.size > 20) this.heads.delete(this.heads.keys().next().value)
+        // The next start can read this much before anyone asks.
+        if (!body.messages.some((m) => m.role === 'assistant')) {
+          const ahead = require('./read-ahead.cjs')
+          if (liveTurn?.greeting && ahead.slow(eng)) {
+            Object.assign(sent, { messages: liveTurn.greeting, tools: undefined, tool_choice: undefined, parallel_tool_calls: undefined, reasoning_budget_tokens: 0, chat_template_kwargs: { enable_thinking: false } })
+            this.ahead.again()
+          } else ahead.keep(this.home, { ctx: eng.state.ctx, system: sent.messages[0], tools: body.tools, think: body.chat_template_kwargs })
+        }
       }
       const r = lookup?.args ? {status:200,ok:true} : await fetch(eng.url + '/v1/chat/completions', {
         method: 'POST',
@@ -1273,6 +1293,7 @@ class Bridge {
           this.turns.get(session) === liveTurn &&
           this.opts(session).mode === mode
         upstream = boundary.gate(incoming, {
+          enough: mode === 'work' && !lookup ? (calls, said) => require('./enough.cjs').enough(body.messages, calls, said) : undefined,
           expand: mode === 'work' ? (call) => require('./script-change.cjs').expand(call, body.messages, (this.small ||= new Map())) : undefined,
           // A tool that exists but is not on the short list may still be called by name.
           tools: mode === 'work' && body.tools?.length ? [...body.tools, ...(liveTurn?.hiddenTools || [])] : [],
@@ -1443,6 +1464,7 @@ class Bridge {
     }
   }
   close() {
+    this.ahead.stop()
     require('./project-sources.cjs').stop()
     this.abort.abort()
     this.server?.close()

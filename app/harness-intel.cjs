@@ -170,8 +170,13 @@ function requestedFolders(question) {
     const deny = (at) => /\b(?:do not|don['’]?t|dont|never|without)\b/i.test(line.slice(0, at))
     for (const m of line.matchAll(/\b(?:to|into|in|inside|under|as)\s+(?:(?:the|a|new|folder)\s+){0,3}[`"']?((?:[\w-]+[\\/])+[\w-]+)(?=[\\/]?(?:[`"',.:)]|\s|$))(?!\.\w)/gi))
       if (roots.has(m[1].split(/[\\/]/)[0].toLowerCase()) && !deny(m.index)) found.add(m[1].replaceAll('\\', '/'))
-    for (const m of line.matchAll(/\b(?:create|make)\s+(?:(?:a|the|new|empty)\s+){0,3}(?:sub)?folder\s+(?:(?:called|named)\s+)?[`"']?((?:[\w-]+[\\/])*[\w-]+)/gi))
+    for (const m of line.matchAll(/\b(?:create|make)\s+(?:(?:a|the|new|empty)\s+){0,3}(?:sub)?folder\s+(?:(?:called|named)\s+)?(?:[`"']([^`"'\n]{1,80})[`"']|((?:[\w-]+[\\/])*[\w-]+))/gi)) {
+      // "A folder called old stuff": without quotes nobody can say where such a name ends, so it is not checked.
+      const more = m[1] ? '' : /^\s+([\p{L}\d_-]+)/u.exec(line.slice(m.index + m[0].length))?.[1]
+      m[1] ??= m[2]
+      if (more && !/^(?:and|then|for|with|that|which|in|on|inside|under|to|from|where|next|if|when|or|as|by|at|again|first|now|so|please|there|here|beside|of|holding|containing|using|but)$/i.test(more)) continue
       if (!/^(?:for|with|that|in|on|and|to|per|where|of|inside|under|from|structure|which|there|called|named|next|if|when|or|as|by|at|only|again|first|now|then|using)$/i.test(m[1]) && !deny(m.index)) found.add(m[1].replaceAll('\\', '/'))
+    }
   }
   return [...found].slice(0, 20)
 }

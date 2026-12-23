@@ -75,7 +75,7 @@ function place() {
 }
 function setup(p, more = {}) {
   const said = [], s = new Setup({ root: p.root, source: p.source, node: process.execPath, list: list(), cards: 'none', pause: 2, silence: 250, tests: [], mirror: 'http://127.0.0.1:' + server.address().port, say: (x) => said.push(x), ...more })
-  s.program = async () => {}
+  s.program = s.allowed = async () => {}
   return Object.assign(s, { said })
 }
 async function fails(s) { try { await s.run() } catch (e) { return plain(e).join(' ') } throw Error('It should have failed.') }
@@ -223,6 +223,14 @@ async function fails(s) { try { await s.run() } catch (e) { return plain(e).join
   assert.ok(all.every((f) => f.size > 0 && (/^[a-f0-9]{64}$/.test(f.sha256 || '') || /^sha512-/.test(f.sri || '') || Object.keys(f.inside || {}).length))); pass()
   assert.ok(all.every((f) => f.url.startsWith('https://') && !/\/(?:latest|main|master)\//.test(f.url))); assert.deepEqual([...hosts].sort(), ['cdn.playwright.dev', 'files.pythonhosted.org', 'github.com', 'huggingface.co', 'raw.githubusercontent.com', 'registry.npmjs.org', 'www.python.org']); pass()
   assert.equal(new Set(real.parts.map((x) => x.to)).size, real.parts.length); assert.ok(real.parts.every((a) => !real.parts.some((b) => a !== b && a.to.startsWith(b.to + '/')))); assert.ok(real.parts.every((x) => x.room > 1e5)); pass()
+  // A PC that only lets known programs run is told so before anything big is downloaded.
+  const tried = async (answers, more) => { const p = place(), s = setup(p, more), seen = []; delete s.allowed; if (answers) s.exec = async (exe, args) => { const n = path.basename(exe); seen.push(n); if (n === 'csc.exe' && !answers.csc?.code) fs.writeFileSync(path.join(p.root, '.setup/try.exe'), 'x'); return answers[n.split('.')[0]] || { code: 0, out: '' } }; return { p, s, seen } }
+  { const { p, s } = await tried({ try: { code: -1, out: 'spawn UNKNOWN' }, powershell: { code: 0, out: 'On\r\n' } }); const said = await fails(s); assert.match(said, /Smart App Control is on.*Nothing was downloaded/s); assert.ok(!s.got && !p.has('.setup/try.exe') && !p.has('.setup/try.cs')); pass() }
+  { const { s } = await tried({ try: { code: -1, out: 'EACCES' }, powershell: { code: 1, out: '' } }); assert.match(await fails(s), /does not let new programs run/); pass() }
+  { const { s } = await tried({ csc: { code: 1, out: 'blocked' } }); assert.match(await fails(s), /does not let new programs run/); pass() }
+  { const { s, seen } = await tried({ try: { code: 7, out: '' } }); await s.run(); assert.ok(!seen.includes('powershell.exe')); pass() }
+  // The real thing: a tiny program is made, started and gone again.
+  { const { p, s } = await tried(null); fs.mkdirSync(path.join(p.root, '.setup'), { recursive: true }); const t = Date.now(); await s.allowed(); assert.ok(!p.has('.setup/try.exe')); console.log('  trying a new program took ' + (Date.now() - t) + ' ms'); pass() }
   server.closeAllConnections(); server.close()
   console.log(`Installer: ${done} checks passed`)
 })().catch((e) => { console.error(e); process.exit(1) })

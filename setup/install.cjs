@@ -95,7 +95,7 @@ class Setup {
     // The packages go away as soon as they are unpacked, so only the largest few lie beside the result.
     const need = todo.reduce((n, p) => n + p.room, 0) + Math.min(this.total, 1e9) - here * 0.5 + 1.4e9, free = await this.free()
     if (todo.length && free < need) throw new Problem(`This drive has ${gb(free)} free, and FinalCommand needs ${gb(need)}.`, `Please free up about ${gb(need - free)} or choose another drive.`)
-    if (!this.have.app) await this.closed()
+    if (!this.have.app) { await this.closed(); await this.allowed() }
     await this.fetchAll(todo)
     if (this.have.app) await this.swap()
     else {
@@ -426,13 +426,25 @@ class Setup {
       p.on('close', (code) => { clearTimeout(alarm); done({ code, out }) })
     })
   }
+  // Some PCs let only known programs run. That is tried with a tiny one first, before gigabytes are downloaded for nothing.
+  async allowed() {
+    const csc = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), code = path.join(this.work, 'try.cs'), exe = path.join(this.work, 'try.exe')
+    fs.writeFileSync(code, 'class Try { static int Main() { return 7; } }')
+    const made = await this.exec(csc, ['/nologo', '/target:winexe', '/platform:x64', '/out:' + exe, code])
+    const ran = made.code || !fs.existsSync(exe) ? made : await this.exec(exe, [])
+    for (const x of [code, exe]) await patient(() => fs.promises.rm(x, { force: true })).catch(() => {})
+    if (ran.code === 7) return
+    const smart = (await this.exec(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-Command', '(Get-MpComputerStatus).SmartAppControlState'])).out.trim()
+    if (/^on$/i.test(smart)) throw new Problem('Smart App Control is on in this Windows. It only lets programs run that are signed or well known, and FinalCommand is not signed yet.', 'Nothing was downloaded. Windows cannot make an exception for one program. You can turn it off for the whole PC in Windows Security, App & browser control. Read the note there first, since some versions of Windows cannot turn it on again without a reset.')
+    throw new Problem('This Windows does not let new programs run.', 'Nothing was downloaded. This is usual on company PCs with strict rules, or if an antivirus program is very strict. Allow this folder there, then try again: ' + this.root)
+  }
   // The small start program is made here with the tool that every Windows has, so nothing unknown is downloaded.
   async program() {
     const csc = path.join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), exe = path.join(this.root, 'FinalCommand.exe')
     const text = fs.readFileSync(path.join(this.root, 'app', 'Launcher.cs')), print = crypto.createHash('sha256').update(text).digest('hex').slice(0, 24)
     if (this.have.start === print && fs.existsSync(exe)) return
     const fresh = path.join(this.work, 'FinalCommand.exe')
-    const r = await this.exec(csc, ['/nologo', '/target:winexe', '/platform:x64', '/optimize', '/win32icon:' + path.join(this.root, 'app', 'mark.ico'), '/r:System.Windows.Forms.dll', '/out:' + fresh, path.join(this.root, 'app', 'Launcher.cs')])
+    const r = await this.exec(csc, ['/nologo', '/target:winexe', '/platform:x64', '/optimize', '/win32icon:' + path.join(this.root, 'app', 'mark.ico'), '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/out:' + fresh, path.join(this.root, 'app', 'Launcher.cs')])
     if (r.code || !fs.existsSync(fresh)) throw new Problem('Windows did not let the setup create the start program.', 'This is usual on company PCs with strict rules, or if an antivirus program removed it. Allow FinalCommand there, then try again.')
     await patient(() => fs.promises.rename(fresh, exe))
     this.have.start = print

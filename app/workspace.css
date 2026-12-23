@@ -1258,3 +1258,69 @@ body:not([data-ds-dark-theme]) #fc-install .fc-stop {
 .RifKSG_tabActive {
   flex-shrink: 0 !important;
 }
+/* Lines added and taken away keep their colours, not only under the pointer. */
+.o3BgMG_diffStat .o3BgMG_diffAdded.o3BgMG_diffAdded.o3BgMG_diffAdded.o3BgMG_diffAdded.o3BgMG_diffAdded {
+  color: #86d9a8;
+}
+.o3BgMG_diffStat .o3BgMG_diffRemoved.o3BgMG_diffRemoved.o3BgMG_diffRemoved.o3BgMG_diffRemoved.o3BgMG_diffRemoved {
+  color: #ee8c8c;
+}
+body:not([data-ds-dark-theme]) .o3BgMG_diffStat .o3BgMG_diffAdded.o3BgMG_diffAdded.o3BgMG_diffAdded.o3BgMG_diffAdded.o3BgMG_diffAdded {
+  color: #1f7a45;
+}
+body:not([data-ds-dark-theme]) .o3BgMG_diffStat .o3BgMG_diffRemoved.o3BgMG_diffRemoved.o3BgMG_diffRemoved.o3BgMG_diffRemoved.o3BgMG_diffRemoved {
+  color: #b23b3b;
+}
+
+/* Every menu of the chat page looks like the app's own menu. */
+._62tZbq_surface.hRNjzW_list:not(.hRNjzW_compactList),
+._62tZbq_surface.hRNjzW_submenu:not(.hRNjzW_compactList) {
+  padding: 7px;
+  border-radius: 17px;
+  font-family: 'Segoe UI', sans-serif;
+}
+.hRNjzW_list:not(.hRNjzW_compactList) .hRNjzW_item.hRNjzW_item,
+.hRNjzW_submenu:not(.hRNjzW_compactList) .hRNjzW_item.hRNjzW_item {
+  gap: 11px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  transition:
+    background var(--fc-quick),
+    color var(--fc-quick);
+}
+.hRNjzW_item .hRNjzW_shortcut {
+  padding-inline-start: 22px;
+  opacity: 0.62;
+}
+[data-ds-dark-theme] ._62tZbq_surface:is(.hRNjzW_list, .hRNjzW_submenu) {
+  box-shadow:
+    0 0 0 1px #404042,
+    0 12px 50px #0007,
+    0 2px 7px #0003;
+}
+[data-ds-dark-theme] ._62tZbq_surface > ._62tZbq_material {
+  background: #202021;
+  backdrop-filter: none;
+}
+[data-ds-dark-theme] .hRNjzW_item.hRNjzW_item:not(.hRNjzW_danger) {
+  color: #ececee;
+}
+[data-ds-dark-theme] .hRNjzW_item:not(.hRNjzW_danger) .hRNjzW_itemIcon {
+  color: #bdbdbf;
+}
+[data-ds-dark-theme] .hRNjzW_item.hRNjzW_item:not(.hRNjzW_danger):is(:hover, :focus-visible, [aria-expanded='true']):not(:disabled) {
+  background: #ffffff12;
+  color: #fafafa;
+}
+[data-ds-dark-theme] .hRNjzW_item.hRNjzW_danger.hRNjzW_danger,
+[data-ds-dark-theme] .hRNjzW_item.hRNjzW_danger .hRNjzW_itemIcon {
+  color: #ee8c8c;
+}
+[data-ds-dark-theme] .hRNjzW_item.hRNjzW_danger.hRNjzW_danger:is(:hover, :focus-visible):not(:disabled) {
+  background: #ee8c8c1f;
+}
+[data-ds-dark-theme] .hRNjzW_separator {
+  height: 1px;
+  margin: 6px 10px;
+  background: #ffffff14;
+}

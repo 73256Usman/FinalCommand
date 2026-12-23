@@ -184,15 +184,16 @@ function clean(label) {
     throw Error('Use a distinct name of up to 30 characters. Start with a letter or number.')
   return s
 }
-function fallback(m) {
+// The end of a file name says how far the model is compressed, such as Q4_K_M. That is no part of its name.
+const PACKED = /[-_. ]+(?:UD[-_ ])?((?:I?Q\d+|TQ\d+|BF16|F16|F32|FP16|MXFP4)(?:[_-](?:[A-Z]{1,3}|\d))*)$/i
+const stem = (m) => m.name.replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/, '')
+function fallback(m, all = [m]) {
   const known = profile(m)
   if (known) return known.label
-  const file = m.name
-    .replace(/\.gguf$/i, '')
-    .replace(/-\d{5}-of-\d{5}$/, '')
-    .replace(/[_ ]+/g, ' ')
-    .slice(0, 30)
-    .trim()
+  const plain = (x) => stem(x).replace(PACKED, '').replace(/[-_ ]+/g, ' ').trim(), mine = plain(m)
+  // Two versions of one model are told apart by it.
+  const level = all.some((x) => x !== m && equal(plain(x), mine)) ? (PACKED.exec(stem(m))?.[1] || '').toUpperCase().replace(/[-]/g, '_') : ''
+  const file = (level ? mine.slice(0, 29 - level.length).trim() + ' ' + level : mine.slice(0, 30).trim())
   try {
     return clean(file) || 'Model ' + m.sha256.slice(0, 8)
   } catch {
@@ -203,7 +204,7 @@ function names(models, stored = {}, strict = false) {
   const used = [],
     names = []
   for (const m of models) {
-    const base = fallback(m)
+    const base = fallback(m, models)
     let label = base
     try {
       if (Object.hasOwn(stored, m.sha256)) label = clean(stored[m.sha256]) || base
@@ -285,7 +286,7 @@ function library(root) {
         v = values[i]
       if (!v || v.id !== m.id) throw Error('The model list changed. Reopen it first.')
       const cleanValue = clean(v.label)
-      if (cleanValue && cleanValue !== fallback(m)) next[m.sha256] = cleanValue
+      if (cleanValue && cleanValue !== fallback(m, models)) next[m.sha256] = cleanValue
       else delete next[m.sha256]
     }
     const rows = names(models, next, true)

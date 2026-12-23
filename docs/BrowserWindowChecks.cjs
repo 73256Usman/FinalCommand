@@ -208,6 +208,10 @@ app.whenReady().then(async () => {
   })
   await check('FinalCommand itself and local files stay closed', async () => {
     await assert.rejects(act({ action: 'open', url: own }), /itself/)
+    // A site that is not there says so soon, also as the very first page of a tab.
+    const t0 = Date.now(), gone = await Promise.race([act({ action: 'open', url: 'http://localhost:9/', new_tab: true }), new Promise((r) => setTimeout(r, 20000, 'It hangs'))])
+    assert.match(gone, /did not load/); assert.ok(Date.now() - t0 < 12000)
+    await act({ action: 'close' })
     await go('/')
     const r = await b.current.view.webContents.executeJavaScript(`fetch(${JSON.stringify(own)},{mode:'no-cors'}).then(()=>'read',()=>'blocked')`)
     assert.equal(r, 'blocked')

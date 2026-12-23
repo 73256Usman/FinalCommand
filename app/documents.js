@@ -1,6 +1,6 @@
 'use strict'
 // Read only a selected page. Keep the source local until the user attaches an excerpt.
-async function readPdf(source) {
+async function readPdf() {
   let task,
     doc,
     n = 1,
@@ -150,6 +150,4 @@ async function readPdf(source) {
     if (e.key === 'Enter') show(Number(page.value))
   }
   buttons()
-  if (source) await open(new File([source.bytes], source.name, { type: 'application/pdf' }))
 }
-api.onPDF((source) => readPdf(source))

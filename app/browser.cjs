@@ -31,6 +31,7 @@ function typed(raw) {
   return new URL('https://duckduckgo.com/?q=' + encodeURIComponent(s))
 }
 
+const siteOf = (u) => { try { return new URL(u).host } catch { return '' } }
 class Browser {
   // own(): addresses of FinalCommand itself, which no page and no model may open.
   constructor({ View, partition, changed = () => {}, own = () => [], downloads, askDownload = async () => true, note = () => {} }) {
@@ -88,7 +89,7 @@ class Browser {
     wc.on('page-title-updated', (_e, title) => { t.title = title; tell() })
     wc.on('did-start-loading', () => { t.loading = true; tell() })
     wc.on('did-stop-loading', () => { t.loading = false; tell() })
-    wc.on('did-navigate', (_e, u) => { t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
+    wc.on('did-navigate', (_e, u) => { if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
     wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { t.url = u; tell() } })
     wc.on('did-fail-load', (_e, code, why, u, main) => { if (main && code !== -3) { t.error = why || 'error ' + code; t.url = u; tell() } })
     wc.on('page-favicon-updated', async (_e, list) => {
@@ -394,7 +395,12 @@ class Browser {
   // Tries out a page under development: what fails, which buttons do nothing, what is too wide for a phone.
   async check(t) {
     const wc = t.view.webContents, own = local({ hostname: new URL(wc.getURL()).hostname }), found = [], start = Date.now()
-    const again = async () => { wc.reload(); await this.settled(t, 8000) }
+    const plain = own && (await this.run(t, 'fcPage.plain()').catch(() => false)), kept = plain && (await this.run(t, 'fcPage.stored()').catch(() => ''))
+    const again = async () => {
+      if (kept) await this.run(t, `fcPage.restore(${JSON.stringify(kept)})`).catch(() => {})
+      wc.reload()
+      await this.settled(t, 8000)
+    }
     found.push(...(await this.run(t, 'fcPage.faults()').catch(() => [])))
     const early = [...t.trouble]
     await this.explain(t, early)
@@ -406,6 +412,7 @@ class Browser {
       if (b.off) { tried.push(say + ': greyed out'); continue }
       // Only on the person's own PC, and never what could send, delete or start something.
       if (!own || b.form || FINAL.test(b.name) || MONEY.test(b.name) || /\b(?:reset|clear|log ?out|sign ?out|run|start|stop|deploy|restart|shut)\b/i.test(b.name)) { tried.push(say + ': not pressed'); continue }
+      if (plain) await this.run(t, 'fcPage.fill()').catch(() => {})
       const before = JSON.stringify((await this.run(t, 'fcPage.read()')).lines), url = wc.getURL(), known = t.trouble.length
       const at = await this.run(t, `fcPage.at(${b.n})`).catch(() => ({}))
       await this.run(t, `fcPage.press(${b.n})`).catch(() => {})
@@ -461,6 +468,8 @@ class Browser {
     const shown = async (t, how) => {
       // After a step the page can be somewhere else, for example behind a link to another site.
       const u = t.view.webContents.getURL()
+      // A page that never arrived runs nothing, and a question to it would wait forever.
+      if (t.error) return await this.look(t, how)
       await permit(u)
       const asked = await t.view.webContents.executeJavaScript('(window.fcAsked || []).splice(0)').catch(() => [])
       for (const m of Array.isArray(asked) ? asked.slice(0, 5) : []) (t.dialogs ??= []).push(`The page asked for a text: "${short(String(m), 300)}" ` + (args.answer ? `The answer was "${short(String(args.answer), 200)}".` : 'It got none. Do the step again and give the text as "answer".'))

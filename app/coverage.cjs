@@ -153,4 +153,4 @@ function miskeyed(file, folder, about) {
   return ''
 }
 const says = (l) => `holds ${l.has} of the ${l.of} ${l.name ? `values under "${l.name}" in ${l.file}` : `things that have a file in ${l.file}`}. Not in it: ${few(l.gone, 12)}`
-module.exports = { cells, lost, miskeyed, says, columns, keys, few }
+module.exports = { xlsx, cells, lost, miskeyed, says, columns, keys, few }

@@ -138,11 +138,12 @@ function tuneForHardware(h, modelSizeMiB, effectiveGpuFree, rootPath) {
   let batch = 2048,
     ubatch = 512
   if (!hasGpu) {
+    // The engine only notices a stop between two batches. A processor needs 20 seconds for 512 tokens.
     if (freeRam < 6500 || h.battery) {
-      batch = 512
+      batch = 128
       ubatch = 128
     } else {
-      batch = 1024
+      batch = 256
       ubatch = 256
     }
   } else if (effectiveGpuFree >= 18000) {

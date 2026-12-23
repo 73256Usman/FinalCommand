@@ -58,7 +58,6 @@ for (const n of [
   'verify',
 ])
   api[n] = (...a) => ipcRenderer.invoke(n, ...a)
-api.onPDF = (f) => ipcRenderer.on('fc-pdf', (_, v) => f(v))
 api.onMemory = (f) => ipcRenderer.on('fc-memory', (_, m) => f(m))
 api.onAlert = (f) => ipcRenderer.on('fc-alert', (_, kind) => f(kind))
 api.onBrowser = (f) => ipcRenderer.on('fc-browser', (_, s) => f(s))

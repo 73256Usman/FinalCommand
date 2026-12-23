@@ -376,6 +376,19 @@
     // The names a script on this page could have meant.
     ids: () => [...document.querySelectorAll('[id]')].map((e) => e.id).filter(Boolean).slice(0, 40),
     buttons: () => [...document.querySelectorAll('button,[role=button],[onclick],summary,input[type=button]')].filter((e) => seen(e) && kind(e) === 'button').map((e) => ({ n: id(e), name: name(e), form: !!e.form && e.type !== 'button', code: e.getAttribute('onclick') || '', off: !!e.disabled })),
+    // A button next to an empty field does nothing. For the check of an own page the fields get a word first.
+    plain: () => fetch(location.href, { method: 'HEAD' }).then((r) => r.headers.get('x-plain-site') === '1', () => false),
+    fill() {
+      let n = 0
+      for (const e of [...document.querySelectorAll('input,textarea')].filter((e) => seen(e) && !secret(e) && !e.disabled && !e.readOnly && !e.value && /^(?:text|search|textarea|number)$/.test(e.type)).slice(0, 12)) if (this.set(id(e), e.type === 'number' ? '1' : 'Test')) n++
+      return n
+    },
+    // What the check wrote is taken away again.
+    stored: () => JSON.stringify([localStorage, sessionStorage].map((s) => Object.entries(s))),
+    restore(kept) {
+      const all = JSON.parse(kept)
+      for (const [i, s] of [localStorage, sessionStorage].entries()) { s.clear(); for (const [k, v] of all[i]) s.setItem(k, v) }
+    },
     // Faults that can be seen without pressing anything.
     faults() {
       const all = [], list = (s) => [...document.querySelectorAll(s)]

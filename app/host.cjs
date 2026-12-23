@@ -20,6 +20,7 @@ mark('code')
 const { Engine, at, models, ram, contextFor } = require('./engine.cjs')
 const { Bridge } = require('./provider.cjs')
 const modelLibrary = require('./model-library.cjs').active
+const { plain } = require('./plain.cjs')
 const installedChoices = () =>
   modelLibrary
     .list()
@@ -43,7 +44,7 @@ for (const [name, sub] of Object.entries({
   app.setPath(name, path.join(data, sub))
 }
 app.setName('FinalCommand')
-app.setAppUserModelId('FinalCommand.Portable.Desktop')
+app.setAppUserModelId(require('./notices.cjs').ID)
 const drawing = require('./drawing.cjs').drawing(data)
 let cardDraws = drawing.begin()
 if (!cardDraws) app.disableHardwareAcceleration()
@@ -96,8 +97,7 @@ if (!app.requestSingleInstanceLock()) {
   process.on('uncaughtException', (e) => {
     problems.note('app', e)
     if (!win) {
-      dialog.showErrorBox('FinalCommand', 'The app could not open.\n\n' + e.message)
-      app.exit(1)
+      void require('./stopped.cjs').show(e, problems)
     } else if (!closed) publish()
   })
   process.on('unhandledRejection', (e) => problems.slip(e) && problems.note('app', e))
@@ -351,7 +351,7 @@ if (!app.requestSingleInstanceLock()) {
     options.ctx = require('./portable.cjs').lastStart(home).ctx || options.ctx
     void prepareModel(id).catch((e) => {
       if (id !== bootId || closed) return
-      last = e.message
+      last = plain(e)
       publish()
     })
     bridge = new Bridge(engine, (id) => ({ ...options, mode: areas.of(id) }), home, work)
@@ -438,7 +438,7 @@ if (!app.requestSingleInstanceLock()) {
         clearTimeout(timer)
         if (!acquired) reject(e)
         else if (!closed && id === bootId) {
-          last = e.message
+          last = plain(e)
           online = false
           show = false
           size()
@@ -552,7 +552,7 @@ if (!app.requestSingleInstanceLock()) {
   }
   function start() {
     boot().catch((e) => {
-      last = e.message
+      last = plain(e)
       publish()
     })
   }
@@ -627,8 +627,8 @@ if (!app.requestSingleInstanceLock()) {
         },
         openURL: (url) => shell.openExternal(url),
         // The question appears in the window itself. Only a click there answers it.
-        confirm: (message, detail, label, signal) =>
-          new Promise((done) => {
+        confirm: (message, detail, label, given, no) =>
+          require('./asking.cjs').hold((signal) => new Promise((done) => {
             if (closed || win.isDestroyed() || signal?.aborted) return done(false)
             const id = require('node:crypto').randomUUID()
             const end = (yes) => {
@@ -643,8 +643,8 @@ if (!app.requestSingleInstanceLock()) {
             questions.set(id, end)
             signal?.addEventListener('abort', stop, { once: true })
             if (win.isMinimized()) win.flashFrame(true)
-            win.webContents.send('fc-ask', { id, message, detail, label })
-          }),
+            win.webContents.send('fc-ask', { id, message, detail, label, no })
+          }), given),
       })
       const { Side, GITHUB } = require('./side-panel.cjs')
       side = new Side({
@@ -693,7 +693,8 @@ if (!app.requestSingleInstanceLock()) {
           hub.signingIn = false
         }
       }
-      notices = require('./notices.cjs').createNotices(win, options, Notification, at('app', 'mark.ico'))
+      notices = require('./notices.cjs').createNotices(win, options, Notification)
+      require('./notices.cjs').register(at('app', 'mark.png'))
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
       win.webContents.on('will-navigate', (e) => e.preventDefault())
       const calls = {
@@ -1273,6 +1274,26 @@ if (!app.requestSingleInstanceLock()) {
           throw Error('This is not ready yet. Please try again.')
         return (await checkAccount()).state
       })
+      // Two steps: the question here, then the page closes the chat, then its files go. Only a chat that was
+      // answered with "Delete" in this window can reach the second one.
+      ipcMain.handle('fc-delete-chat', async (e, q) => {
+        if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame || new URL(e.sender.getURL()).origin !== origin || !bridge?.removed)
+          throw Error('This is not ready yet. Please try again.')
+        const { ID } = require('./remove-chat.cjs'), removed = bridge.removed
+        if (q === 'list') return removed.list()
+        if (!ID.test(q?.id || '')) throw Error('Unknown chat')
+        if (!q.closed) {
+          const title = String(q.title || '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'this chat'
+          const yes = await hub.confirm('Delete “' + title + '”?', 'The chat is gone for good and cannot be brought back. Files it made stay in your project.', 'Delete')
+          if (yes) removed.asked.add(q.id)
+          return yes
+        }
+        if (!removed.asked.delete(q.id)) throw Error('Unknown chat')
+        const all = [q.id, ...(Array.isArray(q.family) ? q.family.filter((x) => ID.test(x)).slice(0, 500) : [])]
+        removed.add(all)
+        for (const id of all) areas.forget(id)
+        return true
+      })
       ipcMain.handle('fc-choose', async (e, sid, k, v) => {
         if (
           !view ||
@@ -1335,17 +1356,6 @@ if (!app.requestSingleInstanceLock()) {
           symbolColor: light ? '#353536' : '#cccbd5',
         })
       })
-      ipcMain.on('fc-pdf', (e, f) => {
-        if (
-          online &&
-          view &&
-          !overlay &&
-          e.sender === view.webContents &&
-          e.senderFrame === e.sender.mainFrame &&
-          f?.bytes?.byteLength <= 45 * 1024 ** 2
-        )
-          win.webContents.send('fc-pdf', f)
-      })
       ipcMain.on('fc-panel', (e, which, sid) => {
         if (
           online &&
@@ -1381,7 +1391,8 @@ if (!app.requestSingleInstanceLock()) {
             throw Error('Unknown view')
           const slipped = (e) => {
             if (problems.slip(e)) problems.note('app', e)
-            throw e
+            const said = plain(e)
+            throw said === String(e?.message || e) ? e : Error(said)
           }
           try {
             const r = f(...args)
@@ -1410,35 +1421,45 @@ if (!app.requestSingleInstanceLock()) {
         win.on(evt, () => setImmediate(() => repaint(true)))
       win.on('focus', () => repaint())
       powerMonitor.on('resume', () => repaint(true))
+      // Work that is not done yet keeps the window open, and the app itself asks what to do.
+      const unfinished = () =>
+        hub.writing ? 'git' : closing ? '' : backingUp ? 'backup' : online && busy() ? 'task' : ''
+      let asking = false
+      const askToClose = async (why) => {
+        if (win.isMinimized()) win.restore()
+        win.focus()
+        if (asking) return
+        asking = true
+        const [title, text, yes, no] = {
+          git: ['Git is still saving your work', 'FinalCommand can close by itself as soon as that is done.', 'Close when done', 'Keep it open'],
+          backup: ['The backup is not finished yet', 'FinalCommand can close by itself as soon as it is done.', 'Close when done', 'Keep it open'],
+          task: ['A task is still running', 'If you stop it now, its last change can stay half done.', 'Stop and close', 'Keep working'],
+        }[why]
+        // The question goes away when there is nothing left to wait for.
+        const over = new AbortController(),
+          watch = setInterval(() => unfinished() !== why && over.abort(), 400)
+        const answer = hub.confirm(title, text, yes, over.signal, no)
+        const seen = await Promise.race([
+          win.webContents.executeJavaScript("document.getElementById('ask').open").catch(() => false),
+          new Promise((done) => setTimeout(done, 3000)),
+        ])
+        // Only when the window itself no longer reacts does Windows ask instead.
+        const go = seen
+          ? await answer
+          : (await dialog.showMessageBox(win, { message: title, detail: text, buttons: [no, yes], defaultId: 0, cancelId: 0, noLink: true })).response === 1
+        over.abort()
+        clearInterval(watch)
+        asking = false
+        if (!go || closed) return
+        if (why === 'task') closing = true
+        while (!closed && ['git', 'backup'].includes(unfinished())) await new Promise((done) => setTimeout(done, 300))
+        if (!closed && !win.isDestroyed()) win.close()
+      }
       win.on('close', (event) => {
-        if (hub.writing) {
+        const why = unfinished()
+        if (why) {
           event.preventDefault()
-          dialog.showMessageBox(win, { message: 'Finish the Git operation before closing FinalCommand.' })
-          return
-        }
-        if (!closing && backingUp) {
-          event.preventDefault()
-          dialog.showMessageBox(win, {
-            message: 'Wait for the backup to finish before closing FinalCommand.',
-          })
-          return
-        }
-        if (!closing && online && busy()) {
-          event.preventDefault()
-          if (
-            dialog.showMessageBoxSync(win, {
-              type: 'question',
-              title: 'FinalCommand',
-              message: 'A task is still in progress.',
-              detail: 'Stopping now can leave unfinished changes. Let it finish before ejecting the SSD.',
-              buttons: ['Keep working', 'Stop and close'],
-              defaultId: 0,
-              cancelId: 0,
-            }) !== 1
-          )
-            return
-          closing = true
-          setImmediate(() => win.close())
+          void askToClose(why)
           return
         }
         hub.login.cancel()
@@ -1475,7 +1496,7 @@ if (!app.requestSingleInstanceLock()) {
       updates.begin()
     })
     .catch((e) => {
-      dialog.showErrorBox('FinalCommand', e.message)
-      app.quit()
+      problems.note('app', e)
+      void require('./stopped.cjs').show(e, problems)
     })
 }
