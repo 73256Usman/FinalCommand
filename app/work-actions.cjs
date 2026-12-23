@@ -118,7 +118,7 @@ function handler(services) {
       if (how && !full) await ask('Start this app?', how + '\nin ' + folder + '\n\nIt runs on this PC until FinalCommand is closed, and starts again by itself when its code changes.', 'Start')
       const app = await services.apps.start({ folder, command }), browser = services.browser.browser
       browser.allowed.set(sid, (browser.allowed.get(sid) || new Set()).add(new URL(app.url).host))
-      const page = await browser.act({ action: 'check', url: app.url }, { sid, full, ask, current, folder: base, show: () => services.browser.show() })
+      const page = await browser.act({ action: 'check', url: app.url }, { sid, full, want: String(i?.text || ''), ask, current, folder: base, show: () => services.browser.show() })
       return { page: `Running at ${app.url} from ${short(folder)}${how ? ' with ' + how : ''}. It stays live in the browser panel, and changed code is loaded by itself.\n${services.apps.heard(app, true)}${page}` }
     }
     if (name === 'web_browser') {

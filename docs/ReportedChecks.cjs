@@ -310,7 +310,63 @@ async function nextStep() {
   const gone = await go({ action: 'checkout', name: 'notes' }); ok(gone.exitCode && /no branch notes.*action "branch" with name "notes"/.test(gone.note), 'how to make the branch')
   await go({ action: 'branch', name: 'notes' }); ok(!(await go({ action: 'checkout', name: 'notes' })).note, 'an existing one opens as before')
 }
-const all = { nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+// A script that skipped its own work, took a value for a row, or ran twice on its own result says "done" all the same.
+function asAsked() {
+  const wrong = app('defects.cjs'), local = app('local-tools.cjs'), own = app('as-asked.cjs'), notes = app('step-notes.cjs'), was = local.keptBefore
+  let since = Date.now(); const kept = new Map(); local.keptBefore = (f) => kept.get(path.basename(f)) || ''
+  // One step as the app sees it: the script runs, then its report is looked at.
+  const step = (file, ask, code) => { if (!kept.has(file)) { fs.copyFileSync(at(file), at(file + '.bak')); kept.set(file, at(file + '.bak')) } py(code); own.begin(since); own.note(at(file), code, ask, since); return wrong.defects(at(file), { asked: ask }).join('; ') }
+  try {
+    const make = () => py('import docx,openpyxl\nd=docx.Document(); d.add_paragraph("Pay within 14 days."); t=d.add_table(1,2); t.rows[0].cells[0].text="Site"; t.rows[0].cells[1].text="Lead"; d.save("crew.docx")\nw=openpyxl.Workbook(); s=w.active; s.title="Stock"; [s.append(r) for r in (["Part","Pieces"],["Bolts",1200],["Nuts",3400],["Total","=SUM(B2:B3)"])]; w.save("bins.xlsx")')
+    make()
+    const crew = 'edit crew.docx in place: change 14 days to 21 days and add a row with the site Harbour East and the lead Ines Vogt'
+    const word = (test) => `from docx import Document\nd=Document("crew.docx")\nfor p in d.paragraphs:\n    p.text = p.text.replace("14 days", "21 days")\nfor t in d.tables:\n    if ${test} in t.rows[0].cells[0].text:\n        r = t.add_row()\n        r.cells[0].text = "Harbour East"\n        r.cells[1].text = "Ines Vogt"\nd.save("crew.docx")\nprint("Done.")`
+    const skipped = step('crew.docx', crew, word('"Site | Lead"')); ok(/does not hold "Harbour East", "Ines Vogt"/.test(skipped), skipped)
+    const joined = 'from docx import Document\nd=Document("crew.docx")\nfor p in d.paragraphs:\n    if "Site | Lead" in p.text:\n        d.add_paragraph("Harbour East | Ines Vogt")\nd.save("crew.docx")'; since++; const one = step('crew.docx', crew, joined); ok(/does not hold "Harbour East \| Ines Vogt"/.test(one) && /with edit on this file/.test(one), one); since++
+    const right = step('crew.docx', crew, word('"Site"')); ok(!right, right)
+    const again = step('crew.docx', crew, word('"Site"')); ok(/holds "Harbour East" 2 times/.test(again) && again.includes('crew.docx.bak'), again)
+    const fresh = step('crew.docx', crew, word('"Site"').replace('Document("crew.docx")', `Document(open(r"${at('crew.docx.bak')}","rb"))`)); ok(!fresh, fresh)
+    const bins = 'in bins.xlsx change Bolts from 1200 to 1500 and add a row Washers 800 before the total'
+    const sheet = (set) => `import openpyxl\nw=openpyxl.load_workbook("bins.xlsx"); s=w["Stock"]\nfor r in s.iter_rows(min_row=2):\n    if r[0].value == "Bolts":\n        ${set}\ns.insert_rows(4)\ns.cell(row=4, column=1).value = "Washers"\ns.cell(row=4, column=2).value = 800\ns["B5"] = "=SUM(B2:B4)"\nw.save("bins.xlsx")`
+    const far = step('bins.xlsx', bins, sheet('s.cell(row=r[1].value, column=2).value = 1500')); ok(/B1201 \(1500\)|B1200 \(1500\)/.test(far) && /still holds 1200/.test(far), far)
+    const twice = step('bins.xlsx', bins, sheet('r[1].value = 1500')); ok(/holds "Washers" 2 times/.test(twice), twice)
+    fs.copyFileSync(at('bins.xlsx.bak'), at('bins.xlsx')); since++; const good = step('bins.xlsx', bins, sheet('r[1].value = 1500')); ok(!good, good)
+    // Not a word about what was asked to be there twice, was there before, or belongs to an earlier request.
+    fs.copyFileSync(at('bins.xlsx.bak'), at('bins.xlsx')); since++; const two = 'import openpyxl\nw=openpyxl.load_workbook("bins.xlsx"); s=w["Stock"]\ns.append(["Nuts", 5])\nw.save("bins.xlsx")'
+    ok(!step('bins.xlsx', 'add another row Nuts 5 to bins.xlsx', two), 'once more on purpose'); since++; own.begin(since); ok(!own.faults(at('bins.xlsx')).length, 'an earlier request')
+    ok(!/below the table/.test(wrong.defects(at('bins.xlsx')).join()), 'a normal sheet')
+    // The reader shows a formula whose result was never stored, and where it stands.
+    fs.copyFileSync(at("bins.xlsx.bak"), at("read.xlsx")); const read = py(`import sys; sys.path.insert(0, r"${path.join(root, 'app')}"); import document_search as s; print(s.sheets("read.xlsx")[0][1])`); ok(/row 4: Total \| =SUM\(B2:B3\)/.test(read) && /formulas: B4 =SUM/.test(read), read)
+  } finally { local.keptBefore = was }
+}
+// What a script says has to come out is compared with what came out. Nothing is said where it is not sure.
+function expected() {
+  const same = (a, b, why) => ok(JSON.stringify(a) === JSON.stringify(b), why || JSON.stringify(a)), { differs } = app('expected.cjs'), bad = (code, out) => differs(code, out).map((x) => x.want)
+  const code = 'from m import f\n# first\nprint(f("b a"))  # ["a", "b"]\nprint(f(""))  # -> []\nprint(rate(3))  # 0.33\nprint(name(1))  # expected: \'Ann\'\nprint(ok(2))  # True, because it is even\n'
+  same(bad(code, "['a', 'b']\r\n[]\r\n0.3333333\r\nAnn\r\nTrue\r\n"), []); same(bad(code, "['b', 'a']\n[]\n0.35\nBob\nFalse\n"), ['["a", "b"]', '0.33', 'Ann', 'True'])
+  same(bad(code, "['a', 'b']\n[1]\n"), ['[]'], 'the lines before an error'); same(bad('print(f(1))  # 5', '7'), ['5'])
+  for (const [c, o] of [['for x in a:\n    print(x)  # 5', '1\n2'], ['print(f(1))  # five', '7'], ['print(f(1))  # 5 rows are right', '7'], ['print(a, end="")  # 5', '7'], ['print(f(1))  # [x for x in a]', '[1]'], ['print(f(1))  # [1, 2, ...]', '[1, 2, 3]'], ['print(f(1))  # 5\nshow()', '7\n8'], ['print(f(1))  # (see above)', '7'], ['print(f(1))  # 2. second case', '7'], ['print(f(7))  # 7 / 3 -> [3]*1 + [2]*2', '[3, 2, 2]'], ['print(f(7))  # 7 by 3 -> [3, 2, 2]', '[3, 2, 2]']]) same(bad(c, o), [], c)
+  same(bad('print(f(7))  # 7 by 3, so 2.33... -> [3, 2, 2]', '[7]'), ['[3, 2, 2]'], 'behind the arrow')
+  // What the answer says a call gives, next to what the last run of that call printed.
+  const { claims } = app('expected.cjs'), run = (code, stdout, id = 'a') => [{ role: 'assistant', content: '', tool_calls: [{ id, function: { name: 'run_python', arguments: JSON.stringify({ code }) } }] }, { role: 'tool', tool_call_id: id, content: JSON.stringify({ exitCode: 0, stdout }) + '\nA note.' }]
+  const chat = [...run('from w import grams\nprint(grams("2 kg"))\nprint(grams("5 g"))  # five', '2\r\n5\r\n')], told = (s, c = chat) => claims(s, c).map((x) => x.want + '/' + x.got)
+  same(told('Works: `grams("2 kg")` → `2000`, `grams(\'5 g\')` → `5`.'), ['2000/2']); same(told('grams("2 kg") returns 2 and grams("5 g") gives 5'), []); same(told('grams("3 kg") → 3000'), [], 'never run'); same(told('grams("2 kg") gives the weight'), [])
+  same(told('grams("2 kg") → 2000', [...chat, ...run('from w import grams\nprint(grams("2 kg"))', '2000\n', 'b')]), [], 'the last run counts')
+}
+// Only what was asked: a page that is just to be shown stays as it is, a missing file is called missing, and written functions are tried once.
+function plainAsk() {
+  const { onlyShow } = app('enough.cjs')
+  for (const s of ['start the flask server in tools/fix_board and show me the page', 'open the garden site in the browser', 'run the api folder and tell me the port']) ok(onlyShow(s), s)
+  for (const s of ['start the site and fix what is broken', 'build a tip calculator and open it', 'open the page and check it on a phone', 'make the header blue, then run it', 'go on', '']) ok(!onlyShow(s), s)
+  const { noFile } = app('file-feedback.cjs')
+  put('site/server.py', 'PAGE = """<h1>Harbour times</h1>"""'); put('site/a.html', 'x')
+  ok(/no such file, so nothing was changed\. The text "<h1>Harbour times<\/h1>" stands in server\.py/.test(noFile(at('site/index.html'), '<body>\n<h1>Harbour times</h1>')), 'says where the text is'); ok(noFile(at('site/a.html'), 'x') === '' && /Look with glob/.test(noFile(at('site/b.html'), 'zz')), 'only for a missing file')
+  const final = app('final-check.cjs'), dirOf = at('code'), done = (ask, file, code, more = [], turn = { at: 0 }) => final.question([{ role: 'user', content: ask }, { role: 'assistant', content: '', tool_calls: [{ id: 'w', function: { name: 'write', arguments: JSON.stringify({ file_path: file, content: code }) } }, ...more] }, { role: 'tool', tool_call_id: 'w', content: 'Created file' }, ...more.map((c) => ({ role: 'tool', tool_call_id: c.id, content: '{"exitCode":0,"stdout":"ok"}' }))], dirOf, turn)
+  const code = 'def spread(xs):\n    return max(xs) - min(xs)\n', ask = 'write spread.py with a function that gives the spread of a list, 0 for an empty one'; put('code/spread.py', code); put('code/notes.md', '# def of terms\n')
+  const turn = { at: 0 }; ok(/^Not done yet\. [^]*Nothing has run spread\.py yet/.test(done(ask, 'spread.py', code, [], turn)), 'tried once'); ok(!/Nothing has run/.test(done(ask, 'spread.py', code, [], turn)), 'and only once')
+  ok(!/Nothing has run/.test(done(ask, 'spread.py', code, [{ id: 'r', function: { name: 'run_python', arguments: '{"code":"from spread import spread as s\\nprint(s([1,5]))\\nprint(s([]))\\nprint(s([3]))\\nprint(s([2,2]))\\nprint(s([-1,4]))"}' } }])), 'it was run already'); ok(/So far only this was tried:[^]*spread\(\[1,5\]\)/.test(done(ask, 'spread.py', code, [{ id: 'r', function: { name: 'run_python', arguments: '{"code":"import spread\\nprint(spread.spread([1,5]))"}' } }])), 'one example is not enough'); ok(!/Nothing has run/.test(done(ask + ', do not run it', 'spread.py', code)), 'the person wants no run'); ok(!/Nothing has run/.test(done('write notes.md with the terms, and a title', 'notes.md', '# def of terms\n')), 'a text')
+}
+const all = { expected, plainAsk, asAsked, nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }

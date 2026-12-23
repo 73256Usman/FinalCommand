@@ -385,6 +385,8 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     }
     if (fresh && folder && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = unpriced(file, folder); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) out.push(...missummed(file))
+    if (ext === 'xlsx' && info.size < 3e6) { const s = require('./as-asked.cjs').astray(grids(file)); if (s) out.unshift(s) }
+    out.unshift(...require('./as-asked.cjs').faults(file))
     const single = onePage(file, ext, part)
     if (single) out.push(single)
     if (/^xls[xm]$/.test(ext) && twin) {
@@ -396,7 +398,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
         if (gone.length && !(kept && wanted('sheets?|tabs?'))) less.push(`lost the sheet ${few(gone, 4)}`)
         if (now.formulas < was.formulas && !(kept && (wanted('formulas?|sheets?|tabs?') || (now.formulas && wanted('rows?|columns?|duplicates?|entr(?:y|ies)|lines?')) || /\b(?:values only|as (?:plain )?values|formulas? (?:to|into|with) (?:plain |fixed )?values)\b/i.test(asked)))) less.push(`has ${now.formulas || 'no'} formulas, the original has ${was.formulas}`)
         if (now.charts < was.charts && !(kept && wanted('charts?|graphs?|diagrams?|sheets?|tabs?'))) less.push(`has ${now.charts || 'no'} chart${now.charts === 1 ? '' : 's'}, the original has ${was.charts}`)
-        if (kept && less.length) less[less.length - 1] += `. Before this job it was complete, and the file on disk cannot give that back. Start again from the kept original in one script: wb = openpyxl.load_workbook(open(r"${twin}", "rb")), make every change of the request there, then wb.save to ${path.basename(file)}`
+        if (kept && less.length) less[less.length - 1] += `. Before this job it was complete, and the file on disk cannot give that back. ${require('./office-edit.cjs').again(twin, file)}`
         out.unshift(...less)
       }
     }

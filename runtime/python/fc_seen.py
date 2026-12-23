@@ -269,7 +269,7 @@ def lost(old, new):
         said.append(f"{charts - shown} chart")
     if not said:
         return ""
-    return f" (LOST {' and '.join(said)}. The file on disk no longer has them, so do not go on with it. Start again from the kept original: wb = openpyxl.load_workbook(open(r'{old}', 'rb')), set only the cells that change, then wb.save(path). pandas cannot change a workbook, it writes a new one.)"
+    return f" (LOST {' and '.join(said)}. The file on disk no longer has them, so do not go on with it. Put the kept original back: import shutil; shutil.copyfile(r'{old}', r'{os.path.basename(new)}'). Then make the changes with the edit tool on that file, line by line as read shows it: formulas and totals move along by themselves. pandas cannot change a workbook, it writes a new one.)"
 
 
 _TRIED, _AMOUNTS, _PLACES = {}, {}, {}

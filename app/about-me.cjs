@@ -153,13 +153,18 @@ async function learn(text, { ask, session = '', file, slow = false } = {}) {
   const rules = own.filter(styled)
   for (const { kind, fact } of found) {
     const known = list(file), key = place(kind, fact, known)
+    // "Keep the chart" and "use the names as in the file" are orders for the job at hand. They say nothing about the person.
+    if (/^(?:style|preference|tool|goal|project|interest)$/.test(kind)) {
+      const about = new Set(strip(fact)), from = own.map((s) => [strip(s).filter((w) => about.has(w)).length, s]).sort((a, b) => b[0] - a[0])[0]
+      if (from?.[0] && !SELF.test(from[1]) && !styled(from[1]) && !FOREVER.test(from[1]) && !/\b(?:prefer|love|like|hate|dislike)\w*\b/i.test(from[1])) continue
+    }
     if (kind === 'style' || kind === 'preference') {
       // The sentence this rule comes from decides how far it reaches.
       const about = new Set(strip(fact)), near = (kind === 'style' && rules.length ? rules : own).map((s) => [strip(s).filter((w) => about.has(w)).length, s]).sort((a, b) => b[0] - a[0])[0]
       const from = near?.[0] ? near[1] : source
       if (reach(from) === 'once') continue
       // "Keep it short" may be meant for one answer. Said in two chats, it is a habit.
-      if (kind === 'style' && reach(from) === 'maybe' && db.heard(key, session, file) < 2 && !known.some((m) => m.key === key)) continue
+      if ((kind === 'style' || !SELF.test(from)) && reach(from) === 'maybe' && db.heard(key, session, file) < 2 && !known.some((m) => m.key === key)) continue
     }
     const before = known.find((m) => m.key.toLowerCase() === key.toLowerCase())
     if (before?.content === fact) continue

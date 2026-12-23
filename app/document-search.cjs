@@ -101,7 +101,7 @@ function text(file, signal) {
     const all = whole(r.list), pages = r.list.length
     if (all.length < 60000) {
       const mark = pages > 1 && all.includes(`[${r.list[0].place}]`) ? ` The marks like [${r.list[0].place}] stand only here, not in the file.` : ''
-      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}${/\.(?:xlsx|xlsm)$/i.test(file) ? `. To work with the rows, use from read_any import table; table(path, ${JSON.stringify((r.list[0]?.place || '').replace(/^sheet /, '') || 'Sheet1')}) gives one dict per row by column name. Without a sheet name it gives the rows of all sheets` : ''}]\n` + orders(r.list) + all + unread(r.left)
+      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}${/\.(?:xlsx|xlsm)$/i.test(file) ? `. To work with the rows, use from read_any import table; table(path, ${JSON.stringify((r.list[0]?.place || '').replace(/^sheet /, '') || 'Sheet1')}) gives one dict per row by column name. Without a sheet name it gives the rows of all sheets` : ''}${require('./office-edit.cjs').KIND.test(file) ? `. To change it, use edit on this file with these lines: change, add or take out a line, and the ${/\.x/i.test(file) ? 'row, with formulas and totals,' : 'text, or the table row where a line has |,'} changes in the real file` : ''}]\n` + orders(r.list) + all + unread(r.left)
     }
     // Reading a long document line by line fills the context before the job has begun.
     return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + unread(r.left)
@@ -230,4 +230,4 @@ function around(line, term) {
   const at = Math.max(0, line.toLowerCase().indexOf(term.toLowerCase().split(/\s+/)[0]) - 160)
   return (at ? '… ' : '') + line.slice(at, at + 400) + (at + 400 < line.length ? ' …' : '')
 }
-module.exports = { OPENS, opens, search, near, describe, text, parts, view }
+module.exports = { OPENS, opens, search, near, describe, text, parts, view, whole }

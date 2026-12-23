@@ -19,4 +19,8 @@ function enough(messages, calls, said) {
   const found = checked(messages)
   return !!found && /No errors while loading/.test(found) && !FAULT.test(found.replace(/Nothing is wider than[^\n]*/i, '')) && DONE.test(said) && !ONWARD.test(said)
 }
-module.exports = { enough }
+// The request wants something started or shown, and nothing made or changed.
+const SHOW = /\b(?:start|run|launch|open|show|view|see|display|serve|host|preview|bring up)\b/i
+const MAKE = /\b(?:mak(?:e|ing)|buil[dt]|creat\w*|writ\w*|add\w*|fix\w*|chang\w*|edit\w*|updat\w*|improv\w*|design\w*|implement\w*|finish\w*|repair\w*|correct\w*|check\w*|test\w*|review\w*|audit\w*|generat\w*|develop\w*|cod(?:e|ing)|put|remov\w*|delet\w*|replac\w*|rename\w*|debug\w*|solv\w*|convert\w*|turn .{1,40} into|set ?up|bugs?|errors?|faults?|wrong|broken|phones?|mobile|better|nicer|work(?:s|ing)?)\b/i
+const onlyShow = (want) => { const s = String(want || '').replace(/[\w-]+(?:[\\/.][\w-]+)+|[\w-]*_[\w-]*/g, ' '); return SHOW.test(s) && !MAKE.test(s) }
+module.exports = { enough, onlyShow }

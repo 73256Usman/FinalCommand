@@ -1,5 +1,5 @@
 'use strict'
-const { local } = require('./web-way.cjs')
+const { local } = require('./web-way.cjs'), { onlyShow } = require('./enough.cjs')
 const ownFile = require('./own-file.cjs'), orders = require('./page-orders.cjs'), { ranked, within, totals } = require('./extremes.cjs')
 // What sticks out on the right of a small screen, widest first.
 const WIDE = `(() => { const w = document.documentElement.clientWidth, all = [...document.body.querySelectorAll('*')].map((e) => ({ e, r: e.getBoundingClientRect() })).filter((x) => x.r.width && x.r.right > w + 2 && getComputedStyle(x.e).position !== 'fixed'), top = all.filter((x) => !all.some((y) => y.e !== x.e && y.e.contains(x.e))).sort((a, b) => b.r.right - a.r.right).slice(0, 4); return top.length ? 'Too wide for this screen (' + w + ' px), so the page scrolls sideways: ' + top.map((x) => '<' + x.e.tagName.toLowerCase() + (x.e.id ? '#' + x.e.id : x.e.classList.length ? '.' + x.e.classList[0] : '') + '> ' + Math.round(x.r.width) + ' px' + (x.e.getAttribute('style') ? ' with style ' + x.e.getAttribute('style').slice(0, 80) : '') + (x.e.textContent.trim() ? ' "' + x.e.textContent.trim().replace(/\\s+/g, ' ').slice(0, 40) + '"' : '')).join('; ') : 'Nothing is wider than the screen.' })()`
@@ -418,7 +418,9 @@ class Browser {
       wc.reload()
       await this.settled(t, 8000)
     }
-    found.push(...(await this.run(t, 'fcPage.faults()').catch(() => [])))
+    // "Start it and show it" asks for no better page. What could be nicer there only leads to changes that nobody wanted.
+    const only = onlyShow(this.want)
+    if (!only) found.push(...(await this.run(t, 'fcPage.faults()').catch(() => [])))
     const early = [...t.trouble]
     await this.explain(t, early)
     const all = (await this.run(t, 'fcPage.buttons()').catch(() => [])).slice(0, 14), tried = []
@@ -454,7 +456,7 @@ class Browser {
     t.size = size || null
     await this.fit(t).catch(() => {})
     await again()
-    return ['What the check found:', ...(early.length ? early.map((x) => 'Error while loading: ' + x) : ['No errors while loading.']), ...found, ...tried, 'On a phone: ' + (wide || 'could not be measured')].join('\n- ')
+    return ['What the check found:', ...(early.length ? early.map((x) => 'Error while loading: ' + x) : ['No errors while loading.']), ...found, ...tried, ...(only ? [] : ['On a phone: ' + (wide || 'could not be measured')])].join('\n- ') + (only ? '\nThe request only asks to start or show it, so change no file. If something above does not work, say so in the answer.' : '')
   }
   // access: 'full' does what was asked at once, anything else asks for each site and each final step.
   async act(args, { sid = '', full = false, want = '', decide, ask, current = () => true, folder = '', show = () => {} }) {

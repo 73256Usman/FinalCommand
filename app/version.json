@@ -1,6 +1,10 @@
 {
-  "version": "0.9.3",
+  "version": "0.9.4",
   "notes": [
-    "Opening hours, prices and dates now read as \"9:00 a.m. to 6:00 p.m.\", no longer as a list with a comma."
+    "Word, Excel and PowerPoint files are now edited in place. Formulas, charts and the look stay as they were.",
+    "Search now finds what was said in your chats.",
+    "Stop, start and live preview of your own apps work on the app you mean.",
+    "New Python functions are tried out once, and results in an answer are compared with what really came out.",
+    "Fewer needless questions, repeated steps and false warnings."
   ]
 }
