@@ -3,7 +3,8 @@
 // No tool is needed for that. A place is looked up in the time zones that come with the app.
 const HERE = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const START = String.raw`(?:(?:hey|hi|ok|okay|so|and|please|pls|well|actually|no|sorry)[,!.]?\s+)*(?:(?:can|could|would|will) (?:you|u) (?:please )?|(?:do|did) (?:you|u) (?:know|have) |i (?:want|need|would like) to know |i asked )?(?:(?:tell|give|show) me |check |say )?`
-const THING = String.raw`(?:(?:current |exact |right |correct |local |actual )*(?:date and time|time and date|day and time|time zone|timezone|time|date|day|weekday|month|year|hour)|o'?clock)`
+const PART = String.raw`(?:(?:the|my|today'?s|current|exact|right|correct|local|actual|full|system) )*(?:time zone|timezone|time|date|day(?: of the week)?|weekday|month|year|hour)`
+const THING = String.raw`(?:${PART}(?:\s*(?:,\s*and|,|and|&|or|plus)\s*${PART}){0,3}|o'?clock)`
 const AFTER = String.raw`(?:\s*,?\s*(?:is it|it is|it's|is|are we (?:in|on)|am i (?:in|on)|do (?:we|you|i) have|today|tonight|now|right now|currently|at the moment|here|exactly|please|pls|again|for me|on (?:my|this) (?:pc|computer|laptop)|where i (?:am|live)|my time))*`
 const PLACE = String.raw`(?:\s+(?:in|at|for|over in)\s+(?:the\s+)?(?<place>[\p{L}][\p{L} .'-]{1,40}?))?`
 const ASK = new RegExp(String.raw`^\W*${START}(?:(?:what(?:'?s| is| are)?|which|the|my|today'?s|todays|current(?:ly)?)\s+)*${THING}${AFTER}${PLACE}${AFTER}\W*$`, 'iu')
