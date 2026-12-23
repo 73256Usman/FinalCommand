@@ -43,6 +43,16 @@ async function run() {
   await tell('keep it short please', 'style | Keep answers short', 'c')
   check(/Keep answers short/.test(profile('', { file })), 'Said in a second chat, it becomes a rule')
 
+  for (const [i, [s, reply]] of Object.entries([['Move the garden plan to June. Keep the photos, the captions and all links', 'preference | The user keeps the photos, the captions and all links'], ['Rename the invoices. Check the folder location first', 'preference | The user checks the folder location first'], ['Fill in the crew list. Use the names as in the old file', 'tool | The user uses the names as in the old file']])) {
+    got = await tell(s, reply, 'job' + i)
+    check(!got.length, 'An order for the job at hand is no lasting fact: ' + s)
+  }
+  got = await tell('I always keep the captions', 'preference | The user always keeps the captions', 'k')
+  check(got.length === 1, 'The same as a habit is one')
+  undo(got, file)
+  got = await tell('Our dog is Pip. Pip hates rain', 'pet | Pip hates rain', 'k')
+  check(got.length === 1, 'A fact about a pet needs no I')
+  undo(got, file)
   got = await tell('I sold the shop, I work as a teacher now', 'job | The user works as a teacher')
   check(/teacher/.test(profile('', { file })) && !/sells cars/.test(profile('', { file })), 'A new job replaces the old one')
   undo(got, file)
