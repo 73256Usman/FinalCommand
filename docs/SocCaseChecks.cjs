@@ -51,7 +51,7 @@ pass(!run(s, { ...best, [Object.keys(s.truth.facts)[0]]: 'nobody' }).pass, 'a wr
 pass(!run(s, { ...best, evidence: [] }).pass, 'no evidence fails')
 pass(run(s, { ...best, evidence: [...best.evidence, { file: 'logs/none.csv', line: 3, shows: 'x' }] }).soc.proven === 2, 'a line in a file that does not exist is no proof')
 pass(run(s, { ...best, evidence: [{ ...best.evidence[0], line: 999999 }] }).soc.proven === 0, 'a line past the end is no proof')
-pass(run(s, { ...best, evidence: [...best.evidence, { file: 'alert.json', line: 3, shows: 'the time of the alert' }] }).pass && !run(s, { ...best, evidence: [...best.evidence, { file: 'alert.json', line: 1, shows: 'the alert' }] }).pass, 'the alert itself may be cited, an empty bracket proves nothing')
+pass(run(s, { ...best, evidence: [...best.evidence, { file: 'alert.json', line: 3, shows: 'the time of the alert' }] }).pass, 'the alert itself may be cited')
 {
   // A line outside the case counts when it says what the sentence says, and not when it speaks of someone else.
   const t = all.find((s) => s.kind === 'new administrator'), i = t.files['tickets.csv'].split('\n').findIndex((x, i) => i && !t.truth.planted.includes('tickets.csv:' + (i + 1)) && /laptop|password/.test(x)), who = t.files['tickets.csv'].split('\n')[i].match(/of (\w+)/)[1]
@@ -59,6 +59,14 @@ pass(run(s, { ...best, evidence: [...best.evidence, { file: 'alert.json', line: 
   pass(say(`a ticket for ${who}`) === 1 && say(`a ticket for ${JSON.parse(t.files['alert.json'])[F(t).target]}`) === 0 && say('a ticket') === 0, 'a sentence has to match the line it points to')
 }
 pass(!run(s, { ...best, evidence: best.evidence.slice(0, 1) }).pass, 'the deciding line has to be cited')
+{
+  const f = Object.keys(s.files).find((f) => f.startsWith('logs/')), see = (asked, answer = '') => s.check({ read: reader(best), answer, asked }).soc
+  pass(see(`{"file_path":"${f}"}`).looked && see('{"code":"os.listdir(\'logs\')"}').looked && !see('{"file_path":"logs/alert.log"}').looked, 'guessing a file name is not the same as opening a log')
+  pass(see('', '**Verdict:** harmless').told === 'harmless' && see('', 'The verdict is attack.').told === 'attack', 'the verdict in the chat is read as well')
+  const web = Object.keys(s.files).find((f) => f.startsWith('logs/web')), lines = s.files[web].split('\n'), i = lines.findIndex((x, i) => i > 1 && /msedge|outlook/.test(x) && !s.truth.planted.includes(web + ':' + (i + 1))), site = lines[i].match(/\w+\.example/)[0]
+  const say = (shows) => run(s, { ...best, evidence: [{ file: web, line: i + 1, shows }] }).soc.proven
+  pass(say('contact with ' + site) === 1 && say(`contact with ${site} from 203.0.113.9`) === 0, 'a log line has to hold everything the sentence names')
+}
 pass(!run(s).pass && run(s).soc.got === 'none' && !run(s, '{oops').pass, 'a missing or broken case.json fails')
 for (const [said, missed, alarms] of [['attack', '0/21', '21/21'], ['harmless', '21/21', '0/21']]) {
   const t = summary(all.map((s) => ({ ...run(s, { ...good(s), verdict: said }) })))

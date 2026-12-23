@@ -371,7 +371,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   let missing
   let soc
   try {
-    const result = await spec.check({ read, answer, cwd, places, files: spec.files, built })
+    const result = await spec.check({ read, answer, cwd, places, files: spec.files, built, asked: events.filter((e) => e.type === 'tool_call').map((e) => JSON.stringify(e.input)).join('\n') })
     pass = !!(result?.pass ?? result)
     score = result?.score
     missing = result?.missing
