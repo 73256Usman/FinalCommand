@@ -570,6 +570,9 @@ class Browser {
         await show()
         return await shown(this.current, { full: true })
       }
+      // A step for another tab that is open goes there first.
+      const other = args.tab !== undefined && Number(args.tab)
+      if (other && other !== this.active && this.tab(other)) this.select(other)
       const t = need()
       await permit(t.url)
       await show()
@@ -577,7 +580,15 @@ class Browser {
       // The window program has no box that asks for a text, so a page that wants one gets it here.
       if (/^(?:click|press|key|choose|select|type)$/.test(action)) await wc.executeJavaScript(`window.prompt = (m) => { (window.fcAsked ||= []).push(String(m ?? '')); return ${args.answer ? JSON.stringify(String(args.answer)) : 'null'} }; 0`).catch(() => {})
       if (action === 'check') { const said = await this.check(t); return (await this.look(t, { full: true })) + '\n\n' + said }
-      if (action === 'read') return await this.look(t, { full: true, part: Number(args.part) || 1, find: args.find, all: args.all === true })
+      if (action === 'read') {
+        const got = await this.look(t, { full: true, part: Number(args.part) || 1, find: args.find, all: args.all === true })
+        // Reading again what did not change gives nothing new. What the model may be looking for stands in another tab.
+        const mark = JSON.stringify([args.part || 1, args.find || '', !!args.all, got]), again = t.read === mark
+        t.read = mark
+        const rest = this.tabs.filter((x) => x !== t && x.url && x.url !== HOME)
+        const more = rest.length ? `\nThis is tab ${t.id}. Also open: ${rest.slice(0, 6).map((x) => `tab ${x.id} "${short(x.title || x.url, 60)}"`).join(', ')}. To read one of them, use action "read" with its number as tab.` : ''
+        return got + (again ? '\n\nThis is the same text as the last time you read it. Reading it again shows nothing new.' : '') + more
+      }
       if (action === 'find') return await this.look(t, { find: args.find || args.text })
       if (['back', 'forward', 'reload'].includes(action)) {
         if (action !== 'reload' && !wc.navigationHistory[action === 'back' ? 'canGoBack' : 'canGoForward']()) throw Error('There is no page to go ' + action + ' to.')
@@ -722,14 +733,27 @@ class Browser {
         if (!folder) throw Error('Choose a project first, so the file has a place.')
         const ext = action === 'pdf' ? 'pdf' : 'png'
         const wish = String(args.file || '').replace(/^\.?[\\/]+/, '')
+        // The name of a file that is there already, and is not a copy of this page: then that file is meant, not the page that happens to be open.
+        const there = wish && path.resolve(folder, wish)
+        if (there && fs.statSync(there, { throwIfNoEntry: false })?.isFile() && !this.saved?.has(there.toLowerCase()) && t.file?.path?.toLowerCase() !== there.toLowerCase()) {
+          let mine
+          try { mine = ownFile.open(wish, folder) } catch {}
+          const say = `Nothing was saved: ${wish} is a file that exists already, and ${action} only saves the page that is open in the browser, which is ${short(t.url, 120)}.`
+          if (!mine) throw Error(say + ' Choose another name for the copy.')
+          return say + ' So the file itself was opened:\n' + (await this.act({ action: 'open', url: wish, quiet: true }, { sid, full, want, decide, ask, current, folder, show }))
+        }
         const base = wish || `${(t.title || host(t.url) || 'page').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 50) || 'page'}.${ext}`
         let to = path.resolve(folder, base.toLowerCase().endsWith('.' + ext) ? base : base + '.' + ext)
         if (path.relative(folder, to).startsWith('..') || path.isAbsolute(path.relative(folder, to))) throw Error('Save it inside the project folder.')
         const { dir, name } = path.parse(to)
+        const face = [action, base, wc.getURL(), t.size, await wc.executeJavaScript('document.documentElement.outerHTML + scrollY + [...document.querySelectorAll("input,textarea,select")].map((x) => x.type === "password" ? "" : x.value + x.checked)').catch(() => Math.random())]
+        const seen = require('node:crypto').createHash('sha256').update(JSON.stringify(face)).digest('base64')
+        for (const [file, was] of this.saved || []) if (was === seen && fs.existsSync(file)) return `${path.relative(folder, file)} is saved already and the page has not changed since, so no second copy was made.`
         for (let i = 2; fs.existsSync(to); i++) to = path.join(dir, `${name} ${i}.${ext}`)
         const data = action === 'pdf' ? await wc.printToPDF({ printBackground: true, preferCSSPageSize: true }) : await this.picture(t)
         fs.mkdirSync(dir, { recursive: true })
         fs.writeFileSync(to, data)
+        ;(this.saved ??= new Map()).set(to.toLowerCase(), seen)
         return `Saved ${path.relative(folder, to)} (${Math.max(1, Math.round(data.length / 1024)).toLocaleString('en-US')} KB) of ${t.url}`
       }
       throw Error('Unknown action. Use open, read, find, click, type, choose, press, scroll, back, forward, reload, wait, tabs, switch, close, screenshot, pdf, size, errors or check.')

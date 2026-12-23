@@ -126,7 +126,21 @@ async function stopping() {
   ok(meant(home, home, 'start the web app inside the site folder') === at('apps/site'), 'the named folder is started')
   ok(meant(home, home, 'compare site and other') === home && meant(home, at('apps/other'), 'start site') === at('apps/other') && meant(home, home, 'start it') === home, 'nothing else is changed')
 }
-const all = { documents, web, map, shown, menus, stopping }
+// The clock, however the parts of the question are put together.
+function clock() {
+  const { answer } = app('clock.cjs')
+  for (const s of ['what is the current date and local time right now?', "what's today's date and the exact time", 'current time, date and time zone', 'tell me the day of the week and the date', 'time & date please']) ok(/clock of this PC/.test(answer(s)), s)
+  for (const s of ['what date and time format does the report use', 'what is the date and the total in the invoice', 'time and materials']) ok(!answer(s), s)
+}
+// The same look at the same page ends early, also when only a number in the answer changes.
+function circles() {
+  const { track, turn } = app('tool-safety.cjs')
+  const run = (args, say, name = 'web_browser') => { const s = turn(), m = [{ role: 'user', content: 'open both pages' }]; for (let i = 1; i < 30; i++) { m.push({ role: 'assistant', content: '', tool_calls: [{ id: 'c' + i, function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: 'c' + i, content: say(i) }); if (track(s, m)) return i } return 99 }
+  ok(run({ action: 'pdf', file: 'a.xlsx' }, (i) => `Saved a.xlsx${i > 1 ? ' ' + i : ''}.pdf (${40 + i} KB) of http://127.0.0.1:1/`) <= 4, 'numbered copies')
+  ok(run({ action: 'read', part: 1 }, () => 'South wing 38 psf') === 3, 'the same page read again')
+  ok(run({ action: 'click', ref: 3 }, (i) => 'Count ' + i) === 99, 'a click that changes something is work')
+}
+const all = { documents, web, map, shown, menus, stopping, clock, circles }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
