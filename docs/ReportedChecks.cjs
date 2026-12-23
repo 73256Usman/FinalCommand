@@ -218,7 +218,20 @@ async function workbooks() {
     ok(path.basename(local.keptBefore(at('tower.xlsx'), since)) === '1.bak' && !local.keptBefore(at('other.xlsx'), since), 'the oldest copy of this job')
   } finally { if (home === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = home }
 }
-const all = { workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+// "Done" about an Office file that nobody touched.
+function untouched() {
+  const final = app('final-check.cjs')
+  for (const f of ['msa_template.docx', 'plan b.xlsx', 'deck.pptx', 'rates.xlsx']) { put('paper/' + f, 'PK'); fs.utimesSync(at('paper/' + f), 1e9, 1e9) }
+  const look = (ask, facts, turn = { at: Date.now() - 5000 }, how = 'question') => final[how]([{ role: 'user', content: ask }, { role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'run_python', arguments: '{"code":"x"}' } }] }, { role: 'tool', tool_call_id: '1', content: JSON.stringify({ exitCode: 0, stdout: 'Done', ...(facts && { fileChanges: facts }) }) }], at('paper'), turn)
+  const a = look('edit the existing msa_template.docx file in place: change the cap from $250,000 to $400,000', ['created msa_template_edited.docx (0 words)'])
+  ok(/^No file was changed/.test(a) && /msa_template_edited\.docx instead/.test(a), a)
+  ok(/plan b\.xlsx/.test(look('please update the totals in plan b.xlsx')), 'a name with a space'); ok(/deck\.pptx/.test(look('add a slide about costs to deck.pptx')), 'slides')
+  for (const [ask, facts] of [['summarize msa_template.docx', null], ['how can I change the logo in deck.pptx', null], ['add the numbers of rates.xlsx to notes.md', ['changed notes.md']], ['read rates.xlsx and write out.csv with the sums added', ['created out.csv']], ['do not change deck.pptx, only tell me the title', null]]) ok(!/^No file was changed in this turn that/.test(look(ask, facts)), ask)
+  // Looking does not use up the reminder.
+  const turn = { at: Date.now() - 5000 }; ok(look('update deck.pptx with the new date', null, turn, 'peek') && look('update deck.pptx with the new date', null, turn) && !look('update deck.pptx with the new date', null, turn), 'told once, looked at as often as needed')
+  fs.utimesSync(at('paper/deck.pptx'), new Date(), new Date()); ok(!look('update deck.pptx from rates.xlsx', ['changed deck.pptx']), 'the source stays as it is')
+}
+const all = { untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }

@@ -46,6 +46,33 @@ function load(file) {
     return value.includes('\0') ? undefined : value
   } catch {}
 }
+// Office files in the project that the request names, also with spaces in the name.
+function papers(ask, folder) {
+  const out = new Set()
+  for (const m of ask.matchAll(/\.(?:docx|xls[xm]|pptx|pdf)\b/gi)) {
+    const words = ask.slice(Math.max(0, m.index - 160), m.index + m[0].length).split('\n').at(-1).split(' ').slice(-9)
+    for (let i = 0; i < words.length; i++) {
+      const name = words.slice(i).join(' ').replace(/^["'`“‘(\[<*_]+/, '')
+      try { if (fs.statSync(path.resolve(folder, name)).isFile()) { out.add(name); break } } catch {}
+    }
+  }
+  return [...out]
+}
+const REWORK = /\b(?:change|edit|update|fix|replace|add|remove|delete|correct|rewrite|set|insert|modify|revise|adjust|append|swap|fill in|put)\b/i
+// The request changes a named Office file, and that file is exactly as it was before.
+function untouched(ask, folder, turn, facts) {
+  if (turn.paperAsked || ADVICE.test(ask) || !REWORK.test(ask.replace(LIMITS, '')) || !turn.at) return ''
+  const all = papers(ask, folder)
+  // One of them was changed, or something else was made or changed as the request says: then the others were only read.
+  if (!all.length || all.some((f) => written(path.resolve(folder, f), turn.at)) || intel.requestedFiles(ask).length || facts.some((f) => /^(?:changed|moved) /.test(f) && !copyOf(f, all))) return ''
+  const copies = [...new Set(facts.filter((f) => copyOf(f, all)).map((f) => /^\w+ (.+?\.\w+)\b/.exec(f)[1]))]
+  turn.paperAsked = true
+  const f = all[0], ext = path.extname(f).toLowerCase()
+  const way = { '.docx': `doc = docx.Document("${f}"), change the text of the runs, paragraphs and table cells that are meant, doc.save("${f}")`, '.pptx': `p = pptx.Presentation("${f}"), change the text of the shapes that are meant, p.save("${f}")` }[ext] || (ext === '.pdf' ? 'read it with pypdf or pymupdf, make the change and save it under the same name' : `wb = openpyxl.load_workbook("${f}"), set the cells that are meant, wb.save("${f}")`)
+  return `No file was changed in this turn that the request names: ${all.join(', ')} ${all.length > 1 ? 'are' : 'is'} exactly as before.${copies.length ? ` The script wrote to ${copies.join(', ')} instead.` : ''} If the request asks you to change ${f}, the work is not done yet: do it now with run_python: ${way}. Keep everything else in it, and print the changed places. Only if the request does not ask for a change of that file itself, reply only: OK`
+}
+// "created msa_edited.docx" next to msa.docx.
+const copyOf = (fact, all) => { const m = /^(?:created|changed) (.+?)(\.\w+)\b/.exec(fact); return !!m && all.some((f) => path.extname(f).toLowerCase() === m[2].toLowerCase() && path.basename(m[1]).toLowerCase().includes(path.basename(f, path.extname(f)).toLowerCase()) && path.basename(m[1] + m[2]).toLowerCase() !== path.basename(f).toLowerCase()) }
 // What this turn did: the changed files with their edits, and whether a script ran.
 function work(messages, folder) {
   const start = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -175,6 +202,8 @@ function undoes(turn, call) {
   const input = parse(call.function.arguments)
   return [...turn.corrections.values()].some((c) => c.old_string && c.old_string === input.new_string && c.new_string === input.old_string)
 }
+// Only a look. Each reminder is given once, so a look must not use it up.
+const peek = (messages, folder, turn) => question(messages, folder, turn && { ...turn })
 // The question for the model, or an empty string when there is nothing to check.
 function question(messages, folder, turn, said = '') {
   if (!folder || !turn || (turn.finalChecks || 0) > ROUNDS || turn.userDenied || turn.skippedQuestion) return ''
@@ -207,6 +236,8 @@ function question(messages, folder, turn, said = '') {
     turn.kindAsked = true
     return `The request asks for ${kind.list(lacks)}, but no such file was made, so the work is not done.\n${kind.note(lacks)}` + again
   }
+  const idle = !changed.size && untouched(ask, folder, turn, facts)
+  if (idle) return idle + again
   // A script changed a file that the request does not name. The app has read what stands there now, and it does the sums itself.
   const now = facts.filter((f) => /^changed .*\d rows?: /.test(f)).slice(-3)
   if (!changed.size && (now.length || turn.made?.size || turn.redone?.size) && !failed && !ADVICE.test(ask) && !turn.defectsAsked) {
@@ -594,4 +625,4 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   if (calls?.length) (turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
   return reply
 }
-module.exports = { early, falseNo, ORDER, uses0, HOLD, story, resume, question, still, notice, explain, undoes, run }
+module.exports = { early, falseNo, ORDER, uses0, HOLD, story, resume, question, peek, still, notice, explain, undoes, run }

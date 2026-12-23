@@ -1327,7 +1327,7 @@ class Bridge {
                   const wantRun = harnessIntel.unrunScript(stepQuestion, proseText, body.tools)
                   const wantWrite = !wantRun && harnessIntel.needsFileWrite(stepQuestion, proseText, body.tools)
                   // A corrected file that is shown in chat has to be saved, not run.
-                  const unsaved = require('./final-check.cjs').question(body.messages, activeFolder, liveTurn).startsWith('No file was changed')
+                  const unsaved = require('./final-check.cjs').peek(body.messages, activeFolder, liveTurn).startsWith('No file was changed')
                   const wantExec = wantRun || (!wantWrite && !unsaved && harnessIntel.needsCodeExecution(stepQuestion, proseText, body.tools))
                   if ((!wantWrite && !wantExec) || liveTurn?.codeExecRetried)
                     return current()
