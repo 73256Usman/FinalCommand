@@ -178,6 +178,42 @@ _WROTE = {}
 _READ = {}
 
 
+def _whole_lines():
+    """csv.reader goes through a text letter by letter and refuses bytes. What is meant are always its lines.
+
+    Only in the scripts of one step: a file of the person has to run without this help elsewhere.
+    """
+    if not re_run(sys.argv[0] if sys.argv else ""):
+        return
+    import _csv
+
+    plain = _csv.reader
+
+    def words(data):
+        try:
+            return data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return data.decode("cp1252", "replace")
+
+    def reader(source, *rest, **more):
+        import io
+
+        if isinstance(source, str) and "\n" not in source and source.lower().endswith((".csv", ".tsv", ".txt")) and os.path.isfile(source):
+            with open(source, "rb") as f:
+                source = f.read()
+        if isinstance(source, (io.RawIOBase, io.BufferedIOBase)):
+            source = source.read()
+        if isinstance(source, (bytes, bytearray)):
+            source = words(bytes(source))
+        if isinstance(source, str):
+            source = io.StringIO(source, newline="")
+        elif isinstance(source, (list, tuple)) and source and isinstance(source[0], bytes):
+            source = [words(x) if isinstance(x, bytes) else x for x in source]
+        return plain(source, *rest, **more)
+
+    _csv.reader = reader
+
+
 def re_run(entry):
     """A script of one step, not a file of the person that has to run without this help elsewhere."""
     name = os.path.basename(entry)
@@ -381,6 +417,7 @@ def _keep_files():
 if __name__ == "sitecustomize":
     _keep_files()
     _allow_local_imports()
+    _whole_lines()
     _show_values()
     if os.environ.get("FC_QUIET") == "1":
         import fc_quiet

@@ -366,7 +366,25 @@ function plainAsk() {
   const turn = { at: 0 }; ok(/^Not done yet\. [^]*Nothing has run spread\.py yet/.test(done(ask, 'spread.py', code, [], turn)), 'tried once'); ok(!/Nothing has run/.test(done(ask, 'spread.py', code, [], turn)), 'and only once')
   ok(!/Nothing has run/.test(done(ask, 'spread.py', code, [{ id: 'r', function: { name: 'run_python', arguments: '{"code":"from spread import spread as s\\nprint(s([1,5]))\\nprint(s([]))\\nprint(s([3]))\\nprint(s([2,2]))\\nprint(s([-1,4]))"}' } }])), 'it was run already'); ok(/So far only this was tried:[^]*spread\(\[1,5\]\)/.test(done(ask, 'spread.py', code, [{ id: 'r', function: { name: 'run_python', arguments: '{"code":"import spread\\nprint(spread.spread([1,5]))"}' } }])), 'one example is not enough'); ok(!/Nothing has run/.test(done(ask + ', do not run it', 'spread.py', code)), 'the person wants no run'); ok(!/Nothing has run/.test(done('write notes.md with the terms, and a title', 'notes.md', '# def of terms\n')), 'a text')
 }
-const all = { expected, plainAsk, asAsked, nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+// A table that a script takes out of a zip or a download is read by its lines, not by its letters. A file of the person gets no such help.
+function tables() {
+  const code = String.raw`import csv, io, zipfile, sys
+with zipfile.ZipFile('t.zip', 'w') as z: z.writestr('a.csv', '\ufeffcity,note\r\nOslo,"two\r\nlines"\r\nRiga,x\r\n')
+open('plain.csv', 'w').write('city,note\nBern,y\n')
+def go(f):
+    try: return [r['city'] for r in csv.DictReader(f)]
+    except Exception as e: return type(e).__name__
+with zipfile.ZipFile('t.zip') as z:
+    raw = z.read('a.csv')
+    print([go(raw), go(raw.decode('utf-8-sig')), go(z.open('a.csv')), go(raw.splitlines()), go('plain.csv'), go(open('plain.csv')), go(['city,note', 'Bonn,z']), next(csv.reader('city;note', delimiter=';'))])
+`
+  const folder = at('tables'), step = path.join(folder, 'py', `run-${require('node:crypto').randomUUID()}.py`), own = path.join(folder, 'own.py')
+  fs.mkdirSync(path.dirname(step), { recursive: true }); for (const f of [step, own]) fs.writeFileSync(f, code)
+  const go = (f) => require('node:child_process').execFileSync(path.join(root, 'runtime', 'python', 'python.exe'), [f], { cwd: folder, encoding: 'utf8' }).trim()
+  const two = "['Oslo', 'Riga']", got = go(step); ok(got === `[${two}, ${two}, ${two}, ${two}, ['Bern'], ['Bern'], ['Bonn'], ['city', 'note']]`, got)
+  ok(/KeyError|Error/.test(go(own)), 'a file of the person behaves as it does everywhere')
+}
+const all = { tables, expected, plainAsk, asAsked, nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
