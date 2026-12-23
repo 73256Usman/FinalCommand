@@ -44,6 +44,13 @@ const commands = [
   ['Get-Content $env:USERPROFILE\\a.txt', 0], ['Get-Content "$(Remove-Item notes.txt)"', 0], ['Get-Content (Remove-Item notes.txt)', 0], ['Get-Content ..\\away\\other.txt', 0], ['Get-Content link\\other.txt', 0], ['Get-Content .env', 0], ['Get-ChildItem C:\\', 0], ['Get-ChildItem -Path C:\\Users', 0],
   ['Get-ChildItem env:', 0], ['Get-ChildItem HKLM:', 0], ['Get-Content `\nnotes.txt', 0], ['Get-ChildItem && del notes.txt', 0], ['Get-ChildItem -OutVariable x', 0], ['powershell -c "del notes.txt"', 0], ['"notes.txt" | Remove-Item', 0], ['Invoke-WebRequest example.com', 0], ['Get-Content \\\\server\\x\\a', 0], ['git status', 0],
   ['[IO.File]::Delete("notes.txt")', 0], ['Get-ChildItem | Tee-Object b.txt', 0], ['Get-ChildItem | Out-File b.txt', 0], ['Get-Content -Path:..\\away\\other.txt', 0], ['Get-Content notes.txt,..\\away\\other.txt', 0], ['Select-String North ..\\away\\other.txt', 0], ['', 0],
+  // What is piped on or taken out of a result is no name that stands in the command, so nobody knows where it leads.
+  ['(Get-Item notes.txt).Delete()', 0], ['(Get-Item .).Parent.FullName | Get-ChildItem -Recurse | Get-Content', 0], ['Get-Item . | Select-Object -ExpandProperty PSParentPath | Get-ChildItem', 0], ['Get-Content notes.txt | Get-ChildItem | Get-Content', 0],
+  ['Get-Content (Get-Content notes.txt)', 0], ['Get-Content (Get-Item notes.txt).Directory.Parent.FullName', 0], ['Import-Csv data/sales.csv | Get-Content', 0], ['Get-Content sheet.json | ConvertFrom-Json | Get-Content', 0], ['Get-Content notes.txt | Sort-Object | Get-Item', 0],
+  ['Get-ChildItem | Select-Object -First 1 -ExpandProperty Directory | Get-ChildItem', 0], ['Get-ChildItem -OutV x', 0], ['Get-ChildItem \u2013OutVariable x', 0], ['Get-Item notes.txt -Cr x', 0], ['Get-Content *\\other.txt', 0], ['Select-String -Path *\\*.txt -Pattern private', 0],
+  ['(Get-Content notes.txt).Length', 1], ['(Get-ChildItem).Name | Sort-Object', 1], ['Get-ChildItem -Recurse -Filter *.csv | Get-Content | Measure-Object -Line', 1], ['Get-ChildItem | Sort-Object Length | Select-Object -First 2 | Get-Content', 1],
+  ['Get-Content (Get-ChildItem *.txt)', 1], ['Get-ChildItem (Get-Location) -File', 1], ['Compare-Object (Get-Content notes.txt) (Get-Content sheet.json)', 1], ['Get-Content sheet.json | ConvertFrom-Json | Select-Object -ExpandProperty a', 1],
+  ['Get-Content notes.txt | Select-String hello', 1], ['Get-ChildItem -Recurse | Select-String -Pattern North -SimpleMatch', 1], ['Get-Content data\\*.csv', 1], ['Get-ChildItem data\\*\\*.csv', 1], ['Get-ChildItem -File | Get-FileHash', 1],
 ]
 // Scripts that have to run at once, with what they print.
 const fine = [

@@ -83,36 +83,70 @@ function looks(name, a, folder) {
 
 // ---- Commands ----
 const LOOK = new Set('get-childitem gci ls dir get-content gc cat type select-string sls get-item gi test-path resolve-path measure-object measure select-object select sort-object sort group-object group format-table ft format-list fl format-wide fw get-date get-location gl pwd write-output echo get-filehash out-string import-csv convertfrom-csv convertto-csv convertfrom-json convertto-json compare-object compare diff get-unique'.split(' '))
+// These open or list what they are given. Only a name that stands in the command itself is known to lie inside the project.
+const OPENS = new Set('get-childitem gci ls dir get-content gc cat type get-item gi test-path resolve-path get-filehash import-csv select-string sls'.split(' '))
+// These hand on files of the project themselves, and these hand on unchanged what they were given.
+const LISTS = new Set('get-childitem gci ls dir get-item gi resolve-path get-location gl pwd'.split(' ')), KEEPS = new Set('sort-object sort get-unique'.split(' '))
+// Parameters that reach beyond the files named in the command. PowerShell takes every shorter form of a name, too.
+const BEYOND = 'computername credential stream asjob outvariable pipelinevariable'.split(' ')
 function looksOnly(command, folder) {
-  const text = String(command || '').trim()
-  if (!text || text.length > 1500 || !project(folder)) return false
+  let rest = String(command || '').trim()
+  if (!rest || rest.length > 1500 || !project(folder)) return false
   // Values in quotes are looked at as one word. Everything that could start something else is not taken.
-  const words = [[]]
-  let rest = text.replace(/\)\.(?:Count|Length)\b/gi, ')')
-  while (rest) {
-    let m
-    if ((m = /^\s*(?:[|;]|\r?\n)\s*/.exec(rest))) words.push([])
-    else if ((m = /^[ \t(),]+/.exec(rest))) { if (m[0].includes('(')) words.push([]) }
-    else if ((m = /^'((?:[^'\r\n]|'')*)'/.exec(rest) || /^"([^"$`\r\n]*)"/.exec(rest))) words.at(-1).push({ text: m[1], quoted: true })
-    else if ((m = /^[^\s|;(),'"`$&<>{}@[\]%#]+/.exec(rest))) words.at(-1).push({ text: m[0] })
-    else return false
-    rest = rest.slice(m[0].length)
+  // A line is a list of commands, each a chain of steps joined by "|". Brackets hold a line of their own.
+  const read = (inner) => {
+    const line = [[[]]]
+    for (;;) {
+      let m
+      if (!rest || rest[0] === ')') return !rest === !!inner ? null : line
+      if (rest[0] === '(') {
+        rest = rest.slice(1)
+        const group = read(true)
+        // What stands right behind the bracket is taken out of its result: .Count, .Name. A call there is no look.
+        m = group && /^\)((?:\.[A-Za-z_]\w*)*)/.exec(rest)
+        if (!m || rest[m[0].length] === '(') return null
+        line.at(-1).at(-1).push({ group, part: m[1] })
+      }
+      else if ((m = /^\s*(?:;|\r?\n)\s*/.exec(rest))) line.push([[]])
+      else if ((m = /^\s*\|\s*/.exec(rest))) line.at(-1).push([])
+      else if ((m = /^'((?:[^'\r\n]|'')*)'/.exec(rest) || /^"([^"$`\r\n]*)"/.exec(rest))) line.at(-1).at(-1).push({ text: m[1], quoted: true })
+      // PowerShell reads the long dashes of a text program as the start of a parameter, too.
+      else if ((m = /^[^\s|;(),'"`$&<>{}@[\]%#]+/.exec(rest))) line.at(-1).at(-1).push({ text: m[0].replace(/^[\u2013-\u2015]/, '-') })
+      else if (!(m = /^[ \t,]+/.exec(rest))) return null
+      rest = rest.slice(m[0].length)
+    }
   }
-  let pattern = false
-  return words.every((w) => {
-    if (!w.length) return true
-    const first = w[0]
-    // After a closed bracket the words belong to the command before it.
+  const line = read(false)
+  // What a chain hands on at its end: 'files' are files of the project themselves, 'made' is anything that came out of
+  // what stands in files. A step that opens what it is given takes only the first.
+  const chain = (steps) => steps.reduce((fed, w) => fed && step(w, fed), 'none')
+  const inner = (x) => { const got = x.group.length === 1 && chain(x.group[0]); return got && (x.part ? 'made' : got) }
+  function step(w, fed) {
+    if (!w.length) return fed
+    const first = w[0], name = low(first.text || '')
+    if (first.group) return w.length === 1 && fed === 'none' && inner(first)
     if (first.quoted) return false
-    if (!LOOK.has(low(first.text))) return /^-[a-z]+$/i.test(first.text) ? w.every(fine) : false
-    pattern = /^(?:select-string|sls)$/i.test(first.text)
-    return w.slice(1).every(fine)
-  })
-  function fine(x, i, all) {
-    if (!x.quoted && /^-(?:computername|credential|stream|asjob|encoding:|outvariable|pipelinevariable|ov|pv)/i.test(x.text)) return false
-    if (/^-[a-z]+$/i.test(x.text) && !x.quoted) return true
-    const before = all[i - 1]
-    if (pattern && (i === 0 || /^-pattern$/i.test(before?.text || ''))) return !SECRET.test(x.text)
+    if (!LOOK.has(name)) return /^-[a-z]+$/i.test(first.text) && w.every((x, i) => !x.group && fine(x, i, w)) && 'made'
+    const opens = OPENS.has(name), pattern = name === 'select-string' || name === 'sls'
+    // Lines of text that are searched are no places. Everything else that is piped into such a step would be opened.
+    if (opens && !pattern && fed !== 'none' && fed !== 'files') return false
+    const said = w.slice(1)
+    if (!said.every((x, i) => (x.group ? (opens ? inner(x) === 'files' : inner(x)) : fine(x, i, said, pattern)))) return false
+    if (LISTS.has(name)) return 'files'
+    const same = KEEPS.has(name) || (/^select(?:-object)?$/.test(name) && said.every((x) => !x.group && !x.quoted && /^(?:-(?:first|last|skip|skiplast|unique|index)|\d+)$/i.test(x.text)))
+    return same && fed !== 'none' ? fed : 'made'
+  }
+  return !!line && line.every((steps) => chain(steps))
+  function fine(x, i, all, pattern) {
+    if (!x.quoted && /^-[a-z]/i.test(x.text)) {
+      const name = low(x.text.slice(1))
+      // "-Path:..\x" would hide a place from the look at the words.
+      return /^[a-z]+$/.test(name) && !/^(?:ov|pv)/.test(name) && !BEYOND.some((b) => b.startsWith(name) || name.startsWith(b))
+    }
+    if (pattern && (i === 0 || /^-pattern$/i.test(all[i - 1]?.text || ''))) return !SECRET.test(x.text)
+    // A star in the place of a folder also takes the folders that are links to somewhere else.
+    const star = /^((?:.*[\\/])?)[^\\/]*[*?][^\\/]*[\\/]/.exec(x.text)
+    try { if (star && fs.readdirSync(path.resolve(folder, star[1] || '.'), { withFileTypes: true }).some((d) => d.isSymbolicLink())) return false } catch { return false }
     return mine(x.text, folder)
   }
 }
