@@ -659,11 +659,14 @@ def _run_sql(con, sql: str, req: dict):
         except duckdb.Error:
             pass
     folders = [Path.cwd(), *(f.parent for f in given)]  # named beside the drives for a project on a share, which no drive covers
-    con.execute("SET allowed_directories = ?", [[*getattr(os, "listdrives", lambda: ["/"])(), *{str(p) for d in folders for p in (d.absolute(), d.resolve())}]])
+    drives = getattr(os, "listdrives", list)()
+    con.execute("SET allowed_directories = ?", [[*(drives or ["/"]), *{str(p) for d in folders for p in (d.absolute(), d.resolve())}]])
     con.execute("SET enable_external_access = false")
     # An install also runs where the kinds of the statements do not show it: inside EXPLAIN ANALYZE, and from the files of IMPORT DATABASE.
-    # DuckDB makes the place for add-ons before it fetches one, so that place becomes one that cannot be made: a folder inside this file.
-    con.execute("SET extension_directory = ?", [str(Path(__file__).resolve() / "none")])
+    # DuckDB looks at the place for add-ons before it fetches one. So that place lies on a drive that is not there: it is not among the allowed
+    # places, and no query can make it. (A folder inside a file would not do: a query can turn a file into a folder.)
+    # shortcut: a PC that uses all 26 drive letters gets an error for every query, upgrade when one is reported. Not Windows: inside /dev/null.
+    con.execute("SET extension_directory = ?", [next(f"{c}:/none" for c in "ZYXWVUTSRQPONMLKJIHGFEDCBA" if f"{c}:\\" not in drives) if drives else "/dev/null/none"])
     # At its start a query may still set what reaches nothing outside it, as people and models write it: a time zone, the number of threads.
     while len(parts) > 1 and parts[0].type == duckdb.StatementType.SET and _CALM(parts[0].query):
         con.execute(parts.pop(0))
