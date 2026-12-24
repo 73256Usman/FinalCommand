@@ -58,8 +58,10 @@ OFFLINE = {**os.environ, "HTTP_PROXY": "http://0.0.0.0:9", "HTTPS_PROXY": "http:
 
 
 # These kinds carry their pictures inside the file. Every other kind names them by address.
-_INSIDE = (".docx", ".odt", ".rtf", ".epub")
-_PICTURE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".bmp": "image/bmp", ".webp": "image/webp", ".svg": "image/svg+xml", ".tif": "image/tiff", ".tiff": "image/tiff"}
+_INSIDE = (".docx", ".odt", ".rtf", ".epub", ".ipynb")
+# A text file names its pictures and holds none, so nothing has to be handed over for it.
+_NAMES = (".md", ".markdown", ".txt", ".rst", ".org", ".adoc", ".tex", ".ipynb")
+_PICTURE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".jfif": "image/jpeg", ".gif": "image/gif", ".bmp": "image/bmp", ".webp": "image/webp", ".svg": "image/svg+xml", ".tif": "image/tiff", ".tiff": "image/tiff"}
 
 
 def _picture(address, folders):
@@ -68,7 +70,7 @@ def _picture(address, folders):
     import base64
     from urllib.parse import unquote
 
-    name = unquote(address)
+    name = re.sub(r"(?i)^file:///(?=[a-z]:)", "", unquote(address))
     if re.match(r"(?i)[a-z][a-z0-9+.-]+:|[\\/]{2}", name):
         return None
     for folder in folders:
@@ -81,10 +83,10 @@ def _picture(address, folders):
     return None
 
 
-def _inline(node, folders, lost):
+def _inline(node, folders, lost, titled=False):
     if isinstance(node, list):
         for x in node:
-            _inline(x, folders, lost)
+            _inline(x, folders, lost, titled)
     elif isinstance(node, dict):
         kind, c = node.get("t"), node.get("c")
         if kind == "Image" and not c[2][0].startswith("data:"):
@@ -92,7 +94,9 @@ def _inline(node, folders, lost):
             if got:
                 c[2][0] = got
             else:
+                # Its words stand in its place, or already below it. A picture that cannot be had ends the making of a presentation.
                 lost.append(c[2][0])
+                node["t"], node["c"] = "Span", [["", [], []], [] if titled else c[1]]
         elif kind in ("RawInline", "RawBlock") and c[0] == "html":
             def tag(m):
                 got = m.group(3) if m.group(3).startswith("data:") else _picture(m.group(3), folders)
@@ -103,7 +107,7 @@ def _inline(node, folders, lost):
             c[1] = re.sub(r"""(?is)(<img\b[^>]*?\bsrc\s*=\s*)(["'])(.*?)\2""", tag, c[1])
         else:
             for v in node.values():
-                _inline(v, folders, lost)
+                _inline(v, folders, lost, titled or kind == "Figure")
 
 
 def _pandoc(exe, source, args, files, out):
@@ -114,7 +118,7 @@ def _pandoc(exe, source, args, files, out):
         return subprocess.run([str(exe), "--sandbox", *given], input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
 
     names, left = [str(f) for f in files], lambda p: re.findall(r"Could not load include file\s+(\S+)", p.stderr or "")
-    if files[0].suffix.lower() in _INSIDE:
+    if files[0].suffix.lower() in _INSIDE or out.suffix.lower() in _NAMES:
         p = run([*names, *source, *args])
         return p, re.findall(r"Could not fetch resource\s+'?([^\s':]+)", p.stderr or ""), left(p)
     p = run([*names, *source, "-t", "json"])
@@ -452,8 +456,15 @@ def _dress(path):
     from docx.oxml.ns import qn
     from docx.shared import RGBColor
 
-    d = docx.Document(str(path))
+    d, long = docx.Document(str(path)), False
+    # Pandoc writes the picture itself once more, as letters, where its name belongs.
+    for x in d.element.iter(qn("pic:cNvPr"), qn("wp:docPr")):
+        if (x.get("descr") or "").startswith("data:"):
+            long = True
+            x.set("descr", "")
     if not d.tables:
+        if long:
+            d.save(str(path))
         return
     for t in d.tables:
         pr = t._tbl.tblPr

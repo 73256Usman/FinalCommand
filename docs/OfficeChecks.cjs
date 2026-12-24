@@ -80,6 +80,14 @@ async function main() {
   assert.match(rst, /own words/); assert.doesNotMatch(rst, /FAR-MARK-551/); assert.deepEqual(pulled['rst.docx'].notIncluded, [there + '/private.txt'], JSON.stringify(pulled['rst.docx'])); assert.match(pulled['rst.docx'].note, /not read/)
   assert.equal(pulled['html.docx'].pictures, 1, JSON.stringify(pulled['html.docx'])); assert.deepEqual(pulled['html.docx'].missingPictures, [logo])
   assert.equal(joined.pictures, 1, JSON.stringify(joined)); assert.deepEqual(joined.missingPictures, [logo, there + '/scan.png', 'nowhere.png'])
+  // Ordinary use stays as it was: a notebook keeps its charts, a text file names its pictures, and a missing picture ends nothing.
+  const letters = fs.readFileSync(path.join(home, 'out/pics/chart.png')).toString('base64')
+  fs.writeFileSync(path.join(home, 'pull/book.ipynb'), JSON.stringify({ cells: [{ cell_type: 'markdown', metadata: {}, source: ['# Book'] }, { cell_type: 'code', execution_count: 1, metadata: {}, source: ['plot()'], outputs: [{ output_type: 'display_data', metadata: {}, data: { 'image/png': letters, 'text/plain': ['<Figure>'] } }] }], metadata: { kernelspec: { name: 'python3', display_name: 'Python 3', language: 'python' }, language_info: { name: 'python' } }, nbformat: 4, nbformat_minor: 5 }))
+  fs.copyFileSync(path.join(home, 'out/pics/chart.png'), path.join(home, 'pull/saved.jfif')); fs.writeFileSync(path.join(home, 'pull/more.md'), '# More\n\n![a](saved.jfif)\n\n![b](file:///' + home.replaceAll('\\', '/') + '/out/pics/chart.png)\n')
+  const go = (file, to) => pro.docAnalytics({ action: 'convert_doc', file: 'pull/' + file, outputPath: 'pull/' + to }, home), body = (f) => py(`import zipfile\nprint(zipfile.ZipFile("pull/${f}").read("word/document.xml").decode().count("data:image"))`).trim()
+  const kept = { book: await go('book.ipynb', 'book.docx'), more: await go('more.md', 'more.docx'), text: await go('pull.md', 'pull.rst'), show: await go('pull.md', 'pull.pptx') }
+  assert.equal(kept.book.pictures, 1, JSON.stringify(kept.book)); assert.deepEqual([kept.more.pictures, kept.more.missingPictures, body('more.docx')], [2, undefined, '0'], JSON.stringify(kept.more))
+  const rest = fs.readFileSync(path.join(home, 'pull/pull.rst'), 'utf8'); assert.ok(rest.includes('../out/pics/chart.png') && !rest.includes('base64'), rest.slice(0, 300)); assert.ok(kept.show.converted, JSON.stringify(kept.show)); assert.deepEqual(kept.show.missingPictures, [logo, there + '/scan.png'])
   fs.rmSync(far, { recursive: true, force: true })
   pass('converting a document fetches no address and no other file of the PC, and says what is missing') }
 
