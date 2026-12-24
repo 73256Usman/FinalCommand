@@ -168,6 +168,12 @@ async function brought() {
       const wt = started.pop()
       ok(wt[2].cwd === odd && !wt[1].some((x) => x.includes(name)), 'Windows Terminal gets the folder as its place too: ' + JSON.stringify(wt[1]))
     }
+    // "Open the folder" shows a folder. A file that is named is not started: the folder that holds it is shown.
+    fs.writeFileSync(path.join(root, 'start.cmd'), '')
+    for (const [named, shown] of [['start.cmd', root], ['wt', path.join(root, 'wt')], ['wt/Microsoft/none.exe', path.join(root, 'wt', 'Microsoft')], ['', root]]) {
+      const said = await desktopIde({ action: 'open_folder', file: named }, root)
+      ok(started.pop()[1].join() === shown && said.opened === shown, 'Asked to open the folder with ' + JSON.stringify(named) + ', the app shows ' + said.opened)
+    }
   } finally {
     process.env.LOCALAPPDATA = appData
   }

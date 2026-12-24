@@ -426,10 +426,12 @@ async function desktopIde(args = {}, cwd) {
     return { error: 'No terminal emulator detected.' }
   }
   if (action === 'open_folder') {
-    if (plat.isWin) launchDetached('explorer.exe', [target], base)
-    else if (plat.isMac) launchDetached('open', [target], base)
-    else launchDetached('xdg-open', [target], base)
-    return { opened: target }
+    // Explorer starts a file that it is handed, a program too. This step shows a folder: the one that holds a named file.
+    const folder = fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() ? target : path.dirname(target)
+    if (plat.isWin) launchDetached('explorer.exe', [folder], base)
+    else if (plat.isMac) launchDetached('open', [folder], base)
+    else launchDetached('xdg-open', [folder], base)
+    return { opened: folder }
   }
   return { error: 'Unknown desktop_ide action. Use: detect_ides, open_vscode, open_cursor, open_terminal, or open_folder.' }
 }
