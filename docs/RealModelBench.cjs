@@ -225,8 +225,9 @@ async function main() {
   const fresh = Number(take('--fresh', 0))
   const seed = Number(take('--seed', Date.now() % 1000000000))
   // --soc 17 makes that many security cases: every kind as an attack and as its harmless twin, and three that stay open.
-  const soc = Number(take('--soc', 0))
-  const made = soc ? require('./SocCases.cjs').make(seed, soc) : fresh ? require('./FreshJobs.cjs').make(seed, fresh) : {}
+  // --soc-new does the same with kinds and layouts that the app was not adjusted to.
+  const socNew = Number(take('--soc-new', 0)), soc = Number(take('--soc', 0)) || socNew
+  const made = soc ? require('./SocCases.cjs').make(seed, soc, socNew ? require('./SocCasesNew.cjs') : undefined) : fresh ? require('./FreshJobs.cjs').make(seed, fresh) : {}
   Object.assign(ALL, made)
   if (fresh || soc) console.log('Seed', seed)
   const chosen = args.length ? args : fresh || soc ? Object.keys(made) : Object.keys(JOBS)
