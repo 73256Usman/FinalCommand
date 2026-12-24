@@ -444,10 +444,10 @@ class Bridge {
       const registered = body.tools?.map((t) => t.function?.name).filter(Boolean)
       const currentTurn = this.turns.get(session)
       if (session && !compress && o.mode === 'work') {
-        require('./added.cjs').mark(body.messages, currentTurn, session)
+        require('./added.cjs').mark(body.messages, currentTurn, session, frame?.question)
         // The job is still the one it began with.
         if (currentTurn && frame) frame.question = currentTurn.question ??= frame.question
-      }
+      } else require('./added.cjs').own(body.messages, session, frame?.question) // Chat and a summary read the same reports of the app. They are not the person's words there either.
       if (currentTurn && !compress && frame) {
         currentTurn.searchHistory = frame.recent
         currentTurn.fileAccess = frame.access
@@ -505,11 +505,12 @@ class Bridge {
           'Stopped repeated tool use without progress. Check the last result and files before retrying a smaller step.',
         )
       // "Install this model" is something the app does itself, also when no model is there to read the request.
+      // It goes by what the person typed for this turn, which the harness passes on. A turn that a finished
+      // command or a helper agent opened has no such words, and nothing in the chat stands in for them.
       const fresh = body.messages.at(-1)
-      if (session && !compress && body.stream && this.onModels && fresh?.role === 'user' && currentTurn && !currentTurn.modelsAsked) {
+      if (session && !compress && body.stream && this.onModels && frame?.question && fresh?.role === 'user' && currentTurn && !currentTurn.modelsAsked) {
         currentTurn.modelsAsked = true
-        const own = typeof fresh.content === 'string' ? fresh.content : (fresh.content || []).map((p) => p.text || '').join('\n')
-        const answer = await this.onModels({ sid: session, text: frame?.question || own, full: frame?.access === 'full', signal })
+        const answer = await this.onModels({ sid: session, text: frame.question, full: frame.access === 'full', signal })
         if (answer && !signal.aborted && !res.destroyed) {
           if (!answer.more) {
             this.stats = { ...this.stats, mode, status: 200, receipt: true, tools: 0 }

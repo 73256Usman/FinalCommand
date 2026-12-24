@@ -76,6 +76,12 @@ function excerpt(t) {
     dense: true,
   }
 }
+// An earlier summary is the message that the harness wrote as one: known by its writer where the harness names the writer,
+// else by the words that only the harness puts first. Anything else that holds the same marks is read as what it is.
+function earlier(m, raw) {
+  if (m.role !== 'user' || !(m.source ? m.source.kind === 'compact-checkpoint' : /^\s*(?:This is an automatically generated checkpoint|<compacted-summary>)/.test(raw))) return
+  if (raw.includes('<compacted-summary>') && raw.includes('</compacted-summary>')) return raw.split('<compacted-summary>').at(-1).split('</compacted-summary>')[0]
+}
 function plan(messages) {
   const transcript = [],
     facts = [],
@@ -85,6 +91,8 @@ function plan(messages) {
     prior = []
   let repeated = 0,
     normal = 0
+  // What a finished background command or a helper agent reports comes in the voice of the user. It is not what the user said.
+  const app = new Set(require('./added.cjs').ours(messages))
   for (const m of messages) {
     if (m.role === 'system') continue
     if (m.role === 'assistant') {
@@ -102,8 +110,8 @@ function plan(messages) {
     ).trim()
     if (!raw) continue
     if (m.role === 'user' && raw.startsWith('<system-reminder>')) continue
-    if (m.role === 'user' && raw.includes('<compacted-summary>') && raw.includes('</compacted-summary>')) {
-      const old = raw.split('<compacted-summary>').at(-1).split('</compacted-summary>')[0]
+    const old = earlier(m, raw)
+    if (old !== undefined) {
       const blocks = []
       for (const line of old.split('\n')) {
         const match = /^(Earlier user note|File observation) \(quoted\): (.*)/.exec(line.trim())
@@ -181,7 +189,7 @@ function plan(messages) {
     const piece = excerpt(visible)
     if (piece.dense) repeated++
     else if (m.role === 'user') normal += raw.length
-    transcript.push({ role: m.role, text: piece.text, dense: piece.dense })
+    transcript.push({ role: app.has(m) ? 'app' : m.role, text: piece.text, dense: piece.dense })
   }
   const records = transcript.map((t) => t.role + ' ' + t.text)
   const prompt = short([...prior, ...records].join('\n'), 17500)
@@ -207,4 +215,4 @@ function plan(messages) {
   }
   return { dense: repeated > 0 && normal < 3000, prompt, summary }
 }
-module.exports = { plan, excerpt }
+module.exports = { plan, excerpt, earlier }

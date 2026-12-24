@@ -236,7 +236,8 @@ function notThere(command, folder) {
 // An attached file lies outside the project. Without its path the model calculates from whatever lies nearby.
 function attached(messages) {
   const found = new Set()
-  for (const m of messages) if (m.role === 'user') for (const x of text(m).matchAll(/\\?"readOnlyCopy\\?":\s*\\?"((?:[^"\\]|\\.)+?)\\?"/g)) found.add(x[1].replace(/\\+/g, '/'))
+  // The app puts its record of the attached files into the message of the person, so only that is read here.
+  for (const m of messages) if (person(m)) for (const x of text(m).matchAll(/\\?"readOnlyCopy\\?":\s*\\?"((?:[^"\\]|\\.)+?)\\?"/g)) found.add(x[1].replace(/\\+/g, '/'))
   return found.size ? `the attached file (${[...found].slice(-4).join(', ')})` : 'the source the request is about (never on another file that only lies nearby)'
 }
 function annotate(messages, turn, folder) {
