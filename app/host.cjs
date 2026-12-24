@@ -2,6 +2,7 @@ const {
   app,
   BrowserWindow,
   WebContentsView,
+  session,
   ipcMain,
   shell,
   dialog,
@@ -669,6 +670,9 @@ if (!app.requestSingleInstanceLock()) {
       apps = new (require('./live-app.cjs').Apps)({
         taken: () => [origin, bridge?.port && 'http://127.0.0.1:' + bridge.port].filter(Boolean).map((u) => Number(new URL(u).port)),
         changed: (a) => { for (const t of side.browser.tabs) if (apps.at(t.url) === a) t.view.webContents.reload() },
+        // One list for each computer, as the browser keeps its things for each computer.
+        kept: () => (bridge.device.temporary ? '' : path.join(data, 'ports-' + bridge.device.id + '.json')),
+        handed: (port) => side.browser.forget(session.fromPartition('persist:browser-' + bridge.device.id), port),
       })
       // Sign in to GitHub inside the app. The person types the password and gives the last yes.
       hub.signIn = async () => {

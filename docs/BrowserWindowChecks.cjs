@@ -1,6 +1,6 @@
 'use strict'
 // Runs inside Electron, started by BrowserChecks.cjs. Pages made to be awkward, on a local server.
-const { app, BrowserWindow, WebContentsView } = require('electron')
+const { app, BrowserWindow, WebContentsView, session } = require('electron')
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), os = require('node:os'), assert = require('node:assert/strict')
 const CODE = process.env.FC_APP, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-browser-'))
 app.setPath('userData', path.join(dir, 'user'))
@@ -259,6 +259,27 @@ app.whenReady().then(async () => {
     assert.deepEqual(seen, [])
     assert.equal(await js(`fetch('/tab').then((r) => r.status)`), 200)
     win.contentView.removeChildView(v); v.webContents.close(); other.close()
+  })
+  await check('What a local page keeps never meets the pages of another folder', async () => {
+    const { Apps } = require(path.join(CODE, 'live-app.cjs')), list = path.join(dir, 'ports.json'), one = path.join(dir, 'one', 'p.html'), two = path.join(dir, 'two', 'q.html')
+    const start = () => new Apps({ first: 56000 + ((process.pid >> 2) % 60) * 150, kept: () => list, handed: (port) => b.forget(session.fromPartition('persist:test'), port) })
+    const shown = async (want) => { for (let i = 0; i < 60 && !want.test(b.current.view.webContents.getTitle()); i++) await new Promise((r) => setTimeout(r, 100)); return b.current.view.webContents.getTitle() }
+    fs.mkdirSync(path.dirname(one)); fs.mkdirSync(path.dirname(two))
+    fs.writeFileSync(one, `<title>One</title><script>localStorage.setItem('k', 'of one'); navigator.serviceWorker.register('/w.js').then(() => (document.title = 'worker'), () => (document.title = 'no worker'))</script>`)
+    fs.writeFileSync(path.join(dir, 'one', 'w.js'), `self.addEventListener('fetch', () => {})`)
+    fs.writeFileSync(two, `<title>Two</title><script>document.title = 'two sees ' + localStorage.getItem('k')</script>`)
+    let apps = start()
+    b.serve = (f, d, r) => apps.page(f, d, r)
+    try {
+      // A page that is shown once leaves no worker behind that would answer for the pages after it.
+      await b.go(one); assert.equal(await shown(/worker/), 'no worker')
+      const old = b.current, port = new URL(old.view.webContents.getURL()).port
+      // Another folder gets another address, so it finds nothing of the first one.
+      b.open(); await b.go(two); assert.equal(await shown(/sees/), 'two sees null'); assert.notEqual(new URL(b.current.view.webContents.getURL()).port, port)
+      // The list is lost and the port goes to the other folder: the page that is still open and what it kept go first.
+      apps.close(); fs.rmSync(list); apps = start()
+      b.open(); await b.go(two); assert.equal(await shown(/sees/), 'two sees null'); assert.equal(new URL(b.current.view.webContents.getURL()).port, port); assert.equal(b.tab(old.id), null)
+    } finally { apps.close(); b.serve = undefined }
   })
   await check('Errors of a page are listed', async () => {
     await go('/bad')

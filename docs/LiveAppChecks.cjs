@@ -68,6 +68,22 @@ async function main() {
   assert.equal(new Set(urls).size, 12); assert.ok(!taken || !urls.some((u) => new URL(u).port === '4310')); crowd.forEach((x) => x.close()); six.close()
   pass('a file of this PC opens in the browser, a missing one is named, and no program of its folder is started')
 
+  // What a page keeps in the browser belongs to its address. So each folder keeps the address it had, also after a restart
+  // and in another order, and no other folder is given it.
+  const list = at('ports.json'), gone = [], again = () => new Apps({ first: first + 150, kept: () => list, handed: async (port) => { gone.push(port) } })
+  put('keep/a/index.html', 'a'); put('keep/b/index.html', 'b')
+  let k = again(); const a1 = await k.start({ folder: at('keep/a') }); await k.stop(a1); const b1 = await k.start({ folder: at('keep/b') }); k.close()
+  assert.notEqual(b1.port, a1.port); assert.deepEqual(gone, [a1.port, b1.port])
+  k = again(); gone.length = 0; const b2 = await k.start({ folder: at('keep/b') }), a2 = await k.start({ folder: at('keep/a') }); k.close()
+  assert.deepEqual([a2.port, b2.port, gone], [a1.port, b1.port, []])
+  // A port that does go to another folder is told first: here the person asks for it by number.
+  k = again(); const b3 = await k.start({ folder: at('keep/b'), port: a1.port }); k.close(); assert.deepEqual([b3.port, gone], [a1.port, [a1.port]])
+  // Without a file the list still holds while the app runs, so that a start after a change clears nothing.
+  gone.length = 0; k = new Apps({ first: first + 170, handed: async (port) => { gone.push(port) } }); const m1 = await k.start({ folder: at('keep/a') }); await k.stop(m1)
+  assert.deepEqual([(await k.start({ folder: at('keep/a') })).port, gone], [m1.port, [m1.port]]); k.close()
+  assert.equal((await get(s.url + 'a%20b.css', { 'service-worker': 'script' }))[0], 403)
+  pass('each folder keeps its own address, a port that changes hands is cleared first, and a plain site gets no service worker')
+
   await apps.stop(at('py')); await assert.rejects(get(p.url)); const left = [...apps.all.values()].filter((a) => a.port).map((a) => a.url); apps.close()
   for (const u of left) await assert.rejects(get(u)); assert.equal(apps.all.size, 0)
   pass('everything is stopped again')
