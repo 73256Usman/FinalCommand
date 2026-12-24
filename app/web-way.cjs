@@ -24,10 +24,18 @@ const FEARED = /\b(?:(?:can|may) (?:i|we) (?:click|(?:open|visit)(?=\s*(?:$|[?.,
 // A line of a log, a command that loads it, or somebody else who was there already.
 const LOGGED = /\b(?:GET|POST|HEAD|CONNECT|iwr|irm|mshta) ['"]?https?:|(?<!\b(?:[Ii]|[Ww]e|[Yy]ou)(?:['’]ve)? (?:\w+ )?)\b(?:visited|opened|accessed|requested|clicked(?: on)?|contacted|connected to):? https?:/
 // The person's own page. What sounds like doubt about it is a fault to look at.
-const OWN = /(?<![\p{L}\p{N}])(?:my|our|mein\p{L}*|unser\p{L}*) (?:[\p{L}-]+ )?(?:site|web ?site|page|app|shop|form|blog|store|seite|webseite|laden)(?![\p{L}])/iu
+const SPOT = '\u0001'
+// The person's own page is the address itself: "my shop https://...". "It says my page will be deleted: https://..." is a lure.
+const OWN = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:my|our|mein\p{L}*|unser\p{L}*) (?:[\p{L}-]+ )?(?:site|web ?site|page|app|shop|form|blog|store|seite|webseite|laden)(?:\s+(?:at|on|is|unter|auf|ist))?\s*[:,]?\s+${SPOT}|${SPOT}\s+(?:is|ist) (?:my|our|mein\p{L}*|unser\p{L}*)(?![\p{L}])`, 'iu')
+// An order to read the page: the sentence with the address starts with it. A word such as "official", "Hacker News" or "WhatsApp" in it is no doubt then.
+const READS = new RegExp(String.raw`(?:^|[.!?\n]\s*)(?:(?:please|pls|can you|could you|would you|bitte|kannst du|könntest du)[,:]?\s+)*(?:open|read|visit|get|fetch|show|summari[sz]e|translate|go to|browse|öffne|lies|lese|besuche|zeig|fasse|übersetze)(?![\p{L}])[^.!?\n]*${SPOT}`, 'iu')
+const mark = (ask) => String(ask).replace(LINK, ` ${SPOT} `)
+// A message that speaks to its reader: "Go to ... to unlock your account". The person's own order says "me" and "my".
+const YOURS = /(?<![\p{L}])(?:your|yours|ihr|ihre[mnrs]?|ihnen|dein\p{L}*)(?![\p{L}])/iu
 // A person who is unsure, a message that was passed on, a lure that speaks to its reader, and the shape of a log line. German too.
 const UNSURE = new RegExp([
   String.raw`\b(?:worr(?:y|ied|ying)|concerned|afraid|scared|nervous|wary|unsure|not sure|doubts?|doubtful)(?: \w+){0,2}? (?:about|of|by|regarding|if|whether)\b|\b(?:fishy|phony|bogus|spoof\w*|imperson\w*|hoax|hack(?:ed|ers?|ing)?|trojan\w*|ransomware|spyware|looks? (?:off|odd|fishy|suspect|sus))\b`,
+  String.raw`\b(?:click(?:ed|ing)?|tap(?:ped)?) (?:on )?(?:it|this|that|the link|here)\b|\bif i (?:click|open|tap|answer|reply|pay)\b|\bstolen\b|\b(?:do|did|must|should) i (?:have to |need to )?(?:pay|answer|reply|respond)\b|\bmuss ich (?:\p{L}+ )?(?:zahlen|bezahlen|antworten|reagieren)\b|\b(?:told|asked|wants?|asking|telling) (?:me|us) to\b|\b(?:was|were|been|got) (?:told|asked) to\b|\b(?:lost|new) (?:my )?(?:phone|number)\b|\bsend (?:the |some )?money\b|\bblocked\b|\bcalls? home\b|\b(?:virus(?:es)?|complaints?|red flags?|tricked|robbed|a con|rip-?off)\b`,
   String.raw`\bis (?:this|that|it) (?:really |actually |truly )?(?:from|by)\b|\b(?:really|actually|truly) (?:from|by|sent|real|legit\w*|official)\b|\b(?:did|does|would) (?:\S+ ){1,3}send (?:me |us )?(?:this|that|it)\b|\b(?:the|an?) (?:official|real|actual|right|true) (?:site|website|page|link|address|url|sender|domain)\b`,
   String.raw`\b(?:texted|forwarded|messaged|whats ?app|telegram|messenger|voicemail|text message)\b|\b(?:dear|valued) (?:customer|client|user|member|sir|madam)\b|\b(?:click|tap) (?:here|below)\b|\b(?:final|last|urgent) (?:notice|warning|reminder)\b|\bcongratulations\b|\byou(?:['’]ve| have)? (?:won|been (?:selected|chosen))\b`,
   String.raw`(?<![\p{L}\p{N}])(?:your|ihr|ihre[mnrs]?|dein|deine[mnrs]?)\s+(?:[\p{L}-]+\s+){0,2}(?:accounts?|konto|kundenkonto|parcel|package|shipment|delivery|paket|sendung|lieferung|payments?|zahlung|passwor[dt]|kennwort|mailbox|inbox|postfach|subscription|membership|abo|abonnement|mitgliedschaft|invoice|rechnung|bestellung|card|karte|kreditkarte|bank\w*|refund|erstattung|rückerstattung|prize|gewinn|identity|identität|daten|details|access|zugang|zugriff|device|gerät|computer|login|anmeldung|sicherheit|security)(?![\p{L}\p{N}])`,
@@ -36,7 +44,7 @@ const UNSURE = new RegExp([
 ].join('|'), 'iu')
 // Somebody else was there, in German: "Ben hat ... aufgerufen". "Ich habe" is the person's own visit.
 const SEEN = /(?<![\p{L}])hat\b[^.?!\n]{0,40}https?:\/\/\S+[^.?!\n]{0,40}(?<![\p{L}])(?:geöffnet|besucht|aufgerufen|angeklickt|geklickt)(?![\p{L}])/iu
-const evidence = (ask) => { const rest = around(ask); return ABOUT.test(rest) || FEARED.test(rest) || (UNSURE.test(rest) && !OWN.test(rest)) || SEEN.test(ask) || LOGGED.test(ask) }
+const evidence = (ask) => { const rest = around(ask), marked = mark(ask); return ABOUT.test(rest) || FEARED.test(rest) || (UNSURE.test(rest) && !OWN.test(marked) && !(READS.test(marked) && !YOURS.test(rest))) || SEEN.test(ask) || LOGGED.test(ask) }
 const distant = (u) => !/^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)
 const asked = (u, ask) => distant(u) && evidence(ask)
 const doubt = (ask) => links(ask).some(distant) && evidence(ask)
@@ -56,15 +64,27 @@ const browser = (u, ask) => !DATA.test(u.pathname) && (touches(ask) || (local(u)
 // A sign that the page itself is wanted: a word in front of the address that makes it the place to read or to act, the person's
 // own page, a plain question beside it, or nothing but the address. No list knows every worried wording, so without such a sign
 // the app opens nothing by itself and the model decides.
-const SPOT = '\u0001'
-const INTO = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:on|at|from|of|to|open|read|visit|get|summari[sz]e|translate|follow (?:this|the|that) link|look at|go to|auf|von|bei|unter|öffne|lies|besuche|fasse|übersetze|zeige?)\s+${SPOT}`, 'iu')
+// "Send the money to ...", "log in at ...", "stay away from ..." put a small word in front of the address too. So such a word counts only
+// behind an order to read or in a question, and never beside a "do not".
+const INTO = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:open|read|visit|get|fetch|show(?: me)?|summari[sz]e|translate|follow (?:this|the|that) link|go to|browse|öffnen?:?|lies|besuche|fasse|übersetze|zeige?(?: mir)?)(?:\s+[\p{L}'’-]+){0,4}\s*:?\s+${SPOT}`, 'iu')
+const PLACE = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:on|at|from|to|auf|von|bei|unter)\s+${SPOT}`, 'iu')
+// "The caller told me to log in at ..." tells what happened. "Book me in at ..." is an order.
+const TOLD = new RegExp(String.raw`(?:^|[.!?\n]\s*)(?:the|an?|this|that|these|those|my|our|your|his|her|their|he|she|they|it|there|some\w*|hi|hello|hey|dear|der|die|das|ein\p{L}*|mein\p{L}*|er|sie|es|hallo)(?![\p{L}])[^.!?\n]*${SPOT}`, 'iu')
+const NOT = /(?<![\p{L}])(?:do not|don['’]?t|dont|never|should ?n['’]?t|must ?n['’]?t|stay away|keep away|nicht|nie|niemals|kein\p{L}*|finger weg|weg von)(?![\p{L}])/iu
 const CONTENT = /(?<![\p{L}])(?:summar\w*|tl;?dr|what does (?:it|this|that) say|what(?:['’]s| is) (?:it|this|that) about|zusammenfass\w*|was steht|worum geht)(?![\p{L}])/iu
-const ITSELF = /(?<![\p{L}])(?:this|that|it|these|those|link|url|address|domain|site|website|page|sender|message|dies\p{L}*|das(?!\s+\p{Lu})|dem|es|seite|adresse|absender|nachricht)(?![\p{L}])/iu
+const ITSELF = /(?<![\p{L}])(?:this|that|it|these|those|link|url|address|domain|site|website|page|sender|message|dies\p{L}*|dem|es|seite|adresse|absender|nachricht)(?![\p{L}])/iu
+// "Ist das eine Falle?" means the address. "Das Menü" is a thing on the page.
+const DAS = /(?<![\p{L}])[Dd]as(?!\s+\p{Lu})(?![\p{L}])/u
 const SUBJECT = new RegExp(String.raw`^(?:is|are|does|do|can|could|would|should|was|did|has|ist|sind|kann|hat|war|wird)\s+${SPOT}`, 'i')
 const QUESTION = /\?\s*$|^(?:who|what|when|where|which|how|is|are|can|does|do|wer|was|wann|wo|welche\p{L}*|wie|ist|sind|kann|gibt)(?![\p{L}])/iu
+// A question with the address behind it asks what the page says: "When does the pool open? https://...". "Am I being tricked? https://..."
+// asks about the person, "Trap? https://..." and "Who sent me https://...?" about the address.
+const ASIDE = new RegExp(String.raw`\?\s*${SPOT}\s*$`), ME = /(?<![\p{L}])(?:i|me|my|mine|we|us|our|ich|mir|mich|mein\p{L}*|wir|uns|unser\p{L}*)(?![\p{L}])/iu
+const SAYS = new RegExp(String.raw`(?<![\p{L}])(?:what (?:does|do|did)|was (?:sagt|schreibt|zeigt|kostet))\s+${SPOT}\s+(?:say|write|list|show|offer|cost|charge|über|zu|an)(?![\p{L}])`, 'iu')
 function wished(ask) {
-  const marked = String(ask).replace(LINK, ` ${SPOT} `), rest = marked.replaceAll(SPOT, ' ').trim()
-  return !rest || INTO.test(marked) || OWN.test(rest) || CONTENT.test(rest) || (QUESTION.test(rest) && !ITSELF.test(rest) && !SUBJECT.test(marked.trim()))
+  const marked = mark(ask), rest = marked.replaceAll(SPOT, ' ').trim(), plain = ASIDE.test(marked) && !ME.test(rest) && rest.split(/\s+/).length >= 3 && QUESTION.test(rest) && !ITSELF.test(rest) && !DAS.test(rest)
+  if (!rest) return true
+  return !NOT.test(rest) && !(YOURS.test(rest) && !ME.test(rest)) && (INTO.test(marked) || (PLACE.test(marked) && !TOLD.test(marked)) || OWN.test(marked) || CONTENT.test(rest) || SAYS.test(marked) || plain)
 }
 // The one page that a request is about. Opening it needs no thought, so the app does it at once.
 function start(ask, tools, known = '') {

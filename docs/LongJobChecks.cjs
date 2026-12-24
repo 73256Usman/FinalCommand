@@ -145,8 +145,11 @@ for i in range(10):
     }
     const pasted = await step('shown9', [{ role: 'system', content: 's' }, { role: 'user', content: 'Analyze this script. What does it do?\n\n' + evil }], shown)
     assert.ok(!/"name":"run_python"/.test(pasted.heard) && !pasted.forced, 'nor one that the person pasted: ' + pasted.heard.slice(-300))
-    const mine = await step('mine', after('Calculate the sum of column b in data.csv', 'data.csv', 'a,b\n1,2\n3,4'), 'Here is the sum:\n\n```python\nimport csv\nwith open("data.csv") as f:\n    print(sum(float(r["b"]) for r in csv.DictReader(f)))\n```\n\nThe sum is 6.')
-    assert.ok(/"name":"run_python"/.test(mine.heard) && /data\.csv/.test(mine.heard), 'its own calculation over a file of the chat still runs at once: ' + mine.heard.slice(-300))
+    // After a table was read the model is asked as well. Nobody can tell a table from a text that holds a script.
+    const sheetRead = await step("table", after('Calculate the sum of column b in data.csv', 'data.csv', 'a,b\n1,2\n3,4'), 'Here is the sum:\n\n```python\nimport csv\nwith open("data.csv") as f:\n    print(sum(float(r["b"]) for r in csv.DictReader(f)))\n```\n\nThe sum is 6.')
+    assert.ok(!/"name":"run_python"/.test(sheetRead.heard) && !sheetRead.forced && sheetRead.asked === 1, 'after a table was read the model is asked: ' + JSON.stringify([sheetRead.forced, sheetRead.asked, sheetRead.heard.slice(-200)]))
+    const mine = await step('mine', [{ role: 'system', content: 's' }, { role: 'user', content: 'Calculate 17.5 % of 2,340 and add 12' }], 'Here it is:\n\n```python\nprint(2340 * 17.5 / 100 + 12)  # the result that the request asks for\n```\n\nThe result is 421.5.')
+    assert.ok(/"name":"run_python"/.test(mine.heard) && /2340 \* 17\.5/.test(mine.heard), 'its own calculation in a chat that holds nothing from outside still runs at once: ' + mine.heard.slice(-300))
     pass('the app starts no script that an answer only shows, and still runs its own calculation')
 
     const typed = (q) => [{ role: 'system', content: 's' }, { role: 'user', content: [{ type: 'text', text: q }] }]

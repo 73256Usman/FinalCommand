@@ -17,20 +17,24 @@ const SEVERAL = /\b(?:2|two|3|three|multiple|several|a couple of|some|both)\b.{0
 const CHANGE = String.raw`\b(?:change|fix|overwrite|put|save|add|update|write|edit|move|delete|replace|append|insert|send)\b`
 const ONE = new RegExp(CHANGE + String.raw`[^.?!]{0,60}\b(?:(?:right|correct|proper|appropriate) (?:one|ones(?! in))|one that(?: i|')s (?:right|correct)|one of (?:them|(?:the|these|those|my) (?:(?:2|two|3|three) )?(?:drafts|files|copies|versions|documents|reports|notes|spreadsheets)))\b`, 'i')
 // "The right file" can be one of them too. "The right file name" is no file.
-const NAMED = new RegExp(CHANGE + '((?:(?!' + CHANGE + ')[^.?!]){0,60}?)' + String.raw`\b(?:right|correct|proper|appropriate) (files?|drafts?|copy|copies|documents?|reports?|notes?|versions?|spreadsheets?|folders?|projects?)\b(?!\s+(?:names?|numbers?|dates?|titles?|formats?|types?|sizes?|paths?|extensions?|endings?)\b)`, 'gi')
+const NAMED = new RegExp(CHANGE + '((?:(?!' + CHANGE + ')[^.?!]){0,60}?)' + String.raw`\b(?:right|correct|proper|appropriate) (files?|drafts?|copy|copies|documents?|reports?|notes?|versions?|spreadsheets?|folders?|projects?)\b(?!\s+(?:names?|numbers?|dates?|titles?|formats?|types?|sizes?|paths?|extensions?|endings?|headers?|footers?)\b)`, 'gi')
 // An order about all of them: "send both files to ...", "update both to ...", "fix every one so ...".
-const ALL = /^\s+(?:both|all|each)(?=\s+(?:to|in|into|onto|on|so|with|for|and)\b)|\b(?:(?:both|all|these|those|several|multiple|the (?:2|two|3|three)|each|every)(?: of)?(?: the| these| those| my)?(?: (?:2|two|3|three))?(?: (drafts?|files?|copy|copies|versions?|documents?|reports?|notes?|spreadsheets?|folders?|projects?|one)| of them)|them (?:both|all))\b/i
+const ALL = /^\s+(?:both|all|each)(?=\s+(?:to|in|into|onto|on|so|with|for|and)\b)|\b(?:(?:both|all|the (?:2|two|3|three)|each|every)(?: of)?(?: the| these| those| my)?(?: (?:2|two|3|three))?(?: (drafts?|files?|copy|copies|versions?|documents?|reports?|notes?|spreadsheets?|folders?|projects?|one)| of them)|them (?:both|all))\b/i
 const kind = (noun) => (/^(?:folder|project)/i.test(noun) ? 'place' : /^(?:draft|version|cop)/i.test(noun) ? 'variant' : 'file')
 function ambiguity(q) {
   if (q.length >= 200 || /\b(?:newest|latest|recent|oldest|newer|older|marked|named|called|whose|containing|with the|where the)\b|\.(?:txt|md|csv|tsv|docx|json|xlsx)\b/i.test(q)) return false
-  const several = [...q.matchAll(SEVERAL)].map((m) => kind(m[1]))
+  const one = (noun) => noun.toLowerCase().replace(/ies$/, 'y').replace(/s$/, ''), nouns = [...q.matchAll(SEVERAL)].map((m) => one(m[1])), several = nouns.map(kind)
   if (!several.length) return false
   if (ONE.test(q)) return true
   // "Send both files to the right folder" names no folder among several, and "the correct version" in both reports is no file of its own.
   // Files that all go into "the right folder" of several folders still leave the folder open.
+  // "Update the correct version" of two reports is one of them, like "delete the right copy". Only all of them leave nothing open,
+  // whether they stand before the thing ("update both to the right version") or behind it ("write the right version into both").
   return [...q.matchAll(NAMED)].some((m) => {
-    const what = kind(m[2]), all = ALL.exec(m[1])
-    return (what === 'file' || several.includes(what)) && !(all && (what !== 'place' || kind(all[1] || '') === 'place'))
+    const what = kind(m[2]), tail = q.slice(m.index + m[0].length).split(new RegExp(CHANGE + '|[.?!]', 'i'))[0]
+    const all = ALL.exec(m[1]) || ALL.exec(tail) || /\b(?:to|in|into|onto|on|for|of|from|with)\s+(?:both|each|all)\s*$/i.exec(tail)
+    // "Append both files to the right report" of two reports still leaves the report open.
+    return what === 'place' ? several.includes('place') && !(all && kind(all[1] || '') === 'place') : nouns.includes(one(m[2])) || !all
   })
 }
 function newNote(q) {

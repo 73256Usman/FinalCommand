@@ -326,6 +326,10 @@ def _table(look, n, scope, fix):
                 continue
             groups = table.groupby(by)[c]
             if (groups.nunique() > 1).any() or (f == "sum" and (groups.size() > 1).any()):
+                # The sum of one column times the last value of the other: all shares at the price of today, or hours at the rate of the last day.
+                if "last" in (fx, fy):
+                    last = cy if fy == "last" else cx
+                    return f"{look.text(n)} in line {n.lineno} multiplies the {fx} of {cx} with the {fy} of {cy} in each group, and {last} is not the same in every row of a group. If each row has its own {last}, like the hours of each day and their rate: Multiply in every single row and add up the products, then write the result again. If the last {last} counts for all of it, like the price of today for the value of a holding, the line is right: go on."
                 return f"Wrong total in line {n.lineno}: {look.text(n)} multiplies the {fx} of {cx} with the {fy} of {cy} in each group. That is not the sum of {cx} times {cy}, because the rows of a group differ. {fix}"
     except Exception:
         pass
