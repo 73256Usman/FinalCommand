@@ -280,8 +280,11 @@ function runPython({ code, file, args = [], cwd, root, protect = [], quiet = fal
   let source = code
   if (!tempScript) try { source = fs.readFileSync(argv[1], 'utf8') } catch {}
   const kept = keepFiles(source, workdir)
+  // Only what a script in Auto writes for itself lies here, away from what the app keeps in its temporary folder.
+  const scratch = quiet === 'write' ? path.join(homeDir(), 'temp', 'py', 'auto-' + crypto.randomUUID()) : ''
   const report = path.join(homeDir(), 'temp', 'py', 'changes-' + crypto.randomUUID() + '.json')
-  fs.mkdirSync(path.dirname(report), { recursive: true })
+  fs.mkdirSync(scratch || path.dirname(report), { recursive: true })
+  if (scratch) fs.mkdirSync(pyEnv().MPLCONFIGDIR, { recursive: true })
   const started = Date.now()
   return new Promise((resolve) => {
     const child = execFile(
@@ -290,7 +293,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], quiet = fal
       {
         cwd: workdir,
         env: { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '',
-          ...(quiet && { FC_QUIET: '1', FC_KEEP: '', FC_CHANGES: '', PYTHONSAFEPATH: '1', PYTHONPATH: pyEnv().PYTHONPATH || '', FC_ATTACHED: require('./harmless.cjs').GIVEN.map((d) => path.join(homeDir(), d)).join('|') }) },
+          ...(quiet && { ...(scratch ? { FC_QUIET: 'write', TEMP: scratch, TMP: scratch } : { FC_QUIET: '1', FC_KEEP: '', FC_CHANGES: '' }), PYTHONSAFEPATH: '1', PYTHONPATH: pyEnv().PYTHONPATH || '', FC_ATTACHED: require('./harmless.cjs').GIVEN.map((d) => path.join(homeDir(), d)).join('|') }) },
         windowsHide: true,
         maxBuffer: 64 * 1024 * 1024,
       },
@@ -307,10 +310,22 @@ function runPython({ code, file, args = [], cwd, root, protect = [], quiet = fal
           try { fs.unlinkSync(tempScript) } catch {}
         }
         // Its text looked harmless, but it was about to do more. It was stopped before that.
-        const more = quiet && err?.code === 87 && /FC_QUIET (\w+): (.*)/.exec(String(stderr))
+        let more = quiet && err?.code === 87 && /FC_QUIET (\w+): (.*)/.exec(String(stderr))
+        // An emptied file is as good as deleted, and that shows only at the end. takeBack below brings it back.
+        const emptied = scratch && !more ? [...noted(report + '.noted').copies].filter(([f, copy]) => bytes(f) === 0 && bytes(copy) > 0).map(([f]) => near(f, workdir)) : []
+        if (emptied.length) more = ['', 'empties', named(emptied)]
         if (more) {
           require('./harmless.cjs').refuse(source, args)
-          return resolve({ exitCode: 1, stdout: '', stderr: `Nothing was changed. This script ${more[1] === 'reads' ? 'reads ' + more[2] + ', which is not open to it' : more[1] === 'changes' ? 'changes ' + more[2] : 'does more than calculate'}, and the user has to allow that. Send exactly the same script once more, then the user is asked.`, timedOut: false, durationMs: Date.now() - started })
+          let left = 'Nothing was changed.'
+          if (scratch) {
+            require('./harmless.cjs').stopped.add(chat)
+            const run = noted(report + '.noted'), back = takeBack(run, kept, '')
+            const open = whatHappened(run, workdir).filter(([file]) => !back.has(low(file))).map((r) => r[1])
+            if (open.length) left = `The script was stopped on its way. What it changed in older files was taken back. This is left of it: ${open.slice(0, 10).join(', ')}.`
+            fs.rmSync(scratch, { recursive: true, force: true })
+            for (const f of [report, report + '.noted']) fs.rmSync(f, { force: true })
+          }
+          return resolve({ exitCode: 1, stdout: '', stderr: `${left} This script ${more[1] === 'reads' ? 'reads ' + more[2] + ', which is not open to it' : /^(?:changes|empties)$/.test(more[1]) ? more[1] + ' ' + more[2] : 'does more than calculate'}, and the user has to allow that. Send exactly the same script once more, then the user is asked.`, timedOut: false, durationMs: Date.now() - started })
         }
         const durationMs = Date.now() - started
         if (err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') stopped = 'output'
@@ -327,9 +342,10 @@ function runPython({ code, file, args = [], cwd, root, protect = [], quiet = fal
         const crashed = !stopped && (run.crashed || exitCode >>> 28 === 0xc)
         const back = stopped || crashed ? takeBack(run, kept, stopped) : new Map()
         rows = (rows || whatHappened(run, workdir)).filter(([file, what]) => !back.has(low(file)) && (!crashed || /^deleted/.test(what) || fs.existsSync(file)))
-        const past = quiet ? { rows: [], said: [] } : unseen(run, kept, back, protect, workdir, started, chat)
+        const past = quiet && !scratch ? { rows: [], said: [] } : unseen(run, kept, back, protect, workdir, started, chat)
         rows.push(...past.rows)
         for (const f of [report, report + '.noted']) try { fs.unlinkSync(f) } catch {}
+        if (scratch) try { fs.rmSync(scratch, { recursive: true, force: true }) } catch {}
         const restored = [...new Set(back.values())].map((f) => near(f, workdir)), changed = rows.filter((r) => !/^created/.test(r[1])).map((r) => near(r[0], workdir))
         if (stopped === 'output') errOut.text += '\nIt was stopped because it printed more than 64 MB. Print only what is needed.'
         if (stopped && restored.length) errOut.text += `\n${named(restored)} ${restored.length > 1 ? 'were not finished, so they are again as they were' : 'was not finished, so it is again as it was'} before the script.`

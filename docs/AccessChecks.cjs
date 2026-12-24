@@ -130,6 +130,21 @@ async function askMode({ world, call }) {
     check(full.asked === 0 && full.ran, 'Full access: no prompt: ' + label)
     world.preset = 'read-only'
   }
+  // Auto through the whole pipeline: a change in the project runs, everything risky waits for the person.
+  world.preset = 'auto-files'
+  world.answer = 'rejected'
+  for (const [name, args, times] of [
+    ['write', { file_path: 'auto.txt', content: 'x' }, 0],
+    ['run_python', { code: 'open("a.txt", "w").write("x")' }, 0],
+    ['run_python', { code: 'import subprocess' }, 1],
+    ['git_ops', { action: 'push' }, 1],
+    ['write', { file_path: path.join(temp, '..', 'outside.txt'), content: 'x' }, 1],
+    ['connector_added_later', { note: 'hello' }, 1],
+  ]) {
+    const r = await call(name, args)
+    check(r.asked === times && r.ran === !times, `Auto: ${times ? 'asks for' : 'runs'} ${name} ${JSON.stringify(args)}`)
+  }
+  world.preset = 'read-only'
   world.answer = 'rejected'
   for (const [name, args] of [
     ['calculate_exact', {}],

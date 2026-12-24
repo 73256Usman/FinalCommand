@@ -640,7 +640,7 @@ if __name__ == "sitecustomize":
 
         # Registered last, so it runs before everything that looks at the files.
         atexit.register(_flush)
-    if os.environ.get("FC_QUIET") == "1":
+    if os.environ.get("FC_QUIET"):
         import fc_quiet
 
-        fc_quiet.guard()
+        fc_quiet.guard(os.environ["FC_QUIET"] == "write")

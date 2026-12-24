@@ -23,7 +23,7 @@ Many AI tools depend on big online models, so your files leave your PC. Others r
 - **Reads what you give it.** Drop in a contract, a long PDF, a photo or a screenshot and ask about it.
 - **Builds things that work.** A web page, a small tool, a game. It opens what it made in a browser next to the chat, presses the buttons itself and repairs what it finds.
 - **Looks things up.** For questions about today it searches the web and shows where the answer came from.
-- **Changes nothing behind your back.** It asks before it changes or deletes a file. You can see every change afterwards and undo it with one click.
+- **Changes nothing behind your back.** It asks before it changes or deletes a file. In Auto it makes changes inside your project by itself and asks only before risky steps, such as deleting, sending or running a program. You can see every change afterwards and undo it with one click.
 - **Remembers you.** Say "remember that I like short answers" and every chat knows it. You can read and delete what it remembers.
 - **Fits your PC.** A strong graphics card makes it fast, but it also runs without one.
 - **Works without internet.** Once a model is on your PC, chatting and working with files needs no connection.

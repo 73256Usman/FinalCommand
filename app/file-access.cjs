@@ -77,7 +77,7 @@ function describe(exec, ctx) {
 }
 function level(ctx, session) {
   if (!session) return 'ask'
-  return ctx.get('permissionPresets')?.current(session) === 'full-files' ? 'full' : 'ask'
+  return { 'full-files': 'full', 'auto-files': 'auto' }[ctx.get('permissionPresets')?.current(session)] || 'ask'
 }
 // Text saved as a Word file or a picture cannot be opened, and "[content of the report]" is no content.
 function unreal(file, content) {
@@ -161,6 +161,19 @@ function futile(name, file, { old_string: old, new_string: now, content }, offic
     return /[\0\ufffd]/.test(text) || text.includes(flat(old)) ? '' : `old_string was not found in "${path.basename(file)}". Nothing was changed.` + f.missed(file, old)
   } catch { return '' }
 }
+// Who hears no tries another way, and a small script can empty the file that was not to be deleted. So after a no, Auto asks
+// for everything until the person writes again. A question that was never followed by its step was answered with no.
+const open = new Map()
+function declined(session) {
+  const was = open.get(session?.id)
+  return !!was?.steps.size && was.ask === (require('./wish.cjs').load(session.id).ask || '')
+}
+function asking(exec) {
+  const id = exec.agent.session?.id, ask = require('./wish.cjs').load(id).ask || '', was = open.get(id)
+  if (was?.ask === ask) return void was.steps.add(exec)
+  if (open.size > 200) open.clear()
+  open.set(id, { ask, steps: new Set([exec]) })
+}
 function gate(ctx, exec, base) {
   if (!process.env.FINALCOMMAND_KEY || base.kind !== 'allow' || !exec.agent) return base
   // Small models try to make a folder by writing an empty file. The real files then land on it and are lost.
@@ -177,7 +190,7 @@ function gate(ctx, exec, base) {
   if (vain) return { kind: 'deny', reason: vain }
   const bad = unfit(exec)
   if (bad) return { kind: 'deny', reason: bad }
-  const full = level(ctx, exec.agent.session) === 'full'
+  const access = level(ctx, exec.agent.session), full = access === 'full'
   // In Ask the app asks before every change. The same question from the model would mean two answers for one step.
   const said = exec.name === 'ask_user_question' && require('./wish.cjs').answered(exec.arguments?.questions, require('./wish.cjs').load(exec.agent.session?.id))
   if (said) return { kind: 'deny', reason: `${ANSWERED}: "${said}". That stands in the request, so nobody was asked again. Go on with it now and do not ask this a second time: make the file.` }
@@ -185,20 +198,27 @@ function gate(ctx, exec, base) {
   if (own) return { kind: 'deny', reason: `${NEEDLESS}. ${own} Go on now without asking again.` }
   // With full access the person has said yes to the steps of the request once and for all.
   if (full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${NEEDLESS}. The person gave full access. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
-  if (!full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${OWN_QUESTION} before anything is changed, deleted or sent. So this question was not shown, and nobody has said no. Do not ask it again. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
+  if (!full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${OWN_QUESTION} before anything ${access === 'auto' ? 'risky happens' : 'is changed, deleted or sent'}. So this question was not shown, and nobody has said no. Do not ask it again. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
   const guard = require('./protected.cjs'), stop = guard.refuse(exec.name, exec.arguments, guard.load(exec.agent.session?.id), folderOf(exec))
   if (stop) return { kind: 'deny', reason: stop }
   if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })
   if (full || !needsReview(exec)) return base
   // Looking at the open project and calculating changes nothing, so nobody is asked for it.
-  const calm = require('./harmless.cjs'), a = exec.arguments || {}
-  if (exec.host === undefined && (exec.name === 'run_python' ? !a.change && calm.script(a, folderOf(exec)) : calm.quiet(exec.name, a, folderOf(exec)))) {
+  const calm = require('./harmless.cjs'), a = exec.arguments || {}, folder = folderOf(exec)
+  const code = exec.host === undefined && exec.name === 'run_python' && !a.change ? calm.kind(a, folder) : ''
+  if (exec.host === undefined && (code ? code === 'harmless' : calm.quiet(exec.name, a, folder))) {
     calm.silent.add(exec)
+    return base
+  }
+  if (access === 'auto' && exec.host === undefined && !declined(exec.agent.session) && (code ? code === 'writes' && !calm.stopped.delete(chatOf(exec, ctx)) : require('./auto-mode.cjs').fine(exec.name, a, folder, exec.agent.session?.id))) {
+    if (code) calm.writing.add(exec)
+    if (commands.has(exec.name)) decisions.set(exec, { full, accepted: false })
     return base
   }
   const [title, what] = describe(exec, ctx), detail = what + (!office && there(output(exec)) ? '\nThis replaces the file that is there now.' : '')
   // A yes counts for the whole command, so only for one that was shown whole.
   if (commands.has(exec.name) && String(a.command ?? '').length <= 4000) decisions.set(exec, { full, accepted: false })
+  if (access === 'auto') asking(exec)
   return { kind: 'ask', reason: detail ? title + '\n' + detail : title }
 }
 // The engine calls this after approval, immediately before the tool runs. The undo copy
@@ -219,6 +239,7 @@ function chatOf(exec, ctx) {
 function allow(exec) {
   const grant = decisions.get(exec)
   if (grant) grant.accepted = true
+  open.get(exec.agent?.session?.id)?.steps.delete(exec)
   if (exec.name !== 'write' && exec.name !== 'edit') {
     const calm = require('./harmless.cjs'), a = exec.arguments || {}, cwd = exec.agent?.session?.header?.cwd || ''
     if (!exec.agent || waits.has(exec.name) || calm.silent.has(exec) || calm.quiet(exec.name, a, cwd)) return
@@ -250,13 +271,15 @@ function filePolicy(exec, standing) {
   // Only for the change or the command that was shown. Everything else keeps its own policy.
   return { ...standing, mode: 'danger-full-access' }
 }
-function hint(messages, full) {
+function hint(messages, access) {
   if (messages[0]?.role !== 'system') return
   messages[0].content +=
     '\nFinalCommand file access: ' +
-    (full
+    (access === 'full'
       ? 'Full access. Use ordinary file tools for local paths on any drive without asking for file permission.'
-      : 'Ask. Reading in the project, calculations and web searches run at once. The user is asked before a file changes, a command or script does more than look, something is sent, or a place outside the project is read. Call the normal tool to request it. Never retry a declined action.') +
+      : access === 'auto'
+        ? 'Auto. Reading, calculations, web searches and changes to files of the project run at once, and undo brings the files back. The user is asked before something is deleted, sent or installed, before other programs run, and before a place outside the project is read or changed. Change files with edit, write, doc_analytics or run_python rather than pwsh. Call the normal tool to request the rest. Never retry a declined action.'
+        : 'Ask. Reading in the project, calculations and web searches run at once. The user is asked before a file changes, a command or script does more than look, something is sent, or a place outside the project is read. Call the normal tool to request it. Never retry a declined action.') +
     ' The active project is the default for relative paths. It does not limit ordinary absolute file reads. Windows access controls still apply. Never invent folders or claim a path is blocked without trying the file tool. If the location is unclear, ask for an exact path or an attachment. Prefer file tools over shell commands.'
 }
 

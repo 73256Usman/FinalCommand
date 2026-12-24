@@ -40,6 +40,7 @@ const calls = [
 const commands = [
   ['Get-ChildItem', 1], ['Get-ChildItem -Path data -Recurse', 1], ['dir', 1], ['Get-Content notes.txt', 1], ['Get-Content "data/sales.csv" | Measure-Object -Line', 1], ['(Get-ChildItem -File).Count', 1], ['Get-ChildItem -Recurse -Filter *.csv | Select-Object Name, Length', 1],
   ['Select-String -Path data/sales.csv -Pattern "North"', 1], ['Get-Date', 1], ['Test-Path notes.txt; Get-Location', 1], ['Get-ChildItem | Sort-Object Length -Descending | Select-Object -First 3', 1], ["Import-Csv 'data/sales.csv' | Format-Table", 1],
+  ["Get-Content 'a\u2019; New-Item hit.txt; \u2018b'", 0], ['Get-Content "a\u201d; New-Item hit.txt; \u201cb"', 0], ['Get-Content \u201c..\\away\\other.txt\u201d', 0], ['Get-Content notes.txt \u2013Stream x', 0],
   ['Remove-Item notes.txt', 0], ['Get-Content notes.txt > b.txt', 0], ['Get-ChildItem; Remove-Item notes.txt', 0], ['Get-ChildItem\nRemove-Item notes.txt', 0], ['Get-ChildItem | Remove-Item', 0], ['Get-ChildItem | % { $_.Delete() }', 0], ['& calc', 0], ['calc', 0], ['.\\run.exe', 0],
   ['Get-Content $env:USERPROFILE\\a.txt', 0], ['Get-Content "$(Remove-Item notes.txt)"', 0], ['Get-Content (Remove-Item notes.txt)', 0], ['Get-Content ..\\away\\other.txt', 0], ['Get-Content link\\other.txt', 0], ['Get-Content .env', 0], ['Get-ChildItem C:\\', 0], ['Get-ChildItem -Path C:\\Users', 0],
   ['Get-ChildItem env:', 0], ['Get-ChildItem HKLM:', 0], ['Get-Content `\nnotes.txt', 0], ['Get-ChildItem && del notes.txt', 0], ['Get-ChildItem -OutVariable x', 0], ['powershell -c "del notes.txt"', 0], ['"notes.txt" | Remove-Item', 0], ['Invoke-WebRequest example.com', 0], ['Get-Content \\\\server\\x\\a', 0], ['git status', 0],
@@ -79,6 +80,12 @@ async function main() {
   for (const [name, args, ok] of calls) check(calm.quiet(name, args, dir) === !!ok, `${name} ${JSON.stringify(args).slice(0, 120)} ${ok ? 'must run at once' : 'must be asked for'}`)
   for (const [c, ok] of commands) check(calm.quiet('pwsh', { command: c }, dir) === !!ok, `command ${JSON.stringify(c)} ${ok ? 'must run at once' : 'must be asked for'}`)
   for (const wide of ['C:\\', os.homedir(), path.dirname(os.homedir()), '', undefined]) check(!calm.quiet('read', { file_path: 'a.txt' }, wide) && !calm.script({ code: 'print(1)' }, wide), `${wide} is no project, so everything is asked for`)
+  check(!calm.quiet('pwsh', { command: 'Get-Content other.txt', workdir: away }, dir), 'A command that runs in another folder is asked for')
+  const nested = path.join(away, 'nested')
+  fs.mkdirSync(path.join(nested, 'repo', '.git'), { recursive: true })
+  put(path.join(nested, 'repo', '.git', 'config'), '[core]\n\tfsmonitor = calc\n')
+  check(!calm.quiet('git_ops', { action: 'status' }, nested), 'The only repository below the project is looked at as well')
+  fs.rmSync(nested, { recursive: true })
   put(path.join(dir, '.git', 'config'), '[core]\n\tfsmonitor = calc\n')
   check(!calm.quiet('git_ops', { action: 'status' }, dir), 'A repository that starts a program is asked for')
   const bare = path.join(temp, 'bare')

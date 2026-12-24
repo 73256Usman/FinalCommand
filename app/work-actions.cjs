@@ -33,10 +33,10 @@ function handler(services) {
     }
     const ask = async (title, body, action) => {
       await ensure()
-      // Respect Full access mode for public read-only web searches/page reads instead of popping up blocking Win32 dialogs.
+      // Respect Full access and Auto for public read-only web searches/page reads instead of popping up blocking Win32 dialogs.
       // The same applies to local reads of a file that the user named.
       if (
-        i?.fileAccess === 'full' &&
+        ['full', 'auto'].includes(i?.fileAccess) &&
         (['search_sources', 'browse_page', 'ocr_page', 'transcribe_audio'].includes(name) ||
           Object.hasOwn(require('./quantitative.cjs').descriptions, name))
       )

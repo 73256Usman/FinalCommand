@@ -152,6 +152,13 @@ function patch(port, ctx, fullAccess = false) {
             name: 'Ask',
             description: 'Read-only sandbox; ask before changes.',
           },
+          // Same bounds as Ask. What it runs without a question is decided in auto-mode.cjs.
+          'auto-files': {
+            sandbox: 'read-only',
+            approval: 'ask',
+            name: 'Auto',
+            description: 'Changes files in the project by itself; asks before anything risky.',
+          },
           'full-files': {
             sandbox: 'danger-full-access',
             approval: 'never',
@@ -301,7 +308,7 @@ class Bridge {
       if (turn.workCalls.length >= 400) fail(400, 'Tool limit reached.')
       turn.workCalls.push(name)
       const current = () => this.turns.get(sid) === turn && this.opts(sid).mode === 'work' && !res.destroyed
-      turn.integrationIntent.fileReviewed = ['full', 'ask'].includes(turn.fileAccess)
+      turn.integrationIntent.fileReviewed = ['full', 'auto', 'ask'].includes(turn.fileAccess)
       turn.integrationIntent.fileAccess = turn.fileAccess
       // Spaces before the answer change nothing in it. They tell the waiting tool that a person is being asked.
       const beat = () => {
@@ -573,10 +580,10 @@ class Bridge {
           )
         }
         if (mode === 'work') require('./places.cjs').note(body.messages, this.places)
-        if (mode === 'work') require('./file-access.cjs').hint(body.messages, frame?.access === 'full')
+        if (mode === 'work') require('./file-access.cjs').hint(body.messages, frame?.access)
         if (
           mode === 'work' &&
-          frame?.access !== 'ask' &&
+          !['ask', 'auto'].includes(frame?.access) &&
           !selected &&
           projects.namedFiles(body.messages, project)
         )

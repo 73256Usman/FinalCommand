@@ -289,7 +289,7 @@ function register(ctx, defineTool) {
           cwd: args?.cwd,
           root: wd,
           chat: require('./file-access.cjs').chatOf(exec, ctx),
-          quiet: require('./harmless.cjs').silent.has(exec),
+          quiet: require('./harmless.cjs').writing.has(exec) ? 'write' : require('./harmless.cjs').silent.has(exec),
           protect: require('./protected.cjs').load(exec.agent?.session?.id),
         }
         return localTools.runPython(norm, exec.signal)
@@ -568,7 +568,9 @@ function register(ctx, defineTool) {
       },
       async execute(args, exec) {
         const wd = exec.agent?.session?.header?.cwd || process.cwd()
-        return proWorkbench.researchWeb(args || {}, wd, exec.signal)
+        const result = await proWorkbench.researchWeb(args || {}, wd, exec.signal)
+        require('./auto-mode.cjs').remember(exec.agent?.session?.id, result)
+        return result
       },
     }),
   )
