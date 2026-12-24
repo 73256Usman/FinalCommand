@@ -26,6 +26,8 @@ async function main() {
   pass('"It" is the last file of this chat, "the excel" the last Excel file, and everything else is left alone')
 
   const page = (s) => wanted(s).map((k) => k.name).join()
+  // This ended every such request with an error.
+  assert.equal(page('Sort the files here into two new folders, text for the .txt files and tables for the .csv files.'), '')
   for (const s of ['can you make me a to do list with black and white theme for someone named Bo', 'make a calculator with neon buttons', 'design a birthday invitation in pink and gold', 'i need a habit tracker in dark mode', 'create a quiz with clickable answers']) assert.equal(page(s), 'a web page', s)
   for (const s of ['make me a to do list', 'make me a list of blue and white flags', 'write a poem with a dark theme', 'make me a shopping list for pasta', 'change the theme of my list to blue and white', 'make me a python calculator with buttons', 'how do i make a list with a dark theme']) assert.equal(page(s), '', s)
   for (const s of ['make me a spreedsheet for my runs', 'can you create a spreadsheat with my bills', 'make a budget planner with a dark mode in excel']) assert.equal(page(s), 'an Excel file', s)
