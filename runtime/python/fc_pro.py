@@ -648,7 +648,7 @@ def _run_sql(con, sql: str, req: dict):
         fetches = True  # UPDATE EXTENSIONS: a kind of statement that this client cannot name
     except duckdb.Error:
         parts, fetches = [], False  # no query: DuckDB says below what is wrong with it
-    if fetches:
+    if fetches:  # said in plain words here, and stopped for good below
         raise ValueError("A query cannot install, load or update add-ons of DuckDB. Files of the kinds csv, json, parquet and xlsx are read as they are.")
     con.execute("SET autoinstall_known_extensions = false; SET autoload_known_extensions = false")
     # The app itself fetches the reader once, from DuckDB's own store, for a query that names a workbook and finds no reader on this PC.
@@ -661,6 +661,9 @@ def _run_sql(con, sql: str, req: dict):
     folders = [Path.cwd(), *(f.parent for f in given)]  # named beside the drives for a project on a share, which no drive covers
     con.execute("SET allowed_directories = ?", [[*getattr(os, "listdrives", lambda: ["/"])(), *{str(p) for d in folders for p in (d.absolute(), d.resolve())}]])
     con.execute("SET enable_external_access = false")
+    # An install also runs where the kinds of the statements do not show it: inside EXPLAIN ANALYZE, and from the files of IMPORT DATABASE.
+    # DuckDB makes the place for add-ons before it fetches one, so that place becomes one that cannot be made: a folder inside this file.
+    con.execute("SET extension_directory = ?", [str(Path(__file__).resolve() / "none")])
     # At its start a query may still set what reaches nothing outside it, as people and models write it: a time zone, the number of threads.
     while len(parts) > 1 and parts[0].type == duckdb.StatementType.SET and _CALM(parts[0].query):
         con.execute(parts.pop(0))
