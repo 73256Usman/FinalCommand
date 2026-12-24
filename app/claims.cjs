@@ -140,6 +140,10 @@ const HOW = /^\W*(?:(?:hey|hi|ok(?:ay)?|so|please|pls)[,:]?\s+)*(?:explain\s+)?h
 const ADVICE = /^\W*i(?:['’]d| would)? (?:want|need|plan|like|have|hope) to\b[^?\n]*[,.;]\s*(?:so |but )?(?:what (?!do you think)|how |should |(?:which|where)\b[^\n]*\?)/i
 const FIRST = String.raw`(?:(?:then|also|please|pls|just|now|(?:can|could|would|will) you)\s+)*`
 const AND = new RegExp(String.raw`\b(?:and|then)\s+` + FIRST, 'i'), STOP = new RegExp(String.raw`[.,;!?]\s+` + FIRST, 'i')
+// Behind "and", an order names what it is about: "and send it", "and email Bo", "and book a table". "And cancel culture" names a thing.
+const OBJECT = /^[\w-]+(?:\s*$|\s+(?:(?:it|this|that|these|those|them|him|her|the|my|our|your|his|their|an?|all|both|every(?:one|body)|some|any|one|two|three|four|five|six|seven|eight|nine|ten|to|for)\b|\d|\p{Lu})|\s+[\p{L}'’-]+\s+(?:the|my|our|an?|know)\b)/u
+// "Why did the customer call and cancel the order" asks what somebody else did, to its end.
+const THEIRS = /^\W*(?:(?:why|how|when|where|what|which|who)\b[^,.;!?\n]{0,40}?\s)?(?:did|had|has|have)\s+(?!you\b|i\b|we\b)/i
 // Whether this kind of act is wanted. After a question only "and send it" or ". Send it" is an order.
 function ordered(kind, ask) {
   const bare = own(ask).replace(/["“][^"”]*["”]/g, ' ')
@@ -149,7 +153,7 @@ function ordered(kind, ask) {
   // Behind "summarize this mail:" stands the mail.
   const head = /\b(?:write|draft|tell me|give me)$/i.test(TOLD.exec(ask)[0]) ? bare : bare.split(/:\s|\n/)[0]
   const orders = (sign, but) => head.split(sign).slice(1).some((s) => kind.ask.exec(s)?.index === 0 && but.test(s))
-  return orders(AND, /^[\w-]+(?![\w-]|\s*\?)/) || orders(STOP, /^\S+\s+(?:it|this|that|these|those|them|him|her|the|my|our|to)\b/i)
+  return (!THEIRS.test(head) && orders(AND, OBJECT)) || orders(STOP, /^\S+\s+(?:it|this|that|these|those|them|him|her|the|my|our|to)\b/i)
 }
 function asked(kind, ask) {
   const line = own(ask).trim().split(/\n/)[0]
