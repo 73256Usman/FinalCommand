@@ -123,16 +123,16 @@ const COMMON = new Set(`a about above add after again all also always an and ano
 const bare = (w) => w.toLowerCase().replace(/['’]s$/, '').replace(/(?<=\w{3})(?:ies|es|s|ing|ed)$/, '')
 const telling = (s) => (String(s).match(/[\p{L}\p{N}][\p{L}\p{N}'’]*/gu) || []).filter((w) => (w.length > 2 || /\d/.test(w)) && !COMMON.has(w.toLowerCase().replace(/['’]/g, '')))
 // Only memories that share a telling word with the request. "Can you open it" is about this chat and about no memory.
-function fitting(question, folder) {
+function fitting(question, folder, session) {
   const words = [...new Set(telling(question).map(bare))].filter((w) => w.length > 2 || /\d/.test(w))
   if (!words.length) return []
-  return memoryDb.searchMemories(telling(question).slice(0, 8).join(' '), { projectId: folder || '', limit: 12 })
+  return memoryDb.searchMemories(telling(question).slice(0, 8).join(' '), { projectId: folder || '', sessionId: session, limit: 12 })
     .map((h) => { const has = new Set(telling(`${h.key} ${h.content} ${h.tags}`).map(bare)); return { h, n: words.filter((w) => has.has(w)).length } })
     .filter((x) => x.n > 0 && (x.n > 1 || words.length < 8)).sort((a, b) => b.n - a.n).slice(0, 4).map((x) => x.h)
 }
 // Build a trailing Step-1 context reminder (auto-memory + project AGENTS.md/ENGAGEMENT.md/scope.json).
 // Appended AFTER the user message so system prompt & KV cache from token 1 stay untouched.
-function buildTurnContextReminder(folder, question) {
+function buildTurnContextReminder(folder, question, session) {
   const parts = []
   if (folder && fs.existsSync(folder)) {
     for (const guide of ['ENGAGEMENT.md', 'AGENTS.md', 'PROJECT.md']) {
@@ -153,7 +153,7 @@ function buildTurnContextReminder(folder, question) {
   }
   if (question && question.length >= 12) {
     try {
-      const hits = fitting(question, folder)
+      const hits = fitting(question, folder, session)
       if (hits.length) {
         const lines = hits.map((h) => `- [${h.scope}${h.key ? ':' + h.key : ''}] ${String(h.content).slice(0, 240)}`)
         parts.push('[Saved memories that share words with this request. Use one only if it really is about the same thing. "It" and "this" mean the last thing in this chat, never a memory.]\n' + lines.join('\n'))
@@ -164,9 +164,24 @@ function buildTurnContextReminder(folder, question) {
   return '<system-reminder>\n' + parts.join('\n\n') + '\n</system-reminder>'
 }
 
+// Quotes, spaces and line ends as they are, or as JSON writes them.
+const flat = (s) => s.replace(/\\r?\\?n|\\"|["'`\s\\]+/g, ' ')
+// A script that stands in a file or in the message of the person is only quoted in the answer. It may be malicious, so the app never starts it,
+// and neither one from a request about malware or one that the answer warns about. "Suspicious transactions" are only rows to count.
+const EVIL = /\b(?:suspicious|malicious|malware|obfuscat\w*)\b(?!\s+(?:transactions?|payments?|bookings?|orders?|invoices?|alerts?|detections?|events?|entries|rows?|records?|values?|(?:log|sign)-?ins?|requests?|connections?|traffic|domains?|addresses|accounts?|users?|cases?)\b)/i
+function quoted(question, assistantText, messages = []) {
+  if (EVIL.test(question) || /\b(?:do not|don['’]t|never) (?:run|execute)\b(?! into)/i.test(assistantText)) return true
+  // Comments that the answer adds make no other script, and numbers of the person that stand in a script make no quotation.
+  let known
+  return [...assistantText.matchAll(/```(?:python|py)\s*\r?\n([\s\S]*?)```/gi)].some((m) => {
+    const rows = m[1].split('\n').map((r) => flat(r.replace(/(?:^|\s)#.*$/, '')).trim()).filter((r) => r.length >= 6 && /[=(]|:$|^(?:import|from|del|raise|return)\b/.test(r))
+    known ??= flat(messages.filter((x) => x.role === 'tool' || x.role === 'user').map(said).join('\n'))
+    return rows.length > 0 && rows.filter((r) => known.includes(r)).length >= rows.length / 2
+  })
+}
 // Detect when a model emits an unexecuted runnable Python code block instead of calling run_python
 // on a prompt that explicitly asks for computation, solving, analysis, or verification.
-function needsCodeExecution(question, assistantText, tools) {
+function needsCodeExecution(question, assistantText, tools, messages) {
   if (!question || !assistantText || !Array.isArray(tools)) return false
   if (!tools.some((t) => t.function?.name === 'run_python')) return false
   if (/\b(?:example only|just show|show me the code|do not run|don['’]t run|without running|explain how)\b/i.test(question))
@@ -177,7 +192,7 @@ function needsCodeExecution(question, assistantText, tools) {
     )
   if (!wantsCompute) return false
   const hasPythonBlock = /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText)
-  return hasPythonBlock
+  return hasPythonBlock && !quoted(question, assistantText, messages)
 }
 
 // End-of-turn deterministic truth check: verify edited code was tested if tests ran earlier,
@@ -220,10 +235,17 @@ function requestedFolders(question) {
   }
   return [...found].slice(0, 20)
 }
+const CALCULATES = /\b(?:(?:the|a|and) mean\b(?! (?:of|for) (?:this|that|it|me)\b)|mean (?:value|time|of)|averages?|sums?|totals?|median|percent(?:age)?s?|standard deviation|variance|count|how many|statistics|forecast|growth|correlation|per (?:group|month|region|category)|sort(?:ed|s)?|duplicates?|twice|dedup\w*|reconcile|compare|match(?:es|ing)?|missing (?:in|from)|join|weights?|calculate|convert)\b/i
+// Asked about many pasted lines, in the languages people use most here.
+const SEEKS = /(?<!\p{L})(?:how (?:often|much|long)|(?<!\bat )most(?! (?:of|important|natural|likely)\b)|(?<!\bat )least|highest|lowest|largest|biggest|smallest|earliest|latest|unique|distinct|top \d+|wie (?:viele?|oft|lange)|anzahl|summe|durchschnitt|meisten|cu[aá]nt[oa]s?|suma|promedio|combien|somme|moyenne|quant[ie]|somma)(?!\p{L})/iu
 // Small models add up long columns in their head and state the result as fact. Say so before they start.
 function calculationHint(question, calls, results) {
-  if (!/\b(?:mean|averages?|sums?|totals?|median|percent(?:age)?s?|standard deviation|variance|count|how many|statistics|forecast|growth|correlation|per (?:group|month|region|category)|sort(?:ed|s)?|duplicates?|twice|dedup\w*|reconcile|compare|match(?:es|ing)?|missing (?:in|from)|join|weights?|calculate|convert)\b/i.test(question || '')) return ''
+  const large = require('./long-request.cjs'), rows = large.pasted(question), own = rows?.data || rows?.numbers || rows?.listed ? rows : null, ask = own ? own.rest : question || ''
+  if (!CALCULATES.test(ask) && !(own && SEEKS.test(ask))) return ''
+  // Numbered sentences are to be read, and what is to be explained or translated is no sum.
+  if (own?.listed || (own && /^\W*(?:(?:please|can you|could you|bitte)\s+)*(?:translate|explain|rewrite|rephrase|proofread|übersetz\w*|erklär\w*)\b/i.test(ask) && !/\b(?:how many|count|sum of|total of|average)\b/i.test(ask))) return ''
   if (calls.some((c) => ['run_python', 'pwsh', 'doc_analytics'].includes(c.function?.name))) return ''
+  if (own) return `The ${own.count} pasted lines are in ${large.keepRows(own.rows)} without the question. Count, add up, sort and compare with a run_python script that reads this file, and let it print what the answer needs. Do not count anything yourself, not even in your thoughts: with so many lines that takes minutes and goes wrong.`
   // Sorting, matching and removing duplicates by hand goes wrong even in short tables.
   const table = calls.some((c) => c.function?.name === 'read' && /\.(?:csv|tsv|jsonl?)"/i.test(c.function.arguments || '') && results.has(c.id))
   if (table) return 'Do the calculation, sorting or matching with run_python. It reads the file exactly. If a result file is requested, let the same script write it and print what it wrote. Do not work the values out yourself.' +
@@ -232,15 +254,15 @@ function calculationHint(question, calls, results) {
     if (c.function?.name !== 'read') return false
     const said = results.get(c.id)?.content
     const text = typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join('\n')
-    return Number(/(?:total |of )(\d+)(?: lines?|\. Use)/.exec(text.slice(-400))?.[1]) > 15 && /\d/.test(text)
+    return Number(/(?:total |of |has )(\d+)(?: lines?|\. Use)/.exec(text.slice(-400))?.[1]) > 15 && /\d/.test(text)
   })
   return long ? 'This file has many rows. Calculate from it with run_python, which reads the whole file exactly. Do not work the numbers out yourself.' : ''
 }
 // The request wants a data file or a result, and the reply holds a Python script instead of running it.
-function unrunScript(question, assistantText, tools) {
+function unrunScript(question, assistantText, tools, messages) {
   if (!question || !assistantText || !tools?.some((t) => t.function?.name === 'run_python')) return false
   if (/\.py\b|\b(?:script|code|program|function|example|show me|how (?:do|can|to))\b/i.test(question)) return false
-  return /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText) && requestedFiles(question).length > 0
+  return /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText) && requestedFiles(question).length > 0 && !quoted(question, assistantText, messages)
 }
 // The only Python script in a reply, ready to run as it stands. Asking a small model to repeat it costs time and can loop.
 function shownScript(assistantText) {
@@ -257,7 +279,7 @@ function verifyTurnClaims(turn, messages, assistantText, folder) {
   const slice = messages.slice(lastUserIdx + 1)
   let lastEditIdx = -1
   let lastTestIdx = -1
-  const writtenFiles = new Set()
+  const writtenFiles = new Set(), at = new Map()
   // A change that was refused made no file, and the answer does not have to explain that.
   const refused = new Set(slice.filter((m) => m.role === 'tool' && /^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(said(m))).map((m) => m.tool_call_id))
   for (let i = 0; i < slice.length; i++) {
@@ -269,7 +291,7 @@ function verifyTurnClaims(turn, messages, assistantText, folder) {
       try { args = JSON.parse(tc.function.arguments || '{}') } catch {}
       if ((n === 'write' || n === 'edit') && !refused.has(tc.id)) {
         lastEditIdx = i
-        if (args.file_path) writtenFiles.add(args.file_path)
+        if (args.file_path) (writtenFiles.add(args.file_path), at.set(args.file_path, i))
       }
       if ((n === 'run_python' || n === 'pwsh') && /pytest|unittest|test_/i.test(JSON.stringify(args))) {
         lastTestIdx = i
@@ -283,7 +305,9 @@ function verifyTurnClaims(turn, messages, assistantText, folder) {
   if (folder) {
     for (const f of writtenFiles) {
       const full = path.isAbsolute(f) ? f : path.resolve(folder, f)
-      if (!fs.existsSync(full)) warnings.push(`Deliverable "${f}" does not exist on disk.`)
+      // A later command that names it has deleted or moved it on purpose.
+      const later = slice.slice(at.get(f) + 1).some((m) => m.tool_calls?.some((c) => /^(?:pwsh|bash|run_python|git_ops|workspace_undo)$/.test(c.function?.name) && String(c.function.arguments).includes(path.basename(f))))
+      if (!later && !fs.existsSync(full)) warnings.push(`Deliverable "${f}" does not exist on disk.`)
     }
   }
   if (folder) {
@@ -324,4 +348,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { fitting, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, unrunScript, shownScript }
+module.exports = { flat, fitting, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, unrunScript, shownScript }

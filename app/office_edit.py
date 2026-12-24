@@ -226,7 +226,12 @@ class Words:
         a, b = cut(body), cut(new.strip())
         same = lambda x: [" " if not t.strip() else t for t in x]
         if not any(e is not None and e.tag == self.t for e, _ in nodes):
-            self.fill(paragraphs[0], new.strip())
+            if any(local(x) in ("drawing", "pict", "object") for x in paragraphs[0].iter()):
+                # A picture stands here without words. They go behind it.
+                run = etree.SubElement(paragraphs[0], self.r)
+                etree.SubElement(run, self.t).text = new.strip()
+            else:
+                self.fill(paragraphs[0], new.strip())
             return
         at = [start]
         for t in a:
@@ -500,7 +505,7 @@ class Book:
             c.remove(x)
         c.attrib.pop("t", None)
         c.attrib.pop("cm", None)
-        plain = re.sub(r"^[$€£]\s?|(?<=\d),(?=\d{3}(?!\d))", "", text)
+        plain = re.sub(r"^[$€£]\s?|\s?[$€£]$|(?<=\d),(?=\d{3}(?!\d))", "", text)
         if text.startswith("=") and len(text) > 1:
             etree.SubElement(c, S + "f").text = text[1:]
             return
@@ -511,10 +516,17 @@ class Book:
 
             etree.SubElement(c, S + "v").text = repr(to_excel(datetime.datetime(*[int(x or 0) for x in m.groups()]))).removesuffix(".0")
             return
-        if like != "text" and re.fullmatch(r"-?(?:0|[1-9]\d{0,14})(?:\.\d+)?|-?\.\d+", plain if like == "number" else text):
+        # "1.234 €" is more than a thousand for one person and a little over one for another.
+        unsure = like == "number" and re.search(r"[$€£]", text) and re.fullmatch(r"-?\d{1,3}(?:\.\d{3})+", plain)
+        if like != "text" and not unsure and re.fullmatch(r"-?(?:0|[1-9]\d{0,14})(?:\.\d+)?|-?\.\d+", plain if like == "number" else text):
             etree.SubElement(c, S + "v").text = plain
         elif like == "number" and re.fullmatch(r"-?\d+(?:\.\d+)?\s?%", text):
             etree.SubElement(c, S + "v").text = repr(round(float(text.rstrip("% ")) / 100, 12))
+        elif like == "date" and re.fullmatch(r"\d{1,4}([./-])\d{1,2}\1\d{1,4}|\d{1,2}\.? [^\W\d]{3,9}\.? \d{4}|[^\W\d]{3,9}\.? \d{1,2},? \d{4}", text):
+            # Stored as words, a date or an amount would silently be missing in every sum.
+            raise No(f'{c.get("r")} holds a date. Write "{text}" with the year first, such as 2026-03-05.')
+        elif like == "number" and not re.fullmatch(r"\+?\d+", text) and re.fullmatch(r"[+-]?(?!0\d)(?:\d{1,3}(?:[.,'’\s]\d{3})+|\d+)(?:[.,]\d+)?(?:\s?%)?", re.sub(r"^[$€£]\s?|\s?(?:[$€£]|EUR|USD|GBP|CHF)$", "", text)):
+            raise No(f'{c.get("r")} holds a number. Write "{text}" as a plain number with a point and without other signs, such as 1237.5.')
         elif text in ("TRUE", "FALSE", "True", "False"):
             c.set("t", "b")
             etree.SubElement(c, S + "v").text = str(int(text.upper() == "TRUE"))
@@ -681,7 +693,7 @@ class Book:
             if f and like == "formula" and not value.startswith("=") and re.search(rf"\$?[A-Z]{{1,3}}\$?{model[0]}\b", f):
                 value = Translator("=" + Shift(sheet, row, 1).text(f, sheet), f"{letter(col)}{source}").translate_formula(f"{letter(col)}{row}")
             if value.strip():
-                self.put(self.cell(sheet, row, col), value, None if like in ("formula", "text") else like)
+                self.put(self.cell(sheet, row, col), value, None if like == "formula" or like == "text" and not re.fullmatch(r"[\d.,-]+", model[1].get(col, ("",))[0]) else like)
             shown.append(value)
         for col, (style, _, _) in looks.items():
             if style:

@@ -101,13 +101,64 @@ const pc = (card, ram) => ({ gpu: card ? G(card) : null, gpus: card ? [G(card)] 
     'plug in a small fast local model': (w) => w.best && w.small,
     'set up gpt-oss 20b and then write a poem': (w) => w.name === 'gpt-oss 20b' && w.more,
     'install unsloth/Qwen3.5-9B-GGUF please': (w) => w.link.repo === 'unsloth/Qwen3.5-9B-GGUF',
+    'install gemma 3': (w) => w.name === 'gemma 3',
+    'get granite 4 8b and then sum up my notes': (w) => w.name === 'granite 4 8b' && w.more,
+    'please add the phi 4 model': (w) => w.name === 'phi 4',
+    'install the best model for writing stories': (w) => w.best,
+    'download a new ai model': (w) => w.best,
+    'cancel the qwen download please': (w) => w.op === 'cancel',
+    'cancel the download because it is too big': (w) => w.op === 'cancel',
+    'stop it, dont download the model': (w) => w.op === 'cancel',
+    'stop the download for now': (w) => w.op === 'cancel',
+    'stop downloading': (w) => w.op === 'cancel',
+    'install gemma 3 Q4_K_M': (w) => w.name === 'gemma 3' && w.quant && !w.wider,
+    'install mistral small 3.2 in Q4': (w) => w.name === 'mistral small 3.2' && w.quant,
+    'download llama 3.2 for coding': (w) => w.name === 'llama 3.2',
+    'please install gemma 3 from hugging face': (w) => w.name === 'gemma 3',
+    'download falcon 3, the small one': (w) => w.name === 'falcon 3',
+    'download the strongest model my pc can handle': (w) => w.best,
+    'download the best llm this laptop can run': (w) => w.best,
+    'install best model asap': (w) => w.best,
+    'download a new model thats faster': (w) => w.best && w.small,
+    'install new model (small)': (w) => w.best && w.small,
+    'download the best model - fast': (w) => w.best && w.small,
+    'install the fastest model around': (w) => w.best,
     'switch to qwen 3.5 9b': (w) => w.missing,
     'stop the model download': (w) => w.op === 'cancel',
     'how far is the model download?': (w) => w.op === 'progress',
   }
   for (const [s, ok] of Object.entries(yes)) { const w = finder.wants(s); assert.ok(w && ok(w), `${s} -> ${JSON.stringify(w)}`); pass() }
-  for (const s of ['install the mistral api package', 'how do I install qwen on my server?', 'write a script that downloads the llama model from huggingface', 'summarize https://huggingface.co/Qwen/Qwen3-8B', 'read https://huggingface.co/Qwen/Qwen3-8B and tell me the license', 'add a User model to my django app', 'download the 3d model of a chair', 'build me a financial model', 'connect my huggingface account', 'what is the best local model for coding?', 'install vs code', 'download the quarterly report and use the small model', 'add a new language model section to the report', 'https://huggingface.co/datasets/a/b', 'download the phi values from the table', 'install the ollama app', 'use a small model for this summary', 'get the best ai tool for accounting', 'use the qwen model for the report table', 'install app/qwen.cjs', 'download the model file from the shared folder', 'add the llama picture', 'use llama for the farm logo', 'https://example.com/report.pdf', 'install python', ''])
+  for (const s of ['install the mistral api package', 'how do I install qwen on my server?', 'write a script that downloads the llama model from huggingface', 'summarize https://huggingface.co/Qwen/Qwen3-8B', 'read https://huggingface.co/Qwen/Qwen3-8B and tell me the license', 'add a User model to my django app', 'download the 3d model of a chair', 'build me a financial model', 'connect my huggingface account', 'what is the best local model for coding?', 'install vs code', 'download the quarterly report and use the small model', 'add a new language model section to the report', 'https://huggingface.co/datasets/a/b', 'download the phi values from the table', 'install the ollama app', 'use a small model for this summary', 'get the best ai tool for accounting', 'use the qwen model for the report table', 'install app/qwen.cjs', 'Get the Solar 2024 invoices from my folder and add them up', 'add granite 30mm worktop to the quote', 'add Falcon 9 to the timeline', 'get falcon 9 launch dates for this year', 'get me phi 4 times on the poster', 'add gemma 2 times to the guest list', 'add mistral 2 days to the travel plan', 'install ernie 2 sticker on wall', 'set up Falcon 900 router', 'install the new model kitchen, what tools do i need', 'install the new model railway software', 'download the best AI pictures', 'download the latest AI news', 'get the solar 2024 Q4 invoices', 'dont download the best model', 'please do not install gemma 3', 'download Falcon 9 pictures', 'download the model file from the shared folder', 'add the llama picture', 'use llama for the farm logo', 'https://example.com/report.pdf', 'install python', ''])
     { assert.equal(finder.wants(s), null, s); pass() }
+
+  // Orders in other words, and sentences that only sound like one.
+  for (const s of ['install qwen3 8b on this pc please', 'install llama 3.1 8b from unsloth', 'download gemma 3 12b for coding', 'install the model qwen 3 8b for my homework', 'download and install mistral 7b', 'set up gpt-oss 20b locally', 'grab phi 4 from hugging face', 'install llama 3.1 8b, the q6_k version', 'install qwen 3 8b and use it', 'get the qwen 3 8b model', 'install deepseek v3.2 speciale', 'download deepseek r1 distill llama 8b', 'download hermes 3 llama 3.2 3b', 'get llama 3.1 8b abliterated', 'download phi 4 reasoning plus', 'download qwen3 8b from huggingface.co', 'download qwen3 8b to my pc so i can use it offline', 'download mistral 7b for my homework', 'download qwen3 8b, 4bit', 'download qwen2.5 vl 7b with vision', 'get qwen3 8b working', 'add gemma 3 4b as a second model', 'get qwen3 8b and install it'])
+    { assert.equal(finder.wants(s)?.op, 'install', s); assert.ok(finder.wants(s).name, s); pass() }
+  for (const s of ['Add Hermes 3 bags to the inventory list', 'Get solar 2023 vs 2024 numbers from my file', 'Fetch falcon 9 launch dates from the web', 'Grab the mistral 7 day forecast', 'Get phi 3.5 percent of 200', 'Add granite 30 mm to the price list', 'Add Llama 3.1 to the comparison table', 'Get the GLM 4.6 prices from the web', 'Fetch Gemma 3 release notes', 'Download Mistral 7B benchmark results', 'Add the Llama 3.1 model to the comparison table', 'Get solar 2023 for my report', 'Add Hermes 3 for 20 euros to the list', 'Add Phi 3 to it'])
+    { assert.equal(finder.wants(s), null, s); pass() }
+  for (const s of ['please stop installing the model', 'cancel downloading the model', 'stop the download of Qwen 3 8B', 'abort the installation now', 'stop installing qwen3', 'cancel the model installation please', 'Stop! Cancel the download!', 'can you stop downloading it for now?', 'cancel the download, I changed my mind', 'stop the download because my drive is full', 'stop downloading that model, it is too big', 'stop the model', 'stop loading the model', 'stop installing qwen3 8b q4_k_m', 'stop all downloads'])
+    { assert.equal(finder.wants(s)?.op, 'cancel', s); pass() }
+  for (const s of ['Stop using the old model number in the letter', 'Cancel the installation of the heating in the letter to the plumber', 'stop, the car model is wrong, it is a Golf', 'Cancel my gym membership and download the form', 'Stop installing qwen3 in the letter', 'cancel the download button in the html page', 'stop the download of the financial report', 'Stop.'])
+    { assert.equal(finder.wants(s), null, s); pass() }
+  // A long list of names must not keep the app busy for minutes. The window stands still during that time.
+  { const from = Date.now(); for (const s of ['stop download ' + 'qwen3-8b.a.b:c '.repeat(18) + 'in the letter', 'download qwen 3 ' + 'the model '.repeat(23) + 'x']) assert.equal(finder.wants(s), null); assert.ok(Date.now() - from < 500, Date.now() - from + ' ms'); pass() }
+  assert.deepEqual(finder.wants('ollama run hf.co/a/B-GGUF:Q8_0').link, { ...finder.source('hf.co/a/B-GGUF:Q8_0') }); pass()
+  assert.equal(finder.source('https://huggingface.co/a/B-GGUF?show_file_info=B-Q8_0.gguf').file, 'B-Q8_0.gguf'); pass()
+  for (const s of ['Please read https://example.com/angebot-50%-rabatt and tell me the price', 'https://example.com/M%FCnchen']) { assert.equal(finder.wants(s), null, s); pass() }
+
+  // ---- Which kind ----
+  // The real list of types in the engine that comes with the app. Short names are stored as the end of longer ones.
+  const { supported, unfit } = require('../app/model-weights.cjs')
+  for (const a of ['qwen2', 'qwen3', 'llama', 'gemma3', 'rwkv7', 'gpt-oss', 'pangu-embedded']) { assert.ok(supported(a), a); assert.equal(unfit(a), ''); pass() }
+  for (const a of ['clip', 'whisper', 'gptoss', 'arch-of-2031', 'wen2']) { assert.equal(supported(a), a === 'wen2', a); pass() }
+  for (const a of ['bert', 'nomic-bert', 'jina-bert-v2', 't5encoder', 'wavtokenizer-dec', 'gemma-embedding']) { assert.match(unfit(a), /writes no text/, a); pass() }
+  // The marks of thinking in the templates of Qwen, DeepSeek R1, Magistral and gpt-oss.
+  const { inspectGguf } = require('../app/model-library.cjs'), thinks = path.join(os.tmpdir(), 'fc-think-' + process.pid + '.gguf')
+  for (const [text, yes] of [['{% if enable_thinking %}', true], ["content.split('</think>')[-1]", true], ['[THINK]{{ x }}[/THINK]', true], ["'<|channel|>analysis<|message|>'", true], ['{{ messages }}', false]]) {
+    const words = (s) => Buffer.concat([Buffer.from(BigUint64Array.of(BigInt(Buffer.byteLength(s))).buffer), Buffer.from(s)])
+    fs.writeFileSync(thinks, Buffer.concat([Buffer.from('GGUF'), Buffer.from(Uint32Array.of(3, 0, 0, 1, 0).buffer), words('tokenizer.chat_template'), Buffer.from(Uint32Array.of(8).buffer), words(text + ' '.repeat(80))]))
+    assert.equal(inspectGguf(thinks).hasThink, yes, text); fs.rmSync(thinks); pass()
+  }
 
   // ---- Which file ----
   const small = model({ seed: 2 }), five = model({ seed: 3, bytes: 1900000 }), eight = model({ seed: 4, bytes: 2600000 }), full = model({ seed: 5, bytes: 4600000 }), look = model({ seed: 6, arch: 'clip', bytes: 1100000 })
@@ -127,6 +178,9 @@ const pc = (card, ram) => ({ gpu: card ? G(card) : null, gpus: card ? [G(card)] 
   await assert.rejects(find('install https://huggingface.co/nobody/Nothing-GGUF'), /not found|sign in/); pass()
   await assert.rejects(find('install https://inside.example.org/a.gguf'), /private network/); pass()
   await assert.rejects(find('install http://files.example.org/a.gguf'), /https/); pass()
+  // Some publishers put the name of the model before "mmproj".
+  const named = ['g-12b.Q4_K_M.gguf', 'g-12b.Q8_0.gguf', 'g-12b.mmproj-Q8_0.gguf', 'g-12b.mmproj-f16.gguf'].map((n, i) => ({ path: n, size: i > 1 ? 1e9 : 7e9, sha256: 'x' }))
+  assert.deepEqual(finder.variants(named).map((v) => v.key), ['g-12b.Q4_K_M.gguf', 'g-12b.Q8_0.gguf']); assert.equal(finder.eyesOf(named).path, 'g-12b.mmproj-f16.gguf'); pass()
   // Every place gets the same judgement: a weak PC a small version, never one squeezed below three bits.
   const list = [1, 2, 3, 4, 5, 6, 8].map((b) => ({ quant: b === 8 ? 'Q8_0' : `Q${b}_K_M`, bits: b, size: b * 1.2e9, files: [] }))
   const one = { v: list[3], inside: { arch: 'qwen3', total: 4600, resident: 4600, disk: 0, experts: 0, always: 4600, moe: false, tokenBytes: 70000 }, caps: { arch: 'qwen3', ctxTrain: 131072 } }
@@ -201,6 +255,49 @@ process.on('exit', () => fs.rmSync(folder, { recursive: true, force: true, maxRe
   assert.equal(await p.store.cancel(), true); r = await running
   assert.ok(r.stopped); assert.equal(fs.readdirSync(p.dir).length, 0); assert.equal(fs.existsSync(path.join(p.root, 'job.json')), false); assert.match(progress(p.store.state, p.store.last), /was stopped/); trouble = null; pass()
 
+  // Also when the main file was complete and the part for pictures was still coming. A file of the person stays.
+  p = fresh(); trouble = [null, 'slow']
+  o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q8_0')
+  running = p.store.start(o)
+  while ((p.store.state.done || 0) < eight.length + 100000) await new Promise((r) => setTimeout(r, 5))
+  assert.ok(fs.existsSync(path.join(p.dir, 'Tiny-7-3B-Q8_0.gguf')))
+  fs.writeFileSync(path.join(p.dir, 'mine.gguf'), 'x'); fs.writeFileSync(path.join(p.dir, 'mine.part'), 'x')
+  await p.store.cancel(); assert.deepEqual(fs.readdirSync(p.dir), ['mine.gguf', 'mine.part']); pass()
+  // Given up for another model: its beginning goes once that one is here, also after a restart.
+  trouble = ['slow']
+  o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q8_0')
+  running = p.store.start(o)
+  while ((p.store.state.done || 0) < 100000) await new Promise((r) => setTimeout(r, 5))
+  p.store.close(); await running; trouble = null
+  assert.ok(fs.existsSync(path.join(p.dir, 'Tiny-7-3B-Q8_0.gguf.part')))
+  let next = new Store({ library: library(p.root), notes: path.join(p.root, 'job.json'), hardware: async () => pc(8000, 20000), free: async () => 50e9 })
+  next.tries = 1; next.pause = 1
+  { const net = finder.net.fetch; finder.net.fetch = async () => { throw Error('fetch failed') }; r = await next.resume(); finder.net.fetch = net }
+  assert.equal(r.ok, false); assert.ok(fs.existsSync(path.join(p.dir, 'Tiny-7-3B-Q8_0.gguf.part')), 'a lost line keeps it'); pass()
+  r = await next.start(await next.offer(finder.wants('install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q4_K_M'))); assert.ok(r.ok, r.error)
+  assert.deepEqual(fs.readdirSync(p.dir).filter((f) => /part$/.test(f)), ['mine.part']); pass()
+
+  // The part for pictures did not arrive, or the model was added without it: it can still be had, without the model.
+  p = fresh()
+  o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q4_K_M')
+  { const fetchOne = p.store.fetch; p.store.fetch = function (f, ...a) { return /^eyes-/.test(f.as) ? Promise.reject(Error('gone')) : fetchOne.call(this, f, ...a) }; r = await p.store.start(o); p.store.fetch = fetchOne }
+  assert.ok(r.ok, r.error); assert.match(ended({ name: 'A', phase: 'done', ...r }), /reads pictures did not arrive.*Ask for the model again/); pass()
+  o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q4_K_M')
+  assert.ok(o.here && o.eyes); assert.equal(o.total, look.length); assert.match(question(o).body, /already on this drive/); assert.equal(question(o).action, 'Download'); assert.doesNotMatch(begun(o), /switching/); pass()
+  const loads = seen.length
+  r = await p.store.start(o); assert.ok(r.ok && r.id === o.here, r.error)
+  assert.ok(!seen.slice(loads).some((s) => /files\..*Q4_K_M/.test(s)), 'the model itself is not loaded again')
+  assert.equal(sha(fs.readFileSync(path.join(p.dir, JSON.parse(fs.readFileSync(path.join(p.dir, 'pictures.json'), 'utf8'))[o.here].name))), sha(look)); pass()
+  assert.equal((await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q4_K_M')).eyes, null); pass()
+  // A model deleted by hand comes back.
+  fs.rmSync(path.join(p.dir, 'Tiny-7-3B-Q4_K_M.gguf'))
+  r = await p.store.start(await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q4_K_M'))
+  assert.ok(r.ok, r.error); assert.equal(p.lib.models.length, 1); assert.ok(p.lib.present(p.lib.models[0])); pass()
+  // What would be refused at the end is refused before the download.
+  p = fresh(); fs.mkdirSync(p.dir); fs.writeFileSync(path.join(p.dir, 'manifest.json'), '[{"id":"x"}]')
+  p.lib = library(p.root); p.store = new Store({ library: p.lib, notes: path.join(p.root, 'job.json'), hardware: async () => pc(8000, 20000), free: async () => 50e9 })
+  o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q4_K_M'); assert.match(o.full, /manifest\.json is damaged/); assert.throws(() => p.store.start(o), /damaged/); pass()
+
   // Too little room, a kind of model that cannot run, other places, several files.
   p = fresh({ free: async () => 1e9 })
   o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF'); assert.match(o.full, /takes [\d.]+ GB, and this drive has 1\.0 GB free\. Please free up about 1\.0 GB/); assert.throws(() => p.store.start(o), /free up/); pass()
@@ -266,12 +363,50 @@ process.on('exit', () => fs.rmSync(folder, { recursive: true, force: true, maxRe
   const outside = path.join(folder, 'My Model-Q4_K_M.gguf')
   fs.writeFileSync(outside, model({ seed: 21 }))
   o = await p.store.local(outside); r = await p.store.start(o); assert.ok(r.ok, r.error); assert.ok(fs.existsSync(outside)); assert.equal(p.lib.models.at(-1).sha256, sha(fs.readFileSync(outside))); pass()
+  // A copy that broke off is never continued with another file of the same name.
+  const twin = path.join(folder, 'twin'); fs.mkdirSync(twin)
+  fs.writeFileSync(path.join(twin, 'Same-3B.gguf'), model({ seed: 31 }))
+  fs.writeFileSync(path.join(p.dir, 'Same-3B.gguf.part'), model({ seed: 32 }).subarray(0, 700000))
+  r = await p.store.start(await p.store.local(path.join(twin, 'Same-3B.gguf'))); assert.ok(r.ok, r.error); assert.equal(p.lib.models.at(-1).sha256, sha(model({ seed: 31 }))); pass()
+  // The copy of a model that is already here under another name does not stay behind unseen.
+  fs.writeFileSync(path.join(twin, 'Again-3B.gguf'), model({ seed: 31 }))
+  r = await p.store.start(await p.store.local(path.join(twin, 'Again-3B.gguf'))); assert.match(r.error, /already registered/); assert.ok(!fs.readdirSync(p.dir).some((f) => /^Again/.test(f))); assert.ok(fs.existsSync(path.join(twin, 'Again-3B.gguf'))); pass()
+  // The part for pictures says what it is, whatever its file is called.
+  fs.writeFileSync(path.join(twin, 'g-12b.mmproj-f16.gguf'), model({ seed: 36, arch: 'clip' })); await assert.rejects(p.store.local(path.join(twin, 'g-12b.mmproj-f16.gguf')), /only reads pictures/); pass()
+  // The same for a link without a checksum.
+  blobs.set('/plain/Linked-3B.gguf', model({ seed: 33 }))
+  o = await get(p, 'install https://files.example.org/plain/Linked-3B.gguf')
+  fs.writeFileSync(path.join(p.dir, 'Linked-3B.gguf.part'), model({ seed: 34 }).subarray(0, 700000))
+  r = await p.store.start(o); assert.ok(r.ok, r.error); assert.equal(p.lib.models.at(-1).sha256, sha(model({ seed: 33 }))); pass()
+  // It goes on where it stopped when the same link is asked for again, and after a restart.
+  blobs.set('/plain/Later-3B.gguf', model({ seed: 37 }))
+  const starts = []; { const get = p.store.stream; p.store.stream = function (f, part, at, ...a) { starts.push(at); return get.call(this, f, part, at, ...a) } }
+  { const { net } = finder, was = net.fetch, begin = () => { fs.writeFileSync(path.join(p.dir, 'Later-3B.gguf.part'), model({ seed: 37 }).subarray(0, 700000)) }
+    const link = 'install https://files.example.org/plain/Later-3B.gguf'
+    o = await get(p, link); net.fetch = async () => { throw Error('fetch failed') }; p.store.tries = 1; p.store.pause = 1; r = await p.store.start(o); net.fetch = was
+    assert.equal(r.ok, false); begin(); starts.length = 0
+    r = await p.store.start(await get(p, link)); assert.ok(r.ok, r.error); assert.equal(starts[0], 700000); pass()
+    p.lib.remove(r.id); begin(); starts.length = 0; p.store.offered = null
+    fs.writeFileSync(path.join(p.root, 'job.json'), JSON.stringify({ ...o, again: false })); r = await p.store.resume(); assert.ok(r.ok, r.error); assert.equal(starts[0], 700000); pass() }
+  // A download that ended early.
+  for (const share of [0.3, 0.45]) { fs.writeFileSync(path.join(twin, 'Cut-3B.gguf'), model({ seed: 35 }).subarray(0, share * 1500000)); await assert.rejects(p.store.local(path.join(twin, 'Cut-3B.gguf')), /ended early/); pass() }
   const inside = path.join(p.dir, 'Dropped-3B.gguf')
   fs.writeFileSync(inside, model({ seed: 22 }))
   r = await p.store.start(await p.store.local(inside)); assert.ok(r.ok, r.error); assert.equal(p.lib.models.at(-1).name, 'Dropped-3B.gguf'); pass()
   await assert.rejects(p.store.local(path.join(folder, 'nothing.txt')), /GGUF/); pass()
   const gone = p.lib.models.at(-1).id, count = p.lib.models.length
   p.lib.remove(gone); assert.equal(fs.existsSync(inside), false); assert.equal(library(p.root).models.length, count - 1); pass()
+
+  // A damaged list is set aside, and the models that are still there are added again without a copy.
+  { const q = fresh(), file = path.join(q.dir, 'Here-3B.gguf'), list = path.join(q.dir, 'manifest.json'); fs.mkdirSync(q.dir, { recursive: true }); fs.writeFileSync(file, model({ seed: 31 })); fs.writeFileSync(list, '[{"id":')
+    const lib = library(q.root), store = new Store({ library: lib, hardware: async () => pc(8000, 20000), free: async () => 50e9 }); assert.equal(lib.error, ''); assert.match(lib.lost(), /still in the models folder/); assert.equal(fs.readFileSync(list + '.damaged', 'utf8'), '[{"id":')
+    r = await store.start(await store.local(file)); assert.ok(r.ok, r.error); assert.equal(library(q.root).models[0].name, 'Here-3B.gguf'); assert.equal(lib.lost(), ''); pass()
+    // A list that cannot be used for another reason stays, and that is said before anything is copied.
+    fs.writeFileSync(list, '[{"id":"x"}]'); const bad = new Store({ library: library(q.root), notes: path.join(q.root, 'job.json'), hardware: async () => pc(8000, 20000), free: async () => 50e9 }), offer = await bad.local(outside)
+    fs.writeFileSync(path.join(q.root, 'job.json'), '{"files":[]}'); await assert.rejects(async () => bad.start(offer), /manifest\.json is damaged, so no model can be added/); assert.ok(!fs.readdirSync(q.dir).some((n) => /^My/.test(n)) && fs.readFileSync(list, 'utf8') === '[{"id":"x"}]'); assert.equal(bad.resume(), null); assert.ok(fs.existsSync(path.join(q.root, 'job.json')), 'a waiting download is not forgotten'); pass()
+    // Changing to a model that is there needs neither list.
+    fs.rmSync(list); await library(q.root).register(file); fs.mkdirSync(path.join(q.root, 'data'), { recursive: true }); fs.writeFileSync(path.join(q.root, 'data', 'model-names.json'), 'bad'); const named = library(q.root); assert.ok(named.aliasError)
+    r = await new Store({ library: named, hardware: async () => pc(8000, 20000), free: async () => 50e9 }).start({ ...offer, here: named.models[0].id }); assert.equal(r.id, named.models[0].id); pass() }
 
   // The chat: what a message leads to, with an engine that only pretends.
   const setting = (more = {}) => {
@@ -293,11 +428,17 @@ process.on('exit', () => fs.rmSync(folder, { recursive: true, force: true, maxRe
   await c.settle()
   assert.match(c.notes[0], /is ready\. It writes about 30 words a second/); assert.equal(c.lib.models.length, 1); assert.equal(await c.say('hello'), null); pass()
   assert.equal(await c.say('switch to tiny 7 3b'), null, 'a model that is here goes the normal way'); pass()
+  assert.equal(await c.say('get kimi 99 tickets for the show'), null, 'a name that no model has was about something else'); pass()
+  assert.match((await c.say('install kimi 99')).said, /No model named/); pass()
   a = await c.say('install unsloth/Wide-9B-GGUF and then write a poem'); assert.ok(a.more); await c.settle(); pass()
   c = setting({ answer: false })
   a = await c.say('install https://huggingface.co/unsloth/Tiny-7-3B-GGUF', false)
   assert.equal(c.asked.length, 1); assert.match(c.asked[0][1], /Size: /); assert.match(a.said, /Nothing was downloaded/); assert.equal(c.lib.models.length, 0); pass()
   await c.say('https://huggingface.co/unsloth/Tiny-7-3B-GGUF', true); assert.equal(c.asked.length, 2, 'a bare link is a question'); pass()
+  // The model is here and only its part for pictures is missing: a no to that download says where the model is.
+  c = setting({ answer: false })
+  { const f = path.join(folder, 'Tiny-7-3B-Q4_K_M.gguf'); fs.writeFileSync(f, small); await c.s.calls.bringModel(f); await c.settle() }
+  a = await c.say('install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q4_K_M', false); assert.match(a.said, /Nothing was downloaded\. .*already on this drive.*choose it/); pass()
   // A new model that does not start: the earlier one comes back.
   c = setting({ broken: (n) => n === 2 })
   await c.say('install https://huggingface.co/unsloth/Tiny-7-3B-GGUF'); await c.settle(); c.notes.length = 0

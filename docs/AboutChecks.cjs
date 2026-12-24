@@ -32,6 +32,16 @@ async function run() {
   await tell('I found a bug in the login page', 'project | The user found a bug in the login page')
   check(!/blue|bug/.test(profile('', { file })), 'What others want and single events are left out')
 
+  const mail = 'Hello, my name is Petra Klein and I work at Bauhaus.\nI live in Linz.'
+  for (const s of ['Answer this mail for me: ' + mail, 'Can you check the following?\n' + mail, 'My landlady wrote me: ' + mail, 'Here is the review. ' + mail, 'please summarise this letter\n' + mail]) check(!sentences(s).some((x) => /Petra|Bauhaus|Linz/.test(x)), 'A pasted mail is not about the person: ' + s.slice(0, 30))
+  for (const s of ['Help me answer this email\n' + mail, 'Got this email: ' + mail, 'I got this mail from a customer:\n' + mail, 'Answer the following mail: ' + mail, 'please answer the mail below.\n' + mail, 'A customer writes in his review: ' + mail]) check(!sentences(s).some((x) => /Petra|Bauhaus|Linz/.test(x)), 'A pasted mail in other words is not about the person: ' + s.slice(0, 30))
+  for (const s of ['My boss wrote me yesterday. I work at Siemens as a planner.', 'Read this. I am vegetarian, so no meat recipes.', 'Review this plan. I am a teacher and I need it simple.', 'Here is my application: I am a nurse from Leeds.', 'My sister sent me a recipe, and I am allergic to nuts.', 'Summarize this for me, I am a lawyer', 'This is the text I wrote. My name is Eva.', 'Answer these in German please, I am from Hamburg.']) check(sentences(s).some((x) => /\bI (?:am|work)|Eva/.test(x)), 'What a person says about themselves still counts: ' + s)
+  check(sentences('I am a nurse in Leeds. Answer this mail for me: ' + mail).join() === 'I am a nurse in Leeds.', 'What stands before it still counts')
+  await tell('Dear Sir,\nmy name is Petra Klein.\nI look forward to your answer.', 'name | Petra Klein')
+  check(/Usman/.test(profile('', { file })) && !/Petra/.test(profile('', { file })), 'A longer text never replaces the name that is known')
+  got = await tell('my name is Osman, not Usman', 'name | Osman')
+  check(got.length === 1 && /Osman/.test(profile('', { file })), 'The person can still correct it')
+  undo(got, file)
   got = await tell('dont add em dashes', 'style | Do not add em dashes')
   check(got.length === 1 && /every answer[^]*Do not add em dashes/.test(profile('Write a letter', { file })), 'A style rule said once counts in every chat')
   await tell('again, no em dashes!', 'style | Do not use em dashes', 'b')

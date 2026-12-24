@@ -10,7 +10,8 @@ test('The local time is given in many wordings and languages', () => {
   assert.match(answer('what day is it', at, 'Pacific/Honolulu'), /Tuesday, 22 December/)
 })
 test('Another place gets its own time', () => {
-  for (const [s, want] of [['time in tokyo right now', /In tokyo it is 0?(?:4|16):59/], ['what time is it in Norway', /UTC\+01:00/], ['what time is it in pakistan right now', /UTC\+05:00/], ['what time is it in india', /UTC\+05:30/], ['what is the time in the UK', /UTC\+00:00/], ['what time is it in the us', /New York.*Chicago.*Denver.*Los Angeles/], ['what time is it in islamabad', /no time zone stored under the name islamabad/]]) assert.match(ny(s), want, s)
+  for (const [s, want] of [['time in tokyo right now', /In tokyo it is 0?(?:4|16):59/], ['what time is it in Norway', /UTC\+01:00/], ['what time is it in pakistan right now', /UTC\+05:00/], ['what time is it in india', /UTC\+05:30/], ['what is the time in the UK', /UTC\+00:00/], ['what time is it in the us', /New York.*Chicago.*Denver.*Los Angeles/], ['what time is it in islamabad', /no time zone stored under the name islamabad/],
+    ['what time is it in San Juan?', /Puerto Rico 0?3:59 .*San Juan 0?4:59/], ['what time is it in georgia', /New York 0?2:59 .*Tbilisi 11:59/], ['what time is it in Córdoba', /Madrid 0?8:59 .*Cordoba 0?4:59/], ['time in petersburg now', /no time zone stored under the name petersburg/]]) assert.match(ny(s), want, s)
   assert.match(answer('what time is it in new york', new Date('2026-07-01T12:00:00Z'), 'Asia/Tokyo'), /In new york it is 0?8:00/, 'Summer time counts')
 })
 test('Everything else stays a normal request', () => {

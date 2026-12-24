@@ -183,7 +183,9 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
   if (body.tools?.length) {
     // Apply ONE static exclusion list for noisy/disabled dsh tools so Step 1 stays lean (~2.5-3K tokens)
     // and token 1 stays byte-identical across every step and turn for maximum KV-cache reuse.
+    // A helper has no area and so gets no tools, see areas.cjs. It could only guess while the job waits for it.
     const staticExclude = new Set([
+      'subagent', 'subagent_fork',
       'cua_run_code', 'cua_get_api_reference', 'cua_reset', 'apply_patch',
       'create_goal', 'update_goal', 'get_goal', 'workflow', 'cordis_inspect',
       'present', 'plugin_manager', 'skill', 'list_mcp_resources', 'read_mcp_resource',

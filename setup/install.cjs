@@ -1,7 +1,7 @@
 'use strict'
 // Installs, repairs and updates FinalCommand. install.ps1 starts this file and shows what it reports.
 // Everything comes from its maker's own address, and every file is checked against the list in parts.json.
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), crypto = require('node:crypto'), dns = require('node:dns')
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm'), crypto = require('node:crypto'), dns = require('node:dns'), zlib = require('node:zlib')
 const { spawn } = require('node:child_process')
 const { unzip, untar, wheel, clean, patient, forget, each } = require('./unpack.cjs')
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -22,6 +22,14 @@ async function hashOf(file, kind, into) {
   const h = into || crypto.createHash(kind)
   for await (const c of fs.createReadStream(file, { highWaterMark: 1 << 21 })) h.update(c)
   return h
+}
+// What a whole file looks like: its length and a short sum of its content.
+async function seal(file) {
+  const { size } = await fs.promises.stat(file)
+  if (size < 1 << 22) return [size, zlib.crc32(await fs.promises.readFile(file))]
+  let crc = 0
+  for await (const c of fs.createReadStream(file, { highWaterMark: 1 << 21 })) crc = zlib.crc32(c, crc)
+  return [size, crc]
 }
 const OURS = /^(?:app|docs|setup|scripts)\/[^:]+$/
 class Setup {
@@ -53,12 +61,15 @@ class Setup {
   }
   // A part is complete if it is the wanted version and none of its files is missing or cut short.
   // Antivirus programs like to take single files away, so this looks at each one.
+  // A bad drive or a power cut can also spoil the content and keep the length. Reading everything takes
+  // a while, so an update leaves that out. Older notes hold only the length.
   async whole(p) {
     const h = this.have.parts[p.id]
     if (h?.print !== this.print(p)) return false
     let ok = true
-    await each(Object.entries(h.files), 32, async ([f, size]) => {
-      if (ok && !(await fs.promises.stat(path.join(this.root, p.to, f)).then((s) => s.size === size, () => false))) ok = false
+    await each(Object.entries(h.files), 32, async ([f, want]) => {
+      const file = path.join(this.root, p.to, f), [size, crc] = [].concat(want)
+      if (ok && !(await fs.promises.stat(file).then(async (s) => s.size === size && (this.update || crc === undefined || (await seal(file))[1] === crc), () => false))) ok = false
     })
     return ok
   }
@@ -80,7 +91,7 @@ class Setup {
     await this.undo()
     this.have = this.read()
     fs.mkdirSync(path.join(this.work, 'files'), { recursive: true })
-    this.say({ e: 'step', text: this.have.app ? 'Checking what is already here' : 'Getting ready' })
+    this.say({ e: 'step', text: !this.have.app ? 'Getting ready' : this.update ? 'Checking what is already here' : 'Checking every program file. This can take a few minutes.' })
     // A changed file that is no longer ours has to become the maker's again.
     for (const n of this.have.own || []) if (n.startsWith('runtime/') && !fs.existsSync(path.join(this.source, n))) for (const q of this.parts) if (n.startsWith(q.to + '/')) delete this.have.parts[q.id]
     const todo = []
@@ -100,7 +111,7 @@ class Setup {
     if (this.have.app) await this.swap()
     else {
       this.say({ e: 'step', text: 'Putting everything in place' })
-      this.app()
+      await this.app()
       await this.program()
       this.say({ e: 'step', text: 'Checking that everything works' })
       await this.check()
@@ -240,10 +251,10 @@ class Setup {
   }
   async unpack(p, x) {
     x.phase = 'open'; this.now(); this.tick(true)
-    const home = path.join(this.root, p.to), fresh = path.join(this.work, 'new', p.id), files = {}
+    const home = path.join(this.root, p.to), fresh = path.join(this.work, 'new', p.id), files = {}, twice = new Set()
     await patient(() => fs.promises.rm(fresh, { recursive: true, force: true }))
     forget()
-    const add = (list) => { for (const [f, size] of list) files[path.relative(fresh, f).replace(/\\/g, '/')] = size }
+    const add = (list) => { for (const [f, whole] of list) { const n = path.relative(fresh, f).replace(/\\/g, '/'); if (n in files) twice.add(n); files[n] = whole } }
     // Small packages can be opened side by side, large ones one after the other.
     await each(p.files, 6, async (f) => {
       const from = this.where(f), dir = path.join(fresh, f.to || '.')
@@ -256,7 +267,7 @@ class Setup {
           const to = path.join(fresh, clean(f.as))
           await fs.promises.mkdir(path.dirname(to), { recursive: true })
           await patient(() => fs.promises.copyFile(from, to))
-          add([[to, f.size]])
+          add([[to, await seal(to)]])
         }
       } catch (e) {
         // A package that passed its check but cannot be read would fail for ever if it stayed.
@@ -270,17 +281,19 @@ class Setup {
       }
       this.opened += f.size; this.tick()
     })
-    for (const [n, text] of Object.entries(p.write || {})) { fs.writeFileSync(path.join(fresh, n), text); files[n] = Buffer.byteLength(text) }
-    if (p.done) { fs.writeFileSync(path.join(fresh, p.done), ''); files[p.done] = 0 }
+    // Two packages brought the same file. Only the drive knows which one came last.
+    for (const n of twice) files[n] = await seal(path.join(fresh, n))
+    for (const [n, text] of Object.entries(p.write || {})) { fs.writeFileSync(path.join(fresh, n), text); files[n] = await seal(path.join(fresh, n)) }
+    if (p.done) { fs.writeFileSync(path.join(fresh, p.done), ''); files[p.done] = [0, 0] }
     if (p.brand) {
       const from = path.join(fresh, p.brand), to = path.join(fresh, p.check)
       require('./brand.cjs').brand(from, to, path.join(this.source, 'app', 'mark.ico'), 'FinalCommand', '1.0.0')
-      fs.rmSync(from); delete files[p.brand]; files[p.check] = fs.statSync(to).size
+      fs.rmSync(from); delete files[p.brand]; files[p.check] = await seal(to)
     }
     if (!(p.check in files)) throw new Problem(`${p.name} arrived without its main file.`, 'Try again. If it stays like this, the setup needs an update.')
     // An update only gets everything ready here. All parts change places together at the end.
     if (this.have.app) {
-      for (const n of this.over(p.to, fresh)) files[n] = fs.statSync(path.join(fresh, n)).size
+      for (const n of this.over(p.to, fresh)) files[n] = await seal(path.join(fresh, n))
       this.prepared.push({ p, files })
       x.phase = 'done'; x.got = x.total; this.line = ''; this.now(); this.tick(true)
       return
@@ -298,7 +311,7 @@ class Setup {
       await patient(() => fs.promises.rm(old, { recursive: true, force: true })).catch(() => {})
     }
     // Our own changes lie over the makers' files. They have their own sizes.
-    for (const n of this.over(p.to)) files[n] = fs.statSync(path.join(home, n)).size
+    for (const n of this.over(p.to)) files[n] = await seal(path.join(home, n))
     this.have.parts[p.id] = { print: this.print(p), files }
     this.write()
     for (const f of p.files) if (!this.shared(f, p)) fs.rmSync(this.where(f), { force: true })
@@ -357,7 +370,7 @@ class Setup {
         else if (u.copy) fs.copyFileSync(u.copy, at(u.to))
       }
       for (const { p, files } of this.prepared) this.have.parts[p.id] = { print: this.print(p), files }
-      for (const n of list) for (const q of this.parts) if (n.startsWith(q.to + '/') && this.have.parts[q.id]) this.have.parts[q.id].files[n.slice(q.to.length + 1)] = fs.statSync(at(n)).size
+      for (const n of list) for (const q of this.parts) if (n.startsWith(q.to + '/') && this.have.parts[q.id]) this.have.parts[q.id].files[n.slice(q.to.length + 1)] = await seal(at(n))
       this.have.own = list
       await this.program()
       this.say({ e: 'step', text: 'Checking that everything works' })
@@ -398,14 +411,14 @@ class Setup {
     if (list.some((n) => /^(?:data|workspace|models|logs|exports|backups)\//.test(n))) throw new Problem('The package of the app holds folders that belong to you.', 'Nothing was changed. Please report this.')
   }
   // The app itself. Chats, projects, models and settings lie in other folders and are never touched.
-  app() {
+  async app() {
     const list = this.under(this.source)
     this.mine(list)
     for (const n of list) {
       const to = path.join(this.root, n)
       fs.mkdirSync(path.dirname(to), { recursive: true })
       fs.copyFileSync(path.join(this.source, n), to)
-      for (const q of this.parts) if (n.startsWith(q.to + '/') && this.have.parts[q.id]) this.have.parts[q.id].files[n.slice(q.to.length + 1)] = fs.statSync(to).size
+      for (const q of this.parts) if (n.startsWith(q.to + '/') && this.have.parts[q.id]) this.have.parts[q.id].files[n.slice(q.to.length + 1)] = await seal(to)
     }
     const kept = new Set(list)
     for (const n of this.have.own || []) if (!kept.has(n) && OURS.test(n) && !n.includes('..')) fs.rmSync(path.join(this.root, n), { force: true })

@@ -66,6 +66,29 @@ print(json.dumps(dict(bold=s["B3"].font.b,like=s["B5"].number_format,fill=s["B5"
   await no('first.xlsx', { content: '# Something else\n\nA new text.' }, /most of the file would be lost|another text/); await no('first.xlsx', { content: text + '\n[sheet New]\nrow 1: a | b\n' }, /no sheet New/)
   const formula = await edit('first.xlsx', 'Walls | 300000', 'Walls | =100*3'); ok(cells('first.xlsx', 'Works')[1][1] === '=100*3' && /Walls \| 300/.test(formula.after), formula.note)
 }
+// Values the way people type them, article numbers, and the results of formulas in every kind of workbook.
+async function typed() {
+  py(`import openpyxl, datetime, zipfile
+w=openpyxl.Workbook(); s=w.active; s.title="Parts"
+for r in (["No","Name","Price","Since"],["20417","Bolt",12,datetime.date(2026,2,1)],["20418","Nut",7.5,datetime.date(2026,2,2)],["n/a","Free",1,None],["Total",None,"=SUM(C2:C4)",None]): s.append(r)
+for r in (2,3): s.cell(r,4).number_format="yyyy-mm-dd"
+w.save("parts.xlsx")
+a=zipfile.ZipFile("parts.xlsx"); b=zipfile.ZipFile("parts.xlsm","w",zipfile.ZIP_DEFLATED)
+for n in a.namelist(): b.writestr(n,a.read(n).replace(b"spreadsheetml.sheet.main+xml",b"@").replace(b"application/vnd.openxmlformats-officedocument.@",b"application/vnd.ms-excel.sheet.macroEnabled.main+xml"))
+b.close()`)
+  const bolt = await line('parts.xlsx', 'Parts', '20417'), nut = await line('parts.xlsx', 'Parts', '20418')
+  for (const price of ['12,50', '1.237,50 €', '1 237,50', '-3,5 %', '1.237 €', '100 EUR']) await no('parts.xlsx', { old: bolt, new: bolt.replace('| 12 |', `| ${price} |`) }, /C2[^]*plain number[^]*1237\.5/)
+  for (const day of ['06.02.2026', '2/6/2026', '6 February 2026', 'Feb 6, 2026', '2026-2-6']) await no('parts.xlsx', { old: bolt, new: bolt.replace(/2026-02-01\S*(?: 00:00:00)?/, day) }, /D2[^]*2026-03-05/)
+  await edit('parts.xlsx', bolt, bolt.replace('| 12 |', '| 1,250.50 € |')); is(cells('parts.xlsx', 'Parts')[1][2], 1250.5); await edit('parts.xlsx', nut, nut.replace('| 7.5 |', '| open |')); is(cells('parts.xlsx', 'Parts')[2][2], 'open', 'a word in a column of numbers is wanted')
+  await edit('parts.xlsx', await line('parts.xlsx', 'Parts', '20418'), (await line('parts.xlsx', 'Parts', '20418')) + '\n20420 | Washer | 2 | 2026-02-03'); is(cells('parts.xlsx', 'Parts')[3].slice(0, 3), ['20420', 'Washer', 2], 'an article number stays text')
+  // A post code or a long number would lose digits as a number, so it stays as it was typed.
+  for (const code of ['01067', '1234567890123456', '+4917012345']) { await edit('parts.xlsx', '| Washer | 2 |', `| Washer | ${code} |`); is(cells('parts.xlsx', 'Parts')[3][2], code); for (const [a, b] of [[code, 'x'], ['x', 2]]) await edit('parts.xlsx', `| Washer | ${a} |`, `| Washer | ${b} |`) }
+  const free = await line('parts.xlsx', 'Parts', 'n/a'); await edit('parts.xlsx', free, free + '\n5 | Gift | 3'); is(cells('parts.xlsx', 'Parts')[5][0], 5, 'beside a word a number stays a number')
+  // A workbook with macros keeps its results. One that is too large says that they are missing.
+  const shown = () => JSON.parse(py('import openpyxl,json; print(json.dumps(openpyxl.load_workbook("parts.xlsm",data_only=True)["Parts"]["C5"].value))'))
+  const m = await edit('parts.xlsm', 'Bolt', 'Bolts'); is(shown(), 20.5); ok(!/Excel works them out/.test(m.note), m.note); ok(/macroEnabled/.test(py('import zipfile; print(zipfile.ZipFile("parts.xlsm").read("[Content_Types].xml").decode())')))
+  py('import zipfile, os; z=zipfile.ZipFile("parts.xlsm","a"); z.writestr("xl/media/big.bin",os.urandom(21000000)); z.close()'); ok(/results of its formulas are missing until Excel opens it/.test((await edit('parts.xlsm', 'Bolts', 'Bolt')).note))
+}
 // A sum over the rows above is a total, whatever it is called. Without one the note still comes.
 function totals() {
   py(`import openpyxl
@@ -75,6 +98,13 @@ for name,last in (("all",["All","=SUM(B2:B4)"]),("without",None),("beside",None)
     w.save(name+".xlsx")`)
   const { grids } = require('../app/defects.cjs'), { lacking } = require('../app/sheet-sums.cjs'), of = (f) => lacking(grids(at(f))[0].rows, 'any')
   ok(!of('all.xlsx'), 'All is a total'); ok(of('without.xlsx')?.row === 5, 'one is missing'); ok(of('beside.xlsx'), 'a sum of another column is no total')
+}
+// Words beside a photo in a cell leave the photo where it is.
+async function photo() {
+  py(`import docx
+from PIL import Image
+Image.new("RGB",(20,20),"red").save("p.png"); d=docx.Document(); t=d.add_table(1,2); t.cell(0,0).paragraphs[0].add_run().add_picture("p.png"); t.cell(0,1).text="Anna"; d.save("photo.docx")`)
+  const r = await edit('photo.docx', '| Anna', 'Portrait | Anna Berg'); ok(/Portrait \| Anna Berg/.test(r.after), r.after); is(JSON.parse(py('import docx,json; d=docx.Document("photo.docx"); print(json.dumps([len(d.inline_shapes),d.tables[0].cell(0,0).text]))')), [1, 'Portrait'])
 }
 async function words() {
   py(`import docx
@@ -111,7 +141,7 @@ function rules() {
   } finally { if (key === undefined) delete process.env.FINALCOMMAND_KEY; else process.env.FINALCOMMAND_KEY = key }
 }
 ;(async () => {
-  try { rules(); totals(); const all = await Promise.allSettled([sheets(), words(), slides()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
+  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), photo(), words(), slides()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
   console.log(`Office edits: ${checks} checks ${process.exitCode ? 'done, with faults' : 'passed'}.`)
   process.exit(process.exitCode || 0)
 })().catch((e) => { console.error(e); process.exit(1) })

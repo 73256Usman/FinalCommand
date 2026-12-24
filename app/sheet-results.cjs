@@ -64,32 +64,37 @@ function sheets(list) {
   const goes = new Map([...get('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b[^>]*>/g)].map((m) => [/\bId="([^"]*)"/.exec(m[0])?.[1], /\bTarget="\/?(?:xl\/)?([^"]*)"/.exec(m[0])?.[1]]))
   return new Map([...get('xl/workbook.xml').matchAll(/<sheet\b[^>]*>/g)].map((m) => [/\bname="([^"]*)"/.exec(m[0])?.[1], 'xl/' + goes.get(/\br:id="([^"]*)"/.exec(m[0])?.[1])]))
 }
-function open(file) {
+function open(file, limit = LIMIT) {
   try {
     const info = fs.statSync(file)
-    if (!/\.xlsx$/i.test(file) || !info.isFile() || info.size > LIMIT) return null
+    if (!/\.xls[xm]$/i.test(file) || !info.isFile() || info.size > limit) return null
     const list = entries(fs.readFileSync(file))
     const bare = list?.some((e) => SHEET.test(e.name) && [...text(e).matchAll(CELL)].some((m) => empty(m[2])))
     return bare ? { list, at: info.mtimeMs, size: info.size } : null
   } catch { return null }
 }
-function calculate(from, to, signal) {
+function calculate(from, to, signal, time) {
   return new Promise((resolve) => {
     const node = path.join(__dirname, '../runtime/harness/node.exe')
-    execFile(fs.existsSync(node) ? node : process.execPath, [__filename, from, to], { windowsHide: true, timeout: 25000, signal }, (e) => resolve(!e && fs.existsSync(to)))
+    execFile(fs.existsSync(node) ? node : process.execPath, [__filename, from, to, time - 5000], { windowsHide: true, timeout: time, signal }, (e) => resolve(!e && fs.existsSync(to)))
   })
 }
 const seen = new Map()
 // Works out one workbook. Says how many results were put in.
-async function fill(file, signal) {
-  const was = open(file)
+async function fill(file, signal, { limit = LIMIT, time = 25000 } = {}) {
+  const was = open(file, limit)
   if (!was || seen.get(file) === was.at) return 0
   seen.set(file, was.at)
   if (seen.size > 200) seen.delete(seen.keys().next().value)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-sheet-'))
   try {
-    fs.copyFileSync(file, path.join(dir, 'in.xlsx'))
-    if (!(await calculate(path.join(dir, 'in.xlsx'), path.join(dir, 'out.xlsx'), signal))) return 0
+    if (/m$/i.test(file)) {
+      // The calculation only takes a workbook that does not call itself one with macros.
+      const plain = entries(fs.readFileSync(file)), kinds = plain.find((e) => e.name === '[Content_Types].xml')
+      put(kinds, text(kinds).replace('application/vnd.ms-excel.sheet.macroEnabled.main+xml', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'))
+      fs.writeFileSync(path.join(dir, 'in.xlsx'), pack(plain))
+    } else fs.copyFileSync(file, path.join(dir, 'in.xlsx'))
+    if (!(await calculate(path.join(dir, 'in.xlsx'), path.join(dir, 'out.xlsx'), signal, time))) return 0
     const done = entries(fs.readFileSync(path.join(dir, 'out.xlsx'))), there = sheets(done)
     let count = 0
     for (const [name, part] of sheets(was.list)) {
@@ -152,13 +157,15 @@ function worked(file) {
     return list.slice(-10).join(', ')
   } catch { return '' }
 }
-module.exports = { fill, settle, table, worked }
+// Whether formulas stand there without their results.
+const lacks = (file) => !!open(file, Infinity)
+module.exports = { fill, lacks, settle, table, worked }
 
 if (require.main === module) {
   const kit = path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js')
   import(require('node:url').pathToFileURL(kit).href)
     .then(async (k) => {
-      const c = await k.createConverter({ timeoutMs: 20000 })
+      const c = await k.createConverter({ timeoutMs: Number(process.argv[4]) || 20000 })
       await c.recalculate({ inputPath: process.argv[2], outputPath: process.argv[3], format: 'xlsx' })
       await c.dispose()
       process.exit(0)

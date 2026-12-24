@@ -124,6 +124,25 @@ async function run() {
   const roomy = [{ role: 'user', content: 'q' }, { role: 'assistant', content: '' }, { role: 'tool', content: file }]
   await squeeze(roomy, { over: 300, tokens: async (t) => t.length / 5, spill: () => 'x' })
   check(file.length - roomy[2].content.length >= 1500, 'Space is measured on the text itself')
+  // The one line that matters in the middle of a long log. Its place in the cut piece is no line number of anything.
+  const { plain } = require('../app/plain-results.cjs')
+  const logged = Array.from({ length: 160 }, (_, i) => `${50001 + i}: 2026-03-01T10:00:00Z sshd[${1000 + i}]: ` + (i === 78 ? 'Accepted password for "root" from C:\\temp\\new' : 'Failed password for admin from 192.0.2.7')), hit = logged[78]
+  const bared = logged.map((l) => l.replace(/^\d+: /, ''))
+  const squeezed = async (content, over = 1600) => {
+    const ms = [{ role: 'user', content: 'who got in?' }, { role: 'assistant', content: '' }, { role: 'tool', content }]
+    await squeeze(ms, { over, spill: () => 'C:\\temp\\new\\o.txt', digest: (l, title) => important(l, { about: 'q', title, ask: async ({ user: u }) => /^(\d+): .*Accepted/m.exec(u)?.[1] || 'none' }) })
+    return ms[2].content
+  }
+  const noted2 = 'word for word:\n'
+  check((await squeezed(bared.join('\n'))).includes(noted2 + bared[78] + '\nThe complete'), 'A line kept from a long output gets no number that looks like a line of the log')
+  check((await squeezed(logged.join('\n'))).includes(noted2 + hit + '\n'), 'A number that the output itself holds stays')
+  const ran = JSON.stringify({ exitCode: 0, stdout: logged.join('\r\n') + '\r\n', stderr: '', timedOut: false, durationMs: 9 }), shownRun = plain(await squeezed(ran))
+  check(shownRun.includes(noted2 + hit + '\nThe complete output is in C:\\temp\\new\\o.txt.]\n'), 'The line that matters in the output of a script stays too')
+  check(shownRun.split('\n').filter((l) => /sshd/.test(l)).every((l) => logged.includes(l)), 'No line of it is cut in two')
+  const folders = await squeezed(JSON.stringify({ exitCode: 0, stdout: bared.map((l, i) => l + ` in C:\\new\\${i}\\`).join('\n'), stderr: '' }))
+  check(plain(folders).includes(noted2 + bared[78] + ' in C:\\new\\78\\\nThe complete'), 'Also when the lines end with a backslash')
+  const table = JSON.stringify({ columns: ['host', 'what'], rowCount: 160, rows: bared.map((what, i) => ({ host: 'pc-' + i, what })) })
+  check((await squeezed(table)).includes(noted2 + JSON.stringify({ host: 'pc-78', what: bared[78] })), 'And the row that matters in the result of a query')
   const { neverOpened } = require('../app/job-notes.cjs')
   const noted = 'Listed but not read yet: visits/9.md | visits/10.md\nThese steps belong to the request that begins with: "q"'
   check(neverOpened([{ role: 'assistant', content: noted }, { role: 'assistant', tool_calls: [{ function: { name: 'read', arguments: JSON.stringify({ file_path: 'C:\\w\\visits\\9.md' }) } }] }]).join() === 'visits/10.md', 'A listed file that was never opened is known at the end')
@@ -132,7 +151,7 @@ async function run() {
 
   // A message that is longer than the context.
   process.env.DSH_HOME = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'fc-long-'))
-  const { shorten, cached } = require('../app/long-request.cjs')
+  const { shorten, cached, MARK } = require('../app/long-request.cjs')
   const book = 'Do all tasks.\n' + filler(1500, 2) + '\nTask FACT 7: write seven.json with the code KX-44.\n' + filler(1500, 4) + '\nThat is all. Begin.'
   let asked = 0
   const reader = async ({ user: u }) => (asked++, u.split('<part>')[1].split('\n').filter((l) => /FACT/.test(l)).map((l) => '- Task: ' + l).join('\n') || 'nothing')
@@ -141,9 +160,48 @@ async function run() {
   const where = /The complete text is in (.+?\.txt) \(/.exec(small8)[1]
   const [, x, y] = /Lines (\d+)-(\d+):\n- Task/.exec(small8)
   check(fs.readFileSync(where, 'utf8').split('\n').slice(x - 1, y).some((l) => l.includes('KX-44')) && fs.readFileSync(where, 'utf8') === book, 'The complete text and the right lines are on disk')
-  const before = asked
+  const before = asked, aged = new Date(Date.now() - 40 * 864e5)
+  fs.utimesSync(where, aged, aged)
   check((await shorten(book, { capacity: 8192, ask: reader })) === small8 && asked === before && cached(book, 8192) === small8, 'It is read only once')
+  require('../app/local-tools.cjs').tidyKept()
+  check(fs.existsSync(where), 'A long message that is still in use is not cleared')
   check((await shorten('Short', { capacity: 8192, ask: reader })) === 'Short', 'Ordinary messages stay as they are')
+  // Lines of a log say nothing when they are retold, and retelling 2,500 of them took two minutes.
+  const log = Array.from({ length: 2500 }, (_, i) => `2026-12-20T08:${String(i % 60).padStart(2, '0')}:11Z mail INFO request ${i} took ${i % 90} ms`), was = asked
+  log[1200] = '2026-12-20T08:00:11Z auth WARN account svc-backup signed in from 203.0.113.77'
+  const seen = await shorten('Our mail is slow.\n' + log.join('\n') + '\n\nWhich request took longest?', { capacity: 8192, ask: reader, script: true })
+  const alone = /They stand alone in (.+?\.txt)/.exec(seen)?.[1]
+  check(asked === was && seen.length < 6000 && seen.startsWith(MARK) && seen.includes('Our mail is slow.') && seen.includes('Which request took longest?') && seen.includes(log[0]) && seen.includes(log.at(-1)) && !seen.includes(log[1100]), 'A pasted log is shown by its two ends and the whole question, at once')
+  check(seen.includes('1201: ' + log[1200]) && seen.split('\n').length < 45, 'A line that is unlike all others is shown with its number')
+  check(alone && fs.readFileSync(alone, 'utf8').trim().split('\n').length === 2500 && fs.readFileSync(/The complete text is in (.+?) \(\d+ lines\)/.exec(seen)[1], 'utf8').includes('Our mail is slow.'), 'The lines stand alone in a file, and the whole message in another')
+  check((await shorten(log.join('\n') + '\n\nWhich one took longest?', { capacity: 8192, ask: reader })) && asked > was, 'Without tools the model still gets a list')
+  const people = Array.from({ length: 900 }, (_, i) => `${i};${['Ada', 'Ben', 'Cem', 'Dia', 'Eva'][i % 5]}${'abcdefghij'[i % 10]}${'klmnopqrst'[Math.floor(i / 10) % 10]}${'uvwxyzabcd'[Math.floor(i / 100)]};${i * 7};2026-01-01;${i % 50}`)
+  check(!/unlike/.test(await shorten(people.join('\n') + '\n\nWho is the oldest?', { capacity: 8192, ask: reader, script: true })), 'In a table every line is its own, so none is named')
+  // A list of changes, a chat and code look a little like a log. Nothing of them may get lost.
+  const words = 'red blue green pear apple plum north south east west old new small large first last'.split(' '), pick = (i, k) => words[(i * k + (i >> 3)) % words.length]
+  for (const [what, text] of Object.entries({
+    changes: 'Please make these changes in prices.csv\n' + Array.from({ length: 150 }, (_, i) => `${i + 1}. Set the price of ${pick(i, 3)} ${pick(i, 5)} ${pick(i, 7)} from ${i}.50 to ${i + 1}.75, and the stock to ${i * 3} FACT`).join('\n'),
+    chat: 'Summarise this chat.\n' + Array.from({ length: 190 }, (_, i) => `[20.12.26, 14:${String(i % 60).padStart(2, '0')}] ${['Anna', 'Ben'][i % 2]}: ${pick(i, 3)} ${pick(i, 5)} ${pick(i, 7)} ${pick(i, 11)} ${pick(i, 13)} FACT ${i}`).join('\n'),
+    code: 'What does this program do?\n' + Array.from({ length: 640 }, (_, i) => `\t${'\t'.repeat(i % 3)}const ${pick(i, 3)}_${pick(i, 5)}${i} = ${pick(i, 7)}(${pick(i, 11)}, "${pick(i, 13)}") // FACT`).join('\n'),
+  })) { const now = asked, short = await shorten(text, { capacity: 8192, ask: reader, script: true }); check(asked > now && !/They stand alone/.test(short), `${what}: read in full and not taken for a log`) }
+  // The start of a program is unlike the rest as well, and it is shown anyway. So it takes no place from the line that matters.
+  const { unlike, excerpt } = require('../app/long-request.cjs'), room = process.env.DSH_HOME, put = (name, rows) => { const f = require('node:path').join(room, name); fs.writeFileSync(f, rows.join('\n') + '\n'); return f }, requests = (n) => Array.from({ length: n }, (_, i) => `2026-12-20T08:${String(i % 60).padStart(2, '0')}:11Z mail INFO request ${i} took ${i % 90} ms`)
+  const begins = words.slice(0, 14).map((w, i) => `2026-12-20T08:00:0${i % 10}Z boot INFO loaded the ${w} part in ${i} ms`), attack = '2026-12-20T08:00:11Z auth WARN account svc-backup signed in from 203.0.113.77', all = [...begins, ...requests(2500), attack, ...requests(2500)]
+  const busy = put("busy.log", all), part = excerpt(busy, all.slice(0, 550).map((text, i) => ({ number: i + 1, text })))
+  check(part.some((l) => l.number === 2515 && l.text === attack) && part.length < 90, "The line that matters is shown behind a long start: " + part.length)
+  check(unlike(busy).includes('Line 2515: ' + attack), 'Also after a search that found nothing')
+  const again2 = [...all, ...begins, ...requests(900)]; check(unlike(put('twice.log', again2)).includes(attack), 'Also when the program was started twice')
+  // A damaged log and one endless word must not stop the app.
+  const t0 = Date.now(), odds = put('zeros.log', [...requests(3000), '\0'.repeat(400000), ...requests(3000), '2026-12-20T08:00:11Z mail INFO body ' + 'A'.repeat(300000)]); unlike(odds)
+  check(Date.now() - t0 < 2500, 'Endless words are passed over quickly: ' + (Date.now() - t0) + ' ms')
+  const long = '2026-12-20T08:00:11Z proc WARN powershell.exe -enc ' + 'QUJD'.repeat(200); check(/\(cut, this line has \d+ characters\)/.test(unlike(put('cut.log', [...requests(900), long, ...requests(900)]))), 'A line that is cut says so')
+  check(excerpt(put('large.log', ['x'.repeat(11e6)]), requests(550).map((text, i) => ({ number: i + 1, text }))) === undefined, 'A file that is too large to look through is shown as before')
+  const jobs = 'Please carry these out.\n' + Array.from({ length: 900 }, (_, i) => `${i + 1}. FACT Write file_${i}.txt with the word number ${i * 3} in it.`).join('\n'), now = asked
+  // A sentence between two tables belongs to the question, and Chat has no tools to open a file.
+  const bonn = 'Und das sind die Mitglieder aus Bonn. Kinder unter 14 bekommen keinen Brief.', club = (n) => Array.from({ length: n }, (_, i) => `${i};${pick(i, 3)};${pick(i, 5)};${i % 60}`).join('\n'), letters = 'Mitglieder aus Ulm:\n' + club(500) + '\n\n' + bonn + '\n\n' + club(500) + '\n\nWie viele Briefe brauche ich?'
+  const said = await shorten(letters, { capacity: 8192, ask: reader, script: true }); check(/They stand alone/.test(said) && said.includes(bonn), 'A sentence between two tables stays')
+  const once = asked; check(!/They stand alone/.test(await shorten(letters, { capacity: 8192, ask: reader })) && asked > once, 'The short form for tools is not used in Chat')
+  check((await shorten(jobs, { capacity: 8192, ask: reader, script: true })).includes('- Task: ') && asked > now, 'A long list of tasks is read in full, whatever it looks like')
   fs.rmSync(process.env.DSH_HOME, { recursive: true })
   delete process.env.DSH_HOME
   const stop = Object.assign(Error('stop'), { name: 'AbortError' })

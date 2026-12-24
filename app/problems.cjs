@@ -20,7 +20,7 @@ function names() {
   try { user = os.userInfo().username } catch {}
   const all = [user, path.basename(os.homedir()), os.hostname(), process.env.USERNAME, process.env.COMPUTERNAME, process.env.USERDOMAIN].filter(Boolean)
   // "anna.berg" also stands for "Anna Berg" and for each half.
-  return [...new Set(all.flatMap((n) => [n, ...n.split(/[\s._()@-]+/)]))].filter((n) => n.length > 2 && !COMMON.test(n)).sort((a, b) => b.length - a.length)
+  return [...new Set(all.flatMap((n) => [n, ...n.split(/[\s._()@'’-]+/)]))].filter((n) => n.length > 2 && !COMMON.test(n)).sort((a, b) => b.length - a.length)
 }
 // Words between quotes can come from a file or a chat. Only the names a program error is about may stay.
 const quoted = (t) => t.replace(/(\b(?:reading|setting|property|identifier|token|code:|type|argument is) )?(["'`])((?:(?!\2)[^\n\\]|\\.){1,})\2/g, (all, lead, q, inside) => (lead && /^[A-Za-z_$][\w$]{0,30}$/.test(inside) ? all : (lead || '') + q + '…' + q))
@@ -29,10 +29,12 @@ function clean(text, root = path.resolve(__dirname, '..')) {
   // Our own files are named from the app folder on, so that the place of an error stays readable.
   const own = plain(root).replace(/\\\\|\//g, '[\\\\/]+')
   t = t.replace(new RegExp(own + '[\\\\/]+((?:app|setup|docs|runtime)[\\\\/][\\w@.\\\\/-]+)', 'gi'), (_, p) => '\u0001' + p.replace(/\\+/g, '/') + '\u0001')
+  // A name can hold an apostrophe, so a path in quotes goes as a whole first, up to the quote that ends it. Text may follow behind it.
+  t = t.replace(/(["'`])(?:[a-z]:[\\/]|\\\\)[^\n]*?\1(?=\s+->|[ ,.;:)]*$)/gim, '$1…$1').replace(/(["'`])(?:[a-z]:[\\/]|\\\\)[^\n]*?\1(?![\p{L}\d])/giu, '$1…$1')
   t = quoted(t)
   t = t.replace(/\b[a-z][a-z\d+.-]{1,12}:\/\/[^\s"'<>)]+/gi, '<link>').replace(/[^\s@<>"'(]+@[^\s@<>"')]+\.[a-z]{2,}/gi, '<address>')
   // A folder can hold spaces, so everything up to the end of the line or the place in the file goes.
-  t = t.replace(/(?:\b[a-z]:[\\/]|\\\\[\w?.])[^\n"'`<>|\u0001]*?(?=(?::\d+){1,2}\)?(?:\s|$)|["'`<>|\u0001\n]|$)/gi, '<path>')
+  t = t.replace(/(?:\b[a-z]:[\\/]|\\\\[\w?.])(?:[^\n"'`<>|\u0001]|(?<=[\p{L}\d])'(?=[\p{L}\d]))*?(?=(?::\d+){1,2}\)?(?:\s|$)|["`<>|\u0001\n]|(?<![\p{L}\d])'|'(?![\p{L}\d])|$)/giu, '<path>')
   t = t.replace(/(?<![\w<./])\/(?:home|Users|mnt|media|tmp|var)\/[^\n"'`]*/g, '<path>')
   t = t.replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b(?!\.)/g, '<address>').replace(/\b(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{24,}\b/gi, '<key>').replace(/\b(?:sk|ghp|gho|hf|xox[a-z])[-_][\w-]{8,}/gi, '<key>')
   for (const n of names()) t = t.replace(new RegExp('(?<![\\p{L}\\d])' + plain(n) + '(?![\\p{L}\\d])', 'giu'), '<name>')

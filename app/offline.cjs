@@ -23,6 +23,8 @@ async function offline(look = knock) {
   last = { at: Date.now(), off }
   return off
 }
+// A stopped program of this PC or the home network needs no internet.
+const near = (s) => { const { links, local } = require('./web-way.cjs'); return links(s).some((u) => local(u) || !/[.:]/.test(u.hostname)) }
 const text = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
 // Adds the finding to the web steps of this request that failed. Says whether the PC is offline.
 async function tell(messages, turn, look) {
@@ -30,8 +32,8 @@ async function tell(messages, turn, look) {
   const start = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))), names = new Map()
   const failed = []
   for (const m of messages.slice(start + 1)) {
-    for (const c of m.tool_calls || []) names.set(c.id, c.function?.name)
-    if (m.role === 'tool' && WEB.test(names.get(m.tool_call_id) || '') && text(m).length < 1500 && LOST.test(text(m))) failed.push(m)
+    for (const c of m.tool_calls || []) names.set(c.id, c.function)
+    if (m.role === 'tool' && WEB.test(names.get(m.tool_call_id)?.name || '') && text(m).length < 1500 && LOST.test(text(m)) && !near(text(m) + ' ' + (names.get(m.tool_call_id).arguments || ''))) failed.push(m)
   }
   if (!failed.length) return false
   // A step after the last look may have worked again.

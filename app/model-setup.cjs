@@ -165,6 +165,8 @@ function create({ engine, library, options, data, hardware, busy, change, refres
       o = await store.offer(want)
     } catch (e) {
       if (signal?.aborted) throw e
+      // No model has this name and there is more in the message, so it was about something else.
+      if (e.unknown && want.wider) return empty()
       return { said: e instanceof finder.Problem ? e.message : 'The model could not be looked up. Please check the internet connection and try again.' }
     }
     if (o.choices) return { said: 'I found no model with exactly this name. These come close:\n\n' + o.choices.map((c) => `* ${c.name} ([${c.repo}](https://huggingface.co/${c.repo}))`).join('\n') + '\n\nWhich one shall I install?' }
@@ -172,7 +174,7 @@ function create({ engine, library, options, data, hardware, busy, change, refres
     // Only a bare link or another model than the one named is a question with full access. The rest was an order.
     if (!full || want.bare || o.other) {
       const q = question(o)
-      if (!(await confirm(q.title, q.body, q.action, signal))) return { said: 'Nothing was downloaded.' }
+      if (!(await confirm(q.title, q.body, q.action, signal))) return { said: 'Nothing was downloaded.' + (o.here && o.eyes ? ` ${o.name} is already on this drive, and you can choose it beside the message box.` : '') }
       if (signal?.aborted || store.working) return { said: 'The request ended before it started. Nothing was downloaded.' }
     }
     return { said: begin(o), more: want.more && library.list().some((r) => r.installed), name: o.name }
@@ -182,7 +184,7 @@ function create({ engine, library, options, data, hardware, busy, change, refres
     if (store.working) return { said: progress(store.state) + ' I can answer as soon as it is ready.' }
     return { said: 'There is no AI model on this PC yet. Say "install the best model for my PC", name one, or paste a link to it. I choose the version that fits, download it and set it up.' }
   }
-  const view = (o) => ({ id: o.id, name: o.name, about: o.about, size: finder.gb(o.total), from: o.from + (o.repo ? ', ' + o.repo.split('/')[0] : ''), page: o.page, file: o.files[0].as + (o.files.length > 1 ? ` and ${o.files.length - 1} more` : ''), fit: o.fit, note: o.note, checked: o.checked, eyes: !!o.eyes, here: !!o.here, full: o.full || '', quick: o.place === 'card' })
+  const view = (o) => ({ id: o.id, name: o.name, about: o.about, size: finder.gb(o.total), from: o.from + (o.repo ? ', ' + o.repo.split('/')[0] : ''), page: o.page, file: o.files[0].as + (o.files.length > 1 ? ` and ${o.files.length - 1} more` : ''), fit: o.fit, note: o.note, checked: o.checked, eyes: !!o.eyes, here: !!o.here && !o.eyes, full: o.full || '', quick: o.place === 'card' })
   // What the windows call. They only ever get an id back, never an address to load from.
   const calls = {
     suggestModels: async () => {

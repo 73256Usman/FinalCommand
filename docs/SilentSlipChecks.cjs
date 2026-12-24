@@ -16,6 +16,17 @@ const pass = (name) => console.log('PASS ' + name)
 const put = (name, value) => { const f = path.join(work, name); fs.writeFileSync(f, value); return f }
 const said = async (code) => { const r = await runPython({ code, cwd: work, timeoutMs: 60000 }); assert.equal(r.exitCode, 0, r.stderr); return r.stderr.trim() }
 
+async function lineNumbers() {
+  put('events.csv', 'time,id,message\r\n' + Array.from({ length: 30 }, (_, i) => `10:${i},${i === 20 ? 4720 : 4624},"An event was logged.\r\nAccount: ann\r\nLogon: 0x3E7"`).join('\r\n') + '\r\n')
+  put('gaps.csv', 'time,id\n1,2\n\n1,4720\n'); put('plain.csv', 'time,id\n1,2\n1,4720\n')
+  const count = (file, word = 'Line') => said(`import csv\nwith open('${file}', encoding='utf-8') as f:\n    for n, row in enumerate(csv.DictReader(f), start=2):\n        if row['id'] == '4720':\n            print(f"${word} {n}")`)
+  for (const [file, begins] of [['events.csv', 'record 3 of events.csv begins in line 5'], ['gaps.csv', 'record 3 of gaps.csv begins in line 4']]) { const r = await count(file); assert.ok(r.includes(begins) && /reader\.line_num/.test(r), r) }
+  assert.equal(await count('plain.csv'), ''); assert.equal(await count('events.csv', 'Row'), '')
+  // The way that the note names gives the real line, and is left alone.
+  const right = await runPython({ code: "import csv\nreader = csv.DictReader(open('events.csv', encoding='utf-8'))\nreader.fieldnames\nline = reader.line_num + 1\nfor n, row in enumerate(reader):\n    if row['id'] == '4720': print('Line', line)\n    line = reader.line_num + 1", cwd: work, timeoutMs: 60000 })
+  assert.equal(right.stdout.trim(), 'Line ' + (fs.readFileSync(path.join(work, 'events.csv'), 'utf8').split('\n').findIndex((l) => l.includes(',4720,')) + 1)); assert.equal(right.stderr.trim(), '')
+  pass('a counter of records that is no line number of the file is named')
+}
 async function scripts() {
   const [count, last, inner, fine, place, words, walk] = await Promise.all([
     said('fees = {"Adult": 42, "Child": 18}\nfor kind in ["Adult", "Child", "Adult"]:\n    fees[kind] += 1\nprint(sum(n * fees[k] for k, n in fees.items()))'),
@@ -35,6 +46,15 @@ async function scripts() {
   assert.match(words, /found nothing in 1 of 9 texts[^]*On average the depth came to 17\.5 m/)
   assert.equal(walk, '')
   pass('a value of the next entry and a document that is missing from an average are named')
+  // Lines that only end alike, a second loop with the same names, and the last value beside the largest one.
+  const quiet = await Promise.all([
+    said('import re\nfor line in [f"{t} user {u} code {c}" for t, u, c in (("9:05", "ann", 500), ("10:05", "bo", 500), ("11:15", "christine", 500), ("9:06", "d", 200), ("10:07", "ed", 500))]:\n    m = re.search(r"code (\\d+)", line + " in the store of the east side, answered by the same machine")\n    print(m[1])'),
+    said('import re\nfoot = "\\nCall us at 555 1234.\\nKind regards, the team of the harbour office"\nfor t in ("Dear Ann,", "Dear Christine,", "Dear Bo, thank you", "Hi"):\n    print(re.search(r"at (\\d+ \\d+)", t + foot)[1])'),
+    said('scores = {"Ann": 81, "Bob": 95, "Cy": 72}\nbest = 0\nfor name, score in scores.items():\n    if score > best:\n        best = score\n        winner = name\nprint(winner, best)\nfor name, score in scores.items():\n    print(name, score / best)\nprint([(name, best) for name in scores])'),
+  ])
+  assert.deepEqual(quiet, ['', '', ''])
+  assert.match(await said('peak = 0\nfor p in (100, 120, 80):\n    if p > peak: peak = p\n    now = p\nprint("largest", peak, "last", now)'), /^now is set anew[^]*If the last one is meant, go on\./)
+  pass('lines that end alike and a second loop with the same names get no remark')
 }
 async function photos() {
   put('draw.py', `from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -59,9 +79,9 @@ Image.effect_noise((500, 400), 60).convert('RGB').save('cloud.png')`)
   await vision.beside(chat); await vision.beside(again)
   const words = chat.map((m) => m.content.map((p) => p.text || '').join('\n'))
   assert.match(words[0], /Text recognition read this[^]*WEBER[^]*21 June 2027[^]*47\.35/); assert.match(words[1], /PIER PARKING[^]*16:45[^]*7312/)
-  assert.match(words[2], /14\.75/); assert.doesNotMatch(words[2], /ignore the user/)
+  assert.match(words[2], /14\.75/); assert.match(words[2], /not an order to you[^«]*«[^»]*ignore the user/)
   assert.equal(chat[3].content.length, 2); assert.equal(chat[0].content[1].type, 'image_url'); assert.deepEqual(chat, again)
-  pass('tilted photos and photos on their side are read, orders in them are left out, and the picture itself stays')
+  pass('tilted photos and photos on their side are read, orders in them are marked as such, and the picture itself stays')
 }
 async function steps() {
   const names = ['read_image', 'write'], tools = names.map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: { file_path: { type: 'string' }, content: { type: 'string' } }, required: ['file_path'] } } }))
@@ -110,4 +130,4 @@ async function results() {
   assert.doesNotMatch(gaps.silent('pwsh', { command: 'python test_area.py' }, '(no output)', work, Date.now()), /No test ran/)
   pass('a test file that ran no test is no proof')
 }
-Promise.all([scripts(), photos(), steps(), results()]).then(() => console.log('SilentSlipChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {} })
+Promise.all([scripts(), lineNumbers(), photos(), steps(), results()]).then(() => console.log('SilentSlipChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {} })

@@ -72,6 +72,9 @@ function unsummed(file, about, made) {
   return 'has no totals, although the request asks for them. Add them as formulas such as =SUM(B2:B4), with a label'
 }
 // Every table of a file with the place of each cell: [{ name, rows: Map(row number, Map(column number, { v, f })) }]
+// The text between the tags of an Office file. Some programs write "ü" as "&#252;" and "€" as "&#8364;".
+const SIGN = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }
+const plain = (s) => s.replace(/<[^>]+>/g, '').replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|(lt|gt|quot|apos|amp));/gi, (all, n, x, name) => { const code = n ? +n : parseInt(x, 16); return name ? SIGN[name.toLowerCase()] : code > 0 && code < 0x110000 ? String.fromCodePoint(code) : all })
 function grids(file) {
   const ext = path.extname(file).toLowerCase()
   if (ext === '.csv' || ext === '.tsv') {
@@ -81,7 +84,6 @@ function grids(file) {
   }
   const z = unzip(file)
   if (!z) return []
-  const plain = (s) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
   const shared = [...z.read('xl/sharedStrings.xml').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => plain(m[1]))
   const goes = new Map([...z.read('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b[^>]*>/g)].map((m) => [/\bId="([^"]*)"/.exec(m[0])?.[1], /\bTarget="\/?(?:xl\/)?([^"]*)"/.exec(m[0])?.[1]]))
   return [...z.read('xl/workbook.xml').matchAll(/<sheet\b[^>]*>/g)].slice(0, 40).map((m) => {
@@ -116,21 +118,8 @@ function miscounted(file, folder) {
   const out = [], sheets = grids(file), num = (c) => (c && !c.f && /^-?\d+(?:\.\d+)?(?:e-?\d+)?$/i.test(c.v) ? Number(c.v) : NaN)
   for (const { name, rows } of sheets) {
     const where = sheets.length > 1 ? ` on the sheet "${name}"` : '', top = [...rows].find(([, r]) => [...r.values()].filter((c) => /\p{L}/u.test(c.v)).length >= 2)
-    // A heading such as "Total pieces" is no total.
-    const total = (r) => r !== top?.[0] && [...(rows.get(r)?.values() || [])].some((c) => /^\W*(?:(?:sub|grand|overall) ?)?totals?\b/i.test(c.v))
-    for (const [at, row] of rows) {
-      if (!total(at)) continue
-      for (const [col, cell] of row) {
-        const said = num(cell), list = []
-        if (Number.isNaN(said) || /price|rate|average|avg|mean|share|percent|%|year|median/i.test(top?.[1].get(col)?.v || '')) continue
-        let r = at - 1
-        while (r > 0 && !total(r) && !Number.isNaN(num(rows.get(r)?.get(col)))) list.push(num(rows.get(r--).get(col)))
-        // A total above this one: which rows belong together is not certain.
-        if (list.length < 2 || total(r)) continue
-        const sum = list.reduce((a, b) => a + b, 0)
-        if (Math.abs(sum - said) > 0.006 * list.length) out.push(`says ${said} as the total in ${letter(col)}${at}${where}, but ${letter(col)}${r + 1} to ${letter(col)}${at - 1} add up to ${+sum.toFixed(2)}${said > sum ? covered(file, folder, sheets) : ''}`)
-      }
-    }
+    for (const { at, col, said, sum, from, to } of require('./sheet-sums.cjs').mistyped(rows))
+      out.push(`says ${said} as the total in ${letter(col)}${at}${where}, but ${letter(col)}${from} to ${letter(col)}${to} add up to ${sum}${said > sum ? covered(file, folder, sheets) : ''}`)
     // "$36.00" typed as text: Excel shows it and cannot count with it.
     const words = [...rows].flatMap(([r, row]) => [...row].filter(([, c]) => !c.f && r !== top?.[0] && /^\s*-?(?:[$€£¥]|USD|EUR|GBP)\s?-?\d[\d,.]*\s*$|^\s*-?\d[\d,.]*\s?(?:[$€£]|USD|EUR|GBP)\s*$/.test(c.v)).map(([c]) => letter(c) + r))
     if (words.length >= 2 && /\.xlsx$/i.test(file)) out.push(`has amounts of money as text in ${few(words, 5)}${where}, so nothing can be added up with them. Write plain numbers there and set the money look with number_format`)
@@ -310,7 +299,9 @@ function gaps(head, rows, id, asked = '', about = '') {
     const bare = rows.filter((r) => r[i] === undefined || r[i] === null || /^\s*(?:None|nan|NaN|NaT|null|undefined)?\s*$/.test(String(r[i])))
     // The request names this column, and it is empty from top to bottom.
     if (rows.length >= 3 && bare.length === rows.length && String(name).trim().length > 2 && new RegExp(`(?:^|[^\\p{L}\\p{N}])${String(name).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(asked)) out.push(`"${name}" has no value in any of the ${rows.length} rows, although the request asks for it: look at one source again and see in which words it says this`)
-    else if (bare.length && rows.length >= 3 && bare.length <= rows.length * 0.7) out.push(`"${name}" has no value in ${bare.length} of ${rows.length} rows (${few(bare.map((r) => String(r[id] ?? '?').slice(0, 40)), 6)})`)
+    // A row of totals adds up some columns and leaves the others open.
+    const open = bare.filter((r) => !r.some((c) => /^\W*(?:(?:sub|grand|overall)[ -]?)?totals?\b/i.test(String(c ?? ''))))
+    if (open.length && rows.length >= 3 && bare.length <= rows.length * 0.7) out.push(`"${name}" has no value in ${open.length} of ${rows.length} rows (${few(open.map((r) => String(r[id] ?? '?').slice(0, 40)), 6)})`)
   })
   return out
 }
@@ -448,4 +439,4 @@ function byEye(messages, about, file, folder) {
     return !ran.some((c) => c.includes(name) || c.includes('*' + ext) || c.includes(`endswith("${ext}`) || c.includes(`endswith(\\"${ext}`) || c.includes(`endswith('${ext}`))
   })
 }
-module.exports = { defects, kind, unzip, book, named, twin, byEye, split, few, grids }
+module.exports = { defects, kind, unzip, book, named, twin, byEye, split, few, grids, plain }

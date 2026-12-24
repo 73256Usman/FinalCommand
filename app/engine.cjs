@@ -130,6 +130,9 @@ function available() {
 }
 const valid = (x, arr, d) => (arr.includes(x) ? x : d)
 const START = 65536 // words of a chat that have room from the start on, on a card of a normal size
+const enough = (needs) => Math.max(START, budget.align((needs || 0) * 3.5))
+// Files that only make search lists often have the type of a chat model, so their name decides.
+const answers = (m) => !weights.unfit(weights.of(m)?.arch) && !/embedding|rerank/i.test(m.name)
 function plan(h, o, files = available()) {
   const t = h.totalRam,
     free = h.freeRam,
@@ -151,10 +154,9 @@ function plan(h, o, files = available()) {
     space > 15000 ? 1536 : space > 9800 ? 1024 : space < 6500 ? 512 : 768,
   )
   const wanted = o.quant && o.quant !== 'auto' && files.find((m) => m.id === o.quant)
-  const unknown = (m) => { const w = weights.of(m); return w && !weights.supported(w.arch) ? w.arch : '' }
-  if (wanted && unknown(wanted))
-    throw Error(`This model is of the type "${unknown(wanted)}", which the engine in this app does not know yet. It needs a newer engine first.`)
-  if (!wanted) files = files.filter((m) => !unknown(m))
+  const unfit = wanted && weights.unfit(weights.of(wanted)?.arch)
+  if (unfit) throw Error(unfit)
+  if (!wanted) files = files.filter(answers)
   const allOrdered = files.slice().sort((a, b) => a.size - b.size)
   const approved = files.filter((m) => profile(m))
   const ordered = (approved.length ? approved : files).slice().sort((a, b) => a.size - b.size)
@@ -163,14 +165,16 @@ function plan(h, o, files = available()) {
   const allFits = allOrdered.filter((m) => weights.resident(m) + margin + Math.ceil(ctx / 32) <= effectiveSpace)
   // The larger file is a little more precise. That is not worth a chat that has to be shortened early.
   const roomy = () => !o.autoContext || !ordered.length || contextFor(multiGpu ? { ...h, gpu: { ...gpu, free: totalGpuFree } } : h, ordered.at(-1), margin, o.vision) >= 32768
-  const high = !!gpu && !gpu.shared && free >= 6200 && !eco && effectiveSpace >= 7450 + margin + Math.ceil(ctx / 32) && roomy()
+  // A model that lies on the card needs little normal memory.
+  const calm = !!gpu && !gpu.shared && free >= 2600 && !eco
+  const high = calm && free >= 6200 && effectiveSpace >= 7450 + margin + Math.ceil(ctx / 32) && roomy()
   // Auto model selection across ALL hardware tiers:
   // - High-VRAM (>=14 GB): pick largest fitting GGUF (supports user-dropped 14B/32B/70B models).
   // - Tight/low-RAM or low-VRAM (<6.5 GB): pick smallest fitting GGUF (e.g. 1.5B/3B/4B/Q4) so weak laptops run smoothly.
   // - Mid-range (8-12 GB): prefer verified profile that fits cleanly.
   const model = manual
     ? files.find((m) => m.id === o.quant)
-    : !eco && gpu && !gpu.shared && free >= 6200 && effectiveSpace >= 14000 && allFits.length
+    : calm && effectiveSpace >= 14000 && allFits.length
       ? allFits.at(-1)
       : (!gpu && free < 7500) || (gpu && effectiveSpace < 6500)
         ? allOrdered[0]
@@ -178,7 +182,7 @@ function plan(h, o, files = available()) {
           ? high
             ? ordered.at(-1)
             : ordered[0]
-          : !eco && gpu && !gpu.shared && free >= 6200 && allFits.length
+          : calm && allFits.length
             ? allFits.at(-1)
             : ordered[0]
   if (!model && manual) throw Error('The model file is missing or damaged. Choose Auto or add the file again.')
@@ -220,7 +224,7 @@ function plan(h, o, files = available()) {
   // Room for a chat that is far from needing it takes the last graphics memory away from everything else. Windows then
   // moves parts of the model out of it, and every answer becomes slow. The room grows with the chat instead.
   if (o.autoContext && gpu && !gpu.shared && !gpu.unified && !spread && cardFree < 15000)
-    ctx = Math.min(ctx, Math.max(START, budget.align((o.needs || 0) * 3.5)))
+    ctx = Math.min(ctx, enough(o.needs))
   if (caps?.ctxTrain > 0) ctx = Math.min(ctx, caps.ctxTrain)
   const cap = Math.max(1, Math.min(16, Math.floor(h.logical / 2)))
   const threads =
@@ -236,7 +240,7 @@ function plan(h, o, files = available()) {
           ? 'Multi-GPU auto-split'
           : gpu?.unified
             ? 'Apple Silicon unified memory'
-            : high
+            : high || (calm && model === allFits.at(-1) && model !== ordered[0])
               ? files.length > 1
                 ? 'Room for higher precision'
                 : 'Device memory available'
@@ -303,9 +307,14 @@ function contextFor(h, model, margin = 768, vision = false, kvType = 'q8_0') {
   // The file itself says how much each token takes. A guess is only for files that do not.
   const inside = model && !profile(model) && !h.battery ? weights.of(model) : null
   if (inside?.tokenBytes && !inside.moe) {
-    const room = h.gpu.free - margin - 900 - (vision ? 384 : 0) - inside.resident
+    const room = h.gpu.free - margin - 900 - (inside.window || 0) - (vision ? 384 : 0) - inside.resident
     const most = Math.min(budget.ceiling, caps?.ctxTrain || 32768)
-    if (room > 0) return Math.max(Math.min(8192, most), Math.min(most, Math.floor((room * MiB) / (inside.tokenBytes * 1.15) / 256) * 256))
+    // The rule measured with the two verified models knows this family better. It belongs to 17408 bytes a token, and
+    // the part of the weights that stays off the card does not grow with the file.
+    const family = isHybrid && inside.fixed
+      ? budget.initial(h.gpu.free, inside.resident, margin + (vision ? 384 : 0) + Math.max(0, inside.resident * 0.08 - 433), { isHybrid, maxCtx: most, kvType }) * Math.min(1, 17408 / inside.tokenBytes)
+      : 0
+    if (room > 0 || family) return Math.max(Math.min(8192, most), Math.min(most, Math.floor(Math.max(family, (room * MiB) / (inside.tokenBytes * 1.15)) / 256) * 256))
   }
   const fullBudget = isHybrid || !!(caps && caps.arch && caps.ctxTrain >= 8192)
   const maxCtx = caps?.ctxTrain > 0 ? Math.min(budget.ceiling, caps.ctxTrain) : budget.ceiling
@@ -402,13 +411,15 @@ class Engine {
     this.grewAt = Date.now()
     const free = await this.sampleMemory().catch(() => undefined)
     if (!Number.isFinite(free)) return 0
-    let most = s.capabilities?.ctxTrain > 0 ? Math.min(budget.ceiling, s.capabilities.ctxTrain) : budget.ceiling
+    // A model of an unknown kind keeps its careful size.
+    let most = Math.min(budget.ceiling, s.capabilities?.ctxTrain || (profile(s.model) ? budget.ceiling : s.ctx))
+    if (s.hardware?.gpu?.free < 15000) most = Math.min(most, enough(o.needs))
     // This size was too much a short time ago. Going back to it would only start the same circle again.
     const tight = this.tight && Date.now() < this.tight.until ? this.tight.ctx * 0.85 : 0
     if (tight && o.needs < tight * 0.7) most = Math.min(most, tight)
-    const perMiB = profile(s.model) || s.capabilities?.isQwen35 ? 34 : 14
+    const perMiB = Math.min(34, s.tokenBytes ? MiB / (s.tokenBytes * 1.15) : 14)
     const spare = free - Math.max(512, s.margin || 0)
-    const to = devicesKnown.limit(budget.align(s.ctx + spare * perMiB, most), devicesKnown.recall(s.hardware, s.model), free)
+    const to = devicesKnown.limit(Math.min(most, budget.align(s.ctx + spare * perMiB, most)), devicesKnown.recall(s.hardware, s.model), free)
     return to >= s.ctx * 1.25 ? to : 0
   }
   cards(type) {
@@ -488,6 +499,7 @@ class Engine {
     this.status(phase, { error: null, loaded: false, layers: null, quant: null, reason: null, ctx: null })
   }
   async load(o) {
+    const turn = (this.turn = {})
     if (Number.isInteger(o.idle)) this.idle = o.idle
     if (this.loading) {
       await this.loading
@@ -512,16 +524,19 @@ class Engine {
       this.stop('Adjusting')
     } else if (this.proc && this.state.loaded && o.allowGrow) {
       const before = this.ver
-      const to = await this.roomToGrow(o)
+      let to = await this.roomToGrow(o)
       if (before !== this.ver) return this.load({ ...o, allowGrow: false })
+      const alone = turn === this.turn // Another chat may have begun its answer during the wait.
       const wide = this.state.eyes === 'card' && !to && o.needs > this.state.ctx * 0.7
       // Reading pictures on the card takes room that a long chat needs more. From here on the processor reads them.
-      if (wide) {
+      if (wide && alone) {
         o = { ...o, eyes: 'cpu', grow: { model: this.state.quant, prior: 0 } }
         this.stop('Making room for a longer chat')
-      } else if (to) {
+      } else if (to && alone) {
+        // Measured without the part that reads pictures, this size says nothing about a start with it.
+        if (o.vision && !this.state.vision) to = 0
         // The same model file stays, so a longer chat never changes its answers' style halfway.
-        o = { ...o, vision: o.vision || this.state.vision, grow: { model: this.state.quant, prior: this.state.ctx } }
+        o = { ...o, vision: o.vision || this.state.vision, eyes: this.state.eyes || o.eyes, grow: { model: this.state.quant, prior: this.state.ctx, to } }
         this.stop('Making room for a longer chat')
       }
     }
@@ -583,20 +598,23 @@ class Engine {
     this.status('Choosing a model', { hardware: h, notice: h.notice || null })
     const options = [first]
     if (o.grow) {
-      // The earlier size was running a moment ago, so it is always a safe minimum.
-      first.ctx = Math.max(first.ctx, o.grow.prior)
+      // The earlier size was running a moment ago, so it is always a safe minimum. The larger one was worked out from
+      // the memory that is really free. Forgetting it here would start the same size again and again.
+      first.ctx = Math.max(first.ctx, o.grow.prior, (first.backend !== 'cpu' && o.grow.to) || 0)
       first.reason = 'More room for a longer chat'
     }
     if (o.resize?.model === first.quant && o.resize.target < o.resize.prior) {
       first.ctx = Math.min(first.ctx, o.resize.target)
       first.reason = 'Other programs need graphics memory'
     }
-    if (o.autoContext && first.device && first.ctx > 32768)
+    const prior = o.grow?.prior < first.ctx ? o.grow.prior : 0
+    if (prior) options.push({ ...first, ctx: prior, reason: 'Shorter chats fit better' })
+    if (o.autoContext && first.device && (prior || first.ctx) > 32768)
       options.push({ ...first, ctx: 32768, reason: 'Shorter chats fit better' })
     if (o.backend === 'auto' && first.device) {
       if (o.quant === 'auto') {
         const smaller = available()
-          .filter((m) => !!profile(m) === !!profile(first.model) && m.size < first.model.size)
+          .filter((m) => !!profile(m) === !!profile(first.model) && m.size < first.model.size && answers(m))
           .sort((a, b) => a.size - b.size)[0]
         if (smaller)
           options.push({
@@ -705,6 +723,8 @@ class Engine {
     const hasGpuExec = !!(c.device || c.multiGpu || c.backend === 'metal')
     const specType = !c.noSpec && hasGpuExec && c.allowSpec !== false ? (caps?.hasMtp ? 'draft-mtp' : 'ngram-cache') : ''
     const kvCacheDir = at('data', 'cache', 'kv')
+    // A chat was deleted, and its words may stand in the saved prompts. No engine has them open now.
+    if (fs.existsSync(kvCacheDir + '.old')) try { for (const x of [kvCacheDir, kvCacheDir + '.old']) fs.rmSync(x, { recursive: true, force: true }) } catch {}
     const diskCap = Number(c.diskCacheCapMiB ?? 4096)
     let useDiskCache = !c.noDiskCache && (c.cacheRam ?? 4096) > 0 && diskCap >= 512
     if (useDiskCache) {
@@ -726,6 +746,9 @@ class Engine {
       port,
       '--offline',
       '--no-ui',
+      // A model on the card needs its file only while it loads. Mapped, it would fill normal memory as well: 5.2 instead of 1.3 GB
+      // for a model of 5.3 GB. Read in the plain way it is also ready sooner.
+      ...(hasGpuExec && !c.spread ? ['--load-mode', 'none'] : []),
       ...(c.vision
         ? ['--mmproj', require('./vision.cjs').eyesOf(c.model), ...(c.eyes === 'card' ? [] : ['--no-mmproj-offload']), '--image-max-tokens', 1024]
         : ['--no-mmproj']),

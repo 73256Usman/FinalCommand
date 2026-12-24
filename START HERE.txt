@@ -62,12 +62,26 @@ YOUR DATA
   Chats are not encrypted, so keep the folder where only you have access.
 
   workspace\Projects   your files
-  data                 chats, memories and settings
+  data                 chats with their files, memories and settings
   models               the models you downloaded
-  backups              copies of your chats, made in Settings, Storage
+  backups              copies of data, made in Settings, Storage and backup
   app, runtime         the program itself, please leave these as they are
+
+  A backup lies on the same drive as your chats. Copy the folder "backups" to
+  another drive now and then, and your files in workspace\Projects too.
+
+BRING A BACKUP BACK
+  1. Close FinalCommand and open its folder.
+  2. Rename the folder "data" to "data old". If there is one already,
+     call it "data old 2".
+  3. Open "backups". Copy the folder you want, its name starts with "chats-"
+     and the date, to where "data" was. Rename the copy to "data".
+  4. Open FinalCommand. Chats, memories and settings are as they were on the
+     day of the backup. You may have to sign in to connected services again.
+  What came later is still in "data old". Files in your projects do not change.
 
 IF SOMETHING IS BROKEN
   Paste the line from the installation into PowerShell again. It repairs the
   program and keeps everything that is yours. The line is in README.md.
   To remove it, open Windows Settings, Apps, FinalCommand. Your projects stay.
+  It asks whether your chats, backups, settings and models should go too.

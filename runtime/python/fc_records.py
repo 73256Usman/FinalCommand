@@ -9,7 +9,7 @@ import stat
 import sys
 from pathlib import Path
 
-SAFE = re.compile(r"^[a-zA-Z_][a-zA-Z_0-9.-]{0,63}$")
+SAFE = re.compile(r"^[@a-zA-Z_][a-zA-Z_0-9.-]{0,127}$")
 # Keep all cybersecurity/log/telemetry fields (session, token, command, payload, message, headers, hashes) visible.
 HIDE = re.compile(r"^$")
 VALUE = re.compile(r"^[\s\S]{1,240}$", re.UNICODE)
@@ -52,6 +52,23 @@ def unique(items):
     return row
 
 
+def flat(data, top="", deep=0):
+    """Events of most tools are nested. Their values get names such as event.code."""
+    out = {}
+    for k, v in data.items():
+        if isinstance(v, dict) and v and deep < 4:
+            out.update(flat(v, top + k + ".", deep + 1))
+        else:
+            out[top + k] = v
+    return out
+
+
+def same(value, wanted):
+    if isinstance(value, list):
+        return any(same(x, wanted) for x in value)
+    return str(value) == wanted or isinstance(value, bool) and str(value).lower() == wanted.lower()
+
+
 def profile(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("file")
@@ -82,6 +99,7 @@ def profile(argv=None):
     info = {}
     examples = {}
     ranges = {}
+    left, unknown = {}, {k for k, _ in filters}
     with src.open("rb") as stream:
         while True:
             line = stream.readline(1024 * 1024 + 1)
@@ -94,21 +112,29 @@ def profile(argv=None):
                 continue
             try:
                 data = json.loads(line, object_pairs_hook=unique)
-                if not isinstance(data, dict) or len(data) > 150:
+                if not isinstance(data, dict):
+                    raise ValueError
+                data = flat(data)
+                if len(data) > 1000:
                     raise ValueError
             except (ValueError, RecursionError, UnicodeError):
                 bad += 1
                 continue
             valid += 1
-            if filters and not all(str(data.get(k, "")) == v for k, v in filters):
+            unknown -= data.keys()
+            if filters and not all(same(data.get(k, ""), v) for k, v in filters):
                 continue
             selected += 1
             small = {}
             for k, v in data.items():
                 if not accepted(k) or not safe(k, v, True):
+                    if v is not None and len(left) < 1000:
+                        left[k] = 1
                     continue
                 if k not in info:
                     if len(info) >= 36:
+                        if len(left) < 1000:
+                            left[k] = 1
                         continue
                     info[k] = [{}, False, None]
                 if isinstance(v, str) and re.fullmatch(
@@ -170,6 +196,12 @@ def profile(argv=None):
         "fields": summary,
         "sample": [],
     }
+    # Said and not dropped, or a field looks as if the log did not have it.
+    left = [k for k in left if k not in info]
+    if left:
+        report["fieldsNotShown"] = [k[:80] for k in left[:40]] + ([f"and {len(left) - 40} more"] if len(left) > 40 else [])
+    if unknown:
+        report["noSuchField"] = sorted(unknown)
     for _, minus, row in sorted(rows, reverse=True):
         report["sample"].append({"line": -minus, "data": row})
         if len(json.dumps(report)) > 12500:

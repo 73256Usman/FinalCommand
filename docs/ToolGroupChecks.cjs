@@ -49,4 +49,28 @@ check(field(run('Edit it', { full: false })).includes('sandbox_permissions'), 'A
 check(plain.guides.every((g) => !g.includes('net_recon')) && run('Scan ports').guides.some((g) => g.includes('net_recon')), 'Only shown tools are explained')
 check(select({ messages: [] }, 8192, true).hidden.length === 0, 'No tools, nothing to do')
 check(!require('../app/file-access.cjs').needsReview({ name: 'more_tools', arguments: { group: 'web' } }), 'Opening a group needs no approval')
+// A small device leaves tools out for file work, but never the ones that can finish the job.
+const step = (id, name, input, content) => [{ role: 'assistant', content: '', tool_calls: [{ id, function: { name, arguments: JSON.stringify(input) } }] }, { role: 'tool', tool_call_id: id, content }]
+const after = (asked, more = []) => {
+  const body = { tools: catalog(), messages: [{ role: 'system', content: 's' }, { role: 'user', content: asked }, ...more] }
+  require('../app/file-access.cjs').focus(body, {}, { question: asked })
+  return (body.tools || []).map((t) => t.function.name)
+}
+const can = (names, ...some) => some.every((x) => names.includes(x))
+check(can(after('Put the totals per month from C:\\Data\\till.csv into an Excel file'), 'run_python', 'pwsh', 'doc_analytics', 'more_tools', 'write'), 'An Excel file can be made from a table with a full path')
+check(can(after('What is in C:\\Data\\till.csv and what is the average?'), 'run_python', 'more_tools'), 'An average can be calculated')
+check(after('What is in C:\\Data\\till.csv').length < 6 && !after('What is in C:\\Data\\till.csv').includes('write'), 'A question about one file still gets a short list')
+const opened1 = step('1', 'read', { file_path: 'config.json' }, 'dark: false')
+check(can(after('open config.json and turn on dark mode', opened1), 'edit', 'run_python'), 'The second half of a request keeps its tools')
+check(!after('show me config.json', opened1).length, 'A file that was only to be shown needs no more tools')
+const listing = (asked, more = []) => {
+  const turn = { integrationIntent: { text: asked, select: '' }, discovered: true }
+  const body = { tools: catalog(), messages: [{ role: 'system', content: 's' }, { role: 'user', content: asked }, ...step('1', 'glob', { pattern: '*' }, 'a.txt\nb.txt'), ...more] }
+  require('../app/task-guard.cjs').narrow(body, turn, undefined)
+  return body.tools.map((t) => t.function.name)
+}
+check(can(listing('which files are the biggest here?'), 'pwsh', 'run_python', 'more_tools') && !listing('which files are the biggest here?').includes('write'), 'Sizes can be compared after the listing')
+const menuUsed = step('2', 'more_tools', { group: 'web' }, 'open')
+check(listing('which files are the biggest here?', menuUsed).includes('research_web') && after('Put the totals per month from C:\\Data\\till.csv into an Excel file', menuUsed).includes('research_web'), 'A group that was opened is really there')
+check(!listing('check which files are the biggest here, no terminal').includes('pwsh'), 'No terminal means no terminal')
 console.log(`PASS ${n} tool group checks.`)

@@ -12,15 +12,14 @@ const normal = (s) =>
 const digest = (s) => crypto.createHash('sha256').update(normal(s)).digest('hex')
 const raw = (m) =>
   typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n')
+// Only a change to "the right one" or "one of them" needs a question. Any other work with several files just runs.
 function ambiguity(q) {
   return (
+    q.length < 200 &&
     /\b(?:2|two|3|three|multiple|several|a couple of|some|both)\b.{0,32}\b(?:drafts|files|copies|versions|documents|reports|folders|projects|notes|spreadsheets)\b/i.test(
       q,
     ) &&
-    /\b(?:right|correct|proper|appropriate|one of|which)\b/i.test(q) &&
-    /\b(?:change|fix|overwrite|put|save|add|update|write|edit|move|delete|replace|append|insert|send)\b/i.test(
-      q,
-    ) &&
+    /\b(?:change|fix|overwrite|put|save|add|update|write|edit|move|delete|replace|append|insert|send)\b[^.?!]{0,60}\b(?:(?:right|correct|proper|appropriate) (?:one|ones(?! in)|files?|drafts?|copy|copies|documents?|reports?|notes?|versions?|spreadsheets?|folders?|projects?)|one that(?: i|')s (?:right|correct)|one of (?:them|(?:the|these|those|my) (?:(?:2|two|3|three) )?(?:drafts|files|copies|versions|documents|reports|notes|spreadsheets)))\b/i.test(q) &&
     !/\b(?:newest|latest|recent|oldest|newer|older|marked|named|called|whose|containing|with the|where the)\b|\.(?:txt|md|csv|tsv|docx|json|xlsx)\b/i.test(
       q,
     )
@@ -41,6 +40,8 @@ function newNote(q) {
     )
   )
     return
+  // "Save the report" means the text that is there, and a new topic needs more than the talk so far.
+  if (/^(?:\w+[, ]+){0,4}?save (?:the|this|that|these|those|it|your|my)\b|\babout (?!(?:this|that|it|what|which|how|our|the|us|everything)\b)/i.test(q)) return
   if (!/\b(?:save|file|in here|in the project|to disk|in this project|\.md|\.txt)\b/i.test(q)) return
   if (!/\b(?:note|handoff|summary|memo|report|recap|brief|markdown)\b/i.test(q)) return
   if (
@@ -251,13 +252,14 @@ function narrow(body, turn, folder) {
     tools.some((t) => t.function.name === 'read')
   ) {
     const base = newNote(q)
-    if (base && body.messages.slice(0, last).some((m) => m.role === 'assistant' && raw(m).length > 18)) {
+    const context = body.messages
+      .slice(0, last)
+      .filter((m) => raw(m) && ((m.role === 'assistant' && !m.tool_calls?.length) || (m.role === 'user' && !/^\s*<system-reminder>/.test(raw(m)))))
+      .map((m) => (m.role === 'user' ? 'Person: ' : 'Answer: ') + raw(m))
+    // A talk that does not fit is never cut. The model then writes the note itself and sees all of it.
+    if (base && context.join('').length <= 6800 && context.some((s) => /^Answer: .{18}/s.test(s))) {
       const file = available(folder, base)
       if (!file) return { notice: 'Choose a writable project and a new filename for this note.' }
-      const context = body.messages
-        .filter((m) => m.role === 'assistant' && !m.tool_calls?.length && raw(m))
-        .slice(-2)
-        .map((m) => raw(m).slice(-3400))
       body.messages = [
         {
           role: 'system',
@@ -267,7 +269,7 @@ function narrow(body, turn, folder) {
         {
           role: 'user',
           content:
-            'Earlier answers as reference, oldest first. ' +
+            'Earlier messages as reference, oldest first. ' +
             JSON.stringify(context) +
             '\nRequest from the user. ' +
             q +
@@ -315,6 +317,7 @@ function narrow(body, turn, folder) {
       .some((m) => m.tool_calls?.some((t) => t.function.name === 'read'))
   if (
     (fileQuestion || follow) &&
+    !calls.some((c) => c.function?.name === 'more_tools') &&
     q.length < 410 &&
     // Making, starting and calculating need their own tools.
     (follow || !/(?<!\b(?:the|my|our|this|that|last|latest|a|an|current) )\b(?:build|generate|produce|prepare|export|convert|draw|plot|chart|start|stop|serve|preview|launch|play)\b|\b(?:server|panel|browser|compute|sums?|totals?|average|mean|median|percent(?:age)?|growth|sorted)\b/i.test(q)) &&
@@ -324,8 +327,10 @@ function narrow(body, turn, folder) {
     )
   ) {
     const keep = recheckTools(body.messages, last, turn, q)
+    // Sizes, dates and duplicates can only be compared with a calculation or a command.
+    const more = /\bno (?:terminal|shell|commands?|scripts?|execution|tests?)\b/i.test(q) ? [] : ['run_python', 'pwsh', 'more_tools']
     const subset = tools.filter((t) =>
-      ['read', 'glob', 'grep', 'ask_user_question'].includes(t.function?.name) || keep.has(t.function?.name),
+      ['read', 'glob', 'grep', 'ask_user_question', ...more].includes(t.function?.name) || keep.has(t.function?.name),
     )
     if (subset.some((t) => t.function.name === 'read') && subset.some((t) => t.function.name === 'glob')) {
       body.tools = subset

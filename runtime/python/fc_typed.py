@@ -162,12 +162,12 @@ def _against(table, records, name):
                 shown = "; ".join(f"{rows[k][0]}: typed {_said(v)}, the file says {_said(w)}" for k, v, w in wrong[:4])
                 return (
                     f"Typed values that a file contradicts: {title or 'the table'} in line {line} holds {len(wrong)} of {len(pairs)} values that differ from {other} in {name}. {shown}."
-                    f" Do not type data from memory. Let the script read {name} and use its values, then write every result of this script again. Only if you mean something else than {other} by it, go on."
+                    f" Do not type data from memory. Let the script read {name} and use its values, then write every result of this script again. If the request itself gives these values, they are right, go on."
                 )
     return ""
 
 
-def report(source, made=()):
+def report(source, made=(), read=()):
     """Remarks for a finished script. Costs nothing unless a table was typed into it."""
     if len(re.findall(r"[\"'][^\"'\n]{1,80}[\"']\s*[:,]", source)) < 3:
         return []
@@ -178,7 +178,8 @@ def report(source, made=()):
     if not tables:
         return []
     root, out = os.environ.get("FC_ROOT") or os.getcwd(), []
-    made = {os.path.normcase(os.path.abspath(p)) for p in made}
+    # Who reads the old values and types others beside them means new values.
+    made = {os.path.normcase(os.path.abspath(p)) for p in (*made, *read)}
     for path in _files(root, made):
         try:
             records = _records(path)

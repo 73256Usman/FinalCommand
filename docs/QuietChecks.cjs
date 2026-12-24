@@ -28,7 +28,7 @@ const state = () => JSON.stringify([dir, away].map((d) => fs.readdirSync(d, { re
 // name, arguments, runs without a question
 const calls = [
   ['read', { file_path: 'notes.txt' }, 1], ['read', { file_path: path.join(dir, 'data', 'sales.csv'), offset: 2 }, 1], ['read', { file_path: 'not there.txt' }, 1],
-  ['read', { file_path: path.join(home, 'attachments', 'letter.txt') }, 1], ['grep', { pattern: 'C:\\d+|x{2}', path: 'data' }, 0], ['grep', { pattern: 'North|South', path: 'data' }, 1],
+  ['read', { file_path: path.join(home, 'attachments', 'letter.txt') }, 1], ['read', { file_path: path.join(home, 'temp', 'requests', 'rows.txt') }, 1], ['read', { file_path: path.join(home, 'temp', 'rows.txt') }, 0], ['grep', { pattern: 'C:\\d+|x{2}', path: 'data' }, 0], ['grep', { pattern: 'North|South', path: 'data' }, 1],
   ['glob', { pattern: '**/*.csv' }, 1], ['glob', { pattern: 'data/*' }, 1], ['repo_map', {}, 1], ['read_image', { file_path: 'a.png' }, 1], ['project_lookup', { query: 'who is the client?' }, 1],
   ['doc_analytics', { action: 'extract_doc', file: 'notes.txt' }, 1], ['git_ops', { action: 'status' }, 1], ['git_ops', { action: 'diff', file: 'notes.txt' }, 1], ['research_web', { action: 'web_search', query: 'VAT rate Norway' }, 1],
   ['read', { file_path: '.env' }, 0], ['read', { file_path: 'server.pem' }, 0], ['read', { file_path: '../away/other.txt' }, 0], ['read', { file_path: 'link/other.txt' }, 0], ['read', { file_path: path.join(away, 'other.txt') }, 0],

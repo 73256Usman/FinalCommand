@@ -60,6 +60,8 @@ function sentences(text, slow = false) {
     .replace(/^\s*>.*$/gm, ' ')
     // In a role play or a text to work on, "I" is somebody else.
     .replace(/(?:^|[.!?\n]\s*)(?:please |can you |could you )?(?:translate|rewrite|rephrase|proofread|correct|imagine|pretend|act as|role ?play|suppose)\b[\s\S]*$/i, ' ')
+    // The same for a mail or a review that somebody else wrote. A colon or a new line shows where it starts.
+    .replace(/\b(?:(?:answer|reply|respond|check|review|summari[sz]e|read|look at|got|received|wrote|writes|sent|emailed|texted|(?:here(?:['’]s| is)|this is|below is)(?! my\b))\b[^.!?:\n]{0,80}?\b(?:this|these|following|below|me|us|e-?mail|mail|review|letter|message|text|comment)\b[^.!?:\n]{0,60}(?::|[.!?]?[ \t]*\n)|(?:here(?:['’]s| is)|below is) the (?:e-?mail|mail|review|letter|message|text)\.\s)[\s\S]*$/i, ' ')
     .replace(/["“][^"”\n]{30,}["”]/g, ' ')
   // A very long message is mostly material. What a person says about themselves stands at its start or end.
   const near = own.length > 6000 ? own.slice(0, 2000) + '\n' + own.slice(-2000) : own
@@ -168,6 +170,8 @@ async function learn(text, { ask, session = '', file, slow = false } = {}) {
     }
     const before = known.find((m) => m.key.toLowerCase() === key.toLowerCase())
     if (before?.content === fact) continue
+    // A text of several lines may be pasted. Who the person is changes only when they say so in one line.
+    if (kind === 'name' && before && /\n/.test(String(text).trim())) continue
     // A preference that says less than the saved one adds nothing.
     if (before && !SINGLE.has(kind) && before.content.toLowerCase().includes(fact.toLowerCase())) continue
     const { id } = db.saveMemory({ scope: 'global', sessionId: session, key, content: fact, tags: 'about the user' }, file)

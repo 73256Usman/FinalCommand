@@ -128,10 +128,20 @@ async function main() {
 
   // From one value to the next the dash means "to". Between two thoughts it is a pause.
   for (const [said, reads] of [['- **Weekdays:** 9:00 a.m. – 6:00 p.m.', '- **Weekdays:** 9:00 a.m. to 6:00 p.m.'], ['**9am** — **noon**', '**9am** to **noon**'], ['Costs $5 – $10 per head', 'Costs $5 to $10 per head'], ['Rent is 900 € – 1200 €', 'Rent is 900 € to 1200 €'], ['about 10% – 20% more', 'about 10% to 20% more'], ['Monday – Friday: closed', 'Monday to Friday: closed'], ['March 3 – April 5, 2027', 'March 3 to April 5, 2027'],
-    ['It costs $5 — 3 people came', 'It costs $5, 3 people came'], ['We met in May — June was too hot', 'We met in May, June was too hot'], ['It took 5 min — 3 of them wasted', 'It took 5 min, 3 of them wasted']]) {
+    ['It costs $5 — 3 people came', 'It costs $5, 3 people came'], ['We met in May — June was too hot', 'We met in May, June was too hot'], ['It took 5 min — 3 of them wasted', 'It took 5 min, 3 of them wasted'],
+    // A minus, a period and a pair of names keep their meaning.
+    ['Profit = Revenue – Cost', 'Profit = Revenue - Cost'], ['Revenue – Cost of all goods sold = Profit', 'Revenue - Cost of all goods sold = Profit'], ['x² – 4 = (x – 2)(x + 2)', 'x² - 4 = (x - 2)(x + 2)'], ['The slope is (y₂ – y₁) / (x₂ – x₁).', 'The slope is (y₂ - y₁) / (x₂ - x₁).'], ['F = 50 N – 20 N = 30 N', 'F = 50 N - 20 N = 30 N'],
+    ['**Engineer**, Acme, Jan 2020 – Present', '**Engineer**, Acme, Jan 2020 to Present'], ['2019 – present', '2019 to present'], ['From 5 January – 10 February.', 'From 5 January to 10 February.'], ['He ruled 1990 — 1995.', 'He ruled 1990 to 1995.'], ['Read pages 12 — 15.', 'Read pages 12 to 15.'], ['It opened in 2019 – now a distant memory', 'It opened in 2019, now a distant memory'], ['Expect -15 °C – -5 °C.', 'Expect -15 °C to -5 °C.'],
+    ['The train Oslo – Bergen takes 7 hours.', 'The train Oslo – Bergen takes 7 hours.'], ['Sizes S – XL are in stock.', 'Sizes S – XL are in stock.'], ['It is late – we go home', 'It is late, we go home'], ['It took 3 weeks – today.', 'It took 3 weeks, today.'], ['We are 5 people – 10 May is the day', 'We are 5 people, 10 May is the day'], ['5. mars – 10. mai', '5. mars to 10. mai'], ['- Oslo – The capital of Norway', '- Oslo: The capital of Norway'], ['See [this](http://a.example/?b=c) – it is good', 'See [this](http://a.example/?b=c), it is good']]) {
     assert.equal(dashes.clean(said, ''), reads)
     const c = dashes.cleaner(''); assert.equal([...said].map((x) => c.push(x)).join('') + c.end(), reads)
   }
+  // A long dash in front of an option is the trick of the attacker. Only what a source shows stays.
+  const trick = '08:14:12 nb-204 cmd="powershell —enc SQBFAFgA"\n08:14:15 nb-204 cmd="powershell ―w hidden"'
+  for (const said of ['The command was powershell —enc SQBFAFgA.', '| 08:14:12 | powershell —enc SQBFAFgA |', '| Command |\n|---|\n| powershell ―w hidden |']) {
+    assert.equal(dashes.clean(said, trick), said); const c = dashes.cleaner(trick); assert.equal([...said].map((x) => c.push(x)).join('') + c.end(), said)
+  }
+  assert.equal(dashes.clean('The command —enc hides it — so look.', trick), 'The command, enc hides it, so look.')
   pass('a dash between two times, prices, days or months reads as "to"')
 }
 main().then(() => console.log('DefectChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch {} })

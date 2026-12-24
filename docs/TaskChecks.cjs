@@ -37,10 +37,31 @@ async function run(folder) {
     'make a quick report in Word',
     'can u save two notes',
     'save a note in the other folder',
+    'save the report',
+    'please save this summary',
+    'save that as a note',
+    'write a report about solar energy and save it',
   ])
     check(!t.newNote(q), 'No implicit creation · ' + q)
   check(t.ambiguity('there are two versions can u update the right one'), 'Ask about a vague destination')
   check(!t.ambiguity('there are two versions please update the latest one'), 'Allow an explicit choice rule')
+  check(t.ambiguity('several notes are here, put the total in the right one'), 'Ask where to add')
+  for (const q of ['i have two files here, delete one of them', 'there are two versions please overwrite one of them', 'update one of the two drafts', 'some files here are old, replace the right ones', 'there are two notes, add this to the one that is right', 'I have two notes. Send the right one to Bob'])
+    check(t.ambiguity(q), 'Ask before the wrong file is changed · ' + q)
+  for (const q of [
+    'Read both files and write down which clients appear in both',
+    'Merge both documents into one and fix the spelling so everything is correct',
+    'I have two versions of my letter here, which one is better? add a short reason',
+    'which of the two drafts is the right one to send?',
+    'Check multiple files for wrong VAT numbers and write the correct ones in a table',
+    'Look at some files here and add the correct year to the title of each',
+    'Both copies of the key are lost, which locksmith should i send a mail to?',
+    'Can you put both reports together and check that the sums are right?',
+    'Rename several files here so they have the correct date in front',
+    'Move all pictures from both folders into the right year folder',
+    'Read both reports and write one of the clients a letter',
+  ])
+    check(!t.ambiguity(q), 'Work with several files just runs · ' + q)
   const phrase = 'i put two reports here. please update the correct one'
   const q = 'the northern one please'
   const files = ['report-northern.md', 'report-southern.md']
@@ -411,7 +432,12 @@ async function run(folder) {
   )
   const request = turn(),
     payload = body()
+  payload.messages.splice(1, 0, { role: 'user', content: 'The boiler of flat 9 is broken, Mr Reis pays 340 euro.' }, { role: 'user', content: '<p>Flat 7 pays 512 euro.</p>' })
+  const long = body()
+  long.messages[1].content = 'Finding of the inspection. '.repeat(320)
+  check(!t.narrow(long, turn(), folder).note && long.tools && JSON.stringify(long.messages).includes(long.messages[1].content), 'A long talk is never cut for a note, the model saves it with all it knows')
   const n = t.narrow(payload, request, folder).note
+  check(/340 euro.*512 euro/.test(JSON.stringify(payload.messages)), 'A note knows what the person said, a pasted page included')
   check(n.file === 'Summary-2.md', 'Generated name never overwrites an existing note')
   check(!s.prepare(body(), 'chat', n), 'No writes in Chat')
   check(

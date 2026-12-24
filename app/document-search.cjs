@@ -5,17 +5,17 @@ const { execFile } = require('node:child_process')
 const path = require('node:path')
 const root = path.resolve(__dirname, '..')
 const TESS = path.join(root, 'runtime', 'integrations', 'tessdata')
-const KINDS = /\.?(?:pdf|doc[xm]|xls[xm]?|ppt[xm]|eml|mbox|od[tsp]|epub|rtf)\b/i
+const KINDS = /\.?(?:pdf|doc[xm]|xls[xm]?|ppt[xm]|eml|msg|mbox|od[tsp]|epub|rtf)\b/i
 // Everything that is opened as text here. An archive or a database shows what is inside.
-const OPENS = /\.(?:pdf|doc[xm]|xls[xm]?|ppt[xm]|eml|mbox|od[tsp]|epub|rtf|zip|db3?|sqlite3?|parquet)$/i
+const OPENS = /\.(?:pdf|doc[xm]|xls[xm]?|ppt[xm]|eml|msg|mbox|od[tsp]|epub|rtf|zip|db3?|sqlite3?|parquet)$/i
 function opens(file) {
   if (!OPENS.test(file)) return false
-  if (!/\.db3?$/i.test(file)) return true
-  // Many programs call their own files .db.
+  if (!/\.(?:db3?|msg)$/i.test(file)) return true
+  // Many programs call their own files .db or .msg.
   try {
     const fs = require('node:fs'), fd = fs.openSync(file, 'r'), b = Buffer.alloc(15)
     try { fs.readSync(fd, b, 0, 15, 0) } finally { fs.closeSync(fd) }
-    return b.toString('latin1') === 'SQLite format 3'
+    return /\.msg$/i.test(file) ? b.readUInt32BE() === 0xd0cf11e0 : b.toString('latin1') === 'SQLite format 3'
   } catch {
     return false
   }
@@ -52,7 +52,7 @@ function describe({ found, left, unread, more = {}, words = {}, near = {}, none 
   if (meant.length) parts.push('In other words:\n\n' + meant.join('\n'))
   if (none.length && (by.size || meant.length)) parts.push(`Not found, also not in other words: ${none.map((w) => `"${w}"`).join(', ')}`)
   if (left) parts.push(`${left} more document${left > 1 ? 's were' : ' was'} not searched yet. Search a smaller folder, or run the same search again to go on.`)
-  if (unread.length) parts.push(`No text could be read in: ${unread.slice(0, 10).map(short).join(', ')}${unread.length > 10 ? ` and ${unread.length - 10} more` : ''}. These may be scans, or locked.`)
+  if (unread.length) parts.push(`No text could be read in: ${unread.slice(0, 10).map(short).join(', ')}${unread.length > 10 ? ` and ${unread.length - 10} more` : ''}. These may be scans, or locked.${unread.some((f) => /\.msg$/i.test(f)) ? ' Outlook mails (.msg) have to be saved as .eml in Outlook first.' : ''}`)
   return parts.join('\n\n')
 }
 // The parts of a document (pages, slides, sheets) with all their text.
@@ -66,9 +66,10 @@ function parts(file, signal) {
       try {
         r = JSON.parse(out)
       } catch {}
+      if (/\.msg$/i.test(file) && r?.error) return reject(Error(`"${path.basename(file)}": ${r.error.replace(/^\w+: /, '')}`))
       if (!Array.isArray(r?.parts)) return reject(Error(`"${path.basename(file)}" could not be opened${r?.error ? ': ' + r.error : ''}. It may be damaged or locked with a password.`))
       if (!r.parts.some(([, t]) => t.trim())) return reject(Error(`"${path.basename(file)}" has no text inside, also not in its pictures.`))
-      resolve({ left: r.left, list: r.parts.map(([place, t]) => ({ place, text: t.replace(/\r\n?/g, '\n').replace(/[\ufffe\uffff]/g, '').trim() })) })
+      resolve({ left: r.left, links: r.links || [], list: r.parts.map(([place, t]) => ({ place, text: t.replace(/\r\n?/g, '\n').replace(/[\ufffe\uffff]/g, '').trim() })) })
     }),
   )
 }
@@ -93,6 +94,8 @@ function orders(list) {
   }
   return ''
 }
+// A link in a PDF or Word file can show one address and lead to another.
+const targets = (links) => (links.length ? `\n[Not part of the text: links whose address the text does not show, as shown text -> real address]\n${links.join('\n')}\n` : '')
 const unread = (left) => (left ? `\n${left} page${left > 1 ? 's are pictures and were' : ' is a picture and was'} not read in time. Open the file again to go on.\n` : '')
 // The text of one document for the read tool, or undefined for any other kind of file.
 function text(file, signal) {
@@ -101,15 +104,15 @@ function text(file, signal) {
     const all = whole(r.list), pages = r.list.length
     if (all.length < 60000) {
       const mark = pages > 1 && all.includes(`[${r.list[0].place}]`) ? ` The marks like [${r.list[0].place}] stand only here, not in the file.` : ''
-      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}${/\.(?:xlsx|xlsm)$/i.test(file) ? `. To work with the rows, use from read_any import table; table(path, ${JSON.stringify((r.list[0]?.place || '').replace(/^sheet /, '') || 'Sheet1')}) gives one dict per row by column name. Without a sheet name it gives the rows of all sheets` : ''}${require('./office-edit.cjs').KIND.test(file) ? `. To change it, use edit on this file with these lines: change, add or take out a line, and the ${/\.x/i.test(file) ? 'row, with formulas and totals,' : 'text, or the table row where a line has |,'} changes in the real file` : ''}]\n` + orders(r.list) + all + unread(r.left)
+      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}${/\.(?:xlsx|xlsm)$/i.test(file) ? `. To work with the rows, use from read_any import table; table(path, ${JSON.stringify((r.list[0]?.place || '').replace(/^sheet /, '') || 'Sheet1')}) gives one dict per row by column name. Without a sheet name it gives the rows of all sheets` : ''}${require('./office-edit.cjs').KIND.test(file) ? `. To change it, use edit on this file with these lines: change, add or take out a line, and the ${/\.x/i.test(file) ? 'row, with formulas and totals,' : 'text, or the table row where a line has |,'} changes in the real file` : ''}]\n` + orders(r.list) + all + targets(r.links) + unread(r.left)
     }
     // Reading a long document line by line fills the context before the job has begun.
-    return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + unread(r.left)
+    return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + targets(r.links) + unread(r.left)
   })
 }
 // The plain text of a document in a file, so that a script can work on all of it.
 function keep(file, all) {
-  const kept = path.join(process.env.DSH_HOME || path.join(root, 'data', 'harness'), 'cache', 'documents', path.basename(file) + '.txt')
+  const kept = path.join(process.env.DSH_HOME || path.join(root, 'data', 'harness'), 'cache', 'documents', `${path.basename(file)}.${require('node:crypto').createHash('sha256').update(path.resolve(file).toLowerCase()).digest('hex').slice(0, 8)}.txt`)
   try {
     require('node:fs').writeFileSync(kept, all)
     return kept
@@ -166,7 +169,7 @@ function near(file, terms, signal) {
 // "refund_until" is the name of a field that somebody wants filled. No text says it like that.
 const KEY = /^[a-z]+(?:_[a-z]+)+$/i
 async function view(file, { pages, find } = {}, signal) {
-  const { list, left } = await parts(file, signal)
+  const { list, left, links } = await parts(file, signal)
   const kind = (/^(page|slide|sheet)/.exec(list[0].place) || [, 'part'])[1], all = whole(list)
   const count = list.length === 1 && kind === 'part' ? '' : `${list.length} ${kind}${list.length > 1 ? 's' : ''}, `
   const top = `${path.basename(file)}: ${count}${(all.match(/\S+/g) || []).length.toLocaleString('en-US')} words.` + unread(left).trimEnd()
@@ -203,7 +206,7 @@ async function view(file, { pages, find } = {}, signal) {
     }).join('\n\n')
   }
   if (some) return `${top}\n\n${say(within)}`
-  if (all.length <= TOO_LONG) return `${top}\n\n${all.trimEnd()}`
+  if (all.length <= TOO_LONG) return `${top}\n\n${all.trimEnd()}${targets(links).trimEnd()}`
   // Too long for one look: the beginning, what stands where, and how to get the rest.
   const saved = keep(file, all)
   const map = list.length > 1 ? list.slice(0, 150).map((p) => `${p.place}: ${opening(p.text, list)}`).join('\n') + (list.length > 150 ? `\nand ${list.length - 150} more` : '') : ''
@@ -215,6 +218,7 @@ async function view(file, { pages, find } = {}, signal) {
     saved && `- For the same facts from many ${kind}s (lists, totals, averages), let run_python take them out of the plain text instead of typing them. Each part starts with a line like "[${list[0].place}]": ${saved}`,
     '',
     map || all.slice(0, 5000),
+    ...(links.length ? [targets(links.slice(0, 20)).trimEnd() + (links.length > 20 ? `\nand ${links.length - 20} more` : '')] : []),
   ].filter((x) => x !== false && x !== '' || x === '').join('\n')
 }
 // The first line that is not the same on every page.

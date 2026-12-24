@@ -65,17 +65,14 @@ def expression(text, variable=None):
             )
             z = x / y
         elif type(n.op) is ast.Pow:
-            need(
-                isinstance(y, Fraction)
-                and y.denominator == 1
-                and (0 <= y <= 2 if variable is not None else -12 <= y <= 12)
-            )
+            need(isinstance(y, Fraction) and y.denominator == 1 and (variable is None or 0 <= y <= 2))
+            need(abs(y) <= 400, "Powers go up to 400 here. Use smaller values or run_python.")
             need(not (x == 0 and y <= 0))
             z = x ** int(y)
         else:
             raise ValueError
         if isinstance(z, Fraction):
-            need(z.numerator.bit_length() < 512 and z.denominator.bit_length() < 512)
+            need(z.numerator.bit_length() < 512 and z.denominator.bit_length() < 512, "The exact result is too long here. Use run_python for this one.")
         elif variable is not None:
             need(z.count_ops() < 45 and len(str(z)) < 240)
         return z
@@ -133,9 +130,11 @@ def units(r):
         )
         return reg.parse_units(s)
 
+    # Alone F and C are farad and coulomb. Beside each other or K they are temperatures.
+    heat = {"f": "degF", "°f": "degF", "fahrenheit": "degF", "degf": "degF", "c": "degC", "°c": "degC", "celsius": "degC", "degc": "degC", "k": "kelvin", "kelvin": "kelvin"}
+    both = [heat.get(r[k].strip().lower()) for k in ("src", "target")]
     try:
-        a = unit(r["src"])
-        b = unit(r["target"])
+        a, b = map(unit, both if all(both) else (r["src"], r["target"]))
         q = reg.Quantity(float(r["value"]), a)
         z = q.to(b)
         need(

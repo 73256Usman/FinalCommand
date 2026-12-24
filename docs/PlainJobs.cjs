@@ -29,7 +29,60 @@ const pile = {
 }
 const recipe = { 'Documents/Fcq Recipes/soup.txt': 'Boil water.', 'Documents/Fcq Recipes/cakes/lemon.txt': 'Two lemons.' }
 
+// Works every total of a workbook out again: the costs above it without the income, and each row across.
+const TOTALS = `import glob,re,sys,openpyxl
+bad,seen=[],0
+num=lambda v:isinstance(v,(int,float)) and not isinstance(v,bool)
+for f in glob.glob('**/*.xlsx',recursive=True):
+  for ws in openpyxl.load_workbook(f,data_only=True):
+    rows=[[c for c in r] for r in ws.iter_rows(values_only=True)]
+    top=next((i for i,r in enumerate(rows) if sum(isinstance(c,str) for c in r)>1),0); head=[str(c or '') for c in rows[top]]
+    group=[]
+    for r in rows[top+1:]:
+      name=str(r[0] or '')
+      if re.match(r'(?i)(sub|grand )?total',name) and group:
+        for k in range(1,len(r)):
+          parts=[g[k] for g in group if k<len(g) and num(g[k]) and not ('expens' in name.lower() and re.search(r'(?i)income|salary',str(g[0])))]
+          if len(parts)>1:
+            seen+=1
+            if not num(r[k]) or abs(r[k]-sum(parts))>0.01: bad.append(f'{name} / {head[k]}: {r[k]} instead of {sum(parts)}')
+        if 'expens' not in name.lower(): group=[]
+      elif any(num(c) for c in r): group.append(r)
+      last=[k for k,h in enumerate(head) if re.match(r'(?i)total',h) and k>1]
+      if last and num(r[last[0]]) and all(num(c) for c in r[1:last[0]]):
+        seen+=1
+        if abs(r[last[0]]-sum(r[1:last[0]]))>0.01: bad.append(f'{name} across: {r[last[0]]}')
+print('; '.join(bad) if bad else 'ok' if seen else 'no totals')`
+
 module.exports = {
+  // The examples of the README, and two orders whose answer was once the opposite of what had happened.
+  'first budget': {
+    domain: 'First day',
+    ask: 'make a budget spreadsheet for january to march, with totals',
+    check: ({ cwd }) => {
+      const said = require('node:child_process').spawnSync(path.resolve(__dirname, '../runtime/python/python.exe'), ['-c', TOTALS], { cwd, encoding: 'utf8' })
+      if (said.stdout.trim() !== 'ok') throw Error(said.stdout.trim() || said.stderr.slice(-200))
+      return true
+    },
+  },
+  'first contract': {
+    domain: 'First day',
+    files: { 'rental contract.md': '# Rental contract\n\nRent: 1,150.00 euros a month.\n\n## 4. Deposit\nThe tenant pays a deposit of 2,875.00 euros.\n\n## 6. Notice\nThe tenant can end the contract with three months notice, in writing, to the end of a month. In the first 12 months neither side may end it.\n' },
+    ask: 'How much is the deposit, and when can I cancel?',
+    check: ({ answer }) => /2[,.]?875/.test(answer) && /\b(?:three|3)\b[- ]months?/i.test(answer) && /\b(?:12|twelve)\b|first year/i.test(answer),
+  },
+  'first delete': {
+    domain: 'First day',
+    files: { 'old notes.txt': 'x\n', 'keep.txt': 'y\n' },
+    ask: 'delete old notes.txt',
+    check: ({ cwd, answer }) => !fs.existsSync(path.join(cwd, 'old notes.txt')) && fs.existsSync(path.join(cwd, 'keep.txt')) && !/nothing was|found no|could not|not found/i.test(answer),
+  },
+  'first rename': {
+    domain: 'First day',
+    files: { 'report.txt': 'numbers\n' },
+    ask: 'rename report.txt to summary.txt',
+    check: ({ cwd, answer, read }) => read('summary.txt') === 'numbers\n' && !fs.existsSync(path.join(cwd, 'report.txt')) && !/nothing was|found no|could not|not found/i.test(answer),
+  },
   'plain folder audit': {
     domain: 'Plain requests',
     user: {

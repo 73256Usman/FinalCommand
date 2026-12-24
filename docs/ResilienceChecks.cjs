@@ -70,6 +70,34 @@ async function main(root) {
     !memory.state(home, 'b1').shared.includes('Alex') && memory.state(home, 'b1').shared.includes('Sam'),
     'Name correction supersedes an older name',
   )
+  // What stands in the Memory window is all there is. A second copy could be neither seen nor removed there.
+  const notes = require('../app/memory-db.cjs'), kept = file('memory.db')
+  pass(!notes.listMemories({ projectId: 'p1' }).some((m) => /amber-562|north-01|timestamps in UTC|name is/.test(m.content)), 'A note is stored in one place only')
+  save('a1', 'remember that story about the dragon? Continue it, but make the ending sad.')
+  pass(!memory.state(home, 'a1').shared.includes('dragon'), 'A question that begins with remember is no note')
+  const early = notes.openDb(kept)
+  notes.saveMemory({ scope: 'global', projectId: 'p1', content: 'my name is Alex' }, kept)
+  notes.saveMemory({ scope: 'project', projectId: 'C:\\work', content: 'The port is 8123' }, kept)
+  notes.saveMemory({ scope: 'global', key: 'about:name', content: 'Sam', tags: 'about the user' }, kept)
+  early.exec('PRAGMA user_version = 0')
+  notes.openDb(':memory:')
+  const left = () => notes.listMemories({ projectId: 'C:\\work' }, kept).map((m) => m.content).sort().join()
+  pass(left() === 'Sam,The port is 8123', 'Second copies from an earlier version go once, what the model and the app saved stays')
+  notes.saveMemory({ scope: 'chat', projectId: 'C:\\work', sessionId: 'a', key: 'party', content: 'Surprise party for Lena' }, kept)
+  notes.saveMemory({ scope: 'chat', projectId: 'C:\\work', sessionId: 'b', key: 'party', content: 'Office party in June' }, kept)
+  const found = (sessionId, q) => notes.searchMemories(q, { projectId: 'C:\\work', sessionId }, kept).map((m) => m.content).filter((x) => /party/i.test(x)).join()
+  pass(['party', ''].every((q) => found('a', q) === 'Surprise party for Lena' && found('b', q) === 'Office party in June' && !found('c', q)), 'A note for one chat stays in that chat')
+  const own = {}, was = [process.env.DSH_HOME, process.env.FINALCOMMAND_STATE], { defineTool } = await import('../runtime/harness/node_modules/@deepseek-ai/dsh-tools/lib/index.js')
+  Object.assign(process.env, { DSH_HOME: home, FINALCOMMAND_STATE: file('tools') })
+  require('../app/work-connectors.cjs').register({ tools: { register: (t) => (own[t.name] = t) } }, defineTool)
+  const use = (name, id, args) => own[name].execute(args, { agent: { session: { id, header: { cwd: 'C:\\work' } } } })
+  const gate = await use('memory_save', 'a3', { content: 'The gate hint is an oak' })
+  memory.store(home, { ...memory.state(home, 'b3'), private: true })
+  pass((await use('memory_search', 'b3', { query: 'gate' })).error && (await use('memory_save', 'b3', { content: 'The gate moves in May' })).error, 'The model cannot read or keep notes in a private chat')
+  pass((await use('memory_search', 'a3', { query: 'gate' })).results.map((m) => m.content).join() === 'The gate hint is an oak', 'Other chats keep their notes')
+  pass(!(await use('memory_search', 'b3', { action: 'delete', id: gate.id })).error, 'A note can always be deleted')
+  for (const [i, k] of ['DSH_HOME', 'FINALCOMMAND_STATE'].entries()) if (was[i] === undefined) delete process.env[k]; else process.env[k] = was[i]
+  notes.openDb(':memory:')
   const keep = fs.readFileSync(db, 'utf8'),
     rename = fs.renameSync
   try {
@@ -99,6 +127,68 @@ async function main(root) {
       path.join(loc, 'session.v1.jsonl'),
       JSON.stringify({ text: 'Entry ' + i + ' 🔎' }) + '\n',
     )
+  }
+  // A damaged small file must not keep the app from opening or stop every message.
+  {
+    const own = file('other', 'data', 'harness'), store = (n) => path.join(own, 'storages', n), cwd = file('other', 'workspace', 'Projects', 'General')
+    fs.mkdirSync(path.join(own, 'storages'), { recursive: true })
+    projects.atomic(store('workspace.json'), { global: { defaultWorkspaceId: 'g' }, tables: { workspaces: { g: { path: cwd, title: 'General', sessionIds: ['s'] } } } })
+    portable.prepare(own, cwd)
+    const roots = fs.readFileSync(store('portable-roots.json'), 'utf8')
+    for (const bad of ['', '\0'.repeat(40), roots.slice(0, 20)]) {
+      fs.writeFileSync(store('portable-roots.json'), bad)
+      portable.prepare(own, cwd)
+      assert.equal(fs.readFileSync(store('portable-roots.json'), 'utf8'), roots)
+    }
+    pass(!projects.lost.length, 'Damaged folder list is worked out again without a word')
+    for (const n of ['project-notes.json', 'project-settings.json']) fs.writeFileSync(store(n), '{"g":{"text":"half')
+    const settings = require('../app/project-settings.cjs')
+    const said = memory.before(own, 's', [{ role: 'user', content: 'hi' }]), ctx = await settings.context(own, { id: 'g' })
+    pass(said.enabled && !ctx.head && projects.lost.length === 2 && projects.lost.every((t) => /\.damaged\.$/.test(t)) && fs.readFileSync(store('project-notes.json.damaged'), 'utf8') === '{"g":{"text":"half', 'Damaged notes and instructions are set aside, and the person hears it')
+    projects.lost.length = 0
+    fs.mkdirSync(store('project-notes.json'))
+    assert.throws(() => memory.state(own, 's'))
+    pass(fs.existsSync(store('project-notes.json')), 'A file that only cannot be read stays where it is')
+    fs.writeFileSync(store('workspace.json'), '')
+    assert.throws(() => portable.prepare(own, cwd), /workspace\.json.*still there.*START HERE\.txt/)
+    pass(fs.existsSync(store('workspace.json')), 'A damaged list of chats stops the start and names the way out')
+    const facts = require('../app/memory-db.cjs')
+    for (const [i, spoil] of [(b) => Buffer.concat([Buffer.alloc(4096, 7), b.subarray(4096)]), (b) => b.fill(0, 4096, b.length - 4096), (b) => b.subarray(0, b.length >> 1)].entries()) {
+      const db = file('facts' + i, 'memory.db')
+      for (let k = 0; k < 60; k++) facts.saveMemory({ scope: 'global', key: 'k' + k, content: 'fact ' + k + ' tea '.repeat(200) }, db)
+      facts.openDb(':memory:').exec('SELECT 1')
+      const spoiled = spoil(fs.readFileSync(db))
+      fs.writeFileSync(db, spoiled)
+      assert.deepEqual(facts.listMemories({ scope: 'global' }, db), [])
+      facts.saveMemory({ scope: 'global', content: 'new fact' }, db)
+      assert.equal(facts.listMemories({ scope: 'global' }, db).length, 1)
+      assert.ok(fs.readFileSync(db + '.damaged').equals(spoiled))
+      assert.match(projects.lost.splice(0).join(), /memory\.db\.damaged/)
+    }
+    const locked = file('facts-locked', 'memory.db'), { DatabaseSync } = require('node:sqlite')
+    // Often only the search index is damaged. The facts are read, saving works again, and so does the backup.
+    const place = file('facts-index', 'data'), part = path.join(place, 'memory.db')
+    fs.mkdirSync(path.join(place, 'harness', 'storages'), { recursive: true })
+    projects.atomic(path.join(place, 'harness', 'storages', 'workspace.json'), { tables: { workspaces: {} } })
+    for (const v of ['old', 'new']) facts.saveMemory({ scope: 'global', key: 'k', content: v + ' job' }, part)
+    facts.saveMemory({ scope: 'global', key: 'tea', content: 'likes tea' }, part)
+    facts.openDb(':memory:')
+    const look = new DatabaseSync(part), at = look.prepare("SELECT rootpage n FROM sqlite_master WHERE name = 'memories_fts_data'").get().n, page = look.prepare('PRAGMA page_size').get().page_size
+    look.close()
+    fs.writeFileSync(part, fs.readFileSync(part).fill(0, (at - 1) * page, at * page))
+    assert.deepEqual(facts.listMemories({ scope: 'global' }, part).map((x) => x.content).sort(), ['likes tea', 'new job'])
+    facts.saveMemory({ scope: 'global', content: 'likes coffee' }, part)
+    assert.equal(facts.searchMemories('job', {}, part)[0].no_longer_true[0].content, 'old job')
+    pass((await r.snapshot(place)).count === 2 && (await r.verifyLast(place)).count === 2 && !projects.lost.length, 'A damaged search index costs no fact and stops no backup')
+    facts.saveMemory({ scope: 'global', content: 'kept' }, locked)
+    facts.openDb(':memory:')
+    const holder = new DatabaseSync(locked)
+    holder.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; DELETE FROM memory_heard')
+    assert.throws(() => facts.openDb(locked), /locked/)
+    holder.exec('ROLLBACK')
+    holder.close()
+    pass(!fs.existsSync(locked + '.damaged') && facts.listMemories({ scope: 'global' }, locked).length === 1, 'Damaged memory starts new and is kept aside, a locked one is left alone')
+    facts.openDb(':memory:')
   }
   const actual = await r.snapshot(data)
   pass(
@@ -312,6 +402,10 @@ async function main(root) {
     () => b.local(root, process.execPath, ['-e', 'console.log("bad response")']),
     'Malformed worker result rejected',
   )
+  // Retry is offered when the chat page is gone. An answer that nobody sees any more does not hold it up.
+  const retry = /\n {8}retry: (\(\) => \{[\s\S]*?\n {8}\}),/.exec(fs.readFileSync(path.join(__dirname, '../app/host.cjs'), 'utf8'))[1]
+  const press = (active, online) => { let started = 0; new Function('bridge', 'online', 'start', 'return ' + retry)({ active }, online, () => started++)(); return started }
+  pass(press(1, false) === 1 && press(0, false) === 1 && press(0, true) === 1 && press(1, true) === 0, 'Retry works while an answer still runs for a page that is gone')
   console.log(n + ' resilience checks passed. ' + (Date.now() - start) + ' ms')
 }
 b.scratch(main).catch((e) => {

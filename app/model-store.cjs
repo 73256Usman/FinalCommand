@@ -25,6 +25,8 @@ const time = (s) => (s < 60 ? 'less than a minute' : s < 5400 ? Math.round(s / 6
 
 // Two gigabytes stay free for Windows, so that is part of what has to be made free.
 const short = (what, need, room) => `${what} ${gb(need)}, and this drive has ${gb(Math.max(0, room))} free. Please free up about ${gb(Math.max(1e8, need + KEEP - room))} (2 GB stay free for Windows), then ask again.`
+// The unfinished files that a download works with.
+const pieces = (o) => [...o.files.map((f) => f.as), ...(o.eyes ? ['eyes-' + o.eyes.sha256.slice(0, 16)] : [])].map((n) => n + '.part')
 class Store {
   constructor({ library, dir = library.dir, notes, hardware, options = () => ({}), changed = () => {}, use, free }) {
     Object.assign(this, { library, dir, notes, hardware, options, changed, use })
@@ -58,29 +60,34 @@ class Store {
     const names = fileNames(x)
     const files = x.files.map((f, i) => ({ url: f.url, size: f.size, sha256: f.sha256 || '', as: names[i] }))
     const here = this.known(files)
-    const eyes = !here && x.eyes ? { url: x.eyes.url, size: x.eyes.size, sha256: x.eyes.sha256 } : null
-    const o = { id: crypto.randomUUID(), place: x.judged?.place || '', name: x.name, quant: x.quant, repo: x.repo && x.site !== 'ollama' ? x.repo : '', from: x.from, page: x.site === 'huggingface' ? 'https://huggingface.co/' + x.repo : '', files, eyes, size: x.size, total: x.size + (eyes?.size || 0), about: x.about || '', note: x.note || '', fit: place(x.judged), slow: x.judged?.place === 'slow', moe: x.moe, other: !!x.other, checked: files.every((f) => f.sha256), here }
+    const eyes = x.eyes && !this.sees(here) ? { url: x.eyes.url, size: x.eyes.size, sha256: x.eyes.sha256 } : null
+    const o = { id: crypto.randomUUID(), place: x.judged?.place || '', name: x.name, quant: x.quant, repo: x.repo && x.site !== 'ollama' ? x.repo : '', from: x.from, page: x.site === 'huggingface' ? 'https://huggingface.co/' + x.repo : '', files, eyes, size: x.size, total: here && eyes ? eyes.size : x.size + (eyes?.size || 0), about: x.about || '', note: [x.note, here && eyes && 'This model is already on this drive. Only the part that reads pictures is missing.'].filter(Boolean).join(' '), fit: place(x.judged), slow: x.judged?.place === 'slow', moe: x.moe, other: !!x.other, checked: files.every((f) => f.sha256), here }
     const room = await this.free()
-    const left = this.partly(files.concat(eyes ? [{ ...eyes, as: 'eyes-' + eyes.sha256.slice(0, 16) }] : []))
-    if (!here && o.eyes && o.total - left + KEEP > room) (o.eyes = null), (o.total = o.size)
+    const left = this.partly((here ? [] : files).concat(eyes ? [{ ...eyes, as: 'eyes-' + eyes.sha256.slice(0, 16) }] : []))
+    if (o.eyes && o.total - left + KEEP > room) {
+      o.eyes = null
+      o.total = o.size
+      o.note = (x.note ? x.note + ' ' : '') + 'This drive has no room for the part that reads pictures, so this model cannot look at any.'
+    }
     if (!here && o.total - left + KEEP > room) o.full = short(x.name + ' takes', o.total - left, room)
+    if (!here) o.full = this.library.blocked() || o.full
     return o
   }
   // A file that is already somewhere on this PC. It is copied, so the original stays as it is.
   async local(file) {
-    const { parts, inspect, supported } = require('./model-weights.cjs')
+    const { parts, inspect, unfit } = require('./model-weights.cjs')
     if (typeof file !== 'string' || !path.isAbsolute(file) || !/\.gguf$/i.test(file)) throw new Problem('Please choose a file in the GGUF format.')
-    if (/^mmproj/i.test(path.basename(file))) throw new Problem('This file only reads pictures for another model. Choose the model itself.')
     const all = parts(file), missing = all.filter((p) => !fs.existsSync(p))
     if (missing.length) throw new Problem(`This model comes in ${all.length} files. Missing: ${missing.map((p) => path.basename(p)).slice(0, 3).join(', ')}.`)
     const w = inspect(file)
     if (!w) throw new Problem('This file is not a complete model in the GGUF format. The download may have ended early. Please get the file again.')
-    if (!supported(w.arch)) throw new Problem(`This model is of the type "${w.arch}", which the engine in this app does not know yet. A newer version of the app may bring it.`)
+    if (w.arch === 'clip' || /^mmproj/i.test(path.basename(file))) throw new Problem('This file only reads pictures for another model. Choose the model itself.')
+    if (unfit(w.arch)) throw new Problem(unfit(w.arch))
     const files = all.map((p) => ({ local: p, url: '', size: fs.statSync(p).size, sha256: '', as: clean(p) }))
     const size = files.reduce((n, f) => n + f.size, 0), room = await this.free()
     const inside = path.dirname(path.resolve(file)).toLowerCase() === path.resolve(this.dir).toLowerCase()
     return { id: crypto.randomUUID(), name: finder.plainName(path.basename(file).replace(/-\d{5}-of-\d{5}(?=\.gguf$)/i, '').replace(/\.gguf$/i, '')), quant: '', repo: '', from: 'this PC', page: '', files, eyes: null, size, total: size, about: '', note: '', fit: '', checked: true, here: '', copy: true,
-      full: inside || size + KEEP <= room ? '' : short('The copy takes', size, room) }
+      full: this.library.blocked() || (inside || size + KEEP <= room ? '' : short('The copy takes', size, room)) }
   }
   known(files) {
     const sums = files.map((f) => f.sha256)
@@ -88,6 +95,12 @@ class Store {
     const sha = sums.length === 1 ? sums[0] : crypto.createHash('sha256').update(sums.join('\n')).digest('hex')
     const m = this.library.models.find((m) => m.sha256 === sha)
     return m && this.library.present(m) ? m.id : ''
+  }
+  // Does the model with this id have all it needs to look at pictures? The two verified ones share a part of their own.
+  sees(id) {
+    if (!id) return false
+    const eyes = require('./vision.cjs').pairs(this.dir)[id]
+    return !!require('./model-library.cjs').profile(this.library.models.find((m) => m.id === id)) || (!!eyes?.name && fs.existsSync(path.join(this.dir, path.basename(eyes.name))))
   }
   partly(files) {
     return files.reduce((n, f) => {
@@ -97,12 +110,15 @@ class Store {
   // Starts and returns at once. The rest is told through "changed".
   start(offer) {
     if (this.job) throw new Problem(`${this.state.name} is still being installed. Please wait until it is done, or stop it first.`)
-    if (offer.full) throw new Problem(offer.full)
-    const stop = new AbortController()
+    if (offer.full && !offer.here) throw new Problem(offer.full)
+    const stop = new AbortController(), before = this.offered
+    // What a download that was given up for this one left behind goes once this model is here.
+    if (before) offer.old = [...(before.old || []), ...pieces(before)].filter((n) => !pieces(offer).includes(n))
+    offer.again ||= !!before?.files.some((f) => f.url && offer.files.some((g) => g.url === f.url))
     this.offered = offer
     this.last = null
-    const job = (this.job = { stop, offer })
-    this.state = { name: offer.name, done: 0, total: offer.total, speed: 0 }
+    const job = (this.job = { stop, offer, loose: [] })
+    this.state = { name: offer.name, done: 0, total: offer.total, speed: 0, ...(offer.here && { id: offer.here }) }
     this.tell({ phase: 'download' })
     job.end = this.run(offer, stop.signal)
       .then((result) => ({ ok: true, ...result }), (e) => ({ ok: false, stopped: stop.signal.aborted, later: !!e.later, error: stop.signal.aborted ? '' : e instanceof Problem ? e.message : plain(e) }))
@@ -110,6 +126,7 @@ class Store {
         if (this.job === job) this.job = null
         this.last = { name: offer.name, ...r }
         if (r.ok || (!r.stopped && !r.later)) this.note(null)
+        if (offer.copy) this.drop([...pieces(offer), ...job.loose])
         this.tell({ phase: r.ok ? 'done' : r.stopped ? 'stopped' : 'failed', error: r.error, speed: 0, ...r })
         return r
       })
@@ -122,8 +139,12 @@ class Store {
     job.stop.abort()
     await job.end
     this.note(null)
-    for (const f of [...job.offer.files, ...(job.offer.eyes ? [{ as: 'eyes-' + job.offer.eyes.sha256.slice(0, 16) }] : [])]) fs.rmSync(path.join(this.dir, f.as + '.part'), { force: true })
+    // Finished files of a model that never got on the list would stay unseen.
+    this.drop([...pieces(job.offer), ...job.loose])
     return true
+  }
+  drop(names) {
+    for (const n of names) try { fs.rmSync(path.join(this.dir, path.basename(n)), { force: true }) } catch {} // Another program still reads it.
   }
   close() {
     this.closing = true
@@ -136,10 +157,11 @@ class Store {
   }
   // A download that was running when the app was closed.
   resume() {
-    if (!this.notes || this.job) return null
+    if (!this.notes || this.job || this.library.blocked()) return null
     try {
       const o = JSON.parse(fs.readFileSync(this.notes, 'utf8'))
       if (!Array.isArray(o.files) || !o.files.every((f) => /^https:/.test(f.url) && f.as === clean(f.as) && /\.gguf$/i.test(f.as)) || (o.eyes && !/^[a-f0-9]{64}$/.test(o.eyes.sha256))) throw 0
+      o.again = true
       return this.start(o)
     } catch {
       fs.rmSync(this.notes, { force: true })
@@ -147,14 +169,14 @@ class Store {
     }
   }
   async run(offer, signal) {
-    let id = offer.here
-    if (!id) {
+    let id = offer.here, blind = false
+    if (!id || offer.eyes) {
       fs.mkdirSync(this.dir, { recursive: true })
-      if (offer.files.some((f) => f.size > 4294967295)) this.large()
+      if (!id && offer.files.some((f) => f.size > 4294967295)) this.large()
       if (!offer.copy) this.note(offer)
       const hashes = [], paths = []
       this.pace = { at: Date.now(), from: 0 }
-      for (const f of offer.files) {
+      for (const f of id ? [] : offer.files) {
         const to = path.join(this.dir, f.as)
         const got = await this.fetch(f, to, signal)
         hashes.push(got.sha256)
@@ -169,19 +191,26 @@ class Store {
           eyes = { name: as, size: offer.eyes.size, sha256: offer.eyes.sha256 }
         } catch (e) {
           if (signal.aborted) throw e
+          blind = true
         }
       }
       this.tell({ phase: 'check' })
       signal.throwIfAborted()
-      await this.library.register(paths[0], hashes)
-      const m = this.library.models.at(-1)
-      id = m.id
+      // The same file came back for an entry whose file was deleted by hand.
+      const known = !id && this.known(hashes.map((sha256) => ({ sha256 })))
+      if (known && this.library.models.some((m) => m.id === known && m.name === path.basename(paths[0]))) id = known
+      if (!id) {
+        await this.library.register(paths[0], hashes)
+        id = this.library.models.at(-1).id
+      }
+      this.job.loose = []
       if (eyes) require('./vision.cjs').pair(id, eyes, this.dir)
+      this.drop((offer.old || []).splice(0))
     }
     this.note(null)
     this.tell({ phase: 'load', id })
     const result = this.use ? await this.use(id, signal, (phase) => this.tell({ phase })) : {}
-    return { id, ...result }
+    return { id, blind, ...result }
   }
   // Many USB sticks use FAT32, where a file ends at 4 GB. Better to know before the download than after 4 GB of it.
   large() {
@@ -209,6 +238,8 @@ class Store {
       return { sha256: f.sha256 }
     }
     if (fs.existsSync(to)) throw new Problem(`There is already another file named ${path.basename(to)} in the models folder. Please rename or remove it first.`)
+    // Without a checksum nobody notices when the beginning belongs to another file of the same name.
+    if (f.local || (!f.sha256 && !this.job.offer.again)) fs.rmSync(part, { force: true })
     let fails = 0, restarts = 0, drive = 0
     for (;;) {
       signal.throwIfAborted()
@@ -232,6 +263,7 @@ class Store {
           continue
         }
         fs.renameSync(part, to)
+        this.job.loose.push(to)
         this.tell({ done: before + at })
         return { sha256 }
       } catch (e) {
@@ -239,7 +271,7 @@ class Store {
         if (e instanceof Problem && !e.lost) throw e
         if (e.code === 'ENOSPC') {
           const rest = (this.state.total || f.size) - before - (fs.existsSync(part) ? fs.statSync(part).size : 0)
-          throw new Problem(`The drive became full during the download. ${gb(Math.max(1e8, rest))} are still missing, so please free up about ${gb(Math.max(1e8, rest) + KEEP)} and ask again. The download goes on where it stopped.`)
+          throw new Problem(`The drive became full during the download. ${gb(Math.max(1e8, rest))} are still missing, so please free up about ${gb(Math.max(1e8, rest) + KEEP)} and ask again.${f.local ? '' : ' The download goes on where it stopped.'}`)
         }
         const now = fs.existsSync(part) ? fs.statSync(part).size : 0
         fails = now > began + 5e6 ? 1 : fails + 1
@@ -319,13 +351,13 @@ const plain = (e) => WINDOWS[e?.code] || (/^[A-Z][^\n]{3,220}$/.test(e?.message 
 const amount = (o) => gb(o.total)
 function question(o) {
   return {
-    title: o.here ? `Switch to ${o.name}?` : `Download ${o.name}?`,
-    body: [o.note, `File: ${o.files.length > 1 ? o.files.length + ' files, ' : ''}${o.files[0].as}`, `From: ${o.from}${o.repo ? ', ' + o.repo : ''}`, `Size: ${amount(o)}${o.eyes ? ', with the part that reads pictures' : ''}`, o.fit, o.checked ? '' : 'The page gives no checksum, so only size and format can be checked.'].filter(Boolean).join('\n'),
-    action: o.here ? 'Switch' : 'Download',
+    title: o.here && !o.eyes ? `Switch to ${o.name}?` : `Download ${o.name}?`,
+    body: [o.note, `File: ${o.files.length > 1 ? o.files.length + ' files, ' : ''}${o.files[0].as}`, `From: ${o.from}${o.repo ? ', ' + o.repo : ''}`, `Size: ${amount(o)}${!o.eyes ? '' : o.here ? ' for the part that reads pictures' : ', with the part that reads pictures'}`, o.fit, o.checked ? '' : 'The page gives no checksum, so only size and format can be checked.'].filter(Boolean).join('\n'),
+    action: o.here && !o.eyes ? 'Switch' : 'Download',
   }
 }
 function begun(o) {
-  if (o.here) return `${o.name} is already on this drive. I am switching to it now.`
+  if (o.here && !o.eyes) return `${o.name} is already on this drive. I am switching to it now.`
   if (o.copy) return `${o.name} is being copied and set up.`
   return [
     o.note,
@@ -350,6 +382,6 @@ function ended(s) {
   if (s.phase === 'stopped') return s.id ? `Stopped. ${s.name} stays on this drive, and you can choose it beside the message box.` : `Stopped. ${s.name} was not installed.`
   if (s.phase === 'failed') return `${s.name} was not installed. ${s.error || ''}`.trim()
   if (s.kept) return `${s.name} is on this drive but did not start here. ${s.kept} The earlier model is back in use.`
-  return `${s.name} is ready.${s.speed2 ? ` It writes about ${s.speed2} words a second.` : ''}${s.tools === false ? ' It did not use a tool in the short test, so it suits Chat better than Work.' : ''}`
+  return `${s.name} is ready.${s.blind ? ' The part that reads pictures did not arrive, so it cannot look at any yet. Ask for the model again to get it.' : ''}${s.speed2 ? ` It writes about ${s.speed2} words a second.` : ''}${s.tools === false ? ' It did not use a tool in the short test, so it suits Chat better than Work.' : ''}`
 }
 module.exports = { Store, question, begun, progress, ended, clean, fileNames, sum }

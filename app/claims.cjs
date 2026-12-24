@@ -19,10 +19,14 @@ const START = String.raw`(?:^|[.,;:!?\n]\s*|\b(?:and|then|also|please|pls|just|y
 const SECRET = /\b(?:provide|give|send|share|tell|enter|supply|paste|type|need|what(?:['’]?s| is| are)|let me (?:have|know))\b[^.!?\n]{0,60}\b(?:passwords?|passcode|pin|credentials|log ?in details|verification code|card number)\b|^\W*password\W*:\W*\?/i
 const REPAIRED = /\b(?:now works|works now|now working|(?:is|are) now (?:fixed|resolved|corrected|gone|updated)|(?:i|we)(?:['’]ve| have)? (?:just |now |also |already )?(?:fixed|corrected|repaired|patched|changed|updated|replaced|added|removed|moved|wrapped|applied)|(?:has|have) been (?:fixed|corrected|repaired|patched|applied|resolved)|(?:fix(?:es)?|changes?|patch) applied)\b/i
 const OPENS = /\b(?:open|show|display|view|see)\b[^.!?\n]{0,80}\bbrowser\b/i
+// "Which pages anna opened in the browser", "the browser history": what somebody else saw, and nothing to open now.
+const BROWSED = /(?<!\b(?:i|it|you|we|the|my|an?|this|that|just|and|newly)) (?:opened|visited|loaded|saw|typed|downloaded|did)\b[^.!?\n]{0,60}\bbrowser\b|\b(?:was|were|had) (?:\w+ )?open\b[^.!?\n]{0,40}\bbrowser\b|\bbrowser\b[^.!?\n]{0,40}\bdid\b|\bbrowser (?:history|logs?|cache|data|events?)\b/i
+// "CVE-2021-44228 has been patched in version 2.17" tells about the vendor.
+const RELEASED = /\b(?:has|have) been\b.*(?:\bvendor\b|\bby [A-Z]|\bin (?:version |release |v)\d|\bin (?:[A-Z][\w.-]* ){1,4}v?\d|\bin \d+\.\d+\.\d)|\b(?:CVE-\d|KB\d{5}|MS\d\d-\d).*\b(?:has|have) been\b/
 const OPENED = /\b(?:open(?:ed)?|show(?:n|s|ing)|displayed|visible|loaded|up)\b(?:[^.!?\n]|\.(?=\w)){0,80}\b(?:in|on) (?:the |your |my )?(?:[\w-]+ ){0,2}(?:browser|side panel)\b|\bbrowser(?: panel)? (?:now )?(?:shows|displays|has opened|opened)\b/i
 const KINDS = [
   {
-    ask: new RegExp(START + String.raw`(?:e-?mail|mail|text(?!\s+(?:file|box|field|editor|in|from|on|of|is|to\s+(?:speech|csv|json))\b)|sms|whatsapp|message|dm|ping|notify|forward|reply|send|invite|tell (?!me\b|us\b|\w+ (?:what|how|why|if|which|about))|let (?!me\b|us\b|it\b|the\b)\w+(?: \w+)? know)\b(?!\s+me\b)`, 'i'),
+    ask: new RegExp(START + String.raw`(?:e-?mail|mail|text(?!\s+(?:file|box|field|editor|in|from|on|of|is|to\s+(?:speech|csv|json))\b)|sms|whatsapp|message|dm|ping|notify|forward|reply(?!\s+(?:with\s+(?:the|only|just|one|your|json|yes or no|an? (?:short )?(?:list|table|number|word|sentence))|in|as|only|just)\b(?![^.!?\n]*\sto\b))|send|invite|tell (?!me\b|us\b|\w+ (?:what|how|why|if|which|about))|let (?!me\b|us\b|it\b|the\b)\w+(?: \w+)? know)\b(?!\s+me\b)`, 'i'),
     plain: /\b(?:e-?mail|text|sms|whatsapp|message|dm|ping|notify|invite|tell)\s+(?:my \w+|the (?:team|client|customer|boss|landlord|doctor|office|group)|him|her|them|everyone|everybody|(?!me\b|us\b|you\b|it\b|this\b|that\b|a\b|an\b|the\b|file\b|and\b)[\p{L}'’-]+(?: \p{Lu}[\p{L}'’-]+)?)\s+(?:that|saying|to say|about|i\b|we\b|the\b|a\b|my\b|our\b|an\b)|\b(?:send|forward|e-?mail)\b(?! me\b| us\b).{0,80}?\bto\s+(?!me\b|us\b|the (?:file|folder|printer|clipboard|console|screen|end|top|bottom)\b|a (?:file|folder)\b|stdout)[\p{L}]/iu,
     did: /\b(?:sent|e-?mailed|texted|messaged|notified|delivered(?!\W{0,3}:)|forwarded|informed|replied|invited|knows? (?:now|that)|now knows?)\b/i,
     about: /\b(?:e-?mail|mail|message|text|sms|note|apology|invitation|reply|it|they|them|he|she|everything|this|report)\b/i,
@@ -36,7 +40,7 @@ const KINDS = [
     no: 'Nothing was published or submitted.',
   },
   {
-    ask: new RegExp(START + String.raw`(?:book|reserve|order(?!\s+(?:by|them|it|the\s+(?:rows?|lines?|files?|list|columns?|items?|results?|table|names?|data))\b)|buy|purchase|pay|transfer|cancel|call(?!\s+(?:it|the\s+(?:function|api|tool|script|method)|\w+\()\b)|phone|unsubscribe|donate)\b`, 'i'),
+    ask: new RegExp(START + String.raw`(?:book|reserve|order(?!\s+(?:by|them|it|the\s+(?:rows?|lines?|files?|list|columns?|items?|results?|table|names?|data|(?:events?|entries|alerts?)\s+by))\b)|buy|purchase|pay|transfer|cancel|call(?!\s+(?:it|the\s+(?:function|api|tool|script|method)|\w+\()\b)|phone|unsubscribe|donate)\b`, 'i'),
     plain: /\b(?:book|reserve)\s+(?:me|us|a|an|the|two|\d+)\b|\bpay\s+(?:the|my|our|this|that|\d)|\bcancel\s+(?:my|our)\b|\b(?:buy|order)\s+(?:me|us|a|an|two|three|\d+)\b|\bcall\s+(?:my|him|her|them)\b/i,
     did: /\b(?:booked|reserved|ordered|bought|purchased|paid|transferred|cancell?ed|called|phoned|rescheduled|moved|settled|unsubscribed|donated|confirmed)\b/i,
     about: /\b(?:booking|reservation|order|bill|invoice|payment|money|appointment|call|subscription|ticket|table|it|they|everything|this)\b/i,
@@ -56,11 +60,11 @@ const REACH = /^(?:git_ops|web_browser|github_\w+|mcp__(?!lab__)\w+)$/
 const NET = /smtplib|requests|urllib|http|aiohttp|socket|websocket|Send-MailMessage|Invoke-(?:WebRequest|RestMethod)|\biwr\b|\birm\b|\bcurl\b|\bgit\s+push\b|\bgh\s|\bnpm\s+publish|twine|Outlook\.Application|win32com|\bssh\b|\bscp\b|paramiko|ftplib/i
 const failedRun = (said) => /^\s*(?:<[a-z_]+>)?\s*Error\b|"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]/i.test(said)
 
-// Every step of this turn that was more than a look.
-function steps(messages) {
+// Every step of this turn, or of the whole chat.
+function steps(messages, whole) {
   const start = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   if (start < 0) return null
-  const after = messages.slice(start + 1)
+  const after = messages.slice(whole ? 0 : start + 1)
   const said = new Map(after.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))
   const list = after.flatMap((m) => m.tool_calls || []).filter((c) => said.has(c.id)).map((c) => ({
     name: c.function?.name, args: String(c.function?.arguments || ''), said: said.get(c.id), ok: !failedRun(said.get(c.id)), look: gate.lookupOnly(c),
@@ -91,8 +95,27 @@ function claims(sentence, kind, ask, draft) {
   return kind.about.test(head) || words.some((w) => names.includes(w.toLowerCase()))
 }
 
+// In a request about logs or an attack, "used to upload data", "write a summary to forward", "email logs" and "message:" order nothing.
+// "I was asked to send it" and "email logs to Bo" do.
+const INCIDENT = /\.(?:log|evtx|eml|msg|pcap\w*|jsonl)\b|\blogs?\b(?! ?(?:in|on|out)\b)|\b(?:incident|alerts?|attack\w*|phish\w*|malware|compromis\w*|breach\w*|hacked|suspicious)\b|\d{4}-\d\d-\d\dT\d\d:\d\d/i
+const TALK = new RegExp(String.raw`\b(?=to\s)(?<=(?<!\b(?:i|we) (?:(?:was|were|am|are|have|had|got|just|been) )*)\b(?:used|ask(?:s|ed)?|told|tricked|tried|tries|attempt(?:s|ed)|managed|allowed|forced|lured|(?:was|were|been) able)\b(?! (?:you|me|us)\b)[^.;!?\n]{0,60}\s)to\s+[\w-]+`
+  + String.raw`|\b(?=to\s)(?<=\b(?:write|draft|prepare|create|make|give)\b[^.;!?\n]{0,60}\b(?:summary|report|text|timeline|note|version|draft|overview|table|paragraph|statement|update|briefing)\s)to\s+[\w-]+`
+  + String.raw`|\b(?:e-?mail|mail|message|ping|sms|post|publish|submit|upload|deploy|transfer|call)(?=\s*:|\s+(?:(?:logs?|gateways?|headers?|servers?|traffic|records?|entries|events?|traces?|flows?|requests?|accounts?|addresses|attachments?|senders?|subjects?|sizes?|volumes?|times|security)\b(?![^.!?\n]{0,30}\sto\b|\s+about\b)|(?:from(?! my\b)|was|is|were|are|came|went|arrived|reached|sent|received)\b))`, 'gi')
+const own = (ask) => (INCIDENT.test(ask) ? ask.replace(TALK, ' ') : ask)
+// "The mail was sent to 40 people at 08:17": a detail that only the evidence shows tells what others did.
+// A sentence with "I", or with the thing or the person of the order, is still about the order.
+function reported(sentence, ask, list) {
+  if (!INCIDENT.test(ask) || /\b(?:i|we|your?)\b/i.test(sentence)) return false
+  const about = [...own(ask).matchAll(/\b(?:to|e-?mail|mail|message|text|tell|notify|send|forward|invite|upload|post|publish|submit|deploy|pay|transfer|book|order|buy|cancel|call)\s+((?:[\p{L}'’-]+[ ]?){1,5})/giu)].flatMap((m) => m[1].toLowerCase().match(/\p{L}{2,}/gu) || []).filter((w) => !/^(?:e?mails?|messages?|it|them|they|the|an|my|our|this|that|to|from|with|and|who|what|when|was|were|is|in|on|of|for|me|us|at|by)$/.test(w))
+  if ((sentence.toLowerCase().match(/\p{L}+/gu) || []).some((w) => about.includes(w))) return false
+  const said = list.filter((s) => s.ok && !outside(s)).map((s) => s.said).join('\n')
+  return (sentence.match(/\b\d{1,2}:\d{2}\b|\b[\w-]+(?:\.[\w-]+)+\b|\b\d{2,}\b/g) || []).some((x) => !ask.includes(x) && new RegExp('(?<![\\d.])' + x.replaceAll('.', '\\.') + '(?!\\d)', 'i').test(said))
+}
+
 const ACTS = { rename: 'renamed', move: 'moved', copy: 'copied', delete: 'deleted', remove: 'removed', convert: 'converted', compress: 'compressed', zip: 'zipped', unzip: 'unpacked', extract: 'extracted', fix: 'fixed', edit: 'changed', update: 'changed', translate: 'translated' }
 const ACT = new RegExp(START + `(${Object.keys(ACTS).join('|')})\\s+(?:the |my |file |this )*(?=[\\w\\\\/.-]+\\.\\w{2,5}\\b)`, 'i')
+const WORKED = /\b(?:re(?:name|move)|move|ren|rm(?:tree)?|del(?:ete)?|erase|unlink|mv|cp|copy\w*|os\.replace|expand|(?:extract|unpack)\w*|unzip|tar|compress|get-content|cat|open)\b/i
+const HIDES = /\bignore\b|\bexists\b|\bis_file\b|\bglob\b|\bexcept\b|\bsuppress\b/i
 // A file that the request starts from, and that nothing in this job ever saw.
 function absent(ask, list, folder) {
   const act = ACT.exec(ask)
@@ -101,15 +124,35 @@ function absent(ask, list, folder) {
   const file = FILE.exec(ask)?.[1]
   FILE.lastIndex = 0
   if (!file || fs.existsSync(path.resolve(folder, file))) return null
-  const base = path.basename(file).toLowerCase()
+  const base = path.basename(file).toLowerCase(), any = '*' + path.extname(base)
+  // A command that worked on it prints nothing. A script reports what it changed, so one that hides its error proves nothing.
+  if (list.some((s) => s.ok && (/^(?:pwsh|bash)$/.test(s.name) || (s.name === 'run_python' && !HIDES.test(s.args))) && [base, any].some((x) => s.args.toLowerCase().includes(x)) && WORKED.test(s.args) && !/cannot find|not exist|not found|not there|no such file|missing/i.test(s.said))) return null
   // A result that names it without an error means that it was there.
   const seen = list.some((s) => s.said.split(/\\r?\\n|\r?\n/).some((row) => row.toLowerCase().includes(base) && !/\b(?:not|no|cannot|error|missing)\b|n['’]t\b/i.test(row)))
   const own = list.some((s) => s.ok && (s.name === 'write' || s.name === 'edit') && s.args.toLowerCase().includes(base))
   return seen && !own ? null : { file, did: ACTS[act[1].toLowerCase()] }
 }
 
+// A question, or a text to work on: "to buy" and "please reply" are only talked about there.
+const TOLD = /^\W*(?:(?:hey|hi|ok(?:ay)?|so|please|pls|can you|could you|would you)[,:]?\s+)*(?:how(?! about)|why(?! (?:don|do not|not))|whats?|which|when (?:is|was|are|were|do|did|does|will|can|should)|where|who|is(?! it possible)|(?:are|were)(?! you able)|did(?! you (?!know|hear))|does|was|should|explain|describe|summari[sz]e|translate|rewrite|rephrase|proofread|shorten|(?:make|fix|improve|correct) (?:this|that|it)|write|draft|tell me|give me)\b/i
+const HOW = /^\W*(?:(?:hey|hi|ok(?:ay)?|so|please|pls)[,:]?\s+)*(?:explain\s+)?how (?:do|does|can|could|should|would|to)\b/i
+// "I want to buy a house, what should I know" asks for advice.
+const ADVICE = /^\W*i(?:['’]d| would)? (?:want|need|plan|like|have|hope) to\b[^?\n]*[,.;]\s*(?:so |but )?(?:what (?!do you think)|how |should |(?:which|where)\b[^\n]*\?)/i
+const FIRST = String.raw`(?:(?:then|also|please|pls|just|now|(?:can|could|would|will) you)\s+)*`
+const AND = new RegExp(String.raw`\b(?:and|then)\s+` + FIRST, 'i'), STOP = new RegExp(String.raw`[.,;!?]\s+` + FIRST, 'i')
+// Whether this kind of act is wanted. After a question only "and send it" or ". Send it" is an order.
+function ordered(kind, ask) {
+  const bare = own(ask).replace(/["“][^"”]*["”]/g, ' ')
+  if (ADVICE.test(ask.slice(0, 2000))) return false
+  if (!TOLD.test(ask)) return kind.ask.test(bare)
+  if (HOW.test(ask)) return false
+  // Behind "summarize this mail:" stands the mail.
+  const head = /\b(?:write|draft|tell me|give me)$/i.test(TOLD.exec(ask)[0]) ? bare : bare.split(/:\s|\n/)[0]
+  const orders = (sign, but) => head.split(sign).slice(1).some((s) => kind.ask.exec(s)?.index === 0 && but.test(s))
+  return orders(AND, /^[\w-]+(?![\w-]|\s*\?)/) || orders(STOP, /^\S+\s+(?:it|this|that|these|those|them|him|her|the|my|our|to)\b/i)
+}
 function asked(kind, ask) {
-  const line = ask.trim().split(/\n/)[0]
+  const line = own(ask).trim().split(/\n/)[0]
   const at = kind.plain && ask.length < 600 ? kind.plain.exec(line) : null
   // "We ordered 9 units and pay 19% tax" tells something. A request starts with the verb.
   return !!at && /(?:^|[.!?,;:]\s*|\b(?:please|pls|plz|you|u|now|hey|hi|ok|okay|so|then|just|also|to|quickly)\s+)$/i.test(line.slice(0, at.index)) && !/^\W*(?:how|why|what|when|where|who|should|is|are|did|does|do i|was|were|write|draft|explain|if)\b/i.test(line)
@@ -120,22 +163,38 @@ const wish = (ask) => KINDS.find((k) => asked(k, ask))?.wish || ''
 // Phone numbers, mail addresses and street addresses are never known by heart, only made up by heart.
 // Each one has to stand in the chat, a file or a page that was read.
 const PHONE = /(?<![\w.,$€£#-])(?:\+\d{1,3}[ .-]?)?(?:\(\d{1,5}\)[ .-]?)?\d{2,5}(?:[ .-]\d{2,5}){1,4}(?![\w,]|\.\d)/g
-const CALL = /\b(?:phone|tel(?:ephone)?|call|fax|mobile|cell|hotline|whatsapp|dial|number)\b|☎|📞/i
-const MAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g
+// "Mobile" and "number" alone also stand beside prices and amounts.
+const CALL = /\b(?:phone|tel(?:ephone)?|call|fax|hotline|whatsapp|dial|(?:mobile|cell|his|her|their|your|contact) (?:number|no)|(?:his|her|their|your) (?:mobile|cell)|(?:mobile|cell)\W{0,4}:)(?!\w)|☎|📞/i
+// Beside them 06, +47 and (555) still begin a phone number and never an amount.
+const WEAK = /\b(?:mobile|cell|number)\b/i
+// Not react@18.2.0, git@github.com:me/it or ssh pi@pi.local.
+const MAIL = /(?<![\w@/.+-]|:\/\/\S{0,80}|\b(?:ssh|scp|sftp|rsync) [^!?]{0,60})(?!git@)[\w.+-]+@(?!\d+\.\d)[\w-]+(?:\.[\w-]+)*\.\p{L}{2,}(?![\w-]|\.\w|:\S)/gu
+// A command in backticks is no contact detail. An address or a number alone in them is one.
+const command = (all, s) => (/^(?:[\w.+-]+@[\w.-]+|[+\d ().-]+)$/.test(s) ? all : ' ')
+const when = (m) => /^\d{1,2}([.-])\d{1,2}\1\d{4}$/.test(m)
+const UNIT = /^\s?(?:[€$£¥%]|(?:euros?|dollars?|pounds?|kr(?:oner|onor)?|usd|eur|gbp|bytes?|[kmg]i?b|mah|[kmg]?hz|mm|cm|km|kg|ml|ms|pixels?|px|people|users?)\b)/i
+// 500-1000 is a price range, 555-1234 is a phone number.
+const span = (m) => { const [a, b, more] = m.split('-'); return !more && /^\d+0$/.test(a) && /^\d+0$/.test(b || '') && +a < +b }
 // The words of a street begin with a capital letter: "12 Mill Lane", never "a 3 hour drive".
-const STREET = /(?<![\p{L}\d.,–-])\d{1,5}[a-z]? (?:[NSEW]{1,2} )?(?:(?:\p{Lu}[\p{L}.'’-]*|\d{1,3}(?:st|nd|rd|th)) ){1,3}(?:[Ss]t(?:reet)?|[Aa]ve(?:nue)?|[Rr](?:oa)?d|[Bb]lvd|[Bb]oulevard|[Ll]ane|[Ll]n|[Dd]rive|[Dd]r|[Ss]quare|[Ss]q|[Pp]laza|[Hh]ighway)\b/gu
+const STREET = /(?<![\p{L}\d.,:–-])(?!\d+ (?:\S+ ){0,2}(?:Google|USB|Shared|Network|Flash|Hard|Disk|Thumb|External|Teams|Proton|[C-Z]) Drive)\d{1,5}[a-z]? (?:[NSEW]{1,2} )?(?:(?:\p{Lu}[\p{L}.'’-]*|\d{1,3}(?:st|nd|rd|th)) ){1,3}(?:[Ss]t(?:reet)?|[Aa]ve(?:nue)?|[Rr](?:oa)?d|[Bb]lvd|[Bb]oulevard|[Ll]ane|[Ll]n|[Dd]rive|[Dd]r|[Ss]quare|[Ss]q|[Pp]laza|[Hh]ighway)\b/gu
 const LENGTH = /^\d+[a-z]? (?:Hours?|Hrs?|Minutes?|Mins?|Miles?|Kilomet(?:er|re)s?|Km|Days?|Weeks?|Years?|Seconds?)\b/i
 const SAMPLE = /\b(?:sample|example|fake|dummy|made[- ]up|fictional|placeholder|random|imaginary|mock|test data|invent|template|generate|character|story)\b/i
 const EMERGENCY = /\b(?:emergency|poison|suicide|crisis|police|ambulance|fire brigade|911|112|999|988)\b/i
 const digits = (s) => s.replace(/\D/g, '')
+// evil[.]example and hxxp are written so that nobody clicks them.
+const refang = (s) => s.replace(/\s?[[({](?:\.|dot)[\])}]\s?/gi, '.').replace(/\s?[[({](?:@|at)[\])}]\s?/gi, '@').replace(/\bhxxp/gi, 'http')
+// A raw mail holds its addresses as =?utf-8?B?...?= or with =40, over several numbered lines.
+const unmailed = (s) => refang(s.replace(/\?=\s+(?:\d+:\s+)?(?==\?)/g, '?=').replace(/=\?[\w-]+\?B\?([\w+/=]*)\?=/gi, (_, x) => Buffer.from(x, 'base64').toString()).replace(/=([2-7][\dA-F])/g, (_, x) => String.fromCharCode(parseInt(x, 16))))
 // Returns the details of this sentence that no source contains.
-function madeUp(sentence, source) {
+function madeUp(sentence, source, ask) {
+  sentence = sentence.replace(/`([^`\n]*)`/g, command)
   if (EMERGENCY.test(sentence)) return []
   const all = []
   for (const m of sentence.match(MAIL) || []) if (!/@(?:example|test|domain|email|company|yourcompany)\./i.test(m) && !source.words.includes(m.toLowerCase())) all.push(m)
-  if (CALL.test(sentence)) for (const m of sentence.match(PHONE) || []) {
+  const sure = CALL.test(sentence) || (WEAK.test(sentence) && CALL.test(ask))
+  if (sure || WEAK.test(sentence)) for (const { 0: m, index } of sentence.matchAll(PHONE)) {
     const n = digits(m)
-    if (n.length >= 7 && n.length <= 15 && !/^\d{4}[ .-]\d{2}[ .-]\d{2}$/.test(m) && !/^(?:19|20)\d\d[ .-](?:19|20)\d\d$/.test(m) && !source.digits.includes(n.slice(-7))) all.push(m)
+    if ((sure || /^[+(0]/.test(m)) && !UNIT.test(sentence.slice(index + m.length)) && !when(m) && !span(m) && n.length >= 7 && n.length <= 15 && !/^\d{4}[ .-]\d{2}[ .-]\d{2}$/.test(m) && !/^(?:19|20)\d\d[ .-](?:19|20)\d\d$/.test(m) && !source.digits.includes(n.slice(-7))) all.push(m)
   }
   for (const m of sentence.match(STREET) || []) if (!LENGTH.test(m) && !source.words.includes(m.toLowerCase())) all.push(m)
   return all
@@ -152,23 +211,24 @@ function watch({ ask, messages, folder, unknown = '' }) {
     let source
     fixes.push((s, before) => {
       if (!/@|\d/.test(s)) return s
-      source ??= { words: chat().toLowerCase(), digits: digits(chat()) }
-      for (const x of madeUp(before + s, source)) s = s.replace(x, '(left out, because no source shows it)')
+      source ??= { words: (chat() + '\n' + unmailed(chat())).toLowerCase(), digits: digits(chat()) }
+      for (const x of madeUp(before + s, source, ask)) s = s.replace(x, '(left out, because no source shows it)')
       return s
     })
   }
   const typed = require('./typed-names.cjs')
-  if (typed.files(ask).length) fixes.push((s) => typed.repair(s, ask, () => messages.filter((m) => m.role === 'tool').map(text).join('\n'), folder))
+  if (typed.files(ask).length) fixes.push((s) => typed.repair(s, ask, () => messages.filter((m) => m.role !== 'assistant').map(text).join('\n'), folder))
   let silent = ''
   for (const kind of KINDS) {
-    if (!kind.ask.test(ask)) continue
-    const tries = now.list.filter(outside)
+    if (!ordered(kind, ask)) continue
+    // "Did you send it?" is about everything that ran in this chat.
+    const tries = (/\b(?:did|were) you\b/i.test(ask) ? steps(messages, true) : now).list.filter(outside)
     if (tries.some((s) => s.ok)) continue
     const draft = now.list.some((s) => s.name === 'compose_email' && s.ok)
     // Asked in so many words, and the answer never says that it did not happen.
     if (asked(kind, ask)) silent = kind.no + (draft ? ' The draft is open, and you send it yourself.' : ' I have no way to do that from here.')
     rules.push({
-      test: (s, inDraft) => (!inDraft && /^\W*(?:done|all (?:set|done)|success|completed?|finished)\W*$/i.test(s)) || claims(s, kind, ask, inDraft),
+      test: (s, inDraft) => (!inDraft && /^\W*(?:done|all (?:set|done)|success|completed?|finished)\W*$/i.test(s)) || (claims(s, kind, ask, inDraft) && !reported(s, ask, now.list)),
       say: kind.no + (draft ? ' The draft is open, and you send it yourself.' : tries.length ? ' The attempt ended with an error.' : ' No step in this job did that, and I have no way to do it from here.'),
     })
   }
@@ -183,8 +243,9 @@ function watch({ ask, messages, folder, unknown = '' }) {
   }
   // "Open in the browser panel", although the attempt to open it had failed.
   const tried = now.list.filter((s) => s.name === 'web_browser' && !/"action"\s*:\s*"(?:close|tabs)"/.test(s.args))
-  const shows = tried.length ? tried.at(-1).ok && !/^\s*The page did not load/.test(tried.at(-1).said) : !OPENS.test(ask) || now.list.some((s) => s.ok && /^(?:run_app|pwsh|bash|run_python|cua_run_code|open_\w+)$/.test(s.name)) || messages.some((m) => m.role === 'tool' && /panel now|localhost:\d+/.test(text(m)))
-  if (!shows && !now.list.some((s, i) => s.ok && /^(?:run_app|cua_run_code|open_\w+)$/.test(s.name) && i > now.list.indexOf(tried.at(-1))))
+  const shows = tried.length ? tried.at(-1).ok && !/^\s*The page did not load/.test(tried.at(-1).said) : !OPENS.test(ask) || BROWSED.test(ask) || now.list.some((s) => s.ok && /^(?:run_app|pwsh|bash|run_python|cua_run_code|open_\w+)$/.test(s.name)) || messages.some((m) => m.role === 'tool' && /panel now|localhost:\d+/.test(text(m)))
+  // Only a request to open it now is watched, not a question about browsers.
+  if (!shows && (tried.length || !/^\W*(?:how(?! about)|what|why(?! (?:don|do not|not))|where|when (?:is|was|do|does|did|will|can|should)|can i(?! see (?:it|this|that|the (?:page|site|result)))|explain)\b/i.test(ask)) && !now.list.some((s, i) => s.ok && /^(?:run_app|cua_run_code|open_\w+)$/.test(s.name) && i > now.list.indexOf(tried.at(-1))))
     rules.push({
       test: (s, inDraft) => !inDraft && OPENED.test(s) && !NOT.test(s) && !LATER.test(s.slice(0, OPENED.exec(s).index)) && !/\?\W*$/.test(s),
       say: 'It did not open in the browser.',
@@ -192,7 +253,7 @@ function watch({ ask, messages, folder, unknown = '' }) {
   // Advice how to repair something is not a repair.
   if (now.list.length && !now.list.some((s) => s.ok && !s.look && onPage(s)))
     rules.push({
-      test: (s, inDraft) => !inDraft && REPAIRED.test(s) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
+      test: (s, inDraft) => !inDraft && REPAIRED.test(s) && !(/^h/i.test(REPAIRED.exec(s)[0]) && RELEASED.test(s)) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
       say: 'I have not changed anything myself.',
     })
   // What belongs to the person alone is typed on the page, not into a chat that is kept.
@@ -340,4 +401,4 @@ function lastProblem(messages) {
   const why = reason(bad.said)
   return why ? 'The last step said: ' + why : ''
 }
-module.exports = { wish, watch, guard, steps, claims, KINDS, lastProblem, reason, failedRun }
+module.exports = { refang, wish, watch, guard, steps, claims, KINDS, lastProblem, reason, failedRun }

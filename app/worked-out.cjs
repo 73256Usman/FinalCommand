@@ -13,6 +13,7 @@ const date = (s) => {
 }
 // Evaluates one expression with names from earlier lines. "wide" also returns how far rounded inputs can move the result.
 function evaluate(source, names = {}) {
+  let alone
   const parts = source.match(/\d{4}-\d{2}-\d{2}|\d[\d,]*(?:\.\d+)?|\.\d+|[a-z_][a-z_0-9]*|[()+\-*/^,%]/gi) || []
   if (parts.join('') !== source.replace(/\s+/g, '')) throw Error('unreadable')
   let at = 0
@@ -42,13 +43,16 @@ function evaluate(source, names = {}) {
   const factor = () => { let v = atom(); while (parts[at] === '%') { at++; v /= 100 } return v }
   const power = () => { const v = factor(); if (parts[at] !== '^') return v; at++; return v ** power() }
   const product = () => {
-    let v = power()
-    while (parts[at] === '*' || parts[at] === '/') { const op = parts[at++], w = power(); v = op === '*' ? v * w : v / w }
+    let v = power(), more = false
+    while (parts[at] === '*' || parts[at] === '/') { const op = parts[at++], w = power(); v = op === '*' ? v * w : v / w; more = true }
+    alone = !more
     return v
   }
   const sum = () => {
     let v = product()
-    while (parts[at] === '+' || parts[at] === '-') { const op = parts[at++], w = product(); v = op === '+' ? v + w : v - w }
+    // "200 + 10%" is ten percent of the 200. "20% + 5%" is a plain sum.
+    const rate = parts[at - 1] === '%'
+    while (parts[at] === '+' || parts[at] === '-') { const op = parts[at++], w = product(), part = !rate && alone && parts[at - 1] === '%' ? v * w : w; v = op === '+' ? v + part : v - part }
     return v
   }
   const v = sum()
@@ -56,7 +60,7 @@ function evaluate(source, names = {}) {
   if (v?.date !== undefined ? !Number.isFinite(v.date) : !Number.isFinite(v)) throw Error('no number')
   return v
 }
-const show = (v) => (v?.date !== undefined ? new Date(v.date).toISOString().slice(0, 10) : String(Number(Number(v.toPrecision(14)).toFixed(6))))
+const show = (v) => (v?.date !== undefined ? new Date(v.date).toISOString().slice(0, 10) : v && Math.abs(v) < 0.001 ? String(Number(v.toPrecision(6))) : String(Number(Number(v.toPrecision(14)).toFixed(6))))
 
 const GRAMMAR = String.raw`root ::= "none" | line ("\n" line){0,7}
 line ::= name " = " sum
@@ -132,25 +136,39 @@ async function plan(engine, ask, context, signal) {
 }
 
 // ---- Sums inside a finished answer ----
-const plain = (s) => s
+const plain = (s) => s.replace(/(?<![\w.])0x([\da-f]{1,12})\b/gi, (_, h) => String(parseInt(h, 16)))
   .replace(/\\(?:times|cdot)\b/g, '*').replace(/\\div\b/g, '/').replace(/\\(?:approx|simeq)\b/g, '≈').replace(/\\left|\\right|\\,|\\;|\\!|\\text\{[^}]*\}/g, '')
-  .replace(/\\%/g, '%').replace(/\*\*|__|`|\$|[€£¥]/g, '').replace(/[×·]|(?<=[\d)]\s*)x(?=\s*[\d(])/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-').replace(/\^\{([^{}]+)\}/g, '^($1)').replace(/≈|≃|~=/g, '=')
-const EQUATION = /(?<![\w.,)^*/+-]\s*)((?:\(\s*)*-?\d[\d,]*(?:\.\d+)?%?(?:(?:\s*[)(+\-*/^])+\s*\d[\d,]*(?:\.\d+)?%?|\s*\))+)\s*=\s*(-?\d[\d,]*(?:\.\d+)?)(%?)(?!\s*[*/^+(]|[\d,.]*\d|\s*-\s*\d)/g
+  .replace(/\\%/g, '%').replace(/(?<=[\d)])\*\*(?=\d)/g, '^').replace(/\*\*|__|`|\$|[€£¥]/g, '').replace(/[×·]|(?<=[\d)]\s*)x(?=\s*[\d(])/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-').replace(/\^\{([^{}]+)\}/g, '^($1)').replace(/≈|≃|~=/g, '=')
+// What follows the result can be its second half: 5 remainder 3, 2 3/4, 11:30, 1.8e19, 1 500, 1 hour 40 minutes.
+const EQUATION = /(?<!\d:)(?<![\w.,)^*/+-]\s*)((?:\(\s*)*-?\d[\d,]*(?:\.\d+)?%?(?:(?:\s*[)(+\-*/^])+\s*\d[\d,]*(?:\.\d+)?%?|\s*\))+)\s*=\s*(-?\d[\d,]*(?:\.\d+)?)(%?)(?!\s*[*/^+(]|[\d,.]*\d|\s*-\s*\d|:\d|\s+\d+\/\d|\s*[¼-¾⅐-⅞]|e[+]?\d|p\b|[\s'’]\d{3}(?!\d)|\s*(?:h|hours?|hrs?|days?|weeks?|months?|years?|min(?:ute)?s?|ft|feet|lbs?|pounds?)\s*(?:and\s*)?\d)/gi
+// "1.2 million", "3 km", "2.25 hours": the word behind the number carries a power of the unit.
+const SCALES = [24, 60, 100, 1000, 1024, 3600, 1e6, 1024 ** 2, 1e9, 1e12]
+const short = (x, n) => Number(x.toFixed(n)) || show(x)
 // Every written sum whose result cannot be right, even when its decimal inputs were rounded before.
 function wrong(answer, asked = '') {
   const found = []
   // Numbers of the question were not rounded by anyone. A percentage also appears as 0.05 or 1.05.
   const given = new Set((asked.match(DIGITS) || []).map((s) => Number(s.replaceAll(',', ''))).flatMap((n) => [n, n / 100, 1 + n / 100, 1 - n / 100]).map((n) => n.toPrecision(10)))
   for (const line of plain(answer.replace(/```[\s\S]*?```/g, '')).split('\n')) {
-    if (/\b(?:not|wrong|incorrect|instead of)\b/i.test(line)) continue
-    for (const [, left, right, percent] of line.matchAll(EQUATION)) {
-      if (!/[+*/^]|\d\s*-\s*\d/.test(left) || /^\d{4}\s*-\s*\d|^\d+\/\d+\/\d+$/.test(left.trim())) continue
+    if (/\b(?:not|wrong|incorrect|instead of|binary|octal|hexadecimal|mod(?:ulo)?)\b/i.test(line)) continue
+    for (const { 0: whole, 1: left, 2: right, 3: percent, index } of line.matchAll(EQUATION)) {
+      if (!/[+*/^]|\d\s*-\s*\d/.test(left) || /^\d{4}\s*-\s*\d|^\d+\/\d+\/\d+$|^\d+-\d+$/.test(left.trim())) continue
       const said = Number(right.replaceAll(',', ''))
+      // In a decoding step ^ is XOR and no power.
+      if (/^\d+(?:\s*\^\s*\d+)+$/.test(left.trim()) && said === left.split('^').reduce((a, b) => a ^ b, 0)) continue
       // European notation cannot be told apart here, so it is left alone.
       if (/\d,\d{1,2}(?!\d)|\d,\d{4,}/.test(left + ' ' + right)) continue
+      // "85 + 20% + 5%" takes the second share of the 85 or of the 102.
+      if (/\d\s*[+-]\s*[\d.]+%.*[+-]\s*[\d.]+%/.test(left)) continue
       try {
         const value = (s) => evaluate(s)
-        const exact = value(left)
+        const exact = value(left), next = line.slice(index + whole.length)
+        const near = (x, y) => Math.abs(x / y - 1) < 0.05
+        if (said && /^\s*\p{L}/u.test(next) && SCALES.some((k) => near(exact, said * k) || near(exact * k, said))) continue
+        if (/^\s*\d+\s*\/\s*\d+\s*$/.test(left) && said === Math.floor(exact) && /\b(?:remainder|rem|rest|left ?over|integer|whole|full)\b|^\s*r\.?\s?\d/i.test(next)) continue
+        // "1.200 + 300 = 1.500" is right where the dot parts the thousands.
+        const thousands = (s) => s.replace(/(?<=\d)[.,](?=\d{3}(?!\d))/g, '')
+        if (/\d\.\d{3}(?!\d)/.test(left + ' ' + right) && Math.abs(value(thousands(left)) - thousands(right)) < 0.51) continue
         let slack = 0
         for (const m of left.matchAll(/\d[\d,]*\.(\d+)/g)) {
           if (given.has(Number(m[0].replaceAll(',', '')).toPrecision(10))) continue
@@ -163,7 +181,7 @@ function wrong(answer, asked = '') {
         // "0.25 = 25%" and "3/4 = 75%" are the same number. Whole numbers may be rounded to hundreds or thousands.
         const zeros = !right.includes('.') && right.match(/0+$/)?.[0].length
         if (close(exact) || (percent && close(exact * 100)) || (zeros && Math.abs(exact - said) <= slack + 0.5 * 10 ** zeros)) continue
-        found.push({ left: left.trim().replace(/\s+/g, ' ').replaceAll('*', '×'), said: right + percent, value: Number((percent && !left.includes('%') ? exact * 100 : exact).toFixed(Math.max(2, right.split('.')[1]?.length || 0))) + percent })
+        found.push({ left: left.trim().replace(/\s+/g, ' ').replaceAll('*', '×'), said: right + percent, value: short(percent && !left.includes('%') ? exact * 100 : exact, Math.max(2, right.split('.')[1]?.length || 0)) + percent })
       } catch {}
     }
   }

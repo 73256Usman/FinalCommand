@@ -47,11 +47,34 @@ def counts(path):
     return got
 
 
+def _keep(out):
+    """Pandoc writes in a process of its own, where nobody keeps the old file for undo. Opened for writing here, it is kept."""
+    if out.is_file():
+        open(out, "r+b").close()
+
+
+# A picture on a website would tell its owner that somebody reads the file. An address that Windows refuses at once saves the wait.
+OFFLINE = {**os.environ, "HTTP_PROXY": "http://0.0.0.0:9", "HTTPS_PROXY": "http://0.0.0.0:9", "NO_PROXY": ""}
+
+
 def _pandoc(exe, args, src, out):
     where = os.pathsep.join(dict.fromkeys([str(src.resolve().parent), str(out.resolve().parent), os.getcwd()]))
-    p = subprocess.run([str(exe), str(src), "--resource-path", where, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
-    lost = re.findall(r"Could not fetch resource\s+'?([^\s':]+)", p.stderr or "")
+    p = subprocess.run([str(exe), str(src), "--resource-path", where, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, env=OFFLINE)
+    lost = re.findall(r"Could not fetch resource\s+'?((?:https?:)?//\S+(?=:\s)|[^\s':]+)", p.stderr or "")
     return p, lost
+
+
+def _missing(lost):
+    """What the person has to know about pictures that are not in the file."""
+    if not lost:
+        return {}
+    web = any("//" in x for x in lost)
+    return {"missingPictures": lost, "note": "These pictures are not in the file. " + ("Pictures from websites are never fetched. Save them in the project first if they are needed. " if web else "") + ("Correct the path of the others in the source, relative to the source file, and convert again." if any("//" not in x for x in lost) else "")}
+
+
+def _near(html):
+    """Without the pictures of websites, which would stand there as broken ones or be fetched after all."""
+    return re.sub(r"(?i)<img\b[^>]*?\ssrc\s*=\s*[\"']?\s*(?:https?:)?//[^>]*>", "", html)
 
 
 def _browser():
@@ -106,8 +129,10 @@ def _width(src):
 def _plain_pdf(html, out):
     """Without a browser: the same page with simpler design."""
     from fpdf import FPDF
+    from fpdf.enums import ResourceAccessPolicy
 
     pdf = FPDF()
+    pdf.resource_access_policy = ResourceAccessPolicy.LOCAL_FILES
     pdf.set_auto_page_break(auto=True, margin=15)
     fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
     family = "Helvetica"
@@ -119,6 +144,7 @@ def _plain_pdf(html, out):
     pdf.set_font(family, size=11)
     body = re.search(r"(?is)<body[^>]*>(.*)</body>", html)
     body = re.sub(r"(?is)<(style|script)\b.*?</\1>|</?(?:figure|figcaption|colgroup|col|div|span|section|header)\b[^>]*>", "", body[1] if body else html)
+    body = _near(body)
     # A picture without a width would run over the edge of the page.
     body = re.sub(r"(?i)<img\b[^>]*?\bsrc=(\"[^\"]*\"|'[^']*')[^>]*>", lambda m: f"<img src={m[1]} width='{_width(m[1][1:-1])}'>", body)
     if family == "Helvetica":
@@ -283,8 +309,8 @@ def _convert(src, given, out, exe, level, kind, to, source, engine):
                     p, lost = _pandoc(exe, [*source, "-t", "html5", "-s", "--embed-resources", "--metadata", "pagetitle=" + src.stem, "-H", str(style), "-o", str(page)], given, out)
                     if p.returncode:
                         return {"error": (p.stderr or f"pandoc failed ({p.returncode})")[:800]}
-                    if given != src:
-                        page.write_text(re.sub(rf"<p>\s*{BREAK}\s*</p>", "<div style='break-after:page'></div>", page.read_text(encoding="utf-8")), encoding="utf-8")
+                    if given != src or lost:
+                        page.write_text(re.sub(rf"<p>\s*{BREAK}\s*</p>", "<div style='break-after:page'></div>", _near(page.read_text(encoding="utf-8"))), encoding="utf-8")
             engine = "browser"
             if not _print(page, out, tmp):
                 engine = "fpdf2"
@@ -293,6 +319,7 @@ def _convert(src, given, out, exe, level, kind, to, source, engine):
         extra = ["-s"] if to in (".html", ".htm", ".tex", ".rtf") else []
         if to in (".html", ".htm"):
             extra += ["--embed-resources", "--metadata", "pagetitle=" + src.stem]
+        _keep(out)
         p, lost = _pandoc(exe, [*source, *extra, "-o", str(out)], given, out)
         if p.returncode:
             return {"error": (p.stderr or p.stdout or f"pandoc failed ({p.returncode})")[:800]}
@@ -301,10 +328,7 @@ def _convert(src, given, out, exe, level, kind, to, source, engine):
             if level or given != src:
                 _pages(out, level)
     got = {"converted": str(out), "engine": engine, "bytes": out.stat().st_size, **counts(out)}
-    if lost:
-        got["missingPictures"] = lost
-        got["note"] = "These pictures were not found, so they are not in the file. Correct their path in the source, relative to the source file, and convert again."
-    return got
+    return {**got, **_missing(lost)}
 
 
 def merge(files, out, exe):
@@ -315,12 +339,13 @@ def merge(files, out, exe):
         if len(kinds) > 1 or not kinds <= {".md", ".markdown", ".docx", ".html", ".htm", ".odt", ".rtf", ".txt"}:
             return {"error": "Several files become one .docx, .md or .html only when all of them are of the same kind of text file. A .pdf can be made from any mix. Nothing was written."}
         out.parent.mkdir(parents=True, exist_ok=True)
-        p = subprocess.run([str(exe), *map(str, files), "--file-scope", "-s", "--resource-path", os.pathsep.join(dict.fromkeys(str(f.parent) for f in files)), "-o", str(out)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        _keep(out)
+        p, lost = _pandoc(exe, [*map(str, files[1:]), "--file-scope", "-s", "--resource-path", os.pathsep.join(dict.fromkeys(str(f.parent) for f in files)), "-o", str(out)], files[0], out)
         if p.returncode:
             return {"error": (p.stderr or "pandoc failed")[:800]}
         if to == ".docx":
             _dress(out)
-        return {"converted": str(out), "files": [f.name for f in files], "bytes": out.stat().st_size, **counts(out)}
+        return {"converted": str(out), "files": [f.name for f in files], "bytes": out.stat().st_size, **counts(out), **_missing(lost)}
     from concurrent.futures import ThreadPoolExecutor
 
     from pypdf import PdfWriter
@@ -345,7 +370,7 @@ def merge(files, out, exe):
         writer.write(str(out))
         writer.close()
     lost = [x for m in made for x in m.get("missingPictures", [])]
-    return {"converted": str(out), "firstPageOf": starts, "bytes": out.stat().st_size, **counts(out), **({"missingPictures": lost} if lost else {})}
+    return {"converted": str(out), "firstPageOf": starts, "bytes": out.stat().st_size, **counts(out), **_missing(lost)}
 
 
 def _dress(path):

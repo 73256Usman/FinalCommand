@@ -9,6 +9,7 @@ const {
   Notification,
   powerMonitor,
   clipboard,
+  session,
 } = require('electron')
 const fs = require('node:fs'),
   path = require('node:path')
@@ -124,6 +125,16 @@ if (!app.requestSingleInstanceLock()) {
       })
     return checking
   }
+  // Runs by itself. The sign-in that another program made on this PC is left alone until the person uses GitHub here.
+  // Who signed in here before this was written down still has the note of GitHub in the browser beside the chat.
+  async function keepAccount(first) {
+    if (first && !options.github) options.github = (await session.fromPartition('persist:browser-' + bridge.device.id).cookies.get({ domain: 'github.com', name: 'dotcom_user' }).catch(() => [])).length > 0
+    if (options.github) return checkAccount()
+    hubTime = Date.now()
+    if (hubState !== 'checking') return
+    hubState = 'out'
+    publish()
+  }
   let notices,
     backingUp = false,
     closing = false
@@ -152,6 +163,7 @@ if (!app.requestSingleInstanceLock()) {
     'autoLoad',
     'fullAccess',
     'updates',
+    'github',
     'clicks',
     'typing',
     'volume',
@@ -182,7 +194,10 @@ if (!app.requestSingleInstanceLock()) {
     }
   }
   try {
-    applyPrefs(JSON.parse(fs.readFileSync(settings, 'utf8')))
+    const saved = JSON.parse(fs.readFileSync(settings, 'utf8'))
+    // Up to version 0.9.4 every click on Save stored 512 here, and nobody had chosen it.
+    if (saved.max === 512 && !saved.maxChosen) delete saved.max
+    applyPrefs(saved)
   } catch {}
   let hue = ''
   function publish() {
@@ -493,12 +508,18 @@ if (!app.requestSingleInstanceLock()) {
     view.setBounds({ x: 0, y: 46, width: Math.max(880, w), height: Math.max(534, h - 46) })
     wc.session.setPermissionRequestHandler((_w, _p, cb) => cb(false))
     wc.session.setPermissionCheckHandler(() => false)
+    // A picture in an answer or a script in a previewed file would tell its sender that somebody looks at it, so nothing but the chat itself is reached.
+    const { host } = new URL(url)
+    wc.session.webRequest.onBeforeRequest((d, done) => done({ cancel: /^(?:https?|wss?):/i.test(d.url) && new URL(d.url).host !== host }))
+    // WebRTC of such a script passes that filter. It gets no UDP, and its TCP ends at an address where nothing answers.
+    wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
+    void wc.session.setProxy({ proxyRules: 'http://127.0.0.1:9', proxyBypassRules: '<-loopback>;' + host })
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', (ev, target) => {
       if (new URL(target).origin !== origin) ev.preventDefault()
     })
-    wc.on('render-process-gone', (_e, gone) => {
-      if (!closed && gone.reason !== 'clean-exit') problems.note('view', gone.reason + ' (' + gone.exitCode + ')')
+    const lost = (why) => {
+      if (!closed && why) problems.note('view', why)
       if (!closed && id === bootId) {
         online = false
         show = false
@@ -506,7 +527,10 @@ if (!app.requestSingleInstanceLock()) {
         size()
         publish()
       }
-    })
+    }
+    wc.on('render-process-gone', (_e, gone) => lost(gone.reason !== 'clean-exit' && gone.reason + ' (' + gone.exitCode + ')'))
+    // The page runs on but shows nothing any more.
+    wc.ipc.on('fc-blank', () => online && lost('blank page'))
     const ready = new Promise((resolve) => {
       const done = () => {
         clearTimeout(timer)
@@ -534,7 +558,7 @@ if (!app.requestSingleInstanceLock()) {
       mark('open')
       if (marks.model) require('./logger.cjs').logEvent('app_start', marks)
     }
-    void checkAccount()
+    void keepAccount(true)
     stage = 'window'
     size()
     publish()
@@ -669,6 +693,10 @@ if (!app.requestSingleInstanceLock()) {
         taken: () => [origin, bridge?.port && 'http://127.0.0.1:' + bridge.port].filter(Boolean).map((u) => Number(new URL(u).port)),
         changed: (a) => { for (const t of side.browser.tabs) if (apps.at(t.url) === a) t.view.webContents.reload() },
       })
+      const useAccount = () => {
+        if (!options.github) { options.github = true; save() }
+        return checkAccount()
+      }
       // Sign in to GitHub inside the app. The person types the password and gives the last yes.
       hub.signIn = async () => {
         if (hub.signingIn) return side.show()
@@ -689,7 +717,7 @@ if (!app.requestSingleInstanceLock()) {
             hub.login.cancel()
             return { state: 'out', closed: true }
           }
-          const account = await checkAccount()
+          const account = await useAccount()
           if (view && online && !view.webContents.isDestroyed()) view.webContents.send('fc-note', account.state === 'in' ? 'GitHub is connected' + (account.login ? ' as ' + account.login : '') + '.' : 'GitHub is not connected yet.')
           return account
         } finally {
@@ -724,7 +752,7 @@ if (!app.requestSingleInstanceLock()) {
         integrations: (section) => {
           if (online && view) {
             if (section === 'refresh') {
-              if (!hub.login.child) void checkAccount()
+              if (!hub.login.child) void keepAccount()
               if (server?.connected) server.send({ type: 'fc-refresh' }, () => {})
               return
             }
@@ -734,7 +762,7 @@ if (!app.requestSingleInstanceLock()) {
         },
         github: (opts) => {
           if (!online || !overlay) throw Error('Open GitHub from the toolbar.')
-          if (opts?.op === 'account') return checkAccount()
+          if (opts?.op === 'account') return useAccount()
           return hub.handle(opts)
         },
         // What the open chat changed in its files, and the way back.
@@ -879,7 +907,7 @@ if (!app.requestSingleInstanceLock()) {
         modelList: () => {
           catalog = installedChoices()
           publish()
-          return { rows: modelLibrary.list(), error: modelLibrary.error || modelLibrary.aliasError }
+          return { rows: modelLibrary.list(), error: modelLibrary.error || modelLibrary.aliasError || modelLibrary.lost() }
         },
         nameModels: (rows) => {
           if (busy() || backingUp) throw Error('Wait for the current task to finish.')
@@ -968,7 +996,8 @@ if (!app.requestSingleInstanceLock()) {
         },
         init: publish,
         retry: () => {
-          if (!bridge?.active) start()
+          // Without its page nobody can see or stop an answer, so it does not hold up the new start.
+          if (!bridge?.active || !online) start()
         },
         // The menu lies over the chat, so the chat page draws it.
         more: (items) => {
@@ -1078,8 +1107,10 @@ if (!app.requestSingleInstanceLock()) {
         copy: (text) => clipboard.writeText(text),
         folder: () => shell.openPath(work),
         create: (name) => {
-          if (!/^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,70}$/u.test(name) || /[. ]$/.test(name))
-            throw Error('Use a short folder name without slashes.')
+          // Windows PowerShell does not start in a folder with [ or ]. Its commands would run in a folder of Windows.
+          if (/[<>:"/\\|?*[\]\x00-\x1f]/.test(name)) throw Error('A project name cannot contain any of these: < > : " / \\ | ? * [ ]')
+          if (!/^[^ .].{0,70}$/.test(name) || /[. ]$/.test(name) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name))
+            throw Error('This name does not work for a folder. Use up to 71 characters and no dot at the start or end.')
           if (!online || !view) throw Error('The app is still opening. Please wait a moment.')
           const p = path.join(work, '..', name)
           fs.mkdirSync(p)
@@ -1108,13 +1139,21 @@ if (!app.requestSingleInstanceLock()) {
               "document.querySelector('[data-fc-session]')?.dataset.fcSession",
             )
           : null
+      // Notes and switches have to stay in reach when what the app learned cannot be read.
+      const facts = () => {
+        try {
+          return require('./about-me.cjs').list().map(({ id, content }) => ({ id, content }))
+        } catch {
+          return []
+        }
+      }
       const showSection = async (which) => {
         if (!view || !online || overlay) return
         if (which === 'memory') {
           const sid = await activeSid()
           if (sid)
             win.webContents.send('fc-memory', {
-              ...require('./memory.cjs').state(home, sid), about: require('./about-me.cjs').list().map(({ id, content }) => ({ id, content })),
+              ...require('./memory.cjs').state(home, sid), about: facts(),
               usage: bridge.contexts.get(sid),
               capacity: engine.state.loaded ? engine.state.ctx : options.ctx,
             })
@@ -1189,7 +1228,7 @@ if (!app.requestSingleInstanceLock()) {
         home,
         project: (sid) => require('./projects.cjs').lookup(home, sid),
         hub,
-        account: checkAccount,
+        account: useAccount,
         confirm: hub.confirm,
         show: showSection,
         open: hub.openURL,
@@ -1225,7 +1264,7 @@ if (!app.requestSingleInstanceLock()) {
         try {
           fs.writeFileSync(
             tmp,
-            JSON.stringify(Object.fromEntries(persistent.map((k) => [k, options[k]]))),
+            JSON.stringify({ ...Object.fromEntries(persistent.map((k) => [k, options[k]])), maxChosen: true }),
             { flush: true },
           )
           fs.renameSync(tmp, settings)
@@ -1258,6 +1297,12 @@ if (!app.requestSingleInstanceLock()) {
           publish()
         }
       })
+      ipcMain.on('fc-fork', (e, child, source) => {
+        if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame && [child, source].every((id) => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,144}$/.test(id))) {
+          areas.set(child, areas.of(source))
+          publish()
+        }
+      })
       ipcMain.handle('fc-find-files', (e, folder, words) => {
         if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame) return []
         return require('./file-names.cjs').like(folder, words)
@@ -1275,7 +1320,8 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle('fc-hub-state', async (e) => {
         if (!online || !view || e.sender !== view.webContents || e.senderFrame !== view.webContents.mainFrame)
           throw Error('This is not ready yet. Please try again.')
-        return (await checkAccount()).state
+        await keepAccount()
+        return hubState
       })
       // Two steps: the question here, then the page closes the chat, then its files go. Only a chat that was
       // answered with "Delete" in this window can reach the second one.
@@ -1287,7 +1333,7 @@ if (!app.requestSingleInstanceLock()) {
         if (!ID.test(q?.id || '')) throw Error('Unknown chat')
         if (!q.closed) {
           const title = String(q.title || '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'this chat'
-          const yes = await hub.confirm('Delete “' + title + '”?', 'The chat is gone for good and cannot be brought back. Files it made stay in your project.', 'Delete')
+          const yes = await hub.confirm('Delete “' + title + '”?', 'The chat cannot be brought back. Files it made stay in your project. Files you added to it and earlier backups are kept. Temporary copies of long texts go within 30 days, and what the model stored for speed when it next starts.', 'Delete')
           if (yes) removed.asked.add(q.id)
           return yes
         }
@@ -1369,12 +1415,12 @@ if (!app.requestSingleInstanceLock()) {
         ) {
           try {
             win.webContents.send('fc-memory', {
-              ...require('./memory.cjs').state(home, sid), about: require('./about-me.cjs').list().map(({ id, content }) => ({ id, content })),
+              ...require('./memory.cjs').state(home, sid), about: facts(),
               usage: bridge.contexts.get(sid),
               capacity: engine.state.loaded ? engine.state.ctx : options.ctx,
             })
           } catch {
-            view.webContents.send('fc-note', 'Unable to read memory. Check your SSD.')
+            view.webContents.send('fc-note', 'The memory could not be read. Restart FinalCommand and try again.')
           }
           return
         }
@@ -1405,7 +1451,7 @@ if (!app.requestSingleInstanceLock()) {
           }
         })
       win.on('focus', () => {
-        if (online && !hub.login.child && Date.now() - hubTime > 60000) void checkAccount()
+        if (online && !hub.login.child && Date.now() - hubTime > 60000) void keepAccount()
       })
       win.on('resize', size)
       for (const event of ['minimize', 'hide'])
@@ -1492,7 +1538,7 @@ if (!app.requestSingleInstanceLock()) {
       setInterval(() => {
         if (!closed) {
           publish()
-          if (online && !hub.login.child && Date.now() - hubTime > 300000) void checkAccount()
+          if (online && !hub.login.child && Date.now() - hubTime > 300000) void keepAccount()
         }
       }, 5000).unref()
       start()

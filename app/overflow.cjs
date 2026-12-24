@@ -8,7 +8,7 @@ const text = (m) =>
 const checkpoint = (m) =>
   (m.role === 'user' && /^\s*This is an automatically generated checkpoint/i.test(text(m))) ||
   (m.role === 'assistant' && text(m).includes('<compacted-summary>'))
-const request = (m) => m.role === 'user' && !/^\s*</.test(text(m)) && !checkpoint(m)
+const request = (m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person|skill_content)\b/.test(text(m)) && !checkpoint(m)
 
 // A tool call and its results leave together. Half of a pair is an invalid prompt.
 function groups(ms) {
@@ -20,14 +20,16 @@ function groups(ms) {
   return out
 }
 function shorten(m, spill) {
-  if (typeof m.content !== 'string' || m.content.length <= 3000) return m
-  const file = spill(m.content, 'overflow_msg')
+  // What a person types comes as one part of text.
+  const all = m.content?.length === 1 && m.content[0].type === 'text' ? m.content[0].text : m.content
+  if (typeof all !== 'string' || all.length <= 3000) return m
+  const file = spill(all, 'overflow_msg')
   return {
     ...m,
     content:
-      m.content.slice(0, 1200) +
-      `\n[... omitted ${m.content.length - 1800} chars; full text at: ${file || 'disk'} ...]\n` +
-      m.content.slice(-600),
+      all.slice(0, 1200) +
+      `\n[... omitted ${all.length - 1800} chars; full text at: ${file || 'disk'} ...]\n` +
+      all.slice(-600),
   }
 }
 // Which of these lines matter for the request? The model answers with line numbers only, and the lines
@@ -52,7 +54,8 @@ async function important(lines, { about, title, ask, room = 1500 }) {
   }
   const kept = []
   for (const l of chosen) {
-    const row = `${l.no}: ${l.text.slice(0, 700)}`
+    // Only a file has line numbers that can be looked up. Any other number would be taken for one.
+    const row = (l.bare ? '' : `${l.no}: `) + l.text.slice(0, 700) + (l.text.length > 700 ? ' … (line cut)' : '')
     if (row.length > room) continue
     kept.push([l.no, row])
     room -= row.length + 1
@@ -62,9 +65,16 @@ async function important(lines, { about, title, ask, room = 1500 }) {
 // What was left out once stays left out. Otherwise the start of the chat changes at every step, and the engine has
 // to read all of it again each time.
 function again(ms, { kept, gone } = {}) {
-  if (gone?.size) {
-    const all = groups(ms), removed = new Set(all.filter((g) => gone.has(idOf(g))))
-    if (removed.size) ms.splice(0, ms.length, ...without(ms, all, removed, ms.slice(1).findLast(request)))
+  if (gone) {
+    const all = groups(ms), task = ms.slice(1).findLast(request), times = new Map()
+    // "next" can be typed many times. Counted from the start of the chat, each one is a step of its own.
+    for (const g of all) {
+      const id = idOf(g), n = (times.get(id) || 0) + 1
+      times.set(id, n)
+      g[0][STEP] = id + '#' + n
+    }
+    const removed = new Set(all.filter((g) => g[0] !== task && gone.has(idOf(g))))
+    if (removed.size) ms.splice(0, ms.length, ...without(ms, all, removed, task))
   }
   if (kept?.size)
     for (const [i, m] of ms.entries()) {
@@ -78,6 +88,8 @@ const remember = (kept, from, to) => {
   kept.set(from, to)
   if (kept.size > 400) kept.delete(kept.keys().next().value)
 }
+// Tools answer in JSON, where a line end is written as \n (behind an even number of backslashes) and the rows of a table stand between braces.
+const ENDS = /\n|(?=(?:\\r)?\\n)(?<=(?:^|[^\\])(?:\\\\)*)(?:\\r)?\\n|(?<=\},)(?=\{")/g
 // Free the space that is missing, at line ends, oldest results first. The model has not seen the newest results
 // yet, so whatever is left out there is read separately and its findings stay. "slack" is what is freed beyond that
 // from results it has already used, so that the next steps fit without another cut.
@@ -106,16 +118,18 @@ async function squeeze(ms, { over, slack = 0, spill, digest, tokens, kept = new 
     const extra = fresh ? 900 : 200
     const cut = Math.min(all.length - floor, need + extra)
     let from = Math.floor((all.length - cut) * 0.7), to = from + cut
-    const a = all.lastIndexOf('\n', from), b = all.indexOf('\n', to)
+    const ends = /^\{"\w+":/.test(all) ? ENDS : /\n/g, at = [...all.matchAll(ends)].map((m) => m.index)
+    const a = at.findLast((n) => n <= from) ?? -1, b = at.find((n) => n >= to) ?? -1
     if (a > from - 300 && a > 0) from = a
     if (b >= 0 && b < to + 300) to = b
     const gone = all.slice(from, to)
     const rows = [...gone.matchAll(/^(\d+): /gm)].map((m) => Number(m[1]))
     const isFile = rows.length > 1 && /^<path>/.test(all)
     const file = isFile ? '' : spill(all, 'overflow_tool')
-    const lines = gone.split('\n').flatMap((s, k) => {
-      const m = isFile ? s.match(/^(\d+): ?(.*)$/) : [0, k + 1, s]
-      return m ? [{ no: Number(m[1]), text: m[2] }] : []
+    const script = /^\{"exitCode":/.test(all)
+    const lines = gone.split(ends).flatMap((s, k) => {
+      const m = isFile ? s.match(/^(\d+): ?(.*)$/) : [0, k + 1, script ? require('./plain-results.cjs').open(s) : s]
+      return m ? [{ no: Number(m[1]), text: m[2], bare: !isFile }] : []
     })
     const title = isFile ? 'the file ' + (/^<path>(.*?)<\/path>/.exec(all)?.[1].split(/[\\/]/).slice(-2).join('/') || '') : 'the output of a tool'
     const found = fresh && digest ? await digest(lines, title) : ''
@@ -131,7 +145,8 @@ async function squeeze(ms, { over, slack = 0, spill, digest, tokens, kept = new 
   }
   return before - (late ? more : 0) - need
 }
-const idOf = (g) => g[0].tool_calls?.[0]?.id || g[0].role + ':' + text(g[0]).slice(0, 400)
+const STEP = Symbol('step')
+const idOf = (g) => g[0][STEP] || g[0].tool_calls?.[0]?.id || g[0].role + ':' + text(g[0]).slice(0, 400)
 // The chat without these steps, and a notice behind the request that says so.
 function without(ms, all, removed, task) {
   const notice = {

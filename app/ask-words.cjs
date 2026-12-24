@@ -4,7 +4,7 @@
 const DO = {
   git_ops: {
     repo_create: 'Create a repository on GitHub?', init: 'Start a repository in this folder?', status: 'Check the repository for changes?', diff: 'Show what changed in the repository?',
-    log: 'Read the history of the repository?', branch: 'Create or list branches?', checkout: 'Switch to another version of the files?', stash: 'Set the current changes aside?',
+    log: 'Read the history of the repository?', branch: 'Create or list branches?', checkout: 'Switch to another version of the files?', stash: 'Set the current changes aside?', stash_pop: 'Bring back the changes that were set aside?', revert: 'Take back a commit or a file?',
     clone: 'Download this repository?', stage: 'Mark the changes for the next commit?', commit: 'Commit the changes?', pull: 'Fetch the newest version into this folder?', push: 'Push the commits to the server?',
     pr_create: 'Open this pull request?', issue_create: 'Open this issue?',
   },
@@ -59,8 +59,14 @@ const opened = (key, value) => {
   if (!/^(?:sheets|slides)$/.test(key) || typeof value !== 'string') return value
   try { return JSON.parse(value) } catch { return value }
 }
+// What leaves this PC with a call, when its values do not show it.
+function leaves(name, args) {
+  if (name === 'sec_cli' && /^osv-scanner(?:\.exe)?$/i.test(String(args.tool || args.name || args.binary || '').trim()) && !/--(?:offline|version|help)(?![\w=-])/.test(String(args.args))) return '\nPackage names and versions are sent to osv.dev and deps.dev, also those of private packages.'
+  if (name === 'net_recon' && /^(?:ip_intel|intel|whois|rdap|rdns|ip_lookup|lookup)$/i.test(String(args.action || '').trim())) return '\nA public address is sent to a name server and to arin.net.'
+  return ''
+}
 function words(name, args) {
-  const action = String(args.action ?? '').trim(), known = own(own(DO, name), action.toLowerCase()) || own(ONE, name)
+  const action = name === 'doc_analytics' ? require('./pro-workbench.cjs').meant(args) : String(args.action ?? '').trim(), known = own(own(DO, name), action === 'stash' && /^(?:pop|apply)$/i.test(args.op || args.name) ? 'stash_pop' : action.toLowerCase()) || own(ONE, name)
   const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(name) || []
   const spaced = (s) => plain(s, 80).replace(/[_-]+/g, ' ').trim()
   const title = known || (server ? `Use ${spaced(server)}: ${spaced(tool)}?` : `Use ${spaced(name)}?`)
@@ -71,6 +77,6 @@ function words(name, args) {
       const v = opened(key, value), text = plain(show(v), 800, true)
       return `${label(key)}:${!flat(v) && text.includes('\n') ? '\n    ' : ' '}${text.replace(/\n/g, '\n    ')}`
     })
-  return [title, plain(lines.join('\n'), 4000, true)]
+  return [title, plain(lines.join('\n'), 4000, true) + leaves(name, args)]
 }
 module.exports = { words, plain }

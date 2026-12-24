@@ -1240,6 +1240,20 @@ body:not([data-ds-dark-theme]) #fc-install .fc-stop {
   line-height: 28px;
   color: #f6f6fa;
 }
+body:not([data-ds-dark-theme]) .mna1RW_headline {
+  color: #353536 !important;
+}
+body:not([data-ds-dark-theme]) .mna1RW_headline::first-line {
+  color: #161617;
+}
+/* Arabic, Hebrew and Persian start on the right. Every paragraph goes by its first letter. */
+.hWmORq_body :is(p, li, h1, h2, h3, h4, blockquote, td, th) {
+  unicode-bidi: plaintext;
+}
+/* The text of a list stays beside its number. */
+.hWmORq_body li {
+  text-align: left;
+}
 .mna1RW_body[data-fc-code='twice'] .mna1RW_headline {
   font-family: var(--ds-font-family-code);
   font-size: 13px !important;

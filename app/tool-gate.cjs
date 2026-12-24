@@ -24,6 +24,8 @@ function fits(v, s, depth = 0) {
   }
   return typeof v !== 'number' || Number.isFinite(v)
 }
+// Options, numbers and files, and at the end one word that belongs to an option.
+const LISTED = /^(?:(?:-[\w.=-]+|\d+(?:\.\d+)?|[\p{L}\d_][\p{L}\d_-]*\.[a-z]\w{0,5})(?:\s+|$))+(?:(?<=(?:^|\s)-[\w-]+\s+)[\p{L}\d_]+)?$/iu
 // Safe scalar/array coercion for minor local-model type slips (e.g. "443" -> 443, "true" -> true, "-v" -> ["-v"]).
 // Applies across ALL native tools, MCP servers, and plugins before schema validation and dispatch.
 function coerceToSchema(v, s, depth = 0) {
@@ -45,13 +47,18 @@ function coerceToSchema(v, s, depth = 0) {
         if (Array.isArray(parsed)) return parsed
       } catch {}
     }
-    if (s.items?.type === 'string' && t) return t.split(/\s+/)
+    // "-v in.csv out.csv" is a list. "My Files/in put.csv" may be one name, so the model is asked for a list.
+    if (s.items?.type === 'string' && t && (!/[\s"']/.test(t) || LISTED.test(t))) return t.split(/\s+/)
   }
   if (Array.isArray(v) && s.items) return v.map((item) => coerceToSchema(item, s.items, depth + 1))
   if (v && typeof v === 'object' && !Array.isArray(v) && s.properties) {
     const out = { ...v }
     for (const key of Object.keys(out)) {
-      if (Object.hasOwn(s.properties, key)) out[key] = coerceToSchema(out[key], s.properties[key], depth + 1)
+      const types = [s.properties[key]?.type].flat()
+      if (out[key] === null && types[0] && !types.includes('null') && !(s.required || []).includes(key)) delete out[key]
+      // 1.50 was already read as 1.5, so only whole numbers are taken as text.
+      else if (Number.isSafeInteger(out[key]) && types.join() === 'string') out[key] = String(out[key])
+      else if (Object.hasOwn(s.properties, key)) out[key] = coerceToSchema(out[key], s.properties[key], depth + 1)
     }
     return out
   }
@@ -313,7 +320,7 @@ async function* gate(
       yield encode(packet)
       continue
     }
-    count += line.length
+    count += (delta?.content?.length || 0) + (Array.isArray(fragments) ? fragments.reduce((n, f) => n + (f?.function?.arguments?.length || 0), 0) : 0)
     if (count > 4000000) {
       reason = 'oversize tool request'
       break
@@ -517,6 +524,9 @@ async function* gate(
         ? `There is no tool named ${String(call?.function?.name).slice(0, 60)} here. Your tools are: ${tools.map((t) => t.function?.name).join(', ')}.`
         : reason === 'replayed tool request'
         ? 'That request already ran. Use its result above and go on with the next step.'
+        : terminal === 'length'
+        ? (/^(?:write|edit)$/.test(call?.function?.name) ? 'The text was too long for one reply. Write only the first part of the file now, at most half as long, and add the rest with edit in the next steps.'
+          : 'It was too long for one reply. Make it at most half as long: do the first part now and the rest in the next steps.')
         : FRESH.has(reason)
         ? 'Ask for one tool at a time, with complete arguments.'
         : args.explain(call, tools)
@@ -537,6 +547,7 @@ async function* gate(
       !undoes(retryCall[0]) &&
       permits(retryCall[0])
     ) {
+      locate?.(retryCall[0])
       record?.('corrected')
       const tokens = output.totals(usage, result.usage)
       yield* emit({ tool_calls: [{ ...retryCall[0], index: 0 }] }, 'tool_calls', tokens)
@@ -614,8 +625,9 @@ async function* gate(
   }
   yield* emit(
     {
-      content:
-        '\n\nFinalCommand stopped an incomplete or conflicting tool request before it ran. Check earlier results before continuing.',
+      content: terminal === 'length'
+        ? '\n\nThe text was too long for one reply, so nothing was saved from it. Ask for a shorter version or for one part at a time, or raise Max tokens in the settings.'
+        : '\n\nFinalCommand stopped an incomplete or conflicting tool request before it ran. Check earlier results before continuing.',
     },
     'stop',
     usage,

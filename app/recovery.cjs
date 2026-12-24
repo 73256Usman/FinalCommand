@@ -51,13 +51,13 @@ async function snapshot(data) {
     if (st.isSymbolicLink() || !st.isFile()) throw Error('Backups require regular local files.')
     files.push({ path: path.relative(data, file), size: st.size, mtimeMs: st.mtimeMs })
   }
-  async function walk(dir) {
+  async function walk(dir, wanted) {
     await realDir(dir)
     for (const d of await p.readdir(dir, { withFileTypes: true })) {
       const file = path.join(dir, d.name)
       if (d.isSymbolicLink()) throw Error('Remove links from session storage before exporting.')
-      if (d.isDirectory()) await walk(file)
-      else if (/^session\.v\d+\.jsonl(?:\.zstd)?$/.test(d.name)) await add(file)
+      if (d.isDirectory()) await walk(file, wanted)
+      else if (wanted.test(d.name)) await add(file)
     }
   }
   const db = path.join(home, 'storages', 'workspace.json')
@@ -67,43 +67,68 @@ async function snapshot(data) {
     throw Error('Project index is unreadable. Keep the current files and restore a known backup.')
   for (const f of [
     path.join(data, 'device.json'),
+    path.join(data, 'model-names.json'),
+    path.join(data, 'models-chosen.json'),
     path.join(home, 'storages', 'portable-roots.json'),
     path.join(home, 'storages', 'project-notes.json'),
+    path.join(home, 'storages', 'project-settings.json'),
+    path.join(home, 'storages', 'chat-areas.json'),
     path.join(home, 'storages', 'casebooks.json'),
     path.join(home, 'storages', 'references.sqlite'),
   ])
     if (fs.existsSync(f)) await add(f)
   const sessions = path.join(home, 'sessions')
-  if (fs.existsSync(sessions)) await walk(sessions)
+  if (fs.existsSync(sessions)) await walk(sessions, /^session\.v\d+\.jsonl(?:\.zstd)?$/)
+  // Pictures and files that were sent in chats. The folder "file-objects" holds the same files once more.
+  for (const kind of ['objects', 'files']) {
+    const sent = path.join(home, 'attachments', 'v1', kind)
+    if (fs.existsSync(sent)) await walk(sent, /./)
+  }
+  const memory = path.join(data, 'memory.db'),
+    known = fs.existsSync(memory)
   checkSpace(
     data,
-    files.reduce((s, r) => s + r.size, 0),
+    files.reduce((s, r) => s + r.size, 0) + (known ? ['', '-wal'].reduce((s, end) => s + (fs.statSync(memory + end, { throwIfNoEntry: false })?.size || 0), 0) : 0),
   )
   const now = new Date().toISOString(),
     name = 'chats-' + now.replace(/[.:]/g, '-') + '-' + crypto.randomBytes(3).toString('hex')
   const dest = path.join(backups, name),
     tmp = dest + '.partial'
   await p.mkdir(tmp)
+  const settle = async (out) => {
+    const fd = await p.open(out, 'r+')
+    try {
+      await fd.sync()
+    } finally {
+      await fd.close()
+    }
+  }
   try {
     for (const f of files) {
       const src = path.join(data, f.path),
         out = path.join(tmp, f.path)
       await p.mkdir(path.dirname(out), { recursive: true })
       await p.copyFile(src, out, fs.constants.COPYFILE_EXCL)
-      const fd = await p.open(out, 'r+')
-      try {
-        await fd.sync()
-      } finally {
-        await fd.close()
-      }
+      // Files that were sent in chats are write protected, and so is their copy.
+      await p.chmod(out, 0o600)
+      await settle(out)
       const sha = await digest(out)
       if (sha !== (await digest(src))) throw Error('Verification failed. Keep the SSD connected and retry.')
       f.sha256 = sha
     }
     for (const f of files) {
+      // This one changes whenever the person clicks another chat.
+      if (path.basename(f.path) === 'chat-areas.json') continue
       const st = await p.lstat(path.join(data, f.path))
       if (st.size !== f.size || st.mtimeMs !== f.mtimeMs || !st.isFile())
         throw Error('Chat data changed during backup. Wait for tasks to finish and retry.')
+    }
+    if (known) {
+      // The newest facts lie in a second file beside the memory, so SQLite writes one whole copy itself.
+      const out = path.join(tmp, 'memory.db')
+      require('./memory-db.cjs').openDb(memory).prepare('VACUUM INTO ?').run(out)
+      await settle(out)
+      files.push({ path: 'memory.db', size: (await p.stat(out)).size, sha256: await digest(out) })
     }
     await p.writeFile(
       path.join(tmp, 'manifest.json'),
@@ -158,8 +183,8 @@ async function verifyLast(data) {
     if (
       typeof key !== 'string' ||
       key.length > 850 ||
-      key.split('/').some((s) => !s || s.startsWith('.') || /[. ]$|[:?*"<>|\x00-\x1f]/.test(s)) ||
-      !/^(?:device\.json|harness\/storages\/(?:(?:workspace|project-notes|casebooks|portable-roots)\.json|references\.sqlite)|harness\/sessions\/(?:[^/]+\/)*session\.v\d+\.jsonl(?:\.zstd)?)$/.test(
+      key.split('/').some((s) => !s || /[. ]$|[:?*"<>|\x00-\x1f]/.test(s)) ||
+      !/^(?:(?:device|model-names|models-chosen)\.json|memory\.db|harness\/storages\/(?:(?:workspace|project-notes|project-settings|chat-areas|casebooks|portable-roots)\.json|references\.sqlite)|harness\/attachments\/v1\/(?:objects|files)\/[^/]+\/.+|harness\/sessions\/(?:[^/]+\/)*session\.v\d+\.jsonl(?:\.zstd)?)$/.test(
         key,
       ) ||
       expected.has(key.toLowerCase()) ||

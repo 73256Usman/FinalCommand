@@ -90,7 +90,30 @@ function search() {
   assert.deepEqual(names.like(top, ''), []); assert.deepEqual(names.like('relative', 'cart'), [])
   pass('files are found by parts of their name and folder')
 }
+const app = (f) => fs.readFileSync(path.join(__dirname, '../app', f), 'utf8')
+// The page names the copy and its chat, the window passes it on, the desktop part keeps the area.
+function fork() {
+  const page = fs.readFileSync(path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/dsh-client-ui-workspace/lib/client.js'), 'utf8')
+  const a = new Areas(path.join(home, 'fork.json')), sent = [], on = {}, frame = {}, view = { webContents: { mainFrame: frame } }; let drawn = 0
+  a.set('mine', 'work'); a.set('talk', 'chat')
+  const place = new Function('document', 'CustomEvent', 'return function ' + /placeFork\(childId,sourceId\)\{.*?return;/.exec(page)[0] + '}')({ dispatchEvent: (e) => sent.push(e) }, class { constructor(type, o) { Object.assign(this, { type }, o) } })
+  const here = { workspaces: { list: { getSnapshot: () => ({ phase: 'loading' }) } }, lifetime: { signal: {} } }
+  for (const id of ['mine', 'talk', 'unknown']) place.call(here, id + '-copy', id)
+  new Function('document', 'ipcRenderer', /\ndocument\.addEventListener\('fc-fork'.*/.exec(app('workspace-preload.cjs'))?.[0] || '')({ addEventListener: (n, f) => (on.page = f) }, { send: (n, ...x) => on.host({ sender: view.webContents, senderFrame: frame }, ...x) })
+  new Function('ipcMain', 'view', 'areas', 'publish', /\n {6}ipcMain\.on\('fc-fork'[\s\S]*?\n {6}\}\)/.exec(app('host.cjs'))?.[0] || '')({ on: (n, f) => (on.host = f) }, view, a, () => drawn++)
+  for (const e of sent) on.page?.(e)
+  assert.deepEqual([a.of('mine-copy'), a.of('talk-copy'), a.of('unknown-copy'), drawn], ['work', 'chat', 'chat', 3])
+  on.host({ sender: {}, senderFrame: frame }, 'talk', 'mine'); on.host({ sender: view.webContents, senderFrame: frame }, 'talk', '../x'); assert.equal(a.of('talk'), 'chat')
+  pass('the copy of a chat stays in the area of that chat')
+}
+function commands() {
+  const s = app('workspace-preload.cjs'), actions = new Function('askPage', /\nconst actions = \[[\s\S]*?\n\]/.exec(s)[0] + '\nreturn actions')(), line = (r) => r.exec(s)[0]
+  const find = new Function('all', 'q', 'const words = q.toLowerCase().split(/\\s+/).filter(Boolean),\n' + line(/ +fits = [^]*?(?=\n {4}on = 0)/) + '\nreturn all' + line(/\n +\.filter\(\(\[label, , more\][^]*?\.slice\(0, q \? 5 : 7\)/) + '.map((x) => x[0])')
+  for (const q of ['load the model', 'load', 'Load Model', 'load m', 'model load']) assert.deepEqual(find(actions, q).slice(0, 2), ['Load the model', 'Unload the model'], q)
+  assert.equal(find(actions, 'unload')[0], 'Unload the model'); assert.equal(find(actions, 'gpu')[0], 'Model and device'); assert.deepEqual(find(actions, ''), actions.slice(0, 7).map((x) => x[0]))
+  pass('Enter runs the command that was typed, not its opposite')
+}
 ;(async () => {
-  areas(); await settings(); search()
+  areas(); await settings(); search(); fork(); commands()
   fs.rmSync(home, { recursive: true, force: true })
 })().catch((e) => { console.error(e); process.exit(1) })

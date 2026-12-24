@@ -11,6 +11,9 @@ const gb = (bytes) => (bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0) + ' GB'
 // ---- What the person wants ----
 const FAMILY =
   'qwen|qwq|llama|gemma|mistral|ministral|mixtral|magistral|devstral|codestral|phi|deepseek|glm|granite|nemotron|gpt[- ]?oss|ornith|lfm|bonsai|smollm|olmo|exaone|hermes|command[- ]r|falcon|internlm|kimi|minimax|ernie|hunyuan|seed[- ]oss|starcoder|jamba|mellum|solar|tulu|apertus'
+// These also name rocks, rockets and people, so the message has to be about nothing else or say that a model is meant.
+const COMMON = /^(?:solar|falcon|granite|phi|hermes|ernie|gemma|mistral|llama|kimi|command[- ]r)\b/i
+const ALONE = /^\W*(?:(?:models?|please|now|instead|again|on (?:my|this) (?:pc|computer|laptop)|for me)\W*)*$/i
 const NAMED = new RegExp(`\\b(?:${FAMILY})[\\w.:-]*(?:[ -](?:v?\\d[\\w.:-]*|e\\d+b|a\\d+b|it|instruct|coder|chat|flash|mini|small|nano|large|medium|vl|next|max|pro|air|r\\d[\\w.-]*))*`, 'i')
 const GET = /\b(?:install|download|get|grab|fetch|add|pull|plug ?in|set ?up|load|try(?: out)?|use|switch to|put|want|need|recommend|give)\b/i
 const TAKE = /\b(?:install|download|grab|fetch|pull|plug ?in|set ?up)\b/i
@@ -29,19 +32,20 @@ function source(text) {
   if (cli) return { site: 'huggingface', repo: cli[1], quant: cli[2] }
   const raw = clip(LINK.exec(s)?.[0] || '')
   if (!raw) return null
-  let u
+  let u, p
   try {
     u = new URL(/^https?:/i.test(raw) ? raw : 'https://' + raw)
+    p = decodeURIComponent(u.pathname).split('/').filter(Boolean)
   } catch {
     return null
   }
-  const host = u.hostname.toLowerCase().replace(/^www\./, ''),
-    p = decodeURIComponent(u.pathname).split('/').filter(Boolean)
+  const host = u.hostname.toLowerCase().replace(/^www\./, '')
   if (host === 'huggingface.co' || host === 'hf.co') {
     if (p.length < 2 || /^(?:datasets|spaces|docs|blog|papers|collections|api|settings|join|login|models|organizations|learn|posts|tasks|chat)$/i.test(p[0])) return null
     const [name, quant] = p[1].split(':')
     if (['blob', 'resolve', 'raw'].includes(p[2]) && p.length > 4) return { site: 'huggingface', repo: p[0] + '/' + name, revision: p[3], file: p.slice(4).join('/') }
-    return { site: 'huggingface', repo: p[0] + '/' + name, quant, revision: p[2] === 'tree' ? p[3] : undefined, folder: p[2] === 'tree' ? p.slice(4).join('/') : undefined }
+    const shown = u.searchParams.get('show_file_info') // The address after a click on a file of the page.
+    return { site: 'huggingface', repo: p[0] + '/' + name, quant, file: /\.gguf$/i.test(shown || '') ? shown : undefined, revision: p[2] === 'tree' ? p[3] : undefined, folder: p[2] === 'tree' ? p.slice(4).join('/') : undefined }
   }
   if (host === 'modelscope.cn' || host === 'modelscope.ai') {
     const m = p[0] === 'models' ? p.slice(1) : null
@@ -61,12 +65,15 @@ const ollama = (name) => {
 function wants(text) {
   const s = String(text || '').trim()
   if (!s || s.length > 1200) return null
-  if (/^\W*(?:(?:please|can you|could you|pls)\s+)*(?:stop|cancel|abort)\b[^.\n]{0,40}\b(?:download|install\w*|model)\b/i.test(s)) return { op: 'cancel' }
+  // "Stop it, don't download the model" says the same twice. "Stop, don't cancel the download" does not.
+  const stop = /^\W*(?:(?:please|can you|could you|pls|now)\W+)*(?:stop|cancel|abort)\b(.*)$/is.exec(s)?.[1].replace(WHY, '').replace(/\b(?:do not|don['’]?t)\s+(?=download|install|load)/gi, '')
+  if (/\b(?:download|install|model)/i.test(stop) && only(stop, STOPPING)) return { op: 'cancel' }
   if (s.length < 120 && /\b(?:how far|progress|status|how long|done|finished|ready)\b/i.test(s) && /\b(?:model (?:download|install\w*)|download(?:ing)? (?:of )?(?:the |my )?model|install\w* (?:the |my )?model)\b/i.test(s)) return { op: 'progress' }
+  if (/\b(?:don['’]?t|do not|never)\s+(?:\w+\s+)?(?:install|download|get|fetch|pull|set ?up|add)\b/i.test(s)) return null
   const link = source(s)
   const quant = QUANT.exec(s.replace(LINK, ' '))?.[0]
   if (link) {
-    const rest = s.replace(LINK, ' ').replace(/\bollama\s+(?:run|pull)\s+\S+/i, ' install ').replace(/(?:^|\s)(?:llama-(?:server|cli)\s+)?-hf\s+\S+/, ' install ').trim()
+    const rest = s.replace(/\bollama\s+(?:run|pull)\b/i, ' install ').replace(LINK, ' ').replace(/(?:^|\s)(?:llama-(?:server|cli)\s+)?-hf\s+\S+/, ' install ').trim()
     if (OTHER.test(rest.split(THEN)[0])) return null
     if (GET.test(rest) && !/\b(?:summari[sz]e|compare|review|what (?:is|does)|tell me|read)\b/i.test(rest)) return { op: 'install', link, quant, more: compound(rest) }
     // Only the link: the person is asked before gigabytes are loaded.
@@ -84,18 +91,34 @@ function wants(text) {
   if (name?.index === 0) {
     const after = rest.slice(name[0].length)
     if (/^\W*(?:api|key|library|package|sdk|extension|plugin|desktop|app|dataset|data|paper|values?|coefficients?|section|file|results?|docs?|website|logo|account|client|server)\b/i.test(after)) return null
+    // "Add Hermes 3 bags to the list" names no model. After any other verb than install, only words of such an order may follow.
+    if (!/\binstall\b/i.test(lead[0]) && !only(/\b(?:download|pull)\b/i.test(lead[0]) ? after.replace(FOR, '') : after.replace(ALSO, ' '), AFTER)) return null
     if (!/\d|\w[ -]\w/.test(name[0]) && !/\b(?:model|llm|ai)\b/i.test(first)) return null
-    const asked = { op: 'install', name: name[0].replace(QUANT, '').replace(/[-_. ]+$/, ''), quant, more }
+    // "In Q4" belongs to the name. Behind "install" only a noun such as "sticker" shows that something else is meant. Behind "download" every word was looked at above.
+    const left = after.replace(new RegExp(`(?:\\b(?:in|as|at|with)\\s+)?${QUANT.source}`, 'i'), ' '), alone = ALONE.test(left)
+    if (COMMON.test(name[0]) && !alone && !(take && (!/\binstall\b/i.test(lead[0]) || /^\s*(?:[^\w\s]|(?:for|from|in|with|on|as|that|which|and|at|to|via|locally|so)\b)/i.test(left))) && !/\b(?:models?|llm|ai|gguf|\d+(?:\.\d+)?b)\b/i.test(first)) return null
+    const asked = { op: 'install', name: name[0].replace(QUANT, '').replace(/[-_. ]+$/, ''), quant, more, ...(!alone && { wider: true }) }
     // "Use X" may mean a model that is already here. Only a missing one is looked up.
-    return take || /\b(?:get|add)\b/i.test(lead[0]) ? asked : !more && /^\W*(?:(?:models?|please|now|instead|again|on (?:my|this) (?:pc|computer|laptop)|for me)\W*)*$/i.test(after) ? { ...asked, missing: true } : null
+    return take || /\b(?:get|add)\b/i.test(lead[0]) ? asked : !more && alone ? { ...asked, missing: true } : null
   }
   if (!/^(?:models?|llms?|ai)\b(?!\s+(?:section|card|file|name|class|parameter|field|chapter|page|table|column|to the|in the|of the|from the|paper|policy|report|tool|app|agent|assistant))/i.test(rest)) return null
+  // "The new model kitchen" and "the best AI pictures" are no models. Only a noun behind the word says so.
+  if (!/^(?:models?|llms?|ai(?: models?)?)(?=\W*$|\s*[^\w\s]|\s+(?:for|on|that|thats|which|to|with|without|and|or|but|so|as|than|because|please|pls|asap|rn|now|today|again|here|there|around|locally|available|possible|ever|out|from|by|at|you|u|it|i|we|my|this|the|your|can|could|fits|runs|works|in|under|below|over|up|of)\b)/i.test(rest)) return null
   const own = /\b(?:my|this|the) (?:pc|computer|laptop|device|machine|system)\b/i.test(first)
   if (!/\b(?:ai|local|language|llm|gguf|coding|chat)\b/i.test(lead[0] + rest.split(/\s/)[0]) && !/\b(?:best|better|good|fast\w*|strong\w*|small\w*|big\w*|smart\w*|right|new|another)\b/i.test(lead[0]) && !(take && /^\W*$/.test(rest.replace(/^\w+/, '').replace(/\b(?:please|for me|now)\b/gi, ''))) && !own) return null
   if (/\b(?:use|try|load|switch to|give|find|recommend|put)\b/i.test(lead[0]) && !/\b(?:install|download)\b/i.test(first)) return null
   return { op: 'install', best: true, small: /\b(?:small\w*|fast\w*|light\w*|tiny)\b/i.test(first), quant, more }
 }
 const LEAD = new RegExp(String.raw`\b(?:(?:install|download|grab|fetch|pull|plug ?in|set ?up|get|add|load|try(?: out)?|use|switch to|find|recommend|give|put)\b(?:\s+(?:and|install|download|use|set ?up))*(?:\s+(?:me|us|up|a|an|the|this|that|new|newest|latest|another|some|good|best|better|great|small(?:er|est)?|bigg?(?:er|est)?|large(?:r|st)?|fast(?:er|est)?|strong(?:er|est)?|smart(?:er|est)?|light|lightweight|tiny|right|other|possible|local|language|open|source|coding|chat|vision|reasoning|gguf|llm(?= model)|ai(?= (?:model|llm))|version of))*(?:\s+(?:model|llm)(?=\s*:|\s+(?:called|named|(?:${FAMILY}))))?(?:\s+(?:called|named))?)[\s:]+(?=\S)`, 'i')
+const NAMES = new RegExp(NAMED.source + '|' + QUANT.source, 'gi')
+// Only names of models and these words? Checked word by word, because one pattern for all of it takes minutes with a long list.
+const only = (s, words) => (s.replace(NAMES, ' ').match(/[\p{L}\p{N}']+/gu) || []).every((w) => words.test(w))
+const WHY = /[\s,;.!-]+(?:because|since|it(?:'?s| is| takes)|i (?:changed|do not|don'?t|no longer)|never ?mind)\b.*$/is
+const STOPPING = /^(?:stop|cancel|abort|(?:download|install)\w*|loading|getting|pulling|fetching|all|of|the|this|that|it|my|new|current|running|ai|models?|please|pls|now|again|thanks?|you|for|me)$/i
+// "Download X for my homework": what follows says why, not what.
+const FOR = /\b(?:for|with|so|because|since|as|it|and (?:install|load|try|test|run|start|set ?up|switch))\b.*$/is
+const ALSO = /\band (?:install|load|try|test|run|start|set ?up|switch to)(?: (?:it|that|this))?\b/gi
+const AFTER = /^(?:the|one|small\w*|big\w*|large\w*|fast\w*|tiny|models?|llms?|gguf|version|quant\w*|please|pls|now|today|instead|again|too|here|locally|offline|asap|thanks?|you|if|possible|can|[2-8]bit|[2-8]|bits?|b?f(?:16|32)|in|as|an?|second|for|me|us|coding|chat\w*|work|working|writing|on|to|onto|my|this|pc|computer|laptop|machine|device|system|drive|app|from|via|hugging|face|huggingface|hf|co|com|ollama|modelscope|unsloth|bartowski|web|internet|and|base|distill\w*|thinking|reasoning|plus|abliterated|uncensored|scout|maverick|qat)$/i
 const THEN = /[,.;]?\s+(?:and then|then|after (?:that|this)|and (?=(?:write|create|make|tell|explain|open|build|summari[sz]e|help|use)\b))/i
 const compound = (s) => THEN.test(s)
 
@@ -248,7 +271,7 @@ const plainName = (repo) =>
 const quantOf = (p) => /(?:^|[-_./])((?:UD-)?(?:I?Q\d(?:_[A-Z0-9]+)*|MXFP4|BF16|F16|F32|TQ\d(?:_\d)?))(?=[-_./]|$)/i.exec(p.replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/, '').split('/').pop())?.[1] || ''
 const bitsOf = (q) => (/MXFP4/i.test(q) ? 4 : /F16/i.test(q) ? 16 : /F32/i.test(q) ? 32 : Number(/Q(\d)/i.exec(q)?.[1]) || 0)
 function variants(files) {
-  const own = files.filter((f) => /\.gguf$/i.test(f.path) && !/(?:^|\/)mmproj|imatrix|(?:^|[-_./])(?:mtp|draft|eagle3?|dflash)[-_.]/i.test(f.path))
+  const own = files.filter((f) => /\.gguf$/i.test(f.path) && !/(?:^|[/._-])mmproj|imatrix|(?:^|[-_./])(?:mtp|draft|eagle3?|dflash)[-_.]/i.test(f.path))
   const sets = new Map()
   for (const f of own) {
     const key = f.path.replace(/-\d{5}-of-\d{5}(?=\.gguf$)/i, '')
@@ -263,7 +286,7 @@ function variants(files) {
   return list.sort((a, b) => a.size - b.size)
 }
 const eyesOf = (files) => {
-  const all = files.filter((f) => /(?:^|\/)mmproj[^/]*\.gguf$/i.test(f.path) && f.sha256)
+  const all = files.filter((f) => /(?:^|[/._-])mmproj[^/]*\.gguf$/i.test(f.path) && f.sha256)
   return all.find((f) => /(?<!b)f16/i.test(f.path)) || all.find((f) => /q8/i.test(f.path)) || all.sort((a, b) => a.size - b.size)[0]
 }
 // The first part of a file tells its type, its size in memory and how much context costs. Reading stops as soon as that is known.
@@ -427,7 +450,7 @@ async function open(at, h, options, quant) {
 // A name can stand for several sizes. The strongest one that runs well here is taken.
 async function byName(name, h, options, quant) {
   const rows = await search(name)
-  if (!rows.length) throw new Problem(`No model named "${name}" was found on Hugging Face. A link to its page works too.`)
+  if (!rows.length) throw Object.assign(new Problem(`No model named "${name}" was found on Hugging Face. A link to its page works too.`), { unknown: true })
   const close = rows.filter((r) => r.other.length === rows[0].other.length)
   // A name that is only part of other names is a guess. The person picks then.
   if (rows[0].other.length > 1) return { choices: rows.slice(0, 4).map((r) => ({ repo: r.id, name: plainName(r.id) })) }

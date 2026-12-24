@@ -5,8 +5,10 @@ trafilatura, beautifulsoup4, and portable pandoc.exe. Invoked via JSON on stdin.
 from __future__ import annotations
 
 import base64
+import codecs
 import html
 import json
+import math
 import os
 import re
 import subprocess
@@ -268,12 +270,26 @@ def action_wiki_summary(req: dict) -> dict:
     status, _, raw = _http_get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug}", timeout=10.0)
     alternatives = []
     if status == 404:
-        alternatives = _opensearch(topic, 5) or _search(topic)
-        if not alternatives:
+        # "jaguar big cat (not the car)": the words beside the name say which thing is meant, and what stands behind "not" is not it.
+        plain = re.sub(r"[(,;]\s*not\b.*", " ", topic, flags=re.I).strip(" (,-") or topic
+        small = {"the", "a", "an", "of", "in", "and"}
+        words = [w for w in re.findall(r"\w+", plain.lower()) if w not in small]
+        alternatives = _opensearch(plain, 5) or _search(plain)
+        best = None
+        for cand in alternatives[:3] + [{"title": " ".join(words[:k]).capitalize()} for k in range(len(words) - 1, 0, -1)][-2:]:
+            slug2 = urllib.parse.quote(cand["title"].replace(" ", "_"))
+            st2, _, raw2 = _http_get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug2}", timeout=10.0)
+            if st2 != 200:
+                continue
+            page = json.loads(raw2.decode("utf-8", "replace"))
+            about = set(re.findall(r"\w+", f"{page.get('title', '')} {page.get('description', '')} {page.get('extract', '')[:900]}".lower()))
+            title = [w for w in re.findall(r"\w+", page.get("title", "").lower()) if w not in small | {"inc", "corporation", "corp", "company", "group", "plc", "ltd", "ag", "se", "gmbh", "f", "c", "fc"}]
+            # The thing itself is asked for: its title begins like the request and holds no foreign words.
+            fits = sum(w in about for w in words) + 2 * (title[:1] == words[:1]) - 2 * sum(w not in words for w in title) - 9 * (page.get("type") == "disambiguation")
+            if best is None or fits > best:
+                best, status, raw = fits, st2, raw2
+        if best is None:
             return {"topic": topic, "error": f'Wikipedia has no article about "{topic}". Try the plain name of the thing, or web_search.'}
-        if alternatives:
-            slug2 = urllib.parse.quote(alternatives[0]["title"].replace(" ", "_"))
-            status, _, raw = _http_get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug2}", timeout=10.0)
     if status != 200:
         return {"topic": topic, "error": f"Wikipedia HTTP {status}"}
     data = json.loads(raw.decode("utf-8", "replace"))
@@ -313,6 +329,41 @@ def action_wiki_summary(req: dict) -> dict:
     return out
 
 
+def _pdf_text(raw: bytes) -> dict:
+    from io import BytesIO
+
+    from pypdf import PdfReader
+    parts, size = [], 0
+    try:
+        pages = PdfReader(BytesIO(raw)).pages
+        for n, page in enumerate(pages, 1):
+            said = (page.extract_text() or "").strip()
+            parts.append(f"[page {n}]\n{said}")
+            size += len(said)
+            if size > 60000:
+                break
+    except Exception:
+        return {"error": "This PDF could not be read. It may be protected, damaged or larger than 20 MB. Its content is not known."}
+    if not size:
+        return {"error": "This PDF holds no text, its pages are probably pictures. Its content is not known."}
+    left = len(parts) < len(pages)
+    return {"pages": len(pages), "chars": size, "text": "\n\n".join(parts), "truncated": left, **({"note": f"Only the pages 1 to {len(parts)} were read."} if left else {})}
+
+
+def _as_text(raw: bytes, ctype: str) -> str:
+    """UTF-8 when it is that, whatever the server says. Otherwise the character set that the server or the page names."""
+    try:
+        return codecs.getincrementaldecoder("utf-8-sig")().decode(raw)
+    except UnicodeDecodeError:
+        named = re.search(rb"charset\s*=\s*[\"']?([\w-]+)", ctype.encode() + b" " + raw[:4096], re.I)
+        name = named.group(1).decode().lower() if named else "utf-8"
+        try:
+            # Browsers take this name for the Windows set as well, which has the euro sign.
+            return raw.decode("cp1252" if name in ("iso-8859-1", "latin1", "latin-1") else name, "replace")
+        except LookupError:
+            return raw.decode("utf-8", "replace")
+
+
 def action_fetch_url(req: dict) -> dict:
     url = str(req.get("url") or req.get("query") or "").strip()
     if url and not re.match(r"^https?://", url, re.I) and re.match(r"^[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:/.*)?$", url):
@@ -328,7 +379,11 @@ def action_fetch_url(req: dict) -> dict:
             max_bytes=1024 * 1024,
         )
     ctype = next((v for k, v in hdrs.items() if k.lower() == "content-type"), "")
-    text = raw.decode("utf-8", "replace")
+    if raw[:1024].lstrip().startswith(b"%PDF"):
+        if len(raw) >= 1024 * 1024:
+            status, hdrs, raw = _http_get(url, headers={"User-Agent": BROWSER_UA}, timeout=20.0, max_bytes=20 * 1024 * 1024)
+        return {"url": url, "status": status, "contentType": ctype, **_pdf_text(raw)}
+    text = _as_text(raw, ctype)
     if "application/json" in ctype.lower():
         return {"url": url, "status": status, "contentType": ctype, "text": text[:16000]}
     extracted = ""
@@ -491,49 +546,144 @@ _TABLES = (".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".parquet", ".xlsx", ".
 
 
 def _bare(name) -> str:
-    return re.sub(r"[^0-9a-z]+", "_", str(name).lower()).strip("_")
+    return re.sub(r"[\W_]+", "_", str(name).lower()).strip("_")
 
 
-def _as_table(con, name: str, file: Path) -> None:
+def _unpacked(file: Path) -> Path:
+    """The name without .gz, which DuckDB opens by itself."""
+    return file.with_suffix("") if file.suffix.lower() == ".gz" else file
+
+
+def _about_book(file: Path, sheet: str = "") -> str:
+    """What a query on a workbook does not show: its other sheets, and a title that hides the columns below it."""
+    import openpyxl
+    from openpyxl.utils import get_column_letter
+    book, said = openpyxl.load_workbook(str(file), read_only=True, data_only=True), []
+    try:
+        ws, rest = book[sheet or book.sheetnames[0]], [n for n in book.sheetnames[1:] if not sheet]
+        path = str(os.path.relpath(file) if file.resolve().is_relative_to(Path.cwd().resolve()) else file).replace("\\", "/").replace("'", "''")
+        read = lambda name, more="": f"read_xlsx('{path}', sheet = '{name.replace(chr(39), chr(39) * 2)}'{more})"
+        if rest:
+            said.append(f'Only the sheet "{ws.title}" was read. Other sheets: {", ".join(rest[:12])}. To read one use {read(rest[0])}.')
+        filled = lambda r: [i for i, v in enumerate(r, 1) if v not in (None, "")]
+        top = [filled(r) for r in ws.iter_rows(max_row=12, values_only=True)]
+        head = next((i for i, r in enumerate(top, 1) if len(r) > 1), 0)
+        if head > 1 and len(top[0]) == 1:
+            last = max(i for i, r in enumerate(ws.iter_rows(values_only=True), 1) if filled(r))
+            where = f"{get_column_letter(top[head - 1][0])}{head}:{get_column_letter(top[head - 1][-1])}{last}"
+            said.append(f"The first row of \"{ws.title}\" looks like a title and the table seems to start in row {head}, so this result may be wrong. Use {read(ws.title, f', range = {chr(39)}{where}{chr(39)}, header = true')}.")
+    finally:
+        book.close()
+    return " ".join(said)
+
+
+def _note_book(notes: list, file: Path, sheet: str = "") -> None:
+    # The query itself worked, so a workbook that cannot be looked at this way only gets no note.
+    try:
+        notes.append(_about_book(file, sheet))
+    except Exception:
+        pass
+
+
+def _from(file: Path, more: str = "") -> str:
+    how = {".parquet": "read_parquet", ".csv": "read_csv_auto", ".tsv": "read_csv_auto"}.get(_unpacked(file).suffix.lower(), "read_json_auto")
+    where = str(file).replace("'", "''")
+    return f"{how}('{where}'{more})"
+
+
+def _note_times(con, notes: list, file: Path, sql: str) -> None:
+    """The zone that times are shown in, and dates whose order of day and month was only guessed."""
+    if _unpacked(file).suffix.lower() in (".xlsx", ".xlsm"):
+        return
+    try:
+        for col, kind, *_ in con.execute(f"DESCRIBE SELECT * FROM {_from(file)}").fetchall():
+            if col.lower() not in sql.lower() and not re.search(r"select\s+\*", sql, re.I):
+                continue
+            if kind == "TIMESTAMP WITH TIME ZONE":
+                notes.append("Times with a zone are given in UTC, and so are the days and hours taken from them.")
+            if kind not in ("DATE", "TIMESTAMP") or "read_csv" not in _from(file):
+                continue
+            form = con.execute("SELECT DateFormat, TimestampFormat FROM sniff_csv(?)", [str(file)]).fetchone()[kind == "TIMESTAMP"]
+            order = re.fullmatch(r"%([dmy])([/-])%[dm]\2%([dyY])(.*)", form or "")
+            quoted = '"' + col.replace('"', '""') + '"'
+            if not order:
+                continue
+            top = con.execute(f"SELECT max(list_max(regexp_extract_all({quoted}, '\\d+')[1:2]::INT[])) FROM {_from(file, ', all_varchar=true')}").fetchone()[0]
+            if top > (31 if order[1] == "y" else 12):
+                continue
+            read = {"d": "day/month", "m": "month/day", "y": "year/month/day"}[order[1]]
+            other, way = ("day", "%d{0}%m{0}") if order[1] == "m" or top > 12 else ("month", "%m{0}%d{0}")
+            way = way.format(order[2]) + ("%Y" if order[3] == "Y" else "%y") + order[4]
+            notes.append(f"In {file.name} no date in {col} tells whether the day or the month comes first, and they were read as {read}. If the {other} comes first, use strptime({quoted}, '{way}') on read_csv('{file.name}', all_varchar=true).")
+    except Exception:
+        pass
+
+
+def _as_table(con, name: str, file: Path, notes: list, more: str = "") -> None:
     """The content of a file under the name that the query uses for it."""
-    ext, label = file.suffix.lower(), '"' + name.replace('"', '""') + '"'
+    ext, label = _unpacked(file).suffix.lower(), '"' + name.replace('"', '""') + '"'
     if ext in (".xlsx", ".xlsm"):
         import pandas as pd
         book = pd.read_excel(file, sheet_name=None)
-        frame = next((v for k, v in book.items() if _bare(k) == _bare(name)), None)
-        frame = next(iter(book.values())) if frame is None else frame
-        con.register("_fc_" + _bare(name), frame)
+        sheet = next((k for k in book if _bare(k) == _bare(name)), "")
+        # The first sheet stands for the file, not for a sheet whose name is mistyped.
+        if not sheet and len(book) > 1 and _bare(name) not in (_bare(file.stem), _bare(file.name)):
+            raise ValueError(f"{file.name} has no sheet {name}, so nothing was read. Its sheets: {', '.join(book)}.")
+        con.register("_fc_" + _bare(name), book[sheet or next(iter(book))])
         con.execute(f'CREATE VIEW {label} AS SELECT * FROM "_fc_{_bare(name)}"')
+        _note_book(notes, file, sheet)
         return
-    how = {".parquet": "read_parquet", ".csv": "read_csv_auto", ".tsv": "read_csv_auto"}.get(ext, "read_json_auto")
-    where = str(file).replace("'", "''")
-    con.execute(f"CREATE VIEW {label} AS SELECT * FROM {how}('{where}')")
+    con.execute(f"CREATE OR REPLACE VIEW {label} AS SELECT * FROM {_from(file, more)}")
 
 
-def _run_sql(con, sql: str, req: dict):
-    """Runs the query. A table that is not there yet is a file: the one that was given, or one of this folder with that name."""
+def _run_sql(con, sql: str, req: dict, notes: list, made: dict, limit: int):
+    """Runs the query and takes the rows. A table that is not there yet is a file: the one that was given, or one of this folder with that name."""
     import duckdb
     given = []
     for value in [req.get("file"), req.get("path"), *(req.get("files") if isinstance(req.get("files"), list) else [req.get("files")])]:
         if value and Path(str(value)).is_file() and Path(str(value)) not in given:
             given.append(Path(str(value)))
+    whole = False
     for _ in range(12):
         try:
-            return con.execute(sql)
+            rel = con.execute(sql)
+            return rel, rel.fetchmany(limit + 1)
+        except (duckdb.BinderException, duckdb.ConversionException, duckdb.InvalidInputException) as error:
+            # DuckDB looks at the first part of a file for its fields. The rarest one can come late in a log.
+            texts = {k: f for k, f in made.items() if _unpacked(f).suffix.lower() in _TABLES[:5]}
+            if whole or not texts or not re.search(r"not found in FROM clause|JSON transform error|CSV Error", str(error)):
+                raise
+            whole = True
+            try:
+                for name, file in texts.items():
+                    _as_table(con, name, file, notes, ", sample_size=-1")
+            except duckdb.Error:
+                raise error from None  # this one names the broken line
         except duckdb.CatalogException as error:
             name = re.search(r"Table with name (.+?) does not exist", str(error))
             if not name:
                 raise
             name = name.group(1).strip('"')
-            here = sorted(f for f in Path.cwd().iterdir() if f.is_file() and f.suffix.lower() in _TABLES and not f.name.startswith("~$"))
-            fits = [f for f in given + here if _bare(name) in (_bare(f.stem), _bare(f.name))]
+            here = sorted(f for f in Path.cwd().iterdir() if f.is_file() and _unpacked(f).suffix.lower() in _TABLES and not f.name.startswith("~$"))
+            fits = [f for f in given + here if _bare(name) in (_bare(_unpacked(f).stem), _bare(_unpacked(f).name), _bare(f.name))]
             if not fits and len(given) == 1:
                 fits = given
             if not fits:
                 files = ", ".join(f.name for f in (given or here)[:12])
                 raise ValueError(f"There is no table {name}." + (f" Files that can be queried by their name, without the ending: {files}." if files else " Give the path of the data file as file.")) from None
-            _as_table(con, name, fits[0].resolve())
-    return con.execute(sql)
+            made[name] = fits[0].resolve()
+            _as_table(con, name, made[name], notes, ", sample_size=-1" if whole and _unpacked(made[name]).suffix.lower() in _TABLES[:5] else "")
+    rel = con.execute(sql)
+    return rel, rel.fetchmany(limit + 1)
+
+
+def _cell(v):
+    """JSON knows no endless number, and the app rounds whole numbers beyond 2**53. As text both arrive as they are."""
+    if isinstance(v, float) and not math.isfinite(v):
+        return "not a number" if math.isnan(v) else "infinite" if v > 0 else "-infinite"
+    if isinstance(v, int) and abs(v) >= 2**53:
+        return str(v)
+    return v if isinstance(v, (str, int, float, type(None))) else str(v)
 
 
 def action_sql_query(req: dict) -> dict:
@@ -543,17 +693,32 @@ def action_sql_query(req: dict) -> dict:
     if not sql:
         return {"error": "sql query is required."}
     con = duckdb.connect(database=":memory:")
+    # In the zone of this PC an event of a log would move to another day, and its time stands nowhere in the file.
+    con.execute("SET TimeZone='UTC'")
+    notes, made = [], {}
+    named = [Path(f) for f in dict.fromkeys(re.findall(r"['\"]([^'\"\n]+\.(?:csv|tsv|jsonl?|ndjson)(?:\.gz)?)['\"]", sql, re.I))]
     try:
-        rel = _run_sql(con, sql, req)
+        try:
+            rel, rows = _run_sql(con, sql, req, notes, made, limit)
+        except duckdb.BinderException as error:
+            late = [f for f in named if "read_json" in _from(f) and "sample_size" not in sql and "not found in FROM clause" in str(error)]
+            if not late:
+                raise
+            raise ValueError(f"{error}\nThe fields of {late[0].name} were taken from its first 20480 rows. For a field that comes later write FROM {_from(late[0], ', sample_size=-1')}.") from None
         cols = [d[0] for d in (rel.description or [])]
-        rows = rel.fetchmany(limit + 1)
         truncated = len(rows) > limit
         rows = rows[:limit]
         records = [
-            {cols[i]: (v if isinstance(v, (str, int, float, bool, type(None))) else str(v)) for i, v in enumerate(r)}
+            {cols[i]: _cell(v) for i, v in enumerate(r)}
             for r in rows
         ]
-        return {"columns": cols, "rowCount": len(records), "truncated": truncated, "rows": records}
+        # DuckDB opens a workbook that stands in the query by itself.
+        for name in {} if re.search(r"\b(?:sheet|range)\s*:?=", sql) else dict.fromkeys(re.findall(r"['\"]([^'\"\n]+\.xls[xm])['\"]", sql, re.I)):
+            _note_book(notes, Path(name))
+        for file in dict.fromkeys([*made.values(), *([] if re.search(r"\b(?:all_varchar|types|columns|dateformat|timestampformat)\s*:?=", sql) else named)]):
+            _note_times(con, notes, file, sql)
+        note = " ".join(dict.fromkeys(filter(None, notes)))
+        return {"columns": cols, "rowCount": len(records), "truncated": truncated, **({"note": note} if note else {}), "rows": records}
     finally:
         con.close()
 
@@ -609,7 +774,7 @@ def action_extract_doc(req: dict) -> dict:
             sheets[name] = {"sampleRows": rows, "maxRow": ws.max_row, "maxCol": ws.max_column}
         wb.close()
         return {"file": str(fp), "type": "xlsx", "sheetNames": list(sheets.keys()), "sheets": sheets}
-    return {"error": f"Unsupported document type '{ext}'. Supported: .pdf, .docx, .pptx, .xlsx"}
+    return {"error": f"extract_doc cannot open '{ext}' files. It opens PDF, Word (.docx), Excel, PowerPoint (.pptx), OpenDocument, mails (.eml, .mbox), .epub, .rtf, .zip, SQLite, Parquet and pictures. For a plain text file use read."}
 
 
 def action_convert_doc(req: dict) -> dict:
@@ -649,7 +814,14 @@ def action_build_spreadsheet(req: dict) -> dict:
     wb.remove(wb.active)
     hdr_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     hdr_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
-    for s in valid_sheets[:20]:
+    gone = []
+    try:
+        old = openpyxl.load_workbook(str(out), read_only=True)
+        gone = old.sheetnames
+        old.close()
+    except Exception:
+        pass
+    for s in valid_sheets:
         ws = wb.create_sheet(title=str(s.get("name", "Sheet"))[:31])
         headers = s.get("headers") or []
         raw_rows = s.get("rows") or []
@@ -671,12 +843,27 @@ def action_build_spreadsheet(req: dict) -> dict:
             max_len = max((len(str(c.value or "")) for c in col), default=8)
             ws.column_dimensions[col[0].column_letter].width = min(48, max(10, max_len + 3))
     wb.save(str(out))
-    return {"created": str(out), "sheets": [s.get("name", "Sheet") for s in valid_sheets], "bytes": out.stat().st_size}
+    gone = [n for n in gone if n not in wb.sheetnames]
+    return {"created": str(out), "sheets": wb.sheetnames, "bytes": out.stat().st_size, **({"oldSheetsGone": gone} if gone else {})}
 
 
 def action_build_slides(req: dict) -> dict:
     import fc_office
     return fc_office.slides(req, os.getcwd())
+
+
+def _replacing(make):
+    """A file that was there before may hold the work of the person, so the result says that it was replaced."""
+    def run(req: dict) -> dict:
+        folder = Path(str(req.get("outputPath") or req.get("output") or "")).parent
+        old = {os.path.normcase(p.absolute()) for p in folder.iterdir()} if folder.is_dir() else set()
+        got = make(req)
+        made = got.get("converted") or got.get("created") or []
+        over = [Path(m).name for m in ([made] if isinstance(made, str) else made) if os.path.normcase(Path(m).absolute()) in old]
+        if over:
+            got["replaced"] = f"{', '.join(over[:8])} was there before and is replaced." + (" The old one is kept, workspace_undo with undo_file brings it back." if os.environ.get("FC_KEEP") else "")
+        return got
+    return run
 
 
 DISPATCH = {
@@ -687,9 +874,9 @@ DISPATCH = {
     "github_api": action_github_api,
     "sql_query": action_sql_query,
     "extract_doc": action_extract_doc,
-    "convert_doc": action_convert_doc,
-    "build_spreadsheet": action_build_spreadsheet,
-    "build_slides": action_build_slides,
+    "convert_doc": _replacing(action_convert_doc),
+    "build_spreadsheet": _replacing(action_build_spreadsheet),
+    "build_slides": _replacing(action_build_slides),
 }
 
 

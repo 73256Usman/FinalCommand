@@ -8,11 +8,36 @@ const rules =
 // Git SHAs, UUIDs, paths and technical notes that only mention such words are kept.
 const sensitive =
   /-----BEGIN [^-\n]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,}|\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b|\b(?:passwords?|passwd|passphrase|api[ _-]?key|access[ _-]?token|recovery code|pin (?:number|code))\s*(?:[:=]|is\b)\s*\S/i
+// "Switch my report currency from USD to EUR from now on" changes the line that is saved. A change to a file says nothing lasting.
+const CHANGE = /\b(?:switch|change|update|set)\s+(?!(?:my|the|this|that) (?:saved|stored)\b)(?:my |our |the )?([^.!?:\n]{2,90}?)\s+(?:from\s+([^.!?\n]{1,60}?)\s+)?to\s+([^.!?\n]{1,60}?)(?=\s+(?:from now on|going forward|in (?:the )?future|for good|permanently)\b|[.!?]|$)/i
+const LASTS = /\b(?:from now on|going forward|in (?:the )?future|for good|permanently|(?:saved|stored) (?:preference|setting|note|fact)|preferences?|(?:in|your) memory)\b/i
+function changed(s, [, what, from, to]) {
+  const words = what.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter((w) => !/^(?:the|and|for|our|all|new)$/.test(w)) || []
+  // How many other words stand before "is". Nothing that belongs to somebody else, and no line with two facts.
+  const far = (l) => {
+    const m = /^(?:my |our |the )?(.+?)\s*(?:\b(?:is|are)\b|[:=])\s*(.+)$/i.exec(l), has = m?.[1].toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []
+    if (!words.length || !words.every((w) => has.includes(w)) || /['’]s\b/.test(m[1]) || /\band (?:my|our)\b/i.test(m[2])) return Infinity
+    return from ? (m[2].toLowerCase().includes(from.toLowerCase()) ? has.length : Infinity) : words.length > 1 || has.length === 1 ? has.length : Infinity
+  }
+  for (const key of ['pinned', 'local', 'shared']) {
+    const lines = s[key].split('\n'), fit = lines.map(far), least = Math.min(...fit), i = least < Infinity ? fit.indexOf(least) : -1
+    if (i < 0) continue
+    const at = from ? lines[i].toLowerCase().lastIndexOf(from.toLowerCase()) : -1, now = from ? lines[i].slice(0, at) + to + lines[i].slice(at + from.length) : lines[i].replace(/^(.*\b(?:is|are)\s+|.*[:=]\s*).+$/i, (_, head) => head + to)
+    if (now === lines[i] || sensitive.test(now)) continue
+    lines[i] = now
+    s[key] = lines.join('\n')
+    return now
+  }
+}
+// Of these a person has one at a time, so a new one takes the place of the old one. "My sister is ..." may be said twice.
+const ONE = /\b(?:default|preferred|favou?rite|standard|usual|main|current|primary)\b|\b(?:name|address|number|currency|language|city|job|employer|e-?mail|time ?zone|birthday|age|phone|title|role|format|fonts?|colou?rs?|theme|units?|tone)$/i
+const subject = (l) => { const m = /^((?:my|our) .+?) (?:is|are) (?!also\b)/i.exec(l)?.[1].toLowerCase(); return m && ONE.test(m) && !/['’]s\b/.test(m) && !/\b(?:at|for|with|and|bei|für|en)\b/i.test(l.slice(m.length)) ? m : '' }
 const pending = new Map()
 function stage(sid, value) {
   if (typeof sid !== 'string' || typeof value !== 'string' || !sid) return
   const t = value.trim()
-  if (t.length <= 350 && rules.test(t)) {
+  // "Remember that story about the dragon? Continue it" is a question about this chat.
+  if (t.length <= 350 && !t.includes('?') && (rules.test(t) || (LASTS.test(t) && CHANGE.test(t) && !/\b(?:not|never)\b|n['’]t\b/i.test(t)))) {
     if (pending.size >= 32) pending.delete(pending.keys().next().value)
     pending.set(sid, t)
   } else pending.delete(sid)
@@ -56,7 +81,7 @@ function store(home, { sid, id, shared, local, enabled, pinned, learn, private: 
     if (hidden) db['private-' + sid] = true
     else delete db['private-' + sid]
   }
-  if (Array.isArray(forget)) {
+  if (Array.isArray(forget) && forget.length) {
     // Only what the app knows about the person can go from here.
     const mine = new Set(require('./about-me.cjs').list().map((x) => x.id))
     for (const x of forget) if (mine.has(Number(x))) memoryDb.deleteMemory(Number(x))
@@ -80,7 +105,19 @@ function before(home, sid, messages) {
             ?.filter((p) => p.type === 'text')
             .map((p) => p.text)
             .join('\n')
-    const match = draft.match(rules)
+    const match = draft.match(rules), change = !match && CHANGE.exec(draft)
+    if (change && input?.trim() === draft && messages.at(-1)?.role === 'user') {
+      pending.delete(sid)
+      const now = s.enabled && changed(s, change)
+      if (now)
+        try {
+          store(home, s)
+          hint = 'Changed in memory: ' + now
+        } catch (err) {
+          hint = err?.message || 'Could not save. Check Settings → Memory.'
+          s = state(home, sid)
+        }
+    }
     if (match && input?.trim() === draft && messages.at(-1)?.role === 'user') {
       pending.delete(sid)
       const target =
@@ -104,18 +141,11 @@ function before(home, sid, messages) {
         let lines = s[target].split('\n').filter(Boolean)
         if (/^my (?:preferred )?name is /i.test(fact))
           lines = lines.filter((line) => !/^my (?:preferred )?name is /i.test(line))
+        if (subject(fact)) lines = lines.filter((line) => subject(line) !== subject(fact))
         if (!lines.includes(fact)) lines.push(fact)
         s[target] = lines.join('\n')
         try {
           store(home, s)
-          try {
-            memoryDb.saveMemory({
-              scope: target === 'local' ? 'project' : target === 'pinned' ? 'chat' : 'global',
-              projectId: s.id || '',
-              sessionId: sid || '',
-              content: fact,
-            })
-          } catch {}
           hint =
             target === 'local'
               ? 'Saved for this project.'

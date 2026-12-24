@@ -165,19 +165,27 @@ $work = {
 function Get-Size($n) { if ($n -ge 1e12) { '{0:0.0} TB' -f ($n / 1e12) } elseif ($n -ge 995e6) { '{0:0.0} GB' -f ($n / 1e9) } else { '{0} MB' -f [Math]::Max(1, [Math]::Round($n / 1e6)) } }
 # What a problem report says. Folders and names are taken out, and the person sees the text before it is sent.
 function Get-Report($detail) {
-  $t = "$detail" -replace '(?i)file:/+', '' -replace '(?i)(?:\b[a-z]:[\\/]|\\\\[\w?.])[^\r\n"''<>|]*?(?=(?::\d+){1,2}\)?(?:\s|$)|["''<>|\r\n]|$)', '<path>' -replace '\?[\w%.~-]+=[^\s"'']+', ''
+  # A name can hold an apostrophe, so a path in quotes goes as a whole first, up to the quote that ends it.
+  $t = "$detail" -replace '(?i)file:/+', '' -replace '(?im)(["''])(?:[a-z]:[\\/]|\\\\)[^\r\n]*?\1(?=\s+->|[ ,.;:)]*\r?$)', '$1<path>$1' -replace '(?i)(?:\b[a-z]:[\\/]|\\\\[\w?.])(?:[^\r\n"''<>|]|(?<=\w)''(?=\w))*?(?=(?::\d+){1,2}\)?(?:\s|$)|["<>|\r\n]|(?<!\w)''|''(?!\w)|$)', '<path>' -replace '\?[\w%.~-]+=[^\s"'']+', ''
   foreach ($n in (@($env:USERNAME, $env:COMPUTERNAME, (Split-Path "$env:USERPROFILE" -Leaf)) | Where-Object { "$_".Length -gt 2 } | Select-Object -Unique)) { $t = $t -replace ('(?i)(?<!\w)' + [regex]::Escape($n) + '(?!\w)'), '<name>' }
   $t = $t.Substring(0, [Math]::Min(3000, $t.Length)).Trim()
   "What happened:`n`n`nWindows: $([Environment]::OSVersion.Version)`nPowerShell: $($PSVersionTable.PSVersion)`nMode: $(if ($env:FC_UPDATE) { 'update' } else { 'setup' })`n`n$t"
 }
 function Get-Time($s) { if ($s -lt 50) { 'less than a minute left' } elseif ($s -lt 5400) { $m = [Math]::Max(1, [Math]::Round($s / 60)); "about $m minute$(if ($m -ne 1) { 's' }) left" } else { "about $([Math]::Round($s / 3600)) hours left" } }
+# A setup that did not finish, or what a person kept when the app was removed: chats, or only the projects.
+function Test-Begun($d) {
+  (Test-Path -LiteralPath (Join-Path $d '.setup')) -or (Test-Path -LiteralPath (Join-Path $d 'data\harness\storages')) -or
+    ((Test-Path -LiteralPath (Join-Path $d 'workspace\Projects')) -and !(Get-ChildItem -LiteralPath $d -Force | Where-Object Name -notin 'workspace', 'backups'))
+}
 # A folder that belongs to something else is never touched.
 function Find-Place($base) {
-  for ($i = 1; $i -lt 50; $i++) {
-    $d = if ($i -eq 1) { $base } else { "$base $i" }
+  $all = @($base) + @(2..49 | ForEach-Object { "$base $_" })
+  # Where the app is right now comes before a folder with data of an earlier one.
+  foreach ($d in $all) { if ((Test-Path -LiteralPath (Join-Path $d 'setup\installed.json')) -and !(Test-Path -LiteralPath (Join-Path $d '.git'))) { return $d } }
+  foreach ($d in $all) {
     if (!(Test-Path -LiteralPath $d)) { return $d }
     if (Test-Path -LiteralPath (Join-Path $d '.git')) { continue }
-    if ((Test-Path -LiteralPath (Join-Path $d 'setup\installed.json')) -or (Test-Path -LiteralPath (Join-Path $d '.setup')) -or !(Get-ChildItem -LiteralPath $d -Force | Select-Object -First 1)) { return $d }
+    if ((Test-Begun $d) -or !(Get-ChildItem -LiteralPath $d -Force | Select-Object -First 1)) { return $d }
   }
 }
 $home1 = $env:SystemDrive + '\'
@@ -185,7 +193,7 @@ $places = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.Driv
   $own = $_.Name -eq $home1
   $dir = Find-Place $(if ($own) { Join-Path $env:LOCALAPPDATA 'FinalCommand' } else { $_.Name + 'FinalCommand' })
   $label = if ($own) { 'This PC' } elseif ($_.VolumeLabel) { $_.VolumeLabel } else { 'Drive' }
-  [pscustomobject]@{ dir = $dir; name = "$label ($($_.Name.Substring(0, 2)))"; free = $_.AvailableFreeSpace; own = $own; here = (Test-Path -LiteralPath (Join-Path $dir 'setup\installed.json')); begun = (Test-Path -LiteralPath (Join-Path $dir '.setup')) }
+  [pscustomobject]@{ dir = $dir; name = "$label ($($_.Name.Substring(0, 2)))"; free = $_.AvailableFreeSpace; own = $own; here = (Test-Path -LiteralPath (Join-Path $dir 'setup\installed.json')); begun = (Test-Begun $dir) }
 })
 if ($env:FC_FOLDER) { $places = @([pscustomobject]@{ dir = $env:FC_FOLDER; name = 'Your folder'; free = ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:FC_FOLDER))).AvailableFreeSpace; own = ([IO.Path]::GetPathRoot($env:FC_FOLDER) -eq $home1); here = (Test-Path -LiteralPath (Join-Path $env:FC_FOLDER 'setup\installed.json')); begun = $false }) }
 $pick = @($places | Where-Object here) + @($places | Where-Object begun) + @($places | Where-Object { $_.own -and $_.free -gt 9.5e9 }) + @($places | Sort-Object free -Descending) | Select-Object -First 1

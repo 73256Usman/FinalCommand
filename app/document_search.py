@@ -205,7 +205,7 @@ def sheets(path):
 
 def text(path, cache, seconds=0):
     info = os.stat(path)
-    key = hashlib.sha256(f"5|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
+    key = hashlib.sha256(f"6|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
     kept = os.path.join(cache, key + ".json")
     ext = os.path.splitext(path)[1].lower()
     if ext in more.FRESH:
@@ -230,6 +230,55 @@ def text(path, cache, seconds=0):
         json.dump(parts, f)
     os.replace(kept + str(os.getpid()), kept)
     return parts
+
+
+def hidden(path, most=100):
+    """The links of a PDF or Word file whose address does not stand in their text. They are no part of the text itself."""
+    ext, rows, late = os.path.splitext(path)[1].lower(), [], []
+    if ext == ".pdf":
+        import ctypes
+
+        import pypdfium2
+
+        raw, doc = pypdfium2.raw, pypdfium2.PdfDocument(path)
+        end = time.monotonic() + 5
+        try:
+            for i in range(len(doc)):
+                if time.monotonic() > end:
+                    late = [f"The links from page {i + 1} on were not looked at."]
+                    break
+                page, at, link = doc[i], ctypes.c_int(0), raw.FPDF_LINK()
+                words = None
+                while raw.FPDFLink_Enumerate(page, at, link):
+                    action = raw.FPDFLink_GetAction(link)
+                    size = raw.FPDFAction_GetURIPath(doc, action, None, 0) if action else 0
+                    if size < 2:
+                        continue
+                    url, box = ctypes.create_string_buffer(size), raw.FS_RECTF()
+                    raw.FPDFAction_GetURIPath(doc, action, url, size)
+                    words = words or page.get_textpage()
+                    shown = words.get_text_bounded(box.left, box.bottom, box.right, box.top) if raw.FPDFLink_GetAnnotRect(link, box) else ""
+                    rows.append([shown, url.value.decode("utf-8", "replace")])
+        finally:
+            doc.close()
+    elif ext in (".docx", ".docm"):
+        with zipfile.ZipFile(path) as z:
+            for n in z.namelist():
+                m = re.fullmatch(r"word/_rels/((?:document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml)\.rels", n)
+                if not m or "word/" + m[1] not in z.namelist():
+                    continue
+                to = {}
+                for tag in re.findall(r"<Relationship\b[^>]*>", z.read(n).decode("utf-8", "replace")):
+                    a = dict(re.findall(r'(\w+)="([^"]*)"', tag))
+                    to[a.get("Id")] = html.unescape(a.get("Target", "")) if a.get("TargetMode") == "External" else ""
+                xml = z.read("word/" + m[1]).decode("utf-8", "replace")
+                rows += [[plain(x[2]), to[x[1]]] for x in re.finditer(r'<w:hyperlink\b[^>]*?r:id="([^"]+)"[^>]*>(.*?)</w:hyperlink>', xml, re.S) if to.get(x[1])]
+                rows += [["", x] for x in re.findall(r'\bHYPERLINK\s+"([^"]+)"', plain("".join(re.findall(r"<w:instrText\b[^>]*>.*?</w:instrText>", xml, re.S))))]
+    bare = lambda t: re.sub(r"\s+|/$", "", t).lower()
+    found = list(dict.fromkeys(more.led(*x) for x in rows if bare(x[1]) not in bare(x[0])))
+    # The false ones come first, so that none of them is cut off.
+    found.sort(key=lambda x: "  [shows " not in x)
+    return found[:most] + ([f"and {len(found) - most} more, not shown here"] if len(found) > most else []) + late
 
 
 def files(root, name):
@@ -269,7 +318,11 @@ if __name__ == "__main__":
         try:
             LEFT = 0
             parts = text(sys.argv[2], sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 0)
-            print(json.dumps({"parts": parts, "left": LEFT}))
+            try:
+                links = hidden(sys.argv[2])
+            except Exception:
+                links = []
+            print(json.dumps({"parts": parts, "left": LEFT, "links": links}))
         except Exception as e:
             print(json.dumps({"error": f"{type(e).__name__}: {e}"[:300]}))
         sys.exit()
@@ -299,7 +352,7 @@ if __name__ == "__main__":
             break
         try:
             # The normal search already sees the words of a plain mail.
-            if path.lower().endswith((".eml", ".mbox")) and not more.encoded(path):
+            if path.lower().endswith((".eml", ".mbox", ".msg")) and not more.encoded(path):
                 continue
             parts = text(path, cache)
         except Exception:

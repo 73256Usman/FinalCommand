@@ -11,9 +11,8 @@ const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and 
 // A value that names one thing: "INV-204", "ada@x.org", "Quiet cities". A bare small number may count anything.
 const names = (v) => v.length > 1 && v.length <= 90 && (/\p{L}/u.test(v) || /\d{5,}/.test(v)) && !/^(?:yes|no|true|false|null|none|nan|unknown|\d{4}-\d\d?-\d\d?.*|\d\d?[./]\d\d?[./]\d{2,4}|\d+(?:[.,]\d+)*\s*\p{L}{1,3})$/iu.test(v)
 function xlsx(file) {
-  const z = require('./defects.cjs').unzip(file)
+  const { unzip, plain } = require('./defects.cjs'), z = unzip(file)
   if (!z) return []
-  const plain = (s) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
   const shared = [...z.read('xl/sharedStrings.xml').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => plain(m[1]))
   return z.names.filter((n) => /^xl\/worksheets\/[^/]+\.xml$/.test(n)).slice(0, 12).map((n) => [...z.read(n).matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)].slice(0, 20000).map((r) => {
     const row = []

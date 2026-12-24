@@ -261,6 +261,36 @@ async function benchmark() {
       fixed.calls[0].id === 'a',
     'One validated replacement after malformed JSON',
   )
+  {
+    const moved = []
+    const placed = await run(proposal(broken), { retry, locate: (c) => { moved.push(c.id); c.function.arguments = c.function.arguments.replace('dossier', 'D:/dossier') } })
+    pass(moved.join() === 'a' && /D:\/dossier/.test(placed.calls[0].function.arguments), 'A corrected call is put in its right place like every other one')
+    // The reply limit cut a long file. The model is told so, and so is the person.
+    let told = ''
+    const long = piece('w', 'write', '{"file":"index.html","tags":["<html>'), cut = frame({ tool_calls: [long] }, 'length') + 'data: [DONE]\n\n'
+    const end = await run(cut, { retry: async (_n, _r, detail) => { told = detail } })
+    pass(/too long for one reply/.test(told) && /first part/.test(told) && !/backslash/.test(told), 'A cut file is asked for in parts')
+    pass(!end.calls.length && /too long for one reply/.test(end.text) && /nothing was saved/.test(end.text), 'The person reads why it stopped')
+    // The size of a call is its own text, not the packets around it.
+    const word = frame({ tool_calls: [{ index: 0, function: { arguments: ' word' } }] }).replace('"message"', JSON.stringify('m'.repeat(200)))
+    const parts = (s) => Array.from({ length: Math.ceil(s.length / 1e6) }, (_, i) => Buffer.from(s.slice(i * 1e6, i * 1e6 + 1e6)))
+    const big = await consume(parts(frame({ tool_calls: [piece('big', 'write', '{"file":"')] }) + word.repeat(16000) + frame({ tool_calls: [{ index: 0, function: { arguments: '"}' } }] }) + close))
+    pass(big.calls.length === 1 && big.calls[0].function.arguments.length > 80000, 'A long file in small packets is accepted')
+    const huge = await consume(parts(frame({ tool_calls: [piece('huge', 'write', '{"file":"')] }) + frame({ tool_calls: [{ index: 0, function: { arguments: 'x'.repeat(300000) } }] }).repeat(14) + close))
+    pass(!huge.calls.length && huge.marks[0] === 'blocked', 'An endless one is not')
+    const change = (args) => { const c = { id: 'c', type: 'function', function: { name: 'any', arguments: JSON.stringify(args) } }, S = { type: 'string' }
+      return validate(c, [{ function: { name: 'any', parameters: { type: 'object', required: ['file'], additionalProperties: false, properties: { file: S, old: S, offset: { type: 'integer' }, none: { type: ['string', 'null'] }, args: { type: 'array', items: S } } } } }]) || JSON.parse(c.function.arguments) }
+    assert.deepEqual(change({ file: 'a', offset: null, old: null, none: null }), { file: 'a', none: null })
+    assert.deepEqual(change({ file: 2024, old: 41 }), { file: '2024', old: '41' })
+    assert.equal(change({ file: null }), 'invalid parameters')
+    assert.equal(change({ file: 'a', old: 1.5 }), 'invalid parameters', 'It may have been 1.50')
+    const began = Date.now()
+    assert.equal(change({ file: 'a', args: '-a.b '.repeat(40) + '!' }), 'invalid parameters')
+    assert(Date.now() - began < 1000, 'A long argument text does not stop the app')
+    for (const [text, list] of [['--version', ['--version']], ['-q --limit 5 in.csv out.csv', ['-q', '--limit', '5', 'in.csv', 'out.csv']], ['-v tests', ['-v', 'tests']], ['3 4', ['3', '4']], ['report.csv', ['report.csv']], ['Prüfung.csv über.csv', ['Prüfung.csv', 'über.csv']], ['C:/data/in.csv', ['C:/data/in.csv']]]) assert.deepEqual(change({ file: 'a', args: text }).args, list, text)
+    for (const text of ['C:/My Files/in put.csv', 'report 2026.csv', '--name "Ann Lee"', '--name Ann Lee', '--out my file.csv']) assert.equal(change({ file: 'a', args: text }), 'invalid parameters', text)
+    pass(true, 'Harmless slips are accepted, and an argument with spaces is never torn apart')
+  }
   const invalid = await run(proposal(compound), { retry })
   pass(!invalid.calls.length, 'Correction cannot change tool identity')
   const twice = await run(proposal(broken), {

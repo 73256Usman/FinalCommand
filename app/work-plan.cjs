@@ -22,7 +22,7 @@ function classify(q) {
     )
   const history =
     /\b(?:which|what|when|find|track|identify|look|show|blame|check|where|isolate)\b/i.test(q) &&
-    /\b(?:blame|commit|git history|introduced|revision)\b/i.test(q)
+    /\bgit (?:history|blame|log)\b|(?<!\bto )\bblame\b|\bcommits?\b(?! to (?:the|a|an|my|our|your|this|that)\b)|^(?=[^]*\b(?:bugs?|regressions?|crash\w*|broke|broken|git)\b)[^]*\b(?:introduced|revision)\b/i.test(q)
   const change =
     /\b(?:fix|repair|refactor|migrate|implement|build|upgrade|patch|rewrite|update|modify|correct)\b/i.test(q)
   const evidence =
@@ -113,7 +113,7 @@ function prepare(body, turn, calls) {
             e.rootNames.push(filename)
         }
       }
-      if (tool === 'grep' && (/^\s*No matches(?: found)?\.?\s*$/i.test(output) || failed)) e.misses++
+      if (tool === 'grep' && (/^\s*No matches(?: found)?\.?\s*(?:$|Not searched, because packed)/i.test(output) || failed)) e.misses++
       else if (tool !== 'glob' && tool !== 'todo_write') e.misses = 0
 
       if (!failed && tool === 'read') {
@@ -146,6 +146,12 @@ function prepare(body, turn, calls) {
         else e.changes.add('patch')
         e.test = false
         e.testLines = []
+      }
+      if (tool === 'git_ops' && plan.history) {
+        if (/not a git repository|There is no Git repository/i.test(output)) e.noRepository = true
+        // Long output arrives shortened, so it is no longer whole JSON.
+        if (/"action":"log"/.test(output)) for (const [, h] of [...output.matchAll(/"([a-f\d]{7,40}) /g)].slice(0, 5)) if (e.history.length < 10 && !e.history.includes(h)) e.history.push(h)
+        if (/"action":"diff"/.test(output) && args.ref && /\\n@@ .*?@@/.test(output)) e.diff = true
       }
       if (tool === 'pwsh' && args?.command) {
         const command = String(args.command)

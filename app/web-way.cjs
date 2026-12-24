@@ -17,6 +17,16 @@ const FAULT = new RegExp(String.raw`\b${PART}\b[^.!?\n]{0,60}\b${FAILS}\b|\b(?:b
 const ERRAND = /\b(?:write to|contact|message|send|book|reserve|buy|purchase|sign (?:in|up)|log ?in|fill (?:in|out)|submit|register|give me|tell me (?:the|what|how many))\b/i
 // Only the whole list answers these.
 const WHOLE = /\b(?:how many|count|number of|all|every(?:one|body|thing)?|each|complete|entire|total|sum|average|most|least|fewest|cheapest|highest|lowest|biggest|largest|smallest|longest|shortest|oldest|newest|latest|best|worst|list (?:of|the|all)|export|csv|table|spreadsheet|find|which|who)\b/i
+// The address itself is in question, or it stands in a mail or a log that was handed over. Opening it could be the very harm that is feared.
+const ABOUT = /\b(?:(?:un)?safe|phish\w*|scam\w*|spam|fake|fraud\w*|legit\w*|genuine|malicious|malware|virus|suspicious|dangerous|harmful|trust(?:ed|worthy)?|reputation|whois|block(?:list)?|iocs?|who (?:owns|runs|registered)|should (?:i|we) (?:click|open|visit|go)|ok(?:ay)? to (?:click|open|visit)|real or (?:not|fake)|sicher|(?:do not|don['’]?t|never|without) (?:click|open|visit|fetch|load)\w*|what(?:['’]?s| is) (?:this|that) (?:link|url|address|domain|site|website))\b|\bis (?:this|that|it)\b[^.?!\n]{0,40}\breal\b|\b(?:this|following|attached|reported|got|received) (?:\w+ ){0,2}(?:e-?mail|mail|sms|text message|alert|log)\b|\b(?:e-?mail|mail|sms|message) (?:i|we) (?:got|received)\b|\b(?:i|we) (?:just )?(?:got|received) (?:this|an?) (?:text|link|message)\b|\bcame (?:in|by|with) (?:the |an? |my )?(?:e-?mail|mail|sms)\b|\b\d{2}:\d{2}:\d{2}\b|\balert from (?:the|our|my)\b|\b(?:proxy|firewall|siem|edr|ids|web ?filter) (?:log|alert|block|show|flag|report|saw)\w*|\b(?:analy[sz]e|investigate|triage|assess) (?:this|that) (?:link|url|address|domain)\b|\bwhat (?:do|does|did) (?:this|these) (?:log )?(?:lines?|entry|entries|events?) mean\b|^[\s>]*(?:from|subject|received|return-path|reply-to):/im
+// The same in the words of a worried person or of an alert, and in a few other languages.
+const FEARED = /\b(?:(?:can|may) (?:i|we) (?:click|(?:open|visit)(?=\s*(?:$|[?.,]|it\b|th(?:is|at|e) (?:link|url|page|site)\b)))|(?:do not|don['’]?t|never|without) go(?:ing)? to|risky|sketchy|dodgy|shady|(?:weird|strange|odd) (?:link|url|address|site|website)|(?:is|are) (?:this|that|the) (?:link|url|address|site|page)\s+(?:ok(?:ay)?|good|fine|bad|clean)|is\s+real|some(?:one|body) sent|(?:was|came|got)\s+(?:in|by) (?:an? |the )?(?:e-?mail|mail|sms)|(?:enter|typ|gave|giv|submitt?)\w* (?:my|his|her|their) (?:password|credentials|login)|ask(?:s|ed|ing)? (?:\w+ )?for (?:my|his|her|their|our) (?:password|pin|card|bank)\w*|virustotal|c2|beacon\w*|attackers?|infected|compromised|suspected|defang\w*|(?:was|were|been|filter) (?:reported|flagged|blocked|quarantined)|incidents?|inc-?\d+|event ?id|(?:by|from|image:) \S+\.exe|gefährlich\w*|verdächtig\w*|betrug|nicht (?:öffnen|(?:an)?klicken)|peligros[oa]|sospechos[oa]|es segur[oa]|estafa|dangereu(?:x|se)|arnaque)\b/i
+// A line of a log, a command that loads it, or somebody else who was there already.
+const LOGGED = /\b(?:GET|POST|HEAD|CONNECT|iwr|irm|mshta) ['"]?https?:|(?<!\b(?:[Ii]|[Ww]e|[Yy]ou)(?:['’]ve)? (?:\w+ )?)\b(?:visited|clicked(?: on)?|contacted|connected to):? https?:/
+const evidence = (ask) => ABOUT.test(around(ask)) || FEARED.test(around(ask)) || LOGGED.test(ask)
+const distant = (u) => !/^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)
+const asked = (u, ask) => distant(u) && evidence(ask)
+const doubt = (ask) => links(ask).some(distant) && evidence(ask)
 function parse(raw) {
   try {
     const u = new URL(/^https?:/i.test(raw) ? raw : 'http://' + raw)
@@ -36,6 +46,7 @@ function start(ask, tools, known = '') {
   const all = links(ask)
   if (all.length !== 1 || DATA.test(all[0].pathname) || known.includes(all[0].host)) return null
   const u = all[0]
+  if (asked(u, ask)) return null
   if (browser(u, ask) && tools.has('web_browser')) return { tool: 'web_browser', input: FAULT.test(around(ask)) && !ERRAND.test(around(ask)) && (local(u) || /\b(?:my|our) (?:\w+ )?(?:site|web ?site|page|app|shop|form)\b/i.test(ask)) ? { action: 'check', url: u.href } : { action: 'open', url: u.href, ...(WHOLE.test(around(ask)) && { all: true }) } }
   return tools.has('web_fetch') && !local(u) ? { tool: 'web_fetch', input: { url: u.href } } : null
 }
@@ -56,8 +67,8 @@ function redirect(call, ask, tools) {
   const inside = name === 'research_web' && args.action !== 'fetch_url' && links(String(args.query || ''))
   if (inside && !(inside.length === 1 && links(ask).some((l) => l.href === inside[0].href))) return false
   const u = inside ? inside[0] : parse(String(args.url || args.query || ''))
-  if (!u || !(local(u) || links(ask).some((l) => l.host === u.host)) || !browser(u, ask)) return false
+  if (!u || !(local(u) || links(ask).some((l) => l.host === u.host)) || !browser(u, ask) || asked(u, ask)) return false
   call.function = { ...call.function, name: 'web_browser', arguments: JSON.stringify({ action: 'open', url: u.href, ...(WHOLE.test(around(ask)) && { all: true }) }) }
   return true
 }
-module.exports = { start, redirect, links, touches, local }
+module.exports = { start, redirect, doubt, links, touches, local }

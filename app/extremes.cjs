@@ -64,8 +64,8 @@ function numbers(list) {
   }
   // 12.500 is twelve thousand in one country and twelve and a half in another. The column has to tell.
   const three = list.filter((v) => /\d\.\d{3}(?!\d)/.test(v)), money = list.every((v) => PRICE.test(v))
-  const dots = three.length > 0 && (money || list.some((v) => /\d,\d{1,2}(?!\d)/.test(v)))
-  if (three.length && !dots && three.length < list.length) return null
+  const dots = three.length > 0 && (money || list.some((v) => /\d,\d{1,2}(?!\d)|\d(?:\.\d{3}){2}/.test(v)))
+  if (three.length && !dots && (three.length < list.length || !list.some((v) => /(?<!\d)0\./.test(v)))) return null
   const part = list.map((v) => { const all = v.match(new RegExp(NUM, 'g')); return all?.length === 1 ? { n: amount(all[0], dots), k: /\b\d\s*(k|m|bn?|million|billion|thousand)\b/i.exec(v)?.[1]?.toLowerCase()[0] || '', u: v.replace(all[0], '').replace(/[^\p{L}%°$€£¥]/gu, '').toLowerCase().replace(/s$/, '') } : null })
   if (!part.every((x) => x && Number.isFinite(x.n))) return null
   const scale = { k: 1e3, t: 1e3, m: 1e6, b: 1e9 }, plain = new Set(part.map((x) => (x.k ? '' : x.u)))
@@ -75,6 +75,7 @@ function numbers(list) {
 }
 const STOP = /^(?:the|and|are|our|your|their|there|with|from|have|has|had|does|did|for|that|this|page|all|what|was|were|you|can|tell|please|list|each|which|who|whose|when|where|how|site|website|put|add|get|give|find|show|want|need|name|names|one|ones|row|rows|item|items|most|least|best|worst|top|bottom|first|last|price|cost|costs|buy|open|look|check|html?|php|index)$/i
 const escape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const JOINS = /^\s*(?:,|&|\/|\b(?:and|or|plus)\b)\s*(?:(?:and|or|the|of|for|from|by|in|on|at|with)\s+)*$/i
 // Words of the request that stand in some of the rows and not in all of them narrow the list down.
 function narrow(rows, want, whole = rows) {
   const ask = want.replace(/https?:\/\/\S+/g, ' ')
@@ -87,15 +88,32 @@ function narrow(rows, want, whole = rows) {
     if (w.length < 3 || STOP.test(w) || MOST.test(w)) continue
     tests.push([w, new RegExp(`(?<![\\p{L}\\p{N}])${escape(w).replace(/(?<=\p{L}{3})s$/iu, 's?')}(?![\\p{L}\\p{N}])`, 'iu')])
   }
-  const used = [], none = []
+  // The one column in which a word stands, and what the request says between two words.
+  const column = (re) => { const at = new Set(whole.flatMap((r) => (cellsOf(r.text) || []).flatMap((c, i) => (re.test(c) ? [i] : [])))); return at.size === 1 ? [...at][0] : -1 }
+  const between = (a, b) => { const at = ask.indexOf(a) + a.length; return ask.slice(at, ask.indexOf(b, at)) }
+  // "Tom and Anna": two values of one column never stand in one row, so rows with either of them count.
+  const parts = []
   for (const [w, re] of tests) {
+    const p = parts.at(-1)
+    if (p && JOINS.test(between(p.last, w)) && column(re) >= 0 && column(re) === column(p.re) && !whole.some((r) => re.test(clean(r.text)) && p.re.test(clean(r.text)))) Object.assign(p, { w: p.w + '" or "' + w, last: w, re: new RegExp(p.re.source + '|' + re.source, 'iu') })
+    else parts.push({ w, last: w, re })
+  }
+  const used = [], none = []
+  let unsure = false
+  for (const { w, re } of parts) {
     const hit = rows.filter((r) => re.test(clean(r.text)))
     if (hit.length && hit.length < rows.length) { rows = hit; used.push(w) }
     // The word is in the list, only not in these rows.
-    else if (!hit.length && whole.some((r) => re.test(clean(r.text)))) none.push(w)
+    else if (!hit.length && whole.some((r) => re.test(clean(r.text)))) {
+      none.push(w)
+      // "Anna and Eva" are two rows, and "the failed ones of Anna and the good ones of Eva" compares two groups. Only "Anna Holm" in one breath is one name that is not there.
+      if (parts.some((p) => used.includes(p.w) && (JOINS.test(between(p.last, w)) || (column(p.re) >= 0 && column(p.re) === column(re) && /\S/.test(between(p.last, w)))))) unsure = true
+    }
   }
-  return { rows, used, none }
+  return { rows, used, none, unsure }
 }
+// The last row of a table adds up the others and is none of them. "Total Recall" is a film.
+const TOTAL = /^\W*(?:(?:grand|sub|overall)[ -]?)?(?:totals?|sum|average|avg|mean|gesamt|insgesamt|summe)(?: (?:costs?|amount|price|spent|spending|expenses?|sales|revenue))?\W*$/i
 // Cards spread over several lines are put back together when they repeat in the same rhythm.
 function gatherRows(lines) {
   // A drop-down list shows its choices with the same strokes as a table. Of several tables the longest counts,
@@ -107,10 +125,12 @@ function gatherRows(lines) {
   const table = runs.filter((r) => r === main || (wide(r) === wide(main) && (r[0].l === main[0].l || r[0].c.some((c) => /\d/.test(c))))).flat()
   if (table.length >= 4) {
     const h = table[0].c, isHead = !h.some((c) => /\d/.test(c)) && table.slice(1).some((x) => x.c.some((c) => /\d/.test(c)))
-    const body = table.slice(isHead ? 1 : 0).filter((x) => !/^[\s|:-]+$/.test(x.l) && x.l !== table[0].l && width(x.c) >= 2)
+    const body = table.slice(isHead ? 1 : 0).filter((x) => !/^[\s|:-]+$/.test(x.l) && x.l !== table[0].l && width(x.c) >= 2 && !TOTAL.test(x.c.find((c) => /\p{L}/u.test(c)) || ''))
     return body.map((x) => ({ text: x.l, i: x.i, to: x.i, v: values(x.l, isHead ? h : null) }))
   }
-  const one = lines.map((l, i) => ({ text: l, i, to: i, v: /^\[\d+\] (?!link)/.test(l) ? [] : values(l) }))
+  // In a list of orders every card has its own total.
+  const sums = lines.filter((l) => /\d/.test(l) && TOTAL.test(l.replace(/[$€£¥]?\s?-?\d.*$/, '')))
+  const one = lines.map((l, i) => ({ text: l, i, to: i, v: /^\[\d+\] (?!link)/.test(l) || (sums.length < 3 && sums.includes(l)) ? [] : values(l) }))
   const rows = one.filter((r) => r.v.length), key = ['price', 'date', ...new Set(rows.flatMap((r) => r.v.map(([k]) => k)))].map((k) => [k, rows.filter((r) => r.v.some(([x]) => x === k))]).sort((a, b) => b[1].length - a[1].length)[0]
   if (!key || key[1].length < 4) return rows
   const at = key[1].map((r) => r.i), step = at[1] - at[0]
@@ -152,6 +172,8 @@ function limits(want) {
   rest = rest.replace(new RegExp(String.raw`${V}\s+(?:or|and)\s+(more|less|fewer|higher|lower|above|below|over|under|cheaper|older|newer|later|earlier)\b`, 'giu'), (_all, v, w) => { const up = /more|higher|above|over|newer|later/i.test(w); out.push({ ok: up ? (x, y) => x >= y : (x, y) => x <= y, by: up ? 'at least' : 'at most', v: v.trim() }); return ' ' })
   return { list: out.slice(0, 3), rest }
 }
+// "More than 5 addresses" is no limit for a column of bytes. A measure or a small word behind the number says nothing about the column.
+const LOOSE = /^(?:[kmc]?m|k?g|[kmgt]?b|[hs]|m[gl]|l|[kmg]?(?:w|wh|hz)|mah|inch(?:es)?|f(?:oo|ee)?t|(?:lb|buck|franc|rupee|crown|gram|lit(?:er|re)|met(?:er|re)|mile|year|yr|month|week|day|hour|hr|min|minute|sec|second|star|point|degree|percent|euro|dollar|pound|byte|unit|piece|time)s?|people|persons?|in|on|at|of|to|by|or|is|per|since|until|than|each|during|only|but|please|here|now|today|sorted|before|after|between|total|overall|altogether|combined|via|as|if|then|also|still)$/
 // The columns in which a limit makes sense: the one the request names, or else the ones of its kind.
 function columns(rows, c, want) {
   const is = kindOf(c.v), money = PRICE.test(c.v), year = /^(?:19|20)\d{2}$/.test(c.v), num = amount(c.v.match(new RegExp(NUM))?.[0] ?? '', false), unit = /\p{L}{1,}$/u.exec(c.v)?.[0].toLowerCase().replace(/s$/, '')
@@ -170,8 +192,8 @@ function columns(rows, c, want) {
     const size = (x) => (is !== 'date' ? x : Math.floor(x / (year ? 10000 : exact % 100 ? 1 : 100)))
     found.push({ k, named, hit: has.filter((_x, i) => c.ok(size(n.n[i]), at)).map(([r, v]) => ({ r, v })), of: has.length })
   }
-  const best = found.filter((x) => x.named)
-  return best.length ? best : found
+  const best = found.filter((x) => x.named), word = is === 'number' && !money && /\p{L}+$/u.exec(c.v)?.[0].toLowerCase()
+  return best.length ? best : word && !STOP.test(word) && !LOOSE.test(word) ? [] : found
 }
 function select(lines, want) {
   const { list, rest } = limits(want), all = gatherRows(lines)
@@ -179,7 +201,8 @@ function select(lines, want) {
   // A month in the request means the date column, wherever the word itself stands.
   const time = period(rest), dates = time && [...new Set(all.flatMap((r) => r.v.map(([k]) => k)))].map((k) => [k, all.map((r) => r.v.find(([x]) => x === k)?.[1])]).filter(([, v]) => v.every(Boolean)).map(([k, v]) => [k, numbers(v)]).filter(([, n]) => n?.is === 'date')
   const then = dates?.length === 1 ? all.filter((_r, i) => time.ok(dates[0][1].n[i])) : null
-  let { rows, used, none } = narrow(then || all, then ? rest.replace(time.said, ' ') : rest, all)
+  let { rows, used, none, unsure } = narrow(then || all, then ? rest.replace(time.said, ' ') : rest, all)
+  if (unsure) return null
   if (then) used = [time.text, ...used]
   const checks = []
   for (const c of list) {

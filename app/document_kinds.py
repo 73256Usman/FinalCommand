@@ -5,6 +5,8 @@ import re
 import zipfile
 from email import policy
 from email.parser import BytesParser
+from html.parser import HTMLParser
+from urllib.parse import unquote, urljoin, urlsplit
 
 
 def _size(n):
@@ -21,29 +23,195 @@ def page(text):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
-def _message(m):
-    rows = [f"{k}: {m[k]}" for k in ("From", "To", "Cc", "Date", "Subject", "Reply-To") if m[k]]
-    body = m.get_body(preferencelist=("plain", "html"))
-    said = ""
-    if body is not None:
+def _host(url):
+    """The computer that an address leads to."""
+    url = re.sub(r"(?i)^mailto:", "", url.strip())
+    try:
+        host = (urlsplit(url if "//" in url else "//" + url).hostname or "").removeprefix("www.").rstrip(".,;:!?")
+    except ValueError:
+        return ""
+    try:
+        # A name with umlauts is shown one way and stands in the address in another.
+        return host.encode("idna").decode()
+    except UnicodeError:
+        return host
+
+
+def led(shown, url):
+    """One line for a link: the text that people see and the address behind it."""
+    shown = re.sub(r"\s+", " ", re.sub("[\u00ad\u200b-\u200d\u2060\ufeff]", "", shown)).strip()
+    url = re.sub(r"\s+", "", url)
+    # Outlook in companies puts its own address before every link. The real one stands inside.
+    safe = re.match(r"(?i)https://[\w.-]+\.safelinks\.protection\.outlook\.com/[^#]*?[?&]url=([^&#]+)", url)
+    url = unquote(safe[1]) if safe else url
+    at = re.search(r"(?i)(?:https?://|mailto:|\bwww\.)[^\s<>()\"']+", shown) or re.match(r"[\w.@-]+\.[^\W\d_]{2,}(?:[/:?#]\S*)?$", shown)
+    # "invoice.pdf" is the name of a file and no address.
+    says = _host(at[0]) if at and not re.fullmatch(r"(?i)[^/@]+\.(?:pdf|docx?|xlsx?|pptx?|html?|txt|csv|zip|exe|png|jpe?g|eml|js|md|py|sh|ts|json|ya?ml|xml|css|log|rtf|od[tsp])", at[0]) else ""
+    real = _host(url)
+    false = says and says != real and not says.endswith("." + real) and not real.endswith("." + says)
+    cut = lambda t, n: t if len(t) <= n else f"{t[:n]}... ({len(t) - n} more characters)"
+    return f"{cut(shown, 200) or '(no text)'} -> {cut(url, 500)}" + (f"  [shows {says}, leads to {real or 'something else'}]" if false else "") + ("  [through Microsoft Safe Links]" if safe else "")
+
+
+class _Targets(HTMLParser):
+    """Where a page leads to, sends to and loads from. Nothing of it is opened."""
+
+    def __init__(self):
+        super().__init__()
+        self.links, self.forms, self.loads, self.base, self.at = [], [], [], "", None
+
+    def to(self, url):
         try:
-            said = body.get_content()
-        except (LookupError, UnicodeError):
-            said = (body.get_payload(decode=True) or b"").decode("utf-8", "replace")
+            return urljoin(self.base, url.strip())
+        except ValueError:
+            return url
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: v or "" for k, v in attrs}
+        if tag == "base":
+            self.base = a.get("href", "")
+        if tag in ("a", "area") and a.get("href") and not a["href"].startswith("#"):
+            row = ["", self.to(a["href"])]
+            self.links.append(row)
+            self.at = row if tag == "a" else None
+        if tag == "meta" and (url := re.search(r"(?i)\burl\s*=\s*['\"]?([^'\"]+)", a.get("content", ""))):
+            self.links.append(["(opens by itself)", self.to(url[1])])
+        if a.get("action") or a.get("formaction"):
+            self.forms.append(self.to(a.get("formaction") or a["action"]))
+        src = self.to(a.get("src") or a.get("background") or "")
+        if re.match(r"(?i)(?:https?:)?//", src):
+            self.loads.append(src)
+        if tag == "img" and self.at:
+            self.at[0] += f" [picture {a.get('alt', '')}".rstrip() + "] "
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self.at = None
+
+    def handle_data(self, data):
+        if self.at:
+            self.at[0] += data
+
+
+def _targets(text, name, most):
+    """The links, forms and outside pictures of an HTML part as lines, and how many links show a false address."""
+    seen = _Targets()
+    try:
+        seen.feed(text)
+        seen.close()
+        rows = []
+    except Exception:
+        rows = ["This HTML is damaged, so there may be more links than these."]
+    of = f" in {name}" if name else ""
+    links = list(dict.fromkeys(led(*x) for x in seen.links))
+    for head, found in ((f"Links{of} (shown text -> real address):", links), (f"The form{of} sends what is typed to: ", list(dict.fromkeys(seen.forms))), (f"Loaded from outside{of}: ", list(dict.fromkeys(seen.loads)))):
+        # The ones with a false address come first, so that none of them is cut off.
+        found.sort(key=lambda x: "  [shows " not in x)
+        if found:
+            rest = [f"and {len(found) - most} more, not shown here"] if len(found) > most else []
+            rows.append(head + ("\n" if head.endswith(":") else "") + ("\n" if head.endswith(":") else ", ").join(found[:most] + rest))
+    return rows, sum("  [shows " in x for x in links)
+
+
+# First who wrote to whom, then what shows where a mail really came from.
+WHO = ("From", "Sender", "To", "Cc", "Date", "Subject", "Reply-To")
+WAY = ("Return-Path", "Message-ID", "Authentication-Results", "Received-SPF", "X-Originating-IP", "Received")
+
+
+def _heads(m, keys):
+    rows = []
+    for k in keys:
+        try:
+            values = [str(v) for v in m.get_all(k, [])]
+        except Exception:
+            # Python fails on some broken headers. Then the raw one is shown.
+            values = [str(v) for n, v in m.raw_items() if n.lower() == k.lower()]
+        rows += [f"{k}: " + re.sub(r"\s+", " ", v).strip() for v in values if v]
+    return rows
+
+
+def _leaves(m):
+    if m.is_multipart() and m.get_content_maintype() != "message":
+        for p in m.get_payload():
+            yield from _leaves(p)
+    else:
+        yield m
+
+
+def _words(part):
+    try:
+        said = part.get_content()
+        return said if isinstance(said, str) else said.decode("utf-8", "replace")
+    except (LookupError, UnicodeError):
+        return (part.get_payload(decode=True) or b"").decode("utf-8", "replace")
+
+
+def _message(m, full=True, deep=0):
+    known = (*WHO, *WAY) if full else WHO
+    rows = _heads(m, known)
+    rest = {}
+    for k, _ in m.raw_items():
+        if k.lower() not in {x.lower() for x in known} and not re.match(r"(?i)content-|mime-version$", k):
+            rest[k] = rest.get(k, 0) + 1
+    if rest:
+        rows.append("Other headers, not shown here: " + ", ".join(k + (f" ({n})" if n > 1 else "") for k, n in rest.items()))
+    body = m.get_body(preferencelist=("plain", "html"))
+    said, more, below, false = "", [], [], 0
+    if body is not None:
+        said = _words(body)
         if body.get_content_type() == "text/html":
             said = page(said)
+    elif m.get_content_maintype() == "multipart" and not m.is_multipart():
+        said = str(m.get_payload() or "")
     added = []
-    for a in m.iter_attachments():
-        data = a.get_payload(decode=True) or b""
-        added.append(f"{a.get_filename() or 'without a name'} ({a.get_content_type()}, {_size(len(data))})")
+    for p in _leaves(m):
+        kind, name = p.get_content_type(), p.get_filename()
+        if kind == "text/html" or (name or "").lower().endswith((".htm", ".html")):
+            raw = _words(p)
+            found, n = _targets(raw, name, 100 if full else 10)
+            more += found
+            false += n
+            if p is not body and not name and not p.is_attachment():
+                # Most mail programs show the HTML part, so a harmless plain text must not hide it.
+                own, plain = page(raw), set(re.findall(r"\w+", said.lower()))
+                new = dict.fromkeys(re.findall(r"\w+", own.lower()))
+                only = [w for w in new if w not in plain]
+                if len(only) > max(3, len(new) * 0.2):
+                    below.append("The HTML part of this mail, which most mail programs show, says something else:\n" + own)
+                else:
+                    rows.append("This mail also has an HTML version with nearly the same words." + (f" Only there: {', '.join(only[:60])}" + (f" and {len(only) - 60} more" if len(only) > 60 else "") if only else ""))
+                continue
+        if p is body or p.get_content_maintype() == "multipart":
+            continue
+        data = p.get_payload(decode=True)
+        inner = p.get_payload(0) if kind == "message/rfc822" and p.is_multipart() else BytesParser(policy=policy.default).parsebytes(data) if data and (name or "").lower().endswith(".eml") else None
+        if inner is not None and not inner.keys() and p["Content-Transfer-Encoding"]:
+            # Some mail programs pack an attached mail as base64, which Python leaves as it is.
+            inner["Content-Transfer-Encoding"] = p["Content-Transfer-Encoding"]
+            inner = BytesParser(policy=policy.default).parsebytes(inner.get_payload(decode=True) or b"")
+        about = [kind] + ([_size(len(data))] if data is not None else []) + ([] if inner is None else ["shown below" if deep < 3 else "not opened, too many mails inside each other"])
+        added.append(f"{name or 'without a name'} ({', '.join(about)})")
+        if inner is not None and deep < 3:
+            below.append(f"--- Mail inside this mail{': ' + name if name else ''} ---\n" + _message(inner, full, deep + 1))
     if added:
         rows.append("Attachments: " + ", ".join(added))
-    return "\n".join(rows) + "\n\n" + said.strip()
+    if false:
+        rows.append(f"Careful: {false} link{'s show' if false > 1 else ' shows'} one address and lead{'' if false > 1 else 's'} to another. That is a common sign of a fake mail, but newsletters that count clicks do it too. See Links below.")
+    return "\n\n".join(x for x in ["\n".join(rows), said.strip(), *more, *below] if x)
 
 
 def mail(path):
     with open(path, "rb") as f:
         return [["text", _message(BytesParser(policy=policy.default).parse(f))]]
+
+
+def outlook(path):
+    with open(path, "rb") as f:
+        raw = f.read()
+    # Robots and other programs call plain text files .msg too.
+    if raw[:4] != b"\xd0\xcf\x11\xe0":
+        return [["text", raw.decode("utf-8-sig", "replace")]]
+    raise ValueError("This is a mail in Outlook's own format (.msg), which cannot be read here. Open it in Outlook, choose File, Save as and the type .eml, or save it as .eml in another mail program. Then read the .eml file. Nothing in this mail was checked.")
 
 
 def mails(path):
@@ -52,7 +220,7 @@ def mails(path):
     parse = BytesParser(policy=policy.default)
     box = mailbox.mbox(path, create=False)
     try:
-        return [[f"mail {i}", _message(parse.parsebytes(box.get_bytes(k)))] for i, k in enumerate(box.keys(), 1) if i <= 5000]
+        return [[f"mail {i}", _message(parse.parsebytes(box.get_bytes(k)), False)] for i, k in enumerate(box.keys(), 1) if i <= 5000]
     finally:
         box.close()
 
@@ -60,6 +228,8 @@ def mails(path):
 def encoded(path):
     """True when the words of a mail cannot be seen in the raw file."""
     with open(path, "rb") as f:
+        if path.lower().endswith(".msg"):
+            return f.read(4) == b"\xd0\xcf\x11\xe0"
         return bool(re.search(rb"(?im)^content-transfer-encoding:\s*(?:base64|quoted-printable)", f.read(1 << 20)))
 
 
@@ -287,8 +457,8 @@ def columns(path):
         db.close()
 
 
-READ = {".eml": mail, ".mbox": mails, ".odt": opened, ".ods": opened, ".odp": opened, ".epub": book, ".rtf": rich, ".xls": old_sheets,
+READ = {".eml": mail, ".mbox": mails, ".msg": outlook, ".odt": opened, ".ods": opened, ".odp": opened, ".epub": book, ".rtf": rich, ".xls": old_sheets,
         ".zip": archive, ".db": database, ".sqlite": database, ".sqlite3": database, ".db3": database, ".parquet": columns}
 # A database changes while its file looks the same for a moment, and opening these is fast.
 FRESH = {".db", ".sqlite", ".sqlite3", ".db3", ".zip", ".parquet"}
-SEARCHED = (".eml", ".mbox", ".odt", ".ods", ".odp", ".epub", ".rtf", ".xls")
+SEARCHED = (".eml", ".mbox", ".msg", ".odt", ".ods", ".odp", ".epub", ".rtf", ".xls")

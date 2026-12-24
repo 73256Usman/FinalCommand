@@ -36,7 +36,7 @@ async function pipeline() {
   await ctx.plugin(Tools, {})
   const native = await import(engine + 'dsh-tool-registry-native/lib/index.js')
   await ctx.plugin(native.default || native, {})
-  const session = { id: 'access-checks', header: { cwd: temp } }
+  const session = { id: 'access-checks', header: { cwd: temp, createdAt: Date.now() + 5000 } }
   const agent = { session, ctx }
   await ctx.inject(['tools'], (c) => {
     require('../app/work-connectors.cjs').register(c, (definition) =>
@@ -96,6 +96,9 @@ async function askMode({ world, call }) {
     ['git_ops', { action: 'push' }, 'Push the commits'],
     ['git_ops', { action: 'commit', message: 'm' }, 'Commit the changes?\nMessage: m'],
     ['sec_cli', { action: 'run', tool: 'jq', args: ['--version'] }, 'jq'],
+    ['sec_cli', { action: 'run', tool: 'osv-scanner.exe', args: ['scan'] }, 'names and versions are sent to osv.dev'],
+    ['sec_cli', { action: 'run', tool: 'osv-scanner', args: ['scan', '--offline', '.'] }, 'osv-scanner'],
+    ['net_recon', { action: 'ip_intel', target: '203.0.114.9' }, 'arin.net'],
     ['net_recon', { action: 'local_network' }, 'local_network'],
     ['sec_lab', { action: 'host_connections' }, 'host_connections'],
     ['research_web', { action: 'fetch_url', url: 'https://example.com' }, 'example.com'],
@@ -118,6 +121,7 @@ async function askMode({ world, call }) {
     const no = await call(name, args)
     check(no.asked === 1 && !no.ran && no.result.isError, 'Ask: declined call never runs: ' + label)
     check(no.reason.includes(shown), 'Ask: the prompt shows what will happen: ' + label)
+    check(!/--offline/.test(label) || !/are sent/.test(no.reason), 'Ask: a run without internet is not said to send anything: ' + label)
     world.answer = 'allowed-once'
     const yes = await call(name, args)
     check(yes.asked === 1 && yes.ran, 'Ask: approved call runs: ' + label)
@@ -158,6 +162,52 @@ async function askMode({ world, call }) {
   check(/more characters\)/.test(long.reason), 'A shortened prompt says that it is shortened')
   const text = require('../app/ask-words.cjs').words('doc_analytics', { action: 'build_spreadsheet', sheets: '[{"name":"Costs","headers":["Month","Rent"],"rows":[["May",9],["June",8]]}]' })[1]
   check(text === 'Sheets:\n    Name: Costs\n    Headers: Month | Rent\n    Rows:\n      May | 9\n      June | 8', 'Tables sent as text are shown as tables too: ' + text)
+  // "Lösche budget.xlsx" led to three questions: two for edits that could only fail, and one for the deletion.
+  fs.writeFileSync(path.join(temp, 'poem.txt'), 'Roses are red\r\nViolets are blue\r\n'); fs.writeFileSync(path.join(temp, 'wide.txt'), Buffer.from('\ufeffRoses', 'utf16le'))
+  const change = async (old_string, file_path = 'poem.txt') => { const r = await call('edit', { file_path, old_string, new_string: 'x', content: 'x' }); return [r.asked, JSON.stringify(r.result)] }
+  for (const [old, file, want] of [['', 'poem.txt', /nothing was changed[^]*Remove-Item/], ['', 'plan.docx', /Nothing was changed/i], ['Roses are green', 'poem.txt', /not found[^]*Nothing was changed[^]*Roses are red/], ['Roses', 'gone.txt', /gone\.txt/]]) { const [asked, said] = await change(old, file); check(!asked && want.test(said), `Nobody is asked for an edit that can only fail: ${old} ${file} ${said.slice(0, 300)}`) }
+  check((await change('red\nViolets'))[0] === 1 && (await change('Roses', 'wide.txt'))[0] === 1, 'An edit that may work is asked for as before')
+  // "delete old notes.txt": the model emptied the file instead, first with edit and then with write, and each was asked for.
+  const said = require('../app/wish.cjs'), empty1 = () => call('edit', { file_path: 'poem.txt', old_string: 'Roses are red\nViolets are blue\n', new_string: '', content: 'x' }), empty2 = () => call('write', { file_path: 'poem.txt', content: '' })
+  for (const [ask, times] of [['delete poem.txt', 0], ['Lösche bitte poem.txt', 0], ['Empty poem.txt, the file itself has to stay', 1], ['Remove the title from page.html', 1]]) {
+    said.save(process.env.DSH_HOME, 'access-checks', ask)
+    for (const [how, run] of [['edit', empty1], ['write', empty2]]) { const r = await run(); check(r.asked === times && (times || /Remove-Item/.test(JSON.stringify(r.result))), `${ask}, ${how} with nothing: asked ${r.asked} times`) }
+  }
+  said.save(process.env.DSH_HOME, 'access-checks', '')
+  // A new workbook does not take the place of an older one that nobody named. The model hears it before a person is asked, and once.
+  const sheet = (rows, outputPath = 'plan.xlsx', more = {}) => ({ action: 'build_spreadsheet', outputPath, sheets: [{ name: 'Plan', headers: ['Item', 'Amount'], rows }], ...more }), good = [['Rent', 1200], ['Food', 400], ['Total', '=SUM(ABOVE)']]
+  fs.writeFileSync(path.join(temp, 'plan.xlsx'), 'older'); fs.writeFileSync(path.join(temp, 'plan_2.xlsx'), 'older')
+  const older = await call('doc_analytics', sheet(good)), again = await call('doc_analytics', sheet(good)), fresh = await call('doc_analytics', sheet(good, 'plan_3.xlsx'))
+  check(!older.asked && !older.ran && /plan\.xlsx was there before this chat.*plan_3\.xlsx/s.test(JSON.stringify(older.result)), 'An older file stays: ' + JSON.stringify(older.result).slice(0, 300))
+  check(again.asked === 1 && /This replaces the file that is there now\.$/.test(again.reason), 'Who still wants it is asked, and the question says what happens: ' + again.reason.slice(-120))
+  check(fresh.asked === 1 && !/replaces/.test(fresh.reason), 'A new name is a plain question')
+  check(/^Bring back/.test(require('../app/ask-words.cjs').words('git_ops', { action: 'stash', op: 'pop' })[0]), 'Bringing back is not asked as setting aside')
+  // One that the request names keeps its other sheets, unless the model says a second time that it means the whole file.
+  const wish = require('../app/wish.cjs'), book = (name, sheets) => ({ action: 'build_spreadsheet', outputPath: name, sheets: sheets.map((s) => ({ name: s, rows: [['a', 1]] })) })
+  require('node:child_process').execFileSync(path.resolve(__dirname, '../runtime/python/python.exe'), ['-I', '-c', 'import openpyxl\nfor n in ("home.xlsx","home2.xlsx"):\n w=openpyxl.Workbook();w.active.title="Rent";w.active.append([1]);w.create_sheet("Notes").append([2]);w.save(n)'], { cwd: temp })
+  wish.save(process.env.DSH_HOME, 'access-checks', 'Add a sheet Auto to home.xlsx and redo home2.xlsx')
+  const lost = await call('doc_analytics', book('home.xlsx', ['Auto'])), twice = await call('doc_analytics', book('home.xlsx', ['Auto'])), whole = await call('doc_analytics', book('home2.xlsx', ['Notes', 'Rent', 'Auto']))
+  check(!lost.asked && !lost.ran && /Rent, Notes.*openpyxl/s.test(JSON.stringify(lost.result)), 'The other sheets are named before they are gone: ' + JSON.stringify(lost.result).slice(0, 300))
+  check(twice.asked === 1 && whole.asked === 1, 'Nobody is told twice, and a file with all its sheets goes ahead')
+  wish.save(process.env.DSH_HOME, 'access-checks', '')
+  const over = await call('write', { file_path: 'plan.xlsx.txt', content: 'x' })
+  fs.writeFileSync(path.join(temp, 'there.txt'), 'x')
+  check(!/replaces/.test(over.reason) && /there\.txt\nThis replaces the file that is there now\.$/.test((await call('write', { file_path: 'there.txt', content: 'y' })).reason), 'The question for a text file says it too')
+  // A typed total that is not the sum of its rows never reaches the person.
+  const typed = [['Income', 5000], ['Rent', 1200], ['Food', 1550], ['Total Expenses', 3650], ['Left', 1350]]
+  const wrong = await call('doc_analytics', sheet(typed, 'sum.xlsx')), stays = await call('doc_analytics', sheet(typed, 'sum.xlsx'))
+  check(!wrong.asked && !wrong.ran && /B5 holds 3650 as the total, but B3 to B4 add up to 2750/.test(JSON.stringify(wrong.result)) && stays.asked === 1, 'A wrong typed total is named before anybody is asked: ' + JSON.stringify(wrong.result).slice(0, 300))
+  // "=SUM(B2)" on the sheet Summary meant the other sheet. Six questions followed, because each try was asked for.
+  const two = (...x) => ({ action: 'build_spreadsheet', outputPath: 'two.xlsx', sheets: [{ name: 'Monthly Budget', headers: ['Category', 'Amount'], rows: [['Income', 2800], ['Rent', 950], ['Food', 380]] }, { name: 'Summary', headers: ['Item', 'Value'], rows: [['Total Income', x[0]], ['Total Expenses', x[1]], ['Remaining', '=B2-B3']] }] })
+  const empty = await call('doc_analytics', two('=SUM(B2)', '=SUM(B3:B4)')), named = await call('doc_analytics', two("='Monthly Budget'!B2", "=SUM('Monthly Budget'!B3:B4)"))
+  check(!empty.asked && !empty.ran && /Nothing was written yet[^]*Summary!B2 =SUM\(B2\) calculates with itself[^]*'Monthly Budget'!B2/.test(JSON.stringify(empty.result)) && named.asked === 1, 'Formulas that reach into nothing are named before anybody is asked: ' + JSON.stringify(empty.result).slice(0, 500))
+  const own = await call('doc_analytics', { action: 'build_spreadsheet', outputPath: 'own.xlsx', sheets: [{ name: 'Kosten', headers: ['Position', 'Betrag'], rows: [['Flug', 420]] }, { name: 'Gesamt', headers: ['Position', 'Betrag', 'Pro Person'], rows: [['Alle', '=SUM(Kosten!B2:B2)', '=Gesamt!C2/3']] }] })
+  check(!own.asked && /Gesamt!C2 =C2\/3 calculates with itself/.test(JSON.stringify(own.result)), 'Also when the sheet names itself: ' + JSON.stringify(own.result).slice(0, 300))
+  const spaced = await call('doc_analytics', { action: 'build_spreadsheet', outputPath: 'spaced.xlsx', sheets: [{ name: 'Pro Kopf (2027)', headers: ['Position', 'Betrag'], rows: [['Alle', "='Pro Kopf (2027)'!B2/3"], ['Rest', 5]] }, { name: 'B', headers: ['A', 'B'], rows: [['x', "='Pro Kopf (2027)'!B3"]] }] })
+  check(!spaced.asked && /B2 =B2\/3 calculates with itself/.test(JSON.stringify(spaced.result)) && !/B!B2/.test(JSON.stringify(spaced.result)), 'Also a name with spaces and brackets: ' + JSON.stringify(spaced.result).slice(0, 300))
+  const garbled = await call('doc_analytics', { ...two("='Monthly Budget'!B2", "=SUM('Monthly Budget'!B3:B4)"), action: 'build_sp readspreadsheet', outputPath: 'three.xlsx' })
+  check(garbled.asked === 1 && /^Create this spreadsheet/.test(garbled.reason), 'A garbled name with sheets means a workbook: ' + garbled.reason.slice(0, 120))
+  check((await call('doc_analytics', sheet([['Income', 5000], ['Rent', 1200], ['Food', 1550], ['Total Expenses', 2750]], 'right.xlsx'))).asked === 1, 'A right typed total is fine')
   const spoof = await call('run_python', { code: 'x\u202e\nrm' })
   check(!/[\u202e]/.test(spoof.reason), 'Direction characters cannot disguise a prompt')
   world.answer = 'allowed-once'

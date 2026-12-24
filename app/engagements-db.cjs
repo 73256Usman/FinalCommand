@@ -51,8 +51,12 @@ function openDb(customPath) {
 }
 
 function normSeverity(s) {
-  const match = SEVERITIES.find((x) => x.toLowerCase() === String(s || '').trim().toLowerCase())
-  return match || 'Medium'
+  const said = String(s ?? '').trim().toLowerCase()
+  if (!said) return 'Medium'
+  // Two ratings in one text are none, or the list would silently show only the first.
+  const [match, more] = SEVERITIES.filter((x) => new RegExp(`\\b(?:${x.slice(0, 4)}|${x.slice(0, 3)}\\b${x === 'Medium' ? '|moderate' : ''})`, 'i').test(said))
+  if (!match || more) throw new Error(`severity must be one of ${SEVERITIES.join(', ')}, not "${said.slice(0, 40)}". Nothing was changed.`)
+  return match
 }
 
 function addFinding(input = {}, customPath) {
@@ -62,6 +66,7 @@ function addFinding(input = {}, customPath) {
   const now = new Date().toISOString()
   const engagement = String(input.engagement || 'default').trim().slice(0, 120) || 'default'
   const severity = normSeverity(input.severity)
+  const status = String(input.status || 'Open').trim().slice(0, 32)
   const info = db
     .prepare(
       `INSERT INTO findings(engagement, title, severity, cvss, mitre_id, target, status, description, reproduction, evidence, remediation, created_at, updated_at)
@@ -74,7 +79,7 @@ function addFinding(input = {}, customPath) {
       String(input.cvss || '').trim().slice(0, 64),
       String(input.mitre_id || input.mitre || '').trim().slice(0, 64),
       String(input.target || '').trim().slice(0, 240),
-      String(input.status || 'Open').trim().slice(0, 32),
+      status,
       String(input.description || '').trim().slice(0, 8000),
       String(input.reproduction || '').trim().slice(0, 8000),
       String(input.evidence || '').trim().slice(0, 4000),
@@ -82,7 +87,7 @@ function addFinding(input = {}, customPath) {
       now,
       now,
     )
-  return { id: Number(info.lastInsertRowid), engagement, title, severity, status: 'Open' }
+  return { id: Number(info.lastInsertRowid), engagement, title, severity, status }
 }
 
 function listFindings({ engagement = '', severity = '', status = '', limit = 50 } = {}, customPath) {
@@ -90,7 +95,7 @@ function listFindings({ engagement = '', severity = '', status = '', limit = 50 
   const where = []
   const params = []
   if (engagement) { where.push('lower(engagement) = lower(?)'); params.push(String(engagement)) }
-  if (severity) { where.push('lower(severity) = lower(?)'); params.push(String(severity)) }
+  if (severity) { where.push('lower(severity) = lower(?)'); params.push(normSeverity(severity)) }
   if (status) { where.push('lower(status) = lower(?)'); params.push(String(status)) }
   const sql =
     'SELECT * FROM findings' +
@@ -108,7 +113,7 @@ function updateFinding(id, patch = {}, customPath) {
   if (!existing) throw new Error(`Finding #${id} not found.`)
   const next = {
     title: patch.title !== undefined ? String(patch.title).trim().slice(0, 240) : existing.title,
-    severity: patch.severity !== undefined ? normSeverity(patch.severity) : existing.severity,
+    severity: patch.severity ? normSeverity(patch.severity) : existing.severity,
     cvss: patch.cvss !== undefined ? String(patch.cvss).trim().slice(0, 64) : existing.cvss,
     mitre_id: patch.mitre_id !== undefined ? String(patch.mitre_id).trim().slice(0, 64) : existing.mitre_id,
     target: patch.target !== undefined ? String(patch.target).trim().slice(0, 240) : existing.target,

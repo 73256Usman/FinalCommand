@@ -118,7 +118,7 @@ function handler(services) {
       if (how && !full) await ask('Start this app?', how + '\nin ' + folder + '\n\nIt runs on this PC until FinalCommand is closed, and starts again by itself when its code changes.', 'Start')
       const app = await services.apps.start({ folder, command }), browser = services.browser.browser
       browser.allowed.set(sid, (browser.allowed.get(sid) || new Set()).add(new URL(app.url).host))
-      const page = await browser.act({ action: 'check', url: app.url }, { sid, full, want: String(i?.text || ''), ask, current, folder: base, show: () => services.browser.show() })
+      const page = await browser.act({ action: 'check', url: app.url }, { sid, full, want: String(i?.text || ''), ask, current, folder: base, show: () => services.browser.show(), turn: i })
       return { page: `Running at ${app.url} from ${short(folder)}${how ? ' with ' + how : ''}. It stays live in the browser panel, and changed code is loaded by itself.\n${services.apps.heard(app, true)}${page}` }
     }
     if (name === 'web_browser') {
@@ -134,6 +134,7 @@ function handler(services) {
         current,
         folder: services.project?.(sid)?.folder || '',
         show: () => services.browser.show(),
+        turn: i,
       })
       const app = services.apps?.at(services.browser.browser.current?.url)
       return { page: page + (app ? services.apps.heard(app) : '') }
@@ -333,7 +334,7 @@ function handler(services) {
       return { status: 'Requested a browser window. Page contents and sign-in are unverified.' }
     }
     if (name === 'compose_email') {
-      if (!i.explicit || !i.email || !i.text.toLowerCase().includes(String(args.to).toLowerCase()))
+      if (!i.explicit || !/@/.test(args.to) || !i.text.toLowerCase().includes(String(args.to).toLowerCase()))
         throw Error('Ask for a draft and include one recipient in your request.')
       const url = compose(args)
       await ask(
@@ -431,7 +432,7 @@ function handler(services) {
       if (action === 'backup' && /\b(?:backup|back up)\b/i.test(i.text)) {
         await ask(
           'Make a local backup?',
-          'Chat history, project list and settings will be copied to Backups on this drive.',
+          'Your chats with their files, memories and settings will be copied to Backups on this drive.',
           'Back up',
         )
         prepare(sid, { kind: 'backup' })

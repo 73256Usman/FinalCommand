@@ -66,6 +66,34 @@ async function main() {
   apps.hear(a, 'GET /\nTypeError: x is not a function\n    at server.js:3\n'); assert.match(apps.heard(a), /TypeError[^]*server\.js:3/); assert.equal(apps.heard(a), '')
   a.problem = 'ended with exit code 1'; assert.match(apps.heard(a), /does not run any more/)
   pass('a fault inside the server is told once, with its line')
+
+  const source = (f) => fs.readFileSync(path.join(__dirname, '../app', f), 'utf8')
+  const made = path.join(home, 'made'); fs.mkdirSync(path.join(made, 'General'), { recursive: true })
+  const create = new Function('path', 'fs', 'work', 'online', 'view', 'bridge', 'return ' + /\n {8}create: (\(name\) => \{[\s\S]*?\n {8}\}),/.exec(source('host.cjs'))[1])(path, fs, path.join(made, 'General'), true, { webContents: { send() {} } }, {})
+  for (const name of ['Taxes (2024)', "O'Brien house", 'Müller & Söhne', 'Budget, spring', 'Year+1', '2024', 'Log review', 'a.b']) assert.equal(create(name), path.join(made, name))
+  assert.deepEqual(fs.readdirSync(made).length, 9)
+  for (const name of ['a/b', 'a\\b', '..\\out', 'C:x', 'what?', 'a*', 'a|b', '"a"', 'a\nb', 'Taxes [2024]']) assert.throws(() => create(name), /cannot contain/, name)
+  for (const name of ['', '.', '..', '.git', ' a', 'x.', 'x ', 'con', 'NUL.txt', 'com1', 'x'.repeat(72)]) assert.throws(() => create(name), /does not work for a folder/, name)
+  pass('a project may have every name that Windows and PowerShell accept, and a refusal names the reason')
+
+  // The dialog of the top bar with a text inside: what closes it, and what does not.
+  const bar = source('bar.js'), box = { open: true, getBoundingClientRect: () => ({ left: 100, right: 500, top: 100, bottom: 400 }) }, panel = {}, text = { matches: (s) => s === 'textarea' }, told = []
+  const reset = new Function('$', 'hide', 'toast', 'let unsaved = false, pressedBeside = false\n' + /\n(?:const beside|\$\('dialog'\)\.onclick)[\s\S]*?(?=\n\nfunction field)/.exec(bar)[0] + '\nreturn () => (unsaved = false)')((id) => (id === 'dialog' ? box : panel), () => (box.open = false), (t) => told.push(t))
+  const drag = (from, to, x) => { assert.notEqual(box.onpointerdown?.({ target: from, clientX: 300, clientY: 200, ...(from === box && { clientX: 20 }) }), false, 'false would cancel the press, and no field could be clicked'); box.onclick({ target: to, clientX: x, clientY: 200 }) }
+  const escape = (target = box) => { let kept = false; box.oncancel?.({ target, preventDefault: () => (kept = true) }); return kept }
+  drag(text, box, 20); assert.equal(box.open, true, 'marking text past the edge closes nothing')
+  drag(box, box, 20); assert.equal(box.open, false, 'a click beside it does'); assert.equal(escape(), false)
+  box.open = true; panel.oninput?.({ target: text }); drag(box, box, 20); assert.equal(box.open, true, 'typed text is kept once'); assert.match(told[0], /still here/); drag(box, box, 20); assert.equal(box.open, false)
+  panel.oninput?.({ target: text }); assert.deepEqual([escape({}), escape(), escape()], [false, true, false], 'the same for Escape, and a file dialog inside is no Escape')
+  panel.oninput?.({ target: text }); reset(); assert.equal(escape(), false); panel.oninput?.({ target: { matches: () => false } }); assert.equal(escape(), false, 'a search field is no text to keep')
+  assert.match(bar, /function modal\([^)]*\) \{\n  unsaved = false/); assert.match(bar, /const change = \(\) => \{\n    unsaved = true/)
+  // These two stay open after they saved. The text is in a file then, so closing asks nothing.
+  for (const [f, open, button] of [['export.js', 'exportPanel', 'Save Word'], ['desk-panel.js', 'filePanel', 'Save as…']]) for (const canceled of [false, true]) {
+    const parts = {}, $ = (id) => (parts[id] ||= { value: 'x', open: true, isConnected: true, add() {}, focus() {} }), buttons = {}
+    const run = new Function('$', 'modal', 'btn', 'api', 'err', 'field', 'toolbox', 'exportPanel', 'Option', 'let unsaved = true\n' + source(f) + `\nreturn { open: ${open}, unsaved: () => unsaved }`)($, () => {}, (label, _s, go) => (buttons[label] = { go }), { report: async (x) => (x.type === 'load' ? { sid: 'a', answer: '', project: 'General' } : { canceled, name: 'a', size: 1 }) }, String, () => '', null, null, class {})
+    await run.open(); await buttons[button].go(); assert.equal(run.unsaved(), canceled, f)
+  }
+  pass('typed text is not lost by a slip of the mouse')
   console.log('ProjectChecks passed')
 }
 main().catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => fs.rmSync(home, { recursive: true, force: true }))

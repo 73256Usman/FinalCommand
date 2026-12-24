@@ -9,6 +9,7 @@ find("rules.pdf", "pets")     [("page 9", "Dogs are welcome ...")]  the sentence
 import os
 import sys
 
+_PACKED = {".gz": "gzip", ".bz2": "bz2", ".xz": "lzma"}
 _APP = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "app")
 
 
@@ -21,6 +22,18 @@ def parts(path):
     import document_search as search
 
     ext = os.path.splitext(path)[1].lower()
+    if path.lower().endswith((".tar", ".tgz", *(".tar" + x for x in _PACKED))):
+        raise ValueError(f"{os.path.basename(path)} holds several files. Read them with tarfile.open(path)")
+    if ext in _PACKED:
+        import importlib
+        import shutil
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            inner = os.path.join(folder, os.path.basename(path)[: -len(ext)])
+            with importlib.import_module(_PACKED[ext]).open(path) as packed, open(inner, "wb") as out:
+                shutil.copyfileobj(packed, out)
+            return parts(inner)
     if ext in search.KINDS or ext in search.PICTURES or ext in getattr(search.more, "READ", {}) or ext in getattr(search.more, "FRESH", ()):
         cache = os.path.join(os.environ.get("TEMP") or os.path.dirname(path), "read-any")
         return [(place, body.replace("\r\n", "\n")) for place, body in search.text(path, cache, 60)]
@@ -46,14 +59,33 @@ def find(path, words):
     return exact[:20] or [(place, line) for _, place, line in fc_meaning.nearest([str(words)], rows, 3).get(str(words), [])]
 
 
+def _names(rows, i, first):
+    """Could this row hold the column names? Different words. The first full row may also repeat a name, or hold dates and
+    whole numbers when none of their kind stand below them."""
+    import datetime
+
+    def kind(c):
+        return "date" if isinstance(c, datetime.date) else "" if type(c) is not int else "year" if 1900 <= c <= 2100 else "number"
+
+    cells = [(j, c) for j, c in enumerate(rows[i]) if c not in (None, "")]
+    words = [str(c).strip() for _, c in cells]
+    if not first or i + 1 == len(rows):
+        return all(isinstance(c, str) for _, c in cells) and len(set(words)) == len(words)
+    if not words or not isinstance(cells[0][1], str) or words.count(words[0]) > 1:
+        return False
+    return all(isinstance(c, str) or kind(c) and not any(kind(r[j]) == kind(c) for r in rows[i + 1 : i + 50] if j < len(r)) for j, c in cells)
+
+
 def _columns(rows):
-    """The row with the column names: the first full one that holds only different words. Titles above it are skipped."""
+    """The row with the column names: the first full one that can be that. Titles above it are skipped."""
     wide = max((sum(c not in (None, "") for c in r) for r in rows[:50]), default=0)
+    first = True
     for i, r in enumerate(rows[:50]):
         names = [str(c).strip() for c in r if c not in (None, "")]
-        if len(names) >= max(1, wide * 0.6) and all(isinstance(c, str) for c in r if c not in (None, "")) and len(set(names)) == len(names):
-            if wide < 2 or len(names) > 1:
+        if len(names) >= max(1, wide * 0.6) and (wide < 2 or len(names) > 1):
+            if _names(rows, i, first):
                 return i
+            first = False
     return None
 
 
@@ -65,6 +97,8 @@ def table(path, sheet=None):
 
     path = os.fspath(path)
     kind = os.path.splitext(path)[1].lower()
+    if kind in _PACKED:
+        kind = os.path.splitext(path[: -len(kind)])[1].lower()
     if kind in (".csv", ".tsv", ".txt"):
         body = text(path)
         try:
@@ -104,7 +138,14 @@ def table(path, sheet=None):
             if rows and len(sheets) == 1:
                 raise ValueError(f"No row with column names was found in {os.path.basename(path)}{' ' + name if name else ''}. The first row is {rows[0]!r}. Use openpyxl or csv for it")
             continue
-        head = [str(c).strip() if c not in (None, "") else "" for c in rows[at]]
+        head, names = [], [str(clean(c)) for c in rows[at]]
+        for c in rows[at]:
+            first = name = str(clean(c)) if c not in (None, "") else ""
+            n = 1
+            while name and (name in head or n > 1 and name in names):
+                n += 1
+                name = f"{first} {n}"
+            head.append(name)
         for r in rows[at + 1 :]:
             out.append({h: clean(r[i]) if i < len(r) else None for i, h in enumerate(head) if h})
     return out

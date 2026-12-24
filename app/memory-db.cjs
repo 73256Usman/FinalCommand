@@ -21,8 +21,48 @@ function openDb(customPath) {
     dbInstance = null
   }
   fs.mkdirSync(path.dirname(file), { recursive: true })
+  let db
+  try {
+    db = ready(file)
+  } catch (e) {
+    // 11 is damaged, 26 is no database. A file that is only locked stays where it is.
+    if (e.errcode !== 11 && e.errcode !== 26) throw e
+    // The two helper files go first: left beside a new file, they would bring the damage back.
+    for (const end of ['-wal', '-shm', '']) if (fs.existsSync(file + end)) fs.renameSync(file + end, file + '.damaged' + end)
+    db = ready(file)
+    // Often only the search index is damaged, and every fact can still be read.
+    try {
+      db.prepare('ATTACH ? AS old').run(file + '.damaged')
+      // Its version says whether its second copies are gone already.
+      db.exec('PRAGMA user_version = ' + db.prepare('PRAGMA old.user_version').get().user_version)
+      for (const t of ['memories', 'memory_history', 'memory_heard']) db.exec(`INSERT INTO ${t} SELECT * FROM old.${t}`)
+    } catch {
+      if (!db.prepare('SELECT 1 FROM memories').get()) require('./projects.cjs').lost.push('What FinalCommand had learned about you was damaged and starts new. The old file is still there as memory.db.damaged.')
+    }
+    try { db.exec('DETACH old') } catch {}
+  }
+  dbInstance = db
+  dbPathCurrent = file
+  // Earlier versions kept a second copy of each note here, which the Memory window could neither show nor remove.
+  // What the model saved carries its folder, and what the app learned carries a key.
+  if (!db.prepare('PRAGMA user_version').get().user_version)
+    db.exec(`DELETE FROM memories WHERE key = '' AND tags = '' AND project_id NOT LIKE '%:%' AND project_id NOT LIKE '\\\\%'; PRAGMA user_version = 1`)
+  return db
+}
+function ready(file) {
   const db = new DatabaseSync(file)
-  db.exec(`
+  try {
+    db.exec(TABLES)
+    // Damage in the middle only shows when everything is read. The search index counts too: saving and the backup need it.
+    const { quick_check: state } = db.prepare('PRAGMA quick_check(1)').get()
+    if (state !== 'ok') throw Object.assign(Error(state), { errcode: 11 })
+  } catch (e) {
+    db.close()
+    throw e
+  }
+  return db
+}
+const TABLES = `
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS memories (
@@ -64,11 +104,7 @@ function openDb(customPath) {
       INSERT INTO memories_fts(memories_fts, rowid, key, content, tags) VALUES ('delete', old.id, old.key, old.content, old.tags);
       INSERT INTO memories_fts(rowid, key, content, tags) VALUES (new.id, new.key, new.content, new.tags);
     END;
-  `)
-  dbInstance = db
-  dbPathCurrent = file
-  return db
-}
+`
 
 function saveMemory({ scope = 'project', projectId = '', sessionId = '', key = '', content = '', tags = '' } = {}, customPath) {
   const text = String(content || '').trim()
@@ -81,8 +117,8 @@ function saveMemory({ scope = 'project', projectId = '', sessionId = '', key = '
   const cleanTags = Array.isArray(tags) ? tags.join(', ') : String(tags || '').trim().slice(0, 240)
   if (cleanKey) {
     const existing = db
-      .prepare('SELECT id, content, updated_at FROM memories WHERE scope = ? AND project_id = ? AND lower(key) = lower(?) LIMIT 1')
-      .get(cleanScope, String(projectId || ''), cleanKey)
+      .prepare("SELECT id, content, updated_at FROM memories WHERE scope = ? AND project_id = ? AND lower(key) = lower(?) AND (scope <> 'chat' OR session_id = ?) LIMIT 1")
+      .get(cleanScope, String(projectId || ''), cleanKey, String(sessionId || ''))
     if (existing) {
       // A replaced fact is kept with its dates, so the change can be explained. The newest ten are enough.
       if (existing.content !== text) {
@@ -125,18 +161,19 @@ function dated(db, rows) {
       : r
   })
 }
-function searchMemories(query, { projectId = '', limit = 10 } = {}, customPath) {
+// A note for one chat is found in that chat only.
+function searchMemories(query, { projectId = '', sessionId = '', limit = 10 } = {}, customPath) {
   const db = openDb(customPath)
   const cap = Math.max(1, Math.min(50, Number(limit) || 10))
   const raw = String(query || '').trim()
-  if (!raw) return listMemories({ projectId, limit: cap }, customPath)
+  if (!raw) return listMemories({ projectId, sessionId, limit: cap }, customPath)
   const tokens = raw
     .replace(/[^\p{L}\p{N}_.-]+/gu, ' ')
     .trim()
     .split(/\s+/)
     .filter((t) => t.length >= 2)
     .slice(0, 8)
-  if (!tokens.length) return listMemories({ projectId, limit: cap }, customPath)
+  if (!tokens.length) return listMemories({ projectId, sessionId, limit: cap }, customPath)
   const matchExpr = tokens.map((t) => '"' + t.replaceAll('"', '') + '"*').join(' OR ')
   try {
     const rows = db
@@ -146,10 +183,11 @@ function searchMemories(query, { projectId = '', limit = 10 } = {}, customPath) 
          JOIN memories m ON m.id = memories_fts.rowid
          WHERE memories_fts MATCH ?
            AND (m.scope = 'global' OR m.project_id = '' OR m.project_id = ?)
+           AND (m.scope <> 'chat' OR m.session_id = ?)
          ORDER BY rank, m.updated_at DESC
          LIMIT ?`,
       )
-      .all(matchExpr, String(projectId || ''), cap)
+      .all(matchExpr, String(projectId || ''), String(sessionId || ''), cap)
     if (rows.length) return dated(db, rows)
   } catch {}
   const like = '%' + raw.slice(0, 80) + '%'
@@ -159,12 +197,13 @@ function searchMemories(query, { projectId = '', limit = 10 } = {}, customPath) 
        FROM memories
        WHERE (key LIKE ? OR content LIKE ? OR tags LIKE ?)
          AND (scope = 'global' OR project_id = '' OR project_id = ?)
+         AND (scope <> 'chat' OR session_id = ?)
        ORDER BY updated_at DESC LIMIT ?`,
     )
-    .all(like, like, like, String(projectId || ''), cap))
+    .all(like, like, like, String(projectId || ''), String(sessionId || ''), cap))
 }
 
-function listMemories({ projectId = '', scope = '', limit = 20 } = {}, customPath) {
+function listMemories({ projectId = '', sessionId = '', scope = '', limit = 20 } = {}, customPath) {
   const db = openDb(customPath)
   const cap = Math.max(1, Math.min(100, Number(limit) || 20))
   if (scope) {
@@ -172,19 +211,19 @@ function listMemories({ projectId = '', scope = '', limit = 20 } = {}, customPat
       .prepare(
         `SELECT id, scope, project_id, key, content, tags, updated_at
          FROM memories
-         WHERE scope = ? AND (project_id = '' OR project_id = ?)
+         WHERE scope = ? AND (project_id = '' OR project_id = ?) AND (scope <> 'chat' OR session_id = ?)
          ORDER BY updated_at DESC LIMIT ?`,
       )
-      .all(scope, String(projectId || ''), cap)
+      .all(scope, String(projectId || ''), String(sessionId || ''), cap)
   }
   return db
     .prepare(
       `SELECT id, scope, project_id, key, content, tags, updated_at
        FROM memories
-       WHERE scope = 'global' OR project_id = '' OR project_id = ?
+       WHERE (scope = 'global' OR project_id = '' OR project_id = ?) AND (scope <> 'chat' OR session_id = ?)
        ORDER BY updated_at DESC LIMIT ?`,
     )
-    .all(String(projectId || ''), cap)
+    .all(String(projectId || ''), String(sessionId || ''), cap)
 }
 
 function deleteMemory(id, customPath) {
@@ -193,4 +232,10 @@ function deleteMemory(id, customPath) {
   return { deleted: info.changes > 0 }
 }
 
-module.exports = { heard, restore, openDb, saveMemory, searchMemories, listMemories, deleteMemory, dbFile }
+// What was pinned to deleted chats, and the wishes heard in them. Everything is written anew, so the text does not stay in unused places of the file.
+function forgetChats(ids, customPath) {
+  const db = openDb(customPath), gone = ["memories WHERE scope = 'chat' AND", 'memory_heard WHERE'].map((t) => db.prepare(`DELETE FROM ${t} session_id = ?`))
+  if (ids.flatMap((id) => gone.map((g) => g.run(id).changes)).some(Boolean)) db.exec("INSERT INTO memories_fts(memories_fts) VALUES ('rebuild'); VACUUM; PRAGMA wal_checkpoint(TRUNCATE)")
+}
+
+module.exports = { forgetChats, heard, restore, openDb, saveMemory, searchMemories, listMemories, deleteMemory, dbFile }

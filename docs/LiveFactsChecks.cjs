@@ -4,9 +4,12 @@ const test = require('node:test'), assert = require('node:assert/strict')
 const { live, evidence, unproven } = require('../app/live-facts.cjs')
 const { watch, guard } = require('../app/claims.cjs')
 test('Questions about a value of the day are told apart from everything else', () => {
-  for (const s of ['when is high tide in Bergen today?', 'whats the weather in Oslo', 'how much is bitcoin right now', 'until when is the library open on saturday?', 'current eur to usd rate', 'when does the next train to Lyon leave?', 'what time is sunset tomorrow', 'whats the score so far', 'is the pool open today and how much does it cost'])
+  for (const s of ['when is high tide in Bergen today?', 'whats the weather in Oslo', 'how much is bitcoin right now', 'until when is the library open on saturday?', 'current eur to usd rate', 'when does the next train to Lyon leave?', 'what time is sunset tomorrow', 'whats the score so far', 'is the pool open today and how much does it cost',
+    'how much did it rain today', 'what was the closing price of Apple today', 'what was the score of the game today', 'what is the price of the first train tomorrow',
+    'how much is the fridge at ikea right now', 'how much is a pizza oven today', 'what time does the Roast restaurant close today', 'how much is bitcoin now compared to in 2009?', 'what is the gold price today and what was it in 1980'])
     assert.equal(live(s), true, s)
-  for (const s of ['write a story about the weather today', 'what time is it', 'how do i get the current time in python', 'when did rome fall', 'how much is 15% of 80', 'summarize report.pdf', 'fix the current price function in cart.js', 'what should i cook tonight, any idea?', 'plan my day today', 'how many files are in this folder', 'explain how tides work', 'who wrote hamlet'])
+  for (const s of ['write a story about the weather today', 'what time is it', 'how do i get the current time in python', 'when did rome fall', 'how much is 15% of 80', 'summarize report.pdf', 'fix the current price function in cart.js', 'what should i cook tonight, any idea?', 'plan my day today', 'how many files are in this folder', 'explain how tides work', 'who wrote hamlet',
+    'how hot should the oven be for the turkey tomorrow', 'What was the price of the first iPhone, and is it still made today?', 'How cold can a fridge be set right now without freezing milk?', 'How much did a loaf of bread cost in 1950 and today?', 'what temperature should the oven have for bread tomorrow', 'how long do i cook rice for tonight'])
     assert.equal(live(s), false, s)
 })
 const call = (name, args, said) => [{ role: 'assistant', content: 'maybe 03:33', tool_calls: [{ id: name, function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: name, content: said }]
@@ -35,4 +38,14 @@ test('The answer loses the invented value and keeps the true one', async () => {
   assert.equal(await shown(ask, [page], 'High tide in Bergen is at 16:42. Have fun!', 'C:/x'), 'High tide in Bergen is at 16:42. Have fun!')
   assert.equal(await shown(ask, [], 'High tide is at 09:32. Then again at 21:50. Look at the harbor page.', 'C:/x'), 'I found no source that shows this value, so I leave it out. Look at the harbor page.')
   assert.match(await shown(ask, [], 'Typical windows are 06:00–07:30.', ''), /^Chat has no live information/)
+})
+test('What stands in a log file is no value of the day', async () => {
+  for (const [ask, said, answer] of [
+    ['When was the account taken over today, in our time (CET)? See logs/edge.log', '2026-03-04T08:14:00Z anna.berg login_success', 'The account was taken over at 09:14 CET.'], ['What time did the failed sign-ins in logs/edge.jsonl start today?', '{"ts":1772611951}', 'The first failed sign-in was at 08:12:31 UTC.'],
+    ['How long did the attack in logs/edge.log last this morning?', '08:12 failed\n08:13 failed\n08:14 success', 'It took 2 minutes, and 67% of the sign-ins failed.'],
+  ]) { assert.equal(live(ask), false, ask); assert.equal(await shown(ask, [call('read', { file_path: 'x' }, said)], answer, 'C:/x'), answer) }
+  assert.equal(live('how much is a log.house today'), true)
+  for (const s of ['When did anna sign in today, in CET? 2026-03-04T08:14:00Z anna.berg login_success', 'What time was this today? {"ts":1772611951}']) assert.equal(live(s), false, s)
+  // The file that takes the value does not hold it.
+  for (const s of ['What is the bitcoin price right now? Save it to btc.txt', 'what does gold cost today, put it into prices.csv', 'How warm is it in Oslo today? add it to data/weather.csv', 'look up the current dollar rate and append it to the file rates.csv']) assert.equal(live(s), true, s)
 })

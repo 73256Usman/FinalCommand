@@ -301,9 +301,109 @@ async function run() {
     (await db.readFile(d1.filename, 'utf8')) === 'synthetic test record',
     'Same profile can restore its managed record',
   )
-  console.log(n + ' Git and device checks passed.')
+}
+// Git in the words of a person: one file means one file, nothing unsaved gets lost, and what Git refuses is said.
+async function tool() {
+  const at = (...p) => path.join(root, 'tool', ...p), put = (f, s) => { fs.mkdirSync(path.dirname(at(f)), { recursive: true }); fs.writeFileSync(at(f), s) }, app = (f) => require('../app/' + f)
+  const { execFileSync } = require('node:child_process')
+  fs.mkdirSync(at()); process.env.DSH_HOME = at('home')
+  const dev = app('dev-workbench.cjs'), local = app('local-tools.cjs'), read = (f) => fs.readFileSync(at('git', f), 'utf8').replace(/\r/g, '')
+  const go = (a, sub = '') => dev.gitOps(a, at('git', sub), undefined, 'g1')
+  const git = (...a) => execFileSync(gitExe, a, { cwd: at('git'), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  const save = async (files, message) => { for (const [f, t] of Object.entries(files)) put('git/' + f, t); const r = await go({ action: 'commit', message }); ok(!r.exitCode && !r.error, JSON.stringify(r)) }
+  fs.mkdirSync(at('git')); await go({ action: 'init' }); ok((await go({ action: 'status' })).branch === 'main', 'a new repository names its branch')
+  await save({ 'report.md': 'one\n' }, 'one'); await save({ 'report.md': 'two\n' }, 'two')
+
+  // An older version of a file, with the work of today kept.
+  put('git/report.md', 'today\n')
+  const old = await go({ action: 'checkout', ref: 'HEAD~1', file: 'report.md' }); ok(read('report.md') === 'one\n' && /workspace_undo/.test(old.note), JSON.stringify(old))
+  ok(local.workspaceUndo('g1', { action: 'undo_file', file: at('git/report.md') }).restored && read('report.md') === 'today\n', 'the work of today comes back')
+  ok(app('changes.cjs').list('g1', at('git')).files.every((x) => x.back), 'the panel can do it too')
+  ok(git('status', '--porcelain') === 'M report.md' && !git('diff', '--cached', '--name-only'), 'the older one is not staged, or the next commit would hold it')
+  git('add', 'report.md'); await go({ action: 'restore', file: 'report.md' }); ok(read('report.md') === 'two\n' && !git('status', '--porcelain'), 'without a version it is the last commit, staged or not')
+  put('git/report.md', 'today\n'); for (const a of [{ action: 'restore', name: 'report.md' }, { action: 'checkout', ref: '.' }, { action: 'checkout', ref: '-f' }]) { const r = await go(a); ok((r.exitCode || r.error) && read('report.md') === 'today\n', 'a file or an option in the place of the version drops nothing: ' + JSON.stringify(r)) }
+  ok(/Give it as file/.test((await go({ action: 'restore', name: 'report.md' })).note), 'and the way is named'); git('checkout', 'HEAD', '--', 'report.md')
+  await go({ action: 'branch', name: 'idea' }); await go({ action: 'checkout', name: 'main' }); put('git/report.md', 'today\n')
+  await go({ action: 'checkout', name: 'idea', path: '.' }); ok(git('branch', '--show-current') === 'idea' && read('report.md') === 'today\n', 'the folder itself is no file')
+  const all = await go({ action: 'checkout', path: '.' }); ok(/stash/.test(all.error) && read('report.md') === 'today\n', JSON.stringify(all))
+  put('git/docs/a.md', 'a'); const folder = await go({ action: 'checkout', ref: 'main', file: 'docs' }); ok(/is a folder/.test(folder.error), JSON.stringify(folder)); fs.rmSync(at('git/docs'), { recursive: true })
+  await go({ action: 'checkout', name: 'main' }); await save({}, 'today')
+  put('git/big.bin', Buffer.alloc(21 << 20)); await save({}, 'big'); put('git/big.bin', Buffer.alloc(21 << 20, 1))
+  const big = await go({ action: 'checkout', file: 'big.bin' }); ok(/too large/.test(big.error) && fs.readFileSync(at('git/big.bin'))[0] === 1, JSON.stringify(big)); await save({}, 'big again')
+
+  // One file is one file.
+  put('git/a.txt', 'a'); put('git/secret.env', 's')
+  await go({ action: 'stage', file: 'a.txt' }); ok(git('diff', '--cached', '--name-only') === 'a.txt', 'stage takes the file')
+  const part = await go({ action: 'commit', message: 'a' }); ok(git('show', '--name-only', '--format=') === 'a.txt' && /secret\.env/.test(part.note), JSON.stringify(part))
+  put('git/b.txt', 'b'); await go({ action: 'stage', file: 'secret.env' }); await go({ action: 'commit', message: 'b', file: 'b.txt' }); ok(git('show', '--name-only', '--format=') === 'b.txt', 'commit takes the file')
+  put('git/b.txt', 'b2'); for (const files of [['b.txt'], ['b.txt', 'a.txt']]) { put('git/b.txt', files.length > 1 ? 'b3' : 'b2'); const r = await go({ action: 'checkout', ref: 'HEAD', files }); ok(read('b.txt') === (files.length > 1 ? 'b3' : 'b') && !!r.error === files.length > 1 && git('branch', '--show-current') === 'main', JSON.stringify(r)) }
+  await go({ action: 'commit', message: 'b2', files: 'b.txt' }); ok(git('show', '--name-only', '--format=') === 'b.txt', 'a name in the place of a list too')
+  git('rm', '--cached', '-q', 'secret.env'); fs.rmSync(at('git/secret.env'))
+  await save({ 'c.txt': 'c', 'd.txt': 'd' }, 'all'); ok(git('show', '--name-only', '--format=') === 'c.txt\nd.txt', 'without a file it is everything')
+
+  // A commit is taken back by a new one, and a failed try leaves nothing half done.
+  const back = await go({ action: 'revert', ref: 'HEAD' }); ok(!back.exitCode && !fs.existsSync(at('git/c.txt')) && git('branch', '--show-current') === 'main', JSON.stringify(back)); await go({ action: 'revert', ref: 'HEAD', path: '.' }); ok(fs.existsSync(at('git/c.txt')) && git('branch', '--show-current') === 'main', 'the folder beside it changes nothing'); await go({ action: 'revert', ref: 'HEAD' })
+  await save({ 'report.md': 'x\n' }, 'x'); await save({ 'report.md': 'y\n' }, 'y')
+  const clash = await go({ action: 'revert', ref: 'HEAD~1' }); ok(clash.exitCode && /Nothing was changed/.test(clash.note) && read('report.md') === 'y\n' && !git('status', '--porcelain'), JSON.stringify(clash))
+  await go({ action: 'checkout', ref: 'HEAD~1' }); const loose = await go({ action: 'status' }); ok(/no branch/.test(loose.branch) && /lost/.test(loose.note), JSON.stringify(loose)); await go({ action: 'checkout', name: 'main' })
+
+  // Set aside and brought back, new files too.
+  put('git/new.txt', 'n'); put('git/report.md', 'z\n'); await go({ action: 'stash' }); ok(!fs.existsSync(at('git/new.txt')) && read('report.md') === 'y\n', 'both are set aside')
+  const pop = await go({ action: 'stash_pop' }); ok(!pop.exitCode && read('new.txt') === 'n' && read('report.md') === 'z\n', JSON.stringify(pop))
+  ok(/push, pop or list/.test((await go({ action: 'stash', op: 'drop' })).error) && read('new.txt') === 'n', 'an unknown word sets nothing aside')
+  put('git/new [1].txt', 'n'); await go({ action: 'stash', file: 'new [1].txt' }); ok(!fs.existsSync(at('git/new [1].txt')) && read('new.txt') === 'n' && read('report.md') === 'z\n', 'one file is one file here too'); await go({ action: 'stash', op: 'pop' }); ok(read('new [1].txt') === 'n', 'and comes back'); await save({}, 'z')
+
+  // What Git says arrives, and every name fits.
+  ok(/mainn/.test((await go({ action: 'diff', ref: 'mainn' })).error), 'a wrong branch is an error')
+  await save({ 'My plan.txt': '1\n', 'Übersicht März.txt': '1\n' }, 'names'); put('git/My plan.txt', '2\n'); put('git/Übersicht März.txt', '2\n')
+  const names = (await go({ action: 'status' })).files.map((x) => x.file).sort(); assert.deepEqual(names, ['My plan.txt', 'Übersicht März.txt']); n++
+  for (const f of names) { const d = await go({ action: 'diff', file: f }); ok(/\+2/.test(d.diff) && d.diff.includes(f), JSON.stringify(d)) }
+  git('mv', 'a.txt', 'moved.txt'); ok((await go({ action: 'status' })).files.some((x) => x.file === 'moved.txt' && x.from === 'a.txt'), 'a new name with the old one')
+  await go({ action: 'stage' }); put('git/fresh.txt', 'f'); const none = await go({ action: 'diff' }); ok(/3 staged.*1 new/.test(none.note), JSON.stringify(none))
+  ok(!(await go({ action: 'diff', staged: true })).note, 'no note beside a difference'); ok(/no file gone\.txt/.test((await go({ action: 'diff', file: 'gone.txt' })).note), 'a name that is not there'); await save({}, 'staged'); await save({}, 'rest')
+  for (let i = 0; i < 400; i++) put('git/many/a file with a long name ' + i + '.txt', 'x'); const many = await go({ action: 'status' }); ok(many.changedCount === 400 && many.listed === 120, JSON.stringify(many).slice(0, 200)); await save({}, 'many')
+
+  // A repository in the repository, an open workbook, a conflict that nobody has solved.
+  put('git/site/index.html', 'x'); await go({ action: 'init', folder: 'site' }); await go({ action: 'commit', message: 'site', folder: 'site' })
+  const nested = await go({ action: 'commit', message: 'nested' }); ok(!nested.exitCode && /site.*not in this commit/.test(nested.note), JSON.stringify(nested)); git('rm', '--cached', '-q', 'site'); fs.rmSync(at('git/site'), { recursive: true }); await go({ action: 'commit', message: 'out' })
+  const hold = (f) => new Promise((done) => { const p = require('node:child_process').spawn('powershell.exe', ['-NoProfile', '-Command', "$f=[IO.File]::Open('" + at('git', f) + "','Open','ReadWrite','None'); 'held'; [Console]::In.ReadLine(); $f.Close()"], { windowsHide: true }); p.stdout.once('data', () => done(() => new Promise((end) => { p.once('exit', end); p.stdin.end('\n') }))) })
+  put('git/~$budget.xlsx', 'lock'); put('git/budget.xlsx', '1'); let free = await hold('~$budget.xlsx'); const open = await go({ action: 'commit', message: 'open' }); await free(); ok(!open.exitCode && git('show', '--name-only', '--format=') === 'budget.xlsx', JSON.stringify(open)); fs.rmSync(at('git/~$budget.xlsx'))
+  put('git/budget.xlsx', '2'); free = await hold('budget.xlsx'); const shut = await go({ action: 'commit', message: 'shut' }); await free(); ok(shut.exitCode && /Nothing was committed.*Close.*budget\.xlsx/s.test(shut.error), JSON.stringify(shut)); await save({}, 'closed')
+  await go({ action: 'branch', name: 'other' }); await save({ 'report.md': 'other\n' }, 'other'); await go({ action: 'checkout', name: 'main' }); await save({ 'report.md': 'main\n' }, 'main'); try { git('merge', 'other') } catch {}
+  for (const a of [{ action: 'commit', message: 'm' }, { action: 'stage' }, { action: 'stage', file: 'report.md' }]) { const r = await go(a); ok(/report\.md/.test(r.error) && /^UU/m.test(git('status', '--porcelain')), JSON.stringify(r)) }
+  put('git/private.txt', 'p'); await save({ 'report.md': 'both\n' }, 'merged'); ok(git('log', '-1', '--format=%P').split(' ').length === 2 && git('status', '--porcelain') === '?? private.txt', 'a solved one goes through, and nothing else with it')
+  fs.rmSync(at('git/private.txt')); await go({ action: 'branch', name: 'third' }); await save({ 'budget.xlsx': '\0three' }, 'third'); await go({ action: 'checkout', name: 'main' }); await save({ 'budget.xlsx': '\0four' }, 'four'); try { git('merge', 'third') } catch {}
+  const both = await go({ action: 'commit', message: 'both' }); ok(!both.exitCode && /Two versions met in budget\.xlsx/.test(both.note), JSON.stringify(both))
+  put('git/deep/a.txt', '1'); await save({}, 'deep'); put('git/deep/a.txt', '2'); const low = (await go({ action: 'status' }, 'deep')).files; assert.deepEqual(low, [{ code: 'M', file: 'a.txt' }]); n++; ok(/\+2/.test((await go({ action: 'diff', file: low[0].file }, 'deep')).diff), 'in a folder of the repository the names of status fit as well'); await save({}, 'deeper')
+
+  // A folder on a drive as the server. SSH stays off, and that is said.
+  git('init', '-q', '--bare', at('server.git')); git('remote', 'add', 'origin', at('server.git'))
+  const push = await go({ action: 'push', setUpstream: true, branch: 'main' }); ok(!push.exitCode, JSON.stringify(push)); const pull = await go({ action: 'pull' }); ok(!pull.exitCode, JSON.stringify(pull))
+  git('remote', 'set-url', 'origin', 'git@github.com:a/b.git'); const ssh = await go({ action: 'pull' }); ok(ssh.exitCode && /https:\/\/github\.com\/a\/b\.git/.test(ssh.note), JSON.stringify(ssh))
+
+  // A repository below the project: the file may be named from the project as well.
+  put('up/tool/x.txt', 'x'); put('up/tool/y.txt', 'y'); await dev.gitOps({ action: 'init', folder: 'tool' }, at('up')); await dev.gitOps({ action: 'stage', file: 'tool/x.txt' }, at('up'))
+  const up = await dev.gitOps({ action: 'status' }, at('up')); assert.deepEqual(up.files, [{ code: 'A', file: 'x.txt' }, { code: '??', file: 'y.txt' }]); n++
+
+  // Nobody waits for a Git that was stopped without a word, and large files get their time. An editor gets the folders of the person.
+  const stop = await dev.gitOps({ action: 'log' }, at('git'), AbortSignal.abort()); ok(/stopped waiting/.test(stop.stderr), JSON.stringify(stop))
+  // The sign-in that another program made on this PC is left alone until the person uses GitHub here.
+  const host = fs.readFileSync(path.join(__dirname, '../app/host.cjs'), 'utf8').replaceAll('\r', ''), code = /\n  (async function keepAccount[\s\S]*?\n  \})/.exec(host)?.[1] || ''
+  const keep = (options, cookies) => new Function('options', 'session', 'bridge', `let hubState = 'checking', hubTime = 0, asked = 0, told = 0; const publish = () => told++, checkAccount = () => asked++; ${code}; return keepAccount(true).then(() => keepAccount()).then(() => [asked, hubState, options.github, told, hubTime > 0])`)(options, { fromPartition: (p) => ({ cookies: { get: async (q) => (p === 'persist:browser-pc' && q.name === 'dotcom_user' && q.domain === 'github.com' ? cookies : []) } }) }, { device: { id: 'pc' } })
+  ok((await keep({ github: false }, [])).join() === '0,out,false,1,true', 'never used here, said once and not looked at again every five seconds'); ok((await keep({ github: true }, [])).join() === '2,checking,true,0,false', 'used here'); ok((await keep({ github: false }, [{ value: 'me' }])).join() === '2,checking,true,0,false', 'signed in here before the update')
+  ok(!/void checkAccount\(\)|await checkAccount\(\)/.test(host) && (host.match(/void keepAccount\(/g) || []).length === 4 && require('../app/start-options.cjs')().github === false && /persistent = \[[^\]]*'github'/.test(host), 'every check that runs by itself asks first')
+  const cp = require('node:child_process'), file = path.resolve(__dirname, '../app/dev-workbench.cjs'), real = { ...cp }, seen = [], was = { ...process.env }
+  put('person/AppData/Local/Programs/cursor/Cursor.exe', 'x'); delete require.cache[require.resolve(file)]
+  try {
+    cp.execFile = (bin, args, options, done) => { seen.push([args, options.timeout]); return real.execFile(bin, args, options, done) }; cp.spawn = (bin, args, options) => (seen.push([bin, options.env]), { on() {}, unref() {} })
+    Object.assign(process.env, { FC_USER_HOME: at('person'), LOCALAPPDATA: at('private'), APPDATA: at('private'), USERPROFILE: was.USERPROFILE })
+    const fresh = require(file); await fresh.gitOps({ action: 'stage' }, at('git')); ok(seen.find(([a]) => a.includes('add'))[1] >= 600000, JSON.stringify(seen))
+    const ide = await fresh.desktopIde({ action: 'open_cursor' }, at('git')), env = seen.at(-1)[1]; ok(ide.launched === 'cursor' && env.USERPROFILE === at('person') && env.APPDATA === at('person', 'AppData', 'Roaming') && env.LOCALAPPDATA === at('person', 'AppData', 'Local'), JSON.stringify(ide))
+  } finally { Object.assign(cp, real); for (const k of ['FC_USER_HOME', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE']) was[k] === undefined ? delete process.env[k] : (process.env[k] = was[k]); delete require.cache[require.resolve(file)] }
 }
 run()
+  .then(tool)
+  .then(() => console.log(n + ' Git and device checks passed.'))
   .catch((e) => {
     console.error(e)
     process.exitCode = 1

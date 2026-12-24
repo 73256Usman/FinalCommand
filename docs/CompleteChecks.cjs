@@ -39,6 +39,7 @@ async function views() {
   assert.equal(plain('{"a":1,"b":"two"}'), '{"a":1,"b":"two"}')
   assert.equal(plain('<path>x.json</path>'), '<path>x.json</path>')
   assert.match(plain(JSON.stringify({ exitCode: 0, stdout: '', stderr: '' })), /It printed nothing/)
+  assert.equal(plain(JSON.stringify({ rowCount: 1, rows: [{ time: '10:00', path: 'C:\\a.exe' }] })), 'rowCount: 1\nrows:\nresult row 1:\ntime: 10:00\npath: C:\\a.exe')
   const failed = await py('import helper\nhelper.go()').then(async () => { put('helper.py', 'def go():\n    raise ValueError("no berth")\n'); return py('import helper\nhelper.go()') })
   const ms = [{ role: 'user', content: 'x' }, call('a', 'run_python', { code: 'x' }), told('a', failed)]
   const shown = view(ms, work)[2].content
@@ -63,6 +64,16 @@ async function patterns() {
   assert.match(why.stderr, /Really: code\(3\) gives 'L2'\. The test wants: code\(3\) == 'L3'/)
   assert.doesNotMatch((await py('import os\nassert os.path.exists("nope.txt")')).stderr, /Really:/)
   pass('a failed test says what the function really gave')
+  // Only looking at a function again must not do its work a second time.
+  const twice = await py('n = 0\ndef book():\n    global n\n    n += 1\n    open("journal.txt", "a").write("x\\n")\n    return n\nseen = []\ndef keep(x):\n    seen.append(x)\n    return len(seen)\ntry:\n    assert keep(1) == 5\nexcept AssertionError: print(len(seen))\nassert book() == 5')
+  assert.equal(fs.readFileSync(path.join(work, 'journal.txt'), 'utf8').trim(), 'x'); assert.doesNotMatch(twice.stderr, /Really:/)
+  assert.doesNotMatch((await py('seen = []\ndef keep(x):\n    seen.append(x)\n    return len(seen)\nassert keep(1) == 5')).stderr, /Really:/)
+  assert.match((await py('RATE = {"a": 2}\ndef half(x):\n    return round(x / 2, 1)\ndef fee(k, n):\n    words = [w.strip() for w in k.split(",")]\n    return sum(RATE.get(w, 0) for w in words) * half(n)\nassert fee("a, b", 3) == 5')).stderr, /Really: fee\('a, b', 3\) gives 3\.0/)
+  assert.match((await py('import math, re\ndef fact(n):\n    return 1 if n < 2 else n * fact(n - 1)\ndef slug(s):\n    return re.sub(r"\\W+", "-", s.lower())[:math.floor(9.5)]\nassert (fact(5), slug("A b")) == (1, "a")')).stderr, /Really: \(fact\(5\), slug\('A b'\)\) gives \(120, 'a-b'\)/)
+  pass('a function that changes something is not called a second time')
+  const saved = await py('import openpyxl\nw = openpyxl.Workbook(); s = w.active\nfor r in (["Item", "Price"], ["Hose", "$475.00"], ["Saw", "$1,200.50"]): s.append(r)\nw.save("quote.xlsx")\nprint(sum(float(c.value.strip("$").replace(",", "")) for c in s["B"][1:]), openpyxl.load_workbook("quote.xlsx").active["B2"].value)')
+  assert.equal(saved.stdout.trim(), '1675.5 475', saved.stderr)
+  pass('saving a workbook leaves the cells in the running script as they are')
   const chart = await py("import matplotlib\nmatplotlib.use('Agg')\nimport matplotlib.pyplot as plt\nplt.plot([1,2])\nplt.savefig('out/lines.png')")
   assert.deepEqual((chart.fileChanges || []).filter((x) => /cache/i.test(x)), [])
   assert.ok((chart.fileChanges || []).some((x) => /lines\.png/.test(x)))

@@ -51,6 +51,9 @@ t = d.add_table(rows=1, cols=2); t.rows[0].cells[0].text = 'Rent'; t.rows[0].cel
   check(/120 pages/.test(long) && /too long for one look/.test(long) && /page 120: Report 120/.test(long) && long.length < 24000, 'A long PDF says how long it is and shows what every page starts with')
   const text = /: ([A-Z]:.*\.txt)$/m.exec(long)?.[1]
   check(text && fs.readFileSync(text, 'utf8').includes('K-4440'), 'Its whole text is saved for a script')
+  for (const [dir, word] of [['case 1', 'alpha'], ['case 2', 'bravo']]) { fs.mkdirSync(at(dir)); fs.writeFileSync(at(dir + '/mail.eml'), 'From: a@example.org\nSubject: x\n\n' + (word + ' line\n').repeat(3000)) }
+  const [one, two] = [await doc('case 1/mail.eml'), await doc('case 2/mail.eml')].map((said) => / ([A-Z]:.*mail\.eml.*\.txt)$/m.exec(said)?.[1])
+  check(one && two && one !== two && fs.readFileSync(one, 'utf8').includes('alpha') && fs.readFileSync(two, 'utf8').includes('bravo'), 'Two long files with the same name keep their own text copies')
   const keys = await doc('long.pdf', { find: 'key of locker, elephants' })
   check(['page 40: The key of locker 40 is K-1480.', 'page 80', 'page 120: The key of locker 120 is K-4440.', '"elephants": not found'].every((x) => keys.includes(x)), 'A search reaches the last page and says what is not there')
   check(/K-2960/.test(await doc('long.pdf', { pages: '79-80' })) && /from 1 to 120/.test(await doc('long.pdf', { pages: '130' })), 'Pages can be chosen')

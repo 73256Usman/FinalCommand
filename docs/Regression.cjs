@@ -316,6 +316,26 @@ async function run() {
   ok(!before(home, 'one', []).shared, 'Pause saved memory')
   store(home, { ...state(home, 'one'), enabled: true, shared: '', local: '' })
   ok(!state(home, 'one').shared && !state(home, 'one').local, 'Delete personal and project memory')
+  // Issue 88: a preference that changed was kept beside the old one, and every new chat read the old one.
+  const kept = (...says) => { store(home, { ...state(home, 'one'), shared: '' }); const hint = says.map((s) => put(s).hint).at(-1); return [state(home, 'one').shared, hint] }
+  const usd = 'remember that my default clinical report currency is USD'
+  ok(
+    [
+      [[usd, 'actually update my saved preference: switch my default clinical report currency from USD to EUR from now on. Also for this one reply only, put [TEMP] at the start of your sentence.'], 'my default clinical report currency is EUR'],
+      [[usd, 'Remember that my default clinical report currency is EUR.'], 'my default clinical report currency is EUR.'],
+      [[usd, 'From now on change my report currency to EUR'], 'my default clinical report currency is EUR'],
+      [[usd, 'remember that my cat is called Milo'], 'my default clinical report currency is USD\nmy cat is called Milo'],
+      [[usd, 'Switch the currency in budget.xlsx from USD to EUR'], 'my default clinical report currency is USD'],
+      [[usd, 'From now on change the font of my slides from Arial to Inter'], 'my default clinical report currency is USD'],
+      [[usd, 'Never switch my default clinical report currency from USD to EUR in the future.'], 'my default clinical report currency is USD'],
+      [[usd, 'Switch my currency from USD to CHF from now on'], 'my default clinical report currency is CHF'],
+      [['Remember that my name is Thomas', "Remember that my dog's name is Rex", 'Change my name to Tom from now on.'], "my name is Tom\nmy dog's name is Rex"],
+      [['Remember that my address is Lindenweg 4 and my parking space is 17', 'Change my address to Rosenweg 9 from now on.'], 'my address is Lindenweg 4 and my parking space is 17'],
+      [['Remember that my customer number is 4711 at Vattenfall', 'Remember that my customer number is 9900 at Telekom'], 'my customer number is 4711 at Vattenfall\nmy customer number is 9900 at Telekom'],
+      [["Remember that my daughter's name is Mia", "Remember that my daughter's name is Lea"], "my daughter's name is Mia\nmy daughter's name is Lea"],
+    ].every(([says, want]) => { const [now] = kept(...says); if (now !== want) console.log('MEMORY', JSON.stringify(says.at(-1)), '->', JSON.stringify(now)); return now === want }) && /EUR/.test(kept(usd, 'switch my default clinical report currency from USD to EUR from now on')[1]),
+    'A saved preference is replaced when it changes, and the answer can say so',
+  )
   const fixture = () => ({
     messages: [{ role: 'user', content: 'Use mcp__lab__sha256 with text abc.' }],
     tools: [{ function: { name: 'read' } }, { function: { name: 'mcp__lab__sha256' } }],
@@ -343,6 +363,9 @@ async function run() {
     ['frequencies', 'a\nb\na', '["a",2]'],
     ['text_stats', 'AB cd', '"words":2'],
     ['log_counts', 'WARN\naccess denied', '"accessFailures":1'],
+    ['log_counts', 'auth account svc signed in from 203.0.113.7\nsession opened for user root\nsign-in failed for ann\nblogin failed', '"accessFailures":1,"warnings":0,"errors":0,"logins":2'],
+    ['log_counts', 'request took 20 ms', 'does not prove'],
+    ['log_counts', 'CRON[7]: pam_unix(cron:session): session opened for user root\nuser is not logged in\nsshd: pam_unix(sshd:session): session opened for user ann', '"logins":1'],
     ['redact', 'password=sample', '[REMOVED]'],
   ]
   for (const [name, text, want] of results)

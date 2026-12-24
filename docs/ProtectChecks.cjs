@@ -26,7 +26,21 @@ async function main() {
   for (const ask of ['Do not change anything in src except main.py.', 'Do not delete notes.txt without asking me.', 'Update notes.txt but never change the title of the file.',
     'Read input/a.csv and write out/b.csv. Do not stop to ask me.', 'Rename the files in photos by date. Do not forget to write out/list.csv.', 'Never write to out/k.txt twice. Make docs/r.md better.', 'Make src/main.py faster. It must not change the results in out.',
     'Do not save the password in notes.txt.', "Edit docs/r.md so it doesn't change tone. Keep it short."]) assert.equal(names(ask), '', ask)
-  pass('a rule about one thing, or with an exception, does not lock a whole file')
+  for (const ask of ['The totals in notes.txt do not change when I add a row. Repair it.', "I can't save notes.txt any more. Fix the file.", "I can't edit notes.txt, it says that it is locked. Please add a row", "The colours in docs/r.md don't change when I click.", 'In docs/r.md the menu should not move when I scroll. Fix it.', "Please don't forget to save it in docs/.", "I can't edit notes.txt, it says read-only. Please add a row.", 'The files in papers/ do not save.', "The totals in my-notes.txt and notes.txt just don't change.", 'In docs/r.md links do not change color.', 'stats.py never writes notes.txt, fix it.', "Don't overwrite notes.txt, add the new lines at the end."]) assert.equal(names(ask), '', ask)
+  pass('a rule about one thing, with an exception, or a fault that is described does not lock a whole file')
+  for (const [ask, want] of [['Fix stats.py but do not touch notes.txt.', 'notes.txt'], ['Fix stats.py but do not change anything in papers/.', 'papers'], ['Update stats.py but you must not edit notes.txt.', 'notes.txt'], ["Update stats.py but you can't edit notes.txt.", 'notes.txt'], ['Do not change anything in papers, but do rename papers/x.pdf.', ''], ['The files in papers/ should not be changed.', 'papers'], ["Update stats.py, but please don't touch notes.txt.", 'notes.txt'], ['Read notes.txt; do not change it.', 'notes.txt'], ['You cannot change notes.txt.', 'notes.txt'], ["I don't want you to change notes.txt.", 'notes.txt'], ['Rules:\n1) Do not change notes.txt\n* do not edit docs/r.md', 'notes.txt,docs/r.md'], ['The totals in "notes.txt" do not change.', ''], ['Notes: do not edit notes.txt when you are done.', 'notes.txt'], ...['For this task do not change', "From now on don't touch", 'At the end do not delete', 'While you are working do not edit', "When you are done don't delete", 'In this project do not change', 'Kindly do not edit', 'Now do not edit', 'Hey please also do not edit', '"Do not change'].map((x) => [x + ' notes.txt.', 'notes.txt']), ['notes.txt do not change!', 'notes.txt'], ['In papers/ do not change anything.', 'papers'], ['The file notes.txt is read-only.', 'notes.txt'], ['Do not overwrite notes.txt, add the results to out/k.txt.', 'notes.txt'], ['Do not change notes.txt, change stats.py instead.', 'notes.txt'], ['Never edit papers/, put everything into out/', 'papers'], ['Do not move, change or delete notes.txt, stats.py or papers/.', 'notes.txt,stats.py,papers']]) assert.equal(names(ask), want, ask)
+  pass('a ban after "but" counts')
+  // Issue 82: the file to make was locked, because it stands in the same sentence as the ban.
+  for (const [ask, want] of [['Write stats.py. Do not write a test file, just save stats.py', ''], ["Don't write tests, only fix stats.py.", ''], ['No comments and do not add a heading, simply edit notes.txt', ''], ['Do not touch notes.txt, only fix stats.py', 'notes.txt'], ['Do not change notes.txt, only read it.', 'notes.txt'], ['Never touch stats.py, change notes.txt or delete anything in papers/.', 'stats.py,notes.txt,papers'], ['Do not simply change notes.txt, I still need it.', 'notes.txt']]) assert.equal(names(ask, '').split(',').sort().join(), want.split(',').sort().join(), ask)
+  pass('what is to be done instead is not locked')
+  const ban = 'Do not change notes.txt.'
+  for (const ask of ['Yes, change notes.txt.', 'Edit notes.txt please.', 'I want you to change notes.txt!', 'Now change notes.txt: add March.', 'Could you please update notes.txt?']) assert.equal(names(ban, ask), '', ask)
+  for (const ask of ['Why did you change notes.txt?', 'I did not want you to change notes.txt.', 'Update prices from notes.txt', 'Write tests for notes.txt', 'Update notes.txt.bak', 'Update docs/notes.txt', 'Did you change notes.txt?', 'Yes.', 'Fix stats.py.', 'Never edit notes.txt!']) assert.equal(names(ban, ask), 'notes.txt', ask)
+  assert.match(guard.refuse('write', { file_path: 'notes.txt' }, guard.guarded([user(ban)], work, {}), work), /can write "change notes\.txt"/)
+  for (const ask of ['Update papers.md', 'Fix the papers.', 'Change papers list in stats.py', 'Yes.']) assert.equal(names('Never change anything in papers/.', ask), 'papers', ask)
+  // What the refusal tells the person to write has to work.
+  for (const rule of [ban, 'Never change anything in papers/.', 'Do not touch docs/r.md.']) { const [r] = guard.guarded([user(rule)], work, {}); assert.equal(names(rule, /can write "(.+)"\.$/.exec(guard.refuse('write', { file_path: r.path }, [r], work))[1]), '', rule) }
+  pass('a later order opens the file again, a question about it does not')
   const rule = 'The papers are in the folder papers. Never change anything in there.'
   assert.equal(names(rule, 'ok now you can edit the files in there'), ''); assert.equal(names(rule, 'Fix the typo in papers/x.pdf'), ''); assert.equal(names(rule, 'thanks, now sum it up'), 'papers')
   const now = (...asks) => guard.guarded(asks.map(user), work, {})
@@ -41,9 +55,19 @@ async function main() {
     ['write', { file_path: 'papers/n.txt' }, 1], ['edit', { file_path: path.join(work, 'papers', 'x.pdf') }, 1], ['write', { file_path: 'papers2/n.txt' }, 0], ['pwsh', { command: 'Copy-Item papers\\x.pdf out\\' }, 0],
     ['pwsh', { command: 'Remove-Item "papers\\*" -Recurse' }, 1], ['pwsh', { command: 'Get-Content papers\\x.pdf > out\\t.txt' }, 0], ['pwsh', { command: 'echo a > papers/t.txt' }, 1], ['pwsh', { command: 'Get-Content papers\\x.pdf 2>&1 | Set-Content out\\z.txt' }, 0],
     ['pwsh', { command: 'Copy-Item out\\k.txt papers\\' }, 1], ['pwsh', { command: 'Copy-Item papers\\x.pdf -Destination out' }, 0], ['pwsh', { command: 'Copy-Item -Recurse papers out\\papers' }, 0], ['git_ops', { action: 'commit', folder: 'papers' }, 1],
-    ['git_ops', { action: 'log', folder: 'papers' }, 0], ['doc_analytics', { output: 'papers/a.docx' }, 1], ['read', { file_path: 'papers/x.pdf' }, 0],
+    ['git_ops', { action: 'log', folder: 'papers' }, 0], ['doc_analytics', { action: 'convert_doc', file: 'out/k.txt', output: 'papers/a.docx' }, 1], ['read', { file_path: 'papers/x.pdf' }, 0],
   ]) assert.equal(!!guard.refuse(name, input, list, work), !!no, name + ' ' + JSON.stringify(input))
   pass('changes in there are refused and reading or copying out of it is not')
+  // Every name under which a tool takes the file that it writes, and only that one.
+  const one = now('Make a Word file from notes.txt. Do not change docs/r.md.')
+  for (const [name, input, no] of [
+    ['doc_analytics', { action: 'convert_doc', file: 'notes.txt', outputPath: 'docs/r.md' }, 1], ['doc_analytics', { action: 'convert', file: 'notes.txt', path: 'docs/r.md' }, 1], ['doc_analytics', { action: 'convert_doc', file: 'docs/r.md', outputPath: 'out/r.docx' }, 0],
+    ['doc_analytics', { action: 'build_spreadsheet', path: 'docs/r.md' }, 1], ['doc_analytics', { action: 'build_slides', file: 'docs/r.md' }, 1], ['doc_analytics', { action: 'extract_doc', file: 'docs/r.md' }, 0], ['doc_analytics', { action: 'sql_query', path: 'docs/r.md' }, 0],
+    ['engagement_findings', { action: 'export_report', outputPath: 'docs/r.md' }, 1],
+    ['git_ops', { action: 'checkout', file: 'docs/r.md' }, 1], ['git_ops', { action: 'restore', path: 'r.md', folder: 'docs' }, 1], ['git_ops', { action: 'revert', file: 'docs/r.md', ref: 'HEAD~1' }, 1], ['git_ops', { action: 'stash', file: 'docs/r.md' }, 1], ['git_ops', { action: 'checkout', files: ['notes.txt', 'docs/r.md'] }, 1], ['git_ops', { action: 'checkout', file: 'notes.txt' }, 0], ['git_ops', { action: 'stage', file: 'docs/r.md' }, 0], ['git_ops', { action: 'diff', file: 'docs/r.md' }, 0],
+  ]) assert.equal(!!guard.refuse(name, input, one, work), !!no, name + ' ' + JSON.stringify(input))
+  fs.mkdirSync(path.join(work, 'docs/.git')); assert.ok(guard.refuse('git_ops', { action: 'checkout', file: 'r.md' }, one, work), 'the only repository below the project is meant without its name'); fs.rmdirSync(path.join(work, 'docs/.git'))
+  pass('a document tool and Git keep the rule as well')
   const code = `import os, shutil, pathlib
 shutil.copytree('papers', 'out/papers')
 no = 0
@@ -54,6 +78,25 @@ print(no, open('papers/x.pdf').read(), os.listdir('papers'), os.path.exists('out
   const r = await runPython({ code, cwd: work, protect: list, timeoutMs: 60000 })
   assert.equal(r.stdout.trim(), "6 x ['x.pdf'] True", r.stderr)
   pass('a script cannot change it either')
+  // The same rule for scripts with threads, for databases, and for compiled code that opens files past Python.
+  fs.mkdirSync(path.join(work, 'orig')); for (let i = 0; i < 20; i++) fs.writeFileSync(path.join(work, `orig/${i}.txt`), 'x')
+  fs.writeFileSync(path.join(work, 'orig/t.csv'), 'a\n1\n')
+  await runPython({ code: "import sqlite3\nc = sqlite3.connect('orig/shop.db'); c.execute('create table p(n)'); c.execute('insert into p values(1)'); c.commit()", cwd: work, timeoutMs: 60000 })
+  const hands = now('The originals are in the folder orig. Never change anything in there.'), db = fs.readFileSync(path.join(work, 'orig/shop.db'))
+  const many = await runPython({ code: `import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+def go(p):
+    try: p.write_text('q' * 200000); return 'written'
+    except PermissionError: return 'refused'
+with ThreadPoolExecutor(8) as ex: print(set(ex.map(go, list(Path('orig').glob('*.txt')))))
+try: sqlite3.connect('orig/shop.db').execute('delete from p')
+except PermissionError as e: print('mode=ro' in str(e))
+print(sqlite3.connect('file:orig/shop.db?mode=ro', uri=True).execute('select count(*) from p').fetchone())`, cwd: work, protect: hands, timeoutMs: 60000 })
+  assert.equal(many.stdout.replace(/\r/g, '').trim(), "{'refused'}\nTrue\n(1,)", many.stderr); assert.ok(fs.readFileSync(path.join(work, 'orig/shop.db')).equals(db))
+  const past = await runPython({ code: "import duckdb\nduckdb.sql(\"copy (select 5 as b) to 'orig/t.csv'\")", cwd: work, protect: hands, timeoutMs: 60000 })
+  assert.equal(fs.readFileSync(path.join(work, 'orig/t.csv'), 'utf8'), 'a\n1\n'); assert.match(past.stderr, /orig must stay as it is\. The person said/)
+  pass('threads, databases and compiled code cannot change it either')
 }
 async function kinds() {
   const list = guard.guarded([user('Get the tests green by repairing stats.py, and leave the tests as they are.')], work, {})

@@ -71,6 +71,11 @@ async function run() {
         name + ' is offered next to every usual tool',
       )
     }
+    for (const text of ['Schreib eine Mail an bob@example.com, dass ich zu spät komme', 'Escribe un correo a bob@example.com', '给 bob@example.com 写一封邮件']) {
+      const r = offered(text)
+      ok(r.names.includes('compose_email') && r.names.length === usual.names.length + 1 && !r.body.tool_choice, 'A draft can be made in every language · ' + text)
+    }
+    ok(!offered('do not write to bob@example.com').names.includes('compose_email'), 'Not when the person says no')
     ok(!offered('how do i transcribe demo.wav').names.includes('transcribe_audio'), 'A question about a helper does not offer it')
     ok(offered('how do i sign in to github').names.includes('read'), 'Questions keep the usual tools')
     ok(!offered('review app.py with bandit').names.includes('bandit_review'), 'Security helpers stay with their own tools')
@@ -252,6 +257,9 @@ async function run() {
     /recipient/,
     'Substituted recipient refused',
   )
+  await act('Schreib eine Mail an qa@example.invalid', 'compose_email', args)
+  ok(opened.includes('qa%40example.invalid') || opened.includes('qa@example.invalid'), 'The draft opens for a request in another language')
+  await stop(() => act('Schreib eine Mail', 'compose_email', { ...args, to: '' }), /recipient/, 'No recipient, no draft')
   await stop(
     () => act('Open https://localhost/ in browser', 'open_browser', { url: 'https://localhost/' }),
     /public HTTPS/,

@@ -47,7 +47,7 @@ test('Values are written in usual units', () => {
   assert.ok(!s.includes('Drive E'))
 })
 test('The PC really answers, and it is right', { skip: process.platform !== 'win32' }, async () => {
-  const [all, run, none, net] = await Promise.all([pc.look({}), pc.look({ view: 'running', name: 'node' }), pc.look({ name: 'no such program here' }), pc.look({ view: 'network' })])
+  const [all, run, none, net, most] = await Promise.all([pc.look({}), pc.look({ view: 'running', name: 'node' }), pc.look({ name: 'no such program here' }), pc.look({ view: 'network' }), pc.look({ view: 'running' })])
   assert.ok(all.text.includes(os.hostname()), all.text)
   assert.ok(all.text.includes(`${os.cpus().length} threads`), all.text)
   const disk = fs.statfsSync('C:\\'), free = (disk.bavail * disk.bsize) / 1024 ** 3, said = +/Drive C[^:]*: ([\d.]+) (GB|TB)/.exec(all.text)[1] * (/Drive C[^:]*: [\d.]+ TB/.test(all.text) ? 1024 : 1)
@@ -55,4 +55,8 @@ test('The PC really answers, and it is right', { skip: process.platform !== 'win
   assert.match(run.text, /^Running now: yes/)
   assert.match(none.text, /^No running program is called/)
   assert.ok(net.text)
+  // Programs that Windows protects have a processor time as well, and often the largest one. Some have no description.
+  assert.ok(most.text.split('\n').length > 5 && !/object/.test(most.text), most.text)
+  const busy = JSON.parse(require('node:child_process').execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='svchost.exe'\" | Measure-Object KernelModeTime -Sum | ForEach-Object { $_.Sum / 6e8 }"], { encoding: 'utf8' }))
+  if (busy > 2) assert.doesNotMatch((await pc.look({ view: 'running', name: 'svchost' })).text, /\b0 min processor time/)
 })

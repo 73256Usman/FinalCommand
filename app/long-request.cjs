@@ -13,8 +13,16 @@ const hash = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 1
 function home() {
   return path.join(process.env.DSH_HOME || path.resolve(__dirname, '..', 'data', 'harness'), 'temp', 'requests')
 }
-const limit = (capacity) => Math.max(9000, Math.floor(capacity * 0.4 * CHARS))
-const isLong = (text, capacity) => text.length > limit(capacity) && !text.startsWith(MARK)
+// Letters per token of this text. Every digit takes a token of its own, a sign of Chinese more than half of one and a Russian or Arabic letter less.
+const rate = (text) => {
+  const digits = text.match(/\d/g)?.length || 0, signs = text.match(/[[\p{L}\p{M}]--\p{Script=Latin}]/gv)?.length || 0
+  const letters = text.match(/[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Arabic}\p{Script=Hebrew}]/gu)?.length || 0
+  return Math.min(CHARS, text.length / (digits + signs * 0.6 - letters * 0.2 + (text.length - digits - signs) / 4))
+}
+const isLong = (text, capacity) => {
+  const room = Math.max(9000 / CHARS, capacity * 0.4)
+  return text.length > room && text.length > room * rate(text) && !text.startsWith(MARK)
+}
 const load = (file) => {
   try {
     return fs.readFileSync(file, 'utf8')
@@ -41,6 +49,87 @@ function lines(text) {
     return [...out, row]
   })
 }
+// The same line with other numbers is the same kind of line.
+const kindOf = (l) => l.replace(/\S+/g, (w) => (/\d/.test(w) ? '0' : w))
+// What separates the fields of a row. A comma inside a number and one before a space do not.
+const SIGNS = [/\t/g, /;/g, /\|/g, /(?<!\d),(?=\S)|,(?=[^\s\d])/g]
+const fields = (l) => SIGNS.map((sign) => l.trim().match(sign)?.length || 0)
+// The lines of a log or a table that was pasted into a message, and the question that stands beside them.
+function pasted(text) {
+  const all = String(text || '').replaceAll('\r\n', '\n').split('\n'), count = new Map()
+  // Such lines have in common how they begin, with a number or a bracket, or how many fields they have.
+  const found = all.map((l) => {
+    const start = l.trim().slice(0, 40).replace(/\d+/g, '0').replace(/\p{L}+/gu, 'a').slice(0, 6)
+    return [/[0{<[]/.test(start) && start, ...fields(l).map((n, i) => n && `${i} ${n}`)].filter(Boolean)
+  })
+  for (const k of found.flat()) count.set(k, (count.get(k) || 0) + 1)
+  const row = found.map((list) => list.some((k) => count.get(k) >= Math.max(8, all.length / 5)))
+  let from = row.indexOf(true), to = row.lastIndexOf(true) + 1
+  if (from < 0) return null
+  // The heading, and a last row with one field more. A question is none.
+  const like = (l) => !!l && SIGNS.some((sign) => l.match(sign)) && !/[?!]\s*$/.test(l)
+  while (from > 0 && like(all[from - 1])) from--
+  while (like(all[to])) to++
+  // "And these are the members from Bonn." between two tables is said to the reader.
+  const said = (i) => !row[i] && i > from && i < to - 1 && !all[i - 1].trim() && !all[i + 1].trim() && /\p{L}[^]*[.!?:]\s*$/u.test(all[i])
+  const rows = [], beside = []
+  // Its place stays empty, so that the numbers of the lines stay right.
+  for (let i = from; i < to; i++) said(i) ? (beside.push(all[i]), rows.push('')) : rows.push(all[i])
+  const full = rows.filter((l) => l.trim())
+  if (full.length < 16 || row.filter(Boolean).length < full.length / 2) return null
+  const rest = [...all.slice(0, from), ...beside, ...all.slice(to)].join('\n')
+  // "12. Call the bank" is something to do.
+  const listed = full.filter((l) => /^\s*\d+[.)]\s+\p{L}/u.test(l)).length > full.length / 2
+  // A log repeats its lines with other numbers, and the rows of a table have as many fields as the others. A chat, a contract and code do neither.
+  const most = (key) => { const n = new Map(); let top = 0; for (const l of full) { const k = key(l), c = k && (n.get(k) || 0) + 1; if (k) { n.set(k, c); top = Math.max(top, c) } } return top / full.length }
+  const log = most((l) => /\d+\D+\d+\D+\d/.test(l) && l.trim().slice(0, 40).replace(/\d+/g, '0').slice(0, 5)) > 0.6 && new Set(full.map(kindOf)).size < full.length / 2
+  const table = [0, 1, 2, 3].some((i) => most((l) => { const n = fields(l)[i]; return n > 1 && n }) > 0.8)
+  const data = (log || table) && !listed && !/\b(?:tasks?|steps?|instructions?|requirements?|do (?:all|each|every|them|these|this|the following)|aufgaben?|schritte?)\b/i.test(rest)
+  // A short list with an amount in each line is worth a script as well. Code is not.
+  return { rows, count: full.length, rest, data, listed, numbers: full.filter((l) => /\d/.test(l)).length > full.length * 0.6 }
+}
+const clip = (l, n = 400) => (l.length > n ? `${l.slice(0, n)}… (cut, this line has ${l.length} characters)` : l)
+// The lines that are like no more than two others: { number, text }, the rarest first. Whoever searches a log for "login" misses "signed in".
+// Those before "after" are shown anyway.
+function odd(rows, after = 0) {
+  const kinds = new Map()
+  rows.forEach((l, i) => { if (!l.trim()) return; const k = kindOf(l); kinds.has(k) ? kinds.get(k).push(i) : kinds.set(k, [i]) })
+  if (kinds.size > rows.length / 10) return []
+  return [...kinds.values()].filter((list) => list.length < 4).sort((a, b) => a.length - b.length).flat().filter((i) => i >= after).slice(0, 12).sort((a, b) => a - b).map((i) => ({ number: i + 1, text: clip(rows[i]) }))
+}
+// The lines of a log file, or nothing when it is no log or too large to look through in passing.
+function logLines(file) {
+  try {
+    const all = fs.statSync(file).size > 10e6 ? [] : fs.readFileSync(file, 'utf8').replace(/^\uFEFF|\r?\n$/g, '').split(/\r?\n/)
+    return pasted(all.slice(0, 2000).join('\n'))?.data ? all : []
+  } catch { return [] }
+}
+// Added to a search that found nothing. A wrong word is no proof that there is none.
+function unlike(place) {
+  let files = [place]
+  try { if (fs.statSync(place).isDirectory()) files = fs.readdirSync(place).filter((n) => /\.(?:log|txt|csv|tsv|jsonl?|ndjson)(?:\.\d+)?$/i.test(n)).slice(0, 6).map((n) => path.join(place, n)) } catch { return '' }
+  const found = files.map((f) => {
+    // How a program starts is unlike the rest as well. Those lines only fill the places that are left.
+    const all = logLines(f), late = odd(all, 60)
+    return [path.basename(f), [...late, ...odd(all).filter((l) => l.number <= 60)].slice(0, files.length > 1 ? 5 : 12).sort((a, b) => a.number - b.number)]
+  }).filter(([, rows]) => rows.length)
+  return found.length ? 'These words do not occur, but others may say the same. Some lines that are unlike the rest:\n' + found.map(([name, rows]) => `${name}\n${rows.map((r) => `Line ${r.number}: ${r.text}`).join('\n')}`).join('\n') : ''
+}
+// A log that is too large to be shown whole: its beginning, its end and lines between them that are unlike the others.
+function excerpt(file, lines) {
+  if (!pasted(lines.map((l) => l.text).join('\n'))?.data) return
+  const all = logLines(file)
+  if (!all.length) return
+  let room = 9000
+  const head = lines.slice(0, 60).filter((l) => (room -= l.text.length) > 0), shown = head.at(-1)?.number || 0, end = Math.max(shown, all.length - 8)
+  return [...head, ...odd(all, shown).filter((l) => l.number <= end), ...all.slice(end).map((text, i) => ({ number: end + i + 1, text: clip(text) }))]
+}
+// The same lines as a file, for a script.
+function keepRows(rows) {
+  const file = path.join(home(), hash(rows.join('\n')) + '-rows.txt')
+  store(file, rows.join('\n') + '\n')
+  return file
+}
 const names = (text, capacity) => {
   const id = hash(text)
   return { id, full: path.join(home(), id + '.txt'), list: path.join(home(), `${id}-list.txt`), short: path.join(home(), `${id}-${capacity}.short.txt`) }
@@ -59,16 +148,32 @@ const edge = (rows, chars, end) => {
 }
 const RULE = /^- \**(?:task|rule)\b/i
 // ask({ system, user, max }) returns the model's text.
-async function shorten(text, { capacity, ask, note = () => {} }) {
+async function shorten(text, { capacity, ask, script = false, note = () => {} }) {
   if (!isLong(text, capacity)) return text
   const file = names(text, capacity)
-  const ready = load(file.short)
-  if (ready) return ready
-  const rows = lines(text)
+  const ready = load(file.short), alone = /They stand alone in (.+?\.txt)\./.exec(ready)?.[1]
+  // The form that points to a file of rows is only of use with tools, and while that file is there.
+  if (ready && (!alone || (script && fs.existsSync(alone)))) {
+    // Files that nobody used for a month are cleared. These are still in use.
+    for (const f of [file.full, file.list, file.short, alone].filter(Boolean)) try { fs.utimesSync(f, new Date(), new Date()) } catch {}
+    return ready
+  }
+  const rows = lines(text), per = rate(text)
   store(file.full, rows.join('\n'))
-  const head = edge(rows, Math.floor(capacity * 0.05 * CHARS))
-  const tail = edge(rows, Math.floor(capacity * 0.09 * CHARS), true)
-  const size = Math.max(5000, Math.min(40000, Math.floor((capacity - 2600) * 2.7)))
+  // Lines of a log or a table say nothing when they are retold. With tools the model works on the lines themselves.
+  const own = script && pasted(text), rare = own?.data ? odd(own.rows, 15).filter((l) => l.number <= own.rows.length - 8) : []
+  if (own?.data && own.rest.length < Math.min(text.length / 5, capacity * 0.1 * per)) {
+    const short = [
+      `${MARK} It has ${text.length} characters. The complete text is in ${file.full} (${rows.length} lines).`,
+      `Most of it are ${own.count} lines of a log or a table. They stand alone in ${keepRows(own.rows)}. Search them with grep and work on them with run_python. They begin with:`,
+      ...own.rows.slice(0, 15).map((l) => clip(l, 600)), '[…]', ...own.rows.slice(-8).map((l) => clip(l, 600)), ...(rare.length ? ['', 'Some lines that are unlike the others, with their line numbers:', ...rare.map((l) => `${l.number}: ${l.text}`)] : []), '', 'The rest of the message, word for word:', own.rest.trim(),
+    ].join('\n')
+    store(file.short, short)
+    return short
+  }
+  const head = edge(rows, Math.floor(capacity * 0.05 * per))
+  const tail = edge(rows, Math.floor(capacity * 0.09 * per), true)
+  const size = Math.max(5000, Math.min(40000, Math.floor((capacity - 2600) * 0.75 * per)))
   const parts = []
   let from = 0
   while (from < rows.length) {
@@ -106,7 +211,7 @@ async function shorten(text, { capacity, ask, note = () => {} }) {
   }
   store(file.list, found.map((p) => `Lines ${p.a}-${p.b}:\n${p.items.join('\n')}`).join('\n'))
   // Tasks and rules stay. Facts give way when the list is too long: they can be searched.
-  let room = Math.floor(capacity * 0.2 * CHARS)
+  let room = Math.floor(capacity * 0.2 * per)
   const keep = new Set()
   const all = found.flatMap((p) => p.items.map((text) => ({ p, text })))
   for (const wanted of [(t) => RULE.test(t) || /^- \**changed\b/i.test(t), () => true])
@@ -127,4 +232,4 @@ async function shorten(text, { capacity, ask, note = () => {} }) {
   store(file.short, short)
   return short
 }
-module.exports = { shorten, cached, isLong, lines, MARK }
+module.exports = { shorten, cached, isLong, lines, pasted, keepRows, unlike, excerpt, MARK }

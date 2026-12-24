@@ -240,6 +240,7 @@ async function gather(home, frame, choice, capacity, signal) {
       if (!part.full)
         row.shown = `Only passages from ${part.shown} of ${data.list.length} ${kind}${data.list.length > 1 ? 's' : ''}, about ${Math.max(1, Math.round(part.share * 100))} percent of the text. "…" marks what is left out.` +
           (choice.review ? ' Say so if the answer may depend on the rest.' : ' For the rest use doc_analytics extract_doc with this readOnlyCopy and find or pages.')
+      if (data.links?.length) row.hiddenLinks = data.links.slice(0, 20)
       if (data.left) row.unread = `${data.left} pages are pictures and were not read yet.`
     } else {
       read++
@@ -350,7 +351,9 @@ function insert(body, frame, choice, data) {
         ),
       )
       .join('\n')
+    // Who the person is and how they want the answer was said there. After a summary only when the question is about it.
     const previous =
+      !frame.restored ||
       data.prior ||
       frame.replacements?.length ||
       /\b(?:before|earlier|again|compare|previous|last time|changed|updated|same as)\b/i.test(frame.question)

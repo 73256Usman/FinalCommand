@@ -12,10 +12,11 @@ async function look(ask = devices) {
   const [cuda, vulkan] = await Promise.all([ask('cuda').catch(() => []), ask('vulkan').catch(() => [])])
   return (ways = { at: Date.now(), cuda, vulkan })
 }
-// While a model is loaded, its own memory is not free. The numbers from just before that start are used.
+// While a model is loaded, its own memory is not free. The numbers from just before that start are used, or the present
+// ones when other apps were closed since.
 const machine = (state, freeRam) => {
   const h = state?.hardware
-  return h && (state.loaded ? h : { ...h, freeRam })
+  return h && ({ ...h, freeRam: state.loaded ? Math.max(h.freeRam, freeRam) : freeRam })
 }
 function models(h, options, files) {
   const no = {}
@@ -28,6 +29,8 @@ function models(h, options, files) {
       no[m.id] =
         /does not know yet/.test(e.message)
           ? 'Needs a newer engine first'
+          : /writes no text/.test(e.message)
+          ? 'It writes no text, so it cannot answer'
           : weights.resident(m) + 3000 > total
           ? `Too large for this PC (${gib(weights.resident(m))} in memory)`
           : `Needs more free memory (${gib(h.freeRam)} free now). Close some apps`

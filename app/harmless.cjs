@@ -27,6 +27,8 @@ function real(file) {
     }
   }
 }
+// What the person attached, and what they pasted when it was long, see long-request.cjs.
+const GIVEN = ['attachments', path.join('temp', 'requests')]
 // A whole drive or the folder of a person is no project. There every read is asked for.
 function project(folder) {
   if (!folder || !path.isAbsolute(folder)) return ''
@@ -42,7 +44,7 @@ function mine(file, folder) {
   if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(text.slice(whole.length))) return false
   const place = real(path.resolve(folder, whole || '.'))
   if (SECRET.test(place) || SECRET.test(text)) return false
-  return inside(place, top) || (process.env.DSH_HOME ? inside(place, real(path.join(process.env.DSH_HOME, 'attachments'))) : false)
+  return inside(place, top) || (process.env.DSH_HOME ? GIVEN.some((d) => inside(place, real(path.join(process.env.DSH_HOME, d)))) : false)
 }
 
 // ---- Tools that only read ----
@@ -140,4 +142,4 @@ const refuse = (code, args) => { if (refused.size > 500) refused.clear(); refuse
 // Which calls run without a question. The tool itself has to know it, so that the guard is on.
 const silent = new WeakSet()
 const quiet = (name, args, folder) => reads(name, args, folder) || searches(name, args) || looks(name, args, folder) || ((name === 'pwsh' || name === 'bash') && looksOnly(args?.command, folder))
-module.exports = { quiet, silent, script, refuse, mine, looksOnly, project, SECRET }
+module.exports = { quiet, silent, script, refuse, mine, looksOnly, project, SECRET, GIVEN }

@@ -21,6 +21,10 @@ class RemovedChats {
   add(ids) {
     for (const id of ids) if (ID.test(id)) this.ids.add(id)
     this.save()
+    // The engine has its saved prompts open. It finds this before it opens them the next time.
+    const prompts = path.join(path.dirname(this.home), 'cache', 'kv.old')
+    fs.mkdirSync(path.dirname(prompts), { recursive: true })
+    fs.writeFileSync(prompts, '')
     this.files()
   }
   /** True when nothing of these chats is left on the drive. */
@@ -35,7 +39,16 @@ class RemovedChats {
     for (const id of this.ids) {
       for (const f of folders) if (fs.existsSync(path.join(all, f, id))) gone(path.join(all, f, id))
       gone(path.join(this.home, 'storages', 'session_projcache', 'sessions', id + '.json'))
+      for (const at of [['undo', id], ['wish', id + '.json'], ['protect', id + '.json']]) gone(path.join(this.home, 'temp', ...at))
     }
+    // What was pinned to the chat. No window shows it any more.
+    try {
+      const { read, atomic } = require('./projects.cjs'), file = path.join(this.home, 'storages', 'project-notes.json'), notes = read(file), before = Object.keys(notes).length
+      for (const id of this.ids) for (const k of ['chat-', 'private-']) delete notes[k + id]
+      if (Object.keys(notes).length < before) atomic(file, notes)
+      const memory = path.join(path.dirname(this.home), 'memory.db')
+      if (this.ids.size && fs.existsSync(memory)) require('./memory-db.cjs').forgetChats(this.list(), memory)
+    } catch { clean = false }
     return clean
   }
   /** Before the chat program starts: the rest of the files and every mention in the lists. */

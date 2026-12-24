@@ -110,9 +110,9 @@ async function storagePanel() {
       'Storage and backup',
       '<div class="alertRows"><strong>' +
         esc((i.free / 1073741824).toFixed(1)) +
-        ' GB free</strong>' + window.updateLine(conf) + '<p>A backup saves your chats, memories and settings. Your project files are not part of it, so keep a copy of those on another drive.</p><small id="savedBackup" role="status">' +
+        ' GB free</strong>' + window.updateLine(conf) + '<p>A backup saves your chats with their files, your memories and settings. It is on this drive as well, so copy it to another drive with Open backups. Your project files are not part of it. Keep a copy of those too.</p><small id="savedBackup" role="status">' +
         (i.last ? 'Last backup: ' + esc(i.last) : 'No backup yet') +
-        '</small><small>Close FinalCommand before you unplug this drive.</small><button id="fcCheckStart">Check installation</button></div>',
+        '</small><details><summary>Bring a backup back</summary><small>1. Close FinalCommand and open its folder.<br>2. Rename the folder “data” to “data old”. If there is one already, call it “data old 2”.<br>3. Open “backups”. Copy the folder you want, its name starts with “chats-”, to where “data” was, and rename the copy to “data”.<br>4. Open FinalCommand. Everything is as it was on the day of the backup. What came later is still in “data old”.</small></details><small>Close FinalCommand before you unplug this drive.</small><button id="fcCheckStart">Check installation</button></div>',
       [
         btn('Check last backup', null, async (e) => {
           const b = e.currentTarget,
@@ -234,8 +234,7 @@ async function projectPanel(id) {
     return toast(err(e))
   }
   if (!p) return toast('Create or open a project first.')
-  let files = p.files,
-    dirty = false
+  let files = p.files
   const size = (n) => (n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB')
   const save = btn(
     'Save',
@@ -244,7 +243,6 @@ async function projectPanel(id) {
       save.disabled = true
       try {
         await api.projectSettings({ action: 'save', id: p.id, instructions: $('own').value, note: $('ownNote').value, files: files.map((f) => f.path) })
-        dirty = false
         hide()
         toast('Saved. ' + p.title + ' uses this from your next message.')
       } catch (e) {
@@ -267,7 +265,7 @@ async function projectPanel(id) {
   $('ownNote').value = p.note
   save.disabled = true
   const change = () => {
-    dirty = true
+    unsaved = true
     save.disabled = false
   }
   $('own').oninput = $('ownNote').oninput = change
@@ -399,7 +397,7 @@ function panelPrefs() {
       ) +
       field('threads', 'Processor threads', [[0, 'Auto'], 2, 4, 6, 8, 12, 16], conf.threads) +
       field('margin', 'Graphics memory to keep free (MB)', [[0, 'Auto'], 512, 768, 1024, 1536, 2048], conf.margin) +
-      field('max', 'Longest reply (tokens)', [512, 1024, 2048, 4096], conf.max) +
+      field('max', 'Longest reply (tokens)', [512, 1024, 2048, 4096, 8192, 16384], conf.max) +
       number('temp', 'Temperature', 0, 2, 0.01) +
       number('topP', 'Top P', 0.01, 1, 0.01) +
       number('topK', 'Top K', 1, 200, 1) +
@@ -465,7 +463,7 @@ function update(s) {
   window.paintProblem?.(s)
   window.modelWindows?.update(s)
   const before = state
-  state = { ...s.engine, working: s.working }
+  state = { ...s.engine, working: s.working, models: s.catalog?.length || 0 }
   conf = s.opts
   working = s.working
   root = s.work
@@ -562,12 +560,13 @@ $('status').onclick = () => {
     ['Runs on', state.loaded ? (state.backend === 'cpu' ? 'Processor' : 'Graphics card') : ''],
   ].filter((r) => r[1])
   const away = !state.loaded && /^(?:Unloaded|Idle|Sleeping)$/.test(state.phase || '')
-  api.card({ title: 'Model', rows, note: away ? 'The model loads when you write your next message.' : '', right: Math.round(innerWidth - $('status').getBoundingClientRect().right), live: !!state.loaded, actions: [
-      ...(state.loaded ? [{ id: 'unload', label: working ? 'Unload model after this reply' : 'Unload model', symbol: 'power', off: !!working, red: true }] : away ? [{ id: 'load', label: 'Load model', symbol: 'power' }] : []),
+  api.card({ title: 'Model', rows, note: state.loaded ? '' : !state.models ? 'There is no model yet. Add one to start.' : away ? 'The model loads when you write your next message.' : '', right: Math.round(innerWidth - $('status').getBoundingClientRect().right), live: !!state.loaded, actions: [
+      ...(state.loaded ? [{ id: 'unload', label: working ? 'Unload model after this reply' : 'Unload model', symbol: 'power', off: !!working, red: true }] : !state.models ? [{ id: 'models', label: 'Add a model', symbol: 'gauge' }] : away ? [{ id: 'load', label: 'Load model', symbol: 'power' }] : []),
       { id: 'device', label: 'Model and device settings', symbol: 'gear' },
     ] })
 }
 async function switchModel(what) {
+  if (what === 'load' && !state.models) return direct.models()
   try {
     if ((what === 'load') === !!state.loaded) return toast(what === 'load' ? 'The model is already loaded.' : 'The model is already unloaded.')
     await api[what]()
@@ -707,7 +706,10 @@ function mini(sym, title, fn) {
   n.setAttribute('aria-label', title)
   return n
 }
+let unsaved = false,
+  pressedBeside = false
 function modal(title, html, actions = []) {
+  unsaved = false
   $('dialog').classList.toggle('models', title === 'Local model')
   $('dialog').classList.remove('mdWide')
   $('heading').textContent = title
@@ -723,11 +725,29 @@ function hide() {
   updateOverlay()
 }
 $('close').onclick = hide
+const beside = (e) => {
+  const b = $('dialog').getBoundingClientRect()
+  return e.target === $('dialog') && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)
+}
+// Escape and a click beside the dialog happen by accident, so the first one keeps text that is not saved yet.
+function keeps() {
+  if (!unsaved) return false
+  unsaved = false
+  toast('Your changes are still here. Close again to discard them.')
+  return true
+}
+$('panel').oninput = (e) => {
+  if (e.target.matches('textarea')) unsaved = true
+}
+// Marking text may end beside the dialog. Only a click that also began there closes it.
+$('dialog').onpointerdown = (e) => {
+  pressedBeside = beside(e)
+}
 $('dialog').onclick = (e) => {
-  if (e.target === $('dialog')) {
-    let b = e.target.getBoundingClientRect()
-    if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) hide()
-  }
+  if (pressedBeside && beside(e) && !keeps()) hide()
+}
+$('dialog').oncancel = (e) => {
+  if (e.target === $('dialog') && keeps()) e.preventDefault()
 }
 
 function field(key, label, items, value) {

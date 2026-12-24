@@ -49,7 +49,7 @@ const SITES = {
 const PARTS = {
   project_search: { label: 'Project search by meaning', words: /\b(?:project (?:search|index)|index (?:this|my|the) (?:project|folder)|search by meaning)\b/i },
   pictures: { label: 'Reading pictures', words: /\b(?:vision|(?:read(?:ing)?|see(?:ing)?|look(?:ing)? at|understand(?:ing)?) (?:pictures?|images?|photos?|screenshots?)|(?:picture|image) (?:reading|support))\b/i },
-  recordings: { label: 'Writing down recordings', words: /\b(?:transcri\w+|speech|voice|recordings?|dictation)\b/i },
+  recordings: { label: 'Writing down recordings', words: /\b(?:transcri\w+|speech (?:recognition|to text|input)|voice(?: recognition| input| control)?|recordings?|dictation)\b/i },
   backup: { label: 'Backup of the chats', words: /\bback ?ups?\b/i },
 }
 const wordsOf = (id, x) => x.words || new RegExp('\\b' + id.replace(/_/g, ' ?') + '\\b', 'i')
@@ -59,34 +59,57 @@ function find(text) {
     for (const [id, x] of Object.entries(list)) if (wordsOf(id, x).test(text)) return { id, kind, ...x }
   return null
 }
-const DO = /\b(?:connect|re-?connect|link|hook (?:me |it |this )?up|set ?up|set (?:it|this|that|up|my|the)\b.{0,30}\bup|add|install|enable|turn on|activate|integrate|sign (?:me )?in(?:to)?|log (?:me )?in(?:to)?|authori[sz]e)\b/i
+const DO = /\b(?:connect|re-?connect|(?<!\b(?:an?|the|this|that) )link|hook (?:me |it |this )?up|set ?up|set (?:it|this|that|up|my|the)\b.{0,30}\bup|add|install|enable|turn on|activate|integrate|sign (?:me )?in(?:to)?|log (?:me )?in(?:to)?|authori[sz]e)\b/i
 const UNDO = /\b(?:disconnect|un-?link|remove|delete|disable|turn off|deactivate|sign (?:me )?out|log (?:me )?out)\b/i
-const ASKS = /\b(?:is|are|am i|what|which|list|show|check|status|can you|do i have)\b/i
+const ASKS = /\b(?:is|are|am i|what|which|does|list|show|check|status|can you|do i have)\b/i
+const ON = '(?:still |already |now |currently |not )*(?:connected|linked|set ?up|working|ready|active|enabled|installed|running|online|ok|on|off)\\b'
+// Only a sentence with nothing else in it asks for the list. "Which pipes are connected to the boiler?" does not.
+const LIST = /^\W*(?:(?:hey|hi|please|pls|can you|could you|show|tell|me|list|check|what(?:'?s)?|which|is|are|do i have|the|status|of|all|my|your|our|any|anything|services?|accounts?|apps?|mcp|active|installed|available)\s+)*(?:connected|connections|connectors|integrations|mcp servers?)(?:\s+(?:do|have|has|i|you|we|are|is|there|right|now|here|already|currently|at|the|moment|to|this|app|connected|active|installed|available|running|set ?up|working|please|pls|can|use|accounts?|services?|that|support|configured))*\W*$/i
 const SERVER = /\b(?:mcp|connectors?|integrations?|plug-?ins?)\b/i
 // A command that starts a server on this computer, as people paste it.
 const COMMAND = /(?:^|[\s"'`])((?:npx|uvx|node|python|py|docker run|deno|bunx)(?:\.exe)?\s[^\n"'`]{2,300})/i
+const KIND = '(?:account|connection|connector|integration|plug-?in|mcp(?: server)?)'
+const SERVICE = Object.entries({ ...CONNECTORS, ...SITES }).map(([id, x]) => wordsOf(id, x).source).join('|')
+// An order begins the message, or follows one short sentence of the person about themselves. "What happens if I disconnect Notion?" is a question.
+const START = "^\\W*(?:(?:i|we|my|our)\\b[^.!?,;\\n]{0,80}[.!,;]\\s+)?(?:(?:hey|hi|hello|yes|yeah|sure|ok(?:ay)?|great|thanks|thank you|so|now|then|and|also|first|just|please|pls|(?:can|could|would|will) (?:you|u)|go ahead and|help me|let['’]?s|i(?:['’]?d like| would like| want| need)(?: you)? to)[\\s,.!:;-]+)*"
+// Beside the name, a question about a connection holds no other words than these.
+const KNOWN = /^(?:is|are|am|do|does|have|why|which|what|check|show|see|tell|me|if|whether|i|we|you|it|my|our|your|the|account|status|of|to|with|into|in|on|off|and|please|pls|not|still|already|now|currently|yet|right|signed|logged|connected|linked|set|up|setup|works?|working|ready|active|enabled|installed|running|online|ok)$/i
+// What a sentence wants of a service or a part of the app. An unknown word may be what is really meant, as in "remove the
+// Stripe payments", "add Slack to the list" or "connect Notion to my website", so the model answers then.
+function asked(s, thing) {
+  const name = `(?:${wordsOf(thing.id, thing).source}|git ?hub)`, part = thing.kind === 'part', backup = thing.id === 'backup'
+  // These are only said of a connection, so more may follow. "Remove", "add" and "set up" are said of rows and programs as well.
+  const sure = /\b(?:(?:re-?|dis)?connect|un-?link|link my(?!.*\b(?:in|on|to) (?:the|my|an?)\b)|hook me up|(?:sign|log) (?:me )?(?:in(?:to)?|out)|connector|mcp)\b/i.test(s)
+  const [on, off, before, after] = part
+    ? ['set ?up|install|enable|turn on|activate', 'disable|turn off|deactivate', `the|my|our|your|automatic|nightly|daily|weekly|local${backup ? '|an?' : ''}`,
+      `support|feature|function|mode|(?:of|for|in|on) (?:(?:the|my|this|all|our) )*(?:${backup ? 'chats?|conversations?' : 'chat|app|project|folder|workspace|recordings?'})`]
+    : [DO.source + '|get(?=.* set ?up\\b)', UNDO.source, `my|our|new|old|other|second|work|private|personal|business|access|${KIND}|(?:the|an?)(?=.* ${KIND}\\b)|${sure ? 'to|into|of|from|with|for' : '(?<=(?:access|connection) )to'}`,
+      `${KIND}|access|log-?in|sign-?in|set ?up|as an? ${KIND}|(?:to|from|in) (?:(?:the|my|your) )?(?:accounts|connections|connectors|settings|finalcommand)${sure ? '|workspace|(?:to|from|in|with) (?:you|here|this (?:app|chat))' : ''}`]
+  const more = sure ? `|\\s*[.;!?]|(?:,|\\s+and)(?!\\s+(?:(?:and|my|the|our)\\s+)*(?:${SERVICE})\\s+\\w)|\\s+(?:so|because|then|here|again|first|too|it|i)\\b` : ''
+  const order = (verb, end) => new RegExp(`${START}(?:${verb})(?:\\s+(?:${before}))*\\s+${name}(?:[\\s,]+(?:${after}|now|please|pls|thanks|thank you|for (?:me|now)))*(?:\\W*$${end}${more})`, 'i').test(s)
+  // A person gives a reason, as in "remove Notion, I don't need it any more". "Remove Stripe because it is listed twice" is about a table.
+  if (order(off, '|[\\s,]+(?:(?:because|since|as)\\s+)?i\\b|(?<=connection)[\\s,]+it\\b')) return { op: 'disconnect', ...thing }
+  if (order(on, '')) return { op: 'connect', ...thing }
+  const rest = s.replace(new RegExp(START, 'i'), '').replace(new RegExp(`${name}(?:\\s+(?:${KIND}|support|feature|function|mode)\\b)?|\\bto (?:this app|finalcommand)\\b`, 'gi'), ' ')
+  const state = part ? new RegExp(`${name}.*\\b(?:works?|working|enabled|installed|set ?up|(?:on|off)\\W*$)`, 'i').test(s)
+    : /\b(?:connected|linked|set ?up|(?:signed|logged) in)\b/i.test(rest) || (new RegExp(`${name}\\s+${KIND}\\b`, 'i').test(s) && /\b(?:check|status|works?|working|ready|active|enabled|installed|running|online|ok)\b/i.test(rest))
+  return state && /^(?:is|are|am|do|does|why|which|what|check|show|see|tell)\b/i.test(rest) && rest.match(/[\p{L}\p{N}'’-]+/gu).every((w) => KNOWN.test(w)) ? { op: 'status', ...thing } : null
+}
 // What a request wants set up. Ordinary work, code and questions of how something is done stay out of it.
 function wants(text) {
   const s = String(text || '')
   if (s.length > 700 || /\b(?:how (?:do|can|would|should|does)|explain|write (?:a |me )?(?:program|script|guide|code|function|class)|implement|tutorial)\b/i.test(s)) return null
-  // A part of a file or a program that only carries the name of a service.
-  const other = new RegExp(`(?:${Object.entries({ ...CONNECTORS, ...SITES }).map(([id, x]) => wordsOf(id, x).source).join('|')}|back ?ups?)\\s+(?:\\w+\\s+)?(?:columns?|rows?|files?|pages?|buttons?|logos?|icons?|documents?|plans?|apps?|data|exports?|reports?|sections?|fields?|keys?|code|api|sdk|library|package|links?|threads?|posts?|messages?)\\b`, 'i')
-  if (other.test(s) && !SERVER.test(s) && !/\baccounts?\b/i.test(s)) return null
-  const thing = find(s), url = /https?:\/\/[^\s"'`<>)\]]+/i.exec(s)?.[0]?.replace(/[.,;:!?]+$/, '')
+  // A text to write may hold any order, and an account that is to be deleted is not a connection.
+  if (/^\W*(?:(?:hey|hi|please|pls|can you|could you)\s+)*(?:write|draft|compose|reply|answer|translate|rewrite|proofread|summari[sz]e|correct|fix)\b|\bdelete\b[^.!?]*\baccounts?\b/i.test(s)) return null
+  if (LIST.test(s)) return { op: 'list' }
+  const thing = find(s), url = /https?:\/\/[^\s"'`<>)\]]+/i.exec(s)?.[0]?.replace(/[.,;:!?]+$/, ''), server = SERVER.test(s)
   const op = UNDO.test(s) ? 'disconnect' : DO.test(s) ? 'connect' : ASKS.test(s) ? 'status' : ''
   if (!op) return null
-  const server = SERVER.test(s)
-  // "When is high tide? Use the connector" is work for a connector and not about setting one up.
-  if (!url && !DO.test(s) && !UNDO.test(s) && /\b(?:use|using|with|via|through|from|in|on)\s+(?:(?:the|my|our|that|this|a)\s+)?(?:[\w-]+\s+){0,2}(?:mcp|connectors?|integrations?|plug-?ins?)\b/i.test(s)) return null
   const command = server && op === 'connect' ? COMMAND.exec(s)?.[1].trim() : undefined
   if (server && (url || command)) return { op, id: nameFor(url, command), kind: 'connector', url: command ? undefined : url, command }
-  const whole = /\b(?:connections?|connected|accounts?|set ?up)\b/i.test(s)
-  if (thing?.kind === 'part') return new RegExp(`(?:${DO.source}|${UNDO.source})[^.!?\\n]{0,40}(?:${thing.words.source})|(?:${thing.words.source})[^.!?\\n]{0,25}\\b(?:on|off|working|ready|enabled|set ?up)\\b`, 'i').test(s) ? { op, ...thing } : null
-  // "Add the numbers from my Notion export" names a service but asks for something else.
-  if (thing && (whole || server || new RegExp(`(?:${DO.source}|${UNDO.source})(?:\\s+(?:to|into|of|from|with|my|the|our|a|an|new))*\\s+(?:${wordsOf(thing.id, thing).source}|git ?hub)`, 'i').test(s))) return { op, ...thing }
+  if (thing) return asked(s, thing)
   // A connector that the person added under its own name.
-  if (server && !thing && /\bconnectors?\b|\bmcp server\b/i.test(s) && (op === 'disconnect' || /^\W*(?:is|does)\b/i.test(s))) return { op, kind: 'connector', named: true }
-  if ((server || whole) && op === 'status' && /\b(?:connect|connected|connections?|connectors?|integrations?|mcp)\b/i.test(s)) return { op: 'list' }
+  if (server && new RegExp(op === 'disconnect' ? `${UNDO.source}(?:\\s+[\\w-]+){0,5}?\\s+(?:connectors?|mcp servers?)\\b(?!\\s+(?:from|in|on|of|at|for|to|between|and|with|that|which)\\b(?!\\s+(?:the |this |my )?(?:app|pc|computer)\\b))` : `^\\W*(?:is|does)\\b.*\\b(?:connector|mcp server)\\s+(?:${ON}|work\\b)\\W*$`, 'i').test(s)) return { op: op === 'disconnect' ? op : 'status', kind: 'connector', named: true }
   return null
 }
 // A request to set something up starts with the list of what can be set up. An address in it is not a page to read.
@@ -139,7 +162,7 @@ async function desktop(args, { i, services, ask, github }) {
   if (thing.kind === 'part') return part(thing, op, services, args.sid)
   if (op === 'connect' && thing.command) await ask('Start this program as a connector?', thing.command + '\n\nIt runs on this PC with your permissions each time FinalCommand starts.', 'Add connector')
   else if (op === 'connect' && (thing.guessed || i.fileAccess !== 'full')) await ask('Add this connector?', `${thing.label || thing.id}\n${thing.url}\n\nIts tools get what the model sends them.`, 'Add connector')
-  else if (op === 'disconnect' && i.fileAccess !== 'full') await ask('Remove this connector?', String(thing.label || thing.id), 'Remove')
+  else if (op === 'disconnect') await ask('Remove this connector?', String(thing.label || thing.id), 'Remove')
   return { connector: { op, name: thing.id, label: thing.label || thing.id, url: thing.url, command: thing.command } }
 }
 async function part(thing, op, services, sid) {
@@ -154,9 +177,9 @@ async function part(thing, op, services, sid) {
   if (!p) return { report: 'Project search needs a project. Choose one first.' }
   const lib = require('./project-sources.cjs')
   if (op === 'disconnect') return { report: 'Turn project search off in Tools, Project search. Nothing was changed.' }
-  if (op === 'connect') await lib.run(services.home, p, { mode: 'build' })
+  if (op === 'connect') for (const mode of ['search', 'enable']) await lib.run(services.home, p, { mode })
   const s = lib.state(services.home, p)
-  return { report: s.enabled ? `Project search is ready for "${p.title}".` : `Project search is not set up for "${p.title}".` }
+  return { report: s.auto ? `Project search is ready for "${p.title}".` : `Project search is not set up for "${p.title}".` }
 }
 async function report(services) {
   const git = (await services.account().catch(() => null))?.state || 'unknown'

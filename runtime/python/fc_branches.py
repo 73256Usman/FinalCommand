@@ -8,6 +8,7 @@ _TOOL, _MOST = 3, 5000
 _seen = {}
 # A list of problems is meant to stay empty.
 _FINE = re.compile(r"err|miss|problem|issue|invalid|bad|wrong|dup|skip|fail|warn|unmatch|mismatch|conflict|unknown|leftover|remain|gap|broken|differ|orphan|reject|lost|over|exceed|violat", re.I)
+_MAYBE = "If the data really has none, the result is right. Otherwise correct the condition."
 _MUTATE = {"append", "add", "extend", "update", "write", "writerow", "insert", "setdefault", "appendleft"}
 
 
@@ -107,7 +108,7 @@ def report(source, scope):
                         for test, body in chain:
                             said += f" (reached only when {text(test)}, which was true in {_times(body)})"
                         shown = _shown([n.test, *(t for t, _ in chain)], scope)
-                        out.append(said + (". Last values: " + "; ".join(shown) if shown else "") + ". Compare them with the real data and correct the condition.")
+                        out.append(said + (". Last values: " + "; ".join(shown) if shown else "") + ". Compare them with the real data. " + _MAYBE)
                 visit(ast.Module(n.body, []), [*chain, (n.test, n.body[0].lineno)], looped)
                 visit(ast.Module(n.orelse, []), chain, looped)
                 continue
@@ -142,11 +143,11 @@ def _chosen(n, scope, text, out, told):
             short.maxstring, short.maxdict, short.maxlist, short.maxtuple = 90, 8, 6, 8
             first = next(iter(rows.items() if isinstance(rows, dict) else rows))
             told.add(name)
-            out.append(f"{name} stayed empty: none of the {len(rows)} entries of {g.iter.id} passed: if {' if '.join(text(i) for i in g.ifs)}. The first entry is {short.repr(first)}. Compare it and correct the condition.")
+            out.append(f"{name} stayed empty: none of the {len(rows)} entries of {g.iter.id} passed: if {' if '.join(text(i) for i in g.ifs)}. The first entry is {short.repr(first)}. Compare it with the condition. {_MAYBE}")
     elif type(value).__name__ == "DataFrame" and len(value) == 0 and isinstance(v, ast.Subscript) and isinstance(v.value, ast.Name):
         rows = scope.get(v.value.id)
         if type(rows).__name__ == "DataFrame" and len(rows):
             told.add(name)
             used = [c for c in rows.columns if isinstance(c, str) and c in text(n)][:4]
             some = "; ".join(f"{c}: {', '.join(map(str, list(rows[c].unique()[:4])))}" for c in used)
-            out.append(f"{name} has no rows: none of the {len(rows)} rows of {v.value.id} passed: {text(v.slice)}." + (f" Real values are {some[:300]}." if some else "") + " Compare them and correct the condition.")
+            out.append(f"{name} has no rows: none of the {len(rows)} rows of {v.value.id} passed: {text(v.slice)}." + (f" Real values are {some[:300]}." if some else "") + " Compare them with the condition. " + _MAYBE)

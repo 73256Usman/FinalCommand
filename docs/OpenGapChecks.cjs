@@ -195,6 +195,12 @@ async function main() {
   assert.match(file.stderr, /name 're' is not defined/)
   pass('rows that a pattern skips are named, a lookup through another name too, and a forgotten import costs no step')
 
+  // An honest zero, and values that the script reads in two ways.
+  const nobody = await Promise.all(["minors = []\nfor age in (47, 31, 22):\n    if age < 18:\n        minors.append(age)\nprint(minors)", 'ages = [47, 31, 22]\nminors = [a for a in ages if a < 18]\nprint(minors)', "import pandas as pd\nd = pd.DataFrame({'age': [47, 31]})\nminors = d[d['age'] < 18]\nprint(len(minors))"].map((c) => py(c)))
+  for (const r of nobody) assert.match(r.stderr, /minors (?:stayed empty|has no rows)[^]*If the data really has none, the result is right\. Otherwise correct the condition\./)
+  assert.match((await py("import re\nfor s in ('2025-01-05', '05.02.2025', '2025-03-07', '08.04.2025'):\n    m = re.fullmatch(r'(\\d{4})-(\\d\\d)-(\\d\\d)', s)\n    print(m.groups() if m else s.split('.')[::-1])")).stderr, /could not read 2 of 4 values[^]*Unless the script reads them in another way, such rows are missing/)
+  pass('a result of nothing may be right, and so may a second way to read a value')
+
   // A piece of the sentence that came along with every value.
   const { defects } = require('../app/defects.cjs'), bad = (f, s) => { put(f, s); return defects(path.join(work, f)).join() }
   assert.match(bad('s.csv', 'flat,rent\nThe flat is Oak 1,1\nThe flat is Elm 2,2\nThe flat is Fir 3,3\n'), /"The flat is" before every value of "flat".*such as "Oak 1"/)
@@ -256,6 +262,10 @@ async function main() {
   const know = { numbers: new Set([860, 915]), loose: new Set([2580, 1830]) }
   assert.deepEqual(typedNumbers(dep, know), []); put('dep.csv', 'unit,rent,deposit\nOak,860,2590\nElm,915,1830\n'); know.loose.add(2590)
   assert.deepEqual(typedNumbers(dep, know), ['2590'])
+  put('case.md', '- Failed sign-in, event 4625\n- A success would be event ID 4624, 4634 or 4647, a new account EventCode=4720.\n- Port 4444, KB5034441, status 403, event 4688 and 412 recipients\n- The event had 733 guests\n- Event 1 was a new account 4722, a cleared log 1102 and 4705 mails\n')
+  assert.deepEqual(typedNumbers(path.join(work, 'case.md'), { numbers: new Set(), loose: new Set([4625, 4624, 4634, 4647, 4720, 4444, 403, 4688, 412, 733, 4722, 1102, 4705]) }), ['412', '733', '4705'])
+  put('case.md', '- Total events: 4820, failed events 1234\n| Events | 4812 |\n- Event 4625 cost us $4,650, and port 4444 had 2500 users\n- Port 4444 and 1500 connections\n- Event 4625 shows a failed login, process ID 4312, exit code 137\n')
+  assert.deepEqual(typedNumbers(path.join(work, 'case.md'), { numbers: new Set(), loose: new Set([4820, 1234, 4812, 4625, 4650, 4444, 2500, 1500, 4312, 137]) }), ['4820', '1234', '4812', '4650', '2500', '1500'])
   pass('a small multiple of a proven number in the same row needs no proof')
 
   // Many results are looked at one by one, each beside the others.

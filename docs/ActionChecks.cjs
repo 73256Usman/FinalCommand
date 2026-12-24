@@ -102,7 +102,7 @@ test('Helper tools only show once there is a helper, and a table is calculated b
   const names = (b) => b.tools.map((t) => t.function.name)
   const plain = { messages: [{ role: 'user', content: 'text Bo that I am late' }], tools: tools() }
   route(plain, 'work', '', guard.turn())
-  assert.ok(!names(plain).includes('send_message') && names(plain).includes('subagent'))
+  assert.ok(!names(plain).includes('send_message') && !names(plain).includes('subagent'), 'A helper would get no tools, so none is offered')
   const call = (id, name, args, said) => [{ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: id, content: said }]
   const helped = { messages: [{ role: 'user', content: 'split this over two helpers' }, ...call('a', 'subagent', { prompt: 'x' }, 'started h1')], tools: tools() }
   route(helped, 'work', '', guard.turn())

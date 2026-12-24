@@ -76,9 +76,16 @@ def table(p):
             max_col=min(50, sheet.max_column or 50), values_only=True
         )
     else:
-        stream = p.open("r", encoding="utf-8-sig", newline="")
+        # Excel saves with semicolons in many countries, and often in the letters of Windows.
+        raw = p.read_bytes()
+        try:
+            text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp1252", "replace")
+        first = text.partition("\n")[0]
         source = csv.reader(
-            stream, delimiter="\t" if p.suffix.lower() == ".tsv" else ","
+            io.StringIO(text, newline=""),
+            delimiter="\t" if p.suffix.lower() == ".tsv" else ";" if first.count(";") > first.count(",") else ",",
         )
     rows = []
     count = 0
@@ -128,8 +135,6 @@ def table(p):
     }
     if sheet is not None:
         book.close()
-    else:
-        stream.close()
     return report
 
 

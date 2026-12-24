@@ -64,6 +64,56 @@ def _instead(name):
     return f"  {name} is not installed here and cannot be added from a script. Use another installed module or plain Python."
 
 
+# Programs that a script starts write into the same list as the script. Only the script itself reports at its end.
+_NOTED = os.environ.get("FC_CHANGES") and os.environ["FC_CHANGES"] + ".noted"
+_CHILD = os.environ.get("FC_CHILD") == "1"
+
+
+def _line(path, row):
+    """Windows keeps every line of several processes only when the file is open for nothing but adding."""
+    import json
+
+    data = (json.dumps(row) + "\n").encode()
+    if sys.platform != "win32":
+        with open(path, "ab") as f:
+            f.write(data)
+        return
+    import _winapi
+    import time
+
+    for left in range(200, -1, -1):
+        try:
+            handle = _winapi.CreateFile(path, 4, 3, 0, 4, 0, 0)
+            break
+        except OSError as error:
+            # Only a file that another program holds at this moment is worth waiting for.
+            if error.winerror != 32 or not left:
+                raise
+            time.sleep(0.01)
+    try:
+        _winapi.WriteFile(handle, data)
+    finally:
+        _winapi.CloseHandle(handle)
+
+
+def _flush():
+    """A file that the script never closed still lacks its last lines when the app looks at it."""
+    import gc
+    import io
+
+    if not _WROTE:
+        return
+    files = [x for x in gc.get_objects() if issubclass(type(x), (io.TextIOWrapper, io.BufferedWriter, io.BufferedRandom))]
+    # The text goes into the buffer first, and the buffer then goes to the disk.
+    for item in sorted(files, key=lambda x: not issubclass(type(x), io.TextIOWrapper)):
+        try:
+            # A pipe has a number for a name. Its reader may be gone, and then this would wait for ever.
+            if not item.closed and item.writable() and isinstance(item.name, (str, bytes, os.PathLike)):
+                item.flush()
+        except Exception:
+            pass
+
+
 def _show_values():
     """When a script of the model crashes, show what the names on that line held."""
     if os.environ.get("FC_SHOW_VALUES") != "1":
@@ -79,7 +129,7 @@ def _show_values():
         def nothing():
             import fc_joins
 
-            said = fc_marks.report() + seen.missed() + seen.swallowed() + seen.same_place() + seen.uneven() + seen.skipped() + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
+            said = fc_marks.report() + seen.missed() + seen.swallowed() + seen.same_place() + seen.uneven() + seen.skipped() + _COUNTED[:1] + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
             if told[0]:
                 import fc_loops
 
@@ -87,7 +137,7 @@ def _show_values():
             if told[0].count("\n") > 2:
                 import fc_typed
 
-                said += fc_typed.report(told[0], list(_WROTE))
+                said += fc_typed.report(told[0], list(_WROTE), list(_READ))
             if _WROTE and not any(x.startswith("Wrong total") for x in said):
                 import fc_totals
 
@@ -116,6 +166,12 @@ def _show_values():
         pass
 
     def hook(kind, error, trace):
+        if _NOTED and not _CHILD:
+            try:
+                # A script that ends with sys.exit(1) has finished, one that ends here has not.
+                _line(_NOTED, ["", "crashed"])
+            except Exception:
+                pass
         default(kind, error, trace)
         try:
             import linecache
@@ -176,6 +232,7 @@ def _show_values():
 
 _WROTE = {}
 _READ = {}
+_COUNTED = []
 
 
 def _whole_lines():
@@ -186,8 +243,34 @@ def _whole_lines():
     if not re_run(sys.argv[0] if sys.argv else ""):
         return
     import _csv
+    import re
 
     plain = _csv.reader
+    with open(sys.argv[0], encoding="utf-8-sig", errors="replace") as f:
+        script = f.read()
+    # Only a script that counts records and speaks of lines can take one for the other.
+    counts = "enumerate(" in script and ".line_num" not in script and re.search(r"(?i)\bline(?:s?\b|_?n)", script)
+
+    class Rows:
+        """csv.reader, and whether the number of a record is still the number of its line."""
+
+        def __init__(self, rows, name):
+            self._rows, self._name, self._count = rows, name, 0
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            at, row = self._rows.line_num, next(self._rows)
+            # DictReader passes over empty lines, so they are not counted there.
+            if row or "DictReader" not in script:
+                if at > self._count and not _COUNTED:
+                    _COUNTED.append(f"Counting records does not give the line here: record {self._count + 1} of {self._name} begins in line {at + 1}, because a record before it runs over several lines or an empty line stands there. If the script gives line numbers, they are wrong from there on. Take them from the reader: reader.line_num + 1, read before the next record is taken, is the line where that record begins.")
+                self._count += 1
+            return row
+
+        def __getattr__(self, name):
+            return getattr(self._rows, name)
 
     def words(data):
         try:
@@ -209,7 +292,11 @@ def _whole_lines():
             source = io.StringIO(source, newline="")
         elif isinstance(source, (list, tuple)) and source and isinstance(source[0], bytes):
             source = [words(x) if isinstance(x, bytes) else x for x in source]
-        return plain(source, *rest, **more)
+        rows = plain(source, *rest, **more)
+        # csv.DictReader stands between the script and this call.
+        if counts and "__main__" in (sys._getframe(1).f_globals.get("__name__"), sys._getframe(2).f_globals.get("__name__") if sys._getframe(1).f_back else ""):
+            return Rows(rows, os.path.basename(str(getattr(source, "name", "") or "the table")))
+        return rows
 
     _csv.reader = reader
 
@@ -234,6 +321,7 @@ def _keep_files():
     import json
     import shutil
     import stat
+    import threading
     import time
     import uuid
 
@@ -263,11 +351,13 @@ def _keep_files():
                 if x.get("kind") and (os.path.basename(low) not in x["names"] or copying()):
                     continue
                 if (low == top or low.startswith(top + os.sep)) and not (x.get("fresh") and not os.path.lexists(path)) and "__pycache__" not in low:
-                    raise PermissionError(errno.EACCES, f'{x["name"]} must stay as it is. The person said: "{x["said"]}" Nothing in it was changed. ' + ("The same goes for its copies. Change the other files so that they fit to it." if x.get("kind") else "Copy what you need to the folder for the results first and change the copy there."))
+                    raise PermissionError(errno.EACCES, f'{x["name"]} must stay as it is. The person said: "{x["said"]}" Nothing in it was changed. ' + ("The same goes for its copies. Change the other files so that they fit to it." if x.get("kind") else "Copy what you need to the folder for the results first and change the copy there. If the person wants it changed after all, they can write \"change " + x["name"].replace("The ", "the ") + "\".") + (f" To read it, use sqlite3.connect({'file:' + path.replace(os.sep, '/') + '?mode=ro'!r}, uri=True)." if event == "sqlite3.connect" else ""))
 
     temp = os.path.normcase(os.environ.get("TEMP") or keep)
     skip = {"node_modules", ".git", "__pycache__", ".venv"}
-    state = {"busy": False, "count": 0, "made": set(), "first": _WROTE, "moves": [], "copies": {}}
+    state = {"count": 0, "bytes": 0, "told": set(), "made": set(), "first": _WROTE, "copies": {}, "moved": {}}
+    # Each thread has its own mark, or the changes of all others would pass unseen while one of them copies a file.
+    own, one = threading.local(), threading.Lock()
 
     cache = os.path.normcase(os.path.dirname(os.environ.get("MPLCONFIGDIR") or "") or temp)
 
@@ -277,16 +367,108 @@ def _keep_files():
     def note(name):
         if isinstance(name, (str, bytes, os.PathLike)) and len(state["first"]) < 5000:
             path = os.path.abspath(os.fsdecode(name))
-            if not ours(os.path.normcase(path)):
-                state["first"].setdefault(path, os.path.lexists(path))
+            if not ours(os.path.normcase(path)) and path not in state["first"]:
+                state["first"][path] = os.path.lexists(path)
+                tell([path, state["first"][path]])
+
+    def tell(row):
+        # At once, because a script that is stopped never gets to its end.
+        try:
+            if _NOTED:
+                _line(_NOTED, row)
+        except OSError:
+            pass
+
+    def origin(path):
+        """Where a file lay before the script moved it, alone or with its folder."""
+        top = path
+        while state["moved"] and top != os.path.dirname(top):
+            number, was = state["moved"].get(os.path.normcase(top), (0, ""))
+            # A move can fail after it was announced. The number tells whether it is the same file.
+            if was and os.stat(top).st_ino == number:
+                return was + path[len(top):]
+            top = os.path.dirname(top)
+        return path
+
+    def duplicate(path, copy):
+        """Rows of a database can still stand in the -wal file beside it. They belong to the copy."""
+        if os.path.exists(path + "-wal") and os.path.getsize(path + "-wal"):
+            import pathlib
+            import sqlite3
+
+            try:
+                old, new = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=1), sqlite3.connect(copy)
+                try:
+                    # A database that another program keeps for itself fails here. The backup would wait for ever.
+                    old.execute("select count(*) from sqlite_master")
+                    return old.backup(new)
+                finally:
+                    old.close()
+                    new.close()
+            except sqlite3.Error:
+                pass
+        shutil.copyfile(path, copy)
+
+    def database(name):
+        """The file that sqlite3 opens for more than reading. It does that by itself, so no other event tells of it."""
+        name = os.fsdecode(name) if isinstance(name, (str, bytes, os.PathLike)) else ""
+        if name.startswith("file:"):
+            import nturl2path
+            import re
+
+            name, _, more = name[5:].partition("?")
+            if re.search(r"mode=(?:ro|memory)\b|immutable=1", more):
+                return ""
+            name = nturl2path.url2pathname(name) if sys.platform == "win32" else name
+        return "" if name == ":memory:" else name
+
+    def beside(path):
+        """A mark of the rows that still stand in the -wal file, or nothing."""
+        import hashlib
+
+        try:
+            with open(path + "-wal", "rb") as f:
+                return hashlib.file_digest(f, "sha1").hexdigest() if os.path.getsize(path + "-wal") else ""
+        except OSError:
+            return ""
+
+    def only_read(path, copy, mark):
+        """A database is copied when it is opened. When nothing was written to it, that is no change."""
+        import filecmp
+
+        try:
+            with open(path, "rb") as f:
+                if f.read(15) != b"SQLite format 3":
+                    return False
+            if os.path.exists(path + "-wal") and os.path.getsize(path + "-wal"):
+                if not mark or beside(path) != mark:
+                    return False
+            elif not filecmp.cmp(path, copy, shallow=False):
+                return False
+            if state["copies"].get(os.path.normcase(path)) == copy:
+                os.unlink(copy)
+            return True
+        except OSError:
+            return False
 
     def report():
-        state["busy"] = True
+        own.busy = True
+        if not os.path.exists(_NOTED):
+            return
+        first, moves, copies = {}, [], {}
+        with open(_NOTED, encoding="utf-8") as f:
+            for name, was, *copy in map(json.loads, f):
+                if name and isinstance(was, str):
+                    moves.append((name, was))
+                elif name:
+                    first.setdefault(name, was)
+                    if copy:
+                        copies.setdefault(name, copy)
         here = os.getcwd()
         moved = {}
         # Its own working time counts. On a busy disk the clock alone would cut these facts away.
         looked, end, latest = 0, time.process_time() + 3, time.time() + 12
-        for old, new in state["moves"]:
+        for old, new in moves:
             # Files that are moved twice in a row count once.
             moved[new] = moved.pop(old, old)
         rows = []
@@ -302,18 +484,18 @@ def _keep_files():
         try:
             import fc_files
 
-            real = fc_files.mend_all([p for p in state["first"] if os.path.isfile(p)])
+            real = fc_files.mend_all([p for p in first if os.path.isfile(p)])
         except Exception:
             pass
         for new, old in moved.items():
             if os.path.lexists(new) and old != new:
-                rows.append(f"moved {short(old)} to {short(new)}")
-        for path, before in state["first"].items():
+                rows.append([new, f"moved {short(old)} to {short(new)}"])
+        for path, before in first.items():
             now = os.path.lexists(path)
             if path in moved or (not now and path in moved.values()) or (not before and not now):
                 continue
             word = "deleted" if not now else "changed" if before else "created folder" if os.path.isdir(path) else "created"
-            if word == "changed" and os.path.isdir(path):
+            if word == "changed" and (os.path.isdir(path) or path in copies and only_read(path, *copies[path])):
                 continue
             inside = ""
             if now and path.lower().endswith(".zip"):
@@ -329,14 +511,20 @@ def _keep_files():
                 try:
                     import fc_seen
 
-                    before_it = state["copies"].get(os.path.normcase(path)) if path.lower().endswith((".xlsx", ".xlsm")) else None
+                    before_it = copies.get(path, [None])[0] if path.lower().endswith((".xlsx", ".xlsm")) else None
                     inside = (fc_seen.lost(before_it, path) if before_it else "") + fc_seen.inside(path)
                     looked += bool(inside)
                 except Exception:
                     pass
-            rows.append(f"{word} {short(path)}" + (f" ({real[path]})" if path in real else "") + inside)
+            rows.append([path, f"{word} {short(path)}" + (f" ({real[path]})" if path in real else "") + inside])
         with open(os.environ["FC_CHANGES"], "w", encoding="utf-8") as f:
-            json.dump(rows[:40] + ([f"and {len(rows) - 40} more"] if len(rows) > 40 else []), f)
+            json.dump(rows, f)
+
+    def once(about, text):
+        """Said once, because silence would mean that there is a way back."""
+        if about not in state["told"] and sys.stderr:
+            state["told"].add(about)
+            print(text, file=sys.stderr)
 
     def save(name):
         if not isinstance(name, (str, bytes, os.PathLike)):
@@ -350,21 +538,33 @@ def _keep_files():
         except OSError:
             state["made"].add(low)  # New in this script, so there is nothing to bring back.
             return
-        if not stat.S_ISREG(info.st_mode) or info.st_size > 500 << 20 or state["count"] >= 2000:
+        if not stat.S_ISREG(info.st_mode):
             return
+        if info.st_size > 500 << 20:
+            return once("large", f"No copy was kept of {os.path.basename(path)}, because it is larger than 500 MB. This change cannot be undone, and the same goes for other files of that size. Tell the person.")
+        if state["count"] >= 2000:
+            return once("many", "Copies were kept of the first 2000 files only. The change to all others cannot be undone. Tell the person.")
         os.makedirs(keep, exist_ok=True)
         copy = os.path.join(keep, uuid.uuid4().hex + ".bak")
-        shutil.copyfile(path, copy)
-        entry = {"id": uuid.uuid4().hex[:12], "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z", "tool": "script", "file": path, "existed": True, "backupFile": copy, "cwd": os.getcwd()}
-        with open(os.path.join(keep, "list.jsonl"), "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry) + "\n")
+        mark = beside(path)
+        duplicate(path, copy)
+        entry = {"id": uuid.uuid4().hex[:12], "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z", "tool": "script", "file": path, "existed": True, "backupFile": copy, "cwd": os.getcwd(), "chat": os.environ.get("FC_CHAT", "")}
+        _line(os.path.join(keep, "list.jsonl"), entry)
+        tell([origin(path), True, copy, mark])
         state["count"] += 1
+        state["bytes"] += info.st_size
+        if state["bytes"] > 100 << 20:
+            once("space", f"Copies of these files are kept for 7 days, so that the change can be undone. Their space on the drive is free only after that. They are in {keep}. Tell the person.")
         state["made"].add(low)
         state["copies"][low] = copy
 
     def hook(event, args):
-        if event not in ("os.remove", "os.rename", "open", "os.mkdir", "os.rmdir", "_winapi.CopyFile2") or state["busy"]:
+        if event not in ("os.remove", "os.rename", "open", "os.mkdir", "os.rmdir", "_winapi.CopyFile2", "sqlite3.connect") or getattr(own, "busy", False):
             return
+        if event == "sqlite3.connect":
+            args = (database(args[0]),)
+            if not args[0]:
+                return
         if event == "open":
             flags = args[2] if len(args) > 2 and isinstance(args[2], int) else 0
             mode = args[1] if isinstance(args[1], str) else ""
@@ -383,24 +583,31 @@ def _keep_files():
                 raise PermissionError("This is the kept original. Nothing was written to it. Copy it to the real name first and change that file.")
         if guarded:
             refuse(event, args)
-        state["busy"] = True
+        own.busy = True
         try:
-            second = event in ("os.rename", "_winapi.CopyFile2")
-            if event == "os.rename":
-                note(args[0])
-                old, new = (os.path.abspath(os.fsdecode(x)) for x in args[:2])
-                # Helpers write their own caches in the temporary folder. That is no change of the person's files.
-                if not (ours(os.path.normcase(old)) and ours(os.path.normcase(new))):
-                    state["moves"].append((old, new))
-            note(args[1] if second else args[0])
-            if event not in ("os.mkdir", "os.rmdir"):
-                save(args[1] if second else args[0])
+            with one:
+                second = event in ("os.rename", "_winapi.CopyFile2")
+                if event == "os.rename":
+                    note(args[0])
+                    old, new = (os.path.abspath(os.fsdecode(x)) for x in args[:2])
+                    fresh = os.path.normcase(old) not in state["made"] and not ours(os.path.normcase(old)) and os.path.exists(old)
+                    # Helpers write their own caches in the temporary folder. That is no change of the person's files.
+                    if not (ours(os.path.normcase(old)) and ours(os.path.normcase(new))):
+                        tell([old, new])
+                note(args[1] if second else args[0])
+                if event not in ("os.mkdir", "os.rmdir"):
+                    save(args[1] if second else args[0])
+                if event == "os.rename" and fresh:
+                    # The old content now lies in the new place, and nothing holds a copy of it yet.
+                    state["moved"][os.path.normcase(new)] = (os.stat(old).st_ino, origin(old))
+                    state["made"].discard(os.path.normcase(new))
         except Exception:
             pass
         finally:
-            state["busy"] = False
+            own.busy = False
 
-    if os.environ.get("FC_CHANGES"):
+    if _NOTED and not _CHILD:
+        os.environ["FC_CHILD"] = "1"
         atexit.register(report)
     sys.addaudithook(hook)
     if sys.platform == "win32":
@@ -414,11 +621,25 @@ def _keep_files():
         shutil._winapi = type("Copies", (), {**vars(shutil._winapi), "CopyFile2": staticmethod(told)})
 
 
+def _trust_bundle():
+    """Windows can hold an expired copy of a certificate that many sites lead to, and Python takes that one. Wikipedia and
+    others then fail with "certificate has expired". The bundle of the app is trusted beside what Windows trusts."""
+    bundle = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "science", "certifi", "cacert.pem")
+    if os.path.isfile(bundle):
+        os.environ.setdefault("SSL_CERT_FILE", bundle)
+
+
 if __name__ == "sitecustomize":
+    _trust_bundle()
     _keep_files()
     _allow_local_imports()
     _whole_lines()
     _show_values()
+    if _NOTED and not _CHILD:
+        import atexit
+
+        # Registered last, so it runs before everything that looks at the files.
+        atexit.register(_flush)
     if os.environ.get("FC_QUIET") == "1":
         import fc_quiet
 

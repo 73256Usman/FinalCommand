@@ -84,6 +84,12 @@ async function main() {
   assert.match((await py("from read_any import parts\nfor r in parts('stock.xlsx'):\n    print(r['Part'])")).stderr, /from read_any import table/)
   assert.match(await require('../app/document-search.cjs').text(path.join(work, 'stock.xlsx')), /table\(path, "North"\)/)
   pass('rows come by column name from every sheet, whatever their order or title')
+  // Two columns of one name, and dates or years as names.
+  r = await py("import openpyxl, datetime\nw = openpyxl.Workbook(); a = w.active\nfor x in (['Attendance of May', None, None], ['Name', datetime.date(2026, 5, 1), datetime.date(2026, 5, 2)], ['Ann', 'yes', 'no'], ['Bob', 'no', 'sick']): a.append(x)\nb = w.create_sheet('Years')\nfor x in (['Name', 2023, 2024], ['Ann', 'good', 'bad']): b.append(x)\nc = w.create_sheet('Bare')\nfor x in (['Ann', 5], ['Bo', 7]): c.append(x)\nw.save('days.xlsx')\nopen('two.csv', 'w').write('Name,Phone,Phone\\nAnn,111,222\\nBob,333,444\\n')\nimport json\nfrom read_any import table\nprint(json.dumps([table('two.csv'), table('days.xlsx', 'Sheet'), table('days.xlsx', 'Years')]))\ntable('days.xlsx', 'Bare')")
+  assert.deepEqual(JSON.parse(r.stdout), [[{ Name: 'Ann', Phone: '111', 'Phone 2': '222' }, { Name: 'Bob', Phone: '333', 'Phone 2': '444' }], [{ Name: 'Ann', '2026-05-01': 'yes', '2026-05-02': 'no' }, { Name: 'Bob', '2026-05-01': 'no', '2026-05-02': 'sick' }], [{ Name: 'Ann', 2023: 'good', 2024: 'bad' }]])
+  assert.match(r.stderr, /No row with column names was found/)
+  assert.equal((await py("open('three.csv', 'w').write('Name,Phone,Phone,Phone 2\\nAnn,1,2,3\\n')\nfrom read_any import table\nprint(table('three.csv')[0])")).stdout.trim(), "{'Name': 'Ann', 'Phone': '1', 'Phone 3': '2', 'Phone 2': '3'}")
+  pass('the real header is used, also with two columns of one name or with dates')
   console.log(`MadeUpChecks: ${n} passed`)
 }
 main().finally(() => fs.rmSync(home, { recursive: true, force: true })).catch((e) => { console.error(e); process.exit(1) })

@@ -31,7 +31,7 @@ function show(key, value, deep = 0) {
   }
   if (!many(value) || deep > 2) return `${name}: ${JSON.stringify(value)}`
   if (Array.isArray(value) && value.every((x) => typeof x === 'string')) return `${name}:\n${value.map((x) => '- ' + lines(x)).join('\n')}`
-  return `${name}:\n` + Object.entries(value).map(([k, x]) => show(Array.isArray(value) ? `${Number(k) + 1}` : k, x, deep + 1)).join('\n')
+  return `${name}:\n` + Object.entries(value).map(([k, x]) => show(Array.isArray(value) ? `${x && typeof x === 'object' ? 'result row ' : ''}${Number(k) + 1}` : k, x, deep + 1)).join('\n')
 }
 function whole(o) {
   const out = []
@@ -49,7 +49,7 @@ function whole(o) {
   return out.join('\n')
 }
 // A result that had to be shortened is no longer valid JSON. Its text is still the same.
-const LEFT = /(\n\[\d+ characters are left out here[\s\S]*?(?:The complete output is in [^\n]*?\.\]|\]))/
+const LEFT = /(\n\[\d+ characters are left out here to save space\.(?: These lines [^\n]*:\n[\s\S]*?\n| )(?:The complete output is in [^\n]*?\.\]|\]))/
 const SIGN = { n: '\n', r: '', t: '\t', '"': '"', '\\': '\\', '/': '/', b: '', f: '' }
 const open = (s) => s.replace(/\\(?:u([0-9a-f]{4})|([nrt"\\/bf]))/gi, (_, u, c) => u ? String.fromCharCode(parseInt(u, 16)) : SIGN[c] ?? c)
 function broken(value) {
@@ -94,4 +94,4 @@ const view = (messages, folder) => messages.map((m) => {
   }
   return shown === value ? m : { ...m, content: typeof m.content === 'string' ? shown : [{ ...m.content[0], text: shown }, ...m.content.slice(1)] }
 })
-module.exports = { view, plain }
+module.exports = { view, plain, open }

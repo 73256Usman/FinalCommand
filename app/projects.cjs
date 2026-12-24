@@ -2,12 +2,30 @@ const fs = require('node:fs'),
   path = require('node:path')
 const index = (home) => path.join(home, 'storages', 'workspace.json')
 const notes = (home) => path.join(home, 'storages', 'project-notes.json')
+// The app can go on without these. An empty list of projects would hide every chat, so that one stops the start.
+const spare = {
+  'portable-roots.json': '',
+  'project-notes.json': 'Your notes and the switches in Settings, Memory were damaged and start new. Please check the switches.',
+  'project-settings.json': 'The instructions and files of your projects were damaged and start new.',
+}
+// What the person has to hear once. The next message tells it.
+const lost = []
 function read(file) {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'))
   } catch (e) {
     if (e.code === 'ENOENT') return {}
-    throw Error('Could not read ' + path.basename(file) + '. Check Storage & backup.')
+    const name = path.basename(file)
+    // Only damaged content is set aside, never a file that another program holds.
+    if (e instanceof SyntaxError && name in spare)
+      try {
+        fs.renameSync(file, file + '.damaged')
+        if (spare[name]) lost.push(spare[name] + ' The old file is still there as ' + name + '.damaged.')
+        return {}
+      } catch {}
+    if (e instanceof SyntaxError && name === 'workspace.json')
+      throw Error('The list of your chats is damaged (data\\harness\\storages\\workspace.json). The chats themselves are still there. To bring back a backup, follow the steps in START HERE.txt.')
+    throw Error('Could not read ' + name + '. Restart the PC, then try again.')
   }
 }
 // Cache just the folder index and saved notes. Logs remain in append-only storage.
@@ -145,4 +163,4 @@ function namedFiles(messages, project) {
     return true
   }
 }
-module.exports = { settle, namedFiles, read, cached, atomic, lookup, inject }
+module.exports = { settle, namedFiles, read, lost, cached, atomic, lookup, inject }

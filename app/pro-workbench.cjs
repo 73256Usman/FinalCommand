@@ -201,17 +201,27 @@ function several(value, base) {
   }
   return [...new Set(out)]
 }
+const ALSO = {
+  sql_query: ['sql', 'query', 'duckdb', 'analyze_csv'], extract_doc: ['extract', 'read', 'read_doc', 'inspect', 'parse', 'pdf', 'docx', 'xlsx'],
+  convert_doc: ['convert', 'pandoc', 'export_pdf', 'export_docx', 'merge', 'combine', 'join', 'merge_pdf', 'pdf_merge'],
+  build_spreadsheet: ['spreadsheet', 'excel', 'build_xlsx', 'create_spreadsheet'], build_slides: ['slides', 'pptx', 'deck', 'build_pptx', 'create_slides'], plan_tracker: ['plan', 'planner', 'todo', 'tasks', 'checklist'],
+}
+const meant = (args) => {
+  const said = String(args?.action || '').trim().toLowerCase(), known = Object.keys(ALSO).find((k) => ALSO[k].includes(said))
+  // "build_sp readspreadsheet" with sheets in the call. A name that speaks of changing something is left to the message about it.
+  return known || (!KNOWN.has(said) && Array.isArray(args?.sheets) && /build|spreadsheet/.test(said) && !/edit|updat|append|delet|replac|modif|fill|add/.test(said) ? 'build_spreadsheet' : said)
+}
+// The file that a call writes, under every name that models give it. "path" is the result when a source is there already.
+// The questions, the rules of the person and the tool itself all have to mean the same file.
+function output(args = {}) {
+  const action = meant(args), to = ['outputPath', 'output', 'output_path', 'outputFile', 'output_file', 'out', 'destination', 'dest', 'destinationPath', 'target', 'targetPath', 'saveAs', 'save_as']
+  if (action === 'convert_doc') return String(first(args, ...to) ?? (first(args, 'file', 'files', 'file_path', 'inputPath', 'input', 'source', 'sourcePath') ? args.path : '') ?? '')
+  return /^build_/.test(action) ? String(first(args, ...to, 'path', 'file', 'file_path') ?? '') : ''
+}
 async function docAnalytics(args = {}, cwd, signal, wish = {}) {
-  let action = String(args.action || '').trim().toLowerCase()
-  if (['sql', 'query', 'duckdb', 'analyze_csv'].includes(action)) action = 'sql_query'
-  else if (['extract', 'read', 'read_doc', 'inspect', 'parse', 'pdf', 'docx', 'xlsx'].includes(action)) action = 'extract_doc'
-  else if (['convert', 'pandoc', 'export_pdf', 'export_docx'].includes(action)) action = 'convert_doc'
-  else if (['spreadsheet', 'excel', 'build_xlsx', 'create_spreadsheet'].includes(action)) action = 'build_spreadsheet'
-  else if (['slides', 'pptx', 'deck', 'build_pptx', 'create_slides'].includes(action)) action = 'build_slides'
-  else if (['plan', 'planner', 'todo', 'tasks', 'checklist'].includes(action)) action = 'plan_tracker'
+  let action = meant(args)
   // Writing is something else than reading. Quietly reading instead would look like success.
-  else if (/write|edit|creat|updat|append|save|delet|replac|modif|fill/.test(action) && !KNOWN.has(action)) return { error: `doc_analytics has no action "${action}", so nothing was written. For a new Word or PDF file write the text as .md and use convert_doc. For .xlsx use build_spreadsheet, for .pptx build_slides. To change an existing .docx, .xlsx or .pptx use edit on it with the lines as read shows them. That keeps its formulas, sheets and design.` }
-  else if (['merge', 'combine', 'join', 'merge_pdf', 'pdf_merge'].includes(action)) action = 'convert_doc'
+  if (/write|edit|creat|updat|append|save|delet|replac|modif|fill/.test(action) && !KNOWN.has(action)) return { error: `doc_analytics has no action "${action}", so nothing was written. For a new Word or PDF file write the text as .md and use convert_doc. For .xlsx use build_spreadsheet, for .pptx build_slides. To change an existing .docx, .xlsx or .pptx use edit on it with the lines as read shows them. That keeps its formulas, sheets and design.` }
   // A model that names a parameter as the action means the action that has this parameter.
   else if (!KNOWN.has(action) && args.file && (require('./document-search.cjs').OPENS.test(String(args.file)) || /\.(?:png|jpe?g|webp|bmp|tiff?|md|txt)$/i.test(String(args.file))) && !args.query && !args.to) action = 'extract_doc'
   else if (!KNOWN.has(action) && args.query && /^\s*(?:select|with|describe|summarize|show)\b/i.test(String(args.query))) action = 'sql_query'
@@ -220,13 +230,10 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     return { error: `Unknown doc_analytics action "${action}". Valid actions: sql_query, extract_doc, convert_doc, build_spreadsheet, build_slides, plan_tracker.` }
   }
   const base = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
-  const payload = { ...args, action }
+  const payload = { ...args, action }, to = output(args)
+  if (to) payload.outputPath = to
   // The source and the result under the names that models give them. "path" is the result when a source is there already.
   if (/^(?:sql_query|extract_doc|convert_doc)$/.test(action)) {
-    if (action === 'convert_doc' && !first(args, 'outputPath', 'output')) {
-      const to = first(args, 'output_path', 'outputFile', 'output_file', 'out', 'destination', 'dest', 'destinationPath', 'target', 'targetPath', 'saveAs', 'save_as') ?? (first(args, 'file', 'files', 'file_path', 'inputPath', 'input', 'source', 'sourcePath') ? args.path : undefined)
-      if (to) payload.outputPath = String(to)
-    }
     if (!payload.file && !(Array.isArray(args.files) ? args.files.length : args.files)) {
       const from = first(args, 'file_path', 'filePath', 'sourcePath', 'source_path', 'source', 'inputPath', 'input_path', 'input', 'inputFile', 'input_file', 'filename', 'fileName', 'document', 'path')
       if (from && from !== payload.outputPath) payload.file = from
@@ -254,7 +261,7 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   if (action === 'build_spreadsheet' && payload.sheets) {
     const sums = require('./sheet-sums.cjs').settle(payload.sheets, wish.totals, wish.ask)
     if (sums.lost.length) return { error: `There are no numbers to add up for ${sums.lost.slice(0, 6).join(', ')}, so nothing was written. ABOVE means the numbers over the cell in the same column, LEFT the numbers before it in the same row. Put the formula into the column or row that holds the numbers.` }
-    const file = String(payload.outputPath || payload.output || payload.path || payload.file || ''), again = require('./sheet-again.cjs').merge(file, sums.sheets)
+    const file = payload.outputPath || '', again = require('./sheet-again.cjs').merge(file, sums.sheets)
     if (again.error) return { error: again.error }
     payload.sheets = again.sheets
     const done = await runProPython(payload, base, signal, args.timeoutMs || 45000)
@@ -270,4 +277,4 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   return runProPython(payload, base, signal, args.timeoutMs || 45000)
 }
 
-module.exports = { researchWeb, docAnalytics, planTracker }
+module.exports = { researchWeb, docAnalytics, planTracker, meant, output }
