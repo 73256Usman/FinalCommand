@@ -366,14 +366,14 @@ function detectDesktopIdes() {
   return found
 }
 
-function launchDetached(exe, args, cwd) {
+function launchDetached(exe, args, cwd, env) {
   let bin = exe
   let argv = args
   if (plat.isWin && /\.(?:cmd|bat)$/i.test(exe)) {
     bin = process.env.ComSpec || 'cmd.exe'
     argv = ['/d', '/c', exe, ...args]
   }
-  const child = spawn(bin, argv, { cwd, detached: true, stdio: 'ignore', windowsHide: false })
+  const child = spawn(bin, argv, { cwd, env, detached: true, stdio: 'ignore', windowsHide: false })
   child.unref()
 }
 
@@ -406,10 +406,12 @@ async function desktopIde(args = {}, cwd) {
   }
   if (action === 'open_terminal') {
     if (plat.isWin) {
+      // The folder is handed over as a place and never as words of a command: Windows Terminal splits its words at ";",
+      // and PowerShell takes four more signs for a quote, so a part of a folder name could run as a command.
       if (ides.terminal && ides.terminal.toLowerCase().endsWith('wt.exe')) {
-        launchDetached(ides.terminal, ['-d', base], base)
+        launchDetached(ides.terminal, ['-d', '.'], base)
       } else {
-        launchDetached('cmd.exe', ['/c', 'start', 'powershell.exe', '-NoExit', '-Command', `Set-Location -LiteralPath '${base.replace(/'/g, "''")}'`], base)
+        launchDetached('cmd.exe', ['/c', 'start', 'powershell.exe', '-NoExit', '-Command', 'Set-Location -LiteralPath $env:FC_HERE'], base, { ...process.env, FC_HERE: base })
       }
       return { launched: 'terminal', cwd: base }
     }

@@ -144,6 +144,33 @@ async function brought() {
     /fcGit\.refused\(options\.cwd, this\.executable\)/.test(fs.readFileSync(path.resolve(__dirname, '../runtime/harness/node_modules/@deepseek-ai/dsh-workspace-changes/lib/index.js'), 'utf8')),
     'The chat part asks the same check before its own Git calls',
   )
+
+  // Opening a terminal for the person: the folder is handed over as a place and never as words of a command.
+  // What the app would start is written down here and not started; the words for PowerShell are then run without a window.
+  const cp = require('node:child_process'), spawn = cp.spawn, started = [], appData = process.env.LOCALAPPDATA
+  cp.spawn = (...a) => (started.push(a), { unref() {} })
+  delete require.cache[require.resolve('../app/dev-workbench.cjs')]
+  const { desktopIde } = require('../app/dev-workbench.cjs')
+  cp.spawn = spawn
+  try {
+    for (const name of ['it\u2019s;New-Item made-by-name.txt;\u2019', 'a\u2018;New-Item made-by-name.txt;\u2018', 'one;two three', "it's & 100% $(mine)"]) {
+      const odd = path.join(root, name)
+      fs.mkdirSync(odd)
+      process.env.LOCALAPPDATA = path.join(root, 'no-terminal-app')
+      await desktopIde({ action: 'open_terminal' }, odd)
+      const [, argv, opt] = started.pop(), words = argv[argv.indexOf('-Command') + 1]
+      const went = cp.spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', words + '; [Console]::Out.Write((Get-Location).Path -eq $env:FC_TEST_WANT)'], { cwd: opt.cwd, env: { ...(opt.env || process.env), FC_TEST_WANT: odd }, encoding: 'utf8', windowsHide: true })
+      ok(went.stdout.trim() === 'True' && !went.stderr && fs.readdirSync(odd).length === 0, 'A terminal opens in the folder and no part of its name runs as a command: ' + JSON.stringify(name) + ' ' + went.stdout.trim() + ' ' + went.stderr.slice(0, 160))
+      fs.mkdirSync(path.join(root, 'wt', 'Microsoft', 'WindowsApps'), { recursive: true })
+      fs.writeFileSync(path.join(root, 'wt', 'Microsoft', 'WindowsApps', 'wt.exe'), '')
+      process.env.LOCALAPPDATA = path.join(root, 'wt')
+      await desktopIde({ action: 'open_terminal' }, odd)
+      const wt = started.pop()
+      ok(wt[2].cwd === odd && !wt[1].some((x) => x.includes(name)), 'Windows Terminal gets the folder as its place too: ' + JSON.stringify(wt[1]))
+    }
+  } finally {
+    process.env.LOCALAPPDATA = appData
+  }
 }
 async function run() {
   const write = (name, v) => fs.writeFileSync(path.join(repo, name), v)
