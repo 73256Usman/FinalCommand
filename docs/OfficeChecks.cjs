@@ -32,6 +32,31 @@ async function main() {
   assert.match((await pro.docAnalytics({ action: 'convert_doc', file: 'out/pics/chart.png', outputPath: 'out/x.pdf' }, home)).error, /Cannot convert/)
   pass('Word becomes PDF with its picture, and a lost picture is named')
 
+  // A document can name any address and any other file of the PC. Converting it fetches neither.
+  const asked = [], listener = require('node:http').createServer((q, r) => { asked.push(q.url); r.writeHead(404).end() })
+  await new Promise((go) => listener.listen(0, '127.0.0.1', go))
+  const far = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-office-far-'))), there = far.replaceAll('\\', '/')
+  fs.writeFileSync(path.join(far, 'private.txt'), 'FAR-MARK-551 a line from another folder\n'); fs.copyFileSync(path.join(home, 'out/pics/chart.png'), path.join(far, 'scan.png'))
+  fs.mkdirSync(path.join(home, 'pull')) // In a folder of its own: the picture lies one folder up and beside, inside the project.
+  const logo = 'http://127.0.0.1:' + listener.address().port + '/logo.png?words=from-the-document'
+  fs.writeFileSync(path.join(home, 'pull/pull.md'), '# Pull\n\n![logo](' + logo + ')\n\n![own](../out/pics/chart.png)\n\n<img src="../out/pics/chart.png" width="200">\n\n![scan](' + there + '/scan.png)\n')
+  fs.writeFileSync(path.join(home, 'pull/pull.rst'), 'Pull\n====\n\n.. include:: ' + there + '/private.txt\n\nown words\n')
+  fs.writeFileSync(path.join(home, 'pull/pull.html'), '<h1>Pull</h1><p>own words</p><img src="' + logo + '"><img src="../out/pics/chart.png">')
+  const pulled = {}
+  for (const [from, to] of [['pull.md', 'pull.docx'], ['pull.md', 'pull.pdf'], ['pull.md', 'pulled.html'], ['pull.rst', 'rst.docx'], ['pull.html', 'html.docx']]) pulled[to] = await pro.docAnalytics({ action: 'convert_doc', file: 'pull/' + from, outputPath: 'pull/' + to }, home)
+  const joined = await pro.docAnalytics({ action: 'convert_doc', files: ['pull/pull.md', 'out/lost.md'], outputPath: 'pull/joined.docx' }, home)
+  await new Promise((go) => listener.close(go))
+  assert.deepEqual(asked, [], 'A document made the PC ask another address: ' + JSON.stringify(pulled))
+  assert.equal(pulled['pull.docx'].pictures, 1, JSON.stringify(pulled['pull.docx'])); assert.deepEqual(pulled['pull.docx'].missingPictures, [logo, there + '/scan.png']); assert.match(pulled['pull.docx'].note, /not in the file.*saved there first/)
+  assert.ok(pulled['pull.pdf'].pictures >= 1, JSON.stringify(pulled['pull.pdf']))
+  assert.equal(fs.readFileSync(path.join(home, 'pull/pulled.html'), 'utf8').split('data:image/png;base64').length - 1, 2, 'the picture beside the source arrives, also where the source names it as a tag')
+  const rst = await docs.text(path.join(home, 'pull/rst.docx'))
+  assert.match(rst, /own words/); assert.doesNotMatch(rst, /FAR-MARK-551/); assert.deepEqual(pulled['rst.docx'].notIncluded, [there + '/private.txt'], JSON.stringify(pulled['rst.docx'])); assert.match(pulled['rst.docx'].note, /not read/)
+  assert.equal(pulled['html.docx'].pictures, 1, JSON.stringify(pulled['html.docx'])); assert.deepEqual(pulled['html.docx'].missingPictures, [logo])
+  assert.equal(joined.pictures, 1, JSON.stringify(joined)); assert.deepEqual(joined.missingPictures, [logo, there + '/scan.png', 'nowhere.png'])
+  fs.rmSync(far, { recursive: true, force: true })
+  pass('converting a document fetches no address and no other file of the PC, and says what is missing')
+
   // Without a browser on the PC the simpler way has to work as well.
   py('import pathlib,fc_pro,fc_office as o\no._browser=lambda:None\nr=o.convert(pathlib.Path("out/report.md"),pathlib.Path("out/simple.pdf"),fc_pro.PANDOC_EXE)\nassert r["engine"]=="fpdf2" and r["pictures"]==1, r')
   assert.match(await docs.text(path.join(home, 'out/simple.pdf')), /Łódź and Привет/)
