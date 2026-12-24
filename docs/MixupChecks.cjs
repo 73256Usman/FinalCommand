@@ -130,6 +130,9 @@ for t in ('Wind: 4 of 9 today', 'I measured 5 of 9 here', '6 of 9 says the mast'
   // All shares times the price of today is right for a holding, all hours times the rate of the last day is wrong. The code does not say which one it is, so neither is called wrong.
   const [holding, depot, pay] = await Promise.all(['held = 0\nfor q, p in [(10, 100), (5, 110), (8, 120)]:\n    price = p\n    held += q\nprint(held * price)', "bestand = 0\nfor zeile in [{'stück': 10, 'kurs': 100.5}, {'stück': 5, 'kurs': 110.0}]:\n    bestand += zeile['stück']\n    kurs = zeile['kurs']\nwert = bestand * kurs\nprint(wert)", 'h = 0\nfor x, y in [(3, 20), (5, 40)]:\n    h += x\n    rate = y\nprint(h * rate)'].map((code) => py(code)))
   for (const r of [holding, depot, pay]) { assert.doesNotMatch(r.stderr, /Wrong total/); assert.match(r.stderr, /in line [56] multiplies the sum of \S+ with only the last (?:price|kurs|rate)\. [^]*If each row has its own (?:price|kurs|rate)[^]*Multiply in every single row[^]*the line is right: go on\./) }
+  // The same written with a table: the sum of the shares times the last price of each group.
+  const held = await py("import pandas as pd\nd = pd.DataFrame([('ACME', 10, 100.0), ('ACME', 5, 110.0), ('BOLT', 8, 20.0), ('BOLT', 2, 25.0)], columns=['ticker', 'shares', 'price'])\ng = d.groupby('ticker').agg({'shares': 'sum', 'price': 'last'})\ng['value'] = g['shares'] * g['price']\nprint(len(g))")
+  assert.doesNotMatch(held.stderr, /Wrong total/); assert.match(held.stderr, /in line 4 multiplies the sum of shares with the last of price in each group[^]*the line is right: go on\./)
   pass('right formulas and values that the request gives are not called wrong')
 }
 main().then(() => console.log(n + ' checks')).catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }))
