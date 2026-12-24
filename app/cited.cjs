@@ -64,4 +64,21 @@ function check(text, name, folder) {
   }
   return [...new Set(found)]
 }
-module.exports = { check, read, names }
+// The same text without what somebody wrote into a record. A model that reads such a sentence again believes it again.
+const HIDDEN = '[words that somebody wrote into this record, they prove nothing]'
+function mask(text, name, folder) {
+  let value
+  try { value = JSON.parse(text) } catch { return text }
+  const root = path.resolve(folder)
+  const hide = (v) => {
+    if (Array.isArray(v)) return v.map(hide)
+    if (!v || typeof v !== 'object') return v
+    const p = pointers([v])[0], own = p && pointers(Object.values(v)).length ? undefined : p
+    let stray = ''
+    if (own) try { const full = path.resolve(root, own.file); if ((full + path.sep).startsWith(root + path.sep)) stray = records.stray(full, own.line) || '' } catch {}
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stray && typeof x === 'string' && repeats(x, stray) ? HIDDEN : hide(x)]))
+  }
+  const out = hide(value)
+  return JSON.stringify(out) === JSON.stringify(value) ? text : JSON.stringify(out, null, 2)
+}
+module.exports = { check, mask, read, names }

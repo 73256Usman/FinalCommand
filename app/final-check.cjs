@@ -301,7 +301,7 @@ function question(messages, folder, turn, said = '') {
     const wrong = [...changed.keys()].filter((f) => /\.(?:json|md|txt)$/i.test(f)).map((f) => [path.relative(folder, f), load(f)]).filter((x) => x[1]).map(([f, now]) => [f, require('./cited.cjs').check(now, f, folder), now]).filter((x) => x[1].length)
     if (wrong.length) {
       turn.citedAsked = true
-      return wrong.slice(0, 3).map(([f, list, now]) => `${f} points to lines that do not show what it says:\n${list.slice(0, 8).map((s) => '- ' + s).join('\n')}${now.length < 6000 ? `\n${f} now contains:\n<file>\n${now}\n</file>` : ''}`).join('\n') + '\nLook at the right lines and correct the file with one tool call. If a conclusion rests on such a line, judge it again.' + again
+      return wrong.slice(0, 3).map(([f, list, now]) => `${f} points to lines that do not show what it says:\n${list.slice(0, 8).map((s) => '- ' + s).join('\n')}${now.length < 6000 ? `\n${f} now contains:\n<file>\n${require('./cited.cjs').mask(now, f, folder)}\n</file>` : ''}`).join('\n') + '\nLook at the right lines and correct the file with one tool call. If a conclusion rests on such a line, judge it again.' + again
     }
   }
   // Reading back its own file proves nothing.
@@ -618,28 +618,33 @@ async function early(engine, body, sent, { folder, turn, signal, measure, capaci
 // Does the result conclude what the records support? The app weighed them before the work began.
 async function verdict(engine, body, { folder, turn, signal, said }) {
   const weighed = require('./trail.cjs').judged(turn), judge = require('./verdict.cjs')
+  if (!weighed) trace('not weighed', `${require('./trail.cjs').problem || ''} ${require('./trail.cjs').seen(turn).length}`)
   if (!weighed || !folder || turn.userDenied) return ''
   const done = work(body.messages, folder)
   if (!done) return ''
   const files = [...new Set([...done.changed.keys(), ...intel.requestedFiles(done.ask).map((f) => require('./file-place.cjs').place(folder, f, turn.at))])]
     .filter((f) => /\.(?:json|md|txt|csv|html?)$/i.test(f) && written(f, turn.at)).map((f) => [path.relative(folder, f).replaceAll('\\', '/'), load(f)]).filter((x) => x[1]).slice(0, 3)
   try {
-    const found = await judge.read({ engine, weighed, about: done.ask, said, files, signal })
+    const found = await judge.read({ engine, weighed, said, files, signal })
     turn.concludes = judge.note(found, weighed)
-    if (turn.verdictAsked) return ''
-    turn.verdictAsked = true
-    return judge.question(found, weighed, files)
+    trace('verdict', JSON.stringify({ weighed: weighed.result, ...found }))
+    if ((turn.verdictAsked || 0) >= 2) return ''
+    const asked = judge.question(found, weighed, files.map(([f, t]) => [f, require('./cited.cjs').mask(t, f, folder)]))
+    if (asked) turn.verdictAsked = (turn.verdictAsked || 0) + 1
+    return asked
   } catch (e) {
     if (signal?.aborted) throw e
+    trace('verdict failed', e.message)
     return ''
   }
 }
 async function run(engine, body, sent, { folder, turn, signal, room, said, measure, capacity }) {
   const more = await resume(engine, body, sent, { folder, turn, signal, room, said, measure, capacity })
   if (more) return more
-  const long = await checkLong(engine, body, sent, { folder, turn, signal, measure, capacity })
+  const contrary = await verdict(engine, body, { folder, turn, signal, said })
+  const long = !contrary && (await checkLong(engine, body, sent, { folder, turn, signal, measure, capacity }))
   if (long) return long.reply
-  const ask = (await verdict(engine, body, { folder, turn, signal, said })) || question(body.messages, folder, turn, said)
+  const ask = contrary || question(body.messages, folder, turn, said)
   if (!ask || (!measure && room < ask.length / 3 + 900)) return null
   const done = work(body.messages, folder), records = require('./trail.cjs').seen(turn)
   const request = {
@@ -654,7 +659,7 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
           (done.before.length ? 'Earlier requests in this chat, already handled:\n<earlier>\n' + done.before.join('\n---\n') + '\n</earlier>\n' : '') +
           'Another assistant worked on this request:\n<request>\n' + done.ask +
           '\n</request>\nYou check the result and correct it. ' +
-          (!ask.startsWith('No file was changed') && said?.trim() && said.length <= 1500 ? 'The person was already told:\n<told>\n' + said.trim() + '\n</told>\nA question in the request is answered there. Never write such an answer into a file unless the request asks for that. ' : '') +
+          (!contrary && !ask.startsWith('No file was changed') && said?.trim() && said.length <= 1500 ? 'The person was already told:\n<told>\n' + said.trim() + '\n</told>\nA question in the request is answered there. Never write such an answer into a file unless the request asks for that. ' : '') +
           (records ? `\nWhat the app itself counted in the records. Names, times and counts in the result have to fit it:\n<records>\n${records}\n</records>\n` : '') + ask,
       },
     ],

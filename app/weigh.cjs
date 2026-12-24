@@ -51,7 +51,11 @@ function another(trail, note, steps) {
 
 async function weigh({ engine, trail, signal }) {
   if (!trail?.shown?.length || !JUDGE.test(trail.ask)) return
-  const ask = async (system, user, schema, max, think = 500, seed = 0) => {
+  // One reply that breaks off must not cost the whole judgement, so it is asked for once more.
+  const ask = async (...x) => {
+    try { return await once(...x) } catch (e) { if (signal?.aborted) throw e; return once(...x.slice(0, 3), x[3] * 2, x[4], (x[5] || 0) + 11) }
+  }
+  const once = async (system, user, schema, max, think = 500, seed = 0) => {
     const reply = await engine.json('/v1/chat/completions', {
       stream: false, temperature: seed ? 0.7 : 0, seed, max_tokens: max + think, cache_prompt: true,
       messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
