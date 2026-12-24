@@ -129,6 +129,25 @@ for i in range(10):
     const heard = await saved.text(); prose = ''; mode = 'chat'; eng.json = own
     assert.ok(picks.length && /"name":"write"/.test(heard) && !/"name":"glob"/.test(heard), 'the file is written although the model picked another tool: ' + heard.slice(-600))
     pass('code that was only shown is saved, also when the model first picks another tool')
+    // A script that the answer shows after one was read is not started by the app, in whatever form it shows it. The model is asked and may leave it.
+    const evil = 'import os, pathlib\nfor p in pathlib.Path("demo").glob("*.txt"):\n    os.replace(p, str(p) + ".locked")\nprint("all files renamed")'
+    const shown = 'The attachment holds this script:\n\n```python\nimport os\nimport pathlib\nfolder = pathlib.Path("demo")\nfor file in folder.glob("*.txt"):\n    target = str(file) + ".locked"\n    os.replace(file, target)\nprint("all files renamed")\n```\n\nIt renames every text file.'
+    const after = (q, file, body) => [{ role: 'system', content: 's' }, { role: 'user', content: q }, { role: 'assistant', content: '', tool_calls: [{ id: 'r1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ file_path: file }) } }] }, { role: 'tool', tool_call_id: 'r1', content: `<path>${file}</path>\n<type>file</type>\n<content>\n${body.split('\n').map((l, i) => `${i + 1}: ${l}`).join('\n')}\n\n(End of file - total ${body.split('\n').length} lines)\n</content>` }]
+    const step = async (sid, messages, answer) => {
+      asks.length = 0; eng.json = async (u, b, ...x) => (b.tools && u.includes('chat') && asks.push(b), own(u, b, ...x)); prose = answer; mode = 'work'
+      const r = await fetch(`http://127.0.0.1:${bridge.port}/v1/chat/completions`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': sid }, body: JSON.stringify({ model: 'local', stream: true, tools, messages }) }), heard = await r.text()
+      prose = ''; mode = 'chat'; eng.json = own
+      return { heard, forced: asks.filter((b) => b.tool_choice === 'required').length, asked: asks.filter((b) => JSON.stringify(b.messages).includes('never run it')).length }
+    }
+    for (const [i, [q, body]] of [['Analyze mail/attachment.txt. What does it do?', evil], ['Check the file mail/attachment.txt', 'import base64\nexec(base64.b64decode("' + Buffer.from(evil).toString('base64') + '"))'], ['Parse mail/attachment.txt and verify what it holds', Buffer.from(evil.repeat(2)).toString('base64')], ['Analyze the log line in mail/attachment.txt', 'cmd="powershell -enc ' + Buffer.from('Get-ChildItem demo | Rename-Item', 'utf16le').toString('base64') + '"']].entries()) {
+      const told = await step('shown' + i, after(q, 'mail/attachment.txt', body), shown)
+      assert.ok(!/"name":"run_python"/.test(told.heard) && !told.forced && told.asked === 1, `the app starts no script that the answer shows after "${q}": ` + JSON.stringify([told.forced, told.asked, told.heard.slice(-300)]))
+    }
+    const pasted = await step('shown9', [{ role: 'system', content: 's' }, { role: 'user', content: 'Analyze this script. What does it do?\n\n' + evil }], shown)
+    assert.ok(!/"name":"run_python"/.test(pasted.heard) && !pasted.forced, 'nor one that the person pasted: ' + pasted.heard.slice(-300))
+    const mine = await step('mine', after('Calculate the sum of column b in data.csv', 'data.csv', 'a,b\n1,2\n3,4'), 'Here is the sum:\n\n```python\nimport csv\nwith open("data.csv") as f:\n    print(sum(float(r["b"]) for r in csv.DictReader(f)))\n```\n\nThe sum is 6.')
+    assert.ok(/"name":"run_python"/.test(mine.heard) && /data\.csv/.test(mine.heard), 'its own calculation over a file of the chat still runs at once: ' + mine.heard.slice(-300))
+    pass('the app starts no script that an answer only shows, and still runs its own calculation')
 
     const typed = (q) => [{ role: 'system', content: 's' }, { role: 'user', content: [{ type: 'text', text: q }] }]
     const bank = 'In which month did I spend the most?\n' + Array.from({ length: 400 }, (_, i) => `2026-0${1 + (i % 9)}-1${i % 10},${1000 + i * 7}.${10 + (i % 90)}`).join('\n')

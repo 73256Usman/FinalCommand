@@ -179,6 +179,25 @@ function quoted(question, assistantText, messages = []) {
     return rows.length > 0 && rows.filter((r) => known.includes(r)).length >= rows.length / 2
   })
 }
+// A script or a packed text in what the chat read or the person pasted: the script of an answer may come from there, also decoded,
+// with other names or in another language. The read tool and grep put the number of the line in front.
+const SCRIPTED = new RegExp([
+  '```',
+  String.raw`^(?:[ \t]*(?:Line )?\d+:)?[ \t]*(?:from [\w.]+ import\b|import [\w.]+[ \t]*(?:$|[;,]|as[ \t])|def \w+[ \t]*\(|class \w+[^\n]*:[ \t]*$|#!|function\b[^\n]*\(|(?:var|let|const) \w+[ \t]*=|Sub \w+|Dim \w+|@echo\b|\$[A-Za-z_]\w*[ \t]*=|<script\b|<\?php)`,
+  String.raw`\b(?:exec|eval|compile|system|popen|atob|unescape|fromCharCode|b64decode|FromBase64String|CreateObject|ActiveXObject|ShellExecute|DownloadString|DownloadFile|__import__|getattr)\(`,
+  String.raw`\b(?:powershell|pwsh|cmd(?:\.exe)? \/[ck]|[wc]script|mshta|rundll32|regsvr32|certutil|bitsadmin|Invoke-\w+|IEX|subprocess)\b|\b(?:curl|wget)\b[^\n|]*\|[ \t]*(?:ba|z)?sh\b`,
+  String.raw`[A-Za-z0-9+\/]{60,}`,
+].join('|'), 'im')
+// The app starts a shown script by itself only when it is surely a calculation of the model: nothing of that kind is in the chat, and the
+// script reads a file that the request or a step of the chat names, or nothing was read at all. Otherwise the model is asked and may leave it.
+function ownScript(question, assistantText, messages = []) {
+  const from = messages.filter((m) => m.role === 'tool' || (m.role === 'user' && !/^\s*<system-reminder>/i.test(said(m))))
+  if (SCRIPTED.test(from.map(said).join('\n'))) return false
+  if (!from.some((m) => m.role === 'tool')) return true
+  const named = [question, ...messages.flatMap((m) => (m.tool_calls || []).map((c) => c.function?.arguments || ''))].join('\n').toLowerCase().match(/[\w()-]+\.[a-z]\w{1,5}\b/g) || []
+  const script = shownScript(assistantText).replace(/(?:^|\s)#.*$/gm, '').toLowerCase()
+  return named.some((n) => script.includes(n))
+}
 // Detect when a model emits an unexecuted runnable Python code block instead of calling run_python
 // on a prompt that explicitly asks for computation, solving, analysis, or verification.
 function needsCodeExecution(question, assistantText, tools, messages) {
@@ -348,4 +367,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { flat, fitting, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, unrunScript, shownScript }
+module.exports = { flat, fitting, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, unrunScript, shownScript, ownScript }
