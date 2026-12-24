@@ -104,7 +104,7 @@ async function main() {
   wish.save(home, other.id, 'Delete notes.txt')
   const del = () => at('pwsh', { command: 'Remove-Item notes.txt' }), yes = del()
   access.allow(yes.exec)
-  check(at('run_python', empties).gate.kind === 'allow', 'After a yes Auto goes on')
+  check(at('write', { file_path: 'y.txt', content: 'y' }).gate.kind === 'allow', 'After a yes Auto goes on')
   const two = [del(), del()]
   access.allow(two[1].exec)
   check(at('run_python', empties).gate.kind === 'ask' && at('write', { file_path: 'x.txt', content: 'x' }).gate.kind === 'ask', 'After a no the way around it is asked for, also when another step got a yes')
@@ -123,6 +123,10 @@ async function main() {
   check(/file access: Auto\./.test(hint[0].content), 'The model knows about Auto')
 
   for (const code of asked) check(call('run_python', { code }).gate.kind === 'ask', 'must be asked for:\n' + code)
+  // Whoever writes a script that changes files is asked for, until such a script runs behind a wall. The guard is still checked below.
+  for (const [code] of makes) check(call('run_python', { code }).gate.kind === 'ask', 'a script that changes files is asked for:\n' + code)
+  check(call('run_python', { code: 'print(sum(range(9)))' }).gate.kind === 'allow', 'and one that only calculates is not')
+  auto.scripts.on = true
   const before = kept(), run = (code) => local.runPython({ code, root: dir, quiet: 'write', chat: session.id })
   await some(makes, async ([code, ok]) => {
     const { exec, gate } = call('run_python', { code })

@@ -135,7 +135,8 @@ async function askMode({ world, call }) {
   world.answer = 'rejected'
   for (const [name, args, times] of [
     ['write', { file_path: 'auto.txt', content: 'x' }, 0],
-    ['run_python', { code: 'open("a.txt", "w").write("x")' }, 0],
+    ['run_python', { code: 'print(1 + 1)' }, 0],
+    ['run_python', { code: 'open("a.txt", "w").write("x")' }, 1],
     ['run_python', { code: 'import subprocess' }, 1],
     ['git_ops', { action: 'push' }, 1],
     ['write', { file_path: path.join(temp, '..', 'outside.txt'), content: 'x' }, 1],

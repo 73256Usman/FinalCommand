@@ -30,7 +30,8 @@ WHAT IT MAY DO
                 for your OK. A new installation starts this way.
   Auto          It changes files in your project by itself, and you can undo
                 that. It asks before anything risky: deleting, sending,
-                installing, running programs, or touching other folders.
+                installing, running programs or scripts that change files, or
+                touching other folders.
   Full access   It works without asking. Use this only for things you trust.
   You switch below the message box.
 

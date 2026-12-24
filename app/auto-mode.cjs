@@ -120,4 +120,8 @@ function fine(name, a, folder, session) {
   if (name === 'git_ops') return commits(a, folder)
   return false
 }
-module.exports = { fine, remember }
+// A script that changes files is asked for in Auto as in Ask. fc_quiet.py watches a script from inside the same process, so it
+// knows many ways out and not all of them.
+// shortcut: off until such a script runs behind a wall of Windows itself. Then this can be turned on.
+const scripts = { on: false }
+module.exports = { fine, remember, scripts }

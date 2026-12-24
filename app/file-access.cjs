@@ -210,7 +210,7 @@ function gate(ctx, exec, base) {
     calm.silent.add(exec)
     return base
   }
-  if (access === 'auto' && exec.host === undefined && !declined(exec.agent.session) && (code ? code === 'writes' && !calm.stopped.delete(chatOf(exec, ctx)) : require('./auto-mode.cjs').fine(exec.name, a, folder, exec.agent.session?.id))) {
+  if (access === 'auto' && exec.host === undefined && !declined(exec.agent.session) && (code ? require('./auto-mode.cjs').scripts.on && code === 'writes' && !calm.stopped.delete(chatOf(exec, ctx)) : require('./auto-mode.cjs').fine(exec.name, a, folder, exec.agent.session?.id))) {
     if (code) calm.writing.add(exec)
     if (commands.has(exec.name)) decisions.set(exec, { full, accepted: false })
     return base
@@ -278,7 +278,7 @@ function hint(messages, access) {
     (access === 'full'
       ? 'Full access. Use ordinary file tools for local paths on any drive without asking for file permission.'
       : access === 'auto'
-        ? 'Auto. Reading, calculations, web searches and changes to files of the project run at once, and undo brings the files back. The user is asked before something is deleted, sent or installed, before other programs run, and before a place outside the project is read or changed. Change files with edit, write, doc_analytics or run_python rather than pwsh. Call the normal tool to request the rest. Never retry a declined action.'
+        ? 'Auto. Reading, calculations, web searches and changes to files of the project run at once, and undo brings the files back. The user is asked before something is deleted, sent or installed, before other programs or a script that changes files run, and before a place outside the project is read or changed. Change files with edit, write or doc_analytics rather than with a script or pwsh. Call the normal tool to request the rest. Never retry a declined action.'
         : 'Ask. Reading in the project, calculations and web searches run at once. The user is asked before a file changes, a command or script does more than look, something is sent, or a place outside the project is read. Call the normal tool to request it. Never retry a declined action.') +
     ' The active project is the default for relative paths. It does not limit ordinary absolute file reads. Windows access controls still apply. Never invent folders or claim a path is blocked without trying the file tool. If the location is unclear, ask for an exact path or an attachment. Prefer file tools over shell commands.'
 }
