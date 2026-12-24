@@ -220,7 +220,9 @@ function handler(services) {
     if (Object.hasOwn(desk.extensions, name) || name === 'project_lookup') {
       // Looking for mistakes in a script of this project reads no more than the read tool may, so its name need not stand in the request.
       const lint = name === 'check_python'
-      if ((!i.fileTool && !lint) || !services.project)
+      // A recording beside other files is offered without being picked, see work-connectors.cjs. The request still has to name it.
+      const heard = name === 'transcribe_audio' && i.recording
+      if ((!i.fileTool && !lint && !heard) || !services.project)
         throw Error('Name the project file or request project search explicitly.')
       const p = services.project(sid)
       if (!p) throw Error('Choose a project first.')
@@ -254,7 +256,7 @@ function handler(services) {
       if (
         !file ||
         (!lint &&
-          (i.fileTool !== name ||
+          ((i.fileTool !== name && !heard) ||
             at < 0 ||
             (at > 0 && /[\p{L}\p{N}_.\\\/-]/u.test(i.text[at - 1])) ||
             /[\p{L}\p{N}_\\\/-]/u.test(i.text[at + file.length] || '')))

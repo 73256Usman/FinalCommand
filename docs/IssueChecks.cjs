@@ -132,6 +132,17 @@ async function run() {
   for (const ask of ['Listen to lecture.wav to pull the exam room, and also compute the exact mean from gradebook_250.csv.', 'Listen to lecture.wav and tell me the room', 'transcribe lecture.wav', 'Write the minutes of meeting.mp3 to minutes.md']) check(offered(ask), '97: ' + ask)
   for (const ask of ['Delete old.wav and list data.csv', 'Compute the mean of grades.csv', 'Do not transcribe a.wav, only list the files']) check(!offered(ask), '97: not for ' + ask)
 
+  // 97: and it runs there, for the recording that the request names.
+  const desk = app('desk-tools.cjs'), inspect = desk.inspect, asked = []
+  desk.inspect = async (_folder, name, file) => ({ text: name + ' ' + file })
+  const act = app('work-actions.cjs').handler({ home, available: () => true, project: () => ({ id: 'p', folder: dir }), confirm: async (title) => (asked.push(title), true) })
+  const hear = (ask, file, fileAccess = 'full') => act({ sid: 's', name: 'transcribe_audio', args: { file }, intent: { ...app('work-connectors.cjs').intent(ask), fileAccess }, current: () => true }).then((r) => r.text, (e) => 'no: ' + e.message)
+  const both = 'Listen to lecture.wav to pull the exam room, and also compute the exact mean from gradebook_250.csv.'
+  check((await hear(both, 'lecture.wav')) === 'transcribe_audio lecture.wav' && !asked.length, '97: it runs beside another file', await hear(both, 'lecture.wav'))
+  check((await hear(both, 'lecture.wav', 'ask')) === 'transcribe_audio lecture.wav' && asked.length === 1, '97: in Ask the person is asked')
+  for (const [ask, file] of [[both, 'private.wav'], [both, '../lecture.wav'], ['Delete old.wav and list data.csv', 'old.wav']]) check(/^no: /.test(await hear(ask, file)), '97: not for ' + file, await hear(ask, file))
+  desk.inspect = inspect
+
   // 94: one sentence of a longer message.
   const memory = app('memory.cjs'); let chats = 0
   const say = (s) => { const id = 's' + ++chats; memory.stage(id, s); return memory.before(home, id, [user(s)]).hint }
@@ -158,6 +169,9 @@ async function run() {
   raw(dir, 'clone', '-q', repo, copy); prices('TAX = 0.09\n'); await git('commit', { message: 'four' })
   const old = raw(copy, 'rev-parse', 'HEAD'), got = await gitOps({ action: 'fetch', folder: 'copy' }, dir)
   check(got.exitCode !== 0 && /only by https/.test(got.note) && old && raw(copy, 'rev-parse', 'origin/main') === old, '99: fetch from a folder is refused', got)
+  // The check of a changed Python file leaves nothing behind that a commit would take along.
+  const good = put('conflict/good.py', '# äöü\nx = 1\n'), wrong = put('conflict/wrong.py', 'def f(:\n    pass\n'), verify = app('local-tools.cjs').postEditVerify
+  check((await verify(good)) === '' && /wrong\.py", line 1[\s\S]*SyntaxError/.test(await verify(wrong)) && !fs.existsSync(path.join(repo, '__pycache__')), '99: no __pycache__ after a change', await verify(wrong))
   const calls = (...all) => app('action-check.cjs').git(all.map(([action], i) => ({ id: 'g' + i, function: { name: 'git_ops', arguments: JSON.stringify({ action }) } })), new Map(all.map(([, said], i) => ['g' + i, JSON.stringify(said)])))
   check(calls(['merge', met]).length === 1 && calls(['merge', met], ['commit', { exitCode: 0 }]).length === 0, '99: a merge that was finished later has not failed')
 }

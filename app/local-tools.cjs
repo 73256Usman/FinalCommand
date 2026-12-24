@@ -437,12 +437,14 @@ function execQuick(exe, args, cwd, timeout = 8000) {
   })
 }
 
+// py_compile always leaves a __pycache__ beside the file, which then lands in a commit. This only reads the file.
+const COMPILES = 'import sys, traceback\ntry:\n    compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec")\nexcept (SyntaxError, ValueError) as e:\n    sys.exit("".join(traceback.format_exception_only(e)))'
 async function postEditVerify(filePath) {
   if (!filePath || typeof filePath !== 'string' || !fs.existsSync(filePath)) return ''
   const ext = path.extname(filePath).toLowerCase()
   const cwd = path.dirname(filePath)
   if (ext === '.py' || ext === '.pyi') {
-    const comp = await execQuick(pyExe, ['-I', '-B', '-m', 'py_compile', filePath], cwd)
+    const comp = await execQuick(pyExe, ['-I', '-B', '-c', COMPILES, filePath], cwd)
     const findings = []
     if (!comp.ok && comp.output) findings.push('[py_compile error]\n' + comp.output.slice(0, 1200))
     if (fs.existsSync(ruffExe)) {

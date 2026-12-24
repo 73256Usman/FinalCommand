@@ -121,7 +121,10 @@ app.whenReady().then(async () => {
   })
   await check('A file goes into a field for files, and a list says what to give it', async () => {
     fs.writeFileSync(path.join(project, 'receipt.txt'), 'Quote 11,400'); fs.writeFileSync(path.join(dir, 'private.txt'), 'x')
-    const page = await go('/claim'), field = ref(page, 'Receipt'), list = ref(page, 'Peril'), wish = { want: 'Attach receipt.txt and choose Hail Damage' }
+    let page = await go('/claim')
+    // The first page of a busy PC can come a moment later.
+    if (!/Receipt/.test(page)) page = await act({ action: 'read' })
+    const field = ref(page, 'Receipt'), list = ref(page, 'Peril'), wish = { want: 'Attach receipt.txt and choose Hail Damage' }
     await assert.rejects(act({ action: 'choose', ref: list }), /text set to one of these: Collision \| Hail Damage/)
     await assert.rejects(act({ action: 'choose', ref: list, text: 'Flood' }), /no such choice/)
     await act({ action: 'choose', ref: list, text: 'Hail Damage' })
