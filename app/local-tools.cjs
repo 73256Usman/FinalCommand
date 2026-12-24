@@ -486,8 +486,9 @@ function loadUndoStack(sid) {
 function saveUndoStack(sid, stack) {
   const file = undoManifestPath(sid)
   // The first copy of every file stays in the list, however long a chat gets. It shows what the chat changed.
-  const seen = new Set(), from = stack.length - 100
-  const keep = stack.filter((e, i) => { const k = String(e.file).toLowerCase(), first = !seen.has(k); seen.add(k); return first || i >= from })
+  // So does the newest one: after an Undo it is the copy that Redo brings again.
+  const seen = new Set(), from = stack.length - 100, last = new Map(stack.map((e, i) => [String(e.file).toLowerCase(), i]))
+  const keep = stack.filter((e, i) => { const k = String(e.file).toLowerCase(), first = !seen.has(k); seen.add(k); return first || i >= from || last.get(k) === i })
   fs.writeFileSync(file, JSON.stringify(keep, null, 2), 'utf8')
 }
 
