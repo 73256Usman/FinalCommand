@@ -255,6 +255,12 @@ const python = path.join(__dirname, '../runtime/python/python.exe')
     for (const f of made) { tools.storeOriginal('again', { tool: 'write', file: f, data: null }); fs.writeFileSync(f, 'x') }
     const ids = made.map((f) => c.undo('again', dir, f).id); assert.equal(fs.readdirSync(dir).length, 0); assert.equal(c.list('again', dir).undone.length, 110)
     assert.equal(ids.filter((id) => { try { c.redo('again', dir, id) } catch { return true } }).length, 0, 'files that Redo could not bring again'); assert.equal(fs.readdirSync(dir).length, 110); pass() }
+  // A Redo that fails once, because the file is open elsewhere, works at the next try, also after a large Undo.
+  { const dir = path.join(base, 'twice'), made = Array.from({ length: 110 }, (_, i) => path.join(dir, `g${i}.txt`)); fs.mkdirSync(dir)
+    for (const f of made) { fs.writeFileSync(f, 'old'); tools.storeOriginal('twice', { tool: 'write', file: f, data: f }); fs.writeFileSync(f, 'new') }
+    const ids = made.map((f) => c.undo('twice', dir, f).id); fs.chmodSync(made[0], 0o444)
+    assert.throws(() => c.redo('twice', dir, ids[0]), /write-protected/); fs.chmodSync(made[0], 0o666)
+    c.redo('twice', dir, ids[0]); assert.equal(fs.readFileSync(made[0], 'utf8'), 'new'); pass() }
   // Copies that nothing names any more go. Everything that undo and the list of changes need stays.
   { const dir = tools.undoDir('s1'), stack = tools.loadUndoStack('s1'), named = new Set(stack.map((e) => path.basename(e.backupFile))), baks = (d = dir) => fs.readdirSync(d).filter((n) => n.endsWith('.bak')), age = (f, days) => fs.utimesSync(f, new Date(), new Date(Date.now() - days * 864e5)), temp = path.join(process.env.DSH_HOME, 'temp')
     const loose = baks().filter((n) => !named.has(n)); assert.ok(loose.length > 20, String(loose.length)); for (const n of baks()) age(path.join(dir, n), 60); age(path.join(dir, loose[0]), 0)

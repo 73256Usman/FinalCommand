@@ -682,13 +682,13 @@ function putBack(sid, entry, tool = 'undo') {
   if (entry.existed && !fs.existsSync(entry.backupFile || '')) throw Error('There is no earlier copy of this file.')
   if (stat && !stat.isFile()) throw Error(`${name} is a folder now, so it was left as it is.`)
   if (stat?.size > 500 * 1024 * 1024) throw Error(`${name} is larger than 500 MB, so no copy of it can be kept. It was left as it is.`)
-  const now = storeOriginal(sid, { tool, file: path.resolve(entry.file), data: stat ? entry.file : null })
+  const before = loadUndoStack(sid), now = storeOriginal(sid, { tool, file: path.resolve(entry.file), data: stat ? entry.file : null })
   if (!now) throw Error(`${name} was left as it is, because no copy of it could be kept first. Close it in other programs, check the free space on the drive and try again.`)
   try {
     restoreEntry(entry)
   } catch (e) {
-    // Nothing was put back, so there is nothing to take back either.
-    saveUndoStack(sid, loadUndoStack(sid).filter((x) => x.id !== now.id))
+    // Nothing was put back, so the list is as it was before the try. The next try finds the same version again.
+    saveUndoStack(sid, before)
     throw /^(?:EPERM|EBUSY|EACCES)$/.test(e.code) ? Error(`${name} is open in another program or write-protected. Close it there and try again.`) : e
   }
   return now
