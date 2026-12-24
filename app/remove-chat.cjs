@@ -35,7 +35,11 @@ class RemovedChats {
     for (const id of this.ids) {
       for (const f of folders) if (fs.existsSync(path.join(all, f, id))) gone(path.join(all, f, id))
       gone(path.join(this.home, 'storages', 'session_projcache', 'sessions', id + '.json'))
+      // What the tools kept for this chat alone: its last request, what it was told to leave alone, earlier versions of its files.
+      for (const kept of [['wish', id + '.json'], ['protect', id + '.json'], ['undo', id]]) gone(path.join(this.home, 'temp', ...kept))
     }
+    // The note that was pinned to the chat, and the mark that it was private.
+    try { require('./memory.cjs').forget(this.home, this.list()) } catch { clean = false }
     return clean
   }
   /** Before the chat program starts: the rest of the files and every mention in the lists. */

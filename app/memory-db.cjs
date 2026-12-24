@@ -25,6 +25,7 @@ function openDb(customPath) {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
+    PRAGMA secure_delete = ON;
     CREATE TABLE IF NOT EXISTS memories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       scope TEXT NOT NULL DEFAULT 'project',
@@ -193,4 +194,13 @@ function deleteMemory(id, customPath) {
   return { deleted: info.changes > 0 }
 }
 
-module.exports = { heard, restore, openDb, saveMemory, searchMemories, listMemories, deleteMemory, dbFile }
+// What was pinned to these chats alone. The words also leave the search index and the part of the file that waits to be written in.
+function forgetChats(ids, customPath) {
+  if (!ids.length || !fs.existsSync(dbFile(customPath))) return
+  const db = openDb(customPath)
+  let gone = 0
+  for (const id of ids) gone += db.prepare("DELETE FROM memories WHERE session_id = ? AND scope = 'chat'").run(id).changes + db.prepare('DELETE FROM memory_heard WHERE session_id = ?').run(id).changes
+  if (gone) db.exec("INSERT INTO memories_fts(memories_fts) VALUES('optimize'); PRAGMA wal_checkpoint(TRUNCATE);")
+}
+
+module.exports = { heard, restore, openDb, saveMemory, searchMemories, listMemories, deleteMemory, forgetChats, dbFile }

@@ -131,4 +131,13 @@ function before(home, sid, messages) {
   }
   return { shared: s.enabled ? s.shared : '', pinned: s.enabled ? s.pinned : '', enabled: s.enabled, private: s.private, learn: s.enabled && s.learn && !s.private && !draft, hint }
 }
-module.exports = { before, stage, store, state }
+// A deleted chat takes along what was written down for it alone. Notes for all chats and for a project stay, and so
+// does what the person told about themselves: that is theirs, and Settings shows and removes it.
+function forget(home, ids) {
+  const db = read(filename(home)), mine = ids.flatMap((id) => ['chat-' + id, 'private-' + id]).filter((k) => k in db)
+  for (const k of mine) delete db[k]
+  if (mine.length) atomic(filename(home), db)
+  for (const id of ids) pending.delete(id)
+  memoryDb.forgetChats(ids)
+}
+module.exports = { before, stage, store, state, forget }
