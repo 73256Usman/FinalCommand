@@ -13,17 +13,25 @@ const digest = (s) => crypto.createHash('sha256').update(normal(s)).digest('hex'
 const raw = (m) =>
   typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n')
 // Only a change to "the right one" or "one of them" needs a question. Any other work with several files just runs.
+const SEVERAL = /\b(?:2|two|3|three|multiple|several|a couple of|some|both)\b.{0,32}?\b(drafts|files|copies|versions|documents|reports|folders|projects|notes|spreadsheets)\b/gi
+const CHANGE = String.raw`\b(?:change|fix|overwrite|put|save|add|update|write|edit|move|delete|replace|append|insert|send)\b`
+const ONE = new RegExp(CHANGE + String.raw`[^.?!]{0,60}\b(?:(?:right|correct|proper|appropriate) (?:one|ones(?! in))|one that(?: i|')s (?:right|correct)|one of (?:them|(?:the|these|those|my) (?:(?:2|two|3|three) )?(?:drafts|files|copies|versions|documents|reports|notes|spreadsheets)))\b`, 'i')
+// "The right file" can be one of them too. "The right file name" is no file.
+const NAMED = new RegExp(CHANGE + '((?:(?!' + CHANGE + ')[^.?!]){0,60}?)' + String.raw`\b(?:right|correct|proper|appropriate) (files?|drafts?|copy|copies|documents?|reports?|notes?|versions?|spreadsheets?|folders?|projects?)\b(?!\s+(?:names?|numbers?|dates?|titles?|formats?|types?|sizes?|paths?|extensions?|endings?)\b)`, 'gi')
+// An order about all of them: "send both files to ...", "update both to ...", "fix every one so ...".
+const ALL = /^\s+(?:both|all|each)(?=\s+(?:to|in|into|onto|on|so|with|for|and)\b)|\b(?:(?:both|all|these|those|several|multiple|the (?:2|two|3|three)|each|every)(?: of)?(?: the| these| those| my)?(?: (?:2|two|3|three))?(?: (drafts?|files?|copy|copies|versions?|documents?|reports?|notes?|spreadsheets?|folders?|projects?|one)| of them)|them (?:both|all))\b/i
+const kind = (noun) => (/^(?:folder|project)/i.test(noun) ? 'place' : /^(?:draft|version|cop)/i.test(noun) ? 'variant' : 'file')
 function ambiguity(q) {
-  return (
-    q.length < 200 &&
-    /\b(?:2|two|3|three|multiple|several|a couple of|some|both)\b.{0,32}\b(?:drafts|files|copies|versions|documents|reports|folders|projects|notes|spreadsheets)\b/i.test(
-      q,
-    ) &&
-    /\b(?:change|fix|overwrite|put|save|add|update|write|edit|move|delete|replace|append|insert|send)\b[^.?!]{0,60}\b(?:(?:right|correct|proper|appropriate) (?:one|ones(?! in)|files?|drafts?|copy|copies|documents?|reports?|notes?|versions?|spreadsheets?|folders?|projects?)|one that(?: i|')s (?:right|correct)|one of (?:them|(?:the|these|those|my) (?:(?:2|two|3|three) )?(?:drafts|files|copies|versions|documents|reports|notes|spreadsheets)))\b/i.test(q) &&
-    !/\b(?:newest|latest|recent|oldest|newer|older|marked|named|called|whose|containing|with the|where the)\b|\.(?:txt|md|csv|tsv|docx|json|xlsx)\b/i.test(
-      q,
-    )
-  )
+  if (q.length >= 200 || /\b(?:newest|latest|recent|oldest|newer|older|marked|named|called|whose|containing|with the|where the)\b|\.(?:txt|md|csv|tsv|docx|json|xlsx)\b/i.test(q)) return false
+  const several = [...q.matchAll(SEVERAL)].map((m) => kind(m[1]))
+  if (!several.length) return false
+  if (ONE.test(q)) return true
+  // "Send both files to the right folder" names no folder among several, and "the correct version" in both reports is no file of its own.
+  // Files that all go into "the right folder" of several folders still leave the folder open.
+  return [...q.matchAll(NAMED)].some((m) => {
+    const what = kind(m[2]), all = ALL.exec(m[1])
+    return (what === 'file' || several.includes(what)) && !(all && (what !== 'place' || kind(all[1] || '') === 'place'))
+  })
 }
 function newNote(q) {
   if (
