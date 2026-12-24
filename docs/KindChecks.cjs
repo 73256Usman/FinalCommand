@@ -164,7 +164,7 @@ async function main() {
   assert.match(await hit('198\\.51\\.100\\.23/login'), /phish\.eml/)
   pass('a mail shows where its links lead and what its HTML part says')
   assert.match(seen['phish.eml'], /From: other@mailer\.example\.net/); assert.match(seen['phish.eml'], /Return-Path: <bounce@mailer\.example\.net>/); assert.match(seen['phish.eml'], /Authentication-Results: [^\n]*spf=fail[^\n]*dmarc=fail\n/); assert.equal(seen['phish.eml'].match(/^Received: /gm).length, 2); assert.match(seen['phish.eml'], /203\.0\.113\.77/); assert.match(seen['phish.eml'], /not shown[^\n]*: X-Mailer/i)
-  assert.match(seen['led.mbox'], /not shown[^\n]*: [^\n]*Received \(2\)/i); assert.doesNotMatch(seen['led.mbox'], /^Received: /m); assert.match(seen['led.mbox'], led)
+  assert.equal(seen['led.mbox'].match(/^Received: /gm)?.length, 2, 'a small archive shows the way of each mail (issue 91)'); assert.match(seen['led.mbox'], led)
   pass('the headers that show who sent a mail are there, and the others are named')
   assert.doesNotMatch(seen['usual.eml'], /Careful|\[shows/); assert.match(seen['usual.eml'], /-> https:\/\/www\.example\.org\/desk {2}\[through Microsoft Safe Links\]/); assert.match(seen['wrapped.eml'], /Careful: 1 link[\s\S]*-> http:\/\/198\.51\.100\.23\/wrapped {2}\[shows example\.org, leads to 198\.51\.100\.23\]/)
   pass('ordinary links are not called false: umlauts, a full stop, a file name, and links that Outlook rewrote')

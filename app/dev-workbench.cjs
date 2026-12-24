@@ -122,7 +122,7 @@ async function far(r, dir, signal) {
   return { ...r, note: `FinalCommand reaches a server only by https, and this repository has an SSH address. With the consent of the person change it: git remote set-url origin https://github.com/${at?.[1] || 'owner/name'}.git` }
 }
 
-const NEEDS = new Set(['status', 'diff', 'log', 'branch', 'checkout', 'stage', 'commit', 'revert', 'pull', 'push', 'stash', 'pr_create'])
+const NEEDS = new Set(['status', 'diff', 'log', 'branch', 'checkout', 'stage', 'commit', 'merge', 'revert', 'fetch', 'pull', 'push', 'stash', 'pr_create'])
 // Repositories below a folder, not deeper than a project goes.
 function repositories(top) {
   const out = []
@@ -149,6 +149,7 @@ async function gitOps(args = {}, cwd, signal, sid = 'default') {
   else if (['add'].includes(action)) action = 'stage'
   else if (['restore', 'switch'].includes(action)) action = 'checkout'
   else if (['stash_pop', 'unstash', 'stash_list'].includes(action)) (args = { ...args, op: action === 'stash_list' ? 'list' : 'pop' }), (action = 'stash')
+  else if (['merge_abort', 'abort_merge'].includes(action)) (args = { ...args, op: 'abort' }), (action = 'merge')
   const norm = {
     ...args,
     owner: args.owner || args.username || args.user || (action === 'repo_list' ? args.repo || args.url : ''),
@@ -369,6 +370,19 @@ async function gitOps(args = {}, cwd, signal, sid = 'default') {
     }
     return { action, ...r, ...(note && { note }) }
   }
+  if (action === 'merge') {
+    const into = (await runCmd(gitBin, ['symbolic-ref', '--short', '-q', 'HEAD'], dir, 10000, signal)).stdout.trim(), busy = !(await runCmd(gitBin, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], dir, 8000, signal)).exitCode
+    if (/^abort$/i.test(args.op || '')) return busy ? { action, op: 'abort', into, ...(await runCmd(gitBin, ['merge', '--abort'], dir, LONG, signal)) } : { error: 'No merge is open, so there is nothing to give up.' }
+    const ref = String(args.ref || args.name || '').replace(/^-.*/, '')
+    if (busy) return { error: 'A merge is open already. Solve the files that action status shows with UU or AA, then use action commit. To give it up use action merge with op "abort".' }
+    if (!ref) return { error: 'ref is required for merge: the branch to bring into the one that is open.' }
+    if (!into) return { error: 'No branch is open, so nothing was merged. Open the branch that shall get the changes with action checkout first.' }
+    if (ref === into) return { error: `${into} is the branch that is open, so nothing was merged. ref is the other branch, the one whose changes come into ${into}.` }
+    const note = await identity(dir, signal), r = await runCmd(gitBin, ['merge', '--no-edit', ref], dir, LONG, signal), { open } = r.exitCode ? await changes(dir, signal) : { open: [] }
+    if (open.length) return { action, into, exitCode: r.exitCode, error: `The merge is not finished: two versions met in ${some(open)}.`, conflicts: open.slice(0, 60).map((x) => x.file), note: `Read each of these files. Between <<<<<<< and ======= stands the version of ${into}, down to >>>>>>> the one of ${ref}. Keep the lines that the person wants with edit and take the three marks out, then finish with action commit. To give up use action merge with op "abort".` }
+    return { action, into, merged: ref, ...r, ...(note && { note }) }
+  }
+  if (action === 'fetch') return { action, ...(await far(await runCmd(gitBin, gitWithCreds(['fetch', '--no-recurse-submodules']), dir, LONG, signal), dir, signal)) }
   if (action === 'pull') {
     const r = await runCmd(gitBin, gitWithCreds(['pull', '--ff-only']), dir, LONG, signal)
     return { action, ...(await far(r, dir, signal)) }
@@ -418,7 +432,7 @@ async function gitOps(args = {}, cwd, signal, sid = 'default') {
     return { action, ...r }
   }
   return {
-    error: 'Unknown git_ops action. Use: auth_status, repo_list, repo_view, repo_create, init, status, diff, log, branch, checkout, stash, clone, stage, commit, revert, pull, push, pr_list, pr_view, pr_create, issue_list, or issue_create.',
+    error: 'Unknown git_ops action. Use: auth_status, repo_list, repo_view, repo_create, init, status, diff, log, branch, checkout, stash, clone, stage, commit, merge, revert, fetch, pull, push, pr_list, pr_view, pr_create, issue_list, or issue_create.',
   }
 }
 

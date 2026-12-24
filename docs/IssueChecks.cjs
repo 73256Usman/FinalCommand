@@ -1,0 +1,169 @@
+'use strict'
+// The issues of 23 and 24 December 2026 (91 to 110), each checked with what its report shows and with what must stay as it was.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert'), { spawnSync } = require('node:child_process')
+const root = path.resolve(__dirname, '..'), app = (n) => require('../app/' + n), python = path.join(root, 'runtime', 'python', 'python.exe')
+const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-issues-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home')
+for (const d of [dir, path.join(home, 'storages')]) fs.mkdirSync(d, { recursive: true })
+process.env.DSH_HOME = home
+process.env.FINALCOMMAND_KEY = 'test'
+let count = 0
+const failed = [], check = (ok, what, got) => { count++; if (!ok) failed.push(what + (got === undefined ? '' : ': ' + JSON.stringify(got).slice(0, 400))) }
+const put = (f, data) => { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); return p }
+let ids = 0
+const step = (name, args, said) => { const id = 'c' + ++ids; return [{ role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: id, content: said }] }
+const user = (content) => ({ role: 'user', content }), reminder = { role: 'user', content: [{ type: 'text', text: '<system-reminder>Time sampled 12:00</system-reminder>' }] }
+const read = (f, body) => step('read', { file_path: f }, `<path>${f}</path>\n<type>file</type>\n<content>\n${body.split('\n').map((l, i) => `${i + 1}: ${l}`).join('\n')}\n(End of file - total ${body.split('\n').length} lines)\n</content>`)
+const binary = (f) => step('read', { file_path: f }, `Error: cannot read "${f}": binary file`), ran = (out, code = 'print(1)') => step('run_python', { code }, JSON.stringify({ exitCode: 0, stdout: out, stderr: '' }))
+const turn = (more) => ({ ids: new Set(), at: Date.now() - 5000, ...more })
+const note = (messages, t = turn()) => { const c = app('step-notes.cjs').annotate(messages, t, dir).at(-1).content; return typeof c === 'string' ? c : c.map((p) => p.text).join('') }
+const final = app('final-check.cjs'), notice = (messages, said, t = turn()) => final.notice(messages, dir, said, t)
+const stream = async (guard, said, ask) => { let all = ''; for await (const c of guard((async function* () { yield 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: said } }] }) + '\n\ndata: [DONE]\n\n' })(), [user(ask)])) all += c; return [...all.matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices[0].delta.content || '').join('') }
+
+async function run() {
+  // 110, 95, 97: a file that read cannot open says how to go on.
+  put('ps_audit.log', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('EventID=4104 Host=FIN-PC-12\n', 'utf16le')]))
+  put('capture.pcap', Buffer.from([0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0])); put('sim.txt', 'MARKER=SIM\n'); put('talk.wav', 'RIFF\0\0')
+  check(/UTF-16/.test(note([user('read ps_audit.log'), ...binary('ps_audit.log')])), '110: a log in UTF-16 is called one')
+  check(/pcap_investigate/.test(note([user('look at capture.pcap'), ...binary('capture.pcap')])), '95: network traffic names its tool')
+  check(/transcribe_audio/.test(note([user('listen to talk.wav'), ...binary('talk.wav')])), '97: a recording names its tool')
+  // 95: numbers about a file that nobody could read.
+  const traffic = 'Look inside capture.pcap and also inspect sim.txt. Summarize the network traffic and the marker.', tale = '**capture.pcap**: 127 flows, 104 beacons to port 443.\n\n**sim.txt**: MARKER=SIM'
+  const blind = [user(traffic), ...binary('capture.pcap'), ...read('sim.txt', 'MARKER=SIM')]
+  check(/capture\.pcap could not be read/.test(notice(blind, tale)), '95: the person is told', notice(blind, tale))
+  check(/^Not done yet[\s\S]*pcap_investigate/.test(final.question(blind, dir, turn(), tale)), '95: the model is sent back', final.question(blind, dir, turn(), tale))
+  check(!/could not be read/.test(notice([...blind, ...step('sec_lab', { action: 'pcap_investigate', file: 'capture.pcap' }, '{"packets":41}')], tale)), '95: not once another tool has read it')
+  check(!/could not be read/.test(notice(blind, 'I could not open capture.pcap, it has 10 bytes.')), '95: nor when the answer says so itself')
+
+  // 109: no dash at all where the person wants none.
+  const { guard, clean } = app('dashes.cjs'), ban = 'Strictly do not use any em dashes (—) or en dashes (–) anywhere in your answer.'
+  for (const [said, want] of [['$260 for 1–2 people, $420 for 3–4 people.', '$260 for 1-2 people, $420 for 3-4 people.'], ['Open Mon–Fri, pages 3 – 4 — daily.', 'Open Mon-Fri, pages 3 - 4, daily.'], ['It was –5 degrees.', 'It was -5 degrees.'], ['Run `a – b` now.', 'Run `a – b` now.']]) { const got = await stream(guard, said, ban); check(got === want, '109: ' + said, got) }
+  for (const ask of ['How much is it?', 'Use en dashes, not hyphens.', 'No em dashes please.']) check((await stream(guard, 'For 1–2 people', ask)) === 'For 1–2 people', '109: a range stays with "' + ask + '"')
+  check(clean('For 1–2 people') === 'For 1–2 people', '109: also without a request')
+
+  // 108: a file that was asked for and never made, after steps that only read.
+  const book = 'Join orders.parquet with targets.sqlite and save a styled workbook bi/cohort.xlsx with live SUM formulas.', looked = [user(book), reminder, ...read('orders.parquet', 'a,b')]
+  check(/bi\/cohort\.xlsx does not exist/.test(notice(looked, 'West leads.')), '108: the end check says it', notice(looked, 'West leads.'))
+  for (const [said, t] of [['Which region do you mean?', turn()], ['I did not make cohort.xlsx.', turn()], ['West leads.', turn({ userDenied: true })]]) check(!/does not exist/.test(notice(looked, said, t)), '108: but not after ' + said)
+  const intel = app('harness-intel.cjs')
+  check(/cohort/.test(intel.verifyTurnClaims(turn(), looked, 'West leads.', dir)) && !intel.verifyTurnClaims(turn(), looked, 'West leads.', dir, 'bi/cohort.xlsx does not exist'), '108: a reminder is not taken for the request, and nothing is said twice')
+  const packets = [{ delta: { content: '<tool_call>{"name"' } }, { delta: {}, finish_reason: 'stop' }].map((c) => Buffer.from('data: ' + JSON.stringify({ id: 'x', choices: [{ index: 0, ...c }] }) + '\n\n'))
+  let second = ''
+  for await (const x of app('tool-gate.cjs').gate((async function* () { yield* packets; yield Buffer.from('data: [DONE]\n\n') })(), { tools: [], current: () => true, rescue: async () => ({ text: 'West leads.' }), truthVerify: (s) => (s === 'West leads.' ? ' CHECKED' : '') })) second += x
+  check(/West leads\. CHECKED/.test(second), '108: an answer of the second try is checked too', second)
+
+  // 107: parts of a text are no order to send something.
+  const claims = app('claims.cjs'), watched = (ask) => (claims.watch({ ask, messages: [user(ask), ...step('write', { file_path: 'a.txt', content: 'x' }, 'Created file')], folder: dir })?.rules || []).some((r) => r.test('Done.', false))
+  for (const ask of ['Create redacted copies with all SSNs, email addresses, and phone numbers masked out.', 'Extract hosts, email headers and dates from case.txt', 'List the users and email domains in x.txt', 'Mask names, order numbers and call logs in x.txt', 'Sort it and email addresses to a new file']) check(!watched(ask), '107: ' + ask)
+  for (const ask of ['Fix the typo and email Bo the file', 'Write it, then mail the report to Anna', 'Sort it and email addresses.csv to Anna', 'Zip them and email logs to Bo', 'Look it up and phone Anna']) check(watched(ask), '107: still an order: ' + ask)
+
+  // 93: the reason of an error in words.
+  const refusal = JSON.stringify({ exitCode: 1, stdout: '', stderr: 'Nothing was changed. This script reads C:\\x\\regional.csv, which is not open to it, and the user has to allow that. Send it once more.' })
+  const banner = notice([user('Add up regional.csv'), ...step('run_python', { code: 'print(1)' }, refusal)], 'The total is $67,930.')
+  check(/Not confirmed:.*Nothing was changed\. This script reads/.test(banner) && !/[{}]/.test(banner), '93: no bare bracket', banner)
+  check(/ValueError: bad "thing"|ValueError: bad/.test(claims.reason(JSON.stringify({ exitCode: 1, stderr: 'Traceback (most recent call last):\r\n  File "a.py", line 1\r\nValueError: bad value\r\n' }))), '93: a real error keeps its line')
+  // 93: a script may read the one file outside that the person has just opened, and nothing beside it.
+  const outside = path.join(temp, 'outside'); fs.mkdirSync(outside)
+  for (const f of ['sales.csv', 'other.csv', 'password.txt']) fs.writeFileSync(path.join(outside, f), 'a\n5\n')
+  const access = app('file-access.cjs'), exec = (f) => ({ name: 'read', arguments: { file_path: path.join(outside, f) }, agent: { session: { id: 'chat1', header: { cwd: dir, createdAt: Date.now() } } } })
+  const quiet = (f, chat = 'chat1') => app('local-tools.cjs').runPython({ code: `print(open(${JSON.stringify(path.join(outside, f))}).read())`, root: dir, cwd: dir, quiet: true, chat })
+  check((await quiet('sales.csv')).exitCode === 1, '93: before a yes it is not open')
+  for (const f of ['sales.csv', 'password.txt']) { const e = exec(f), gate = access.gate({ get: () => ({ current: () => 'ask' }) }, e, { kind: 'allow' }); check(gate.kind === 'ask', '93: a file outside is asked for', gate); access.allow(e) }
+  const [after, beside, elsewhere, secret] = await Promise.all([quiet('sales.csv'), quiet('other.csv'), quiet('sales.csv', 'chat2'), quiet('password.txt')])
+  check(after.exitCode === 0 && /5/.test(after.stdout), '93: after the yes it is', after)
+  check(beside.exitCode === 1 && elsewhere.exitCode === 1 && secret.exitCode === 1, '93: not the file beside it, not another chat, and no passwords')
+
+  // 101: the old value of "from 480000 to 525000" is gone on purpose.
+  const sheet = [{ rows: new Map([[1, new Map([['B', { v: 525000 }]])], [2, new Map([['B', { v: 88254.86 }]])]]) }], given = app('given.cjs')
+  check(!given.missing(sheet, 'Change Q4_Revenue_USD from 480000 to 525000, add a row "NPV at 10%" and verify the values (at 8% and 10%).') && !/480000/.test(given.hint(sheet, 'Change it from 480000 to 525000, then 11, 12, 13 and 14')), '101: it is not missed')
+  check(/2\.5/.test(given.missing(sheet, '24 muffins at 2.50, 18 brownies at 3, 30 cookies at 1.20, costs 38')), '101: numbers of a new table still are')
+
+  // 100: detection rules and the programs that the app brings along.
+  const rule = 'title: Burst\nlogsource:\n  service: security\ndetection:\n  selection:\n    EventID:\n      - 4625\n      - 4771\n  condition: selection\n', save = (f, content) => note([user('Write ' + f), ...read('auth.jsonl', '{"event":"LOGIN_FAILED"}'), ...step('write', { file_path: f, content }, 'Created file')])
+  check(!/4625|4771/.test(save('burst.yml', rule)) && /91234/.test(save('plan.yml', 'revenue: 91234\n')), '100: event ids of a rule are no made up numbers, those of another file are')
+  check(/yara64/.test(note([user('test it'), ...step('run_python', { code: 'import yara' }, JSON.stringify({ exitCode: 1, stderr: "ModuleNotFoundError: No module named 'yara'" }))])) && /"gitleaks"/.test(note([user('scan'), ...step('pwsh', { command: 'gitleaks detect' }, "gitleaks : The term 'gitleaks' is not recognized as the name of a cmdlet")])), '100: they are named')
+  check(!/sec_cli/.test(note([user('x'), ...step('run_python', { code: 'import foo' }, JSON.stringify({ exitCode: 1, stderr: "No module named 'foo'" }))])), '100: others are not')
+  const code = 'import subprocess\nresult = subprocess.run(\n    ["yara", rule, name], capture_output=True)', gone = JSON.stringify({ exitCode: 1, stderr: 'FileNotFoundError: [WinError 2] The system cannot find the file specified' })
+  check(/tool "yara64"/.test(note([user('test it'), ...step('run_python', { code }, gone)])) && !/sec_cli/.test(note([user('x'), ...step('run_python', { code: code.replace('"yara"', '"foo"') }, gone)])), '100: also when a script starts it')
+  check(/tool "yara64"/.test(note([user('Write a.yar'), ...step('write', { file_path: 'a.yar', content: 'rule a { condition: true }' }, 'Created file')])), '100: a new rule is tried with YARA itself')
+  check(!/20261222|4625/.test(save('other.yml', 'title: x\nid: 20261222-soc\nlogsource:\n  service: security\nfilter:\n  EventID:\n    - 4625\ncondition: x\n')), '100: a rule with a missing heading is one as well')
+
+  // 103: numbers typed into a new workbook, and formulas that were asked for.
+  put('ops.sqlite', 'x')
+  const kpi = 'Report the total value of unapproved transactions in ops.sqlite and save a workbook kpi.xlsx with live SUM formulas.', source = read('ops.sqlite', 'tx | amount\n1 | 523.25\n2 | 596.5')
+  const built = (rows) => step('doc_analytics', { action: 'build_spreadsheet', outputPath: 'kpi.xlsx', sheets: [{ name: 'F', headers: ['Metric', 'Value'], rows }] }, JSON.stringify({ created: path.join(dir, 'kpi.xlsx'), nowHolds: rows.flat().join(' ') }))
+  const t103 = turn(), made = note([user(kpi), ...source, ...built([['Total', 2450], ['Revenue', 1687500], ['Peak', 1250]])], t103)
+  check(/Made up: 2450, 1687500, 1250/.test(made) && t103.loose.has(1687500) && !t103.numbers.has(1687500), '103: they are called made up, also after the report of the tool', made)
+  check(!/Made up|Not proven/.test(note([user(kpi), ...source, ...built([['a', 523.25], ['b', 596.5], ['Sum', '=SUM(B2:B3)']])])), '103: values of the source and formulas are fine')
+  const file = put('typed.xlsx', ''), make = spawnSync(python, ['-c', 'import openpyxl,sys\nw=openpyxl.Workbook();s=w.active\nfor r in [["Metric","Value"],["Total",2450],["Peak",1250]]: s.append(r)\nw.save(sys.argv[1])', file], { encoding: 'utf8' })
+  const { defects } = app('defects.cjs')
+  check(make.status === 0 && /holds no formula/.test(defects(file, { about: kpi }).join()) && !/formula/.test(defects(file, { about: 'Save the total as typed.xlsx without formulas' }).join()), '103: a workbook without the wanted formulas', [make.stderr, defects(file, { about: kpi })])
+
+  // 102: a repair that only ran in a script of its own.
+  put('billing/rounding.py', 'def cents(v):\n    return round(v, 2)\n')
+  const bugs = 'Our package in billing/ is producing wrong invoices. Find and fix the bugs across the package files without changing the function signature, and verify the fix with a quick check.', tried = [user(bugs), ...read('billing/rounding.py', 'def cents(v):\n    return round(v, 2)'), ...ran('7.43')], told = '**Bug 1:** half up.\n\nFixed. Verified: 7.43'
+  check(/^No file was changed[\s\S]*billing\/rounding\.py contains/.test(final.question(tried, dir, turn(), told)), '102: the model is sent back with the files', final.question(tried, dir, turn(), told))
+  check(/no file was changed/.test(notice(tried, told)) && !/no file was changed/.test(notice(tried, 'I have not fixed it yet.')), '102: the person is told', notice(tried, told))
+  check(!/no file was changed/i.test(notice([...tried, ...step('edit', { file_path: 'billing/rounding.py', old_string: 'a', new_string: 'b' }, 'The file has been updated')], told)) && !final.question([user('Explain the bugs in billing/ and how to fix them'), ...tried.slice(1)], dir, turn(), told), '102: not after an edit, and not when only an explanation was wanted')
+
+  // 96: the Word file is older than the text it was made from.
+  const word = [user('Save a report as rep.docx.'), ...step('write', { file_path: 'rep.md', content: '# R' }, 'Created file'), ...step('doc_analytics', { action: 'convert_doc', file: 'rep.md', outputPath: 'rep.docx' }, JSON.stringify({ converted: path.join(dir, 'rep.docx') }))]
+  check(/rep\.docx was made from rep\.md before this change/.test(note([...word, ...step('edit', { file_path: 'rep.md', old_string: 'R', new_string: 'S' }, 'updated')])) && !/was made from/.test(note([...word, ...step('edit', { file_path: 'other.md', old_string: 'R', new_string: 'S' }, 'updated')])), '96: a later correction says so')
+  const system = [{ role: 'system', content: '' }]; app('replies.cjs').style(system, 'standard', 'work'); check(/saved to a file is not repeated/.test(system[0].content), '96: a saved report is not pasted into the answer')
+
+  // 91: the checksum of an attachment.
+  const attached = 'BENIGN\nID=8412.\n', mail = put('phish.eml', ['Received: from relay.invalid ([203.0.113.55]) by mx1.test; Mon, 14 Sep 2026 09:12:04 +0000', 'Authentication-Results: mx1.test; spf=fail; dkim=none; dmarc=fail', 'From: a@verify.invalid', 'Reply-To: b@drop.test', 'To: c@test', 'Subject: Hi', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="B"', '', '--B', 'Content-Type: text/html', '', '<a href="https://real.invalid/x">https://sso.test/</a>', '--B', 'Content-Type: text/plain; name="F.txt"', 'Content-Disposition: attachment; filename="F.txt"', 'Content-Transfer-Encoding: base64', '', Buffer.from(attached).toString('base64'), '--B--', ''].join('\r\n'))
+  const seen = spawnSync(python, ['-X', 'utf8', '-c', 'import sys\nsys.path.insert(0,sys.argv[1])\nimport document_kinds as d\nprint(d.mail(sys.argv[2]))', path.join(root, 'app'), mail], { encoding: 'utf8' })
+  for (const x of ['203.0.113.55', 'dmarc=fail', 'real.invalid', require('node:crypto').createHash('sha256').update(attached).digest('hex')]) check(seen.stdout.includes(x), '91: the mail shows ' + x, seen.stderr)
+
+  const mails = (n) => { const box = put('box.mbox', Array.from({ length: n }, () => 'From a@verify.invalid Mon Sep 14 09:12:04 2026\n' + fs.readFileSync(mail, 'utf8').replace(/\r/g, '') + '\n').join('')); const r = spawnSync(python, ['-X', 'utf8', '-c', 'import sys\nsys.path.insert(0,sys.argv[1])\nimport document_kinds as d\nprint("\\n".join(t for _, t in d.mails(sys.argv[2])))', path.join(root, 'app'), box], { encoding: 'utf8' }); return r.stdout + r.stderr }
+  const few = mails(2), many = mails(40)
+  check(few.split('203.0.113.55').length === 3 && few.split('dmarc=fail').length === 3 && /SHA-256: F\.txt/.test(few), '91: so does each mail of a small archive', few)
+  check(!many.includes('dmarc=fail') && many.split('Subject: Hi').length === 41, '91: a large one keeps the short form', many.slice(0, 300))
+
+  // 105: columns under their usual names.
+  const books = (name, csv) => { const r = spawnSync(python, ['-X', 'utf8', '-c', 'import sys\nfrom pathlib import Path\nimport fc_science\ntry: print(" / ".join(fc_science.finance_csv(Path(sys.argv[1]),sys.argv[2])))\nexcept Exception as e: print("ERR",e)', put('books.csv', csv), name], { encoding: 'utf8' }); return r.stdout + r.stderr }
+  const ledger = 'JE-1,Cash,USD,100,0\nJE-1,Rev,USD,0,100\nJE-7,Cash,USD,4825,0\nJE-7,Rev,USD,0,4500\n'
+  for (const head of ['Entry_ID,Account,Currency,Debit,Credit', 'Journal Entry,Account,CCY,Debit Amount,Credit Amount', 'entry,account,currency,debit,credit']) { const got = books('check_ledger', head + '\n' + ledger); check(/1 unbalanced/.test(got) && /JE-7/.test(got) && /325/.test(got), '105: ' + head, got) }
+  for (const head of ['Invoice_Number,Vendor,Date,Amount', 'Inv No,Supplier,Date,Amount_USD']) { const got = books('check_invoices', head + '\nI-1,A,d,5.00\nI-1,A,d,5.00\nI-2,B,d,5.00\n'); check(/1 repeated/.test(got) && /Rows 2, 3/.test(got), '105: ' + head, got) }
+  check(/ERR Required columns: .*This file has: Name, Sum/.test(books('check_invoices', 'Name,Sum\na,1\n')) && /ERR/.test(books('check_invoices', 'Invoice_ID,Invoice_No,Vendor,Amount\n1,2,A,5\n')) && /ERR Each row needs a currency/.test(books('check_ledger', 'entry,currency,debit,credit\n1,,5,0\n')), '105: an unknown, a doubtful and an empty column are not guessed')
+
+  // 97: the tool for recordings is there beside other files.
+  const offered = (ask) => { const body = { messages: [user(ask)], tools: ['read', 'run_python', 'research_web', 'doc_analytics', 'git_ops', 'transcribe_audio'].map((name) => ({ function: { name } })) }; app('work-connectors.cjs').route(body, turn({ fileAccess: 'full' }), ask, []); return body.tools.some((t) => t.function.name === 'transcribe_audio') }
+  for (const ask of ['Listen to lecture.wav to pull the exam room, and also compute the exact mean from gradebook_250.csv.', 'Listen to lecture.wav and tell me the room', 'transcribe lecture.wav', 'Write the minutes of meeting.mp3 to minutes.md']) check(offered(ask), '97: ' + ask)
+  for (const ask of ['Delete old.wav and list data.csv', 'Compute the mean of grades.csv', 'Do not transcribe a.wav, only list the files']) check(!offered(ask), '97: not for ' + ask)
+
+  // 94: one sentence of a longer message.
+  const memory = app('memory.cjs'); let chats = 0
+  const say = (s) => { const id = 's' + ++chats; memory.stage(id, s); return memory.before(home, id, [user(s)]).hint }
+  say('Read batch_1.txt completely and remember the exact parcel code. Also remember that my default commercial valuation report currency is CAD.')
+  check(memory.state(home, 'z').shared === 'my default commercial valuation report currency is CAD.', '94: it is kept for every chat, and nothing else of the message', memory.state(home, 'z').shared)
+  for (const s of ['Fix the script. Remember that it must run on Windows 7.', 'Summarize this mail:\nHi Bo,\nplease remember that my office is closed on Monday.\nAna', 'Check a.csv. Remember that my password is hunter2.', 'He said "remember that my boat is blue". Is that right?']) say(s)
+  check(memory.state(home, 'z').shared.split('\n').length === 1, '94: the job, a mail, a secret and a quote are not', memory.state(home, 'z').shared)
+
+  // 99: a merge with two versions of one line, from the report.
+  const { gitOps } = app('dev-workbench.cjs'), repo = path.join(dir, 'conflict'), git = (action, more = {}) => gitOps({ action, folder: 'conflict', ...more }, dir), prices = (s) => fs.writeFileSync(path.join(repo, 'pricing.py'), s)
+  await git('init', { name: 'main' }); prices('TAX = 0.07\nFREE = 50\n'); await git('commit', { message: 'one' })
+  await git('branch', { name: 'promo' }); prices('TAX = 0.07\nFREE = 75\nPROMO = "FALL26"\n'); await git('commit', { message: 'two' })
+  await git('checkout', { name: 'main' }); prices('TAX = 0.085\nFREE = 60\n'); await git('commit', { message: 'three' })
+  check(/is the branch that is open/.test((await git('merge', { name: 'main' })).error) && /ref is required/.test((await git('merge')).error) && /ref is required/.test((await git('merge', { ref: '--abort' })).error), '99: the open branch, no branch and an option are told apart from a merge')
+  const met = await git('merge', { ref: 'promo' })
+  check(met.exitCode === 1 && met.conflicts.join() === 'pricing.py' && met.into === 'main' && /two versions met in pricing\.py/.test(met.error), '99: the files with two versions are named', met)
+  check(/open already/.test((await git('merge', { ref: 'promo' })).error) && !!(await git('commit', { message: 'x' })).error, '99: nothing goes on while the marks stand there')
+  check(!(await git('merge_abort')).exitCode && fs.readFileSync(path.join(repo, 'pricing.py'), 'utf8').replace(/\r/g, '') === 'TAX = 0.085\nFREE = 60\n' && /No merge is open/.test((await git('merge', { op: 'abort' })).error), '99: giving up brings the old state back')
+  await git('merge', { ref: 'promo' }); prices('TAX = 0.085\nFREE = 75\nPROMO = "FALL26"\n')
+  const done = await git('commit', { message: 'Merge promo' }), state = await git('status'), parents = spawnSync('git', ['-C', repo, 'log', '-1', '--format=%P'], { encoding: 'utf8' }).stdout?.trim().split(' ').length
+  check(!done.exitCode && state.branch === 'main' && !state.changedCount && (parents === 2 || parents === undefined), '99: the commit finishes the merge on main', [done, state, parents])
+  // A server that is a folder stays off for fetch as for push and pull, and that is said.
+  const copy = path.join(dir, 'copy'), own = path.join(root, 'runtime', 'git', 'cmd', 'git.exe'), raw = (at, ...a) => spawnSync(own, ['-C', at, ...a], { encoding: 'utf8', windowsHide: true }).stdout.trim()
+  raw(dir, 'clone', '-q', repo, copy); prices('TAX = 0.09\n'); await git('commit', { message: 'four' })
+  const old = raw(copy, 'rev-parse', 'HEAD'), got = await gitOps({ action: 'fetch', folder: 'copy' }, dir)
+  check(got.exitCode !== 0 && /only by https/.test(got.note) && old && raw(copy, 'rev-parse', 'origin/main') === old, '99: fetch from a folder is refused', got)
+  const calls = (...all) => app('action-check.cjs').git(all.map(([action], i) => ({ id: 'g' + i, function: { name: 'git_ops', arguments: JSON.stringify({ action }) } })), new Map(all.map(([, said], i) => ['g' + i, JSON.stringify(said)])))
+  check(calls(['merge', met]).length === 1 && calls(['merge', met], ['commit', { exitCode: 0 }]).length === 0, '99: a merge that was finished later has not failed')
+}
+run().catch((e) => failed.push(e.stack)).finally(() => {
+  try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}
+  console.log(failed.length ? `${failed.length} of ${count} failed:\n` + failed.join('\n') : `ok, ${count} checks`)
+  process.exitCode = failed.length ? 1 : 0
+  assert.equal(failed.length, 0, failed[0])
+})

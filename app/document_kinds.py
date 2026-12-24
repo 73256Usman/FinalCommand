@@ -1,4 +1,5 @@
 """Text of mails, OpenDocument files, e-books, rich text, old Excel files, and what is inside archives and databases."""
+import hashlib
 import html
 import os
 import re
@@ -118,6 +119,10 @@ WHO = ("From", "Sender", "To", "Cc", "Date", "Subject", "Reply-To")
 WAY = ("Return-Path", "Message-ID", "Authentication-Results", "Received-SPF", "X-Originating-IP", "Received")
 
 
+# Up to so many mails of an archive are shown with their way and checksums. In a large one that would bury the mails.
+SMALL_BOX = 25
+
+
 def _heads(m, keys):
     rows = []
     for k in keys:
@@ -163,7 +168,7 @@ def _message(m, full=True, deep=0):
             said = page(said)
     elif m.get_content_maintype() == "multipart" and not m.is_multipart():
         said = str(m.get_payload() or "")
-    added = []
+    added, sums = [], []
     for p in _leaves(m):
         kind, name = p.get_content_type(), p.get_filename()
         if kind == "text/html" or (name or "").lower().endswith((".htm", ".html")):
@@ -191,10 +196,14 @@ def _message(m, full=True, deep=0):
             inner = BytesParser(policy=policy.default).parsebytes(inner.get_payload(decode=True) or b"")
         about = [kind] + ([_size(len(data))] if data is not None else []) + ([] if inner is None else ["shown below" if deep < 3 else "not opened, too many mails inside each other"])
         added.append(f"{name or 'without a name'} ({', '.join(about)})")
+        if data:
+            sums.append(f"{name or 'without a name'} {hashlib.sha256(data).hexdigest()}")
         if inner is not None and deep < 3:
             below.append(f"--- Mail inside this mail{': ' + name if name else ''} ---\n" + _message(inner, full, deep + 1))
     if added:
         rows.append("Attachments: " + ", ".join(added))
+    if sums and full:
+        rows.append("SHA-256: " + ", ".join(sums))
     if false:
         rows.append(f"Careful: {false} link{'s show' if false > 1 else ' shows'} one address and lead{'' if false > 1 else 's'} to another. That is a common sign of a fake mail, but newsletters that count clicks do it too. See Links below.")
     return "\n\n".join(x for x in ["\n".join(rows), said.strip(), *more, *below] if x)
@@ -220,7 +229,7 @@ def mails(path):
     parse = BytesParser(policy=policy.default)
     box = mailbox.mbox(path, create=False)
     try:
-        return [[f"mail {i}", _message(parse.parsebytes(box.get_bytes(k)), False)] for i, k in enumerate(box.keys(), 1) if i <= 5000]
+        return [[f"mail {i}", _message(parse.parsebytes(box.get_bytes(k)), len(box) <= SMALL_BOX)] for i, k in enumerate(box.keys(), 1) if i <= 5000]
     finally:
         box.close()
 

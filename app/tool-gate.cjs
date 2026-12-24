@@ -421,7 +421,10 @@ async function* gate(
       : reason === 'token limit reached'
         ? 'Reached the output token limit during reasoning. Increase Max tokens or lower Reasoning level and send "continue" to resume.'
         : 'The model returned an invalid response. No action ran from that response. Check the earlier tool results before continuing.'
-    yield* emit({ content: replacement?.text || (prose ? '\n\n' : '') + notice },
+    // An answer that came on the second try is compared with the files like any other.
+    let warn = ''
+    if (replacement?.text) try { warn = truthVerify?.(replacement.text) || '' } catch {}
+    yield* emit({ content: replacement?.text ? replacement.text + warn : (prose ? '\n\n' : '') + notice },
       'stop', output.totals(usage, replacement?.usage))
     return
   }

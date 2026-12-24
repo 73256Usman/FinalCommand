@@ -219,6 +219,33 @@ def money(x):
     return Decimal(x)
 
 
+# Accounting programs name the same column in many ways. The first name is the one used here.
+COLUMNS = {
+    "entry": ("entry_id", "entry_no", "entry_number", "journal_entry", "journal_entry_id", "journal_id", "journal_no", "journal", "je", "je_id", "je_no", "je_number", "transaction_id", "voucher", "voucher_no"),
+    "debit": ("debits", "debit_amount", "dr"),
+    "credit": ("credits", "credit_amount", "cr"),
+    "invoice": ("invoice_id", "invoice_no", "invoice_num", "invoice_number", "inv", "inv_id", "inv_no", "inv_number"),
+    "vendor": ("vendor_name", "supplier", "supplier_name", "payee"),
+    "amount": ("invoice_amount", "total", "total_amount", "gross_amount"),
+    "currency": ("currency_code", "curr", "ccy"),
+}
+
+
+def finance_fields(names, expected):
+    """The names of the columns as this check knows them. Two that could be meant leave it open."""
+    fields = [re.sub(r"[^a-z0-9]+", "_", s.strip().lower()).strip("_") for s in names]
+    need(len(fields) == len(set(fields)), "Two columns have the same name.")
+    for want in expected - set(fields):
+        found = [f for f in fields if f in COLUMNS[want] or re.sub(r"_[a-z]{3}$", "", f) == want and f[-3:].upper() in MONEY]
+        if len(found) == 1:
+            fields[fields.index(found[0])] = want
+    return fields
+
+
+# Behind the name of a column: "Amount_USD".
+MONEY = {"USD", "EUR", "GBP", "CAD", "AUD", "CHF", "JPY", "INR", "PKR", "SEK", "NOK", "DKK", "PLN", "NZD", "ZAR", "SGD", "HKD", "CNY", "MXN", "BRL", "AED", "SAR"}
+
+
 def finance_csv(p, name):
     from collections import defaultdict
 
@@ -232,18 +259,21 @@ def finance_csv(p, name):
     counts = defaultdict(list)
     with p.open(encoding="utf-8-sig", newline="") as f:
         raw = csv.reader(f, strict=True)
-        fields = [s.strip().lower() for s in next(raw)]
+        names = next(raw)
+        fields = finance_fields(names, expected)
+        # Without a column for it, the whole file is in one currency.
+        single = "currency" not in fields
         need(
-            len(fields) == len(set(fields)) and expected.issubset(fields),
-            "Required columns: " + ", ".join(sorted(expected)),
+            (expected - {"currency"}).issubset(fields),
+            "Required columns: " + ", ".join(sorted(expected - {"currency"})) + ". This file has: " + ", ".join(s.strip() for s in names)[:300],
         )
         n = 0
         for row in raw:
             n += 1
             need(n <= 50000 and len(row) == len(fields))
             v = dict(zip(fields, (x.strip() for x in row)))
-            curr = v["currency"].upper()
-            need(re.fullmatch("[A-Z]{3}", curr))
+            curr = "" if single else v["currency"].upper()
+            need(single or re.fullmatch("[A-Z]{3}", curr), "Each row needs a currency of three letters, such as USD.")
             if ledger:
                 need(0 < len(v["entry"]) <= 128)
                 de, cr = money(v["debit"] or "0"), money(v["credit"] or "0")
@@ -262,7 +292,7 @@ def finance_csv(p, name):
     need(n)
     if ledger:
         problems = [
-            f"Line {counts[k][0]} · {k[1]} · debit less credit {a - b:+.2f}"
+            f"Line {counts[k][0]} · {k[0]} · {k[1] or 'one currency'} · debit less credit {a - b:+.2f}"
             for k, (a, b) in totals.items()
             if a != b
         ]

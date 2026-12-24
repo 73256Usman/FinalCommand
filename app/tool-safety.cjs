@@ -268,6 +268,15 @@ function remember(state, call, result) {
   if (records.size >= 24) records.delete(records.keys().next().value)
   records.set(key, data)
 }
+// After a no the rest of the request may still be answered, when it asks for something and an earlier step found it.
+const ASKS = /\?|\b(?:tell|give me|what|which|how (?:many|much)|comput\w*|calculat\w*|summari[sz]e|report|find|explain|show|check|compare|analy[sz]e|count|review|answer|look (?:at|into|through))\b/i
+function answerable(messages, ask) {
+  const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
+  if (!ASKS.test(ask || '')) return false
+  const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function?.name]))
+  return messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))) + 1)
+    .some((m) => m.role === 'tool' && /^(?:read|read_image|read_document|grep|run_python|doc_analytics|inspect_table|research_web|web_fetch|web_browser|sec_lab|git_ops|this_pc|mcp__\w+)$/.test(calls.get(m.tool_call_id)) && !/^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error"|rejected tool|approval for tool|"exitCode":\s*-?[1-9]/i.test(text(m)))
+}
 function previous(state, call) {
   if (!state?.observations?.size) return
   if (
@@ -333,6 +342,7 @@ function reuse(engine, turn, signal, current) {
   }
 }
 module.exports = {
+  answerable,
   mutation, previous, reuse, keyOf, malformed, unleak, track, turn, identity, observation, outcomes, replay,
   aside,
 }

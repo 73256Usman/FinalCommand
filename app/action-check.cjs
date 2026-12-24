@@ -97,8 +97,24 @@ function refused(said, tries) {
   const why = last.said.replace(/^\s*(?:<[a-z_]+>)?\s*Error:?\s*/i, '').split(/\r?\n/)[0].replaceAll('`', "'").slice(0, 160)
   return `\n\n> **This did not happen:** every try with ${[...new Set(tries.map((t) => t.name))].join(' and ')} was refused` + (why ? ` (${why})` : '') + ', so ' + (tries.some((t) => /^(?:pwsh|bash|run_python)$/.test(t.name)) ? 'this is not confirmed.' : 'nothing was sent or changed.')
 }
+// "capture.pcap: 104 beacons" after the only try to read it failed. Every name of such a file that the answer still describes.
+function unread(said, messages) {
+  const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
+  const after = messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))) + 1)
+  const results = new Map(after.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)])), calls = after.flatMap((m) => m.tool_calls || []).filter((c) => results.has(c.id))
+  const bad = (c) => /^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error"|"exitCode":\s*-?[1-9]/i.test(results.get(c.id)), args = (c) => String(c.function?.arguments || '').replace(/\\+/g, '/').toLowerCase()
+  const out = new Set()
+  for (const c of calls) {
+    if (c.function?.name !== 'read' || !/: (?:binary file|invalid UTF-8 text)/.test(results.get(c.id))) continue
+    const name = args(c).match(/"file_path":\s*"([^"]+)"/)?.[1].split('/').at(-1)
+    // Any other step that names it, or all files of its folder, may have looked inside.
+    if (!name || calls.some((x) => !bad(x) && x.function?.name !== 'glob' && (args(x).includes(name) || /glob\(|listdir|walk\(|iterdir|get-childitem/.test(args(x))))) continue
+    if (String(said || '').split(/\n+/).some((s) => s.toLowerCase().includes(name) && /\d/.test(s.toLowerCase().replaceAll(name, '')) && !NOT.test(s) && !/\?\s*$/.test(s))) out.add(name)
+  }
+  return [...out]
+}
 // A commit that failed is no commit, however many other steps went well.
-const GIT = { commit: /\bcommit(?:ted|s)?\b/i, push: /\bpush(?:ed)?\b/i, pr_create: /\bpull request\b/i, clone: /\bcloned?\b/i, init: /\brepositor(?:y|ies)\b/i }
+const GIT = { commit: /\bcommit(?:ted|s)?\b/i, merge: /\bmerged?\b/i, push: /\bpush(?:ed)?\b/i, pr_create: /\bpull request\b/i, clone: /\bcloned?\b/i, init: /\brepositor(?:y|ies)\b/i }
 function git(calls, said) {
   const state = new Map()
   for (const c of calls) {
@@ -108,7 +124,8 @@ function git(calls, said) {
     try { action = String(JSON.parse(c.function.arguments).action || '').toLowerCase() } catch {}
     if (result === undefined || !GIT[action]) continue
     const bad = /"exitCode":\s*-?[1-9]|^\s*\{"error":|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(result)
-    if (!bad) state.set(action, '')
+    // The commit after the conflicts finishes the merge.
+    if (!bad) { state.set(action, ''); if (action === 'commit' && state.has('merge')) state.set('merge', '') }
     else if (state.get(action) !== '') state.set(action, (/"(?:error|stderr)":"((?:[^"\\]|\\.)*)"/.exec(result)?.[1] || result).replace(/\\r|\\n/g, ' ').replace(/\\(.)/g, '$1').trim().slice(0, 200) || 'it failed')
   }
   return [...state].filter(([, why]) => why).map(([action, why]) => ({ action, why }))
@@ -117,4 +134,4 @@ function uncommitted(text, open) {
   const wrong = open.filter(({ action }) => text.replace(/```[\s\S]*?```|^>.*$/gm, ' ').split(/(?<=[.!?])\s+|\n+/).some((s) => GIT[action].test(s) && !NOT.test(s) && !/\?\s*$/.test(s)))
   return wrong.length ? `\n\n> **This did not happen:** ${wrong.map(({ action, why }) => `every try of Git ${action.replace('_', ' ')} failed (${why.replaceAll('`', "'")})`).join(', and ')}.` : ''
 }
-module.exports = { git, uncommitted, doubt, unfinished, refused, recent }
+module.exports = { unread, git, uncommitted, doubt, unfinished, refused, recent }

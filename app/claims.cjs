@@ -101,7 +101,9 @@ const INCIDENT = /\.(?:log|evtx|eml|msg|pcap\w*|jsonl)\b|\blogs?\b(?! ?(?:in|on|
 const TALK = new RegExp(String.raw`\b(?=to\s)(?<=(?<!\b(?:i|we) (?:(?:was|were|am|are|have|had|got|just|been) )*)\b(?:used|ask(?:s|ed)?|told|tricked|tried|tries|attempt(?:s|ed)|managed|allowed|forced|lured|(?:was|were|been) able)\b(?! (?:you|me|us)\b)[^.;!?\n]{0,60}\s)to\s+[\w-]+`
   + String.raw`|\b(?=to\s)(?<=\b(?:write|draft|prepare|create|make|give)\b[^.;!?\n]{0,60}\b(?:summary|report|text|timeline|note|version|draft|overview|table|paragraph|statement|update|briefing)\s)to\s+[\w-]+`
   + String.raw`|\b(?:e-?mail|mail|message|ping|sms|post|publish|submit|upload|deploy|transfer|call)(?=\s*:|\s+(?:(?:logs?|gateways?|headers?|servers?|traffic|records?|entries|events?|traces?|flows?|requests?|accounts?|addresses|attachments?|senders?|subjects?|sizes?|volumes?|times|security)\b(?![^.!?\n]{0,30}\sto\b|\s+about\b)|(?:from(?! my\b)|was|is|were|are|came|went|arrived|reached|sent|received)\b))`, 'gi')
-const own = (ask) => (INCIDENT.test(ask) ? ask.replace(TALK, ' ') : ask)
+// "Mask names, email addresses and phone numbers" names parts of a text. "Email addresses.csv to Anna" and "email logs to Bo" are orders.
+const PARTS = /\b(?:e-?mail|mail|text|message|sms|phone|call|order|book|post|transfer)(?=\s+(?:address(?:es)?|numbers?|headers?|logs?|bod(?:y|ies)|threads?|archives?|attachments?|messages?|records?|fields?|columns?|domains?|accounts?|subjects?|senders?|ids?|codes?|histor(?:y|ies)|metadata|servers?|traffic|content)\b(?!\.\w)(?![^.,;!?\n]{0,30}\sto\s+(?!(?:(?:an?|the|one)\s+)?(?:(?:new|separate)\s+)?(?:file|folder|csv|json|list|table|sheet|column|report)\b|\S+\.\w{2,5}\b)))/gi
+const own = (ask) => { const s = ask.replace(PARTS, ' '); return INCIDENT.test(ask) ? s.replace(TALK, ' ') : s }
 // "The mail was sent to 40 people at 08:17": a detail that only the evidence shows tells what others did.
 // A sentence with "I", or with the thing or the person of the order, is still about the order.
 function reported(sentence, ask, list) {
@@ -392,8 +394,10 @@ function reason(said) {
   // PowerShell names the command first: "Rename-Item : Cannot rename because the file does not exist."
   const shell = /^\s*[A-Z]\w+-\w+ : (.+(?:\n(?!At line|\s*\+)[^\n]+)?)/m.exec(plain)
   if (shell) return shell[1].replace(/\s+/g, ' ').trim().replaceAll('`', "'").slice(0, 200)
-  const all = [...plain.matchAll(/(?<![\w.])((?:[\w.]*(?:error|exception|warning))\s*:\s*(?!\\)[^\s"\\](?:(?!\\r?\\n)[^\n"])*)/gi)]
-  return (all.at(-1)?.[1] || '').trim().replace(/\\+/g, '\\').replaceAll('`', "'").slice(0, 200)
+  const all = [...plain.matchAll(/(?<![\w.])((?:[\w.]*(?:error|exception|warning))\s*:\s*(?!\\|\{")[^\s"\\](?:(?!\\r?\\n)[^\n"])*)/gi)]
+  // A step that was refused has no line with "error". Its first sentences say what was wrong.
+  const told = /"stderr":"((?:[^"\\]|\\.)+)/.exec(String(said))?.[1].replace(/\\[rn]/g, ' ').replace(/\\(.)/g, '$1').trim().match(/^(?!Traceback|File )(?:.*?[.!?](?=\s|$)){1,2}/)?.[0]
+  return (all.at(-1)?.[1] || told || '').trim().replace(/\\+/g, '\\').replaceAll('`', "'").slice(0, 200)
 }
 // Why a job was stopped, in words that help.
 function lastProblem(messages) {
