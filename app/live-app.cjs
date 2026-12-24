@@ -135,7 +135,10 @@ class Apps {
   // What a page keeps in the browser belongs to its address. So a folder gets the port it had before, no other folder
   // is given that one, and where a port does go to another folder, what was kept under it is gone before.
   async own(a, port) {
-    if (this.ports().find(([p]) => p === port)?.[1] !== a.key) await this.handed(port)
+    // An address from before there was a list may hold what the person's own pages stored, such as a list or a draft. That stays,
+    // and only a worker that would answer for other pages goes. A page from the internet still finds nothing.
+    const who = this.ports().find(([p]) => p === port)?.[1]
+    if (who !== a.key) await this.handed(port, who === undefined && !a.how?.strange)
     this.list = [...this.ports().filter(([p, who]) => p !== port && who !== a.key), [port, a.key]].slice(-200)
     try { fs.writeFileSync(this.kept(), JSON.stringify(this.list)) } catch {}
   }

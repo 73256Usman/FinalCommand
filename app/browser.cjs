@@ -188,7 +188,7 @@ class Browser {
   }
   // A port of this PC went to another folder. Pages of the folder before that are still open would read on under that
   // address, and what they kept there (stored things, a worker that answers for the address) would meet the new pages.
-  async forget(session, port) {
+  async forget(session, port, first = false) {
     const here = (f) => { try { const u = new URL(f.url); return Number(u.port) === port && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname) } catch { return false } }
     const shows = (wc) => { try { return wc.mainFrame.framesInSubtree.some(here) } catch { return false } }
     for (const t of [...this.tabs]) {
@@ -196,7 +196,7 @@ class Browser {
       if (shows(t.view.webContents)) this.close(t.id)
     }
     // Cookies stay: they belong to "localhost" as a whole, and other pages of this PC are signed in with them.
-    await Promise.all(['localhost', '127.0.0.1', '[::1]'].map((h) => session.clearStorageData({ origin: `http://${h}:${port}`, storages: ['serviceworkers', 'cachestorage', 'localstorage', 'indexdb', 'websql', 'filesystem'] })))
+    await Promise.all(['localhost', '127.0.0.1', '[::1]'].map((h) => session.clearStorageData({ origin: `http://${h}:${port}`, storages: first ? ['serviceworkers', 'cachestorage'] : ['serviceworkers', 'cachestorage', 'localstorage', 'indexdb', 'websql', 'filesystem'] })))
   }
   // The person takes over with these.
   press(what, id = this.active) {

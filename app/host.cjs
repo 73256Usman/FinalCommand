@@ -693,7 +693,7 @@ if (!app.requestSingleInstanceLock()) {
         changed: (a) => { for (const t of side.browser.tabs) if (apps.at(t.url) === a) t.view.webContents.reload() },
         // One list for each computer, as the browser keeps its things for each computer.
         kept: () => (bridge.device.temporary ? '' : path.join(data, 'ports-' + bridge.device.id + '.json')),
-        handed: (port) => side.browser.forget(session.fromPartition('persist:browser-' + bridge.device.id), port),
+        handed: (port, first) => side.browser.forget(session.fromPartition('persist:browser-' + bridge.device.id), port, first),
       })
       const useAccount = () => {
         if (!options.github) { options.github = true; save() }
