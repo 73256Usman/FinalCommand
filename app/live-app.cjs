@@ -71,12 +71,16 @@ function site(folder, page) {
     if (!['GET', 'HEAD'].includes(q.method)) return say(405, 'This is a plain site without a server program, so nothing can be sent to it.')
     // A service worker stays when its page is long closed, and answers for every page that is shown here later.
     if (q.headers['service-worker']) return say(403, 'A plain site gets no service worker.')
-    let file
-    try { file = path.join(base, decodeURIComponent(new URL(q.url, 'http://x').pathname)) } catch { return say(400, 'Wrong address.') }
+    let file, asked
+    try { asked = decodeURIComponent(new URL(q.url, 'http://x').pathname); file = path.join(base, asked) } catch { return say(400, 'Wrong address.') }
+    // Windows opens a file by a hidden second part of its name as well ("name:Zone.Identifier" says where a download came from).
+    if (asked.includes(':')) return say(404, 'Not found')
     if (file === base + path.sep && page) file = path.join(base, page)
     try {
       if (fs.statSync(file).isDirectory()) file = path.join(file, 'index.html')
       const real = fs.realpathSync.native(file)
+      // ... and by a short name that it keeps for it ("PASSWO~1.TXT"), so six letters would be enough to guess a file.
+      if (/~\d/.test(asked) && path.relative(base, real).toLowerCase() !== path.relative(base, file).toLowerCase()) return say(404, 'Not found')
       if ((real !== base && !real.startsWith(base + path.sep)) || real.slice(base.length).split(path.sep).some((p) => p.startsWith('.'))) return say(404, 'Not found')
       const docs = require('./doc-page.cjs')
       if (docs.shows(real) && new URL(q.url, 'http://x').searchParams.has(docs.MARK)) return void docs.html(real).then((page) => say(200, page, 'text/html'), (e) => say(500, e.message))
