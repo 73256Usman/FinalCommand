@@ -60,4 +60,6 @@ class RemovedChats {
     this.save()
   }
 }
-module.exports = { RemovedChats, ID }
+// What the question before deleting says. A backup is a copy of every chat of its day, so it still holds this one.
+const words = (backup) => 'The chat is gone for good and cannot be brought back. Files it made stay in your project.' + (backup ? ' Backups that you made before still hold it. To remove them too, open Settings, Storage and backup, Open backups.' : '')
+module.exports = { RemovedChats, ID, words }

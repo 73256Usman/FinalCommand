@@ -1287,12 +1287,12 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle('fc-delete-chat', async (e, q) => {
         if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame || new URL(e.sender.getURL()).origin !== origin || !bridge?.removed)
           throw Error('This is not ready yet. Please try again.')
-        const { ID } = require('./remove-chat.cjs'), removed = bridge.removed
+        const { ID, words } = require('./remove-chat.cjs'), removed = bridge.removed
         if (q === 'list') return removed.list()
         if (!ID.test(q?.id || '')) throw Error('Unknown chat')
         if (!q.closed) {
           const title = String(q.title || '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'this chat'
-          const yes = await hub.confirm('Delete “' + title + '”?', 'The chat is gone for good and cannot be brought back. Files it made stay in your project.', 'Delete')
+          const yes = await hub.confirm('Delete “' + title + '”?', words((await require('./recovery.cjs').info(data).catch(() => ({}))).last), 'Delete')
           if (yes) removed.asked.add(q.id)
           return yes
         }

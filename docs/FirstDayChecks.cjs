@@ -206,6 +206,10 @@ const me = require('../app/about-me.cjs')
   const next = new RemovedChats(hd); check(next.list().join() === [A, B2].join(), 'Remembered for the next start'); next.start()
   const db = JSON.parse(fs.readFileSync(path.join(hd, 'storages', 'workspace.json'), 'utf8'))
   check(fs.readdirSync(path.join(hd, 'sessions', 'one')).join() === C && db.tables.workspaces.w.sessionIds.join() === C && !db.global.archivedSessionIds.length && db.global.pinnedSessionIds.join() === C && !new RemovedChats(hd).list().length, 'Gone everywhere after the start')
+  // A backup is a copy of every chat of its day. The question before deleting says so, where there is one.
+  const { words } = require('../app/remove-chat.cjs')
+  check(/gone for good/.test(words()) && !/backup/i.test(words()) && /gone for good[^]*backup[^]*still hold[^]*Storage and backup/i.test(words('chats-2026-12-01')), 'The question before deleting names the backups that still hold the chat')
+  check(/hub\.confirm\('Delete “' \+ title \+ '”\?', words\(/.test(read('app', 'host.cjs')), 'And the window asks with these words')
   // The chat page has no codes for programmers either.
   const cards = fs.readFileSync(path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/client.js'), 'utf8')
   const pagePlain = new Function(cards.slice(cards.indexOf('const fcPlain='), cards.indexOf('exports.fcIcon=')) + 'return fcPlain')()
