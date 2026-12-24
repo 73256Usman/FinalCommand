@@ -55,3 +55,13 @@ for (const [id, t] of Object.entries(themes.THEMES)) {
 }
 for (const key of ['theme', 'glow', 'motion', 'textSize']) assert.match(read('host.cjs'), new RegExp(`\\b${key}: \\[`), key + ' is taken from the page only as one of its choices')
 pass('six themes cover every gray of both pages and can be read')
+// Settings are one list in two pages, and every tool has its place in the window Tools.
+const bar = read('bar.js'), cut = (s, from, to) => s.slice(s.indexOf(from), s.indexOf(to, s.indexOf(from)))
+const own = [...cut(bar, 'const sections = {', '\n}').matchAll(/^  (?:'([^']+)'|(\w+)): \['M/gm)].map((m) => m[1] || m[2])
+const inChat = [...cut(read('workspace-preload.cjs'), "['look', 'Personalize'", '\n  ])').matchAll(/\['\w+', '([^']+)', '\w+'\]/g)].map((m) => m[1])
+assert.ok(inChat.length >= 8); assert.deepEqual(own, ['General', ...inChat], 'the two lists of the settings differ')
+for (const name of own.filter((x) => !['General', 'Plugins', 'Connectors'].includes(x))) assert.match(bar + read('stats.js'), new RegExp(`\\n\\s+'${name}',\\n\\s*\\)`), name + ' does not open inside the settings')
+const box = cut(bar, 'function toolbox()', '\n}\n'), groups = Object.values(Function('return ' + cut(box, '{\n    \'Read and find\'', '\n  }\n') + '}')()).flat()
+const tools = [...cut(box, 'for (const [title, subtitle', '\n  ])').matchAll(/\[\s*'([^']+)',\s*'[^']+',/g)].map((m) => m[1])
+assert.equal(tools.length, 16); assert.deepEqual([...tools].sort(), [...groups].sort(), 'a tool without a group, or a group with a tool that is gone')
+pass('the settings are one list, and every tool is in a group')

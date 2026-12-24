@@ -1476,3 +1476,43 @@ body:not([data-ds-dark-theme]) .o3BgMG_diffStat .o3BgMG_diffRemoved.o3BgMG_diffR
   margin: 6px 10px;
   background: var(--c-white-a20);
 }
+
+/* The first part of the settings lies in this page, the others in the main window. Same size, same place, same surface. */
+.VOzbGW_panel.VOzbGW_panel {
+  --fc-glass: var(--c-gray-27c);
+  --fc-ink: var(--c-gray-245c);
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  background:
+    linear-gradient(150deg, color-mix(in srgb, var(--fc-ink) 4%, var(--fc-glass)), var(--fc-glass) 42%) padding-box,
+    linear-gradient(135deg, color-mix(in srgb, var(--fc-ink) 46%, var(--fc-glass)), color-mix(in srgb, var(--fc-ink) 17%, var(--fc-glass)) 34%, color-mix(in srgb, var(--fc-ink) 10%, var(--fc-glass)) 62%, color-mix(in srgb, var(--fc-ink) 24%, var(--fc-glass))) border-box;
+}
+body:not([data-ds-dark-theme]) .VOzbGW_panel.VOzbGW_panel {
+  --fc-glass: var(--c-gray-246b);
+  --fc-ink: var(--c-gray-29);
+}
+.VOzbGW_nav.VOzbGW_nav :is(.VOzbGW_navCell, .fc-nav) {
+  height: 38px;
+  padding: 0 12px;
+  gap: 10px;
+  border-radius: 11px;
+  font-weight: 400;
+}
+.VOzbGW_nav .VOzbGW_active.VOzbGW_active {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--fc-ink) 13%, transparent), color-mix(in srgb, var(--fc-ink) 5%, transparent));
+}
+@media (min-width: 800px) {
+  .VOzbGW_panel.VOzbGW_panel {
+    width: min(880px, calc(100vw - 40px));
+    max-width: none;
+    height: min(792px, calc(100vh - 14px));
+    grid-template-columns: 228px minmax(0, 1fr);
+  }
+  .VOzbGW_nav.VOzbGW_nav {
+    border-right: 1px solid color-mix(in srgb, var(--fc-ink) 10%, transparent);
+  }
+}
+body:not([data-ds-dark-theme]) .VOzbGW_panel :is(.bVCLcG_desc, .oY77xG_desc, ._2XZxNq_desc) {
+  color: var(--c-gray-97);
+}

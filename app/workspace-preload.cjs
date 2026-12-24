@@ -400,8 +400,10 @@ function fullness(row, btn) {
 const pause = (ms) => new Promise((r) => setTimeout(r, ms))
 async function page(dest) {
   closePop()
-  // The chat behind the window shows each theme, so the settings step aside.
-  if (dest === 'look') $('.VOzbGW_close')?.click(), await pause(180)
+  // These open in the main window, at the same place and with the same list. The settings of the page close unseen below.
+  // Only Personalize shows the chat clearly behind it, so there they close at once.
+  if (dest === 'look') $('.VOzbGW_close')?.click()
+  else if (['device', 'memory', 'notifications', 'stats', 'storage'].includes(dest)) setTimeout(() => $('.VOzbGW_close')?.click(), 300)
   if (dest === 'memory') {
     ipcRenderer.send('fc-panel', 'memory', $('[data-fc-session]')?.dataset.fcSession)
     return
@@ -435,7 +437,7 @@ function settings() {
   if (language) language.hidden = true
   for (const [id, name, ico] of [
     ['look', 'Personalize', 'look'],
-    ['device', 'Model & device', 'gauge'],
+    ['device', 'Model and device', 'gauge'],
     ['Installed', 'Plugins', 'plug'],
     ['Connectors', 'Connectors', 'link'],
     ['memory', 'Memory', 'memory'],

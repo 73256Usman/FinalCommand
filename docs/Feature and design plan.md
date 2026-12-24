@@ -45,7 +45,7 @@ Marks: **Now** is the first round. **Next** follows it. **Later** comes after ve
 - The top bar and the chat are two separate layers. Opening Tools, Diff or Settings hides the whole chat and shows a window on an empty black background. This is the largest break in the premium feel.
 - Hardware drawing is switched off for the entire app (`app/host.cjs`). Every movement is drawn by the processor. No reason is recorded.
 - Settings, New project, Projects and Tools each appear in two or more places.
-- The Tools window is one long list of fourteen entries without search or groups.
+- The Tools window was one long list without search or groups. **Repaired 2026-12-24.** The settings are one window with one list now, too.
 - With the side panel open in a normal window, the chat shrinks to a narrow strip and the headline almost touches both edges.
 - Movement times range from 0.14 to 0.52 seconds without a shared system, so parts of the app feel different from each other.
 - The welcome screen always shows the same single line.

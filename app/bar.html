@@ -41,7 +41,8 @@
       <div class="tries"><button id="retry" hidden>Retry</button><button id="tellBtn" hidden>Report a problem</button></div>
     </div>
     <div id="behind" hidden></div>
-    <dialog id="dialog">
+    <dialog id="dialog" aria-labelledby="heading" tabindex="-1">
+      <nav id="sections" aria-label="Settings" hidden></nav>
       <div class="dialoghead"><strong id="heading"></strong><button id="close" title="Close"></button></div>
       <div id="panel"></div>
       <div id="actions"></div>

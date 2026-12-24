@@ -89,12 +89,13 @@
       return toast(err(e))
     }
     if (!s.tokens)
-      return modal('Stats', '<div class="st-page"><p class="st-first">Nothing counted yet</p><p class="st-empty">Ask something or start a job, and your numbers appear here. Only numbers are kept, and only on this drive.</p></div>')
+      return modal('Stats', '<div class="st-page"><p class="st-first">Nothing counted yet</p><p class="st-empty">Ask something or start a job, and your numbers appear here. Only numbers are kept, and only on this drive.</p></div>', [], 'Stats')
     const models = s.models.slice(0, 6).map((m) => ({ name: m.name, value: m.read + m.write, show: short(m.read + m.write), tip: `<b>${esc(m.name)}</b><br>${short(m.read)} tokens read, ${short(m.write)} written<br>${time(m.ms)} of computing on ${many(m.days, 'day', 'days')}` }))
     const tools = s.tools.slice(0, 8).map((t) => ({ name: plain(t.name), value: t.count, show: t.count.toLocaleString(), tip: `<b>${esc(plain(t.name))}</b><br>used ${many(t.count, 'time', 'times')}` }))
     modal(
       'Stats',
-      `<div class="st-page">${tiles(s)}${calendar(s.days)}<div class="st-two">${bars(s.favorite && s.models.length > 1 ? `Models, most used: ${esc(s.favorite)}` : 'Models', models, '')}${bars('Tools used most', tools, 'No tools used yet.')}</div>${speeds(s.speeds || [])}<small class="st-note">Counted on this drive only. Never any text from a chat.</small></div>`,
+      `<div class="st-page">${tiles(s)}${calendar(s.days)}<div class="st-two">${bars(s.favorite && s.models.length > 1 ? `Models, most used: ${esc(s.favorite)}` : 'Models', models, '')}${bars('Tools used most', tools, 'No tools used yet.')}</div>${speeds(s.speeds || [])}<small class="st-note">Counted on this drive only. Never any text from a chat.</small></div>`, [],
+      'Stats',
     )
     tips($('panel').querySelector('.st-page'))
   }

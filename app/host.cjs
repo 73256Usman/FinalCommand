@@ -997,6 +997,7 @@ if (!app.requestSingleInstanceLock()) {
           save()
           publish()
         },
+        openMemory: async () => showMemory(await activeSid()),
         looks: () => ({ list: themes.list(), fits: themes.day(options.theme) === day }),
         // Personalize. Every choice shows at once, also on the blurred picture of the chat behind the window.
         look: async (p) => {
@@ -1168,16 +1169,17 @@ if (!app.requestSingleInstanceLock()) {
               "document.querySelector('[data-fc-session]')?.dataset.fcSession",
             )
           : null
+      const showMemory = (sid) =>
+        win.webContents.send('fc-memory', {
+          ...require('./memory.cjs').state(home, sid), about: require('./about-me.cjs').list().map(({ id, content }) => ({ id, content })),
+          usage: bridge.contexts.get(sid),
+          capacity: engine.state.loaded ? engine.state.ctx : options.ctx,
+        })
       const showSection = async (which) => {
         if (!view || !online || overlay) return
         if (which === 'memory') {
           const sid = await activeSid()
-          if (sid)
-            win.webContents.send('fc-memory', {
-              ...require('./memory.cjs').state(home, sid), about: require('./about-me.cjs').list().map(({ id, content }) => ({ id, content })),
-              usage: bridge.contexts.get(sid),
-              capacity: engine.state.loaded ? engine.state.ctx : options.ctx,
-            })
+          if (sid) showMemory(sid)
           return
         }
         if (['plugins', 'connectors'].includes(which))
@@ -1424,11 +1426,7 @@ if (!app.requestSingleInstanceLock()) {
           which === 'memory'
         ) {
           try {
-            win.webContents.send('fc-memory', {
-              ...require('./memory.cjs').state(home, sid), about: require('./about-me.cjs').list().map(({ id, content }) => ({ id, content })),
-              usage: bridge.contexts.get(sid),
-              capacity: engine.state.loaded ? engine.state.ctx : options.ctx,
-            })
+            showMemory(sid)
           } catch {
             view.webContents.send('fc-note', 'Unable to read memory. Check your SSD.')
           }

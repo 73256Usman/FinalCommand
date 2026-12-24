@@ -149,6 +149,7 @@ async function storagePanel() {
           'primary',
         ),
       ],
+      'Storage and backup',
     )
     $('fcCheckStart').onclick = deviceCheck
     window.updateLine.ready((change) => api.change(change))
@@ -213,6 +214,7 @@ api.onMemory((m) => {
         'primary',
       ),
     ],
+    'Memory',
   )
   for (const b of document.querySelectorAll('.known button'))
     b.onclick = () => {
@@ -317,6 +319,7 @@ async function lookPanel() {
       group('motion', 'Movement', 'How lively the app feels', [['normal', 'Normal'], ['calm', 'Calm'], ['off', 'Off']]) +
       group('textSize', 'Text size', 'Your messages and the answers', [['normal', 'Normal'], ['large', 'Large'], ['larger', 'Extra large']]),
     [btn('Done', 'Check', hide, 'primary')],
+    'Personalize',
   )
   $('dialog').classList.add('looks')
   for (const t of list) {
@@ -325,6 +328,8 @@ async function lookPanel() {
   }
   const tell = (fits) => ($('lkNote').textContent = fits ? '' : 'This theme waits: Appearance under Settings, General is set by hand. Choose System there.')
   tell(fits)
+  // Coming from another part, the picture behind still shows the settings of the chat page. This takes it once more.
+  void api.look({}).catch(() => {})
   $('panel').onchange = async (e) => {
     if (!e.target.closest('.lkThemes, .lkSwitch')) return
     try {
@@ -345,7 +350,7 @@ function notificationPanel() {
       toggle('answers', 'Reply ready', conf.answers) +
       toggle('errors', 'Task failed', conf.errors) +
       toggle('alertSound', 'Play alert sounds', conf.alertSound) +
-      '</div><small>Permission alerts can sound while you work. Adjust volume in Model &amp; device.</small><p id="testInfo" role="status"></p></div>',
+      '</div><small>Permission alerts can sound while you work. Adjust volume in Model and device.</small><p id="testInfo" role="status"></p></div>',
     [
       btn('Test notification', null, async (e) => {
         const b = e.currentTarget
@@ -368,6 +373,7 @@ function notificationPanel() {
       }),
       btn('Done', 'Check', hide, 'primary'),
     ],
+    'Notifications',
   )
   async function apply() {
     const v = Object.fromEntries(keys.map((k) => [k, $('f_' + k).checked]))
@@ -451,6 +457,7 @@ function panelPrefs() {
       btn('Reload model', 'RefreshCw', () => apply(true)),
       btn('Save', 'Check', () => apply(false), 'primary'),
     ],
+    'Model and device',
   )
   $('fcModels').onclick = () => window.modelWindows.manage()
   // What this PC cannot run safely turns grey, with the reason beside it.
@@ -742,14 +749,45 @@ function mini(sym, title, fn) {
   n.setAttribute('aria-label', title)
   return n
 }
-function modal(title, html, actions = []) {
+// Everything about the app itself is one window with one list, whichever part is open.
+const sections = {
+  General: ['M4 7h9m5 0h2M4 17h2m5 0h9M15.5 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8.500 14.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z', () => (hide(), api.preferences())],
+  Personalize: ['M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18M12 8h7M12 12h9M12 16h7', () => lookPanel()],
+  'Model and device': ['M3 18a10 10 0 1 1 18 0M12 14l5-6M3 18h18', () => panelPrefs()],
+  Plugins: ['M7 8H17v5a5 5 0 0 1-10 0zM9 8V3m6 5V3m-3 15v4', () => (hide(), api.integrations('Installed'))],
+  Connectors: ['M9 14l6-6m-4 0L7 12a4 4 0 0 0 6 6l3-3m-3 1 4-4a4 4 0 1 0-6-6l-3 3', () => (hide(), api.integrations('Connectors'))],
+  Memory: ['M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 17h14M9 7h6M9 11h4', () => api.openMemory()],
+  Notifications: ['M5 11V8a7 7 0 0 1 14 0v3l2 5H3zM9 20a3 3 0 0 0 6 0', () => notificationPanel()],
+  Stats: ['M4 20h16M6 20v-6m4 6V8m4 12v-9m4 9V4', () => window.showStats()],
+  'Storage and backup': ['M3 12l3-8h12l3 8v7H3zM3 12h18m-14 3.5h.3m3 0h.3', () => storagePanel()],
+}
+function sectionList(now) {
+  const nav = $('sections'), here = nav.contains(document.activeElement)
+  nav.hidden = !now
+  $('dialog').classList.toggle('set', !nav.hidden)
+  if (nav.hidden || nav.dataset.now === now) return
+  nav.dataset.now = now
+  nav.replaceChildren(el('b', '', 'Settings'), ...Object.entries(sections).map(([name, [path, open]]) => {
+    const b = btn(name, null, () => Promise.resolve(open()).catch((e) => toast(err(e))))
+    b.insertAdjacentHTML('afterbegin', '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + path + '"></path></svg>')
+    if (name === now) b.setAttribute('aria-current', 'page')
+    return b
+  }))
+  if (here) nav.querySelector('[aria-current]').focus()
+}
+function modal(title, html, actions = [], section = '') {
+  sectionList(section)
   $('dialog').classList.toggle('models', title === 'Local model')
   $('dialog').classList.remove('mdWide', 'looks')
   $('panel').onchange = null
   $('heading').textContent = title
   $('panel').innerHTML = html
   $('actions').replaceChildren(...actions)
-  if (!$('dialog').open) $('dialog').showModal()
+  if (!$('dialog').open) {
+    $('dialog').showModal()
+    // Nothing is marked before a key is used. The first Tab goes to the first control.
+    $('dialog').focus()
+  }
   updateOverlay()
   $('panel').scrollTop = 0
 }
@@ -937,9 +975,16 @@ function toolbox() {
   if (block()) return
   modal(
     'Tools',
-    '<div id="toolList"></div><small>In Work you can simply ask. Or choose a tool here.</small>',
+    '<input id="toolFind" type="search" aria-label="Find a tool" placeholder="Find a tool" autocomplete="off"><div id="toolGroups"></div><p id="toolNone" role="status" hidden>No tool with that name. In Work you can simply ask for it.</p>',
   )
-  const tools = $('toolList')
+  const groups = {
+    'Read and find': ['Read a PDF', 'Inspect a local file', 'Project search', 'Code map', 'Compare text'],
+    'Look up': ['Web & research', 'Read a page'],
+    Make: ['Save from chat', 'Export report', 'Security coursework'],
+    'Logs and data': ['Log review', 'Text utilities', 'Format JSON'],
+    'Accounts and tools': ['Work tools', 'Connections', 'GitHub'],
+  }
+  for (const [name] of Object.entries(groups)) $('toolGroups').append(el('section', '', '<h3>' + name + '</h3><div class="toolGrid"></div>'))
   for (const [title, subtitle, ico, fn] of [
     ['Work tools', 'See everything Work can use', 'ListFilter', showLibrary],
     ['Text utilities', 'Work with logs, dates and JSON', 'FlaskConical', () => localLab()],
@@ -979,8 +1024,18 @@ function toolbox() {
       icon(ico, 19) + '<span>' + title + '<small>' + subtitle + '</small></span>' + icon('ChevronRight', 15),
     )
     b.onclick = fn
-    tools.append(b)
+    b.dataset.find = (title + ' ' + subtitle).toLowerCase()
+    $('toolGroups').children[Object.values(groups).findIndex((g) => g.includes(title))].lastChild.append(b)
   }
+  const find = $('toolFind'), all = [...$('toolGroups').querySelectorAll('.toolrow')]
+  find.oninput = () => {
+    const words = find.value.toLowerCase().split(/\s+/)
+    for (const b of all) b.hidden = !words.every((w) => b.dataset.find.includes(w))
+    for (const s of $('toolGroups').children) s.hidden = !s.querySelector('.toolrow:not([hidden])')
+    $('toolNone').hidden = all.some((b) => !b.hidden)
+  }
+  find.onkeydown = (e) => e.key === 'Enter' && all.find((b) => !b.hidden)?.click()
+  find.focus()
 }
 
 function localPanel(diff) {
