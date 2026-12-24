@@ -92,8 +92,11 @@ function remember(session, result) {
 function page(a, session) {
   const url = String(a.action).trim() === 'fetch_url' && typeof a.url === 'string' && address(a.url.trim())
   if (!url) return false
-  const ask = String(require('./wish.cjs').load(session).ask || '')
-  return !!found.get(session)?.has(url) || ask.split(/[\s"'<>()[\]]+/).some((w) => w.includes('.') && address(w.replace(/[.,;:!?]+$/, '')) === url)
+  const ask = String(require('./wish.cjs').load(session).ask || ''), named = ask.split(/[\s"'<>()[\]]+/).filter((w) => w.includes('.')).map((w) => address(w.replace(/[.,;:!?]+$/, ''))).filter(Boolean)
+  // A request that calls an address into question opens no page of that site without a yes, see doubt() in web-way.cjs.
+  const site = (u) => new URL(u).hostname.replace(/^www\./, ''), here = site(url), same = (u) => site(u) === here || site(u).endsWith('.' + here) || here.endsWith('.' + site(u))
+  if (named.some(same) && require('./web-way.cjs').doubt(ask + ' ' + url)) return false
+  return !!found.get(session)?.has(url) || named.includes(url)
 }
 
 // ---- Git: only what stays on this PC and adds something. ----

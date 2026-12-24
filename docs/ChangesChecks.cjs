@@ -115,6 +115,21 @@ async function promises() {
     x = await helper('git_ops', { action: 'checkout', ref: 'HEAD', file: 'plan.md' }); assert.equal(fs.readFileSync(r.file('plan.md'), 'utf8'), 'p', JSON.stringify(x))
     x = await helper('workspace_undo', { action: 'undo_file', file: 'plan.md' }); assert.equal(fs.readFileSync(r.file('plan.md'), 'utf8'), 'today', JSON.stringify(x)); pass()
   }
+  // Git in a command names no files, and still puts back or removes work that is not committed yet. That work comes back with Undo.
+  if (fs.existsSync(path.join(__dirname, '../runtime/git/cmd/git.exe'))) {
+    const bin = path.join(__dirname, '../runtime/git/cmd'), git = (...a) => assert.equal(spawnSync(path.join(bin, 'git.exe'), a, { cwd: r.dir, windowsHide: true }).status, 0, a.join(' '))
+    const mine = () => Object.fromEntries(Object.entries(r.all()).filter(([n]) => !n.startsWith('.git/')))
+    r = await room({ 'a.txt': 'a0\n', 'b.txt': 'b0\n', 'sub/c.txt': 'c0\n' })
+    for (const a of [['init', '-q'], ['config', 'user.name', 't'], ['config', 'user.email', 't@example.invalid'], ['config', 'core.autocrlf', 'false'], ['add', '-A'], ['commit', '-q', '-m', 'one']]) git(...a)
+    fs.writeFileSync(r.file('a.txt'), 'my work\n'); fs.writeFileSync(r.file('sub/c.txt'), 'my work too\n'); fs.writeFileSync(r.file('sub/fresh.txt'), 'not in git yet\n'); await wait(120)
+    const was = mine()
+    for (const command of ['git stash -u', 'git reset --hard', 'cd sub; git clean -fd', 'git -C sub restore c.txt']) {
+      x = await r.ps(`$env:Path = '${bin};' + $env:Path; ${command}`)
+      assert.notDeepEqual(mine(), was, command + ' ' + x); assert.ok(!Object.values(r.rows()).some((v) => /no way back/.test(v)), command + ' ' + JSON.stringify(r.rows()))
+      r.undoAll(); assert.deepEqual(mine(), was, command); git('reset', '-q')
+    }
+    pass()
+  }
   // The app does not look for files on another computer, which could be switched off.
   { const asked = [], stat = fs.statSync; fs.statSync = (f, ...more) => { asked.push(String(f)); return /^[\\/]{2}/.test(f) ? undefined : stat(f, ...more) }
     try { tools.keepNamed("cd '\\\\nas\\photos'; Set-Content a.txt x", r.dir) } finally { fs.statSync = stat } assert.ok(asked.some((f) => f === r.file('a.txt'))); assert.deepEqual(asked.filter((f) => /^[\\/]{2}/.test(f)), []); pass() }
@@ -227,6 +242,11 @@ const python = path.join(__dirname, '../runtime/python/python.exe')
   put('big.txt', 'start\n'); await wait(1600)
   for (let i = 0; i < 130; i++) { const o = tools.captureOriginal('edit', at('big.txt')); put('big.txt', 'start\n' + i + '\n'); tools.saveUndo('s1', o) }
   c.undo('s1', folder, at('big.txt')); assert.equal(get('big.txt'), 'start\n'); pass()
+  // After a large Undo every file can be brought again, not only the last hundred.
+  { const dir = path.join(base, 'again'), made = Array.from({ length: 110 }, (_, i) => path.join(dir, `f${i}.txt`)); fs.mkdirSync(dir)
+    for (const f of made) { tools.storeOriginal('again', { tool: 'write', file: f, data: null }); fs.writeFileSync(f, 'x') }
+    const ids = made.map((f) => c.undo('again', dir, f).id); assert.equal(fs.readdirSync(dir).length, 0); assert.equal(c.list('again', dir).undone.length, 110)
+    assert.equal(ids.filter((id) => { try { c.redo('again', dir, id) } catch { return true } }).length, 0, 'files that Redo could not bring again'); assert.equal(fs.readdirSync(dir).length, 110); pass() }
   // Copies that nothing names any more go. Everything that undo and the list of changes need stays.
   { const dir = tools.undoDir('s1'), stack = tools.loadUndoStack('s1'), named = new Set(stack.map((e) => path.basename(e.backupFile))), baks = (d = dir) => fs.readdirSync(d).filter((n) => n.endsWith('.bak')), age = (f, days) => fs.utimesSync(f, new Date(), new Date(Date.now() - days * 864e5)), temp = path.join(process.env.DSH_HOME, 'temp')
     const loose = baks().filter((n) => !named.has(n)); assert.ok(loose.length > 20, String(loose.length)); for (const n of baks()) age(path.join(dir, n), 60); age(path.join(dir, loose[0]), 0)

@@ -123,7 +123,8 @@ async function main() {
     "h, r = 0, 0\nfor x in rows:\n    h += x[1]\n    rate = x[2]\nprint(h * rate)", 'print(sum(x[1] for x in rows) * sum(x[2] for x in rows))',
     frame + "g = d.groupby('n').agg({'h': 'sum', 'r': 'mean'})\ng['pay'] = g['h'] * g['r']",
   ].map(sum))
-  for (const said of wrong) assert.match(said, /Wrong total in line \d+: .*Multiply in every single row/)
+  // The second one may be right, when the last rate counts for all hours. It is told what to do in both cases.
+  for (const [i, said] of wrong.entries()) assert.match(said, i === 1 ? /^h \* rate in line 6 multiplies the sum of x\[1\] with only the last rate\. .*If each row has its own rate.*Multiply in every single row/ : /Wrong total in line \d+: .*Multiply in every single row/)
   const fine = await Promise.all(["t = {}\nfor n, h, r in rows:\n    t[n] = t.get(n, 0) + h * r\nprint(t)", "h = 0\nfor x in rows:\n    h += x[1]\n    rate = 20\nprint(h * rate, h * 0.19)", frame.replace('rows,', "[('a', 1, 5), ('a', 2, 5)],") + "g = d.groupby('n').agg({'h': 'sum', 'r': 'first'})\ng['pay'] = g['h'] * g['r']"].map(sum))
   assert.deepEqual(fine.map((s) => s.trim()), ['', '', ''])
   pass('a product of two sums is called wrong, and a rate that never changes is not')

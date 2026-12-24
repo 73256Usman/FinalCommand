@@ -139,6 +139,17 @@ async function main() {
   assert.equal((await get(s.url + 'a%20b.css', { 'service-worker': 'script' }))[0], 403)
   pass('each folder keeps its own address, a port that changes hands is cleared first, and a plain site gets no service worker')
 
+  // FinalCommand itself can crash or be ended in the Task Manager. What it started for the person does not stay behind then.
+  put('gone/server.js', "require('http').createServer((q,r)=>{r.end('still here');if(q.url==='/quit')process.exit()}).listen(process.env.PORT)")
+  const owner = require('node:child_process').spawn(process.execPath, ['-e', `new (require(${JSON.stringify(require.resolve('../app/live-app.cjs'))}).Apps)({ first: ${first + 180} }).start({ folder: ${JSON.stringify(at('gone'))} }).then((a) => console.log(a.url))`], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const orphan = (await new Promise((r) => owner.stdout.once('data', (d) => r(String(d))))).trim()
+  try {
+    assert.equal((await get(orphan))[1], 'still here'); owner.kill()
+    let up = true; for (let i = 0; up && i < 40; i++) { await new Promise((r) => setTimeout(r, 250)); up = await get(orphan).then(() => true, () => false) }
+    assert.ok(!up, 'the program outlived the app that started it')
+  } finally { owner.kill(); await get(orphan + 'quit').catch(() => {}) }
+  pass('a program does not outlive the app that started it')
+
   await apps.stop(at('py')); await assert.rejects(get(p.url)); const left = [...apps.all.values()].filter((a) => a.port).map((a) => a.url); apps.close()
   for (const u of left) await assert.rejects(get(u)); assert.equal(apps.all.size, 0)
   pass('everything is stopped again')

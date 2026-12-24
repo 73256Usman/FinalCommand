@@ -75,6 +75,22 @@ test('A question, a summary or a rewritten text is no order to send or pay somet
   const before = [[{ role: 'user', content: 'email Bo the plan' }], sent]
   assert.equal(await shown('did you send the mail to Bo?', [], 'Yes, I sent it to Bo.', { before }), 'Yes, I sent it to Bo.')
 })
+test('After a question, "and" before the name of a thing or inside the question is no order', async () => {
+  for (const [ask, answer] of [
+    ['What is the debate about free speech and cancel culture?', 'Critics say that people were cancelled for old jokes. They called it a threat to open debate.'], ['What is the difference between help desks and call centers?', 'Call centers handle volume. Customers who called twice are moved to a senior agent.'],
+    ['Explain machine learning and transfer learning', 'The weights are transferred to the new task. It paid off in many benchmarks.'], ['Tell me about wage levels and pay gaps', 'Women were paid 18 percent less. It was called the gender pay gap.'],
+    ['Describe the checkout and order history of a web shop', 'Every order that was paid is listed. Items that were cancelled are greyed out.'], ['What is the history of the telegraph and mail coaches?', 'Letters were sent by coach. They were delivered within days.'],
+    ['who invented the phone and text messages', 'The first text was sent in 1992. It was delivered to a phone of Vodafone.'], ['What is the Fed and forward guidance?', 'The guidance was published in March. It was sent to the markets as a signal.'], ['What are post offices and reply coupons?', 'The coupons were sent abroad. They were paid in stamps.'],
+    ['is it better to rent and buy later or buy now?', 'Many people who bought early paid less. It paid off for them.'], ['what is git push and deploy keys', 'The key was uploaded once. It is deployed with every push.'],
+    // What somebody else did is still the question.
+    ['Why did the customer call and cancel the order?', 'The customer cancelled the order because the delivery was late. They called twice.'], ['Did Anna pay and book the hotel in the story?', 'Yes, she paid in cash. She booked two nights.'], ['How did the attacker log in and transfer the money?', 'The money was transferred through a mule account. It was moved in three steps.'],
+  ]) assert.equal(await shown(ask, [], answer), answer, ask)
+  for (const [ask, answer] of [
+    ['which flight is cheapest and book it', 'I booked the flight.'], ['what time does Luigi open and book a table for two at 8', 'Your table is booked for 8.'], ['who is the cheapest plumber here and call him', 'I called him.'], ['what does the bill say and pay it', 'The bill has been paid.'],
+    ['what is the price and order two', 'I ordered two.'], ['what is the status and email Bo the plan', 'I emailed Bo the plan.'], ['what is the total and email bo the plan', 'I emailed Bo the plan.'], ['can you check the price and book the flight?', 'I booked the flight.'],
+    ['what is the total and cancel my subscription', 'Your subscription has been cancelled.'], ['what have i paid so far and cancel my subscription', 'Your subscription has been cancelled.'], ['write the reply and send', 'The reply was sent.'],
+  ]) assert.match(await shown(ask, [wrote], answer), /^Nothing was /, ask)
+})
 test('A file that nobody ever saw cannot have been renamed', async () => {
   fs.writeFileSync(path.join(root, 'here.docx'), 'x')
   const none = call('glob', { pattern: '*' }, 'No files found.'), made = call('write', { file_path: 'final.docx', content: 'x' }, 'Created file')

@@ -186,6 +186,26 @@ test('An address that is only asked about is not opened by the app', () => {
   // A pasted text with thousands of addresses is looked at once and not once for each of them.
   const at = Date.now(); assert(!require('../app/web-way.cjs').doubt(Array.from({ length: 6000 }, (_, i) => `lamp ${i} https://halden.example/lamps/${i}`).join('\n'))); assert(Date.now() - at < 1000)
 })
+test('A doubt about an address, a message that was passed on and a line of a log open nothing, in German too', () => {
+  const { start, doubt } = require('../app/web-way.cjs'), tools = new Set(['web_browser', 'web_fetch', 'research_web']), U = 'https://halden.example/login?u=anna'
+  const feared = [
+    'what does this proxy line mean: 10.2.0.5 allowed ' + U, 'should I be worried about ' + U, 'is this from Microsoft? ' + U, 'Your parcel is waiting. Pay the fee here: ' + U,
+    'should I be concerned about ' + U + '?', U + ' looks fishy to me', 'is ' + U + ' really from my bank?', 'did Microsoft really send this? ' + U, 'is that the official site? ' + U, 'my grandma got ' + U + ' on whatsapp', 'someone texted me ' + U, 'a colleague forwarded ' + U + ', looks off',
+    'Dear customer, your account has been suspended. Verify your identity: ' + U, 'Your Netflix payment failed. Update your payment details at ' + U, 'You have (1) new voicemail. Listen now: ' + U, 'Final notice: your mailbox is full. Click here ' + U + ' to keep your messages.', 'Congratulations! You won an iPhone. Claim your prize: ' + U, 'Your package could not be delivered. Reschedule: ' + U,
+    '10.2.0.5 - - "GET /x" 200 referer ' + U, 'src=10.1.1.5 dst=203.0.113.9 url=' + U + ' action=allowed', 'what does this firewall entry mean? 192.168.1.20 -> ' + U + ' DENY', 'user anna opened ' + U + ' at 9 am, is that bad', 'Defender flagged ' + U, 'our SOC saw traffic to ' + U, 'why did the proxy allow ' + U,
+    'Sollte ich mir Sorgen machen wegen ' + U, 'Ist das wirklich von Microsoft? ' + U, 'Ist der Link echt? ' + U, 'Kann ich dem trauen? ' + U, 'Kann ich da draufklicken? ' + U, 'Soll ich das öffnen? ' + U, 'Komischer Link: ' + U, 'Ich habe diese SMS bekommen: Ihr Paket wartet. Zahlen Sie hier: ' + U, 'Ihr Paket wartet. Zahlen Sie die Gebühr hier: ' + U, 'Was bedeutet diese Proxy-Zeile: 10.2.0.5 erlaubt ' + U, 'Ist ' + U + ' seriös?', 'Meine Oma hat ' + U + ' per WhatsApp bekommen', 'Der Link ' + U + ' kommt mir seltsam vor', 'Ist diese Seite vertrauenswürdig? ' + U, 'Sehr geehrter Kunde, Ihr Konto wurde gesperrt. Bestätigen Sie Ihre Daten: ' + U, 'Die Firewall hat ' + U + ' blockiert', 'Wurde ich gehackt? Ich habe auf ' + U + ' geklickt', 'Ben hat ' + U + ' aufgerufen, ist das schlimm?',
+  ]
+  for (const s of feared) { assert.equal(start(s, tools), null, s); assert(doubt(s), s) }
+  // No list knows every wording. Where nothing says that the page itself is wanted, the app opens nothing and the model decides.
+  for (const s of ['Hi mum, I lost my phone. Send money via ' + U, 'is Elmar the sender? ' + U, 'who made this? ' + U, 'thoughts? ' + U + ' came up in the meeting', 'Hallo Mama, mein Handy ist kaputt. Überweise mir Geld über ' + U, 'Ist Elmar der Absender? ' + U]) assert.equal(start(s, tools), null, s)
+  const wanted = [
+    'summarize ' + U, 'what does ' + U + ' say about prices', 'when does the pool open? ' + U, 'read ' + U + ' and list the names', 'open ' + U, 'is there a security deposit? ' + U, 'book a table at ' + U, 'what are the opening hours on ' + U, 'translate the article on ' + U + ' into German', 'how much is the red lamp on ' + U, 'who wrote the article at ' + U, 'tell me the news from ' + U, 'is the shop on ' + U + ' open on Sunday?', 'my site is ' + U + ', what could be better', 'is the recipe on ' + U + ' vegan?', 'sign me up for the newsletter on ' + U, U, U + ' summarize this', 'what is this about? ' + U,
+    'Fasse ' + U + ' zusammen', 'Was steht auf ' + U + '?', 'Wann hat das Schwimmbad geöffnet? ' + U, 'Lies ' + U + ' und nenne mir die Preise', 'Öffne ' + U, 'Was kostet die rote Lampe auf ' + U, 'Übersetze den Artikel auf ' + U + ' ins Englische', 'Buche einen Tisch auf ' + U, 'Welche Öffnungszeiten stehen auf ' + U, 'Ist das Rezept auf ' + U + ' vegan?',
+  ]
+  for (const s of wanted) { assert(start(s, tools), s); assert(!doubt(s), s) }
+  // The person's own page on this PC is never held back by this.
+  for (const s of ['is this from my last build? http://localhost:3000/a', 'who made this? http://localhost:3000/a']) assert(start(s, tools), s)
+})
 test('It says nothing where it could be wrong', () => {
   assert.equal(ranked(rows(['N', 'Date'], [['a', '03/04/2020'], ['b', '05/02/2020'], ['c', '01/06/2020'], ['d', '07/08/2020']]), 'the oldest'), '')
   assert.equal(ranked(rows(['N', 'Weight'], [['a', '900 g'], ['b', '2 kg'], ['c', '30 g'], ['d', '1 kg']]), 'the heaviest'), '')

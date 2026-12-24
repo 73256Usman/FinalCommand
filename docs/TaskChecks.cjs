@@ -62,6 +62,40 @@ async function run(folder) {
     'Read both reports and write one of the clients a letter',
   ])
     check(!t.ambiguity(q), 'Work with several files just runs · ' + q)
+  // An order that names all of them, or a folder or a version that is none of them, leaves no file open.
+  for (const q of [
+    'send both files to the right folder',
+    'fix both reports so they use the correct version',
+    'I have 3 drafts, put them in the right folder',
+    'update the two reports to the correct version',
+    'replace the logo in both documents with the right version',
+    'I have two reports. Add the correct version number to each',
+    'there are two spreadsheets, update all of them to the right version',
+    'I have two reports, add the right file name to the header of each',
+    'Copy these three files and put each copy in the right folder',
+    'i got 2 notes here pls move them both to the correct project',
+    'Update all three documents so they point to the correct report',
+    'two drafts are here. fix every one so it has the proper version in the footer',
+    'write the correct version into both files',
+    'I have two drafts, update both to the correct version',
+    'I have two folders, move both folders into the right project',
+  ])
+    check(!t.ambiguity(q), 'An order about all of several files just runs · ' + q)
+  for (const q of [
+    'there are two versions of the letter, send the right version to Bo',
+    'I have two reports here, delete the correct report',
+    'there are two files, overwrite the correct file with this text',
+    'I have two notes, put all of this in the right note',
+    'there are 2 copies, replace both lines in the right copy',
+    'I have three versions, delete the right file',
+    'there are two folders, save the note in the right folder',
+    'two folders are here. move both files into the right folder',
+    'both drafts are here, send the right draft to Bob',
+    'I have two reports, send both files and put the right file on top',
+    'fix both reports so they use the correct version, then send the right report to Bob',
+    'I have two folders here; move both files into the right one',
+  ])
+    check(t.ambiguity(q), 'Ask when one of several is still open · ' + q)
   const phrase = 'i put two reports here. please update the correct one'
   const q = 'the northern one please'
   const files = ['report-northern.md', 'report-southern.md']

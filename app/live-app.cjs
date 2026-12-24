@@ -115,6 +115,11 @@ function site(folder, page, strange) {
     } catch { r.headersSent ? r.destroy() : say(404, 'Not found: ' + asked.slice(0, 200)) } // An answer that has begun cannot begin again.
   })
 }
+// Stands between FinalCommand and a program it started, and ends that program when FinalCommand is gone. After a crash
+// Windows only ends the shell, and the program itself would run on with nobody left to stop it.
+const KEEPER = String.raw`const { spawn, spawnSync } = require('node:child_process'), c = spawn(process.argv[1], { shell: true, windowsHide: true, stdio: ['ignore', 'inherit', 'inherit'] })
+c.on('exit', (code) => process.exit(code ?? 1))
+process.stdin.on('error', () => {}).on('close', () => { spawnSync((process.env.SystemRoot || 'C:\\Windows') + '\\System32\\taskkill.exe', ['/PID', String(c.pid), '/T', '/F'], { windowsHide: true }); process.exit(1) }).resume()`
 class Apps {
   // changed(app): a page of it has to be loaded again. taken(): addresses that belong to FinalCommand.
   // kept(): the file that knows which folder had which port. handed(port): the browser forgets what it holds for that port.
@@ -215,7 +220,10 @@ class Apps {
     // What another app of this window answers says nothing about this one.
     const others = new Set([...this.all.values()].filter((x) => x !== a && x.port !== mine).map((x) => x.port))
     await this.own(a, mine)
-    const child = a.child = spawn(a.how.command, { cwd: a.folder, shell: true, windowsHide: true, env: environment(mine, a.folder), stdio: ['ignore', 'pipe', 'pipe'] })
+    const how = { cwd: a.folder, windowsHide: true, env: environment(mine, a.folder) }
+    // The keeper is no part of FinalCommand's own group of programs, so it is still there to clean up when FinalCommand is not.
+    const child = a.child = process.platform === 'win32' ? spawn(path.join(root, 'runtime', 'harness', 'node.exe'), ['-e', KEEPER, a.how.command], { ...how, detached: true, stdio: 'pipe' }) : spawn(a.how.command, { ...how, shell: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    child.stdin?.on('error', () => {})
     child.stdout.on('data', (d) => this.hear(a, d)); child.stderr.on('data', (d) => this.hear(a, d))
     child.on('error', (e) => { this.hear(a, e.message + '\n'); if (a.child === child) a.ended = -1 })
     child.on('exit', (code) => { if (a.child === child) a.ended = code ?? -1 })

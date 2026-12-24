@@ -273,7 +273,8 @@ def _judge(look, n, scope):
             for other, kept in look.last.get(m) or []:
                 if loop is other and not _inside(n, loop) and kept.lineno in _changed and not {frozenset((x, look.text(t))), frozenset((x, look.text(kept.value)))} & look.rows:
                     was, now = _changed[kept.lineno]
-                    return f"Wrong total in line {n.lineno}: {look.text(n)} multiplies the sum of {x} with only the last {_label(m)}. But that value is not the same in every row (it went from {was} to {now}). {fix}"
+                    # Hours and their rates, or all shares at the price of today: the code does not say which one this is.
+                    return f"{look.text(n)} in line {n.lineno} multiplies the sum of {x} with only the last {_label(m)}. That value is not the same in every row (it went from {was} to {now}). If each row has its own {_label(m)}, like the hours of each day and their rate: Multiply in every single row and add up the products, then write the result again. If the last {_label(m)} counts for all of it, like the price of today for the value of a holding, the line is right: go on."
     return _table(look, n, scope, fix)
 
 
