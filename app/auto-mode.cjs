@@ -92,10 +92,11 @@ function remember(session, result) {
 function page(a, session) {
   const url = String(a.action).trim() === 'fetch_url' && typeof a.url === 'string' && address(a.url.trim())
   if (!url) return false
-  const ask = String(require('./wish.cjs').load(session).ask || ''), named = ask.split(/[\s"'<>()[\]]+/).filter((w) => w.includes('.')).map((w) => address(w.replace(/[.,;:!?]+$/, ''))).filter(Boolean)
-  // A request that calls an address into question opens no page of that site without a yes, see doubt() in web-way.cjs.
-  const site = (u) => new URL(u).hostname.replace(/^www\./, ''), here = site(url), same = (u) => site(u) === here || site(u).endsWith('.' + here) || here.endsWith('.' + site(u))
-  if (named.some(same) && require('./web-way.cjs').doubt(ask + ' ' + url)) return false
+  const wish = require('./wish.cjs').load(session), ask = String(wish.ask || '') + (wish.end ? '\n' + wish.end : ''), named = ask.split(/[\s"'<>()[\]]+/).filter((w) => w.includes('.')).map((w) => address(w.replace(/[.,;:!?]+$/, ''))).filter(Boolean)
+  // A request that calls an address into question opens no page of that site without a yes, see doubt() in web-way.cjs. The address can be
+  // written with http, without it, or made harmless as analysts do: hxxps://halden[.]example.
+  const here = new URL(url).hostname.replace(/^www\./, ''), sites = (ask.replace(/hxxp/gi, 'http').replace(/\[\.\]|\(\.\)|\[dot\]/gi, '.').match(/(?<![\p{L}\p{N}-])(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?![\p{L}\p{N}-])/giu) || []).map((h) => h.toLowerCase().replace(/^www\./, ''))
+  if (sites.some((h) => h === here || h.endsWith('.' + here) || here.endsWith('.' + h)) && require('./web-way.cjs').doubt(ask + ' ' + url)) return false
   return !!found.get(session)?.has(url) || named.includes(url)
 }
 

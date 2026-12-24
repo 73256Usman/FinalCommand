@@ -92,6 +92,11 @@ async function main() {
     wish.save(home, feared.id, ask)
     check(!opens(doubted) && !opens('https://www.halden.example/') && opens('https://known.example.net/halden'), 'Auto must ask before a doubted page: ' + ask)
   }
+  // The same site written another way, as analysts do, and a doubt that stands at the end of a very long request.
+  for (const ask of ['Do not open it! Is this link dangerous? http://halden.example/login?u=anna', 'Is hxxps://halden[.]example/login phishing?', 'is halden[.]example safe?', 'Is the mail from billing@halden.example a scam?', 'Here is the mail I got:\n' + 'Dear customer, please read all of this. '.repeat(170) + '\n' + doubted + '\nIs this phishing? I do not trust it.']) {
+    wish.save(home, feared.id, ask)
+    check(!opens('https://www.halden.example/') && opens('https://known.example.net/halden'), 'Auto must ask before a doubted page, however it is written: ' + ask.slice(0, 60))
+  }
   wish.save(home, feared.id, 'Read ' + doubted + ' and tell me the prices')
   check(opens(doubted), 'A page that is asked for still opens in Auto')
   for (const wide of ['C:\\', os.homedir(), '', undefined]) check(!auto.fine('write', { file_path: 'a.txt' }, wide, session.id), `${wide} is no project`)
