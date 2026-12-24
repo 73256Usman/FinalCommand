@@ -75,8 +75,7 @@ const PLAIN = RegExp('^(?:' + [
   'status\\.(?:submodulesummary|showuntrackedfiles)', 'submodule\\.(?:recurse|active)', 'submodule\\..+\\.(?:url|active|branch|ignore)', 'color\\..+', 'advice\\..+', 'gui\\..+', 'gitflow\\..+',
   'gc\\.(?:auto|autodetach|autopacklimit)', 'extensions\\.(?:refstorage|objectformat)', 'lfs\\.repositoryformatversion', 'lfs\\..+\\.(?:access|locksverify)',
 ].join('|') + ')$')
-const noHooks = path.join(root, 'app', 'no-hooks')
-const calm = ['-c', 'core.hooksPath=' + noHooks, '-c', 'core.fsmonitor=false', '-c', 'diff.submodule=short', '-c', 'status.submoduleSummary=false', '-c', 'submodule.recurse=false', '-c', 'fetch.recurseSubmodules=false', '-c', 'push.recurseSubmodules=no']
+const calm = ['-c', 'core.hooksPath=' + path.join(root, 'app', 'no-hooks'), '-c', 'core.fsmonitor=false', '-c', 'diff.submodule=short', '-c', 'status.submoduleSummary=false', '-c', 'submodule.recurse=false', '-c', 'fetch.recurseSubmodules=false', '-c', 'push.recurseSubmodules=no']
 // The same for a program that starts Git itself.
 const calmEnv = Object.fromEntries([['GIT_CONFIG_COUNT', String(calm.length / 2)], ...calm.filter((v) => v !== '-c').flatMap((v, i) => [['GIT_CONFIG_KEY_' + i, v.slice(0, v.indexOf('='))], ['GIT_CONFIG_VALUE_' + i, v.slice(v.indexOf('=') + 1)]])])
 const stamp = (file) => { try { const s = fs.statSync(file); return [s.size, s.mtimeMs, s.ctimeMs].join() } catch { return '' } }
@@ -272,4 +271,4 @@ class Login {
     return this.status()
   }
 }
-module.exports = { runGit, runHub, account, Login, environment, explain, calm, calmEnv, noHooks, refused, plain }
+module.exports = { runGit, runHub, account, Login, environment, explain, calm, calmEnv, refused, plain }

@@ -22,18 +22,6 @@ const ghBin = plat.isWin
 
 // A folder with videos takes minutes, and a Git that is ended halfway leaves its lock behind.
 const LONG = 600000
-// The servers of a repository that are folders, on a drive in this network or on a stick. Git works in such a folder on
-// this PC, with the settings and the hooks that lie there, and what is switched off for the project does not reach it.
-async function folderServers(at, env) {
-  const ask = (...a) => new Promise((done) => execFile(gitBin, a, { cwd: at, env, windowsHide: true, timeout: 10000, encoding: 'utf8' }, (_e, out) => done(String(out || '').trim())))
-  const [top, list] = await Promise.all([ask('rev-parse', '--show-toplevel'), ask('remote', '-v')]), found = new Set()
-  for (const line of list.split('\n')) {
-    const url = /^[^\t]*\t(.*) \((?:fetch|push)\)/.exec(line)?.[1]
-    if (!url || /^(?!file:)[a-z][a-z0-9+.-]+:/i.test(url) || /^[^\\/]*@[^\\/]*:/.test(url)) continue
-    try { found.add(/^file:/i.test(url) ? require('node:url').fileURLToPath(url) : path.resolve(top || at, url)) } catch { found.add(path.resolve(top || at, url)) }
-  }
-  return [...found]
-}
 async function runCmd(bin, args, cwd, timeoutMs = 45000, signal) {
   const started = Date.now()
   // As in the GitHub panel: nothing that the folder itself brings along is started, by Git or by gh, which starts Git.
@@ -45,21 +33,8 @@ async function runCmd(bin, args, cwd, timeoutMs = 45000, signal) {
     args = ['-c', 'core.quotepath=false', ...args]
   }
   const at = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
-  const refuse = (stderr) => ({ exitCode: 1, durationMs: Date.now() - started, stdout: '', stderr })
   const no = await gitRuntime.refused(at, gitBin)
-  if (no) return refuse(no)
-  const way = args.findIndex((a, i) => /^(?:push|pull)$/.test(a) && args[i - 1] !== '-c')
-  if (bin === gitBin && way >= 0 && args[way - 1] !== 'stash') {
-    const servers = await folderServers(at, env)
-    for (const s of servers) {
-      const bad = await gitRuntime.refused(s, gitBin)
-      if (bad) return refuse(`The server of this repository is the folder "${s}". ` + bad)
-    }
-    if (servers.length) {
-      if (env.GIT_ALLOW_PROTOCOL) env.GIT_ALLOW_PROTOCOL = 'https:file'
-      if (args[way] === 'push') args = args.toSpliced(way + 1, 0, `--receive-pack=git -c core.hooksPath='${gitRuntime.noHooks.replaceAll("'", "'\\''")}' receive-pack`)
-    }
-  }
+  if (no) return { exitCode: 1, durationMs: Date.now() - started, stdout: '', stderr: no }
   return new Promise((resolve) => {
     execFile(
       bin,
@@ -140,6 +115,8 @@ async function identity(dir, signal) {
 }
 // The app itself keeps ssh off: the keys of the person are not within its reach.
 async function far(r, dir, signal) {
+  // Git would work in such a folder on this PC, with the settings and the programs that lie there.
+  if (/transport 'file' not allowed/.test(r.stderr)) return { ...r, note: 'The server of this repository is a folder, on this PC, on a stick or in the network. FinalCommand reaches a server only by https. Tell the person that this step has to be done with Git itself, outside of FinalCommand.' }
   if (!/transport 'ssh' not allowed/.test(r.stderr)) return r
   const at = /github\.com[:/]+(.+?)(?:\.git)?\/?$/.exec((await runCmd(gitBin, ['remote', 'get-url', 'origin'], dir, 5000, signal)).raw.out.trim())
   return { ...r, note: `FinalCommand reaches a server only by https, and this repository has an SSH address. With the consent of the person change it: git remote set-url origin https://github.com/${at?.[1] || 'owner/name'}.git` }
@@ -397,6 +374,7 @@ async function gitOps(args = {}, cwd, signal, sid = 'default') {
     return { action, ...(await far(r, dir, signal)) }
   }
   if (action === 'push') {
+    if (/^\s*-/.test(String(args.branch || ''))) return { error: 'branch has to be the name of a branch. Nothing was sent.' }
     const extra = args.setUpstream ? ['-u', 'origin', String(args.branch || 'HEAD')] : []
     const r = await runCmd(gitBin, gitWithCreds(['push', ...extra]), dir, LONG, signal)
     return { action, ...(await far(r, dir, signal)) }

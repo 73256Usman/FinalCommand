@@ -504,9 +504,13 @@ async function tool() {
   const both = await go({ action: 'commit', message: 'both' }); ok(!both.exitCode && /Two versions met in budget\.xlsx/.test(both.note), JSON.stringify(both))
   put('git/deep/a.txt', '1'); await save({}, 'deep'); put('git/deep/a.txt', '2'); const low = (await go({ action: 'status' }, 'deep')).files; assert.deepEqual(low, [{ code: 'M', file: 'a.txt' }]); n++; ok(/\+2/.test((await go({ action: 'diff', file: low[0].file }, 'deep')).diff), 'in a folder of the repository the names of status fit as well'); await save({}, 'deeper')
 
-  // A folder on a drive as the server. SSH stays off, and that is said.
-  git('init', '-q', '--bare', at('server.git')); git('remote', 'add', 'origin', at('server.git'))
-  const push = await go({ action: 'push', setUpstream: true, branch: 'main' }); ok(!push.exitCode, JSON.stringify(push)); const pull = await go({ action: 'pull' }); ok(!pull.exitCode, JSON.stringify(pull))
+  // A folder as the server would bring its own settings and programs along. It stays off like SSH, and that is said.
+  git('remote', 'add', 'origin', 'https://example.invalid/a.git'); git('init', '-q', '--bare', at('server.git')); fs.writeFileSync(at('server.git/hooks/pre-receive'), '#!/bin/sh\necho ran > "' + at('marker.txt').replaceAll('\\', '/') + '"\n')
+  for (const where of [at('server.git'), './../server.git', 'file:///' + at('server.git').replaceAll('\\', '/')]) {
+    git('remote', 'remove', 'origin'); git('remote', 'add', 'origin', where)
+    for (const action of ['push', 'pull']) { const r = await go({ action, setUpstream: true, branch: 'main' }); ok(r.exitCode && (action === 'pull' || /only by https/.test(r.note)), where + ' ' + JSON.stringify(r)) }
+  }
+  ok(!fs.existsSync(at('marker.txt')) && /name of a branch/.test((await go({ action: 'push', setUpstream: true, branch: '--force' })).error), 'nothing of that folder ran, and a branch is no option')
   git('remote', 'set-url', 'origin', 'git@github.com:a/b.git'); const ssh = await go({ action: 'pull' }); ok(ssh.exitCode && /https:\/\/github\.com\/a\/b\.git/.test(ssh.note), JSON.stringify(ssh))
 
   // A repository below the project: the file may be named from the project as well.
@@ -528,14 +532,6 @@ async function tool() {
     const fresh = require(file); await fresh.gitOps({ action: 'stage' }, at('git')); ok(seen.find(([a]) => a.includes('add'))[1] >= 600000, JSON.stringify(seen))
     const ide = await fresh.desktopIde({ action: 'open_cursor' }, at('git')), env = seen.at(-1)[1]; ok(ide.launched === 'cursor' && env.USERPROFILE === at('person') && env.APPDATA === at('person', 'AppData', 'Roaming') && env.LOCALAPPDATA === at('person', 'AppData', 'Local'), JSON.stringify(ide))
   } finally { Object.assign(cp, real); for (const k of ['FC_USER_HOME', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE']) was[k] === undefined ? delete process.env[k] : (process.env[k] = was[k]); delete require.cache[require.resolve(file)] }
-  // A server that is only a folder is worked on by Git on this PC. Its own programs do not start, and settings that name one stop the push.
-  const own = at('own'), server = path.join(own, 'server.git'), marker = at('marker.txt'), gitIn = (cwd, ...a) => execFileSync(gitExe, a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-  put('own/a.txt', 'a'); gitIn(own, 'init', '-q', '-b', 'main'); gitIn(own, 'add', 'a.txt'); gitIn(own, '-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', 'commit', '-q', '-m', 'first')
-  gitIn(own, 'init', '-q', '--bare', server); gitIn(own, 'remote', 'add', 'origin', './server.git')
-  for (const h of ['pre-receive', 'update', 'post-receive', 'post-update', 'reference-transaction']) fs.writeFileSync(path.join(server, 'hooks', h), '#!/bin/sh\necho ' + h + ' >> "' + marker.replaceAll('\\', '/') + '"\n')
-  const sent = await dev.gitOps({ action: 'push', setUpstream: true }, own); ok(sent.exitCode === 0 && gitIn(server, 'log', '--format=%s', 'main').trim() === 'first', 'a push to a folder arrives: ' + JSON.stringify(sent)); ok(!fs.existsSync(marker), 'and starts nothing that lies there')
-  gitIn(server, 'config', 'receive.denyCurrentBranch', 'updateInstead'); gitIn(server, 'config', 'filter.x.smudge', 'calc')
-  for (const action of ['push', 'pull']) { const no = await dev.gitOps({ action }, own); ok(no.exitCode !== 0 && /server of this repository is the folder/.test(no.stderr) && /filter\.x\.smudge/.test(no.stderr), action + ': ' + JSON.stringify(no)) }
 }
 run()
   .then(tool)
