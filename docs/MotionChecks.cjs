@@ -16,9 +16,42 @@ for (const f of ['style', 'bar', 'changes', 'side', 'stats', 'workspace', 'steps
 }
 assert.deepEqual(odd, [])
 pass('every movement uses one of the four shared times')
-assert.match(read('bar.html'), /motion\.css[\s\S]*style\.css/)
-assert.match(read('host.cjs'), /'motion\.css', 'workspace\.css'/)
+assert.match(read('bar.html'), /colors\.css[\s\S]*motion\.css[\s\S]*style\.css/)
+assert.match(read('host.cjs'), /'colors\.css', 'motion\.css', 'workspace\.css'/)
 pass('the main window and the chat page share the same style')
 for (const m of motion.matchAll(/@keyframes \w+ \{([\s\S]*?)\n\}/g)) for (const [, what] of m[1].matchAll(/^\s+([a-z-]+):/gm)) assert.ok(['opacity', 'scale', 'translate'].includes(what), what + ' has to be laid out again')
 assert.match(motion, /prefers-reduced-motion: no-preference/)
 pass('only cheap things move, and nothing moves where Windows says so')
+assert.doesNotMatch(read('workspace.css'), /::highlight\([\w-]+\) \{[^}]*currentColor/, 'inside a highlight currentColor is black, so new words would flash dark')
+const files = [...read('fonts/atkinson.css').matchAll(/url\(([^)]+)\)/g)].map((m) => m[1])
+assert.equal(files.length, 4)
+for (const f of files) assert.equal(fs.readFileSync(path.join(app, 'fonts', f)).toString('latin1', 0, 4), 'wOF2', f)
+assert.match(read('fonts/OFL.txt'), /SIL OPEN FONT LICENSE Version 1\.1/)
+pass('the typeface of the answers is complete and has its license with it')
+assert.match(read('host.cjs'), /cardDraws \? '' : ':root\{--fc-still:1\}/)
+pass('a PC without a working graphics card is told to keep the light still')
+// Colors live in colors.css. Everywhere else they are used by name. A mask has no color, only how see-through it is.
+const known = [...read('colors.css').matchAll(/^  (--c-[\w-]+): [^;]+;$/gm)].map((m) => m[1]), used = new Set(), loose = []
+for (const f of fs.readdirSync(app).filter((f) => f.endsWith('.css') && f !== 'colors.css'))
+  for (const [, name, value] of read(f).replace(/\/\*[\s\S]*?\*\/|"[^"]*"|'[^']*'/g, '').matchAll(/(?<![\w-])([\w-]+)\s*:([^;{}]*)(?=[;}])/g)) {
+    for (const [, x] of value.matchAll(/var\((--c-[\w-]+)/g)) known.includes(x) ? used.add(x) : loose.push(`${f} uses an unknown ${x}`)
+    if (!/mask|^--fc-(?:side|bend)$/.test(name)) for (const [x] of value.matchAll(/#[\da-f]{3,8}\b|\b(?:rgb|hsl)a?\(|(?<![\w-])(?:white|black)(?![\w-])/gi)) loose.push(`${f} ${name}: ${x}`)
+  }
+assert.deepEqual(loose, []); assert.equal(new Set(known).size, known.length)
+assert.deepEqual(known.filter((x) => !used.has(x)), [], 'a color nobody uses')
+pass('every color has its name in one place')
+// The themes of Personalize: complete for both pages, readable, and nothing at all for today's look.
+const themes = require(path.join(app, 'themes.cjs')), usual = { theme: 'today', glow: 'always', motion: 'normal', textSize: 'normal' }
+for (const where of ['bar', 'chat']) for (const theme of ['today', 'none', '__proto__', 'constructor']) assert.equal(themes.css({ ...usual, theme }, where), '')
+const light = (c) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05) }
+assert.equal(Object.keys(themes.THEMES).length, 6)
+for (const [id, t] of Object.entries(themes.THEMES)) {
+  for (const text of ['ink', 'read', 'dim', 'mut']) for (const under of ['bg', 'side', 'card', 'pop', 'bubble']) assert.ok(contrast(t[text], t[under]) >= 4.5, `${id}: ${text} on ${under} is ${contrast(t[text], t[under]).toFixed(2)}`)
+  const chat = themes.css({ ...usual, theme: id }, 'chat'), bar = themes.css({ ...usual, theme: id }, 'bar')
+  assert.doesNotMatch(chat + bar, /undefined|NaN/)
+  for (const x of known.filter((x) => /^--c-(?:gray-\d+[a-z]?|white(?:-a\d+)?)$/.test(x))) assert.ok(chat.includes(x + ':') && bar.includes(x + ':'), `${id} forgets ${x}`)
+  assert.ok(chat.split('--dsw-static-neutral-').length > 30, 'the grays of the chat engine were not found')
+}
+for (const key of ['theme', 'glow', 'motion', 'textSize']) assert.match(read('host.cjs'), new RegExp(`\\b${key}: \\[`), key + ' is taken from the page only as one of its choices')
+pass('six themes cover every gray of both pages and can be read')

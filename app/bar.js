@@ -301,6 +301,39 @@ async function projectPanel(id) {
   draw()
 }
 api.onProject((id) => projectPanel(id))
+// Personalize. Every choice shows at once and is kept.
+async function lookPanel() {
+  const { list, fits } = await api.looks()
+  const group = (key, label, hint, items) =>
+    '<fieldset class="lkRow"><legend>' + label + '</legend><small>' + hint + '</small><div class="lkSwitch">' +
+    items.map(([v, name]) => '<label><input type="radio" name="' + key + '" value="' + v + '"' + (conf[key] === v ? ' checked' : '') + '><span>' + name + '</span></label>').join('') +
+    '</div></fieldset>'
+  modal(
+    'Personalize',
+    '<fieldset class="lkThemes"><legend>Theme</legend>' +
+      list.map((t) => '<label class="lkTheme"><input type="radio" name="theme" value="' + t.id + '"' + (conf.theme === t.id ? ' checked' : '') + '><i class="lkScene" data-id="' + t.id + '" aria-hidden="true"><i></i><b></b><u></u></i><span>' + esc(t.name) + '</span><small>' + esc(t.note) + '</small></label>').join('') +
+      '</fieldset><p id="lkNote" role="status"></p>' +
+      group('glow', 'Glow', 'The light around the message box', [['always', 'Always'], ['work', 'While working'], ['off', 'Off']]) +
+      group('motion', 'Movement', 'How lively the app feels', [['normal', 'Normal'], ['calm', 'Calm'], ['off', 'Off']]) +
+      group('textSize', 'Text size', 'Your messages and the answers', [['normal', 'Normal'], ['large', 'Large'], ['larger', 'Extra large']]),
+    [btn('Done', 'Check', hide, 'primary')],
+  )
+  $('dialog').classList.add('looks')
+  for (const t of list) {
+    const scene = document.querySelector('.lkScene[data-id="' + t.id + '"]').style
+    for (const k of ['sky', 'side', 'card', 'edge', 'ink', 'act']) scene.setProperty('--lk-' + k, t[k])
+  }
+  const tell = (fits) => ($('lkNote').textContent = fits ? '' : 'This theme waits: Appearance under Settings, General is set by hand. Choose System there.')
+  tell(fits)
+  $('panel').onchange = async (e) => {
+    if (!e.target.closest('.lkThemes, .lkSwitch')) return
+    try {
+      tell((await api.look({ [e.target.name]: e.target.value })).fits)
+    } catch (error) {
+      toast(err(error))
+    }
+  }
+}
 function notificationPanel() {
   const keys = ['alerts', 'answers', 'approvals', 'errors', 'alertSound']
   modal(
@@ -594,7 +627,7 @@ $('moreBtn').onclick = () => {
     }),
   )
 }
-const direct = { project: () => showProjects(), unload: () => switchModel('unload'), load: () => switchModel('load'), projectOwn: () => projectPanel(), device: () => panelPrefs(), browser: () => $('browserBtn').click(), changes: () => $('changesBtn').click(), models: () => window.modelWindows?.manage(), research: () => webPanel(), library: () => showLibrary(), reports: () => exportPanel(), sources: () => sourcePanel(), github: () => githubPanel('home'), storage: () => storagePanel(), notifications: () => notificationPanel() }
+const direct = { project: () => showProjects(), unload: () => switchModel('unload'), load: () => switchModel('load'), projectOwn: () => projectPanel(), look: () => lookPanel(), device: () => panelPrefs(), browser: () => $('browserBtn').click(), changes: () => $('changesBtn').click(), models: () => window.modelWindows?.manage(), research: () => webPanel(), library: () => showLibrary(), reports: () => exportPanel(), sources: () => sourcePanel(), github: () => githubPanel('home'), storage: () => storagePanel(), notifications: () => notificationPanel() }
 api.onMore((id) => (more[id]?.[3] || direct[id])?.())
 // A picture of the chat stays behind a dialog, so the window never turns black.
 api.onBehind((s) => {
@@ -632,6 +665,8 @@ api.onPanel((which) =>
                         ? storagePanel()
                         : which === 'notifications'
                           ? notificationPanel()
+                          : which === 'look'
+                            ? lookPanel()
                           : panelPrefs(),
 )
 $('retry').onclick = () => api.retry()
@@ -709,7 +744,8 @@ function mini(sym, title, fn) {
 }
 function modal(title, html, actions = []) {
   $('dialog').classList.toggle('models', title === 'Local model')
-  $('dialog').classList.remove('mdWide')
+  $('dialog').classList.remove('mdWide', 'looks')
+  $('panel').onchange = null
   $('heading').textContent = title
   $('panel').innerHTML = html
   $('actions').replaceChildren(...actions)

@@ -1,21 +1,21 @@
 /* The stats page. One gray ramp from the app's own colors, brighter means more. */
 .st-page {
-  --s0: #29292a;
-  --s1: #4b4b4d;
-  --s2: #7b7b7e;
-  --s3: #b0b0b3;
-  --s4: #f2f2f4;
+  --s0: var(--c-gray-41b);
+  --s1: var(--c-gray-76);
+  --s2: var(--c-gray-124);
+  --s3: var(--c-gray-177);
+  --s4: var(--c-gray-243);
   position: relative;
   display: grid;
   gap: 26px;
   font-size: 13px;
 }
 .light .st-page {
-  --s0: #ebeaee;
-  --s1: #c3c2c8;
-  --s2: #929198;
-  --s3: #5f5e66;
-  --s4: #232228;
+  --s0: var(--c-gray-236);
+  --s1: var(--c-gray-196);
+  --s2: var(--c-gray-148);
+  --s3: var(--c-gray-97b);
+  --s4: var(--c-gray-36b);
 }
 #dialog:has(.st-page) {
   width: min(760px, 94vw);
@@ -199,7 +199,7 @@
   line-height: 1.5;
   pointer-events: none;
   white-space: nowrap;
-  box-shadow: 0 8px 24px #0006;
+  box-shadow: 0 8px 24px var(--c-black-a102);
 }
 .st-tip[hidden] {
   display: none;

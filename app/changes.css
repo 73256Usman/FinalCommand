@@ -16,11 +16,11 @@ header #changesBtn {
 }
 .plus,
 .chLines .add s {
-  color: #86d9a8;
+  color: var(--c-green-173);
 }
 .minus,
 .chLines .del s {
-  color: #ee8c8c;
+  color: var(--c-red-173);
 }
 @keyframes chIn {
   from {
@@ -100,10 +100,10 @@ header #changesBtn {
   color: var(--mut);
 }
 .chFile:hover {
-  background: #ffffff0a;
+  background: var(--c-white-a10);
 }
 .chFile.on {
-  background: #ffffff14;
+  background: var(--c-white-a20);
 }
 .chFile.off b {
   color: var(--mut);
@@ -149,10 +149,10 @@ header #changesBtn {
   font-size: 13px;
 }
 button.quietRed {
-  color: #ee8c8c;
+  color: var(--c-red-173);
 }
 button.quietRed:hover {
-  background: #ee8c8c1c;
+  background: var(--c-red-173-a28);
 }
 #chBody {
   flex: 1;
@@ -182,7 +182,7 @@ button.quietRed:hover {
   padding-right: 10px;
   text-align: right;
   font-style: normal;
-  color: #6d6d76;
+  color: var(--c-gray-112);
   user-select: none;
 }
 .chLines s {
@@ -196,11 +196,11 @@ button.quietRed:hover {
   tab-size: 4;
 }
 .chLines .add {
-  background: #86d9a814;
+  background: var(--c-green-173-a20);
   color: var(--text);
 }
 .chLines .del {
-  background: #ee8c8c14;
+  background: var(--c-red-173-a20);
   color: var(--text);
 }
 .chLines .gap {

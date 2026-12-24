@@ -5,16 +5,16 @@
   flex: none;
   width: 18px !important;
   height: 18px !important;
-  color: #9b9ca3;
+  color: var(--c-gray-158);
 }
 .fc-step-icon .fc-b {
   opacity: 0.78;
 }
 :is([data-variant], [data-process-activity]):hover .fc-step-icon {
-  color: #e4e5ea;
+  color: var(--c-gray-230b);
 }
 [data-variant][data-state='error'] .fc-step-icon {
-  color: #e59a9a;
+  color: var(--c-red-179);
 }
 :is([data-state='running'], [data-state='preparing'], [data-process-activity][data-closed='false']) .fc-step-icon {
   color: var(--fc-accent);
@@ -24,14 +24,14 @@
   opacity: 1;
 }
 body:not([data-ds-dark-theme]) .fc-step-icon {
-  color: #6b6c75;
+  color: var(--c-gray-111);
 }
 body:not([data-ds-dark-theme]) :is([data-state='running'], [data-state='preparing'], [data-process-activity][data-closed='false']) .fc-step-icon {
   color: var(--fc-accent);
   filter: drop-shadow(0 0 2px color-mix(in srgb, var(--fc-accent) 35%, transparent));
 }
 body:not([data-ds-dark-theme]) [data-variant][data-state='error'] .fc-step-icon {
-  color: #b23b3b;
+  color: var(--c-red-99);
 }
 /* A thin line of light leads from step to step. The row lets it and the glow out a little. */
 :is(.o3BgMG_row, .lcKema_row):is(.o3BgMG_row, .lcKema_row) {
@@ -48,7 +48,7 @@ body:not([data-ds-dark-theme]) [data-variant][data-state='error'] .fc-step-icon 
   bottom: calc(50% + 10px);
   width: 1px;
   height: 8px;
-  background: linear-gradient(to top, #9b9ca388, #9b9ca322);
+  background: linear-gradient(to top, var(--c-gray-158-a136), var(--c-gray-158-a34));
   pointer-events: none;
 }
 :is([data-state='running'], [data-state='preparing']) :is(.o3BgMG_leading, .lcKema_leading)::before {

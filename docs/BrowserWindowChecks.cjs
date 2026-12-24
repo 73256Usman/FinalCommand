@@ -38,6 +38,19 @@ const PAGES = {
   '/faulty': `<title>Faulty</title><button onclick="openPanel()">Panel</button><button onclick="document.body.append('More text')">Good</button><button>Delete all</button><a href="#gone">Prices</a><div class=band style="width:1200px">Band</div><script>function openPanel(){document.getElementById('pannel').hidden=false}</script>`,
   '/popup': `<title>Main</title><button onclick="w=window.open('/child','x','width=400,height=300')">Sign in with X</button><p id=r></p><script>onmessage=e=>r.textContent='Back: '+e.data</script>`,
   '/child': `<title>Child</title><script>opener.postMessage('token ok','*');setTimeout(close,200)</script>`,
+  // The parts of the chat page that the typing looks at.
+  '/answer': `<title>Answer</title><div id=chat data-fc-session=s1 data-chat-following-tail><div data-chat-flow id=flow></div></div><script>
+    const add = (key) => { flow.insertAdjacentHTML('beforeend', '<div data-chat-flow-kind=assistant-step data-chat-group-part=response data-chat-turn=1 data-chat-flow-key=' + key + '><div data-streaming><p> </p></div></div>'); flow.lastChild.querySelector('p').firstChild.data = '' }
+    const say = async (text) => { [...flow.querySelectorAll('p')].at(-1).firstChild.data += text; await null; return waiting() }
+    const waiting = () => { const [r] = CSS.highlights.get('fc-later') || []; if (!r) return 0; const x = new Range(); x.setStart(r.startContainer, r.startOffset); x.setEnd(r.endContainer, r.endOffset); return x.toString().length }
+    const typed = async () => { const left = []; for (const end = Date.now() + 4000; Date.now() < end; ) { left.push(waiting()); if (!left.at(-1)) break; await new Promise(requestAnimationFrame) } return [...new Set(left)] }
+  </script>`,
+  // The message box at the lower edge of a page that scrolls, with the names of the chat page.
+  '/light': `<title>Light</title><style>body{margin:0}#sc{height:400px;overflow:auto}.wSkVaW_composerSeat{position:sticky;bottom:0;padding:0 16px 4px}.uV2eYG_card{height:100px}</style>
+    <div id=root class=wSkVaW_root data-phase=active><div id=sc><div style="height:900px">Text</div><div class=wSkVaW_composerSeat><div class=uV2eYG_card>Box</div></div></div></div><script>
+    const light = () => { const e = document.querySelector('.fc-edge'), spot = getComputedStyle(e, '::before'); return [getComputedStyle(e).opacity > 0, spot.content !== 'none' && spot.animationPlayState === 'running'].join() }
+    const room = () => [sc.scrollHeight, sc.scrollWidth - sc.clientWidth].join()
+  </script>`,
   '/device': `<title>Device</title>` + Array.from({ length: 8 }, (_, i) => `<input maxlength=1 id=user-code-${i}>`).join('') + `<button>Continue</button>`,
 }
 const server = http.createServer((q, r) => {
@@ -397,6 +410,60 @@ app.whenReady().then(async () => {
     const r = await go('/form'), old = +/\[(\d+)\] field "Full/.exec(r)[1]
     await go('/same')
     assert.match(await act({ action: 'click', ref: old + 500 }), /earlier page[^]*Oak desk/)
+  })
+  await check('An answer is typed, and nothing of it stays hidden', async () => {
+    const page = new BrowserWindow({ show: false, webPreferences: { offscreen: true, preload: path.join(CODE, 'workspace-preload.cjs') } }), js = (code) => page.webContents.executeJavaScript(code)
+    const turn = async (kind) => { page.webContents.send('fc-turn-motion', 's1', kind); await new Promise((r) => setTimeout(r, 60)) }
+    try {
+      await page.loadURL(base + '/answer')
+      await page.webContents.insertCSS(['colors.css', 'workspace.css'].map((f) => fs.readFileSync(path.join(CODE, f), 'utf8')).join('\n'))
+      await js("add('before'); say('An answer from before.')"); await turn('start')
+      assert.equal(await js('waiting()'), 0, 'an old answer is not typed again')
+      const words = 'New words wait for their turn, letter by letter.'
+      assert.equal(await js(`add('now'); say(${JSON.stringify(words)})`), words.length, 'nothing shows before it is typed')
+      const left = await js('typed()')
+      assert(left.length > 5 && left.at(-1) === 0 && left.every((n, i) => !i || n < left[i - 1]), 'typed in order: ' + left)
+      assert.equal(await js("flow.lastChild.firstChild.insertAdjacentHTML('beforeend', '<ul><li>One</li><li>Two</li></ul>'), new Promise((r) => setTimeout(() => r(getComputedStyle(flow.querySelectorAll('li')[1]).opacity)))"), '0', 'a bullet waits for its text')
+      await js('typed()')
+      assert.equal(await js("getComputedStyle(flow.querySelectorAll('li')[1]).opacity"), '1')
+      await js(`chat.removeAttribute('data-chat-following-tail')`)
+      assert.equal(await js("say(' Someone is reading further up.')"), 0)
+      await js(`chat.setAttribute('data-chat-following-tail', '')`)
+      assert(await js("say(' Back at the end.')") > 0); await turn('stop')
+      assert.equal(await js('waiting()'), 0, 'after Stop everything is there at once')
+      await new Promise((r) => setTimeout(r, 500))
+      await turn('start'); await js(`add('last'); say(${JSON.stringify(words.repeat(4))})`); await turn('complete')
+      const rest = await js('typed()')
+      assert(rest.at(-1) === 0 && rest.at(-2) < 20, 'an answer that is complete is typed to its end: ' + rest); await new Promise((r) => setTimeout(r, 700))
+      assert.deepEqual(await js("[...CSS.highlights.keys()].filter((k) => /^fc-(later|new|ink)/.test(k)).concat([...document.querySelectorAll('[data-fc-later]')].map((e) => e.tagName))"), [])
+      await turn('start'); await js(`add('cut'); say(${JSON.stringify(words)})`)
+      const marks = "new Promise((r) => setTimeout(() => r(document.querySelectorAll('[data-fc-later]').length), 50))"
+      assert.equal(await js(`flow.lastChild.firstChild.insertAdjacentHTML('beforeend', '<ul><li>One</li></ul>'), ${marks}`), 1)
+      assert.equal(await js(`chat.dataset.fcSession = 's2', ${marks}`), 0, 'another chat leaves nothing hidden')
+    } finally { page.destroy() }
+  })
+  await check('The light of the message box follows the work and never makes the page scroll', async () => {
+    const page = new BrowserWindow({ show: false, width: 500, webPreferences: { offscreen: true, preload: path.join(CODE, 'workspace-preload.cjs') } }), js = (code) => page.webContents.executeJavaScript(code), rest = (ms) => new Promise((r) => setTimeout(r, ms))
+    const css = ['colors.css', 'motion.css', 'workspace.css'].map((f) => fs.readFileSync(path.join(CODE, f), 'utf8')).join('\n')
+    try {
+      await page.loadURL(base + '/light')
+      const before = await js('room()')
+      await page.webContents.insertCSS(css); await js("root.append('')"); await rest(500)
+      assert.equal(await js("document.querySelectorAll('.uV2eYG_card > :is(.fc-halo, .fc-edge)').length"), 2)
+      assert.equal(await js('light()'), 'false,false', 'a quiet chat has no moving light')
+      await js("sc.firstChild.insertAdjacentHTML('beforeend', '<i data-chat-running></i>')"); await rest(700)
+      assert.equal(await js('light()'), 'true,true', 'it runs while the model works')
+      assert.equal(await js('room()'), before, 'the light takes no room')
+      await js("document.querySelector('[data-chat-running]').dataset.holding = ''"); await rest(700)
+      assert.equal(await js('light()'), 'false,false', 'it rests while a question waits for the person')
+      await js("root.dataset.phase = 'hero'"); await page.webContents.insertCSS(':root{--fc-still:1}'); await rest(700)
+      assert.equal(await js('light()'), 'true,false', 'without a graphics card it stays still')
+      // The switch in Personalize: only while working, or never.
+      const themes = require(path.join(CODE, 'themes.cjs')), shown = "getComputedStyle(document.querySelector('.fc-edge')).display !== 'none'"
+      const key = await page.webContents.insertCSS(themes.css({ glow: 'work' }, 'chat')); assert.equal(await js(shown), false)
+      await js("root.dataset.phase = 'active'"); assert.equal(await js(shown), true)
+      await page.webContents.removeInsertedCSS(key); await page.webContents.insertCSS(themes.css({ glow: 'off' }, 'chat')); assert.equal(await js(shown), false)
+    } finally { page.destroy() }
   })
   await check('Back, forward and reload', async () => {
     await go('/'); await go('/tab')

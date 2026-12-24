@@ -59,6 +59,7 @@ const icons = {
   chart: 'M4 20h16M6 20v-6m4 6V8m4 12v-9m4 9V4',
   power: 'M12 3v9M7 6.5a8 8 0 1 0 10 0',
   gauge: 'M3 18a10 10 0 1 1 18 0M12 14l5-6M3 18h18',
+  look: 'M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18M12 8h7M12 12h9M12 16h7',
   shield: 'M12 2 3.5 6v6Q4 19 12 22q8-3 8.5-10V6zM8 12l3 3 5-6',
   bolt: 'M14 2 4 14h7l-1 8 10-12h-7z',
   focus: 'M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6m-7-9h8m-4-4v8',
@@ -399,11 +400,13 @@ function fullness(row, btn) {
 const pause = (ms) => new Promise((r) => setTimeout(r, ms))
 async function page(dest) {
   closePop()
+  // The chat behind the window shows each theme, so the settings step aside.
+  if (dest === 'look') $('.VOzbGW_close')?.click(), await pause(180)
   if (dest === 'memory') {
     ipcRenderer.send('fc-panel', 'memory', $('[data-fc-session]')?.dataset.fcSession)
     return
   }
-  if (dest === 'device' || dest === 'storage' || dest === 'stats' || dest === 'notifications') {
+  if (dest === 'look' || dest === 'device' || dest === 'storage' || dest === 'stats' || dest === 'notifications') {
     ipcRenderer.send('fc-panel', dest)
     return
   }
@@ -431,6 +434,7 @@ function settings() {
   )
   if (language) language.hidden = true
   for (const [id, name, ico] of [
+    ['look', 'Personalize', 'look'],
     ['device', 'Model & device', 'gauge'],
     ['Installed', 'Plugins', 'plug'],
     ['Connectors', 'Connectors', 'link'],
@@ -616,6 +620,15 @@ function refresh() {
     if (visibleSid && !blank && current) lastIn[current.work.includes(visibleSid) ? 'work' : 'chat'] = visibleSid
     ipcRenderer.send('fc-visible', visibleSid, blank)
   }
+  // The light lies behind the message box, so it needs places of its own. workspace.css draws it.
+  for (const card of document.querySelectorAll('.uV2eYG_card:not(:has(> .fc-halo))'))
+    for (const name of ['fc-halo', 'fc-edge']) {
+      const light = document.createElement('i')
+      light.className = name
+      light.ariaHidden = 'true'
+      card.append(light)
+    }
+  resumeTurn()
   tellArea()
   welcome()
   installPlace()
@@ -786,6 +799,7 @@ const actions = [
   ['Storage and backup', 'storage', 'disk space restore', 'storage'],
   ['Notifications', 'bell', 'sounds alerts', 'notifications'],
   ['Open in VS Code', 'code', 'editor', 'editor'],
+  ['Personalize', 'look', 'theme colors light dark glow movement animation text size appearance', 'look'],
   ['Settings', 'gear', 'preferences theme look memory', 'settings'],
   ['Report a problem', 'flag', 'bug crash error issue feedback help', 'problem'],
 ]
@@ -1235,20 +1249,28 @@ window.addEventListener('focus', () => {
 
 // Live arrivals only. Keep message text, scroll anchoring, selection, and the
 // workspace's own expand/collapse transitions entirely under its control.
-;(() => {
+const resumeTurn = (() => {
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
   const activeRow =
     '[data-chat-flow-kind="tool-call"], [data-chat-flow-kind="assistant-step"], [data-chat-flow-kind="turn-tail"], [data-chat-running]'
   const streamText = '[data-streaming] :is(p,li),.lcKema_summary[data-streaming] .lcKema_summaryText'
-  let active = null
+  // What an answer shows besides letters. It waits for its turn too.
+  const solid = 'li,tr,hr,table,pre,code,blockquote,img,svg,.md-code-block,.katex'
+  const nameOf = ({ dataset: d }) =>
+    [d.chatTurn || '', d.chatFlowKey || 'running', d.chatFlowKind === 'assistant-step' ? d.chatGroupPart : d.chatFlowKind].join('|')
+  const newest = () => [...document.querySelectorAll('[data-chat-group-part="response"]')].at(-1)
+  let active = null,
+    still = false
   function stop() {
     if (!active) return
     active.observer.disconnect()
+    typeAll(active)
+    cancelAnimationFrame(active.beat)
     cancelAnimationFrame(active.frame)
     clearTimeout(active.until)
     for (const id of active.timers) clearTimeout(id)
     for (const n of active.live) delete n.dataset.fcArrive
-    for (const name of active.paints.keys()) CSS.highlights.delete(name)
+    for (const name of [...active.paints.keys(), ...active.ink.keys()]) CSS.highlights.delete(name)
     active = null
   }
   function pulse(state, node, kind) {
@@ -1262,6 +1284,98 @@ window.addEventListener('focus', () => {
       delete node.dataset.fcArrive
     }, 305)
     state.timers.add(id)
+  }
+  // An answer is typed, letter by letter, as fast as it arrives. Letters whose turn has not come are only painted
+  // clear: the text itself is complete, so lines never jump, and copying and screen readers have all of it.
+  function begin(s, row, typed) {
+    typeAll(s)
+    s.typing = { row, typed, total: 0, rate: s.typing?.rate || 0, counted: 0, since: performance.now(), last: 0, text: [], solid: [] }
+    read(s)
+    s.typing.counted = s.typing.total
+  }
+  function typeAll(s) {
+    if (!s.typing) return
+    s.typing.typed = s.typing.total
+    show(s)
+  }
+  function read(s) {
+    const t = s.typing,
+      walk = document.createTreeWalker(t.row, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+    t.text = []
+    t.solid = []
+    t.total = 0
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (n.nodeType === 1) {
+        if (n.matches(solid)) t.solid.push([n, t.total])
+      } else if (!n.parentElement.closest('.katex')) {
+        t.text.push([n, t.total])
+        t.total += n.length
+      }
+    }
+    // Whoever reads further up sees everything at once. Of a long text that is there in one go, only the end is typed.
+    t.typed = $('[data-chat-following-tail]') ? Math.min(Math.max(t.typed, t.total - 1200), t.total) : t.total
+    show(s)
+    if (t.typed < t.total && !s.beat) {
+      t.last = performance.now()
+      s.beat = requestAnimationFrame((now) => type(s, now))
+    }
+  }
+  function type(s, now) {
+    if (active !== s) return
+    const t = s.typing,
+      gone = now - t.last
+    // Sixty steps a second are enough, also on a faster screen.
+    if (gone >= 12) {
+      t.last = now
+      if (now - t.since > 250) {
+        const rate = ((t.total - t.counted) / (now - t.since)) * 1000
+        t.rate = t.rate ? t.rate * 0.7 + rate * 0.3 : rate
+        t.counted = t.total
+        t.since = now
+      }
+      // Stay a fifth of a second behind, so a pause in the stream is not a pause in the typing.
+      const speed = Math.max(25, t.rate + (t.total - t.typed - t.rate * 0.2) / 0.35)
+      t.typed = Math.min(t.total, t.typed + Math.max(1, Math.round((speed * gone) / 1000)))
+      show(s)
+    }
+    s.beat = t.typed < t.total ? requestAnimationFrame((next) => type(s, next)) : 0
+  }
+  function show(s) {
+    const t = s.typing,
+      open = t.typed < t.total
+    const place = (k) => {
+      let a = 0
+      for (let z = t.text.length - 1; a < z; ) {
+        const mid = (a + z + 1) >> 1
+        if (t.text[mid][1] <= k) a = mid
+        else z = mid - 1
+      }
+      const [node, from] = t.text[a]
+      return [node, Math.min(node.length, k - from)]
+    }
+    const paint = (name, from, to) => {
+      const [startContainer, startOffset] = place(from),
+        [endContainer, endOffset] = place(to)
+      s.ink.get(name).add(new StaticRange({ startContainer, startOffset, endContainer, endOffset }))
+    }
+    for (const h of s.ink.values()) h.clear()
+    if (open) {
+      const step = Math.max(2, Math.round(t.rate * 0.035))
+      paint('fc-later', t.typed, t.total)
+      if (t.typed >= step) paint('fc-new-0', t.typed - step, t.typed)
+      if (t.typed >= step * 2) paint('fc-new-1', t.typed - step * 2, t.typed - step)
+    }
+    for (const [el, from] of t.solid) {
+      const later = open && from >= t.typed
+      if (later === el.hasAttribute('data-fc-later')) continue
+      el.toggleAttribute('data-fc-later', later)
+      if (!later && el.matches('table,.md-code-block')) pulse(s, el, 'block')
+    }
+  }
+  // The last letters are still being typed when an answer is complete.
+  function finish() {
+    if (active.typing && active.typing.typed < active.typing.total) active.until = setTimeout(finish, 100)
+    else stop()
   }
   // Paint only freshly appended prose. Static ranges don't split text nodes,
   // insert spans, delay tokens, reflow code, or change the clipboard.
@@ -1310,37 +1424,22 @@ window.addEventListener('focus', () => {
       if (!row.isConnected || row.closest('[hidden],[data-turn-process-hidden]')) continue
       const data = row.dataset
       const kind = data.chatFlowKind === 'assistant-step' ? data.chatGroupPart : data.chatFlowKind
-      const key = data.chatFlowKey || 'running'
-      const id = (data.chatTurn || '') + '|' + key + '|' + kind
+      const id = nameOf(row)
       if (s.prior.has(id) || !row.firstElementChild) continue
       if (!s.seen.has(id)) {
         s.seen.add(id)
         const type =
-          kind === 'tool-call' || kind === 'reasoning'
-            ? 'step'
-            : kind === 'response'
-              ? 'reply'
-              : kind === 'turn-tail'
-                ? 'done'
-                : 'busy'
+          kind === 'tool-call' || kind === 'reasoning' ? 'step' : kind === 'turn-tail' ? 'done' : 'busy'
         pulse(s, row, type === 'step' && steps++ ? 'stepFollow' : type)
-      }
-      if (kind === 'response') {
-        let i = 0
-        for (const block of row.querySelectorAll('pre, table')) {
-          const part = id + '|' + block.tagName + '|' + i++
-          if (s.seen.has(part)) continue
-          s.seen.add(part)
-          pulse(s, block.closest('.G5Nw3G_fenceSeat') || block.closest('.md-code-block') || block, 'block')
-        }
       }
     }
     s.rows.clear()
     reveal(s, now)
   }
   function start(sid) {
+    if (active && active.sid === sid) return clearTimeout(active.until)
     stop()
-    if (!sid || document.hidden || reduce.matches || $('[data-fc-session]')?.dataset.fcSession !== sid) return
+    if (!sid || document.hidden || still || reduce.matches || $('[data-fc-session]')?.dataset.fcSession !== sid) return
     const s = {
       sid,
       prior: new Set(),
@@ -1348,23 +1447,17 @@ window.addEventListener('focus', () => {
       rows: new Set(),
       extra: new Map(),
       paints: new Map(),
+      ink: new Map(),
+      typing: null,
       ranges: [],
       timers: new Set(),
       live: new Set(),
+      beat: 0,
       frame: 0,
       until: 0,
     }
-    for (const row of document.querySelectorAll(activeRow)) {
-      if (row.hasAttribute('data-chat-running')) continue
-      const d = row.dataset
-      s.prior.add(
-        (d.chatTurn || '') +
-          '|' +
-          d.chatFlowKey +
-          '|' +
-          (d.chatFlowKind === 'assistant-step' ? d.chatGroupPart : d.chatFlowKind),
-      )
-    }
+    for (const row of document.querySelectorAll(activeRow))
+      if (!row.hasAttribute('data-chat-running')) s.prior.add(nameOf(row))
     if (window.CSS?.highlights && window.Highlight && window.StaticRange) {
       for (let i = 0; i < 4; i++) {
         const name = 'fc-ink-' + i,
@@ -1372,9 +1465,14 @@ window.addEventListener('focus', () => {
         CSS.highlights.set(name, h)
         s.paints.set(name, h)
       }
+      for (const name of ['fc-later', 'fc-new-0', 'fc-new-1']) {
+        s.ink.set(name, new Highlight())
+        CSS.highlights.set(name, s.ink.get(name))
+      }
     }
     s.observer = new MutationObserver((changes) => {
       if (active !== s) return
+      let grown = false
       for (const m of changes) {
         const el = m.target.nodeType === 3 ? m.target.parentElement : m.target
         if (!el || el.nodeType !== 1) continue
@@ -1383,6 +1481,10 @@ window.addEventListener('focus', () => {
           return
         }
         if (m.type === 'characterData') {
+          if (s.typing?.row.contains(m.target)) {
+            grown = true
+            continue
+          }
           if (!s.paints.size || m.target.length > 8192 || !el.matches(streamText)) continue
           const prior = m.oldValue || ''
           if (prior && !s.extra.has(m.target) && m.target.data.startsWith(prior))
@@ -1398,6 +1500,16 @@ window.addEventListener('focus', () => {
             for (const row of node.querySelectorAll(activeRow)) s.rows.add(row)
         }
       }
+      // Here and not in the next frame, or new text would show for a moment before it is typed.
+      if (s.rows.has(s.typing?.row)) grown = true
+      if (grown) read(s)
+      for (const row of s.rows) {
+        const id = nameOf(row)
+        if (row.dataset.chatGroupPart !== 'response' || !s.ink.size || s.prior.has(id) || s.seen.has(id)) continue
+        s.seen.add(id)
+        // Scrolling up can bring older answers into the page. They are not new.
+        if (row === newest()) begin(s, row, 0)
+      }
       if (!s.frame && (s.rows.size || s.extra.size)) s.frame = requestAnimationFrame((t) => paint(s, t))
     })
     active = s
@@ -1409,6 +1521,9 @@ window.addEventListener('focus', () => {
       attributes: true,
       attributeFilter: ['data-streaming', 'data-chat-group-part', 'data-chat-flow-kind', 'data-fc-session'],
     })
+    // An answer that was already arriving goes on from where it is.
+    const last = newest()
+    if (s.ink.size && last?.querySelector('[data-streaming]')) begin(s, last, Infinity)
     const running = $('[data-chat-running]')
     if (running) {
       s.rows.add(running)
@@ -1418,8 +1533,10 @@ window.addEventListener('focus', () => {
   ipcRenderer.on('fc-turn-motion', (_, sid, kind) => {
     if (kind === 'start') start(sid)
     else if (active?.sid === sid) {
+      // Stopped by the person or by an error: nothing more is typed.
+      if (kind !== 'complete') typeAll(active)
       clearTimeout(active.until)
-      active.until = setTimeout(stop, 450)
+      active.until = setTimeout(finish, 450)
     }
   })
   document.addEventListener('visibilitychange', () => {
@@ -1427,6 +1544,11 @@ window.addEventListener('focus', () => {
   })
   window.addEventListener('pagehide', stop)
   reduce.addEventListener('change', stop)
+  // Movement is off in Personalize.
+  ipcRenderer.on('fc-still', (_, on) => {
+    still = on
+    if (on) stop()
+  })
 
   // Cleanly hide repetitive internal harness "Context injection · runtime-context / skill-catalog / time-context" trace rows.
   const hideInternalNoise = (rootNode) => {
@@ -1457,4 +1579,10 @@ window.addEventListener('focus', () => {
   }
   if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', startNoiseFilter)
   else startNoiseFilter()
+  // Another chat, or back in this one while its answer is still arriving.
+  return () => {
+    const sid = $('[data-fc-session]')?.dataset.fcSession
+    if (active && (active.sid !== sid || active.typing?.row.isConnected === false)) stop()
+    if (!active && $('[data-chat-running]')) start(sid)
+  }
 })()

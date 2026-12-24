@@ -36,6 +36,8 @@ for (const n of [
   'backup',
   'init',
   'notifications',
+  'looks',
+  'look',
   'notificationTest',
   'overlay',
   'more',
