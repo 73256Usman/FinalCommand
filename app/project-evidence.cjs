@@ -20,6 +20,7 @@ function bind(body, turn, folder, calls, q) {
       calls.some((c,i) => i && c.function?.name !== 'read') ||
       /[\\/:<>]|\b(?:except|don['’]?t|not|never|avoid|skip|ignore|exclude|without|only|rather than|instead|if|unless|all|every|folder|private|other files?|more files?|subdirect\w*|recursive\w*|example|hypothetical|how can i|show me how)\b/i.test(q))
     return tracked ? stop : undefined
+  if (!tracked && require('./trail.cjs').applies(q, folder)) return
   const outcomes = require('./tool-safety.cjs').outcomes(body.messages)
   const list = outcomes.get(calls[0].id)
   const item = turn.journal?.entries.get(calls[0].id)

@@ -929,6 +929,8 @@ class Bridge {
         }
         body.messages = whole.mark(body.messages, !!liveTurn?.canBrowse)
       }
+      // An alert, an order or a case is followed through the exported records before the model says what it means.
+      if (body.stream && !compress && !lookup && activeFolder && liveTurn) await settle('trail', async () => { body.messages = await require('./trail.cjs').mark(body.messages, activeFolder, liveTurn, eng, signal) })
       if (body.stream && !compress && !lookup && liveTurn) await settle('offline', () => require('./offline.cjs').tell(body.messages, liveTurn))
       // Sums, named files and the model's own certainty are settled before it answers.
       if (body.stream && !compress && !lookup && !planned && !structured && !receipt && !brief && !publicPage && !proposal && !guided?.namedRead && !guided?.read && this.turns.get(session) === liveTurn)

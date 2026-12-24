@@ -156,7 +156,7 @@ function notice(messages, folder, said = '', turn = null) {
   }
   const from = messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))) + 1)
   const git = actions.uncommitted(said, actions.git(from.flatMap((m) => m.tool_calls || []), new Map(from.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))))
-  return (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, done.changed.size || done.tried ? said : null)
+  return (turn?.concludes || '') + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, done.changed.size || done.tried ? said : null)
 }
 const absent = (whole, folder, since) => [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)].filter((f) => !require('./file-place.cjs').there(folder, f, since))
 // "All done" never stands alone when the app can see that a result is not in order.
@@ -297,6 +297,14 @@ function question(messages, folder, turn, said = '') {
       return found.slice(0, 4).map(([f, s]) => `${f}:${s}`).join('\n') + '\nCorrect this now with a tool call, from the source. Only if the request wants it exactly like this, or the source has nothing more, reply only: OK' + again
     }
   }
+  // Lines that a result points to: the app opens each of them.
+  if (!turn.citedAsked) {
+    const wrong = [...changed.keys()].filter((f) => /\.(?:json|md|txt)$/i.test(f)).map((f) => [path.relative(folder, f), load(f)]).filter((x) => x[1]).map(([f, now]) => [f, require('./cited.cjs').check(now, f, folder), now]).filter((x) => x[1].length)
+    if (wrong.length) {
+      turn.citedAsked = true
+      return wrong.slice(0, 3).map(([f, list, now]) => `${f} points to lines that do not show what it says:\n${list.slice(0, 8).map((s) => '- ' + s).join('\n')}${now.length < 6000 ? `\n${f} now contains:\n<file>\n${require('./cited.cjs').mask(now, f, folder)}\n</file>` : ''}`).join('\n') + '\nLook at the right lines and correct the file with one tool call. If a conclusion rests on such a line, judge it again.' + again
+    }
+  }
   // Reading back its own file proves nothing.
   const own = new Set(messages.flatMap((m) => m.tool_calls || []).filter((c) => changed.has(path.resolve(folder, String(parse(c.function?.arguments).file_path ?? '')))).map((c) => c.id))
   const began = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -330,7 +338,8 @@ function question(messages, folder, turn, said = '') {
   if (guessed.length)
     return `The numbers ${guessed.join(', ')} were written without running a calculation, so they are not proven. Calculate them with run_python from ${require('./step-notes.cjs').attached(messages)} and print the results. If the script shows other numbers, correct the file in the same script. If that source cannot be read, change nothing and reply only: OK` + again
   // A table that was typed out by hand is redone by a script, which cannot skip or misplace a row.
-  if (!ran && TABLE.test(topic) && [...changed.keys()].some((x) => /\.(?:csv|tsv|jsonl?)$/i.test(x)) && named.some((n) => /\.(?:csv|tsv|jsonl?)$/i.test(n) && !changed.has(path.resolve(folder, n))))
+  // A judgement about records is no table. Its counts come from the app.
+  if (!ran && !require('./trail.cjs').seen(turn) && TABLE.test(topic) && [...changed.keys()].some((x) => /\.(?:csv|tsv|jsonl?)$/i.test(x)) && named.some((n) => /\.(?:csv|tsv|jsonl?)$/i.test(n) && !changed.has(path.resolve(folder, n))))
     return 'The result was written by hand, so rows may be wrong or out of order. Produce it with run_python: read the source file, apply every part of the request, write the result file and print it.' + again
   // One plain change with nothing left over needs no second look.
   if (edits === 1 && !stale.length && ask.length < 200 && !/,|;|\band\b|\b(?:every|all|both|each)\b/i.test(ask)) return ''
@@ -519,7 +528,8 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   const review = AUDIT.test(ask) && /\b(?:folder|directory|project|repo\w*|codebase|files|everything)\b/i.test(ask)
   const unread = missing.length || turn.toldUnread ? [] : [...new Set([...notes.neverOpened(sent.messages), ...(review ? notes.onlyListed(body.messages.slice(start)) : [])])]
   // In a long request nothing else asks for a file that was never made.
-  const forgotten = missing.length > 0 && large.isLong(whole) && turn.askedMissing !== missing.join()
+  // In a short one the job is still in sight here, which the fresh view of the last check does not have.
+  const forgotten = missing.length > 0 && turn.askedMissing !== missing.join() && !/\?\s*$/.test(String(said || '').trim())
   if (!unread.length && (!missing.length || !(turn.resumed || stopped || forgotten))) return null
   if (forgotten) turn.askedMissing = missing.join()
   // Stop when a round brought nothing new.
@@ -527,7 +537,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   if (!unread.length && turn.resumes && seen <= turn.resumedAt) return null
   if (unread.length) turn.toldUnread = true
   // "Every report" leaves no choice when some were read and others not.
-  const needed = unread.length && (review || /\b(?:every|all|each)\b/i.test(ask))
+  const needed = unread.length ? review || /\b(?:every|all|each)\b/i.test(ask) : forgotten && !/\b(?:can(?:no|['’]?)t|could not|couldn['’]?t|unable|not possible|not found|does not exist|there is no)\b/i.test(String(said || ''))
   const messages = [
     ...sent.messages,
     ...(said?.trim() ? [{ role: 'assistant', content: said.trim().slice(0, 1200) }] : []),
@@ -612,14 +622,38 @@ async function early(engine, body, sent, { folder, turn, signal, measure, capaci
   if (!call) return null
   return { call, usage: got.reply.usage }
 }
+// Does the result conclude what the records support? The app weighed them before the work began.
+async function verdict(engine, body, { folder, turn, signal, said }) {
+  const weighed = require('./trail.cjs').judged(turn), judge = require('./verdict.cjs')
+  if (!weighed) trace('not weighed', `${require('./trail.cjs').problem || ''} ${require('./trail.cjs').seen(turn).length}`)
+  if (!weighed || !folder || turn.userDenied) return ''
+  const done = work(body.messages, folder)
+  if (!done) return ''
+  const files = [...new Set([...done.changed.keys(), ...intel.requestedFiles(done.ask).map((f) => require('./file-place.cjs').place(folder, f, turn.at))])]
+    .filter((f) => /\.(?:json|md|txt|csv|html?)$/i.test(f) && written(f, turn.at)).map((f) => [path.relative(folder, f).replaceAll('\\', '/'), load(f)]).filter((x) => x[1]).slice(0, 3)
+  try {
+    const found = await judge.read({ engine, weighed, said, files, signal })
+    turn.concludes = judge.note(found, weighed)
+    trace('verdict', JSON.stringify({ weighed: weighed.result, ...found }))
+    if ((turn.verdictAsked || 0) >= 2) return ''
+    const asked = judge.question(found, weighed, files.map(([f, t]) => [f, require('./cited.cjs').mask(t, f, folder)]))
+    if (asked) turn.verdictAsked = (turn.verdictAsked || 0) + 1
+    return asked
+  } catch (e) {
+    if (signal?.aborted) throw e
+    trace('verdict failed', e.message)
+    return ''
+  }
+}
 async function run(engine, body, sent, { folder, turn, signal, room, said, measure, capacity }) {
   const more = await resume(engine, body, sent, { folder, turn, signal, room, said, measure, capacity })
   if (more) return more
-  const long = await checkLong(engine, body, sent, { folder, turn, signal, measure, capacity })
+  const contrary = await verdict(engine, body, { folder, turn, signal, said })
+  const long = !contrary && (await checkLong(engine, body, sent, { folder, turn, signal, measure, capacity }))
   if (long) return long.reply
-  const ask = question(body.messages, folder, turn, said)
+  const ask = contrary || question(body.messages, folder, turn, said)
   if (!ask || (!measure && room < ask.length / 3 + 900)) return null
-  const done = work(body.messages, folder)
+  const done = work(body.messages, folder), records = require('./trail.cjs').seen(turn)
   const request = {
     ...body,
     // A fresh view: only the request and the files. With its own history in sight, a small model
@@ -632,7 +666,8 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
           (done.before.length ? 'Earlier requests in this chat, already handled:\n<earlier>\n' + done.before.join('\n---\n') + '\n</earlier>\n' : '') +
           'Another assistant worked on this request:\n<request>\n' + done.ask +
           '\n</request>\nYou check the result and correct it. ' +
-          (!ask.startsWith('No file was changed') && said?.trim() && said.length <= 1500 ? 'The person was already told:\n<told>\n' + said.trim() + '\n</told>\nA question in the request is answered there. Never write such an answer into a file unless the request asks for that. ' : '') + ask,
+          (!contrary && !ask.startsWith('No file was changed') && said?.trim() && said.length <= 1500 ? 'The person was already told:\n<told>\n' + said.trim() + '\n</told>\nA question in the request is answered there. Never write such an answer into a file unless the request asks for that. ' : '') +
+          (records ? `\nWhat the app itself counted in the records. Names, times and counts in the result have to fit it:\n<records>\n${records}\n</records>\n` : '') + ask,
       },
     ],
     tool_choice: ask.startsWith(SURE) ? 'required' : 'auto',
