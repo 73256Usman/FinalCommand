@@ -86,10 +86,12 @@ function site(folder, page) {
       if (docs.shows(real) && new URL(q.url, 'http://x').searchParams.has(docs.MARK)) return void docs.html(real).then((page) => say(200, page, 'text/html'), (e) => say(500, e.message))
       const type = TYPES[path.extname(real).slice(1).toLowerCase()] || 'application/octet-stream', size = fs.statSync(real).size
       const range = /^bytes=(\d*)-(\d*)$/.exec(q.headers.range || ''), start = range ? (range[1] ? +range[1] : Math.max(0, size - +range[2])) : 0, end = range && range[1] && range[2] ? Math.min(+range[2], size - 1) : size - 1
+      // A part that the file does not have: the answer says how long the file is.
+      if (range && start > end) { r.writeHead(416, { 'content-range': `bytes */${size}`, 'cache-control': 'no-store' }); return r.end() }
       r.writeHead(range ? 206 : 200, { 'content-type': type + (/^text|json|svg/.test(type) ? '; charset=utf-8' : ''), 'cache-control': 'no-store', 'x-plain-site': '1', 'accept-ranges': 'bytes', 'content-length': Math.max(0, end - start + 1), ...(range && { 'content-range': `bytes ${start}-${end}/${size}` }) })
       if (q.method === 'HEAD' || !size) return r.end()
       fs.createReadStream(real, { start, end }).on('error', () => r.destroy()).pipe(r)
-    } catch { say(404, 'Not found: ' + decodeURI(q.url).slice(0, 200)) }
+    } catch { r.headersSent ? r.destroy() : say(404, 'Not found: ' + asked.slice(0, 200)) } // An answer that has begun cannot begin again.
   })
 }
 class Apps {

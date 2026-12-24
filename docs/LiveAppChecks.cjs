@@ -19,6 +19,11 @@ async function main() {
   try { fs.writeFileSync(at('site/index.html') + ':Zone.Identifier', 'ReferrerUrl=https://mail.example/inbox') } catch {}
   for (const bad of ['PASSWO~1.TXT', 'passwo~1.txt', 'index.html:Zone.Identifier', 'index.html::$DATA']) assert.equal((await get(s.url + bad))[0], 404, bad)
   assert.deepEqual((await get(s.url + 'really~1.txt')).slice(0, 2), [200, 'own name']); assert.equal((await get(s.url + 'Passwords%20and%20LOGINS.txt'))[0], 200)
+  // A player asks for parts of a file. A part that is not there, and an address that cannot be read, get a plain answer.
+  put('site/ten.txt', '0123456789')
+  for (const [part, gives] of [['bytes=2-5', '2345'], ['bytes=-3', '789'], ['bytes=7-', '789'], ['bytes=7-99', '789'], ['bytes=-99', '0123456789']]) assert.deepEqual((await get(s.url + 'ten.txt', { range: part })).slice(0, 2), [206, gives], part)
+  for (const beyond of ['bytes=10-', 'bytes=100-200', 'bytes=5-2', 'bytes=-0', 'bytes=99999999999999999999-']) assert.equal((await get(s.url + 'ten.txt', { range: beyond }))[0], 416, beyond)
+  assert.deepEqual((await get(s.url + 'none.js?x=%E0%A4%A')).slice(0, 2), [404, 'Not found: /none.js'])
   put('site/index.html', '<h1>Two</h1>'); await new Promise((r) => setTimeout(r, 200)); await apps.settled(s.url); assert.match((await get(s.url))[1], /Two/); assert.ok(loads.includes('site'))
   pass('a folder with a page is served to this PC only, and a change is loaded again')
 
