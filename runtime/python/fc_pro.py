@@ -603,6 +603,12 @@ def action_github_api(req: dict) -> dict:
 
 
 _TABLES = (".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".parquet", ".xlsx", ".xlsm")
+# Settings that reach nothing outside the query: how a result is counted, ordered or shown, and how much of the PC the query may use.
+_CALM = re.compile(
+    r"\s*(?:SET\s+(?:(?:SESSION|LOCAL|GLOBAL)\s+)?|PRAGMA\s+)(?:TIME\s+ZONE\s+|(?:timezone|threads|worker_threads|memory_limit|max_memory|default_null_order|null_order|"
+    r"default_order|integer_division|preserve_insertion_order|calendar)\s*(?:=|TO)\s*)(?:'[^'\\]*'|[\w.+-]+)\s*;?\s*",
+    re.I,
+).fullmatch
 
 
 def _bare(name) -> str:
@@ -632,10 +638,21 @@ def _run_sql(con, sql: str, req: dict):
     for value in [req.get("file"), req.get("path"), *(req.get("files") if isinstance(req.get("files"), list) else [req.get("files")])]:
         if value and Path(str(value)).is_file() and Path(str(value)) not in given:
             given.append(Path(str(value)))
-    # A query works on the files of this PC and reaches nothing else. Left open, DuckDB fetches any address that a query names and takes extensions from one,
-    # and a setting says through which address it fetches for itself, so the settings are locked too. Its reader for workbooks is loaded first, as it loaded by itself.
-    # shortcut: the reader is loaded for a query that names a workbook (.xlsx, .xlsm), so its functions in a query without one are not there, upgrade to loading it for every query (60 ms) when someone misses them.
-    for take in ("LOAD excel", "INSTALL excel; LOAD excel") if re.search(r"xls[xm]", sql, re.I) else ():
+    # A query works on the files of this PC and reaches nothing else. Left open, DuckDB fetches any address that a query names, and it fetches add-ons
+    # from its stores: by itself for a query that uses something of one, and when a query says so, then also from a share that the query names.
+    # A setting says through which address it fetches for itself, so the settings are locked too. Its reader for workbooks is loaded first.
+    try:
+        parts = duckdb.extract_statements(sql)
+        fetches = any(p.type == duckdb.StatementType.LOAD for p in parts)
+    except ValueError:
+        fetches = True  # UPDATE EXTENSIONS: a kind of statement that this client cannot name
+    except duckdb.Error:
+        parts, fetches = [], False  # no query: DuckDB says below what is wrong with it
+    if fetches:
+        raise ValueError("A query cannot install, load or update add-ons of DuckDB. Files of the kinds csv, json, parquet and xlsx are read as they are.")
+    con.execute("SET autoinstall_known_extensions = false; SET autoload_known_extensions = false")
+    # The app itself fetches the reader once, from DuckDB's own store, for a query that names a workbook and finds no reader on this PC.
+    for take in ("LOAD excel", *(["INSTALL excel; LOAD excel"] if re.search(r"xls[xm]", sql, re.I) else [])):
         try:
             con.execute(take)
             break
@@ -644,6 +661,10 @@ def _run_sql(con, sql: str, req: dict):
     folders = [Path.cwd(), *(f.parent for f in given)]  # named beside the drives for a project on a share, which no drive covers
     con.execute("SET allowed_directories = ?", [[*getattr(os, "listdrives", lambda: ["/"])(), *{str(p) for d in folders for p in (d.absolute(), d.resolve())}]])
     con.execute("SET enable_external_access = false")
+    # At its start a query may still set what reaches nothing outside it, as people and models write it: a time zone, the number of threads.
+    while len(parts) > 1 and parts[0].type == duckdb.StatementType.SET and _CALM(parts[0].query):
+        con.execute(parts.pop(0))
+        sql = "".join(p.query for p in parts)
     con.execute("SET lock_configuration = true")
     for _ in range(12):
         try:
