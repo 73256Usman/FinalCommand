@@ -174,8 +174,10 @@ function kind(args, folder) {
   const file = args.file || args.file_path || args.path
   if (args.cwd && !mine(args.cwd, folder)) return 'ask'
   if (!code && file) {
-    if (!mine(file, folder)) return 'ask'
-    try { code = fs.readFileSync(path.resolve(folder, file), 'utf8') } catch { return 'ask' }
+    // The very file that runs: a name counts from the folder in which the script works.
+    const at = path.resolve(folder, String(args.cwd || '.'), file)
+    if (!mine(at, folder)) return 'ask'
+    try { code = fs.readFileSync(at, 'utf8') } catch { return 'ask' }
   }
   if (typeof code !== 'string' || !code.trim() || code.length > 200000 || refused.has(mark(code, args.args))) return 'ask'
   const r = spawnSync(path.join(python, 'python.exe'), ['-I', '-S', '-B', path.join(python, 'fc_quiet.py')], { input: code, encoding: 'utf8', windowsHide: true, timeout: 5000 })

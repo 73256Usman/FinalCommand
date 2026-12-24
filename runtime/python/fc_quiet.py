@@ -13,7 +13,7 @@ Both look at one process from the inside. They are no wall: what Windows itself 
 import os
 import re
 import sys
-from ast import AST, Attribute, Call, Constant, Import, ImportFrom, Load, Name, PyCF_ONLY_AST, Starred
+from ast import AST, Attribute, Call, Constant, Import, ImportFrom, Load, MatchClass, Name, PyCF_ONLY_AST, Starred
 
 MODULES = set(
     "__future__ math cmath statistics datetime time decimal fractions itertools functools collections re json csv random pathlib string "
@@ -24,6 +24,7 @@ MODULES = set(
 OS = set("path listdir walk scandir getcwd sep linesep stat fspath PathLike cpu_count altsep curdir pardir extsep SEEK_SET SEEK_END".split())
 SYS = set("stdout stderr stdin argv exit maxsize version version_info platform float_info int_info byteorder setrecursionlimit getsizeof set_int_max_str_digits".split())
 NAMES = set("exec eval compile __import__ getattr setattr delattr globals locals vars breakpoint __builtins__ __loader__ __spec__ help memoryview".split())
+LENT = set("duckdb subprocess shutil sqlite3 tempfile zipfile tarfile socket ctypes requests urllib".split())
 # What changes, sends or starts something, or leads to a module that can.
 DOORS = set(
     "system popen remove unlink rmdir removedirs mkdir makedirs write_text write_bytes writelines touch chmod symlink_to hardlink_to "
@@ -36,6 +37,8 @@ DOORS = set(
     "unsafe_load_all full_load_all CLoader CUnsafeLoader CFullLoader UnsafeConstructor FullConstructor Constructor "
     "gi_frame cr_frame ag_frame tb_frame tb_next f_back f_locals f_globals f_builtins f_code gi_code cr_code "
     # What decides where a module comes from.
+    # Parts of libraries that open files or addresses by themselves, or hand on any object by its name.
+    "xml oxml lxml xmlfile XMLParser XMLPullParser XSLT resolve_entities get_class switch_backend load_backend_module bltns dlopen dlsym "
     "ast marshal source_to_code find_spec load_module exec_module get_code meta_path path_hooks path_importer_cache".split()
 )
 READING = {"r", "rb", "rt", "br", "tr"}
@@ -117,8 +120,11 @@ def check(source, inner=False, writes=False):
                 if top == "os" and (node.module == "os.path" or a.name == "path"):
                     names[a.asname or a.name] = "path"
     for node in _all(tree):
+        if isinstance(node, MatchClass) and any(a.startswith("_") or a in DOORS or a in NAMES for a in node.kwd_attrs):
+            return False
         if isinstance(node, Name):
-            if node.id in NAMES or (node.id.startswith("__") and node.id not in ("__name__", "__file__")):
+            # The app lends a script the module of a name that it forgot to import.
+            if node.id in LENT or node.id in NAMES or (node.id.startswith("__") and node.id not in ("__name__", "__file__")):
                 return False
             if node.id == "open":
                 call = up.get(node)
@@ -152,6 +158,9 @@ def check(source, inner=False, writes=False):
                     return False
         elif isinstance(node, Call):
             for k in node.keywords:
+                # A stylesheet is a program of its own, and it reads and writes files.
+                if k.arg in ("stylesheet", "resolve_entities"):
+                    return False
                 if k.arg == "allow_pickle" and not (isinstance(k.value, Constant) and k.value.value is False):
                     return False
             name = node.func.attr if isinstance(node.func, Attribute) else ""
@@ -161,7 +170,7 @@ def check(source, inner=False, writes=False):
         elif isinstance(node, Constant) and isinstance(node.value, str):
             if "__" in node.value and node.value.strip("_") != "main" and _DUNDER(node.value):
                 return False
-            if _ADDRESS(node.value) and node.value.strip().count(" ") == 0:
+            if node.value.strip().startswith("module://") or _ADDRESS(node.value) and node.value.strip().count(" ") == 0:
                 return False
             # Such a place walks along dots like the script itself does, and the same doors stay shut.
             if "{" in node.value and any(a.startswith("_") or a in DOORS for m in _FIELD(node.value) for a in _STEP(m.group(1))):
@@ -206,6 +215,8 @@ _WRITERS = {
     "scipy.stats._distn_infrastructure": ("_attach_argparser_methods",),
     "sympy.parsing.sympy_parser": ("parse_expr",),
     "sympy.utilities.lambdify": ("_import",),
+    # Python looks at a failing line once more to mark the place in its message. It only reads it.
+    "traceback": ("_extract_caret_anchors_from_line_segment",),
 }
 # A line in the first two that says in which letters the text is written. Python would then read other words than check().
 _TWO = re.compile(rb"[^\r\n]*(?:\r\n?|\n)?[^\r\n]*").match
@@ -262,7 +273,7 @@ def _rules(writes=False):
         return low == top or starts(low, strip(top, "\\") + "\\")
 
     def mine(low):
-        if low == entry or ends(low, "\\nul"):
+        if low == entry or low == "\\\\.\\nul":
             return True
         for top in own:
             if within(low, top):
@@ -302,7 +313,7 @@ def _rules(writes=False):
         if not windows:
             return False
         low = norm(full(path))
-        return starts(low, "\\\\") and not ends(low, "\\nul") and not mine(low) and not open_to(low)
+        return starts(low, "\\\\") and not mine(low) and not open_to(low)
 
     def goal(path):
         """The real place of a file that may not be there yet: the nearest folder that is there, and the names below it.
@@ -378,7 +389,7 @@ def _rules(writes=False):
             return
         except broken:
             low = norm(full(path))
-        if not mine(low) and (not open_to(low) or secret(low)) and not font(low) and not (writes and (ownwork(low) or (scratch != "" and within(low, scratch)))):
+        if not mine(low) and (not open_to(low) or secret(low)) and not (writes and (font(low) or ownwork(low) or (scratch != "" and within(low, scratch)))):
             stop("reads", path)
 
     return stop, plain, far, place, ours, real, entry, allowed, noted
@@ -516,7 +527,7 @@ def guard(writes=False):
                     made = frame(2)
                     code = made.f_code
                     spot = where(made)
-                if spot == "typing":
+                if writes and spot == "typing":
                     # A library names its types in words. While it is loaded, these are its own, and nothing runs them.
                     asks = made
                     while asks is not None and where(asks) == "typing":
@@ -564,7 +575,7 @@ def guard(writes=False):
                 return
             elif writes and event == "_winapi.CreateFile" and allowed(args[0]) and noted(args[0]):
                 return
-            elif event == "gc.get_objects" and where(frame(1)) == "sitecustomize" and ours(frame(1).f_code.co_filename) and real(frame(1).f_code.co_filename) != entry:
+            elif writes and event == "gc.get_objects" and where(frame(1)) == "sitecustomize" and ours(frame(1).f_code.co_filename) and real(frame(1).f_code.co_filename) != entry:
                 # The app itself looks for files that a script left open, and writes them to their end.
                 return
             elif event in spying or matches(event):
@@ -578,10 +589,20 @@ def guard(writes=False):
 
     platform._syscmd_ver = lambda system="", release="", version="", *rest, **more: (system, release, version)
     _watch(writes)
+    # These read and write files by themselves, and nobody hears of it. Libraries that would use them do without.
+    for name in ("pyarrow", "_overlapped"):
+        if name not in sys.modules:
+            sys.modules[name] = None
     sys.dont_write_bytecode = True
     sys.addaudithook(hook)
 
 
 if __name__ == "__main__":
-    text = sys.stdin.buffer.read().decode("utf-8", "replace")
+    data = sys.stdin.buffer.read()
+    # A line at the top can say in which letters the text is written. Python would then read other words than check().
+    said = re.search(rb"coding[:=][ \t]*([-\w.]+)", _TWO(data).group())
+    if said and said.group(1).lower().replace(b"_", b"-") not in (b"utf-8", b"utf8"):
+        print("ask")
+        raise SystemExit
+    text = data.decode("utf-8", "replace")
     print("harmless" if check(text) else "writes" if check(text, writes=True) else "ask")

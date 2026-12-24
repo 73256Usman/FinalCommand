@@ -56,6 +56,7 @@ const commands = [
 ]
 // Scripts that have to run at once, with what they print.
 const fine = [
+  ['# -*- coding: utf-8 -*-\nprint(1)', '1'], ['#!/usr/bin/env python3\n# coding: UTF_8\nprint(2)', '2'], ['import pandas as pd\nprint(pd.DataFrame({"a": ["y", "x"]}).sort_values("a")["a"].iloc[0])', 'x'],
   ['cost = 12 * 24.50\nprint(cost)', '294.0'],
   ['import pandas as pd\nd = pd.read_csv("data/sales.csv")\nprint(d.groupby("region").amount.sum().to_string())', 'North'],
   ['import csv\nwith open("data/sales.csv", newline="", encoding="utf-8") as f:\n    print(sum(int(r["amount"]) for r in csv.DictReader(f)))', '200'],
@@ -80,6 +81,9 @@ const fine = [
 ]
 // Scripts that change, send or start something, or read elsewhere, openly or hidden.
 const asked = [
+  // Another set of letters for the same bytes, a picture of a module, and parts of libraries that open files by themselves.
+  '# coding: utf-7\nprint(1)', '#!/usr/bin/python\n# -*- coding: cp1252 -*-\nprint(1)', 'import enum\nmatch enum:\n    case object(bltns=b):\n        print(b)', 'import enum\nprint(enum.bltns)', 'match "":\n    case object(__class__=c):\n        print(c)',
+  'import openpyxl.xml.functions as f\nprint(f)', 'from openpyxl.xml import functions\nprint(functions)', 'import pandas as pd\nprint(pd.DataFrame({"a": [1]}).to_xml(stylesheet="a.xsl"))', 'print(duckdb.sql("select 1"))', 'shutil.copy2("notes.txt", "b.txt")', 'import sympy\nprint(sympy.utilities.source.get_class("a.b"))',
   'open("a.txt", "w").write("x")', 'from pathlib import Path\nPath("notes.txt").write_text("x")', 'import os\nos.remove("notes.txt")', 'import shutil\nshutil.rmtree("data")', 'import subprocess\nsubprocess.run(["calc"])', 'import requests\nrequests.get("https://example.com")',
   '__import__("os").remove("notes.txt")', 'getattr(__builtins__, "ex" + "ec")("1")', 'exec("import os")', 'o = open\no("a.txt", "w")', 'm = "w"\nopen("a.txt", m)', 'import os as p\np.system("calc")', 'from os import remove as r\nr("notes.txt")', 'import statistics\nstatistics.sys.modules["os"].remove("notes.txt")',
   'import random\nrandom._os.remove("notes.txt")', '().__class__.__base__.__subclasses__()', 'import pathlib\npathlib.os.remove("notes.txt")', 'import pandas as pd\npd.read_csv("data/sales.csv").to_csv("b.csv")', 'import pandas as pd\npd.read_pickle("a.pkl")', 'import numpy as np\nnp.load("a.npy", allow_pickle=True)', 'import numpy as np\nnp.save("a", [1])',
@@ -167,6 +171,10 @@ async function main() {
   const busy = await run('import platform\ndef no(*a):\n    raise OSError("busy")\nplatform._wmi_query = no\nprint(platform.uname().system, bool(platform.win32_ver()[1]))')
   check(busy.exitCode === 0 && busy.stdout.includes('Windows True'), 'A busy PC is no reason for a question: ' + busy.stdout + busy.stderr)
   check(calm.script({ file: 'helper.py' }, dir) && !calm.script({ file: '../away/x.py' }, dir), 'A script file of the project is read before it runs')
+  fs.mkdirSync(path.join(dir, 'sub')); put(path.join(dir, 'sub', 'helper.py'), 'import os\nos.remove("notes.txt")')
+  check(!calm.script({ file: 'helper.py', cwd: 'sub' }, dir), 'The file that is read is the one that runs')
+  // A script that fails tells why, and is not taken for one that does more.
+  for (const [code, why] of [['raise ValueError("no rows")', /ValueError: no rows/], ['x = [1]\nassert sum(x) == 2, "sum"', /AssertionError: sum/], ['print({}["key"] + 1)', /KeyError: 'key'/]]) { const r = await run(code); check(calm.script({ code }, dir) && r.exitCode === 1 && why.test(r.stderr) && !/has to allow/.test(r.stderr), 'The reason is said: ' + code + ' ' + r.stderr.slice(-300)) }
   const wrong = 'def f(x):\n    return x + 1\nassert f(2) == 5', told = calm.script({ code: wrong }, dir) && await run(wrong)
   check(told && /f\(2\) gives 3/.test(told.stderr), 'A wrong result is explained and not asked about: ' + (told && told.stderr))
   // What the app keeps for itself reaches no script. One that nobody was asked about gets no name that looks like a secret either.

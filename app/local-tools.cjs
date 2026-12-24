@@ -79,6 +79,8 @@ function keepFiles(source, workdir) {
     if (kept.size >= 20) break
     try {
       const file = path.resolve(workdir, name.replaceAll('\\\\', '\\'))
+      // A name on another computer that a text only mentions is no reason to ask that computer.
+      if (/^[\\/]{2}/.test(file) && !/^[\\/]{2}/.test(workdir)) continue
       const stat = fs.statSync(file)
       if (kept.has(file) || !stat.isFile() || stat.size > 5 * 1024 * 1024 || stat.size > room) continue
       room -= stat.size
@@ -440,7 +442,7 @@ async function postEditVerify(filePath) {
   const ext = path.extname(filePath).toLowerCase()
   const cwd = path.dirname(filePath)
   if (ext === '.py' || ext === '.pyi') {
-    const comp = await execQuick(pyExe, ['-B', '-m', 'py_compile', filePath], cwd)
+    const comp = await execQuick(pyExe, ['-I', '-B', '-m', 'py_compile', filePath], cwd)
     const findings = []
     if (!comp.ok && comp.output) findings.push('[py_compile error]\n' + comp.output.slice(0, 1200))
     if (fs.existsSync(ruffExe)) {
