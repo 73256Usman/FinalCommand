@@ -71,9 +71,10 @@ def _names(rows, i, first):
     words = [str(c).strip() for _, c in cells]
     if not first or i + 1 == len(rows):
         return all(isinstance(c, str) for _, c in cells) and len(set(words)) == len(words)
-    if not words or not isinstance(cells[0][1], str) or words.count(words[0]) > 1:
+    # Names of groups above the real names (Q1, Q1, Q2, Q2 over Plan, Actual, Plan, Actual) repeat and leave the corner empty.
+    if len(set(words)) < len(words) and any(c not in (None, "") for r in rows[i + 1 : i + 50] for c in r[: cells[0][0]]):
         return False
-    return all(isinstance(c, str) or kind(c) and not any(kind(r[j]) == kind(c) for r in rows[i + 1 : i + 50] if j < len(r)) for j, c in cells)
+    return bool(words) and all(isinstance(c, str) or kind(c) and not any(kind(r[j]) == kind(c) for r in rows[i + 1 : i + 50] if j < len(r)) for j, c in cells)
 
 
 def _columns(rows):
@@ -90,7 +91,8 @@ def _columns(rows):
 
 
 def table(path, sheet=None):
-    """The rows of a workbook or a csv as dicts by column name. Without a sheet name: the rows of all its sheets."""
+    """The rows of a workbook or a csv as dicts by column name. Without a sheet name: the rows of all its sheets.
+    A second column of one name is "Phone 2". A column of words without a name is "Column 1", by its place."""
     import csv
     import datetime
     import io
@@ -139,8 +141,10 @@ def table(path, sheet=None):
                 raise ValueError(f"No row with column names was found in {os.path.basename(path)}{' ' + name if name else ''}. The first row is {rows[0]!r}. Use openpyxl or csv for it")
             continue
         head, names = [], [str(clean(c)) for c in rows[at]]
-        for c in rows[at]:
-            first = name = str(clean(c)) if c not in (None, "") else ""
+        for i, c in enumerate(rows[at]):
+            # A column of names has no heading in many attendance sheets. Its people stay, a column of bare row numbers does not.
+            words = c in (None, "") and any(isinstance(r[i], str) and any(map(str.isalpha, r[i])) for r in rows[at + 1 :] if i < len(r))
+            first = name = f"Column {i + 1}" if words else str(clean(c)) if c not in (None, "") else ""
             n = 1
             while name and (name in head or n > 1 and name in names):
                 n += 1
