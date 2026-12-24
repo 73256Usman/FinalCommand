@@ -607,7 +607,7 @@ app.whenReady().then(async () => {
   })
   await check('The view of the chat reaches nothing but the chat itself', async () => {
     // The very lines of host.cjs, on a page with everything that an answer or a previewed file can name.
-    const rules = new Function('wc', 'url', /setPermissionCheckHandler\([^\n]*\n([\s\S]*?)\n *wc\.setWindowOpenHandler/.exec(fs.readFileSync(path.join(CODE, 'host.cjs'), 'utf8').replaceAll('\r', ''))?.[1] || '')
+    const rules = new Function('require', 'origin', 'wc', 'url', /setPermissionCheckHandler\([^\n]*\n([\s\S]*?)\n *wc\.setWindowOpenHandler/.exec(fs.readFileSync(path.join(CODE, 'host.cjs'), 'utf8').replaceAll('\r', ''))?.[1] || '')
     const out = [], sockets = new Set(), keep = (s) => { sockets.add(s); s.on('error', () => {}) }
     const other = require('node:net').createServer((s) => { keep(s); s.once('data', (d) => { out.push(/^[A-Z]+ \S+/.exec(d.toString('latin1'))?.[0] || 'relay'); s.destroy() }) }).listen(0, '127.0.0.1')
     await new Promise((r) => other.once('listening', r))
@@ -623,7 +623,7 @@ app.whenReady().then(async () => {
     const url = 'http://127.0.0.1:' + chat.address().port + '/', view = new WebContentsView({ webPreferences: { partition: 'chat-view', sandbox: true, nodeIntegration: false, contextIsolation: true } }), wc = view.webContents
     win.contentView.addChildView(view)
     try {
-      rules(wc, url)
+      rules(require('node:module').createRequire(path.join(CODE, 'host.cjs')), new URL(url).origin, wc, url)
       await wc.loadURL(url)
       for (let i = 0; i < 60 && wc.getTitle() === 'wait'; i++) await new Promise((r) => setTimeout(r, 100))
       await new Promise((r) => setTimeout(r, 1500))

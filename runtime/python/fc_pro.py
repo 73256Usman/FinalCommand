@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import base64
 import codecs
+import functools
 import html
+import ipaddress
 import json
 import math
 import os
 import re
+import socket
 import subprocess
 import sys
 import urllib.error
@@ -22,13 +25,125 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 PANDOC_EXE = ROOT / "runtime" / "tools" / ("pandoc.exe" if sys.platform == "win32" else "pandoc")
 UA = "FinalCommand-Research/1.0 (+https://localhost)"
+# The public web in IPv6, the place where an IPv4 address stands inside an IPv6 one, and the addresses that a tunnel for all traffic
+# of the PC answers every public name with. These last ones stay open: with such a tunnel no page could be read otherwise, and no home network uses them.
+_WEB6, _NAT64, _TUNNEL = (ipaddress.ip_network(n) for n in ("2000::/3", "64:ff9b::/96", "198.18.0.0/15"))
+# The name of a site in plain letters. Its last part begins with no digit, so nobody reads a number address out of it.
+_SITE = re.compile(r"([a-z0-9_-]+\.)*[a-z_][a-z0-9_-]*\.?")
+
+
+class NotPublic(Exception):
+    """An address that research_web does not open. What it says is the whole answer for the model."""
+
+
+def _plain(url: str) -> str:
+    """The address written again from what is judged in it: the site as a plain name or as a number address in its one usual spelling, and the port.
+    Everybody after this, http.client and a proxy too, finds the site in this text and not in the one that came, so nobody finds another site than the check."""
+    try:
+        at = urllib.parse.urlsplit(url)
+        host, port = urllib.parse.unquote(at.hostname or ""), at.port
+        if "@" in at.netloc or "%" in host:
+            raise ValueError
+        try:
+            host = ipaddress.ip_address(host).compressed
+            host = f"[{host}]" if ":" in host else host
+        except ValueError:
+            host = host.encode("idna").decode()
+            if not _SITE.fullmatch(host):
+                raise
+    except ValueError:  # also a port that is no number, and a name that cannot be written in plain letters
+        raise NotPublic("This address is not opened: the site in it has to be a plain name or a number address in its usual spelling, with at most a port in digits behind it and no name and password in front.") from None
+    return urllib.parse.urlunsplit((at.scheme, host if port is None else f"{host}:{port}", at.path or "/", at.query, ""))
+
+
+@functools.cache
+def _near() -> list:
+    """The IPv6 networks that this PC has an address in. With IPv6 the devices of a home have public addresses, and the printer or the router beside this PC is the home network all the same."""
+    # shortcut: the network is the first 64 bits of an address of this PC, so a neighbour under a public IPv4 address or in another part of the same site
+    # counts as the public web, upgrade by asking Windows for the routes of its network cards when such a network is met.
+    try:
+        return [ipaddress.ip_network(f[4][0].partition("%")[0] + "/64", strict=False) for f in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET6)]
+    except (OSError, UnicodeError):  # no IPv6 here, or a name of this PC that cannot be looked up
+        return []
+
+
+def _own(ip: str) -> bool:
+    """A number address on this PC or in a private network: loopback, home and company ranges, link-local, shared, multicast, unspecified, reserved, a public address that this PC itself has, and in IPv6 one of a device beside it."""
+    a = ipaddress.ip_address(ip)
+    if a.version == 6:  # an IPv4 address written inside an IPv6 one is judged as that IPv4 address
+        a = a.ipv4_mapped or (ipaddress.ip_address(int(a) & 0xFFFFFFFF) if a in _NAT64 else a)
+    if a not in _TUNNEL and (not a.is_global or a.is_multicast or (a.version == 6 and (a not in _WEB6 or any(a in n for n in _near())))):
+        return True
+    try:  # IPv6 gives a PC public addresses of its own, and only an address of this PC can be bound here
+        with socket.socket(socket.AF_INET6 if a.version == 6 else socket.AF_INET) as s:
+            s.bind((str(a), 0))
+        return True
+    except OSError:
+        return False
+
+
+def _addresses(host: str, port: int) -> list:
+    """The number addresses that a name stands for. They decide, not the way the name is written: one that is not on the public web refuses the name."""
+    found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    if any(_own(f[4][0]) for f in found):
+        raise NotPublic(f"research_web reads the public web only and {host} leads to this PC or into a private network, so use web_browser to look at a page or app that runs here (run_app starts one of this project).")
+    return found
+
+
+def _connect(address, *how):
+    """In the place of socket.create_connection: dials one of the addresses that were just checked, so a name cannot lead elsewhere between the check and the connection."""
+    last = OSError(f"{address[0]} has no address")
+    for found in _addresses(*address):
+        try:
+            return socket.create_connection(found[4][:2], *how)
+        except OSError as e:
+            last = e
+    raise last
+
+
+class _Web(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
+    """Opens http and https for _http_get. Every address passes here, the first one and each redirect, and none is dialled unchecked."""
+
+    def http_request(self, req):
+        if not req.has_proxy():  # one that comes round again with its proxy set was written again the first time
+            req.full_url = _plain(req.full_url)
+        return self.do_request_(req)
+
+    https_request = http_request
+
+    def do_open(self, kind, req, **more):
+        if req.has_proxy() or req._tunnel_host:
+            # shortcut: a proxy dials for us and looks the name up itself, so only what this PC knows about a name is checked and the name could lead
+            # elsewhere at the proxy, upgrade by handing the proxy the checked number address when a proxy is seen to answer for addresses of its own network.
+            try:
+                _addresses(urllib.parse.urlsplit(req.full_url).hostname, 0)
+            except socket.gaierror:
+                pass  # a name that only the proxy knows is left to it
+            return super().do_open(kind, req, **more)
+
+        def straight(*a, **k):
+            conn = kind(*a, **k)
+            conn._create_connection = _connect  # http.client dials through this, for https as well
+            return conn
+        return super().do_open(straight, req, **more)
+
+
+@functools.cache
+def _web() -> urllib.request.OpenerDirector:
+    """What _http_get opens with, made with the first request so that work on documents does not wait for it. Nothing but http and https, with a proxy as well: a redirect to ftp:// or to a file finds nobody who follows it.
+    As many redirects are followed as before (ten): each one is checked like a first address, so a smaller number would protect nothing."""
+    made = urllib.request.OpenerDirector()
+    proxy = urllib.request.ProxyHandler({kind: at for kind, at in urllib.request.getproxies().items() if kind in ("http", "https")})
+    for part in (proxy, urllib.request.UnknownHandler(), _Web(), urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPRedirectHandler(), urllib.request.HTTPErrorProcessor()):
+        made.add_handler(part)
+    return made
 
 
 def _http_get(url: str, headers: dict | None = None, timeout: float = 12.0, max_bytes: int = 512 * 1024) -> tuple[int, dict, bytes]:
     hdrs = {"User-Agent": UA, **(headers or {})}
     req = urllib.request.Request(url, headers=hdrs)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _web().open(req, timeout=timeout) as resp:
             return resp.status, dict(resp.headers.items()), resp.read(max_bytes)
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers.items()), (e.read(65536) if e.fp else b"")
@@ -644,6 +759,19 @@ def _run_sql(con, sql: str, req: dict, notes: list, made: dict, limit: int):
         if value and Path(str(value)).is_file() and Path(str(value)) not in given:
             given.append(Path(str(value)))
     whole = False
+    # A query works on the files of this PC and reaches nothing else. Left open, DuckDB fetches any address that a query names and takes extensions from one,
+    # and a setting says through which address it fetches for itself, so the settings are locked too. Its reader for workbooks is loaded first, as it loaded by itself.
+    # shortcut: the reader is loaded for a query that names a workbook (.xlsx, .xlsm), so its functions in a query without one are not there, upgrade to loading it for every query (60 ms) when someone misses them.
+    for take in ("LOAD excel", "INSTALL excel; LOAD excel") if re.search(r"xls[xm]", sql, re.I) else ():
+        try:
+            con.execute(take)
+            break
+        except duckdb.Error:
+            pass
+    folders = [Path.cwd(), *(f.parent for f in given)]  # named beside the drives for a project on a share, which no drive covers
+    con.execute("SET allowed_directories = ?", [[*getattr(os, "listdrives", lambda: ["/"])(), *{str(p) for d in folders for p in (d.absolute(), d.resolve())}]])
+    con.execute("SET enable_external_access = false")
+    con.execute("SET lock_configuration = true")
     for _ in range(12):
         try:
             rel = con.execute(sql)
@@ -890,6 +1018,8 @@ def main():
         return
     try:
         res = fn(req)
+    except NotPublic as e:  # said as it is, without the name of an error in front
+        res = {"error": str(e)}
     except Exception as e:
         res = {"error": f"{type(e).__name__}: {e}"}
     print(json.dumps(res, ensure_ascii=False), flush=True)

@@ -43,9 +43,9 @@ async function documents() {
   ok(plan({ op: 'add_step', plan: 'Move', task: 'Rest' }).seq === 4, 'task as the title of a new step')
   planTracker({ op: 'list' }, ':memory:')
 }
+const run = (code) => JSON.parse(py(`import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(root, 'runtime', 'python'))}); import fc_pro\n${code}`))
 async function web() {
   // The network is played by a small stand in, so this holds without internet.
-  const run = (code) => JSON.parse(py(`import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(root, 'runtime', 'python'))}); import fc_pro\n${code}`))
   const wiki = run(`
 PAGES = {"Jaguar": {"title": "Jaguar", "extract": "The jaguar is a large cat and the only living member of the genus Panthera in the Americas.", "type": "standard"},
   "Jaguaricatu River": {"title": "Jaguaricatu River", "extract": "The Jaguaricatu River is a river in Brazil with a big fall.", "type": "standard"}, "Jaguar Cars": {"title": "Jaguar Cars", "extract": "Jaguar Cars is the maker of a big car, with a cat as its sign.", "type": "standard"},
@@ -72,6 +72,124 @@ html = "<html><head><title>T</title></head><body><header><h1>Prices 2026</h1></h
 fc_pro._http_get = lambda url, **k: (200, {"Content-Type": "text/html"}, html.encode())
 print(json.dumps(fc_pro.action_fetch_url({"url": "https://example.com"})))`)
   ok(['Prices 2026', 'Plan Pro'].every((h) => JSON.stringify([page.headings, page.text]).includes(h)), JSON.stringify(page))
+}
+// research_web reads the public web. An address on this PC or in the home network is not opened, however it is written
+// and wherever a redirect leads, and the answer names the tool that is meant for it. Public pages are read as before.
+async function publicWeb() {
+  // As the app calls it. The listener is a page of this PC, and it must never be asked.
+  const { researchWeb, docAnalytics } = app('pro-workbench.cjs'), came = [], mine = require('node:http').createServer((q, r) => { came.push(q.url); r.end('<p>A page of this PC.</p>') }), port = await app('ports.cjs').listen(mine)
+  for (const host of ['127.0.0.1', 'localhost']) { const r = await researchWeb({ action: 'fetch_url', url: `http://${host}:${port}/` }, dir); ok(/^research_web reads the public web only/.test(r.error) && /web_browser/.test(r.error), host + ' ' + JSON.stringify(r)) }
+  // A query of doc_analytics works on files. It fetches no address and takes nothing from one, and it changes no setting, since one of them says
+  // through which address DuckDB fetches for itself. HTTP_PROXY leads such a fetch to the listener, so these rows ask nobody else whatever the code under test does.
+  const here = `http://127.0.0.1:${port}`, was = process.env.HTTP_PROXY
+  process.env.HTTP_PROXY = `127.0.0.1:${port}`
+  for (const sql of [`INSTALL fc_check FROM '${here}'`, `SELECT * FROM read_text('${here}/x')`, `SET http_proxy = '127.0.0.1:${port}'; SELECT 1 AS one`]) { const r = await docAnalytics({ action: 'sql_query', sql }, dir); ok(r.error && !came.length, sql + ' -> ' + JSON.stringify(r)) }
+  if (was === undefined) delete process.env.HTTP_PROXY; else process.env.HTTP_PROXY = was
+  mine.close(); ok(!came.length, 'a page of this PC was asked for ' + came)
+  // The rest runs on a stand in: 8.8.8.8 means "a site of the public web" and is played by a listener of this PC. Names are
+  // answered by the test, and no other address is dialled for real, so nothing leaves this PC whatever the code under test does.
+  const net = (proxy) => run(`
+import os, socket, socketserver, threading, ipaddress, http.server
+WEB, PROXY = "8.8.8.8", ${proxy ? 'True' : 'False'}
+PAGE = "<html><head><title>News</title></head><body><p>" + "The public page says that the fee is 25. " * 8 + "</p></body></html>"
+seen, port, asked, dialled = {}, {}, [], []
+def listen(name, answer):
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen[name].append(self.path if self.command == "GET" else self.command + " " + self.path)
+            status, head, body = answer(self)
+            self.send_response(status)
+            for k, v in {"Content-Type": "text/html", **head}.items(): self.send_header(k, v)
+            self.end_headers(); self.wfile.write(body.encode())
+        do_CONNECT = do_GET
+        def log_message(self, *a): pass
+    seen[name], s = [], socketserver.TCPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    port[name] = s.server_address[1]
+def web(q):
+    kind, _, n = q.path.strip("/").partition("/")
+    to = {"moved": f"http://www.news.test:{port['web']}/page", "to-home": f"http://127.0.0.1:{port['home']}/secret", "to-name": f"http://localhost:{port['home']}/secret", "to-ftp": f"ftp://127.0.0.1:{port['home']}/secret"}.get(kind)
+    if n.isdigit() and int(n) < 7: to = f"/{kind}/{int(n) + 1}"
+    if to: return 302, {"Location": to}, ""
+    if kind == "picky" and "Mozilla" not in q.headers["User-Agent"]: return 403, {}, "no"
+    return (200, {"Content-Type": "application/json"}, '{"fee": 25}') if kind == "data" else (200, {}, PAGE)
+listen("web", web); listen("home", lambda q: (200, {}, "<p>SECRET of this PC</p>"))
+def proxy(q):
+    to = {"to-home": f"http://localhost:{port['home']}/secret", "to-ftp": f"ftp://{WEB}/file", "to-six": "https://fd00::1:8443/x"}.get(q.path.rsplit("/", 1)[-1])
+    return (302, {"Location": to}, "") if to else (200, {}, "<p>" + "Through the proxy. " * 20 + "</p>")
+listen("proxy", proxy)
+# 127.0.0.1 in other spellings. One kind of resolver reads them whenever it is asked, another only when it is asked for a number
+# and never with a dot at the end. The first kind is played without a proxy, the second with one.
+ODD = ("2130706433", "0x7f.0.0.1", "0177.0.0.1", "127.1")
+# HERE stands for a public address that this PC itself has. BACK is a name that not every reader ends at the same place,
+# 127.0.0.257 a number that this PC does not read as one, 0127.0.0.1 one that not every reader counts alike. SIX is an IPv6 address
+# without its brackets and PORT a name with more than a port behind it, which not every reader splits alike. TEXT has words where
+# the name belongs. None of them is opened, and none is for a proxy to make sense of.
+HERE, BACK, SIX, PORT, TEXT = "9.9.9.9", "127.0.0.1" + chr(92) + ".news.test", "fd00::1", "news.test:80%40127.0.0.1", "NOTE%0Afor%20the%20reader"
+# With IPv6 the devices of a home have public addresses. MINE is the one that this PC has here, and NEAR a device beside it in
+# the same network, a printer or the router: it is the home network all the same.
+MINE, NEAR = "2620:fe::fe", "2620:fe::9"
+NAMES = {"news.test": [WEB], "www.news.test": [WEB], "printer.home.test": ["192.168.1.20"], "both.test": [WEB, "10.0.0.5"], "127.0.0.1.": [] if PROXY else ["127.0.0.1"], "127.0.0.257": [], BACK: [WEB], socket.gethostname(): [MINE]}
+look, dial = socket.getaddrinfo, socket.socket.connect
+def lookup(host, port, family=0, type=0, proto=0, flags=0):
+    number = flags & socket.AI_NUMERICHOST
+    if host == "turning.test" and not number: asked.append(host)
+    if host in ODD: ips = ["127.0.0.1"] if number or not PROXY else []
+    elif host == "turning.test": ips = [] if number else [WEB if len(asked) == 1 else "127.0.0.1"]
+    elif host in NAMES: ips = [] if number else NAMES[host]
+    else: return look(host, port, family, type, proto, flags if str(host).lower() == "localhost" else flags | socket.AI_NUMERICHOST)
+    if not ips: raise socket.gaierror(11001, "getaddrinfo failed")
+    return [a for ip in ips for a in look(ip, port, family, type, proto, flags | socket.AI_NUMERICHOST)]
+def connect(self, address):
+    dialled.append(address[0])
+    if address[0] != WEB and not ipaddress.ip_address(address[0]).is_loopback: raise OSError(address[0] + " is not dialled in a test")
+    return dial(self, ("127.0.0.1", address[1]) if address[0] == WEB else address)
+def bind(self, address):
+    if address[0] != HERE: raise OSError(10049, "not an address of this PC")
+socket.getaddrinfo, socket.socket.connect, socket.socket.bind = lookup, connect, bind
+def said(url):
+    try: return fc_pro._http_get(url, timeout=3)[2].decode()
+    except Exception as e: return "not read: " + str(e)
+w, h = port["web"], port["home"]
+if PROXY:
+    os.environ.pop("NO_PROXY", None); os.environ["HTTP_PROXY"] = os.environ["HTTPS_PROXY"] = os.environ["FTP_PROXY"] = f"http://127.0.0.1:{port['proxy']}"
+    out = {"page": said(f"http://{WEB}/page"), "unknown": said("http://only-the-proxy-knows.test/page"), "long": said("http://[2606:4700:4700:0:0:0:0:1111]/page"), "part": said(f"http://{WEB}#@127.0.0.1:{h}/x"), "ftp": said(f"http://{WEB}/to-ftp")}
+    out["no"] = {u: said(u) for u in [f"http://{x}:{h}/x" for x in ("127.0.0.1", "localhost", "%31%32%37.0.0.1", f"[{SIX}]", HERE, f"[{NEAR}]")] + ["http://printer.home.test/x", f"http://{WEB}/to-home"]}
+    out["odd"] = {u: said(u) for u in [f"http://{x}:{h}/x" for x in ("127.0.0.1.", *ODD, "127.0.0.257", "0127.0.0.1", "[fe80::1%25eth0]", BACK, SIX, PORT, TEXT)] + [f"http://{SIX}/x", f"https://{SIX}:8443/x", "http://news.test:x/y", f"http://{WEB}/to-six"]}
+else:
+    os.environ["NO_PROXY"] = "*"
+    read = lambda path, host=WEB: fc_pro.action_fetch_url({"url": f"http://{host}:{w}/{path}"})
+    out = {"page": read("page"), "moved": read("moved", "news.test"), "picky": read("picky"), "data": read("data"), "seven": said(f"http://{WEB}:{w}/seven/0"), "mail": said(f"http://news.test:{w}?mail=someone@example.test"), "ftp": said(f"http://{WEB}:{w}/to-ftp"), "turning": said(f"http://turning.test:{w}/page")}
+    hosts = "127.0.0.1 localhost LOCALHOST [::1] 0.0.0.0 [::] %31%32%37.0.0.1 10.0.0.5 172.16.0.1 192.168.1.1 169.254.169.254 100.64.0.1 224.0.0.1 240.0.0.1 [fe80::1] [fc00::1] [fec0::1] [ff02::1] [::ffff:127.0.0.1] [::ffff:192.168.1.1] [::127.0.0.1] [64:ff9b::7f00:1] [2002:7f00:1::1] printer.home.test both.test " + HERE + " [" + NEAR + "]"
+    out["no"] = {u: said(u) for u in [f"http://{x}:{h}/secret" for x in hosts.split()] + [f"http://{WEB}:{w}/to-home", f"http://{WEB}:{w}/to-name", f"http://{WEB}:{w}/to-home/1"]}
+    out["odd"] = {u: said(u) for u in [f"http://{x}:{h}/secret" for x in ("", "127.0.0.1.", *ODD, "user:pw@" + WEB, SIX, PORT, "news.test:x")]}
+    out["dialled"] = sorted(set(dialled))
+    out["yes"] = {x: said(f"http://{x}:{h}/") for x in ("[2606:4700:4700::1111]", "[2606:4700:4700:0:0:0:0:1111]", "[::ffff:8.8.8.8]", "[64:ff9b::808:808]", "198.18.0.1")}
+print(json.dumps({**out, "seen": seen, "turned": len(asked)}))`)
+  const fee = /fee is 25/, d = net(false)
+  ok(d.page.status === 200 && fee.test(d.page.text) && d.page.title === 'News', 'a public page: ' + JSON.stringify(d.page)); ok(fee.test(d.moved.text), 'moved to www: ' + JSON.stringify(d.moved))
+  ok(d.picky.status === 200 && fee.test(d.picky.text), 'a page that wants a browser: ' + JSON.stringify(d.picky)); ok(d.data.text === '{"fee": 25}', 'JSON: ' + JSON.stringify(d.data))
+  // A long row of redirects between public pages arrives as it did, and an @ behind the ? is no name and password.
+  ok(fee.test(d.seven) && d.seen.web.includes('/seven/7'), 'seven redirects arrive: ' + d.seven); ok(fee.test(d.mail), 'an @ in the question part: ' + d.mail)
+  for (const [url, said] of Object.entries(d.no)) ok(/^not read: research_web reads the public web only.*web_browser/.test(said), url + ' -> ' + said)
+  // An address without a site in it, or with one that not everybody reads alike, is not opened.
+  for (const [url, said] of Object.entries(d.odd)) ok(/^not read: This address is not opened/.test(said), url + ' -> ' + said)
+  ok(/unknown url type/.test(d.ftp), 'only http and https are followed: ' + d.ftp)
+  ok(!d.seen.home.length && d.dialled.join() === '8.8.8.8', 'only the public web was dialled, not ' + d.dialled + ', and this PC was asked for ' + d.seen.home)
+  // A name is looked up once, and the address that was checked is the one that is dialled.
+  ok(fee.test(d.turning) && d.turned === 1, 'looked up ' + d.turned + ' times: ' + d.turning)
+  // Public addresses in other forms stay open: IPv6 in any usual spelling, an IPv4 address inside an IPv6 one, and the addresses a tunnel hands out.
+  for (const [host, said] of Object.entries(d.yes)) ok(/is not dialled in a test/.test(said), host + ' -> ' + said)
+  // Behind a proxy pages are read as before, also one whose name only the proxy knows. The proxy is not asked for an address of this PC,
+  // nor for one that it could read in another way than this PC does, nor for anything but http and https.
+  const p = net(true)
+  ok([p.page, p.unknown, p.long, p.part].every((s) => /Through the proxy/.test(s)), JSON.stringify(p))
+  for (const [url, said] of Object.entries(p.no)) ok(/^not read: research_web reads the public web only.*web_browser/.test(said), 'proxy: ' + url + ' -> ' + said)
+  // The answer to such an address carries nothing of it.
+  for (const [url, said] of Object.entries(p.odd)) ok(/^not read: This address is not opened/.test(said) && !/note/i.test(said), 'proxy: ' + url + ' -> ' + said)
+  ok(/unknown url type/.test(p.ftp), 'proxy: only http and https are followed: ' + p.ftp)
+  // What the proxy is asked for is the address that was judged, in its usual spelling and with nothing behind a #.
+  ok(!p.seen.home.length && p.seen.proxy.join() === 'http://8.8.8.8/page,http://only-the-proxy-knows.test/page,http://[2606:4700:4700::1111]/page,http://8.8.8.8/,http://8.8.8.8/to-ftp,http://8.8.8.8/to-home,http://8.8.8.8/to-six', 'the proxy was asked for ' + p.seen.proxy)
 }
 // The map of a project names methods as well, in every language that it knows.
 function map() {
@@ -464,7 +582,7 @@ function ratings() {
   assert.throws(() => db.listFindings({ severity: 'critical, high' }, file), /one of/); checks++
   ok(db.updateFinding(f.id, { severity: '' }, file).severity === 'Critical', 'an empty one changes nothing'); ok(db.listFindings({ severity: 'crit' }, file).length === 2, 'the list knows the words too')
 }
-const all = { asked, logs, fetched, ratings, tables, expected, plainAsk, asAsked, nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+const all = { asked, logs, fetched, ratings, tables, expected, plainAsk, asAsked, nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, publicWeb, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
