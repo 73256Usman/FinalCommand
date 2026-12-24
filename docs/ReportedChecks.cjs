@@ -84,6 +84,21 @@ async function publicWeb() {
   const here = `http://127.0.0.1:${port}`, was = process.env.HTTP_PROXY
   process.env.HTTP_PROXY = `127.0.0.1:${port}`
   for (const sql of [`INSTALL fc_check FROM '${here}'`, `SELECT * FROM read_text('${here}/x')`, `SET http_proxy = '127.0.0.1:${port}'; SELECT 1 AS one`]) { const r = await docAnalytics({ action: 'sql_query', sql }, dir); ok(r.error && !came.length, sql + ' -> ' + JSON.stringify(r)) }
+  // Nor does a query fetch an add-on of DuckDB: not by using something that lives in one, and not by saying INSTALL, LOAD or UPDATE EXTENSIONS,
+  // also where the statement sits inside another one or comes from a file.
+  put('imp/schema.sql', 'INSTALL httpfs;'); put('imp/load.sql', '')
+  // The folder of the user is led to the test folder, so a fetch that the code under test makes after all leaves nothing in the real one.
+  const home = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME }
+  process.env.USERPROFILE = process.env.HOME = dir
+  for (const sql of [`ATTACH '${here}/x.duckdb' AS far`, "SELECT * FROM sqlite_scan('x.db', 't')", "SELECT '10.0.0.1'::INET AS a", "SELECT text(1234.5, '0.00') AS t", 'INSTALL httpfs', 'EXPLAIN ANALYZE INSTALL httpfs', `IMPORT DATABASE '${at('imp').replace(/\\/g, '/')}'`, 'SELECT 1 AS one; FORCE INSTALL fc_check FROM community', '/* a */ LOAD httpfs', 'UPDATE EXTENSIONS', 'SELECT 1 AS one; UPDATE EXTENSIONS', "SET threads = 2; SET autoinstall_known_extensions = true; SELECT * FROM sqlite_scan('x.db', 't')", "SET threads = 2 /* and */; SET extension_directory = 'C:/x'; SELECT 1 AS one"]) { const r = await docAnalytics({ action: 'sql_query', sql }, dir); ok(r.error && !came.length, sql + ' -> ' + JSON.stringify(r) + ' asked: ' + came) }
+  ok(!fs.existsSync(at('.duckdb')), 'an add-on was written into the folder of the user')
+  // The place where DuckDB would keep an add-on is not among the places a query may touch, so no query can make it. (Not Windows: every place is allowed.)
+  const place = (await docAnalytics({ action: 'sql_query', sql: "SELECT current_setting('extension_directory') AS place" }, dir)).rows?.[0]?.place
+  const kept = await docAnalytics({ action: 'sql_query', sql: `COPY (SELECT 1 AS a) TO '${place}/x.csv'` }, dir)
+  ok(place && (process.platform !== 'win32' || /disabled by configuration/.test(kept.error)), place + ' -> ' + JSON.stringify(kept))
+  // What reaches nothing outside the query may still be set at its start, as people and models write it.
+  for (const [sql, h] of [["SET TimeZone = 'Asia/Kolkata'; SET threads = 2; SELECT extract(hour FROM TIMESTAMPTZ '2026-01-01 00:00:00+00') AS h", 5], ["SET TIME ZONE 'UTC';\nPRAGMA threads=2; -- note\nSELECT extract(hour FROM TIMESTAMPTZ '2026-01-01 07:00:00+00') AS h", 7]]) { const r = await docAnalytics({ action: 'sql_query', sql }, dir); ok(r.rows?.[0]?.h === h, sql + ' -> ' + JSON.stringify(r)) }
+  for (const [k, v] of Object.entries(home)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
   if (was === undefined) delete process.env.HTTP_PROXY; else process.env.HTTP_PROXY = was
   mine.close(); ok(!came.length, 'a page of this PC was asked for ' + came)
   // The rest runs on a stand in: 8.8.8.8 means "a site of the public web" and is played by a listener of this PC. Names are

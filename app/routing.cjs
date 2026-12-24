@@ -35,6 +35,11 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
     if (turn) turn.resumed = true
   }
   const question = content(messages[index])
+  // A turn that begins right behind an answer was opened by a remark of the app, such as the report of a command that ended
+  // later. Nobody asked anything new, so the app neither answers the person's last message itself nor sets anything up for it again.
+  const before = messages.findLastIndex((m) => m.role !== 'user')
+  if (turn && !purpose) turn.answered ??= before > index && before < messages.length - 1 && messages[before].role === 'assistant'
+  const asked = turn?.answered ? '' : question
   const calls = messages.slice(index + 1).flatMap((m) => m.tool_calls || [])
   if (mode === 'work' && require('./work-connectors.cjs').stopped(body, turn, calls)) return 'work'
   const guard = require('./tool-safety.cjs'),
@@ -115,7 +120,7 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
       loopHint = other
     }
   }
-  if (mode === 'chat' && turn) turn.chatQuery = content(messages[index])
+  if (mode === 'chat' && turn) turn.chatQuery = asked
   if (mode === 'work' && !limit)
     require('./turn-journal.cjs').observe(turn, content(messages[index]), messages, calls, results)
   if (limit || mode !== 'work') {
@@ -200,7 +205,7 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
     body.parallel_tool_calls = true
   }
   require('./tidy.cjs').tidy(body)
-  require('./work-connectors.cjs').route(body, turn, content(messages[index]), calls)
+  require('./work-connectors.cjs').route(body, turn, asked, calls)
   require('./work-plan.cjs').prepare(body, turn, calls)
   // On a small context, show only the special tools this chat needs, and explain only those.
   // A roomy device keeps one fixed list: it is cached, so a list that changes per chat was measured
