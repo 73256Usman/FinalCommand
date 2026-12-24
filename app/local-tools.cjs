@@ -93,17 +93,31 @@ function keepNamed(command, folder) {
   const dir = process.env.FC_KEEP, out = new Map(), text = String(command || '').replace(/\$\{?pwd\}?(?:\.path)?[\\/]/gi, ''), bare = (x) => x.replace(/^["']|["']$/g, '')
   if (!dir || !text) return out
   // Another computer could make the app wait for it.
-  const away = (x) => /^[\\/]{2}/.test(x), places = [folder, ...[...text.matchAll(/\b(?:cd|chdir|sl|(?:Set|Push)-Location)\s+(?:-\w+\s+)?("[^"\r\n]+"|'[^'\r\n]+'|[^\s;|&]+)/gi), ...text.matchAll(/\bgit(?:\.exe)?["']?\s+-C\s+("[^"\r\n]+"|'[^'\r\n]+'|[^\s;|&]+)/g)].map((m) => path.resolve(folder, bare(m[1]))).filter((p) => !away(p))]
+  const away = (x) => /^[\\/]{2}/.test(x), places = [folder, ...[...text.matchAll(/\b(?:cd|chdir|sl|pushd|(?:Set|Push)-Location)\s+(?:-\w+\s+)?("[^"\r\n]+"|'[^'\r\n]+'|[^\s;|&]+)/gi), ...text.matchAll(/\b[Gg][Ii][Tt](?:\.exe)?["']?(?:\s+-c\s+\S+|\s+--[\w-]+(?:=\S+)?)*\s+-C\s+("[^"\r\n]+"|'[^'\r\n]+'|[^\s;|&]+)/g)].map((m) => path.resolve(folder, bare(m[1]))).filter((p) => !away(p))]
   let room = 100 * 1024 * 1024
   const words = text.match(/[^\s;|,(){}<>"'`&=]+/g) || [], quoted = (text.match(/"[^"\r\n]+"|'[^'\r\n]+'/g) || []).map(bare)
   // Git names no files, and still puts back or removes work that is not committed yet. Git itself tells which files hold such work.
   // It is asked only where looking starts no program that the repository brings along, see repository() in harmless.cjs.
-  const loose = []
-  if (/\bgit(?:\.exe)?\b[^\r\n;|&]*?\s(?:stash|checkout|restore|reset|clean|switch|pull|merge|rebase|revert|cherry-pick|apply|am|rm)\b/i.test(text)) for (const place of places) try {
-    const top = require('./harmless.cjs').repository({}, place)
-    if (!top || !fs.existsSync(path.join(top, '.git'))) continue
-    const said = require('node:child_process').spawnSync(path.join(root, 'runtime', 'git', 'cmd', 'git.exe'), ['--no-optional-locks', '-C', top, '-c', 'core.fsmonitor=false', 'status', '--porcelain', '-z', '--no-renames', '-uall'], { encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 2 ** 22 }).stdout || ''
-    for (const row of said.split('\0').slice(0, 500)) if (row.length > 3) loose.push(path.resolve(top, row.slice(3)))
+  // Only a command that is Git itself counts, not the words "git reset" in a text that is written somewhere.
+  const loose = [], git = new RegExp(String.raw`(?:^|[;&|({\r\n]|\b(?:cmd(?:\.exe)?\s+\/c|(?:ba)?sh\s+-l?c|iex|Invoke-Expression)\s)\s*["']?(?:[^"'\r\n;|&]*[\\/])?git(?:\.exe)?["']?\s[^\r\n;|&]*?(?<![\w-])(stash|checkout|restore|reset|clean|switch|pull|merge|rebase|revert|cherry-pick|apply|am|rm)(?![\w-])([^\r\n;|&]*)`, 'gi')
+  const acts = [...text.matchAll(git)]
+  // "git clean -fdx" and "git stash --all" also take the files that .gitignore names, which Git never had.
+  const all = acts.some((m) => (/^clean$/i.test(m[1]) && /\s-\w*x/i.test(m[2])) || (/^stash$/i.test(m[1]) && /\s(?:--all|-\w*a)\b/.test(m[2])))
+  if (acts.length) for (const place of places) try {
+    // The command may run in a folder below the repository.
+    let top = place
+    while (!fs.existsSync(path.join(top, '.git')) && path.dirname(top) !== top) top = path.dirname(top)
+    // A repository that keeps its settings in another place is not looked at: the rule in harmless.cjs reads only .git/config.
+    if (!fs.statSync(path.join(top, '.git'), { throwIfNoEntry: false })?.isDirectory() || fs.existsSync(path.join(top, '.git', 'commondir')) || require('./harmless.cjs').repository({}, top) !== top) continue
+    // Git fetches nothing and looks into no repository inside this one while it answers.
+    const said = require('node:child_process').spawnSync(path.join(root, 'runtime', 'git', 'cmd', 'git.exe'), ['--no-optional-locks', '-C', top, '-c', 'core.fsmonitor=false', 'status', '--porcelain', '-z', '--no-renames', '-uall', '--ignore-submodules=all', ...(all ? ['--ignored=matching'] : [])], { encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 2 ** 22, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' } }).stdout || ''
+    for (const row of said.split('\0').slice(0, 500)) {
+      if (row.length <= 3) continue
+      const at = path.resolve(top, row.slice(3))
+      // A whole folder that is ignored: its files, without those of installed packages.
+      if (/[\\/]$/.test(row)) { if (!/(?:^|[\\/])(?:node_modules|\.venv|venv|__pycache__|site-packages|\.git)[\\/]?$/i.test(row.slice(3))) for (const f of fs.readdirSync(at, { recursive: true, withFileTypes: true }).slice(0, 2000)) if (f.isFile() && loose.length < 1500 && !/[\\/](?:node_modules|\.venv|venv|__pycache__|site-packages)(?:[\\/]|$)/i.test(f.parentPath)) loose.push(path.join(f.parentPath, f.name)) }
+      else loose.push(at)
+    }
   } catch {}
   for (const word of new Set([...quoted, ...words].slice(0, 500).concat(loose)))
     if (!away(word) && !/^-|[*?]|\.(?:exe|dll|msi)$/i.test(word)) for (const place of places) try {

@@ -128,6 +128,14 @@ async function promises() {
       assert.notDeepEqual(mine(), was, command + ' ' + x); assert.ok(!Object.values(r.rows()).some((v) => /no way back/.test(v)), command + ' ' + JSON.stringify(r.rows()))
       r.undoAll(); assert.deepEqual(mine(), was, command); git('reset', '-q')
     }
+    // The same when the command runs in a folder below the repository, as the tools ask the model to do it.
+    const below = (command) => call(r.sid, 'pwsh', { command, workdir: 'sub' }, () => spawnSync(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `$env:Path = '${bin};' + $env:Path; . '${process.env.FC_KEEP_SCRIPT}'; ${command}`], { cwd: r.file('sub'), encoding: 'utf8', windowsHide: true, env: { ...process.env, FC_CHAT: r.sid, TEMP: path.join(process.env.DSH_HOME, 'temp') } }).stdout, r.dir)
+    for (const command of ['git reset --hard', 'git checkout .']) { await below(command); assert.notDeepEqual(mine(), was, 'below: ' + command); r.undoAll(); assert.deepEqual(mine(), was, 'below: ' + command); git('reset', '-q') }
+    // The words "git reset" in a text are no Git command, and Git is not asked for them.
+    assert.equal(tools.keepNamed("Set-Content notes.txt 'remember: git reset is dangerous'", r.dir).size, 0)
+    // Files that .gitignore names go with "git clean -fdx" too, and come back.
+    fs.writeFileSync(r.file('.gitignore'), 'local.env\ncache/\n'); fs.writeFileSync(r.file('local.env'), 'KEY=1\n'); fs.mkdirSync(r.file('cache')); fs.writeFileSync(r.file('cache/k.db'), 'rows\n'); await wait(120)
+    const full = mine(); await r.ps(`$env:Path = '${bin};' + $env:Path; git clean -fdx`); assert.ok(!('local.env' in mine()) && !('cache/k.db' in mine()), 'git clean -fdx'); r.undoAll(); assert.deepEqual(mine(), full, 'git clean -fdx')
     pass()
   }
   // The app does not look for files on another computer, which could be switched off.
