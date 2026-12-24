@@ -22,23 +22,50 @@ const ghBin = plat.isWin
 
 // A folder with videos takes minutes, and a Git that is ended halfway leaves its lock behind.
 const LONG = 600000
-function runCmd(bin, args, cwd, timeoutMs = 45000, signal) {
+// The servers of a repository that are folders, on a drive in this network or on a stick. Git works in such a folder on
+// this PC, with the settings and the hooks that lie there, and what is switched off for the project does not reach it.
+async function folderServers(at, env) {
+  const ask = (...a) => new Promise((done) => execFile(gitBin, a, { cwd: at, env, windowsHide: true, timeout: 10000, encoding: 'utf8' }, (_e, out) => done(String(out || '').trim())))
+  const [top, list] = await Promise.all([ask('rev-parse', '--show-toplevel'), ask('remote', '-v')]), found = new Set()
+  for (const line of list.split('\n')) {
+    const url = /^[^\t]*\t(.*) \((?:fetch|push)\)/.exec(line)?.[1]
+    if (!url || /^(?!file:)[a-z][a-z0-9+.-]+:/i.test(url) || /^[^\\/]*@[^\\/]*:/.test(url)) continue
+    try { found.add(/^file:/i.test(url) ? require('node:url').fileURLToPath(url) : path.resolve(top || at, url)) } catch { found.add(path.resolve(top || at, url)) }
+  }
+  return [...found]
+}
+async function runCmd(bin, args, cwd, timeoutMs = 45000, signal) {
   const started = Date.now()
-  const env = plat.isWin ? gitRuntime.environment(false) : { ...process.env, GIT_TERMINAL_PROMPT: '0', NO_COLOR: '1' }
+  // As in the GitHub panel: nothing that the folder itself brings along is started, by Git or by gh, which starts Git.
+  const env = { ...(plat.isWin ? gitRuntime.environment(false) : { ...process.env, GIT_TERMINAL_PROMPT: '0', NO_COLOR: '1' }), ...gitRuntime.calmEnv }
   if (bin === gitBin) {
     const what = args.find((a, i) => a !== '-c' && args[i - 1] !== '-c')
     // With it Git leaves new files in the folder when it sets them aside. Names of files say there themselves that they are literal.
     if (what === 'stash') delete env.GIT_LITERAL_PATHSPECS
-    // The server may also be a folder on a drive in this network or on a stick.
-    if (env.GIT_ALLOW_PROTOCOL && (what === 'push' || what === 'pull')) env.GIT_ALLOW_PROTOCOL = 'https:file'
     args = ['-c', 'core.quotepath=false', ...args]
+  }
+  const at = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
+  const refuse = (stderr) => ({ exitCode: 1, durationMs: Date.now() - started, stdout: '', stderr })
+  const no = await gitRuntime.refused(at, gitBin)
+  if (no) return refuse(no)
+  const way = args.findIndex((a, i) => /^(?:push|pull)$/.test(a) && args[i - 1] !== '-c')
+  if (bin === gitBin && way >= 0 && args[way - 1] !== 'stash') {
+    const servers = await folderServers(at, env)
+    for (const s of servers) {
+      const bad = await gitRuntime.refused(s, gitBin)
+      if (bad) return refuse(`The server of this repository is the folder "${s}". ` + bad)
+    }
+    if (servers.length) {
+      if (env.GIT_ALLOW_PROTOCOL) env.GIT_ALLOW_PROTOCOL = 'https:file'
+      if (args[way] === 'push') args = args.toSpliced(way + 1, 0, `--receive-pack=git -c core.hooksPath='${gitRuntime.noHooks.replaceAll("'", "'\\''")}' receive-pack`)
+    }
   }
   return new Promise((resolve) => {
     execFile(
       bin,
       args,
       {
-        cwd: cwd && fs.existsSync(cwd) ? cwd : process.cwd(),
+        cwd: at,
         env,
         windowsHide: true,
         timeout: timeoutMs,
@@ -175,6 +202,10 @@ async function gitOps(args = {}, cwd, signal, sid = 'default') {
   if (files.length === 1) args.file = files[0]
   // A commit is taken back by a new commit, a file by its older version.
   if (action === 'revert' && files.length) action = 'checkout'
+
+  // Said once and in words, instead of an empty result from each call below.
+  const no = await gitRuntime.refused(dir, gitBin)
+  if (no) return { action, error: no }
 
   if (action === 'auth_status' || action === 'whoami') {
     const r = await runCmd(ghBin, ['auth', 'status'], dir, 15000, signal)
@@ -454,7 +485,7 @@ function detectDesktopIdes() {
   return found
 }
 
-function launchDetached(exe, args, cwd) {
+function launchDetached(exe, args, cwd, given = process.env) {
   let bin = exe
   let argv = args
   if (plat.isWin && /\.(?:cmd|bat)$/i.test(exe)) {
@@ -462,7 +493,7 @@ function launchDetached(exe, args, cwd) {
     argv = ['/d', '/c', exe, ...args]
   }
   const home = plat.isWin && process.env.FC_USER_HOME
-  const env = home ? { ...process.env, USERPROFILE: home, HOME: home, APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local') } : process.env
+  const env = home ? { ...given, USERPROFILE: home, HOME: home, APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local') } : given
   const child = spawn(bin, argv, { cwd, env, detached: true, stdio: 'ignore', windowsHide: false })
   child.on('error', () => {}) // a program that does not start must not end the app
   child.unref()
@@ -497,10 +528,12 @@ async function desktopIde(args = {}, cwd) {
   }
   if (action === 'open_terminal') {
     if (plat.isWin) {
+      // The folder is handed over as a place and never as words of a command: Windows Terminal splits its words at ";",
+      // and PowerShell takes four more signs for a quote, so a part of a folder name could run as a command.
       if (ides.terminal && ides.terminal.toLowerCase().endsWith('wt.exe')) {
-        launchDetached(ides.terminal, ['-d', base], base)
+        launchDetached(ides.terminal, ['-d', '.'], base)
       } else {
-        launchDetached('cmd.exe', ['/c', 'start', 'powershell.exe', '-NoExit', '-Command', `Set-Location -LiteralPath '${base.replace(/'/g, "''")}'`], base)
+        launchDetached('cmd.exe', ['/c', 'start', 'powershell.exe', '-NoExit', '-Command', 'Set-Location -LiteralPath $env:FC_HERE'], base, { ...process.env, FC_HERE: base })
       }
       return { launched: 'terminal', cwd: base }
     }
@@ -515,10 +548,12 @@ async function desktopIde(args = {}, cwd) {
     return { error: 'No terminal emulator detected.' }
   }
   if (action === 'open_folder') {
-    if (plat.isWin) launchDetached('explorer.exe', [target], base)
-    else if (plat.isMac) launchDetached('open', [target], base)
-    else launchDetached('xdg-open', [target], base)
-    return { opened: target }
+    // Explorer starts a file that it is handed, a program too. This step shows a folder: the one that holds a named file.
+    const folder = fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() ? target : path.dirname(target)
+    if (plat.isWin) launchDetached('explorer.exe', [folder], base)
+    else if (plat.isMac) launchDetached('open', [folder], base)
+    else launchDetached('xdg-open', [folder], base)
+    return { opened: folder }
   }
   return { error: 'Unknown desktop_ide action. Use: detect_ides, open_vscode, open_cursor, open_terminal, or open_folder.' }
 }

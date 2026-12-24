@@ -1,6 +1,7 @@
 'use strict'
+const fs = require('node:fs')
 const path = require('node:path')
-const { spawn, execFile } = require('node:child_process')
+const { spawn, execFile, spawnSync } = require('node:child_process')
 const { promisify } = require('node:util')
 const exec = promisify(execFile)
 const root = path.resolve(__dirname, '..')
@@ -61,7 +62,99 @@ function explain(e) {
   if (/index.lock|another git process/i.test(s)) return 'Git is busy. Finish the other operation and refresh.'
   return 'Git could not complete the request. Check the repository, hooks and access, then refresh.'
 }
+// Git starts what the settings of a repository name: filters, helpers, a proxy for its requests. A project folder can
+// come from anywhere, so Git is only started where those settings hold nothing but plain entries: in the folder itself
+// and in every repository inside it that Git would walk into. Hooks, the file watcher and work in the repositories that
+// lie inside the .git folder are switched off for every call as well (calm), whatever the folder says.
+const PLAIN = RegExp('^(?:' + [
+  'core\\.(?:repositoryformatversion|filemode|bare|logallrefupdates|symlinks|ignorecase|precomposeunicode|autocrlf|eol|safecrlf|longpaths|quotepath|hookspath|untrackedcache|preloadindex|fscache|splitindex|sparsecheckout|sparsecheckoutcone|abbrev|compression|commentchar|whitespace|trustctime|checkstat)',
+  'remote\\.pushdefault', 'remote\\..+\\.(?:url|fetch|pushurl|push|tagopt|prune|prunetags|skipdefaultupdate|skipfetchall|gh-resolved)',
+  'branch\\.(?:autosetupmerge|autosetuprebase|sort)', 'branch\\..+\\.(?:remote|merge|rebase|pushremote|description|vscode-merge-base|gh-merge-base|github-pr-owner-number|github-pr-base-branch)',
+  'user\\.(?:name|email)', 'init\\.defaultbranch', 'pull\\.(?:rebase|ff)', 'push\\.(?:default|autosetupremote|followtags|recursesubmodules)',
+  'fetch\\.(?:prune|prunetags|recursesubmodules)', 'rebase\\.(?:autostash|autosquash)', 'merge\\.(?:ff|conflictstyle)', 'rerere\\.(?:enabled|autoupdate)', 'diff\\.(?:renames|algorithm|ignoresubmodules|submodule)',
+  'status\\.(?:submodulesummary|showuntrackedfiles)', 'submodule\\.(?:recurse|active)', 'submodule\\..+\\.(?:url|active|branch|ignore)', 'color\\..+', 'advice\\..+', 'gui\\..+', 'gitflow\\..+',
+  'gc\\.(?:auto|autodetach|autopacklimit)', 'extensions\\.(?:refstorage|objectformat)', 'lfs\\.repositoryformatversion', 'lfs\\..+\\.(?:access|locksverify)',
+].join('|') + ')$')
+const noHooks = path.join(root, 'app', 'no-hooks')
+const calm = ['-c', 'core.hooksPath=' + noHooks, '-c', 'core.fsmonitor=false', '-c', 'diff.submodule=short', '-c', 'status.submoduleSummary=false', '-c', 'submodule.recurse=false', '-c', 'fetch.recurseSubmodules=false', '-c', 'push.recurseSubmodules=no']
+// The same for a program that starts Git itself.
+const calmEnv = Object.fromEntries([['GIT_CONFIG_COUNT', String(calm.length / 2)], ...calm.filter((v) => v !== '-c').flatMap((v, i) => [['GIT_CONFIG_KEY_' + i, v.slice(0, v.indexOf('='))], ['GIT_CONFIG_VALUE_' + i, v.slice(v.indexOf('=') + 1)]])])
+const stamp = (file) => { try { const s = fs.statSync(file); return [s.size, s.mtimeMs, s.ctimeMs].join() } catch { return '' } }
+const alike = (a, b) => { try { return path.relative(fs.realpathSync.native(a), fs.realpathSync.native(b)) === '' } catch { return false } }
+// Whether the .git of this folder leads to that repository: as a folder, or as the file that names it.
+const own = (dir, gitDir) => { try { const at = path.join(dir, '.git'); return alike(fs.statSync(at).isDirectory() ? at : path.resolve(dir, fs.readFileSync(at, 'utf8').replace(/^gitdir:/, '').trim()), gitDir) } catch { return false } }
+// Asks for one Git call at a time and takes what came back, so that the same walk serves the caller that can wait and
+// the one that must answer at once. Asking where a repository lies, for the names of its settings and for its list of
+// files starts nothing. Gives the sentence for the person ('' when Git may run) and the files the answer was read from.
+function* walk(cwd) {
+  const files = [], todo = [cwd]
+  const no = (dir, what) => [`Git was not started in this folder. ${dir === cwd ? 'Its own Git settings (.git/config)' : `The Git settings of the repository inside it at "${path.relative(cwd, dir)}"`} hold ${what}. Such entries can start programs or send requests somewhere else, and a folder can come with them. If you put them there yourself, use your own Git program for this folder.`, files]
+  for (let count = 0; todo.length; count++) {
+    const dir = todo.pop()
+    if (count > 50) return ['Git was not started in this folder. It holds more repositories inside it than can be checked.']
+    let r = yield [dir, 'rev-parse', '--absolute-git-dir', '--git-path', 'config', '--git-path', 'index', '--show-toplevel']
+    const [gitDir, config, index, top] = r.stdout.split('\n').map((p) => p && path.resolve(dir, p))
+    if (!gitDir) {
+      // No Git, no folder or no repository here: then Git starts nothing either, and says so itself.
+      if (r.code !== 'ENOENT' && !/not a git repository/i.test(r.stderr)) return [explain(r)]
+      if (dir === cwd) return ['']
+      continue
+    }
+    // Git goes into a folder of its list only when that folder is a repository itself.
+    if (dir !== cwd && !own(dir, gitDir)) continue
+    files.push(config, index)
+    const list = yield [dir, 'config', '--local', '--name-only', '--list', '-z']
+    if (list.failed) return [explain(list)]
+    const names = list.stdout.split('\0').filter(Boolean)
+    const odd = [...new Set(names.filter((k) => !PLAIN.test(k) && k !== 'core.worktree'))]
+    if (odd.length) return no(dir, odd.slice(0, 6).join(', ') + (odd.length > 6 ? ' and more' : ''))
+    // A repository without files of its own has nothing that Git could walk into.
+    if (!top && /work tree/i.test(r.stderr)) continue
+    if (!top) return [explain(r)]
+    // The files of a repository lie where its .git lies. Settings that name another place would hand the files there to Git.
+    if (names.includes('core.worktree') && !own(top, gitDir)) return no(dir, 'core.worktree')
+    r = yield [top, 'ls-files', '-s', '-z']
+    if (r.failed) return [explain(r)]
+    for (const line of r.stdout.split('\0')) {
+      if (!line.startsWith('160000 ')) continue
+      const inner = path.join(top, line.slice(line.indexOf('\t') + 1))
+      files.push(path.join(inner, '.git'))
+      if (fs.existsSync(path.join(inner, '.git'))) todo.push(inner)
+    }
+  }
+  return ['', files]
+}
+// folder -> the answer and the files it was read from. As long as these are the same, so is the answer.
+const judged = new Map()
+const known = (cwd) => { const old = judged.get(cwd); return old?.stamps.every(([f, s]) => stamp(f) === s) ? old : undefined }
+const keep = (cwd, [answer, files]) => { if (files?.length) judged.set(cwd, { answer, stamps: files.map((f) => [f, stamp(f)]) }); return answer }
+const call = (exe, [dir, ...args]) => [exe, ['--no-pager', ...calm, ...args], { cwd: dir, env: environment(), windowsHide: true, timeout: 10000, encoding: 'utf8', maxBuffer: 1 << 28 }]
+// '' when Git may run in this folder, else the sentence for the person.
+async function refused(cwd, exe = git) {
+  const old = known(cwd)
+  if (old) return old.answer
+  const it = walk(cwd)
+  let step = it.next()
+  while (!step.done) step = it.next(await new Promise((done) => execFile(...call(exe, step.value), (e, stdout, stderr) => done({ failed: !!e, code: e?.code, killed: e?.killed, stdout: String(stdout), stderr: String(stderr) }))))
+  return keep(cwd, step.value)
+}
+// The same answer at once, for the check that decides whether a step needs a question.
+function plain(cwd, exe = git) {
+  const old = known(cwd)
+  if (old) return !old.answer
+  const it = walk(cwd)
+  let step = it.next()
+  while (!step.done) {
+    const r = spawnSync(...call(exe, step.value))
+    step = it.next({ failed: !!r.error || r.status !== 0, code: r.error?.code, killed: r.error?.code === 'ETIMEDOUT', stdout: String(r.stdout || ''), stderr: String(r.stderr || '') })
+  }
+  return !keep(cwd, step.value)
+}
 async function execute(exe, args, cwd, { timeout = 25000, allow = [], maxBuffer = 4 * 1024 * 1024 } = {}) {
+  if (exe === git) {
+    const no = await refused(cwd)
+    if (no) throw Error(no)
+  }
   try {
     return (
       await exec(exe, args, {
@@ -93,11 +186,10 @@ const flags = [
   '-c',
   'color.ui=false',
   '-c',
-  'core.fsmonitor=false',
-  '-c',
   'protocol.allow=never',
   '-c',
   'protocol.https.allow=always',
+  ...calm,
 ]
 const runGit = (cwd, args, opts) => execute(git, [...flags, ...args], cwd, opts)
 const runHub = (args, opts) => execute(gh, args, path.dirname(gh), opts)
@@ -180,4 +272,4 @@ class Login {
     return this.status()
   }
 }
-module.exports = { runGit, runHub, account, Login, environment, explain }
+module.exports = { runGit, runHub, account, Login, environment, explain, calm, calmEnv, noHooks, refused, plain }

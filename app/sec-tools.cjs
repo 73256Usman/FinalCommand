@@ -100,7 +100,7 @@ function runSecPython(payload, cwd, signal, timeoutMs = 45000) {
       {
         cwd: cwd && fs.existsSync(cwd) ? cwd : process.cwd(),
         env: {
-          ...process.env,
+          ...localTools.plainEnv(),
           PYTHONUTF8: '1',
           PYTHONIOENCODING: 'utf-8',
           PYTHONDONTWRITEBYTECODE: '1',
@@ -274,7 +274,7 @@ async function secCli(args = {}, cwd, signal) {
       {
         cwd: cwd && fs.existsSync(cwd) ? cwd : process.cwd(),
         env: {
-          ...process.env,
+          ...localTools.plainEnv(),
           TRIVY_CACHE_DIR: path.join(toolCacheDir, 'trivy'),
           GRYPE_DB_CACHE_DIR: path.join(toolCacheDir, 'grype'),
           OSV_SCANNER_CACHE_DIR: path.join(toolCacheDir, 'osv'),

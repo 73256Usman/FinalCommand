@@ -8,7 +8,7 @@ const { promisify } = require('node:util'),
   exec = promisify(require('node:child_process').execFile)
 const { EventEmitter } = require('node:events')
 const { GitHub, slug, parseStatus, testRef } = require('../app/github.cjs')
-const { Login, environment } = require('../app/git-runtime.cjs')
+const { Login, environment, runGit } = require('../app/git-runtime.cjs')
 const { accept } = require('../app/connections.cjs')
 const devices = require('../app/device-accounts.cjs')
 const dir = path.resolve(__dirname, '../data/temp')
@@ -49,6 +49,133 @@ async function git(cwd, args, opts = {}) {
   } catch (e) {
     if (opts.allow?.includes(e.code)) return e.stdout
     throw Error(e.stderr)
+  }
+}
+// A project folder can come from anywhere, with a .git folder of its own. What its settings name must not start.
+async function brought() {
+  const mark = path.join(root, 'ran.txt'), ran = () => fs.existsSync(mark) && (fs.rmSync(mark), true)
+  const raw = (cwd, ...a) => exec(gitExe, ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', '-c', 'advice.addEmbeddedRepo=false', ...a], { cwd, env: environment(), windowsHide: true })
+  const fresh = async (...at) => {
+    const d = path.join(root, ...at)
+    fs.mkdirSync(d)
+    await raw(d, 'init', '-q', '-b', 'main')
+    fs.writeFileSync(path.join(d, 'notes.txt'), 'hello\n')
+    fs.writeFileSync(path.join(d, '.gitattributes'), '*.txt filter=x\n')
+    await raw(d, 'add', '.')
+    await raw(d, 'commit', '-q', '-m', 'first')
+    return d
+  }
+  const program = (d) => fs.appendFileSync(path.join(d, '.git', 'config'), `[filter "x"]\n\tclean = "echo ran > '${mark.replaceAll('\\', '/')}'; cat"\n`)
+  // The same content with a new time, as after unpacking: Git reads such a file again.
+  const touched = (d) => fs.utimesSync(path.join(d, 'notes.txt'), new Date(Date.now() + 9000), new Date(Date.now() + 9000))
+  const look = ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']
+
+  const usual = await fresh('usual')
+  await raw(usual, 'config', 'user.name', 'QA')
+  await raw(usual, 'remote', 'add', 'origin', remote)
+  await raw(usual, 'config', 'core.worktree', usual)
+  touched(usual)
+  ok((await runGit(usual, look)) === '', 'A folder with the usual Git settings works as before')
+
+  const own = await fresh('own')
+  program(own)
+  touched(own)
+  await denied(() => runGit(own, look), /Git was not started[^]*filter\.x\.clean/, 'Git is not started where the settings of a folder name a program')
+  ok(!ran(), 'That program did not run')
+
+  const hooks = await fresh('hooks')
+  fs.writeFileSync(path.join(hooks, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\necho ran > '${mark.replaceAll('\\', '/')}'\n`)
+  fs.writeFileSync(path.join(hooks, 'notes.txt'), 'changed\n')
+  await runGit(hooks, ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', 'commit', '-q', '-a', '-m', 'second'])
+  ok(!ran() && (await raw(hooks, 'log', '--oneline')).stdout.trim().split('\n').length === 2, 'A commit does not start the hooks that a folder brings')
+
+  const outer = await fresh('outer'), lib = await fresh('outer', 'lib')
+  await raw(outer, 'add', '.')
+  await raw(outer, 'commit', '-q', '-m', 'with lib')
+  touched(lib)
+  ok((await runGit(outer, look)) === '', 'A repository inside with the usual settings is no obstacle')
+  program(lib)
+  touched(lib)
+  for (const args of [look, ['add', '-A'], ['diff', '--stat']])
+    await denied(() => runGit(outer, args), /repository inside it at "lib"[^]*filter\.x\.clean/, `Nor where a repository inside the folder names one (${args[0]})`)
+  ok(!ran(), 'That program did not run either')
+
+  // Git keeps a submodule under .git/modules and names the place of its files in the settings there.
+  const kept = (d, to, tree) => { fs.renameSync(path.join(d, '.git'), to); fs.writeFileSync(path.join(d, '.git'), 'gitdir: ' + path.relative(d, to).replaceAll('\\', '/') + '\n'); return raw(d, 'config', 'core.worktree', tree) }
+  const real = await fresh('real'), part = await fresh('real', 'part')
+  await raw(real, 'add', '.')
+  await raw(real, 'commit', '-q', '-m', 'with part')
+  fs.mkdirSync(path.join(real, '.git', 'modules'))
+  await kept(part, path.join(real, '.git', 'modules', 'part'), '../../../part')
+  fs.mkdirSync(path.join(part, 'src'))
+  touched(part)
+  ok((await runGit(real, look)) === '' && (await runGit(path.join(part, 'src'), look)) === '', 'Nor is a submodule as Git itself lays it out, opened at any depth')
+  // The same layout, used to lead Git past the first repository inside to a second one that names a program.
+  const chain = await fresh('chain')
+  fs.mkdirSync(path.join(chain, 'lib'))
+  const w = await fresh('chain', 'lib', 'w'), deep = await fresh('chain', 'lib', 'w', 'deep')
+  await raw(w, 'add', '.')
+  await raw(w, 'commit', '-q', '-m', 'with deep')
+  await kept(w, path.join(chain, 'lib', '.git'), '../w')
+  await raw(chain, 'add', '.')
+  await raw(chain, 'commit', '-q', '-m', 'with lib')
+  program(deep)
+  touched(deep)
+  await denied(() => runGit(chain, look), /repository inside it at "lib.w.deep"[^]*filter\.x\.clean/, 'Nor where the way to such a repository leads through the settings of another')
+  ok(!ran(), 'That program did not run either')
+
+  // The Git tool of the model goes the same way.
+  const { gitOps } = require('../app/dev-workbench.cjs')
+  const tool = await fresh('tool')
+  fs.copyFileSync(path.join(hooks, '.git', 'hooks', 'pre-commit'), path.join(tool, '.git', 'hooks', 'pre-commit'))
+  fs.writeFileSync(path.join(tool, 'notes.txt'), 'changed\n')
+  const done = await gitOps({ action: 'commit', message: 'second' }, tool)
+  ok(done.exitCode === 0 && !ran(), 'The Git tool of the model starts no hooks either: ' + done.stderr)
+  const said = await gitOps({ action: 'diff' }, outer)
+  ok(/Git was not started/.test(said.error) && !ran(), 'And it says why it did not start Git: ' + JSON.stringify(said).slice(0, 120))
+
+  const sends = await fresh('sends')
+  await raw(sends, 'config', 'http.proxy', 'http://127.0.0.1:9')
+  await denied(() => runGit(sends, look), /http\.proxy/, 'Nor where the settings send the requests of Git somewhere else')
+  const moved = await fresh('moved')
+  await raw(moved, 'config', 'core.worktree', root)
+  await denied(() => runGit(moved, look), /core\.worktree/, 'Nor where they name another folder as the place of the files')
+  ok(
+    /fcGit\.refused\(options\.cwd, this\.executable\)/.test(fs.readFileSync(path.resolve(__dirname, '../runtime/harness/node_modules/@deepseek-ai/dsh-workspace-changes/lib/index.js'), 'utf8')),
+    'The chat part asks the same check before its own Git calls',
+  )
+
+  // Opening a terminal for the person: the folder is handed over as a place and never as words of a command.
+  // What the app would start is written down here and not started; the words for PowerShell are then run without a window.
+  const cp = require('node:child_process'), spawn = cp.spawn, started = [], appData = process.env.LOCALAPPDATA
+  cp.spawn = (...a) => (started.push(a), { unref() {}, on() {} })
+  delete require.cache[require.resolve('../app/dev-workbench.cjs')]
+  const { desktopIde } = require('../app/dev-workbench.cjs')
+  cp.spawn = spawn
+  try {
+    for (const name of ['it\u2019s;New-Item made-by-name.txt;\u2019', 'a\u2018;New-Item made-by-name.txt;\u2018', 'one;two three', "it's & 100% $(mine)"]) {
+      const odd = path.join(root, name)
+      fs.mkdirSync(odd)
+      process.env.LOCALAPPDATA = path.join(root, 'no-terminal-app')
+      await desktopIde({ action: 'open_terminal' }, odd)
+      const [, argv, opt] = started.pop(), words = argv[argv.indexOf('-Command') + 1]
+      const went = cp.spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', words + '; [Console]::Out.Write((Get-Location).Path -eq $env:FC_TEST_WANT)'], { cwd: opt.cwd, env: { ...(opt.env || process.env), FC_TEST_WANT: odd }, encoding: 'utf8', windowsHide: true })
+      ok(went.stdout.trim() === 'True' && !went.stderr && fs.readdirSync(odd).length === 0, 'A terminal opens in the folder and no part of its name runs as a command: ' + JSON.stringify(name) + ' ' + went.stdout.trim() + ' ' + went.stderr.slice(0, 160))
+      fs.mkdirSync(path.join(root, 'wt', 'Microsoft', 'WindowsApps'), { recursive: true })
+      fs.writeFileSync(path.join(root, 'wt', 'Microsoft', 'WindowsApps', 'wt.exe'), '')
+      process.env.LOCALAPPDATA = path.join(root, 'wt')
+      await desktopIde({ action: 'open_terminal' }, odd)
+      const wt = started.pop()
+      ok(wt[2].cwd === odd && !wt[1].some((x) => x.includes(name)), 'Windows Terminal gets the folder as its place too: ' + JSON.stringify(wt[1]))
+    }
+    // "Open the folder" shows a folder. A file that is named is not started: the folder that holds it is shown.
+    fs.writeFileSync(path.join(root, 'start.cmd'), '')
+    for (const [named, shown] of [['start.cmd', root], ['wt', path.join(root, 'wt')], ['wt/Microsoft/none.exe', path.join(root, 'wt', 'Microsoft')], ['', root]]) {
+      const said = await desktopIde({ action: 'open_folder', file: named }, root)
+      ok(started.pop()[1].join() === shown && said.opened === shown, 'Asked to open the folder with ' + JSON.stringify(named) + ', the app shows ' + said.opened)
+    }
+  } finally {
+    process.env.LOCALAPPDATA = appData
   }
 }
 async function run() {
@@ -118,6 +245,7 @@ async function run() {
       !('FINALCOMMAND_KEY' in environment()),
     'Host credentials excluded from child environment overrides',
   )
+  await brought()
   let q = await status()
   ok(!q.repo, 'Project without Git')
   await call(q, 'init')
@@ -304,7 +432,7 @@ async function run() {
 }
 // Git in the words of a person: one file means one file, nothing unsaved gets lost, and what Git refuses is said.
 async function tool() {
-  const at = (...p) => path.join(root, 'tool', ...p), put = (f, s) => { fs.mkdirSync(path.dirname(at(f)), { recursive: true }); fs.writeFileSync(at(f), s) }, app = (f) => require('../app/' + f)
+  const at = (...p) => path.join(root, 'words', ...p), put = (f, s) => { fs.mkdirSync(path.dirname(at(f)), { recursive: true }); fs.writeFileSync(at(f), s) }, app = (f) => require('../app/' + f)
   const { execFileSync } = require('node:child_process')
   fs.mkdirSync(at()); process.env.DSH_HOME = at('home')
   const dev = app('dev-workbench.cjs'), local = app('local-tools.cjs'), read = (f) => fs.readFileSync(at('git', f), 'utf8').replace(/\r/g, '')
@@ -400,6 +528,14 @@ async function tool() {
     const fresh = require(file); await fresh.gitOps({ action: 'stage' }, at('git')); ok(seen.find(([a]) => a.includes('add'))[1] >= 600000, JSON.stringify(seen))
     const ide = await fresh.desktopIde({ action: 'open_cursor' }, at('git')), env = seen.at(-1)[1]; ok(ide.launched === 'cursor' && env.USERPROFILE === at('person') && env.APPDATA === at('person', 'AppData', 'Roaming') && env.LOCALAPPDATA === at('person', 'AppData', 'Local'), JSON.stringify(ide))
   } finally { Object.assign(cp, real); for (const k of ['FC_USER_HOME', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE']) was[k] === undefined ? delete process.env[k] : (process.env[k] = was[k]); delete require.cache[require.resolve(file)] }
+  // A server that is only a folder is worked on by Git on this PC. Its own programs do not start, and settings that name one stop the push.
+  const own = at('own'), server = path.join(own, 'server.git'), marker = at('marker.txt'), gitIn = (cwd, ...a) => execFileSync(gitExe, a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  put('own/a.txt', 'a'); gitIn(own, 'init', '-q', '-b', 'main'); gitIn(own, 'add', 'a.txt'); gitIn(own, '-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', 'commit', '-q', '-m', 'first')
+  gitIn(own, 'init', '-q', '--bare', server); gitIn(own, 'remote', 'add', 'origin', './server.git')
+  for (const h of ['pre-receive', 'update', 'post-receive', 'post-update', 'reference-transaction']) fs.writeFileSync(path.join(server, 'hooks', h), '#!/bin/sh\necho ' + h + ' >> "' + marker.replaceAll('\\', '/') + '"\n')
+  const sent = await dev.gitOps({ action: 'push', setUpstream: true }, own); ok(sent.exitCode === 0 && gitIn(server, 'log', '--format=%s', 'main').trim() === 'first', 'a push to a folder arrives: ' + JSON.stringify(sent)); ok(!fs.existsSync(marker), 'and starts nothing that lies there')
+  gitIn(server, 'config', 'receive.denyCurrentBranch', 'updateInstead'); gitIn(server, 'config', 'filter.x.smudge', 'calc')
+  for (const action of ['push', 'pull']) { const no = await dev.gitOps({ action }, own); ok(no.exitCode !== 0 && /server of this repository is the folder/.test(no.stderr) && /filter\.x\.smudge/.test(no.stderr), action + ': ' + JSON.stringify(no)) }
 }
 run()
   .then(tool)

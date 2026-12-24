@@ -65,6 +65,7 @@ function ready(file) {
 const TABLES = `
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
+    PRAGMA secure_delete = ON;
     CREATE TABLE IF NOT EXISTS memories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       scope TEXT NOT NULL DEFAULT 'project',
@@ -232,8 +233,9 @@ function deleteMemory(id, customPath) {
   return { deleted: info.changes > 0 }
 }
 
-// What was pinned to deleted chats, and the wishes heard in them. Everything is written anew, so the text does not stay in unused places of the file.
+// What was pinned to these chats alone, and the wishes heard in them. Everything is written anew, so the text does not stay in unused places of the file.
 function forgetChats(ids, customPath) {
+  if (!ids.length || !fs.existsSync(dbFile(customPath))) return
   const db = openDb(customPath), gone = ["memories WHERE scope = 'chat' AND", 'memory_heard WHERE'].map((t) => db.prepare(`DELETE FROM ${t} session_id = ?`))
   if (ids.flatMap((id) => gone.map((g) => g.run(id).changes)).some(Boolean)) db.exec("INSERT INTO memories_fts(memories_fts) VALUES ('rebuild'); VACUUM; PRAGMA wal_checkpoint(TRUNCATE)")
 }

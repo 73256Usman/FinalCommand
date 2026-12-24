@@ -188,7 +188,25 @@ const me = require('../app/about-me.cjs')
   const [A, B2, C] = ['session-aaaaaaaa-1', 'session-bbbbbbbb-2', 'session-cccccccc-3']
   for (const x of [A, B2, C]) { put('sessions/one/' + x + '/session.v4.jsonl.zstd', 'x'); put('storages/session_projcache/sessions/' + x + '.json', '{}') }
   put('storages/workspace.json', JSON.stringify({ global: { archivedSessionIds: [A], pinnedSessionIds: [B2, C] }, tables: { workspaces: { w: { path: 'p', sessionIds: [A, B2, C] } } } }))
+  // What the tools and the memory keep for one chat alone goes with it: its last request, what it was told to leave alone,
+  // earlier versions of its files, the note pinned to it. The app's own modules write them here, as they do in use.
+  const state = process.env.FINALCOMMAND_STATE, mem = require('../app/memory.cjs'), memDb = require('../app/memory-db.cjs'), pin = (x, t) => { const said = 'remember for this chat: ' + t; mem.stage(x, said); mem.before(hd, x, [{ role: 'user', content: said }]) }
+  process.env.FINALCOMMAND_STATE = path.join(base, 'del-state')
+  for (const x of [A, C]) {
+    require('../app/wish.cjs').save(hd, x, 'my request ' + x); put('temp/protect/' + x + '.json', '[]'); put('temp/undo/' + x + '/1.bak', 'the first version')
+    pin(x, 'PINNED-' + x + ' the spare key is next door'); mem.store(hd, { sid: x, id: mem.state(hd, x).id, shared: 'for all chats', local: '', enabled: true, private: true })
+    memDb.heard('style:short', x); memDb.saveMemory({ scope: 'chat', sessionId: x, content: 'PINNED-' + x + ' in the memory' })
+  }
+  memDb.saveMemory({ scope: 'global', sessionId: A, key: 'about:name', content: 'Dana' })
+  const left = (x) => [fs.existsSync(path.join(hd, 'temp', 'wish', x + '.json')), fs.existsSync(path.join(hd, 'temp', 'protect', x + '.json')), fs.existsSync(path.join(hd, 'temp', 'undo', x)), mem.state(hd, x).pinned !== '', mem.state(hd, x).private, memDb.openDb().prepare('SELECT count(*) n FROM memories WHERE session_id = ? AND scope = ?').get(x, 'chat').n > 0, memDb.openDb().prepare('SELECT count(*) n FROM memory_heard WHERE session_id = ?').get(x).n > 0].join()
+  check(left(A) === left(C) && !left(A).includes('false'), 'The chats have their own things: ' + left(A))
   const rm = new RemovedChats(hd); rm.add([A, B2, '../../storages', 'session-..'])
+  check(!left(A).includes('true') && !left(C).includes('false'), 'What was kept for the deleted chat alone is gone, and for no other chat: ' + left(A) + ' | ' + left(C))
+  check(mem.state(hd, C).shared === 'for all chats' && memDb.listMemories({ scope: 'global' }).some((m) => m.content === 'Dana'), 'Notes for all chats and what the person told about themselves stay')
+  memDb.openDb().exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  const raw = (f) => { try { return fs.readFileSync(path.join(base, 'del-state', f), 'latin1') } catch { return '' } }
+  check(!/PINNED-session-aaaaaaaa/.test(raw('memory.db') + raw('memory.db-wal') + fs.readFileSync(path.join(hd, 'storages', 'project-notes.json'), 'utf8')) && /PINNED-session-cccccccc/.test(raw('memory.db')), 'The words of the pinned note are in no file any more')
+  if (state === undefined) delete process.env.FINALCOMMAND_STATE; else process.env.FINALCOMMAND_STATE = state
   check(fs.readdirSync(path.join(hd, 'sessions', 'one')).join() === C && fs.readdirSync(path.join(hd, 'storages', 'session_projcache', 'sessions')).join() === C + '.json' && fs.existsSync(path.join(hd, 'storages', 'workspace.json')), 'Only the files of this chat')
   put('sessions/one/' + A + '/late', 'x') // The chat program wrote once more.
   const next = new RemovedChats(hd); check(next.list().join() === [A, B2].join(), 'Remembered for the next start'); next.start()
@@ -206,7 +224,11 @@ const me = require('../app/about-me.cjs')
     check(Object.keys(notes).join() === 'shared,chat-' + C, 'Its pinned note is gone: ' + Object.keys(notes))
     check(mem.openDb(memory).prepare('SELECT content FROM memories ORDER BY id').all().map((x) => x.content).join() === secret + ' of ' + C + ',The user likes tea' && mem.openDb(memory).prepare('SELECT session_id FROM memory_heard').all().map((x) => x.session_id).join() === C, 'And in the memory')
     check(!['', '-wal'].some((end) => fs.existsSync(memory + end) && ['of ' + A, 'short-' + A, 'zebra'].some((t) => fs.readFileSync(memory + end).includes(t))), 'Nothing of it stays in unused places of the file')
-    check(!/gone for good/.test(read('app', 'host.cjs')) && /earlier backups are kept/.test(read('app', 'host.cjs')) && /the model stored for speed when it next starts/.test(read('app', 'host.cjs')), 'The question says what is kept') }
+  }
+  // The question before deleting says what is kept. A backup is a copy of every chat of its day, and it is named where there is one.
+  { const { words } = require('../app/remove-chat.cjs')
+    check(!/gone for good/.test(words()) && /Files you added to it are kept/.test(words()) && /the model stored for speed when it next starts/.test(words()) && !/backup/i.test(words()) && /backups?[^]*still hold[^]*Storage and backup/i.test(words('chats-2026-12-01')), 'The question says what is kept, and names the backups that still hold the chat')
+    check(/hub\.confirm\('Delete “' \+ title \+ '”\?', words\(/.test(read('app', 'host.cjs')), 'And the window asks with these words') }
   // "Save" in Model and device stores what the lists show, so every value of the app has to be in them.
   { const bar = read('app', 'bar.js'), host = read('app', 'host.cjs'), start = require('../app/start-options.cjs')(), numbers = (s) => (s.match(/\d+/g) || []).map(Number)
     const shown = numbers(/field\('max', [^\[]*\[([^\]]*)\]/.exec(bar)[1]), allowed = numbers(/\n +max: \[([^\]]*)\]/.exec(host)[1])

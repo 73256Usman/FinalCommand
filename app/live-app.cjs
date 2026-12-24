@@ -17,14 +17,14 @@ const clean = (s) => String(s).replace(/\x1b\[[\d;?]*[A-Za-z]/g, '').replace(/\r
 const given = new Map()
 // Free on both addresses of this PC. "localhost" may mean either, and another program on one of them would answer instead.
 // Windows gives out a port on one address although a program holds it on all of them, so it is asked first whether anyone answers.
-async function free(from, a) {
+async function free(from, a, kept = new Set()) {
   const can = (port, host) => new Promise((done) => {
     const s = net.createServer()
     s.once('error', (e) => done(host === '::1' && e.code !== 'EADDRINUSE' && e.code !== 'EACCES'))
     s.listen(port, host, () => s.close(() => done(true)))
   })
   for (; from < 65000; from++) {
-    if (require('./ports.cjs').REFUSED.has(from) || (given.get(from) ?? a) !== a) continue
+    if (require('./ports.cjs').REFUSED.has(from) || kept.has(from) || (given.get(from) ?? a) !== a) continue
     given.set(from, a)
     if (!(await open(from)) && (await can(from, '127.0.0.1')) && (await can(from, '::1'))) return from
     given.delete(from)
@@ -87,13 +87,19 @@ function site(folder, page, strange) {
     // Another web page that points a name of its own at this PC gets nothing.
     if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(q.headers.host || '')) return say(403, 'Only for this PC.')
     if (!['GET', 'HEAD'].includes(q.method)) return say(405, 'This is a plain site without a server program, so nothing can be sent to it.')
-    let file, at
-    try { at = new URL(q.url, 'http://x'); file = path.join(base, decodeURIComponent(at.pathname)) } catch { return say(400, 'Wrong address.') }
+    // A service worker stays when its page is long closed, and answers for every page that is shown here later.
+    if (q.headers['service-worker']) return say(403, 'A plain site gets no service worker.')
+    let file, at, asked
+    try { at = new URL(q.url, 'http://x'); asked = decodeURIComponent(at.pathname); file = path.join(base, asked) } catch { return say(400, 'Wrong address.') }
+    // Windows opens a file by a hidden second part of its name as well ("name:Zone.Identifier" says where a download came from).
+    if (asked.includes(':')) return say(404, 'Not found')
     if (file === base + path.sep && page) file = path.join(base, page)
     try {
       const dir = fs.statSync(file).isDirectory()
       if (dir) file = path.join(file, 'index.html')
       const real = fs.realpathSync.native(file)
+      // ... and by a short name that it keeps for it ("PASSWO~1.TXT"), so six letters would be enough to guess a file.
+      if (/~\d/.test(asked) && path.relative(base, real).toLowerCase() !== path.relative(base, file).toLowerCase()) return say(404, 'Not found')
       if ((real !== base && !real.startsWith(base + path.sep)) || real.slice(base.length).split(path.sep).some((p) => p.startsWith('.'))) return say(404, 'Not found')
       // Without the slash the page would look for its design one folder too high.
       if (dir && !at.pathname.endsWith('/')) { r.writeHead(301, { location: at.pathname.replace(/^\/+/, '/') + '/' + at.search, 'cache-control': 'no-store' }); return r.end() }
@@ -101,17 +107,32 @@ function site(folder, page, strange) {
       if (docs.shows(real) && at.searchParams.has(docs.MARK)) return void docs.html(real).then((page) => say(200, page, 'text/html'), (e) => say(500, e.message))
       const type = TYPES[path.extname(real).slice(1).toLowerCase()] || 'application/octet-stream', size = fs.statSync(real).size
       const range = /^bytes=(\d*)-(\d*)$/.exec(q.headers.range || ''), start = range ? (range[1] ? +range[1] : Math.max(0, size - +range[2])) : 0, end = range && range[1] && range[2] ? Math.min(+range[2], size - 1) : size - 1
+      // A part that the file does not have: the answer says how long the file is.
+      if (range && start > end) { r.writeHead(416, { 'content-range': `bytes */${size}`, 'cache-control': 'no-store' }); return r.end() }
       r.writeHead(range ? 206 : 200, { 'content-type': type + (/^text|json|svg/.test(type) ? '; charset=utf-8' : ''), 'cache-control': 'no-store', 'x-plain-site': '1', ...(strange && /html|svg/.test(type) && { 'content-security-policy': 'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads' }), 'accept-ranges': 'bytes', 'content-length': Math.max(0, end - start + 1), ...(range && { 'content-range': `bytes ${start}-${end}/${size}` }) })
       if (q.method === 'HEAD' || !size) return r.end()
       fs.createReadStream(real, { start, end }).on('error', () => r.destroy()).pipe(r)
-    } catch { say(404, 'Not found: ' + decodeURI(q.url).slice(0, 200)) }
+    } catch { r.headersSent ? r.destroy() : say(404, 'Not found: ' + asked.slice(0, 200)) } // An answer that has begun cannot begin again.
   })
 }
 class Apps {
   // changed(app): a page of it has to be loaded again. taken(): addresses that belong to FinalCommand.
-  constructor({ changed = () => {}, taken = () => [], first = 4310 } = {}) {
-    Object.assign(this, { changed, taken, first })
+  // kept(): the file that knows which folder had which port. handed(port): the browser forgets what it holds for that port.
+  constructor({ changed = () => {}, taken = () => [], first = 4310, kept = () => '', handed = async () => {} } = {}) {
+    Object.assign(this, { changed, taken, first, kept, handed })
     this.all = new Map()
+  }
+  // Read once. Where no file can be kept, the list still holds for as long as the app runs.
+  ports() {
+    try { this.list ||= JSON.parse(fs.readFileSync(this.kept(), 'utf8')).filter((x) => Number.isInteger(x[0]) && typeof x[1] === 'string') } catch {}
+    return (this.list ||= [])
+  }
+  // What a page keeps in the browser belongs to its address. So a folder gets the port it had before, no other folder
+  // is given that one, and where a port does go to another folder, what was kept under it is gone before.
+  async own(a, port) {
+    if (this.ports().find(([p]) => p === port)?.[1] !== a.key) await this.handed(port)
+    this.list = [...this.ports().filter(([p, who]) => p !== port && who !== a.key), [port, a.key]].slice(-200)
+    try { fs.writeFileSync(this.kept(), JSON.stringify(this.list)) } catch {}
   }
   of(folder) { return this.all.get(path.resolve(folder).toLowerCase()) }
   // One file as a page, without starting any program of its folder. Gives the address. folder: the project, when the file belongs to it.
@@ -164,16 +185,19 @@ class Apps {
     return a
   }
   async run(a, next = 0, tries = 0) {
-    let mine = await free(next || a.wanted || this.first, a)
+    // A port that the person asks for is theirs to give.
+    const theirs = new Set(this.ports().filter(([p, who]) => who !== a.key && p !== a.wanted).map(([p]) => p))
+    let mine = await free(next || a.wanted || this.ports().find(([, who]) => who === a.key)?.[0] || this.first, a, theirs)
     a.ended = undefined
     if (a.how.site) {
       // Another program may take the same port in this very moment. Then the next one is used.
       for (let i = 0; ; i++) {
+        await this.own(a, mine)
         a.server = site(a.how.site, a.how.page, a.how.strange)
         const why = await new Promise((done) => a.server.once('error', done).listen(mine, '127.0.0.1', () => done(null)))
         if (!why) break
         if (why.code !== 'EADDRINUSE' || i > 20) throw why
-        mine = await free(mine + 1, a)
+        mine = await free(mine + 1, a, theirs)
       }
       a.port = mine; a.url = `http://localhost:${mine}/`
       return
@@ -190,6 +214,7 @@ class Apps {
     const before = await held()
     // What another app of this window answers says nothing about this one.
     const others = new Set([...this.all.values()].filter((x) => x !== a && x.port !== mine).map((x) => x.port))
+    await this.own(a, mine)
     const child = a.child = spawn(a.how.command, { cwd: a.folder, shell: true, windowsHide: true, env: environment(mine, a.folder), stdio: ['ignore', 'pipe', 'pipe'] })
     child.stdout.on('data', (d) => this.hear(a, d)); child.stderr.on('data', (d) => this.hear(a, d))
     child.on('error', (e) => { this.hear(a, e.message + '\n'); if (a.child === child) a.ended = -1 })
@@ -202,6 +227,7 @@ class Apps {
       for (const p of ports) if (!busy.has(p) && !others.has(p) && (p === mine || !before.has(p)) && !this.taken().includes(p) && (await open(p))) {
         await wait(150)
         if (a.ended !== undefined) break
+        if (p !== mine) await this.own(a, p)
         a.port = p; a.url = `http://localhost:${p}/`
         return
       }

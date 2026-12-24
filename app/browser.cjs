@@ -186,6 +186,18 @@ class Browser {
     this.changed()
     return t
   }
+  // A port of this PC went to another folder. Pages of the folder before that are still open would read on under that
+  // address, and what they kept there (stored things, a worker that answers for the address) would meet the new pages.
+  async forget(session, port) {
+    const here = (f) => { try { const u = new URL(f.url); return Number(u.port) === port && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname) } catch { return false } }
+    const shows = (wc) => { try { return wc.mainFrame.framesInSubtree.some(here) } catch { return false } }
+    for (const t of [...this.tabs]) {
+      if (t.popup && shows(t.popup.webContents)) t.popup.destroy()
+      if (shows(t.view.webContents)) this.close(t.id)
+    }
+    // Cookies stay: they belong to "localhost" as a whole, and other pages of this PC are signed in with them.
+    await Promise.all(['localhost', '127.0.0.1', '[::1]'].map((h) => session.clearStorageData({ origin: `http://${h}:${port}`, storages: ['serviceworkers', 'cachestorage', 'localstorage', 'indexdb', 'websql', 'filesystem'] })))
+  }
   // The person takes over with these.
   press(what, id = this.active) {
     const t = this.tab(id), wc = t?.view.webContents
@@ -876,4 +888,13 @@ class Browser {
     return r.state === 'done' ? `Downloaded ${r.to} (${r.size.toLocaleString('en-US')} bytes). It was not opened.` : `The download of ${r.name} was stopped. No file was saved.`
   }
 }
-module.exports = { Browser, address, typed, FINAL, MONEY }
+// The chat page asks its own server only. A picture address in an answer would carry what the model has read to
+// another computer, and to another program on this PC it would carry the sign-in of the chat page as well.
+function ownOnly(session, origin) {
+  session.webRequest.onBeforeRequest((d, done) => {
+    let other = true
+    try { other = new URL(d.url.replace(/^ws/i, 'http')).origin !== origin } catch {}
+    done({ cancel: /^(?:https?|wss?):/i.test(d.url) && other })
+  })
+}
+module.exports = { Browser, address, typed, FINAL, MONEY, ownOnly }

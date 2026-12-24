@@ -1,10 +1,10 @@
 'use strict'
 // Runs inside Electron, started by BrowserChecks.cjs. Pages made to be awkward, on a local server.
-const { app, BrowserWindow, WebContentsView } = require('electron')
+const { app, BrowserWindow, WebContentsView, session } = require('electron')
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), os = require('node:os'), assert = require('node:assert/strict')
 const CODE = process.env.FC_APP, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-browser-'))
 app.setPath('userData', path.join(dir, 'user'))
-const { Browser, address, typed } = require(path.join(CODE, 'browser.cjs'))
+const { Browser, address, typed, ownOnly } = require(path.join(CODE, 'browser.cjs'))
 const { GITHUB } = require(path.join(CODE, 'side-panel.cjs'))
 const sent = []
 const PAGES = {
@@ -294,6 +294,45 @@ app.whenReady().then(async () => {
     await b.current.view.webContents.executeJavaScript(`location.href=${JSON.stringify(own)}`).catch(() => {})
     await new Promise((x) => setTimeout(x, 300))
     assert.match(b.current.view.webContents.getURL(), new RegExp(base))
+  })
+  await check('The chat page asks its own server only', async () => {
+    const seen = [], other = http.createServer((q, r) => { seen.push(q.url + ' ' + (q.headers.cookie || 'no cookie')); r.end('x') }).listen(0, '127.0.0.1')
+    await new Promise((r) => other.once('listening', r))
+    // As app/host.cjs sets the chat page up: a store of its own, and this rule for it.
+    const v = new WebContentsView({ webPreferences: { partition: 'persist:test-chat', sandbox: true } }), js = (code) => v.webContents.executeJavaScript(code)
+    ownOnly(v.webContents.session, base)
+    win.contentView.addChildView(v); v.setBounds({ x: 0, y: 0, width: 300, height: 200 })
+    await v.webContents.loadURL(base + '/tab')
+    await js(`document.cookie = 'signin=yes'`)
+    // A picture in an answer, on another computer or in another program of this PC.
+    const far = JSON.stringify('http://127.0.0.1:' + other.address().port + '/p.png?d=secret')
+    assert.equal(await js(`new Promise((r) => { const i = new Image(); i.onload = () => r('loaded'); i.onerror = () => r('refused'); i.src = ${far} })`), 'refused')
+    assert.equal(await js(`fetch(${far}, { mode: 'no-cors' }).then(() => 'read', () => 'refused')`), 'refused')
+    assert.equal(await js(`new Promise((r) => { const s = new WebSocket(${far}.replace('http', 'ws')); s.onopen = () => r('open'); s.onerror = () => r('refused') })`), 'refused')
+    assert.deepEqual(seen, [])
+    assert.equal(await js(`fetch('/tab').then((r) => r.status)`), 200)
+    win.contentView.removeChildView(v); v.webContents.close(); other.close()
+  })
+  await check('What a local page keeps never meets the pages of another folder', async () => {
+    const { Apps } = require(path.join(CODE, 'live-app.cjs')), list = path.join(dir, 'ports.json'), one = path.join(dir, 'one', 'p.html'), two = path.join(dir, 'two', 'q.html')
+    const start = () => new Apps({ first: 56000 + ((process.pid >> 2) % 60) * 150, kept: () => list, handed: (port) => b.forget(session.fromPartition('persist:test'), port) })
+    const shown = async (want) => { for (let i = 0; i < 60 && !want.test(b.current.view.webContents.getTitle()); i++) await new Promise((r) => setTimeout(r, 100)); return b.current.view.webContents.getTitle() }
+    fs.mkdirSync(path.dirname(one)); fs.mkdirSync(path.dirname(two))
+    fs.writeFileSync(one, `<title>One</title><script>localStorage.setItem('k', 'of one'); navigator.serviceWorker.register('/w.js').then(() => (document.title = 'worker'), () => (document.title = 'no worker'))</script>`)
+    fs.writeFileSync(path.join(dir, 'one', 'w.js'), `self.addEventListener('fetch', () => {})`)
+    fs.writeFileSync(two, `<title>Two</title><script>document.title = 'two sees ' + localStorage.getItem('k')</script>`)
+    let apps = start()
+    b.serve = (f, d, r) => apps.page(f, d, r)
+    try {
+      // A page that is shown once leaves no worker behind that would answer for the pages after it.
+      await b.go(one); assert.equal(await shown(/worker/), 'no worker')
+      const old = b.current, port = new URL(old.view.webContents.getURL()).port
+      // Another folder gets another address, so it finds nothing of the first one.
+      b.open(); await b.go(two); assert.equal(await shown(/sees/), 'two sees null'); assert.notEqual(new URL(b.current.view.webContents.getURL()).port, port)
+      // The list is lost and the port goes to the other folder: the page that is still open and what it kept go first.
+      apps.close(); fs.rmSync(list); apps = start()
+      b.open(); await b.go(two); assert.equal(await shown(/sees/), 'two sees null'); assert.equal(new URL(b.current.view.webContents.getURL()).port, port); assert.equal(b.tab(old.id), null)
+    } finally { apps.close(); b.serve = undefined }
   })
   await check('Errors of a page are listed', async () => {
     await go('/bad')

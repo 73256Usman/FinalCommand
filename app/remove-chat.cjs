@@ -39,16 +39,11 @@ class RemovedChats {
     for (const id of this.ids) {
       for (const f of folders) if (fs.existsSync(path.join(all, f, id))) gone(path.join(all, f, id))
       gone(path.join(this.home, 'storages', 'session_projcache', 'sessions', id + '.json'))
-      for (const at of [['undo', id], ['wish', id + '.json'], ['protect', id + '.json']]) gone(path.join(this.home, 'temp', ...at))
+      // What the tools kept for this chat alone: its last request, what it was told to leave alone, earlier versions of its files.
+      for (const kept of [['wish', id + '.json'], ['protect', id + '.json'], ['undo', id]]) gone(path.join(this.home, 'temp', ...kept))
     }
-    // What was pinned to the chat. No window shows it any more.
-    try {
-      const { read, atomic } = require('./projects.cjs'), file = path.join(this.home, 'storages', 'project-notes.json'), notes = read(file), before = Object.keys(notes).length
-      for (const id of this.ids) for (const k of ['chat-', 'private-']) delete notes[k + id]
-      if (Object.keys(notes).length < before) atomic(file, notes)
-      const memory = path.join(path.dirname(this.home), 'memory.db')
-      if (this.ids.size && fs.existsSync(memory)) require('./memory-db.cjs').forgetChats(this.list(), memory)
-    } catch { clean = false }
+    // The note that was pinned to the chat, and the mark that it was private.
+    try { require('./memory.cjs').forget(this.home, this.list()) } catch { clean = false }
     return clean
   }
   /** Before the chat program starts: the rest of the files and every mention in the lists. */
@@ -69,4 +64,6 @@ class RemovedChats {
     this.save()
   }
 }
-module.exports = { RemovedChats, ID }
+// What the question before deleting says. A backup is a copy of every chat of its day, so it still holds this one.
+const words = (backup) => 'The chat cannot be brought back. Files it made stay in your project. Files you added to it are kept, too. Temporary copies of long texts go within 30 days, and what the model stored for speed when it next starts.' + (backup ? ' Backups that you made before still hold the chat. To remove them too, open Settings, Storage and backup, Open backups.' : '')
+module.exports = { RemovedChats, ID, words }

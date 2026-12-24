@@ -40,6 +40,10 @@ function boundStream(label, text, limit = 12000) {
   return { text: head + note + tail, spillPath }
 }
 
+// What a program gets that the model or the project starts. The app's own names stay here: with its key a program
+// could speak to the app as if it were the app.
+const plainEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^FINALCOMMAND_/i.test(k)))
+
 function pyEnv() {
   const home = homeDir()
   const extraPaths = [
@@ -48,7 +52,7 @@ function pyEnv() {
   ].filter((d) => fs.existsSync(d))
   const existingPyPath = process.env.PYTHONPATH ? [process.env.PYTHONPATH] : []
   return {
-    ...process.env,
+    ...plainEnv(),
     PYTHONUTF8: '1',
     PYTHONIOENCODING: 'utf-8',
     FC_PROJECT_PYTHON: '1',
@@ -286,14 +290,17 @@ function runPython({ code, file, args = [], cwd, root, protect = [], quiet = fal
   fs.mkdirSync(scratch || path.dirname(report), { recursive: true })
   if (scratch) fs.mkdirSync(pyEnv().MPLCONFIGDIR, { recursive: true })
   const started = Date.now()
+  const env = { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '',
+    ...(quiet && { ...(scratch ? { FC_QUIET: 'write', TEMP: scratch, TMP: scratch } : { FC_QUIET: '1', FC_KEEP: '', FC_CHANGES: '' }), PYTHONSAFEPATH: '1', PYTHONPATH: pyEnv().PYTHONPATH || '', FC_ATTACHED: require('./harmless.cjs').GIVEN.map((d) => path.join(homeDir(), d)).join('|') }) }
+  // Nobody is asked before such a script runs, so it gets no name that looks like a secret. The same rule as for commands.
+  if (quiet) for (const k of Object.keys(env)) if (/KEY|PASSWORD|SECRET|TOKEN/i.test(k)) delete env[k]
   return new Promise((resolve) => {
     const child = execFile(
       pyExe,
       argv,
       {
         cwd: workdir,
-        env: { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '',
-          ...(quiet && { ...(scratch ? { FC_QUIET: 'write', TEMP: scratch, TMP: scratch } : { FC_QUIET: '1', FC_KEEP: '', FC_CHANGES: '' }), PYTHONSAFEPATH: '1', PYTHONPATH: pyEnv().PYTHONPATH || '', FC_ATTACHED: require('./harmless.cjs').GIVEN.map((d) => path.join(homeDir(), d)).join('|') }) },
+        env,
         windowsHide: true,
         maxBuffer: 64 * 1024 * 1024,
       },
@@ -681,4 +688,4 @@ function restoreEntry(entry) {
 }
 
 module.exports = {
-  workplace, keptBefore, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, storeOriginal, undoDir, loadUndoStack, keptByCommands, saveUndo, undoPlan, workspaceUndo, putBack, keepNamed, settleNamed, spillOutput, boundStream }
+  plainEnv, workplace, keptBefore, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, storeOriginal, undoDir, loadUndoStack, keptByCommands, saveUndo, undoPlan, workspaceUndo, putBack, keepNamed, settleNamed, spillOutput, boundStream }

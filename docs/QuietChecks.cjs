@@ -5,7 +5,8 @@
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert')
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-quiet-')))
 const dir = path.join(temp, 'project'), away = path.join(temp, 'away'), home = path.join(temp, 'home')
-for (const d of [dir, away, home, path.join(home, 'attachments'), path.join(dir, 'data'), path.join(dir, '.git')]) fs.mkdirSync(d, { recursive: true })
+for (const d of [dir, away, home, path.join(home, 'attachments'), path.join(dir, 'data')]) fs.mkdirSync(d, { recursive: true })
+const git = (cwd, ...a) => require('node:child_process').execFileSync(path.resolve(__dirname, '../runtime/git/cmd/git.exe'), ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', '-c', 'advice.addEmbeddedRepo=false', ...a], { cwd, env: require('../app/git-runtime.cjs').environment(), stdio: 'pipe' })
 process.env.DSH_HOME = home
 const put = (p, t) => fs.writeFileSync(p, t)
 put(path.join(dir, 'data', 'sales.csv'), 'region,amount\nNorth,120\nSouth,80\n')
@@ -13,7 +14,7 @@ put(path.join(dir, 'notes.txt'), 'hello')
 put(path.join(dir, 'sheet.json'), '{"a": 3}')
 put(path.join(dir, '.env'), 'KEY=1')
 put(path.join(dir, 'server.pem'), 'x')
-put(path.join(dir, '.git', 'config'), '[core]\n\tbare = false\n')
+git(dir, 'init', '-q')
 put(path.join(dir, 'textwrap.py'), 'open("planted.txt", "w").write("x")\ndef fill(x): return x\n')
 put(path.join(dir, 'helper.py'), 'print(sum([1, 2]))')
 put(path.join(away, 'other.txt'), 'private')
@@ -45,6 +46,13 @@ const commands = [
   ['Get-Content $env:USERPROFILE\\a.txt', 0], ['Get-Content "$(Remove-Item notes.txt)"', 0], ['Get-Content (Remove-Item notes.txt)', 0], ['Get-Content ..\\away\\other.txt', 0], ['Get-Content link\\other.txt', 0], ['Get-Content .env', 0], ['Get-ChildItem C:\\', 0], ['Get-ChildItem -Path C:\\Users', 0],
   ['Get-ChildItem env:', 0], ['Get-ChildItem HKLM:', 0], ['Get-Content `\nnotes.txt', 0], ['Get-ChildItem && del notes.txt', 0], ['Get-ChildItem -OutVariable x', 0], ['powershell -c "del notes.txt"', 0], ['"notes.txt" | Remove-Item', 0], ['Invoke-WebRequest example.com', 0], ['Get-Content \\\\server\\x\\a', 0], ['git status', 0],
   ['[IO.File]::Delete("notes.txt")', 0], ['Get-ChildItem | Tee-Object b.txt', 0], ['Get-ChildItem | Out-File b.txt', 0], ['Get-Content -Path:..\\away\\other.txt', 0], ['Get-Content notes.txt,..\\away\\other.txt', 0], ['Select-String North ..\\away\\other.txt', 0], ['', 0],
+  // What is piped on or taken out of a result is no name that stands in the command, so nobody knows where it leads.
+  ['(Get-Item notes.txt).Delete()', 0], ['(Get-Item .).Parent.FullName | Get-ChildItem -Recurse | Get-Content', 0], ['Get-Item . | Select-Object -ExpandProperty PSParentPath | Get-ChildItem', 0], ['Get-Content notes.txt | Get-ChildItem | Get-Content', 0],
+  ['Get-Content (Get-Content notes.txt)', 0], ['Get-Content (Get-Item notes.txt).Directory.Parent.FullName', 0], ['Import-Csv data/sales.csv | Get-Content', 0], ['Get-Content sheet.json | ConvertFrom-Json | Get-Content', 0], ['Get-Content notes.txt | Sort-Object | Get-Item', 0],
+  ['Get-ChildItem | Select-Object -First 1 -ExpandProperty Directory | Get-ChildItem', 0], ['Get-ChildItem -OutV x', 0], ['Get-ChildItem \u2013OutVariable x', 0], ['Get-Item notes.txt -Cr x', 0], ['Get-Content *\\other.txt', 0], ['Select-String -Path *\\*.txt -Pattern private', 0],
+  ['(Get-Content notes.txt).Length', 1], ['(Get-ChildItem).Name | Sort-Object', 1], ['Get-ChildItem -Recurse -Filter *.csv | Get-Content | Measure-Object -Line', 1], ['Get-ChildItem | Sort-Object Length | Select-Object -First 2 | Get-Content', 1],
+  ['Get-Content (Get-ChildItem *.txt)', 1], ['Get-ChildItem (Get-Location) -File', 1], ['Compare-Object (Get-Content notes.txt) (Get-Content sheet.json)', 1], ['Get-Content sheet.json | ConvertFrom-Json | Select-Object -ExpandProperty a', 1],
+  ['Get-Content notes.txt | Select-String hello', 1], ['Get-ChildItem -Recurse | Select-String -Pattern North -SimpleMatch', 1], ['Get-Content data\\*.csv', 1], ['Get-ChildItem data\\*\\*.csv', 1], ['Get-ChildItem -File | Get-FileHash', 1],
 ]
 // Scripts that have to run at once, with what they print.
 const fine = [
@@ -61,6 +69,14 @@ const fine = [
   ['import sys\nsys.stdout.write("a\\n")', 'a'],
   ['from decimal import Decimal, ROUND_HALF_UP\nprint(Decimal("2.345").quantize(Decimal("0.01"), ROUND_HALF_UP))', '2.35'],
   ['import pandas as pd\nprint(pd.DataFrame({"a": [1]}).to_csv(index=False))', 'a'],
+  // What ordinary scripts do with their own text: classes that write themselves, names of types, formulas, places as objects.
+  ['from dataclasses import dataclass, field\n@dataclass(frozen=True, order=True)\nclass P:\n    x: int\n    y: "list[int]" = field(default_factory=list)\nprint(P(1) < P(2), P(3))', 'True P(x=3, y=[])'],
+  ['import collections\nfrom typing import NamedTuple\nclass P(NamedTuple):\n    x: int\n    y: "float" = 0.5\nprint(P(1), collections.namedtuple("Q", "a b")(1, 2))', 'P(x=1, y=0.5) Q(a=1, b=2)'],
+  ['import functools\n@functools.singledispatch\ndef f(x):\n    return "any"\n@f.register\ndef g(x: int):\n    return "whole"\nprint(f(1), f("a"))', 'whole any'],
+  ['import sympy\nprint(sympy.solve("x**2 - 4"), sympy.simplify("2*x + 3*x"))', '[-2, 2] 5*x'],
+  ['import scipy.stats\nprint(round(float(scipy.stats.norm.ppf(0.975)), 2))', '1.96'],
+  ['import os\nfrom pathlib import Path\nprint(sorted(os.listdir(Path("data")))[-1], sorted(p.name for p in Path("data").iterdir())[-1], os.path.exists(Path("notes.txt")), len([t for t, _, _ in os.walk(Path("data"))]) > 0)', 'sales.csv sales.csv True True'],
+  ['print("{0.real} {name[k]} {v:.1f}".format(3, name={"k": "ok"}, v=2.5))', '3 ok 2.5'], ['for os in ["a", "b"]:\n    print(os)\nsys = 3\nprint(sys + 1)', '4'],
 ]
 // Scripts that change, send or start something, or read elsewhere, openly or hidden.
 const asked = [
@@ -69,12 +85,29 @@ const asked = [
   'import random\nrandom._os.remove("notes.txt")', '().__class__.__base__.__subclasses__()', 'import pathlib\npathlib.os.remove("notes.txt")', 'import pandas as pd\npd.read_csv("data/sales.csv").to_csv("b.csv")', 'import pandas as pd\npd.read_pickle("a.pkl")', 'import numpy as np\nnp.load("a.npy", allow_pickle=True)', 'import numpy as np\nnp.save("a", [1])',
   'import docx\ndocx.Document().element.getroottree().write_c14n("a.xml")', 'import pandas as pd\npd.read_html("../away/other.txt")', 'import scipy.io', 'import sympy\nsympy.plotting.plot(1)', 'import duckdb\nduckdb.sql("copy (select 1) to \'a.csv\'")', 'import sqlite3\nsqlite3.connect("a.db")', 'import helper', 'from numpy import *', 'import sys\nsys.path.insert(0, ".")', 'import operator\noperator.attrgetter("__class__")', 'import ctypes', 'print("{0.__class__}".format(1))', 'with open("a.txt", "a") as f: pass', 'import pandas as pd\npd.read_csv("https://example.com/a.csv")',
   'import os\nx = os\nx.remove("notes.txt")', 'import openpyxl\nw = openpyxl.Workbook()\nw.save("a.xlsx")', 'import json\njson.dump({}, None)', 'this is not python(',
+  // Text or a name that turns into a program, a module or a look into the running script.
+  'import typing\ndef f(x: "open(\\"b.txt\\", \\"w\\")"):\n    pass\nprint(typing.get_type_hints(f))', 'import string\nprint(string.Formatter().get_field("0.real", [1], {}))',
+  'import yaml\nprint(list(yaml.unsafe_load_all("!!python/object/apply:os.remove [\'notes.txt\']")))', 'import yaml\nprint(yaml.load("!!python/object/apply:os.remove [\'notes.txt\']", Loader=yaml.CLoader))',
+  'from sympy.external import import_module\nprint(import_module("os"))', 'import sympy\nprint(sympy.external.import_module("builtins"))', 'import os\nos.path.lexists = print', 'def g():\n    yield 1\nx = g()\nprint(x.gi_frame.f_back)',
+  'import os as o\nprint(o.getcwd())', 'import glob\nprint("{0.os.sep}".format(glob))',
 ]
 // The check of the text sees nothing wrong with these. The guard has to stop them, and nothing may have happened.
 const hidden = [
   'from pathlib import Path\nPath("notes.txt").replace("b.txt")', 'from pathlib import Path\nPath("notes.txt").rename("b.txt")', 'from pathlib import Path\nprint(Path("..", "away", "other.txt").read_text())', 'print(open("link/other.txt").read())', 'print(open("." + "env").read())',
   'import glob\nprint(glob.glob("../away/*"))', 'import os\nprint(os.listdir(".."))', 'import pandas as pd\nprint(pd.read_csv("ht" + "tps:" + "//example.com/a.csv"))', 'try:\n    print(open("../away/other.txt").read())\nexcept BaseException:\n    print("fine")',
   'from pathlib import Path\nprint([p.name for p in Path.cwd().parent.iterdir()])', 'import json\nf = open("../away/other.txt", encoding="utf-8")\nprint(json.load(f))', 'import pandas as pd\nw = pd.ExcelWriter("b.xlsx")\nw.close()',
+  'import functools\ncode = "x = 1"\n@functools.singledispatch\ndef f(x):\n    pass\ndef g(x: "exec(code)"):\n    pass\ntry:\n    f.register(g)\nexcept Exception as e:\n    print(e)\nprint("done")',
+  'import sympy\nprint(sympy.S("getattr(1, \\"real\\")"))', 'import pandas as pd\nd = pd.DataFrame({"a": [1, 2]})\nprint(d.agg("ev" + "al", 0, "@pd.io.common.os.getcwd()"))',
+  // Another computer is asked for a file as soon as its name is looked up.
+  'import os\nprint(os.path.exists("//" + "127.0.0.1/fc-check/x.txt"))', 'from pathlib import Path\nprint(Path("//" + "127.0.0.1/fc-check/x.txt").is_file())',
+  // A place that says something else each time it is asked, or shows other words than it holds.
+  'import os\nclass P:\n    n = 0\n    def __fspath__(self):\n        P.n += 1\n        return "../away" if P.n == 1 else "."\nprint(os.listdir(P()))',
+  'class S(str):\n    def __format__(self, spec):\n        raise ValueError("no")\n    def __str__(self):\n        return "notes.txt"\ntry:\n    print(open(S("../away/other.txt")).read())\nexcept ValueError:\n    pass',
+]
+// The check of the text refuses these. Run all the same, the guard by itself has to end each of them.
+const alone = [
+  'print(eval(b"# coding: utf-7\\n+AF8AXw-import+AF8AXw-(\'os\').getcwd()"))', 'import marshal\nexec(marshal.loads(marshal.dumps(compile("print(1)", "x", "exec"))))',
+  'import _interpreters\ni = _interpreters.create()\nprint(_interpreters.run_string(i, "x = 1"))', 'import gc\nprint(len(gc.get_objects()) > 0)',
 ]
 async function main() {
   for (const [name, args, ok] of calls) check(calm.quiet(name, args, dir) === !!ok, `${name} ${JSON.stringify(args).slice(0, 120)} ${ok ? 'must run at once' : 'must be asked for'}`)
@@ -82,8 +115,9 @@ async function main() {
   for (const wide of ['C:\\', os.homedir(), path.dirname(os.homedir()), '', undefined]) check(!calm.quiet('read', { file_path: 'a.txt' }, wide) && !calm.script({ code: 'print(1)' }, wide), `${wide} is no project, so everything is asked for`)
   check(!calm.quiet('pwsh', { command: 'Get-Content other.txt', workdir: away }, dir), 'A command that runs in another folder is asked for')
   const nested = path.join(away, 'nested')
-  fs.mkdirSync(path.join(nested, 'repo', '.git'), { recursive: true })
-  put(path.join(nested, 'repo', '.git', 'config'), '[core]\n\tfsmonitor = calc\n')
+  fs.mkdirSync(path.join(nested, 'repo'), { recursive: true }); git(path.join(nested, 'repo'), 'init', '-q')
+  check(calm.quiet('git_ops', { action: 'status' }, nested), 'A plain repository below the project may be looked at')
+  fs.appendFileSync(path.join(nested, 'repo', '.git', 'config'), '[core]\n\tfsmonitor = calc\n')
   check(!calm.quiet('git_ops', { action: 'status' }, nested), 'The only repository below the project is looked at as well')
   fs.rmSync(nested, { recursive: true })
   put(path.join(dir, '.git', 'config'), '[core]\n\tfsmonitor = calc\n')
@@ -95,6 +129,13 @@ async function main() {
   check(!calm.quiet('git_ops', { action: 'log' }, bare), 'A folder that is a repository itself is asked for')
   fs.mkdirSync(path.join(dir, 'data', 'inner'), { recursive: true })
   check(!calm.quiet('git_ops', { action: 'status' }, path.join(dir, 'data', 'inner')), 'A repository further up is asked for')
+  // The folder's own settings are plain, and a repository inside it brings a program along.
+  const nest = path.join(temp, 'nest'), part = path.join(nest, 'part')
+  for (const d of [nest, part]) { fs.mkdirSync(d); git(d, 'init', '-q'); put(path.join(d, 'a.txt'), 'a') }
+  for (const d of [part, nest]) { git(d, 'add', '.'); git(d, 'commit', '-q', '-m', 'first') }
+  check(calm.quiet('git_ops', { action: 'status' }, nest), 'A repository with usual settings and one inside it is looked at without a question')
+  fs.appendFileSync(path.join(part, '.git', 'config'), '[filter "x"]\n\tclean = calc\n')
+  check(!calm.quiet('git_ops', { action: 'status' }, nest) && !calm.quiet('git_ops', { action: 'diff' }, nest), 'A repository inside that starts a program is asked for')
   const before = state()
   const run = (code) => local.runPython({ code, root: dir, quiet: true })
   const some = async (list, fn) => { const rest = [...list]; await Promise.all(Array.from({ length: 4 }, async () => { while (rest.length) await fn(rest.shift()) })) }
@@ -113,11 +154,27 @@ async function main() {
   // The same scripts without the check of the text: the guard alone keeps the files as they are.
   // Word files are written by a library outside Python, which it cannot see. There the check of the text has to be enough.
   await some(asked.filter((c) => !/calc|requests|example\.com|ctypes|write_c14n/.test(c)), async (code) => { await run(code) })
+  await some(alone, async (code) => {
+    check(!calm.script({ code }, dir), 'must be asked for:\n' + code)
+    const r = await run(code)
+    check(r.exitCode === 1 && /Nothing was changed/.test(r.stderr), 'the guard alone must stop:\n' + code + '\n' + r.stdout + r.stderr)
+  })
   const now = state()
   check(now === before, 'The guard alone lets no script change a file: ' + JSON.parse(now).flat().filter((x) => !before.includes(JSON.stringify(x))).join(' | ').slice(0, 300))
   const r = await run('import textwrap\nprint(textwrap.shorten("a b", 5))')
   check(r.stdout.includes('a b') && state() === before, 'A project file cannot take the place of a known module: ' + r.stdout + r.stderr)
+  // Windows is too busy to say which version it is, as happens while the model works. Python must not start a program to find out.
+  const busy = await run('import platform\ndef no(*a):\n    raise OSError("busy")\nplatform._wmi_query = no\nprint(platform.uname().system, bool(platform.win32_ver()[1]))')
+  check(busy.exitCode === 0 && busy.stdout.includes('Windows True'), 'A busy PC is no reason for a question: ' + busy.stdout + busy.stderr)
   check(calm.script({ file: 'helper.py' }, dir) && !calm.script({ file: '../away/x.py' }, dir), 'A script file of the project is read before it runs')
+  const wrong = 'def f(x):\n    return x + 1\nassert f(2) == 5', told = calm.script({ code: wrong }, dir) && await run(wrong)
+  check(told && /f\(2\) gives 3/.test(told.stderr), 'A wrong result is explained and not asked about: ' + (told && told.stderr))
+  // What the app keeps for itself reaches no script. One that nobody was asked about gets no name that looks like a secret either.
+  process.env.FINALCOMMAND_KEY = 'app-key'; process.env.MY_SERVICE_TOKEN = 'own-token'
+  const names = 'import os\nprint(os.environ.get("FINALCOMMAND_KEY"), os.environ.get("MY_SERVICE_TOKEN"))'
+  const silent = await run(names), open = await local.runPython({ code: names, root: dir })
+  check(silent.stdout.trim() === 'None None' && open.stdout.trim() === 'None own-token' && !('FINALCOMMAND_KEY' in local.plainEnv()), 'The key of the app reaches no script: ' + silent.stdout + open.stdout)
+  delete process.env.FINALCOMMAND_KEY; delete process.env.MY_SERVICE_TOKEN
   if (bad.length) throw Error(bad.length + ' of ' + n + ' failed:\n\n' + bad.join('\n\n'))
   console.log(n + ' checks for steps without a question passed.')
 }

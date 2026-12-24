@@ -2,6 +2,7 @@ const {
   app,
   BrowserWindow,
   WebContentsView,
+  session,
   ipcMain,
   shell,
   dialog,
@@ -9,7 +10,6 @@ const {
   Notification,
   powerMonitor,
   clipboard,
-  session,
 } = require('electron')
 const fs = require('node:fs'),
   path = require('node:path')
@@ -509,11 +509,10 @@ if (!app.requestSingleInstanceLock()) {
     wc.session.setPermissionRequestHandler((_w, _p, cb) => cb(false))
     wc.session.setPermissionCheckHandler(() => false)
     // A picture in an answer or a script in a previewed file would tell its sender that somebody looks at it, so nothing but the chat itself is reached.
-    const { host } = new URL(url)
-    wc.session.webRequest.onBeforeRequest((d, done) => done({ cancel: /^(?:https?|wss?):/i.test(d.url) && new URL(d.url).host !== host }))
+    require('./browser.cjs').ownOnly(wc.session, origin)
     // WebRTC of such a script passes that filter. It gets no UDP, and its TCP ends at an address where nothing answers.
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
-    void wc.session.setProxy({ proxyRules: 'http://127.0.0.1:9', proxyBypassRules: '<-loopback>;' + host })
+    void wc.session.setProxy({ proxyRules: 'http://127.0.0.1:9', proxyBypassRules: '<-loopback>;' + new URL(url).host })
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', (ev, target) => {
       if (new URL(target).origin !== origin) ev.preventDefault()
@@ -692,6 +691,9 @@ if (!app.requestSingleInstanceLock()) {
       apps = new (require('./live-app.cjs').Apps)({
         taken: () => [origin, bridge?.port && 'http://127.0.0.1:' + bridge.port].filter(Boolean).map((u) => Number(new URL(u).port)),
         changed: (a) => { for (const t of side.browser.tabs) if (apps.at(t.url) === a) t.view.webContents.reload() },
+        // One list for each computer, as the browser keeps its things for each computer.
+        kept: () => (bridge.device.temporary ? '' : path.join(data, 'ports-' + bridge.device.id + '.json')),
+        handed: (port) => side.browser.forget(session.fromPartition('persist:browser-' + bridge.device.id), port),
       })
       const useAccount = () => {
         if (!options.github) { options.github = true; save() }
@@ -1328,12 +1330,12 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle('fc-delete-chat', async (e, q) => {
         if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame || new URL(e.sender.getURL()).origin !== origin || !bridge?.removed)
           throw Error('This is not ready yet. Please try again.')
-        const { ID } = require('./remove-chat.cjs'), removed = bridge.removed
+        const { ID, words } = require('./remove-chat.cjs'), removed = bridge.removed
         if (q === 'list') return removed.list()
         if (!ID.test(q?.id || '')) throw Error('Unknown chat')
         if (!q.closed) {
           const title = String(q.title || '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'this chat'
-          const yes = await hub.confirm('Delete “' + title + '”?', 'The chat cannot be brought back. Files it made stay in your project. Files you added to it and earlier backups are kept. Temporary copies of long texts go within 30 days, and what the model stored for speed when it next starts.', 'Delete')
+          const yes = await hub.confirm('Delete “' + title + '”?', words((await require('./recovery.cjs').info(data).catch(() => ({}))).last), 'Delete')
           if (yes) removed.asked.add(q.id)
           return yes
         }

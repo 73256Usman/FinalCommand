@@ -13,6 +13,17 @@ async function main() {
   assert.deepEqual((await get(s.url)).slice(0, 2), [200, '<h1>One</h1>']); assert.match((await get(s.url + 'a%20b.css'))[2], /text\/css/)
   for (const bad of ['.env', '%2e%2e/outside.txt', '..%5coutside.txt', 'none.js']) assert.equal((await get(s.url + bad))[0], 404, bad)
   assert.equal((await get(s.url, { host: 'evil.example' }))[0], 403)
+  // Windows opens a file under two more names: a short one of six letters, and a hidden second part that says where
+  // a download came from. A page gets a file by its real name only.
+  put('site/passwords and logins.txt', 'x'); put('site/really~1.txt', 'own name')
+  try { fs.writeFileSync(at('site/index.html') + ':Zone.Identifier', 'ReferrerUrl=https://mail.example/inbox') } catch {}
+  for (const bad of ['PASSWO~1.TXT', 'passwo~1.txt', 'index.html:Zone.Identifier', 'index.html::$DATA']) assert.equal((await get(s.url + bad))[0], 404, bad)
+  assert.deepEqual((await get(s.url + 'really~1.txt')).slice(0, 2), [200, 'own name']); assert.equal((await get(s.url + 'Passwords%20and%20LOGINS.txt'))[0], 200)
+  // A player asks for parts of a file. A part that is not there, and an address that cannot be read, get a plain answer.
+  put('site/ten.txt', '0123456789')
+  for (const [part, gives] of [['bytes=2-5', '2345'], ['bytes=-3', '789'], ['bytes=7-', '789'], ['bytes=7-99', '789'], ['bytes=-99', '0123456789']]) assert.deepEqual((await get(s.url + 'ten.txt', { range: part })).slice(0, 2), [206, gives], part)
+  for (const beyond of ['bytes=10-', 'bytes=100-200', 'bytes=5-2', 'bytes=-0', 'bytes=99999999999999999999-']) assert.equal((await get(s.url + 'ten.txt', { range: beyond }))[0], 416, beyond)
+  assert.deepEqual((await get(s.url + 'none.js?x=%E0%A4%A')).slice(0, 2), [404, 'Not found: /none.js'])
   put('site/index.html', '<h1>Two</h1>'); await new Promise((r) => setTimeout(r, 200)); await apps.settled(s.url); assert.match((await get(s.url))[1], /Two/); assert.ok(loads.includes('site'))
   pass('a folder with a page is served to this PC only, and a change is loaded again')
 
@@ -111,6 +122,22 @@ async function main() {
   const crowd = Array.from({ length: 12 }, () => new Apps()), urls = await Promise.all(crowd.map((x) => x.page(todo, desk)))
   assert.equal(new Set(urls).size, 12); assert.ok(!taken || !urls.some((u) => new URL(u).port === '4310')); crowd.forEach((x) => x.close()); six.close()
   pass('a file of this PC opens in the browser, a missing one is named, and no program of its folder is started')
+
+  // What a page keeps in the browser belongs to its address. So each folder keeps the address it had, also after a restart
+  // and in another order, and no other folder is given it.
+  const list = at('ports.json'), gone = [], again = () => new Apps({ first: first + 150, kept: () => list, handed: async (port) => { gone.push(port) } })
+  put('keep/a/index.html', 'a'); put('keep/b/index.html', 'b')
+  let k = again(); const a1 = await k.start({ folder: at('keep/a') }); await k.stop(a1); const b1 = await k.start({ folder: at('keep/b') }); k.close()
+  assert.notEqual(b1.port, a1.port); assert.deepEqual(gone, [a1.port, b1.port])
+  k = again(); gone.length = 0; const b2 = await k.start({ folder: at('keep/b') }), a2 = await k.start({ folder: at('keep/a') }); k.close()
+  assert.deepEqual([a2.port, b2.port, gone], [a1.port, b1.port, []])
+  // A port that does go to another folder is told first: here the person asks for it by number.
+  k = again(); const b3 = await k.start({ folder: at('keep/b'), port: a1.port }); k.close(); assert.deepEqual([b3.port, gone], [a1.port, [a1.port]])
+  // Without a file the list still holds while the app runs, so that a start after a change clears nothing.
+  gone.length = 0; k = new Apps({ first: first + 170, handed: async (port) => { gone.push(port) } }); const m1 = await k.start({ folder: at('keep/a') }); await k.stop(m1)
+  assert.deepEqual([(await k.start({ folder: at('keep/a') })).port, gone], [m1.port, [m1.port]]); k.close()
+  assert.equal((await get(s.url + 'a%20b.css', { 'service-worker': 'script' }))[0], 403)
+  pass('each folder keeps its own address, a port that changes hands is cleared first, and a plain site gets no service worker')
 
   await apps.stop(at('py')); await assert.rejects(get(p.url)); const left = [...apps.all.values()].filter((a) => a.port).map((a) => a.url); apps.close()
   for (const u of left) await assert.rejects(get(u)); assert.equal(apps.all.size, 0)

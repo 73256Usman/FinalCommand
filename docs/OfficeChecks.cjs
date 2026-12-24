@@ -35,7 +35,7 @@ async function main() {
 
   // The sender of a reported mail would learn from a fetched picture that somebody looks at it.
   fs.mkdirSync(path.join(home, 'mail'))
-  const asked = [], web = require('node:http').createServer((q, r) => { asked.push(q.url); r.writeHead(200, { 'content-type': 'image/png' }); r.end(fs.readFileSync(path.join(home, 'out/pics/chart.png'))) }).listen(0, '127.0.0.1')
+  { const asked = [], web = require('node:http').createServer((q, r) => { asked.push(q.url); r.writeHead(200, { 'content-type': 'image/png' }); r.end(fs.readFileSync(path.join(home, 'out/pics/chart.png'))) }).listen(0, '127.0.0.1')
   await new Promise((ok) => web.once('listening', ok))
   const far = 'http://127.0.0.1:' + web.address().port + '/open.png?case=4711:2'
   try {
@@ -45,7 +45,7 @@ async function main() {
       const r = await pro.docAnalytics({ action: 'convert_doc', file: 'mail/' + file, outputPath: 'mail/case.' + to }, home)
       assert.deepEqual([asked, r.pictures, r.missingPictures], [[], 1, [far]], file + ' ' + JSON.stringify(r)); assert.match(r.note, /from websites are never fetched[^]*Save them in the project/)
     }
-    const both = await pro.docAnalytics({ action: 'convert_doc', files: ['mail/case.md', 'mail/more.md'], outputPath: 'mail/both.docx' }, home); assert.ok(both.converted, JSON.stringify(both)); assert.deepEqual([both.pictures, both.missingPictures], [2, [far, far]]); assert.match(both.note, /from websites are never fetched/)
+    const both = await pro.docAnalytics({ action: 'convert_doc', files: ['mail/case.md', 'mail/more.md'], outputPath: 'mail/both.docx' }, home); assert.ok(both.converted, JSON.stringify(both)); assert.deepEqual([both.pictures, both.missingPictures], [2, [far]]); assert.match(both.note, /from websites are never fetched/)
     const one = await pro.docAnalytics({ action: 'convert_doc', files: ['mail/case.md', 'mail/more.md'], outputPath: 'mail/both.pdf' }, home); assert.match(one.note, /from websites are never fetched/)
     py('import pathlib,fc_pro,fc_office as o\no._browser=lambda:None\nfor f in ("case.md","styled.html"): assert o.convert(pathlib.Path("mail")/f,pathlib.Path("mail/simple.pdf"),fc_pro.PANDOC_EXE)["engine"]=="fpdf2"')
     // An odd tag reaches the simple way as it is, and that has to refuse the address itself, a public one too.
@@ -57,7 +57,31 @@ async function main() {
     execFileSync(python, ['-I', path.resolve(__dirname, '../runtime/python/fc_files.py'), 'pandoc', 'case.md', '-o', 'own.docx'], { cwd: path.join(home, 'mail'), stdio: 'ignore' })
     assert.ok(fs.existsSync(path.join(home, 'mail/own.docx'))); assert.deepEqual(asked, [])
   } finally { web.close(); web.closeAllConnections() }
-  pass('a Word or PDF file is made without fetching a picture from a website')
+  pass('a Word or PDF file is made without fetching a picture from a website') }
+  // A document can name any address and any other file of the PC. Converting it fetches neither.
+  { const asked = [], listener = require('node:http').createServer((q, r) => { asked.push(q.url); r.writeHead(404).end() })
+  await new Promise((go) => listener.listen(0, '127.0.0.1', go))
+  const far = fs.realpathSync.native(fs.mkdtempSync(path.join(path.dirname(home), 'fc-office-far-'))), there = far.replaceAll('\\', '/')
+  fs.writeFileSync(path.join(far, 'private.txt'), 'FAR-MARK-551 a line from another folder\n'); fs.copyFileSync(path.join(home, 'out/pics/chart.png'), path.join(far, 'scan.png'))
+  fs.mkdirSync(path.join(home, 'pull')) // In a folder of its own: the picture lies one folder up and beside, inside the project.
+  const logo = 'http://127.0.0.1:' + listener.address().port + '/logo.png?words=from-the-document'
+  fs.writeFileSync(path.join(home, 'pull/pull.md'), '# Pull\n\n![logo](' + logo + ')\n\n![own](../out/pics/chart.png)\n\n<img src="../out/pics/chart.png" width="200">\n\n![scan](' + there + '/scan.png)\n')
+  fs.writeFileSync(path.join(home, 'pull/pull.rst'), 'Pull\n====\n\n.. include:: ' + there + '/private.txt\n\nown words\n')
+  fs.writeFileSync(path.join(home, 'pull/pull.html'), '<h1>Pull</h1><p>own words</p><img src="' + logo + '"><img src="../out/pics/chart.png">')
+  const pulled = {}
+  for (const [from, to] of [['pull.md', 'pull.docx'], ['pull.md', 'pull.pdf'], ['pull.md', 'pulled.html'], ['pull.rst', 'rst.docx'], ['pull.html', 'html.docx']]) pulled[to] = await pro.docAnalytics({ action: 'convert_doc', file: 'pull/' + from, outputPath: 'pull/' + to }, home)
+  const joined = await pro.docAnalytics({ action: 'convert_doc', files: ['pull/pull.md', 'out/lost.md'], outputPath: 'pull/joined.docx' }, home)
+  await new Promise((go) => listener.close(go))
+  assert.deepEqual(asked, [], 'A document made the PC ask another address: ' + JSON.stringify(pulled))
+  assert.equal(pulled['pull.docx'].pictures, 1, JSON.stringify(pulled['pull.docx'])); assert.deepEqual(pulled['pull.docx'].missingPictures, [logo, there + '/scan.png']); assert.match(pulled['pull.docx'].note, /not in the file.*never fetched.*Save them in the project.*has to lie in the folder/)
+  assert.ok(pulled['pull.pdf'].pictures >= 1, JSON.stringify(pulled['pull.pdf']))
+  assert.equal(fs.readFileSync(path.join(home, 'pull/pulled.html'), 'utf8').split('data:image/png;base64').length - 1, 2, 'the picture beside the source arrives, also where the source names it as a tag')
+  const rst = await docs.text(path.join(home, 'pull/rst.docx'))
+  assert.match(rst, /own words/); assert.doesNotMatch(rst, /FAR-MARK-551/); assert.deepEqual(pulled['rst.docx'].notIncluded, [there + '/private.txt'], JSON.stringify(pulled['rst.docx'])); assert.match(pulled['rst.docx'].note, /not read/)
+  assert.equal(pulled['html.docx'].pictures, 1, JSON.stringify(pulled['html.docx'])); assert.deepEqual(pulled['html.docx'].missingPictures, [logo])
+  assert.equal(joined.pictures, 1, JSON.stringify(joined)); assert.deepEqual(joined.missingPictures, [logo, there + '/scan.png', 'nowhere.png'])
+  fs.rmSync(far, { recursive: true, force: true })
+  pass('converting a document fetches no address and no other file of the PC, and says what is missing') }
 
   // Without a browser on the PC the simpler way has to work as well.
   py('import pathlib,fc_pro,fc_office as o\no._browser=lambda:None\nr=o.convert(pathlib.Path("out/report.md"),pathlib.Path("out/simple.pdf"),fc_pro.PANDOC_EXE)\nassert r["engine"]=="fpdf2" and r["pictures"]==1, r')
