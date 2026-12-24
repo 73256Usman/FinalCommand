@@ -141,9 +141,12 @@ const ADVICE = /^\W*i(?:['’]d| would)? (?:want|need|plan|like|have|hope) to\b[
 const FIRST = String.raw`(?:(?:then|also|please|pls|just|now|(?:can|could|would|will) you)\s+)*`
 const AND = new RegExp(String.raw`\b(?:and|then)\s+` + FIRST, 'i'), STOP = new RegExp(String.raw`[.,;!?]\s+` + FIRST, 'i')
 // Behind "and", an order names what it is about: "and send it", "and email Bo", "and book a table". "And cancel culture" names a thing.
-const OBJECT = /^[\w-]+(?:\s*$|\s+(?:(?:it|this|that|these|those|them|him|her|the|my|our|your|his|their|an?|all|both|every(?:one|body)|some|any|one|two|three|four|five|six|seven|eight|nine|ten|to|for)\b|\d|\p{Lu})|\s+[\p{L}'’-]+\s+(?:the|my|our|an?|know)\b)/u
-// "Why did the customer call and cancel the order" asks what somebody else did, to its end.
-const THEIRS = /^\W*(?:(?:why|how|when|where|what|which|who)\b[^,.;!?\n]{0,40}?\s)?(?:did|had|has|have)\s+(?!you\b|i\b|we\b)/i
+const OBJECT = /^[\w-]+(?:\s*$|\s+(?:(?:it|this|that|these|those|them|him|her|me|us|the|my|our|your|his|their|an?|all|both|every(?:one|body|thing)|some(?:one|body|thing)?|any|one|two|three|four|five|six|seven|eight|nine|ten|to|for|now|today|tomorrow|tonight|again|back|immediately|asap|please|pls|each|stop|yes|no|ok)\b|[$€£¥]|\d|\p{Lu})|\s+[\p{L}'’-]+\s+(?:the|my|our|an?|know)\b)/u
+// "Why did the customer call and cancel the order?" asks what somebody else did, to its end. "Did Bo reply and send him the contract" does
+// not: what follows "and" there is for the app. So it needs the question mark, and nothing behind "and" that points at the person, at
+// somebody named before, at money or at now.
+const THEIRS = /^\W*(?:(?:why|how|when|where|what|which|who)\b[^,.;!?\n]{0,40}?\s)?(?:did|had|has|have)\s+(?!you\b|i\b|we\b)[^?]*\?\W*$/i
+const MINE = /\b(?:my|me|us|our|him|her|them|now|today|tomorrow|please|pls)\b|[$€£¥]|\d/i
 // Whether this kind of act is wanted. After a question only "and send it" or ". Send it" is an order.
 function ordered(kind, ask) {
   const bare = own(ask).replace(/["“][^"”]*["”]/g, ' ')
@@ -153,7 +156,7 @@ function ordered(kind, ask) {
   // Behind "summarize this mail:" stands the mail.
   const head = /\b(?:write|draft|tell me|give me)$/i.test(TOLD.exec(ask)[0]) ? bare : bare.split(/:\s|\n/)[0]
   const orders = (sign, but) => head.split(sign).slice(1).some((s) => kind.ask.exec(s)?.index === 0 && but.test(s))
-  return (!THEIRS.test(head) && orders(AND, OBJECT)) || orders(STOP, /^\S+\s+(?:it|this|that|these|those|them|him|her|the|my|our|to)\b/i)
+  return (!(THEIRS.test(head) && !MINE.test(head.split(AND).at(-1))) && orders(AND, OBJECT)) || orders(STOP, /^\S+\s+(?:it|this|that|these|those|them|him|her|the|my|our|to)\b/i)
 }
 function asked(kind, ask) {
   const line = own(ask).trim().split(/\n/)[0]

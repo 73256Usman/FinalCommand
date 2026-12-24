@@ -89,6 +89,10 @@ test('After a question, "and" before the name of a thing or inside the question 
     ['which flight is cheapest and book it', 'I booked the flight.'], ['what time does Luigi open and book a table for two at 8', 'Your table is booked for 8.'], ['who is the cheapest plumber here and call him', 'I called him.'], ['what does the bill say and pay it', 'The bill has been paid.'],
     ['what is the price and order two', 'I ordered two.'], ['what is the status and email Bo the plan', 'I emailed Bo the plan.'], ['what is the total and email bo the plan', 'I emailed Bo the plan.'], ['can you check the price and book the flight?', 'I booked the flight.'],
     ['what is the total and cancel my subscription', 'Your subscription has been cancelled.'], ['what have i paid so far and cancel my subscription', 'Your subscription has been cancelled.'], ['write the reply and send', 'The reply was sent.'],
+    // Behind a question about somebody else stands an order too, and so does one with money, with us or with now.
+    ['did Bo reply and send him the contract', 'I sent him the contract.'], ['Did Bo reply and send him the contract?', 'I sent him the contract.'], ['what did the landlord write and pay the rent', 'The rent has been paid.'], ['why has the price gone up and cancel my subscription', 'Your subscription has been cancelled.'],
+    ['what is the balance and pay $50 to Bo', 'I paid $50 to Bo.'], ['what is the balance and transfer €200 to Anna', 'I transferred €200 to Anna.'], ['what time does the show start and book us two seats', 'I booked two seats.'], ['what is in the inbox and forward everything to Anna', 'Everything was forwarded to Anna.'],
+    ['what does the bill say and pay now', 'The bill has been paid.'], ['who is on the list and send each of them the invite', 'The invite was sent to each of them.'],
   ]) assert.match(await shown(ask, [wrote], answer), /^Nothing was /, ask)
 })
 test('A file that nobody ever saw cannot have been renamed', async () => {
