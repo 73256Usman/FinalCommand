@@ -22,8 +22,21 @@ const ABOUT = /\b(?:(?:un)?safe|phish\w*|scam\w*|spam|fake|fraud\w*|legit\w*|gen
 // The same in the words of a worried person or of an alert, and in a few other languages.
 const FEARED = /\b(?:(?:can|may) (?:i|we) (?:click|(?:open|visit)(?=\s*(?:$|[?.,]|it\b|th(?:is|at|e) (?:link|url|page|site)\b)))|(?:do not|don['’]?t|never|without) go(?:ing)? to|risky|sketchy|dodgy|shady|(?:weird|strange|odd) (?:link|url|address|site|website)|(?:is|are) (?:this|that|the) (?:link|url|address|site|page)\s+(?:ok(?:ay)?|good|fine|bad|clean)|is\s+real|some(?:one|body) sent|(?:was|came|got)\s+(?:in|by) (?:an? |the )?(?:e-?mail|mail|sms)|(?:enter|typ|gave|giv|submitt?)\w* (?:my|his|her|their) (?:password|credentials|login)|ask(?:s|ed|ing)? (?:\w+ )?for (?:my|his|her|their|our) (?:password|pin|card|bank)\w*|virustotal|c2|beacon\w*|attackers?|infected|compromised|suspected|defang\w*|(?:was|were|been|filter) (?:reported|flagged|blocked|quarantined)|incidents?|inc-?\d+|event ?id|(?:by|from|image:) \S+\.exe|gefährlich\w*|verdächtig\w*|betrug|nicht (?:öffnen|(?:an)?klicken)|peligros[oa]|sospechos[oa]|es segur[oa]|estafa|dangereu(?:x|se)|arnaque)\b/i
 // A line of a log, a command that loads it, or somebody else who was there already.
-const LOGGED = /\b(?:GET|POST|HEAD|CONNECT|iwr|irm|mshta) ['"]?https?:|(?<!\b(?:[Ii]|[Ww]e|[Yy]ou)(?:['’]ve)? (?:\w+ )?)\b(?:visited|clicked(?: on)?|contacted|connected to):? https?:/
-const evidence = (ask) => ABOUT.test(around(ask)) || FEARED.test(around(ask)) || LOGGED.test(ask)
+const LOGGED = /\b(?:GET|POST|HEAD|CONNECT|iwr|irm|mshta) ['"]?https?:|(?<!\b(?:[Ii]|[Ww]e|[Yy]ou)(?:['’]ve)? (?:\w+ )?)\b(?:visited|opened|accessed|requested|clicked(?: on)?|contacted|connected to):? https?:/
+// The person's own page. What sounds like doubt about it is a fault to look at.
+const OWN = /(?<![\p{L}\p{N}])(?:my|our|mein\p{L}*|unser\p{L}*) (?:[\p{L}-]+ )?(?:site|web ?site|page|app|shop|form|blog|store|seite|webseite|laden)(?![\p{L}])/iu
+// A person who is unsure, a message that was passed on, a lure that speaks to its reader, and the shape of a log line. German too.
+const UNSURE = new RegExp([
+  String.raw`\b(?:worr(?:y|ied|ying)|concerned|afraid|scared|nervous|wary|unsure|not sure|doubts?|doubtful)(?: \w+){0,2}? (?:about|of|by|regarding|if|whether)\b|\b(?:fishy|phony|bogus|spoof\w*|imperson\w*|hoax|hack(?:ed|ers?|ing)?|trojan\w*|ransomware|spyware|looks? (?:off|odd|fishy|suspect|sus))\b`,
+  String.raw`\bis (?:this|that|it) (?:really |actually |truly )?(?:from|by)\b|\b(?:really|actually|truly) (?:from|by|sent|real|legit\w*|official)\b|\b(?:did|does|would) (?:\S+ ){1,3}send (?:me |us )?(?:this|that|it)\b|\b(?:the|an?) (?:official|real|actual|right|true) (?:site|website|page|link|address|url|sender|domain)\b`,
+  String.raw`\b(?:texted|forwarded|messaged|whats ?app|telegram|messenger|voicemail|text message)\b|\b(?:dear|valued) (?:customer|client|user|member|sir|madam)\b|\b(?:click|tap) (?:here|below)\b|\b(?:final|last|urgent) (?:notice|warning|reminder)\b|\bcongratulations\b|\byou(?:['’]ve| have)? (?:won|been (?:selected|chosen))\b`,
+  String.raw`(?<![\p{L}\p{N}])(?:your|ihr|ihre[mnrs]?|dein|deine[mnrs]?)\s+(?:[\p{L}-]+\s+){0,2}(?:accounts?|konto|kundenkonto|parcel|package|shipment|delivery|paket|sendung|lieferung|payments?|zahlung|passwor[dt]|kennwort|mailbox|inbox|postfach|subscription|membership|abo|abonnement|mitgliedschaft|invoice|rechnung|bestellung|card|karte|kreditkarte|bank\w*|refund|erstattung|rückerstattung|prize|gewinn|identity|identität|daten|details|access|zugang|zugriff|device|gerät|computer|login|anmeldung|sicherheit|security)(?![\p{L}\p{N}])`,
+  String.raw`\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:src|dst|url|uri|action|user|host|referr?er)=\S|\b(?:proxy|firewall|siem|edr|ids|ips|waf|dns|soc|defender|antivirus|virenscanner|web ?filter)\b[^.?!\n]{0,30}\b(?:lines?|entry|entries|events?|rules?|hits?|records?|quer(?:y|ies)|logs?|saw|allow\w*|den(?:y|ied)|drop\w*|reject\w*|permit\w*|detect\w*|flag\w*|quarantin\w*|zeilen?|eintr[aä]g\w*|meldung\w*|erlaubt|blockiert|geblockt|gesperrt)\b|\b(?:log ?lines?|log entr(?:y|ies)|logzeilen?|log-?eintr[aä]g\w*|traffic to|verbindung(?:en)? (?:zu|nach))\b`,
+  String.raw`(?<![\p{L}\p{N}])(?:sorgen|unsicher (?:ob|wegen|bei|über)|misstrau\p{L}*|komisch\p{L}*|seltsam\p{L}*|merkwürdig\p{L}*|dubios\p{L}*|unseriös\p{L}*|seriös\p{L}*|echt(?=\s*(?:\?|$|oder|von|vom))|gefälscht\p{L}*|fälschung|vertrau\p{L}*|gehackt|trojaner|schadsoftware|schädlich\p{L}*|abzocke|betrüg\p{L}*|draufklicken|anklicken|sms|(?:wirklich|tatsächlich) (?:von|vom)|sehr geehrte[rs]?|hier klicken|(?:letzte|dringende) (?:mahnung|warnung|erinnerung)|herzlichen glückwunsch|sie haben (?:\p{L}+ )?gewonnen|(?:kann|darf|soll|sollte) (?:ich|man)\b[^.?!\n]{0,30}(?<![\p{L}])(?:öffnen|klicken|aufmachen|trauen|antworten)|(?:e-?mail|mail|nachricht)\b[^.?!\n]{0,30}\b(?:bekommen|erhalten|gekriegt))(?![\p{L}\p{N}])`,
+].join('|'), 'iu')
+// Somebody else was there, in German: "Ben hat ... aufgerufen". "Ich habe" is the person's own visit.
+const SEEN = /(?<![\p{L}])hat\b[^.?!\n]{0,40}https?:\/\/\S+[^.?!\n]{0,40}(?<![\p{L}])(?:geöffnet|besucht|aufgerufen|angeklickt|geklickt)(?![\p{L}])/iu
+const evidence = (ask) => { const rest = around(ask); return ABOUT.test(rest) || FEARED.test(rest) || (UNSURE.test(rest) && !OWN.test(rest)) || SEEN.test(ask) || LOGGED.test(ask) }
 const distant = (u) => !/^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)
 const asked = (u, ask) => distant(u) && evidence(ask)
 const doubt = (ask) => links(ask).some(distant) && evidence(ask)
@@ -40,13 +53,26 @@ const around = (ask) => String(ask).replace(LINK, ' ')
 const touches = (ask) => TOUCH.test(around(ask)) && !OTHER.test(around(ask))
 const browser = (u, ask) => !DATA.test(u.pathname) && (touches(ask) || (local(u) && !OTHER.test(around(ask))))
 
+// A sign that the page itself is wanted: a word in front of the address that makes it the place to read or to act, the person's
+// own page, a plain question beside it, or nothing but the address. No list knows every worried wording, so without such a sign
+// the app opens nothing by itself and the model decides.
+const SPOT = '\u0001'
+const INTO = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:on|at|from|of|to|open|read|visit|get|summari[sz]e|translate|follow (?:this|the|that) link|look at|go to|auf|von|bei|unter|öffne|lies|besuche|fasse|übersetze|zeige?)\s+${SPOT}`, 'iu')
+const CONTENT = /(?<![\p{L}])(?:summar\w*|tl;?dr|what does (?:it|this|that) say|what(?:['’]s| is) (?:it|this|that) about|zusammenfass\w*|was steht|worum geht)(?![\p{L}])/iu
+const ITSELF = /(?<![\p{L}])(?:this|that|it|these|those|link|url|address|domain|site|website|page|sender|message|dies\p{L}*|das(?!\s+\p{Lu})|dem|es|seite|adresse|absender|nachricht)(?![\p{L}])/iu
+const SUBJECT = new RegExp(String.raw`^(?:is|are|does|do|can|could|would|should|was|did|has|ist|sind|kann|hat|war|wird)\s+${SPOT}`, 'i')
+const QUESTION = /\?\s*$|^(?:who|what|when|where|which|how|is|are|can|does|do|wer|was|wann|wo|welche\p{L}*|wie|ist|sind|kann|gibt)(?![\p{L}])/iu
+function wished(ask) {
+  const marked = String(ask).replace(LINK, ` ${SPOT} `), rest = marked.replaceAll(SPOT, ' ').trim()
+  return !rest || INTO.test(marked) || OWN.test(rest) || CONTENT.test(rest) || (QUESTION.test(rest) && !ITSELF.test(rest) && !SUBJECT.test(marked.trim()))
+}
 // The one page that a request is about. Opening it needs no thought, so the app does it at once.
 function start(ask, tools, known = '') {
   if (ask.length > 2000 || OTHER.test(around(ask))) return null
   const all = links(ask)
   if (all.length !== 1 || DATA.test(all[0].pathname) || known.includes(all[0].host)) return null
   const u = all[0]
-  if (asked(u, ask)) return null
+  if (asked(u, ask) || (distant(u) && !wished(ask))) return null
   if (browser(u, ask) && tools.has('web_browser')) return { tool: 'web_browser', input: FAULT.test(around(ask)) && !ERRAND.test(around(ask)) && (local(u) || /\b(?:my|our) (?:\w+ )?(?:site|web ?site|page|app|shop|form)\b/i.test(ask)) ? { action: 'check', url: u.href } : { action: 'open', url: u.href, ...(WHOLE.test(around(ask)) && { all: true }) } }
   return tools.has('web_fetch') && !local(u) ? { tool: 'web_fetch', input: { url: u.href } } : null
 }

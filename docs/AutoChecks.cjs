@@ -85,6 +85,15 @@ async function main() {
     check(call(name, args, 'auto-files', { host: 'other' }).gate.kind === 'ask', 'On another computer it is asked for: ' + label(name, args))
   }
   for (const [name, args] of asks) check(call(name, args).gate.kind === 'ask', 'Auto must ask: ' + label(name, args))
+  // A request that calls an address into question opens no page of that site without a yes, whoever found the page.
+  const feared = { id: 'auto-feared', header: session.header }, opens = (url) => auto.fine('research_web', { action: 'fetch_url', url }, dir, feared.id), doubted = 'https://halden.example/login?u=anna'
+  auto.remember(feared.id, { results: [{ url: 'https://www.halden.example/' }, { url: 'https://known.example.net/halden' }] })
+  for (const ask of ['Do not open it! Is this link dangerous? ' + doubted, 'Nicht öffnen! Ist das Phishing? ' + doubted, 'is halden.example/login?u=anna safe?', 'what does this proxy line mean: 10.2.0.5 allowed ' + doubted, 'Your parcel is waiting. Pay the fee here: ' + doubted]) {
+    wish.save(home, feared.id, ask)
+    check(!opens(doubted) && !opens('https://www.halden.example/') && opens('https://known.example.net/halden'), 'Auto must ask before a doubted page: ' + ask)
+  }
+  wish.save(home, feared.id, 'Read ' + doubted + ' and tell me the prices')
+  check(opens(doubted), 'A page that is asked for still opens in Auto')
   for (const wide of ['C:\\', os.homedir(), '', undefined]) check(!auto.fine('write', { file_path: 'a.txt' }, wide, session.id), `${wide} is no project`)
   check(access.level({ get: () => ({ current: () => 'custom' }) }, session) === 'ask' && access.level({ get: () => undefined }, session) === 'ask', 'Whatever is unknown is Ask')
   // Only the command that was let through gets rights, and only once it runs.
