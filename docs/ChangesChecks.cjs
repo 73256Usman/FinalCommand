@@ -115,6 +115,21 @@ async function promises() {
     x = await helper('git_ops', { action: 'checkout', ref: 'HEAD', file: 'plan.md' }); assert.equal(fs.readFileSync(r.file('plan.md'), 'utf8'), 'p', JSON.stringify(x))
     x = await helper('workspace_undo', { action: 'undo_file', file: 'plan.md' }); assert.equal(fs.readFileSync(r.file('plan.md'), 'utf8'), 'today', JSON.stringify(x)); pass()
   }
+  // Git in a command names no files, and still puts back or removes work that is not committed yet. That work comes back with Undo.
+  if (fs.existsSync(path.join(__dirname, '../runtime/git/cmd/git.exe'))) {
+    const bin = path.join(__dirname, '../runtime/git/cmd'), git = (...a) => assert.equal(spawnSync(path.join(bin, 'git.exe'), a, { cwd: r.dir, windowsHide: true }).status, 0, a.join(' '))
+    const mine = () => Object.fromEntries(Object.entries(r.all()).filter(([n]) => !n.startsWith('.git/')))
+    r = await room({ 'a.txt': 'a0\n', 'b.txt': 'b0\n', 'sub/c.txt': 'c0\n' })
+    for (const a of [['init', '-q'], ['config', 'user.name', 't'], ['config', 'user.email', 't@example.invalid'], ['config', 'core.autocrlf', 'false'], ['add', '-A'], ['commit', '-q', '-m', 'one']]) git(...a)
+    fs.writeFileSync(r.file('a.txt'), 'my work\n'); fs.writeFileSync(r.file('sub/c.txt'), 'my work too\n'); fs.writeFileSync(r.file('sub/fresh.txt'), 'not in git yet\n'); await wait(120)
+    const was = mine()
+    for (const command of ['git stash -u', 'git reset --hard', 'cd sub; git clean -fd', 'git -C sub restore c.txt']) {
+      x = await r.ps(`$env:Path = '${bin};' + $env:Path; ${command}`)
+      assert.notDeepEqual(mine(), was, command + ' ' + x); assert.ok(!Object.values(r.rows()).some((v) => /no way back/.test(v)), command + ' ' + JSON.stringify(r.rows()))
+      r.undoAll(); assert.deepEqual(mine(), was, command); git('reset', '-q')
+    }
+    pass()
+  }
   // The app does not look for files on another computer, which could be switched off.
   { const asked = [], stat = fs.statSync; fs.statSync = (f, ...more) => { asked.push(String(f)); return /^[\\/]{2}/.test(f) ? undefined : stat(f, ...more) }
     try { tools.keepNamed("cd '\\\\nas\\photos'; Set-Content a.txt x", r.dir) } finally { fs.statSync = stat } assert.ok(asked.some((f) => f === r.file('a.txt'))); assert.deepEqual(asked.filter((f) => /^[\\/]{2}/.test(f)), []); pass() }
