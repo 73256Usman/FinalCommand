@@ -65,6 +65,8 @@ function start(ask, before, folder, tools) {
   const turn = before.slice(before.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))))
   const words = turn.map(text).join('\n'), about = (f) => words.toLowerCase().includes(path.basename(f).toLowerCase()) || path.parse(f).name.toLowerCase().split(/[^\p{L}\d]+/u).some((w) => w.length > 3 && words.toLowerCase().includes(w)) || KINDS.some(([w, e]) => e.test(f) && w.test(words))
   if (hit && how === 'browser' && !kind && !own && tools.has('write') && !turn.some((m) => m.tool_calls?.length) && words.length > 300 && !about(hit)) return { note: NOTE }
+  // "Add the numbers from sales.csv to the page": a file that is named may only be the source, and nobody here knows which one is meant.
+  if (hit && how === 'after' && /[\w-]\.[a-z]\w{1,4}\b/i.test(ask)) return null
   if (hit && how === 'after') return { note: `The person means ${path.basename(hit)}. First make the change in it that the request asks for, with the tool that fits this file, and keep everything else in it. Once it is saved, open it with web_browser, action "open", so that the person sees it as it is then.` }
   if (hit && (how === 'browser' || /\.(?:html?|svg|pdf|png|jpe?g|gif|webp)$/i.test(hit) || require('./doc-page.cjs').shows(hit))) return { tool: 'web_browser', input: { action: 'open', url: hit }, more: MORE.test(String(ask).slice(String(ask).search(HERE)).replace(HERE, '')) }
   const last = before.findLast((m) => m.role === 'assistant' && text(m).trim())

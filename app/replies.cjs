@@ -83,7 +83,7 @@ function enabled(messages) {
   )
   const q = require('./places.cjs').typed(
     typeof last?.content === 'string' ? last.content : (last?.content || []).map((p) => p.text).join(' '))
-  if (/<\/?think>|\b(?:repeat|same line|duplicate)\b/i.test(q)) return false
+  if (/<\/?think>|\b(?:repeat|same line|duplicate)\b|\b\d{2,} ?(?:x|×|by) ?\d{2,}\b|\b\d{2,} (?:empty|blank|equal) /i.test(q)) return false
   return /\b(?:verbatim|exact(?:ly)?|literal|(?<!\.)csv|reproduce|transcribe|(?<!\.)json|(?<!\.)xml|template|raw data)\b/i.test(q) ? 'endless' : true
 }
 // Some local templates send a separate reasoning channel, then emit a second

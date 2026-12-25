@@ -147,7 +147,8 @@ function prepare(body, turn, calls) {
           )
             e.listedLogs.add(name)
         }
-        const f = parse(m)
+        // An empty file has no line that could be shown, and there is nothing in it to know.
+        const f = parse(m) || (/\(End of file - total 0 lines\)/.test(output) && typeof args.file_path === 'string' && { file: args.file_path })
         if (f) {
           e.read.add(path.basename(f.file).toLowerCase())
           e.readPaths.add(path.normalize(f.file).toLowerCase())

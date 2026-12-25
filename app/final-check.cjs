@@ -172,7 +172,8 @@ function notice(messages, folder, said = '', turn = null) {
     (merges.length ? `\n\n> **This did not happen:** the merge in ${merges.map((f) => (f === '.' ? 'this project' : f)).join(' and ')} is still open. Git waits for the commit that finishes it.` : '')
   return (turn?.concludes || '') + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || (!ADVICE.test(done.ask) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
 }
-const absent = (whole, folder, since) => [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)].filter((f) => !require('./file-place.cjs').there(folder, f, since))
+// "Write a summary of report.txt", and report.txt is attached: it lies in no folder, and nobody wants it made.
+const absent = (whole, folder, turn, list = [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)]) => list.filter((f) => !require('./file-place.cjs').there(folder, f, turn.at) && !turn.attached?.includes(path.basename(f).toLowerCase()))
 // "All done" never stands alone when the app can see that a result is not in order.
 function still(ask, folder, turn, said) {
   if (!turn) return ''
@@ -189,7 +190,7 @@ function still(ask, folder, turn, said) {
   for (const [file, list] of faulty(turn, folder)) if (!intel.requestedFiles(whole).some((f) => path.basename(f).toLowerCase() === path.basename(file).toLowerCase())) out.push(`${path.relative(folder, file).replaceAll('\\', '/')} ${list.join(', and ')}`)
   // Something that was asked for and is not there. When the answer says so itself, it needs no second word.
   const told = (f) => String(said || '').split(/(?<=[.!?])\s+|\n+/).some((s) => s.toLowerCase().includes(path.basename(f).toLowerCase()) && /\b(?:not|no|never|missing|without|unable|fail\w*|skipped|open)\b|n['’]t\b/i.test(s))
-  if (said) for (const f of absent(whole, folder, turn.at)) if (!told(f)) out.push(`${f} does not exist`)
+  if (said) for (const f of absent(whole, folder, turn)) if (!told(f)) out.push(`${f} does not exist`)
   if (said) for (const k of require('./wanted-kind.cjs').missing(whole, folder, turn.at, said)) if (!/\b(?:not|no|unable|fail\w*)\b|n['’]t\b/i.test(said)) out.push(`${k.name.replace(/^an? /, 'The ')} was not made`)
   // The first sentence says what is wrong. The rest tells the model how to repair it.
   return out.length ? `\n\n> **Checked by the app, still open:** ${out.slice(0, 6).map((s) => s.split(', and ').map((x) => x.split(/\.\s+(?=[A-Z])/)[0]).join(', and ')).join('. ')}${out.length > 6 ? `. And ${out.length - 6} more files` : ''}.` : ''
@@ -243,7 +244,7 @@ function question(messages, folder, turn, said = '') {
       if (!changed.has(file) && written(file, turn.at) && !/\.(?:py|js|cjs|mjs|ts)$/i.test(f)) changed.set(file, [])
     }
   // The clearest gap of all: a file the request names was never made.
-  const missing = ADVICE.test(ask) ? [] : intel.requestedFiles(ask).filter((f) => !require('./file-place.cjs').there(folder, f, turn.at))
+  const missing = ADVICE.test(ask) ? [] : absent(ask, folder, turn, intel.requestedFiles(ask))
   if (missing.length) {
     const runs = new Set(messages.flatMap((m) => m.tool_calls || []).filter((c) => ['run_python', 'pwsh', 'bash'].includes(c.function?.name)).map((c) => c.id))
     const shown = messages.filter((m) => m.role === 'tool' && runs.has(m.tool_call_id)).map(text).at(-1) || ''
@@ -547,7 +548,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   const whole = large.original(ask)
   // In a long request the word "suggest" stands somewhere without meaning anything for the job.
   if (!large.isLong(whole) && ADVICE.test(ask)) return null
-  const missing = absent(whole, folder, turn.at)
+  const missing = absent(whole, folder, turn)
   const since = body.messages.slice(start), failedGit = turn.toldGit ? [] : actions.git(since.flatMap((m) => m.tool_calls || []), new Map(since.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)])))
   if (failedGit.length && new RegExp(failedGit.map((x) => x.action === 'pr_create' ? 'pull request' : x.action === 'init' ? 'repositor' : x.action).join('|'), 'i').test(whole)) {
     turn.toldGit = true

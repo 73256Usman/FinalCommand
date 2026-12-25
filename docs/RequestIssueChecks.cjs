@@ -258,9 +258,30 @@ async function newPage() {
   check(!first.calls.length && /stopped before dispatch/.test(first.text), '137: a job that needs the history first still stops there', [first.calls, first.text])
 }
 
+// Found by a second reader: everyday requests that the rules above must leave alone.
+async function ordinary() {
+  const { wanted } = app('wanted-kind.cjs')
+  for (const ask of ['make a table of the numbers in this csv', 'make a list of all names in this excel file', 'summarize the points in the pdf', 'write a QR code generator that saves a pdf', 'make a zip code lookup tool that exports to csv']) check(!wanted(ask).length, 'no file of that kind is wanted', [ask, wanted(ask).map((k) => k.name)])
+  for (const ask of ['make a pdf of this', 'put it in a spreadsheet', 'turn this into a word file']) check(wanted(ask).length === 1, 'this wish for a file still counts', ask)
+  // A file that is attached lies in no folder, and nobody wants it made.
+  const messages = [user('write a summary of report.txt')], said = 'The report says that sales rose by four percent.'
+  check(!/does not exist/.test(notice(messages, said, turn({ attached: ['report.txt'] }))) && /brandnew\.txt/.test(question([user('write brandnew.txt with one line'), ...ran('ok')], 'Done.', turn())), 'an attached file is not missing, a wished-for one is', notice(messages, said, turn({ attached: ['report.txt'] })))
+  // Names that were listed are an answer, "I read it" without opening it is not.
+  const list = [user('do I have a pdf here?'), ...step('glob', { pattern: '**/*' }, 'docs/b.pdf\nREADME.md')]
+  put('docs/b.pdf', '%PDF-1.4 /Root startxref'); put('README.md', '# x')
+  check(!/never opened/.test(notice(list, 'I checked the project and found one PDF: docs/b.pdf.')), 'a list of names answers a question about names', notice(list, 'I checked the project and found one PDF: docs/b.pdf.'))
+  // General knowledge needs no file of the project.
+  const { prepare } = app('truth.cjs'), listed = async (ask) => { const body = { messages: [{ role: 'system', content: 's' }, user(ask), ...step('glob', { pattern: '*' }, 'report.csv\nnotes.txt')], tools: [...all], tool_choice: 'auto' }; await prepare({ engine: { json: async () => ({}), state: {} }, body, turn: turn({ discovered: true, truth: null }), ask, folder: dir, mode: 'work', used: 0 }); return body.tool_choice }
+  for (const ask of ['who invented the periodic table?', 'how many sheets of paper are in a ream?', 'what should be in a good weekly report?']) check((await listed(ask)) !== 'required', 'general knowledge needs no file', ask)
+  // The source of a change is not the file to change.
+  put('sales.csv', 'a,b\n1,2'); put('index.html', '<h1>x</h1>')
+  const before = [user('look'), ...step('read', { file_path: 'sales.csv' }, '1: a,b'), ...step('write', { file_path: 'index.html', content: '<h1>x</h1>' }, 'ok'), { role: 'assistant', content: 'Done: index.html' }], again = app('open-again.cjs').start('add the numbers from sales.csv to the page and open it in the browser', before, dir, new Set(all.map((t) => t.function.name)))
+  check(!/sales\.csv/.test(again?.note || ''), 'a source that is named is not the file to change', again)
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, beside, places, parts, shown, newPage]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, beside, places, parts, shown, newPage, ordinary]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

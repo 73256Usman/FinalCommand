@@ -115,14 +115,14 @@ function unread(said, messages) {
 }
 // "Files inspected: pkg/__init__.py", and no step of this chat could have opened anything: there was none, or only a list of names. What the person has
 // pasted or attached was there to read, and after a summary nobody can say what was opened before it.
-const LOOKED = /\b(?:files?|sources?|documents?|scripts?|modules?)\s+(?:inspected|reviewed|analy[sz]ed|examined)\b|\b(?:i|we)(?:['’]ve|\s+have)?\s+(?:(?:now|also|carefully|fully|already|just)\s+)?(?:inspected|reviewed|read|checked|analy[sz]ed|examined|opened|scanned|looked (?:at|into|through))\b/i
+const LOOKED = /\b(?:files?|sources?|documents?|scripts?|modules?)\s+(?:inspected|reviewed|analy[sz]ed|examined)\b|\bi(?:['’]ve|\s+have)?\s+(?:(?:now|also|carefully|fully|already|just)\s+)?(?:inspected|reviewed|read|checked|analy[sz]ed|examined|opened|scanned|looked (?:at|into|through))\b/i
 function unseen(said, messages, folder) {
   if (!folder || messages.some((m) => m.tool_calls?.some((c) => c.function?.name !== 'glob'))) return []
   const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n')), asks = messages.filter((m) => m.role === 'user').map(text)
   if (asks.some((s) => /^\s*(?:This is an automatically generated checkpoint|<compacted-summary>)/.test(s))) return []
   const given = asks.map(require('./places.cjs').quoted).join('\n').toLowerCase(), typed = asks.join('\n').toLowerCase(), out = new Set()
   for (const s of String(said || '').replace(/```[\s\S]*?```/g, ' ').split(/(?<=[.!?])\s+|\n+/)) {
-    if (!LOOKED.test(s) || NOT.test(s) || /\?\s*$/.test(s)) continue
+    if (!LOOKED.test(s) || NOT.test(s) || /\?\s*$|\b(?:is|are) (?:there|here)\b|\bthere(?:['’]s| is| are)\b|\bfound (?:an?|one|two|three|\d+)\b/i.test(s)) continue
     for (const [f] of s.matchAll(/(?<![\w@/\\.:-])(?:[\w.-]+[\\/])*[\w-][\w.-]*\.(?:py|[cm]?jsx?|tsx?|json|ya?ml|toml|ini|txt|md|log|csv|tsv|xml|html?|sql|ps1|sh|docx|xlsx|pptx|pdf)\b/gi)) {
       const base = f.split(/[\\/]/).at(-1).toLowerCase()
       if (!given.includes(base) && (!typed.includes(base) || fs.existsSync(path.resolve(folder, f)))) out.add(f)

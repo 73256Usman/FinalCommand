@@ -224,7 +224,7 @@ function refuse(name, input, list, folder) {
     for (const piece of String(input.command || '').split(/[|;\n]|&&/)) {
       const words = piece.match(/"[^"]+"|'[^']+'|\S+/g) || [], to = words.findIndex((w) => /^-dest/i.test(w))
       const copies = !CHANGES.test(piece) && COPIES.test(piece)
-      const goal = CHANGES.test(piece) ? piece : COPIES.test(piece) ? (to > 0 ? words[to + 1] : words.filter((w) => !/^-/.test(w)).slice(2).at(-1)) || '' : [...piece.matchAll(/(?<![0-9*])>>?\s*("[^"]+"|'[^']+'|\S+)/g)].map((m) => m[1]).join(' ')
+      const goal = CHANGES.test(piece) ? piece.replace(/\(\s*(?:Get-Content|gc|cat|type|Import-Csv)\b[^)]*\)/gi, ' ') : COPIES.test(piece) ? (to > 0 ? words[to + 1] : words.filter((w) => !/^-/.test(w)).slice(2).at(-1)) || '' : [...piece.matchAll(/(?<![0-9*])>>?\s*("[^"]+"|'[^']+'|\S+)/g)].map((m) => m[1]).join(' ')
       for (const m of goal.matchAll(/"([^"]+)"|'([^']+)'|([^\s"']+)/g)) {
         const word = m[1] || m[2] || m[3]
         if (/^-/.test(word) || !/\w/.test(word)) continue

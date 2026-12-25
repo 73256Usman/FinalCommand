@@ -89,7 +89,7 @@ function sentences(text, slow = false) {
   // A very long message is mostly material. What a person says about themselves stands at its start or end.
   const near = mine.length > 6000 ? mine.slice(0, 2000) + '\n' + mine.slice(-2000) : mine
   return near
-    .split(/(?<=[.!?])\s+|\n+/)
+    .split(/(?<=[.!?])(?<!\b(?:Mrs?|Ms|Dr|Prof|St|Str|No|Nr)\.)\s+|\n+/)
     .map((s) => s.trim())
     .filter((s) => s.length >= 6 && s.length <= 500 && !PASTED.test(s) && !task(s) && (!slow || ((SELF.test(s) || /^(?:always|never|from now on|don'?t ever|call me)\b/i.test(s)) && LASTING.test(s)) || (styled(s) && reach(s) !== 'once')) && !(ORDER.test(s) && reach(s) === 'once' && !SELF.test(s)) && !PRIVATE.test(s) && !DELICATE.test(s) && !/\?\s*$/.test(s))
     .slice(0, 12)

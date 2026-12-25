@@ -459,6 +459,7 @@ class Bridge {
         currentTurn.searchHistory = frame.recent
         currentTurn.fileAccess = frame.access
         currentTurn.recordings = selected ? attachments.recordings(this.home, frame) : []
+        currentTurn.attached = selected ? (frame.files || []).map((f) => String(f?.name).toLowerCase()) : []
       }
       if (reviewing) {
         delete body.tools

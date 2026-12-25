@@ -372,7 +372,7 @@ function verifyTurnClaims(turn, messages, assistantText, folder, told) {
     const asked = require('./places.cjs').typed(said(messages[lastUserIdx]))
     for (const f of requestedFiles(asked)) {
       const known = [...writtenFiles].some((w) => path.basename(w).toLowerCase() === path.basename(f).toLowerCase())
-      if (!known && !fs.existsSync(path.resolve(folder, f))) warnings.push(`You asked for "${f}", but it was not created.`)
+      if (!known && !turn?.attached?.includes(path.basename(f).toLowerCase()) && !fs.existsSync(path.resolve(folder, f))) warnings.push(`You asked for "${f}", but it was not created.`)
     }
   }
   return warnings.length ? '\n\n> **[Harness verification notice]** ' + warnings.join(' ') : ''

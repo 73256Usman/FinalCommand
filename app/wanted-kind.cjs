@@ -16,7 +16,7 @@ const KINDS = [
 ].map((k) => ({
   ...k,
   // "a budget spreadsheet", "as a Word file", "into slides", "in excel". Words such as "of the" between them mean something else.
-  find: new RegExp(String.raw`(?:\b(?:a|an|another|new|one|me|some)\s+(?:to[ -]do\s+|(?!(?:of|from|in|for|with|about|the|this|that|these|my|our|your|his|her|their|to|on|and|or|how|what)\b)[\p{L}\d'’-]+,?\s+){0,6}|\b(?:as|into|to|in)\s+(?:(?:a|an|one)\s+)?(?:[\p{L}\d-]+\s+)?)(?:${k.words})` + END, 'iu'),
+  find: new RegExp(String.raw`(?:\b(?:a|an|another|new|one|me|some)\s+(?:to[ -]do\s+|(?!(?:of|from|in|for|with|about|the|this|that|these|my|our|your|his|her|their|to|on|and|or|how|what)\b)[\p{L}\d'’-]+,?\s+){0,6}|\b(?:as|into|to|in(?!\s+(?:this|that|these|those|the|my|our|your)\b))\s+(?:(?:a|an|one)\s+)?(?:[\p{L}\d-]+\s+)?)(?:${k.words})` + END, 'iu'),
   into: new RegExp(String.raw`^(?:(?:please|pls|can you|could you|now|and|then|hi|hey|hello)[, ]+)*(?:compare|list|put|show|track|plan|calculate|work out|sort|collect|sum up|add up|organi[sz]e|lay out|write down|set out|record)\b[^?]*?\b(?:in|into|as|on|to) (?:an?|one|a new) (?:[\p{L}-]+ ){0,2}?(?:${k.words})` + END, 'iu'),
   first: new RegExp(String.raw`^\s*(?:(?:hi|hey|hello|please|pls|plz)[,!]?\s+)*(?:(?!(?:the|my|our|your|his|her|their|in|on|from|for|with|of|to|about)\b)[\p{L}\d'’-]+\s+){0,3}?(?:${k.words})` + END, 'iu'),
 }))
@@ -27,6 +27,7 @@ const OTHER = /\b(?:open|read|check|look|fix|repair|summari[sz]e|explain|delete|
 const CODE = /\b(?:script|code|function|macro|formula|component|scraper|parser|class|query|regex)\b/i
 // The building code, a zip code, a class schedule and the script of a film are no program.
 const PLAINLY = /\b(?:(?:building|fire|electrical|plumbing|energy|housing|zoning|safety|health|tax|labou?r|penal|criminal|civil|dress|ethics|zip|postal|post|area|country|city|access|door|qr|promo|discount|coupon|voucher|product|item|colou?r|currency|billing|cpt|icd|ada|ibc|nec|osha)(?: [\p{L}-]+)? code|code (?:of (?:conduct|ethics|practice)|violations?|compliance|requirements?|officials?|inspections?)|class (?:schedules?|lists?|rosters?|timetables?|trips?|photos?|notes|sizes?|averages?|grades?|registers?|reunions?)|(?:yoga|dance|fitness|cooking|art|music|school|first|second|third|business|economy|asset) class|(?:community|social|corporate|charity|church) function|(?:movie|film|video|phone|call|sales|podcast|radio|theat(?:er|re)|speech|wedding) script)\b/giu
+const PROGRAM = /\b(?:generator|converter|scanner|reader|checker|picker|validator|lookup|app|tool|program|python|java(?:script)?)\b/i
 const NOT = /\b(?:how (?:do|can|could|would|should|to)|do not|don['’]?t|dont|never|without|no need|what (?:is|are|would)|why|explain|should i|instead of)\b/i
 // "Build both forecast.xlsx and note.pdf from inputs.csv": the word that stands closest before a name says whether it is made or used.
 const NEW = /\b(?:build|create|generate|produce|make|making|prepare|(?:save|export|convert|turn|write|put)\b[^!?\n]*?\b(?:as|to|into)|called|named)\b/gi, USED = /\b(?:from|in|inside|of|with|using|based on|open|read|update|edit|change|fix|check|convert|compare|the|my|our|this|that|existing|attached)\b/gi
@@ -45,7 +46,8 @@ function wanted(ask) {
   const out = []
   for (const line of all.split(/(?<=[.!?;])\s+|\n+/)) {
     // A sheet with "a Revenue formula" is still a sheet.
-    if (NOT.test(line) || CODE.test((/\.xls[xm]\b/i.test(line) ? line.replace(/\bformula\b/gi, '') : line).replace(PLAINLY, ''))) continue
+    const plain = (/\.xls[xm]\b/i.test(line) ? line.replace(/\bformula\b/gi, '') : line).replace(PLAINLY, '')
+    if (NOT.test(line) || CODE.test(plain) || (plain.length < line.length && PROGRAM.test(plain))) continue
     for (const k of KINDS) if (byName(line, k) && !out.includes(k)) out.push(k)
     // "Excel sheet for our trip please" has no verb and is as clear.
     if ((/\b(?:please|pls|plz)\b|:/i.test(line) || (line.match(/\d+(?:[.,]\d+)*/g) || []).length >= 3) && !/\?/.test(line) && !OTHER.test(line)) for (const k of KINDS) if (k.first.test(line) && !out.includes(k)) out.push(k)
