@@ -122,6 +122,18 @@ function settle(messages) {
     i === 0 ? { ...m, content: lines.filter((x) => !varying.test(x)).join('\n') } : i === first ? { ...m, content } : m,
   )
 }
+// What a later step of a job adds to the instructions is said at the end. At the start, one new sentence makes the model
+// read the whole chat again.
+function steady(messages, turn) {
+  const system = messages[0]
+  if (!turn || system?.role !== 'system' || typeof system.content !== 'string') return messages
+  const first = (turn.instructions ??= system.content).split('\n'), added = []
+  let at = 0
+  for (const line of system.content.split('\n')) line === first[at] ? at++ : added.push(line)
+  // Instructions that are gone in this step cannot stay in the prompt.
+  if (at < first.length || !added.some((x) => x.trim())) return messages
+  return [{ ...system, content: turn.instructions }, ...messages.slice(1), { role: 'user', content: '<system-reminder>\n' + added.join('\n').trim() + '\n</system-reminder>' }]
+}
 function namedFiles(messages, project) {
   if (!project?.folder || !path.isAbsolute(project.folder)) return
   const text = (m) =>
@@ -163,4 +175,4 @@ function namedFiles(messages, project) {
     return true
   }
 }
-module.exports = { settle, namedFiles, read, lost, cached, atomic, lookup, inject }
+module.exports = { settle, steady, namedFiles, read, lost, cached, atomic, lookup, inject }

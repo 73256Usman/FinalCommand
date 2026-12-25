@@ -552,7 +552,9 @@ class Browser {
       tried.push(`${say}: ${moved ? 'opens ' + wc.getURL() : wrong.length ? 'fails with ' + wrong.join('; ') : after === before ? 'pressed, nothing visible happened' : 'works, the page changed'}${at.covered ? `. Another part lies over it: "${at.covered}"` : ''}${code}`)
       if (moved || after !== before) { if (moved) await wc.loadURL(url).catch(() => {}); await again() }
     }
-    const size = t.size
+    if (!only) found.push(...(await this.run(t, 'fcPage.blank()').catch(() => [])))
+    const size = t.size, here = only ? '' : await this.run(t, `(() => { const said = ${WIDE}; return said.startsWith('Too wide') ? said : '' })()`).catch(() => '')
+    if (here) found.push('In the browser panel: ' + here)
     t.size = [390, 844]
     let wide = ''
     try { await this.fit(t); await again(); wide = await this.run(t, WIDE) } catch {}

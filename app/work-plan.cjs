@@ -237,17 +237,15 @@ function prepare(body, turn, calls) {
     body.tools.some((t) => t.function.name === 'write') &&
     body.tools.some((t) => t.function.name === 'read')
   ) {
-    body.tools = body.tools.filter((t) => t.function.name !== 'edit')
+    // The list of tools stands at the start of the prompt. With one tool less the model would read everything again.
     lines.push(
       'The last read did not succeed. Check the project path. Do not edit a missing file or treat access denial as permission. Only if the user requested a new file and its absence is confirmed, use write with that exact relative name. Read existing files successfully before editing them. A failed read is not a test result.',
     )
   }
   if (e.misses >= 2 && !evidenceOnly(intent.text)) {
-    const alternatives = body.tools.filter((t) => !['glob', 'grep'].includes(t.function?.name))
-    if (alternatives.some((t) => t.function?.name === 'read')) {
-      body.tools = alternatives
+    if (body.tools.some((t) => t.function?.name === 'read')) {
       lines.push(
-        'Search was inconclusive twice. Use a different approach now. Return to the active project root and inspect a relevant listed source or a concise directory listing. An empty search does not establish absence.',
+        'Search was inconclusive twice. Do not use glob or grep for this step again. Use a different approach now. Return to the active project root and inspect a relevant listed source or a concise directory listing. An empty search does not establish absence.',
       )
     }
   }

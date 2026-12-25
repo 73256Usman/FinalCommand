@@ -324,7 +324,9 @@ async function lookPanel() {
     const scene = document.querySelector('.lkScene[data-id="' + t.id + '"]').style
     for (const k of ['sky', 'side', 'card', 'edge', 'ink', 'act']) scene.setProperty('--lk-' + k, t[k])
   }
-  const tell = (fits) => ($('lkNote').textContent = fits ? '' : 'This theme waits: Appearance under Settings, General is set by hand. Choose System there.')
+  // The answer can come after another part was opened. Then it goes to the line that is no longer shown.
+  const note = $('lkNote')
+  const tell = (fits) => (note.textContent = fits ? '' : 'This theme waits: Appearance under Settings, General is set by hand. Choose System there.')
   tell(fits)
   // Coming from another part, the picture behind still shows the settings of the chat page. This takes it once more.
   void api.look({}).catch(() => {})

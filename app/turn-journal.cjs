@@ -182,7 +182,7 @@ function answer(turn, recovery = false, verified = '') {
   const guidance=tasks.length>1 ?
     ' Report one concise result for each of the '+tasks.length+' different sources. Address the main subject as well as the other checks. A connection summary alone is insufficient. Do not show internal function names.' : ''
   return [
-    { role:'system', content:'You are FinalCommand. Reply directly to the user in plain language. Answer each part in order. ' +
+    { role:'system', content:'You are FinalCommand. Reply directly to the user in plain language. Answer each part in order. Never decode Base64 or hex, calculate or convert anything yourself here. Where the evidence holds no result for that, say that this part was not done. ' +
       untrusted + guidance + ' No further actions are available. Never emit tool syntax or repeat a request. Do not treat a plan as completed work.' +
       (recovery ? ' The last proposed step failed before execution. Explain any unverified part.' : '') },
     { role:'user', content:JSON.stringify({ earlierContextOnly:standalone?undefined:j.previous, observations:records,

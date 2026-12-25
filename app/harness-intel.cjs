@@ -238,6 +238,16 @@ function requestedFiles(question) {
     next.lastIndex = m.index + m[0].length + (/^[`"']/.test(question.slice(m.index + m[0].length)) ? 1 : 0)
     for (let more; (more = next.exec(question)); ) found.add(more[1])
   }
+  // "Build a deck saved at biz/deck.pptx": the name stands behind what is made. "The report saved at old/b.docx" is there already.
+  const laid = /\b(?:saved|stored|exported|written)\s+(as|at|to|in|into|under)\s+[`"']?((?:[\w-]+[\\/])*[\w-]+\.(?!\d)[a-z]\w{1,4})\b|\b(?:build|draw|plot|prepare|render)\s+(?:me\s+)?(?:an?\s+|the\s+)?[`"']?((?:[\w-]+[\\/])*[\w-]+\.(?:docx|xlsx|pptx|pdf|png|svg|html|csv|json|md))\b/gi
+  for (const m of question.matchAll(laid)) {
+    const line = question.slice(Math.max(0, m.index - 600), m.index).split('\n').at(-1), clause = line.split(/[.!?;:]\s/).at(-1)
+    if (/\b(?:do not|don['’]?t|dont|never|without|how (?:do|can|would|should|to))\b/i.test(clause)) continue
+    if (m[3]) { found.add(m[3]); continue }
+    if (!/\b(?:build|draw|plot|design|prepare|write|creat|generat|produc|mak|export|render|draft|turn|convert)\w*\b/i.test(line)) continue
+    if (!/^as$/i.test(m[1]) && /\b(?:(?:the|this|that|my|our|your|existing)\s+(?:[\w-]+\s+){0,2}|(?:from|using|on)\s+an?\s+(?:[\w-]+\s+){0,2}|(?:was|were|is|are|already|had|have|has|been)\s+)$/i.test(clause)) continue
+    found.add(m[2])
+  }
   return [...found].slice(0, 60)
 }
 // Folders that the request wants as a result: "copy every photo to ready/photos", "create a folder named archive".

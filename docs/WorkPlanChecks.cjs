@@ -196,18 +196,18 @@ async function run(dir) {
     [call('grep', {}, 'm2'), 'No matches found'],
   ])
   check(
-    !offered(miss, 'grep') && offered(miss, 'read'),
-    'Repeated empty searches trigger a change of strategy',
+    offered(miss, 'grep') && offered(miss, 'read') && /inconclusive twice\. Do not use glob or grep/.test(JSON.stringify(miss.messages)),
+    'Repeated empty searches ask for a change of strategy, and the list of tools stays whole',
   )
   runStep([[call('read', { file_path: source }, 'between'), 'text']])
   const packed = 'No matches found\n\nNot searched, because packed: a.log.gz. In run_python'
-  check(!offered(runStep([[call('grep', {}, 'm3'), packed], [call('grep', {}, 'm4'), packed]]), 'grep'), 'Also when packed files are named')
+  check(/inconclusive twice/.test(JSON.stringify(runStep([[call('grep', {}, 'm3'), packed], [call('grep', {}, 'm4'), packed]]).messages)), 'Also when packed files are named')
   const failedRead = runStep([
     [call('read', { file_path: 'unknown.txt' }, 'unknown'), 'Error: cannot read this file'],
   ])
   check(
-    !offered(failedRead, 'edit') && offered(failedRead, 'read'),
-    'No blind edits following an unsuccessful read',
+    offered(failedRead, 'edit') && offered(failedRead, 'read') && !guide.allows(e, call('edit', { file_path: 'unknown.txt', old_string: 'a', new_string: 'b' })),
+    'No blind edits following an unsuccessful read, although the list of tools stays whole',
   )
   const partial = intent(text)
   guide.prepare(make([], ['read']), partial, [])

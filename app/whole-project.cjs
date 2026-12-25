@@ -55,6 +55,7 @@ function note(value, live) {
     `- Put it into ${value.own ? `its own folder ${value.name}, because this folder already holds something` : `a folder ${value.name}`}. Several files of up to 300 lines each, not one huge file.\n` +
     `- What has to stay or is shared by several people belongs on a small server with a database. Node.js (node:http, node:sqlite) and Python (http.server, sqlite3) work here without installing anything. The server takes its port from the variable PORT. ${node() ? 'npm is on this PC, but packages are only worth it when they save much work.' : 'There is no npm on this PC, so use no packages.'} What only one person needs can stay in localStorage.\n` +
     (live ? '- Start it with run_app as soon as the first page works. It stays live in the browser, and changed code is loaded by itself. Then use it with web_browser as the person would, from the first to the last step, and correct what does not work before the next part.\n' : '- Start and test it before you go on to the next part.\n') +
+    '- If it has pages, they look finished at 600 px (the browser panel), on a phone and on a wide screen. A wide table scrolls inside its own box. Links, headings and labels get a colour that stands out clearly from the background, also in a dark design, and no light text or gradient text on a light page. No text under 12 px.\n' +
     '- No placeholders, no "coming soon", no link or button that leads nowhere. Prices, sums and dates are calculated by the code.</system-reminder>'
 }
 // The list stands directly under the request.

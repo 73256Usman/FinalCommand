@@ -1,5 +1,5 @@
 'use strict'
-// The issues of 23 and 24 December 2026 (91 to 110, 115 to 117, 119, 120 and 126), each checked with what its report shows and with what must stay as it was.
+// The issues of 23 and 24 December 2026 (91 to 110, 114 to 117 and 119 to 126), each checked with what its report shows and with what must stay as it was.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert'), { spawnSync } = require('node:child_process')
 const root = path.resolve(__dirname, '..'), app = (n) => require('../app/' + n), python = path.join(root, 'runtime', 'python', 'python.exe')
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-issues-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home')
@@ -240,9 +240,51 @@ async function batch() {
   check(!cap.act && !cap.choice && /\$85 per day/.test(cap.note) && cap.messages.includes('$85 per day'), '119: a saved note answers without a forced look', cap)
   for (const ask of ['Is the staging server online?', 'What is the per-diem cap in Germany?', 'What is my disk usage?']) check((await settled(ask, notes, look)).choice === 'required', '119: this still needs a look: ' + ask)
   // 120: a script that was only shown.
-  const { needsCodeExecution } = app('harness-intel.cjs'), python = [{ function: { name: 'run_python' } }], shown = '```python\nimport json\nfor line in open("soc/cloudtrail.jsonl"):\n    print(json.loads(line)["eventTime"])\n```'
-  for (const ask of ['Correlate all events for user t.brenner across soc/cloudtrail.jsonl and soc/portal.log into one timeline. Convert every timestamp to UTC and decode the Base64 staging target.', 'Decode czM6Ly9zaW0tZXhmaWwtYnVja2V0LTQ0', 'Sort contacts.csv by last name']) check(needsCodeExecution(ask, shown, python, []), '120: this wants a result, not a script: ' + ask)
-  for (const ask of ['How do I sort a list in Python?', 'Write a function that merges a.csv and b.csv', 'Convert this loop into a comprehension', 'Explain how to decode access.log']) check(!needsCodeExecution(ask, shown, python, []), '120: this wants the code: ' + ask)
+  const { needsCodeExecution } = app('harness-intel.cjs'), runner = [{ function: { name: 'run_python' } }], shown = '```python\nimport json\nfor line in open("soc/cloudtrail.jsonl"):\n    print(json.loads(line)["eventTime"])\n```'
+  for (const ask of ['Correlate all events for user t.brenner across soc/cloudtrail.jsonl and soc/portal.log into one timeline. Convert every timestamp to UTC and decode the Base64 staging target.', 'Decode czM6Ly9zaW0tZXhmaWwtYnVja2V0LTQ0', 'Sort contacts.csv by last name']) check(needsCodeExecution(ask, shown, runner, []), '120: this wants a result, not a script: ' + ask)
+  for (const ask of ['How do I sort a list in Python?', 'Write a function that merges a.csv and b.csv', 'Convert this loop into a comprehension', 'Explain how to decode access.log']) check(!needsCodeExecution(ask, shown, runner, []), '120: this wants the code: ' + ask)
+  // 114: a failed read and empty searches leave the list of tools as it is.
+  const job = 'Fix the bug in soc/parser.py and run the tests', all = ['read', 'write', 'edit', 'glob', 'grep', 'pwsh'], plan = (steps) => { const messages = [{ role: 'system', content: 's' }, user(job), ...steps], body = { messages, tools: all.map((name) => ({ function: { name } })) }; app('work-plan.cjs').prepare(body, turn({ integrationIntent: { text: job, explicit: true } }), messages.flatMap((m) => m.tool_calls || [])); return { names: body.tools.map((t) => t.function.name).join(), said: JSON.stringify(body.messages.at(-1)) } }
+  const failedRead = plan(step('read', { file_path: 'soc/parser.py' }, 'Error: File not found: soc/parser.py')), empty = plan([...step('grep', { pattern: 'a' }, 'No matches found'), ...step('grep', { pattern: 'b' }, 'No matches found')])
+  check(failedRead.names === all.join() && /did not succeed/.test(failedRead.said), '114: a failed read keeps every tool and still says what to do', failedRead)
+  check(empty.names === all.join() && /inconclusive twice/.test(empty.said), '114: two empty searches keep every tool', empty)
+  // 124: what a later step adds stands at the end, and the start of the prompt stays as it was.
+  const { steady } = app('projects.cjs'), one = {}, start = (more) => [{ role: 'system', content: 'Rules\nStyle' + more }, user('q'), { role: 'tool', content: 'rows' }]
+  steady(start(''), one)
+  const later = steady(start('\nMatch the rows.'), one), between = steady([{ role: 'system', content: 'Rules\nNew\nStyle' }, user('q')], one), gone = steady([{ role: 'system', content: 'Rules' }, user('q')], one)
+  check(later[0].content === 'Rules\nStyle' && /Match the rows\./.test(later.at(-1).content) && later.length === 4, '124: a new sentence goes behind the messages', later)
+  check(between[0].content === 'Rules\nStyle' && /New/.test(between.at(-1).content) && gone[0].content === 'Rules' && gone.length === 2, '124: also from the middle, and rules that no longer hold are gone')
+  // 123: a PDF written byte by byte.
+  const byHand = note([user('make q4.pdf'), ...ran('EOF marker not found', "open('q4.pdf','wb').write(b'%PDF-1.4\\n1 0 obj ... endobj xref startxref %%EOF')")])
+  check(/fpdf/.test(byHand) && /convert_doc/.test(byHand) && !/bytes of a PDF/.test(note([user('read q4.pdf'), ...ran('ok', "print(open('q4.pdf','rb').read(5) == b'%PDF-')")])), '123: writing a PDF by hand is stopped at once, looking at one is not', byHand)
+  // 122: slides that run over the edge, a PDF that is none, and pages that have to be readable.
+  const made = spawnSync(python, ['-c', `from pptx import Presentation
+from pptx.util import Inches as I
+def deck(name, top, rows):
+    p = Presentation(); p.slide_width, p.slide_height = I(13.333), I(7.5)
+    s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_textbox(I(1), I(top), I(6), I(1)).text_frame.text = 'Growth'
+    t = p.slides.add_slide(p.slide_layouts[6]).shapes.add_table(rows, 2, I(1), I(1), I(8), I(1)).table
+    for r in range(rows): t.cell(r, 0).text = 'x'; t.rows[r].height = I(0.5)
+    p.save(name)
+deck('off.pptx', 7.2, 16); deck('fits.pptx', 5, 6)
+from fpdf import FPDF
+f = FPDF(); f.add_page(); f.set_font('Helvetica', size=12); f.cell(40, 10, 'ok'); f.output('fine.pdf')`], { cwd: dir, encoding: 'utf8' })
+  put('broken.pdf', '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF')
+  const wrong = (f) => app('defects.cjs').defects(path.join(dir, f), { fresh: true }).join('; ')
+  check(/slide 1: TextBox 1; slide 2: Table 1|slide 1: TextBox 1, slide 2: Table 1/.test(wrong('off.pptx')) && !wrong('fits.pptx'), '122: text and tables beyond the edge of a slide are named', [made.stderr, wrong('off.pptx'), wrong('fits.pptx')])
+  // python-pptx starts with the old size, and the model planned for a wide slide.
+  spawnSync(python, ['-c', `from pptx import Presentation
+from pptx.util import Inches as I
+p = Presentation(); s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_textbox(I(1), I(1), I(11.5), I(1)).text_frame.text = 'Title'; p.save('narrow.pptx')`], { cwd: dir })
+  check(/placed for a slide of 13\.33 x 7\.5 inches, but the slides of this file are 10\.00 x 7\.50\. Put prs\.slide_width/.test(wrong('narrow.pptx')), '122: a deck made for wide slides says how to get them', wrong('narrow.pptx'))
+  const { requestedFiles } = app('harness-intel.cjs')
+  check(requestedFiles('Using biz/pnl.csv, build a polished presentation saved at biz/deck.pptx. Use blue.').join() === 'biz/deck.pptx' && requestedFiles('Generate: (1) a clean publication-grade horizontal or vertical bar chart saved at mkt/roi.png; and (2) a visually polished executive campaign summary PDF saved at mkt/q4.pdf').join() === 'mkt/roi.png,mkt/q4.pdf' && requestedFiles('build report.pdf from data.csv').join() === 'report.pdf', '108: "saved at" names a file that is wanted')
+  check(!requestedFiles('Open the file saved at mkt/a.csv and count the rows').length && !requestedFiles('Compare the report stored in old/b.docx with new/c.docx').length && !requestedFiles('What was saved in notes.txt yesterday?').length, '108: a file that is there already is not one to make')
+  check(/broken PDF/.test(wrong('broken.pdf')) && !wrong('fine.pdf'), '122: a PDF that no program can open is found', [wrong('broken.pdf'), wrong('fine.pdf')])
+  // 125: the answer after a broken step does not work anything out by itself.
+  const journal = app('turn-journal.cjs'), broken = turn(), log = step('read', { file_path: 'a.log' }, '1: powershell -EncodedCommand SQBuAHYA'); journal.observe(broken, 'Decode the command', [user('Decode the command'), ...log], log[0].tool_calls, new Map([[log[1].tool_call_id, log[1]]]))
+  const asked = JSON.stringify(journal.answer(broken, true) || '')
+  check(/Never decode Base64/.test(asked) && /was not done/.test(asked), '125: what no step has worked out is named as open', asked)
 }
 run().then(newest).then(batch).catch((e) => failed.push(e.stack)).finally(() => {
   try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}
