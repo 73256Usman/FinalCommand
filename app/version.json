@@ -1,10 +1,11 @@
 {
-  "version": "0.9.5",
+  "version": "0.9.6",
   "notes": [
-    "A new look: themes, a calmer light, all settings in one window and a search in Tools.",
-    "Auto, a new mode between Ask and Full access. It runs what can be taken back and asks for the rest.",
-    "Security alerts are checked against your exported records, and an open case is called open.",
-    "Many security repairs. A payment now always needs your yes, also in Full access.",
-    "Many of the problems that you reported are repaired. Thank you, and thanks to Tarun."
+    "A file that you want to keep unchanged is locked again. 0.9.5 sometimes missed it.",
+    "A simple request no longer stops with \"The question was skipped\".",
+    "Small corrections of a script go faster, since the whole script is not written again.",
+    "Newer Excel functions such as MAXIFS are saved the way Excel expects them.",
+    "Names of your own computers, accounts and tickets are kept out of web searches.",
+    "Wide tables and links to the top of a page are no longer called faults. Thanks to Tarun."
   ]
 }
