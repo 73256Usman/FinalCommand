@@ -195,7 +195,36 @@ async function endless() {
   ]) { const got = await reply(said, ask); check(!/stopped this reply/.test(got) && got.length >= said.trim().length, '152: whole: ' + said.slice(0, 40), [got.length, said.length]) }
 }
 
-start().then(async () => { for (const part of [kept, recordings, store, endless]) await part() }).then(() => {
+function search() {
+  // 155: the lines of the page itself, with a list that only remembers what was drawn.
+  const page = source('app/workspace-preload.cjs'), bar = source('app/bar.js'), cut = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)))
+  const run = async (typed, keys) => {
+    const did = [], input = { value: '', trim: undefined, setAttribute() {}, removeAttribute() {}, focus() {}, append() {} }, on = {}
+    const node = (tag) => ({ tag, attrs: {}, children: [], dataset: {}, classList: { add() {} }, setAttribute(k, v) { this.attrs[k] = v }, removeAttribute() {}, append(...x) { this.children.push(...x) }, insertAdjacentHTML() {}, scrollIntoView() {}, addEventListener(n, f) { on[n] = f }, remove() {}, replaceChildren(...x) { this.children = x }, querySelectorAll() { return this.children.filter((c) => c.attrs?.role === 'option') }, focus() {} })
+    const document = { querySelector: () => null, activeElement: null, body: { append() {} }, createElement: (t) => (t === 'input' ? input : node(t)), dispatchEvent() {} }
+    const open = new Function('document', 'ipcRenderer', 'askPage', 'goArea', 'fromPage', 'svg', 'closePop', 'current', 'visibleSid', 'chatFolder', 'CustomEvent', 'setTimeout', cut('const actions = [', "ipcRenderer.on('fc-find', openFind)") + '\nreturn openFind')(document, { send: (_, id) => did.push(id), invoke: async () => [] }, () => did.push('chat'), () => did.push('area'), async () => ({ chats: [] }), () => '', () => {}, { area: 'work', work: [] }, 's1', () => '', class {}, (f) => (f(), 0))
+    open()
+    for (let i = 0; i < 6; i++) await null
+    input.value = typed
+    input.oninput()
+    await new Promise((r) => setImmediate(r))
+    for (const key of keys) on.keydown({ key, isTrusted: true, stopPropagation() {}, preventDefault() {} })
+    return did.join()
+  }
+  return (async () => {
+    for (const q of ['Memory', 'memory', 'mem', 'remember']) check((await run(q, ['Enter'])) === 'memory', '155: Enter opens the memory for ' + q, await run(q, ['Enter']))
+    for (const q of ['eject', 'stop', 'close', 'free memory', 'the', 'u', 'model', 'mode', 'load', 'load the model']) check(!/unload/.test(await run(q, ['Enter'])), '155: Enter alone does not unload for ' + q, await run(q, ['Enter']))
+    for (const q of ['unload', 'Unload the model', 'unl', 'unload model']) check((await run(q, ['Enter'])) === 'unload', '155: its own name does: ' + q, await run(q, ['Enter']))
+    check((await run('eject', ['ArrowDown', 'Enter'])) === 'unload' && (await run('eject', ['ArrowUp', 'Enter'])) === 'unload', '155: it is still in the list, one key away')
+    for (const [q, want] of [['stats', 'stats'], ['connections', 'connections'], ['gpu', 'device'], ['load', 'load'], ['notifications', 'notifications'], ['project settings', 'projectOwn']]) check((await run(q, ['Enter'])) === want, '155: as before: ' + q, await run(q, ['Enter']))
+    let opened = 0
+    const direct = new Function('api', /\nconst direct = \{[^\n]*\}/.exec(bar)[0] + '\nreturn direct')({ openMemory: () => opened++ })
+    direct.memory?.()
+    check(opened === 1, '155: the bar opens the panel')
+  })()
+}
+
+start().then(async () => { for (const part of [kept, recordings, store, endless, search]) await part() }).then(() => {
   assert.equal(failed.length, 0, failed.length + ' of ' + count + ' failed:\n' + failed.join('\n'))
   console.log(count + ' checks of memory, recordings, uploads, endless replies and the search list passed.')
 }).catch((e) => { console.error(e.message || e); process.exitCode = 1 }).finally(() => {
