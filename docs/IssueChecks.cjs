@@ -1,5 +1,5 @@
 'use strict'
-// The issues of 23 and 24 December 2026 (91 to 110, 114 to 117, 119 to 121 and 123 to 126), each checked with what its report shows and with what must stay as it was.
+// The issues of 23 and 24 December 2026 (91 to 110, 114 to 117 and 119 to 126), each checked with what its report shows and with what must stay as it was.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert'), { spawnSync } = require('node:child_process')
 const root = path.resolve(__dirname, '..'), app = (n) => require('../app/' + n), python = path.join(root, 'runtime', 'python', 'python.exe')
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-issues-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home')
@@ -240,9 +240,9 @@ async function batch() {
   check(!cap.act && !cap.choice && /\$85 per day/.test(cap.note) && cap.messages.includes('$85 per day'), '119: a saved note answers without a forced look', cap)
   for (const ask of ['Is the staging server online?', 'What is the per-diem cap in Germany?', 'What is my disk usage?']) check((await settled(ask, notes, look)).choice === 'required', '119: this still needs a look: ' + ask)
   // 120: a script that was only shown.
-  const { needsCodeExecution } = app('harness-intel.cjs'), python = [{ function: { name: 'run_python' } }], shown = '```python\nimport json\nfor line in open("soc/cloudtrail.jsonl"):\n    print(json.loads(line)["eventTime"])\n```'
-  for (const ask of ['Correlate all events for user t.brenner across soc/cloudtrail.jsonl and soc/portal.log into one timeline. Convert every timestamp to UTC and decode the Base64 staging target.', 'Decode czM6Ly9zaW0tZXhmaWwtYnVja2V0LTQ0', 'Sort contacts.csv by last name']) check(needsCodeExecution(ask, shown, python, []), '120: this wants a result, not a script: ' + ask)
-  for (const ask of ['How do I sort a list in Python?', 'Write a function that merges a.csv and b.csv', 'Convert this loop into a comprehension', 'Explain how to decode access.log']) check(!needsCodeExecution(ask, shown, python, []), '120: this wants the code: ' + ask)
+  const { needsCodeExecution } = app('harness-intel.cjs'), runner = [{ function: { name: 'run_python' } }], shown = '```python\nimport json\nfor line in open("soc/cloudtrail.jsonl"):\n    print(json.loads(line)["eventTime"])\n```'
+  for (const ask of ['Correlate all events for user t.brenner across soc/cloudtrail.jsonl and soc/portal.log into one timeline. Convert every timestamp to UTC and decode the Base64 staging target.', 'Decode czM6Ly9zaW0tZXhmaWwtYnVja2V0LTQ0', 'Sort contacts.csv by last name']) check(needsCodeExecution(ask, shown, runner, []), '120: this wants a result, not a script: ' + ask)
+  for (const ask of ['How do I sort a list in Python?', 'Write a function that merges a.csv and b.csv', 'Convert this loop into a comprehension', 'Explain how to decode access.log']) check(!needsCodeExecution(ask, shown, runner, []), '120: this wants the code: ' + ask)
   // 114: a failed read and empty searches leave the list of tools as it is.
   const job = 'Fix the bug in soc/parser.py and run the tests', all = ['read', 'write', 'edit', 'glob', 'grep', 'pwsh'], plan = (steps) => { const messages = [{ role: 'system', content: 's' }, user(job), ...steps], body = { messages, tools: all.map((name) => ({ function: { name } })) }; app('work-plan.cjs').prepare(body, turn({ integrationIntent: { text: job, explicit: true } }), messages.flatMap((m) => m.tool_calls || [])); return { names: body.tools.map((t) => t.function.name).join(), said: JSON.stringify(body.messages.at(-1)) } }
   const failedRead = plan(step('read', { file_path: 'soc/parser.py' }, 'Error: File not found: soc/parser.py')), empty = plan([...step('grep', { pattern: 'a' }, 'No matches found'), ...step('grep', { pattern: 'b' }, 'No matches found')])
@@ -257,6 +257,22 @@ async function batch() {
   // 123: a PDF written byte by byte.
   const byHand = note([user('make q4.pdf'), ...ran('EOF marker not found', "open('q4.pdf','wb').write(b'%PDF-1.4\\n1 0 obj ... endobj xref startxref %%EOF')")])
   check(/fpdf/.test(byHand) && /convert_doc/.test(byHand) && !/bytes of a PDF/.test(note([user('read q4.pdf'), ...ran('ok', "print(open('q4.pdf','rb').read(5) == b'%PDF-')")])), '123: writing a PDF by hand is stopped at once, looking at one is not', byHand)
+  // 122: slides that run over the edge, a PDF that is none, and pages that have to be readable.
+  const made = spawnSync(python, ['-c', `from pptx import Presentation
+from pptx.util import Inches as I
+def deck(name, top, rows):
+    p = Presentation(); p.slide_width, p.slide_height = I(13.333), I(7.5)
+    s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_textbox(I(1), I(top), I(6), I(1)).text_frame.text = 'Growth'
+    t = p.slides.add_slide(p.slide_layouts[6]).shapes.add_table(rows, 2, I(1), I(1), I(8), I(1)).table
+    for r in range(rows): t.cell(r, 0).text = 'x'; t.rows[r].height = I(0.5)
+    p.save(name)
+deck('off.pptx', 7.2, 16); deck('fits.pptx', 5, 6)
+from fpdf import FPDF
+f = FPDF(); f.add_page(); f.set_font('Helvetica', size=12); f.cell(40, 10, 'ok'); f.output('fine.pdf')`], { cwd: dir, encoding: 'utf8' })
+  put('broken.pdf', '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF')
+  const wrong = (f) => app('defects.cjs').defects(path.join(dir, f), { fresh: true }).join('; ')
+  check(/slide 1: TextBox 1; slide 2: Table 1|slide 1: TextBox 1, slide 2: Table 1/.test(wrong('off.pptx')) && !wrong('fits.pptx'), '122: text and tables beyond the edge of a slide are named', [made.stderr, wrong('off.pptx'), wrong('fits.pptx')])
+  check(/broken PDF/.test(wrong('broken.pdf')) && !wrong('fine.pdf'), '122: a PDF that no program can open is found', [wrong('broken.pdf'), wrong('fine.pdf')])
   // 125: the answer after a broken step does not work anything out by itself.
   const journal = app('turn-journal.cjs'), broken = turn(), log = step('read', { file_path: 'a.log' }, '1: powershell -EncodedCommand SQBuAHYA'); journal.observe(broken, 'Decode the command', [user('Decode the command'), ...log], log[0].tool_calls, new Map([[log[1].tool_call_id, log[1]]]))
   const asked = JSON.stringify(journal.answer(broken, true) || '')

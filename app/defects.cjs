@@ -222,6 +222,25 @@ function headed(head, rows) {
   if (like >= 0 && rows.length > 1) return `has a row of column names among its data (row ${like + 1}: ${few(rows[like].map((v) => String(v ?? '').slice(0, 30)), 6)}): one source has its own line with names there, so take that line as the header of that source and read its columns by name`
   return at < 0 ? '' : `has a row of column names among its data (row ${at + 1}: ${few(rows[at].map((v) => String(v ?? '').slice(0, 30)), 6)}): in one source the names stand further down, so take that line as the header there and read its columns by name`
 }
+// Text and tables that reach beyond the edge of their slide. A picture may do that on purpose.
+function offSlide(file) {
+  const z = unzip(file), size = /<p:sldSz\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/.exec(z?.read('ppt/presentation.xml') || '')
+  if (!size) return ''
+  const [w, h] = [Number(size[1]), Number(size[2])], out = [], number = (n) => Number(/(\d+)\.xml$/.exec(n)[1])
+  for (const n of z.names.filter((x) => /^ppt\/slides\/slide\d+\.xml$/.test(x)).sort((a, b) => number(a) - number(b))) {
+    // Parts of a group count from the corner of the group and not of the slide.
+    const parts = z.read(n).replace(/<p:grpSp>[\s\S]*<\/p:grpSp>/g, '').match(/<p:(sp|graphicFrame)>[\s\S]*?<\/p:\1>/g) || []
+    const wide = parts.filter((x) => {
+      const at = /<a:off x="(-?\d+)" y="(-?\d+)"\s*\/>\s*<a:ext cx="(\d+)" cy="(\d+)"/.exec(x)
+      if (!at || !/<a:t>[^<]*\S/.test(x) || /<[ap]:xfrm\b[^>]*\brot=/.test(x)) return false
+      // The rows of a table say how high it really is.
+      const [l, t, cx, cy] = at.slice(1).map(Number), rows = [...x.matchAll(/<a:tr\b[^>]*\bh="(\d+)"/g)].reduce((a, m) => a + Number(m[1]), 0)
+      return l < -w * 0.02 || t < -h * 0.02 || l + cx > w * 1.02 || t + Math.max(cy, rows) > h * 1.02
+    })
+    if (wide.length) out.push(`slide ${number(n)}: ${wide.map((x) => /<p:cNvPr\b[^>]*\bname="([^"]*)"/.exec(x)?.[1] || 'a text').join(', ')}`)
+  }
+  return out.length ? `has text or tables that reach beyond the edge of the slide, where nobody sees them (${few(out, 5)}). A slide is ${(w / 914400).toFixed(2)} x ${(h / 914400).toFixed(2)} inches: move or shrink these parts, or spread them over more slides` : ''
+}
 // "One page for each speaker", and the file has a single page.
 function onePage(file, ext, about) {
   if (!/^(?:pdf|pptx)$/.test(ext)) return ''
@@ -381,6 +400,8 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'xlsx' && info.size < 3e6) out.push(...missummed(file))
     if (ext === 'xlsx' && info.size < 3e6) { const s = require('./as-asked.cjs').astray(grids(file)); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))
+    if (ext === 'pptx') { const s = offSlide(file); if (s) out.push(s) }
+    if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf'] }
     const single = onePage(file, ext, part)
     if (single) out.push(single)
     if (/^xls[xm]$/.test(ext) && twin) {
