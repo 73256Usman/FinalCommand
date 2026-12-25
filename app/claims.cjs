@@ -388,16 +388,21 @@ async function* guard(stream, found, note) {
   const rest = cut(true)
   if (rest) yield packet(rest, like)
 }
+// Where this app itself lies on the PC is nothing for the chat, so a file in it keeps only its name. Other paths help to find a file.
+const HERE = path.resolve(__dirname, '..').split(/[\\/]+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\\\/]+')
+const INSIDE = new RegExp(`(?<![\\w-])${HERE}(?![\\w-])(?:[\\\\/]+[^\\\\/\\s:*?"'<>|]+)*`, 'gi')
+const near = (s) => String(s).replace(INSIDE, (p) => p.split(/[\\/]+/).at(-1))
 // The line of a long error report that says what went wrong.
 function reason(said) {
-  const plain = String(said).replace(/(?:\\r)?\\n|\\r/g, '\n').replace(/\[(?:stderr|stdout)\]/gi, '')
+  // In JSON "C:\\\\new" holds a backslash and an n, and no new line.
+  const plain = String(said).replace(/\b[A-Za-z]:(?:(?:\\\\)+[^\\/:*?"'<>|\n]+)+/g, (p) => p.replace(/\\+/g, '\u0001')).replace(/(?:\\r)?\\n|\\r/g, '\n').replace(/\[(?:stderr|stdout)\]/gi, '')
   // PowerShell names the command first: "Rename-Item : Cannot rename because the file does not exist."
   const shell = /^\s*[A-Z]\w+-\w+ : (.+(?:\n(?!At line|\s*\+)[^\n]+)?)/m.exec(plain)
-  if (shell) return shell[1].replace(/\s+/g, ' ').trim().replaceAll('`', "'").slice(0, 200)
+  if (shell) return near(shell[1].replaceAll('\u0001', '\\').replace(/\s+/g, ' ').trim()).replaceAll('`', "'").slice(0, 200)
   const all = [...plain.matchAll(/(?<![\w.])((?:[\w.]*(?:error|exception|warning))\s*:\s*(?!\\|\{")[^\s"\\](?:(?!\\r?\\n)[^\n"])*)/gi)]
   // A step that was refused has no line with "error". Its first sentences say what was wrong.
   const told = /"stderr":"((?:[^"\\]|\\.)+)/.exec(String(said))?.[1].replace(/\\[rn]/g, ' ').replace(/\\(.)/g, '$1').trim().match(/^(?!Traceback|File )(?:.*?[.!?](?=\s|$)){1,2}/)?.[0]
-  return (all.at(-1)?.[1] || told || '').trim().replace(/\\+/g, '\\').replaceAll('`', "'").slice(0, 200)
+  return near((all.at(-1)?.[1] || told || '').trim().replace(/[\\\u0001]+/g, '\\')).replaceAll('`', "'").slice(0, 200)
 }
 // Why a job was stopped, in words that help.
 function lastProblem(messages) {
@@ -409,4 +414,4 @@ function lastProblem(messages) {
   const why = reason(bad.said)
   return why ? 'The last step said: ' + why : ''
 }
-module.exports = { refang, wish, watch, guard, steps, claims, KINDS, lastProblem, reason, failedRun }
+module.exports = { refang, wish, watch, guard, steps, claims, KINDS, lastProblem, reason, near, failedRun }

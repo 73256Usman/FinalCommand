@@ -15,6 +15,9 @@ const QUIET = new Set(['todo_write', 'more_tools', 'ask_user_question', 'web_fet
 const ROUNDS = 2
 const SURE = 'Not done yet. '
 const SIZE = 8000
+const MERGE = 'Git has no commit for it yet. '
+const FINISH = /\b(?:finali[sz]e|finish|complete|conclude|commit)\b|\bmerge (?!conflicts?\b|markers?\b)/i
+const UNCOMMITTED = /\b(?:do not|don['’]?t|never|without|not)\b[^.;!?\n]{0,40}\bcommit/i
 const PAIRS = 'The app compares the two.'
 const FILES = 4
 const fixes = new Set(['edit', 'write', 'run_python', 'pwsh', 'bash'])
@@ -172,7 +175,9 @@ function notice(messages, folder, said = '', turn = null) {
       if (!/\d/.test(words) && rows.length <= 5) seen.add(`"${words}" is still in ${name}: ` + rows.map((r) => '`' + r.trim().slice(0, 120).replaceAll('`', "'") + '`').join(', '))
   }
   const from = messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))) + 1)
-  const git = actions.uncommitted(said, actions.git(from.flatMap((m) => m.tool_calls || []), new Map(from.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))))
+  const calls = from.flatMap((m) => m.tool_calls || []), merges = calls.length && actions.saysMerged(said) ? actions.openMerges(done.ask, calls, folder) : []
+  const git = actions.uncommitted(said, actions.git(calls, new Map(from.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)])))) ||
+    (merges.length ? `\n\n> **This did not happen:** the merge in ${merges.map((f) => (f === '.' ? 'this project' : f)).join(' and ')} is still open. Git waits for the commit that finishes it.` : '')
   return (turn?.concludes || '') + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || (!ADVICE.test(done.ask) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
 }
 const absent = (whole, folder, since) => [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)].filter((f) => !require('./file-place.cjs').there(folder, f, since))
@@ -264,6 +269,14 @@ function question(messages, folder, turn, said = '') {
   if (blind.length) {
     turn.blindAsked = true
     return `${SURE}The answer describes ${blind.join(', ')}, but every try to read ${blind.length > 1 ? 'them' : 'it'} failed, so that was made up. Look into ${blind.length > 1 ? 'them' : 'it'} now with one tool call${blind.some((f) => /\.p?cap(?:ng)?$/.test(f)) ? ': sec_lab with action "pcap_investigate" reads network traffic' : ', such as run_python'}.` + again
+  }
+  // Solving the lines is only half of a merge. Whoever wants to look first or to commit alone is left in peace.
+  if (!failed && !turn.mergeAsked && FINISH.test(ask.replace(LIMITS, '')) && !UNCOMMITTED.test(ask) && !ADVICE.test(ask) && actions.saysMerged(said)) {
+    const from = messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))) + 1).flatMap((m) => m.tool_calls || []), merges = from.length ? actions.openMerges(ask, from, folder) : []
+    if (merges.length) {
+      turn.mergeAsked = true
+      return `${SURE}${MERGE}The merge in ${merges[0] === '.' ? 'this project' : merges[0]} is still open, although the answer says that it is done. Finish it now with git_ops, action "commit"${merges[0] === '.' ? '' : `, folder "${merges[0]}"`} and a message that follows the rules of the repository.`
+    }
   }
   const idle = !changed.size && untouched(ask, folder, turn, facts)
   if (idle) return idle + again
@@ -723,7 +736,7 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   trace('', ask, reply)
   const calls = reply?.choices?.[0]?.message?.tool_calls
   // Only a correction counts. Another look at the file changes nothing.
-  if (calls && !fixes.has(calls[0]?.function?.name)) return { usage: reply.usage }
+  if (calls && !fixes.has(calls[0]?.function?.name) && !(ask.startsWith(SURE + MERGE) && calls[0]?.function?.name === 'git_ops')) return { usage: reply.usage }
   if (calls?.length) (turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
   return reply
 }
