@@ -76,6 +76,13 @@ function sentences(text, slow = false) {
     .replace(/(?:^|[.!?\n]\s*)(?:please |can you |could you )?(?:translate|rewrite|rephrase|proofread|correct|imagine|pretend|act as|role ?play|suppose)\b[\s\S]*$/i, ' ')
     // The same for a mail or a review that somebody else wrote. A colon or a new line shows where it starts.
     .replace(/\b(?:(?:answer|reply|respond|check|review|summari[sz]e|read|look at|got|received|wrote|writes|sent|emailed|texted|(?:here(?:['’]s| is)|this is|below is)(?! my\b))\b[^.!?:\n]{0,80}?\b(?:this|these|following|below|me|us|e-?mail|mail|review|letter|message|text|comment)\b[^.!?:\n]{0,60}(?::|[.!?]?[ \t]*\n)|(?:here(?:['’]s| is)|below is) the (?:e-?mail|mail|review|letter|message|text)\.\s)[\s\S]*$/i, ' ')
+    // The same in German, which the app is used in.
+    .replace(/(?:^|[.!?\n]\s*)(?:bitte |kannst du |könntest du )?(?:übersetze|formuliere|korrigiere|überarbeite|stell dir vor|tu so)\b[\s\S]*$/i, ' ')
+    .replace(/(?<![\p{L}])(?:beantworte|antworte|prüfe|lies|schau|fasse|bekam|bekommen|erhalten|schrieb|schreibt|geschrieben|geschickt|(?:hier ist|das ist|unten ist)(?! mein))(?![\p{L}])[^.!?:\n]{0,80}?(?<![\p{L}])(?:diese[rsnm]?|folgende[rsnm]?|unten|mir|uns|e-?mail|mail|bewertung|rezension|brief|nachricht|text|kommentar)(?![\p{L}])[^.!?:\n]{0,60}(?::|[.!?]?[ \t]*\n)[\s\S]*$/iu, ' ')
+    .replace(/(?<![\p{L}])(?:e-?mail|mail|bewertung|rezension|brief|nachricht|kommentar)(?![\p{L}])[^.!?:\n]{0,60}(?<![\p{L}])(?:bekommen|erhalten|geschrieben|geschickt|bekam)(?![\p{L}])[^.!?:\n]{0,30}(?::|[.!?]?[ \t]*\n)[\s\S]*$/iu, ' ')
+    // A letter speaks to somebody else: "Dear Sir, ...", "Hallo Frau Meier, ...". Whether its "I" is the person, nobody can tell. "Hi, I'm Sam" speaks to the app.
+    .replace(/(?:^|[.!?:\n]\s*)to whom it may concern\b[\s\S]*$/i, ' ')
+    .replace(/((?:^|[.!?:\n]\s*)(?:dear|hello|hi|hey|good (?:morning|afternoon|evening)|sehr geehrte[rs]?|liebe[rs]?|hallo|guten (?:tag|morgen|abend)|bonjour|ch[eè]re?|hola|estimad[oa]s?)[ \t]+)([\p{L}.'’-]+(?:[ \t]+[\p{L}.'’&-]+){0,4})[ \t]*[,:!\n][\s\S]*$/iu, (all, greet, who) => ((/^(?:\p{Lu}|(?:sirs?|madam|team|all|everyone|everybody|folks|zusammen|alle)(?![\p{L}]))/u.test(who) || /dear\s*$/i.test(greet)) && !/^(?:(?:I|AI|KI|Bot|Computer)(?![\p{L}])|Claude|Assistant|Assistent|Final|Chat ?GPT)/u.test(who) ? ' ' : all))
     .replace(/["“][^"”\n]{30,}["”]/g, ' ')
   // A very long message is mostly material. What a person says about themselves stands at its start or end.
   const near = own.length > 6000 ? own.slice(0, 2000) + '\n' + own.slice(-2000) : own
