@@ -148,6 +148,20 @@ function right(at, r, c, x) {
   return ''
 }
 // What is wrong with the sum in this cell: { what, sure, cells }.
+// "Total value 50146, outlier transaction ID 88, peak latency 942 ms" below each other in one column: their sum means nothing.
+const NAMED = /\b(?:id|ids|identifier)\b\W*$|\b(?:id|identifier) (?:of|with|for)\b/i, TIMED = /\bms\b|\bmilliseconds?\b|\blatency\b/i, MONEY = /[$€£]|\b(?:usd|eur|gbp|dollars?|revenue|amount|cost|spend|sales|income)\b/i
+function mixed(at, c, from, to) {
+  const list = []
+  for (let i = from; i <= to; i++) {
+    const row = at.rows.get(i)
+    if (!row || !at.number(at.cell(c, i))) continue
+    const said = [...row].filter(([k, o]) => k < c && !at.number(o) && /\p{L}/u.test(o.v)).map(([, o]) => o.v).join(' ').replaceAll('_', ' ').trim()
+    if (said) list.push(said)
+  }
+  const ids = list.filter((s) => NAMED.test(s)), slow = list.filter((s) => TIMED.test(s) && !NAMED.test(s)), paid = list.filter((s) => MONEY.test(s) && !NAMED.test(s))
+  const found = ids.length && ids.length < list.length ? [ids[0], list.find((s) => !NAMED.test(s))] : slow.length && paid.length ? [slow[0], paid[0]] : []
+  return found.map((s) => `"${s.slice(0, 50)}"`).join(' and ')
+}
 function fault(at, r, c, x) {
   const m = RANGE.exec(x || '')
   if (!m) return hollow(at, r, c, x)
@@ -157,6 +171,8 @@ function fault(at, r, c, x) {
   for (let i = r1; i <= Math.min(r2, r1 + 5000); i++) for (let k = c1; k <= Math.min(c2, c1 + 80); k++) if (number(cell(k, i))) (any = true), at.label(i) ? (twice ||= single) : (single = true)
   if (!any) return { what: 'adds up only empty cells', sure: true }
   if (twice && c1 === c && c2 === c && at.label(r)) return { what: 'adds up another total as well', sure: true }
+  const odd = c1 === c && c2 === c && r2 < r && r2 - r1 < 30 ? mixed(at, c, r1, r2) : ''
+  if (odd) return { what: `adds up things of different kinds (${odd}), so its result means nothing. Add only the amounts of one kind`, sure: true, right: '' }
   if (c1 === c && c2 === c && r2 < r) for (let i = r1; i <= Math.min(r2, r1 + 5000); i++) if (at.other(r, i) && number(cell(c, i))) return { what: 'adds up a row that is no part of it, such as the income in the costs', sure: true }
   if (r1 === r && r2 === r && c2 < c) for (let k = c1; k <= c2; k++) if (at.aside(c, k) && number(cell(k, r))) return { what: 'adds up a column that is no part of it, such as the income in the costs', sure: true }
   // "=SUM(B2:B7)" below the numbers of column E: the total of another column. Right beside its label it may stand for any column.
@@ -240,7 +256,7 @@ function check(rows) {
     const words = x.replace(WORD, '') !== x, row = words ? '' : moved(at, r, c, x)
     if (row) { out.push({ what: 'calculates with another row', sure: true, here: letter(c) + r, x, right: row }); continue }
     const bad = words ? { what: 'uses the words ABOVE or LEFT, which only build_spreadsheet understands' } : fault(at, r, c, x)
-    if (bad) out.push({ ...bad, here: letter(c) + r, x, title: bad.cells && +RANGE.exec(x)[2] === r ? at.title(column(bad.cells[0].replace(/\d+/, ''))) : '', right: words ? resolve(at, r, c, x) : right(at, r, c, x) })
+    if (bad) out.push({ ...bad, here: letter(c) + r, x, title: bad.cells && +RANGE.exec(x)[2] === r ? at.title(column(bad.cells[0].replace(/\d+/, ''))) : '', right: bad.right ?? (words ? resolve(at, r, c, x) : right(at, r, c, x)) })
   }
   return out
 }

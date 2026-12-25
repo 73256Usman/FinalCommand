@@ -165,6 +165,7 @@ function notice(messages, folder, said = '', turn = null) {
   if (!done) return ''
   const blind = actions.unread(said, messages), cited = require('./cited.cjs').check(String(said || ''), 'answer.md', folder)
   const open = (cited.length ? `\n\n> **Look again:** ${cited.slice(0, 4).map((s) => s.split('\n').map((x) => x.trim()).join(' ').replaceAll('`', "'")).join(' ')}` : '') + (actions.unfinished(said, done.failed) || actions.refused(said, done.tries)) +
+    (require('./verdict.cjs').absent(done.ask, String(said || '')) ? '\n\n> **Checked by the app:** this is open, not refuted. The answer names no record that shows the opposite, only that nothing was found, and a missing entry proves nothing.' : '') +
     (blind.length ? `\n\n> **Not confirmed:** ${blind.join(', ')} could not be read, so nothing in this answer about ${blind.length > 1 ? 'them' : 'it'} is proven.` : '') +
     (onlyTried(done, messages, folder) && String(said || '').replace(/```[\s\S]*?```/g, ' ').split(/(?<=[.!?])\s+|\n+/).some((s) => REPAIRED.test(s) && !/\b(?:not|never|no|nothing|without)\b|n['’]t\b|\?\s*$/i.test(s)) ? '\n\n> **Left unchanged:** no file was changed. The repair only stands in this answer.' : '')
   const seen = new Set()
