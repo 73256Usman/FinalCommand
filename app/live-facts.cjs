@@ -13,6 +13,9 @@ const OTHER = /\b(?:write|draft|story|poem|example|sample|fake|imagine|suppose|i
 const PAST = /^(?:(?!\b(?:is|are|does)\b).)*\b(?:was|were|did)\b.*\b(?:(?:of|for) the first|in (?:1[5-9]\d\d|200\d))\b/i
 // A question about a data file or with a line of a log in it is answered from the file, also with a converted time or a share. "Save it to prices.csv" is no such question.
 const DATA = /(?<!\b(?:save|put|store|write|add|append|export|enter|note|copy)\b[^?!\n]{0,60}\b(?:to|into|in|as) (?:(?:the|my|a|file) ){0,2}[\w\\/.-]*)(?<![\w\\/.-])[\w\\/.-]*[\w-]\.(?:log|[ct]sv|jsonl?|txt|xml|eml|evtx|pcap\w*)\b|\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d|\b1[5-9]\d{8}(?:\d{3})?\b/i
+// A file of events of the person: its name says so, or its lines carry the time. A time in another zone or a share that the answer works out
+// from it stands in none of its lines.
+const stamped = (args, said) => /[\w-]\.(?:log|jsonl|ndjson|evtx|pcap\w*)\b/i.test(args + '\n' + String(said).slice(0, 2000)) || (String(said).match(/\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d|\b1[5-9]\d{8}(?:\d{3})?\b|^\W*(?:(?:Line )?\d+: )?(?:[01]?\d|2[0-3]):[0-5]\d\b|\b\d{1,2}[.\/](?:\d{1,2}|[A-Z][a-z]{2})[.\/]\d{4}[ ,;:T]+\d{1,2}:\d\d|\b[A-Z][a-z]{2} {1,2}\d{1,2} \d\d:\d\d:\d\d/gm) || []).length >= 2
 function live(ask) {
   const s = String(ask || '').trim()
   return !!s && s.length < 500 && !DATA.test(s) && !s.includes('```') && ASK.test(s) && !OTHER.test(s) && !PAST.test(s) && (ALWAYS.test(s) || (NOW.test(s) && VALUE.test(s)))
@@ -35,7 +38,7 @@ const value = (s) => {
 }
 function amounts(s) {
   const plain = s.replace(CLOCK, (raw, ...m) => (timed(s, Object.assign([raw, ...m], { index: m.at(-2) })) ? ' ' : raw))
-  return [...plain.matchAll(AMOUNT)].map((m) => ({ raw: m[0].trim(), n: value(m[1] ?? m[2]), part: /[.,](\d{1,2})[.,]*$/.exec(m[1] ?? m[2])?.[1].length || 0, heat: /°|degrees|celsius|fahrenheit/i.test(m[3] || '') })).filter((x) => Number.isFinite(x.n))
+  return [...plain.matchAll(AMOUNT)].map((m) => ({ raw: m[0].trim(), n: value(m[1] ?? m[2]), part: /[.,](\d{1,2})[.,]*$/.exec(m[1] ?? m[2])?.[1].length || 0, heat: /°|degrees|celsius|fahrenheit/i.test(m[3] || ''), share: /%|percent/i.test(m[3] || '') })).filter((x) => Number.isFinite(x.n))
 }
 // What the chat really shows. The model's own words and what it typed into a tool prove nothing.
 function evidence(messages) {
@@ -52,11 +55,15 @@ function evidence(messages) {
 const close = (a, b, part = 0) => Math.abs(a - b) <= Math.max(0.51 / 10 ** part, Math.abs(b) * 0.011)
 // The values of this text that nothing shows. One that is shown vouches for the rest of its sentence,
 // because "closes at 18:00, so in two hours" follows from it.
-function unproven(said, seen) {
-  const c = clocks(said), a = amounts(said)
-  if (!c.length && !a.length) return []
+function unproven(said, seen, worked = false) {
+  // Worked out from a log of the person: times and shares. A price or a temperature is still looked up.
+  const c = clocks(said), a = amounts(said).filter((x) => !worked || !x.share), open = worked ? a : [...c, ...a]
+  if (!open.length) return []
   const shownClock = (x) => seen.clocks.some((y) => (x.hour || y.hour ? Math.floor(x.at / 60) === Math.floor(y.at / 60) : x.at === y.at)) || (x.hour && seen.numbers.includes(Math.floor(x.at / 60) || 12))
   const shownAmount = (x) => seen.numbers.some((y) => close(x.n, y, x.part) || close(Math.abs(x.n), y, x.part) || (x.heat && (close(x.n, y * 1.8 + 32) || close(x.n, (y - 32) / 1.8))))
-  return c.some(shownClock) || a.some(shownAmount) ? [] : [...c, ...a].map((x) => x.raw)
+  return c.some(shownClock) || a.some(shownAmount) ? [] : open.map((x) => x.raw)
 }
-module.exports = { live, evidence, unproven, clocks, amounts }
+// A question about today that this job answered from such a file, also when it names no file.
+const away = (s) => /^(?:run_python|pwsh|bash)$/.test(s.name) && (/\brequests\.|urllib\.request|httpx|\b(?:curl|wget|iwr|irm)\b|Invoke-(?:WebRequest|RestMethod)/i.test(s.args) || (s.name !== 'run_python' && /\b(?:Get-ChildItem|gci|dir|ls)\b[^|]*$/i.test(s.args)))
+const worked = (list) => list.some((s) => s.ok && /^(?:read|grep|doc_analytics|run_python|pwsh|bash)$/.test(s.name) && !away(s) && stamped(s.args, s.said))
+module.exports = { live, evidence, unproven, clocks, amounts, worked }

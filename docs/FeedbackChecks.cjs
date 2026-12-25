@@ -139,6 +139,18 @@ check(!asPage('show me how to make a page', '```html\n' + doc + '\n```') && !asP
     return 99
   }
   check(circle(30, 4) <= 16 && circle(30, 60) === 99 && circle(5000, 4) > circle(30, 4), 'A short job that goes in circles ends soon, new steps and long jobs go on')
+  // A script that found nothing has not failed: there may be nothing to find. The same run counts like one that worked.
+  const same = (said) => {
+    const list = [{ role: 'user', content: 'How many customers are under 18? '.repeat(40) }], state = guard.turn()
+    for (let i = 0; i < 12; i++) {
+      list.push({ role: 'assistant', tool_calls: [{ id: 'k' + i, function: { name: 'run_python', arguments: '{"code":"print(0)"}' } }] }, { role: 'tool', tool_call_id: 'k' + i, content: said })
+      if (guard.track(state, list)) return i + 1
+    }
+    return 99
+  }
+  const none = (text) => JSON.stringify({ exitCode: 0, stdout: 'minors: 0', stderr: text + ' If the data really has none, the result is right. Otherwise correct the condition.' })
+  const worked = same(JSON.stringify({ exitCode: 0, stdout: 'ok' })), failed = same(JSON.stringify({ exitCode: 1, stderr: 'KeyError' }))
+  check(failed < worked && same(none("minors stayed empty: the condition in line 3 was never true in 5 rounds: if r['age'] < 18.")) === worked && same(none("minors stayed empty: none of the 5 entries of rows passed: if r['age'] < 18.")) === worked, 'A run that found nothing is no failed run')
 }
 const files = (q) => intel.requestedFiles(q).join()
 check(files('Write result.json with the totals') === 'result.json' && files('Clean staff.csv and save it as staff_clean.csv.') === 'staff_clean.csv', 'Requested files are recognised')
@@ -169,7 +181,8 @@ check(held(guests.join('\n') + '\nHow much was paid in total?').join() === guest
 const bookings = Array.from({ length: 30 }, (_, i) => `0${1 + i % 9}.12.2026;Miete ${i};${i * 7},50`)
 check(held(bookings.join('\n') + '\nWie viele Buchungen sind über 100,00 Euro?').join() === bookings.join(), 'A question with a number is no row')
 const gaps = log.flatMap((l, i) => (i % 9 === 4 ? [l, ''] : [l])); check(held(gaps.join('\n') + '\n\nHow many errors?').indexOf(log[50]) === gaps.indexOf(log[50]), 'Empty lines keep their place, so the line numbers are right')
-for (const q of ['What does this mean?', 'What do you mean by line 3?', 'Translate this into German, at least roughly.', 'Explain the most important points.']) check(!own(log.join('\n') + '\n\n' + q), 'No script is asked for: ' + q)
+for (const q of ['What does this mean?', 'What do you mean by line 3?', 'Translate this into German, at least roughly.', 'Explain the most important points.', 'What does the latest line mean?', 'Is this the latest version of the log format?', 'what is the highest risk here?', 'Was bedeutet die letzte Zeile, ist das die höchste Stufe?', 'why is the latest one an error']) check(!own(log.join('\n') + '\n\n' + q) && !own(q + '\n' + log.join('\n')), 'No script is asked for: ' + q)
+for (const q of ['How many lines contain ERROR?', 'Is auth the service with the most ERROR lines?', 'Why does auth have the most errors, how many are there?', 'Welcher Dienst hat am häufigsten ERROR?', 'when was the earliest and the latest ERROR', 'Is this the user with the most failed logins?', 'What does the log say about the most frequent error?', 'Is this normal? Which IP has the highest number of requests?', 'Is this dangerous, and what is the largest number of tries from one address?', 'Why is the highest count on Monday, how often did it fail?']) check(own(log.join('\n') + '\n\n' + q).includes('60 pasted lines'), 'A count still gets its script: ' + q)
 check(!own('Convert these points into a polite letter\n' + Array.from({ length: 20 }, (_, i) => `${i + 1}. We owe ${i} euro and are sorry`).join('\n')), 'Numbered sentences are no table')
 const excel = ['Guest\tFrom\tPaid', ...Array.from({ length: 20 }, (_, i) => `G${i}\tUlm\t${i * 5}`), 'Total\t\t', 'Eve\t50']; check(held(excel.join('\n') + '\nHow much was paid in total?').join() === excel.join(), 'A row with empty cells is still a row')
 check(!own('What does this function do? I never saw a total like that before.\n' + Array.from({ length: 24 }, (_, i) => `  let ${'abcdef'[i % 6]} = next(${'uvwxyz'[i % 6]});`).join('\n')), 'Code is explained and not counted')

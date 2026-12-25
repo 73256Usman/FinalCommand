@@ -225,6 +225,14 @@ async function rareName(ask, pieces) {
 // "svc-backup", "FIN-WS-07", "anna.berg" and "Kofi Maher". The web knows nothing about the names in the person's own files, and a search would give them away.
 const OWN = /(?<=\s)\p{Lu}[\p{L}'’]+(?: \p{Lu}[\p{L}'’-]+)+|(?<=^[Ww]ho(?:['’]?s| is| was) )(?!(?:\S+ )?(?:the|an?|in|on|at|of|to|for)\b)[\p{L}'’]+ [\p{L}'’-]+|[\p{L}\p{N}]+(?:[._@-][\p{L}\p{N}]+)+|(?=\p{L}*\p{N})(?=\p{N}*\p{L})[\p{L}\p{N}]{4,}/gu
 const PUBLIC = /^(?:CVE|CWE|CAPEC|GHSA|SHA|MD|AES|RSA|TLS|ISO|IEC|DIN|RFC|NIST|KB|MS|UTF|COVID)[-_ ]?\d/i
+// A name of the person's own systems, whether a file of the project holds it or not: a service account, a case number or the address of a
+// person. "RTX-4090", "SOC2" and "sys.argv" are known to the whole world.
+const INNER = /^(?:svc[-_][\p{L}\p{N}._-]+|(?:INC|CHG|REQ|PRB|RITM|TASK|CASE|TICKET|ALERT)(?:(?:[-_]\d+)+|\d{5,})|(?!(?:no-?reply|info|support|service|security|contact|help|hello|office|sales|news|newsletter|notifications?|git|mail|kontakt)@)[^\s@]+@[^\s@]+\.\p{L}{2,})$/iu
+// "Who owns the host FIN-WS-07?" asks about a computer of the own network. Who makes or sells one is no secret.
+const MACHINE = /^\p{L}{2,}(?:[-_][\p{L}\p{N}]+)*[-_](?=\p{L}*\p{N})[\p{L}\p{N}]+$/u
+const THEIRS = /^\W*(?:who|whos|whose|which (?:user|person|employee|colleague|department|team|account))\b(?![^]*\b(?:makes?|made|sells?|sold|builds?|built|produces?|manufactur\w+|invented|designed|developed|created|released|introduced|launched|programmed|first)\b)[^]*\b(?:hosts?|servers?|machines?|computers?|pcs?|laptops?|notebooks?|workstations?|clients?|devices?|vms?) (?:named |called )?$/i
+const HOST = /^(?:DESKTOP|LAPTOP|WIN|PC|NB|LT|WS|SRV|VM)[-_]|^\p{L}+[-_]\p{L}+[-_]/iu, USED = /^\W*(?:who|whose|which (?:user|person|employee|colleague|department|team|account))\b[^]*\b(?:owns?|uses?|using|(?:logged|signed) (?:in|on)(?: (?:on|to|at))?|(?:computer|laptop|pc) is) $/i, TICKET = /\b(?:tickets?|cases?|incidents?) $/i
+const inner = (ask) => (ask.match(OWN) || []).find((w) => !PUBLIC.test(w) && (INNER.test(w) || (MACHINE.test(w) && ((before) => THEIRS.test(before) || TICKET.test(before) || (HOST.test(w) && USED.test(before)))(ask.slice(0, ask.indexOf(w)))))) || ''
 async function ownName(ask, folder, signal) {
   const names = [...new Set((ask.match(OWN) || []).filter((w) => !PUBLIC.test(w)))].slice(0, 6)
   if (!folder || !names.length) return ''
@@ -296,6 +304,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (later) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, later].filter(Boolean).join('\n') }
     // Such a request sounds like one that needs a look, and the look is the harm.
     if (mode === 'work' && tools.size && require('./web-way.cjs').doubt(ask)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, EVIDENCE].filter(Boolean).join('\n') }
+    // A formula cannot reach into a database or another file. Small models then point it at a table that is not there, and give up.
+    if (mode === 'work' && tools.size && /\bformulas?\b/i.test(ask) && /\b(?:excel|xlsx|workbook|spreadsheet)\b/i.test(ask) && /\.(?:sqlite3?|db|parquet|csv|tsv|jsonl?)\b/i.test(ask))
+      turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, 'Live formulas need their rows in the same workbook. Write the rows of each source on a sheet of its own first (ws.append for every row), then let the totals on the other sheet refer to them, such as =SUM(Data!C2:C121), =SUMIF(Data!D2:D121,0,Data!C2:C121) or =INDEX(Data!A2:A121,MATCH(MAX(Data!C2:C121),Data!C2:C121,0)).'].filter(Boolean).join('\n') }
     const verdict = require('./verdict.cjs')
     if (mode === 'work' && tools.size && verdict.offers(ask)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, verdict.CHOICE].filter(Boolean).join('\n') }
     const line = !turn.truth && require('./harness-intel.cjs').noted(ask, turn.savedLines)
@@ -347,13 +358,13 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         const rare = sure !== undefined && sure >= LIMIT && sure < RARE_LIMIT && (await rareName(ask, pieces).catch(() => ''))
         turn.sure = { value: sure, ms: Date.now() - at, ...(rare ? { rare } : {}) }
         if (sure !== undefined && (sure < LIMIT || rare)) {
-          const web = tools.has('research_web'), own = mode === 'work' && tools.size && (await ownName(ask, folder, signal))
+          const web = tools.has('research_web'), own = mode === 'work' && tools.size && (await ownName(ask, folder, signal)), mine = !own && mode === 'work' && tools.size ? inner(ask) : ''
           turn.truth = {
-            act: web || !!own,
-            tool: own ? undefined : 'research_web',
+            act: web || !!own || !!mine,
+            tool: own || mine ? undefined : 'research_web',
             note: UNSURE + (mode === 'chat'
               ? ' Do not state names, dates or numbers as facts. Say briefly that you do not know this for certain, add only what you are sure of, and mention that Work mode can look it up on the web.'
-              : (own ? ' ' + own : web ? ' Look it up with research_web now, before you answer.' : ' Look it up on the web first if a tool allows it.') +
+              : (own ? ' ' + own : mine ? ` "${mine}" looks like a name from the person's own systems, such as an account, a computer or a case number. The web knows nothing about such a name, and a search would give it away, so do not search the web for it. Look for it in the files of this project: grep finds it in text files, doc_analytics in documents.` : web ? ' Look it up with research_web now, before you answer.' : ' Look it up on the web first if a tool allows it.') +
                 ' Then say only what the results show about exactly this name. If they do not show it, say that you found nothing about it. A similar name is not the same thing. Without a connection, say that you could not check it.'),
           }
         }

@@ -172,7 +172,7 @@ function fault(at, r, c, x) {
   if (!any) return { what: 'adds up only empty cells', sure: true }
   if (twice && c1 === c && c2 === c && at.label(r)) return { what: 'adds up another total as well', sure: true }
   const odd = c1 === c && c2 === c && r2 < r && r2 - r1 < 30 ? mixed(at, c, r1, r2) : ''
-  if (odd) return { what: `adds up things of different kinds (${odd}), so its result means nothing. Add only the amounts of one kind`, sure: true, right: '' }
+  if (odd) return { what: `adds up things of different kinds (${odd}), so its result means nothing. Leave such a total out, or put the rows of the source on a sheet of their own and sum their amounts there`, sure: true, right: '' }
   if (c1 === c && c2 === c && r2 < r) for (let i = r1; i <= Math.min(r2, r1 + 5000); i++) if (at.other(r, i) && number(cell(c, i))) return { what: 'adds up a row that is no part of it, such as the income in the costs', sure: true }
   if (r1 === r && r2 === r && c2 < c) for (let k = c1; k <= c2; k++) if (at.aside(c, k) && number(cell(k, r))) return { what: 'adds up a column that is no part of it, such as the income in the costs', sure: true }
   // "=SUM(B2:B7)" below the numbers of column E: the total of another column. Right beside its label it may stand for any column.
@@ -182,6 +182,21 @@ function fault(at, r, c, x) {
   else if (c1 === c && c2 === c && r2 < r) for (let i = r2 + 1; i < r && number(cell(c, i)); i++) { if (![...at.rows.get(i).values()].some((o) => APART.test(o.v))) out.push(letter(c) + i) }
   // Only what reaches up to the sum without a gap was forgotten.
   return out.length && number(r1 === r ? cell(c - 1, r) : cell(c, r - 1)) ? { what: 'leaves out a neighbour', sure: !!at.label(r) && !!at.label(r1) && c1 === c, cells: out } : null
+}
+// "=MAXIFS(B:B)": without a condition Excel shows an error, or calls the whole file damaged.
+const NEEDS = { MAXIFS: [3, 1], MINIFS: [3, 1], SUMIFS: [3, 1], AVERAGEIFS: [3, 1], COUNTIFS: [2, 0], SUMIF: [2, 3], AVERAGEIF: [2, 3], COUNTIF: [2, 2], VLOOKUP: [3, 4], HLOOKUP: [3, 4], MATCH: [2, 3], IF: [2, 3] }
+function refuses(x) {
+  for (const m of x.matchAll(/(?<![\w])(?:_xlfn\.)?([A-Z]+)\(/g)) {
+    const need = Object.hasOwn(NEEDS, m[1]) && NEEDS[m[1]]
+    if (!need) continue
+    let depth = 1, n = 1, quote = '', i = m.index + m[0].length
+    const from = i
+    for (; i < x.length && depth; i++) { const c = x[i]; if (quote) { if (c === quote) quote = '' } else if (c === '"' || c === "'") quote = c; else if ('({'.includes(c)) depth++; else if (')}'.includes(c)) depth--; else if (c === ',' && depth === 1) n++ }
+    if (!x.slice(from, i - 1).trim()) n = 0
+    const pairs = need[1] < 2 && /IFS$/.test(m[1])
+    if (n < need[0] || (pairs ? n % 2 !== need[1] : n > need[1])) return `gives ${m[1]} ${n} value${n === 1 ? '' : 's'}, which Excel refuses. It needs ${pairs ? `${need[0]} or more, always a range and its condition together` : need[0] === need[1] ? need[0] : `${need[0]} or ${need[1]}`}${/^M(?:AX|IN)IFS$/.test(m[1]) ? `. Without a condition ${m[1].slice(0, 3)} is enough` : ''}`
+  }
+  return ''
 }
 // "=SUM(B5:C5)" in row 2: the model counted the rows wrongly. Two cells of one other row, and the same cells of this row hold numbers.
 function moved(at, r, c, x) {
@@ -253,6 +268,8 @@ function check(rows) {
   for (const [r, row] of rows) for (const [c, { x, v }] of row) {
     if (!x && bare(at, r, c, v)) out.push({ what: 'is missing its equals sign', sure: true, here: letter(c) + r, x: v, text: true, right: v })
     if (!x) continue
+    const refused = refuses(x)
+    if (refused) { out.push({ what: refused, sure: true, here: letter(c) + r, x, right: '' }); continue }
     const words = x.replace(WORD, '') !== x, row = words ? '' : moved(at, r, c, x)
     if (row) { out.push({ what: 'calculates with another row', sure: true, here: letter(c) + r, x, right: row }); continue }
     const bad = words ? { what: 'uses the words ABOVE or LEFT, which only build_spreadsheet understands' } : fault(at, r, c, x)

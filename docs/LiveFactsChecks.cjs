@@ -44,6 +44,38 @@ test('What stands in a log file is no value of the day', async () => {
     ['When was the account taken over today, in our time (CET)? See logs/edge.log', '2026-03-04T08:14:00Z anna.berg login_success', 'The account was taken over at 09:14 CET.'], ['What time did the failed sign-ins in logs/edge.jsonl start today?', '{"ts":1772611951}', 'The first failed sign-in was at 08:12:31 UTC.'],
     ['How long did the attack in logs/edge.log last this morning?', '08:12 failed\n08:13 failed\n08:14 success', 'It took 2 minutes, and 67% of the sign-ins failed.'],
   ]) { assert.equal(live(ask), false, ask); assert.equal(await shown(ask, [call('read', { file_path: 'x' }, said)], answer, 'C:/x'), answer) }
+  // The same when the question names no file and the job read the log by itself.
+  const view = (file, rows) => `<path>${file}</path>\n<type>file</type>\n<content>\n${rows.map((r, i) => `${i + 1}: ${r}`).join('\n')}\n</content>`
+  for (const [ask, step, answer] of [
+    ['When was the account taken over today, in our time (CET)?', call('read', { file_path: 'logs/edge.log' }, view('logs/edge.log', ['2026-03-04T08:14:00Z anna.berg login_success'])), 'The account was taken over at 09:14 CET.'],
+    ['What time did the failed sign-ins start today?', call('read', { file_path: 'x' }, view('x', ['{"ts":1772611951}', '{"ts":1772611990}'])), 'The first failed sign-in was at 08:12:31 UTC.'],
+    ['How long did the attack last this morning?', call('read', { file_path: 'x' }, '08:12 failed\n08:13 failed\n08:14 success'), 'It took 2 minutes, and 67% of the sign-ins failed.'],
+    ['When did anna sign in today?', call('grep', { pattern: 'anna', path: 'logs' }, 'Found 1 match\n\nlogs/auth.log\nLine 3: Mar  4 08:14:02 srv sshd: Accepted password for anna'), 'Anna signed in at 9:14 our time.'],
+    ['When was the last backup today?', call('pwsh', { command: 'Get-Content backup.log -Tail 2' }, '2026-03-04 02:00:11 backup started\n2026-03-04 02:41:50 backup done'), 'The last backup ended at 03:41 local time.'],
+    ['When did the failed sign-ins start today, in our time?', call('read', { file_path: 'signins.csv' }, view('signins.csv', ['time,user,result', '2026-03-04T08:12:31Z,anna,failed', '2026-03-04T08:14:02Z,anna,ok'])), 'They started at 09:12 CET.'],
+  ]) { assert.equal(live(ask), true, ask); assert.equal(await shown(ask, [step], answer, 'C:/x'), answer, ask) }
+  // A price, a temperature, and a time after a file that is no log or after a web page are still looked up.
+  for (const [ask, step, answer] of [
+    ['What does gold cost today?', call('read', { file_path: 'prices.csv' }, view('prices.csv', ['metal,price', 'gold,1900'])), 'Gold costs 2,031 USD today.'],
+    // A table without times is no log: a rate or an hour of today that it does not hold is still looked up.
+    ['What is the mortgage rate today?', call('run_python', { code: 'import pandas as pd\nprint(pd.read_csv("loans.csv"))' }, '{"exitCode":0,"stdout":"bank rate\\nA 3.1\\nB 3.4"}'), 'Banks ask about 3.8% today.'],
+    ['when does the pharmacy close today', call('read', { file_path: 'hours.csv' }, view('hours.csv', ['shop,closes', 'bakery,18:00'])), 'It closes at 20:00.'],
+    ['when does the pharmacy close today', call('read', { file_path: 'notes.txt' }, view('notes.txt', ['buy milk', 'call Ann'])), 'It closes at 20:00.'],
+    ['when is high tide in Bergen today?', call('web_fetch', { url: 'https://a.example' }, '2026-03-04T08:14:00Z page made\n2026-03-04T08:15:00Z page sent'), 'High tide is at 09:32.'],
+    ['How warm is it in Oslo today?', call('read', { file_path: 'logs/edge.log' }, view('logs/edge.log', ['2026-03-04T08:14:00Z x', '2026-03-04T08:15:00Z y'])), 'It is 21 °C in Oslo.'],
+  ]) assert.match(await shown(ask, [step], answer, 'C:/x'), /^I found no source/, ask)
+  // The app also makes the model look once more before an answer with a value that nothing showed. Not after a log, and still after a guess.
+  const { resume } = require('../app/final-check.cjs')
+  const again = async (ask, step, said) => {
+    let n = 0
+    const messages = [{ role: 'user', content: ask }, ...step]
+    await resume({ json: async (_u, b) => { if (/it was a guess/.test(JSON.stringify(b.messages))) n++; return {} } }, { messages, tools: [{ function: { name: 'read' } }] }, { messages }, { folder: __dirname, turn: {}, said, room: 9000 })
+    return n
+  }
+  const edge = call('read', { file_path: 'logs/edge.log' }, view('logs/edge.log', ['2026-03-04T08:14:00Z anna.berg login_success', '2026-03-04T08:15:00Z anna.berg logout']))
+  assert.equal(await again('When was the account taken over today, in our time (CET)?', edge, 'The account was taken over at 09:14 CET.'), 0)
+  assert.equal(await again('when does the pharmacy close today', call('read', { file_path: 'notes.txt' }, view('notes.txt', ['buy milk'])), 'It closes at 20:00.'), 1)
+  assert.equal(await again('How warm is it in Oslo today?', edge, 'It is 21 °C in Oslo.'), 1)
   assert.equal(live('how much is a log.house today'), true)
   for (const s of ['When did anna sign in today, in CET? 2026-03-04T08:14:00Z anna.berg login_success', 'What time was this today? {"ts":1772611951}']) assert.equal(live(s), false, s)
   // The file that takes the value does not hold it.

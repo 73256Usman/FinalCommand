@@ -267,6 +267,8 @@ def deck(name, top, rows):
     for r in range(rows): t.cell(r, 0).text = 'x'; t.rows[r].height = I(0.5)
     p.save(name)
 deck('off.pptx', 7.2, 16); deck('fits.pptx', 5, 6)
+p = Presentation(); s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_group_shape([s.shapes.add_textbox(I(1), I(1), I(2), I(1))])
+s.shapes.add_textbox(I(9), I(3), I(4), I(1)).text_frame.text = 'Between two groups'; s.shapes.add_group_shape([s.shapes.add_textbox(I(1), I(5), I(2), I(1))]); p.save('groups.pptx')
 from fpdf import FPDF
 f = FPDF(); f.add_page(); f.set_font('Helvetica', size=12); f.cell(40, 10, 'ok'); f.output('fine.pdf')`], { cwd: dir, encoding: 'utf8' })
   put('broken.pdf', '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF')
@@ -280,6 +282,8 @@ p = Presentation(); s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_tex
   const { requestedFiles } = app('harness-intel.cjs')
   check(requestedFiles('Using biz/pnl.csv, build a polished presentation saved at biz/deck.pptx. Use blue.').join() === 'biz/deck.pptx' && requestedFiles('Generate: (1) a clean publication-grade horizontal or vertical bar chart saved at mkt/roi.png; and (2) a visually polished executive campaign summary PDF saved at mkt/q4.pdf').join() === 'mkt/roi.png,mkt/q4.pdf' && requestedFiles('build report.pdf from data.csv').join() === 'report.pdf', '108: "saved at" names a file that is wanted')
   check(!requestedFiles('Open the file saved at mkt/a.csv and count the rows').length && !requestedFiles('Compare the report stored in old/b.docx with new/c.docx').length && !requestedFiles('What was saved in notes.txt yesterday?').length, '108: a file that is there already is not one to make')
+  check(!requestedFiles('Leave the spreadsheets unchanged. Build a chart from measurements saved at data/source.csv.').length && !requestedFiles('Create a summary of the report saved at old/b.docx').length && !requestedFiles('Make a list of what was written to log.txt').length && requestedFiles('Make a chart of revenue by region saved at r.png').join() === 'r.png', '108: a source that was saved somewhere is not a result')
+  check(/slide 1: TextBox/.test(wrong('groups.pptx')), '122: a text between two groups is looked at too', wrong('groups.pptx'))
   check(/broken PDF/.test(wrong('broken.pdf')) && !wrong('fine.pdf'), '122: a PDF that no program can open is found', [wrong('broken.pdf'), wrong('fine.pdf')])
   // 122: a chart that nobody can read says so to the model, which cannot see it.
   const drawn = (code) => { const f = put('chart.py', 'import matplotlib.pyplot as plt\nimport numpy as np\n' + code); return spawnSync(python, [f], { cwd: dir, encoding: 'utf8', env: { ...process.env, FC_SHOW_VALUES: '1', MPLBACKEND: 'Agg' } }).stderr }
@@ -300,6 +304,33 @@ book('kpi.xlsx', [['Metric', 'Value'], ['Unapproved Count', 2], ['Total Value (U
 book('rent.xlsx', [['Item', 'Cost'], ['Rent', 900], ['Food', 350], ['ID cards', 80], ['Total', '=SUM(B2:B4)']])
 book('tx.xlsx', [['Tx ID', 'Amount'], [88, 47850], [102, 2296], ['Total', '=SUM(B2:B3)']])`], { cwd: dir })
   check(/things of different kinds \("Outlier Transaction ID" and "Unapproved Count"\)/.test(wrong('kpi.xlsx')) && !wrong('rent.xlsx') && !wrong('tx.xlsx'), '103: a sum over an ID and an amount is found', [wrong('kpi.xlsx'), wrong('rent.xlsx'), wrong('tx.xlsx')])
+  check(/rows in the same workbook/.test((await settled('Save a workbook kpi.xlsx with live SUM formulas that summarize bi/ops.sqlite and bi/metrics.parquet')).messages) && !/rows in the same workbook/.test((await settled('Explain the formulas in budget.xlsx')).messages), '103: live formulas over a database hear where their rows belong')
+  // 103: newer functions get the name that Excel knows, and one without its condition is found.
+  spawnSync(python, ['-c', `import openpyxl
+w = openpyxl.Workbook(); s = w.active; s.title = 'Data'
+for r in [['id', 'usd', 'ok'], [88, 47850, 0], [102, 2296, 0], [3, 900, 1]]: s.append(r)
+k = w.create_sheet('Sum'); k['A1'] = 'Largest'; k['B1'] = '=MAXIFS(Data!B2:B4,Data!C2:C4,0)'; k['A2'] = 'All'; k['B2'] = '=MAX(Data!B2:B4)'; w.save('newer.xlsx')
+k['B2'] = '=MATCH(MAXIFS(Data!B:B),Data!B:B)'; w.save('refused.xlsx')`], { cwd: dir })
+  await app('sheet-results.cjs').fill(path.join(dir, 'newer.xlsx'))
+  const inside = app('defects.cjs').unzip(path.join(dir, 'newer.xlsx')).read('xl/worksheets/sheet2.xml')
+  check(/_xlfn\.MAXIFS\(/.test(inside) && />47850</.test(inside) && !wrong('newer.xlsx'), '103: MAXIFS works when the file is opened', [inside.slice(0, 500), wrong('newer.xlsx')])
+  check(/gives MAXIFS 1 value, which Excel refuses/.test(wrong('refused.xlsx')), '103: MAXIFS without a condition is found', wrong('refused.xlsx'))
+  // 103: a query that counts each row alone. The first line is not the whole.
+  put('q.py', `import sqlite3, pandas as pd
+c = sqlite3.connect(':memory:'); c.execute('create table t (tx_id integer primary key, acc text, usd real, ok int)')
+c.executemany('insert into t values (?,?,?,?)', [(88, 'A', 47850.0, 0), (102, 'A', 2296.0, 0), (3, 'B', 5.0, 1), (4, 'B', 6.0, 1)])
+print(pd.read_sql_query('SELECT COUNT(*) AS n, SUM(usd) AS total, tx_id FROM t WHERE ok = 0 GROUP BY tx_id', c))`)
+  put('q2.py', `import sqlite3, pandas as pd
+c = sqlite3.connect(':memory:'); c.execute('create table t (id integer, acc text)'); c.executemany('insert into t values (?,?)', [(1, 'A'), (2, 'A'), (3, 'B')])
+print(pd.read_sql_query('SELECT acc, COUNT(*) AS n FROM t GROUP BY acc', c)); print(pd.read_sql('SELECT COUNT(*) AS n FROM t', c))`)
+  const asked103 = (f) => spawnSync(python, [path.join(dir, f)], { cwd: dir, encoding: 'utf8', env: { ...process.env, FC_SHOW_VALUES: '1' } }).stderr
+  check(/count is 1 in every line\. All 2 lines together are 2, and total is 50146/.test(asked103('q.py')) && !/GROUP BY/.test(asked103('q2.py')), '103: a count of 1 in every line is explained', [asked103('q.py'), asked103('q2.py')])
+  // A correction of the last script, with the names that the edit tool uses.
+  const script = 'import csv\nprs = PR()\nfor i in range(3):\n    print(i)\n', ranBefore = [{ role: 'assistant', content: '', tool_calls: [{ id: 'r1', function: { name: 'run_python', arguments: JSON.stringify({ code: script }) } }] }]
+  const corrected = (args) => { const c = { id: 'r2', function: { name: 'run_python', arguments: JSON.stringify(args) } }; app('script-change.cjs').expand(c, ranBefore, new Map()); return JSON.parse(c.function.arguments).code }
+  const right = script.replace('PR()', 'Presentation()')
+  check([{ change: [{ old: 'prs = PR()', new: 'prs = Presentation()' }] }, { change: [{ old_string: 'prs = PR()', new_string: 'prs = Presentation()' }] }, { change: { find: 'PR()', replace: 'Presentation()' } }, { old_string: 'prs = PR()', new_string: 'prs = Presentation()' }, { change: [{ line: 2, new: 'prs = Presentation()' }] }].every((a) => corrected(a) === right), 'a correction counts with every usual name', corrected({ old_string: 'prs = PR()', new_string: 'prs = Presentation()' }))
+  check(corrected({ change: [{ line: 4, new: 'print(i + 1)' }] }) === script.replace('print(i)', 'print(i + 1)') && /it only holds new/.test(corrected({ change: [{ new: 'x' }] })), 'a line given by its number keeps its place, and a missing text is named')
   // 82: a part of a file that stays as it is does not lock the file that is to be changed.
   for (const f of ['roadmap.pptx', 'prices.csv', 'main.py']) put(f, 'x')
   const locked = (ask) => app('protected.cjs').guarded([user(ask)], dir, turn()).map((x) => path.basename(x.path)).join()
@@ -310,7 +341,36 @@ book('tx.xlsx', [['Tx ID', 'Amount'], [88, 47850], [102, 2296], ['Total', '=SUM(
   const asked = JSON.stringify(journal.answer(broken, true) || '')
   check(/Never decode Base64/.test(asked) && /was not done/.test(asked), '125: what no step has worked out is named as open', asked)
 }
-run().then(newest).then(batch).catch((e) => failed.push(e.stack)).finally(() => {
+// Rules on words are easily too wide. Each one with what it is for and with ordinary requests beside it.
+async function wide() {
+  const all = async (list, fn, want, what) => { for (const x of list) { const got = await fn(x); check(got === want, what, [x, got]) } }
+  // A page that is only read gets no order to click, and a real order keeps it.
+  const told = async (ask) => { let k = 0; const messages = [user(ask + ' on https://a.example'), ...step('web_browser', { action: 'open', url: 'https://a.example' }, 'One 9, two 19')]; await final.resume({ json: async (_u, b) => { if (/only read so far/.test(JSON.stringify(b.messages))) k++; return {} } }, { messages, tools: [{ function: { name: 'web_browser' } }] }, { messages }, { folder: dir, turn: {}, said: 'Here it is: one for 9 and two for 19.', room: 9000 }); return k > 0 }
+  await all(['stop sending me these emails', 'change phone number to 0123', 'book hotel in Rome for two nights', 'set status to away', 'reply yes to the invitation'], told, true, 'an order on a page is carried out')
+  await all(['book list', 'request form', 'change log', 'archive of newsletters', 'cancel policy'], told, false, 'a thing on a page is only read')
+  // Who asked for a repair hears the truth when no file was changed. A report of what others did stays.
+  const shown = async (ask, answer) => { const { watch, guard } = app('claims.cjs'), found = watch({ ask, messages: [user(ask), ...step('read', { file_path: 'x.csv' }, '1: a,b\n2: 1,2')], folder: dir }), sse = [...answer.match(/[\s\S]{1,7}/g).map((t) => ({ delta: { content: t }, finish_reason: null })), { delta: {}, finish_reason: 'stop' }].map((c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n').join('') + 'data: [DONE]\n\n'; let out = ''; for await (const c of guard((async function* () { yield Buffer.from(sse) })(), found)) for (const l of String(c).split('\n\n')) if (l.startsWith('data: {')) out += JSON.parse(l.slice(6)).choices[0].delta.content || ''; return out.includes(answer) }
+  for (const [ask, answer] of [['Correct the prices in till.csv for all entries after 4 March', 'The prices have been corrected for all entries after 4 March.'], ['Fix the login bug in app.js', 'The login bug has been fixed in the latest build.'], ['Correct the dates in schedule.md according to my notes', 'According to your notes, the dates in schedule.md have been corrected.']]) check(!(await shown(ask, answer)), 'a repair that nobody made is not told', answer)
+  for (const [ask, answer] of [['What happened to nb-204?', 'The update has been applied on nb-204 on 4 March.'], ['What does the ticket say?', 'The ticket has been resolved by anna.berg.'], ['What does the README say about the crash?', 'The README says that the crash has been fixed.']]) check(await shown(ask, answer), 'a report of what others did stays', answer)
+  // Own names stay in the house, public addresses may be looked up.
+  const go = async (ask) => { const engine = { json: async (at, b) => (at === '/tokenize' ? { tokens: [1] } : b?.max_tokens === 1 ? { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'K', logprob: -0.1 }] }] } }] } : { timings: { predicted_per_second: 90 }, choices: [{ logprobs: { content: Array(10).fill({ logprob: -0.6 }) } }] }) }, body = { messages: [{ role: 'system', content: 's' }, user(ask)], tools: ['read', 'grep', 'research_web'].map((name) => ({ function: { name } })), tool_choice: 'auto' }, t = {}; await app('truth.cjs').prepare({ engine, body, turn: t, ask, folder: dir, mode: 'work', signal: new AbortController().signal, used: 100 }); return /do not search the web for it/.test(t.truth?.note || '') ? 'own' : /research_web now/.test(t.truth?.note || '') ? 'web' : 'none' }
+  await all(['Who owns FIN-WS-07?', 'Who is logged in on NB-204?', 'Who owns the laptop LAPTOP-8H2KD93J?', 'What happened in INC-2026-17?', 'Who opened ticket SEC-1042?', 'Who is jane.doe@corp.example?'], go, 'own', 'an own name is not sent to the web')
+  await all(['What is no-reply@accounts.google.com?', 'Who created the computer PDP-11?', 'Who owns WD-40?', 'What is SHA-256?'], go, 'web', 'what the world knows may be looked up')
+  // What a person says about themselves is kept, a pasted letter is not.
+  const facts = (t) => app('about-me.cjs').sentences(t).join(' ')
+  await all(['Hello My name is Sam, I work at Siemens.', 'Hi Im Sam, a nurse from Leeds.', 'Antworte mir immer auf Deutsch.\nIch bin Lehrer in Kiel.'], (t) => /Sam|Lehrer/.test(facts(t)), true, 'who introduces themselves is heard')
+  await all(['Hallo liebe Frau Meier,\nich arbeite bei Bauhaus und wohne in Linz.', 'Dear Sir,\nmy name is Petra Klein and I live in Linz.'], (t) => /Linz|Petra/.test(facts(t)), false, 'the writer of a letter is somebody else')
+  // Sums over many pasted lines go to a script, questions of meaning do not.
+  const bank = Array.from({ length: 40 }, (_, i) => `2026-12-${String(1 + (i % 28)).padStart(2, '0')};Shop ${i};${(i * 7.35).toFixed(2)}`).join('\n'), hint = (q) => !!app('harness-intel.cjs').calculationHint(bank + '\n\n' + q, [], new Map())
+  await all(['Did I pay anything twice?', 'What are these amounts in total?', 'Why is the total wrong?', 'What is the highest amount and what is it for?'], hint, true, 'a sum over many lines needs a script')
+  await all(['What does the latest line mean?', 'What caused the latest error?', 'Tell me what the latest error means'], hint, false, 'a question of meaning needs none')
+  // Values of today: one that is shown vouches for its sentence, and a page from the web is no log.
+  const live = app('live-facts.cjs'), web = [{ ok: true, name: 'run_python', args: '{"code":"import requests; print(requests.get(\'https://tides.example\').text)"}', said: '2026-12-24 03:12 high\n2026-12-24 09:25 low' }], own = [{ ok: true, name: 'read', args: '{"file_path":"auth.log"}', said: '1: 2026-12-24T08:14:02Z login' }]
+  check(!live.worked(web) && live.worked(own) && live.worked([{ ok: true, name: 'read', args: '{"file_path":"events.csv"}', said: '04.03.2026 08:14:02 login\n04.03.2026 08:15:02 login' }]), 'only a log of the person counts as one')
+  const seen = live.evidence([{ role: 'tool', content: '09:12 sale 4.00\n17:40 sale 6.50' }])
+  check(!live.unproven('You sold for 10.50 EUR between 09:12 and 17:40.', seen, true).length && live.unproven('It costs 99.00 EUR.', seen, true).length === 1, 'a shown time still vouches for its sentence, and a price is still looked up')
+}
+run().then(newest).then(batch).then(wide).catch((e) => failed.push(e.stack)).finally(() => {
   try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}
   console.log(failed.length ? `${failed.length} of ${count} failed:\n` + failed.join('\n') : `ok, ${count} checks`)
   process.exitCode = failed.length ? 1 : 0

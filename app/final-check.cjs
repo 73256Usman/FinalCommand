@@ -411,8 +411,11 @@ function invented(said, messages, turn, ask = '') {
 const HOLD = /\b(?:(?:do not|don['’]?t|dont|never|without|but not|not) (?:yet |actually |really )?(?:send|submit|book|order|buy|pay|confirm|finish|press|click|post|publish|hand|place|save|sending|submitting|booking|ordering|buying|paying|confirming|finishing|pressing|clicking|posting|saving)\w*|before (?:you )?(?:send|submit|book|order|pay|confirm|press|click|post)\w*|(?:just|only) fill|let me (?:check|look|see|review|send|submit|press)|i(?:'ll| will| want to) (?:send|submit|press|check|review) (?:it )?)\b/i
 // A request that starts by telling to change something.
 const ORDER = /^(?:(?:hey|hi|ok(?:ay)?|so|please|pls|can you|could you|would you|i (?:want|need) (?:you )?to|i['’]?d like (?:you )?to|go (?:to|on) \S+ and|on \S+,?|just|now|then)[,:]?\s+)*(?:stop|turn (?:on|off)|switch (?:on|off)|disable|enable|activate|deactivate|unsubscribe|subscribe|delete|remove|cancel|change|update|set|put|add|book|reserve|hold|request|order|sign (?:me |us )?up|register|submit|send|post|save|rename|move|mark|tick|untick|vote|follow|unfollow|apply|fill|reply|assign|archive|close|approve|reject|upgrade|downgrade|clear|reset|make)\b/i
+// "Book list on ...", "change log of ...", "request form on ...": the first word is also a noun here, and what it names is to be read.
+// An order says what it acts on: "book a table", "change my number", or one of the things that people book, change or post.
+const NOUN = /^(?:(?:hey|hi|ok(?:ay)?|so|please|pls|just|now|then)[,:]?\s+)*(?:book|request|change|set|hold|order|post|update|send|stop|sign[- ]?up|add-?ons?|archive|upgrade|reserve|cancel|submit)\s+(?:of\b|(?:lists?|forms?|logs?|status|history|notes|counts?|limits?|times|hours|prices?|costs?|options|policy|deadlines?|bonus)\b(?! (?:to|as|for)\b))/i
 // "Make a list of ...", "save it to a csv", "order of the talks": such words ask to read the page and not to change it.
-const READS = /\b(?:summar\w*|overview|compar\w*|order of|post office|make (?:me )?(?:an? )?(?:\w+ ){0,2}(?:list|table|chart|report|note|csv|pdf|quiz|graph|bullet)s?\b(?! (?:reserv|book|for))|make sense|main points|(?:send|update) me|follow (?:this|the|that|my) (?:link|url)|book recommend|add (?:it |them |these |those )?up|order (?:the|these|them) .* by|(?:in|into|to|as) (?:an? )?(?:\w+ )?(?:table|file|csv|excel|pdf|document|spreadsheet)\b)/i
+const READS = /\b(?:summar\w*|overview|compar\w*|order of|post office|make (?:me )?(?:an? )?(?:\w+ ){0,2}(?:list|table|chart|report|note|csv|pdf|quiz|graph|bullet)s?\b(?! (?:reserv|book|for))|make sense|main points|(?:send|update) me\b|follow (?:this|the|that|my) (?:link|url)|book recommend|add (?:it |them |these |those )?up|order (?:the|these|them) .* by|(?:in|into|to|as) (?:an? )?(?:\w+ )?(?:table|file|csv|excel|pdf|document|spreadsheet)\b)/i
 // True when web_browser was used, and only to look.
 function uses0(messages) {
   const all = messages.flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === 'web_browser')
@@ -437,7 +440,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   const facts = require('./live-facts.cjs')
   const from = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   // A time or a price of today that nothing in this job showed. It gets one more real look.
-  if (turn && !turn.userDenied && !turn.toldLive && from >= 0 && body.tools?.length && facts.live(typed(text(body.messages[from]))) && facts.unproven(String(said || ''), facts.evidence(body.messages)).length) {
+  if (turn && !turn.userDenied && !turn.toldLive && from >= 0 && body.tools?.length && facts.live(typed(text(body.messages[from]))) && facts.unproven(String(said || ''), facts.evidence(body.messages), facts.worked(require('./claims.cjs').steps(body.messages)?.list || [])).length) {
     turn.toldLive = true
     const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 700, 700), messages: [...sent.messages, { role: 'user', content: '<system-reminder>No result in this job shows the value you were going to give, so it was a guess and was not shown. Look it up now with another tool or another source. Afterwards say only what the result shows.</system-reminder>' }] }
     delete request.stream_options
@@ -499,7 +502,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   }
   // "Stop these emails", and the page was only opened: whatever the answer says, nothing has changed yet.
   const only = uses0(body.messages.slice(start))
-  if (only && ORDER.test(ask) && !READS.test(ask.replace(/https?:\S+/g, ' ')) && !HOLD.test(ask) && !turn.toldIdle && !/\?\s*$|\b(?:can(?:no|['’]?)t|could not|couldn['’]?t|unable|sign in|log in|password|not possible|no such|does not exist|there is no|already)\b/i.test(String(said || '').trim())) {
+  if (only && ORDER.test(ask) && !NOUN.test(ask) && !READS.test(ask.replace(/https?:\S+/g, ' ')) && !HOLD.test(ask) && !turn.toldIdle && !/\?\s*$|\b(?:can(?:no|['’]?)t|could not|couldn['’]?t|unable|sign in|log in|password|not possible|no such|does not exist|there is no|already)\b/i.test(String(said || '').trim())) {
     turn.toldIdle = true
     const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 512, 512), messages: [...sent.messages, { role: 'user', content: '<system-reminder>The page was only read so far. Nothing on it was clicked, filled in or saved, so the request is not done. Do it now with web_browser, up to the button that saves or sends it.</system-reminder>' }] }
     delete request.stream_options

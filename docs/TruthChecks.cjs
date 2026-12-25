@@ -156,7 +156,14 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       // An everyday word can stand in a file too, so the way to the web stays open for what the whole world knows.
       for (const ask of ['who invented the e-mail', 'Who is the mayor of New York?']) assert.match((await go(ask, -0.6)).said, /never searched on the web[^]*the whole world knows, look it up with research_web/, ask)
       // What the whole world knows, a part of a longer name, and a name that no file holds still go to the web.
-      for (const ask of ['what is CVE-2024-3094', 'what is SHA-256', 'who is svc-back', 'who was elmar vostrikov-hale', 'Who owns the host FIN-WS-07?']) assert.equal((await go(ask, -0.6)).turn.truth.tool, 'research_web', ask)
+      for (const ask of ['what is CVE-2024-3094', 'what is SHA-256', 'who was elmar vostrikov-hale', 'Who makes the XPS-13?', 'Who makes the laptop XPS-13?', 'What is the RTX-4090?', 'How much does the server DL-380 weigh?', 'What is sys.argv?', 'what is SOC2', 'What is sa-east-1?', 'What is admin-ajax?']) assert.equal((await go(ask, -0.6)).turn.truth?.tool, 'research_web', ask)
+      // A service account, a case number, the address of a person and a computer that somebody owns are names of the own systems, also when
+      // no file holds them. A web search would only give them away.
+      for (const [ask, name] of [['who is svc-back', 'svc-back'], ['Who owns the host FIN-WS-07?', 'FIN-WS-07'], ['What happened in INC0012345?', 'INC0012345'], ['Who opened TICKET-4711?', 'TICKET-4711'], ['Who is jane.doe@corp.example?', 'jane.doe@corp.example'], ['Who is logged in on the server db-prod-02?', 'db-prod-02']]) {
+        const r = await go(ask, -0.6)
+        assert.ok(r.turn.truth, ask); assert.equal(r.turn.truth.tool, undefined, ask); assert.equal(r.body.tool_choice, 'required', ask)
+        assert.ok(r.said.includes(`"${name}" looks like a name from the person's own systems`), ask + ': ' + r.said); assert.match(r.said, /do not search the web for it[^]*found nothing about it/, ask); assert.doesNotMatch(r.said, /research_web/, ask)
+      }
       assert.match((await go('When did anna.berg log in today? what time', -0.1)).said, /a file of the project, a connected service/)
     })
     await check('an address that is evidence starts no step, and the model is told so', async () => {

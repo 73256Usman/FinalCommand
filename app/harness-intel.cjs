@@ -232,6 +232,8 @@ function requestedFiles(question) {
     // "Do not write x.json" is a different matter from "do not stop to ask me" three lines above.
     const before = question.slice(Math.max(0, m.index - 200), m.index).split(/[.!?;:]\s|\n/).at(-1)
     if (/\b(?:do not|don['’]?t|dont|never|without|how (?:do|can|would|should|to))\b/i.test(before)) continue
+    // "A chart from the table saved in a.csv": below it is decided whether such a file is one to make.
+    if (/\b(?:saved|stored|exported|written)\s+(?:as|at|to|in|into|under)\s+$/i.test(m[0].slice(0, -m[1].length))) continue
     found.add(m[1])
     // "Write a.csv, b.json (the totals) and c.md": one verb, several files.
     const next = /(?:\s*\([^()\n]{0,160}\))?\s*(?:,|;|&|\band\b|\bplus\b)\s*(?:(?:and|also|a|an|the|then|as well as)\s+){0,3}[`"']?((?:[\w-]+[\\/])*[\w-]+\.(?!\d)[a-z]\w{1,4})\b[`"']?/iy
@@ -244,8 +246,8 @@ function requestedFiles(question) {
     const line = question.slice(Math.max(0, m.index - 600), m.index).split('\n').at(-1), clause = line.split(/[.!?;:]\s/).at(-1)
     if (/\b(?:do not|don['’]?t|dont|never|without|how (?:do|can|would|should|to))\b/i.test(clause)) continue
     if (m[3]) { found.add(m[3]); continue }
-    if (!/\b(?:build|draw|plot|design|prepare|write|creat|generat|produc|mak|export|render|draft|turn|convert)\w*\b/i.test(line)) continue
-    if (!/^as$/i.test(m[1]) && /\b(?:(?:the|this|that|my|our|your|existing)\s+(?:[\w-]+\s+){0,2}|(?:from|using|on)\s+an?\s+(?:[\w-]+\s+){0,2}|(?:was|were|is|are|already|had|have|has|been)\s+)$/i.test(clause)) continue
+    if (!/\b(?:build|draw|plot|design|prepare|write|creat|generat|produc|mak|export|render|draft|turn|convert|copy|copie|store|put|pack|zip|compress|merg|combin)\w*\b/i.test(line)) continue
+    if (!/^as$/i.test(m[1]) && /\b(?:(?:the|this|that|my|our|your|existing)\s+(?:[\w-]+\s+){0,2}|(?:from|using|on|with)\s+(?:(?:an?|some|all|these|those)\s+)?(?:(?!\S*\.\w)[\w-]+\s+){1,3}|(?:was|were|is|are|already|had|have|has|been)\s+)$/i.test(clause)) continue
     found.add(m[2])
   }
   return [...found].slice(0, 60)
@@ -272,13 +274,18 @@ function requestedFolders(question) {
 }
 const CALCULATES = /\b(?:(?:the|a|and) mean\b(?! (?:of|for) (?:this|that|it|me)\b)|mean (?:value|time|of)|averages?|sums?|totals?|median|percent(?:age)?s?|standard deviation|variance|count|how many|statistics|forecast|growth|correlation|per (?:group|month|region|category)|sort(?:ed|s)?|duplicates?|twice|dedup\w*|reconcile|compare|match(?:es|ing)?|missing (?:in|from)|join|weights?|calculate|convert)\b/i
 // Asked about many pasted lines, in the languages people use most here.
-const SEEKS = /(?<!\p{L})(?:how (?:often|much|long)|(?<!\bat )most(?! (?:of|important|natural|likely)\b)|(?<!\bat )least|highest|lowest|largest|biggest|smallest|earliest|latest|unique|distinct|top \d+|wie (?:viele?|oft|lange)|anzahl|summe|durchschnitt|meisten|cu[aá]nt[oa]s?|suma|promedio|combien|somme|moyenne|quant[ie]|somma)(?!\p{L})/iu
+const SEEKS = /(?<!\p{L})(?:how (?:often|much|long)|(?<!\bat )most(?! (?:of|important|natural|likely)\b)|(?<!\bat )least|highest|lowest|largest|biggest|smallest|earliest|latest|unique|distinct|top \d+|wie (?:viele?|oft|lange)|anzahl|summe|durchschnitt|meisten|häufigsten?|cu[aá]nt[oa]s?|suma|promedio|combien|somme|moyenne|quant[ie]|somma)(?!\p{L})/iu
+// "What does the latest line mean?", "Is this the latest version?", "What is the highest risk here?": pasted lines that are to be explained or
+// judged. "Latest" and "highest" ask for a row there, not for a calculation. A word that asks to count keeps the script in every case.
+const JUDGES = /\bwhat (?:does|do|did)\b[^?\n]*\b(?:mean|say|tell|show|stand for)\b|\bwhat (?:the|this|that)\b[^?\n]*\bmeans\b|\bwhat caused\b|\bhow (?:do|can) i (?:fix|solve)\b|\bwhat(?:['’]s| is) [^?\n]*\babout\b|\bwas bedeute[nt]\b|\bwas (?:heißt|sagt|sagen)\b|\bwhat(?:['’]s| is| are| was) (?:this|that|these|those|it|going on|happening|wrong)\b|\b(?:meaning|understand|make sense|worr(?:y|ied)|risks?|causes?|reasons?|normal|dangerous|harmless|serious)\b|^\W*(?:is|are|was|were|does|do|did|should|could|must) (?:this|that|these|those|it|i|we|someone|somebody|anyone)\b|^\W*why\b|\bwarum\b|\bwieso\b|\bschlimm|\bsorgen\b|\bgefährlich/i
+const COUNTS = /\b(?:(?:highest|lowest|largest|biggest|smallest) (?:amount|price|cost|value|number|payment|bill)|how (?:many|often|much)|counts?|(?:number|amount|sum|total) of|averages?|top \d+|unique|distinct|which|wie viele?|wie oft|anzahl|summe|durchschnitt|meisten|welche[rsmn]?)\b|\bhäufigsten?(?!\p{L})|(?<!\bat )\b(?:most|least)\b(?! (?:of|important|natural|likely)\b)/iu
 // Small models add up long columns in their head and state the result as fact. Say so before they start.
 function calculationHint(question, calls, results) {
   const large = require('./long-request.cjs'), rows = large.pasted(question), own = rows?.data || rows?.numbers || rows?.listed ? rows : null, ask = own ? own.rest : question || ''
   if (!CALCULATES.test(ask) && !(own && SEEKS.test(ask))) return ''
   // Numbered sentences are to be read, and what is to be explained or translated is no sum.
   if (own?.listed || (own && /^\W*(?:(?:please|can you|could you|bitte)\s+)*(?:translate|explain|rewrite|rephrase|proofread|übersetz\w*|erklär\w*)\b/i.test(ask) && !/\b(?:how many|count|sum of|total of|average)\b/i.test(ask))) return ''
+  if (own && JUDGES.test(ask) && !COUNTS.test(ask) && !CALCULATES.test(ask)) return ''
   if (calls.some((c) => ['run_python', 'pwsh', 'doc_analytics'].includes(c.function?.name))) return ''
   if (own) return `The ${own.count} pasted lines are in ${large.keepRows(own.rows)} without the question. Count, add up, sort and compare with a run_python script that reads this file, and let it print what the answer needs. Do not count anything yourself, not even in your thoughts: with so many lines that takes minutes and goes wrong.`
   // Sorting, matching and removing duplicates by hand goes wrong even in short tables.

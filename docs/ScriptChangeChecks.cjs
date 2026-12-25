@@ -57,6 +57,14 @@ function notes() {
   assert.match(said[1], /Still empty after 2 runs: Guests: 0\. /)
   const found = JSON.stringify({ exitCode: 0, stdout: '{}', stderr: "The pattern 'x (\\d)' matched nothing in 9 tries.", timedOut: false })
   assert.match(annotate([talk[0], talk[1], { role: 'tool', tool_call_id: 'a', content: found }], {}, __dirname).at(-1).content, /To correct this script, do not write it again/)
+  // Nothing found can be the right result. The note then only says how a change would be sent, and a failed run keeps its plain order.
+  for (const text of ["minors stayed empty: the condition in line 3 was never true in 5 rounds: if r['age'] < 18.", "minors stayed empty: none of the 5 entries of rows passed: if r['age'] < 18."]) {
+    const none = annotate([talk[0], talk[1], { role: 'tool', tool_call_id: 'a', content: JSON.stringify({ exitCode: 0, stdout: 'minors: 0', stderr: text + ' If the data really has none, the result is right. Otherwise correct the condition.', timedOut: false }) }], {}, __dirname).at(-1).content
+    assert.match(none, /\nIf the condition has to change, do not write this script again\. Send only what changes/, text); assert.doesNotMatch(none, /To correct this script/, text)
+  }
+  assert.match(annotate([talk[0], talk[1], { role: 'tool', tool_call_id: 'a', content: JSON.stringify({ exitCode: 1, stdout: '', stderr: 'minors stayed empty: the condition in line 3 was never true. KeyError', timedOut: false }) }], {}, __dirname).at(-1).content, /\nDo not write this script again\./)
+  // A pattern that missed values it should have found is a fault, and keeps its order.
+  assert.match(annotate([talk[0], talk[1], { role: 'tool', tool_call_id: 'a', content: JSON.stringify({ exitCode: 0, stdout: '{}', stderr: "Some values stayed empty or 0. The pattern 'x (\\d)' found nothing in 3 texts.", timedOut: false }) }], {}, __dirname).at(-1).content, /\nTo correct this script, do not write it again\./)
   const { stuck } = require('../app/file-feedback.cjs')
   assert.equal(stuck(talk, call('z', { code, cwd: 'x' })), true); assert.equal(stuck(talk, call('z', { code: code + ' ', cwd: 'x' })), false)
   const short = [talk[0], { role: 'assistant', content: '', tool_calls: [call('c', { code: 'print(x)' })] }, { role: 'tool', tool_call_id: 'c', content: fail(1) }]

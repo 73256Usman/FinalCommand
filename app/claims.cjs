@@ -23,6 +23,33 @@ const OPENS = /\b(?:open|show|display|view|see)\b[^.!?\n]{0,80}\bbrowser\b/i
 const BROWSED = /(?<!\b(?:i|it|you|we|the|my|an?|this|that|just|and|newly)) (?:opened|visited|loaded|saw|typed|downloaded|did)\b[^.!?\n]{0,60}\bbrowser\b|\b(?:was|were|had) (?:\w+ )?open\b[^.!?\n]{0,40}\bbrowser\b|\bbrowser\b[^.!?\n]{0,40}\bdid\b|\bbrowser (?:history|logs?|cache|data|events?)\b/i
 // "CVE-2021-44228 has been patched in version 2.17" tells about the vendor.
 const RELEASED = /\b(?:has|have) been\b.*(?:\bvendor\b|\bby [A-Z]|\bin (?:version |release |v)\d|\bin (?:[A-Z][\w.-]* ){1,4}v?\d|\bin \d+\.\d+\.\d)|\b(?:CVE-\d|KB\d{5}|MS\d\d-\d).*\b(?:has|have) been\b/
+// "The update has been applied on nb-204 on 4 March", "resolved by the IT team", "the log shows that ...": a day in the past, somebody
+// else who did it, or the source that says so. This app repairs now. "Fixed by adding a check" and "in the March sheet" name no one and no day.
+const MONTH = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?', DAY = '(?:mon|tues|wednes|thurs|fri|satur|sun)day'
+// The words end there or a small word follows: "by the team yesterday", not "by the new owner check".
+const ENDS = String.raw`(?=\s*(?:[.,;:)!?]|$)| \d| (?:of|for|and|but|or|which|who|that|on|in|at|so|as|last|this|yesterday|today|earlier|already|during|after|before|since)\b)`
+const PAST = new RegExp([
+  String.raw`\b(?:on|since|until|before|after) (?:the )?\d{1,2}(?:st|nd|rd|th)?(?: of)? (?:${MONTH})\b(?!['’]s|\.\w)`,
+  String.raw`\b(?:on|since|until|before|after) (?:${MONTH}) \d{1,2}\b`,
+  String.raw`\b(?:in|since|until|before|after) (?:early |late |mid[- ])?(?:${MONTH})(?= (?:of )?(?:19|20)\d\d\b|\s*[.,;:)]|\s*$)`,
+  String.raw`\b(?:in|since|until|before|after) (?:19|20)\d\d\b(?![.-]\w|['’]s)|\b(?:on|since|until|before|after) (?:\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4})\b(?!\.\w)|\bat \d{1,2}:\d{2}\b`,
+  String.raw`\b(?:yesterday|previously|long ago|last (?:night|week|month|year|${DAY})|(?:\d+|an?|one|two|three|four|five|six|several|a few|some|many) (?:minutes?|hours?|days?|weeks?|months?|years?) ago|for (?:\d+ |several |many |some )?(?:days|weeks|months|years)|since (?:last|then|yesterday)|on ${DAY})\b(?!['’]s)`,
+  String.raw`\bby (?:(?:the |an? |our |your |its |their )?(?:(?![\w-]*ing\b)[\w-]+ ){0,2}(?:administrators?|admins?|vendor|team|support|help ?desk|provider|manufacturer|maker|developers?|company|colleagues?|department|staff|owner|supplier|operator|hr|technicians?)|(?:the |our |your )it|svc[-_][\w-]+|[a-z]+\.(?!(?:py|[cm]?js|tsx?|json|csv|md|txt|html?|css)\b)[a-z]+)\b${ENDS}`,
+  String.raw`\bin (?!(?:this|my|your|our) )(?:an? |the |that |its )?(?:[\w-]+ )?(?:release|update|build|hotfix|service pack)\b${ENDS}`,
+].join('|'), 'i')
+const SOURCE = String.raw`(?:logs?|commits?|messages?|readme|output|reports?|tickets?|e-?mails?|mails?|records?|entr(?:y|ies)|notes?|change ?log|history|advisory|bulletin)`, SAYS = String.raw`(?:shows?|says?|states?|lists?|reports?|notes?|confirms?)`
+// "According to the log, ..." and "..., according to the ticket" name a source. "Corrected according to your notes" follows an order.
+const CITED = new RegExp(String.raw`(?:^\W*|,\s*)(?:according to|as (?:stated|shown|reported|noted|written) in) (?:the |an? |its |their |that |this |your |our )?(?:[\w'’-]+ ){0,2}${SOURCE}\b`, 'i')
+const WITNESS = new RegExp(String.raw`\b${SOURCE} (?:\w+ ){0,2}${SAYS}\b(?![^;]*\b(?:and|but)\b)[^;]*$`, 'i')
+const QUOTED = new RegExp(String.raw`\b${SAYS} the (?:\w+ )?${SOURCE}\b|\b${SOURCE} (?:\w+ )?${SAYS}(?: so| this| that| it)?\W*$`, 'i')
+// The day and the doer count behind "has been fixed", not in the name of the thing: "the entries from 4 March have been corrected" is a
+// repair of today. Two repairs in one sentence are both watched.
+function retold(s) {
+  const m = REPAIRED.exec(s), before = s.slice(0, m.index), after = s.slice(m.index + m[0].length)
+  return !REPAIRED.test(after) && (PAST.test(after) || CITED.test(s) || WITNESS.test(before) || QUOTED.test(after))
+}
+const TO_REPAIR = new RegExp(START + String.raw`(?:fix|correct|repair|patch|apply|resolve|change|update|adjust)\b(?! (?:status|level|history)\b)`, 'i')
+const repairs = (ask) => TO_REPAIR.test(ask) && !/^\W*(?:what|which|who|when|where|why|how|has|have|was|were|is|are|did|does|do)\b/i.test(ask)
 const OPENED = /\b(?:open(?:ed)?|show(?:n|s|ing)|displayed|visible|loaded|up)\b(?:[^.!?\n]|\.(?=\w)){0,80}\b(?:in|on) (?:the |your |my )?(?:[\w-]+ ){0,2}(?:browser|side panel)\b|\bbrowser(?: panel)? (?:now )?(?:shows|displays|has opened|opened)\b/i
 const KINDS = [
   {
@@ -245,8 +272,9 @@ function watch({ ask, messages, folder, unknown = '' }) {
   const facts = require('./live-facts.cjs')
   if (facts.live(ask)) {
     let seen
+    const worked = facts.worked(now.list)
     rules.push({
-      test: (s) => facts.unproven(s, (seen ??= facts.evidence(messages))).length > 0,
+      test: (s) => facts.unproven(s, (seen ??= facts.evidence(messages)), worked).length > 0,
       say: folder ? 'I found no source that shows this value, so I leave it out.' : 'Chat has no live information, so I cannot give this value. Work can look it up.',
     })
   }
@@ -262,7 +290,7 @@ function watch({ ask, messages, folder, unknown = '' }) {
   // Advice how to repair something is not a repair.
   if (now.list.length && !now.list.some((s) => s.ok && !s.look && onPage(s)))
     rules.push({
-      test: (s, inDraft) => !inDraft && REPAIRED.test(s) && !(/^h/i.test(REPAIRED.exec(s)[0]) && RELEASED.test(s)) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
+      test: (s, inDraft) => !inDraft && REPAIRED.test(s) && !(/^h/i.test(REPAIRED.exec(s)[0]) && (RELEASED.test(s) || (!repairs(ask) && retold(s)))) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
       say: 'I have not changed anything myself.',
     })
   // What belongs to the person alone is typed on the page, not into a chat that is kept.
