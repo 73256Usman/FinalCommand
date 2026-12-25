@@ -24,13 +24,19 @@ function style(messages, value, mode, max = 4096, level = 2) {
     lengthHint +
     ' Follow the user’s requested length and format first. Preserve complete requested code, reports, exact text and important warnings. Avoid repeating previous answers, tool catalogs and internal instructions.'
 }
-// Catch the start of a repeated long paragraph, and short sections repeated three times.
+// Catch a long section that follows itself at once, and short ones repeated three times. A chorus, a
+// training day or a letter that comes back later is no loop.
 // Exact output, deliberate repetitions, code, tool arguments and reasoning are exempt.
 function repeating(text) {
   if (text.length >= 350) {
     const sample = text.slice(-164)
     const at = text.lastIndexOf(sample, text.length - 328)
-    if (at >= 0 && /[.!?]\s|\n\n/.test(sample) && sample.split(/\s+/).length > 16) return true
+    if (at >= 0 && /[.!?]\s|\n\n/.test(sample) && sample.split(/\s+/).length > 16) {
+      const n = text.length - 164 - at
+      if (n >= 400 && text.slice(-n) === text.slice(-2 * n, -n)) return true
+      // In a loop with a counter no two rounds are the same. A week has seven days, and few people write a dozen equal letters.
+      if (text.split(sample).length > 13) return true
+    }
   }
   if (text.length < 384) return false
   const end = text.length,
@@ -171,7 +177,8 @@ async function* protect(source, onLoop) {
         if (done) separate = false
         if (done) skip = true
         if (!skip && typeof d?.content === 'string') {
-          tail = (tail + d.content).slice(-6400)
+          // Two rounds of a long answer have to fit.
+          tail = (tail + d.content).slice(-13000)
           count += d.content.length
           if (
             tail.includes(String.fromCharCode(96).repeat(3)) ||

@@ -56,6 +56,10 @@ def profile(path, req):
             value, line = v["maximumAndLine"]
             count += f" · max {value} on line {line}"
         rows.append(k + " · " + count[:195])
+    data["fieldsNotShown"] = [*list(data["fields"])[18:], *data.get("fieldsNotShown", [])]
+    for key, said in (("fieldsNotShown", "Fields not shown here"), ("noSuchField", "No record has the field")):
+        if data.get(key):
+            rows.append(said + " · " + ", ".join(data[key])[:600])
     examples = data.get("rareExamples", []) + data["sample"]
     if examples:
         rows.append("\nExamples by source line")

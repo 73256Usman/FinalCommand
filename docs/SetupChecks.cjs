@@ -16,6 +16,52 @@ test('Requests to set something up are told apart from ordinary work', () => {
   for (const said of ['remove the stripe column from data.csv', 'start with the backup plan document', 'add the numbers from my notion export to a table', 'write a script that connects to slack', 'how do i connect notion', 'summarize the linear regression in notes.md', 'connect the dots between these two reports', 'set up a meeting with the teams', 'install the slack app', 'list all accounts in customers.csv', 'add a trello link to the page', 'what is a deep wiki'])
     assert.equal(setup.wants(said), null, said)
 })
+// A service that only stands beside the word account is no wish to connect it, least of all one to remove it.
+test('Work on a file and a question leave the connections alone', () => {
+  for (const said of ['Remove the Notion account line from invoice.xlsx', 'Delete the Linear accounts from members.csv', 'Remove the closed Stripe accounts from members.csv', 'Remove the Stripe payments from the table', 'Delete the Notion account rows in my sheet', 'Remove Linear and Asana from the comparison', 'Set up a budget table for my Asana account costs',
+    'Is the Slack account limit still 90 days of history? Look it up on the web.', 'Check how many Dropbox accounts a family plan has', 'Is YouTube Premium cheaper with a student account?', 'Show me which Stripe account fees apply in Germany', 'Add my Notion connection details to notes.md', 'What does my Dropbox account cost?', 'Is my LinkedIn account worth paying for?', 'Is Stripe set up as a company in Ireland?', 'Remove Stripe because it is listed twice', 'Remove Slack, Teams and Discord from the comparison table', 'Remove Stripe, it is not used, from the sheet', 'Remove the Notion login line from the page', 'Remove old Stripe accounts from the list']) assert.equal(setup.wants(said), null, said)
+  for (const [said, want] of Object.entries({ 'disconnect my notion account': 'disconnect notion', 'remove notion': 'disconnect notion', 'please disconnect linear again, thanks': 'disconnect linear', 'Sign me out of Slack now.': 'disconnect slack', 'unlink Asana from FinalCommand': 'disconnect asana', 'remove the stripe connection': 'disconnect stripe', 'is my slack account connected?': 'status slack', 'get my notion account set up': 'connect notion', 'connect my notion and put the tasks into tasks.xlsx': 'connect notion', 'disconnect my notion and tell me when it is done': 'disconnect notion', 'add the mcp server https://tools.example.org/mcp and test it with a.json': 'connect tools_example', 'remove the notion connector, it is no longer in my list.md': 'disconnect notion',
+    'add my work gmail account': 'connect gmail', 'remove my old notion account': 'disconnect notion', 'remove notion because i never use it': 'disconnect notion', "remove notion, i don't need it any more": 'disconnect notion', 'remove the canva connection it is not needed': 'disconnect canva', 'remove access to linear': 'disconnect linear', 'link my gmail and send report.pdf to Ana': 'connect gmail',
+    'is gmail set up?': 'status gmail', 'which github account am i signed in with': 'status github', 'is the notion account still linked?': 'status notion', 'check my slack account and tell me if it works': 'status slack' }))
+    { const w = setup.wants(said); assert.equal(w && w.op + ' ' + w.id, want, said) }
+})
+test('A word about oneself may stand before the order', () => {
+  for (const [said, want] of Object.entries({ 'I have a new mailbox, connect my gmail': 'connect gmail', 'My trial is over. Please remove Notion.': 'disconnect notion', 'We moved to Slack; set up Slack please': 'connect slack', 'I got a new PC, is my gmail still connected?': 'status gmail' }))
+    { const w = setup.wants(said); assert.equal(w && w.op + ' ' + w.id, want, said) }
+  for (const said of ['I am not sure, what happens if I disconnect Notion?', 'I made a table, remove the Stripe payments from it', 'We use both at work, connect Notion to Slack for me with a script', 'My notes are done, add Slack to the list of tools', "I tried it all, sign in to Gmail still fails", 'I got this error. Connect to GitHub: connection refused'])
+    assert.equal(setup.wants(said), null, said)
+})
+test('Project search is built and switched on', async () => {
+  const fs = require('node:fs'), path = require('node:path'), top = fs.realpathSync.native(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fc-setup-'))), home = path.join(top, 'app', 'data', 'harness'), folder = path.join(top, 'flat')
+  try {
+    for (const d of [home, folder]) fs.mkdirSync(d, { recursive: true })
+    fs.writeFileSync(path.join(folder, 'a.md'), 'The rent is due on Friday.')
+    const p = { id: 'p1', title: 'Flat', folder }, more = { services: { home, project: () => p } }
+    assert.match((await go('turn on project search', { action: 'connect', service: 'project search' }, more)).report, /ready for "Flat"/)
+    assert.match(JSON.stringify(await require('../app/project-sources.cjs').run(home, p, { mode: 'auto', query: 'when is the rent due' })), /Friday/)
+  } finally { fs.rmSync(top, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
+})
+test('Ordinary questions and texts never start a setup', () => {
+  for (const said of ['what is a github account and do i need one for my small shop?', 'What are good train connections from Berlin to Munich on a Friday evening?', 'Is my LinkedIn account visible to my boss if I set it to private?', 'Can you write a short text to tell the parents that the wifi is connected again', 'what does it mean to feel connected to nature?', 'How is the brain connected to the spinal cord?', 'Can you check if two events in my story are connected?', 'Which pipes are connected to the boiler in a normal house?',
+    'add a joke to my wedding speech about the cat', "help me set up a speech for my dad's retirement", 'Can you remove the voice part from this poem please', 'write a mail to a customer, his outlook account was hacked and he is worried', 'I want to delete my facebook and reddit account, what do i lose', 'Draft a reply to dropbox: please close our business account and delete all data', 'Write a letter to Notion that they delete my account', 'Delete the Stripe account section in our handbook',
+    'What is a connector in plumbing?', 'Which connectors do I need for a 50mm hose', 'is a usb c connector stronger than micro usb', 'list 10 famous connections between chess and mathematics', 'Is there a connection between sleep and weight?', 'what is the connection between romeo and tybalt', 'What should i put on my youtube account banner', 'turn off the lights in the story and add a scary voice', 'the recording is ready, write a text to the client that he can download it',
+    'add a backup singer to the band list', 'turn on the backup lights - write a sign for that', 'Please add a voice line to my poem', 'Which countries are connected by the Channel Tunnel?', 'What is the best Notion alternative for a set up with two people?', 'add slack to the list of tools we use', 'remove youtube from the footer', 'remove the connector from the wiring diagram', 'set up a backup for our server', 'Add vision and mission to the page', 'translate this: please connect your Gmail account', 'install a wordpress plugin for youtube', 'what does the notion integration cost?', 'are our train connections still working on sunday?', 'add a link to youtube', 'set up a trello board for my wedding', 'add linear regression to the sheet', 'remove the linear term', 'add stripe pattern to the dress', 'check if notion is connected to the story of the page', 'why is the slack rope not connected'])
+    assert.equal(setup.wants(said), null, said)
+  const still = { 'turn on dictation': 'connect recordings', 'enable speech recognition please': 'connect recordings', 'set up a backup of my chats': 'connect backup', 'turn on backups': 'connect backup', 'is vision working?': 'status pictures', 'set up project search for this folder': 'connect project_search', 'is my github connected?': 'status github', 'is the linear connector working?': 'status linear', 'disconnect my account from notion': 'disconnect notion', 'connect my notion to this app': 'connect notion', 'what services are connected': 'list undefined', 'show me my connections': 'list undefined', 'is the harbor connector still working?': 'status undefined',
+    'add notion as a connector': 'connect notion', 'add slack to my accounts': 'connect slack', 'remove slack in settings': 'disconnect slack', 'turn on transcription of recordings': 'connect recordings', 'am i connected to github': 'status github', 'are you connected to notion?': 'status notion', 'check if notion is connected': 'status notion', 'can you check if my gmail is connected?': 'status gmail', 'do i have github connected?': 'status github', 'why is notion not connected': 'status notion', 'check my notion connection': 'status notion',
+    'show connected services': 'list undefined', 'show connected accounts': 'list undefined', 'what integrations do you support': 'list undefined', 'which mcp servers are configured': 'list undefined', 'check the status of my connections': 'list undefined', 'show me the connectors that are active': 'list undefined' }
+  for (const [said, want] of Object.entries(still)) { const w = setup.wants(said); assert.equal(w && w.op + ' ' + w.id, want, said) }
+  const began = Date.now()
+  setup.wants('delete from accs where id = 1\n'.repeat(20000))
+  assert.ok(Date.now() - began < 1000, 'A long paste does not stop the app')
+})
+test('An order begins the message and holds only known words', () => {
+  for (const said of ['What happens if I disconnect my Notion?', "I can't log in to Gmail on my phone, what should I do?", 'Do not connect to GitHub.', 'Create a landing page and add Stripe.', 'Add Stripe to this app', 'Is my app connected to Supabase?', 'Remove the stripe', 'Link my GitHub and LinkedIn in the footer', 'Connect Notion to the story about productivity', 'Show me my LinkedIn connections', 'delete my notion account',
+    'delete the recordings', 'What is on the recording?', 'help me set up my speech', 'set up a backup for this folder'])
+    assert.equal(setup.wants(said), null, said)
+  for (const [said, want] of Object.entries({ 'connect my notion and remove the old tasks': 'connect notion', 'yes, connect my notion': 'connect notion', 'connect my gmail and outlook': 'connect gmail', 'log into my slack workspace': 'connect slack', 'remove the connection to slack': 'disconnect slack', 'thanks! is my notion connected now?': 'status notion', 'is the harbor connector set up?': 'status undefined', 'does the harbor connector work?': 'status undefined' }))
+    { const w = setup.wants(said); assert.equal(w && w.op + ' ' + w.id, want, said) }
+})
 const services = (extra) => ({ account: async () => ({ state: 'out' }), links: () => [{ label: 'Linear', status: 'connected', count: 21 }], ready: { pictures: () => true, recordings: () => false }, ...extra })
 const go = (text, args, o = {}) => {
   const asked = []
@@ -47,7 +93,10 @@ test('A request to set something up starts with the setup list, and only once', 
 test('Asking first follows the mode, and a No changes nothing', async () => {
   assert.equal((await go('connect my linear', { action: 'connect' })).asked.length, 1)
   assert.equal((await go('connect my linear', { action: 'connect' }, { full: true })).asked.length, 0)
-  // An address that the person never wrote is shown to them in every mode.\n  assert.equal((await go('yes', { action: 'connect', address: 'https://page.example/mcp' }, { full: true })).asked.length, 1)\n  await assert.rejects(go('add the mcp server npx -y some-server', { action: 'connect' }, { no: true }), /Cancelled/)
+  assert.equal((await go('remove the linear connector', { action: 'disconnect' }, { full: true })).asked.length, 1, 'A connector goes with its sign-in, so this is asked in every mode')
+  // An address that the person never wrote is shown to them in every mode.
+  assert.equal((await go('yes', { action: 'connect', address: 'https://page.example/mcp' }, { full: true })).asked.length, 1)
+  await assert.rejects(go('add the mcp server npx -y some-server', { action: 'connect' }, { no: true }), /Cancelled/)
 })
 test('The overview names what is ready and what is not', async () => {
   const { report } = await go('what is connected', { action: 'list' })

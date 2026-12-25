@@ -3,7 +3,7 @@
 const path = require('node:path'),
   fs = require('node:fs'),
   crypto = require('node:crypto')
-const { parts, PART, inspect, supported } = require('./model-weights.cjs')
+const { parts, PART, inspect, unfit } = require('./model-weights.cjs')
 const profiles = new Map([
   [
     'a289c02933eed000fbb233abefb22345c89a6b9d4888f054b16997553c33de4c',
@@ -98,7 +98,7 @@ function inspectGguf(file) {
       arch,
       ctxTrain,
       hasMtp: mtpLayers > 0,
-      hasThink: /<think>|enable_thinking/i.test(template),
+      hasThink: /<\/?think>|enable_thinking|\[THINK\]|<\|channel\|>analysis/i.test(template),
       hasQwythosTemplate: /qwythos_identity|Empero AI/i.test(template),
       isQwen35: arch === 'qwen35' || (/<function=/.test(template) && /<think>/.test(template)),
     }
@@ -152,13 +152,19 @@ function valid(m) {
     /^[a-f0-9]{64}$/.test(m.sha256)
   )
 }
-function read(file, def) {
+function read(file, def, aside) {
   try {
     const info = fs.lstatSync(file)
     if (!info.isFile() || info.size > 131072 || info.nlink !== 1) throw Error()
     return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
   } catch (e) {
     if (e.code === 'ENOENT') return def
+    // A list that is no list any more would block every model for good. One that is only locked stays.
+    if (aside && e instanceof SyntaxError)
+      try {
+        fs.renameSync(file, file + '.damaged')
+        return def
+      } catch {}
     throw Error('Check ' + path.basename(file) + ' before saving changes.')
   }
 }
@@ -240,7 +246,7 @@ function library(root) {
     error = '',
     importing = false
   try {
-    const list = read(manifest, [])
+    const list = read(manifest, [], true)
     if (!Array.isArray(list) || list.length > 64) throw Error('Invalid model list.')
     for (const m of list) {
       if (
@@ -297,6 +303,15 @@ function library(root) {
     view = rows
     return view
   }
+  // Why no model can be added now, or an empty string. Asked before gigabytes are loaded.
+  function blocked() {
+    if (error || aliasError)
+      return `The file ${error ? 'models\\manifest.json' : 'data\\model-names.json'} is damaged, so no model can be added. Close the app, rename this file and start the app again.${error ? ' Then add your models with "Choose a file on this PC". They are still in the models folder.' : ''}`
+    try {
+      if (!equal(fs.realpathSync.native(dir), dir)) return 'The models folder is only a link to another place, and no model can be added there. Put a normal folder in its place, or move the whole app to the other drive.'
+    } catch {} // A new installation has no models folder yet.
+    return ''
+  }
   // A download was already hashed while it arrived, so its files are not read a second time.
   async function register(file, known) {
     if (importing || error || aliasError) throw Error(error || aliasError || 'Another import is running.')
@@ -328,7 +343,9 @@ function library(root) {
         !valid({ id: 'check', name, size, sha256: '0'.repeat(64), ...pieces(() => '0'.repeat(64)) })
       )
         throw Error('Choose a complete GGUF model with a simple filename.')
-      if (models.length >= 64 || models.some((m) => equal(m.name, name)))
+      // An entry whose file was deleted or replaced by hand makes room for the new one.
+      let rest = models.filter((m) => present(m) || !equal(m.name, name))
+      if (rest.length >= 64 || rest.some((m) => equal(m.name, name)))
         throw Error('Already registered or the model list is full.')
       for (const p of paths) {
         const header = Buffer.alloc(24)
@@ -347,8 +364,7 @@ function library(root) {
           throw Error('The file does not have a supported GGUF header.')
       }
       const found = inspect(paths[0])
-      if (found && !supported(found.arch, root))
-        throw Error(`This model is of the type "${found.arch}", which the engine in this app does not know yet. It needs a newer engine first.`)
+      if (found && unfit(found.arch, root)) throw Error(unfit(found.arch, root))
       const hashes = []
       for (const [i, p] of paths.entries()) {
         if (known?.length === paths.length && /^[a-f0-9]{64}$/.test(known[i])) {
@@ -360,7 +376,8 @@ function library(root) {
         hashes.push(h.digest('hex'))
       }
       const sha256 = hashes.length === 1 ? hashes[0] : crypto.createHash('sha256').update(hashes.join('\n')).digest('hex')
-      if (models.some((m) => m.sha256 === sha256))
+      rest = rest.filter((m) => present(m) || m.sha256 !== sha256)
+      if (rest.some((m) => m.sha256 === sha256))
         throw Error('This model is already registered under another filename.')
       if (
         paths.some((p, i) => {
@@ -371,9 +388,9 @@ function library(root) {
       )
         throw Error('The file or model list changed. Try again.')
       const m = { id: 'local_' + sha256.slice(0, 24), name, size, sha256, ...pieces((i) => hashes[i]) }
-      if (models.some((n) => equal(n.id, m.id))) throw Error('This identifier is already in use.')
-      persist(manifest, [...models, m])
-      models.push(m)
+      if (rest.some((n) => equal(n.id, m.id))) throw Error('This identifier is already in use.')
+      persist(manifest, [...rest, m])
+      models.splice(0, models.length, ...rest, m)
       view = names(models, stored)
       return label(m.id)
     } finally {
@@ -394,7 +411,11 @@ function library(root) {
     view = names(models, stored)
     for (const name of m.parts ? m.parts.map((p) => p.name) : [m.name]) fs.rmSync(path.join(dir, path.basename(name)), { force: true })
   }
-  return { models, present, entries, label, list, setNames, register, remove, filesFor, error, aliasError, dir }
+  const lost = () =>
+    !models.length && fs.existsSync(manifest + '.damaged')
+      ? 'The list of your models was damaged and starts new. The model files are still in the models folder. Add each one again from there, nothing is copied or downloaded.'
+      : ''
+  return { models, lost, present, entries, label, list, setNames, blocked, register, remove, filesFor, error, aliasError, dir }
 }
 const active = library(path.resolve(__dirname, '..'))
 module.exports = { active, filesOf, profile, capabilities, inspectGguf, library, clean, valid, names }

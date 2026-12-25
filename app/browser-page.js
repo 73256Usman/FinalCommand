@@ -14,24 +14,32 @@
     }
     return n
   }
+  // What has its place in the page and only fades in on scrolling counts as well. Closed menus and layers lie outside of it.
   const seen = (e) => {
     const s = getComputedStyle(e)
     if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false
     if (s.display === 'contents') return true
     const b = e.getBoundingClientRect()
-    return b.width > 0 && b.height > 0 ? +s.opacity > 0.02 || !!e.matches('input,select,textarea') : s.overflow === 'visible'
+    return b.width > 0 && b.height > 0 ? +s.opacity > 0.02 || !!e.matches('input,select,textarea') || !/absolute|fixed/.test(s.position) : s.overflow === 'visible'
   }
   const ROLE = { A: 'link', BUTTON: 'button', SELECT: 'choice', TEXTAREA: 'field', SUMMARY: 'button' }
   const ACT = 'button link checkbox radio switch tab menuitem menuitemcheckbox menuitemradio option combobox textbox searchbox slider spinbutton treeitem'.split(' ')
   // What belongs to the person alone: passwords, cards and one-time codes.
   const secret = (e) => {
     if (e.tagName !== 'INPUT' && e.tagName !== 'TEXTAREA') return false
-    const all = [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.labels?.[0]?.innerText].join(' ')
+    let all = [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.labels?.[0]?.innerText].join(' ')
+    // Beside a city, "PIN code" is the postal code, as in India.
+    if (/\bpin.?code\b/i.test(all) && !/card|bank|atm/i.test(all) && [...(e.form?.elements || [])].some((x) => x !== e && /(?<![a-z])(?:city|town|street|district)(?![a-z])/i.test([x.name, x.id, x.placeholder, x.labels?.[0]?.innerText].join(' ')))) all = all.replace(/\bpin.?code\b/gi, '')
     return (
       e.type === 'password' ||
       /\b(?:cc-|one-time-code|(?:current|new)-password)/i.test(e.autocomplete || '') ||
-      /pass(?:word|code|phrase|wort)|\bcvv\b|\bcvc\b|security code|card ?number|\biban\b|\bssn\b|social security|\botp\b|one.?time|verification code|2fa|two.?factor|authenticat\w+ code|\bpin\b/i.test(all)
+      /pass(?:word|code|phrase|wort)|\bcvv\b|\bcvc\b|security code|card ?number|\biban\b|\bssn\b|social security|\botp\b|(?<![a-z])one.?time|verification code|2fa|two.?factor|authenticat\w+ code|\bpin\b/i.test(all)
     )
+  }
+  // Many pages hang a click on a plain box, and only the hand over it tells. A box that holds other parts stays what it is, and so does a table, except for a day or a sign in it.
+  const hand = (e) => {
+    if (/^(?:LABEL|TR|UL|OL|DL|TABLE|TBODY|FORM|SECTION|MAIN|BODY|HTML)$/.test(e.tagName) || !e.parentElement || getComputedStyle(e).cursor !== 'pointer' || getComputedStyle(e.parentElement).cursor === 'pointer') return false
+    return (e.tagName !== 'TD' || clean(e.innerText).length < 3) && !e.querySelector('a,button,input,select,textarea,label,[role],[onclick],[tabindex]')
   }
   const kind = (e) => {
     const r = e.getAttribute('role')
@@ -40,11 +48,10 @@
       const t = e.type
       return t === 'hidden' ? '' : ['checkbox', 'radio', 'file'].includes(t) ? t : ['button', 'submit', 'reset', 'image'].includes(t) ? 'button' : 'field'
     }
-    if (e.tagName === 'A' && !e.hasAttribute('href') && !e.onclick) return ''
-    if (ROLE[e.tagName]) return ROLE[e.tagName]
+    if (ROLE[e.tagName] && !(e.tagName === 'A' && !e.hasAttribute('href') && !e.onclick)) return ROLE[e.tagName]
     if (e.isContentEditable && !e.parentElement?.isContentEditable) return 'field'
     if (e.hasAttribute('onclick') || (e.tabIndex >= 0 && e.hasAttribute('tabindex') && getComputedStyle(e).cursor === 'pointer')) return 'button'
-    return ''
+    return hand(e) ? 'button' : ''
   }
   // The text of a label without the choices of a list that stands inside it.
   const label = (l) => {
@@ -103,12 +110,13 @@
       line = ''
     }
     // While a window lies over the page, only that window can be used.
-    const over = [...document.querySelectorAll('dialog[open],[role=dialog][aria-modal=true],[role=alertdialog]')].filter(seen).at(-1)
+    const over = [...document.querySelectorAll('dialog:modal,[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]')].filter((e) => seen(e) && +getComputedStyle(e).opacity > 0.02).at(-1)
     const walk = (n) => {
       if (n.nodeType === 3) return void (line += n.data)
       if (n.nodeType !== 1 || SKIP.test(n.tagName) || n.getAttribute('aria-hidden') === 'true' || !seen(n)) return
-      const k = kind(n)
-      if (k) {
+      // Its words stay text like any other, with the number behind them, so that a list of such boxes can still be read and added up.
+      const k = kind(n), soft = k === 'button' && !n.matches('button,summary,input,[role],[onclick],[tabindex]') && clean(n.innerText), from = out.length
+      if (k && !soft) {
         const s = about(n, k)
         // Many links in a row stay on one line. Everything else gets its own.
         if (k === 'link' && line.length < 400) line += ` ${name(n) || (n.querySelector('img,svg') ? '(picture)' : '(link)')}[${id(n)}]${/ \((?:open|current|greyed out)\)$/.exec(s)?.[0] || ''} `
@@ -116,6 +124,9 @@
         if (k !== 'link' && k !== 'button' && n.shadowRoot) for (const c of n.shadowRoot.childNodes) walk(c)
         return
       }
+      // A box can be hidden behind a drawn one. Then its label is what a person clicks.
+      const box = n.tagName === 'LABEL' && n.control
+      if (box && /^(?:checkbox|radio)$/.test(box.type) && !seen(box)) { end(); out.push(about(box, box.type)); if (clean(n.innerText).length <= 110) return }
       const block = BLOCK.test(n.tagName)
       if (block) end()
       const h = /^H([1-6])$/.exec(n.tagName)
@@ -133,6 +144,8 @@
       const kids = n.shadowRoot ? n.shadowRoot.childNodes : n.tagName === 'SLOT' && n.assignedNodes().length ? n.assignedNodes({ flatten: true }) : n.childNodes
       if (n.tagName === 'PRE') { end(); for (const l of n.innerText.split('\n')) out.push(l.trimEnd()) }
       else for (const c of kids) walk(c)
+      if (soft && (clean(line) || out.length === from)) line += `[${id(n)}] `
+      else if (soft) out[out.length - 1] += `[${id(n)}]`
       if (/^T[DH]$/.test(n.tagName)) line += ' | '
       if (block) end()
     }
@@ -148,7 +161,7 @@
         if (said) out.push(`(behind the tab "${name(t)}") ${cut(said, 900)}`)
       })
     }
-    return { over: !!over, lines: out.filter((l, i) => l !== out[i - 1] && /[^\s|\-#]/.test(l)) }
+    return { over: !!over, lines: out.filter((l) => /[^\s|\-#]/.test(l)) }
   }
   const find = (n) => {
     const e = byId.get(+n)?.deref()
@@ -172,9 +185,10 @@
       if (!e) return { error: 'gone' }
       const say = about(e, kind(e) || 'part')
       if (e.disabled || e.getAttribute('aria-disabled') === 'true') return { error: 'disabled', say }
-      e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+      const spot = e.getClientRects().length ? e : e.labels?.[0] || e
+      spot.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
       await wait(60)
-      const b = [...e.getClientRects()].find((r) => r.width > 1 && r.height > 1) || e.getBoundingClientRect()
+      const b = [...spot.getClientRects()].find((r) => r.width > 1 && r.height > 1) || spot.getBoundingClientRect()
       let x = b.left + b.width / 2, y = b.top + b.height / 2
       let top = e.ownerDocument.elementFromPoint(x, y)
       while (top?.shadowRoot && top.shadowRoot.elementFromPoint(x, y) !== top) {
@@ -251,8 +265,11 @@
       // A choice made of round buttons or boxes is chosen by pressing the right one.
       if (e && ['radio', 'checkbox', 'switch'].includes(kind(e))) {
         const group = e.type === 'radio' && e.name ? [...(e.form || document).querySelectorAll('input[type=radio]')].filter((x) => x.name === e.name) : [e]
-        const hit = group.find((x) => name(x).toLowerCase() === w) || group.find((x) => w && name(x).toLowerCase().includes(w)) || (group.length === 1 || !w || /^(?:on|yes|true|1|x|checked)$/.test(w) ? e : null)
-        if (!hit) return { error: 'no such choice', choices: group.map(name) }
+        // "10" means "10 pieces" and not "100 pieces". Of several that fit, only the one with the given number is taken.
+        const whole = new RegExp('(?<![\\p{L}\\p{N}])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'u')
+        const fits = (f) => { const all = w ? group.filter((x) => f(name(x).toLowerCase())) : []; return all.includes(e) ? e : all.length > 1 ? 'several' : all[0] }
+        const hit = fits((x) => x === w) || fits((x) => whole.test(x)) || fits((x) => x.includes(w)) || (group.length === 1 || !w || /^(?:on|yes|true|1|x|checked)$/.test(w) ? e : null)
+        if (!hit || hit === 'several') return { error: 'no such choice', choices: group.map(name) }
         const on = hit.checked ?? hit.getAttribute('aria-checked') === 'true'
         // Without a word a box is switched over, as a click would do.
         const off = /^(?:off|no|false|0|unchecked|none)$/.test(w) || (!w && on && hit.type !== 'radio')
@@ -357,6 +374,15 @@
       while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement
       return e?.form && e.tagName !== 'TEXTAREA' && !/^(?:search)$/.test(e.type) ? id(e) : 0
     },
+    // The name of the button that Enter or Space presses here: the one in use, or the send button of the form.
+    enters(n, space) {
+      let e = n ? find(n) : document.activeElement
+      for (let x; (x = e?.shadowRoot?.activeElement || e?.contentDocument?.activeElement); ) e = x
+      const k = e ? kind(e) : ''
+      if (k === 'button' || (k === 'link' && !space)) return name(e)
+      const f = !space && e?.tagName !== 'TEXTAREA' && e?.form, b = f && ([...f.elements].find((x) => x.type === 'submit') || f.querySelector('input[type=image]'))
+      return b ? name(b) : ''
+    },
     // The button that a filled in form still waits for.
     unsent(n) {
       const f = find(n)?.form
@@ -366,19 +392,27 @@
     options: (n) => { const e = find(n); return e?.tagName === 'SELECT' ? [...e.options].filter((o) => o.value && !/greyed out/.test(option(o))).slice(0, 40).map((o) => clean(o.text)) : null },
     // Optional cookies are turned down for the person, the way they would do it themselves.
     noCookies() {
-      const e = [...document.querySelectorAll('button,[role=button],a')].find((e) => seen(e) && /^(?:(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:reject|decline|refuse|deny)(?: all| optional| non-essential| cookies| all cookies)?|continue without (?:accepting|agreeing)|(?:alle )?ablehnen|nur notwendige(?: cookies)?|tout refuser|rechazar(?: todo)?)$/i.test(name(e)))
-      let box = e
-      for (let i = 0; box && i < 7 && !/cookie|consent|tracking/i.test(box.innerText || ''); i++) box = box.parentElement
-      if (!box || box === document.body || !/cookie|consent|tracking/i.test(box.innerText || '')) return ''
-      e.click()
-      return name(e)
+      // The kinds of cookies to tick are no words about them either.
+      const words = (b) => [...b.querySelectorAll('a,button,[role=button],label')].reduce((t, x) => t.replace(clean(x.innerText) || '\u0000', ' '), clean(b.innerText))
+      // "Decline" also stands on offers and invoices. The words right beside the button have to be about cookies, in a layer or a box of that name.
+      const asks = (e) => {
+        let box = e.parentElement, own = false
+        for (let i = 0; box && i < 7 && !/\p{L}/u.test(words(box)); i++) box = box.parentElement
+        if (!box || box === document.body || !/cookie/i.test(words(box)) || words(box).length > 1500 || box.querySelector('h1,main,nav,footer')) return false
+        for (let x = box; x && x !== document.body && !own; x = x.parentElement) own = /fixed|sticky/.test(getComputedStyle(x).position) || x.matches('dialog,[role=dialog],[role=alertdialog]') || /cookie|consent/i.test([x.id, x.getAttribute('class'), x.getAttribute('aria-label')].join(' '))
+        return own
+      }
+      const e = [...document.querySelectorAll('button,[role=button],a')].find((e) => seen(e) && /^(?:(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:reject|decline|refuse|deny)(?: all| optional| non-essential| cookies| all cookies)?|continue without (?:accepting|agreeing)|(?:alle )?ablehnen|nur notwendige(?: cookies)?|tout refuser|rechazar(?: todo)?)$/i.test(name(e)) && asks(e))
+      e?.click()
+      return e ? name(e) : ''
     },
     // The names a script on this page could have meant.
     ids: () => [...document.querySelectorAll('[id]')].map((e) => e.id).filter(Boolean).slice(0, 40),
     buttons: () => [...document.querySelectorAll('button,[role=button],[onclick],summary,input[type=button]')].filter((e) => seen(e) && kind(e) === 'button').map((e) => ({ n: id(e), name: name(e), form: !!e.form && e.type !== 'button', code: e.getAttribute('onclick') || '', off: !!e.disabled })),
     // A button next to an empty field does nothing. For the check of an own page the fields get a word first.
     // Many small servers know no HEAD, and their "501" would look like a fault of the page.
-    plain: () => fetch(location.href).then((r) => { r.body?.cancel(); return r.headers.get('x-plain-site') === '1' }, () => false),
+    // A database of the page is not put back after the check, so a page that has one does not count as plain.
+    plain: () => fetch(location.href).then(async (r) => { r.body?.cancel(); return r.headers.get('x-plain-site') === '1' && !(await indexedDB.databases()).length }).catch(() => false),
     fill() {
       let n = 0
       for (const e of [...document.querySelectorAll('input,textarea')].filter((e) => seen(e) && !secret(e) && !e.disabled && !e.readOnly && !e.value && /^(?:text|search|textarea|number)$/.test(e.type)).slice(0, 12)) if (this.set(id(e), e.type === 'number' ? '1' : 'Test')) n++

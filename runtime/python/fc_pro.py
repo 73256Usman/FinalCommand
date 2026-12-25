@@ -5,10 +5,15 @@ trafilatura, beautifulsoup4, and portable pandoc.exe. Invoked via JSON on stdin.
 from __future__ import annotations
 
 import base64
+import codecs
+import functools
 import html
+import ipaddress
 import json
+import math
 import os
 import re
+import socket
 import subprocess
 import sys
 import urllib.error
@@ -20,13 +25,125 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 PANDOC_EXE = ROOT / "runtime" / "tools" / ("pandoc.exe" if sys.platform == "win32" else "pandoc")
 UA = "FinalCommand-Research/1.0 (+https://localhost)"
+# The public web in IPv6, the place where an IPv4 address stands inside an IPv6 one, and the addresses that a tunnel for all traffic
+# of the PC answers every public name with. These last ones stay open: with such a tunnel no page could be read otherwise, and no home network uses them.
+_WEB6, _NAT64, _TUNNEL = (ipaddress.ip_network(n) for n in ("2000::/3", "64:ff9b::/96", "198.18.0.0/15"))
+# The name of a site in plain letters. Its last part begins with no digit, so nobody reads a number address out of it.
+_SITE = re.compile(r"([a-z0-9_-]+\.)*[a-z_][a-z0-9_-]*\.?")
+
+
+class NotPublic(Exception):
+    """An address that research_web does not open. What it says is the whole answer for the model."""
+
+
+def _plain(url: str) -> str:
+    """The address written again from what is judged in it: the site as a plain name or as a number address in its one usual spelling, and the port.
+    Everybody after this, http.client and a proxy too, finds the site in this text and not in the one that came, so nobody finds another site than the check."""
+    try:
+        at = urllib.parse.urlsplit(url)
+        host, port = urllib.parse.unquote(at.hostname or ""), at.port
+        if "@" in at.netloc or "%" in host:
+            raise ValueError
+        try:
+            host = ipaddress.ip_address(host).compressed
+            host = f"[{host}]" if ":" in host else host
+        except ValueError:
+            host = host.encode("idna").decode()
+            if not _SITE.fullmatch(host):
+                raise
+    except ValueError:  # also a port that is no number, and a name that cannot be written in plain letters
+        raise NotPublic("This address is not opened: the site in it has to be a plain name or a number address in its usual spelling, with at most a port in digits behind it and no name and password in front.") from None
+    return urllib.parse.urlunsplit((at.scheme, host if port is None else f"{host}:{port}", at.path or "/", at.query, ""))
+
+
+@functools.cache
+def _near() -> list:
+    """The IPv6 networks that this PC has an address in. With IPv6 the devices of a home have public addresses, and the printer or the router beside this PC is the home network all the same."""
+    # shortcut: the network is the first 64 bits of an address of this PC, so a neighbour under a public IPv4 address or in another part of the same site
+    # counts as the public web, upgrade by asking Windows for the routes of its network cards when such a network is met.
+    try:
+        return [ipaddress.ip_network(f[4][0].partition("%")[0] + "/64", strict=False) for f in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET6)]
+    except (OSError, UnicodeError):  # no IPv6 here, or a name of this PC that cannot be looked up
+        return []
+
+
+def _own(ip: str) -> bool:
+    """A number address on this PC or in a private network: loopback, home and company ranges, link-local, shared, multicast, unspecified, reserved, a public address that this PC itself has, and in IPv6 one of a device beside it."""
+    a = ipaddress.ip_address(ip)
+    if a.version == 6:  # an IPv4 address written inside an IPv6 one is judged as that IPv4 address
+        a = a.ipv4_mapped or (ipaddress.ip_address(int(a) & 0xFFFFFFFF) if a in _NAT64 else a)
+    if a not in _TUNNEL and (not a.is_global or a.is_multicast or (a.version == 6 and (a not in _WEB6 or any(a in n for n in _near())))):
+        return True
+    try:  # IPv6 gives a PC public addresses of its own, and only an address of this PC can be bound here
+        with socket.socket(socket.AF_INET6 if a.version == 6 else socket.AF_INET) as s:
+            s.bind((str(a), 0))
+        return True
+    except OSError:
+        return False
+
+
+def _addresses(host: str, port: int) -> list:
+    """The number addresses that a name stands for. They decide, not the way the name is written: one that is not on the public web refuses the name."""
+    found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    if any(_own(f[4][0]) for f in found):
+        raise NotPublic(f"research_web reads the public web only and {host} leads to this PC or into a private network, so use web_browser to look at a page or app that runs here (run_app starts one of this project).")
+    return found
+
+
+def _connect(address, *how):
+    """In the place of socket.create_connection: dials one of the addresses that were just checked, so a name cannot lead elsewhere between the check and the connection."""
+    last = OSError(f"{address[0]} has no address")
+    for found in _addresses(*address):
+        try:
+            return socket.create_connection(found[4][:2], *how)
+        except OSError as e:
+            last = e
+    raise last
+
+
+class _Web(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
+    """Opens http and https for _http_get. Every address passes here, the first one and each redirect, and none is dialled unchecked."""
+
+    def http_request(self, req):
+        if not req.has_proxy():  # one that comes round again with its proxy set was written again the first time
+            req.full_url = _plain(req.full_url)
+        return self.do_request_(req)
+
+    https_request = http_request
+
+    def do_open(self, kind, req, **more):
+        if req.has_proxy() or req._tunnel_host:
+            # shortcut: a proxy dials for us and looks the name up itself, so only what this PC knows about a name is checked and the name could lead
+            # elsewhere at the proxy, upgrade by handing the proxy the checked number address when a proxy is seen to answer for addresses of its own network.
+            try:
+                _addresses(urllib.parse.urlsplit(req.full_url).hostname, 0)
+            except socket.gaierror:
+                pass  # a name that only the proxy knows is left to it
+            return super().do_open(kind, req, **more)
+
+        def straight(*a, **k):
+            conn = kind(*a, **k)
+            conn._create_connection = _connect  # http.client dials through this, for https as well
+            return conn
+        return super().do_open(straight, req, **more)
+
+
+@functools.cache
+def _web() -> urllib.request.OpenerDirector:
+    """What _http_get opens with, made with the first request so that work on documents does not wait for it. Nothing but http and https, with a proxy as well: a redirect to ftp:// or to a file finds nobody who follows it.
+    As many redirects are followed as before (ten): each one is checked like a first address, so a smaller number would protect nothing."""
+    made = urllib.request.OpenerDirector()
+    proxy = urllib.request.ProxyHandler({kind: at for kind, at in urllib.request.getproxies().items() if kind in ("http", "https")})
+    for part in (proxy, urllib.request.UnknownHandler(), _Web(), urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPRedirectHandler(), urllib.request.HTTPErrorProcessor()):
+        made.add_handler(part)
+    return made
 
 
 def _http_get(url: str, headers: dict | None = None, timeout: float = 12.0, max_bytes: int = 512 * 1024) -> tuple[int, dict, bytes]:
     hdrs = {"User-Agent": UA, **(headers or {})}
     req = urllib.request.Request(url, headers=hdrs)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _web().open(req, timeout=timeout) as resp:
             return resp.status, dict(resp.headers.items()), resp.read(max_bytes)
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers.items()), (e.read(65536) if e.fp else b"")
@@ -268,12 +385,26 @@ def action_wiki_summary(req: dict) -> dict:
     status, _, raw = _http_get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug}", timeout=10.0)
     alternatives = []
     if status == 404:
-        alternatives = _opensearch(topic, 5) or _search(topic)
-        if not alternatives:
+        # "jaguar big cat (not the car)": the words beside the name say which thing is meant, and what stands behind "not" is not it.
+        plain = re.sub(r"[(,;]\s*not\b.*", " ", topic, flags=re.I).strip(" (,-") or topic
+        small = {"the", "a", "an", "of", "in", "and"}
+        words = [w for w in re.findall(r"\w+", plain.lower()) if w not in small]
+        alternatives = _opensearch(plain, 5) or _search(plain)
+        best = None
+        for cand in alternatives[:3] + [{"title": " ".join(words[:k]).capitalize()} for k in range(len(words) - 1, 0, -1)][-2:]:
+            slug2 = urllib.parse.quote(cand["title"].replace(" ", "_"))
+            st2, _, raw2 = _http_get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug2}", timeout=10.0)
+            if st2 != 200:
+                continue
+            page = json.loads(raw2.decode("utf-8", "replace"))
+            about = set(re.findall(r"\w+", f"{page.get('title', '')} {page.get('description', '')} {page.get('extract', '')[:900]}".lower()))
+            title = [w for w in re.findall(r"\w+", page.get("title", "").lower()) if w not in small | {"inc", "corporation", "corp", "company", "group", "plc", "ltd", "ag", "se", "gmbh", "f", "c", "fc"}]
+            # The thing itself is asked for: its title begins like the request and holds no foreign words.
+            fits = sum(w in about for w in words) + 2 * (title[:1] == words[:1]) - 2 * sum(w not in words for w in title) - 9 * (page.get("type") == "disambiguation")
+            if best is None or fits > best:
+                best, status, raw = fits, st2, raw2
+        if best is None:
             return {"topic": topic, "error": f'Wikipedia has no article about "{topic}". Try the plain name of the thing, or web_search.'}
-        if alternatives:
-            slug2 = urllib.parse.quote(alternatives[0]["title"].replace(" ", "_"))
-            status, _, raw = _http_get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug2}", timeout=10.0)
     if status != 200:
         return {"topic": topic, "error": f"Wikipedia HTTP {status}"}
     data = json.loads(raw.decode("utf-8", "replace"))
@@ -313,6 +444,41 @@ def action_wiki_summary(req: dict) -> dict:
     return out
 
 
+def _pdf_text(raw: bytes) -> dict:
+    from io import BytesIO
+
+    from pypdf import PdfReader
+    parts, size = [], 0
+    try:
+        pages = PdfReader(BytesIO(raw)).pages
+        for n, page in enumerate(pages, 1):
+            said = (page.extract_text() or "").strip()
+            parts.append(f"[page {n}]\n{said}")
+            size += len(said)
+            if size > 60000:
+                break
+    except Exception:
+        return {"error": "This PDF could not be read. It may be protected, damaged or larger than 20 MB. Its content is not known."}
+    if not size:
+        return {"error": "This PDF holds no text, its pages are probably pictures. Its content is not known."}
+    left = len(parts) < len(pages)
+    return {"pages": len(pages), "chars": size, "text": "\n\n".join(parts), "truncated": left, **({"note": f"Only the pages 1 to {len(parts)} were read."} if left else {})}
+
+
+def _as_text(raw: bytes, ctype: str) -> str:
+    """UTF-8 when it is that, whatever the server says. Otherwise the character set that the server or the page names."""
+    try:
+        return codecs.getincrementaldecoder("utf-8-sig")().decode(raw)
+    except UnicodeDecodeError:
+        named = re.search(rb"charset\s*=\s*[\"']?([\w-]+)", ctype.encode() + b" " + raw[:4096], re.I)
+        name = named.group(1).decode().lower() if named else "utf-8"
+        try:
+            # Browsers take this name for the Windows set as well, which has the euro sign.
+            return raw.decode("cp1252" if name in ("iso-8859-1", "latin1", "latin-1") else name, "replace")
+        except LookupError:
+            return raw.decode("utf-8", "replace")
+
+
 def action_fetch_url(req: dict) -> dict:
     url = str(req.get("url") or req.get("query") or "").strip()
     if url and not re.match(r"^https?://", url, re.I) and re.match(r"^[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:/.*)?$", url):
@@ -328,7 +494,11 @@ def action_fetch_url(req: dict) -> dict:
             max_bytes=1024 * 1024,
         )
     ctype = next((v for k, v in hdrs.items() if k.lower() == "content-type"), "")
-    text = raw.decode("utf-8", "replace")
+    if raw[:1024].lstrip().startswith(b"%PDF"):
+        if len(raw) >= 1024 * 1024:
+            status, hdrs, raw = _http_get(url, headers={"User-Agent": BROWSER_UA}, timeout=20.0, max_bytes=20 * 1024 * 1024)
+        return {"url": url, "status": status, "contentType": ctype, **_pdf_text(raw)}
+    text = _as_text(raw, ctype)
     if "application/json" in ctype.lower():
         return {"url": url, "status": status, "contentType": ctype, "text": text[:16000]}
     extracted = ""
@@ -488,52 +658,187 @@ def action_github_api(req: dict) -> dict:
 
 
 _TABLES = (".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".parquet", ".xlsx", ".xlsm")
+# Settings that reach nothing outside the query: how a result is counted, ordered or shown, and how much of the PC the query may use.
+_CALM = re.compile(
+    r"\s*(?:SET\s+(?:(?:SESSION|LOCAL|GLOBAL)\s+)?|PRAGMA\s+)(?:TIME\s+ZONE\s+|(?:timezone|threads|worker_threads|memory_limit|max_memory|default_null_order|null_order|"
+    r"default_order|integer_division|preserve_insertion_order|calendar)\s*(?:=|TO)\s*)(?:'[^'\\]*'|[\w.+-]+)\s*;?\s*",
+    re.I,
+).fullmatch
 
 
 def _bare(name) -> str:
-    return re.sub(r"[^0-9a-z]+", "_", str(name).lower()).strip("_")
+    return re.sub(r"[\W_]+", "_", str(name).lower()).strip("_")
 
 
-def _as_table(con, name: str, file: Path) -> None:
+def _unpacked(file: Path) -> Path:
+    """The name without .gz, which DuckDB opens by itself."""
+    return file.with_suffix("") if file.suffix.lower() == ".gz" else file
+
+
+def _about_book(file: Path, sheet: str = "") -> str:
+    """What a query on a workbook does not show: its other sheets, and a title that hides the columns below it."""
+    import openpyxl
+    from openpyxl.utils import get_column_letter
+    book, said = openpyxl.load_workbook(str(file), read_only=True, data_only=True), []
+    try:
+        ws, rest = book[sheet or book.sheetnames[0]], [n for n in book.sheetnames[1:] if not sheet]
+        path = str(os.path.relpath(file) if file.resolve().is_relative_to(Path.cwd().resolve()) else file).replace("\\", "/").replace("'", "''")
+        read = lambda name, more="": f"read_xlsx('{path}', sheet = '{name.replace(chr(39), chr(39) * 2)}'{more})"
+        if rest:
+            said.append(f'Only the sheet "{ws.title}" was read. Other sheets: {", ".join(rest[:12])}. To read one use {read(rest[0])}.')
+        filled = lambda r: [i for i, v in enumerate(r, 1) if v not in (None, "")]
+        top = [filled(r) for r in ws.iter_rows(max_row=12, values_only=True)]
+        head = next((i for i, r in enumerate(top, 1) if len(r) > 1), 0)
+        if head > 1 and len(top[0]) == 1:
+            last = max(i for i, r in enumerate(ws.iter_rows(values_only=True), 1) if filled(r))
+            where = f"{get_column_letter(top[head - 1][0])}{head}:{get_column_letter(top[head - 1][-1])}{last}"
+            said.append(f"The first row of \"{ws.title}\" looks like a title and the table seems to start in row {head}, so this result may be wrong. Use {read(ws.title, f', range = {chr(39)}{where}{chr(39)}, header = true')}.")
+    finally:
+        book.close()
+    return " ".join(said)
+
+
+def _note_book(notes: list, file: Path, sheet: str = "") -> None:
+    # The query itself worked, so a workbook that cannot be looked at this way only gets no note.
+    try:
+        notes.append(_about_book(file, sheet))
+    except Exception:
+        pass
+
+
+def _from(file: Path, more: str = "") -> str:
+    how = {".parquet": "read_parquet", ".csv": "read_csv_auto", ".tsv": "read_csv_auto"}.get(_unpacked(file).suffix.lower(), "read_json_auto")
+    where = str(file).replace("'", "''")
+    return f"{how}('{where}'{more})"
+
+
+def _note_times(con, notes: list, file: Path, sql: str) -> None:
+    """The zone that times are shown in, and dates whose order of day and month was only guessed."""
+    if _unpacked(file).suffix.lower() in (".xlsx", ".xlsm"):
+        return
+    try:
+        for col, kind, *_ in con.execute(f"DESCRIBE SELECT * FROM {_from(file)}").fetchall():
+            if col.lower() not in sql.lower() and not re.search(r"select\s+\*", sql, re.I):
+                continue
+            if kind == "TIMESTAMP WITH TIME ZONE":
+                notes.append("Times with a zone are given in UTC, and so are the days and hours taken from them.")
+            if kind not in ("DATE", "TIMESTAMP") or "read_csv" not in _from(file):
+                continue
+            form = con.execute("SELECT DateFormat, TimestampFormat FROM sniff_csv(?)", [str(file)]).fetchone()[kind == "TIMESTAMP"]
+            order = re.fullmatch(r"%([dmy])([/-])%[dm]\2%([dyY])(.*)", form or "")
+            quoted = '"' + col.replace('"', '""') + '"'
+            if not order:
+                continue
+            top = con.execute(f"SELECT max(list_max(regexp_extract_all({quoted}, '\\d+')[1:2]::INT[])) FROM {_from(file, ', all_varchar=true')}").fetchone()[0]
+            if top > (31 if order[1] == "y" else 12):
+                continue
+            read = {"d": "day/month", "m": "month/day", "y": "year/month/day"}[order[1]]
+            other, way = ("day", "%d{0}%m{0}") if order[1] == "m" or top > 12 else ("month", "%m{0}%d{0}")
+            way = way.format(order[2]) + ("%Y" if order[3] == "Y" else "%y") + order[4]
+            notes.append(f"In {file.name} no date in {col} tells whether the day or the month comes first, and they were read as {read}. If the {other} comes first, use strptime({quoted}, '{way}') on read_csv('{file.name}', all_varchar=true).")
+    except Exception:
+        pass
+
+
+def _as_table(con, name: str, file: Path, notes: list, more: str = "") -> None:
     """The content of a file under the name that the query uses for it."""
-    ext, label = file.suffix.lower(), '"' + name.replace('"', '""') + '"'
+    ext, label = _unpacked(file).suffix.lower(), '"' + name.replace('"', '""') + '"'
     if ext in (".xlsx", ".xlsm"):
         import pandas as pd
         book = pd.read_excel(file, sheet_name=None)
-        frame = next((v for k, v in book.items() if _bare(k) == _bare(name)), None)
-        frame = next(iter(book.values())) if frame is None else frame
-        con.register("_fc_" + _bare(name), frame)
+        sheet = next((k for k in book if _bare(k) == _bare(name)), "")
+        # The first sheet stands for the file, not for a sheet whose name is mistyped.
+        if not sheet and len(book) > 1 and _bare(name) not in (_bare(file.stem), _bare(file.name)):
+            raise ValueError(f"{file.name} has no sheet {name}, so nothing was read. Its sheets: {', '.join(book)}.")
+        con.register("_fc_" + _bare(name), book[sheet or next(iter(book))])
         con.execute(f'CREATE VIEW {label} AS SELECT * FROM "_fc_{_bare(name)}"')
+        _note_book(notes, file, sheet)
         return
-    how = {".parquet": "read_parquet", ".csv": "read_csv_auto", ".tsv": "read_csv_auto"}.get(ext, "read_json_auto")
-    where = str(file).replace("'", "''")
-    con.execute(f"CREATE VIEW {label} AS SELECT * FROM {how}('{where}')")
+    con.execute(f"CREATE OR REPLACE VIEW {label} AS SELECT * FROM {_from(file, more)}")
 
 
-def _run_sql(con, sql: str, req: dict):
-    """Runs the query. A table that is not there yet is a file: the one that was given, or one of this folder with that name."""
+def _run_sql(con, sql: str, req: dict, notes: list, made: dict, limit: int):
+    """Runs the query and takes the rows. A table that is not there yet is a file: the one that was given, or one of this folder with that name."""
     import duckdb
     given = []
     for value in [req.get("file"), req.get("path"), *(req.get("files") if isinstance(req.get("files"), list) else [req.get("files")])]:
         if value and Path(str(value)).is_file() and Path(str(value)) not in given:
             given.append(Path(str(value)))
+    whole = False
+    # A query works on the files of this PC and reaches nothing else. Left open, DuckDB fetches any address that a query names, and it fetches add-ons
+    # from its stores: by itself for a query that uses something of one, and when a query says so, then also from a share that the query names.
+    # A setting says through which address it fetches for itself, so the settings are locked too. Its reader for workbooks is loaded first.
+    try:
+        parts = duckdb.extract_statements(sql)
+        fetches = any(p.type == duckdb.StatementType.LOAD for p in parts)
+    except ValueError:
+        fetches = True  # UPDATE EXTENSIONS: a kind of statement that this client cannot name
+    except duckdb.Error:
+        parts, fetches = [], False  # no query: DuckDB says below what is wrong with it
+    if fetches:  # said in plain words here, and stopped for good below
+        raise ValueError("A query cannot install, load or update add-ons of DuckDB. Files of the kinds csv, json, parquet and xlsx are read as they are.")
+    con.execute("SET autoinstall_known_extensions = false; SET autoload_known_extensions = false")
+    # The app itself fetches the reader once, from DuckDB's own store, for a query that names a workbook and finds no reader on this PC.
+    for take in ("LOAD excel", *(["INSTALL excel; LOAD excel"] if re.search(r"xls[xm]", sql, re.I) else [])):
+        try:
+            con.execute(take)
+            break
+        except duckdb.Error:
+            pass
+    folders = [Path.cwd(), *(f.parent for f in given)]  # named beside the drives for a project on a share, which no drive covers
+    drives = getattr(os, "listdrives", list)()
+    con.execute("SET allowed_directories = ?", [[*(drives or ["/"]), *{str(p) for d in folders for p in (d.absolute(), d.resolve())}]])
+    con.execute("SET enable_external_access = false")
+    # An install also runs where the kinds of the statements do not show it: inside EXPLAIN ANALYZE, and from the files of IMPORT DATABASE.
+    # DuckDB looks at the place for add-ons before it fetches one. So that place lies on a drive that is not there: it is not among the allowed
+    # places, and no query can make it. (A folder inside a file would not do: a query can turn a file into a folder.)
+    # shortcut: a PC that uses all 26 drive letters gets an error for every query, upgrade when one is reported. Not Windows: inside /dev/null.
+    con.execute("SET extension_directory = ?", [next(f"{c}:/none" for c in "ZYXWVUTSRQPONMLKJIHGFEDCBA" if f"{c}:\\" not in drives) if drives else "/dev/null/none"])
+    # At its start a query may still set what reaches nothing outside it, as people and models write it: a time zone, the number of threads.
+    while len(parts) > 1 and parts[0].type == duckdb.StatementType.SET and _CALM(parts[0].query):
+        con.execute(parts.pop(0))
+        sql = "".join(p.query for p in parts)
+    con.execute("SET lock_configuration = true")
     for _ in range(12):
         try:
-            return con.execute(sql)
+            rel = con.execute(sql)
+            return rel, rel.fetchmany(limit + 1)
+        except (duckdb.BinderException, duckdb.ConversionException, duckdb.InvalidInputException) as error:
+            # DuckDB looks at the first part of a file for its fields. The rarest one can come late in a log.
+            texts = {k: f for k, f in made.items() if _unpacked(f).suffix.lower() in _TABLES[:5]}
+            if whole or not texts or not re.search(r"not found in FROM clause|JSON transform error|CSV Error", str(error)):
+                raise
+            whole = True
+            try:
+                for name, file in texts.items():
+                    _as_table(con, name, file, notes, ", sample_size=-1")
+            except duckdb.Error:
+                raise error from None  # this one names the broken line
         except duckdb.CatalogException as error:
             name = re.search(r"Table with name (.+?) does not exist", str(error))
             if not name:
                 raise
             name = name.group(1).strip('"')
-            here = sorted(f for f in Path.cwd().iterdir() if f.is_file() and f.suffix.lower() in _TABLES and not f.name.startswith("~$"))
-            fits = [f for f in given + here if _bare(name) in (_bare(f.stem), _bare(f.name))]
+            here = sorted(f for f in Path.cwd().iterdir() if f.is_file() and _unpacked(f).suffix.lower() in _TABLES and not f.name.startswith("~$"))
+            fits = [f for f in given + here if _bare(name) in (_bare(_unpacked(f).stem), _bare(_unpacked(f).name), _bare(f.name))]
             if not fits and len(given) == 1:
                 fits = given
             if not fits:
                 files = ", ".join(f.name for f in (given or here)[:12])
                 raise ValueError(f"There is no table {name}." + (f" Files that can be queried by their name, without the ending: {files}." if files else " Give the path of the data file as file.")) from None
-            _as_table(con, name, fits[0].resolve())
-    return con.execute(sql)
+            made[name] = fits[0].resolve()
+            _as_table(con, name, made[name], notes, ", sample_size=-1" if whole and _unpacked(made[name]).suffix.lower() in _TABLES[:5] else "")
+    rel = con.execute(sql)
+    return rel, rel.fetchmany(limit + 1)
+
+
+def _cell(v):
+    """JSON knows no endless number, and the app rounds whole numbers beyond 2**53. As text both arrive as they are."""
+    if isinstance(v, float) and not math.isfinite(v):
+        return "not a number" if math.isnan(v) else "infinite" if v > 0 else "-infinite"
+    if isinstance(v, int) and abs(v) >= 2**53:
+        return str(v)
+    return v if isinstance(v, (str, int, float, type(None))) else str(v)
 
 
 def action_sql_query(req: dict) -> dict:
@@ -543,17 +848,32 @@ def action_sql_query(req: dict) -> dict:
     if not sql:
         return {"error": "sql query is required."}
     con = duckdb.connect(database=":memory:")
+    # In the zone of this PC an event of a log would move to another day, and its time stands nowhere in the file.
+    con.execute("SET TimeZone='UTC'")
+    notes, made = [], {}
+    named = [Path(f) for f in dict.fromkeys(re.findall(r"['\"]([^'\"\n]+\.(?:csv|tsv|jsonl?|ndjson)(?:\.gz)?)['\"]", sql, re.I))]
     try:
-        rel = _run_sql(con, sql, req)
+        try:
+            rel, rows = _run_sql(con, sql, req, notes, made, limit)
+        except duckdb.BinderException as error:
+            late = [f for f in named if "read_json" in _from(f) and "sample_size" not in sql and "not found in FROM clause" in str(error)]
+            if not late:
+                raise
+            raise ValueError(f"{error}\nThe fields of {late[0].name} were taken from its first 20480 rows. For a field that comes later write FROM {_from(late[0], ', sample_size=-1')}.") from None
         cols = [d[0] for d in (rel.description or [])]
-        rows = rel.fetchmany(limit + 1)
         truncated = len(rows) > limit
         rows = rows[:limit]
         records = [
-            {cols[i]: (v if isinstance(v, (str, int, float, bool, type(None))) else str(v)) for i, v in enumerate(r)}
+            {cols[i]: _cell(v) for i, v in enumerate(r)}
             for r in rows
         ]
-        return {"columns": cols, "rowCount": len(records), "truncated": truncated, "rows": records}
+        # DuckDB opens a workbook that stands in the query by itself.
+        for name in {} if re.search(r"\b(?:sheet|range)\s*:?=", sql) else dict.fromkeys(re.findall(r"['\"]([^'\"\n]+\.xls[xm])['\"]", sql, re.I)):
+            _note_book(notes, Path(name))
+        for file in dict.fromkeys([*made.values(), *([] if re.search(r"\b(?:all_varchar|types|columns|dateformat|timestampformat)\s*:?=", sql) else named)]):
+            _note_times(con, notes, file, sql)
+        note = " ".join(dict.fromkeys(filter(None, notes)))
+        return {"columns": cols, "rowCount": len(records), "truncated": truncated, **({"note": note} if note else {}), "rows": records}
     finally:
         con.close()
 
@@ -609,7 +929,7 @@ def action_extract_doc(req: dict) -> dict:
             sheets[name] = {"sampleRows": rows, "maxRow": ws.max_row, "maxCol": ws.max_column}
         wb.close()
         return {"file": str(fp), "type": "xlsx", "sheetNames": list(sheets.keys()), "sheets": sheets}
-    return {"error": f"Unsupported document type '{ext}'. Supported: .pdf, .docx, .pptx, .xlsx"}
+    return {"error": f"extract_doc cannot open '{ext}' files. It opens PDF, Word (.docx), Excel, PowerPoint (.pptx), OpenDocument, mails (.eml, .mbox), .epub, .rtf, .zip, SQLite, Parquet and pictures. For a plain text file use read."}
 
 
 def action_convert_doc(req: dict) -> dict:
@@ -649,7 +969,14 @@ def action_build_spreadsheet(req: dict) -> dict:
     wb.remove(wb.active)
     hdr_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     hdr_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
-    for s in valid_sheets[:20]:
+    gone = []
+    try:
+        old = openpyxl.load_workbook(str(out), read_only=True)
+        gone = old.sheetnames
+        old.close()
+    except Exception:
+        pass
+    for s in valid_sheets:
         ws = wb.create_sheet(title=str(s.get("name", "Sheet"))[:31])
         headers = s.get("headers") or []
         raw_rows = s.get("rows") or []
@@ -671,12 +998,27 @@ def action_build_spreadsheet(req: dict) -> dict:
             max_len = max((len(str(c.value or "")) for c in col), default=8)
             ws.column_dimensions[col[0].column_letter].width = min(48, max(10, max_len + 3))
     wb.save(str(out))
-    return {"created": str(out), "sheets": [s.get("name", "Sheet") for s in valid_sheets], "bytes": out.stat().st_size}
+    gone = [n for n in gone if n not in wb.sheetnames]
+    return {"created": str(out), "sheets": wb.sheetnames, "bytes": out.stat().st_size, **({"oldSheetsGone": gone} if gone else {})}
 
 
 def action_build_slides(req: dict) -> dict:
     import fc_office
     return fc_office.slides(req, os.getcwd())
+
+
+def _replacing(make):
+    """A file that was there before may hold the work of the person, so the result says that it was replaced."""
+    def run(req: dict) -> dict:
+        folder = Path(str(req.get("outputPath") or req.get("output") or "")).parent
+        old = {os.path.normcase(p.absolute()) for p in folder.iterdir()} if folder.is_dir() else set()
+        got = make(req)
+        made = got.get("converted") or got.get("created") or []
+        over = [Path(m).name for m in ([made] if isinstance(made, str) else made) if os.path.normcase(Path(m).absolute()) in old]
+        if over:
+            got["replaced"] = f"{', '.join(over[:8])} was there before and is replaced." + (" The old one is kept, workspace_undo with undo_file brings it back." if os.environ.get("FC_KEEP") else "")
+        return got
+    return run
 
 
 DISPATCH = {
@@ -687,9 +1029,9 @@ DISPATCH = {
     "github_api": action_github_api,
     "sql_query": action_sql_query,
     "extract_doc": action_extract_doc,
-    "convert_doc": action_convert_doc,
-    "build_spreadsheet": action_build_spreadsheet,
-    "build_slides": action_build_slides,
+    "convert_doc": _replacing(action_convert_doc),
+    "build_spreadsheet": _replacing(action_build_spreadsheet),
+    "build_slides": _replacing(action_build_slides),
 }
 
 
@@ -703,6 +1045,8 @@ def main():
         return
     try:
         res = fn(req)
+    except NotPublic as e:  # said as it is, without the name of an error in front
+        res = {"error": str(e)}
     except Exception as e:
         res = {"error": f"{type(e).__name__}: {e}"}
     print(json.dumps(res, ensure_ascii=False), flush=True)

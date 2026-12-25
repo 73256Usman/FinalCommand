@@ -125,9 +125,24 @@ require('../app/pro-bridge.cjs')
       !x.list()[0].installed && x.list()[1].installed,
       'A removed model is marked missing without hiding its neighbor',
     )
+    // A model that was deleted by hand comes back as another file of the same name, or under another name.
+    const count = x.models.length
+    fs.writeFileSync(a, Buffer.concat([fs.readFileSync(b), Buffer.from('newer')]))
+    await x.register(a)
+    pass(x.models.length === count && x.list().every((r) => r.installed) && library(root).models.length === count, 'A newer file takes the place of a deleted one')
+    await assert.rejects(x.register(a), /Already registered/)
+    fs.renameSync(a, path.join(dir, 'Renamed.gguf'))
+    await x.register(path.join(dir, 'Renamed.gguf'))
+    pass(x.models.length === count && x.list().every((r) => r.installed), 'A renamed file is no second model')
+    pass(x.blocked() === '' && library(path.join(tmp, 'nothing here')).blocked() === '', 'A sound library takes new models')
+    const joined = path.join(tmp, 'Joined')
+    fs.mkdirSync(joined)
+    fs.symlinkSync(dir, path.join(joined, 'models'), 'junction')
+    pass(/only a link/.test(library(joined).blocked()), 'A models folder that is a link is noticed before a download')
+    fs.unlinkSync(path.join(joined, 'models'))
     fs.writeFileSync(path.join(dir, 'manifest.json'), 'bad')
     const broken = library(root)
-    pass(broken.error && !broken.models.length, 'A damaged manifest cannot silently accept a partial catalog')
+    pass(broken.lost() && !broken.models.length, 'A damaged manifest cannot silently accept a partial catalog')
     console.log(n + ' model library checks passed.')
   })
   .catch((e) => {

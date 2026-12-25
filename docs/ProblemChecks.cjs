@@ -21,6 +21,10 @@ try {
     `connect ECONNREFUSED 192.168.4.27:8080`,
     `token ghp_${'a1B2'.repeat(9)} refused`, `key ${'9f'.repeat(20)} refused`,
     `open /home/anna/Divorce/x failed`, 'the file `Divorce.txt` is missing',
+    // A name can hold an apostrophe.
+    `EPERM: operation not permitted, open 'C:\\Users\\Sean O'Smith\\AppData\\x.yml'`, `ENOENT: rename 'C:\\Users\\Sean O'Smith\\a' -> 'D:\\Anna's Divorce\\Mueller.docx'`,
+    `ENOENT, open "D:\\James' Divorce\\a.txt"`, `ENOENT, open 'D:\\James' Divorce\\a.txt'`, `at x (C:\\Users\\Sean O'Smith\\Divorce\\a.js:3:1)`,
+    `Cannot find path 'C:\\Users\\Sean O'Smith\\x.txt' because it does not exist.`, `open 'D:\\Anna's Divorce\\Mueller.docx' failed (code 5)`,
     `C:\\Users\\${user}\\x and ${user} on ${host} and ${user.toUpperCase()}`,
   ]) {
     const c = clean(t, root)
@@ -31,6 +35,7 @@ try {
   // What helps to fix it stays: the kind of error, the name in the code and the place in our own files.
   const own = `TypeError: Cannot read properties of undefined (reading 'folder')\n    at list (${root}\\app\\changes.cjs:41:12)\n    at C:\\Users\\Anna Smith\\x.js:3:1`
   assert.equal(clean(own, root), `TypeError: Cannot read properties of undefined (reading 'folder')\n    at list (app/changes.cjs:41:12)\n    at <path>:3:1`); pass()
+  assert.equal(clean(`copy C:\\x\\ 'reading' failed, reading 'folder'`, root), `copy <path>'…' failed, reading 'folder'`); { const was = os.userInfo; os.userInfo = () => ({ username: "Siobhan O'Malley" }); assert.equal(clean('Malley is busy', root), '<name> is busy'); os.userInfo = was } pass()
   assert.equal(clean('Not enough memory (4.2 GB free, 6 GB needed). Close some apps.', root), 'Not enough memory (4.2 GB free, 6 GB needed). Close some apps.'); assert.equal(clean('Engine exited (3221225477).', root), 'Engine exited (3221225477).'); pass()
 
   const folder = path.join(base, 'data'), t0 = Date.now(), make = (more = {}) => new Problems({ root, folder, version: '1.0', boot: () => t0 - 36e5, ...more })

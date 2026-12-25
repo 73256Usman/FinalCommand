@@ -48,7 +48,7 @@ w.add_paragraph().add_run('Fees').bold = True
 q = w.add_paragraph(); q.add_run('Note: ').bold = True; q.add_run('fees rise in May, and nobody is told about it before then.')
 w.add_paragraph('Annex', style='Title'); w.save('n.docx')
 db = sqlite3.connect('i.db'); db.execute('create table repairs(id integer primary key, flat text, cost real)'); db.executemany('insert into repairs(flat,cost) values(?,?)', [(f'Flat {i}', i * 10.5) for i in range(1, 41)]); db.execute('create view dear as select * from repairs where cost>300'); db.commit(); db.close()
-open('other.db','wb').write(b'\x00\x01notes of another program' * 9)
+open('other.xyz','wb').write(b'x'); open('other.db','wb').write(b'\x00\x01notes of another program' * 9)
 with zipfile.ZipFile('j.zip', 'w') as z:
     z.write('i.db', 'office/2025/old.db'); z.writestr('office/readme.txt', 'One line for each repair.'); z.writestr('big.bin', b'\0' * 5000)
 import duckdb
@@ -57,6 +57,50 @@ from fpdf import FPDF
 p = FPDF(); p.set_font('Helvetica', size=11)
 for i in range(60): p.add_page(); p.multi_cell(0, 5, f'Page number {i + 1}. ' + 'The committee reviewed the plan and agreed on it. ' * 30)
 p.output('long.pdf')
+# A reported mail with faked links, as attackers write it, and what real programs do with mails.
+HEAD = b"""Return-Path: <bounce@mailer.example.net>
+Received: from mx1.corp.example by mbox.corp.example; Tue, 1 Dec 2026 09:14:05 +0000
+Received: from mailer.example.net (unknown [203.0.113.77]) by mx1.corp.example; Tue, 1 Dec 2026 09:14:02 +0000
+Authentication-Results: mx1.corp.example; spf=fail smtp.mailfrom=mailer.example.net;
+ dkim=none; dmarc=fail
+X-Originating-IP: [203.0.113.77]
+X-Mailer: Bulk 3
+From: "Bank" <support@bank.example.com>
+From: other@mailer.example.net
+To: anna@corp.example
+Message-ID: <[1@x]>
+Subject: Account locked
+MIME-Version: 1.0
+"""
+trap = b"""<html><body><p>Your account is locked, act today.</p><a href="http://198.51.100.23/login?u=anna">https://www.bank.example.com/login</a> <A HREF='https://bank.example.com/help'>Help pages</A>
+<a href="https://news.bank.example.com/x">bank.example.com</a><img src="http://198.51.100.23/open.gif?u=anna" width=1><img src="cid:logo"><form action="http://198.51.100.23/post"><input name=pw></form></body></html>"""
+phish = HEAD + b'Content-Type: multipart/mixed; boundary="B"\n\n--B\nContent-Type: multipart/alternative; boundary="A"\n\n--A\nContent-Type: text/plain\n\nPlease use an HTML mail program.\n--A\nContent-Type: text/html\nContent-Transfer-Encoding: base64\n\n' + base64.encodebytes(trap) + b'--A--\n--B\nContent-Type: application/pdf; name="invoice.pdf.exe"\nContent-Disposition: attachment; filename="invoice.pdf.exe"\nContent-Transfer-Encoding: base64\n\n' + base64.encodebytes(b'harmless') + b'--B--\n'
+open('phish.eml','wb').write(phish)
+from email import message_from_bytes, policy
+told = mail('Is this real?', 'Please look at the attached mail.'); told.add_attachment(message_from_bytes(phish, policy=policy.default)); open('reported.eml','wb').write(told.as_bytes())
+told = mail('Is this real?', 'Please look.'); told.add_attachment(phish, maintype='application', subtype='octet-stream', filename='strange.eml'); open('reported2.eml','wb').write(told.as_bytes())
+same = mail('Offer', 'The desk costs 990 euros until Friday.', '<p>The desk costs <b>990</b> euros until Friday. <a href="https://shop.example.org/desk">See it</a></p>'); open('same.eml','wb').write(bytes(same))
+two = b'From: a@example.org\nSubject: Is this real?\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary="Q"\n\n--Q\nContent-Type: text/plain\n\nPlease look.\n--Q\nContent-Type: %s; name="%s"\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename="%s"\n\n%s--Q--\n'
+open('reported3.eml','wb').write(two % (b'message/rfc822', b'strange.eml', b'strange.eml', base64.encodebytes(phish))); open('page.eml','wb').write(two % (b'application/octet-stream', b'login.htm', b'login.htm', base64.encodebytes(trap)))
+links = [('b\u00fccher.example', 'https://xn--bcher-kva.example/new'), ('Visit https://www.example.org!', 'https://example.org/'), ('README.md', 'https://code.example.net/a'), ('www.\u200bexample.org', 'https://example.org/z'), ('https://www.example.org', 'https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fwww.example.org%2Fdesk&data=05')]
+page = lambda rows: ''.join(f'<p><a href="{u}">{s}</a></p>' for s, u in rows)
+open('usual.eml','wb').write(bytes(mail('News', 'x', page(links))))
+open('wrapped.eml','wb').write(bytes(mail('News', 'x', page([('https://www.example.org', 'https://eur01.safelinks.protection.outlook.com/?url=http%3A%2F%2F198.51.100.23%2Fwrapped&data=05')]))))
+same = ' '.join(f'word{i}' for i in range(100)); open('nearly.eml','wb').write(bytes(mail('Bill', same + ' account 1111', f'<p>{same} account 9999</p>')))
+open('onlyzip.eml','wb').write(b'From: a@example.org\nSubject: x\nMIME-Version: 1.0\nContent-Type: application/zip; name="invoice.zip"\nContent-Transfer-Encoding: base64\n\nUEsDBA==\n')
+open('broken.eml','wb').write(b'From: a@example.org\nSubject: x\nContent-Type: multipart/mixed; boundary="Z"\n\nno parts here, visible text\n')
+box = mailbox.mbox('led.mbox'); box.add(phish.replace(b'From: other@mailer.example.net\n', b'')); box.flush(); box.close()
+open('outlook.msg','wb').write(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' + b'\0' * 600); open('robot.msg','w').write('float64 x\nfloat64 y\n')
+p = FPDF(); p.set_font('Helvetica', size=8); p.add_page()
+for i in range(130): p.cell(0, 6, f'More {i}', link=f'https://example.org/{i}', new_x='LMARGIN', new_y='NEXT')
+p.cell(0, 6, 'https://www.bank.example.com', link='http://198.51.100.23/late'); p.output('manylinks.pdf')
+p = FPDF(); p.set_font('Helvetica', size=12); p.add_page(); p.cell(0, 10, 'Open your invoice at https://www.bank.example.com', link='http://198.51.100.23/pdf'); p.output('led.pdf')
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+w = docx.Document(); q = w.add_paragraph('Open your invoice: ')
+for shown, to in (('https://www.bank.example.com', 'http://198.51.100.23/doc?a=1&b=2'), ('https://example.org/same', 'https://example.org/same')):
+    h = OxmlElement('w:hyperlink'); h.set(qn('r:id'), w.part.relate_to(to, 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink', is_external=True)); r = OxmlElement('w:r'); t = OxmlElement('w:t'); t.text = shown; r.append(t); h.append(r); q._p.append(h)
+w.save('led.docx')
 `
 async function main() {
   const work = path.join(home, 'work')
@@ -97,6 +141,46 @@ async function main() {
   assert.match(await hit('4711'), /a\.eml/); assert.match(await hit('under the pot'), /g\.epub/)
   assert.doesNotMatch(await hit('walnut'), /plain\.eml/, 'the normal search has this one already')
   pass('the text search looks inside them too')
+  // Logs that are packed, or written in the letters of older programs.
+  const zlib = require('node:zlib'), py = (code) => execFileSync(path.resolve(__dirname, '../runtime/python/python.exe'), ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); sys.stdout.reconfigure(encoding="utf-8")\nfrom read_any import text, table\n' + code, path.resolve(__dirname, '../runtime/python')], { cwd: work, encoding: 'utf8' }).trim()
+  fs.writeFileSync(at('auth.log.1.gz'), zlib.gzipSync('für 192.0.2.10\r\n'.repeat(30))); fs.writeFileSync(at('web.csv.gz'), zlib.gzipSync('ip,n\n192.0.2.1,4\n')); fs.writeFileSync(at('all.tar.gz'), zlib.gzipSync('x'))
+  assert.equal(py("print(text('auth.log.1.gz').count('für 192.0.2.10\\n'), table('web.csv.gz'))"), "30 [{'ip': '192.0.2.1', 'n': '4'}]")
+  assert.match(py("try: text('all.tar.gz')\nexcept ValueError as e: print(e)"), /several files.*tarfile/)
+  const annotate = require('../app/step-notes.cjs').annotate, told = (name, why, tool = 'read') => annotate([{ role: 'user', content: 'Look into it' }, { role: 'assistant', content: '', tool_calls: [{ id: 'r', type: 'function', function: { name: tool, arguments: JSON.stringify({ file_path: name }) } }] }, { role: 'tool', tool_call_id: 'r', content: `Error: cannot ${tool} "${name}": ${why}` }], {}, work).at(-1).content
+  fs.writeFileSync(at('old.log'), Buffer.from('für Müller\r\n', 'latin1')); fs.writeFileSync(at('wide.txt'), Buffer.from('\ufefflogon\r\n', 'utf16le')); fs.writeFileSync(at('zero.log'), 'a\0\0\nb'); fs.writeFileSync(at('pic.txt'), Buffer.from([1, 0, 2, 0, 3]))
+  assert.match(told('old.log', 'invalid UTF-8 text'), /older Windows encoding[^]*from read_any import text; text\(path\)/)
+  assert.match(told('wide.txt', 'binary file'), /text in UTF-16[^]*read_any/); assert.doesNotMatch(told('wide.txt', 'binary file'), /no text/)
+  assert.match(told('wide.txt', 'binary file', 'edit'), /encoding="utf-16"/); assert.match(told('zero.log', 'binary file'), /zero bytes[^]*read_any/)
+  assert.match(told('pic.txt', 'binary file'), /holds bytes that are no text/)
+  assert.equal(py("print([text(f) for f in ('old.log', 'wide.txt')])"), "['für Müller\\n', 'logon\\n']")
+  pass('packed logs and logs in other encodings are read, or the way to read them is named')
+
+  const seen = Object.fromEntries(await Promise.all(['phish.eml', 'reported.eml', 'reported2.eml', 'reported3.eml', 'page.eml', 'usual.eml', 'wrapped.eml', 'nearly.eml', 'manylinks.pdf', 'same.eml', 'onlyzip.eml', 'broken.eml', 'led.mbox', 'led.pdf', 'led.docx'].map(async (f) => [f, await docs.text(at(f))])))
+  const led = /https:\/\/www\.bank\.example\.com\/login -> http:\/\/198\.51\.100\.23\/login\?u=anna {2}\[shows bank\.example\.com, leads to 198\.51\.100\.23\]/
+  assert.match(seen['phish.eml'], led); assert.match(seen['phish.eml'], /Careful: 1 link shows one address and leads to another/); assert.match(seen['phish.eml'], /Help pages -> https:\/\/bank\.example\.com\/help\n/); assert.match(seen['phish.eml'], /bank\.example\.com -> https:\/\/news\.bank\.example\.com\/x\n/)
+  assert.match(seen['phish.eml'], /form[^\n]*: http:\/\/198\.51\.100\.23\/post/i); assert.match(seen['phish.eml'], /outside[^\n]*: http:\/\/198\.51\.100\.23\/open\.gif\?u=anna/i); assert.doesNotMatch(seen['phish.eml'], /cid:logo/)
+  assert.match(seen['phish.eml'], /use an HTML mail program[\s\S]*HTML[^\n]*something else:\nYour account is locked, act today/); assert.match(seen['phish.eml'], /invoice\.pdf\.exe \(application\/pdf, 8 bytes\)/)
+  assert.match(seen['same.eml'], /HTML version with nearly the same words/); assert.equal(seen['same.eml'].match(/990/g).length, 1); assert.match(seen['same.eml'], /See it -> https:\/\/shop\.example\.org\/desk/)
+  assert.match(await hit('198\\.51\\.100\\.23/login'), /phish\.eml/)
+  pass('a mail shows where its links lead and what its HTML part says')
+  assert.match(seen['phish.eml'], /From: other@mailer\.example\.net/); assert.match(seen['phish.eml'], /Return-Path: <bounce@mailer\.example\.net>/); assert.match(seen['phish.eml'], /Authentication-Results: [^\n]*spf=fail[^\n]*dmarc=fail\n/); assert.equal(seen['phish.eml'].match(/^Received: /gm).length, 2); assert.match(seen['phish.eml'], /203\.0\.113\.77/); assert.match(seen['phish.eml'], /not shown[^\n]*: X-Mailer/i)
+  assert.match(seen['led.mbox'], /not shown[^\n]*: [^\n]*Received \(2\)/i); assert.doesNotMatch(seen['led.mbox'], /^Received: /m); assert.match(seen['led.mbox'], led)
+  pass('the headers that show who sent a mail are there, and the others are named')
+  assert.doesNotMatch(seen['usual.eml'], /Careful|\[shows/); assert.match(seen['usual.eml'], /-> https:\/\/www\.example\.org\/desk {2}\[through Microsoft Safe Links\]/); assert.match(seen['wrapped.eml'], /Careful: 1 link[\s\S]*-> http:\/\/198\.51\.100\.23\/wrapped {2}\[shows example\.org, leads to 198\.51\.100\.23\]/)
+  pass('ordinary links are not called false: umlauts, a full stop, a file name, and links that Outlook rewrote')
+  assert.match(seen['nearly.eml'], /nearly the same words\. Only there: 9999/); assert.match(seen['page.eml'], /form[^\n]*login\.htm[^\n]*: http:\/\/198\.51\.100\.23\/post/)
+  pass('what only the HTML part or an attached page says is named')
+  for (const f of ['reported.eml', 'reported2.eml', 'reported3.eml']) { assert.match(seen[f], /Is this real\?[\s\S]*Mail inside this mail[\s\S]*Subject: Account locked[\s\S]*act today/); assert.match(seen[f], led); assert.doesNotMatch(seen[f], /0 bytes/) }
+  assert.match(seen['onlyzip.eml'], /Attachments: invoice\.zip \(application\/zip, 4 bytes\)/); assert.match(seen['broken.eml'], /no parts here, visible text/)
+  pass('a mail inside a mail is opened, and a mail that is only an attachment names it')
+  for (const f of ['led.pdf', 'led.docx']) { assert.match(seen[f], /https:\/\/www\.bank\.example\.com -> http:\/\/198\.51\.100\.23\/(?:pdf|doc\?a=1&b=2)/, f); assert.doesNotMatch(seen[f], /same -> /); assert.match(await docs.view(at(f)), /-> http:\/\/198\.51\.100\.23/) }
+  assert.match(seen['manylinks.pdf'], /late {2}\[shows bank\.example\.com, leads to 198\.51\.100\.23\]\nMore 0 ->/, 'a false link is not cut off behind a hundred others')
+  pass('a PDF and a Word file name links that lead elsewhere')
+  await assert.rejects(Promise.resolve(docs.text(at('outlook.msg'))), /Outlook[\s\S]*Save as[\s\S]*\.eml/); assert.equal(docs.text(at('robot.msg')), undefined, 'a text file of another program is left alone')
+  const pro = await require('../app/pro-workbench.cjs').docAnalytics({ action: 'extract_doc', file: at('outlook.msg') }, work), odd = await require('../app/pro-workbench.cjs').docAnalytics({ action: 'extract_doc', file: at('other.xyz') }, work)
+  assert.match(pro.error, /\.eml/); assert.doesNotMatch(pro.error, /damaged|ValueError/); assert.match(odd.error, /\.eml/)
+  assert.match(await hit('4711'), /outlook\.msg/); assert.doesNotMatch(await hit('float64'), /robot\.msg/, 'the normal search has this one already')
+  pass('an Outlook mail says how to go on')
   console.log(`${n} checks passed.`)
 }
 main().catch((e) => { console.error('FAIL', e); process.exitCode = 1 }).finally(() => fs.rmSync(home, { recursive: true, force: true }))

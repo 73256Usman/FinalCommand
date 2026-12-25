@@ -109,6 +109,18 @@ async function fails(s) { try { await s.run() } catch (e) { return plain(e).join
   fs.rmSync(path.join(p.root, 'runtime/python/two.pyd'), { force: true }); fs.rmSync(path.join(p.root, 'runtime/python/Lib/site-packages/two.pyd')); p.mine('runtime/tools/pandoc.exe', 'pan')
   s = setup(p); await s.run(); assert.deepEqual([...new Set(asked.map((x) => x[0].split('/').pop()))].sort(), ['one-1.whl', 'pandoc.zip', 'plain.bin', 'python.zip', 'ruff-1.whl']); pass()
   assert.equal(p.text('runtime/tools/pandoc.exe'), 'pandoc'); assert.equal(p.text('runtime/tools/own.exe'), 'my tool'); assert.equal(p.text('runtime/python/Lib/site-packages/two.pyd'), 'two'); pass()
+  // A bad drive spoiled the content and kept the length. Whoever repairs by hand gets the file again. An update does not read everything.
+  { const spoil = (n) => p.mine(n, '\0'.repeat(fs.statSync(path.join(p.root, n)).size)), names = () => [...new Set(asked.map((x) => x[0].split('/').pop()))].sort()
+    spoil('runtime/tools/pandoc.exe'); spoil('runtime/tools/data/plain.bin'); spoil('runtime/harness/node_modules/a/index.js')
+    asked.length = 0; s = setup(p, { update: true }); await s.run(); assert.equal(asked.length, 0); pass()
+    s = setup(p); await s.run(); assert.deepEqual(names(), ['a.tgz', 'long.tgz', 'pandoc.zip', 'plain.bin']); assert.equal(p.text('runtime/tools/pandoc.exe'), 'pandoc'); assert.equal(p.text('runtime/tools/data/plain.bin'), 'plain'); assert.equal(p.text('runtime/harness/node_modules/a/index.js'), 'maker'); pass()
+    asked.length = 0; s = setup(p); await s.run(); assert.equal(asked.length, 0, 'every kind of file has the right sum: ' + names()); pass()
+    // Notes of an older version hold only the length, and that still counts as whole.
+    const note = path.join(p.root, 'setup/installed.json'), old = JSON.parse(fs.readFileSync(note, 'utf8')); for (const x of Object.values(old.parts)) for (const n in x.files) x.files[n] = [].concat(x.files[n])[0]
+    fs.writeFileSync(note, JSON.stringify(old)); s = setup(p); await s.run(); assert.equal(asked.length, 0); pass() }
+  // Two packages of a part bring the same file: what lies there in the end counts.
+  { const q = place(), l = { parts: [{ id: 'two', name: 'Two', to: 'runtime/two', check: 'x.txt', room: 1e6, files: [1, 2, 3].map((n) => file(`https://a.example/two-${n}.zip`, zip({ 'x.txt': 'text ' + n, ['big' + n]: big.slice(n * 1000) }), { unpack: 'zip' })) }] }
+    await setup(q, { list: l }).run(); asked.length = 0; await setup(q, { list: l }).run(); assert.equal(asked.length, 0); pass() }
   // An update: new files come, removed ones go, our change inside a part does not make it look broken.
   p.put('app/host.cjs', 'version_two'); fs.rmSync(path.join(p.source, 'app/old.cjs')); p.put('runtime/harness/node_modules/a/lib/b.js', 'ours, but longer now'); p.mine('app/mine.txt', 'my own file')
   asked.length = 0; s = setup(p); await s.run(); assert.equal(asked.length, 0); assert.equal(p.text('app/host.cjs'), 'version_two'); assert.ok(!p.has('app/old.cjs')); assert.equal(p.text('app/mine.txt'), 'my own file'); pass()
@@ -211,6 +223,28 @@ async function fails(s) { try { await s.run() } catch (e) { return plain(e).join
   { const code = fs.readFileSync(path.join(__dirname, '../setup/install.ps1'), 'utf8').replace(/\r/g, ''), part = /function Get-Report[\s\S]*?\n\}/.exec(code)[0]
     const said = require('node:child_process').spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', part + "; Get-Report $env:FC_T"], { env: { ...process.env, USERNAME: 'Anna.Smith', COMPUTERNAME: 'SMITH-PC', FC_T: "The disk is full.\nENOSPC, write 'C:\\Users\\Anna Smith\\My App\\x.bin'\n  at run (file:///D:/Anna Smith/setup/install.cjs:12:4)\nanna.smith on SMITH-PC, https://github.com/a/b.zip?key=abc 403" }, encoding: 'utf8' }).stdout.replace(/\r/g, '')
     assert.ok(!/anna|smith|key=|My App/i.test(said), said); for (const s of ['The disk is full.', "write '<path>'", '(<path>:12:4)', 'github.com/a/b.zip 403', 'Windows: 10', 'Mode: setup']) assert.ok(said.includes(s), s + '\n' + said); pass() }
+  // A name with an apostrophe in it, in quotes and in the middle of a line.
+  { const code = fs.readFileSync(path.join(__dirname, '../setup/install.ps1'), 'utf8').replace(/\r/g, ''), part = /function Get-Report[\s\S]*?\n\}/.exec(code)[0]
+    const said = require('node:child_process').spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', part + "; Get-Report $env:FC_T"], { env: { ...process.env, FC_T: "EPERM, rename 'C:\\Users\\Sean O'Brien\\a.cjs' -> 'D:\\James' files\\b.cjs'\n  at run (file:///C:/Users/Sean O'Brien/setup/install.cjs:12:4)\nC:\\x\\ 'reading' stays" }, encoding: 'utf8' }).stdout.replace(/\r/g, '')
+    assert.ok(!/brien|james|b\.cjs/i.test(said), said); for (const s of ["rename '<path>' -> '<path>'", '(<path>:12:4)', "<path>'reading' stays"]) assert.ok(said.includes(s), s + '\n' + said); pass() }
+  // Removing the app, and where a new one goes afterwards. The parts of the real scripts work on folders of this check.
+  { const text = (n) => fs.readFileSync(path.join(__dirname, '../setup', n), 'utf8').replace(/\r/g, ''), out = text('uninstall.ps1'), into = text('install.ps1')
+    const part = /\$gone = @\([\s\S]*?\n\}\n/.exec(out)[0], find = (/function Test-Begun[\s\S]*?\n\}\n/.exec(into)?.[0] || '') + /function Find-Place[\s\S]*?\n\}\n/.exec(into)[0]
+    const ps = (code, env) => { const r = require('node:child_process').spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(); $root=$env:FC_T; $all=$env:FC_A; " + code], { env: { ...process.env, ...env }, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim() }
+    const make = (n) => { const root = path.join(base, 'gone ü', n, 'FinalCommand'); for (const f of ['app/host.cjs', 'setup/uninstall.ps1', 'setup/installed.json', 'runtime/cpu/a.dll', 'FinalCommand.exe', 'data/harness/storages/workspace.json', 'backups/chats-1/a.jsonl', 'models/m.gguf', 'workspace/Projects/General/letter.docx']) { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), 'x') } return root }
+    const there = (root) => fs.readdirSync(root).sort().join(), next = (root) => ps(find + '; Find-Place $root', { FC_T: root })
+    // What the person kept is found again, also when only the projects are left.
+    let root = make('kept'); assert.equal(ps(part + '; "left: $left"', { FC_T: root, FC_A: 'No' }), 'left:'); assert.equal(there(root), 'backups,data,models,workspace'); assert.equal(next(root), root); pass()
+    // An app that went into the next folder since then is still the one that is repaired.
+    fs.mkdirSync(root + ' 2/setup', { recursive: true }); fs.writeFileSync(root + ' 2/setup/installed.json', '{}'); assert.equal(next(root), root + ' 2'); pass()
+    // "data old" is what START HERE.txt tells people to make when they bring a backup back.
+    root = make('all'); for (const n of ['data old', 'data old 2']) fs.cpSync(path.join(root, 'data'), path.join(root, n), { recursive: true })
+    ps(part, { FC_T: root, FC_A: 'Yes' }); assert.equal(there(root), 'workspace'); assert.equal(next(root), root); assert.match(out, /Also remove your chats, backups, settings and models\?/); pass()
+    // One file is in use: the script and the note stay, so Windows can start it once more.
+    root = make('busy'); assert.equal(ps('$h=[IO.File]::Open("$root\\runtime\\cpu\\a.dll","Open","Read","Read"); ' + part + '; $h.Close(); "left: $left"', { FC_T: root, FC_A: 'No' }), 'left: runtime'); assert.ok(fs.existsSync(path.join(root, 'setup/uninstall.ps1')) && fs.existsSync(path.join(root, 'setup/installed.json'))); assert.equal(next(root), root); pass()
+    ps(part, { FC_T: root, FC_A: 'No' }); assert.equal(there(root), 'backups,data,models,workspace'); pass()
+    // Folders of somebody else are left alone.
+    for (const f of ['data/foreign.txt', 'workspace/Projects/x.txt', '.git/x']) { root = path.join(base, 'foreign', String(++nr), 'FinalCommand'); for (const x of [f, 'own.txt']) { fs.mkdirSync(path.dirname(path.join(root, x)), { recursive: true }); fs.writeFileSync(path.join(root, x), 'x') } assert.equal(next(root), root + ' 2', f) } pass() }
   { const { spawn, spawnSync } = require('node:child_process'), code = fs.readFileSync(path.join(__dirname, '../setup/install.ps1'), 'utf8'), line = /\$lock = \[IO\.FileStream\]::new\(.*'DeleteOnClose'\)/.exec(code)[0], dir = path.join(base, 'lock ü'), ps = (x) => ['-NoProfile', '-Command', "$ErrorActionPreference='Stop'; $tmp=$env:FC_T; " + x], env = { ...process.env, FC_T: dir, FC_N: process.execPath }
     fs.mkdirSync(dir)
     const take = () => /taken (-?\d+)/.exec(spawnSync('powershell.exe', ps(`try { ${line}; 'taken 0' } catch { $x=$_.Exception; while($x.InnerException){$x=$x.InnerException}; "taken $($x.HResult)" }`), { env, encoding: 'utf8' }).stdout)[1]

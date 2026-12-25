@@ -31,6 +31,10 @@ try{
   run(['-c','import json\n'+program])
   for(const arg of ['-I','-BI','-P','-E','-S'])run([arg,'-c',program],true,false)
   run(['-c',program],true,false,{PYTHONSAFEPATH:'1'})
+  // Windows can hold an expired copy of a certificate that many sites lead to, and Python takes that one. The bundle has the good one.
+  const roots=cp.spawnSync(exe,['-B','-c',"import ssl\nname=lambda p:dict(x[0] for x in p).get('commonName')\nprint(any(name(c['subject'])==name(c['issuer'])=='ISRG Root X2' for c in ssl.create_default_context().get_ca_certs()))"],{cwd:root,windowsHide:true,encoding:'utf8',env:{SystemRoot:process.env.SystemRoot,TEMP:root,TMP:root},timeout:12000})
+  assert.equal(roots.stdout.trim(),'True','Python also trusts the certificates that come with the app. '+roots.stderr)
+  passed++
   console.log(passed+' portable Python import checks passed.')
 } finally {
   const real=fs.realpathSync(root)

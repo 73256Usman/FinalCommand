@@ -44,6 +44,7 @@ async function exportPanel() {
         body: draft.value.trim(),
         format,
       })
+      if (!out.canceled) unsaved = false
       if (valid())
         hint.textContent = out.canceled
           ? 'Not saved. Your draft is still here.'

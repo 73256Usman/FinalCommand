@@ -109,5 +109,30 @@ for t in ('Wind: 4 of 9 today', 'I measured 5 of 9 here', '6 of 9 says the mast'
     print(re.search(r'(?:Wind:|I measured|(\d) of 9 says the mast)\s*/9', t))`)
   assert.match(wind.stderr, /fits only as far as '[^']+'.*Other places go on like this: .*Write one pattern for each wording/)
   pass('a pattern for several wordings shows how each of them goes on')
+  // Formulas in which the product of two sums is right, and new values that the request gives.
+  put('products.csv', 'product,price,stock\nHose,10,4\nNail,1.5,90\nSaw,20,7\nLamp,15,8\n')
+  const sums = 'pts = [(1, 2.1), (2, 3.9), (3, 6.2)]\nn = len(pts)\nsx = sy = sxy = sxx = 0\nfor x, y in pts:\n    sx += x\n    sy += y\n    sxy += x * y\n    sxx += x * x\n'
+  const [slope, angle, worth, bare, given, count] = await Promise.all([
+    py(sums + 'top = sx * sy\nprint((n * sxy - top) / (n * sxx - sx * sx))'),
+    py('import math\na = b = 0\nfor x, y in [(1, 2), (2, 1), (3, 4)]:\n    a += x ** 2\n    b += y ** 2\nprint(math.sqrt(a * b))'),
+    py('held = cost = 0\nfor q, p in [(10, 100), (5, 110), (8, 120)]:\n    price = p\n    held += q\n    cost += q * price\nprint(cost, held * price)'),
+    py('h = r = 0\nfor x, y in [(3, 4), (5, 2)]:\n    h += x\n    r += y\nprint(h * r)'),
+    py("import csv\nprices = {'Hose': 12.0, 'Nail': 1.75, 'Saw': 20.0, 'Lamp': 15.0}\nrows = list(csv.DictReader(open('products.csv')))\nfor r in rows: r['price'] = prices[r['product']]\nw = csv.DictWriter(open('out/new.csv', 'w', newline=''), rows[0].keys()); w.writeheader(); w.writerows(rows)"),
+    py("stock = {'Hose': 4, 'Nail': 98, 'Saw': 7, 'Lamp': 6}\nfor k in stock:\n    print(k)\nprint('end')"),
+  ])
+  for (const r of [slope, angle, worth, given]) assert.equal(r.stderr.trim(), '')
+  assert.match(bare.stderr, /Wrong total in line 5: [^]*If the sum of the products is meant: Multiply in every single row/)
+  assert.match(count.stderr, /stock in line 1 holds 2 of 4 values that differ from stock in [\w/]+\.csv[^]*If the request itself gives these values, they are right, go on\./)
+  const two = 'h = r = n = 0\nfor x, y in [(3, 4), (5, 2)]:\n    h += x\n    r += y\n    n += 1\n'
+  const [less, minutes, share] = await Promise.all(['print(h * r - 10)', 'print(round(h * r / 60, 2))', 'print(h * r / n ** 2)'].map((x) => py(two + x)))
+  for (const r of [less, minutes]) assert.match(r.stderr, /Wrong total in line 6/)
+  assert.equal(share.stderr.trim(), '')
+  // All shares times the price of today is right for a holding, all hours times the rate of the last day is wrong. The code does not say which one it is, so neither is called wrong.
+  const [holding, depot, pay] = await Promise.all(['held = 0\nfor q, p in [(10, 100), (5, 110), (8, 120)]:\n    price = p\n    held += q\nprint(held * price)', "bestand = 0\nfor zeile in [{'stück': 10, 'kurs': 100.5}, {'stück': 5, 'kurs': 110.0}]:\n    bestand += zeile['stück']\n    kurs = zeile['kurs']\nwert = bestand * kurs\nprint(wert)", 'h = 0\nfor x, y in [(3, 20), (5, 40)]:\n    h += x\n    rate = y\nprint(h * rate)'].map((code) => py(code)))
+  for (const r of [holding, depot, pay]) { assert.doesNotMatch(r.stderr, /Wrong total/); assert.match(r.stderr, /in line [56] multiplies the sum of \S+ with only the last (?:price|kurs|rate)\. [^]*If each row has its own (?:price|kurs|rate)[^]*Multiply in every single row[^]*the line is right: go on\./) }
+  // The same written with a table: the sum of the shares times the last price of each group.
+  const held = await py("import pandas as pd\nd = pd.DataFrame([('ACME', 10, 100.0), ('ACME', 5, 110.0), ('BOLT', 8, 20.0), ('BOLT', 2, 25.0)], columns=['ticker', 'shares', 'price'])\ng = d.groupby('ticker').agg({'shares': 'sum', 'price': 'last'})\ng['value'] = g['shares'] * g['price']\nprint(len(g))")
+  assert.doesNotMatch(held.stderr, /Wrong total/); assert.match(held.stderr, /in line 4 multiplies the sum of shares with the last of price in each group[^]*the line is right: go on\./)
+  pass('right formulas and values that the request gives are not called wrong')
 }
 main().then(() => console.log(n + ' checks')).catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }))

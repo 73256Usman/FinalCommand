@@ -124,6 +124,7 @@ async function test(name, fn) {
     })
 
     await test('research_web aliases (wiki, github username URL)', async () => {
+      if (!(await fetch('https://api.github.com', { signal: AbortSignal.timeout(5000) }).then(() => true, () => false))) return 'no internet, left out'
       const w = await proWorkbench.researchWeb({ action: 'wiki', topic: 'Python' }, tmp)
       assert.ok(w.title && w.extract.length > 40)
       const g = await proWorkbench.researchWeb({ action: 'github', username: '73256Usman' }, tmp)

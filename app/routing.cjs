@@ -35,6 +35,11 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
     if (turn) turn.resumed = true
   }
   const question = content(messages[index])
+  // A turn that begins right behind an answer was opened by a remark of the app, such as the report of a command that ended
+  // later. Nobody asked anything new, so the app neither answers the person's last message itself nor sets anything up for it again.
+  const before = messages.findLastIndex((m) => m.role !== 'user')
+  if (turn && !purpose) turn.answered ??= before > index && before < messages.length - 1 && messages[before].role === 'assistant'
+  const asked = turn?.answered ? '' : question
   const calls = messages.slice(index + 1).flatMap((m) => m.tool_calls || [])
   if (mode === 'work' && require('./work-connectors.cjs').stopped(body, turn, calls)) return 'work'
   const guard = require('./tool-safety.cjs'),
@@ -115,7 +120,7 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
       loopHint = other
     }
   }
-  if (mode === 'chat' && turn) turn.chatQuery = content(messages[index])
+  if (mode === 'chat' && turn) turn.chatQuery = asked
   if (mode === 'work' && !limit)
     require('./turn-journal.cjs').observe(turn, content(messages[index]), messages, calls, results)
   if (limit || mode !== 'work') {
@@ -183,7 +188,9 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
   if (body.tools?.length) {
     // Apply ONE static exclusion list for noisy/disabled dsh tools so Step 1 stays lean (~2.5-3K tokens)
     // and token 1 stays byte-identical across every step and turn for maximum KV-cache reuse.
+    // A helper has no area and so gets no tools, see areas.cjs. It could only guess while the job waits for it.
     const staticExclude = new Set([
+      'subagent', 'subagent_fork',
       'cua_run_code', 'cua_get_api_reference', 'cua_reset', 'apply_patch',
       'create_goal', 'update_goal', 'get_goal', 'workflow', 'cordis_inspect',
       'present', 'plugin_manager', 'skill', 'list_mcp_resources', 'read_mcp_resource',
@@ -198,7 +205,7 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
     body.parallel_tool_calls = true
   }
   require('./tidy.cjs').tidy(body)
-  require('./work-connectors.cjs').route(body, turn, content(messages[index]), calls)
+  require('./work-connectors.cjs').route(body, turn, asked, calls)
   require('./work-plan.cjs').prepare(body, turn, calls)
   // On a small context, show only the special tools this chat needs, and explain only those.
   // A roomy device keeps one fixed list: it is cached, so a list that changes per chat was measured

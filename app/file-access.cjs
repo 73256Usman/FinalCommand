@@ -1,7 +1,7 @@
 'use strict'
 // Bind file decisions to one invocation, after native argument validation and before dispatch.
 // The provider can describe a permission but cannot grant one through a prompt or via tool arguments.
-const path = require('node:path')
+const fs = require('node:fs'), path = require('node:path')
 const decisions = new WeakMap()
 const writes = new Set(['write', 'edit', 'apply_patch'])
 const commands = new Set(['pwsh', 'bash'])
@@ -52,7 +52,7 @@ function patchTargets(a) {
   const patch = String(a.patch || a.input || a.patch_text || '')
   return [...patch.matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)].map((x) => x[1])
 }
-function describe(exec) {
+function describe(exec, ctx) {
   const a = exec.arguments || {}
   if (writes.has(exec.name))
     return [exec.name === 'write' ? 'Write this file?' : 'Change this file?', plain(patchTargets(a).join(', ') || a.file_path || a.path || 'current project', 500)]
@@ -67,12 +67,17 @@ function describe(exec) {
       'Read this?',
       plain(a.file_path || a.path || a.file || a.directory || a.folder || a.pattern || a.glob || a.query || 'current project', 500),
     ]
+  if (exec.name === 'workspace_undo') {
+    const files = require('./local-tools.cjs').undoPlan(chatOf(exec, ctx), { ...a, cwd: exec.agent?.session?.header?.cwd || '' }).picked
+    const [title, what] = words(exec.name, a), list = [...new Set(files.map((e) => path.basename(e.file) + (e.existed ? '' : ' (it was new, so it is removed)')))]
+    return [title, [what, list.length && 'This goes back to how it was before: ' + plain(list.join(', '), 4000)].filter(Boolean).join('\n')]
+  }
   // The name tells which app or service it is. Without it nobody could judge the rest.
   return words(exec.name, a)
 }
 function level(ctx, session) {
   if (!session) return 'ask'
-  return ctx.get('permissionPresets')?.current(session) === 'full-files' ? 'full' : 'ask'
+  return { 'full-files': 'full', 'auto-files': 'auto' }[ctx.get('permissionPresets')?.current(session)] || 'ask'
 }
 // Text saved as a Word file or a picture cannot be opened, and "[content of the report]" is no content.
 function unreal(file, content) {
@@ -103,6 +108,72 @@ const PACKED = {
   pptx: 'To change it, use run_python with python-pptx. To make a new one, use doc_analytics build_slides.',
   pdf: 'Change its source and make the PDF again. To make a new one, write the text to a .md file and turn it into .pdf with doc_analytics convert_doc.',
 }
+// The file that a call makes, and whether one of that name is there already.
+function output(exec) {
+  const a = exec.arguments || {}, file = exec.name === 'write' ? a.file_path : exec.name === 'doc_analytics' ? require('./pro-workbench.cjs').output(a) : ''
+  return typeof file === 'string' && file ? path.resolve(folderOf(exec), file) : ''
+}
+const there = (file) => { try { return !!file && fs.statSync(file) } catch { return false } }
+// The sheets of a workbook that a new one in its place would not have.
+function gone(file, sheets) {
+  try {
+    if (typeof sheets === 'string') sheets = JSON.parse(sheets)
+    const now = (Array.isArray(sheets) ? sheets.map((s) => s?.name) : Object.keys(sheets || {})).map((s) => String(s ?? '').slice(0, 31).toLowerCase())
+    return /\.xls[xm]$/i.test(file) ? require('./defects.cjs').grids(file).map((s) => s.name).filter((s) => !now.includes(s.toLowerCase())) : []
+  } catch { return [] }
+}
+// A new workbook or presentation can be judged before it is made. The model hears it once, so nobody is asked about a wrong one.
+const told = new Set()
+function unfit(exec) {
+  const a = exec.arguments || {}, session = exec.agent.session, file = output(exec), key = session?.id + '|' + file
+  if (exec.name !== 'doc_analytics' || !/^build_/.test(require('./pro-workbench.cjs').meant(a)) || !file || told.has(key)) return ''
+  const wish = require('./wish.cjs').load(session?.id), old = there(file), name = path.basename(file), { ext, name: stem } = path.parse(file), out = []
+  // What was there before this chat stays, unless the request names it.
+  if (old && old.birthtimeMs < session?.header?.createdAt) {
+    let n = 2
+    while (fs.existsSync(path.join(path.dirname(file), `${stem}_${n}${ext}`))) n++
+    const lost = gone(file, a.sheets)
+    if (!String(wish.ask || '').toLowerCase().includes(stem.toLowerCase())) out.push(`${name} was there before this chat, so it stays. For something new use the name "${stem}_${n}${ext}". To change ${name} itself, use edit.`)
+    else if (lost.length) out.push(`${name} also holds the sheets ${lost.slice(0, 12).join(', ')}. This call writes the whole file anew, so they would be gone. To add or change something use run_python with openpyxl (load_workbook, create_sheet, save), which keeps the rest. Only if the request wants the whole file replaced, send this call again.`)
+  }
+  const S = require('./sheet-sums.cjs'), sums = a.sheets && (S.typed(a.sheets, wish.totals, wish.ask) || S.broken(a.sheets, wish.totals, wish.ask))
+  if (sums) out.push(sums)
+  if (!out.length) return ''
+  if (told.size > 500) told.clear()
+  told.add(key)
+  return 'Nothing was written yet. ' + out.join(' ')
+}
+// An edit that can only fail. Small models try to delete a file with an empty one, and nobody has to say yes to that.
+const ERASE = /\b(?:delete|remove|erase|trash|get rid of)\b|(?<!\p{L})(?:lösch|entfern|borr|elimin|supprim|cancell)\p{L}*/iu
+function futile(name, file, { old_string: old, new_string: now, content }, office, ask) {
+  // An empty file is not a deleted one. Only where the request wants this very file gone.
+  const bare = (s) => s.replace(/\r\n/g, '\n').trim(), holds = () => { try { return bare(fs.readFileSync(file, 'utf8')) } catch {} }
+  const empties = name === 'write' ? content === '' && there(file) : old && now === '' && holds() === bare(old)
+  if (empties && ERASE.test(ask) && ask.toLowerCase().includes(path.basename(file).toLowerCase())) return `That would leave an empty file, and the request wants it deleted. Nothing was changed. Use pwsh: Remove-Item -LiteralPath "${path.basename(file)}"`
+  if (name !== 'edit' || typeof old !== 'string') return ''
+  if (!old) return 'edit changes a part of a text, and old_string names that part. It is empty, so nothing was changed. To delete a file use pwsh: Remove-Item -LiteralPath "PATH". To add something, name a line that is there and repeat it with the new text.'
+  const f = require('./file-feedback.cjs')
+  if (!there(file)) return f.noFile(file, old) || ''
+  if (office) return ''
+  try {
+    const flat = (s) => s.replace(/\r\n/g, '\n'), text = fs.statSync(file).size > 2e6 ? '\0' : flat(fs.readFileSync(file, 'utf8'))
+    // Text in other letters is explained by the tool itself.
+    return /[\0\ufffd]/.test(text) || text.includes(flat(old)) ? '' : `old_string was not found in "${path.basename(file)}". Nothing was changed.` + f.missed(file, old)
+  } catch { return '' }
+}
+// Who hears no tries another way, and a small script can empty the file that was not to be deleted. So after a no, Auto asks
+// for everything until the person writes again. A question that was never followed by its step was answered with no.
+const open = new Map()
+function declined(session) {
+  const was = open.get(session?.id)
+  return !!was?.steps.size && was.ask === (require('./wish.cjs').load(session.id).ask || '')
+}
+function asking(exec) {
+  const id = exec.agent.session?.id, ask = require('./wish.cjs').load(id).ask || '', was = open.get(id)
+  if (was?.ask === ask) return void was.steps.add(exec)
+  if (open.size > 200) open.clear()
+  open.set(id, { ask, steps: new Set([exec]) })
+}
 function gate(ctx, exec, base) {
   if (!process.env.FINALCOMMAND_KEY || base.kind !== 'allow' || !exec.agent) return base
   // Small models try to make a folder by writing an empty file. The real files then land on it and are lost.
@@ -115,7 +186,11 @@ function gate(ctx, exec, base) {
   // These files are packed. The text tools cannot change them, so nobody has to be asked for it.
   const packed = !office && ['edit', 'write'].includes(exec.name) && /\.(xlsx|xlsm|docx|pptx|pdf)$/i.exec(String(exec.arguments?.file_path ?? ''))
   if (packed) return { kind: 'deny', reason: `${exec.name} works on plain text, not on .${packed[1].toLowerCase()} files. Nothing was changed. ${PACKED[packed[1].toLowerCase().replace('xlsm', 'xlsx')]}` }
-  const full = level(ctx, exec.agent.session) === 'full'
+  const vain = ['edit', 'write'].includes(exec.name) && exec.host === undefined && futile(exec.name, target(exec), exec.arguments || {}, office, String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''))
+  if (vain) return { kind: 'deny', reason: vain }
+  const bad = unfit(exec)
+  if (bad) return { kind: 'deny', reason: bad }
+  const access = level(ctx, exec.agent.session), full = access === 'full'
   // In Ask the app asks before every change. The same question from the model would mean two answers for one step.
   const said = exec.name === 'ask_user_question' && require('./wish.cjs').answered(exec.arguments?.questions, require('./wish.cjs').load(exec.agent.session?.id))
   if (said) return { kind: 'deny', reason: `${ANSWERED}: "${said}". That stands in the request, so nobody was asked again. Go on with it now and do not ask this a second time: make the file.` }
@@ -123,31 +198,55 @@ function gate(ctx, exec, base) {
   if (own) return { kind: 'deny', reason: `${NEEDLESS}. ${own} Go on now without asking again.` }
   // With full access the person has said yes to the steps of the request once and for all.
   if (full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${NEEDLESS}. The person gave full access. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
-  if (!full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${OWN_QUESTION} before anything is changed, deleted or sent. So this question was not shown, and nobody has said no. Do not ask it again. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
+  if (!full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${OWN_QUESTION} before anything ${access === 'auto' ? 'risky happens' : 'is changed, deleted or sent'}. So this question was not shown, and nobody has said no. Do not ask it again. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
   const guard = require('./protected.cjs'), stop = guard.refuse(exec.name, exec.arguments, guard.load(exec.agent.session?.id), folderOf(exec))
   if (stop) return { kind: 'deny', reason: stop }
   if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })
   if (full || !needsReview(exec)) return base
   // Looking at the open project and calculating changes nothing, so nobody is asked for it.
-  const calm = require('./harmless.cjs'), a = exec.arguments || {}
-  if (exec.host === undefined && (exec.name === 'run_python' ? !a.change && calm.script(a, folderOf(exec)) : calm.quiet(exec.name, a, folderOf(exec)))) {
+  const calm = require('./harmless.cjs'), a = exec.arguments || {}, folder = folderOf(exec)
+  const code = exec.host === undefined && exec.name === 'run_python' && !a.change ? calm.kind(a, folder) : ''
+  if (exec.host === undefined && (code ? code === 'harmless' : calm.quiet(exec.name, a, folder))) {
     calm.silent.add(exec)
     return base
   }
-  const [title, detail] = describe(exec)
+  if (access === 'auto' && exec.host === undefined && !declined(exec.agent.session) && (code ? require('./auto-mode.cjs').scripts.on && code === 'writes' && !calm.stopped.delete(chatOf(exec, ctx)) : require('./auto-mode.cjs').fine(exec.name, a, folder, exec.agent.session?.id))) {
+    if (code) calm.writing.add(exec)
+    if (commands.has(exec.name)) decisions.set(exec, { full, accepted: false })
+    return base
+  }
+  const [title, what] = describe(exec, ctx), detail = what + (!office && there(output(exec)) ? '\nThis replaces the file that is there now.' : '')
   // A yes counts for the whole command, so only for one that was shown whole.
   if (commands.has(exec.name) && String(a.command ?? '').length <= 4000) decisions.set(exec, { full, accepted: false })
+  if (access === 'auto') asking(exec)
   return { kind: 'ask', reason: detail ? title + '\n' + detail : title }
 }
 // The engine calls this after approval, immediately before the tool runs. The undo copy
 // is taken here so that a declined change is never recorded as something to undo.
 const originals = new WeakMap(), started = new WeakMap()
 const startOf = (exec) => started.get(exec)
+// These only wait for the person, who may well work in the project meanwhile.
+const waits = new Set(['ask_user_question', 'exit_plan_mode'])
+// What a helper changes belongs to the chat that sent it, because only that one is open in the window.
+function chatOf(exec, ctx) {
+  let session = exec.agent?.session, id = session?.id || 'default'
+  for (let i = 0; i < 9 && session?.header?.origin === 'subagent' && session.header.parentSession; i++) {
+    id = session.header.parentSession
+    session = ctx?.get?.('agents')?.get(id)?.session
+  }
+  return id
+}
 function allow(exec) {
   const grant = decisions.get(exec)
   if (grant) grant.accepted = true
-  started.set(exec, Date.now())
-  if (exec.name !== 'write' && exec.name !== 'edit') return
+  open.get(exec.agent?.session?.id)?.steps.delete(exec)
+  if (exec.name !== 'write' && exec.name !== 'edit') {
+    const calm = require('./harmless.cjs'), a = exec.arguments || {}, cwd = exec.agent?.session?.header?.cwd || ''
+    if (!exec.agent || waits.has(exec.name) || calm.silent.has(exec) || calm.quiet(exec.name, a, cwd)) return
+    const folder = folderOf(exec)
+    return void started.set(exec, require('./changes.cjs').begin(folder, commands.has(exec.name) ? a.command : '', a.workdir ? path.resolve(folder, a.workdir) : folder))
+  }
+  if (exec.agent) started.set(exec, { from: Date.now() })
   const file = target(exec)
   const original = file && require('./local-tools.cjs').captureOriginal(exec.name, file)
   if (original) originals.set(exec, original)
@@ -172,13 +271,15 @@ function filePolicy(exec, standing) {
   // Only for the change or the command that was shown. Everything else keeps its own policy.
   return { ...standing, mode: 'danger-full-access' }
 }
-function hint(messages, full) {
+function hint(messages, access) {
   if (messages[0]?.role !== 'system') return
   messages[0].content +=
     '\nFinalCommand file access: ' +
-    (full
+    (access === 'full'
       ? 'Full access. Use ordinary file tools for local paths on any drive without asking for file permission.'
-      : 'Ask. Reading in the project, calculations and web searches run at once. The user is asked before a file changes, a command or script does more than look, something is sent, or a place outside the project is read. Call the normal tool to request it. Never retry a declined action.') +
+      : access === 'auto'
+        ? 'Auto. Reading, calculations, web searches and changes to files of the project run at once, and undo brings the files back. The user is asked before something is deleted, sent or installed, before other programs or a script that changes files run, and before a place outside the project is read or changed. Change files with edit, write or doc_analytics rather than with a script or pwsh. Call the normal tool to request the rest. Never retry a declined action.'
+        : 'Ask. Reading in the project, calculations and web searches run at once. The user is asked before a file changes, a command or script does more than look, something is sent, or a place outside the project is read. Call the normal tool to request it. Never retry a declined action.') +
     ' The active project is the default for relative paths. It does not limit ordinary absolute file reads. Windows access controls still apply. Never invent folders or claim a path is blocked without trying the file tool. If the location is unclear, ask for an exact path or an attachment. Prefer file tools over shell commands.'
 }
 
@@ -246,11 +347,8 @@ function focus(body, turn, frame, roomy) {
     )
   )
     return
-  const names = change
-    ? ['read', 'write', 'edit', 'glob', 'grep']
-    : directory
-      ? ['glob', 'grep', 'read']
-      : ['read', 'grep']
+  // What makes an Excel file, compares sizes or adds up stays, and so does the way to the other tools.
+  const names = [...(change ? ['read', 'write', 'edit', 'glob', 'grep', 'pwsh'] : directory ? ['glob', 'grep', 'read', 'pwsh'] : ['read', 'grep']), 'run_python', 'doc_analytics', 'more_tools']
   const first = directory ? 'glob' : change ? 'write' : 'read'
   const tools = body.tools.filter((t) => names.includes(t.function?.name))
   if (!tools.some((t) => t.function.name === first)) return
@@ -265,6 +363,9 @@ function focus(body, turn, frame, roomy) {
       .filter((m) => m.role !== 'user' || !/^(?:\s*<system-reminder>)/i.test(value(m))),
   ]
   const calls = active.flatMap((m) => m.tool_calls || [])
+  // "Open config.json and turn on dark mode": the file is open, and the rest of the request can need any tool.
+  if (named && !change && calls.length && /,|\b(?:and|then)\b/i.test(q)) return
+  if (calls.some((c) => c.function?.name === 'more_tools')) return
   const done =
     !change &&
     !directory &&
@@ -406,4 +507,4 @@ function verifyExport(body, turn, frame, folder) {
 }
 module.exports = {
   confirms, OWN_QUESTION, ANSWERED, NEEDLESS,
-  startOf, verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal }
+  startOf, chatOf, verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal }

@@ -177,7 +177,8 @@ function still(ask, folder, turn, said) {
   const told = (f) => String(said || '').split(/(?<=[.!?])\s+|\n+/).some((s) => s.toLowerCase().includes(path.basename(f).toLowerCase()) && /\b(?:not|no|never|missing|without|unable|fail\w*|skipped|open)\b|n['’]t\b/i.test(s))
   if (said) for (const f of absent(whole, folder, turn.at)) if (!told(f)) out.push(`${f} does not exist`)
   if (said) for (const k of require('./wanted-kind.cjs').missing(whole, folder, turn.at, said)) if (!/\b(?:not|no|unable|fail\w*)\b|n['’]t\b/i.test(said)) out.push(`${k.name.replace(/^an? /, 'The ')} was not made`)
-  return out.length ? `\n\n> **Checked by the app, still open:** ${out.slice(0, 6).join('. ')}${out.length > 6 ? `. And ${out.length - 6} more files` : ''}.` : ''
+  // The first sentence says what is wrong. The rest tells the model how to repair it.
+  return out.length ? `\n\n> **Checked by the app, still open:** ${out.slice(0, 6).map((s) => s.split(', and ').map((x) => x.split(/\.\s+(?=[A-Z])/)[0]).join(', and ')).join('. ')}${out.length > 6 ? `. And ${out.length - 6} more files` : ''}.` : ''
 }
 // Files this job made that still have a fault, also when the request never named them.
 function faulty(turn, folder) {
@@ -352,16 +353,20 @@ function question(messages, folder, turn, said = '') {
 // for after its older steps became notes. Then the chat itself has to go on, with everything it knows.
 const MORE = 12
 // File content in an answer that no tool ever showed. The model has written what such a file usually holds.
-function invented(said, messages, turn) {
-  if (!said || !turn?.ids?.size) return false
-  const flat = (s) => s.replace(/\\r?\\?n|\\"|["'`\s\\]+/g, ' ')
+const RULES = /\b(?:(?:write|suggest|create|draft|propose|build|generate|make|design)|(?:give me|need|into)(?=\s+an?\s))(?:\s+(?!(?:list|table|copy|overview|report|summary|chart|script|of|from|in|about|on|for|and|or|to|with|that|which)\b)[\w-]+){0,5}\s+(?:(?:rules?|quer(?:y|ies)|templates?|signatures?|detections?)\b(?!\s+(?:overview|list|table|report|summary))|alerts?(?=\s+(?:for|that|when|if|on)\b|\W*$))/i
+function invented(said, messages, turn, ask = '') {
+  // A rule that was asked for is new by nature.
+  if (!said || !turn?.ids?.size || RULES.test(ask)) return false
+  const { refang } = require('./claims.cjs'), flat = (s) => intel.flat(refang(s))
   let known
   for (const [, kind, body] of said.matchAll(/```([\w-]*)[^\n]*\n([\s\S]*?)```/g)) {
     if (!/^(?:|csv|tsv|json|txt|text|xml|ya?ml|ini|log)$/i.test(kind)) continue
-    const rows = body.split('\n').map((r) => flat(r).trim()).filter((r) => r.length >= 6 && /[,:|\t=\d]/.test(r))
-    if (rows.length < 2) continue
+    const lines = body.split('\n').map((r) => [flat(r).trim(), r]).filter(([r]) => r.length >= 6 && /[,:|\t=\d]/.test(r))
+    if (lines.length < 2) continue
     known ??= flat(messages.map((m) => text(m) + ' ' + (m.tool_calls || []).map((c) => c.function?.arguments).join(' ')).join('\n'))
-    if (rows.filter((r) => known.includes(r)).length < rows.length / 2) return true
+    // An address written as evil[.]example is a list for people, so only the address has to be known.
+    const shown = ([r, raw]) => known.includes(r) || (refang(raw) !== raw && !!r.match(/[\w-]+(?:\.[\w-]+)+/g)?.every((x) => known.includes(x)))
+    if (lines.filter(shown).length < lines.length / 2) return true
   }
   return false
 }
@@ -369,6 +374,8 @@ function invented(said, messages, turn) {
 const HOLD = /\b(?:(?:do not|don['’]?t|dont|never|without|but not|not) (?:yet |actually |really )?(?:send|submit|book|order|buy|pay|confirm|finish|press|click|post|publish|hand|place|save|sending|submitting|booking|ordering|buying|paying|confirming|finishing|pressing|clicking|posting|saving)\w*|before (?:you )?(?:send|submit|book|order|pay|confirm|press|click|post)\w*|(?:just|only) fill|let me (?:check|look|see|review|send|submit|press)|i(?:'ll| will| want to) (?:send|submit|press|check|review) (?:it )?)\b/i
 // A request that starts by telling to change something.
 const ORDER = /^(?:(?:hey|hi|ok(?:ay)?|so|please|pls|can you|could you|would you|i (?:want|need) (?:you )?to|i['’]?d like (?:you )?to|go (?:to|on) \S+ and|on \S+,?|just|now|then)[,:]?\s+)*(?:stop|turn (?:on|off)|switch (?:on|off)|disable|enable|activate|deactivate|unsubscribe|subscribe|delete|remove|cancel|change|update|set|put|add|book|reserve|hold|request|order|sign (?:me |us )?up|register|submit|send|post|save|rename|move|mark|tick|untick|vote|follow|unfollow|apply|fill|reply|assign|archive|close|approve|reject|upgrade|downgrade|clear|reset|make)\b/i
+// "Make a list of ...", "save it to a csv", "order of the talks": such words ask to read the page and not to change it.
+const READS = /\b(?:summar\w*|overview|compar\w*|order of|post office|make (?:me )?(?:an? )?(?:\w+ ){0,2}(?:list|table|chart|report|note|csv|pdf|quiz|graph|bullet)s?\b(?! (?:reserv|book|for))|make sense|main points|(?:send|update) me|follow (?:this|the|that|my) (?:link|url)|book recommend|add (?:it |them |these |those )?up|order (?:the|these|them) .* by|(?:in|into|to|as) (?:an? )?(?:\w+ )?(?:table|file|csv|excel|pdf|document|spreadsheet)\b)/i
 // True when web_browser was used, and only to look.
 function uses0(messages) {
   const all = messages.flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === 'web_browser')
@@ -429,7 +436,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     const reply = await engine.json('/v1/chat/completions', request, signal)
     return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
   }
-  if (!turn.toldInvented && invented(said, body.messages, turn)) {
+  if (!turn.toldInvented && invented(said, body.messages, turn, typed(ask))) {
     turn.toldInvented = true
     const request = {
       ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 1024, 1024),
@@ -455,7 +462,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   }
   // "Stop these emails", and the page was only opened: whatever the answer says, nothing has changed yet.
   const only = uses0(body.messages.slice(start))
-  if (only && ORDER.test(ask) && !HOLD.test(ask) && !turn.toldIdle && !/\?\s*$|\b(?:can(?:no|['’]?)t|could not|couldn['’]?t|unable|sign in|log in|password|not possible|no such|does not exist|there is no|already)\b/i.test(String(said || '').trim())) {
+  if (only && ORDER.test(ask) && !READS.test(ask.replace(/https?:\S+/g, ' ')) && !HOLD.test(ask) && !turn.toldIdle && !/\?\s*$|\b(?:can(?:no|['’]?)t|could not|couldn['’]?t|unable|sign in|log in|password|not possible|no such|does not exist|there is no|already)\b/i.test(String(said || '').trim())) {
     turn.toldIdle = true
     const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 512, 512), messages: [...sent.messages, { role: 'user', content: '<system-reminder>The page was only read so far. Nothing on it was clicked, filled in or saved, so the request is not done. Do it now with web_browser, up to the button that saves or sends it.</system-reminder>' }] }
     delete request.stream_options

@@ -38,6 +38,14 @@ const run = async () => {
     (await tools.inspect(folder, 'inspect_table', 'file.csv')).sample_including_header[2][0] === 'QA-407',
     'CSV and Excel agree about the missing owner',
   )
+  fs.writeFileSync(file('europe.csv'), Buffer.from('Artikel;Preis;Menge\r\nSchl\u00e4uche;12,50;3\r\nLampe;39,99;\r\n', 'latin1'))
+  const europe = await tools.inspect(folder, 'inspect_table', 'europe.csv')
+  check(
+    europe.missing_by_column?.join() === '0,0,1' && europe.sample_including_header[1].join('|') === 'Schl\u00e4uche|12,50|3',
+    'A csv of a European Excel keeps its columns, letters and gaps',
+  )
+  fs.writeFileSync(file('unicode.csv'), Buffer.from('\ufeffArtikel;Preis\r\nSchl\u00e4uche;12,50\r\n', 'utf16le'))
+  check((await tools.inspect(folder, 'inspect_table', 'unicode.csv')).sample_including_header[1].join('|') === 'Schl\u00e4uche|12,50', 'A csv saved as Unicode text is read as well')
   fs.writeFileSync(
     file('literal.xlsx'),
     await make('xlsx', { body: '| ID | Value |\n| --- | --- |\n| 0031 | =1+2 |' }),
@@ -325,6 +333,18 @@ const run = async () => {
     ),
     'Long distinct notes continue',
   )
+  const chorus = 'We sail tonight, we sail so far,\nWith one small lamp and one bright star.\nOh hold the line and hold it tight,\nThe sea is ours, we sail tonight.\nWe sail, we sail, we sail tonight. Oh!\n\n'
+  const verse = (s) => 'The harbor sleeps, ' + s + ' is gone. My mother waved and wrote a line.\n\n'
+  const song = verse('the gull') + chorus + verse('the wind') + chorus + chorus + verse('the moon') + chorus
+  check(!Array.from(song).some((_, i) => replies.repeating(song.slice(0, i + 1))), 'A song keeps its chorus, also twice in a row')
+  const long = Array.from({ length: 30 }, (_, i) => 'Sentence number ' + i + ' of the same long answer stands here. ').join('')
+  check(replies.repeating(long + long) && !replies.repeating(long + 'And now something else. ' + long), 'A long answer that starts over at once is stopped')
+  const plan = (days) => Array.from({ length: days }, (_, i) => 'Day ' + (i + 1) + '\nWarm up for five minutes, then walk to the park and back at an easy pace. Stretch your legs, drink a glass of water, and write down how you felt today before you go to bed.\n\n').join('')
+  check(!replies.repeating(plan(7)) && replies.repeating(plan(20)), 'A week of equal days arrives whole, and an endless count is stopped')
+  const whole = Array.from({ length: 80 }, (_, i) => 'Sentence number ' + i + ' of the same long answer stands here. ').join('')
+  let printed = ''
+  for await (const x of replies.protect((async function* () { for (const s of whole.repeat(3).match(/[^]{1,16}/g)) yield 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: s } }] }) + '\n\n' })(), () => {})) printed += x
+  check(whole.length > 4000 && /stopped this reply/.test(printed), 'An answer of several pages that starts over is stopped')
   check(
     !replies.enabled([{ role: 'user', content: 'Repeat the exact text ten times.' }]),
     'Literal transcription bypasses loop detection',

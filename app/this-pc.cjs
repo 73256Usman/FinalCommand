@@ -15,7 +15,10 @@ cpu=$c[0].Name;cores=($c|Measure-Object NumberOfCores -Sum).Sum;threads=($c|Meas
 gpus=@(Get-CimInstance Win32_VideoController|%{@{name=$_.Name;driver=$_.DriverVersion;w=$_.CurrentHorizontalResolution;h=$_.CurrentVerticalResolution;hz=$_.CurrentRefreshRate}});
 drives=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2 or DriveType=3'|%{@{id=$_.DeviceID;label=$_.VolumeName;size=$_.Size;free=$_.FreeSpace;kind=$_.DriveType}});
 battery=@(Get-CimInstance Win32_Battery|%{@{left=$_.EstimatedChargeRemaining;status=$_.BatteryStatus;minutes=$_.EstimatedRunTime}})}|ConvertTo-Json -Depth 4 -Compress`,
-  running: `@{all=@(Get-Process|Group-Object ProcessName|%{@{n=$_.Name;c=$_.Count;m=($_.Group|Measure-Object WorkingSet64 -Sum).Sum;t=[int](($_.Group|Measure-Object CPU -Sum).Sum);w=@($_.Group|?{$_.MainWindowTitle}).Count;d=($_.Group|?{$_.Description}|Select-Object -First 1).Description}});
+  // Get-Process opens every program for its time and its description. With several hundred running that took longer than the 20 seconds below.
+  running: `$t=@{};Get-Process|?{$_.MainWindowTitle}|%{$t[$_.ProcessName]+=1};
+@{all=@(Get-CimInstance Win32_Process -Filter 'ProcessId<>0' -Property Name,WorkingSetSize,KernelModeTime,UserModeTime,ExecutablePath|Group-Object Name|%{$n=$_.Name -replace '\\.exe$';$f=($_.Group|?{$_.ExecutablePath}|Select-Object -First 1).ExecutablePath;
+@{n=$n;c=$_.Count;m=($_.Group|Measure-Object WorkingSetSize -Sum).Sum;t=[int](($_.Group|%{$_.KernelModeTime+$_.UserModeTime}|Measure-Object -Sum).Sum/1e7);w=[int]$t[$n];d="$(if($f){[Diagnostics.FileVersionInfo]::GetVersionInfo($f).FileDescription})"}});
 services=@(Get-Service|%{@{n=$_.Name;d=$_.DisplayName;s="$($_.Status)"}})}|ConvertTo-Json -Depth 4 -Compress`,
   installed: `@{programs=@(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'|?{$_.DisplayName -and -not $_.SystemComponent -and -not $_.ParentKeyName}|%{@{n=$_.DisplayName;v="$($_.DisplayVersion)"}});
 store=@(Get-AppxPackage|?{-not $_.IsFramework -and $_.SignatureKind -eq 'Store'}|%{@{n=$_.Name;v="$($_.Version)"}})}|ConvertTo-Json -Depth 4 -Compress`,

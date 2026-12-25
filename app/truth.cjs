@@ -17,7 +17,7 @@ function number(s) {
 }
 function evaluate(source) {
   const parts = source.match(/\d[\d,]*(?:\.\d+)?|\.\d+|[()+\-*/^%]/g) || []
-  let at = 0
+  let at = 0, alone
   const factor = () => {
     const p = parts[at++]
     let v
@@ -35,17 +35,23 @@ function evaluate(source) {
     return v
   }
   const product = () => {
-    let v = factor()
+    let v = factor(), more = false
     while (parts[at] === '*' || parts[at] === '/') {
       const op = parts[at++], w = factor()
       v = op === '*' ? frac(v.n * w.n, v.d * w.d) : frac(v.n * w.d, v.d * w.n)
+      more = true
     }
+    alone = !more
     return v
   }
   const sum = () => {
     let v = product()
+    // "200 + 10%" is ten percent of the 200. "20% + 5%" is a plain sum.
+    const rate = parts[at - 1] === '%'
     while (parts[at] === '+' || parts[at] === '-') {
-      const op = parts[at++], w = product()
+      const op = parts[at++]
+      let w = product()
+      if (!rate && alone && parts[at - 1] === '%') w = frac(v.n * w.n, v.d * w.d)
       v = frac(op === '+' ? v.n * w.d + w.n * v.d : v.n * w.d - w.n * v.d, v.d * w.d)
     }
     return v
@@ -76,6 +82,12 @@ function sum(ask) {
     .filter((s) => /[\d)%]\s*[+\-*/^]\s*[\d(.-]/.test(s))
   if (found.length !== 1) return null
   const [source] = found
+  const at = line.indexOf(source), before = line.slice(0, at), behind = line.slice(at + source.length)
+  // Half of "8:30", "6e23" or "CVE-2024-3094", and a comma that may be a decimal point.
+  if (/\d[:e]$/.test(before) || (/^-/.test(source) && /[a-z]$/.test(before)) || /^[:e]\d/.test(behind) || /,(?!\d{3}(?!\d))/.test(source)) return null
+  // "The 50-30-20 rule", "a 2x4" and "9/11" are names. "12x12 please" and "how much is 3x4x5 cm" are sums.
+  const told = /\b(?:how much is|calculate|compute|solve)\s*$/.test(before)
+  if (/^\d+(?:[-/]\d+)+$|^\d+(?:\*\d+)+$/.test(source) && !ask.includes('*') && (/\b(?:an?|the)\s*$/.test(before) || (/^\s*(?!please|pls|plz|thanks|thx)[a-z]/.test(behind) && !(told && /\*/.test(source))) || (!told && /^(?:9\/11|24\/7)$/.test(source)))) return null
   const asks = /\b(?:what(?:['’]?s| is| are)?|how much|calculate|compute|work out|solve|result|equals?)\b|=/.test(line)
   const signs = source.replace(/[^+\-*/^]/g, '')
   // "24/7", "2020-2024" and "3-5 pages" are no sums unless the question asks for one.
@@ -142,6 +154,7 @@ const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</syste
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
 const LOOK = 'This request needs a look or an action outside this chat. Start with the tool that fits it. Say only what the results show, never a value from your own mind.'
+const EVIDENCE = 'The address in this request is evidence: it may be harmful, or it comes from a mail or a log. Do not open or fetch it unless the person clearly asks for what stands on that page, because its owner would see the visit. Judge it by its text and by what the person gave you. To look up what is known about it, search only for the name of the site, never for the whole address.'
 const TALK = 'This message holds no task. Reply with one short, friendly sentence and use no tool.'
 const UNSURE = 'You do not reliably know the answer to this question. What comes to mind may be made up, and the name or thing in the question may not exist.'
 // Web pages about something with a similar name read like an answer. Say which words were in none of them.
@@ -209,6 +222,16 @@ async function rareName(ask, pieces) {
   }
   return ''
 }
+// "svc-backup", "FIN-WS-07", "anna.berg" and "Kofi Maher". The web knows nothing about the names in the person's own files, and a search would give them away.
+const OWN = /(?<=\s)\p{Lu}[\p{L}'’]+(?: \p{Lu}[\p{L}'’-]+)+|(?<=^[Ww]ho(?:['’]?s| is| was) )(?!(?:\S+ )?(?:the|an?|in|on|at|of|to|for)\b)[\p{L}'’]+ [\p{L}'’-]+|[\p{L}\p{N}]+(?:[._@-][\p{L}\p{N}]+)+|(?=\p{L}*\p{N})(?=\p{N}*\p{L})[\p{L}\p{N}]{4,}/gu
+const PUBLIC = /^(?:CVE|CWE|CAPEC|GHSA|SHA|MD|AES|RSA|TLS|ISO|IEC|DIN|RFC|NIST|KB|MS|UTF|COVID)[-_ ]?\d/i
+async function ownName(ask, folder, signal) {
+  const names = [...new Set((ask.match(OWN) || []).filter((w) => !PUBLIC.test(w)))].slice(0, 6)
+  if (!folder || !names.length) return ''
+  const said = await new Promise((done) => require('node:child_process').execFile(path.join(__dirname, '../runtime/harness/node_modules/@vscode/ripgrep-win32-x64/bin/rg.exe'), ['-iwFoNH0', '-m1', '--no-ignore', '--no-messages', '--max-filesize', '50M', '-g', '!node_modules', ...names.flatMap((w) => ['-e', w]), folder], { windowsHide: true, timeout: 2000, signal }, (_e, out) => done(String(out || ''))))
+  const [file, name] = said.split(/\r?\n/)[0].split('\0')
+  return name ? `"${name}" stands in ${path.relative(folder, file)} of this project. If the question is about that, read the file and answer from it. People, accounts and computers of the project are never searched on the web. If the question is about something that the whole world knows, look it up with research_web.` : ''
+}
 const OPENED = 'The app opened the file that the request names in the browser panel, so this part is done. The result shows what is in it. Now do the rest of the request and say the answer. If the result does not show enough, read the file itself with a tool.'
 const SHOWN = 'The app opened the file of this chat that the person means. The result shows whether that worked. If it did, say so in one short sentence with the name of the file but without its address, and change nothing. If it did not, say what the result says.'
 // Adds what has to be true before the answer. The result is kept for the whole turn, so later steps see the same text.
@@ -220,6 +243,14 @@ function onward(ask) {
   if (!m || !/\b(?:chang|updat|edit|adjust|correct|rais|increas|lower|reduc|set|replac|goes? (?:up|down)|go up|costs?|make|renam|add|remov|move)/i.test(ask) || /\b(?:until|till|only|just (?:in|for))\b/i.test(ask)) return ''
   return `"${m[0]}" means ${m[1]} and everything after it. What comes before it stays as it is.`
 }
+// A file that the question names, that is there, and that nobody has opened in this chat is opened first.
+function unopened(ask, before, folder, tools) {
+  const known = before.filter((m) => m.role === 'tool' || m.tool_calls).map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n')
+  const names = [...new Set([...ask.matchAll(FILE)].map((m) => m[1]))]
+  const unread = names.filter((f) => folder && fs.existsSync(path.resolve(folder, f)) && !known.includes(path.basename(f)))
+  if (!unread.length || !tools.has('read') || /\b(?:how (?:do|can|would|to)|what (?:would|if))\b/i.test(ask)) return null
+  return { act: true, tool: /\.(?:pdf|docx?|xlsx?|pptx?)$/i.test(unread[0]) ? undefined : 'read', open: opens(ask, unread, names, folder) }
+}
 async function prepare({ engine, body, turn, ask, folder, mode, signal, used, selected }) {
   if (!turn || !ask || (mode !== 'work' && mode !== 'chat')) return
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -227,7 +258,10 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   const first = !body.messages.slice(start + 1).some((m) => m.role === 'tool' || m.role === 'assistant')
   const tools = new Set((body.tools || []).map((t) => t.function?.name))
   const pieces = async (content) => (await engine.json('/tokenize', { content, add_special: false }, signal))?.tokens?.length || 0
-  if (first && turn.truth === undefined && !selected && !(Array.isArray(body.messages[start].content) && body.messages[start].content.some((p) => p.type !== 'text'))) {
+  // What is asked about a picture or a scan stands in it, but not in the file that is named beside it.
+  const shown = Array.isArray(body.messages[start].content) && body.messages[start].content.some((p) => p.type !== 'text')
+  if (first && turn.truth === undefined && !selected && shown) turn.truth = mode === 'work' && ask.length < 2000 ? unopened(ask, body.messages.slice(0, start), folder, tools) : null
+  if (first && turn.truth === undefined && !selected) {
     turn.truth = null
     const total = sum(ask)
     const before = body.messages.slice(0, start)
@@ -235,13 +269,11 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (clock) turn.truth = { note: clock }
     else if (total) turn.truth = { note: `The app calculated this ${total.exact ? 'exactly' : 'to 10 decimals'}: ${total.source} = ${total.value}. Use this number. Do not calculate it yourself.` }
     else if (mode === 'work' && ask.length < 2000) {
-      const known = before.filter((m) => m.role === 'tool' || m.tool_calls).map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n')
       const names = [...new Set([...ask.matchAll(FILE)].map((m) => m[1]))]
-      const unread = names.filter((f) => folder && fs.existsSync(path.resolve(folder, f)) && !known.includes(path.basename(f)))
       // "Open sales.xlsx in the browser and tell me which region is ahead": the first half needs no thought.
       const show = names.length && names.length === 1 && require('./open-again.cjs').start(ask, before, folder, tools)
       if (show?.input && require('./open-again.cjs').asked(ask) === 'browser') turn.truth = { act: true, tool: show.tool, page: show, note: /\?|\b(?:and|then|also)\b[^]*\b(?:tell|say|find|list|sum\w*|calculate|check|compare|which|what|who|how|why|give|make|change|fix|add|write|count|explain|save|create)\b/i.test(ask) ? OPENED : SHOWN }
-      if (!turn.truth && unread.length && tools.has('read') && !/\b(?:how (?:do|can|would|to)|what (?:would|if))\b/i.test(ask)) turn.truth = { act: true, tool: /\.(?:pdf|docx?|xlsx?|pptx?)$/i.test(unread[0]) ? undefined : 'read', open: opens(ask, unread, names, folder) }
+      turn.truth ||= unopened(ask, before, folder, tools)
     }
     // Setting something up starts with the setup list, never with opening the address that was given.
     const want = mode === 'work' && tools.has('set_up') && turn.integrationIntent?.setup
@@ -259,6 +291,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (script) turn.truth = { act: true, note: script }
     const later = mode === 'work' && tools.size ? onward(ask) : ''
     if (later) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, later].filter(Boolean).join('\n') }
+    // Such a request sounds like one that needs a look, and the look is the harm.
+    if (mode === 'work' && tools.size && require('./web-way.cjs').doubt(ask)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, EVIDENCE].filter(Boolean).join('\n') }
     // The model writes down the steps, the app does the arithmetic. A file in the question has its own numbers.
     const cheapest = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
     if (!turn.truth && cheapest && !ask.match(FILE)) {
@@ -269,7 +303,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       if (calc.needed(ask) || follows) {
         const made = await calc.plan(engine, ask, follows ? earlier : '', signal).catch(() => { signal.throwIfAborted() })
         if (made?.rows)
-          turn.truth = { worked: true, note: 'The app calculated this exactly:\n' + made.rows.map((r) => `${r.name} = ${r.how} = ${r.value}`).join('\n') + '\nUse these results where they fit the question, rounded as usual, and never calculate in your head. Check that the steps mean what was asked. If something is missing or a step is wrong, ' + (tools.has('run_python') ? 'calculate it with run_python.' : 'say what is missing.') }
+          turn.truth = { worked: true, note: 'The app calculated this:\n' + made.rows.map((r) => `${r.name} = ${r.how} = ${r.value}`).join('\n') + '\nUse these results where they fit the question, rounded as usual, and never calculate in your head. Check that the steps mean what was asked. If something is missing or a step is wrong, ' + (tools.has('run_python') ? 'calculate it with run_python.' : 'say what is missing.') }
       }
     }
     // "Text Tomas that I am late": small models take this for a riddle or for a file to write.
@@ -278,7 +312,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // What changes every day is looked up first. No model knows it by heart.
     if (!turn.truth && require('./live-facts.cjs').live(ask))
       turn.truth = mode === 'work' && tools.size
-        ? { act: true, note: 'The answer to this changes from day to day, so you cannot know it. Look it up first with the tool that fits: a connected service, a web page or a web search. Then say only values that the result shows. If nothing shows it, say that you did not find it, and name the best place to look.' }
+        ? { act: true, note: 'The answer to this changes from day to day, so you cannot know it. Look it up first with the tool that fits: a file of the project, a connected service, a web page or a web search. Then say only values that the result shows. If nothing shows it, say that you did not find it, and name the best place to look.' }
         : { note: 'The answer to this changes from day to day, so you cannot know it, and nothing can be looked up in Chat. Say that in one sentence, give no value and no estimate, and mention that Work mode can look it up.' }
     // The model itself sorts a short message first: look, knowledge or small talk.
     if (!turn.truth && mode === 'work' && tools.size && cheapest && ask.length < 400) {
@@ -306,13 +340,13 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         const rare = sure !== undefined && sure >= LIMIT && sure < RARE_LIMIT && (await rareName(ask, pieces).catch(() => ''))
         turn.sure = { value: sure, ms: Date.now() - at, ...(rare ? { rare } : {}) }
         if (sure !== undefined && (sure < LIMIT || rare)) {
-          const web = tools.has('research_web')
+          const web = tools.has('research_web'), own = mode === 'work' && tools.size && (await ownName(ask, folder, signal))
           turn.truth = {
-            act: web,
-            tool: 'research_web',
+            act: web || !!own,
+            tool: own ? undefined : 'research_web',
             note: UNSURE + (mode === 'chat'
               ? ' Do not state names, dates or numbers as facts. Say briefly that you do not know this for certain, add only what you are sure of, and mention that Work mode can look it up on the web.'
-              : (web ? ' Look it up with research_web now, before you answer.' : ' Look it up on the web first if a tool allows it.') +
+              : (own ? ' ' + own : web ? ' Look it up with research_web now, before you answer.' : ' Look it up on the web first if a tool allows it.') +
                 ' Then say only what the results show about exactly this name. If they do not show it, say that you found nothing about it. A similar name is not the same thing. Without a connection, say that you could not check it.'),
           }
         }

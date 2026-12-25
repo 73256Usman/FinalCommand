@@ -5,10 +5,10 @@
 const fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
-  { spawn } = require('node:child_process')
+  { spawn, spawnSync } = require('node:child_process')
 const root = path.resolve(__dirname, '..')
 const suites =
-  'SocCaseChecks TrailChecks ReportedChecks OfficeEditChecks SameInstallChecks EarlyChecks MadeUpChecks InstallerChecks UpdateChecks ChangesChecks ProblemChecks FirstDayChecks ThisPcChecks OldValueChecks ModelStoreChecks CompleteChecks AreaChecks ScriptChangeChecks SilentSlipChecks PatienceChecks FileNameChecks ChatTitleChecks LongJobChecks MixupChecks ProtectChecks MotionChecks StepNameChecks DefectChecks SheetChecks LiveAppChecks ProjectChecks OpenGapChecks BrowserChecks KindChecks OfficeChecks MoeChecks StepChecks AboutChecks AccessChecks Checks ArchiveChecks ContinuityChecks DeskChecks DoctorChecks DocumentChecks FeedbackChecks GitChecks HardwareChecks LibraryChecks ProjectPythonChecks ProtocolChecks QuantChecks RecordChecks ResearchChecks ResearchLabChecks ResilienceChecks RoutingChecks SetupChecks ScenarioChecks TaskChecks ToolGroupChecks TuningChecks JobNotesChecks LiveFactsChecks ClockChecks MeantChecks OutsideChecks PlacesChecks ActionChecks ClaimChecks TruthChecks WorkedOutChecks TurnChecks UsageChecks WorkChecks WorkPlanChecks Integration Regression'.split(
+  'SocCaseChecks TrailChecks ReportedChecks OfficeEditChecks SameInstallChecks EarlyChecks MadeUpChecks InstallerChecks UpdateChecks ChangesChecks ProblemChecks FirstDayChecks ThisPcChecks OldValueChecks ModelStoreChecks CompleteChecks AreaChecks ScriptChangeChecks SilentSlipChecks PatienceChecks FileNameChecks ChatTitleChecks LongJobChecks MixupChecks ProtectChecks MotionChecks StepNameChecks DefectChecks SheetChecks LiveAppChecks ProjectChecks OpenGapChecks BrowserChecks KindChecks OfficeChecks MoeChecks StepChecks AboutChecks AccessChecks Checks ArchiveChecks ContinuityChecks DeskChecks DoctorChecks DocumentChecks FeedbackChecks GitChecks HardwareChecks LibraryChecks ProjectPythonChecks ProtocolChecks QuantChecks RecordChecks ResearchChecks ResearchLabChecks ResilienceChecks RoutingChecks SetupChecks ScenarioChecks TaskChecks ToolGroupChecks TuningChecks JobNotesChecks LiveFactsChecks ClockChecks MeantChecks OutsideChecks PlacesChecks ActionChecks ClaimChecks TruthChecks WorkedOutChecks TurnChecks UsageChecks WorkChecks WorkPlanChecks QuietChecks AutoChecks PageViewChecks ToolCatalogAudit Integration Regression'.split(
     ' ',
   )
 const args = process.argv.slice(2)
@@ -49,7 +49,24 @@ if (process.env.FC_COLLECT_FAILURES && require.main !== module) return collectFa
 // Windows may give the temp folder a short 8.3 name. The app compares full names.
 // Everything a suite creates lies in the same folder and goes with it, also if the suite was stopped.
 const away = fs.realpathSync.native(os.tmpdir()), place = fs.mkdtempSync(path.join(away, 'fc-checks-')), copy = path.join(place, 'app'), temp = path.join(place, 'temp')
-const links = ['runtime', 'models'].filter((x) => fs.existsSync(path.join(root, x)))
+const links = ['runtime'].filter((x) => fs.existsSync(path.join(root, x)))
+// Many suites plan with the two models that this app was tuned on, and hardly any PC has both. Stand-ins of the same
+// size and checksum make a run the same everywhere. The files are sparse, so they take no room on the drive.
+function standIns(dir) {
+  const rows = [
+    { id: 'Q4_K_M', name: 'Vector.gguf', size: 5977979776, sha256: 'a289c02933eed000fbb233abefb22345c89a6b9d4888f054b16997553c33de4c' },
+    { id: 'Q6_K', name: 'Sentinel.gguf', size: 7930641280, sha256: '33f60b03529e2f58238bb90b288b5ff74432d9e87bee17035bdc9cbc7c68faf2' },
+  ]
+  fs.mkdirSync(dir)
+  // The part that reads pictures belongs to both and is in no list.
+  for (const m of [...rows, require(path.join(copy, 'app', 'vision.cjs')).projector]) {
+    const file = path.join(dir, m.name)
+    fs.writeFileSync(file, '')
+    if (spawnSync('fsutil', ['sparse', 'setflag', file], { windowsHide: true }).status !== 0) throw Error('No sparse files on this drive: ' + dir)
+    fs.truncateSync(file, m.size)
+  }
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(rows))
+}
 function clean(place) {
   const copy = path.join(place, 'app')
   // Remove the links themselves first. Their targets are the real installation.
@@ -57,7 +74,7 @@ function clean(place) {
     const link = path.join(copy, x)
     if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(link)
   }
-  if (['runtime', 'models'].some((x) => fs.existsSync(path.join(copy, x)))) return console.error('Temporary links remain in ' + copy)
+  if (['runtime', 'models'].some((x) => fs.lstatSync(path.join(copy, x), { throwIfNoEntry: false })?.isSymbolicLink())) return console.error('Temporary links remain in ' + copy)
   fs.rmSync(place, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }
 // This one inspects the real installation, including files that the copy leaves out. It only reads there.
@@ -93,6 +110,7 @@ async function main() {
   fs.cpSync(path.join(root, 'setup'), path.join(copy, 'setup'), { recursive: true })
   fs.copyFileSync(path.join(root, 'START HERE.txt'), path.join(copy, 'START HERE.txt'))
   for (const x of links) fs.symlinkSync(path.join(root, x), path.join(copy, x), 'junction')
+  standIns(path.join(copy, 'models'))
   const queue = named.length ? [...named] : [...suites]
   let bad = 0
   const worker = async () => {

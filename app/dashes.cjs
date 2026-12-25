@@ -6,7 +6,7 @@ const { StringDecoder } = require('node:string_decoder')
 const DASH = /[ \t]*(?:[—―]+|(?<=[ \t])–(?=[ \t]|$))[ \t]*/
 const WANTED = /\b(?:em|en|long)[ -]?dash/i
 const AGAINST = /\b(?:no|not|dont|don'?t|don’t|without|avoid|stop|never|remove|skip|drop|less|fewer|quit|hate|dislike)\b/i
-const AHEAD = 12
+const AHEAD = 12, LINE = 40
 
 const plain = (m) => typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map((p) => p?.text || '').join('\n') : ''
 const flat = (s) => s.replace(/\s+/g, ' ')
@@ -16,12 +16,15 @@ const CLOCK = /\d\s?[ap]\.?m\.?$|\b(?:noon|midnight)$/i, TILL = /^(?:\d{1,2}(?:[
 const PRICE = /([$€£¥])\s?\d[\d.,]*[km]?$/i, MEASURE = /\d\s?(%|°[CF]?|[€£$¥]|\p{L}{1,3})$/u
 const DAY = '(?:mon|tue|wed|thu|fri|sat|sun)[a-z]{0,6}', MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}\\.?(?: \\d{1,2}(?:st|nd|rd|th)?)?(?:,? \\d{4})?'
 const SPANS = [DAY, MONTH].map((x) => [new RegExp('(?:^|[^\\p{L}])' + x + '$', 'iu'), new RegExp('^' + x + '(?=$|[\\s*_]*(?:[.,;:)|]|\\d|$))', 'iu')])
+const SINCE = /(?:^|\D)(?:1\d|20)\d\d$|\b\d{1,2}(?:\.? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\. \p{L}{3})\p{L}{0,6}$/iu, TODAY = /^(?:(?:present|current|now|today|ongoing|(?:1\d|20)\d\d)(?=[\s*_]*(?:[.,;:)|]|$))|\d{1,2}(?:\.? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\. \p{L}{3}))/iu
 function range(said, next) {
   const a = said.replace(/[*_]+$/, ''), b = next.replace(/^[*_]+/, '')
   if (CLOCK.test(a) && TILL.test(b)) return true
   const price = PRICE.exec(a)?.[1], unit = MEASURE.exec(a)?.[1]
   if (price && b.startsWith(price) && /^.\s?\d/.test(b)) return true
-  if (unit && /^\d[\d.,]*\s?(%|°[CF]?|[€£$¥]|\p{L}+)/u.exec(b)?.[1] === unit) return true
+  if (unit && /^\d[\d.,]*\s?(%|°[CF]?|[€£$¥]|\p{L}+)/u.exec(b.replace(/^-/, ''))?.[1] === unit) return true
+  // "Jan 2020 – Present", "5 January – 10 February"
+  if (SINCE.test(a) && TODAY.test(b)) return true
   return SPANS.some(([from, to]) => from.test(a) && to.test(b))
 }
 
@@ -35,13 +38,19 @@ function instead(line, dash, next) {
     if (/\d:\d\d$/.test(said) && /^\d?\d:\d\d/.test(next)) return ' to '
     if (!/\s/.test(dash)) return '–'
     if (dash.includes('–')) return dash
+    if (/^\d+(?=\s*(?:[.,;:)|]|$))/.test(next)) return ' to '
   }
+  const en = /^\s+–\s+$/.test(dash)
+  // A minus in a formula: "Profit = Revenue – Cost", "(x – 2)".
+  if (en && (/ =|= /.test(said + '|' + next.slice(0, LINE)) || (/\([^()\s]+$/.test(said) && /^[^()\s]+\)/.test(next)))) return ' - '
   if (range(said, next)) return ' to '
   if (/^[)\]}.,;:!?]/.test(next)) return ''
   if (/[,;:(\[]$/.test(said)) return ' '
   const mark = /^(\s*(?:[-*+]|\d{1,3}[.)])\s+|\s*#{1,6}\s+|\s*(?=\*\*|`|\[))(.*)$/s.exec(said)
   const words = (mark ? mark[2] : '').replace(/`[^`]*`|\*\*[^*]*\*\*|\[[^\]]*\]\([^)]*\)/g, 'x').trim().split(/\s+/).filter(Boolean).length
   if (mark && words <= 4 && !/[.!?:]\**\s/.test(mark[2]) && next) return ': '
+  // "Oslo – Bergen", "S – XL"
+  if (en && !mark && /(?:^|[^\p{L}\p{N}])\p{Lu}[\p{L}\p{N}]*$/u.test(said) && /^\p{Lu}/u.test(next)) return dash
   if (!next) return ','
   const sentence = said.split(/[.!?:;]\s/).at(-1)
   if (sentence.trim().split(/\s+/).length >= 4 && /^(?:it|they|we|you|I|he|she|there)(?:['’]\w+)?\s/.test(next)) return '; '
@@ -66,6 +75,9 @@ function cleaner(source = '') {
     if (line.lastIndexOf('“') > line.lastIndexOf('”')) return true
     const near = /(\p{L})\P{L}*$/u.exec(line.slice(-24))?.[1], far = /^\P{L}{0,8}(\p{L})/u.exec(next)?.[1]
     if ([near, far].some((x) => x && !/\p{Script=Latin}/u.test(x))) return true
+    // "powershell —enc" in a log: the dash in front of an option is the trick itself, whatever stands around it here.
+    const option = /^\s+\S+$/.test(dash) && /^\p{L}[\p{L}\d]*/u.exec(next)?.[0]
+    if (option && seen().includes(flat(/\S*$/.exec(line)[0] + dash + option))) return true
     const own = flat(line.slice(-AHEAD) + dash + next.split('\n')[0].slice(0, AHEAD)).trim()
     return line.trim().length >= 4 && own.length > 10 && seen().includes(own)
   }
@@ -81,7 +93,7 @@ function cleaner(source = '') {
         return out
       }
       const next = held.slice(at.index + at[0].length)
-      if (!all && next.length < AHEAD && !next.includes('\n')) {
+      if (!all && next.length < (at[0].includes('–') ? LINE : AHEAD) && !next.includes('\n')) {
         out += pass(held.slice(0, at.index))
         held = held.slice(at.index)
         return out

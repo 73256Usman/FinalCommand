@@ -122,7 +122,7 @@ function extractHost(target) {
   return raw.replace(/^\[|\]$/g, '')
 }
 
-async function authorizeTarget(target, cwd) {
+async function authorizeTarget(target, cwd, resolve = true) {
   const raw = String(target || '').trim()
   const host = extractHost(raw).toLowerCase()
   if (!host) return { allowed: false, reason: 'Empty or invalid target.' }
@@ -159,7 +159,7 @@ async function authorizeTarget(target, cwd) {
     return { allowed: true, reason: 'authorized domain/host in scope.json', host }
   }
   // Resolve hostname to see if it points to a private/loopback lab IP
-  if (scope.allowPrivateLabs) {
+  if (scope.allowPrivateLabs && resolve) {
     try {
       const addrs = await dns.lookup(host, { all: true })
       if (addrs.length && addrs.every((a) => isPrivateIp(a.address))) {

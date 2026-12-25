@@ -47,11 +47,110 @@ def counts(path):
     return got
 
 
-def _pandoc(exe, args, src, out):
-    where = os.pathsep.join(dict.fromkeys([str(src.resolve().parent), str(out.resolve().parent), os.getcwd()]))
-    p = subprocess.run([str(exe), str(src), "--resource-path", where, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
-    lost = re.findall(r"Could not fetch resource\s+'?([^\s':]+)", p.stderr or "")
-    return p, lost
+def _keep(out):
+    """Pandoc writes in a process of its own, where nobody keeps the old file for undo. Opened for writing here, it is kept."""
+    if out.is_file():
+        open(out, "r+b").close()
+
+
+# A picture on a website would tell its owner that somebody reads the file. An address that Windows refuses at once saves the wait.
+OFFLINE = {**os.environ, "HTTP_PROXY": "http://0.0.0.0:9", "HTTPS_PROXY": "http://0.0.0.0:9", "NO_PROXY": ""}
+
+
+# These kinds carry their pictures inside the file. Every other kind names them by address.
+_INSIDE = (".docx", ".odt", ".rtf", ".epub", ".ipynb")
+# A text file names its pictures and holds none, so nothing has to be handed over for it.
+_NAMES = (".md", ".markdown", ".txt", ".rst", ".org", ".adoc", ".tex", ".ipynb")
+_PICTURE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".jfif": "image/jpeg", ".gif": "image/gif", ".bmp": "image/bmp", ".webp": "image/webp", ".svg": "image/svg+xml", ".tif": "image/tiff", ".tiff": "image/tiff"}
+
+
+def _picture(address, folders):
+    """A picture that lies in one of these folders, as part of the text. Nothing for every other address:
+    another computer, another place on this PC, a file that is no picture."""
+    import base64
+    from urllib.parse import unquote
+
+    name = re.sub(r"(?i)^file:///(?=[a-z]:)", "", unquote(address))
+    if re.match(r"(?i)[a-z][a-z0-9+.-]+:|[\\/]{2}", name):
+        return None
+    for folder in folders:
+        try:
+            p = (folder / name).resolve()
+            if p.suffix.lower() in _PICTURE and any(f == p.parent or f in p.parents for f in folders) and p.is_file() and p.stat().st_size <= 30 << 20:
+                return f"data:{_PICTURE[p.suffix.lower()]};base64," + base64.b64encode(p.read_bytes()).decode()
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def _inline(node, folders, lost, titled=False):
+    if isinstance(node, list):
+        for x in node:
+            _inline(x, folders, lost, titled)
+    elif isinstance(node, dict):
+        kind, c = node.get("t"), node.get("c")
+        if kind == "Image" and not c[2][0].startswith("data:"):
+            got = _picture(c[2][0], folders)
+            if got:
+                c[2][0] = got
+            else:
+                # Its words stand in its place, or already below it. A picture that cannot be had ends the making of a presentation.
+                lost.append(c[2][0])
+                node["t"], node["c"] = "Span", [["", [], []], [] if titled else c[1]]
+        elif kind in ("RawInline", "RawBlock") and c[0] == "html":
+            def tag(m):
+                got = m.group(3) if m.group(3).startswith("data:") else _picture(m.group(3), folders)
+                if not got:
+                    lost.append(m.group(3))
+                return m.group(1) + m.group(2) + (got or m.group(3)) + m.group(2)
+
+            c[1] = re.sub(r"""(?is)(<img\b[^>]*?\bsrc\s*=\s*)(["'])(.*?)\2""", tag, c[1])
+        else:
+            for v in node.values():
+                _inline(v, folders, lost, titled or kind == "Figure")
+
+
+def _pandoc(exe, source, args, files, out):
+    """pandoc opens the given files and nothing else. A document can name any address and any other file of this PC,
+    and a conversion is no reason to fetch either. Pictures beside a source, beside the result or in the project are
+    handed over with the text. Returns the run, the pictures that are missing, and the files it was asked to pull in."""
+    def run(given, text=None):
+        return subprocess.run([str(exe), "--sandbox", *given], input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+
+    names, left = [str(f) for f in files], lambda p: re.findall(r"Could not load include file\s+(\S+)", p.stderr or "")
+    if files[0].suffix.lower() in _INSIDE or out.suffix.lower() in _NAMES:
+        p = run([*names, *source, *args])
+        return p, re.findall(r"Could not fetch resource\s+'?([^\s':]+)", p.stderr or ""), left(p)
+    p = run([*names, *source, "-t", "json"])
+    if p.returncode:
+        return p, [], []
+    doc, lost = json.loads(p.stdout), []
+    _inline(doc, list(dict.fromkeys([*(f.resolve().parent for f in files), out.resolve().parent, Path.cwd().resolve()])), lost)
+    return run(["-f", "json", *args], json.dumps(doc)), list(dict.fromkeys(lost)), left(p)
+
+
+def _told(got, lost, left=()):
+    """What is not in the result is said, with the way to get it there."""
+    notes = [got.get("note")]
+    if lost:
+        got["missingPictures"] = lost
+        web = [x for x in lost if re.match(r"(?i)(?:https?:)?//", x)]
+        notes.append("These pictures are not in the file.")
+        if web:
+            notes.append("Pictures from websites are never fetched. Save them in the project first if they are needed.")
+        if len(web) < len(lost):
+            notes.append("A picture has to lie in the folder of the source file or in the project. Correct the path of the others in the source, relative to the source file, and convert again.")
+    if left:
+        got["notIncluded"] = left
+        notes.append("The source asks for the text of these other files. They were not read, so their text is not in the result. Put it into the source itself and convert again.")
+    if lost or left:
+        got["note"] = " ".join(n for n in notes if n)
+    return got
+
+
+def _near(html):
+    """Without the pictures of websites, which would stand there as broken ones or be fetched after all."""
+    return re.sub(r"(?i)<img\b[^>]*?\ssrc\s*=\s*[\"']?\s*(?:https?:)?//[^>]*>", "", html)
 
 
 def _browser():
@@ -106,8 +205,10 @@ def _width(src):
 def _plain_pdf(html, out):
     """Without a browser: the same page with simpler design."""
     from fpdf import FPDF
+    from fpdf.enums import ResourceAccessPolicy
 
     pdf = FPDF()
+    pdf.resource_access_policy = ResourceAccessPolicy.LOCAL_FILES
     pdf.set_auto_page_break(auto=True, margin=15)
     fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
     family = "Helvetica"
@@ -119,6 +220,7 @@ def _plain_pdf(html, out):
     pdf.set_font(family, size=11)
     body = re.search(r"(?is)<body[^>]*>(.*)</body>", html)
     body = re.sub(r"(?is)<(style|script)\b.*?</\1>|</?(?:figure|figcaption|colgroup|col|div|span|section|header)\b[^>]*>", "", body[1] if body else html)
+    body = _near(body)
     # A picture without a width would run over the edge of the page.
     body = re.sub(r"(?i)<img\b[^>]*?\bsrc=(\"[^\"]*\"|'[^']*')[^>]*>", lambda m: f"<img src={m[1]} width='{_width(m[1][1:-1])}'>", body)
     if family == "Helvetica":
@@ -273,18 +375,18 @@ def _convert(src, given, out, exe, level, kind, to, source, engine):
 
                 text = src.read_bytes().decode("utf-8-sig", "replace")
                 page.write_text(f"<!DOCTYPE html><html><head><meta charset='utf-8'><style>{CSS}</style></head><body><pre style='background:none;padding:0'>{html.escape(text)}</pre></body></html>", encoding="utf-8")
-                lost = []
+                lost, left = [], []
             else:
                 # Pages of the person keep their own design.
                 own = kind in (".html", ".htm") and re.search(rb"(?i)<style|stylesheet", src.read_bytes())
                 if own:
-                    page, lost = src.resolve(), []
+                    page, lost, left = src.resolve(), [], []
                 else:
-                    p, lost = _pandoc(exe, [*source, "-t", "html5", "-s", "--embed-resources", "--metadata", "pagetitle=" + src.stem, "-H", str(style), "-o", str(page)], given, out)
+                    p, lost, left = _pandoc(exe, source, ["-t", "html5", "-s", "--embed-resources", "--metadata", "pagetitle=" + src.stem, "-H", str(style), "-o", str(page)], [given], out)
                     if p.returncode:
                         return {"error": (p.stderr or f"pandoc failed ({p.returncode})")[:800]}
-                    if given != src:
-                        page.write_text(re.sub(rf"<p>\s*{BREAK}\s*</p>", "<div style='break-after:page'></div>", page.read_text(encoding="utf-8")), encoding="utf-8")
+                    if given != src or lost:
+                        page.write_text(re.sub(rf"<p>\s*{BREAK}\s*</p>", "<div style='break-after:page'></div>", _near(page.read_text(encoding="utf-8"))), encoding="utf-8")
             engine = "browser"
             if not _print(page, out, tmp):
                 engine = "fpdf2"
@@ -293,18 +395,15 @@ def _convert(src, given, out, exe, level, kind, to, source, engine):
         extra = ["-s"] if to in (".html", ".htm", ".tex", ".rtf") else []
         if to in (".html", ".htm"):
             extra += ["--embed-resources", "--metadata", "pagetitle=" + src.stem]
-        p, lost = _pandoc(exe, [*source, *extra, "-o", str(out)], given, out)
+        _keep(out)
+        p, lost, left = _pandoc(exe, source, [*extra, "-o", str(out)], [given], out)
         if p.returncode:
             return {"error": (p.stderr or p.stdout or f"pandoc failed ({p.returncode})")[:800]}
         if to == ".docx":
             _dress(out)
             if level or given != src:
                 _pages(out, level)
-    got = {"converted": str(out), "engine": engine, "bytes": out.stat().st_size, **counts(out)}
-    if lost:
-        got["missingPictures"] = lost
-        got["note"] = "These pictures were not found, so they are not in the file. Correct their path in the source, relative to the source file, and convert again."
-    return got
+    return _told({"converted": str(out), "engine": engine, "bytes": out.stat().st_size, **counts(out)}, lost, left)
 
 
 def merge(files, out, exe):
@@ -315,12 +414,13 @@ def merge(files, out, exe):
         if len(kinds) > 1 or not kinds <= {".md", ".markdown", ".docx", ".html", ".htm", ".odt", ".rtf", ".txt"}:
             return {"error": "Several files become one .docx, .md or .html only when all of them are of the same kind of text file. A .pdf can be made from any mix. Nothing was written."}
         out.parent.mkdir(parents=True, exist_ok=True)
-        p = subprocess.run([str(exe), *map(str, files), "--file-scope", "-s", "--resource-path", os.pathsep.join(dict.fromkeys(str(f.parent) for f in files)), "-o", str(out)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        _keep(out)
+        p, lost, left = _pandoc(exe, ["--file-scope"], ["-s", "-o", str(out)], files, out)
         if p.returncode:
             return {"error": (p.stderr or "pandoc failed")[:800]}
         if to == ".docx":
             _dress(out)
-        return {"converted": str(out), "files": [f.name for f in files], "bytes": out.stat().st_size, **counts(out)}
+        return _told({"converted": str(out), "files": [f.name for f in files], "bytes": out.stat().st_size, **counts(out)}, lost, left)
     from concurrent.futures import ThreadPoolExecutor
 
     from pypdf import PdfWriter
@@ -345,7 +445,8 @@ def merge(files, out, exe):
         writer.write(str(out))
         writer.close()
     lost = [x for m in made for x in m.get("missingPictures", [])]
-    return {"converted": str(out), "firstPageOf": starts, "bytes": out.stat().st_size, **counts(out), **({"missingPictures": lost} if lost else {})}
+    left = [x for m in made for x in m.get("notIncluded", [])]
+    return _told({"converted": str(out), "firstPageOf": starts, "bytes": out.stat().st_size, **counts(out)}, lost, left)
 
 
 def _dress(path):
@@ -355,8 +456,15 @@ def _dress(path):
     from docx.oxml.ns import qn
     from docx.shared import RGBColor
 
-    d = docx.Document(str(path))
+    d, long = docx.Document(str(path)), False
+    # Pandoc writes the picture itself once more, as letters, where its name belongs.
+    for x in d.element.iter(qn("pic:cNvPr"), qn("wp:docPr")):
+        if (x.get("descr") or "").startswith("data:"):
+            long = True
+            x.set("descr", "")
     if not d.tables:
+        if long:
+            d.save(str(path))
         return
     for t in d.tables:
         pr = t._tbl.tblPr

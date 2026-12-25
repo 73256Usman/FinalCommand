@@ -65,10 +65,12 @@ const helpers = {
       const count = (r) => lines.filter((l) => r.test(l)).length
       return {
         lines: lines.length,
-        accessFailures: count(/failed (login|password|logon)|unauthorized|access denied|\b(401|403|4625)\b/i),
+        accessFailures: count(/failed (login|password|logon|sign-?in)|\b(log-?in|log-?on|sign-?in|authentication) (failed|failure|denied)|invalid user|unauthorized|access denied|\b(401|403|4625)\b/i),
         warnings: count(/\bwarn(ing)?\b/i),
         errors: count(/\b(error|fatal|critical|exception|5\d\d)\b/i),
-        logins: count(/accepted (password|publickey)|login success|\b4624\b/i),
+        logins: count(/accepted (password|publickey)|\b(log-?in|log-?on|sign-?in) (success|succeeded|accepted)|(?<!\b(?:not|be) )\b(signed|logged) (in|on)\b|(?<!(?:cron|sudo|su|systemd-user):session\): )session opened|\b4624\b/i),
+        // Models type a part of a file in here and take the zeros for all of it.
+        note: 'Only the lines sent here were counted, and only by a few common wordings. A 0 does not prove that there is none. For a file use grep or run_python.',
       }
     },
   ],

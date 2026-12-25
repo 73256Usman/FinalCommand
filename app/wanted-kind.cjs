@@ -30,8 +30,10 @@ const NOT = /\b(?:how (?:do|can|could|would|should|to)|do not|don['’]?t|dont|n
 const NEW = /\b(?:build|create|generate|produce|make|making|prepare|(?:save|export|convert|turn|write|put)\b[^!?\n]*?\b(?:as|to|into)|called|named)\b/gi, USED = /\b(?:from|in|inside|of|with|using|based on|open|read|update|edit|change|fix|check|convert|compare|the|my|our|this|that|existing|attached)\b/gi
 const lastOf = (re, s) => [...s.matchAll(re)].reduce((n, m) => Math.max(n, m.index + m[0].length), -1)
 const byName = (line, k) => [...line.matchAll(/(?:^|[\s"'(\x60])([\w-][\w .-]{0,80}?(\.(?:xls[xm]|docx|pdf|pptx|csv|html?)))\b/gi)].some((m) => {
-  if (!k.ext.includes(m[2].toLowerCase())) return false
-  const before = line.slice(0, m.index + m[0].length - /[\w-]+\.\w+$/.exec(m[0])[0].length)
+  // "Put the .csv files there" names a kind of file and no file.
+  const name = /[\w-]+\.\w+$/.exec(m[0])
+  if (!name || !k.ext.includes(m[2].toLowerCase())) return false
+  const before = line.slice(0, m.index + m[0].length - name[0].length)
   return lastOf(NEW, before) > lastOf(USED, before)
 })
 // The kinds of file that a request wants to have made. Only the clear ones.

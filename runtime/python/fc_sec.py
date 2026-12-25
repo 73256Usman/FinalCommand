@@ -8,6 +8,7 @@ import base64
 import collections
 import datetime
 import hashlib
+import io
 import ipaddress
 import json
 import math
@@ -22,6 +23,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -67,6 +70,11 @@ def _shannon_entropy(data: bytes) -> float:
     counts = collections.Counter(data)
     n = len(data)
     return -sum((c / n) * math.log2(c / n) for c in counts.values())
+
+
+def _until(req: dict) -> float:
+    """When a long look has to stop, so that what was found is told before the caller gives up."""
+    return time.monotonic() + 0.65 * max(2.0, min(120.0, float(req.get("timeoutMs") or 45000) / 1000))
 
 
 def _parse_ports(spec) -> list[int]:
@@ -442,13 +450,14 @@ def action_binary_triage(req: dict) -> dict:
     if not fp.is_file():
         return {"error": f"File not found: {fp}"}
     raw = fp.read_bytes()
+    entropy = _shannon_entropy(raw)
     out: dict = {
         "file": str(fp),
         "sizeBytes": len(raw),
         "md5": hashlib.md5(raw).hexdigest(),
         "sha256": hashlib.sha256(raw).hexdigest(),
-        "entropy": round(_shannon_entropy(raw), 3),
-        "packedLikely": _shannon_entropy(raw) >= 7.2,
+        "entropy": round(entropy, 3),
+        "packedLikely": entropy >= 7.2,
     }
     if raw[:2] == b"MZ":
         try:
@@ -502,21 +511,28 @@ def action_binary_triage(req: dict) -> dict:
         out["machine"] = {3: "x86", 40: "ARM", 62: "x86_64", 183: "AArch64", 243: "RISC-V"}.get(e_machine, str(e_machine))
 
     # ASCII + UTF-16LE string extraction & categorization
-    ascii_strs = [m.group(0).decode("ascii", "ignore") for m in re.finditer(rb"[ -~]{5,180}", raw[:4 * 1024 * 1024])]
-    utf16_strs = [m.group(0).decode("utf-16le", "ignore") for m in re.finditer(rb"(?:[ -~]\x00){5,120}", raw[:4 * 1024 * 1024])]
+    part = 16 * 1024 * 1024
+    look = raw if len(raw) <= 2 * part else raw[:part] + b"\n" + raw[-part:]
+    ascii_strs = [m.group(0).decode("ascii", "ignore") for m in re.finditer(rb"[ -~]{5,180}", look)]
+    utf16_strs = [m.group(0).decode("utf-16le", "ignore") for m in re.finditer(rb"(?:[ -~]\x00){5,120}", look)]
     all_strs = list(dict.fromkeys(ascii_strs + utf16_strs))
     out["stringCounts"] = {"ascii": len(ascii_strs), "utf16": len(utf16_strs)}
-    out["indicators"] = {
-        "urls": [s for s in all_strs if re.search(r"https?://\S+", s, re.I)][:25],
-        "ips": sorted(set(m.group(0) for s in all_strs for m in re.finditer(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", s)))[:25],
-        "registryKeys": [s for s in all_strs if re.search(r"(?:HKLM|HKCU|HKEY_|Software\\Microsoft\\Windows)", s, re.I)][:20],
-        "commands": [s for s in all_strs if re.search(r"(?:powershell|cmd\.exe|/bin/sh|certutil|whoami|net user|schtasks|curl |wget )", s, re.I)][:20],
+    out["searchedBytes"] = min(len(raw), 2 * part)
+    found = {
+        "urls": [s for s in all_strs if re.search(r"https?://\S+", s, re.I)],
+        "ips": sorted(set(m.group(0) for s in all_strs for m in re.finditer(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", s))),
+        "registryKeys": [s for s in all_strs if re.search(r"(?:HKLM|HKCU|HKEY_|Software\\Microsoft\\Windows)", s, re.I)],
+        "commands": [s for s in all_strs if re.search(r"(?:powershell|cmd\.exe|/bin/sh|certutil|whoami|net user|schtasks|curl |wget )", s, re.I)],
     }
+    out["indicatorCounts"] = {k: len(v) for k, v in found.items()}
+    out["indicators"] = {k: v[:25] for k, v in found.items()}
+    if len(raw) > 2 * part:
+        out["note"] = f"Only the first and last {part >> 20} MB of this file were searched for addresses, keys and commands. The middle was not looked at, so an empty list is no proof."
     pattern = req.get("pattern")
     if pattern:
         try:
             rx = re.compile(str(pattern).encode("utf-8"), re.I)
-            matches = [m.start() for m in rx.finditer(raw)][:50]
+            matches = [m.start() for m in rx.finditer(raw)]
             out["patternMatches"] = {"pattern": str(pattern), "count": len(matches), "offsets": matches[:20]}
         except Exception as e:
             out["patternError"] = str(e)
@@ -551,6 +567,34 @@ def _extract_tls_sni(payload: bytes) -> str:
     return ""
 
 
+class _Reads:
+    """A file that knows whether it ended in the middle of something. dpkt gives a half packet without a word."""
+
+    def __init__(self, f):
+        self.f, self.short, self.cut = f, 0, False
+
+    def read(self, n):
+        got = self.f.read(n)
+        if len(got) < n:
+            self.short += 1
+            # Only the very last read of a whole file comes back empty.
+            self.cut = self.cut or bool(got) or self.short > 1
+        return got
+
+
+def _frames(link: int):
+    """How the packets of this kind of capture are opened, or None."""
+    import dpkt
+
+    def raw(b):
+        return dpkt.ip6.IP6(b) if b[0] >> 4 == 6 else dpkt.ip.IP(b)
+
+    same = {1: dpkt.ethernet.Ethernet, 0: dpkt.loopback.Loopback, 108: dpkt.loopback.Loopback, 113: dpkt.sll.SLL, 276: dpkt.sll2.SLL2}
+    if link in same:
+        return lambda b: same[link](b).data
+    return raw if link in (12, 14, 101, 228, 229) else None
+
+
 def action_pcap_investigate(req: dict) -> dict:
     import dpkt
     fp = Path(str(req.get("file", "")))
@@ -559,27 +603,55 @@ def action_pcap_investigate(req: dict) -> dict:
     flt_ip = str(req.get("filter_ip") or req.get("ip") or "").strip()
     flt_port = int(req.get("filter_port") or req.get("port") or 0)
     flt_proto = str(req.get("protocol", "")).strip().upper()
+    # A name also comes as a whole address, as *.name, as name[.]example or with umlauts.
+    flt_name = re.sub(r"^\w+://", "", str(req.get("filter_name") or req.get("name") or req.get("domain") or "").strip().lower().replace("[.]", "."))
+    flt_name = re.sub(r"^([^/:?]+\.[^/:?]+)[/:?].*$", r"\1", flt_name).strip("*. ")
+    try:
+        flt_name = flt_name.encode("idna").decode()
+    except UnicodeError:
+        pass
 
-    total_pkts = matched_pkts = total_bytes = 0
+    total_pkts = matched_pkts = total_bytes = no_ip = 0
     protos = collections.Counter()
     talkers = collections.Counter()
     dst_ports = collections.Counter()
     dns_q = collections.Counter()
-    http_reqs = []
+    uploads, others, http_count = [], [], 0
     tls_snis = collections.Counter()
-    flow_times: dict[str, list[float]] = collections.defaultdict(list)
-    flow_bytes: dict[str, int] = collections.defaultdict(int)
+    hellos: dict[tuple, dict[int, bytes]] = {}
+    tls_unnamed = 0
+    flows: dict[str, dict] = {}
+    incomplete = ""
 
+    end = _until(req)
     with fp.open("rb") as f:
         magic = f.read(4)
         f.seek(0)
-        reader = dpkt.pcapng.Reader(f) if magic == b"\x0a\x0d\x0d\x0a" else dpkt.pcap.Reader(f)
-        for ts, buf in reader:
-            total_pkts += 1
+        source = _Reads(f)
+        try:
+            reader = dpkt.pcapng.Reader(source) if magic == b"\x0a\x0d\x0d\x0a" else dpkt.pcap.Reader(source)
+        except Exception:
+            return {"error": f"{fp.name} is not a capture that can be read here (.pcap or .pcapng), or it breaks off before the first packet."}
+        opened = _frames(reader.datalink())
+        if not opened:
+            return {"error": f"This capture is of link type {reader.datalink()}, which cannot be read here. Nothing was looked at. Ethernet, Linux 'any', VPN and loopback captures work."}
+        packets = iter(reader)
+        while True:
             try:
-                eth = dpkt.ethernet.Ethernet(buf)
-                ip = eth.data
+                ts, buf = next(packets)
+            except StopIteration:
+                break
+            except Exception:
+                source.cut = True
+                break
+            total_pkts += 1
+            if not total_pkts % 1000 and time.monotonic() > end:
+                incomplete = f"The time was over after {f.tell() * 100 // max(1, fp.stat().st_size)}% of the file ({total_pkts} packets). The rest was not looked at, so a name or address that is missing here may still be in it. Split the capture and check the parts."
+                break
+            try:
+                ip = opened(buf)
                 if not isinstance(ip, (dpkt.ip.IP, dpkt.ip6.IP6)):
+                    no_ip += 1
                     continue
                 src = socket.inet_ntop(socket.AF_INET if isinstance(ip, dpkt.ip.IP) else socket.AF_INET6, ip.src)
                 dst = socket.inet_ntop(socket.AF_INET if isinstance(ip, dpkt.ip.IP) else socket.AF_INET6, ip.dst)
@@ -592,78 +664,133 @@ def action_pcap_investigate(req: dict) -> dict:
                     proto, sport, dport = "UDP", l4.sport, l4.dport
                 elif isinstance(l4, dpkt.icmp.ICMP):
                     proto = "ICMP"
-                if flt_ip and flt_ip not in (src, dst):
-                    continue
-                if flt_port and flt_port not in (sport, dport):
-                    continue
-                if flt_proto and flt_proto != proto:
-                    continue
-                matched_pkts += 1
-                total_bytes += len(buf)
-                protos[proto] += 1
-                talkers[f"{src} -> {dst}"] += 1
-                if dport:
-                    dst_ports[f"{proto}/{dport}"] += 1
-                    fkey = f"{src}->{dst}:{proto}/{dport}"
-                    flow_times[fkey].append(float(ts))
-                    flow_bytes[fkey] += len(buf)
-                if proto == "UDP" and (dport == 53 or sport == 53) and l4.data:
-                    try:
-                        dns = dpkt.dns.DNS(l4.data)
-                        for q in dns.qd:
-                            dns_q[q.name] += 1
-                    except Exception:
-                        pass
-                if proto == "TCP" and l4.data:
-                    sni = _extract_tls_sni(l4.data)
-                    if sni:
-                        tls_snis[sni] += 1
-                    elif l4.data.startswith((b"GET ", b"POST ", b"PUT ", b"DELETE ", b"HEAD ", b"PATCH ")):
-                        try:
-                            h = dpkt.http.Request(l4.data)
-                            if len(http_reqs) < 25:
-                                http_reqs.append({
-                                    "src": src, "dst": f"{dst}:{dport}", "method": h.method,
-                                    "host": h.headers.get("host", ""), "uri": h.uri[:140],
-                                    "ua": h.headers.get("user-agent", "")[:80],
-                                })
-                        except Exception:
-                            pass
             except Exception:
+                no_ip += 1
                 continue
+            if flt_ip and flt_ip not in (src, dst):
+                continue
+            if flt_port and flt_port not in (sport, dport):
+                continue
+            if flt_proto and flt_proto != proto:
+                continue
+            matched_pkts += 1
+            total_bytes += len(buf)
+            protos[proto] += 1
+            talkers[f"{src} -> {dst}"] += 1
+            if dport:
+                dst_ports[f"{proto}/{dport}"] += 1
+                now = float(ts)
+                flow = flows.setdefault(f"{src}->{dst}:{proto}/{dport}", {"packets": 0, "bytes": 0, "last": -math.inf, "ports": set(), "opened": [], "starts": []})
+                flow["packets"] += 1
+                flow["bytes"] += len(buf)
+                # One contact is many packets. It begins with a new port or after a pause.
+                if (sport not in flow["ports"] or now - flow["last"] > 1) and (not flow["starts"] or now - flow["starts"][-1] > 1):
+                    flow["starts"].append(now)
+                if sport not in flow["ports"] and (not flow["opened"] or now - flow["opened"][-1] > 1):
+                    flow["opened"].append(now)
+                flow["ports"].add(sport)
+                flow["last"] = max(flow["last"], now)
+            if proto == "UDP" and (dport == 53 or sport == 53) and l4.data:
+                try:
+                    for q in dpkt.dns.DNS(l4.data).qd:
+                        if dport == 53:
+                            dns_q[q.name.lower()] += 1
+                        else:
+                            dns_q.setdefault(q.name.lower(), 1)
+                except Exception:
+                    pass
+            if proto == "TCP" and l4.data:
+                data = bytes(l4.data)
+                conn = (src, sport, dst, dport)
+                # The first message of a TLS connection often needs two packets, and the name may stand in the second.
+                if conn in hellos or (data[:2] == b"\x16\x03" and data[5:6] == b"\x01"):
+                    said = hellos.setdefault(conn, {})
+                    said[l4.seq] = data
+                    joined = b"".join(said[k] for k in sorted(said))
+                    sni = _extract_tls_sni(joined)
+                    if sni:
+                        tls_snis[sni.lower()] += 1
+                        del hellos[conn]
+                    elif len(joined) >= min(8192, 5 + int.from_bytes(joined[3:5], "big")):
+                        tls_unnamed += 1
+                        del hellos[conn]
+                elif data.startswith((b"GET ", b"POST ", b"PUT ", b"DELETE ", b"HEAD ", b"PATCH ", b"CONNECT ")):
+                    # Only the head is read. The body of an upload is nearly never complete in one packet.
+                    lines = data.partition(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+                    method, _, uri = lines[0].partition(" ")
+                    if len(lines) > 1 and " HTTP/" not in uri:
+                        continue
+                    heads = {k.strip().lower(): v.strip() for k, _, v in (x.partition(":") for x in lines[1:])}
+                    row = {
+                        "src": src, "dst": f"{dst}:{dport}", "method": method,
+                        "host": heads.get("host", ""), "uri": uri.rsplit(" HTTP/", 1)[0][:140],
+                        "ua": heads.get("user-agent", "")[:80],
+                        **({"contentLength": heads["content-length"]} if "content-length" in heads else {}),
+                    }
+                    if flt_name and flt_name not in (row["host"] + uri).lower():
+                        continue
+                    http_count += 1
+                    kept = uploads if method in ("POST", "PUT", "PATCH") else others
+                    if len(kept) < 25:
+                        kept.append(row)
+    if source.cut and not incomplete:
+        incomplete = f"The file breaks off in the middle of a packet, so the recording is not complete. {total_pkts} packets were read, and nothing after them is known."
+    tls_unnamed += len(hellos)
 
     beacons = []
-    for fkey, times in flow_times.items():
-        if len(times) >= 4:
-            times.sort()
-            deltas = [times[i + 1] - times[i] for i in range(len(times) - 1) if times[i + 1] > times[i]]
-            if len(deltas) >= 3:
-                mean = sum(deltas) / len(deltas)
-                if mean > 0:
-                    std = math.sqrt(sum((d - mean) ** 2 for d in deltas) / len(deltas))
-                    cv = std / mean
-                    if cv <= 0.25:
-                        beacons.append({"flow": fkey, "packets": len(times), "meanIntervalSec": round(mean, 3), "jitterCv": round(cv, 3)})
+    for fkey, flow in flows.items():
+        # New ports come first: the late goodbye of a connection looks like one more contact after a pause.
+        for starts in (flow["opened"], flow["starts"]):
+            deltas = [b - a for a, b in zip(starts, starts[1:])]
+            if len(deltas) < 3:
+                continue
+            mean = sum(deltas) / len(deltas)
+            cv = math.sqrt(sum((d - mean) ** 2 for d in deltas) / len(deltas)) / mean
+            if mean >= 3 and cv <= 0.25:
+                beacons.append({"flow": fkey, "contacts": len(starts), "packets": flow["packets"], "meanIntervalSec": round(mean, 3), "jitterCv": round(cv, 3)})
+                break
+    beacons.sort(key=lambda x: -x["contacts"])
 
-    top_flows = sorted(
-        [{"flow": k, "packets": len(v), "bytes": flow_bytes[k]} for k, v in flow_times.items()],
-        key=lambda x: x["bytes"],
-        reverse=True,
-    )[:15]
+    if flt_name:
+        dns_q = collections.Counter({k: v for k, v in dns_q.items() if flt_name in k})
+        tls_snis = collections.Counter({k: v for k, v in tls_snis.items() if flt_name in k})
+    top_flows = sorted(({"flow": k, "packets": v["packets"], "bytes": v["bytes"]} for k, v in flows.items()), key=lambda x: -x["bytes"])[:15]
+    http_reqs = uploads + others
+    dns_top = dict(dns_q.most_common(20))
+    dns_rare = {k: v for k, v in dns_q.most_common()[:-31:-1] if k not in dns_top}
+    lists = [(len(dns_top), len(dns_q), "DNS names"), (min(20, len(tls_snis)), len(tls_snis), "TLS names"), (len(http_reqs), http_count, "web requests"),
+             (min(10, len(talkers)), len(talkers), "talkers"), (min(10, len(dst_ports)), len(dst_ports), "ports"), (len(top_flows), len(flows), "flows"), (min(10, len(beacons)), len(beacons), "suspected beacons")]
+    left_out = [f"{shown} of {n} {what}" for shown, n, what in lists if shown < n]
     return {
         "file": str(fp),
+        **({"incomplete": incomplete} if incomplete else {}),
+        **({"notAllShown": "Only " + ", ".join(left_out) + " are listed. To find out whether one name was contacted, ask again with filter_name."} if left_out else {}),
+        **({"filterName": flt_name, "nameMatches": sum(dns_q.values()) + sum(tls_snis.values()) + http_count} if flt_name else {}),
         "totalPackets": total_pkts,
         "matchedPackets": matched_pkts,
         "matchedBytes": total_bytes,
+        "packetsWithoutIp": no_ip,
+        **({"note": "Most of these packets hold no IP traffic that can be read here (for example ARP or another kind of network), so the lists say little about them."} if no_ip * 2 > total_pkts else {}),
         "protocols": dict(protos.most_common(10)),
         "topTalkers": dict(talkers.most_common(10)),
         "topDstPorts": dict(dst_ports.most_common(10)),
-        "dnsQueries": dict(dns_q.most_common(20)),
+        "dnsNameCount": len(dns_q),
+        "dnsQueries": dns_top,
+        **({"dnsRarest": dns_rare} if dns_rare else {}),
         "tlsSnis": dict(tls_snis.most_common(20)),
+        "tlsWithoutName": tls_unnamed,
+        "httpRequestCount": http_count,
         "httpRequests": http_reqs,
         "topFlows": top_flows,
         "suspectedBeacons": beacons[:10],
     }
+
+
+def _said(raw: bytes) -> dict:
+    """The text in decoded bytes. PowerShell writes its encoded commands as UTF-16, never as UTF-8."""
+    if len(raw) >= 4 and not len(raw) % 2 and any(raw[:40:2]) and not any(raw[1:40:2]):
+        return {"text": raw.decode("utf-16-le", "replace"), "encoding": "utf-16"}
+    return {"text": raw.decode("utf-8", "replace")}
 
 
 def action_crypto_codec(req: dict) -> dict:
@@ -717,12 +844,12 @@ def action_crypto_codec(req: dict) -> dict:
         s = data.strip()
         s += "=" * ((4 - len(s) % 4) % 4)
         raw = base64.urlsafe_b64decode(s) if ("-" in s or "_" in s) else base64.b64decode(s)
-        return {"text": raw.decode("utf-8", "replace"), "hex": raw.hex(), "bytes": len(raw)}
+        return {**_said(raw), "hex": raw.hex(), "bytes": len(raw)}
     if op == "hex_encode":
         return {"result": data.encode("utf-8").hex()}
     if op == "hex_decode":
         raw = bytes.fromhex(re.sub(r"\s+", "", data))
-        return {"text": raw.decode("utf-8", "replace"), "bytes": len(raw)}
+        return {**_said(raw), "bytes": len(raw)}
     if op == "url_encode":
         return {"result": urllib.parse.quote(data, safe="")}
     if op == "url_decode":
@@ -733,7 +860,7 @@ def action_crypto_codec(req: dict) -> dict:
         if not k:
             return {"error": "key is required for xor_hex"}
         out = bytes(b ^ k[i % len(k)] for i, b in enumerate(raw))
-        return {"hex": out.hex(), "text": out.decode("utf-8", "replace")}
+        return {"hex": out.hex(), **_said(out)}
     if op == "cidr_calc":
         net = ipaddress.ip_network(data.strip(), strict=False)
         hosts = list(net.hosts()) if net.num_addresses <= 65536 else []
@@ -818,8 +945,8 @@ def action_code_audit(req: dict) -> dict:
 
 
 def action_ip_intel(req: dict) -> dict:
-    """Passive, read-only IP/domain classification, reverse DNS, and optional RDAP metadata.
-    Never sends active probe packets to the target host."""
+    """Read-only IP classification, reverse DNS, and optional RDAP metadata. Never sends probe packets to the target host.
+    sec-tools.cjs lets only addresses and allowed names through: the name server of a name's owner sees who asks."""
     target = str(req.get("target", "")).strip()
     if not target:
         return {"error": "target IP or hostname is required."}
@@ -844,12 +971,14 @@ def action_ip_intel(req: dict) -> dict:
         "reserved" if ip_obj.is_reserved else
         "public"
     )
+    asked = [] if ip_obj.is_loopback else ["the name server of this PC, for the name of the address"]
     try:
         host, aliases, _ = socket.gethostbyaddr(str(ip_obj))
         out["reverseDns"] = [host, *aliases]
     except Exception:
         out["reverseDns"] = []
     if out["classification"] == "public" and req.get("rdap", True) is not False:
+        asked.append("rdap.arin.net, for the owner of the address")
         try:
             r = urllib.request.Request(
                 f"https://rdap.arin.net/registry/ip/{ip_obj}",
@@ -867,6 +996,8 @@ def action_ip_intel(req: dict) -> dict:
             }
         except Exception as e:
             out["rdapError"] = str(e)[:160]
+    if asked:
+        out.update(passiveOnly=False, asked=asked)
     return out
 
 
@@ -1016,12 +1147,101 @@ def action_host_connections(req: dict) -> dict:
 
 
 MALWARE_IOC_RULES = [
-    ("HIGH", "shadow-copy-delete", re.compile(rb"vssadmin\s+delete\s+shadows|wmic\s+shadowcopy\s+delete|bcdedit.*recoveryenabled\s+no", re.I)),
+    ("HIGH", "shadow-copy-delete", re.compile(rb"vssadmin\s+delete\s+shadows|wmic\s+shadowcopy\s+delete|bcdedit[^\r\n]{0,200}recoveryenabled\s+no", re.I)),
     ("HIGH", "encoded-powershell", re.compile(rb"powershell(?:\.exe)?[^\r\n]{0,80}(?:-e(?:nc(?:odedcommand)?)?\s+[A-Za-z0-9+/=]{24,}|Invoke-Expression|IEX\s*\(|DownloadString)", re.I)),
     ("HIGH", "lolbin-download", re.compile(rb"certutil[^\r\n]{0,60}-urlcache|mshta(?:\.exe)?\s+https?://|bitsadmin[^\r\n]{0,60}/transfer|regsvr32[^\r\n]{0,60}/i:https?://", re.I)),
     ("MEDIUM", "run-key-persistence", re.compile(rb"CurrentVersion\\Run(?:Once)?", re.I)),
     ("MEDIUM", "defender-tamper", re.compile(rb"Set-MpPreference[^\r\n]{0,80}DisableRealtimeMonitoring|Add-MpPreference[^\r\n]{0,80}ExclusionPath", re.I)),
 ]
+
+
+PART = 20 * 1024 * 1024
+# Programs, scripts and documents are looked at first when there are too many files.
+RISKY = re.compile(r"\.(?:exe|dll|sys|scr|com|pif|cpl|ocx|msi|msix|bat|cmd|ps1|psm1|vb[se]|jse?|ws[fh]|hta|lnk|url|reg|inf|jar|iso|img|vhdx?|zip|7z|rar|gz|cab|do[ct][mx]?|xl[sta][bmx]?|pp[ta][mx]?|rtf|pdf|one|html?|svg|eml|msg|py|sh)$", re.I)
+PROGRAM = re.compile(r"\.(?:exe|dll|scr|com|pif|msi|bat|cmd|ps1|vb[se]|jse?|wsf|hta|lnk|jar|iso|img)$", re.I)
+PACKED = {b"PK\x03\x04": "zip", b"7z\xbc\xaf": "7z", b"Rar!": "rar", b"MSCF": "cab", b"\xfd7zX": "xz", b"\x28\xb5\x2f\xfd": "zst"}
+
+
+def _look_inside(source, raw: bytes, room: int = 2 * PART, deep: int = 0) -> tuple[bytes, list, str]:
+    """What a packed file holds: its content for the rules, hits by its parts, and what could not be looked at. Nothing is written or run."""
+    hits, out, left = [], [], ""
+    kind = PACKED.get(raw[:4]) or ("gz" if raw[:3] == b"\x1f\x8b\x08" else "bz2" if raw[:3] == b"BZh" else "")
+    if kind == "zip" and deep < 3:
+        try:
+            with zipfile.ZipFile(source) as z:
+                names = z.namelist()
+                if any(n.lower().endswith("vbaproject.bin") for n in names):
+                    hits.append({"severity": "MEDIUM", "rule": "office-macro"})
+                programs = [n for n in names if PROGRAM.search(n)]
+                if programs:
+                    hits.append({"severity": "MEDIUM", "rule": "program-inside", "count": len(programs), "names": programs[:10]})
+                for i in z.infolist():
+                    if i.flag_bits & 1:
+                        left = "It is locked with a password, so what is inside was not checked."
+                        break
+                    with z.open(i) as part:
+                        data = part.read(room)
+                    room -= len(data)
+                    if i.filename.lower().endswith(".rels"):
+                        for tag in re.findall(rb"<Relationship\b[^>]+>", data):
+                            to = re.search(rb"Target=\"((?:https?:|\\\\)[^\"]*)", tag, re.I)
+                            if to and re.search(rb"/(?:attachedTemplate|oleObject|frame)\"", tag):
+                                hits.append({"severity": "MEDIUM", "rule": "outside-template", "names": [to[1].decode("utf-8", "replace")[:300]]})
+                    more, found, missed = _look_inside(io.BytesIO(data), data, room, deep + 1)
+                    out += [data, more]
+                    hits += found
+                    room -= len(more)
+                    left = left or (missed and f"{i.filename}: {missed}")
+                    if room <= 0:
+                        left = f"Only the first {2 * PART >> 20} MB of what is inside were checked."
+                        break
+        except Exception as e:
+            left = f"What is inside could not be opened ({type(e).__name__}), so it was not checked."
+    elif kind == "gz" and deep < 3:
+        try:
+            opened = zlib.decompressobj(31)
+            data = opened.decompress(raw, max(1, room))
+            more, hits, left = _look_inside(io.BytesIO(data), data, room - len(data), deep + 1)
+            out += [data, more]
+            if not opened.eof or opened.unused_data.strip(b"\0"):
+                left = "Only the beginning of what is inside was checked."
+        except zlib.error:
+            left = "What is inside could not be opened, so it was not checked."
+    elif kind:
+        left = f"What is inside this {kind} archive was not checked."
+    elif raw[257:262] == b"ustar" or raw[0x8001:0x8006] == b"CD001":
+        left = "The files in this archive or disk image were only searched as one piece, not one by one."
+    elif b"%PDF" in raw[:1024]:
+        for m in re.finditer(rb"/ObjStm.{0,400}?stream\r?\n", raw, re.S):
+            if room <= 0:
+                left = "Only the first part of what is packed in this PDF was checked."
+                break
+            try:
+                out.append(zlib.decompressobj().decompress(memoryview(raw)[m.end() : m.end() + PART], room))
+                room -= len(out[-1])
+            except zlib.error:
+                left = "Part of this PDF is packed in a way that was not opened."
+        if b"/Encrypt" in raw:
+            left = "This PDF is locked, so its content was not checked."
+        said = b"\n".join([raw, *out])
+        for sev, rule, word in (("MEDIUM", "pdf-script", rb"/JavaScript\b"), ("MEDIUM", "pdf-starts-program", rb"/Launch\b"), ("INFO", "pdf-open-action", rb"/OpenAction\b"), ("INFO", "pdf-embedded-file", rb"/EmbeddedFile\b")):
+            if re.search(word, said):
+                hits.append({"severity": sev, "rule": rule})
+    elif raw[:4] == b"\xd0\xcf\x11\xe0":
+        if "_VBA_PROJECT".encode("utf-16-le") in raw:
+            hits.append({"severity": "MEDIUM", "rule": "office-macro"})
+        if "EncryptedPackage".encode("utf-16-le") in raw:
+            left = "This Office file is locked with a password, so its content was not checked."
+        elif b"MSCF" in raw:
+            left = "The files packed in this installer were not checked."
+    return b"\n".join(out), hits, left
+
+
+def _utf16(raw: bytes) -> bytes:
+    """The UTF-16 text in a file as plain bytes. Windows writes .reg exports and many scripts that way."""
+    if raw[:2] == b"\xfe\xff":
+        return raw.decode("utf-16", "replace").encode("utf-8", "replace")
+    return b"\n".join(m[0][::2] for m in re.finditer(rb"(?:[\t\n\r -~]\x00){6,}", raw))
 
 
 def _check_authenticode(fp: Path) -> str:
@@ -1036,8 +1256,9 @@ def _check_authenticode(fp: Path) -> str:
     try:
         ps = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-             f"(Get-AuthenticodeSignature -LiteralPath '{str(fp).replace(chr(39), chr(39)*2)}').Status.ToString()"],
-            capture_output=True, text=True, timeout=6,
+             "(Get-AuthenticodeSignature -LiteralPath $env:FC_FILE).Status.ToString()"],
+            # As data and never as part of the command: PowerShell also takes curly quotes in a name as quotes.
+            capture_output=True, text=True, timeout=6, env={**os.environ, "FC_FILE": str(fp)},
         )
         return ps.stdout.strip() or "Unknown"
     except Exception:
@@ -1158,24 +1379,48 @@ def action_malware_triage(req: dict) -> dict:
     target = Path(target_str)
     if not target.exists():
         return {"error": f"Path not found: {target}"}
-    files = [target] if target.is_file() else [
-        p for p in target.rglob("*")
-        if p.is_file() and not any(part in {".git", "node_modules", "__pycache__"} for part in p.parts)
-    ][:80]
+    end, listed = _until(req), time.monotonic() + 8
+    files, skipped, notes = [], [], []
+    for p in [target] if target.is_file() else target.rglob("*"):
+        if any(part in {".git", "node_modules", "__pycache__"} for part in p.relative_to(target).parts):
+            notes = ["The folders .git, node_modules and __pycache__ were left out."]
+        elif p.is_file():
+            files.append(p)
+        if time.monotonic() > listed:
+            notes.append("The folder is so large that not even all its files were counted.")
+            break
+    files.sort(key=lambda p: not RISKY.search(p.name))
 
     results = []
-    for f in files:
+    for n, f in enumerate(files):
+        if n >= 80 or time.monotonic() > end:
+            why = "more than 80 files" if n >= 80 else "the time was over"
+            skipped += [{"file": str(x), "reason": why} for x in files[n:]]
+            break
         try:
             st = f.stat()
-            if st.st_size > 20 * 1024 * 1024:
-                continue
-            raw = f.read_bytes()
-        except Exception:
+            digest = hashlib.sha256()
+            with f.open("rb") as h:
+                raw = h.read(2 * PART)
+                digest.update(raw)
+                # Reading a disk image of many GB would use up the time for everything else.
+                stop = min(end, time.monotonic() + 10)
+                while digest and (chunk := h.read(8 << 20)):
+                    digest.update(chunk)
+                    digest = digest if time.monotonic() < stop else None
+                if st.st_size > 2 * PART:
+                    h.seek(-PART, 2)
+                    raw = raw[:PART] + b"\n" + h.read()
+        except Exception as e:
+            skipped.append({"file": str(f), "reason": f"cannot be read: {getattr(e, 'strerror', '') or type(e).__name__}"})
             continue
         ent = round(_shannon_entropy(raw), 3)
-        hits = []
+        inside, hits, left = _look_inside(f, raw)
+        if st.st_size > 2 * PART:
+            left = f"Only the first and last {PART >> 20} MB of {st.st_size >> 20} MB were checked. {'' if digest else 'It is too large to calculate its hash in time. '}{left}".strip()
+        said = [raw, inside, _utf16(raw), _utf16(inside)]
         for sev, rule, rx in MALWARE_IOC_RULES:
-            if rx.search(raw):
+            if any(rx.search(x) for x in said):
                 hits.append({"severity": sev, "rule": rule})
         sig = _check_authenticode(f) if f.suffix.lower() in {".exe", ".dll", ".ps1", ".sys"} else ""
         is_pe = raw[:2] == b"MZ"
@@ -1195,28 +1440,37 @@ def action_malware_triage(req: dict) -> dict:
             except Exception:
                 pass
         risk = "HIGH" if any(h["severity"] == "HIGH" for h in hits) or (is_pe and ent >= 7.2 and len(suspicious_apis) >= 3) else (
-            "MEDIUM" if hits or (is_pe and ent >= 7.2) or (sig and sig not in ("Valid", "Unavailable")) else "LOW"
+            "MEDIUM" if any(h["severity"] == "MEDIUM" for h in hits) or (is_pe and ent >= 7.2) or (sig and sig not in ("Valid", "Unavailable")) else "NOT CHECKED" if left else "LOW"
         )
         results.append({
             "file": str(f),
             "sizeBytes": st.st_size,
-            "sha256": hashlib.sha256(raw).hexdigest(),
+            "sha256": digest and digest.hexdigest(),
             "entropy": ent,
             "isPE": is_pe,
             **({"signatureStatus": sig} if sig else {}),
             "risk": risk,
+            **({"notLookedAt": left} if left else {}),
             "iocHits": hits,
             "suspiciousApis": sorted(set(suspicious_apis))[:20],
         })
 
-    results.sort(key=lambda r: {"HIGH": 0, "MEDIUM": 1, "LOW": 2}.get(r["risk"], 3))
+    results.sort(key=lambda r: {"HIGH": 0, "MEDIUM": 1, "NOT CHECKED": 2, "LOW": 3}[r["risk"]])
+    if skipped:
+        notes.insert(0, f"Only {len(results)} of {len(files)} files were checked. The others are not known to be clean. Check a smaller folder or single files for the rest.")
     return {
         "mode": "file_triage",
         "path": str(target),
+        **({"note": " ".join(notes)} if notes else {}),
+        "filesFound": len(files),
         "filesScanned": len(results),
+        "filesSkippedCount": len(skipped),
         "highRiskCount": sum(1 for r in results if r["risk"] == "HIGH"),
         "mediumRiskCount": sum(1 for r in results if r["risk"] == "MEDIUM"),
+        "notCheckedCount": sum(1 for r in results if r["risk"] == "NOT CHECKED"),
         "findings": results[:40],
+        "findingsNotListed": max(0, len(results) - 40),
+        **({"filesSkipped": skipped[:20]} if skipped else {}),
     }
 
 

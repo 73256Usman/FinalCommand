@@ -125,10 +125,12 @@ function sameError(f, value, errors) {
     (loop && !loop.split(/\W+/).includes(name) ? `The loop in it names its values ${loop}, but the line also uses ${name}. ` : '') +
     (loop || /^(?:Syntax|Indentation|ModuleNotFound|Import)/.test(why) ? 'Change exactly this line, or do this part in a simpler way. A change anywhere else cannot help.' : 'What this line gets does not fit it. Compare it with the values shown above, then change this line or the line that makes those values, or do this part in a simpler way.')
 }
+// Whoever wants a proof for each claim needs the numbers. An edit such as "delete the line with the price" does not.
+const LINES = /\bline (?:numbers?|references?)\b|\b(?:log|evidence) lines?\b|\blines? #?\d+|\b(?:which|what) lines?\b|\bcit(?:e[sd]?|ing|ations?)\b|\b(?:prove[sn]?|proof|evidence|point(?:s|ing)? to|refer\w* to)\b[^.!?\n]{0,60}\blines?\b|\blines?\b[^.!?\n]{0,40}\b(?:prove[sn]?|proof|evidence)\b|\w\.(?:log|[ct]sv|jsonl?|txt|xml|md|py|js|html?):\d/i
 function forModel(messages, folder, turn) {
   messages = require('./step-notes.cjs').annotate(messages, turn, folder)
   const asked = messages.findLast((m) => m.role === 'user' && !/^\s*</.test(text(m) || ''))
-  const keep = /\bline numbers?\b|\blines? #?\d+|\b(?:which|what) lines?\b/i.test(text(asked) || '')
+  const keep = LINES.test(text(asked) || '')
   // Long absolute paths cost tokens and get mistyped. Files in the project are shown by their short name.
   const root = folder ? path.resolve(folder) + path.sep : ''
   const brief = (value) => {
@@ -146,8 +148,8 @@ function forModel(messages, folder, turn) {
   })
 }
 
-// A picture written into a page as text costs thousands of tokens and tells nothing.
-const flat = (s) => s.replace(/[A-Za-z0-9+/=]{400,}/g, (m) => /[a-z]/.test(m) && /[A-Z]/.test(m) && /\d/.test(m) ? `[${m.length} characters of data left out]` : m)
+// A picture or a font written into a page as text costs thousands of tokens and tells nothing. An encoded command in a log is what the person asks about.
+const flat = (s) => s.replace(/(?<=data:(?:image|audio|video|font|application\/[\w.-]*font[\w-]*)[^\s,]{0,60};base64,)[A-Za-z0-9+/=]{400,}|(?<![A-Za-z0-9+/=])(?:iVBOR|\/9j\/|R0lGOD|UklGR)[A-Za-z0-9+/=]{395,}/g, (m) => /[a-z]/.test(m) && /[A-Z]/.test(m) && /\d/.test(m) ? `[${m.length} characters of data left out]` : m)
 const LIMIT = 1600
 function clip(value) {
   value = flat(value)
@@ -307,4 +309,19 @@ function locate(call, folder) {
     if (fs.existsSync(path.join(folder, rest))) return use(rest)
   }
 }
-module.exports = { repeats, stuck, stale, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }
+// The mark at the start of a UTF-8 file. Excel and Windows PowerShell need it for umlauts, and the text editor drops it.
+const MARK = '\ufeff'
+function marked(file) {
+  try {
+    const b = Buffer.alloc(3), f = fs.openSync(file, 'r')
+    try { return fs.readSync(f, b) === 3 && b.toString('utf8') === MARK } finally { fs.closeSync(f) }
+  } catch { return false }
+}
+// Puts it back after an edit. The new version goes along, or the next edit would think that somebody else changed the file.
+async function remark(files, target, outcome, ...more) {
+  try {
+    const text = fs.readFileSync(files.processPath(target), 'utf8'), { version } = await files.writeText(target, MARK + text, { kind: 'replaceIfVersion', version: outcome.version }, ...more)
+    return { ...outcome, version }
+  } catch { return outcome }
+}
+module.exports = { MARK, marked, remark, repeats, stuck, stale, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }

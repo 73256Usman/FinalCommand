@@ -23,6 +23,12 @@ window.addEventListener('DOMContentLoaded', () => {
       return
     observer.disconnect()
     ipcRenderer.send('workspace-ready')
+    // When the page breaks as a whole, nothing of it is left. The app then offers to open it again.
+    let empty = 0
+    setInterval(() => {
+      empty = document.getElementById('root')?.childElementCount ? 0 : empty + 1
+      if (empty === 3) ipcRenderer.send('fc-blank')
+    }, 1000)
   }
   const observer = new MutationObserver(ready)
   observer.observe(document.body, {
@@ -513,21 +519,22 @@ const repeated = (before, after) => {
 const compared = new WeakMap()
 function onceOnly() {
   if (document.querySelector('[data-chat-running]')) return
-  let last = null
+  // Every answer is compared with all that stay below it, since one with news may stand between two alike.
+  let kept = []
   for (const row of [...document.querySelectorAll('[data-chat-flow-kind]')].reverse()) {
-    if (/^(?:user|steering)$/.test(row.dataset.chatFlowKind)) last = null
+    if (/^(?:user|steering)$/.test(row.dataset.chatFlowKind)) kept = []
     const body = row.querySelector('.hWmORq_root:not([data-streaming]) .hWmORq_body')
     if (!body || row.closest('[data-chat-group-part=process]')) continue
     const text = body.textContent
-    if (last && !body.querySelector('pre,table')) {
-      const key = text.length + '|' + last.length
+    if (kept.length && !body.querySelector('pre,table')) {
+      const key = [text, ...kept].map((t) => t.length).join('|')
       if (compared.get(row) !== key) {
         compared.set(row, key)
-        row.toggleAttribute('data-fc-said', repeated(text, last))
+        row.toggleAttribute('data-fc-said', kept.some((after) => repeated(text, after)))
       }
       if (row.hasAttribute('data-fc-said')) continue
     }
-    last = text
+    kept.push(text)
   }
 }
 async function fileLinks() {
@@ -889,12 +896,14 @@ function openFind() {
     const turn = ++mine.turn,
       q = input.value.trim(),
       words = q.toLowerCase().split(/\s+/).filter(Boolean),
-      fits = (text) => words.every((w) => text.toLowerCase().includes(w))
+      fits = (text) => words.every((w) => text.toLowerCase().includes(w)),
+      // "load the model" also fits "Unload the model".
+      begins = (text) => words.every((w) => (' ' + text.toLowerCase()).includes(' ' + w))
     on = 0
     const all = [...actions, current.area === 'work' ? ['Go to Chat', 'chat', 'area switch', () => goArea('chat')] : ['Go to Work', 'work', 'area switch', () => goArea('work')]]
     groups.actions = all
       .filter(([label, , more]) => fits(label + ' ' + more))
-      .sort((a, b) => fits(b[0]) - fits(a[0]))
+      .sort((a, b) => begins(b[0]) - begins(a[0]) || fits(b[0]) - fits(a[0]))
       .slice(0, q ? 5 : 7)
       .map(([label, icon, , go]) => ({ label, icon, run: go }))
     mine.chats ||= fromPage({}).then((r) => r.chats || [])
@@ -960,6 +969,8 @@ document.addEventListener(
   },
   true,
 )
+// The copy of a chat belongs to the same area as the chat.
+document.addEventListener('fc-fork', (e) => ipcRenderer.send('fc-fork', ...JSON.parse(e.detail)))
 // The gear on a project row.
 document.addEventListener('fc-project', (e) => ipcRenderer.send('fc-project', String(e.detail)))
 window.addEventListener(
@@ -1051,7 +1062,7 @@ window.addEventListener('DOMContentLoaded', () => {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['data-fc-session', 'data-fc-locked', 'data-ds-dark-theme'],
+    attributeFilter: ['data-fc-session', 'data-fc-locked', 'data-ds-dark-theme', 'data-streaming'],
   })
   document.addEventListener(
     'pointerdown',

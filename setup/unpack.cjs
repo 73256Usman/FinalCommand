@@ -76,7 +76,7 @@ async function unzip(file, place, tell = () => {}) {
         await pipeline(...[read, e.way && zlib.createInflateRaw({ chunkSize: 1 << 20 }), count, fs.createWriteStream(to, { highWaterMark: 1 << 22 })].filter(Boolean))
       }
       if (crc !== e.crc || long !== e.size) throw Error('The package is damaged.')
-      out.push([to, long])
+      out.push([to, [long, crc]])
       tell(e.packed)
     })
     return out
@@ -114,7 +114,7 @@ async function untar(file, place, tell, skip = 1) {
     const name = clean(e.name).split('/').slice(skip).join('/'), to = name && place(name)
     if (!to) return
     await save(to, e.data)
-    out.push([to, e.data.length])
+    out.push([to, [e.data.length, zlib.crc32(e.data)]])
   })
   return out
 }

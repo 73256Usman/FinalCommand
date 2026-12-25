@@ -8,10 +8,14 @@ const VALUE = /\b(?:when|what time|until when|how (?:much|many|warm|cold|hot|hig
 const ALWAYS = /\b(?:weather|forecast|exchange rate|(?:share|stock|bitcoin|gold|oil|gas|fuel|electricity) price|sunrise|sunset|(?:high|low) tide|opening hours|timetable)\b/i
 const ASK = /\?|^\W*(?:(?:hey|hi|ok|so|and|please|pls|can you|could you|do you know)[,:]?\s+)*(?:tell me|give me|show me|check|look up|find(?: out)?|get me|when|what|whats|how|which|until|is|are|does|did|will|current|latest|today|weather|price)\b/i
 // Writing, code and calculations have their own numbers, and the clock of this PC is known.
-const OTHER = /\b(?:write|draft|story|poem|example|sample|fake|imagine|suppose|if i|script|code|function|program|css|html|sql|regex|calculate|convert|what (?:day|date|time) is it|(?:the|today['’]?s) date|explain|how (?:do|does|can|to)|plan (?:my|a|our)|should i|recipe|idea|joke)\b/i
+const OTHER = /\b(?:write|draft|story|poem|example|sample|fake|imagine|suppose|if i|script|code|function|program|css|html|sql|regex|calculate|convert|what (?:day|date|time) is it|(?:the|today['’]?s) date|explain|how (?:do|does|can|to)|plan (?:my|a|our)|should i|(?:hot|cold|warm|long|temperature)\b.*\b(?:oven|fridge|freezer|bake|roast|cook)|(?:oven|fridge|freezer)\b.*\b(?:temperature|degrees)|(?:to|i|we|you) (?:bake|roast|cook)|recipe|idea|joke)\b/i
+// "What was the price of the first one, and is it still made today?"
+const PAST = /^(?:(?!\b(?:is|are|does)\b).)*\b(?:was|were|did)\b.*\b(?:(?:of|for) the first|in (?:1[5-9]\d\d|200\d))\b/i
+// A question about a data file or with a line of a log in it is answered from the file, also with a converted time or a share. "Save it to prices.csv" is no such question.
+const DATA = /(?<!\b(?:save|put|store|write|add|append|export|enter|note|copy)\b[^?!\n]{0,60}\b(?:to|into|in|as) (?:(?:the|my|a|file) ){0,2}[\w\\/.-]*)(?<![\w\\/.-])[\w\\/.-]*[\w-]\.(?:log|[ct]sv|jsonl?|txt|xml|eml|evtx|pcap\w*)\b|\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d|\b1[5-9]\d{8}(?:\d{3})?\b/i
 function live(ask) {
   const s = String(ask || '').trim()
-  return !!s && s.length < 500 && !s.includes('```') && ASK.test(s) && !OTHER.test(s) && (ALWAYS.test(s) || (NOW.test(s) && VALUE.test(s)))
+  return !!s && s.length < 500 && !DATA.test(s) && !s.includes('```') && ASK.test(s) && !OTHER.test(s) && !PAST.test(s) && (ALWAYS.test(s) || (NOW.test(s) && VALUE.test(s)))
 }
 const CLOCK = /(?<![\d:.,-])(?:([01]?\d|2[0-3])[:.h]([0-5]\d)(?::[0-5]\d)?(?!\d|[.:]\d|\s*(?:%|°|percent|degrees|euros?|dollars?|usd|eur|kr))(?:\s*([ap])\.?\s?m\b)?|(1[0-2]|0?[1-9])\s*([ap])\.?\s?m\b)/gi
 const AMOUNT = /[$€£¥₹]\s?(\d[\d.,]*)|(?<![\w.,-])(-?\d[\d.,]*)\s*(?:(?:thousand|million|billion|k|m|bn)\s+)?(%|°\s?[CF]?|(?:percent|degrees|celsius|fahrenheit|USD|EUR|GBP|NOK|SEK|DKK|CHF|JPY|INR|PKR|euros?|dollars?|pounds?|cents?|kr(?:oner|onor)?|km\/h|kph|mph|m\/s|knots?|mm|cm|points?|goals?)\b)/gi

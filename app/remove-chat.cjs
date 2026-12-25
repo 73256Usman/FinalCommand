@@ -21,6 +21,10 @@ class RemovedChats {
   add(ids) {
     for (const id of ids) if (ID.test(id)) this.ids.add(id)
     this.save()
+    // The engine has its saved prompts open. It finds this before it opens them the next time.
+    const prompts = path.join(path.dirname(this.home), 'cache', 'kv.old')
+    fs.mkdirSync(path.dirname(prompts), { recursive: true })
+    fs.writeFileSync(prompts, '')
     this.files()
   }
   /** True when nothing of these chats is left on the drive. */
@@ -35,7 +39,11 @@ class RemovedChats {
     for (const id of this.ids) {
       for (const f of folders) if (fs.existsSync(path.join(all, f, id))) gone(path.join(all, f, id))
       gone(path.join(this.home, 'storages', 'session_projcache', 'sessions', id + '.json'))
+      // What the tools kept for this chat alone: its last request, what it was told to leave alone, earlier versions of its files.
+      for (const kept of [['wish', id + '.json'], ['protect', id + '.json'], ['undo', id]]) gone(path.join(this.home, 'temp', ...kept))
     }
+    // The note that was pinned to the chat, and the mark that it was private.
+    try { require('./memory.cjs').forget(this.home, this.list()) } catch { clean = false }
     return clean
   }
   /** Before the chat program starts: the rest of the files and every mention in the lists. */
@@ -56,4 +64,6 @@ class RemovedChats {
     this.save()
   }
 }
-module.exports = { RemovedChats, ID }
+// What the question before deleting says. A backup is a copy of every chat of its day, so it still holds this one.
+const words = (backup) => 'The chat cannot be brought back. Files it made stay in your project. Files you added to it are kept, too. Temporary copies of long texts go within 30 days, and what the model stored for speed when it next starts.' + (backup ? ' Backups that you made before still hold the chat. To remove them too, open Settings, Storage and backup, Open backups.' : '')
+module.exports = { RemovedChats, ID, words }

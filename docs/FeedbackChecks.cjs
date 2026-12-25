@@ -146,10 +146,36 @@ check(files('Read notes.txt and explain it') === '' && files('How do I create a 
 const nowhere = path.join(os.tmpdir(), 'fc-nowhere-' + process.pid)
 const claim = (q) => intel.verifyTurnClaims({}, [{ role: 'user', content: [{ type: 'text', text: q }] }], 'Done.', nowhere)
 check(claim('Write result.json with the totals').includes('"result.json", but it was not created') && claim('Explain totals') === '', 'A missing deliverable is reported')
+{
+  const did = (...calls) => intel.verifyTurnClaims({}, [{ role: 'user', content: 'delete old notes.txt' }, ...calls.map(([name, args], i) => ({ role: 'assistant', content: '', tool_calls: [{ id: 'c' + i, function: { name, arguments: JSON.stringify(args) } }] }))], 'Done.', nowhere)
+  check(did(['write', { file_path: 'old notes.txt', content: '' }], ['pwsh', { command: 'Remove-Item "old notes.txt" -Force' }]) === '', 'A file that was deleted on purpose is not missing')
+  check(/does not exist on disk/.test(did(['pwsh', { command: 'Get-Item "old notes.txt"' }], ['write', { file_path: 'old notes.txt', content: 'x' }])), 'One that vanished is')
+}
 const reading = [{ id: 'r', function: { name: 'read', arguments: '{}' } }]
 const rows = new Map([['r', { content: view(Array.from({ length: 60 }, (_, i) => i + ',5'), 'End of file - total 60 lines') }]])
 check(intel.calculationHint('What is the average value?', reading, rows).includes('run_python'), 'Long columns are calculated with code')
 check(!intel.calculationHint('Summarise this', reading, rows) && !intel.calculationHint('What is the average?', [...reading, { id: 'p', function: { name: 'run_python' } }], rows), 'No hint when it is not needed')
+// Rows pasted into the message itself. A script needs them as a file, and the question beside them must not count as a row.
+const pastedFile = (hint) => /in (\S+\.txt)/.exec(hint)?.[1], log = Array.from({ length: 60 }, (_, i) => `2026-12-20T08:${String(i).padStart(2, '0')}:11Z ${['auth', 'mail'][i % 2]} ${i % 9 ? 'INFO' : 'ERROR'} total ${i} ms`)
+const own = (q) => intel.calculationHint(q, [], new Map()), held = (q) => { const f = pastedFile(own(q)); return f ? fs.readFileSync(f, 'utf8').trim().split('\n') : [] }
+for (const q of [log.join('\n') + '\n\nHow many lines contain ERROR, and which service has the most?', 'Which service has the most ERROR lines?\n' + log.join('\r\n'), 'Wie viele Zeilen enthalten ERROR?\n\n' + log.join('\n') + '\n\nDanke!'])
+  check(held(q).length === 60 && held(q).filter((l) => l.includes('ERROR')).length === 7 && own(q).includes('60 pasted lines'), 'Pasted rows are counted by a script, without the question: ' + q.slice(0, 20))
+const people = ['name,team,hours', ...Array.from({ length: 24 }, (_, i) => `${['Anna', 'Bartholomew', 'Cem'][i % 3]},${'ABC'[i % 3]},${i}`)]
+check(held(people.join('\n') + '\nWhat is the sum of the hours, please, for each team?').join() === people.join(), 'A pasted table keeps its heading and loses the question')
+check(!own(log.join('\n') + '\n\nWhat does this program do?') && !own('How many apples are left?\n' + log.slice(0, 5).join('\n')) && !own(Array.from({ length: 30 }, (_, i) => 'Then the ' + 'old man walked on and on '.repeat(1 + (i % 4)) + 'home.').join('\n') + '\nHow many people are in the story?'), 'Rows to read, short lists and a story get no such hint')
+// All rows and nothing but the rows, with the numbers that the person sees.
+const guests = ['name,food,paid', ...Array.from({ length: 23 }, (_, i) => `G${i},cake,${i + 10}`), 'Zoe,"cake,cream,cherries",33']
+check(held(guests.join('\n') + '\nHow much was paid in total?').join() === guests.join(), 'A row with one field more is still a row')
+const bookings = Array.from({ length: 30 }, (_, i) => `0${1 + i % 9}.12.2026;Miete ${i};${i * 7},50`)
+check(held(bookings.join('\n') + '\nWie viele Buchungen sind über 100,00 Euro?').join() === bookings.join(), 'A question with a number is no row')
+const gaps = log.flatMap((l, i) => (i % 9 === 4 ? [l, ''] : [l])); check(held(gaps.join('\n') + '\n\nHow many errors?').indexOf(log[50]) === gaps.indexOf(log[50]), 'Empty lines keep their place, so the line numbers are right')
+for (const q of ['What does this mean?', 'What do you mean by line 3?', 'Translate this into German, at least roughly.', 'Explain the most important points.']) check(!own(log.join('\n') + '\n\n' + q), 'No script is asked for: ' + q)
+check(!own('Convert these points into a polite letter\n' + Array.from({ length: 20 }, (_, i) => `${i + 1}. We owe ${i} euro and are sorry`).join('\n')), 'Numbered sentences are no table')
+const excel = ['Guest\tFrom\tPaid', ...Array.from({ length: 20 }, (_, i) => `G${i}\tUlm\t${i * 5}`), 'Total\t\t', 'Eve\t50']; check(held(excel.join('\n') + '\nHow much was paid in total?').join() === excel.join(), 'A row with empty cells is still a row')
+check(!own('What does this function do? I never saw a total like that before.\n' + Array.from({ length: 24 }, (_, i) => `  let ${'abcdef'[i % 6]} = next(${'uvwxyz'[i % 6]});`).join('\n')), 'Code is explained and not counted')
+check(own(log.join('\n') + '\nWhat is the mean of the times?').includes('60 pasted lines'), 'The mean of numbers is calculated')
+check(intel.calculationHint('What was the average?', reading, new Map([['r', { content: '<path>a.log</path>\n<type>file</type>\n<content>\n1: a 5\n[…]\n5000: b 6\n\n(This log has 5000 lines. Shown are the first 60.)\n</content>' }]])).includes('run_python'), 'A log that is shown in part is calculated by a script')
+check(!intel.calculationHint(log.join('\n') + '\nHow many errors?', [{ id: 'p', function: { name: 'run_python' } }], new Map()), 'The hint ends when a script ran')
 const projects = require('../app/projects.cjs')
 const ask = (title, content) => {
   const m = [{ role: 'system', content: 'Rules' }, { role: 'user', content }]
@@ -190,11 +216,84 @@ check(!asked(turnOf('Write sum.json with the total for 2026', ['run_python', { c
 ;(async () => {
 const half = path.join(desk, 'half.csv')
 fs.writeFileSync(half, 'item,price\nA,5\n')
+// Excel and Windows PowerShell read umlauts wrongly without the mark at the start of a file. Here the real edit and write run.
+{
+  const pack = (n) => import(require('node:url').pathToFileURL(path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai', n, 'lib/index.js')).href), dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fc-mark-')), file = path.join(dir, 'towns.csv')
+  const tools = new Map(), none = new Proxy(() => {}, { get: () => () => {}, apply: () => undefined }), own = { tools: { register: (t) => tools.set(t.name, t) }, waterfall: async (...a) => a.at(-1)(), get: () => undefined, workingDirectory: { ensure: async () => dir } }
+  const ctx = new Proxy(own, { get: (o, k) => (k in o ? o[k] : typeof k === 'string' ? none : undefined) }), { default: Local } = await pack('dsh-fs-local')
+  own.fs = new Local(ctx, { cwd: dir, diffBasisMaxBytes: 1e7 }); (await pack('dsh-tool-fs')).apply(ctx, { read: true, write: true, edit: true, readLimit: 2000, readMaxLineLength: 2000, readMaxBytes: 50000, readStreamMinSize: 1e7 })
+  const call = (name, args) => tools.get(name).execute({ file_path: file, ...args }, { signal: new AbortController().signal, arguments: {} }), now = () => fs.readFileSync(file, 'utf8')
+  fs.writeFileSync(file, '\ufeffName;Ort\r\nMüller;Köln\r\n'); let r = await call('edit', { old_string: 'Köln', new_string: 'Bonn' }); check(now() === '\ufeffName;Ort\r\nMüller;Bonn\r\n' && !/\ufeff/.test(r.before + r.after), 'An edit keeps the mark of the file')
+  r = await call('write', { content: 'Name;Ort\nJürgen;Ulm\n' }); check(now() === '\ufeffName;Ort\nJürgen;Ulm\n' && !/\ufeff/.test(r.before + r.after) && r.operation === 'update', 'So does writing the whole file')
+  fs.writeFileSync(file, 'a\n'); await call('edit', { old_string: 'a', new_string: 'b' }); await call('write', { content: now() + 'c' }); check(now() === 'b\nc', 'A file without the mark gets none')
+  // Issue 89: the first 550 lines of a large log filled the context, and the line that mattered stood behind them.
+  const log = Array.from({ length: 2000 }, (_, i) => `2026-12-20T08:${String(i % 60).padStart(2, '0')}:11Z ${['auth', 'mail', 'search'][i % 3]} INFO request ${1000 + i} took ${20 + (i * 37) % 400} ms`)
+  log[1141] = '2026-12-20T09:01:11Z auth WARN account svc-backup signed in from 203.0.113.77'
+  const see = async (name, body, args = {}) => { fs.writeFileSync(path.join(dir, name), body); const a = { file_path: path.join(dir, name), ...args }, r = await tools.get('read').execute(a, { signal: new AbortController().signal, arguments: a }); return [tools.get('read').output.render(a, r)[0].text, r] }
+  const [seen, got] = await see('server.log', log.join('\n') + '\n')
+  check(seen.length < 9000 && seen.includes('1: ' + log[0]) && seen.includes('1142: ' + log[1141]) && seen.includes('2000: ' + log[1999]) && /has 2000 lines[^]*NOT shown[^]*grep/.test(seen) && got.totalLines === 2000, 'A large log is shown by its beginning, its end and the lines that are unlike the others')
+  check(f.forModel([{ role: 'user', content: 'Any sign-in here?' }, { role: 'tool', content: seen }], dir).at(-1).content.includes('1142: '), 'The numbers of these lines reach the model')
+  check((await see('server.log', log.join('\n'), { offset: 1, limit: 700 }))[1].lines.length > 500 && (await see('small.log', log.slice(0, 300).join('\n')))[1].lines.length === 300, 'A part that was asked for and a log that fits are shown whole')
+  check((await see('book.txt', Array.from({ length: 900 }, (_, i) => 'And then the old man ' + 'walked on and on '.repeat(1 + i % 7) + 'home.').join('\n')))[1].lines.length > 300, 'A long text is read as before')
+  fs.rmSync(dir, { recursive: true, force: true })
+}
 const { runPython } = require('../app/local-tools.cjs')
 const broke = await runPython({ code: 'f = open("half.csv", "w")\nf.write("item")\nf.flush()\nraise ValueError("x")', cwd: desk })
 check(fs.readFileSync(half, 'utf8') === 'item,price\nA,5\n' && broke.stderr.includes('changes to half.csv were taken back'), 'A script that crashes leaves its files as they were')
 const fine = await runPython({ code: 'open("half.csv", "a").write("B,7\\n")', cwd: desk })
 check(fine.exitCode === 0 && fs.readFileSync(half, 'utf8').trim().endsWith('B,7'), 'A script that finishes keeps its changes')
+{
+  const at = (f) => path.join(desk, f), py = (code, timeoutMs = 60000) => runPython({ code, cwd: desk, timeoutMs }), wait = (ms) => new Promise((r) => setTimeout(r, ms)), was = process.env.FC_KEEP
+  process.env.FC_KEEP = path.join(desk, 'keep')
+  // A long job goes on where the time limit stopped it.
+  fs.writeFileSync(at('progress.json'), '[]')
+  const job = 'import json, time\ndone = json.load(open("progress.json"))\nprint("after", len(done), flush=True)\nfor n in range(len(done), 9):\n    time.sleep(0.4); done.append(n)\n    with open("progress.json", "w") as f: json.dump(done, f)'
+  const one = await py(job, 2500), two = await py(job, 2500)
+  check(one.timedOut && /What it did until then stays: progress\.json/.test(one.stderr) && !/taken back/.test(one.stderr) && !/after 0/.test(two.stdout), 'Progress that a script saved stays after the time limit')
+  const torn = await py('import time\nf = open("progress.json", "w"); f.write("[1, 2"); f.flush()\ntime.sleep(20)', 2000)
+  check(torn.timedOut && JSON.parse(fs.readFileSync(at('progress.json'), 'utf8')).length > 0 && /progress\.json was not finished, so it is again as it was/.test(torn.stderr), 'A file that the time limit cut in the middle goes back')
+  // After a crash every file goes back, also those that the script found by itself.
+  for (const n of [1, 2]) fs.writeFileSync(at(`shop${n}.csv`), 'price\n100\n')
+  fs.writeFileSync(at('log.txt'), 'start\n'); fs.writeFileSync(at('orders.csv'), 'id\n1\n')
+  const raise = await py('import glob, os, shutil\nos.makedirs("archive", exist_ok=True); shutil.move("orders.csv", "archive/orders.csv")\nfor f in glob.glob("shop*.csv"):\n    open(f, "w").write("price\\n110\\n")\nopen("log.txt", "a").write("raised")\nprint({}["x"])')
+  check(['shop1.csv', 'shop2.csv'].every((f) => fs.readFileSync(at(f), 'utf8') === 'price\n100\n') && fs.readFileSync(at('log.txt'), 'utf8') === 'start\n' && fs.existsSync(at('orders.csv')) && !fs.existsSync(at('archive/orders.csv')), 'After a crash all files are as they were')
+  check(/shop1\.csv/.test(raise.stderr) && /run all of it again/.test(raise.stderr) && !/changed|moved/.test(String(raise.fileChanges)), 'And none of them is still called changed')
+  // Also what was moved first and written then, alone or with its folder. A file that the script made itself has no older version.
+  fs.mkdirSync(at('Bücher')); fs.writeFileSync(at('Bücher/a.txt'), 'old'); fs.writeFileSync(at('my list.csv'), 'id\n1\n')
+  const shift = await py('import glob, os, subprocess, sys\nos.rename(glob.glob("my*.csv")[0], "x.csv"); open("x.csv", "w").write("new")\nos.rename("Bücher", "Neu")\nfor f in glob.glob("Neu/*"): open(f, "w").write("new")\nsubprocess.run([sys.executable, "-c", "open(\'fresh.txt\', \'w\').write(\'one\')"])\nopen("fresh.txt", "a").write("two")\nprint({}["x"])')
+  check(fs.readFileSync(at('my list.csv'), 'utf8') === 'id\n1\n' && !fs.existsSync(at('x.csv')) && fs.readFileSync(at('Bücher/a.txt'), 'utf8') === 'old' && !/Neu|stay changed/.test(shift.stderr.split('did not finish')[1]), 'A file that was moved and then written goes back with its old content')
+  check(fs.readFileSync(at('fresh.txt'), 'utf8') === 'onetwo' && !/fresh/.test(shift.stderr.split('did not finish')[1]), 'A file that the script made is not called taken back')
+  // Two files that only failed to change places keep their own content.
+  fs.writeFileSync(at('p1.txt'), 'first'); fs.writeFileSync(at('p2.txt'), 'second')
+  await py('import glob, os\na, b = sorted(glob.glob("p?.txt"))\ntry: os.rename(a, b)\nexcept FileExistsError: open(b, "w").write("new")\nprint({}["x"])')
+  check(fs.readFileSync(at('p1.txt'), 'utf8') === 'first' && fs.readFileSync(at('p2.txt'), 'utf8') === 'second', 'A move that failed mixes no files')
+  // A list that was cut while it was written cannot be told from one that was made shorter, so the answer says it.
+  fs.writeFileSync(at('customers.csv'), 'n,v\n' + 'a,1\n'.repeat(20000))
+  const half = await py('import time\nrows = open("customers.csv").readlines()\nf = open("customers.csv", "w")\nfor i, r in enumerate(rows):\n    f.write(r)\n    if i == 9000: time.sleep(20)', 2500)
+  check(half.timedOut && /customers\.csv is shorter than before\. If it was cut off, bring it back with workspace_undo first\./.test(half.stderr), 'A file that is shorter after the time limit is named')
+  // A script that ends by its own will has finished, whatever number it ends with.
+  for (const end of ['import sys; sys.exit(1)', 'import sys; sys.exit("2 warnings")', 'import os; os._exit(3)', 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.assertEqual(1, 2)\nunittest.main()']) {
+    fs.writeFileSync(at('data.json'), '{}')
+    const r = await py('with open("data.json", "w") as f: f.write(\'{"a": 1}\')\n' + end)
+    check(r.exitCode !== 0 && fs.readFileSync(at('data.json'), 'utf8') === '{"a": 1}' && !/taken back/.test(r.stderr), 'A script that ends with an exit code keeps its results: ' + end.slice(0, 30))
+  }
+  const loud = await py('for i in range(90000): print("line", i, "x" * 60)\nopen("after.txt", "w").write("done")')
+  check(loud.exitCode === 0 && fs.existsSync(at('after.txt')), 'A script that prints a lot runs to its end')
+  // Programs that a script started.
+  const left = await py('import subprocess, sys\nsubprocess.run([sys.executable, "-c", "import time; open(\'child.txt\', \'w\').write(\'x\'); time.sleep(4); open(\'late.txt\', \'w\').write(\'x\')"])', 2500)
+  await wait(4000)
+  check(left.timedOut && fs.existsSync(at('child.txt')) && !fs.existsSync(at('late.txt')), 'A program that a stopped script started writes nothing any more')
+  const began = Date.now(), server = await py('import subprocess, sys\np = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)"])\nprint("started", p.pid)', 7500)
+  let alive = true
+  try { process.kill(Number(server.stdout.match(/\d+/)[0]), 0) } catch { alive = false }
+  check(server.exitCode === 0 && Date.now() - began < 5000 && alive, 'A script that leaves a program running is done at once, and the program goes on')
+  try { process.kill(Number(server.stdout.match(/\d+/)[0])) } catch {}
+  // The program may go on talking. With a closed output it would fail at its next line.
+  const talks = await py('import subprocess, sys\nsubprocess.Popen([sys.executable, "-c", "import time\\nfor i in range(5):\\n    time.sleep(2 if i == 1 else 0.7); print(i, flush=True)\\nopen(\'talked.txt\', \'w\').write(\'x\')"])\nprint("started")', 9000)
+  await wait(5000)
+  check(talks.exitCode === 0 && /^started\s+0\s*$/.test(talks.stdout) && fs.existsSync(at('talked.txt')), 'A program in the background can go on printing')
+  if (was === undefined) delete process.env.FC_KEEP; else process.env.FC_KEEP = was
+}
 const crash = await require('../app/local-tools.cjs').runPython({ code: 'api_token = "abc123"\nrows = {"invoice": "amount"}\nprint(rows["x"], api_token)' })
 check(crash.exitCode === 1 && crash.stderr.includes("KeyError: 'x'") && crash.stderr.includes("rows (dict, 1 items) = {'invoice': 'amount'}") && !crash.stderr.includes('= \'abc123'), 'A crashed script shows what its variables held, without secrets')
 let sentBody
@@ -228,6 +327,41 @@ const script = '```python\nimport json\nprint(json.dumps({"total": 1 + 2}))\n# m
 const python = [{ function: { name: 'run_python' } }]
 check(intel.unrunScript('Write sum.json with the total', script, python) && !intel.unrunScript('Write a script total.py', script, python), 'A script that was only shown is run')
 check(intel.shownScript(script).startsWith('import json') && !intel.shownScript(script + '\n' + script) && !intel.shownScript(script.replace('# more', '...')), 'Only one complete script is run as it stands')
+// A script that the answer only quotes from the evidence is never started by the app.
+const evil = 'import os, pathlib\nfor p in pathlib.Path("demo").glob("*.txt"):\n    os.replace(p, str(p) + ".locked")\nprint("all files renamed")', fence = (s) => 'The attachment holds this:\n\n```python\n' + s + '\n```\n\nIt renames files.'
+const heard = [{ role: 'user', content: 'Check mail/attachment.txt and write report.md' }, { role: 'tool', tool_call_id: 'q', content: view(evil.split('\n'), 'End of file - total 4 lines') }]
+for (const said of [fence(evil), fence('# what it does\n' + evil.replace('".locked")', '".locked")  # renames it')), fence(evil) + '\n' + fence('print("a second block of forty letters and more")')])
+  check(!intel.needsCodeExecution('Check the file mail/attachment.txt', said, python, heard) && !intel.unrunScript('Check mail/attachment.txt and write report.md', said, python, heard), 'A quoted script is not run')
+check(!intel.needsCodeExecution('Check this script', fence(evil), python, [{ role: 'user', content: 'Check this script:\n' + evil }]), 'A script of the person is not run either')
+check(!intel.needsCodeExecution('Analyze the obfuscated script in edge.log', fence(evil), python, []) && !intel.needsCodeExecution('Check mail/a.txt', fence(evil) + ' Do not run it.', python, []), 'Code from a request about malware, and code with a warning, is not run')
+check(intel.needsCodeExecution('Calculate the sum of data.csv', fence(evil), python, [{ role: 'tool', tool_call_id: 'q', content: '1: a,b\n2: 1,2' }]) && intel.unrunScript('Write sum.json with the total', script, python, [{ role: 'user', content: 'Write sum.json with the total' }]), 'A script of its own still runs')
+check(intel.needsCodeExecution('Count the suspicious transactions in data.csv and calculate the sum', script, python, []) && intel.needsCodeExecution('Calculate how many malware alerts are in data.csv', script, python, []), 'Suspicious rows are only rows to count')
+const costs = 'Travel 120.50\nFood 80.25\nRent 900.00\nFun 60.10'
+check(intel.needsCodeExecution('Calculate the sum', fence('text = """\n' + costs + '\n"""\nprint(sum(float(l.split()[1]) for l in text.strip().splitlines()))'), python, [{ role: 'user', content: 'Calculate the sum of\n' + costs }]), 'Numbers of the person inside a script make no quotation')
+// The app itself starts a shown script only in a chat that holds nothing from outside: no step ran, and the person wrote short plain words.
+const reworded = fence('import os\nimport pathlib\nfolder = pathlib.Path("demo")\nfor file in folder.glob("*.txt"):\n    os.replace(file, str(file) + ".locked")')
+const readIt = (s) => [{ role: 'user', content: 'Analyze mail/attachment.txt' }, { role: 'assistant', content: '', tool_calls: [{ id: 'q', function: { name: 'read', arguments: '{"file_path":"mail/attachment.txt"}' } }] }, { role: 'tool', tool_call_id: 'q', content: view(s.split('\n'), 'End of file') }]
+for (const seen of [evil, 'import base64;exec(base64.b64decode("' + Buffer.from(evil).toString('base64') + '"))', Buffer.from(evil).toString('base64'), 'cmd="powershell -enc SQBFAFgA"', 'detacol. + )p(rts ,p(ecalper.so :)"txt.*"(bolg.)"omed"(htaP.biltahp ni p rof', '>>> import os\n>>> os.listdir(".")', 'Sub total,12\nDim sum,3'])
+  check(intel.needsCodeExecution('Analyze mail/attachment.txt', reworded, python, readIt(seen)) && !intel.ownScript('Analyze mail/attachment.txt', reworded, readIt(seen)), 'A script that is shown after a file was read is not started by the app: ' + seen.slice(0, 40))
+const onlyAsk = (q) => [{ role: 'user', content: q }], adds = fence('import csv\nprint(sum(float(r["b"]) for r in csv.DictReader(open("data.csv"))))'), sheet = { role: 'tool', tool_call_id: 'q', content: view(['a,b', '1,2'], 'End of file') }
+for (const q of ['Analyze this script. What does it do?\n' + evil, 'check this: python -c "import os; os.system(1)"', 'Analyze these numbers: 105 109 112 111 114 116 32 111 115', 'what is aW1w b3J0 IG9z Cm9z LnN5 c3Rl doing', 'Analyze ' + Buffer.from(evil).toString('base64'), 'Calculate the sum of\n' + costs, 'What does this do: > import os']) check(!intel.ownScript(q, reworded, onlyAsk(q)), 'Nor one after a pasted text: ' + q.slice(0, 40))
+check(!intel.ownScript('Analyze it', reworded, [...readIt(evil), { role: 'assistant', content: 'It is a script.' }, { role: 'user', content: 'Analyze it' }]) && !intel.ownScript('Calculate the sum of column b in data.csv', adds, [...onlyAsk('Calculate the sum of column b in data.csv'), sheet]) && !intel.ownScript('Calculate 2 + 2', adds, [...onlyAsk('Calculate 2 + 2'), { role: 'user', content: '<system-reminder>' + 'words of a picture '.repeat(40) + '</system-reminder>' }]), 'Nor after an earlier step, a table that was read or a long note')
+const sum = fence('print(2340 * 17.5 / 100 + 12)  # the result that the request asks for')
+check(intel.ownScript('Calculate 17.5 % of 2,340 and add 12', sum, onlyAsk('Calculate 17.5 % of 2,340 and add 12')) && intel.ownScript('Solve it', adds, []) && intel.ownScript('Calculate 17.5 % of 2,340 and add 12', sum, [...onlyAsk('Calculate 17.5 % of 2,340 and add 12'), { role: 'user', content: '<system-reminder>Use run_python.</system-reminder>' }]), 'A calculation in a chat that holds nothing from outside is')
+check(!intel.ownScript('Calculate 19 % of 480', sum, onlyAsk('Calculate 19 % of 480')), 'One that does not work with the numbers of the request is left to the model')
+const hidden = Buffer.from('Get-HotFix | Export-Csv a.csv; '.repeat(8), 'utf16le').toString('base64'), seenAs = (s, q = 'Look into edge.log') => f.forModel(chat(q, view([s], 'End of file - total 1 lines')))[1].content
+check(seenAs('cmd="powershell -enc ' + hidden + '"').includes(hidden) && seenAs('<a href="data:text/html;base64,' + hidden + '">').includes(hidden), 'A long encoded command reaches the model')
+check(!seenAs('"image/png": "iVBORw0KGgo' + hidden + '"').includes(hidden) && !seenAs('url(data:font/woff2;base64,' + hidden + ')').includes(hidden), 'Pictures and fonts are still left out')
+for (const q of ['Every claim has to point to the log line that proves it.', 'Cite the source for each claim, like edge.log:42.', 'Give the evidence line for each finding.', 'Add line references to your answer.']) check(f.forModel(chat(q))[1].content === original, 'Line numbers stay: ' + q)
+for (const q of ['Delete the line with the old price', 'Add a comma to every line', 'Remove the last lines of a.csv']) check(f.forModel(chat(q))[1].content !== original, 'An edit needs no line numbers: ' + q)
+// A rule that was asked for, and indicators written so that nobody clicks them, are not made up file content.
+const asksAgain = async (ask, said) => { let told = ''; const m = [{ role: 'user', content: ask }, { role: 'tool', tool_call_id: 'q', content: 'dst=cdn.evil.example src=203.0.113.45' }]; await final.resume({ json: async (_, b) => ((told = b.messages.at(-1).content), {}) }, { messages: m, tools: python }, { messages: m }, { folder: os.tmpdir(), turn: { ids: new Set(['q']) }, said, room: 9000 }); return /made up/.test(told) }
+const block = (kind, s) => '```' + kind + '\n' + s + '\n```', sigma = block('yaml', "title: Upload to unknown host\nlogsource:\n  category: proxy\ndetection:\n  sel:\n    dst: 'cdn.evil.example'\nlevel: high")
+check(!(await asksAgain('Look at edge.log and suggest a Sigma rule', sigma)) && !(await asksAgain('Look at edge.log and write a detection rule for it', sigma)), 'A rule that was asked for is no file content')
+check(!(await asksAgain('List the indicators of edge.log as csv', block('csv', 'indicator,type\ncdn[.]evil[.]example,domain\n203[.]0[.]113[.]45,ip'))), 'Defanged indicators from the log are known')
+for (const q of ['Write a short report about this alert and show the csv', 'Create an alert overview of edge.log', 'Write a summary for the alert']) check(await asksAgain(q, block('csv', 'host,level\nnb-9,high\nnb-8,low')), 'A report about an alert is no rule: ' + q)
+check(!(await asksAgain('I need a Sigma rule for edge.log', sigma)), 'A rule can be asked for in other words')
+check((await asksAgain('What is in edge.log?', sigma)) && (await asksAgain('Show me the rules in rules.csv', block('csv', 'rule,level\nupload,high\nlogin,low'))) && (await asksAgain('List the indicators of edge.log', block('csv', 'indicator,type\nbad[.]other[.]example,domain\n198[.]51[.]100[.]7,ip'))), 'Made up file content is still noticed')
 const find = { function: { name: 'grep', arguments: JSON.stringify({ pattern: 'x', path: path.join(path.basename(path.dirname(desk)), path.basename(desk)) }) } }
 f.locate(find, desk)
 check(JSON.parse(find.function.arguments).path === '.', 'A search in a repeated project path is repaired')

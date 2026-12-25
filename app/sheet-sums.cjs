@@ -7,6 +7,7 @@ const column = (s) => [...s.toUpperCase()].reduce((n, x) => n * 26 + x.charCodeA
 const NUMBER = /^-?\d+(?:\.\d+)?(?:e-?\d+)?$/i
 const SUMMARY = /^\W*(?:[\p{L}\p{N}.,'’&()/-]+ ){0,4}(?:(?:sub|grand|overall) ?-?)?(?:totals?|sums?|averages?|summe|gesamt(?:summe)?|zwischensumme|durchschnitt|total(?:es|e)|somme|suma|promedio|moyenne)\b/iu
 const GRAND = /\b(?:grand|overall|all|whole|complete|gesamt\w*|general|général)\b/iu, BARE = /^\W*(?:totals?|summe|gesamt)\W*$/i
+const SURE = /^\W*(?:(?:sub|grand|overall|net)[ -]?totals?|averages?|zwischensumme|gesamtsumme|durchschnitt|promedio|moyenne)\W*$/i
 const SUB = /\b(?:sub ?-?total|zwischensumme|net total|sous-total)/i, LESS = /discount|rabatt|less|deduct|minus|refund|credit|paid|deposit/i
 // Numbers of one piece, a share or a name. They are not added up.
 const UNIT = /price|rate|average|avg|mean|share|percent|%|year|\bid\b|number|\bno\b|\bnr\b|median|\bper\b|\beach\b|\/|date|phone|\bzip|code|\bmin|\bmax|\bage\b|temperature|score/i
@@ -16,13 +17,36 @@ const PART = /\b(?:share|cost|amount|pays|owes|costs) (?:per|of|for) (?:person|e
 const RANGE = /^SUM\(\$?([A-Z]{1,3})\$?(\d+):\$?([A-Z]{1,3})\$?(\d+)\)$/i
 const SHOWN = /^([^=<>"]+?)\s*=\s*[$€£]?-?\d[\d.,]*\s*[$€£%]?$/
 const WORD = /\b(SUM|AVERAGE|MIN|MAX|COUNT|MEDIAN|PRODUCT)\(\s*(ABOVE|LEFT)\s*\)/gi
+// A budget begins with the income, and that is no part of "Total expenses". Only words that mean nothing else count here:
+// "Salaries" are the income of a family and a cost of a company.
+const COSTS = /(?<!\p{L})(?:expenses?|expenditures?|costs?|spending|outgoings?|ausgaben|kosten|gastos|costes|dépenses|coûts|spese|costi|despesas|giderler|gider)(?!\p{L})/iu
+const INCOME = /(?<!\p{L})(?:income|revenues?|earnings|einnahmen|einkommen|ingresos?|revenus?|entrate|receitas?|gelir(?:ler|i)?)(?!\p{L})/iu, TAKEN = /tax|cost|expense|share|loss|lost|missed|entgangen|steuer|impuesto|impôt|imposta|vergi/iu
+// In a payroll the pay is a cost.
+const PAYROLL = /employe[er]|contribution|payroll|payslip|arbeit(?:geber|nehmer)|sozialvers|lohnneben|emplead|seguridad social|salarié|dipendent/iu
 
 function look(rows) {
   const top = [...rows].find(([, r]) => [...r.values()].filter((c) => /\p{L}/u.test(c.v) && !c.f).length >= 2)?.[0] || 0
   const cell = (c, r) => rows.get(r)?.get(c), number = (c) => !!c && (!!c.f || NUMBER.test(c.v)), title = (c) => (top && cell(c, top)?.v) || ''
-  const label = (r) => (r <= top ? '' : [...(rows.get(r)?.values() || [])].find((c) => !c.f && c.v.length < 60 && SUMMARY.test(c.v))?.v || '')
+  const label = (r) => {
+    const row = r > top ? [...(rows.get(r) || [])] : [], said = row.find(([, c]) => !c.f && c.v.length < 60 && SUMMARY.test(c.v))?.[1].v || '', typed = row.filter(([, c]) => NUMBER.test(c.v))
+    if (!said || !typed.length || [SURE, COSTS, INCOME].some((x) => x.test(said)) || row.some(([, c]) => c.f)) return said
+    // "Total Wine" and the filling station "Total" are ordinary rows. A typed number is a total when it is the sum of the rows above it.
+    // The station can also cost as much as the one row above, so there the bare word is not enough.
+    for (const [k, { v }] of typed) for (let i = r - 1, sum = 0; i > top && number(cell(k, i)); i--) {
+      if (cell(k, i).f) return said
+      if (Math.abs((sum += +cell(k, i).v) - v) < 0.01 && (i < r - 1 || !BARE.test(said))) return said
+    }
+    return ''
+  }
   const single = (r) => { const s = label(r); return !!s && (GRAND.test(s) || BARE.test(s)) }
-  return { top, cell, number, title, label, single }
+  const name = (r) => [...(rows.get(r)?.values() || [])].find((c) => !c.f && /\p{L}/u.test(c.v))?.v || ''
+  // "=B2-B9" takes the total in row 9 away from row 2, so row 2 is no part of that total, whatever it is called.
+  const taken = new Set([...rows.values()].flatMap((r) => [...r.values()]).flatMap((o) => [...(o.x || '').matchAll(/\$?([A-Z]{1,3})\$?(\d+)\s*-\s*\$?([A-Z]{1,3})\$?(\d+)/gi)].filter((m) => m[1].toUpperCase() === m[3].toUpperCase()).map((m) => m[2] + '-' + m[4])))
+  // Does row i stand above the total in row r without belonging to it?
+  const payroll = [...rows.values()].some((r) => [...r.values()].some((c) => PAYROLL.test(c.v)))
+  const apart = (sum, part) => !payroll && COSTS.test(sum) && !INCOME.test(sum) && INCOME.test(part) && !TAKEN.test(part)
+  const other = (r, i) => taken.has(i + '-' + r) || apart(label(r), name(i))
+  return { top, cell, number, title, label, single, other, aside: (c, k) => apart(title(c), title(k)) }
 }
 const spans = (list, name) => {
   const out = []
@@ -40,21 +64,75 @@ function above(at, r, c, every) {
     if (whole) return `${letter(c)}${subs[0]}:${letter(c)}${r - 1}`
     if (subs.length > 1) every = true
   }
-  if (every || after) { for (let i = r - 1; i > at.top; i--) if (!at.label(i) && at.number(at.cell(c, i))) list.push(i) }
+  if (every || after) { for (let i = r - 1; i > at.top; i--) if (!at.label(i) && at.number(at.cell(c, i)) && !at.other(r, i)) list.push(i) }
   else {
     let i = r - 1
     if (!at.cell(c, i)?.v && !at.cell(c, i)?.f) i--
-    for (; i > at.top && !at.label(i) && at.number(at.cell(c, i)); i--) list.push(i)
+    for (; i > at.top && !at.label(i) && at.number(at.cell(c, i)); i--) if (!at.other(r, i)) list.push(i)
   }
   return list.length ? spans(list, (i) => letter(c) + i) : ''
 }
 function left(at, r, c) {
   const list = []
-  for (let k = c - 1; k > 0 && at.number(at.cell(k, r)); k--) list.push(k)
+  for (let k = c - 1; k > 0 && at.number(at.cell(k, r)); k--) if (!at.aside(c, k)) list.push(k)
   return list.length ? spans(list, (k) => letter(k) + r) : ''
 }
+// Typed totals that are not the sum of the rows above them: [{ at, col, said, sum, from, to }].
+function mistyped(rows) {
+  const { other } = open(rows), num = (c) => (c && !c.f && NUMBER.test(c.v) ? Number(c.v) : NaN), out = []
+  const top = [...rows].find(([, r]) => [...r.values()].filter((c) => /\p{L}/u.test(c.v)).length >= 2)
+  // "Total Wine" is a shop when a total further down counts it as well.
+  const counted = (at, col, far) => [...rows].some(([n, row]) => {
+    const c = row.get(col), m = RANGE.exec(c?.x || '')
+    if (n <= at || !c) return false
+    if (m) return far && column(m[1]) === col && +m[2] <= at && +m[4] >= at
+    for (let i = n - 1, sum = 0; i > 0 && !Number.isNaN(num(rows.get(i)?.get(col))); i--) if (Math.abs((sum += num(rows.get(i).get(col))) - num(c)) < 0.01 && i < at) return true
+    return false
+  })
+  // A heading such as "Total pieces" is no total.
+  const has = (r, name) => r !== top?.[0] && [...(rows.get(r)?.values() || [])].some((c) => name.test(c.v)), total = (r) => has(r, /^\W*(?:(?:sub|grand|overall) ?)?totals?\b/i)
+  for (const [at, row] of rows) {
+    // "Total growth", "Total items" and "Total points possible" are other things than a sum.
+    if (!total(at) || has(at, /^\W*(?:(?:sub|grand|overall) ?)?totals?\b.*\b(?:growth|change|increase|decrease|possible|available|items|entries|rows|days|number|count)\b/i)) continue
+    for (const [col, cell] of row) {
+      const said = num(cell), list = []
+      if (Number.isNaN(said) || /price|rate|average|avg|mean|share|percent|%|year|median|balance|saldo|running|cumulative|highest|lowest|\bbest\b|\bmax(?:imum)?\b|\bmin(?:imum)?\b|\brank|score/i.test(top?.[1].get(col)?.v || '')) continue
+      let r = at - 1
+      while (r > 0 && !total(r) && !other(at, r) && !Number.isNaN(num(rows.get(r)?.get(col)))) list.push(num(rows.get(r--).get(col)))
+      // The income may stand above the costs. A total above this one, or more costs above the income: which rows belong together is not certain.
+      let up = r
+      while (up > 0 && other(at, up)) up--
+      if (list.length < 2 || total(up) || (up < r && !Number.isNaN(num(rows.get(up)?.get(col))))) continue
+      const sum = list.reduce((a, b) => a + b, 0)
+      if (Math.abs(sum - said) > 0.006 * list.length && !counted(at, col, Math.abs(sum - said) > Math.abs(sum) / 2)) out.push({ at, col, said, sum: +sum.toFixed(2), from: r + 1, to: at - 1 })
+    }
+  }
+  return out
+}
+// "SUM(January!Income)" names a heading. Excel knows only cells and shows #NAME? there.
+function nameless(x) {
+  const bare = String(x).replace(/"[^"]*"/g, '""').replaceAll('$', '').replace(/[\p{L}_][\p{L}\d_.]*\[[^\]]*\]/gu, '').replace(/(?:'[^']*'|[\p{L}\d_.]+)!/gu, '!').replace(/[A-Z]{1,3}:[A-Z]{1,3}(?![\p{L}\d])/giu, '')
+  return (bare.match(/(?<![\p{L}\d_.$])[\p{L}_][\p{L}\d_.]*(?![\p{L}\d_.]|\s*\()/gu) || []).find((w) => !/^(?:[A-Z]{1,3}\d+|TRUE|FALSE)$/i.test(w))
+}
+// The same for the sheets of a call, before anything is written.
+function typed(given, want, ask) {
+  const all = settle(given, want, ask).sheets
+  for (const s of Array.isArray(all) ? all : []) {
+    for (const [r, row] of Array.isArray(s?.rows) ? numbered([s.headers || [], ...s.rows]) : []) for (const [c, { x }] of row) {
+      const name = x && nameless(x)
+      if (name) return `${letter(c)}${r} on the sheet "${s.name || 'Sheet'}" has the formula =${x}, but "${name}" is no cell, so Excel would show an error. Write the cells: =SUM(B2:B5), or =January!B2 for a cell of another sheet.`
+    }
+    const bad = Array.isArray(s?.rows) ? mistyped(numbered([s.headers || [], ...s.rows])) : [], [b] = bad
+    if (b) return `${letter(b.col)}${b.at} holds ${b.said} as the total, but ${letter(b.col)}${b.from} to ${letter(b.col)}${b.to} add up to ${b.sum}${bad.length > 1 ? `, and ${bad.slice(1, 6).map((x) => letter(x.col) + x.at).join(', ')} ${bad.length > 2 ? 'are' : 'is'} wrong as well` : ''}. Write "=SUM(ABOVE)" into every total and a formula into every number that follows from one, such as =B2-B5. If a row is missing, add it.`
+  }
+  return ''
+}
+const numbered = (all) => new Map(all.map((r, i) => [i + 1, new Map(r.map((v, k) => { const t = v === null || v === undefined ? '' : String(v), f = /^=/.test(t); return [k + 1, { v: f ? '' : t, f, x: f ? t.slice(1).trim() : '' }] }).filter(([, o]) => o.v || o.f))]))
 // The formula that belongs into a total, or nothing when that is not certain.
-function right(at, r, c) {
+function right(at, r, c, x) {
+  // "=SUM(B9:E9)" in E9 was meant for its row, also in a row that is a total itself. Only the cell itself has to go.
+  const m = RANGE.exec(x || ''), from = m && +m[2] === r && +m[4] === r && column(m[1]) < c && column(m[3]) >= c ? column(m[1]) : 0
+  if (from && Array.from({ length: c - from }, (_, k) => from + k).every((k) => at.number(at.cell(k, r)) && !APART.test(at.title(k)))) return `SUM(${letter(from)}${r}:${letter(c - 1)}${r})`
   if (at.label(r)) {
     if (/average|durchschnitt|promedio|moyenne/i.test(at.label(r)) || (at.label(r - 1) && !at.single(r))) return ''
     const cells = above(at, r, c, GRAND.test(at.label(r)))
@@ -79,6 +157,10 @@ function fault(at, r, c, x) {
   for (let i = r1; i <= Math.min(r2, r1 + 5000); i++) for (let k = c1; k <= Math.min(c2, c1 + 80); k++) if (number(cell(k, i))) (any = true), at.label(i) ? (twice ||= single) : (single = true)
   if (!any) return { what: 'adds up only empty cells', sure: true }
   if (twice && c1 === c && c2 === c && at.label(r)) return { what: 'adds up another total as well', sure: true }
+  if (c1 === c && c2 === c && r2 < r) for (let i = r1; i <= Math.min(r2, r1 + 5000); i++) if (at.other(r, i) && number(cell(c, i))) return { what: 'adds up a row that is no part of it, such as the income in the costs', sure: true }
+  if (r1 === r && r2 === r && c2 < c) for (let k = c1; k <= c2; k++) if (at.aside(c, k) && number(cell(k, r))) return { what: 'adds up a column that is no part of it, such as the income in the costs', sure: true }
+  // "=SUM(B2:B7)" below the numbers of column E: the total of another column. Right beside its label it may stand for any column.
+  if (c1 === c2 && c1 !== c && r2 < r && at.label(r) && !at.cell(c1, r) && !at.cell(c - 1, r)?.v && /:/.test(above(at, r, c))) return { what: 'adds up another column', sure: true }
   const out = []
   if (r1 === r && r2 === r && c2 < c) for (let k = c2 + 1; k < c && number(cell(k, r)); k++) { if (!APART.test(title(k))) out.push(letter(k) + r) }
   else if (c1 === c && c2 === c && r2 < r) for (let i = r2 + 1; i < r && number(cell(c, i)); i++) { if (![...at.rows.get(i).values()].some((o) => APART.test(o.v))) out.push(letter(c) + i) }
@@ -90,6 +172,8 @@ function moved(at, r, c, x) {
   if (!x || /[!"]/.test(x) || r <= at.top || at.label(r)) return ''
   const refs = [...x.matchAll(/(?<![A-Z\d$])\$?([A-Z]{1,3})(\$?)(\d{1,5})(?![\d(A-Z])/gi)].map((m) => ({ c: column(m[1]), fix: m[2], r: +m[3] }))
   if (new Set(refs.map((o) => o.c)).size < 2 || refs.some((o) => o.fix || o.r !== refs[0].r || o.c === c || !at.number(at.cell(o.c, r)))) return ''
+  // "Left from last month" has no formula in its first row and looks one row up on purpose.
+  if (refs[0].r === r - 1 && r > at.top + 1 && !at.cell(c, at.top + 1)?.f) return ''
   return refs[0].r === r ? '' : x.replace(/(?<![A-Z\d$])(\$?[A-Z]{1,3})\d{1,5}(?![\d(A-Z])/gi, `$1${r}`)
 }
 // A calculation that uses a cell with nothing or with words in it.
@@ -97,6 +181,7 @@ function hollow(at, r, c, x) {
   if (!x || /\b(?:IF\w*|IS\w+|COUNT\w*|SUBTOTAL|LEN|LEFT|RIGHT|MID|TRIM|TEXT\w*|CONCAT\w*|[VHX]?LOOKUP|INDEX|MATCH|INDIRECT|OFFSET|DATE\w*|TODAY|NOW)\(|&|[<>=]|"/i.test(x)) return null
   const list = []
   for (const m of x.replace(/(?:'[^']*'|[\p{L}\d_]+)!\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?/giu, '').replace(/\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+/gi, '').matchAll(/(?<![A-Z\d.])\$?([A-Z]{1,2})\$?(\d{1,5})(?![\d(A-Z])/gi)) {
+    if (column(m[1]) === c && +m[2] === r) return { what: 'calculates with itself', sure: true }
     const o = at.cell(column(m[1]), +m[2])
     if (!at.number(o) && !/^-?[\d.,]+ ?%$|^\d{4}-\d|^\d{1,2}[./:]\d/.test(o?.v || '')) list.push(`${m[1].toUpperCase()}${m[2]}`)
   }
@@ -155,14 +240,16 @@ function check(rows) {
     const words = x.replace(WORD, '') !== x, row = words ? '' : moved(at, r, c, x)
     if (row) { out.push({ what: 'calculates with another row', sure: true, here: letter(c) + r, x, right: row }); continue }
     const bad = words ? { what: 'uses the words ABOVE or LEFT, which only build_spreadsheet understands' } : fault(at, r, c, x)
-    if (bad) out.push({ ...bad, here: letter(c) + r, x, title: bad.cells && +RANGE.exec(x)[2] === r ? at.title(column(bad.cells[0].replace(/\d+/, ''))) : '', right: words ? resolve(at, r, c, x) : right(at, r, c) })
+    if (bad) out.push({ ...bad, here: letter(c) + r, x, title: bad.cells && +RANGE.exec(x)[2] === r ? at.title(column(bad.cells[0].replace(/\d+/, ''))) : '', right: words ? resolve(at, r, c, x) : right(at, r, c, x) })
   }
   return out
 }
 function resolve(at, r, c, x) {
   let lost = false
   const now = x.replace(WORD, (all, name, where) => {
-    const cells = /above/i.test(where) ? above(at, r, c, !/^sum$/i.test(name)) : left(at, r, c)
+    let cells = /above/i.test(where) ? above(at, r, c, !/^sum$/i.test(name)) : left(at, r, c)
+    // One cell to the left is the total of another column. The row of the totals adds up what stands above.
+    if (/left/i.test(where) && at.label(r) && !/[:,]/.test(cells) && /:/.test(above(at, r, c))) cells = above(at, r, c)
     if (!cells) lost = true
     return `${name.toUpperCase()}(${cells})`
   })
@@ -205,6 +292,22 @@ function across(rows, ask) {
   if (!cols.every((c) => spoken(rows.get(at.top).get(c)) && body.every((r) => at.number(at.cell(c, r))))) return null
   return { col: end + 1, from: cols[0], to: end, body }
 }
+// "=B1-B5" with the heading in B1: the model counted the rows without the headings, so every row number is one too small.
+// Only when one formula calculates with a heading, and all of them fit one row further down.
+function shifted(rows) {
+  const at = open(rows), out = [], REF = /(?<![A-Z\d$])([A-Z]{1,3})(\d{1,5})(?![\d(A-Z])/gi
+  let heading = false
+  for (const [r, row] of rows) for (const [c, { x }] of row) {
+    if (!x) continue
+    if (/[$!"']/.test(x)) return []
+    const cells = [...x.matchAll(REF)].map((m) => [column(m[1]), +m[2]])
+    if (!cells.length) continue
+    if (cells.some(([k, n]) => !at.number(at.cell(k, n + 1)) || n + 1 > r || (k === c && n + 1 >= r))) return []
+    if (cells.length > 1 && cells.some(([k, n]) => n === at.top && !at.number(at.cell(k, n)))) heading = true
+    out.push({ r, c, x: x.replace(REF, (_, l, n) => l + (+n + 1)) })
+  }
+  return heading ? out : []
+}
 // The sheets of build_spreadsheet, with the right cells in every total. Says what was changed and what has no numbers.
 function settle(given, want = '', ask = '') {
   let sheets = given
@@ -218,12 +321,12 @@ function settle(given, want = '', ask = '') {
     if (!s || typeof s !== 'object' || !Array.isArray(s.rows)) return s
     let headers = Array.isArray(s.headers) && s.headers.length ? named(s) : s.rows[0] && typeof s.rows[0] === 'object' && !Array.isArray(s.rows[0]) ? Object.keys(s.rows[0]) : []
     const list = s.rows.map((r) => (Array.isArray(r) ? [...r] : r && typeof r === 'object' ? (headers.length ? headers.map((h) => (r[h] ?? r[Object.keys(r).find((k) => same(k) === same(h))]) ?? '') : Object.values(r)) : [r]))
-    const all = headers.length ? [headers, ...list] : list, rows = new Map()
-    all.forEach((r, i) => rows.set(i + 1, new Map(r.map((v, k) => { const t = v === null || v === undefined ? '' : String(v), f = /^=/.test(t); return [k + 1, { v: f ? '' : t, f, x: f ? t.slice(1).trim() : '' }] }).filter(([, o]) => o.v || o.f))))
+    const all = headers.length ? [headers, ...list] : list, rows = numbered(all)
     // "=40 + 0.20*100 = 60": the result stands behind the formula, and Excel would show TRUE.
     for (const [n, row] of rows) for (const [k, o] of row) { const x = SHOWN.exec(o.x || '')?.[1]; if (x) { fixed.push(`${letter(k)}${n} =${x} (it was =${o.x})`); all[n - 1][k - 1] = '=' + x; o.x = x } }
     // A reference without its equals sign first, since a sum put right may read it.
     for (const { here, x, text } of check(rows)) if (text) { const [, l, n] = /^([A-Z]+)(\d+)$/.exec(here); all[n - 1][column(l) - 1] = '=' + x; rows.get(+n).set(column(l), { v: '', f: true, x }); fixed.push(`${here} =${x} (it was the text ${x})`) }
+    for (const { r, c, x } of headers.length ? shifted(rows) : []) { fixed.push(`${letter(c)}${r} =${x} (it was =${rows.get(r).get(c).x}, one row too high)`); all[r - 1][c - 1] = '=' + x; rows.get(r).set(c, { v: '', f: true, x }) }
     for (const { here, x } of beside(rows)) { const [, l, n] = /^([A-Z]+)(\d+)$/.exec(here); fixed.push(`${here} =${x} (it was =${rows.get(+n).get(column(l)).x})`); all[n - 1][column(l) - 1] = '=' + x; rows.get(+n).set(column(l), { v: '', f: true, x }) }
     for (const { here, x, right: now, sure } of check(rows)) {
       const [, l, n] = /^([A-Z]+)(\d+)$/.exec(here), words = x.replace(WORD, '') !== x, place = (sheets.length > 1 ? `${s.name || 'Sheet'}!` : '') + here
@@ -231,6 +334,16 @@ function settle(given, want = '', ask = '') {
       if (!words && (!sure || !now || now === x)) continue
       all[n - 1][column(l) - 1] = '=' + now
       if (!words) fixed.push(`${place} =${now} (it was =${x})`)
+    }
+    // The row for the total is there, and some columns of amounts above it got none.
+    if (want === 'all' && headers.length) {
+      const at = open(rows), late = []
+      for (const [r, row] of rows) if (at.label(r) && [...row.values()].some((o) => o.f)) for (const [c, o] of rows.get(at.top) || []) {
+        const sum = !row.has(c) && (!UNIT.test(o.v) || PART.test(o.v)) && !PIECE.test(o.v) && right(at, r, c)
+        if (sum && /:/.test(sum)) late.push([r, c, sum])
+      }
+      for (const [r, c, x] of late) { while (all[r - 1].length < c) all[r - 1].push(''); all[r - 1][c - 1] = '=' + x; rows.get(r).set(c, { v: '', f: true, x }) }
+      if (late.length) added.push(late.map(([r, c, x]) => `${letter(c)}${r} =${x}`).join(', '))
     }
     // Pieces and a price are there, the column for the amount is empty.
     for (const { row, col, x } of products(rows)) { while (all[row - 1].length < col) all[row - 1].push(''); all[row - 1][col - 1] = '=' + x; rows.get(row).set(col, { v: '', f: true, x }); added.push(`${letter(col)}${row} =${x}`) }
@@ -257,4 +370,15 @@ function settle(given, want = '', ask = '') {
   })
   return { sheets, fixed, lost, added }
 }
-module.exports = { check, settle, lacking, products, letter }
+// Formulas that cannot work, after everything that is certain was put right. Said to the model before a person is asked.
+function broken(given, want, ask) {
+  const { sheets } = settle(given, want, ask), name = (i) => sheets[i]?.name || `Sheet${i + 1}`, out = []
+  sheets.forEach((s, i) => {
+    if (!Array.isArray(s?.rows)) return
+    // "=Gesamt!C2/3" on the sheet Gesamt means its own cell.
+    const own = (v) => (/^=/.test(v) ? v.replace(/'([^']+)'!|([\p{L}\p{N}_.]+)!/gu, (all, a, b) => ((a || b) === name(i) ? '' : all)) : v)
+    for (const { here, x, what } of check(numbered((s.headers?.length ? [s.headers, ...s.rows] : s.rows).map((r) => r.map(own))))) if (/itself|only empty cells|holds no number/.test(what)) out.push(`${sheets.length > 1 ? name(i) + '!' : ''}${here} =${x} ${what}`)
+  })
+  return out.length ? `These formulas cannot work: ${out.slice(0, 6).join('; ')}.${sheets.length > 1 ? ` A cell of another sheet needs the name of that sheet, such as '${name(0)}'!B2.` : ''} Correct them and send the whole call again. If a cell shall stay empty for now, send the same call once more.` : ''
+}
+module.exports = { check, settle, broken, lacking, products, letter, mistyped, typed }

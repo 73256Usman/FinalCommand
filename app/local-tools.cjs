@@ -40,6 +40,10 @@ function boundStream(label, text, limit = 12000) {
   return { text: head + note + tail, spillPath }
 }
 
+// What a program gets that the model or the project starts. The app's own names stay here: with its key a program
+// could speak to the app as if it were the app.
+const plainEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^FINALCOMMAND_/i.test(k)))
+
 function pyEnv() {
   const home = homeDir()
   const extraPaths = [
@@ -48,7 +52,7 @@ function pyEnv() {
   ].filter((d) => fs.existsSync(d))
   const existingPyPath = process.env.PYTHONPATH ? [process.env.PYTHONPATH] : []
   return {
-    ...process.env,
+    ...plainEnv(),
     PYTHONUTF8: '1',
     PYTHONIOENCODING: 'utf-8',
     FC_PROJECT_PYTHON: '1',
@@ -69,10 +73,14 @@ function pyEnv() {
 function keepFiles(source, workdir) {
   const kept = new Map()
   let room = 20 * 1024 * 1024
-  for (const m of String(source || '').matchAll(/(['"])([^'"\r\n]{1,260})\1/g)) {
+  const text = String(source || ''), names = [...text.matchAll(/(['"])([^'"\r\n]{1,260})\1/g)].map((m) => m[2])
+  // In "del old.csv" the name is only one word of the text.
+  for (const name of new Set([...names, ...(text.match(/[\p{L}\p{N}_.:\\/-]+\.[a-z]\w{1,4}\b/giu) || []).slice(0, 2000)])) {
     if (kept.size >= 20) break
     try {
-      const file = path.resolve(workdir, m[2].replaceAll('\\\\', '\\'))
+      const file = path.resolve(workdir, name.replaceAll('\\\\', '\\'))
+      // A name on another computer that a text only mentions is no reason to ask that computer.
+      if (/^[\\/]{2}/.test(file) && !/^[\\/]{2}/.test(workdir)) continue
       const stat = fs.statSync(file)
       if (kept.has(file) || !stat.isFile() || stat.size > 5 * 1024 * 1024 || stat.size > room) continue
       room -= stat.size
@@ -81,23 +89,168 @@ function keepFiles(source, workdir) {
   }
   return kept
 }
-function takeBack(kept, workdir) {
-  const done = []
-  for (const [file, before] of kept) {
+const low = (file) => path.resolve(file).toLowerCase()
+// One more copy in the list of what commands and scripts replaced.
+function addKept(dir, row) {
+  fs.appendFileSync(path.join(dir, 'list.jsonl'), JSON.stringify({ id: crypto.randomUUID().slice(0, 8), existed: true, ...row }) + '\n')
+}
+// Files that a command names, copied before it runs. Only the text tells of "> a.txt", of .NET calls and of other programs.
+function keepNamed(command, folder) {
+  const dir = process.env.FC_KEEP, out = new Map(), text = String(command || '').replace(/\$\{?pwd\}?(?:\.path)?[\\/]/gi, ''), bare = (x) => x.replace(/^["']|["']$/g, '')
+  if (!dir || !text) return out
+  // Another computer could make the app wait for it.
+  const away = (x) => /^[\\/]{2}/.test(x), places = [folder, ...[...text.matchAll(/\b(?:cd|chdir|sl|pushd|(?:Set|Push)-Location)\s+(?:-\w+\s+)?("[^"\r\n]+"|'[^'\r\n]+'|[^\s;|&]+)/gi), ...text.matchAll(/\b[Gg][Ii][Tt](?:\.exe)?["']?(?:\s+-c\s+\S+|\s+--[\w-]+(?:=\S+)?)*\s+-C\s+("[^"\r\n]+"|'[^'\r\n]+'|[^\s;|&]+)/g)].map((m) => path.resolve(folder, bare(m[1]))).filter((p) => !away(p))]
+  let room = 100 * 1024 * 1024
+  const words = text.match(/[^\s;|,(){}<>"'`&=]+/g) || [], quoted = (text.match(/"[^"\r\n]+"|'[^'\r\n]+'/g) || []).map(bare)
+  // Git names no files, and still puts back or removes work that is not committed yet. Git itself tells which files hold such work.
+  // It is asked only where looking starts no program that the repository brings along, see repository() in harmless.cjs.
+  // Only a command that is Git itself counts, not the words "git reset" in a text that is written somewhere.
+  const loose = [], git = new RegExp(String.raw`(?:^|[;&|({\r\n]|\b(?:cmd(?:\.exe)?\s+\/c|(?:ba)?sh\s+-l?c|iex|Invoke-Expression)\s)\s*["']?(?:[^"'\r\n;|&]*[\\/])?git(?:\.exe)?["']?\s[^\r\n;|&]*?(?<![\w-])(stash|checkout|restore|reset|clean|switch|pull|merge|rebase|revert|cherry-pick|apply|am|rm)(?![\w-])([^\r\n;|&]*)`, 'gi')
+  const acts = [...text.matchAll(git)]
+  // "git clean -fdx" and "git stash --all" also take the files that .gitignore names, which Git never had.
+  const all = acts.some((m) => (/^clean$/i.test(m[1]) && /\s-\w*x/i.test(m[2])) || (/^stash$/i.test(m[1]) && /\s(?:--all|-\w*a)\b/.test(m[2])))
+  if (acts.length) for (const place of places) try {
+    // The command may run in a folder below the repository.
+    let top = place
+    while (!fs.existsSync(path.join(top, '.git')) && path.dirname(top) !== top) top = path.dirname(top)
+    // A repository that keeps its settings in another place is not looked at: the rule in harmless.cjs reads only .git/config.
+    if (!fs.statSync(path.join(top, '.git'), { throwIfNoEntry: false })?.isDirectory() || fs.existsSync(path.join(top, '.git', 'commondir')) || require('./harmless.cjs').repository({}, top) !== top) continue
+    // Git fetches nothing and looks into no repository inside this one while it answers.
+    const said = require('node:child_process').spawnSync(path.join(root, 'runtime', 'git', 'cmd', 'git.exe'), ['--no-optional-locks', '-C', top, '-c', 'core.fsmonitor=false', 'status', '--porcelain', '-z', '--no-renames', '-uall', '--ignore-submodules=all', ...(all ? ['--ignored=matching'] : [])], { encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 2 ** 22, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' } }).stdout || ''
+    for (const row of said.split('\0').slice(0, 500)) {
+      if (row.length <= 3) continue
+      const at = path.resolve(top, row.slice(3))
+      // A whole folder that is ignored: its files, without those of installed packages.
+      if (/[\\/]$/.test(row)) { if (!/(?:^|[\\/])(?:node_modules|\.venv|venv|__pycache__|site-packages|\.git)[\\/]?$/i.test(row.slice(3))) for (const f of fs.readdirSync(at, { recursive: true, withFileTypes: true }).slice(0, 2000)) if (f.isFile() && loose.length < 1500 && !/[\\/](?:node_modules|\.venv|venv|__pycache__|site-packages)(?:[\\/]|$)/i.test(f.parentPath)) loose.push(path.join(f.parentPath, f.name)) }
+      else loose.push(at)
+    }
+  } catch {}
+  for (const word of new Set([...quoted, ...words].slice(0, 500).concat(loose)))
+    if (!away(word) && !/^-|[*?]|\.(?:exe|dll|msi)$/i.test(word)) for (const place of places) try {
+      const file = path.resolve(place, word), stat = fs.statSync(file, { throwIfNoEntry: false })
+      if (!stat?.isFile() || stat.size >= 50 * 1024 * 1024 || stat.size > room || out.has(low(file)) || low(file).startsWith(low(dir))) continue
+      const copy = path.join(dir, crypto.randomUUID() + '.bak')
+      fs.mkdirSync(dir, { recursive: true })
+      fs.copyFileSync(file, copy)
+      room -= stat.size
+      out.set(low(file), { file, copy })
+    } catch {}
+  return out
+}
+// Afterwards only the copies stay whose file is another one now, and that keep.ps1 or a script did not copy as well.
+// A file that only has another name now is one of the fresh files, so it needs no copy.
+function settleNamed(named, since, more, fresh) {
+  if (!named.size) return
+  const known = new Set(keptByCommands().filter((e) => Date.parse(e.ts) >= since).map((e) => low(e.file)))
+  for (const [key, { file, copy }] of named) try {
+    // Only the content tells. Windows can copy a file over another one and leave its times as they were.
+    if (known.has(key) || (fs.existsSync(file) ? [file] : fresh).some((f) => same(f, copy))) fs.unlinkSync(copy)
+    else addKept(path.dirname(copy), { ts: new Date(since).toISOString(), tool: 'command', file, backupFile: copy, ...more })
+  } catch {}
+}
+const near = (file, workdir) => { const r = path.relative(workdir, file); return !r || r.startsWith('..') ? file : r }
+const named = (files) => files.slice(0, 10).join(', ') + (files.length > 10 ? ` and ${files.length - 10} more` : '')
+// What a script and the programs it started did to files, in the order in which it happened (sitecustomize.py).
+function noted(file) {
+  const run = { first: new Map(), copies: new Map(), marks: new Map(), moves: [], crashed: false }
+  let text = ''
+  try { text = fs.readFileSync(file, 'utf8') } catch {}
+  for (const line of text.split('\n')) {
+    let row
+    try { row = JSON.parse(line) } catch { continue }
+    const [name, was, copy, mark] = row
+    if (!name) run.crashed = true
+    else if (typeof was === 'string') run.moves.push([name, was])
+    else {
+      if (!run.first.has(name)) run.first.set(name, was)
+      // A file that the script or one of its programs made has no version from before.
+      if (copy && run.first.get(name) !== false && !run.copies.has(name)) { run.copies.set(name, copy); run.marks.set(name, mark) }
+    }
+  }
+  return run
+}
+const bytes = (file) => fs.statSync(file, { throwIfNoEntry: false })?.size ?? -1
+// A database whose last rows still stand in the file beside it cannot be compared or put back alone.
+const loose = (file) => bytes(file + '-wal') > 0
+const marked = (file) => { try { return crypto.createHash('sha1').update(fs.readFileSync(file + '-wal')).digest('hex') } catch { return '?' } }
+const isDb = (data) => data.toString('latin1', 0, 15) === 'SQLite format 3'
+// before is the old content, or the path of a copy of it.
+const same = (file, before) => {
+  try {
+    const size = Buffer.isBuffer(before) ? before.length : fs.statSync(before).size
+    return fs.statSync(file).size === size && size < 50 * 1024 * 1024 && fs.readFileSync(file).equals(Buffer.isBuffer(before) ? before : fs.readFileSync(before))
+  } catch { return false }
+}
+// Nothing is thrown away: the unfinished version stays in the temporary folder.
+function aside(file) {
+  if (!fs.statSync(file, { throwIfNoEntry: false })?.size) return
+  const dir = path.join(homeDir(), 'temp', 'unfinished')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.copyFileSync(file, path.join(dir, `${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${path.basename(file)}`))
+}
+// Moved away, alone or with its folder.
+const movedOff = (run, file) => run.moves.some(([old]) => (low(file) + path.sep).startsWith(low(old) + path.sep))
+const parses = (data) => { try { JSON.parse(data); return true } catch { return false } }
+// After a crash everything goes back. A script that was only stopped keeps its work, except for a file that was cut in the middle.
+function takeBack(run, kept, stopped) {
+  const back = new Map(), all = new Map()
+  if (!stopped) {
+    const came = new Set(run.moves.map((m) => m[1]))
+    for (const [old, to] of run.moves.toReversed()) {
+      // A file that the script made under another name first is no file of the person.
+      if (!(run.first.get(old) || came.has(old)) || fs.existsSync(old) || !fs.existsSync(to)) continue
+      try { fs.renameSync(to, old); back.set(low(to), old) } catch {}
+    }
+  }
+  for (const [file, copy] of run.copies) all.set(low(file), [file, copy])
+  // The first copy of a database also holds the rows of the file beside it.
+  for (const [file, data] of kept) if (!isDb(data)) all.set(low(file), [file, data])
+  for (const [key, [file, before]] of all) {
     try {
-      const now = fs.existsSync(file) ? fs.readFileSync(file) : null
-      if (now && now.equals(before)) continue
-      if (now?.length) {
-        // Nothing is thrown away: the unfinished version stays in the temporary folder.
-        const dir = path.join(homeDir(), 'temp', 'unfinished')
-        fs.mkdirSync(dir, { recursive: true })
-        fs.writeFileSync(path.join(dir, Date.now() + '-' + path.basename(file)), now)
-      }
-      fs.writeFileSync(file, before)
-      done.push(path.relative(workdir, file) || file)
+      const size = bytes(file)
+      if (loose(file) || same(file, before) || (!Buffer.isBuffer(before) && !fs.existsSync(before))) continue
+      if (stopped && !(size < 0 ? kept.has(file) && !movedOff(run, file) : !size || (/\.json$/i.test(file) && size < 5 * 1024 * 1024 && !parses(fs.readFileSync(file)) && parses(Buffer.isBuffer(before) ? before : fs.readFileSync(before))))) continue
+      aside(file)
+      if (Buffer.isBuffer(before)) fs.writeFileSync(file, before)
+      else fs.copyFileSync(before, file)
+      back.set(key, file)
     } catch {}
   }
-  return done
+  return back
+}
+// The same list that a script writes at its end, for one that never got there.
+function whatHappened(run, workdir) {
+  const rows = run.moves.filter(([old, to]) => old !== to && fs.existsSync(to) && !fs.existsSync(old)).map(([old, to]) => [to, `moved ${near(old, workdir)} to ${near(to, workdir)}`])
+  const moved = new Set(rows.length ? run.moves.flat() : [])
+  for (const [file, was] of run.first) {
+    const now = fs.statSync(file, { throwIfNoEntry: false })
+    if (moved.has(file) || (!was && !now) || (was && now?.isDirectory()) || (run.copies.has(file) && (loose(file) ? marked(file) === run.marks.get(file) : same(file, run.copies.get(file))))) continue
+    rows.push([file, `${!now ? 'deleted' : was ? 'changed' : now.isDirectory() ? 'created folder' : 'created'} ${near(file, workdir)}`])
+  }
+  return rows
+}
+// Compiled code and other programs change a file past Python. The old content is still here, so there is a way back.
+function unseen(run, kept, back, protect, workdir, started, chat) {
+  const known = new Set([...run.first.keys(), ...run.moves.map((m) => m[1])].map(low)), dir = process.env.FC_KEEP, rows = [], said = []
+  if (dir) for (const [file, before] of kept) {
+    if (known.has(low(file)) || back.has(low(file)) || movedOff(run, file) || loose(file) || same(file, before)) continue
+    const no = require('./protected.cjs').refuse('write', { file_path: file }, protect.map((r) => ({ ...r, fresh: false })), workdir)
+    try {
+      // Another program may have written into a database at the same time, and its rows must stay.
+      if (no && !isDb(before)) {
+        aside(file)
+        fs.writeFileSync(file, before)
+        said.push(no)
+        continue
+      }
+      const backupFile = path.join(dir, crypto.randomUUID() + '.bak')
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(backupFile, before)
+      addKept(dir, { ts: new Date(started).toISOString(), tool: 'script', file, backupFile, cwd: workdir, chat })
+      rows.push([file, `${fs.existsSync(file) ? 'changed' : 'deleted'} ${near(file, workdir)}`])
+    } catch {}
+  }
+  return { rows, said }
 }
 
 // The folder a script runs in. A model that knows "hours/week1.csv" likes to give "hours" as the folder as well,
@@ -120,7 +273,7 @@ function workplace(cwd, root, code) {
   return there && !here ? { dir: root, why: `the project folder, because ${there} is there and not in ${path.basename(dir)}. Leave out cwd` } : { dir }
 }
 
-function runPython({ code, file, args = [], cwd, root, protect = [], quiet = false, timeoutMs = 30000 } = {}, signal) {
+function runPython({ code, file, args = [], cwd, root, protect = [], quiet = false, chat = '', timeoutMs = 30000 } = {}, signal) {
   const place = workplace(cwd, root, code), workdir = place.dir
   const limitMs = Math.max(1000, Math.min(120000, Number(timeoutMs) || 30000))
   const extraArgs = Array.isArray(args) ? args.map(String) : []
@@ -156,46 +309,87 @@ function runPython({ code, file, args = [], cwd, root, protect = [], quiet = fal
   let source = code
   if (!tempScript) try { source = fs.readFileSync(argv[1], 'utf8') } catch {}
   const kept = keepFiles(source, workdir)
+  // Only what a script in Auto writes for itself lies here, away from what the app keeps in its temporary folder.
+  const scratch = quiet === 'write' ? path.join(homeDir(), 'temp', 'py', 'auto-' + crypto.randomUUID()) : ''
   const report = path.join(homeDir(), 'temp', 'py', 'changes-' + crypto.randomUUID() + '.json')
-  fs.mkdirSync(path.dirname(report), { recursive: true })
+  fs.mkdirSync(scratch || path.dirname(report), { recursive: true })
+  if (scratch) fs.mkdirSync(pyEnv().MPLCONFIGDIR, { recursive: true })
   const started = Date.now()
+  const env = { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '',
+    ...(quiet && { ...(scratch ? { FC_QUIET: 'write', TEMP: scratch, TMP: scratch } : { FC_QUIET: '1', FC_KEEP: '', FC_CHANGES: '' }), PYTHONSAFEPATH: '1', PYTHONPATH: pyEnv().PYTHONPATH || '', FC_ATTACHED: require('./harmless.cjs').GIVEN.map((d) => path.join(homeDir(), d)).join('|') }) }
+  // Nobody is asked before such a script runs, so it gets no name that looks like a secret. The same rule as for commands.
+  if (quiet) for (const k of Object.keys(env)) if (/KEY|PASSWORD|SECRET|TOKEN/i.test(k)) delete env[k]
   return new Promise((resolve) => {
     const child = execFile(
       pyExe,
       argv,
       {
         cwd: workdir,
-        env: { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '',
-          ...(quiet && { FC_QUIET: '1', FC_KEEP: '', FC_CHANGES: '', PYTHONSAFEPATH: '1', PYTHONPATH: pyEnv().PYTHONPATH || '', FC_ATTACHED: path.join(homeDir(), 'attachments') }) },
+        env,
         windowsHide: true,
-        timeout: limitMs,
-        maxBuffer: 4 * 1024 * 1024,
-        signal,
+        maxBuffer: 64 * 1024 * 1024,
       },
-      (err, stdout, stderr) => {
+      (err, stdout, stderr) => finish(err, stdout, stderr),
+    )
+    let ended = false, quietly
+    const finish = (err, stdout, stderr) => {
+        if (ended) return
+        ended = true
+        clearTimeout(limit)
+        clearTimeout(quietly)
+        signal?.removeEventListener('abort', aborted)
         if (tempScript) {
           try { fs.unlinkSync(tempScript) } catch {}
         }
         // Its text looked harmless, but it was about to do more. It was stopped before that.
-        const more = quiet && err?.code === 87 && /FC_QUIET (\w+): (.*)/.exec(String(stderr))
+        let more = quiet && err?.code === 87 && /FC_QUIET (\w+): (.*)/.exec(String(stderr))
+        // An emptied file is as good as deleted, and that shows only at the end. takeBack below brings it back.
+        const emptied = scratch && !more ? [...noted(report + '.noted').copies].filter(([f, copy]) => bytes(f) === 0 && bytes(copy) > 0).map(([f]) => near(f, workdir)) : []
+        if (emptied.length) more = ['', 'empties', named(emptied)]
         if (more) {
           require('./harmless.cjs').refuse(source, args)
-          return resolve({ exitCode: 1, stdout: '', stderr: `Nothing was changed. This script ${more[1] === 'reads' ? 'reads ' + more[2] + ', which is not open to it' : more[1] === 'changes' ? 'changes ' + more[2] : 'does more than calculate'}, and the user has to allow that. Send exactly the same script once more, then the user is asked.`, timedOut: false, durationMs: Date.now() - started })
+          let left = 'Nothing was changed.'
+          if (scratch) {
+            require('./harmless.cjs').stopped.add(chat)
+            const run = noted(report + '.noted'), back = takeBack(run, kept, '')
+            const open = whatHappened(run, workdir).filter(([file]) => !back.has(low(file))).map((r) => r[1])
+            if (open.length) left = `The script was stopped on its way. What it changed in older files was taken back. This is left of it: ${open.slice(0, 10).join(', ')}.`
+            fs.rmSync(scratch, { recursive: true, force: true })
+            for (const f of [report, report + '.noted']) fs.rmSync(f, { force: true })
+          }
+          return resolve({ exitCode: 1, stdout: '', stderr: `${left} This script ${more[1] === 'reads' ? 'reads ' + more[2] + ', which is not open to it' : /^(?:changes|empties)$/.test(more[1]) ? more[1] + ' ' + more[2] : 'does more than calculate'}, and the user has to allow that. Send exactly the same script once more, then the user is asked.`, timedOut: false, durationMs: Date.now() - started })
         }
         const durationMs = Date.now() - started
-        const timedOut = !!(err && (err.killed || err.code === 'ETIMEDOUT'))
+        if (err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') stopped = 'output'
+        if (!err) stopped = ''
+        const timedOut = stopped === 'time'
         const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0
         const out = boundStream('run_python_stdout', String(stdout || ''))
-        const restored = exitCode ? takeBack(kept, workdir) : []
         const errOut = boundStream('run_python_stderr', String(stderr || ''), 6000)
-        if (restored.length)
-          errOut.text += `\nThe script did not finish, so its changes to ${restored.join(', ')} were taken back. The file is as it was before the script. Correct the script and run all of it again.`
         // The facts about files, whatever the script itself printed.
-        let fileChanges = []
-        try {
-          fileChanges = JSON.parse(fs.readFileSync(report, 'utf8'))
-          fs.unlinkSync(report)
-        } catch {}
+        const run = noted(report + '.noted')
+        let rows
+        try { rows = JSON.parse(fs.readFileSync(report, 'utf8')) } catch {}
+        // sys.exit(1) or a failed test is an end that the script chose itself. Numbers from 0xC0000000 on come from Windows after a crash.
+        const crashed = !stopped && (run.crashed || exitCode >>> 28 === 0xc)
+        const back = stopped || crashed ? takeBack(run, kept, stopped) : new Map()
+        rows = (rows || whatHappened(run, workdir)).filter(([file, what]) => !back.has(low(file)) && (!crashed || /^deleted/.test(what) || fs.existsSync(file)))
+        const past = quiet && !scratch ? { rows: [], said: [] } : unseen(run, kept, back, protect, workdir, started, chat)
+        rows.push(...past.rows)
+        for (const f of [report, report + '.noted']) try { fs.unlinkSync(f) } catch {}
+        if (scratch) try { fs.rmSync(scratch, { recursive: true, force: true }) } catch {}
+        const restored = [...new Set(back.values())].map((f) => near(f, workdir)), changed = rows.filter((r) => !/^created/.test(r[1])).map((r) => near(r[0], workdir))
+        if (stopped === 'output') errOut.text += '\nIt was stopped because it printed more than 64 MB. Print only what is needed.'
+        if (stopped && restored.length) errOut.text += `\n${named(restored)} ${restored.length > 1 ? 'were not finished, so they are again as they were' : 'was not finished, so it is again as it was'} before the script.`
+        if (stopped && rows.length) errOut.text += `\nWhat it did until then stays: ${named(rows.map((r) => near(r[0], workdir)))}. The last file can be incomplete. Let the next script go on from there, and do not do the finished part a second time.`
+        const shorter = stopped ? [...run.copies].filter(([f, copy]) => !/\.json$/i.test(f) && !back.has(low(f)) && bytes(f) >= 0 && bytes(f) < bytes(copy)).map(([f]) => near(f, workdir)) : []
+        if (shorter.length) errOut.text += `\n${named(shorter)} ${shorter.length > 1 ? 'are' : 'is'} shorter than before. If it was cut off, bring it back with workspace_undo first.`
+        if (crashed && restored.length)
+          errOut.text += `\nThe script did not finish, so its changes to ${named(restored)} were taken back. ${restored.length > 1 ? 'These files are' : 'The file is'} as before the script. Correct the script and run all of it again.`
+        if (crashed && changed.length) errOut.text += `\nThese files stay changed: ${named(changed)}. Do not change them a second time.`
+        for (const no of past.said) errOut.text += '\n' + no
+        const fileChanges = rows.slice(0, 40).map((r) => r[1])
+        if (rows.length > 40) fileChanges.push(`and ${rows.length - 40} more`)
         resolve({
           ...(place.why ? { ranIn: place.why } : {}),
           exitCode,
@@ -207,8 +401,29 @@ function runPython({ code, file, args = [], cwd, root, protect = [], quiet = fal
           ...(out.spillPath ? { spillPath: out.spillPath } : {}),
           ...(errOut.spillPath ? { stderrSpillPath: errOut.spillPath } : {}),
         })
-      },
-    )
+    }
+    // Programs that a stopped script started would still change files later. Windows finds them only while the script itself lives.
+    let stopped = ''
+    const stop = (reason) => {
+      if (stopped || !child.pid) return
+      if (child.exitCode !== null) return letGo()
+      stopped = reason
+      if (process.platform === 'win32') execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, () => child.kill())
+      else child.kill()
+    }
+    const limit = setTimeout(stop, limitMs, 'time'), aborted = () => stop('user')
+    if (signal?.aborted) aborted()
+    else signal?.addEventListener('abort', aborted, { once: true })
+    // A program that goes on in the background holds the output open. The script itself is done when nothing more comes.
+    // The output is still read after that, or the program would fail at its next line.
+    const pipes = [child.stdout, child.stderr].filter(Boolean), heard = ['', '']
+    pipes.forEach((s, i) => s.on('data', (d) => { heard[i] += d; if (!stopped) quietly?.refresh() }))
+    const letGo = () => {
+      if (ended) return
+      for (const s of pipes) { s.removeAllListeners('data'); s.resume(); s.unref?.() }
+      finish(child.exitCode === 0 ? null : { code: child.exitCode }, ...heard)
+    }
+    child.on('exit', () => { if (!ended) quietly = setTimeout(letGo, 1500) })
     // Nobody can type into a script. Without this, input() would wait until the time is up.
     child.stdin?.end()
     child.on('error', () => {
@@ -241,7 +456,7 @@ async function postEditVerify(filePath) {
   const ext = path.extname(filePath).toLowerCase()
   const cwd = path.dirname(filePath)
   if (ext === '.py' || ext === '.pyi') {
-    const comp = await execQuick(pyExe, ['-B', '-m', 'py_compile', filePath], cwd)
+    const comp = await execQuick(pyExe, ['-I', '-B', '-m', 'py_compile', filePath], cwd)
     const findings = []
     if (!comp.ok && comp.output) findings.push('[py_compile error]\n' + comp.output.slice(0, 1200))
     if (fs.existsSync(ruffExe)) {
@@ -294,8 +509,9 @@ function loadUndoStack(sid) {
 function saveUndoStack(sid, stack) {
   const file = undoManifestPath(sid)
   // The first copy of every file stays in the list, however long a chat gets. It shows what the chat changed.
-  const seen = new Set(), from = stack.length - 100
-  const keep = stack.filter((e, i) => { const k = String(e.file).toLowerCase(), first = !seen.has(k); seen.add(k); return first || i >= from })
+  // So does the newest one: after an Undo it is the copy that Redo brings again.
+  const seen = new Set(), from = stack.length - 100, last = new Map(stack.map((e, i) => [String(e.file).toLowerCase(), i]))
+  const keep = stack.filter((e, i) => { const k = String(e.file).toLowerCase(), first = !seen.has(k); seen.add(k); return first || i >= from || last.get(k) === i })
   fs.writeFileSync(file, JSON.stringify(keep, null, 2), 'utf8')
 }
 
@@ -331,9 +547,14 @@ function storeOriginal(sid, original) {
     const existed = data !== null
     let backupFile = ''
     if (existed) {
-      const hash = crypto.createHash('sha256').update(data).digest('hex').slice(0, 16)
-      backupFile = path.join(undoDir(sid), `${Date.now()}-${hash}.bak`)
-      fs.writeFileSync(backupFile, data)
+      backupFile = path.join(undoDir(sid), `${Date.now()}-${crypto.randomUUID().slice(0, 8)}.bak`)
+      // Large files are given by their path and copied as they are.
+      if (typeof data === 'string') {
+        fs.copyFileSync(data, backupFile)
+        // The last rows of a database, which restoreEntry takes away.
+        if (loose(data)) fs.copyFileSync(data + '-wal', backupFile + '-wal')
+      }
+      else fs.writeFileSync(backupFile, data)
     }
     const entry = {
       id: crypto.randomUUID().slice(0, 12),
@@ -369,8 +590,29 @@ function keptBefore(file, since) {
   const own = path.resolve(file).toLowerCase()
   return keptByCommands().find((e) => path.resolve(e.file).toLowerCase() === own && Date.parse(e.ts) >= since - 1000)?.backupFile || ''
 }
+// Copies that no list names any more, and long texts that were only put aside for a chat.
+function tidyRest() {
+  const temp = path.join(homeDir(), 'temp'), old = (file, days) => Date.now() - fs.statSync(file).mtimeMs > days * 86400000
+  const each = (dir, work) => {
+    let names = []
+    try { names = fs.readdirSync(dir) } catch {}
+    for (const n of names) try { work(path.join(dir, n), n) } catch {}
+  }
+  each(path.join(temp, 'undo'), (dir) => {
+    // Without a readable list nobody knows what is still needed. The drive letter can change, so only the names count.
+    const named = new Set(JSON.parse(fs.readFileSync(path.join(dir, 'stack.json'), 'utf8')).map((e) => path.win32.basename(e.backupFile || '')))
+    // A copy is written a moment before the list names it.
+    each(dir, (file, n) => { if (/\.bak(?:-wal)?$/.test(n) && !named.has(n.replace(/-wal$/, '')) && old(file, 1)) fs.unlinkSync(file) })
+  })
+  for (const d of ['spill', 'requests', path.join('requests', 'parts')]) each(path.join(temp, d), (file, n) => { if (n.endsWith('.txt') && old(file, 30)) fs.unlinkSync(file) })
+  // The text of a document is read again when it is needed.
+  each(path.join(homeDir(), 'cache', 'documents'), (file) => { if (old(file, 30)) fs.unlinkSync(file) })
+}
 function tidyKept(days = 7, most = 4 * 1024 ** 3) {
-  const dir = keptDir()
+  tidyRest()
+  const dir = keptDir(), aside = path.join(homeDir(), 'temp', 'unfinished')
+  // The name of an unfinished version begins with its time.
+  try { for (const x of fs.readdirSync(aside)) if (Date.now() - parseInt(x, 10) > days * 86400000) fs.unlinkSync(path.join(aside, x)) } catch {}
   try {
     let room = most
     const files = fs.readdirSync(dir).filter((x) => x.endsWith('.bak')).map((x) => ({ file: path.join(dir, x), stat: fs.statSync(path.join(dir, x)) }))
@@ -384,15 +626,23 @@ function tidyKept(days = 7, most = 4 * 1024 ** 3) {
   } catch {}
 }
 
-function workspaceUndo(sid, { action = 'list', file = '', steps = 1, cwd = '' } = {}) {
-  const own = loadUndoStack(sid)
-  const kept = keptByCommands().filter((e) => action !== 'undo_last' || (cwd && String(e.cwd).toLowerCase() === path.resolve(cwd).toLowerCase()))
-  const stack = [...own, ...kept].sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
-  const drop = (sidNow, rest) => {
-    saveUndoStack(sidNow, rest.filter((e) => own.includes(e)))
-    // A copy that was put back is used up.
-    for (const e of kept) if (!rest.includes(e)) try { fs.unlinkSync(e.backupFile) } catch {}
-  }
+// The changes that can still be taken back, the oldest first, and those that this call means.
+function undoPlan(sid, args = {}) {
+  const file = String(args.file || args.file_path || args.path || ''), cwd = args.cwd || ''
+  let action = String(args.action || 'list').trim().toLowerCase()
+  if (['undo', 'rollback', 'revert'].includes(action)) action = file ? 'undo_file' : 'undo_last'
+  // Every project has a README.md. The one of another project is only meant when its whole path is given.
+  const here = (e) => action === 'undo_last' ? (e.chat ? e.chat === sid : cwd && low(String(e.cwd)) === low(cwd))
+    : !cwd || path.isAbsolute(file) || e.chat === sid || [e.file, e.cwd || e.file].some((x) => (low(x) + path.sep).startsWith(low(cwd) + path.sep))
+  // What an Undo kept is no change of the chat.
+  const own = loadUndoStack(sid).filter((e) => !e.undone && e.tool !== 'undo' && e.tool !== 'redo')
+  const stack = [...own, ...keptByCommands().filter(here)].sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
+  if (action === 'undo_last') return { action, file, stack, picked: stack.slice(-Math.max(1, Math.min(20, Number(args.steps) || 1))).reverse() }
+  const hit = action === 'undo_file' && file && (stack.findLast((e) => low(e.file) === low(path.resolve(cwd, file))) || stack.findLast((e) => path.basename(e.file).toLowerCase() === file.toLowerCase()))
+  return { action, file, stack, picked: hit ? [hit] : [] }
+}
+function workspaceUndo(sid, args = {}) {
+  const { action, file, stack, picked } = undoPlan(sid, args)
   if (action === 'list') {
     return {
       count: stack.length,
@@ -405,40 +655,63 @@ function workspaceUndo(sid, { action = 'list', file = '', steps = 1, cwd = '' } 
       })),
     }
   }
-  if (action === 'undo_file' && file) {
-    const target = path.resolve(file).toLowerCase()
-    const idx = stack.findLastIndex((e) => e.file.toLowerCase() === target || path.basename(e.file).toLowerCase() === file.toLowerCase())
-    if (idx < 0) return { error: `No saved undo snapshot found for "${file}".` }
-    const entry = stack.splice(idx, 1)[0]
-    restoreEntry(entry)
-    drop(sid, stack)
-    return { restored: [entry.file], action: entry.existed ? 'reverted_content' : 'removed_created_file', remaining: stack.length }
-  }
-  if (action === 'undo_last') {
-    const n = Math.max(1, Math.min(20, Number(steps) || 1))
-    if (!stack.length) return { error: 'Undo stack is empty; no recorded file edits to revert.' }
-    const restored = []
-    for (let i = 0; i < n && stack.length > 0; i++) {
-      const entry = stack.pop()
-      restoreEntry(entry)
-      restored.push({ file: entry.file, action: entry.existed ? 'reverted_content' : 'removed_created_file' })
+  if (action !== 'undo_last' && !(action === 'undo_file' && file)) return { error: 'Unknown action. Use "list", "undo_last", or "undo_file".' }
+  if (!picked.length) return { error: action === 'undo_file' ? `No saved undo snapshot found for "${file}".` : 'Undo stack is empty; no recorded file edits to revert.' }
+  const restored = []
+  let failed
+  for (const entry of picked) {
+    let now
+    try { now = putBack(sid, entry) } catch (e) {
+      if (!restored.length) throw e
+      failed = e.message
+      break
     }
-    drop(sid, stack)
-    return { restored, remaining: stack.length }
+    // It stays in the list as the original of this file, so the view of changes knows that the file is back.
+    const own = loadUndoStack(sid), mine = own.find((e) => e.id === entry.id)
+    if (mine) mine.undone = true
+    else {
+      const backupFile = path.join(undoDir(sid), path.basename(entry.backupFile))
+      fs.renameSync(entry.backupFile, backupFile)
+      own.push({ ...entry, backupFile, undone: true })
+      own.sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
+    }
+    saveUndoStack(sid, own)
+    restored.push({ file: entry.file, action: entry.existed ? 'reverted_content' : 'removed_created_file', ...(now.backupFile && { replacedVersionKeptAt: now.backupFile }) })
   }
-  return { error: 'Unknown action. Use "list", "undo_last", or "undo_file".' }
+  const remaining = stack.length - restored.length
+  if (action === 'undo_last') return { restored, remaining, ...(failed && { error: failed }) }
+  const [{ file: back, ...how }] = restored
+  return { ...how, restored: [back], remaining }
+}
+
+// Puts a file back to an earlier copy, for the window and for the chat. What it holds now is kept first,
+// because the person may have gone on writing in it.
+function putBack(sid, entry, tool = 'undo') {
+  const name = path.basename(entry.file), stat = fs.statSync(entry.file, { throwIfNoEntry: false })
+  if (entry.existed && !fs.existsSync(entry.backupFile || '')) throw Error('There is no earlier copy of this file.')
+  if (stat && !stat.isFile()) throw Error(`${name} is a folder now, so it was left as it is.`)
+  if (stat?.size > 500 * 1024 * 1024) throw Error(`${name} is larger than 500 MB, so no copy of it can be kept. It was left as it is.`)
+  const before = loadUndoStack(sid), now = storeOriginal(sid, { tool, file: path.resolve(entry.file), data: stat ? entry.file : null })
+  if (!now) throw Error(`${name} was left as it is, because no copy of it could be kept first. Close it in other programs, check the free space on the drive and try again.`)
+  try {
+    restoreEntry(entry)
+  } catch (e) {
+    // Nothing was put back, so the list is as it was before the try. The next try finds the same version again.
+    saveUndoStack(sid, before)
+    throw /^(?:EPERM|EBUSY|EACCES)$/.test(e.code) ? Error(`${name} is open in another program or write-protected. Close it there and try again.`) : e
+  }
+  return now
 }
 
 function restoreEntry(entry) {
   if (entry.existed) {
-    if (!entry.backupFile || !fs.existsSync(entry.backupFile))
-      throw new Error(`Backup blob missing for ${entry.file}`)
     fs.mkdirSync(path.dirname(entry.file), { recursive: true })
+    // Newer rows of a database beside it would be mixed into the old one.
+    for (const x of ['-wal', '-shm']) fs.rmSync(entry.file + x, { force: true })
     fs.copyFileSync(entry.backupFile, entry.file)
-  } else {
-    try { fs.unlinkSync(entry.file) } catch {}
-  }
+    if (loose(entry.backupFile)) fs.copyFileSync(entry.backupFile + '-wal', entry.file + '-wal')
+  } else fs.rmSync(entry.file, { force: true })
 }
 
 module.exports = {
-  workplace, keptBefore, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, storeOriginal, undoDir, loadUndoStack, keptByCommands, saveUndo, workspaceUndo, spillOutput, boundStream }
+  plainEnv, workplace, keptBefore, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, storeOriginal, undoDir, loadUndoStack, keptByCommands, saveUndo, undoPlan, workspaceUndo, putBack, keepNamed, settleNamed, spillOutput, boundStream }

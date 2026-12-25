@@ -34,11 +34,16 @@ function known(n, digits, seen, unit = '') {
   for (const x of seen) for (const f of scales) if (Math.abs(x * f - n) <= step && (digits || Math.abs(n) >= 10)) return true
   return false
 }
+// Event 4624, port 4444 and status 403 are names that everybody knows. Nothing was calculated there. "Total events: 4820" and "4705 mails" are counts.
+const NAME = String.raw`(?![.,]?\d|\s+(?!(?:is|are|was|were|means|shows?|marks?|records?|stands?|and|or|for|would|in|on|at|from|came|to)\b)[a-z])`
+const LABEL = new RegExp(String.raw`\b(?:event[ _]?(?:ids?|codes?)\W{0,3}\d{1,5}|event \d{4}|events \d{4}(?=,| and | or |\/)|(?:ports?|pids?|process ids?|(?:error|exit|status) codes?)\W{0,3}\d{1,5}|(?:status|http)\W{0,3}[1-5]\d\d)(?![.,]?\d)(?:(?:,? (?:or|and) |, |\/)\d{4}\b` + NAME + ')*', 'gi')
+// A report that names one event by its number may name the well-known others without the word.
+const EVENT = /\bevent(?:[ _]?(?:ids?|codes?)\W{0,3}| )\d{4}\b/i, KNOWN = new RegExp(String.raw`(?<![$€£]\s?)\b(?:4[67]\d\d|1102|7045|410[34]|51(?:40|45|56))\b` + NAME, 'g')
 // Numbers that say something: with decimals, or with three digits and more. Years and round sizes do not count.
 function claims(value) {
   const shown = plain(value.replace(/<(style|script)\b[\s\S]*?<\/\1>|<[^>]+>|https?:\/\/\S+|#[0-9a-f]{3,8}\b/gi, ' '))
   const out = []
-  for (const m of shown.matchAll(/(?<![\w.:/#-])\d+(?:\.\d+)?(?:\s?(%|k\b|thousand|m\b|million|mn\b))?(?![\w:/]|\.\d|-\d)/gi)) {
+  for (const m of (EVENT.test(shown) ? shown.replace(KNOWN, ' ') : shown).replace(LABEL, ' ').matchAll(/(?<![\w.:/#-])\d+(?:\.\d+)?(?:\s?(%|k\b|thousand|m\b|million|mn\b))?(?![\w:/]|\.\d|-\d)/gi)) {
     const word = m[0].match(/^[\d.]+/)[0], n = Number(word), digits = word.split('.')[1]?.length || 0
     if ((!digits && n < 100) || (!digits && n >= 1900 && n <= 2100) || digits > 6) continue
     out.push([word, n, digits, m[1]])
@@ -51,6 +56,15 @@ function listing(said) {
   return rows.length >= 6 && rows.length <= 400 ? [...new Set(rows)] : null
 }
 const me = () => { try { return require('node:os').userInfo().username } catch { return 'user' } }
+// Older Windows programs and "> file" in PowerShell do not write UTF-8. A log is still a text when a crash left zero bytes in it.
+function lettering(file, old) {
+  const fs = require('node:fs'), b = Buffer.alloc(4096)
+  let n = 0
+  try { const fd = fs.openSync(file, 'r'); try { n = fs.readSync(fd, b, 0, 4096, 0) } finally { fs.closeSync(fd) } } catch { return }
+  if (/^(?:fffe|feff)/.test(b.toString('hex', 0, 2))) return { said: 'in UTF-16', code: 'utf-16' }
+  if (old) return b.subarray(0, n).includes(0) ? undefined : { said: 'in an older Windows encoding', code: 'cp1252' }
+  if (/\.log(?:\.\d+)?$/i.test(file)) return { said: 'with zero bytes in it, as a crash can leave them', code: 'utf-8' }
+}
 const base = (s) => s.replace(/\\+/g, '/').split('/').at(-1).toLowerCase()
 
 // Result files that the request names, and which of them a step has worked on.
@@ -140,7 +154,7 @@ function content(file, kind = file) {
       if (!z) return ''
       const parts = z.names.filter((n) => /^(?:word\/document|xl\/sharedStrings|xl\/worksheets\/[^/]+|ppt\/slides\/slide\d+)\.xml$/.test(n)).slice(0, 60)
       // Only what stands between the tags. Sizes and row numbers are no statements.
-      return parts.map((n) => [...z.read(n).matchAll(/<(?:w:t|a:t|t|v)(?:\s[^>]*)?>([^<]*)</g)].map((m) => m[1]).join(' ')).join('\n')
+      return parts.map((n) => [...z.read(n).matchAll(/<(?:w:t|a:t|t|v)(?:\s[^>]*)?>([^<]*)</g)].map((m) => require('./defects.cjs').plain(m[1])).join(' ')).join('\n')
     }
     const value = fs.readFileSync(file, 'utf8')
     return value.includes('\0') ? '' : value
@@ -236,7 +250,8 @@ function notThere(command, folder) {
 // An attached file lies outside the project. Without its path the model calculates from whatever lies nearby.
 function attached(messages) {
   const found = new Set()
-  for (const m of messages) if (m.role === 'user') for (const x of text(m).matchAll(/\\?"readOnlyCopy\\?":\s*\\?"((?:[^"\\]|\\.)+?)\\?"/g)) found.add(x[1].replace(/\\+/g, '/'))
+  // The app puts its record of the attached files into the message of the person, so only that is read here.
+  for (const m of messages) if (person(m)) for (const x of text(m).matchAll(/\\?"readOnlyCopy\\?":\s*\\?"((?:[^"\\]|\\.)+?)\\?"/g)) found.add(x[1].replace(/\\+/g, '/'))
   return found.size ? `the attached file (${[...found].slice(-4).join(', ')})` : 'the source the request is about (never on another file that only lies nearby)'
 }
 function annotate(messages, turn, folder) {
@@ -444,7 +459,9 @@ function annotate(messages, turn, folder) {
           note += `\nThis file was read in ${n} pieces now. To find a place in it use grep with a word on this file${require('./document-search.cjs').OPENS.test(key) ? ', or doc_analytics extract_doc with find or pages' : ''}. To take the same facts from all of it use run_python.`
       }
     }
-    if (bad && /^(?:read|edit|write)$/.test(f?.name) && /: binary file/.test(said)) {
+    const letters = bad && /^(?:read|edit|write)$/.test(f?.name) && /: (?:binary file|invalid UTF-8 text)/.test(said) && lettering(path.resolve(folder || '.', String(input.file_path || '')), /invalid UTF-8/.test(said))
+    if (letters) note += `\n${base(input.file_path)} is text ${letters.said}, which this tool does not read. Use run_python: from read_any import text; text(path). grep finds its lines too.${f.name === 'read' ? '' : ` Write it back with encoding="${letters.code}".`}`
+    else if (bad && /^(?:read|edit|write)$/.test(f?.name) && /: binary file/.test(said)) {
       const kind = path.extname(String(input.file_path || '')).toLowerCase()
       const way = { '.xlsx': 'openpyxl: wb = openpyxl.load_workbook(path), set the cells, wb.save(path)', '.docx': 'python-docx: d = Document(path), change d.paragraphs and d.tables, d.save(path)', '.pptx': 'python-pptx: p = Presentation(path), change the shapes, p.save(path)', '.pdf': 'the script that made it: correct its input and make the PDF anew' }[kind]
       note += way ? `\nThis tool only changes plain text. Change ${base(input.file_path)} with run_python and ${way}.` : !/^\.(?:html?|csv|tsv|json|md|txt|xml|svg|css|js|py|ics)$/.test(kind) ? '' : `\n${base(input.file_path)} holds bytes that are no text. If a script of this job wrote it, correct that script: text goes in as text, and a picture is only named by its path.`

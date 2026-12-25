@@ -93,10 +93,10 @@ def _last(body, seen):
                     if not isinstance(n, (ast.Dict, ast.Tuple, ast.List, ast.Call, ast.JoinedStr)):
                         continue
                     used = _uses(n)
-                    late = sorted(v for v in used & set(every) - kept - sides if name in used and v != name and not any(isinstance(x, ast.Assign) and v in _sets(x) and end < x.lineno < n.lineno for x in level))
+                    late = sorted(v for v in used & set(every) - kept - sides if name in used and v != name and not any(v in _sets(x) and end < x.lineno <= n.lineno for x in level if not isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))))
                     if late:
                         v = late[0]
-                        out.append(f"{v} is set anew in every round of the loop in line {loop.lineno}, so after the loop it holds the value of the LAST round, not the one at which {name} was found. Keep it in the same if as {name} (line {where.lineno}), for example best_{v} = {v}, and report that.")
+                        out.append(f"{v} is set anew in every round of the loop in line {loop.lineno}, so after the loop it holds the value of the LAST round, not the one at which {name} was found. Keep it in the same if as {name} (line {where.lineno}), for example best_{v} = {v}, and report that. If the last one is meant, go on.")
                         break
                 if out:
                     break

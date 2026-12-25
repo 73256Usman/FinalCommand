@@ -61,6 +61,7 @@ class _Look(ast.NodeVisitor):
         self.source = source
         self.sums, self.last, self.counts, self.products = {}, {}, set(), []
         self.loops, self.depth, self.tables = [], 0, {}
+        self.rows, self.part = set(), 0
         self.other = {}
 
     def same(self, key):
@@ -118,6 +119,7 @@ class _Look(ast.NodeVisitor):
     def kept(self, n):
         where, value = _summand(n)
         if where:
+            self.row(value)
             if _number(value):
                 self.counts.add(where)
             elif self.loops and not (isinstance(value, ast.BinOp) and isinstance(value.op, ast.Mult)):
@@ -144,15 +146,31 @@ class _Look(ast.NodeVisitor):
         elif "groupby" in self.text(n.value):
             self.tables[to] = n.value
 
+    def row(self, value):
+        """Two values that the script does multiply in every row and add up."""
+        if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Mult):
+            self.rows.add(frozenset((self.text(value.left), self.text(value.right))))
+
     def visit_BinOp(self, n):
-        if isinstance(n.op, ast.Mult):
+        # In n * sxy - sx * sy or sqrt(a * b) the product of the sums is a part of a formula, and right.
+        if isinstance(n.op, ast.Mult) and not self.part:
             self.products.append((n, list(self.loops)))
-        self.generic_visit(n)
+        # hours * rate - tax and minutes * rate / 60 are still totals.
+        left = isinstance(n.op, ast.Pow) or isinstance(n.op, ast.Div) and not _number(n.right)
+        for side, part in ((n.left, left), (n.right, isinstance(n.op, (ast.Sub, ast.Div)))):
+            self.part += part
+            self.visit(side)
+            self.part -= part
 
     def visit_Call(self, n):
         for k in n.keywords:
             self.visit(k)
+        name = getattr(n.func, "attr", None) or getattr(n.func, "id", None)
+        if name in ("sum", "fsum") and n.args and isinstance(n.args[0], (ast.GeneratorExp, ast.ListComp)):
+            self.row(n.args[0].elt)
+        self.part += name == "sqrt"
         self.generic_visit(n)
+        self.part -= name == "sqrt"
 
 
 def _whole(v):
@@ -244,18 +262,19 @@ def report(source, scope, seen):
 def _judge(look, n, scope):
     a, b = n.left, n.right
     ka, kb = look.same(_key(a)), look.same(_key(b))
-    fix = "Multiply in every single row and add up the products, then write the result again."
+    fix = "If the sum of the products is meant: Multiply in every single row and add up the products, then write the result again. If not, go on."
     pair = [(s, look.sums.get(k) or ([(look.text(w[0]), look.text(w[1]))] if (w := _whole(s))[0] else [])) for s, k in ((a, ka), (b, kb))]
     for over, x in pair[0][1]:
         for other, y in pair[1][1]:
-            if over == other and x != y and not _inside(n, over):
+            if over == other and x != y and not _inside(n, over) and frozenset((x, y)) not in look.rows:
                 return f"Wrong total in line {n.lineno}: {look.text(n)} multiplies two sums over the same rows ({x} and {y}). The sum of the products is not the product of the sums. {fix}"
     for s, k, t, m in ((a, ka, b, kb), (b, kb, a, ka)):
         for loop, x in look.sums.get(k) or []:
             for other, kept in look.last.get(m) or []:
-                if loop is other and not _inside(n, loop) and kept.lineno in _changed:
+                if loop is other and not _inside(n, loop) and kept.lineno in _changed and not {frozenset((x, look.text(t))), frozenset((x, look.text(kept.value)))} & look.rows:
                     was, now = _changed[kept.lineno]
-                    return f"Wrong total in line {n.lineno}: {look.text(n)} multiplies the sum of {x} with only the last {_label(m)}. But that value is not the same in every row (it went from {was} to {now}). {fix}"
+                    # Hours and their rates, or all shares at the price of today: the code does not say which one this is.
+                    return f"{look.text(n)} in line {n.lineno} multiplies the sum of {x} with only the last {_label(m)}. That value is not the same in every row (it went from {was} to {now}). If each row has its own {_label(m)}, like the hours of each day and their rate: Multiply in every single row and add up the products, then write the result again. If the last {_label(m)} counts for all of it, like the price of today for the value of a holding, the line is right: go on."
     return _table(look, n, scope, fix)
 
 
@@ -307,6 +326,10 @@ def _table(look, n, scope, fix):
                 continue
             groups = table.groupby(by)[c]
             if (groups.nunique() > 1).any() or (f == "sum" and (groups.size() > 1).any()):
+                # The sum of one column times the last value of the other: all shares at the price of today, or hours at the rate of the last day.
+                if "last" in (fx, fy):
+                    last = cy if fy == "last" else cx
+                    return f"{look.text(n)} in line {n.lineno} multiplies the {fx} of {cx} with the {fy} of {cy} in each group, and {last} is not the same in every row of a group. If each row has its own {last}, like the hours of each day and their rate: Multiply in every single row and add up the products, then write the result again. If the last {last} counts for all of it, like the price of today for the value of a holding, the line is right: go on."
                 return f"Wrong total in line {n.lineno}: {look.text(n)} multiplies the {fx} of {cx} with the {fy} of {cy} in each group. That is not the sum of {cx} times {cy}, because the rows of a group differ. {fix}"
     except Exception:
         pass

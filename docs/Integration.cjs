@@ -155,6 +155,9 @@ async function run() {
   check((await fetch(base + '/other', { headers })).status === 404, 'Reject unknown routes')
   check(!fs.readFileSync(bridge.file, 'utf8').includes(bridge.token), 'Key absent from provider patch')
   check(!bridge.env.OPENAI_API_KEY && !bridge.env.AWS_SECRET_ACCESS_KEY, 'No inherited cloud credentials')
+  check(JSON.parse(fs.readFileSync(bridge.file, 'utf8')).find((r) => r.id === 'client-hmr')?.config.pollIntervalMs > 864e5, 'A program file that a backup or a sync program touches does not reload the chat page')
+  const off = JSON.parse(fs.readFileSync(bridge.file, 'utf8')).filter((r) => r.disabled).map((r) => r.id)
+  check(off.includes('tool-schedule') === off.includes('ui-schedule'), 'The page Automation tasks is only there together with its tool')
   for (const level of [0, 1, 2, 3]) {
     o.level = level
     const response = await fetch(base + '/v1/chat/completions', {
@@ -178,6 +181,13 @@ async function run() {
       'Reasoning budget level ' + level,
     )
   }
+  // One notice takes the place of the one before it, so everything that was lost stands in one.
+  const told = []
+  bridge.onMemory = (t) => told.push(t)
+  for (const f of ['project-notes.json', 'project-settings.json']) fs.writeFileSync(path.join(path.dirname(storage), f), '{')
+  require('../app/projects.cjs').atomic(storage, { tables: { workspaces: { a: { path: cwd, title: 'General', sessionIds: ['s'] } } } })
+  await (await fetch(base + '/v1/chat/completions', { headers: { ...headers, 'x-fc-session': 's' }, method: 'POST', body: JSON.stringify({ model: 'local', messages: [{ role: 'user', content: 'test' }] }) })).text()
+  check(told.length === 1 && /project-notes\.json\.damaged.*project-settings\.json\.damaged/.test(told[0]), 'What was damaged is told once, in one notice: ' + told.join(' | '))
   check(!bridge.active && !eng.busy, 'Release generation lock')
   console.log(n + ' integration checks passed.')
 }

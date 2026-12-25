@@ -104,6 +104,8 @@ const me = require('../app/about-me.cjs')
   check(/full/.test(stopped.why({ code: 'ENOSPC' })) && /missing/.test(stopped.why(new Error("Cannot find module './x'"))) && !/x\.cjs|Error/.test(stopped.why(new Error('Error in x.cjs'))), 'Why it did not open, in plain words')
   const { plain } = require('../app/plain.cjs'), fault = (code, p) => Object.assign(Error(code + ': something, write'), { code, path: p })
   check(plain(fault('ENOSPC', 'E:\\x\\a.json')) === 'Drive E: is full, so nothing can be saved. Delete or move some files to free up space, then try again.' && /^Drive .: is full/.test(plain(Error('ENOSPC: no space left on device, write'))), 'A full drive has a name')
+  { const lost = (text, code) => plain(Object.assign(Error(text), { code }))
+    check(lost('getaddrinfo ENOTFOUND en.wikipedia.org', 'ENOTFOUND') === 'en.wikipedia.org could not be reached. Check the internet connection and the address, then try again.' && /^api\.crossref\.org could/.test(lost('getaddrinfo EAI_AGAIN api.crossref.org')) && /^The website could/.test(lost('connect ENETUNREACH 203.0.113.9:443 - Local (0.0.0.0:0)', 'ENETUNREACH')) && lost('fetch failed') === 'fetch failed', 'A page that cannot be reached is said in plain words') }
   check(/not allow access to letter\.docx/.test(plain(fault('EPERM', 'Z:\\d\\letter.docx'))) && /antivirus/.test(plain(fault('EPERM', path.join(root, 'state', 'a')))) && plain(Error('This name is taken.')) === 'This name is taken.' && plain(Error('Error: Pick a folder.')) === 'Pick a folder.', 'Other faults in plain words')
   check(!/<script/i.test(stopped.page('<script>')), 'Its page runs nothing')
   // Windows shows the registered name of the app and never that of the program file.
@@ -112,7 +114,7 @@ const me = require('../app/about-me.cjs')
   check(calls.length === 2 && calls.every((c) => c.includes(ID)) && /DisplayName .*FinalCommand/.test(calls[0]) && /IconUri .*mark\.png/.test(calls[1]), 'Name and icon of messages')
   check(fs.existsSync(path.join(root, 'app', 'mark.png')) && read('app', 'host.cjs').includes("setAppUserModelId(require('./notices.cjs').ID)") && read('app', 'Launcher.cs').includes(ID) && read('setup', 'uninstall.ps1').includes(ID), 'The same name everywhere')
   const M = ['runtime', 'harness', 'node_modules', '@deepseek-ai']
-  check((read(...M, 'dsh-tool-fs-search', 'lib', 'index.js').match(/"--glob-case-insensitive"/g) || []).length === 2 && read(...M, 'dsh-tool-pwsh', 'lib', 'index.js').includes('fcFileAccess.filePolicy(exec, standingPolicy)'), 'The changed tools are in place')
+  check((read(...M, 'dsh-tool-fs-search', 'lib', 'index.js').match(/"--glob-case-insensitive"/g) || []).length >= 2 && read(...M, 'dsh-tool-pwsh', 'lib', 'index.js').includes('fcFileAccess.filePolicy(exec, standingPolicy)'), 'The changed tools are in place')
   const { script } = require('../app/wanted-kind.cjs')
   check(/python script.*run that file/.test(script('write a python script that lists the 5 biggest files in this folder and run it')) && /powershell/.test(script('I need a PowerShell script to rename my photos')), 'A script is kept')
   check(!script('how do I write a python script?') && !script('write a script for my wedding video') && !script('explain what this python script does'), 'No script wanted')
@@ -177,17 +179,81 @@ const me = require('../app/about-me.cjs')
   let looked = 0; const again1 = web(lost, lost, lost); check((await tell(again1, t1, async () => { looked++; return true })) && !looked && again1[2].content.endsWith(NOTE), 'The same text in the same place in every step')
   const m2 = web(lost), t2 = {}; check(!(await tell(m2, t2, alive)) && m2[2].content === lost, 'Only this site is down')
   const m3 = web('Oslo: 4 degrees'); check(!(await tell(m3, {}, dead)) && m3[2].content === 'Oslo: 4 degrees', 'A page that came is left alone')
+  // An app of this PC needs no internet. That it stopped has another cause.
+  const m4 = web('The page did not load: connection refused\nhttp://localhost:4310/', lost), m5 = web('Error: connection refused'); m5[1].tool_calls[0].function.arguments = '{"url":"http://192.168.1.20/"}'
+  const m6 = web('The page did not load: connection refused\nhttp://nas:5000/')
+  check((await tell(m4, {}, dead)) && !m4[2].content.includes(NOTE) && m4[4].content.endsWith(NOTE) && !(await tell(m5, {}, dead)) && !(await tell(m6, {}, dead)), 'A stopped app of the own PC is no missing internet')
   // A deleted chat leaves nothing behind, and everything else stays.
   const { RemovedChats } = require('../app/remove-chat.cjs'), hd = path.join(base, 'del'), put = (p, t) => { fs.mkdirSync(path.dirname(path.join(hd, p)), { recursive: true }); fs.writeFileSync(path.join(hd, p), t) }
   const [A, B2, C] = ['session-aaaaaaaa-1', 'session-bbbbbbbb-2', 'session-cccccccc-3']
   for (const x of [A, B2, C]) { put('sessions/one/' + x + '/session.v4.jsonl.zstd', 'x'); put('storages/session_projcache/sessions/' + x + '.json', '{}') }
   put('storages/workspace.json', JSON.stringify({ global: { archivedSessionIds: [A], pinnedSessionIds: [B2, C] }, tables: { workspaces: { w: { path: 'p', sessionIds: [A, B2, C] } } } }))
+  // What the tools and the memory keep for one chat alone goes with it: its last request, what it was told to leave alone,
+  // earlier versions of its files, the note pinned to it. The app's own modules write them here, as they do in use.
+  const state = process.env.FINALCOMMAND_STATE, mem = require('../app/memory.cjs'), memDb = require('../app/memory-db.cjs'), pin = (x, t) => { const said = 'remember for this chat: ' + t; mem.stage(x, said); mem.before(hd, x, [{ role: 'user', content: said }]) }
+  process.env.FINALCOMMAND_STATE = path.join(base, 'del-state')
+  for (const x of [A, C]) {
+    require('../app/wish.cjs').save(hd, x, 'my request ' + x); put('temp/protect/' + x + '.json', '[]'); put('temp/undo/' + x + '/1.bak', 'the first version')
+    pin(x, 'PINNED-' + x + ' the spare key is next door'); mem.store(hd, { sid: x, id: mem.state(hd, x).id, shared: 'for all chats', local: '', enabled: true, private: true })
+    memDb.heard('style:short', x); memDb.saveMemory({ scope: 'chat', sessionId: x, content: 'PINNED-' + x + ' in the memory' })
+  }
+  memDb.saveMemory({ scope: 'global', sessionId: A, key: 'about:name', content: 'Dana' })
+  const left = (x) => [fs.existsSync(path.join(hd, 'temp', 'wish', x + '.json')), fs.existsSync(path.join(hd, 'temp', 'protect', x + '.json')), fs.existsSync(path.join(hd, 'temp', 'undo', x)), mem.state(hd, x).pinned !== '', mem.state(hd, x).private, memDb.openDb().prepare('SELECT count(*) n FROM memories WHERE session_id = ? AND scope = ?').get(x, 'chat').n > 0, memDb.openDb().prepare('SELECT count(*) n FROM memory_heard WHERE session_id = ?').get(x).n > 0].join()
+  check(left(A) === left(C) && !left(A).includes('false'), 'The chats have their own things: ' + left(A))
   const rm = new RemovedChats(hd); rm.add([A, B2, '../../storages', 'session-..'])
+  check(!left(A).includes('true') && !left(C).includes('false'), 'What was kept for the deleted chat alone is gone, and for no other chat: ' + left(A) + ' | ' + left(C))
+  check(mem.state(hd, C).shared === 'for all chats' && memDb.listMemories({ scope: 'global' }).some((m) => m.content === 'Dana'), 'Notes for all chats and what the person told about themselves stay')
+  memDb.openDb().exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  const raw = (f) => { try { return fs.readFileSync(path.join(base, 'del-state', f), 'latin1') } catch { return '' } }
+  check(!/PINNED-session-aaaaaaaa/.test(raw('memory.db') + raw('memory.db-wal') + fs.readFileSync(path.join(hd, 'storages', 'project-notes.json'), 'utf8')) && /PINNED-session-cccccccc/.test(raw('memory.db')), 'The words of the pinned note are in no file any more')
+  if (state === undefined) delete process.env.FINALCOMMAND_STATE; else process.env.FINALCOMMAND_STATE = state
   check(fs.readdirSync(path.join(hd, 'sessions', 'one')).join() === C && fs.readdirSync(path.join(hd, 'storages', 'session_projcache', 'sessions')).join() === C + '.json' && fs.existsSync(path.join(hd, 'storages', 'workspace.json')), 'Only the files of this chat')
   put('sessions/one/' + A + '/late', 'x') // The chat program wrote once more.
   const next = new RemovedChats(hd); check(next.list().join() === [A, B2].join(), 'Remembered for the next start'); next.start()
   const db = JSON.parse(fs.readFileSync(path.join(hd, 'storages', 'workspace.json'), 'utf8'))
   check(fs.readdirSync(path.join(hd, 'sessions', 'one')).join() === C && db.tables.workspaces.w.sessionIds.join() === C && !db.global.archivedSessionIds.length && db.global.pinnedSessionIds.join() === C && !new RemovedChats(hd).list().length, 'Gone everywhere after the start')
+  // Neither does what was pinned to it or put aside for it. The chat beside it keeps everything.
+  { const mem = require('../app/memory-db.cjs'), home = path.join(base, 'data2', 'harness'), memory = path.join(base, 'data2', 'memory.db'), secret = 'pinnedsecret', files = (id) => ['temp/undo/' + id + '/1-a.bak', 'temp/wish/' + id + '.json', 'temp/protect/' + id + '.json']
+    const puts = (p, t) => { fs.mkdirSync(path.dirname(path.join(home, p)), { recursive: true }); fs.writeFileSync(path.join(home, p), t) }
+    for (const x of [A, C]) { for (const f of files(x)) puts(f, secret); mem.saveMemory({ scope: 'chat', sessionId: x, content: secret + ' of ' + x + (x === A ? ' zebra' : '') }, memory); mem.heard('about:style:short-' + x, x, memory) }
+    mem.saveMemory({ scope: 'global', sessionId: A, content: 'The user likes tea' }, memory)
+    puts('storages/project-notes.json', JSON.stringify({ shared: { text: 'tea' }, ['chat-' + A]: { text: secret }, ['private-' + A]: true, ['chat-' + C]: { text: 'stays' } }))
+    new RemovedChats(home).add([A])
+    const notes = JSON.parse(fs.readFileSync(path.join(home, 'storages', 'project-notes.json'), 'utf8'))
+    check(!files(A).some((f) => fs.existsSync(path.join(home, f))) && files(C).every((f) => fs.existsSync(path.join(home, f))), 'Copies and wishes of the chat are gone')
+    check(Object.keys(notes).join() === 'shared,chat-' + C, 'Its pinned note is gone: ' + Object.keys(notes))
+    check(mem.openDb(memory).prepare('SELECT content FROM memories ORDER BY id').all().map((x) => x.content).join() === secret + ' of ' + C + ',The user likes tea' && mem.openDb(memory).prepare('SELECT session_id FROM memory_heard').all().map((x) => x.session_id).join() === C, 'And in the memory')
+    check(!['', '-wal'].some((end) => fs.existsSync(memory + end) && ['of ' + A, 'short-' + A, 'zebra'].some((t) => fs.readFileSync(memory + end).includes(t))), 'Nothing of it stays in unused places of the file')
+  }
+  // The question before deleting says what is kept. A backup is a copy of every chat of its day, and it is named where there is one.
+  { const { words } = require('../app/remove-chat.cjs')
+    check(!/gone for good/.test(words()) && /Files you added to it are kept/.test(words()) && /the model stored for speed when it next starts/.test(words()) && !/backup/i.test(words()) && /backups?[^]*still hold[^]*Storage and backup/i.test(words('chats-2026-12-01')), 'The question says what is kept, and names the backups that still hold the chat')
+    check(/hub\.confirm\('Delete “' \+ title \+ '”\?', words\(/.test(read('app', 'host.cjs')), 'And the window asks with these words') }
+  // "Save" in Model and device stores what the lists show, so every value of the app has to be in them.
+  { const bar = read('app', 'bar.js'), host = read('app', 'host.cjs'), start = require('../app/start-options.cjs')(), numbers = (s) => (s.match(/\d+/g) || []).map(Number)
+    const shown = numbers(/field\('max', [^\[]*\[([^\]]*)\]/.exec(bar)[1]), allowed = numbers(/\n +max: \[([^\]]*)\]/.exec(host)[1])
+    check(shown.join() === allowed.join() && shown.includes(start.max), 'Longest reply offers ' + shown)
+    // Who clicked Save before has 512 without having chosen it. A later choice of 512 stays.
+    const load = (saved) => { const got = {}; new Function('JSON', 'fs', 'settings', 'applyPrefs', /\n  try \{\n( +(?:const saved|applyPrefs)[\s\S]*?)\n  \} catch/.exec(host)[1])(JSON, { readFileSync: () => JSON.stringify(saved) }, '', (p) => Object.assign(got, p)); return got }
+    check(!('max' in load({ max: 512, temp: 1 })) && load({ max: 512, temp: 1 }).temp === 1 && load({ max: 1024 }).max === 1024 && load({ max: 512, maxChosen: true }).max === 512 && /maxChosen: true/.test(/function save\(\) \{[\s\S]*?finally/.exec(host)[0]), 'The unwanted 512 is lifted once') }
+  // Without a model the card of the top bar leads to one instead of promising that it loads.
+  { const bar = read('app', 'bar.js'), done = [], card = (state) => { const node = { classList: { contains: () => true }, title: '', getBoundingClientRect: () => ({ right: 0 }) }; let got
+      const load = new Function('$', 'state', 'api', 'window', 'working', 'innerWidth', 'panelPrefs', 'direct', 'toast', 'err', /\n\$\('status'\)\.onclick = [\s\S]*?(?=\n\/\/ Everything that is not needed)/.exec(bar)[0] + '\nreturn switchModel')(() => node, state, { card: (c) => (got = c), load: () => done.push('load') }, {}, false, 0, null, { models: () => done.push('models') }, () => {}, String)
+      node.onclick(); return { note: got.note, ids: got.actions.map((x) => x.id).join(), load } }
+    const none = card({ phase: 'Unloaded', models: 0 }), one = card({ phase: 'Unloaded', models: 1 })
+    check(/no model yet/.test(none.note) && none.ids === 'models,device' && /loads when you write/.test(one.note) && one.ids === 'load,device' && card({ loaded: true, models: 1 }).ids === 'unload,device' && !card({ loaded: true, models: 0 }).note, 'The card without a model: ' + none.note + ' ' + none.ids)
+    await none.load('load'); await one.load('load'); check(done.join() === 'models,load' && /models: s\.catalog\?\.length/.test(bar), 'Load the model without one leads to the models: ' + done) }
+  // The app checks a job more than once, and every time the model says what it did. Only what is new stays readable.
+  { const page = read('app', 'workspace-preload.cjs'), rows = [], document = { querySelector: () => null, querySelectorAll: () => rows }
+    const row = (kind, textContent = '', more = null) => { const has = new Set(); rows.push({ kind, textContent, has, dataset: { chatFlowKind: kind }, closest: () => null, querySelector: (q) => (kind === 'assistant-step' && !/^pre/.test(q) ? { textContent, querySelector: () => more } : null), toggleAttribute: (k, on) => (on ? has.add(k) : has.delete(k)), hasAttribute: (k) => has.has(k) }) }
+    row('assistant-step', 'Done. The page is open.'); row('user', 'build a simple to do list web page and open it')
+    row('assistant-step', "Created todo.html with add, mark complete, and delete functionality. It's now open at http://localhost:4310/")
+    row('assistant-step', "Updated todo.html with inline editing and default sample tasks. It's running live at http://localhost:4310/")
+    row('assistant-step', 'Done. Created todo.html with add, inline edit, mark complete, and delete features, now open at http://localhost:4310/todo.html')
+    row('assistant-step', 'Created todo.html with 12 sample tasks, now open'); row('tool-call')
+    row('assistant-step', 'Done. Created todo.html with add, inline edit, mark complete, delete, and drag-to-reorder features, now open at http://localhost:4310/todo.html')
+    new Function('document', page.slice(page.indexOf('const repeated = '), page.indexOf('async function fileLinks')) + 'onceOnly()')(document)
+    check(rows.map((r) => (r.has.has('data-fc-said') ? 'x' : '-')).join('') === '--x-x---', 'Answers that say the same again are hidden, news stays: ' + rows.map((r) => [...r.has].length)) }
   // The chat page has no codes for programmers either.
   const cards = fs.readFileSync(path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/client.js'), 'utf8')
   const pagePlain = new Function(cards.slice(cards.indexOf('const fcPlain='), cards.indexOf('exports.fcIcon=')) + 'return fcPlain')()
@@ -199,5 +265,64 @@ const me = require('../app/about-me.cjs')
   check(!enough(page(), edit, 'The page is running. Now I will add dark mode.') && !enough(page(), edit, 'Created the page, but the title is missing.') && !enough(page(), edit, ''), 'More to do')
   check(!enough(page('\n- Button "Clear": fails with x is not defined'), edit, 'Done!') && !enough(page('\n- Button "Clear": pressed, nothing visible happened'), edit, 'Done!'), 'The check found something')
   check(!enough(page(), [{ function: { name: 'run_app' } }], 'Done!') && !enough([U('x'), T('Created file')], edit, 'Done!'), 'Other steps')
+  // "delete old notes.txt": the model looks for notes.txt, and names with spaces are everyday.
+  const { nearNames, applyGrepTool, applyGlobTool } = await import(require('node:url').pathToFileURL(path.join(root, 'runtime/harness/node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js')).href), drawer = path.join(base, 'near')
+  fs.mkdirSync(path.join(drawer, 'Letters'), { recursive: true }); for (const f of ['old notes.txt', 'Letters/Müller answer.docx', 'photo.png']) fs.writeFileSync(path.join(drawer, f), 'x')
+  check(nearNames('notes.txt', drawer).includes('"old notes.txt"') && nearNames('**/old_notes.txt', drawer).includes('"old notes.txt"') && nearNames('müller*.docx', drawer).includes('"Letters/Müller answer.docx"'), 'An empty search names what is there under a similar name')
+  check(['*.pdf', '**/*', 'invoice.txt', 'a.txt', undefined].every((p) => nearNames(p, drawer) === ''), 'and nothing else')
+  // A search in logs finds every line, or says what it did not look into.
+  { const lab = path.join(base, 'lab'), put = (f, b) => { fs.mkdirSync(path.dirname(path.join(lab, f)), { recursive: true }); fs.writeFileSync(path.join(lab, f), b) }, tools = {}
+    let slow = false
+    const start = ({ argv, cwd, signal }) => { if (slow && argv.includes('--no-ignore')) return { collected: { stdout: { readFrom: () => ({ text: '', lossy: false }) }, stderr: { readFrom: () => ({ text: '', lossy: false }) } }, done: new Promise((r) => signal.addEventListener('abort', () => r({ exitCode: null, signal: 'SIGTERM' }))) }
+      const p = require('node:child_process').spawn(argv[0], argv.slice(1), { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }), got = [[], []]; p.stdout.on('data', (x) => got[0].push(x)); p.stderr.on('data', (x) => got[1].push(x)); const all = (i) => ({ readFrom: () => ({ text: Buffer.concat(got[i]).toString(), lossy: false }) }); return { collected: { stdout: all(0), stderr: all(1) }, done: new Promise((r) => p.on('close', (exitCode, signal) => r({ exitCode, signal }))) } }
+    const offer = (timeoutMs) => applyGrepTool({ inject() {}, on() {}, tools: { register: (t) => (tools[t.name] = t) }, systemPrompt: { section() {} }, workingDirectory: { ensure: async () => lab }, subprocess: { spawn: start } }, { maxMatches: 250, maxLineBytes: 2000, maxMetaBytes: 65536, rawOutputMaxBytes: 2e7, graceMs: 1000, stderrMaxBytes: 65536, timeoutMs }); offer(60000)
+    const grep = async (pattern, more) => { const a = { pattern, ...more }; return tools.grep.output.render(a, await tools.grep.execute(a, { signal: new AbortController().signal, agent: {} }))[0].text.replaceAll('\\', '/') }
+    // The program itself runs in another folder than the project. The hint looked in the wrong one, and "delete old notes.txt" ended with "no such file".
+    applyGlobTool({ inject() {}, on() {}, tools: { register: (t) => (tools[t.name] = t) }, systemPrompt: { section() {} }, workingDirectory: { ensure: async () => lab }, subprocess: { spawn: start } }, { maxResults: 100, sampleOverCapGlobResults: false, maxMetaBytes: 65536, rawOutputMaxBytes: 2e7, graceMs: 1000, stderrMaxBytes: 65536, timeoutMs: 60000 })
+    const glob = async (a) => tools.glob.output.render(a, await tools.glob.execute(a, { signal: new AbortController().signal, agent: {} }))[0].text; put('letters/old notes.txt', 'x')
+    check(/No files found[^]*"letters\/old notes\.txt"/.test(await glob({ pattern: 'notes.txt', path: '.' })) && /"old notes\.txt"/.test(await glob({ pattern: '*/notes.txt', path: 'letters' })) && !/similar/.test(await glob({ pattern: 'old notes.txt', path: 'letters' })), 'A search without a hit names similar files of the project')
+    const row = (ip) => `2026-03-02T10:00:00Z srv sshd[1]: Failed password for Root from ${ip} port 22\n`
+    put('.git/HEAD', 'x'); put('.git/x.log', row('192.0.2.10')); put('.gitignore', '*.log\nnode_modules\n'); put('node_modules/a/x.log', row('192.0.2.10')); put('node_modules/a/x.log.gz', 'x')
+    put('logs/auth.log', row('192.0.2.10') + row('192.0.2.11')); put('logs/b.csv', 'n,ip\n1,192.0.2.10\n'); put('logs/auth.log.1.gz', 'x')
+    put('logs/zero.txt', Buffer.concat([Buffer.from(row('192.0.2.77')), Buffer.alloc(64), Buffer.from('\n' + row('198.51.100.7'))]))
+    put('logs/late.csv', Buffer.concat([Buffer.from(row('192.0.2.1').repeat(3000) + row('198.51.100.9') + row('192.0.2.1').repeat(3000)), Buffer.alloc(100), Buffer.from('\n' + row('198.51.100.9').repeat(2))]))
+    put('logs/program.exe', Buffer.concat([Buffer.alloc(9), Buffer.from('198.51.100.7')])); put('logs/old.txt', Buffer.from('10:00 Anmeldung für Müller von 198.51.100.8\r\n', 'latin1'))
+    put('logs/one.json', JSON.stringify({ Records: Array.from({ length: 900 }, (_, i) => ({ name: i === 700 ? 'DeleteTrail' : 'ListItems', who: i === 700 ? 'mällory' : 'sväc' })) }))
+    const part = await grep('192\\.0\\.2\\.10')
+    check(/^Found 1 match\n\nlogs\/b\.csv\nLine 2: /.test(part) && /In files that \.gitignore leaves out, 1 more line:\n\nlogs\/auth\.log\nLine 1: 2026/.test(part) && !/node_modules|\.git\/x/.test(part), 'A log that .gitignore leaves out is searched too: ' + part)
+    check(/^Found 1 match\n\nlogs\/auth\.log\nLine 2: .*\n\n\(These files are left out by \.gitignore\.\)/.test(await grep('192\\.0\\.2\\.11')), 'Also when nothing else has it')
+    check(/logs\/auth\.log\nLine 2: /.test(await grep('ROOT from 192\\.0\\.2\\.11')), 'Also in other capital letters')
+    check(/Not searched, because packed: logs\/auth\.log\.1\.gz\. In run_python/.test(part) && /because packed: logs\/auth/.test(await grep('nothing at all', { path: 'logs/auth.log.1.gz' })) && !/packed/.test(await grep('Records', { include: '*.json' })), 'Packed logs are named and not taken for searched')
+    check(/logs\/zero\.txt\nLine 1: /.test(await grep('192\\.0\\.2\\.77', { path: 'logs' })), 'A log with zero bytes in it, before them')
+    const zero = await grep('198\\.51\\.100\\.7'); check(/logs\/zero\.txt\nLine 3: /.test(zero) && !/program/.test(zero), 'And after them, without the lines of programs: ' + zero)
+    check(/^Found 3 matches\n\nlogs\/late\.csv\nLine 3001: .*\nLine 6003: .*\nLine 6004: /.test(await grep('198\\.51\\.100\\.9')), 'The count does not stop at the zero bytes')
+    // Linux gives its logs no ending, and the one of yesterday ends in a number. A program without an ending is still no log.
+    for (const name of ['syslog', 'messages.1', 'host.example.com/var/messages-20260301', 'auth.log-20260301', '.cache/syslog']) put('logs/' + name, Buffer.concat([Buffer.from(row('192.0.2.88')), Buffer.alloc(64), Buffer.from('\n' + row('198.51.100.88'))]))
+    put('logs/secure', Buffer.concat([Buffer.alloc(5000), Buffer.from(row('198.51.100.88'))])); put('logs/whole', row('198.51.100.88'))
+    put('logs/tool', Buffer.concat([Buffer.from('\x7fELF\x02\x01\x01'), Buffer.alloc(9), Buffer.from('\x03\x00>\x00\x01\x00\x10\x11\x12\nusage 198.51.100.88\n\x00\x05\x11'), Buffer.alloc(300, 7)])); put('logs/lib.so.1', Buffer.concat([Buffer.alloc(20), Buffer.from('\nusage 198.51.100.88\n')]))
+    put('logs/wtmp', Buffer.from(('\x07\0\0\0pts/0\0\0\0root\0\0\0\0' + '198.51.100.88'.padEnd(250, '\0')).repeat(3))); put('logs/mixed', Buffer.concat([Buffer.from(row('192.0.2.89').repeat(20)), Buffer.alloc(64), Buffer.from('\n\x02\x01usage 198.51.100.88\x03\n')]))
+    // A file of two megabytes of zero bytes with one entry, like lastlog of Linux, is left out and named, and the logs beside it are still found.
+    put('logs/lastlog', Buffer.concat([Buffer.alloc(1536 * 1024), Buffer.from('pts/0 198.51.100.88'), Buffer.alloc(512 * 1024)]))
+    const bare = await grep('198\\.51\\.100\\.88'), third = ['syslog', 'messages\\.1', 'host\\.example\\.com/var/messages-20260301', 'auth\\.log-20260301'].every((n) => new RegExp(`logs/${n}\\nLine 3: 2026`).test(bare))
+    check(/^Found 6 matches\n/.test(bare) && third && /logs\/secure\nLine 1: /.test(bare) && /logs\/whole\nLine 1: 2026/.test(bare) && !/logs\/(?:tool|lib\.so\.1|wtmp|mixed|lastlog)\nLine|\.cache/.test(bare) && /logs\/mixed\nLine 1: /.test(await grep('192\\.0\\.2\\.89')), 'A damaged log without an ending is searched, a program and a line of one are not: ' + bare)
+    check(/were not all searched: logs\/lastlog with very long rows of zero bytes, and 1 line with unreadable signs in logs\/mixed\./.test(bare), 'What was left out is named: ' + bare.slice(-300))
+    const head = await grep('192\\.0\\.2\\.88', { path: 'logs' }); check(/^Found 4 matches\n/.test(head) && /logs\/syslog\nLine 1: /.test(head) && /logs\/messages\.1\nLine 1: /.test(head), 'Also before the zero bytes: ' + head)
+    check(/logs\/syslog\nLine 3: /.test(await grep('198\\.51\\.100\\.88', { include: 'sys*' })) && /logs\/messages\.1\nLine 3: /.test(await grep('198\\.51\\.100\\.88', { include: '*.1' })), 'And when only such files are asked for')
+    check(/Line 1: 10:00 Anmeldung für Müller von/.test(await grep('198\\.51\\.100\\.8')) && /Line 1: 10:00 Anmeldung für Müller von/.test(await grep('Müller')) && /für Müller/.test(await grep('müller', { path: 'logs/old.txt' })), 'Text of older Windows programs is found and shown')
+    put('logs/new.txt', 'Kosten – 7 Euro 😀\nfür 8 €\n'); put('logs/quotes.txt', Buffer.from('\x84Spa\xdf\x93 f\xfcr M\xfcller, pay\xe9\xa0! 198.51.100.6\n', 'latin1')); put('logs/hurt.txt', Buffer.from('Gr\xc3\xb6\xc3\x9fe \xe4 198.51.100.5\n', 'latin1')); put('venv/Lib/x.log', row('192.0.2.10'))
+    const euro = await grep('€'); check(/^Found 1 match\n\nlogs\/new\.txt\nLine 2: für 8 €/.test(euro), 'A dash or an emoji is not taken for the letters of older Windows text: ' + euro)
+    check((await grep('198\\.51\\.100\\.6')).includes('„Spaß“ für Müller, payé\xa0!') && (await grep('198\\.51\\.100\\.5')).includes('Größe \ufffd 198'), 'Quotes behind a letter, and one damaged letter')
+    check(!/venv/.test(await grep('192\\.0\\.2\\.10')), 'Installed packages stay out')
+    // "sign-in" does not find "signed in", and the answer was that nobody signed in.
+    const odd = Array.from({ length: 900 }, (_, i) => `2026-12-20T08:00:11Z mail INFO request ${i} took ${i % 90} ms`); odd[432] = '2026-12-20T08:00:11Z auth WARN account svc-backup signed in from 203.0.113.77'
+    put('odd/server.log', odd.join('\n') + '\n'); put('odd/notes.md', 'Sign-in is on Monday.\n')
+    const none = await grep('sign.?in|login', { path: 'odd/server.log' })
+    check(/^No matches found\n\n[^]*server\.log[^]*\nLine 433: .*signed in from 203\.0\.113\.77/.test(none), 'An empty search in a log names the lines that are unlike the others: ' + none)
+    check(/Line 433: /.test(await grep('logon|session', { path: 'odd' })) && !/433/.test(await grep('request 5 ', { path: 'odd/server.log' })) && (await grep('nothing here', { path: 'odd/notes.md' })) === 'No matches found', 'Also for a folder of logs, and never beside a match or for other files')
+    const long = await grep('mällory'), at = Number(/\[from character (\d+)\]/.exec(long)?.[1]), text = fs.readFileSync(path.join(lab, 'logs/one.json'), 'utf8')
+    check(/Line 1: \(long line, 1 match in it\)/.test(long) && long.includes('"DeleteTrail","who":"mällory"') && text.slice(at - 1).startsWith(/\[from character \d+\] (.{40})/.exec(long)[1]), 'A long line is shown around what was found: ' + long.slice(0, 200))
+    const often = await grep('ListItems'); check(/899 matches in it, the first 5 shown/.test(often) && often.length < 2600, 'And says how often it holds it')
+    await assert.rejects(grep('x', { include: '*.nope' }), /No files were searched/); await assert.rejects(grep('x('), /rejected/); done += 2
+    slow = true; offer(1200); const late = await Promise.race([grep('192\\.0\\.2\\.10'), new Promise((r) => setTimeout(r, 15000, 'still waiting'))]); check(/^Found 1 match\n\nlogs\/b\.csv/.test(late) && /were not all searched: it took too long/.test(late), 'In a very large folder the plain result still comes in time: ' + late) }
   console.log(`First day checks: ${done} passed`)
 })().catch((e) => { console.error(e.message); process.exit(1) })

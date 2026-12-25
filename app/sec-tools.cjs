@@ -21,9 +21,9 @@ const toolCacheDir = path.join(root, 'data', 'cache', 'tools')
 const TOOL_MANIFEST = {
   trivy: { category: 'vuln-scan', networkScoped: false, summary: 'Vulnerability, secret, IaC & SBOM scanner', example: ['fs', '--scanners', 'vuln,secret,misconfig', '.'] },
   grype: { category: 'vuln-scan', networkScoped: false, summary: 'SBOM & filesystem CVE vulnerability scanner', example: ['dir:.', '-o', 'json'] },
-  'osv-scanner': { category: 'vuln-scan', networkScoped: false, summary: 'Google OSV open-source dependency scanner', example: ['scan', 'source', '-r', '.'] },
+  'osv-scanner': { category: 'vuln-scan', networkScoped: false, summary: 'Google OSV open-source dependency scanner (sends the names and versions of all packages, private ones too, to osv.dev and deps.dev)', example: ['scan', 'source', '-r', '.'] },
   gitleaks: { category: 'secrets', networkScoped: false, summary: 'Fast git/directory hardcoded secret detector', example: ['detect', '--no-git', '--source', '.', '--report-format', 'json'] },
-  trufflehog: { category: 'secrets', networkScoped: false, summary: 'Deep secret & credential scanner', example: ['filesystem', '.', '--no-update', '--json'] },
+  trufflehog: { category: 'secrets', networkScoped: false, summary: 'Deep secret & credential scanner (found keys are never tried out at their service)', example: ['filesystem', '.', '--no-verification', '--no-update', '--json'] },
   yara64: { category: 'malware-yara', networkScoped: false, summary: 'VirusTotal YARA malware/binary pattern engine', example: ['-s', 'rules.yar', 'target.bin'] },
   yarac64: { category: 'malware-yara', networkScoped: false, summary: 'YARA rule compiler', example: ['rules.yar', 'rules.yarc'] },
   syft: { category: 'sbom', networkScoped: false, summary: 'SBOM generator for directories & packages', example: ['dir:.', '-o', 'json'] },
@@ -46,6 +46,23 @@ const NETWORK_SCOPED_TOOLS = new Set([
 
 function isHelpOrVersionOnly(cliArgs) {
   return cliArgs.length > 0 && cliArgs.every((a) => /^(?:-v|-V|--version|-version|-h|--help|-help|version)$/i.test(String(a).trim()))
+}
+
+// Scanners that look at files on this PC must not send what they find, or report to their makers.
+function quiet(tool, args) {
+  if (tool === 'trufflehog') {
+    // It tries every key at the real service. With only verified results asked for, no key at all would be shown.
+    const kept = args.filter((a, i) => !/^--(?:no-)?(?:only-verified|no-verification|no-update|drop-unverified-jwt-results)$|^--results(?:=|$)/.test(a) && args[i - 1] !== '--results')
+    return ['--no-verification', '--no-update', ...kept]
+  }
+  // The first run of nuclei loads its templates with the same check, so it stays until they are there.
+  const ready = tool !== 'nuclei' || fs.existsSync(path.join(require('node:os').homedir(), 'nuclei-templates'))
+  if (/^(?:nuclei|dnsx|subfinder)$/.test(tool) && ready && !args.some((a) => /^--?(?:duc|disable-update-check|up|update|ut|update-templates)$/.test(a))) return ['-duc', ...args]
+  return args
+}
+const TOLD = {
+  trufflehog: 'The keys were only found. They were not tried at their services, so nobody knows from this if they still work.',
+  'osv-scanner': 'This program sends the names and versions of all packages it finds to osv.dev and deps.dev. Tell the person if private packages were among them.',
 }
 
 function extractCliTargets(cliArgs) {
@@ -83,7 +100,7 @@ function runSecPython(payload, cwd, signal, timeoutMs = 45000) {
       {
         cwd: cwd && fs.existsSync(cwd) ? cwd : process.cwd(),
         env: {
-          ...process.env,
+          ...localTools.plainEnv(),
           PYTHONUTF8: '1',
           PYTHONIOENCODING: 'utf-8',
           PYTHONDONTWRITEBYTECODE: '1',
@@ -99,6 +116,7 @@ function runSecPython(payload, cwd, signal, timeoutMs = 45000) {
             return resolve(JSON.parse(stdout))
           } catch {}
         }
+        if (err?.killed && !signal?.aborted) return resolve({ error: 'This took too long and was stopped, so there is no result. Nothing was found and nothing was ruled out. Try again with less at once, such as a smaller file, folder or address range.' })
         resolve({ error: String(stderr || err?.message || 'Security helper failed').slice(0, 800) })
       },
     )
@@ -129,7 +147,11 @@ async function netRecon(args = {}, cwd, signal) {
   }
   if (!target) return { error: 'target is required (or use action="local_network" to auto-detect and scan your LAN).' }
   if (action === 'ip_intel') {
-    return runSecPython({ ...args, action, target }, cwd, signal, args.timeoutMs || 20000)
+    const host = scopeGuard.extractHost(target)
+    // The name server of a suspicious domain sees who asks, and such names are often made for one person.
+    if (!net.isIP(host) && host.includes('.') && !(await scopeGuard.authorizeTarget(host, cwd, false)).allowed)
+      return { target, error: `"${host}" was not looked up, because that asks the name server of its owner, who could see that somebody is checking it. Give an IP address, or add the domain to scope.json and use dns_lookup.` }
+    return runSecPython({ ...args, action, target: host || target }, cwd, signal, args.timeoutMs || 20000)
   }
   const auth = await scopeGuard.authorizeTarget(target, cwd)
   if (!auth.allowed) return { error: auth.reason, scopeBlocked: true }
@@ -237,28 +259,34 @@ async function secCli(args = {}, cwd, signal) {
   const started = Date.now()
   try { fs.mkdirSync(toolCacheDir, { recursive: true }) } catch {}
   let spawnExe = exePath
-  let spawnArgs = cliArgs
+  let spawnArgs = quiet(toolName, cliArgs)
   if (/\.(?:bat|cmd)$/i.test(exePath)) {
     spawnExe = process.env.ComSpec || 'cmd.exe'
-    spawnArgs = ['/d', '/c', exePath, ...cliArgs]
+    spawnArgs = ['/d', '/c', exePath, ...spawnArgs]
   } else if (/\.ps1$/i.test(exePath)) {
     spawnExe = 'powershell.exe'
-    spawnArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', exePath, ...cliArgs]
+    spawnArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', exePath, ...spawnArgs]
   }
   return new Promise((resolve) => {
-    execFile(
+    const child = execFile(
       spawnExe,
       spawnArgs,
       {
         cwd: cwd && fs.existsSync(cwd) ? cwd : process.cwd(),
         env: {
-          ...process.env,
+          ...localTools.plainEnv(),
           TRIVY_CACHE_DIR: path.join(toolCacheDir, 'trivy'),
           GRYPE_DB_CACHE_DIR: path.join(toolCacheDir, 'grype'),
           OSV_SCANNER_CACHE_DIR: path.join(toolCacheDir, 'osv'),
           XDG_CACHE_HOME: path.join(toolCacheDir, 'cache'),
           XDG_CONFIG_HOME: path.join(toolCacheDir, 'config'),
           NO_COLOR: '1',
+          TRIVY_DISABLE_TELEMETRY: 'true',
+          TRIVY_SKIP_VERSION_CHECK: 'true',
+          SYFT_CHECK_FOR_APP_UPDATE: 'false',
+          GRYPE_CHECK_FOR_APP_UPDATE: 'false',
+          // A picture on a website would tell its owner that somebody reads the file, see OFFLINE in fc_office.py.
+          ...(toolName === 'pandoc' && !cliArgs.some((a) => /^https?:/i.test(a)) && { HTTP_PROXY: 'http://0.0.0.0:9', HTTPS_PROXY: 'http://0.0.0.0:9', NO_PROXY: '' }),
         },
         windowsHide: true,
         timeout: timeoutMs,
@@ -276,9 +304,13 @@ async function secCli(args = {}, cwd, signal) {
           stdout: out.text,
           stderr: errOut.text,
           ...(out.spillPath ? { spillPath: out.spillPath } : {}),
+          ...(TOLD[toolName] && !isHelpOrVersionOnly(cliArgs) && !cliArgs.includes('--offline') ? { note: TOLD[toolName] } : {}),
         })
       },
     )
+    // nuclei, jq and others read from here and would wait until the time is over.
+    child.stdin.on('error', () => {})
+    child.stdin.end()
   })
 }
 

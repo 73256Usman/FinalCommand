@@ -1,4 +1,4 @@
-# Removes FinalCommand from this PC. Chats, projects and models stay unless the person asks to remove them too.
+# Removes FinalCommand from this PC. Chats, backups, settings and models stay unless the person asks to remove them too.
 # Folders with own projects (workspace) are never removed.
 param([string]$root = (Split-Path $PSScriptRoot -Parent), [string]$answer = '')
 $ErrorActionPreference = 'Stop'
@@ -36,14 +36,17 @@ if (!(Test-Path -LiteralPath "$root\setup\installed.json") -or (Test-Path -Liter
   return
 }
 if (!$answer -and !(Ask 'Remove FinalCommand from this PC?' 'Your projects stay where they are.' 'Cancel', 'Remove' -red)) { return }
-$all = if ($answer) { $answer } elseif (Ask 'Also remove your chats, settings and models?' 'This cannot be undone. Keep them if you may use FinalCommand again.' 'Keep them', 'Remove them too' -red) { 'Yes' } else { 'No' }
+$all = if ($answer) { $answer } elseif (Ask 'Also remove your chats, backups, settings and models?' 'This cannot be undone. Keep them if you may use FinalCommand again.' 'Keep them', 'Remove them too' -red) { 'Yes' } else { 'No' }
 # A running copy would hold its own files.
 $busy = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$root\", 'OrdinalIgnoreCase') })
 if ($busy -and !$answer -and !(Ask 'FinalCommand is still open' 'Close it first, then go on.' 'Cancel', 'Go on')) { return }
 $gone = @('app', 'docs', 'runtime', 'scripts', '.setup', 'FinalCommand.exe', 'START HERE.txt', 'README.md', 'LICENSE', '.gitignore', '.gitattributes')
-if ($all -eq 'Yes') { $gone += 'data', 'models', 'logs' }
+# START HERE.txt lets people keep an earlier data folder as "data old" when they bring a backup back.
+if ($all -eq 'Yes') { $gone += @('data', 'backups', 'models', 'logs') + @(Get-ChildItem -LiteralPath $root -Directory -Filter 'data old*' | ForEach-Object Name) }
 $left = @()
 foreach ($n in $gone + 'setup') {
+  # Windows starts this script from 'setup', so it stays for a second try as long as something is left.
+  if ($n -eq 'setup' -and $left) { continue }
   $p = Join-Path $root $n
   if (!(Test-Path -LiteralPath $p)) { continue }
   # Very long names need the long form of the path.

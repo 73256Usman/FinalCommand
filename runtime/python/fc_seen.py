@@ -18,6 +18,9 @@ def _ends(rows):
 
 
 def _sheet(path):
+    # Loading a large workbook takes longer than writing it, and the time of the script is still running.
+    if os.path.getsize(path) > 1 << 20:
+        return f"large, with the sheets: {', '.join(_content(path)[0])}"
     import openpyxl
 
     book = openpyxl.load_workbook(path)
@@ -126,13 +129,6 @@ def _bare(rows):
 def _table(path):
     import csv
 
-    if os.path.getsize(path) == 0:
-        # A file that the script never closed is still empty at this moment.
-        import gc
-
-        for item in gc.get_objects():
-            if type(item).__name__ == "TextIOWrapper" and not item.closed and item.writable():
-                item.flush()
     if os.path.getsize(path) > 30 << 20:
         return ""
     with open(path, encoding="utf-8-sig", errors="replace", newline="") as f:
@@ -305,14 +301,23 @@ def _place(pattern, string, found):
     it = _PLACES.setdefault(pattern, [0, {}])
     it[0] += 1
     if len(it[1]) < 3000:
-        it[1].setdefault((len(string) - found.start(), found[0][:80], string[-40:]), set()).add(len(string))
+        groups = it[1].setdefault((len(string) - found.start(), found[0][:80], string[-40:]), [])
+        for group in groups:
+            # Two lines can end alike. It is one place only when the shorter text is the end of the longer one.
+            size = min(len(string), len(group[0]))
+            if string[-size:] == group[0][-size:]:
+                group[0] = max(group[0], string[-2000:], key=len)
+                group[1].add(len(string))
+                return
+        if len(groups) < 50:
+            groups.append([string[-2000:], {len(string)}])
 
 
 def same_place():
     """text[m.end():] runs to the end of everything, so an entry without the value gets that of a later one."""
     out = []
     for pattern, (times, places) in _PLACES.items():
-        again = {k: len(v) for k, v in places.items() if len(v) > 1}
+        again = {(*k, i): len(g[1]) for k, groups in places.items() for i, g in enumerate(groups) if len(g[1]) > 1}
         more = sum(again.values()) - len(again)
         if more >= 2 or (more and times <= 8):
             what = max(again, key=again.get)[1]
@@ -437,7 +442,7 @@ def skipped():
             continue
         cells = [t.strip() for t in texts if len(t) < 40 and re.fullmatch(r"[^\w\d]*\d[\d.,' \u00a0\u202f]*[^\w\d]*\w{0,3}", t.strip())]
         if cells and len(cells) < times:
-            out.append(f"The pattern {_shown(pattern)} could not read {len(cells)} of {times} values, for example {', '.join(map(repr, list(dict.fromkeys(cells))[:3]))}. Such rows are missing from every sum and list of this script. Read all of them the same way and run it again.")
+            out.append(f"The pattern {_shown(pattern)} could not read {len(cells)} of {times} values, for example {', '.join(map(repr, list(dict.fromkeys(cells))[:3]))}. Unless the script reads them in another way, such rows are missing from every sum and list. Then read all of them the same way and run it again.")
     return out[:2]
 
 
@@ -974,6 +979,40 @@ def help_for(error, line, scope):
     return out
 
 
+_CALM = {"len", "sum", "round", "sorted", "abs", "min", "max", "str", "int", "float", "bool", "list", "dict", "set", "tuple", "range", "enumerate", "zip", "any", "all", "ord", "chr", "divmod", "reversed", "map", "filter", "isinstance", "repr"}
+_CALM |= {"split", "splitlines", "strip", "lstrip", "rstrip", "lower", "upper", "title", "capitalize", "replace", "join", "startswith", "endswith", "find", "count", "index", "isdigit", "isalpha", "isalnum", "isupper", "islower", "isspace", "zfill", "format", "get", "items", "keys", "values", "removeprefix", "removesuffix", "partition"}
+
+
+def _calm(f, known=()):
+    """True for a function that only calculates, so that calling it once more changes nothing."""
+    import dis
+    import math
+    import re
+    import types
+
+    if f in known:
+        return True
+    if f.__closure__:
+        return False
+    todo = [f.__code__]
+    while todo:
+        code = todo.pop()
+        todo += [c for c in code.co_consts if isinstance(c, types.CodeType)]
+        # A value can come from outside, so putting something into it is no calculation.
+        if any(x.opname.startswith(("STORE_GLOBAL", "DELETE_GLOBAL", "STORE_ATTR", "STORE_SUBSCR", "DELETE_SUBSCR", "IMPORT")) for x in dis.get_instructions(code)):
+            return False
+        for name in code.co_names:
+            value = f.__globals__.get(name)
+            if isinstance(value, types.FunctionType):
+                if not _calm(value, (*known, f)):
+                    return False
+            elif value in (math, re) or value is None and (hasattr(math, name) or hasattr(re, name)):
+                continue
+            elif name not in _CALM and not (name in f.__globals__ and isinstance(value, (int, float, str, tuple, list, dict, set))) and not (isinstance(getattr(__import__("builtins"), name, None), type) and issubclass(getattr(__import__("builtins"), name), BaseException)):
+                return False
+    return True
+
+
 def asserted(frame, line):
     """'assert f(2) == 5' says only that it is wrong. This says what f(2) gives."""
     import ast
@@ -994,13 +1033,13 @@ def asserted(frame, line):
                 return all(map(plain, x.elts))
             if isinstance(x, ast.UnaryOp):
                 return plain(x.operand)
-            # Only small functions of the project itself, with values that cannot be changed.
+            # Only functions of the project itself that calculate, with values that cannot be changed.
             if isinstance(x, ast.Call) and not x.keywords and isinstance(x.func, ast.Name):
                 f = known.get(x.func.id)
                 fixed = all(isinstance(a, ast.Constant) or (isinstance(a, ast.UnaryOp) and isinstance(a.operand, ast.Constant)) for a in x.args)
                 if f in (len, sum, round, sorted, abs, min, max, str, int):
                     return all(map(plain, x.args))
-                return isinstance(f, types.FunctionType) and "site-packages" not in f.__code__.co_filename and fixed
+                return isinstance(f, types.FunctionType) and "site-packages" not in f.__code__.co_filename and fixed and _calm(f)
             return False
 
         said = []

@@ -21,6 +21,7 @@ module.exports = () => ({
   autoLoad: true,
   fullAccess: false,
   updates: true,
+  github: false,
   alerts: true,
   answers: true,
   approvals: true,

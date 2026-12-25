@@ -12,11 +12,12 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
     for (const [ask, want] of [
       ['whats 48271 times 9137', '441052127'], ['what is 15% of 80?', '12'], ['17.5 percent of 2,340', '409.5'], ['calculate (12.5 + 7.5) * 3^2', '180'],
       ['what is 1 divided by 3', '0.3333333333'], ['12 x 12', '144'], ['0.1 + 0.2 =', '0.3'], ['how much is 100 - 250', '-150'], ['what is 2 to the power of 64', '18446744073709551616'],
-      ['what is 1000/8', '125'], ['15 squared * 2', '450'],
+      ['what is 1000/8', '125'], ['15 squared * 2', '450'], ['how much is 80 - 25%', '60'], ['whats 200 + 10%', '220'], ['what is (100 + 10%) * 2', '220'], ['what is 20% + 5%', '0.25'], ['what is 1,250,000 * 2', '2500000'], ['what is 5/8?', '0.625'], ['what is 12x12 please', '144'], ['how much is 3x4x5 cm', '60'], ['calculate 9/11', '0.8181818182'], ['what is 100-20-5', '75'],
     ]) assert.equal(sum(ask)?.value, want, ask)
   })
   await check('dates, ranges and versions are not sums', () => {
-    for (const ask of ['what happened on 2024-05-06', 'is support open 24/7', 'what happened in 2020-2024', 'write 3-5 pages about tax', 'what is new in version 3.11.2', 'who won in 1998', 'summarize chapter 3 - 4 rules', 'what is 5 / 0', 'plan for 12/24/2026'])
+    for (const ask of ['what is CVE-2024-3094', 'what is INC-2026-17', 'what happened on 2024-05-06', 'is support open 24/7', 'what happened in 2020-2024', 'write 3-5 pages about tax', 'what is new in version 3.11.2', 'who won in 1998', 'summarize chapter 3 - 4 rules', 'what is 5 / 0', 'plan for 12/24/2026',
+      'Wie viel ist 12,5 * 4?', 'what is 3,5 * 2', 'what is 8:30 + 2:45?', 'what is 6.02e23 * 2', 'what is 2 * 1.5e3', 'What is the 50-30-20 budget rule?', 'what is a 3-4-5 triangle', 'What is a 4-4-2 formation', 'What is a 2x4?', 'what does 5x5 mean in weight training', 'What is 9/11?', 'what is 24/7'])
       assert.equal(sum(ask), null, ask)
   })
   await check('questions about facts are found', () => {
@@ -31,8 +32,8 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
   fs.writeFileSync(path.join(dir, 'contract.txt'), 'Fee: 10\n')
   const engine = (p, pieces, kind = 'K') => ({ calls: 0, async json(at, body) { if (at === '/tokenize') return { tokens: Array(pieces || 1) }; if (body?.max_tokens === 1) return { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: kind, logprob: -0.1 }] }] } }] }; this.calls++; return { timings: { predicted_per_second: 90 }, choices: [{ logprobs: { content: Array(10).fill({ logprob: p }) } }] } } })
   const tool = (name) => ({ type: 'function', function: { name } })
-  const go = async (ask, p, { mode = 'work', before = [], after = [], turn = {}, tools = ['read', 'research_web'], pieces, kind } = {}) => {
-    const body = { messages: [{ role: 'system', content: 's' }, ...before, { role: 'user', content: [{ type: 'text', text: ask }] }, ...after], tools: tools.map(tool), tool_choice: 'auto' }
+  const go = async (ask, p, { mode = 'work', before = [], after = [], turn = {}, tools = ['read', 'research_web'], pieces, kind, beside = [] } = {}) => {
+    const body = { messages: [{ role: 'system', content: 's' }, ...before, { role: 'user', content: [{ type: 'text', text: ask }, ...beside] }, ...after], tools: tools.map(tool), tool_choice: 'auto' }
     const e = engine(p, pieces, kind)
     await prepare({ engine: e, body, turn, ask, folder: dir, mode, signal: new AbortController().signal, used: 100 })
     return { body, turn, calls: e.calls, said: body.messages.map((m) => (typeof m.content === 'string' ? m.content : m.content[0].text)).join('\n') }
@@ -78,6 +79,15 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       assert.equal((await go('what does nothere.txt say', -0.1)).body.tool_choice, 'auto')
       const before = [{ role: 'user', content: 'read contract.txt' }, { role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'read', arguments: '{"file_path":"contract.txt"}' } }] }, { role: 'tool', tool_call_id: '1', content: 'Fee: 10' }]
       assert.equal((await go('and what is the fee in contract.txt', -0.1, { before })).body.tool_choice, 'auto')
+    })
+    await check('a named file is opened first, also beside a picture or a scan', async () => {
+      // Issue 87: with a scanned PDF attached the model made up the totals of a file that it never opened.
+      const beside = [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }]
+      const r = await go('Look at the scanned fee list I attached and reconcile it against contract.txt: what is missing?', -0.1, { beside })
+      assert.equal(r.body.tool_choice, 'required')
+      assert.match(r.said, /contract\.txt|tool/i)
+      for (const ask of ['what is on this picture?', 'who was elmar vostrikov-hale', 'is this nothere.txt?']) assert.equal((await go(ask, -0.6, { beside })).body.tool_choice, 'auto', ask)
+      assert.equal((await go('how do I make contract.txt from this picture', -0.1, { beside })).body.tool_choice, 'auto')
     })
     await check('a question about one short text file opens it without the model', async () => {
       assert.equal((await go('how heavy is it in contract.txt', -0.1)).turn.truth.open, 'contract.txt')
@@ -135,6 +145,30 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       assert.equal(turned('web_fetch', { url: 'https://other.example/' }, 'put a lamp in my cart on https://halden.example'), 'web_fetch')
       assert.equal(turned('web_fetch', { url: 'http://localhost:3000/api' }, 'what does my api endpoint at http://localhost:3000/api return'), 'web_fetch')
       assert.equal(turned('web_fetch', { url: 'http://127.0.0.1:8000/' }, 'is my page ok', new Set(['web_fetch'])), 'web_fetch')
+    })
+    await check('a name from the own files is looked up there and not on the web', async () => {
+      fs.mkdirSync(path.join(dir, 'logs')); fs.writeFileSync(path.join(dir, 'logs', 'auth.log'), 'Dec 22 03:02:11 FIN-SRV-02 sshd: Accepted password for svc-backup\nINC-4711 opened by Kofi Maher\nJürgen Groß-Weber sent an e-mail from New York\nCVE-2024-3094 and SHA-256 are named here\n')
+      for (const [ask, name] of [['Who is svc-backup?', 'svc-backup'], ['Who owns the host fin-srv-02?', 'FIN-SRV-02'], ['Which department does Kofi Maher from alert INC-9 belong to?', 'Kofi Maher'], ['who is kofi maher', 'Kofi Maher'], ['Who is Jürgen Groß-Weber?', 'Jürgen Groß-Weber']]) {
+        const r = await go(ask, -0.6)
+        assert.equal(r.body.tool_choice, 'required', ask); assert.equal(r.turn.truth.tool, undefined, ask)
+        assert.ok(r.said.includes(`"${name}" stands in ${path.join('logs', 'auth.log')}`), r.said); assert.doesNotMatch(r.said, /research_web now/); assert.match(r.said, /found nothing about it/)
+      }
+      // An everyday word can stand in a file too, so the way to the web stays open for what the whole world knows.
+      for (const ask of ['who invented the e-mail', 'Who is the mayor of New York?']) assert.match((await go(ask, -0.6)).said, /never searched on the web[^]*the whole world knows, look it up with research_web/, ask)
+      // What the whole world knows, a part of a longer name, and a name that no file holds still go to the web.
+      for (const ask of ['what is CVE-2024-3094', 'what is SHA-256', 'who is svc-back', 'who was elmar vostrikov-hale', 'Who owns the host FIN-WS-07?']) assert.equal((await go(ask, -0.6)).turn.truth.tool, 'research_web', ask)
+      assert.match((await go('When did anna.berg log in today? what time', -0.1)).said, /a file of the project, a connected service/)
+    })
+    await check('an address that is evidence starts no step, and the model is told so', async () => {
+      const web = ['read', 'web_fetch', 'research_web', 'web_browser']
+      for (const ask of ['Do not open it. Is this link phishing? https://invoice.example.org/view?id=77', 'Alert from the proxy: ben visited https://invoice.example.org/view?id=77 at 09:14', 'Summarise this mail.\nFrom: Bank <a@b.example>\nSubject: Locked\nSign in at https://a.example/x or https://b.example/y']) {
+        const r = await go(ask, -0.1, { kind: 'L', tools: web })
+        assert.equal(r.body.tool_choice, 'auto', ask); assert.equal(r.turn.truth.page, undefined); assert.match(r.said, /is evidence[^]*Do not open/, ask)
+      }
+      // A file that is named is still read first, and an ordinary page is opened without the warning.
+      const both = await go('is https://a.example/x from contract.txt malicious?', -0.1, { tools: web })
+      assert.equal(both.body.tool_choice, 'required'); assert.equal(both.turn.truth.tool, 'read'); assert.match(both.said, /is evidence/)
+      for (const ask of ['summarize https://halden.example/news/42', 'is http://localhost:3000/login safe?', 'is this mail from the bank real?']) assert.doesNotMatch((await go(ask, -0.1, { tools: web })).said, /is evidence/, ask)
     })
     await check('a sum needs no model', async () => {
       const r = await go('whats 48271 times 9137', -0.6)

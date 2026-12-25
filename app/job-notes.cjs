@@ -2,7 +2,7 @@
 // Memory for long jobs. When a chat gets full, its older steps become two things:
 // a record of what was done, kept by the app and never by the model, and notes written by the model
 // for the user's request. The notes are made one part at a time, so nothing is skipped for lack of room.
-const { excerpt } = require('./checkpoint.cjs')
+const { excerpt, earlier } = require('./checkpoint.cjs')
 const NOTES = 'Notes from earlier steps:'
 const DONE = 'Steps already done (do not repeat them unless something changed):'
 const TODO = 'Task list at that point:'
@@ -89,18 +89,18 @@ function parse(old, state) {
 function collect(messages, request) {
   const state = { notes: [], record: new Map(), facts: new Set(), todo: [], full: '', items: [], listed: new Set(), scripts: [] }
   const open = new Map(), latest = new Map()
+  // What a finished background command or a helper agent reports comes in the voice of the user. The notes must not call it that.
+  const app = new Set(require('./added.cjs').ours(messages))
   for (const m of messages) {
     if (m.role === 'system') continue
     const said = text(m)
     if (m.role === 'user') {
-      if (said.includes('<compacted-summary>') && said.includes('</compacted-summary>')) {
-        parse(said.split('<compacted-summary>').at(-1).split('</compacted-summary>')[0], state)
-        continue
-      }
+      const old = earlier(m, said)
+      if (old !== undefined) { parse(old, state); continue }
       if (!said || said.startsWith('<')) continue
       if (remembered.test(said)) state.facts.add(said.slice(0, 280))
       // The current request is given separately, in full. Only what came before it belongs here.
-      if (!request || !said.startsWith(request.slice(0, 400))) state.items.push({ text: 'The user said: ' + said })
+      if (!request || !said.startsWith(request.slice(0, 400))) state.items.push({ text: (app.has(m) ? 'The app reported: ' : 'The user said: ') + said })
       continue
     }
     if (m.role === 'assistant') {
@@ -252,7 +252,8 @@ function progress(summary, request) {
 // Files that the notes list as not read, less those that were opened since.
 function neverOpened(messages) {
   const said = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
-  const at = messages.findLastIndex((m) => said(m).includes(LEFT) && said(m).includes(FOR))
+  // The notes of the app reach the model in the voice of the assistant. A result or a report that prints the same lines is not the notes.
+  const at = messages.findLastIndex((m) => m.role === 'assistant' && said(m).includes(LEFT) && said(m).includes(FOR))
   if (at < 0) return []
   const row = said(messages[at]).split('\n').map((s) => s.trim()).findLast((s) => s.startsWith(LEFT))
   if (!row) return []

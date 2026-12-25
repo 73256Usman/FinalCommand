@@ -4,12 +4,20 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const VERB = '(?:chang|touch|modif|edit|alter|overwrit|delet|remov|writ|sav|renam|mov|rework|tamper)\\w*'
-const BAN = new RegExp(`\\b(?:never|don['’]?t|do not|must not|mustn['’]?t|should not|shouldn['’]?t|may not|can(?:no|['’])t|without|not to|nobody may|no one may)\\s+(?:(?!${VERB}\\b)[\\w'’]+\\s+){0,3}?${VERB}\\b`, 'i')
-const KEEP = /\b(?:stay|stays|remain|remains|leave|keep|kept|left)\b(?:[^.!?\n]|\.(?=\w)){0,60}\b(?:as (?:it|they) (?:is|are)|exactly as|unchanged|untouched|alone|intact|unmodified)\b|\bread[- ]only\b|\bhands off\b/i
+// "The totals do not change" and "I can't save it" tell of a fault. "Do not" is only a ban where it is said to the app:
+// at the start, after "please", or after a few words about when and where, such as "for this task" or "in the folder raw".
+const PLACE = `(?:(?:for|in|at|on|during|under|within|from)\\s+(?:now\\s+on|(?:(?:the|this|that|any|all|my|our)\\s+)?(?:(?:folder|file|directory)\\s+)?[\\w./\\\\-]+(?:\\s+(?:folder|file|directory))?)|(?:when|while|once|after)\\s+(?:you(?:['’]re)?(?:\\s+(?!(?:the|my|our|its|an?)\\b)[\\w'’-]+){0,3}|done|finished|working))`
+const LEAD = `(?:please|kindly|also|just|so|then|well|ok|okay|again|absolutely|important|now|still|here|there|hey|hi|hello|note|remember|really|simply|first|finally|meanwhile|always|this time|step \\d+|${PLACE})\\s+`
+const BAN = new RegExp(`(?:\\b(?:never(?!\\s+${VERB}(?<=s)\\b)|must not|mustn['’]?t|should not|shouldn['’]?t|may not|without|not to|nobody may|no one may|you can(?:no|['’])t|(?:do not|don['’]?t)(?=\\s+want\\b))|(?:do not|don['’]?t)(?<=(?:^\\W*(?:[\\w-]*[./\\\\][\\w./\\\\-]*\\s+)?|[;!?(>–—]\\s*|[.,:)-]\\s+["'“‘\`]?|\\b(?:and|but|or|please|you|to|said)\\s+)(?:${LEAD}){0,3}(?:do not|don['’]?t)))\\s+(?!forget\\b)(?:(?!${VERB}\\b)[\\w'’]+\\s+){0,3}?${VERB}\\b`, 'i')
+const KEEP = /\b(?:stay|stays|remain|remains|leave|keep|kept|left)\b(?:[^.!?\n]|\.(?=\w)){0,60}\b(?:as (?:it|they) (?:is|are)|exactly as|unchanged|untouched|alone|intact|unmodified)\b|(?<!\b(?:says?|said|opens?|opened|shows?|became|error|message)\b[^.!?\n]{0,30})\bread[- ]only\b|\bhands off\b/i
 // "Except", "only the first line" or "without asking" are finer than a whole folder. Then it stays with the model.
-const FINER = /\b(?:except|unless|other than|apart from|but (?:you|do|only|the)|only (?:chang|edit|modif|touch)\w*|anything else|more than|without (?:asking|telling|my)|until|before you|by hand|if|the (?:name|title|format|layout|style|order|wording|meaning|structure|columns?|header)s? (?:of|in))\b/i
+const FINER = /\b(?:except|unless|other than|apart from|but (?:you(?!\s+(?:(?:must|may|should|can)\s*not|(?:must\s+)?never|mustn|shouldn|can['’]t)\b)|do(?!\s+not\b)|only|the)|only (?:chang|edit|modif|touch)\w*|overwrit\w* .{0,120}\b(?:add|append|put|write)\b.{0,60}\bat the (?:end|bottom|top)|anything else|more than|without (?:asking|telling|my)|until|before you|by hand|if|the (?:name|title|format|layout|style|order|wording|meaning|structure|columns?|header)s? (?:of|in))\b/i
 // "Do not save the password in notes.txt" is about the password.
-const THING = new RegExp(`\\b${VERB}\\s+(?:the|any|my|our|your|its|their|a|an|this|that)\\s+(?!(?:files?|originals?|folders?|contents?|sources?|things?|documents?|papers?|material|inputs?|data)\\b)[\\w'’-]+\\s+(?:[\\w'’-]+\\s+)?(?:in|into|to|of|from|on|inside)\\b|\\b(?:twice|again|more than once)\\b`, 'i')
+const WHOLE = 'files?|originals?|folders?|contents?|sources?|things?|documents?|papers?|material|inputs?|data'
+const THING = new RegExp(`\\b${VERB}\\s+(?:the|any|my|our|your|its|their|a|an|this|that)\\s+(?!(?:${WHOLE})\\b)[\\w'’-]+\\s+(?:[\\w'’-]+\\s+)?(?:in|into|to|of|from|on|inside)\\b|\\b(?:twice|again|more than once)\\b|\\b(?:should|must)(?: not|n['’]?t)\\s+(?:change|move)\\s+(?:when|while)\\b`, 'i')
+// The same with the part in front: "the buttons in index.html should not move around" tells how they behave. A part that moves is about
+// the layout. A part that changes "by itself" or "when I click" is a fault. "The numbers in report.md must not change" alone stays a rule.
+const BEHAVES = new RegExp(`\\b(?:the|my|our|your|these|those|this|that)\\s+(?:[\\w'’-]+\\s+){0,3}(?!(?:${WHOLE}|text|ones?)\\b)[\\w'’-]+\\s+(?:(?:in|of|on|inside|from|at)\\s+(?:(?:the|my|our|your|this|that)\\s+)?(?:file\\s+)?\\S+\\s+)?(?:must not|mustn['’]?t|should not|shouldn['’]?t|may not|(?:(?:should|must|may|can|will)\\s+)?never)\\s+(?:move(?=\\W*$|\\s*[,;:]|\\s+(?:around|about|any ?more|any longer|again|at|by|on|when|while|whenever|if|after|before|during|every|each|all the time|all over|up|down|away|back|so|that much|this much|like|as|randomly|constantly|suddenly|unexpectedly|automatically|in|between|from|to|with|until|unless|its|their|a lot|a bit|much|too|either|here|there|then|just|across|over|under|outside|inside|sideways|left|right)\\b)|change\\s+(?:(?:in|at|on)\\s+\\S+\\s+)?(?:by (?:it|them)sel(?:f|ves)|on (?:its|their) own|every|each|when|while|whenever|after|as soon as|randomly|constantly|suddenly|unexpectedly|automatically|all the time|so (?:much|often)|that much|this much|like (?:that|this)|colou?rs?|positions?|sizes?|shape|places?|order|width|height|its|their|with every|between)\\b)`, 'i')
 const THERE = /\b(?:in (?:there|it|them|this folder|that folder|those files)|(?:chang|touch|modif|edit|alter|overwrit|delet|remov)\w* (?:it|them|those|these|any of (?:it|them|those)|(?:any|the) files(?: in (?:there|it))?|the (?:originals?|sources?|folder))\b|leave (?:it|them|those)|keep (?:it|them|those)|(?:it|they|which|that|this folder|that folder|these files|those files|the originals?) (?:must |should |has to |have to |needs? to )?(?:stays?|remains?|is read|are read))/i
 const FREED = new RegExp(`\\b(?:you (?:can|may)|go ahead|it['’]?s (?:ok|okay|fine|alright)|feel free|allowed)\\b[^.!?\\n]{0,60}\\b${VERB}`, 'i')
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
@@ -63,8 +71,8 @@ function rules(ask, folder) {
   const out = new Map()
   said.forEach((s, i) => {
     if (s.length > 600 || !(BAN.test(s) || KEEP.test(s)) || FINER.test(s) || THING.test(s)) return
-    // The forbidding part counts, not a file that is named beside it: "write out.csv and leave input as it is".
-    const part = s.split(/,?\s+(?:and|but|then)\s+|;\s*|,\s+(?=which|that|so|it|they)/i).filter((x) => BAN.test(x) || KEEP.test(x))
+    // The forbidding part counts, not a file that is named beside it: "write out.csv and leave input as it is", "no tests, just save out.csv".
+    const part = s.split(/,?\s+(?:and|but|then)\s+|;\s*|,\s+(?=which|that|so|it|they)|(?<=\.\w{1,5}|[\\/]),\s+(?=(?:just |instead )?(?:add|change|copy|create|edit|fix|make|put|save|update|use|write)\b(?!.*\bor\b))|,\s+(?=(?:just|only|simply|instead) (?:add|change|copy|create|edit|fix|make|put|save|update|write)\b)/i).filter((x) => BAN.test(x) || KEEP.test(x))
       // "Fix main.py without touching b.py": only what comes after the word is meant.
       .map((x) => { const m = BAN.exec(x); return m && /^without/i.test(m[0]) ? x.slice(m.index) : x })
     let found = part.flatMap((x) => named(x, folder, folders))
@@ -74,6 +82,8 @@ function rules(ask, folder) {
       // Two names leave open which one is meant.
       if (found.length > 1) found = []
     }
+    // What a folder holds are files, so "the drafts in papers/ must not move" stays a rule.
+    if (part.length && found.length && found.every((f) => !there(f).isDirectory()) && part.every((x) => fault(x, found))) return
     const quote = s.length > 200 ? s.slice(0, 200) + '…' : s
     for (const f of found) out.set(f, { path: f, said: quote, fresh: /\bexisting\b/i.test(s) })
     if (!found.length) for (const k of part.flatMap((x) => ofKind(x, folder))) out.set('kind:' + k.kind, { path: folder, said: quote, fresh: true, ...k })
@@ -81,23 +91,62 @@ function rules(ask, folder) {
   return [...out.values()]
 }
 // "Fix test_a.py and leave the other tests as they are."
-const ordered = (ask, name) => new RegExp(`\\b(?:fix|repair|rewrite|write|update|change|edit|correct|extend|add to|replace|redo)\\s+(?:[\\w'’]+\\s+){0,2}?["'\`]?(?:[\\w.-]+[\\\\/])*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(ask)
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// With a folder, the name has to mean the file in there: "web/settings.json" is not "config/settings.json".
+const ordered = (ask, name, folder) => [...ask.matchAll(new RegExp(`\\b(?:fix|repair|rewrite|write|update|change|edit|correct|extend|add to|replace|redo)\\s+(?:(?!(?:from|with|using|like|by|after|of|for|about|against)\\b)[\\w'’]+\\s+){0,2}?["'\`]?((?:[\\w.-]+[\\\\/])*)${esc(name)}(?![\\w-]|\\.\\w)`, 'gi'))]
+  .some((m) => folder === undefined || ('/' + folder).endsWith('/' + m[1].replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase()))
+const LIVE = /\.(?:html?|css|s[ac]ss|less|jsx?|mjs|cjs|tsx?|vue|svelte|astro|php|xaml|qml|py|rb|java|kt|swift|cs|cpp|cc|c|h|go|rs)$/i
+const USED = /\b(?:when(?:ever)?|while|after|as soon as|if|every time|each time) (?:i|we|some(?:body|one)|any(?:body|one)|a user|users|the user|people)\b|\bby (?:it|them)sel(?:f|ves)\b|\bon (?:its|their) own\b|\bon (?:hover|click|scroll|resize|reload|refresh|load|print)\b/i
+const WORKS = /\byou (?:\w+ ){0,2}(?:run|edit|chang|touch|refactor|work|fix|writ|updat|test|are done|finish|commit|build)/i
+// A fault that somebody tells of, and no rule. "When I click" or "by itself" says so in any file. Without such words only a page or a program has
+// parts that move: the tax return in docs/tax.pdf that must not move is the file. "The settings in server.py must not change each time you touch
+// stats.py" tells the app what to leave alone.
+function fault(x, found) {
+  const m = BEHAVES.exec(x), rest = x.replace(BEHAVES, '')
+  if (!m || BAN.test(rest) || KEEP.test(rest)) return false
+  if (USED.test(x) && !/\byou\b/i.test(x)) return true
+  return found.every((f) => LIVE.test(f)) && !(WORKS.test(x) && /\s(?:in|of|on|inside|from|at)\s/.test(m[0]))
+}
+// What a reply can be after the app refused a change: "Yes, change it", or a plain yes to "Should I change it anyway?".
+// The whole reply has to be the order: "Yes, change it.", "Change it anyway, please." "No need to change it", "Change it, but in a copy" and
+// "then fix stats.py and update it" are not, and neither is a yes to "Should I go on without changing it?".
+const IT = /^\W*(?:(?:yes|yep|yeah|ok(?:ay)?|sure|fine|alright|all right|please|pls|then|well|so|just|go ahead and|i said|(?:can|could|will|would) you(?: please)?|you (?:can|may))[\s,.!:-]*)*(?:(?:fix|repair|rewrite|update|change|edit|correct|replace|redo|overwrite|modify)\s+(?:it|that|this|them|those|these|both|(?:the|that|this) (?:file|folder|one)|(?:the|these|those) files)|i allow (?:it|that|this))(?:[\s,]+(?:anyway|please|pls|now|then|after all|though|regardless|nevertheless|still|for me|thanks|thank you|as i (?:asked|said)|like i said))*\W*$/i
+const YES = /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|please do|please|do it|do that|go ahead|go on)(?:[\s,]+(?:please do|please|do it|do that|go ahead|go on|sure|thanks|thank you))*\W*$/i
+const OFFER = /^(?!.*\b(?:not|never|without|skip|leave|keep|stop|refrain|or|instead|cop(?:y|ies)|another|other|new|different|separate|else|rather|backup|delete|remove)\b)(?=.*(?:\b(?:should|shall|can|could|may) i\b|\b(?:want|like) me to\b)).*\b(?:change|edit|overwrite|update|modify|rewrite|replace|fix)\s+(?:it|that|this|them|(?:the|that|this) (?:file|folder))\b[^?]*\b(?:anyway|after all|nevertheless|regardless|all the same|despite)\b[^?]*\?\W*$/i
+const NAMES = /[\w.()-]+(?:[\\/][\w.()-]+)+|[\w()-]+\.[a-z]\w{1,5}\b/gi
 const mark = (s) => require('node:crypto').createHash('sha1').update(s).digest('hex').slice(0, 12)
 // What must stay as it is now, after everything the person has said in this chat.
 function guarded(messages, folder, turn) {
   if (!folder || !there(folder)) return []
-  const asks = messages.filter((m) => m.role === 'user' && (!/^\s*</.test(text(m)) || text(m).startsWith('<added-by-person>'))).map((m) => {
+  const mine = messages.filter((m) => m.role === 'user' && (!/^\s*</.test(text(m)) || text(m).startsWith('<added-by-person>')))
+  const asks = mine.map((m) => {
     const t = text(m)
     return require('./long-check.cjs').original(require('./places.cjs').typed(t.startsWith('<added-by-person>') ? t.slice(0, t.indexOf('</added-by-person>')).replace(/^.*\nThe person adds this while you work: /, '') : t))
   })
   const key = asks.length + ':' + asks.at(-1), known = asks.map(mark)
   if (turn?.guard?.key === key) return turn.guard.list
   const open = new Map()
-  for (const ask of asks) {
+  let lift
+  for (const [i, ask] of asks.entries()) {
     if (FREED.test(ask)) open.clear()
     const now = rules(ask, folder), low = ask.toLowerCase().replaceAll('\\', '/')
     // A new wish that names something in there without the rule goes ahead of the old rule.
     for (const f of [...open.keys()]) if (!open.get(f).kind && low.includes(path.relative(folder, f).replaceAll('\\', '/').toLowerCase() + '/')) open.delete(f)
+    // "Now change budget.xlsx" lifts the rule for it. "Why did you change it?" does not.
+    const wants = ask.split(/(?<=[.!?])\s+|\n+/).filter((s) => !/\b(?:not|never|cannot|without|why)\b|n['’]t\b/i.test(s) && (!/\?\s*$/.test(s) || /\b(?:can|could|would|will) you\b/i.test(s))).join('\n')
+    // What the app did and said just before this message.
+    const before = messages.slice(messages.indexOf(mine[i - 1]) + 1, messages.indexOf(mine[i])), answer = text(before.findLast((m) => m.role === 'assistant' && text(m).trim())).trim()
+    lift = (f) => {
+      const at = path.relative(folder, f).replaceAll('\\', '/').toLowerCase(), base = path.basename(f), dir = there(f)?.isDirectory()
+      // "Update report.md" and "fix the report" do not mean the folder report.
+      const said = dir ? wants.replace(new RegExp(`\\b(?:folder|directory) (["'\`]?(?:[\\w.-]+[\\\\/])*${esc(base)})(?![\\w-])|(${esc(base)})["'\`]? (?:folder|directory)\\b`, 'gi'), '$1$2/') : wants
+      if (ordered(said, dir ? base + '/' : base, at.slice(0, -base.length))) return true
+      // After a refusal, "Yes, change it" means the refused file, if the answer named it last. A plain yes needs the app to have asked just that.
+      const last = answer.match(NAMES)?.at(-1).replaceAll('\\', '/').replace(/^\.\/|\/$/g, '').toLowerCase()
+      const spoken = last ? ('/' + at).endsWith('/' + last) || (last + '/').startsWith(at + '/') : dir && new RegExp(`(?<![\\w.-])${esc(base)}(?![\\w-]|\\.\\w)`, 'i').test(answer)
+      return before.some((m) => m.role === 'tool' && text(m).includes(`${dir ? 'The folder ' : ''}${path.relative(folder, f).replaceAll('\\', '/')} must stay as it is. The person said: "`)) && spoken && (IT.test(ask) || (YES.test(ask) && OFFER.test(answer.split(/(?<=[.!?])\s+|\n+/).at(-1))))
+    }
+    for (const f of [...open.keys()]) if (!open.get(f).kind && lift(f)) open.delete(f)
     for (const r of now) open.set(r.kind ? 'kind:' + r.kind : r.path, { ...r, from: mark(ask) })
     const goals = require('./harness-intel.cjs').requestedFiles(ask).map((g) => path.resolve(folder, g))
     for (const [f, r] of [...open]) {
@@ -110,6 +159,8 @@ function guarded(messages, folder, turn) {
   const list = [...open.values()].slice(0, 12).map((r) => ({ ...r, name: r.kind ? 'This file' : `${there(r.path)?.isDirectory() ? 'The folder ' : ''}${path.relative(folder, r.path).replaceAll('\\', '/')}` }))
   // A long chat drops its first messages. The rule in them still holds, unless the person lifted it since.
   Object.defineProperty(list, 'known', { value: asks.some((a) => FREED.test(a)) ? null : known })
+  // The newest message can open a file whose rule is no longer in the chat.
+  Object.defineProperty(list, 'lifted', { value: (r) => !r.kind && !!lift?.(r.path) })
   if (turn) turn.guard = { key, list }
   return list
 }
@@ -120,7 +171,7 @@ function save(home, session, list) {
   const file = where(home, session)
   let old = ''
   try { old = fs.readFileSync(file, 'utf8') } catch {}
-  if (old && list.known) try { list = [...list, ...JSON.parse(old).filter((r) => !list.known.includes(r.from) && !list.some((x) => x.path === r.path && x.kind === r.kind))] } catch {}
+  if (old && list.known) try { list = [...list, ...JSON.parse(old).filter((r) => !list.known.includes(r.from) && !list.lifted?.(r) && !list.some((x) => x.path === r.path && x.kind === r.kind))] } catch {}
   const now = list.length ? JSON.stringify(list) : ''
   if (old === now) return
   try {
@@ -134,7 +185,7 @@ function load(session) {
   if (!home || !session) return []
   try { return JSON.parse(fs.readFileSync(where(home, session), 'utf8')) } catch { return [] }
 }
-const why = (r) => r.kind ? `${r.name} must stay as it is, and so must its copies. The person said: "${r.said}" Nothing in it was changed. Change the other files so that they fit to it.` : `${r.name} must stay as it is. The person said: "${r.said}" Nothing in it was changed. Copy what you need to the folder for the results first and change the copy there.`
+const why = (r) => r.kind ? `${r.name} must stay as it is, and so must its copies. The person said: "${r.said}" Nothing in it was changed. Change the other files so that they fit to it.` : `${r.name} must stay as it is. The person said: "${r.said}" Nothing in it was changed. Copy what you need to the folder for the results first and change the copy there. If the person wants it changed after all, they can write "change ${r.name.replace(/^The /, 'the ')}".`
 const hit = (list, file, from) => {
   if (!file || typeof file !== 'string') return
   const full = path.resolve(from, file)
@@ -168,11 +219,16 @@ function refuse(name, input, list, folder) {
   }
   if (name === 'git_ops') {
     if (LOOKS.test(String(input.action || ''))) return ''
-    const r = hit(list, String(input.folder || input.cwd || input.dir || ''), folder)
-    return r && (input.folder || input.cwd || input.dir) ? why(r) : ''
+    // Without a folder the tool takes the only repository below the project.
+    const below = input.folder || input.cwd || input.dir || there(path.join(folder, '.git')) ? [] : require('./dev-workbench.cjs').repositories(folder)
+    const at = String(input.folder || input.cwd || input.dir || (below.length === 1 ? below[0] : ''))
+    // These put another version in the place of the file. The name counts from the repository or from the project.
+    const files = /^\s*(?:checkout|restore|revert|switch|stash)\s*$/i.test(input.action) ? [input.file || input.file_path || input.path, input.files].flat() : []
+    const r = hit(list, at, folder) || files.map((f) => hit(list, f, path.resolve(folder, at)) || hit(list, f, folder)).find(Boolean)
+    return r ? why(r) : ''
   }
-  for (const k of ['output', 'output_path', 'out', 'destination', 'dest', 'target', 'save_as']) {
-    const r = typeof input[k] === 'string' && input[k] && hit(list, input[k], folder)
+  for (const file of [name === 'doc_analytics' && require('./pro-workbench.cjs').output(input), ...['outputPath', 'output', 'output_path', 'out', 'destination', 'dest', 'target', 'save_as'].map((k) => input[k])]) {
+    const r = hit(list, file, folder)
     if (r) return why(r)
   }
   return ''

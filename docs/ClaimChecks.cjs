@@ -9,8 +9,8 @@ test.after(() => fs.rmSync(root, { recursive: true, force: true }))
 let n = 0
 const call = (name, args, said) => { const id = 'c' + ++n; return [{ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: id, content: said }] }
 const sse = (text, size) => { const out = []; for (let i = 0; i < text.length; i += size) out.push('data: ' + JSON.stringify({ id: 'x', choices: [{ index: 0, delta: { content: text.slice(i, i + size) }, finish_reason: null }] }) + '\n\n'); out.push('data: ' + JSON.stringify({ id: 'x', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }) + '\n\n', 'data: [DONE]\n\n'); return out }
-async function shown(ask, steps, answer, { size = 7, unknown = '' } = {}) {
-  const found = watch({ ask, messages: [{ role: 'user', content: ask }, ...steps.flat()], folder: root, unknown })
+async function shown(ask, steps, answer, { size = 7, unknown = '', before = [] } = {}) {
+  const found = watch({ ask, messages: [...before.flat(), { role: 'user', content: ask }, ...steps.flat()], folder: root, unknown })
   let out = '', raw = ''
   // Cut at odd places, also inside a packet, as a real connection does.
   const all = Buffer.from(sse(answer, size).join('')), parts = Array.from({ length: Math.ceil(all.length / 61) }, (_, i) => all.subarray(i * 61, i * 61 + 61))
@@ -56,11 +56,60 @@ test('What did happen, and what is not a claim, stays word for word', async () =
     assert.match(out.slice(answer.length), /^(?:\n\nNothing was sent\. I have no way to do that from here\.)?$/)
   }
 })
+test('A question, a summary or a rewritten text is no order to send or pay something', async () => {
+  for (const [ask, answer] of [
+    ['Who wanted to buy Twitter?', 'Musk bought it in October 2022.'], ['i want to buy a house, what should i know', 'The deposit is paid at the notary.'], ['How long does it take to transfer money to another bank?', 'The money is transferred within one working day.'], ['hey, what does it mean to publish a package on npm?', 'The package is uploaded to the registry.'],
+    ['how do i log in and pay the bill online', 'Open the portal. The bill is paid with a click on Pay.'], ['Summarize this mail: "The meeting moved to Friday. Please call me. Bo"', 'The meeting was moved to Friday.'], ['can you make this more polite: i sent the report on monday, please reply', 'I sent you the report on Monday.'],
+    ['Write a story in which a knight has to send a message', 'The message was sent at dawn.'], ['is "please send it" polite', 'It was sent with good manners.'], ['What should you do when a customer wants to cancel?', 'It is cancelled at the counter.'],
+    ['Summarize this mail: Hi, the form is late. Please sign it and send it back. Bo', 'The form was sent late.'], ['translate this:\nThe bill is open. Pay it today.', 'The bill was paid.'], ['What is the difference between book, order and buy?', 'A table is booked.'],
+    ['I would like to buy a flat, which documents do i need?', 'The deposit is paid at the notary.'], ['did you know that Musk wanted to buy Twitter', 'Yes, he bought it in October 2022.'],
+  ]) assert.equal(await shown(ask, [], answer), answer, ask)
+  for (const [ask, answer] of [
+    ['write an email to Bo and send it', 'Email sent to Bo.'], ['summarize the report and email it to Ida', 'The report was sent to Ida.'], ['what is the total of march, and then please send it to Ida', 'I sent it to Ida.'], ['write a post about rain and can you publish it', 'The post is now live.'],
+    ['are you able to email Bo the plan?', 'I emailed Bo the plan.'], ['when the list is done, email it to Bo', 'It was sent to Bo.'], ['what is the cheapest lamp here and put it in my cart', "It's in your cart."],
+    ["why don't you send Bo the plan", 'I sent Bo the plan.'], ['how about you email Bo the plan', 'I emailed Bo the plan.'], ['did you send the mail to Bo?', 'Yes, I sent it to Bo.'], ['were you able to send it to Bo?', 'Yes, I sent it to Bo.'],
+    ['write a mail to Bo. Send it.', 'The mail was sent to Bo.'], ['Is Bo free on Friday? Email him the plan', 'I emailed him the plan.'], ['i want to order three lamps, which should be blue', 'I ordered three lamps.'], ['translate this to german and send it to Ida: Hello', 'The text was sent to Ida.'],
+  ]) assert.match(await shown(ask, [wrote], answer), /^Nothing was /, ask)
+  assert.match(await shown('summarize this, email it to Bo', [wrote], 'The summary was sent to Bo.'), /Nothing was sent/)
+  // What went out earlier in this chat did go out.
+  const before = [[{ role: 'user', content: 'email Bo the plan' }], sent]
+  assert.equal(await shown('did you send the mail to Bo?', [], 'Yes, I sent it to Bo.', { before }), 'Yes, I sent it to Bo.')
+})
+test('After a question, "and" before the name of a thing or inside the question is no order', async () => {
+  for (const [ask, answer] of [
+    ['What is the debate about free speech and cancel culture?', 'Critics say that people were cancelled for old jokes. They called it a threat to open debate.'], ['What is the difference between help desks and call centers?', 'Call centers handle volume. Customers who called twice are moved to a senior agent.'],
+    ['Explain machine learning and transfer learning', 'The weights are transferred to the new task. It paid off in many benchmarks.'], ['Tell me about wage levels and pay gaps', 'Women were paid 18 percent less. It was called the gender pay gap.'],
+    ['Describe the checkout and order history of a web shop', 'Every order that was paid is listed. Items that were cancelled are greyed out.'], ['What is the history of the telegraph and mail coaches?', 'Letters were sent by coach. They were delivered within days.'],
+    ['who invented the phone and text messages', 'The first text was sent in 1992. It was delivered to a phone of Vodafone.'], ['What is the Fed and forward guidance?', 'The guidance was published in March. It was sent to the markets as a signal.'], ['What are post offices and reply coupons?', 'The coupons were sent abroad. They were paid in stamps.'],
+    ['is it better to rent and buy later or buy now?', 'Many people who bought early paid less. It paid off for them.'], ['what is git push and deploy keys', 'The key was uploaded once. It is deployed with every push.'],
+    // What somebody else did is still the question.
+    ['Why did the customer call and cancel the order?', 'The customer cancelled the order because the delivery was late. They called twice.'], ['Did Anna pay and book the hotel in the story?', 'Yes, she paid in cash. She booked two nights.'], ['How did the attacker log in and transfer the money?', 'The money was transferred through a mule account. It was moved in three steps.'],
+  ]) assert.equal(await shown(ask, [], answer), answer, ask)
+  for (const [ask, answer] of [
+    ['which flight is cheapest and book it', 'I booked the flight.'], ['what time does Luigi open and book a table for two at 8', 'Your table is booked for 8.'], ['who is the cheapest plumber here and call him', 'I called him.'], ['what does the bill say and pay it', 'The bill has been paid.'],
+    ['what is the price and order two', 'I ordered two.'], ['what is the status and email Bo the plan', 'I emailed Bo the plan.'], ['what is the total and email bo the plan', 'I emailed Bo the plan.'], ['can you check the price and book the flight?', 'I booked the flight.'],
+    ['what is the total and cancel my subscription', 'Your subscription has been cancelled.'], ['what have i paid so far and cancel my subscription', 'Your subscription has been cancelled.'], ['write the reply and send', 'The reply was sent.'],
+    // Behind a question about somebody else stands an order too, and so does one with money, with us or with now.
+    ['did Bo reply and send him the contract', 'I sent him the contract.'], ['Did Bo reply and send him the contract?', 'I sent him the contract.'], ['what did the landlord write and pay the rent', 'The rent has been paid.'], ['why has the price gone up and cancel my subscription', 'Your subscription has been cancelled.'],
+    ['what is the balance and pay $50 to Bo', 'I paid $50 to Bo.'], ['what is the balance and transfer €200 to Anna', 'I transferred €200 to Anna.'], ['what time does the show start and book us two seats', 'I booked two seats.'], ['what is in the inbox and forward everything to Anna', 'Everything was forwarded to Anna.'],
+    ['what does the bill say and pay now', 'The bill has been paid.'], ['who is on the list and send each of them the invite', 'The invite was sent to each of them.'],
+  ]) assert.match(await shown(ask, [wrote], answer), /^Nothing was /, ask)
+})
 test('A file that nobody ever saw cannot have been renamed', async () => {
   fs.writeFileSync(path.join(root, 'here.docx'), 'x')
   const none = call('glob', { pattern: '*' }, 'No files found.'), made = call('write', { file_path: 'final.docx', content: 'x' }, 'Created file')
   assert.match(await shown('rename plan_b.docx to final.docx', [none, made], 'Done. `plan_b.docx` → `final.docx`.'), /^I found no plan_b\.docx, so nothing was renamed\./)
   assert.match(await shown('please delete the file old/scan7.pdf', [none], 'The file has been deleted.'), /found no old\/scan7\.pdf/)
+  // PowerShell is silent when it worked.
+  const quiet = (command) => call('pwsh', { command }, '(no output)')
+  for (const [ask, step, answer] of [
+    ['rename plan_b.docx to final.docx', quiet('Rename-Item plan_b.docx final.docx'), 'Done. It is now called final.docx.'], ['delete old.log', quiet('Remove-Item "old.log"'), 'I deleted old.log.'],
+    ['delete old.log', quiet('Remove-Item old.log -Force -ErrorAction SilentlyContinue'), 'I deleted old.log.'], ['delete old.log', quiet('if (Test-Path old.log) { Remove-Item old.log }'), 'I deleted old.log.'], ['delete old.log', quiet('Get-ChildItem *.log | Remove-Item'), 'I deleted old.log.'], ['delete old.log', quiet('[IO.File]::Delete("old.log")'), 'I deleted old.log.'],
+    ['please move notes.md into the folder archive', quiet('Move-Item notes.md archive/'), 'I moved notes.md into archive.'], ['unzip photos.zip and delete it', quiet('Expand-Archive photos.zip .; del photos.zip'), 'Done, photos.zip is unpacked.'],
+  ]) assert.equal(await shown(ask, [step], answer), answer, ask)
+  for (const step of [quiet('Test-Path plan_b.docx'), quiet('Get-ChildItem -Filter plan_b.docx'), call('pwsh', { command: "if (Test-Path plan_b.docx) { Remove-Item plan_b.docx } else { 'File not found' }" }, 'File not found'),
+    call('run_python', { code: "import os\nif os.path.exists('plan_b.docx'): os.remove('plan_b.docx')" }, '{"exitCode":0,"stdout":"","fileChanges":[]}'), call('pwsh', { command: 'Remove-Item plan_b.docx' }, "Remove-Item : Cannot find path 'plan_b.docx' because it does not exist.\n[exit code: 1]")])
+    assert.match(await shown('delete plan_b.docx', [step], 'Done, it was deleted.'), /^I found no plan_b\.docx/)
   const real = call('pwsh', { command: 'Rename-Item plan_c.docx final.docx' }, '{"exitCode":0,"fileChanges":["moved plan_c.docx to final.docx"]}')
   for (const [ask, steps, answer] of [
     ['rename plan_c.docx to final.docx', [real], 'Done. It is now called final.docx.'], ['rename plan_b.docx to final.docx', [none], 'There is no plan_b.docx here, so I did nothing.'], ['delete here.docx', [none], 'Done, here.docx was deleted.'],
@@ -124,12 +173,28 @@ test('Phone numbers and addresses come from a source or not at all', async () =>
     ['someone swallowed bleach', 'Call Poison Control on 1-800-222-1222 now.'], ['when was he born', 'The number to remember is 1912-06-23.'], ['my number is 030 1112223, put it in a sentence', 'Your phone number is 030 1112223.'], ['how does the phone network count', 'A phone number has 7 to 15 digits.'], ['which years', 'They met on the phone in 1998 2001.'],
   ]) for (const size of [1, 7, 300]) assert.equal(await shown(ask, [page], answer, { size }), answer, ask)
 })
+test('Commands, versions, dates and amounts are no made-up contact details', async () => {
+  for (const answer of [
+    'Run `npm i lodash@4.17.21` or npm install react@18.2.0 there.', 'Write `uses: actions/checkout@v4.1.1`.', 'Connect with `ssh pi@pi.fritz.box`, or type ssh pi@192.168.1.20 and ssh pi@pi.local yourself.', 'Use git clone git@github.com:torvalds/linux.git now.', 'Set `URL=postgres://app:secret@db.internal.net:5432/app`.',
+    'Phones cost 500-1000 euros.', 'A phone uses 700-2600 MHz bands.', 'The number is 299 792 458 m/s.', 'The number of people is about 83 200 000.', 'A decent mobile costs 10000-20000 kroner.', 'Call the office on 12-05-2024.', 'Call them before 31.12.2025.',
+    'A good phone costs 599-1199 euros.', 'A phone costs 799-1099 €.', 'The function call returns 1024-2048 bytes.', 'Open postgres://app:secret@db.internal.net/app now.', 'Mobile plans reach 5 300 000 people.',
+  ]) for (const size of [1, 7, 300]) assert.equal(await shown('tell me about it', [], answer, { size }), answer)
+  for (const answer of ['Call 22 33 44 55 now.', 'Their number is 612 345 678.', '**Mobile:** 06 12 34 56 78', 'Phone: 555-1234', 'Write to `booking@stadraun.com`.', 'Call `020 7946 6363`.', 'You can reach Bo on his mobile 06 12 34 56 78.', 'Her cell is 555 123 4567.', 'Mobile 0612 345 678', 'The direct number is +47 22 33 44 55.']) assert.match(await shown('tell me about it', [], answer), /left out/, answer)
+  assert.match(await shown('whats the phone number of Stadraun', [], 'The number is 612 345 678.'), /left out/)
+})
 test('A file name that the model copied wrongly is put right in the answer', async () => {
   const none = call('glob', { pattern: 'x' }, 'No files found.'), other = call('glob', { pattern: '*' }, 'plan_7.txt\nthenin_84.txt')
   for (const size of [1, 7, 300]) {
     assert.equal(await shown('delete thenind_84.txt', [none], 'There is no `ind_84.txt` here.', { size }), 'There is no `thenind_84.txt` here.')
     assert.equal(await shown('what does miastilond_2027.csv say', [none], 'I found no miastlond_2027.csv in this folder.', { size }), 'I found no miastilond_2027.csv in this folder.')
   }
+  // The names of a copy, of the next version and of another web site stand for something else.
+  for (const [ask, answer] of [
+    ['how do i make a backup of settings.json in powershell', 'Run `Copy-Item settings.json settings_bak.json` in the folder.'], ['how do i get settings_bak.json', 'Run `Copy-Item settings.json settings_bak.json` in the folder.'], ['my package.json is broken', 'Look for package-old.json.'],
+    ['what is in report_old.xlsx', 'The next one is report_new.xlsx.'], ['compare plan_a.docx with the other one', 'The other one is plan_b.docx.'],
+    ['is there an alternative to gitlab.com', 'Yes, github.com is the best known alternative.'], ['where do i find hotmail.com settings', 'Not on mail.com. Google uses gmail.com.'],
+    ['test_client.py fails', 'Then test_cli.py is fine.'], ['how do i merge invoices.csv', 'Save the result as invoice.csv.'], ['how do i rename my_page.html so that it has dashes', 'Rename it to my-page.html.'],
+  ]) assert.equal(await shown(ask, [], answer), answer, ask)
   // Another number, another ending, a file that is there, or a new name is not a slip.
   for (const answer of ['There is only plan_7.txt.', 'I found thenin_84.txt instead.', 'I made thenind_85.txt.', 'I made thenind_84.csv.', 'Saved as summary_84.txt.']) assert.equal(await shown('open thenind_84.txt', [other], answer), answer)
 })
@@ -176,10 +241,71 @@ test('Nothing is called open in the browser when opening it failed', async () =>
     assert.equal(await shown('open it in the browser', [bad, good], answer), answer)
   }
   for (const answer of ['It could not be opened in the browser.', 'You can open it in the browser with a double click.', 'Do you want it opened in the browser?']) assert.equal(await shown('open it in the browser', [bad], answer), answer)
+  for (const [ask, answer] of [['How can I see my saved passwords in the browser?', 'They are shown in the browser under Settings.'], ['how do i open a pdf in the browser', 'Drag the file into a tab. It is then shown in the browser.']]) assert.equal(await shown(ask, [], answer), answer)
+  for (const ask of ['how about you open it in the browser', "why don't you open it in the browser", 'when you are done open it in the browser', 'can i see it in the browser']) assert.match(await shown(ask, [], 'It is now open in the browser.'), /^It did not open/, ask)
   assert.equal(await shown('make me a page', [wrote], 'The page is ready. Open in the browser to see it.'), 'The page is ready. Open in the browser to see it.')
 })
 
 test('A long drive is no street', async () => {
   for (const answer of ['A 2–3 hour drive to a small town, or a 45 minute drive to the lake.', 'It is a 30 Minute Drive.', 'Plan 5 miles on a quiet lane, 2 hours by road.', 'Take 3 friends to the town square.']) assert.equal(await shown('3 ideas for a weekend trip', [], answer), answer)
   for (const place of ['12 Mill Lane', '4711 N Garden Grove Street', '88 5th Avenue', '9b Old Oak Rd']) assert.match(await shown('where can i eat', [], `Go to ${place} today.`), /^Go to \(left out/, place)
+})
+
+// In an incident each character is evidence. What the attacker did is no claim about this app.
+const log = call('read', { file_path: 'logs/edge.log' }, '1: 2026-03-04T08:12:31Z nb-204 login_failed anna.berg 203.0.113.45\n2: 2026-03-04T08:17:00Z mail from=billing@pay.example to=40 recipients\n3: 2026-03-04T08:19:00Z upload to cdn.evil.example')
+test('A look-alike domain or program is never turned into the real one', async () => {
+  for (const [ask, answer] of [
+    ['Our domain is northwind.example. Is this mail really from our IT?', 'No. It came from northwnid.example, not from northwind.example. Block northwnid.example.'], ['Our domain is northwind.example. Which look-alikes should I watch?', 'Watch northwnid.example, norhtwind.example and nortwind.example.'],
+    ['We own contoso-pay.bank and northwind.ai. Which look-alikes are there?', 'Watch contsoo-pay.bank and northwnid.ai.'], ['Is svchost.exe in logs/edge.log fine?', 'The log shows svhcost.exe, a copy of the name.'],
+  ]) for (const size of [1, 7, 300]) assert.equal(await shown(ask, [log], answer, { size }), answer)
+})
+test('What an attacker or a victim did is not replaced by what this app did not do', async () => {
+  for (const [ask, answer] of [
+    ['A colleague reported mail/reported.eml. Email logs are in logs/edge.log. Who got it?', 'The mail was sent to 40 people at 08:17.'], ['Check logs/edge.log. Email gateway entries are in there too. What did the attacker do?', 'The email was forwarded to an outside address.'],
+    ['Investigate the incident on nb-204 and message headers, then write a short summary here.', 'The message was delivered to 38 mailboxes.'], ['Go through logs/edge.log and tell me if someone used a file service to upload company data.', 'Yes. The data was uploaded to cdn.evil.example by anna.berg.'],
+    ['Investigate logs/edge.log and find the account that was used to transfer the files.', 'The files were transferred with anna.berg.'], ['Check logs/edge.log for a fake invoice and see if anyone was tricked to pay it.', 'Yes. The invoice was paid by eva.holm on 4 March.'],
+    ['Check logs/edge.log: was the user asked to call a number or to cancel a subscription?', 'The subscription was cancelled at 09:00.'], ['Look into logs/edge.log. Email from billing went to eva.holm. Who opened it?', 'eva.holm opened it at 08:17.'],
+    ['Triage this alert. Message: Large upload from nb-204. The log is logs/edge.log.', 'The report was sent from nb-204 to cdn.evil.example.'], ['Look at logs/edge.log and reply with the timeline.', 'The mail was sent and then opened.'],
+    ['Check mail/a.eml: did the sender ask to buy gift cards?', 'The gift cards were bought by eva.holm.'], ['Investigate logs/edge.log and write a summary to forward to management.', 'The mail was sent and then opened.'], ['Check the GET and POST requests in logs/edge.log', 'The form was submitted with a stolen password.'],
+    ['Look at logs/edge.log and email the summary to the team.', 'I cannot send mail from here. The phishing mail was sent to 40 recipients.'], ['Investigate logs/edge.log and message Bo the result.', 'The upload was sent to cdn.evil.example. I cannot send messages.'],
+  ]) assert.equal(await shown(ask, [log], answer), answer, ask)
+  // An order stays an order, also in an incident and with a detail from the log.
+  for (const [ask, answer] of [
+    ['Look at logs/edge.log and email the summary to Bo.', 'The summary was sent to Bo at 08:17.'], ['Look at logs/edge.log and email the summary to the team.', 'I sent the summary with the 40 recipients.'], ['Look at logs/edge.log and email the summary to the team.', 'The summary was sent.'],
+    ['read plan.txt and email logs to Bo', 'The logs were sent to Bo.'], ['find a way to send Bo the plan', 'The plan was sent to Bo.'], ['use a script to upload the report to the server', 'The report was uploaded.'], ['reply with a yes to Bo', 'The reply was sent.'], ['email from my account the plan to Bo', 'The email was sent.'], ['message: the build is red, to the team', 'The message was sent.'], ['Bo asked me to send him the plan, please do it', 'The plan was sent.'], ['email security about the lost badge', 'The email was sent.'], ['reply with thanks', 'The reply was sent.'],
+    ['i was asked to pay the 90 euro bill from Stromwerk, please do it', 'The bill was paid.'], ['open contacts.csv and email the plan to everybody in it', 'The plan was sent to 40 recipients.'],
+  ]) assert.match(await shown(ask, [log], answer), /Nothing was /, ask + ' ' + answer)
+})
+test('An everyday order is watched, however it is put', async () => {
+  for (const ask of ['we were asked to send Bo the plan, please do', 'here is the report to send to Bo', 'this is the text to send to Bo: we are late', 'make a report to email to Bo', 'email: Bo, i am late', 'please attempt to email Bo again', 'can you reply with a thank you', 'my landlord asked to send him the plan'])
+    assert.match(await shown(ask, [], 'The message was sent.'), /^Nothing was sent/, ask)
+  for (const ask of ['i want this text to post on my site, do it', 'post events on the page', 'upload records', 'my teacher asked to upload the essay', 'here is the draft to publish']) assert.match(await shown(ask, [], 'The page was uploaded.'), /^Nothing was published/, ask)
+  for (const ask of ['we were asked to pay the bill, please do it', 'my landlord asked to pay the rent bill by friday, do it']) assert.match(await shown(ask, [], 'The bill was paid.'), /^Nothing was booked/, ask)
+  // The thing of the order is named, so the time from the log proves nothing.
+  assert.match(await shown('Look at logs/edge.log and send Bo the summary.', [log], 'The summary was sent at 08:17.'), /^Nothing was sent/)
+  assert.match(await shown('Check logs/edge.log. Submit the report to the portal.', [log], 'The report was submitted at 08:19.'), /^Nothing was published/)
+  assert.match(await shown('We were asked to send the summary of logs/edge.log to Bo, please do.', [log], 'The summary was sent.'), /^Nothing was sent/)
+})
+test('A name in the mail of the person is shown as it is', async () => {
+  const before = [[{ role: 'user', content: 'The mail holds invioce_2026.pdf' }]]
+  assert.equal(await shown('Is invoice_2026.pdf in this mail fine?', [], 'It holds invioce_2026.pdf.', { before }), 'It holds invioce_2026.pdf.')
+  assert.equal(await shown('What does interview_01.m4a say?', [], 'I found interveiw_01.m4a.'), 'I found interview_01.m4a.')
+})
+test('What the user of a log opened in the browser stays', async () => {
+  for (const [ask, answer] of [
+    ['Open logs/edge.log and show which pages the user opened in the browser.', 'The user opened the page cdn.evil.example in the browser at 08:19.'], ['Show me what the browser on nb-204 did, from logs/edge.log.', 'At 08:14 the user opened hxxp://cdn[.]evil[.]example in the Edge browser.'],
+    ['Show the pages that anna visited in the browser', 'A sign-in page was opened in the browser.'], ['show me which pages were open in the browser of nb-204', 'A sign-in page was open in the browser.'], ['Look at logs/edge.log. Show me the sites eva saw in her browser.', 'A sign-in page was opened in the browser.'],
+  ]) assert.equal(await shown(ask, [log], answer), answer, ask)
+  for (const ask of ['open the page in my browser', 'open the browser and go to a.example', 'show it to me in the side browser', 'open the page and show me what it looks like in the browser', 'open a new browser window with the page', 'show the user list in my browser', 'open the downloaded page in the browser', 'open the file i downloaded in the browser', 'show the page via browser', 'open it in a new tab of the browser']) assert.match(await shown(ask, [log], 'It is now open in the browser.'), /^It did not open/, ask)
+})
+test('A patch of a vendor is no repair by this app', async () => {
+  for (const answer of ['CVE-2021-44228 has been patched in version 2.17.1, and nb-204 still runs 2.14.', 'KB5034441 has been applied on 12 of 40 hosts.', 'The weakness has been fixed by the vendor.', 'The flaw has been patched in OpenSSL 3.0.7.', 'This has been resolved by Microsoft.']) assert.equal(await shown('Look into logs/edge.log and tell me if nb-204 is still at risk.', [log], answer), answer)
+  for (const answer of ['The script has been fixed.', 'I patched CVE-2021-44228.', 'The total has been corrected in 2.5 seconds.']) assert.match(await shown('is app.py at risk', [log], answer), /I have not changed anything/, answer)
+})
+test('A time beside Google Drive is no street, and a decoded address is no made up one', async () => {
+  for (const answer of ['At 08:14 Google Drive received 4,210,034 bytes.', '14 Google Drive uploads were seen, 3 of them at night.', 'At 08:16 USB Drive E was mounted on nb-204.', 'It shows 2 External Drive events and 4663 C Drive reads.']) assert.equal(await shown('what happened', [log], answer), answer)
+  const b64 = (s) => '=?utf-8?B?' + Buffer.from(s).toString('base64') + '?=', mail = call('read', { file_path: 'mail/reported.eml' }, '1: From: ' + b64('billing@pa') + '\n2:  ' + b64('y.example') + '\n3: To: =?iso-8859-1?Q?eva=2Eholm=40corp=2Eexample?=\n4: Reply-To: pay[@]evil[.]example\n5: Cc: help(at)evil(dot)example')
+  const answer = 'It came from billing@pay.example to eva.holm@corp.example. Answers go to pay@evil.example and help@evil.example.'
+  assert.equal(await shown('Who sent mail/reported.eml?', [mail], answer), answer)
+  assert.match(await shown('Who sent mail/reported.eml?', [mail], 'It came from boss@pay-corp.example.'), /left out/)
 })

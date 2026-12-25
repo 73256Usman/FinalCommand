@@ -40,6 +40,16 @@ async function main() {
   near(uneven.tokenBytes, 8 * 256 * 1.0625)
   pass('A table that stays on the drive needs no memory, and layers without keys take no context memory')
 
+  const layers = (n, names) => Array.from({ length: n }, (_, i) => names(i).map((x) => row(`blk.${i}.${x}.weight`, 0.01))).flat()
+  const heads = { 'attention.head_count': 16, 'attention.head_count_kv': 4, embedding_length: 4096, 'attention.key_length': 256, 'attention.value_length': 256 }
+  near(weights.measure({ ...heads, 'general.architecture': 'qwen35' }, layers(32, (i) => (i % 4 === 3 ? ['attn_q', 'attn_k'] : ['attn_qkv', 'ssm_conv1d'])), 5417).tokenBytes, 17408)
+  near(weights.measure({ ...heads, 'general.architecture': 'falcon-h1' }, layers(32, () => ['attn_k', 'ssm_conv1d']), 5417).tokenBytes, 69632)
+  pass('A layer with a state of fixed size takes no context memory, one with both does')
+  const gemma = weights.measure({ ...heads, 'general.architecture': 'gemma3', 'attention.sliding_window': 1024 }, layers(48, () => ['attn_k']), 6960)
+  near(gemma.tokenBytes, 8 * 2176); near(gemma.window, (40 * 2176 * 2048) / 1048576)
+  near(weights.measure({ ...heads, 'general.architecture': 'another', 'attention.sliding_window': 1024 }, layers(48, () => ['attn_k']), 6960).tokenBytes, 48 * 2176)
+  pass('Gemma 3 remembers the whole chat in every sixth layer, other types are not guessed')
+
   // Layout
   const big = { moe: true, resident: 17000, experts: 15500, always: 1500, tokenBytes: 52224 }
   const put = (o) => weights.layout(big, { margin: 1024, freeRam: 20000, ...o })
@@ -79,6 +89,12 @@ async function main() {
     try {
       assert.throws(() => plan(h, { ...o, quant: 'new' }, [strange]), /arch-of-2031.*newer engine/)
       assert.equal(plan(h, { ...o, quant: 'auto' }, [strange, model('big')]).quant, 'big')
+      const search = { ...model('nomic', { arch: 'nomic-bert' }), size: 90 * 1048576 }, plain = { ...model('q', { arch: 'qwen3' }), name: 'Qwen3-Embedding-0.6B.gguf', size: 600 * 1048576 }
+      weights.supported = known
+      assert.throws(() => plan(h, { ...o, quant: 'nomic' }, [search]), /writes no text/)
+      assert.match(limits.models(h, o, [search]).nomic, /writes no text/)
+      assert.equal(plan({ ...h, freeRam: 30000, gpu: null, gpus: [], totalGpuFree: 0 }, { ...o, quant: 'auto' }, [search, plain, model('big')]).quant, 'big')
+      weights.supported = (a) => a !== 'arch-of-2031'
       const grey = limits.models({ ...h, freeRam: 6000 }, { ...o }, [strange, model('big')])
       assert.match(grey.new, /newer engine/); assert.match(grey.big, /free memory/)
     } finally { weights.supported = known }

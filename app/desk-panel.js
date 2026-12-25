@@ -128,6 +128,7 @@ async function filePanel() {
         minutes: Number($('fileDuration').value),
         language: $('f_language').value,
       })
+      if (!r.canceled) unsaved = false
       note.textContent = r.canceled
         ? 'Not saved. Your draft is still here.'
         : 'Saved ' + r.name + ' · ' + r.size.toLocaleString() + ' bytes'

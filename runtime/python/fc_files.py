@@ -70,7 +70,7 @@ def mend(path):
         else:
             src, form = _source(text, tmp)
             middle = out if kind in (".docx", ".pptx") else Path(tmp) / "page.html"
-            p = subprocess.run([str(PANDOC), str(src), "-f", form, "--resource-path", os.pathsep.join([str(path.parent), os.getcwd()]), *(["-s", "--metadata", "pagetitle=" + path.stem] if kind == ".pdf" else []), "-o", str(middle)], capture_output=True, timeout=60)
+            p = subprocess.run([str(PANDOC), str(src), "-f", form, "--resource-path", os.pathsep.join([str(path.parent), os.getcwd()]), *(["-s", "--metadata", "pagetitle=" + path.stem] if kind == ".pdf" else []), "-o", str(middle)], capture_output=True, timeout=60, env=fc_office.OFFLINE)
             if p.returncode:
                 return ""
             if kind == ".docx":
@@ -185,7 +185,8 @@ def command(name, args):
                 raise SystemExit("Name the PDF with -o name.pdf")
             found = _files(files)
             return done(fc_office.convert(found[0], Path(out), PANDOC) if len(found) == 1 else fc_office.merge(found, Path(out), PANDOC))
-        return subprocess.run([str(PANDOC), *args]).returncode
+        # Only an address that is given as the source itself is read from the web.
+        return subprocess.run([str(PANDOC), *args], env=None if any(re.match(r"https?:", f) for f in files) else fc_office.OFFLINE).returncode
     if name == "docx2pdf":
         names = [a for a in args if not a.startswith("-")]
         if not names:
@@ -272,6 +273,7 @@ def _amounts(module):
     real = book.save
 
     def save(self, filename):
+        texts = []
         try:
             if not self.write_only and not self.read_only:
                 for sheet in self.worksheets:
@@ -284,11 +286,17 @@ def _amounts(module):
                                 continue
                             number = float(got[3].replace(",", "") + (got[4] or ""))
                             look = "#,##0" + (".00" if got[4] else "")
+                            texts.append((cell, cell.value, cell.number_format))
                             cell.value = -number if got[1] else number
                             cell.number_format = f'"{got[2]}"{look}' if got[2] else f'{look} "{got[5]}"'
         except Exception:
             pass
-        return real(self, filename)
+        try:
+            return real(self, filename)
+        finally:
+            # The script goes on with the cells as it wrote them.
+            for cell, value, look in texts:
+                cell.value, cell.number_format = value, look
 
     book.save = save
 

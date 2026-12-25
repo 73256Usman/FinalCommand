@@ -59,6 +59,14 @@ async function run() {
     check(p.quant === 'Q4_K_M' || p.ctx >= 32768, `${free} MB free: the larger model only with enough room (${p.quant}, ${p.ctx})`)
   }
 
+  // A model that lies on the card needs little normal memory. A browser that is open is no reason for a much weaker one.
+  const two = [{ id: 'eight', name: 'Eight-8B.gguf', size: 4700 * 2 ** 20, sha256: '8'.repeat(64) }, { id: 'one', name: 'One-1B.gguf', size: 700 * 2 ** 20, sha256: '1'.repeat(64) }]
+  for (const [free, freeRam] of [[11000, 6300], [11000, 6100], [11000, 3000], [23000, 5000]]) {
+    const p = plan({ ...pc, freeRam, gpu: card('AMD Radeon RX 7800 XT', false, free, free + 1000) }, auto, two)
+    check(p.quant === 'eight' && !/system memory/.test(p.reason), `${free} MiB on the card and ${freeRam} MiB of memory take the 8B model: ${p.quant}, ${p.reason}`)
+  }
+  check(plan({ ...pc, freeRam: 6100, gpu: null }, auto, two).quant === 'one' && plan({ ...pc, freeRam: 6100, gpu: card('AMD Radeon RX 6400', false, 4000, 4096) }, auto, two).quant === 'one', 'Weak PCs keep the small one')
+
   // Built-in graphics against the processor: measured speed decides.
   const shared = { ...pc, gpu: { ...card('AMD Radeon(TM) Graphics', true, 15000, 16186), shared: true } }
   check(!tuning.slower(shared, model), 'Nothing measured, nothing changed')
@@ -122,6 +130,8 @@ async function run() {
     try { plan(weak, { ...auto, quant: m.id }) } catch { starts = false }
     check(starts === !small.quant[m.id], m.id + ' is grey exactly when it would not start')
   }
+  // Other apps were closed since the model was loaded.
+  check(limits.machine({ loaded: true, hardware: { ...strong, freeRam: 3000 } }, 20000).freeRam === 20000 && limits.machine({ loaded: true, hardware: { ...strong, freeRam: 9000 } }, 3000).freeRam === 9000 && limits.machine({ hardware: strong }, 3000).freeRam === 3000, 'The grey list uses the free memory of now, and never counts the loaded model against itself')
   check(/cannot run safely/.test(limits.refuse(small, { quant: 'auto', threads: 0 }, { threads: 16 })), 'A grey choice is also refused when it comes another way')
   check(!limits.refuse(small, { threads: 16 }, { threads: 16 }) && !limits.refuse(small, { backend: 'cuda' }, { backend: 'auto' }), 'The active choice and Auto always work')
   console.log(count + ' hardware checks passed.')

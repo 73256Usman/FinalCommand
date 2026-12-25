@@ -24,6 +24,11 @@ function zones(place) {
     for (const z of Intl.supportedValuesOf('timeZone')) table.set(plain(z.split('/').at(-1).replaceAll('_', ' ')), [z])
     // Old names in this list that people no longer use.
     for (const [now, old] of [['kolkata', 'calcutta'], ['kyiv', 'kiev'], ['ho chi minh city', 'saigon'], ['yangon', 'rangoon'], ['kathmandu', 'katmandu']]) if (!table.has(now) && table.has(old)) table.set(now, table.get(old))
+    // Two well-known places have this name, and the list knows one.
+    for (const [name, zone] of [['san juan', 'America/Puerto_Rico'], ['cordoba', 'Europe/Madrid'], ['la rioja', 'Europe/Madrid'], ['merida', 'Europe/Madrid']]) if (table.has(name)) table.set(name, [zone, ...table.get(name)])
+    table.set('georgia', ['America/New_York', 'Asia/Tbilisi'])
+    // Nearly everybody means Saint Petersburg, and this one lies in Indiana.
+    table.delete('petersburg')
     const names = new Intl.DisplayNames('en', { type: 'region', fallback: 'none' })
     for (let a = 65; a < 91; a++) for (let b = 65; b < 91; b++) {
       const code = String.fromCharCode(a, b)

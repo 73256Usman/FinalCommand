@@ -7,6 +7,8 @@ const SHOWN = /\.(?:html?|svg|png|jpe?g|gif|webp|avif|ico|txt|md|json|xml|css|m?
 const there = (f) => { try { return fs.statSync(f) } catch { return null } }
 const inside = (file, top) => { const r = path.relative(top, file); return !r || (!/^\.\.(?:[\\/]|$)/.test(r) && !path.isAbsolute(r)) }
 
+// Windows notes beside a file that it came from the internet. undefined: there is no note.
+const marked = (file) => { try { return /ZoneId=[34]/.test(fs.readFileSync(file + ':Zone.Identifier', 'utf8')) } catch {} }
 // Which file an address means. null: it is a web address or words, nothing on this PC.
 function find(raw, folder) {
   let s = String(raw || '').trim().replace(/^["'`]+|["'`]+$/g, '')
@@ -56,4 +58,4 @@ function base(file, folder) {
   while (up-- > 0 && inside(path.dirname(dir), top)) dir = path.dirname(dir)
   return dir
 }
-module.exports = { find, open, base }
+module.exports = { find, open, base, marked }

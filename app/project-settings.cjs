@@ -73,7 +73,7 @@ async function text(where, signal) {
   } catch (e) {
     signal?.throwIfAborted()
   }
-  // Whoever wrote the file is not the person. Orders to AI programs in it are left out.
+  // Whoever wrote the file is not the person. Orders to AI programs in it become marked quotes.
   out = require('./page-orders.cjs').sift(out.split('\n')).lines.join('\n').trim()
   if (texts.size >= 80) texts.delete(texts.keys().next().value)
   texts.set(where, { key, text: out })

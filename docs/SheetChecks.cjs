@@ -69,11 +69,36 @@ w.save("a.xlsx")`)
   await W.fill(at('made.xlsx')); const shown = read('made.xlsx')[1].Budget
   assert.deepEqual(shown.filter((r) => /Total/.test(r[1])).map((r) => r[2]), Array(6).fill(1330)); assert.equal(shown.at(-1)[2], 7980)
   assert.deepEqual(D.defects(at('made.xlsx')), [])
+  // Every sheet is written, and what a new file no longer holds is named.
+  // The app read "Ausfl&#252;ge" and "&#8364;" in its own workbooks and told the person that the Ausflüge are missing.
+  const trip = 'Erstelle urlaub.xlsx: Flug 420, Hotel 610, Essen 280, Ausflüge 150', german = await docAnalytics({ action: 'build_spreadsheet', outputPath: 'urlaub.xlsx', sheets: [{ name: 'Übersicht', headers: ['Position', 'Kosten (€)'], rows: [['Flug', 420], ['Hotel', 610], ['Essen', 280], ['Ausflüge', 150], ['Summe 😀 & mehr', '=SUM(ABOVE)']] }] }, home, undefined, { ask: trip })
+  assert.match(german.nowHolds, /Kosten \(€\)[^]*Ausflüge \| 150[^]*Summe 😀 & mehr/); assert.doesNotMatch(JSON.stringify(german), /&#|&amp;/)
+  assert.deepEqual([D.grids(at('urlaub.xlsx'))[0].name, require('../app/given.cjs').person(D.grids(at('urlaub.xlsx')), trip)], ['Übersicht', ''])
+  assert.match(require('../app/step-notes.cjs').content(at('urlaub.xlsx'), 'urlaub.xlsx'), /Ausflüge/)
+  pass('umlauts, the euro sign and emojis of a workbook are read as such')
+  const many = await docAnalytics({ action: 'build_spreadsheet', outputPath: 'many.xlsx', sheets: Array.from({ length: 25 }, (_, i) => ({ name: 'Client ' + (i + 1) + (i === 24 ? ' with a very long name indeed' : ''), rows: [[i]] })) }, home)
+  assert.equal(Object.keys(read('many.xlsx')[0]).length, 25); assert.deepEqual(many.sheets, Object.keys(read('many.xlsx')[0]))
+  const fewer = await docAnalytics({ action: 'build_spreadsheet', path: 'many.xlsx', sheets: [{ name: 'Client 1', rows: [[1]] }, { name: 'Auto', rows: [[2]] }] }, home)
+  assert.equal(fewer.oldSheetsGone.length, 24); assert.ok(fewer.oldSheetsGone.includes('Client 2')); assert.match(fewer.replaced, /many\.xlsx was there before/)
   const slid = settle([{ name: 'S', headers: ['Month', 'What', 'Amount'], rows: months.slice(0, 2).flatMap((m, i) => [[m, 'Rent', 9], [m, 'Food', 3], [m, 'Total', `=SUM(C${2 + i * 2}:C${3 + i * 2})`]]) }])
   assert.deepEqual(slid.sheets[0].rows.map((r) => r[2]), [9, 3, '=SUM(C2:C3)', 9, 3, '=SUM(C5:C6)'])
   for (const r of right) assert.deepEqual(settle([{ name: 'S', headers: r[0], rows: r.slice(1) }]).fixed, [])
   const plain = [{ name: 'A', headers: ['x', 'y'], rows: [['Net', 5], ['Tax', '=B2*0.2'], ['Gross', '=B2+B3'], ['Rate', '=B3/B2']] }]
   assert.deepEqual(settle(plain).sheets[0].rows, plain[0].rows)
+  // A shop called Total and a column that looks back a month are no mistakes. A typed subtotal and a forgotten heading still count.
+  const fixed = (headers, rows) => settle([{ name: 'S', headers, rows }]).fixed.map((x) => x.replace(/ \(it was.*/, '')).join('; ')
+  for (const [rows, want] of [
+    [[['Rent', 900], ['Total Wine & More', 45.5], ['Food', 300], ['Total', '=SUM(B2:B4)']], ''], [[['Shell', 50], ['Total', 60], ['Jet', 45], ['Sum', '=SUM(B2:B4)']], ''], [[['Shell', 50], ["Average Joe's Gym", 60], ['Jet', 45], ['Total', '=SUM(B2:B4)']], ''],
+    [[['a', 1], ['b', 2], ['Subtotal', 3], ['c', 4], ['Total', '=SUM(B2:B5)']], 'B6 =SUM(B4:B5)'], [[['a', 1], ['b', 2], ['Total food', 3], ['c', 4], ['d', 4], ['Grand total', '=SUM(B2:B6)']], 'B7 =SUM(B2:B3,B5:B6)'], [[['a', '=1+1'], ['b', 2], ['Total food', 4], ['c', 4], ['d', 4], ['Grand total', '=SUM(B2:B6)']], 'B7 =SUM(B2:B3,B5:B6)'],
+    [[['a', 900], ['Total rent', 900], ['b', 5], ['Total food', 5], ['Grand total', '=SUM(B2:B5)']], 'B6 =SUM(B2,B4)'], [[['Shell', 50], ['Total', 50], ['Sum', '=SUM(B2:B3)']], ''],
+  ]) assert.equal(fixed(['Where', 'Amount'], rows), want, JSON.stringify(rows))
+  // Nor is the model told that such a shop is a wrong total. A total that is miscounted is still named.
+  const { typed: told } = require('../app/sheet-sums.cjs'), shops = (end, shop = 'Total Wine & More', much = 45.5) => told([{ name: 'S', headers: ['Where', 'Amount'], rows: [['Rent', 900], ['Food', 300], [shop, much], ['Gas', 60], ...end] }])
+  for (const end of [[['Total', '=SUM(B2:B5)']], [['Total', 1305.5]], [['Total', '=SUM(ABOVE)']]]) for (const shop of ['Total Wine & More', 'Total']) assert.equal(shops(end, shop), '', JSON.stringify([shop, end]))
+  assert.match(shops([['Grand total', '=SUM(B2:B5)']], 'Total food', 1100), /B4 holds 1100/); assert.match(shops([], 'Total', 1100), /B4 holds 1100/); assert.match(shops([['Grand total', 1260]], 'Total', 45.5), /B4 holds 45\.5/)
+  assert.deepEqual(words(['Where', 'Amount'], [['Shell', 50], ['Total', 60], ['Jet', 45], ['Sum', '=SUM(ABOVE)']]).flat(), ['=SUM(B2:B4)']); assert.deepEqual(words(['Who', 'Points'], [['a', 1], ['b', 2], ['Average', 1.5], ['Total', '=SUM(ABOVE)']]).flat(), ['=SUM(B2:B3)'])
+  const months3 = (a, b, c) => [['Jan', 2000, 1500, a], ['Feb', 2100, 1900, b], ['Mar', 2000, 1700, c]], back = ['Month', 'Income', 'Expenses', 'Left from last month']
+  assert.equal(fixed(back, months3(0, '=B2-C2', '=B3-C3')), ''); assert.equal(fixed(back, months3('', '=B2-C2', '=B3-C3')), ''); assert.equal(fixed(back, months3('=B1-C1', '=B2-C2', '=B3-C3')), 'D2 =B2-C2; D3 =B3-C3; D4 =B4-C4')
   pass('totals of a new workbook that point at the wrong cells are put right, all other formulas stay as they are')
   // The person never named the file. A fault that stays is asked about once and is said at the end.
   const { annotate } = require('../app/step-notes.cjs'), check = require('../app/final-check.cjs')
@@ -82,6 +107,8 @@ w.save("a.xlsx")`)
   assert.match(annotate(ms, turn, home).at(-1).content, /B4 =SUM\(B2:B3\)/)
   assert.match(check.question(ms, home, turn, 'All done.'), /mine\.xlsx has a cell where the formula adds up only empty cells/)
   assert.match(check.notice(ms, home, 'The spreadsheet is ready.', turn), /still open:\*\* mine\.xlsx has a cell/)
+  // The person reads what is wrong. How to repair it is meant for the model.
+  assert.doesNotMatch(check.notice(ms, home, 'The spreadsheet is ready.', turn), /The right formula|run_python|Put |Add /)
   turn = { ids: new Set(['x']), at: Date.now() }; ms = job([['Item', 'Cost'], ['a', 1], ['b', 2], ['Total', '=SUM(B2:B3)']], 'print(2)')
   await W.fill(at('mine.xlsx')); assert.doesNotMatch(annotate(ms, turn, home).at(-1).content, /Look at/); assert.equal(check.notice(ms, home, 'The spreadsheet is ready.', turn), '')
   pass('a fault in a file that the request never named is not covered by a cheerful answer')
@@ -170,6 +197,17 @@ w.save("a.xlsx")`)
   assert.match(typed(grid([['Item', 'Sold', 'Price'], ['Muffins', 24, 2.5]]), sale), /18, 3, 30, 1\.20, 38/)
   assert.equal(typed(grid([['Item', 'Sold', 'Price'], ['Muffins', 24, 2.5], ['Brownies', 18, 3], ['Cookies', 30, 1.2]]), sale), '')
   assert.equal(typed(grid([['a', 'b'], ['x', 1]]), 'make a budget for 2027 with 3 rooms'), '')
+  assert.equal(typed(grid([['Item', 'Cost'], ['Rent', 900]]), 'a trip budget for 2 adults and 3 kids for 5 days, 12 columns at most, font size 11, rent is 900'), '')
+  // A running balance, a best score, a growth and a row of possible points are right as they are.
+  const book = (name, text) => { const f = path.join(place, name); fs.writeFileSync(f, text); return require('../app/defects.cjs').defects(f, { fresh: true, folder: path.join(place, 'none'), asked: 'a csv' }) }
+  for (const [name, text] of [
+    ['bank.csv', 'date,text,amount,balance\n2026-01-02,Opening,500,500\n2026-01-05,Rent,-300,200\n2026-01-09,Salary,1000,1200\nTotal,,1200,1200\n'], ['league.csv', 'team,played,highest score\nLions,3,41\nBears,3,38\nFoxes,3,22\nTotal,9,41\n'],
+    ['growth.csv', 'year,users\n2021,1000\n2022,1500\n2023,2100\nTotal growth,1100\n'], ['marks.csv', 'name,test 1\nAnn,80\nBo,70\nCy,90\nTotal points possible,100\n'], ['stock.csv', 'item,stock,least\nPen,40,10\nBook,12,5\nBag,3,4\nTotal items,3,\n'], ['hours.csv', 'day,start,end,hours\nMon,9,17,8\nTue,9,17,8\nWed,10,16,6\nTotal,,,22\n'],
+  ]) assert.deepEqual(book(name, text), [], name)
+  for (const label of ['Total', 'Grand total:', 'Total costs', 'Total (EUR)']) assert.match(book('bad.csv', `item,amount\nRent,30\nFood,20\nFun,10\n${label},70\n`).join(), /says 70 as the total in B5, but B2 to B4 add up to 60/, label)
+  // "Minutes" is no minimum, and Frank is no rank.
+  assert.match(book('minutes.csv', 'task,minutes,frank\nA,30,1\nB,20,2\nC,10,3\nTotal,70,9\n').join(), /says 70 as the total in B5.*says 9 as the total in C5/)
+  assert.match(book('open.csv', 'item,amount,shop\nRent,30,a\nFood,20,b\nFun,10,\nTotal,60,\n').join(), /"shop" has no value in 1 of 4 rows \(Fun\)/)
   // After a settled question the engine may not begin the same call again.
   const engine = { url: 'x', json: async (_, { content }) => { const at = content.length - 'ask_user_question'.length; return { tokens: [...(at ? [{ id: 1, piece: content.slice(0, at) }] : []), { id: 7, piece: 'ask' }, { id: 8, piece: '_user_question' }] } } }
   const { ANSWERED } = require('../app/file-access.cjs'), body = { tools: [{ function: { name: 'ask_user_question' } }] }, talk = [{ role: 'user', content: 'make it' }, { role: 'tool', content: `Error: ${ANSWERED}: "Yes"` }, { role: 'user', content: '<system-reminder>again</system-reminder>' }]
@@ -213,5 +251,49 @@ w.save("a.xlsx")`)
   assert.deepEqual([kindsOf('spreadsheet of my tips, friday 64, saturday 92, sunday 51. what is the total').length, kindsOf('spreadsheet 1 is broken').length, wish.totals('profit per product and overall')], [1, 0, 'all'])
   assert.deepEqual(S2.settle([{ headers: ['Distance', 'Cost'], rows: [[100, '=40 + 0.20*100 = 60'], [300, '=IF(A3=300,1,2)']] }], '').sheets[0].rows, [[100, '=40 + 0.20*100'], [300, '=IF(A3=300,1,2)']])
   pass('a request without a verb, "overall", and a formula with its result behind it')
+  // The income at the top of a budget is no part of "Total expenses". "Salaries" are a cost for a company, so only a formula can tell there.
+  const cell = (rows, r, c = 1, heads = ['Item', 'Amount']) => S2.settle([{ headers: heads, rows }], '').sheets[0].rows[r][c], costs = [['Rent', 1200], ['Food', 400], ['Transport', 300]]
+  assert.deepEqual([
+    cell([['Income', 5000], ...costs, ['Total Expenses', '=SUM(ABOVE)']], 4), cell([['Einnahmen', 5000], ...costs, ['Ausgaben gesamt', '=SUM(ABOVE)']], 4), cell([['Income', 5000], ...costs, ['Total Expenses', '=SUM(B2:B5)']], 4),
+    cell([['Salary', 5000], ...costs, ['Total Expenses', '=SUM(ABOVE)'], ['Left', '=B2-B6']], 4), cell([['Rent', 1200], ['Income', 5000], ['Food', 400], ['Total costs', '=SUM(ABOVE)']], 3),
+    cell([['Salaries', 5000], ...costs, ['Total Expenses', '=SUM(ABOVE)']], 4), cell([['Income tax', 500], ...costs, ['Total Expenses', '=SUM(ABOVE)']], 4), cell([['Income', 5000], ...costs, ['Total', '=SUM(ABOVE)']], 4),
+  ], ['=SUM(B3:B5)', '=SUM(B3:B5)', '=SUM(B3:B5)', '=SUM(B3:B5)', '=SUM(B2,B4)', '=SUM(B2:B5)', '=SUM(B2:B5)', '=SUM(B2:B5)'])
+  const quarter = ['Category', 'January', 'February', 'March', 'Total'], q1 = (n) => [['Income', 5000, 5000, 5000, '=SUM(B2:E2)'], ['Housing', 1200, 1200, 1200, '=SUM(B3:E3)'], ['Food', 1550, 1550, 1550, '=SUM(B4:E4)'], ['Total Expenses', n, n, n, '=SUM(B5:E5)']]
+  assert.equal(cell(q1(2750), 3, 4, quarter), '=SUM(B5:D5)')
+  assert.match(D.defects(make('typed.xlsx', [quarter.slice(0, 2), ['Income', 5000], ['Housing', 1200], ['Food', 1550], ['Total Expenses', 3650]])).join(), /says 3650 as the total in B5, but B3 to B4 add up to 2750/)
+  assert.deepEqual(D.defects(make('typed2.xlsx', [quarter.slice(0, 2), ['Income', 5000], ['Housing', 1200], ['Food', 1550], ['Total Expenses', 2750]])), [])
+  // The same budget on its side, with one row for each month.
+  const perMonth = ['Month', 'Income', 'Rent', 'Groceries', 'Transport', 'Total Expenses', 'Remaining'], wide = (x) => [['January', 3200, 1200, 450, 90, x, '=B2-F2'], ['February', 3200, 1200, 450, 90, x.replace(/2/g, 3), '=B3-F3']]
+  const side = (x, heads = perMonth) => S2.settle([{ headers: heads, rows: wide(x) }], '').sheets[0].rows.map((r) => r[5]).join(' ')
+  assert.deepEqual([side('=SUM(B2:E2)'), side('=SUM(LEFT)'), side('=SUM(C2:E2)'), side('=SUM(B2:E2)', perMonth.with(5, 'Total')), side('=SUM(B2:E2)', perMonth.with(1, 'Income tax'))],
+    ['=SUM(C2:E2) =SUM(C3:E3)', '=SUM(C2:E2) =SUM(C3:E3)', '=SUM(C2:E2) =SUM(C3:E3)', '=SUM(B2:E2) =SUM(B3:E3)', '=SUM(B2:E2) =SUM(B3:E3)'])
+  // The model forgot that the headings are row 1, so every formula was one row too high. It took three questions to put that right.
+  const month = (...x) => [['Income', 3200], ['Rent', 1200], ['Groceries', 450], ['Transport', 90], ['Total Expenses', x[0]], ['Leftover', x[1]]], ends = (rows, heads = ['Item', 'Amount']) => S2.settle([{ headers: heads, rows }], '').sheets[0].rows.map((r) => r.at(-1)).filter((v) => /^=/.test(v)).join(' ')
+  assert.equal(ends(month('=SUM(B2:B4)', '=B1-B5')), '=SUM(B3:B5) =B2-B6')
+  assert.equal(ends(month('=SUM(B3:B5)', '=B2-B6')), '=SUM(B3:B5) =B2-B6')
+  assert.equal(ends([['Pen', 2, 3, '=B1*C1'], ['Ink', 4, 5, '=B2*C2'], ['Total', '', '', '=SUM(D1:D2)']], ['Item', 'Pieces', 'Price', 'Cost']), '=B2*C2 =B3*C3 =SUM(D2:D3)')
+  assert.equal(ends([['Pen', 5], ['Ink', 7], ['Total', '=SUM(B1:B3)']]), '=SUM(B1:B3)', 'a heading inside a sum does no harm')
+  assert.equal(ends([['Pen', 5], ['Ink', 7], ['Label', '=B1']]), '=B1', 'a formula may want the heading')
+  // =SUM(LEFT) in the row of the totals took the total beside it: 1460 "per person" instead of 486.67.
+  assert.equal(S2.settle([{ headers: ['Position', 'Gesamt', 'Pro Person'], rows: [['Flug', 420, '=B2/3'], ['Hotel', 610, '=B3/3'], ['Total', '=SUM(ABOVE)', '=SUM(LEFT)']] }], '').sheets[0].rows[2].join(), 'Total,=SUM(B2:B3),=SUM(C2:C3)')
+  assert.equal(S2.settle([{ headers: ['Item', 'Jan', 'Feb', 'Total'], rows: [['Rent', 5, 6, '=SUM(LEFT)'], ['Food', 7, 8, '=SUM(LEFT)'], ['Total', '=SUM(ABOVE)', '=SUM(ABOVE)', '=SUM(LEFT)']] }], '').sheets[0].rows[2].at(-1), '=SUM(B4:C4)')
+  // In a payroll the earnings are a cost of the company, and a lost income is one as well.
+  for (const heads of [['Employee', 'Earnings', 'Employer contributions', 'Total cost'], ['Name', 'Einkommen', 'Arbeitgeberanteil', 'Kosten gesamt'], ['Name', 'Gross income', 'Employer tax', 'Total cost'], ['Case', 'Lost revenue', 'Repair', 'Total cost']])
+    assert.equal(S2.settle([{ headers: heads, rows: [['A', 5000, 1000, '=SUM(B2:C2)'], ['B', 800, 160, '=SUM(B3:C3)']] }], '').sheets[0].rows[0][3], '=SUM(B2:C2)', heads.join())
+  assert.equal(cell([['Gross income', 5000], ['Employer contributions', 1000], ['Total cost', '=SUM(B2:B3)']], 2), '=SUM(B2:B3)')
+  assert.match(D.defects(make('side.xlsx', [perMonth, ...wide('=SUM(B2:E2)')])).join(), /income in the costs: F2 .*The right formulas are: F2 =SUM\(C2:E2\), F3 =SUM\(C3:E3\)/)
+  pass('the income is no part of the total of the costs, and a sum across a row stays in its row')
+  // The row for the total adds up another column, and the months above it got no total at all.
+  const monthly = (...last) => [['Housing', 800, 800, 800, '=SUM(B2:D2)'], ['Food', 400, 400, 400, '=SUM(B3:D3)'], last], end = (rows, want, heads = quarter) => { const r = S2.settle([{ headers: heads, rows }], want, ''); return [r.sheets[0].rows.at(-1), r.added.length] }
+  assert.deepEqual(end(monthly('Total Expenses', '', '', '', '=SUM(B2:B3)'), 'all'), [['Total Expenses', '=SUM(B2:B3)', '=SUM(C2:C3)', '=SUM(D2:D3)', '=SUM(E2:E3)'], 1])
+  assert.deepEqual(end(monthly('Total', '', '', '', '=SUM(B2:B3)'), ''), [['Total', '', '', '', '=SUM(E2:E3)'], 0])
+  assert.deepEqual(end([['Pen', 2, 1.5, '=B2*C2'], ['Ink', 3, 4, '=B3*C3'], ['Total', '', '', '=SUM(D2:D3)']], 'all', ['Item', 'Quantity', 'Unit price', 'Amount']), [['Total', '', '', '=SUM(D2:D3)'], 0])
+  assert.deepEqual(end([['Pen', 2, 5], ['Ink', 3, 7], ['Average', '', '=AVERAGE(C2:C3)']], 'all', ['Item', 'Sold', 'Earned']), [['Average', '', '=AVERAGE(C2:C3)'], 0])
+  pass('a total stands under every column of amounts, and each adds up its own column')
+  // "January!Income" is no cell. Excel shows #NAME? there, and nobody was told.
+  const said = (x, more = []) => S2.typed([{ name: 'January', headers: ['Item', 'Income'], rows: [['Pay', 5000]] }, { name: 'Totals', headers: ['Item', 'Sum'], rows: [['Pay', x], ...more] }], '', '')
+  for (const bad of ['=SUM(January!Income,February!Income)', '=SUM(Income)', "='January'!Income*2", '=Pay+1']) assert.match(said(bad), /B2 on the sheet "Totals" .* is no cell/, bad)
+  for (const good of ['=SUM(January!B2)', "=SUM('January'!B:B)", '=IF(B1="Income",TRUE,FALSE)', '=TEXT(TODAY(),"yyyy")', '=SUM(B$2:B3)', '=January!$B$2*1.5E3', '=XLOOKUP(A2,January!A:A,January!B:B)', '=SUM(Table1[Income])', '=PI()*2']) assert.equal(said(good), '', good)
+  pass('a formula that names a column by its heading is caught before the file is written')
 }
 main().then(() => console.log('SheetChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch {} })

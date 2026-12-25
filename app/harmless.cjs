@@ -27,6 +27,8 @@ function real(file) {
     }
   }
 }
+// What the person attached, and what they pasted when it was long, see long-request.cjs.
+const GIVEN = ['attachments', path.join('temp', 'requests')]
 // A whole drive or the folder of a person is no project. There every read is asked for.
 function project(folder) {
   if (!folder || !path.isAbsolute(folder)) return ''
@@ -42,7 +44,7 @@ function mine(file, folder) {
   if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(text.slice(whole.length))) return false
   const place = real(path.resolve(folder, whole || '.'))
   if (SECRET.test(place) || SECRET.test(text)) return false
-  return inside(place, top) || (process.env.DSH_HOME ? inside(place, real(path.join(process.env.DSH_HOME, 'attachments'))) : false)
+  return inside(place, top) || (process.env.DSH_HOME ? GIVEN.some((d) => inside(place, real(path.join(process.env.DSH_HOME, d)))) : false)
 }
 
 // ---- Tools that only read ----
@@ -64,55 +66,98 @@ function reads(name, args, folder) {
 // A search in the web sends only the words of the search. Pages that are opened by address stay a question.
 const searches = (name, a) => name === 'research_web' && /^(?:web_search|arxiv_search|wiki_summary)$/.test(String(a?.action).trim()) && !a.url && !a.path && String(a.query || '').length <= 200
 // Git may only look, and only where the repository itself does not bring programs along.
-function looks(name, a, folder) {
-  if (name !== 'git_ops' || !/^(?:status|diff|log)$/.test(String(a?.action).trim().toLowerCase())) return false
-  for (const k of ['folder', 'cwd', 'dir', 'file', 'file_path', 'path']) if (a[k] && !mine(a[k], folder)) return false
-  if (/^-/.test(String(a.ref || '').trim()) || a.dest || !project(folder)) return false
-  const at = path.resolve(folder, String(a.folder || a.cwd || a.dir || '.'))
+const looks = (name, a, folder) => name === 'git_ops' && /^(?:status|diff|log)$/.test(String(a?.action).trim().toLowerCase()) && !!repository(a, folder)
+// The folder in which Git works, or nothing when a repository there or above could start a program.
+function repository(a, folder) {
+  for (const k of ['folder', 'cwd', 'dir', 'file', 'file_path', 'path']) if (a[k] && !mine(a[k], folder)) return ''
+  if (/^-/.test(String(a.ref || '').trim()) || a.dest || !project(folder)) return ''
+  const given = a.folder || a.cwd || a.dir
+  // Without a folder the tool takes the only repository below the project.
+  const below = given || fs.existsSync(path.join(folder, '.git')) ? [] : require('./dev-workbench.cjs').repositories(folder)
+  const at = path.resolve(folder, String(given || (below.length === 1 ? below[0] : '.')))
   try {
-    const text = fs.readFileSync(path.join(at, '.git', 'config'), 'utf8')
-    return !/fsmonitor|\[\s*(?:filter|diff|gpg|include|alias)|textconv|external|program|hookspath|showsignature|pager|worktree/i.test(text)
+    fs.readFileSync(path.join(at, '.git', 'config'))
+    return require('./git-runtime.cjs').plain(at) ? at : ''
   } catch {
     // No repository here or above: Git only says so.
     for (let dir = at; ; dir = path.dirname(dir)) {
-      if (fs.existsSync(path.join(dir, '.git')) || (fs.existsSync(path.join(dir, 'HEAD')) && fs.existsSync(path.join(dir, 'objects')))) return false
-      if (path.dirname(dir) === dir) return true
+      if (fs.existsSync(path.join(dir, '.git')) || (fs.existsSync(path.join(dir, 'HEAD')) && fs.existsSync(path.join(dir, 'objects')))) return ''
+      if (path.dirname(dir) === dir) return at
     }
   }
 }
 
 // ---- Commands ----
 const LOOK = new Set('get-childitem gci ls dir get-content gc cat type select-string sls get-item gi test-path resolve-path measure-object measure select-object select sort-object sort group-object group format-table ft format-list fl format-wide fw get-date get-location gl pwd write-output echo get-filehash out-string import-csv convertfrom-csv convertto-csv convertfrom-json convertto-json compare-object compare diff get-unique'.split(' '))
-function looksOnly(command, folder) {
-  const text = String(command || '').trim()
-  if (!text || text.length > 1500 || !project(folder)) return false
+// These open or list what they are given. Only a name that stands in the command itself is known to lie inside the project.
+const OPENS = new Set('get-childitem gci ls dir get-content gc cat type get-item gi test-path resolve-path get-filehash import-csv select-string sls'.split(' '))
+// These hand on files of the project themselves, and these hand on unchanged what they were given.
+const LISTS = new Set('get-childitem gci ls dir get-item gi resolve-path get-location gl pwd'.split(' ')), KEEPS = new Set('sort-object sort get-unique'.split(' '))
+// Parameters that reach beyond the files named in the command. PowerShell takes every shorter form of a name, too.
+const BEYOND = 'computername credential stream asjob outvariable pipelinevariable'.split(' ')
+// more judges a command that does something else than look, for Auto.
+function looksOnly(command, folder, more) {
+  let rest = String(command || '').trim()
+  if (!rest || rest.length > 1500 || !project(folder)) return false
+  // PowerShell takes typographic quotes and dashes for plain ones, so they could end a quoted word and start another command.
+  if (/[\x7f-\x9f\u2010-\u201f\ufeff]/.test(rest)) return false
   // Values in quotes are looked at as one word. Everything that could start something else is not taken.
-  const words = [[]]
-  let rest = text.replace(/\)\.(?:Count|Length)\b/gi, ')')
-  while (rest) {
-    let m
-    if ((m = /^\s*(?:[|;]|\r?\n)\s*/.exec(rest))) words.push([])
-    else if ((m = /^[ \t(),]+/.exec(rest))) { if (m[0].includes('(')) words.push([]) }
-    else if ((m = /^'((?:[^'\r\n]|'')*)'/.exec(rest) || /^"([^"$`\r\n]*)"/.exec(rest))) words.at(-1).push({ text: m[1], quoted: true })
-    else if ((m = /^[^\s|;(),'"`$&<>{}@[\]%#]+/.exec(rest))) words.at(-1).push({ text: m[0] })
-    else return false
-    rest = rest.slice(m[0].length)
+  // A line is a list of commands, each a chain of steps joined by "|". Brackets hold a line of their own.
+  const read = (inner) => {
+    const line = [[[]]]
+    for (;;) {
+      let m
+      if (!rest || rest[0] === ')') return !rest === !!inner ? null : line
+      if (rest[0] === '(') {
+        rest = rest.slice(1)
+        const group = read(true)
+        // What stands right behind the bracket is taken out of its result: .Count, .Name. A call there is no look.
+        m = group && /^\)((?:\.[A-Za-z_]\w*)*)/.exec(rest)
+        if (!m || rest[m[0].length] === '(') return null
+        line.at(-1).at(-1).push({ group, part: m[1] })
+      }
+      else if ((m = /^\s*(?:;|\r?\n)\s*/.exec(rest))) line.push([[]])
+      else if ((m = /^\s*\|\s*/.exec(rest))) line.at(-1).push([])
+      else if ((m = /^'((?:[^'\r\n]|'')*)'/.exec(rest) || /^"([^"$`\r\n]*)"/.exec(rest))) line.at(-1).at(-1).push({ text: m[1], quoted: true })
+      // PowerShell reads the long dashes of a text program as the start of a parameter, too.
+      else if ((m = /^[^\s|;(),'"`$&<>{}@[\]%#]+/.exec(rest))) line.at(-1).at(-1).push({ text: m[0].replace(/^[\u2013-\u2015]/, '-') })
+      else if (!(m = /^[ \t,]+/.exec(rest))) return null
+      rest = rest.slice(m[0].length)
+    }
   }
-  let pattern = false
-  return words.every((w) => {
-    if (!w.length) return true
-    const first = w[0]
-    // After a closed bracket the words belong to the command before it.
+  const line = read(false)
+  // What a chain hands on at its end: 'files' are files of the project themselves, 'made' is anything that came out of
+  // what stands in files. A step that opens what it is given takes only the first.
+  const chain = (steps) => steps.reduce((fed, w) => fed && step(w, fed), 'none')
+  const inner = (x) => { const got = x.group.length === 1 && chain(x.group[0]); return got && (x.part ? 'made' : got) }
+  function step(w, fed) {
+    if (!w.length) return fed
+    const first = w[0], name = low(first.text || '')
+    if (first.group) return w.length === 1 && fed === 'none' && inner(first)
     if (first.quoted) return false
-    if (!LOOK.has(low(first.text))) return /^-[a-z]+$/i.test(first.text) ? w.every(fine) : false
-    pattern = /^(?:select-string|sls)$/i.test(first.text)
-    return w.slice(1).every(fine)
-  })
-  function fine(x, i, all) {
-    if (!x.quoted && /^-(?:computername|credential|stream|asjob|encoding:|outvariable|pipelinevariable|ov|pv)/i.test(x.text)) return false
-    if (/^-[a-z]+$/i.test(x.text) && !x.quoted) return true
-    const before = all[i - 1]
-    if (pattern && (i === 0 || /^-pattern$/i.test(before?.text || ''))) return !SECRET.test(x.text)
+    // For Auto: a command of its own that makes something. Nothing is piped into it, and every word stands there as it is.
+    if (more && fed === 'none' && w.every((x) => !x.group) && more(w)) return 'made'
+    if (!LOOK.has(name)) return /^-[a-z]+$/i.test(first.text) && w.every((x, i) => !x.group && fine(x, i, w)) && 'made'
+    const opens = OPENS.has(name), pattern = name === 'select-string' || name === 'sls'
+    // Lines of text that are searched are no places. Everything else that is piped into such a step would be opened.
+    if (opens && !pattern && fed !== 'none' && fed !== 'files') return false
+    const said = w.slice(1)
+    if (!said.every((x, i) => (x.group ? (opens ? inner(x) === 'files' : inner(x)) : fine(x, i, said, pattern)))) return false
+    if (LISTS.has(name)) return 'files'
+    const same = KEEPS.has(name) || (/^select(?:-object)?$/.test(name) && said.every((x) => !x.group && !x.quoted && /^(?:-(?:first|last|skip|skiplast|unique|index)|\d+)$/i.test(x.text)))
+    return same && fed !== 'none' ? fed : 'made'
+  }
+  return !!line && line.every((steps) => chain(steps))
+  function fine(x, i, all, pattern) {
+    if (!x.quoted && /^-[a-z]/i.test(x.text)) {
+      const name = low(x.text.slice(1))
+      // "-Path:..\x" would hide a place from the look at the words.
+      return /^[a-z]+$/.test(name) && !/^(?:ov|pv)/.test(name) && !BEYOND.some((b) => b.startsWith(name) || name.startsWith(b))
+    }
+    if (pattern && (i === 0 || /^-pattern$/i.test(all[i - 1]?.text || ''))) return !SECRET.test(x.text)
+    // A star in the place of a folder also takes the folders that are links to somewhere else.
+    const star = /^((?:.*[\\/])?)[^\\/]*[*?][^\\/]*[\\/]/.exec(x.text)
+    try { if (star && fs.readdirSync(path.resolve(folder, star[1] || '.'), { withFileTypes: true }).some((d) => d.isSymbolicLink())) return false } catch { return false }
     return mine(x.text, folder)
   }
 }
@@ -122,22 +167,30 @@ function looksOnly(command, folder) {
 // While it runs, fc_quiet.py stops whatever was not visible in the text. Such a script is asked for the next time.
 const refused = new Set()
 const mark = (code, args) => crypto.createHash('sha256').update(String(code) + '\0' + JSON.stringify(args || [])).digest('hex')
-function script(args, folder) {
-  if (!project(folder)) return false
+// "harmless" runs in Ask as well, "writes" makes or changes files of the project and runs only in Auto. Everything else is asked for.
+function kind(args, folder) {
+  if (!project(folder)) return 'ask'
   let code = args.code || args.script || args.source
   const file = args.file || args.file_path || args.path
-  if (args.cwd && !mine(args.cwd, folder)) return false
+  if (args.cwd && !mine(args.cwd, folder)) return 'ask'
   if (!code && file) {
-    if (!mine(file, folder)) return false
-    try { code = fs.readFileSync(path.resolve(folder, file), 'utf8') } catch { return false }
+    // The very file that runs: a name counts from the folder in which the script works.
+    const at = path.resolve(folder, String(args.cwd || '.'), file)
+    if (!mine(at, folder)) return 'ask'
+    try { code = fs.readFileSync(at, 'utf8') } catch { return 'ask' }
   }
-  if (typeof code !== 'string' || !code.trim() || code.length > 200000 || refused.has(mark(code, args.args))) return false
+  if (typeof code !== 'string' || !code.trim() || code.length > 200000 || refused.has(mark(code, args.args))) return 'ask'
   const r = spawnSync(path.join(python, 'python.exe'), ['-I', '-S', '-B', path.join(python, 'fc_quiet.py')], { input: code, encoding: 'utf8', windowsHide: true, timeout: 5000 })
-  return String(r.stdout || '').trim() === 'harmless'
+  return String(r.stdout || '').trim() || 'ask'
 }
+const script = (args, folder) => kind(args, folder) === 'harmless'
 const refuse = (code, args) => { if (refused.size > 500) refused.clear(); refused.add(mark(code, args)) }
 
 // Which calls run without a question. The tool itself has to know it, so that the guard is on.
-const silent = new WeakSet()
-const quiet = (name, args, folder) => reads(name, args, folder) || searches(name, args) || looks(name, args, folder) || ((name === 'pwsh' || name === 'bash') && looksOnly(args?.command, folder))
-module.exports = { quiet, silent, script, refuse, mine, looksOnly, project, SECRET }
+const silent = new WeakSet(), writing = new WeakSet()
+// Chats in which the guard has just stopped a script. A small model changes it and tries again, so the next one is shown to the person.
+const stopped = new Set()
+// A command counts names from its own folder, and that has to be the project.
+const atHome = (args, folder) => !args?.workdir || low(path.resolve(folder, String(args.workdir))) === low(path.resolve(folder))
+const quiet = (name, args, folder) => reads(name, args, folder) || searches(name, args) || looks(name, args, folder) || ((name === 'pwsh' || name === 'bash') && atHome(args, folder) && looksOnly(args?.command, folder))
+module.exports = { quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, looksOnly, project, SECRET, GIVEN }

@@ -258,6 +258,11 @@ function register(ctx, defineTool) {
   // Dedicated portable Python runner (bypasses Windows PowerShell quoting issues, runs UTF-8 with spill-to-disk).
   const localTools = require('./local-tools.cjs')
   const memoryDb = require('./memory-db.cjs')
+  // Memory that is off and a private chat hold for the model's own notes as well.
+  const noNotes = (sid) => {
+    const s = sid && process.env.DSH_HOME && require('./memory.cjs').state(process.env.DSH_HOME, sid)
+    if (s && (!s.enabled || s.private)) throw Error('Memory is turned off for this chat, so no note was read or saved. Go on without it.')
+  }
   ctx.tools.register(
     defineTool({
       name: 'run_python',
@@ -283,7 +288,8 @@ function register(ctx, defineTool) {
           file: args?.file || args?.file_path || args?.path,
           cwd: args?.cwd,
           root: wd,
-          quiet: require('./harmless.cjs').silent.has(exec),
+          chat: require('./file-access.cjs').chatOf(exec, ctx),
+          quiet: require('./harmless.cjs').writing.has(exec) ? 'write' : require('./harmless.cjs').silent.has(exec),
           protect: require('./protected.cjs').load(exec.agent?.session?.id),
         }
         return localTools.runPython(norm, exec.signal)
@@ -310,6 +316,7 @@ function register(ctx, defineTool) {
         const sid = exec.agent?.session?.id || ''
         const cwd = exec.agent?.session?.header?.cwd || ''
         try {
+          noNotes(sid)
           return memoryDb.saveMemory({
             scope: args?.scope || 'project',
             projectId: cwd,
@@ -344,8 +351,9 @@ function register(ctx, defineTool) {
         try {
           const act = String(args?.action || 'search').toLowerCase()
           if (act === 'delete' && args?.id) return memoryDb.deleteMemory(args.id)
+          noNotes(exec.agent?.session?.id)
           const q = args?.query || args?.q || args?.keyword || ''
-          return { results: memoryDb.searchMemories(q, { projectId: cwd, limit: args?.limit || 10 }) }
+          return { results: memoryDb.searchMemories(q, { projectId: cwd, sessionId: exec.agent?.session?.id || '', limit: args?.limit || 10 }) }
         } catch (e) {
           return { error: String(e.message || e) }
         }
@@ -368,16 +376,8 @@ function register(ctx, defineTool) {
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
       },
       async execute(args, exec) {
-        const sid = exec.agent?.session?.id || 'default'
         try {
-          let act = String(args?.action || 'list').trim().toLowerCase()
-          const path = require('node:path')
-          let file = args?.file || args?.file_path || args?.path
-          // A bare name matches any folder. A relative path belongs to the active project.
-          if (file && /[\\/]/.test(file) && !path.isAbsolute(file))
-            file = path.resolve(exec.agent?.session?.header?.cwd || process.cwd(), file)
-          if (['undo', 'rollback', 'revert'].includes(act)) act = file ? 'undo_file' : 'undo_last'
-          return localTools.workspaceUndo(sid, { cwd: exec?.agent?.session?.header?.cwd || '', ...args, action: act, ...(file ? { file } : {}) })
+          return localTools.workspaceUndo(require('./file-access.cjs').chatOf(exec, ctx), { ...args, cwd: exec?.agent?.session?.header?.cwd || '' })
         } catch (e) {
           return { error: String(e.message || e) }
         }
@@ -424,7 +424,7 @@ function register(ctx, defineTool) {
     defineTool({
       name: 'net_recon',
       description:
-        'Scope-enforced network & web security diagnostics: local_network (auto-detects your real LAN subnet & scans live hosts + open ports with TCP connect — use this when asked to scan "my network"), port_scan (async TCP + banners), dns_lookup, tls_inspect (cert/cipher), http_audit (security headers/cookies/redirects), ip_intel (passive IP classification, rDNS & RDAP), scope_status.',
+        'Scope-enforced network & web security diagnostics: local_network (auto-detects your real LAN subnet & scans live hosts + open ports with TCP connect — use this when asked to scan "my network"), port_scan (async TCP + banners), dns_lookup, tls_inspect (cert/cipher), http_audit (security headers/cookies/redirects), ip_intel (what is known about an IP address, not a domain: kind, reverse name, owner at ARIN), scope_status.',
       parameters: {
         action: string('One of: local_network, port_scan, dns_lookup, tls_inspect, http_audit, ip_intel, scope_status.'),
         target: string('Host, IP, CIDR (up to /24), URL, or "local" (not needed for local_network or scope_status).', false),
@@ -461,6 +461,7 @@ function register(ctx, defineTool) {
         pattern: string('Optional regex pattern for binary_triage.', false),
         filter_ip: string('Optional IP filter for pcap_investigate or host_connections.', false),
         filter_port: { type: 'number', description: 'Optional port filter for pcap_investigate or host_connections.' },
+        filter_name: string('Optional for pcap_investigate: a domain or part of one, to see whether it was contacted.', false),
       },
       output: {
         schema: { type: 'json' },
@@ -567,7 +568,9 @@ function register(ctx, defineTool) {
       },
       async execute(args, exec) {
         const wd = exec.agent?.session?.header?.cwd || process.cwd()
-        return proWorkbench.researchWeb(args || {}, wd, exec.signal)
+        const result = await proWorkbench.researchWeb(args || {}, wd, exec.signal)
+        require('./auto-mode.cjs').remember(exec.agent?.session?.id, result)
+        return result
       },
     }),
   )
@@ -614,15 +617,16 @@ function register(ctx, defineTool) {
     defineTool({
       name: 'git_ops',
       description:
-        'Full Git & GitHub CLI workflow using bundled portable git + gh: auth_status (signed-in username/profile), repo_list (public & private repos), repo_view, repo_create, init, status, diff, log, branch, checkout, stash, clone, stage, commit, pull, push, pr_list, pr_view, pr_create, issue_list, issue_create.',
+        'Full Git & GitHub CLI workflow using bundled portable git + gh: auth_status (signed-in username/profile), repo_list (public & private repos), repo_view, repo_create, init, status, diff, log, branch, checkout, stash, clone, stage, commit, revert, pull, push, pr_list, pr_view, pr_create, issue_list, issue_create.',
       parameters: {
-        action: string('One of: auth_status, repo_list, repo_view, repo_create, init, status, diff, log, branch, checkout, stash, clone, stage, commit, pull, push, pr_list, pr_view, pr_create, issue_list, issue_create.'),
+        action: string('One of: auth_status, repo_list, repo_view, repo_create, init, status, diff, log, branch, checkout, stash, clone, stage, commit, revert, pull, push, pr_list, pr_view, pr_create, issue_list, issue_create. commit takes what was staged before, otherwise all changes.'),
         owner: string('GitHub username or org (optional for repo_list; defaults to your authenticated account).', false),
         repo: string('GitHub owner/name or HTTPS URL (for clone or repo_view).', false),
         dest: string('Destination folder name (for clone).', false),
         name: string('Branch name (for branch/checkout) or new repo name (for repo_create).', false),
-        ref: string('Git ref/commit/branch (for diff/checkout).', false),
-        file: string('Specific file path (for diff/checkout).', false),
+        ref: string('Git ref/commit/branch (for diff/checkout), or the commit to take back (for revert).', false),
+        file: string('Only this file (for diff/checkout/stage/commit).', false),
+        op: string('For stash: push (set aside), pop (bring back) or list.', false),
         message: string('Commit message (for commit).', false),
         title: string('Pull request title (for pr_create).', false),
         body: string('Pull request body (for pr_create).', false),
@@ -637,7 +641,7 @@ function register(ctx, defineTool) {
       },
       async execute(args, exec) {
         const wd = exec.agent?.session?.header?.cwd || process.cwd()
-        return devWorkbench.gitOps(args || {}, wd, exec.signal)
+        return devWorkbench.gitOps(args || {}, wd, exec.signal, require('./file-access.cjs').chatOf(exec, ctx))
       },
     }),
   )
@@ -709,11 +713,11 @@ function register(ctx, defineTool) {
     const access = require('./file-access.cjs')
     ctx.on('tools/post-execute', async (exec, result, next) => {
       const decision = await next()
-      const began = exec && access.startOf(exec), calm = require('./harmless.cjs')
-      if (began && exec.agent && !calm.silent.has(exec) && !calm.quiet(exec.name, exec.arguments || {}, exec.agent.session?.header?.cwd || '')) require('./changes.cjs').record(exec.agent.session?.id || 'default', began)
+      const run = exec && access.startOf(exec), chat = exec && access.chatOf(exec, ctx)
+      if (run) require('./changes.cjs').record(chat, run)
       const original = exec && access.takeOriginal(exec)
       if (!original) return decision
-      localTools.saveUndo(exec.agent?.session?.id || 'default', original)
+      localTools.saveUndo(chat, original)
       if (result?.isError || decision?.kind !== 'accept') return decision
       const diag = await localTools.postEditVerify(original.file).catch(() => '')
       if (!diag) return decision
@@ -993,7 +997,8 @@ function route(body, turn, text, calls) {
         if (n === 'control_app') return !!i.control
         if (n === 'set_up') return !!i.setup || /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|do it|go ahead|please do)\b/i.test(i.text)
         if (n === 'download_app') return !!i.download
-        if (n === 'compose_email') return !!i.email
+        // An address says enough in every language. It is only offered then, never forced.
+        if (n === 'compose_email') return !!i.email || (i.explicit && i.text.length < 2000 && /[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(i.text))
         if (n === 'github_account') return !!i.connect
         if (n === 'integration_status') return !!i.integration
         return wantDesktopAction

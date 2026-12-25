@@ -11,6 +11,7 @@ async function run() {
   const rows = w.work('fee = 1200 * 3/100\ntotal = 1200 + fee', 'a fee of 3% on 1200')
   check(rows.length === 2 && rows[1].value === '1236', 'Later steps use earlier ones')
   check(w.show(w.evaluate('add_days(2026-02-10, 45)')) === '2026-03-27', 'A date after some days')
+  check(w.show(w.evaluate('(1/2)^25')) === '2.98023e-8' && w.show(w.evaluate('0.0004 * 3')) === '0.0012' && w.show(0) === '0', 'A tiny result is not zero')
   check(w.evaluate('days(2024-02-28, 2024-03-01)') === 2, 'A leap year')
   check(w.evaluate('2^3^2') === 512 && w.evaluate('-2^2') === -4 && w.evaluate('(1+2)*3-4/2') === 7, 'The order of operations')
   check(!w.work('total = 1200 * 4711', 'what do 1200 pieces cost'), 'A made up number is refused')
@@ -25,7 +26,15 @@ async function run() {
   for (const [s, asked] of wrong) check(w.wrong(s, asked).length === 1, 'Found: ' + s)
   const right = ['45,192 × 4,276 = 193,240,992', '((18432 - 17963) / 17963) × 100 = 2.61\\%', '6.06 × 12 = 72.77', '1/3 = 0.33', '3/4 = 75%', '2024-2025 = 1 season', '1.234,50 + 2 = 1.236,50', '10 / 3 = 3.33 and 2 * 3 = 6', '2 + 2 = 5 is wrong', 'v = 3 * 4 = 12', '98,765 * 4 = 395,000', '(1635 + 72) × 72 = 1707 × 72 = **122,904**', '1.05^10 = 1.6289', '20% + 5% = 25%', '```\n1 + 1 = 3\n```', 'if a == 3: b = 4', '\\frac{1}{2} = 0.5', '12/05/2024 = Monday']
   for (const s of right) check(!w.wrong(s).length, 'No alarm: ' + s)
+  // What stands beside the result belongs to it, and a percentage is a share of the number before it.
+  for (const s of ['$200 + 10% = $220', '$50 – 20% = $40', '(100 + 10%) * 2 = 220', '100 + 20% - 10% = 108', '11/4 = 2 3/4', '11/4 = 2¾', '23 / 4 = 5 remainder 3', '19 ÷ 5 = 3 R 4', '17 / 5 = 3, with a remainder of 2', '9:30 + 2 = 11:30', '22:00 + 8 = 06:00', '3**2 + 4**2 = 25',
+    '1,200 x 1,000 = 1.2 million', '1,200 x 1,000 = 1.2M', '4000 × 3000 = 12 megapixels', '20 * 150 = 3 km', '100 / 60 = 1 hour 40 minutes', '3 × 45 = 2 hours and 15 minutes', '90 * 2 = 3 hours', '2^64 = 1.8e19', '1920 × 1080 = 1080p', '101 + 11 = 1000 in binary', '1.200 + 300 = 1.500 kroner', '1.500 / 3 = 500 euros', '750 + 750 = 1 500 kr', '90-100 = 4.0\n80-89 = 3.0', '85 + 20% + 5% = 106.25', '85 + 20% + 5% = 107.1', '17 / 3 = 5 full boxes'])
+    check(!w.wrong(s).length, 'No alarm: ' + s)
+  for (const s of ['12 * 12 = 154', 'Total: 12 * 12 = 154', '3 * 45 = 125 euros', '$200 + 10% = $210', '12 * 12 = 1 euro', '1.5 * 3 = 5.5 km', '23 / 4 = 7 remainder 3', '2**5 = 34', '5 * 3 = 0 euros']) check(w.wrong(s).length === 1, 'Still found: ' + s)
+  check(/200 \+ 10% = 220, not 210/.test(w.correct('200 + 10% = 210')) && !/= 0,/.test(w.correct('1/1000 = 0.01')), 'The note itself is right')
   check(/23,511\.11, not 23,684\.53/.test(w.correct(wrong[0][0])), 'The right number is shown')
+  for (const s of ['The ticket is weak (0x17 = 23, RC4).', '| 0x50 = 80 | HTTP |', 'Key check:\n105 ^ 35 = 74', '0x69 ^ 0x23 = 0x4A', '0x10 + 1 = 17']) check(!w.wrong(s).length, 'No alarm: ' + s)
+  check(w.wrong('0x10 + 1 = 18').length === 1 && w.wrong('2^10 = 1034').length === 1 && w.wrong('5 x 17 = 23').length === 1, 'Real mistakes are still found')
   const long = '1 + '.repeat(3000) + '1 = 7'
   const at = Date.now()
   w.wrong(long + '\n' + '(('.repeat(3000) + '\n' + '1 '.repeat(8000))
