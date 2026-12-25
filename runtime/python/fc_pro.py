@@ -873,6 +873,9 @@ def action_sql_query(req: dict) -> dict:
             _note_book(notes, Path(name))
         for file in dict.fromkeys([*made.values(), *([] if re.search(r"\b(?:all_varchar|types|columns|dateformat|timestampformat)\s*:?=", sql) else named)]):
             _note_times(con, notes, file, sql)
+        if not truncated:
+            import fc_counts
+            notes.append(fc_counts.ones(sql, cols, rows))
         note = " ".join(dict.fromkeys(filter(None, notes)))
         return {"columns": cols, "rowCount": len(records), "truncated": truncated, **({"note": note} if note else {}), "rows": records}
     finally:

@@ -172,7 +172,7 @@ function fault(at, r, c, x) {
   if (!any) return { what: 'adds up only empty cells', sure: true }
   if (twice && c1 === c && c2 === c && at.label(r)) return { what: 'adds up another total as well', sure: true }
   const odd = c1 === c && c2 === c && r2 < r && r2 - r1 < 30 ? mixed(at, c, r1, r2) : ''
-  if (odd) return { what: `adds up things of different kinds (${odd}), so its result means nothing. Add only the amounts of one kind`, sure: true, right: '' }
+  if (odd) return { what: `adds up things of different kinds (${odd}), so its result means nothing. Leave such a total out, or put the rows of the source on a sheet of their own and sum their amounts there`, sure: true, right: '' }
   if (c1 === c && c2 === c && r2 < r) for (let i = r1; i <= Math.min(r2, r1 + 5000); i++) if (at.other(r, i) && number(cell(c, i))) return { what: 'adds up a row that is no part of it, such as the income in the costs', sure: true }
   if (r1 === r && r2 === r && c2 < c) for (let k = c1; k <= c2; k++) if (at.aside(c, k) && number(cell(k, r))) return { what: 'adds up a column that is no part of it, such as the income in the costs', sure: true }
   // "=SUM(B2:B7)" below the numbers of column E: the total of another column. Right beside its label it may stand for any column.

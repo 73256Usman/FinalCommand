@@ -232,6 +232,8 @@ function requestedFiles(question) {
     // "Do not write x.json" is a different matter from "do not stop to ask me" three lines above.
     const before = question.slice(Math.max(0, m.index - 200), m.index).split(/[.!?;:]\s|\n/).at(-1)
     if (/\b(?:do not|don['’]?t|dont|never|without|how (?:do|can|would|should|to))\b/i.test(before)) continue
+    // "A chart from the table saved in a.csv": below it is decided whether such a file is one to make.
+    if (/\b(?:saved|stored|exported|written)\s+(?:as|at|to|in|into|under)\s+$/i.test(m[0].slice(0, -m[1].length))) continue
     found.add(m[1])
     // "Write a.csv, b.json (the totals) and c.md": one verb, several files.
     const next = /(?:\s*\([^()\n]{0,160}\))?\s*(?:,|;|&|\band\b|\bplus\b)\s*(?:(?:and|also|a|an|the|then|as well as)\s+){0,3}[`"']?((?:[\w-]+[\\/])*[\w-]+\.(?!\d)[a-z]\w{1,4})\b[`"']?/iy
@@ -244,8 +246,8 @@ function requestedFiles(question) {
     const line = question.slice(Math.max(0, m.index - 600), m.index).split('\n').at(-1), clause = line.split(/[.!?;:]\s/).at(-1)
     if (/\b(?:do not|don['’]?t|dont|never|without|how (?:do|can|would|should|to))\b/i.test(clause)) continue
     if (m[3]) { found.add(m[3]); continue }
-    if (!/\b(?:build|draw|plot|design|prepare|write|creat|generat|produc|mak|export|render|draft|turn|convert)\w*\b/i.test(line)) continue
-    if (!/^as$/i.test(m[1]) && /\b(?:(?:the|this|that|my|our|your|existing)\s+(?:[\w-]+\s+){0,2}|(?:from|using|on)\s+an?\s+(?:[\w-]+\s+){0,2}|(?:was|were|is|are|already|had|have|has|been)\s+)$/i.test(clause)) continue
+    if (!/\b(?:build|draw|plot|design|prepare|write|creat|generat|produc|mak|export|render|draft|turn|convert|copy|copie|store|put|pack|zip|compress|merg|combin)\w*\b/i.test(line)) continue
+    if (!/^as$/i.test(m[1]) && /\b(?:(?:the|this|that|my|our|your|existing)\s+(?:[\w-]+\s+){0,2}|(?:from|using|on|with)\s+(?:(?:an?|some|all|these|those)\s+)?(?:(?!\S*\.\w)[\w-]+\s+){1,3}|(?:was|were|is|are|already|had|have|has|been)\s+)$/i.test(clause)) continue
     found.add(m[2])
   }
   return [...found].slice(0, 60)

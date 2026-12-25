@@ -267,6 +267,8 @@ def deck(name, top, rows):
     for r in range(rows): t.cell(r, 0).text = 'x'; t.rows[r].height = I(0.5)
     p.save(name)
 deck('off.pptx', 7.2, 16); deck('fits.pptx', 5, 6)
+p = Presentation(); s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_group_shape([s.shapes.add_textbox(I(1), I(1), I(2), I(1))])
+s.shapes.add_textbox(I(9), I(3), I(4), I(1)).text_frame.text = 'Between two groups'; s.shapes.add_group_shape([s.shapes.add_textbox(I(1), I(5), I(2), I(1))]); p.save('groups.pptx')
 from fpdf import FPDF
 f = FPDF(); f.add_page(); f.set_font('Helvetica', size=12); f.cell(40, 10, 'ok'); f.output('fine.pdf')`], { cwd: dir, encoding: 'utf8' })
   put('broken.pdf', '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF')
@@ -280,6 +282,8 @@ p = Presentation(); s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_tex
   const { requestedFiles } = app('harness-intel.cjs')
   check(requestedFiles('Using biz/pnl.csv, build a polished presentation saved at biz/deck.pptx. Use blue.').join() === 'biz/deck.pptx' && requestedFiles('Generate: (1) a clean publication-grade horizontal or vertical bar chart saved at mkt/roi.png; and (2) a visually polished executive campaign summary PDF saved at mkt/q4.pdf').join() === 'mkt/roi.png,mkt/q4.pdf' && requestedFiles('build report.pdf from data.csv').join() === 'report.pdf', '108: "saved at" names a file that is wanted')
   check(!requestedFiles('Open the file saved at mkt/a.csv and count the rows').length && !requestedFiles('Compare the report stored in old/b.docx with new/c.docx').length && !requestedFiles('What was saved in notes.txt yesterday?').length, '108: a file that is there already is not one to make')
+  check(!requestedFiles('Leave the spreadsheets unchanged. Build a chart from measurements saved at data/source.csv.').length && !requestedFiles('Create a summary of the report saved at old/b.docx').length && !requestedFiles('Make a list of what was written to log.txt').length && requestedFiles('Make a chart of revenue by region saved at r.png').join() === 'r.png', '108: a source that was saved somewhere is not a result')
+  check(/slide 1: TextBox/.test(wrong('groups.pptx')), '122: a text between two groups is looked at too', wrong('groups.pptx'))
   check(/broken PDF/.test(wrong('broken.pdf')) && !wrong('fine.pdf'), '122: a PDF that no program can open is found', [wrong('broken.pdf'), wrong('fine.pdf')])
   // 122: a chart that nobody can read says so to the model, which cannot see it.
   const drawn = (code) => { const f = put('chart.py', 'import matplotlib.pyplot as plt\nimport numpy as np\n' + code); return spawnSync(python, [f], { cwd: dir, encoding: 'utf8', env: { ...process.env, FC_SHOW_VALUES: '1', MPLBACKEND: 'Agg' } }).stderr }
@@ -300,6 +304,22 @@ book('kpi.xlsx', [['Metric', 'Value'], ['Unapproved Count', 2], ['Total Value (U
 book('rent.xlsx', [['Item', 'Cost'], ['Rent', 900], ['Food', 350], ['ID cards', 80], ['Total', '=SUM(B2:B4)']])
 book('tx.xlsx', [['Tx ID', 'Amount'], [88, 47850], [102, 2296], ['Total', '=SUM(B2:B3)']])`], { cwd: dir })
   check(/things of different kinds \("Outlier Transaction ID" and "Unapproved Count"\)/.test(wrong('kpi.xlsx')) && !wrong('rent.xlsx') && !wrong('tx.xlsx'), '103: a sum over an ID and an amount is found', [wrong('kpi.xlsx'), wrong('rent.xlsx'), wrong('tx.xlsx')])
+  // 103: a query that counts each row alone. The first line is not the whole.
+  put('q.py', `import sqlite3, pandas as pd
+c = sqlite3.connect(':memory:'); c.execute('create table t (tx_id integer primary key, acc text, usd real, ok int)')
+c.executemany('insert into t values (?,?,?,?)', [(88, 'A', 47850.0, 0), (102, 'A', 2296.0, 0), (3, 'B', 5.0, 1), (4, 'B', 6.0, 1)])
+print(pd.read_sql_query('SELECT COUNT(*) AS n, SUM(usd) AS total, tx_id FROM t WHERE ok = 0 GROUP BY tx_id', c))`)
+  put('q2.py', `import sqlite3, pandas as pd
+c = sqlite3.connect(':memory:'); c.execute('create table t (id integer, acc text)'); c.executemany('insert into t values (?,?)', [(1, 'A'), (2, 'A'), (3, 'B')])
+print(pd.read_sql_query('SELECT acc, COUNT(*) AS n FROM t GROUP BY acc', c)); print(pd.read_sql('SELECT COUNT(*) AS n FROM t', c))`)
+  const asked103 = (f) => spawnSync(python, [path.join(dir, f)], { cwd: dir, encoding: 'utf8', env: { ...process.env, FC_SHOW_VALUES: '1' } }).stderr
+  check(/count is 1 in every line\. All 2 lines together are 2, and total is 50146/.test(asked103('q.py')) && !/GROUP BY/.test(asked103('q2.py')), '103: a count of 1 in every line is explained', [asked103('q.py'), asked103('q2.py')])
+  // A correction of the last script, with the names that the edit tool uses.
+  const script = 'import csv\nprs = PR()\nfor i in range(3):\n    print(i)\n', ranBefore = [{ role: 'assistant', content: '', tool_calls: [{ id: 'r1', function: { name: 'run_python', arguments: JSON.stringify({ code: script }) } }] }]
+  const corrected = (args) => { const c = { id: 'r2', function: { name: 'run_python', arguments: JSON.stringify(args) } }; app('script-change.cjs').expand(c, ranBefore, new Map()); return JSON.parse(c.function.arguments).code }
+  const right = script.replace('PR()', 'Presentation()')
+  check([{ change: [{ old: 'prs = PR()', new: 'prs = Presentation()' }] }, { change: [{ old_string: 'prs = PR()', new_string: 'prs = Presentation()' }] }, { change: { find: 'PR()', replace: 'Presentation()' } }, { old_string: 'prs = PR()', new_string: 'prs = Presentation()' }, { change: [{ line: 2, new: 'prs = Presentation()' }] }].every((a) => corrected(a) === right), 'a correction counts with every usual name', corrected({ old_string: 'prs = PR()', new_string: 'prs = Presentation()' }))
+  check(corrected({ change: [{ line: 4, new: 'print(i + 1)' }] }) === script.replace('print(i)', 'print(i + 1)') && /it only holds new/.test(corrected({ change: [{ new: 'x' }] })), 'a line given by its number keeps its place, and a missing text is named')
   // 82: a part of a file that stays as it is does not lock the file that is to be changed.
   for (const f of ['roadmap.pptx', 'prices.csv', 'main.py']) put(f, 'x')
   const locked = (ask) => app('protected.cjs').guarded([user(ask)], dir, turn()).map((x) => path.basename(x.path)).join()

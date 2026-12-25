@@ -230,7 +230,9 @@ function offSlide(file) {
   const [w, h] = [Number(size[1]), Number(size[2])], out = [], number = (n) => Number(/(\d+)\.xml$/.exec(n)[1])
   for (const n of z.names.filter((x) => /^ppt\/slides\/slide\d+\.xml$/.test(x)).sort((a, b) => number(a) - number(b))) {
     // Parts of a group count from the corner of the group and not of the slide.
-    const parts = z.read(n).replace(/<p:grpSp>[\s\S]*<\/p:grpSp>/g, '').match(/<p:(sp|graphicFrame)>[\s\S]*?<\/p:\1>/g) || []
+    let slide = z.read(n)
+    for (let old = ''; old !== slide; ) slide = (old = slide).replace(/<p:grpSp>(?:(?!<p:grpSp>)[\s\S])*?<\/p:grpSp>/g, '')
+    const parts = slide.match(/<p:(sp|graphicFrame)>[\s\S]*?<\/p:\1>/g) || []
     const wide = parts.filter((x) => {
       const at = /<a:off x="(-?\d+)" y="(-?\d+)"\s*\/>\s*<a:ext cx="(\d+)" cy="(\d+)"/.exec(x)
       if (!at || !/<a:t>[^<]*\S/.test(x) || /<[ap]:xfrm\b[^>]*\brot=/.test(x)) return false

@@ -50,13 +50,18 @@ function near(code, old) {
   })
   return best[0] > 0.5 ? ` The closest is ${best[1]}` : ''
 }
+// The edit tool calls the two texts old_string and new_string, and small models mix the names up.
+const WAS = ['old', 'old_string', 'old_text', 'old_code', 'old_line', 'from', 'find', 'search', 'before', 'original'], NOW = ['new', 'new_string', 'new_text', 'new_code', 'new_line', 'to', 'replace', 'replacement', 'with', 'after']
+const pick = (c, names) => { const k = names.find((n) => typeof c?.[n] === 'string'); return k ? c[k].replace(/\r\n?/g, '\n') : '' }
 // All changes are made or none, so a script is never half corrected.
 function apply(code, changes) {
   let out = code
   for (const [i, c] of changes.entries()) {
-    const old = String(c?.old ?? '').replace(/\r\n?/g, '\n'), now = String(c?.new ?? '').replace(/\r\n?/g, '\n'), which = changes.length > 1 ? `Change ${i + 1}` : 'The change'
-    if (!old.trim()) return { problem: `${which} has no old text. Give the line as it stands in the script now.` }
-    const at = places(out, old)
+    // An error names the line, so some models give its number instead of its text.
+    const row = Number(c?.line ?? c?.line_number), now = pick(c, NOW), which = changes.length > 1 ? `Change ${i + 1}` : 'The change', lines = out.split('\n')
+    const numbered = !pick(c, WAS) && now && row > 0 && lines.length === code.split('\n').length ? lines[row - 1] || '' : '', old = pick(c, WAS) || numbered
+    if (!old.trim()) return { problem: `${which} has no old text${c && typeof c === 'object' ? ` (it only holds ${Object.keys(c).slice(0, 5).join(', ') || 'nothing'})` : ''}. Send change: [{"old": "the line as it stands in the script now", "new": "the corrected line"}].` }
+    const start = numbered && lines.slice(0, row - 1).reduce((n, l) => n + l.length + 1, 0), at = numbered ? [[start, start + old.length, /^\s*/.exec(old)[0]]] : places(out, old)
     if (!at.length) return { problem: `${which}: this text does not stand in the last script: ${old.trim().slice(0, 160)}.${near(out, old)}` }
     if (at.length > 1) return { problem: `${which}: this text stands ${at.length} times in the script. Give the line before it too: ${old.trim().slice(0, 160)}` }
     let [from, to, indent] = at[0]
@@ -81,6 +86,7 @@ const stub = (why) => `${STUB}\nimport sys\nsys.exit(${JSON.stringify(why + ' No
 function expand(call, messages, small) {
   if (call?.function?.name !== NAME) return
   const args = parse(call.function.arguments)
+  if (!Object.hasOwn(args, 'change') && !source(args) && !(args.file || args.path || args.file_path) && pick(args, WAS) && pick(args, NOW)) args.change = { old: pick(args, WAS), new: pick(args, NOW) }
   if (!Object.hasOwn(args, 'change')) {
     const no = source(args) && refuse(source(args), messages)
     if (!no) return
