@@ -79,6 +79,8 @@ async function run(folder) {
     'write the correct version into both files',
     'I have two drafts, update both to the correct version',
     'I have two folders, move both folders into the right project',
+    'I have two drafts, add the correct version to both',
+    'I have two reports, add the correct report header to each',
   ])
     check(!t.ambiguity(q), 'An order about all of several files just runs · ' + q)
   for (const q of [
@@ -94,6 +96,13 @@ async function run(folder) {
     'I have two reports, send both files and put the right file on top',
     'fix both reports so they use the correct version, then send the right report to Bob',
     'I have two folders here; move both files into the right one',
+    // The right version, copy or draft of several files is one of them, and so is the right report that other things go into.
+    'I have two reports. Update the correct version.',
+    'there are two files, delete the right copy',
+    'I have two reports here, send the right draft to Bob',
+    'There are two reports. Add those notes to the right report.',
+    'there are two spreadsheets, put all the notes in the correct spreadsheet',
+    'there are two reports, append both files to the right report',
   ])
     check(t.ambiguity(q), 'Ask when one of several is still open · ' + q)
   const phrase = 'i put two reports here. please update the correct one'

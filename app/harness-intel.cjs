@@ -179,24 +179,19 @@ function quoted(question, assistantText, messages = []) {
     return rows.length > 0 && rows.filter((r) => known.includes(r)).length >= rows.length / 2
   })
 }
-// A script or a packed text in what the chat read or the person pasted: the script of an answer may come from there, also decoded,
-// with other names or in another language. The read tool and grep put the number of the line in front.
-const SCRIPTED = new RegExp([
-  '```',
-  String.raw`^(?:[ \t]*(?:Line )?\d+:)?[ \t]*(?:from [\w.]+ import\b|import [\w.]+[ \t]*(?:$|[;,]|as[ \t])|def \w+[ \t]*\(|class \w+[^\n]*:[ \t]*$|#!|function\b[^\n]*\(|(?:var|let|const) \w+[ \t]*=|Sub \w+|Dim \w+|@echo\b|\$[A-Za-z_]\w*[ \t]*=|<script\b|<\?php)`,
-  String.raw`\b(?:exec|eval|compile|system|popen|atob|unescape|fromCharCode|b64decode|FromBase64String|CreateObject|ActiveXObject|ShellExecute|DownloadString|DownloadFile|__import__|getattr)\(`,
-  String.raw`\b(?:powershell|pwsh|cmd(?:\.exe)? \/[ck]|[wc]script|mshta|rundll32|regsvr32|certutil|bitsadmin|Invoke-\w+|IEX|subprocess)\b|\b(?:curl|wget)\b[^\n|]*\|[ \t]*(?:ba|z)?sh\b`,
-  String.raw`[A-Za-z0-9+\/]{60,}`,
-].join('|'), 'im')
-// The app starts a shown script by itself only when it is surely a calculation of the model: nothing of that kind is in the chat, and the
-// script reads a file that the request or a step of the chat names, or nothing was read at all. Otherwise the model is asked and may leave it.
-function ownScript(question, assistantText, messages = []) {
-  const from = messages.filter((m) => m.role === 'tool' || (m.role === 'user' && !/^\s*<system-reminder>/i.test(said(m))))
-  if (SCRIPTED.test(from.map(said).join('\n'))) return false
-  if (!from.some((m) => m.role === 'tool')) return true
-  const named = [question, ...messages.flatMap((m) => (m.tool_calls || []).map((c) => c.function?.arguments || ''))].join('\n').toLowerCase().match(/[\w()-]+\.[a-z]\w{1,5}\b/g) || []
-  const script = shownScript(assistantText).replace(/(?:^|\s)#.*$/gm, '').toLowerCase()
-  return named.some((n) => script.includes(n))
+// The app starts a shown script by itself only in a chat that holds nothing from outside: no step has run, no picture came, and the person
+// wrote nothing but short requests in plain words that ask for a calculation. A file that was read or a text that was pasted can hold a
+// script in any form, packed or in another language, and nobody can tell that from a table. Then the model is asked and may leave it.
+const PACKED = /\w\(|[A-Za-z0-9+\/=]{24,}|(?:\b(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9+\/=]{4,}[\s,]+){3}/
+const PLAIN = (s) => s.length <= 400 && s.split('\n').length <= 3 && /^[\p{L}\p{N}\s.,:?!%+\-*\/=^()[\]'"’“”€$£°_]*$/u.test(s) && !PACKED.test(s)
+const WORKED = /\b(?:calculate|compute|solve|derive|simulate|sum|add up|count|average|mean|npv|irr|integral|ode|differential|frequency|entropy)\b/i
+function ownScript(question, answer, messages = []) {
+  // A calculation works with the numbers of the request. A script that holds none of them was made from something else.
+  const script = shownScript(answer), numbers = (String(question).match(/\d[\d.,]*\d/g) || []).map((n) => n.replace(/[.,](?=\d{3}(?!\d))/g, '').replace(',', '.'))
+  if (!WORKED.test(String(question)) || messages.some((m) => m.role === 'tool' || (Array.isArray(m.content) && m.content.some((p) => p?.type && p.type !== 'text')))) return false
+  // A short note of the app in one piece is no text from outside. A longer one can carry the words of a picture or of a file.
+  const plain = (t) => { const note = /^\s*<system-reminder>([\s\S]*)<\/system-reminder>\s*$/i.exec(t); return note ? note[1].length <= 600 && note[1].trim().split('\n').length <= 2 && !PACKED.test(note[1]) : PLAIN(t) }
+  return messages.filter((m) => m.role === 'user').map(said).every(plain) && numbers.every((n) => script.includes(n))
 }
 // Detect when a model emits an unexecuted runnable Python code block instead of calling run_python
 // on a prompt that explicitly asks for computation, solving, analysis, or verification.
