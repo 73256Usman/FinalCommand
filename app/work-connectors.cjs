@@ -290,7 +290,7 @@ function register(ctx, defineTool) {
           root: wd,
           chat: require('./file-access.cjs').chatOf(exec, ctx),
           quiet: require('./harmless.cjs').writing.has(exec) ? 'write' : require('./harmless.cjs').silent.has(exec),
-          protect: require('./protected.cjs').load(exec.agent?.session?.id),
+          protect: require('./protected.cjs').all(exec.agent?.session?.id),
         }
         return localTools.runPython(norm, exec.signal)
       },

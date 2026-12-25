@@ -352,6 +352,11 @@ def _keep_files():
             path = os.path.abspath(os.fsdecode(name))
             low = os.path.normcase(path)
             for top, x in guarded:
+                if x.get("own"):
+                    # Python opens a database for writing, also when a script only reads it.
+                    if low.startswith(top + os.sep) and not (event == "sqlite3.connect" and os.path.lexists(path)):
+                        raise PermissionError(errno.EACCES, x["own"])
+                    continue
                 # "Leave the tests as they are": files of one kind, wherever they lie. Copying the originals is fine.
                 if x.get("kind") and (os.path.basename(low) not in x["names"] or copying()):
                     continue

@@ -153,7 +153,35 @@ async function recordings() {
   for (const [s, want] of [['ValueError: bad value 12 in C:\\Users\\Ana\\new\\x.csv', 'ValueError: bad value 12 in C:\\Users\\Ana\\new\\x.csv'], ["KeyError: 'Müller'", "KeyError: 'Müller'"], ["UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte", "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"], ["ValueError: unknown format code '\\x07'", "ValueError: unknown format code '\\x07'"]]) check(reason(stop(s)) === want, '97: a real error keeps its words: ' + s, reason(stop(s)))
 }
 
-start().then(async () => { for (const part of [kept, recordings]) await part() }).then(() => {
+async function store() {
+  // 146: a script writes beside the upload that it reads.
+  const { runPython } = app('local-tools.cjs'), guard = app('protected.cjs'), sql = upload('orders.csv', Buffer.from('tier,usd\nGrowth,5\n'))
+  const py = (code, more) => runPython({ code: `import os, shutil, sqlite3\nsrc = ${JSON.stringify(sql.file)}\nout = os.path.join(os.path.dirname(src), 'chart.png')\n` + code, root: dir, cwd: dir, chat: 'chat1', protect: guard.all?.('chat1') || [], ...more }), beside = () => fs.readdirSync(path.dirname(sql.file)).join()
+  for (const code of ["open(out, 'wb').write(b'x')", 'import matplotlib\nmatplotlib.use("Agg")\nimport matplotlib.pyplot as plt\nplt.bar([1], [2])\nplt.savefig(out)', 'shutil.copy(src, out)', 'shutil.move(src, "orders.csv")', 'os.remove(src)', "open(src, 'a').write('x')", "sqlite3.connect(out).execute('create table t (a)')"]) {
+    const r = await py(code)
+    check(r.exitCode === 1 && /Save results in the project folder, by their name alone/.test(r.stderr) && beside() === 'orders.csv' && fs.readFileSync(sql.file, 'utf8') === 'tier,usd\nGrowth,5\n', '146: nothing lands there or changes there: ' + code.split('\n').at(-1), [r.stderr.slice(-300), beside()])
+  }
+  const db = upload('telemetry.sqlite', (() => { const d = new (require('node:sqlite').DatabaseSync)(path.join(temp, 't.sqlite')); d.exec('create table a (n int); insert into a values (7)'); d.close(); return fs.readFileSync(path.join(temp, 't.sqlite')) })())
+  const fine = await py(`print(open(src).read(), sqlite3.connect(${JSON.stringify(db.file)}).execute('select n from a').fetchall())\nshutil.copy(src, 'copy.csv')\nopen('chart.png', 'wb').write(b'x')`)
+  check(fine.exitCode === 0 && /Growth,5/.test(fine.stdout) && /\(7,\)/.test(fine.stdout) && fs.existsSync(path.join(dir, 'chart.png')) && fs.existsSync(path.join(dir, 'copy.csv')), '146: reading, copying out and saving in the project go on', fine)
+  // The same for every other tool.
+  const no = (name, input) => guard.refuse(name, input, guard.all?.('chat1') || [], dir), up = path.join(path.dirname(sql.file), 'x.md')
+  for (const [name, input] of [['write', { file_path: up }], ['edit', { file_path: sql.file }], ['pwsh', { command: `Move-Item "${sql.file}" .` }], ['pwsh', { command: `Get-Date > "${up}"` }], ['doc_analytics', { action: 'convert_doc', file: sql.file, outputPath: up }]]) check(/nobody finds a result/.test(no(name, input)), '146: ' + name + ' ' + JSON.stringify(input).slice(0, 40), no(name, input))
+  for (const [name, input] of [['write', { file_path: 'x.md' }], ['pwsh', { command: `Copy-Item "${sql.file}" .` }], ['pwsh', { command: `Get-Content "${sql.file}" | Set-Content copy.csv` }], ['read', { file_path: sql.file }], ['doc_analytics', { action: 'convert_doc', file: sql.file, outputPath: 'x.pdf' }]]) check(!no(name, input), '146: allowed as before: ' + name, no(name, input))
+  const gate = app('file-access.cjs').gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'write', arguments: { file_path: up, content: 'x' }, agent: { session: { id: 'chat1', header: { cwd: dir, createdAt: Date.now() } } } }, { kind: 'allow' })
+  check(gate.kind === 'deny' && /project folder/.test(gate.reason), '146: also with full access', gate)
+  // A download without the name of the Windows account. The tools and a click on it in the answer still find the file.
+  const { Browser } = app('browser.cjs'), at = path.join(os.homedir(), 'Downloads', 'q4_invoice.csv')
+  const loaded = async (to) => Browser.prototype.downloaded.call({ files: { 0: { done: Promise.resolve({ state: 'done', to, name: path.basename(to), size: 1234 }) } } }, 0)
+  const said = await loaded(at)
+  check(/^Downloaded ~\\Downloads\\q4_invoice\.csv \(1,234 bytes\)\. It was not opened\./.test(said) && !said.toLowerCase().includes(os.homedir().toLowerCase()), '146: the download', said)
+  check((await loaded('D:\\Files\\a.csv')).startsWith('Downloaded D:\\Files\\a.csv (') && (await loaded(os.homedir() + 'x\\a.csv')).includes(os.homedir() + 'x\\a.csv'), '146: another place is named as it is')
+  check(app('places.cjs').fix({ file_path: '~\\Downloads\\q4_invoice.csv' }, { Home: os.homedir(), Downloads: path.dirname(at) }).file_path === at, '146: the file tools open it')
+  const near = path.relative(os.homedir(), path.join(dir, 'chart.png'))
+  if (!near.startsWith('..') && !path.isAbsolute(near)) check(app('file-names.cjs').find(dir, ['~\\' + near, 'chart.png'])['~\\' + near] === path.join(dir, 'chart.png'), '146: a click on it opens it')
+}
+
+start().then(async () => { for (const part of [kept, recordings, store]) await part() }).then(() => {
   assert.equal(failed.length, 0, failed.length + ' of ' + count + ' failed:\n' + failed.join('\n'))
   console.log(count + ' checks of memory, recordings, uploads, endless replies and the search list passed.')
 }).catch((e) => { console.error(e.message || e); process.exitCode = 1 }).finally(() => {

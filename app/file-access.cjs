@@ -199,7 +199,7 @@ function gate(ctx, exec, base) {
   // With full access the person has said yes to the steps of the request once and for all.
   if (full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${NEEDLESS}. The person gave full access. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
   if (!full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${OWN_QUESTION} before anything ${access === 'auto' ? 'risky happens' : 'is changed, deleted or sent'}. So this question was not shown, and nobody has said no. Do not ask it again. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
-  const guard = require('./protected.cjs'), stop = guard.refuse(exec.name, exec.arguments, guard.load(exec.agent.session?.id), folderOf(exec))
+  const guard = require('./protected.cjs'), stop = guard.refuse(exec.name, exec.arguments, guard.all(exec.agent.session?.id), folderOf(exec))
   if (stop) return { kind: 'deny', reason: stop }
   if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })
   if (full || !needsReview(exec)) return base

@@ -14,6 +14,8 @@ const MONEY = /\b(?:pay|buy|purchase|place (?:your )?order|order now|complete (?
 // This PC, a device of the home network by its number, or one word with a port such as nas:5000.
 const NEAR = /^(?:(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?|(?!tel:|sms:)[a-z][\w-]*:(?:80|443|\d{4,5}))(?:[/?#]|$)/i
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
+// A file of the person without the name of their Windows account. The file tools and PowerShell know "~" as well.
+const atHome = (file, home = require('node:os').homedir()) => (file.toLowerCase().startsWith(home.toLowerCase() + path.sep) ? '~' + file.slice(home.length) : file)
 
 function address(raw) {
   let s = String(raw || '').trim()
@@ -925,8 +927,8 @@ class Browser {
   async downloaded(from) {
     const f = this.files[from]
     const r = await Promise.race([f.done, new Promise((x) => setTimeout(x, 200000, null))])
-    if (!r) return `${f.name} is still downloading to ${f.to}. ${Math.round(f.part * 100)}% done.`
-    return r.state === 'done' ? `Downloaded ${r.to} (${r.size.toLocaleString('en-US')} bytes). It was not opened.` : `The download of ${r.name} was stopped. No file was saved.`
+    if (!r) return `${f.name} is still downloading to ${atHome(f.to)}. ${Math.round(f.part * 100)}% done.`
+    return r.state === 'done' ? `Downloaded ${atHome(r.to)} (${r.size.toLocaleString('en-US')} bytes). It was not opened.${/^~/.test(atHome(r.to)) ? ' In a Python script "~" is Path.home().' : ''}` : `The download of ${r.name} was stopped. No file was saved.`
   }
 }
 // The chat page asks its own server only. A picture address in an answer would carry what the model has read to
@@ -938,4 +940,4 @@ function ownOnly(session, origin) {
     done({ cancel: /^(?:https?|wss?):/i.test(d.url) && other })
   })
 }
-module.exports = { Browser, answered, address, typed, FINAL, MONEY, ownOnly }
+module.exports = { Browser, atHome, answered, address, typed, FINAL, MONEY, ownOnly }
