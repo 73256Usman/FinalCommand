@@ -63,6 +63,12 @@ check(after('What is in C:\\Data\\till.csv').length < 6 && !after('What is in C:
 const opened1 = step('1', 'read', { file_path: 'config.json' }, 'dark: false')
 check(can(after('open config.json and turn on dark mode', opened1), 'edit', 'run_python'), 'The second half of a request keeps its tools')
 check(!after('show me config.json', opened1).length, 'A file that was only to be shown needs no more tools')
+// The same with the full address of the file, after it was read.
+const opened2 = (f) => step('1', 'read', { file_path: f }, 'a,b\n1,2')
+for (const q of ['what is the average of the prices in C:\\Data\\till.csv', 'add up the prices in C:\\Data\\till.csv', 'read C:\\Users\\Jörg Müller\\My Files\\till.csv and work out the average']) check(can(after(q, opened2(/C:\S.*?csv/.exec(q)[0])), 'run_python'), 'What has to be worked out keeps Python after the file was read: ' + q)
+for (const q of ['turn on dark mode in C:\\Data\\config.json', 'open C:\\Data\\config.json and turn on dark mode']) check(can(after(q, opened2('C:\\Data\\config.json')), 'edit', 'run_python'), 'A change keeps its tools after the file was read: ' + q)
+check(!after('show me C:\\Data\\config.json', opened2('C:\\Data\\config.json')).length && !after('What is in C:\\Data\\till.csv', opened2('C:\\Data\\till.csv')).length, 'A file with a full address that was only to be shown needs no more tools')
+check(!after('show me C:\\Data\\Sales and Marketing\\till.csv', opened2('C:\\Data\\Sales and Marketing\\till.csv')).length, 'An "and" inside the address is no second part of the request')
 const listing = (asked, more = []) => {
   const turn = { integrationIntent: { text: asked, select: '' }, discovered: true }
   const body = { tools: catalog(), messages: [{ role: 'system', content: 's' }, { role: 'user', content: asked }, ...step('1', 'glob', { pattern: '*' }, 'a.txt\nb.txt'), ...more] }
