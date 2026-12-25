@@ -193,7 +193,7 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
       'subagent', 'subagent_fork',
       'cua_run_code', 'cua_get_api_reference', 'cua_reset', 'apply_patch',
       'create_goal', 'update_goal', 'get_goal', 'workflow', 'cordis_inspect',
-      'present', 'plugin_manager', 'skill', 'list_mcp_resources', 'read_mcp_resource',
+      'present', 'plugin_manager', 'skill', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource',
     ])
     body.tools = body.tools.filter((t) => {
       const n = t.function?.name || ''

@@ -106,9 +106,26 @@ function repeating() {
   check(stuck([ask, ...run3], again) === true && stuck([ask, ...run3.slice(0, 4)], again) === false, '140: scripts are counted as before')
 }
 
+// The tools that a request is shown, as the app sends them.
+const named = ['read', 'write', 'run_python', 'glob', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'mcp__lab__utc', 'mcp__files__search', 'research_web', 'doc_analytics', 'git_ops', 'more_tools', ...app('pro-intent.cjs').names]
+function offered(ask, { ctx = 65536, calls = [], turn = {} } = {}) {
+  const body = { messages: [{ role: 'system', content: 'rules' }, user(ask), ...calls], tools: named.map((name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: {} } } })) }
+  app('routing.cjs').route(body, 'work', '', Object.assign(turn, { ids: new Set(), counts: new Map(), at: Date.now() }), ctx)
+  return { names: body.tools.map((t) => t.function.name), body, turn }
+}
+// 154: a tool that lists what no other tool here can read.
+function listing() {
+  const ask = 'triage the phishing email, capture.pcap, and offline update_helper.exe in soc_case_3/ (never run the exe) and export all verified indicators as a STIX 2.1 JSON bundle'
+  for (const a of [ask, 'which mcp resource templates are there', 'count the lines in a.jsonl']) for (const ctx of [65536, 8192]) { const { names, body } = offered(a, { ctx }); check(!names.some((n) => /mcp_resource/.test(n)) && !JSON.stringify(body.tools).includes('mcp_resource'), '154: not offered at ' + ctx + ' for "' + a.slice(0, 30) + '"', names) }
+  const { names } = offered(ask)
+  check(['read', 'glob', 'mcp__lab__utc', 'mcp__files__search', 'doc_analytics'].every((n) => names.includes(n)), '154: everything else stays, also tools of connected services', names)
+  check(!JSON.stringify(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'app', 'opening.json'), 'utf8'))).includes('mcp_resource'), '154: nor in the start that is shipped')
+}
+
 async function run() {
   await forcing()
   repeating()
+  listing()
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   for (const f of failed) console.log('FAILED ' + f)
   if (failed.length) process.exitCode = 1
