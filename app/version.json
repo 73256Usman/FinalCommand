@@ -1,10 +1,10 @@
 {
-  "version": "0.9.4",
+  "version": "0.9.5",
   "notes": [
-    "Word, Excel and PowerPoint files are now edited in place. Formulas, charts and the look stay as they were.",
-    "Search now finds what was said in your chats.",
-    "Stop, start and live preview of your own apps work on the app you mean.",
-    "New Python functions are tried out once, and results in an answer are compared with what really came out.",
-    "Fewer needless questions, repeated steps and false warnings."
+    "A new look: themes, a calmer light, all settings in one window and a search in Tools.",
+    "Auto, a new mode between Ask and Full access. It runs what can be taken back and asks for the rest.",
+    "Security alerts are checked against your exported records, and an open case is called open.",
+    "Many security repairs. A payment now always needs your yes, also in Full access.",
+    "Many of the problems that you reported are repaired. Thank you, and thanks to Tarun."
   ]
 }
