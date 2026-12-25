@@ -149,6 +149,9 @@ test('A request to change something is not done by looking', async () => {
     return n
   }
   for (const x of ['make a short summary of the menu on https://a.example', 'make me a list of all phones on https://a.example', 'make a table of my orders on https://a.example/list', 'order of the talks on https://a.example', 'post office hours on https://a.example please', 'put the prices from https://a.example in a table', 'save the talks on https://a.example to a csv', 'follow this link https://a.example and tell me what it says', 'send me the prices on https://a.example', 'make a pdf of https://a.example', 'add up the prices on https://a.example', 'order the talks on https://a.example by time']) assert.equal(await told(x), 0, x)
+  // The first word can be a noun: a book list, a request form and a change log are things to read.
+  for (const x of ['book list on', 'request form on', 'change log of', 'set of rules on', 'hold times on', 'order status on', 'update notes on', 'post count on', 'send limits on', 'stop times on', 'please book list on']) assert.equal(await told(x + ' https://a.example'), 0, x)
+  for (const x of ['book table on', 'change password on', 'post comment on', 'send message on', 'book a table on', 'set my status to away on', 'cancel order on']) assert.equal(await told(x + ' https://a.example'), 1, x)
   for (const x of ['cancel my booking on https://a.example/lists', 'change my opening hours on https://a.example', 'add this to my wish list on https://a.example', 'make a table reservation on https://a.example', 'change the price of my lamp on https://a.example to 40', 'order two lamps on https://a.example']) assert.equal(await told(x), 1, x)
   for (const x of ['when is the next bus', 'how do i cancel this', 'which plan is cheapest', 'who changed it']) assert(!ORDER.test(x), x)
   assert(uses0([call('open'), call('read')])); assert(!uses0([call('open'), call('click')])); assert(!uses0([]))
