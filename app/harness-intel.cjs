@@ -272,7 +272,7 @@ function requestedFolders(question) {
   }
   return [...found].slice(0, 20)
 }
-const CALCULATES = /\b(?:(?:the|a|and) mean\b(?! (?:of|for) (?:this|that|it|me)\b)|mean (?:value|time|of)|averages?|sums?|totals?|median|percent(?:age)?s?|standard deviation|variance|count|how many|statistics|forecast|growth|correlation|per (?:group|month|region|category)|sort(?:ed|s)?|duplicates?|twice|dedup\w*|reconcile|compare|match(?:es|ing)?|missing (?:in|from)|join|weights?|calculate|convert)\b/i
+const CALCULATES = /\b(?:(?:the|a|and) mean\b(?! (?:of|for) (?:this|that|it|me)\b)|mean (?:value|time|of)|averages?|sums?|totals?|median|percent(?:age)?s?|standard deviation|variance|count|how many|statistics|forecast|growth|correlation|per (?:group|month|region|category)|sort(?:ed|s)?|duplicates?|twice|dedup\w*|reconcile|compare|match(?:es|ing)?|missing (?:in|from)|join|weights?|calculate|convert|npv|irr|net present value|internal rate of return|(?:it|ledger|journal|books?|accounts?|entries|debits?|credits?|csv) balances?|(?:un)?balanced|imbalances?)\b/i
 // Asked about many pasted lines, in the languages people use most here.
 const SEEKS = /(?<!\p{L})(?:how (?:often|much|long)|(?<!\bat )most(?! (?:of|important|natural|likely)\b)|(?<!\bat )least|highest|lowest|largest|biggest|smallest|earliest|latest|unique|distinct|top \d+|wie (?:viele?|oft|lange)|anzahl|summe|durchschnitt|meisten|häufigsten?|cu[aá]nt[oa]s?|suma|promedio|combien|somme|moyenne|quant[ie]|somma)(?!\p{L})/iu
 // "What does the latest line mean?", "Is this the latest version?", "What is the highest risk here?": pasted lines that are to be explained or

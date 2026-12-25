@@ -41,6 +41,7 @@ const ASKED = {
   memory_save: /\b(?:remember(?! to)|memori[sz]e)\b|(?<!\p{L})merke? dir\b/iu,
   workspace_undo: /\b(?:undo|revert|roll ?back|restore|(?:take|put|bring) (?:\w+ ){1,3}back)\b|(?<!\p{L})rückgängig/iu,
   compose_email: /\b(?:e-?mail|mail|write to)\b/i,
+  engagement_findings: { test: (ask) => require('./work-connectors.cjs').keeps(ask) },
 }
 // "What did the last commit change" and "which ports are open" are questions. Only the other parts of a request are orders.
 const told = (ask) => ask.split(/[.!?;,\n]+|\b(?:and|then|und|dann)\b/i).filter((s) => !/^\W*(?:what|which|who|whose|when|where|why|how|is|are|was|were|do|does|did|has|have|was|welche\w*|wer|wann|wo|warum|wie|ist|sind|hat)(?!\p{L})/iu.test(s)).join('. ')
@@ -61,7 +62,7 @@ function can(name, ask, home) {
   if (/^web_(?:browser|fetch)$/.test(name)) return open
   if (name === 'git_ops') return [...PARTS[name], ...orders(ask)]
   if (/^(?:write|edit|run_python|doc_analytics)$/.test(name) && makes(ask)) return true
-  return ASKED[name]?.test(/^(?:net_recon|sec_lab)$/.test(name) ? ask : told(ask)) || PARTS[name] || false
+  return ASKED[name]?.test(/^(?:net_recon|sec_lab|engagement_findings)$/.test(name) ? ask : told(ask)) || PARTS[name] || false
 }
 // Whether this very call may run. An address, a computer or a page has to stand in the request itself.
 function fine(name, a, { ask, folder, home } = {}) {
@@ -172,4 +173,4 @@ async function insist(engine, request, signal, { prefer, max = 1200, ...given } 
     usage: { prompt_tokens: read, completion_tokens: spent, total_tokens: read + spent, prompt_tokens_details: { cached_tokens: Number.isFinite(seen.kept) ? seen.kept : 0 } },
   }
 }
-module.exports = { insist, again, simple, fine, can, PATIENCE }
+module.exports = { insist, again, simple, fine, can, plain, PATIENCE }

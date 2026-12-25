@@ -727,6 +727,9 @@ function register(ctx, defineTool) {
     })
   }
 }
+// "Record these as findings in our case notes": a table in the answer looks like a record and is none. "Save the findings to report.md" wants a file.
+const KEEPS = /\b(?:record|log|save|add|store|enter|register|put|note)\b[^.!?\n]{0,120}?\b(?:as (?:(?:an?|new|open|structured|separate|critical|high|medium|low|security|audit) ){0,3}findings?\b|(?:in|to|into) (?:(?:my|our|the|this) )?(?:case ?(?:notes?|book)|findings (?:ledger|journal|list|log)|engagement)\b)(?!\.\w)/i
+const keeps = (text) => KEEPS.test(require('./required-call.cjs').plain(text)) && !/\bhow (?:do|can|to|would|should)\b/i.test(text) && !require('./harness-intel.cjs').requestedFiles(text).length
 const named = [
   ...Object.keys(require('./quantitative.cjs').descriptions),
   ...require('./research.cjs').names,
@@ -1018,6 +1021,11 @@ function route(body, turn, text, calls) {
       body.messages.push({
         role: 'user',
         content: '<system-reminder>The ' + helper + ' tool can do this directly for the input named above.</system-reminder>',
+      })
+    else if (!calls.length && keeps(i.text) && body.tools.some((t) => t.function?.name === 'engagement_findings'))
+      body.messages.push({
+        role: 'user',
+        content: '<system-reminder>Findings are kept only by engagement_findings. Call it with action "add" for each one, with title, severity and description, then with action "list", and answer from that list. Nothing is recorded by writing a table.</system-reminder>',
       })
     return
   }
@@ -1325,7 +1333,7 @@ function route(body, turn, text, calls) {
     body.tools = body.tools.filter((t) => alwaysKeep.has(t.function?.name) || !names.includes(t.function?.name))
   }
 }
-module.exports = { register, intent, route, names, stopped }
+module.exports = { register, intent, route, names, stopped, keeps }
 
 function observe(ctx, scope) {
   const sid = String(scope?.session?.id || '')

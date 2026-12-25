@@ -144,11 +144,55 @@ function decoding() {
   check(body.tool_choice === 'required' && turn.calculate === 1 && /decode the bytes/.test(body.messages.at(-1).content), '159: an answer without it does not count', [body.tool_choice, turn.calculate])
 }
 
+// 156: what stands in the request is calculated by the app, in any wording, and the list of tools stays as it is.
+async function calculating() {
+  const calc = app('worked-out.cjs'), truth = app('truth.cjs'), both = 'solve the quadratic equation 3x^2 - 14x + 8 = 0 for exact roots and convert 450 mechanical horsepower to kilowatts'
+  for (const [ask, want] of [[both, 'x = 4 and x = 2/3 (0.666667)'], ['What are the roots of x^2 - 5x + 6 = 0?', 'x = 3 and x = 2'], ['solve for x: 2(x+1) = 10', 'x = 4'], ['solve for x 2x+3=11 (show the steps)', 'x = 4'], ['what is x in 5x - 7 = 3x + 9', 'x = 8'], ['solve x² = 9.', 'x = 3 and x = -3'], ['solve (x-1)(x+2) = 0', 'x = 1 and x = -2'], ['solve x^2 - 6x + 9 = 0', 'x = 3'], ['solve x^2 - 2x - 1 = 0', 'x = 2.414214 and x = -0.414214'], ['solve x^2+x+1=0', 'no real solution'], ['Löse 3x + 6 = 0', 'x = -2']]) check(calc.roots(ask)?.text?.endsWith(want), '156: ' + ask, calc.roots(ask))
+  for (const ask of ['solve x^3 - 6x^2 + 11x - 6 = 0', 'solve 1/x = 4']) check(calc.roots(ask) && !calc.roots(ask).text, '156: left to a script: ' + ask, calc.roots(ask))
+  for (const ask of ['solve 2x + y = 5', 'y = 3x + 2, find x if y = 5', 'solve the mystery of max = 5', 'solve this bug: if (index == 5) return', 'what is 12 x 12', 'fix the root = "/tmp" setting', 'solve 5 = 5', 'my box is 2x4, what is x here', 'what does x = y mean in this code', 'root cause: retries x 3 = 9 calls', 'what is the root of the problem when 2x = 10 fails', 'the solution to 3x4 = 12 blocks', 'my screen is 1920x1080 = full hd, any solutions?', 'write a python script that solves 3x^2 - 14x + 8 = 0']) check(!calc.roots(ask), '156: no equation in x: ' + ask, calc.roots(ask))
+  // The app said "2 - 14 = -12, use this number" for that equation.
+  for (const ask of ['solve 3x^2 - 14x + 8 = 0', 'plot 2x^2 - 5', 'what is the derivative of 4x^3 - 7']) check(!truth.sum(ask), '156: no sum is read out of a formula: ' + ask, truth.sum(ask))
+  for (const [ask, value] of [['what is 2 - 14', '-12'], ['12 x 12 please', '144'], ['what is 2^3 - 5', '3'], ['how much is 15% of 80', '12'], ['what is 3^2 + 4^2?', '25']]) check(truth.sum(ask)?.value === value, '156: still a sum: ' + ask, truth.sum(ask))
+  for (const [how, value] of [['npv(10/100, -250000, 70000, 85000, 95000, 105000, 110000)', 95276.96], ['irr(-250000, 70000, 85000, 95000, 105000, 110000) * 100', 22.84119], ['npv(0.05, 100)', 100], ['irr(-100, 110)', 0.1], ['max(10, 20)', 20], ['round(100/3, 2)', 33.33], ['1,234.5 + 1', 1235.5]]) { let got; try { got = calc.evaluate(how) } catch (e) { got = e.message } check(Math.abs(got - value) < 0.01 && (value > 1 || Math.abs(got - value) < 1e-6), '156: ' + how, got) }
+  for (const how of ['irr(100, 200)', 'irr(-100, 230, -132)', 'irr(-100, 1)']) { let got; try { got = calc.evaluate(how) } catch {} check(got === undefined, '156: no single rate: ' + how, got) }
+  // The whole way: the model writes the steps for the rest of the question only, and the app says both.
+  const prepare = async (ask, written = 'none') => { const turn = {}, asked = [], body = { tools: ['read', 'run_python'].map((name) => ({ function: { name } })), messages: [{ role: 'system', content: '' }, user(ask)] }; await truth.prepare({ engine: { json: async (route, b) => { asked.push(b); return { choices: [{ finish_reason: 'stop', message: { content: written } }], tokens: [1] } } }, body, turn, ask, folder: dir, mode: 'work', signal: new AbortController().signal, used: 100 }); return { note: turn.truth?.note || '', tool: turn.truth?.tool, choice: body.tool_choice, question: asked.map((b) => b.messages?.at(-1).content).find((q) => /Question:/.test(q || '')) || '' } }
+  const got = await prepare(both, 'kilowatts = 450 * 0.7457')
+  check(/x = 4 and x = 2\/3/.test(got.note) && /kilowatts = 450 \* 0\.7457 = 335\.565/.test(got.note) && !/-12/.test(got.note) && /Question: convert 450 mechanical horsepower to kilowatts$/.test(got.question), '156: both parts are calculated', got)
+  check(/3 \* 1\.609/.test((await prepare('Solve x² = 9. Then convert 3 miles to km', 'km = 3 * 1.609')).note), '156: also in two sentences')
+  check(/2x \+ 3 = 11 is true for x = 4; x\^2 = 9 is true for x = 3 and x = -3/.test((await prepare('solve 2x + 3 = 11 and x^2 = 9')).note), '156: two equations')
+  const cubic = await prepare('solve x^3 - 6x^2 + 11x - 6 = 0')
+  check(cubic.tool === 'run_python' && cubic.choice === 'required' && /sympy/.test(cubic.note), '156: a harder one goes to a script', cubic)
+  check(/npv = |net/.test((await prepare('NPV at 10% of -1000, 600 and 700?', 'net = npv(10/100, -1000, 600, 700)')).note), '156: amounts in the request')
+  for (const [ask, how, ok] of [['npv 10% of -1000,600,700', 'net = npv(10/100, -1000, 600, 700)', true], ['add 1,250,000 and 3', 'sum = 1250000 + 3', true], ['add 1,250,000 and 3', 'sum = 1250 + 3', false], ['add 88 and 3', 'sum = 88 + 77', false], ['which is more, 40 or 65.5', 'most = max(40, 65.5)', true]]) check(!!calc.work(how, ask) === ok, '156: numbers of the request: ' + how + ' for ' + ask)
+  // A table that was read: these words ask for a calculation as well.
+  const { calculationHint } = app('harness-intel.cjs'), table = step('read', { file_path: 'a.csv' }, '1: Year,Cash\n2: 0,-250000'), hint = (ask) => calculationHint(ask, table[0].tool_calls, new Map([[table[1].tool_call_id, table[1]]]))
+  for (const ask of ['what is the NPV at 10% and the IRR of a.csv', 'verify whether the ledger balances', 'check a.csv, are the entries balanced?']) check(/run_python/.test(hint(ask)), '156: ' + ask)
+  for (const ask of ['show me the balance of Anna in a.csv', 'what stands in a.csv', 'who has the balance sheet']) check(!hint(ask), '156: no calculation: ' + ask, hint(ask))
+}
+// 156: findings that are to be kept, and the list of tools.
+function keeping() {
+  const notes = '[W19-07] record these three SOC 2 audit exceptions as structured findings in our case notes and then list all recorded findings back with severity'
+  const told = (ask, calls) => { const { names, body } = offered(ask, { calls }); return { names, said: body.messages.filter((m) => /engagement_findings\. Call it/.test(m.content)).length } }
+  named.push('engagement_findings')
+  for (const ask of [notes, 'add this as a high finding: admin without MFA', 'log the open port in our case notes', 'save these to the findings ledger']) check(told(ask).said === 1, '156: kept with the tool: ' + ask.slice(0, 50))
+  for (const ask of ['save the findings to report.md', 'write a report with the key findings', 'add a findings section to report.docx', 'what are the findings of the study', 'log in to the portal and find my case', 'how do I record findings in the case notes?', 'do not save anything in the case notes', 'record a short video', 'save the table as findings.csv', 'put the milk on the list']) check(told(ask).said === 0, '156: not for: ' + ask, told(ask).said)
+  check(told(notes, step('engagement_findings', { action: 'add' }, '{"id":1}')).said === 0, '156: said once')
+  // Another list of tools makes the engine read the whole chat again. A calculation in other words changes nothing in it.
+  const plain = offered('what is in a.txt').names.join()
+  for (const ask of ['solve the equation 3x^2 - 14x + 8 = 0 and explain it', 'convert 450 horsepower to kilowatts and 3 miles to km', notes, 'audit the ledger general_ledger.csv, verify if it balances and flag duplicates']) check(offered(ask).names.join() === plain, '156: the same tools for "' + ask.slice(0, 40) + '"', offered(ask).names)
+  // The short fixed form still has its helper, for the whole job.
+  const turn = {}, first = offered('audit ledger general_ledger.csv', { turn }).names, later = offered('audit ledger general_ledger.csv', { turn, calls: step('read', { file_path: 'general_ledger.csv' }, 'x') }).names
+  check(first.includes('check_ledger') && first.join() === later.join(), '156: the fixed form as before, the same in every step', [first, later])
+}
+
 async function run() {
   await forcing()
   repeating()
   listing()
   decoding()
+  await calculating()
+  keeping()
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   for (const f of failed) console.log('FAILED ' + f)
   if (failed.length) process.exitCode = 1
