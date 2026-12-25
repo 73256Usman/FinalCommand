@@ -5,6 +5,21 @@ const path = require('node:path')
 const { parse } = require('./record-view.cjs')
 const raw = (m) =>
   typeof m?.content === 'string' ? m.content : (m?.content || []).map((x) => x.text || '').join('\n')
+// "Check the diff and commit the change" orders a commit. "Check the last commit" and "which commit broke it" ask about
+// one that is there already. Only the second needs a look at the history before a file may be changed.
+const LOOK = String.raw`\b(?:find|identify|locate|isolate|pinpoint|track(?:ing)?(?: down)?|look(?:ing)? (?:at|for|through|into|up)|go through|check|show|see|inspect|read|review|compare)\s+(?:me\s+)?(?:out\s+)?`
+// Words that belong to the commit, as in "the last bad commit", but not "the diff and commit" or "what you commit".
+const OWN = String.raw`(?:(?!(?:and|then|or|to|before|after|so|when|if|that|it|i|we|you|they)\b)[\w'’-]+\s+)`
+// "Check the commit rules" is about how to write one.
+const COMMIT = String.raw`commits?\b(?!\s+(?:messages?|rules?|style|format|prefix(?:es)?|templates?|conventions?|guidelines?|hooks?|titles?|names?)\b)`
+const PAST = [
+  /\bgit (?:history|blame|log)\b|(?<!\bto )\bblame\b/i,
+  new RegExp(String.raw`\b(?:which|what)\s+${OWN}{0,2}?${COMMIT}`, 'i'),
+  new RegExp(String.raw`${LOOK}(?:the|an?|any|all|each|every|this|that|its|our|my|your|last|latest|recent|previous|earlier|first|past|\d+)\s+${OWN}{0,3}?${COMMIT}`, 'i'),
+  new RegExp(String.raw`${LOOK}(?:commits|commit\s+[a-f\d]{7,40})\b`, 'i'),
+  /\bcommits?\s+(?:(?:that|which|where|when)\s+(?:\w+\s+){0,3}?|(?:is|was|are|were)\s+)?(?:introduced|caused|broke|added|removed|changed|touched|deleted|to blame|responsible|at fault)\b/i,
+  /^(?=[^]*\b(?:bugs?|regressions?|crash\w*|broke|broken|git)\b)[^]*\b(?:introduced|revision)\b/i,
+]
 function classify(q) {
   if (
     !q ||
@@ -22,7 +37,7 @@ function classify(q) {
     )
   const history =
     /\b(?:which|what|when|find|track|identify|look|show|blame|check|where|isolate)\b/i.test(q) &&
-    /\bgit (?:history|blame|log)\b|(?<!\bto )\bblame\b|\bcommits?\b(?! to (?:the|a|an|my|our|your|this|that)\b)|^(?=[^]*\b(?:bugs?|regressions?|crash\w*|broke|broken|git)\b)[^]*\b(?:introduced|revision)\b/i.test(q)
+    PAST.some((p) => p.test(q))
   const change =
     /\b(?:fix|repair|refactor|migrate|implement|build|upgrade|patch|rewrite|update|modify|correct)\b/i.test(q)
   const evidence =
