@@ -75,7 +75,7 @@ function rules(ask, folder) {
     const part = s.split(/,?\s+(?:and|but|then)\s+|;\s*|,\s+(?=which|that|so|it|they)|(?<=\.\w{1,5}|[\\/]),\s+(?=(?:just |instead )?(?:add|change|copy|create|edit|fix|make|put|save|update|use|write)\b(?!.*\bor\b))|,\s+(?=(?:just|only|simply|instead) (?:add|change|copy|create|edit|fix|make|put|save|update|write)\b)/i).filter((x) => BAN.test(x) || KEEP.test(x))
       // "Fix main.py without touching b.py": only what comes after the word is meant.
       .map((x) => { const m = BAN.exec(x); return m && /^without/i.test(m[0]) ? x.slice(m.index) : x })
-    let found = part.flatMap((x) => named(x, folder, folders).filter((f) => !partly(x, path.basename(f))))
+    let found = part.flatMap((x) => named(x, folder, folders).filter((f) => !partly(x, path.relative(folder, f).replaceAll('\\', '/'))))
     if (!found.length && THERE.test(s)) {
       found = named(s, folder, folders)
       if (!found.length && i) found = named(said[i - 1], folder, folders)
@@ -97,12 +97,15 @@ const ordered = (ask, name, folder) => [...ask.matchAll(new RegExp(`\\b(?:fix|re
   .some((m) => folder === undefined || ('/' + folder).endsWith('/' + m[1].replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase()))
 // "Update deck.pptx in place: keep slide 1 intact, and add slide 4": the file is to be changed, and a part of it stays as it is.
 const ITSELF = new RegExp(`\\b(?:it|them|itself|(?:the|this|that|my|our)\\s+(?:[\\w'’-]+\\s+)?(?:${WHOLE}|deck|workbook|presentation|spreadsheet)(?!\\s+(?:of|in|on)\\b))\\b`, 'i')
-function partly(x, name) {
+function partly(x, file) {
+  const name = file.split('/').at(-1)
   const m = [KEEP.exec(x), BAN.exec(x)].filter(Boolean).sort((a, b) => a.index - b.index)[0]
   if (!m || !ordered(x.slice(0, m.index), name)) return false
   // "Edit report.docx in a new copy: report.docx must remain unchanged": the whole file stands in front of the word.
   const subject = x.slice(Math.max(...[...',;:'].map((c) => x.lastIndexOf(c + ' ', m.index))) + 1, m.index), rest = x.slice(m.index + m[0].length)
-  const whole = new RegExp(`^\\W*(?:[\\w.-]+[\\\\/])*${esc(name)}(?![\\w-])`, 'i').test(subject) || (ITSELF.test(subject) && !/\b(?:in|of|on)\b/i.test(subject))
+  // "notes.txt's first line" is a part, and "original/notes.txt" is not "copy/notes.txt".
+  const named = new RegExp(`^\\W*((?:[\\w.-]+[\\\\/])*${esc(name)})["'\`”)]*(?:\\s+(?:itself|must|should|shall|may|can|will|has|have|needs?|to|is|be|always|still))*\\s*$`, 'i').exec(subject)?.[1].replaceAll('\\', '/').replace(/^\.\//, '')
+  const whole = (named && ('/' + file).toLowerCase().endsWith('/' + named.toLowerCase())) || (ITSELF.test(subject) && !/\b(?:in|of|on)\b/i.test(subject))
   if (whole && !/^(?:keep|leave)\b/i.test(m[0]) && /^\W*(?:$|[,;]|at all\b|in any way\b|either\b)/i.test(rest)) return false
   const kept = x.slice(m.index).split(/[,;]\s/)[0].replace(/\bas (?:it|they) (?:is|are)\b/gi, '')
   return !kept.toLowerCase().includes(name.toLowerCase()) && !ITSELF.test(kept)
