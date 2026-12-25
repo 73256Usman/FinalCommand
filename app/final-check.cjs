@@ -562,7 +562,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   // The notes know which listed files were never opened. Say so once, before the job counts as done.
   const notes = require('./job-notes.cjs')
   const review = AUDIT.test(ask) && /\b(?:folder|directory|project|repo\w*|codebase|files|everything)\b/i.test(ask)
-  const unread = missing.length || turn.toldUnread ? [] : [...new Set([...notes.neverOpened(sent.messages), ...(review ? notes.onlyListed(body.messages.slice(start)) : [])])]
+  const unread = missing.length || turn.toldUnread ? [] : [...new Set([...notes.neverOpened(sent.messages), ...(review ? notes.onlyListed(body.messages.slice(turn.truth?.lists?.length === 1 ? body.messages.findIndex((m, i) => i > start && m.role === 'tool') + 1 : start)) : [])])] // A list that the app itself has fetched promises nothing.
   // In a long request nothing else asks for a file that was never made.
   // In a short one the job is still in sight here, which the fresh view of the last check does not have.
   const forgotten = missing.length > 0 && turn.askedMissing !== missing.join() && !/\?\s*$/.test(String(said || '').trim())

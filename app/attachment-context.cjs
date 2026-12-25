@@ -393,7 +393,7 @@ function insert(body, frame, choice, data) {
   } else {
     // The harness puts notes of its own behind the request, such as the time. The files belong to what the person wrote.
     const last = body.messages.findLast(
-      (m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person)>/.test(typeof m.content === 'string' ? m.content : m.content?.[0]?.text || ''),
+      (m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person|skill_content)\b/.test(typeof m.content === 'string' ? m.content : m.content?.[0]?.text || ''),
     )
     if (!last) return
     body.messages[0].content +=
