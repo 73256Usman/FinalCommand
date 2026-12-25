@@ -133,7 +133,8 @@ function track(state, messages) {
       // The same step with the same error will not go well the fourth time either.
       const said = results.get(c.id)?.content, bad = /"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error":/i.test(typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join(''))
       // A command may meet a program that is still starting. Every other tool gives the same error for the same words again.
-      const most = !bad ? (LOOKS.test(String(c.function?.arguments && (typeof c.function.arguments === 'string' ? c.function.arguments : JSON.stringify(c.function.arguments)))) && c.function?.name === 'web_browser' ? 3 : 5) : /^(?:pwsh|bash|run_python)$/.test(c.function?.name) ? 3 : 2
+      // A window that was opened is there. The same one again only fills the desktop of the person.
+      const most = !bad ? c.function?.name === 'desktop_ide' ? 2 : (LOOKS.test(String(c.function?.arguments && (typeof c.function.arguments === 'string' ? c.function.arguments : JSON.stringify(c.function.arguments)))) && c.function?.name === 'web_browser' ? 3 : 5) : /^(?:pwsh|bash|run_python)$/.test(c.function?.name) ? 3 : 2
       // It was told so before, did something else in between and came back to the very same failing step.
       if (bad && !isPure && state.dead?.has(key)) state.stubborn = (state.stubborn || 0) + 1
       if ((!isPure && loops.get(key) >= most) || (state.stubborn && state.dead?.has(key)) || state.stalled) {

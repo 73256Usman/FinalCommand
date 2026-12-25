@@ -316,7 +316,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     const helper = mode === 'work' && turn.integrationIntent?.extension?.name
     if (helper && tools.has(helper) && require('./research.cjs').names.includes(helper)) turn.truth = { act: true, tool: helper, page: { tool: helper, input: {} } }
     const again = !turn.truth && mode === 'work' && require('./open-again.cjs').start(ask, before, folder, tools)
-    if (again) turn.truth = again.note ? { act: true, note: again.note } : { act: true, tool: again.tool, page: again, note: SHOWN }
+    if (again) turn.truth = again.note ? { act: true, note: again.note } : { act: true, tool: again.tool, page: again, note: again.more ? OPENED : SHOWN }
     if (!turn.truth && mode === 'work') {
       const page = require('./web-way.cjs').start(ask, tools, before.map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n'))
       if (page) turn.truth = { act: true, tool: page.tool, page, note: page.input.action === 'check' ? CHECKED : page.tool === 'web_browser' ? PAGE : undefined }

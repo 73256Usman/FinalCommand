@@ -195,9 +195,44 @@ async function parts() {
   check(/#3 08:01,4625\\n#4 08:02,4688"/.test(cited) && !/#3/.test(quote(await chat('Which login failed?', [win]))), '147: line numbers stand there when they are asked for', cited)
 }
 
+// 135 and 136: "open it" opens the file of this chat, after the change that was asked for and also when it is an Office file.
+async function shown() {
+  for (const f of ['Workout.xlsx', 'Mars Exploration.pptx', 'letter.docx', 'rows.csv', 'page.html', 'plan.txt']) put(f, 'x')
+  const made = (f) => [user('make it'), ...step('doc_analytics', { action: 'build', outputPath: f }, JSON.stringify({ created: path.join(dir, f) })), { role: 'assistant', content: `Saved ${f}.` }]
+  const column = 'add a total weekly volume column and open it in the browser', first = await whole(column, [], { before: made('Workout.xlsx') })
+  check(!first.calls.length && first.sent.tool_choice === 'required' && /means Workout\.xlsx\. First make the change[^]*open it with web_browser/.test(JSON.stringify(first.sent.messages)) && !/change nothing/.test(JSON.stringify(first.sent.messages)), '135: the change comes first, then the file is opened', first.truth)
+  const { asked } = app('open-again.cjs')
+  for (const s of ['add a column and open it', 'fix the typo and show it to me', 'sort it by date, then show it in the browser', 'please change the title to Budget and open it in your browser', 'make the header bigger and show it in the browser', 'make it blue and open it in the browser', 'use blue for the header and open it in the browser', 'the total is wrong. fix it and open it in the browser', 'put a logo on slide 1 and open it so i can check it', 'can you delete the last row and open it again?']) check(asked(s) === 'after', '135: a change first: ' + s, asked(s))
+  // Something new is no file of before, and neither is a program that has to be started.
+  for (const s of ['make a chart of it and open it in the browser', 'convert it to pdf and open it in the browser', 'start the server and open it in the browser', 'write a page about cats and open it in the browser', 'create a chart, change its title and show it in the browser', 'download the report and open it in the browser']) check(asked(s) === '', '135: this is a new one: ' + s, asked(s))
+  for (const s of ['open it in the browser', 'ok and open it in the browser', 'thanks, now open it in the browser', 'can you make it open in the browser', 'i changed the colors, open it in the browser', 'show the sales and costs sheet in the browser', 'write it to a file and open it in the browser', 'open it in the browser and add a total', 'show the sheet with the added totals in the browser', 'use your browser and show it in the browser']) check(asked(s) === 'browser', '135: stays as it was: ' + s, asked(s))
+  // "Change nothing" is only said when nothing else was asked for.
+  const truth = async (ask, f) => (await whole(ask, [], { before: made(f) })), plain = await truth('open it in the browser', 'page.html'), more = await truth('open it in the browser and add a total', 'page.html')
+  check(plain.calls[0]?.[0] === 'web_browser' && /change nothing/.test(plain.truth.note) && more.calls[0]?.[0] === 'web_browser' && /Now do the rest/.test(more.truth.note), '135: opened first when that is said first, and then the rest is done', [plain.truth, more.truth])
+  // 136
+  for (const [ask, f] of [['open it so i can check it', 'Mars Exploration.pptx'], ['open it', 'Workout.xlsx'], ['show me the presentation so that we can review it', 'Mars Exploration.pptx'], ['please open the spreadsheet', 'Workout.xlsx'], ['open it to have a look', 'letter.docx'], ['open it and let me check it', 'rows.csv'], ['open it so i can play', 'page.html']]) { const r = await truth(ask, f); check(r.calls[0]?.[0] === 'web_browser' && path.basename(r.calls[0][1].url) === f, '136: ' + ask + ' (' + f + ')', r.calls) }
+  for (const [ask, f] of [['open it and check it for mistakes', 'Workout.xlsx'], ['open it in powerpoint', 'Mars Exploration.pptx'], ['open it so i can edit it in word', 'letter.docx'], ['open it so i can check it', 'plan.txt'], ['open the folder', 'Workout.xlsx'], ['open the presentation', 'Workout.xlsx'], ['open up a new topic', 'Workout.xlsx']]) { const r = await truth(ask, f); check(!r.calls.length, '136: not opened by the app: ' + ask, r.calls) }
+  // A window of Explorer says what it is, and the same one is not opened nine times.
+  // What it would start is written down here and not started. The module takes its spawn when it is loaded, so it is loaded once more.
+  const cp = require('node:child_process'), real = cp.spawn, started = [], file = require.resolve('../app/dev-workbench.cjs')
+  cp.spawn = (...a) => (started.push(a), { unref() {}, on() {} })
+  delete require.cache[file]
+  const { desktopIde } = require(file)
+  cp.spawn = real
+  try {
+    const deck = await desktopIde({ action: 'open_folder', file: 'Mars Exploration.pptx' }, dir), only = await desktopIde({ action: 'open_folder' }, dir), odd = await desktopIde({ action: 'open_folder', file: 'tool.exe' }, dir)
+    check(/Only the folder was opened[^]*Mars Exploration\.pptx itself is not open\. To show it[^]*web_browser/.test(deck.note) && !only.note && /not open\.$/.test(odd.note), '136: opening the folder does not pass for opening the file', [deck, only, odd])
+    check(started.length === 3, '136: and this check opens no window', started.length)
+  } finally { delete require.cache[file] }
+  const guard = app('tool-safety.cjs'), state = guard.turn(), list = [user('open it')]
+  let times = 0
+  while (times++ < 20) { list.push(...step('desktop_ide', { action: 'open_folder', file: 'a.pptx' }, '{"opened":"C:/x"}')); if (guard.track(state, list)) break }
+  check(times === 2, '136: the same window twice is a loop', times)
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, beside, places, parts]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, beside, places, parts, shown]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }
