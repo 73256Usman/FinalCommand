@@ -173,9 +173,31 @@ async function places() {
   for (const [said, messages] of [['I read setup.py and found a token.', [user(inspect), ...step('read', { file_path: 'soc_w20_pkg/setup.py' }, 'TOKEN')]], ['I checked fees.txt: the fee is 1450.', (await chat('Check it', [upload('fees.txt', 'Fee 1450')])).messages], ['I reviewed main.py. It is fine.', [user('Review this main.py:\nprint(1)')]], ['I have not read setup.py.', [user(inspect)]], ['Node reads package.json first.', [user('How does npm start?')]], ['Files inspected: a.csv, b.csv.', [user('add up the tables'), ...ran('12', 'for f in glob.glob("*.csv"): print(1)')]], ['I read report.txt.', [user('This is an automatically generated checkpoint. report.txt was read.'), user('And what did it say?')]], ['I looked into the matter. See notes.md.', [user('hi')]]]) check(!unseen(said, messages, dir).length, '158: said with reason: ' + said, unseen(said, messages, dir))
 }
 
+// 147: what is not shown of an attached file is said, and counting goes to a script.
+async function parts() {
+  const zip = (name, files) => { const f = path.join(temp, name); spawnSync(python, ['-c', 'import sys,json,zipfile\nz=zipfile.ZipFile(sys.argv[1],"w")\nfor n,t in json.loads(sys.argv[2]): z.writestr(n,t.encode("utf-8") if not t.startswith("hex:") else bytes.fromhex(t[4:]))\nz.close()', f, JSON.stringify(files)]); return upload(name, fs.readFileSync(f)) }
+  const visit = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Rotterdam Pier 4 Re-Inspection\r\nDTSTART:20270114T093000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n'
+  const pack = await chat('grab the adjuster inspection date from the archive', [zip('field_pack.zip', [['inspector_note.txt', 'Adjuster: Martijn de Vries. Claim CLM-1701.'], ['site_visit.ics', visit]])])
+  const quote = (c) => app('places.cjs').quoted?.(text(c.messages[1])) || c.messages.map(text).join('\n')
+  check(/20270114T093000Z/.test(quote(pack)) && /Martijn de Vries/.test(quote(pack)) && !/nobody has looked/.test(quote(pack)), '147: a calendar in an archive is shown', quote(pack).slice(-700))
+  const mixed = await chat('what is in here?', [zip('mixed.zip', [['photo.jpg', 'hex:ffd800ff'], ['big.csv', 'a,b\n'.repeat(2000)], ['rates.csv', 'City,Rate\nBonn,3.5\n'], ['z-notes.txt', 'read me first'], ['utf16.txt', 'hex:fffe41000000']])])
+  check(/Bonn,3\.5/.test(quote(mixed)) && /Only the names of these are shown[^:]*: utf16\.txt, photo\.jpg, big\.csv\. Do that before/.test(quote(mixed)) && quote(mixed).indexOf('[z-notes.txt]') < quote(mixed).indexOf('[rates.csv]'), '147: and what was not looked into is named, with notes before tables', quote(mixed).slice(-900))
+  const flows = Array.from({ length: 2000 }, (_, i) => JSON.stringify({ ts: 1767225600 + i * 37, src: i % 100 ? '192.0.2.' + (i % 50) : '192.0.2.77', dst: '198.51.100.' + (i % 200), bytes: 400 + (i * 7919) % 9000 })).join('\n'), log = upload('netflow_hunt.jsonl', flows)
+  const hunt = 'hunt through these flow logs for steady periodic beaconing, point out the exact host and destination, and draft a detection rule', long = await whole(hunt, [log]), shown = text(long.sent.messages.find((m) => /attached files\. Read/.test(text(m))))
+  check(/Only \d+ of 2000 lines, picked by the words of the question\. Nothing can be counted[^"]*run_python/.test(shown), '147: a long log says that it is only a part', shown.slice(0, 500))
+  check(long.sent.tool_choice === 'required' && long.truth.tool === 'run_python', '147: and a hunt through it starts with a script', long.truth)
+  check((await whole('What does the field ts mean in this log?', [log])).sent.tool_choice !== 'required' && (await whole('How many flows are there?', [upload('few.jsonl', flows.slice(0, 600))])).sent.tool_choice !== 'required', '147: not when a line is to be explained, and not when all of it is shown')
+  check(/Say so if the answer may depend on the rest/.test(text((await chat('who is the busiest host?', [log], [], { mode: 'chat' })).messages[1])), '147: Chat has no script and hears that instead')
+  const { needsAll } = app('harness-intel.cjs')
+  for (const s of ['how many failed logins are in it?', 'list all users who failed', 'Are there any errors?', 'show the trend per day', 'which host has the most requests', 'Wie viele Zeilen haben einen Fehler?', 'top 5 addresses']) check(needsAll(s), '147: this needs all lines: ' + s)
+  for (const s of ['what does this error mean?', 'is this normal?', 'translate it', 'What is this file for?', 'explain the last line', 'rewrite the first entry', 'Worum geht es hier?']) check(!needsAll(s), '147: this does not: ' + s)
+  const win = upload('win_sec.csv', 'time,id\n08:00,4624\n08:01,4625\n08:02,4688\n'), cited = quote(await chat('Which login failed? Cite the line numbers.', [win]))
+  check(/#3 08:01,4625\\n#4 08:02,4688"/.test(cited) && !/#3/.test(quote(await chat('Which login failed?', [win]))), '147: line numbers stand there when they are asked for', cited)
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, beside, places]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, beside, places, parts]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

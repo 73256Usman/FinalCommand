@@ -324,4 +324,4 @@ async function remark(files, target, outcome, ...more) {
     return { ...outcome, version }
   } catch { return outcome }
 }
-module.exports = { MARK, marked, remark, repeats, stuck, stale, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }
+module.exports = { LINES, MARK, marked, remark, repeats, stuck, stale, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }
