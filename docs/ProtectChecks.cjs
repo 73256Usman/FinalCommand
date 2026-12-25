@@ -157,6 +157,11 @@ print(open('out/src2/tests/test_a.py').read())`, cwd: work, protect: list, timeo
   assert.equal(kindsOf('Make a page out/album.html with my photos. Do not change the photos.'), 'pictures')
   assert.equal(kindsOf('Fix src/main.py without touching any PDF files.'), 'PDF files')
   assert.equal(kindsOf('Repair stats.py without changing notes.txt.'), 'notes.txt')
+  // The file that is copied can be the one that must stay. A part that stays does not lock its file.
+  for (const ask of ['Edit notes.txt in a new copy: notes.txt must remain unchanged.', 'Edit notes.txt in a new copy, notes.txt must stay as it is.', 'Update notes.txt under a new name: notes.txt must not be changed.', 'Edit notes.txt in a new copy, it must remain unchanged.', 'Edit notes.txt in a new copy: the original must not be changed at all.'])
+    assert.equal(kindsOf(ask), 'notes.txt', ask)
+  for (const ask of ['Update notes.txt in place: keep the first line intact, and add a date.', 'Update notes.txt: it must keep the first line unchanged.', 'Update notes.txt: the first line must not be changed.', 'Update notes.txt, the names in it must stay as they are.', 'Edit notes.txt: leave the title as it is, and fix the typos.'])
+    assert.equal(kindsOf(ask), '', ask)
   const names = (ask) => guard.guarded([user(ask)], work, {}).map((r) => r.names?.join()).join()
   assert.equal(names('Fix src/tests/test_a.py and leave the other tests as they are.'), 'test_stats.py')
   assert.equal(names('Fix stats.py so that test_a.py passes. Leave the tests as they are.'), 'test_stats.py,test_a.py')

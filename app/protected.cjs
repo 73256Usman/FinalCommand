@@ -100,6 +100,10 @@ const ITSELF = new RegExp(`\\b(?:it|them|itself|(?:the|this|that|my|our)\\s+(?:[
 function partly(x, name) {
   const m = [KEEP.exec(x), BAN.exec(x)].filter(Boolean).sort((a, b) => a.index - b.index)[0]
   if (!m || !ordered(x.slice(0, m.index), name)) return false
+  // "Edit report.docx in a new copy: report.docx must remain unchanged": the whole file stands in front of the word.
+  const subject = x.slice(Math.max(...[...',;:'].map((c) => x.lastIndexOf(c + ' ', m.index))) + 1, m.index), rest = x.slice(m.index + m[0].length)
+  const whole = new RegExp(`^\\W*(?:[\\w.-]+[\\\\/])*${esc(name)}(?![\\w-])`, 'i').test(subject) || (ITSELF.test(subject) && !/\b(?:in|of|on)\b/i.test(subject))
+  if (whole && !/^(?:keep|leave)\b/i.test(m[0]) && /^\W*(?:$|[,;]|at all\b|in any way\b|either\b)/i.test(rest)) return false
   const kept = x.slice(m.index).split(/[,;]\s/)[0].replace(/\bas (?:it|they) (?:is|are)\b/gi, '')
   return !kept.toLowerCase().includes(name.toLowerCase()) && !ITSELF.test(kept)
 }
