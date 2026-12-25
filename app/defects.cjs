@@ -226,6 +226,7 @@ function headed(head, rows) {
 function offSlide(file) {
   const z = unzip(file), size = /<p:sldSz\b[^>]*\bcx="(\d+)"[^>]*\bcy="(\d+)"/.exec(z?.read('ppt/presentation.xml') || '')
   if (!size) return ''
+  let right = 0, low = 0
   const [w, h] = [Number(size[1]), Number(size[2])], out = [], number = (n) => Number(/(\d+)\.xml$/.exec(n)[1])
   for (const n of z.names.filter((x) => /^ppt\/slides\/slide\d+\.xml$/.test(x)).sort((a, b) => number(a) - number(b))) {
     // Parts of a group count from the corner of the group and not of the slide.
@@ -235,11 +236,17 @@ function offSlide(file) {
       if (!at || !/<a:t>[^<]*\S/.test(x) || /<[ap]:xfrm\b[^>]*\brot=/.test(x)) return false
       // The rows of a table say how high it really is.
       const [l, t, cx, cy] = at.slice(1).map(Number), rows = [...x.matchAll(/<a:tr\b[^>]*\bh="(\d+)"/g)].reduce((a, m) => a + Number(m[1]), 0)
+      right = Math.max(right, l + cx); low = Math.max(low, t + Math.max(cy, rows))
       return l < -w * 0.02 || t < -h * 0.02 || l + cx > w * 1.02 || t + Math.max(cy, rows) > h * 1.02
     })
     if (wide.length) out.push(`slide ${number(n)}: ${wide.map((x) => /<p:cNvPr\b[^>]*\bname="([^"]*)"/.exec(x)?.[1] || 'a text').join(', ')}`)
   }
-  return out.length ? `has text or tables that reach beyond the edge of the slide, where nobody sees them (${few(out, 5)}). A slide is ${(w / 914400).toFixed(2)} x ${(h / 914400).toFixed(2)} inches: move or shrink these parts, or spread them over more slides` : ''
+  if (!out.length) return ''
+  // python-pptx starts with the old 4:3 size. Whoever plans for a wide slide has to say so in the file.
+  const wide = w < 12e6 && right <= 12192000 * 1.02 && low <= 6858000 * 1.02
+  return `has text or tables that reach beyond the edge of the slide, where nobody sees them (${few(out, 5)}). ` +
+    (wide ? `They were placed for a slide of 13.33 x 7.5 inches, but the slides of this file are ${(w / 914400).toFixed(2)} x ${(h / 914400).toFixed(2)}. Put prs.slide_width = Inches(13.333) and prs.slide_height = Inches(7.5) directly after prs = Presentation() and make the file again`
+      : `A slide is ${(w / 914400).toFixed(2)} x ${(h / 914400).toFixed(2)} inches: move or shrink these parts, or spread them over more slides, and make the file again`)
 }
 // "One page for each speaker", and the file has a single page.
 function onePage(file, ext, about) {

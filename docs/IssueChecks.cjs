@@ -272,6 +272,14 @@ f = FPDF(); f.add_page(); f.set_font('Helvetica', size=12); f.cell(40, 10, 'ok')
   put('broken.pdf', '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF')
   const wrong = (f) => app('defects.cjs').defects(path.join(dir, f), { fresh: true }).join('; ')
   check(/slide 1: TextBox 1; slide 2: Table 1|slide 1: TextBox 1, slide 2: Table 1/.test(wrong('off.pptx')) && !wrong('fits.pptx'), '122: text and tables beyond the edge of a slide are named', [made.stderr, wrong('off.pptx'), wrong('fits.pptx')])
+  // python-pptx starts with the old size, and the model planned for a wide slide.
+  spawnSync(python, ['-c', `from pptx import Presentation
+from pptx.util import Inches as I
+p = Presentation(); s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_textbox(I(1), I(1), I(11.5), I(1)).text_frame.text = 'Title'; p.save('narrow.pptx')`], { cwd: dir })
+  check(/placed for a slide of 13\.33 x 7\.5 inches, but the slides of this file are 10\.00 x 7\.50\. Put prs\.slide_width/.test(wrong('narrow.pptx')), '122: a deck made for wide slides says how to get them', wrong('narrow.pptx'))
+  const { requestedFiles } = app('harness-intel.cjs')
+  check(requestedFiles('Using biz/pnl.csv, build a polished presentation saved at biz/deck.pptx. Use blue.').join() === 'biz/deck.pptx' && requestedFiles('Generate: (1) a clean publication-grade horizontal or vertical bar chart saved at mkt/roi.png; and (2) a visually polished executive campaign summary PDF saved at mkt/q4.pdf').join() === 'mkt/roi.png,mkt/q4.pdf' && requestedFiles('build report.pdf from data.csv').join() === 'report.pdf', '108: "saved at" names a file that is wanted')
+  check(!requestedFiles('Open the file saved at mkt/a.csv and count the rows').length && !requestedFiles('Compare the report stored in old/b.docx with new/c.docx').length && !requestedFiles('What was saved in notes.txt yesterday?').length, '108: a file that is there already is not one to make')
   check(/broken PDF/.test(wrong('broken.pdf')) && !wrong('fine.pdf'), '122: a PDF that no program can open is found', [wrong('broken.pdf'), wrong('fine.pdf')])
   // 125: the answer after a broken step does not work anything out by itself.
   const journal = app('turn-journal.cjs'), broken = turn(), log = step('read', { file_path: 'a.log' }, '1: powershell -EncodedCommand SQBuAHYA'); journal.observe(broken, 'Decode the command', [user('Decode the command'), ...log], log[0].tool_calls, new Map([[log[1].tool_call_id, log[1]]]))
