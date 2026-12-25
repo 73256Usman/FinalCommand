@@ -290,7 +290,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     const helper = mode === 'work' && turn.integrationIntent?.extension?.name
     if (helper && tools.has(helper) && require('./research.cjs').names.includes(helper)) turn.truth = { act: true, tool: helper, page: { tool: helper, input: {} } }
     const again = !turn.truth && mode === 'work' && require('./open-again.cjs').start(ask, before, folder, tools)
-    if (again) turn.truth = again.note ? { act: true, note: again.note } : { act: true, tool: again.tool, page: again, note: SHOWN }
+    if (again) turn.truth = again.note ? { act: true, tool: 'write', note: again.note } : { act: true, tool: again.tool, page: again, note: SHOWN }
     if (!turn.truth && mode === 'work') {
       const page = require('./web-way.cjs').start(ask, tools, before.map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n'))
       if (page) turn.truth = { act: true, tool: page.tool, page, note: page.input.action === 'check' ? CHECKED : page.tool === 'web_browser' ? PAGE : undefined }
@@ -361,7 +361,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
           const web = tools.has('research_web'), own = mode === 'work' && tools.size && (await ownName(ask, folder, signal)), mine = !own && mode === 'work' && tools.size ? inner(ask) : ''
           turn.truth = {
             act: web || !!own || !!mine,
-            tool: own || mine ? undefined : 'research_web',
+            tool: own || mine ? undefined : 'research_web', home: !!(own || mine),
             note: UNSURE + (mode === 'chat'
               ? ' Do not state names, dates or numbers as facts. Say briefly that you do not know this for certain, add only what you are sure of, and mention that Work mode can look it up on the web.'
               : (own ? ' ' + own : mine ? ` "${mine}" looks like a name from the person's own systems, such as an account, a computer or a case number. The web knows nothing about such a name, and a search would give it away, so do not search the web for it. Look for it in the files of this project: grep finds it in text files, doc_analytics in documents.` : web ? ' Look it up with research_web now, before you answer.' : ' Look it up on the web first if a tool allows it.') +

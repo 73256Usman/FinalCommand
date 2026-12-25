@@ -17,7 +17,67 @@ function simple(schema, depth = 0, name = '') {
   if (out.type === 'string' && !out.enum && !out.maxLength && !/^(?:code|content|script|text|new_string|old_string)$/.test(name)) out.maxLength = 400
   return out
 }
-const only = (name) => (name ? ` Use the tool ${name} for it.` : '')
+// ---- What such a step may be ----
+// Nobody thought about it: thinking is switched off and some call has to come. "What does my calendar say for today" became a scan of the
+// whole home network that way. So it may look, search and calculate, and do more only where the request itself asks for that. What is
+// missed here costs one look, because the step after it may be anything again.
+const LOOKS = /^(?:ask_user_question|todo_write|more_tools|read|read_image|grep|glob|repo_map|this_pc|check_python|transcribe_audio|job_list|job_output|list_\w+|integration_status|mcp__lab__\w+|mcp__(.+?)__(?:\1[_-])?(?:get|list|search|read|find|fetch|query)(?![a-z])(?!.*(?:creat|updat|delet|replac|send)).*)$/
+// Tools that can do both, and what of them only looks.
+const PARTS = { research_web: ['web_search', 'arxiv_search', 'wiki_summary'], git_ops: ['status', 'diff', 'log', 'auth_status', 'repo_list', 'repo_view', 'pr_list', 'pr_view', 'issue_list'], doc_analytics: ['extract_doc'], memory_search: ['', 'search', 'list'], workspace_undo: ['', 'list'], engagement_findings: ['', 'list'] }
+const DOES = /\b(?:save|store|write|create|make|build|generate|draft|prepare|put|export|edit|change|update|replace|rewrite|fix|repair|correct (?:the|this|that|it|all|my)|add(?! up)|append|insert|set (?:the|this|it|up|all|my)|fill|turn|sort|clean|copy|move|rename|convert|merge|split|delete|remove)\b|(?<!\p{L})(?:speicher(?!platz)|schreib|erstell|änder|ersetz|ergänz|korrigier|lösch|entfern|benenn|umbenenn|verschieb|kopier)\p{L}*/iu
+const ERASES = /\b(?:delete|remove|erase|trash|get rid of|clean|clear|empty|uninstall)\b|(?<!\p{L})(?:lösch|entfern|leere)\p{L}*/iu, ERASED = /\b(?:Remove-\w+|Clear-\w+|ri|rm|rmdir|rd|erase|rmtree|os\.(?:remove|unlink|removedirs))\b|\.unlink\(|(?:^|[;|&{]\s*)del\s/i
+// "Scan my network", "which devices are on my wifi". A network drive is a folder, a scan in a file is over, and who asks how it is done wants no scan.
+const NET = String.raw`(?:network|lan|wlan|wi-?fi|subnet)\b(?! ?(?:drives?|shares?|folders?|paths?|places?|printers?|diagrams?|logs?|settings?|cards?|adapters?|cables?|traffic|teams?))`, THINGS = String.raw`(?:devices?|hosts?|machines?|computers?|clients?|ports?)`
+const SCAN = new RegExp(String.raw`\b(?:scan|nmap|sweep)\b[^.!?\n]{0,60}\b${NET}|\b(?:run|do|start|perform|make|need|want)\b (?:\w+ ){0,3}${NET} scan\b|^\W*${NET} scan\b|\b(?:check|search|look through) (?:my|our|the|this) (?:\w+ )?${NET} for\b[^.!?\n]{0,30}\b${THINGS}\b|\b(?:who|(?:which|what|how many|list|show|find|see|discover|any|all)\b[^.!?\n]{0,30}\b${THINGS})\b[^.!?\n]{0,30}\b(?:on|in|to) (?:my|our|the|this) (?:\w+ )?${NET}|(?<!\p{L})(?:scanne?\p{L}*|geräte?n?)(?!\p{L})[^.!?\n]{0,40}(?<!\p{L})(?:(?:heim)?netz(?:werk)?|w?lan)(?!\p{L})`, 'iu')
+const lan = (ask) => SCAN.test(ask) && !/\bhow (?:do|does|can|to|would|should)\b|\bexplain\b|\bwhat (?:does|is) an?\b|\bwrite (?:me )?an? [^.!?\n]{0,30}\b(?:command|script|program)\b|\b(?:from|in|of|using|with) [\w\\/.-]*\w\.(?:json|csv|xlsx?|txt|md|xml|log|pdf|docx?|html?)\b/i.test(ask)
+const PROBE = /\b(?:scan|nmap|ports?|dns|tls|ssl|cert\w*|headers?|whois|who owns|online|reachable|ping|security)\b/i, SITE = /https?:\/\/|(?<![\w@.-])(?:[\w-]+\.)+(?:com|org|net|io|dev|gov|edu|ai|app|info|eu|de|uk)\b|\blocalhost\b/i, HOST = /\b\d{1,3}(?:\.\d{1,3}){3}\b/
+const ASKED = {
+  net_recon: { test: (ask) => lan(ask) || (PROBE.test(ask) && (SITE.test(ask) || HOST.test(ask))) },
+  // What this PC itself shows, without a file: connections and signs of malware.
+  sec_lab: /\b(?:virus(?:es)?|malware|infected|hacked|trojans?|spyware|suspicious|connections?|listening|open ports?|ports? (?:is|are|\d+)|security)\b|(?<!\p{L})(?:infiziert|gehackt|schadsoftware)/iu,
+  pwsh: /\b(?:run|execute|start|stop|kill|close|restart|install|uninstall|delete|remove|erase|move|rename|copy|sort|tidy|organi[sz]e|clean|zip|unzip|unpack|extract|compress|back ?up|turn|switch|enable|disable|open|launch)\b|\b(?:make|create)\b[^.!?\n]{0,30}\bfolders?\b|(?<!\p{L})(?:lösch|entfern|benenn|umbenenn|verschieb|kopier|starte|stopp|beend|installier|entpack)\p{L}*/iu,
+  run_app: /\b(?:run|start|launch|open|serve|host|preview|play|test|try)\b|(?<!\p{L})(?:starte|öffne)\p{L}*/iu,
+  desktop_ide: /\b(?:vs ?code|cursor|terminal|explorer|editor)\b|\bopen\b[^.!?\n]{0,40}\b(?:folder|project)\b/i,
+  memory_save: /\b(?:remember(?! to)|memori[sz]e)\b|(?<!\p{L})merke? dir\b/iu,
+  workspace_undo: /\b(?:undo|revert|roll ?back|restore|(?:take|put|bring) (?:\w+ ){1,3}back)\b|(?<!\p{L})rückgängig/iu,
+  compose_email: /\b(?:e-?mail|mail|write to)\b/i,
+}
+// "What did the last commit change" and "which ports are open" are questions. Only the other parts of a request are orders.
+const told = (ask) => ask.split(/[.!?;,\n]+|\b(?:and|then|und|dann)\b/i).filter((s) => !/^\W*(?:what|which|who|whose|when|where|why|how|is|are|was|were|do|does|did|has|have|was|welche\w*|wer|wann|wo|warum|wie|ist|sind|hat)(?!\p{L})/iu.test(s)).join('. ')
+const makes = (ask) => { const w = require('./wanted-kind.cjs'); return DOES.test(told(ask)) || w.wanted(ask).length > 0 || !!w.script(ask) }
+// "Commit my changes" is an order to Git. "The last commit", "merge the two tables" and "pull the numbers from sales.csv" are none.
+const GIT = /\b(?:git|github|repo(?:s|sitory|sitories)?|branch(?:es)?|commit|origin|upstream)\b|^\W*(?:(?:please|now|ok(?:ay)?|then) )*(?:push|pull)(?: (?:it|this|them|everything|again|now|please|(?:my|the)(?: latest| newest)?(?: changes)?))*\W*$/i
+const orders = (ask) => (GIT.test(ask) ? ['commit', 'push', 'pull', 'clone', 'checkout', 'stash', 'merge', 'revert', 'branch'].filter((w) => new RegExp(String.raw`(?<!\b(?:the|an?|my|our|this|that|last|latest|first|each|every|per|of|in|no|which|what) )\b${w}\b(?! requests?\b)`, 'i').test(told(ask))) : [])
+const plain = (ask) => String(ask || '').replace(/\b(?:do not|don['’]?t|never|without)\b[^.;!?\n]*|(?<!\p{L})(?:nicht|ohne)(?!\p{L})[^.;!?\n]*/giu, ' ')
+// These are only in the list when the request speaks of them, and they ask by themselves.
+const OFFERED = /^(?:set_up|control_app|download_app|github_account)$/
+// True for everything the tool can do, a list for the actions that are fine, or nothing. "home": the request holds a name of the person's own systems.
+function can(name, ask, home) {
+  if (LOOKS.test(name) || OFFERED.test(name) || require('./pro-intent.cjs').names.includes(name)) return true
+  if (home && /^(?:research_web|web_\w+)$/.test(name)) return false
+  // An address that is in question is not opened, see web-way.cjs.
+  const open = SITE.test(ask) && !require('./web-way.cjs').doubt(ask)
+  if (name === 'research_web') return open ? [...PARTS[name], 'fetch_url'] : PARTS[name]
+  if (/^web_(?:browser|fetch)$/.test(name)) return open
+  if (name === 'git_ops') return [...PARTS[name], ...orders(ask)]
+  if (/^(?:write|edit|run_python|doc_analytics)$/.test(name) && makes(ask)) return true
+  return ASKED[name]?.test(/^(?:net_recon|sec_lab)$/.test(name) ? ask : told(ask)) || PARTS[name] || false
+}
+// Whether this very call may run. An address, a computer or a page has to stand in the request itself.
+function fine(name, a, { ask, folder, home } = {}) {
+  ask = plain(ask)
+  const may = can(name, ask, home), action = String(a?.action ?? '').trim().toLowerCase(), calm = require('./harmless.cjs')
+  const host = /^\s*(?:[a-z]+:\/\/)?(?:www\.)?([^\/\s:?#]+)/i.exec(String(a?.url || a?.target || ''))?.[1].toLowerCase(), named = !!host && new RegExp('(?<![\\w@-])' + host.replace(/[^\w]/g, '\\$&') + '(?![\\w-])', 'i').test(ask)
+  if (name === 'run_python' && calm.kind(a || {}, folder) === 'harmless') return true
+  if (/^(?:pwsh|bash)$/.test(name) && calm.looksOnly(a?.command, folder)) return true
+  if (/^(?:run_python|pwsh|bash)$/.test(name) && ERASED.test(String(a?.command || a?.code || a?.script || '')) && !ERASES.test(ask)) return false
+  if (name === 'sec_lab') return !!(a?.file || a?.path || a?.data || may)
+  if (Array.isArray(may)) return may.includes(action) && (action !== 'fetch_url' || named)
+  if (name === 'web_fetch' || name === 'web_browser') return !!may && named
+  if (name === 'net_recon') return !!may && (named || (lan(ask) && (!host || /^(?:local|lan|auto)/.test(host))))
+  return !!may
+}
+const only = (name) => (name ? ` Use the tool ${name} for it.` : ' Only look, search or calculate, unless the request itself asks for more.')
 const REMIND = 'This step needs a tool before any answer. You have not seen the needed facts yet, so do not answer and do not guess. Make the tool call now that finds out or does what the user asked for.'
 // Asks once more in the model's own form and stops reading as soon as it writes an answer instead of a call.
 async function again(engine, request, signal, max, prefer) {
@@ -68,39 +128,44 @@ async function again(engine, request, signal, max, prefer) {
   call.id ||= 'call_' + crypto.randomUUID().replaceAll('-', '')
   return { choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [call] } }], usage }
 }
-// Returns a chat reply with one call, or undefined. "prefer" names the tool that the step is about.
-async function insist(engine, request, signal, { prefer, max = 1200 } = {}) {
+// Returns a chat reply with one call, or undefined. "prefer" names the tool that the step is about. Without one the request decides, see fine().
+async function insist(engine, request, signal, { prefer, max = 1200, ...given } = {}) {
   const all = (request.tools || []).filter((t) => t.function?.name)
   // The list stays whole, also when one tool is meant: with another list the engine reads the whole chat once more.
-  const tools = all, wish = all.some((t) => t.function.name === prefer) ? prefer : ''
+  const tools = all, wish = all.length === 1 ? all[0].function.name : all.some((t) => t.function.name === prefer) ? prefer : ''
   if (!tools.length) return
-  const own = await again(engine, request, signal, max, wish)
-  if (own && (!wish || own.choices[0].message.tool_calls[0].function.name === wish)) return own
+  const own = await again(engine, request, signal, max, wish), first = own?.choices[0].message.tool_calls[0].function
+  if (own && (wish ? first.name === wish : fine(first.name, JSON.parse(first.arguments), given))) return own
   const { prompt } = await engine.json('/apply-template', {
     messages: [...request.messages, { role: 'user', content: '<system-reminder>This step needs a tool before any answer. Do not answer yet. Write the one tool call that finds out or does what the user asked for, as JSON: {"tool": name, "arguments": {...}}' + only(wish) + '</system-reminder>' }],
     tools, chat_template_kwargs: { enable_thinking: false },
   }, signal)
-  const ask = (text, schema, n) => engine.json('/completion', { prompt: text, json_schema: schema, n_predict: n, temperature: 0, cache_prompt: true, stream: false }, signal)
-  let name = wish || (tools.length === 1 ? tools[0].function.name : '')
-  let start = prompt + '{"tool": '
-  let spent = 0
-  if (!name) {
-    const r = await ask(start, { enum: tools.map((t) => t.function.name) }, 40)
+  // The model writes the whole object itself. With the first part of it in the prompt, the next word had to begin in the middle of a token,
+  // and "net_recon" won over the right tool in eleven of twenty ordinary requests.
+  const ask = async (properties, n) => {
+    const r = await engine.json('/completion', { prompt, json_schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }, n_predict: n, temperature: 0, cache_prompt: true, stream: false }, signal)
     spent += r?.tokens_predicted || 0
-    try { name = JSON.parse(r.content) } catch { return }
+    return r
+  }
+  let name = wish, spent = 0, r, args
+  if (!name) {
+    // The small text helpers look at nothing: the model would have to type the whole text in once more.
+    const names = tools.map((t) => t.function.name).filter((n) => !n.startsWith('mcp__lab__') && can(n, plain(given.ask), given.home))
+    if (!names.length) return
+    r = await ask({ tool: { enum: names } }, 40)
+    try { name = JSON.parse(r.content).tool } catch { return }
   }
   const tool = tools.find((t) => t.function.name === name)
   if (!tool) return
-  start += JSON.stringify(name) + ', "arguments": '
-  const schema = simple(tool.function.parameters)
-  const r = await ask(start, schema.properties ? schema : { type: 'object' }, max)
-  spent += r?.tokens_predicted || 0
-  let args
-  try { args = JSON.parse(r.content) } catch { return }
+  const schema = simple(tool.function.parameters), some = !wish && can(name, plain(given.ask), given.home)
+  if (Array.isArray(some) && schema.properties?.action) schema.properties.action = { enum: some.filter(Boolean) }
+  r = await ask({ tool: { const: name }, arguments: schema.properties ? schema : { type: 'object' } }, max)
+  try { args = JSON.parse(r.content).arguments } catch { return }
+  if (!wish && !fine(name, args, given)) return
   const read = r?.tokens_evaluated || 0
   return {
     choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_' + crypto.randomUUID().replaceAll('-', ''), type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }],
     usage: { prompt_tokens: read, completion_tokens: spent, total_tokens: read + spent },
   }
 }
-module.exports = { insist, again, simple, PATIENCE }
+module.exports = { insist, again, simple, fine, can, PATIENCE }

@@ -1338,7 +1338,7 @@ class Bridge {
           tools: mode === 'work' && body.tools?.length ? [...body.tools, ...(liveTurn?.hiddenTools || [])] : [],
           verified: mode === 'work' && !body.tools?.length ? body[Symbol.for('FinalCommand.verifiedLine')] : '',
           required: !lookup && mode === 'work' && body.tool_choice === 'required' && !!body.tools?.length,
-          insist: () => require('./required-call.cjs').insist(eng, sent, signal, { prefer: liveTurn?.calculate ? 'run_python' : liveTurn?.truth?.tool, max: Math.min(cap, 1200) }),
+          insist: () => require('./required-call.cjs').insist(eng, sent, signal, { prefer: liveTurn?.calculate ? 'run_python' : liveTurn?.truth?.tool, max: Math.min(cap, 1200), ask: short, folder: activeFolder, home: liveTurn?.truth?.home }),
           rescue: mode === 'work' && require('./answer-boundary.cjs').rescue(
             eng, body, liveTurn, signal, current, Math.min(cap,capacity - used - 256)),
           // A reply without a single word. Ask once more for the answer itself.

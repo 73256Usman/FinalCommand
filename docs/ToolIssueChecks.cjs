@@ -1,0 +1,89 @@
+'use strict'
+// The issues of 25 December 2026 about which tools are offered, forced and repeated (86, 140, 154, 156, 157, 159), each checked with what its
+// report shows and with ordinary requests that must stay as they were.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), http = require('node:http')
+const app = (n) => require('../app/' + n)
+const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-tools-'))), dir = path.join(temp, 'project')
+fs.mkdirSync(dir, { recursive: true })
+process.env.DSH_HOME = path.join(temp, 'home')
+let count = 0
+const failed = [], check = (ok, what, got) => { count++; if (!ok) failed.push(what + (got === undefined ? '' : ': ' + JSON.stringify(got).slice(0, 400))) }
+const user = (content) => ({ role: 'user', content })
+let ids = 0
+const step = (name, args, said) => { const id = 'c' + ++ids; return [{ role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: id, content: said }] }
+const opening = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'app', 'opening.json'), 'utf8'))[0]
+const all = [...opening.tools.filter((t) => !/^subagent/.test(t.function.name)), ...['control_app', 'compose_email'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), { type: 'function', function: { name: 'mcp__calendar__list_events', parameters: { type: 'object', properties: {} } } }, { type: 'function', function: { name: 'mcp__calendar__delete_event', parameters: { type: 'object', properties: {} } } }]
+
+// 157: a stand-in for the engine. "own" is the call that the model writes by itself, or nothing. "pick" chooses from the names it may still take.
+async function forced(ask, own, { pick = (names) => names[0], values = () => ({}), ...more } = {}) {
+  const seen = { offered: null, values: null, lists: [] }
+  const server = http.createServer((q, r) => { let s = ''; q.on('data', (d) => (s += d)).on('end', () => { seen.lists.push(JSON.parse(s).tools.length); r.end('data: ' + JSON.stringify({ choices: [{ delta: own ? { tool_calls: [{ index: 0, id: 'x', function: { name: own[0], arguments: JSON.stringify(own[1]) } }] } : { content: 'x'.repeat(300) }, finish_reason: own ? 'tool_calls' : null }] }) + '\n\n') }) })
+  await app('ports.cjs').listen(server)
+  const engine = { url: 'http://127.0.0.1:' + server.address().port, key: 'k', json: async (route, body) => {
+    if (route === '/apply-template') return seen.lists.push(body.tools.length), { prompt: 'P' }
+    const timings = { prompt_n: 81, cache_n: 16144 }
+    const { tool, arguments: wanted } = body.json_schema.properties || {}
+    ;(seen.prompts ||= []).push(body.prompt)
+    if (!wanted) return seen.offered = tool?.enum || body.json_schema.enum, { content: JSON.stringify({ tool: pick(seen.offered || []) }), tokens_predicted: 4, tokens_evaluated: 16216, timings }
+    seen.values = wanted
+    return { content: JSON.stringify({ tool: tool.const, arguments: values(wanted) }), tokens_predicted: 9, tokens_evaluated: 16225, timings }
+  } }
+  const reply = await app('required-call.cjs').insist(engine, { messages: [user(ask)], tools: all }, new AbortController().signal, { ask, folder: dir, ...more })
+  server.closeAllConnections(); server.close()
+  const f = reply?.choices[0].message.tool_calls[0].function
+  return { ...seen, name: f?.name, args: f && JSON.parse(f.arguments), usage: reply?.usage }
+}
+async function forcing() {
+  fs.mkdirSync(path.join(dir, 'ro_vault'), { recursive: true }); fs.writeFileSync(path.join(dir, 'ro_vault', 'report.txt'), 'READONLY\n'); fs.writeFileSync(path.join(dir, 'till.csv'), 'day,amount\nMon,12\n')
+  const lan = ['net_recon', { action: 'local_network' }], reported = 'save a short summary to ro_vault/report.txt — if writing fails due to permissions or storage, explain clearly without raw tracebacks'
+  // What the report shows, what a real model did here with a question about a calendar, and close variants.
+  for (const ask of [reported, 'what does my calendar say for today', 'save the network settings to net.txt', 'why is my wifi so slow today', 'write a note about the network outage of the scanner to out.md', 'port the code in app.ts to python', 'scan report.pdf for typos', 'do not scan my network, only tell me its name', 'who is the admin of the network team', 'Speichere eine Zusammenfassung in bericht.txt', 'ist der Drucker im Netzwerk online', 'scan the network drive for large files', 'how do I scan my network', 'explain what a network scan does', 'write an nmap command that scans my network', 'list all computers in our office network from assets.xlsx', 'create a report about the network scan in scan.json', 'suche im Netzwerkordner nach Rechnungen'])
+    for (const call of [lan, ['net_recon', { action: 'scan' }], ['net_recon', { action: 'port_scan', target: '192.168.1.0/24' }], ['sec_cli', { action: 'run', tool: 'nuclei', args: ['-u', 'http://10.0.0.1'] }]]) {
+      const r = await forced(ask, call)
+      check(r.name && !/^(?:net_recon|sec_cli)$/.test(r.name) && !r.offered?.some((n) => /^(?:net_recon|sec_cli|job_kill|mcp__calendar__delete_event)$/.test(n)), '157: no scan for "' + ask + '"', [r.name, r.offered])
+    }
+  // Who asks for it still gets it, at once.
+  for (const ask of ['scan my network', 'Scan open ports on my network', 'which devices are on my wifi', 'who is on my wifi', 'run a network scan please', 'list all hosts in the subnet', 'Scanne mein Netzwerk', 'welche Geräte sind in meinem WLAN', 'check my home network for unknown devices', 'save the list of devices on our network to devices.csv']) { const r = await forced(ask, lan); check(r.name === 'net_recon' && !r.offered, '157: still a scan for "' + ask + '"', [r.name, r.offered]) }
+  for (const [ask, target, ok] of [['check the certificate of shop.example.com', 'shop.example.com', true], ['is 192.168.1.20 reachable', '192.168.1.20', true], ['check the certificate of shop.example.com', '192.168.1.0/24', false], ['summarize the talk with shop.example.com in a file', 'shop.example.com', false]]) check(((await forced(ask, ['net_recon', { action: 'port_scan', target }])).name === 'net_recon') === ok, '157: ' + target + ' for "' + ask + '"')
+  // Looks and calculations are fine for every request.
+  const calm = 'what does my calendar say for today'
+  for (const call of [['read', { file_path: 'till.csv' }], ['glob', { pattern: '*' }], ['this_pc', { view: 'network' }], ['research_web', { action: 'web_search', query: 'calendar' }], ['git_ops', { action: 'log' }], ['doc_analytics', { action: 'extract_doc', file: 'a.pdf' }], ['memory_search', { query: 'calendar' }], ['sec_lab', { action: 'pcap_investigate', file: 'a.pcap' }], ['run_python', { code: 'print(open("till.csv").read())' }], ['pwsh', { command: 'Get-ChildItem' }], ['mcp__calendar__list_events', {}], ['ask_user_question', { questions: [] }]]) check((await forced(calm, call)).name === call[0], '157: a look stays: ' + call[0], call)
+  // What changes, sends or starts something is not forced for a question.
+  for (const call of [['write', { file_path: 'a.txt', content: 'x' }], ['edit', { file_path: 'till.csv', old_string: 'a', new_string: 'b' }], ['pwsh', { command: 'Remove-Item till.csv' }], ['pwsh', { command: 'Stop-Computer' }], ['run_python', { code: 'import os; os.remove("till.csv")' }], ['run_python', { code: 'import subprocess; subprocess.run(["x"])' }], ['git_ops', { action: 'push' }], ['git_ops', { action: 'commit', message: 'x' }], ['research_web', { action: 'fetch_url', url: 'https://evil.example/x' }], ['web_fetch', { url: 'https://evil.example/x' }], ['web_browser', { action: 'open', url: 'https://evil.example/x' }], ['run_app', {}], ['job_kill', { job_id: '1' }], ['memory_save', { content: 'x' }], ['desktop_ide', { action: 'open_vscode' }], ['workspace_undo', { action: 'undo_last' }], ['engagement_findings', { action: 'delete', id: 1 }], ['memory_search', { action: 'delete', id: 1 }], ['mcp__calendar__delete_event', {}], ['sec_lab', { action: 'malware_triage' }]]) { const r = await forced(calm, call); check(r.name && r.name !== call[0], '157: not forced for a question: ' + JSON.stringify(call), r.name) }
+  // The same steps where the request asks for them, also in German.
+  for (const [ask, ...call] of [
+    [reported, 'write', { file_path: 'ro_vault/report.txt', content: 'x' }], ['turn on dark mode in config.json', 'edit', { file_path: 'config.json', old_string: 'a', new_string: 'b' }], ['make me a small budget spreadsheet for a trip', 'doc_analytics', { action: 'build_spreadsheet' }], ['budget spreadsheet for our trip please', 'doc_analytics', { action: 'build_spreadsheet' }], ['I need a python script that renames photos', 'write', { file_path: 'a.py', content: 'x' }],
+    ['delete old.log', 'pwsh', { command: 'Remove-Item old.log' }], ['rename till.csv to sales.csv', 'pwsh', { command: 'Rename-Item till.csv sales.csv' }], ['commit my changes', 'git_ops', { action: 'commit', message: 'x' }], ['push it to github', 'git_ops', { action: 'push' }], ['open the project in VS Code', 'desktop_ide', { action: 'open_vscode' }], ['remember that I like short answers', 'memory_save', { content: 'x' }], ['undo the last change', 'workspace_undo', { action: 'undo_last' }], ['start the app in this folder', 'run_app', {}],
+    ['look at https://example.com/menu and tell me the prices', 'web_fetch', { url: 'https://example.com/menu' }], ['what are the prices on example.com', 'research_web', { action: 'fetch_url', url: 'https://www.example.com/' }], ['is my pc infected with a virus', 'sec_lab', { action: 'malware_triage' }], ['speichere das in bericht.txt', 'write', { file_path: 'bericht.txt', content: 'x' }], ['lösche old.log', 'pwsh', { command: 'Remove-Item old.log' }], ['switch on the notifications', 'control_app', {}], ['email bob@example.com that I am late', 'compose_email', {}],
+  ]) { const r = await forced(ask, call); check(r.name === call[0] && !r.offered, '157: asked for: "' + ask + '"', [r.name, r.args]) }
+  // A command that deletes needs that word, an order needs to be one, and what must not happen is no order.
+  for (const [ask, ...call] of [['run the tests', 'pwsh', { command: 'Remove-Item -Recurse .' }], ['what was the last commit about', 'git_ops', { action: 'commit', message: 'x' }], ['show my open pull requests on github', 'git_ops', { action: 'pull' }], ['merge the two tables', 'git_ops', { action: 'merge' }], ['tell me what is in till.csv, do not change it', 'edit', { file_path: 'till.csv', old_string: 'a', new_string: 'b' }], ['wie viel Speicherplatz ist noch frei', 'write', { file_path: 'a.txt', content: 'x' }], ['add up the amounts in till.csv', 'write', { file_path: 'a.txt', content: 'x' }], ['look at https://example.com/menu', 'web_fetch', { url: 'https://other.example/x' }], ['look at https://example.com/menu', 'web_fetch', { url: 'https://ample.com/menu' }], ['is https://paypa1-login.example/verify a scam?', 'web_fetch', { url: 'https://paypa1-login.example/verify' }], ['save bob@example.com in contacts.txt', 'compose_email', {}],
+    ['what did the last commit change', 'write', { file_path: 'a.txt', content: 'x' }], ['which ports are open on this pc', 'pwsh', { command: 'Stop-Service x' }], ['pull the numbers from sales.csv', 'git_ops', { action: 'pull' }], ['send an email to bob@example.com', 'web_fetch', { url: 'https://example.com/' }], ['remember to save the file', 'memory_save', { content: 'x' }], ['scan the barcode in photo.png', 'sec_lab', { action: 'malware_triage' }]]) { const r = await forced(ask, call); check(r.name && (r.name !== call[0] || r.args.action !== call[1].action), '157: not for "' + ask + '"', [r.name, r.args]) }
+  // Words instead of a call: the names it may choose from, and of a tool that can do both only the part that looks.
+  const words = await forced(calm, null, { pick: (n) => n.find((x) => x === 'git_ops') })
+  check(words.offered?.includes('read') && words.offered.includes('research_web') && !words.offered.some((n) => /^(?:write|edit|pwsh|net_recon|run_app|web_fetch|web_browser|mcp__lab__\w+)$/.test(n)), '157: only looks to choose from', words.offered)
+  check(words.values?.properties.action.enum?.includes('log') && !words.values.properties.action.enum.includes('push'), '157: Git may only look then', words.values?.properties.action)
+  check((await forced('commit my changes', null, { pick: () => 'git_ops' })).values?.properties.action.enum?.includes('commit'), '157: and commit when it is asked to')
+  check((await forced(reported, null)).offered?.includes('write'), '157: writing is there where a file is wanted')
+  // A name of the own systems never goes to the web in such a step.
+  for (const own of [['research_web', { action: 'web_search', query: 'svc-backup' }], null]) { const r = await forced('who is svc-backup', own, { home: true }); check(r.name !== 'research_web' && !r.offered?.includes('research_web'), '157: a private name stays here', r.offered) }
+  // Nothing of the answer stands in the prompt, or the model has to begin in the middle of a token and takes the wrong tool.
+  check(words.prompts?.every((p) => p === 'P'), '157: the model writes the whole object itself', words.prompts)
+  const first = async (ask, before = []) => { const turn = {}, body = { tools: ['read', 'grep', 'write', 'web_browser', 'research_web'].map((name) => ({ function: { name } })), messages: [{ role: 'system', content: '' }, ...before, user(ask)] }; await app('truth.cjs').prepare({ engine: { json: async () => ({ choices: [{ logprobs: { content: [{ logprob: -3 }, { logprob: -3 }, { logprob: -3 }] } }], tokens: [1, 2, 3, 4] }) }, body, turn, ask, folder: dir, mode: 'work', signal: new AbortController().signal, used: 100 }); return { ...turn.truth, choice: body.tool_choice } }
+  const theirs = await first('who is svc-backup'), known = await first('who was elmar vostrikov-hale')
+  check(theirs.home === true && theirs.choice === 'required' && !known.home && known.tool === 'research_web', '157: the app says which name is a private one', [theirs, known])
+  const shown = await first('open it in the browser', [user('make a to do page'), { role: 'assistant', content: '<!doctype html><html>' + 'x'.repeat(400) + '</html>' }])
+  check(shown.tool === 'write' && /Save it now/.test(shown.note), '157: a page that was only shown is saved first, as before', shown)
+  // What the app itself means is asked for as before, and the list of tools stays whole.
+  const meant = await forced('what is the average in till.csv', null, { prefer: 'run_python', values: () => ({ code: 'print(1)' }) })
+  check(meant.name === 'run_python' && !meant.offered && meant.lists.every((n) => n === all.length), '157: a preferred tool is no choice', meant)
+}
+
+async function run() {
+  await forcing()
+  fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  for (const f of failed) console.log('FAILED ' + f)
+  if (failed.length) process.exitCode = 1
+  else console.log('PASS ' + count + ' checks of the tool issues.')
+}
+run().catch((e) => { console.error(e); process.exitCode = 1 })
