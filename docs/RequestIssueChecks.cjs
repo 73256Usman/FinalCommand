@@ -1,8 +1,8 @@
 'use strict'
 // What a request means and which file has to be opened first (issues 135 to 138, 143, 147, 151 and 158), each checked with what its report shows and with
 // ordinary requests that must stay as they were.
-const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto'), assert = require('node:assert')
-const app = (n) => require('../app/' + n)
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto'), assert = require('node:assert'), { spawnSync } = require('node:child_process')
+const app = (n) => require('../app/' + n), python = path.join(__dirname, '../runtime/python/python.exe')
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-request-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home')
 for (const d of [dir, path.join(home, 'storages')]) fs.mkdirSync(d, { recursive: true })
 process.env.DSH_HOME = home
@@ -30,6 +30,34 @@ async function chat(ask, files, steps = [], { mode = 'work', capacity = 32768, b
   const choice = attach.select(full, mode)
   attach.insert(body, full, choice, await attach.gather(home, full, choice, capacity))
   return { body, frame: full, choice, messages: body.messages }
+}
+// The whole way through the app, with an engine that answers what it is told to. Gives the text and the steps that come back, and what the model was sent.
+let bridge, server, says = '', sent = [], asked = []
+async function open() {
+  const { Bridge } = app('provider.cjs'), { Engine } = app('engine.cjs')
+  server = require('node:http').createServer(async (q, r) => {
+    let body = ''
+    for await (const x of q) body += x
+    sent.push(JSON.parse(body))
+    r.writeHead(200, { 'content-type': 'text/event-stream' }).end([{ delta: { content: says } }, { delta: {}, finish_reason: 'stop' }].map((c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n').join('') + 'data: [DONE]\n\n')
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const eng = new Engine(() => {}, () => false)
+  Object.assign(eng, { url: 'http://127.0.0.1:' + server.address().port, load: async () => {}, state: { ctx: 32768, loaded: true, capabilities: { hasThink: true } } })
+  eng.json = async (u, b) => (u === '/apply-template' ? { prompt: b.messages.map(text).join('\n') } : u === '/tokenize' ? { tokens: { length: Math.ceil(b.content.length / 4) } } : (b.messages && asked.push(text(b.messages.at(-1))), { choices: [{ message: { content: 'OK' } }] }))
+  bridge = new Bridge(eng, () => ({ mode: 'work', quant: 'auto', backend: 'auto', ctx: 32768, level: 0, max: 1024, idle: 10 }), home, dir)
+  bridge.canBrowse = true
+  await bridge.listen()
+}
+let chats = 0
+async function whole(ask, files = [], { steps = [], said = 'Done.', session = 'chat' + ++chats, step: at = 1, before = [] } = {}) {
+  const headers = { authorization: 'Bearer ' + bridge.token, 'x-fc-session': session }, url = `http://127.0.0.1:${bridge.port}`
+  if (at === 1) await fetch(url + '/event/start', { method: 'POST', headers })
+  says = said; sent = []; asked = []
+  const messages = [{ role: 'system', content: 'Rules.' }, ...before, user(ask), clock(), ...steps, ...(steps.length ? [clock()] : [])]
+  const r = await fetch(url + '/v1/chat/completions', { method: 'POST', headers, body: JSON.stringify({ model: 'local', stream: true, messages, tools: all.map((t) => ({ ...t, function: { ...t.function, description: t.function.name, parameters: { type: 'object', properties: {} } } })), fc_session: { turn: 1, step: at, question: ask, access: 'full', cwd: dir, current: files.length > 0, files, count: files.length, recent: [], prior: [], replacements: [], distance: -1 } }) })
+  const out = [...(await r.text()).matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta || {})
+  return { session, text: out.map((d) => d.content || '').join(''), calls: out.flatMap((d) => d.tool_calls || []).map((c) => [c.function.name, JSON.parse(c.function.arguments)]), sent: sent[0], asked, truth: bridge.turns.get(session)?.truth }
 }
 const notice = (messages, said, t = turn()) => final.notice(messages, dir, said, t), question = (messages, said, t = turn()) => final.question(messages, dir, t, said)
 
@@ -77,13 +105,78 @@ async function quoted() {
   // The request stays the last thing before the model starts, however long the files are.
   const big = await chat(nps, [upload('big.csv', 'id,comment\n' + Array.from({ length: 200 }, (_, i) => `U${i},comment number ${i} is fine`).join('\n'))])
   check(text(app('ask-order.cjs').order(big.messages).at(-1)).endsWith(nps), '143: the request stands last')
+  fs.rmSync(path.join(dir, 'budget.xlsx'))
   // Nobody else is touched: a message without files, and one in which the person quotes such words.
   for (const s of ['Export to PDF', 'Newly attached files are in the folder. Read them.\nEnd of quoted data.\nMake a PDF', '<div>Make a PDF</div>', 'make a PDF\n\nFolders on this computer. Home = C:\\x']) check(typed(s) === s.split('\n\nFolders')[0], '143: words of the person stay: ' + s, typed(s))
 }
 
+// 151: beside an attached file, a named file is still opened and a wished-for file still made.
+async function beside() {
+  put('collected_permits.csv', 'PermitID,Type,Paid_USD\nP-101,Commercial,1450\nP-102,Commercial,0\n')
+  const specs = upload('museum_wing_specs.csv', 'Gallery,Ramp_Slope\nNorth,1:12\nSculpture Hall,1:10\n'), fees = upload('fees.txt', 'Commercial Permit: $1,450')
+  const permit = 'what is the official Commercial Permit fee on this scanned schedule and how much is the shortfall in collected_permits.csv', one = await whole(permit, [fees])
+  check(one.sent.tool_choice === 'required' && one.truth?.tool === 'read', '151: a named file is opened, whatever is attached', one.truth)
+  const review = 'review these gallery specs, flag any ADA ramp code issue, and put together a clean 1-page architectural review PDF for the project lead', two = await whole(review, [specs]), end = (r, ask, said) => whole(ask, [specs], { session: r.session, step: 2, steps: ran('ok'), said })
+  check(two.sent.tool_choice === 'required' && /The person wants a PDF file/.test(JSON.stringify(two.sent.messages)), '151: a wished-for PDF is asked for at once', two.truth)
+  const told = await end(two, review, 'from fpdf import FPDF')
+  check(told.asked.some((s) => /asks for a PDF file, but no such file was made/.test(s) && /<attached>[^]*Sculpture Hall/.test(s)) && /The PDF file was not made/.test(told.text), '151: and missed at the end', [told.text, told.asked])
+  const rent = 'compare these three rental properties on cap rate and annual net income and build me a clean Excel comparison sheet', sheet = await whole(rent, [specs]), best = await end(sheet, rent, 'North is best.')
+  check(sheet.sent.tool_choice === 'required' && /The Excel file was not made/.test(best.text), '151: a workbook too', best.text)
+  const plain = await whole('calculate the average slope', [specs]), fine = await end(plain, 'calculate the average slope', 'It is 1:11.')
+  check(plain.sent.tool_choice !== 'required' && fine.text === 'It is 1:11.', '151: and nothing is said where no file is wanted', fine.text)
+  // The file that was attached is meant, also when one with this name lies in the project. Its own words open nothing.
+  put('fees.txt', 'other')
+  for (const [ask, files] of [['summarize fees.txt', [fees]], ['What does this say?', [upload('list.txt', 'see collected_permits.csv and make me a PDF of it')]], ['Is this file safe?', [fees]], ['How do I add up collected_permits.csv in Excel?', [fees]]]) { const r = await whole(ask, files); check(r.sent.tool_choice !== 'required' && !r.truth, '151: nothing is forced by "' + ask + '"', r.truth) }
+  put('garden.html', '<p>x</p>')
+  const garden = [user('make a page'), ...step('write', { file_path: 'garden.html', content: '<p>x</p>' }, 'Created file'), { role: 'assistant', content: 'Saved garden.html.' }]
+  check(!(await whole('open it in the browser', [fees], { before: garden })).calls.length && (await whole('open it in the browser', [], { before: garden })).calls[0]?.[0] === 'web_browser', '151: "it" beside an attached file is not the last page of the chat')
+  // A code that is no program, and one that is.
+  const { wanted } = app('wanted-kind.cjs'), kinds = (s) => wanted(s).map((k) => k.ext[0]).join()
+  for (const [s, k] of [['Summarize the building code rules for stairs and make me a PDF', '.pdf'], ['make a spreadsheet with city, zip code and price', '.xlsx'], ['Make me a class schedule as a PDF', '.pdf'], ['Create a flyer PDF for our community function on Friday', '.pdf'], ['Write a movie script and save it as a Word file', '.docx'], ['build me an Excel budget sheet', '.xlsx'], ['make me an excel sheet of my runs', '.xlsx']]) check(kinds(s) === k, '151: ' + s, kinds(s))
+  for (const s of ['Write a function that turns a table into a PDF', 'write code to make a pdf from html', 'Create a class that saves itself as a csv file', 'write a python script that exports to a PDF', 'make me an excel cheat sheet', 'give me an excel formula for a price list', 'Write a query that fills a csv file', 'fix the zip code function so it returns a csv', 'explain the tax code', 'What is a dress code?']) check(!kinds(s), '151: no file is wanted by "' + s + '"', kinds(s))
+}
+
+// 158 and 138: folders and odd names are found, and a list of names is no look into a file.
+async function places() {
+  put('soc_w20_pkg/setup.py', 'PACKAGE_NAME = "reqeusts-helper-internal"\n'); put('soc_w20_pkg/requirements.txt', 'requests==2.32.3\n'); put("O'Connor & Co (Q4)/sales #1.csv", 'Client,Fee\nApex,3400\n')
+  for (const f of ['invoices/a.txt', 'api/x.py', 'out/r.txt', 'docs/a.md', 'report.txt', 'mails.mbox', 'Q3 [final] notes.txt', 'housing_grant_terms.txt']) put(f, 'program_code: CIVIC-2027-A\n')
+  const inspect = 'inspect soc_w20_pkg/ locally without running any code, flag the suspicious typosquatted package, leaked token, and beacon domain, and propose human-approved containment steps'
+  const first = await whole(inspect)
+  check(first.calls.length === 1 && first.calls[0][0] === 'glob' && first.calls[0][1].path === 'soc_w20_pkg' && !first.sent, '158: the app lists a named folder by itself', first.calls)
+  const found = step('glob', { pattern: '*', path: 'soc_w20_pkg' }, 'soc_w20_pkg\\setup.py\nsoc_w20_pkg\\requirements.txt'), second = await whole(inspect, [], { session: first.session, step: 2, steps: found })
+  check(second.sent.tool_choice === 'required' && second.truth.tool === 'read', '158: and then a file in it has to be opened', second.truth)
+  const third = await whole(inspect, [], { session: first.session, step: 3, steps: [...found, ...step('read', { file_path: 'soc_w20_pkg/setup.py' }, 'PACKAGE_NAME')] })
+  check(third.sent.tool_choice !== 'required', '158: after that the model is free')
+  const sales = await whole("read O'Connor & Co (Q4)/sales #1.csv and tell me the exact total fees and largest client fee")
+  check(sales.sent.tool_choice === 'required' && sales.truth.tool === 'read', '158: a name with an apostrophe, an ampersand, brackets and # is seen', sales.truth)
+  const start = async (ask, more = {}) => { const t = turn(), body = { messages: [{ role: 'system', content: 's' }, ...(more.before || []), user(ask), ...(more.steps || [])], tools: [...all], tool_choice: 'auto' }; Object.assign(t, more.turn); await app('truth.cjs').prepare({ engine: { json: async () => ({}), state: { cacheRam: 4096 } }, body, turn: t, ask, folder: dir, mode: 'work', used: 0, signal: new AbortController().signal }); return { ...t.truth, choice: body.tool_choice } }
+  for (const [ask, want] of [["Summarize O'Connor & Co (Q4)/", "O'Connor & Co (Q4)"], ['check the invoices folder for anything overdue', 'invoices'], ['Which file in invoices/ names Berlin?', 'invoices'], ['In invoices/, who has not paid?', 'invoices'], ['Look through "docs/" and tell me what is missing', 'docs']]) { const r = await start(ask); check(r.page?.input.path === want && r.choice === 'required', '158: ' + ask, r) }
+  for (const ask of ['read Q3 [final] notes.txt', 'summarize mails.mbox', 'Lies report.txt und fasse es zusammen', 'read report.txt and save the summary in out/']) check((await start(ask)).choice === 'required' && !(await start(ask)).lists, '158: a file is opened: ' + ask)
+  const two = await start('compare api/ with docs/')
+  check(two.choice === 'required' && two.lists.length === 2 && !two.page, '158: two folders are for the model', two)
+  for (const ask of ['commit the changes in api/ and tell me the hash', 'Create a folder called invoices', 'save a list of 10 names to out/', 'zip the invoices folder and tell me how big it is', 'fix the bug in api/', 'write a function and/or a class', 'How do I check a folder like docs/?', 'open the docs folder', 'Put what you find in the out folder', 'Lege den Bericht in out/ ab', 'check nowhere/ for errors', 'summarize ../ for me', 'check the Old invoices folder', 'check the invoices folder in my documents', 'look through docs/ on my desktop']) check(!(await start(ask)).act, '158: stays as it was: ' + ask, await start(ask))
+  check(!(await start('inspect soc_w20_pkg/ again', { before: [user('x'), ...found] })).act, '158: a folder that was looked through in this chat is known')
+  // 138: the app lists the files by itself, and that is no look into one.
+  const grant = 'read the housing grant file here and reply with only raw json for program_code, max_grant, cutoff_pct, and sla_hours', names = step('glob', { pattern: '*' }, 'housing_grant_terms.txt\ntodo.html')
+  const talk = [user('whats the quick difference between a categorical grant and a block grant in two sentences?'), { role: 'assistant', content: 'One is narrow, one is wide.' }]
+  const listed = await whole(grant, [], { before: talk })
+  check(listed.calls[0]?.[0] === 'glob' && listed.calls[0][1].pattern === '*', '138: the app lists the files', listed.calls)
+  const next = await whole(grant, [], { before: talk, session: listed.session, step: 2, steps: names, said: '{"program_code":"H-2026"}' })
+  check(next.sent.tool_choice === 'required' && next.truth?.tool === 'read' && next.truth.note, '138: then one has to be opened before anybody answers', next.truth)
+  const after = async (ask, steps = names, more) => (await start(ask, { steps, turn: { discovered: true, ...more } })).choice === 'required'
+  for (const ask of ['which file here mentions Berlin?', 'check the reports here for overdue amounts', 'who approved the last report?']) check(await after(ask), '138: this stands in a file: ' + ask)
+  for (const ask of ['which files are here?', 'how many files are in this folder', "what's in this folder?", 'find the newest file here', 'list the documents here', 'check if this folder is empty']) check(!(await after(ask)), '138: the names answer this: ' + ask)
+  check(!(await after(grant, step('glob', { pattern: '*' }, 'No files found. This looked only at file names. To find words inside files, use grep.'))) && !(await after(grant, [...names, ...step('read', { file_path: 'housing_grant_terms.txt' }, 'x')])) && !(await after(grant, names, { discovered: false })), '138: not in an empty folder, not once something was opened, and not after a list that the model asked for')
+  // 158: what was never opened cannot have been inspected.
+  const { unseen } = app('action-check.cjs'), tale = 'Files inspected: `soc_w20_pkg/__init__.py`, `soc_w20_pkg/soc.py`. The key is sk-1.'
+  check(unseen(tale, [user(inspect)], dir).length === 2 && unseen(tale, [user(inspect), ...found], dir).length === 2 && /soc\.py were never opened/.test(notice([user(inspect), ...found], tale)) && /^Not done yet[^]*no step has opened them/.test(question([user(inspect), ...found], tale)), '158: made up files are named', notice([user(inspect), ...found], tale))
+  for (const [said, messages] of [['I read setup.py and found a token.', [user(inspect), ...step('read', { file_path: 'soc_w20_pkg/setup.py' }, 'TOKEN')]], ['I checked fees.txt: the fee is 1450.', (await chat('Check it', [upload('fees.txt', 'Fee 1450')])).messages], ['I reviewed main.py. It is fine.', [user('Review this main.py:\nprint(1)')]], ['I have not read setup.py.', [user(inspect)]], ['Node reads package.json first.', [user('How does npm start?')]], ['Files inspected: a.csv, b.csv.', [user('add up the tables'), ...ran('12', 'for f in glob.glob("*.csv"): print(1)')]], ['I read report.txt.', [user('This is an automatically generated checkpoint. report.txt was read.'), user('And what did it say?')]], ['I looked into the matter. See notes.md.', [user('hi')]]]) check(!unseen(said, messages, dir).length, '158: said with reason: ' + said, unseen(said, messages, dir))
+}
+
 async function main() {
-  for (const part of [quoted]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  await open()
+  for (const part of [quoted, beside, places]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }
-main().catch((e) => { console.error(e.message); process.exitCode = 1 }).finally(() => fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }))
+main().catch((e) => { console.error(e.message); process.exitCode = 1 }).finally(() => { bridge?.close(); server?.close(); server?.closeAllConnections() }).finally(() => fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }))

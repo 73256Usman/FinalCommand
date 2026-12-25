@@ -124,6 +124,7 @@ function named(ask) {
   return words > 1 || (words === 1 && /\S\s*(?:,|;|\band\b|\bbut\b)/i.test(front))
 }
 const LIMIT = -0.28
+const PART = 'Of an attached file only some lines are quoted here, so nothing can be counted, added up, compared or ruled out from them. Read the whole readOnlyCopy with run_python first, and answer from what the script prints.'
 // A question about what one short text file says. The app opens it at once, so the model answers from the
 // text and never from the file's size or name.
 const OTHER = /\b(?:rename|delete|remove|move|copy|zip|convert|write|create|save|edit|change|fix|update|add|replace|run|execute|install|send|e-?mail|translate|export|bytes?|kb|mb|file ?size|big is (?:the|this) file|modified|encoding|lines?|rows?)\b/i
@@ -251,25 +252,50 @@ function onward(ask) {
   if (!m || !/\b(?:chang|updat|edit|adjust|correct|rais|increas|lower|reduc|set|replac|goes? (?:up|down)|go up|costs?|make|renam|add|remov|move)/i.test(ask) || /\b(?:until|till|only|just (?:in|for))\b/i.test(ask)) return ''
   return `"${m[0]}" means ${m[1]} and everything after it. What comes before it stays as it is.`
 }
-// A file that the question names, that is there, and that nobody has opened in this chat is opened first.
-function unopened(ask, before, folder, tools) {
-  const known = before.filter((m) => m.role === 'tool' || m.tool_calls).map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n')
-  const names = [...new Set([...ask.matchAll(FILE)].map((m) => m[1]))]
-  const unread = names.filter((f) => folder && fs.existsSync(path.resolve(folder, f)) && !known.includes(path.basename(f)))
-  if (!unread.length || !tools.has('read') || /\b(?:how (?:do|can|would|to)|what (?:would|if))\b/i.test(ask)) return null
-  return { act: true, tool: /\.(?:pdf|docx?|xlsx?|pptx?)$/i.test(unread[0]) ? undefined : 'read', open: opens(ask, unread, names, folder) }
+const ENDS = /\.(?:jsonl?|ndjson|csv|tsv|txt|md|html?|css|[cm]?jsx?|tsx?|py|sql|xml|ya?ml|ini|toml|log|pdf|docx?|xls[xm]?|pptx?|od[tsp]|rtf|eml|msg|mbox|epub|ics|zip|db|sqlite3?|parquet|pcap(?:ng)?)\b(?!\.\w)/gi
+// "Inspect soc_pkg/" and "which file in logs/ names Berlin" want to know what is in a folder. "Save it in out/" names a place, and "commit what is new in api/" a job.
+const INTO = /\b(?:inspect|check|review|audit|analy[sz]e|examine|investigate|triage|read|summar(?:y|i[sz]e)|scan|search|explain|compare|find|flag|list|count|look (?:in|into|at|through|over)|go (?:through|over)|which|who|how (?:many|much)|tell me|what(?:['’]?s)?)\b/i
+const GOAL = /\b(?:sav|writ|put|mov|cop|export|creat|stor|plac|extract|unpack|unzip|download|clon|buil|generat|mak|add|convert|upload)\w*\b[^.;!?\n]*\b(?:to|into|in|inside|under|as|at)\s+(?:(?:the|a|an|my|our|new)\s+)*(?:(?:folder|directory)\s+)?(?:(?:called|named)\s+)?["'`“]?$/i
+// The folder of the project that a request wants to have looked through: "inspect soc_pkg/", "check the invoices folder".
+function rooms(ask, folder) {
+  const looks = (d) => { const at = ask.indexOf(d), before = ask.slice(0, at).split(/[.;!?]\s|\n/).at(-1); return !GOAL.test(before) && !/^\W*(?:(?:folder|directory)\s+)?(?:in|on|from|under)\s+(?:my|the)\s+(?:documents?|downloads?|desktop|pictures?|pc|computer)\b/i.test(ask.slice(at + d.length)) && (INTO.test(before) || (/^\W*(?:in|from|inside|under)\s+(?:the\s+)?(?:(?:folder|directory)\s+)?\W*$/i.test(before) && INTO.test(ask.slice(at)))) }
+  const inside = (d) => { const r = path.relative(folder, path.resolve(folder, d)); return r && !r.startsWith('..') && !path.isAbsolute(r) }
+  const slash = require('./file-place.cjs').named(ask, folder, /[\\/](?=["'`”’)\],;:!?]|\.?(?:\s|$))/g, 'isDirectory')
+  const word = [...ask.matchAll(/\b(?:folder|directory)\s+(?:(?:called|named)\s+)?(?!(?:in|on|of|for|and|or|with|to|from|at|is|are|that|which|as|by|here|has|was|so|out)\b(?![\\/]))["'`“]?([\w.-]*\w(?:[\\/][\w.-]*\w)*)|\b(?:the|this|that|my|our|your|in|of|from)\s+["'`“]?([\w.-]+(?:[\\/][\w.-]+)*)["'`”]?\s+(?:folder|directory)\b/gi)].map((m) => m[1] || m[2]).filter((d) => fs.statSync(path.resolve(folder, d), { throwIfNoEntry: false })?.isDirectory())
+  return [...new Set([...slash, ...word].filter((d) => inside(d) && looks(d)).map((d) => d.replace(/[\\/]+$/, '')))]
 }
-async function prepare({ engine, body, turn, ask, folder, mode, signal, used, selected }) {
+const LISTED = 'The app has listed the files. The list shows only names, and nobody knows yet what stands in them. Open what the request is about before you answer, and say only what you have seen there.'
+// "Which files are here?" is answered by the names alone. "Which file mentions Berlin?" is not.
+const NAMES = /\b(?:list|show|count|find|which|what(?:['’]?s)?|how many|any|names?|empty|newest|latest|oldest|largest|biggest|smallest)\b[^.?!\n]{0,40}\b(?:files?|folders?|director(?:y|ies)|documents?)\b|\b(?:files?|folders?|director(?:y|ies))\b[^.?!\n]{0,20}\bempty\b/i
+const CONTENT = /\b(?:read|open|extract|summari[sz]e|compare|review|inspect|audit|analy[sz]e|explain|say|says|said|mentions?|contains?|about|inside (?:them|it|each)|(?<!\b(?:i|we|you) )ha(?:s|ve)|values?|totals?|sum|amounts?|flag|suspicious|overdue|wrong|errors?)\b/i
+// A file or a folder that the question names, that is there, and that nobody has opened in this chat is opened first. A name that was attached means the attached file.
+function unopened(ask, before, folder, tools, turn, attached = []) {
+  if (!folder || !tools.has('read') || /\b(?:how (?:do|can|would|to)|what (?:would|if))\b/i.test(ask)) return null
+  const known = before.filter((m) => m.role === 'tool' || m.tool_calls).map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n')
+  const own = (f) => attached.some((a) => String(a).toLowerCase() === path.basename(f).toLowerCase())
+  const names = [...new Set([...[...ask.matchAll(FILE)].map((m) => m[1]), ...require('./file-place.cjs').named(ask, folder, ENDS).filter((f) => !/^(?:[a-z]:)?[\\/]|^\.\.[\\/]/i.test(f))])]
+  const unread = names.filter((f) => fs.existsSync(path.resolve(folder, f)) && !known.includes(path.basename(f)) && !own(f))
+  if (unread.length) return { act: true, tool: /\.(?:jsonl?|ndjson|csv|tsv|txt|md|html?|css|[cm]?jsx?|tsx?|py|sql|xml|ya?ml|ini|toml|log)$/i.test(unread[0]) ? 'read' : undefined, open: opens(ask, unread, names, folder) }
+  // Where the app has followed the records by itself, it has looked into them already.
+  const dirs = tools.has('glob') && !require('./trail.cjs').seen(turn) ? rooms(ask, folder).filter((d) => !known.includes(path.basename(d))) : []
+  if (!dirs.length) return null
+  if (dirs.length > 1) return { act: true, tool: 'glob', lists: dirs, note: `${dirs.join(' and ')} are folders in this project. List them with glob, open what the request is about, and say only what you have seen there.` }
+  return { act: true, tool: 'glob', lists: dirs, page: { tool: 'glob', input: { pattern: '*', path: dirs[0] } }, note: `${dirs[0]} is a folder in this project. ${LISTED}` }
+}
+async function prepare({ engine, body, turn, ask, folder, mode, signal, used, selected, attached, partial }) {
   if (!turn || !ask || (mode !== 'work' && mode !== 'chat')) return
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   if (start < 0) return
   const first = !body.messages.slice(start + 1).some((m) => m.role === 'tool' || m.role === 'assistant')
   const tools = new Set((body.tools || []).map((t) => t.function?.name))
   const pieces = async (content) => (await engine.json('/tokenize', { content, add_special: false }, signal))?.tokens?.length || 0
-  // What is asked about a picture or a scan stands in it, but not in the file that is named beside it.
+  // What is asked about a picture, a scan or an attached file stands in it, but not in the file that is named beside it. And a wished-for PDF is still to be made.
   const shown = Array.isArray(body.messages[start].content) && body.messages[start].content.some((p) => p.type !== 'text')
-  if (first && turn.truth === undefined && !selected && shown) turn.truth = mode === 'work' && ask.length < 2000 ? unopened(ask, body.messages.slice(0, start), folder, tools) : null
-  if (first && turn.truth === undefined && !selected) {
+  if (first && turn.truth === undefined && (selected || shown)) {
+    const work = mode === 'work' && ask.length < 2000, kinds = work && tools.size ? require('./wanted-kind.cjs').wanted(ask) : [], rows = work && partial && tools.has('run_python') && require('./harness-intel.cjs').needsAll(ask)
+    turn.truth = (work && unopened(ask, body.messages.slice(0, start), folder, tools, turn, attached)) || (kinds.length || rows ? { act: true, tool: kinds.length ? undefined : 'run_python', note: [kinds.length && require('./wanted-kind.cjs').note(kinds), rows && PART].filter(Boolean).join('\n') } : null)
+  }
+  if (first && turn.truth === undefined) {
     turn.truth = null
     const total = sum(ask)
     const before = body.messages.slice(0, start)
@@ -281,7 +307,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       // "Open sales.xlsx in the browser and tell me which region is ahead": the first half needs no thought.
       const show = names.length && names.length === 1 && require('./open-again.cjs').start(ask, before, folder, tools)
       if (show?.input && require('./open-again.cjs').asked(ask) === 'browser') turn.truth = { act: true, tool: show.tool, page: show, note: /\?|\b(?:and|then|also)\b[^]*\b(?:tell|say|find|list|sum\w*|calculate|check|compare|which|what|who|how|why|give|make|change|fix|add|write|count|explain|save|create)\b/i.test(ask) ? OPENED : SHOWN }
-      turn.truth ||= unopened(ask, before, folder, tools)
+      turn.truth ||= unopened(ask, before, folder, tools, turn)
     }
     // Setting something up starts with the setup list, never with opening the address that was given.
     const want = mode === 'work' && tools.has('set_up') && turn.integrationIntent?.setup
@@ -376,11 +402,15 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (!turn.unknownName && !first)
       turn.unknownName = await typedName(body.messages, start, ask, pieces).catch(() => '')
   }
+  const calls = body.messages.slice(start + 1).flatMap((m) => m.tool_calls || []).map((c) => c.function?.name)
+  // The names that the app itself has listed are no look into a file. Without this, a model makes up what stands in there.
+  const about = (turn.truth?.lists || []).reduce((s, d) => s.replace(d, 'the folder '), ask)
+  const listed = (turn.discovered || turn.truth?.lists) && calls.length === 1 && calls[0] === 'glob' && tools.has('read') && !(NAMES.test(about) && !CONTENT.test(about)) && !/^No files found/.test(text(body.messages.findLast((m) => m.role === 'tool')))
+  if (listed) turn.truth = { ...turn.truth, act: true, tool: 'read', note: turn.truth?.note || LISTED }
   if (!turn.truth) return
   if (turn.truth.note) body.messages.splice(start + 1, 0, note(turn.truth.note))
   // Opening the group of web tools is not the look itself.
-  const calls = body.messages.slice(start + 1).flatMap((m) => m.tool_calls || []).map((c) => c.function?.name)
   const opened = turn.truth.act && turn.truth.tool === 'research_web' && calls.length > 0 && calls.length < 3 && calls.every((n) => n === 'more_tools')
-  if ((first && turn.truth.act && tools.size) || (opened && tools.has('research_web'))) body.tool_choice = 'required'
+  if ((first && turn.truth.act && tools.size) || listed || (opened && tools.has('research_web'))) body.tool_choice = 'required'
 }
 module.exports = { onward, missingWords, nameCheck, sum, factual, certainty, prepare, LIMIT }

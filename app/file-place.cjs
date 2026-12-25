@@ -42,4 +42,18 @@ function alike(folder, name) {
   const best = Math.max(0, ...rows.map((r) => r[0]))
   return rows.filter((r) => r[0] === best && fs.statSync(r[1], { throwIfNoEntry: false })?.isFile()).map((r) => path.relative(folder, r[1]).replaceAll('\\', '/')).slice(0, 5)
 }
-module.exports = { place, there, all, alike }
+// Files or folders that a text names just as they stand on the disk, also with spaces and signs: O'Connor & Co (Q4)/sales #1.csv. "ends" finds where
+// such a name can end. A name may have caught words before it, so the longest one that exists is right.
+function named(said, folder, ends, kind = 'isFile') {
+  const out = new Set()
+  for (const m of String(said).matchAll(ends)) {
+    const words = said.slice(Math.max(0, m.index - 200), m.index + m[0].length).split('\n').at(-1).split(' ').slice(-12)
+    for (let i = 0; i < words.length; i++) {
+      const name = words.slice(i).join(' '), bare = name.replace(/^["'`“‘(\[<*_]+/, '')
+      const real = [name, bare].find((n) => { try { return fs.statSync(path.resolve(folder, n))[kind]() } catch { return false } })
+      if (real) { out.add(real); break }
+    }
+  }
+  return [...out]
+}
+module.exports = { place, there, all, alike, named }
