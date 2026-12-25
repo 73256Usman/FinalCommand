@@ -56,7 +56,7 @@ function named(sentence, folder, folders) {
     if (there(f) && !inside(folder, f)) out.add(f)
   }
   for (const m of sentence.matchAll(/["'`“]([^"'`“”\n]{1,200})["'`”]/g)) if (/[\\/.]|\w{3}/.test(m[1])) add(m[1])
-  for (const m of sentence.matchAll(/(?:[a-z]:)?[\w.()-]*(?:[\\/][\w.()-]+)+[\\/]?|[\w()-]+[\\/](?=\s|$|[.,;])|[\w()-]+\.[a-z]\w{1,5}\b/gi)) add(m[0])
+  for (const m of sentence.matchAll(/(?:[a-z]:)?[\w.()-]*(?:[\\/][\w.()-]+)+[\\/]?|[\w()-]+[\\/](?=\s|$|[.,;:])|[\w()-]+\.[a-z]\w{1,5}\b/gi)) add(m[0])
   const low = sentence.toLowerCase()
   for (const d of folders) {
     const n = d.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -75,7 +75,7 @@ function rules(ask, folder) {
     const part = s.split(/,?\s+(?:and|but|then)\s+|;\s*|,\s+(?=which|that|so|it|they)|(?<=\.\w{1,5}|[\\/]),\s+(?=(?:just |instead )?(?:add|change|copy|create|edit|fix|make|put|save|update|use|write)\b(?!.*\bor\b))|,\s+(?=(?:just|only|simply|instead) (?:add|change|copy|create|edit|fix|make|put|save|update|write)\b)/i).filter((x) => BAN.test(x) || KEEP.test(x))
       // "Fix main.py without touching b.py": only what comes after the word is meant.
       .map((x) => { const m = BAN.exec(x); return m && /^without/i.test(m[0]) ? x.slice(m.index) : x })
-    let found = part.flatMap((x) => named(x, folder, folders))
+    let found = part.flatMap((x) => named(x, folder, folders).filter((f) => !partly(x, path.basename(f))))
     if (!found.length && THERE.test(s)) {
       found = named(s, folder, folders)
       if (!found.length && i) found = named(said[i - 1], folder, folders)
@@ -95,6 +95,14 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // With a folder, the name has to mean the file in there: "web/settings.json" is not "config/settings.json".
 const ordered = (ask, name, folder) => [...ask.matchAll(new RegExp(`\\b(?:fix|repair|rewrite|write|update|change|edit|correct|extend|add to|replace|redo)\\s+(?:(?!(?:from|with|using|like|by|after|of|for|about|against)\\b)[\\w'’]+\\s+){0,2}?["'\`]?((?:[\\w.-]+[\\\\/])*)${esc(name)}(?![\\w-]|\\.\\w)`, 'gi'))]
   .some((m) => folder === undefined || ('/' + folder).endsWith('/' + m[1].replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase()))
+// "Update deck.pptx in place: keep slide 1 intact, and add slide 4": the file is to be changed, and a part of it stays as it is.
+const ITSELF = new RegExp(`\\b(?:it|them|itself|(?:the|this|that|my|our)\\s+(?:[\\w'’-]+\\s+)?(?:${WHOLE}|deck|workbook|presentation|spreadsheet)(?!\\s+(?:of|in|on)\\b))\\b`, 'i')
+function partly(x, name) {
+  const m = [KEEP.exec(x), BAN.exec(x)].filter(Boolean).sort((a, b) => a.index - b.index)[0]
+  if (!m || !ordered(x.slice(0, m.index), name)) return false
+  const kept = x.slice(m.index).split(/[,;]\s/)[0].replace(/\bas (?:it|they) (?:is|are)\b/gi, '')
+  return !kept.toLowerCase().includes(name.toLowerCase()) && !ITSELF.test(kept)
+}
 const LIVE = /\.(?:html?|css|s[ac]ss|less|jsx?|mjs|cjs|tsx?|vue|svelte|astro|php|xaml|qml|py|rb|java|kt|swift|cs|cpp|cc|c|h|go|rs)$/i
 const USED = /\b(?:when(?:ever)?|while|after|as soon as|if|every time|each time) (?:i|we|some(?:body|one)|any(?:body|one)|a user|users|the user|people)\b|\bby (?:it|them)sel(?:f|ves)\b|\bon (?:its|their) own\b|\bon (?:hover|click|scroll|resize|reload|refresh|load|print)\b/i
 const WORKS = /\byou (?:\w+ ){0,2}(?:run|edit|chang|touch|refactor|work|fix|writ|updat|test|are done|finish|commit|build)/i

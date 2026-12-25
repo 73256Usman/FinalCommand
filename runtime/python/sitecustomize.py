@@ -130,6 +130,7 @@ def _show_values():
             import fc_joins
 
             said = fc_marks.report() + seen.missed() + seen.swallowed() + seen.same_place() + seen.uneven() + seen.skipped() + _COUNTED[:1] + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
+            said += fc_charts.report()
             if told[0]:
                 import fc_loops
 
@@ -148,11 +149,13 @@ def _show_values():
         seen.watch_patterns()
         atexit.register(nothing)
         import fc_branches
+        import fc_charts
         import fc_files
         import fc_marks
         import fc_sums
 
         fc_files.ready()
+        fc_charts.watch()
         entry = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0].lower().endswith(".py") else ""
         if entry and os.path.isfile(entry):
             with open(entry, encoding="utf-8-sig", errors="replace") as f:

@@ -281,6 +281,18 @@ p = Presentation(); s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_tex
   check(requestedFiles('Using biz/pnl.csv, build a polished presentation saved at biz/deck.pptx. Use blue.').join() === 'biz/deck.pptx' && requestedFiles('Generate: (1) a clean publication-grade horizontal or vertical bar chart saved at mkt/roi.png; and (2) a visually polished executive campaign summary PDF saved at mkt/q4.pdf').join() === 'mkt/roi.png,mkt/q4.pdf' && requestedFiles('build report.pdf from data.csv').join() === 'report.pdf', '108: "saved at" names a file that is wanted')
   check(!requestedFiles('Open the file saved at mkt/a.csv and count the rows').length && !requestedFiles('Compare the report stored in old/b.docx with new/c.docx').length && !requestedFiles('What was saved in notes.txt yesterday?').length, '108: a file that is there already is not one to make')
   check(/broken PDF/.test(wrong('broken.pdf')) && !wrong('fine.pdf'), '122: a PDF that no program can open is found', [wrong('broken.pdf'), wrong('fine.pdf')])
+  // 122: a chart that nobody can read says so to the model, which cannot see it.
+  const drawn = (code) => { const f = put('chart.py', 'import matplotlib.pyplot as plt\nimport numpy as np\n' + code); return spawnSync(python, [f], { cwd: dir, encoding: 'utf8', env: { ...process.env, FC_SHOW_VALUES: '1', MPLBACKEND: 'Agg' } }).stderr }
+  const hours = "plt.bar([f'2026-12-23T{h:02d}:00:00Z' for h in range(24)], range(24))\n", both = "f, a = plt.subplots(); x = np.arange(4); a.bar(x - %s, [35, 10, 25, 20], .4, label='Spend'); b = a.twinx(); b.bar(x + %s, [147, 64, 87, 75], .4, color='g')\nplt.savefig('two.png')"
+  const black = drawn(hours + "plt.savefig('hours.png')"), covered = drawn(both.replaceAll('%s', '0'))
+  check(/hours\.png is hard to read: the labels under the axis run into each other/.test(black) && /two\.png is hard to read: the bars of the second axis stand exactly before/.test(covered), '122: labels that touch and bars that hide others are named', [black, covered])
+  const fine = drawn(hours + "plt.xticks(rotation=45, ha='right'); plt.tight_layout(); plt.savefig('hours.png')") + drawn(both.replaceAll('%s', '.2')) + drawn("plt.plot(range(9), label='q'); plt.legend(); plt.savefig('line.png')")
+  check(!/hard to read|Error/.test(fine), '122: good charts are left alone', fine)
+  // 82: a part of a file that stays as it is does not lock the file that is to be changed.
+  for (const f of ['roadmap.pptx', 'prices.csv', 'main.py']) put(f, 'x')
+  const locked = (ask) => app('protected.cjs').guarded([user(ask)], dir, turn()).map((x) => path.basename(x.path)).join()
+  check(!locked("Update roadmap.pptx in place: keep Slide 1 cover styling intact, update Slide 2 from 'Beta' to 'GA Launch', and add Slide 4.") && !locked('Edit roadmap.pptx: leave the title page as it is, and fix the typos'), '82: a slide that stays does not lock the presentation')
+  check(locked('Fix main.py: do not change prices.csv') === 'prices.csv' && locked('Change prices.csv, never touch the original') === 'prices.csv' && locked('Do not change roadmap.pptx, save the new version as v2.pptx') === 'roadmap.pptx' && locked('Update prices.csv: leave the file itself unchanged and write b.csv') === 'prices.csv', '82: a file that must stay is still locked, and only that one')
   // 125: the answer after a broken step does not work anything out by itself.
   const journal = app('turn-journal.cjs'), broken = turn(), log = step('read', { file_path: 'a.log' }, '1: powershell -EncodedCommand SQBuAHYA'); journal.observe(broken, 'Decode the command', [user('Decode the command'), ...log], log[0].tool_calls, new Map([[log[1].tool_call_id, log[1]]]))
   const asked = JSON.stringify(journal.answer(broken, true) || '')
