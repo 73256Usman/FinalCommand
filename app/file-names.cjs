@@ -20,7 +20,8 @@ function find(folder, names, { most = 6000, deep = 7, ms = 250 } = {}) {
   if (!Array.isArray(names) || typeof folder !== 'string' || elsewhere(folder)) return found
   for (const name of new Set(names.slice(0, 200))) {
     if (typeof name !== 'string' || !name || name.length > 400 || elsewhere(name) || /[\0<>|?*"]/.test(name)) continue
-    const whole = path.isAbsolute(name) ? path.normalize(name) : folder && path.isAbsolute(folder) ? path.resolve(folder, name) : ''
+    const at = name.replace(/^~(?=[\\/])/, () => require('node:os').homedir())
+    const whole = path.isAbsolute(at) ? path.normalize(at) : folder && path.isAbsolute(folder) ? path.resolve(folder, name) : ''
     if (!whole || elsewhere(whole)) continue
     if (isFile(whole)) found[name] = whole
     else if (!path.isAbsolute(name)) {

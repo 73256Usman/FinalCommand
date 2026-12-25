@@ -65,10 +65,8 @@ const styled = (s) => s.length <= 260 && ORDER.test(s) && (STYLE.test(s) || TALK
 // Does the message order a piece of work or ask something? Then "do not use markdown" in it may be meant for that alone.
 const ONE = /^(?:(?:hey|hi|ok(?:ay)?|so|and|then|now|also|please|pls|just|can you|could you)[,:]?\s+)*(?:make|create|build|generate|draw|write|give me|show me)\s+(?:me )?(?:an?|the|one|two|three|some|\d+)\s/i
 const job = (text) => String(text || '').split(/(?<=[.!?])\s+|\n+/).some((s) => (/\?\s*$/.test(s) && !(STYLE.test(s) && /\byou\b/i.test(s))) || ONE.test(s) || PASTED.test(s.trim()) || (!styled(s) && (TASK.test(s) || THING.test(s) || NAMED.test(s)) && !ABOUT_ME(s)))
-// The person's own sentences that may hold something lasting. Pasted text, code and quotes are left out.
-// A slow device looks only at sentences with the usual words. Any other device lets the model judge.
-function sentences(text, slow = false) {
-  const own = String(text || '')
+// What the person wrote themselves. Pasted text, code and quotes are left out.
+const own = (text) => String(text || '')
     .replace(/<(\w[\w-]*)[^>]*>[\s\S]*?<\/\1>/g, ' ')
     .replace(/```[\s\S]*?(?:```|$)/g, ' ')
     .replace(/^\s*>.*$/gm, ' ')
@@ -84,8 +82,12 @@ function sentences(text, slow = false) {
     .replace(/(?:^|[.!?:\n]\s*)to whom it may concern\b[\s\S]*$/i, ' ')
     .replace(/((?:^|[.!?:\n]\s*)(?:dear|hello|hi|hey|good (?:morning|afternoon|evening)|sehr geehrte[rs]?|liebe[rs]?|hallo|guten (?:tag|morgen|abend)|bonjour|ch[eè]re?|hola|estimad[oa]s?|good day|greetings|moin|servus|grüß gott)[ \t]+(?:(?:dear|liebe[rsn]?)[ \t]+)?)([\p{L}.'’-]+(?:[ \t]+[\p{L}.'’&-]+){0,4})[ \t]*[,:!\n][\s\S]*$/iu, (all, greet, who) => ((/^(?:\p{Lu}|(?:sirs?|madam|team|all|everyone|everybody|folks|guys|colleagues|zusammen|alle)(?![\p{L}]))/u.test(who) || /dear\s*$/i.test(greet)) && !/^(?:(?:I|I['’]?m|My|We|This|Ich|Mein|Wir|There|AI|KI|Bot|Computer)(?![\p{L}])|Claude|Assistant|Assistent|Final|Chat ?GPT|Qwen|Llama|Mistral|DeepSeek)/iu.test(who) ? ' ' : all))
     .replace(/["“][^"”\n]{30,}["”]/g, ' ')
+// Their own sentences that may hold something lasting.
+// A slow device looks only at sentences with the usual words. Any other device lets the model judge.
+function sentences(text, slow = false) {
+  const mine = own(text)
   // A very long message is mostly material. What a person says about themselves stands at its start or end.
-  const near = own.length > 6000 ? own.slice(0, 2000) + '\n' + own.slice(-2000) : own
+  const near = mine.length > 6000 ? mine.slice(0, 2000) + '\n' + mine.slice(-2000) : mine
   return near
     .split(/(?<=[.!?])\s+|\n+/)
     .map((s) => s.trim())
@@ -234,4 +236,4 @@ function profile(question = '', { file, room = 1100 } = {}) {
 // How the note reads for the person: "The user works in Lyon" becomes "you work in Lyon".
 const IRREGULAR = { is: 'are', was: 'were', has: 'have', does: 'do', goes: 'go' }
 const toYou = (fact) => fact.replace(/^The user(?:'s|’s)\b/, 'your').replace(/^The user (\w+)/, (_, v) => 'you ' + (IRREGULAR[v] || v.replace(/([^aeiou])ies$/, '$1y').replace(/(ss|sh|ch|x|z)es$/, '$1').replace(/([^s])s$/, '$1'))).replace(/\btheir\b/g, 'your').replace(/\bthemselves\b/g, 'yourself')
-module.exports = { toYou, reach, learn, undo, profile, list, sentences, parse }
+module.exports = { toYou, reach, learn, undo, profile, list, own, sentences, parse, NAMED, PART, PASSING }

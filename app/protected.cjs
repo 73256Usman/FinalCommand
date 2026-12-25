@@ -200,7 +200,9 @@ function load(session) {
   if (!home || !session) return []
   try { return JSON.parse(fs.readFileSync(where(home, session), 'utf8')) } catch { return [] }
 }
-const why = (r) => r.kind ? `${r.name} must stay as it is, and so must its copies. The person said: "${r.said}" Nothing in it was changed. Change the other files so that they fit to it.` : `${r.name} must stay as it is. The person said: "${r.said}" Nothing in it was changed. Copy what you need to the folder for the results first and change the copy there. If the person wants it changed after all, they can write "change ${r.name.replace(/^The /, 'the ')}".`
+// The app keeps uploaded files in a folder of its own. A result that is written beside them is found by nobody.
+const all = (session) => [...load(session), ...(process.env.DSH_HOME ? [{ path: path.join(process.env.DSH_HOME, 'attachments'), own: 'This folder belongs to the app. It holds the uploaded files, and nobody finds a result in it. Nothing was changed there. Save results in the project folder, by their name alone. An uploaded file is read from here or copied, never moved or changed.' }] : [])]
+const why = (r) => r.own ? r.own : r.kind ? `${r.name} must stay as it is, and so must its copies. The person said: "${r.said}" Nothing in it was changed. Change the other files so that they fit to it.` : `${r.name} must stay as it is. The person said: "${r.said}" Nothing in it was changed. Copy what you need to the folder for the results first and change the copy there. If the person wants it changed after all, they can write "change ${r.name.replace(/^The /, 'the ')}".`
 const hit = (list, file, from) => {
   if (!file || typeof file !== 'string') return
   const full = path.resolve(from, file)
@@ -248,4 +250,4 @@ function refuse(name, input, list, folder) {
   }
   return ''
 }
-module.exports = { rules, guarded, save, load, refuse }
+module.exports = { rules, guarded, save, load, all, refuse }

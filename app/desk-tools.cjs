@@ -168,8 +168,9 @@ function review(text) {
     note: 'Static indicators from one file. Review dependencies and permissions separately. This does not certify that a skill is safe.',
   }
 }
-async function inspect(folder, name, file, page = 1, signal) {
-  const p = localPath(folder, file, name)
+// `stored` is the place of an attached file, see attachment-context.cjs.
+async function inspect(folder, name, file, page = 1, signal, stored = '') {
+  const p = stored || localPath(folder, file, name)
   if (!Number.isSafeInteger(page) || page < 1 || page > 5000)
     throw Error('Use a positive page or section number.')
   if (name === 'review_skill') return review(fs.readFileSync(p, 'utf8'))

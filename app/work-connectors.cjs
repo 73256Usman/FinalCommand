@@ -290,7 +290,7 @@ function register(ctx, defineTool) {
           root: wd,
           chat: require('./file-access.cjs').chatOf(exec, ctx),
           quiet: require('./harmless.cjs').writing.has(exec) ? 'write' : require('./harmless.cjs').silent.has(exec),
-          protect: require('./protected.cjs').load(exec.agent?.session?.id),
+          protect: require('./protected.cjs').all(exec.agent?.session?.id),
         }
         return localTools.runPython(norm, exec.signal)
       },
@@ -739,7 +739,8 @@ function onDemand(i) {
   if (i.fileTool === 'transcribe_audio') return i.fileTool
   return i.browser ? 'open_browser' : ''
 }
-const intent = (text) => {
+const SOUND = /\.(?:wav|m4a|mp3|flac|ogg|webm|mp4)\b/
+const intent = (text, attached = []) => {
   const s = require('./request.cjs').normalize(text)
   const github = /\b(?:github|git hub|github_account)\b/.test(s)
   const githubTask =
@@ -852,8 +853,15 @@ const intent = (text) => {
                     )
                   ? 'project_lookup'
                   : ''
-  // A recording beside other files, or one to "listen to": the tool is offered and the model decides.
-  const recording = /\.(?:wav|m4a|mp3|flac|ogg|webm|mp4)\b/.test(s) && explicit && (/\b(?:listen|hear|transcri\w*|sa(?:y|ys|id)|spoken|speech|words|minutes)\b/.test(s) || !/\b(?:delete|remove|rename|move|copy|play|convert|compress|trim|cut)\b/.test(s))
+  // A recording beside other files, one to "listen to", or one that was attached and that no word names: the tool is offered and the model decides.
+  const sound = attached.length > 0 || SOUND.test(s), moves = /\b(?:delete|remove|rename|move|copy|play|convert|compress|trim|cut)\b/.test(s)
+  const deaf = /\b(?:never|do not|don't|without|no need to|skip|avoid)\b[^.!?\n]{0,24}\b(?:listen\w*|hear\w*|transcri\w*|tools?)\b/.test(s)
+  // To write a program for it, or to ask how, is not to listen. "Transcribe a.wav, but don't use dashes" is.
+  const other = /\b(?:write|create|make|build)\b[^.!?\n]{0,30}\b(?:program|script|code|function|app|tool)\b/.test(s) || require('./request.cjs').advice(text)
+  const hears = !deaf && !other && (/\b(?:listen|hear|trans[ck]ri\w*|said|spoken|gesagt)\b/.test(s.replace(new RegExp('[\\w.-]+' + SOUND.source, 'g'), ' ')) || new RegExp('\\bsummar\\w*[^.!?\\n]{0,40}' + SOUND.source).test(s))
+  const recording = sound && !deaf && (hears || (attached.length ? !moves : explicit && (!moves || /\b(?:listen|hear|transcri\w*|sa(?:y|ys|id)|spoken|speech|words|minutes)\b/.test(s))))
+  // What is said in it is wanted, so the model is told which tool writes that down.
+  const listen = recording && !moves && !other && (hears || attached.some((x) => x.now))
   const extension = pro.parse(text)
   const select =
     market && !market.compound
@@ -894,6 +902,8 @@ const intent = (text) => {
     crossFiles,
     fileTool,
     recording,
+    listen,
+    attached,
     multiple,
     email,
     control,
@@ -954,7 +964,7 @@ function stopped(body, turn, calls) {
 function route(body, turn, text, calls) {
   if (stopped(body, turn, calls)) return
   if (!body.tools || !turn) return
-  const i = (turn.integrationIntent ??= intent(text))
+  const i = (turn.integrationIntent ??= intent(text, turn.recordings))
   // Systemic fix: when our modern unified Work tools (research_web, doc_analytics, git_ops) are active,
   // permanently retire legacy single-tool hijackers & Win32 popup tools (search_sources, browse_page,
   // github_repository, read_document, inspect_table, check_python, review_skill, project_lookup, pro.names).
@@ -1018,6 +1028,11 @@ function route(body, turn, text, calls) {
       body.messages.push({
         role: 'user',
         content: '<system-reminder>The ' + helper + ' tool can do this directly for the input named above.</system-reminder>',
+      })
+    else if (i.listen && !calls.length && body.tools.some((t) => t.function?.name === 'transcribe_audio'))
+      body.messages.push({
+        role: 'user',
+        content: `<system-reminder>transcribe_audio writes down what is said in the ${i.attached.length ? 'attached recording ' + i.attached.map((x) => x.name).join(', ') : 'recording named above'}. Call it for that part. A script cannot do that here.</system-reminder>`,
       })
     return
   }

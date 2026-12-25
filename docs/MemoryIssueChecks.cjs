@@ -1,0 +1,234 @@
+'use strict'
+// The issues 88, 94, 97, 142, 146, 152 and 155: what is kept from a message, recordings, the store of uploaded files, endless
+// replies and the search list. Each with what its report shows, and with ordinary requests that must stay as they were.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert'), http = require('node:http'), crypto = require('node:crypto')
+const root = path.resolve(__dirname, '..'), app = (n) => require('../app/' + n), source = (n) => fs.readFileSync(path.join(root, n), 'utf8').replace(/\r\n/g, '\n')
+const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-memory-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'data', 'harness')
+for (const d of [dir, path.join(home, 'storages')]) fs.mkdirSync(d, { recursive: true })
+process.env.DSH_HOME = home
+process.env.FINALCOMMAND_KEY = 'test'
+process.env.FC_KEEP = path.join(temp, 'keep')
+let count = 0
+const failed = [], check = (ok, what, got) => { count++; if (!ok) failed.push(what + (got === undefined ? '' : ': ' + JSON.stringify(got).slice(0, 500))) }
+const text = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
+const user = (content) => ({ role: 'user', content }), turn = (more) => ({ ids: new Set(), at: Date.now() - 5000, ...more })
+let ids = 0
+const step = (name, args, said) => { const id = 'c' + ++ids; return [{ role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: id, content: said }] }
+// A file of the person, stored as the window stores an upload.
+function upload(name, data) {
+  const sha = crypto.createHash('sha256').update(data).digest('hex'), file = path.join(home, 'attachments', 'v1', 'files', sha.slice(0, 2), sha, name)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, data)
+  return { file, ref: { attachmentId: 'sha256:' + sha, name, bytes: data.length } }
+}
+const memory = app('memory.cjs'), shared = () => memory.state(home, 'z').shared
+
+// The chat engine passes on what the person typed, and the provider asks the memory. No model is needed for it.
+const sent = []
+let bridge, server, answer = 'Fine.'
+async function start() {
+  const { Bridge } = app('provider.cjs'), { Engine } = app('engine.cjs'), line = (c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n'
+  server = http.createServer(async (q, r) => { let all = ''; for await (const x of q) all += x; sent.push(JSON.parse(all)); r.writeHead(200, { 'content-type': 'text/event-stream' }).end(answer.match(/[^]{1,40}/g).map((s) => line({ delta: { content: s } })).join('') + line({ delta: {}, finish_reason: 'stop' }) + 'data: [DONE]\n\n') })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const eng = new Engine(() => {}, () => false)
+  Object.assign(eng, { url: 'http://127.0.0.1:' + server.address().port, load: async () => {}, state: { ctx: 32768, loaded: true, capabilities: { hasThink: true } } })
+  eng.json = async (u, b) => (u === '/apply-template' ? { prompt: b.messages.map(text).join('\n') } : u === '/tokenize' ? { tokens: { length: Math.ceil(b.content.length / 4) } } : { choices: [{ finish_reason: 'stop', message: { content: 'OK' } }] })
+  bridge = new Bridge(eng, () => ({ mode: 'work', quant: 'auto', backend: 'auto', ctx: 32768, level: 0, max: 8192, idle: 10 }), home, dir)
+  bridge.told = []
+  bridge.onMemory = (t) => bridge.told.push(t)
+  await bridge.listen()
+}
+const post = (route, sid, body = '') => fetch(`http://127.0.0.1:${bridge.port}${route}`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': sid }, body })
+const tools = ['read', 'run_python', 'write', 'research_web', 'doc_analytics', 'git_ops', 'transcribe_audio'].map((name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: { file: { type: 'string' } } } } }))
+let chats = 0
+// One message as the window sends it. `events` is the log of the chat, and session-context.cjs of the chat engine reads it.
+async function chat(said, { files = [], pictures = [], source: kind = 'user', more = [], steps = 1, first = [] } = {}) {
+  const sid = 'chat' + ++chats, events = [{ type: 'turn/start', data: { turn: 1 } }, ...first.map((m) => ({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: m }] } })), ...(first.length ? [{ type: 'turn/start', data: { turn: 2 } }] : []), { type: 'user/message', data: { source: { kind }, content: [...files.map((f) => ({ type: 'file', attachment: f.ref })), { type: 'text', text: said }] } }]
+  const session = { seq: events.length, eventAt: (i) => events[i], surface: { nodes: events.flatMap((e, i) => (e.type === 'user/message' ? [i] : [])) } }
+  await (await post('/event/start', sid)).text()
+  const from = sent.length, done = []
+  let heard = ''
+  for (let n = 1; n <= steps; n++) {
+    const { frame } = app('session-context.cjs').project(session, [], { turn: 1, step: n })
+    if (frame) frame.access = 'full'
+    const messages = [{ role: 'system', content: 'You help.\nBe short.' }, ...first.map(user), user([{ type: 'text', text: said }, ...pictures.map((url) => ({ type: 'image_url', image_url: { url } }))]), ...more, ...done]
+    heard = await (await post('/v1/chat/completions', sid, JSON.stringify({ model: 'local', stream: true, tools, messages, ...(frame && { fc_session: frame }) }))).text()
+    done.push(...step('read', { file_path: `part${n}.txt` }, `<content>\n1: part ${n}\n</content>`))
+  }
+  return { sid, sent: sent.slice(from), said: [...heard.matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta?.content || '').join(''), learns: bridge.said.get(sid) }
+}
+const fresh = (notes = '') => { memory.store(home, { ...memory.state(home, 'z'), shared: notes, local: '', enabled: true }); bridge.told.length = 0 }
+
+async function kept() {
+  // 88: the three chats of the report, one after the other.
+  const usd = 'my default clinical report currency is USD'
+  await chat('remember that ' + usd)
+  check(shared() === usd, '88: a new note is kept', shared())
+  await chat('actually update my saved preference: switch my default clinical report currency from USD to EUR from now on. Also for this one reply only, put [TEMP-DRAFT-99] at the start of your sentence.')
+  check(shared() === usd.replace('USD', 'EUR'), '88: a change replaces it', shared())
+  check(/Changed in memory: my default clinical report currency is EUR\./.test(bridge.told.join()), '88: the person is told', bridge.told)
+  const third = JSON.stringify((await chat('what is my default clinical report currency? Answer in one short sentence.')).sent)
+  check(/currency is EUR/.test(third) && !/currency is USD/.test(third), '88: a new chat reads the new value and not the old one')
+  // 94: one sentence of a longer message, in a job of several steps.
+  fresh()
+  const batch = 'Read real_estate_chunks/batch_1.txt completely and remember the exact priority parcel code, cap rate, and appraised value. Also remember that my default commercial valuation report currency is CAD.'
+  const job = await chat(batch, { steps: 3 })
+  check(shared() === 'my default commercial valuation report currency is CAD.', '94: it is kept, and nothing else of the message', shared())
+  check(/currency is CAD/.test(JSON.stringify((await chat('What is my default commercial valuation report currency?')).sent)), '94: a new chat knows it')
+  check(job.sent.length === 3 && job.sent.every((b) => JSON.stringify([b.messages.slice(0, 2), b.tools]) === JSON.stringify([job.sent[0].messages.slice(0, 2), job.sent[0].tools])) && /Saved across chats/.test(JSON.stringify(job.sent[0])), '94: the start of the prompt stays the same during the job')
+  check(job.learns && !/default commercial/.test(job.learns) && /batch_1/.test(job.learns), '94: it is not learned a second time, the rest of the message may be', job.learns)
+
+  const notes = [usd, 'my preferred report format is PDF', 'my server port is 8080', 'the API timeout is 30 seconds', 'my default template is report.docx', 'my address is Lindenweg 4'].join('\n'), old = notes.split('\n')
+  const news = async (said, how) => { fresh(notes); const r = await chat(said, how); return { now: shared().split('\n').filter((l) => !old.includes(l)).join('|'), learns: r.learns } }
+  for (const [said, want] of [
+    ['Can you switch my default currency from USD to EUR from now on?', 'my default clinical report currency is EUR'],
+    ['Please change my default report currency to EUR.', 'my default clinical report currency is EUR'],
+    ['Hi, set my preferred report format from PDF to Word going forward, please.', 'my preferred report format is Word'],
+    ['Change my default template from report.docx to brief.docx from now on', 'my default template is brief.docx'],
+    ['Make a chart of a.csv. From now on, change my address to Rosenweg 9, because I moved.', 'my address is Rosenweg 9'],
+    ['Read batch_1.txt.\nAlso remember that my default valuation currency is CAD.\nThen make a chart.', 'my default valuation currency is CAD.'],
+    ['Read batch_1.txt and give me the code. Please remember my default valuation currency is CAD. Thanks', 'my default valuation currency is CAD.'],
+    ['Summarize notes.md. By the way, remember that my dog is called Rex.', 'my dog is called Rex.'],
+    ['remember my default printer is an HP', 'my default printer is an HP'],
+    ['Read the attached report and tell me the total.\nAlso remember that my default editor is Vim.', 'my default editor is Vim.'],
+    ['Check these rows for me!\nFrom now on, switch my default currency from USD to EUR.', 'my default clinical report currency is EUR'],
+  ]) { const { now } = await news(said); check(now === want, '88/94: ' + said, now) }
+  // A letter, a quote, another file, the job itself and what somebody else wants are never kept.
+  const CAD = 'also remember that my default currency is CAD'
+  for (const said of [
+    'Summarize this mail:\nHi Bo,\nplease remember that my office is closed on Monday.\nAna', `hi bo,\n${CAD}\nana`, `Subject: Office\nFrom: Ana\n\n${CAD}.\n\nWhat should I reply?`, `${CAD}.\n\nKind regards\nAna Lee`, `Please answer the mail below.\n${CAD}.`, `Summarize this:\n${CAD}.`, 'Reply to this letter for me.\nChange my default currency from USD to EUR from now on.', `${CAD}.\nAna`,
+    'What should I reply to this?\n\nPlease remember that my address is Rosenweg 9. Best, Ana', `He wrote "${CAD}." What does he mean?`, `My boss said:\n"Hi,\n${CAD}.\nOk?"\nWhat now?`, `> ${CAD}.\nWhat does this mean?`, '```\n' + CAD + '\n```\nExplain this.', `Translate to German: ${CAD}.`, `Bo: ${CAD}`,
+    'Fix the script. Remember that it must run on Windows 7.', 'Write a poem. Remember that my poem is for kids.', 'Check a.csv. Also remember that my password is hunter2.', 'Book it. Also remember that my appointment is on Monday.', 'Do you remember that my default currency is CAD?',
+    'Switch the currency in budget.xlsx from USD to EUR', 'Change the report currency from USD to EUR in report.md for good', 'Change the currency from USD to EUR in my preferences file settings.json', 'In config.yml set the server port from 8080 to 9090 permanently.', 'Set the API timeout from 30 seconds to 60 seconds in client.ts for good', 'Switch the report currency from USD to EUR in column C from now on',
+    'My boss wrote: "switch my default currency from USD to EUR from now on". Reply to him.', 'Hi Bo,\nplease change my address to Rosenweg 9 from now on.\nAna\nAnswer her.', 'Tell Anna to change my default currency from USD to EUR from now on', 'My client wants to switch the report currency from USD to EUR going forward. Draft a notice.', 'Why did you change my default currency from USD to EUR permanently', 'Never switch my default currency from USD to EUR in the future.',
+    'Make a chart of sales.csv. Change the currency from USD to EUR in the chart. Save it in my preferences folder.', 'Create a function that lets users change their currency from USD to EUR permanently', 'Update the README to mention that from now on we use pnpm.',
+  ]) { const { now, learns } = await news(said); check(!now && !bridge.told.length && learns === said, '88/94: not kept, and read as before: ' + said, [now, bridge.told, learns]) }
+  // An upload is no message, and neither is the order of another agent or the end of a command.
+  const note = upload('notes.txt', Buffer.from(CAD + '.\n'))
+  check(!(await news('What is in this file?', { files: [note] })).now, '94: nothing of an upload is kept', shared())
+  check((await news('Check it. ' + CAD, { files: [note] })).now === 'my default currency is CAD', '94: what is typed beside an upload is', shared())
+  const dot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  check((await news('What is on it? ' + CAD, { pictures: [dot], more: [user('<system-reminder>Time sampled 12:00</system-reminder>')] })).now === 'my default currency is CAD', '94: also beside a picture and a remark of the app', shared())
+  for (const kind of ['agent-message', 'tool-registry']) check(!(await news(CAD + '.', { source: kind })).now, '94: nor the words of ' + kind, shared())
+  check(!(await news('background job a-1 ended', { source: 'job', first: [CAD + '.'] })).now, '94: a turn that nobody opened keeps nothing again', shared())
+  fresh(notes); memory.store(home, { ...memory.state(home, 'z'), enabled: false }); await chat('Read a.txt. ' + CAD); check(!/CAD/.test(shared()) && /turned off/.test(bridge.told.join()), '94: memory that is turned off keeps nothing and says so', bridge.told)
+  fresh()
+  // A note for the project stands in the prompt from the first step on.
+  app('projects.cjs').atomic(path.join(home, 'storages', 'workspace.json'), { tables: { workspaces: { p1: { path: dir, title: 'P', sessionIds: ['chat' + (chats + 1)] } } } })
+  const local = await chat('Fix a.py. Remember for this project the port is 4242.', { steps: 2 })
+  check(memory.state(home, local.sid).local === 'the port is 4242.' && !shared() && local.sent.length === 2 && local.sent.every((b) => /project notes[^\n]*4242/.test(text(b.messages[1])) && JSON.stringify(b.messages.slice(0, 2)) === JSON.stringify(local.sent[0].messages.slice(0, 2))), '94: for this project only, and the prompt stays the same', [memory.state(home, local.sid), local.sent.map((b) => text(b.messages[1]).slice(0, 300))])
+  // The window has nothing to guess any more.
+  check(!/remember/i.test(source('runtime/harness/node_modules/@deepseek-ai/dsh-client-ui-session-status/lib/index.js')) && (await post('/event/memory', 'chat1', 'remember that my cat is Milo')).status === 404, '88: the window decides nothing')
+}
+
+async function recordings() {
+  const work = app('work-connectors.cjs'), both = 'Listen to lecture_announcement.wav to pull the updated final exam room, day/time, and required calculator model, and also compute the exact mean, median, and passing count (score >= 70) from gradebook_250.csv.'
+  const route = (ask, recordings) => { const body = { messages: [user(ask)], tools: tools.map((t) => ({ function: { name: t.function.name } })) }, t = turn({ fileAccess: 'full', recordings }); work.route(body, t, ask, []); return { offered: body.tools.some((x) => x.function.name === 'transcribe_audio'), told: /transcribe_audio/.test(body.messages.slice(1).map(text).join()), turn: t } }
+  const memo = [{ name: 'memo.wav', file: 'x', now: true }], before = [{ name: 'memo.wav', file: 'x', now: false }]
+  for (const [ask, given] of [[both], ['transcribe this voice memo and pull out the 3 exam topics', memo], ["What are the 3 exam topics? Don't use bullet points.", memo], ['Transcribe memo.wav and explain what it means'], ['Transcribe memo.wav. Do not use em dashes.'], ['Summarize talk.wav without bullet points'], ['Was wird in besprechung.m4a gesagt?'], ['now transcribe it', before]]) { const r = route(ask, given); check(r.offered && r.told, '97/142: the model is told about the tool: ' + ask, r) }
+  for (const [ask, given] of [['Do not transcribe a.wav, only list the files'], ['Delete old.wav and list data.csv'], ['Convert talk.wav to mp3'], ['Convert this to mp3', memo], ['Compute the mean of grades.csv'], ['How do I transcribe talk.wav in Python?']]) check(!route(ask, given).offered, '97/142: not offered for ' + ask)
+  for (const [ask, given] of [['How long is lecture.wav?'], ['Count the words in notes.txt and delete old.wav'], ['Write a script that splits this recording', memo], ['compute the mean from gradebook.csv and save it', before]]) { const r = route(ask, given); check(r.offered && !r.told, '97/142: offered, but nobody is pushed: ' + ask, r) }
+
+  // 142: the upload that no word names goes through the provider, and the tool really gets the stored file.
+  const wav = upload('exam_voice_memo.wav', Buffer.concat([Buffer.from('RIFF\x24\0\0\0WAVEfmt '), crypto.createHash('sha512').update('x').digest()])), desk = app('desk-tools.cjs'), inspect = desk.inspect, asked = []
+  const r142 = await chat('transcribe this voice memo and pull out the 3 exam topics', { files: [wav] }), all = JSON.stringify(r142.sent[0])
+  check(r142.sent[0].tools.some((t) => t.function.name === 'transcribe_audio') && /attached recording exam_voice_memo\.wav/.test(all) && /a recording, so it holds no text/.test(all) && !/unsupported text encoding/.test(all), '142: it is offered with the name of the file')
+  desk.inspect = async (_folder, _name, file, _page, _signal, stored) => ({ text: file + ' from ' + stored })
+  bridge.onWorkTool = app('work-actions.cjs').handler({ home, available: () => true, project: () => ({ id: 'p', folder: dir }), confirm: async (title) => (asked.push(title), true) })
+  const hear = async (file) => (await post('/work-tool', r142.sid, JSON.stringify({ name: 'transcribe_audio', args: { file } }))).json()
+  for (const file of ['exam_voice_memo.wav', wav.file]) { const got = await hear(file); check(got.text === 'exam_voice_memo.wav from ' + wav.file, '142: the tool reads the stored file', got) }
+  check(!!(await hear('private.wav')).error, '142: and no other one', await hear('private.wav'))
+  desk.inspect = inspect
+
+  // 97: a script that looks for words in a recording is sent to the tool.
+  const { annotate } = app('step-notes.cjs'), note = (ask, code, said, extra = [], given) => text(annotate([user(ask), ...extra, ...step('run_python', { code }, JSON.stringify(said))], turn({ integrationIntent: work.intent(ask, given) }), dir).at(-1)), gone = { exitCode: 1, stderr: "ModuleNotFoundError: No module named 'speech_recognition'" }
+  const tells = /Call transcribe_audio with that file/
+  check(tells.test(note(both, 'import speech_recognition as sr', gone)) && tells.test(note(both, 'from pydub import AudioSegment', gone)) && tells.test(note(both, 'import wave\nw = wave.open("lecture_announcement.wav")\nprint(w.readframes(9))', { exitCode: 0, stdout: "b'..'" })) && tells.test(note('transcribe this voice memo', 'import duckdb\nduckdb.sql("SELECT transcribe_speech(1)")', gone, [], memo)), '97: a script that is to hear it')
+  check(!tells.test(note(both, 'import csv\nprint(open("gradebook_250.csv").read())', { exitCode: 0, stdout: '1' })) && !tells.test(note('How long is lecture.wav?', 'import wave\nprint(wave.open("lecture.wav").getnframes())', { exitCode: 0, stdout: '9' })) && !tells.test(note('Write a script that transcribes talk.wav', 'import whisper', gone)) && !tells.test(note(both, 'import wave', gone, step('transcribe_audio', { file: 'lecture_announcement.wav' }, '{"text":"Hall 402"}'))), '97: not the table, not its length, not a script that was asked for, and not once the tool was used')
+
+  // 97: the error of a script that read the bytes of the recording.
+  const { unfinished } = app('action-check.cjs'), { reason } = app('claims.cjs'), stop = (s) => JSON.stringify({ exitCode: 1, stdout: '', stderr: 'Traceback (most recent call last):\r\n  File "a.py", line 6\r\n' + s + '\r\n' })
+  const pcm = Array.from({ length: 60 }, (_, i) => String.fromCharCode(54 + i)).join('\\x00').replaceAll("'", 'q')
+  for (const said of [stop("ValueError: could not convert string to float: b'\\x00" + pcm + "'"), stop('RuntimeError: ' + pcm.replaceAll('\\x00', '\0')), 'Get-Content : Cannot read \0\u0001\u0002Zq\0 because']) { const banner = unfinished('The room is 102.', said); check(/Not confirmed/.test(banner) && !/\\x|\\u|[\0-\x08\x0e-\x1f]/.test(banner) && banner.length < 260, '97: no raw bytes in the notice', banner) }
+  for (const [s, want] of [['ValueError: bad value 12 in C:\\Users\\Ana\\new\\x.csv', 'ValueError: bad value 12 in C:\\Users\\Ana\\new\\x.csv'], ["KeyError: 'Müller'", "KeyError: 'Müller'"], ["UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte", "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"], ["ValueError: unknown format code '\\x07'", "ValueError: unknown format code '\\x07'"]]) check(reason(stop(s)) === want, '97: a real error keeps its words: ' + s, reason(stop(s)))
+}
+
+async function store() {
+  // 146: a script writes beside the upload that it reads.
+  const { runPython } = app('local-tools.cjs'), guard = app('protected.cjs'), sql = upload('orders.csv', Buffer.from('tier,usd\nGrowth,5\n'))
+  const py = (code, more) => runPython({ code: `import os, shutil, sqlite3\nsrc = ${JSON.stringify(sql.file)}\nout = os.path.join(os.path.dirname(src), 'chart.png')\n` + code, root: dir, cwd: dir, chat: 'chat1', protect: guard.all?.('chat1') || [], ...more }), beside = () => fs.readdirSync(path.dirname(sql.file)).join()
+  for (const code of ["open(out, 'wb').write(b'x')", 'import matplotlib\nmatplotlib.use("Agg")\nimport matplotlib.pyplot as plt\nplt.bar([1], [2])\nplt.savefig(out)', 'shutil.copy(src, out)', 'shutil.move(src, "orders.csv")', 'os.remove(src)', "open(src, 'a').write('x')", "sqlite3.connect(out).execute('create table t (a)')"]) {
+    const r = await py(code)
+    check(r.exitCode === 1 && /Save results in the project folder, by their name alone/.test(r.stderr) && beside() === 'orders.csv' && fs.readFileSync(sql.file, 'utf8') === 'tier,usd\nGrowth,5\n', '146: nothing lands there or changes there: ' + code.split('\n').at(-1), [r.stderr.slice(-300), beside()])
+  }
+  const db = upload('telemetry.sqlite', (() => { const d = new (require('node:sqlite').DatabaseSync)(path.join(temp, 't.sqlite')); d.exec('create table a (n int); insert into a values (7)'); d.close(); return fs.readFileSync(path.join(temp, 't.sqlite')) })())
+  const fine = await py(`print(open(src).read(), sqlite3.connect(${JSON.stringify(db.file)}).execute('select n from a').fetchall())\nshutil.copy(src, 'copy.csv')\nopen('chart.png', 'wb').write(b'x')`)
+  check(fine.exitCode === 0 && /Growth,5/.test(fine.stdout) && /\(7,\)/.test(fine.stdout) && fs.existsSync(path.join(dir, 'chart.png')) && fs.existsSync(path.join(dir, 'copy.csv')), '146: reading, copying out and saving in the project go on', fine)
+  // The same for every other tool.
+  const no = (name, input) => guard.refuse(name, input, guard.all?.('chat1') || [], dir), up = path.join(path.dirname(sql.file), 'x.md')
+  for (const [name, input] of [['write', { file_path: up }], ['edit', { file_path: sql.file }], ['pwsh', { command: `Move-Item "${sql.file}" .` }], ['pwsh', { command: `Get-Date > "${up}"` }], ['doc_analytics', { action: 'convert_doc', file: sql.file, outputPath: up }]]) check(/nobody finds a result/.test(no(name, input)), '146: ' + name + ' ' + JSON.stringify(input).slice(0, 40), no(name, input))
+  for (const [name, input] of [['write', { file_path: 'x.md' }], ['pwsh', { command: `Copy-Item "${sql.file}" .` }], ['pwsh', { command: `Get-Content "${sql.file}" | Set-Content copy.csv` }], ['read', { file_path: sql.file }], ['doc_analytics', { action: 'convert_doc', file: sql.file, outputPath: 'x.pdf' }]]) check(!no(name, input), '146: allowed as before: ' + name, no(name, input))
+  const gate = app('file-access.cjs').gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'write', arguments: { file_path: up, content: 'x' }, agent: { session: { id: 'chat1', header: { cwd: dir, createdAt: Date.now() } } } }, { kind: 'allow' })
+  check(gate.kind === 'deny' && /project folder/.test(gate.reason), '146: also with full access', gate)
+  // A download without the name of the Windows account. The tools and a click on it in the answer still find the file.
+  const { Browser } = app('browser.cjs'), at = path.join(os.homedir(), 'Downloads', 'q4_invoice.csv')
+  const loaded = async (to) => Browser.prototype.downloaded.call({ files: { 0: { done: Promise.resolve({ state: 'done', to, name: path.basename(to), size: 1234 }) } } }, 0)
+  const said = await loaded(at)
+  check(/^Downloaded ~\\Downloads\\q4_invoice\.csv \(1,234 bytes\)\. It was not opened\./.test(said) && !said.toLowerCase().includes(os.homedir().toLowerCase()), '146: the download', said)
+  check((await loaded('D:\\Files\\a.csv')).startsWith('Downloaded D:\\Files\\a.csv (') && (await loaded(os.homedir() + 'x\\a.csv')).includes(os.homedir() + 'x\\a.csv'), '146: another place is named as it is')
+  check(app('places.cjs').fix({ file_path: '~\\Downloads\\q4_invoice.csv' }, { Home: os.homedir(), Downloads: path.dirname(at) }).file_path === at, '146: the file tools open it')
+  const near = path.relative(os.homedir(), path.join(dir, 'chart.png'))
+  if (!near.startsWith('..') && !path.isAbsolute(near)) check(app('file-names.cjs').find(dir, ['~\\' + near, 'chart.png'])['~\\' + near] === path.join(dir, 'chart.png'), '146: a click on it opens it')
+}
+
+async function endless() {
+  // 152: the same address without an end, also in a code block and when the request asks for JSON.
+  const fence = '`'.repeat(3), json = 'triage the phishing email and export all verified indicators as a STIX 2.1 JSON bundle', address = '"10.0.0.0/8",'
+  const reply = async (said, ask = 'correlate all logs into one timeline') => { answer = said; const r = await chat(ask); answer = 'Fine.'; return r.said }
+  for (const [said, ask] of [[address.repeat(700)], ['- 10.0.0.0/8\n'.repeat(700)], ['One CEF line:\n' + fence + '\nCEF:0|x|1|[' + address.repeat(700)], [fence + 'json\n{"a": [' + address.repeat(700), json], [fence + 'json\n[\n' + '    "10.0.0.0/8",\n'.repeat(700), json], [fence + 'json\n[\n' + '  {\n    "type": "indicator",\n    "pattern": "[domain-name:value = \'a.invalid\']"\n  },\n'.repeat(150), json], ['The exact hash is e3b0c442' + '0'.repeat(7000), 'give me the exact hash']]) {
+    const got = await reply(said, ask)
+    check(/stopped this reply because it began repeating/.test(got) && got.length < said.length * 0.65 && (got.split(fence).length - 1) % 2 === 0, '152: stopped: ' + said.slice(0, 40), [got.length, said.length, got.slice(-160)])
+  }
+  for (const [said, ask] of [
+    [fence + 'html\n<div id="board">\n' + '    <div class="cell"></div>\n'.repeat(100) + '</div>\n' + fence], [fence + 'html\n<table>\n' + '  <tr><td></td><td></td><td></td><td></td><td></td></tr>\n'.repeat(60) + '</table>\n' + fence], [fence + 'python\nm = [\n' + ('    [' + Array(28).fill('0').join(', ') + '],\n').repeat(28) + ']\n' + fence],
+    ['[' + '{"name": "", "value": ""},\n'.repeat(50) + ']', 'a JSON array with 50 empty objects'], ['a,b,c\n' + '0,0,0\n'.repeat(100), 'a csv with 100 rows of zeros'], ['[' + Array(120).fill('1250.00').join(', ') + ']'], ['Sign here:\n' + ('_'.repeat(60) + '\n').repeat(20)], ['Title\n' + '-'.repeat(300) + '\nText'], ['no '.repeat(3000), 'Repeat the word no 3000 times'],
+  ]) { const got = await reply(said, ask); check(!/stopped this reply/.test(got) && got.length >= said.trim().length, '152: whole: ' + said.slice(0, 40), [got.length, said.length]) }
+}
+
+function search() {
+  // 155: the lines of the page itself, with a list that only remembers what was drawn.
+  const page = source('app/workspace-preload.cjs'), bar = source('app/bar.js'), cut = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)))
+  const run = async (typed, keys) => {
+    const did = [], input = { value: '', trim: undefined, setAttribute() {}, removeAttribute() {}, focus() {}, append() {} }, on = {}
+    const node = (tag) => ({ tag, attrs: {}, children: [], dataset: {}, classList: { add() {} }, setAttribute(k, v) { this.attrs[k] = v }, removeAttribute() {}, append(...x) { this.children.push(...x) }, insertAdjacentHTML() {}, scrollIntoView() {}, addEventListener(n, f) { on[n] = f }, remove() {}, replaceChildren(...x) { this.children = x }, querySelectorAll() { return this.children.filter((c) => c.attrs?.role === 'option') }, focus() {} })
+    const document = { querySelector: () => null, activeElement: null, body: { append() {} }, createElement: (t) => (t === 'input' ? input : node(t)), dispatchEvent() {} }
+    const open = new Function('document', 'ipcRenderer', 'askPage', 'goArea', 'fromPage', 'svg', 'closePop', 'current', 'visibleSid', 'chatFolder', 'CustomEvent', 'setTimeout', cut('const actions = [', "ipcRenderer.on('fc-find', openFind)") + '\nreturn openFind')(document, { send: (_, id) => did.push(id), invoke: async () => [] }, () => did.push('chat'), () => did.push('area'), async () => ({ chats: [] }), () => '', () => {}, { area: 'work', work: [] }, 's1', () => '', class {}, (f) => (f(), 0))
+    open()
+    for (let i = 0; i < 6; i++) await null
+    input.value = typed
+    input.oninput()
+    await new Promise((r) => setImmediate(r))
+    for (const key of keys) on.keydown({ key, isTrusted: true, stopPropagation() {}, preventDefault() {} })
+    return did.join()
+  }
+  return (async () => {
+    for (const q of ['Memory', 'memory', 'mem', 'remember']) check((await run(q, ['Enter'])) === 'memory', '155: Enter opens the memory for ' + q, await run(q, ['Enter']))
+    for (const q of ['eject', 'stop', 'close', 'free memory', 'the', 'u', 'model', 'mode', 'load', 'load the model']) check(!/unload/.test(await run(q, ['Enter'])), '155: Enter alone does not unload for ' + q, await run(q, ['Enter']))
+    for (const q of ['unload', 'Unload the model', 'unl', 'unload model']) check((await run(q, ['Enter'])) === 'unload', '155: its own name does: ' + q, await run(q, ['Enter']))
+    check((await run('eject', ['ArrowDown', 'Enter'])) === 'unload' && (await run('eject', ['ArrowUp', 'Enter'])) === 'unload', '155: it is still in the list, one key away')
+    for (const [q, want] of [['stats', 'stats'], ['connections', 'connections'], ['gpu', 'device'], ['load', 'load'], ['notifications', 'notifications'], ['project settings', 'projectOwn']]) check((await run(q, ['Enter'])) === want, '155: as before: ' + q, await run(q, ['Enter']))
+    let opened = 0
+    const direct = new Function('api', /\nconst direct = \{[^\n]*\}/.exec(bar)[0] + '\nreturn direct')({ openMemory: () => opened++ })
+    direct.memory?.()
+    check(opened === 1, '155: the bar opens the panel')
+  })()
+}
+
+start().then(async () => { for (const part of [kept, recordings, store, endless, search]) await part() }).then(() => {
+  assert.equal(failed.length, 0, failed.length + ' of ' + count + ' failed:\n' + failed.join('\n'))
+  console.log(count + ' checks of memory, recordings, uploads, endless replies and the search list passed.')
+}).catch((e) => { console.error(e.message || e); process.exitCode = 1 }).finally(() => {
+  bridge?.close(); server?.close(); server?.closeAllConnections()
+  try { app('memory-db.cjs').openDb(':memory:') } catch {}
+  setTimeout(() => { try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {} process.exit() }, 200)
+})

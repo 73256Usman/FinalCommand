@@ -802,8 +802,9 @@ const actions = [
   ['GitHub', 'link', 'repositories push pull clone', 'github'],
   ['Model and device', 'gauge', 'gpu speed context quant', 'device'],
   ['Manage models', 'gauge', 'add download gguf', 'models'],
-  ['Unload the model', 'power', 'free memory stop close eject', 'unload'],
   ['Load the model', 'power', 'start wake', 'load'],
+  ['Unload the model', 'power', 'free memory stop close eject', 'unload'],
+  ['Memory', 'memory', 'remember notes saved facts forget', 'memory'],
   ['Stats', 'chart', 'tokens usage time', 'stats'],
   ['Storage and backup', 'storage', 'disk space restore', 'storage'],
   ['Notifications', 'bell', 'sounds alerts', 'notifications'],
@@ -858,10 +859,11 @@ function openFind() {
   }
   const mark = () => {
     const rows = [...list.querySelectorAll('[role=option]')]
-    on = Math.max(0, Math.min(on, rows.length - 1))
+    on = Math.max(groups.actions[0]?.weak ? -1 : 0, Math.min(on, rows.length - 1))
     rows.forEach((r, i) => r.setAttribute('aria-selected', String(i === on)))
     rows[on]?.scrollIntoView({ block: 'nearest' })
     if (rows[on]) input.setAttribute('aria-activedescendant', rows[on].id)
+    else input.removeAttribute('aria-activedescendant')
   }
   const paint = () => {
     const words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean),
@@ -914,14 +916,17 @@ function openFind() {
       words = q.toLowerCase().split(/\s+/).filter(Boolean),
       fits = (text) => words.every((w) => text.toLowerCase().includes(w)),
       // "load the model" also fits "Unload the model".
-      begins = (text) => words.every((w) => (' ' + text.toLowerCase()).includes(' ' + w))
+      begins = (text) => words.every((w) => (' ' + text.toLowerCase()).includes(' ' + w)),
+      // Unloading takes its own name. By another word it comes last, and Enter alone does not start it.
+      weak = (label, go) => go === 'unload' && (q.length < 3 || !fits(label))
     on = 0
     const all = [...actions, current.area === 'work' ? ['Go to Chat', 'chat', 'area switch', () => goArea('chat')] : ['Go to Work', 'work', 'area switch', () => goArea('work')]]
     groups.actions = all
       .filter(([label, , more]) => fits(label + ' ' + more))
-      .sort((a, b) => begins(b[0]) - begins(a[0]) || fits(b[0]) - fits(a[0]))
+      .sort((a, b) => weak(a[0], a[3]) - weak(b[0], b[3]) || begins(b[0]) - begins(a[0]) || fits(b[0]) - fits(a[0]))
       .slice(0, q ? 5 : 7)
-      .map(([label, icon, , go]) => ({ label, icon, run: go }))
+      .map(([label, icon, , go]) => ({ label, icon, run: go, weak: weak(label, go) }))
+    if (groups.actions[0]?.weak) on = -1
     mine.chats ||= fromPage({}).then((r) => r.chats || [])
     const chats = await mine.chats
     if (turn !== mine.turn || find !== mine) return
@@ -961,7 +966,7 @@ function openFind() {
     } else if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
       e.preventDefault()
       const n = list.querySelectorAll('[role=option]').length
-      if (n) on = (on + (e.key === 'ArrowDown' ? 1 : n - 1)) % n
+      if (n) on = e.key === 'ArrowDown' ? (on + 1) % n : (on > 0 ? on : n) - 1
       mark()
     } else if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault()
