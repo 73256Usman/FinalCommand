@@ -1468,15 +1468,12 @@ class Bridge {
         return
       }
       const guard = require('./replies.cjs')
-      const stream =
-        body.stream &&
-        mode !== 'internal' &&
-        guard.enabled(body.messages) &&
-        mime.includes('text/event-stream')
-          ? guard.protect(upstream, () => {
-              this.stats.repeated = true
-            })
-          : upstream
+      const watch = body.stream && mode !== 'internal' && mime.includes('text/event-stream') && guard.enabled(body.messages)
+      const stream = watch
+        ? guard.protect(upstream, () => {
+            this.stats.repeated = true
+          }, watch)
+        : upstream
       await pipeline(stream, res)
     } finally {
       if (this.stats?.started) {

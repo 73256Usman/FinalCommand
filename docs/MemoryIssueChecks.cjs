@@ -181,7 +181,21 @@ async function store() {
   if (!near.startsWith('..') && !path.isAbsolute(near)) check(app('file-names.cjs').find(dir, ['~\\' + near, 'chart.png'])['~\\' + near] === path.join(dir, 'chart.png'), '146: a click on it opens it')
 }
 
-start().then(async () => { for (const part of [kept, recordings, store]) await part() }).then(() => {
+async function endless() {
+  // 152: the same address without an end, also in a code block and when the request asks for JSON.
+  const fence = '`'.repeat(3), json = 'triage the phishing email and export all verified indicators as a STIX 2.1 JSON bundle', address = '"10.0.0.0/8",'
+  const reply = async (said, ask = 'correlate all logs into one timeline') => { answer = said; const r = await chat(ask); answer = 'Fine.'; return r.said }
+  for (const [said, ask] of [[address.repeat(700)], ['- 10.0.0.0/8\n'.repeat(700)], ['One CEF line:\n' + fence + '\nCEF:0|x|1|[' + address.repeat(700)], [fence + 'json\n{"a": [' + address.repeat(700), json], [fence + 'json\n[\n' + '    "10.0.0.0/8",\n'.repeat(700), json], [fence + 'json\n[\n' + '  {\n    "type": "indicator",\n    "pattern": "[domain-name:value = \'a.invalid\']"\n  },\n'.repeat(150), json], ['The exact hash is e3b0c442' + '0'.repeat(7000), 'give me the exact hash']]) {
+    const got = await reply(said, ask)
+    check(/stopped this reply because it began repeating/.test(got) && got.length < said.length * 0.65 && (got.split(fence).length - 1) % 2 === 0, '152: stopped: ' + said.slice(0, 40), [got.length, said.length, got.slice(-160)])
+  }
+  for (const [said, ask] of [
+    [fence + 'html\n<div id="board">\n' + '    <div class="cell"></div>\n'.repeat(100) + '</div>\n' + fence], [fence + 'html\n<table>\n' + '  <tr><td></td><td></td><td></td><td></td><td></td></tr>\n'.repeat(60) + '</table>\n' + fence], [fence + 'python\nm = [\n' + ('    [' + Array(28).fill('0').join(', ') + '],\n').repeat(28) + ']\n' + fence],
+    ['[' + '{"name": "", "value": ""},\n'.repeat(50) + ']', 'a JSON array with 50 empty objects'], ['a,b,c\n' + '0,0,0\n'.repeat(100), 'a csv with 100 rows of zeros'], ['[' + Array(120).fill('1250.00').join(', ') + ']'], ['Sign here:\n' + ('_'.repeat(60) + '\n').repeat(20)], ['Title\n' + '-'.repeat(300) + '\nText'], ['no '.repeat(3000), 'Repeat the word no 3000 times'],
+  ]) { const got = await reply(said, ask); check(!/stopped this reply/.test(got) && got.length >= said.trim().length, '152: whole: ' + said.slice(0, 40), [got.length, said.length]) }
+}
+
+start().then(async () => { for (const part of [kept, recordings, store, endless]) await part() }).then(() => {
   assert.equal(failed.length, 0, failed.length + ' of ' + count + ' failed:\n' + failed.join('\n'))
   console.log(count + ' checks of memory, recordings, uploads, endless replies and the search list passed.')
 }).catch((e) => { console.error(e.message || e); process.exitCode = 1 }).finally(() => {

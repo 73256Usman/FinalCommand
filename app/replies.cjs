@@ -60,6 +60,19 @@ function repeating(text) {
   }
   return false
 }
+// The same address, number or line again without an end. A board of equal cells or a table of zeros is over long before
+// 150 rounds or 6,000 characters, so this also holds inside code and data.
+function stuck(text) {
+  const end = text.length, last = text.slice(-64)
+  if (end < 2064) return false
+  for (let p = text.lastIndexOf(last, end - 65); p >= 0 && end - 64 - p <= 2048; p = text.lastIndexOf(last, p - 1)) {
+    const n = end - 64 - p, long = Math.min(Math.max(2000, 150 * n), Math.max(6000, 4 * n))
+    if (end >= long + n && text.slice(-long) === text.slice(-long - n, -n)) return true
+    if (!p) break
+  }
+  return false
+}
+// What is watched in the answer: nothing where a repetition was asked for, only endless loops in exact output and data, or both.
 function enabled(messages) {
   const last = messages.findLast(
     (m) =>
@@ -70,12 +83,8 @@ function enabled(messages) {
   )
   const q =
     typeof last?.content === 'string' ? last.content : (last?.content || []).map((p) => p.text).join(' ')
-  return (
-    !/<\/?think>/i.test(q) &&
-    !/\b(?:repeat|verbatim|exact(?:ly)?|literal|same line|duplicate|(?<!\.)csv|reproduce|transcribe|(?<!\.)json|(?<!\.)xml|template|raw data)\b/i.test(
-      q,
-    )
-  )
+  if (/<\/?think>|\b(?:repeat|same line|duplicate)\b/i.test(q)) return false
+  return /\b(?:verbatim|exact(?:ly)?|literal|(?<!\.)csv|reproduce|transcribe|(?<!\.)json|(?<!\.)xml|template|raw data)\b/i.test(q) ? 'endless' : true
 }
 // Some local templates send a separate reasoning channel, then emit a second
 // closing delimiter and replay the answer. Only suppress an isolated delimiter
@@ -128,13 +137,15 @@ function answerText() {
   }
   return push
 }
-async function* protect(source, onLoop) {
+async function* protect(source, onLoop, watch = true) {
   const clean = answerText()
   let separate = false
   let tail = '',
     carry = '',
     count = 0,
-    skip = false
+    skip = false,
+    exact = watch !== true,
+    fences = 0
   const decoder = new StringDecoder('utf8')
   for await (const chunk of source) {
     carry += decoder.write(Buffer.from(chunk))
@@ -156,7 +167,7 @@ async function* protect(source, onLoop) {
           c?.finish_reason ||
           row.slice(5).trim() === '[DONE]'
         )
-        if (separate) {
+        if (separate && watch === true) {
           if (typeof d?.content === 'string') {
             const value = clean(d.content, done)
             if (value !== d.content) {
@@ -178,17 +189,15 @@ async function* protect(source, onLoop) {
         if (done) skip = true
         if (!skip && typeof d?.content === 'string') {
           // Two rounds of a long answer have to fit.
+          const before = tail.slice(-2)
+          fences += (before + d.content).split(/`{3}|~{3}/).length - 1
           tail = (tail + d.content).slice(-13000)
           count += d.content.length
-          if (
-            tail.includes(String.fromCharCode(96).repeat(3)) ||
-            tail.includes('~~~') ||
-            tail.includes('<tool_call>')
-          )
-            skip = true
+          if (fences) exact = true
+          if (tail.includes('<tool_call>')) skip = true
           if (!skip && count >= 32) {
             count = 0
-            if (repeating(tail)) {
+            if (stuck(tail) || (!exact && repeating(tail))) {
               onLoop?.()
               const format = (delta, finish_reason) =>
                 'data: ' +
@@ -197,6 +206,7 @@ async function* protect(source, onLoop) {
               yield format(
                 {
                   content:
+                    (fences % 2 ? '\n```' : '') +
                     '\n\n*FinalCommand stopped this reply because it began repeating. Check any completed steps before asking for the next one.*',
                 },
                 null,
@@ -214,4 +224,4 @@ async function* protect(source, onLoop) {
   carry += decoder.end()
   if (carry) yield carry
 }
-module.exports = { style, enabled, protect, repeating }
+module.exports = { style, enabled, protect, repeating, stuck }
