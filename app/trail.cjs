@@ -290,7 +290,7 @@ async function note(ask, folder, turn, engine, signal) {
 }
 async function mark(messages, folder, turn, engine, signal) {
   // The engine sends a request as text or as a list of parts, where pictures may stand beside the text.
-  const { typed } = require('./places.cjs'), said = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).find((p) => p.type === 'text')?.text || '')
+  const { typed } = require('./places.cjs'), said = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).find((p) => p.type === 'text' && typed(p.text))?.text || '')
   const last = messages.findLastIndex((m) => m.role === 'user' && said(m) && !/^\s*</.test(said(m)))
   const newest = last < 0 ? '' : said(messages[last])
   const fresh = newest && !newest.includes(MARK) ? await note(typed(newest), folder, turn, engine, signal) : ''

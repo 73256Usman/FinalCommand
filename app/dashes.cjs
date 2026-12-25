@@ -123,7 +123,7 @@ function sources(messages) {
   let all
   return () => (all ??= flat((messages || []).filter((m) => m?.role === 'user' || m?.role === 'tool').map(plain).join('\n')))
 }
-const request = (messages) => plain((messages || []).findLast((m) => m?.role === 'user' && !/^\s*</.test(plain(m))))
+const request = (messages) => require('./places.cjs').typed(plain((messages || []).findLast((m) => m?.role === 'user' && !/^\s*</.test(plain(m)))))
 const wanted = (messages) => {
   const ask = request(messages)
   return WANTED.test(ask) && !AGAINST.test(ask)

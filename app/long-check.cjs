@@ -13,7 +13,7 @@ function original(ask) {
   if (!ask.startsWith(MARK)) return ask
   try {
     const later = ask.indexOf('\n\nAdded later, and it counts more')
-    return fs.readFileSync(/The complete text is in (.+?) \(\d+ lines\)/.exec(ask)[1], 'utf8') + (later < 0 ? '' : ask.slice(later))
+    return require('./places.cjs').typed(fs.readFileSync(/The complete text is in (.+?) \(\d+ lines\)/.exec(ask)[1], 'utf8')) + (later < 0 ? '' : ask.slice(later))
   } catch {
     return ask
   }

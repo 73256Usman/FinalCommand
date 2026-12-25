@@ -415,14 +415,24 @@ def archive(path):
         head = f"Archive with {len(files)} file{'s' if len(files) != 1 else ''}" + (", locked with a password" if locked else "") + ":"
         how = "To use what is inside, extract it with run_python (zipfile, extractall) into a work or result folder, not beside the archive. Databases and Office files inside can only be opened after that."
         out = [["contents", "\n".join([head, *rows, "", how])]]
-        room = 6000
-        for i in files:
-            if locked or i.file_size > min(room, 3000) or not re.search(r"(?i)(?:^|/)readme[^/]*$|\.(?:txt|md)$", i.filename):
+        # Small texts are shown at once, notes before tables, calendars and settings. Of the others only the name is known, and that is said.
+        room, names = 6000, []
+        note = lambda i: re.search(r"(?i)(?:^|/)readme[^/]*$|\.(?:txt|md)$", i.filename)
+        for i in sorted(files, key=lambda i: not note(i)):
+            said = b"\0"
+            if not locked and i.file_size <= min(room, 3000) and (note(i) or re.search(r"(?i)\.(?:csv|tsv|jsonl?|ndjson|ics|vcf|eml|log|xml|ya?ml|ini|toml|html?)$", i.filename)):
+                try:
+                    said = z.read(i)
+                except Exception:  # One broken file does not hide the others.
+                    pass
+            if b"\0" in said:
+                names.append(i.filename)
                 continue
-            said = z.read(i)
-            if b"\0" not in said:
-                out.append([i.filename, said.decode("utf-8-sig", "replace").strip()])
-                room -= len(said)
+            out.append([i.filename, said.decode("utf-8-sig", "replace").strip()])
+            room -= len(said)
+        if names:
+            more = f" and {len(names) - 12} more" if len(names) > 12 else ""
+            out[0][1] += f" Only the names of these are shown, and nobody has looked into them yet: {', '.join(names[:12])}{more}. Do that before you say what stands in them, or that something is not in this archive."
         return out
 
 

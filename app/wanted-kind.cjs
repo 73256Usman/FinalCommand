@@ -7,7 +7,7 @@ const MAKE = /\b(?:make|makes|create|creates|build|generate|prepare|produce|draf
 // The word for the file has to be the thing itself: "a spreadsheet with ...", never "a spreadsheet formula".
 const END = String.raw`(?=\s*(?:$|[.,;:!?)\n]|(?:with|for|from|that|which|about|of|on|to|in|into|and|or|where|so|using|please|pls|plz|i|we|containing|listing|showing|called|named|by|at|as|including|it|if|then|based|out|comparing|summari[sz]ing|explaining)\b))`
 const KINDS = [
-  { name: 'an Excel file', ext: ['.xlsx', '.xlsm'], words: String.raw`(?:excel|xlsx)(?: (?:file|list|overview|sheet|spread ?sheet|workbook|table|document))?|spr[ea]+d[ -]?sh?[ea]+ts?|workbook`, how: 'doc_analytics with build_spreadsheet, or run_python' },
+  { name: 'an Excel file', ext: ['.xlsx', '.xlsm'], words: String.raw`(?:excel|xlsx)(?: (?:(?:comparison|summary|budget|expense|cost|price|sales|data|tracking|planning|calculation|inventory|project) )?(?:file|list|overview|sheet|spread ?sheet|workbook|table|document))?|spr[ea]+d[ -]?sh?[ea]+ts?|workbook`, how: 'doc_analytics with build_spreadsheet, or run_python' },
   { name: 'a Word file', ext: ['.docx'], words: String.raw`(?:(?:ms|microsoft) )?word(?: (?:file|document|doc))?|docx(?: file)?`, how: 'doc_analytics with convert_doc from a .md file, or run_python', only: /\b(?:word (?:file|document|doc)|docx|(?:in|into|to|as|for) (?:(?:ms|microsoft) )?word)\b/i },
   { name: 'a PDF file', ext: ['.pdf'], words: String.raw`pdf(?: (?!files|tools?|readers?|viewers?|editors?|converters?|mergers?)[\p{L}-]+)?`, how: 'doc_analytics with convert_doc from a .md or .html file, or run_python with fpdf (from fpdf import FPDF), never by writing the bytes of a PDF yourself' },
   { name: 'a PowerPoint file', ext: ['.pptx'], words: String.raw`(?:power ?point|pptx)(?: (?:file|presentation|slides|deck))?|presentation|slide ?(?:deck|show)|slides`, how: 'doc_analytics with build_slides, or run_python' },
@@ -25,6 +25,8 @@ const STYLED = /\b(?:themed?|dark mode|light mode|colou?rs?|colou?red|design(?:e
 const ELSEWHERE = /\b(?:excel|xlsx|spr[ea]+d[ -]?sh?[ea]+ts?|word|docx?|pdf|power ?point|slides?|csv|markdown|python|java|react|flutter|android|ios|swift|kotlin|rust|c\+\+|c#|powershell|bash|image|picture|photo|poem|story|names?|ideas?|in (?:the|this) chat|existing|change|edit|update)\b/i
 const OTHER = /\b(?:open|read|check|look|fix|repair|summari[sz]e|explain|delete|send|change|update|tell|find|remove|rename|move|compare|print|broken|wrong|problem|error|attached|this|that|my last|review|proofread|translate)\b/i
 const CODE = /\b(?:script|code|function|macro|formula|component|scraper|parser|class|query|regex)\b/i
+// The building code, a zip code, a class schedule and the script of a film are no program.
+const PLAINLY = /\b(?:(?:building|fire|electrical|plumbing|energy|housing|zoning|safety|health|tax|labou?r|penal|criminal|civil|dress|ethics|zip|postal|post|area|country|city|access|door|qr|promo|discount|coupon|voucher|product|item|colou?r|currency|billing|cpt|icd|ada|ibc|nec|osha)(?: [\p{L}-]+)? code|code (?:of (?:conduct|ethics|practice)|violations?|compliance|requirements?|officials?|inspections?)|class (?:schedules?|lists?|rosters?|timetables?|trips?|photos?|notes|sizes?|averages?|grades?|registers?|reunions?)|(?:yoga|dance|fitness|cooking|art|music|school|first|second|third|business|economy|asset) class|(?:community|social|corporate|charity|church) function|(?:movie|film|video|phone|call|sales|podcast|radio|theat(?:er|re)|speech|wedding) script)\b/giu
 const NOT = /\b(?:how (?:do|can|could|would|should|to)|do not|don['’]?t|dont|never|without|no need|what (?:is|are|would)|why|explain|should i|instead of)\b/i
 // "Build both forecast.xlsx and note.pdf from inputs.csv": the word that stands closest before a name says whether it is made or used.
 const NEW = /\b(?:build|create|generate|produce|make|making|prepare|(?:save|export|convert|turn|write|put)\b[^!?\n]*?\b(?:as|to|into)|called|named)\b/gi, USED = /\b(?:from|in|inside|of|with|using|based on|open|read|update|edit|change|fix|check|convert|compare|the|my|our|this|that|existing|attached)\b/gi
@@ -43,7 +45,7 @@ function wanted(ask) {
   const out = []
   for (const line of all.split(/(?<=[.!?;])\s+|\n+/)) {
     // A sheet with "a Revenue formula" is still a sheet.
-    if (NOT.test(line) || CODE.test(/\.xls[xm]\b/i.test(line) ? line.replace(/\bformula\b/gi, '') : line)) continue
+    if (NOT.test(line) || CODE.test((/\.xls[xm]\b/i.test(line) ? line.replace(/\bformula\b/gi, '') : line).replace(PLAINLY, ''))) continue
     for (const k of KINDS) if (byName(line, k) && !out.includes(k)) out.push(k)
     // "Excel sheet for our trip please" has no verb and is as clear.
     if ((/\b(?:please|pls|plz)\b|:/i.test(line) || (line.match(/\d+(?:[.,]\d+)*/g) || []).length >= 3) && !/\?/.test(line) && !OTHER.test(line)) for (const k of KINDS) if (k.first.test(line) && !out.includes(k)) out.push(k)

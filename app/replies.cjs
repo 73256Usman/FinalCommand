@@ -81,8 +81,8 @@ function enabled(messages) {
         typeof m.content === 'string' ? m.content : m.content?.[0]?.text || '',
       ),
   )
-  const q =
-    typeof last?.content === 'string' ? last.content : (last?.content || []).map((p) => p.text).join(' ')
+  const q = require('./places.cjs').typed(
+    typeof last?.content === 'string' ? last.content : (last?.content || []).map((p) => p.text).join(' '))
   if (/<\/?think>|\b(?:repeat|same line|duplicate)\b/i.test(q)) return false
   return /\b(?:verbatim|exact(?:ly)?|literal|(?<!\.)csv|reproduce|transcribe|(?<!\.)json|(?<!\.)xml|template|raw data)\b/i.test(q) ? 'endless' : true
 }

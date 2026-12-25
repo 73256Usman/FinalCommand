@@ -61,9 +61,9 @@ function note(value, live) {
 // The list stands directly under the request.
 function mark(messages, live) {
   return messages.map((m) => {
-    if (m.role !== 'user' || typeof m.content === 'object' || /^\s*</.test(m.content) || !maybe(m.content)) return m
-    const value = known(require('./places.cjs').typed(m.content))
-    return value?.points.length ? { ...m, content: m.content + note(value, live) } : m
+    if (m.role !== 'user' || typeof m.content === 'object' || /^\s*</.test(m.content)) return m
+    const ask = require('./places.cjs').typed(m.content), value = maybe(ask) && known(ask)
+    return value?.points?.length ? { ...m, content: m.content + note(value, live) } : m
   })
 }
 

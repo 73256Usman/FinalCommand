@@ -249,7 +249,11 @@ async function gather(home, frame, choice, capacity, signal) {
     } else {
       read++
       const part = excerpts(data.value, keys, max)
-      if (!part.full) partial++
+      if (!part.full) {
+        partial++
+        row.shown = `Only ${part.text.split('\n').length} of ${part.lines} lines, picked by the words of the question.` +
+          (choice.review ? ' Say so if the answer may depend on the rest.' : ' Nothing can be counted, added up, compared or ruled out from them. For that, let run_python read the whole readOnlyCopy.')
+      } else if (require('./file-feedback.cjs').LINES.test(choice.question)) part.text = part.text.trimEnd().split('\n').map((l, n) => `#${n + 1} ${l}`).join('\n') // Small models count lines wrong.
       room -= part.text.length
       Object.assign(row, part)
     }
@@ -304,7 +308,7 @@ function organize(rows, question) {
       } else other.push(row)
       continue
     }
-    const meta = { ...source, readOnlyCopy: row.readOnlyCopy }
+    const meta = { ...source, shown: row.shown, readOnlyCopy: row.readOnlyCopy }
     const background = entries
       .filter((x) => !x.rank && x.value.trim())
       .map((x) => String(x.n) + ' ' + x.value)
@@ -391,8 +395,9 @@ function insert(body, frame, choice, data) {
     delete body.parallel_tool_calls
     delete body.tool_choice
   } else {
+    // The harness puts notes of its own behind the request, such as the time. The files belong to what the person wrote.
     const last = body.messages.findLast(
-      (m) => m.role === 'user' && !(typeof m.content === 'string' && /^\s*<system-reminder>/.test(m.content)),
+      (m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person|skill_content)\b/.test(typeof m.content === 'string' ? m.content : m.content?.[0]?.text || ''),
     )
     if (!last) return
     body.messages[0].content +=

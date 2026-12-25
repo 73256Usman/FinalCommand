@@ -30,10 +30,12 @@ function classify(q) {
     /\b(?:do not|don['’]?t|never|without)\s+(?:\w+\s+){0,2}?(?:fix|repair|change|edit|modify|touch|run|execute|test)(?:ing)?\b|\b(?:later|tomorrow|next time)\s*[.!?]?\s*$/i.test(q)
   )
     return
+  // "Build me a page and open it so I can test it": the person tests, and "build" makes something new. "Run the build" is a check.
+  const own = q.replace(/\b(?:(?:so|so that|and|then|and then)\s+)?(?:i|we)(?:\s+(?:can|could|will|want to|may|am going to)|['’]ll)\s+(?:then\s+|also\s+)?(?:run|execute|test|try)\b[^.;!?\n,]*/gi, ' ')
   const tests =
-    /\b(?:run|rerun|re-run|execute|test it|test them|stress test)\b/i.test(q) &&
-    /\b(?:tests?|suite|pytest|build|benchmark|stress test|integration tests?|regression|race detector)\b/i.test(
-      q,
+    /\b(?:run|rerun|re-run|execute|test it|test them|stress test)\b/i.test(own) &&
+    /\b(?:tests?|suite|pytest|(?:the|this|that|our|full|clean|release|debug|run) build|build (?:script|command|step|again|is|fails?|breaks?|passes|works)|benchmark|stress test|integration tests?|regression|race detector)\b/i.test(
+      own,
     )
   const history =
     /\b(?:which|what|when|find|track|identify|look|show|blame|check|where|isolate)\b/i.test(q) &&
@@ -159,6 +161,8 @@ function prepare(body, turn, calls) {
       if (!failed && ['edit', 'write', 'apply_patch'].includes(tool) && output.trim()) {
         if (args?.file_path) e.changes.add(path.basename(String(args.file_path)))
         else e.changes.add('patch')
+        // What this job has written itself is known to it. Only this very file, not another one with the same name.
+        if (tool === 'write' && typeof args.file_path === 'string') e.readPaths.add(path.resolve(e.folder || '.', args.file_path).toLowerCase())
         e.test = false
         e.testLines = []
       }
@@ -401,5 +405,16 @@ function allows(e, call) {
     return false
   }
 }
+// The file that a change waits for: it only has to be read first, and nothing else stands in the way.
+function unread(e, call) {
+  if (!e || !['edit', 'write'].includes(call?.function?.name) || pendingHistory(e) || allows(e, call)) return ''
+  try {
+    const file = JSON.parse(call.function.arguments).file_path
+    return typeof file === 'string' && !/[\0\r\n]/.test(file) ? file : ''
+  } catch {
+    return ''
+  }
+}
 module.exports.bind = bind
 module.exports.allows = allows
+module.exports.unread = unread

@@ -279,6 +279,9 @@ const SEEKS = /(?<!\p{L})(?:how (?:often|much|long)|(?<!\bat )most(?! (?:of|impo
 // judged. "Latest" and "highest" ask for a row there, not for a calculation. A word that asks to count keeps the script in every case.
 const JUDGES = /\bwhat (?:does|do|did)\b[^?\n]*\b(?:mean|say|tell|show|stand for)\b|\bwhat (?:the|this|that)\b[^?\n]*\bmeans\b|\bwhat caused\b|\bhow (?:do|can) i (?:fix|solve)\b|\bwhat(?:['’]s| is) [^?\n]*\babout\b|\bwas bedeute[nt]\b|\bwas (?:heißt|sagt|sagen)\b|\bwhat(?:['’]s| is| are| was) (?:this|that|these|those|it|going on|happening|wrong)\b|\b(?:meaning|understand|make sense|worr(?:y|ied)|risks?|causes?|reasons?|normal|dangerous|harmless|serious)\b|^\W*(?:is|are|was|were|does|do|did|should|could|must) (?:this|that|these|those|it|i|we|someone|somebody|anyone)\b|^\W*why\b|\bwarum\b|\bwieso\b|\bschlimm|\bsorgen\b|\bgefährlich/i
 const COUNTS = /\b(?:(?:highest|lowest|largest|biggest|smallest) (?:amount|price|cost|value|number|payment|bill)|how (?:many|often|much)|counts?|(?:number|amount|sum|total) of|averages?|top \d+|unique|distinct|which|wie viele?|wie oft|anzahl|summe|durchschnitt|meisten|welche[rsmn]?)\b|\bhäufigsten?(?!\p{L})|(?<!\bat )\b(?:most|least)\b(?! (?:of|important|natural|likely)\b)/iu
+// Only all lines of a table or a log can answer this: a number, an order, a pattern. A part of them cannot.
+const needsAll = (ask) => /\b(?:hunt|beacon\w*|periodic\w*|patterns?|trends?|anomal\w*|outliers?|frequen(?:t|cy|cies)|correlat\w*|timeline)\b|\b(?:list|find|show|give me|extract|are there|is there)\b[^.?!\n]{0,30}\b(?:all|every|each|any)\b/i.test(ask) ||
+  ((CALCULATES.test(ask) || SEEKS.test(ask)) && !(JUDGES.test(ask) && !COUNTS.test(ask) && !CALCULATES.test(ask)))
 // Small models add up long columns in their head and state the result as fact. Say so before they start.
 function calculationHint(question, calls, results) {
   const large = require('./long-request.cjs'), rows = large.pasted(question), own = rows?.data || rows?.numbers || rows?.listed ? rows : null, ask = own ? own.rest : question || ''
@@ -354,7 +357,7 @@ function verifyTurnClaims(turn, messages, assistantText, folder, told) {
     }
   }
   if (folder && told === undefined) {
-    const asked = said(messages[lastUserIdx])
+    const asked = require('./places.cjs').typed(said(messages[lastUserIdx]))
     for (const f of requestedFiles(asked)) {
       const known = [...writtenFiles].some((w) => path.basename(w).toLowerCase() === path.basename(f).toLowerCase())
       if (!known && !fs.existsSync(path.resolve(folder, f))) warnings.push(`You asked for "${f}", but it was not created.`)
@@ -391,4 +394,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { flat, fitting, noted, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, unrunScript, shownScript, ownScript }
+module.exports = { flat, fitting, noted, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, needsAll, unrunScript, shownScript, ownScript }

@@ -142,7 +142,7 @@ const apart = (list) => `Make one result per script, at most about 40 lines: fir
 function refuse(code, messages) {
   const some = bundle(code)
   if (!some) return ''
-  const start = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))), list = inOrder(some, text(messages[start]))
+  const start = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))), list = inOrder(some, require('./places.cjs').typed(text(messages[start])))
   const own = messages.slice(Math.max(0, start)), results = new Map(own.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))
   const scripts = own.flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === NAME).map((c) => ({ code: source(parse(c.function.arguments)), said: results.get(c.id) || '' }))
   if (scripts.filter((s) => s.code.startsWith(STUB) && s.code.includes(AGAIN)).length >= 2) return ''

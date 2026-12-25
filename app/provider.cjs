@@ -944,6 +944,7 @@ class Bridge {
         // A helper check that breaks must never cost the person the answer.
         await settle('truth', () => require('./truth.cjs').prepare({
           engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, selected,
+          attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false),
         }))
       if (!compress && !lookup) {
         const long = require('./long-request.cjs')
@@ -1426,6 +1427,7 @@ class Bridge {
           stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call) || (mode === 'work' && feedback.stuck(body.messages, call) ? 'again' : false),
           reuse: null,
           permits: (call) => require('./task-guard.cjs').permits(guided, call),
+          unread: (call) => require('./work-plan.cjs').unread(guided?.projectJob, call),
           undoes: (call) => require('./final-check.cjs').undoes(liveTurn, call),
           locate: (call) => {
             require('./setup.cjs').first(call, liveTurn, new Set((body.tools || []).map((t) => t.function?.name)))
