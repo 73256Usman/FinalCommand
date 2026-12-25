@@ -83,8 +83,8 @@ function sum(ask) {
   if (found.length !== 1) return null
   const [source] = found
   const at = line.indexOf(source), before = line.slice(0, at), behind = line.slice(at + source.length)
-  // Half of "8:30", "6e23" or "CVE-2024-3094", and a comma that may be a decimal point.
-  if (/\d[:e]$/.test(before) || (/^-/.test(source) && /[a-z]$/.test(before)) || /^[:e]\d/.test(behind) || /,(?!\d{3}(?!\d))/.test(source)) return null
+  // Half of "8:30", "6e23" or "CVE-2024-3094", the "2 - 14" of "3x^2 - 14x", and a comma that may be a decimal point.
+  if (/\d[:e]$|\^\s*$/.test(before) || /^x\b/.test(behind) || (/^-/.test(source) && /[a-z]$/.test(before)) || /^[:e]\d/.test(behind) || /,(?!\d{3}(?!\d))/.test(source)) return null
   // "The 50-30-20 rule", "a 2x4" and "9/11" are names. "12x12 please" and "how much is 3x4x5 cm" are sums.
   const told = /\b(?:how much is|calculate|compute|solve)\s*$/.test(before)
   if (/^\d+(?:[-/]\d+)+$|^\d+(?:\*\d+)+$/.test(source) && !ask.includes('*') && (/\b(?:an?|the)\s*$/.test(before) || (/^\s*(?!please|pls|plz|thanks|thx)[a-z]/.test(behind) && !(told && /\*/.test(source))) || (!told && /^(?:9\/11|24\/7)$/.test(source)))) return null
@@ -297,7 +297,11 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   }
   if (first && turn.truth === undefined) {
     turn.truth = null
-    const total = sum(ask)
+    // An equation is solved by the app itself. What else the question asks to calculate follows below.
+    const calc = require('./worked-out.cjs'), solved = []
+    let rest = ask
+    for (let one; solved.length < 6 && (one = calc.roots(rest, solved.length)); solved.push(one)) rest = rest.split(/[,;.?!]\s+|\s+(?:and|then|und)\s+/i).filter((s) => !s.includes(one.source)).join(' and ')
+    const total = sum(rest)
     const before = body.messages.slice(0, start)
     const clock = !total && require('./clock.cjs').answer(ask)
     if (clock) turn.truth = { note: clock }
@@ -316,7 +320,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     const helper = mode === 'work' && turn.integrationIntent?.extension?.name
     if (helper && tools.has(helper) && require('./research.cjs').names.includes(helper)) turn.truth = { act: true, tool: helper, page: { tool: helper, input: {} } }
     const again = !turn.truth && mode === 'work' && require('./open-again.cjs').start(ask, before, folder, tools)
-    if (again) turn.truth = again.note ? { act: true, note: again.note } : { act: true, tool: again.tool, page: again, note: again.more ? OPENED : SHOWN }
+    if (again) turn.truth = again.note ? { act: true, tool: 'write', note: again.note } : { act: true, tool: again.tool, page: again, note: again.more ? OPENED : SHOWN }
     if (!turn.truth && mode === 'work') {
       const page = require('./web-way.cjs').start(ask, tools, before.map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n'))
       if (page) turn.truth = { act: true, tool: page.tool, page, note: page.input.action === 'check' ? CHECKED : page.tool === 'web_browser' ? PAGE : undefined }
@@ -339,17 +343,19 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (line) turn.truth = { note: 'The person had this saved: ' + JSON.stringify(line.slice(0, 400)) + '. If it answers the question, answer from it now. Look further only if it does not.' }
     // The model writes down the steps, the app does the arithmetic. A file in the question has its own numbers.
     const cheapest = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
+    const done = solved.filter((s) => s.text).map((s) => s.text), solution = done.length ? `The app solved this: ${done.join('; ')}. Use exactly this. Do not solve it yourself.` : ''
+    if (done.length < solved.length && !turn.truth && mode === 'work' && tools.has('run_python')) turn.truth = { act: true, tool: 'run_python', note: 'Solve the equation with run_python and sympy, and check each solution by putting it in. Do not solve it in your head.' }
     if (!turn.truth && cheapest && !ask.match(FILE)) {
-      const calc = require('./worked-out.cjs')
       const earlier = before.filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).map(text).at(-1) || ''
       // "And over 10 years?" goes on with the calculation before it.
-      const follows = ask.length < 90 && /\d/.test(ask) && calc.needed(earlier)
-      if (calc.needed(ask) || follows) {
-        const made = await calc.plan(engine, ask, follows ? earlier : '', signal).catch(() => { signal.throwIfAborted() })
+      const follows = !solved.length && ask.length < 90 && /\d/.test(ask) && calc.needed(earlier)
+      if (calc.needed(rest) || follows) {
+        const made = await calc.plan(engine, rest, follows ? earlier : '', signal).catch(() => { signal.throwIfAborted() })
         if (made?.rows)
           turn.truth = { worked: true, note: 'The app calculated this:\n' + made.rows.map((r) => `${r.name} = ${r.how} = ${r.value}`).join('\n') + '\nUse these results where they fit the question, rounded as usual, and never calculate in your head. Check that the steps mean what was asked. If something is missing or a step is wrong, ' + (tools.has('run_python') ? 'calculate it with run_python.' : 'say what is missing.') }
       }
     }
+    if (solution) turn.truth = { ...(turn.truth || {}), worked: true, note: [solution, turn.truth?.note].filter(Boolean).join('\n') }
     // "Text Tomas that I am late": small models take this for a riddle or for a file to write.
     const wish = !turn.truth && require('./claims.cjs').wish(ask)
     if (wish) turn.truth = { note: `The person asks you to ${wish}. If one of your tools can really do that, use it. If none can, write what is needed so that it is ready to copy, and say in one sentence that you could not do the last step yourself. Add no address, phone number or other fact about a place or person that you have not looked up.` }
@@ -387,7 +393,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
           const web = tools.has('research_web'), own = mode === 'work' && tools.size && (await ownName(ask, folder, signal)), mine = !own && mode === 'work' && tools.size ? inner(ask) : ''
           turn.truth = {
             act: web || !!own || !!mine,
-            tool: own || mine ? undefined : 'research_web',
+            tool: own || mine ? undefined : 'research_web', home: !!(own || mine),
             note: UNSURE + (mode === 'chat'
               ? ' Do not state names, dates or numbers as facts. Say briefly that you do not know this for certain, add only what you are sure of, and mention that Work mode can look it up on the web.'
               : (own ? ' ' + own : mine ? ` "${mine}" looks like a name from the person's own systems, such as an account, a computer or a case number. The web knows nothing about such a name, and a search would give it away, so do not search the web for it. Look for it in the files of this project: grep finds it in text files, doc_analytics in documents.` : web ? ' Look it up with research_web now, before you answer.' : ' Look it up on the web first if a tool allows it.') +

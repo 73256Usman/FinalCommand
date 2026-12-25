@@ -95,10 +95,26 @@ function repeats(messages, state) {
 // A step that waits for something may well give another result later.
 function stuck(messages, call) {
   const f = call?.function
+  if (f?.name === 'web_browser') return seen(messages, f)
   if (!/^(?:run_python|pwsh|bash)$/.test(f?.name) || /\b(?:sleep|wait|poll|watch|retry|random|now|today|urlopen|requests|fetch|https?:)\b/i.test(f.arguments)) return false
   const state = {}, key = f.name + f.arguments
   repeats(messages, state)
   return (state.went.get(key)?.times || 0) >= 3 || (state.seen.get(key) || 0) >= (f.name === 'run_python' ? 1 : 2)
+}
+// A page that was checked or loaded twice with the same result says it a third time too. Only looks may lie in between:
+// an edit, a click, a command or a wait can have changed the page.
+const LOOKS = /^(?:read|read_image|grep|glob|repo_map|todo_write)$/, VIEWS = /"action"\s*:\s*"(?:check|reload|errors|read|find|scroll|screenshot|tabs)"/
+function seen(messages, f) {
+  if (!/"action"\s*:\s*"(?:check|reload)"/.test(f.arguments)) return false
+  const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), same = []
+  for (const m of [...messages].reverse()) {
+    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) break
+    const g = m.role === 'tool' && calls.get(m.tool_call_id)
+    if (!g) continue
+    if (g.name === f.name && g.arguments === f.arguments) same.push(text(m))
+    else if (!LOOKS.test(g.name) && !(g.name === f.name && VIEWS.test(g.arguments)) && !(/^(?:write|edit)$/.test(g.name) && /^\s*(?:<[a-z_]+>)?\s*Error\b/.test(text(m) || ''))) break
+  }
+  return same.length > 1 && !!same[0] && same[0] === same[1]
 }
 // Other lines of the script were changed, but not the one that fails.
 function sameError(f, value, errors) {

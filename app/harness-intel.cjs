@@ -272,7 +272,7 @@ function requestedFolders(question) {
   }
   return [...found].slice(0, 20)
 }
-const CALCULATES = /\b(?:(?:the|a|and) mean\b(?! (?:of|for) (?:this|that|it|me)\b)|mean (?:value|time|of)|averages?|sums?|totals?|median|percent(?:age)?s?|standard deviation|variance|count|how many|statistics|forecast|growth|correlation|per (?:group|month|region|category)|sort(?:ed|s)?|duplicates?|twice|dedup\w*|reconcile|compare|match(?:es|ing)?|missing (?:in|from)|join|weights?|calculate|convert)\b/i
+const CALCULATES = /\b(?:(?:the|a|and) mean\b(?! (?:of|for) (?:this|that|it|me)\b)|mean (?:value|time|of)|averages?|sums?|totals?|median|percent(?:age)?s?|standard deviation|variance|count|how many|statistics|forecast|growth|correlation|per (?:group|month|region|category)|sort(?:ed|s)?|duplicates?|twice|dedup\w*|reconcile|compare|match(?:es|ing)?|missing (?:in|from)|join|weights?|calculate|convert|npv|irr|net present value|internal rate of return|(?:it|ledger|journal|books?|accounts?|entries|debits?|credits?|csv) balances?|(?:un)?balanced|imbalances?)\b/i
 // Asked about many pasted lines, in the languages people use most here.
 const SEEKS = /(?<!\p{L})(?:how (?:often|much|long)|(?<!\bat )most(?! (?:of|important|natural|likely)\b)|(?<!\bat )least|highest|lowest|largest|biggest|smallest|earliest|latest|unique|distinct|top \d+|wie (?:viele?|oft|lange)|anzahl|summe|durchschnitt|meisten|häufigsten?|cu[aá]nt[oa]s?|suma|promedio|combien|somme|moyenne|quant[ie]|somma)(?!\p{L})/iu
 // "What does the latest line mean?", "Is this the latest version?", "What is the highest risk here?": pasted lines that are to be explained or
@@ -282,8 +282,20 @@ const COUNTS = /\b(?:(?:highest|lowest|largest|biggest|smallest) (?:amount|price
 // Only all lines of a table or a log can answer this: a number, an order, a pattern. A part of them cannot.
 const needsAll = (ask) => /\b(?:hunt|beacon\w*|periodic\w*|patterns?|trends?|anomal\w*|outliers?|frequen(?:t|cy|cies)|correlat\w*|timeline)\b|\b(?:list|find|show|give me|extract|are there|is there)\b[^.?!\n]{0,30}\b(?:all|every|each|any)\b/i.test(ask) ||
   ((CALCULATES.test(ask) || SEEKS.test(ask)) && !(JUDGES.test(ask) && !COUNTS.test(ask) && !CALCULATES.test(ask)))
+// "Decode the encoded command" of a log: small models repeat the packed text or make up what it says. "Do not decode it", "how do I decode
+// this" and "write a decoder" ask for something else. The app only says how. What the text says comes from the script, never from the app.
+const UNPACK = /\b(?:decod(?:e|es|ing)|deobfuscat(?:e|es|ing)|de-?cipher|unmask)\b|(?<!\p{L})(?:de[ck]odier|entschlüssel|entschlüssl)\p{L}*/iu
+const NO_UNPACK = /\b(?:not|never|without|don['’]?t|no need to)\b[^.;!?\n]{0,40}\b(?:decod|deobfusc|unmask)|\bhow (?:do|can|to|would|should|does)\b|\b(?:write|create|make|build|give me|need)\b[^.;!?\n]{0,40}\b(?:script|function|program|tool|decoder)\b|(?:nicht|ohne|wie)(?!\p{L})[^.;!?\n]{0,40}(?:de[ck]odier|entschlüss)/iu
+const PACKED_TEXT = /\s-e(?:c|nc|nco\w*)?\s+["']?[A-Za-z0-9+\/]{24,}|(?<![A-Za-z0-9+\/_.-])(?=[A-Za-z0-9+\/]*[a-z])(?=[A-Za-z0-9+\/]*[A-Z])(?=[A-Za-z0-9+\/]*\d)[A-Za-z0-9+\/]{32,}={0,2}(?![A-Za-z0-9+\/=_.-])/
+function unpackHint(question, calls, results) {
+  if (!UNPACK.test(question || '') || NO_UNPACK.test(question) || calls.some((c) => /b64|base64|crypto_codec/i.test(c.function?.arguments || ''))) return ''
+  if (!calls.some((c) => /^(?:read|grep)$/.test(c.function?.name) && results.has(c.id) && PACKED_TEXT.test(said(results.get(c.id) || {})))) return ''
+  return 'A file you read holds packed text, and the request asks to decode it. Do that with run_python before you answer: read the file, take the text out with a regular expression, use base64.b64decode, then decode the bytes as utf-16-le if it stood behind -EncodedCommand or -enc, otherwise as utf-8. Only print what it says and never run it. Do not decode it yourself, not even in your thoughts.'
+}
 // Small models add up long columns in their head and state the result as fact. Say so before they start.
 function calculationHint(question, calls, results) {
+  const packed = unpackHint(question, calls, results)
+  if (packed) return packed
   const large = require('./long-request.cjs'), rows = large.pasted(question), own = rows?.data || rows?.numbers || rows?.listed ? rows : null, ask = own ? own.rest : question || ''
   if (!CALCULATES.test(ask) && !(own && SEEKS.test(ask))) return ''
   // Numbered sentences are to be read, and what is to be explained or translated is no sum.

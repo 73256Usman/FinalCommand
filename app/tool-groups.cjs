@@ -53,7 +53,7 @@ const GROUPS = {
     guide: 'Use desktop_ide to open VS Code, a terminal or the folder.',
   },
   checks: {
-    tools: ['list_mcp_resource_templates', /^mcp__lab__/],
+    tools: [/^mcp__lab__/],
     about: 'small text helpers: JSON and JSONL checks, hashes, counts, redaction, UTC time',
     words: /\b(?:jsonl|sha-?256|checksum|redact\w*|utc|timestamps?|word count|count (?:the )?(?:words|lines|records))\b/i,
   },

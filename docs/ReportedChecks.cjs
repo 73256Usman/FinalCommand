@@ -320,7 +320,7 @@ async function insisting() {
   const server = http.createServer((q, r) => { let s = ''; q.on('data', (d) => (s += d)).on('end', () => { const b = JSON.parse(s); seen.push([q.url, b]); r.end(q.url.endsWith('completions') ? 'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'x', function: { name: 'read', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }) + '\n\n' : '{}') }) })
   await app('ports.cjs').listen(server)
   const url = 'http://127.0.0.1:' + server.address().port, tools = ['read', 'run_python', 'glob'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: { code: { type: 'string' } } } } })), asked = []
-  const engine = { url, key: 'k', json: async (p, b) => { asked.push([p, b]); return p === '/apply-template' ? { prompt: 'P' } : { content: '{"code":"print(1)"}', tokens_predicted: 3 } } }
+  const engine = { url, key: 'k', json: async (p, b) => { asked.push([p, b]); return p === '/apply-template' ? { prompt: 'P' } : { content: '{"tool":"run_python","arguments":{"code":"print(1)"}}', tokens_predicted: 3 } } }
   const r = await insist(engine, { messages: [{ role: 'user', content: 'x' }], tools }, new AbortController().signal, { prefer: 'run_python' }); server.close()
   ok(r.choices[0].message.tool_calls[0].function.name === 'run_python', 'the tool that is meant'); ok(seen[0][1].tools.length === 3 && asked[0][1].tools.length === 3, 'the whole list')
   ok(/run_python/.test(seen[0][1].messages.at(-1).content), 'named in words')

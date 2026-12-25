@@ -123,7 +123,7 @@ for i in range(10):
     pass('asking for the forgotten save keeps the list of tools, so the chat is not read again')
     // With the whole list the model may pick another tool. Then the right one is asked for by name.
     const wrote = { file_path: 'util.js', content: 'function add(a, b) { return a + b }' }, picks = []
-    eng.json = async (u, b, ...x) => { if (u === '/completion') { picks.push(b.prompt); return { content: JSON.stringify(wrote) } } if (b.tools && u.includes('chat')) return { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'c', type: 'function', function: { name: 'glob', arguments: '{"pattern":"*"}' } }] } }] }; return own(u, b, ...x) }
+    eng.json = async (u, b, ...x) => { if (u === '/completion') { picks.push(b.prompt); return { content: JSON.stringify({ tool: 'write', arguments: wrote }) } } if (b.tools && u.includes('chat')) return { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'c', type: 'function', function: { name: 'glob', arguments: '{"pattern":"*"}' } }] } }] }; return own(u, b, ...x) }
     prose = 'Here it is:\n```js\nfunction add(a, b) {\n  return a + b\n}\nmodule.exports = { add }\n```'; mode = 'work'
     const saved = await fetch(`http://127.0.0.1:${bridge.port}/v1/chat/completions`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': 'wire2' }, body: JSON.stringify({ model: 'local', stream: true, tools, messages: talk('Create the file sum.js with a function add(a, b) that returns the sum.') }) })
     const heard = await saved.text(); prose = ''; mode = 'chat'; eng.json = own

@@ -5,6 +5,16 @@ const DAY = 86400000
 const FUNCTIONS = {
   sqrt: Math.sqrt, ln: Math.log, log10: Math.log10, exp: Math.exp, abs: Math.abs, floor: Math.floor, ceil: Math.ceil,
   round: (x, d = 0) => Math.round((x + Number.EPSILON) * 10 ** d) / 10 ** d, min: Math.min, max: Math.max,
+  // Amounts one period apart, the first one today.
+  npv: (rate, ...flows) => flows.reduce((s, x, i) => s + x / (1 + rate) ** i, 0),
+  irr: (...flows) => {
+    // With more than one change of the sign there can be several such rates.
+    if (flows.filter((x) => x).filter((x, i, all) => i && x < 0 !== all[i - 1] < 0).length !== 1) throw Error('no single rate')
+    let low = -0.99, high = 100
+    for (let i = 0; i < 200; i++) { const mid = (low + high) / 2; if (FUNCTIONS.npv(mid, ...flows) > 0 === FUNCTIONS.npv(low, ...flows) > 0) low = mid; else high = mid }
+    if (high > 99.9 || low < -0.98) throw Error('no rate')
+    return low
+  },
 }
 const date = (s) => {
   const t = Date.parse(s + 'T00:00:00Z')
@@ -14,7 +24,7 @@ const date = (s) => {
 // Evaluates one expression with names from earlier lines. "wide" also returns how far rounded inputs can move the result.
 function evaluate(source, names = {}) {
   let alone
-  const parts = source.match(/\d{4}-\d{2}-\d{2}|\d[\d,]*(?:\.\d+)?|\.\d+|[a-z_][a-z_0-9]*|[()+\-*/^,%]/gi) || []
+  const parts = source.match(/\d{4}-\d{2}-\d{2}|\d(?:[\d,]*\d)?(?:\.\d+)?|\.\d+|[a-z_][a-z_0-9]*|[()+\-*/^,%]/gi) || []
   if (parts.join('') !== source.replace(/\s+/g, '')) throw Error('unreadable')
   let at = 0
   const take = (x) => { if (parts[at++] !== x) throw Error('expected ' + x) }
@@ -71,9 +81,9 @@ power ::= unit ("^" unit)?
 unit ::= "-"? (number | date | call | "pi" | name | "(" sum ")")
 number ::= [0-9]{1,15} ("." [0-9]{1,8})?
 date ::= [0-9] [0-9] [0-9] [0-9] "-" [0-9] [0-9] "-" [0-9] [0-9]
-call ::= ("sqrt" | "ln" | "log10" | "exp" | "round" | "floor" | "ceil" | "min" | "max" | "days" | "add_days") "(" sum (", " sum){0,8} ")"`
+call ::= ("sqrt" | "ln" | "log10" | "exp" | "round" | "floor" | "ceil" | "min" | "max" | "days" | "add_days" | "npv" | "irr") "(" sum (", " sum){0,40} ")"`
 const RULES = `You turn questions into calculations. Do not calculate anything yourself. Use one line for each step, in the form: name = expression. Later lines may use earlier names. The last lines are the results that were asked for.
-Allowed: numbers, + - * / ^ ( ), pi, sqrt, ln, log10, exp, round, floor, ceil, min, max, days(2026-03-05, 2026-04-01) for the days between two dates, add_days(2026-03-05, 10) for a later date. Write a percentage as number/100. Use the numbers of the question unchanged. Constants that everybody knows, such as 60 minutes in an hour, may be added.
+Allowed: numbers, + - * / ^ ( ), pi, sqrt, ln, log10, exp, round, floor, ceil, min, max, days(2026-03-05, 2026-04-01) for the days between two dates, add_days(2026-03-05, 10) for a later date, npv(rate, first, second, third) and irr(first, second, third) for the net present value and the internal rate of return of amounts one period apart. Write a percentage as number/100. Use the numbers of the question unchanged. Constants that everybody knows, such as 60 minutes in an hour, may be added.
 Every question whose answer is an amount, a time, a date, a share or a change that follows from its numbers gets a calculation. Only when nothing has to be calculated, such as for facts, names and texts, write: none
 
 Question: 4 friends share a bill of 86.40 and add a 15% tip. What does each pay?
@@ -93,10 +103,14 @@ Question: 2 hours 45 minutes of video at 6 MB per second, how many GB
 seconds = 2 * 3600 + 45 * 60
 size_gb = seconds * 6 / 1000
 
+Question: npv at 8% and irr of -1000, 600 and 700?
+net_present_value = npv(8/100, -1000, 600, 700)
+irr_percent = irr(-1000, 600, 700) * 100
+
 Question: Who won the finals of 1998 and 2002?
 none`
 const COMMON = new Set([0, 0.5, 1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 16, 24, 30, 31, 52, 60, 100, 180, 360, 365, 365.25, 366, 1000, 1024, 3600, 10000, 1000000, 86400, 1440, 168, 1.8, 32, 273.15, 3.6, 3.14159, 3.1416, 2.54, 1.609, 1.60934, 1.609344, 0.453592, 2.20462, 25.4, 0.3048, 28.35, 3.785, 3.78541])
-const DIGITS = /\d[\d,]*(?:\.\d+)?/g
+const DIGITS = /\d(?:[\d,]*\d)?(?:\.\d+)?/g
 const WORDS = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|dozen|half|quarter|third|double|twice|triple)\b/gi
 const ASKS = /\b(?:how (?:much|many|long|old|far|big|large|fast|high)|what|whats|when|which|calculate|compute|work out|figure out|total|sum|add|subtract|multipl\w+|divide|split|share|convert|percent\w*|average|mean|profit|loss|margin|interest|payment|enough|difference|left|remaining|afford|cost|area|volume|circumference|bmi|rate|speed|ratio|value|per (?:day|week|month|year|hour|person|unit)|in (?:kg|km|miles|pounds|meters|feet|inches|liters|litres|gallons|celsius|fahrenheit|minutes|hours|seconds))\b|[%?=]/i
 // With a single number only these ask for a calculation.
@@ -107,9 +121,38 @@ function needed(ask) {
   const amount = (line.match(DIGITS) || []).length + (line.match(WORDS) || []).length
   return (amount >= 2 && ASKS.test(line)) || (amount === 1 && ONE.test(line))
 }
+// ---- An equation with the unknown x ----
+// Up to the second degree the app solves it by itself. A small model wrote the formula down with a wrong sign, and the app called the result calculated.
+const SOLVE = /\b(?:solve|solutions?|roots?(?! (?:causes?|of (?:the|this|all|every) (?:problem|issue|error|fault|evil)|folder|dir\w*|user|access|password|node|element))|zeros?|find x|value of x|what is x|x equal)\b|(?<!\p{L})(?:löse|lösung(?:en)?|nullstellen?)(?!\p{L})/iu
+const SIDE = String.raw`[\dx.()^*/+\-²·×−–\s]`, UNKNOWN = new RegExp(`(?<![\\w.])(${SIDE}*[\\dx)²]\\s*)=(?!=)(${SIDE}+)`, 'i')
+const divisor = (a, b) => (b ? divisor(b, a % b) : Math.abs(a))
+// "more": a further equation of the same request, so the word was said already.
+function roots(ask, more) {
+  const m = String(ask).length < 1500 && (more || SOLVE.test(ask)) && UNKNOWN.exec(ask)
+  if (!m || !/x/i.test(m[1] + m[2])) return
+  // "Solve for x 2x + 3 = 11": the first x stands alone.
+  const tidy = (s) => s.toLowerCase().replace(/[−–]/g, '-').replace(/[·×]/g, '*').replace(/²/g, '^2').trim().replace(/^x\s+(?=[\dx(])/, '').replace(/[^\dx)]+$/, '')
+  const left = tidy(m[1]), right = tidy(m[2]), source = m[0].trim().replace(/[^\dx)²]+$/i, ''), ready = (s) => s.replace(/(\d|x|\))\s*(?=[x(])/g, '$1*')
+  const f = (x) => evaluate(ready(left), { x }) - evaluate(ready(right), { x })
+  // "Retries x 3 = 9" and "3x4 = 12 blocks" cannot be read as one.
+  try { f(1.37) } catch { return }
+  try {
+    const whole = (v) => (Math.abs(v - Math.round(v)) < 1e-9 ? Math.round(v) : v)
+    const c = whole(f(0)), a = whole((f(1) + f(-1)) / 2 - c), b = whole((f(1) - f(-1)) / 2)
+    if ((!a && !b) || [2, -2, 3, 7.5].some((x) => Math.abs(f(x) - (a * x * x + b * x + c)) > 1e-7 * (1 + Math.abs(f(x))))) return { source }
+    const D = b * b - 4 * a * c, root = Math.sqrt(D), over = (p, q) => {
+      if (![p, q].every(Number.isInteger) || p % q === 0) return show(p / q)
+      const g = divisor(p, q) * Math.sign(q)
+      return `${p / g}/${q / g} (${show(p / q)})`
+    }
+    const all = !a ? [over(-c, b)] : D < 0 ? [] : [...new Set([over(-b + root, 2 * a), over(-b - root, 2 * a)])]
+    return { source, text: `${left} = ${right} ` + (all.length ? `is true for x = ${all.join(' and x = ')}` : 'has no real solution') }
+  } catch { return { source } }
+}
 // The steps that the model wrote down, calculated by the app. Undefined when there is nothing to calculate.
 function work(written, ask) {
-  const given = new Set((ask.match(DIGITS) || []).map((s) => Number(s.replaceAll(',', ''))))
+  // "-1000,600,700" are three amounts and "1,250,000" is one.
+  const given = new Set((ask.match(DIGITS) || []).flatMap((s) => (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s) ? [s.replaceAll(',', '')] : s.split(','))).map(Number))
   const names = {}, rows = []
   for (const line of written.trim().split('\n')) {
     const m = line.match(/^([a-z][a-z_]*) = (.+)$/)
@@ -191,4 +234,4 @@ function correct(answer, asked) {
   const list = wrong(answer, asked).slice(0, 4)
   return list.length ? '\n\n> **Recalculated:** ' + list.map((x) => `${x.left} = ${x.value.replace(/\B(?<!\.\d*)(?=(\d{3})+(?!\d))/g, ',')}, not ${x.said}`).join('. ') + '. Results that build on ' + (list.length > 1 ? 'these numbers' : 'this number') + ' change too.' : ''
 }
-module.exports = { needed, plan, work, evaluate, wrong, correct, show }
+module.exports = { needed, plan, work, roots, evaluate, wrong, correct, show }
