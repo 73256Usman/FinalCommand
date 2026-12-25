@@ -1,15 +1,15 @@
 :root {
   color-scheme: dark;
-  --bg: #0d0d10;
-  --side: #141416;
-  --box: #202026;
-  --hover: #29292d;
-  --line: #2e2e33;
-  --text: #f4f3f8;
-  --dim: #aaa9b2;
-  --mut: #888791;
-  --accent: #c4a2ff;
-  --tint: #30263f;
+  --bg: var(--c-gray-14);
+  --side: var(--c-gray-21);
+  --box: var(--c-gray-34);
+  --hover: var(--c-gray-42b);
+  --line: var(--c-gray-48);
+  --text: var(--c-gray-245c);
+  --dim: var(--c-gray-172);
+  --mut: var(--c-gray-139);
+  --accent: var(--c-violet-204);
+  --tint: var(--c-violet-50);
   --body: 16px;
   font:
     14px 'Segoe UI Variable Text',
@@ -20,16 +20,16 @@
 }
 :root.light {
   color-scheme: light;
-  --bg: #fdfcfe;
-  --side: #f4f3f7;
-  --box: white;
-  --hover: #eeedf3;
-  --line: #dfdee5;
-  --text: #1c1921;
-  --dim: #5c5868;
-  --mut: #76707e;
-  --accent: #7744b5;
-  --tint: #eee5fc;
+  --bg: var(--c-gray-253);
+  --side: var(--c-gray-245);
+  --box: var(--c-white);
+  --hover: var(--c-gray-239);
+  --line: var(--c-gray-225);
+  --text: var(--c-gray-29);
+  --dim: var(--c-gray-95);
+  --mut: var(--c-gray-119);
+  --accent: var(--c-violet-123);
+  --tint: var(--c-violet-240);
 }
 * {
   box-sizing: border-box;
@@ -233,8 +233,8 @@ b.dot {
   margin: 5px;
 }
 b.live {
-  background: #62ddb5;
-  box-shadow: 0 0 8px #63dbb44d;
+  background: var(--c-green-167);
+  box-shadow: 0 0 8px var(--c-green-166-a77);
 }
 main {
   position: relative;
@@ -532,8 +532,8 @@ code {
   background: var(--hover);
 }
 pre {
-  background: #19191e;
-  color: #f3f2ff;
+  background: var(--c-gray-27b);
+  color: var(--c-gray-247);
   border-radius: 14px;
   border: 1px solid var(--line);
   overflow: hidden;
@@ -547,14 +547,14 @@ pre code {
 }
 .codebar {
   font-size: 12px;
-  color: #c9c7cd;
-  background: #ffffff09;
+  color: var(--c-gray-202);
+  background: var(--c-white-a9);
   justify-content: space-between;
   padding: 2px 10px 2px 16px;
 }
 .codebar button:hover {
-  background: #ffffff15;
-  color: white;
+  background: var(--c-white-a21);
+  color: var(--c-white);
 }
 blockquote {
   border-left: 3px solid var(--accent);
@@ -624,7 +624,7 @@ summary {
 }
 .error,
 #notice {
-  color: #edac8c;
+  color: var(--c-amber-183);
   font-size: 13px;
 }
 #notice {
@@ -647,7 +647,7 @@ summary {
   color: var(--bg);
   z-index: 10;
   max-width: 80%;
-  box-shadow: 0 6px 25px #0003;
+  box-shadow: 0 6px 25px var(--c-black-a51);
 }
 dialog {
   border: 1px solid var(--line);
@@ -657,14 +657,14 @@ dialog {
   color: inherit;
   width: min(520px, 90vw);
   max-height: 87vh;
-  box-shadow: 0 18px 90px #0005;
+  box-shadow: 0 18px 90px var(--c-black-a85);
 }
 dialog[open] {
   display: flex;
   flex-direction: column;
 }
 dialog::backdrop {
-  background: #0008;
+  background: var(--c-black-a136);
 }
 .dialoghead,
 #actions {
@@ -751,7 +751,7 @@ button.primary {
   font-weight: 550;
 }
 button.danger {
-  color: #ee8282;
+  color: var(--c-red-166);
 }
 .file {
   justify-content: space-between;
@@ -922,7 +922,7 @@ body.empty:has(#chips:not(:empty)) #ideas {
   padding: 6px;
   border: 1px solid var(--line);
   background: var(--side);
-  box-shadow: 0 8px 32px #0006;
+  box-shadow: 0 8px 32px var(--c-black-a102);
   border-radius: 16px;
   z-index: 40;
 }
@@ -1081,32 +1081,32 @@ dialog[open] {
 }
 
 :root {
-  --fc: #c4a2ff;
-  --beam: #d88aff;
-  --shine: #fcf1ff;
-  --underglow: #ae85ff;
-  --label: #d2baff;
-  --pill: #c196ff10;
+  --fc: var(--c-violet-204);
+  --beam: var(--c-violet-203);
+  --shine: var(--c-gray-249);
+  --underglow: var(--c-violet-187);
+  --label: var(--c-violet-217);
+  --pill: var(--c-violet-199-a16);
 }
 :root.vector {
-  --fc: #91cfff;
-  --beam: #65d7ff;
-  --shine: #e3fcff;
-  --underglow: #719eff;
-  --label: #a8dcff;
-  --pill: #87dfff10;
+  --fc: var(--c-blue-202);
+  --beam: var(--c-blue-190);
+  --shine: var(--c-blue-245);
+  --underglow: var(--c-blue-175);
+  --label: var(--c-blue-214);
+  --pill: var(--c-blue-204-a16);
 }
 :root.light {
-  --label: #7041a6;
-  --pill: #6d40a810;
+  --label: var(--c-violet-114);
+  --pill: var(--c-violet-114-a16);
 }
 :root.light.vector {
-  --label: #155b8a;
-  --pill: #3d8acf12;
+  --label: var(--c-blue-83);
+  --pill: var(--c-blue-135-a18);
 }
 #composer {
   border-color: color-mix(in srgb, var(--line), var(--mut) 22%);
-  box-shadow: 0 5px 26px #00000012;
+  box-shadow: 0 5px 26px var(--c-black-a18);
   transition:
     box-shadow var(--fc-slow) var(--fc-in),
     border-color var(--fc-slow) var(--fc-in);
@@ -1152,7 +1152,7 @@ dialog[open] {
 }
 .rails i:nth-child(2) {
   animation-delay: -4s;
-  background: radial-gradient(ellipse, #fff 4%, var(--fc) 27%, transparent 72%);
+  background: radial-gradient(ellipse, var(--c-white) 4%, var(--fc) 27%, transparent 72%);
 }
 .rails i:nth-child(3) {
   animation-duration: 13s;
@@ -1214,20 +1214,20 @@ dialog[open] {
   background: linear-gradient(to right, var(--fc) var(--fill), var(--mut) var(--fill));
 }
 .chooser .sentinel svg:first-child {
-  color: #c4a2ff;
+  color: var(--c-violet-204);
 }
 .chooser .vectorChoice svg:first-child {
-  color: #91cfff;
+  color: var(--c-blue-202);
 }
 .chooser button.chosen {
   color: var(--label);
   background: var(--pill);
 }
 .light .chooser .sentinel svg:first-child {
-  color: #7341b0;
+  color: var(--c-violet-119);
 }
 .light .chooser .vectorChoice svg:first-child {
-  color: #277bb3;
+  color: var(--c-blue-114);
 }
 #prompt {
   caret-color: var(--label);
@@ -1238,7 +1238,7 @@ dialog[open] {
 }
 #send:hover:not(:disabled) {
   background: var(--fc);
-  color: #15141b;
+  color: var(--c-gray-23);
 }
 #send:disabled {
   opacity: 0.55;
@@ -1312,8 +1312,8 @@ dialog[open] {
 }
 @keyframes blueChoose {
   0% {
-    background: #72d9ff25;
-    color: #91cfff;
+    background: var(--c-blue-195-a37);
+    color: var(--c-blue-202);
     transform: translateY(1.5px);
   }
   100% {
@@ -1349,7 +1349,7 @@ dialog[open] {
     inset: 0 auto 0 0;
     z-index: 80;
     width: 240px;
-    box-shadow: 10px 0 70px #0005;
+    box-shadow: 10px 0 70px var(--c-black-a85);
   }
   body.mobileSide header {
     padding-left: 245px;

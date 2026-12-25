@@ -16,14 +16,15 @@ for (const f of ['style', 'bar', 'changes', 'side', 'stats', 'workspace', 'steps
 }
 assert.deepEqual(odd, [])
 pass('every movement uses one of the four shared times')
-assert.match(read('bar.html'), /motion\.css[\s\S]*style\.css/)
-assert.match(read('host.cjs'), /'motion\.css', 'workspace\.css'/)
+assert.match(read('bar.html'), /colors\.css[\s\S]*motion\.css[\s\S]*style\.css/)
+assert.match(read('host.cjs'), /'colors\.css', 'motion\.css', 'workspace\.css'/)
 pass('the main window and the chat page share the same style')
 // The question before a command is read in both themes, on a dark card and on a white one.
-const page = read('workspace.css'), colour = (rule) => new RegExp('(?:^|\\})\\s*(?:/\\*[^*]*\\*/\\s*)?' + rule.replace(/[.()[\]]/g, '\\$&') + ' \\{[^}]*?\\bcolor: (#\\w{6})').exec(page)?.[1]
+const page = read('workspace.css'), colour = (rule) => new RegExp('(?:^|\\})\\s*(?:/\\*[^*]*\\*/\\s*)?' + rule.replace(/[.()[\]]/g, '\\$&') + ' \\{[^}]*?\\bcolor: var\\((--c-[\\w-]+)\\)').exec(page)?.[1]
+const shade = (rule) => { const name = colour(rule); return (name && new RegExp('^  ' + name + ': (#\\w{6});', 'm').exec(read('colors.css'))?.[1]) || assert.fail(rule + ' has no named color') }
 const light = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0)
 const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05) }
-for (const part of ['.mna1RW_headline', '.mna1RW_headline::first-line']) for (const [theme, card] of [['', '#222224'], ['body:not([data-ds-dark-theme]) ', '#ffffff']]) assert.ok(contrast(colour(theme + part) || '#ffffff', card) > 7, theme + part + ' cannot be read')
+for (const part of ['.mna1RW_headline', '.mna1RW_headline::first-line']) for (const [theme, card] of [['', '#222224'], ['body:not([data-ds-dark-theme]) ', '#ffffff']]) assert.ok(contrast(shade(theme + part), card) > 7, theme + part + ' cannot be read')
 pass('a permission question is readable in the light and in the dark theme')
 assert.match(page, /\.hWmORq_body :is\([^)]*\bp\b[^)]*\bli\b[^)]*\) \{\s*unicode-bidi: plaintext/)
 assert.match(page, /\.hWmORq_body li \{\s*text-align: left/)
@@ -32,3 +33,44 @@ pass('right to left text starts on the right, and a dialog says its name')
 for (const m of motion.matchAll(/@keyframes \w+ \{([\s\S]*?)\n\}/g)) for (const [, what] of m[1].matchAll(/^\s+([a-z-]+):/gm)) assert.ok(['opacity', 'scale', 'translate'].includes(what), what + ' has to be laid out again')
 assert.match(motion, /prefers-reduced-motion: no-preference/)
 pass('only cheap things move, and nothing moves where Windows says so')
+assert.doesNotMatch(read('workspace.css'), /::highlight\([\w-]+\) \{[^}]*currentColor/, 'inside a highlight currentColor is black, so new words would flash dark')
+const files = [...read('fonts/atkinson.css').matchAll(/url\(([^)]+)\)/g)].map((m) => m[1])
+assert.equal(files.length, 4)
+for (const f of files) assert.equal(fs.readFileSync(path.join(app, 'fonts', f)).toString('latin1', 0, 4), 'wOF2', f)
+assert.match(read('fonts/OFL.txt'), /SIL OPEN FONT LICENSE Version 1\.1/)
+pass('the typeface of the answers is complete and has its license with it')
+assert.match(read('host.cjs'), /cardDraws \? '' : ':root\{--fc-still:1\}/)
+pass('a PC without a working graphics card is told to keep the light still')
+// Colors live in colors.css. Everywhere else they are used by name. A mask has no color, only how see-through it is.
+const known = [...read('colors.css').matchAll(/^  (--c-[\w-]+): [^;]+;$/gm)].map((m) => m[1]), used = new Set(), loose = []
+for (const f of fs.readdirSync(app).filter((f) => f.endsWith('.css') && f !== 'colors.css'))
+  for (const [, name, value] of read(f).replace(/\/\*[\s\S]*?\*\/|"[^"]*"|'[^']*'/g, '').matchAll(/(?<![\w-])([\w-]+)\s*:([^;{}]*)(?=[;}])/g)) {
+    for (const [, x] of value.matchAll(/var\((--c-[\w-]+)/g)) known.includes(x) ? used.add(x) : loose.push(`${f} uses an unknown ${x}`)
+    if (!/mask|^--fc-(?:side|bend)$/.test(name)) for (const [x] of value.matchAll(/#[\da-f]{3,8}\b|\b(?:rgb|hsl)a?\(|(?<![\w-])(?:white|black)(?![\w-])/gi)) loose.push(`${f} ${name}: ${x}`)
+  }
+assert.deepEqual(loose, []); assert.equal(new Set(known).size, known.length)
+assert.deepEqual(known.filter((x) => !used.has(x)), [], 'a color nobody uses')
+pass('every color has its name in one place')
+// The themes of Personalize: complete for both pages, readable, and nothing at all for today's look.
+const themes = require(path.join(app, 'themes.cjs')), usual = { theme: 'today', glow: 'always', motion: 'normal', textSize: 'normal' }
+for (const where of ['bar', 'chat']) for (const theme of ['today', 'none', '__proto__', 'constructor']) assert.equal(themes.css({ ...usual, theme }, where), '')
+assert.equal(Object.keys(themes.THEMES).length, 6)
+for (const [id, t] of Object.entries(themes.THEMES)) {
+  for (const text of ['ink', 'read', 'dim', 'mut']) for (const under of ['bg', 'side', 'card', 'pop', 'bubble']) assert.ok(contrast(t[text], t[under]) >= 4.5, `${id}: ${text} on ${under} is ${contrast(t[text], t[under]).toFixed(2)}`)
+  const chat = themes.css({ ...usual, theme: id }, 'chat'), bar = themes.css({ ...usual, theme: id }, 'bar')
+  assert.doesNotMatch(chat + bar, /undefined|NaN/)
+  for (const x of known.filter((x) => /^--c-(?:gray-\d+[a-z]?|white(?:-a\d+)?)$/.test(x))) assert.ok(chat.includes(x + ':') && bar.includes(x + ':'), `${id} forgets ${x}`)
+  assert.ok(chat.split('--dsw-static-neutral-').length > 30, 'the grays of the chat engine were not found')
+}
+for (const key of ['theme', 'glow', 'motion', 'textSize']) assert.match(read('host.cjs'), new RegExp(`\\b${key}: \\[`), key + ' is taken from the page only as one of its choices')
+pass('six themes cover every gray of both pages and can be read')
+// Settings are one list in two pages, and every tool has its place in the window Tools.
+const bar = read('bar.js'), cut = (s, from, to) => s.slice(s.indexOf(from), s.indexOf(to, s.indexOf(from)))
+const own = [...cut(bar, 'const sections = {', '\n}').matchAll(/^  (?:'([^']+)'|(\w+)): \['M/gm)].map((m) => m[1] || m[2])
+const inChat = [...cut(read('workspace-preload.cjs'), "['look', 'Personalize'", '\n  ])').matchAll(/\['\w+', '([^']+)', '\w+'\]/g)].map((m) => m[1])
+assert.ok(inChat.length >= 8); assert.deepEqual(own, ['General', ...inChat], 'the two lists of the settings differ')
+for (const name of own.filter((x) => !['General', 'Plugins', 'Connectors'].includes(x))) assert.match(bar + read('stats.js'), new RegExp(`\\n\\s+'${name}',\\n\\s*\\)`), name + ' does not open inside the settings')
+const box = cut(bar, 'function toolbox()', '\n}\n'), groups = Object.values(Function('return ' + cut(box, '{\n    \'Read and find\'', '\n  }\n') + '}')()).flat()
+const tools = [...cut(box, 'for (const [title, subtitle', '\n  ])').matchAll(/\[\s*'([^']+)',\s*'[^']+',/g)].map((m) => m[1])
+assert.equal(tools.length, 16); assert.deepEqual([...tools].sort(), [...groups].sort(), 'a tool without a group, or a group with a tool that is gone')
+pass('the settings are one list, and every tool is in a group')

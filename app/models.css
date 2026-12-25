@@ -96,7 +96,7 @@
 }
 .bad,
 #mdSay.bad {
-  color: #ee8282;
+  color: var(--c-red-166);
 }
 .mdPick {
   justify-content: space-between;
@@ -253,5 +253,5 @@
   background: var(--hover);
 }
 #ask #askYes.danger {
-  background: #ee82821f;
+  background: var(--c-red-166-a31);
 }

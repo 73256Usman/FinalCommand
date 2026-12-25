@@ -7,7 +7,7 @@ Written 2026-12-21 after a study of every tool, every screen and the current fea
 - The most capabilities for every kind of work, with the fewest tokens and the fastest answers, and never less accuracy.
 - Every tool in depth. No weak tool.
 - Jobs that run to millions of tokens without losing facts, breaking or crashing.
-- Simple to use, with a premium feel. The colors, the theme and the cyber style stay as they are. Motion becomes smoother, from the loading screen to the last button.
+- Simple to use, with a premium feel. The colors, the theme and the cyber style stay as they are for everyone who changes nothing. Settings, Personalize offers six more themes and switches for glow, movement and text size (`app/themes.cjs`). Motion becomes smoother, from the loading screen to the last button.
 
 ## Rules for every item below
 
@@ -45,7 +45,7 @@ Marks: **Now** is the first round. **Next** follows it. **Later** comes after ve
 - The top bar and the chat are two separate layers. Opening Tools, Diff or Settings hides the whole chat and shows a window on an empty black background. This is the largest break in the premium feel.
 - Hardware drawing is switched off for the entire app (`app/host.cjs`). Every movement is drawn by the processor. No reason is recorded.
 - Settings, New project, Projects and Tools each appear in two or more places.
-- The Tools window is one long list of fourteen entries without search or groups.
+- The Tools window was one long list without search or groups. **Repaired 2026-12-24.** The settings are one window with one list now, too.
 - With the side panel open in a normal window, the chat shrinks to a narrow strip and the headline almost touches both edges.
 - Movement times range from 0.14 to 0.52 seconds without a shared system, so parts of the app feel different from each other.
 - The welcome screen always shows the same single line.
@@ -382,9 +382,9 @@ All three stand in the first part of the prompt, so they are read once per chat 
 1. One curve for entering and one for leaving. Leaving is faster than entering.
 2. Only position, scale and opacity move, since these are cheap to draw. Layout sizes do not.
 3. A movement can always be interrupted and turns around from where it is.
-4. Answers appear word by word without the page jumping.
+4. Answers are typed letter by letter, as fast as they arrive, without the page jumping.
 5. Tool steps fold together into one line when they are done, with a small check mark that draws itself.
-6. A thin line of light runs along the message box while the model thinks. It replaces spinners.
+6. One soft light runs along the message box on the start screen and while the model thinks. It replaces spinners. On a PC without a working graphics card it stands still.
 7. Buttons give a little under the pointer. Cards lift by two pixels.
 8. Previews fade in on a dark sheet first, so there is no white flash.
 9. Sound stays soft and optional.

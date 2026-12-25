@@ -43,7 +43,8 @@ for (const raw of ['', '{', 'null', '[]', '"a"', undefined]) fcStep('run_python'
 console.log('PASS a step says what it does, names the file without its folders and admits a failure')
 const css = fs.readFileSync(path.join(app, 'steps.css'), 'utf8')
 assert(css.includes('drop-shadow(0 0 3px color-mix(in srgb, var(--fc-accent)'))
-for (const m of css.matchAll(/#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/g)) {
+const colors = Object.fromEntries([...fs.readFileSync(path.join(app, 'colors.css'), 'utf8').matchAll(/(--c-[\w-]+): (.+);/g)].map((m) => [m[1], m[2]]))
+for (const m of css.replace(/var\((--c-[\w-]+)\)/g, (_, name) => colors[name]).matchAll(/#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/g)) {
   const [r, , b] = m.slice(1).map((x) => parseInt(x, 16))
   assert(b - r < 14, m[0] + ' is blue, the glow of the app is white')
 }

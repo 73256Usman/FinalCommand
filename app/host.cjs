@@ -55,7 +55,7 @@ app.on('child-process-gone', (_e, gone) => {
   if (gone.type === 'GPU' && gone.reason !== 'clean-exit' && ++drawingLost > 1) drawing.fails()
 })
 app.on('will-quit', () => drawing.left())
-nativeTheme.themeSource = 'dark'
+nativeTheme.themeSource = 'dark' // A light theme of Personalize changes it once the settings are read.
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
@@ -168,13 +168,22 @@ if (!app.requestSingleInstanceLock()) {
     'typing',
     'volume',
     'sideWidth',
+    'theme',
+    'glow',
+    'motion',
+    'textSize',
   ]
+  const themes = require('./themes.cjs')
   function applyPrefs(p) {
     const allowed = {
       replyStyle: ['concise', 'standard', 'detailed'],
       level: [0, 1, 2, 3],
       max: [512, 1024, 2048, 4096, 8192, 16384],
       idle: [0, 2, 5, 10, 20, 60],
+      theme: ['today', ...Object.keys(themes.THEMES)],
+      glow: ['always', 'work', 'off'],
+      motion: ['normal', 'calm', 'off'],
+      textSize: ['normal', 'large', 'larger'],
     }
     const ranges = {
       volume: [0, 100],
@@ -199,6 +208,28 @@ if (!app.requestSingleInstanceLock()) {
     if (saved.max === 512 && !saved.maxChosen) delete saved.max
     applyPrefs(saved)
   } catch {}
+  nativeTheme.themeSource = themes.day(options.theme) ? 'light' : 'dark'
+  // The look of Personalize lies over both pages. The new style goes on before the old one comes off, so nothing flashes.
+  const worn = new Map()
+  let day = themes.day(options.theme)
+  function dress(contents, where, fresh) {
+    const last = fresh ? null : worn.get(where)
+    const now = (async () => {
+      const old = await last
+      const css = themes.css(options, where), key = css && !contents.isDestroyed() ? await contents.insertCSS(css) : null
+      if (old && !contents.isDestroyed()) await contents.removeInsertedCSS(old)
+      return key
+    })().catch(() => null)
+    worn.set(where, now)
+    if (where === 'chat') contents.send('fc-still', options.motion === 'off')
+    return now
+  }
+  function frameUp() {
+    const { page, ...bar } = themes.frame(options, day)
+    win.setTitleBarOverlay({ height: 44, ...bar })
+    win.setBackgroundColor(page)
+    if (view && !view.webContents.isDestroyed() && online) view.setBackgroundColor(page)
+  }
   let hue = ''
   function publish() {
     // Every trouble is written down once, when it shows up.
@@ -547,7 +578,10 @@ if (!app.requestSingleInstanceLock()) {
     stage = 'page'
     publish()
     if (id !== bootId || closed) return
-    await wc.insertCSS(['motion.css', 'workspace.css', 'steps.css'].map((f) => fs.readFileSync(at('app', f), 'utf8')).join('\n'))
+    // An inserted style has no folder of its own, so the font files travel inside it.
+    const font = (_, file) => 'url(data:font/woff2;base64,' + fs.readFileSync(at('app', 'fonts', file), 'base64') + ')'
+    await wc.insertCSS((cardDraws ? '' : ':root{--fc-still:1}\n') + ['fonts/atkinson.css', 'colors.css', 'motion.css', 'workspace.css', 'steps.css'].map((f) => fs.readFileSync(at('app', f), 'utf8')).join('\n').replace(/url\(([\w-]+\.woff2)\)/g, font))
+    await dress(wc, 'chat', true)
     hue = ''
     await ready
     mark('chat')
@@ -566,7 +600,7 @@ if (!app.requestSingleInstanceLock()) {
     if (win.isFocused()) wc.focus()
     setTimeout(async () => {
       if (closed || id !== bootId || wc.isDestroyed()) return
-      if (view?.webContents === wc) view.setBackgroundColor('#161617')
+      if (view?.webContents === wc) view.setBackgroundColor(themes.frame(options, day).page)
       if (!cardDraws || win.isMinimized() || !win.isVisible()) return
       const picture = await wc.capturePage().catch(() => null)
       if (closed) return
@@ -603,6 +637,11 @@ if (!app.requestSingleInstanceLock()) {
       engine = new Engine(publish, () => powerMonitor.isOnBatteryPower())
       setTimeout(() => require('./local-tools.cjs').tidyKept(), 60000).unref?.()
       powerMonitor.on('suspend', () => engine.stop('Sleeping'))
+      async function behind(contents, still = () => true) {
+        const { width, height } = view.getBounds()
+        const picture = await Promise.race([contents.capturePage(undefined, { stayHidden: true }).catch(() => null), new Promise((r) => setTimeout(r, 160))])
+        if (still() && picture && !picture.isEmpty()) win.webContents.send('fc-behind', { url: 'data:image/jpeg;base64,' + picture.toJPEG(82).toString('base64'), width, height })
+      }
       win = new BrowserWindow({
         title: 'FinalCommand',
         icon: at('app', 'mark.ico'),
@@ -612,8 +651,8 @@ if (!app.requestSingleInstanceLock()) {
         minHeight: 580,
         show: false,
         titleBarStyle: 'hidden',
-        titleBarOverlay: { height: 44, color: '#161617', symbolColor: '#cccbd5' },
-        backgroundColor: '#161617',
+        titleBarOverlay: { height: 44, color: themes.frame(options, day).color, symbolColor: themes.frame(options, day).symbolColor },
+        backgroundColor: themes.frame(options, day).page,
         autoHideMenuBar: true,
         webPreferences: {
           preload: at('app', 'bar-preload.cjs'),
@@ -988,6 +1027,31 @@ if (!app.requestSingleInstanceLock()) {
           save()
           publish()
         },
+        openMemory: async () => showMemory(await activeSid()),
+        looks: () => ({ list: themes.list(), fits: themes.day(options.theme) === day }),
+        // Personalize. Every choice shows at once, also on the blurred picture of the chat behind the window.
+        look: async (p) => {
+          const before = { ...options }
+          applyPrefs(Object.fromEntries(['theme', 'glow', 'motion', 'textSize'].filter((k) => k in p).map((k) => [k, p[k]])))
+          save()
+          nativeTheme.themeSource = themes.day(options.theme) ? 'light' : 'dark'
+          const chat = view && online && !view.webContents.isDestroyed() ? view.webContents : null
+          await Promise.all([dress(win.webContents, 'bar'), chat && dress(chat, 'chat')])
+          frameUp()
+          publish()
+          if (overlay && chat) {
+            // The hidden page only draws itself anew when it is asked for a picture. The first one is still the old one.
+            chat.setBackgroundThrottling(false)
+            void chat.capturePage(undefined, { stayHidden: true }).catch(() => {})
+            await new Promise((r) => setTimeout(r, themes.day(before.theme) === themes.day(options.theme) ? 150 : 320))
+            if (overlay) await behind(chat)
+            // Some colors fade over. The second picture shows them at their end.
+            await new Promise((r) => setTimeout(r, 450))
+            if (overlay) await behind(chat)
+            if (!chat.isDestroyed()) chat.setBackgroundThrottling(overlay)
+          }
+          return { fits: themes.day(options.theme) === day }
+        },
         project: () => {
           if (!online || !view) throw Error('The app is still opening. Please wait a moment.')
           bridge.pending = null
@@ -1036,11 +1100,8 @@ if (!app.requestSingleInstanceLock()) {
         overlay: async (v) => {
           const turn = (overlayTurn = {})
           if (v && show && view?.getVisible?.()) {
-            const { width, height } = view.getBounds()
-            const picture = await Promise.race([view.webContents.capturePage().catch(() => null), new Promise((r) => setTimeout(r, 160))])
+            await behind(view.webContents, () => turn === overlayTurn)
             if (turn !== overlayTurn) return
-            if (picture && !picture.isEmpty())
-              win.webContents.send('fc-behind', { url: 'data:image/jpeg;base64,' + picture.toJPEG(82).toString('base64'), width, height })
           }
           if (!v) setTimeout(() => turn === overlayTurn && !closed && !win.isDestroyed() && win.webContents.send('fc-behind', null), 120)
           overlay = v
@@ -1149,16 +1210,17 @@ if (!app.requestSingleInstanceLock()) {
           return []
         }
       }
+      const showMemory = (sid) =>
+        win.webContents.send('fc-memory', {
+          ...require('./memory.cjs').state(home, sid), about: facts(),
+          usage: bridge.contexts.get(sid),
+          capacity: engine.state.loaded ? engine.state.ctx : options.ctx,
+        })
       const showSection = async (which) => {
         if (!view || !online || overlay) return
         if (which === 'memory') {
           const sid = await activeSid()
-          if (sid)
-            win.webContents.send('fc-memory', {
-              ...require('./memory.cjs').state(home, sid), about: facts(),
-              usage: bridge.contexts.get(sid),
-              capacity: engine.state.loaded ? engine.state.ctx : options.ctx,
-            })
+          if (sid) showMemory(sid)
           return
         }
         if (['plugins', 'connectors'].includes(which))
@@ -1399,13 +1461,9 @@ if (!app.requestSingleInstanceLock()) {
           win.isDestroyed()
         )
           return
-        const light = theme === 'light'
-        win.webContents.send('fc-theme', light)
-        win.setTitleBarOverlay({
-          height: 44,
-          color: light ? '#f6f6f7' : '#161617',
-          symbolColor: light ? '#353536' : '#cccbd5',
-        })
+        day = theme === 'light'
+        win.webContents.send('fc-theme', day)
+        frameUp()
       })
       ipcMain.on('fc-panel', (e, which, sid) => {
         if (
@@ -1416,11 +1474,7 @@ if (!app.requestSingleInstanceLock()) {
           which === 'memory'
         ) {
           try {
-            win.webContents.send('fc-memory', {
-              ...require('./memory.cjs').state(home, sid), about: facts(),
-              usage: bridge.contexts.get(sid),
-              capacity: engine.state.loaded ? engine.state.ctx : options.ctx,
-            })
+            showMemory(sid)
           } catch {
             view.webContents.send('fc-note', 'The memory could not be read. Restart FinalCommand and try again.')
           }
@@ -1431,7 +1485,7 @@ if (!app.requestSingleInstanceLock()) {
           view &&
           e.sender === view.webContents &&
           e.senderFrame === e.sender.mainFrame &&
-          ['device', 'storage', 'stats', 'notifications', 'github', 'githubRepos', 'githubChanges'].includes(which) &&
+          ['look', 'device', 'storage', 'stats', 'notifications', 'github', 'githubRepos', 'githubChanges'].includes(which) &&
           !overlay
         )
           win.webContents.send('fc-panel', which)
@@ -1533,7 +1587,12 @@ if (!app.requestSingleInstanceLock()) {
         setTimeout(() => !closed && !win.isDestroyed() && win.webContents.reload(), 500)
       })
       win.on('closed', () => app.quit())
+      win.webContents.on('dom-ready', () => {
+        win.webContents.send('fc-theme', day)
+        void dress(win.webContents, 'bar', true)
+      })
       await win.loadFile(at('app', 'bar.html'))
+      await worn.get('bar')
       win.show()
       mark('window')
       repaint()

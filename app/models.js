@@ -128,7 +128,7 @@
       modal('Models', '<div id="mdNow" hidden></div>' + finder + '<div id="mdRows"></div>' + (error ? '<p class="bad">' + esc(error) + '</p>' : ''), [
         btn('Back', null, panelPrefs),
         btn('Choose a file on this PC', null, own),
-      ])
+      ], 'Model and device')
       $('dialog').classList.add('mdWide')
       wire()
       const names = () => api.nameModels(rows.map((r) => ({ id: r.id, label: $('md_' + r.id).value })))

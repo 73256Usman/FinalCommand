@@ -31,4 +31,8 @@ module.exports = () => ({
   typing: false,
   volume: 28,
   sideWidth: 0,
+  theme: 'today',
+  glow: 'always',
+  motion: 'normal',
+  textSize: 'normal',
 })
