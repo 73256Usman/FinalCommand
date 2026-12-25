@@ -8,10 +8,18 @@ const rules =
 // Git SHAs, UUIDs, paths and technical notes that only mention such words are kept.
 const sensitive =
   /-----BEGIN [^-\n]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,}|\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b|\b(?:passwords?|passwd|passphrase|api[ _-]?key|access[ _-]?token|recovery code|pin (?:number|code))\s*(?:[:=]|is\b)\s*\S/i
-// "Switch my report currency from USD to EUR from now on" changes the line that is saved. A change to a file says nothing lasting.
-const CHANGE = /\b(?:switch|change|update|set)\s+(?!(?:my|the|this|that) (?:saved|stored)\b)(?:my |our |the )?([^.!?:\n]{2,90}?)\s+(?:from\s+([^.!?\n]{1,60}?)\s+)?to\s+([^.!?\n]{1,60}?)(?=\s+(?:from now on|going forward|in (?:the )?future|for good|permanently)\b|[.!?]|$)/i
+// "Switch my report currency from USD to EUR from now on" changes the line that is saved. Only an order to the app itself counts, so it
+// begins its sentence. "My client wants to switch ..." tells of somebody else.
+const FILL = String.raw`^(?:(?:and|also|oh|ok(?:ay)?|please|pls|btw|by the way|one more thing|finally|actually|so|now|hey|hi|hello|well|then|i(?:'ve| have)? changed my mind|from now on|going forward|in (?:the )?future|for (?:all )?(?:future|new) \w+|permanently|(?:can|could|would|will) you|you should|i want you to|i(?:'d| would) like you to)[,:]?\s+)*`
+const CHANGE = new RegExp(FILL + String.raw`(?:(?:update|change) (?:my|the|your) (?:saved |stored )?(?:preference|setting|note|memory|fact)s?\s*(?:[:,;–-]|and\b)\s*)?(?:switch|change|update|set)\s+(?!(?:my|the|this|that) (?:saved|stored)\b)(?:(my|our)\s+|the\s+)?([^.!?:\n]{2,90}?)\s+(?:from\s+((?:[^.!?\n]|[.!?](?=\S)){1,60}?)\s+)?to\s+((?:[^.!?\n]|[.!?](?=\S)){1,60}?)(?:,?\s+(?:please|instead|thanks))*(?=\s+(?:from now on|going forward|in (?:the )?future|for good|permanently)\b|,\s*(?:and|but|so|because|since)\b|[.!?]?\s*$)`, 'i')
 const LASTS = /\b(?:from now on|going forward|in (?:the )?future|for good|permanently|(?:saved|stored) (?:preference|setting|note|fact)|preferences?|(?:in|your) memory)\b/i
-function changed(s, [, what, from, to]) {
+// A change in a file, in a part of one or in "this" says nothing lasting. The value itself may be a file: "my default template".
+function changes(s) {
+  const [, mine, what, from, to] = CHANGE.exec(s) || [], about = require('./about-me.cjs')
+  const rest = [from, to].reduce((x, v) => (v && !/\s/.test(v) ? x.replace(v, '') : x), s)
+  return !!to && (from || mine) && (LASTS.test(s) || (mine && /\b(?:default|preferred|standard|usual)\b/i.test(what))) && !/\b(?:not|never)\b|n['’]t\b/i.test(s) && !about.NAMED.test(rest) && !about.PART.test(rest) && !/\b(?:this|these|that|those|here)\b/i.test(what + ' ' + to)
+}
+function changed(s, [, , what, from, to]) {
   const words = what.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter((w) => !/^(?:the|and|for|our|all|new)$/.test(w)) || []
   // How many other words stand before "is". Nothing that belongs to somebody else, and no line with two facts.
   const far = (l) => {
@@ -34,21 +42,38 @@ const ONE = /\b(?:default|preferred|favou?rite|standard|usual|main|current|prima
 const subject = (l) => { const m = /^((?:my|our) .+?) (?:is|are) (?!also\b)/i.exec(l)?.[1].toLowerCase(); return m && ONE.test(m) && !/['’]s\b/.test(m) && !/\b(?:at|for|with|and|bei|für|en)\b/i.test(l.slice(m.length)) ? m : '' }
 const pending = new Map()
 // "Read batch_1.txt. Also remember that my default currency is CAD." One sentence of a longer message, and only one that is clearly
-// about the person or names where to keep it. "Remember that it must run on Windows 7" belongs to the job.
-const WITHIN = /^(?:(?:and|also|oh|ok(?:ay)?|please|pls|btw|by the way|one more thing|finally)[,:]?\s+)*(remember (?:for this project|for this chat|across chats|that (?=(?:my|our) (?:[\w'’-]+ ){1,8}(?:is|are) )|my (?:preferred )?name is)[,:]?\s*.+)$/i
-const inside = (text) => require('./about-me.cjs').sentences(text).map((s) => WITHIN.exec(s)?.[1]).find((s) => s && s.length <= 350 && rules.test(s))
+// about the person or names where to keep it. "Remember that it must run on Windows 7" and "that my poem is for kids" belong to the job.
+const WITHIN = /^((?:(?:and|also|oh|ok(?:ay)?|please|pls|btw|by the way|one more thing|finally)[,:]?\s+)*)remember[,:]? (?:((?:for this project|for this chat|across chats|my (?:preferred )?name is)\b.+)|(?:that )?((?:my|our) (?:[\w'’-]+ ){1,8}(?:is|are) .+))$/i
+function inside(text) {
+  const about = require('./about-me.cjs')
+  for (const s of about.sentences(text)) {
+    const [, more, named, fact] = WITHIN.exec(s) || []
+    const lasting = fact && !about.PASSING.test(fact) && (/\b(?:and|also|oh|btw|by the way|one more thing|finally)\b/i.test(more) || ONE.test(/^(.+?) (?:is|are) /i.exec(fact)[1]))
+    const order = named ? 'remember ' + named : lasting ? 'remember that ' + fact : ''
+    if (order && order.length <= 350 && rules.test(order)) return order
+  }
+}
+// A text of somebody else: the head of a mail, a greeting to a person, a line that signs off, or a name alone at the end.
+const LETTER = /^[ \t]*(?:(?:from|to|cc|subject|sent|date|von|an|betreff|gesendet|datum)[ \t]*:|(?:hi|hello|hey|dear|hallo|liebe[rs]?|moin)[ \t]+(?!(?:there|claude|assistant|ai|bot|computer|final ?command)\b)[\p{L}.'’-]+(?:[ \t]+[\p{L}.'’-]+){0,3}[ \t]*[,!]?[ \t]*$|(?:(?:best|kind|warm) (?:regards|wishes)|regards|sincerely|best(?=[ \t]*(?:,|$))|yours(?: \w+)?|mfg|lg|vg|(?:viele|liebe|beste|schöne) grüße|mit (?:freundlichen|besten|lieben) grüßen|gruß)[ \t]*,?(?:[ \t]+[\p{L}.'’-]+){0,3}[ \t]*$)/imu
+const SIGNED = /\n[ \t]*(?!(?:Thanks?|Cheers|Danke|Merci|Please|O[Kk]|Go|Done)\b)\p{Lu}[\p{L}'’-]+(?:[ \t]+\p{Lu}[\p{L}.'’-]+){0,2}\s*$/u
+// "Read a.csv and tell me the total.", and the order for the memory on a line of its own. After "Answer the mail below." that line is the mail.
+const NEXT = /^(.*[.!])[ \t]*\n+(?=[ \t]*(?:(?:and|also|oh|ok(?:ay)?|please|pls|btw|by the way|one more thing|finally|actually|now|then|from now on)[,:]?[ \t]+)*(?:remember|(?:switch|change|update|set) (?:my|our))\b)/gim
+const TEXT = /\b(?:below|following|e-?mails?|mails?|letters?|messages?|texts?|comments?|reviews?|wrote|writes?|sent|says?|said)\b/i
+// "value" is what the person typed for this turn. Nothing of a letter, a quote or another text in it is kept.
 function stage(sid, value) {
   if (typeof sid !== 'string' || typeof value !== 'string' || !sid) return
   const t = value.trim()
+  pending.delete(sid)
+  let order
   // "Remember that story about the dragon? Continue it" is a question about this chat.
-  if (t.length <= 350 && !t.includes('?') && (rules.test(t) || (LASTS.test(t) && CHANGE.test(t) && !/\b(?:not|never)\b|n['’]t\b/i.test(t)))) {
-    if (pending.size >= 32) pending.delete(pending.keys().next().value)
-    pending.set(sid, { text: t, order: t })
-  } else {
-    pending.delete(sid)
-    const order = /\bremember\b/i.test(t) && inside(t)
-    if (order) pending.set(sid, { text: t, order })
+  if (t.length <= 350 && !t.includes('?') && rules.test(t)) order = t
+  else if (/\b(?:remember|switch|change|update|set)\b/i.test(t) && !LETTER.test(t) && !SIGNED.test(t)) {
+    const said = t.replace(/["“„«]([^"”“»]*)["”“»]/g, (all, quoted) => (quoted.length < 12 ? all : ' ')).replace(NEXT, (all, line) => (TEXT.test(line) ? all : line + ' '))
+    order = inside(said) || require('./about-me.cjs').own(said).split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).find(changes)
   }
+  if (!order) return
+  if (pending.size >= 32) pending.delete(pending.keys().next().value)
+  pending.set(sid, { text: t, order })
 }
 function state(home, sid) {
   const proj = lookup(home, sid),
@@ -100,6 +125,7 @@ function before(home, sid, messages) {
   let s = state(home, sid),
     hint = ''
   const draft = pending.get(sid)
+  pending.delete(sid)
   if (draft) {
     const m = messages.findLast(
       (m) =>
@@ -115,19 +141,17 @@ function before(home, sid, messages) {
             .join('\n')
     const match = draft.order.match(rules), change = !match && CHANGE.exec(draft.order)
     if (change && input?.trim() === draft.text && messages.at(-1)?.role === 'user') {
-      pending.delete(sid)
       const now = s.enabled && changed(s, change)
       if (now)
         try {
           store(home, s)
-          hint = 'Changed in memory: ' + now
+          hint = 'Changed in memory: ' + now.replace(/[.!?]?$/, '.')
         } catch (err) {
           hint = err?.message || 'Could not save. Check Settings → Memory.'
           s = state(home, sid)
         }
     }
     if (match && input?.trim() === draft.text && messages.at(-1)?.role === 'user') {
-      pending.delete(sid)
       const target =
         match[1].toLowerCase() === 'for this project'
           ? 'local'
@@ -167,7 +191,9 @@ function before(home, sid, messages) {
       }
     }
   }
-  return { shared: s.enabled ? s.shared : '', pinned: s.enabled ? s.pinned : '', enabled: s.enabled, private: s.private, learn: s.enabled && s.learn && !s.private && !draft, hint }
+  // What was kept here is not learned a second time. The rest of the message may still say something about the person.
+  const note = draft && rules.test(draft.order) ? draft.order.replace(/^remember (?:that )?/i, '') : ''
+  return { shared: s.enabled ? s.shared : '', pinned: s.enabled ? s.pinned : '', enabled: s.enabled, private: s.private, learn: s.enabled && s.learn && !s.private && !(note && draft.order === draft.text), hint, note }
 }
 // A deleted chat takes along what was written down for it alone. Notes for all chats and for a project stay, and so
 // does what the person told about themselves: that is theirs, and Settings shows and removes it.

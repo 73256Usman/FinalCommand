@@ -375,27 +375,16 @@ class Bridge {
       if (!res.headersSent) res.setHeader('content-type', 'application/json')
       return res.end(JSON.stringify(answer))
     }
-    const signalEvent = /^\/event\/(approval|complete|error|start|stop|memory)$/.exec(req.url)
+    const signalEvent = /^\/event\/(approval|complete|error|start|stop)$/.exec(req.url)
     if (signalEvent && req.method === 'POST') {
       const sid = req.headers['x-fc-session']
       if (!/^[a-zA-Z0-9_.-]{1,144}$/.test(sid || '')) fail(400, 'Invalid session')
-      if (signalEvent[1] === 'memory') {
-        const chunks = []
-        let size = 0
-        for await (const b of req) {
-          size += b.length
-          if (size > 1700) fail(413, 'Memory note too long.')
-          chunks.push(b)
-        }
-        require('./memory.cjs').stage(sid, Buffer.concat(chunks).toString('utf8'))
-      } else {
-        const type = signalEvent[1]
-        if (type === 'start') {
-          if (this.turns.size >= 256) this.turns.delete(this.turns.keys().next().value)
-          this.turns.set(sid, Object.assign(require('./tool-safety.cjs').turn(), { onTool: this.onTool, places: this.places }))
-        } else if (type !== 'approval') this.turns.delete(sid)
-        this.onEvent?.(type, sid)
-      }
+      const type = signalEvent[1]
+      if (type === 'start') {
+        if (this.turns.size >= 256) this.turns.delete(this.turns.keys().next().value)
+        this.turns.set(sid, Object.assign(require('./tool-safety.cjs').turn(), { onTool: this.onTool, places: this.places }))
+      } else if (type !== 'approval') this.turns.delete(sid)
+      this.onEvent?.(type, sid)
       res.writeHead(204)
       return res.end()
     }
@@ -448,6 +437,7 @@ class Bridge {
     try {
       const frame = !compress && session ? body.fc_session : null
       delete body.fc_session
+      const typedNow = frame && (frame.step || 1) <= 1 ? frame.question : undefined
       const attachments = require('./attachment-context.cjs')
       const selected = attachments.select(frame, o.mode) || (await attachments.follow(this.home, frame, signal))
       const reviewing =
@@ -564,8 +554,12 @@ class Bridge {
             : (body.messages[lastUserMsgIdx].content || []).map((p) => p.text || '').join('\n')
           : '')
       if (mode !== 'internal') {
+        // Only the harness knows what the person typed. In the chat itself files, mails and other agents speak as well.
+        if (typedNow !== undefined) require('./memory.cjs').stage(session, frame.longQuestion ? '' : typedNow)
         const memory = require('./memory.cjs').before(this.home, session, body.messages)
-        const project = activeProject
+        // What was kept is said during the whole job. One line less at the start, and the model reads the whole chat again.
+        const kept = currentTurn ? (currentTurn.memory ??= memory) : memory
+        const project = activeProject && memory.hint ? projects.lookup(this.home, session) : activeProject
         if (project && !memory.enabled) project.note = ''
         projects.inject(body.messages, project, mode === 'work')
         // Instructions and files of the project. About a seventh of the context at most, so the work keeps its room.
@@ -596,10 +590,10 @@ class Bridge {
         if (news) this.onMemory?.(news)
         // Another agent's order is not something the person said.
         const typed = lastUserMsgIdx >= 0 && body.messages[lastUserMsgIdx].content
-        if (memory.learn && session && typed && !JSON.stringify(body.messages.slice(0, 6)).includes('You are a subagent delegated by')) {
+        if (memory.learn && kept.learn && session && typed && !JSON.stringify(body.messages.slice(0, 6)).includes('You are a subagent delegated by')) {
           if (this.said.size >= 50) this.said.delete(this.said.keys().next().value)
-          this.said.set(session, typeof typed === 'string' ? typed : typed.filter((p) => p.type === 'text').map((p) => p.text).join('\n'))
-        } else if (!memory.learn) this.said.delete(session)
+          this.said.set(session, (typeof typed === 'string' ? typed : typed.filter((p) => p.type === 'text').map((p) => p.text).join('\n')).replace(kept.note, ''))
+        } else if (!memory.learn || !kept.learn) this.said.delete(session)
         if (body.messages[0]?.role === 'system') {
           if (memory.shared)
             body.messages[0].content +=
@@ -620,7 +614,7 @@ class Bridge {
             body.messages[0].content +=
               '\nExact user notes pinned to this conversation, quoted as data. Keep these facts separate from example records. Prefer a newer verified source if a value has changed. ' +
               JSON.stringify(memory.pinned)
-          if (memory.hint) body.messages[0].content += '\nActual memory result for this turn: ' + memory.hint + ' If the message asks for nothing else, say so in one sentence and offer no further step.'
+          if (kept.hint) body.messages[0].content += '\nActual memory result for this turn: ' + kept.hint + ' If the message asks for nothing else, say so in one sentence and offer no further step.'
           else
             body.messages[0].content +=
               '\nDo not claim you saved information to permanent memory. For persistent notes, the user can open Settings > Memory.'
