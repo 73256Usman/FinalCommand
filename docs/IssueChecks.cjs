@@ -304,6 +304,17 @@ book('kpi.xlsx', [['Metric', 'Value'], ['Unapproved Count', 2], ['Total Value (U
 book('rent.xlsx', [['Item', 'Cost'], ['Rent', 900], ['Food', 350], ['ID cards', 80], ['Total', '=SUM(B2:B4)']])
 book('tx.xlsx', [['Tx ID', 'Amount'], [88, 47850], [102, 2296], ['Total', '=SUM(B2:B3)']])`], { cwd: dir })
   check(/things of different kinds \("Outlier Transaction ID" and "Unapproved Count"\)/.test(wrong('kpi.xlsx')) && !wrong('rent.xlsx') && !wrong('tx.xlsx'), '103: a sum over an ID and an amount is found', [wrong('kpi.xlsx'), wrong('rent.xlsx'), wrong('tx.xlsx')])
+  check(/rows in the same workbook/.test((await settled('Save a workbook kpi.xlsx with live SUM formulas that summarize bi/ops.sqlite and bi/metrics.parquet')).messages) && !/rows in the same workbook/.test((await settled('Explain the formulas in budget.xlsx')).messages), '103: live formulas over a database hear where their rows belong')
+  // 103: newer functions get the name that Excel knows, and one without its condition is found.
+  spawnSync(python, ['-c', `import openpyxl
+w = openpyxl.Workbook(); s = w.active; s.title = 'Data'
+for r in [['id', 'usd', 'ok'], [88, 47850, 0], [102, 2296, 0], [3, 900, 1]]: s.append(r)
+k = w.create_sheet('Sum'); k['A1'] = 'Largest'; k['B1'] = '=MAXIFS(Data!B2:B4,Data!C2:C4,0)'; k['A2'] = 'All'; k['B2'] = '=MAX(Data!B2:B4)'; w.save('newer.xlsx')
+k['B2'] = '=MATCH(MAXIFS(Data!B:B),Data!B:B)'; w.save('refused.xlsx')`], { cwd: dir })
+  await app('sheet-results.cjs').fill(path.join(dir, 'newer.xlsx'))
+  const inside = app('defects.cjs').unzip(path.join(dir, 'newer.xlsx')).read('xl/worksheets/sheet2.xml')
+  check(/_xlfn\.MAXIFS\(/.test(inside) && />47850</.test(inside) && !wrong('newer.xlsx'), '103: MAXIFS works when the file is opened', [inside.slice(0, 500), wrong('newer.xlsx')])
+  check(/gives MAXIFS 1 value, which Excel refuses/.test(wrong('refused.xlsx')), '103: MAXIFS without a condition is found', wrong('refused.xlsx'))
   // 103: a query that counts each row alone. The first line is not the whole.
   put('q.py', `import sqlite3, pandas as pd
 c = sqlite3.connect(':memory:'); c.execute('create table t (tx_id integer primary key, acc text, usd real, ok int)')

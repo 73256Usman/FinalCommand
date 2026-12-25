@@ -304,6 +304,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (later) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, later].filter(Boolean).join('\n') }
     // Such a request sounds like one that needs a look, and the look is the harm.
     if (mode === 'work' && tools.size && require('./web-way.cjs').doubt(ask)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, EVIDENCE].filter(Boolean).join('\n') }
+    // A formula cannot reach into a database or another file. Small models then point it at a table that is not there, and give up.
+    if (mode === 'work' && tools.size && /\bformulas?\b/i.test(ask) && /\b(?:excel|xlsx|workbook|spreadsheet)\b/i.test(ask) && /\.(?:sqlite3?|db|parquet|csv|tsv|jsonl?)\b/i.test(ask))
+      turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, 'Live formulas need their rows in the same workbook. Write the rows of each source on a sheet of its own first (ws.append for every row), then let the totals on the other sheet refer to them, such as =SUM(Data!C2:C121), =SUMIF(Data!D2:D121,0,Data!C2:C121) or =INDEX(Data!A2:A121,MATCH(MAX(Data!C2:C121),Data!C2:C121,0)).'].filter(Boolean).join('\n') }
     const verdict = require('./verdict.cjs')
     if (mode === 'work' && tools.size && verdict.offers(ask)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, verdict.CHOICE].filter(Boolean).join('\n') }
     const line = !turn.truth && require('./harness-intel.cjs').noted(ask, turn.savedLines)

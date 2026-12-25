@@ -442,7 +442,9 @@
       const all = [], list = (s) => [...document.querySelectorAll(s)]
       if (!document.querySelector('meta[name=viewport]')) all.push('There is no viewport line in the head, so phones show the page tiny: <meta name="viewport" content="width=device-width, initial-scale=1">')
       for (const e of list('img').filter((e) => e.complete && !e.naturalWidth && e.getAttribute('src')).slice(0, 5)) all.push('Picture does not load: ' + cut(e.getAttribute('src'), 120))
-      for (const e of list('a[href^="#"]').filter((e) => e.hash.length > 1 && !document.getElementById(decodeURIComponent(e.hash.slice(1))) && !e.onclick).slice(0, 5)) all.push(`Link "${name(e)}" leads to ${e.hash}, which is not on the page`)
+      // Every browser goes to the top for #top, and an old page marks its places with a name.
+      const place = (e) => { const to = decodeURIComponent(e.hash.slice(1)); return /^top$/i.test(to) || document.getElementById(to) || document.getElementsByName(to).length }
+      for (const e of list('a[href^="#"]').filter((e) => e.hash.length > 1 && !place(e) && !e.onclick).slice(0, 5)) all.push(`Link "${name(e)}" leads to ${e.hash}, which is not on the page`)
       const ids = list('[id]').map((e) => e.id), twice = [...new Set(ids.filter((x, i) => x && ids.indexOf(x) !== i))]
       if (twice.length) all.push('Used more than once as id: ' + twice.slice(0, 6).join(', '))
       const bare = list('input,select,textarea').filter((e) => kind(e) && kind(e) !== 'button' && seen(e) && !name(e))

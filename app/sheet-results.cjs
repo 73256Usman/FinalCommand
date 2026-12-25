@@ -79,6 +79,9 @@ function calculate(from, to, signal, time) {
     execFile(fs.existsSync(node) ? node : process.execPath, [__filename, from, to, time - 5000], { windowsHide: true, timeout: time, signal }, (e) => resolve(!e && fs.existsSync(to)))
   })
 }
+// Excel only knows its newer functions in a file under their long name. Written without it, they show #NAME? until somebody types them again.
+const NEWER = /(?<![\w.])(?=(?:MAXIFS|MINIFS|IFS|SWITCH|CONCAT|TEXTJOIN|XLOOKUP|XMATCH|STDEV\.[SP]|VAR\.[SP]|PERCENTILE\.(?:INC|EXC)|QUARTILE\.(?:INC|EXC)|RANK\.(?:EQ|AVG)|MODE\.SNGL)\()/g
+const long = (xml) => xml.replace(/(<f\b[^>]*>)([^<]+)/g, (all, tag, x) => tag + x.split(/("[^"]*")/).map((part, i) => (i % 2 ? part : part.replace(NEWER, '_xlfn.'))).join(''))
 const seen = new Map()
 // Works out one workbook. Says how many results were put in.
 async function fill(file, signal, { limit = LIMIT, time = 25000 } = {}) {
@@ -87,8 +90,11 @@ async function fill(file, signal, { limit = LIMIT, time = 25000 } = {}) {
   seen.set(file, was.at)
   if (seen.size > 200) seen.delete(seen.keys().next().value)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-sheet-'))
+  let named = 0
+  for (const e of was.list) if (SHEET.test(e.name)) { const xml = text(e), next = long(xml); if (next !== xml) { put(e, next); named++ } }
   try {
-    if (/m$/i.test(file)) {
+    if (named && !/m$/i.test(file)) fs.writeFileSync(path.join(dir, 'in.xlsx'), pack(was.list))
+    else if (/m$/i.test(file)) {
       // The calculation only takes a workbook that does not call itself one with macros.
       const plain = entries(fs.readFileSync(file)), kinds = plain.find((e) => e.name === '[Content_Types].xml')
       put(kinds, text(kinds).replace('application/vnd.ms-excel.sheet.macroEnabled.main+xml', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'))
@@ -113,7 +119,7 @@ async function fill(file, signal, { limit = LIMIT, time = 25000 } = {}) {
     }
     const now = fs.statSync(file)
     // Someone saved the file meanwhile: theirs counts.
-    if (!count || now.mtimeMs !== was.at || now.size !== was.size) return 0
+    if (!(count || named) || now.mtimeMs !== was.at || now.size !== was.size) return 0
     const next = path.join(dir, 'next.xlsx')
     fs.writeFileSync(next, pack(was.list))
     fs.copyFileSync(next, file)
