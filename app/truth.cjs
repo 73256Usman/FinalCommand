@@ -227,11 +227,12 @@ const OWN = /(?<=\s)\p{Lu}[\p{L}'’]+(?: \p{Lu}[\p{L}'’-]+)+|(?<=^[Ww]ho(?:['
 const PUBLIC = /^(?:CVE|CWE|CAPEC|GHSA|SHA|MD|AES|RSA|TLS|ISO|IEC|DIN|RFC|NIST|KB|MS|UTF|COVID)[-_ ]?\d/i
 // A name of the person's own systems, whether a file of the project holds it or not: a service account, a case number or the address of a
 // person. "RTX-4090", "SOC2" and "sys.argv" are known to the whole world.
-const INNER = /^(?:svc[-_][\p{L}\p{N}._-]+|(?:INC|CHG|REQ|PRB|RITM|TASK|CASE|TICKET|ALERT)(?:[-_]\d{3,}|\d{5,})|[^\s@]+@[^\s@]+\.\p{L}{2,})$/iu
+const INNER = /^(?:svc[-_][\p{L}\p{N}._-]+|(?:INC|CHG|REQ|PRB|RITM|TASK|CASE|TICKET|ALERT)(?:(?:[-_]\d+)+|\d{5,})|(?!(?:no-?reply|info|support|service|security|contact|help|hello|office|sales|news|newsletter|notifications?|git|mail|kontakt)@)[^\s@]+@[^\s@]+\.\p{L}{2,})$/iu
 // "Who owns the host FIN-WS-07?" asks about a computer of the own network. Who makes or sells one is no secret.
-const MACHINE = /^\p{L}{2,}(?:[-_][\p{L}\p{N}]+)*[-_]\d+$/u
-const THEIRS = /^\W*(?:who|whos|whose|which (?:user|person|employee|colleague|department|team|account))\b(?![^]*\b(?:makes?|made|sells?|sold|builds?|built|produces?|manufactur\w+|invented|designed|developed)\b)[^]*\b(?:hosts?|servers?|machines?|computers?|pcs?|laptops?|notebooks?|workstations?|clients?|devices?|vms?) (?:named |called )?$/i
-const inner = (ask) => (ask.match(OWN) || []).find((w) => !PUBLIC.test(w) && (INNER.test(w) || (MACHINE.test(w) && THEIRS.test(ask.slice(0, ask.indexOf(w)))))) || ''
+const MACHINE = /^\p{L}{2,}(?:[-_][\p{L}\p{N}]+)*[-_](?=\p{L}*\p{N})[\p{L}\p{N}]+$/u
+const THEIRS = /^\W*(?:who|whos|whose|which (?:user|person|employee|colleague|department|team|account))\b(?![^]*\b(?:makes?|made|sells?|sold|builds?|built|produces?|manufactur\w+|invented|designed|developed|created|released|introduced|launched|programmed|first)\b)[^]*\b(?:hosts?|servers?|machines?|computers?|pcs?|laptops?|notebooks?|workstations?|clients?|devices?|vms?) (?:named |called )?$/i
+const HOST = /^(?:DESKTOP|LAPTOP|WIN|PC|NB|LT|WS|SRV|VM)[-_]|^\p{L}+[-_]\p{L}+[-_]/iu, USED = /^\W*(?:who|whose|which (?:user|person|employee|colleague|department|team|account))\b[^]*\b(?:owns?|uses?|using|(?:logged|signed) (?:in|on)(?: (?:on|to|at))?|(?:computer|laptop|pc) is) $/i, TICKET = /\b(?:tickets?|cases?|incidents?) $/i
+const inner = (ask) => (ask.match(OWN) || []).find((w) => !PUBLIC.test(w) && (INNER.test(w) || (MACHINE.test(w) && ((before) => THEIRS.test(before) || TICKET.test(before) || (HOST.test(w) && USED.test(before)))(ask.slice(0, ask.indexOf(w)))))) || ''
 async function ownName(ask, folder, signal) {
   const names = [...new Set((ask.match(OWN) || []).filter((w) => !PUBLIC.test(w)))].slice(0, 6)
   if (!folder || !names.length) return ''

@@ -15,7 +15,7 @@ const PAST = /^(?:(?!\b(?:is|are|does)\b).)*\b(?:was|were|did)\b.*\b(?:(?:of|for
 const DATA = /(?<!\b(?:save|put|store|write|add|append|export|enter|note|copy)\b[^?!\n]{0,60}\b(?:to|into|in|as) (?:(?:the|my|a|file) ){0,2}[\w\\/.-]*)(?<![\w\\/.-])[\w\\/.-]*[\w-]\.(?:log|[ct]sv|jsonl?|txt|xml|eml|evtx|pcap\w*)\b|\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d|\b1[5-9]\d{8}(?:\d{3})?\b/i
 // A file of events of the person: its name says so, or its lines carry the time. A time in another zone or a share that the answer works out
 // from it stands in none of its lines.
-const stamped = (args, said) => /[\w-]\.(?:log|jsonl|ndjson|evtx|pcap\w*)\b/i.test(args + '\n' + String(said).slice(0, 2000)) || (String(said).match(/\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d|\b1[5-9]\d{8}(?:\d{3})?\b|^\W*(?:(?:Line )?\d+: )?(?:[01]?\d|2[0-3]):[0-5]\d\b/gm) || []).length >= 2
+const stamped = (args, said) => /[\w-]\.(?:log|jsonl|ndjson|evtx|pcap\w*)\b/i.test(args + '\n' + String(said).slice(0, 2000)) || (String(said).match(/\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d|\b1[5-9]\d{8}(?:\d{3})?\b|^\W*(?:(?:Line )?\d+: )?(?:[01]?\d|2[0-3]):[0-5]\d\b|\b\d{1,2}[.\/](?:\d{1,2}|[A-Z][a-z]{2})[.\/]\d{4}[ ,;:T]+\d{1,2}:\d\d|\b[A-Z][a-z]{2} {1,2}\d{1,2} \d\d:\d\d:\d\d/gm) || []).length >= 2
 function live(ask) {
   const s = String(ask || '').trim()
   return !!s && s.length < 500 && !DATA.test(s) && !s.includes('```') && ASK.test(s) && !OTHER.test(s) && !PAST.test(s) && (ALWAYS.test(s) || (NOW.test(s) && VALUE.test(s)))
@@ -57,12 +57,13 @@ const close = (a, b, part = 0) => Math.abs(a - b) <= Math.max(0.51 / 10 ** part,
 // because "closes at 18:00, so in two hours" follows from it.
 function unproven(said, seen, worked = false) {
   // Worked out from a log of the person: times and shares. A price or a temperature is still looked up.
-  const c = worked ? [] : clocks(said), a = amounts(said).filter((x) => !worked || !x.share)
-  if (!c.length && !a.length) return []
+  const c = clocks(said), a = amounts(said).filter((x) => !worked || !x.share), open = worked ? a : [...c, ...a]
+  if (!open.length) return []
   const shownClock = (x) => seen.clocks.some((y) => (x.hour || y.hour ? Math.floor(x.at / 60) === Math.floor(y.at / 60) : x.at === y.at)) || (x.hour && seen.numbers.includes(Math.floor(x.at / 60) || 12))
   const shownAmount = (x) => seen.numbers.some((y) => close(x.n, y, x.part) || close(Math.abs(x.n), y, x.part) || (x.heat && (close(x.n, y * 1.8 + 32) || close(x.n, (y - 32) / 1.8))))
-  return c.some(shownClock) || a.some(shownAmount) ? [] : [...c, ...a].map((x) => x.raw)
+  return c.some(shownClock) || a.some(shownAmount) ? [] : open.map((x) => x.raw)
 }
 // A question about today that this job answered from such a file, also when it names no file.
-const worked = (list) => list.some((s) => s.ok && /^(?:read|grep|doc_analytics|run_python|pwsh|bash)$/.test(s.name) && stamped(s.args, s.said))
+const away = (s) => /^(?:run_python|pwsh|bash)$/.test(s.name) && (/\brequests\.|urllib\.request|httpx|\b(?:curl|wget|iwr|irm)\b|Invoke-(?:WebRequest|RestMethod)/i.test(s.args) || (s.name !== 'run_python' && /\b(?:Get-ChildItem|gci|dir|ls)\b[^|]*$/i.test(s.args)))
+const worked = (list) => list.some((s) => s.ok && /^(?:read|grep|doc_analytics|run_python|pwsh|bash)$/.test(s.name) && !away(s) && stamped(s.args, s.said))
 module.exports = { live, evidence, unproven, clocks, amounts, worked }

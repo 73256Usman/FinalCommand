@@ -155,7 +155,7 @@ function hint(code, said, ask) {
   const lines = code.split('\n')
   // A long script that ran but found nothing is written again just like one that failed.
   // Nothing found can be the right result, so that remark only says how a change would be sent.
-  const failed = /^\{"exitCode":-?[1-9]/.test(said), none = !failed && /stayed empty: (?:the condition|none of)/.test(said), hollow = /matched nothing in \d+ tr|is right: it fits \d+ place|stayed empty/.test(said)
+  const failed = /^\{"exitCode":-?[1-9]/.test(said), none = !failed && !/matched nothing in \d+ tr/.test(said) && /stayed empty: (?:the condition|none of)/.test(said), hollow = /matched nothing in \d+ tr|is right: it fits \d+ place|stayed empty/.test(said)
   if (lines.length < LONG || code.startsWith(STUB) || !(failed || hollow)) return ''
   const list = failed && bundle(code) && inOrder(bundle(code), ask)
   if (list) return `\nThis script makes ${list.length} results at once (${list.slice(0, 8).join(', ')}). Do not repair it as a whole. ${apart(list)}`

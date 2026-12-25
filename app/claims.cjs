@@ -34,10 +34,10 @@ const PAST = new RegExp([
   String.raw`\b(?:in|since|until|before|after) (?:early |late |mid[- ])?(?:${MONTH})(?= (?:of )?(?:19|20)\d\d\b|\s*[.,;:)]|\s*$)`,
   String.raw`\b(?:in|since|until|before|after) (?:19|20)\d\d\b(?![.-]\w|['’]s)|\b(?:on|since|until|before|after) (?:\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4})\b(?!\.\w)|\bat \d{1,2}:\d{2}\b`,
   String.raw`\b(?:yesterday|previously|long ago|last (?:night|week|month|year|${DAY})|(?:\d+|an?|one|two|three|four|five|six|several|a few|some|many) (?:minutes?|hours?|days?|weeks?|months?|years?) ago|for (?:\d+ |several |many |some )?(?:days|weeks|months|years)|since (?:last|then|yesterday)|on ${DAY})\b(?!['’]s)`,
-  String.raw`\bby (?:(?:the |an? |our |your |its |their )?(?:(?![\w-]*ing\b)[\w-]+ ){0,2}(?:administrators?|admins?|vendor|team|support|help ?desk|provider|manufacturer|maker|developers?|company|colleagues?|department|staff|owner|supplier|operator|hr|technicians?)|(?:the |our |your )it)\b${ENDS}`,
+  String.raw`\bby (?:(?:the |an? |our |your |its |their )?(?:(?![\w-]*ing\b)[\w-]+ ){0,2}(?:administrators?|admins?|vendor|team|support|help ?desk|provider|manufacturer|maker|developers?|company|colleagues?|department|staff|owner|supplier|operator|hr|technicians?)|(?:the |our |your )it|svc[-_][\w-]+|[a-z]+\.(?!(?:py|[cm]?js|tsx?|json|csv|md|txt|html?|css)\b)[a-z]+)\b${ENDS}`,
   String.raw`\bin (?!(?:this|my|your|our) )(?:an? |the |that |its )?(?:[\w-]+ )?(?:release|update|build|hotfix|service pack)\b${ENDS}`,
 ].join('|'), 'i')
-const SOURCE = String.raw`(?:logs?|reports?|tickets?|e-?mails?|mails?|records?|entr(?:y|ies)|notes?|change ?log|history|advisory|bulletin)`, SAYS = String.raw`(?:shows?|says?|states?|lists?|reports?|notes?|confirms?)`
+const SOURCE = String.raw`(?:logs?|commits?|messages?|readme|output|reports?|tickets?|e-?mails?|mails?|records?|entr(?:y|ies)|notes?|change ?log|history|advisory|bulletin)`, SAYS = String.raw`(?:shows?|says?|states?|lists?|reports?|notes?|confirms?)`
 // "According to the log, ..." and "..., according to the ticket" name a source. "Corrected according to your notes" follows an order.
 const CITED = new RegExp(String.raw`(?:^\W*|,\s*)(?:according to|as (?:stated|shown|reported|noted|written) in) (?:the |an? |its |their |that |this |your |our )?(?:[\w'’-]+ ){0,2}${SOURCE}\b`, 'i')
 const WITNESS = new RegExp(String.raw`\b${SOURCE} (?:\w+ ){0,2}${SAYS}\b(?![^;]*\b(?:and|but)\b)[^;]*$`, 'i')
@@ -48,6 +48,8 @@ function retold(s) {
   const m = REPAIRED.exec(s), before = s.slice(0, m.index), after = s.slice(m.index + m[0].length)
   return !REPAIRED.test(after) && (PAST.test(after) || CITED.test(s) || WITNESS.test(before) || QUOTED.test(after))
 }
+const TO_REPAIR = new RegExp(START + String.raw`(?:fix|correct|repair|patch|apply|resolve|change|update|adjust)\b(?! (?:status|level|history)\b)`, 'i')
+const repairs = (ask) => TO_REPAIR.test(ask) && !/^\W*(?:what|which|who|when|where|why|how|has|have|was|were|is|are|did|does|do)\b/i.test(ask)
 const OPENED = /\b(?:open(?:ed)?|show(?:n|s|ing)|displayed|visible|loaded|up)\b(?:[^.!?\n]|\.(?=\w)){0,80}\b(?:in|on) (?:the |your |my )?(?:[\w-]+ ){0,2}(?:browser|side panel)\b|\bbrowser(?: panel)? (?:now )?(?:shows|displays|has opened|opened)\b/i
 const KINDS = [
   {
@@ -288,7 +290,7 @@ function watch({ ask, messages, folder, unknown = '' }) {
   // Advice how to repair something is not a repair.
   if (now.list.length && !now.list.some((s) => s.ok && !s.look && onPage(s)))
     rules.push({
-      test: (s, inDraft) => !inDraft && REPAIRED.test(s) && !(/^h/i.test(REPAIRED.exec(s)[0]) && (RELEASED.test(s) || retold(s))) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
+      test: (s, inDraft) => !inDraft && REPAIRED.test(s) && !(/^h/i.test(REPAIRED.exec(s)[0]) && (RELEASED.test(s) || (!repairs(ask) && retold(s)))) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
       say: 'I have not changed anything myself.',
     })
   // What belongs to the person alone is typed on the page, not into a chat that is kept.

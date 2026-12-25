@@ -338,7 +338,8 @@ function focus(body, turn, frame, roomy) {
   )
     return
   // "Turn on dark mode in ..." changes the file too.
-  const change = /\b(?:save|put|create|make|write|edit|replace|update|change|append|copy|set|turn (?:on|off)|switch|enable|disable|activate|add|fix|correct|increase|decrease|raise|lower|toggle|insert|sort|fill)\b/i.test(q)
+  const bare = q.replace(/[A-Za-z]:[\\/][^\n"<>|]*?\.\w{1,5}\b/g, ' ').replace(/^\W*(?:hi|hey|hello|ok(?:ay)?|please)\s*,/i, ' ')
+  const change = /\b(?:save|put|create|make|write|edit|replace|update|change|append|copy|set|turn (?:on|off)|switch|enable|disable|activate|add|fix|correct(?= (?:the|this|that|it|all|my)\b)|increase|decrease|raise|lower(?= (?:the|all|my)\b)|toggle|insert|sort|fill)\b/i.test(bare)
   const directory =
     /\b(?:folder|directory|contents of this folder|files in|files under)\b/i.test(q) || /[\\/]\*/.test(q)
   if (
@@ -367,7 +368,7 @@ function focus(body, turn, frame, roomy) {
   const calls = active.flatMap((m) => m.tool_calls || [])
   // "Open config.json and turn on dark mode": the file is open, and the rest of the request can need any tool.
   // The same with a full address. An "and" or a comma inside the address itself is no second part.
-  if (!change && calls.length && /,|\b(?:and|then)\b/i.test(named ? q : q.replace(/[A-Za-z]:[\\/][^\n"<>|]*?\.\w{1,5}\b/g, ' '))) return
+  if (!change && calls.length && /(?:,|\b(?:and|then)\b)(?!\W*(?:please|pls|thanks|thank you|(?:tell|show) me|say|summari[sz]e|explain|describe|what|which|who|when|where)\b)/i.test(bare)) return
   if (calls.some((c) => c.function?.name === 'more_tools')) return
   const done =
     !change &&
@@ -375,7 +376,7 @@ function focus(body, turn, frame, roomy) {
     (named || q.match(/[A-Za-z]:[\\/]/g)?.length === 1) &&
     calls.length &&
     // What has to be worked out needs Python after the file was read.
-    !/\b(?:all|more|compare|every|last|end|again and|other|count|entire|whole|search|average|mean|median|sum|total|add(?:ed)? up|calculate|compute|how (?:many|much)|percent\w*)\b/i.test(q)
+    !/\b(?:all|more|compare|every|last|end|again and|other|count|entire|whole|search|average|mean|median|sum|total|add(?:ed)? up|calculate|compute|how (?:many|much)|percent\w*|plus|minus|difference|tax|vat|together)\b|%/i.test(bare)
   if (done) {
     delete body.tools
     delete body.tool_choice
