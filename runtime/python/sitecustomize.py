@@ -360,7 +360,7 @@ def _keep_files():
 
     temp = os.path.normcase(os.environ.get("TEMP") or keep)
     skip = {"node_modules", ".git", "__pycache__", ".venv"}
-    state = {"count": 0, "bytes": 0, "told": set(), "made": set(), "first": _WROTE, "copies": {}, "moved": {}}
+    state = {"count": 0, "bytes": 0, "told": set(), "made": set(), "first": _WROTE, "copies": {}, "moved": {}, "back": {}}
     # Each thread has its own mark, or the changes of all others would pass unseen while one of them copies a file.
     own, one = threading.local(), threading.Lock()
 
@@ -516,7 +516,8 @@ def _keep_files():
                 try:
                     import fc_seen
 
-                    before_it = copies.get(path, [None])[0] if path.lower().endswith((".xlsx", ".xlsm")) else None
+                    # A kept copy that was put back is no loss, so it is measured by itself and not by the spoiled version before it.
+                    before_it = (state["back"].get(os.path.normcase(path)) or copies.get(path, [None])[0]) if path.lower().endswith((".xlsx", ".xlsm")) else None
                     inside = (fc_seen.lost(before_it, path) if before_it else "") + fc_seen.inside(path)
                     looked += bool(inside)
                 except Exception:
@@ -563,6 +564,17 @@ def _keep_files():
         state["made"].add(low)
         state["copies"][low] = copy
 
+    def taken(name):
+        """The script reads a copy that was kept before, to go on from there. The list tells of which file it is."""
+        low = os.fsdecode(name).lower() if isinstance(name, (str, bytes, os.PathLike)) else ""
+        low = os.path.normcase(os.path.abspath(low)) if low.endswith(".bak") else ""
+        if low.startswith(os.path.normcase(keep) + os.sep):
+            try:
+                with open(os.path.join(keep, "list.jsonl"), encoding="utf-8") as f:
+                    state["back"].update({os.path.normcase(x["file"]): x["backupFile"] for x in map(json.loads, f) if os.path.normcase(x["backupFile"]) == low})
+            except Exception:
+                pass
+
     def hook(event, args):
         if event not in ("os.remove", "os.rename", "open", "os.mkdir", "os.rmdir", "_winapi.CopyFile2", "sqlite3.connect") or getattr(own, "busy", False):
             return
@@ -575,6 +587,7 @@ def _keep_files():
             mode = args[1] if isinstance(args[1], str) else ""
             if not (flags & (os.O_TRUNC | os.O_WRONLY | os.O_RDWR) or any(c in mode for c in "wax+")):
                 name = args[0]
+                taken(name)
                 if isinstance(name, str) and len(_READ) < 400 and not name.lower().endswith((".py", ".pyc", ".pyd", ".dll", ".xlsx", ".docx", ".pptx", ".pdf", ".zip", ".png", ".jpg", ".ttf")):
                     seen = sys.modules.get("fc_seen")
                     if seen and len(seen._OPENED) < 40 and not ours(os.path.normcase(os.path.abspath(name))) and not os.path.normcase(os.path.abspath(name)).startswith(os.path.normcase(sys.prefix)):
@@ -582,6 +595,8 @@ def _keep_files():
                 if isinstance(name, str) and name.lower().endswith((".csv", ".tsv", ".json", ".xlsx")) and len(_READ) < 400:
                     _READ.setdefault(os.path.abspath(name))
                 return
+        if event == "_winapi.CopyFile2":
+            taken(args[0])
         # The copy from before the job is the only way back, so no script may write over it.
         for name in args[:2] if event == "os.rename" else args[1:2] if event == "_winapi.CopyFile2" else args[:1]:
             if isinstance(name, (str, bytes, os.PathLike)) and os.path.normcase(os.path.abspath(os.fsdecode(name))).startswith(os.path.normcase(keep) + os.sep):
