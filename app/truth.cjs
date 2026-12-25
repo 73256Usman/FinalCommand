@@ -225,6 +225,13 @@ async function rareName(ask, pieces) {
 // "svc-backup", "FIN-WS-07", "anna.berg" and "Kofi Maher". The web knows nothing about the names in the person's own files, and a search would give them away.
 const OWN = /(?<=\s)\p{Lu}[\p{L}'’]+(?: \p{Lu}[\p{L}'’-]+)+|(?<=^[Ww]ho(?:['’]?s| is| was) )(?!(?:\S+ )?(?:the|an?|in|on|at|of|to|for)\b)[\p{L}'’]+ [\p{L}'’-]+|[\p{L}\p{N}]+(?:[._@-][\p{L}\p{N}]+)+|(?=\p{L}*\p{N})(?=\p{N}*\p{L})[\p{L}\p{N}]{4,}/gu
 const PUBLIC = /^(?:CVE|CWE|CAPEC|GHSA|SHA|MD|AES|RSA|TLS|ISO|IEC|DIN|RFC|NIST|KB|MS|UTF|COVID)[-_ ]?\d/i
+// A name of the person's own systems, whether a file of the project holds it or not: a service account, a case number or the address of a
+// person. "RTX-4090", "SOC2" and "sys.argv" are known to the whole world.
+const INNER = /^(?:svc[-_][\p{L}\p{N}._-]+|(?:INC|CHG|REQ|PRB|RITM|TASK|CASE|TICKET|ALERT)(?:[-_]\d{3,}|\d{5,})|[^\s@]+@[^\s@]+\.\p{L}{2,})$/iu
+// "Who owns the host FIN-WS-07?" asks about a computer of the own network. Who makes or sells one is no secret.
+const MACHINE = /^\p{L}{2,}(?:[-_][\p{L}\p{N}]+)*[-_]\d+$/u
+const THEIRS = /^\W*(?:who|whos|whose|which (?:user|person|employee|colleague|department|team|account))\b(?![^]*\b(?:makes?|made|sells?|sold|builds?|built|produces?|manufactur\w+|invented|designed|developed)\b)[^]*\b(?:hosts?|servers?|machines?|computers?|pcs?|laptops?|notebooks?|workstations?|clients?|devices?|vms?) (?:named |called )?$/i
+const inner = (ask) => (ask.match(OWN) || []).find((w) => !PUBLIC.test(w) && (INNER.test(w) || (MACHINE.test(w) && THEIRS.test(ask.slice(0, ask.indexOf(w)))))) || ''
 async function ownName(ask, folder, signal) {
   const names = [...new Set((ask.match(OWN) || []).filter((w) => !PUBLIC.test(w)))].slice(0, 6)
   if (!folder || !names.length) return ''
@@ -347,13 +354,13 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         const rare = sure !== undefined && sure >= LIMIT && sure < RARE_LIMIT && (await rareName(ask, pieces).catch(() => ''))
         turn.sure = { value: sure, ms: Date.now() - at, ...(rare ? { rare } : {}) }
         if (sure !== undefined && (sure < LIMIT || rare)) {
-          const web = tools.has('research_web'), own = mode === 'work' && tools.size && (await ownName(ask, folder, signal))
+          const web = tools.has('research_web'), own = mode === 'work' && tools.size && (await ownName(ask, folder, signal)), mine = !own && mode === 'work' && tools.size ? inner(ask) : ''
           turn.truth = {
-            act: web || !!own,
-            tool: own ? undefined : 'research_web',
+            act: web || !!own || !!mine,
+            tool: own || mine ? undefined : 'research_web',
             note: UNSURE + (mode === 'chat'
               ? ' Do not state names, dates or numbers as facts. Say briefly that you do not know this for certain, add only what you are sure of, and mention that Work mode can look it up on the web.'
-              : (own ? ' ' + own : web ? ' Look it up with research_web now, before you answer.' : ' Look it up on the web first if a tool allows it.') +
+              : (own ? ' ' + own : mine ? ` "${mine}" looks like a name from the person's own systems, such as an account, a computer or a case number. The web knows nothing about such a name, and a search would give it away, so do not search the web for it. Look for it in the files of this project: grep finds it in text files, doc_analytics in documents.` : web ? ' Look it up with research_web now, before you answer.' : ' Look it up on the web first if a tool allows it.') +
                 ' Then say only what the results show about exactly this name. If they do not show it, say that you found nothing about it. A similar name is not the same thing. Without a connection, say that you could not check it.'),
           }
         }
