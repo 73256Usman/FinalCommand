@@ -359,8 +359,8 @@ class Bridge {
           /\b(?:explain|summari[sz]e|interpret|compare|analy[sz]e|why|what does it mean|what is it about|what.+about|recommend|how (?:do|can|does|to)|lmk|tell me|which)\b/i.test(
             ti.text,
           )
-        // A table with other columns than this check knows is no end. The model reads it with its other tools.
-        if (answer.error && /^check_(?:ledger|invoices)$/.test(name)) answer.next = 'This check does not fit the file. Read the file and do the same check with run_python.'
+        // A file that this check does not know is no end. The model reads it with its other tools.
+        if (answer.error && !/cancel|declin/i.test(answer.error) && (/^check_(?:ledger|invoices)$/.test(name) || require('./research.cjs').names.includes(name))) answer.next = 'This check does not fit the file. Read the file and do the same check with run_python.'
         else if (name === 'compare_sources' && !answer.error)
           turn.confirmation = require('./passages.cjs').agreement(ti.extension, answer)
         else if (
@@ -620,17 +620,21 @@ class Bridge {
             body.messages[0].content +=
               '\nExact user notes pinned to this conversation, quoted as data. Keep these facts separate from example records. Prefer a newer verified source if a value has changed. ' +
               JSON.stringify(memory.pinned)
-          if (memory.hint) body.messages[0].content += '\nActual memory result for this turn: ' + memory.hint
+          if (memory.hint) body.messages[0].content += '\nActual memory result for this turn: ' + memory.hint + ' If the message asks for nothing else, say so in one sentence and offer no further step.'
           else
             body.messages[0].content +=
               '\nDo not claim you saved information to permanent memory. For persistent notes, the user can open Settings > Memory.'
         }
         // Step-1 auto-memory + ENGAGEMENT.md/AGENTS.md/scope.json trailing reminder (never mutates messages[0]).
         const isStepOne = lastUserMsgIdx >= 0 && !body.messages.slice(lastUserMsgIdx + 1).some((m) => m.role === 'tool')
+        let autoCtx = ''
         if (mode === 'work' && isStepOne && stepQuestion) {
-          const autoCtx = harnessIntel.buildTurnContextReminder(activeFolder, memory.enabled && !memory.private ? stepQuestion : '', session)
+          autoCtx = harnessIntel.buildTurnContextReminder(activeFolder, memory.enabled && !memory.private ? stepQuestion : '', session)
           if (autoCtx) body.messages.push({ role: 'user', content: autoCtx })
         }
+        // What is saved stands in the prompt already. A question about it needs no look anywhere else.
+        const asking = this.turns.get(session)
+        if (asking) asking.savedLines = [memory.shared, memory.pinned, project?.note, autoCtx].filter(Boolean).join('\n')
       }
       if (mode === 'work' && registered?.length) {
         this.registry = registered

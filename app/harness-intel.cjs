@@ -130,6 +130,12 @@ function fitting(question, folder, session) {
     .map((h) => { const has = new Set(telling(`${h.key} ${h.content} ${h.tags}`).map(bare)); return { h, n: words.filter((w) => has.has(w)).length } })
     .filter((x) => x.n > 0 && (x.n > 1 || words.length < 8)).sort((a, b) => b.n - a.n).slice(0, 4).map((x) => x.h)
 }
+// The saved line that holds everything a question is about: "What is our saved per-diem cap?"
+function noted(question, notes) {
+  if (!notes || question.length > 200 || !/\b(?:whats?|which|whos?|when|wheres?|how (?:much|many|long|often|far|old|big)|remind me|remember)\b/i.test(question)) return ''
+  const words = [...new Set(telling(question).map(bare))].filter((w) => !/^(?:sav|remember|remind|memor(?:y|i)?|not|stor|told|said|recall|current)e?d?$/.test(w))
+  return words.length < 2 ? '' : notes.split('\n').find((l) => { const has = new Set(telling(l).map(bare)); return words.every((w) => has.has(w)) }) || ''
+}
 // Build a trailing Step-1 context reminder (auto-memory + project AGENTS.md/ENGAGEMENT.md/scope.json).
 // Appended AFTER the user message so system prompt & KV cache from token 1 stay untouched.
 function buildTurnContextReminder(folder, question, session) {
@@ -204,7 +210,12 @@ function needsCodeExecution(question, assistantText, tools, messages) {
     /\b(?:run_python|calculate|compute|solve|derive|verify|analyze|parse|simulate|evaluate|check|reconcile|count|sum|npv|irr|integral|ode|differential|frequency|entropy|pcap|scan|pytest)\b/i.test(
       question,
     )
-  if (!wantsCompute) return false
+  // Sorting, decoding or matching is work on data where a file or a packed text is named. "How do I sort a list?" is about code.
+  const wantsData =
+    /\b(?:correlat|decod|encod|convert|normali[sz]|extract|merg|sort|filter|aggregat|group|hunt|triag|investigat|compar|reconstruct|dedup)\w*|\btimeline\b/i.test(question) &&
+    /\w\.(?:csv|tsv|jsonl?|ndjson|log|txt|xml|ya?ml|md|xlsx?|parquet|sqlite|db|eml|html?)\b|[A-Za-z0-9+/]{20,}={0,2}/i.test(question) &&
+    !/\.py\b|\b(?:script|code|program|function|snippet|how (?:do|can|to|would|should))\b/i.test(question)
+  if (!wantsCompute && !wantsData) return false
   const hasPythonBlock = /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText)
   return hasPythonBlock && !quoted(question, assistantText, messages)
 }
@@ -363,4 +374,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { flat, fitting, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, unrunScript, shownScript, ownScript }
+module.exports = { flat, fitting, noted, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, unrunScript, shownScript, ownScript }

@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
-const FILE = /(?<![\w\\/:.@])((?:[\w-]+[\\/])*[\w-]+(?:\.[\w-]+)*\.(?:json|csv|tsv|txt|md|html?|css|jsx?|cjs|mjs|tsx?|py|sql|xml|ya?ml|ini|toml|log|pdf|docx?|xlsx?|pptx?))\b/gi
+const FILE = /(?<![\w\\/:.@])((?:[\w-]+[\\/])*[\w-]+(?:\.[\w-]+)*\.(?:jsonl?|ndjson|csv|tsv|txt|md|html?|css|jsx?|cjs|mjs|tsx?|py|sql|xml|ya?ml|ini|toml|log|pdf|docx?|xlsx?|pptx?))\b/gi
 
 // ---- Exact arithmetic ----
 const gcd = (a, b) => { while (b) [a, b] = [b, a % b]; return a < 0n ? -a : a }
@@ -278,6 +278,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // Setting something up starts with the setup list, never with opening the address that was given.
     const want = mode === 'work' && tools.has('set_up') && turn.integrationIntent?.setup
     if (want) turn.truth = { act: true, tool: 'set_up', page: { tool: 'set_up', input: require('./setup.cjs').input(want) } }
+    // "Profile sign-ins.jsonl top src_ip" says it all: the helper reads the file, and the model explains what it found.
+    const helper = mode === 'work' && turn.integrationIntent?.extension?.name
+    if (helper && tools.has(helper) && require('./research.cjs').names.includes(helper)) turn.truth = { act: true, tool: helper, page: { tool: helper, input: {} } }
     const again = !turn.truth && mode === 'work' && require('./open-again.cjs').start(ask, before, folder, tools)
     if (again) turn.truth = again.note ? { act: true, note: again.note } : { act: true, tool: again.tool, page: again, note: SHOWN }
     if (!turn.truth && mode === 'work') {
@@ -293,6 +296,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (later) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, later].filter(Boolean).join('\n') }
     // Such a request sounds like one that needs a look, and the look is the harm.
     if (mode === 'work' && tools.size && require('./web-way.cjs').doubt(ask)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, EVIDENCE].filter(Boolean).join('\n') }
+    const line = !turn.truth && require('./harness-intel.cjs').noted(ask, turn.savedLines)
+    if (line) turn.truth = { note: 'The person had this saved: ' + JSON.stringify(line.slice(0, 400)) + '. If it answers the question, answer from it now. Look further only if it does not.' }
     // The model writes down the steps, the app does the arithmetic. A file in the question has its own numbers.
     const cheapest = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
     if (!turn.truth && cheapest && !ask.match(FILE)) {
