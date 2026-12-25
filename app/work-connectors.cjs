@@ -927,7 +927,7 @@ function stopped(body, turn, calls) {
         const raw =
           typeof result.content === 'string' ? result.content : result.content.map((x) => x.text).join('\n')
         // The app put this question aside, since it asks for the permission itself.
-        if ([require('./file-access.cjs').OWN_QUESTION, require('./file-access.cjs').ANSWERED].some((x) => raw.includes(x))) continue
+        if ([require('./file-access.cjs').OWN_QUESTION, require('./file-access.cjs').ANSWERED, require('./file-access.cjs').NEEDLESS].some((x) => raw.includes(x))) continue
         const answers = JSON.parse(raw)?.answers
         if (
           hits.length === 1 &&
