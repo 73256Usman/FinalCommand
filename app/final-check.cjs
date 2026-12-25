@@ -440,7 +440,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   const facts = require('./live-facts.cjs')
   const from = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   // A time or a price of today that nothing in this job showed. It gets one more real look.
-  if (turn && !turn.userDenied && !turn.toldLive && from >= 0 && body.tools?.length && facts.live(typed(text(body.messages[from]))) && facts.unproven(String(said || ''), facts.evidence(body.messages)).length) {
+  if (turn && !turn.userDenied && !turn.toldLive && from >= 0 && body.tools?.length && facts.live(typed(text(body.messages[from]))) && facts.unproven(String(said || ''), facts.evidence(body.messages), facts.worked(require('./claims.cjs').steps(body.messages)?.list || [])).length) {
     turn.toldLive = true
     const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 700, 700), messages: [...sent.messages, { role: 'user', content: '<system-reminder>No result in this job shows the value you were going to give, so it was a guess and was not shown. Look it up now with another tool or another source. Afterwards say only what the result shows.</system-reminder>' }] }
     delete request.stream_options
