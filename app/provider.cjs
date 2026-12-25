@@ -1432,6 +1432,7 @@ class Bridge {
           stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call) || (mode === 'work' && feedback.stuck(body.messages, call) ? 'again' : false),
           reuse: null,
           permits: (call) => require('./task-guard.cjs').permits(guided, call),
+          unread: (call) => require('./work-plan.cjs').unread(guided?.projectJob, call),
           undoes: (call) => require('./final-check.cjs').undoes(liveTurn, call),
           locate: (call) => {
             require('./setup.cjs').first(call, liveTurn, new Set((body.tools || []).map((t) => t.function?.name)))

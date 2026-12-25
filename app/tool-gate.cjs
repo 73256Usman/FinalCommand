@@ -149,7 +149,7 @@ function several(calls, fit) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits = () => true, locate, onUsage, onSkipped },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits = () => true, unread, locate, onUsage, onSkipped },
 ) {
   const output = require('./answer-boundary.cjs')
   // A call that only names changes to the last script becomes the complete script, before anything looks at it.
@@ -584,10 +584,11 @@ async function* gate(
     usage = output.totals(usage, result?.usage)
     }
   }
-  // The model insists on a change that is already saved. Show it the file, so that a long job goes on from there.
-  const target = reason === 'duplicate file change' && current() && (() => { try { return JSON.parse(call.function.arguments).file_path } catch {} })()
+  // The model insists on a change that is already saved, or changes a file that this job has not read. Show it the file, so that the job goes on from there.
+  const blind = reason === 'unverified scope' && current() && unread?.(call)
+  const target = blind || (reason === 'duplicate file change' && current() && (() => { try { return JSON.parse(call.function.arguments).file_path } catch {} })())
   if (target) {
-    const look = { id: 'call_' + require('node:crypto').randomUUID().replaceAll('-', ''), type: 'function', function: { name: 'read', arguments: JSON.stringify({ file_path: target, limit: 40 }) } }
+    const look = { id: 'call_' + require('node:crypto').randomUUID().replaceAll('-', ''), type: 'function', function: { name: 'read', arguments: JSON.stringify({ file_path: target, ...(!blind && { limit: 40 }) }) } }
     if (!check(look, tools) && permits(look)) {
       record?.('looked')
       yield* emit({ tool_calls: [{ ...look, index: 0 }] }, 'tool_calls', usage)

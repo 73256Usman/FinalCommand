@@ -16,7 +16,7 @@ const user = (text, ...more) => ({ role: 'user', content: [{ type: 'text', text 
 const ran = (out, code = 'print(1)') => step('run_python', { code }, JSON.stringify({ exitCode: 0, stdout: out, stderr: '' }))
 const turn = (more) => ({ ids: new Set(), at: Date.now() - 5000, ...more })
 const text = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
-const tools = (...names) => names.map((name) => ({ type: 'function', function: { name } })), all = tools('read', 'glob', 'grep', 'run_python', 'write', 'edit', 'doc_analytics', 'web_browser')
+const tools = (...names) => names.map((name) => ({ type: 'function', function: { name } })), all = tools('read', 'glob', 'grep', 'run_python', 'write', 'edit', 'doc_analytics', 'web_browser', 'pwsh')
 const attach = app('attachment-context.cjs'), final = app('final-check.cjs')
 // A file that was put into the message box, kept the way the app keeps it.
 function upload(name, data) {
@@ -39,7 +39,7 @@ async function open() {
     let body = ''
     for await (const x of q) body += x
     sent.push(JSON.parse(body))
-    r.writeHead(200, { 'content-type': 'text/event-stream' }).end([{ delta: { content: says } }, { delta: {}, finish_reason: 'stop' }].map((c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n').join('') + 'data: [DONE]\n\n')
+    r.writeHead(200, { 'content-type': 'text/event-stream' }).end((Array.isArray(says) ? [{ delta: { tool_calls: [{ index: 0, id: 'x' + ++ids, type: 'function', function: { name: says[0], arguments: JSON.stringify(says[1]) } }] } }, { delta: {}, finish_reason: 'tool_calls' }] : [{ delta: { content: says } }, { delta: {}, finish_reason: 'stop' }]).map((c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n').join('') + 'data: [DONE]\n\n')
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   const eng = new Engine(() => {}, () => false)
@@ -47,6 +47,7 @@ async function open() {
   eng.json = async (u, b) => (u === '/apply-template' ? { prompt: b.messages.map(text).join('\n') } : u === '/tokenize' ? { tokens: { length: Math.ceil(b.content.length / 4) } } : (b.messages && asked.push(text(b.messages.at(-1))), { choices: [{ message: { content: 'OK' } }] }))
   bridge = new Bridge(eng, () => ({ mode: 'work', quant: 'auto', backend: 'auto', ctx: 32768, level: 0, max: 1024, idle: 10 }), home, dir)
   bridge.canBrowse = true
+  app('projects.cjs').lookup = () => ({ id: 'test', folder: dir, title: 'General', note: '' })
   await bridge.listen()
 }
 let chats = 0
@@ -230,9 +231,33 @@ async function shown() {
   check(times === 2, '136: the same window twice is a loop', times)
 }
 
+// 137: a new page is no work on a project, and what a job has written it may also correct.
+async function newPage() {
+  const { classify } = app('work-plan.cjs'), runway = 'build a clean light-theme saas runway calculator using the numbers here with sliders, kpi cards, a 12 month cash chart, and a projection table, then open it so i can test it'
+  for (const s of [runway, 'Build a snake game in python and run it', 'Fix the login page so we can test it', 'update the form, then open it and I will test it', 'build me a page and run it so i can try it']) check(!classify(s)?.tests, '137: no test run is asked for: ' + s, classify(s))
+  for (const s of ['Fix the bug in cart.py and run the tests', 'fix the errors and run the build', 'Update utils.py and execute the release build', 'correct tax.py and test it', 'Refactor the parser, run pytest and fix what fails', 'fix what breaks, then run build again', 'Implement clamp() in config.py and run the tests so I can test it later on my phone']) check(classify(s)?.tests && classify(s).change, '137: still a job with tests: ' + s, classify(s))
+  // The whole way: the page is written, opened, and then corrected.
+  const change = ['edit', { file_path: 'runway.html', old_string: 'x', new_string: 'y' }], wrote = step('write', { file_path: 'runway.html', content: '<p>x</p>' }, '<path>runway.html</path>\n<type>file</type>\n<content>\nCreated file\n</content>')
+  put('runway.html', '<p>x</p>')
+  for (const ask of [runway, 'build the page runway.html, fix what is wrong with it and test it']) {
+    const one = await whole(ask), two = await whole(ask, [], { session: one.session, step: 2, steps: wrote, said: change })
+    check(two.calls[0]?.[0] === 'edit' && !two.text, '137: a page that was just written can be corrected', [two.calls, two.text])
+  }
+  // A file that this job has not read is still not changed unseen. It is read first, and the job goes on.
+  put('old/runway.html', 'x'); put('cart.py', 'print(1)\n')
+  const job = 'fix the bug in the shop and run the tests', start = await whole(job), other = await whole(job, [], { session: start.session, step: 2, steps: wrote, said: ['edit', { file_path: 'old/runway.html', old_string: 'x', new_string: 'y' }] })
+  check(other.calls.length === 1 && other.calls[0][0] === 'read' && other.calls[0][1].file_path === 'old/runway.html' && !/stopped before dispatch/.test(other.text), '137: another file with the same name is read first, and the turn does not end', [other.calls, other.text])
+  const over = await whole(job, [], { session: start.session, step: 3, steps: [...wrote, ...step('glob', { pattern: '*' }, 'cart.py')], said: ['write', { file_path: 'cart.py', content: 'print(2)' }] })
+  check(over.calls[0]?.[0] === 'read' && over.calls[0][1].file_path === 'cart.py', '137: neither is a file written over that nobody has read', over.calls)
+  const seen = await whole(job, [], { session: start.session, step: 4, steps: [...wrote, ...step('read', { file_path: 'cart.py' }, `<path>${path.join(dir, 'cart.py')}</path>\n<type>file</type>\n<content>\n1: print(1)\n(End of file - total 1 lines)\n</content>`)], said: ['edit', { file_path: 'cart.py', old_string: '1', new_string: '2' }] })
+  check(seen.calls[0]?.[0] === 'edit', '137: after that it is changed', [seen.calls, seen.text])
+  const past = 'Find the commit that broke cart.py and fix it', first = await whole(past, [], { said: ['edit', { file_path: 'cart.py', old_string: '1', new_string: '2' }] })
+  check(!first.calls.length && /stopped before dispatch/.test(first.text), '137: a job that needs the history first still stops there', [first.calls, first.text])
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, beside, places, parts, shown]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, beside, places, parts, shown, newPage]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }
