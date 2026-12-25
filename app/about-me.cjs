@@ -23,8 +23,19 @@ const EVENT = /^the user (?:just |has |have )?(?:found|bought|got|saw|lost|met|w
 // Words that tie a wish to the thing at hand.
 const HERE = /\b(?:this|these|that|here|above|below|the (?:first|second|third|last|next|above|text|letter|email|e-mail|report|essay|paragraph|document|file|code|slide|deck|post|intro\w*|title|section|list|table|summary|answer|message|story|script|page|version|draft)|for now|just once|this time|today|right now)\b/i
 
+// Said for every chat in so many words. "Never" alone is not that: "never edit prices.csv" is about one file.
+const EVERYWHERE = /\b(?:from now on|going forward|in general|by default|in (?:the )?future|(?:in |for )?(?:every|all|each|any) (?:new |future |other )?(?:chats?|conversations?|answers?|repl(?:y|ies)|responses?|messages?)|every time)\b/i
+// A file, a folder or a named part of one belongs to the job at hand. Node.js is no file.
+const NAMED = /(?<![\w@/.-])(?!(?:node|next|nuxt|vue|react|express|electron|three|d3|p5|chart|discord)\.js\b)(?:[\w-]+[\\/])*[\w-]+\.(?:csv|tsv|xlsx?|xlsm|docx?|pptx?|pdf|txt|md|json|jsonl|ndjson|ya?ml|toml|ini|xml|html?|css|log|sql|db|zip|png|jpe?g|svg|py|[cm]?js|[jt]sx|ts|ps1|sh|bat|java|cs|cpp|go|rs|php|rb)\b|\b[A-Za-z]:\\|(?<![\w/])[\w.-]{2,}[\\/](?=[\s,.;:!?]|$)/i
+const PART = /\b(?:[Ww]ork)?(?:[Ss]heet|[Cc]olumn|[Rr]ow|[Cc]ell|[Tt]ab|[Bb]ranch|[Ff]older) (?:["'“`]|[A-Z]\w*\b|\d)/
+// "Reply with the exact word CONFIRMED" asks for one fixed answer. As a rule it would replace every later answer.
+const FIXED = /\b(?:[Rr]eply|[Rr]espond|[Aa]nswer|[Ss]ay|[Oo]utput|[Rr]eturn|[Pp]rint)\b[^.!?\n]{0,60}?(?:\b(?:word|words|phrase|text|string|token|exactly|only|just|with|back)\b[ :]*["“`'][^"”`'\n]+["”`']|\b(?:word|phrase|string|token|exactly) (?!(?:JSON|CSV|HTML|XML|YAML|SQL|ASCII)\b)[A-Z][A-Z\d_-]+\b|\b(?:only|just|with|back) (?!(?:MARKDOWN|LATEX|ENGLISH|CAPITALS|UPPERCASE)\b)[A-Z][A-Z\d_-]{4,}\b)|^\W*[Ss]ay ["“`]/
+// "Never say 'delve'" is a rule, and so is "start every answer with 'Hi'".
+const fixed = (s) => FIXED.test(s) && !FORBID.test(s.slice(0, FIXED.exec(s).index)) && !EVERYWHERE.test(s) && !/\b(?:start|begin|end|sign)\b/i.test(s)
+const tied = (s) => fixed(s) || ((NAMED.test(s) || PART.test(s)) && !EVERYWHERE.test(s) && !/\bi (?:always|usually|mostly|never)\b/i.test(s))
 // Is it a rule for every chat, a wish that counts once it is repeated, or only about the thing at hand?
 function reach(sentence) {
+  if (tied(sentence)) return 'once'
   if (FOREVER.test(sentence)) return 'always'
   if (HERE.test(sentence)) return 'once'
   return FORBID.test(sentence) || /\bi (?:love|like|prefer|want|need)\b|\blike an? \w+/i.test(sentence) ? 'always' : 'maybe'
@@ -51,6 +62,9 @@ const THING = /^(?:(?:hey|hi|ok(?:ay)?|so|and|then|now|also|please|just)[,:]?\s+
 const task = (s) => (THING.test(s) && reach(s.replace(/\bi (?:want|need)\b|(?:would|'d) like\b/i, '')) !== 'always') || TASK.test(s) && !(styled(s) && reach(s) !== 'once') && !ABOUT_ME(s)
 const PASTED = /^(?:please |can you |could you )?(?:write|translate|rewrite|rephrase|imagine|pretend|act as|suppose|proofread|correct)\b/i
 const styled = (s) => s.length <= 260 && ORDER.test(s) && (STYLE.test(s) || TALK.test(s) || /\b(?:always|never|from now on|ever)\b/i.test(s))
+// Does the message order a piece of work or ask something? Then "do not use markdown" in it may be meant for that alone.
+const ONE = /^(?:(?:hey|hi|ok(?:ay)?|so|and|then|now|also|please|pls|just|can you|could you)[,:]?\s+)*(?:make|create|build|generate|draw|write|give me|show me)\s+(?:me )?(?:an?|the|one|two|three|some|\d+)\s/i
+const job = (text) => String(text || '').split(/(?<=[.!?])\s+|\n+/).some((s) => (/\?\s*$/.test(s) && !(STYLE.test(s) && /\byou\b/i.test(s))) || ONE.test(s) || PASTED.test(s.trim()) || (!styled(s) && (TASK.test(s) || THING.test(s) || NAMED.test(s)) && !ABOUT_ME(s)))
 // The person's own sentences that may hold something lasting. Pasted text, code and quotes are left out.
 // A slow device looks only at sentences with the usual words. Any other device lets the model judge.
 function sentences(text, slow = false) {
@@ -152,7 +166,7 @@ async function learn(text, { ask, session = '', file, slow = false } = {}) {
     found = found.filter((_, i) => yes.has(i + 1))
   }
   const saved = []
-  const rules = own.filter(styled)
+  const rules = own.filter(styled), busy = job(text)
   for (const { kind, fact } of found) {
     const known = list(file), key = place(kind, fact, known)
     // "Keep the chart" and "use the names as in the file" are orders for the job at hand. They say nothing about the person.
@@ -165,8 +179,10 @@ async function learn(text, { ask, session = '', file, slow = false } = {}) {
       const about = new Set(strip(fact)), near = (kind === 'style' && rules.length ? rules : own).map((s) => [strip(s).filter((w) => about.has(w)).length, s]).sort((a, b) => b[0] - a[0])[0]
       const from = near?.[0] ? near[1] : source
       if (reach(from) === 'once') continue
+      // An order beside a piece of work counts at once only when it says that it is for every chat.
+      const far = busy && styled(from) && !EVERYWHERE.test(from) && !/\b(?:i|always)\b/i.test(from) ? 'maybe' : reach(from)
       // "Keep it short" may be meant for one answer. Said in two chats, it is a habit.
-      if ((kind === 'style' || !SELF.test(from)) && reach(from) === 'maybe' && db.heard(key, session, file) < 2 && !known.some((m) => m.key === key)) continue
+      if ((kind === 'style' || !SELF.test(from)) && far === 'maybe' && db.heard(key, session, file) < 2 && !known.some((m) => m.key === key)) continue
     }
     const before = known.find((m) => m.key.toLowerCase() === key.toLowerCase())
     if (before?.content === fact) continue
@@ -188,7 +204,8 @@ function undo(items, file) {
 // The short profile for a new chat: who they are and how they like answers, then what fits the question.
 // Rules for answers are orders, so they stand apart from facts, which are only background.
 function profile(question = '', { file, room = 1100 } = {}) {
-  const all = list(file)
+  // Earlier versions also kept an order for one fixed answer, which spoiled every chat after it.
+  const all = list(file).filter((m) => !fixed(m.content))
   if (!all.length) return ''
   const asked = new Set(strip(question))
   const kind = (m) => m.key.slice(KEY.length).split(':')[0]

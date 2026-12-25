@@ -257,12 +257,14 @@ async function gitOps(args = {}, cwd, signal, sid = 'default') {
   }
   if (action === 'status') {
     const branch = (await runCmd(gitBin, ['symbolic-ref', '--short', '-q', 'HEAD'], dir, 10000, signal)).stdout.trim()
-    const { r: st, files } = await changes(dir, signal)
+    const { r: st, files, open } = await changes(dir, signal)
     if (st.exitCode !== 0) return { action, isRepo: false, error: st.stderr || 'Not a git repository.' }
     const remote = await runCmd(gitBin, ['remote', 'get-url', 'origin'], dir, 5000, signal)
+    const merging = !(await runCmd(gitBin, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], dir, 8000, signal)).exitCode
     return {
       action,
       isRepo: true,
+      ...(merging && { merging, next: (open.length ? `A merge is open, and two versions met in ${some(open)}. Take out the marks there, keep the right lines, then finish` : 'A merge is open and every file is solved. Finish it') + ' with action commit. To give it up use action merge with op "abort".' }),
       branch: branch || 'no branch',
       ...(!branch && { note: 'An older version is open and no branch, so a commit made now is easily lost. Go back with checkout and the name of the branch, or make a new one with action branch.' }),
       remote: remote.exitCode === 0 ? remote.stdout.trim() : '',

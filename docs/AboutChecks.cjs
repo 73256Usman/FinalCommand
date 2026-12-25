@@ -57,6 +57,30 @@ async function run() {
     got = await tell(s, reply, 'job' + i)
     check(!got.length, 'An order for the job at hand is no lasting fact: ' + s)
   }
+  // 118: what holds for one file, one answer or one piece of work is no rule for every chat, also when it is said twice.
+  for (const [i, [s, rule]] of Object.entries([
+    ['Read sales_w14/orders.csv and add the totals. Never edit or modify sales_w14/pricebook_locked.csv.', 'Never edit or modify sales_w14/pricebook_locked.csv'],
+    ['Never edit or modify sales_w14/pricebook_locked.csv.', 'Never edit or modify sales_w14/pricebook_locked.csv'],
+    ['Calculate 12 * 7. Reply with the exact single word CONFIRMED.', 'Reply with the exact single word CONFIRMED'],
+    ['Say "ready" when you have read it.', 'Say "ready"'],
+    ['Do not touch column C, only answer in numbers.', 'Do not touch column C'],
+  ])) {
+    const all = [...(await tell(s, 'style | ' + rule, 'one' + i)), ...(await tell(s, 'style | ' + rule, 'two' + i))]
+    check(!all.length && !profile('', { file }).includes(rule), 'It belongs to the job at hand: ' + s)
+  }
+  got = await tell('List the three largest cities of Peru as JSON. Do not use markdown fences.', 'style | Do not use markdown fences', 'p')
+  check(!got.length, 'An order beside a piece of work is not a rule yet')
+  got = await tell('What is the capital of Chile? Do not use markdown fences.', 'style | Do not use markdown fences', 'q')
+  check(got.length === 1, 'Said beside work in a second chat, it is one')
+  undo(got, file)
+  for (const [i, [s, rule]] of Object.entries([['Summarize the news. From now on, never use emojis.', 'Never use emojis'], ['Why do you keep using tables? Stop using tables.', 'Stop using tables'], ['Never say "delve".', 'Never say "delve"'], ['I use Node.js, never suggest Deno.', 'Never suggest Deno'], ['From now on save every export as report.csv', 'Save every export as report.csv'], ['Always answer in JSON.', 'Always answer in JSON'], ['Fix my cv. Always use British spelling.', 'Always use British spelling']])) {
+    got = await tell(s, 'style | ' + rule, 'far' + i)
+    check(got.length === 1, 'A rule for every chat still counts at once: ' + s)
+    undo(got, file)
+  }
+  const bad = db.saveMemory({ scope: 'global', key: 'about:style:reply-word', content: 'Reply with the exact single word CONFIRMED' }, file)
+  check(!/CONFIRMED/.test(profile('', { file })) && list(file).some((m) => /CONFIRMED/.test(m.content)), 'One that an earlier version kept no longer steers a chat, and the person still sees it')
+  db.deleteMemory(bad.id, file)
   got = await tell('I always keep the captions', 'preference | The user always keeps the captions', 'k')
   check(got.length === 1, 'The same as a habit is one')
   undo(got, file)

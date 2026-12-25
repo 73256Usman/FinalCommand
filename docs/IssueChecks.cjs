@@ -1,5 +1,5 @@
 'use strict'
-// The issues of 23 and 24 December 2026 (91 to 110), each checked with what its report shows and with what must stay as it was.
+// The issues of 23 and 24 December 2026 (91 to 110, 116 and 126), each checked with what its report shows and with what must stay as it was.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert'), { spawnSync } = require('node:child_process')
 const root = path.resolve(__dirname, '..'), app = (n) => require('../app/' + n), python = path.join(root, 'runtime', 'python', 'python.exe')
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-issues-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home')
@@ -175,7 +175,48 @@ async function run() {
   const calls = (...all) => app('action-check.cjs').git(all.map(([action], i) => ({ id: 'g' + i, function: { name: 'git_ops', arguments: JSON.stringify({ action }) } })), new Map(all.map(([, said], i) => ['g' + i, JSON.stringify(said)])))
   check(calls(['merge', met]).length === 1 && calls(['merge', met], ['commit', { exitCode: 0 }]).length === 0, '99: a merge that was finished later has not failed')
 }
-run().catch((e) => failed.push(e.stack)).finally(() => {
+async function newest() {
+  const { gitOps } = app('dev-workbench.cjs')
+  // 126: the lines are solved, but Git has no commit. Whatever tool was used, the folder shows it.
+  const at = path.join(dir, 'swe_merge'), price = (s) => fs.writeFileSync(path.join(at, 'pricing.py'), s), go = (action, more = {}) => gitOps({ action, folder: 'swe_merge', ...more }, dir)
+  await go('init', { name: 'main' }); price('RATE = 0\n'); await go('commit', { message: 'one' })
+  await go('branch', { name: 'bulk' }); price('RATE = 10\n'); await go('commit', { message: 'two' })
+  await go('checkout', { name: 'main' }); price('RATE = 8\n'); await go('commit', { message: 'three' }); await go('merge', { ref: 'bulk' })
+  const before = await go('status')
+  check(before.merging === true && /pricing\.py/.test(before.next) && /action commit/.test(before.next), '126: the status says that a merge is open', before)
+  const wish = 'The Git repository at swe_merge/ has an active merge conflict in pricing.py. Resolve it, remove all conflict markers and finalize the merge cleanly.', solve = [...read('swe_merge/pricing.py', 'x'), ...step('write', { file_path: 'swe_merge/pricing.py', content: 'RATE = 18\n' }, 'Updated')], claim = 'Conflict markers removed; merge finalized cleanly.'
+  price('RATE = 18\n')
+  const half = [user(wish), ...solve], told = (messages, said) => /merge in swe_merge is still open/.test(notice(messages, said))
+  check(told(half, claim) && told(half, 'The merge is finished, with no conflict markers left.') && told([user(wish), ...step('pwsh', { command: 'cd swe_merge; python fix.py' }, 'ok')], 'Merged and committed.'), '126: the person is told that the merge is still open', notice(half, claim))
+  check(!told(half, 'The markers are gone. The merge is not committed yet.') && !told(half, 'The conflict in pricing.py is resolved.') && !told(half, 'Here is the merged code.') && !told([user(wish)], claim), '126: not when nobody says that it is finished')
+  const back = final.question(half, dir, turn(), claim)
+  check(/^Not done yet[\s\S]*still open[\s\S]*action "commit", folder "swe_merge"/.test(back), '126: the model is sent back to finish it', back)
+  check(!/still open/.test(final.question([user('Resolve the merge conflict in swe_merge/pricing.py but do not commit anything.'), ...solve], dir, turn(), claim)) && !/still open/.test(final.question(half, dir, turn(), 'Which of the two prices is right?')), '126: not against the wish of the person, and not while a question is open')
+  const engine = (name, args) => ({ json: async () => ({ choices: [{ message: { tool_calls: [{ id: 'z', function: { name, arguments: JSON.stringify(args) } }] } }] }) }), body = { messages: [{ role: 'system', content: 's' }, ...half], tools: [{ function: { name: 'git_ops' } }] }
+  const sent = await final.run(engine('git_ops', { action: 'commit', folder: 'swe_merge', message: 'm' }), body, body, { folder: dir, turn: turn(), said: claim, room: 9000 })
+  check(sent?.choices?.[0].message.tool_calls[0].function.name === 'git_ops', '126: the commit of that round is carried out', sent)
+  await go('commit', { message: 'Merge bulk' })
+  const after = await go('status')
+  check(!after.merging && !after.next && !told(half, claim) && !/still open/.test(final.question(half, dir, turn(), claim)), '126: after the commit nothing is said', after)
+  // 126: an error in the chat without the folder of the app, and whole. "\\new" in a path is no new line.
+  const { reason } = app('claims.cjs'), twice = (s) => s.replaceAll('\\', '\\\\'), crash = (s) => JSON.stringify({ exitCode: 1, stderr: 'Traceback (most recent call last):\r\n' + s + '\r\n' })
+  const why = reason(crash(`subprocess.CalledProcessError: Command '['${twice(path.join(root, 'runtime', 'git', 'cmd', 'git.exe'))}', 'merge', '--continue']' returned non-zero exit status 1.`))
+  check(why === "subprocess.CalledProcessError: Command '['git.exe', 'merge', '--continue']' returned non-zero exit status 1.", '126: the error is whole and does not name the folder of the app', why)
+  const lost = reason(crash("FileNotFoundError: [Errno 2] No such file or directory: 'C:\\\\Users\\\\Ana Lee\\\\new\\\\rates.csv'"))
+  check(lost.endsWith("'C:\\Users\\Ana Lee\\new\\rates.csv'"), '126: a file of the person keeps its place', lost)
+
+  // 116: what stands in a program is shown, not only counted.
+  const lab = (file, more) => app('sec-tools.cjs').secLab({ action: 'binary_triage', file, ...more }, dir)
+  put('update_helper.exe', Buffer.concat([Buffer.from('MZ' + '\0'.repeat(200) + 'https://cfg.sim-beacon.invalid/v2/checkin\0MUTEX_SIM_8842\0c2.sim-drop.invalid:443\0C:\\build\\helper.pdb\0CreateMutexW\0campaign-orchid\0\0'), Buffer.from('Global\\SimLock\0', 'utf16le')]))
+  const seen = await lab('update_helper.exe')
+  check(seen.indicators?.mutexNames.join() === 'MUTEX_SIM_8842,Global\\SimLock' && seen.indicatorCounts.mutexNames === 2, '116: names of a mutex are found, also in UTF-16', seen)
+  check(seen.indicators.domains.join() === 'c2.sim-drop.invalid' && seen.indicators.debugPaths.join() === 'C:\\build\\helper.pdb' && seen.indicators.urls.length === 1, '116: a bare address and the path of the build are found', seen.indicators)
+  check(seen.otherStrings.includes('campaign-orchid') && seen.otherStrings.includes('CreateMutexW') && !seen.stringsNotShown, '116: every other string of a small program is listed', seen.otherStrings)
+  put('large.bin', Array.from({ length: 900 }, (_, i) => 'message number ' + i).join('\0') + '\0System.IO\0door.from x\0orchid-key')
+  const big = await lab('large.bin', { pattern: 'orchid' })
+  check(big.otherStrings.length === 100 && big.stringsNotShown === 803 && /no proof/.test(big.stringsNote) && big.patternMatches.strings.join() === 'orchid-key' && !big.indicators.domains.length, '116: a long list says what it leaves out, and pattern finds the rest', { ...big, otherStrings: big.otherStrings.length })
+}
+run().then(newest).catch((e) => failed.push(e.stack)).finally(() => {
   try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}
   console.log(failed.length ? `${failed.length} of ${count} failed:\n` + failed.join('\n') : `ok, ${count} checks`)
   process.exitCode = failed.length ? 1 : 0

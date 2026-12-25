@@ -445,6 +445,21 @@ def action_http_audit(req: dict) -> dict:
     }
 
 
+# Endings that make a word with dots an address and not a file or a piece of code such as System.IO.
+ADDRESS_ENDS = "com|net|org|info|biz|io|co|me|cc|tv|ws|to|top|xyz|site|online|shop|club|live|icu|pw|su|app|dev|cloud|link|click|work|space|website|store|tech|pro|gov|edu|mil|int|eu|ru|cn|uk|de|fr|nl|it|es|pl|ua|br|in|jp|kr|ir|kp|tr|us|ca|au|ch|at|se|no|be|cz|ro|onion|bit|local|internal|test|invalid|example"
+DOMAIN = re.compile(r"((?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+(?:" + ADDRESS_ENDS + r"))(?::\d{1,5})?(?:/\S*)?", re.I)
+# Names that programs use to notice that they run already. The Windows functions for it are no such names.
+MUTEX = re.compile(r"(?:Global|Local|Session\\\d+)\\[^\\]+$|^(?!.*(?:(?:Create|Open|Release)Mut|pthread_|_Py|PyMutex|_(?:un|try)?lock\b|_init\b|_destroy\b))[\w.{}:\\-]*(?:mutex|mutant)[\w.{}:\\-]*$", re.I)
+LISTED = 100
+
+
+def _readable(s: str) -> bool:
+    # Machine code gives short runs such as "D$ H9" or "WATAVH" that say nothing.
+    if re.fullmatch(r"[^A-Za-z]*x? ?[ATUVWSH_^\[\] ]+", s) or not any(re.search("[aeiouy]", w, re.I) for w in re.findall(r"[A-Z]?[a-z]{3,}|[A-Z]{4,}", s)):
+        return False
+    return sum(c.isalnum() or c in " ._-/\\:" for c in s) >= 0.8 * len(s)
+
+
 def action_binary_triage(req: dict) -> dict:
     fp = Path(str(req.get("file", "")))
     if not fp.is_file():
@@ -523,9 +538,26 @@ def action_binary_triage(req: dict) -> dict:
         "ips": sorted(set(m.group(0) for s in all_strs for m in re.finditer(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", s))),
         "registryKeys": [s for s in all_strs if re.search(r"(?:HKLM|HKCU|HKEY_|Software\\Microsoft\\Windows)", s, re.I)],
         "commands": [s for s in all_strs if re.search(r"(?:powershell|cmd\.exe|/bin/sh|certutil|whoami|net user|schtasks|curl |wget )", s, re.I)],
+        # Only a string that is an address, or a list of them. "System.IO" is code.
+        "domains": sorted({m.group(1).lower() for s in all_strs if "." in s for parts in [[p for p in re.split(r"[\s,;|]+", s) if p]] if all(DOMAIN.fullmatch(p) for p in parts) for m in map(DOMAIN.fullmatch, parts) if m.group(1) in (m.group(1).lower(), m.group(1).upper())}),
+        "mutexNames": [m.group(0) for s in all_strs if (m := MUTEX.search(s))],
+        "debugPaths": [s for s in all_strs if re.search(r"\.pdb$", s, re.I)],
     }
     out["indicatorCounts"] = {k: len(v) for k, v in found.items()}
     out["indicators"] = {k: v[:25] for k, v in found.items()}
+    # The lists above know only some kinds. Whatever else stands in the file has to be visible too, or it counts as not there.
+    named = {s for v in found.values() for s in v}
+    rest = [s for s in all_strs if s not in named]
+    shown, room = [], 6000
+    for s in rest if len(rest) <= LISTED else filter(_readable, rest):
+        room -= len(s)
+        if len(shown) == LISTED or room < 0:
+            break
+        shown.append(s)
+    out["otherStrings"] = shown
+    if len(rest) > len(shown):
+        out["stringsNotShown"] = len(rest) - len(shown)
+        out["stringsNote"] = f"{len(rest) - len(shown)} more strings are not shown here, so this list is no proof that something is missing. Look for a word with pattern."
     if len(raw) > 2 * part:
         out["note"] = f"Only the first and last {part >> 20} MB of this file were searched for addresses, keys and commands. The middle was not looked at, so an empty list is no proof."
     pattern = req.get("pattern")
@@ -534,6 +566,8 @@ def action_binary_triage(req: dict) -> dict:
             rx = re.compile(str(pattern).encode("utf-8"), re.I)
             matches = [m.start() for m in rx.finditer(raw)]
             out["patternMatches"] = {"pattern": str(pattern), "count": len(matches), "offsets": matches[:20]}
+            said = re.compile(str(pattern), re.I)
+            out["patternMatches"]["strings"] = [s for s in all_strs if said.search(s)][:25]
         except Exception as e:
             out["patternError"] = str(e)
     return out

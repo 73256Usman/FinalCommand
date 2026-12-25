@@ -139,6 +139,22 @@ async function run(dir) {
   check(guide.bind(make(), a, path.dirname(dir)).notice, 'Changed project stops work')
   for (const q of ['find when the bug was introduced and fix it', 'which revision broke the build? fix it', 'find the last commit to main that broke login and fix it', 'which commit is to blame for the crash? repair it'])
     check(guide.classify(q)?.history, 'The history of a fault is looked up · ' + q)
+  // An order to commit is no question about the history, whatever else the request says to check. Issue 113 has the first one.
+  const orders = [
+    'In the Git repository at git_w14_workflow/, read AGENTS.md first to follow its commit rules, create and switch to a new branch named fix/timeout-clamp, update TIMEOUT_SEC in config.py from 120 to 45, check the git diff, and stage and commit the change cleanly.',
+    'Fix the typo in app.py, check that it runs and commit it',
+    'Find the bug in cart.py, fix it and commit the fix',
+    'Update app.py and show me what you commit',
+    'Fix the bug and show me the commit message',
+    'Refactor utils.py, check the tests pass, and make separate commits',
+  ]
+  for (const q of orders) {
+    const t = intent(q), body = make()
+    guide.prepare(body, t, [])
+    check(!t.localJob?.needHistory && (!t.localJob || guide.allows({ ...t.localJob, folder: dir }, call('write', { file_path: 'fresh.txt' }))), 'An order to commit asks for no history · ' + q.slice(0, 60))
+  }
+  for (const q of ['Find the commit that introduced the crash, fix it and commit the fix', 'Check the last commit, it broke the login. Fix it', 'Look at commit a1b2c3d and fix what it did wrong', 'Show me the commits that touched auth.py and fix the bug', 'Use git blame to see who changed tax.py, then correct it'])
+    check(guide.classify(q)?.history, 'A question about a commit that is there still looks it up · ' + q)
   // The rules of the app send the model to git_ops, so what it shows counts as well.
   const looked = (...steps) => {
     const t = intent('Which commit broke the login? Fix it.'), pairs = steps.map(([args, out], i) => [call('git_ops', args, 'g' + i), typeof out === 'string' ? out : JSON.stringify(out)])

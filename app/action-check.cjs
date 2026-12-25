@@ -94,7 +94,7 @@ function refused(said, tries) {
   const claim = said.replace(/```[\s\S]*?```|^>.*$/gm, ' ').split(/(?<=[.!?])\s+|\n+/).find((s) => DONE.test(s) && !NOT.test(s) && !/\?\s*$/.test(s))
   if (!claim) return ''
   const last = tries.at(-1)
-  const why = last.said.replace(/^\s*(?:<[a-z_]+>)?\s*Error:?\s*/i, '').split(/\r?\n/)[0].replaceAll('`', "'").slice(0, 160)
+  const raw = last.said.replace(/^\s*(?:<[a-z_]+>)?\s*Error:?\s*/i, '').split(/\r?\n/)[0].replaceAll('`', "'"), why = require('./claims.cjs').near(raw).slice(0, 160)
   return `\n\n> **This did not happen:** every try with ${[...new Set(tries.map((t) => t.name))].join(' and ')} was refused` + (why ? ` (${why})` : '') + ', so ' + (tries.some((t) => /^(?:pwsh|bash|run_python)$/.test(t.name)) ? 'this is not confirmed.' : 'nothing was sent or changed.')
 }
 // "capture.pcap: 104 beacons" after the only try to read it failed. Every name of such a file that the answer still describes.
@@ -132,6 +132,40 @@ function git(calls, said) {
 }
 function uncommitted(text, open) {
   const wrong = open.filter(({ action }) => text.replace(/```[\s\S]*?```|^>.*$/gm, ' ').split(/(?<=[.!?])\s+|\n+/).some((s) => GIT[action].test(s) && !NOT.test(s) && !/\?\s*$/.test(s)))
-  return wrong.length ? `\n\n> **This did not happen:** ${wrong.map(({ action, why }) => `every try of Git ${action.replace('_', ' ')} failed (${why.replaceAll('`', "'")})`).join(', and ')}.` : ''
+  return wrong.length ? `\n\n> **This did not happen:** ${wrong.map(({ action, why }) => `every try of Git ${action.replace('_', ' ')} failed (${require('./claims.cjs').near(why.replaceAll('`', "'"))})`).join(', and ')}.` : ''
 }
-module.exports = { unread, git, uncommitted, doubt, unfinished, refused, recent }
+// "Merged" while Git still waits for the commit that ends the merge. The folder itself shows it, whichever tool was used.
+const MERGED = /(?<!\b(?:the|a|an|this|your|its) )\bmerged\b|\bcommitted\b|\bmerge(?: [\w'"`/.-]+){0,5}? (?:finali[sz]ed|finished|completed?|done|concluded|closed|successful\w*|clean(?:ly)?)\b|\b(?:finali[sz]ed|finished|completed|concluded|closed)(?: [\w'"`/.-]+){0,4}? merge\b/i
+const CLEAN = /\b(?:no|without(?: any)?|zero)\s+(?:[\w-]+ ){0,3}(?:conflicts?|markers?|marks?|errors?|issues?|problems?)\b/gi
+const saysMerged = (said) => String(said || '').replace(/```[\s\S]*?```|^>.*$/gm, ' ').replace(CLEAN, ' ').split(/(?<=[.!?;])\s+|\n+/).some((s) => MERGED.test(s) && !NOT.test(s) && !/\?\s*$/.test(s))
+const APP = path.resolve(__dirname, '..')
+// The repository that a file or folder belongs to, when a merge is open in it. Never the one of the app itself.
+function waiting(at) {
+  for (let d = at; ; d = path.dirname(d)) {
+    const git = path.join(d, '.git')
+    const s = d !== APP && fs.statSync(git, { throwIfNoEntry: false })
+    if (s) {
+      // A second working folder of a repository holds a file that says where its data lies.
+      const data = s.isDirectory() ? git : path.resolve(d, /^gitdir: (.+)$/m.exec(fs.readFileSync(git, 'utf8'))?.[1].trim() || '.git')
+      return fs.existsSync(path.join(data, 'MERGE_HEAD')) ? d : ''
+    }
+    if (d === path.dirname(d)) return ''
+  }
+}
+// The names of such repositories that this job worked in.
+function openMerges(ask, calls, folder) {
+  const at = new Set([folder]), words = [ask]
+  for (const c of calls) {
+    let args = {}
+    try { args = JSON.parse(c.function.arguments) || {} } catch {}
+    for (const k of ['file_path', 'file', 'path', 'folder', 'cwd', 'dir', 'workdir']) if (typeof args[k] === 'string' && args[k] && args[k].length < 400) at.add(path.resolve(folder, args[k]))
+    words.push(String(args.code || ''), String(args.command || ''))
+  }
+  try {
+    for (const e of fs.readdirSync(folder, { withFileTypes: true }).slice(0, 500)) if (e.isDirectory() && words.some((w) => w.includes(e.name)) && fs.existsSync(path.join(folder, e.name, '.git'))) at.add(path.join(folder, e.name))
+  } catch {}
+  const out = new Set()
+  for (const x of at) try { const d = waiting(x); if (d) out.add(path.relative(folder, d).replaceAll('\\', '/') || '.') } catch {}
+  return [...out]
+}
+module.exports = { saysMerged, openMerges, unread, git, uncommitted, doubt, unfinished, refused, recent }
