@@ -77,10 +77,38 @@ async function forcing() {
   // What the app itself means is asked for as before, and the list of tools stays whole.
   const meant = await forced('what is the average in till.csv', null, { prefer: 'run_python', values: () => ({ code: 'print(1)' }) })
   check(meant.name === 'run_python' && !meant.offered && meant.lists.every((n) => n === all.length), '157: a preferred tool is no choice', meant)
+  // 86, 140: how much the engine kept is passed on. Without it the log said 0% for a chat that was kept whole.
+  check(meant.usage.prompt_tokens === 16225 && meant.usage.prompt_tokens_details?.cached_tokens === 16144, '86: the kept part is counted', meant.usage)
+}
+
+// 140: a page check that is repeated without any change in between.
+function repeating() {
+  const { stuck } = app('file-feedback.cjs'), page = (action, said, more) => step('web_browser', { action, ...more }, said), call = (args) => ({ function: { name: 'web_browser', arguments: JSON.stringify(args) } })
+  const ask = user('make me a dark triage dashboard and clean up the layout'), bad = 'Triage board\nWhat the check found:\n- 4 texts can hardly be read', check1 = () => page('check', bad), load = () => page('reload', 'Triage board'), read = () => step('read', { file_path: 'a.html' }, 'x')
+  const edit = (said) => step('edit', { file_path: 'a.html', old_string: 'a', new_string: 'b' }, said)
+  for (const [what, between, args, want] of [
+    ['checked twice', [...check1(), ...check1()], { action: 'check' }, true],
+    ['with reloads and reading between', [...check1(), ...load(), ...read(), ...check1(), ...load()], { action: 'check' }, true],
+    ['loaded twice', [...load(), ...check1(), ...load()], { action: 'reload' }, true],
+    ['an edit that failed changed nothing', [...check1(), ...edit('Error: old_string was not found'), ...check1()], { action: 'check' }, true],
+    ['checked once', check1(), { action: 'check' }, false],
+    ['the file was changed', [...check1(), ...edit('The file a.html has been updated'), ...check1()], { action: 'check' }, false],
+    ['changed after both', [...check1(), ...check1(), ...edit('The file a.html has been updated')], { action: 'check' }, false],
+    ['something was clicked', [...check1(), ...page('click', 'ok', { ref: 3 }), ...check1()], { action: 'check' }, false],
+    ['it waited for something', [...check1(), ...page('wait', 'ok', { seconds: 5 }), ...check1()], { action: 'check' }, false],
+    ['a command ran', [...check1(), ...step('pwsh', { command: 'npm run build' }, 'done'), ...check1()], { action: 'check' }, false],
+    ['the page says something else', [...page('check', 'No errors'), ...check1()], { action: 'check' }, false],
+    ['another page', [...check1(), ...check1()], { action: 'check', url: 'b.html' }, false],
+    ['clicking on is a new step', [...page('click', 'Page 2', { ref: 3 }), ...page('click', 'Page 2', { ref: 3 })], { action: 'click', ref: 3 }, false],
+    ['the person asked again', [...check1(), ...check1(), user('check it again please')], { action: 'check' }, false],
+  ]) check(stuck([ask, ...between], call(args)) === want, '140: ' + what)
+  const run3 = [1, 2, 3].flatMap(() => step('run_python', { code: 'print(1)' }, '{"exitCode":0,"stdout":"1"}')), again = { function: { name: 'run_python', arguments: JSON.stringify({ code: 'print(1)' }) } }
+  check(stuck([ask, ...run3], again) === true && stuck([ask, ...run3.slice(0, 4)], again) === false, '140: scripts are counted as before')
 }
 
 async function run() {
   await forcing()
+  repeating()
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   for (const f of failed) console.log('FAILED ' + f)
   if (failed.length) process.exitCode = 1

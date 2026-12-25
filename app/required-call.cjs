@@ -80,13 +80,14 @@ function fine(name, a, { ask, folder, home } = {}) {
 const only = (name) => (name ? ` Use the tool ${name} for it.` : ' Only look, search or calculate, unless the request itself asks for more.')
 const REMIND = 'This step needs a tool before any answer. You have not seen the needed facts yet, so do not answer and do not guess. Make the tool call now that finds out or does what the user asked for.'
 // Asks once more in the model's own form and stops reading as soon as it writes an answer instead of a call.
-async function again(engine, request, signal, max, prefer) {
+// "seen" takes how much of the chat the engine still knew, also when the reply is broken off.
+async function again(engine, request, signal, max, prefer, seen = {}) {
   const stop = new AbortController()
   const res = await fetch(engine.url + '/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + engine.key },
     body: JSON.stringify({
-      ...request, stream: true, stream_options: { include_usage: true }, temperature: 0, max_tokens: max, tool_choice: 'required', parallel_tool_calls: false,
+      ...request, stream: true, stream_options: { include_usage: true }, temperature: 0, max_tokens: max, tool_choice: 'required', parallel_tool_calls: false, timings_per_token: true,
       messages: [...request.messages, { role: 'user', content: '<system-reminder>' + REMIND + only(prefer) + '</system-reminder>' }],
       chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
     }),
@@ -105,6 +106,7 @@ async function again(engine, request, signal, max, prefer) {
         if (!line.startsWith('data: {')) continue
         const p = JSON.parse(line.slice(6)), c = p.choices?.[0]
         if (p.usage) usage = p.usage
+        if (p.timings) seen.kept = p.timings.cache_n
         if (c?.finish_reason) end = c.finish_reason
         said += c?.delta?.content?.length || 0
         const piece = c?.delta?.tool_calls?.[0]
@@ -134,7 +136,7 @@ async function insist(engine, request, signal, { prefer, max = 1200, ...given } 
   // The list stays whole, also when one tool is meant: with another list the engine reads the whole chat once more.
   const tools = all, wish = all.length === 1 ? all[0].function.name : all.some((t) => t.function.name === prefer) ? prefer : ''
   if (!tools.length) return
-  const own = await again(engine, request, signal, max, wish), first = own?.choices[0].message.tool_calls[0].function
+  const seen = {}, own = await again(engine, request, signal, max, wish, seen), first = own?.choices[0].message.tool_calls[0].function
   if (own && (wish ? first.name === wish : fine(first.name, JSON.parse(first.arguments), given))) return own
   const { prompt } = await engine.json('/apply-template', {
     messages: [...request.messages, { role: 'user', content: '<system-reminder>This step needs a tool before any answer. Do not answer yet. Write the one tool call that finds out or does what the user asked for, as JSON: {"tool": name, "arguments": {...}}' + only(wish) + '</system-reminder>' }],
@@ -144,6 +146,7 @@ async function insist(engine, request, signal, { prefer, max = 1200, ...given } 
   // and "net_recon" won over the right tool in eleven of twenty ordinary requests.
   const ask = async (properties, n) => {
     const r = await engine.json('/completion', { prompt, json_schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }, n_predict: n, temperature: 0, cache_prompt: true, stream: false }, signal)
+    seen.kept = Math.min(seen.kept ?? Infinity, r?.timings?.cache_n ?? Infinity)
     spent += r?.tokens_predicted || 0
     return r
   }
@@ -165,7 +168,8 @@ async function insist(engine, request, signal, { prefer, max = 1200, ...given } 
   const read = r?.tokens_evaluated || 0
   return {
     choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_' + crypto.randomUUID().replaceAll('-', ''), type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }],
-    usage: { prompt_tokens: read, completion_tokens: spent, total_tokens: read + spent },
+    // Without the kept part the log says that the whole chat was read again.
+    usage: { prompt_tokens: read, completion_tokens: spent, total_tokens: read + spent, prompt_tokens_details: { cached_tokens: Number.isFinite(seen.kept) ? seen.kept : 0 } },
   }
 }
 module.exports = { insist, again, simple, fine, can, PATIENCE }
