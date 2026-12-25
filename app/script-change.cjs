@@ -154,14 +154,15 @@ function refuse(code, messages) {
 function hint(code, said, ask) {
   const lines = code.split('\n')
   // A long script that ran but found nothing is written again just like one that failed.
-  const failed = /^\{"exitCode":-?[1-9]/.test(said), hollow = /matched nothing in \d+ tr|is right: it fits \d+ place|stayed empty/.test(said)
+  // Nothing found can be the right result, so that remark only says how a change would be sent.
+  const failed = /^\{"exitCode":-?[1-9]/.test(said), none = !failed && /stayed empty: (?:the condition|none of)/.test(said), hollow = /matched nothing in \d+ tr|is right: it fits \d+ place|stayed empty/.test(said)
   if (lines.length < LONG || code.startsWith(STUB) || !(failed || hollow)) return ''
   const list = failed && bundle(code) && inOrder(bundle(code), ask)
   if (list) return `\nThis script makes ${list.length} results at once (${list.slice(0, 8).join(', ')}). Do not repair it as a whole. ${apart(list)}`
   const n = [...said.matchAll(/run-[0-9a-f-]{36}\.py\\?", line (\d+)/g)].at(-1)?.[1]
   const line = failed && n && lines[n - 1]?.trim()
   const old = line && line.length < 220 ? line : 'the line as it is now'
-  return `\n${failed ? 'Do not write this script again.' : 'To correct this script, do not write it again.'} Send only what changes, as many places as needed: run_python ${JSON.stringify({ change: [{ old, new: 'the corrected line' }] })}. The rest stays and the whole script runs again.`
+  return `\n${failed ? 'Do not write this script again.' : none ? 'If the condition has to change, do not write this script again.' : 'To correct this script, do not write it again.'} Send only what changes, as many places as needed: run_python ${JSON.stringify({ change: [{ old, new: 'the corrected line' }] })}. The rest stays and the whole script runs again.`
 }
 // "Guests: 0" in every run while other lines are repaired. All that follows is built on nothing.
 const EMPTY = /^[^\n:=]{2,60}[:=]\s*(?:0(?:\.0+)?|\{\}|\[\]|\(\)|set\(\)|None|nan|''|"")\s*$/i
