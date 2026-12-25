@@ -1,5 +1,5 @@
 'use strict'
-// The issues of 23 and 24 December 2026 (91 to 110, 115 to 117, 119, 120 and 126), each checked with what its report shows and with what must stay as it was.
+// The issues of 23 and 24 December 2026 (91 to 110, 114 to 117, 119 to 121 and 123 to 126), each checked with what its report shows and with what must stay as it was.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert'), { spawnSync } = require('node:child_process')
 const root = path.resolve(__dirname, '..'), app = (n) => require('../app/' + n), python = path.join(root, 'runtime', 'python', 'python.exe')
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-issues-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home')
@@ -243,6 +243,24 @@ async function batch() {
   const { needsCodeExecution } = app('harness-intel.cjs'), python = [{ function: { name: 'run_python' } }], shown = '```python\nimport json\nfor line in open("soc/cloudtrail.jsonl"):\n    print(json.loads(line)["eventTime"])\n```'
   for (const ask of ['Correlate all events for user t.brenner across soc/cloudtrail.jsonl and soc/portal.log into one timeline. Convert every timestamp to UTC and decode the Base64 staging target.', 'Decode czM6Ly9zaW0tZXhmaWwtYnVja2V0LTQ0', 'Sort contacts.csv by last name']) check(needsCodeExecution(ask, shown, python, []), '120: this wants a result, not a script: ' + ask)
   for (const ask of ['How do I sort a list in Python?', 'Write a function that merges a.csv and b.csv', 'Convert this loop into a comprehension', 'Explain how to decode access.log']) check(!needsCodeExecution(ask, shown, python, []), '120: this wants the code: ' + ask)
+  // 114: a failed read and empty searches leave the list of tools as it is.
+  const job = 'Fix the bug in soc/parser.py and run the tests', all = ['read', 'write', 'edit', 'glob', 'grep', 'pwsh'], plan = (steps) => { const messages = [{ role: 'system', content: 's' }, user(job), ...steps], body = { messages, tools: all.map((name) => ({ function: { name } })) }; app('work-plan.cjs').prepare(body, turn({ integrationIntent: { text: job, explicit: true } }), messages.flatMap((m) => m.tool_calls || [])); return { names: body.tools.map((t) => t.function.name).join(), said: JSON.stringify(body.messages.at(-1)) } }
+  const failedRead = plan(step('read', { file_path: 'soc/parser.py' }, 'Error: File not found: soc/parser.py')), empty = plan([...step('grep', { pattern: 'a' }, 'No matches found'), ...step('grep', { pattern: 'b' }, 'No matches found')])
+  check(failedRead.names === all.join() && /did not succeed/.test(failedRead.said), '114: a failed read keeps every tool and still says what to do', failedRead)
+  check(empty.names === all.join() && /inconclusive twice/.test(empty.said), '114: two empty searches keep every tool', empty)
+  // 124: what a later step adds stands at the end, and the start of the prompt stays as it was.
+  const { steady } = app('projects.cjs'), one = {}, start = (more) => [{ role: 'system', content: 'Rules\nStyle' + more }, user('q'), { role: 'tool', content: 'rows' }]
+  steady(start(''), one)
+  const later = steady(start('\nMatch the rows.'), one), between = steady([{ role: 'system', content: 'Rules\nNew\nStyle' }, user('q')], one), gone = steady([{ role: 'system', content: 'Rules' }, user('q')], one)
+  check(later[0].content === 'Rules\nStyle' && /Match the rows\./.test(later.at(-1).content) && later.length === 4, '124: a new sentence goes behind the messages', later)
+  check(between[0].content === 'Rules\nStyle' && /New/.test(between.at(-1).content) && gone[0].content === 'Rules' && gone.length === 2, '124: also from the middle, and rules that no longer hold are gone')
+  // 123: a PDF written byte by byte.
+  const byHand = note([user('make q4.pdf'), ...ran('EOF marker not found', "open('q4.pdf','wb').write(b'%PDF-1.4\\n1 0 obj ... endobj xref startxref %%EOF')")])
+  check(/fpdf/.test(byHand) && /convert_doc/.test(byHand) && !/bytes of a PDF/.test(note([user('read q4.pdf'), ...ran('ok', "print(open('q4.pdf','rb').read(5) == b'%PDF-')")])), '123: writing a PDF by hand is stopped at once, looking at one is not', byHand)
+  // 125: the answer after a broken step does not work anything out by itself.
+  const journal = app('turn-journal.cjs'), broken = turn(), log = step('read', { file_path: 'a.log' }, '1: powershell -EncodedCommand SQBuAHYA'); journal.observe(broken, 'Decode the command', [user('Decode the command'), ...log], log[0].tool_calls, new Map([[log[1].tool_call_id, log[1]]]))
+  const asked = JSON.stringify(journal.answer(broken, true) || '')
+  check(/Never decode Base64/.test(asked) && /was not done/.test(asked), '125: what no step has worked out is named as open', asked)
 }
 run().then(newest).then(batch).catch((e) => failed.push(e.stack)).finally(() => {
   try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}

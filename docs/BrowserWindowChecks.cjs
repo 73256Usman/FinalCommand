@@ -36,6 +36,8 @@ const PAGES = {
   '/scroll': `<title>Endless</title><div id=l></div><script>let n=0;const add=()=>{for(let i=0;i<20&&n<70;i++)l.insertAdjacentHTML('beforeend','<p style="height:60px">Entry '+(++n)+'</p>')};add();addEventListener('scroll',()=>{if(innerHeight+scrollY>document.body.scrollHeight-80)setTimeout(add,120)})</script>`,
   '/role': `<title>Role</title><form method=post action=/tab><label>Role <select name=r><option>viewer</option><option>editor</option></select></label><button>Save</button></form>`,
   '/list': `<title>List</title><p id=a></p><p id=s></p><button id=n>Next</button><script>let i=1;const s=()=>{a.textContent='Row '+i;document.getElementById('s').textContent='Page '+i+' of 2';n.disabled=i===2};n.onclick=()=>{i++;s()};s()</script>`,
+  '/dim': `<meta name=viewport content="width=device-width"><title>Dim</title><style>body{background:#0f172a;color:#e2e8f0}h1{background:linear-gradient(90deg,#fff,#f8fafc);-webkit-background-clip:text;-webkit-text-fill-color:transparent}.card{background:#f8fafc}table{width:2400px}</style><a href="/a">INC-501</a><p>Readable</p><div class=card><h1>Brand</h1></div><canvas id=cash width=300 height=120></canvas><svg id=bars width=200 height=100></svg><table><tr><td>Source</td></tr></table>`,
+  '/clear': `<meta name=viewport content="width=device-width"><title>Clear</title><style>body{margin:0;color:#111;background:#fff}.hero{position:relative;height:200px}.hero img{position:absolute;inset:0;width:100%;height:100%}.hero p{position:relative;color:#fff}.glow{background:linear-gradient(#024,#036);color:#fff}button{color:#ccc;background:#ddd}</style><div class=hero><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10'/%3E%3C/svg%3E"><p>White on a picture</p></div><p class=glow>White on a gradient</p><button disabled>Greyed out</button><canvas id=ok width=200 height=100></canvas><svg width=200 height=100><rect width=50 height=50 /></svg><script>ok.getContext('2d').fillRect(10,10,50,50)</script>`,
   '/faulty': `<title>Faulty</title><button onclick="openPanel()">Panel</button><button onclick="document.body.append('More text')">Good</button><button>Delete all</button><a href="#gone">Prices</a><div class=band style="width:1200px">Band</div><script>function openPanel(){document.getElementById('pannel').hidden=false}</script>`,
   '/popup': `<title>Main</title><button onclick="w=window.open('/child','x','width=400,height=300')">Sign in with X</button><p id=r></p><script>onmessage=e=>r.textContent='Back: '+e.data</script>`,
   '/child': `<title>Child</title><script>opener.postMessage('token ok','*');setTimeout(close,200)</script>`,
@@ -85,7 +87,7 @@ const server = http.createServer((q, r) => {
   if (p === '/broken') { r.statusCode = 500; r.setHeader('content-type', 'text/html'); return r.end('<title>Oh</title>Something went wrong') }
   if (p === '/silent') return
   if (p === '/moved') { r.statusCode = 303; r.setHeader('location', '/thanks'); return r.end() }
-  if (p === '/faulty' || q.url === '/tasks?plain') r.setHeader('x-plain-site', '1')
+  if (p === '/faulty' || p === '/dim' || p === '/clear' || q.url === '/tasks?plain') r.setHeader('x-plain-site', '1')
   if (p === '/post') { let b = ''; q.on('data', (d) => (b += d)).on('end', () => { sent.push(b); r.setHeader('content-type', 'text/html'); r.end('<title>Done</title><h1>Thank you</h1>') }); return }
   if (p === '/file') { r.setHeader('content-disposition', 'attachment; filename="re:port?.txt"'); return r.end('file text') }
   if (p === '/results') { r.setHeader('content-type', 'text/html'); return r.end('<title>Results</title>Results for ' + new URL(q.url, 'http://x').searchParams.get('q')) }
@@ -498,6 +500,13 @@ app.whenReady().then(async () => {
   await check('What is only filled in is not sent', async () => {
     const t = await go('/role'), r = await act({ action: 'choose', ref: ref(t, 'Role'), text: 'editor' })
     assert.match(r, /Not sent yet\. It only counts after a click on \[\d+\] button "Save"\./)
+  })
+  await check('Text nobody can read, empty charts and a page that is too wide are found', async () => {
+    const r = await act({ action: 'check', url: base + '/dim' })
+    assert.match(r, /Too little contrast to read \([\d.]+:1, rgb\(0, 0, 238\) on rgb\(15, 23, 42\)\): "INC-501"/); assert.match(r, /gradient on rgb\(248, 250, 252\)\): "Brand"/); assert.doesNotMatch(r, /contrast[^\n]*Readable/)
+    assert.match(r, /Nothing is drawn in the chart or drawing area \(canvas#cash, 300 x 120 px\)/); assert.match(r, /\(svg#bars, 200 x 100 px\)/); assert.match(r, /In the browser panel: Too wide/)
+    const fine = await act({ action: 'check', url: base + '/clear' })
+    assert.doesNotMatch(fine, /contrast|Nothing is drawn|In the browser panel/)
   })
   await check('A page under development is tried out', async () => {
     const r = await act({ action: 'check', url: base + '/faulty' })

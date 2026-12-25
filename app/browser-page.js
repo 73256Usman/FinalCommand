@@ -447,7 +447,57 @@
       if (twice.length) all.push('Used more than once as id: ' + twice.slice(0, 6).join(', '))
       const bare = list('input,select,textarea').filter((e) => kind(e) && kind(e) !== 'button' && seen(e) && !name(e))
       if (bare.length) all.push(bare.length + ' form fields have no label')
+      // Letters that hardly differ from what lies behind them: links in the browser's own dark blue on a dark page, white text on white.
+      const colours = (s) => [...String(s).matchAll(/rgba?\(([\d.]+),? ([\d.]+),? ([\d.]+)(?:,? ?\/? ?([\d.]+))?\)/g)].map((m) => [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]])
+      const over = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3])).concat(1)
+      const light = (c) => { const [r, g, b] = c.map((x) => ((x /= 255) <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+      const apart = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05) }
+      // What lies behind a part. A picture, a gradient or a layer there can have any colour, so nobody can tell.
+      const known = new Map([[null, /dark/.test(getComputedStyle(document.documentElement).colorScheme) ? null : [255, 255, 255, 1]]])
+      const behind = (e) => {
+        if (known.has(e)) return known.get(e)
+        const s = getComputedStyle(e), c = colours(s.backgroundColor)[0]
+        const layer = ['::before', '::after'].some((p) => { const q = getComputedStyle(e, p); return q.content !== 'none' && /absolute|fixed/.test(q.position) && (q.backgroundImage !== 'none' || colours(q.backgroundColor)[0]?.[3] !== 0) })
+        const under = !c || layer || s.backgroundImage !== 'none' ? null : c[3] === 1 ? c : behind(e.parentElement)
+        known.set(e, under && over(c, under))
+        return known.get(e)
+      }
+      let drawn
+      const covered = (e) => {
+        drawn ??= list('body *').filter((x) => seen(x) && (/^(?:img|video|canvas|svg|iframe)$/i.test(x.tagName) || getComputedStyle(x).backgroundImage !== 'none' || colours(getComputedStyle(x).backgroundColor)[0]?.[3] !== 0)).map((x) => ({ x, r: x.getBoundingClientRect() }))
+        const b = e.getBoundingClientRect(), h = b.left + b.width / 2, v = b.top + b.height / 2
+        return drawn.some(({ x, r }) => !x.contains(e) && !e.contains(x) && r.left <= h && r.right >= h && r.top <= v && r.bottom >= v)
+      }
+      const dim = new Map()
+      for (const e of list('body *').slice(0, 4000)) {
+        const said = clean([...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join(' '))
+        if (!said || /^(?:SCRIPT|STYLE|NOSCRIPT|OPTION)$/.test(e.tagName) || !seen(e) || e.closest('svg,[aria-hidden=true],:disabled')) continue
+        const s = getComputedStyle(e), clipped = /text/.test(s.webkitBackgroundClip || s.backgroundClip), own = colours(s.webkitTextFillColor || s.color), clip = clipped && s.backgroundImage !== 'none' && own[0]?.[3] < 0.1
+        const back = behind(clipped ? e.parentElement : e), ink = clip ? colours(s.backgroundImage) : own
+        if (!back || !ink.length || s.textShadow !== 'none' || (!clip && !ink[0][3])) continue
+        const best = Math.max(...ink.map((c) => apart(over(c, back), back)))
+        if (best >= 3 || covered(e)) continue
+        const key = best.toFixed(1) + ':1, ' + (clip ? 'gradient' : s.color) + ' on rgb(' + back.slice(0, 3).map(Math.round).join(', ') + ')'
+        dim.set(key, [...(dim.get(key) || []), cut(said, 30)])
+      }
+      for (const [how, words] of [...dim].slice(0, 5)) all.push(`Too little contrast to read (${how}): "${words.slice(0, 3).join('", "')}"${words.length > 3 ? ` and ${words.length - 3} more` : ''}`)
+      if (!clean(document.body?.innerText) && !list('img,svg,canvas,video,iframe,input,button,select,textarea').some(seen)) all.push('The page shows nothing at all')
       return all
+    },
+    // Charts that stayed empty. Asking a drawing area for its content can take it from the page, so the page is loaded again afterwards.
+    blank() {
+      const big = (e) => { const b = e.getBoundingClientRect(); return seen(e) && b.width >= 80 && b.height >= 50 }, where = (e) => `${e.tagName.toLowerCase()}${e.id ? '#' + e.id : ''}, ${Math.round(e.getBoundingClientRect().width)} x ${Math.round(e.getBoundingClientRect().height)} px`
+      const empty = [...document.querySelectorAll('canvas')].filter((e) => {
+        if (!big(e)) return false
+        try {
+          const d = e.getContext('2d')?.getImageData(0, 0, e.width, e.height).data
+          if (!d) return false
+          const all = new Uint32Array(d.buffer)
+          return all.every((x) => x === all[0])
+        } catch { return false }
+      })
+      empty.push(...[...document.querySelectorAll('svg')].filter((e) => big(e) && !e.querySelector('path,rect,circle,ellipse,line,polyline,polygon,text,image,use,foreignObject')))
+      return empty.slice(0, 5).map((e) => `Nothing is drawn in the chart or drawing area (${where(e)})`)
     },
     has: (text) => (document.body?.innerText || '').toLowerCase().includes(String(text).toLowerCase()),
   }

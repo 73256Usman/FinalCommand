@@ -9,7 +9,7 @@ const END = String.raw`(?=\s*(?:$|[.,;:!?)\n]|(?:with|for|from|that|which|about|
 const KINDS = [
   { name: 'an Excel file', ext: ['.xlsx', '.xlsm'], words: String.raw`(?:excel|xlsx)(?: (?:file|list|overview|sheet|spread ?sheet|workbook|table|document))?|spr[ea]+d[ -]?sh?[ea]+ts?|workbook`, how: 'doc_analytics with build_spreadsheet, or run_python' },
   { name: 'a Word file', ext: ['.docx'], words: String.raw`(?:(?:ms|microsoft) )?word(?: (?:file|document|doc))?|docx(?: file)?`, how: 'doc_analytics with convert_doc from a .md file, or run_python', only: /\b(?:word (?:file|document|doc)|docx|(?:in|into|to|as|for) (?:(?:ms|microsoft) )?word)\b/i },
-  { name: 'a PDF file', ext: ['.pdf'], words: String.raw`pdf(?: (?!files|tools?|readers?|viewers?|editors?|converters?|mergers?)[\p{L}-]+)?`, how: 'doc_analytics with convert_doc from a .md file, or run_python' },
+  { name: 'a PDF file', ext: ['.pdf'], words: String.raw`pdf(?: (?!files|tools?|readers?|viewers?|editors?|converters?|mergers?)[\p{L}-]+)?`, how: 'doc_analytics with convert_doc from a .md or .html file, or run_python with fpdf (from fpdf import FPDF), never by writing the bytes of a PDF yourself' },
   { name: 'a PowerPoint file', ext: ['.pptx'], words: String.raw`(?:power ?point|pptx)(?: (?:file|presentation|slides|deck))?|presentation|slide ?(?:deck|show)|slides`, how: 'doc_analytics with build_slides, or run_python' },
   { name: 'a CSV file', ext: ['.csv'], words: String.raw`csv(?: (?:file|table|list))?`, how: 'run_python' },
   { name: 'a web page', ext: ['.html', '.htm'], words: String.raw`(?:web ?page|web ?site|landing page|home ?page|html (?:page|file))`, how: 'write' },

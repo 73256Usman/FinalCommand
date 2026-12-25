@@ -491,6 +491,8 @@ function annotate(messages, turn, folder) {
     if (/^(?:run_python|pwsh|bash)$/.test(f?.name) && lacks && Object.hasOwn(require('./sec-tools.cjs').TOOL_MANIFEST, lacks))
       note += `\nThis app brings ${lacks} along. Run it with sec_cli: action "run", tool "${lacks}", args such as ${JSON.stringify(require('./sec-tools.cjs').TOOL_MANIFEST[lacks].example)}. So do not say that it is not installed.`
     if (!bad && f?.name === 'write' && /\.yara?$/i.test(String(input.file_path || ''))) note += `\nOnly YARA itself shows whether this rule works. Try it with sec_cli: action "run", tool "yara64", args ${JSON.stringify([String(input.file_path), 'the file to look at'])}, once for each file. A search in a script of your own proves nothing about the rule.`
+    if (f?.name === 'run_python' && /%PDF-1\.\d/.test(String(input.code || '')) && /\b(?:startxref|endobj|xref)\b/.test(String(input.code)))
+      note += '\nThis script writes the bytes of a PDF by hand. That goes wrong again and again, so stop it. Write the text to a .md file and turn it into a PDF with doc_analytics, action "convert_doc", or use the library that is here: from fpdf import FPDF.'
     if (letters) note += `\n${base(input.file_path)} is text ${letters.said}, which this tool does not read. Use run_python: from read_any import text; text(path). grep finds its lines too.${f.name === 'read' ? '' : ` Write it back with encoding="${letters.code}".`}`
     else if (bad && /^(?:read|edit|write)$/.test(f?.name) && /: binary file/.test(said)) {
       const kind = path.extname(String(input.file_path || '')).toLowerCase()
