@@ -251,20 +251,47 @@ def _content(path):
     return sheets, formulas, charts
 
 
+def _renamed(old, new):
+    """Sheets that only got another name, and which: what stood in them is still there. A library that writes the whole file
+    anew takes its own name and fewer formats, and that is no new name for the old sheet."""
+    import zipfile
+
+    import openpyxl
+
+    books, looks = [], []
+    for path in (old, new):
+        with zipfile.ZipFile(path) as z:
+            looks.append(z.read("xl/styles.xml").count(b"<xf "))
+        # The kept copy ends in .bak, and openpyxl only takes such a name as an open file.
+        with open(path, "rb") as f:
+            books.append([(s.title, {str(v) for row in s.iter_rows(values_only=True) for v in row if v is not None and not str(v).startswith("=")}) for s in openpyxl.load_workbook(f).worksheets])
+    if len(books[0]) != len(books[1]) or looks[1] < looks[0]:
+        return {}
+    return {a: b for (a, was), (b, has) in zip(*books) if a != b and b not in ("Sheet", "Sheet1") and len(was & has) >= len(was) * 0.8}
+
+
 def lost(old, new):
     """What a workbook had before the script changed it and does not have any more."""
     try:
         (sheets, formulas, charts), (now, left, shown) = _content(old), _content(new)
     except Exception:
         return ""
-    gone = [s for s in sheets if s not in now]
+    gone, names = [s for s in sheets if s not in now], {}
+    if gone and len(sheets) == len(now) and max(os.path.getsize(old), os.path.getsize(new)) < 1 << 20:
+        try:
+            import html
+
+            names = _renamed(old, new)
+            gone = [s for s in gone if html.unescape(s) not in names]
+        except Exception:
+            pass
     said = [f"the sheet {', '.join(gone[:4])}"] if gone else []
     if left < formulas:
         said.append(f"{formulas - left} of its {formulas} formulas")
     if shown < charts:
         said.append(f"{charts - shown} chart")
     if not said:
-        return ""
+        return f" (the sheet {', '.join(f'{a} is now called {b}' for a, b in list(names.items())[:4])}: ws.title is the name of the tab, a heading goes into a cell)" if names else ""
     return f" (LOST {' and '.join(said)}. The file on disk no longer has them, so do not go on with it. Put the kept original back: import shutil; shutil.copyfile(r'{old}', r'{os.path.basename(new)}'). Then make the changes with the edit tool on that file, line by line as read shows it: formulas and totals move along by themselves. pandas cannot change a workbook, it writes a new one.)"
 
 

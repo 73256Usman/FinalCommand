@@ -122,12 +122,13 @@ function gone(file, sheets) {
     return /\.xls[xm]$/i.test(file) ? require('./defects.cjs').grids(file).map((s) => s.name).filter((s) => !now.includes(s.toLowerCase())) : []
   } catch { return [] }
 }
-// A new workbook or presentation can be judged before it is made. The model hears it once, so nobody is asked about a wrong one.
-const told = new Set()
+// A new workbook or presentation can be judged before it is made. The model hears it once for a request, so nobody is asked about a
+// wrong one. A formula that no program can work out is turned down every time.
+const told = new Map()
 function unfit(exec) {
   const a = exec.arguments || {}, session = exec.agent.session, file = output(exec), key = session?.id + '|' + file
-  if (exec.name !== 'doc_analytics' || !/^build_/.test(require('./pro-workbench.cjs').meant(a)) || !file || told.has(key)) return ''
-  const wish = require('./wish.cjs').load(session?.id), old = there(file), name = path.basename(file), { ext, name: stem } = path.parse(file), out = []
+  if (exec.name !== 'doc_analytics' || !/^build_/.test(require('./pro-workbench.cjs').meant(a)) || !file) return ''
+  const wish = require('./wish.cjs').load(session?.id), ask = wish.ask || '', again = told.get(key) === ask, old = !again && there(file), name = path.basename(file), { ext, name: stem } = path.parse(file), out = []
   // What was there before this chat stays, unless the request names it.
   if (old && old.birthtimeMs < session?.header?.createdAt) {
     let n = 2
@@ -136,11 +137,11 @@ function unfit(exec) {
     if (!String(wish.ask || '').toLowerCase().includes(stem.toLowerCase())) out.push(`${name} was there before this chat, so it stays. For something new use the name "${stem}_${n}${ext}". To change ${name} itself, use edit.`)
     else if (lost.length) out.push(`${name} also holds the sheets ${lost.slice(0, 12).join(', ')}. This call writes the whole file anew, so they would be gone. To add or change something use run_python with openpyxl (load_workbook, create_sheet, save), which keeps the rest. Only if the request wants the whole file replaced, send this call again.`)
   }
-  const S = require('./sheet-sums.cjs'), sums = a.sheets && (S.typed(a.sheets, wish.totals, wish.ask) || S.broken(a.sheets, wish.totals, wish.ask))
+  const S = require('./sheet-sums.cjs'), sums = a.sheets && (S.typed(a.sheets, wish.totals, wish.ask, again) || S.broken(a.sheets, wish.totals, wish.ask, again))
   if (sums) out.push(sums)
   if (!out.length) return ''
   if (told.size > 500) told.clear()
-  told.add(key)
+  told.set(key, ask)
   return 'Nothing was written yet. ' + out.join(' ')
 }
 // An edit that can only fail. Small models try to delete a file with an empty one, and nobody has to say yes to that.

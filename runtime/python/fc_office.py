@@ -260,6 +260,39 @@ PICTURES = (".png", ".jpg", ".jpeg", ".webp")
 WRITES = (".pdf", ".docx", ".odt", ".rtf", ".html", ".htm", ".epub", ".md", ".markdown", ".txt", ".tex", ".pptx", ".rst", ".adoc", ".ipynb", ".org", ".csv", *PICTURES)
 
 
+PLAIN, TEXT = (".txt", ".text", ""), ["-f", "markdown+lists_without_preceding_blankline+pipe_tables-tex_math_dollars-yaml_metadata_block-smart"]
+_ITEM = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]")
+
+
+def _wrapped(rows):
+    """A paragraph that an editor has broken at its edge: no first word would have had room in the line before, and a sentence goes on."""
+    edge = max(map(len, rows))
+    return 60 <= edge <= 120 and any(x[:1].islower() for x in rows[1:]) and all(len(a.rstrip()) + 1 + len((b.split() or [""])[0]) > edge for a, b in zip(rows, rows[1:]))
+
+
+def _lines(files, tmp):
+    """Plain text as pandoc has to read it: every line stays a line, and "•" begins a point of a list. Read as Markdown, a page of
+    notes became one single paragraph."""
+    made = []
+    for n, f in enumerate(files):
+        out = []
+        try:
+            text = f.read_bytes().decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = f.read_bytes().decode("cp1252", "replace")
+        for block in re.split(r"\n(?:[ \t]*\n)+", text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")):
+            rows = re.sub(r"(?m)^([ \t]*)[•●▪◦‣∙][ \t]*", r"\1- ", block).split("\n")
+            whole = _wrapped(rows)
+            for x, next_ in zip(rows, [*rows[1:], ""]):
+                # Two spaces at the end keep the line. After the last point of a list a new paragraph begins.
+                point, more = _ITEM.match(x), _ITEM.match(next_)
+                out.append(x + ("\n" if whole or more or not next_ else "\n\n" if point and not next_[:1].isspace() else "  \n"))
+            out.append("\n")
+        made.append(Path(tmp) / f"{n}.md")
+        made[-1].write_text("".join(out), encoding="utf-8")
+    return made
+
+
 def _paper(src, tmp):
     """An Excel or PowerPoint file as a page, the way the browser beside the chat shows it."""
     import sys
@@ -340,6 +373,12 @@ def convert(src, out, exe, level=0):
         source = ["-f", "markdown+lists_without_preceding_blankline+pipe_tables"]
     engine, breaks = "pandoc", 0
     given = src
+    if kind in PLAIN and to not in _NAMES:
+        with tempfile.TemporaryDirectory(prefix="fc-text-", ignore_cleanup_errors=True) as tmp:
+            got = _convert(src, _lines([src], tmp)[0], out, exe, level, kind, to, TEXT, engine)
+        if "error" not in got and not re.search(rb"(?m)^#{1,6} \S|^[=-]{3,}\s*$", src.read_bytes()):
+            got["note"] = f"{src.name} is plain text without headings, so the new file shows its lines as they are and has no design. If the request wants more than that, such as a resume or a report that looks professional, write the content to a .md file with # headings, lists and tables and convert that one to the same outputPath."
+        return got
     if kind in (".md", ".markdown"):
         text = src.read_bytes().decode("utf-8-sig", "replace")
         marked, breaks = _BREAKS.subn(f"\n{BREAK}\n", text)
@@ -415,7 +454,9 @@ def merge(files, out, exe):
             return {"error": "Several files become one .docx, .md or .html only when all of them are of the same kind of text file. A .pdf can be made from any mix. Nothing was written."}
         out.parent.mkdir(parents=True, exist_ok=True)
         _keep(out)
-        p, lost, left = _pandoc(exe, ["--file-scope"], ["-s", "-o", str(out)], files, out)
+        with tempfile.TemporaryDirectory(prefix="fc-text-", ignore_cleanup_errors=True) as tmp:
+            plain = kinds <= {".txt"} and to not in _NAMES
+            p, lost, left = _pandoc(exe, [*(TEXT if plain else []), "--file-scope"], ["-s", "-o", str(out)], _lines(files, tmp) if plain else files, out)
         if p.returncode:
             return {"error": (p.stderr or "pandoc failed")[:800]}
         if to == ".docx":

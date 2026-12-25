@@ -96,7 +96,7 @@ function grids(file) {
       for (const c of r[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const at = [...(/\br="([A-Z]+)/.exec(c[1])?.[1] || '')].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0), raw = /<v>([\s\S]*?)<\/v>/.exec(c[2] || '')?.[1]
         const v = String((/\bt="s"/.test(c[1]) ? shared[raw] : /\bt="inlineStr"/.test(c[1]) ? plain(c[2] || '') : raw && plain(raw)) ?? '').trim(), f = /<f[\s>/]/.test(c[2] || '')
-        if (at && (v || f)) row.set(at, { v, f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '' })
+        if (at && (v || f)) row.set(at, { v, f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '', ...(/<f\b[^>]*\bt="array"/.test(c[2] || '') && { a: true }) })
       }
       if (row.size) rows.set(Number(/\br="(\d+)"/.exec(r[1])?.[1]), row)
     }
@@ -136,10 +136,12 @@ function miscounted(file, folder) {
 // Formulas that add up the wrong cells, each with the right one where that is certain. And cells that show an error.
 function missummed(file) {
   const found = new Map(), put = [], say = (key, one) => found.set(key, [...(found.get(key) || []), one]), sheets = grids(file)
+  // grids shows the first 40 sheets, so of a longer book nobody knows here which ones are missing.
+  const book = sheets.length < 40 ? new Map(sheets.map((s) => [s.name.toLowerCase(), s.rows])) : null
   for (const { name, rows } of sheets) {
     const where = sheets.length > 1 ? ` on the sheet "${name}"` : ''
     for (const [r, row] of rows) for (const [c, { v, f }] of row) if (f && /^#(?:REF|DIV\/0|VALUE|NAME|N\/A|NUM|NULL)/.test(v)) say('shows an error', `${letter(c)}${r}${where} (${v})`)
-    for (const bad of require('./sheet-sums.cjs').check(rows)) {
+    for (const bad of require('./sheet-sums.cjs').check(rows, name, book)) {
       if (bad.right && bad.right !== bad.x) put.push(`${bad.here}${where} =${bad.right}`)
       say(bad.what, `${bad.here}${where} ${bad.cells ? `is =${bad.x} without ${bad.cells.join(', ')}${bad.title ? ` ("${bad.title}")` : ''}, which is right only if it does not belong in this sum` : `(=${bad.x})`}`)
     }
@@ -175,6 +177,13 @@ function unpriced(file, folder) {
     }
   } catch {}
   return ''
+}
+// ws.title = "…" gives the tab another name. The sheet is still there, with what stood in it. A library that writes the whole file anew
+// takes its own name and fewer formats, and that is a loss.
+function renamed(old, file) {
+  const [was, now] = [grids(old), grids(file)], words = ({ rows }) => new Set([...rows.values()].flatMap((r) => [...r.values()].filter((c) => !c.f).map((c) => c.v)))
+  const look = (f) => (unzip(f)?.read('xl/styles.xml').match(/<xf /g) || []).length
+  return was.length !== now.length || look(file) < look(old) ? [] : was.filter((s, i) => { const all = [...words(s)], has = words(now[i]); return s.name !== now[i].name && !/^Sheet1?$/.test(now[i].name) && all.filter((v) => has.has(v)).length >= all.length * 0.8 }).map((s) => s.name)
 }
 const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
 const BLANK = /\b(?:empty|blank|leave (?:it|them|out)|if (?:any|known|there)|optional|template|to fill in)\b/i
@@ -416,7 +425,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (/^xls[xm]$/.test(ext) && twin) {
       const was = book(twin), now = book(file)
       if (was && now) {
-        const gone = was.sheets.filter((s) => !now.sheets.includes(s)), kept = /\.bak$/i.test(twin), less = []
+        const other = was.sheets.some((s) => !now.sheets.includes(s)) && info.size < 3e6 ? renamed(twin, file) : [], gone = was.sheets.filter((s) => !now.sheets.includes(s) && !other.includes(plain(s))), kept = /\.bak$/i.test(twin), less = []
         // What the person wants to have taken out is no loss.
         const wanted = (what) => new RegExp(`\\b(?:delete|remove|drop|without|get rid of|take out|clear|merge|combine|rename|replace)\\b[^.\\n]{0,80}\\b(?:${what})`, 'i').test(asked)
         if (gone.length && !(kept && wanted('sheets?|tabs?'))) less.push(`lost the sheet ${few(gone, 4)}`)

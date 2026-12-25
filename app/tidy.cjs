@@ -1,7 +1,8 @@
 'use strict'
 // The program this app is built on adds notes for its own developers and for tools that are not offered
 // here. They cost room in every step, and a small model takes them for facts about the person's project.
-const FILES = 'Show the main results in your answer. Link every existing file you mention as [name](</absolute/path/name>), and show a picture as ![what it shows](</absolute/path/name.png>).'
+// Asked for an absolute path, a model wrote </workspace/Projects/...> or file:///, and nobody could open the link.
+const FILES = 'Show the main results in your answer. Link every existing file you mention as [name](<path>), and show a picture as ![what it shows](<path>). The path of a file in the project is its name, with its folders before it if it lies in one, such as [plan.xlsx](<plan.xlsx>). It never begins with / or file://.'
 // How a paragraph starts, and the tool without which it means nothing. No tool: it never belongs here.
 const PARTS = [
   [/^You are a coding agent powered by the local model\./],

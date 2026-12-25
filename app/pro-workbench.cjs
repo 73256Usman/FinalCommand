@@ -272,7 +272,7 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     const left = done?.created && require('./given.cjs').hint(require('./defects.cjs').grids(done.created), wish.ask)
     if (left) done.missing = left
     if (sums.added.length && done?.created) done.added = `These were missing and were filled in: ${sums.added.slice(0, 12).join('; ')}`
-    return sums.fixed.length && done?.created ? { ...done, corrected: `These totals added up the wrong cells and were put right: ${sums.fixed.slice(0, 12).join('; ')}${sums.fixed.length > 12 ? ` and ${sums.fixed.length - 12} more` : ''}` } : done
+    return sums.fixed.length && done?.created ? { ...done, corrected: `These formulas were wrong and were put right: ${sums.fixed.slice(0, 12).join('; ')}${sums.fixed.length > 12 ? ` and ${sums.fixed.length - 12} more` : ''}` } : done
   }
   return runProPython(payload, base, signal, args.timeoutMs || 45000)
 }
