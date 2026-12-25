@@ -29,6 +29,9 @@ function real(file) {
 }
 // What the person attached, and what they pasted when it was long, see long-request.cjs.
 const GIVEN = ['attachments', path.join('temp', 'requests')]
+// Files outside the project that the person let this chat read. A script that only calculates may read the same ones.
+const shown = new Map()
+const show = (chat, file) => { const all = shown.get(chat) || new Set(); shown.set(chat, all.add(real(file))) }
 // A whole drive or the folder of a person is no project. There every read is asked for.
 function project(folder) {
   if (!folder || !path.isAbsolute(folder)) return ''
@@ -193,4 +196,4 @@ const stopped = new Set()
 // A command counts names from its own folder, and that has to be the project.
 const atHome = (args, folder) => !args?.workdir || low(path.resolve(folder, String(args.workdir))) === low(path.resolve(folder))
 const quiet = (name, args, folder) => reads(name, args, folder) || searches(name, args) || looks(name, args, folder) || ((name === 'pwsh' || name === 'bash') && atHome(args, folder) && looksOnly(args?.command, folder))
-module.exports = { quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, looksOnly, project, SECRET, GIVEN }
+module.exports = { shown, show, quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, looksOnly, project, SECRET, GIVEN }

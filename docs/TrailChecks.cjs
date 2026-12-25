@@ -83,6 +83,16 @@ try {
   pass(!/approved by the owner/.test(masked) && /prove nothing/.test(masked) && /"line": 302/.test(masked), 'planted text is hidden from the correction')
   pass(!cited.check(JSON.stringify([{ file: 'chat.csv', line: 9, shows: 'they would like to know when my parcel number 7 will arrive' }]), 'r.json', path.join(root, 'talk')).length, 'a real message may be quoted')
   pass(/does not exist/.test(cited.check('See exports/orders.csv line 4000.', 'report.md', shop).join()) && !cited.check('See exports/orders.csv, line 40.', 'report.md', shop).length, 'lines named in a report are opened too')
+  // Issue 92: the lines of a report, however they are written, and what stands beside them.
+  const soc = path.join(root, 'soc'), noise = Array.from({ length: 220 }, (_, i) => `2026-09-14T0${Math.floor(i / 60)}:${String(i % 60).padStart(2, '0')}:07Z host=WS-${100 + (i % 45)} event=LOGIN_SUCCESS user=${['m.diaz', 's.patel'][i % 2]} src=192.0.2.${i % 200}`)
+  noise[118] = '2026-09-14T08:14:22Z host=VPN-GW-01 event=LOGIN_FAILED user=t.carter src=203.0.113.44 reason=INVALID_MFA'; noise[122] = '2026-09-14T08:15:09Z host=VPN-GW-01 event=LOGIN_SUCCESS user=t.carter src=203.0.113.44 method=legacy_vpn_bypass'
+  fs.mkdirSync(path.join(soc, 'logs'), { recursive: true }); fs.writeFileSync(path.join(soc, 'logs', 'auth.log'), noise.join('\n') + '\n')
+  const told = (s) => cited.check(s, 'case.md', soc).join(' / ')
+  for (const s of ['- **08:14:22Z** `logs/auth.log:197`: `host=VPN-GW-01 event=LOGIN_FAILED user=t.carter src=203.0.113.44`', 't.carter logged in after MFA failures (auth.log:198).', 'User t.carter came in with legacy_vpn_bypass, see auth.log#L198', 't.carter failed and then got in (auth.log:119, auth.log:200).', 'Seen in auth.log lines 119, 123 and 201 for t.carter.', '| Time | User | File | Line |\n|---|---|---|---|\n| 08:14 | t.carter | auth.log | 197 |', '- t.carter used legacy_vpn_bypass\n  - Evidence: auth.log:198'])
+    pass(/does not hold .*t\.carter/.test(told(s)), 'a wrong line is found: ' + s.slice(0, 60) + ' ' + told(s).slice(0, 200))
+  pass(/stand in line 119|stands? in lines? 119/.test(told('t.carter with LOGIN_FAILED: auth.log:197')), 'and the right one is named')
+  for (const s of ['- `logs/auth.log:119`: `event=LOGIN_FAILED user=t.carter src=203.0.113.44`', 'Between 08:14 and 08:15 t.carter (203.0.113.44) moved from VPN-GW-01 to WS-101, first in auth.log:119.', 't.carter failed and then got in (auth.log:119, auth.log:123).', 'auth.log:119-123 shows t.carter', '| User | File | Line |\n|---|---|---|\n| t.carter | auth.log | 119, 123 |', 'See auth.log: 3 users, app.log:08:14 and other.log:12.', 'The file auth.log has 220 lines.'])
+    pass(told(s) === '', 'a right one is left alone: ' + s.slice(0, 60) + ' ' + told(s).slice(0, 200))
   pass(!cited.check(JSON.stringify([{ file: '../../secret.txt', line: 1, shows: 'x1.y' }]), 'r.json', shop).join().includes('says:'), 'nothing outside the project is opened')
 } finally {
   fs.rmSync(root, { recursive: true, force: true })

@@ -22,7 +22,7 @@ function style(messages, value, mode, max = 4096, level = 2) {
     '\n' +
     tip +
     lengthHint +
-    ' Follow the user’s requested length and format first. Preserve complete requested code, reports, exact text and important warnings. Avoid repeating previous answers, tool catalogs and internal instructions.'
+    ' Follow the user’s requested length and format first. Preserve complete requested code, reports, exact text and important warnings. What was saved to a file is not repeated in the reply: name the file. Avoid repeating previous answers, tool catalogs and internal instructions.'
 }
 // Catch a long section that follows itself at once, and short ones repeated three times. A chorus, a
 // training day or a letter that comes back later is no loop.

@@ -259,6 +259,19 @@
       e.dispatchEvent(new Event('change', { bubbles: true }))
       return e.value
     },
+    // Puts files into a field for them, as if the person had picked them.
+    give(n, files) {
+      const e = find(n)
+      if (!e) return { error: 'gone' }
+      if (e.disabled) return { error: 'disabled', say: about(e, 'file') }
+      if (files.length > 1 && !e.multiple) return { error: 'one' }
+      const all = new DataTransfer()
+      for (const f of files) all.items.add(new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: f.type }))
+      e.files = all.files
+      e.dispatchEvent(new Event('input', { bubbles: true }))
+      e.dispatchEvent(new Event('change', { bubbles: true }))
+      return { names: [...e.files].map((x) => x.name) }
+    },
     choose(n, want) {
       const e = find(n)
       const w = clean(want).toLowerCase()

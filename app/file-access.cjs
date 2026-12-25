@@ -244,6 +244,7 @@ function allow(exec) {
     const calm = require('./harmless.cjs'), a = exec.arguments || {}, cwd = exec.agent?.session?.header?.cwd || ''
     if (!exec.agent || waits.has(exec.name) || calm.silent.has(exec) || calm.quiet(exec.name, a, cwd)) return
     const folder = folderOf(exec)
+    if (exec.name === 'read' && target(exec)) calm.show(exec.agent.session?.id || 'default', target(exec))
     return void started.set(exec, require('./changes.cjs').begin(folder, commands.has(exec.name) ? a.command : '', a.workdir ? path.resolve(folder, a.workdir) : folder))
   }
   if (exec.agent) started.set(exec, { from: Date.now() })

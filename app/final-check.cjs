@@ -20,6 +20,7 @@ const FILES = 4
 const fixes = new Set(['edit', 'write', 'run_python', 'pwsh', 'bash'])
 const NAMED = /(?<![\w\\/:.])((?:[\w-]+[\\/])*[\w-]+\.(?:json|csv|tsv|txt|md|html?|css|jsx?|cjs|mjs|tsx?|py|sql|xml|ya?ml|ini|toml|ps1|sh|svg))\b/gi
 const CHANGE = /\b(?:change|edit|update|fix|replace|rename|add|remove|delete|correct|rewrite|set|insert|clean|move)\b/i
+const REPAIR = /\b(?:fix|repair|debug|patch|refactor)\b|\b(?:correct|resolve) (?:the|this|these|it|them|all|every|any)\b/i, REPAIRED = /\b(?:fixed|repaired|debugged|patched|refactored|corrected|resolved)\b/i
 const ADVICE = /\b(?:how (?:do|can|would|should|to)|explain|suggest|propose|show me|what would|review only|read only)\b/i
 const COUNTS = /\b(?:total|sum|average|mean|median|weight|area|volume|cost|percent\w*|rate|difference|count|calculate|compute|round(?:ed)?|decimals?|convert|growth|margin|tax|interest|how (?:many|much))\b|%/i
 const TABLE = /\b(?:sort(?:ed)?|duplicates?|twice|dedup\w*|reconcile|compare|match(?:es|ing)?|missing|filter|only|group(?:ed)?|merge|join)\b/i
@@ -49,6 +50,11 @@ function load(file) {
     const value = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
     return value.includes('\0') ? undefined : value
   } catch {}
+}
+// A report as lines. A Word file has one for each paragraph.
+function report(file) {
+  if (!/\.docx$/i.test(file)) return load(file)
+  try { return require('./defects.cjs').unzip(file).read('word/document.xml').split('</w:p>').map((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)</g)].map((m) => require('./defects.cjs').plain(m[1])).join('')).join('\n') } catch {}
 }
 // Office files in the project that the request names, also with spaces in the name.
 function papers(ask, folder) {
@@ -127,6 +133,14 @@ function work(messages, folder) {
   const ask = require('./added.cjs').request(messages, start)
   return { ask, before, changed, ran, runs, tried, failed, facts, acted, tries }
 }
+// The program files of the project that this turn has read. "Fix the bugs in billing/" names none of them.
+function opened(messages, folder) {
+  const from = messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))) + 1), said = new Map(from.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))
+  const files = from.flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === 'read' && said.has(c.id) && !/^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(said.get(c.id))).map((c) => path.relative(folder, path.resolve(folder, String(parse(c.function.arguments).file_path ?? ''))).replaceAll('\\', '/'))
+  return [...new Set(files)].filter((f) => !/^\.\.|:/.test(f) && /\.(?:py|[cm]?js|jsx|tsx?|html?|css|ps1|sh|sql|java|cs|cpp|c|h|go|rs|php|rb)$/i.test(f) && load(path.resolve(folder, f)) !== undefined)
+}
+// Asked to repair a program, and nothing but scripts of its own ran.
+const onlyTried = (done, messages, folder) => !done.changed.size && REPAIR.test(done.ask.replace(LIMITS, '')) && !ADVICE.test(done.ask) && done.facts.every((f) => /changed no files\.$/.test(f)) && done.tries.every((t) => t.name === 'run_python') && opened(messages, folder).length > 0
 function leftovers(file, now, pairs, folder) {
   return pairs.flatMap((p, at) => {
     const rest = feedback.stale(now, String(p.old_string ?? ''), String(p.new_string ?? ''))
@@ -146,7 +160,10 @@ function unproven(now, known) {
 function notice(messages, folder, said = '', turn = null) {
   const done = folder && work(messages, folder)
   if (!done) return ''
-  const open = actions.unfinished(said, done.failed) || actions.refused(said, done.tries)
+  const blind = actions.unread(said, messages), cited = require('./cited.cjs').check(String(said || ''), 'answer.md', folder)
+  const open = (cited.length ? `\n\n> **Look again:** ${cited.slice(0, 4).map((s) => s.split('\n').map((x) => x.trim()).join(' ').replaceAll('`', "'")).join(' ')}` : '') + (actions.unfinished(said, done.failed) || actions.refused(said, done.tries)) +
+    (blind.length ? `\n\n> **Not confirmed:** ${blind.join(', ')} could not be read, so nothing in this answer about ${blind.length > 1 ? 'them' : 'it'} is proven.` : '') +
+    (onlyTried(done, messages, folder) && String(said || '').replace(/```[\s\S]*?```/g, ' ').split(/(?<=[.!?])\s+|\n+/).some((s) => REPAIRED.test(s) && !/\b(?:not|never|no|nothing|without)\b|n['’]t\b|\?\s*$/i.test(s)) ? '\n\n> **Left unchanged:** no file was changed. The repair only stands in this answer.' : '')
   const seen = new Set()
   for (const [file, pairs] of done.changed) {
     const now = pairs.length ? load(file) : undefined
@@ -156,7 +173,7 @@ function notice(messages, folder, said = '', turn = null) {
   }
   const from = messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))) + 1)
   const git = actions.uncommitted(said, actions.git(from.flatMap((m) => m.tool_calls || []), new Map(from.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))))
-  return (turn?.concludes || '') + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, done.changed.size || done.tried ? said : null)
+  return (turn?.concludes || '') + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || (!ADVICE.test(done.ask) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
 }
 const absent = (whole, folder, since) => [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)].filter((f) => !require('./file-place.cjs').there(folder, f, since))
 // "All done" never stands alone when the app can see that a result is not in order.
@@ -243,6 +260,11 @@ function question(messages, folder, turn, said = '') {
     turn.kindAsked = true
     return `The request asks for ${kind.list(lacks)}, but no such file was made, so the work is not done.\n${kind.note(lacks)}` + again
   }
+  const blind = turn.blindAsked ? [] : actions.unread(said, messages)
+  if (blind.length) {
+    turn.blindAsked = true
+    return `${SURE}The answer describes ${blind.join(', ')}, but every try to read ${blind.length > 1 ? 'them' : 'it'} failed, so that was made up. Look into ${blind.length > 1 ? 'them' : 'it'} now with one tool call${blind.some((f) => /\.p?cap(?:ng)?$/.test(f)) ? ': sec_lab with action "pcap_investigate" reads network traffic' : ', such as run_python'}.` + again
+  }
   const idle = !changed.size && untouched(ask, folder, turn, facts)
   if (idle) return idle + again
   // A script changed a file that the request does not name. The app has read what stands there now, and it does the sums itself.
@@ -267,10 +289,11 @@ function question(messages, folder, turn, said = '') {
   }
   if (!changed.size) {
     // A script may have printed the right result without saving it.
-    if (!CHANGE.test(ask.replace(LIMITS, '')) || ADVICE.test(ask) || !named.some((f) => fs.existsSync(path.resolve(folder, f)))) return ''
+    const known = named.some((f) => fs.existsSync(path.resolve(folder, f))) ? named.slice(0, FILES) : onlyTried(done, messages, folder) ? opened(messages, folder).slice(0, 8) : []
+    if (!CHANGE.test(ask.replace(LIMITS, '')) || ADVICE.test(ask) || !known.length) return ''
     // The check starts fresh, so it needs the files and the change that was only shown in chat.
     let space = SIZE
-    const files = named.slice(0, FILES).flatMap((f) => {
+    const files = known.flatMap((f) => {
       const now = load(path.resolve(folder, f))
       if (now === undefined || now.length > space) return []
       space -= now.length
@@ -299,7 +322,7 @@ function question(messages, folder, turn, said = '') {
   }
   // Lines that a result points to: the app opens each of them.
   if (!turn.citedAsked) {
-    const wrong = [...changed.keys()].filter((f) => /\.(?:json|md|txt)$/i.test(f)).map((f) => [path.relative(folder, f), load(f)]).filter((x) => x[1]).map(([f, now]) => [f, require('./cited.cjs').check(now, f, folder), now]).filter((x) => x[1].length)
+    const wrong = [...changed.keys()].filter((f) => /\.(?:json|md|txt|docx)$/i.test(f)).map((f) => [path.relative(folder, f), report(f)]).filter((x) => x[1]).map(([f, now]) => [f, require('./cited.cjs').check(now, f, folder), now]).filter((x) => x[1].length)
     if (wrong.length) {
       turn.citedAsked = true
       return wrong.slice(0, 3).map(([f, list, now]) => `${f} points to lines that do not show what it says:\n${list.slice(0, 8).map((s) => '- ' + s).join('\n')}${now.length < 6000 ? `\n${f} now contains:\n<file>\n${require('./cited.cjs').mask(now, f, folder)}\n</file>` : ''}`).join('\n') + '\nLook at the right lines and correct the file with one tool call. If a conclusion rests on such a line, judge it again.' + again

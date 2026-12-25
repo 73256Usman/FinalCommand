@@ -359,7 +359,9 @@ class Bridge {
           /\b(?:explain|summari[sz]e|interpret|compare|analy[sz]e|why|what does it mean|what is it about|what.+about|recommend|how (?:do|can|does|to)|lmk|tell me|which)\b/i.test(
             ti.text,
           )
-        if (name === 'compare_sources' && !answer.error)
+        // A table with other columns than this check knows is no end. The model reads it with its other tools.
+        if (answer.error && /^check_(?:ledger|invoices)$/.test(name)) answer.next = 'This check does not fit the file. Read the file and do the same check with run_python.'
+        else if (name === 'compare_sources' && !answer.error)
           turn.confirmation = require('./passages.cjs').agreement(ti.extension, answer)
         else if (
           (!ti.multiple && Object.hasOwn(require('./quantitative.cjs').descriptions, name)) ||
@@ -732,7 +734,13 @@ class Bridge {
         require('./source-proof.cjs').proposal(liveTurn, projects.lookup(this.home, session)?.folder, body)
       const needsWork = mode === 'chat' && require('./setup.cjs').wants(liveTurn?.chatQuery)
       const heading = mode === 'chat' && require('./passages.cjs').firstHeading(liveTurn?.chatQuery)
-      const receipt = liveTurn?.userDenied
+      const closing = mode === 'work' && body.stream && !!liveTurn?.userDenied && require('./tool-safety.cjs').answerable(body.messages, require('./places.cjs').typed(stepQuestion))
+      if (closing) {
+        for (const k of ['tools', 'tool_choice', 'parallel_tool_calls']) delete body[k]
+        body[Symbol.for('FinalCommand.verifiedLine')] = 'You declined that step, so it was not done.'
+        body.messages.push({ role: 'user', content: '<system-reminder>The person said no to the last step. It was not done, and they have been told so. Do not try it again, do not ask about it and do not say that it happened. Answer the rest of the request now, only from the results above.</system-reminder>' })
+      }
+      const receipt = closing ? '' : liveTurn?.userDenied
         ? 'You declined that action. I stopped without retrying it.'
         : chatInfo
           ? 'Chat has no callable tools. Press Continue in Work beside the message box to use them. ' + chatInfo
@@ -933,7 +941,7 @@ class Bridge {
       if (body.stream && !compress && !lookup && activeFolder && liveTurn) await settle('trail', async () => { body.messages = await require('./trail.cjs').mark(body.messages, activeFolder, liveTurn, eng, signal) })
       if (body.stream && !compress && !lookup && liveTurn) await settle('offline', () => require('./offline.cjs').tell(body.messages, liveTurn))
       // Sums, named files and the model's own certainty are settled before it answers.
-      if (body.stream && !compress && !lookup && !planned && !structured && !receipt && !brief && !publicPage && !proposal && !guided?.namedRead && !guided?.read && this.turns.get(session) === liveTurn)
+      if (body.stream && !compress && !lookup && !planned && !structured && !receipt && !closing && !brief && !publicPage && !proposal && !guided?.namedRead && !guided?.read && this.turns.get(session) === liveTurn)
         // A helper check that breaks must never cost the person the answer.
         await settle('truth', () => require('./truth.cjs').prepare({
           engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, selected,
@@ -1408,11 +1416,10 @@ class Bridge {
               : null,
           truthVerify:
             !lookup
-              ? (proseText) =>
-                  (mode === 'work'
-                    ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder) +
-                      require('./final-check.cjs').notice(body.messages, activeFolder, proseText, liveTurn)
-                    : '') + require('./worked-out.cjs').correct(proseText, stepQuestion)
+              ? (proseText) => {
+                  const open = mode === 'work' ? require('./final-check.cjs').notice(body.messages, activeFolder, proseText, liveTurn) : ''
+                  return (mode === 'work' ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder, open) : '') + open + require('./worked-out.cjs').correct(proseText, stepQuestion)
+                }
               : null,
           current,
           seen: liveTurn?.ids,

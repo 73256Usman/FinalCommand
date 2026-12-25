@@ -286,9 +286,10 @@ function shownScript(assistantText) {
   return blocks[0]
 }
 const said = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
-function verifyTurnClaims(turn, messages, assistantText, folder) {
+// "told" is what the end check has said about missing files already. Nobody has to read it twice.
+function verifyTurnClaims(turn, messages, assistantText, folder, told) {
   if (!turn || !assistantText || !Array.isArray(messages)) return ''
-  const lastUserIdx = messages.findLastIndex((m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person)>/i.test(String(m.content || '')))
+  const lastUserIdx = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(said(m)))
   if (lastUserIdx < 0) return ''
   const slice = messages.slice(lastUserIdx + 1)
   let lastEditIdx = -1
@@ -321,10 +322,10 @@ function verifyTurnClaims(turn, messages, assistantText, folder) {
       const full = path.isAbsolute(f) ? f : path.resolve(folder, f)
       // A later command that names it has deleted or moved it on purpose.
       const later = slice.slice(at.get(f) + 1).some((m) => m.tool_calls?.some((c) => /^(?:pwsh|bash|run_python|git_ops|workspace_undo)$/.test(c.function?.name) && String(c.function.arguments).includes(path.basename(f))))
-      if (!later && !fs.existsSync(full)) warnings.push(`Deliverable "${f}" does not exist on disk.`)
+      if (!later && !told?.includes(path.basename(f)) && !fs.existsSync(full)) warnings.push(`Deliverable "${f}" does not exist on disk.`)
     }
   }
-  if (folder) {
+  if (folder && told === undefined) {
     const asked = said(messages[lastUserIdx])
     for (const f of requestedFiles(asked)) {
       const known = [...writtenFiles].some((w) => path.basename(w).toLowerCase() === path.basename(f).toLowerCase())

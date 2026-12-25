@@ -5,7 +5,7 @@ const DO = {
   git_ops: {
     repo_create: 'Create a repository on GitHub?', init: 'Start a repository in this folder?', status: 'Check the repository for changes?', diff: 'Show what changed in the repository?',
     log: 'Read the history of the repository?', branch: 'Create or list branches?', checkout: 'Switch to another version of the files?', stash: 'Set the current changes aside?', stash_pop: 'Bring back the changes that were set aside?', revert: 'Take back a commit or a file?',
-    clone: 'Download this repository?', stage: 'Mark the changes for the next commit?', commit: 'Commit the changes?', pull: 'Fetch the newest version into this folder?', push: 'Push the commits to the server?',
+    clone: 'Download this repository?', stage: 'Mark the changes for the next commit?', commit: 'Commit the changes?', merge: 'Merge another branch into this one?', fetch: 'Look up what is new on the server?', pull: 'Fetch the newest version into this folder?', push: 'Push the commits to the server?',
     pr_create: 'Open this pull request?', issue_create: 'Open this issue?',
   },
   doc_analytics: { sql_query: 'Run this query on the data?', extract_doc: 'Read this document?', convert_doc: 'Convert this document?', build_spreadsheet: 'Create this spreadsheet?', build_slides: 'Create these slides?' },

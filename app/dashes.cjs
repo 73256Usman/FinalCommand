@@ -6,6 +6,9 @@ const { StringDecoder } = require('node:string_decoder')
 const DASH = /[ \t]*(?:[—―]+|(?<=[ \t])–(?=[ \t]|$))[ \t]*/
 const WANTED = /\b(?:em|en|long)[ -]?dash/i
 const AGAINST = /\b(?:no|not|dont|don'?t|don’t|without|avoid|stop|never|remove|skip|drop|less|fewer|quit|hate|dislike)\b/i
+// "No em dashes or en dashes anywhere": then the one in "1–2" goes as well. "Use en dashes, not hyphens" wants them.
+const NONE = /\b(?:no|not|dont|don['’]?t|without|avoid|stop|never|remove|skip|drop|quit)\b[^.!?\n]{0,60}\b(?:en|long|any|use)[ -]?dash/i
+const ANY = /[ \t]*[—―–]+[ \t]*/
 const AHEAD = 12, LINE = 40
 
 const plain = (m) => typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map((p) => p?.text || '').join('\n') : ''
@@ -29,7 +32,12 @@ function range(said, next) {
 }
 
 // What stands in place of one dash. "line" is the line up to it, "next" the text behind it.
-function instead(line, dash, next) {
+function instead(line, dash, next, none) {
+  if (none) {
+    // "It was –5 degrees" keeps its minus.
+    if (/^\s*–$/.test(dash) && (!/\s/.test(dash) || /^[\d$€£.]/.test(next))) return dash.replace('–', '-')
+    return instead(line, dash, next).replace(/–/g, '-')
+  }
   const said = line.trimEnd()
   if (/\|$/.test(said) && /^\||^$/.test(next)) return ' - '
   if (!said) return '- '
@@ -57,7 +65,7 @@ function instead(line, dash, next) {
   return ', '
 }
 
-function cleaner(source = '') {
+function cleaner(source = '', none = false) {
   let held = '', line = '', code = false
   const seen = typeof source === 'function' ? source : () => source
   const pass = (s) => {
@@ -71,7 +79,9 @@ function cleaner(source = '') {
   }
   const stays = (dash, next) => {
     if (code || /^\s*(?:```|~~~)/.test(line)) return true
-    if ((line.match(/`/g) || []).length % 2 || (line.match(/"/g) || []).length % 2) return true
+    if ((line.match(/`/g) || []).length % 2) return true
+    if (none) return false
+    if ((line.match(/"/g) || []).length % 2) return true
     if (line.lastIndexOf('“') > line.lastIndexOf('”')) return true
     const near = /(\p{L})\P{L}*$/u.exec(line.slice(-24))?.[1], far = /^\P{L}{0,8}(\p{L})/u.exec(next)?.[1]
     if ([near, far].some((x) => x && !/\p{Script=Latin}/u.test(x))) return true
@@ -84,7 +94,7 @@ function cleaner(source = '') {
   const run = (all) => {
     let out = ''
     for (;;) {
-      const at = DASH.exec(held)
+      const at = (none ? ANY : DASH).exec(held)
       if (!at) {
         // Spaces at the end may belong to a dash that comes with the next piece.
         const to = all ? held.length : held.search(/[ \t]*$/)
@@ -100,7 +110,7 @@ function cleaner(source = '') {
       }
       out += pass(held.slice(0, at.index))
       const here = next.split('\n')[0]
-      out += pass(stays(at[0], next) ? at[0] : next ? instead(line, at[0], here).replace(/\s+$/, (s) => (here ? s : '')) : '')
+      out += pass(stays(at[0], next) ? at[0] : next ? instead(line, at[0], here, none).replace(/\s+$/, (s) => (here ? s : '')) : '')
       held = next
     }
   }
@@ -113,14 +123,15 @@ function sources(messages) {
   let all
   return () => (all ??= flat((messages || []).filter((m) => m?.role === 'user' || m?.role === 'tool').map(plain).join('\n')))
 }
+const request = (messages) => plain((messages || []).findLast((m) => m?.role === 'user' && !/^\s*</.test(plain(m))))
 const wanted = (messages) => {
-  const ask = plain((messages || []).findLast((m) => m?.role === 'user'))
+  const ask = request(messages)
   return WANTED.test(ask) && !AGAINST.test(ask)
 }
 
 async function* guard(stream, messages) {
   if (wanted(messages)) return yield* stream
-  const c = cleaner(sources(messages)), dec = new StringDecoder('utf8')
+  const c = cleaner(sources(messages), NONE.test(request(messages))), dec = new StringDecoder('utf8')
   let wait = '', like
   const packet = (content) => 'data: ' + JSON.stringify({ ...(like || {}), choices: [{ index: 0, delta: { content }, finish_reason: null }] }) + '\n\n'
   const line = function* (raw) {

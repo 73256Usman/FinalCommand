@@ -17,6 +17,7 @@ const PAGES = {
   '/same': `<title>Same</title>` + ['Oak', 'Elm', 'Fir'].map((n) => `<div><h3>${n} desk</h3><button onclick="document.title='${n} added'">Add</button></div>`).join(''),
   '/ask': `<title>Ask</title><script>alert('Welcome')</script><p id=o>Nothing yet</p><button onclick="o.textContent=confirm('Delete this draft?')?'Deleted':'Kept'">Delete</button><button onclick="o.textContent='Name '+prompt('New name?')">Rename</button><button onclick="o.textContent=confirm('Pay now 20 euros?')?'Paid':'Not paid'">Go</button>`,
   '/two': `<title>Two</title>` + ['Oak', 'Elm', 'Fir'].map((n) => `<form method=post action=/two><b>${n} desk</b> <input type=hidden name=n value=${n}><input type=number name=q value=1 aria-label=Amount><button>Add</button></form>`).join(''),
+  '/claim': `<title>Claim</title><label>Peril <select id=p><option>Collision</option><option>Hail Damage</option></select></label><label>Receipt <input type=file id=f onchange="o.textContent='Picked '+f.files.length"></label><button onclick="f.files[0]?.text().then((s)=>{o.textContent='FILE='+f.files[0].name+'|'+f.files[0].type+'|'+s+'|'+p.value})">Hand in</button><p id=o>Draft</p>`,
   '/survey': `<title>Survey</title><form method=post action=/post><fieldset><legend>Size?</legend><label><input type=radio name=size value=s> Small</label><label><input type=radio name=size value=l> Large</label></fieldset><label>Town <input name=full></label><label>Color <select name=mail><option value="">Pick</option><option>Red</option><option>Blue</option></select></label><label><input type=checkbox name=news checked> Send news</label><button>Hand in</button></form>`,
   '/tabs': `<title>Tabs</title><div role=tablist><button role=tab id=t1 aria-selected=true>One</button><button role=tab id=t2>Two</button></div><div role=tabpanel aria-labelledby=t1>First text</div><div role=tabpanel aria-labelledby=t2 hidden>Second <b>secret</b> text</div>`,
   '/late': `<title>Late</title><div id=a>Loading</div><script>setTimeout(()=>{a.innerHTML='<button onclick="b.textContent=\\'Saved it\\'">Save</button><p id=b></p>'},900)</script>`,
@@ -117,6 +118,23 @@ app.whenReady().then(async () => {
     for (const [s, to] of [['192.168.1.1', 'http://192.168.1.1/'], ['10.0.0.5:8080/admin', 'http://10.0.0.5:8080/admin'], ['nas:5000', 'http://nas:5000/']]) { assert.equal(typed(s).href, to); assert.equal(address(s).href, to) }
     for (const s of ['python:3', 'error:404']) assert.match(typed(s).href, /duckduckgo/, s)
     for (const bad of ['file:///c:/x', 'javascript:alert(1)', 'https://me:pw@x.com', '']) assert.throws(() => address(bad), Error, bad)
+  })
+  await check('A file goes into a field for files, and a list says what to give it', async () => {
+    fs.writeFileSync(path.join(project, 'receipt.txt'), 'Quote 11,400'); fs.writeFileSync(path.join(dir, 'private.txt'), 'x')
+    let page = await go('/claim')
+    // The first page of a busy PC can come a moment later.
+    if (!/Receipt/.test(page)) page = await act({ action: 'read' })
+    const field = ref(page, 'Receipt'), list = ref(page, 'Peril'), wish = { want: 'Attach receipt.txt and choose Hail Damage' }
+    await assert.rejects(act({ action: 'choose', ref: list }), /text set to one of these: Collision \| Hail Damage/)
+    await assert.rejects(act({ action: 'choose', ref: list, text: 'Flood' }), /no such choice/)
+    await act({ action: 'choose', ref: list, text: 'Hail Damage' })
+    await assert.rejects(act({ action: 'click', ref: field }), /takes a file/)
+    for (const text of ['gone.txt', '.', '\\\\server\\a.txt', 'https://x.test/a.txt']) await assert.rejects(act({ action: 'type', ref: field, text }), /Nothing was attached/, text)
+    assert.match(await act({ action: 'type', ref: field, text: 'receipt.txt' }, wish), /Attached receipt\.txt[\s\S]*Picked 1/); assert.deepEqual(asks, [])
+    assert.match(await act({ action: 'click', ref: ref(page, 'Hand in') }), /FILE=receipt\.txt\|text\/plain\|Quote 11,400\|Hail Damage/)
+    // A page may ask for any file. Only one that the request names goes without a question, and in Ask none does.
+    answer = false
+    for (const [text, more] of [['../private.txt', wish], ['receipt.txt', { want: 'Fill in the form' }], ['receipt.txt', { ...wish, full: false }]]) { asks = []; await assert.rejects(act({ action: 'type', ref: field, text }, more), /Cancelled/); assert.equal(asks.length, 1) }
   })
   await check('A file of the project opens like any page, a missing one is reported', async () => {
     const { Apps } = require(path.join(process.env.FC_APP || path.join(__dirname, '..', 'app'), 'live-app.cjs')), apps = new Apps({ first: 36000 + ((process.pid >> 2) % 60) * 150 })

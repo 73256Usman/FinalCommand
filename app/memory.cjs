@@ -33,14 +33,22 @@ function changed(s, [, what, from, to]) {
 const ONE = /\b(?:default|preferred|favou?rite|standard|usual|main|current|primary)\b|\b(?:name|address|number|currency|language|city|job|employer|e-?mail|time ?zone|birthday|age|phone|title|role|format|fonts?|colou?rs?|theme|units?|tone)$/i
 const subject = (l) => { const m = /^((?:my|our) .+?) (?:is|are) (?!also\b)/i.exec(l)?.[1].toLowerCase(); return m && ONE.test(m) && !/['’]s\b/.test(m) && !/\b(?:at|for|with|and|bei|für|en)\b/i.test(l.slice(m.length)) ? m : '' }
 const pending = new Map()
+// "Read batch_1.txt. Also remember that my default currency is CAD." One sentence of a longer message, and only one that is clearly
+// about the person or names where to keep it. "Remember that it must run on Windows 7" belongs to the job.
+const WITHIN = /^(?:(?:and|also|oh|ok(?:ay)?|please|pls|btw|by the way|one more thing|finally)[,:]?\s+)*(remember (?:for this project|for this chat|across chats|that (?=(?:my|our) (?:[\w'’-]+ ){1,8}(?:is|are) )|my (?:preferred )?name is)[,:]?\s*.+)$/i
+const inside = (text) => require('./about-me.cjs').sentences(text).map((s) => WITHIN.exec(s)?.[1]).find((s) => s && s.length <= 350 && rules.test(s))
 function stage(sid, value) {
   if (typeof sid !== 'string' || typeof value !== 'string' || !sid) return
   const t = value.trim()
   // "Remember that story about the dragon? Continue it" is a question about this chat.
   if (t.length <= 350 && !t.includes('?') && (rules.test(t) || (LASTS.test(t) && CHANGE.test(t) && !/\b(?:not|never)\b|n['’]t\b/i.test(t)))) {
     if (pending.size >= 32) pending.delete(pending.keys().next().value)
-    pending.set(sid, t)
-  } else pending.delete(sid)
+    pending.set(sid, { text: t, order: t })
+  } else {
+    pending.delete(sid)
+    const order = /\bremember\b/i.test(t) && inside(t)
+    if (order) pending.set(sid, { text: t, order })
+  }
 }
 function state(home, sid) {
   const proj = lookup(home, sid),
@@ -105,8 +113,8 @@ function before(home, sid, messages) {
             ?.filter((p) => p.type === 'text')
             .map((p) => p.text)
             .join('\n')
-    const match = draft.match(rules), change = !match && CHANGE.exec(draft)
-    if (change && input?.trim() === draft && messages.at(-1)?.role === 'user') {
+    const match = draft.order.match(rules), change = !match && CHANGE.exec(draft.order)
+    if (change && input?.trim() === draft.text && messages.at(-1)?.role === 'user') {
       pending.delete(sid)
       const now = s.enabled && changed(s, change)
       if (now)
@@ -118,7 +126,7 @@ function before(home, sid, messages) {
           s = state(home, sid)
         }
     }
-    if (match && input?.trim() === draft && messages.at(-1)?.role === 'user') {
+    if (match && input?.trim() === draft.text && messages.at(-1)?.role === 'user') {
       pending.delete(sid)
       const target =
         match[1].toLowerCase() === 'for this project'

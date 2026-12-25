@@ -83,7 +83,7 @@ function register(ctx, defineTool) {
         type: 'string',
         required: true,
         enum: ['open', 'read', 'find', 'click', 'type', 'choose', 'press', 'scroll', 'wait', 'back', 'forward', 'reload', 'tabs', 'switch', 'close', 'screenshot', 'pdf', 'size', 'errors', 'check'],
-        description: 'open (url), read (part for long pages), find (text), click (ref), type (ref, text, enter), choose (ref, text), or type with fields to fill in a whole form in one step, press (key), scroll (to: down, up, top, bottom), wait (text or a new page), switch or close (tab), screenshot or pdf (file), size (to: phone, tablet, desktop), errors, check (tries out a page under development: errors, dead buttons, phone width).',
+        description: 'open (url), read (part for long pages), find (text), click (ref), type (ref, text, enter; for a file field text is the path of the file), choose (ref, text), or type with fields to fill in a whole form in one step, press (key), scroll (to: down, up, top, bottom), wait (text or a new page), switch or close (tab), screenshot or pdf (file), size (to: phone, tablet, desktop), errors, check (tries out a page under development: errors, dead buttons, phone width).',
       },
       url: string('Address for open, or the path of a file such as page.html.', false),
       ref: { type: 'number', description: 'Number of the part to click, type into or choose from.' },
@@ -617,16 +617,16 @@ function register(ctx, defineTool) {
     defineTool({
       name: 'git_ops',
       description:
-        'Full Git & GitHub CLI workflow using bundled portable git + gh: auth_status (signed-in username/profile), repo_list (public & private repos), repo_view, repo_create, init, status, diff, log, branch, checkout, stash, clone, stage, commit, revert, pull, push, pr_list, pr_view, pr_create, issue_list, issue_create.',
+        'Full Git & GitHub CLI workflow using bundled portable git + gh: auth_status (signed-in username/profile), repo_list (public & private repos), repo_view, repo_create, init, status, diff, log, branch, checkout, stash, clone, stage, commit, merge, revert, fetch, pull, push, pr_list, pr_view, pr_create, issue_list, issue_create.',
       parameters: {
-        action: string('One of: auth_status, repo_list, repo_view, repo_create, init, status, diff, log, branch, checkout, stash, clone, stage, commit, revert, pull, push, pr_list, pr_view, pr_create, issue_list, issue_create. commit takes what was staged before, otherwise all changes.'),
+        action: string('One of: auth_status, repo_list, repo_view, repo_create, init, status, diff, log, branch, checkout, stash, clone, stage, commit, merge, revert, fetch, pull, push, pr_list, pr_view, pr_create, issue_list, issue_create. merge brings the branch ref into the one that is open. commit takes what was staged before, otherwise all changes.'),
         owner: string('GitHub username or org (optional for repo_list; defaults to your authenticated account).', false),
         repo: string('GitHub owner/name or HTTPS URL (for clone or repo_view).', false),
         dest: string('Destination folder name (for clone).', false),
         name: string('Branch name (for branch/checkout) or new repo name (for repo_create).', false),
-        ref: string('Git ref/commit/branch (for diff/checkout), or the commit to take back (for revert).', false),
+        ref: string('Git ref/commit/branch (for diff/checkout), the branch to bring in (for merge), or the commit to take back (for revert).', false),
         file: string('Only this file (for diff/checkout/stage/commit).', false),
-        op: string('For stash: push (set aside), pop (bring back) or list.', false),
+        op: string('For stash: push (set aside), pop (bring back) or list. For merge: abort (give up an open merge).', false),
         message: string('Commit message (for commit).', false),
         title: string('Pull request title (for pr_create).', false),
         body: string('Pull request body (for pr_create).', false),
@@ -847,6 +847,8 @@ const intent = (text) => {
                     )
                   ? 'project_lookup'
                   : ''
+  // A recording beside other files, or one to "listen to": the tool is offered and the model decides.
+  const recording = /\.(?:wav|m4a|mp3|flac|ogg|webm|mp4)\b/.test(s) && explicit && (/\b(?:listen|hear|transcri\w*|sa(?:y|ys|id)|spoken|speech|words|minutes)\b/.test(s) || !/\b(?:delete|remove|rename|move|copy|play|convert|compress|trim|cut)\b/.test(s))
   const extension = pro.parse(text)
   const select =
     market && !market.compound
@@ -886,6 +888,7 @@ const intent = (text) => {
     extension,
     crossFiles,
     fileTool,
+    recording,
     multiple,
     email,
     control,
@@ -990,6 +993,7 @@ function route(body, turn, text, calls) {
     body.tools = body.tools.filter((t) => {
       const n = t.function?.name || ''
       if (n && n === helper) return true
+      if (n === 'transcribe_audio' && i.recording) return true
       if (!n || legacyRetired.has(n)) return false
       // Only a window can show pages.
       if (n === 'web_browser' || n === 'run_app') return !!turn.canBrowse

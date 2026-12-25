@@ -58,15 +58,18 @@ function book(file) {
 }
 // A request that wants totals, and a workbook that adds up nothing.
 const TOTALS = /\b(?:(?:sub|grand )?totals?|sums?|add(?:s|ed)? (?:it|them|everything|all)?\s*up)\b/i, ADDED = /\b(?:(?:sub)?totals?|sums?|overall|altogether|combined|all together|balance)\b/i
+const FORMULAS = /\b(?:live|real|working|with|using)\b[^.;\n]{0,40}\bformulas\b/i
 function unsummed(file, about, made) {
   // A new file that the request did not name: every sheet with columns of numbers and no total at all.
   if (!about && made?.fresh) {
     const { lacking, letter } = require('./sheet-sums.cjs'), found = grids(file).map(({ name, rows }) => ({ name, more: lacking(rows, require('./wish.cjs').totals(made.asked)) })).filter((x) => x.more)
     return found.length ? `has no totals, although the request asks for them. Add ${found.slice(0, 4).map(({ name, more }) => `in row ${more.row}${found.length > 1 ? ` on the sheet "${name}"` : ''}: ${letter(more.label)}${more.row} Total, ${more.cols.slice(0, 8).map((c) => `${letter(c)}${more.row} =SUM(${letter(c)}${more.row - more.count}:${letter(c)}${more.row - 1})`).join(', ')}`).join('; ')}` : ''
   }
-  if (!TOTALS.test(about) || /\b(?:no|without|not) (?:any )?(?:totals?|sums?)\b/i.test(about)) return ''
+  const live = FORMULAS.test(about) && !/\b(?:no|without|not) (?:\w+ ){0,2}formulas?\b/i.test(about)
+  if (!live && (!TOTALS.test(about) || /\b(?:no|without|not) (?:any )?(?:totals?|sums?)\b/i.test(about))) return ''
   const has = book(file)
   if (!has || has.formulas) return ''
+  if (live) return 'holds no formula, although the request asks for formulas. A formula reads only cells of a workbook, never a database, .parquet or .csv file. So write the file once more with one script: first the source rows on sheets of their own, such as Data, then the results as formulas over them, such as =SUM(Data!C2:C121) or =SUMIF(Data!D2:D121,0,Data!C2:C121)'
   const sheets = require('./coverage.cjs').xlsx(file), rows = sheets.flat()
   if (rows.some((r) => r.some((c) => ADDED.test(String(c)))) || rows.filter((r) => r.filter((c) => /^-?\d[\d.,]*$/.test(String(c).trim())).length).length < 2) return ''
   return 'has no totals, although the request asks for them. Add them as formulas such as =SUM(B2:B4), with a label'

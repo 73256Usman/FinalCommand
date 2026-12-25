@@ -324,4 +324,4 @@ function meant(base, folder, said) {
   }
   return found.size === 1 ? [...found][0] : folder
 }
-module.exports = { Apps, detect, site, meant }
+module.exports = { TYPES, Apps, detect, site, meant }

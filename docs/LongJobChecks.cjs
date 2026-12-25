@@ -151,6 +151,26 @@ for i in range(10):
     const mine = await step('mine', [{ role: 'system', content: 's' }, { role: 'user', content: 'Calculate 17.5 % of 2,340 and add 12' }], 'Here it is:\n\n```python\nprint(2340 * 17.5 / 100 + 12)  # the result that the request asks for\n```\n\nThe result is 421.5.')
     assert.ok(/"name":"run_python"/.test(mine.heard) && /2340 \* 17\.5/.test(mine.heard), 'its own calculation in a chat that holds nothing from outside still runs at once: ' + mine.heard.slice(-300))
     pass('the app starts no script that an answer only shows, and still runs its own calculation')
+    // Issue 106: a no to the last step does not throw away what the steps before it found.
+    const no = async (sid, ask, found) => {
+      const calls = [['read', '{"file_path":"plans.csv"}', found], ['write', '{"file_path":"draft.md","content":"x"}', 'Error: the user rejected tool write']]
+      const messages = [{ role: 'system', content: 's' }, { role: 'user', content: ask }, ...calls.flatMap(([name, args, said], i) => [{ role: 'assistant', content: '', tool_calls: [{ id: sid + i, type: 'function', function: { name, arguments: args } }] }, { role: 'tool', tool_call_id: sid + i, content: said }])]
+      const before = sentOn.length
+      bridge.turns.set(sid, require('../app/tool-safety.cjs').turn())
+      prose = 'The monthly total is $99,640.'; mode = 'work'
+      const r = await fetch(`http://127.0.0.1:${bridge.port}/v1/chat/completions`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': sid }, body: JSON.stringify({ model: 'local', stream: true, tools, messages }) })
+      const heard = [...(await r.text()).matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta?.content || '').join('')
+      prose = ''; mode = 'chat'
+      return { heard, asked: sentOn.slice(before) }
+    }
+    const kept106 = await no('deny1', 'Compute the monthly total in plans.csv and try saving draft.md. If I decline, just give me the total.', '<content>\n1: a,99640\n</content>')
+    assert.match(kept106.heard, /^You declined that step, so it was not done\.\s+The monthly total is \$99,640\.$/)
+    assert.ok(kept106.asked.length === 1 && !kept106.asked[0].tools?.length && /Do not try it again/.test(JSON.stringify(kept106.asked[0].messages)), 'one last answer without any tool')
+    for (const [sid, ask, found] of [['deny2', 'Write draft.md with one line', '<content>\n1: a\n</content>'], ['deny3', 'Compute the total in plans.csv and save draft.md', 'Error: cannot read "plans.csv": not found']]) {
+      const plain = await no(sid, ask, found)
+      assert.equal(plain.heard, 'You declined that action. I stopped without retrying it.'); assert.equal(plain.asked.length, 0)
+    }
+    pass('after a no the answer still holds what was found before, and nothing is tried again')
 
     const typed = (q) => [{ role: 'system', content: 's' }, { role: 'user', content: [{ type: 'text', text: q }] }]
     const bank = 'In which month did I spend the most?\n' + Array.from({ length: 400 }, (_, i) => `2026-0${1 + (i % 9)}-1${i % 10},${1000 + i * 7}.${10 + (i % 90)}`).join('\n')

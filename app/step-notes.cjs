@@ -41,6 +41,8 @@ const LABEL = new RegExp(String.raw`\b(?:event[ _]?(?:ids?|codes?)\W{0,3}\d{1,5}
 const EVENT = /\bevent(?:[ _]?(?:ids?|codes?)\W{0,3}| )\d{4}\b/i, KNOWN = new RegExp(String.raw`(?<![$€£]\s?)\b(?:4[67]\d\d|1102|7045|410[34]|51(?:40|45|56))\b` + NAME, 'g')
 // Numbers that say something: with decimals, or with three digits and more. Years and round sizes do not count.
 function claims(value) {
+  // A Sigma rule is made of event ids and thresholds. Nothing in it was calculated.
+  if (/^logsource:/m.test(value) && /^\s*(?:detection|condition):/m.test(value)) return []
   const shown = plain(value.replace(/<(style|script)\b[\s\S]*?<\/\1>|<[^>]+>|https?:\/\/\S+|#[0-9a-f]{3,8}\b/gi, ' '))
   const out = []
   for (const m of (EVENT.test(shown) ? shown.replace(KNOWN, ' ') : shown).replace(LABEL, ' ').matchAll(/(?<![\w.:/#-])\d+(?:\.\d+)?(?:\s?(%|k\b|thousand|m\b|million|mn\b))?(?![\w:/]|\.\d|-\d)/gi)) {
@@ -176,6 +178,13 @@ function typedNumbers(file, turn, code = null) {
 }
 // The text of every value in a script. Calls and names of variables are no statements.
 const literals = (code) => [...code.matchAll(/"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g)].map((m) => m[0]).join('\n')
+// What the model typed into the cells of a new workbook or onto its slides. A formula is worked out by the workbook.
+function typedInto(f, input) {
+  if (f?.name !== 'doc_analytics' || !/^build_/.test(require('./pro-workbench.cjs').meant(input))) return
+  const out = [], walk = (v) => { if (typeof v === 'string' && /^\s*[[{]/.test(v)) { try { return walk(JSON.parse(v)) } catch {} } if (v && typeof v === 'object') Object.values(v).forEach(walk); else if (v !== undefined && !/^\s*=/.test(String(v))) out.push(String(v)) }
+  walk([input.sheets, input.slides, input.headers, input.rows])
+  return out.join('\n')
+}
 // The files that a step made or changed, from its own report.
 const SOURCE = /\.(?:py|js|cjs|mjs|ts|tsx|jsx|html?|css|bat|ps1|sh)$/i
 function results(name, input, said, folder) {
@@ -269,6 +278,7 @@ function annotate(messages, turn, folder) {
   const looseAt = turn ? (turn.looseAt ??= new Map()) : new Map()
   const doubt = (file, list) => { const key = base(String(file)), had = looseAt.get(key) || new Set(); looseAt.set(key, had); for (const x of list) loose.add(Number(x)), had.add(Number(x)) }
   let material = false, lastCode = ''
+  const turned = new Map()
   if (turn) require('./as-asked.cjs').begin(turn.at)
   const loose = turn ? (turn.loose ??= new Set()) : new Set(), scripted = turn ? (turn.scripted ??= new Map()) : new Map()
   const whole = () => require('./long-check.cjs').original(ask)
@@ -302,16 +312,17 @@ function annotate(messages, turn, folder) {
     const input = f ? parse(f.arguments) : {}
     const bad = FAILED.test(said)
     let note = ''
-    if (f?.name === 'write' || f?.name === 'edit') {
-      const file = String(input.file_path || '')
-      if (!bad && data && DATA.test(file)) {
+    const cells = typedInto(f, input)
+    if (f?.name === 'write' || f?.name === 'edit' || cells !== undefined) {
+      const file = cells === undefined ? String(input.file_path || '') : require('./pro-workbench.cjs').output(input) || 'the new file'
+      if (!bad && data && (DATA.test(file) || cells !== undefined)) {
         // In an edit only what is new counts. The rest stood there before.
         const stood = new Set(claims(String(input.old_string ?? '')).map(([s]) => s))
-        const guess = claims(String(input.content ?? input.new_string ?? '')).filter(([s, n, d, u]) => !stood.has(s) && !known(n, d, seen, u)).map(([s]) => s)
+        const guess = claims(String(cells ?? input.content ?? input.new_string ?? '')).filter(([s, n, d, u]) => !stood.has(s) && !known(n, d, seen, u)).map(([s]) => s)
         const odd = [...new Set(guess)]
         doubt(file, odd)
         // Real sources were read, and still the values of an asked file come from nowhere: that is no example.
-        if (odd.length >= 3 && material && /\.(?:json|csv|tsv)$/i.test(file) && goals.some((g) => base(g) === base(file)) && !free(file))
+        if (odd.length >= 3 && material && (cells !== undefined || /\.(?:json|csv|tsv)$/i.test(file)) && goals.some((g) => base(g) === base(file)) && !free(file))
           note += `\nMade up: ${few(odd, 8)} in ${base(file)} stand in nothing that was read, and no script has calculated them. A file with made up numbers is worse than an open one. Write it again now with run_python: read the source, calculate every value there and print how many entries each one rests on. If the last script found too little, repair its search. Do this before any other task, and use this file for nothing until then.`
         else if (odd.length)
           note += `\nNot proven: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ` and ${odd.length - 8} more` : ''} in ${base(file)} stand in no file, message or result so far. If ${odd.length > 1 ? 'they come' : 'it comes'} from your own calculation, do that calculation now with run_python on ${attached(messages)} and correct the file. If ${odd.length > 1 ? 'they are' : 'it is'} only an example or a setting, go on.`
@@ -337,6 +348,12 @@ function annotate(messages, turn, folder) {
             note += `\nInvented? ${few(names, 10)} in ${base(file)} stand in no message, file or result so far. ${LOOK} Get them from the source now, best with run_python over all of it so that nothing is cut, and write the file again. Only if they are your own wording and not facts, go on.`
         }
       }
+      // The report of a new workbook repeats what was typed into it. Only what its formulas give is new.
+      if (cells !== undefined && !bad) {
+        const got = new Set(), own = new Set()
+        collect(got, bare(said)), collect(own, cells)
+        for (const n of got) if (!own.has(n)) seen.add(n)
+      }
     } else if (!bad) {
       // What a script prints only because it was typed into the script is not a result.
       const code = /^(?:run_python|pwsh|bash)$/.test(f?.name) ? String(input.code ?? input.command ?? '') : ''
@@ -356,7 +373,7 @@ function annotate(messages, turn, folder) {
       // A made up number stays made up when a script reads it back, also when a real source is read beside it.
       const back = new Set(ran ? [...looseAt].filter(([name]) => readsBack(ran, name)).flatMap(([, list]) => [...list]) : own ? loose : [])
       for (const n of got) if (!(inCode.has(n) && !seen.has(n)) && !back.has(n)) seen.add(n)
-      if (!own && /^(?:read|read_document|read_image|grep|doc_analytics|inspect_table)$/.test(f?.name) && /\.(?!py|c?js|mjs|ts|html?|css)\w{2,5}\b/i.test(String(input.file_path || input.path || ''))) material = true
+      if (!own && /^(?:read|read_document|read_image|grep|doc_analytics|inspect_table)$/.test(f?.name) && /\.(?!py|c?js|mjs|ts|html?|css)\w{2,7}\b/i.test(String(input.file_path || input.path || ''))) material = true
       if (!learned.has(m)) {
         learned.add(m)
         const names = new Set()
@@ -391,6 +408,11 @@ function annotate(messages, turn, folder) {
       }
       data = true
     }
+    // The Word file was made from a text that is corrected afterwards. Nobody sees that it still holds the old one.
+    if (!bad && f?.name === 'doc_analytics' && /"converted":/.test(said) && input.file) turned.set(base(String(input.file)), base(String(parse(said)?.converted || input.outputPath || '')))
+    const older = !bad && /^(?:write|edit)$/.test(f?.name) && turned.get(base(String(input.file_path || '')))
+    if (older)
+      note += `\n${older} was made from ${base(String(input.file_path))} before this change, so it still holds the old text. Once the text is right, convert it again with doc_analytics convert_doc.`
     // Said before the script is repaired, not only once its result is saved.
     if (f?.name === 'run_python') {
       runs.push(said)
@@ -460,6 +482,15 @@ function annotate(messages, turn, folder) {
       }
     }
     const letters = bad && /^(?:read|edit|write)$/.test(f?.name) && /: (?:binary file|invalid UTF-8 text)/.test(said) && lettering(path.resolve(folder || '.', String(input.file_path || '')), /invalid UTF-8/.test(said))
+    const kindOf = bad && f?.name === 'read' && /: binary file/.test(said) && path.extname(String(input.file_path || '')).toLowerCase()
+    if (/^\.(?:pcap|pcapng|cap)$/.test(kindOf)) note += `\n${base(input.file_path)} is saved network traffic. Nothing of it is known yet. Look into it with sec_lab, action "pcap_investigate" and this file, before you say anything about it.`
+    else if (/^\.(?:wav|mp3|m4a|flac|ogg|webm|mp4)$/.test(kindOf)) note += `\n${base(input.file_path)} is a recording. transcribe_audio writes down what is said in it. A script that reads its bytes finds no words.`
+    // The app brings these programs along, only not under a name that a script or PowerShell knows.
+    const started = /FileNotFoundError: \[WinError 2\]/.test(said) && /\b(?:run|Popen|call|check_call|check_output)\(\s*\[?\s*[rf]?["']([\w-]+)(?:\.exe)?["' ]/.exec(String(input.code || ''))?.[1]
+    const lacks = (started || /No module named '(yara)'|(?:The term |^)'?([\w-]+?)(?:\.exe)?'? (?:: The term .{1,60} )?is not recognized as/im.exec(said)?.slice(1).find(Boolean))?.toLowerCase().replace(/^yara$/, 'yara64')
+    if (/^(?:run_python|pwsh|bash)$/.test(f?.name) && lacks && Object.hasOwn(require('./sec-tools.cjs').TOOL_MANIFEST, lacks))
+      note += `\nThis app brings ${lacks} along. Run it with sec_cli: action "run", tool "${lacks}", args such as ${JSON.stringify(require('./sec-tools.cjs').TOOL_MANIFEST[lacks].example)}. So do not say that it is not installed.`
+    if (!bad && f?.name === 'write' && /\.yara?$/i.test(String(input.file_path || ''))) note += `\nOnly YARA itself shows whether this rule works. Try it with sec_cli: action "run", tool "yara64", args ${JSON.stringify([String(input.file_path), 'the file to look at'])}, once for each file. A search in a script of your own proves nothing about the rule.`
     if (letters) note += `\n${base(input.file_path)} is text ${letters.said}, which this tool does not read. Use run_python: from read_any import text; text(path). grep finds its lines too.${f.name === 'read' ? '' : ` Write it back with encoding="${letters.code}".`}`
     else if (bad && /^(?:read|edit|write)$/.test(f?.name) && /: binary file/.test(said)) {
       const kind = path.extname(String(input.file_path || '')).toLowerCase()

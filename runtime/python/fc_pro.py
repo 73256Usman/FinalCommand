@@ -294,7 +294,8 @@ def action_arxiv_search(req: dict) -> dict:
     first = jobs["OpenAlex"]
     wait([first], timeout=11)
     good = first.done() and not first.exception() and first.result()
-    wait([jobs["arXiv"]], timeout=1.5 if good else 11)
+    # The person or the model asked for arXiv, so a slow answer from there is worth a few seconds.
+    wait([jobs["arXiv"]], timeout=6 if good else 11)
     papers, seen, failed = [], set(), []
     for name, job in jobs.items():
         if not job.done() or job.exception():
