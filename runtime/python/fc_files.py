@@ -301,11 +301,30 @@ def _amounts(module):
     book.save = save
 
 
+def _leftovers(module):
+    """A save that fails halfway still holds its temporary file. openpyxl cannot delete that at the end, and its complaint
+    with a new file name each time would stand below the error that counts."""
+    import atexit
+
+    def quiet():
+        for path in module.ALL_TEMP_FILES:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+    atexit.unregister(module._openpyxl_shutdown)
+    atexit.register(quiet)
+
+
+ADDED = {"fpdf.fpdf": _letters, "subprocess": lambda module: _commands(), "openpyxl.workbook.workbook": _amounts, "openpyxl.worksheet._writer": _leftovers}
+
+
 class _After:
     """Runs a small addition right after a module was loaded for the first time."""
 
     def find_spec(self, name, path=None, target=None):
-        if name not in ("fpdf.fpdf", "subprocess", "openpyxl.workbook.workbook"):
+        if name not in ADDED:
             return None
         for finder in sys.meta_path:
             if finder is self or not hasattr(finder, "find_spec"):
@@ -317,7 +336,7 @@ class _After:
                 def run(module):
                     load(module)
                     try:
-                        _letters(module) if name == "fpdf.fpdf" else _amounts(module) if name.startswith("openpyxl") else _commands()
+                        ADDED[name](module)
                     except Exception:
                         pass
 
