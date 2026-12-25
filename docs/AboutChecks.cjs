@@ -73,7 +73,7 @@ async function run() {
   got = await tell('What is the capital of Chile? Do not use markdown fences.', 'style | Do not use markdown fences', 'q')
   check(got.length === 1, 'Said beside work in a second chat, it is one')
   undo(got, file)
-  for (const [i, [s, rule]] of Object.entries([['Summarize the news. From now on, never use emojis.', 'Never use emojis'], ['Why do you keep using tables? Stop using tables.', 'Stop using tables'], ['Never say "delve".', 'Never say "delve"'], ['I use Node.js, never suggest Deno.', 'Never suggest Deno'], ['From now on save every export as report.csv', 'Save every export as report.csv'], ['Always answer in JSON.', 'Always answer in JSON']])) {
+  for (const [i, [s, rule]] of Object.entries([['Summarize the news. From now on, never use emojis.', 'Never use emojis'], ['Why do you keep using tables? Stop using tables.', 'Stop using tables'], ['Never say "delve".', 'Never say "delve"'], ['I use Node.js, never suggest Deno.', 'Never suggest Deno'], ['From now on save every export as report.csv', 'Save every export as report.csv'], ['Always answer in JSON.', 'Always answer in JSON'], ['Fix my cv. Always use British spelling.', 'Always use British spelling']])) {
     got = await tell(s, 'style | ' + rule, 'far' + i)
     check(got.length === 1, 'A rule for every chat still counts at once: ' + s)
     undo(got, file)

@@ -180,7 +180,7 @@ async function learn(text, { ask, session = '', file, slow = false } = {}) {
       const from = near?.[0] ? near[1] : source
       if (reach(from) === 'once') continue
       // An order beside a piece of work counts at once only when it says that it is for every chat.
-      const far = busy && styled(from) && !EVERYWHERE.test(from) && !/\bi\b/i.test(from) ? 'maybe' : reach(from)
+      const far = busy && styled(from) && !EVERYWHERE.test(from) && !/\b(?:i|always)\b/i.test(from) ? 'maybe' : reach(from)
       // "Keep it short" may be meant for one answer. Said in two chats, it is a habit.
       if ((kind === 'style' || !SELF.test(from)) && far === 'maybe' && db.heard(key, session, file) < 2 && !known.some((m) => m.key === key)) continue
     }
