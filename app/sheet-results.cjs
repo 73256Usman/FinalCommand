@@ -80,8 +80,10 @@ function calculate(from, to, signal, time) {
   })
 }
 // Excel only knows its newer functions in a file under their long name. Written without it, they show #NAME? until somebody types them again.
-const NEWER = /(?<![\w.])(?=(?:MAXIFS|MINIFS|IFS|SWITCH|CONCAT|TEXTJOIN|XLOOKUP|XMATCH|STDEV\.[SP]|VAR\.[SP]|PERCENTILE\.(?:INC|EXC)|QUARTILE\.(?:INC|EXC)|RANK\.(?:EQ|AVG)|MODE\.SNGL)\()/g
-const long = (xml) => xml.replace(/(<f\b[^>]*>)([^<]+)/g, (all, tag, x) => tag + x.split(/("[^"]*")/).map((part, i) => (i % 2 ? part : part.replace(NEWER, '_xlfn.'))).join(''))
+// FILTER and SORT are called like functions of its web version there.
+const LISTS = /(?<![\w.])(?=(?:FILTER|SORT)\()/g
+const NEWER = /(?<![\w.])(?=(?:MAXIFS|MINIFS|IFS|SWITCH|CONCAT|TEXTJOIN|XLOOKUP|XMATCH|UNIQUE|SORTBY|SEQUENCE|IFNA|DAYS|STDEV\.[SP]|VAR\.[SP]|PERCENTILE\.(?:INC|EXC)|QUARTILE\.(?:INC|EXC)|RANK\.(?:EQ|AVG)|MODE\.SNGL)\()/g
+const long = (xml) => xml.replace(/(<f\b[^>]*>)([^<]+)/g, (all, tag, x) => tag + x.split(/("[^"]*")/).map((part, i) => (i % 2 ? part : part.replace(NEWER, '_xlfn.').replace(LISTS, '_xlfn._xlws.'))).join(''))
 const seen = new Map()
 // Works out one workbook. Says how many results were put in.
 async function fill(file, signal, { limit = LIMIT, time = 25000 } = {}) {

@@ -109,20 +109,33 @@ function mistyped(rows) {
   }
   return out
 }
+// Every place that a formula reads. ROW(B2) only names a cell, and OFFSET and INDEX go on from theirs, so B9 may hold =SUM(B2:OFFSET(B9,-1,0)).
+const NAMES = /\b(?:ROWS?|COLUMNS?|CELL|ISFORMULA|FORMULATEXT)\((?:[^()]|\([^()]*\))*\)/gi, MOVES = /\b(?:OFFSET|INDEX)\((?:[^()]|\([^()]*\))*\)/gi
+const PLACE = /(?<![\p{L}\d_.$!'\]])(?:('(?:[^']|'')+'|[\p{L}\d_.]+)!)?\$?(?:([A-Z]{1,3})\$?(\d{1,7})(?::\$?([A-Z]{1,3})\$?(\d{1,7}))?|([A-Z]{1,3}):\$?([A-Z]{1,3})|(\d{1,7}):\$?(\d{1,7}))(?![\p{L}\d_.(![])/giu
+const reads = (x) => [...x.replace(/"[^"]*"/g, '""').replace(NAMES, '0').matchAll(PLACE)].map(([said, sheet, a, r, b, s, p, q, from, to]) => {
+  const c = a ? [column(a), column(b || a)] : p ? [column(p), column(q)] : [1, 16384], n = a ? [+r, +(s || r)] : from ? [+from, +to] : [1, 1048576]
+  return { said, sheet: sheet?.replace(/^'|'$/g, '').replaceAll("''", "'"), c1: Math.min(...c), c2: Math.max(...c), r1: Math.min(...n), r2: Math.max(...n) }
+})
+// 'Income', ; and 0,19 as a person types them in some programs. In a file Excel knows only "Income", a comma and 0.19 there.
+const FIXED = /"[^"]*"|\{[^}]*\}|'(?:[^']|'')*'!?/g
+function typo(x) {
+  const point = x.replace(FIXED, '').includes(';') ? '.' : ','
+  return x.replace(new RegExp(FIXED.source + String.raw`|;|(?<=\d),(?=\d)`, 'g'), (m) => (m === ';' ? ',' : m === ',' ? point : m[0] === "'" && !m.endsWith('!') ? `"${m.slice(1, -1).replaceAll("''", "'")}"` : m))
+}
 // "SUM(January!Income)" names a heading. Excel knows only cells and shows #NAME? there.
 function nameless(x) {
-  const bare = String(x).replace(/"[^"]*"/g, '""').replaceAll('$', '').replace(/[\p{L}_][\p{L}\d_.]*\[[^\]]*\]/gu, '').replace(/(?:'[^']*'|[\p{L}\d_.]+)!/gu, '!').replace(/[A-Z]{1,3}:[A-Z]{1,3}(?![\p{L}\d])/giu, '')
+  const bare = String(x).replace(/"[^"]*"/g, '""').replace(/#(?:N\/A|[A-Z]+[!?])/gi, '').replaceAll('$', '').replace(/[\p{L}_][\p{L}\d_.]*\[[^\]]*\]/gu, '').replace(/(?:'[^']*'|[\p{L}\d_.]+)!/gu, '!').replace(/[A-Z]{1,3}:[A-Z]{1,3}(?![\p{L}\d])/giu, '')
   return (bare.match(/(?<![\p{L}\d_.$])[\p{L}_][\p{L}\d_.]*(?![\p{L}\d_.]|\s*\()/gu) || []).find((w) => !/^(?:[A-Z]{1,3}\d+|TRUE|FALSE)$/i.test(w))
 }
 // The same for the sheets of a call, before anything is written.
-function typed(given, want, ask) {
+function typed(given, want, ask, again) {
   const all = settle(given, want, ask).sheets
   for (const s of Array.isArray(all) ? all : []) {
     for (const [r, row] of Array.isArray(s?.rows) ? numbered([s.headers || [], ...s.rows]) : []) for (const [c, { x }] of row) {
       const name = x && nameless(x)
       if (name) return `${letter(c)}${r} on the sheet "${s.name || 'Sheet'}" has the formula =${x}, but "${name}" is no cell, so Excel would show an error. Write the cells: =SUM(B2:B5), or =January!B2 for a cell of another sheet.`
     }
-    const bad = Array.isArray(s?.rows) ? mistyped(numbered([s.headers || [], ...s.rows])) : [], [b] = bad
+    const bad = Array.isArray(s?.rows) && !again ? mistyped(numbered([s.headers || [], ...s.rows])) : [], [b] = bad
     if (b) return `${letter(b.col)}${b.at} holds ${b.said} as the total, but ${letter(b.col)}${b.from} to ${letter(b.col)}${b.to} add up to ${b.sum}${bad.length > 1 ? `, and ${bad.slice(1, 6).map((x) => letter(x.col) + x.at).join(', ')} ${bad.length > 2 ? 'are' : 'is'} wrong as well` : ''}. Write "=SUM(ABOVE)" into every total and a formula into every number that follows from one, such as =B2-B5. If a row is missing, add it.`
   }
   return ''
@@ -162,11 +175,11 @@ function mixed(at, c, from, to) {
   const found = ids.length && ids.length < list.length ? [ids[0], list.find((s) => !NAMED.test(s))] : slow.length && paid.length ? [slow[0], paid[0]] : []
   return found.map((s) => `"${s.slice(0, 50)}"`).join(' and ')
 }
-function fault(at, r, c, x) {
+function fault(at, r, c, x, book) {
   const m = RANGE.exec(x || '')
-  if (!m) return hollow(at, r, c, x)
+  if (!m) return hollow(at, r, c, x, book)
   const [c1, r1, c2, r2] = [column(m[1]), +m[2], column(m[3]), +m[4]], { cell, number, title } = at
-  if (c >= c1 && c <= c2 && r >= r1 && r <= r2) return { what: 'adds up itself', sure: true }
+  if (c >= c1 && c <= c2 && r >= r1 && r <= r2) return { what: 'adds up itself', sure: true, never: true }
   let any = false, single = false, twice = false
   for (let i = r1; i <= Math.min(r2, r1 + 5000); i++) for (let k = c1; k <= Math.min(c2, c1 + 80); k++) if (number(cell(k, i))) (any = true), at.label(i) ? (twice ||= single) : (single = true)
   if (!any) return { what: 'adds up only empty cells', sure: true }
@@ -198,6 +211,21 @@ function refuses(x) {
   }
   return ''
 }
+// A formula without what stands in its brackets.
+const shut = (x) => { for (let y = x.replace(/"[^"]*"/g, ''); ; ) { const z = y.replace(/\([^()]*\)/g, ''); if (z === y) return y; y = z } }
+// "=Transactions!B2:B5" names cells and not what to do with them, and a sheet that is not there has none.
+function nowhere(x, book) {
+  const all = reads(x), [one] = all, gone = book && all.find((o) => o.sheet !== undefined && !/[[:]/.test(o.sheet) && !book.has(o.sheet.toLowerCase()))
+  if (gone) return `names the sheet "${gone.sheet}", which is not there`
+  return one?.said === x.trim() && (one.c1 !== one.c2 || one.r1 !== one.r2) ? `names a whole range and not what to do with it, so an error or a single value shows. A total is =SUM(${one.said})` : ''
+}
+// "=SUM($D$2:D2)" in every row: a running total that stands still. Gives the formula of this row.
+function repeated(at, r, c, x) {
+  const end = /^SUM\(\$([A-Z]{1,3})\$\d+:\$?\1(\d+)\)$/i.exec(x)?.[2]
+  let top = r
+  while (end && at.cell(c, top - 1)?.x === x) top--
+  return top < r ? x.replace(/\d+\)$/, `${+end + r - top})`) : ''
+}
 // "=SUM(B5:C5)" in row 2: the model counted the rows wrongly. Two cells of one other row, and the same cells of this row hold numbers.
 function moved(at, r, c, x) {
   if (!x || /[!"]/.test(x) || r <= at.top || at.label(r)) return ''
@@ -207,12 +235,33 @@ function moved(at, r, c, x) {
   if (refs[0].r === r - 1 && r > at.top + 1 && !at.cell(c, at.top + 1)?.f) return ''
   return refs[0].r === r ? '' : x.replace(/(?<![A-Z\d$])(\$?[A-Z]{1,3})\d{1,5}(?![\d(A-Z])/gi, `$1${r}`)
 }
+// "=SUM(FILTER(F:F,E:E="Income"))" over a table that ends in column D: nothing stands there, not even a heading. Below a title and a
+// heading alone, or between rows that are there, something may still come. Behind the end of a table it is the wrong place.
+function vacant({ sheet, c1, r1, c2, r2 }, at, book) {
+  const rows = sheet === undefined ? at.rows : book?.get(sheet.toLowerCase()), all = (at.held ??= new Map())
+  if (!rows) return ''
+  if (!all.has(rows)) { const cols = new Map(); for (const [r, row] of rows) for (const c of row.keys()) cols.has(c) ? cols.get(c).push(r) : cols.set(c, [r]); all.set(rows, cols) }
+  const list = [...all.get(rows)].filter(([c]) => c >= c1 && c <= c2).map(([, r]) => r)
+  // Of a very long sheet only the first rows are known.
+  return r1 > 5000 || list.some((l) => l.some((r) => r >= r1 && r <= r2)) ? '' : !list.length ? 'bare' : list.some((l) => l.length > 3) && list.every((l) => l.at(-1) < r1) ? 'empty' : ''
+}
+const CONDITION = /\b(?:\w*IF\w*|IS\w+|COUNT\w*|SUBTOTAL|LEN|LEFT|RIGHT|MID|TRIM|TEXT\w*|CONCAT\w*|[VHX]?LOOKUP|INDEX|X?MATCH|INDIRECT|OFFSET|DATE\w*|TODAY|NOW|FILTER|UNIQUE|SORT\w*)\(|&|[<>=]|"/i
 // A calculation that uses a cell with nothing or with words in it.
-function hollow(at, r, c, x) {
-  if (!x || /\b(?:IF\w*|IS\w+|COUNT\w*|SUBTOTAL|LEN|LEFT|RIGHT|MID|TRIM|TEXT\w*|CONCAT\w*|[VHX]?LOOKUP|INDEX|MATCH|INDIRECT|OFFSET|DATE\w*|TODAY|NOW)\(|&|[<>=]|"/i.test(x)) return null
+function hollow(at, r, c, x, book) {
+  if (!x) return null
+  // The sum of the rows above takes the place of a plain sum. For any other formula it would lose a part, such as a condition or a tax.
+  const kept = /^SUM\([^(),!]*\)$/i.test(x) ? {} : { right: '' }, own = reads(x.replace(MOVES, '0')).find((o) => o.sheet === undefined && c >= o.c1 && c <= o.c2 && r >= o.r1 && r <= o.r2)
+  if (own) return { what: `calculates with itself${own.c1 === own.c2 && own.r1 === own.r2 ? '' : `, since ${own.said} holds this cell too`}`, sure: true, never: true, ...(own.c1 === own.c2 && own.r1 === own.r2 && !CONDITION.test(x) && !x.includes('!') ? {} : kept) }
+  const wide = reads(x).filter((o) => o.c1 !== o.c2 || o.r1 !== o.r2), away = wide.filter((o) => vacant(o, at, book))
+  if (away.length && (away.length === wide.length || /\b(?:\w+IFS?|FILTER|SUMPRODUCT|[VHX]?LOOKUP|X?MATCH)\(/i.test(x))) {
+    const never = away.some((o) => vacant(o, at, book) === 'bare')
+    return { what: `reads ${never ? 'columns where nothing stands, not even a heading' : 'only empty cells'} (${[...new Set(away.map((o) => o.said))].slice(0, 3).join(', ')})`, sure: true, never, ...kept }
+  }
+  // Without the mark of an array, which only Excel itself sets, a list does not run on into the cells below.
+  if (/^(?:_xlfn\.)?(?:_xlws\.)?(?:FILTER|UNIQUE|SORT|SORTBY|SEQUENCE)\(/i.test(x) && /^[\w.]+$/.test(shut(x))) return { what: 'gives a whole list, of which only the first value shows. Write the values themselves into the cells, or a total with SUMIF or COUNTIF', sure: true, right: '' }
+  if (CONDITION.test(x)) return null
   const list = []
   for (const m of x.replace(/(?:'[^']*'|[\p{L}\d_]+)!\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?/giu, '').replace(/\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+/gi, '').matchAll(/(?<![A-Z\d.])\$?([A-Z]{1,2})\$?(\d{1,5})(?![\d(A-Z])/gi)) {
-    if (column(m[1]) === c && +m[2] === r) return { what: 'calculates with itself', sure: true }
     const o = at.cell(column(m[1]), +m[2])
     if (!at.number(o) && !/^-?[\d.,]+ ?%$|^\d{4}-\d|^\d{1,2}[./:]\d/.test(o?.v || '')) list.push(`${m[1].toUpperCase()}${m[2]}`)
   }
@@ -262,17 +311,25 @@ function lacking(rows, want) {
   return cols.length && label ? { row: last + 1, label, cols, count: body.length } : null
 }
 const open = (rows) => Object.assign(look(rows), { rows })
-// Every wrong sum of a sheet, with the right formula where it is known.
-function check(rows) {
-  const at = open(rows), out = []
-  for (const [r, row] of rows) for (const [c, { x, v }] of row) {
+// Every wrong sum of a sheet, with the right formula where it is known. "never" is what no program can work out.
+// name is the sheet itself, and book holds the rows of all sheets by their small name.
+function check(rows, name = '', book = null) {
+  const at = open(rows), out = [], own = name.toLowerCase()
+  // "=Gesamt!C2/3" on the sheet Gesamt means its own cell.
+  const near = (x) => (own ? x.replace(/'((?:[^']|'')+)'!|([\p{L}\p{N}_.]+)!/gu, (all, a, b) => ((a || b).replaceAll("''", "'").toLowerCase() === own ? '' : all)) : x)
+  for (const [r, row] of rows) for (const [c, { x: said, v, a }] of row) {
+    // A formula over several cells that is marked as one works like that.
+    if (a) continue
+    const x = said && near(said)
     if (!x && bare(at, r, c, v)) out.push({ what: 'is missing its equals sign', sure: true, here: letter(c) + r, x: v, text: true, right: v })
     if (!x) continue
-    const refused = refuses(x)
-    if (refused) { out.push({ what: refused, sure: true, here: letter(c) + r, x, right: '' }); continue }
+    if (typo(x) !== x) { out.push({ what: 'has a text in single quotes or a semicolon between its values, and Excel takes only "text" and commas', sure: true, here: letter(c) + r, x: said, right: typo(said) }); continue }
+    const refused = refuses(x) || nowhere(x, book), next = repeated(at, r, c, x)
+    if (refused) { out.push({ what: refused, sure: true, never: true, here: letter(c) + r, x, right: '' }); continue }
+    if (next) { out.push({ what: 'is the same as in the row above, so the running total stands still', sure: true, here: letter(c) + r, x, right: next }); continue }
     const words = x.replace(WORD, '') !== x, row = words ? '' : moved(at, r, c, x)
     if (row) { out.push({ what: 'calculates with another row', sure: true, here: letter(c) + r, x, right: row }); continue }
-    const bad = words ? { what: 'uses the words ABOVE or LEFT, which only build_spreadsheet understands' } : fault(at, r, c, x)
+    const bad = words ? { what: 'uses the words ABOVE or LEFT, which only build_spreadsheet understands' } : fault(at, r, c, x, book)
     if (bad) out.push({ ...bad, here: letter(c) + r, x, title: bad.cells && +RANGE.exec(x)[2] === r ? at.title(column(bad.cells[0].replace(/\d+/, ''))) : '', right: bad.right ?? (words ? resolve(at, r, c, x) : right(at, r, c, x)) })
   }
   return out
@@ -408,14 +465,15 @@ function settle(given, want = '', ask = '') {
   return { sheets, fixed, lost, added }
 }
 // Formulas that cannot work, after everything that is certain was put right. Said to the model before a person is asked.
-function broken(given, want, ask) {
-  const { sheets } = settle(given, want, ask), name = (i) => sheets[i]?.name || `Sheet${i + 1}`, out = []
-  sheets.forEach((s, i) => {
-    if (!Array.isArray(s?.rows)) return
-    // "=Gesamt!C2/3" on the sheet Gesamt means its own cell.
-    const own = (v) => (/^=/.test(v) ? v.replace(/'([^']+)'!|([\p{L}\p{N}_.]+)!/gu, (all, a, b) => ((a || b) === name(i) ? '' : all)) : v)
-    for (const { here, x, what } of check(numbered((s.headers?.length ? [s.headers, ...s.rows] : s.rows).map((r) => r.map(own))))) if (/itself|only empty cells|holds no number/.test(what)) out.push(`${sheets.length > 1 ? name(i) + '!' : ''}${here} =${x} ${what}`)
+// "again": it heard so once. A cell may stay empty for now, but what no program can work out is never written.
+function broken(given, want, ask, again) {
+  const { sheets } = settle(given, want, ask), name = (i) => String(sheets[i]?.name || `Sheet${i + 1}`).slice(0, 31), out = []
+  if (!Array.isArray(sheets)) return ''
+  const all = sheets.map((s) => (Array.isArray(s?.rows) ? numbered(s.headers?.length ? [s.headers, ...s.rows] : s.rows) : new Map())), book = new Map(all.map((rows, i) => [name(i).toLowerCase(), rows]))
+  all.forEach((rows, i) => {
+    for (const { here, x, what, never } of check(rows, name(i), book)) if (never || (!again && /only empty cells|holds no number|only the first value/.test(what))) out.push([never, `${sheets.length > 1 ? name(i) + '!' : ''}${here} =${x} ${what}`])
   })
-  return out.length ? `These formulas cannot work: ${out.slice(0, 6).join('; ')}.${sheets.length > 1 ? ` A cell of another sheet needs the name of that sheet, such as '${name(0)}'!B2.` : ''} Correct them and send the whole call again. If a cell shall stay empty for now, send the same call once more.` : ''
+  const hard = out.filter(([never]) => never).length
+  return out.length ? `These formulas cannot work: ${out.sort((a, b) => !!b[0] - !!a[0]).slice(0, 6).map((x) => x[1]).join('; ')}.${sheets.length > 1 ? ` A cell of another sheet needs the name of that sheet, such as '${name(0)}'!B2.` : ''}${out.some(([, x]) => / names the sheet "/.test(x)) ? ' The whole file is written anew, so all its sheets belong into one call.' : ''} Correct them and send the whole call again. ${hard ? 'Write known numbers as numbers. A cell that the person fills in later gets "" and no formula.' : 'If a cell shall stay empty for now, send the same call once more.'}` : ''
 }
 module.exports = { check, settle, broken, lacking, products, letter, mistyped, typed }

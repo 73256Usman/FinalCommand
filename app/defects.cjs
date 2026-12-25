@@ -96,7 +96,7 @@ function grids(file) {
       for (const c of r[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const at = [...(/\br="([A-Z]+)/.exec(c[1])?.[1] || '')].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0), raw = /<v>([\s\S]*?)<\/v>/.exec(c[2] || '')?.[1]
         const v = String((/\bt="s"/.test(c[1]) ? shared[raw] : /\bt="inlineStr"/.test(c[1]) ? plain(c[2] || '') : raw && plain(raw)) ?? '').trim(), f = /<f[\s>/]/.test(c[2] || '')
-        if (at && (v || f)) row.set(at, { v, f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '' })
+        if (at && (v || f)) row.set(at, { v, f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '', ...(/<f\b[^>]*\bt="array"/.test(c[2] || '') && { a: true }) })
       }
       if (row.size) rows.set(Number(/\br="(\d+)"/.exec(r[1])?.[1]), row)
     }
@@ -136,10 +136,12 @@ function miscounted(file, folder) {
 // Formulas that add up the wrong cells, each with the right one where that is certain. And cells that show an error.
 function missummed(file) {
   const found = new Map(), put = [], say = (key, one) => found.set(key, [...(found.get(key) || []), one]), sheets = grids(file)
+  // grids shows the first 40 sheets, so of a longer book nobody knows here which ones are missing.
+  const book = sheets.length < 40 ? new Map(sheets.map((s) => [s.name.toLowerCase(), s.rows])) : null
   for (const { name, rows } of sheets) {
     const where = sheets.length > 1 ? ` on the sheet "${name}"` : ''
     for (const [r, row] of rows) for (const [c, { v, f }] of row) if (f && /^#(?:REF|DIV\/0|VALUE|NAME|N\/A|NUM|NULL)/.test(v)) say('shows an error', `${letter(c)}${r}${where} (${v})`)
-    for (const bad of require('./sheet-sums.cjs').check(rows)) {
+    for (const bad of require('./sheet-sums.cjs').check(rows, name, book)) {
       if (bad.right && bad.right !== bad.x) put.push(`${bad.here}${where} =${bad.right}`)
       say(bad.what, `${bad.here}${where} ${bad.cells ? `is =${bad.x} without ${bad.cells.join(', ')}${bad.title ? ` ("${bad.title}")` : ''}, which is right only if it does not belong in this sum` : `(=${bad.x})`}`)
     }
