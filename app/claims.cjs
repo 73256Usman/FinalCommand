@@ -423,17 +423,19 @@ async function* guard(stream, found, note) {
 const HERE = path.resolve(__dirname, '..').split(/[\\/]+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\\\/]+')
 const INSIDE = new RegExp(`(?<![\\w-])${HERE}(?![\\w-])(?:[\\\\/]+[^\\\\/\\s:*?"'<>|]+)*`, 'gi')
 const near = (s) => String(s).replace(INSIDE, (p) => p.split(/[\\/]+/).at(-1))
+// An error can quote the bytes of a recording or a picture. They say nothing to a person.
+const BYTE = String.raw`(?:\\(?:x[0-9a-f]{2}|u[0-9a-f]{4})|[\0-\x08\x0b-\x1f\x7f-\x9f\ufffd])`, BYTES = new RegExp(`(?:\\bb["'][^\\\\]{0,12}|["'])?${BYTE}(?:[^\\\\]{0,6}?${BYTE}){2,}\\S*`, 'gi')
 // The line of a long error report that says what went wrong.
 function reason(said) {
   // In JSON "C:\\\\new" holds a backslash and an n, and no new line.
-  const plain = String(said).replace(/\b[A-Za-z]:(?:(?:\\\\)+[^\\/:*?"'<>|\n]+)+/g, (p) => p.replace(/\\+/g, '\u0001')).replace(/(?:\\r)?\\n|\\r/g, '\n').replace(/\[(?:stderr|stdout)\]/gi, '')
+  const plain = String(said).replace(/[\0-\x08\x0b\x0c\x0e-\x1f]/g, '\ufffd').replace(/\b[A-Za-z]:(?:(?:\\\\)+[^\\/:*?"'<>|\n]+)+/g, (p) => p.replace(/\\+/g, '\u0001')).replace(/(?:\\r)?\\n|\\r/g, '\n').replace(/\[(?:stderr|stdout)\]/gi, '')
   // PowerShell names the command first: "Rename-Item : Cannot rename because the file does not exist."
   const shell = /^\s*[A-Z]\w+-\w+ : (.+(?:\n(?!At line|\s*\+)[^\n]+)?)/m.exec(plain)
-  if (shell) return near(shell[1].replaceAll('\u0001', '\\').replace(/\s+/g, ' ').trim()).replaceAll('`', "'").slice(0, 200)
+  if (shell) return near(shell[1].replaceAll('\u0001', '\\').replace(/\s+/g, ' ').trim()).replaceAll('`', "'").replace(BYTES, '…').slice(0, 200)
   const all = [...plain.matchAll(/(?<![\w.])((?:[\w.]*(?:error|exception|warning))\s*:\s*(?!\\|\{")[^\s"\\](?:(?!\\r?\\n)[^\n"])*)/gi)]
   // A step that was refused has no line with "error". Its first sentences say what was wrong.
   const told = /"stderr":"((?:[^"\\]|\\.)+)/.exec(String(said))?.[1].replace(/\\[rn]/g, ' ').replace(/\\(.)/g, '$1').trim().match(/^(?!Traceback|File )(?:.*?[.!?](?=\s|$)){1,2}/)?.[0]
-  return near((all.at(-1)?.[1] || told || '').trim().replace(/[\\\u0001]+/g, '\\')).replaceAll('`', "'").slice(0, 200)
+  return near((all.at(-1)?.[1] || told || '').trim().replace(/[\\\u0001]+/g, '\\')).replaceAll('`', "'").replace(BYTES, '…').slice(0, 200)
 }
 // Why a job was stopped, in words that help.
 function lastProblem(messages) {

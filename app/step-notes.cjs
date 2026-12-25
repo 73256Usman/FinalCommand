@@ -68,6 +68,8 @@ function lettering(file, old) {
   if (/\.log(?:\.\d+)?$/i.test(file)) return { said: 'with zero bytes in it, as a crash can leave them', code: 'utf-8' }
 }
 const base = (s) => s.replace(/\\+/g, '/').split('/').at(-1).toLowerCase()
+// Speech that a script looks for, and any recording that it opens.
+const SPEECH = /\b(?:speech_recognition|\w*whisper|vosk|pocketsphinx|recognize_\w+|\w*transcri\w*)\b/i, SOUND = /\b(?:pydub|librosa|soundfile|torchaudio|wave)\b|\.(?:wav|m4a|mp3|flac|ogg|webm|mp4)\b/i
 
 // Result files that the request names, and which of them a step has worked on.
 const wanted = (messages, turn) => {
@@ -485,6 +487,10 @@ function annotate(messages, turn, folder) {
     const kindOf = bad && f?.name === 'read' && /: binary file/.test(said) && path.extname(String(input.file_path || '')).toLowerCase()
     if (/^\.(?:pcap|pcapng|cap)$/.test(kindOf)) note += `\n${base(input.file_path)} is saved network traffic. Nothing of it is known yet. Look into it with sec_lab, action "pcap_investigate" and this file, before you say anything about it.`
     else if (/^\.(?:wav|mp3|m4a|flac|ogg|webm|mp4)$/.test(kindOf)) note += `\n${base(input.file_path)} is a recording. transcribe_audio writes down what is said in it. A script that reads its bytes finds no words.`
+    // A script that is to hear a recording finds only bytes, and the next library does not either.
+    const sound = /^(?:run_python|pwsh|bash)$/.test(f?.name) && turn?.integrationIntent?.recording && String(input.code || input.command || '')
+    if (sound && ((SPEECH.test(sound) && !/\b(?:script|program|code)\b/i.test(ask)) || (turn.integrationIntent.listen && SOUND.test(sound))) && !messages.slice(asking).some((x) => x.tool_calls?.some((c) => c.function?.name === 'transcribe_audio')))
+      note += '\nNo script finds the words in a recording here. Call transcribe_audio with that file now, it writes down what is said.'
     // The app brings these programs along, only not under a name that a script or PowerShell knows.
     const started = /FileNotFoundError: \[WinError 2\]/.test(said) && /\b(?:run|Popen|call|check_call|check_output)\(\s*\[?\s*[rf]?["']([\w-]+)(?:\.exe)?["' ]/.exec(String(input.code || ''))?.[1]
     const lacks = (started || /No module named '(yara)'|(?:The term |^)'?([\w-]+?)(?:\.exe)?'? (?:: The term .{1,60} )?is not recognized as/im.exec(said)?.slice(1).find(Boolean))?.toLowerCase().replace(/^yara$/, 'yara64')

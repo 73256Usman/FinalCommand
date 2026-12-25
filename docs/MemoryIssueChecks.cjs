@@ -121,7 +121,39 @@ async function kept() {
   check(!/remember/i.test(source('runtime/harness/node_modules/@deepseek-ai/dsh-client-ui-session-status/lib/index.js')) && (await post('/event/memory', 'chat1', 'remember that my cat is Milo')).status === 404, '88: the window decides nothing')
 }
 
-start().then(async () => { for (const part of [kept]) await part() }).then(() => {
+async function recordings() {
+  const work = app('work-connectors.cjs'), both = 'Listen to lecture_announcement.wav to pull the updated final exam room, day/time, and required calculator model, and also compute the exact mean, median, and passing count (score >= 70) from gradebook_250.csv.'
+  const route = (ask, recordings) => { const body = { messages: [user(ask)], tools: tools.map((t) => ({ function: { name: t.function.name } })) }, t = turn({ fileAccess: 'full', recordings }); work.route(body, t, ask, []); return { offered: body.tools.some((x) => x.function.name === 'transcribe_audio'), told: /transcribe_audio/.test(body.messages.slice(1).map(text).join()), turn: t } }
+  const memo = [{ name: 'memo.wav', file: 'x', now: true }], before = [{ name: 'memo.wav', file: 'x', now: false }]
+  for (const [ask, given] of [[both], ['transcribe this voice memo and pull out the 3 exam topics', memo], ["What are the 3 exam topics? Don't use bullet points.", memo], ['Transcribe memo.wav and explain what it means'], ['Transcribe memo.wav. Do not use em dashes.'], ['Summarize talk.wav without bullet points'], ['Was wird in besprechung.m4a gesagt?'], ['now transcribe it', before]]) { const r = route(ask, given); check(r.offered && r.told, '97/142: the model is told about the tool: ' + ask, r) }
+  for (const [ask, given] of [['Do not transcribe a.wav, only list the files'], ['Delete old.wav and list data.csv'], ['Convert talk.wav to mp3'], ['Convert this to mp3', memo], ['Compute the mean of grades.csv'], ['How do I transcribe talk.wav in Python?']]) check(!route(ask, given).offered, '97/142: not offered for ' + ask)
+  for (const [ask, given] of [['How long is lecture.wav?'], ['Count the words in notes.txt and delete old.wav'], ['Write a script that splits this recording', memo], ['compute the mean from gradebook.csv and save it', before]]) { const r = route(ask, given); check(r.offered && !r.told, '97/142: offered, but nobody is pushed: ' + ask, r) }
+
+  // 142: the upload that no word names goes through the provider, and the tool really gets the stored file.
+  const wav = upload('exam_voice_memo.wav', Buffer.concat([Buffer.from('RIFF\x24\0\0\0WAVEfmt '), crypto.createHash('sha512').update('x').digest()])), desk = app('desk-tools.cjs'), inspect = desk.inspect, asked = []
+  const r142 = await chat('transcribe this voice memo and pull out the 3 exam topics', { files: [wav] }), all = JSON.stringify(r142.sent[0])
+  check(r142.sent[0].tools.some((t) => t.function.name === 'transcribe_audio') && /attached recording exam_voice_memo\.wav/.test(all) && /a recording, so it holds no text/.test(all) && !/unsupported text encoding/.test(all), '142: it is offered with the name of the file')
+  desk.inspect = async (_folder, _name, file, _page, _signal, stored) => ({ text: file + ' from ' + stored })
+  bridge.onWorkTool = app('work-actions.cjs').handler({ home, available: () => true, project: () => ({ id: 'p', folder: dir }), confirm: async (title) => (asked.push(title), true) })
+  const hear = async (file) => (await post('/work-tool', r142.sid, JSON.stringify({ name: 'transcribe_audio', args: { file } }))).json()
+  for (const file of ['exam_voice_memo.wav', wav.file]) { const got = await hear(file); check(got.text === 'exam_voice_memo.wav from ' + wav.file, '142: the tool reads the stored file', got) }
+  check(!!(await hear('private.wav')).error, '142: and no other one', await hear('private.wav'))
+  desk.inspect = inspect
+
+  // 97: a script that looks for words in a recording is sent to the tool.
+  const { annotate } = app('step-notes.cjs'), note = (ask, code, said, extra = [], given) => text(annotate([user(ask), ...extra, ...step('run_python', { code }, JSON.stringify(said))], turn({ integrationIntent: work.intent(ask, given) }), dir).at(-1)), gone = { exitCode: 1, stderr: "ModuleNotFoundError: No module named 'speech_recognition'" }
+  const tells = /Call transcribe_audio with that file/
+  check(tells.test(note(both, 'import speech_recognition as sr', gone)) && tells.test(note(both, 'from pydub import AudioSegment', gone)) && tells.test(note(both, 'import wave\nw = wave.open("lecture_announcement.wav")\nprint(w.readframes(9))', { exitCode: 0, stdout: "b'..'" })) && tells.test(note('transcribe this voice memo', 'import duckdb\nduckdb.sql("SELECT transcribe_speech(1)")', gone, [], memo)), '97: a script that is to hear it')
+  check(!tells.test(note(both, 'import csv\nprint(open("gradebook_250.csv").read())', { exitCode: 0, stdout: '1' })) && !tells.test(note('How long is lecture.wav?', 'import wave\nprint(wave.open("lecture.wav").getnframes())', { exitCode: 0, stdout: '9' })) && !tells.test(note('Write a script that transcribes talk.wav', 'import whisper', gone)) && !tells.test(note(both, 'import wave', gone, step('transcribe_audio', { file: 'lecture_announcement.wav' }, '{"text":"Hall 402"}'))), '97: not the table, not its length, not a script that was asked for, and not once the tool was used')
+
+  // 97: the error of a script that read the bytes of the recording.
+  const { unfinished } = app('action-check.cjs'), { reason } = app('claims.cjs'), stop = (s) => JSON.stringify({ exitCode: 1, stdout: '', stderr: 'Traceback (most recent call last):\r\n  File "a.py", line 6\r\n' + s + '\r\n' })
+  const pcm = Array.from({ length: 60 }, (_, i) => String.fromCharCode(54 + i)).join('\\x00').replaceAll("'", 'q')
+  for (const said of [stop("ValueError: could not convert string to float: b'\\x00" + pcm + "'"), stop('RuntimeError: ' + pcm.replaceAll('\\x00', '\0')), 'Get-Content : Cannot read \0\u0001\u0002Zq\0 because']) { const banner = unfinished('The room is 102.', said); check(/Not confirmed/.test(banner) && !/\\x|\\u|[\0-\x08\x0e-\x1f]/.test(banner) && banner.length < 260, '97: no raw bytes in the notice', banner) }
+  for (const [s, want] of [['ValueError: bad value 12 in C:\\Users\\Ana\\new\\x.csv', 'ValueError: bad value 12 in C:\\Users\\Ana\\new\\x.csv'], ["KeyError: 'Müller'", "KeyError: 'Müller'"], ["UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte", "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"], ["ValueError: unknown format code '\\x07'", "ValueError: unknown format code '\\x07'"]]) check(reason(stop(s)) === want, '97: a real error keeps its words: ' + s, reason(stop(s)))
+}
+
+start().then(async () => { for (const part of [kept, recordings]) await part() }).then(() => {
   assert.equal(failed.length, 0, failed.length + ' of ' + count + ' failed:\n' + failed.join('\n'))
   console.log(count + ' checks of memory, recordings, uploads, endless replies and the search list passed.')
 }).catch((e) => { console.error(e.message || e); process.exitCode = 1 }).finally(() => {

@@ -4,6 +4,7 @@ const fs = require('node:fs'),
   crypto = require('node:crypto')
 const MiB = 1024 * 1024
 const { OPENS: DOCUMENT } = require('./document-search.cjs')
+const RECORDING = /\.(?:wav|m4a|mp3|flac|ogg|webm|mp4)$/i
 const escape = (s) => JSON.stringify(s).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
 const cleaned = (s) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ')
 function decode(b) {
@@ -45,6 +46,7 @@ function address(home, ref) {
 async function snapshot(home, ref, left, signal) {
   const file = address(home, ref)
   if (!file) return { issue: 'invalid reference' }
+  if (RECORDING.test(ref.name) && fs.existsSync(file)) return { issue: 'a recording, so it holds no text. In Work the tool transcribe_audio writes down what is said in it', file }
   const document = DOCUMENT.test(ref.name)
   if (document ? ref.bytes > 512 * MiB : ref.bytes > 8 * MiB || ref.bytes > left) return { issue: 'too large for preview', file }
   let fd
@@ -208,6 +210,8 @@ async function follow(home, frame, signal) {
   }
   if (files.length) return { question: frame.question, review: false, previous: true }
 }
+// The attached recordings that this request can mean.
+const recordings = (home, frame) => frame.files.filter((f) => RECORDING.test(f?.name || '')).map((f) => ({ name: f.name, file: address(home, f), now: !!frame.current })).filter((x) => x.file && fs.existsSync(x.file))
 async function gather(home, frame, choice, capacity, signal) {
   const refs = frame.files.slice(0, 64),
     rows = []
@@ -403,4 +407,4 @@ function insert(body, frame, choice, data) {
   }
 }
 module.exports = {
-  follow, select, gather, reference, insert, organize, decode, terms, excerpts, snapshot, address }
+  follow, select, recordings, gather, reference, insert, organize, decode, terms, excerpts, snapshot, address }
