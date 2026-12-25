@@ -1,0 +1,186 @@
+'use strict'
+// The issues 134, 139, 144, 145, 148 and 153 about workbooks and documents: what each report shows, and beside it what must stay as it was.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert'), { spawnSync } = require('node:child_process')
+const root = path.resolve(__dirname, '..'), app = (n) => require('../app/' + n), python = path.join(root, 'runtime', 'python', 'python.exe')
+const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-sheet-issues-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home')
+for (const d of [dir, path.join(home, 'storages')]) fs.mkdirSync(d, { recursive: true })
+Object.assign(process.env, { DSH_HOME: home, FINALCOMMAND_KEY: 'test', FC_KEEP: path.join(home, 'temp', 'undo', 'commands') })
+let count = 0
+const failed = [], check = (ok, what, got) => { count++; if (!ok) failed.push(what + (got === undefined ? '' : ': ' + JSON.stringify(got).slice(0, 500))) }
+const put = (f, data) => { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); return p }
+const py = (code) => { const r = spawnSync(python, ['-X', 'utf8', '-c', code], { cwd: dir, encoding: 'utf8' }); check(r.status === 0, 'the helper script runs', r.stderr); return r.stdout }
+const S = app('sheet-sums.cjs'), sheet = (name, headers, rows) => ({ name, headers, rows })
+// A bank export with its own summary, as in the reports.
+const bank = [['2026-04-01', 'Paycheck', 'Income', 4200], ['2026-04-02', 'Rent', 'Housing', -1650], ['2026-04-05', 'Groceries', 'Food', -280], ['2026-04-12', 'Utilities', 'Housing', -145], ['2026-04-15', 'Freelance', 'Income', 800]]
+const book = (...formulas) => [sheet('Transactions', ['Date', 'Description', 'Category', 'Amount'], bank), sheet('Summary', ['What', 'Value'], formulas.map((x, i) => ['Line ' + (i + 1), x]))]
+const amounts = (f) => [sheet('March', ['Date', 'Description', 'Category', 'Amount'], bank.map((r, i) => [...r.slice(0, 3), f(i + 2)]))]
+const says = (sheets, again) => S.typed(sheets, '', '', again) || S.broken(sheets, '', '', again)
+const settled = (sheets, i = 0) => S.settle(sheets, '', '').sheets[i]
+
+function formulas() {
+  // 144: formulas with a condition are looked at as well.
+  const wiped = amounts(() => '=SUM(FILTER($F:$F, $E:$E="Income"))'), circle = amounts(() => '=SUM(FILTER($D$2:$D$15, $C$2:$C$15="Income") + $D$2:D2)')
+  check(/D2 =SUM\(FILTER.*reads columns where nothing stands, not even a heading \(\$F:\$F, \$E:\$E\)/.test(says(wiped)), '144: amounts are not replaced by formulas over empty columns', says(wiped))
+  check(/D2 =SUM\(FILTER.*calculates with itself, since \$D\$2:\$D\$15 holds this cell too/.test(says(circle)), '144: nor by formulas that go round in a circle', says(circle))
+  check(/names the sheet "Sales", which is not there[^]*all its sheets belong into one call/.test(says([sheet('Summary', ['What', 'Value'], [['All', '=SUM(Sales!B2:B9)']])])), '144: a sheet that is left out of the call is named')
+  for (const [f, why] of [
+    ['=COUNTIF(Transactions!$E:$E,"Income")', /nothing stands, not even a heading/], ['=SUMIF(Transactions!F2:F6,"Income",Transactions!D2:D6)', /nothing stands/], ['=SUMIF(Transactions!C20:C30,"Income",Transactions!D20:D30)', /reads only empty cells/],
+    ['=IF(B2>0,B2,0)', /calculates with itself/], ['=SUMIF(A:A,"x",B:B)', /calculates with itself/], ['=SUM(March!D2:D6)', /names the sheet "March", which is not there/], ['=MAXIFS(Transactions!D:D)', /gives MAXIFS 1 value, which Excel refuses/],
+    ['=UNIQUE(Transactions!C2:C6)', /a whole list, of which only the first value shows/], ['=FILTER(Transactions!B2:B6,Transactions!C2:C6="Income")', /only the first value/],
+    // 153: a bare range.
+    ['=Transactions!D2:D6', /names a whole range and not what to do with it.*=SUM\(Transactions!D2:D6\)/], ['=Transactions!D:D', /names a whole range/], ["='Transactions'!$D$2:$D$6", /names a whole range/],
+  ]) check(why.test(says(book(f))), '144, 153: ' + f, says(book(f)))
+  for (const f of [
+    '=SUM(Transactions!D2:D6)', '=SUM(Transactions!D:D)', '=SUMIF(Transactions!C2:C100,"Income",Transactions!D2:D100)', '=SUMIF(Transactions!C:C,A2,Transactions!D:D)', '=COUNTIF(Transactions!C:C,"Food")', '=SUM(FILTER(Transactions!D2:D6,Transactions!C2:C6="Income"))',
+    '=COUNTA(UNIQUE(Transactions!C2:C6))', '=XLOOKUP("Rent",Transactions!B:B,Transactions!D:D)', '=INDEX(Transactions!D:D,2)', '=ROW(B2)-1', '=IF(Transactions!D2>0,"in","out")', '=IFERROR(Transactions!D2/Transactions!D3,#N/A)', '=TODAY()', '=Transactions!D2', '=SUMPRODUCT((Transactions!C2:C6="Income")*Transactions!D2:D6)',
+  ]) check(!says(book(f)), '144, 153: still fine: ' + f, says(book(f)))
+  // Rows that the person fills in later, and totals that go up to the cell above them.
+  const log = sheet('Log', ['Date', 'Category', 'Amount'], [['', '', ''], ['', '', '']])
+  check(!says([log, sheet('Sum', ['Category', 'Total'], [['Food', '=SUMIF(Log!B2:B200,"Food",Log!C2:C200)'], ['Rent', '=SUMIF(Log!B:B,A3,Log!C:C)'], ['All', '=SUM(Log!C2:C200)']])]), '144: an empty template may count what comes later')
+  const month = sheet('May', ['Mon', 'Tue'], [[1, 2], ['', ''], [8, 9], ['', ''], [15, 16], ['', ''], ['Shifts', '=COUNTIF(A3:B3,"x")+COUNTIF(A5:B5,"x")']])
+  check(!says([month]), '144: and so may a calendar with free rows', says([month]))
+  const ends = (f) => [sheet('S', ['Item', 'Cost'], [['a', 1], ['b', 2], ['Total', f]])]
+  for (const f of ['=SUM(B2:OFFSET(B4,-1,0))', '=SUM(B2:INDEX(B:B,ROW()-1))']) check(!says(ends(f)) && settled(ends(f)).rows[2][1] === f, '144: a total that ends above itself is no circle: ' + f, says(ends(f)))
+  check(settled(ends('=SUM(B:B)')).rows[2][1] === '=SUM(B2:B3)', '144: the sum of its own column gets the rows above it', settled(ends('=SUM(B:B)')).rows[2])
+  for (const f of ['=SUM(B:B)*1.19', '=SUMIF(A:A,"a",B:B)', '=SUM(F:F)*1.19']) check(settled(ends(f)).rows[2][1] === f && says(ends(f)), '144: a formula with more in it is not replaced, but named: ' + f, [settled(ends(f)).rows[2], says(ends(f))])
+  // 144: a running total that is the same in every row.
+  const running = (f) => settled([sheet('March', ['Date', 'Amount', 'Running Balance'], bank.map((r, i) => [r[0], r[3], f(i + 2)]))]).rows.map((r) => r[2]).join(' ')
+  const right = '=SUM($B$2:B2) =SUM($B$2:B3) =SUM($B$2:B4) =SUM($B$2:B5) =SUM($B$2:B6)'
+  check(running(() => '=SUM($B$2:B2)') === right && running((r) => `=SUM($B$2:B${r})`) === right && running(() => '=SUM($B$2:$B$6)').split(' ').every((x) => x === '=SUM($B$2:$B$6)'), '144: a running total goes on in every row, the whole sum in every row stays', running(() => '=SUM($B$2:B2)'))
+  // 153: 'Income' and ; are put right, and a sheet name or a text with an apostrophe stays.
+  for (const [f, now] of [
+    ["=SUMIF('Transactions'!C:C, 'Income', 'Transactions'!D:D)", "=SUMIF('Transactions'!C:C, \"Income\", 'Transactions'!D:D)"], ['=SUMIF(Transactions!C:C;"Income";Transactions!D:D)', '=SUMIF(Transactions!C:C,"Income",Transactions!D:D)'],
+    ['=ROUND(Transactions!D2*0,19;2)', '=ROUND(Transactions!D2*0.19,2)'], ['=ROUND(Transactions!D2*0.19,2)', '=ROUND(Transactions!D2*0.19,2)'], ['=SUM(1,2,Transactions!D2)', '=SUM(1,2,Transactions!D2)'],
+    ["='Transactions'!D2", "='Transactions'!D2"], ['=IF(A2="it\'s; so","don\'t","no")', '=IF(A2="it\'s; so","don\'t","no")'], ['=SUM({1;2;3})', '=SUM({1;2;3})'],
+  ]) { const sheets = book(f), got = settled(sheets, 1).rows[0][1]; check(got === now && !says(sheets), '153: ' + f, [got, says(sheets)]) }
+}
+
+function headings() {
+  // 139: a column that is only still empty stays, also beside a key that is no heading.
+  const heads = (headers, ...rows) => settled([{ name: 'S', headers, rows }]).headers.join()
+  const seven = ['Title', 'Channel', 'Views', 'Likes', 'Comments', 'Date', 'Link'], bare = Object.fromEntries(seven.map((h) => [h, '']))
+  for (const row of [{ formula: '=COUNTA(A:A)-1' }, { ...bare, Formula: '=COUNTA(A:A)-1' }]) check(heads(seven, row) === seven.join() + ',Formula', '139: the seven columns stay', heads(seven, row))
+  check(settled([{ name: 'S', headers: seven, rows: [{ formula: '=COUNTA(A:A)-1' }] }]).rows[0].at(-1) === '=COUNTA(A:A)-1', '139: and the formula stands behind them')
+  check(heads(seven, { title: 'First film', channel: 'Mine', notes: 'x' }) === seven.join() + ',Notes', '139: also with one more word', heads(seven, { title: 'First film', channel: 'Mine', notes: 'x' }))
+  check(heads(['Item', 'Qty', 'Price', 'Note'], { item: 'a', qty: 2, unit: 'kg', price: 3, total: '=B2*D2' }) === 'Item,Qty,Unit,Price,Note,Total', '139: the columns that a formula names keep their letters')
+  // Rows with other columns than the headings are a table of their own.
+  for (const [headers, row, want] of [
+    [['Month', 'Category', 'Amount'], { category: 'January', rent: 900, food: 350, transport: 80 }, 'Category,Rent,Food,Transport'], [['Month', 'Amount'], { month: 'January', rent: 900 }, 'Month,Rent'], [['Name', 'Value'], { task: 'Buy milk', owner: 'Ana', due: 'Monday' }, 'Task,Owner,Due'],
+    [['Name', 'Phone'], { name: 'Bo', phone: '' }, 'Name,Phone'], [['A', 'B'], { a: 1 }, 'A,B'],
+  ]) check(heads(headers, row) === want, '139: ' + want, heads(headers, row))
+}
+
+function gate() {
+  // 134: the first warning is no pass for the next wrong formula.
+  const access = app('file-access.cjs'), wish = app('wish.cjs'), ask = 'make me a monthly personal budget excel sheet'
+  const send = (file, rows, id = 'chat1') => access.gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'doc_analytics', arguments: { action: 'build_spreadsheet', outputPath: file, sheets: [sheet('Income', ['Category', 'Amount'], rows)] }, agent: { session: { id, header: { cwd: dir, createdAt: Date.now() } } } }, { kind: 'allow' })
+  wish.save(home, 'chat1', ask)
+  const tries = ['=SUM(B2:B3)', '=SUM(B2:B9)', '=SUM(B2:B9)', '=B2+B3', "=SUMIF(A:A,'x',B:B)"].map((f) => send('budget.xlsx', [['Salary', f], ['Freelance', 100]]))
+  check(tries.every((r) => r.kind === 'deny' && /itself/.test(r.reason)), '134: a formula that counts itself is never written', tries)
+  check(/A cell that the person fills in later gets "" and no formula/.test(tries[1].reason), '134: and the way out is named', tries[1])
+  check(send('budget.xlsx', [['Salary', ''], ['Freelance', ''], ['Total', '=SUM(B2:B3)']]).kind === 'allow', '134: an empty budget with its total goes through')
+  // Cells that are only still empty are named once for every request.
+  const open = () => send('plan.xlsx', [['Salary', 2000], ['Left', '=B2-E4']])
+  const [first, second] = [open(), open()]
+  check(first.kind === 'deny' && /holds no number \(E4\).*send the same call once more/.test(first.reason) && second.kind === 'allow', '134: an empty cell is named once', [first, second])
+  wish.save(home, 'chat1', 'now with my savings')
+  check(open().kind === 'deny' && open().kind === 'allow', '134: and once more for the next request')
+}
+
+async function saves() {
+  // 134: a save that fails halfway leaves one error, the real one.
+  const local = app('local-tools.cjs'), { reason } = app('claims.cjs'), { repeats } = app('file-feedback.cjs'), run = (code) => local.runPython({ code, root: dir, cwd: dir, chat: 'c1' })
+  const wide = (more) => `import openpyxl\nw = openpyxl.load_workbook("wide.xlsx"); s = w.active\ns.column_dimensions["A"] = 30\nw.save("wide.xlsx")\nprint(${more})`
+  const steps = []
+  await run('import openpyxl\nw = openpyxl.Workbook(); w.active.append(["Category", "Amount"]); w.save("wide.xlsx")')
+  for (const n of [1, 2]) { const r = await run(wide(n)); steps.push({ role: 'assistant', tool_calls: [{ id: 'p' + n, function: { name: 'run_python', arguments: JSON.stringify({ code: wide(n) }) } }] }, { role: 'tool', tool_call_id: 'p' + n, content: JSON.stringify(r) }) }
+  check(/^AttributeError: 'int' object has no attribute 'reindex'/.test(reason(steps[1].content)) && !/WinError 32|_openpyxl_shutdown/.test(steps[1].content), '134: the error of the script is the last one', reason(steps[1].content))
+  check([...repeats(steps).values()].some((x) => /the same error as before \(2 times now\)/.test(x)), '134: so the second time is noticed', [...repeats(steps).values()])
+  // 148: a sheet with another name is not lost, and neither is a copy that was put back.
+  const make = `import openpyxl
+w = openpyxl.Workbook(); s = w.active; s.title = "Budget Overview"
+for r in [["Category","Income","Expense","Balance"],["Housing",0,1200,"=B2-C2"],["Food",0,300,"=B3-C3"]]: s.append(r)
+t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["January","=SUM('Budget Overview'!C2:C3)"]); w.save("budget.xlsx")`
+  const change = async (code) => ((await run(code)).fileChanges || []).join('; '), copyOf = (said) => /copyfile\(r'([^']+)'/.exec(said)?.[1] || ''
+  await run(make)
+  const start = Date.now(), renamed = await change('import openpyxl\nw = openpyxl.load_workbook("budget.xlsx")\nfor s in w.worksheets: s.title += " - Budget"\nw.save("budget.xlsx")')
+  check(/Budget Overview is now called Budget Overview - Budget/.test(renamed) && !/LOST/.test(renamed), '148: a new name is told as one', renamed)
+  const { defects } = app('defects.cjs'), file = path.join(dir, 'budget.xlsx'), kept = local.keptBefore(file, start), look = () => defects(file, { twin: kept, asked: 'make it look better with proper currency formatting' }).join('; ')
+  check(kept && !/lost the sheet/.test(look()) && /names the sheet "Budget Overview", which is not there/.test(look()), '148: the check names only the formula that still looks for the old name', look())
+  await run(make)
+  const spoil = 'import pandas as pd\npd.read_excel("budget.xlsx").to_excel("budget.xlsx", index=False)', lost = await change(spoil), good = copyOf(lost)
+  check(/LOST the sheet Budget Overview, Monthly Summary and 3 of its 3 formulas/.test(lost) && fs.existsSync(good), '148: what is really gone is still named', lost)
+  check(/lost the sheet Budget Overview, Monthly Summary/.test(look()), '148: also by the check', look())
+  const back = await change(`import shutil\nshutil.copyfile(r"${good}", "budget.xlsx")`)
+  check(/^changed budget\.xlsx/.test(back) && !/LOST/.test(back), '148: the copy that was put back lost nothing', back)
+  await run(spoil)
+  const again = await change(`import shutil, openpyxl\nshutil.copy2(r"${good}", "budget.xlsx")\nw = openpyxl.load_workbook("budget.xlsx"); w.worksheets[0]["B2"] = 50; w.save("budget.xlsx")`)
+  check(/50/.test(again) && !/LOST/.test(again), '148: also when the script goes on from it', again)
+  const worse = await change(`import openpyxl\nw = openpyxl.load_workbook(open(r"${good}", "rb")); del w["Monthly Summary"]; w.save("budget.xlsx")`)
+  check(/LOST the sheet Monthly Summary/.test(worse) && copyOf(worse).toLowerCase() === good.toLowerCase(), '148: a sheet that gets lost on the way is named, with the good copy', worse)
+  // A library that writes the file anew loses the look, also when all values are there.
+  await run('import openpyxl\nfrom openpyxl.styles import Font, PatternFill\nw = openpyxl.Workbook(); s = w.active; s.title = "Prices"\nfor r in [["Item","Price"],["Pen",2],["Ink",7]]: s.append(r)\nfor i, c in enumerate(s[1] + s[2] + s[3]): c.font = Font(bold=True, size=9 + i); c.fill = PatternFill("solid", fgColor="FFFF0" + str(i))\nw.save("look.xlsx")')
+  const anew = (name) => `import pandas as pd\npd.read_excel("look.xlsx").to_excel("look.xlsx", index=False${name})`
+  for (const name of ['', ', sheet_name="Price list"']) { const said = await change(anew(name)); check(/LOST the sheet Prices/.test(said), '148: a workbook that was written anew is still named', said); await run(`import shutil\nshutil.copyfile(r"${copyOf(said)}", "look.xlsx")`) }
+  py('import openpyxl\nw = openpyxl.Workbook(); w.active.title = "Other"; w.active.append(["Something", "else"]); w.create_sheet("Two").append([1]); w.save("budget.xlsx")')
+  check(/lost the sheet Budget Overview, Monthly Summary/.test(look()), '148: two sheets with other content are no new names', look())
+}
+
+async function files() {
+  // 144, 153: the same faults in a file that a script wrote, with the right formula.
+  py(`import openpyxl
+from openpyxl.worksheet.formula import ArrayFormula
+w = openpyxl.Workbook(); d = w.active; d.title = "Data"
+for r in [["Kind","Amount"],["Income",100],["Rent",40],["Income",50],["Food",10],["Income",7]]: d.append(r)
+s = w.create_sheet("Sum"); s["A1"] = "Income"; s["B1"] = "=SUMIF(Data!A2:A6,'Income',Data!B2:B6)"; s["A2"] = "All"; s["B2"] = "=Data!B2:B6"; w.save("typed.xlsx")
+s["B1"] = '=SUM(FILTER(Data!B2:B6,Data!A2:A6="Income"))'; s["B2"] = "=COUNTA(UNIQUE(Data!A2:A6))"; s["A3"] = "List"; s["B3"] = ArrayFormula("B3:B7", "=Data!B2:B6"); w.save("newer.xlsx")`)
+  const { defects, grids } = app('defects.cjs'), wrong = defects(path.join(dir, 'typed.xlsx')).join('; ')
+  check(/text in single quotes/.test(wrong) && /names a whole range/.test(wrong) && /B1 on the sheet "Sum" =SUMIF\(Data!A2:A6,"Income",Data!B2:B6\)/.test(wrong), '153: both are named, and the right formula too', wrong)
+  await app('sheet-results.cjs').fill(path.join(dir, 'newer.xlsx'))
+  const cells = grids(path.join(dir, 'newer.xlsx'))[1].rows
+  check(cells.get(1).get(2).v === '157' && /_xlfn\._xlws\.FILTER\(/.test(cells.get(1).get(2).x) && cells.get(2).get(2).v === '3', '144: FILTER and UNIQUE work inside a sum when the file is opened', [...cells].map(([r, row]) => [r, row.get(2)]))
+  check(!defects(path.join(dir, 'newer.xlsx')).length, '144: and nothing is wrong with them, nor with a list that is marked as one', defects(path.join(dir, 'newer.xlsx')))
+
+  // 145: plain text keeps its lines, its points and its wrapped paragraphs.
+  const { docAnalytics } = app('pro-workbench.cjs'), word = async (name, text) => {
+    put(name + '.txt', text)
+    const made = await docAnalytics({ action: 'convert_doc', file: name + '.txt', outputPath: name + '.docx' }, dir)
+    return { made, list: JSON.parse(py(`import docx,json\nprint(json.dumps([[p.style.name, p.text] for p in docx.Document("${name}.docx").paragraphs]))`)) }
+  }
+  const notes = ['Dana Example', 'Oslo | 555 0142 | dana@example.com', 'Warehouse supervisor with 8 years in logistics and cold storage', 'Shift lead, Harbour Freight, 2019-2024: ran a team of 14 across two docks', 'Forklift trainer, Alpine Foods, 2016-2019: trained 40 new drivers', 'Skills: WMS, inventory counts, scheduling', 'Education: BA Business, 2015', 'Languages: English, Norwegian']
+  const resume = await word('my_background', notes.join('\r\n'))
+  check(resume.list.map((x) => x[1]).join('\n') === notes.join('\n'), '145: every line of the notes stays a line', resume.list)
+  check(/plain text without headings[\s\S]*write the content to a \.md file/.test(resume.made.note || ''), '145: and the way to a designed document is named', resume.made)
+  const letter = await word('letter', 'Dear Ms Moss,\n\nthank you for your letter of 3 March. We have looked at the offer in detail and\nwould like to go ahead with the second option, provided that the delivery can be\nmade before the end of May.\n\nWhat we need:\n• 20 chairs\n• 5 tables\nDelivery to:\nMain Street 5\n')
+  check(letter.list[1]?.[1] === 'thank you for your letter of 3 March. We have looked at the offer in detail and would like to go ahead with the second option, provided that the delivery can be made before the end of May.', '145: a paragraph that was wrapped at the edge flows together as before', letter.list)
+  check(letter.list.slice(2).map((x) => x[1]).join('|') === 'What we need:|20 chairs|5 tables|Delivery to:\nMain Street 5' && letter.list[3][0] !== letter.list[2][0], '145: points become a list, and what follows is no part of it', letter.list)
+  const old = await word('old', Buffer.from('Größe: 5 m\r\nPreis: 20 €', 'latin1').map((b) => (b === 0xac ? 0x80 : b)))
+  check(old.list.map((x) => x[1]).join() === 'Größe: 5 m\nPreis: 20 €', '145: an older file of Windows keeps its umlauts', old.list)
+  put('report.md', '# Title\n\nOne\ntwo\n'); const md = await docAnalytics({ action: 'convert_doc', file: 'report.md', outputPath: 'report.docx' }, dir)
+  check(md.headings?.join() === 'Title' && !md.note, '145: a .md file is read as before', md)
+}
+
+function links() {
+  // 153: the model is asked for an address that opens, and one with file:/// opens too.
+  const body = { tools: [], messages: [{ role: 'system', content: 'You are FinalCommand.\n\nPrefer showing the primary results within your final response. More.' }] }
+  app('tidy.cjs').tidy(body)
+  const [, line] = body.messages[0].content.split('\n\n')
+  check(/\[plan\.xlsx\]\(<plan\.xlsx>\)/.test(line) && !/absolute|<\//.test(line), '153: a link is the path in the project', line)
+  check(JSON.parse(fs.readFileSync(path.join(__dirname, '../app/opening.json'), 'utf8')).every((x) => JSON.stringify(x.system).includes(line)), '153: the shipped start says the same')
+  const page = fs.readFileSync(path.join(root, 'runtime/harness/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/client.js'), 'utf8')
+  const link = new Function(page.slice(page.indexOf('function isExplicitFilePath('), page.indexOf('const MarkdownDelegateContext=')) + ';return parseFileLink')()
+  check(link('file:///D:/Work/General/Duplex%20Comparison.xlsx')?.path === 'D:/Work/General/Duplex Comparison.xlsx' && link('plan.xlsx')?.path === 'plan.xlsx' && link('D:/a.xlsx')?.path === 'D:/a.xlsx', '153: a file of this PC opens beside the chat')
+  check([...['https://a.example/b.xlsx', 'file://server/share/a.xlsx', 'file:////server/share/a.xlsx', 'javascript:alert(1)']].every((x) => link(x) === undefined), '153: a web page and another computer are no file of this PC')
+}
+
+async function run() {
+  formulas(); headings(); gate(); links()
+  await saves()
+  await files()
+}
+run().catch((e) => failed.push(e.stack)).finally(() => {
+  try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}
+  console.log(failed.length ? `${failed.length} of ${count} failed:\n` + failed.join('\n') : `ok, ${count} checks`)
+  process.exitCode = failed.length ? 1 : 0
+  assert.equal(failed.length, 0, failed[0])
+})
