@@ -354,7 +354,7 @@ function verifyTurnClaims(turn, messages, assistantText, folder, told) {
     }
   }
   if (folder && told === undefined) {
-    const asked = said(messages[lastUserIdx])
+    const asked = require('./places.cjs').typed(said(messages[lastUserIdx]))
     for (const f of requestedFiles(asked)) {
       const known = [...writtenFiles].some((w) => path.basename(w).toLowerCase() === path.basename(f).toLowerCase())
       if (!known && !fs.existsSync(path.resolve(folder, f))) warnings.push(`You asked for "${f}", but it was not created.`)

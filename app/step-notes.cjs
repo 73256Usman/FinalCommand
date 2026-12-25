@@ -2,6 +2,7 @@
 // Short facts next to a result, at the moment when they still help:
 // a number that stands in no source and was never calculated, and files of a list that were left out.
 const path = require('node:path')
+const { typed } = require('./places.cjs')
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
 const parse = (v) => { try { return JSON.parse(v || '{}') } catch { return {} } }
 const person = (m) => m.role === 'user' && !/^\s*</.test(text(m))
@@ -73,7 +74,7 @@ const base = (s) => s.replace(/\\+/g, '/').split('/').at(-1).toLowerCase()
 const wanted = (messages, turn) => {
   const ask = messages.findLast(person)
   if (!ask) return []
-  const said = text(ask)
+  const said = typed(text(ask))
   if (turn?.wanted?.said === said) return turn.wanted.files
   const files = require('./harness-intel.cjs').requestedFiles(require('./long-check.cjs').original(said))
   if (turn) turn.wanted = { said, files }
@@ -273,7 +274,7 @@ function annotate(messages, turn, folder) {
   const goals = wanted(messages, turn), saved = turn ? (turn.savedFiles ??= new Set()) : new Set(), pieces = new Map()
   let since = 0, runs = []
   const words = turn ? (turn.words ??= new Set()) : new Set(), learned = turn ? (turn.learned ??= new WeakSet()) : new WeakSet()
-  const ask = text(messages.findLast(person) || {})
+  const ask = typed(text(messages.findLast(person) || {}))
   const lost = turn ? (turn.lost ??= new Set()) : new Set(), told = turn ? (turn.toldLost ??= new Set()) : new Set()
   const looseAt = turn ? (turn.looseAt ??= new Map()) : new Map()
   const doubt = (file, list) => { const key = base(String(file)), had = looseAt.get(key) || new Set(); looseAt.set(key, had); for (const x of list) loose.add(Number(x)), had.add(Number(x)) }

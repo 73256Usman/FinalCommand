@@ -130,7 +130,7 @@ const LINES = /\bline (?:numbers?|references?)\b|\b(?:log|evidence) lines?\b|\bl
 function forModel(messages, folder, turn) {
   messages = require('./step-notes.cjs').annotate(messages, turn, folder)
   const asked = messages.findLast((m) => m.role === 'user' && !/^\s*</.test(text(m) || ''))
-  const keep = LINES.test(text(asked) || '')
+  const keep = LINES.test(require('./places.cjs').typed(text(asked) || ''))
   // Long absolute paths cost tokens and get mistyped. Files in the project are shown by their short name.
   const root = folder ? path.resolve(folder) + path.sep : ''
   const brief = (value) => {

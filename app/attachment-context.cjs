@@ -387,8 +387,9 @@ function insert(body, frame, choice, data) {
     delete body.parallel_tool_calls
     delete body.tool_choice
   } else {
+    // The harness puts notes of its own behind the request, such as the time. The files belong to what the person wrote.
     const last = body.messages.findLast(
-      (m) => m.role === 'user' && !(typeof m.content === 'string' && /^\s*<system-reminder>/.test(m.content)),
+      (m) => m.role === 'user' && !/^\s*<(?:system-reminder|added-by-person)>/.test(typeof m.content === 'string' ? m.content : m.content?.[0]?.text || ''),
     )
     if (!last) return
     body.messages[0].content +=

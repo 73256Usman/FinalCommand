@@ -68,8 +68,8 @@ function enabled(messages) {
         typeof m.content === 'string' ? m.content : m.content?.[0]?.text || '',
       ),
   )
-  const q =
-    typeof last?.content === 'string' ? last.content : (last?.content || []).map((p) => p.text).join(' ')
+  const q = require('./places.cjs').typed(
+    typeof last?.content === 'string' ? last.content : (last?.content || []).map((p) => p.text).join(' '))
   return (
     !/<\/?think>/i.test(q) &&
     !/\b(?:repeat|verbatim|exact(?:ly)?|literal|same line|duplicate|(?<!\.)csv|reproduce|transcribe|(?<!\.)json|(?<!\.)xml|template|raw data)\b/i.test(
