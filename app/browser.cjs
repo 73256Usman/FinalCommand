@@ -40,6 +40,20 @@ function quoted(s) {
   const all = [...new Set([...String(s || '').matchAll(/["“”]([^"“”\n]{1,200})["“”]/g)].map((m) => m[1].trim()))].filter((x) => !/\.\w{2,5}$/.test(x))
   return all.length === 1 ? all[0] : ''
 }
+// What the person said to put into the small window of a page: 'provide access code HOA-7741 in the prompt dialog'.
+const ASKED = /\b(?:prompts?|dialogs?|pop-?ups?|answer|when (?:it|the page) asks|asks? for)\b/i
+function answered(s) {
+  // The name of a button that is pressed is no answer.
+  const free = String(s || '').replace(/\b(?:click|press|tap|hit|open|choose|select|view|check)(?:s|ing)?\s+(?:on\s+)?(?:the\s+)?(?:(?:button|link|tab|box)\s+)?["“”][^"“”\n]{1,200}["“”]|["“”][^"“”\n]{1,200}["“”]\s+(?:button|link|tab)\b/gi, ' ')
+  if (!ASKED.test(free)) return ''
+  const found = new Set()
+  for (const step of free.split(/(?<=[.!?;])\s+|\n|\(\d+\)/)) {
+    if (!ASKED.test(step)) continue
+    const own = quoted(step) || /\b(?:codes?|pin|answer|with|enter|type|provide|give|use)\s+(?:is\s+|the\s+|it\s+)?([A-Za-z0-9][\w-]*\d[\w-]*)/i.exec(step.replace(/["“”][^"“”\n]*["“”]/g, ' '))?.[1]
+    if (own) found.add(own)
+  }
+  return found.size === 1 ? [...found][0] : found.size ? '' : quoted(free)
+}
 class Browser {
   // own(): addresses of FinalCommand itself, which no page and no model may open.
   constructor({ View, partition, changed = () => {}, own = () => [], downloads, askDownload = async () => true, note = () => {}, serve }) {
@@ -580,7 +594,7 @@ class Browser {
       if (t.error || t.view.webContents.isLoadingMainFrame()) return await this.look(t, how)
       await permit(u)
       const asked = await t.view.webContents.executeJavaScript('(window.fcAsked || []).splice(0)').catch(() => [])
-      for (const m of Array.isArray(asked) ? asked.slice(0, 5) : []) (t.dialogs ??= []).push(`The page asked for a text: "${short(String(m), 300)}" ` + (args.answer ? `The answer was "${short(String(args.answer), 200)}".` : 'It got none, so the step counts as cancelled and what the page shows now is not the result. Do it again now: ' + JSON.stringify({ action, ...(args.ref ? { ref: args.ref } : {}), ...(args.key ? { key: args.key } : {}), answer: quoted(want) || 'the text' })))
+      for (const m of Array.isArray(asked) ? asked.slice(0, 5) : []) (t.dialogs ??= []).push(`The page asked for a text: "${short(String(m), 300)}" ` + (args.answer ? `The answer was "${short(String(args.answer), 200)}".` : 'It got none, so the step counts as cancelled and what the page shows now is not the result. Do it again now: ' + JSON.stringify({ action, ...(args.ref ? { ref: args.ref } : {}), ...(args.key ? { key: args.key } : {}), answer: answered(want) || 'the text' })))
       const said = (t.dialogs || []).splice(0).map((x) => x + '\n').join('')
       return said + (await this.look(t, how))
     }
@@ -628,7 +642,7 @@ class Browser {
     // A small window of the page that asks for a text gets it with the click. Models also call this text or value.
     if (/^(?:click|press|key)$/.test(action) && args.answer === undefined && args.value !== undefined) args = { ...args, answer: args.value }
     // The person said in the request what to answer there.
-    if (action === 'click' && args.answer === undefined && quoted(want) && /\b(?:prompts?|dialogs?|pop-?ups?|answer|when (?:it|the page) asks|asks? for)\b/i.test(want)) args = { ...args, answer: quoted(want) }
+    if (action === 'click' && args.answer === undefined && answered(want)) args = { ...args, answer: answered(want) }
     this.changed()
     try {
       const given = turn && this.given?.turn === turn && args.tab === undefined && !/^(?:tabs|switch|close)$/.test(action) && this.given.id
@@ -922,4 +936,4 @@ function ownOnly(session, origin) {
     done({ cancel: /^(?:https?|wss?):/i.test(d.url) && other })
   })
 }
-module.exports = { Browser, address, typed, FINAL, MONEY, ownOnly }
+module.exports = { Browser, answered, address, typed, FINAL, MONEY, ownOnly }

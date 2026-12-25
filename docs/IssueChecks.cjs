@@ -1,5 +1,5 @@
 'use strict'
-// The issues of 23 and 24 December 2026 (91 to 110, 116 and 126), each checked with what its report shows and with what must stay as it was.
+// The issues of 23 and 24 December 2026 (91 to 110, 115 to 117, 119, 120 and 126), each checked with what its report shows and with what must stay as it was.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert'), { spawnSync } = require('node:child_process')
 const root = path.resolve(__dirname, '..'), app = (n) => require('../app/' + n), python = path.join(root, 'runtime', 'python', 'python.exe')
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-issues-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home')
@@ -216,7 +216,35 @@ async function newest() {
   const big = await lab('large.bin', { pattern: 'orchid' })
   check(big.otherStrings.length === 100 && big.stringsNotShown === 803 && /no proof/.test(big.stringsNote) && big.patternMatches.strings.join() === 'orchid-key' && !big.indicators.domains.length, '116: a long list says what it leaves out, and pattern finds the rest', { ...big, otherStrings: big.otherStrings.length })
 }
-run().then(newest).catch((e) => failed.push(e.stack)).finally(() => {
+async function batch() {
+  // 115: a helper that the message names with its file is offered, and it starts by itself.
+  const tools = ['read', 'run_python', 'research_web', 'doc_analytics', 'git_ops', 'log_profile', 'data_profile', 'case_record', 'case_review'].map((name) => ({ function: { name } }))
+  const routed = (ask) => { const body = { messages: [{ role: 'system', content: 's' }, user(ask)], tools: [...tools] }, t = turn({ fileAccess: 'full' }); app('work-connectors.cjs').route(body, t, ask, []); return { body, t, names: body.tools.map((x) => x.function.name) } }
+  const settled = async (ask, notes, json = async () => ({})) => { const { body, t } = routed(ask); t.savedLines = notes; await app('truth.cjs').prepare({ engine: { json, state: { cacheRam: 4096 } }, body, turn: t, ask, folder: dir, mode: 'work', used: 0 }); return { ...t.truth, choice: body.tool_choice, messages: JSON.stringify(body.messages) } }
+  put('soc/entra_signin.jsonl', '{"src_ip":"192.0.2.11"}\n{"src_ip":"192.0.2.11"}\n{"src_ip":"203.0.113.77"}\n')
+  const profile = 'profile soc/entra_signin.jsonl top src_ip', started = await settled(profile)
+  check(routed(profile).names.includes('log_profile') && started.page?.tool === 'log_profile' && started.choice === 'required', '115: a log that is named with its helper is profiled at once', started)
+  check(routed('profile soc/readings.csv').names.includes('data_profile') && routed('show confirmed findings').names.includes('case_review') && routed('record finding retry as open "Confirm the retry interval"').names.includes('case_record'), '115: tables and the journal of findings have their helpers too')
+  check(!routed('Which file is the largest here?').names.some((n) => /profile|case_/.test(n)), '115: other requests keep the short list')
+  const opened = await settled('Which address in soc/entra_signin.jsonl is seen most often, and why is that strange?')
+  check(opened.act && opened.tool === 'read' && opened.choice === 'required', '115: a named .jsonl file is opened before anybody answers', opened)
+  // 117: the text for the small window of a page.
+  const { answered } = app('browser.cjs')
+  const portal = '(1) Enter "Elena Vance" in Owner Name and type "SOLAR26" in Project Keyword. (2) Click "Unlock Submission" and provide access code HOA-7741 in the prompt dialog. (3) Click "Submit HOA Request", dismiss the alert dialog, and report the status.'
+  check(answered(portal) === 'HOA-7741', '117: the code beside the word prompt is the answer', answered(portal))
+  check(answered('Click Apply. When the page asks for a text, answer it with "SAVE25".') === 'SAVE25' && answered('Click the "Rename" button, enter "Q4 plan" in the pop-up') === 'Q4 plan', '117: a quoted answer still counts')
+  check(!answered('Click "Unlock" and dismiss the dialog') && !answered('Answer the first prompt with "Ana" and the second prompt with "Bob"') && !answered('Fill in "Ana" and send it'), '117: the name of a button and a doubtful text are never sent')
+  // 119: a question that a saved note answers.
+  const notes = 'my name is Ana\nour company travel per-diem cap is $85 per day.\nthe staging server is at 10.0.0.5', look = async () => ({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'L', logprob: 0 }] }] } }] })
+  const cap = await settled('What is our saved company travel per-diem cap?', notes, look)
+  check(!cap.act && !cap.choice && /\$85 per day/.test(cap.note) && cap.messages.includes('$85 per day'), '119: a saved note answers without a forced look', cap)
+  for (const ask of ['Is the staging server online?', 'What is the per-diem cap in Germany?', 'What is my disk usage?']) check((await settled(ask, notes, look)).choice === 'required', '119: this still needs a look: ' + ask)
+  // 120: a script that was only shown.
+  const { needsCodeExecution } = app('harness-intel.cjs'), python = [{ function: { name: 'run_python' } }], shown = '```python\nimport json\nfor line in open("soc/cloudtrail.jsonl"):\n    print(json.loads(line)["eventTime"])\n```'
+  for (const ask of ['Correlate all events for user t.brenner across soc/cloudtrail.jsonl and soc/portal.log into one timeline. Convert every timestamp to UTC and decode the Base64 staging target.', 'Decode czM6Ly9zaW0tZXhmaWwtYnVja2V0LTQ0', 'Sort contacts.csv by last name']) check(needsCodeExecution(ask, shown, python, []), '120: this wants a result, not a script: ' + ask)
+  for (const ask of ['How do I sort a list in Python?', 'Write a function that merges a.csv and b.csv', 'Convert this loop into a comprehension', 'Explain how to decode access.log']) check(!needsCodeExecution(ask, shown, python, []), '120: this wants the code: ' + ask)
+}
+run().then(newest).then(batch).catch((e) => failed.push(e.stack)).finally(() => {
   try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}
   console.log(failed.length ? `${failed.length} of ${count} failed:\n` + failed.join('\n') : `ok, ${count} checks`)
   process.exitCode = failed.length ? 1 : 0

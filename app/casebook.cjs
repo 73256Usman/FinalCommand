@@ -84,7 +84,7 @@ async function handle(x, { home, project, ask, check }) {
       label,
       evidence: content
         ? content + (start + 10 < list.length ? '\nMore entries on page ' + (x.page + 1) + '.' : '')
-        : 'No entries on this page.',
+        : 'No entries on this page. Findings that were saved with engagement_findings are listed there.',
       observed: new Date().toISOString(),
     }
   }

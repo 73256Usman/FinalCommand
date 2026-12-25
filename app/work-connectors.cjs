@@ -83,7 +83,7 @@ function register(ctx, defineTool) {
         type: 'string',
         required: true,
         enum: ['open', 'read', 'find', 'click', 'type', 'choose', 'press', 'scroll', 'wait', 'back', 'forward', 'reload', 'tabs', 'switch', 'close', 'screenshot', 'pdf', 'size', 'errors', 'check'],
-        description: 'open (url), read (part for long pages), find (text), click (ref), type (ref, text, enter; for a file field text is the path of the file), choose (ref, text), or type with fields to fill in a whole form in one step, press (key), scroll (to: down, up, top, bottom), wait (text or a new page), switch or close (tab), screenshot or pdf (file), size (to: phone, tablet, desktop), errors, check (tries out a page under development: errors, dead buttons, phone width).',
+        description: 'open (url), read (part for long pages), find (text), click (ref, and answer if the page asks for a text), type (ref, text, enter; for a file field text is the path of the file), choose (ref, text), or type with fields to fill in a whole form in one step, press (key), scroll (to: down, up, top, bottom), wait (text or a new page), switch or close (tab), screenshot or pdf (file), size (to: phone, tablet, desktop), errors, check (tries out a page under development: errors, dead buttons, phone width).',
       },
       url: string('Address for open, or the path of a file such as page.html.', false),
       ref: { type: 'number', description: 'Number of the part to click, type into or choose from.' },
@@ -727,10 +727,15 @@ function register(ctx, defineTool) {
     })
   }
 }
-const calculators = Object.keys(require('./quantitative.cjs').descriptions)
+const named = [
+  ...Object.keys(require('./quantitative.cjs').descriptions),
+  ...require('./research.cjs').names,
+  ...Object.keys(require('./casebook.cjs').desc),
+  ...Object.keys(require('./web-archive.cjs').desc),
+]
 function onDemand(i) {
   if (!i.explicit || require('./request.cjs').advice(i.text)) return ''
-  if (i.extension) return i.extension.name === 'ocr_page' || calculators.includes(i.extension.name) ? i.extension.name : ''
+  if (i.extension) return i.extension.name === 'ocr_page' || named.includes(i.extension.name) ? i.extension.name : ''
   if (i.fileTool === 'transcribe_audio') return i.fileTool
   return i.browser ? 'open_browser' : ''
 }

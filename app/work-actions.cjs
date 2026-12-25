@@ -38,7 +38,8 @@ function handler(services) {
       if (
         ['full', 'auto'].includes(i?.fileAccess) &&
         (['search_sources', 'browse_page', 'ocr_page', 'transcribe_audio'].includes(name) ||
-          Object.hasOwn(require('./quantitative.cjs').descriptions, name))
+          Object.hasOwn(require('./quantitative.cjs').descriptions, name) ||
+          require('./research.cjs').names.includes(name))
       )
         return
       if (!(await confirm(title, body, action))) throw Error('Cancelled. No action was taken.')
