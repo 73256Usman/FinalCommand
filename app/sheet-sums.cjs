@@ -289,14 +289,18 @@ function resolve(at, r, c, x) {
   return lost ? '' : now
 }
 const same = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-// The rows name rent, food and transport and the headings do not. Nothing of a row may get lost.
+// The rows name rent, food and transport and the headings do not. Nothing of a row may get lost, and no heading that is only still empty.
 function named(s) {
   const objects = s.rows.filter((r) => r && typeof r === 'object' && !Array.isArray(r)), heads = s.headers.map(String), extra = []
   for (const r of objects) for (const [k, v] of Object.entries(r)) if (v !== '' && v !== null && v !== undefined && !heads.some((h) => same(h) === same(k)) && !extra.includes(k)) extra.push(k)
   if (!extra.length || objects.length !== s.rows.length) return s.headers
-  const used = heads.filter((h) => objects.some((r) => Object.entries(r).some(([k, v]) => same(k) === same(h) && v !== '' && v !== null)))
   // The keys keep the order in which the rows name them. A formula was written with that order in mind.
-  return Object.keys(Object.assign({}, ...objects)).filter((k) => extra.includes(k) || used.some((h) => same(h) === same(k))).map((k) => used.find((h) => same(h) === same(k)) || k.charAt(0).toUpperCase() + k.slice(1).replaceAll('_', ' '))
+  const out = [...new Set(Object.keys(Object.assign({}, ...objects)).map((k) => heads.find((h) => same(h) === same(k)) || (extra.includes(k) ? k.charAt(0).toUpperCase() + k.slice(1).replaceAll('_', ' ') : '')).filter(Boolean))]
+  const open = heads.filter((h) => !out.includes(h)), typed = extra.filter((k) => objects.some((r) => ![undefined, null, ''].includes(r[k]) && !/^=/.test(r[k])))
+  // "Month, Category, Amount" over rows with rent, food and transport: the rows are another table, and its columns take the place of these
+  // headings. Otherwise a heading that no row fills yet is a column for the person, and it stays behind the one before it.
+  if (open.length * 2 < heads.length || typed.length * 2 < open.length) heads.forEach((h, i) => { if (!out.includes(h)) out.splice(i && out.indexOf(heads[i - 1]) + 1, 0, h) })
+  return out
 }
 // "=SUM(A2:A7) | =SUM(B2:B7)" in the columns B and C: the letters are off by the same step in the whole row.
 function beside(rows) {
