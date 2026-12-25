@@ -53,4 +53,13 @@ function note(found, weighed) {
   if (file) return `\n\n> **Checked by the app:** This answer says ${SAYS[found.chat]}, but ${file.name} says ${SAYS[file.says]}. ${own}`
   return found.all.some((t) => t.says !== found.wanted) ? `\n\n> **Checked by the app:** ${own} Look at this yourself before you act on it.` : ''
 }
-module.exports = { read, question, note }
+// "Confirmed, refuted or open?" and the answer is "Refuted, the logs do not mention it". Where nothing was written down,
+// nothing is proven either way.
+const OPEN = '(?:unproven|open|unconfirmed|inconclusive|not proven|unverified|unknown)', AGAINST = '(?:refuted|disproven|ruled out)'
+const offers = (ask) => new RegExp(`\\b${AGAINST}\\b[^?]*\\b${OPEN}\\b|\\b${OPEN}\\b[^?]*\\b${AGAINST}\\b`, 'i').test(ask)
+const RULED = new RegExp(`(?<!\\b(?:not|nor|neither|cannot|can['’]t|never|or)\\s(?:[\\w'’]+\\s){0,3})\\b${AGAINST}\\b`, 'i')
+const NOTHING = /\bnot (?:mentioned|found|present|listed|recorded|seen|logged)\b|\bno (?:\w+ ){0,3}(?:entr(?:y|ies)|records?|mentions?|evidence|traces?|signs?|lines?|events?|logs?)\b|\bnever (?:appears?|mentioned)\b|\b(?:do(?:es)? not|did not|doesn['’]t) (?:appear|show|mention|contain)\b|\bnowhere\b|\babsent\b/i
+const OTHERWISE = /\b(?:denied|blocked|refused|rejected|offline|shut down|switched off|decommissioned)\b/i
+const CHOICE = 'Refuted needs a record that shows the opposite. If the records hold nothing about it, the answer is open (unproven): say so, name what was searched, and say which record could settle it.'
+const absent = (ask, said) => offers(ask) && RULED.test(said) && NOTHING.test(said) && !OTHERWISE.test(said)
+module.exports = { read, question, note, offers, absent, CHOICE }

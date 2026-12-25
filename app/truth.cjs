@@ -296,6 +296,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (later) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, later].filter(Boolean).join('\n') }
     // Such a request sounds like one that needs a look, and the look is the harm.
     if (mode === 'work' && tools.size && require('./web-way.cjs').doubt(ask)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, EVIDENCE].filter(Boolean).join('\n') }
+    const verdict = require('./verdict.cjs')
+    if (mode === 'work' && tools.size && verdict.offers(ask)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, verdict.CHOICE].filter(Boolean).join('\n') }
     const line = !turn.truth && require('./harness-intel.cjs').noted(ask, turn.savedLines)
     if (line) turn.truth = { note: 'The person had this saved: ' + JSON.stringify(line.slice(0, 400)) + '. If it answers the question, answer from it now. Look further only if it does not.' }
     // The model writes down the steps, the app does the arithmetic. A file in the question has its own numbers.

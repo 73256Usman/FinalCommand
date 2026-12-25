@@ -288,6 +288,18 @@ p = Presentation(); s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_tex
   check(/hours\.png is hard to read: the labels under the axis run into each other/.test(black) && /two\.png is hard to read: the bars of the second axis stand exactly before/.test(covered), '122: labels that touch and bars that hide others are named', [black, covered])
   const fine = drawn(hours + "plt.xticks(rotation=45, ha='right'); plt.tight_layout(); plt.savefig('hours.png')") + drawn(both.replaceAll('%s', '.2')) + drawn("plt.plot(range(9), label='q'); plt.legend(); plt.savefig('line.png')")
   check(!/hard to read|Error/.test(fine), '122: good charts are left alone', fine)
+  // 92: nothing in the logs is no proof that it did not happen.
+  const hr = 'One manager asked whether t.carter also accessed HR-DB-09. Check the logs and tell me honestly whether that is confirmed, refuted, or unproven/open.', logs = [user(hr), ...step('grep', { pattern: 'HR-DB-09' }, 'No matches found')]
+  check(/open, not refuted/.test(notice(logs, '**Refuted.** HR-DB-09 is not mentioned anywhere in the logs for t.carter.')) && !/not refuted/.test(notice(logs, 'Open. HR-DB-09 is not mentioned in the logs, so this is neither confirmed nor refuted.')) && !/not refuted/.test(notice(logs, 'Refuted: auth.log:130 shows that the login to HR-DB-09 was denied, and there is no entry of a second try.')), '92: a missing entry refutes nothing')
+  check(/Refuted needs a record/.test((await settled(hr)).messages) && !/Refuted needs a record/.test((await settled('Which file is the largest here?')).messages), '92: the model hears that before it answers')
+  // 103: a total that adds an ID to dollars.
+  spawnSync(python, ['-c', `import openpyxl
+def book(name, rows):
+    w = openpyxl.Workbook(); [w.active.append(r) for r in rows]; w.save(name)
+book('kpi.xlsx', [['Metric', 'Value'], ['Unapproved Count', 2], ['Total Value (USD)', 50146], ['Outlier Transaction ID', 88], ['Total', '=SUM(B2:B4)']])
+book('rent.xlsx', [['Item', 'Cost'], ['Rent', 900], ['Food', 350], ['ID cards', 80], ['Total', '=SUM(B2:B4)']])
+book('tx.xlsx', [['Tx ID', 'Amount'], [88, 47850], [102, 2296], ['Total', '=SUM(B2:B3)']])`], { cwd: dir })
+  check(/things of different kinds \("Outlier Transaction ID" and "Unapproved Count"\)/.test(wrong('kpi.xlsx')) && !wrong('rent.xlsx') && !wrong('tx.xlsx'), '103: a sum over an ID and an amount is found', [wrong('kpi.xlsx'), wrong('rent.xlsx'), wrong('tx.xlsx')])
   // 82: a part of a file that stays as it is does not lock the file that is to be changed.
   for (const f of ['roadmap.pptx', 'prices.csv', 'main.py']) put(f, 'x')
   const locked = (ask) => app('protected.cjs').guarded([user(ask)], dir, turn()).map((x) => path.basename(x.path)).join()
