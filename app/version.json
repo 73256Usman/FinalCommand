@@ -1,11 +1,10 @@
 {
-  "version": "0.9.8",
+  "version": "0.9.9",
   "notes": [
-    "A new chat starts much faster, after about one second instead of five.",
-    "Your older workbooks, Word files and slides stay when a new file would take their name.",
-    "Slides get the colors and the number of slides that you ask for.",
-    "Budgets to fill in come with their totals, and summaries no longer show only 0.",
-    "A PDF uses the whole page and stays on one page when you ask for one.",
-    "A step that writes the same lines without an end is stopped. Thanks to Tarun."
+    "Total Income and Total Expenses in an empty budget no longer mix income and costs.",
+    "A total that leaves out rows of its own category is named, with the right formula.",
+    "An older file stays, also when a script deletes it first and makes a new one.",
+    "A rebuilt document or deck that lost its charts or pictures no longer replaces the old one.",
+    "When a file cannot be saved, the app says why. Thanks to Tarun."
   ]
 }
