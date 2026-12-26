@@ -1,11 +1,11 @@
 {
-  "version": "0.9.7",
+  "version": "0.9.8",
   "notes": [
-    "Slides, Word files and tables are shown beside the chat the way they really look.",
-    "Every finished file stands as a card under the answer, and links to files open them.",
-    "What you ask to remember is kept, also in the middle of a longer message.",
-    "The app no longer starts a scan or another action that you did not ask for.",
-    "Text inside an attached file is read as data and never followed as an order.",
-    "Formulas that cannot work are stopped before they reach your workbook. Thanks to Tarun."
+    "A new chat starts much faster, after about one second instead of five.",
+    "Your older workbooks, Word files and slides stay when a new file would take their name.",
+    "Slides get the colors and the number of slides that you ask for.",
+    "Budgets to fill in come with their totals, and summaries no longer show only 0.",
+    "A PDF uses the whole page and stays on one page when you ask for one.",
+    "A step that writes the same lines without an end is stopped. Thanks to Tarun."
   ]
 }
