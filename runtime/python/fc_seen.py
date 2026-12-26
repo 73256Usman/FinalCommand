@@ -735,6 +735,24 @@ def _by_name(full):
     return None
 
 
+def may_look(path):
+    """In Ask the guard ends a script at the first look outside the project, also when it is one of these helpers that looks."""
+    if not os.environ.get("FC_QUIET"):
+        return True
+    from fc_quiet import _SECRET
+
+    place = os.path.normcase(os.path.realpath(path))
+    tops = [os.environ.get("FC_ROOT") or os.getcwd(), *(os.environ.get("FC_ATTACHED") or "").split("|")]
+    return not _SECRET.search(place) and any((place + os.sep).startswith(os.path.normcase(os.path.realpath(t)) + os.sep) for t in tops if t)
+
+
+def walk(root):
+    """os.walk goes through a junction to wherever it leads."""
+    for top, folders, files in os.walk(root):
+        folders[:] = [f for f in folders if may_look(os.path.join(top, f))]
+        yield top, folders, files
+
+
 def _elsewhere(name):
     """Where a file really is, or what lies in the folder instead."""
     import difflib
@@ -747,7 +765,7 @@ def _elsewhere(name):
     here, root = os.getcwd(), os.environ.get("FC_ROOT") or os.getcwd()
     want = os.path.basename(name.rstrip("\\/")).lower()
     found, looked = [], 0
-    for top, folders, files in os.walk(root):
+    for top, folders, files in walk(root):
         folders[:] = [f for f in folders if f not in ("node_modules", ".git", "__pycache__", ".venv")]
         looked += len(files) + len(folders)
         found += [os.path.join(top, f) for f in files + folders if f.lower() == want]
@@ -756,6 +774,8 @@ def _elsewhere(name):
     if found:
         return [f"  It is not there, but here: {', '.join(os.path.relpath(f, here).replace(os.sep, '/') for f in found[:3])}   (the script runs in {here})"]
     folder = os.path.dirname(os.path.abspath(name))
+    if not may_look(folder):
+        return ["  There is no file of that name in the project."]
     if os.path.isdir(folder):
         names = sorted(os.listdir(folder))
         near = difflib.get_close_matches(want, names, 4, 0.6)

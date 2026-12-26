@@ -19,7 +19,7 @@ MODULES = set(
     "__future__ math cmath statistics datetime time decimal fractions itertools functools collections re json csv random pathlib string "
     "textwrap calendar operator heapq bisect typing dataclasses enum unicodedata difflib hashlib base64 glob fnmatch zoneinfo numbers array copy "
     "pprint html struct abc contextlib tomllib locale secrets uuid "
-    "numpy pandas scipy sympy openpyxl pdfplumber pypdf docx pptx read_any bs4 yaml dateutil tabulate".split()
+    "numpy numpy_financial pandas scipy sympy openpyxl pdfplumber pypdf docx pptx read_any bs4 yaml dateutil tabulate".split()
 )
 OS = set("path listdir walk scandir getcwd sep linesep stat fspath PathLike cpu_count altsep curdir pardir extsep SEEK_SET SEEK_END".split())
 SYS = set("stdout stderr stdin argv exit maxsize version version_info platform float_info int_info byteorder setrecursionlimit getsizeof set_int_max_str_digits".split())
@@ -215,8 +215,6 @@ _WRITERS = {
     "scipy.stats._distn_infrastructure": ("_attach_argparser_methods",),
     "sympy.parsing.sympy_parser": ("parse_expr",),
     "sympy.utilities.lambdify": ("_import",),
-    # Python looks at a failing line once more to mark the place in its message. It only reads it.
-    "traceback": ("_extract_caret_anchors_from_line_segment",),
 }
 # A line in the first two that says in which letters the text is written. Python would then read other words than check().
 _TWO = re.compile(rb"[^\r\n]*(?:\r\n?|\n)?[^\r\n]*").match
@@ -458,8 +456,10 @@ def guard(writes=False):
     matches, parse, two, cookie, module, modules, writers = _CHANGES.match, check, _TWO, _COOKIE, type(sys), sys.modules, _WRITERS
     words, raw, number, anything = str, bytes, int, BaseException
     import _imp
+    import ast
 
     built_in = _imp.get_frozen_object
+    reader, only, plain = ast.parse.__code__, PyCF_ONLY_AST, compile
     passing = getattr(os, "O_TEMPORARY", 0)
     ways = os.O_WRONLY | os.O_RDWR | os.O_TRUNC | os.O_CREAT | os.O_APPEND | passing
     spying = ("gc.get_objects", "gc.get_referrers", "gc.get_referents", "sys.monitoring.register_callback")
@@ -524,9 +524,15 @@ def guard(writes=False):
                 spot = where(made)
                 if spot == "ast" and code.co_name == "parse":
                     # ast.parse only hands a text on. Who asked for it is what counts.
+                    flags = made.f_locals["flags"] if code is reader else 0
+                    tree = kind(flags) is number and flags & only and get(made.f_globals, "compile", made.f_builtins["compile"]) is plain
                     made = frame(2)
                     code = made.f_code
                     spot = where(made)
+                    # Python looks at a failing line once more to mark the place in its message. What it gets is a tree, and
+                    # nobody makes a program of a tree here: that is a compile without a text, and it ends below.
+                    if tree and spot == "traceback":
+                        return
                 if writes and spot == "typing":
                     # A library names its types in words. While it is loaded, these are its own, and nothing runs them.
                     asks = made

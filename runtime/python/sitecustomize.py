@@ -51,8 +51,10 @@ def _instead(name):
     for names, use in _REPLACE.items():
         if name in names.split():
             return f"  {name} is not installed here. Use {use} instead."
+    import fc_seen
+
     places, seen = [], 0
-    for top, folders, files in os.walk(os.getcwd()):
+    for top, folders, files in fc_seen.walk(os.getcwd()):
         folders[:] = [f for f in folders if f not in ("node_modules", ".git", ".venv", "__pycache__")][:60]
         if name + ".py" in files or (name in folders and os.path.isfile(os.path.join(top, name, "__init__.py"))):
             places.append(os.path.relpath(top).replace("\\", "/"))

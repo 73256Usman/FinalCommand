@@ -100,15 +100,17 @@ def _records(path):
 
 
 def _files(root, made):
+    from fc_seen import may_look, walk
+
     looked, out = 0, []
-    for top, folders, files in os.walk(root):
+    for top, folders, files in walk(root):
         folders[:] = [f for f in folders if f not in _SKIP]
         looked += len(files) + 1
         if looked > 4000 or len(out) >= 60:
             break
         for f in files:
             path = os.path.join(top, f)
-            if f.lower().endswith((".csv", ".tsv", ".json")) and os.path.normcase(path) not in made and os.path.getsize(path) < 1 << 20:
+            if f.lower().endswith((".csv", ".tsv", ".json")) and os.path.normcase(path) not in made and may_look(path) and os.path.getsize(path) < 1 << 20:
                 out.append(path)
     return out[:60]
 
