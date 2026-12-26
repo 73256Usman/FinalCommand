@@ -128,6 +128,17 @@ const reads = (x) => [...x.replace(/"[^"]*"/g, '""').replace(NAMES, '0').matchAl
 })
 // 'Income', ; and 0,19 as a person types them in some programs. In a file Excel knows only "Income", a comma and 0.19 there.
 const FIXED = /"[^"]*"|\{[^}]*\}|'(?:[^']|'')*'!?/g
+// "=SUM(B2:B9)]], [" still holds the end of the list, and Excel takes "March 2026"!B2 only as 'March 2026'!B2.
+const closed = (x) => { const y = x.replace(FIXED, ''); return (y.match(/\(/g) || []).length === (y.match(/\)/g) || []).length }
+function mended(x, book) {
+  const cut = x.replace(/(?<=\))[\s[\]{},]+$/, '')
+  let y = cut !== x && closed(cut) ? cut : x
+  for (const { sheet } of book?.values() || []) if (sheet && !sheet.includes("'") && !/^[\p{L}_][\p{L}\d_.]*$/u.test(sheet)) {
+    const name = sheet.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    y = y.replace(new RegExp(`"${name}"!`, 'giu'), `'${sheet}'!`).replace(new RegExp(`(?<!['\\p{L}\\d])${name}!`, 'giu'), `'${sheet}'!`)
+  }
+  return y
+}
 function typo(x) {
   const point = x.replace(FIXED, '').includes(';') ? '.' : ','
   return x.replace(new RegExp(FIXED.source + String.raw`|;|(?<=\d),(?=\d)`, 'g'), (m) => (m === ';' ? ',' : m === ',' ? point : m[0] === "'" && !/'!$|![^'\s]/.test(m) ? `"${m.slice(1, -1).replaceAll("''", "'")}"` : m))
@@ -567,6 +578,7 @@ function check(rows, name = '', book = null, strict = false) {
     const x = said && near(said)
     if (!x && bare(at, r, c, v)) out.push({ what: 'is missing its equals sign', sure: true, here: letter(c) + r, x: v, text: true, right: v })
     if (!x) continue
+    if (mended(x, book) !== x) { out.push({ what: 'has the name of a sheet without its single quotes, or something behind its last bracket', sure: true, here: letter(c) + r, x: said, right: mended(x, book) }); continue }
     if (typo(x) !== x) { out.push({ what: 'has a text in single quotes or a semicolon between its values, and Excel takes only "text" and commas', sure: true, here: letter(c) + r, x: said, right: wordless(at, r, c, typo(x), book)?.right || typo(said) }); continue }
     const meant = category(at, r, c, x, book)
     if (meant) { out.push({ ...meant, here: letter(c) + r, x }); continue }
@@ -734,6 +746,7 @@ function settle(given, want = '', ask = '') {
     book.set(titled(s, nth), Object.assign(rows, { sheet: String(s.name || `Sheet${nth + 1}`).slice(0, 31) }))
     // "=40 + 0.20*100 = 60": the result stands behind the formula, and Excel would show TRUE.
     for (const [n, row] of rows) for (const [k, o] of row) { const x = SHOWN.exec(o.x || '')?.[1]; if (x) { fixed.push(`${letter(k)}${n} =${x} (it was =${o.x})`); all[n - 1][k - 1] = '=' + x; o.x = x } }
+    for (const [n, row] of rows) for (const [k, o] of row) { const x = o.x && mended(o.x, book); if (o.x && x !== o.x) { fixed.push(`${letter(k)}${n} =${x} (it was =${o.x})`); all[n - 1][k - 1] = '=' + x; o.x = x } }
     // =SUM(Plan!B2:B9) on the sheet Plan itself is the plain sum.
     for (const [n, row] of rows) for (const [k, o] of row) { const [, sheet, area] = /^SUM\(('(?:[^']|'')+'|[\p{L}\p{N}_.]+)!([^!(),]+)\)$/iu.exec(o.x || '') || []; if (sheet && sheet.replace(/^'|'$/g, '').replaceAll("''", "'").toLowerCase() === titled(s, nth) && RANGE.test(`SUM(${area})`)) { o.x = `SUM(${area})`; all[n - 1][k - 1] = '=' + o.x } }
     // A reference without its equals sign first, since a sum put right may read it.

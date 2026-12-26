@@ -193,7 +193,7 @@ function pending(turn, name, input, folder) {
 }
 // What the person added while the job runs is far up after a few steps, and an old plan comes back.
 function later(turn, messages, name, said) {
-  if (!/^(?:write|edit)$/.test(name) && !/"fileChanges":\s*\["(?:created|changed|moved)/.test(said)) return ''
+  if (!/^(?:write|edit)$/.test(name) && !/"fileChanges":\s*\["(?:created|changed|moved|kept)/.test(said)) return ''
   const { OPEN, added } = require('./added.cjs')
   const start = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(typeof m.content === 'string' ? m.content : m.content?.[0]?.text || ''))
   const more = added(messages.slice(start + 1)).at(-1)

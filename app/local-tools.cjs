@@ -274,6 +274,10 @@ function workplace(cwd, root, code) {
   return there && !here ? { dir: root, why: `the project folder, because ${there} is there and not in ${path.basename(dir)}. Leave out cwd` } : { dir }
 }
 
+// Workbooks from before the request that a script wrote over, and that were put back, with the name of the new one. For one request.
+const spares = new Map()
+const sparedIn = (chat) => { const s = spares.get(chat); return s && s.since === require('./wish.cjs').since(chat, homeDir()) ? [...s.files] : [] }
+const spared = (chat, file) => sparedIn(chat).find(([f]) => f === low(path.resolve(file)))?.[1] || ''
 function runPython({ code, file, args = [], cwd, root, protect = [], given = [], quiet = false, chat = '', timeoutMs = 30000 } = {}, signal) {
   const place = workplace(cwd, root, code), workdir = place.dir
   const limitMs = Math.max(1000, Math.min(120000, Number(timeoutMs) || 30000))
@@ -320,7 +324,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
   fs.mkdirSync(scratch || path.dirname(report), { recursive: true })
   if (scratch) fs.mkdirSync(pyEnv().MPLCONFIGDIR, { recursive: true })
   const started = Date.now()
-  const env = { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_SINCE: String(require('./wish.cjs').since(chat, homeDir()) / 1000), FC_ASK: String(require('./wish.cjs').load(chat, homeDir()).ask || '').replace(/\0/g, ''), FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '', FC_GIVEN: away.filter((f) => !require('./file-place.cjs').all(root || workdir, path.basename(f)).length).join('|'),
+  const env = { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_SINCE: String(require('./wish.cjs').since(chat, homeDir()) / 1000), FC_SPARED: sparedIn(chat).map(([f]) => f).join('|'), FC_ASK: String(require('./wish.cjs').load(chat, homeDir()).ask || '').replace(/\0/g, ''), FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '', FC_GIVEN: away.filter((f) => !require('./file-place.cjs').all(root || workdir, path.basename(f)).length).join('|'),
     ...(quiet && { ...(scratch ? { FC_QUIET: 'write', TEMP: scratch, TMP: scratch } : { FC_QUIET: '1', FC_KEEP: '', FC_CHANGES: '' }), PYTHONSAFEPATH: '1', PYTHONPATH: pyEnv().PYTHONPATH || '', FC_ATTACHED: [...require('./harmless.cjs').GIVEN.map((d) => path.join(homeDir(), d)), ...(require('./harmless.cjs').shown.get(chat) || [])].join('|') }) }
   // Nobody is asked before such a script runs, so it gets no name that looks like a secret. The same rule as for commands.
   if (quiet) for (const k of Object.keys(env)) if (/KEY|PASSWORD|SECRET|TOKEN/i.test(k)) delete env[k]
@@ -396,6 +400,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
         const why = exitCode ? flat(errOut.text) : ''
         if (/no such|not f(?:ou|i)nd|filenotfound|not exist|no files|invalid argument/.test(why)) for (const f of away)
           if (why.includes(flat(path.basename(f))) || /no such table/.test(why)) errOut.text += `\n${path.basename(f)} is an attached file. It does not lie in the project folder but here: ${f.replaceAll('\\', '/')}`
+        for (const [f, what] of rows) { const now = /^kept .+? as it was, because it was there before the request\. The new workbook is (.+?): go on/.exec(what)?.[1]; if (now) spares.set(chat, { since: require('./wish.cjs').since(chat, homeDir()), files: new Map([...sparedIn(chat), [low(f), now]]) }) }
         const fileChanges = rows.slice(0, 40).map((r) => r[1])
         if (rows.length > 40) fileChanges.push(`and ${rows.length - 40} more`)
         resolve({
@@ -730,4 +735,4 @@ function restoreEntry(entry) {
 }
 
 module.exports = {
-  plainEnv, workplace, firstKept, keptBefore, onlyChanged, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, storeOriginal, undoDir, loadUndoStack, keptByCommands, saveUndo, undoPlan, workspaceUndo, putBack, keepNamed, settleNamed, spillOutput, boundStream }
+  plainEnv, workplace, spared, firstKept, keptBefore, onlyChanged, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, storeOriginal, undoDir, loadUndoStack, keptByCommands, saveUndo, undoPlan, workspaceUndo, putBack, keepNamed, settleNamed, spillOutput, boundStream }

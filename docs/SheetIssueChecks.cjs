@@ -66,6 +66,9 @@ function tried() {
   check(S.check(numbers(sheet('P', ['Day', 'What', 'Volume'], [...days, ['Total Day 1', '', '=SUM(C2:C3)']]))).length >= 0 && S.check(numbers(sheet('P', ['Item', 'What', 'Cost'], [['Rent', 'a', 1], ['Food', 'b', 2], ['Fun', 'c', 3], ['Total', '', '=SUM(C2:C3)']]))).some((x) => /leaves out/.test(x.what)), '135: a forgotten neighbour is still named')
   const T = app('wish.cjs').totals
   check(T('add a total weekly volume column and open it in the browser') === '' && T('add a total cost column') === '' && T('a table with totals') === 'all' && T('make a budget with a total for each month') === 'each' && T('add a total column') === 'all', '135: a column that is called total is no wish for total rows', [T('add a total weekly volume column and open it in the browser'), T('add a total cost column'), T('add a total column')])
+  // 144: the end of the list in a formula, and the name of a sheet without its quotes or in the wrong ones.
+  const odd = S.settle([sheet('March 2026 Budget', ['Date', 'Description', 'Category', 'Amount'], month), sheet('Summary', ['What', 'Total'], [['Income', `=SUMIF('March 2026 Budget'!C:C,"Income",'March 2026 Budget'!D:D)]], [`], ['Housing', '=SUMIF(March 2026 Budget!C:C,"Housing",March 2026 Budget!D:D)'], ['Everything', '=SUM("March 2026 Budget"!D2:D7)'], ['Note', "=IF('March 2026 Budget'!D2>0,\"[ok]\",\"\")"]])], '', '').sheets[1].rows.map((r) => r[1])
+  check(odd.join() === [`=SUMIF('March 2026 Budget'!C:C,"Income",'March 2026 Budget'!D:D)`, `=SUMIF('March 2026 Budget'!C:C,"Housing",'March 2026 Budget'!D:D)`, `=SUM('March 2026 Budget'!D2:D7)`, `=IF('March 2026 Budget'!D2>0,"[ok]","")`].join(), '144: brackets of the list and names without quotes', odd)
   // 148: a list that was closed too early. What stands beside it would be lost.
   check(/"Transportation", "Savings" stand beside "rows" and not in it/.test(says([{ name: 'B', headers: ['Item', 'Plan'], rows: [['Housing', ''], ['Food', '']], Transportation: '', Savings: ['', ''] }])) && !says([{ name: 'B', headers: ['Item', 'Plan'], rows: [['Housing', 5], ['Food', 6]], totalRow: true, columnWidths: [20, 12], freeze_panes: 'A2', chart: '' }]), '148: rows beside the list are named and not dropped')
   // Rows that are half lists and half single cells.
@@ -475,6 +478,11 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   check(/created month_2\.xlsx/.test(same.said) && /kept month\.xlsx as it was, because it was there before the request\. The new workbook is month_2\.xlsx/.test(same.said) && /Groceries/.test(theirOwn) && /Housing/.test(itsNew) && !/taken the place|original has|lost the sheet/.test(same.end()), '148: another workbook with the same sheet name', [same.said, theirOwn, itsNew, same.end()])
   const once = await change(fresh('month.xlsx', from.map(([n, rows]) => [n, rows.map((r) => (r[0] === 'Food' ? ['Food', 1, -281] : r))])))
   check(/created month_2\.xlsx|changed month_2\.xlsx/.test(once) && cells('month.xlsx') === theirOwn && /-281/.test(cells('month_2.xlsx')) && !fs.existsSync(path.join(dir, 'month_3.xlsx')), '148: also when it is written over again, and the newer draft takes the place of the first', [once, cells('month_2.xlsx')])
+  // Once put back, it is not changed any more in this job, also when a script opens it first. Edits go to the new one.
+  const emptied = await change('import openpyxl\nw = openpyxl.load_workbook("month.xlsx")\nfor s in w.worksheets: s.delete_rows(1, 99)\nw.save("month.xlsx")')
+  check(/kept month\.xlsx as it was/.test(emptied) && cells('month.xlsx') === theirOwn && /-281/.test(cells('month_2.xlsx')), '148: neither is it emptied by a script that opens it', [emptied, cells('month_2.xlsx')])
+  const gate = (f) => app('file-access.cjs').gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'edit', arguments: { file_path: path.join(dir, f), old_string: 'Food', new_string: 'Meals' }, agent: { session: { id: 'c1', header: { cwd: dir, createdAt: Date.now() } } } }, { kind: 'allow' })
+  check(/is the workbook from before the request.*Your own workbook is month_2\.xlsx/.test(gate('month.xlsx').reason) && !/from before the request/.test(gate('month_2.xlsx').reason || ''), '148: an edit is sent to the new one', [gate('month.xlsx'), gate('month_2.xlsx')])
   await run('import shutil; shutil.copyfile("month_2.xlsx", "month.xlsx")')
   check(cells('month.xlsx') === theirOwn, '148: and when the new one is copied over it', cells('month.xlsx'))
   const named = await redo('plan26.xlsx', 'make plan26.xlsx from the bank export', from)
@@ -517,6 +525,11 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   const second = await change(fresh('second.xlsx', [anew2[0], ['Monthly Summary', [['Month', 'Sum'], ['2026-11', 2460]]]]))
   check(/kept second\.xlsx as it was/.test(second) && names('second.xlsx') === "['Budget']" && names('second_2.xlsx') === "['Transactions', 'Monthly Summary']", '148: a second draft leaves the workbook of the person alone, too', second)
   check(names('second.xlsx') === "['Budget']" && names('second_2.xlsx') === "['Transactions', 'Monthly Summary']", '148: so the person has both', [names('second.xlsx'), names('second_2.xlsx')])
+  // 148: a heading "Total" and a last row "TOTAL" are no line that was added twice. "Dana Ortiz" is.
+  const said = app('as-asked.cjs'), rows2 = [['Budget', [['Name', 'Total'], ['Dana Ortiz', 5], ['Dana Ortiz', 5], ['TOTAL', 10]]]], job = Date.now()
+  py(fresh('twice.xlsx', rows2))
+  for (let i = 0; i < 2; i++) said.note(path.join(dir, 'twice.xlsx'), 'ws.append(["Name", "Total"])\nws.append(["Dana Ortiz", 5])', 'add Dana Ortiz and show a Total', job)
+  check(/holds "Dana Ortiz" 2 times/.test(said.faults(path.join(dir, 'twice.xlsx')).join()) && !/holds "Total"/.test(said.faults(path.join(dir, 'twice.xlsx')).join()), '148: a word that stands in two places on purpose', said.faults(path.join(dir, 'twice.xlsx')))
   // 148: a budget to fill in has empty columns. Amounts that the request gave have to stand there.
   const bare = (asked) => defects(path.join(dir, 'fill.xlsx'), { asked, fresh: true, folder: dir }).join('; ')
   check(!/has nothing under/.test(bare('can you make me a budgeting spreedsheet')), '148: an empty budget may be empty', bare('can you make me a budgeting spreedsheet'))

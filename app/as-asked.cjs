@@ -52,7 +52,8 @@ function faults(file, asked = '') {
   const back = kept ? ` ${require('./office-edit.cjs').again(kept.path, file)}` : ''
   const gone = [...job.puts.keys()].filter((s) => s.split(/\s*\|\s*/).some((x) => !now.includes(squash(x))))
   if (gone.length) out.push(`does not hold ${gone.slice(0, 5).map((s) => `"${s.slice(0, 60)}"`).join(', ')}, although the script was to write ${gone.length > 1 ? 'them' : 'it'}. The line was skipped: a condition was never true or a loop found nothing. Put ${gone.length > 1 ? 'them' : 'it'} in with edit on this file: old_string is the line before the new one as read shows it, new_string is that line and the new line below it`)
-  const twice = [...job.puts].filter(([s, n]) => n > 1 && times(want, squash(s)) === 1 && times(now, squash(s)) - times(was, squash(s)) > 1).map(([s]) => s)
+  // "Total" is the heading of a column and the name of the last row. Only what says more than one word is there by mistake.
+  const twice = [...job.puts].filter(([s, n]) => n > 1 && (/\S\s+\S|\d/.test(s) || s.trim().length > 14) && times(want, squash(s)) === 1 && times(now, squash(s)) - times(was, squash(s)) > 1).map(([s]) => s)
   if (twice.length) out.push(`holds "${twice[0].slice(0, 60)}" ${times(now, squash(twice[0]))} times, because the script that adds it ran again on a file it had changed already.${back}`)
   if (kept) {
     const had = numbers(before), has = numbers(raw), left = new Map()

@@ -535,8 +535,8 @@ def _keep_files():
                     spared = fc_seen.spare(before_it, path, any(copies.get(path, [])[2:])) if before_it and word == "changed" else ""
                     if spared:
                         tell([spared, False])
-                        rows.append([spared, f"created {short(spared)}{fc_seen.inside(spared)}"])
                         rows.append([path, f"kept {short(path)} as it was, because it was there before the request. The new workbook is {short(spared)}: go on with that one and name it in the answer"])
+                        rows.append([spared, f"created {short(spared)}{fc_seen.inside(spared)}"])
                         looked += 1
                         continue
                     inside = ((fc_seen.lost(before_it, path, any(copies.get(path, [])[2:])) or (fc_seen.newer(last, before_it) if last and last != before_it else "")) if before_it else "") + fc_seen.inside(path)

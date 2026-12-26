@@ -450,6 +450,8 @@ function annotate(messages, turn, folder) {
     }
     if (f && !bad && folder && turn && !notes.has(m.tool_call_id)) {
       const wrong = require('./defects.cjs'), cover = require('./coverage.cjs')
+      const newer = f.name === 'read' && turn.spared?.get(base(String(input.file_path || '')))
+      if (newer) note += `\n${base(input.file_path)} is the workbook from before the request, and it stays as it is. Your own one is ${newer}: read and change that one.`
       for (const m of said.matchAll(/kept ([^"]+?) as it was, because it was there before the request\. The new workbook is ([^"]+?): go on/g)) (turn.spared ??= new Map()).set(base(m[1]), base(m[2]))
       for (const file of results(f.name, input, said, folder).filter((x) => !/^\.\.|:/.test(path.relative(folder, x))).slice(0, 8)) {
         if (/^(?:run_python|pwsh|bash)$/.test(f.name)) require('./as-asked.cjs').note(file, f.name === 'run_python' ? lastCode : String(input.command ?? ''), whole(), turn.at)

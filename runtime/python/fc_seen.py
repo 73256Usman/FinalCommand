@@ -443,6 +443,14 @@ def spare(old, new, read=False):
 
     # A script that read the workbook before it wrote it changed that one.
     since, (stem, ext) = float(os.environ.get("FC_SINCE") or 0), os.path.splitext(new)
+    if os.path.normcase(os.path.abspath(new)) in os.environ.get("FC_SPARED", "").split("|") and read:
+        # It was put back once already in this job, so a change of it was meant for the new one.
+        import filecmp
+
+        if filecmp.cmp(old, new, shallow=False):
+            return ""
+        shutil.copy2(old, new)
+        return next((f for f in (f"{stem}_{n}{ext}" for n in range(2, 99)) if os.path.lexists(f) and os.path.getctime(f) >= since), "")
     if read or not since or os.path.getctime(new) >= since or os.path.basename(new).lower() in os.environ.get("FC_ASK", "").lower() or not _another(old, new):
         return ""
     # The draft that the script before this one made gives way to the newer one.
