@@ -141,7 +141,7 @@ const done = 'data: [DONE]\n\n'
 // Nothing of such a reply can be trusted, so the model starts this step again with any tool.
 // The way out of these is mostly another tool, so the next request may use any of them.
 const OPEN = new Set(['duplicate file change', 'undoes a correction', 'unchanged failed command'])
-const FRESH = new Set(['conflicting calls', 'missing tool request', 'legacy tool call', 'oversize tool request', 'unavailable tool', 'invalid identity'])
+const FRESH = new Set(['conflicting calls', 'missing tool request', 'legacy tool call', 'oversize tool request', 'endless tool request', 'unavailable tool', 'invalid identity'])
 // What the end check asked for may be several steps, such as seven pictures to look at. All that may run together are taken.
 function several(calls, fit) {
   const batch = batchOf(calls || []), bad = batch.findIndex((c, i) => !fit(c) || batch.slice(0, i).some((x) => x.id === c.id))
@@ -149,7 +149,7 @@ function several(calls, fit) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits = () => true, unread, locate, onUsage, onSkipped },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits = () => true, unread, locate, onUsage, onSkipped, stuck },
 ) {
   const output = require('./answer-boundary.cjs')
   // A call that only names changes to the last script becomes the complete script, before anything looks at it.
@@ -165,6 +165,8 @@ async function* gate(
     first,
     reason = '',
     count = 0,
+    grown = 0,
+    endless,
     callMap = new Map(),
     more = [],
     usage
@@ -256,10 +258,27 @@ async function* gate(
           }
           if (fn.arguments != null) {
             if (typeof fn.arguments !== 'string') reason = 'invalid arguments'
-            else entry.function.arguments += fn.arguments
+            else {
+              entry.function.arguments += fn.arguments
+              // Looked at now and then, or a long file would take its time.
+              if (stuck && (grown += fn.arguments.length) >= 256 && ((grown = 0), stuck(entry.function.arguments, entry.function.name))) {
+                endless = idx
+                break
+              }
+            }
           }
         }
       }
+    }
+    // Nobody waits for the limit of a reply. Calls that were written whole before this one can still run.
+    if (endless !== undefined) {
+      closed = true
+      if (!reason && callMap.size > 1) {
+        more.push(callMap.get(endless).function.name)
+        callMap.delete(endless)
+        terminal = 'tool_calls'
+      } else reason ||= 'endless tool request'
+      break
     }
     if (c?.finish_reason) terminal = c.finish_reason
     if (required && !observed && !reason && terminal) {
@@ -508,6 +527,7 @@ async function* gate(
       'missing tool request',
       'legacy tool call',
       'oversize tool request',
+      'endless tool request',
       'unavailable tool',
       'invalid identity',
     ].includes(reason) &&
@@ -527,6 +547,8 @@ async function* gate(
         ? `There is no tool named ${String(call?.function?.name).slice(0, 60)} here. Your tools are: ${tools.map((t) => t.function?.name).join(', ')}.`
         : reason === 'replayed tool request'
         ? 'That request already ran. Use its result above and go on with the next step.'
+        : reason === 'endless tool request'
+        ? 'The same text came again and again without an end, so it was stopped and nothing was saved. Write each line once. Rows or lines that are really equal are made by a loop in run_python.'
         : terminal === 'length'
         ? (/^(?:write|edit)$/.test(call?.function?.name) ? 'The text was too long for one reply. Write only the first part of the file now, at most half as long, and add the rest with edit in the next steps.'
           : 'It was too long for one reply. Make it at most half as long: do the first part now and the rest in the next steps.')
@@ -534,7 +556,7 @@ async function* gate(
         ? 'Ask for one tool at a time, with complete arguments.'
         : args.explain(call, tools)
       const known = tools.some((t) => t.function?.name === call?.function?.name)
-      result = await retry(known && !free ? call.function.name : '', reason, detail, go)
+      result = await retry(known && !free ? call.function.name : '', reason, detail, go || (reason === 'endless tool request' ? 1 : 0))
     } catch {}
     const retryMsg = result?.choices?.[0]?.message
     const retryCall = retryMsg?.tool_calls
@@ -629,7 +651,9 @@ async function* gate(
   }
   yield* emit(
     {
-      content: terminal === 'length'
+      content: reason === 'endless tool request'
+        ? '\n\nThe model wrote the same lines again and again, so this step was stopped before it ran, and nothing was saved from it. Ask for one part at a time.'
+        : terminal === 'length'
         ? '\n\nThe text was too long for one reply, so nothing was saved from it. Ask for a shorter version or for one part at a time, or raise Max tokens in the settings.'
         : '\n\nFinalCommand stopped an incomplete or conflicting tool request before it ran. Check earlier results before continuing.',
     },

@@ -23,12 +23,14 @@ function upload(name, data) {
 }
 const memory = app('memory.cjs'), shared = () => memory.state(home, 'z').shared
 
+// The words of a tool call, as the engine sends them.
+const pieces = (name, all, index = 0) => all.match(/[^]{1,40}/g).map((part, i) => ({ tool_calls: [{ index, ...(!i && { id: 'call' + ++ids, type: 'function' }), function: { ...(!i && { name }), arguments: part } }] }))
 // The chat engine passes on what the person typed, and the provider asks the memory. No model is needed for it.
 const sent = []
 let bridge, server, answer = 'Fine.'
 async function start() {
   const { Bridge } = app('provider.cjs'), { Engine } = app('engine.cjs'), line = (c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n'
-  server = http.createServer(async (q, r) => { let all = ''; for await (const x of q) all += x; sent.push(JSON.parse(all)); r.writeHead(200, { 'content-type': 'text/event-stream' }).end(answer.match(/[^]{1,40}/g).map((s) => line({ delta: { content: s } })).join('') + line({ delta: {}, finish_reason: 'stop' }) + 'data: [DONE]\n\n') })
+  server = http.createServer(async (q, r) => { let all = ''; for await (const x of q) all += x; sent.push(JSON.parse(all)); r.writeHead(200, { 'content-type': 'text/event-stream' }).end((answer.text ? pieces(answer.name, answer.text) : answer.match(/[^]{1,40}/g).map((content) => ({ content }))).map((delta) => line({ delta })).join('') + line({ delta: {}, finish_reason: answer.text ? 'tool_calls' : 'stop' }) + 'data: [DONE]\n\n') })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   const eng = new Engine(() => {}, () => false)
   Object.assign(eng, { url: 'http://127.0.0.1:' + server.address().port, load: async () => {}, state: { ctx: 32768, loaded: true, capabilities: { hasThink: true } } })
@@ -55,7 +57,8 @@ async function chat(said, { files = [], pictures = [], source: kind = 'user', mo
     heard = await (await post('/v1/chat/completions', sid, JSON.stringify({ model: 'local', stream: true, tools, messages, ...(frame && { fc_session: frame }) }))).text()
     done.push(...step('read', { file_path: `part${n}.txt` }, `<content>\n1: part ${n}\n</content>`))
   }
-  return { sid, sent: sent.slice(from), said: [...heard.matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta?.content || '').join(''), learns: bridge.said.get(sid) }
+  const calls = [...heard.matchAll(/^data: (\{.*)$/gm)].flatMap((m) => JSON.parse(m[1]).choices?.[0]?.delta?.tool_calls || [])
+  return { sid, calls, sent: sent.slice(from), said: [...heard.matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta?.content || '').join(''), learns: bridge.said.get(sid) }
 }
 const fresh = (notes = '') => { memory.store(home, { ...memory.state(home, 'z'), shared: notes, local: '', enabled: true }); bridge.told.length = 0 }
 
@@ -233,6 +236,33 @@ async function endless() {
   ]) { const got = await reply(said, ask); check(!/stopped this reply/.test(got) && got.length >= said.trim().length, '152: whole: ' + said.slice(0, 40), [got.length, said.length]) }
 }
 
+// The same inside a tool call, where nobody sees it: 8,192 tokens and a minute, and then the step was asked for again.
+async function endlessCalls() {
+  const { stuck } = app('replies.cjs'), { gate } = app('tool-gate.cjs'), call = (args) => JSON.stringify(args), code = (s) => call({ code: s }), file = (content) => call({ file_path: 'a.txt', content }), book = (rows) => call({ action: 'build_spreadsheet', outputPath: 'a.xlsx', sheets: [{ name: 'A', rows }] })
+  const cut = (tool, text) => { for (let i = 256; i <= text.length; i += 256) if (stuck(text.slice(0, i), tool)) return i; return 0 }
+  const many = (n, f) => Array.from({ length: n }, (_, i) => f(i)), box = '    <div class="cell"></div>\n', card = '<div class="card">\n  <h3>Product name</h3>\n  <p>A short text about it, one or two lines long.</p>\n  <span>$99.99</span>\n  <button>Add to cart</button>\n</div>\n'
+  for (const [tool, text] of [['write', file('blocked = [\n' + '    "10.0.0.0/8",\n'.repeat(700))], ['run_python', code('hosts = [' + '"10.0.0.0/8", '.repeat(700))], ['run_python', code('import re\n' + 'def clean(x):\n    return x.strip()\n\n'.repeat(400))], ['write', file('sha256: e3b0c442' + '0'.repeat(7000))], ['write', file('Notes\n' + '\n'.repeat(6000))], ['write', file(card.repeat(120))], ['doc_analytics', book([['Item', 'Amount'], ...many(1500, () => ['Rent', 1200])])], ['doc_analytics', book([['Item'], ...many(3000, () => ['', '', 0])])], ['write', file('<table>' + '<tr><td></td><td></td><td></td></tr>\n'.repeat(1500))]]) { const at = cut(tool, text); check(at && at < text.length * 0.65, '152: an endless call is cut: ' + tool + ' ' + text.slice(20, 80), [at, text.length]) }
+  for (const [tool, text] of [['write', file('day,rain,wind\n' + many(1200, (i) => `${i + 1},${i % 7},0\n`).join(''))], ['write', file('a,b,c\n' + '0,0,0\n'.repeat(500))], ['doc_analytics', book(many(400, () => ['', '', '', 0]))], ['doc_analytics', book(many(300, () => ['Open', 0]))], ['doc_analytics', book([many(60, (i) => 'W' + i), ...many(80, () => Array(60).fill(0))])], ['write', file('<div id="board">\n' + box.repeat(400) + '</div>')], ['write', file(card.repeat(24))], ['run_python', code('grid = [\n' + ('    [' + '0, '.repeat(28) + '],\n').repeat(28) + ']\n' + many(300, (i) => `total_${i} = sum(row[${i % 28}] for row in grid)\nprint(f"column ${i}: {total_${i}}")\n`).join(''))], ['run_python', code(fs.readFileSync(__filename, 'utf8'))], ['write', file(source('app/provider.cjs'))], ['write', file(('_'.repeat(70) + '\n').repeat(90))], ['write', file(many(60, (i) => `## Day ${i + 1}\n\n- [ ] Water\n- [ ] Walk\n- [ ] Read\n\nNotes:\n\n`).join(''))]])
+    check(!cut(tool, text) && !stuck(text, tool), '152: an honest call is whole: ' + tool + ' ' + text.slice(20, 80), [cut(tool, text), text.length])
+  // The engine is stopped there, and the step is asked for once more with other words and any tool.
+  const run = async (calls, better) => { let read = 0, out = '', said; const all = calls.flatMap(([name, text], i) => pieces(name, text, i)), asked = [], marks = []
+    for await (const x of gate((async function* () { for (const delta of all) { read++; yield 'data: ' + JSON.stringify({ choices: [{ index: 0, delta }] }) + '\n\n' } yield 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n' })(), { tools, current: () => true, stuck, record: (k, why) => marks.push(why || k), onSkipped: (n) => { said = n }, retry: async (...a) => { asked.push(a); return better } })) out += x
+    const deltas = [...out.matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta || {})
+    return { share: read / all.length, names: deltas.flatMap((d) => d.tool_calls || []).map((c) => c.function.name), text: deltas.map((d) => d.content || '').join(''), asked, marks, skipped: said } }
+  const loop = ['write', file('blocked = [\n' + '    "10.0.0.0/8",\n'.repeat(700))], script = { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'again1', type: 'function', function: { name: 'run_python', arguments: '{"code":"print(1)"}' } }] } }] }
+  const once = await run([loop], script)
+  check(once.share < 0.4 && once.names.join() === 'run_python' && once.asked.length === 1 && once.asked[0][0] === '' && /came again and again without an end/.test(once.asked[0][2]) && once.asked[0][3] === 1 && once.marks.includes('write: endless tool request'), '152: stopped early and asked for once more', once)
+  const none = await run([loop])
+  check(!none.names.length && /wrote the same lines again and again, so this step was stopped before it ran/.test(none.text), '152: the person is told when nothing better comes', none)
+  const both = await run([['read', '{"file_path":"a.csv"}'], loop])
+  check(both.share < 0.4 && both.names.join() === 'read' && both.skipped?.join() === 'write' && !both.asked.length, '152: the whole call before it runs', both)
+  // Through the provider, and not where the person wants the same line many times.
+  const whole = async (ask, name, text) => { answer = { name, text }; const r = await chat(ask); answer = 'Fine.'; return r }
+  const ended = await whole('block these networks in a.txt', ...loop), wanted = await whole('write a.txt with the same line 700 times', 'write', file('10.0.0.0/8\n'.repeat(700))), plain = await whole('make a board in a.txt', 'write', file(box.repeat(400)))
+  check(!ended.calls.length && ended.said === 'OK', '152: the provider stops it', [ended.calls.length, ended.said.slice(0, 200)])
+  for (const [r, text] of [[wanted, '10.0.0.0/8\n'.repeat(700)], [plain, box.repeat(400)]]) check(r.calls.length === 1 && JSON.parse(r.calls[0].function.arguments).content === text, '152: the provider hands on a whole call', [r.calls.length, r.said.slice(0, 200)])
+}
+
 function search() {
   // 155: the lines of the page itself, with a list that only remembers what was drawn.
   const page = source('app/workspace-preload.cjs'), bar = source('app/bar.js'), cut = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)))
@@ -272,7 +302,7 @@ async function strangers() {
   check(/my dog is called Rex/.test(await after('remember that my dog is called Rex. What food is good for him?')), 'an order at the start is kept, also with a question behind it', shared())
   check(/Dr\. Meyer/.test(await after('Write the letter. Please remember my name is Dr. Meyer.')) || shared() === start, 'a name is never cut', shared())
 }
-start().then(async () => { for (const part of [kept, strangers, recordings, store, byName, endless, search]) await part() }).then(() => {
+start().then(async () => { for (const part of [kept, strangers, recordings, store, byName, endless, endlessCalls, search]) await part() }).then(() => {
   assert.equal(failed.length, 0, failed.length + ' of ' + count + ' failed:\n' + failed.join('\n'))
   console.log(count + ' checks of memory, recordings, uploads, endless replies and the search list passed.')
 }).catch((e) => { console.error(e.message || e); process.exitCode = 1 }).finally(() => {
