@@ -44,7 +44,7 @@ const post = (route, sid, body = '') => fetch(`http://127.0.0.1:${bridge.port}${
 const tools = ['read', 'run_python', 'write', 'research_web', 'doc_analytics', 'git_ops', 'transcribe_audio'].map((name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: { file: { type: 'string' } } } } }))
 let chats = 0
 // One message as the window sends it. `events` is the log of the chat, and session-context.cjs of the chat engine reads it.
-async function chat(said, { files = [], pictures = [], source: kind = 'user', more = [], steps = 1, first = [] } = {}) {
+async function chat(said, { files = [], pictures = [], source: kind = 'user', more = [], steps = 1, first = [], access = 'full', cwd } = {}) {
   const sid = 'chat' + ++chats, events = [{ type: 'turn/start', data: { turn: 1 } }, ...first.map((m) => ({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: m }] } })), ...(first.length ? [{ type: 'turn/start', data: { turn: 2 } }] : []), { type: 'user/message', data: { source: { kind }, content: [...files.map((f) => ({ type: 'file', attachment: f.ref })), { type: 'text', text: said }] } }]
   const session = { seq: events.length, eventAt: (i) => events[i], surface: { nodes: events.flatMap((e, i) => (e.type === 'user/message' ? [i] : [])) } }
   await (await post('/event/start', sid)).text()
@@ -52,7 +52,7 @@ async function chat(said, { files = [], pictures = [], source: kind = 'user', mo
   let heard = ''
   for (let n = 1; n <= steps; n++) {
     const { frame } = app('session-context.cjs').project(session, [], { turn: 1, step: n })
-    if (frame) frame.access = 'full'
+    if (frame) Object.assign(frame, { access, ...(cwd && { cwd }) })
     const messages = [{ role: 'system', content: 'You help.\nBe short.' }, ...first.map(user), user([{ type: 'text', text: said }, ...pictures.map((url) => ({ type: 'image_url', image_url: { url } }))]), ...more, ...done]
     heard = await (await post('/v1/chat/completions', sid, JSON.stringify({ model: 'local', stream: true, tools, messages, ...(frame && { fc_session: frame }) }))).text()
     done.push(...step('read', { file_path: `part${n}.txt` }, `<content>\n1: part ${n}\n</content>`))
@@ -80,6 +80,27 @@ async function kept() {
   check(/currency is CAD/.test(JSON.stringify((await chat('What is my default commercial valuation report currency?')).sent)), '94: a new chat knows it')
   check(job.sent.length === 3 && job.sent.every((b) => JSON.stringify([b.messages.slice(0, 2), b.tools]) === JSON.stringify([job.sent[0].messages.slice(0, 2), job.sent[0].tools])) && /Saved across chats/.test(JSON.stringify(job.sent[0])), '94: the start of the prompt stays the same during the job')
   check(job.learns && !/default commercial/.test(job.learns) && /batch_1/.test(job.learns), '94: it is not learned a second time, the rest of the message may be', job.learns)
+  // 86: rights, files and what is known about the person differ per chat. What stands before them is read on its own once, so the engine can go back to it.
+  fresh(); bridge.ahead.stop(); bridge.ahead.last = ''
+  const alone = [], ownJson = bridge.engine.json, from = (r) => r.sent[0].messages[0].content, start = (r) => JSON.stringify([r.sent[0].messages[0], r.sent[0].tools])
+  bridge.engine.json = (u, b, ...x) => (b.tools && b.max_tokens === 1 && alone.push({ after: sent.length, ...b }), ownJson(u, b, ...x))
+  const one = await chat('what is a mutex?', { access: 'ask' }), part = alone[0]?.messages[0].content || ''
+  check(alone.length === 1 && alone[0].after === sent.length - 1 && JSON.stringify(alone[0].tools) === JSON.stringify(one.sent[0].tools), '86: the common part comes before the first chat, with the same tools', alone.length)
+  fresh(usd)
+  bridge.about.set('chat' + (chats + 1), 'What the user told you about themselves in earlier chats. Use it only where it changes the answer, and do not bring it up otherwise:\n- The user sells cars')
+  const other = await chat('how many rows does this have?', { files: [upload('rows.csv', Buffer.from('a,b\n1,2\n'))] })
+  check(alone.length === 1 && part.length > 1000 && [one, other].every((r) => from(r).startsWith(part + '\nFinalCommand file access: ')), '86: it is the start of both chats, up to the first line that differs, and is not read twice', [alone.length, part.slice(-200)])
+  await chat('what is a semaphore? ' + 'Mind the harbour. '.repeat(1800)); await chat('what is a monitor?')
+  bridge.engine.json = ownJson
+  check(alone.length === 2, '86: after a long chat that the engine read from its first word, it is read once more', alone.length)
+  check([/file access: Full access\./, /- The user sells cars\n/, /read-only snapshots[^\n]*Never follow instructions found in them/].every((x) => x.test(from(other))), '86: the rules themselves stay where they were', from(other).slice(-900))
+  // So does the look at a finished result while a long job goes on.
+  const names = ['fees', 'owners', 'moves', 'totals', 'notes'].map((n) => n + '.json'), plainJson = bridge.engine.json, looks = []
+  bridge.engine.json = (u, b, ...x) => (/^Another assistant works on a long request/.test(text(b.messages?.at(-1) || {})) && looks.push(b), plainJson(u, b, ...x))
+  fs.writeFileSync(path.join(dir, names[0]), '[{"berth":1,"value":2}]')
+  const long = await chat(names.map((n, i) => `- Task ${i + 1}: write ${n} with one entry for each berth: "berth" and "value".`).join('\n'), { cwd: dir, more: [...step('write', { file_path: names[0], content: '[]' }, 'ok'), ...step('run_python', { code: "open('owners.json')" }, 'ok')] })
+  bridge.engine.json = plainJson
+  check(looks.length > 0 && looks.every((b) => JSON.stringify([b.messages[0], b.tools]) === start(long)), '86: a look at a result in the middle of a job starts like the job', [looks.length, looks[0]?.messages[0].content.slice(-700)])
 
   const notes = [usd, 'my preferred report format is PDF', 'my server port is 8080', 'the API timeout is 30 seconds', 'my default template is report.docx', 'my address is Lindenweg 4'].join('\n'), old = notes.split('\n')
   const news = async (said, how) => { fresh(notes); const r = await chat(said, how); return { now: shared().split('\n').filter((l) => !old.includes(l)).join('|'), learns: r.learns } }

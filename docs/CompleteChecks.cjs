@@ -282,6 +282,18 @@ async function memory() {
   assert.equal(keep.fits(), true)
   assert.equal(keep.before(ask(1)), null)
   pass('small questions of the app never push the long chat out of memory')
+  // Many small steps leave many saved states. Then the engine drops a chat that would fit by its length, and says so.
+  engine.state.cacheRam = 4096
+  keep.hold(chat, 16000, 's')
+  assert.deepEqual([keep.lost('s'), keep.dropped], [false, false])
+  keep.drop()
+  assert.deepEqual([keep.lost('s'), keep.dropped], [true, true])
+  keep.hold(chat, 16000, 's')
+  assert.deepEqual([keep.lost('s'), keep.dropped], [false, false], 'the next step has read it again')
+  keep.hold({ ...chat, tools: undefined }, 16000, 's')
+  keep.drop()
+  assert.deepEqual([keep.lost('s'), keep.dropped], [true, false], 'a chat without tools leaves nothing to read again')
+  pass('a chat that the engine dropped is known as lost')
 }
 
 async function main() {

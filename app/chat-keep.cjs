@@ -7,7 +7,7 @@ const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content ||
 const MiB = 1048576
 class Keep {
   constructor(engine) { this.engine = engine; this.clear() }
-  clear() { this.main = null; this.sides = 0; this.gone = false }
+  clear() { this.main = null; this.sides = 0; this.gone = this.dropped = false }
   // Memory in MiB that a saved chat of this length takes: its tokens and its saved states.
   size(tokens) {
     const s = this.engine.state || {}, step = Math.min(8192, Math.max(1024, Math.ceil((s.ctx || 32768) / 16)))
@@ -20,8 +20,10 @@ class Keep {
   hold(body, tokens, session) {
     this.main = { body, tokens, session, start: this.start(body) }
     this.sides = 0
-    this.gone = false
+    this.gone = this.dropped = false
   }
+  // The engine says that the chat was too large to wait beside a question. Nothing of it is left, not even the rules and tools of Work.
+  drop() { this.gone = true; this.dropped = !!this.main?.body.tools?.length }
   start(body) { const m = body?.messages || []; return text(m[0]).slice(0, 4000) + '\0' + text(m[1]).slice(0, 4000) }
   // Before a question of the app. It returns the call that brings the long chat back, or null.
   before(data) {
