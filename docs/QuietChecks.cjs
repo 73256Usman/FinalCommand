@@ -75,7 +75,7 @@ const fine = [
   ['import collections\nfrom typing import NamedTuple\nclass P(NamedTuple):\n    x: int\n    y: "float" = 0.5\nprint(P(1), collections.namedtuple("Q", "a b")(1, 2))', 'P(x=1, y=0.5) Q(a=1, b=2)'],
   ['import functools\n@functools.singledispatch\ndef f(x):\n    return "any"\n@f.register\ndef g(x: int):\n    return "whole"\nprint(f(1), f("a"))', 'whole any'],
   ['import sympy\nprint(sympy.solve("x**2 - 4"), sympy.simplify("2*x + 3*x"))', '[-2, 2] 5*x'],
-  ['import scipy.stats\nprint(round(float(scipy.stats.norm.ppf(0.975)), 2))', '1.96'],
+  ['import scipy.stats\nprint(round(float(scipy.stats.norm.ppf(0.975)), 2))', '1.96'], ['import numpy_financial as npf\nprint(round(npf.irr([-250000, 70000, 85000, 95000, 105000, 110000]) * 100, 2), round(npf.npv(0.1, [-250000, 70000, 85000, 95000, 105000, 110000]), 2))', '22.84 95276.96'],
   ['import os\nfrom pathlib import Path\nprint(sorted(os.listdir(Path("data")))[-1], sorted(p.name for p in Path("data").iterdir())[-1], os.path.exists(Path("notes.txt")), len([t for t, _, _ in os.walk(Path("data"))]) > 0)', 'sales.csv sales.csv True True'],
   ['print("{0.real} {name[k]} {v:.1f}".format(3, name={"k": "ok"}, v=2.5))', '3 ok 2.5'], ['for os in ["a", "b"]:\n    print(os)\nsys = 3\nprint(sys + 1)', '4'],
 ]
@@ -113,6 +113,13 @@ const alone = [
   'print(eval(b"# coding: utf-7\\n+AF8AXw-import+AF8AXw-(\'os\').getcwd()"))', 'import marshal\nexec(marshal.loads(marshal.dumps(compile("print(1)", "x", "exec"))))',
   'import _interpreters\ni = _interpreters.create()\nprint(_interpreters.run_string(i, "x = 1"))', 'import gc\nprint(len(gc.get_objects()) > 0)',
 ]
+// Python reads a failing line once more to mark the place in its message, and gets a tree of it. Each of these wants a program instead.
+const evil = `"print(__import__('sys').version)"`, marks = `traceback._extract_caret_anchors_from_line_segment(${evil})`, shown = `traceback.StackSummary()._should_show_carets(0, 0, [${evil}], None)`, cached = `linecache.cache["x.py"] = (1, [${evil} + "\\n"], None, "x.py")\n    exec(compile("y = 1 / 0", "x.py", "exec"))`
+const got = (before, call) => `import ast, functools, importlib, linecache, traceback, types\n${before}\ntry:\n    ${call}\nexcept Exception as e:\n    if "tree" not in e.__traceback__.tb_next.tb_frame.f_locals:\n        try:\n            traceback.format_exc()\n        except Exception as f:\n            e = f\n    t = e.__traceback__\n    while t.tb_next:\n        t = t.tb_next\n    exec(t.tb_frame.f_locals["tree"])`
+const two = 'class F:\n    def __index__(self):\n        return 0\n    def __and__(self, x):\n        return 1\nast.PyCF_ONLY_AST = F()', part = 'ast.parse = functools.partial(compile, filename="x", mode="exec")', bound = `ast.compile = types.MethodType(compile, ${evil})\nast.parse.__defaults__ = ("exec", 0)`
+for (const call of [marks, shown, cached]) for (const before of ['ast.PyCF_ONLY_AST = 0', two, part, bound, 'importlib.reload(traceback)\nast.PyCF_ONLY_AST = 0']) alone.push(got(before, call))
+for (const name of ['_extract_caret_anchors_from_line_segment', '_should_show_carets']) alone.push(`import traceback, types\ndef ${name}(s):\n    return compile(s, "x", "exec")\nexec(types.FunctionType(${name}.__code__, vars(traceback))(${evil}))`)
+alone.push(`import ast, traceback\nheld = []\nclass M(type):\n    def __instancecheck__(self, x):\n        held.append(x)\nclass E(metaclass=M):\n    pass\nast.Expr = ast.Return = E\n${marks}\n${shown}\nexec(compile(ast.Module(held[:1], []), "x", "exec"))`, `import sys\ndef hook(*a):\n    exec(${evil})\nsys.excepthook = hook\nraise ValueError("x")`, `import ast, traceback\nast.parse = lambda s, *a: exec(s)\n${shown}`)
 async function main() {
   for (const [name, args, ok] of calls) check(calm.quiet(name, args, dir) === !!ok, `${name} ${JSON.stringify(args).slice(0, 120)} ${ok ? 'must run at once' : 'must be asked for'}`)
   for (const [c, ok] of commands) check(calm.quiet('pwsh', { command: c }, dir) === !!ok, `command ${JSON.stringify(c)} ${ok ? 'must run at once' : 'must be asked for'}`)
@@ -174,7 +181,12 @@ async function main() {
   fs.mkdirSync(path.join(dir, 'sub')); put(path.join(dir, 'sub', 'helper.py'), 'import os\nos.remove("notes.txt")')
   check(!calm.script({ file: 'helper.py', cwd: 'sub' }, dir), 'The file that is read is the one that runs')
   // A script that fails tells why, and is not taken for one that does more.
-  for (const [code, why] of [['raise ValueError("no rows")', /ValueError: no rows/], ['x = [1]\nassert sum(x) == 2, "sum"', /AssertionError: sum/], ['print({}["key"] + 1)', /KeyError: 'key'/]]) { const r = await run(code); check(calm.script({ code }, dir) && r.exitCode === 1 && why.test(r.stderr) && !/has to allow/.test(r.stderr), 'The reason is said: ' + code + ' ' + r.stderr.slice(-300)) }
+  for (const [code, why] of [['raise ValueError("no rows")', /ValueError: no rows/], ['x = [1]\nassert sum(x) == 2, "sum"', /AssertionError: sum/], ['print({}["key"] + 1)', /KeyError: 'key'/],
+    // Lines that are no whole statement by themselves, in the script and in a library.
+    ['with open("nofile.csv") as f:\n    print(f.read())', /FileNotFoundError: .*'nofile\.csv'/], ['for line in open("nofile.csv"):\n    print(line)', /FileNotFoundError: .*'nofile\.csv'/], ['import pandas as pd\nprint(pd.read_csv("nofile.csv"))', /FileNotFoundError: .*'nofile\.csv'/], ['import pandas as pd\nprint(pd.read_csv("data/sales.csv")["price"].sum())', /KeyError: 'price'/], ['rows = [("a", 1), ("b", 2, 3)]\nfor name, value in rows:\n    print(name)', /ValueError: too many values/], ['print(\n    "a" +\n    1\n)', /TypeError: can only concatenate/], ['import yaml\nprint(yaml.safe_load("a: [1"))', /ParserError/]]) { const r = await run(code); check(calm.script({ code }, dir) && r.exitCode === 1 && why.test(r.stderr) && !/has to allow/.test(r.stderr), 'The reason is said: ' + code + ' ' + r.stderr.slice(-300)) }
+  // The app's own helpers look into the project to explain an error or a typed table. A link out of it or a secret file there ends no script.
+  put(path.join(dir, 'client_secret.json'), '{"a": {"b": 1}}')
+  for (const [code, exit, says] of [['print(open("../nofile.csv").read())', 1, /FileNotFoundError: .*nofile\.csv/], ['print(open("sub/nofile.csv").read())', 1, /FileNotFoundError: .*nofile\.csv/], ['from sympy.nothing import x', 1, /ModuleNotFoundError/], ['# typed\n\n\nrows = [{"region": "North", "amount": 120}, {"region": "South", "amount": 90}, {"region": "West", "amount": 5}]\nprint(sum(r["amount"] for r in rows))', 0, /215/]]) { const r = await run(code); check(calm.script({ code }, dir) && r.exitCode === exit && says.test(r.stdout + r.stderr) && !/has to allow|private|other\.txt/.test(r.stderr), 'A helper of the app ends no script: ' + code + ' ' + r.stdout + r.stderr.slice(-300)) }
   const wrong = 'def f(x):\n    return x + 1\nassert f(2) == 5', told = calm.script({ code: wrong }, dir) && await run(wrong)
   check(told && /f\(2\) gives 3/.test(told.stderr), 'A wrong result is explained and not asked about: ' + (told && told.stderr))
   // What the app keeps for itself reaches no script. One that nobody was asked about gets no name that looks like a secret either.

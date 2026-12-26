@@ -238,6 +238,8 @@ def text(path, cache, seconds=0):
         if left:
             global LEFT
             LEFT = left
+    if not cache:
+        return parts
     os.makedirs(cache, exist_ok=True)
     with open(kept + str(os.getpid()), "w", encoding="utf-8") as f:
         json.dump(parts, f)

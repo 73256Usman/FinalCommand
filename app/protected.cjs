@@ -201,14 +201,24 @@ function load(session) {
   try { return JSON.parse(fs.readFileSync(where(home, session), 'utf8')) } catch { return [] }
 }
 // The app keeps uploaded files in a folder of its own. A result that is written beside them is found by nobody.
-const all = (session) => [...load(session), ...(process.env.DSH_HOME ? [{ path: path.join(process.env.DSH_HOME, 'attachments'), own: 'This folder belongs to the app. It holds the uploaded files, and nobody finds a result in it. Nothing was changed there. Save results in the project folder, by their name alone. An uploaded file is read from here or copied, never moved or changed.' }] : [])]
+// The same goes for the folder of the app itself, and an update can empty that one. Projects lie in workspace. Programs need the folders
+// that provider.cjs makes for them, and skills have one, too. `folder` is the project: who has opened a folder of the app as one works in
+// it. An app that lies at the top of a drive has no folder of its own.
+const NEEDED = ['temp', 'cache', 'home', 'local', 'roaming', 'config', 'skills']
+function all(session, folder) {
+  const home = process.env.DSH_HOME, top = path.resolve(__dirname, '..')
+  return [...load(session), ...(home ? [
+    { path: path.join(home, 'attachments'), own: 'This folder belongs to the app. It holds the uploaded files, and nobody finds a result in it. Nothing was changed there. Save results in the project folder, by their name alone. An uploaded file is read from here or copied, never moved or changed.' },
+    { path: top, but: [path.join(top, 'workspace'), ...NEEDED.map((d) => path.join(home, d)), ...(folder && inside(folder, top) ? [folder] : [])], own: 'This is the folder of the app itself. Nobody finds a result in it, and the next update can remove it. Nothing was changed there. Save results in the project folder, by their name alone. Files of the app can be read or copied.' },
+  ] : []).filter((r) => path.dirname(r.path) !== r.path)]
+}
 const why = (r) => r.own ? r.own : r.kind ? `${r.name} must stay as it is, and so must its copies. The person said: "${r.said}" Nothing in it was changed. Change the other files so that they fit to it.` : `${r.name} must stay as it is. The person said: "${r.said}" Nothing in it was changed. Copy what you need to the folder for the results first and change the copy there. If the person wants it changed after all, they can write "change ${r.name.replace(/^The /, 'the ')}".`
 const hit = (list, file, from) => {
   if (!file || typeof file !== 'string') return
   const full = path.resolve(from, file)
-  return list.find((r) => inside(full, r.path) && !(r.fresh && !there(full)) && (!r.kind || r.names.includes(path.basename(full).toLowerCase())))
+  return list.find((r) => inside(full, r.path) && !r.but?.some((b) => inside(full, b)) && !(r.fresh && !there(full)) && (!r.kind || r.names.includes(path.basename(full).toLowerCase())))
 }
-const CHANGES = /^\s*(?:&\s*)?(?:Remove-Item|Rename-Item|Move-Item|Set-Content|Add-Content|Out-File|Clear-Content|New-Item|del|erase|rm|rmdir|rd|ri|ren|rni|mv|move|mi|sc|ac|ni|mkdir|md|touch|sed\s+-i|tee)\b/i
+const CHANGES = /^\s*(?:&\s*)?(?:Remove-Item|Rename-Item|Move-Item|Set-Content|Add-Content|Out-File|Export-Csv|Clear-Content|New-Item|del|erase|rm|rmdir|rd|ri|ren|rni|mv|move|mi|sc|ac|ni|mkdir|md|touch|sed\s+-i|tee)\b/i
 const COPIES = /^\s*(?:&\s*)?(?:Copy-Item|cp|copy|cpi|xcopy|robocopy|Expand-Archive|Compress-Archive)\b/i
 const LOOKS = /^(?:|status|diff|log|show|branches|branch_list|auth_status|whoami|repo_list|remote|blame|clone)$/
 // The reason why this call must not run, or an empty string.
@@ -224,7 +234,7 @@ function refuse(name, input, list, folder) {
     for (const piece of String(input.command || '').split(/[|;\n]|&&/)) {
       const words = piece.match(/"[^"]+"|'[^']+'|\S+/g) || [], to = words.findIndex((w) => /^-dest/i.test(w))
       const copies = !CHANGES.test(piece) && COPIES.test(piece)
-      const goal = CHANGES.test(piece) ? piece.replace(/\(\s*(?:Get-Content|gc|cat|type|Import-Csv)\b[^)]*\)/gi, ' ') : COPIES.test(piece) ? (to > 0 ? words[to + 1] : words.filter((w) => !/^-/.test(w)).slice(2).at(-1)) || '' : [...piece.matchAll(/(?<![0-9*])>>?\s*("[^"]+"|'[^']+'|\S+)/g)].map((m) => m[1]).join(' ')
+      const goal = CHANGES.test(piece) ? piece.replace(/\(\s*(?:Get-Content|gc|cat|type|Import-Csv)\b[^)]*\)/gi, ' ') : COPIES.test(piece) ? (to > 0 ? words[to + 1] : words.filter((w) => !/^-/.test(w)).slice(2).at(-1)) || '' : [...piece.matchAll(/(?:(?<![0-9*])>>?|\s-OutFile\b:?)\s*("[^"]+"|'[^']+'|\S+)/gi)].map((m) => m[1]).join(' ')
       for (const m of goal.matchAll(/"([^"]+)"|'([^']+)'|([^\s"']+)/g)) {
         const word = m[1] || m[2] || m[3]
         if (/^-/.test(word) || !/\w/.test(word)) continue
@@ -235,7 +245,7 @@ function refuse(name, input, list, folder) {
     return ''
   }
   if (name === 'git_ops') {
-    if (LOOKS.test(String(input.action || ''))) return ''
+    if (LOOKS.test(String(input.action || ''))) { const r = hit(list, input.dest, folder); return r ? why(r) : '' }
     // Without a folder the tool takes the only repository below the project.
     const below = input.folder || input.cwd || input.dir || there(path.join(folder, '.git')) ? [] : require('./dev-workbench.cjs').repositories(folder)
     const at = String(input.folder || input.cwd || input.dir || (below.length === 1 ? below[0] : ''))

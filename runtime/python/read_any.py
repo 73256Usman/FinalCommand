@@ -14,7 +14,9 @@ _APP = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.absp
 
 
 def parts(path):
-    path = os.fspath(path)
+    from fc_files import way
+
+    path = os.fspath(way(path))
     if not os.path.isfile(path):
         raise FileNotFoundError(f"There is no file {path} (looked in {os.getcwd()})")
     if _APP not in sys.path:
@@ -35,7 +37,8 @@ def parts(path):
                 shutil.copyfileobj(packed, out)
             return parts(inner)
     if ext in search.KINDS or ext in search.PICTURES or ext in getattr(search.more, "READ", {}) or ext in getattr(search.more, "FRESH", ()):
-        cache = os.path.join(os.environ.get("TEMP") or os.path.dirname(path), "read-any")
+        # A script that nobody was asked about writes nothing, also no copy of the text for the next time.
+        cache = "" if os.environ.get("FC_QUIET") == "1" else os.path.join(os.environ.get("TEMP") or os.path.dirname(path), "read-any")
         return [(place, body.replace("\r\n", "\n")) for place, body in search.text(path, cache, 60)]
     with open(path, "rb") as f:
         raw = f.read()

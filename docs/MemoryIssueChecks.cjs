@@ -23,12 +23,14 @@ function upload(name, data) {
 }
 const memory = app('memory.cjs'), shared = () => memory.state(home, 'z').shared
 
+// The words of a tool call, as the engine sends them.
+const pieces = (name, all, index = 0) => all.match(/[^]{1,40}/g).map((part, i) => ({ tool_calls: [{ index, ...(!i && { id: 'call' + ++ids, type: 'function' }), function: { ...(!i && { name }), arguments: part } }] }))
 // The chat engine passes on what the person typed, and the provider asks the memory. No model is needed for it.
 const sent = []
 let bridge, server, answer = 'Fine.'
 async function start() {
   const { Bridge } = app('provider.cjs'), { Engine } = app('engine.cjs'), line = (c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n'
-  server = http.createServer(async (q, r) => { let all = ''; for await (const x of q) all += x; sent.push(JSON.parse(all)); r.writeHead(200, { 'content-type': 'text/event-stream' }).end(answer.match(/[^]{1,40}/g).map((s) => line({ delta: { content: s } })).join('') + line({ delta: {}, finish_reason: 'stop' }) + 'data: [DONE]\n\n') })
+  server = http.createServer(async (q, r) => { let all = ''; for await (const x of q) all += x; sent.push(JSON.parse(all)); r.writeHead(200, { 'content-type': 'text/event-stream' }).end((answer.text ? pieces(answer.name, answer.text) : answer.match(/[^]{1,40}/g).map((content) => ({ content }))).map((delta) => line({ delta })).join('') + line({ delta: {}, finish_reason: answer.text ? 'tool_calls' : 'stop' }) + 'data: [DONE]\n\n') })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   const eng = new Engine(() => {}, () => false)
   Object.assign(eng, { url: 'http://127.0.0.1:' + server.address().port, load: async () => {}, state: { ctx: 32768, loaded: true, capabilities: { hasThink: true } } })
@@ -55,7 +57,8 @@ async function chat(said, { files = [], pictures = [], source: kind = 'user', mo
     heard = await (await post('/v1/chat/completions', sid, JSON.stringify({ model: 'local', stream: true, tools, messages, ...(frame && { fc_session: frame }) }))).text()
     done.push(...step('read', { file_path: `part${n}.txt` }, `<content>\n1: part ${n}\n</content>`))
   }
-  return { sid, sent: sent.slice(from), said: [...heard.matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta?.content || '').join(''), learns: bridge.said.get(sid) }
+  const calls = [...heard.matchAll(/^data: (\{.*)$/gm)].flatMap((m) => JSON.parse(m[1]).choices?.[0]?.delta?.tool_calls || [])
+  return { sid, calls, sent: sent.slice(from), said: [...heard.matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta?.content || '').join(''), learns: bridge.said.get(sid) }
 }
 const fresh = (notes = '') => { memory.store(home, { ...memory.state(home, 'z'), shared: notes, local: '', enabled: true }); bridge.told.length = 0 }
 
@@ -172,6 +175,18 @@ async function store() {
   for (const [name, input] of [['write', { file_path: 'x.md' }], ['pwsh', { command: `Copy-Item "${sql.file}" .` }], ['pwsh', { command: `Get-Content "${sql.file}" | Set-Content copy.csv` }], ['read', { file_path: sql.file }], ['doc_analytics', { action: 'convert_doc', file: sql.file, outputPath: 'x.pdf' }]]) check(!no(name, input), '146: allowed as before: ' + name, no(name, input))
   const gate = app('file-access.cjs').gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'write', arguments: { file_path: up, content: 'x' }, agent: { session: { id: 'chat1', header: { cwd: dir, createdAt: Date.now() } } } }, { kind: 'allow' })
   check(gate.kind === 'deny' && /project folder/.test(gate.reason), '146: also with full access', gate)
+  // The folder of the app itself: a model that builds its path from the long path of an upload ends there.
+  const inApp = (...p) => path.join(root, ...p), rules = guard.all('chat1', dir), own = (name, input, project = dir) => guard.refuse(name, input, guard.all('chat1', project), project), says = /folder of the app itself.*Save results in the project folder, by their name alone/
+  for (const [name, input] of [['write', { file_path: inApp('detection_rule.yml') }], ['write', { file_path: inApp('output', 'x.md') }], ['write', { file_path: inApp('data', 'x.csv') }], ['edit', { file_path: inApp('README.md') }], ['pwsh', { command: `New-Item -Path "${inApp('output')}" -ItemType Directory -Force` }], ['pwsh', { command: `mkdir ${inApp('output')}` }], ['pwsh', { command: `Get-Process | Export-Csv "${inApp('p.csv')}"` }], ['pwsh', { command: `Invoke-WebRequest https://example.com/a.zip -OutFile "${inApp('a.zip')}"` }], ['pwsh', { command: `Get-Date > '${inApp('a.txt')}'` }], ['pwsh', { command: `Copy-Item notes.txt "${inApp('output')}"` }], ['doc_analytics', { action: 'build_spreadsheet', outputPath: inApp('book.xlsx') }], ['doc_analytics', { action: 'convert_doc', file: 'a.md', saveAs: inApp('a.pdf') }], ['git_ops', { action: 'clone', repo: 'a/b', dest: inApp('b') }]])
+    check(says.test(own(name, input)) && says.test(own(name, input, path.dirname(root))), '146: not into the folder of the app: ' + name + ' ' + JSON.stringify(input).slice(0, 60), own(name, input))
+  for (const [name, input, project] of [['write', { file_path: inApp('workspace', 'Projects', 'General', 'x.md') }], ['pwsh', { command: `New-Item -ItemType Directory "${inApp('workspace', 'Projects', 'Two')}"` }], ['write', { file_path: path.join(home, 'temp', 'x.txt') }], ['read', { file_path: inApp('README.md') }], ['grep', { pattern: 'x', path: inApp('app') }], ['pwsh', { command: `Get-Content "${inApp('START HERE.txt')}"` }], ['pwsh', { command: `Copy-Item "${inApp('START HERE.txt')}" .` }], ['pwsh', { command: `& "${inApp('runtime', 'python', 'python.exe')}" a.py > out.txt` }], ['pwsh', { command: `Get-ChildItem "${inApp('docs')}" 2>$null | Export-Csv list.csv` }], ['git_ops', { action: 'clone', repo: 'a/b' }], ['git_ops', { action: 'clone', repo: 'a/b', dest: 'b' }], ['doc_analytics', { action: 'convert_doc', file: inApp('README.md'), outputPath: 'readme.pdf' }],
+    ['write', { file_path: path.join(os.homedir(), 'Desktop', 'x.md') }], ['pwsh', { command: 'Set-Content D:\\out\\x.txt hi' }], ['write', { file_path: inApp('x.md') }, root], ['edit', { file_path: inApp('docs', 'x.md') }, inApp('docs')]]) check(!own(name, input, project), '146: as before: ' + name + ' ' + JSON.stringify(input).slice(0, 70), own(name, input, project))
+  const R = JSON.stringify(root).slice(1, -1), below = () => fs.readdirSync(root).join(), was = below()
+  for (const code of [`import matplotlib\nmatplotlib.use("Agg")\nimport matplotlib.pyplot as plt\nplt.bar([1], [2])\nplt.savefig("${R}/output/x.png")`, `import os\nos.makedirs("${R}/output")`, `open("${R}/x.txt", "w")`, `open("${R}/data/x.txt", "w")`, `import openpyxl\nopenpyxl.Workbook().save("${R}/x.xlsx")`, `import os\nos.chdir("${R}")\nopen("x.txt", "w")`]) { const r = await runPython({ code, root: dir, protect: rules }); check(r.exitCode === 1 && says.test(r.stderr) && below() === was, '146: a script saves nothing there: ' + code.split('\n').at(-1), [r.stderr.slice(-300), below()]) }
+  const calmly = await runPython({ code: `import os, tempfile\nprint(len(open("${R}/START HERE.txt", encoding="utf-8").read()) > 0)\nopen(tempfile.mktemp(), "w").write("x")\nos.makedirs("${R}/workspace/Projects/Two", exist_ok=True)\nopen("fine.txt", "w").write("x")\nopen(${JSON.stringify(path.join(temp, 'elsewhere.txt'))}, "w").write("x")`, root: dir, protect: rules })
+  check(calmly.exitCode === 0 && /True/.test(calmly.stdout) && fs.existsSync(path.join(dir, 'fine.txt')) && fs.existsSync(path.join(temp, 'elsewhere.txt')), '146: reading there, temporary files, the project and other places go on', calmly)
+  const full = { get: () => ({ current: () => 'full-files' }) }, agent = (cwd) => ({ session: { id: 'chat1', header: { cwd, createdAt: Date.now() } } }), wants = (cwd) => app('file-access.cjs').gate(full, { name: 'write', arguments: { file_path: inApp('rule.yml'), content: 'x' }, agent: agent(cwd) }, { kind: 'allow' })
+  check(says.test(wants(dir).reason) && wants(root).kind === 'allow', '146: with full access the model hears where to save, and who has the app open as a project works on', [wants(dir), wants(root)])
   // A download without the name of the Windows account. The tools and a click on it in the answer still find the file.
   const { Browser } = app('browser.cjs'), at = path.join(os.homedir(), 'Downloads', 'q4_invoice.csv')
   const loaded = async (to) => Browser.prototype.downloaded.call({ files: { 0: { done: Promise.resolve({ state: 'done', to, name: path.basename(to), size: 1234 }) } } }, 0)
@@ -181,6 +196,30 @@ async function store() {
   check(app('places.cjs').fix({ file_path: '~\\Downloads\\q4_invoice.csv' }, { Home: os.homedir(), Downloads: path.dirname(at) }).file_path === at, '146: the file tools open it')
   const near = path.relative(os.homedir(), path.join(dir, 'chart.png'))
   if (!near.startsWith('..') && !path.isAbsolute(near)) check(app('file-names.cjs').find(dir, ['~\\' + near, 'chart.png'])['~\\' + near] === path.join(dir, 'chart.png'), '146: a click on it opens it')
+}
+
+// An attached file goes by the name that the person sees, in Ask and with full access. A file of the project with that name comes first.
+async function byName() {
+  const { runPython, keptByCommands } = app('local-tools.cjs'), guard = app('protected.cjs'), calm = app('harmless.cjs')
+  const book = path.join(temp, 'book.xlsx'), letter = path.join(temp, 'letter.docx')
+  await runPython({ code: `import docx, openpyxl\nw = openpyxl.Workbook(); w.active.append(["a"]); w.active.append([7]); w.save(${JSON.stringify(book)})\nd = docx.Document(); d.add_paragraph("Dear Ana"); d.save(${JSON.stringify(letter)})`, root: dir })
+  const q4 = upload('sales_q4.csv', Buffer.from('tier,usd\nGrowth,5\n')), db = upload('stock.sqlite', Buffer.from('')), given = [q4, db, upload('own.csv', Buffer.from('upload\n')), upload('book.xlsx', fs.readFileSync(book)), upload('letter.docx', fs.readFileSync(letter))].map((x) => x.file)
+  fs.writeFileSync(path.join(dir, 'own.csv'), 'project\n')
+  const bare = (code, quiet) => runPython({ code, root: dir, chat: 'chat1', quiet, given, protect: guard.all('chat1') }), kept = JSON.stringify(given.map((f) => fs.readFileSync(f, 'base64')))
+  const found = [['with open("sales_q4.csv") as f:\n    print(f.read())', /Growth,5/], ['import pandas as pd\nprint(pd.read_csv("sales_q4.csv")["usd"].sum())', /^5/], ['from pathlib import Path\nprint(Path("./sales_q4.csv").exists(), Path("sales_q4.csv").read_text())', /True tier/], ['import os\nprint(os.path.isfile("Sales_Q4.csv"), os.path.getsize("sales_q4.csv"))', /True 18/], ['import openpyxl\nprint(openpyxl.load_workbook("book.xlsx").active["A2"].value)', /^7/], ['from docx import Document\nprint(Document("letter.docx").paragraphs[0].text)', /Dear Ana/], ['from read_any import text, table\nprint(text("letter.docx"), table("book.xlsx"), table("sales_q4.csv"))', /Dear Ana \[\{'a': 7\}\] \[\{'tier': 'Growth', 'usd': '5'\}\]/], ['print(open("own.csv").read())', /project/]]
+  for (const quiet of [true, false]) await Promise.all(found.map(async ([code, want]) => { const r = await bare(code, quiet); check((!quiet || calm.script({ code }, dir)) && r.exitCode === 0 && want.test(r.stdout), `an attached file is found by its name${quiet ? ' in Ask' : ''}: ` + code, r.stdout + r.stderr.slice(-300)) }))
+  // What opens files past Python hears the path, in a form that every script can take. Another error hears nothing of it.
+  for (const code of ['import duckdb\nprint(duckdb.sql("select * from \'sales_q4.csv\'"))', 'import sqlite3\nc = sqlite3.connect("stock.sqlite")\nprint(c.execute("select n from a").fetchall())', `print(open(f"${path.dirname(path.dirname(q4.file)).replaceAll('\\', '\\\\')}\\f9\\sales_q4.csv").read())`, 'import os\nos.remove("sales_q4.csv")']) { const r = await bare(code), f = code.includes('stock') ? db.file : q4.file; check(r.exitCode === 1 && r.stderr.includes(`${path.basename(f)} is an attached file. It does not lie in the project folder but here: ${f.replaceAll('\\', '/')}`), 'the path of an attached file is said: ' + code, r.stderr.slice(-400)); fs.rmSync(path.join(dir, 'stock.sqlite'), { force: true }) }
+  for (const code of ['import pandas as pd\nprint(pd.read_csv("sales_q4.csv")["price"])', 'print(open("nofile.csv").read())', 'print(open("old_sales_q4.csv").read())', 'a = open("sales_q4.csv").read()\nprint(open("nofile.csv").read())', 'print(open("sales_q4.csv").read())\nimport nothing_here']) { const r = await bare(code); check(r.exitCode === 1 && !/is an attached file/.test(r.stderr), 'nothing about it where it is not the reason: ' + code, r.stderr.slice(-300)) }
+  // What is written under that name is a new file of the project, also for Undo.
+  const made = await bare('w = open("sales_q4.csv", "w")\nw.write("mine")\nw.close()\nprint(open("sales_q4.csv").read())'), before = keptByCommands().filter((e) => /sales_q4\.csv$/.test(e.file))
+  check(made.stdout.trim() === 'mine' && /^created sales_q4\.csv/.test(made.fileChanges.join()) && !before.length && kept === JSON.stringify(given.map((f) => fs.readFileSync(f, 'base64'))), 'a result with the name of an upload lands in the project, and the uploads stay', [made, before])
+  // The tool gets the files of this chat from the chat itself, the newer one of two with the same name.
+  const newer = upload('sales_q4.csv', Buffer.from('tier,usd\nScale,9\n')), rows = [[q4.ref], [], [newer.ref]].map((files) => ({ type: 'user/message', data: { source: { kind: 'user' }, content: [...files.map((attachment) => ({ type: 'file', attachment })), { type: 'text', text: 'x' }] } })), session = { id: 'chat1', header: { cwd: dir }, seq: rows.length, eventAt: (i) => rows[i], surface: { nodes: rows.map((_, i) => i) } }
+  fs.rmSync(path.join(dir, 'sales_q4.csv'))
+  const defined = {}; app('work-connectors.cjs').register({ tools: { register: (d) => { defined[d.name] = d } }, get: () => null, on() {}, effect() {} }, (d) => d)
+  const ran = await defined.run_python.execute({ code: 'print(open("sales_q4.csv").read())' }, { name: 'run_python', agent: { session } })
+  check(/Scale,9/.test(ran.stdout), 'the tool knows the files of the chat', ran)
 }
 
 async function endless() {
@@ -195,6 +234,33 @@ async function endless() {
     [fence + 'html\n<div id="board">\n' + '    <div class="cell"></div>\n'.repeat(100) + '</div>\n' + fence], [fence + 'html\n<table>\n' + '  <tr><td></td><td></td><td></td><td></td><td></td></tr>\n'.repeat(60) + '</table>\n' + fence], [fence + 'python\nm = [\n' + ('    [' + Array(28).fill('0').join(', ') + '],\n').repeat(28) + ']\n' + fence],
     ['[' + '{"name": "", "value": ""},\n'.repeat(50) + ']', 'a JSON array with 50 empty objects'], ['a,b,c\n' + '0,0,0\n'.repeat(100), 'a csv with 100 rows of zeros'], ['[' + Array(120).fill('1250.00').join(', ') + ']'], ['Sign here:\n' + ('_'.repeat(60) + '\n').repeat(20)], ['Title\n' + '-'.repeat(300) + '\nText'], ['no '.repeat(3000), 'Repeat the word no 3000 times'],
   ]) { const got = await reply(said, ask); check(!/stopped this reply/.test(got) && got.length >= said.trim().length, '152: whole: ' + said.slice(0, 40), [got.length, said.length]) }
+}
+
+// The same inside a tool call, where nobody sees it: 8,192 tokens and a minute, and then the step was asked for again.
+async function endlessCalls() {
+  const { stuck } = app('replies.cjs'), { gate } = app('tool-gate.cjs'), call = (args) => JSON.stringify(args), code = (s) => call({ code: s }), file = (content) => call({ file_path: 'a.txt', content }), book = (rows) => call({ action: 'build_spreadsheet', outputPath: 'a.xlsx', sheets: [{ name: 'A', rows }] })
+  const cut = (tool, text) => { for (let i = 256; i <= text.length; i += 256) if (stuck(text.slice(0, i), tool)) return i; return 0 }
+  const many = (n, f) => Array.from({ length: n }, (_, i) => f(i)), box = '    <div class="cell"></div>\n', card = '<div class="card">\n  <h3>Product name</h3>\n  <p>A short text about it, one or two lines long.</p>\n  <span>$99.99</span>\n  <button>Add to cart</button>\n</div>\n'
+  for (const [tool, text] of [['write', file('blocked = [\n' + '    "10.0.0.0/8",\n'.repeat(700))], ['run_python', code('hosts = [' + '"10.0.0.0/8", '.repeat(700))], ['run_python', code('import re\n' + 'def clean(x):\n    return x.strip()\n\n'.repeat(400))], ['write', file('sha256: e3b0c442' + '0'.repeat(7000))], ['write', file('Notes\n' + '\n'.repeat(6000))], ['write', file(card.repeat(120))], ['doc_analytics', book([['Item', 'Amount'], ...many(1500, () => ['Rent', 1200])])], ['doc_analytics', book([['Item'], ...many(3000, () => ['', '', 0])])], ['write', file('<table>' + '<tr><td></td><td></td><td></td></tr>\n'.repeat(1500))]]) { const at = cut(tool, text); check(at && at < text.length * 0.65, '152: an endless call is cut: ' + tool + ' ' + text.slice(20, 80), [at, text.length]) }
+  for (const [tool, text] of [['write', file('day,rain,wind\n' + many(1200, (i) => `${i + 1},${i % 7},0\n`).join(''))], ['write', file('a,b,c\n' + '0,0,0\n'.repeat(500))], ['doc_analytics', book(many(400, () => ['', '', '', 0]))], ['doc_analytics', book(many(300, () => ['Open', 0]))], ['doc_analytics', book([many(60, (i) => 'W' + i), ...many(80, () => Array(60).fill(0))])], ['write', file('<div id="board">\n' + box.repeat(400) + '</div>')], ['write', file(card.repeat(24))], ['run_python', code('grid = [\n' + ('    [' + '0, '.repeat(28) + '],\n').repeat(28) + ']\n' + many(300, (i) => `total_${i} = sum(row[${i % 28}] for row in grid)\nprint(f"column ${i}: {total_${i}}")\n`).join(''))], ['run_python', code(fs.readFileSync(__filename, 'utf8'))], ['write', file(source('app/provider.cjs'))], ['write', file(('_'.repeat(70) + '\n').repeat(90))], ['write', file(many(60, (i) => `## Day ${i + 1}\n\n- [ ] Water\n- [ ] Walk\n- [ ] Read\n\nNotes:\n\n`).join(''))]])
+    check(!cut(tool, text) && !stuck(text, tool), '152: an honest call is whole: ' + tool + ' ' + text.slice(20, 80), [cut(tool, text), text.length])
+  // The engine is stopped there, and the step is asked for once more with other words and any tool.
+  const run = async (calls, better) => { let read = 0, out = '', said; const all = calls.flatMap(([name, text], i) => pieces(name, text, i)), asked = [], marks = []
+    for await (const x of gate((async function* () { for (const delta of all) { read++; yield 'data: ' + JSON.stringify({ choices: [{ index: 0, delta }] }) + '\n\n' } yield 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n' })(), { tools, current: () => true, stuck, record: (k, why) => marks.push(why || k), onSkipped: (n) => { said = n }, retry: async (...a) => { asked.push(a); return better } })) out += x
+    const deltas = [...out.matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta || {})
+    return { share: read / all.length, names: deltas.flatMap((d) => d.tool_calls || []).map((c) => c.function.name), text: deltas.map((d) => d.content || '').join(''), asked, marks, skipped: said } }
+  const loop = ['write', file('blocked = [\n' + '    "10.0.0.0/8",\n'.repeat(700))], script = { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'again1', type: 'function', function: { name: 'run_python', arguments: '{"code":"print(1)"}' } }] } }] }
+  const once = await run([loop], script)
+  check(once.share < 0.4 && once.names.join() === 'run_python' && once.asked.length === 1 && once.asked[0][0] === '' && /came again and again without an end/.test(once.asked[0][2]) && once.asked[0][3] === 1 && once.marks.includes('write: endless tool request'), '152: stopped early and asked for once more', once)
+  const none = await run([loop])
+  check(!none.names.length && /wrote the same lines again and again, so this step was stopped before it ran/.test(none.text), '152: the person is told when nothing better comes', none)
+  const both = await run([['read', '{"file_path":"a.csv"}'], loop])
+  check(both.share < 0.4 && both.names.join() === 'read' && both.skipped?.join() === 'write' && !both.asked.length, '152: the whole call before it runs', both)
+  // Through the provider, and not where the person wants the same line many times.
+  const whole = async (ask, name, text) => { answer = { name, text }; const r = await chat(ask); answer = 'Fine.'; return r }
+  const ended = await whole('block these networks in a.txt', ...loop), wanted = await whole('write a.txt with the same line 700 times', 'write', file('10.0.0.0/8\n'.repeat(700))), plain = await whole('make a board in a.txt', 'write', file(box.repeat(400)))
+  check(!ended.calls.length && ended.said === 'OK', '152: the provider stops it', [ended.calls.length, ended.said.slice(0, 200)])
+  for (const [r, text] of [[wanted, '10.0.0.0/8\n'.repeat(700)], [plain, box.repeat(400)]]) check(r.calls.length === 1 && JSON.parse(r.calls[0].function.arguments).content === text, '152: the provider hands on a whole call', [r.calls.length, r.said.slice(0, 200)])
 }
 
 function search() {
@@ -236,7 +302,7 @@ async function strangers() {
   check(/my dog is called Rex/.test(await after('remember that my dog is called Rex. What food is good for him?')), 'an order at the start is kept, also with a question behind it', shared())
   check(/Dr\. Meyer/.test(await after('Write the letter. Please remember my name is Dr. Meyer.')) || shared() === start, 'a name is never cut', shared())
 }
-start().then(async () => { for (const part of [kept, strangers, recordings, store, endless, search]) await part() }).then(() => {
+start().then(async () => { for (const part of [kept, strangers, recordings, store, byName, endless, endlessCalls, search]) await part() }).then(() => {
   assert.equal(failed.length, 0, failed.length + ' of ' + count + ' failed:\n' + failed.join('\n'))
   console.log(count + ' checks of memory, recordings, uploads, endless replies and the search list passed.')
 }).catch((e) => { console.error(e.message || e); process.exitCode = 1 }).finally(() => {

@@ -62,15 +62,24 @@ function repeating(text) {
 }
 // The same address, number or line again without an end. A board of equal cells or a table of zeros is over long before
 // 150 rounds or 6,000 characters, so this also holds inside code and data.
-function stuck(text) {
+// `tool` names the tool whose call is written. A page may hold a dozen equal cards, and empty rows, zeros, equal boxes and
+// the cells of a workbook go on three times as long before they count as endless.
+function stuck(text, tool = '') {
   const end = text.length, last = text.slice(-64)
   if (end < 2064) return false
   for (let p = text.lastIndexOf(last, end - 65); p >= 0 && end - 64 - p <= 2048; p = text.lastIndexOf(last, p - 1)) {
-    const n = end - 64 - p, long = Math.min(Math.max(2000, 150 * n), Math.max(6000, 4 * n))
-    if (end >= long + n && text.slice(-long) === text.slice(-long - n, -n)) return true
+    const n = end - 64 - p, long = Math.min(Math.max(2000, 150 * n), Math.max(6000, (tool ? 20 : 4) * n))
+    const goes = (size) => end >= size + n && text.slice(-size) === text.slice(-size - n, -n)
+    if (goes(long)) return !tool || !cells(text.slice(-n), tool) || goes(3 * long)
     if (!p) break
   }
   return false
+}
+// Cells have signs around them, so a run of zeros or of one sign is none. Outside of a workbook only empty ones count: no letter and no
+// other digit than 0 beside tags, escapes and null. The piece is turned first, so that no word or tag is cut at its edge.
+function cells(piece, tool) {
+  const at = Math.max(0, piece.includes('<') ? piece.indexOf('<') : piece.search(/[^\p{L}\d]/u)), bare = (piece.slice(at) + piece.slice(0, at)).replace(/\\./g, ' ')
+  return piece.length > 1 && /[^\s\p{L}\d]/u.test(bare) && (tool === 'doc_analytics' || !/[\p{L}1-9]/u.test(bare.replace(/<[^<>]*>|\b(?:null|None|NaN|true|false)\b/g, ' ')))
 }
 // What is watched in the answer: nothing where a repetition was asked for, only endless loops in exact output and data, or both.
 function enabled(messages) {

@@ -51,8 +51,10 @@ def _instead(name):
     for names, use in _REPLACE.items():
         if name in names.split():
             return f"  {name} is not installed here. Use {use} instead."
+    import fc_seen
+
     places, seen = [], 0
-    for top, folders, files in os.walk(os.getcwd()):
+    for top, folders, files in fc_seen.walk(os.getcwd()):
         folders[:] = [f for f in folders if f not in ("node_modules", ".git", ".venv", "__pycache__")][:60]
         if name + ".py" in files or (name in folders and os.path.isfile(os.path.join(top, name, "__init__.py"))):
             places.append(os.path.relpath(top).replace("\\", "/"))
@@ -166,6 +168,7 @@ def _show_values():
                 import fc_names
 
                 fc_names.supply(told[0], told[1])
+                fc_files.given()
             fc_branches.watch({entry, sys.argv[0], os.path.realpath(entry)}, fc_marks.watched(told[0], fc_sums.watched(told[0]) if "*" in told[0] else None))
     except Exception:
         pass
@@ -331,7 +334,7 @@ def _keep_files():
     import uuid
 
     try:
-        guarded = [(os.path.normcase(os.path.abspath(x["path"])), x) for x in json.loads(os.environ.get("FC_PROTECT") or "[]")]
+        guarded = [(os.path.normcase(os.path.abspath(x["path"])), {**x, "but": tuple(os.path.normcase(os.path.abspath(b)) + os.sep for b in x.get("but", ()))}) for x in json.loads(os.environ.get("FC_PROTECT") or "[]")]
     except (ValueError, KeyError, TypeError):
         guarded = []
 
@@ -354,7 +357,7 @@ def _keep_files():
             for top, x in guarded:
                 if x.get("own"):
                     # Python opens a database for writing, also when a script only reads it.
-                    if low.startswith(top + os.sep) and not (event == "sqlite3.connect" and os.path.lexists(path)):
+                    if low.startswith(top + os.sep) and not (low + os.sep).startswith(x["but"]) and not (event == "sqlite3.connect" and os.path.lexists(path)):
                         raise PermissionError(errno.EACCES, x["own"])
                     continue
                 # "Leave the tests as they are": files of one kind, wherever they lie. Copying the originals is fine.
