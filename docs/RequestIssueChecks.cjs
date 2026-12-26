@@ -272,7 +272,8 @@ async function ordinary() {
   check(!/never opened/.test(notice(list, 'I checked the project and found one PDF: docs/b.pdf.')), 'a list of names answers a question about names', notice(list, 'I checked the project and found one PDF: docs/b.pdf.'))
   // General knowledge needs no file of the project.
   const { prepare } = app('truth.cjs'), listed = async (ask) => { const body = { messages: [{ role: 'system', content: 's' }, user(ask), ...step('glob', { pattern: '*' }, 'report.csv\nnotes.txt')], tools: [...all], tool_choice: 'auto' }; await prepare({ engine: { json: async () => ({}), state: {} }, body, turn: turn({ discovered: true, truth: null }), ask, folder: dir, mode: 'work', used: 0 }); return body.tool_choice }
-  for (const ask of ['who invented the periodic table?', 'how many sheets of paper are in a ream?', 'what should be in a good weekly report?']) check((await listed(ask)) !== 'required', 'general knowledge needs no file', ask)
+  for (const ask of ['what does my latest report say?', 'which columns are in this table?']) check((await listed(ask)) === 'required', 'a question about a file here still opens it', ask)
+  for (const ask of ['what is my default commercial valuation report currency?', 'when is my project deadline?', 'who invented the periodic table?', 'how many sheets of paper are in a ream?', 'what should be in a good weekly report?']) check((await listed(ask)) !== 'required', 'general knowledge needs no file', ask)
   // The source of a change is not the file to change.
   put('sales.csv', 'a,b\n1,2'); put('index.html', '<h1>x</h1>')
   const before = [user('look'), ...step('read', { file_path: 'sales.csv' }, '1: a,b'), ...step('write', { file_path: 'index.html', content: '<h1>x</h1>' }, 'ok'), { role: 'assistant', content: 'Done: index.html' }], again = app('open-again.cjs').start('add the numbers from sales.csv to the page and open it in the browser', before, dir, new Set(all.map((t) => t.function.name)))

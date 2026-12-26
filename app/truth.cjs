@@ -269,7 +269,7 @@ const LISTED = 'The app has listed the files. The list shows only names, and nob
 const NAMES = /\b(?:list|show|count|find|which|what(?:['’]?s)?|how many|any|names?|empty|newest|latest|oldest|largest|biggest|smallest)\b[^.?!\n]{0,40}\b(?:files?|folders?|director(?:y|ies)|documents?)\b|\b(?:files?|folders?|director(?:y|ies))\b[^.?!\n]{0,20}\bempty\b/i
 const CONTENT = /\b(?:read|open|extract|summari[sz]e|compare|review|inspect|audit|analy[sz]e|explain|say|says|said|mentions?|contains?|about|inside (?:them|it|each)|(?<!\b(?:i|we|you) )ha(?:s|ve)|values?|totals?|sum|amounts?|flag|suspicious|overdue|wrong|errors?)\b/i
 // "Who invented the periodic table?" is no question about the files that are here.
-const LOCAL = /\b(?:here|(?:this|these|my|our|the last|latest|newest|current) (?:[\w-]+ ){0,3}(?:files?|folders?|exports?|(?:spread)?sheets?|drafts?|records?|logs?|documents?|reports?|tables?|datasets?|projects?|workspace|directory))\b|^\W*(?:please )?(?:read|open|check|review|inspect|compare|go through)\b/i
+const LOCAL = /\b(?:here|(?:this|these|my|our|the last|latest|newest|current) (?:[\w-]+ ){0,3}(?:files?|folders?|exports?|(?:spread)?sheets?|drafts?|records?|logs?|documents?|reports?|tables?|datasets?|projects?|workspace|directory)(?! +(?!(?:is|are|was|were|has|have|had|do|does|did|and|or|in|on|from|for|of|with|that|which|says?|shows?|contains?|holds?|about|to|by|at|here|again|now|please)\b)[a-z]))\b|^\W*(?:please )?(?:read|open|check|review|inspect|compare|go through)\b/i
 // A file or a folder that the question names, that is there, and that nobody has opened in this chat is opened first. A name that was attached means the attached file.
 function unopened(ask, before, folder, tools, turn, attached = []) {
   if (!folder || !tools.has('read') || /\b(?:how (?:do|can|would|to)|what (?:would|if))\b/i.test(ask)) return null
@@ -413,7 +413,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   const calls = body.messages.slice(start + 1).flatMap((m) => m.tool_calls || []).map((c) => c.function?.name)
   // The names that the app itself has listed are no look into a file. Without this, a model makes up what stands in there.
   const about = (turn.truth?.lists || []).reduce((s, d) => s.replace(d, 'the folder '), ask)
-  const listed = ((turn.discovered && LOCAL.test(ask)) || turn.truth?.lists) && calls.length === 1 && calls[0] === 'glob' && tools.has('read') && !(NAMES.test(about) && !CONTENT.test(about)) && !/^No files found/.test(text(body.messages.findLast((m) => m.role === 'tool')))
+  const listed = ((turn.discovered && LOCAL.test(ask) && !require('./harness-intel.cjs').noted(ask, turn.savedLines)) || turn.truth?.lists) && calls.length === 1 && calls[0] === 'glob' && tools.has('read') && !(NAMES.test(about) && !CONTENT.test(about)) && !/^No files found/.test(text(body.messages.findLast((m) => m.role === 'tool')))
   if (listed) turn.truth = { ...turn.truth, act: true, tool: 'read', note: turn.truth?.note || LISTED }
   if (!turn.truth) return
   if (turn.truth.note) body.messages.splice(start + 1, 0, note(turn.truth.note))
