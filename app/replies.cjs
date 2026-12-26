@@ -76,13 +76,15 @@ function stuck(text, tool = '') {
   return false
 }
 // Cells have signs around them, so a run of zeros or of one sign is none. Outside of a workbook only empty ones count: no letter and no
-// other digit than 0 beside tags, escapes and null. The piece is turned first, so that no word or tag is cut at its edge.
+// other digit than 0 beside tags, escapes, &nbsp; and null. The piece is turned first, so that no word or tag is cut at its edge.
 function cells(piece, tool) {
   const at = Math.max(0, piece.includes('<') ? piece.indexOf('<') : piece.search(/[^\p{L}\d]/u)), bare = (piece.slice(at) + piece.slice(0, at)).replace(/\\./g, ' ')
-  return piece.length > 1 && /[^\s\p{L}\d]/u.test(bare) && (tool === 'doc_analytics' || !/[\p{L}1-9]/u.test(bare.replace(/<[^<>]*>|\b(?:null|None|NaN|true|false)\b/g, ' ')))
+  return piece.length > 1 && /[^\s\p{L}\d]/u.test(bare) && (tool === 'doc_analytics' || !/[\p{L}1-9]/u.test(bare.replace(/<[^<>]*>|&#?\w+;|\b(?:null|None|NaN|true|false)\b/g, ' ')))
 }
 // What is watched in the answer: nothing where a repetition was asked for, only endless loops in exact output and data, or both.
-function enabled(messages) {
+// In a call, a number of equal lines counts as well: "200 times", "300 identical rows", "200 mal".
+const MANY = /\b\d{2,}[ -]?(?:times|copies|mal|(?:identical|repeated|duplicate|gleiche|identische|doppelte|leere)\w*)\b/i
+function enabled(messages, call) {
   const last = messages.findLast(
     (m) =>
       m.role === 'user' &&
@@ -92,7 +94,7 @@ function enabled(messages) {
   )
   const q = require('./places.cjs').typed(
     typeof last?.content === 'string' ? last.content : (last?.content || []).map((p) => p.text).join(' '))
-  if (/<\/?think>|\b(?:repeat|same line|duplicate)\b|\b\d{2,} ?(?:x|×|by) ?\d{2,}\b|\b\d{2,} (?:empty|blank|equal) /i.test(q)) return false
+  if (/<\/?think>|\b(?:repeat|same line|duplicate)\b|\b\d{2,} ?(?:x|×|by) ?\d{2,}\b|\b\d{2,} (?:empty|blank|equal) /i.test(q) || (call && MANY.test(q))) return false
   return /\b(?:verbatim|exact(?:ly)?|literal|(?<!\.)csv|reproduce|transcribe|(?<!\.)json|(?<!\.)xml|template|raw data)\b/i.test(q) ? 'endless' : true
 }
 // Some local templates send a separate reasoning channel, then emit a second

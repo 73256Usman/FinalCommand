@@ -30,10 +30,15 @@ def plain(xml):
     return html.unescape(re.sub(r"<[^>]+>", "", xml))
 
 
-def pdf(path):
+def _pdf(path):
     import pypdfium2
 
-    doc = pypdfium2.PdfDocument(path)
+    # For a script, Python reads the file, like every other document. The app itself opens a large one without loading all of it.
+    return pypdfium2.PdfDocument(open(path, "rb").read() if os.environ.get("FC_QUIET") else path)
+
+
+def pdf(path):
+    doc = _pdf(path)
     try:
         return [[f"page {i + 1}", doc[i].get_textpage().get_text_range()] for i in range(min(len(doc), 5000))]
     finally:
@@ -48,12 +53,11 @@ def scanned(path, parts, seconds):
     # Text recognition lives beside the integrations, which use the same Python version.
     sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "integrations", "py", "Lib", "site-packages"))
     try:
-        import pypdfium2
         import tesserocr
     except ImportError:
         return len(empty)
     end = time.monotonic() + seconds
-    doc = pypdfium2.PdfDocument(path)
+    doc = _pdf(path)
     left = 0
     try:
         with tesserocr.PyTessBaseAPI(path=TESS, lang="eng", psm=tesserocr.PSM.AUTO) as api:

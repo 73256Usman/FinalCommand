@@ -548,7 +548,7 @@ async function* gate(
         : reason === 'replayed tool request'
         ? 'That request already ran. Use its result above and go on with the next step.'
         : reason === 'endless tool request'
-        ? 'The same text came again and again without an end, so it was stopped and nothing was saved. Write each line once. Rows or lines that are really equal are made by a loop in run_python.'
+        ? 'The same text came again and again without an end, so it was stopped and nothing was saved. If the request wants that many equal rows or lines, make them with a loop in run_python. If not, write each of them once.'
         : terminal === 'length'
         ? (/^(?:write|edit)$/.test(call?.function?.name) ? 'The text was too long for one reply. Write only the first part of the file now, at most half as long, and add the rest with edit in the next steps.'
           : 'It was too long for one reply. Make it at most half as long: do the first part now and the rest in the next steps.')

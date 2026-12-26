@@ -1335,7 +1335,7 @@ class Bridge {
           this.turns.get(session) === liveTurn &&
           this.opts(session).mode === mode
         upstream = boundary.gate(incoming, {
-          stuck: require('./replies.cjs').enabled(body.messages) && require('./replies.cjs').stuck,
+          stuck: require('./replies.cjs').enabled(body.messages, true) && require('./replies.cjs').stuck,
           enough: mode === 'work' && !lookup ? (calls, said) => require('./enough.cjs').enough(body.messages, calls, said) : undefined,
           expand: mode === 'work' ? (call) => require('./script-change.cjs').expand(call, body.messages, (this.small ||= new Map())) : undefined,
           // A tool that exists but is not on the short list may still be called by name.

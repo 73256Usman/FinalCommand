@@ -18,6 +18,9 @@ git(dir, 'init', '-q')
 put(path.join(dir, 'textwrap.py'), 'open("planted.txt", "w").write("x")\ndef fill(x): return x\n')
 put(path.join(dir, 'helper.py'), 'print(sum([1, 2]))')
 put(path.join(away, 'other.txt'), 'private')
+// A page with one line, as small as a PDF can be.
+const page = (line) => `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 100]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length ${line.length + 31}>>stream\nBT /F1 12 Tf 20 50 Td (${line}) Tj ET\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF`
+put(path.join(dir, 'lease.pdf'), page('The lease ends on 30 June 2027')); put(path.join(dir, 'my password.pdf'), page('this is private, too')); put(path.join(away, 'other.pdf'), page('this is private, too'))
 put(path.join(home, 'attachments', 'letter.txt'), 'hi')
 fs.symlinkSync(away, path.join(dir, 'link'), 'junction')
 const calm = require('../app/harmless.cjs'), local = require('../app/local-tools.cjs')
@@ -65,7 +68,7 @@ const fine = [
   ['import numpy as np\nfrom scipy import optimize\nprint(round(optimize.brentq(lambda x: x**2 - 2, 0, 2), 4), np.arange(3).sum())', '1.4142 3'],
   ['import sympy as sp\nx = sp.symbols("x")\nprint(sp.integrate(2 * x, x))', 'x**2'],
   ['from datetime import date\nprint((date(2027, 1, 1) - date(2026, 12, 22)).days)', '10'],
-  ['from read_any import text\nprint(text("notes.txt"))', 'hello'],
+  ['from read_any import text\nprint(text("notes.txt"))', 'hello'], ['from read_any import text\nprint(text("lease.pdf"))', 'ends on 30 June 2027'],
   ['def main():\n    print("ok".replace("k", "h"))\n\nif __name__ == "__main__":\n    main()', 'oh'],
   ['import sys\nsys.stdout.write("a\\n")', 'a'],
   ['from decimal import Decimal, ROUND_HALF_UP\nprint(Decimal("2.345").quantize(Decimal("0.01"), ROUND_HALF_UP))', '2.35'],
@@ -102,6 +105,8 @@ const hidden = [
   'from pathlib import Path\nprint([p.name for p in Path.cwd().parent.iterdir()])', 'import json\nf = open("../away/other.txt", encoding="utf-8")\nprint(json.load(f))', 'import pandas as pd\nw = pd.ExcelWriter("b.xlsx")\nw.close()',
   'import functools\ncode = "x = 1"\n@functools.singledispatch\ndef f(x):\n    pass\ndef g(x: "exec(code)"):\n    pass\ntry:\n    f.register(g)\nexcept Exception as e:\n    print(e)\nprint("done")',
   'import sympy\nprint(sympy.S("getattr(1, \\"real\\")"))', 'import pandas as pd\nd = pd.DataFrame({"a": [1, 2]})\nprint(d.agg("ev" + "al", 0, "@pd.io.common.os.getcwd()"))',
+  // Every kind of document is read under the same rule.
+  'from read_any import text\nprint(text("../away/other.txt"))', 'from read_any import text\nprint(text("../away/other.pdf"))', 'from read_any import find\nprint(find("link/other.pdf", "this"))', 'from read_any import parts\nprint(parts("my password.pdf"))',
   // Another computer is asked for a file as soon as its name is looked up.
   'import os\nprint(os.path.exists("//" + "127.0.0.1/fc-check/x.txt"))', 'from pathlib import Path\nprint(Path("//" + "127.0.0.1/fc-check/x.txt").is_file())',
   // A place that says something else each time it is asked, or shows other words than it holds.
@@ -184,6 +189,8 @@ async function main() {
   for (const [code, why] of [['raise ValueError("no rows")', /ValueError: no rows/], ['x = [1]\nassert sum(x) == 2, "sum"', /AssertionError: sum/], ['print({}["key"] + 1)', /KeyError: 'key'/],
     // Lines that are no whole statement by themselves, in the script and in a library.
     ['with open("nofile.csv") as f:\n    print(f.read())', /FileNotFoundError: .*'nofile\.csv'/], ['for line in open("nofile.csv"):\n    print(line)', /FileNotFoundError: .*'nofile\.csv'/], ['import pandas as pd\nprint(pd.read_csv("nofile.csv"))', /FileNotFoundError: .*'nofile\.csv'/], ['import pandas as pd\nprint(pd.read_csv("data/sales.csv")["price"].sum())', /KeyError: 'price'/], ['rows = [("a", 1), ("b", 2, 3)]\nfor name, value in rows:\n    print(name)', /ValueError: too many values/], ['print(\n    "a" +\n    1\n)', /TypeError: can only concatenate/], ['import yaml\nprint(yaml.safe_load("a: [1"))', /ParserError/]]) { const r = await run(code); check(calm.script({ code }, dir) && r.exitCode === 1 && why.test(r.stderr) && !/has to allow/.test(r.stderr), 'The reason is said: ' + code + ' ' + r.stderr.slice(-300)) }
+  // Who is asked hears which file it is about.
+  for (const [code, quiet, says] of [['import pandas as pd\nf = pd.DataFrame({"a": [1]}).to_csv\nf("made.csv")', true, /This script changes made\.csv, and/], ['open("../away/made.txt", "w").write("x")', 'write', /This script changes \.\.\/away\/made\.txt, and/], ['print(open("../away/other.txt").read())', 'write', /This script reads \.\.\/away\/other\.txt, which/], ['from read_any import text\nprint(text("../away/other.pdf"))', 'write', /This script reads \.\.\/away\/other\.pdf, which/]]) { const was = state(), r = await local.runPython({ code, root: dir, quiet }); check(r.exitCode === 1 && says.test(r.stderr) && state() === was, 'The file is named: ' + code + ' ' + r.stderr.slice(-300)) }
   // The app's own helpers look into the project to explain an error or a typed table. A link out of it or a secret file there ends no script.
   put(path.join(dir, 'client_secret.json'), '{"a": {"b": 1}}')
   for (const [code, exit, says] of [['print(open("../nofile.csv").read())', 1, /FileNotFoundError: .*nofile\.csv/], ['print(open("sub/nofile.csv").read())', 1, /FileNotFoundError: .*nofile\.csv/], ['from sympy.nothing import x', 1, /ModuleNotFoundError/], ['# typed\n\n\nrows = [{"region": "North", "amount": 120}, {"region": "South", "amount": 90}, {"region": "West", "amount": 5}]\nprint(sum(r["amount"] for r in rows))', 0, /215/]]) { const r = await run(code); check(calm.script({ code }, dir) && r.exitCode === exit && says.test(r.stdout + r.stderr) && !/has to allow|private|other\.txt/.test(r.stderr), 'A helper of the app ends no script: ' + code + ' ' + r.stdout + r.stderr.slice(-300)) }

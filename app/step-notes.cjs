@@ -120,7 +120,7 @@ const WORD = /\p{Lu}[\p{L}'’-]{3,}/gu
 const FREE = /\b(?:samples?|examples?|demo|fake|dummy|fictional|fictitious|made[- ]up|invent|mock|placeholder|test data|random|imagin\w*|brainstorm\w*|ideas?|suggest\w*|translat\w*|names? for|come up with)\b/i
 const learn = (into, value) => { for (const w of value.match(/[\p{L}][\p{L}'’-]{3,}/gu) || []) into.add(w.toLowerCase()) }
 // A field or column called "type" holds a word of a format or of a list, such as Domain-Name in STIX or Polygon in GeoJSON, and no name.
-const KIND = /(?:^|[^A-Za-z])[Tt]yp(?:es?)?$|[a-z]Types?$/
+const KIND = /(?:^|[^A-Za-z])(?:[Tt]yp(?:es?)?|TYPES?)$|[a-z]Types?$/
 function columns(file, value) {
   const out = new Map(), add = (k, v, name = k) => KIND.test(name) || out.set(k, [...(out.get(k) || []), v])
   if (/\.(?:csv|tsv)$/i.test(file)) {
@@ -128,8 +128,8 @@ function columns(file, value) {
     const [head, ...rows] = value.trim().split(/\r?\n/).slice(0, 2000).map((row) => row.split(cut).map((c) => c.replace(/^\s*"|"\s*$/g, '').trim()))
     for (const row of rows) row.forEach((c, i) => add(i, c, head[i]))
   } else if (/\.json$/i.test(file)) {
-    // An indicator of STIX has a title that its writer gives, and so has what lies in it.
-    const walk = (x, k, titled) => { if (Array.isArray(x)) x.forEach((y) => walk(y, k, titled)); else if (x && typeof x === 'object') for (const [n, y] of Object.entries(x)) walk(y, n, titled || x.type === 'indicator'); else if (typeof x === 'string' && !(titled && k === 'name')) add(k, x) }
+    // An indicator of STIX has a title and a description that its writer gives. What lies in it may repeat the title. Another name in there is a name.
+    const walk = (x, k, title) => { if (Array.isArray(x)) x.forEach((y) => walk(y, k, title)); else if (x && typeof x === 'object') for (const [n, y] of Object.entries(x)) walk(y, n, x.type === 'indicator' ? String(x.name) : title); else if (typeof x === 'string' && !(title && (k === 'description' || (k === 'name' && x.startsWith(title))))) add(k, x) }
     try { walk(JSON.parse(value), '') } catch {}
   } else if (/\.md$/i.test(file)) {
     let head

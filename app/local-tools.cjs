@@ -234,7 +234,8 @@ function unseen(run, kept, back, protect, workdir, started, chat) {
   const known = new Set([...run.first.keys(), ...run.moves.map((m) => m[1])].map(low)), dir = process.env.FC_KEEP, rows = [], said = []
   if (dir) for (const [file, before] of kept) {
     if (known.has(low(file)) || back.has(low(file)) || movedOff(run, file) || loose(file) || same(file, before)) continue
-    const no = require('./protected.cjs').refuse('write', { file_path: file }, protect.map((r) => ({ ...r, fresh: false })), workdir)
+    // The app itself goes on writing in its own folder while a script runs, so nothing is put back there.
+    const no = require('./protected.cjs').refuse('write', { file_path: file }, protect.filter((r) => !r.but).map((r) => ({ ...r, fresh: false })), workdir)
     try {
       // Another program may have written into a database at the same time, and its rows must stay.
       if (no && !isDb(before)) {
@@ -309,7 +310,8 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
   let source = code
   if (!tempScript) try { source = fs.readFileSync(argv[1], 'utf8') } catch {}
   const kept = keepFiles(source, workdir)
-  // Attached files that this script calls by the name that the person sees. fc_files.py finds them. What opens files past Python needs the path.
+  // Attached files that this script calls by the name that the person sees. fc_files.py finds them, unless the
+  // project has a file of that name in another folder: then the error names both places. What opens files past Python needs the path.
   const flat = (s) => String(s).replace(/[\\/]+/g, '/').toLowerCase(), said = flat(source)
   const away = tempScript ? given.filter((f) => said.split(flat(path.basename(f))).slice(0, -1).some((x) => !/[\w-]$/.test(x)) && !said.includes(flat(f)) && !fs.existsSync(path.resolve(workdir, path.basename(f)))) : []
   // Only what a script in Auto writes for itself lies here, away from what the app keeps in its temporary folder.
@@ -318,7 +320,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
   fs.mkdirSync(scratch || path.dirname(report), { recursive: true })
   if (scratch) fs.mkdirSync(pyEnv().MPLCONFIGDIR, { recursive: true })
   const started = Date.now()
-  const env = { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_SINCE: String(require('./wish.cjs').since(chat, homeDir()) / 1000), FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '', FC_GIVEN: away.join('|'),
+  const env = { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_SINCE: String(require('./wish.cjs').since(chat, homeDir()) / 1000), FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '', FC_GIVEN: away.filter((f) => !require('./file-place.cjs').all(root || workdir, path.basename(f)).length).join('|'),
     ...(quiet && { ...(scratch ? { FC_QUIET: 'write', TEMP: scratch, TMP: scratch } : { FC_QUIET: '1', FC_KEEP: '', FC_CHANGES: '' }), PYTHONSAFEPATH: '1', PYTHONPATH: pyEnv().PYTHONPATH || '', FC_ATTACHED: [...require('./harmless.cjs').GIVEN.map((d) => path.join(homeDir(), d)), ...(require('./harmless.cjs').shown.get(chat) || [])].join('|') }) }
   // Nobody is asked before such a script runs, so it gets no name that looks like a secret. The same rule as for commands.
   if (quiet) for (const k of Object.keys(env)) if (/KEY|PASSWORD|SECRET|TOKEN/i.test(k)) delete env[k]

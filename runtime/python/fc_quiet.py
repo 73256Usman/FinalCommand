@@ -459,7 +459,7 @@ def guard(writes=False):
     import ast
 
     built_in = _imp.get_frozen_object
-    reader, only, plain = ast.parse.__code__, PyCF_ONLY_AST, compile
+    reader, only, maker = ast.parse.__code__, PyCF_ONLY_AST, compile
     passing = getattr(os, "O_TEMPORARY", 0)
     ways = os.O_WRONLY | os.O_RDWR | os.O_TRUNC | os.O_CREAT | os.O_APPEND | passing
     spying = ("gc.get_objects", "gc.get_referrers", "gc.get_referents", "sys.monitoring.register_callback")
@@ -525,7 +525,7 @@ def guard(writes=False):
                 if spot == "ast" and code.co_name == "parse":
                     # ast.parse only hands a text on. Who asked for it is what counts.
                     flags = made.f_locals["flags"] if code is reader else 0
-                    tree = kind(flags) is number and flags & only and get(made.f_globals, "compile", made.f_builtins["compile"]) is plain
+                    tree = kind(flags) is number and flags & only and get(made.f_globals, "compile", made.f_builtins["compile"]) is maker
                     made = frame(2)
                     code = made.f_code
                     spot = where(made)
