@@ -273,7 +273,7 @@ function workplace(cwd, root, code) {
   return there && !here ? { dir: root, why: `the project folder, because ${there} is there and not in ${path.basename(dir)}. Leave out cwd` } : { dir }
 }
 
-function runPython({ code, file, args = [], cwd, root, protect = [], quiet = false, chat = '', timeoutMs = 30000 } = {}, signal) {
+function runPython({ code, file, args = [], cwd, root, protect = [], given = [], quiet = false, chat = '', timeoutMs = 30000 } = {}, signal) {
   const place = workplace(cwd, root, code), workdir = place.dir
   const limitMs = Math.max(1000, Math.min(120000, Number(timeoutMs) || 30000))
   const extraArgs = Array.isArray(args) ? args.map(String) : []
@@ -309,13 +309,16 @@ function runPython({ code, file, args = [], cwd, root, protect = [], quiet = fal
   let source = code
   if (!tempScript) try { source = fs.readFileSync(argv[1], 'utf8') } catch {}
   const kept = keepFiles(source, workdir)
+  // Attached files that this script calls by the name that the person sees. fc_files.py finds them. What opens files past Python needs the path.
+  const flat = (s) => String(s).replace(/[\\/]+/g, '/').toLowerCase(), said = flat(source)
+  const away = tempScript ? given.filter((f) => said.split(flat(path.basename(f))).slice(0, -1).some((x) => !/[\w-]$/.test(x)) && !said.includes(flat(f)) && !fs.existsSync(path.resolve(workdir, path.basename(f)))) : []
   // Only what a script in Auto writes for itself lies here, away from what the app keeps in its temporary folder.
   const scratch = quiet === 'write' ? path.join(homeDir(), 'temp', 'py', 'auto-' + crypto.randomUUID()) : ''
   const report = path.join(homeDir(), 'temp', 'py', 'changes-' + crypto.randomUUID() + '.json')
   fs.mkdirSync(scratch || path.dirname(report), { recursive: true })
   if (scratch) fs.mkdirSync(pyEnv().MPLCONFIGDIR, { recursive: true })
   const started = Date.now()
-  const env = { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '',
+  const env = { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '', FC_GIVEN: away.join('|'),
     ...(quiet && { ...(scratch ? { FC_QUIET: 'write', TEMP: scratch, TMP: scratch } : { FC_QUIET: '1', FC_KEEP: '', FC_CHANGES: '' }), PYTHONSAFEPATH: '1', PYTHONPATH: pyEnv().PYTHONPATH || '', FC_ATTACHED: [...require('./harmless.cjs').GIVEN.map((d) => path.join(homeDir(), d)), ...(require('./harmless.cjs').shown.get(chat) || [])].join('|') }) }
   // Nobody is asked before such a script runs, so it gets no name that looks like a secret. The same rule as for commands.
   if (quiet) for (const k of Object.keys(env)) if (/KEY|PASSWORD|SECRET|TOKEN/i.test(k)) delete env[k]
@@ -388,6 +391,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], quiet = fal
           errOut.text += `\nThe script did not finish, so its changes to ${named(restored)} were taken back. ${restored.length > 1 ? 'These files are' : 'The file is'} as before the script. Correct the script and run all of it again.`
         if (crashed && changed.length) errOut.text += `\nThese files stay changed: ${named(changed)}. Do not change them a second time.`
         for (const no of past.said) errOut.text += '\n' + no
+        if (exitCode && /no such|not f(?:ou|i)nd|FileNotFound|not exist|no files|invalid argument/i.test(errOut.text)) for (const f of away) errOut.text += `\n${path.basename(f)} is an attached file. It does not lie in the project folder but here: ${f.replaceAll('\\', '/')}`
         const fileChanges = rows.slice(0, 40).map((r) => r[1])
         if (rows.length > 40) fileChanges.push(`and ${rows.length - 40} more`)
         resolve({

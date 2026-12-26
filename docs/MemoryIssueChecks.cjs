@@ -183,6 +183,30 @@ async function store() {
   if (!near.startsWith('..') && !path.isAbsolute(near)) check(app('file-names.cjs').find(dir, ['~\\' + near, 'chart.png'])['~\\' + near] === path.join(dir, 'chart.png'), '146: a click on it opens it')
 }
 
+// An attached file goes by the name that the person sees, in Ask and with full access. A file of the project with that name comes first.
+async function byName() {
+  const { runPython, keptByCommands } = app('local-tools.cjs'), guard = app('protected.cjs'), calm = app('harmless.cjs')
+  const book = path.join(temp, 'book.xlsx'), letter = path.join(temp, 'letter.docx')
+  await runPython({ code: `import docx, openpyxl\nw = openpyxl.Workbook(); w.active.append(["a"]); w.active.append([7]); w.save(${JSON.stringify(book)})\nd = docx.Document(); d.add_paragraph("Dear Ana"); d.save(${JSON.stringify(letter)})`, root: dir })
+  const q4 = upload('sales_q4.csv', Buffer.from('tier,usd\nGrowth,5\n')), db = upload('stock.sqlite', Buffer.from('')), given = [q4, db, upload('own.csv', Buffer.from('upload\n')), upload('book.xlsx', fs.readFileSync(book)), upload('letter.docx', fs.readFileSync(letter))].map((x) => x.file)
+  fs.writeFileSync(path.join(dir, 'own.csv'), 'project\n')
+  const bare = (code, quiet) => runPython({ code, root: dir, chat: 'chat1', quiet, given, protect: guard.all('chat1') }), kept = JSON.stringify(given.map((f) => fs.readFileSync(f, 'base64')))
+  for (const [code, want] of [['with open("sales_q4.csv") as f:\n    print(f.read())', /Growth,5/], ['import pandas as pd\nprint(pd.read_csv("sales_q4.csv")["usd"].sum())', /^5/], ['from pathlib import Path\nprint(Path("./sales_q4.csv").exists(), Path("sales_q4.csv").read_text())', /True tier/], ['import os\nprint(os.path.isfile("Sales_Q4.csv"), os.path.getsize("sales_q4.csv"))', /True 18/], ['import openpyxl\nprint(openpyxl.load_workbook("book.xlsx").active["A2"].value)', /^7/], ['from docx import Document\nprint(Document("letter.docx").paragraphs[0].text)', /Dear Ana/], ['from read_any import text, table\nprint(text("letter.docx"), table("book.xlsx"), table("sales_q4.csv"))', /Dear Ana \[\{'a': 7\}\] \[\{'tier': 'Growth', 'usd': '5'\}\]/], ['print(open("own.csv").read())', /project/]])
+    for (const quiet of [true, false]) { const r = await bare(code, quiet); check((!quiet || calm.script({ code }, dir)) && r.exitCode === 0 && want.test(r.stdout), `an attached file is found by its name${quiet ? ' in Ask' : ''}: ` + code, r.stdout + r.stderr.slice(-300)) }
+  // What opens files past Python hears the path, in a form that every script can take. Another error hears nothing of it.
+  for (const code of ['import duckdb\nprint(duckdb.sql("select * from \'sales_q4.csv\'"))', 'import sqlite3\nprint(sqlite3.connect("stock.sqlite").execute("select n from a").fetchall())', `print(open(f"${path.dirname(path.dirname(q4.file)).replaceAll('\\', '\\\\')}\\f9\\sales_q4.csv").read())`, 'import os\nos.remove("sales_q4.csv")']) { const r = await bare(code), f = code.includes('stock') ? db.file : q4.file; check(r.exitCode === 1 && r.stderr.includes(`${path.basename(f)} is an attached file. It does not lie in the project folder but here: ${f.replaceAll('\\', '/')}`), 'the path of an attached file is said: ' + code, r.stderr.slice(-400)); fs.rmSync(path.join(dir, 'stock.sqlite'), { force: true }) }
+  for (const code of ['import pandas as pd\nprint(pd.read_csv("sales_q4.csv")["price"])', 'print(open("nofile.csv").read())', 'print(open("old_sales_q4.csv").read())', 'print(open("sales_q4.csv").read())\nimport nothing_here']) { const r = await bare(code); check(r.exitCode === 1 && !/is an attached file/.test(r.stderr), 'nothing about it where it is not the reason: ' + code, r.stderr.slice(-300)) }
+  // What is written under that name is a new file of the project, also for Undo.
+  const made = await bare('w = open("sales_q4.csv", "w")\nw.write("mine")\nw.close()\nprint(open("sales_q4.csv").read())'), before = keptByCommands().filter((e) => /sales_q4\.csv$/.test(e.file))
+  check(made.stdout.trim() === 'mine' && /^created sales_q4\.csv/.test(made.fileChanges.join()) && !before.length && kept === JSON.stringify(given.map((f) => fs.readFileSync(f, 'base64'))), 'a result with the name of an upload lands in the project, and the uploads stay', [made, before])
+  // The tool gets the files of this chat from the chat itself, the newer one of two with the same name.
+  const newer = upload('sales_q4.csv', Buffer.from('tier,usd\nScale,9\n')), rows = [[q4.ref], [], [newer.ref]].map((files) => ({ type: 'user/message', data: { source: { kind: 'user' }, content: [...files.map((attachment) => ({ type: 'file', attachment })), { type: 'text', text: 'x' }] } })), session = { id: 'chat1', header: { cwd: dir }, seq: rows.length, eventAt: (i) => rows[i], surface: { nodes: rows.map((_, i) => i) } }
+  fs.rmSync(path.join(dir, 'sales_q4.csv'))
+  const defined = {}; app('work-connectors.cjs').register({ tools: { register: (d) => { defined[d.name] = d } }, get: () => null, on() {}, effect() {} }, (d) => d)
+  const ran = await defined.run_python.execute({ code: 'print(open("sales_q4.csv").read())' }, { name: 'run_python', agent: { session } })
+  check(/Scale,9/.test(ran.stdout), 'the tool knows the files of the chat', ran)
+}
+
 async function endless() {
   // 152: the same address without an end, also in a code block and when the request asks for JSON.
   const fence = '`'.repeat(3), json = 'triage the phishing email and export all verified indicators as a STIX 2.1 JSON bundle', address = '"10.0.0.0/8",'
@@ -236,7 +260,7 @@ async function strangers() {
   check(/my dog is called Rex/.test(await after('remember that my dog is called Rex. What food is good for him?')), 'an order at the start is kept, also with a question behind it', shared())
   check(/Dr\. Meyer/.test(await after('Write the letter. Please remember my name is Dr. Meyer.')) || shared() === start, 'a name is never cut', shared())
 }
-start().then(async () => { for (const part of [kept, strangers, recordings, store, endless, search]) await part() }).then(() => {
+start().then(async () => { for (const part of [kept, strangers, recordings, store, byName, endless, search]) await part() }).then(() => {
   assert.equal(failed.length, 0, failed.length + ' of ' + count + ' failed:\n' + failed.join('\n'))
   console.log(count + ' checks of memory, recordings, uploads, endless replies and the search list passed.')
 }).catch((e) => { console.error(e.message || e); process.exitCode = 1 }).finally(() => {

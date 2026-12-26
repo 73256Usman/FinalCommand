@@ -150,4 +150,6 @@ const request = (session) => {
   const live = recent(session)[0]
   return live ? text(live.msg.content) : ''
 }
-module.exports = { project, recent, windowFor, pressure, request }
+// Where the files lie that the person attached in this chat. Of two with the same name the newer one counts.
+const given = (session, home) => [...new Map((session?.surface ? recent(session) : []).reverse().flatMap((x) => filesOf(x.msg)).map((f) => [f?.name?.toLowerCase(), require('./attachment-context.cjs').address(home, f)])).values()].filter(Boolean)
+module.exports = { project, recent, windowFor, pressure, request, given }

@@ -168,6 +168,7 @@ def _show_values():
                 import fc_names
 
                 fc_names.supply(told[0], told[1])
+                fc_files.given()
             fc_branches.watch({entry, sys.argv[0], os.path.realpath(entry)}, fc_marks.watched(told[0], fc_sums.watched(told[0]) if "*" in told[0] else None))
     except Exception:
         pass

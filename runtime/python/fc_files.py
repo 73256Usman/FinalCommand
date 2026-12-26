@@ -345,6 +345,34 @@ class _After:
         return None
 
 
+# What the person attached lies in a folder of the app, and a script calls it by the name that the person sees.
+_GIVEN = {os.path.basename(p).lower(): p for p in os.environ.get("FC_GIVEN", "").split("|") if p}
+
+
+def way(name):
+    """The place of an attached file. A file that is there, and a name with a folder in it, stays as it is."""
+    text = os.fspath(name) if _GIVEN and isinstance(name, (str, os.PathLike)) else b""
+    lies = isinstance(text, str) and _GIVEN.get(re.sub(r"^\.[\\/]", "", text).lower())
+    return lies if lies and not os.path.lexists(text) else name
+
+
+def given():
+    """Only for reading. What a script writes under such a name lands in the project."""
+    if not _GIVEN:
+        return
+    import builtins
+    import io
+
+    real = io.open
+
+    def open(file, mode="r", *rest, **more):
+        return real(way(file) if isinstance(mode, str) and not set(mode) & set("wax+") else file, mode, *rest, **more)
+
+    builtins.open = io.open = open
+    for owner, name in ((os, "stat"), (os.path, "exists"), (os.path, "isfile")):
+        setattr(owner, name, lambda path, *rest, there=getattr(owner, name), **more: there(way(path), *rest, **more))
+
+
 def ready():
     sys.meta_path.insert(0, _After())
     if "subprocess" in sys.modules:
