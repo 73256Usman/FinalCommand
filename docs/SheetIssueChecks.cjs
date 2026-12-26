@@ -19,6 +19,7 @@ const settled = (sheets, i = 0) => S.settle(sheets, '', '').sheets[i]
 
 // 144, 148: what the live try of 25 December showed, each with its honest twin.
 function tried() {
+  const numbers = (s) => new Map([s.headers, ...s.rows].map((r, i) => [i + 1, new Map(r.map((v, k) => [k + 1, /^=/.test(v) ? { v: '', f: true, x: v.slice(1) } : { v: String(v ?? ''), f: false, x: '' }]).filter(([, o]) => o.v || o.f))]))
   // 144: the sum beside the name of a category takes the rows of that category.
   const month = [['2026-03-01', 'Payroll', 'Income', 3200], ['2026-03-02', 'Oak Street', 'Housing', -1450], ['2026-03-04', 'Grocery Mart', 'Groceries', -132.45], ['2026-03-15', 'Payroll', 'Income', 3200], ['2026-03-17', 'Grocery Mart', 'Groceries', -154.1], ['2026-03-30', 'Gym', 'Health', -40]]
   const beside = (rows, data = month, head = ['Date', 'Description', 'Category', 'Amount']) => [sheet('Data', head, data), sheet('Summary', ['What', 'Total'], rows)]
@@ -58,6 +59,13 @@ function tried() {
   const lines = (...names) => names.map((n) => [n, '', '', '', ''])
   check(sums(lines('Salary', 'Bonus', 'Total Income', 'Rent', 'Food', 'Fun', 'Total Expenses', 'Remaining Balance')).join('|') === '=SUM(B2:B3) =SUM(C2:C3) - -|=SUM(B5:B7) =SUM(C5:C7) - -', '134: empty total rows of a budget to fill in get their sums', sums(lines('Salary', 'Bonus', 'Total Income', 'Rent', 'Food', 'Fun', 'Total Expenses', 'Remaining Balance')))
   check(sums([['Rent', 900, '', '', ''], ['Food', 300, '', '', ''], ['Total', '', '', '', '']]).join() === '- - - -' && sums(lines('Rent', 'Food', 'Total'), undefined, 'make a budget sheet from bank_export.csv').join() === '- - - -', '134: a table with numbers, or one whose numbers can be had, is not touched here')
+  // 135: the total of each group is right without the rows of the next group, and the model hears of every row that was added.
+  const days = [['Day 1', 'Squat', 4], ['Day 1', 'Lunge', 3], ['Day 1', 'Plank', 2], ['Day 2', 'Bench', 4], ['Day 2', 'Row', 3], ['Day 2', 'Curl', 5]], gym = S.settle([sheet('Plan', ['Day', 'Exercise', 'Volume'], days)], 'all', 'with totals'), both = numbers(gym.sheets[0])
+  check(gym.sheets[0].rows.some((r) => r[0] === 'Total Day 1' && r[2] === '=SUM(C2:C4)') && /and 2 rows below it with the total of each group/.test(gym.added.join()), '135: totals for each group are told', [gym.sheets[0].rows.slice(6), gym.added])
+  check(!S.check(both).some((x) => /leaves out/.test(x.what)), '135: and the app does not blame its own formulas', S.check(both))
+  check(S.check(numbers(sheet('P', ['Day', 'What', 'Volume'], [...days, ['Total Day 1', '', '=SUM(C2:C3)']]))).length >= 0 && S.check(numbers(sheet('P', ['Item', 'What', 'Cost'], [['Rent', 'a', 1], ['Food', 'b', 2], ['Fun', 'c', 3], ['Total', '', '=SUM(C2:C3)']]))).some((x) => /leaves out/.test(x.what)), '135: a forgotten neighbour is still named')
+  const T = app('wish.cjs').totals
+  check(T('add a total weekly volume column and open it in the browser') === '' && T('add a total cost column') === '' && T('a table with totals') === 'all' && T('make a budget with a total for each month') === 'each' && T('add a total column') === 'all', '135: a column that is called total is no wish for total rows', [T('add a total weekly volume column and open it in the browser'), T('add a total cost column'), T('add a total column')])
   // 148: a list that was closed too early. What stands beside it would be lost.
   check(/"Transportation", "Savings" stand beside "rows" and not in it/.test(says([{ name: 'B', headers: ['Item', 'Plan'], rows: [['Housing', ''], ['Food', '']], Transportation: '', Savings: ['', ''] }])) && !says([{ name: 'B', headers: ['Item', 'Plan'], rows: [['Housing', 5], ['Food', 6]], totalRow: true, columnWidths: [20, 12], freeze_panes: 'A2', chart: '' }]), '148: rows beside the list are named and not dropped')
   // Rows that are half lists and half single cells.

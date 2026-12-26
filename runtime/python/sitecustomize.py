@@ -356,7 +356,7 @@ def _keep_files():
             low = os.path.normcase(path)
             for top, x in guarded:
                 # Beside the projects only a new file is lost. A new folder there is a new project.
-                if x.get("flat") and (os.path.dirname(low) != top or os.path.lexists(path) or event in ("os.mkdir", "os.rmdir")):
+                if x.get("young") and os.path.lexists(path) or x.get("flat") and (os.path.dirname(low) != top or event in ("os.mkdir", "os.rmdir")):
                     continue
                 if x.get("own"):
                     # Python opens a database for writing, also when a script only reads it.

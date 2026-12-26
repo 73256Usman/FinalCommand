@@ -288,6 +288,9 @@ function fault(at, r, c, x, book) {
   const out = []
   if (r1 === r && r2 === r && c2 < c) for (let k = c2 + 1; k < c && number(cell(k, r)); k++) { if (!APART.test(title(k))) out.push(letter(k) + r) }
   else if (c1 === c && c2 === c && r2 < r) for (let i = r2 + 1; i < r && number(cell(c, i)); i++) { if (![...at.rows.get(i).values()].some((o) => APART.test(o.v))) out.push(letter(c) + i) }
+  // "Total Day 1" adds up the rows of that day, and the rows below them belong to the next one.
+  const group = low(at.label(r)), of = (i) => [...(at.rows.get(i)?.values() || [])].some((o) => !o.f && low(o.v) === group)
+  if (group && c1 === c && c2 === c && Array.from({ length: r2 - r1 + 1 }, (_, i) => r1 + i).every(of) && !out.some((l) => of(+l.replace(/\D/g, '')))) return null
   // Only what reaches up to the sum without a gap was forgotten.
   return out.length && number(r1 === r ? cell(c - 1, r) : cell(c, r - 1)) ? { what: 'leaves out a neighbour', sure: !!at.label(r) && !!at.label(r1) && c1 === c, cells: out } : null
 }
@@ -779,7 +782,8 @@ function settle(given, want = '', ask = '') {
       for (let r = from; r < more.row; r++) blocks.at(-1)?.name === name(r) ? (blocks.at(-1).to = r) : blocks.push({ name: name(r), from: r, to: r })
       if (want === 'all' && blocks.length >= 2 && blocks.length <= 24 && blocks.every((b) => b.name && b.to > b.from) && new Set(blocks.map((b) => b.name)).size === blocks.length)
         for (const b of blocks) { const part = Array(line.length).fill(''); part[more.label - 1] = `Total ${b.name}`; for (const c of more.cols) part[c - 1] = `=SUM(${letter(c)}${b.from}:${letter(c)}${b.to})`; list.push(part) }
-      added.push(`${sheets.length > 1 ? `${s.name || 'Sheet'}: ` : ''}row ${more.row}, ${line.filter(Boolean).join(' | ')}`)
+      const groups = list.length - (more.row - (headers.length ? 1 : 0))
+      added.push(`${sheets.length > 1 ? `${s.name || 'Sheet'}: ` : ''}row ${more.row}, ${line.filter(Boolean).join(' | ')}${groups > 0 ? `, and ${groups} rows below it with the total of each group: ${list.slice(-groups).map((r) => r.filter(Boolean).join(' ')).slice(0, 3).join('; ')}${groups > 3 ? '; ...' : ''}` : ''}`)
     }
     const wide = want === 'all' && headers.length ? across(rows, ask) : null
     if (wide) {

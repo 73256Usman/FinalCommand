@@ -7,7 +7,8 @@ const TOTALS = /\b(?:(?:sub|grand )?totals?|sums?|add(?:s|ed)? (?:it|them|everyt
 const EACH = /\b(?:total|sum)s? (?:per|for each|for every|of each|by)\b/i, BOTH = /\b(?:totals\b.*\band|grand|overall|altogether|with totals)\b/i
 // "How much did we earn?" is a question for the sum, too.
 const MUCH = /\bhow much (?:did|do|does|have|has|will|would|is|are)\b.{0,30}\b(?:earn|spen[dt]|make|made|cost|pay|paid|owe|sell|sold|take in|bring in)\w*\b(?!.{0,12}\b(?:each|per)\b)|\bhow much (?:is|are|was|will|would) (?:that|it|this|they|all|everything)\b(?!.{0,12}\b(?:each|per)\b)/i
-const totals = (ask) => { const s = String(ask || ''); return !(TOTALS.test(s) || MUCH.test(s)) || NONE.test(s) ? '' : EACH.test(s) && !BOTH.test(s) ? 'each' : 'all' }
+// "Add a total weekly volume column" names a column. It is no wish for a row with totals.
+const totals = (ask) => { const s = String(ask || '').replace(/\b(?:sub|grand )?totals? (?:[\w-]+ ){1,3}columns?\b/gi, ' '); return !(TOTALS.test(s) || MUCH.test(s)) || NONE.test(s) ? '' : EACH.test(s) && !BOTH.test(s) ? 'each' : 'all' }
 const where = (home, session) => path.join(home, 'temp', 'wish', String(session).replace(/[^\w.-]/g, '_') + '.json')
 function save(home, session, ask) {
   if (!home || !session) return

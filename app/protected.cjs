@@ -207,10 +207,12 @@ function load(session) {
 const NEEDED = ['temp', 'cache', 'home', 'local', 'roaming', 'config', 'skills']
 function all(session, folder) {
   const home = process.env.DSH_HOME, top = path.resolve(__dirname, '..'), here = folder ? ` That is ${path.resolve(folder)}.` : ''
-  // Beside the projects a new file is as lost as anywhere else in the app, unless that folder itself was opened as the project.
-  const outside = [path.join(top, 'workspace'), path.join(top, 'workspace', 'Projects')].filter((d) => !folder || path.resolve(folder).toLowerCase() !== d.toLowerCase())
+  // Beside the projects a new file is as lost as anywhere else in the app, unless that folder itself was opened as the project. Only
+  // Projects takes a new folder, which is a new project. What a person keeps there themselves can be changed.
+  const shelf = path.join(top, 'workspace'), projects = path.join(shelf, 'Projects'), mine = (d) => !!folder && path.resolve(folder).toLowerCase() === d.toLowerCase()
+  const outside = [...(mine(shelf) ? [] : [{ path: shelf, but: [projects, ...(folder && inside(folder, shelf) ? [folder] : [])] }]), ...(mine(shelf) || mine(projects) ? [] : [{ path: projects, flat: true }])]
   return [...load(session), ...(home ? [
-    ...outside.map((d) => ({ path: d, flat: true, own: `This folder only holds the projects, so nobody finds a result in it. Nothing was written there. Save results in the project folder, by their name alone.${here}` })),
+    ...outside.map((d) => ({ ...d, young: true, own: `This folder only holds the projects, so nobody finds a result in it. Nothing was written there. Save results in the project folder, by their name alone.${here}` })),
     { path: path.join(home, 'attachments'), own: 'This folder belongs to the app. It holds the uploaded files, and nobody finds a result in it. Nothing was changed there. Save results in the project folder, by their name alone. An uploaded file is read from here or copied, never moved or changed.' + here },
     { path: top, but: [path.join(top, 'workspace'), ...NEEDED.map((d) => path.join(home, d)), ...(folder && inside(folder, top) ? [folder] : [])], own: 'This is the folder of the app itself. Nobody finds a result in it, and the next update can remove it. Nothing was changed there. Save results in the project folder, by their name alone. Files of the app can be read or copied.' + here },
   ] : []).filter((r) => path.dirname(r.path) !== r.path)]
@@ -219,7 +221,7 @@ const why = (r) => r.own ? r.own : r.kind ? `${r.name} must stay as it is, and s
 const hit = (list, file, from) => {
   if (!file || typeof file !== 'string') return
   const full = path.resolve(from, file)
-  return list.find((r) => inside(full, r.path) && !(r.flat && (path.dirname(full).toLowerCase() !== r.path.toLowerCase() || there(full))) && !r.but?.some((b) => inside(full, b)) && !(r.fresh && !there(full)) && (!r.kind || r.names.includes(path.basename(full).toLowerCase())))
+  return list.find((r) => inside(full, r.path) && !(r.young && there(full)) && !(r.flat && path.dirname(full).toLowerCase() !== r.path.toLowerCase()) && !r.but?.some((b) => inside(full, b)) && !(r.fresh && !there(full)) && (!r.kind || r.names.includes(path.basename(full).toLowerCase())))
 }
 const CHANGES = /^\s*(?:&\s*)?(?:Remove-Item|Rename-Item|Move-Item|Set-Content|Add-Content|Out-File|Export-Csv|Clear-Content|New-Item|del|erase|rm|rmdir|rd|ri|ren|rni|mv|move|mi|sc|ac|ni|mkdir|md|touch|sed\s+-i|tee)\b/i
 const COPIES = /^\s*(?:&\s*)?(?:Copy-Item|cp|copy|cpi|xcopy|robocopy|Expand-Archive|Compress-Archive)\b/i

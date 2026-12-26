@@ -220,6 +220,9 @@ async function store() {
     const r = await runPython({ code: `open(${JSON.stringify(f)}, "w").write("x")`, root: dir, protect: rules })
     check(r.exitCode === 1 && above.test(r.stderr) && !fs.existsSync(f), '146: neither from a script', r.stderr.slice(-300))
   }
+  // 147: neither is a new folder beside Projects. What lies there already can be changed.
+  for (const code of [`import os\nos.makedirs("${R}/workspace/extracted")`, `import os\nos.makedirs("${R}/workspace/extracted/in", exist_ok=True)\nopen("${R}/workspace/extracted/in/x.txt", "w").write("x")`]) { const r = await runPython({ code, root: dir, protect: rules }); check(r.exitCode === 1 && above.test(r.stderr) && !fs.existsSync(inApp('workspace', 'extracted')), '147: no new folder beside Projects', r.stderr.slice(-260)) }
+  check(above.test(own('write', { file_path: inApp('workspace', 'out', 'x.md') })) && !own('write', { file_path: inApp('workspace', 'out', 'x.md') }, inApp('workspace', 'out')), '147: neither with write, unless that folder is the project', own('write', { file_path: inApp('workspace', 'out', 'x.md') }))
   const calmly = await runPython({ code: `import os, tempfile\nprint(len(open("${R}/START HERE.txt", encoding="utf-8").read()) > 0)\nopen(tempfile.mktemp(), "w").write("x")\nos.makedirs("${R}/workspace/Projects/Two", exist_ok=True)\nopen("fine.txt", "w").write("x")\nopen(${JSON.stringify(path.join(temp, 'elsewhere.txt'))}, "w").write("x")`, root: dir, protect: rules })
   check(calmly.exitCode === 0 && /True/.test(calmly.stdout) && fs.existsSync(path.join(dir, 'fine.txt')) && fs.existsSync(path.join(temp, 'elsewhere.txt')), '146: reading there, temporary files, the project and other places go on', calmly)
   // A script reads a log of the app, and the app writes the next line while the script still runs. That line stays.
