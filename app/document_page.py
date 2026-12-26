@@ -346,8 +346,7 @@ def looks(path):
     """Slides and pages with their real design. Their words stay in the page for everybody who cannot see a picture."""
     parts = said(path)
     deck = bool(parts) and parts[0][0].startswith("slide")
-    letters = sum(len(t.strip()) for _, t in parts)
-    if not letters or (letters > LONG and not deck):
+    if not deck and not 0 < sum(len(t.strip()) for _, t in parts) <= LONG:
         return None
     pictures = drawn(path, first(min(len(parts), LEAVES)) if deck else "all")
     if not pictures:

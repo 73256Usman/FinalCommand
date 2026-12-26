@@ -27,7 +27,7 @@ from docx.oxml.ns import qn
 from PIL import Image
 d = docx.Document(); d.add_heading('Photos', 1); [d.add_page_break() for _ in range(2)]; d.save('photos.docx')
 # A letter whose picture lies on a server. Its sender would see who opens it.
-Image.new("RGB", (40, 40), "blue").save("dot.png"); d = docx.Document(); d.add_paragraph("Dear reader"); d.add_picture("dot.png"); b = d.element.xpath("//a:blip")[0]
+Image.new("RGB", (40, 40), "blue").save("dot.png"); p = Presentation(); p.slides.add_slide(p.slide_layouts[6]).shapes.add_picture("dot.png", 0, 0); p.save("photo.pptx"); d = docx.Document(); d.add_paragraph("Dear reader"); d.add_picture("dot.png"); b = d.element.xpath("//a:blip")[0]
 b.set(qn("r:link"), d.part.relate_to(sys.argv[1] + "/seen.png", docx.opc.constants.RELATIONSHIP_TYPE.IMAGE, is_external=True)); del b.attrib[qn("r:embed")]; d.save("linked.docx")
 # The design names a font that nobody has, and one that everybody has.
 import re
@@ -64,13 +64,14 @@ async function pages() {
   const page = (f) => run(['-I', path.join(root, 'app', 'document_page.py'), at(f)], { env: { ...process.env, FC_PAGE_CACHE: at('cache') } })
   const words = "import sys; sys.path.insert(0, sys.argv[1]); import document_page as d; d.drawn = lambda *a: []; sys.stdout.buffer.write(d.page(sys.argv[2]).encode())"
   const few = words.replace('d.drawn = lambda *a: []', 'd.LEAVES = 2'), other = (code, f) => run(['-I', '-c', code, path.join(root, 'app'), at(f)], { env: { ...process.env, FC_PAGE_CACHE: at('cache' + f + code.length) } })
-  const [deck, bare, plain, chart, two, letter, linked, nofont, arial] = await Promise.all([page('moved.pptx'), other(words, 'moved.pptx'), page('plain.xlsx'), page('chart.xlsx'), other(few, 'moved.pptx'), other(few, 'photos.docx'), page('linked.docx'), page('nofont.docx'), page('arial.docx')])
+  const [deck, bare, plain, chart, two, letter, linked, nofont, arial, photo] = await Promise.all([page('moved.pptx'), other(words, 'moved.pptx'), page('plain.xlsx'), page('chart.xlsx'), other(few, 'moved.pptx'), other(few, 'photos.docx'), page('linked.docx'), page('nofont.docx'), page('arial.docx'), page('photo.pptx')])
   const titles = (html) => [...html.matchAll(/<p>(One|Two|Three|Four)<\/p>/g)].map((m) => m[1]).join()
   assert.equal((deck.match(/<img src='data:image\//g) || []).length, 3, 'A picture of every slide'); assert.equal(titles(deck), 'Four,One,Three', 'In the order in which they are shown')
   assert.match(deck, /<nav class='step'>[^]*1 \/ 3/); assert.match(deck, /Speaker notes: Say hello first/); assert.match(deck, /Year/); assert.doesNotMatch(deck, /\{[0-9A-F]{8}-/)
   assert.match(bare, /Only the words of this file are shown here/); assert.match(bare, /Four[^]*One[^]*Three/); assert.doesNotMatch(bare, /<img|class='step'/)
   // A long deck or document is drawn from its beginning, and that is said.
   for (const [html, note] of [[two, /From slide 3 on, only the words are shown here\.[^]*<h2>Slide 3<\/h2><pre>Three/], [letter, /No more than 2 pages are shown here\.[^]*<h1>Photos<\/h1>/]]) { assert.equal((html.match(/<img src='data:image\//g) || []).length, 2); assert.match(html, note) }
+  assert.match(photo, /<img src='data:image/, 'A slide without a word is still a slide')
   assert.match(chart, /The chart of this file is not shown here, only in Excel\./); assert.doesNotMatch(plain, /not shown here/)
   assert.match(plain, /type='search'[^]*<select/)
   assert.match(linked, /Dear reader[^]*<img/); assert.deepEqual(asked, [], 'A document fetches nothing')
