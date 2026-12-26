@@ -134,14 +134,14 @@ function miscounted(file, folder) {
   return out.slice(0, 4)
 }
 // Formulas that add up the wrong cells, each with the right one where that is certain. And cells that show an error.
-function missummed(file) {
+function missummed(file, asked) {
   const found = new Map(), put = [], say = (key, one) => found.set(key, [...(found.get(key) || []), one]), sheets = grids(file)
   // grids shows the first 40 sheets, so of a longer book nobody knows here which ones are missing.
-  const book = sheets.length < 40 ? new Map(sheets.map((s) => [s.name.toLowerCase(), Object.assign(s.rows, { sheet: s.name })])) : null
+  const book = sheets.length < 40 ? new Map(sheets.map((s) => [s.name.toLowerCase(), Object.assign(s.rows, { sheet: s.name })])) : null, strict = require('./sheet-sums.cjs').sourced(asked)
   for (const { name, rows } of sheets) {
     const where = sheets.length > 1 ? ` on the sheet "${name}"` : ''
     for (const [r, row] of rows) for (const [c, { v, f }] of row) if (f && /^#(?:REF|DIV\/0|VALUE|NAME|N\/A|NUM|NULL)/.test(v)) say('shows an error', `${letter(c)}${r}${where} (${v})`)
-    for (const bad of require('./sheet-sums.cjs').check(rows, name, book)) {
+    for (const bad of require('./sheet-sums.cjs').check(rows, name, book, strict)) {
       if (bad.right && bad.right !== bad.x) put.push(`${bad.here}${where} =${bad.right}`)
       say(bad.what, `${bad.here}${where} ${bad.cells ? `is =${bad.x} without ${bad.cells.join(', ')}${bad.title ? ` ("${bad.title}")` : ''}, which is right only if it does not belong in this sum` : `(=${bad.x})`}`)
     }
@@ -440,7 +440,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
       if (bare.length && !out.some((s) => /empty column/.test(s))) out.push(`has nothing under ${few(bare, 4)}. Fill ${bare.length > 1 ? 'these columns' : 'this column'} from the request, or check whether the numbers stand under the wrong heading`)
     }
     if (fresh && folder && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = unpriced(file, folder); if (s) out.push(s) }
-    if (ext === 'xlsx' && info.size < 3e6) out.push(...missummed(file))
+    if (ext === 'xlsx' && info.size < 3e6) out.push(...missummed(file, asked))
     if (ext === 'xlsx' && info.size < 3e6) { const s = require('./as-asked.cjs').astray(grids(file)); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))
     if (ext === 'pptx') { const s = offSlide(file); if (s) out.push(s) }

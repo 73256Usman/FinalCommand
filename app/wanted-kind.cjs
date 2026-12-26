@@ -71,13 +71,15 @@ function wanted(ask) {
   return out
 }
 // "Make me a spreadsheet for youtube": a table to fill in. It needs no facts, so nobody has to be asked before it is made. A fact is what the
-// request points at, what somebody has, an amount that only the person knows, a sum to work out, and a wish to be asked.
+// request points at, what somebody has, an amount that only the person knows, a sum to work out, and a wish to be asked. "A spreadsheet of running
+// processes" and "with laptop prices" say what stands in it: that has to be looked up and must not stay empty. So only a purpose counts.
 const POINTS = /\b(?:this|these|those|them|above|below|attached|uploaded|existing|same|again|both|either|which|last|previous)\b|\bthat (?:in|into|as|to|is|was|are)\b|(?<!\b(?:open|show|display|view) )\bit (?:in|into|as|to|an?)\b|(?<!\btrack )\b(?:of|with|from|using|listing|showing|containing) (?:(?:all|every|each|only|just) )*(?:of )?(?:the|my|our|your|his|her|their|its)\b|\b(?:make|create|build|do|write|prepare|set up) (?:me )?(?:my|our|his|her|their)\b/i
 const GIVEN = /\d|\b(?:(?<!\b(?:excel|xlsx|word|pdf|csv|powerpoint|html) )files?|folder|reports?|csv|exports?|data|numbers|figures|results|answers|statements?|compar\w+|calculat\w+|convert|summari[sz]\w+|analy[sz]\w+|forecasts?|work out|figure out|how (?:much|many|long)|versus|vs|split\w*|owes?|ask me|ask first|let me|questions?|i(?:['’]?ll| will| can) (?:tell|give|send|type|provide))\b/i
 const OWED = /\b(?:invoices?|bills?|receipts?|quot(?:e|ation)s?|offers?|estimates?|loans?|mortgages?|debts?|salar(?:y|ies)|wages?|pay ?(?:rolls?|slips?|checks?|ments?)|repayments?|instal?lments?|tax(?:es)?|interest|contracts?)\b/i, OPEN = /\b(?:templates?|blank|empty|to fill in|track\w*|log|planner|checklist)\b/i
+const HOLDS = /(?<!\btrack )\b(?:of|with(?! (?:[\w-]+ ){0,3}?(?:formulas?|columns?|rows?|totals?|sums?|subtotals?|categor(?:y|ies)|charts?|graphs?|colou?rs?|headers?|headings?|tabs?|sheets?|sections?|drop ?downs?|check ?box(?:es)?|design|layout|formatting|fields?|months?|weeks?|days?|income|expenses)\b)|about|listing|showing|containing|who|where|or)\b|\b(?:prices?|rates?|weather|news|current(?:ly)?|today\S*|latest|live|upcoming)\b/i, PURPOSE = /\bfor\b|\bto (?:track|plan|log|record|note|manage|organi[sz]e|keep)\b|\b(?:budget\w*|expenses?|plan\w*|diary|journal|attendance|roster|inventory|schedule|timetable|calendar|savings|chores?|habits?|workouts?|goals?|(?<!\b(?:an?|new|excel) )lists?)\b/i
 function blank(ask) {
   const s = spelled(require('./required-call.cjs').plain(ask)).replace(/\b(?:19|20)\d\d\b/g, ' '), kinds = wanted(ask)
-  return kinds.length > 0 && s.length <= 200 && !POINTS.test(s) && !GIVEN.test(s) && (OPEN.test(s) || (kinds.every((k) => k.ext[0] === '.xlsx') && !OWED.test(s)))
+  return kinds.length > 0 && s.length <= 200 && !POINTS.test(s) && !GIVEN.test(s) && !HOLDS.test(s) && (OPEN.test(s) || (kinds.every((k) => k.ext[0] === '.xlsx') && PURPOSE.test(s) && !OWED.test(s)))
 }
 // A new file of this kind: in the project, or anywhere a step of this turn speaks of.
 function made(kind, folder, since, said = '') {

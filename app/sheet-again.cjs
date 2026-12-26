@@ -20,7 +20,7 @@ function merge(file, sheets) {
   const same = JSON.stringify((a.headers || []).map(text)) === JSON.stringify((b.headers || []).map(text))
   if (same && now.every((r, i) => r.every((c) => !/^=/.test(String(c)) || [...String(c).matchAll(/[A-Z]{1,2}\$?(\d+)/g)].every((m) => +m[1] <= first + i)))) {
     // Without a formula that points there it may also be a new list. Then the rows are shown, nothing is mixed.
-    if (used.some((n) => n >= from)) return { sheets: [{ ...a, rows: [...before, ...now] }], note: `The ${before.length} rows from before are still there, the new ones stand below them from row ${first} on. The file now has the rows: ${[...before, ...now].map((r) => r[0]).join(', ')}` }
+    if (used.some((n) => n >= from)) return { sheets: [{ ...a, rows: [...before, ...now], looks: { ...a.looks, ...Object.fromEntries(Object.entries(b.looks || {}).map(([k, v]) => [k.replace(/\d+/, (n) => +n + before.length), v])) } }], note: `The ${before.length} rows from before are still there, the new ones stand below them from row ${first} on. The file now has the rows: ${[...before, ...now].map((r) => r[0]).join(', ')}` }
   }
   const sent = JSON.stringify(sheets)
   if (!used.some((n) => n >= from) || old.told === sent) return { sheets }
