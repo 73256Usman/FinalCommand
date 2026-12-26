@@ -57,7 +57,7 @@ function tried() {
   // 134: rows called "Total ..." with nothing in them get their sum, under headings that say an amount. Notes and differences stay empty.
   const sums = (rows, heads = ['Category', 'Budget', 'Actual', 'Remaining', 'Notes'], ask = 'make me a monthly personal budget excel sheet') => S.settle([sheet('Plan', heads, rows)], '', ask).sheets[0].rows.filter((r) => /^Total/.test(r[0])).map((r) => r.slice(1).map((v) => v || '-').join(' '))
   const lines = (...names) => names.map((n) => [n, '', '', '', ''])
-  check(sums(lines('Salary', 'Bonus', 'Total Income', 'Rent', 'Food', 'Fun', 'Total Expenses', 'Remaining Balance')).join('|') === '=SUM(B2:B3) =SUM(C2:C3) - -|=SUM(B5:B7) =SUM(C5:C7) - -', '134: empty total rows of a budget to fill in get their sums', sums(lines('Salary', 'Bonus', 'Total Income', 'Rent', 'Food', 'Fun', 'Total Expenses', 'Remaining Balance')))
+  check(sums(lines('Salary', 'Bonus', 'Total Income', 'Rent', 'Food', 'Fun', 'Total Expenses', 'Remaining Balance')).join('|') === '=SUM(B2:B3) =SUM(C2:C3) =B4-C4 -|=SUM(B5:B7) =SUM(C5:C7) =B8-C8 -', '134: empty total rows of a budget to fill in get their sums', sums(lines('Salary', 'Bonus', 'Total Income', 'Rent', 'Food', 'Fun', 'Total Expenses', 'Remaining Balance')))
   check(sums([['Rent', 900, '', '', ''], ['Food', 300, '', '', ''], ['Total', '', '', '', '']]).join() === '- - - -' && sums(lines('Rent', 'Food', 'Total'), undefined, 'make a budget sheet from bank_export.csv').join() === '- - - -', '134: a table with numbers, or one whose numbers can be had, is not touched here')
   // 135: the total of each group is right without the rows of the next group, and the model hears of every row that was added.
   const days = [['Day 1', 'Squat', 4], ['Day 1', 'Lunge', 3], ['Day 1', 'Plank', 2], ['Day 2', 'Bench', 4], ['Day 2', 'Row', 3], ['Day 2', 'Curl', 5]], gym = S.settle([sheet('Plan', ['Day', 'Exercise', 'Volume'], days)], 'all', 'with totals'), both = numbers(gym.sheets[0])
@@ -552,6 +552,30 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   check(!/LOST/.test(older), '148: and going back is still no loss', older)
 }
 
+// 134, 148: an empty budget is completed by the app, because the model leaves its totals out in most tries.
+async function completes() {
+  const heads = ['Category', 'Budgeted Amount', 'Actual Spending', 'Remaining'], b = (...n) => n.map((x) => [x, '', '', '']), ask = 'make me a monthly personal budget excel sheet'
+  const out = (rows, a = ask, h = heads) => S.settle([sheet('Budget', h, rows)], '', a).sheets[0].rows.map((r) => r.map((v) => v || '-').join(' ')).join(' | ')
+  check(out(b('Housing', 'Food', 'Fun')) === 'Housing - - =B2-C2 | Food - - =B3-C3 | Fun - - =B4-C4 | Total =SUM(B2:B4) =SUM(C2:C4) =B5-C5', '134: a total and what remains', out(b('Housing', 'Food', 'Fun')))
+  const two = out(b('Income', 'Salary', 'Bonus', '', 'Expenses', 'Rent', 'Food', 'Fun'))
+  check(/Total Income =SUM\(B3:B4\).*Total Expenses =SUM\(B8:B10\) .*Net Balance =B5-B11 =C5-C11 =B12-C12$/.test(two), '134: two parts and a balance', two)
+  const asked = out(b('Income', 'Salary', 'Bonus', 'Total Income', 'Expenses', 'Rent', 'Food', 'Total Expenses', 'Remaining Balance'))
+  check(/Total Income =SUM\(B2:B4\) =SUM\(C2:C4\) =B5-C5 \| Expenses - - - .*Total Expenses =SUM\(B6:B8\).*Remaining Balance =B5-B9 =C5-C9 =B10-C10$/.test(asked), '134: rows that the model left empty', asked)
+  for (const [what, rows, a, h] of [
+    ['income between the costs', b('Salary', 'Rent', 'Food'), ask, heads.slice(0, 3)], ['no budget', [['a', '', ''], ['b', '', ''], ['c', '', '']], 'make me a spreadsheet for youtube', ['Title', 'Views', 'Cost']], ['a log with free rows', [['', '', ''], ['', '', ''], ['', '', '']], 'make me an expense tracker spreadsheet', ['Date', 'Category', 'Amount']],
+    ['data that can be had', b('Rent', 'Food', 'Fun'), 'make a budget sheet from bank_export.csv'], ['a later wish', b('Rent', 'Food', 'Fun'), 'make it look better'], ['numbers are there', [['Rent', 900, '', ''], ['Food', 300, '', ''], ['Fun', 80, '', '']], ask], ['only two rows', b('Rent', 'Food'), ask, heads.slice(0, 3)],
+  ]) { const now = S.settle([sheet('Budget', h || heads, rows)], '', a).sheets[0].rows; check(JSON.stringify(now.map((r) => r.filter((v) => v !== ''))) === JSON.stringify(rows.map((r) => r.filter((v) => v !== ''))), '134: stays as it is: ' + what, now) }
+  // Another sheet that reads this one would read other rows.
+  const pair = S.settle([sheet('Monthly', heads, b('Rent', 'Food', 'Fun')), sheet('Yearly', ['Category', 'Total'], [['Rent', '=Monthly!B2']])], '', ask).sheets[0].rows
+  check(pair.length === 3, '134: a workbook with formulas keeps its rows', pair)
+  // The person fills in numbers, and the finished file calculates.
+  const made = await app('pro-workbench.cjs').docAnalytics({ action: 'build_spreadsheet', outputPath: 'mine.xlsx', sheets: [sheet('Budget', heads, b('Income', 'Salary', 'Bonus', 'Total Income', 'Expenses', 'Rent', 'Food', 'Total Expenses', 'Remaining Balance'))] }, dir, undefined, { ask, totals: '', kinds: ['.xlsx'] })
+  py('import openpyxl\nw = openpyxl.load_workbook("mine.xlsx"); s = w.active\nfor c, v in {"B3":3000,"C3":3000,"B4":200,"C4":0,"B7":900,"C7":950,"B8":300,"C8":280}.items(): s[c] = v\nw.save("mine.xlsx")')
+  await app('sheet-results.cjs').fill(path.join(dir, 'mine.xlsx'), undefined, { limit: 20e6, time: 60000 })
+  const got = py('import openpyxl\ns = openpyxl.load_workbook("mine.xlsx", data_only=True).active\nprint([[c.value for c in s[r]][1:] for r in (5, 9, 10)])').trim()
+  check(got === '[[3200, 3000, 200], [1200, 1230, -30], [2000, 1770, 230]]' && /missing and were filled in/.test(made.added || ''), '134: the finished budget calculates', [got, made.added])
+}
+
 async function files() {
   // 148: a currency format on empty cells in front of a formula, as "proper currency formatting" sets it. Its result has to show all the same.
   py('import openpyxl\nw = openpyxl.Workbook(); s = w.active; s.title = "Budget"\nfor r in [["Category","Planned","Actual","Remaining"],["Rent",None,None,"=B2-C2"],["Food",30,10,"=B3-C3"]]: s.append(r)\nfor row in s["B2:D3"]:\n    for c in row: c.number_format = "#,##0.00"\nw.save("format.xlsx")')
@@ -612,6 +636,7 @@ async function run() {
   formulas(); honest(); headings(); words(); later(); packed(); digits(); gate(); links()
   await built()
   await reader()
+  await completes()
   await files()
 }
 run().catch((e) => failed.push(e.stack)).finally(() => {

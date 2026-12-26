@@ -711,6 +711,45 @@ const AMOUNTS = /(?<!\p{L})(?:amounts?|budget(?:ed)?|plan(?:ned)?|actuals?|costs
 // {"rows": [["Rent", 900]], "Food": 300, "Fun": [120]}: the list was closed too early, and what stands beside it would be lost.
 const FIELDS = /^(?:name|title|headers?|rows|data|looks|sheets|total_?row|cols?|columns?|(?:col(?:umn)?_?)?widths?|formats?|(?:number_?|column_?)formats?|styles?|charts?|notes?|type|id|freeze\w*|formulas?|merge\w*|options?|filters?|autofilter)$/i
 const strays = (s) => (isSheet(s) ? Object.entries(s).filter(([k, v]) => !FIELDS.test(k) && (v === '' || typeof v === 'number' || (typeof v === 'string' && v[0] === '=') || (Array.isArray(v) && v.every((x) => x === null || typeof x !== 'object')))).map(([k]) => k) : [])
+// "Make me a monthly budget": a table to fill in, and a small model leaves its totals out in most tries, or says that they are there. What such a
+// budget needs is added here: the total of each part, what is left of income after the costs, and plan minus actual under "Remaining".
+const BUDGET = /(?<!\p{L})(?:budget\p{L}*|finances?|expenses?|spending|household|haushalt\p{L}*|ausgaben|finanzplan)(?!\p{L})/iu
+const PLAN = /(?<!\p{L})(?:budget(?:ed)?|plan(?:ned)?|goal|target|soll|geplant)(?!\p{L})/iu, GAINS = /(?<!\p{L})(?:salar(?:y|ies)|wages?|pay ?checks?|freelanc\p{L}*|bonus(?:es)?|side (?:job|hustle|income)|dividends?|gehalt|lohn)(?!\p{L})/iu
+function completed(headers, list, looks) {
+  if (Object.keys(looks).length || list.some((r) => r.some((v) => v !== '' && v !== null && v !== undefined && typeof v !== 'string'))) return null
+  const name = (r) => String(list[r]?.[0] ?? '').trim(), bare = (r) => (list[r] || []).slice(1).every((v) => v === '' || v === null || v === undefined), one = (r) => bare(r) && !!name(r)
+  const cols = headers.map((h, c) => c).filter((c) => c > 0 && AMOUNTS.test(headers[c]) && !UNIT.test(headers[c]) && !WORKED.test(headers[c])), rest = headers.map((h, c) => c).filter((c) => c > 0 && WORKED.test(headers[c]))
+  const [plan, more] = cols.filter((c) => PLAN.test(headers[c]) && !LATER.test(headers[c])), [spent, two] = cols.filter((c) => LATER.test(headers[c]))
+  if (!cols.length || list.filter((r, i) => one(i)).length < 3 || list.some((r, i) => name(i) && !bare(i)) || list.some((r, i) => i && !name(i) && !bare(i))) return null
+  const said = [], rows = list.map((r) => [...r]), names = rows.map((r) => String(r[0] ?? '').trim()), total = names.some((n) => SUMMARY.test(n) || NET.test(n))
+  const at = (re) => names.findIndex((n) => re.test(n)), gains = at(/^(?:(?:monthly |total )?income|einnahmen)\W*$/i), costs = at(/^(?:(?:monthly )?(?:expenses?|costs?|spending)|ausgaben|kosten)\W*$/i)
+  const line = (label, cell) => { const r = headers.map(() => ''); r[0] = label; for (const c of cols) r[c] = cell(letter(c + 1)); return r }
+  let sums = null
+  if (!total && gains === 0 && costs > 1) {
+    // The parts begin in the rows below their names. An empty row between them stays where it is.
+    let end = costs
+    while (!names[end - 1]) end--
+    let last = rows.length
+    while (!names[last - 1]) last--
+    if (end - gains > 1 && last - costs > 2) {
+      const up = end + 2, low = last + 3
+      sums = [[end, line('Total Income', (l) => `=SUM(${l}${gains + 3}:${l}${end + 1})`)], [last, line('Total Expenses', (l) => `=SUM(${l}${costs + 4}:${l}${last + 2})`)], [last, line('Net Balance', (l) => `=${l}${up}-${l}${low}`)]]
+    }
+  } else if (!total && gains < 0 && costs < 0 && !names.some((n) => INCOME.test(n) || GAINS.test(n))) {
+    let last = rows.length
+    while (!names[last - 1]) last--
+    if (last === names.filter(Boolean).length) sums = [[last, line('Total', (l) => `=SUM(${l}2:${l}${last + 1})`)]]
+  }
+  for (const [i, r] of (sums || []).toReversed()) rows.splice(i, 0, r)
+  if (sums) said.push(sums.map(([, r]) => r.filter(Boolean).join(' ')).join('; '))
+  if (plan !== undefined && more === undefined && spent !== undefined && two === undefined && rest.length === 1) {
+    const heads = new Set([gains, costs].filter((i) => i >= 0).map((i) => names[i]))
+    let n = 0
+    for (const [i, r] of rows.entries()) if (String(r[0] ?? '').trim() && !heads.has(String(r[0]).trim()) && !((SUMMARY.test(r[0]) || NET.test(r[0])) && r.slice(1).every((v) => !v)) && !r[rest[0]]) { while (r.length < rest[0]) r.push(''); r[rest[0]] = `=${letter(plan + 1)}${i + 2}-${letter(spent + 1)}${i + 2}`; n++ }
+    if (n) said.push(`"${headers[rest[0]]}" =${letter(plan + 1)}2-${letter(spent + 1)}2 and so on in ${n} rows`)
+  }
+  return said.length ? { rows, said: said.join('; ') } : null
+}
 function settle(given, want = '', ask = '') {
   let sheets = given
   if (typeof sheets === 'string') try { sheets = JSON.parse(sheets) } catch { return { sheets: given, fixed: [], lost: [], added: [] } }
@@ -733,6 +772,11 @@ function settle(given, want = '', ask = '') {
   // "101" stays a text under "Room no.". Excel finds no text among numbers, so where a formula looks up or compares, the same "101" stays one everywhere.
   if (paired.size)
     for (let n = -1, kept; (kept = new Set(laid.flatMap((o) => (o ? o.list.flat() : [])).filter((v) => typeof v === 'string' && /\d/.test(v)).map((v) => v.trim()))).size > n; n = kept.size) laid = lay(kept)
+  // Formulas of other sheets would read other rows, so only a workbook without any is completed.
+  if (BUDGET.test(ask) && require('./wanted-kind.cjs').blank(ask) && !laid.some((o) => o?.list.flat().some((v) => /^=/.test(v)))) for (const [i, o] of laid.entries()) {
+    const full = o?.headers.length ? completed(o.headers, o.list, o.looks) : null
+    if (full) { o.list = full.rows; added.push(`${laid.length > 1 ? `${sheets[i].name || 'Sheet'}: ` : ''}${full.said}`) }
+  }
   const cells = (o) => (o.headers.length ? [o.headers, ...o.list] : o.list), odd = sheets[laid.findIndex((o, i) => o && (sheets[i].rows.some(isSheet) || cells(o).some((r) => r.some((v) => v && typeof v === 'object'))))]
   if (odd) return { sheets, fixed, lost, added, odd: `On the sheet "${odd.name || 'Sheet'}" a list or an object stands where one value belongs: write each row as a list with one value for each heading, such as "headers": ["Item", "Cost"], "rows": [["Rent", 900], ["Food", 300]], and give another table a sheet of its own.` }
   const book = new Map(laid.map((o, i) => [titled(sheets[i], i), Object.assign(o ? numbered(cells(o)) : new Map(), { sheet: String(sheets[i]?.name || `Sheet${i + 1}`).slice(0, 31) })]))
@@ -760,6 +804,11 @@ function settle(given, want = '', ask = '') {
         const area = c > 1 && !row.has(c) && AMOUNTS.test(o.v) && !UNIT.test(o.v) && waits(at, c) && at.empty && later(at, r, c, GRAND.test(at.label(r)))
         if (area && /[:,]/.test(area)) late.push([r, c, `SUM(${area})`])
       }
+      // The line below them, "Remaining balance", is the income less the costs, and "Remaining" beside a total is plan minus actual.
+      const sum = (re) => [...new Set(late.map(([r]) => r))].filter((r) => re.test(at.name(r))), [income, twice] = sum(INCOME), [costs, again] = sum(COSTS)
+      if (income && costs && !twice && !again) for (const [r, row] of rows) if (r > Math.max(income, costs) && NET.test(at.name(r)) && row.size === 1) for (const c of new Set(late.map(([, c]) => c))) late.push([r, c, `${letter(c)}${income}-${letter(c)}${costs}`])
+      const heads = [...(rows.get(at.top) || [])], of = (re, no) => heads.filter(([, o]) => re.test(o.v) && !no.test(o.v)).map(([c]) => c), [plan, spent, rest] = [of(PLAN, LATER), of(LATER, WORKED), of(WORKED, LATER)]
+      if (plan.length === 1 && spent.length === 1 && rest.length === 1) for (const r of new Set(late.map(([r]) => r))) if (!rows.get(r).has(rest[0])) late.push([r, rest[0], `${letter(plan[0])}${r}-${letter(spent[0])}${r}`])
       for (const [r, c, x] of late) { while (all[r - 1].length < c) all[r - 1].push(''); all[r - 1][c - 1] = '=' + x; rows.get(r).set(c, { v: '', f: true, x }) }
       if (late.length) added.push((sheets.length > 1 ? `${s.name || 'Sheet'}: ` : '') + late.map(([r, c, x]) => `${letter(c)}${r} =${x}`).join(', '))
     }
