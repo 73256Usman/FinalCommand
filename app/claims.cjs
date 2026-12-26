@@ -441,7 +441,8 @@ function reason(said) {
 function lastProblem(messages) {
   const now = steps(messages)
   const bad = now?.list.findLast((s) => !s.ok)
-  if (!bad) return ''
+  // An edit that would change nothing is no problem of the person.
+  if (!bad || /old_string and new_string are the same/.test(bad.said)) return ''
   const gone = /(?:cannot (?:read|open|find)|no such file or directory:?|FileNotFoundError[^'"]*)\s*\\*["']+([^"'\n]+?)\\*["']/i.exec(bad.said)
   if (gone) return `I could not find ${path.basename(gone[1].replaceAll('\\\\', '\\'))}. Check its name, or drop the file into the chat.`
   const why = reason(bad.said)
