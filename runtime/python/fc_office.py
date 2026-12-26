@@ -551,7 +551,17 @@ def _list(v):
 
 
 # The looks of a deck: a color for its bar, titles and tables on white, and "dark" on a dark page with light text.
-LOOKS = {"navy": ACCENT, "teal": "0F5E5A", "forest": "2F5D3A", "burgundy": "7A1F3D", "graphite": "374151", "dark": "2F6FDE"}
+# app/deck-wish.cjs reads from the request which one is wanted, or that it should be another one than before.
+LOOKS = {"navy": ACCENT, "teal": "0F5E5A", "burgundy": "7A1F3D", "dark gray": "374151", "dark green": "2F5D3A", "purple": "553C8B", "brown": "6B4423", "red": "B91C1C", "orange": "C2410C", "pink": "BE185D", "dark": "2F6FDE"}
+
+
+def _look(deck):
+    """The look of a deck, when it was built here."""
+    try:
+        color = re.search(rb'<a:accent1>\s*<a:srgbClr val="(\w{6})', zipfile.ZipFile(deck).read("ppt/theme/theme1.xml"))[1].decode()
+        return next(k for k, v in LOOKS.items() if v == color)
+    except Exception:
+        return ""
 
 
 def slides(req, base):
@@ -590,7 +600,16 @@ def slides(req, base):
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
     W, H, M = prs.slide_width, prs.slide_height, Inches(0.7)
-    look = next((name for x in (req, *specs) if (name := str(x.get("look") or "").strip().lower()) in LOOKS), "navy")
+    said = str(req.get("look") or "")
+    old = out if out.is_file() else max(out.parent.glob("[!~]*.pptx"), key=lambda p: p.stat().st_mtime, default=None) if said == "other" else None
+    before = _look(old)
+    look = before or "navy"
+    second = bool(old) and old.stat().st_mtime >= float(req.get("since") or 0) > 0
+    if said in LOOKS:
+        look = said
+    # A second try of the same job keeps the colors of the first one.
+    elif said and not second:
+        look = (list(LOOKS) * 2)[list(LOOKS).index(look) + 1]
     accent, paper, ink, soft = map(RGBColor.from_string, (LOOKS[look], *(("14213D", "F1F5F9", "A9B8CC") if look == "dark" else ("FFFFFF", INK, "64748B"))))
     head = ink if look == "dark" else accent
     # The tables of PowerPoint take their color from the design.
@@ -690,6 +709,8 @@ def slides(req, base):
             s.notes_slide.notes_text_frame.text = str(spec["notes"])
     prs.save(str(out))
     note = {"note": f"Too much to read on a screen: {', '.join(full[:6])}{f' and {len(full) - 6} more' if len(full) > 6 else ''}. Unless the request wants every word of it there, keep at most 6 short bullets on a slide, put the rest into its notes or on one more slide, and build the deck again."} if full else {}
-    # Without this the model builds the same deck again and calls it a new design.
-    other = ", ".join(x for x in LOOKS if x != look)
-    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **counts(out), "look": f'{look}. When the person wants other colors: build the deck again with "look" in the first slide, one of {other}.', **note}
+    want = int(req.get("count") or 0)
+    # Only the first try is sent back. A model that cannot do it would build the same deck again and again.
+    missing = {"missing": f"The request asks for {want} slides, and this deck has {made}. " + ("Say so in the answer." if second else f"Build it again with all {want}.")} if made < want else {}
+    colors = {"colors": f"The deck is {look} now" + (f", it was {before} before." if before not in ("", look) else ".")} if said else {}
+    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **counts(out), **colors, **missing, **note}

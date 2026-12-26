@@ -60,17 +60,17 @@ p = pdf("pale.pdf"); p.set_font("Helvetica", size=24); p.set_text_color(215, 215
 p.set_font("Helvetica", size=30); [p.text(20 + p.get_string_width(a), 90, b) for a, b in (("", "Festival"), ("", "Fest"), ("Fest", "ival"))]; p.output(p.name)
 `
 
-// Builds a deck in every look and says which look it got and how well its palest text can be read.
+// Builds a deck in every look and says which look is found in it and how well its palest text can be read.
 const LOOKS = String.raw`
 import sys, json; sys.path.insert(0, sys.argv[1]); import fc_office
 from pptx import Presentation
 light = lambda c: sum(w * (v / 3294.6 if v < 11 else ((v / 255 + 0.055) / 1.055) ** 2.4) for w, v in zip((0.2126, 0.7152, 0.0722), c)) + 0.05
 out = {}
-for name in [*fc_office.LOOKS, " Dark", "rainbow"]:
-    said = fc_office.slides({"outputPath": "look.pptx", "slides": [{"title": "Mars", "look": name}, {"title": "Facts", "subtitle": "In short", "bullets": ["Red"]}]}, ".")["look"]
+for name in fc_office.LOOKS:
+    fc_office.slides({"outputPath": "look.pptx", "look": name, "slides": [{"title": "Mars"}, {"title": "Facts", "subtitle": "In short", "bullets": ["Red"]}]}, ".")
     s = Presentation("look.pptx").slides[1]; paper = light(s.background.fill.fore_color.rgb if s.background.fill.type == 1 else (255, 255, 255))
     inks = [light(r.font.color.rgb) for h in s.shapes if h.has_text_frame for p in h.text_frame.paragraphs for r in p.runs]
-    out[name] = [said.split(".")[0], min(max(i, paper) / min(i, paper) for i in inks)]
+    out[name] = [fc_office._look("look.pptx"), min(max(i, paper) / min(i, paper) for i in inks)]
 print(json.dumps(out))
 `
 
@@ -109,18 +109,50 @@ function pdfs() {
   pass('a PDF with words over each other or beyond its edge is said, and a tidy one is left alone')
 }
 
+// What a person says about the colors of a deck, and what is no wish for other ones.
+const WISHES = {
+  other: ['clean up the layout and make the colors look more professional', 'change the colors', 'use a different theme', "i don't really like the colors", 'the colors are too dark', 'looks kinda plain, make it look more modern', 'a more professional and modern look please', 'make the colours less boring', 'the blue is boring, use other colors',
+    'make it more colorful', 'make the colors nicer and add a picture on slide 2', 'dont change the text, only the colors', 'keep the text and change the colors', 'redesign the deck', 'add some color', 'use colors that match our brand', 'can you make this look better', 'the design is boring', 'it doesnt look very professional', 'spice up the slides',
+    'change the blue color to something else', 'i dont like the blue', 'less blue please', 'use another color than blue', 'can we get a cleaner look', 'make the slides look good'],
+  'dark green': ['make it green', 'change the theme to dark green', 'make the slides green please', 'what about green?', 'green please', 'change the blue theme to green', 'can you make it green instead of blue', 'use green as the main color'], dark: ['make it dark', 'use a dark theme', 'with a dark blue background', 'a dark presentation about the moon'],
+  navy: ['make the slides blue', 'a dark blue theme', 'with a white background', 'make the background white', 'our colors are blue and yellow'], 'dark gray': ['make it black and white', 'use gray tones'],
+  teal: ['teal accents'], burgundy: ['a burgundy theme'], red: ['make the colors red', 'change the color of the title to red'], purple: ['change the color to purple'], orange: ['orange theme'], pink: ['make it pink'], brown: ['brown tones please'],
+  '': ['make me a quick 5 slide presentation about mars exploration', 'make a deck about the red planet', 'a presentation about green energy', 'explain dark matter in 6 slides', 'highlight the totals in green.', 'add a slide about different design patterns', 'take a look at the file and add more slides', 'look at the losses in red',
+    'make it sound more professional', 'i like the colors, now add a slide about the moons', "don't change the colors, just add a slide", 'leave the design as it is and add a slide', 'use different colors for each bar in the chart', 'same colors as before but 8 slides', 'add more slides about color theory', 'a new design for the bridge was chosen, add that on slide 4',
+    'rewrite it in a more formal style', 'make the tone more formal', 'make it better', 'add a color chart', 'add a background image', 'looks good, thanks', 'perfect, i like the design', 'change the red panda slide', 'a deck about the white house', 'add a slide comparing red and white wine', 'make a 10 slide deck about the design of bridges', 'use the data in blue.csv', 'add more about color theory'],
+}
+async function colors() {
+  const { save, since } = app('wish.cjs'), { look, count } = app('deck-wish.cjs'), { docAnalytics } = app('pro-workbench.cjs'), folder = at('decks'), other = WISHES.other[0]; fs.mkdirSync(folder)
+  for (const [name, list] of Object.entries(WISHES)) for (const s of list) assert.equal(look(s), name, s)
+  const looks = JSON.parse(await run(['-c', LOOKS, path.join(root, 'runtime', 'python')]))
+  assert.deepEqual(Object.keys(looks).sort(), Object.keys(WISHES).filter((n) => n && n !== 'other').sort(), 'Both sides know the same colors')
+  for (const [name, [got, contrast]] of Object.entries(looks)) { assert.equal(got, name); assert.ok(contrast >= 4.5, `${name}: ${contrast}`) }
+  const made = (ask, from = Date.now(), file = 'mars.pptx') => docAnalytics({ action: 'build_slides', outputPath: file, slides: [{ title: 'Mars' }, { title: 'Facts', bullets: ['Red'], notes: 'Hello' }] }, folder, undefined, { ask, since: from }), build = async (...a) => (await made(...a)).colors
+  assert.equal(await build('make a deck about mars'), undefined); const from = Date.now()
+  assert.equal(await build(other, from), 'The deck is teal now, it was navy before.'); assert.equal(await build(other, from), 'The deck is teal now.', 'One job, one look')
+  assert.equal(await build('add a slide about the moons'), undefined); assert.equal(await build('make it green'), 'The deck is dark green now, it was teal before.', 'Any other change keeps the colors')
+  assert.equal(await build(other, Date.now(), 'mars_modern.pptx'), 'The deck is purple now, it was dark green before.')
+  fs.copyFileSync(at('moved.pptx'), path.join(folder, 'own.pptx')); fs.writeFileSync(path.join(folder, '~$own.pptx'), 'x')
+  assert.equal(await build(other, Date.now(), 'own.pptx'), 'The deck is teal now.', 'Nothing is said about colors that nobody knows')
+  // "5 slides", and the model makes 4. It is sent back once.
+  for (const [s, n] of [['make me a quick 5 slide presentation about mars exploration', 5], ['five slides on tea', 5], ['a 12-slide deck', 12], ['change it to 8 slides', 8], ['add 2 slides', 0], ['up to 10 slides', 0], ['no more than 5 slides', 0], ['8-10 slides', 0], ['five or six slides', 0], ['make my 20 slide deck a 5 slide summary', 0], ['fix slide 5', 0], ['2 slides per topic', 0]]) assert.equal(count(s), n, s)
+  const job = Date.now(), four = 'make a 4 slide deck about mars'
+  assert.equal((await made(four, job, 'four.pptx')).missing, 'The request asks for 4 slides, and this deck has 2. Build it again with all 4.'); assert.equal((await made(four, job, 'four.pptx')).missing, 'The request asks for 4 slides, and this deck has 2. Say so in the answer.')
+  assert.equal((await made('make a 2 slide deck about mars')).missing, undefined)
+  const file = at('temp/wish/s.json'), keep = (turn) => (save(home, 's', other, turn), since('s', home))
+  keep(1); fs.utimesSync(file, 5, 5); assert.equal(keep(1), 5000); assert.ok(keep(2) > 5000, 'The same words said again are a new request')
+  pass('a deck gets the colors and the number of slides that the person asks for, and keeps its colors')
+}
+
 async function slides() {
   const code = 'import sys, json; sys.path.insert(0, sys.argv[1]); import fc_office; print(json.dumps(fc_office.slides(json.loads(sys.argv[2]), ".")))'
   const make = async (name, list) => JSON.parse(await run(['-c', code, path.join(root, 'runtime', 'python'), JSON.stringify({ outputPath: at(name), slides: list })]))
   const long = 'The committee reviewed the plan and agreed on most of it after a long evening'
-  const [looks, full, right] = await Promise.all([run(['-c', LOOKS, path.join(root, 'runtime', 'python')]).then(JSON.parse), make('full.pptx', [{ title: 'Mars' }, { title: 'Facts', bullets: Array(13).fill(long) }, { title: 'Text', text: long.repeat(7) }]),
+  const [full, right] = await Promise.all([make('full.pptx', [{ title: 'Mars' }, { title: 'Facts', bullets: Array(13).fill(long) }, { title: 'Text', text: long.repeat(7) }]),
     make('right.pptx', [{ title: 'Mars', subtitle: 'The red planet' }, { title: 'Six', bullets: Array(6).fill(long.slice(0, 40)) }, { title: 'Table', table: Array(14).fill(['a', 'b']), bullets: [{ text: 'x y', level: 1 }], notes: long.repeat(9) }])])
   assert.match(full.note, /slide 2 has 13 bullets and 195 words, slide 3 has 1 bullet and \d+ words[^]*at most 6 short bullets/); assert.equal(full.slideCount, 3)
   assert.equal(right.note, undefined)
-  // The model learns from the result that there are other colors. It built the same deck again and called it new.
-  assert.match(right.look, /^navy\.[^]*"look" in the first slide, one of teal, [^]*dark\.$/); assert.equal(Object.keys(looks).length, 8)
-  for (const [name, [got, contrast]] of Object.entries(looks)) { assert.equal(got, name === 'rainbow' ? 'navy' : name.trim().toLowerCase()); assert.ok(contrast >= 4.5, `${name}: ${contrast}`) }
-  pass('a slide with too much text to read is said, notes and tables do not count, and a deck can have other colors')
+  pass('a slide with too much text to read is said, notes and tables do not count')
 }
 
 function kinds() {
@@ -188,4 +220,4 @@ async function panel() {
 }
 
 const asked = [], server = http.createServer((q, r) => { asked.push(q.url); r.end() }).listen(0, '127.0.0.1', () => run(['-c', MAKE, 'http://127.0.0.1:' + server.address().port])
-  .then(() => Promise.all([pages(), slides(), panel()])).then(() => { pdfs(); kinds(); cards() }).catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => server.close()))
+  .then(() => Promise.all([pages(), slides(), colors(), panel()])).then(() => { pdfs(); kinds(); cards() }).catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => server.close()))

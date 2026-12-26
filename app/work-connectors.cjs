@@ -606,7 +606,8 @@ function register(ctx, defineTool) {
       },
       async execute(args, exec) {
         const wd = exec.agent?.session?.header?.cwd || process.cwd()
-        return proWorkbench.docAnalytics(args || {}, wd, exec.signal, require('./wish.cjs').load(exec.agent?.session?.id))
+        const wish = require('./wish.cjs'), id = exec.agent?.session?.id
+        return proWorkbench.docAnalytics(args || {}, wd, exec.signal, { ...wish.load(id), since: wish.since(id) })
       },
     }),
   )
