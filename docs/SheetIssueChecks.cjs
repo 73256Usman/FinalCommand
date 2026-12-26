@@ -160,6 +160,19 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   await run(fresh('draft.xlsx', theirs))
   const draft = await change(fresh('draft.xlsx', anew2))
   check(/^changed draft\.xlsx/.test(draft) && !/LOST/.test(draft), '148: a draft of the same job may be made anew', draft)
+  // The check at the end says the same as the step before it.
+  const { twin } = app('defects.cjs'), ends = async (f, sheets, before) => {
+    if (before) await run(fresh(f, theirs))
+    await new Promise((r) => setTimeout(r, 30))
+    const at = Date.now(), file = path.join(dir, f)
+    if (!before) await run(fresh(f, theirs))
+    await run(fresh(f, sheets))
+    return defects(file, { twin: twin(file, '', dir, at), asked: 'make me a budget from the bank export' }).join('; ')
+  }
+  const old = await ends('bank.xlsx', anew2, true), mine = await ends('mine.xlsx', anew2, false), changed = await ends('same.xlsx', [['Costs', [['Category', 'Amount'], ['Rent', 900], ['Food', 300], ['Total', 1200]]]], true)
+  check(/lost the sheet Budget\. Another workbook had this name before the request\. Keep both with run_python/.test(old) && /bank_2\.xlsx/.test(old), '148: the check at the end keeps both workbooks, too', old)
+  check(!/lost the sheet|original has/.test(mine), '153: and it measures no draft of the same job by the draft before it', mine)
+  check(/has no formulas, the original has 1\. Before this job it was complete/.test(changed), '148: a workbook that was written anew with the same content is still put back', changed)
   // 153: the draft calculated wrongly, and the next script put the right numbers in. Nobody is sent back to the wrong one.
   await run(fresh('homes.xlsx', [['Homes', [['House', 'Price', 'Rent', 'Year'], ['Cedar', 420000, 3600, '=B2*12'], ['Elm', 380000, 3400, '=B3*12']]]]))
   const typed = await change(fresh('homes.xlsx', [['Homes', [['House', 'Price', 'Rent', 'Year'], ['Cedar', 420000, 3600, 43200], ['Elm', 380000, 3400, 40800]]]]))

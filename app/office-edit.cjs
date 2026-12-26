@@ -30,4 +30,11 @@ async function apply(file, job, signal) {
 }
 // How to go on from the copy that was kept before a script spoiled the file.
 const again = (kept, file) => `Put the kept original back with run_python: import shutil; shutil.copyfile(r"${kept}", r"${path.basename(file)}"). Then make every change of the request with edit on ${path.basename(file)}, line by line as read shows it. Formulas and totals move along by themselves`
-module.exports = { takes, apply, again, KIND }
+// A new file took the name of an older one that has nothing to do with it: the person gets both.
+function both(kept, file) {
+  const { dir, name, ext, base } = path.parse(file)
+  let n = 2
+  while (fs.existsSync(path.join(dir, `${name}_${n}${ext}`))) n++
+  return `Keep both with run_python: import shutil; shutil.copyfile(r"${base}", r"${name}_${n}${ext}"); shutil.copyfile(r"${kept}", r"${base}"). Then name ${name}_${n}${ext} in the answer`
+}
+module.exports = { takes, apply, again, both, KIND }

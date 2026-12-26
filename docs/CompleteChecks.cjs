@@ -188,6 +188,10 @@ async function pages() {
   const wide = await py("import pypdfium2\np = pypdfium2.PdfDocument('out/usual.pdf')[0]\nt = p.get_textpage()\nprint(max(t.get_charbox(i)[2] for i in range(t.count_chars())) / p.get_width() > 0.85)")
   assert.match(wide.stdout, /^True/, wide.stdout + wide.stderr)
   assert.ok(far.pages > 2); assert.match(far.note, /wants one page.*Shorten it to about \d\d% of its length/); assert.doesNotMatch(far.note, /newPageAt/)
+  // A PDF that a script made is looked at as well.
+  const { defects } = require('../app/defects.cjs'), more = (f, asked) => defects(path.join(work, f), { asked, part: asked }).join('; ')
+  assert.match(more('out/usual.pdf', ask), /has 2 pages, but the request wants one page/)
+  for (const [f, a] of [['out/usual.pdf', 'make a PDF of it'], ['out/review.pdf', ask], ['out/cards.pdf', ask], ['out/usual.pdf', 'one page for each guest as a PDF']]) assert.doesNotMatch(more(f, a), /wants one page\./, f + ' ' + a)
   for (const a of [ask, 'make a one page pdf flyer', 'keep it to one page', 'a one-pager about our plan', 'mach ein PDF auf einer Seite', '4. Create a 1-page executive PDF named out.pdf.\n5. Create a memo.']) assert.ok(single(a, 'C:/x/out.pdf'), a)
   for (const a of ['make a page per speaker as pdf', 'one page for each guest', 'put every badge on one page', 'make a PDF report with a one-page summary at the start', 'add one page about costs', 'split it into one page files', 'convert notes.md to pdf', '4. Create a 1-page executive PDF named brief.pdf.\n5. Create the long report out.pdf with all rows.']) assert.ok(!single(a, 'C:/x/out.pdf'), a)
   put('in/two.md', '# One\n\ntext\n\n\\newpage\n\n# Two\n\ntext\n')
