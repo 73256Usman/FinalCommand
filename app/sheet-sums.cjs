@@ -46,7 +46,7 @@ function look(rows) {
   const payroll = [...rows.values()].some((r) => [...r.values()].some((c) => PAYROLL.test(c.v)))
   const apart = (sum, part) => !payroll && COSTS.test(sum) && !INCOME.test(sum) && INCOME.test(part) && !TAKEN.test(part)
   const other = (r, i) => taken.has(i + '-' + r) || apart(label(r), name(i))
-  return { top, cell, number, title, label, single, other, aside: (c, k) => apart(title(c), title(k)) }
+  return { top, cell, number, title, label, single, other, name, aside: (c, k) => apart(title(c), title(k)) }
 }
 const spans = (list, name) => {
   const out = []
@@ -175,6 +175,29 @@ function mixed(at, c, from, to) {
   const found = ids.length && ids.length < list.length ? [ids[0], list.find((s) => !NAMED.test(s))] : slow.length && paid.length ? [slow[0], paid[0]] : []
   return found.map((s) => `"${s.slice(0, 50)}"`).join(' and ')
 }
+// A column to fill in later has a heading and no number yet, and either the whole workbook is still empty or the heading says it. An empty
+// "Revenue" beside filled "Units" is a mistake.
+const LATER = /(?<!\p{L})(?:actual\p{L}*|spent|spending|remaining|left|difference|variance|ist|differenz|rest|übrig|ausgegeben|tatsächlich\p{L}*)(?!\p{L})/iu
+const YEAR = /^(?:19|20)\d\d$/
+function waits(at, c) {
+  const { rows, top, title } = at, all = (at.open ??= new Map())
+  if (!all.has(c)) {
+    const bare = !at.strict && (!top || !!title(c)) && !SUMMARY.test(title(c)) && ![...rows].some(([r, row]) => r > top && row.has(c) && !row.get(c).f && NUMBER.test(row.get(c).v))
+    // Days and other numbers in front of the rows are names.
+    if (bare) at.empty ??= ![...(at.book?.values() || [rows])].some((list) => { const { top } = look(list); return [...list].some(([r, row]) => r > top && [...row].some(([k, o]) => k > 1 && !o.f && NUMBER.test(o.v) && +o.v && !YEAR.test(o.v))) })
+    all.set(c, bare && (at.empty || LATER.test(title(c))))
+  }
+  return all.get(c)
+}
+// A budget to fill in: empty amounts and their total, below them or at the end of the row. It shows 0 until somebody writes there.
+// Where another column holds the numbers and has no total, the sum was meant for that one.
+function fills(at, r, c, c1, r1, c2, r2) {
+  const { rows, top, cell, title, number } = at, below = c1 === c && c2 === c && r2 < r
+  if (!(below || (r1 === r && r2 === r && c2 < c)) || !Array.from({ length: c2 - c1 + 1 }, (_, k) => c1 + k).every((k) => waits(at, k))) return false
+  if (!below) return !number(cell(c1 - 1, r)) || APART.test(title(c1 - 1))
+  const summed = (k) => [...rows.values()].some((row) => row.get(k)?.f)
+  return ![...(rows.get(top) || [])].some(([k, o]) => k > 1 && k !== c && !UNIT.test(o.v) && !PIECE.test(o.v) && !summed(k) && [...rows].some(([i, row]) => i > top && i >= r1 && i <= r2 && number(row.get(k))))
+}
 function fault(at, r, c, x, book) {
   const m = RANGE.exec(x || '')
   if (!m) return hollow(at, r, c, x, book)
@@ -182,7 +205,7 @@ function fault(at, r, c, x, book) {
   if (c >= c1 && c <= c2 && r >= r1 && r <= r2) return { what: 'adds up itself', sure: true, never: true }
   let any = false, single = false, twice = false
   for (let i = r1; i <= Math.min(r2, r1 + 5000); i++) for (let k = c1; k <= Math.min(c2, c1 + 80); k++) if (number(cell(k, i))) (any = true), at.label(i) ? (twice ||= single) : (single = true)
-  if (!any) return { what: 'adds up only empty cells', sure: true }
+  if (!any) return fills(at, r, c, c1, r1, c2, r2) ? null : { what: 'adds up only empty cells', sure: true }
   if (twice && c1 === c && c2 === c && at.label(r)) return { what: 'adds up another total as well', sure: true }
   const odd = c1 === c && c2 === c && r2 < r && r2 - r1 < 30 ? mixed(at, c, r1, r2) : ''
   if (odd) return { what: `adds up things of different kinds (${odd}), so its result means nothing. Leave such a total out, or put the rows of the source on a sheet of their own and sum their amounts there`, sure: true, right: '' }
@@ -262,7 +285,9 @@ function hollow(at, r, c, x, book) {
   if (CONDITION.test(x)) return null
   const list = []
   for (const m of x.replace(/(?:'[^']*'|[\p{L}\d_]+)!\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?/giu, '').replace(/\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+/gi, '').matchAll(/(?<![A-Z\d.])\$?([A-Z]{1,2})\$?(\d{1,5})(?![\d(A-Z])/gi)) {
-    const o = at.cell(column(m[1]), +m[2])
+    const k = column(m[1]), i = +m[2], o = at.cell(k, i)
+    // "=B2-C2" beside an empty budget waits for its numbers. A row without a name, or a total that is missing, does not.
+    if (!o && i > at.top && (i === r || (k === c && at.name(i))) && !at.label(i) && waits(at, k)) continue
     if (!at.number(o) && !/^-?[\d.,]+ ?%$|^\d{4}-\d|^\d{1,2}[./:]\d/.test(o?.v || '')) list.push(`${m[1].toUpperCase()}${m[2]}`)
   }
   return list.length ? { what: `counts with a cell that holds no number (${[...new Set(list)].slice(0, 3).join(', ')})`, sure: BARE.test(at.label(r)) } : null
@@ -313,8 +338,9 @@ function lacking(rows, want) {
 const open = (rows) => Object.assign(look(rows), { rows })
 // Every wrong sum of a sheet, with the right formula where it is known. "never" is what no program can work out.
 // name is the sheet itself, and book holds the rows of all sheets by their small name.
-function check(rows, name = '', book = null) {
-  const at = open(rows), out = [], own = name.toLowerCase()
+// strict: amounts of the request were forgotten, so an empty cell is none to fill in later.
+function check(rows, name = '', book = null, strict = false) {
+  const at = Object.assign(open(rows), { strict, book }), out = [], own = name.toLowerCase()
   // "=Gesamt!C2/3" on the sheet Gesamt means its own cell.
   const near = (x) => (own ? x.replace(/'((?:[^']|'')+)'!|([\p{L}\p{N}_.]+)!/gu, (all, a, b) => ((a || b).replaceAll("''", "'").toLowerCase() === own ? '' : all)) : x)
   for (const [r, row] of rows) for (const [c, { x: said, v, a }] of row) {
@@ -474,8 +500,10 @@ function broken(given, want, ask, again) {
   const { sheets } = settle(given, want, ask), name = (i) => String(sheets[i]?.name || `Sheet${i + 1}`).slice(0, 31), out = []
   if (!Array.isArray(sheets)) return ''
   const all = sheets.map((s) => (Array.isArray(s?.rows) ? numbered(s.headers?.length ? [s.headers, ...s.rows] : s.rows) : new Map())), book = new Map(all.map((rows, i) => [name(i).toLowerCase(), rows]))
+  // "Rent 900, food 350" in the request and no such number in the call: they were forgotten, and no cell waits for the person.
+  const told = require('./given.cjs').amounts(ask), strict = told.length > 1 && !all.some((rows) => [...rows.values()].some((row) => [...row.values()].some((o) => (`${o.v} ${o.x}`.match(/\d+(?:\.\d+)?/g) || []).some((n) => told.includes(+n)))))
   all.forEach((rows, i) => {
-    for (const { here, x, what, never } of check(rows, name(i), book)) if (never || (!again && /nothing stands|only empty cells|holds no number|only the first value/.test(what))) out.push([never, `${sheets.length > 1 ? name(i) + '!' : ''}${here} =${x} ${what}`])
+    for (const { here, x, what, never } of check(rows, name(i), book, strict)) if (never || (!again && /nothing stands|only empty cells|holds no number|only the first value/.test(what))) out.push([never, `${sheets.length > 1 ? name(i) + '!' : ''}${here} =${x} ${what}`])
   })
   const hard = out.filter(([never]) => never).length
   return out.length ? `These formulas cannot work: ${out.sort((a, b) => !!b[0] - !!a[0]).slice(0, 6).map((x) => x[1]).join('; ')}.${sheets.length > 1 ? ` A cell of another sheet needs the name of that sheet, such as '${name(0)}'!B2.` : ''}${out.some(([, x]) => / names the sheet "/.test(x)) ? ' The whole file is written anew, so all its sheets belong into one call.' : ''} Correct them and send the whole call again. ${hard ? 'Write known numbers as numbers. A cell that the person fills in later gets "" and no formula.' : 'If a cell shall stay empty for now, send the same call once more.'}` : ''

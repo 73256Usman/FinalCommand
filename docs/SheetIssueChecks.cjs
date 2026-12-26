@@ -83,6 +83,36 @@ function headings() {
   ]) check(heads(headers, row) === want, '139: ' + want, heads(headers, row))
 }
 
+// 148, 134: an empty budget is honest work. Its totals were refused, and then the model left all of them out.
+function later() {
+  const heads = ['Category', 'Budgeted Amount', 'Actual Spending', 'Remaining'], names = ['Housing', 'Food', 'Savings'], blank = names.map((k) => [k, '', '', ''])
+  const left = (much) => names.map((k, i) => [k, much, '', `=B${i + 2}-C${i + 2}`]), ends = ['Total', '=SUM(B2:B4)', '=SUM(C2:C4)', '=SUM(D2:D4)']
+  for (const [what, b] of [
+    ['as reported', sheet('B', heads, [...blank, ['', '', '', ''], ends])], ['each total in its own row', sheet('B', heads, [...blank, ['Total Budget', '=SUM(B2:B4)', '', ''], ['Total Spent', '', '=SUM(C2:C4)', '']])], ['what remains in every row', sheet('B', heads, [...left(''), ends])], ['the plan is known, the spending comes later', sheet('B', heads, [...left(900), ends])],
+    ['months side by side', sheet('B', ['Item', 'Jan', 'Feb', 'Total'], [['Rent', '', '', '=SUM(B2:C2)'], ['Food', '', '', '=SUM(B3:C3)'], ['Total', '=SUM(B2:B3)', '=SUM(C2:C3)', '=SUM(D2:D3)']])], ['income and costs below each other', sheet('B', ['Item', 'Amount'], [['Salary', ''], ['Total income', '=SUM(B2:B2)'], ['', ''], ['Rent', ''], ['Food', ''], ['Total expenses', '=SUM(B5:B6)'], ['', ''], ['Left', '=B3-B7']])],
+    ['a log with free rows', sheet('Log', ['Date', 'Category', 'Amount'], [['', '', ''], ['', '', ''], ['Total', '', '=SUM(C2:C3)']])], ['the days of a month', sheet('Sales', ['Day', 'Sales'], [[1, ''], [2, ''], [3, ''], ['Total', '=SUM(B2:B4)']])], ['spent so far', sheet('Trip', ['What', 'Amount', 'Spent'], [['Rent', 900, ''], ['Power', 80, ''], ['Total', '=SUM(B2:B3)', '=SUM(C2:C3)']])], ['no headings', sheet('B', [], [['Rent', ''], ['Food', ''], ['Total', '=SUM(B1:B2)']])],
+  ]) check(!says([b]) && JSON.stringify(settled([b]).rows) === JSON.stringify(b.rows), '148: an empty template keeps its formulas: ' + what, says([b]))
+  // What was wrong before still is.
+  for (const [what, re, b] of [
+    ['a column that a script left empty', /C4 =SUM\(C2:C3\) adds up only empty cells/, sheet('S', ['Product', 'Units', 'Revenue'], [['Pen', 4, ''], ['Ink', 7, ''], ['Total', '=SUM(B2:B3)', '=SUM(C2:C3)']])],
+    ['the amounts stand in another column', /C4 =SUM\(C2:C3\) adds up only empty cells/, sheet('B', ['Item', 'Cost', 'Note'], [['a', 1, ''], ['b', 2, ''], ['Total', '', '=SUM(C2:C3)']])], ['rows that are not there', /B2 =SUM\(B6:B7\) adds up only empty cells/, sheet('Income', ['Category', 'Amount'], [['Salary', '=SUM(B6:B7)'], ['Other', '']])], ['two rows of the next column', /B2 =SUM\(C2:C3\) adds up only empty cells/, sheet('E', ['Category', 'Planned', 'Actual'], [['Housing', '=SUM(C2:C3)', ''], ['Food', '', '']])],
+    ['an empty line instead of the total', /B8 =B3-B7 counts with a cell that holds no number \(B7\)/, sheet('B', ['Item', 'Amount'], [['Salary', ''], ['Total income', '=SUM(B2:B2)'], ['', ''], ['Rent', ''], ['Total expenses', '=SUM(B5:B5)'], ['', ''], ['Net', '=B3-B7']])], ['a total that was left out', /holds no number \(B4\)/, sheet('B', ['Item', 'Amount'], [['Income', 3200], ['Rent', 900], ['Total expenses', ''], ['Left', '=B2-B4']])],
+    ['one row too low', /D2 =B3-C3 counts with a cell that holds no number \(B3, C3\)/, sheet('B', heads, [['Housing', '', '', '=B3-C3'], ['Food', '', '', '=B4-C4'], ['Savings', '', '', '']])], ['an empty cell between numbers', /holds no number \(B3\)/, sheet('B', ['Item', 'Amount'], [['Income', 3200], ['Rent', ''], ['Left', '=B2-B3']])],
+  ]) check(re.test(says([b])), '148: still named: ' + what, says([b]))
+  const part = [sheet('Sales', ['Product', 'Amount'], [['Pen', 40]]), sheet('Sum', ['Product', 'Amount'], [['Pen', ''], ['Ink', ''], ['Total', '=SUM(B2:B3)']])]
+  check(/Sum!B4 =SUM\(B2:B3\) adds up only empty cells/.test(says(part)), '148: a workbook with numbers is no empty template', says(part))
+  // The request gives the amounts, and they stand nowhere: then the cells do not wait for anybody.
+  const told = (ask, b) => S.broken([b], '', ask), empty = sheet('B', heads, [...blank, ends])
+  check(/adds up only empty cells/.test(told('a budget: housing 900, food 350, savings 200', empty)) && !told('a budget: housing 900, food 350, savings 200', sheet('B', heads, [['Housing', 900, '', ''], ['Food', 350, '', ''], ['Savings', 200, '', ''], ends])) && !told('a budget for 2026', empty), '148: amounts of the request that were forgotten are still noticed')
+}
+
+// The calls that the model really sent, up to the finished file.
+async function built() {
+  const { docAnalytics } = app('pro-workbench.cjs'), { grids, defects } = app('defects.cjs')
+  const open = await docAnalytics({ action: 'build_spreadsheet', outputPath: 'blank.xlsx', sheets: [sheet('B', ['Category', 'Budgeted Amount', 'Actual Spending'], [['Housing', '', ''], ['Food', '', ''], ['Total', '=SUM(B2:B3)', '=SUM(C2:C3)']])] }, dir)
+  check(/row 4: Total \| 0 \(=SUM\(B2:B3\)\) \| 0 \(=SUM\(C2:C3\)\)/.test(open.nowHolds) && !defects(open.created, { asked: 'can you make me a budgeting spreedsheet', fresh: true }).length, '148: the finished empty budget has its totals, and the check at the end has nothing against it', [open.nowHolds, defects(open.created, { asked: 'can you make me a budgeting spreedsheet', fresh: true })])
+}
+
 function gate() {
   // 134: the first warning is no pass for the next wrong formula.
   const access = app('file-access.cjs'), wish = app('wish.cjs'), ask = 'make me a monthly personal budget excel sheet'
@@ -193,7 +223,8 @@ function links() {
 }
 
 async function run() {
-  formulas(); honest(); headings(); gate(); links()
+  formulas(); honest(); headings(); later(); gate(); links()
+  await built()
   await saves()
   await files()
 }
