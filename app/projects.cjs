@@ -134,7 +134,7 @@ function steady(messages, turn) {
   if (at < first.length || !added.some((x) => x.trim())) return messages
   return [{ ...system, content: turn.instructions }, ...messages.slice(1), { role: 'user', content: '<system-reminder>\n' + added.join('\n').trim() + '\n</system-reminder>' }]
 }
-function namedFiles(messages, project) {
+function namedFiles(messages, project, turn = {}) {
   if (!project?.folder || !path.isAbsolute(project.folder)) return
   const text = (m) =>
     typeof m.content === 'string' ? m.content : (m.content || []).map((x) => x.text || '').join('\n')
@@ -148,13 +148,12 @@ function namedFiles(messages, project) {
       /(?:^|[\s('"\x60])([\p{L}\d_][\p{L}\d._-]{0,96}\.[\p{L}\d]{1,9})(?=$|[\s,;!?')"\x60]|\.(?:\s|$))/gu,
     ),
   ]
-  const names = []
-  for (const match of matches.slice(0, 6)) {
-    const file = path.join(project.folder, match[1])
+  // Looked up once per request. A file that the job makes itself would change this line, and the model reads the whole chat again.
+  const names = (turn.namedFiles ??= matches.slice(0, 6).map((match) => match[1]).filter((name) => {
     try {
-      if (fs.lstatSync(file).isFile()) names.push(match[1])
+      return fs.lstatSync(path.join(project.folder, name)).isFile()
     } catch {}
-  }
+  }))
   if (names.length) {
     const hint =
       '\n\nProject location check. These exact relative names exist at the project root: ' +

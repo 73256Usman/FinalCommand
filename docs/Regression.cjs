@@ -608,6 +608,10 @@ async function run() {
     names[0].content[1].text.includes('case.docx') && !names[0].content[1].text.includes('missing.md'),
     'Name check includes only existing project-root files',
   )
+  const step = {}, told = () => { const m = [{ role: 'user', content: 'Read case.docx and save made-later.csv.' }]; projectDB.namedFiles(m, area, step); return m[0].content }
+  const once = told()
+  fs.writeFileSync(path.join(area.folder, 'made-later.csv'), 'a')
+  ok(once.includes('["case.docx"]') && told() === once, 'A file that the job makes does not change its request, or the model reads the whole chat again')
   const failure = [
     { role: 'user', content: 'Read the file' },
     { role: 'tool', content: 'Error: cannot read file' },

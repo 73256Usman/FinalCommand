@@ -33,6 +33,9 @@ function keep(home, head) {
     return true
   } catch { return false }
 }
+// The engine can only go back to a point that it saved, and it saves none inside the rules. Rights, attached files and what is known
+// about the person differ from chat to chat, and they all stand behind this line. So the part before it is read on its own first.
+const DIFFERS = '\nFinalCommand file access: '
 class Ahead {
   constructor(bridge) {
     this.bridge = bridge
@@ -55,17 +58,33 @@ class Ahead {
     return e.state?.loaded ? [e.readyAt, e.state.ctx].join() : ''
   }
   again() { this.done = '' }
+  read(system, { tools, think }, signal) {
+    return this.bridge.engine.json('/v1/chat/completions', {
+      model: 'FinalCommand', stream: false, max_tokens: 1, temperature: 0, cache_prompt: true,
+      messages: [system, { role: 'user', content: 'Hello' }], tools, chat_template_kwargs: think,
+    }, signal)
+  }
+  // Once is enough: every chat that goes on from there keeps the point. "last" is emptied when a chat had to be read from its first word.
+  async common(head, signal) {
+    const { system, tools } = head, [same] = system.content.split(DIFFERS), now = JSON.stringify([same, tools])
+    if (same === system.content || now === this.last) return
+    await this.read({ ...system, content: same }, head, signal)
+    this.last = now
+  }
   async look() {
     const b = this.bridge, e = b.engine, key = this.key()
-    if (!key || key === this.done || this.now || b.active || b.learning || e.busy) return false
+    // A long chat that the engine had to drop took the rules and tools with it. The next chat needs them.
+    if (!key || (key === this.done && !e.keep?.dropped) || this.now || b.active || b.learning || e.busy) return false
+    if (e.keep) e.keep.dropped = false
     const head = pick(b.home, e.state.ctx)
     if (!head) return (this.done = key), false
     const stop = (this.now = new AbortController())
     try {
-      await e.json('/v1/chat/completions', {
-        model: 'FinalCommand', stream: false, max_tokens: 1, temperature: 0, cache_prompt: true,
-        messages: [head.system, { role: 'user', content: 'Hello' }], tools: head.tools, chat_template_kwargs: head.think,
-      }, AbortSignal.any([stop.signal, b.abort.signal]))
+      const signal = AbortSignal.any([stop.signal, b.abort.signal])
+      this.last = ''
+      await this.common(head, signal)
+      // A fast PC reads the rest in no time, and one saved point less leaves room for the chats.
+      if (!this.last || slow(e)) await this.read(head.system, head, signal)
       if (this.key() === key) this.done = key
       return true
     } catch {

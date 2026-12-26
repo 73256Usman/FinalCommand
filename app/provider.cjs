@@ -584,7 +584,7 @@ class Bridge {
           mode === 'work' &&
           !['ask', 'auto'].includes(frame?.access) &&
           !selected &&
-          projects.namedFiles(body.messages, project)
+          projects.namedFiles(body.messages, project, currentTurn)
         )
           this.onMemory?.('File read failed. Check the path and verify the latest value.')
         // One notice takes the place of the one before it, so everything stands in one.
@@ -1112,7 +1112,7 @@ class Bridge {
       }
       // A finished result of a long job is compared with the request while the job goes on.
       if (mode === 'work' && body.stream && !compress && !lookup && !planned && !structured && body.tools?.length && body.tool_choice !== 'required' && liveTurn && this.turns.get(session) === liveTurn) {
-        const found = await settle('early check', () => require('./final-check.cjs').early(eng, body, body, { folder: activeFolder, turn: liveTurn, signal, measure: measurePrompt, capacity }))
+        const found = await settle('early check', () => require('./final-check.cjs').early(eng, body, { messages: projects.settle(body.messages) }, { folder: activeFolder, turn: liveTurn, signal, measure: measurePrompt, capacity }))
         let input
         try { input = JSON.parse(found.call.function.arguments) } catch {}
         if (input && !require('./tool-safety.cjs').malformed(input) && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
@@ -1254,7 +1254,13 @@ class Bridge {
           if (liveTurn?.greeting && ahead.slow(eng)) {
             Object.assign(sent, { messages: liveTurn.greeting, tools: undefined, tool_choice: undefined, parallel_tool_calls: undefined, reasoning_budget_tokens: 0, chat_template_kwargs: { enable_thinking: false } })
             this.ahead.again()
-          } else ahead.keep(this.home, { ctx: eng.state.ctx, system: sent.messages[0], tools: body.tools, think: body.chat_template_kwargs })
+          } else {
+            const head = { ctx: eng.state.ctx, system: sent.messages[0], tools: body.tools, think: body.chat_template_kwargs }
+            ahead.keep(this.home, head)
+            // The chat before it is over for now, so nothing calls it back.
+            eng.keep?.clear()
+            await this.ahead.common(head, signal).catch(() => signal.throwIfAborted())
+          }
         }
       }
       const r = lookup?.args ? {status:200,ok:true} : await fetch(eng.url + '/v1/chat/completions', {
@@ -1486,6 +1492,7 @@ class Bridge {
         const pt = own?.prompt_tokens || this.stats.prompt || 0
         const cached = own?.prompt_tokens_details?.cached_tokens || 0
         if (this.stats.sent && pt) eng.keep?.hold(this.stats.sent, pt + (u?.completion_tokens || 0), session)
+        if (this.stats.sent && !cached && pt > 6000) this.ahead.last = ''
         require('./logger.cjs').logEvent('turn_step', {
           session,
           mode: this.stats.mode,

@@ -12,9 +12,10 @@ child.spawn = (file, args, o) => {
   if (!/llama-server/.test(file)) return spawn(file, args, o)
   started.push(args.join(' '))
   const p = Object.assign(new Events(), { stdout: new Events(), stderr: new Events(), kill() {} })
-  setImmediate(() => p.emit('exit', 1))
+  setImmediate(() => { p.stderr.emit('data', Buffer.from(says)); p.emit('exit', 1) })
   return p
 }
+let says = ''
 const tuning = require('../app/device-tuning.cjs')
 const { Engine, plan, contextFor, models } = require('../app/engine.cjs')
 let count = 0
@@ -297,6 +298,13 @@ async function run() {
   }
   check(/--load-mode none/.test(await begin({ backend: 'cuda', device: 'CUDA0' })), 'A model on the card does not fill normal memory as well')
   check(!/--load-mode/.test(await begin({ backend: 'cpu' })) && !/--load-mode/.test(await begin({ backend: 'cuda', device: 'CUDA0', spread: true })), 'A model that works in normal memory stays mapped')
+  const card = { backend: 'cuda', device: 'CUDA0' }
+  await begin(card)
+  check(!bare.keep.gone, 'Nothing was dropped')
+  says = '2.22.927.463 W srv         alloc:  - prompt state size 1126.851 MiB exceeds cache size limit 1024.000 MiB, skipping\n'
+  await begin(card)
+  check(bare.keep.gone, 'The app hears it when the engine drops a chat that is too large')
+  says = ''
 
   // What the engine kept of a deleted chat goes before the next engine opens the folder. Without a deleted chat it stays.
   { const data = path.join(__dirname, '..', 'data'), kept = path.join(data, 'cache', 'kv', 'prompt-1.bin'), { RemovedChats } = require('../app/remove-chat.cjs')

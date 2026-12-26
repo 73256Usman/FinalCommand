@@ -161,6 +161,17 @@ const me = require('../app/about-me.cjs')
   check(!(await ahead.look()) && asked.length === 1, 'Only once'); ahead.again(); b.active = 1; check(!(await ahead.look()), 'Not during a job'); b.active = 0
   engine.waits = true; const half = ahead.look(); await later(5); ahead.pause(); check(!(await half), 'Interrupted'); engine.waits = false
   check((await ahead.look()) && asked.length === 3, 'It goes on afterwards'); engine.readyAt = 2; check(await ahead.look(), 'After a new start of the engine')
+  engine.keep = { dropped: true }; const were = asked.length; check((await ahead.look()) && !(await ahead.look()) && asked.length === were + 1, 'Once more after a long chat that the engine had to drop')
+  // What is the same in every chat is read on its own first. Then a chat with other rights starts from there.
+  const rules = (access) => ({ ...head(4, 8192), system: { role: 'system', content: 'You help.\nFinalCommand file access: ' + access } }), said = () => asked.splice(0).map((b) => b.messages[0].content)
+  keep(home, rules('Ask.')); engine.keep.dropped = true; said(); await ahead.look()
+  check(said().join('|') === 'You help.', 'A fast PC reads the common part ahead')
+  engine.keep.dropped = true; engine.state.backend = 'cpu'; await ahead.look(); delete engine.state.backend
+  check(said().join('|') === 'You help.|You help.\nFinalCommand file access: Ask.', 'A slow one the common part first, then all of it')
+  const now4 = async (x) => { await ahead.common(x, b.abort.signal); return said().join() }
+  check(!(await now4(rules('Full access.'))) && !(await now4(head(5, 8192))), 'Other rights need nothing more, and without that line there is nothing to divide')
+  check((await now4({ ...rules('Ask.'), tools: [] })) === 'You help.' && !(await now4({ ...rules('Auto.'), tools: [] })), 'Other tools need it once')
+  ahead.last = ''; check((await now4({ ...rules('Auto.'), tools: [] })) === 'You help.', 'Also after a chat that was read from its first word')
   engine.state.ctx = 900000; engine.readyAt = 3; check(!(await ahead.look()), 'Nothing that fits')
   check(slowPc({ state: { backend: 'cpu' } }) && slowPc({ sortsSlowly: true }) && !slowPc({ state: { backend: 'cuda' } }), 'What a slow PC is')
   for (const x of JSON.parse(read('app', 'opening.json'))) check(x.tools.length > 3 && !/[A-Z]:\\+Users|\/home\/|@[a-z]+\.com/i.test(JSON.stringify(x)), 'The shipped start holds nothing of a person')
@@ -172,6 +183,14 @@ const me = require('../app/about-me.cjs')
     same++; check(own.description === f.description && Object.entries(f.parameters.properties || {}).every(([k, v]) => (own.parameters[k]?.description || '') === (v.description || '')), 'The shipped start still fits the tool ' + f.name)
   }
   check(same > 10, 'The shipped start was compared')
+  // The same tools as in a real new chat, and nothing that differs from chat to chat.
+  const { route } = require('../app/routing.cjs'), { settle } = require('../app/projects.cjs')
+  for (const x of JSON.parse(read('app', 'opening.json'))) {
+    const names = (l) => l.map((t) => t.function.name).sort().join(), own = Object.values(now).filter((t) => !x.tools.some((s) => s.function.name === t.name)), first = { messages: [{ ...x.system }, U('hello there')], tools: [...x.tools, ...own.map((t) => ({ type: 'function', function: { name: t.name, parameters: {} } }))] }
+    route(first, 'work', '', { ids: new Set(), counts: new Map(), at: Date.now(), canBrowse: true }, x.ctx)
+    check(names(first.tools) === names(x.tools), 'The shipped start has the tools of a new chat')
+    check(settle([x.system, U('Hi')])[0].content === x.system.content, 'Nothing in it belongs to one chat')
+  }
   // Without internet one look settles it, and the model hears it once.
   const { tell, NOTE } = require('../app/offline.cjs'), web = (...said) => [U('what is the weather in Oslo'), ...said.flatMap((t, i) => [{ role: 'assistant', content: '', tool_calls: [{ id: 'w' + i, function: { name: 'web_fetch' } }] }, { role: 'tool', tool_call_id: 'w' + i, content: t }])]
   const dead = async () => false, alive = async (h) => h === 'github.com', lost = 'Error: web fetch failed: getaddrinfo ENOTFOUND www.bbc.com'

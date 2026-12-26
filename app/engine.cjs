@@ -806,7 +806,7 @@ class Engine {
     this.keep.clear()
     this.savedState = 0
     // How much one saved state of this model takes. The engine says so whenever it replaces one.
-    const note = (s) => { const m = /context checkpoint[^\n]*size = ([\d.]+) MiB/.exec(s); if (m) this.savedState = +m[1] }
+    const note = (s) => { const m = /context checkpoint[^\n]*size = ([\d.]+) MiB/.exec(s); if (m) this.savedState = +m[1]; if (s.includes('exceeds cache size limit')) this.keep.drop() }
     let fail = '',
       info = ''
     proc.on('error', (e) => {
