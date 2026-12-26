@@ -60,6 +60,20 @@ p = pdf("pale.pdf"); p.set_font("Helvetica", size=24); p.set_text_color(215, 215
 p.set_font("Helvetica", size=30); [p.text(20 + p.get_string_width(a), 90, b) for a, b in (("", "Festival"), ("", "Fest"), ("Fest", "ival"))]; p.output(p.name)
 `
 
+// Builds a deck in every look and says which look it got and how well its palest text can be read.
+const LOOKS = String.raw`
+import sys, json; sys.path.insert(0, sys.argv[1]); import fc_office
+from pptx import Presentation
+light = lambda c: sum(w * (v / 3294.6 if v < 11 else ((v / 255 + 0.055) / 1.055) ** 2.4) for w, v in zip((0.2126, 0.7152, 0.0722), c)) + 0.05
+out = {}
+for name in [*fc_office.LOOKS, " Dark", "rainbow"]:
+    said = fc_office.slides({"outputPath": "look.pptx", "slides": [{"title": "Mars", "look": name}, {"title": "Facts", "subtitle": "In short", "bullets": ["Red"]}]}, ".")["look"]
+    s = Presentation("look.pptx").slides[1]; paper = light(s.background.fill.fore_color.rgb if s.background.fill.type == 1 else (255, 255, 255))
+    inks = [light(r.font.color.rgb) for h in s.shapes if h.has_text_frame for p in h.text_frame.paragraphs for r in p.runs]
+    out[name] = [said.split(".")[0], min(max(i, paper) / min(i, paper) for i in inks)]
+print(json.dumps(out))
+`
+
 async function pages() {
   const page = (f) => run(['-I', path.join(root, 'app', 'document_page.py'), at(f)], { env: { ...process.env, FC_PAGE_CACHE: at('cache') } })
   const words = "import sys; sys.path.insert(0, sys.argv[1]); import document_page as d; d.drawn = lambda *a: []; sys.stdout.buffer.write(d.page(sys.argv[2]).encode())"
@@ -99,11 +113,14 @@ async function slides() {
   const code = 'import sys, json; sys.path.insert(0, sys.argv[1]); import fc_office; print(json.dumps(fc_office.slides(json.loads(sys.argv[2]), ".")))'
   const make = async (name, list) => JSON.parse(await run(['-c', code, path.join(root, 'runtime', 'python'), JSON.stringify({ outputPath: at(name), slides: list })]))
   const long = 'The committee reviewed the plan and agreed on most of it after a long evening'
-  const [full, right] = await Promise.all([make('full.pptx', [{ title: 'Mars' }, { title: 'Facts', bullets: Array(13).fill(long) }, { title: 'Text', text: long.repeat(7) }]),
+  const [looks, full, right] = await Promise.all([run(['-c', LOOKS, path.join(root, 'runtime', 'python')]).then(JSON.parse), make('full.pptx', [{ title: 'Mars' }, { title: 'Facts', bullets: Array(13).fill(long) }, { title: 'Text', text: long.repeat(7) }]),
     make('right.pptx', [{ title: 'Mars', subtitle: 'The red planet' }, { title: 'Six', bullets: Array(6).fill(long.slice(0, 40)) }, { title: 'Table', table: Array(14).fill(['a', 'b']), bullets: [{ text: 'x y', level: 1 }], notes: long.repeat(9) }])])
   assert.match(full.note, /slide 2 has 13 bullets and 195 words, slide 3 has 1 bullet and \d+ words[^]*at most 6 short bullets/); assert.equal(full.slideCount, 3)
   assert.equal(right.note, undefined)
-  pass('a slide with too much text to read is said, and notes and tables do not count')
+  // The model learns from the result that there are other colors. It built the same deck again and called it new.
+  assert.match(right.look, /^navy\.[^]*"look" in the first slide, one of teal, [^]*dark\.$/); assert.equal(Object.keys(looks).length, 8)
+  for (const [name, [got, contrast]] of Object.entries(looks)) { assert.equal(got, name === 'rainbow' ? 'navy' : name.trim().toLowerCase()); assert.ok(contrast >= 4.5, `${name}: ${contrast}`) }
+  pass('a slide with too much text to read is said, notes and tables do not count, and a deck can have other colors')
 }
 
 function kinds() {
