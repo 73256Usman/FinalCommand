@@ -1,4 +1,5 @@
 """What a script really left behind, and what a failed call would have needed. For the model to read."""
+import functools
 import os
 import re
 import sys
@@ -372,63 +373,67 @@ def newer(was, back):
 
 
 PAPER = (".docx", ".pptx")
+# What no text can give back, with the element that holds it and the words of a request for it.
+HELD = {"chart": ("chart", "chart|graph|diagram"), "picture": ("pic", "picture|image|photo|logo|bild"), "table": ("tbl", "table|tabelle"), "diagram": ("relIds", "diagram|smartart"), "comment": ("comment", "comment|kommentar"), "note": ("", "note|notiz")}
 
 
-def _paper(path, kind):
-    """The lines of a Word or PowerPoint file, its headings, and what no text can give back. The kept copy ends in .bak, so the kind is given."""
-    lines, heads, holds = [], [], {"chart": 0, "picture": 0, "table": 0}
-    if kind == ".docx":
-        import zipfile
+@functools.lru_cache(8)
+def _paper(path):
+    """The lines of a Word or PowerPoint file, those in its tables, and how much it holds that no text can give back. Read from its parts: python-docx
+    takes seconds for a book, and sees no text box, no logo in the header and no picture that floats. A file that cannot be opened has no lines."""
+    import zipfile
 
-        import docx
+    from lxml import etree
 
-        with open(path, "rb") as f:
-            d = docx.Document(f)
-        lines = [p.text for p in d.paragraphs] + [c.text for t in d.tables for r in t.rows for c in r.cells]
-        heads = [p.text for p in d.paragraphs if p.style is not None and p.style.name.startswith(("Heading", "Title"))]
+    lines, cells, holds = {}, {}, dict.fromkeys(HELD, 0)
+    said = lambda root: {" ".join("".join(p.itertext("{*}t")).split()).lower(): 0 for p in root.iter("{*}p")}
+    try:
         with zipfile.ZipFile(path) as z:
-            holds = {"chart": sum(bool(re.search(r"charts/chart\d*\.xml$", n)) for n in z.namelist()), "picture": len(d.inline_shapes), "table": len(d.tables)}
-        holds["picture"] -= min(holds["chart"], holds["picture"])
-    else:
-        from pptx import Presentation
-
-        with open(path, "rb") as f:
-            slides = list(Presentation(f).slides)
-        todo = [x for s in slides for x in s.shapes]
-        while todo:
-            x = todo.pop()
-            if x.shape_type == 6:
-                todo += list(x.shapes)
-                continue
-            holds["chart"] += bool(getattr(x, "has_chart", False))
-            holds["table"] += bool(getattr(x, "has_table", False))
-            holds["picture"] += x.shape_type == 13
-            if getattr(x, "has_table", False):
-                lines += [c.text for r in x.table.rows for c in r.cells]
-            elif x.has_text_frame:
-                lines += [p.text for p in x.text_frame.paragraphs]
-        heads = [s.shapes.title.text for s in slides if s.shapes.title is not None]
-    clean = lambda list_: {" ".join(v.split()).lower() for v in list_ if v.strip()}
-    return clean(lines), clean(heads), holds
+            for name in z.namelist():
+                if not re.match(r"(?:word/(?:document|header\d*|footer\d*|footnotes|comments)|ppt/(?:slides/slide|notesSlides/notesSlide)\d+)\.xml$", name):
+                    continue
+                root = etree.fromstring(z.read(name))
+                # The same once more for older programs.
+                etree.strip_elements(root, "{*}Fallback", with_tail=False)
+                words = said(root)
+                # Long speaker notes would make a deck that lost them look like another one.
+                if not re.search("notesSlide|comments", name):
+                    lines |= words
+                for table in root.iter("{*}tbl"):
+                    cells |= said(table)
+                for k, (tag, _) in HELD.items():
+                    holds[k] += sum(1 for _ in root.iter("{*}" + tag)) if tag else name.startswith("ppt/notes") and any(re.search(r"[^\W\d]", v) for v in words)
+    except Exception:
+        pass
+    return lines, cells, holds
 
 
-def _torn(old, new):
+def _torn(old, new, read):
     """What a Word or PowerPoint file had and does not have any more. Words can be written again, a chart cannot."""
-    kind = os.path.splitext(new)[1].lower()
-    had, has, ask = _paper(old, kind)[2], _paper(new, kind)[2], os.environ.get("FC_ASK", "")
-    gone = {k: had[k] - has[k] for k in had if has[k] < had[k] and not re.search(rf"(?i)\b(?:remove|delete|drop|without|no|take out|get rid of|replace|entfern\w*|ohne|lösch\w*)\b[^.\n]{{0,60}}\b(?:{k}|slide|image|photo|graph|diagram|bild|tabelle|folie)", ask)}
-    if not gone:
-        return ""
-    said = " and ".join(f"{n} {k}{'s' if n > 1 else ''}" for k, n in gone.items())
-    return f" (LOST {said} of the file from before. A file that is made anew cannot give that back. Put the kept original back: import shutil; shutil.copyfile({_said(old)}, {_said(new)}). Then open it with {'python-pptx' if kind == '.pptx' else 'python-docx'}, change in it what the request names, such as colors or words, and save it.)"
+    (_, cells, had), (lines, _, has), ask = _paper(old), _paper(new), os.environ.get("FC_ASK", "")
+    # A table whose words stand in the text now has only another form.
+    formed = sum(map(len, cells.keys() & lines.keys())) * 2 >= sum(map(len, cells))
+    # "Do not remove the chart" is no wish to lose it.
+    way = r"(?i)(?<!not )(?<!n.t )(?<!never )\b(?:remove|delete|drop|cut|clear|strip|take out|get rid of|leave out|entfern\w*|lösch\w*|streich\w*"
+    if read and re.search(way + r"|take|keep only|only keep|turn|convert|nimm|nehm\w*)\b(?:[^.\n]|\.(?=\w)){0,60}\b(?:slide|page|section|appendix|folie|seite|abschnitt|anhang)|\b(?:don.t|no longer) need\b|\b(?:raus|weg)\b", ask):
+        return []
+    # A file that was made anew without the chart is only right when the request names the chart itself.
+    near, far = way + r"|without|no|ohne|keine?)\s+(?:(?:the|all|any|every|my|its|more|die|das|den|alle)\s+){0,3}(?:(?!\w+ing\b)\w+\s+)?(?:", way + r"|take|turn|convert|nimm|nehm\w*)\b(?:[^.\n]|\.(?=\w)){0,60}\b(?:"
+    gone = lambda words: re.search(near + words + ")", ask) or (read and re.search(far + words + ")", ask))
+    return [f"{had[k] - has[k]} {k}{'s' if had[k] - has[k] > 1 else ''}" for k, (_, words) in HELD.items() if has[k] < had[k] and not (k == "table" and formed) and not gone(words)]
 
 
 def _another(old, new):
     """Whether a whole new workbook took the name, and not the old one with a change."""
-    kind = os.path.splitext(new)[1].lower()
-    if kind in PAPER and max(os.path.getsize(old), os.path.getsize(new)) < 60 << 20:
-        (was, top, _), (has, now, _) = _paper(old, kind), _paper(new, kind)
-        return len(was & has) * 2 < len(was) and len(top & now) * 2 <= len(top)
+    if new.lower().endswith(PAPER):
+        was, has = _paper(old)[0], _paper(new)[0]
+        # "Make it shorter" means the file that this chat made, and it still begins with the same line. "Write the minutes of today" is a new one with the old title.
+        same = re.search(r"(?i)\b(?:it|this|that|again|rewrite|shorten|change|improve|fix|correct|add|remove|shorter|longer|more|less|make the|es|das|nochmal|kürz\w*|änder\w*)\b", os.environ.get("FC_ASK", ""))
+        if same and os.path.getctime(new) >= (float(os.environ.get("FC_BEGAN") or 0) or float("inf")) and next(iter(filter(None, was)), "") in has:
+            return False
+        # The minutes of each week have the same headings, so long lines count for more. A photo album and a file with a password have no lines.
+        size = lambda some: sum(map(len, some))
+        return size(was.keys() & has.keys()) * 2 < size(was) or (not size(was) and size(has) > 0)
     if max(os.path.getsize(old), os.path.getsize(new)) >= 1 << 20:
         return False
     import openpyxl
@@ -492,35 +497,38 @@ def _both(old, new):
     return f"import shutil; shutil.copyfile({_said(new)}, {_said(free)}); shutil.copyfile({_said(old)}, {_said(new)})", _near(free)
 
 
-def spare(old, new, read=False):
+def spare(old, new, read=False, wrote=(), born=0):
     """What was there before the request keeps its name, unless the request names it. A new workbook that a script wrote over it gets a free
     name, as build_spreadsheet gives it one. A model that only hears about this writes over the file once more. Gives the name of the new one."""
     import shutil
 
     # A script that read the workbook before it wrote it changed that one.
     since, (stem, ext) = float(os.environ.get("FC_SINCE") or 0), os.path.splitext(new)
-    if os.path.normcase(os.path.abspath(new)) in os.environ.get("FC_SPARED", "").split("|") and read:
+    # The name that the new one got from a script before this one.
+    mine = dict(x.split(">") for x in os.environ.get("FC_SPARED", "").split("|") if ">" in x).get(os.path.normcase(os.path.abspath(new)), "")
+    mine = mine and os.path.join(os.path.dirname(new), os.path.basename(mine))
+    if mine and read:
         # It was put back once already in this job, so a change of it was meant for the new one.
         import filecmp
 
         if filecmp.cmp(old, new, shallow=False):
             return ""
         shutil.copy2(old, new)
-        return next((f for f in (f"{stem}_{n}{ext}" for n in range(2, 99)) if os.path.lexists(f) and os.path.getctime(f) >= since), "")
-    if read or not since or os.path.getctime(new) >= since or os.path.basename(new).lower() in os.environ.get("FC_ASK", "").lower() or not _another(old, new):
+        return mine if os.path.lexists(mine) else ""
+    if read or not since or (not mine and (born or os.path.getctime(new)) >= since) or os.path.basename(new).lower() in os.environ.get("FC_ASK", "").lower() or not _another(old, new):
         return ""
-    # The draft that the script before this one made gives way to the newer one.
-    free = next((f for f in (f"{stem}_{n}{ext}" for n in range(2, 99)) if not os.path.lexists(f) or os.path.getctime(f) >= since), "")
+    # The draft that the script before this one made gives way to the newer one. Any other file of this job keeps its name: "report_2" may be the second of three.
+    free = mine if mine and os.path.abspath(mine) not in wrote else next((f for f in (f"{stem}_{n}{ext}" for n in range(2, 99)) if not os.path.lexists(f)), "")
     if free:
         shutil.copyfile(new, free)
         shutil.copy2(old, new)
     return free
 
 
-def lost(old, new, read=False):
+def lost(old, new, read=False, born=0):
     """What a workbook had before the script changed it and does not have any more."""
     if new.lower().endswith(PAPER):
-        return "" if os.path.getctime(new) >= (float(os.environ.get("FC_SINCE") or 0) or float("inf")) else _torn(old, new)
+        return _worn(old, new, read, born)
     try:
         (sheets, formulas, charts), (now, left, shown) = _content(old), _content(new)
     except Exception:
@@ -562,6 +570,25 @@ def lost(old, new, read=False):
     if own:
         return f" (gone since your own draft: {' and '.join(said)}. If the draft was wrong, stay with this file and write the right formulas into its cells instead of fixed numbers. Only if it was right, take it back: import shutil; shutil.copyfile({_said(old)}, {_said(new)}))"
     return f" (LOST {' and '.join(said)}. The file on disk no longer has them, so do not go on with it. Put the kept original back: import shutil; shutil.copyfile({_said(old)}, {_said(new)}). Then make the changes with the edit tool on that file, line by line as read shows it: formulas and totals move along by themselves. pandas cannot change a workbook, it writes a new one.)"
+
+
+def _worn(old, new, read, born):
+    """The same for a Word or PowerPoint file. It is measured by what the person had, so a second script does not hide what the first one lost."""
+    since, name = float(os.environ.get("FC_SINCE") or 0) or float("inf"), os.path.basename(new)
+    if (born or os.path.getctime(new)) >= since:
+        return ""
+    first = _first(old, new, since)
+    if _another(first, new):
+        aside = _aside(first, new)
+        if not aside:
+            return ""
+        if read or name.lower() not in os.environ.get("FC_ASK", "").lower():
+            return f" (little of what stood in it before the request is left. If the request wants it changed like that, go on. If this is a new file, the person gets both with: {_both(first, new)[0]})"
+        return f" (another file named {name} stood here before the request. If the request wants this file anew, keep the old one beside it: import shutil; shutil.copyfile({_said(first)}, {_said(aside)}), and say so in the answer. If the request is to change the old one, put it back: import shutil; shutil.copyfile({_said(first)}, {_said(new)}), and make the changes with the edit tool.)"
+    said, back = " and ".join(_torn(first, new, read)), f"import shutil; shutil.copyfile({_said(first)}, {_said(new)})"
+    if said and read:
+        return f" (has {said} less than before the request. If the request wants that, go on. If not, put the kept original back: {back}. Then make the change once more and leave that in{': paragraph.text = ... deletes a picture in the paragraph, run.text = ... does not' if new.lower().endswith('.docx') else ''}.)"
+    return said and f" (LOST {said} of the file from before. A file that is made anew cannot give that back. Put the kept original back: {back}. Then open it with {'python-pptx' if new.lower().endswith('.pptx') else 'python-docx'}, change in it what the request names, such as colors or words, and save it.)"
 
 
 _TRIED, _AMOUNTS, _PLACES = {}, {}, {}

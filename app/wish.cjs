@@ -43,9 +43,9 @@ function single(ask, file) {
   const name = path.basename(String(file || '')).toLowerCase(), lines = String(ask || '').split(/\n|(?<=[.!?;])\s+/), own = lines.filter((l) => name && l.toLowerCase().includes(name))
   return (own.length ? own : lines).some((l) => { const m = PAGE.map((x) => x.exec(l)).find(Boolean); return !!m && !PART.test(l.slice(0, m.index)) && !/(?<!\p{L})(?:each|every|per|split|another|following|else|rest|jede[rnsm]?|pro|je|anderen|folgenden)(?!\p{L})/iu.test(l) && !NEVER.test(l.slice(0, m.index)) && !TWO.test(l.slice(m.index)) })
 }
-// When the request came. What was made after that is the work of this job.
-function since(session, home = process.env.DSH_HOME) {
-  try { return fs.statSync(where(home, session)).mtimeMs } catch { return 0 }
+// When the request came. What was made after that is the work of this job. With "birthtimeMs": when the first request of this chat came.
+function since(session, home = process.env.DSH_HOME, what = 'mtimeMs') {
+  try { return fs.statSync(where(home, session))[what] } catch { return 0 }
 }
 // "Shall I make the file, or just show the numbers?" after a request that says it wants the file.
 function answered(questions, wish) {

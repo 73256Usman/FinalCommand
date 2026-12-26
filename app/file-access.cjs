@@ -127,14 +127,16 @@ function gone(file, sheets) {
 const told = new Map()
 function unfit(exec) {
   const a = exec.arguments || {}, session = exec.agent.session, file = output(exec), key = session?.id + '|' + file
-  if (exec.name !== 'doc_analytics' || !/^build_/.test(require('./pro-workbench.cjs').meant(a)) || !file) return ''
+  const kind = exec.name === 'doc_analytics' ? require('./pro-workbench.cjs').meant(a) : ''
+  if (!file || !(/^build_/.test(kind) || (kind === 'convert_doc' && /\.docx$/i.test(file)))) return ''
   const wish = require('./wish.cjs').load(session?.id), ask = wish.ask || '', again = told.get(key) === ask, old = !again && there(file), name = path.basename(file), { ext, name: stem } = path.parse(file), out = []
   // What was there before this chat stays, unless the request names it.
   if (old && old.birthtimeMs < session?.header?.createdAt) {
     let n = 2
     while (fs.existsSync(path.join(path.dirname(file), `${stem}_${n}${ext}`))) n++
     const lost = gone(file, a.sheets)
-    if (!String(wish.ask || '').toLowerCase().includes(stem.toLowerCase())) out.push(`${name} was there before this chat, so it stays. For something new use the name "${stem}_${n}${ext}". To change ${name} itself, use edit.`)
+    // "A short word report" does not name report.docx.
+    if (!String(wish.ask || '').toLowerCase().includes((kind === 'convert_doc' ? name : stem).toLowerCase())) out.push(`${name} was there before this chat, so it stays. For something new use the name "${stem}_${n}${ext}". To change ${name} itself, use edit.`)
     else if (lost.length) out.push(`${name} also holds the sheets ${lost.slice(0, 12).join(', ')}. This call writes the whole file anew, so they would be gone. To add or change something use run_python with openpyxl (load_workbook, create_sheet, save), which keeps the rest. Only if the request wants the whole file replaced, send this call again.`)
   }
   const S = require('./sheet-sums.cjs'), sums = a.sheets && (S.typed(a.sheets, wish.totals, wish.ask, again) || S.broken(a.sheets, wish.totals, wish.ask, again))

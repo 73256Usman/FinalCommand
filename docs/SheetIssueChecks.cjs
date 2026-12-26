@@ -542,6 +542,61 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   check(/kept report\.docx as it was, because it was there before the request\. The new file is report_2\.docx/.test(cats) && /more boats/.test(inside('report.docx')) && /Cats sleep/.test(inside('report_2.docx')), '148: an older report stays, too', [cats, inside('report.docx')])
   const fixed2 = await change('import docx\nd = docx.Document("report_2.docx"); d.add_paragraph("They purr."); d.save("report_2.docx")')
   check(!/LOST|kept/.test(fixed2) && /purr/.test(inside('report_2.docx')), '148: and the new one can be changed', fixed2)
+  // The protection itself costs no file: "pets_2" is the second of three new ones.
+  const boats = ['Annual report', 'We sold more boats.', 'Costs went down.', 'Next year we hire.'], ten = Array.from({ length: 10 }, (_, i) => 'part' + i), lies = (f) => fs.existsSync(path.join(dir, f))
+  const texts = (...files) => py(`import docx\nfor f in ${JSON.stringify(files)}: print("|".join(p.text for p in docx.Document(f + ".docx").paragraphs))`).trim().split(/\r?\n/)
+  const minutes = (...lines) => `import docx\nd = docx.Document(); d.add_heading("Minutes", 1)\nfor h, t in zip(["Attendees", "Agenda", "Decisions"], ${JSON.stringify(lines)}): d.add_heading(h, 2); d.add_paragraph(t)\nd.save("minutes.docx")`
+  py([...['pets', 'moved', 'named', 'mine', ...ten].map((f) => paper(f + '.docx', ...boats)), minutes('Anna, Ben and Cleo were there.', 'We talked about the roof.', 'It gets new tiles.'), 'open("secret.docx", "wb").write(bytes.fromhex("d0cf11e0a1b11ae1") * 90)'].join('\n'))
+  await next2('write three short word files about pets')
+  const pets = await change([paper('pets.docx', 'Cats', 'Cats sleep a lot.'), paper('pets_2.docx', 'Dogs', 'Dogs run.'), paper('pets_3.docx', 'Birds', 'Birds fly.')].join('\n'))
+  check(/The new file is pets_4\.docx/.test(pets) && texts('pets', 'pets_2', 'pets_3', 'pets_4').map((l) => l.split('|')[0]).join() === 'Annual report,Dogs,Birds,Cats', '148: an older name among three new files costs none of them', pets)
+  const draft2 = await change([paper('pets.docx', 'Cats', 'Cats purr.'), paper('pets_2.docx', 'Dogs', 'Dogs bark.')].join('\n'))
+  check(texts('pets_2', 'pets_4').join() === 'Dogs|Dogs bark.,Cats|Cats purr.' && !lies('pets_5.docx'), '148: neither does the next draft', draft2)
+  // Weekly minutes have the same headings, a file can be moved over the older one, a script can write many, and one with a password cannot be read.
+  await next2('write the minutes of today in word')
+  await change([minutes('Dora and Emil met.', 'The garden party.', 'It is on Friday.'), paper('tmp.docx', 'Cats', 'Cats sleep a lot.'), 'import os\nos.replace("tmp.docx", "moved.docx")'].join('\n'))
+  await change([...ten, 'secret'].map((f) => paper(f + '.docx', 'Cats', 'Cats sleep a lot.')).join('\n'))
+  const [then, now2, over2, from2, ...many] = texts('minutes', 'minutes_2', 'moved', 'moved_2', ...ten, ...ten.map((f) => f + '_2'), 'secret_2')
+  check(/roof/.test(then) && /party/.test(now2) && /boats/.test(over2) && /Cats/.test(from2), '148: the older one stays with the same headings, and when another file is moved over it', [then, now2, over2, from2])
+  check(many.length === 21 && many.every((l, i) => (i < 10 ? /boats/ : /Cats/).test(l)) && fs.statSync(path.join(dir, 'secret.docx')).size === 720, '148: so do all ten of them, and one that nobody can read', many)
+  // Where the request names it or the script read it, the model hears what stood there, as with a workbook.
+  await next2('write named.docx about cats')
+  const other2 = await change(paper('named.docx', 'Cats', 'Cats sleep a lot.'))
+  check(/another file named named\.docx stood here before the request.*named_old\.docx/.test(other2), '148: a Word file that the request names', other2)
+  await next2('summarize my report in a word file')
+  const short = await change('import docx\nt = [p.text for p in docx.Document("mine.docx").paragraphs]\n' + paper('mine.docx', 'Summary', 'A good year.'))
+  check(/little of what stood in it before the request is left.*mine_2\.docx/.test(short), '148: a summary over the original', short)
+  // "Make it shorter" means the file that this chat has just made.
+  await next2('write a story in word'); await change(paper('story.docx', 'The lighthouse', 'The keeper woke early.', 'The sea was wild.'))
+  await next2('make it shorter')
+  const shorter = await change(paper('story.docx', 'The lighthouse', 'The keeper slept.'))
+  check(!/kept|LOST/.test(shorter) && !lies('story_2.docx'), '148: a story of this chat is changed and not made twice', shorter)
+  // A change in place that takes something out is asked about and not called a loss. What the request names is not even asked. A new deck without the chart is one.
+  const titles = ['Our plan', 'The team', 'The end', 'The numbers'], takeOut = (f) => `from pptx import Presentation\np = Presentation("${f}"); ids = p.slides._sldIdLst; p.part.drop_rel(ids[3].rId); ids.remove(ids[3]); p.save("${f}")`
+  const less = [['shorten my deck to three slides', true], ['take slide 4 out of the deck'], ['nimm die letzte Folie raus']], anew3 = ['rebuild anew0.pptx in green, no typos please, four slides', 'make anew1.pptx green, do not remove the chart', 'make anew2.pptx green and replace the title on slide 1']
+  py([...less.map((_, i) => deck(`cut${i}.pptx`, true, ...titles)), ...anew3.map((_, i) => deck(`anew${i}.pptx`, true, ...titles))].join('\n'))
+  for (const [i, [ask, asks]] of less.entries()) { await next2(ask); const r = await change(takeOut(`cut${i}.pptx`)); check(!/LOST/.test(r) && /has 1 chart less than before the request\. If the request wants that, go on/.test(r) === !!asks, '148: taken out on purpose: ' + ask, r) }
+  for (const [i, ask] of anew3.entries()) { await next2(ask); const r = await change(deck(`anew${i}.pptx`, false, ...titles)), r2 = i ? r : await change(deck('anew0.pptx', false, ...titles, 'More')); check(/LOST 1 chart/.test(r) && /LOST 1 chart/.test(r2), '148: a loss that the request does not name, also after the next script: ' + ask, [r, r2]) }
+  // What the files of a person hold besides: a logo in the header, a picture that floats, speaker notes. A layout table whose words are all there is no loss.
+  py(`import docx, io, struct, zlib
+c = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+dot = lambda n: io.BytesIO(bytes.fromhex("89504e470d0a1a0a") + c(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + c(b"IDAT", zlib.compress(bytes([0, n, n, n]))) + c(b"IEND", b""))
+d = docx.Document(); d.add_paragraph("We offer the roof for a good price."); d.add_picture(dot(1)); x = d.paragraphs[-1]._p.xpath(".//wp:inline")[0]; x.tag = x.tag.replace("inline", "anchor")
+d.sections[0].header.paragraphs[0].add_run().add_picture(dot(2)); d.save("offer.docx")
+from pptx import Presentation
+p = Presentation(); s = p.slides.add_slide(p.slide_layouts[5]); s.shapes.title.text = "Our plan"; s.notes_slide.notes_text_frame.text = "Say hello"; p.save("talk.pptx")
+d = docx.Document(); t = d.add_table(1, 2); t.cell(0, 0).text = "Anna Miller"; t.cell(0, 1).text = "Baker since 2019"; d.save("cv.docx")`)
+  await next2('make offer.docx, talk.pptx and cv.docx look modern')
+  const looks2 = await change([paper('offer.docx', 'We offer the roof for a good price.'), deck('talk.pptx', false, 'Our plan'), paper('cv.docx', 'Anna Miller', 'Baker since 2019')].join('\n'))
+  check(/changed offer\.docx \(LOST 2 pictures/.test(looks2) && /changed talk\.pptx \(LOST 1 note /.test(looks2) && !/changed cv\.docx \(LOST/.test(looks2), '148: a logo, a floating picture and speaker notes', looks2)
+  // A book must not cost the time of the script, and python-docx needs seconds for one.
+  check(py('import sys, fc_seen\nfc_seen._paper("offer.docx")\nprint("docx" in sys.modules)').trim() === 'False', '148: a long file is read quickly')
+  // Pandoc through the app with full access, and a PDF that was made from the older file by mistake.
+  await next2('write a short word report about dogs')
+  const convert = (to) => app('file-access.cjs').gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'doc_analytics', arguments: { action: 'convert_doc', file: 'dogs.md', outputPath: to }, agent: { session: { id: 'c1', header: { cwd: dir, createdAt: Date.now() } } } }, { kind: 'allow' })
+  check(/report\.docx was there before this chat, so it stays.*report_3\.docx/.test(convert('report.docx').reason) && convert('dogs.docx').kind === 'allow', '148: convert_doc writes over no older Word file')
+  const steps2 = [['run_python', { code: 'x' }, '{"exitCode":0,"fileChanges":["kept report.docx as it was, because it was there before the request. The new file is report_2.docx: go on with that one and name it in the answer"]}'], ['doc_analytics', { action: 'convert_doc', file: 'report.docx', outputPath: 'cats.pdf' }, '{"converted":"cats.pdf"}']].flatMap(([name, args, content], i) => [{ role: 'assistant', tool_calls: [{ id: 's' + i, function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: 's' + i, content }])
+  check(/report\.docx is the file from before the request.*Your own one is report_2\.docx/.test(app('step-notes.cjs').annotate([{ role: 'user', content: 'a report and a pdf' }, ...steps2], { at: Date.now() - 5000 }, dir).at(-1).content), '148: a PDF from the older file is noticed')
   // 148: a heading "Total" and a last row "TOTAL" are no line that was added twice. "Dana Ortiz" is.
   const said = app('as-asked.cjs'), rows2 = [['Budget', [['Name', 'Total'], ['Dana Ortiz', 5], ['Dana Ortiz', 5], ['TOTAL', 10]]]], job = Date.now()
   py(fresh('twice.xlsx', rows2))
@@ -575,9 +630,9 @@ async function completes() {
   const out = (rows, a = ask, h = heads) => S.settle([sheet('Budget', h, rows)], '', a).sheets[0].rows.map((r) => r.map((v) => v || '-').join(' ')).join(' | ')
   check(out(b('Housing', 'Food', 'Fun')) === 'Housing - - =B2-C2 | Food - - =B3-C3 | Fun - - =B4-C4 | Total =SUM(B2:B4) =SUM(C2:C4) =B5-C5', '134: a total and what remains', out(b('Housing', 'Food', 'Fun')))
   const two = out(b('Income', 'Salary', 'Bonus', '', 'Expenses', 'Rent', 'Food', 'Fun'))
-  check(/Total Income =SUM\(B3:B4\).*Total Expenses =SUM\(B8:B10\) .*Net Balance =B5-B11 =C5-C11 =B12-C12$/.test(two), '134: two parts and a balance', two)
+  check(/Total Income =SUM\(B3:B4\).*Total Expenses =SUM\(B8:B10\) .*Net Balance =B5-B11 =C5-C11 -$/.test(two), '134: two parts and a balance', two)
   const asked = out(b('Income', 'Salary', 'Bonus', 'Total Income', 'Expenses', 'Rent', 'Food', 'Total Expenses', 'Remaining Balance'))
-  check(/Total Income =SUM\(B2:B4\) =SUM\(C2:C4\) =B5-C5 \| Expenses - - - .*Total Expenses =SUM\(B6:B8\).*Remaining Balance =B5-B9 =C5-C9 =B10-C10$/.test(asked), '134: rows that the model left empty', asked)
+  check(/Total Income =SUM\(B2:B4\) =SUM\(C2:C4\) =B5-C5 \| Expenses - - - .*Total Expenses =SUM\(B6:B8\).*Remaining Balance =B5-B9 =C5-C9 -$/.test(asked), '134: rows that the model left empty', asked)
   for (const [what, rows, a, h] of [
     ['income between the costs', b('Salary', 'Rent', 'Food'), ask, heads.slice(0, 3)], ['no budget', [['a', '', ''], ['b', '', ''], ['c', '', '']], 'make me a spreadsheet for youtube', ['Title', 'Views', 'Cost']], ['a log with free rows', [['', '', ''], ['', '', ''], ['', '', '']], 'make me an expense tracker spreadsheet', ['Date', 'Category', 'Amount']],
     ['data that can be had', b('Rent', 'Food', 'Fun'), 'make a budget sheet from bank_export.csv'], ['a later wish', b('Rent', 'Food', 'Fun'), 'make it look better'], ['numbers are there', [['Rent', 900, '', ''], ['Food', 300, '', ''], ['Fun', 80, '', '']], ask], ['only two rows', b('Rent', 'Food'), ask, heads.slice(0, 3)],
@@ -585,12 +640,29 @@ async function completes() {
   // Another sheet that reads this one would read other rows.
   const pair = S.settle([sheet('Monthly', heads, b('Rent', 'Food', 'Fun')), sheet('Yearly', ['Category', 'Total'], [['Rent', '=Monthly!B2']])], '', ask).sheets[0].rows
   check(pair.length === 3, '134: a workbook with formulas keeps its rows', pair)
+  // An empty cell is better than a wrong number. Income under another name, and parts that stand in none of the two sums:
+  const shown = (names, h = heads, a = ask) => out(names.map((n) => [n, ...Array(h.length - 1).fill('')]), a, h), costs = ['Rent', 'Food', 'Fun']
+  for (const first of ['Take-home pay', 'Pension', 'Student loan', 'Rent received', 'Donations']) check(!/Total/.test(shown([first, ...costs])), '134: income is not added to the costs: ' + first, shown([first, ...costs]))
+  for (const names of [['Income', 'Salary', 'Bills', 'Power', 'Expenses', 'Food', 'Fun'], ['Income', 'Salary', '', 'Fixed costs', 'Rent', '', 'Expenses', 'Food', 'Fun'], ['Income', 'Salary', '', 'Expenses', 'Rent', 'Food', '', 'Savings', 'Holiday fund'], ['Income', 'Salary', '', 'Expenses', 'Rent', 'Food', '', 'Summary', 'Money in', 'Money out']]) check(!/=/.test(shown(names, heads.slice(0, 3))), '134: parts that are not certain stay as they are', shown(names, heads.slice(0, 3)))
+  const firm = (...more) => shown(['Revenue', 'Sales', 'Total Revenue', '', 'Expenses', 'Rent', 'Total Expenses', '', ...more], ['Category', 'Budget', 'Actual', 'Variance'], 'make me a small business budget spreadsheet')
+  check(/Net Profit =B4-B8 =C4-C8 =B10-C10$/.test(firm('Net Profit')) && /Remaining Balance =B4-B8 =C4-C8 =B11-C11$/.test(firm('Summary:', 'Remaining Balance')), '134: a balance of the two sums', [firm('Net Profit'), firm('Summary:', 'Remaining Balance')])
+  for (const more of [['Overheads', 'Wages', 'Total Overheads', '', 'Net Profit'], ['Taxes', '', 'Net Profit'], ['Net Profit', 'Profit margin'], ['Savings account balance'], ['Balance from last month', 'New balance']]) check(!/(?:Profit|margin|balance|month) =/i.test(firm(...more)), '134: and none that leaves something out: ' + more.join(), firm(...more))
+  // Headings that only look like an amount, and a rest that is worked out in another way.
+  for (const h of [['Category', 'Budget', 'Spent', '% Left'], ['Category', 'Budget', 'Spent', 'Days Left'], ['Item', 'Budget', 'Actual', 'Paid', 'Remaining'], ['Item', 'Carried over', 'Budget', 'Spent', 'Remaining']]) check(!/=[A-Z]\d+-/.test(shown(costs, h)) && /Total .*=SUM/.test(shown(costs, h)), '134: no plan minus actual under ' + h.join(), shown(costs, h))
+  check(/Total - - =SUM\(D2:D4\)$/.test(shown(costs, ['Item', 'Planned Start', 'Actual Start', 'Budget'])) && /Total - - =SUM\(D2:D4\)$/.test(shown(costs, ['Item', 'May be cut', 'Budget Type', 'Budget'])) && !/=/.test(shown(['Name', 'Month', 'Currency'], ['Setting', 'Value'])), '134: days and words are not added up', shown(costs, ['Item', 'Planned Start', 'Actual Start', 'Budget']))
+  const year = ['Category', 'Jan', 'Feb', 'Total'], blankYear = [sheet('Budget', year, costs.map((n) => [n, '', '', '']))]
+  check(/Total =SUM\(B2:B4\) =SUM\(C2:C4\) -$/.test(shown(costs, year)) && !S.broken(blankYear, '', ask), '134: the model hears of no mistake in a formula that the app wrote', S.broken(blankYear, '', ask))
+  check(/Fun - - =B4-C4 \| {1}- - - - \| - - - - \| Total =SUM\(B2:B6\) =SUM\(C2:C6\) =B7-C7$/.test(shown([...costs, '', ''])), '134: the total stands below the free rows and counts them', shown([...costs, '', '']))
+  check(/Total Einnahmen =.*Total Ausgaben =.*Saldo =/.test(shown(['Einnahmen', 'Gehalt', '', 'Ausgaben', 'Miete', 'Essen'], ['Kategorie', 'Geplant', 'Ist', 'Differenz'])), '134: a German table gets German names')
+  for (const no of ['with no totals', 'and leave out the total row', '. i will add the totals myself', ', just the categories', '. do not add any totals', ', totals are not needed']) check(!/=/.test(shown(costs, heads, ask + ' ' + no)), '134: the person wants none: ' + no, shown(costs, heads, ask + ' ' + no))
+  for (const yes of ['with totals', '. do not forget the totals', 'with totals, not too long', 'for our household']) check(/Total =SUM/.test(shown(costs, heads, ask + ' ' + yes)), '134: still completed: ' + yes, shown(costs, heads, ask + ' ' + yes))
+  check(!/=/.test(shown(costs, ['Chore', 'Budget', 'Actual', 'Left'], 'make me a household chores spreadsheet')), '134: a household is more than its budget')
   // The person fills in numbers, and the finished file calculates.
   const made = await app('pro-workbench.cjs').docAnalytics({ action: 'build_spreadsheet', outputPath: 'mine.xlsx', sheets: [sheet('Budget', heads, b('Income', 'Salary', 'Bonus', 'Total Income', 'Expenses', 'Rent', 'Food', 'Total Expenses', 'Remaining Balance'))] }, dir, undefined, { ask, totals: '', kinds: ['.xlsx'] })
   py('import openpyxl\nw = openpyxl.load_workbook("mine.xlsx"); s = w.active\nfor c, v in {"B3":3000,"C3":3000,"B4":200,"C4":0,"B7":900,"C7":950,"B8":300,"C8":280}.items(): s[c] = v\nw.save("mine.xlsx")')
   await app('sheet-results.cjs').fill(path.join(dir, 'mine.xlsx'), undefined, { limit: 20e6, time: 60000 })
   const got = py('import openpyxl\ns = openpyxl.load_workbook("mine.xlsx", data_only=True).active\nprint([[c.value for c in s[r]][1:] for r in (5, 9, 10)])').trim()
-  check(got === '[[3200, 3000, 200], [1200, 1230, -30], [2000, 1770, 230]]' && /missing and were filled in/.test(made.added || ''), '134: the finished budget calculates', [got, made.added])
+  check(got === '[[3200, 3000, 200], [1200, 1230, -30], [2000, 1770, None]]' && /missing and were filled in/.test(made.added || ''), '134: the finished budget calculates', [got, made.added])
 }
 
 async function files() {
