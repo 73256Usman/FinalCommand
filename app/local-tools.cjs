@@ -391,7 +391,9 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
           errOut.text += `\nThe script did not finish, so its changes to ${named(restored)} were taken back. ${restored.length > 1 ? 'These files are' : 'The file is'} as before the script. Correct the script and run all of it again.`
         if (crashed && changed.length) errOut.text += `\nThese files stay changed: ${named(changed)}. Do not change them a second time.`
         for (const no of past.said) errOut.text += '\n' + no
-        if (exitCode && /no such|not f(?:ou|i)nd|FileNotFound|not exist|no files|invalid argument/i.test(errOut.text)) for (const f of away) errOut.text += `\n${path.basename(f)} is an attached file. It does not lie in the project folder but here: ${f.replaceAll('\\', '/')}`
+        const why = exitCode ? flat(errOut.text) : ''
+        if (/no such|not f(?:ou|i)nd|filenotfound|not exist|no files|invalid argument/.test(why)) for (const f of away)
+          if (why.includes(flat(path.basename(f))) || /no such table/.test(why)) errOut.text += `\n${path.basename(f)} is an attached file. It does not lie in the project folder but here: ${f.replaceAll('\\', '/')}`
         const fileChanges = rows.slice(0, 40).map((r) => r[1])
         if (rows.length > 40) fileChanges.push(`and ${rows.length - 40} more`)
         resolve({
