@@ -431,7 +431,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) { const s = require('./per-group.cjs').missing(grids(file), asked); if (s) out.push(s) }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) { const given = require('./given.cjs'), table = grids(file), s = given.missing(table, asked) || given.person(table, asked); if (s) out.push(s) }
     // "Total cost" stands above a column, and nothing stands under it.
-    if (fresh && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && !BLANK.test(asked)) for (const { rows } of grids(file).slice(0, 8)) {
+    if (fresh && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && !BLANK.test(asked) && !require('./wanted-kind.cjs').blank(asked)) for (const { rows } of grids(file).slice(0, 8)) {
       const top = Math.min(...rows.keys()), body = [...rows.keys()].filter((r) => r > top), bare = body.length > 1 ? [...rows.get(top)].filter(([c, o]) => AMOUNT.test(o.v) && !body.some((r) => rows.get(r).has(c))).map(([, o]) => `"${o.v}"`) : []
       if (bare.length && !out.some((s) => /empty column/.test(s))) out.push(`has nothing under ${few(bare, 4)}. Fill ${bare.length > 1 ? 'these columns' : 'this column'} from the request, or check whether the numbers stand under the wrong heading`)
     }
