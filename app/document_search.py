@@ -133,18 +133,31 @@ def word(path):
         return [["text", "\n".join(r for r in rows if r.strip())]]
 
 
+def deck(names, read):
+    """The slides as they are shown. A slide that is moved keeps its file, and one that was taken out can still lie there."""
+    files = sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)), key=lambda n: int(re.findall(r"\d+", n)[0]))
+    try:
+        links = [dict(re.findall(r'\b(Id|Target)="([^"]+)"', r)) for r in re.findall(r"<Relationship\b[^>]*>", read("ppt/_rels/presentation.xml.rels").decode())]
+        at = {r["Id"]: "ppt/slides/" + r["Target"].rsplit("/", 1)[-1] for r in links}
+        shown = [at.get(i) for i in re.findall(r'<p:sldId\b[^>]*\br:id="([^"]+)"', read("ppt/presentation.xml").decode())]
+    except KeyError:
+        shown = []
+    return [n for n in shown if n in files] or files
+
+
 def slides(path):
     with zipfile.ZipFile(path) as z:
-        names = sorted((int(m[1]), n) for n in z.namelist() if (m := re.fullmatch(r"ppt/slides/slide(\d+)\.xml", n)))
+        names = deck(z.namelist(), z.read)
 
         def said(n):
-            return "\n".join(plain(p) for p in re.split(r"</a:p>", z.read(n).decode("utf-8", "replace")) if plain(p).strip())
+            text = re.sub(r"<a:tableStyleId>[^<]*", "", z.read(n).decode("utf-8", "replace"))
+            return "\n".join(plain(p) for p in re.split(r"</a:p>", text) if plain(p).strip())
 
         out = []
-        for i, n in names:
+        for i, n in enumerate(names, 1):
             body = said(n)
             try:
-                notes = re.search(r'Target="\.\./(notesSlides/[^"]+)"', z.read(f"ppt/slides/_rels/slide{i}.xml.rels").decode())
+                notes = re.search(r'Target="\.\./(notesSlides/[^"]+)"', z.read(n.replace("slides/", "slides/_rels/") + ".rels").decode())
                 spoken = said("ppt/" + notes[1]) if notes else ""
             except KeyError:
                 spoken = ""
@@ -205,7 +218,7 @@ def sheets(path):
 
 def text(path, cache, seconds=0):
     info = os.stat(path)
-    key = hashlib.sha256(f"6|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
+    key = hashlib.sha256(f"7|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
     kept = os.path.join(cache, key + ".json")
     ext = os.path.splitext(path)[1].lower()
     if ext in more.FRESH:

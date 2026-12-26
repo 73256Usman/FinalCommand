@@ -367,8 +367,7 @@ def edit_words(pack, was, now, slides):
         if new is None or new == lines:
             continue
         if slides:
-            names = sorted((int(m[1]), n) for n in pack.names if (m := re.fullmatch(r"ppt/slides/slide(\d+)\.xml", n)))
-            roots = [pack.tree(n) for i, n in names if f"slide {i}" == part]
+            roots = [pack.tree(n) for i, n in enumerate(reader.deck(pack.names, pack.raw), 1) if f"slide {i}" == part]
         else:
             roots = [pack.tree(n) for n in pack.names if re.fullmatch(r"word/(?:document|header\d*|footer\d*)\.xml", n)]
         beside = [None] * len(lines)

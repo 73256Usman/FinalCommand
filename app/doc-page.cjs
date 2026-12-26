@@ -1,6 +1,6 @@
 'use strict'
 // Excel, Word and other documents as a page, so that "open it in the browser" works for every file and not only for pages.
-const { execFile } = require('node:child_process')
+const { execFile, execFileSync } = require('node:child_process')
 const fs = require('node:fs'), path = require('node:path')
 const root = path.resolve(__dirname, '..')
 const SHOWS = /\.(?:xls[xm]?|csv|tsv|doc[xm]|od[tsp]|rtf|epub|ppt[xm]|eml)$/i
@@ -20,4 +20,16 @@ function html(file) {
   page.catch(() => { if (kept.get(key)?.page === page) kept.delete(key) })
   return page
 }
-module.exports = { shows, html, MARK }
+// The name of the program that opens such a file on this PC, for the three that everybody knows. '' for any other.
+const programs = new Map()
+function program(file) {
+  const ext = path.extname(file).toLowerCase()
+  if (!programs.has(ext)) {
+    const ask = (...key) => { try { return execFileSync('reg', ['query', ...key], { windowsHide: true, timeout: 3000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' } }
+    // What the person chose comes before what was installed.
+    const said = ask(`HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\${ext}\\UserChoice`, '/v', 'ProgId') || ask('HKCR\\' + ext, '/ve')
+    programs.set(ext, /\b(Excel|Word|PowerPoint)\./.exec(said)?.[1] || '')
+  }
+  return programs.get(ext)
+}
+module.exports = { shows, html, program, MARK }

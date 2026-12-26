@@ -10,6 +10,8 @@ const CODE = /\.(?:js|mjs|cjs|ts|mts|py|env|sql)$/i, SHOWN = /\.(?:html?|css|js|
 const FRONT = /(?:^|[\\/])(?:public|static|assets|client|www|frontend|css|images?|tests?)[\\/]|\.test\.\w+$|(?:^|[\\/])test_/i
 // Pages that many servers read only once, at their start.
 const KEPT = /(?:^|[\\/])(?:templates|views)[\\/].*\.(?:html?|jinja2?|ejs|hbs)$/i
+// What is no page of a site: documents and pictures, which a tab shows on their own.
+const paper = (f) => /\.(?:pdf|png|jpe?g|gif|webp|svg|txt|md)$/i.test(f) || require('./doc-page.cjs').shows(f)
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const clean = (s) => String(s).replace(/\x1b\[[\d;?]*[A-Za-z]/g, '').replace(/\r/g, '')
 
@@ -121,7 +123,7 @@ const KEEPER = String.raw`const { spawn, spawnSync } = require('node:child_proce
 c.on('exit', (code) => process.exit(code ?? 1))
 process.stdin.on('error', () => {}).on('close', () => { spawnSync((process.env.SystemRoot || 'C:\\Windows') + '\\System32\\taskkill.exe', ['/PID', String(c.pid), '/T', '/F'], { windowsHide: true }); process.exit(1) }).resume()`
 class Apps {
-  // changed(app): a page of it has to be loaded again. taken(): addresses that belong to FinalCommand.
+  // changed(app, shows): the pages for which shows(address) is true have to be loaded again. taken(): addresses that belong to FinalCommand.
   // kept(): the file that knows which folder had which port. handed(port): the browser forgets what it holds for that port.
   constructor({ changed = () => {}, taken = () => [], first = 4310, kept = () => '', handed = async () => {} } = {}) {
     Object.assign(this, { changed, taken, first, kept, handed })
@@ -163,6 +165,12 @@ class Apps {
   async room() { const plain = (a) => a.key.endsWith('|page'); if (this.all.size >= 6) await this.stop([...this.all.values()].sort((a, b) => plain(b) - plain(a) || a.since - b.since)[0]) }
   // The app whose page this address belongs to.
   at(url) { try { const u = new URL(url); return [...this.all.values()].find((a) => a.port === Number(u.port) && /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)) } catch {} }
+  // The document that stands at this address. '' for a page of a site and for everything else.
+  paper(url) {
+    const a = this.at(url)
+    if (!a?.server) return ''
+    try { const f = path.join(a.how.site, decodeURIComponent(new URL(url).pathname)); return f.startsWith(path.join(a.how.site, path.sep)) && paper(f) && fs.existsSync(f) ? f : '' } catch { return '' }
+  }
   tail(a, n = 25) { return a.log.slice(-n).join('\n') }
   // What the program itself said since the last look: all of it, or only what sounds like a fault.
   heard(a, all) {
@@ -253,11 +261,11 @@ class Apps {
   watch(a) {
     try {
       a.eye = fs.watch(a.folder, { recursive: true }, (_, f) => {
-        const paper = !a.child && f && !/(?:^|[\\/])~\$/.test(f) && (/\.pdf$/i.test(f) || require('./doc-page.cjs').shows(f))
-        if (!f || QUIET.test(f) || !(paper || CODE.test(f) || SHOWN.test(f))) return
+        if (!f || QUIET.test(f) || !((!a.child && !/(?:^|[\\/])~\$/.test(f) && paper(f)) || CODE.test(f) || SHOWN.test(f))) return
         // A program writes its own data as JSON. Only a page needs that.
         const again = !!a.child && ((CODE.test(f) && !FRONT.test(f)) || KEPT.test(f))
         if (a.child && /\.json$/i.test(f)) return
+        ;(a.touched ||= new Set()).add(path.join(a.folder, f).toLowerCase())
         a.again ||= again
         clearTimeout(a.timer)
         a.busy ||= new Promise((r) => (a.free = r))
@@ -267,12 +275,13 @@ class Apps {
     } catch {}
   }
   async fresh(a) {
-    const again = a.again
-    a.again = false
+    const again = a.again, touched = a.touched
+    a.again = false; a.touched = null
     try {
       if (again && this.all.get(a.key) === a) { this.kill(a); a.wanted = a.port; a.problem = ''; await wait(150); await this.run(a) }
     } catch (e) { a.problem = e.message } finally { a.busy = null; a.free?.() }
-    if (this.all.get(a.key) === a) this.changed(a)
+    // An open document stays as it is while the files beside it change.
+    if (this.all.get(a.key) === a) this.changed(a, (url) => this.at(url) === a && (!this.paper(url) || touched.has(this.paper(url).toLowerCase())))
   }
   // Wait until a change of a moment ago is running.
   async settled(url) {

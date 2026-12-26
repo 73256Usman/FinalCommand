@@ -6,7 +6,7 @@
   const I = {
     globe: draw('M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M3.5 9h17m-17 6h17M12 3q-4 4-4 9t4 9q4-4 4-9t-4-9'),
     back: draw('M15 5l-7 7 7 7'), forward: draw('M9 5l7 7-7 7'), reload: draw('M20 11a8 8 0 1 0-1 5m1-11v6h-6'), stop: draw('M6 6l12 12M18 6L6 18'),
-    plus: draw('M12 5v14M5 12h14'), close: draw('M7 7l10 10M17 7L7 17'), hide: draw('M4 4h16v16H4zM15 4v16M8 9l3 3-3 3'), out: draw('M14 4h6v6m0-6l-9 9M10 5H4v15h15v-6'),
+    plus: draw('M12 5v14M5 12h14'), close: draw('M7 7l10 10M17 7L7 17'), hide: draw('M4 4h16v16H4zM15 4v16M8 9l3 3-3 3'), out: draw('M14 4h6v6m0-6l-9 9M10 5H4v15h15v-6'), save: draw('M12 4v11m-4-4l4 4 4-4M5 20h14'),
   }
   const side = document.createElement('aside')
   side.id = 'side'
@@ -14,7 +14,7 @@
   side.inert = true
   side.innerHTML = `<div class="sd-grip" title="Drag to resize"></div>
     <div class="sd-tabs"><div class="sd-list" role="tablist"></div><button class="sd-new" title="New tab">${I.plus}</button><span class="grow"></span><button class="sd-hide" title="Hide the browser">${I.hide}</button></div>
-    <div class="sd-bar"><button data-do="back" title="Back">${I.back}</button><button data-do="forward" title="Forward">${I.forward}</button><button data-do="reload" title="Reload">${I.reload}</button><form><input aria-label="Address" placeholder="Search or type an address" spellcheck="false" autocomplete="off" /></form><button data-do="outside" title="Open in your own browser">${I.out}</button><i class="sd-line"></i></div>
+    <div class="sd-bar"><button data-do="back" title="Back">${I.back}</button><button data-do="forward" title="Forward">${I.forward}</button><button data-do="reload" title="Reload">${I.reload}</button><form><input aria-label="Address" placeholder="Search or type an address" spellcheck="false" autocomplete="off" /></form><button data-do="save" title="Save a copy in Downloads" hidden>${I.save}</button><button data-do="outside"></button><i class="sd-line"></i></div>
     <div class="sd-code" hidden></div>
     <div class="sd-empty"><h2>Where to?</h2><p>Type an address or a search above. FinalCommand works in these same tabs, and you can take over at any time.</p></div>
     <div class="sd-files" aria-live="polite"></div>`
@@ -87,7 +87,12 @@
     if (document.activeElement !== input) input.value = nice(t?.url)
     at('[data-do=back]').disabled = !t?.back
     at('[data-do=forward]').disabled = !t?.forward
-    at('[data-do=outside]').disabled = !t?.url
+    // A document of this PC opens in its own program, and a web page in the browser of the person.
+    const out = at('[data-do=outside]'), where = !s.paper ? '' : s.paper.app ? 'Open in ' + s.paper.app : 'Open'
+    out.disabled = !t?.url
+    out.title = !s.paper ? 'Open in your own browser' : s.paper.app ? where : 'Open in its own program'
+    if (out.lastText !== where) out.innerHTML = ((out.lastText = where) ? `<span>${where}</span>` : '') + I.out
+    at('[data-do=save]').hidden = !s.paper
     const r = at('[data-do=reload]')
     r.disabled = !t?.url
     if (r.classList.contains('busy') !== !!t?.loading) { r.classList.toggle('busy', !!t?.loading); r.innerHTML = t?.loading ? I.stop : I.reload; r.title = t?.loading ? 'Stop' : 'Reload' }

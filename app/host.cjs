@@ -725,11 +725,13 @@ if (!app.requestSingleInstanceLock()) {
         relayout: size,
         outside: (url) => shell.openExternal(url),
         serve: (file, folder, rest) => apps.page(file, folder, rest),
+        paper: (url) => apps.paper(url),
+        start: (file) => shell.openPath(file),
       })
       // What the person has built stays live beside the chat. A changed file is on the page at once.
       apps = new (require('./live-app.cjs').Apps)({
         taken: () => [origin, bridge?.port && 'http://127.0.0.1:' + bridge.port].filter(Boolean).map((u) => Number(new URL(u).port)),
-        changed: (a) => { for (const t of side.browser.tabs) if (apps.at(t.url) === a) t.view.webContents.reload() },
+        changed: (_a, shows) => { for (const t of side.browser.tabs) if (shows(t.url)) t.view.webContents.reload() },
         // One list for each computer, as the browser keeps its things for each computer.
         kept: () => (bridge.device.temporary ? '' : path.join(data, 'ports-' + bridge.device.id + '.json')),
         handed: (port, first) => side.browser.forget(session.fromPartition('persist:browser-' + bridge.device.id), port, first),

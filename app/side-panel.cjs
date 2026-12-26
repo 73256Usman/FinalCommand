@@ -1,10 +1,13 @@
 'use strict'
 // Where the browser stands in the window, and what the panel around it shows.
+const fs = require('node:fs'), path = require('node:path')
 const { Browser } = require('./browser.cjs')
 const TOP = 46, HEAD = 80, CODE = 44, FILE = 36, IN = 240, OUT = 160, EDGE = 6
 class Side {
-  constructor({ win, View, partition, own, downloads, askDownload, options, save, relayout, outside, serve }) {
-    Object.assign(this, { win, options, save, relayout, outside })
+  // paper(address): the document of this PC that stands there, or ''. start(file): opens it in its own program and says what went wrong.
+  constructor({ win, View, partition, own, downloads, askDownload, options, save, relayout, outside, serve, paper = () => '', start }) {
+    Object.assign(this, { win, options, save, relayout, outside, paper, start })
+    this.copies = []
     this.open = false
     this.ready = false
     this.code = null
@@ -19,7 +22,7 @@ class Side {
   }
   fresh() {
     const now = Date.now()
-    return this.browser.files.filter((f) => f.state === 'running' || now - (f.ended ||= now) < 6000).slice(-3)
+    return [...this.browser.files, ...this.copies].filter((f) => f.state === 'running' || now - (f.ended ||= now) < 6000).slice(-3)
   }
   layout(width, height, hidden) {
     const room = this.room(width), now = this.browser.current
@@ -37,8 +40,8 @@ class Side {
   state() {
     const [width] = this.win.getContentSize(), s = this.browser.state(), room = this.open ? this.room(width) : this.last || Math.round(width * 0.46)
     this.last = room
-    const fresh = this.fresh()
-    return { ...s, open: this.open, width: room, alone: room >= width, code: this.code, working: !!this.browser.working, files: fresh.map(({ name, state, part }) => ({ name, state, part, fresh: true })) }
+    const fresh = this.fresh(), file = this.open && this.paper(this.browser.current?.url)
+    return { ...s, paper: file ? { app: require('./doc-page.cjs').program(file) } : null, open: this.open, width: room, alone: room >= width, code: this.code, working: !!this.browser.working, files: fresh.map(({ name, state, part }) => ({ name, state, part, fresh: true })) }
   }
   // Many small changes in a row become one message.
   tell() {
@@ -82,7 +85,12 @@ class Side {
     else if (op === 'select') b.select(value)
     else if (op === 'close') { b.close(value); if (!b.tabs.length) await this.hide() }
     else if (op === 'go') { await this.show(); await b.go(String(value).slice(0, 4000)) }
-    else if (op === 'press' && value === 'outside') { const u = b.current?.url; if (/^https?:/i.test(u || '')) await this.outside(u) }
+    else if (op === 'press' && (value === 'outside' || value === 'save')) {
+      const u = b.current?.url || '', file = this.paper(u)
+      if (value === 'save') { if (file) await this.copy(file) }
+      else if (file) { const no = await this.start(file); if (no) throw Error(`${path.basename(file)} did not open: ${no}`) }
+      else if (/^https?:/i.test(u)) await this.outside(u)
+    }
     else if (op === 'press') b.press(value)
     else if (op === 'drag') { this.dragging = !!value; if (!value) this.save() }
     else if (op === 'width') this.options.sideWidth = Math.min(Math.max(Math.round(+value) || 0, 400), 3000)
@@ -90,6 +98,12 @@ class Side {
     this.tell()
     this.relayout()
     return true
+  }
+  // The document that is shown, once more in Downloads. Windows copies its own note about where a file came from along with it.
+  async copy(file) {
+    const to = this.browser.spot(path.basename(file)), name = path.basename(to)
+    await fs.promises.copyFile(file, to, fs.constants.COPYFILE_EXCL).catch((e) => { throw Error(`${name} was not saved in Downloads: ${e.code}`) })
+    this.copies.push({ name, state: 'done', part: 1 })
   }
   // A sign-in with a short code. The code is FinalCommand's own, so it can be filled in for the person.
   // The password and the last "Authorize" stay with them.

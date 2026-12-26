@@ -234,12 +234,16 @@ class Browser {
       files: this.files.slice(-6).map(({ name, state, part }) => ({ name, state, part })),
     }
   }
+  // A name in the Downloads folder that no file has yet.
+  spot(file) {
+    const { name, ext } = path.parse(file), dir = this.downloads()
+    let to = path.join(dir, file)
+    for (let i = 1; fs.existsSync(to) || this.files.some((f) => f.to === to && f.state === 'running'); i++) to = path.join(dir, `${name} (${i})${ext}`)
+    return to
+  }
   // Downloads go to the person's Downloads folder, never over an existing file, and are never opened.
   save(item, wc) {
-    const clean = item.getFilename().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'download'
-    const { name, ext } = path.parse(clean), dir = this.downloads()
-    let to = path.join(dir, clean)
-    for (let i = 1; fs.existsSync(to) || this.files.some((f) => f.to === to && f.state === 'running'); i++) to = path.join(dir, `${name} (${i})${ext}`)
+    const to = this.spot(item.getFilename().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'download')
     const f = { name: path.basename(to), to, from: item.getURL(), state: 'running', part: 0 }
     this.files.push(f)
     item.setSavePath(to)

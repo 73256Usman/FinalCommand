@@ -48,6 +48,8 @@ const PAGES = {
     const waiting = () => { const [r] = CSS.highlights.get('fc-later') || []; if (!r) return 0; const x = new Range(); x.setStart(r.startContainer, r.startOffset); x.setEnd(r.endContainer, r.endOffset); return x.toString().length }
     const typed = async () => { const left = []; for (const end = Date.now() + 4000; Date.now() < end; ) { left.push(waiting()); if (!left.at(-1)) break; await new Promise(requestAnimationFrame) } return [...new Set(left)] }
   </script>`,
+  // The bar above the pages, with stand-ins for what the window gives it.
+  '/bar': `<title>Bar</title><button id=browserBtn></button><script>const sent=[],api={browser:async(...x)=>{sent.push(x.join(' '))},onBrowser:(f)=>{api.paint=f}},esc=String,err=String,toast=String</script><script>${fs.readFileSync(path.join(CODE, 'side.js'), 'utf8')}</script>`,
   // The message box at the lower edge of a page that scrolls, with the names of the chat page.
   '/light': `<title>Light</title><style>body{margin:0}#sc{height:400px;overflow:auto}.wSkVaW_composerSeat{position:sticky;bottom:0;padding:0 16px 4px}.uV2eYG_card{height:100px}</style>
     <div id=root class=wSkVaW_root data-phase=active><div id=sc><div style="height:900px">Text</div><div class=wSkVaW_composerSeat><div class=uV2eYG_card>Box</div></div></div></div><script>
@@ -702,6 +704,51 @@ app.whenReady().then(async () => {
       const name = await wc.executeJavaScript('navigator.userAgent'); assert.match(name, /Chrome\//); assert.doesNotMatch(name, /Electron|FinalCommand/i)
       fresh.close(t.id)
     }
+  })
+  await check('A document in the panel can be copied and opened in its own program, and a web page as before', async () => {
+    await go('/bar')
+    const js = (x) => b.current.view.webContents.executeJavaScript(x)
+    const bar = (paper) => js(`api.paint({open:true,width:600,active:1,files:[],tabs:[{id:1,url:'http://localhost:1/a.xlsx',title:'a'}],paper:${JSON.stringify(paper)}});[...document.querySelectorAll('.sd-bar button')].slice(3).filter((x)=>!x.hidden).map((x)=>x.title+'|'+x.innerText.trim())`)
+    assert.deepEqual(await bar({ app: 'Excel' }), ['Save a copy in Downloads|', 'Open in Excel|Open in Excel']); assert.deepEqual(await bar({ app: '' }), ['Save a copy in Downloads|', 'Open in its own program|Open'])
+    assert.equal(await js(`for(const k of ['save','outside'])document.querySelector('[data-do='+k+']').click();sent.join()`), 'press save,press outside')
+    assert.deepEqual(await bar(null), ['Open in your own browser|'])
+  })
+  await check('A table is searched and sorted, and stays that way when it is loaded again', async () => {
+    const { Apps } = require(path.join(CODE, 'live-app.cjs')), apps = new Apps({ first: 38000 + ((process.pid >> 2) % 60) * 150 })
+    b.serve = (f, d, r) => apps.page(f, d, r)
+    try {
+      fs.writeFileSync(path.join(project, 'units.csv'), 'Units of the hall,,\nName,Cost,Since\nUnit 10,"$1,200.50",2026-03-02\nUnit 2,(30),2026-01-05\nunit 4,,2026-02-01\nUnit 1,"2,50",2025-12-24\nTotal,"$1,173.00",\n')
+      require('node:child_process').execFileSync(path.join(CODE, '..', 'runtime', 'python', 'python.exe'), ['-I', '-c', "import openpyxl; w=openpyxl.Workbook(); s=w.active; [s.append(r) for r in (['Name','Cost'],['Oak',3],['Elm',2],['Fir',1])]; s.merge_cells('A2:A3'); t=w.create_sheet('Second'); [t.append(r) for r in (['Town','Year'],['Ulm',2024],['Bonn',2023])]; u=w.create_sheet('Bare'); [u.append(r) for r in (['Rent',900,'3/1/2026','5 kg'],['Total Energies',300,'12/15/2025','300 g'],['Bus',45,'3/20/2026','2 kg'])]; w.save('joined.xlsx')"], { cwd: project, windowsHide: true })
+      await act({ action: 'open', url: 'units.csv' })
+      const js = (x) => b.current.view.webContents.executeJavaScript(x)
+      const rows = () => js(`[...document.querySelectorAll('.sheet:not([hidden]) tbody tr')].filter((r)=>r.style.visibility!=='collapse').map((r)=>r.cells[1].textContent).join()`)
+      const by = (name) => js(`{const s=document.querySelector('.find select');s.value=[...s.options].find((o)=>o.text===${JSON.stringify(name)}).value;s.onchange()}`), find = (word) => js(`{const f=document.querySelector('.find input');f.value=${JSON.stringify(word)};f.oninput();document.querySelector('.find [role=status]').textContent}`)
+      const top = 'Units of the hall,Name,', first = await rows()
+      // Numbers in their many ways of writing, an empty field always last, and the total stays under the table.
+      for (const [name, order] of [['Cost ↓', 'Unit 10,Unit 1,Unit 2,unit 4'], ['Cost ↑', 'Unit 2,Unit 1,Unit 10,unit 4'], ['Name ↑', 'Unit 1,Unit 2,unit 4,Unit 10'], ['Since ↓', 'Unit 10,unit 4,Unit 2,Unit 1']]) { await by(name); assert.equal(await rows(), top + order + ',Total', name) }
+      assert.equal(await find(' UNIT 1'), '2 of 5 rows'); assert.equal(await rows(), top + 'Unit 10,Unit 1')
+      const wc = b.current.view.webContents, again = new Promise((r) => wc.once('did-finish-load', r)); wc.reload(); await again
+      assert.equal(await rows(), top + 'Unit 10,Unit 1'); assert.equal(await find(''), ''); await by('Original order'); assert.equal(await rows(), first)
+      // Joined cells cannot be taken apart, so that sheet is only searched. The next one is sorted as usual.
+      await act({ action: 'open', url: 'joined.xlsx' }); assert.equal(await js(`document.querySelector('.find select').hidden`), true); assert.equal(await find('fir'), '1 of 3 rows'); await find('')
+      await js(`document.querySelectorAll('nav button')[1].click()`); await by('Year ↑'); assert.equal(await rows(), 'Town,Bonn,Ulm')
+      // A sheet without names over its columns, dates as text, a name that only begins like a total, and two units in one column.
+      await js(`document.querySelectorAll('nav button')[2].click()`); await by('B ↑'); assert.equal(await rows(), 'Bus,Total Energies,Rent'); await by('C ↑'); assert.equal(await rows(), 'Total Energies,Rent,Bus')
+      assert.doesNotMatch(await js(`document.querySelector('.find select').textContent`), /D ↑/, 'Nobody could trust an order of kg and g')
+    } finally { apps.close(); for (const f of ['units.csv', 'joined.xlsx']) fs.rmSync(path.join(project, f), { force: true }) }
+  })
+  await check('A deck is shown slide by slide, with buttons and arrow keys', async () => {
+    const { Apps } = require(path.join(CODE, 'live-app.cjs')), apps = new Apps({ first: 38000 + ((process.pid >> 2) % 60) * 150 })
+    b.serve = (f, d, r) => apps.page(f, d, r)
+    try {
+      require('node:child_process').execFileSync(path.join(CODE, '..', 'runtime', 'python', 'python.exe'), ['-I', '-c', "from pptx import Presentation\nfrom pptx.util import Inches\np=Presentation(); p.slide_width=Inches(13.333); p.slide_height=Inches(7.5)\nfor t in ('Mars','Water','Ice'): p.slides.add_slide(p.slide_layouts[5]).shapes.title.text=t\np.save('mars.pptx')"], { cwd: project, windowsHide: true })
+      const said = (await act({ action: 'open', url: 'mars.pptx' })).replaceAll('\n', ' / '); assert.match(said, /Mars.*Water.*Ice/, said); assert.doesNotMatch(said, /not shown here/, said)
+      const js = (x) => b.current.view.webContents.executeJavaScript(x), at = () => js(`dispatchEvent(new Event('scroll'));document.querySelector('.step span').textContent`)
+      assert.equal(await js(`[...document.querySelectorAll('.leaf img')].filter((i)=>i.naturalWidth>600&&Math.abs(i.offsetWidth/i.offsetHeight-16/9)<0.02).length`), 3)
+      // A window that is never drawn does not report its own scrolling.
+      const press = (n) => js(`document.querySelectorAll('.step button')[${n}].click()`), key = (k) => js(`dispatchEvent(new KeyboardEvent('keydown',{key:'${k}'}))`)
+      assert.equal(await at(), '1 / 3'); await press(1); assert.equal(await at(), '2 / 3'); await key('ArrowRight'); assert.equal(await at(), '3 / 3'); await key('ArrowLeft'); assert.equal(await at(), '2 / 3'); await press(0); assert.equal(await at(), '1 / 3')
+    } finally { apps.close(); fs.rmSync(path.join(project, 'mars.pptx'), { force: true }) }
   })
   await check('The view of the chat reaches nothing but the chat itself', async () => {
     // The very lines of host.cjs, on a page with everything that an answer or a previewed file can name.
