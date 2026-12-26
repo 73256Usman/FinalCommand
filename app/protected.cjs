@@ -201,15 +201,15 @@ function load(session) {
   try { return JSON.parse(fs.readFileSync(where(home, session), 'utf8')) } catch { return [] }
 }
 // The app keeps uploaded files in a folder of its own. A result that is written beside them is found by nobody.
-// The same goes for the folder of the app itself, and an update can empty that one. Projects lie in workspace, and programs need the
-// folders that provider.cjs makes for them. `folder` is the project: who has opened a folder of the app as one works in it. An app that
-// lies at the top of a drive has no folder of its own.
+// The same goes for the folder of the app itself, and an update can empty that one. Projects lie in workspace. Programs need the folders
+// that provider.cjs makes for them, and skills have one, too. `folder` is the project: who has opened a folder of the app as one works in
+// it. An app that lies at the top of a drive has no folder of its own.
 const NEEDED = ['temp', 'cache', 'home', 'local', 'roaming', 'config', 'skills']
 function all(session, folder) {
   const home = process.env.DSH_HOME, top = path.resolve(__dirname, '..')
   return [...load(session), ...(home ? [
     { path: path.join(home, 'attachments'), own: 'This folder belongs to the app. It holds the uploaded files, and nobody finds a result in it. Nothing was changed there. Save results in the project folder, by their name alone. An uploaded file is read from here or copied, never moved or changed.' },
-    { path: top, but: [path.join(top, 'workspace'), ...NEEDED.map((d) => path.join(home, d)), ...(folder && inside(folder, top) ? [folder] : [])], own: 'This is the folder of the app itself. Nobody finds a result in it, and the next update can remove it. Nothing was changed there. Save results in the project folder, by their name alone, for example "result.csv". Files of the app can be read or copied.' },
+    { path: top, but: [path.join(top, 'workspace'), ...NEEDED.map((d) => path.join(home, d)), ...(folder && inside(folder, top) ? [folder] : [])], own: 'This is the folder of the app itself. Nobody finds a result in it, and the next update can remove it. Nothing was changed there. Save results in the project folder, by their name alone. Files of the app can be read or copied.' },
   ] : []).filter((r) => path.dirname(r.path) !== r.path)]
 }
 const why = (r) => r.own ? r.own : r.kind ? `${r.name} must stay as it is, and so must its copies. The person said: "${r.said}" Nothing in it was changed. Change the other files so that they fit to it.` : `${r.name} must stay as it is. The person said: "${r.said}" Nothing in it was changed. Copy what you need to the folder for the results first and change the copy there. If the person wants it changed after all, they can write "change ${r.name.replace(/^The /, 'the ')}".`
