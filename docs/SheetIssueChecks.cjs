@@ -431,7 +431,7 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   // A new workbook under the name of an older one: the person keeps both, and no hint leads back to where the model came from.
   const fresh = (name, sheets) => `import openpyxl\nw = openpyxl.Workbook(); w.remove(w.active)\nfor n, rows in ${JSON.stringify(sheets)}:\n    s = w.create_sheet(n)\n    for r in rows: s.append(r)\nw.save("${name}")`
   const theirs = [['Budget', [['Category', 'Amount'], ['Rent', 900], ['Food', 300], ['Total', '=SUM(B2:B3)']]]], anew2 = [['Transactions', [['Date', 'Text', 'Paid'], ['2026-11-02', 'Shop', -40], ['2026-11-03', 'Salary', 2500]]], ['Monthly Summary', [['Month', 'Sum'], ['2026-11', '=SUM(Transactions!C2:C3)']]]]
-  const names = (f) => py(`import openpyxl\nprint(openpyxl.load_workbook("${f}").sheetnames)`).trim(), wish = app('wish.cjs')
+  const names = (f) => `['${app('defects.cjs').book(path.join(dir, f)).sheets.join("', '")}']`, wish = app('wish.cjs')
   fs.mkdirSync(path.join(dir, 'home budget'), { recursive: true })
   for (const f of ['monthly.xlsx', 'home budget/monthly.xlsx']) {
     await run(fresh(f, theirs))
@@ -470,7 +470,7 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   const redoOver = async (f, ask, code) => { wish.save(home, 'c1', ask); await new Promise((r) => setTimeout(r, 30)); const at = Date.now(), said = await change(code), file = path.join(dir, f); return { said, end: defects(file, { twin: twin(file, '', dir, at), asked: ask }).join('; ') } }
   const same = await redo('month.xlsx', 'clean this bank export into a real monthly budget spreadsheet with totals: bank_export.csv', from)
   // The app itself keeps the file of the person. Told so, the model wrote over it fifteen times.
-  const cells = (f) => py(`import openpyxl\nprint([[c.value for c in r] for r in openpyxl.load_workbook("${f}").worksheets[0]])`).trim()
+  const cells = (f) => JSON.stringify([...app('defects.cjs').grids(path.join(dir, f))[0].rows.values()].map((r) => [...r.values()].map((c) => (c.f ? '=' + c.x : c.v))))
   const theirOwn = cells('month.xlsx'), itsNew = cells('month_2.xlsx')
   check(/created month_2\.xlsx/.test(same.said) && /kept month\.xlsx as it was, because it was there before the request\. The new workbook is month_2\.xlsx/.test(same.said) && /Groceries/.test(theirOwn) && /Housing/.test(itsNew) && !/taken the place|original has|lost the sheet/.test(same.end()), '148: another workbook with the same sheet name', [same.said, theirOwn, itsNew, same.end()])
   const once = await change(fresh('month.xlsx', from.map(([n, rows]) => [n, rows.map((r) => (r[0] === 'Food' ? ['Food', 1, -281] : r))])))
@@ -501,7 +501,7 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   const euros = await redoOver('euros.xlsx', 'put my budget into German and into euros', 'import openpyxl\nw = openpyxl.load_workbook("euros.xlsx")\nfor row in w.active.iter_rows():\n    for c in row:\n        c.value = round(c.value * 0.92, 2) if isinstance(c.value, (int, float)) else c.value if c.value[0] == "=" else c.value[::-1]\nw.save("euros.xlsx")')
   check(/If the request wants it changed like that, go on/.test(euros.said) && !/another workbook|OVERWRITTEN|LOST/.test(euros.said) && !euros.end, '148: and where hardly anything is left, the model is only asked whether that is the wish', euros)
   // No hint may cost another file: "_old" is taken, one of the same name lies above the folder, and a name has an apostrophe.
-  await run(fresh('trip.xlsx', full)); await run(fresh('trip_old.xlsx', plain)); await run(fresh('home budget/costs.xlsx', full)); await run(fresh("Anna's costs.xlsx", full))
+  py([fresh('trip.xlsx', full), fresh('trip_old.xlsx', plain), fresh('home budget/costs.xlsx', full), fresh("Anna's costs.xlsx", full), fresh('moved.xlsx', full), fresh('second.xlsx', full), fresh('fill.xlsx', [['Budget', [['Category', 'Amount', 'Notes'], ['Rent'], ['Food'], ['Fun']]]])].join('\n'))
   const trip = await redoOver('trip.xlsx', 'make trip.xlsx from the bank export', fresh('trip.xlsx', from))
   check(/trip_old_2\.xlsx/.test(trip.said) && /trip_old_2\.xlsx/.test(trip.end), '148: the "_old" of the person is not written over, and the check still speaks', trip)
   const below = await redoOver('home budget/costs.xlsx', 'make me a budget', fresh('home budget/tmp.xlsx', from) + '\nimport os\nos.replace("home budget/tmp.xlsx", "home budget/costs.xlsx")'), above = names('costs.xlsx')
@@ -511,15 +511,13 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   const anna = await redoOver("Anna's costs.xlsx", 'make me a budget of the costs', fresh("Anna's costs.xlsx", from))
   check(/kept Anna's costs\.xlsx as it was/.test(anna.said) && names("Anna's costs_2.xlsx") === "['Budget']", '148: a name with an apostrophe', anna.said)
   // Another file that is moved over the workbook of the person has a new date, and a second draft is no workbook of the person.
-  await run(fresh('moved.xlsx', full))
   const moved = await redoOver('moved.xlsx', 'make me one more budget', fresh('next.xlsx', from) + '\nimport os\nos.replace("next.xlsx", "moved.xlsx")')
   check(/Keep both/.test(moved.end), '148: a workbook that another file was moved over', moved)
-  await run(fresh('second.xlsx', full)); await redoOver('second.xlsx', 'make me a second budget', fresh('second.xlsx', anew2))
+  await redoOver('second.xlsx', 'make me a second budget', fresh('second.xlsx', anew2))
   const second = await change(fresh('second.xlsx', [anew2[0], ['Monthly Summary', [['Month', 'Sum'], ['2026-11', 2460]]]]))
   check(/kept second\.xlsx as it was/.test(second) && names('second.xlsx') === "['Budget']" && names('second_2.xlsx') === "['Transactions', 'Monthly Summary']", '148: a second draft leaves the workbook of the person alone, too', second)
   check(names('second.xlsx') === "['Budget']" && names('second_2.xlsx') === "['Transactions', 'Monthly Summary']", '148: so the person has both', [names('second.xlsx'), names('second_2.xlsx')])
   // 148: a budget to fill in has empty columns. Amounts that the request gave have to stand there.
-  await run(fresh('fill.xlsx', [['Budget', [['Category', 'Amount', 'Notes'], ['Rent'], ['Food'], ['Fun']]]]))
   const bare = (asked) => defects(path.join(dir, 'fill.xlsx'), { asked, fresh: true, folder: dir }).join('; ')
   check(!/has nothing under/.test(bare('can you make me a budgeting spreedsheet')), '148: an empty budget may be empty', bare('can you make me a budgeting spreedsheet'))
   check(/has nothing under "Amount"/.test(bare('put my costs into a spreadsheet: rent 900, food 300, fun 120')), '148: given amounts are still missed', bare('put my costs into a spreadsheet: rent 900, food 300, fun 120'))
