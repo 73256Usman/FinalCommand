@@ -83,7 +83,7 @@ number ::= [0-9]{1,15} ("." [0-9]{1,8})?
 date ::= [0-9] [0-9] [0-9] [0-9] "-" [0-9] [0-9] "-" [0-9] [0-9]
 call ::= ("sqrt" | "ln" | "log10" | "exp" | "round" | "floor" | "ceil" | "min" | "max" | "days" | "add_days" | "npv" | "irr") "(" sum (", " sum){0,40} ")"`
 const RULES = `You turn questions into calculations. Do not calculate anything yourself. Use one line for each step, in the form: name = expression. Later lines may use earlier names. The last lines are the results that were asked for.
-Allowed: numbers, + - * / ^ ( ), pi, sqrt, ln, log10, exp, round, floor, ceil, min, max, days(2026-03-05, 2026-04-01) for the days between two dates, add_days(2026-03-05, 10) for a later date, npv(rate, first, second, third) and irr(first, second, third) for the net present value and the internal rate of return of amounts one period apart. Write a percentage as number/100. Use the numbers of the question unchanged. Constants that everybody knows, such as 60 minutes in an hour, may be added.
+Allowed: numbers, + - * / ^ ( ), pi, sqrt, ln, log10, exp, round, floor, ceil, min, max, days(2026-03-05, 2026-04-01) for the days between two dates, add_days(2026-03-05, 10) for a later date, npv(rate, first, second, third) and irr(first, second, third) for the net present value and the internal rate of return of amounts one period apart, the first one today. Write 0 as the first one when nothing is paid today. Write a percentage as number/100. Use the numbers of the question unchanged. Constants that everybody knows, such as 60 minutes in an hour, may be added.
 Every question whose answer is an amount, a time, a date, a share or a change that follows from its numbers gets a calculation. Only when nothing has to be calculated, such as for facts, names and texts, write: none
 
 Question: 4 friends share a bill of 86.40 and add a 15% tip. What does each pay?
@@ -124,12 +124,18 @@ function needed(ask) {
 // ---- An equation with the unknown x ----
 // Up to the second degree the app solves it by itself. A small model wrote the formula down with a wrong sign, and the app called the result calculated.
 const SOLVE = /\b(?:solve|solutions?|roots?(?! (?:causes?|of (?:the|this|all|every) (?:problem|issue|error|fault|evil)|folder|dir\w*|user|access|password|node|element))|zeros?|find x|value of x|what is x|x equal)\b|(?<!\p{L})(?:löse|lösung(?:en)?|nullstellen?)(?!\p{L})/iu
-const SIDE = String.raw`[\dx.()^*/+\-²·×−–\s]`, UNKNOWN = new RegExp(`(?<![\\w.])(${SIDE}*[\\dx)²]\\s*)=(?!=)(${SIDE}+)`, 'i')
+const SIDE = String.raw`[\dx.()^*/+\-²·×−–\t ]`, UNKNOWN = new RegExp(`(?<![\\w.])(${SIDE}*[\\dx)²]\\s*)=(?!=)(${SIDE}+)`, 'i')
+// The equation has to stand between words. "2,5x = 5", "sin x = 0.5", "y + x = 5", "20% of x = 10", "x³ - 4x = 0" and "3x = 6 + y" would be cut
+// in the middle, a dash with a space behind it can be the sign of a list, and "1.200" is a thousand in German.
+const FRONT = /(?:^|[\n;!?•]|,\s|[^\d\s]\s*[:.]|(?<![\p{L}\p{N}])(?:["'“„]|solve|equations?|if|when|where|given|that|this|these|please|find|for|in|x|(?:solutions?|roots|zeros?) (?:of|to|for|in)|löse|gleichung(?:en)?|wenn|bitte|(?:lösung(?:en)?|nullstellen?) (?:von|der|für)))\s*$/iu
+const BACK = /^\s*(?:$|[;!?)"'”“\n]|[.:,](?!\d)|(?<=\s)(?!mod\b)\p{L}{2,}|(?<=\s)\((?!\s*mod\b))/iu
+const TORN = /^\s*[-–−+*/]\s|\d\s*[x×]\s+\(/i, THOUSAND = /(?<!\p{L})(?:löse|gleichung|lösung|nullstelle)[^]*\d\.\d{3}(?!\d)/iu
 const divisor = (a, b) => (b ? divisor(b, a % b) : Math.abs(a))
 // "more": a further equation of the same request, so the word was said already.
 function roots(ask, more) {
   const m = String(ask).length < 1500 && (more || SOLVE.test(ask)) && UNKNOWN.exec(ask)
   if (!m || !/x/i.test(m[1] + m[2])) return
+  if (TORN.test(m[1]) || THOUSAND.test(ask) || !FRONT.test(ask.slice(0, m.index)) || !BACK.test(ask.slice(m.index + m[1].length + 1 + m[2].search(/[^\dx)²]*$/i)))) return
   // "Solve for x 2x + 3 = 11": the first x stands alone.
   const tidy = (s) => s.toLowerCase().replace(/[−–]/g, '-').replace(/[·×]/g, '*').replace(/²/g, '^2').trim().replace(/^x\s+(?=[\dx(])/, '').replace(/[^\dx)]+$/, '')
   const left = tidy(m[1]), right = tidy(m[2]), source = m[0].trim().replace(/[^\dx)²]+$/i, ''), ready = (s) => s.replace(/(\d|x|\))\s*(?=[x(])/g, '$1*')
@@ -140,7 +146,7 @@ function roots(ask, more) {
     const whole = (v) => (Math.abs(v - Math.round(v)) < 1e-9 ? Math.round(v) : v)
     const c = whole(f(0)), a = whole((f(1) + f(-1)) / 2 - c), b = whole((f(1) - f(-1)) / 2)
     if ((!a && !b) || [2, -2, 3, 7.5].some((x) => Math.abs(f(x) - (a * x * x + b * x + c)) > 1e-7 * (1 + Math.abs(f(x))))) return { source }
-    const D = b * b - 4 * a * c, root = Math.sqrt(D), over = (p, q) => {
+    const E = b * b - 4 * a * c, D = Math.abs(E) < 1e-12 * (b * b + Math.abs(4 * a * c)) ? 0 : E, root = Math.sqrt(D), over = (p, q) => {
       if (![p, q].every(Number.isInteger) || p % q === 0) return show(p / q)
       const g = divisor(p, q) * Math.sign(q)
       return `${p / g}/${q / g} (${show(p / q)})`

@@ -433,6 +433,12 @@ function falseNo(said, messages, turn, ask) {
   const start = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   return !messages.slice(start + 1).some((m) => m.role === 'tool' && /user rejected|APPROVAL_REJECTED|cancelled\b|declined/i.test(text(m)))
 }
+// These steps are forced as well. One that only has to look or calculate may do no more, see required-call.cjs, and a network is scanned only where
+// the request asks for that.
+const fits = (reply, ask, folder, look = true) => {
+  const f = reply?.choices?.[0]?.message?.tool_calls?.[0]?.function
+  return !!f && (!(look || f.name === 'net_recon') || require('./required-call.cjs').fine(f.name, parse(f.arguments), { ask, folder }))
+}
 async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
   const facts = require('./live-facts.cjs')
   const from = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -443,7 +449,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     delete request.stream_options
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
     const reply = await engine.json('/v1/chat/completions', request, signal)
-    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+    return fits(reply, typed(text(body.messages[from])), folder) ? reply : null
   }
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion || (turn.resumes || 0) >= MORE) return null
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -458,7 +464,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     delete request.stream_options
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
     const reply = await engine.json('/v1/chat/completions', request, signal)
-    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+    return fits(reply, ask, folder, false) ? reply : null
   }
   // The answer names results that the run did not show. They are put next to the real ones before anybody reads them.
   const claimed = !turn.toldRun && body.tools?.length ? require('./expected.cjs').claims(said, body.messages.slice(start)) : []
@@ -471,7 +477,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     delete request.stream_options
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
     const reply = await engine.json('/v1/chat/completions', request, signal)
-    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+    return fits(reply, ask, folder, false) ? reply : null
   }
   if (!turn.toldInvented && invented(said, body.messages, turn, typed(ask))) {
     turn.toldInvented = true
@@ -482,7 +488,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     delete request.stream_options
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
     const reply = await engine.json('/v1/chat/completions', request, signal)
-    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+    return fits(reply, ask, folder) ? reply : null
   }
   // A sum from before a row was added is wrong now.
   const older = said && (turn.toldOld || 0) < 2 && require('./old-value.cjs').find(said, require('./claims.cjs').steps(body.messages)?.list || [], ask)
@@ -494,7 +500,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     delete request.stream_options
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) >= 500) {
       const reply = await engine.json('/v1/chat/completions', request, signal)
-      if (reply?.choices?.[0]?.message?.tool_calls?.length) return reply
+      if (fits(reply, ask, folder)) return reply
     }
   }
   // "Stop these emails", and the page was only opened: whatever the answer says, nothing has changed yet.
@@ -505,7 +511,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     delete request.stream_options
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 400) return null
     const reply = await engine.json('/v1/chat/completions', request, signal)
-    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+    return fits(reply, ask, folder, false) && reply.choices[0].message.tool_calls[0].function.name === 'web_browser' ? reply : null
   }
   // "Clicking tab 2: open until 9" without any click is a story. What follows it was never seen.
   const uses = body.messages.slice(start).flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === 'web_browser')
@@ -515,7 +521,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     delete request.stream_options
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 400) return null
     const reply = await engine.json('/v1/chat/completions', request, signal)
-    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+    return fits(reply, ask, folder, false) && reply.choices[0].message.tool_calls[0].function.name === 'web_browser' ? reply : null
   }
   // A form that was filled in but never sent. The words "is now saved" would be false.
   const steps = new Map(body.messages.slice(start).filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))
@@ -527,7 +533,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     delete request.stream_options
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 400) return null
     const reply = await engine.json('/v1/chat/completions', request, signal)
-    return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+    return fits(reply, ask, folder, false) && reply.choices[0].message.tool_calls[0].function.name === 'web_browser' ? reply : null
   }
   // What was built is started and tried out by the app itself, then compared with what a finished product does.
   const project = require('./whole-project.cjs')
@@ -541,7 +547,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     if (free >= 900) {
       request.max_tokens = Math.min(body.max_tokens || 4096, free)
       const reply = await engine.json('/v1/chat/completions', request, signal)
-      if (reply?.choices?.[0]?.message?.tool_calls?.length) return reply
+      if (fits(reply, ask, folder, false)) return reply
     }
   }
   const large = require('./long-check.cjs')
@@ -556,7 +562,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     delete request.stream_options
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) >= 500) {
       const reply = await engine.json('/v1/chat/completions', request, signal)
-      if (reply?.choices?.[0]?.message?.tool_calls?.length) return reply
+      if (fits(reply, ask, folder, false)) return reply
     }
   }
   const stopped = /^(?:(?:now|next|then|ok(?:ay)?)[,.]? )?(?:(?:let me|i(?:'ll| will| am going to)) (?:now |next |then )?\w+|(?:reading|opening|checking|writing|creating|running|searching|continuing)\b)[^\n]{0,160}[.:…]?$/i.test(String(said || '').trim())
@@ -588,7 +594,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   turn.resumedAt = seen
   const reply = await engine.json('/v1/chat/completions', request, signal)
   trace('missing or unread', [...missing, ...unread].join(', '), reply)
-  return reply?.choices?.[0]?.message?.tool_calls?.length ? reply : null
+  return fits(reply, ask, folder, false) ? reply : null
 }
 // One result file after the other. The first correction goes back into the job, and the next round goes on from there.
 // With FC_TRACE set, every end check is written down. Tests read it to see what was asked and answered.

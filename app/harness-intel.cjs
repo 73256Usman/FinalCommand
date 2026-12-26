@@ -285,7 +285,7 @@ const needsAll = (ask) => /\b(?:hunt|beacon\w*|periodic\w*|patterns?|trends?|ano
 // "Decode the encoded command" of a log: small models repeat the packed text or make up what it says. "Do not decode it", "how do I decode
 // this" and "write a decoder" ask for something else. The app only says how. What the text says comes from the script, never from the app.
 const UNPACK = /\b(?:decod(?:e|es|ing)|deobfuscat(?:e|es|ing)|de-?cipher|unmask)\b|(?<!\p{L})(?:de[ck]odier|entschlüssel|entschlüssl)\p{L}*/iu
-const NO_UNPACK = /\b(?:not|never|without|don['’]?t|no need to)\b[^.;!?\n]{0,40}\b(?:decod|deobfusc|unmask)|\bhow (?:do|can|to|would|should|does)\b|\b(?:write|create|make|build|give me|need)\b[^.;!?\n]{0,40}\b(?:script|function|program|tool|decoder)\b|(?:nicht|ohne|wie)(?!\p{L})[^.;!?\n]{0,40}(?:de[ck]odier|entschlüss)/iu
+const NO_UNPACK = /\b(?:not|never|without|don['’]?t|no need to)\b[^.,;!?\n]{0,40}\b(?:decod|deobfusc|unmask)|\bhow (?:do|can|to|would|should|does)\b|\b(?:write|create|make|build|give me|need)\b[^.;!?\n]{0,40}\b(?:script|function|program|tool|decoder)\b|(?:nicht|ohne|wie)(?!\p{L})[^.;!?\n]{0,40}(?:de[ck]odier|entschlüss)/iu
 const PACKED_TEXT = /\s-e(?:c|nc|nco\w*)?\s+["']?[A-Za-z0-9+\/]{24,}|(?<![A-Za-z0-9+\/_.-])(?=[A-Za-z0-9+\/]*[a-z])(?=[A-Za-z0-9+\/]*[A-Z])(?=[A-Za-z0-9+\/]*\d)[A-Za-z0-9+\/]{32,}={0,2}(?![A-Za-z0-9+\/=_.-])/
 function unpackHint(question, calls, results) {
   if (!UNPACK.test(question || '') || NO_UNPACK.test(question) || calls.some((c) => /b64|base64|crypto_codec/i.test(c.function?.arguments || ''))) return ''

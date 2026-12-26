@@ -84,7 +84,7 @@ function sum(ask) {
   const [source] = found
   const at = line.indexOf(source), before = line.slice(0, at), behind = line.slice(at + source.length)
   // Half of "8:30", "6e23" or "CVE-2024-3094", the "2 - 14" of "3x^2 - 14x", and a comma that may be a decimal point.
-  if (/\d[:e]$|\^\s*$/.test(before) || /^x\b/.test(behind) || (/^-/.test(source) && /[a-z]$/.test(before)) || /^[:e]\d/.test(behind) || /,(?!\d{3}(?!\d))/.test(source)) return null
+  if (/\d[:e]$|\^\s*$/.test(before) || /^[a-z](?![a-z])/.test(behind) || (/^-/.test(source) && /[a-z]$/.test(before)) || /^[:e]\d/.test(behind) || /,(?!\d{3}(?!\d))/.test(source)) return null
   // "The 50-30-20 rule", "a 2x4" and "9/11" are names. "12x12 please" and "how much is 3x4x5 cm" are sums.
   const told = /\b(?:how much is|calculate|compute|solve)\s*$/.test(before)
   if (/^\d+(?:[-/]\d+)+$|^\d+(?:\*\d+)+$/.test(source) && !ask.includes('*') && (/\b(?:an?|the)\s*$/.test(before) || (/^\s*(?!please|pls|plz|thanks|thx)[a-z]/.test(behind) && !(told && /\*/.test(source))) || (!told && /^(?:9\/11|24\/7)$/.test(source)))) return null
@@ -364,7 +364,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // What changes every day is looked up first. No model knows it by heart.
     if (!turn.truth && require('./live-facts.cjs').live(ask))
       turn.truth = mode === 'work' && tools.size
-        ? { act: true, note: 'The answer to this changes from day to day, so you cannot know it. Look it up first with the tool that fits: a file of the project, a connected service, a web page or a web search. Then say only values that the result shows. If nothing shows it, say that you did not find it, and name the best place to look.' }
+        ? { act: true, home: !!inner(ask), note: 'The answer to this changes from day to day, so you cannot know it. Look it up first with the tool that fits: a file of the project, a connected service, a web page or a web search. Then say only values that the result shows. If nothing shows it, say that you did not find it, and name the best place to look.' }
         : { note: 'The answer to this changes from day to day, so you cannot know it, and nothing can be looked up in Chat. Say that in one sentence, give no value and no estimate, and mention that Work mode can look it up.' }
     // The model itself sorts a short message first: look, knowledge or small talk.
     if (!turn.truth && mode === 'work' && tools.size && cheapest && ask.length < 400) {
@@ -372,7 +372,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const need = alone && require('./need.cjs').greeting(ask) ? 'talk' : await require('./need.cjs').sort(engine, ask, signal).catch(() => { signal.throwIfAborted() })
       // Later in a chat the answer can already stand above, and "ok" can be a go ahead.
       const fresh = !before.some((m) => m.role === 'tool')
-      if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK }
+      if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK, home: !!inner(ask) }
       if (need === 'talk' && alone) {
         turn.truth = { note: TALK }
         // A slow PC answers this without its long list of tools.

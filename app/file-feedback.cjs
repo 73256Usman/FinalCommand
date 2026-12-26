@@ -106,6 +106,9 @@ function stuck(messages, call) {
 const LOOKS = /^(?:read|read_image|grep|glob|repo_map|todo_write)$/, VIEWS = /"action"\s*:\s*"(?:check|reload|errors|read|find|scroll|screenshot|tabs)"/
 function seen(messages, f) {
   if (!/"action"\s*:\s*"(?:check|reload)"/.test(f.arguments)) return false
+  // "Refresh it until there are tickets", "reload it five times".
+  const ask = text(messages.findLast((m) => m.role === 'user' && !/^\s*</.test(text(m) || ''))) || ''
+  if (/\b(?:until|till|wait (?:for|till|until)|watch|monitor|keep (?:\w+ )?(?:refresh|reload|check|look|try)\w*|every (?:\w+ )?(?:second|minute|hour)s?|(?:\d+|two|three|four|five|ten|few|several|many) times|sometimes)\b|(?<!\p{L})(?:bis|warte|mehrmals|immer wieder|\d+ ?mal)(?!\p{L})/iu.test(ask)) return false
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), same = []
   for (const m of [...messages].reverse()) {
     if (m.role === 'user' && !/^\s*</.test(text(m) || '')) break
@@ -114,7 +117,8 @@ function seen(messages, f) {
     if (g.name === f.name && g.arguments === f.arguments) same.push(text(m))
     else if (!LOOKS.test(g.name) && !(g.name === f.name && VIEWS.test(g.arguments)) && !(/^(?:write|edit)$/.test(g.name) && /^\s*(?:<[a-z_]+>)?\s*Error\b/.test(text(m) || ''))) break
   }
-  return same.length > 1 && !!same[0] && same[0] === same[1]
+  // A server that is still starting answers the next time.
+  return same.length > 1 && !!same[0] && same[0] === same[1] && !/^The page (?:did not load|has not finished loading)/m.test(same[0])
 }
 // Other lines of the script were changed, but not the one that fails.
 function sameError(f, value, errors) {

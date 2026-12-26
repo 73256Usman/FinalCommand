@@ -728,8 +728,8 @@ function register(ctx, defineTool) {
   }
 }
 // "Record these as findings in our case notes": a table in the answer looks like a record and is none. "Save the findings to report.md" wants a file.
-const KEEPS = /\b(?:record|log|save|add|store|enter|register|put|note)\b[^.!?\n]{0,120}?\b(?:as (?:(?:an?|new|open|structured|separate|critical|high|medium|low|security|audit) ){0,3}findings?\b|(?:in|to|into) (?:(?:my|our|the|this) )?(?:case ?(?:notes?|book)|findings (?:ledger|journal|list|log)|engagement)\b)(?!\.\w)/i
-const keeps = (text) => KEEPS.test(require('./required-call.cjs').plain(text)) && !/\bhow (?:do|can|to|would|should)\b/i.test(text) && !require('./harness-intel.cjs').requestedFiles(text).length
+const KEEPS = /\b(?:record|log|save|add|store|enter|register|put|note)\b[^.!?\n]{0,120}?\b(?:as (?:(?:an?|new|open|structured|separate|critical|high|medium|low|security|audit) ){0,3}findings?\b|(?:in|to|into) (?:(?:my|our|the|this) )?(?:case ?(?:notes?|book)|findings (?:ledger|journal|list|log)|engagement(?=\s*(?:$|[.,;:!?)#\d]|called|named|notes?|ledger|journal|log\b)))\b)(?!\.\w)/i
+const keeps = (text) => KEEPS.test(require('./required-call.cjs').plain(text)) && !/\bhow (?:do|can|to|would|should)\b/i.test(text) && !/\b(?:to|into) (?:(?:the|my|our) )?(?:file )?[\w\\/.-]+\.\w{2,5}\b/i.test(text) && !require('./harness-intel.cjs').requestedFiles(text).length
 const named = [
   ...Object.keys(require('./quantitative.cjs').descriptions),
   ...require('./research.cjs').names,
