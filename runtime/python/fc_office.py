@@ -10,10 +10,11 @@ import zipfile
 from pathlib import Path
 
 INK, ACCENT, SOFT = "1F2A37", "1F4E78", "F3F6FA"
+# Pandoc brings a style for websites, a narrow column with wide edges. On paper that leaves a third of the page empty.
 CSS = """@page{size:A4;margin:20mm 18mm}
-body{font:10.5pt/1.5 'Segoe UI',Calibri,Arial,sans-serif;color:#1f2a37;margin:0}
+body{font:10.5pt/1.5 'Segoe UI',Calibri,Arial,sans-serif;color:#1f2a37;margin:0;padding:0;max-width:none}
 h1,h2,h3,h4{color:#1f4e78;line-height:1.25;break-after:avoid}h1{font-size:20pt;margin:0 0 10pt}h2{font-size:14.5pt;margin:18pt 0 6pt}h3{font-size:12pt;margin:14pt 0 4pt}
-p{margin:0 0 7pt}table{border-collapse:collapse;width:100%;margin:6pt 0 12pt;font-size:9.5pt}thead{display:table-header-group}tr{break-inside:avoid}
+p{margin:0 0 7pt}table{display:table;border-collapse:collapse;width:100%;margin:6pt 0 12pt;font-size:9.5pt}thead{display:table-header-group}tr{break-inside:avoid}
 th,td{border:1px solid #cbd5e1;padding:4pt 6pt;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#1f4e78;color:#fff}tbody tr:nth-child(even){background:#f3f6fa}
 img{max-width:100%;max-height:220mm}figure{margin:8pt 0;break-inside:avoid}figcaption{font-size:9pt;color:#64748b}
 pre{background:#f3f6fa;padding:8pt;white-space:pre-wrap;overflow-wrap:anywhere;font-size:9pt}code{font-family:Consolas,monospace}blockquote{border-left:3px solid #cbd5e1;margin:0 0 8pt;padding-left:10pt;color:#475569}"""
@@ -190,6 +191,26 @@ def _print(page, out, folder):
     return True
 
 
+def _shrink(page, out, folder):
+    """The same text printed smaller until it stands on one page. Below about 8 points nobody can read it."""
+    from pypdf import PdfReader
+
+    html, texts = page.read_text(encoding="utf-8", errors="replace"), []
+    for size in (90, 82, 75):
+        place = Path(folder) / f"small{size}"
+        place.mkdir()
+        small, paper = place / "page.html", place / "paper.pdf"
+        small.write_text(html.replace("</head>", f"<style>@page{{margin:12mm 14mm}}body{{zoom:{size}%;line-height:1.35}}h2{{margin-top:11pt}}h3{{margin-top:9pt}}th,td{{padding:2.5pt 6pt}}ul,ol{{margin:4pt 0 6pt}}</style></head>", 1), encoding="utf-8")
+        if not _print(small, paper, place):
+            return ""
+        texts = [len(p.extract_text() or "") for p in PdfReader(str(paper)).pages]
+        if len(texts) == 1:
+            shutil.copyfile(paper, out)
+            return f"Printed at {size}% of the usual size, so that all of it stands on one page as the request wants."
+    # A long document is not meant, whatever the request says about one page.
+    return f"The request wants one page, but this text needs {len(texts)} pages even in small print. Shorten it to about {max(10, 95 * texts[0] // max(1, sum(texts)))}% of its length and call convert_doc again." if len(texts) < 4 else ""
+
+
 def _width(src):
     import base64
     import io
@@ -337,7 +358,7 @@ def _pictures(pdf, out):
     return made
 
 
-def convert(src, out, exe, level=0):
+def convert(src, out, exe, level=0, one=False):
     kind, to = src.suffix.lower(), out.suffix.lower()
     if to not in WRITES:
         return {"error": f"convert_doc cannot write a {to or 'file without an ending'}. It writes .pdf, .docx, .odt, .rtf, .html, .epub, .md, .txt, .png and .jpg. Nothing was written."}
@@ -384,7 +405,7 @@ def convert(src, out, exe, level=0):
     given = src
     if kind in PLAIN and to not in _NAMES:
         with tempfile.TemporaryDirectory(prefix="fc-text-", ignore_cleanup_errors=True) as tmp:
-            got = _convert(src, _lines([src], tmp)[0], out, exe, level, kind, to, TEXT, engine)
+            got = _convert(src, _lines([src], tmp)[0], out, exe, level, kind, to, TEXT, engine, one)
         if "error" not in got and not re.search(rb"(?m)^#{1,6} \S|^[=-]{3,}\s*$", src.read_bytes()):
             got["note"] = f"{src.name} is plain text without headings, so the new file shows its lines as they are and has no design. If the request wants more than that, such as a resume or a report that looks professional, write the content to a .md file with # headings, lists and tables and convert that one to the same outputPath."
         return got
@@ -396,11 +417,11 @@ def convert(src, out, exe, level=0):
             given = src.with_name(f"~{src.stem}-{os.getpid()}.md")
             given.write_text(marked, encoding="utf-8")
     try:
-        got = _convert(src, given, out, exe, level, kind, to, source, engine)
+        got = _convert(src, given, out, exe, level, kind, to, source, engine, one and not breaks)
     finally:
         if given != src:
             given.unlink(missing_ok=True)
-    if "error" in got or to != ".pdf" or level or breaks or kind not in (".md", ".markdown"):
+    if "error" in got or to != ".pdf" or level or breaks or one or kind not in (".md", ".markdown"):
         return got
     # Seven name badges on two pages: nobody asked for a new page, so there is none.
     bare = re.sub(r"(?ms)^```.*?^```", "", src.read_bytes().decode("utf-8-sig", "replace"))
@@ -412,7 +433,8 @@ def convert(src, out, exe, level=0):
     return got
 
 
-def _convert(src, given, out, exe, level, kind, to, source, engine):
+def _convert(src, given, out, exe, level, kind, to, source, engine, one=False):
+    note = ""
     if to == ".pdf":
         with tempfile.TemporaryDirectory(prefix="fc-pdf-", ignore_cleanup_errors=True) as tmp:
             page, style = Path(tmp) / "page.html", Path(tmp) / "style.html"
@@ -439,6 +461,8 @@ def _convert(src, given, out, exe, level, kind, to, source, engine):
             if not _print(page, out, tmp):
                 engine = "fpdf2"
                 _plain_pdf(page.read_text(encoding="utf-8", errors="replace"), out)
+            elif one and not level and page.parent == Path(tmp) and counts(out).get("pages", 1) > 1:
+                note = _shrink(page, out, tmp)
     else:
         extra = ["-s"] if to in (".html", ".htm", ".tex", ".rtf") else []
         if to in (".html", ".htm"):
@@ -451,7 +475,7 @@ def _convert(src, given, out, exe, level, kind, to, source, engine):
             _dress(out)
             if level or given != src:
                 _pages(out, level)
-    return _told({"converted": str(out), "engine": engine, "bytes": out.stat().st_size, **counts(out)}, lost, left)
+    return _told({"converted": str(out), "engine": engine, "bytes": out.stat().st_size, **counts(out), **({"note": note} if note else {})}, lost, left)
 
 
 def merge(files, out, exe):

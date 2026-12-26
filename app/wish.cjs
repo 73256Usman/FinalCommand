@@ -18,6 +18,14 @@ function save(home, session, ask) {
 function load(session, home = process.env.DSH_HOME) {
   try { return JSON.parse(fs.readFileSync(where(home, session), 'utf8')) } catch { return { totals: '', kinds: [] } }
 }
+// "A clean 1-page review PDF", "keep it to one page": the whole file is meant. "One page per speaker" and "with a one-page summary" are something else.
+const KIND = 'pdf|summary|r[eé]sum[eé]|cv|report|brief(?:ing)?|memo|overview|fl[iy]er|handout|(?:cheat|fact) ?sheet|sheet|document|doc|letter|proposal|review|poster|invoice|version|profile|plan|agenda|guide|menu|checklist|certificate|timeline|infographic|programme?|layout|format'
+const PAGE = new RegExp(`(?<![\\p{L}\\d.,-])(?:1|one|single)(?:[- ]pager\\b|[- ]page (?!(?:per|for|each|of|from|to|about|with)\\b)(?:[\\p{L}-]+ ){0,3}?(?:${KIND})\\b| page (?:max(?:imum)?|only|long|at most)\\b)|\\b(?:on|onto|in|into|to|fits?|max(?:imum)?(?: of)?|(?:no )?more than|at most|only|exactly|just) (?:a )?(?:1|one|single) page(?![\\p{L}-])|(?<!\\p{L})(?:einseitige[nrsm]?|auf (?:1|einer)(?: einzigen)? seite)(?!\\p{L})`, 'iu')
+const PART = /\b(?:add|insert|include|including|with|containing|has|having|plus|split|extract)\s+(?:(?:a|an|the|it|this)\s+)?(?:[\p{L}-]+\s+){0,2}$/iu
+function single(ask, file) {
+  const name = path.basename(String(file || '')).toLowerCase(), lines = String(ask || '').split(/\n|(?<=[.!?;])\s+/), own = lines.filter((l) => name && l.toLowerCase().includes(name))
+  return (own.length ? own : lines).some((l) => { const m = PAGE.exec(l); return !!m && !PART.test(l.slice(0, m.index)) && !/(?<!\p{L})(?:each|every|per|split|jede[rnsm]?|pro|je)(?!\p{L})/iu.test(l) })
+}
 // When the request came. What was made after that is the work of this job.
 function since(session, home = process.env.DSH_HOME) {
   try { return fs.statSync(where(home, session)).mtimeMs } catch { return 0 }
@@ -57,4 +65,4 @@ function needless(questions, wish) {
   })
   return why.every(Boolean) ? [...new Set(why)].join(' ') : ''
 }
-module.exports = { totals, save, load, since, answered, needless }
+module.exports = { totals, save, load, since, single, answered, needless }

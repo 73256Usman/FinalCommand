@@ -174,6 +174,22 @@ async function pages() {
   const five = await make({ newPageAt: 1 })
   assert.equal(five.pages, 5)
   assert.equal(five.note, undefined)
+  // "A clean 1-page review PDF": a text that is a little too long is printed smaller, a text that is far too long is told how much.
+  const { single } = require('../app/wish.cjs'), ask = 'check these specs and put together a clean 1-page review PDF for the project lead'
+  const review = (n) => '# Review\n\n' + Array.from({ length: n }, (_, i) => `## Part ${i + 1}\n\n${'The ramp of this hall rises faster than the code allows, so it has to be built longer before the opening. '.repeat(3)}\n\n| Hall | Slope |\n|---|---|\n| North | 1:12 |\n| South | 1:10 |\n\n- Check the rail\n- Check the landing\n`).join('\n') + '\nLast line of the review.\n'
+  put('in/review.md', review(4)); put('in/far.md', review(9))
+  const print = (name, wish, to = name) => docAnalytics({ action: 'convert_doc', file: `in/${name}.md`, outputPath: `out/${to}.pdf` }, work, undefined, { ask: wish })
+  const [usual, fits, far] = await Promise.all([print('review', 'make a PDF of it', 'usual'), print('review', ask), print('far', ask)])
+  assert.equal(usual.pages, 2); assert.doesNotMatch(usual.note || '', /Printed at/)
+  assert.equal(fits.pages, 1, JSON.stringify(fits)); assert.match(fits.note, /^Printed at \d\d% of the usual size/)
+  const all = await py("from pypdf import PdfReader\nt = ' '.join(p.extract_text() for p in PdfReader('out/review.pdf').pages)\nprint(t.count('Part '), 'Last line of the review.' in ' '.join(t.split()))")
+  assert.match(all.stdout, /^4 True/, 'nothing is left out for it')
+  // The text goes from edge to edge and not only over two thirds of the page.
+  const wide = await py("import pypdfium2\np = pypdfium2.PdfDocument('out/usual.pdf')[0]\nt = p.get_textpage()\nprint(max(t.get_charbox(i)[2] for i in range(t.count_chars())) / p.get_width() > 0.85)")
+  assert.match(wide.stdout, /^True/, wide.stdout + wide.stderr)
+  assert.ok(far.pages > 2); assert.match(far.note, /wants one page.*Shorten it to about \d\d% of its length/); assert.doesNotMatch(far.note, /newPageAt/)
+  for (const a of [ask, 'make a one page pdf flyer', 'keep it to one page', 'a one-pager about our plan', 'mach ein PDF auf einer Seite', '4. Create a 1-page executive PDF named out.pdf.\n5. Create a memo.']) assert.ok(single(a, 'C:/x/out.pdf'), a)
+  for (const a of ['make a page per speaker as pdf', 'one page for each guest', 'put every badge on one page', 'make a PDF report with a one-page summary at the start', 'add one page about costs', 'split it into one page files', 'convert notes.md to pdf', '4. Create a 1-page executive PDF named brief.pdf.\n5. Create the long report out.pdf with all rows.']) assert.ok(!single(a, 'C:/x/out.pdf'), a)
   put('in/two.md', '# One\n\ntext\n\n\\newpage\n\n# Two\n\ntext\n')
   assert.equal((await docAnalytics({ action: 'convert_doc', file: 'in/two.md', outputPath: 'out/two.pdf' }, work)).pages, 2)
   await docAnalytics({ action: 'convert_doc', file: 'in/two.md', outputPath: 'out/two.docx' }, work)

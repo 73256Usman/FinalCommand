@@ -241,6 +241,7 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     if (action !== 'sql_query' && !payload.file && !(Array.isArray(payload.files) ? payload.files.length : payload.files)) return { error: `${action} needs the document. Give its path as file. Nothing was ${action === 'convert_doc' ? 'written' : 'read'}.` }
   } else if (!payload.file && args.file_path) payload.file = args.file_path
   if (action === 'convert_doc') {
+    if (/\.pdf$/i.test(payload.outputPath || '') && require('./wish.cjs').single(wish.ask, payload.outputPath)) payload.onePage = true
     const many = several(payload.files ?? payload.file ?? payload.inputPath ?? payload.input, base)
     if (many.error) return many
     if (many.length) (payload.files = many), (payload.file = many[0])
