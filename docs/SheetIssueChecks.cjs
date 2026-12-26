@@ -553,6 +553,11 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
 }
 
 async function files() {
+  // 148: a currency format on empty cells in front of a formula, as "proper currency formatting" sets it. Its result has to show all the same.
+  py('import openpyxl\nw = openpyxl.Workbook(); s = w.active; s.title = "Budget"\nfor r in [["Category","Planned","Actual","Remaining"],["Rent",None,None,"=B2-C2"],["Food",30,10,"=B3-C3"]]: s.append(r)\nfor row in s["B2:D3"]:\n    for c in row: c.number_format = "#,##0.00"\nw.save("format.xlsx")')
+  const results = app('sheet-results.cjs'), filled = path.join(dir, 'format.xlsx'), did = await results.fill(filled, undefined, { limit: 20e6, time: 60000 })
+  const shown = py('import openpyxl\ns = openpyxl.load_workbook("format.xlsx", data_only=True).active\nt = openpyxl.load_workbook("format.xlsx").active\nprint(s["D2"].value, s["D3"].value, t["D2"].value, t["B2"].value)').trim()
+  check(shown === '0 20 =B2-C2 None' && !results.lacks(filled), '148: results behind empty cells with a format', [did, shown])
   // 144, 153: the same faults in a file that a script wrote, with the right formula.
   py(`import openpyxl
 from openpyxl.worksheet.formula import ArrayFormula

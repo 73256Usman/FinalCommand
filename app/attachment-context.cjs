@@ -231,7 +231,7 @@ async function gather(home, frame, choice, capacity, signal) {
   for (const [i, ref] of refs.entries()) {
     signal?.throwIfAborted()
     const data = await snapshot(home, ref, left, signal)
-    const row = { id: i + 1, name: ref?.name, bytes: ref?.bytes }
+    const row = { id: i + 1, name: ref?.name, bytes: ref?.bytes, ...(ref?.bytes === 0 && { empty: 'This file holds nothing. Say so in the answer.' }) }
     const max = Math.max(48, Math.floor(room / (refs.length - i)))
     if (data.issue) row.issue = data.issue
     else if (data.list) {

@@ -4,7 +4,7 @@
 // formulas. Nothing else in the file changes.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), zlib = require('node:zlib')
 const { execFile } = require('node:child_process')
-const LIMIT = 8e6, SHEET = /^xl\/worksheets\/[^/]+\.xml$/, CELL = /<c\b([^>]*?)>((?:(?!<\/c>)[\s\S])*?<f[\s>/](?:(?!<\/c>)[\s\S])*?)<\/c>/g
+const LIMIT = 8e6, SHEET = /^xl\/worksheets\/[^/]+\.xml$/, CELL = /<c\b((?:[^>]*?[^>/])?)>((?:(?!<\/c>)[\s\S])*?<f[\s>/](?:(?!<\/c>)[\s\S])*?)<\/c>/g
 const empty = (inside) => !/<v[^>/]*>[^<]/.test(inside), at = (attrs) => /\br="([A-Z]+\d+)"/.exec(attrs)?.[1]
 // A function this PC does not know is left to Excel. An error the file really has is worth seeing.
 const UNKNOWN = /#NAME\?|^Err:/
