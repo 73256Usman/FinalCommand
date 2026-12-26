@@ -80,6 +80,34 @@ function later(at, r, c, every) {
   // Words in these cells are none to fill in.
   return list.length && !list.some((i) => at.cell(c, i)) ? spans(list, (i) => letter(c) + i) : ''
 }
+// "Income, Rent, Food, Total Income, Total Expenses": both totals stand below the same rows, and each one takes its own. Where that is not certain the
+// cell stays empty, because an empty cell is better than a wrong total.
+const sided = (n) => (INCOME.test(n) && !TAKEN.test(n) ? 1 : COSTS.test(n) ? -1 : 0)
+function ofSide(at, r, c) {
+  const mine = sided(at.name(r)), last = Math.max(...at.rows.keys())
+  // The total of the other side stands above or below without a row of its own between them.
+  const shared = mine && [-1, 1].some((step) => {
+    for (let i = r + step; i > at.top && i <= last; i += step) if (at.name(i)) { if (!at.label(i)) return false; if (sided(at.name(i)) === -mine) return true }
+    return false
+  })
+  const area = later(at, r, c, !!shared || GRAND.test(at.label(r))), first = area && !shared ? Math.min(...reads(area).map((x) => x.r1)) : at.top + 1
+  // Also the rows that later() leaves out: "Salary" below "Revenue" is what a firm pays, and a total without it would be wrong.
+  const list = area ? Array.from({ length: r - first }, (_, i) => first + i).filter((i) => at.name(i) && !at.label(i) && !SHORT.test(at.name(i))) : []
+  const firm = list.some((i) => /(?<!\p{L})(?:revenues?|sales|umsatz|umsätze|erlöse?)(?!\p{L})/iu.test(at.name(i))), sides = list.map((i) => side(at.name(i), firm))
+  if (shared) {
+    // "Other" behind the costs is one of them.
+    for (const [k, i] of list.entries()) if (!sides[k] && sides[k - 1] === -1 && /^\P{L}*(?:others?|misc(?:ellaneous)?|extras?|sonstiges)\P{L}*$/iu.test(at.name(i))) sides[k] = -1
+    const own = sides.includes(0) ? [] : list.filter((_, k) => sides[k] === mine)
+    return own.length > 1 ? `SUM(${spans(own, (i) => letter(c) + i)})` : own.length ? letter(c) + own[0] : ''
+  }
+  if (list.length < 2 || (!mine && sides.includes(1) && sides.includes(-1))) return ''
+  if (mine && sides.includes(-mine)) {
+    // Below its own heading a row belongs to the part: rent that comes in, or the wages of a firm. "Income, Rent, Food" is a list of both.
+    const items = list.slice(1), headed = /^\P{L}*\p{L}+\P{L}*$/u.test(at.name(list[0])) && sided(at.name(list[0])) === mine
+    if (items.some((i) => sided(at.name(i)) === -mine) || !(headed && (mine < 0 || items.some((i) => side(at.name(i)) === mine)))) return ''
+  }
+  return `SUM(${area})`
+}
 function left(at, r, c) {
   const list = []
   for (let k = c - 1; k > 0 && at.number(at.cell(k, r)); k--) if (!at.aside(c, k)) list.push(k)
@@ -287,7 +315,8 @@ function fault(at, r, c, x, book) {
     if (!fills(at, r, c, c1, r1, c2, r2)) return { what: 'adds up only empty cells', sure: true }
     // Between the sum and its total stands one more row to fill in. The sum of one cell was counted wrongly. Savings below the costs may be left out on purpose.
     const [, first, last = first] = (c1 === c && at.label(r) && /^[A-Z]+(\d+)(?::[A-Z]+(\d+))?$/.exec(later(at, r, c, GRAND.test(at.label(r))))) || []
-    return first && r1 >= +first && r2 < +last ? { what: 'leaves out a neighbour', sure: r1 === r2, cells: Array.from({ length: last - r2 }, (_, i) => letter(c) + (r2 + 1 + i)) } : null
+    const own = sided(at.name(r)), apart = (i) => own && side(at.name(i)) === -own
+    return first && r1 >= +first && r2 < +last && !Array.from({ length: last - r2 }, (_, i) => r2 + 1 + i).some(apart) ? { what: 'leaves out a neighbour', sure: r1 === r2, cells: Array.from({ length: last - r2 }, (_, i) => letter(c) + (r2 + 1 + i)) } : null
   }
   if (twice && c1 === c && c2 === c && at.label(r)) return { what: 'adds up another total as well', sure: true }
   const odd = c1 === c && c2 === c && r2 < r && r2 - r1 < 30 ? mixed(at, c, r1, r2) : ''
@@ -722,6 +751,11 @@ const MONEYED = /^(?:\P{L}|(?<!\p{L})(?:budget(?:ed)?|plan(?:ned)?|actuals?|amou
 const plain = (h) => String(h ?? '').replace(/\([^)]*\)/g, ' ').trim(), money = (h) => AMOUNTS.test(h) && !UNIT.test(h) && MONEYED.test(plain(h))
 // "Budget, Actual, Remaining" beside each other. "% left" and "Days left" are something else, and with "Paid" or "Carried over" the rest is worked out in another way.
 const LEFTOVER = /^\P{L}*(?:(?:amount|budget|money|balance) )?(?:remaining|left(?: ?over)?|difference|variance|differenz|rest|übrig)(?: (?:amount|budget|money|balance|to spend))?\P{L}*$/iu, SETTLED = /(?<!\p{L})(?:paid|deposits?|advance|carr(?:y|ied)|roll(?:ed)?[ -]?over|brought|(?:opening|starting|previous|last|prior) \p{L}+|bezahlt|anzahlung|übertrag)(?!\p{L})/iu
+const SHORT = /^\W*(?:summary|overview|results?|zusammenfassung|übersicht)\W*$/i
+// What is spent in any budget, besides the names that SPENT knows.
+const SPENDS = /^\P{L}*(?:entertainment|leisure|fun|cloth(?:es|ing)|shopping|dining|eating out|restaurants?|subscriptions?|streaming|gym|fitness|travel|vacation|holidays?|hobb(?:y|ies)|child ?care|education|tuition|pets?|personal(?: care)?|debt (?:re)?payments?|credit cards?|tax(?:es)?|marketing|(?:monthly |emergency )?savings?(?: (?:goal|contributions?|fund))?|freizeit|unterhaltung|kleidung|reisen?|urlaub|abos?|sparen|rücklagen?|steuern?)\P{L}*$/iu
+// Money that comes in is 1, money that goes out or is put aside is -1, and 0 is not certain: a firm pays salaries, and a refund comes in.
+const side = (n, firm) => (/(?<!\p{L})(?:refunds?|received|salaries|payroll|gehälter|löhne|erstattung\p{L}*)(?!\p{L})/iu.test(n) || (firm && GAINS.test(n)) ? 0 : TAKEN.test(n) ? -1 : INCOME.test(n) || GAINS.test(n) ? 1 : COSTS.test(n) || SPENT.test(n) || SPENDS.test(n) ? -1 : 0)
 function trio(heads) {
   const of = (ok) => heads.flatMap((h, c) => (c && ok(h) ? [c] : [])), all = [of((h) => money(h) && PLAN.test(h) && !LATER.test(h)), of((h) => money(h) && LATER.test(h)), of((h) => !UNIT.test(h) && LEFTOVER.test(plain(h)))]
   return all.every((l) => l.length === 1) && !heads.some((h) => SETTLED.test(h)) ? all.flat() : null
@@ -811,14 +845,14 @@ function settle(given, want = '', ask = '') {
     if (headers.length) {
       const at = Object.assign(open(rows), { strict: sourced(ask), book }), late = []
       for (const [r, row] of rows) if (/^\W*(?:grand |sub ?-?)?(?:totals?|sums?|summe|gesamt\p{L}*)(?!\p{L})/iu.test(at.name(r)) && at.label(r) && ![...row.values()].some((o) => o.f)) for (const [c, o] of rows.get(at.top) || []) {
-        const area = c > 1 && !row.has(c) && AMOUNTS.test(o.v) && !UNIT.test(o.v) && waits(at, c) && at.empty && later(at, r, c, GRAND.test(at.label(r)))
-        if (area && /[:,]/.test(area)) late.push([r, c, `SUM(${area})`])
+        const sum = c > 1 && !row.has(c) && AMOUNTS.test(o.v) && !UNIT.test(o.v) && waits(at, c) && at.empty && ofSide(at, r, c)
+        if (sum) late.push([r, c, sum])
       }
       // The line below them, "Remaining balance", is the income less the costs, and "Remaining" beside a total is plan minus actual. Overheads, savings or
       // an older balance with rows of their own would be missing in it, so every row above it has to stand in one of the two sums.
       const sum = (re) => [...new Set(late.map(([r]) => r))].filter((r) => re.test(at.name(r))), [income, twice] = sum(INCOME), [costs, again] = sum(COSTS), [net, other] = [...rows.keys()].filter((r) => r > at.top && NET.test(at.name(r)))
       const held = new Set(late.filter(([r]) => r === income || r === costs).flatMap(([r, , x]) => [r, ...reads(x).flatMap((o) => Array.from({ length: o.r2 - o.r1 + 1 }, (_, i) => o.r1 + i))]))
-      if (income && costs && !twice && !again && !other && net > Math.max(income, costs) && rows.get(net).size === 1 && !/%|percent|margin|rate|account|bank|card|last|previous|start|opening|goal|target/i.test(at.name(net)) && [...rows.keys()].every((r) => r <= at.top || r >= net || !at.name(r) || held.has(r) || /^\W*(?:summary|overview|result|zusammenfassung|übersicht)\W*$/i.test(at.name(r)))) for (const c of new Set(late.map(([, c]) => c))) late.push([net, c, `${letter(c)}${income}-${letter(c)}${costs}`])
+      if (income && costs && !twice && !again && !other && net > Math.max(income, costs) && rows.get(net).size === 1 && !/%|percent|margin|rate|account|bank|card|last|previous|start|opening|goal|target/i.test(at.name(net)) && [...rows.keys()].every((r) => r <= at.top || r >= net || !at.name(r) || held.has(r) || SHORT.test(at.name(r)))) for (const c of new Set(late.map(([, c]) => c))) late.push([net, c, `${letter(c)}${income}-${letter(c)}${costs}`])
       const heads = []
       for (const [c, o] of rows.get(at.top) || []) heads[c - 1] = o.v
       const three = late.length ? trio(Array.from(heads, (h) => h ?? '')) : null

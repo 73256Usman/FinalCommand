@@ -516,6 +516,22 @@ def _keep_files():
             word = "deleted" if not now else "changed" if before else "created folder" if os.path.isdir(path) else "created"
             if word == "changed" and (os.path.isdir(path) or path in copies and only_read(path, *copies[path][:2])):
                 continue
+            if word in ("deleted", "created") and path.lower().endswith((".xlsx", ".xlsm", ".docx", ".pptx")):
+                # "The old one is in the way": one script takes it away, and the next one takes its name.
+                try:
+                    import fc_seen
+
+                    was = fc_seen.before(path)
+                    spared = "" if not was or fc_seen.unwanted(path) else fc_seen.back(was, path) if word == "deleted" else fc_seen.spare(was, path, False, first, 1)
+                    if spared:
+                        if word == "created":
+                            tell([spared, False])
+                        rows.append([path, f"kept {short(path)} as it was, because it was there before the request. The new {'file' if paper else 'workbook'} is {short(spared)}: go on with that one and name it in the answer" + (fc_seen.parted(was, spared, short(path)) if os.path.isfile(spared) else "")])
+                        if word == "created":
+                            rows.append([spared, f"created {short(spared)}{fc_seen.inside(spared)}"])
+                        continue
+                except Exception:
+                    pass
             inside = ""
             if now and os.path.isfile(path) and not os.path.getsize(path):
                 inside = "" if path.endswith(("__init__.py", ".gitkeep")) else " (EMPTY, 0 bytes)"
@@ -538,7 +554,7 @@ def _keep_files():
                     spared = fc_seen.spare(before_it, path, read, first, born) if before_it and word == "changed" else ""
                     if spared:
                         tell([spared, False])
-                        rows.append([path, f"kept {short(path)} as it was, because it was there before the request. The new {'file' if path.lower().endswith(fc_seen.PAPER) else 'workbook'} is {short(spared)}: go on with that one and name it in the answer"])
+                        rows.append([path, f"kept {short(path)} as it was, because it was there before the request. The new {'file' if path.lower().endswith(fc_seen.PAPER) else 'workbook'} is {short(spared)}: go on with that one and name it in the answer" + fc_seen.parted(before_it, spared, short(path))])
                         rows.append([spared, f"created {short(spared)}{fc_seen.inside(spared)}"])
                         looked += 1
                         continue

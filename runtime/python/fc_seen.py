@@ -507,7 +507,8 @@ def spare(old, new, read=False, wrote=(), born=0):
     # The name that the new one got from a script before this one.
     mine = dict(x.split(">") for x in os.environ.get("FC_SPARED", "").split("|") if ">" in x).get(os.path.normcase(os.path.abspath(new)), "")
     mine = mine and os.path.join(os.path.dirname(new), os.path.basename(mine))
-    if mine and read:
+    named = os.path.basename(new).lower() in os.environ.get("FC_ASK", "").lower()
+    if mine and read and not named:
         # It was put back once already in this job, so a change of it was meant for the new one.
         import filecmp
 
@@ -515,7 +516,10 @@ def spare(old, new, read=False, wrote=(), born=0):
             return ""
         shutil.copy2(old, new)
         return mine if os.path.lexists(mine) else ""
-    if read or not since or (not mine and (born or os.path.getctime(new)) >= since) or os.path.basename(new).lower() in os.environ.get("FC_ASK", "").lower() or not _another(old, new):
+    if read or not since or (not mine and (born or os.path.getctime(new)) >= since):
+        return ""
+    # "Rebuild my pitch.pptx in green": a deck that was made anew without its chart and notes does not take the place of the old one, named or not.
+    if not (new.lower().endswith(PAPER) and _torn(old, new, False)) and (named or not _another(old, new)):
         return ""
     # The draft that the script before this one made gives way to the newer one. Any other file of this job keeps its name: "report_2" may be the second of three.
     free = mine if mine and os.path.abspath(mine) not in wrote else next((f for f in (f"{stem}_{n}{ext}" for n in range(2, 99)) if not os.path.lexists(f)), "")
@@ -523,6 +527,51 @@ def spare(old, new, read=False, wrote=(), born=0):
         shutil.copyfile(new, free)
         shutil.copy2(old, new)
     return free
+
+
+def before(path):
+    """The copy of a file that was there before the request and that a script of this job took away or wrote over."""
+    import json
+    from datetime import datetime
+
+    since, own = float(os.environ.get("FC_SINCE") or 0), os.path.normcase(os.path.abspath(path))
+    if not since or not os.environ.get("FC_KEEP"):
+        return ""
+    try:
+        with open(os.path.join(os.environ["FC_KEEP"], "list.jsonl"), encoding="utf-8") as f:
+            x = next((x for x in map(json.loads, f) if os.path.normcase(x["file"]) == own and datetime.fromisoformat(x["ts"]).timestamp() >= since), None)
+    except (OSError, ValueError, KeyError):
+        return ""
+    return x["backupFile"] if x and x.get("born", 0) / 1000 < since and os.path.isfile(x["backupFile"]) else ""
+
+
+def unwanted(path):
+    """Whether the request wants this file to go or to make room: "delete it and start over", "replace the old budget", "clean up this folder".
+    "Remove the duplicates" and "clean up this export" mean what stands in a file."""
+    base = os.path.basename(path)
+    stem = os.path.splitext(base)[0]
+    words = "|".join(map(re.escape, filter(None, re.split(r"[\W_\d]+", stem)))) or "file"
+    way = r"(?<!not )(?<!n.t )(?<!never )\b(?:delete|remove|erase|trash|get rid of|throw away|replace|overwrite|move|archive|rename|lösch\w*|entfern\w*|ersetz\w*|überschreib\w*|verschieb\w*|umbenenn\w*|archivier\w*|wirf|weg mit)\b"
+    what = rf"(?:files?|folders?|workbooks?|spreadsheets?|documents?|decks?|presentations?|datei(?:en)?|mappen?|{re.escape(base)}|{re.escape(stem)}|(?:old|existing|previous|earlier|alte\w*|bestehende\w*|vorige\w*) (?:\w+ ){{0,2}}(?:ones?|versions?|{words}))"
+    tidy = r"\b(?:clean(?:ing)? ?up|tidy(?: up)?|clear out|aufräum\w*|räum\w*)\b[^.\n]{0,40}\b(?:files|folders?|desktop|downloads|dateien|ordner)\b"
+    return bool(re.search(rf"(?i){way}(?:[^.\n]|\.(?=\w)){{0,40}}?\b{what}\b|{way} (?:it|them|everything|es|sie|alles)\b|{tidy}", os.environ.get("FC_ASK", "")))
+
+
+def back(kept, path):
+    """A script took away the file that was put back in this job, to make room for its own. Gives the name of the new one."""
+    import shutil
+
+    mine = dict(x.split(">") for x in os.environ.get("FC_SPARED", "").split("|") if ">" in x).get(os.path.normcase(os.path.abspath(path)), "")
+    if not mine:
+        return ""
+    shutil.copy2(kept, path)
+    return os.path.join(os.path.dirname(path), os.path.basename(mine))
+
+
+def parted(old, new, name):
+    """What the new file does not have of the one that was put back, and how to change that one instead."""
+    gone = _torn(old, new, False) if new.lower().endswith(PAPER) else []
+    return f". It has lost {' and '.join(gone)} of the old one. To keep them, open {name} with {'python-pptx' if new.lower().endswith('.pptx') else 'python-docx'}, change in it what the request names, such as colors or words, and save it" if gone else ""
 
 
 def lost(old, new, read=False, born=0):

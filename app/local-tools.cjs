@@ -277,7 +277,8 @@ function workplace(cwd, root, code) {
 // Workbooks from before the request that a script wrote over, and that were put back, with the name of the new one. For one request.
 const spares = new Map()
 const sparedIn = (chat) => { const s = spares.get(chat); return s && s.since === require('./wish.cjs').since(chat, homeDir()) ? [...s.files] : [] }
-const spared = (chat, file) => sparedIn(chat).find(([f]) => f === low(path.resolve(file)))?.[1] || ''
+// A file that the request names may still be changed in its place.
+const spared = (chat, file) => String(require('./wish.cjs').load(chat, homeDir()).ask || '').toLowerCase().includes(path.basename(file).toLowerCase()) ? '' : sparedIn(chat).find(([f]) => f === low(path.resolve(file)))?.[1] || ''
 function runPython({ code, file, args = [], cwd, root, protect = [], given = [], quiet = false, chat = '', timeoutMs = 30000 } = {}, signal) {
   const place = workplace(cwd, root, code), workdir = place.dir
   const limitMs = Math.max(1000, Math.min(120000, Number(timeoutMs) || 30000))
