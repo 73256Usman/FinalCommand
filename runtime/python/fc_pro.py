@@ -998,8 +998,11 @@ def action_build_spreadsheet(req: dict) -> dict:
                 ws.append(list(row))
             else:
                 ws.append([row])
+        # "$1,250.00" came as text and is a number now, which looks the same.
+        for place, look in (s.get("looks") or {}).items():
+            ws[place].number_format = look
         for col in ws.columns:
-            max_len = max((len(str(c.value or "")) for c in col), default=8)
+            max_len = max((len(str(c.value or "")) + (5 if c.number_format != "General" else 0) for c in col), default=8)
             ws.column_dimensions[col[0].column_letter].width = min(48, max(10, max_len + 3))
     wb.save(str(out))
     gone = [n for n in gone if n not in wb.sheetnames]

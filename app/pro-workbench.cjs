@@ -260,6 +260,7 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   }
   if (action === 'build_spreadsheet' && payload.sheets) {
     const sums = require('./sheet-sums.cjs').settle(payload.sheets, wish.totals, wish.ask)
+    if (sums.odd) return { error: `Nothing was written. ${sums.odd}` }
     if (sums.lost.length) return { error: `There are no numbers to add up for ${sums.lost.slice(0, 6).join(', ')}, so nothing was written. ABOVE means the numbers over the cell in the same column, LEFT the numbers before it in the same row. Put the formula into the column or row that holds the numbers.` }
     const file = payload.outputPath || '', again = require('./sheet-again.cjs').merge(file, sums.sheets)
     if (again.error) return { error: again.error }

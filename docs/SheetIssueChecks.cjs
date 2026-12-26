@@ -106,11 +106,56 @@ function later() {
   check(/adds up only empty cells/.test(told('a budget: housing 900, food 350, savings 200', empty)) && !told('a budget: housing 900, food 350, savings 200', sheet('B', heads, [['Housing', 900, '', ''], ['Food', 350, '', ''], ['Savings', 200, '', ''], ends])) && !told('a budget for 2026', empty), '148: amounts of the request that were forgotten are still noticed')
 }
 
+// 144, 153, 139: a whole sheet in the place of a row. Python only said "Cannot convert ['Category', 'Total'] to Excel".
+function packed() {
+  const H = ['Category', 'Total'], R = [['Income', 5], ['Housing', 3]], get = (given) => JSON.stringify((S.settle(given, '', '').sheets || []).map((s) => [s.name, s.headers, s.rows])), one = JSON.stringify([['S', H, R]])
+  for (const [what, given] of [
+    ['a sheet for every row', [sheet('S', H, R.map((r) => sheet(r[0], H, [r])))]], ['one sheet in the rows', [sheet('S', H, [sheet('Category', H, R)])]], ['only "headers": true', [sheet('S', H, [{ headers: true, rows: R }])]], ['a list in the list', [sheet('S', H, [R])]], ['with its headings', [sheet('S', H, [[H, ...R]])]], ['a list for every row', [sheet('S', H, R.map((r) => [r]))]],
+    ['the headings once more', [sheet('S', H, [H, ...R])]], ['a sheet beside ordinary rows', [sheet('S', H, [R[0], sheet('x', H, [R[1]])])]], ['headings only inside', [{ name: 'S', rows: [sheet('S', H, R)] }]], ['rows is the sheet', [{ name: 'S', rows: { headers: H, rows: R } }]], ['one sheet and no list of sheets', sheet('S', H, R)], ['sheets by their names', { S: { headers: H, rows: R } }],
+  ]) check(get(given) === one, '144: taken as it is meant: ' + what, get(given))
+  const tax = (x, sum) => settled([sheet('S', ['Item', 'Cost', 'Tax'], [['Item', 'Cost', 'Tax'], ['a', 10, x], ['Total', sum, '']])]).rows.map((r) => r.join('|')).join(' ')
+  check(tax('=B2*2', '=SUM(B2:B2)') === 'a|10|=B2*2 Total|=SUM(B2:B2)|' && tax('=B3*2', '=SUM(B3:B3)') === 'Item|Cost|Tax a|10|=B3*2 Total|=SUM(B3:B3)|', '144: a second heading goes, unless the formulas were written with it in mind', [tax('=B2*2', '=SUM(B2:B2)'), tax('=B3*2', '=SUM(B3:B3)')])
+  check(get([{ name: 'Book', rows: [sheet('A', ['x', 'y'], [['p', 1]]), sheet('B', ['z'], [[2]])] }]) === JSON.stringify([['A', ['x', 'y'], [['p', 1]]], ['B', ['z'], [[2]]]]), '144: sheets with headings of their own are sheets')
+  for (const [what, rows] of [['other headings inside', [sheet('x', ['Month', 'Rent', 'Food'], [['Jan', 1, 2]])]], ['a list in a cell', [['Income', [5, 6]]]], ['an object in a cell', [['Income', { value: 5 }]]], ['every cell in a list', [[['Income'], [5]]]]]) {
+    const said = [says([sheet('S', H, rows)]), says([sheet('S', H, rows)], true)]
+    check(said.every((x) => /^On the sheet "S" a list or an object stands where one value belongs: write each row as a list with one value for each heading, such as .*"rows": \[\["Rent", 900\], \["Food", 300\]\], and give another table a sheet of its own\.$/.test(x)), '144: the right shape is said in one sentence: ' + what, said)
+  }
+  for (const given of [sheet('S', H, R), sheet('S', ['Table', 'Rows'], [{ table: 'orders', rows: 1200 }]), sheet('S', ['1', '2'], [[1, 2], [2, 4]]), sheet('S', ['Item', 'Cost'], [['Rent', 900], ['', ''], ['Item', 'Cost'], ['Food', 300]]), sheet('S', ['Name'], ['Ana', 'Bo'])]) { const rows = settled([given]).rows; check(rows.length === given.rows.length && !says([given]), '144: ordinary rows stay', rows) }
+}
+
+// Numbers that came as text stayed text, and the total below them was 0.
+function digits() {
+  const column = (head, values, names = values.map((_, i) => 'row ' + 'abcdef'[i])) => { const s = settled([sheet('S', ['What', head], values.map((v, i) => [names[i], v]))]); return JSON.stringify([s.rows.map((r) => r[1]), s.looks]) }
+  const turns = (head, values, want, looks, names) => check(column(head, values, names) === JSON.stringify([want, looks]), 'text to numbers: ' + head + ' ' + values, column(head, values, names))
+  turns('Pieces', ['4', '7', '=SUM(B2:B3)'], [4, 7, '=SUM(B2:B3)']); turns('Pieces', ['4', 7, 'n/a', ''], [4, 7, 'n/a', '']); turns('Visitors', ['1,250', '900'], [1250, 900], { B2: '#,##0' }); turns('Amount', ['1,250.00', '-45.5'], [1250, -45.5], { B2: '#,##0.00' })
+  turns('Amount', ['$1,250.00', '-$900', '=SUM(B2:B3)'], [1250, -900, '=SUM(B2:B3)'], { B2: '"$"#,##0.00', B3: '"$"#,##0', B4: '"$"#,##0.00' }); turns('Betrag', ['1.250,00 €', '12,50 €'], [1250, 12.5], { B2: '#,##0.00 "€"', B3: '#,##0.00 "€"' }); turns('Preis', ['12,50', '3'], [12.5, 3], { B2: '0.00' }); turns('Value', ['$900', '19%'], [900, '19%'], { B2: '"$"#,##0' })
+  for (const h of ['Cost per item', 'Price per year', 'Number of guests', 'Items', 'Year 1', 'Part 2', '2026', 'Phone', 'Rooms', 'Anzahl']) turns(h, ['30', '45'], [30, 45])
+  turns('Amount', ['134.45000000000002', '0.5'], [134.45000000000002, 0.5]); turns('Votes', ['12', '5'], [12, 5], undefined, ['Yes', 'No']); turns('Amount', ['12000', '30', '900'], [12000, 30, 900], undefined, ['Spare part', 'Phone', 'New model'])
+  // Written with digits and no amount.
+  for (const [h, ...values] of [['Code', '4711', '4712'], ['Customer ID', '17', '18'], ['Order No.', '1001', '1002'], ['Artikelnummer', '1001', '1002'], ['ZIP code', '10115', '80331'], ['Phone', '5550142', '5550143'], ['Phone number', '30', '45'], ['Player', '007', '100'], ['Card', '4111111111111111', '5500000000000004'], ['When', '2026-04-01', '2026-04-02'], ['When', '01.04.2026', '12.04.2026'], ['When', '20260401', '20260402'], ['Start', '08:00', '16:30'], ['Year', '2025', '2026'], ['Version', '1.9', '1.10'], ['Item', '1001', '1002'],
+    ['Weight', '5 kg', '7 kg'], ['Share', '50%', '30%'], ['House', '12', '14a'], ['Result', '3-1', '2-2'], ['Ages', '4,7', '3,12'], ['Amount', '$900', '€800'], ['Amount', '1.250', '3.400'], ['Betrag', '1,250', '3,400'], ['Notes', '4', 'nice', 'good']]) turns(h, values, values)
+  turns('Value', ['5550142', '4711', '2026', '900'], ['5550142', '4711', '2026', 900], undefined, ['Phone', 'Order no.', 'Year', 'Rent'])
+  const all = (headers, rows) => JSON.stringify(settled([sheet('S', headers, rows)]).rows)
+  check(all(['Item', '2025', '2026'], [['Pay', '5000', '2050'], ['Costs', '2025', '2026'], ['Rent', '2000', '2000']]) === JSON.stringify([['Pay', 5000, 2050], ['Costs', '2025', '2026'], ['Rent', 2000, 2000]]) && settled([sheet('S', ['Item', '2025'], [['Rent', '900']])]).headers[1] === '2025', 'text to numbers: years above a column stay, amounts that look like years do not')
+  check(all([], [['Item', '2026'], ['Rent', '900']]) === JSON.stringify([['Item', '2026'], ['Rent', 900]]) && all([], [['Rent', '2000'], ['Food', '300']]) === JSON.stringify([['Rent', 2000], ['Food', 300]]), 'text to numbers: also without a list of headings')
+  check(all(['Item', 'Stars', 'Top'], [['a', '5', '=IF(B2="5","top","")']]) === JSON.stringify([['a', '5', '=IF(B2="5","top","")']]), 'text to numbers: not where a formula wants the text')
+  // What stays text gets no total from the app, and a sum over it is named.
+  const added = (headers, rows) => S.settle([sheet('S', headers, rows)], 'all', 'with totals').added.join()
+  check(added(['Item', 'Qty'], [['1001', '4'], ['1002', '7']]) === 'row 4, Total | =SUM(B2:B3)' && !added(['Name', 'Amount'], [['a', '1.250'], ['b', '3.400']]), 'text to numbers: a total only over numbers', [added(['Item', 'Qty'], [['1001', '4'], ['1002', '7']]), added(['Name', 'Amount'], [['a', '1.250'], ['b', '3.400']])])
+  const texts = [sheet('S', ['Name', 'Amount'], [['a', '1.250'], ['b', '3.400'], ['Total', '=SUM(B2:B3)']])]
+  check(/adds up numbers that are written as text and count as 0 \(B2, B3\)/.test(says(texts)) && !says(texts, true), 'text to numbers: a sum that would be 0 is named once', says(texts))
+}
+
 // The calls that the model really sent, up to the finished file.
 async function built() {
   const { docAnalytics } = app('pro-workbench.cjs'), { grids, defects } = app('defects.cjs')
+  const money = await docAnalytics({ action: 'build_spreadsheet', outputPath: 'money.xlsx', sheets: [sheet('S', ['Item', 'Code', 'Price'], [['Pen', '0012', '$1,250,000.00'], ['Ink', '4711', '$900'], ['Total', '', '=SUM(C2:C3)']])] }, dir)
+  const cells = JSON.parse(py('import openpyxl,json\ns=openpyxl.load_workbook("money.xlsx",data_only=True).active\nprint(json.dumps([[[c.value,c.number_format] for c in r[1:]] for r in s.iter_rows(min_row=2)]+[s.column_dimensions["C"].width]))'))
+  check(JSON.stringify(cells.slice(0, 3)) === JSON.stringify([[['0012', 'General'], [1250000, '"$"#,##0.00']], [['4711', 'General'], [900, '"$"#,##0']], [[null, 'General'], [1250900, '"$"#,##0.00']]]) && cells[3] > 13, 'text to numbers: money looks the same in the file, and its total too', [cells, money.error])
   const open = await docAnalytics({ action: 'build_spreadsheet', outputPath: 'blank.xlsx', sheets: [sheet('B', ['Category', 'Budgeted Amount', 'Actual Spending'], [['Housing', '', ''], ['Food', '', ''], ['Total', '=SUM(B2:B3)', '=SUM(C2:C3)']])] }, dir)
   check(/row 4: Total \| 0 \(=SUM\(B2:B3\)\) \| 0 \(=SUM\(C2:C3\)\)/.test(open.nowHolds) && !defects(open.created, { asked: 'can you make me a budgeting spreedsheet', fresh: true }).length, '148: the finished empty budget has its totals, and the check at the end has nothing against it', [open.nowHolds, defects(open.created, { asked: 'can you make me a budgeting spreedsheet', fresh: true })])
+  const odd = await docAnalytics({ action: 'build_spreadsheet', outputPath: 'odd.xlsx', sheets: [sheet('S', ['a', 'b'], [['x', [1, 2]]])] }, dir)
+  check(/^Nothing was written\. On the sheet "S" a list or an object stands/.test(odd.error) && !fs.existsSync(path.join(dir, 'odd.xlsx')), '144: the tool says it too, and writes nothing', odd)
 }
 
 function gate() {
@@ -223,7 +268,7 @@ function links() {
 }
 
 async function run() {
-  formulas(); honest(); headings(); later(); gate(); links()
+  formulas(); honest(); headings(); later(); packed(); digits(); gate(); links()
   await built()
   await saves()
   await files()
