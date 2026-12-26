@@ -1019,11 +1019,24 @@ def _replacing(make):
     def run(req: dict) -> dict:
         folder = Path(str(req.get("outputPath") or req.get("output") or "")).parent
         old = {os.path.normcase(p.absolute()) for p in folder.iterdir()} if folder.is_dir() else set()
+
+        def formulas():
+            try:
+                import fc_seen
+
+                return fc_seen._content(str(req.get("outputPath") or req.get("output") or ""))[1]
+            except Exception:
+                return 0
+
+        had = formulas()
         got = make(req)
         made = got.get("converted") or got.get("created") or []
         over = [Path(m).name for m in ([made] if isinstance(made, str) else made) if os.path.normcase(Path(m).absolute()) in old]
         if over:
             got["replaced"] = f"{', '.join(over[:8])} was there before and is replaced." + (" The old one is kept, workspace_undo with undo_file brings it back." if os.environ.get("FC_KEEP") else "")
+            now = formulas()
+            if now < had:
+                got["replaced"] += f" It held {had} formulas and holds {now or 'none'} now. If a total got lost that way, send the call again with it."
         return got
     return run
 

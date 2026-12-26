@@ -379,35 +379,71 @@ def _another(old, new):
 
     def read(path):
         with open(path, "rb") as f:
-            rows = [[[str(v) for v in row if v is not None] for row in s.iter_rows(values_only=True)] for s in openpyxl.load_workbook(f).worksheets]
-        heads = [next((row for row in sheet if sum(bool(re.search(r"[^\W\d_]", v)) for v in row) > 1), []) for sheet in rows]
-        return {v for sheet in rows for row in sheet for v in row}, {v.lower() for row in heads for v in row}
+            book = openpyxl.load_workbook(f).worksheets
+            rows = [[[str(v).strip().lower() for v in row if v is not None] for row in s.iter_rows(values_only=True)] for s in book]
+        word = re.compile(r"(?s)(?!=).*[^\W\d_]").match
+        every, heads = {v for sheet in rows for row in sheet for v in row}, {v for sheet in rows for v in next((row for row in sheet if sum(bool(word(v)) for v in row) > 1), [])}
+        return every, heads, {v for v in every if word(v)} - heads, {s.title.lower() for s in book}
 
-    # New numbers under the same headings are the old workbook brought up to date, and one that holds nothing new is a shorter version of it.
-    (was, top), (has, now) = read(old), read(new)
-    same = len(was & has)
-    return same * 2 < len(was) and same < len(has) * 0.8 and len(top & now) * 2 <= len(top)
+    # New numbers beside the same names are the old workbook brought up to date, as long as one of its sheets is still there.
+    every, heads, names, sheets = ((len(a & b) * 2, len(a)) for a, b in zip(read(old), read(new)))
+    return every[0] < every[1] and (heads[0] <= heads[1] or names[0] < names[1] or not sheets[0])
+
+
+def _near(path):
+    """The path as a script in this folder needs it. A bare name would mean another file when this one lies in a folder below."""
+    try:
+        near = os.path.relpath(path)
+    except ValueError:
+        near = path
+    return path if near.startswith("..") else near
+
+
+def _said(path):
+    """The same as it is written in Python, also for "Anna's plan.xlsx"."""
+    near = _near(path)
+    return f'r"{near}"' if "'" in near else f"r'{near}'"
+
+
+def _aside(old, new):
+    """A name beside the new file that nothing has yet, for the older one. Empty when that lies there already."""
+    import filecmp
+
+    stem, ext = os.path.splitext(new)
+    for f in (f"{stem}_old{n}{ext}" for n in ("", *(f"_{i}" for i in range(2, 99)))):
+        if not os.path.exists(f):
+            return f
+        if filecmp.cmp(f, old, shallow=False):
+            return ""
+
+
+def _first(old, new, since):
+    """What the person had: the first copy since the request. A later one may hold a draft of this job."""
+    import json
+    from datetime import datetime
+
+    try:
+        with open(os.path.join(os.path.dirname(old), "list.jsonl"), encoding="utf-8") as f:
+            return next((x["backupFile"] for x in map(json.loads, f) if os.path.normcase(x["file"]) == os.path.normcase(os.path.abspath(new)) and datetime.fromisoformat(x["ts"]).timestamp() >= since and os.path.isfile(x["backupFile"])), old)
+    except (OSError, ValueError, KeyError):
+        return old
 
 
 def _both(old, new):
     """How the person gets the new workbook and still has the old one."""
-    try:
-        name = os.path.relpath(new)
-    except ValueError:
-        name = new
-    name = new if name.startswith("..") else name
-    stem, ext = os.path.splitext(name)
+    stem, ext = os.path.splitext(new)
     free = next((f for f in (f"{stem}_{n}{ext}" for n in range(2, 99)) if not os.path.exists(f)), f"{stem}_new{ext}")
-    return f"import shutil; shutil.copyfile(r'{name}', r'{free}'); shutil.copyfile(r'{old}', r'{name}')", free
+    return f"import shutil; shutil.copyfile({_said(new)}, {_said(free)}); shutil.copyfile({_said(old)}, {_said(new)})", _near(free)
 
 
-def spare(old, new):
+def spare(old, new, read=False):
     """What was there before the request keeps its name, unless the request names it. A new workbook that a script wrote over it gets a free
     name, as build_spreadsheet gives it one. A model that only hears about this writes over the file once more. Gives the name of the new one."""
     import shutil
 
+    # A script that read the workbook before it wrote it changed that one.
     since, (stem, ext) = float(os.environ.get("FC_SINCE") or 0), os.path.splitext(new)
-    if not since or os.path.getctime(new) >= since or os.path.basename(new).lower() in os.environ.get("FC_ASK", "").lower() or not _another(old, new):
+    if read or not since or os.path.getctime(new) >= since or os.path.basename(new).lower() in os.environ.get("FC_ASK", "").lower() or not _another(old, new):
         return ""
     # The draft that the script before this one made gives way to the newer one.
     free = next((f for f in (f"{stem}_{n}{ext}" for n in range(2, 99)) if not os.path.lexists(f) or os.path.getctime(f) >= since), "")
@@ -417,7 +453,7 @@ def spare(old, new):
     return free
 
 
-def lost(old, new):
+def lost(old, new, read=False):
     """What a workbook had before the script changed it and does not have any more."""
     try:
         (sheets, formulas, charts), (now, left, shown) = _content(old), _content(new)
@@ -438,24 +474,28 @@ def lost(old, new):
     if shown < charts:
         said.append(f"{charts - shown} chart")
     # What was there before the request belongs to the person. A draft of the same job may have been wrong, so nobody is sent back to it.
-    own = os.path.getctime(new) >= (float(os.environ.get("FC_SINCE") or 0) or float("inf"))
+    since = float(os.environ.get("FC_SINCE") or 0) or float("inf")
+    own, first = os.path.getctime(new) >= since, _first(old, new, since)
     try:
-        if _another(old, new):
-            if own:
+        # A script that read the workbook before it wrote it has most likely changed that one: what got lost is told below, and a doubt here.
+        if not (read and said) and _another(first, new):
+            aside = _aside(first, new)
+            if own or not aside:
                 return ""
-            both, free = _both(old, new)
+            both, free = _both(first, new)
+            if read:
+                return f" (little of what stood in it before the request is left. If the request wants it changed like that, go on. If this is a new workbook, the person gets both with: {both})"
             name = os.path.basename(new)
             if name.lower() in os.environ.get("FC_ASK", "").lower():
-                stem, ext = os.path.splitext(name)
-                return f" (another workbook named {name} stood here before the request. If the request wants this file anew, keep the old one beside it: import shutil; shutil.copyfile(r'{old}', r'{stem}_old{ext}'), and say so in the answer. If the request is to change the old one, put it back: import shutil; shutil.copyfile(r'{old}', r'{name}'), and make the changes with the edit tool.)"
-            return f" ({'LOST ' + ' and '.join(said) if said else 'OVERWRITTEN'}: another workbook had this name before the request. Run this, then the person has both: {both}. After that go on with {free} and name it in the answer. Only if the request is to change the old workbook itself, put just that one back and make the changes with the edit tool.)"
+                return f" (another workbook named {name} stood here before the request. If the request wants this file anew, keep the old one beside it: import shutil; shutil.copyfile({_said(first)}, {_said(aside)}), and say so in the answer. If the request is to change the old one, put it back: import shutil; shutil.copyfile({_said(first)}, {_said(new)}), and make the changes with the edit tool.)"
+            return f" ({'LOST ' + ' and '.join(said) if said and first == old else 'OVERWRITTEN'}: another workbook had this name before the request. Run this, then the person has both: {both}. After that go on with {free} and name it in the answer. Only if the request is to change the old workbook itself, put just that one back and make the changes with the edit tool.)"
     except Exception:
         pass
     if not said:
         return f" (the sheet {', '.join(f'{a} is now called {b}' for a, b in list(names.items())[:4])}: ws.title is the name of the tab, a heading goes into a cell)" if names else ""
     if own:
-        return f" (gone since your own draft: {' and '.join(said)}. If the draft was wrong, stay with this file and write the right formulas into its cells instead of fixed numbers. Only if it was right, take it back: import shutil; shutil.copyfile(r'{old}', r'{os.path.basename(new)}'))"
-    return f" (LOST {' and '.join(said)}. The file on disk no longer has them, so do not go on with it. Put the kept original back: import shutil; shutil.copyfile(r'{old}', r'{os.path.basename(new)}'). Then make the changes with the edit tool on that file, line by line as read shows it: formulas and totals move along by themselves. pandas cannot change a workbook, it writes a new one.)"
+        return f" (gone since your own draft: {' and '.join(said)}. If the draft was wrong, stay with this file and write the right formulas into its cells instead of fixed numbers. Only if it was right, take it back: import shutil; shutil.copyfile({_said(old)}, {_said(new)}))"
+    return f" (LOST {' and '.join(said)}. The file on disk no longer has them, so do not go on with it. Put the kept original back: import shutil; shutil.copyfile({_said(old)}, {_said(new)}). Then make the changes with the edit tool on that file, line by line as read shows it: formulas and totals move along by themselves. pandas cannot change a workbook, it writes a new one.)"
 
 
 _TRIED, _AMOUNTS, _PLACES = {}, {}, {}
