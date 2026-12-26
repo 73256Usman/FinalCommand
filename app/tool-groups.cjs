@@ -6,7 +6,7 @@ const GROUPS = {
   documents: {
     tools: ['doc_analytics'],
     about: 'SQL over CSV, Excel and Parquet; read and create PDF, Word, Excel and PowerPoint; convert documents; saved plans',
-    words: /\b(?:sql|duckdb|parquet|excel|xlsx?|spreadsheets?|workbooks?|pdfs?|docx?|word (?:doc|file|document)|pptx?|powerpoint|slides?|slide deck|presentation|pandoc|convert|invoices?|ledgers?|accounting|trackers?|contracts?|reports?|memos?|resumes?|cv)\b/i,
+    words: /\b(?:sql|duckdb|parquet|excel|xlsx?|spreadsheets?|workbooks?|pdfs?|docx?|word (?:doc|file|document)|(?<!\dk?(?:ish)?[ -])word (?:(?:cover )?letter|summary|brief|proposal|plan|outline|notes?)|pptx?|powerpoint|slides?|slide deck|presentation|pandoc|convert|invoices?|ledgers?|accounting|trackers?|contracts?|reports?|memos?|r[eé]sum(?:es?)?|cv)\b/i,
     guide: 'Use doc_analytics for SQL over tables, PDF, DOCX, XLSX, PPTX, pandoc conversion and persistent plans.',
   },
   web: {
