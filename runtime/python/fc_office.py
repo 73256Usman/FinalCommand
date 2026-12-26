@@ -606,13 +606,16 @@ def slides(req, base):
                     r.text, r.font.size, r.font.color.rgb, r.font.bold = part, Pt(size), color, bold or n % 2 == 1
             p.space_after = Pt(size * 0.4)
 
-    made = 0
+    made, full = 0, []
     for i, (spec, files) in enumerate(zip(specs, pictures)):
         points, sub, table = _list(spec.get("bullets") or spec.get("points") or spec.get("content") or spec.get("text") or spec.get("body")), str(spec.get("subtitle") or ""), spec.get("table")
         if isinstance(table, dict):
             table = [table.get("headers") or []] + list(table.get("rows") or [])
         table = [list(r.values()) if isinstance(r, dict) else list(r) for r in table or [] if isinstance(r, (list, tuple, dict))]
         table = [r for r in table if r]
+        words = sum(len(re.findall(r"[^\W_][\w'’-]*", str(p))) for p in [sub, *(p.get("text") or next(iter(p.values()), "") if isinstance(p, dict) else p for p in points)])
+        if len(points) > 8 or words > 80:
+            full.append(f"slide {i + 1} has {len(points)} bullet{'' if len(points) == 1 else 's'} and {words} words")
         cover = i == 0 and not (points or files or table)
         s = prs.slides.add_slide(prs.slide_layouts[0 if cover else 1 if points else 5])
         made += 1
@@ -673,4 +676,5 @@ def slides(req, base):
         if spec.get("notes"):
             s.notes_slide.notes_text_frame.text = str(spec["notes"])
     prs.save(str(out))
-    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **counts(out)}
+    note = {"note": f"Too much to read on a screen: {', '.join(full[:6])}{f' and {len(full) - 6} more' if len(full) > 6 else ''}. Unless the request wants every word of it there, keep at most 6 short bullets on a slide, put the rest into its notes or on one more slide, and build the deck again."} if full else {}
+    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **counts(out), **note}

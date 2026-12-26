@@ -361,6 +361,22 @@ function doubles(head, rows, asked) {
   }
   return ''
 }
+// Words in a finished PDF that nobody can read. A program has to look for them, so each version of a file is looked at once.
+const looked = new Map()
+function crossed(file, info) {
+  const key = `${file}|${info.size}|${info.mtimeMs}`
+  if (!looked.has(key)) {
+    const python = path.join(__dirname, '..', 'runtime', 'python', 'python.exe'), code = 'import sys,json,fc_seen;print(json.dumps(fc_seen.crossed(sys.argv[1])))'
+    let got = {}
+    try { got = JSON.parse(require('node:child_process').spawnSync(python, ['-I', '-S', '-B', '-c', code, file], { encoding: 'utf8', windowsHide: true, timeout: 4000 }).stdout) } catch {}
+    const [cut, over] = [got.cut?.[0], got.over?.[0]], out = []
+    if (cut) out.push(`has words beyond the edge of page ${cut[0]}, where nobody can read them: ${few(cut[1].map((w) => `"${w}"`), 6)}. Give them more room: smaller columns or text, a page in landscape, or one more page`)
+    if (over) out.push(`has words printed over each other on page ${over[0]}: ${few(over[1].map(([a, b]) => `"${a}" and "${b}"`), 4)}. Give each text its own place${/matplotlib|chrome/i.test(got.by) ? '' : '. With fpdf, pdf.table() and multi_cell() break a long text inside its column, cell() and text() do not'}`)
+    if (looked.size > 200) looked.clear()
+    looked.set(key, out)
+  }
+  return looked.get(key)
+}
 // "about" is what the request says about this file, "twin" the file it was copied from.
 function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '' } = {}) {
   let out = []
@@ -419,7 +435,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'xlsx' && info.size < 3e6) { const s = require('./as-asked.cjs').astray(grids(file)); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))
     if (ext === 'pptx') { const s = offSlide(file); if (s) out.push(s) }
-    if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf'] }
+    if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf']; out.push(...crossed(file, info)) }
     const single = onePage(file, ext, part)
     if (single) out.push(single)
     if (/^xls[xm]$/.test(ext) && twin) {

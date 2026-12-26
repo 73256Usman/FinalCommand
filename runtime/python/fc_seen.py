@@ -94,6 +94,87 @@ def _pages(path):
     return f"{len(pages)} pages, starts with: {_cut(text, 90)}" if text.strip() else f"{len(pages)} pages, no text on the first one"
 
 
+def crossed(path):
+    """What nobody can read on the first pages of a PDF: words beyond the edge, and words that are printed over each other."""
+    import ctypes
+    import functools
+    import itertools
+    import time
+
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as raw
+
+    @functools.cache
+    def pale(text):
+        r, g, b, a = (ctypes.c_uint() for _ in range(4))
+        raw.FPDFPageObj_GetFillColor(ctypes.cast(text, raw.FPDF_PAGEOBJECT), r, g, b, a)
+        return a.value < 128 or 170 < min(r.value, g.value, b.value) < 250
+
+    def pairs(boxes):
+        """Two texts of about the same size at one place. A large pale word behind the page is a watermark."""
+        boxes = sorted(boxes, key=lambda b: b[1])
+        for k, a in enumerate(boxes):
+            if time.process_time() > end:
+                return
+            for b in itertools.islice(boxes, k + 1, None):
+                if b[1] >= a[3]:
+                    break
+                wide, high = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - b[1]
+                if wide > 0.5 * min(a[2] - a[0], b[2] - b[0], 6) and high > 0.5 * min(a[3] - a[1], b[3] - b[1]) and 0.4 < (a[3] - a[1]) / (b[3] - b[1]) < 2.5:
+                    yield a, b
+
+    doc, got, end = pdfium.PdfDocument(path), {"cut": [], "over": []}, time.process_time() + 1.5
+    try:
+        # Only what scripts and tools of this app make a PDF with (fpdf gives no name). The pages of other programs are the person's own.
+        by = got["by"] = f"{doc.get_metadata_value('Producer')} {doc.get_metadata_value('Creator')}".strip()
+        if not re.search(r"(?i)^$|fpdf|HeadlessChrome|matplotlib|reportlab", by):
+            return got
+        for n in range(min(len(doc), 30)):
+            text, (left, low, right, high) = doc[n].get_textpage(), doc[n].get_bbox()
+            runs = [r for r in (text.get_rect(i) for i in range(text.count_rects())) if r[2] > r[0] and r[3] > r[1]]
+            # Nearly every page is in order, and this shows it at once.
+            if not any(r[0] < left or r[1] < low or r[2] > right or r[3] > high for r in runs) and not next(pairs(runs), None):
+                continue
+            chars, box = {}, raw.FS_RECTF()
+            for i in range(text.count_chars()):
+                sign, of = chr(raw.FPDFText_GetUnicode(text, i)), ctypes.cast(raw.FPDFText_GetTextObject(text, i), ctypes.c_void_p).value
+                if sign.strip() and raw.FPDFText_GetLooseCharBox(text, i, box) and box.right > box.left and box.top > box.bottom:
+                    chars[i] = (box.left, box.bottom, box.right, box.top, i, sign, of)
+
+            def word(i):
+                """The whole word around a letter. Some programs write a word in several pieces, close together."""
+                joined = lambda a, b: a in chars and b in chars and (chars[a][6] == chars[b][6] or (abs(chars[b][0] - chars[a][2]) < 0.2 * (chars[a][3] - chars[a][1]) and abs(chars[b][1] - chars[a][1]) < 1))
+                a = b = i
+                while joined(a - 1, a):
+                    a -= 1
+                while joined(b, b + 1):
+                    b += 1
+                return a, "".join(chars[k][5] for k in range(a, b + 1))
+
+            letters = [c for c in chars.values() if c[5].isalnum()]
+            out, last = [], None
+            for a, w in dict.fromkeys(word(c[4]) for c in letters if not (left <= (c[0] + c[2]) / 2 <= right and low <= (c[1] + c[3]) / 2 <= high)):
+                # Words that were written in one go are said in one go.
+                out[-1:] = [f"{out[-1]} {w}"] if last == (a, chars[a][6]) else [*out[-1:], w]
+                last = (a + len(w) + 1, chars[a][6])
+            if sum(map(len, out)) > 2:
+                got["cut"].append([n + 1, list(dict.fromkeys(out))])
+            over = {}
+            for a, b in pairs(letters):
+                # The same letter twice is a shadow or an outline, and a pale one behind a dark one a watermark.
+                if a[6] != b[6] and a[5] != b[5] and pale(a[6]) == pale(b[6]):
+                    two = tuple(sorted((word(a[4]), word(b[4]))))
+                    over[two] = over.get(two, 0) + 1
+            # A single letter in another one is a sign, such as in the logo of LaTeX.
+            if over := dict.fromkeys((a[1], b[1]) for (a, b), times in over.items() if times > 1 and a != b):
+                got["over"].append([n + 1, list(over)])
+            if time.process_time() > end:
+                break
+    finally:
+        doc.close()
+    return got
+
+
 def _json(path):
     import json
 
