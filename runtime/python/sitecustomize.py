@@ -355,6 +355,9 @@ def _keep_files():
             path = os.path.abspath(os.fsdecode(name))
             low = os.path.normcase(path)
             for top, x in guarded:
+                # Beside the projects only a new file is lost. A new folder there is a new project.
+                if x.get("flat") and (os.path.dirname(low) != top or os.path.lexists(path) or event in ("os.mkdir", "os.rmdir")):
+                    continue
                 if x.get("own"):
                     # Python opens a database for writing, also when a script only reads it.
                     if low.startswith(top + os.sep) and not (low + os.sep).startswith(x["but"]) and not (event == "sqlite3.connect" and os.path.lexists(path)):
@@ -511,7 +514,9 @@ def _keep_files():
             if word == "changed" and (os.path.isdir(path) or path in copies and only_read(path, *copies[path])):
                 continue
             inside = ""
-            if now and path.lower().endswith(".zip"):
+            if now and os.path.isfile(path) and not os.path.getsize(path):
+                inside = "" if path.endswith(("__init__.py", ".gitkeep")) else " (EMPTY, 0 bytes)"
+            elif now and path.lower().endswith(".zip"):
                 try:
                     import zipfile
 

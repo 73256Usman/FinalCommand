@@ -204,6 +204,16 @@ async function store() {
     ['write', { file_path: path.join(os.homedir(), 'Desktop', 'x.md') }], ['pwsh', { command: 'Set-Content D:\\out\\x.txt hi' }], ['write', { file_path: inApp('x.md') }, root], ['edit', { file_path: inApp('docs', 'x.md') }, inApp('docs')]]) check(!own(name, input, project), '146: as before: ' + name + ' ' + JSON.stringify(input).slice(0, 70), own(name, input, project))
   const R = JSON.stringify(root).slice(1, -1), below = () => fs.readdirSync(root).join(), was = below()
   for (const code of [`import matplotlib\nmatplotlib.use("Agg")\nimport matplotlib.pyplot as plt\nplt.bar([1], [2])\nplt.savefig("${R}/output/x.png")`, `import os\nos.makedirs("${R}/output")`, `open("${R}/x.txt", "w")`, `open("${R}/data/x.txt", "w")`, `import openpyxl\nopenpyxl.Workbook().save("${R}/x.xlsx")`, `import os\nos.chdir("${R}")\nopen("x.txt", "w")`]) { const r = await runPython({ code, root: dir, protect: rules }); check(r.exitCode === 1 && says.test(r.stderr) && below() === was, '146: a script saves nothing there: ' + code.split('\n').at(-1), [r.stderr.slice(-300), below()]) }
+  // 147: an empty file out of an archive is named as one, so that the answer can say so.
+  const empty = await runPython({ code: 'import zipfile\nwith zipfile.ZipFile("in.zip", "w") as z:\n    z.writestr("none.csv", ""); z.writestr("some.csv", "a\\n1\\n"); z.writestr("pack/__init__.py", "")\nzipfile.ZipFile("in.zip").extractall("out")', root: dir, protect: rules })
+  check((empty.fileChanges || []).some((x) => /none\.csv \(EMPTY, 0 bytes\)/.test(x)) && !(empty.fileChanges || []).some((x) => /(?:some\.csv|__init__\.py) \(EMPTY/.test(x)), '147: an empty file is named', empty)
+  // One level above the project nobody looks either. The folder of the projects can be the project itself, and a new folder in it is one.
+  const above = /only holds the projects.*Save results in the project folder, by their name alone\. That is /
+  for (const f of [inApp('workspace', 'x.png'), inApp('workspace', 'Projects', 'x.md')]) {
+    check(above.test(own('write', { file_path: f })) && !own('write', { file_path: f }, path.dirname(f)), '146: not beside the projects: ' + path.basename(path.dirname(f)), own('write', { file_path: f }))
+    const r = await runPython({ code: `open(${JSON.stringify(f)}, "w").write("x")`, root: dir, protect: rules })
+    check(r.exitCode === 1 && above.test(r.stderr) && !fs.existsSync(f), '146: neither from a script', r.stderr.slice(-300))
+  }
   const calmly = await runPython({ code: `import os, tempfile\nprint(len(open("${R}/START HERE.txt", encoding="utf-8").read()) > 0)\nopen(tempfile.mktemp(), "w").write("x")\nos.makedirs("${R}/workspace/Projects/Two", exist_ok=True)\nopen("fine.txt", "w").write("x")\nopen(${JSON.stringify(path.join(temp, 'elsewhere.txt'))}, "w").write("x")`, root: dir, protect: rules })
   check(calmly.exitCode === 0 && /True/.test(calmly.stdout) && fs.existsSync(path.join(dir, 'fine.txt')) && fs.existsSync(path.join(temp, 'elsewhere.txt')), '146: reading there, temporary files, the project and other places go on', calmly)
   // A script reads a log of the app, and the app writes the next line while the script still runs. That line stays.
