@@ -334,7 +334,7 @@ def _keep_files():
     import uuid
 
     try:
-        guarded = [(os.path.normcase(os.path.abspath(x["path"])), x) for x in json.loads(os.environ.get("FC_PROTECT") or "[]")]
+        guarded = [(os.path.normcase(os.path.abspath(x["path"])), {**x, "but": tuple(os.path.normcase(os.path.abspath(b)) + os.sep for b in x.get("but", ()))}) for x in json.loads(os.environ.get("FC_PROTECT") or "[]")]
     except (ValueError, KeyError, TypeError):
         guarded = []
 
@@ -357,7 +357,7 @@ def _keep_files():
             for top, x in guarded:
                 if x.get("own"):
                     # Python opens a database for writing, also when a script only reads it.
-                    if low.startswith(top + os.sep) and not (event == "sqlite3.connect" and os.path.lexists(path)):
+                    if low.startswith(top + os.sep) and not (low + os.sep).startswith(x["but"]) and not (event == "sqlite3.connect" and os.path.lexists(path)):
                         raise PermissionError(errno.EACCES, x["own"])
                     continue
                 # "Leave the tests as they are": files of one kind, wherever they lie. Copying the originals is fine.
