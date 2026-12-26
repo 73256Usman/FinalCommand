@@ -413,15 +413,18 @@ def lost(old, new):
         said.append(f"{charts - shown} chart")
     if not said:
         return f" (the sheet {', '.join(f'{a} is now called {b}' for a, b in list(names.items())[:4])}: ws.title is the name of the tab, a heading goes into a cell)" if names else ""
+    # What was there before the request belongs to the person. A draft of the same job may have been wrong, so nobody is sent back to it.
+    own = os.path.getctime(new) >= (float(os.environ.get("FC_SINCE") or 0) or float("inf"))
     try:
         if len(gone) == len(sheets) and _another(old, new):
-            # A draft of the same job may be made anew. What was there before the request belongs to the person.
-            if os.path.getctime(new) >= (float(os.environ.get("FC_SINCE") or 0) or float("inf")):
+            if own:
                 return ""
             both, free = _both(old, new)
             return f" (LOST {' and '.join(said)}: another workbook had this name before the request. Run this, then the person has both: {both}. After that go on with {free} and name it in the answer. Only if the request is to change the old workbook itself, put just that one back and make the changes with the edit tool.)"
     except Exception:
         pass
+    if own:
+        return f" (gone since your own draft: {' and '.join(said)}. If the draft was wrong, stay with this file and write the right formulas into its cells instead of fixed numbers. Only if it was right, take it back: import shutil; shutil.copyfile(r'{old}', r'{os.path.basename(new)}'))"
     return f" (LOST {' and '.join(said)}. The file on disk no longer has them, so do not go on with it. Put the kept original back: import shutil; shutil.copyfile(r'{old}', r'{os.path.basename(new)}'). Then make the changes with the edit tool on that file, line by line as read shows it: formulas and totals move along by themselves. pandas cannot change a workbook, it writes a new one.)"
 
 
