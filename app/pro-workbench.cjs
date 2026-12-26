@@ -276,6 +276,10 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     if (sums.added.length && done?.created) done.added = `These were missing and were filled in: ${sums.added.slice(0, 12).join('; ')}`
     return sums.fixed.length && done?.created ? { ...done, corrected: `These formulas were wrong and were put right: ${sums.fixed.slice(0, 12).join('; ')}${sums.fixed.length > 12 ? ` and ${sums.fixed.length - 12} more` : ''}` } : done
   }
+  if (action === 'build_slides') {
+    const want = require('./deck-wish.cjs')
+    Object.assign(payload, { look: want.look(wish.ask), count: want.count(wish.ask), since: (wish.since || 0) / 1000 })
+  }
   return runProPython(payload, base, signal, args.timeoutMs || 45000)
 }
 

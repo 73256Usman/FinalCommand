@@ -1236,7 +1236,7 @@ class Bridge {
       const feedback = require('./file-feedback.cjs')
       if (mode === 'work' && !lookup && !compress) await require('./sheet-results.cjs').settle(body.messages, activeFolder).catch(() => {})
       if (mode === 'work' && !lookup && !compress && session && activeFolder) {
-        require('./wish.cjs').save(this.home, session, stepQuestion)
+        require('./wish.cjs').save(this.home, session, stepQuestion, liveTurn?.at)
         const guard = require('./protected.cjs')
         guard.save(this.home, session, guard.guarded(body.messages, activeFolder, liveTurn))
       }

@@ -10,9 +10,10 @@ const MUCH = /\bhow much (?:did|do|does|have|has|will|would|is|are)\b.{0,30}\b(?
 // "Add a total weekly volume column" names a column. It is no wish for a row with totals.
 const totals = (ask) => { const s = String(ask || '').replace(/\b(?:sub|grand )?totals? (?:[\w-]+ ){1,3}columns?\b/gi, ' '); return !(TOTALS.test(s) || MUCH.test(s)) || NONE.test(s) ? '' : EACH.test(s) && !BOTH.test(s) ? 'each' : 'all' }
 const where = (home, session) => path.join(home, 'temp', 'wish', String(session).replace(/[^\w.-]/g, '_') + '.json')
-function save(home, session, ask) {
+// at: when the turn began, so that the same words said twice are two requests.
+function save(home, session, ask, at) {
   if (!home || !session) return
-  const now = JSON.stringify({ totals: totals(ask), kinds: require('./wanted-kind.cjs').wanted(ask).map((k) => k.ext[0]), ask: String(ask || '').slice(0, 4000), end: String(ask || '').length > 4000 ? String(ask).slice(-1000) : '', files: /\.(?:xlsx|csv|tsv|docx|pdf|pptx)\b/i.test(ask) }), file = where(home, session)
+  const now = JSON.stringify({ at, totals: totals(ask), kinds: require('./wanted-kind.cjs').wanted(ask).map((k) => k.ext[0]), ask: String(ask || '').slice(0, 4000), end: String(ask || '').length > 4000 ? String(ask).slice(-1000) : '', files: /\.(?:xlsx|csv|tsv|docx|pdf|pptx)\b/i.test(ask) }), file = where(home, session)
   try { if (fs.readFileSync(file, 'utf8') === now) return } catch {}
   try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, now) } catch {}
 }
