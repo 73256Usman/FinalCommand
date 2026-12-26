@@ -1354,6 +1354,7 @@ module.exports = { register, intent, route, names, stopped, keeps }
 
 function observe(ctx, scope) {
   const sid = String(scope?.session?.id || '')
+  require('./made-files.cjs').watch(ctx)
   ctx.effect(() => {
     let timer,
       previous = ''

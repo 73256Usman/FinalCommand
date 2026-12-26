@@ -197,7 +197,7 @@ function results(name, input, said, folder) {
   const report = /"fileChanges":\s*(\[(?:"(?:[^"\\]|\\.)*",?\s*)*\])/.exec(said)
   if (report) for (const line of parse(report[1])) {
     const m = /^(?:created|changed|moved .+? to) (.+)$/.exec(line)
-    if (m) add(m[1]) || add(m[1].split(' (')[0])
+    if (m) add(m[1]) || add(m[1].split(' (')[0]) || line.split(' to ').some((_, i, all) => line.startsWith('moved ') && i && add(all.slice(i).join(' to ')))
   }
   for (const m of said.matchAll(/"(?:converted|created)":\s*("(?:[^"\\]|\\.)*")/g)) add(String(parse(m[1])), folder)
   return [...out]

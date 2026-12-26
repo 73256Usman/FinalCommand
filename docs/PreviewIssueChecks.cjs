@@ -1,0 +1,173 @@
+'use strict'
+// Reported on 25 December 2026: documents beside the chat, cards for finished files, slides with too much text,
+// PDFs with words over each other, and "a word resume". Every rule is tried on what was reported and on what has to stay as it was.
+const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), http = require('node:http'), { execFile } = require('node:child_process')
+const root = path.join(__dirname, '..'), app = (f) => require(path.join(root, 'app', f)), python = path.join(root, 'runtime', 'python', 'python.exe')
+const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-preview-'))), at = (f) => path.join(home, f)
+process.on('exit', () => { try { fs.rmSync(home, { recursive: true, force: true }) } catch {} })
+const run = (args, more = {}) => new Promise((ok, no) => execFile(python, args, { cwd: home, windowsHide: true, maxBuffer: 6e7, encoding: 'utf8', ...more }, (e, out, err) => (e ? no(Error(err || e.message)) : ok(out))))
+const pass = (name) => console.log('PASS ' + name)
+
+const MAKE = String.raw`
+from pptx import Presentation
+from pptx.util import Inches
+import copy
+def deck(name, titles, table=False):
+    p = Presentation()
+    for t in titles:
+        s = p.slides.add_slide(p.slide_layouts[1]); s.shapes.title.text = t; s.placeholders[1].text_frame.text = "About " + t
+    if table: s.shapes.add_table(2, 2, Inches(1), Inches(4), Inches(6), Inches(1)).table.cell(0, 0).text = "Year"
+    s.notes_slide.notes_text_frame.text = "Say hello first"
+    ids = p.slides._sldIdLst; return p, ids
+p, ids = deck("moved", ["One", "Two", "Three", "Four"], True)
+# The last slide is now the first one, and "Two" was taken out. Its file still lies in the deck.
+ids.insert(0, ids[3]); ids.remove(ids[2]); p.save("moved.pptx")
+import docx, sys
+from docx.oxml.ns import qn
+from PIL import Image
+d = docx.Document(); d.add_heading('Photos', 1); [d.add_page_break() for _ in range(2)]; d.save('photos.docx')
+# A letter whose picture lies on a server. Its sender would see who opens it.
+Image.new("RGB", (40, 40), "blue").save("dot.png"); d = docx.Document(); d.add_paragraph("Dear reader"); d.add_picture("dot.png"); b = d.element.xpath("//a:blip")[0]
+b.set(qn("r:link"), d.part.relate_to(sys.argv[1] + "/seen.png", docx.opc.constants.RELATIONSHIP_TYPE.IMAGE, is_external=True)); del b.attrib[qn("r:embed")]; d.save("linked.docx")
+# The design names a font that nobody has, and one that everybody has.
+import re
+for name, font in (("nofont.docx", b"Nowhere Sans"), ("arial.docx", b"Arial")):
+    d = docx.Document(); p = d.add_paragraph("Dear reader, "); p.add_run("this is bold").bold = True
+    t = next(r.target_part for r in d.part.rels.values() if r.reltype.endswith("/theme")); t._blob = re.sub(rb'<a:latin typeface="[^"]+"', b'<a:latin typeface="%s"' % font, t._blob); d.save(name)
+import openpyxl
+from openpyxl.chart import BarChart, Reference
+w = openpyxl.Workbook(); s = w.active; [s.append(r) for r in [["Month", "Cost"], ["Jan", 3], ["Feb", 5]]]; w.save("plain.xlsx")
+c = BarChart(); c.add_data(Reference(s, min_col=2, min_row=1, max_row=3), titles_from_data=True); s.add_chart(c, "E2"); w.save("chart.xlsx")
+from fpdf import FPDF
+def pdf(name):
+    p = FPDF(); p.set_font("Helvetica", size=11); p.add_page(); p.name = name; return p
+rows = [("14:02", "Doors open", "Anna"), ("14:30", "Welcome talk by the head of the neighbourhood association", "Bernd Mueller")]
+p = pdf("heading.pdf"); p.text(10, 30, "Timeline"); p.set_xy(10, 26); [p.cell(30, 6, a) for a in ("14:02", "Doors open")]; p.output(p.name)
+p = pdf("cells.pdf"); [(p.cell(25, 8, a, border=1), p.cell(60, 8, b, border=1), p.cell(40, 8, c, border=1), p.ln()) for a, b, c in rows]; p.output(p.name)
+p = pdf("wide.pdf"); [p.cell(38, 8, x, border=1) for x in ("Task", "Owner", "Start", "End", "Status", "Budget", "Comment")]; p.output(p.name)
+p = pdf("table.pdf")
+with p.table(col_widths=(20, 100, 40)) as t:
+    for r in rows: q = t.row(); [q.cell(x) for x in r]
+p.output(p.name)
+p = pdf("watermark.pdf"); p.set_font("Helvetica", "B", 110); p.set_text_color(230, 230, 230); p.text(20, 60, "SAMPLE"); p.set_text_color(0, 0, 0); p.set_font("Helvetica", size=11)
+p.set_xy(10, 10); p.multi_cell(0, 6, "The committee reviewed the plan and agreed on it. " * 40); p.output(p.name)
+p = pdf("form.pdf"); p.text(20, 30, "Name: ______________________"); p.text(36, 29.5, "Clara Schumann"); p.set_font("Helvetica", size=30); p.text(20.6, 60.6, "Festival"); p.text(20, 60, "Festival"); p.output(p.name)
+from pypdf import PdfWriter
+chrome = "Mozilla/5.0 (Windows NT 10.0) %sChrome/159.0.0.0 Safari/537.36"
+for name, by in {"own.pdf": {}, "site.pdf": {"/Producer": "Skia/PDF m159", "/Creator": chrome % ""}, "page.pdf": {"/Producer": "Skia/PDF m159", "/Creator": chrome % "Headless"}, "chart.pdf": {"/Producer": "Matplotlib pdf backend v3.11"}}.items():
+    w = PdfWriter(); w.append("cells.pdf"); w.add_metadata(by); w.write(name)
+p = pdf("pale.pdf"); p.set_font("Helvetica", size=24); p.set_text_color(215, 215, 215); p.text(12, 22, "SAMPLE COPY"); p.set_text_color(0, 0, 0); p.set_font("Helvetica", size=11); p.set_xy(10, 16); p.multi_cell(0, 5, "This agreement is made between the two parties. " * 6)
+p.set_font("Helvetica", size=30); [p.text(20 + p.get_string_width(a), 90, b) for a, b in (("", "Festival"), ("", "Fest"), ("Fest", "ival"))]; p.output(p.name)
+`
+
+async function pages() {
+  const page = (f) => run(['-I', path.join(root, 'app', 'document_page.py'), at(f)], { env: { ...process.env, FC_PAGE_CACHE: at('cache') } })
+  const words = "import sys; sys.path.insert(0, sys.argv[1]); import document_page as d; d.drawn = lambda *a: []; sys.stdout.buffer.write(d.page(sys.argv[2]).encode())"
+  const few = words.replace('d.drawn = lambda *a: []', 'd.LEAVES = 2'), other = (code, f) => run(['-I', '-c', code, path.join(root, 'app'), at(f)], { env: { ...process.env, FC_PAGE_CACHE: at('cache' + f + code.length) } })
+  const [deck, bare, plain, chart, two, letter, linked, nofont, arial] = await Promise.all([page('moved.pptx'), other(words, 'moved.pptx'), page('plain.xlsx'), page('chart.xlsx'), other(few, 'moved.pptx'), other(few, 'photos.docx'), page('linked.docx'), page('nofont.docx'), page('arial.docx')])
+  const titles = (html) => [...html.matchAll(/<p>(One|Two|Three|Four)<\/p>/g)].map((m) => m[1]).join()
+  assert.equal((deck.match(/<img src='data:image\//g) || []).length, 3, 'A picture of every slide'); assert.equal(titles(deck), 'Four,One,Three', 'In the order in which they are shown')
+  assert.match(deck, /<nav class='step'>[^]*1 \/ 3/); assert.match(deck, /Speaker notes: Say hello first/); assert.match(deck, /Year/); assert.doesNotMatch(deck, /\{[0-9A-F]{8}-/)
+  assert.match(bare, /Only the words of this file are shown here/); assert.match(bare, /Four[^]*One[^]*Three/); assert.doesNotMatch(bare, /<img|class='step'/)
+  // A long deck or document is drawn from its beginning, and that is said.
+  for (const [html, note] of [[two, /From slide 3 on, only the words are shown here\.[^]*<h2>Slide 3<\/h2><pre>Three/], [letter, /No more than 2 pages are shown here\.[^]*<h1>Photos<\/h1>/]]) { assert.equal((html.match(/<img src='data:image\//g) || []).length, 2); assert.match(html, note) }
+  assert.match(chart, /The chart of this file is not shown here, only in Excel\./); assert.doesNotMatch(plain, /not shown here/)
+  assert.match(plain, /type='search'[^]*<select/)
+  assert.match(linked, /Dear reader[^]*<img/); assert.deepEqual(asked, [], 'A document fetches nothing')
+  const picture = (html) => html.match(/<img src='[^']+'/)[0]; assert.ok(picture(nofont) === picture(arial), 'A font that is not here gets a plain one in its place')
+  // "Slide 1" is the same slide for the model that reads the deck and for the one that changes it.
+  const docs = app('document-search.cjs'), list = (await docs.parts(at('moved.pptx'))).list
+  assert.match(JSON.stringify(list), /slide 1[^]*Four[^]*slide 2[^]*One[^]*slide 3[^]*Three/); assert.doesNotMatch(JSON.stringify(list), /Two|slide 4/)
+  await app('office-edit.cjs').apply(at('moved.pptx'), { old: 'About One', new: 'About the first' })
+  assert.match(JSON.stringify((await docs.parts(at('moved.pptx'))).list), /slide 2[^]*About the first/)
+  pass('slides are shown with their design and in their order, and a workbook says which charts are left out')
+}
+
+function pdfs() {
+  const { defects } = app('defects.cjs'), said = (f) => defects(at(f)).join(' ')
+  assert.match(said('heading.pdf'), /words printed over each other on page 1: "Timeline" and "14:02"/)
+  assert.match(said('cells.pdf'), /"neighbourhood" and "Bernd"[^]*multi_cell/); assert.match(said('wide.pdf'), /words beyond the edge of page 1[^]*"Comment"/)
+  assert.match(said('page.pdf'), /"neighbourhood" and "Bernd"/); assert.match(said('chart.pdf'), /Give each text its own place$/)
+  for (const f of ['table.pdf', 'watermark.pdf', 'form.pdf', 'own.pdf', 'site.pdf', 'pale.pdf']) assert.equal(said(f), '', f)
+  const from = Date.now(); for (let i = 0; i < 40; i++) said('cells.pdf'); assert.ok(Date.now() - from < 400, 'One look at each version of a file is enough')
+  fs.writeFileSync(at('cut.pdf'), fs.readFileSync(at('table.pdf')).subarray(0, 700)); assert.match(said('cut.pdf'), /broken PDF/)
+  pass('a PDF with words over each other or beyond its edge is said, and a tidy one is left alone')
+}
+
+async function slides() {
+  const code = 'import sys, json; sys.path.insert(0, sys.argv[1]); import fc_office; print(json.dumps(fc_office.slides(json.loads(sys.argv[2]), ".")))'
+  const make = async (name, list) => JSON.parse(await run(['-c', code, path.join(root, 'runtime', 'python'), JSON.stringify({ outputPath: at(name), slides: list })]))
+  const long = 'The committee reviewed the plan and agreed on most of it after a long evening'
+  const [full, right] = await Promise.all([make('full.pptx', [{ title: 'Mars' }, { title: 'Facts', bullets: Array(13).fill(long) }, { title: 'Text', text: long.repeat(7) }]),
+    make('right.pptx', [{ title: 'Mars', subtitle: 'The red planet' }, { title: 'Six', bullets: Array(6).fill(long.slice(0, 40)) }, { title: 'Table', table: Array(14).fill(['a', 'b']), bullets: [{ text: 'x y', level: 1 }], notes: long.repeat(9) }])])
+  assert.match(full.note, /slide 2 has 13 bullets and 195 words, slide 3 has 1 bullet and \d+ words[^]*at most 6 short bullets/); assert.equal(full.slideCount, 3)
+  assert.equal(right.note, undefined)
+  pass('a slide with too much text to read is said, and notes and tables do not count')
+}
+
+function kinds() {
+  const { wanted } = app('wanted-kind.cjs'), of = (s) => wanted(s).map((k) => k.ext[0]).join(), open = (s) => app('tool-groups.cjs').GROUPS.documents.words.test(s)
+  for (const s of ['make a word resume for a junior software engineer', 'calculate thermal resistance for each unit in the csv here, tell me which one runs worst, and make a labeled cooling diagram svg plus a short word report',
+    'turn this into a clean one page word resume that looks professional', 'write a word letter to my landlord about the heating', 'create a Word cover letter for this job', 'can you make a word résumé for me', 'make a one page word summary of this pdf',
+    'put the notes into a word plan', 'make a 2 page word report about otters', 'prepare a microsoft word memo about the new hours', 'make one word document from these files']) { assert.equal(of(s), '.docx', s); assert.ok(open(s), s) }
+  for (const s of ['write a 300 word summary of this', 'write a 1,500 word report about bees', 'give me a one word summary', 'write a two hundred word letter to my aunt', 'write a 5-word outline', 'in other words, write a report', 'create a word search for kids',
+    'make a word cloud from this report', 'write a word list and a plan', 'how do i make a word resume', 'write a 2k word report on tea', 'write a max 50 word summary', 'do a word count of the report', 'summarize this letter word by word']) assert.equal(of(s), '', s)
+  for (const s of ['write an eleven word summary', 'write a sixty-word report', 'write a 80ish word summary', 'create a 100 english word report', 'make a 4-letter word plan', 'write a multi word outline']) assert.equal(of(s), '', s)
+  assert.equal(of('make a pretty word report about otters'), '.docx')
+  for (const s of ['write a 300 word summary of this', 'write a 5-word outline', 'write a 2k word letter to my aunt', 'write a 80ish word summary']) assert.ok(!open(s), s)
+  pass('"a word resume" is a Word file, and "a 300 word summary" is not')
+}
+
+function cards() {
+  const { watch } = app('made-files.cjs'), on = {}, sent = [], folder = at('project'), put = (f) => { const p = path.resolve(folder, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, 'x'.repeat(2400)); return p }
+  const agents = {}; watch({ on: (name, run) => { on[name] = run }, get: () => ({ get: (id) => agents[id] }) })
+  const chat = (id, header = {}) => ({ session: { id, header: { cwd: folder, ...header }, append: (type, data) => sent.push([id, type, data]) } }), a = chat('a'), helper = agents.h = chat('h', { origin: 'subagent', parentSession: 'a' }), second = chat('i', { origin: 'subagent', parentSession: 'h' })
+  let n = 0
+  const step = (agent, name, args, text, isError = false) => on['tools/result']({ agent, name, arguments: args, callId: 'c' + ++n }, { isError, content: [{ type: 'text', text }] })
+  const end = (agent, turn) => { sent.length = 0; on['agent/turn-stopping']({ agent, turn }); return sent.map(([, , d]) => d.files.map((f) => path.relative(folder, f.path).replaceAll('\\', '/'))).flat() }
+  const start = (agent) => on['session/event'](agent.session, { type: 'turn/start' })
+  start(a)
+  for (const f of ['budget.xlsx', 'resume.md', 'resume.docx', 'chart.png', 'list.csv', 'tool.py', '.cache/a.pdf', 'node_modules/x/index.html', 'gone.pdf', 'helper.pdf', 'page.html', 'My page 2.pdf']) put(f)
+  // Two files outside the project. Both are only made up: one on a desk, one in the temp folder of Windows.
+  const far = 'Q:\\desk\\far.xlsx', scratch = 'Q:\\Users\\A\\AppData\\Local\\Temp\\scratch.xlsx', real = put('real.xlsx'), stat = fs.statSync; fs.statSync = (f, ...a) => stat(/^Q:.*\.xlsx$/.test(f) ? real : f, ...a)
+  step(a, 'run_python', {}, JSON.stringify({ exitCode: 0, fileChanges: ['created chart.png (picture)', 'created list.csv (1 rows)', 'created tool.py', 'created .cache/a.pdf', 'created node_modules/x/index.html', 'created gone.pdf (2 pages)', 'created ' + scratch + ' (Sheet)', 'created ' + far + ' (Sheet)', 'deleted old.xlsx'] }))
+  step(a, 'write', { file_path: 'resume.md' }, 'written'); step(a, 'write', { file_path: 'page.html' }, 'written'); step(a, 'web_browser', { action: 'pdf' }, 'Saved My page 2.pdf (1,204 KB) of https://example.com/a (1 KB) of b')
+  step(a, 'doc_analytics', { action: 'convert_doc' }, JSON.stringify({ converted: path.join(folder, 'resume.docx') })); step(a, 'doc_analytics', {}, JSON.stringify({ created: path.join(folder, 'budget.xlsx') }))
+  step(a, 'doc_analytics', {}, JSON.stringify({ created: path.join(folder, 'budget.xlsx') })); step(a, 'read', { file_path: 'chart.png' }, 'x'); step(a, 'write', { file_path: 'tool.py' }, 'Error: x', true)
+  step(helper, 'doc_analytics', {}, JSON.stringify({ created: path.join(folder, 'helper.pdf') })); assert.deepEqual(end(helper, 1), []); fs.unlinkSync(path.join(folder, 'gone.pdf'))
+  assert.deepEqual(end(a, 3), ['Q:/desk/far.xlsx', 'page.html', 'My page 2.pdf', 'resume.docx', 'budget.xlsx', 'helper.pdf', 'list.csv', 'chart.png'])
+  assert.deepEqual([sent[0][0], sent[0][1], sent[0][2].turn, typeof sent[0][2].callId, sent[0][2].files[3]], ['a', 'deliverables/presented', 3, 'string', { path: path.join(folder, 'resume.docx'), description: 'Word, 2 KB' }])
+  // The name of a file can hold " to ", and a helper can send a helper. A fault with the cards never ends the answer.
+  start(a); put('old/letter to Bo.docx'); step(a, 'run_python', {}, JSON.stringify({ exitCode: 0, fileChanges: ['moved letter to Bo.docx to old/letter to Bo.docx'] })); step(second, 'doc_analytics', {}, JSON.stringify({ created: path.join(folder, 'helper.pdf') }))
+  assert.deepEqual(end(a, 3), ['old/letter to Bo.docx', 'helper.pdf'])
+  const broken = chat('b'); broken.session.append = () => { throw Error('no room') }; step(broken, 'doc_analytics', {}, JSON.stringify({ created: path.join(folder, 'budget.xlsx') })); assert.deepEqual(end(broken, 1), [])
+  // An answer without a file has no cards, and a job that was stopped leaves none to the next one.
+  start(a); assert.deepEqual(end(a, 4), []); step(a, 'doc_analytics', {}, JSON.stringify({ created: path.join(folder, 'budget.xlsx') })); start(a); assert.deepEqual(end(a, 5), [])
+  assert.match(fs.readFileSync(path.join(root, 'app', 'work-connectors.cjs'), 'utf8'), /function observe\(ctx, scope\) \{[^}]*made-files\.cjs'\)\.watch\(ctx\)/)
+  pass('every finished file gets a card, documents first, and what is hidden, gone or a program gets none')
+}
+
+async function panel() {
+  const { Apps } = app('live-app.cjs'), loads = [], apps = new Apps({ first: 47000 + ((process.pid >> 2) % 60) * 100, changed: (_a, shows) => loads.push(open.filter(shows).map((u) => new URL(u).pathname)) })
+  const site = at('site'); fs.mkdirSync(site); for (const [f, s] of [['a.csv', 'x,y\n1,2\n'], ['b.csv', 'x,y\n1,2\n'], ['index.html', '<h1>Hi</h1>'], ['note.txt', 'text']]) fs.writeFileSync(path.join(site, f), s)
+  let open = []
+  try {
+    const one = await apps.page(path.join(site, 'a.csv'), site), near = (f) => new URL(f, one).href
+    open = [one, near('b.csv'), near('index.html')]
+    assert.deepEqual(open.map((u) => path.basename(apps.paper(u))), ['a.csv', 'b.csv', '']); for (const u of [near('note.txt?x=1'), near('gone.csv'), near('%2e%2e/secret.csv'), 'https://example.com/a.csv', 'nonsense', '']) assert.equal(apps.paper(u), u.includes('note') ? path.join(site, 'note.txt') : '', u)
+    const change = async (f) => { loads.length = 0; fs.appendFileSync(path.join(site, f), ' '); for (let i = 0; i < 80 && !loads.length; i++) await new Promise((r) => setTimeout(r, 100)); return loads.flat().sort() }
+    // A document is loaded again when it changed itself. A page is loaded again after any change, as before.
+    assert.deepEqual(await change('b.csv'), ['/b.csv', '/index.html']); assert.deepEqual(await change('index.html'), ['/index.html'])
+  } finally { apps.close() }
+  // The two buttons, with a panel that has no window around it.
+  const { Side } = app('side-panel.cjs'), { Browser } = app('browser.cjs'), down = at('down'); fs.mkdirSync(down)
+  const asked = [], side = Object.assign(Object.create(Side.prototype), { copies: [], paper: (u) => (u.endsWith('a.csv') ? path.join(site, 'a.csv') : ''), start: async (f) => { asked.push(path.basename(f)); return asked.length > 1 ? 'No program for it' : '' }, outside: (u) => asked.push(u), tell() {}, relayout() {}, options: {},
+    browser: { files: [], downloads: () => down, spot: Browser.prototype.spot, current: { url: 'http://localhost:1/a.csv' } } })
+  await side.do('press', 'save'); await side.do('press', 'save'); assert.deepEqual(fs.readdirSync(down).sort(), ['a (1).csv', 'a.csv']); assert.deepEqual(side.copies.map((c) => c.name), ['a.csv', 'a (1).csv'])
+  await side.do('press', 'outside'); await assert.rejects(side.do('press', 'outside'), /a\.csv did not open: No program for it/)
+  side.browser.current.url = 'https://example.com/'; await side.do('press', 'outside'); await side.do('press', 'save'); assert.deepEqual(asked, ['a.csv', 'a.csv', 'https://example.com/']); assert.equal(fs.readdirSync(down).length, 2)
+  pass('only the document that changed is loaded again, and it can be saved and opened in its own program')
+}
+
+const asked = [], server = http.createServer((q, r) => { asked.push(q.url); r.end() }).listen(0, '127.0.0.1', () => run(['-c', MAKE, 'http://127.0.0.1:' + server.address().port])
+  .then(() => Promise.all([pages(), slides(), panel()])).then(() => { pdfs(); kinds(); cards() }).catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => server.close()))
