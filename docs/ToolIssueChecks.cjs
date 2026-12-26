@@ -1,5 +1,5 @@
 'use strict'
-// The issues of 25 December 2026 about which tools are offered, forced and repeated (86, 140, 154, 156, 157, 159), each checked with what its
+// The issues of 25 December 2026 about which tools are offered, forced and repeated (86, 140, 152, 154, 156, 157, 159), each checked with what its
 // report shows and with ordinary requests that must stay as they were.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), http = require('node:http')
 const app = (n) => require('../app/' + n)
@@ -201,8 +201,27 @@ function keeping() {
   check(first.includes('check_ledger') && first.join() === later.join(), '156: the fixed form as before, the same in every step', [first, later])
 }
 
+// 152: the words of a format such as STIX are no names that the model made up. It wrote its file three times because of them.
+function formats() {
+  const { annotate, invented } = app('step-notes.cjs'), ask = user('triage the phishing email, capture.pcap and update_helper.exe in soc_case_3/ and export all verified indicators as a STIX 2.1 JSON bundle')
+  const seen = [ask, ...step('sec_lab', { action: 'pcap_investigate', file: 'soc_case_3/capture.pcap' }, '{"packets":3,"dns":["cdn.sim-update.invalid"],"dst":"198.51.100.77","sender":"it-help@sim-mailer.invalid","supplier":"Northgate"}')]
+  const said = (file, content) => { const text = typeof content === 'string' ? content : JSON.stringify(content, null, 1); return annotate([...seen, ...step('write', { file_path: file, content: text }, 'Created file')], { ids: new Set(), at: Date.now() - 5000 }, dir).at(-1).content }
+  const kinds = ['Url', 'Domain-Name', 'IPv4-Addr', 'File-Hash', 'Email-Addr'], titles = ['Malicious Download Link', 'Malicious Domain', 'Malicious IP Address', 'Malicious File Hash', 'Phishing Sender Address']
+  const stix = (objects) => ({ type: 'bundle', id: 'bundle--1', objects })
+  const reported = stix(titles.map((name, i) => ({ type: 'indicator', name, pattern_type: 'stix', pattern: "[domain-name:value = 'cdn.sim-update.invalid']", objects: [{ type: 'location', name: name + ' Record', x_opencti_main_observable_type: kinds[i] }] })))
+  const shapes = { type: 'FeatureCollection', features: ['Point', 'Polygon', 'LineString', 'MultiPoint'].map((type) => ({ type: 'Feature', geometry: { type, coordinates: [] } })) }
+  for (const [file, content] of [['a.json', reported], ['a.json', stix(titles.map((name) => ({ type: 'indicator', name })))], ['a.json', kinds.map((observableType) => ({ observableType, value: 'cdn.sim-update.invalid' }))], ['a.json', shapes], ['iocs.csv', 'IOC Type,Value\n' + kinds.map((k) => k + ',cdn.sim-update.invalid').join('\n')], ['iocs.tsv', 'value\t"type"\n' + kinds.map((k) => 'x\t' + k).join('\n')], ['report.md', '| Type | Source |\n|---|---|\n' + [...kinds, 'Supplier'].map((k) => `| **${k}** | Northgate |`).join('\n')], ['liste.csv', 'Typ,Wert\n' + kinds.map((k) => k + ',x').join('\n')]]) check(!/Invented/.test(said(file, content)), '152: words of a format: ' + file + ' ' + JSON.stringify(content).slice(0, 60), said(file, content))
+  // Names that nothing has shown are still pointed out, also beside such a field and in the same format.
+  const made = ['Redfern', 'Silverline', 'Timberco', 'Tamarack']
+  for (const [file, content] of [['a.json', made.map((name) => ({ type: 'Supplier', name }))], ['a.json', stix(made.map((name) => ({ type: 'threat-actor', name })))], ['a.json', stix([{ type: 'indicator', name: 'Malicious Domain' }, ...made.map((name) => ({ type: 'malware', name }))])], ['a.json', made.map((archetype) => ({ archetype }))], ['a.csv', 'Supplier,Type\n' + made.map((x) => x + ',Paper').join('\n')], ['a.csv', 'Type,Supplier\n' + made.map((x) => 'Paper,' + x).join('\n')], ['a.csv', 'Typewriter\n' + made.join('\n')], ['a.md', '| Type | Supplier |\n|---|---|\n| Paper | Northgate |\n' + made.map((x) => `| Paper | ${x} |`).join('\n')]]) check(/Invented\? Redfern, Silverline, Timberco, Tamarack in/.test(said(file, content)), '152: made up names in ' + file + ' ' + JSON.stringify(content).slice(0, 60), said(file, content))
+  // The same for a file that a script wrote, and at the end of the job.
+  const words = new Set(['northgate']), typed = new Set([...kinds, ...titles, ...made].flatMap((x) => x.toLowerCase().match(/[\p{L}'’-]{4,}/gu) || [])), of = (content) => { const file = path.join(dir, 'made.json'); fs.writeFileSync(file, JSON.stringify(content)); return invented({ scripted: new Map([[file, typed]]), words }, dir).flatMap((x) => x.names).join() }
+  check(!of(reported) && of(stix(made.map((name) => ({ type: 'malware', name })))) === made.join(), '152: also in a file that a script wrote', of(reported))
+}
+
 async function run() {
   await forcing()
+  formats()
   repeating()
   listing()
   decoding()

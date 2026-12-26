@@ -119,20 +119,25 @@ function copied(file, value, messages, until) {
 const WORD = /\p{Lu}[\p{L}'’-]{3,}/gu
 const FREE = /\b(?:samples?|examples?|demo|fake|dummy|fictional|fictitious|made[- ]up|invent|mock|placeholder|test data|random|imagin\w*|brainstorm\w*|ideas?|suggest\w*|translat\w*|names? for|come up with)\b/i
 const learn = (into, value) => { for (const w of value.match(/[\p{L}][\p{L}'’-]{3,}/gu) || []) into.add(w.toLowerCase()) }
+// A field or column called "type" holds a word of a format or of a list, such as Domain-Name in STIX or Polygon in GeoJSON, and no name.
+const KIND = /(?:^|[^A-Za-z])[Tt]yp(?:es?)?$|[a-z]Types?$/
 function columns(file, value) {
-  const out = new Map(), add = (k, v) => out.set(k, [...(out.get(k) || []), v])
+  const out = new Map(), add = (k, v, name = k) => KIND.test(name) || out.set(k, [...(out.get(k) || []), v])
   if (/\.(?:csv|tsv)$/i.test(file)) {
     const cut = /\.tsv$/i.test(file) ? /\t/ : /,(?=(?:[^"]*"[^"]*")*[^"]*$)/
-    for (const row of value.trim().split(/\r?\n/).slice(1, 2000)) row.split(cut).forEach((c, i) => add(i, c.replace(/^\s*"|"\s*$/g, '').trim()))
+    const [head, ...rows] = value.trim().split(/\r?\n/).slice(0, 2000).map((row) => row.split(cut).map((c) => c.replace(/^\s*"|"\s*$/g, '').trim()))
+    for (const row of rows) row.forEach((c, i) => add(i, c, head[i]))
   } else if (/\.json$/i.test(file)) {
-    const walk = (x, k) => { if (Array.isArray(x)) x.forEach((y) => walk(y, k)); else if (x && typeof x === 'object') for (const [n, y] of Object.entries(x)) walk(y, n); else if (typeof x === 'string') add(k, x) }
+    // An indicator of STIX has a title that its writer gives, and so has what lies in it.
+    const walk = (x, k, titled) => { if (Array.isArray(x)) x.forEach((y) => walk(y, k, titled)); else if (x && typeof x === 'object') for (const [n, y] of Object.entries(x)) walk(y, n, titled || x.type === 'indicator'); else if (typeof x === 'string' && !(titled && k === 'name')) add(k, x) }
     try { walk(JSON.parse(value), '') } catch {}
   } else if (/\.md$/i.test(file)) {
-    let head = true
+    let head
     for (const line of value.split(/\r?\n/)) {
-      if (!/^\s*\|.*\|\s*$/.test(line)) { head = true; continue }
-      if (!head && !/^[\s|:-]+$/.test(line)) line.trim().slice(1, -1).split('|').forEach((c, i) => add(i, c.replace(/[*_`]/g, '').trim()))
-      head = false
+      if (!/^\s*\|.*\|\s*$/.test(line)) { head = null; continue }
+      const cells = line.trim().slice(1, -1).split('|').map((c) => c.replace(/[*_`]/g, '').trim())
+      if (head && !/^[\s|:-]+$/.test(line)) cells.forEach((c, i) => add(i, c, head[i]))
+      head ||= cells
     }
   }
   return out
