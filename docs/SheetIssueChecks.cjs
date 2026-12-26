@@ -141,6 +141,30 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   for (const name of ['', ', sheet_name="Price list"']) { const said = await change(anew(name)); check(/LOST the sheet Prices/.test(said), '148: a workbook that was written anew is still named', said); await run(`import shutil\nshutil.copyfile(r"${copyOf(said)}", "look.xlsx")`) }
   py('import openpyxl\nw = openpyxl.Workbook(); w.active.title = "Other"; w.active.append(["Something", "else"]); w.create_sheet("Two").append([1]); w.save("budget.xlsx")')
   check(/lost the sheet Budget Overview, Monthly Summary/.test(look()), '148: two sheets with other content are no new names', look())
+  // A new workbook under the name of an older one: the person keeps both, and no hint leads back to where the model came from.
+  const fresh = (name, sheets) => `import openpyxl\nw = openpyxl.Workbook(); w.remove(w.active)\nfor n, rows in ${JSON.stringify(sheets)}:\n    s = w.create_sheet(n)\n    for r in rows: s.append(r)\nw.save("${name}")`
+  const theirs = [['Budget', [['Category', 'Amount'], ['Rent', 900], ['Food', 300], ['Total', '=SUM(B2:B3)']]]], anew2 = [['Transactions', [['Date', 'Text', 'Paid'], ['2026-11-02', 'Shop', -40], ['2026-11-03', 'Salary', 2500]]], ['Monthly Summary', [['Month', 'Sum'], ['2026-11', '=SUM(Transactions!C2:C3)']]]]
+  const names = (f) => py(`import openpyxl\nprint(openpyxl.load_workbook("${f}").sheetnames)`).trim(), wish = app('wish.cjs')
+  fs.mkdirSync(path.join(dir, 'home budget'), { recursive: true })
+  for (const f of ['monthly.xlsx', 'home budget/monthly.xlsx']) {
+    await run(fresh(f, theirs))
+    const over = await change(fresh(f, anew2)), both = /import shutil; .+?\.bak', r'[^']+'\)/.exec(over)?.[0] || ''
+    check(/LOST the sheet Budget: another workbook had this name/.test(over) && /monthly_2\.xlsx/.test(both), '148: a new workbook under an old name leaves the person both', over)
+    const back = await change(`import shutil\nshutil.copyfile(r"${/[A-Z]:[^']+\.bak/i.exec(over)?.[0]}", "${f}")`)
+    check(/Budget/.test(back) && !/\.bak|LOST/.test(back), '148: the older one that was put back names no other copy, so nothing goes in circles', back)
+    await run(fresh(f, anew2))
+    const kept = await change(both)
+    check(!/LOST|older than/.test(kept) && names(f) === "['Budget']" && names(f.replace('.xlsx', '_2.xlsx')) === "['Transactions', 'Monthly Summary']", '148: the line that is given really keeps both', kept)
+  }
+  wish.save(home, 'c1', 'make me a budget from the bank export')
+  await run(fresh('draft.xlsx', theirs))
+  const draft = await change(fresh('draft.xlsx', anew2))
+  check(/^changed draft\.xlsx/.test(draft) && !/LOST/.test(draft), '148: a draft of the same job may be made anew', draft)
+  await run(fresh('grown.xlsx', theirs)); await run(fresh('grown.xlsx', [...theirs, anew2[0]]))
+  const small = await change('import openpyxl\nw = openpyxl.load_workbook("grown.xlsx"); del w["Transactions"]; w.save("grown.xlsx")')
+  const first = local.keptBefore(path.join(dir, 'grown.xlsx'), start), older = await change(`import shutil\nshutil.copyfile(r"${first}", "grown.xlsx")`)
+  check(/LOST the sheet Transactions/.test(small), '148: a sheet that is taken out is still named', small)
+  check(!/LOST/.test(older), '148: and going back is still no loss', older)
 }
 
 async function files() {

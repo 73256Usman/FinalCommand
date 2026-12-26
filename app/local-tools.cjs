@@ -315,7 +315,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], quiet = fal
   fs.mkdirSync(scratch || path.dirname(report), { recursive: true })
   if (scratch) fs.mkdirSync(pyEnv().MPLCONFIGDIR, { recursive: true })
   const started = Date.now()
-  const env = { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '',
+  const env = { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_SINCE: String(require('./wish.cjs').since(chat, homeDir()) / 1000), FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '',
     ...(quiet && { ...(scratch ? { FC_QUIET: 'write', TEMP: scratch, TMP: scratch } : { FC_QUIET: '1', FC_KEEP: '', FC_CHANGES: '' }), PYTHONSAFEPATH: '1', PYTHONPATH: pyEnv().PYTHONPATH || '', FC_ATTACHED: [...require('./harmless.cjs').GIVEN.map((d) => path.join(homeDir(), d)), ...(require('./harmless.cjs').shown.get(chat) || [])].join('|') }) }
   // Nobody is asked before such a script runs, so it gets no name that looks like a secret. The same rule as for commands.
   if (quiet) for (const k of Object.keys(env)) if (/KEY|PASSWORD|SECRET|TOKEN/i.test(k)) delete env[k]

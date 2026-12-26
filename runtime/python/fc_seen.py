@@ -271,18 +271,43 @@ def _renamed(old, new):
     return {a: b for (a, was), (b, has) in zip(*books) if b not in ("Sheet", "Sheet1", *(x for x, _ in books[0])) and (was & has).total() >= max(1, was.total() * 0.95)}
 
 
-def newer(was, back):
-    """Sheets that were made after the kept copy. Putting it back takes them away."""
+def _cells(path):
+    """The values of every sheet."""
     import openpyxl
 
-    def cells(path):
-        with open(path, "rb") as f:
-            return {s.title: {str(v) for row in s.iter_rows(values_only=True) for v in row if v is not None} for s in openpyxl.load_workbook(f).worksheets}
+    with open(path, "rb") as f:
+        return {s.title: {str(v) for row in s.iter_rows(values_only=True) for v in row if v is not None} for s in openpyxl.load_workbook(f).worksheets}
 
-    now, then = cells(was), cells(back)
+
+def newer(was, back):
+    """Sheets that were made after the kept copy. Putting it back takes them away."""
+    now, then = _cells(was), _cells(back)
+    # Two workbooks that only share the name: to call each the better one would send a model back and forth for ever.
+    if not set(then) <= set(now):
+        return ""
     have = set().union(*then.values())
     gone = [n for n, v in now.items() if n not in then and len(v - have) * 2 > len(v)]
     return f" (this copy is older than the sheet {', '.join(gone[:4])}, so that is gone now. The version with it: {was})" if gone else ""
+
+
+def _another(old, new):
+    """Whether a whole new workbook took the name, and not the old one with a change."""
+    if max(os.path.getsize(old), os.path.getsize(new)) >= 1 << 20:
+        return False
+    was, has = (set().union(*_cells(p).values()) for p in (old, new))
+    return len(was & has) * 2 < len(was)
+
+
+def _both(old, new):
+    """How the person gets the new workbook and still has the old one."""
+    try:
+        name = os.path.relpath(new)
+    except ValueError:
+        name = new
+    name = new if name.startswith("..") else name
+    stem, ext = os.path.splitext(name)
+    free = next((f for f in (f"{stem}_{n}{ext}" for n in range(2, 99)) if not os.path.exists(f)), f"{stem}_new{ext}")
+    return f"import shutil; shutil.copyfile(r'{name}', r'{free}'); shutil.copyfile(r'{old}', r'{name}')", free
 
 
 def lost(old, new):
@@ -307,6 +332,15 @@ def lost(old, new):
         said.append(f"{charts - shown} chart")
     if not said:
         return f" (the sheet {', '.join(f'{a} is now called {b}' for a, b in list(names.items())[:4])}: ws.title is the name of the tab, a heading goes into a cell)" if names else ""
+    try:
+        if len(gone) == len(sheets) and _another(old, new):
+            # A draft of the same job may be made anew. What was there before the request belongs to the person.
+            if os.path.getctime(new) >= (float(os.environ.get("FC_SINCE") or 0) or float("inf")):
+                return ""
+            both, free = _both(old, new)
+            return f" (LOST {' and '.join(said)}: another workbook had this name before the request. Run this, then the person has both: {both}. After that go on with {free} and name it in the answer. Only if the request is to change the old workbook itself, put just that one back and make the changes with the edit tool.)"
+    except Exception:
+        pass
     return f" (LOST {' and '.join(said)}. The file on disk no longer has them, so do not go on with it. Put the kept original back: import shutil; shutil.copyfile(r'{old}', r'{os.path.basename(new)}'). Then make the changes with the edit tool on that file, line by line as read shows it: formulas and totals move along by themselves. pandas cannot change a workbook, it writes a new one.)"
 
 

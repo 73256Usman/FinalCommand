@@ -18,6 +18,10 @@ function save(home, session, ask) {
 function load(session, home = process.env.DSH_HOME) {
   try { return JSON.parse(fs.readFileSync(where(home, session), 'utf8')) } catch { return { totals: '', kinds: [] } }
 }
+// When the request came. What was made after that is the work of this job.
+function since(session, home = process.env.DSH_HOME) {
+  try { return fs.statSync(where(home, session)).mtimeMs } catch { return 0 }
+}
 // "Shall I make the file, or just show the numbers?" after a request that says it wants the file.
 function answered(questions, wish) {
   let list = questions
@@ -53,4 +57,4 @@ function needless(questions, wish) {
   })
   return why.every(Boolean) ? [...new Set(why)].join(' ') : ''
 }
-module.exports = { totals, save, load, answered, needless }
+module.exports = { totals, save, load, since, answered, needless }
