@@ -650,6 +650,34 @@ d = docx.Document(); t = d.add_table(1, 2); t.cell(0, 0).text = "Anna Miller"; t
   check(/report\.docx is the file from before the request.*Your own one is report_2\.docx/.test(app('step-notes.cjs').annotate([{ role: 'user', content: 'a report and a pdf' }, ...steps2], { at: Date.now() - 5000 }, dir).at(-1).content), '148: a PDF from the older file is noticed')
 }
 
+// 144: totals for each category that a script wrote. The app knew every right formula, and they were cut off behind the fifth line.
+function sorted() {
+  const { defects } = app('defects.cjs'), heads = ['Date', 'Description', 'Category', 'Who', 'Amount']
+  const data = [['2026-03-01', 'Payroll', 'Income', 'Anna', 3200], ['2026-03-02', 'Oak Street', 'Housing', 'Anna', -1450], ['2026-03-04', 'Mart', 'Groceries', 'Ben', -132], ['2026-03-06', 'City Power', 'Utilities', 'Anna', -88], ['2026-03-11', 'Corner', 'Dining', 'Ben', -14], ['2026-03-15', 'Payroll', 'Income', 'Ben', 3200], ['2026-03-17', 'Mart', 'Groceries', 'Anna', -154], ['2026-03-20', 'Pizza', 'Dining', 'Anna', -32], ['2026-03-23', 'Provider', 'Utilities', 'Ben', -59], ['2026-03-27', 'Pharmacy', 'Health', 'Ben', -21]]
+  const names = ['Income', 'Housing', 'Groceries', 'Utilities', 'Dining', 'Health'], f = (a, b = a) => `=SUM(Data!E${a}:E${b})`
+  let n = 0
+  const said = (rows, h = ['Category', 'Total'], tab = 'Totals', top = [], source = data) => {
+    const file = path.join(dir, `sorted${n++}.xlsx`)
+    py(`import openpyxl\nw = openpyxl.Workbook(); s = w.active; s.title = "Data"\nfor r in ${JSON.stringify([heads, ...source])}: s.append(r)\nt = w.create_sheet(${JSON.stringify(tab)})\nfor r in ${JSON.stringify([...top, h, ...rows])}: t.append(r)\nw.save(${JSON.stringify(file)})`)
+    return defects(file, { asked: 'turn this bank export into a real budget with totals', folder: dir }).join('\n')
+  }
+  const right = (name) => new RegExp(`=SUMIF\\(Data!C2:C11,"${name}",Data!E2:E11\\)`)
+  const shifted = said(names.map((name, i) => [name, f(2 * i + 2, 2 * i + 3)]), undefined, undefined, [], data.map((r) => [...r.slice(0, 3), '', r[4]]))
+  check(names.slice(0, 5).every((name) => right(name).test(shifted)), '144: every right formula is told', shifted)
+  const first = said(names.map((name, i) => [name, f([2, 3, 4, 5, 6, 11][i])]))
+  check(/stands beside "Income" and leaves out other rows of this name \(E7\), which is right only if that is meant/.test(first) && ['Income', 'Groceries', 'Utilities', 'Dining'].every((name) => right(name).test(first)) && !right('Housing').test(first) && !right('Health').test(first), '144: a total with only one of its rows', first)
+  // Sums that leave rows out on purpose: one person, one month, a part of the month, a line of its own.
+  const anna = [['Income', f(2)], ['Housing', f(3)], ['Groceries', f(8)], ['Utilities', f(5)], ['Dining', f(9)]], early = [['Income', f(2)], ['Housing', f(3)], ['Groceries', f(4)], ['Utilities', f(5)]], april = data.map((r, i) => (i > 4 ? [r[0].replace('-03-', '-04-'), ...r.slice(1)] : r))
+  for (const [what, ...args] of [
+    ['the sheet of one person', anna, undefined, 'Anna'], ['the column of one person', anna, ['Category', 'Anna']], ['a title above the table', anna, undefined, 'Totals', [['Totals for Anna', '']]], ['a line for each person', [['Income', 'Anna', f(2)], ['Income', 'Ben', f(7)], ['Groceries', 'Ben', f(4)], ['Groceries', 'Anna', f(8)], ['Housing', 'Anna', f(3)]], ['Category', 'Who', 'Total']],
+    ['one month of two', early, ['Category', 'March'], 'Totals', [], april], ['until a day', early, ['Category', 'Until 10 March']], ['a half', early, undefined, '1st half'], ['the first of each', early, ['Category', 'First payment']],
+    ['another line has the row', [['Income', f(2)], ['Second pay', f(7)], ['Housing', f(3)], ['Groceries', '=SUMIF(Data!C2:C11,"Groceries",Data!E2:E11)'], ['Utilities', '=SUMIF(Data!C2:C11,"Utilities",Data!E2:E11)']]],
+  ]) { const now = said(...args); check(!/leaves out other rows|SUMIF/.test(now), '144: rows are left out on purpose: ' + what, now) }
+  // build_spreadsheet changes none of them by itself.
+  const kept = S.settle([sheet('Data', heads, data), sheet('Totals', ['Category', 'Total'], early)], '', 'a budget with totals').sheets[1].rows
+  check(JSON.stringify(kept) === JSON.stringify(early), '144: and none is changed without a word', kept)
+}
+
 // 134, 148: an empty budget is completed by the app, because the model leaves its totals out in most tries.
 async function completes() {
   const heads = ['Category', 'Budgeted Amount', 'Actual Spending', 'Remaining'], b = (...n) => n.map((x) => [x, '', '', '']), ask = 'make me a monthly personal budget excel sheet'
@@ -769,6 +797,7 @@ async function run() {
   await built()
   await reader()
   await completes()
+  sorted()
   await files()
 }
 run().catch((e) => failed.push(e.stack)).finally(() => {

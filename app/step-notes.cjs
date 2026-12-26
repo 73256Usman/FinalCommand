@@ -271,6 +271,15 @@ function attached(messages) {
   for (const m of messages) if (person(m)) for (const x of text(m).matchAll(/\\?"readOnlyCopy\\?":\s*\\?"((?:[^"\\]|\\.)+?)\\?"/g)) found.add(x[1].replace(/\\+/g, '/'))
   return found.size ? `the attached file (${[...found].slice(-4).join(', ')})` : 'the source the request is about (never on another file that only lies nearby)'
 }
+// "Permission denied" has several reasons, and the person can only do something about the right one.
+function closed(file) {
+  const fs = require('node:fs')
+  try {
+    const info = fs.statSync(file), name = base(file)
+    if (info.isDirectory()) return `\n${name} is a folder and no file, so nothing can be written under this name.`
+    return info.mode & 0o200 ? `\n${name} is there already and is not write-protected. Another program such as Excel or Word may have it open, or this Windows account may not change it. Say that in one sentence and offer a new name.` : `\n${name} is there already and is marked as read-only (write-protected), and that is the reason. Say that in one sentence and offer to save under another name. Do not take the mark away without being asked: right click, Properties, Read-only.`
+  } catch { return fs.existsSync(path.dirname(file)) ? `\nThere is no ${base(file)} yet, so it is the folder that this Windows account may not write to. Say that and offer another folder.` : '' }
+}
 function annotate(messages, turn, folder) {
   const gaps = require('./open-gaps.cjs')
   const notes = turn ? (turn.notes ??= new Map()) : new Map()
@@ -473,6 +482,8 @@ function annotate(messages, turn, folder) {
     // "Not found" where the same file lies one folder further: say where, or the model asks again and again.
     if (f && bad && folder && !notes.has(m.tool_call_id) && /^(?:read|edit|read_document|read_image|inspect_table|doc_analytics|convert_document|inspect_local)$/.test(f.name)) note += elsewhere(said, folder)
     if (f && bad && folder && !notes.has(m.tool_call_id)) note += absent(said, whole(), folder)
+    const shut = f && folder && !notes.has(m.tool_call_id) && (bad && /^(?:write|edit)$/.test(f.name) && /: permission denied/i.test(said) ? String(input.file_path || '') : /PermissionError: \[Errno 13\] Permission denied: '([^'\n]+)'/.exec(said)?.[1])
+    if (shut) note += closed(path.resolve(folder, shut.replaceAll('\\\\', '\\')))
     if (/^(?:pwsh|bash)$/.test(f?.name) && !bad && turn && !notes.has(m.tool_call_id)) note += notThere(String(input.command || ''), folder)
     if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + gaps.circles(turn, f.name, input, said, goals, goals.filter((g) => !saved.has(g))) + (bad ? '' : gaps.later(turn, messages, f.name, said) + gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder))
     if (f && !bad) {

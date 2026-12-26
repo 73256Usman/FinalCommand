@@ -201,6 +201,21 @@ function keeping() {
   check(first.includes('check_ledger') && first.join() === later.join(), '156: the fixed form as before, the same in every step', [first, later])
 }
 
+// 157: "permission denied" alone let the model guess four reasons.
+function shut() {
+  const { annotate } = app('step-notes.cjs'), file = path.join(dir, 'locked.txt'), said = (name, input, content) => annotate([user('save a short summary to locked.txt'), ...step(name, input, content)], { ids: new Set() }, dir).at(-1).content
+  fs.writeFileSync(file, 'old'); fs.writeFileSync(path.join(dir, 'open.xlsx'), 'old')
+  const refused = (f) => said('write', { file_path: f, content: 'x' }, `Error: cannot write "${path.join(dir, f)}": permission denied`)
+  fs.chmodSync(file, 0o444)
+  check(/locked\.txt is there already and is marked as read-only/.test(refused('locked.txt')), '157: a write-protected file is named as one', refused('locked.txt'))
+  fs.chmodSync(file, 0o644)
+  check(/locked\.txt is there already and is not write-protected/.test(refused('locked.txt')) && !/read-only/.test(refused('locked.txt')), '157: and another one is not', refused('locked.txt'))
+  check(/There is no new\.txt yet, so it is the folder/.test(refused('new.txt')), '157: a folder that cannot be written to', refused('new.txt'))
+  const script = said('run_python', { code: 'x' }, JSON.stringify({ exitCode: 1, stdout: '', stderr: "Traceback\nPermissionError: [Errno 13] Permission denied: 'open.xlsx'" }))
+  check(/open\.xlsx is there already and is not write-protected\. Another program/.test(script), '157: the same for a script', script)
+  check(!/write-protected/.test(said('run_python', { code: 'x' }, JSON.stringify({ exitCode: 0, stdout: 'ok', stderr: '' }))), '157: nothing is said without a reason')
+}
+
 // 152: the words of a format such as STIX are no names that the model made up. It wrote its file three times because of them.
 function formats() {
   const { annotate, invented } = app('step-notes.cjs'), ask = user('triage the phishing email, capture.pcap and update_helper.exe in soc_case_3/ and export all verified indicators as a STIX 2.1 JSON bundle')
@@ -223,6 +238,7 @@ function formats() {
 async function run() {
   await forcing()
   formats()
+  shut()
   repeating()
   listing()
   decoding()

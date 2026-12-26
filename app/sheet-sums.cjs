@@ -472,22 +472,34 @@ function misnamed(at, r, c, x, book) {
   if ([o.sheet, head].some((s) => ` ${s.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ')} `.includes(` ${own} `) && !(INCOME.test(s) && COSTS.test(s)))) return null
   const says = (of, i) => of.get(i)?.toLowerCase(), inside = lines.filter(({ i }) => i >= o.r1 && i <= o.r2), line = new Set([...at.rows.get(r)].filter(([k, v]) => k < c && !v.f).map(([, v]) => low(v.v)))
   // "Website | Anna": the rows are those of the project, and Anna only leads it. What Anna gets stands in the column "To" and not in "From".
-  if ([...words.values()].some((of) => [inside, lines].map((l) => l.every(({ i }) => line.has(says(of, i)))).join() === 'true,false')) return null
+  // With one name in front of the formula, that is right only when no other row has it.
+  if ([...words.values()].some((of) => [inside, lines].map((l) => l.every(({ i }) => line.has(says(of, i)))).join() === 'true,false' && !(line.size === 1 && lines.some((l) => !inside.includes(l) && line.has(says(of, l.i)))))) return null
   const all = [...words].map(([k, of]) => ({ k, of, mine: lines.filter(({ i }) => says(of, i) === own), score: new Set([...of.values()].map((v) => v.toLowerCase()).filter((v) => here.has(v))).size })).filter((f) => f.mine.length).sort((a, b) => b.score - a.score || b.mine.length - a.mine.length), [found] = all
   if (!found || lines.some((l) => l.sum)) return null
   const { k, of, mine } = found, sign = mine.every((l) => l.sign === mine[0].sign) ? mine[0].sign : 0
   const others = inside.filter(({ i, sign: s }) => { const v = says(of, i); return v && v !== own && (here.has(v) || (sign && s === -sign && mine.length > 1 && !BACK.test(v) && !REST.test(own))) }), against = others.filter((l) => sign && l.sign === -sign), name = (list) => [...new Set(list.map(({ i }) => of.get(i)))]
   // "Kitchen, Cabinets, Sink": each name stands there once, and the kitchen is the group of the rows below it.
-  if (!others.length || (!against.length && of.size === lines.length && new Set(of.values()).size === of.size)) return null
+  const missing = mine.filter((l) => !inside.includes(l))
+  if ((!others.length && (!missing.length || inside.some((l) => !mine.includes(l)))) || (!against.length && of.size === lines.length && new Set(of.values()).size === of.size)) return null
   // Certain is: rows of this name are left out, the same sum stands beside another of these names, or income and costs are added up together.
   const wrong = mine.some((l) => !inside.includes(l)) || others.some(({ i }) => here.get(says(of, i))?.some((o) => o.x === x)) || (against.length > 0 && (inside.length === lines.length || name(against).length > 1) && [own, ...name(against)].some((v) => INCOME.test(v) || COSTS.test(v)))
   // And SUMIF has to give what this cell stands for: one table and one kind of names, no month beside another month, no second
   // line of this name, and no block that another column names, such as the rows of the north.
   const cross = [...at.rows.get(r)].some(([n, v]) => n !== c && v.x !== x && /^SUM\([^()]*\)$/i.test(v.x || '') && reads(v.x).some((p) => p.sheet?.toLowerCase() === o.sheet.toLowerCase() && p.c1 <= o.c1 && p.c2 >= o.c1))
   const block = inside.length > 1 && [...words].some(([n, w]) => n !== k && says(w, inside[0].i) && inside.every(({ i }) => says(w, i) === says(w, inside[0].i)) && !lines.every(({ i }) => says(w, i) === says(w, inside[0].i)))
-  const sure = wrong && !torn && !cross && !block && !REST.test(own) && here.get(own).filter((o) => o.label === label(r)).length === 1 && all.every((f) => f.mine.every((l) => mine.includes(l))) && kinds(lines.map((l) => l.i), own, of, (i) => rows.get(i).get(k).v) && !(months !== 1 && inside.length < lines.length && PERIOD.test(`${at.title(c)} ${at.tab}`))
+  const fits = !torn && !cross && !block && !REST.test(own) && here.get(own).filter((o) => o.label === label(r)).length === 1 && all.every((f) => f.mine.every((l) => mine.includes(l))) && kinds(lines.map((l) => l.i), own, of, (i) => rows.get(i).get(k).v) && !(months !== 1 && inside.length < lines.length && PERIOD.test(`${at.title(c)} ${at.tab}`)), sure = wrong && fits
   const to = o.said.slice(0, o.said.lastIndexOf('!') + 1), [from, last] = [lines[0].i, lines.at(-1).i], area = (n) => to + down(n, from, last), what = `stands beside "${of.get(mine[0].i)}" and also adds up rows that are ${name(others).slice(0, 3).map((n) => `"${n}"`).join(', ')}`
-  return sure ? { what, sure, right: `SUMIF(${area(k)},"${of.get(mine[0].i).replaceAll('"', '""')}",${area(o.c1)})` } : { what: `${what}, which is right only if they belong to it`, sure, right: '' }
+  const only = fits ? `SUMIF(${area(k)},"${of.get(mine[0].i).replaceAll('"', '""')}",${area(o.c1)})` : ''
+  if (!others.length) {
+    // "Income" with only one of its two rows. Rows that another line of this table adds up, or that belong to another person, place or state than the one
+    // that this table, its heading or this row names, are left out on purpose. Which it is, the model has to say: "until 10 March" stands in no list of words.
+    const table = [...at.rows.values()].map((row) => row.get(c)).filter((v) => v?.f && v.x !== x), taken = ({ i }) => table.some((v) => reads(v.x).some((p) => p.sheet?.toLowerCase() === o.sheet.toLowerCase() && p.c1 <= o.c1 && p.c2 >= o.c1 && p.r1 <= i && p.r2 >= i))
+    const near = ` ${[at.tab, at.title(c), ...[...at.rows].filter(([i]) => i <= at.top || i === r).flatMap(([, row]) => [...row.values()].filter((v) => !v.f).map((v) => v.v))].join(' ').toLowerCase().replace(/[^\p{L}\d]+/gu, ' ')} `
+    const chosen = [...words].some(([n, w]) => n !== k && [...new Set(w.values())].some((v) => near.includes(` ${v.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim()} `)))
+    if (!fits || found.score < 3 || chosen || missing.some(taken) || /(?<!\p{L})(?:latest|last|first|newest|next|max|highest|biggest|largest|open|paid|unpaid|due|pending|half|until|before|after|since|week\p{L}*|quarter\p{L}*|bis|hälfte|woche\p{L}*|quartal\p{L}*|letzte\p{L}*|erste\p{L}*|offen\p{L}*|bezahlt\p{L}*)(?!\p{L})/iu.test(near)) return null
+    return { what: `stands beside "${of.get(mine[0].i)}" and leaves out other rows of this name (${missing.slice(0, 4).map(({ i }) => letter(o.c1) + i).join(', ')}), which is right only if that is meant`, sure: false, right: '', only, when: 'if all of them are meant' }
+  }
+  return sure ? { what, sure, right: only } : { what: `${what}, which is right only if they belong to it`, sure, right: '', only }
 }
 function repeated(at, r, c, x) {
   const end = /^SUM\(\$([A-Z]{1,3})\$\d+:\$?\1(\d+)\)$/i.exec(x)?.[2]

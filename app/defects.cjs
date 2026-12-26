@@ -146,11 +146,14 @@ function missummed(file, asked) {
     for (const [r, row] of rows) for (const [c, { v, f }] of row) if (f && /^#(?:REF|DIV\/0|VALUE|NAME|N\/A|NUM|NULL)/.test(v)) say('shows an error', `${letter(c)}${r}${where} (${v})`)
     for (const bad of require('./sheet-sums.cjs').check(rows, name, book, strict)) {
       if (bad.right && bad.right !== bad.x) put.push(`${bad.here}${where} =${bad.right}`)
-      say(bad.what, `${bad.here}${where} ${bad.cells ? `is =${bad.x} without ${bad.cells.join(', ')}${bad.title ? ` ("${bad.title}")` : ''}, which is right only if it does not belong in this sum` : `(=${bad.x})`}`)
+      if (bad.only) put.push(`${bad.here}${where} =${bad.only} ${bad.when || 'if only this name is meant'}`)
+      // One line for all of them: with a line for each name the right formulas behind the last one were cut off.
+      if (/^stands beside "/.test(bad.what)) say('does not add up the rows of its name', `${bad.here}${where} (=${bad.x}) ${bad.what}`)
+      else say(bad.what, `${bad.here}${where} ${bad.cells ? `is =${bad.x} without ${bad.cells.join(', ')}${bad.title ? ` ("${bad.title}")` : ''}, which is right only if it does not belong in this sum` : `(=${bad.x})`}`)
     }
   }
   const out = [...found].map(([what, all]) => `has ${all.length > 1 ? all.length + ' cells' : 'a cell'} where the formula ${what}: ${few(all, 3)}`)
-  if (put.length) out[out.length - 1] += `. The right formula${put.length > 1 ? 's are' : ' is'}: ${few(put, 16)}`
+  if (put.length) out[0] += `. The right formula${put.length > 1 ? 's are' : ' is'}: ${few(put, 16)}`
   return out
 }
 // The price of one piece added up as if it were the amount. True when a column makes exactly the sum of all prices of the source.
