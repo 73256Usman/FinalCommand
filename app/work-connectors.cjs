@@ -858,13 +858,15 @@ const intent = (text, attached = []) => {
                   : ''
   // A recording beside other files, one to "listen to", or one that was attached and that no word names: the tool is offered and the model decides.
   const sound = attached.length > 0 || SOUND.test(s), moves = /\b(?:delete|remove|rename|move|copy|play|convert|compress|trim|cut)\b/.test(s)
-  const deaf = /\b(?:never|do not|don't|without|no need to|skip|avoid)\b[^.!?\n]{0,24}\b(?:listen\w*|hear\w*|transcri\w*|tools?)\b/.test(s)
+  const deaf = /\b(?:never|do not|don't|without|no need to|skip|avoid) (?:(?:use|using|call|calling|any|the|other) ){0,3}(?:listen\w*|hear\w*|transcri\w*|tools?)\b(?!(?: to)? (?:all|every|the whole))/.test(s)
   // To write a program for it, or to ask how, is not to listen. "Transcribe a.wav, but don't use dashes" is.
   const other = /\b(?:write|create|make|build)\b[^.!?\n]{0,30}\b(?:program|script|code|function|app|tool)\b/.test(s) || require('./request.cjs').advice(text)
   const hears = !deaf && !other && (/\b(?:listen|hear|trans[ck]ri\w*|said|spoken|gesagt)\b/.test(s.replace(new RegExp('[\\w.-]+' + SOUND.source, 'g'), ' ')) || new RegExp('\\bsummar\\w*[^.!?\\n]{0,40}' + SOUND.source).test(s))
   const recording = sound && !deaf && (hears || (attached.length ? !moves : explicit && (!moves || /\b(?:listen|hear|transcri\w*|sa(?:y|ys|id)|spoken|speech|words|minutes)\b/.test(s))))
   // What is said in it is wanted, so the model is told which tool writes that down.
-  const listen = recording && !moves && !other && (hears || attached.some((x) => x.now))
+  // Louder, shorter, how long: that is work on the sound itself, and nobody needs its words for it.
+  const works = /\b(?:loud\w*|quiet\w*|volume|normali[sz]e|split|join|merge|mix|loop|reverse|speed|faster|slow\w*|pitch|fade|noise|bpm|tempo|waveform|spectrogram|sample rate|bitrate|mono|stereo|channels?|how long|length|duration|size|smaller|gif|frames?|screenshot|thumbnail|ringtone|extract the audio|what song|title|artist|cover|page)\b/.test(s)
+  const listen = recording && !moves && !other && (hears || (!works && attached.some((x) => x.now)))
   const extension = pro.parse(text)
   const select =
     market && !market.compound

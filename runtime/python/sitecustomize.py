@@ -523,7 +523,8 @@ def _keep_files():
 
                     # A kept copy that was put back is no loss, so it is measured by itself and not by the spoiled version before it.
                     before_it = (state["back"].get(os.path.normcase(path)) or copies.get(path, [None])[0]) if path.lower().endswith((".xlsx", ".xlsm")) else None
-                    inside = (fc_seen.lost(before_it, path) if before_it else "") + fc_seen.inside(path)
+                    last = copies.get(path, [None])[0]
+                    inside = ((fc_seen.lost(before_it, path) or (fc_seen.newer(last, before_it) if last and last != before_it else "")) if before_it else "") + fc_seen.inside(path)
                     looked += bool(inside)
                 except Exception:
                     pass

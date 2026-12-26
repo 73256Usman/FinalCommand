@@ -181,9 +181,9 @@ function unpriced(file, folder) {
 // ws.title = "…" gives the tab another name. The sheet is still there, with what stood in it. A library that writes the whole file anew
 // takes its own name and fewer formats, and that is a loss.
 function renamed(old, file) {
-  const [was, now] = [grids(old), grids(file)], words = ({ rows }) => new Set([...rows.values()].flatMap((r) => [...r.values()].filter((c) => !c.f).map((c) => c.v)))
+  const [was, now] = [grids(old), grids(file)], words = ({ rows }) => { const n = new Map(); for (const r of rows.values()) for (const c of r.values()) if (!c.f) n.set(c.v, (n.get(c.v) || 0) + 1); return n }
   const look = (f) => (unzip(f)?.read('xl/styles.xml').match(/<xf /g) || []).length
-  return was.length !== now.length || look(file) < look(old) ? [] : was.filter((s, i) => { const all = [...words(s)], has = words(now[i]); return s.name !== now[i].name && !/^Sheet1?$/.test(now[i].name) && all.filter((v) => has.has(v)).length >= all.length * 0.8 }).map((s) => s.name)
+  return was.length !== now.length || look(file) < look(old) ? [] : was.filter((s, i) => { let all = 0, left = 0; const has = words(now[i]); for (const [v, n] of words(s)) (all += n), (left += Math.min(n, has.get(v) || 0)); return !was.some((x) => x.name === now[i].name) && !/^Sheet1?$/.test(now[i].name) && left >= Math.max(1, all * 0.95) }).map((s) => s.name)
 }
 const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
 const BLANK = /\b(?:empty|blank|leave (?:it|them|out)|if (?:any|known|there)|optional|template|to fill in)\b/i

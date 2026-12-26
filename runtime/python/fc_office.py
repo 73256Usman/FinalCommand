@@ -267,7 +267,7 @@ _ITEM = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]")
 def _wrapped(rows):
     """A paragraph that an editor has broken at its edge: no first word would have had room in the line before, and a sentence goes on."""
     edge = max(map(len, rows))
-    return 60 <= edge <= 120 and any(x[:1].islower() for x in rows[1:]) and all(len(a.rstrip()) + 1 + len((b.split() or [""])[0]) > edge for a, b in zip(rows, rows[1:]))
+    return 60 <= edge <= 120 and any(x.lstrip()[:1].islower() for x in rows[1:]) and all(len(a.rstrip()) + 1 + len((b.split() or [""])[0]) > edge for a, b in zip(rows, rows[1:]))
 
 
 def _lines(files, tmp):
@@ -280,12 +280,21 @@ def _lines(files, tmp):
             text = f.read_bytes().decode("utf-8-sig")
         except UnicodeDecodeError:
             text = f.read_bytes().decode("cp1252", "replace")
-        for block in re.split(r"\n(?:[ \t]*\n)+", text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")):
-            rows = re.sub(r"(?m)^([ \t]*)[•●▪◦‣∙][ \t]*", r"\1- ", block).split("\n")
-            whole = _wrapped(rows)
+        text, last = re.sub(r"(?m)^([ \t]*)[•●▪◦‣∙][ \t]*", r"\1- ", text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")), {}
+        # One paragraph or point that was broken at the edge shows where the edge of the whole text is.
+        edge = max((max(map(len, p.split("\n"))) for p in re.split(r"\n(?=[ \t]*\n|[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t])", text) if _wrapped(p.strip("\n").split("\n"))), default=0)
+        for block in re.split(r"\n(?:[ \t]*\n)+", text):
+            rows = block.split("\n")
+            for i, x in enumerate(rows):
+                # Word counts on from the first number of a list. "3. March" and "12. March" are dates and keep theirs.
+                if m := re.match(r"([ \t]*)(\d{1,3})(?=[.)][ \t])", x):
+                    if int(m[2]) in (1, last.get(m[1], 0) + 1):
+                        last[m[1]] = int(m[2])
+                    else:
+                        rows[i] = m[0] + "\\" + x[m.end():]
             for x, next_ in zip(rows, [*rows[1:], ""]):
                 # Two spaces at the end keep the line. After the last point of a list a new paragraph begins.
-                point, more = _ITEM.match(x), _ITEM.match(next_)
+                point, more, whole = _ITEM.match(x), _ITEM.match(next_), len(x.rstrip()) <= edge < len(x.rstrip()) + 1 + len((next_.split() or [""])[0])
                 out.append(x + ("\n" if whole or more or not next_ else "\n\n" if point and not next_[:1].isspace() else "  \n"))
             out.append("\n")
         made.append(Path(tmp) / f"{n}.md")

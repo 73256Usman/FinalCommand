@@ -55,6 +55,19 @@ function formulas() {
   ]) { const sheets = book(f), got = settled(sheets, 1).rows[0][1]; check(got === now && !says(sheets), '153: ' + f, [got, says(sheets)]) }
 }
 
+// Found by a second reader: honest workbooks that the rules above must leave alone.
+function honest() {
+  const votes = [sheet('Votes', ['Name', 'Votes', 'All votes', 'Share'], [10, 20, 30, 40].map((n, i) => ['P' + i, n, '=SUM($B$2:B5)', `=B${i + 2}/C${i + 2}`]))]
+  check(settled(votes).rows.every((r) => r[2] === '=SUM($B$2:B5)') && !says(votes), '144: the sum of all rows beside each row stays', [settled(votes).rows, says(votes)])
+  const running = [sheet('Bank', ['What', 'Amount', 'Balance'], [5, 6, 7].map((n) => ['x', n, '=SUM($B$2:B2)']))]
+  check(settled(running).rows.map((r) => r[2]).join() === '=SUM($B$2:B2),=SUM($B$2:B3),=SUM($B$2:B4)', '144: a running total is still put right', settled(running).rows)
+  const keys = [sheet('Expenses', ['Date', 'Description', 'Category', 'Amount'], [{ date: '2026-04-01', desc: 'Rent', category: 'Home', amount: 900 }, { date: '2026-04-02', desc: 'Bus', category: 'Travel', amount: 80 }]), sheet('Total', ['What', 'Value'], [['All', '=SUM(Expenses!D2:D3)']])], heads = settled(keys).headers
+  check(heads.length === 4 && /amount/i.test(heads[3]), '139: a key that is written shorter moves no column', heads)
+  const homes = [sheet("Tom's Budget", ['What', 'Value'], [['a', 1], ['b', 2], ['c', 1200]]), sheet('January', ['What', 'Value'], [['a', 1], ['b', 2], ['c', 3]]), sheet('March', ['What', 'Value'], [['a', 1], ['b', 2], ['c', 3]]), sheet('All', ['What', 'Value'], [['Tom', "='Tom''s Budget'!B4"], ['Quarter', '=SUM(January:March!B4)']])]
+  check(!/no cell|not there/.test(says(homes)), '134: a sheet with an apostrophe and a sum over several sheets are right', says(homes))
+  const later = [sheet('Data', [], []), sheet('Summary', ['What', 'Value'], [['All', '=SUM(Data!C:C)']])]
+  check(!says(later, true) || !/not even a heading/.test(says(later, true)), '144: a workbook to fill in later can be written', says(later, true))
+}
 function headings() {
   // 139: a column that is only still empty stays, also beside a key that is no heading.
   const heads = (headers, ...rows) => settled([{ name: 'S', headers, rows }]).headers.join()
@@ -105,6 +118,10 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   await run(make)
   const start = Date.now(), renamed = await change('import openpyxl\nw = openpyxl.load_workbook("budget.xlsx")\nfor s in w.worksheets: s.title += " - Budget"\nw.save("budget.xlsx")')
   check(/Budget Overview is now called Budget Overview - Budget/.test(renamed) && !/LOST/.test(renamed), '148: a new name is told as one', renamed)
+  const fixed = '(["What","Cost"],["Rent",900],["Phone",30],["Power",80])'
+  await run(`import openpyxl\nw = openpyxl.Workbook(); w.remove(w.active)\nfor n in ("January", "February"):\n    s = w.create_sheet(n)\n    for r in ${fixed}: s.append(r)\nw.save("costs.xlsx")`)
+  const swapped = await change(`import openpyxl\nw = openpyxl.load_workbook("costs.xlsx"); del w["January"]\ns = w.create_sheet("March")\nfor r in ${fixed}: s.append(r)\nw.save("costs.xlsx")`)
+  check(/LOST the sheet January/.test(swapped), '148: a deleted sheet is no new name, also when others look alike', swapped)
   const { defects } = app('defects.cjs'), file = path.join(dir, 'budget.xlsx'), kept = local.keptBefore(file, start), look = () => defects(file, { twin: kept, asked: 'make it look better with proper currency formatting' }).join('; ')
   check(kept && !/lost the sheet/.test(look()) && /names the sheet "Budget Overview", which is not there/.test(look()), '148: the check names only the formula that still looks for the old name', look())
   await run(make)
@@ -147,6 +164,8 @@ s["B1"] = '=SUM(FILTER(Data!B2:B6,Data!A2:A6="Income"))'; s["B2"] = "=COUNTA(UNI
     const made = await docAnalytics({ action: 'convert_doc', file: name + '.txt', outputPath: name + '.docx' }, dir)
     return { made, list: JSON.parse(py(`import docx,json\nprint(json.dumps([[p.style.name, p.text] for p in docx.Document("${name}.docx").paragraphs]))`)) }
   }
+  const dates = await word('termine', 'Termine im März:\n3. März Zahnarzt\n12. März Elternabend\n24. März Konzert\n')
+  check(/3\. März Zahnarzt/.test(JSON.stringify(dates.list)) && /12\. März/.test(JSON.stringify(dates.list)) && /24\. März/.test(JSON.stringify(dates.list)), '145: a date at the start of a line keeps its number', dates.list)
   const notes = ['Dana Example', 'Oslo | 555 0142 | dana@example.com', 'Warehouse supervisor with 8 years in logistics and cold storage', 'Shift lead, Harbour Freight, 2019-2024: ran a team of 14 across two docks', 'Forklift trainer, Alpine Foods, 2016-2019: trained 40 new drivers', 'Skills: WMS, inventory counts, scheduling', 'Education: BA Business, 2015', 'Languages: English, Norwegian']
   const resume = await word('my_background', notes.join('\r\n'))
   check(resume.list.map((x) => x[1]).join('\n') === notes.join('\n'), '145: every line of the notes stays a line', resume.list)
@@ -174,7 +193,7 @@ function links() {
 }
 
 async function run() {
-  formulas(); headings(); gate(); links()
+  formulas(); honest(); headings(); gate(); links()
   await saves()
   await files()
 }

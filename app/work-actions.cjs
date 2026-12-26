@@ -227,7 +227,7 @@ function handler(services) {
       if ((!i.fileTool && !lint && !heard) || !services.project)
         throw Error('Name the project file or request project search explicitly.')
       // The person gave this one along with the message. It lies in the store of the app and not in the project.
-      const given = heard && i.attached?.find((x) => x.name.toLowerCase() === String(args.file || args.file_path || '').trim().split(/[\\/]/).at(-1).toLowerCase())
+      const given = heard && i.attached?.find((x) => [x.name, x.file].some((n) => n.toLowerCase().replace(/[\\/]+/g, '/') === String(args.file || args.file_path || '').trim().toLowerCase().replace(/[\\/]+/g, '/')))
       const p = given ? { folder: '' } : services.project(sid)
       if (!p) throw Error('Choose a project first.')
       const check = async () => {

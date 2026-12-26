@@ -255,6 +255,7 @@ def _renamed(old, new):
     """Sheets that only got another name, and which: what stood in them is still there. A library that writes the whole file
     anew takes its own name and fewer formats, and that is no new name for the old sheet."""
     import zipfile
+    from collections import Counter
 
     import openpyxl
 
@@ -264,10 +265,24 @@ def _renamed(old, new):
             looks.append(z.read("xl/styles.xml").count(b"<xf "))
         # The kept copy ends in .bak, and openpyxl only takes such a name as an open file.
         with open(path, "rb") as f:
-            books.append([(s.title, {str(v) for row in s.iter_rows(values_only=True) for v in row if v is not None and not str(v).startswith("=")}) for s in openpyxl.load_workbook(f).worksheets])
+            books.append([(s.title, Counter(str(v) for row in s.iter_rows(values_only=True) for v in row if v is not None and not str(v).startswith("="))) for s in openpyxl.load_workbook(f).worksheets])
     if len(books[0]) != len(books[1]) or looks[1] < looks[0]:
         return {}
-    return {a: b for (a, was), (b, has) in zip(*books) if a != b and b not in ("Sheet", "Sheet1") and len(was & has) >= len(was) * 0.8}
+    return {a: b for (a, was), (b, has) in zip(*books) if b not in ("Sheet", "Sheet1", *(x for x, _ in books[0])) and (was & has).total() >= max(1, was.total() * 0.95)}
+
+
+def newer(was, back):
+    """Sheets that were made after the kept copy. Putting it back takes them away."""
+    import openpyxl
+
+    def cells(path):
+        with open(path, "rb") as f:
+            return {s.title: {str(v) for row in s.iter_rows(values_only=True) for v in row if v is not None} for s in openpyxl.load_workbook(f).worksheets}
+
+    now, then = cells(was), cells(back)
+    have = set().union(*then.values())
+    gone = [n for n, v in now.items() if n not in then and len(v - have) * 2 > len(v)]
+    return f" (this copy is older than the sheet {', '.join(gone[:4])}, so that is gone now. The version with it: {was})" if gone else ""
 
 
 def lost(old, new):

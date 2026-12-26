@@ -124,7 +124,7 @@ function typo(x) {
 }
 // "SUM(January!Income)" names a heading. Excel knows only cells and shows #NAME? there.
 function nameless(x) {
-  const bare = String(x).replace(/"[^"]*"/g, '""').replace(/#(?:N\/A|[A-Z]+[!?])/gi, '').replaceAll('$', '').replace(/[\p{L}_][\p{L}\d_.]*\[[^\]]*\]/gu, '').replace(/(?:'[^']*'|[\p{L}\d_.]+)!/gu, '!').replace(/[A-Z]{1,3}:[A-Z]{1,3}(?![\p{L}\d])/giu, '')
+  const bare = String(x).replace(/"[^"]*"/g, '""').replace(/#(?:N\/A|[A-Z]+[!?])/gi, '').replaceAll('$', '').replace(/[\p{L}_][\p{L}\d_.]*\[[^\]]*\]/gu, '').replace(/(?:'(?:[^']|'')*'|[\p{L}\d_.]+(?::[\p{L}\d_.]+)?)!/gu, '!').replace(/[A-Z]{1,3}:[A-Z]{1,3}(?![\p{L}\d])/giu, '')
   return (bare.match(/(?<![\p{L}\d_.$])[\p{L}_][\p{L}\d_.]*(?![\p{L}\d_.]|\s*\()/gu) || []).find((w) => !/^(?:[A-Z]{1,3}\d+|TRUE|FALSE)$/i.test(w))
 }
 // The same for the sheets of a call, before anything is written.
@@ -216,7 +216,7 @@ const shut = (x) => { for (let y = x.replace(/"[^"]*"/g, ''); ; ) { const z = y.
 // "=Transactions!B2:B5" names cells and not what to do with them, and a sheet that is not there has none.
 function nowhere(x, book) {
   const all = reads(x), [one] = all, gone = book && all.find((o) => o.sheet !== undefined && !/[[:]/.test(o.sheet) && !book.has(o.sheet.toLowerCase()))
-  if (gone) return `names the sheet "${gone.sheet}", which is not there`
+  if (gone) return `names the sheet "${gone.sheet}", which is not there${book.has(gone.sheet.slice(0, 31).toLowerCase()) ? `, since Excel cuts a name after 31 letters. Give that sheet a shorter name` : ''}`
   return one?.said === x.trim() && (one.c1 !== one.c2 || one.r1 !== one.r2) ? `names a whole range and not what to do with it, so an error or a single value shows. A total is =SUM(${one.said})` : ''
 }
 // "=SUM($D$2:D2)" in every row: a running total that stands still. Gives the formula of this row.
@@ -224,7 +224,7 @@ function repeated(at, r, c, x) {
   const end = /^SUM\(\$([A-Z]{1,3})\$\d+:\$?\1(\d+)\)$/i.exec(x)?.[2]
   let top = r
   while (end && at.cell(c, top - 1)?.x === x) top--
-  return top < r ? x.replace(/\d+\)$/, `${+end + r - top})`) : ''
+  return top < r && +end <= top ? x.replace(/\d+\)$/, `${+end + r - top})`) : ''
 }
 // "=SUM(B5:C5)" in row 2: the model counted the rows wrongly. Two cells of one other row, and the same cells of this row hold numbers.
 function moved(at, r, c, x) {
@@ -243,7 +243,7 @@ function vacant({ sheet, c1, r1, c2, r2 }, at, book) {
   if (!all.has(rows)) { const cols = new Map(); for (const [r, row] of rows) for (const c of row.keys()) cols.has(c) ? cols.get(c).push(r) : cols.set(c, [r]); all.set(rows, cols) }
   const list = [...all.get(rows)].filter(([c]) => c >= c1 && c <= c2).map(([, r]) => r)
   // Of a very long sheet only the first rows are known.
-  return r1 > 5000 || list.some((l) => l.some((r) => r >= r1 && r <= r2)) ? '' : !list.length ? 'bare' : list.some((l) => l.length > 3) && list.every((l) => l.at(-1) < r1) ? 'empty' : ''
+  return r1 > 5000 || list.some((l) => l.some((r) => r >= r1 && r <= r2)) ? '' : !list.length ? (look(rows).top && [...all.get(rows).values()].some((l) => l.length > 3) ? 'bare' : '') : list.some((l) => l.length > 3) && list.every((l) => l.at(-1) < r1) ? 'empty' : ''
 }
 const CONDITION = /\b(?:\w*IF\w*|IS\w+|COUNT\w*|SUBTOTAL|LEN|LEFT|RIGHT|MID|TRIM|TEXT\w*|CONCAT\w*|[VHX]?LOOKUP|INDEX|X?MATCH|INDIRECT|OFFSET|DATE\w*|TODAY|NOW|FILTER|UNIQUE|SORT\w*)\(|&|[<>=]|"/i
 // A calculation that uses a cell with nothing or with words in it.
@@ -255,7 +255,7 @@ function hollow(at, r, c, x, book) {
   const wide = reads(x).filter((o) => o.c1 !== o.c2 || o.r1 !== o.r2), away = wide.filter((o) => vacant(o, at, book))
   if (away.length && (away.length === wide.length || /\b(?:\w+IFS?|FILTER|SUMPRODUCT|[VHX]?LOOKUP|X?MATCH)\(/i.test(x))) {
     const never = away.some((o) => vacant(o, at, book) === 'bare')
-    return { what: `reads ${never ? 'columns where nothing stands, not even a heading' : 'only empty cells'} (${[...new Set(away.map((o) => o.said))].slice(0, 3).join(', ')})`, sure: true, never, ...kept }
+    return { what: `reads ${never ? 'columns where nothing stands, not even a heading' : 'only empty cells'} (${[...new Set(away.map((o) => o.said))].slice(0, 3).join(', ')})`, sure: true, ...kept }
   }
   // Without the mark of an array, which only Excel itself sets, a list does not run on into the cells below.
   if (/^(?:_xlfn\.)?(?:_xlws\.)?(?:FILTER|UNIQUE|SORT|SORTBY|SEQUENCE)\(/i.test(x) && /^[\w.]+$/.test(shut(x))) return { what: 'gives a whole list, of which only the first value shows. Write the values themselves into the cells, or a total with SUMIF or COUNTIF', sure: true, right: '' }
@@ -356,7 +356,11 @@ function named(s) {
   const open = heads.filter((h) => !out.includes(h)), typed = extra.filter((k) => objects.some((r) => ![undefined, null, ''].includes(r[k]) && !/^=/.test(r[k])))
   // "Month, Category, Amount" over rows with rent, food and transport: the rows are another table, and its columns take the place of these
   // headings. Otherwise a heading that no row fills yet is a column for the person, and it stays behind the one before it.
-  if (open.length * 2 < heads.length || typed.length * 2 < open.length) heads.forEach((h, i) => { if (!out.includes(h)) out.splice(i && out.indexOf(heads[i - 1]) + 1, 0, h) })
+  if (open.length * 2 < heads.length || typed.length * 2 < open.length) {
+    let at = 0
+    // "qty" in the place of "Quantity" is the same column. A second, empty one would move all letters.
+    for (const h of heads) { const i = out.indexOf(h); if (i >= 0) at = i + 1; else if (typed.length >= open.length && typed.some((k) => same(k) === same(out[at] ?? ''))) at++; else out.splice(at++, 0, h) }
+  }
   return out
 }
 // "=SUM(A2:A7) | =SUM(B2:B7)" in the columns B and C: the letters are off by the same step in the whole row.
@@ -471,7 +475,7 @@ function broken(given, want, ask, again) {
   if (!Array.isArray(sheets)) return ''
   const all = sheets.map((s) => (Array.isArray(s?.rows) ? numbered(s.headers?.length ? [s.headers, ...s.rows] : s.rows) : new Map())), book = new Map(all.map((rows, i) => [name(i).toLowerCase(), rows]))
   all.forEach((rows, i) => {
-    for (const { here, x, what, never } of check(rows, name(i), book)) if (never || (!again && /only empty cells|holds no number|only the first value/.test(what))) out.push([never, `${sheets.length > 1 ? name(i) + '!' : ''}${here} =${x} ${what}`])
+    for (const { here, x, what, never } of check(rows, name(i), book)) if (never || (!again && /nothing stands|only empty cells|holds no number|only the first value/.test(what))) out.push([never, `${sheets.length > 1 ? name(i) + '!' : ''}${here} =${x} ${what}`])
   })
   const hard = out.filter(([never]) => never).length
   return out.length ? `These formulas cannot work: ${out.sort((a, b) => !!b[0] - !!a[0]).slice(0, 6).map((x) => x[1]).join('; ')}.${sheets.length > 1 ? ` A cell of another sheet needs the name of that sheet, such as '${name(0)}'!B2.` : ''}${out.some(([, x]) => / names the sheet "/.test(x)) ? ' The whole file is written anew, so all its sheets belong into one call.' : ''} Correct them and send the whole call again. ${hard ? 'Write known numbers as numbers. A cell that the person fills in later gets "" and no formula.' : 'If a cell shall stay empty for now, send the same call once more.'}` : ''
