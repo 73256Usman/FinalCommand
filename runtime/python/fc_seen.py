@@ -371,8 +371,64 @@ def newer(was, back):
     return f" (this copy is older than the sheet {', '.join(gone[:4])}, so that is gone now. The version with it: {was})" if gone else ""
 
 
+PAPER = (".docx", ".pptx")
+
+
+def _paper(path, kind):
+    """The lines of a Word or PowerPoint file, its headings, and what no text can give back. The kept copy ends in .bak, so the kind is given."""
+    lines, heads, holds = [], [], {"chart": 0, "picture": 0, "table": 0}
+    if kind == ".docx":
+        import zipfile
+
+        import docx
+
+        with open(path, "rb") as f:
+            d = docx.Document(f)
+        lines = [p.text for p in d.paragraphs] + [c.text for t in d.tables for r in t.rows for c in r.cells]
+        heads = [p.text for p in d.paragraphs if p.style is not None and p.style.name.startswith(("Heading", "Title"))]
+        with zipfile.ZipFile(path) as z:
+            holds = {"chart": sum(bool(re.search(r"charts/chart\d*\.xml$", n)) for n in z.namelist()), "picture": len(d.inline_shapes), "table": len(d.tables)}
+        holds["picture"] -= min(holds["chart"], holds["picture"])
+    else:
+        from pptx import Presentation
+
+        with open(path, "rb") as f:
+            slides = list(Presentation(f).slides)
+        todo = [x for s in slides for x in s.shapes]
+        while todo:
+            x = todo.pop()
+            if x.shape_type == 6:
+                todo += list(x.shapes)
+                continue
+            holds["chart"] += bool(getattr(x, "has_chart", False))
+            holds["table"] += bool(getattr(x, "has_table", False))
+            holds["picture"] += x.shape_type == 13
+            if getattr(x, "has_table", False):
+                lines += [c.text for r in x.table.rows for c in r.cells]
+            elif x.has_text_frame:
+                lines += [p.text for p in x.text_frame.paragraphs]
+        heads = [s.shapes.title.text for s in slides if s.shapes.title is not None]
+    clean = lambda list_: {" ".join(v.split()).lower() for v in list_ if v.strip()}
+    return clean(lines), clean(heads), holds
+
+
+def _torn(old, new):
+    """What a Word or PowerPoint file had and does not have any more. Words can be written again, a chart cannot."""
+    kind = os.path.splitext(new)[1].lower()
+    had, has, ask = _paper(old, kind)[2], _paper(new, kind)[2], os.environ.get("FC_ASK", "")
+    gone = {k: had[k] - has[k] for k in had if has[k] < had[k] and not re.search(rf"(?i)\b(?:remove|delete|drop|without|no|take out|get rid of|replace|entfern\w*|ohne|lösch\w*)\b[^.\n]{{0,60}}\b(?:{k}|slide|image|photo|graph|diagram|bild|tabelle|folie)", ask)}
+    if not gone:
+        return ""
+    said = " and ".join(f"{n} {k}{'s' if n > 1 else ''}" for k, n in gone.items())
+    return f" (LOST {said} of the file from before. A file that is made anew cannot give that back. Put the kept original back: import shutil; shutil.copyfile({_said(old)}, {_said(new)}). Then open it with {'python-pptx' if kind == '.pptx' else 'python-docx'}, change in it what the request names, such as colors or words, and save it.)"
+
+
 def _another(old, new):
     """Whether a whole new workbook took the name, and not the old one with a change."""
+    kind = os.path.splitext(new)[1].lower()
+    if kind in PAPER and max(os.path.getsize(old), os.path.getsize(new)) < 60 << 20:
+        (was, top, _), (has, now, _) = _paper(old, kind), _paper(new, kind)
+        return len(was & has) * 2 < len(was) and len(top & now) * 2 <= len(top)
     if max(os.path.getsize(old), os.path.getsize(new)) >= 1 << 20:
         return False
     import openpyxl
@@ -463,6 +519,8 @@ def spare(old, new, read=False):
 
 def lost(old, new, read=False):
     """What a workbook had before the script changed it and does not have any more."""
+    if new.lower().endswith(PAPER):
+        return "" if os.path.getctime(new) >= (float(os.environ.get("FC_SINCE") or 0) or float("inf")) else _torn(old, new)
     try:
         (sheets, formulas, charts), (now, left, shown) = _content(old), _content(new)
     except Exception:

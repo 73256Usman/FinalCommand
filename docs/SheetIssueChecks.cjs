@@ -525,6 +525,23 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   const second = await change(fresh('second.xlsx', [anew2[0], ['Monthly Summary', [['Month', 'Sum'], ['2026-11', 2460]]]]))
   check(/kept second\.xlsx as it was/.test(second) && names('second.xlsx') === "['Budget']" && names('second_2.xlsx') === "['Transactions', 'Monthly Summary']", '148: a second draft leaves the workbook of the person alone, too', second)
   check(names('second.xlsx') === "['Budget']" && names('second_2.xlsx') === "['Transactions', 'Monthly Summary']", '148: so the person has both', [names('second.xlsx'), names('second_2.xlsx')])
+  // The same for Word and PowerPoint. "Rebuild my pitch.pptx in green" made a new deck, and the chart was gone without a word.
+  const deck = (f, chart, ...titles) => `from pptx import Presentation\nfrom pptx.chart.data import CategoryChartData\nfrom pptx.enum.chart import XL_CHART_TYPE\nfrom pptx.util import Inches\np = Presentation()\nfor t in ${JSON.stringify(titles)}:\n    s = p.slides.add_slide(p.slide_layouts[1]); s.shapes.title.text = t; s.placeholders[1].text = "About " + t\n${chart ? 'c = CategoryChartData(); c.categories = ["a", "b"]; c.add_series("s", (1, 2)); s.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(3), Inches(4), Inches(3), c)\n' : ''}p.save("${f}")`
+  const paper = (f, ...lines) => `import docx\nd = docx.Document(); d.add_heading(${JSON.stringify(lines[0])}, 1)\nfor t in ${JSON.stringify(lines.slice(1))}: d.add_paragraph(t)\nd.save("${f}")`, inside = (f) => py(`import docx\nprint("|".join(p.text for p in docx.Document("${f}").paragraphs))`).trim()
+  py([deck('pitch.pptx', true, 'Our plan', 'The numbers'), deck('slim.pptx', true, 'Our plan', 'The numbers'), paper('report.docx', 'Annual report', 'We sold more boats.', 'Costs went down.', 'Next year we hire.')].join('\n'))
+  const next2 = async (ask) => { wish.save(home, 'c1', ask); await new Promise((r) => setTimeout(r, 30)) }
+  await next2('rebuild my pitch.pptx in green')
+  const green = await change(deck('pitch.pptx', false, 'Our plan', 'The numbers')), putBack = /import shutil; .+?\)(?=\. Then)/.exec(green)?.[0] || ''
+  check(/LOST 1 chart of the file from before.*python-pptx/.test(green) && putBack, '148: a chart that a new deck lost', green)
+  const undone = await change(putBack), recolored = await change('from pptx import Presentation\nfrom pptx.dml.color import RGBColor\np = Presentation("pitch.pptx")\nfor s in p.slides: s.shapes.title.text_frame.paragraphs[0].runs[0].font.color.rgb = RGBColor(0, 120, 0)\np.save("pitch.pptx")')
+  check(!/LOST|kept/.test(undone + recolored), '148: put back and changed in place, nothing is said', [undone, recolored])
+  await next2('remove the chart from slim.pptx')
+  check(!/LOST/.test(await change('from pptx import Presentation\np = Presentation("slim.pptx")\nfor s in p.slides:\n    for x in list(s.shapes):\n        if x.has_chart: x._element.getparent().remove(x._element)\np.save("slim.pptx")')), '148: a chart that shall go is no loss')
+  await next2('write a short word report about cats')
+  const cats = await change(paper('report.docx', 'Cats', 'Cats sleep a lot.', 'They like warm places.'))
+  check(/kept report\.docx as it was, because it was there before the request\. The new file is report_2\.docx/.test(cats) && /more boats/.test(inside('report.docx')) && /Cats sleep/.test(inside('report_2.docx')), '148: an older report stays, too', [cats, inside('report.docx')])
+  const fixed2 = await change('import docx\nd = docx.Document("report_2.docx"); d.add_paragraph("They purr."); d.save("report_2.docx")')
+  check(!/LOST|kept/.test(fixed2) && /purr/.test(inside('report_2.docx')), '148: and the new one can be changed', fixed2)
   // 148: a heading "Total" and a last row "TOTAL" are no line that was added twice. "Dana Ortiz" is.
   const said = app('as-asked.cjs'), rows2 = [['Budget', [['Name', 'Total'], ['Dana Ortiz', 5], ['Dana Ortiz', 5], ['TOTAL', 10]]]], job = Date.now()
   py(fresh('twice.xlsx', rows2))

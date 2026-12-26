@@ -240,6 +240,8 @@ def _show_values():
 
 _WROTE = {}
 _READ = {}
+# Word and PowerPoint files that a script opened. The notes about numbers do not need them.
+_LOOKED = set()
 _COUNTED = []
 
 
@@ -530,16 +532,16 @@ def _keep_files():
                     import fc_seen
 
                     # A kept copy that was put back is no loss, so it is measured by itself and not by the spoiled version before it.
-                    before_it = (state["back"].get(os.path.normcase(path)) or copies.get(path, [None])[0]) if path.lower().endswith((".xlsx", ".xlsm")) else None
+                    before_it = (state["back"].get(os.path.normcase(path)) or copies.get(path, [None])[0]) if path.lower().endswith((".xlsx", ".xlsm", *fc_seen.PAPER)) else None
                     last = copies.get(path, [None])[0]
                     spared = fc_seen.spare(before_it, path, any(copies.get(path, [])[2:])) if before_it and word == "changed" else ""
                     if spared:
                         tell([spared, False])
-                        rows.append([path, f"kept {short(path)} as it was, because it was there before the request. The new workbook is {short(spared)}: go on with that one and name it in the answer"])
+                        rows.append([path, f"kept {short(path)} as it was, because it was there before the request. The new {'file' if path.lower().endswith(fc_seen.PAPER) else 'workbook'} is {short(spared)}: go on with that one and name it in the answer"])
                         rows.append([spared, f"created {short(spared)}{fc_seen.inside(spared)}"])
                         looked += 1
                         continue
-                    inside = ((fc_seen.lost(before_it, path, any(copies.get(path, [])[2:])) or (fc_seen.newer(last, before_it) if last and last != before_it else "")) if before_it else "") + fc_seen.inside(path)
+                    inside = ((fc_seen.lost(before_it, path, any(copies.get(path, [])[2:])) or (fc_seen.newer(last, before_it) if last and last != before_it and not path.lower().endswith(fc_seen.PAPER) else "")) if before_it else "") + fc_seen.inside(path)
                     looked += bool(inside)
                 except Exception:
                     pass
@@ -575,9 +577,9 @@ def _keep_files():
         copy = os.path.join(keep, uuid.uuid4().hex + ".bak")
         mark = beside(path)
         duplicate(path, copy)
-        entry = {"id": uuid.uuid4().hex[:12], "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z", "tool": "script", "file": path, "existed": True, "backupFile": copy, "cwd": os.getcwd(), "chat": os.environ.get("FC_CHAT", ""), "born": info.st_ctime * 1000, "read": path in _READ}
+        entry = {"id": uuid.uuid4().hex[:12], "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z", "tool": "script", "file": path, "existed": True, "backupFile": copy, "cwd": os.getcwd(), "chat": os.environ.get("FC_CHAT", ""), "born": info.st_ctime * 1000, "read": path in _READ or path in _LOOKED}
         _line(os.path.join(keep, "list.jsonl"), entry)
-        tell([origin(path), True, copy, mark, path in _READ])
+        tell([origin(path), True, copy, mark, path in _READ or path in _LOOKED])
         state["count"] += 1
         state["bytes"] += info.st_size
         if state["bytes"] > 100 << 20:
@@ -615,6 +617,8 @@ def _keep_files():
                         seen._OPENED.setdefault(os.path.abspath(name))
                 if isinstance(name, str) and name.lower().endswith((".csv", ".tsv", ".json", ".xlsx", ".xlsm")) and len(_READ) < 400:
                     _READ.setdefault(os.path.abspath(name))
+                if isinstance(name, str) and name.lower().endswith((".docx", ".pptx")) and len(_LOOKED) < 400:
+                    _LOOKED.add(os.path.abspath(name))
                 return
         if event == "_winapi.CopyFile2":
             taken(args[0])

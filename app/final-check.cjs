@@ -193,7 +193,7 @@ function still(ask, folder, turn, said) {
   if (said) for (const f of absent(whole, folder, turn)) if (!told(f)) out.push(`${f} does not exist`)
   if (said) for (const k of require('./wanted-kind.cjs').missing(whole, folder, turn.at, said)) if (!/\b(?:not|no|unable|fail\w*)\b|n['’]t\b/i.test(said)) out.push(`${k.name.replace(/^an? /, 'The ')} was not made`)
   // "Created budget.xlsx", and that one is the older file, which stayed as it was.
-  const names = String(said || '').toLowerCase(), mixed = [...(turn.spared || [])].filter(([old, now]) => names.includes(old) && !names.includes(now)).map(([old, now]) => `The new workbook is ${now}. ${old} is the one from before and stayed as it was.`)
+  const names = String(said || '').toLowerCase(), mixed = [...(turn.spared || [])].filter(([old, now]) => names.includes(old) && !names.includes(now)).map(([old, now]) => `The new ${/\.xls[xm]$/i.test(now) ? 'workbook' : 'file'} is ${now}. ${old} is the one from before and stayed as it was.`)
   // The first sentence says what is wrong. The rest tells the model how to repair it.
   return (mixed.length ? '\n\n> **Checked by the app:** ' + mixed.join(' ') : '') + (out.length ? `\n\n> **Checked by the app, still open:** ${out.slice(0, 6).map((s) => s.split(', and ').map((x) => x.split(/\.\s+(?=[A-Z])/)[0]).join(', and ')).join('. ')}${out.length > 6 ? `. And ${out.length - 6} more files` : ''}.` : '')
 }

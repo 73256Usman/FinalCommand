@@ -400,7 +400,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
         const why = exitCode ? flat(errOut.text) : ''
         if (/no such|not f(?:ou|i)nd|filenotfound|not exist|no files|invalid argument/.test(why)) for (const f of away)
           if (why.includes(flat(path.basename(f))) || /no such table/.test(why)) errOut.text += `\n${path.basename(f)} is an attached file. It does not lie in the project folder but here: ${f.replaceAll('\\', '/')}`
-        for (const [f, what] of rows) { const now = /^kept .+? as it was, because it was there before the request\. The new workbook is (.+?): go on/.exec(what)?.[1]; if (now) spares.set(chat, { since: require('./wish.cjs').since(chat, homeDir()), files: new Map([...sparedIn(chat), [low(f), now]]) }) }
+        for (const [f, what] of rows) { const now = /^kept .+? as it was, because it was there before the request\. The new (?:workbook|file) is (.+?): go on/.exec(what)?.[1]; if (now) spares.set(chat, { since: require('./wish.cjs').since(chat, homeDir()), files: new Map([...sparedIn(chat), [low(f), now]]) }) }
         const fileChanges = rows.slice(0, 40).map((r) => r[1])
         if (rows.length > 40) fileChanges.push(`and ${rows.length - 40} more`)
         resolve({
