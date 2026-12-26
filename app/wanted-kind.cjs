@@ -50,7 +50,9 @@ function wanted(ask) {
   if (String(ask || '').length > 4000) return []
   const all = spelled(String(ask || ''))
   const out = []
-  for (const line of all.split(/(?<=[.!?;])\s+|\n+/)) {
+  for (const said of all.split(/(?<=[.!?;])\s+|\n+/)) {
+    // "Explain how it works and make a short Word report": the second half is a wish of its own.
+    const line = said.replace(/^\s*(?:(?:please|can you|could you|now|and|then|hi|hey|hello)[, ]+)*(?:explain|describe|tell me|show me)\b[^!?;]*?(?:,|\b(?:and|then))\s+(?:(?:also|then|please)\s+)*(?=(?:make|create|build|generate|prepare|produce|draft|write|put|turn|convert|export|save)\b)/i, '')
     // A sheet with "a Revenue formula" is still a sheet.
     const plain = (/\.xls[xm]\b/i.test(line) ? line.replace(/\bformula\b/gi, '') : line).replace(PLAINLY, '')
     if (NOT.test(line) || CODE.test(plain) || (plain.length < line.length && PROGRAM.test(plain))) continue
@@ -110,7 +112,7 @@ function made(kind, folder, since, said = '') {
 const missing = (ask, folder, since, said) => (folder && since ? wanted(ask).filter((k) => !made(k, folder, since, said)) : [])
 const list = (kinds) => kinds.map((k) => k.name).join(' and ')
 const note = (kinds, ask) =>
-  `The person wants ${list(kinds)} (${kinds.map((k) => k.ext[0]).join(', ')}) that can be opened, not text in the chat. Look at the sources first if there are any. Then make the file in the project folder with ${kinds.map((k) => k.how).join('; ')}, under a short clear name. At the end say its name in one sentence.${blank(ask) ? ' What is not known yet needs no question: leave those cells empty for the person to fill in, and make the file now.' : ''}`
+  `The person wants ${list(kinds)} (${kinds.map((k) => k.ext[0]).join(', ')}) that can be opened, not text in the chat. Look at the sources first if there are any. Then make the file in the project folder with ${kinds.map((k) => k.how).join('; ')}, under a short clear name. At the end say its name in one sentence.${blank(ask) ? ' What is not known yet needs no question: leave those cells empty for the person to fill in, and make the file now.' + (kinds.some((k) => k.ext[0] === '.xlsx') ? ' Its totals and everything that follows from other cells are formulas from the start: "=SUM(ABOVE)" in each amount column of a total row, and for example =B2-C2 under "Remaining".' : '') : ''}`
 // "Write a python script that ...": the person wants to keep the script, not only its result.
 const SCRIPT = /\b(?:write|make|create|build|code|generate|give me|need|want)\b.{0,30}?\b(?:(python|powershell|batch|bash|shell|node(?:\.?js)?|javascript|js|autohotkey|ahk) (?:script|program|tool)|(?:script|program) in (python|powershell|batch|bash|node(?:\.?js)?|javascript))\b/i
 const script = (ask) => {

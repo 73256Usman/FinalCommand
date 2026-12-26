@@ -188,6 +188,12 @@ async function pages() {
   const wide = await py("import pypdfium2\np = pypdfium2.PdfDocument('out/usual.pdf')[0]\nt = p.get_textpage()\nprint(max(t.get_charbox(i)[2] for i in range(t.count_chars())) / p.get_width() > 0.85)")
   assert.match(wide.stdout, /^True/, wide.stdout + wide.stderr)
   assert.ok(far.pages > 2); assert.match(far.note, /wants one page.*Shorten it to about \d\d% of its length/); assert.doesNotMatch(far.note, /newPageAt/)
+  // The same wish for a Word file: the office engine of the app counts its pages.
+  const word = (name, wish, to) => docAnalytics({ action: 'convert_doc', file: `in/${name}.md`, outputPath: `out/${to}.docx` }, work, undefined, { ask: wish })
+  const [asIs, tight, over] = await Promise.all([word('review', 'make a Word file of it', 'usual'), word('review', 'turn this into a 1-page Word report', 'tight'), word('far', 'turn this into a 1-page Word report', 'over')])
+  assert.equal(asIs.note, undefined); assert.match(tight.note || '', /^Set in [\d.]+ pt with narrower edges/, JSON.stringify(tight)); assert.match(over.note || '', /wants one page, but this text needs \d pages.*Shorten it/, JSON.stringify(over))
+  const said = await py("import docx\na, b, c = (docx.Document(f'out/{n}.docx') for n in ('usual', 'tight', 'over'))\nt = lambda d: [p.text for p in d.paragraphs]\nprint(t(a) == t(b), b.sections[0].left_margin.cm < 2.1, c.sections[0].left_margin is None or c.sections[0].left_margin.cm > 2.4)")
+  assert.match(said.stdout, /^True True True/, 'the words stay, and a file that does not fit keeps its look: ' + said.stdout + said.stderr)
   // A PDF that a script made is looked at as well.
   const { defects } = require('../app/defects.cjs'), more = (f, asked) => defects(path.join(work, f), { asked, part: asked }).join('; ')
   assert.match(more('out/usual.pdf', ask), /has 2 pages, but the request wants one page/)

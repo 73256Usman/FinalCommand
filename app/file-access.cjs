@@ -200,6 +200,8 @@ function gate(ctx, exec, base) {
   // With full access the person has said yes to the steps of the request once and for all.
   if (full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${NEEDLESS}. The person gave full access. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
   if (!full && exec.name === 'ask_user_question' && confirms(exec.arguments?.questions)) return { kind: 'deny', reason: `${OWN_QUESTION} before anything ${access === 'auto' ? 'risky happens' : 'is changed, deleted or sent'}. So this question was not shown, and nobody has said no. Do not ask it again. If the request asks for this step, do it now with the right tool. If it does not, leave it out and mention it in your answer.` }
+  // The same text twice changes nothing. Said once and plainly, a model stops instead of sending it again.
+  if (exec.name === 'edit' && typeof exec.arguments?.old_string === 'string' && exec.arguments.old_string === exec.arguments.new_string && exec.host === undefined) return { kind: 'deny', reason: 'old_string and new_string are the same, so this edit changes nothing: the file already holds this text. If the file is as it should be, say what was done and end here. If not, send an edit with another new_string.' }
   const guard = require('./protected.cjs'), stop = guard.refuse(exec.name, exec.arguments, guard.all(exec.agent.session?.id, folderOf(exec)), folderOf(exec))
   if (stop) return { kind: 'deny', reason: stop }
   if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })

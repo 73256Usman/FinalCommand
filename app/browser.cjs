@@ -2,6 +2,8 @@
 const { local } = require('./web-way.cjs'), { onlyShow } = require('./enough.cjs')
 const ownFile = require('./own-file.cjs'), orders = require('./page-orders.cjs'), { ranked, within, totals } = require('./extremes.cjs')
 // What sticks out on the right of a small screen, widest first.
+// "overflow-x: auto" does nothing on a table by itself, and smaller letters only make it harder to read.
+const mend = (said) => !/^Too wide/.test(said) ? '' : `\n  One edit repairs that and leaves the page on a computer as it is: put ${/: <table|; <table/.test(said) ? '@media (max-width: 600px) { table { display: block; overflow-x: auto; } }' : `@media (max-width: 600px) { ${/<([a-z][\w-]*(?:[#.][\w-]+)?)>/i.exec(said)?.[1] || 'main'} { max-width: 100%; min-width: 0; flex-wrap: wrap; } }`} at the end of the <style>. Then check once more.`
 const WIDE = `(() => { const w = document.documentElement.clientWidth, inBox = (e) => { for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible' && p.getBoundingClientRect().right <= w + 2) return true; return false }, all = [...document.body.querySelectorAll('*')].map((e) => ({ e, r: e.getBoundingClientRect() })).filter((x) => x.r.width && x.r.right > w + 2 && getComputedStyle(x.e).position !== 'fixed' && !inBox(x.e)), top = all.filter((x) => !all.some((y) => y.e !== x.e && y.e.contains(x.e))).sort((a, b) => b.r.right - a.r.right).slice(0, 4); return top.length ? 'Too wide for this screen (' + w + ' px), so the page scrolls sideways: ' + top.map((x) => '<' + x.e.tagName.toLowerCase() + (x.e.id ? '#' + x.e.id : x.e.classList.length ? '.' + x.e.classList[0] : '') + '> ' + Math.round(x.r.width) + ' px' + (x.e.getAttribute('style') ? ' with style ' + x.e.getAttribute('style').slice(0, 80) : '') + (x.e.textContent.trim() ? ' "' + x.e.textContent.trim().replace(/\\s+/g, ' ').slice(0, 40) + '"' : '')).join('; ') : 'Nothing is wider than the screen.' })()`
 // The browser beside the chat. The person and the model use the same tabs, so everything the model
 // does can be watched and taken over at any time. Sign-ins stay on this drive, one set per computer.
@@ -567,7 +569,7 @@ class Browser {
     t.size = size || null
     await this.fit(t).catch(() => {})
     await again()
-    return ['What the check found:', ...(early.length ? early.map((x) => 'Error while loading: ' + x) : ['No errors while loading.']), ...found, ...tried, ...(only ? [] : ['On a phone: ' + (wide || 'could not be measured')])].join('\n- ') + (only ? '\nThe request only asks to start or show it, so change no file. If something above does not work, say so in the answer.' : '')
+    return ['What the check found:', ...(early.length ? early.map((x) => 'Error while loading: ' + x) : ['No errors while loading.']), ...found, ...tried, ...(only ? [] : ['On a phone: ' + (wide || 'could not be measured') + mend(wide)])].join('\n- ') + (only ? '\nThe request only asks to start or show it, so change no file. If something above does not work, say so in the answer.' : '')
   }
   // access: 'full' does what was asked at once, anything else asks for each site and each final step.
   async act(args, { sid = '', full = false, want = '', decide, ask, current = () => true, folder = '', show = () => {}, turn }) {

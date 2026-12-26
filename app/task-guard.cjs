@@ -298,7 +298,8 @@ function narrow(body, turn, folder) {
   // request still keeps its complete toolbox, including the shell when requested.
   // "Compare two phone plans in a spreadsheet" is no question about files that are there. It wants a new one.
   const fileQuestion = !require('./wanted-kind.cjs').wanted(q).length &&
-    (/\b(?:files?|exports?|(?:spread)?sheets?|folders?|drafts?|records?|logs?|documents?|reports?|tables?|datasets?)\b/i.test(q) ||
+    // The "report currency" that somebody saved is no report, and neither is a "record label". "Which report mentions Anna?" asks for one.
+    (/\b(?:files?|folders?|exports|(?:spread)?sheets|drafts|records|logs|documents|reports|tables|datasets|(?:export|(?:spread)?sheet|draft|record|log|document|report|table|dataset)(?! +(?!(?:is|are|was|were|has|have|had|do|does|did|and|or|in|on|from|for|of|with|that|which|about|to|by|at|here|again|now|please|say|show|hold|contain|we|i|you|the|a|an|this|my|our)\b|\w+(?:s|ing|ed|ly)\b)[a-z]))\b/i.test(q) ||
       (/\b(?:here|in this project|in this workspace|in this directory)\b/i.test(q) &&
        /\b(?:look|read|find|review|check|compare|inspect|go thro?u(?:gh)?)\b/i.test(q))) &&
     /\b(?:check|find|which|compare|review|read|inspect|go thro?u(?:gh)?|how many|look|whats?|who)\b/i.test(q)

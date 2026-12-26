@@ -390,6 +390,9 @@ async function main(){
     for(const opt of [{discovered:true},{skippedQuestion:true},{userDenied:true},{journal:{halt:true}}])
       test(!start(query,'full',[],'',opt),'guard active session and permissions')
     test(!start(query,'ask')&&!start(query,'full',[{role:'assistant',content:'existing'}]),'first full access request only')
+    // A "report currency" that somebody saved is no report. "Which report mentions Anna?" asks for one.
+    for(const [text,looks] of [['What is my default commercial valuation report currency?',false],['whats our record label?',false],['which report mentions Anna?',true],['which files mention Anna?',true],['what does the report say?',true]])
+      test(start(text)===looks,'project discovery for: '+text)
     for(const omitted of ['read','glob','write']) test(!start(query,'full',[],omitted),'require all capabilities')
     for(const text of ['without tools','only use the attachment','do not read anything','if possible','from https://example.org','from my desktop'])
       test(!start(query+' '+text),'no automatic project listing for constrained input')

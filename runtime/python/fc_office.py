@@ -421,6 +421,9 @@ def convert(src, out, exe, level=0, one=False):
     finally:
         if given != src:
             given.unlink(missing_ok=True)
+    if one and to == ".docx" and "error" not in got and not level and not breaks:
+        note = _tighten(out)
+        got = {**got, "bytes": out.stat().st_size, **({"note": " ".join(x for x in (got.get("note"), note) if x)} if note else {})}
     if "error" in got or to != ".pdf" or level or breaks or one or kind not in (".md", ".markdown"):
         return got
     # Seven name badges on two pages: nobody asked for a new page, so there is none.
@@ -566,6 +569,55 @@ def _dress(path):
                 for r in p.runs:
                     r.font.bold, r.font.color.rgb = True, RGBColor(255, 255, 255)
     d.save(str(path))
+
+
+def _leaves(path):
+    """How many pages a Word file has, by the office engine of the app. 0 when nobody can say."""
+    import json
+
+    home = Path(__file__).resolve().parents[1] / "harness"
+    # With the fonts of the PC, as document_page.py shows such a file.
+    fonts = [x for d in (os.path.expandvars(r"%SystemRoot%\Fonts"), os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Windows\Fonts")) if os.path.isdir(d) for x in ("--font-directory", d)]
+    with tempfile.TemporaryDirectory(prefix="fc-leaf-", ignore_cleanup_errors=True) as tmp:
+        try:
+            p = subprocess.run([str(home / ("node.exe" if os.name == "nt" else "node")), str(home / "node_modules/@deepseek-ai/libreoffice-kit/lib/cli.js"), "render", "--input", str(path), "--output-dir", str(Path(tmp) / "out"), *fonts, "--dpi", "36", "--max-pages", "60", "--pages", "1"], capture_output=True, timeout=40, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return int(json.loads(p.stdout)["pageCount"]) if not p.returncode else 0
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            return 0
+
+
+def _tighten(path):
+    """A Word file that is a little too long for the one page that is wanted: narrower edges, smaller letters and less air."""
+    import docx
+    from docx.oxml.ns import qn
+    from docx.shared import Cm, Pt
+
+    pages, was = _leaves(path), Path(path).read_bytes()
+    # A long document is not meant, whatever the request says about one page.
+    if not 1 < pages < 4:
+        return ""
+    for size, edge, air in ((11, 2, 0.6), (10.5, 1.8, 0.5), (10, 1.6, 0.4), (9.5, 1.4, 0.35)):
+        Path(path).write_bytes(was)
+        d = docx.Document(str(path))
+        for s in d.sections:
+            s.left_margin = s.right_margin = s.top_margin = s.bottom_margin = Cm(edge)
+        first = d.styles.element.find(qn("w:docDefaults"))
+        plain = next((x for x in (first.iter(qn("w:sz")) if first is not None else [])), None)
+        small = size * 2 / int(plain.get(qn("w:val")) if plain is not None else 20)
+        for x in first.iter(qn("w:sz"), qn("w:szCs")) if first is not None else []:
+            x.set(qn("w:val"), str(round(int(x.get(qn("w:val"))) * small)))
+        for st in d.styles:
+            if getattr(st, "font", None) is not None and st.font.size:
+                st.font.size = Pt(max(8, round(st.font.size.pt * small * 2) / 2))
+            form = getattr(st, "paragraph_format", None)
+            for k in ("space_before", "space_after") if form is not None else ():
+                if getattr(form, k):
+                    setattr(form, k, Pt(round(getattr(form, k).pt * air)))
+        d.save(str(path))
+        if _leaves(path) == 1:
+            return f"Set in {size} pt with narrower edges, so that all of it stands on one page as the request wants."
+    Path(path).write_bytes(was)
+    return f"The request wants one page, but this text needs {pages} pages, and more than one even in small letters. Shorten it and call convert_doc again."
 
 
 def _list(v):
