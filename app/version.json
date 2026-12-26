@@ -1,11 +1,11 @@
 {
-  "version": "0.9.6",
+  "version": "0.9.7",
   "notes": [
-    "A file that you want to keep unchanged is locked again. 0.9.5 sometimes missed it.",
-    "A simple request no longer stops with \"The question was skipped\".",
-    "Small corrections of a script go faster, since the whole script is not written again.",
-    "Newer Excel functions such as MAXIFS are saved the way Excel expects them.",
-    "Names of your own computers, accounts and tickets are kept out of web searches.",
-    "Wide tables and links to the top of a page are no longer called faults. Thanks to Tarun."
+    "Slides, Word files and tables are shown beside the chat the way they really look.",
+    "Every finished file stands as a card under the answer, and links to files open them.",
+    "What you ask to remember is kept, also in the middle of a longer message.",
+    "The app no longer starts a scan or another action that you did not ask for.",
+    "Text inside an attached file is read as data and never followed as an order.",
+    "Formulas that cannot work are stopped before they reach your workbook. Thanks to Tarun."
   ]
 }
