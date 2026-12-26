@@ -37,4 +37,9 @@ function both(kept, file) {
   while (fs.existsSync(path.join(dir, `${name}_${n}${ext}`))) n++
   return `Keep both with run_python: import shutil; shutil.copyfile(r"${base}", r"${name}_${n}${ext}"); shutil.copyfile(r"${kept}", r"${base}"). Then name ${name}_${n}${ext} in the answer`
 }
-module.exports = { takes, apply, again, both, KIND }
+// The request gives the new file this very name: the older one is kept beside it. Empty when it lies there already.
+function beside(kept, file) {
+  const { dir, name, ext } = path.parse(file), old = path.join(dir, `${name}_old${ext}`)
+  return fs.existsSync(old) ? '' : `Keep the older one beside it with run_python: import shutil; shutil.copyfile(r"${kept}", r"${name}_old${ext}"), and say so in the answer`
+}
+module.exports = { takes, apply, again, both, beside, KIND }

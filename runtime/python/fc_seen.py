@@ -375,8 +375,17 @@ def _another(old, new):
     """Whether a whole new workbook took the name, and not the old one with a change."""
     if max(os.path.getsize(old), os.path.getsize(new)) >= 1 << 20:
         return False
-    was, has = (set().union(*_cells(p).values()) for p in (old, new))
-    return len(was & has) * 2 < len(was)
+    import openpyxl
+
+    def read(path):
+        with open(path, "rb") as f:
+            rows = [[[str(v) for v in row if v is not None] for row in s.iter_rows(values_only=True)] for s in openpyxl.load_workbook(f).worksheets]
+        heads = [next((row for row in sheet if sum(bool(re.search(r"[^\W\d_]", v)) for v in row) > 1), []) for sheet in rows]
+        return {v for sheet in rows for row in sheet for v in row}, {v.lower() for row in heads for v in row}
+
+    # New numbers under the same headings are the old workbook brought up to date.
+    (was, top), (has, now) = read(old), read(new)
+    return len(was & has) * 2 < len(was) and len(top & now) * 2 <= len(top)
 
 
 def _both(old, new):
@@ -411,18 +420,22 @@ def lost(old, new):
         said.append(f"{formulas - left} of its {formulas} formulas")
     if shown < charts:
         said.append(f"{charts - shown} chart")
-    if not said:
-        return f" (the sheet {', '.join(f'{a} is now called {b}' for a, b in list(names.items())[:4])}: ws.title is the name of the tab, a heading goes into a cell)" if names else ""
     # What was there before the request belongs to the person. A draft of the same job may have been wrong, so nobody is sent back to it.
     own = os.path.getctime(new) >= (float(os.environ.get("FC_SINCE") or 0) or float("inf"))
     try:
-        if len(gone) == len(sheets) and _another(old, new):
+        if _another(old, new):
             if own:
                 return ""
             both, free = _both(old, new)
-            return f" (LOST {' and '.join(said)}: another workbook had this name before the request. Run this, then the person has both: {both}. After that go on with {free} and name it in the answer. Only if the request is to change the old workbook itself, put just that one back and make the changes with the edit tool.)"
+            name = os.path.basename(new)
+            if name.lower() in os.environ.get("FC_ASK", "").lower():
+                stem, ext = os.path.splitext(name)
+                return f" (another workbook named {name} stood here before the request. If the request wants this file anew, keep the old one beside it: import shutil; shutil.copyfile(r'{old}', r'{stem}_old{ext}'), and say so in the answer. If the request is to change the old one, put it back: import shutil; shutil.copyfile(r'{old}', r'{name}'), and make the changes with the edit tool.)"
+            return f" ({'LOST ' + ' and '.join(said) if said else 'OVERWRITTEN'}: another workbook had this name before the request. Run this, then the person has both: {both}. After that go on with {free} and name it in the answer. Only if the request is to change the old workbook itself, put just that one back and make the changes with the edit tool.)"
     except Exception:
         pass
+    if not said:
+        return f" (the sheet {', '.join(f'{a} is now called {b}' for a, b in list(names.items())[:4])}: ws.title is the name of the tab, a heading goes into a cell)" if names else ""
     if own:
         return f" (gone since your own draft: {' and '.join(said)}. If the draft was wrong, stay with this file and write the right formulas into its cells instead of fixed numbers. Only if it was right, take it back: import shutil; shutil.copyfile(r'{old}', r'{os.path.basename(new)}'))"
     return f" (LOST {' and '.join(said)}. The file on disk no longer has them, so do not go on with it. Put the kept original back: import shutil; shutil.copyfile(r'{old}', r'{os.path.basename(new)}'). Then make the changes with the edit tool on that file, line by line as read shows it: formulas and totals move along by themselves. pandas cannot change a workbook, it writes a new one.)"

@@ -137,7 +137,7 @@ function miscounted(file, folder) {
 function missummed(file) {
   const found = new Map(), put = [], say = (key, one) => found.set(key, [...(found.get(key) || []), one]), sheets = grids(file)
   // grids shows the first 40 sheets, so of a longer book nobody knows here which ones are missing.
-  const book = sheets.length < 40 ? new Map(sheets.map((s) => [s.name.toLowerCase(), s.rows])) : null
+  const book = sheets.length < 40 ? new Map(sheets.map((s) => [s.name.toLowerCase(), Object.assign(s.rows, { sheet: s.name })])) : null
   for (const { name, rows } of sheets) {
     const where = sheets.length > 1 ? ` on the sheet "${name}"` : ''
     for (const [r, row] of rows) for (const [c, { v, f }] of row) if (f && /^#(?:REF|DIV\/0|VALUE|NAME|N\/A|NUM|NULL)/.test(v)) say('shows an error', `${letter(c)}${r}${where} (${v})`)
@@ -185,10 +185,14 @@ function renamed(old, file) {
   const look = (f) => (unzip(f)?.read('xl/styles.xml').match(/<xf /g) || []).length
   return was.length !== now.length || look(file) < look(old) ? [] : was.filter((s, i) => { let all = 0, left = 0; const has = words(now[i]); for (const [v, n] of words(s)) (all += n), (left += Math.min(n, has.get(v) || 0)); return !was.some((x) => x.name === now[i].name) && !/^Sheet1?$/.test(now[i].name) && left >= Math.max(1, all * 0.95) }).map((s) => s.name)
 }
-// Less than half of what the old workbook held stands in this one: it is another one and not a changed one.
+// Less than half of what the old workbook held stands in this one, and at most half of its headings: it is another one and not a changed one.
+// New numbers under the same headings are the old workbook brought up to date.
 function another(old, file) {
-  const [was, now] = [old, file].map((f) => new Set(grids(f).flatMap(({ rows }) => [...rows.values()].flatMap((r) => [...r.values()].filter((c) => !c.f).map((c) => c.v)))))
-  return [...was].filter((v) => now.has(v)).length * 2 < was.size
+  const [was, now] = [old, file].map((f) => {
+    const tables = grids(f).map(({ rows }) => [...rows.values()].map((r) => [...r.values()]))
+    return { all: new Set(tables.flat(2).filter((c) => !c.f).map((c) => c.v)), heads: new Set(tables.flatMap((t) => t.find((r) => r.filter((c) => !c.f && /\p{L}/u.test(c.v)).length > 1) || []).map((c) => c.v.toLowerCase())) }
+  }), left = (k) => [...was[k]].filter((v) => now[k].has(v)).length * 2
+  return left('all') < was.all.size && left('heads') <= was.heads.size
 }
 const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
 const BLANK = /\b(?:empty|blank|leave (?:it|them|out)|if (?:any|known|there)|optional|template|to fill in)\b/i
@@ -457,9 +461,10 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
         if (gone.length && !(kept && wanted('sheets?|tabs?'))) less.push(`lost the sheet ${few(gone, 4)}`)
         if (now.formulas < was.formulas && !(kept && (wanted('formulas?|sheets?|tabs?') || (now.formulas && wanted('rows?|columns?|duplicates?|entr(?:y|ies)|lines?')) || /\b(?:values only|as (?:plain )?values|formulas? (?:to|into|with) (?:plain |fixed )?values)\b/i.test(asked)))) less.push(`has ${now.formulas || 'no'} formulas, the original has ${was.formulas}`)
         if (now.charts < was.charts && !(kept && wanted('charts?|graphs?|diagrams?|sheets?|tabs?'))) less.push(`has ${now.charts || 'no'} chart${now.charts === 1 ? '' : 's'}, the original has ${was.charts}`)
-        const swapped = kept && gone.length === was.sheets.length && less.length && info.size < 3e6 && another(twin, file)
-        if (swapped) less.splice(0, 9, `lost the sheet ${few(gone, 4)}. Another workbook had this name before the request. ${require('./office-edit.cjs').both(twin, file)}. Only if the request is to change that old workbook itself, put just it back`)
-        else if (kept && less.length) less[less.length - 1] += `. Before this job it was complete, and the file on disk cannot give that back. ${require('./office-edit.cjs').again(twin, file)}`
+        if (kept && info.size < 3e6 && another(twin, file)) {
+          const { both, beside } = require('./office-edit.cjs'), named = asked.toLowerCase().includes(base(file)), next = beside(twin, file)
+          less.splice(0, 9, ...(!named ? [`has taken the place of another workbook that had this name before the request. ${both(twin, file)}. Only if the request is to change that old workbook itself, put just it back`] : next ? [`has taken the place of another workbook that had this name before the request. ${next}. Only if the request is to change that old workbook itself, put it back and change it with edit`] : []))
+        } else if (kept && less.length) less[less.length - 1] += `. Before this job it was complete, and the file on disk cannot give that back. ${require('./office-edit.cjs').again(twin, file)}`
         out.unshift(...less)
       }
     }
