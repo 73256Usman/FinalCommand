@@ -393,7 +393,14 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
     return { said, end: () => defects(file, { twin: twin(file, '', dir, at), asked: ask }).join('; ') }
   }
   const same = await redo('month.xlsx', 'clean this bank export into a real monthly budget spreadsheet with totals: bank_export.csv', from)
-  check(/LOST 5 of its 6 formulas: another workbook had this name/.test(same.said) && /month_2\.xlsx/.test(same.said) && !/do not go on with it/.test(same.said) && /Keep both with run_python/.test(same.end()), '148: another workbook with the same sheet name', [same.said, same.end()])
+  // The app itself keeps the file of the person. Told so, the model wrote over it fifteen times.
+  const cells = (f) => py(`import openpyxl\nprint([[c.value for c in r] for r in openpyxl.load_workbook("${f}").worksheets[0]])`).trim()
+  const theirOwn = cells('month.xlsx'), itsNew = cells('month_2.xlsx')
+  check(/created month_2\.xlsx/.test(same.said) && /kept month\.xlsx as it was, because it was there before the request\. The new workbook is month_2\.xlsx/.test(same.said) && /Groceries/.test(theirOwn) && /Housing/.test(itsNew) && !/taken the place|original has|lost the sheet/.test(same.end()), '148: another workbook with the same sheet name', [same.said, theirOwn, itsNew, same.end()])
+  const once = await change(fresh('month.xlsx', from.map(([n, rows]) => [n, rows.map((r) => (r[0] === 'Food' ? ['Food', 1, -281] : r))])))
+  check(/created month_2\.xlsx|changed month_2\.xlsx/.test(once) && cells('month.xlsx') === theirOwn && /-281/.test(cells('month_2.xlsx')) && !fs.existsSync(path.join(dir, 'month_3.xlsx')), '148: also when it is written over again, and the newer draft takes the place of the first', [once, cells('month_2.xlsx')])
+  await run('import shutil; shutil.copyfile("month_2.xlsx", "month.xlsx")')
+  check(cells('month.xlsx') === theirOwn, '148: and when the new one is copied over it', cells('month.xlsx'))
   const named = await redo('plan26.xlsx', 'make plan26.xlsx from the bank export', from)
   check(/another workbook named plan26\.xlsx stood here before the request/.test(named.said) && /plan26_old\.xlsx/.test(named.said) && /plan26_old\.xlsx/.test(named.end()), '148: a name that the request gives stays with the new one', [named.said, named.end()])
   await run(/import shutil; shutil\.copyfile\(r'[^']+', r'plan26_old\.xlsx'\)/.exec(named.said)[0])

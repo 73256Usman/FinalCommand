@@ -112,6 +112,8 @@ function mistyped(rows) {
       while (up > 0 && other(at, up)) up--
       if (list.length < 2 || total(up) || (up < r && !Number.isNaN(num(rows.get(up)?.get(col))))) continue
       const sum = list.reduce((a, b) => a + b, 0)
+      // "Month total" can also stand above the amounts that it is made of.
+      if (list.length > 2 && list.some((v) => Math.abs(v - said) < 0.01) && Math.abs(sum - 2 * said) < 0.01) continue
       if (Math.abs(sum - said) > 0.006 * list.length && !counted(at, col, Math.abs(sum - said) > Math.abs(sum) / 2)) out.push({ at, col, said, sum: +sum.toFixed(2), from: r + 1, to: at - 1 })
     }
   }
@@ -498,6 +500,8 @@ function products(rows) {
 }
 // The columns that lack the totals a request wants: { row, label, cols }, or nothing.
 const NET = /(?<!\p{L})(?:net|balance|profit|loss|surplus|deficit|left over|remaining|saldo|gewinn|verlust|überschuss|ergebnis)(?!\p{L})/iu
+// Whether a table has a line that is the total of others.
+const totalled = (rows) => { const at = open(rows); return [...rows].some(([r, row]) => r > at.top && at.label(r) && [...row.values()].some((o) => o.f || NUMBER.test(o.v))) }
 function lacking(rows, want) {
   const at = open(rows), last = Math.max(0, ...rows.keys())
   if (!want || !at.top || [...rows.keys()].some((r) => at.label(r)) || (want === 'each' && [...rows.get(at.top).values()].some((o) => /total|sum/i.test(o.v)))) return null
@@ -775,4 +779,4 @@ function broken(given, want, ask, again) {
   const hard = out.filter(([never]) => never).length
   return out.length ? `These formulas cannot work: ${out.sort((a, b) => !!b[0] - !!a[0]).slice(0, 6).map((x) => x[1]).join('; ')}.${sheets.length > 1 ? ` A cell of another sheet needs the name of that sheet, such as '${name(0)}'!B2.` : ''}${out.some(([, x]) => / names the sheet "/.test(x)) ? ' The whole file is written anew, so all its sheets belong into one call.' : ''}${out.some(([, x]) => /names no column/.test(x)) ? ' SUMIF takes the column with the words, the word, and the column with the numbers.' : ''} Correct them and send the whole call again. ${hard ? 'Write known numbers as numbers. A cell that the person fills in later gets "" and no formula.' : 'If a cell shall stay empty for now, send the same call once more.'}` : ''
 }
-module.exports = { check, settle, broken, sourced, lacking, products, letter, mistyped, typed }
+module.exports = { check, settle, broken, sourced, lacking, products, letter, mistyped, typed, totalled }

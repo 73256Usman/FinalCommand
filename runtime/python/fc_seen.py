@@ -383,9 +383,10 @@ def _another(old, new):
         heads = [next((row for row in sheet if sum(bool(re.search(r"[^\W\d_]", v)) for v in row) > 1), []) for sheet in rows]
         return {v for sheet in rows for row in sheet for v in row}, {v.lower() for row in heads for v in row}
 
-    # New numbers under the same headings are the old workbook brought up to date.
+    # New numbers under the same headings are the old workbook brought up to date, and one that holds nothing new is a shorter version of it.
     (was, top), (has, now) = read(old), read(new)
-    return len(was & has) * 2 < len(was) and len(top & now) * 2 <= len(top)
+    same = len(was & has)
+    return same * 2 < len(was) and same < len(has) * 0.8 and len(top & now) * 2 <= len(top)
 
 
 def _both(old, new):
@@ -398,6 +399,22 @@ def _both(old, new):
     stem, ext = os.path.splitext(name)
     free = next((f for f in (f"{stem}_{n}{ext}" for n in range(2, 99)) if not os.path.exists(f)), f"{stem}_new{ext}")
     return f"import shutil; shutil.copyfile(r'{name}', r'{free}'); shutil.copyfile(r'{old}', r'{name}')", free
+
+
+def spare(old, new):
+    """What was there before the request keeps its name, unless the request names it. A new workbook that a script wrote over it gets a free
+    name, as build_spreadsheet gives it one. A model that only hears about this writes over the file once more. Gives the name of the new one."""
+    import shutil
+
+    since, (stem, ext) = float(os.environ.get("FC_SINCE") or 0), os.path.splitext(new)
+    if not since or os.path.getctime(new) >= since or os.path.basename(new).lower() in os.environ.get("FC_ASK", "").lower() or not _another(old, new):
+        return ""
+    # The draft that the script before this one made gives way to the newer one.
+    free = next((f for f in (f"{stem}_{n}{ext}" for n in range(2, 99)) if not os.path.lexists(f) or os.path.getctime(f) >= since), "")
+    if free:
+        shutil.copyfile(new, free)
+        shutil.copy2(old, new)
+    return free
 
 
 def lost(old, new):

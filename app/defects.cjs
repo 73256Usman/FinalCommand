@@ -62,8 +62,11 @@ const FORMULAS = /\b(?:live|real|working|with|using)\b[^.;\n]{0,40}\bformulas\b/
 function unsummed(file, about, made) {
   // A new file that the request did not name: every sheet with columns of numbers and no total at all.
   if (!about && made?.fresh) {
-    const { lacking, letter } = require('./sheet-sums.cjs'), found = grids(file).map(({ name, rows }) => ({ name, more: lacking(rows, require('./wish.cjs').totals(made.asked)) })).filter((x) => x.more)
-    return found.length ? `has no totals, although the request asks for them. Add ${found.slice(0, 4).map(({ name, more }) => `in row ${more.row}${found.length > 1 ? ` on the sheet "${name}"` : ''}: ${letter(more.label)}${more.row} Total, ${more.cols.slice(0, 8).map((c) => `${letter(c)}${more.row} =SUM(${letter(c)}${more.row - more.count}:${letter(c)}${more.row - 1})`).join(', ')}`).join('; ')}` : ''
+    const { lacking, letter, totalled } = require('./sheet-sums.cjs'), all = grids(file)
+    // The rows of the source stand on a sheet of their own, and another table adds them up. Two months beside each other have the same headings.
+    const heads = ({ rows }) => [...(rows.get(Math.min(...rows.keys()))?.values() || [])].map((c) => c.v).join('|'), summed = all.filter((s) => totalled(s.rows)).map(heads)
+    const found = all.map((s) => ({ name: s.name, more: summed.some((h) => h !== heads(s)) ? null : lacking(s.rows, require('./wish.cjs').totals(made.asked)) })).filter((x) => x.more)
+    return found.length ? `has no totals, although the request asks for them. Add ${found.slice(0, 4).map(({ name, more }) => `in row ${more.row}${all.length > 1 ? ` on the sheet "${name}"` : ''}: ${letter(more.label)}${more.row} Total, ${more.cols.slice(0, 8).map((c) => `${letter(c)}${more.row} =SUM(${letter(c)}${more.row - more.count}:${letter(c)}${more.row - 1})`).join(', ')}`).join('; ')}` : ''
   }
   const live = FORMULAS.test(about) && !/\b(?:no|without|not) (?:\w+ ){0,2}formulas?\b/i.test(about)
   if (!live && (!TOTALS.test(about) || /\b(?:no|without|not) (?:any )?(?:totals?|sums?)\b/i.test(about))) return ''
@@ -186,13 +189,13 @@ function renamed(old, file) {
   return was.length !== now.length || look(file) < look(old) ? [] : was.filter((s, i) => { let all = 0, left = 0; const has = words(now[i]); for (const [v, n] of words(s)) (all += n), (left += Math.min(n, has.get(v) || 0)); return !was.some((x) => x.name === now[i].name) && !/^Sheet1?$/.test(now[i].name) && left >= Math.max(1, all * 0.95) }).map((s) => s.name)
 }
 // Less than half of what the old workbook held stands in this one, and at most half of its headings: it is another one and not a changed one.
-// New numbers under the same headings are the old workbook brought up to date.
+// New numbers under the same headings are the old workbook brought up to date, and one that holds nothing new is a shorter version of it.
 function another(old, file) {
   const [was, now] = [old, file].map((f) => {
     const tables = grids(f).map(({ rows }) => [...rows.values()].map((r) => [...r.values()]))
     return { all: new Set(tables.flat(2).filter((c) => !c.f).map((c) => c.v)), heads: new Set(tables.flatMap((t) => t.find((r) => r.filter((c) => !c.f && /\p{L}/u.test(c.v)).length > 1) || []).map((c) => c.v.toLowerCase())) }
   }), left = (k) => [...was[k]].filter((v) => now[k].has(v)).length * 2
-  return left('all') < was.all.size && left('heads') <= was.heads.size
+  return left('all') < was.all.size && left('all') < now.all.size * 1.6 && left('heads') <= was.heads.size
 }
 const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
 const BLANK = /\b(?:empty|blank|leave (?:it|them|out)|if (?:any|known|there)|optional|template|to fill in)\b/i

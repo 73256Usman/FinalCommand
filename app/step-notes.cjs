@@ -450,6 +450,7 @@ function annotate(messages, turn, folder) {
     }
     if (f && !bad && folder && turn && !notes.has(m.tool_call_id)) {
       const wrong = require('./defects.cjs'), cover = require('./coverage.cjs')
+      for (const m of said.matchAll(/kept ([^"]+?) as it was, because it was there before the request\. The new workbook is ([^"]+?): go on/g)) (turn.spared ??= new Map()).set(base(m[1]), base(m[2]))
       for (const file of results(f.name, input, said, folder).filter((x) => !/^\.\.|:/.test(path.relative(folder, x))).slice(0, 8)) {
         if (/^(?:run_python|pwsh|bash)$/.test(f.name)) require('./as-asked.cjs').note(file, f.name === 'run_python' ? lastCode : String(input.command ?? ''), whole(), turn.at)
         const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder, turn.at), asked: whole(), part: partOf(file) }
