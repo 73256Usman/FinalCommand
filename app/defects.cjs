@@ -185,14 +185,15 @@ function renamed(old, file) {
   const look = (f) => (unzip(f)?.read('xl/styles.xml').match(/<xf /g) || []).length
   return was.length !== now.length || look(file) < look(old) ? [] : was.filter((s, i) => { let all = 0, left = 0; const has = words(now[i]); for (const [v, n] of words(s)) (all += n), (left += Math.min(n, has.get(v) || 0)); return !was.some((x) => x.name === now[i].name) && !/^Sheet1?$/.test(now[i].name) && left >= Math.max(1, all * 0.95) }).map((s) => s.name)
 }
-// Less than half of what the old workbook held stands in this one, and at most half of its headings: it is another one and not a changed one.
-// New numbers under the same headings are the old workbook brought up to date.
+// Less than half of what the old workbook held stands in this one, and most of its headings or of the names below them, or every sheet, are gone:
+// it is another one and not a changed one. New numbers beside the same names are the old workbook brought up to date.
 function another(old, file) {
-  const [was, now] = [old, file].map((f) => {
-    const tables = grids(f).map(({ rows }) => [...rows.values()].map((r) => [...r.values()]))
-    return { all: new Set(tables.flat(2).filter((c) => !c.f).map((c) => c.v)), heads: new Set(tables.flatMap((t) => t.find((r) => r.filter((c) => !c.f && /\p{L}/u.test(c.v)).length > 1) || []).map((c) => c.v.toLowerCase())) }
+  const word = (v) => v[0] !== '=' && /\p{L}/u.test(v), [was, now] = [old, file].map((f) => {
+    const sheets = grids(f), tables = sheets.map(({ rows }) => [...rows.values()].map((r) => [...r.values()].map((c) => (c.f ? '=' + c.x : c.v).toLowerCase())))
+    const all = new Set(tables.flat(2)), heads = new Set(tables.flatMap((t) => t.find((r) => r.filter(word).length > 1) || []))
+    return { all, heads, names: new Set([...all].filter((v) => word(v) && !heads.has(v))), sheets: new Set(sheets.map((s) => s.name.toLowerCase())) }
   }), left = (k) => [...was[k]].filter((v) => now[k].has(v)).length * 2
-  return left('all') < was.all.size && left('heads') <= was.heads.size
+  return left('all') < was.all.size && (left('heads') <= was.heads.size || left('names') < was.names.size || !left('sheets'))
 }
 const few = (list, n) => list.slice(0, n).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '')
 const BLANK = /\b(?:empty|blank|leave (?:it|them|out)|if (?:any|known|there)|optional|template|to fill in)\b/i
@@ -450,7 +451,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     // A text of many pages is not meant, whatever the request says about one page.
     if (ext === 'pdf' && !single && require('./wish.cjs').single(asked, file)) {
       const n = (fs.readFileSync(file, 'latin1').match(/\/Type\s*\/Page(?![\w])/g) || []).length
-      if (n > 1 && n < 4) out.push(`has ${n} pages, but the request wants one page. Write the text to a .md file and use doc_analytics convert_doc, which prints it smaller by itself, or shorten it`)
+      if (n > 1 && n < 4) out.push(`has ${n} pages, but the request wants one page. Write the text to a .md file and use doc_analytics convert_doc, which prints it smaller by itself, or shorten it. What the request needs stays in it: then say in the answer why it takes ${n} pages`)
     }
     if (/^xls[xm]$/.test(ext) && twin) {
       const was = book(twin), now = book(file)
@@ -461,7 +462,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
         if (gone.length && !(kept && wanted('sheets?|tabs?'))) less.push(`lost the sheet ${few(gone, 4)}`)
         if (now.formulas < was.formulas && !(kept && (wanted('formulas?|sheets?|tabs?') || (now.formulas && wanted('rows?|columns?|duplicates?|entr(?:y|ies)|lines?')) || /\b(?:values only|as (?:plain )?values|formulas? (?:to|into|with) (?:plain |fixed )?values)\b/i.test(asked)))) less.push(`has ${now.formulas || 'no'} formulas, the original has ${was.formulas}`)
         if (now.charts < was.charts && !(kept && wanted('charts?|graphs?|diagrams?|sheets?|tabs?'))) less.push(`has ${now.charts || 'no'} chart${now.charts === 1 ? '' : 's'}, the original has ${was.charts}`)
-        if (kept && info.size < 3e6 && another(twin, file)) {
+        if (kept && info.size < 3e6 && !require('./local-tools.cjs').onlyChanged(file, twin) && another(twin, file)) {
           const { both, beside } = require('./office-edit.cjs'), named = asked.toLowerCase().includes(base(file)), next = beside(twin, file)
           less.splice(0, 9, ...(!named ? [`has taken the place of another workbook that had this name before the request. ${both(twin, file)}. Only if the request is to change that old workbook itself, put just it back`] : next ? [`has taken the place of another workbook that had this name before the request. ${next}. Only if the request is to change that old workbook itself, put it back and change it with edit`] : []))
         } else if (kept && less.length) less[less.length - 1] += `. Before this job it was complete, and the file on disk cannot give that back. ${require('./office-edit.cjs').again(twin, file)}`
@@ -490,8 +491,9 @@ function named(text, folder) {
 }
 // "since" is when the job began. A workbook that was changed in its place is compared with what it was then,
 // not with the last step, which may already have broken it.
-// A file that this job made has no version from before it. Its first draft may have been wrong, so that is no original.
-const own = (file, since) => { try { return fs.statSync(file).birthtimeMs >= since } catch { return false } }
+// A file that this job made has no version from before it. Its first draft may have been wrong, so that is no original. When the first copy was made,
+// it knew how old the file was. One that was deleted and made anew is as new as a draft.
+const own = (file, since) => { try { const e = require('./local-tools.cjs').firstKept(file, since); return (e?.born ?? Math.min(fs.statSync(file).birthtimeMs, e ? fs.statSync(e.backupFile).mtimeMs : Infinity)) >= since } catch { return false } }
 const twin = (file, text, folder, since) => named(text, folder).find((x) => base(x) === base(file) && path.resolve(x) !== path.resolve(file)) || (since && /\.xls[xm]$/i.test(file) && !own(file, since) ? require('./local-tools.cjs').keptBefore(file, since) : '')
 function rows(file) {
   const ext = path.extname(file).toLowerCase()

@@ -194,6 +194,16 @@ async function pages() {
   for (const [f, a] of [['out/usual.pdf', 'make a PDF of it'], ['out/review.pdf', ask], ['out/cards.pdf', ask], ['out/usual.pdf', 'one page for each guest as a PDF']]) assert.doesNotMatch(more(f, a), /wants one page\./, f + ' ' + a)
   for (const a of [ask, 'make a one page pdf flyer', 'keep it to one page', 'a one-pager about our plan', 'mach ein PDF auf einer Seite', '4. Create a 1-page executive PDF named out.pdf.\n5. Create a memo.']) assert.ok(single(a, 'C:/x/out.pdf'), a)
   for (const a of ['make a page per speaker as pdf', 'one page for each guest', 'put every badge on one page', 'make a PDF report with a one-page summary at the start', 'add one page about costs', 'split it into one page files', 'convert notes.md to pdf', '4. Create a 1-page executive PDF named brief.pdf.\n5. Create the long report out.pdf with all rows.']) assert.ok(!single(a, 'C:/x/out.pdf'), a)
+  // One page is wanted for the file itself. A part of it, a page that is there already, or a limit that is none, is something else.
+  for (const a of ['my cv as pdf, no longer than one page', 'fit everything on a single page', 'make it one page', 'a resume that fits on one page', 'one page max', 'it should not be more than one page', 'summarize the 12-page contract into a one-page PDF', 'ein einseitiges PDF über das Projekt', 'höchstens eine Seite', 'alles auf einer Seite bitte']) assert.ok(single(a, 'C:/x/out.pdf'), a)
+  for (const a of ['convert it to pdf. It can be more than one page', 'it does not have to fit on one page', 'make a proper report, not a one-pager', 'turn this one-page memo into a full PDF report', 'the old one-page version was too dense, make a PDF report', 'document my single page app as PDF', 'make a pdf of the notes and keep the table on one page', 'the cover should fit on one page', 'make a pdf handout, 2 slides on one page', 'print the plan on one page and the budget on another', 'a pdf guide, the introduction in one page, then the chapters', 'Die Tabelle soll auf einer Seite stehen', 'PDF mit Text auf einer Seite und Bildern auf der anderen', 'mach ein PDF für einseitigen Druck']) assert.ok(!single(a, 'C:/x/out.pdf'), a)
+  // A text file is told about its page as well.
+  put('in/plain.txt', Array.from({ length: 75 }, (_, i) => 'line ' + i).join('\n'))
+  const lines = await docAnalytics({ action: 'convert_doc', file: 'in/plain.txt', outputPath: 'out/plain.pdf' }, work, undefined, { ask })
+  assert.match(lines.note, /wants one page|Printed at/); assert.match(lines.note, /plain text without headings/)
+  // Python on Windows ends its lines with two signs, and a page break counts there, too.
+  put('in/dos.md', '# One\r\n\r\ntext\r\n\r\n\\newpage\r\n\r\n# Two\r\n\r\ntext\r\n')
+  assert.equal((await docAnalytics({ action: 'convert_doc', file: 'in/dos.md', outputPath: 'out/dos.pdf' }, work, undefined, { ask })).pages, 2)
   put('in/two.md', '# One\n\ntext\n\n\\newpage\n\n# Two\n\ntext\n')
   assert.equal((await docAnalytics({ action: 'convert_doc', file: 'in/two.md', outputPath: 'out/two.pdf' }, work)).pages, 2)
   await docAnalytics({ action: 'convert_doc', file: 'in/two.md', outputPath: 'out/two.docx' }, work)

@@ -508,7 +508,7 @@ def _keep_files():
             if path in moved or (not now and path in moved.values()) or (not before and not now):
                 continue
             word = "deleted" if not now else "changed" if before else "created folder" if os.path.isdir(path) else "created"
-            if word == "changed" and (os.path.isdir(path) or path in copies and only_read(path, *copies[path])):
+            if word == "changed" and (os.path.isdir(path) or path in copies and only_read(path, *copies[path][:2])):
                 continue
             inside = ""
             if now and path.lower().endswith(".zip"):
@@ -527,7 +527,7 @@ def _keep_files():
                     # A kept copy that was put back is no loss, so it is measured by itself and not by the spoiled version before it.
                     before_it = (state["back"].get(os.path.normcase(path)) or copies.get(path, [None])[0]) if path.lower().endswith((".xlsx", ".xlsm")) else None
                     last = copies.get(path, [None])[0]
-                    inside = ((fc_seen.lost(before_it, path) or (fc_seen.newer(last, before_it) if last and last != before_it else "")) if before_it else "") + fc_seen.inside(path)
+                    inside = ((fc_seen.lost(before_it, path, any(copies.get(path, [])[2:])) or (fc_seen.newer(last, before_it) if last and last != before_it else "")) if before_it else "") + fc_seen.inside(path)
                     looked += bool(inside)
                 except Exception:
                     pass
@@ -563,9 +563,9 @@ def _keep_files():
         copy = os.path.join(keep, uuid.uuid4().hex + ".bak")
         mark = beside(path)
         duplicate(path, copy)
-        entry = {"id": uuid.uuid4().hex[:12], "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z", "tool": "script", "file": path, "existed": True, "backupFile": copy, "cwd": os.getcwd(), "chat": os.environ.get("FC_CHAT", "")}
+        entry = {"id": uuid.uuid4().hex[:12], "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z", "tool": "script", "file": path, "existed": True, "backupFile": copy, "cwd": os.getcwd(), "chat": os.environ.get("FC_CHAT", ""), "born": info.st_ctime * 1000, "read": path in _READ}
         _line(os.path.join(keep, "list.jsonl"), entry)
-        tell([origin(path), True, copy, mark])
+        tell([origin(path), True, copy, mark, path in _READ])
         state["count"] += 1
         state["bytes"] += info.st_size
         if state["bytes"] > 100 << 20:
@@ -601,7 +601,7 @@ def _keep_files():
                     seen = sys.modules.get("fc_seen")
                     if seen and len(seen._OPENED) < 40 and not ours(os.path.normcase(os.path.abspath(name))) and not os.path.normcase(os.path.abspath(name)).startswith(os.path.normcase(sys.prefix)):
                         seen._OPENED.setdefault(os.path.abspath(name))
-                if isinstance(name, str) and name.lower().endswith((".csv", ".tsv", ".json", ".xlsx")) and len(_READ) < 400:
+                if isinstance(name, str) and name.lower().endswith((".csv", ".tsv", ".json", ".xlsx", ".xlsm")) and len(_READ) < 400:
                     _READ.setdefault(os.path.abspath(name))
                 return
         if event == "_winapi.CopyFile2":

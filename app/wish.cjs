@@ -20,11 +20,26 @@ function load(session, home = process.env.DSH_HOME) {
 }
 // "A clean 1-page review PDF", "keep it to one page": the whole file is meant. "One page per speaker" and "with a one-page summary" are something else.
 const KIND = 'pdf|summary|r[eé]sum[eé]|cv|report|brief(?:ing)?|memo|overview|fl[iy]er|handout|(?:cheat|fact) ?sheet|sheet|document|doc|letter|proposal|review|poster|invoice|version|profile|plan|agenda|guide|menu|checklist|certificate|timeline|infographic|programme?|layout|format'
-const PAGE = new RegExp(`(?<![\\p{L}\\d.,-])(?:1|one|single)(?:[- ]pager\\b|[- ]page (?!(?:per|for|each|of|from|to|about|with)\\b)(?:[\\p{L}-]+ ){0,3}?(?:${KIND})\\b| page (?:max(?:imum)?|only|long|at most)\\b)|\\b(?:on|onto|in|into|to|fits?|max(?:imum)?(?: of)?|(?:no )?more than|at most|only|exactly|just) (?:a )?(?:1|one|single) page(?![\\p{L}-])|(?<!\\p{L})(?:einseitige[nrsm]?|auf (?:1|einer)(?: einzigen)? seite)(?!\\p{L})`, 'iu')
+// What stands before it says whether the file itself is meant. "The table on one page", "2 slides on one page", "this one-page memo", "my single page
+// app" and "more than one page" are no such wish.
+const MAKE = 'make|create|write|draft|design|build|produce|generate|prepare|compile|put together|give|get|need|want|like|as|to|into|mach\\p{L}*|erstell\\p{L}*|schreib\\p{L}*|brauch\\p{L}*|als'
+const THERE = 'not?|this|that|the|these|my|our|your|old', ONE = '(?:1|one|single|eine[rn]?)(?: einzigen)? (?:page|seite)(?![\\p{L}-])(?! of\\b)'
+const NEVER = /(?<!\p{L})(?:never|not|kein\p{L}*|nicht)(?!\p{L})(?! (?:be )?(?:more|longer) than| exceed)|n['’]t(?! (?:be )?(?:more|longer) than| exceed)/iu
+const PAGE = [
+  // "make a clean 1-page review PDF", or as the first words "a one-pager about our plan".
+  `(?<=^\\W*(?:(?:an?|ein\\p{L}*) )?(?:(?!(?:${THERE}) )[\\p{L}-]+ )?|(?<!\\p{L})(?:${MAKE}) (?:(?!(?:${THERE}|for|from|of|and|und) )[\\p{L}-]+ ){0,5})(?:(?:1|one|single)(?:[- ]pager\\b|[- ]page (?!(?:per|for|each|of|from|to|about|with|apps?|applications?|web\\p{L}*|sites?)\\b)(?:[\\p{L}-]+ ){0,3}?(?:${KIND})\\b)|einseitige[nrsm]? (?:[\\p{L}-]+ ){0,2}?(?:${KIND})\\b)`,
+  // "keep it to one page", "a resume that fits on one page"
+  `(?<=(?<!\\p{L})(?<!(?:1|one|single) )(?:it|this|everything|all(?: of (?:it|this|that))?|whole thing|alles|es|ganze|${KIND})(?: (?:that|which|must|should|has|have|needs?|to|can|fits?|stays?|be|is|all|please|down|neatly|nicely|just|only|exactly|printed|soll|muss))* (?:on|onto|in|into|to|auf) (?:a )?)${ONE}`,
+  // "no more than one page", "make it one page", "one page max"
+  `(?<=(?<!\\p{L})(?:(?:not?|n['’]t)(?: be)? (?:more|longer) than|(?:not|n['’]t) exceed|at most|max(?:imum|imal)?\\.?(?: of)?|höchstens|(?:make|keep) it|(?:it|${KIND}) (?:should|must|has to|needs to) (?:only )?be|(?:^\\W*|[,;(] ?|\\b(?:be|on|to|in|and|but) )(?:only|exactly|just)) (?:a )?)${ONE}`,
+  '(?<![\\p{L}\\d.,-])(?:1|one|single|eine) (?:page|seite) (?:max(?:imum|imal)?|only|at most|höchstens)(?!\\p{L})',
+].map((x) => new RegExp(x, 'iu'))
+// "A one-page summary and a detailed report": which of the two files is meant, nobody can say.
+const TWO = new RegExp(`(?<!\\p{L})(?:and|plus|und) (?:an?|the|another|ein\\p{L}*) (?:[\\p{L}-]+ ){0,4}?(?:${KIND})\\b`, 'iu')
 const PART = /\b(?:add|insert|include|including|with|containing|has|having|plus|split|extract)\s+(?:(?:a|an|the|it|this)\s+)?(?:[\p{L}-]+\s+){0,2}$/iu
 function single(ask, file) {
   const name = path.basename(String(file || '')).toLowerCase(), lines = String(ask || '').split(/\n|(?<=[.!?;])\s+/), own = lines.filter((l) => name && l.toLowerCase().includes(name))
-  return (own.length ? own : lines).some((l) => { const m = PAGE.exec(l); return !!m && !PART.test(l.slice(0, m.index)) && !/(?<!\p{L})(?:each|every|per|split|jede[rnsm]?|pro|je)(?!\p{L})/iu.test(l) })
+  return (own.length ? own : lines).some((l) => { const m = PAGE.map((x) => x.exec(l)).find(Boolean); return !!m && !PART.test(l.slice(0, m.index)) && !/(?<!\p{L})(?:each|every|per|split|another|following|else|rest|jede[rnsm]?|pro|je|anderen|folgenden)(?!\p{L})/iu.test(l) && !NEVER.test(l.slice(0, m.index)) && !TWO.test(l.slice(m.index)) })
 }
 // When the request came. What was made after that is the work of this job.
 function since(session, home = process.env.DSH_HOME) {

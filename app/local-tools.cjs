@@ -596,9 +596,15 @@ function keptByCommands() {
   return rows.filter((e) => typeof e.file === 'string' && typeof e.backupFile === 'string' && path.dirname(path.resolve(e.backupFile)) === path.resolve(dir) && fs.existsSync(e.backupFile))
 }
 // The oldest copy of a file since a moment: how it was before this job touched it.
-function keptBefore(file, since) {
+function firstKept(file, since) {
   const own = path.resolve(file).toLowerCase()
-  return keptByCommands().find((e) => path.resolve(e.file).toLowerCase() === own && Date.parse(e.ts) >= since - 1000)?.backupFile || ''
+  return keptByCommands().find((e) => path.resolve(e.file).toLowerCase() === own && Date.parse(e.ts) >= since - 1000)
+}
+const keptBefore = (file, since) => firstKept(file, since)?.backupFile || ''
+// Every script since this copy read the workbook before it wrote it. So it was changed and not made anew, whatever is left of it.
+function onlyChanged(file, kept) {
+  const own = path.resolve(file).toLowerCase(), all = keptByCommands().filter((e) => path.resolve(e.file).toLowerCase() === own), at = all.findIndex((e) => path.resolve(e.backupFile) === path.resolve(kept))
+  return at >= 0 && all.slice(at).every((e) => e.read)
 }
 // Copies that no list names any more, and long texts that were only put aside for a chat.
 function tidyRest() {
@@ -724,4 +730,4 @@ function restoreEntry(entry) {
 }
 
 module.exports = {
-  plainEnv, workplace, keptBefore, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, storeOriginal, undoDir, loadUndoStack, keptByCommands, saveUndo, undoPlan, workspaceUndo, putBack, keepNamed, settleNamed, spillOutput, boundStream }
+  plainEnv, workplace, firstKept, keptBefore, onlyChanged, tidyKept, runPython, postEditVerify, recordPreMutation, captureOriginal, storeOriginal, undoDir, loadUndoStack, keptByCommands, saveUndo, undoPlan, workspaceUndo, putBack, keepNamed, settleNamed, spillOutput, boundStream }

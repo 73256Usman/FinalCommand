@@ -208,7 +208,7 @@ def _shrink(page, out, folder):
             shutil.copyfile(paper, out)
             return f"Printed at {size}% of the usual size, so that all of it stands on one page as the request wants."
     # A long document is not meant, whatever the request says about one page.
-    return f"The request wants one page, but this text needs {len(texts)} pages even in small print. Shorten it to about {max(10, 95 * texts[0] // max(1, sum(texts)))}% of its length and call convert_doc again." if len(texts) < 4 else ""
+    return f"The request wants one page, but this text needs {len(texts)} pages even in small print. Shorten it to about {max(10, 95 * texts[0] // max(1, sum(texts)))}% of its length and call convert_doc again. No fact and no row of a table may get lost for that: if they need the room, keep them and say in the answer that it takes {len(texts)} pages." if len(texts) < 4 else ""
 
 
 def _width(src):
@@ -251,7 +251,7 @@ def _plain_pdf(html, out):
 
 
 BREAK = "FCPAGEBREAK"
-_BREAKS = re.compile(r"(?im)^[ \t]*(?:\\\\?(?:newpage|pagebreak|clearpage)\b(?:\{\})?|<!--\s*(?:new[ -]?page|page[ -]?break)\s*-->|<div[^>\n]*(?:page-)?break-(?:after|before)\s*:\s*(?:always|page)[^>\n]*>\s*(?:</div>)?|\f|\[?page ?break\]?)[ \t]*$")
+_BREAKS = re.compile(r"(?im)^[ \t]*(?:\\\\?(?:newpage|pagebreak|clearpage)\b(?:\{\})?|<!--\s*(?:new[ -]?page|page[ -]?break)\s*-->|<div[^>\n]*(?:page-)?break-(?:after|before)\s*:\s*(?:always|page)[^>\n]*>\s*(?:</div>)?|\f|\[?page ?break\]?)[ \t\r]*$")
 
 
 def _level(said):
@@ -407,7 +407,7 @@ def convert(src, out, exe, level=0, one=False):
         with tempfile.TemporaryDirectory(prefix="fc-text-", ignore_cleanup_errors=True) as tmp:
             got = _convert(src, _lines([src], tmp)[0], out, exe, level, kind, to, TEXT, engine, one)
         if "error" not in got and not re.search(rb"(?m)^#{1,6} \S|^[=-]{3,}\s*$", src.read_bytes()):
-            got["note"] = f"{src.name} is plain text without headings, so the new file shows its lines as they are and has no design. If the request wants more than that, such as a resume or a report that looks professional, write the content to a .md file with # headings, lists and tables and convert that one to the same outputPath."
+            got["note"] = " ".join(x for x in (got.get("note"), f"{src.name} is plain text without headings, so the new file shows its lines as they are and has no design. If the request wants more than that, such as a resume or a report that looks professional, write the content to a .md file with # headings, lists and tables and convert that one to the same outputPath.") if x)
         return got
     if kind in (".md", ".markdown"):
         text = src.read_bytes().decode("utf-8-sig", "replace")

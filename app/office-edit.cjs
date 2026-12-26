@@ -29,17 +29,20 @@ async function apply(file, job, signal) {
   return { before: done.before + '\n', after, note: `\nDone in the real file, everything else in it stayed as it was: ${few(done.said, 12)}.${kept}${open}${after.length < 3000 ? `\nIt holds now:\n${after.trim()}` : ''}` }
 }
 // How to go on from the copy that was kept before a script spoiled the file.
-const again = (kept, file) => `Put the kept original back with run_python: import shutil; shutil.copyfile(r"${kept}", r"${path.basename(file)}"). Then make every change of the request with edit on ${path.basename(file)}, line by line as read shows it. Formulas and totals move along by themselves`
-// A new file took the name of an older one that has nothing to do with it: the person gets both.
+const again = (kept, file) => `Put the kept original back with run_python: import shutil; shutil.copyfile(r"${kept}", r"${path.resolve(file)}"). Then make every change of the request with edit on ${path.basename(file)}, line by line as read shows it. Formulas and totals move along by themselves`
+// A new file took the name of an older one that has nothing to do with it: the person gets both. The whole path is given, since a file of the same
+// name may lie in the folder where the script runs.
 function both(kept, file) {
-  const { dir, name, ext, base } = path.parse(file)
+  const { dir, name, ext } = path.parse(path.resolve(file))
   let n = 2
   while (fs.existsSync(path.join(dir, `${name}_${n}${ext}`))) n++
-  return `Keep both with run_python: import shutil; shutil.copyfile(r"${base}", r"${name}_${n}${ext}"); shutil.copyfile(r"${kept}", r"${base}"). Then name ${name}_${n}${ext} in the answer`
+  return `Keep both with run_python: import shutil; shutil.copyfile(r"${path.resolve(file)}", r"${path.join(dir, `${name}_${n}${ext}`)}"); shutil.copyfile(r"${kept}", r"${path.resolve(file)}"). Then name ${name}_${n}${ext} in the answer`
 }
-// The request gives the new file this very name: the older one is kept beside it. Empty when it lies there already.
+// The request gives the new file this very name: the older one is kept beside it. Empty when it lies there already. Another "_old" is a file of the person.
 function beside(kept, file) {
-  const { dir, name, ext } = path.parse(file), old = path.join(dir, `${name}_old${ext}`)
-  return fs.existsSync(old) ? '' : `Keep the older one beside it with run_python: import shutil; shutil.copyfile(r"${kept}", r"${name}_old${ext}"), and say so in the answer`
+  const { dir, name, ext } = path.parse(path.resolve(file)), was = fs.readFileSync(kept)
+  let old = path.join(dir, `${name}_old${ext}`)
+  for (let n = 2; fs.existsSync(old); n++) { if (fs.readFileSync(old).equals(was)) return ''; old = path.join(dir, `${name}_old_${n}${ext}`) }
+  return `Keep the older one beside it with run_python: import shutil; shutil.copyfile(r"${kept}", r"${old}"), and say so in the answer`
 }
 module.exports = { takes, apply, again, both, beside, KIND }
