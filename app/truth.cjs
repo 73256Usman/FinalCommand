@@ -295,7 +295,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   const shown = Array.isArray(body.messages[start].content) && body.messages[start].content.some((p) => p.type !== 'text')
   if (first && turn.truth === undefined && (selected || shown)) {
     const work = mode === 'work' && ask.length < 2000, kinds = work && tools.size ? require('./wanted-kind.cjs').wanted(ask) : [], rows = work && partial && tools.has('run_python') && require('./harness-intel.cjs').needsAll(ask)
-    turn.truth = (work && unopened(ask, body.messages.slice(0, start), folder, tools, turn, attached)) || (kinds.length || rows ? { act: true, tool: kinds.length ? undefined : 'run_python', note: [kinds.length && require('./wanted-kind.cjs').note(kinds), rows && PART].filter(Boolean).join('\n') } : null)
+    turn.truth = (work && unopened(ask, body.messages.slice(0, start), folder, tools, turn, attached)) || (kinds.length || rows ? { act: true, tool: kinds.length ? undefined : 'run_python', note: [kinds.length && require('./wanted-kind.cjs').note(kinds, ask), rows && PART].filter(Boolean).join('\n') } : null)
   }
   if (first && turn.truth === undefined) {
     turn.truth = null
@@ -329,7 +329,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     }
     // A spreadsheet, a document or a page that was asked for is a file, also when nobody gave it a name.
     const kinds = mode === 'work' && !turn.truth && tools.size ? require('./wanted-kind.cjs').wanted(ask) : []
-    if (kinds.length) turn.truth = { act: true, note: require('./wanted-kind.cjs').note(kinds) }
+    if (kinds.length) turn.truth = { act: true, note: require('./wanted-kind.cjs').note(kinds, ask) }
     const script = !kinds.length && mode === 'work' && !turn.truth && tools.has('write') ? require('./wanted-kind.cjs').script(ask) : ''
     if (script) turn.truth = { act: true, note: script }
     const later = mode === 'work' && tools.size ? onward(ask) : ''

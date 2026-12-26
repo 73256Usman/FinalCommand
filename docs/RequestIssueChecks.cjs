@@ -1,5 +1,5 @@
 'use strict'
-// What a request means and which file has to be opened first (issues 135 to 138, 143, 147, 151 and 158), each checked with what its report shows and with
+// What a request means and which file has to be opened first (issues 135 to 139, 143, 147, 151 and 158), each checked with what its report shows and with
 // ordinary requests that must stay as they were.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto'), assert = require('node:assert'), { spawnSync } = require('node:child_process')
 const app = (n) => require('../app/' + n), python = path.join(__dirname, '../runtime/python/python.exe')
@@ -258,6 +258,32 @@ async function newPage() {
   check(!first.calls.length && /stopped before dispatch/.test(first.text), '137: a job that needs the history first still stops there', [first.calls, first.text])
 }
 
+// 139: "make me a spreedshheet for youtube" wants a workbook too, and a table to fill in is made without a question first.
+async function toFill() {
+  const { wanted, blank } = app('wanted-kind.cjs'), kinds = (s) => wanted(s).map((k) => k.ext[0]).join()
+  for (const [s, k] of [['make me a spreedshheet for youtube', '.xlsx'], ['make me a spreadhseet for my runs', '.xlsx'], ['create a speradsheet to track expenses', '.xlsx'], ['i need a spread shheet for expenses', '.xlsx'], ['make me an excell sheet for my budget', '.xlsx'], ['make me an ecxel file for my budget', '.xlsx'], ['make me an excel shet for my budget', '.xlsx'], ['make me a wrokbook for the club', '.xlsx'], ['make a powerpiont about bees', '.pptx'], ['make a presnetation about bees', '.pptx'], ['make me a webiste for my bakery', '.html'], ['write a letter as a wrod document', '.docx'], ['write a letter as a word docuemnt', '.docx']]) check(kinds(s) === k, '139: ' + s, kinds(s))
+  // Other words stay other words, and an order that wants no file is still none.
+  for (const s of ['make me a sheet cake recipe', 'make a list for cvs', 'make me a pfd', 'explain execl in c', 'write a sword fight', 'make an axle', 'draw Axel on a page', 'spread the word about my shop', 'maak een woord', 'fix the spreedshheet', 'open the excell file', 'how do I make a spreadhseet?', 'write an excell formula']) check(!kinds(s), '139: no file is wanted by "' + s + '"', kinds(s))
+  // Nothing has to be known for these, so a question is not the step that the app insists on.
+  const { fine, insist } = app('required-call.cjs'), step = ['ask_user_question', { questions: [{ question: 'What kind of spreadsheet do you want?' }] }], counts = (ask) => fine(...step, { ask, folder: dir })
+  for (const s of ['make me a spreadsheet for youtube', 'make me a spreedshheet for youtube', 'can you make me a budgeting spreedsheet', 'make me a monthly personal budget excel sheet', 'I need a spreadsheet to track my expenses', 'create a workout tracker spreadsheet', 'make a budget spreadsheet for 2026', 'make me an excel file for meal planning', 'make a blank invoice template in excel', 'make me an invoice template as a word file', 'make me a spreadsheet to keep track of my debts', 'make me a spreadsheet for youtube and open it in the browser', "make a budget spreadsheet. don't ask me anything"]) check(blank(s) && !counts(s), '139: made at once: ' + s)
+  // Here something may be missing: which file, whose data, an amount, or the person wants to be asked.
+  for (const s of ['make a spreadsheet from the report', 'make me a spreadsheet of my expenses', 'make me a spreadsheet with all my clients', 'turn this into a spreadsheet', 'put it in a spreadsheet', 'make an invoice in excel for Acme', 'compare the two offers in a spreadsheet', 'make an excel sheet that shows how much i save if i pay off my loan early', 'make me a payment plan spreadsheet for my car', 'make a quote for a customer as an excel file', 'make a spreadsheet to split the rent', 'make a salary sheet in excel for our 3 employees', 'make a budget spreadsheet: rent 900, food 350', 'make a spreadsheet for my clients, ask me for the names first', 'make the same spreadsheet as last month', 'make me a website for my bakery', 'write a contract as a word file', 'make a pdf of the report', 'what does my calendar say for today', 'delete the old file']) check(!blank(s) && counts(s), '139: may still be asked: ' + s)
+  // The forced step itself: another tool is offered, with room for a whole table.
+  const forced = async (ask) => {
+    let offered
+    const engine = { url: 'http://127.0.0.1:' + server.address().port, key: 'k', json: async (route, b) => (route === '/apply-template' ? { prompt: 'P' } : { content: JSON.stringify(b.json_schema.properties.arguments ? { tool: b.json_schema.properties.tool.const, arguments: { action: 'build_spreadsheet' } } : { tool: (offered = b.json_schema.properties.tool.enum).find((n) => n === 'doc_analytics') }) }) }
+    says = step; sent = []
+    const r = await insist(engine, { messages: [user(ask)], tools: [...all, ...tools('ask_user_question')], max_tokens: 8192 }, new AbortController().signal, { ask, folder: dir })
+    return [r?.choices[0].message.tool_calls[0].function.name, offered?.includes('ask_user_question'), sent[0].max_tokens]
+  }
+  const made = await forced('make me a spreedshheet for youtube'), asks = await forced('make a spreadsheet from the report')
+  check(made.join() === 'doc_analytics,false,3000' && asks.join() === 'ask_user_question,,1200', '139: the app insists on the file, or takes the question', [made, asks])
+  // The whole way: the first note says so, and only there.
+  const note = async (ask, files) => { const r = await whole(ask, files); return [r.sent.tool_choice, /What is not known yet needs no question: leave those cells empty/.test(JSON.stringify(r.sent.messages))].join() }
+  check((await note('make me a spreedshheet for youtube')) === 'required,true' && (await note('make an invoice in excel for Acme')) === 'required,false', '139: and says so from the start', [await note('make me a spreedshheet for youtube'), await note('make an invoice in excel for Acme')])
+}
+
 // Found by a second reader: everyday requests that the rules above must leave alone.
 async function ordinary() {
   const { wanted } = app('wanted-kind.cjs')
@@ -282,7 +308,7 @@ async function ordinary() {
 
 async function main() {
   await open()
-  for (const part of [quoted, beside, places, parts, shown, newPage, ordinary]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, beside, places, parts, shown, newPage, toFill, ordinary]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

@@ -31,6 +31,10 @@ const PROGRAM = /\b(?:generator|converter|scanner|reader|checker|picker|validato
 const NOT = /\b(?:how (?:do|can|could|would|should|to)|do not|don['’]?t|dont|never|without|no need|what (?:is|are|would)|why|explain|should i|instead of)\b/i
 // "Build both forecast.xlsx and note.pdf from inputs.csv": the word that stands closest before a name says whether it is made or used.
 const NEW = /\b(?:build|create|generate|produce|make|making|prepare|(?:save|export|convert|turn|write|put)\b[^!?\n]*?\b(?:as|to|into)|called|named)\b/gi, USED = /\b(?:from|in|inside|of|with|using|based on|open|read|update|edit|change|fix|check|convert|compare|the|my|our|this|that|existing|attached)\b/gi
+// "spreedshheet", "excell", "powerpiont": the few words that name a kind of file, with letters doubled or swapped, in their normal spelling.
+const bare = (w) => (w.length > 9 ? w.replace(/[ea]+/g, 'e') : w).replace(/(.)\1+/g, '$1')
+const RIGHT = new Map(['excel', 'sheet', 'spreadsheet', 'workbook', 'word', 'document', 'powerpoint', 'presentation', 'slide', 'slideshow', 'website', 'webpage'].flatMap((w) => [w, w + 's']).map((w) => [bare(w), w]))
+const spelled = (s) => s.replace(/\b[a-z]{4,16}\b/gi, (word) => { const w = word.toLowerCase(); return RIGHT.get(bare(w)) || [...w.slice(1)].map((c, i) => RIGHT.get(bare(w.slice(0, i) + c + w[i] + w.slice(i + 2)))).find(Boolean) || word })
 const lastOf = (re, s) => [...s.matchAll(re)].reduce((n, m) => Math.max(n, m.index + m[0].length), -1)
 const byName = (line, k) => [...line.matchAll(/(?:^|[\s"'(\x60])([\w-][\w .-]{0,80}?(\.(?:xls[xm]|docx|pdf|pptx|csv|html?)))\b/gi)].some((m) => {
   // "Put the .csv files there" names a kind of file and no file.
@@ -41,8 +45,8 @@ const byName = (line, k) => [...line.matchAll(/(?:^|[\s"'(\x60])([\w-][\w .-]{0,
 })
 // The kinds of file that a request wants to have made. Only the clear ones.
 function wanted(ask) {
-  const all = String(ask || '')
-  if (all.length > 4000) return []
+  if (String(ask || '').length > 4000) return []
+  const all = spelled(String(ask || ''))
   const out = []
   for (const line of all.split(/(?<=[.!?;])\s+|\n+/)) {
     // A sheet with "a Revenue formula" is still a sheet.
@@ -63,6 +67,15 @@ function wanted(ask) {
     }
   }
   return out
+}
+// "Make me a spreadsheet for youtube": a table to fill in. It needs no facts, so nobody has to be asked before it is made. A fact is what the
+// request points at, what somebody has, an amount that only the person knows, a sum to work out, and a wish to be asked.
+const POINTS = /\b(?:this|these|those|them|above|below|attached|uploaded|existing|same|again|both|either|which|last|previous)\b|\bthat (?:in|into|as|to|is|was|are)\b|(?<!\b(?:open|show|display|view) )\bit (?:in|into|as|to|an?)\b|(?<!\btrack )\b(?:of|with|from|using|listing|showing|containing) (?:(?:all|every|each|only|just) )*(?:of )?(?:the|my|our|your|his|her|their|its)\b|\b(?:make|create|build|do|write|prepare|set up) (?:me )?(?:my|our|his|her|their)\b/i
+const GIVEN = /\d|\b(?:(?<!\b(?:excel|xlsx|word|pdf|csv|powerpoint|html) )files?|folder|reports?|csv|exports?|data|numbers|figures|results|answers|statements?|compar\w+|calculat\w+|convert|summari[sz]\w+|analy[sz]\w+|forecasts?|work out|figure out|how (?:much|many|long)|versus|vs|split\w*|owes?|ask me|ask first|let me|questions?|i(?:['’]?ll| will| can) (?:tell|give|send|type|provide))\b/i
+const OWED = /\b(?:invoices?|bills?|receipts?|quot(?:e|ation)s?|offers?|estimates?|loans?|mortgages?|debts?|salar(?:y|ies)|wages?|pay ?(?:rolls?|slips?|checks?|ments?)|repayments?|instal?lments?|tax(?:es)?|interest|contracts?)\b/i, OPEN = /\b(?:templates?|blank|empty|to fill in|track\w*|log|planner|checklist)\b/i
+function blank(ask) {
+  const s = spelled(require('./required-call.cjs').plain(ask)).replace(/\b(?:19|20)\d\d\b/g, ' '), kinds = wanted(ask)
+  return kinds.length > 0 && s.length <= 200 && !POINTS.test(s) && !GIVEN.test(s) && (OPEN.test(s) || (kinds.every((k) => k.ext[0] === '.xlsx') && !OWED.test(s)))
 }
 // A new file of this kind: in the project, or anywhere a step of this turn speaks of.
 function made(kind, folder, since, said = '') {
@@ -92,8 +105,8 @@ function made(kind, folder, since, said = '') {
 }
 const missing = (ask, folder, since, said) => (folder && since ? wanted(ask).filter((k) => !made(k, folder, since, said)) : [])
 const list = (kinds) => kinds.map((k) => k.name).join(' and ')
-const note = (kinds) =>
-  `The person wants ${list(kinds)} (${kinds.map((k) => k.ext[0]).join(', ')}) that can be opened, not text in the chat. Look at the sources first if there are any. Then make the file in the project folder with ${kinds.map((k) => k.how).join('; ')}, under a short clear name. At the end say its name in one sentence.`
+const note = (kinds, ask) =>
+  `The person wants ${list(kinds)} (${kinds.map((k) => k.ext[0]).join(', ')}) that can be opened, not text in the chat. Look at the sources first if there are any. Then make the file in the project folder with ${kinds.map((k) => k.how).join('; ')}, under a short clear name. At the end say its name in one sentence.${blank(ask) ? ' What is not known yet needs no question: leave those cells empty for the person to fill in, and make the file now.' : ''}`
 // "Write a python script that ...": the person wants to keep the script, not only its result.
 const SCRIPT = /\b(?:write|make|create|build|code|generate|give me|need|want)\b.{0,30}?\b(?:(python|powershell|batch|bash|shell|node(?:\.?js)?|javascript|js|autohotkey|ahk) (?:script|program|tool)|(?:script|program) in (python|powershell|batch|bash|node(?:\.?js)?|javascript))\b/i
 const script = (ask) => {
@@ -101,4 +114,4 @@ const script = (ask) => {
   if (!m || NOT.test(said)) return ''
   return `The person wants to keep the ${(m[1] || m[2]).toLowerCase()} script. Save it as a file with a short clear name in the project folder with write${/\b(?:run|execute|start|try|test)\b/i.test(said) ? ', then run that file with pwsh and give its result' : ''}. At the end say its name in one sentence.`
 }
-module.exports = { wanted, made, missing, list, note, script }
+module.exports = { wanted, blank, made, missing, list, note, script }

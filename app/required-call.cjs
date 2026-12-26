@@ -61,6 +61,8 @@ const plain = (ask) => String(ask || '').replace(/\b(?:do not|don['’]?t|never|
 const OFFERED = /^(?:set_up|control_app|download_app|github_account)$/
 // True for everything the tool can do, a list for the actions that are fine, or nothing. "home": the request holds a name of the person's own systems.
 function can(name, ask, home) {
+  // A table to fill in needs no answer from anybody. The step is to make it.
+  if (name === 'ask_user_question' && require('./wanted-kind.cjs').blank(ask)) return false
   if (LOOKS.test(name) || OFFERED.test(name) || require('./pro-intent.cjs').names.includes(name)) return true
   if (home && /^(?:research_web|web_\w+)$/.test(name)) return false
   // An address that is in question is not opened, see web-way.cjs.
@@ -91,18 +93,18 @@ function fine(name, a, { ask, folder, home } = {}) {
   if (name === 'web_fetch' || name === 'web_browser') return !!may && named
   return !!may
 }
-const only = (name) => (name ? ` Use the tool ${name} for it.` : ' Only look, search or calculate, unless the request itself asks for more.')
+const only = (name, open) => (name ? ` Use the tool ${name} for it.` : open ? ' Nobody has to be asked for this: make the file now, and leave the cells empty that only the person can fill in.' : ' Only look, search or calculate, unless the request itself asks for more.')
 const REMIND = 'This step needs a tool before any answer. You have not seen the needed facts yet, so do not answer and do not guess. Make the tool call now that finds out or does what the user asked for.'
 // Asks once more in the model's own form and stops reading as soon as it writes an answer instead of a call.
 // "seen" takes how much of the chat the engine still knew, also when the reply is broken off.
-async function again(engine, request, signal, max, prefer, seen = {}) {
+async function again(engine, request, signal, max, how, seen = {}) {
   const stop = new AbortController()
   const res = await fetch(engine.url + '/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + engine.key },
     body: JSON.stringify({
       ...request, stream: true, stream_options: { include_usage: true }, temperature: 0, max_tokens: max, tool_choice: 'required', parallel_tool_calls: false, timings_per_token: true,
-      messages: [...request.messages, { role: 'user', content: '<system-reminder>' + REMIND + only(prefer) + '</system-reminder>' }],
+      messages: [...request.messages, { role: 'user', content: '<system-reminder>' + REMIND + how + '</system-reminder>' }],
       chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
     }),
     signal: AbortSignal.any([signal, stop.signal]),
@@ -150,10 +152,13 @@ async function insist(engine, request, signal, { prefer, max = 1200, ...given } 
   // The list stays whole, also when one tool is meant: with another list the engine reads the whole chat once more.
   const tools = all, wish = all.length === 1 ? all[0].function.name : all.some((t) => t.function.name === prefer) ? prefer : ''
   if (!tools.length) return
-  const seen = {}, own = await again(engine, request, signal, max, wish, seen), first = own?.choices[0].message.tool_calls[0].function
+  const open = !wish && require('./wanted-kind.cjs').blank(given.ask), how = only(wish, open)
+  // A whole table is longer than a look.
+  if (open) max = Math.max(max, Math.min(request.max_tokens || 0, 3000))
+  const seen = {}, own = await again(engine, request, signal, max, how, seen), first = own?.choices[0].message.tool_calls[0].function
   if (own && (wish ? first.name === wish : fine(first.name, JSON.parse(first.arguments), given))) return own
   const { prompt } = await engine.json('/apply-template', {
-    messages: [...request.messages, { role: 'user', content: '<system-reminder>This step needs a tool before any answer. Do not answer yet. Write the one tool call that finds out or does what the user asked for, as JSON: {"tool": name, "arguments": {...}}' + only(wish) + '</system-reminder>' }],
+    messages: [...request.messages, { role: 'user', content: '<system-reminder>This step needs a tool before any answer. Do not answer yet. Write the one tool call that finds out or does what the user asked for, as JSON: {"tool": name, "arguments": {...}}' + how + '</system-reminder>' }],
     tools, chat_template_kwargs: { enable_thinking: false },
   }, signal)
   // The model writes the whole object itself. With the first part of it in the prompt, the next word had to begin in the middle of a token,
