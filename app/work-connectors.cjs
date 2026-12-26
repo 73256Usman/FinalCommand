@@ -591,7 +591,7 @@ function register(ctx, defineTool) {
         outputPath: string('Output file path for convert_doc, build_spreadsheet, or build_slides.', false),
         newPageAt: { type: 'number', description: 'For convert_doc to PDF or Word: start a new page at every heading of this level, for example 1 when each "# Name" gets its own page.' },
         sheets: { type: 'array', description: 'Array of {name, headers, rows} objects for build_spreadsheet. A cell may hold a formula. For totals never count cells yourself: write "=SUM(ABOVE)" in a Total row and "=SUM(LEFT)" in a Total column, and the right cells are put in.' },
-        slides: { type: 'array', description: 'Array of {title, subtitle, bullets, image, table, notes} objects for build_slides. image is the path of a picture, table is a list of rows.' },
+        slides: { type: 'array', description: 'Array of {title, subtitle, bullets, image, table, notes} objects for build_slides. image is the path of a picture, table is a list of rows. To change a deck that build_slides made, also its colors, build it again with all its slides and pictures: the colors come from the request.' },
         op: string('For plan_tracker: create, list, summary, update_step, or add_step.', false),
         plan: string('Plan name for plan_tracker.', false),
         goal: string('Plan goal for plan_tracker create.', false),

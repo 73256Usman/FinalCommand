@@ -626,7 +626,8 @@ def _list(v):
     return [x for x in v or [] if x not in (None, "")] if isinstance(v, (list, tuple)) else [v] if v else []
 
 
-# The looks of a deck: a color for its bar, titles and tables on white, and "dark" on a dark page with light text.
+# The looks of a deck: a color for its bar, titles and tables on white, and "dark" on a dark page with light text. The first
+# six are calm. Whoever only wants other colors gets the next one of those.
 # app/deck-wish.cjs reads from the request which one is wanted, or that it should be another one than before.
 LOOKS = {"navy": ACCENT, "teal": "0F5E5A", "burgundy": "7A1F3D", "dark gray": "374151", "dark green": "2F5D3A", "purple": "553C8B", "brown": "6B4423", "red": "B91C1C", "orange": "C2410C", "pink": "BE185D", "dark": "2F6FDE"}
 
@@ -638,6 +639,27 @@ def _look(deck):
         return next(k for k, v in LOOKS.items() if v == color)
     except Exception:
         return ""
+
+
+def _ours(deck):
+    """Whether build_slides made the deck and would lose nothing in it. PowerPoint puts in another name when it saves."""
+    try:
+        with zipfile.ZipFile(deck) as z:
+            more = any(re.match(r"ppt/(?:charts|diagrams|embeddings)/|ppt/media/.+\.(?:mp4|m4v|mov|avi|wmv|mp3|m4a|wav)$", n, re.I) for n in z.namelist())
+            return bool(_look(deck)) and b">FinalCommand</cp:lastModifiedBy>" in z.read("docProps/core.xml") and not more
+    except Exception:
+        return False
+
+
+def _again(specs, deck):
+    """Whether half of the titles stand in an older deck, also when "Key Missions & Discoveries" is only "Key Missions" now."""
+    try:
+        from pptx import Presentation
+        old = [s.shapes.title.text_frame.text.lower() for s in Presentation(str(deck)).slides if s.shapes.title is not None]
+    except Exception:
+        return False
+    new = [str(s.get("title") or s.get("heading") or "").lower() for s in specs]
+    return 2 * sum(any(o and n and (n in o or o in n) for o in old) for n in new) >= len(new)
 
 
 def slides(req, base):
@@ -663,6 +685,10 @@ def slides(req, base):
         return {"error": f"build_slides makes PowerPoint files, so {out.name} was not written. For a PDF write the text as .md or .docx and use convert_doc, which also joins several files into one PDF."}
     if out.suffix.lower() != ".pptx":
         out = out.with_name(out.name + ".pptx") if out.suffix.lower() not in (".ppt", ".odp", ".key") else out.with_suffix(".pptx")
+    since = float(req.get("since") or 0)
+    # Nobody could put back what a person made in PowerPoint, so only a deck from here is built over. D0 CF is one with a password.
+    if not req.get("over") and out.is_file() and out.read_bytes()[:2] in (b"PK", b"\xd0\xcf") and not _ours(out):
+        return {"error": f"{out.name} has a design, charts or changes by hand that build_slides would lose, so nothing was written. Change it with run_python and python-pptx, or give the new deck another name."}
     find = lambda f: next((p for p in (Path(str(f)), Path(base) / str(f), out.parent / str(f)) if p.is_file()), None)
     pictures = []
     for i, s in enumerate(specs):
@@ -677,15 +703,22 @@ def slides(req, base):
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
     W, H, M = prs.slide_width, prs.slide_height, Inches(0.7)
     said = str(req.get("look") or "")
-    old = out if out.is_file() else max(out.parent.glob("[!~]*.pptx"), key=lambda p: p.stat().st_mtime, default=None) if said == "other" else None
+    # The deck before this one, also under another name: "mars_v2" after "mars". General titles alone fit any topic.
+    topic = lambda p: next((w for w in re.findall(r"[^\W\d_]{2,}", p.stem.lower()) if w not in ("presentation", "deck", "slides", "powerpoint", "overview", "about", "my", "the", "new", "final")), "")
+    fits = lambda p: p != out and topic(p) == topic(out) and _again(specs, p)
+    decks = sorted(out.parent.glob("[!~]*.pptx"), key=lambda p: -p.stat().st_mtime)
+    tried = bool(decks) and decks[0].stat().st_mtime >= since > 0
+    old = out if _look(out) else next(filter(fits, decks), None)
     before = _look(old)
     look = before or "navy"
-    second = bool(old) and old.stat().st_mtime >= float(req.get("since") or 0) > 0
+    # shortcut: a deck that another tool changed in this job counts as a first try, too. Keep the job in the deck if that happens.
+    second = bool(old) and old.stat().st_mtime >= since > 0
     if said in LOOKS:
         look = said
     # A second try of the same job keeps the colors of the first one.
     elif said and not second:
-        look = (list(LOOKS) * 2)[list(LOOKS).index(look) + 1]
+        calm = list(LOOKS)[:6]
+        look = calm[(calm.index(look) + 1) % 6] if look in calm else "navy"
     accent, paper, ink, soft = map(RGBColor.from_string, (LOOKS[look], *(("14213D", "F1F5F9", "A9B8CC") if look == "dark" else ("FFFFFF", INK, "64748B"))))
     head = ink if look == "dark" else accent
     # The tables of PowerPoint take their color from the design.
@@ -783,10 +816,14 @@ def slides(req, base):
                         spec["notes"] = (str(spec.get("notes") or "") + f"\nThe table on this slide shows {rows - 1} of {len(table) - 1} rows.").strip()
         if spec.get("notes"):
             s.notes_slide.notes_text_frame.text = str(spec["notes"])
+    had = counts(old).get("pictures", 0) if old else 0
+    prs.core_properties.last_modified_by = "FinalCommand"
     prs.save(str(out))
+    got = counts(out)
+    lost = {"lost": f"The deck had {had} picture{'s' * (had > 1)} before, and now it has {got.get('pictures') or 'none'}. Unless the request wants that, build it again with image."} if had > got.get("pictures", 0) else {}
     note = {"note": f"Too much to read on a screen: {', '.join(full[:6])}{f' and {len(full) - 6} more' if len(full) > 6 else ''}. Unless the request wants every word of it there, keep at most 6 short bullets on a slide, put the rest into its notes or on one more slide, and build the deck again."} if full else {}
     want = int(req.get("count") or 0)
     # Only the first try is sent back. A model that cannot do it would build the same deck again and again.
-    missing = {"missing": f"The request asks for {want} slides, and this deck has {made}. " + ("Say so in the answer." if second else f"Build it again with all {want}.")} if made < want else {}
+    missing = {"missing": f"The request asks for {want} slides, and this deck has {made}. " + ("Say so in the answer." if tried else f"Build it again with all {want}.")} if made < want else {}
     colors = {"colors": f"The deck is {look} now" + (f", it was {before} before." if before not in ("", look) else ".")} if said else {}
-    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **counts(out), **colors, **missing, **note}
+    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **got, **colors, **missing, **lost, **note}

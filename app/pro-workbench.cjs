@@ -277,8 +277,8 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     return sums.fixed.length && done?.created ? { ...done, corrected: `These formulas were wrong and were put right: ${sums.fixed.slice(0, 12).join('; ')}${sums.fixed.length > 12 ? ` and ${sums.fixed.length - 12} more` : ''}` } : done
   }
   if (action === 'build_slides') {
-    const want = require('./deck-wish.cjs')
-    Object.assign(payload, { look: want.look(wish.ask), count: want.count(wish.ask), since: (wish.since || 0) / 1000 })
+    const want = require('./deck-wish.cjs'), ask = `${wish.ask || ''}\n${wish.end || ''}`
+    Object.assign(payload, { look: want.look(ask), count: want.count(wish.ask), over: want.over(wish.ask), since: (wish.since || 0) / 1000 })
   }
   return runProPython(payload, base, signal, args.timeoutMs || 45000)
 }
