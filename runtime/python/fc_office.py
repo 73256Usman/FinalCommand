@@ -550,11 +550,16 @@ def _list(v):
     return [x for x in v or [] if x not in (None, "")] if isinstance(v, (list, tuple)) else [v] if v else []
 
 
+# The looks of a deck: a color for its bar, titles and tables on white, and "dark" on a dark page with light text.
+LOOKS = {"navy": ACCENT, "teal": "0F5E5A", "forest": "2F5D3A", "burgundy": "7A1F3D", "graphite": "374151", "dark": "2F6FDE"}
+
+
 def slides(req, base):
     from pptx import Presentation
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.enum.text import MSO_ANCHOR
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
     from pptx.util import Emu, Inches, Pt
 
     raw = str(req.get("outputPath") or req.get("output") or req.get("file") or req.get("path") or "").strip()
@@ -585,7 +590,12 @@ def slides(req, base):
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
     W, H, M = prs.slide_width, prs.slide_height, Inches(0.7)
-    ink, accent = RGBColor.from_string(INK), RGBColor.from_string(ACCENT)
+    look = next((name for x in (req, *specs) if (name := str(x.get("look") or "").strip().lower()) in LOOKS), "navy")
+    accent, paper, ink, soft = map(RGBColor.from_string, (LOOKS[look], *(("14213D", "F1F5F9", "A9B8CC") if look == "dark" else ("FFFFFF", INK, "64748B"))))
+    head = ink if look == "dark" else accent
+    # The tables of PowerPoint take their color from the design.
+    design = prs.slide_master.part.part_related_by(RT.THEME)
+    design._blob = re.sub(rb'(<a:accent1>\s*<a:srgbClr val=")\w{6}', rb"\g<1>" + str(accent).encode(), design.blob)
 
     def place(shape, x, y, w, h):
         shape.left, shape.top, shape.width, shape.height = Emu(int(x)), Emu(int(y)), Emu(int(w)), Emu(int(h))
@@ -619,6 +629,9 @@ def slides(req, base):
         cover = i == 0 and not (points or files or table)
         s = prs.slides.add_slide(prs.slide_layouts[0 if cover else 1 if points else 5])
         made += 1
+        if look == "dark":
+            s.background.fill.solid()
+            s.background.fill.fore_color.rgb = paper
         bar = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, Inches(0.22), H)
         bar.fill.solid()
         bar.fill.fore_color.rgb = accent
@@ -628,7 +641,7 @@ def slides(req, base):
         if cover:
             place(title, M, H * 0.3, W - 2 * M, H * 0.24)
             title.text_frame.vertical_anchor = MSO_ANCHOR.BOTTOM
-            say(title, [text], 44, accent, True)
+            say(title, [text], 44, head, True)
             title.text_frame.paragraphs[0].alignment = 1
             place(s.placeholders[1], M, H * 0.56, W - 2 * M, H * 0.18)
             if sub:
@@ -637,12 +650,12 @@ def slides(req, base):
         else:
             place(title, M, Inches(0.4), W - 2 * M, Inches(0.95))
             title.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
-            say(title, [text], 30 if len(text) < 55 else 24, accent, True)
+            say(title, [text], 30 if len(text) < 55 else 24, head, True)
             title.text_frame.paragraphs[0].alignment = 1
             top = Inches(1.45)
             if sub:
                 box = s.shapes.add_textbox(M, top, W - 2 * M, Inches(0.5))
-                say(box, [sub], 18, RGBColor(0x64, 0x74, 0x8B))
+                say(box, [sub], 18, soft)
                 top += Inches(0.55)
             room, side = H - top - Inches(0.5), bool(files or table)
             left = (W - 2 * M) * (0.42 if side else 1)
@@ -677,4 +690,6 @@ def slides(req, base):
             s.notes_slide.notes_text_frame.text = str(spec["notes"])
     prs.save(str(out))
     note = {"note": f"Too much to read on a screen: {', '.join(full[:6])}{f' and {len(full) - 6} more' if len(full) > 6 else ''}. Unless the request wants every word of it there, keep at most 6 short bullets on a slide, put the rest into its notes or on one more slide, and build the deck again."} if full else {}
-    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **counts(out), **note}
+    # Without this the model builds the same deck again and calls it a new design.
+    other = ", ".join(x for x in LOOKS if x != look)
+    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **counts(out), "look": f'{look}. When the person wants other colors: build the deck again with "look" in the first slide, one of {other}.', **note}
