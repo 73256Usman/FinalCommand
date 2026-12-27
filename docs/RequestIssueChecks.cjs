@@ -463,9 +463,33 @@ async function compared() {
   for (const ask of ['make me an Excel sheet with these names', 'Turn cv_notes.txt into a clean Word resume']) check(!told(ask), '153: and a plain file needs only its name: ' + ask)
 }
 
+// 171: the app knew that a value of the request is missing on the slides. It told the person at the end, and the model never heard of it.
+async function toldFirst() {
+  const own = path.join(temp, 'deck'), file = path.join(own, 'pitch.pptx'), ask = 'Update slide 1 in place with unit economics (4.2-year payback).'
+  fs.mkdirSync(own)
+  spawnSync(python, ['-c', 'from pptx import Presentation\nimport sys\np=Presentation();s=p.slides.add_slide(p.slide_layouts[1]);s.shapes.title.text="Unit economics";s.placeholders[1].text="Solar array"\np.save(sys.argv[1])', file])
+  const told = (holds, more) => { const t = turn({ made: new Map([[file, { asked: ask, part: ask, fresh: true, folder: own, sources: [] }]]), ...more }), m = [{ role: 'system', content: 's' }, user(ask), ...step('edit', { file_path: 'pitch.pptx', old_string: 'Solar array', new_string: holds }, 'The file pitch.pptx has been updated successfully.')]; return [final.question(m, own, t, 'Slide 1 is updated.'), final.notice(m, own, 'Slide 1 is updated.', t)] }
+  const [asks, says] = told('Solar array 50 kW')
+  check(/pitch\.pptx:[^]*"4\.2-year payback" nowhere[^]*Correct this now/.test(asks), '171: the model hears of the missing value', asks)
+  check(/still open:[^]*4\.2-year payback/.test(says), '171: and the person only when it stays', says)
+  spawnSync(python, ['-c', 'from pptx import Presentation\nimport sys\np=Presentation(sys.argv[1]);p.slides[0].placeholders[1].text="Payback in 4.2 years"\np.save(sys.argv[1])', file])
+  const done = told('Payback in 4.2 years')
+  check(!/nowhere/.test(done[0]) && !done[1], '171: with the value on the slide there is nothing to say', done)
+}
+
+// 137: every bracket of the page had its partner, and one stood a part too early. The browser names the line after it, so the wrong line was changed three times.
+function closedEarly() {
+  const { bracket, mend, faults } = app('page-script.cjs'), page = (code) => `<!doctype html><html><body><canvas id="c"></canvas><script>\n${code}\n</script></body></html>`
+  const chart = "const c = document.getElementById('c')\ndraw(c, {\n type: 'line', data: { labels: [1, 2], sets: [\n { d: [1, 2] }\n ]}},\n options: { scales: { y: { grid: { color: '#eee' } } } });\nfunction draw(el, o) { return o.options }"
+  const said = faults(page(chart), dir)[0] || '', done = mend(page(chart), 'a.html')
+  check(/line 6, the last "}" there \(\]}}\) closes the object too early, since "options:" after it/.test(said), '137: the right line is named', said)
+  check(done?.put.map((p) => p.line + (p.out ? ' out' : ' in')).join() === '6 out,7 in' && !faults(done.text, dir).some((s) => /no browser can read/.test(s)), '137: and the app moves the bracket itself', done?.put)
+  for (const code of ['f(a ? { x: 1 } : b, { y: 2 })', 'f(q ? g({ a: 1 }, b) : c)', 'const l = [{ a: 1 }, { b: 2 }]', 'f({ a: { b: 1 } }, c ? d : e)', 'const o = { a: { b: 1 }, c: 2 }', 'go: for (;;) { f({ a: 1 }, b); break go }', "f('}, b: 1')"]) check(!bracket(code), '137: nothing is wrong with ' + code, bracket(code))
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

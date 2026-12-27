@@ -46,6 +46,9 @@ async function content(file, room, signal) {
 function facts(file, parts, { ask, folder, turn, messages, value = '' }) {
   const wrong = require('./defects.cjs'), out = []
   const about = parts.join('\n'), bad = wrong.defects(file, { about, twin: wrong.twin(file, ask, folder, turn?.at), asked: ask })
+  // What was known about this file at its own step, such as the request it was made for. Without it the person was told of a fault that the model never heard of.
+  const given = turn?.made?.get(path.resolve(file)) || turn?.redone?.get(path.resolve(file))
+  if (given) for (const s of wrong.defects(file, given)) if (!bad.includes(s)) bad.push(s)
   const other = require('./coverage.cjs').miskeyed(file, folder, about)
   if (other) bad.push(other)
   if (bad.length) out.push(`Checked by the app: this file ${bad.join('; it ')}.`)

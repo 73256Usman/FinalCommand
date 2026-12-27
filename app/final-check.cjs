@@ -374,6 +374,8 @@ function question(messages, folder, turn, said = '') {
     const large = require('./long-check.cjs')
     const files = [...new Set([...changed.keys(), ...intel.requestedFiles(ask).map((f) => require('./file-place.cjs').place(folder, f, turn.at))])].filter((f) => written(f, turn.at))
     const found = files.map((f) => [path.relative(folder, f), large.facts(f, [ask], { ask, folder, turn })]).filter((x) => x[1])
+    // A second file of the job, made by a script beside the one that was edited, and a file whose edit was refused.
+    for (const [file, list] of faulty(turn, folder)) if (!files.some((f) => path.resolve(f) === path.resolve(file))) found.push([path.relative(folder, file).replaceAll('\\', '/'), `\nChecked by the app: this file ${list.join('; it ')}.`])
     if (found.length) {
       turn.defectsAsked = true
       return found.slice(0, 4).map(([f, s]) => `${f}:${s}`).join('\n') + '\nCorrect this now with a tool call, from the source. Only if the request wants it exactly like this, or the source has nothing more, reply only: OK' + again
