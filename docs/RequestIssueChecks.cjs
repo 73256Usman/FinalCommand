@@ -240,6 +240,20 @@ async function newPage() {
   for (const s of [runway, 'Build a snake game in python and run it', 'Fix the login page so we can test it', 'update the form, then open it and I will test it', 'build me a page and run it so i can try it']) check(!classify(s)?.tests, '137: no test run is asked for: ' + s, classify(s))
   for (const s of ['Fix the bug in cart.py and run the tests', 'fix the errors and run the build', 'Update utils.py and execute the release build', 'correct tax.py and test it', 'Refactor the parser, run pytest and fix what fails', 'fix what breaks, then run build again', 'Implement clamp() in config.py and run the tests so I can test it later on my phone']) check(classify(s)?.tests && classify(s).change, '137: still a job with tests: ' + s, classify(s))
   // The whole way: the page is written, opened, and then corrected.
+  // "The numbers here" stand in a file that nobody named. It is opened first, not made up.
+  const { implied } = app('given-data.cjs'), data = path.join(dir, 'given'), at = (...names) => { fs.rmSync(data, { recursive: true, force: true }); fs.mkdirSync(data, { recursive: true }); for (const n of names) fs.writeFileSync(path.join(data, n), '{"cash_on_hand": 1800000}') }
+  at('saas_metrics.json', 'package.json', 'README.md')
+  for (const s of [runway, 'make a chart from the data in this folder', 'build a dashboard of our saas metrics', 'plot the results']) check(implied(s, data)?.open === 'saas_metrics.json', '137: the file with the data is opened first: ' + s, implied(s, data))
+  for (const s of ['make me a monthly personal budget excel sheet', 'make a landing page for my bakery', 'make a budget with the numbers here: rent 1200, food 300', 'create a budget sheet with sample data', 'make a table with the numbers above', 'build a calculator with the numbers 0 to 9', 'create a script that reads the data from a url', 'make a page where users can upload their data', 'write a poem with the word data', 'what is the data here', 'summarize the notes'])
+    check(!implied(s, data), '137: nothing is opened for: ' + s, implied(s, data))
+  check(!implied(runway, data, 'read saas_metrics.json'), '137: nor what the chat has opened already')
+  at('sales_2026.csv', 'expenses_2026.csv', 'team.csv')
+  check(implied('make a chart of my expenses', data)?.files.join() === 'expenses_2026.csv' && implied(runway, data)?.files.length === 3 && !implied(runway, data).open && !implied('now plot the results', data, 'x', true) && implied('plot the results from this folder', data, 'x', true), '137: a file is found by its name, and of several all are listed', implied(runway, data))
+  fs.rmSync(data, { recursive: true, force: true })
+  put('saas_metrics.json', '{"cash_on_hand": 1800000}')
+  const start0 = await whole(runway)
+  check(start0.calls[0]?.[0] === 'read' && start0.calls[0][1].file_path === 'saas_metrics.json', '137: the job begins with the file that holds the numbers', [start0.calls, start0.text])
+  fs.rmSync(path.join(dir, 'saas_metrics.json'), { force: true })
   const change = ['edit', { file_path: 'runway.html', old_string: 'x', new_string: 'y' }], wrote = step('write', { file_path: 'runway.html', content: '<p>x</p>' }, '<path>runway.html</path>\n<type>file</type>\n<content>\nCreated file\n</content>')
   put('runway.html', '<p>x</p>')
   for (const ask of [runway, 'build the page runway.html, fix what is wrong with it and test it']) {

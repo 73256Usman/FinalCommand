@@ -368,6 +368,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (kinds.length) turn.truth = { act: true, note: require('./wanted-kind.cjs').note(kinds, ask) }
     const script = !kinds.length && mode === 'work' && !turn.truth && tools.has('write') ? require('./wanted-kind.cjs').script(ask) : ''
     if (script) turn.truth = { act: true, note: script }
+    // "Using the numbers here", and they stand in a file that nobody has opened.
+    const given = mode === 'work' && tools.has('read') && !turn.truth?.tool ? require('./given-data.cjs').implied(ask, folder, before.map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n'), before.some((m) => m.role === 'assistant')) : null
+    if (given) turn.truth = { ...(turn.truth || {}), act: true, tool: given.files.every((f) => /\.(?:jsonl?|ndjson|csv|tsv|txt|md|ya?ml|xml)$/i.test(f)) ? 'read' : undefined, open: given.open, note: [given.note, turn.truth?.note].filter(Boolean).join('\n') }
     const later = mode === 'work' && tools.size ? onward(ask) : ''
     if (later) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, later].filter(Boolean).join('\n') }
     // Such a request sounds like one that needs a look, and the look is the harm.
