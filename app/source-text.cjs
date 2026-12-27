@@ -15,20 +15,40 @@ function names(text) {
   for (const line of String(text).slice(0, 60000).split('\n')) for (const m of line.matchAll(/(?<=[\p{L}\p{N},;:&/|)(]\s{1,3}|[(/"“])\p{Lu}[\p{L}\p{N}'’-]{3,}(?!\s*:)/gu)) if (!out.has(bare(m[0]))) out.set(bare(m[0]), m[0])
   return out
 }
-// What is wrong with a file that was made from a text, or ''.
-function foreign(file, ask, folder) {
-  const q = String(ask || '').slice(0, 4000)
-  if (!folder || APART.test(q) || !/\.(?:docx|pptx|md|txt|html?)$/i.test(file)) return ''
+// The one text that the request turns into this file: { name, source, made }, or null.
+function origin(file, q, folder) {
+  if (!folder || APART.test(q) || !/\.(?:docx|pptx|md|txt|html?)$/i.test(file)) return null
   const list = require('./file-place.cjs').named(q, folder, /\.(?:txt|md|markdown|rst|log|html?|docx|rtf)\b(?!\.\w)/gi).map((f) => path.resolve(folder, f)).filter((f) => f.toLowerCase() !== path.resolve(file).toLowerCase())
-  if (list.length !== 1 || !TEXT.test(list[0])) return ''
+  if (list.length !== 1 || !TEXT.test(list[0])) return null
   // "Tidy notes.txt, and write a poem to poem.md": the sentence with the name of the new file says whether it comes from the text.
   const stem = path.parse(file).name.toLowerCase(), own = q.split(/(?<=[.;!?])\s+|\n+|,?\s+(?:and|then)\s+(?:also |separately |then )/i).filter((s) => s.toLowerCase().includes(stem + '.'))
-  if (own.length && !own.some((s) => s.toLowerCase().includes(path.basename(list[0]).toLowerCase()) || /\b(?:it|this|that|these|those|them|its|from|same|result|summary|notes)\b/i.test(s))) return ''
+  if (own.length && !own.some((s) => s.toLowerCase().includes(path.basename(list[0]).toLowerCase()) || /\b(?:it|this|that|these|those|them|its|from|same|result|summary|notes)\b/i.test(s))) return null
   let source = '', made = '', older = false
-  try { older = fs.statSync(list[0]).size < 400000 && fs.statSync(list[0]).mtimeMs < fs.statSync(file).birthtimeMs; source = older ? read(list[0]) : ''; made = bare(read(file)) } catch { return '' }
-  const all = [...names(source)], gone = all.filter(([k]) => !made.includes(k)), there = 1 - gone.length / (all.length || 1)
+  try { older = fs.statSync(list[0]).size < 400000 && fs.statSync(list[0]).mtimeMs < fs.statSync(file).birthtimeMs; source = older ? read(list[0]) : ''; made = bare(read(file)) } catch { return null }
+  return older ? { name: path.basename(list[0]), source, made } : null
+}
+// What is wrong with a file that was made from a text, or ''.
+function foreign(file, ask, folder) {
+  const q = String(ask || '').slice(0, 4000), from = origin(file, q, folder)
+  if (!from) return ''
+  const { source, made, name } = from, all = [...names(source)], gone = all.filter(([k]) => !made.includes(k)), there = 1 - gone.length / (all.length || 1)
   if (made.length < 200 || all.length < 6 || there > (TURNS.test(q) ? 0.3 : 0.05)) return ''
-  const name = path.basename(list[0]), short = source.trim().length <= 2500
+  const short = source.trim().length <= 2500
   return `holds next to nothing of ${name}, which the request is about: ${gone.slice(0, 8).map(([, s]) => s).join(', ')} stand nowhere in it, so what it says instead was made up. ${short ? `${name} says:\n${source.trim()}\nWrite` : `Read ${name} and write`} the file again from that text and add no fact that does not stand there`
 }
-module.exports = { foreign, names }
+// "Clean", "polish" and "format" keep what the text says. A summary, a short version and a choice do not.
+const LESS = /\b(?:summar\w*|short\w*|brief\w*|condens\w*|key points?|highlights? (?:of|from)|main points?|extract\w*|(?:only|just) (?:the )?(?!(?:the|facts?|info\w*|details?|content|what|use|add|from|with|words?|text)\b)\p{L}+|trim\w*|cut (?:it|this|the|down)|remov\w*|delet\w*|drop\w*|leav\w* out|without|exclud\w*|pick\w*|select\w*|top \d+|tl;?dr|outline|slides?|deck|presentation|abstract|kürz\w*|zusammenfass\w*)\b/iu
+// Lines of the text of which next to nothing stands in the result. In other words they still have their numbers and names.
+function dropped(file, ask, folder) {
+  const q = String(ask || '').slice(0, 4000)
+  if (!TURNS.test(q) || LESS.test(q)) return ''
+  const from = origin(file, q, folder)
+  if (!from || from.source.length > 20000) return ''
+  const flat = (s) => bare(s).replace(/[*_#>|]+/g, ' '), made = flat(from.made), seen = new Set()
+  const lines = from.source.split(/\r?\n/).map((s) => s.trim().replace(/^(?:[-*•‣▪–]|\d+[.)])\s+/, '')).filter((s) => { const k = bare(s); return /[\p{L}\d]/u.test(k) && !seen.has(k) && seen.add(k) }).map((said) => ({ said, words: [...new Set(flat(said).match(/[\p{L}\d][\p{L}\p{M}\d]*(?:[.,]\d+)*/gu) || [])].filter((w) => /\d/.test(w) || w.length > 3) })).filter((l) => l.words.length >= 2)
+  if (lines.length < 4) return ''
+  const gone = lines.filter((l) => l.words.filter((w) => made.includes(/\d/.test(w) ? w : w.slice(0, Math.max(4, w.length - 3)))).length < l.words.length * 0.35)
+  if (gone.length < 3 || gone.length * 3 < lines.length) return ''
+  return `leaves out ${gone.length} of the ${lines.length} lines of ${from.name}: ${gone.slice(0, 12).map((l) => `"${l.said.slice(0, 120)}"`).join(', ')}${gone.length > 12 ? ' and others' : ''}. Write the whole file again with every one of them under its heading, typed as they stand here and not cut out of the text by a script`
+}
+module.exports = { foreign, dropped, names }

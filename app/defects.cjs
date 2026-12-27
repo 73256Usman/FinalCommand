@@ -404,6 +404,30 @@ function crossed(file, info) {
   return looked.get(key)
 }
 // "about" is what the request says about this file, "twin" the file it was copied from.
+// "Minutes with headings only": there an empty heading is meant.
+const FORM = /\b(?:templates?|outline|skeleton|headings? only|only (?:the )?headings?|structure|placeholders?|form|worksheet|vorlage|gliederung|to fill|fill (?:it |them )?(?:in|out)|notes? space|space for)\b/i
+// Headings of a Word file under which nothing stands, when most of them are like that.
+function unfilled(file) {
+  const z = unzip(file), body = z?.read('word/document.xml') || ''
+  if (!body || body.length > 5e6) return ''
+  const styles = new Map([...z.read('word/styles.xml').matchAll(/<w:style\b[^>]*w:styleId="([^"]+)"[^>]*>([^]*?)<\/w:style>/g)].map((m) => [m[1], Number(/<w:name w:val="heading (\d)"/i.exec(m[2])?.[1]) || 0]))
+  const heads = []
+  let open = []
+  // A table and a picture under a heading are content like words.
+  for (const m of body.matchAll(/<w:tbl>|<w:p\b(?:[^>]*[^/])?>[^]*?<\/w:p>/g)) {
+    const level = styles.get(/<w:pStyle w:val="([^"]+)"/.exec(m[0])?.[1]) || 0, said = m[0] === '<w:tbl>' ? 'x' : [...m[0].matchAll(/<w:t(?:\s[^>]*)?>([^<]*)</g)].map((x) => x[1]).join('').trim()
+    if (level && said) {
+      // The one above holds this one, and an empty one below it is counted by itself.
+      open = open.filter((h) => h.level < level)
+      for (const h of open) h.full = true
+      const h = { level, said: plain(said) }
+      heads.push(h)
+      open.push(h)
+    } else if (said || /<w:(?:drawing|pict|object)\b/.test(m[0])) for (const h of open) h.full = true
+  }
+  const bare = heads.filter((h) => !h.full)
+  return bare.length > 1 && bare.length * 2 >= heads.length ? `has nothing under the headings ${few(bare.map((h) => `"${h.said.slice(0, 60)}"`), 8)}. Write what belongs there, or take them out` : ''
+}
 // All words of a Word file or a deck, also those of its charts, tables, headers and notes.
 function lettering(file) {
   const z = unzip(file)
@@ -480,7 +504,8 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'xlsx' && info.size < 3e6 && (fresh || /\.bak$/i.test(twin))) { const s = require('./sheet-extras.cjs').unsigned(asked, unzip(file)?.read('xl/styles.xml') || '', grids(file)); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const s = require('./as-asked.cjs').astray(grids(file)); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))
-    if (fresh && folder) { const s = require('./source-text.cjs').foreign(file, part || asked, folder); if (s) return [s] }
+    if (fresh && folder) { const from = require('./source-text.cjs'), s = from.foreign(file, part || asked, folder) || from.dropped(file, part || asked, folder); if (s) return [s] }
+    if (fresh && ext === 'docx' && !BLANK.test(asked) && !FORM.test(asked)) { const s = unfilled(file); if (s) out.push(s) }
     if (fresh && /^(?:pptx|docx)$/.test(ext) && !out.length) { const s = require('./given.cjs').unsaid(lettering(file), asked, path.basename(file)); if (s) out.push(s) }
     if (ext === 'pptx') { const s = offSlide(file); if (s) out.push(s) }
     if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf']; out.push(...crossed(file, info)) }

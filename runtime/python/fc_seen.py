@@ -708,6 +708,19 @@ def _worn(old, new, read, born):
     return said and f" (LOST {said} of the file from before. A file that is made anew cannot give that back. Put the kept original back: {back}. Then open it with {'python-pptx' if new.lower().endswith('.pptx') else 'python-docx'}, change in it what the request names, such as colors or words, and save it.)"
 
 
+def thinner(old, new):
+    """A document that a second script made anew and left with less than half of its words. The better one is still there."""
+    if re.search(r"(?i)\b(?:short\w*|summar\w*|condens\w*|brief\w*|trim\w*|cut (?:it|this|the|down|out)|remov\w*|delet\w*|drop\w*|take \w+ out|only the|simpl\w*|start over|from scratch|kürz\w*|entfern\w*|lösch\w*)\b", os.environ.get("FC_ASK", "")):
+        return ""
+    was, now = _paper(old)[0], _paper(new)[0]
+    size = lambda some: sum(len(x.split()) for x in some)
+    has, all_of_it = size(now), " ".join(now)
+    gone = [x for x in was if x and x not in all_of_it]
+    if size(was) < 20 or has * 2 > size(was) or size(gone) * 2 < size(was):
+        return ""
+    return f" (it held {size(was)} words before this script and holds {has} now. Gone: " + "; ".join(f'"{_cut(x, 60)}"' for x in gone[:8]) + (f" and {len(gone) - 8} more lines" if len(gone) > 8 else "") + f". If that was not meant, put the fuller one back and change only what is wrong in it: import shutil; shutil.copyfile({_said(old)}, {_said(new)}))"
+
+
 _TRIED, _AMOUNTS, _PLACES = {}, {}, {}
 
 

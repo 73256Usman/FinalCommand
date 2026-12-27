@@ -4,7 +4,7 @@
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-source-text-')))
 process.env.DSH_HOME = path.join(home, 'home')
-const { foreign } = require('../app/source-text.cjs'), { defects } = require('../app/defects.cjs'), { docAnalytics } = require('../app/pro-workbench.cjs')
+const { foreign, dropped } = require('../app/source-text.cjs'), { defects } = require('../app/defects.cjs'), { docAnalytics } = require('../app/pro-workbench.cjs')
 let n = 0
 const check = (ok, what, got) => { if (!ok) { console.error('FAIL ' + what, got === undefined ? '' : '\n' + JSON.stringify(got)); process.exitCode = 1; return } n++; console.log('PASS ' + what) }
 const at = (f) => path.join(home, f), put = (f, text) => (fs.writeFileSync(at(f), text), at(f))
@@ -27,6 +27,19 @@ async function main() {
   // What does not have to hold the words of the text.
   for (const ask of ['Translate cv_notes.txt into German and save it as Resume.md', 'Read cv_notes.txt and write a reply to it as a Word file', 'Make a similar resume like the one in cv_notes.txt for a software engineer', 'Create a blank resume template from cv_notes.txt', 'Tidy cv_notes.txt, and then write a poem about spring to Resume.md', 'Write a resume for a software engineer called Sam Miller', 'Follow the rules in cv_notes.txt and write a resume in Word'])
     check(foreign(bad, ask, home) === '', 'left alone: ' + ask, foreign(bad, ask, home))
+  // The first resume was right. The second script cut the notes apart, and nothing but the headings was left.
+  const turn = 'Turn cv_notes.txt into a clean Word resume and also export a 1-page PDF checking that no text overlaps or gets cut off.', word = require('../app/local-tools.cjs')
+  const thin = put('Thin.md', '# Priya Raman\n\nLeeds, UK\n\n## Highlights\n\n## Experience\n\n## Education\n'), fresh = { asked: turn, fresh: true, folder: home }
+  check(/^leaves out 5 of the 7 lines of cv_notes\.txt: .*"Payroll Lead, Harwick Foods, 2020 to 2026"/.test(dropped(thin, turn, home)), 'the lines that got lost are named', dropped(thin, turn, home))
+  check(defects(thin, fresh).some((s) => /leaves out/.test(s)) && !defects(good, fresh).length, 'the look at each new file uses it, too', [defects(thin, fresh), defects(good, fresh)])
+  const other = put('Other words.md', '# Priya Raman\n\nLeeds\n\nLed the change to another payroll system for 900 staff. Worked 6 years for Harwick.\n\nLead at Harwick from 2020 until 2026, Clerk at Dunmore from 2017 until 2020, degree from Sheffield Hallam in 2016.\n')
+  check(!dropped(other, turn, home), 'the same facts in other words are there', dropped(other, turn, home))
+  for (const ask of ['Turn cv_notes.txt into a short summary in Word', 'Convert cv_notes.txt into a Word file with only the highlights', 'Turn cv_notes.txt into a 3 slide deck', 'Make cv_notes.txt into a Word file without the experience', 'Read cv_notes.txt and tell me what is in it']) check(!dropped(thin, ask, home), 'less is wanted: ' + ask, dropped(thin, ask, home))
+  // Headings with nothing under them, in a real Word file.
+  const doc = async (name, code) => { const r = await word.runPython({ code: 'from docx import Document\nd = Document()\n' + code + '\nd.save(r"' + at(name) + '")', cwd: home }); if (r.exitCode) throw Error(r.stderr); return defects(at(name), { asked: 'write the report as a Word file', fresh: true, folder: home }).filter((s) => /nothing under/.test(s)).join() }
+  check(/^has nothing under the headings "Work", "School"\. /.test(await doc('a.docx', 'd.add_heading("Priya Raman", 0)\nd.add_paragraph("Leeds")\nfor h in ["Work", "School"]: d.add_heading(h, 1)')), 'empty headings are named')
+  check(!(await doc('b.docx', 'd.add_heading("Work", 1)\nd.add_heading("Harwick", 2)\nd.add_paragraph("Payroll")\nd.add_heading("Figures", 1)\nd.add_table(2, 2)\nd.add_heading("Open", 1)')), 'a heading with others below it, a table and a single empty one are no fault')
+  check(!defects(at('a.docx'), { asked: 'make a Word outline with headings only', fresh: true, folder: home }).length && !defects(at('a.docx'), { asked: 'write the report', folder: home }).length, 'an outline and an older file are left alone')
   put('short.txt', 'buy milk\ncall Anna\npay the rent\n')
   check(foreign(bad, 'Turn short.txt into a Word document', home) === '', 'a list without names says too little to judge by')
 

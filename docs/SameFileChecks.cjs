@@ -90,8 +90,19 @@ async function stated() {
   for (const ask of ['update slide 1 with the cost of $150,000 for each', 'add a slide for $18,500', 'make the title 20% bigger and add a border', 'set the line spacing to 1.5', 'update section 3.2 with our address', 'remove the 4.5% fee and add a table', 'raise all prices by 10% and update the deck', 'update the budget sheet with $49 and the deck', 'add a row for $75 to budget.xlsx', 'change the letter to 950 euros', 'What does 4.2 mean?']) check(!look('Pitch.pptx', ask), '171: nothing is missing: ' + ask, look('Pitch.pptx', ask))
   check(/950 euros/.test(look('Offer.docx', 'change the price to 950 euros')) && !look('Offer.docx', 'change the price to 900 euros') && !look('Offer.docx', 'put the $49 on slide 2'), '171: the same for a Word file', look('Offer.docx', 'change the price to 950 euros'))
 }
+// Issue 171: a good resume was made anew by a second script that lost nearly all of it, and "all words intact" stood in the answer.
+async function thinned() {
+  const full = 'from docx import Document\nd = Document(); d.add_heading("Resume")\nfor t in ["8 years in operations at Northwind", "Led the warehouse move for 40 people", "Cut the shipping cost by 18%", "Shift Supervisor at Cedar Logistics", "BBA from Texas State University"]: d.add_paragraph(t)\nd.save("Resume.docx")'
+  const thin = 'from docx import Document\nd = Document()\nfor t in ["Resume", "Highlights", "Experience"]: d.add_heading(t)\nd.save("Resume.docx")', now = async (code, ask) => { const r = await second(ask, code, full); return r.exitCode ? 'ERROR ' + r.stderr : r.said }
+  let said = await now(thin, 'make the resume look cleaner and check that no text gets cut off')
+  check(/held 3\d words before this script and holds 3 now\. Gone: .*"led the warehouse move for 40 people".*shutil\.copyfile\(/i.test(said), '171: the loss is named with the way back', said)
+  const back = /import shutil; shutil\.copyfile\(.*?\)(?=\))/.exec(said)?.[0], put = await run(back)
+  check(!put.exitCode && /3\d words/.test((put.fileChanges || []).join()) && !/before this script/.test((put.fileChanges || []).join()), '171: and the way back works', [back, put.stderr, put.fileChanges])
+  check(!/before this script/.test(said = await now(thin, 'shorten the resume to its headings')), '171: shorter was wanted', said)
+  check(!/before this script/.test(said = await now(full.replace('Cut the', 'Lowered the').replace('d.add_heading("Resume")', 'd.add_heading("My resume")'), 'make it sound better')), '171: a few new words are no loss', said)
+}
 async function main() {
-  for (const part of [same, two, signs, idle, stated]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [same, two, signs, idle, stated, thinned]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

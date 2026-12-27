@@ -587,6 +587,8 @@ def _keep_files():
                         looked += 1
                         continue
                     inside = ((fc_seen.lost(before_it, path, read, born) or (fc_seen.newer(last, before_it) if last and last != before_it and not path.lower().endswith(fc_seen.PAPER) else "")) if before_it else "") + fc_seen.inside(path)
+                    if paper and word == "changed" and last and os.path.isfile(last):
+                        inside = fc_seen.thinner(last, path) + inside
                     looked += bool(inside)
                 except Exception:
                     pass
