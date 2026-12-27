@@ -320,6 +320,21 @@ def re_run(entry):
     return name.startswith("run-") and len(name) == 43 and os.path.basename(os.path.dirname(entry)) == "py"
 
 
+def _own_place():
+    """The code of a step lies in a folder of the app. "The folder of this script" means the folder of the work, where the files are."""
+    entry = sys.argv[0] if sys.argv else ""
+    if os.environ.get("FC_SHOW_VALUES") != "1" or not re_run(entry):
+        return
+    try:
+        with open(entry, encoding="utf-8") as f:
+            code = f.read()
+    except OSError:
+        return
+    # A script that starts others of its kind, or reads itself, needs the real place.
+    if "__file__" in code and not any(s in code for s in ("multiprocessing", "concurrent.futures", "open(__file__", "Path(__file__).read")):
+        sys.modules["__main__"].__file__ = os.path.join(os.getcwd(), os.path.basename(entry))
+
+
 def _keep_files():
     """Keep a copy of every file that a script deletes or replaces, for workspace_undo.
 
@@ -727,6 +742,7 @@ if __name__ == "sitecustomize":
     _trust_bundle()
     _keep_files()
     _allow_local_imports()
+    _own_place()
     _whole_lines()
     _show_values()
     if _NOTED and not _CHILD:
