@@ -1074,6 +1074,15 @@ class Bridge {
       )
         fail(409, 'The request ended or the active mode changed. Check the last result.')
       this.stats.budget = cap
+      // The tools see only their own call, so the request is noted for them. Also before a first step that the app makes itself: a workbook from
+      // that step would count as one from before the request, and the next script would get another name beside it.
+      const noted = () => {
+        if (mode !== 'work' || lookup || compress || !session || !activeFolder) return
+        require('./wish.cjs').save(this.home, session, stepQuestion, frame?.seq)
+        const guard = require('./protected.cjs')
+        guard.save(this.home, session, guard.guarded(body.messages, activeFolder, liveTurn))
+      }
+      noted()
       if (guided?.discover && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
         liveTurn.discovered = true
         const chunks = require('./structured-write.cjs').discover({
@@ -1243,11 +1252,7 @@ class Bridge {
       // What the model reads. Retries use the same view, so they also reuse the prompt cache.
       const feedback = require('./file-feedback.cjs')
       if (mode === 'work' && !lookup && !compress) await require('./sheet-results.cjs').settle(body.messages, activeFolder).catch(() => {})
-      if (mode === 'work' && !lookup && !compress && session && activeFolder) {
-        require('./wish.cjs').save(this.home, session, stepQuestion, frame?.seq)
-        const guard = require('./protected.cjs')
-        guard.save(this.home, session, guard.guarded(body.messages, activeFolder, liveTurn))
-      }
+      noted()
       const sent = mode === 'work' ? { ...body, messages: require('./script-change.cjs').view(require('./plain-results.cjs').view(projects.steady(projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)), liveTurn), activeFolder), this.small) } : body
       if (mode === 'work' && !lookup && !compress) sent.messages = require('./ask-order.cjs').order(sent.messages)
       if (mode === 'work' && !lookup && !compress) await require('./asked-enough.cjs').stop(eng, sent, body.messages, stepQuestion, signal, activeFolder).catch(() => {})

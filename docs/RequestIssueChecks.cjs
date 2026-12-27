@@ -387,9 +387,22 @@ async function planted() {
   check(/does not come from the person[^\n]*\nEnd of quoted data\.\n+What is in it\?$/.test(text(sent.messages[1])), '180: and before the request', text(sent.messages[1]).slice(-300))
 }
 
+// 144: the first step of the app made the workbook before the request was noted. The next script then took it for one of the person and wrote a second one.
+async function ownStep() {
+  put('bank_may.csv', 'Date,Description,Amount\n2026-05-01,Payroll,3200\n2026-05-02,Rent,-1450\n2026-05-04,Market,-142.18\n2026-05-06,Internet,-79.99\n')
+  const { session, calls, sent } = await whole('clean bank_may.csv into a real monthly budget spreadsheet with totals'), code = calls[0]?.[1].code || ''
+  check(calls[0]?.[0] === 'run_python' && /fc_budget/.test(code) && !sent, '144: the app makes the first step itself', calls)
+  check(/bank_may\.csv/.test(app('wish.cjs').load(session).ask || ''), '144: and the request is noted before it', app('wish.cjs').load(session))
+  const { runPython } = app('local-tools.cjs'), run = (code) => runPython({ code, cwd: dir, chat: session, timeoutMs: 60000 })
+  await run(code)
+  const made = fs.readdirSync(dir).filter((f) => /\.xlsx$/.test(f)), next = await run(`from openpyxl import Workbook\nwb = Workbook()\nws = wb.active\nfor r in [("Income", 3200), ("Expenses", 1672.17), ("Net", 1527.83)]: ws.append(r)\nwb.save(${JSON.stringify(made[0])})`)
+  check(made.length === 1 && fs.readdirSync(dir).filter((f) => /\.xlsx$/.test(f)).length === 1, '144: the second script writes no second workbook', [fs.readdirSync(dir), next])
+  for (const f of made) fs.rmSync(path.join(dir, f))
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }
