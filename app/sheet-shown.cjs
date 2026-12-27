@@ -36,4 +36,18 @@ function winners(sheets, file) {
   }
   return out.length ? 'names the wrong row: ' + out.slice(0, 4).join('; ') + '. Correct ' + (out.length > 1 ? 'these cells' : 'this cell') : ''
 }
-module.exports = { hundredfold, winners }
+// "7.00%" as text: no chart shows it, no sorting puts it in order and no formula counts with it.
+function worded(sheets) {
+  for (const { name, rows } of sheets.slice(0, 8)) {
+    const top = [...rows].find(([, r]) => [...r.values()].filter((o) => /\p{L}/u.test(o.v) && !o.f).length >= 2)?.[0]
+    if (!top) continue
+    for (const [c, head] of rows.get(top)) {
+      const cells = [...rows].filter(([r, row]) => r > top && row.get(c)?.v).map(([r, row]) => [r, row.get(c)]), said = cells.filter(([, o]) => !o.f && /^\s*[-+]?\d{1,4}(?:[.,]\d+)?\s?%\s*$/.test(o.v))
+      if (said.length < 2 || said.length * 2 <= cells.length) continue
+      const at = letter(c), v = parseFloat(said[0][1].v.replace(',', '.'))
+      return 'has percentages as text under "' + head.v.slice(0, 40) + '" (' + said.slice(0, 4).map(([r, o]) => at + r + ' "' + o.v.trim() + '"').join(', ') + (sheets.length > 1 ? ' on the sheet "' + name + '"' : '') + '), so Excel cannot sort, chart or count with them. Write numbers there and let the format show the sign: ' + at + said[0][0] + ' = ' + +(v / 100).toFixed(6) + ' with number_format "0.00%"'
+    }
+  }
+  return ''
+}
+module.exports = { hundredfold, winners, worded }

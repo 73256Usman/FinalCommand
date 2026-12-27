@@ -1263,6 +1263,33 @@ async function shownWrong() {
   check(!forgotten(costs('day.xlsx', ['2026-05-14']), first, next, 'day.xlsx') && !forgotten(costs('boat.xlsx'), first, 'Remove the date column.', 'boat.xlsx') && !forgotten(costs('boat.xlsx'), ['Add a new expense row on 2026-05-14 for Diesel ($60).'], 'Sort it.', 'boat.xlsx'), '165: a day that is there, one that shall go and a row that is gone are left alone')
   const chat = (ask) => question([{ role: 'user', content: ask }, { role: 'assistant', content: 'Done.' }, { role: 'user', content: next }, { role: 'assistant', content: '', tool_calls: [{ id: 'e', type: 'function', function: { name: 'edit', arguments: JSON.stringify({ file_path: at('boat.xlsx'), old_string: 'row 2: Rent | 900', new_string: 'row 2: Rent | 900.0' }) } }] }, { role: 'tool', tool_call_id: 'e', content: 'The file ' + at('boat.xlsx') + ' has been updated successfully.' }], dir, { at: Date.now() - 60000 }, 'Done.')
   check(/although an earlier request of this chat gives this day/.test(chat(first[0])) && !/earlier request of this chat/.test(chat('Add a new expense row for Boat hire ($240).')), '165: and the second look at the file says so', chat(first[0]))
+  // An answer against a workbook that a script changed. The report names the size or the sheets behind the name of the file.
+  const { find: apart, written } = app('file-totals.cjs'), boats = [['Date', 'Boat', 'Kind', 'Cost'], [null, 'Otter', 'Sail', 700], [null, 'Heron', 'Motor', 900], [null, 'Swift', 'Sail', 650]]
+  book('boats (old).xlsx', { Boats: boats })
+  const run = (line) => [{ name: 'run_python', args: '{"code":"x"}', ok: true, said: JSON.stringify({ exitCode: 0, stdout: '', fileChanges: [line] }) }]
+  for (const line of ['changed boats (old).xlsx (5,512 bytes)', 'created boats (old).xlsx (sheet "Boats", 4 rows: Date | Boat | Kind | Cost)', 'changed boats (old).xlsx']) check(written(run(line), dir)[0] === at('boats (old).xlsx'), '165: the file is found in: ' + line, written(run(line), dir))
+  const heard = await apart('Done.\n\n| Date | Boat | Kind | Cost |\n|---|---|---|---|\n| 2026-04-02 | Otter | Sail | 700 |\n| | Heron | Motor | 900 |\n', run('changed boats (old).xlsx (5,512 bytes)'), dir)
+  check(heard.length === 1 && /the row 2 \(Otter\) has no day, and not 2026-04-02/.test(heard[0].words), '165: a day that only the answer has, after a script changed the file', heard)
+
+  // The sign of the money in the new row alone, and in a line of the summary that says it is money.
+  const signs = (rows, looks, more = {}, ask = 'Show the amounts as currency.') => { const r = spawnSync(python, ['-B', '-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]).items():\n s=w.create_sheet(n)\n for r in rows: s.append(r)\nfor k,l in json.loads(sys.argv[3]).items():\n n,c=k.split("!"); w[n][c].number_format=l\nw.save(sys.argv[1])', at('signs.xlsx'), JSON.stringify({ Trips: rows, ...more }), JSON.stringify(looks)], { windowsHide: true, cwd: dir }); if (r.status) throw Error(String(r.stderr)); return defects(at('signs.xlsx'), { asked: ask, fresh: true }).filter((s) => /sign of the money|currency format/.test(s)).join('\n') }
+  const trips = [['Trip', 'Cost'], ['Oslo', 700], ['Rome', 640], ['Lima', 1200], ['Bern', 310]], usd = '$#,##0.00', all = { 'Trips!B2': usd, 'Trips!B3': usd, 'Trips!B4': usd, 'Trips!B5': usd }
+  check(/column B \(Cost\) without the sign of the money/.test(signs(trips, { 'Trips!B5': usd })), '165: one amount of four has the sign', signs(trips, { 'Trips!B5': usd }))
+  check(!signs(trips, all) && !signs(trips, { 'Trips!B2': usd, 'Trips!B3': '#,##0.00', 'Trips!B4': '#,##0.00', 'Trips!B5': usd }) && !signs(trips, { 'Trips!B5': usd }, {}, 'Sort the trips.'), '165: all have it, the style of the books of account, and nobody asked', signs(trips, all))
+  const tail = { Summary: [['Metric', 'Value'], ['Total Costs', '=SUM(Trips!B2:B5)'], ['Trips', 4]] }
+  check(/B2 \(Total Costs\) on the sheet "Summary" without the sign/.test(signs(trips, all, tail)) && !/B3/.test(signs(trips, all, tail)) && !signs(trips, { ...all, 'Summary!B2': usd }, tail), '165: a total in a line of the summary', signs(trips, all, tail))
+  signs(trips, all, tail); spawnSync(python, ['-B', '-c', 'import sys;sys.path.insert(0,sys.argv[1])\nfrom fc_look import tidy; tidy("signs.xlsx")', path.join(__dirname, '..', 'runtime', 'python')], { windowsHide: true, cwd: dir })
+  const shows = app('sheet-results.cjs').shown(at('signs.xlsx')), two = grids(at('signs.xlsx'))[1].rows
+  check(/^\$/.test(shows({ ...two.get(2).get(2), v: '2850' })) && !/\$/.test(shows(two.get(3).get(2))), '165: and the one line that the app names puts it right', [two.get(2).get(2), two.get(3).get(2)])
+
+  // Percentages as text.
+  const text = (rows) => faults('text.xlsx', { Loans: loans('Interest rate', rows) })
+  check(/has percentages as text under "Interest rate" \(D2 "6\.50%", D3 "6\.04%"[^]*D2 = 0\.065 with number_format "0\.00%"/.test(text(['6.50%', '6.04%', '5.73%'])), '153: rates that are only text', text(['6.50%', '6.04%', '5.73%']))
+  check(!/as text/.test(text([0.065, 0.0604, 0.0573])) && !/as text/.test(text(['6.5% fixed', '6% for a year', 'on request'])) && !/as text/.test(text(['5%', 'open', 'open'])), '153: numbers, and words about rates')
+
+  // A new column in front moves the others, and the old rows have an empty cell there.
+  const { moved: added } = app('given.cjs')
+  { const was = grids(book('was.xlsx', { S: [['Item', 'Kind', 'Amount'], ['Wage', 'Income', 900], ['Rent', 'Cost', 400]] })), is = (v) => grids(book('is.xlsx', { S: [['Date', 'Item', 'Kind', 'Amount'], [null, 'Wage', 'Income', v], [null, 'Rent', 'Cost', 400], ['2026-08-02', 'Boat', 'Cost', 50]] })); check(!added(was, is(900), 'Add a new expense row on 2026-08-02 for Boat ($50).') && /was 900/.test(added(was, is(950), 'Add a new expense row on 2026-08-02 for Boat ($50).')), '165: amounts that only moved to the next column', [added(was, is(900), 'Add a new expense row on 2026-08-02 for Boat ($50).'), added(was, is(950), 'Add a new expense row on 2026-08-02 for Boat ($50).')]) }
   book('new.xlsx', { Work: start })
   await apply(at('new.xlsx'), { old: 'row 2: Plan | 4', new: 'row 2: Plan | 4\nrow 3: Draw | 2' })
   check(rows('new.xlsx').join(' / ') === '1:Task,Hours / 2:Plan,4 / 3:Draw,2 / 4:Build,9 / 5:Test,3', '165: a new row between two others is still put in', rows('new.xlsx'))

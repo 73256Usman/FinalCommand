@@ -12,6 +12,7 @@ COUNT = re.compile(r"%|percent|share\b|\brate\b|ratio|margin|quantit|\bqty\b|cou
 # Numbers that are names.
 NAMES = re.compile(r"\b(?:id|no|nr|number|code|zip|plz|phone|tel\w*|mobile|fax|account|iban|sku|year|jahr|invoice|order|ticket|port|ref\w*|serial|version|cve|case)\b|#", re.I)
 SHARE = re.compile(r"%|percent|share\b|\brate\b|ratio|margin|anteil|quote", re.I)
+VALUE = re.compile(r"\s*(?:value|amount|total|figure|result|wert|betrag)s?\s*$", re.I)
 WORLD = re.compile(r"budget|cost|expens|sales|revenue|income|price|invoice|payment|spend|salar|financ|cash|money|profit|kosten|ausgaben|umsatz", re.I)
 TOTAL = re.compile(r"^\W*(?:(?:grand |sub[- ]?|overall )?totals?\b|sum\b|net\b|balance\b|remaining\b|left\b|profit\b|surplus\b|summe\b|gesamt|saldo\b)|\btotals?\W*$", re.I)
 COLORS = {"blue": "1F4E78", "navy": "1F3864", "green": "2E6B4F", "teal": "0F6B6B", "purple": "5B3A8C", "red": "9C2B2B", "orange": "B45F06", "brown": "6B4A2B", "pink": "A23B72", "grey": "404040", "gray": "404040", "black": "262626", "dark": "262626",
@@ -109,6 +110,10 @@ def _sign(wb):
     return max(seen, key=seen.get) if seen else None
 
 
+def _paid(label):
+    return _word(label) and bool(PURE.search(label)) and not COUNT.search(label) and not SHARE.search(label)
+
+
 def _money(ws, head, cols, asked, items):
     """The columns that hold money."""
     title = {c: str(ws.cell(head, c).value or "").strip() for c in cols} if head else {}
@@ -180,6 +185,9 @@ def dress(ws, currency=None, color=None, keep=None):
                         x.number_format = _form(currency)
                     elif not currency and old == "General":
                         x.number_format = "#,##0.00"
+                elif currency and old == "General" and head and (_number(x.value) or _formula(x.value)) and VALUE.match(title) and _paid(ws.cell(x.row, first).value):
+                    # "Metric | Value": the name of the row says that it is money.
+                    x.number_format = _form(currency)
                 elif old == "General" and (_number(x.value) or _formula(x.value)) and not NAMES.search(title):
                     if SHARE.search(title or said) and typed and all(-1.5 <= v <= 1.5 for v in typed):
                         x.number_format = "0.0%"

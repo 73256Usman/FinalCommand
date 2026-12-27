@@ -164,9 +164,10 @@ function moved(was, now, ask) {
       if (put && [...row.values()].some((o) => /^-?\d/.test(o.v))) stamped.push(letter(put[0]) + r)
     }
     if (stamped.length) return `gives a day to rows that were there before (${name}!${stamped.slice(0, 8).join(', ')}${stamped.length > 8 ? ` and ${stamped.length - 8} more` : ''}), and nobody named a day for them. ${emptied(name, stamped)}, keep the day of the new row, and say in the answer that the days of the older rows are not known`
-    // A new column in front moves the others, so there a value counts as kept wherever it stands in its row.
+    // A new column in front moves the others, so there a value counts as kept wherever it stands in its row. The new cell of an old row may be empty.
+    const wide = (all) => Math.max(0, ...[...all.values()].map((row) => row.size)), wider = wide(next) > wide(rows)
     for (const row of rows.values()) {
-      const k = words(row), r = seen.get(k) === 1 && at.get(k), kept = r && next.get(r).size > row.size ? new Set([...next.get(r).values()].map((o) => Number(o.v))) : null, other = r && [...row].filter(([c, o]) => !kept?.has(Number(o.v)) && !o.f && /\d/.test(o.v) && next.get(r).get(c) && !next.get(r).get(c).f && next.get(r).get(c).v !== o.v && !(Number(next.get(r).get(c).v) === Number(o.v)) && !days(o.v).some((d) => d.all.includes(Math.floor(next.get(r).get(c).v) - 25569)))
+      const k = words(row), r = seen.get(k) === 1 && at.get(k), kept = r && (wider || next.get(r).size > row.size) ? new Set([...next.get(r).values()].map((o) => Number(o.v))) : null, other = r && [...row].filter(([c, o]) => !kept?.has(Number(o.v)) && !o.f && /\d/.test(o.v) && next.get(r).get(c) && !next.get(r).get(c).f && next.get(r).get(c).v !== o.v && !(Number(next.get(r).get(c).v) === Number(o.v)) && !days(o.v).some((d) => d.all.includes(Math.floor(next.get(r).get(c).v) - 25569)))
       if (other?.length) out.push({ name, r, k: [...row.values()].find((o) => /\p{L}{2}/u.test(o.v)).v, cells: other.map(([c, o]) => [letter(c) + r, day(o), day(next.get(r).get(c))]) })
     }
   }

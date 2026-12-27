@@ -163,10 +163,13 @@ function money(ask, headers, list, looks) {
 // The same for a finished workbook: the request wants the sign, and no amount of a sheet shows one. "styles" is the text of xl/styles.xml. When
 // another sheet has it, only headings count that can mean nothing but money: "Total" may stand above a number of people.
 const PURE = /(?<!\p{L})(?:amounts?|budget(?:ed)?|plan(?:ned)?|actuals?|costs?|prices?|spen[dt](?:ing)?|income|expenses?|revenue|sales|balance|savings|betrag|kosten|einnahmen|ausgaben)(?!\p{L})/iu
+const VALUE = /^\s*(?:value|amount|total|figure|result|wert|betrag)s?\s*$/i
 function unsigned(ask, styles, sheets, file = '') {
   if (!wanted(ask)) return ''
   const signs = new Set([5, 6, 7, 8, 42, 44, ...[...styles.matchAll(/<numFmt\b[^>]*>/g)].filter((m) => SIGN.test((/formatCode="([^"]*)"/.exec(m[0])?.[1] || '').replace(/&quot;/g, '"'))).map((m) => Number(/numFmtId="(\d+)"/.exec(m[0])?.[1]))])
   const forms = [...(/<cellXfs\b[\s\S]*?<\/cellXfs>/.exec(styles)?.[0] || '').matchAll(/<xf\b[^>]*>/g)].map((m) => signs.has(Number(/numFmtId="(\d+)"/.exec(m[0])?.[1])))
+  const bare = [...(/<cellXfs\b[\s\S]*?<\/cellXfs>/.exec(styles)?.[0] || '').matchAll(/<xf\b[^>]*>/g)].map((m) => Number(/numFmtId="(\d+)"/.exec(m[0])?.[1] || 0) === 0)
+  const line = `This one line in run_python sets it: from fc_look import tidy; tidy("${file || 'FILE.xlsx'}")`
   const used = (rows) => [...rows.values()].some((row) => [...row.values()].some((o) => forms[o.s ?? 0] && (o.f || !o.t))), any = sheets.some(({ rows }) => used(rows))
   for (const { name, rows } of sheets) {
     const top = Math.min(...rows.keys()), heads = []
@@ -174,12 +177,23 @@ function unsigned(ask, styles, sheets, file = '') {
     const list = Array.from(heads, (h) => h ?? '')
     if (used(rows)) {
       // "Difference" with the sign beside "Planned" and "Actual" without it: a script gave these another format.
-      const lost = list.map((h, c) => c).filter((c) => { const all = [...rows].filter(([r, row]) => r > top && (row.get(c + 1)?.f || (!row.get(c + 1)?.t && /^-?\d[\d.,]*$/.test(row.get(c + 1)?.v || '')))); return sort(list, c) && PURE.test(list[c]) && all.length > 1 && !all.some(([, row]) => forms[row.get(c + 1).s ?? 0]) })
-      if (lost.length) return `shows ${lost.slice(0, 4).map((c) => `column ${letter(c + 1)} (${list[c]})`).join(', ')}${sheets.length > 1 ? ` on the sheet "${name}"` : ''} without the sign of the money, although other amounts have it and the request asks for a currency format. This one line in run_python sets it: from fc_look import tidy; tidy("${file || 'FILE.xlsx'}")`
+      const lost = list.map((h, c) => c).filter((c) => { const all = [...rows].filter(([r, row]) => r > top && (row.get(c + 1)?.f || (!row.get(c + 1)?.t && /^-?\d[\d.,]*$/.test(row.get(c + 1)?.v || '')))); // The sign in one row alone: only the new row got it. In books of account the first amount and the total have it, and the others have a format as well.
+        const signed = all.filter(([, row]) => forms[row.get(c + 1).s ?? 0]).length, plainly = all.filter(([, row]) => bare[row.get(c + 1).s ?? 0] ?? true).length
+        return sort(list, c) && PURE.test(list[c]) && all.length > 1 && (!signed || (plainly > signed && signed + plainly === all.length)) })
+      if (lost.length) return `shows ${lost.slice(0, 4).map((c) => `column ${letter(c + 1)} (${list[c]})`).join(', ')}${sheets.length > 1 ? ` on the sheet "${name}"` : ''} without the sign of the money, although other amounts have it and the request asks for a currency format. ${line}`
       continue
     }
     const cols = list.map((h, c) => c).filter((c) => sort(list, c) && (!any || PURE.test(list[c])) && [...rows].some(([r, row]) => r > top && (row.get(c + 1)?.f || /^-?\d[\d.,]*$/.test(row.get(c + 1)?.v || ''))))
     if (cols.length) return `shows its amounts without a currency format, although the request asks for one. Set number_format "${coin(ask)}#,##0.00" on the cells of ${cols.slice(0, 4).map((c) => `column ${letter(c + 1)} (${list[c]})`).join(', ')}${sheets.length > 1 ? ` on the sheet "${name}"` : ''} and on the other amounts`
+  }
+  // "Total Income" in a line of "Metric | Value": there the name of the row says that it is money.
+  if (any) for (const { name, rows } of sheets) {
+    const top = Math.min(...rows.keys()), cells = []
+    for (const [c, o] of rows.get(top) || []) if (c > 1 && VALUE.test(o.v || '')) for (const [r, row] of rows) {
+      const x = row.get(c), label = row.get(1)?.v || ''
+      if (r > top && x && PURE.test(label) && !OTHER.test(label) && (x.f || (!x.t && /^-?\d[\d.,]*$/.test(x.v || ''))) && !x.t && (bare[x.s ?? 0] ?? true)) cells.push(`${letter(c)}${r} (${label.slice(0, 30)})`)
+    }
+    if (cells.length) return `shows ${cells.slice(0, 4).join(', ')}${sheets.length > 1 ? ` on the sheet "${name}"` : ''} without the sign of the money, although other amounts have it and the request asks for a currency format. ${line}`
   }
   return ''
 }

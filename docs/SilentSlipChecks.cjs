@@ -175,6 +175,16 @@ async function sloped() {
   assert.match((await make('ws.cell(row=i, column=1, value=h)')).stdout, /\['North', 4, 9\]/)
   assert.match((await make('ws.cell(row=i, column=i, value=h)', '\n# names on the diagonal of the table')).stdout, /North/)
   pass('headings that would run down a slope stop the script before it writes them')
+  // A second table over the first one.
+  const labs = (more) => runPython({ code: `import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active\nfor c, h in enumerate(["Lab", "Rooms", "Staff"], 1):\n    ws.cell(row=1, column=c, value=h)\nfor r, row in enumerate([["north", 4, 9], ["south", 6, 12], ["east", 5, 7]], 2):\n    for c, v in enumerate(row, 1):\n        ws.cell(row=r, column=c, value=v)\n${more}\nwb.save("lab-rooms.xlsx")`, cwd: work })
+  const facts = 'facts = [("Most rooms", 60, "south lab"), ("Fewest staff", 70, "east lab"), ("Labs", 30, "all")]\n'
+  const over = await labs(facts + 'for r, (a, b, c) in enumerate(facts, 1):\n    ws.cell(row=r, column=1).value = a\n    ws.cell(row=r, column=2).value = b\n    ws.cell(row=r, column=3).value = c')
+  assert.match(over.stderr, /Written over: line 10 writes into cells of the sheet "Sheet"[^]*A1 was "Lab" and is "Most rooms"[^]*ws\.max_row \+ 2/)
+  for (const more of [facts + 'for r, row in enumerate(facts, ws.max_row + 2):\n    for c, v in enumerate(row, 1):\n        ws.cell(row=r, column=c, value=v)', 'for row in ws.iter_rows():\n    for c in row:\n        c.value = c.value.title() if isinstance(c.value, str) else c.value', 'for c, h in enumerate(["Laboratory", "Number of rooms", "People"], 1):\n    ws.cell(row=1, column=c, value=h)', 'for r in range(2, 5):\n    ws.cell(row=r, column=2).value *= 10\n    ws.cell(row=r, column=3).value *= 10', 'ws.insert_rows(1, 2)\nws["A1"] = "All labs"'])
+    assert.doesNotMatch(String((await labs(more)).stderr), /Written over/)
+  // A workbook that was there is changed on purpose.
+  assert.doesNotMatch(String((await runPython({ code: 'import openpyxl\nwb = openpyxl.load_workbook("lab-rooms.xlsx"); ws = wb.active\nfor r in range(1, 5):\n    for c in range(1, 4):\n        ws.cell(row=r, column=c).value = f"x{r}{c}"\nwb.save("lab-rooms.xlsx")', cwd: work })).stderr), /Written over/)
+  pass('a second table that lies over the first one is told to the model')
 }
 async function results() {
   put('names.csv', 'name,mail\nrow 4: Ada Bo,a@x.test\nrow 5: Cy Dee,b@x.test\nrow 9: Eli Fox,c@x.test\n')

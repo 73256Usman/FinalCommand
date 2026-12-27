@@ -1,12 +1,13 @@
 """openpyxl for the scripts of a small model. Excel moves every formula along when a row or a column comes in or goes.
 openpyxl leaves them all where they were, so a title above a budget made every total wrong. And what small models write
 again and again works here: cell.font = {"bold": True}, ws["A1:F1"].fill = …, ws["B2:B4"].value, colors with a "#"."""
+import os
 import re
 
 REF = re.compile(r"(?<![\w.!$'\"\]#])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([A-Z]{1,3})(\$?)(\d+)(?::(\$?)([A-Z]{1,3})(\$?)(\d+))?(?![\w(.!])")
 ROWS = re.compile(r"(?<![\w.!$'\"\]:])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)(\d+):(\$?)(\d+)(?![\w(.!:])")
 COLS = re.compile(r"(?<![\w.!$'\"\]:#])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([A-Z]{1,3}):(\$?)([A-Z]{1,3})(?![\w(.!:])")
-_moved, _open, _saved, _lifted = [], [], [], {}
+_moved, _open, _saved, _lifted, _put, _over = [], [], [], {}, set(), []
 
 
 def number(letters):
@@ -419,6 +420,22 @@ def ready(moving=True):
             return out
         return append
 
+    # A cell that the script filled itself and fills again with something else.
+    def binding(real):
+        def bind(self, value):
+            old = self._value
+            real(self, value)
+            try:
+                if old is None:
+                    if value not in (None, "") and len(_put) < 300000:
+                        _put.add((id(self.parent), self.row, self.column))
+                elif old != value and value not in (None, "") and len(_over) < 5000 and (id(self.parent), self.row, self.column) in _put:
+                    _over.append((self.parent, self.row, self.column, old, _line()))
+            except Exception:
+                pass
+        return bind
+
+    wrap(Cell, "_bind_value", binding)
     wrap(Worksheet, "append", adding_rows)
     wrap(StyleDescriptor, "__set__", lambda real: lambda self, instance, value: real(self, instance, styled(self.collection, value)))
     wrap(RGB, "__set__", lambda real: lambda self, instance, value: real(self, instance, color(value)))
@@ -497,6 +514,43 @@ def watch(source=""):
     sys.meta_path.insert(0, Finder())
 
 
+def _line():
+    """The line of the script that is at work."""
+    import sys
+
+    own, f = os.path.abspath(sys.argv[0]) if sys.argv else "", sys._getframe(2)
+    while f and os.path.abspath(f.f_code.co_filename) != own:
+        f = f.f_back
+    return f.f_lineno if f else 0
+
+
+def covered():
+    """A summary that was written from row 1 on, over the headings and the first rows of the table that the script had put there."""
+    from openpyxl.utils import get_column_letter
+
+    flat = lambda v: re.sub(r"\W+", "", str(v)).lower()
+    out = []
+    for ws in dict.fromkeys(o[0] for o in _over):
+        if not any(ws.parent is b for b in _saved):
+            continue
+        left = {flat(c.value) for s in ws.parent.worksheets for row in s.iter_rows() for c in row if c.value is not None}
+        first = {}
+        for own, r, c, old, line in _over:
+            if own is ws and not (isinstance(old, str) and old.startswith("=")):
+                first.setdefault((r, c), (old, line))
+        # What still stands somewhere was moved, and "elm" that became "Elm" was only cleaned.
+        gone = {at: x for at, x in first.items() if flat(x[0]) and flat(x[0]) not in left}
+        top = min((r for i, r, c in _put if i == id(ws)), default=0)
+        heads = [at for at, x in gone.items() if at[0] == top and isinstance(x[0], str)]
+        if len(gone) < 4 or len(heads) < 2 or len({r for r, _ in gone}) < 2 or len({c for _, c in gone}) < 2:
+            continue
+        some = [f'{get_column_letter(c)}{r} was "{str(gone[(r, c)][0])[:30]}" and is "{str(ws.cell(r, c).value)[:30]}"' for r, c in sorted(gone)[:4]]
+        line = min(x[1] for x in gone.values() if x[1]) if any(x[1] for x in gone.values()) else 0
+        out.append(f"Written over: {'line ' + str(line) if line else 'the script'} writes into cells of the sheet \"{ws.title}\" that this script had filled before, so {len(gone)} values are gone: {', '.join(some)}. "
+                   "Two tables lie over each other there. Let the second one begin below the first (start = ws.max_row + 2, then row=start + i) or on a sheet of its own, and run the whole script again.")
+    return out[:2]
+
+
 def report():
     """What follows a new row by itself is said once, so that nobody corrects it a second time."""
     last = {}
@@ -504,7 +558,12 @@ def report():
         if cell.value == text and any(cell.parent.parent is b for b in _saved):
             last[(own, cell.coordinate)] = text
     up = [f"{name}: row {a} on, not row {b}" for name, (a, b) in list(_lifted.items())[:4]]
-    said = ["append() went on right below the last filled row, and not below cells that only have a format (" + "; ".join(up) + ")."] if up and _saved else []
+    said = []
+    try:
+        said = covered() if len(_over) > 3 else []
+    except Exception:
+        pass
+    said += ["append() went on right below the last filled row, and not below cells that only have a format (" + "; ".join(up) + ")."] if up and _saved else []
     if not last:
         return said
     shown = [f"{own}!{at} is {text}" for (own, at), text in list(last.items())[:8]]

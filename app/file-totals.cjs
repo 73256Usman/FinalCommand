@@ -146,7 +146,9 @@ function days(said, sheets, file) {
       const words = top.map((h, k) => [[...head[1]].find(([, o]) => h && bare(o.v || '') === h)?.[0], bare(cells[k])]).filter(([c, w], k) => k !== i && c && /\p{L}{2}/u.test(w)), fit = words.length ? [...rows].filter(([r, row]) => r > head[0] && words.every(([c, w]) => bare(row.get(c)?.v || '') === w)) : []
       const [r, row] = fit[0] || [], has = day(row?.get(col))
       if (fit.length !== 1 || (has && !DAY.test(has)) || has === cells[i]) continue
-      const own = cells[top.findIndex((h, k) => k !== i && /\p{L}{2}/u.test(cells[k]) && bare(cells[k]) === words.at(-1)[1])]
+      // "Salary" names the row, and "Income" stands in many of them.
+      const often = ([c, w]) => [...rows.values()].filter((x) => bare(x.get(c)?.v || '') === w).length + (/\b(?:type|kind|status|class|art)\b/i.test(head[1].get(c)?.v || '') ? 0.5 : /\b(?:category|group)\b/i.test(head[1].get(c)?.v || '') ? 0.25 : 0), name = words.reduce((a, b) => (often(b) < often(a) ? b : a))[1]
+      const own = cells[top.findIndex((h, k) => k !== i && /\p{L}{2}/u.test(cells[k]) && bare(cells[k]) === name)]
       out.push({ name: `day of ${own}`, clause: raw.trim(), words: `the row ${r} (${own}) has ${has ? `the day ${has}` : 'no day'}, and not ${cells[i]}`, said: 0, holds: 0, file: path.basename(file), path: file })
       break
     }
@@ -206,7 +208,8 @@ function written(steps, folder, kind = /\.(?:xlsx|docx)$/i) {
     try { args = JSON.parse(s.args) } catch {}
     const list = [s.name === 'write' || s.name === 'edit' ? args.file_path : '', ...[...String(s.said).matchAll(/"(?:created|converted)":\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`))]
     const changed = /"fileChanges":\s*(\[(?:"(?:[^"\\]|\\.)*",?\s*)*\])/.exec(s.said)?.[1]
-    try { for (const x of JSON.parse(changed || '[]')) if (/^(?:created|changed|updated)/i.test(x)) list.push(x.replace(/^\w+:?\s+/, '')) } catch {}
+    // "changed budget.xlsx (sheet "Costs", 4 rows)": what stands behind the name is about the file and does not belong to it.
+    try { for (const x of JSON.parse(changed || '[]')) if (/^(?:created|changed|updated)/i.test(x)) { const said = x.replace(/^\w+:?\s+/, ''), all = [...said.matchAll(/\.(?:xlsx|docx|pptx)(?= \(|$)/gi)].map((m) => said.slice(0, m.index + m[0].length)); list.push(all.find((f) => fs.existsSync(path.resolve(folder, f))) || said) } } catch {}
     for (const f of list) if (typeof f === 'string' && kind.test(f)) files.add(path.resolve(folder, f))
   }
   return [...files].filter((f) => { try { return fs.statSync(f).size < 3e6 } catch { return false } }).slice(-3)
