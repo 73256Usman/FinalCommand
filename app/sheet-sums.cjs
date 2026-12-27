@@ -1129,6 +1129,13 @@ function settle(given, want = '', ask = '') {
     return { ...s, headers, rows: list, looks: Object.keys(looks).length ? looks : undefined, marks: Object.keys(worn.marks).length ? worn.marks : undefined }
   })
   if (below.length) fixed.push(...ended(sheets, below))
+  const both = BUDGET.test(ask) && !UNTOTALLED.test(ask) ? require('./sheet-form.cjs').signed(sheets, ask) : null
+  if (both) {
+    const s = sheets[both.n], look = s.looks?.[letter(both.c + 1) + (both.end + 2)]
+    s.rows.push(...both.lines)
+    if (look) both.lines.forEach((r, i) => { s.looks[letter(both.c + 1) + (both.end + 3 + i)] = look })
+    added.push(both.lines.map((r) => r.filter(Boolean).join(' ')).join('; '))
+  }
   return { sheets, fixed, lost, added }
 }
 // ["Rent", 900], "Food", 300, "Fun", "": the cells of some rows stand there one by one. As many as there are headings are one row, when each

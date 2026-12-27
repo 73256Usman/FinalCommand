@@ -115,6 +115,46 @@ async function beside() {
   check(/without a currency format.*column B \(Budget\), column C \(Actual\)/.test(tells('bare.xlsx', pretty)), 'a file without the format is named', tells('bare.xlsx', pretty))
   check(!tells('look.xlsx', pretty) && !tells('bare.xlsx', 'make me a budget'), 'a file with the format, and a request without it, are fine', [tells('look.xlsx', pretty), tells('bare.xlsx', 'make me a budget')])
 }
+// 144 and 153: workbooks that a script wrote out of a bank export. Text in place of numbers, costs added to the income, and totals that are typed.
+async function bank() {
+  const { defects } = app('defects.cjs'), ask = 'clean this bank export into a real monthly budget spreadsheet with totals', py = (code) => { const r = spawnSync(python, ['-X', 'utf8', '-c', 'import openpyxl\nwb=openpyxl.Workbook();ws=wb.active\n' + code], { cwd: dir, encoding: 'utf8' }); if (r.status) throw new Error(r.stderr) }
+  const sees = (file, asked = ask) => defects(path.join(dir, file), { asked, fresh: true }).join('\n')
+  py(`ws.append(["Month","Credits","Debits","Balance"]);ws.append(["2026-03",6850,2055.6,8905.6]);t=wb.create_sheet("Log");t.append(["Date","Text","Amount"])
+for d,x,a in [("2026-03-01","Pay","3200.00"),("2026-03-02","Rent","-1450.00"),("2026-03-04","Shop","-142.18")]: t.append([d,x,a])
+wb.save("typed.xlsx")`)
+  const one = sees('typed.xlsx')
+  check(/holds no formula, so no total follows/.test(one) && /the numbers under "Amount" as text \(C2, C3, C4 on the sheet "Log"\)/.test(one) && /D2 is 8905\.6, but 6850 minus 2055\.6 is 4794\.4\. Take them away: =B2-C2/.test(one), '144: all three faults are named', one)
+  check(!/holds no formula/.test(sees('typed.xlsx', 'compare budget.csv with actual.csv')) && !/holds no formula/.test(sees('typed.xlsx', 'a budget spreadsheet with values only, no formulas')), '144: typed totals are fine where nobody wants a budget', [sees('typed.xlsx', 'compare budget.csv with actual.csv')])
+  py(`ws.append(["Item","Value"]);[ws.append(r) for r in [["Total Income",5000],["Total Expenses",2075],["Net","=B2+B3"]]];wb.save("below.xlsx")`)
+  check(/adds the costs to the income under "Net": B4 is 7075, but 5000 minus 2075 is 2925\. Take them away: =B2-B3/.test(sees('below.xlsx')), '153: the same below each other', sees('below.xlsx'))
+  py(`ws.append(["Item","Value"]);[ws.append(r) for r in [["Total Income",5000],["Total Expenses",-2075],["Net","=B2+B3"]]]
+t=wb.create_sheet("Log");t.append(["Room no.","Credits","Debits","Balance"]);t.append(["101",500,200,300]);t.append(["102",0,200,100]);wb.save("fine.xlsx")`)
+  check(!sees('fine.xlsx'), 'costs with a minus are added, and room numbers may be text', sees('fine.xlsx'))
+  // One total over signed amounts, in the call of the tool.
+  const list = [sheet('April', ['Date', 'Description', 'Amount'], [['2026-04-01', 'Paycheck', 4200], ['2026-04-02', 'Rent', -1650], ['2026-04-15', 'Freelance', 800], ['Total', '', '=SUM(C2:C4)']])], ends = (l, a) => rows(l, 0, a).slice(4)
+  is('153: what came in and what went out', ends(list, ask), ['Total Income||=SUMIF(C2:C4,">0")', 'Total Expenses||=SUMIF(C2:C4,"<0")'])
+  fine('153: these lines', list, ask)
+  is('no budget, no such lines', ends(list, 'put my transactions into a sheet'), [])
+  is('only costs, no such lines', ends([sheet('April', ['Date', 'Description', 'Amount'], [['2026-04-02', 'Rent', 1650], ['2026-04-03', 'Food', 80], ['Total', '', '=SUM(C2:C3)']])], ask), [])
+}
+// 134: the report about the temporary file of openpyxl stood below the real error, and the model took the workbook for locked.
+async function hidden() {
+  const { quieted } = app('exit-noise.cjs'), { runPython } = app('local-tools.cjs'), left = () => fs.readdirSync(os.tmpdir()).filter((f) => /^openpyxl\.\w+$/.test(f)), before = left()
+  const out = await runPython({ code: 'import openpyxl\nwb=openpyxl.Workbook();ws=wb.active\nws.append(["a",1])\nws._cells[(2,1)]="no cell"\nwb.save("t.xlsx")\n', cwd: dir })
+  check(/AttributeError: 'str' object has no attribute '_comment'/.test(out.stderr) && !/PermissionError|atexit/.test(out.stderr), '134: only the real error is shown', out)
+  is('134: and the temporary file is gone', left().filter((f) => !before.includes(f)), [])
+  const other = 'Traceback (most recent call last):\n  File "a.py", line 1\nPermissionError: [WinError 32] \'C:\\\\x\\\\budget.xlsx\'\n', own = 'Exception ignored in atexit callback <function bye at 0x1>:\nTraceback (most recent call last):\n  File "a.py", line 3, in bye\nValueError: own fault\n'
+  is('134: a workbook that is really open, and a fault of the script itself, stay', [quieted(other), quieted(own)], [other, own])
+}
+// 165 and 171: the answer gave other totals than the file that was made for it.
+async function apart() {
+  const { resume } = app('final-check.cjs'), { docAnalytics } = app('pro-workbench.cjs'), ask = 'create q3.xlsx with my budget: salary 5400, consulting 950, rent 1950, groceries 770, and total income, total expenses and net'
+  const made = await docAnalytics({ action: 'build_spreadsheet', outputPath: 'q3.xlsx', sheets: [sheet('Q3', ['Item', 'Amount'], [['Salary', 5400], ['Consulting', 950], ['Total Income', '=SUM(B2:B3)'], ['Rent', 1950], ['Groceries', 770], ['Total Expenses', '=SUM(B5:B6)'], ['Net', '=B4-B7']])] }, dir, undefined, { ask })
+  const messages = [{ role: 'user', content: ask }, { role: 'assistant', content: '', tool_calls: [{ id: 'a', function: { name: 'doc_analytics', arguments: '{"action":"build_spreadsheet"}' } }] }, { role: 'tool', tool_call_id: 'a', content: JSON.stringify(made) }]
+  const told = async (said) => { let seen = ''; await resume({ json: async (_u, b) => { const m = /does not fit the file: ([^<]*?)\. Work out/.exec(JSON.stringify(b.messages)); if (m) seen = m[1]; return {} } }, { messages, tools: [{ function: { name: 'doc_analytics' } }] }, { messages }, { folder: dir, turn: {}, said, room: 9000 }); return seen }
+  check(/Total Expenses: you were going to say 2,555, and q3\.xlsx has 2,720; Net: you were going to say 3,795, and q3\.xlsx has 3,630/.test(await told('**Total Income:** $6,350\n**Total Expenses:** $2,555\n**Net:** $3,795')), '165: other totals than in the file', await told('**Total Income:** $6,350\n**Total Expenses:** $2,555\n**Net:** $3,795'))
+  for (const said of ['**Total Income:** $6,350\n**Total Expenses:** $2,720\n**Net:** $3,630', 'I made q3.xlsx with your budget.', 'Total expenses were $2,555 before the change.', 'Net: about $3,600', 'Total Expenses: -$2,720.00']) check(!(await told(said)), '165: this answer fits: ' + said.slice(0, 50), await told(said))
+}
 // The same broken call again and again: in the end there is a file, it has no broken formula, and the model hears which cells are empty.
 async function stubborn() {
   const access = app('file-access.cjs'), wish = app('wish.cjs'), { docAnalytics } = app('pro-workbench.cjs'), ask = 'make a budget with rent 900 and food 300 in excel'
@@ -134,7 +174,7 @@ async function stubborn() {
   is('134: nothing but the broken formula', [bare(), bare(), bare()].map((r) => r.kind), ['deny', 'deny', 'allow'])
 }
 async function main() {
-  wishes(); empties(); parts(); summaries(); await beside(); await stubborn()
+  wishes(); empties(); parts(); summaries(); await beside(); await bank(); await hidden(); await apart(); await stubborn()
   fs.rmSync(temp, { recursive: true, force: true })
   assert.deepEqual(failed, [])
   console.log(`BudgetChecks: ${count} checks passed`)

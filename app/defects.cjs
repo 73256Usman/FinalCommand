@@ -59,7 +59,14 @@ function book(file) {
 // A request that wants totals, and a workbook that adds up nothing.
 const TOTALS = /\b(?:(?:sub|grand )?totals?|sums?|add(?:s|ed)? (?:it|them|everything|all)?\s*up)\b/i, ADDED = /\b(?:(?:sub)?totals?|sums?|overall|altogether|combined|all together|balance)\b/i
 const FORMULAS = /\b(?:live|real|working|with|using)\b[^.;\n]{0,40}\bformulas\b/i
+// A budget or a tracker is worked with: its totals have to follow when an amount changes. "from budget.csv" names a file and wants no budget.
+const LIVING = /\b(?:budget(?:ing)?|tracker|calculator|planner)\b(?!\.\w)[^.!?\n]{0,25}\b(?:spread ?sheets?|spreedsheets?|sheets?|excel|workbook|xlsx|template)\b|\b(?:spread ?sheet|excel(?: sheet| file)?|workbook)\b (?:for|with|as|of)[^.!?\n]{0,25}\b(?:budget|tracker|calculator|planner)\b(?!\.\w)/i
 function unsummed(file, about, made) {
+  if (made?.fresh && LIVING.test(made.asked || '') && !/\b(?:no|without|not) (?:\w+ ){0,2}formulas?\b|\bvalues only\b/i.test(made.asked) && book(file)?.formulas === 0) {
+    const { letter } = require('./sheet-sums.cjs'), all = grids(file), sums = all.flatMap(({ name, rows }) => { const top = Math.min(...rows.keys()); return [...rows].filter(([r, row]) => r > top && [...row.values()].some((o) => /^-?\d+(?:\.\d+)?$/.test(o.v))).map(([r, row]) => ({ name, r, row })) })
+    const typed = sums.find(({ row }) => /\b(?:total|sum|balance|net|remaining)\b/i.test([...row.values()][0]?.v || '')) || sums[0]
+    if (sums.length >= 2) return `holds no formula, so no total follows when somebody changes an amount${typed ? ` (${all.length > 1 ? `${typed.name}!` : ''}${letter([...typed.row].find(([, o]) => /^-?\d+(?:\.\d+)?$/.test(o.v))[0])}${typed.r} is a typed number)` : ''}. The amounts stay as numbers, and every total becomes a formula over them, such as =SUM(C2:C13), =SUMIF(C2:C13,">0") or, from another sheet, =SUM('Transactions'!C2:C13)`
+  }
   // A new file that the request did not name: every sheet with columns of numbers and no total at all.
   if (!about && made?.fresh) {
     const { lacking, letter, totalled } = require('./sheet-sums.cjs'), all = grids(file)
@@ -99,7 +106,7 @@ function grids(file) {
       for (const c of r[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const at = [...(/\br="([A-Z]+)/.exec(c[1])?.[1] || '')].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0), raw = /<v>([\s\S]*?)<\/v>/.exec(c[2] || '')?.[1]
         const v = String((/\bt="s"/.test(c[1]) ? shared[raw] : /\bt="inlineStr"/.test(c[1]) ? plain(c[2] || '') : raw && plain(raw)) ?? '').trim(), f = /<f[\s>/]/.test(c[2] || '')
-        if (at && (v || f)) row.set(at, { v, f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '', ...(/<f\b[^>]*\bt="array"/.test(c[2] || '') && { a: true }) })
+        if (at && (v || f)) row.set(at, { v, f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '', ...(/<f\b[^>]*\bt="array"/.test(c[2] || '') && { a: true }), ...(!f && /\bt="(?:s|inlineStr)"/.test(c[1]) && { t: true }) })
       }
       if (row.size) rows.set(Number(/\br="(\d+)"/.exec(r[1])?.[1]), row)
     }
@@ -130,6 +137,9 @@ function miscounted(file, folder) {
     const words = [...rows].flatMap(([r, row]) => [...row].filter(([, c]) => !c.f && r !== top?.[0] && /^\s*-?(?:[$€£¥]|USD|EUR|GBP)\s?-?\d[\d,.]*\s*$|^\s*-?\d[\d,.]*\s?(?:[$€£]|USD|EUR|GBP)\s*$/.test(c.v)).map(([c]) => letter(c) + r))
     if (words.length >= 2 && /\.xlsx$/i.test(file)) out.push(`has amounts of money as text in ${few(words, 5)}${where}, so nothing can be added up with them. Write plain numbers there and set the money look with number_format`)
     if (!top) continue
+    // 3200.00 as text under "Amount": a script that copies a .csv writes every number that way, and each sum over them is 0.
+    const typed = words.length ? [] : require('./sheet-extras.cjs').texts(rows, top[0])
+    if (typed.length >= 2) out.push(`has the numbers under "${top[1].get(typed[0][1])?.v}" as text (${few(typed.map(([r, c]) => letter(c) + r), 5)}${where}), so every sum over them is 0. Write them with float(...) or as plain numbers`)
     const named = [...top[1].keys()], end = Math.max(...named)
     for (const [at, row] of rows) for (const [col, cell] of row)
       if (at > top[0] && col > end && !Number.isNaN(num(cell)) && [...rows.values()].filter((r) => r.has(col)).length <= 2) out.push(`has ${cell.v} in ${letter(col)}${at}${where}, beside the table in a column without a name. Put it into the cell where it belongs and empty this one`)
@@ -448,6 +458,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     }
     if (fresh && folder && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = unpriced(file, folder); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) out.push(...missummed(file, asked))
+    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) for (const { name, rows } of grids(file).slice(0, 8)) { const s = require('./sheet-form.cjs').misbalanced(rows); if (s) { out.push(s + (name ? ` (sheet "${name}")` : '')); break } }
     if (ext === 'xlsx' && info.size < 3e6 && fresh) { const s = require('./sheet-extras.cjs').unsigned(asked, unzip(file)?.read('xl/styles.xml') || '', grids(file)); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const s = require('./as-asked.cjs').astray(grids(file)); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))

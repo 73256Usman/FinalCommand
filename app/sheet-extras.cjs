@@ -154,4 +154,15 @@ function unsigned(ask, styles, sheets) {
 // A chart, a frozen row or a filter that a call asks for and that this tool does not make: said, so that no answer claims it is there.
 const KNOWN = /^(?:name|title|headers?|rows|data|looks|marks|sheets|formulas?|cells|styles?|type|id|(?:number_?|column_?)?formats?|cols?|columns?|(?:col(?:umn)?_?)?widths?|total_?row)$/i
 const unknown = (sheets) => [...new Set((Array.isArray(sheets) ? sheets : []).filter(plain).flatMap((s) => Object.entries(s).filter(([k, v]) => !KNOWN.test(k) && !empty(v) && v !== false && !(typeof v === 'object' && !Object.keys(v).length)).map(([k]) => k)))].slice(0, 6)
-module.exports = { formulas, styles, rows, inside, money, unsigned, unknown }
+// The cells below the headings that hold plain numbers as text under a heading for amounts: [[row, column]].
+function texts(rows, top) {
+  const heads = []
+  for (const [c, o] of rows.get(top) || []) heads[c - 1] = o.v
+  const list = Array.from(heads, (h) => h ?? '')
+  return list.flatMap((h, c) => {
+    if (!sort(list, c)) return []
+    const all = [...rows].filter(([r, row]) => r > top && row.get(c + 1)?.v), as = all.filter(([, row]) => row.get(c + 1).t && /^-?\d[\d,]*(?:\.\d+)?$/.test(row.get(c + 1).v))
+    return as.length * 2 > all.length ? as.map(([r]) => [r, c + 1]) : []
+  })
+}
+module.exports = { formulas, styles, rows, inside, money, unsigned, unknown, texts }

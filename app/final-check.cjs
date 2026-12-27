@@ -505,6 +505,19 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
       if (fits(reply, ask, folder)) return reply
     }
   }
+  // "Total income: $6,350", and the workbook that was just made says $5,900 on the line of that name. One of the two is wrong.
+  if (said && body.tools?.length && !turn.toldTotals) {
+    const apart = require('./file-totals.cjs'), list = await apart.find(said, require('./claims.cjs').steps(body.messages)?.list || [], folder, signal).catch(() => [])
+    if (list.length) {
+      turn.toldTotals = true
+      const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 2048, 2048), messages: [...sent.messages, { role: 'user', content: `<system-reminder>Your answer was not shown, because it does not fit the file: ${apart.told(list)}. Work out from the request which of the two is right. If the file is wrong, correct it now. If the file is right, read it once more, and then answer with its numbers.</system-reminder>` }] }
+      delete request.stream_options
+      if ((measure ? capacity - (await measure(request.messages)) - 128 : room) >= 700) {
+        const reply = await engine.json('/v1/chat/completions', request, signal)
+        if (fits(reply, ask, folder, false)) return reply
+      }
+    }
+  }
   // "Stop these emails", and the page was only opened: whatever the answer says, nothing has changed yet.
   const only = uses0(body.messages.slice(start))
   if (only && ORDER.test(ask) && !NOUN.test(ask) && !READS.test(ask.replace(/https?:\S+/g, ' ')) && !HOLD.test(ask) && !turn.toldIdle && !/\?\s*$|\b(?:can(?:no|['’]?)t|could not|couldn['’]?t|unable|sign in|log in|password|not possible|no such|does not exist|there is no|already)\b/i.test(String(said || '').trim())) {

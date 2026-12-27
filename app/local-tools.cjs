@@ -375,7 +375,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
         const timedOut = stopped === 'time'
         const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0
         const out = boundStream('run_python_stdout', String(stdout || ''))
-        const errOut = boundStream('run_python_stderr', String(stderr || ''), 6000)
+        const errOut = boundStream('run_python_stderr', require('./exit-noise.cjs').quieted(stderr), 6000)
         // The facts about files, whatever the script itself printed.
         const run = noted(report + '.noted')
         let rows

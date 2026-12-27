@@ -95,6 +95,39 @@ function widened({ headers, list }) {
   if (full.filter((r) => !none(r[n])).length < 2 || full.filter((r) => !none(r[n - 1])).length < 2) return null
   return [...headers.slice(0, -1), /betrag|kosten|ausgaben|preis|summe/i.test(headers[n - 1]) ? 'Posten' : headers.some((h) => /^item$/i.test(h)) ? 'Description' : 'Item', headers[n - 1]]
 }
+// "Credits 6850, Debits 2055.60, Balance 8905.60": the costs stand there without a minus and were added. Beside each other or below each other.
+const PLUS = /^\P{L}*(?:(?:total|monthly|all) )?(?:credits?|deposits?|money in|income|revenues?|earnings|einnahmen)\P{L}*$/iu, MINUS = /^\P{L}*(?:(?:total|monthly|all) )?(?:debits?|withdrawals?|money out|expenses?|costs?|spending|ausgaben|kosten)\P{L}*$/iu
+const REST = /^\P{L}*(?:(?:net|total|remaining|final|monthly|current) )?(?:balance|net|remaining|left(?: ?over)?|difference|surplus|savings|profit|saldo|differenz|result|(?:net )?(?:income|total|savings|cash ?flow|profit))\P{L}*$/iu
+function misbalanced(rows) {
+  const { letter } = S(), value = (o) => (o && /^-?\d+(?:\.\d+)?$/.test(o.v || '') ? Number(o.v) : NaN), top = Math.min(...rows.keys()), heads = [...(rows.get(top) || [])].map(([c, o]) => [c, o.v || ''])
+  const tell = (name, at, p, m, x) => `adds the costs to the income under "${name.trim()}": ${at} is ${Math.round((p + m) * 100) / 100}, but ${p} minus ${m} is ${Math.round((p - m) * 100) / 100}. Take them away: =${x}`
+  const wrong = (p, m, o, a, b) => p > 0 && m > 0 && (o?.f && !o.v ? new RegExp(`^(?:SUM\\()?\\$?${a}[+,:]\\$?${b}\\)?$`, 'i').test(o.x || '') : Math.abs(value(o) - p - m) < 0.01)
+  const one = (re) => { const l = heads.filter(([, h]) => re.test(h)); return l.length === 1 ? l[0] : null }, [plus, minus] = [one(PLUS), one(MINUS)], rest = heads.filter(([c, h]) => REST.test(h) && c !== plus?.[0] && c !== minus?.[0])
+  if (plus && minus && rest.length === 1) for (const [r, row] of rows) {
+    const p = value(row.get(plus[0])), m = value(row.get(minus[0])), [a, b] = [letter(plus[0]) + r, letter(minus[0]) + r]
+    if (r > top && wrong(p, m, row.get(rest[0][0]), a, b)) return tell(rest[0][1], letter(rest[0][0]) + r, p, m, `${a}-${b}`)
+  }
+  const lines = [...rows].map(([r, row]) => [r, [...row.values()].find((o) => !o.f && /\p{L}/u.test(o.v))?.v || '']), only = (re, before = Infinity) => { const l = lines.filter(([r, n]) => re.test(n) && r < before), t = l.filter(([, n]) => /total/i.test(n)); return (t.length ? t : l).length === 1 ? (t.length ? t : l)[0] : null }
+  for (const [r, n] of lines) if (REST.test(n) && !PLUS.test(n)) {
+    const [p, m] = [only(PLUS, r), only(MINUS, r)]
+    if (p && m) for (const [c, o] of rows.get(r)) { const [a, b] = [p, m].map(([i]) => value(rows.get(i).get(c))), [x, y] = [p, m].map(([i]) => letter(c) + i); if (wrong(a, b, o, x, y)) return tell(n, letter(c) + r, a, b, `${x}-${y}`) }
+  }
+  return ''
+}
+// Dates, descriptions and amounts with their signs, and one total below them: a budget also says what came in and what went out.
+function signed(sheets, ask) {
+  const { AMOUNTS, UNIT } = S().words, { letter } = S(), { sided } = S().words
+  if (sheets.some((s) => !s || !Array.isArray(s.rows) || s.rows.some((r) => !Array.isArray(r) || r.some((v) => /^=.*SUMIF/i.test(v)) || sided(String(r[0] ?? ''))) || (s.headers || []).some((h) => sided(String(h ?? ''))))) return null
+  for (const [n, { headers = [], rows }] of sheets.entries()) {
+    const cols = headers.flatMap((h, c) => (c && AMOUNTS.test(h) && !UNIT.test(h) ? [c] : [])), c = cols[0], end = rows.length - 1, m = cols.length === 1 && /^=SUM\(([A-Z]+)(\d+):\1(\d+)\)$/i.exec(rows[end]?.[c] || '')
+    if (!m || m[1].toUpperCase() !== letter(c + 1) || +m[2] !== 2 || +m[3] !== end + 1 || !/^\W*(?:grand |overall )?totals?\W*$/i.test(rows[end][0] ?? '')) continue
+    const data = rows.slice(0, end).map((r) => r[c]), nums = data.filter((v) => typeof v === 'number' || /^-?\d+(?:\.\d+)?$/.test(v)).map(Number)
+    if (nums.length !== data.length || !nums.some((v) => v > 0) || !nums.some((v) => v < 0)) continue
+    const line = (word, sign) => { const r = headers.map(() => ''); r[0] = word; r[c] = `=SUMIF(${letter(c + 1)}2:${letter(c + 1)}${end + 1},"${sign}0")`; return r }
+    return { n, c, end, lines: [line('Total Income', '>'), line('Total Expenses', '<')] }
+  }
+  return null
+}
 // "Profit margin" that divides the costs by the revenue, while the profit stands in the row above: [{ r, c, x }].
 function margins(rows) {
   const { open, column, letter } = S(), { sided, NET } = S().words, at = open(rows), out = []
@@ -177,4 +210,4 @@ function rescue(given, want, ask) {
 const passed = new Set()
 const pass = (file) => { if (passed.size > 200) passed.clear(); passed.add(String(file).toLowerCase()) }, passes = (file) => passed.delete(String(file).toLowerCase())
 const told = (gone) => `These cells had a formula that no program can work out, so they are empty in the file: ${gone.slice(0, 10).map((g) => `${g.place}${g.name ? ` for "${g.name.slice(0, 40)}"` : ''} (it was =${g.x.slice(0, 60)})`).join('; ')}${gone.length > 10 ? ` and ${gone.length - 10} more` : ''}. Put the right formula in with edit if the request needs one there. If they stay empty, say so in the answer.`
-module.exports = { block, due, headed, freed, widened, margins, parted, balance, rescue, pass, passes, told }
+module.exports = { misbalanced, signed, block, due, headed, freed, widened, margins, parted, balance, rescue, pass, passes, told }
