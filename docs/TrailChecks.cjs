@@ -157,5 +157,19 @@ async function judging(project, at) {
   pass(require('../app/places.cjs').typed(sent[0].content) === wide, 'what the app found is no part of the request')
   pass(/asks for result\.json, but that file does not exist/.test(require('../app/final-check.cjs').peek([...sent, { role: 'assistant', content: 'It was fraud.' }], folder, turn)), 'a missing result file is noticed, however long the findings are')
   pass(trail.applies(ask, folder) && !trail.applies('Write a poem.', folder), 'records in folders are noticed')
+
+  // 164: an office of four computers. The alert was named inside a sentence and the logs without their folder, and no name counted as one because so few write there.
+  const few = (i) => ['kbauer,DESK-1,10.4.0.5', 'tlee,DESK-2,10.4.0.6', 'nsato,DESK-3,10.4.0.7'][i % 3].split(',')
+  const line = (i) => { const [user, host, address] = i === 88 ? ['m.rossi', 'LAPTOP-9', '10.4.0.77'] : few(i); return { time: at(i), user, host, address, did: i === 88 ? 'login_failed' : 'login' } }
+  const act = (i) => { const [user, host] = i === 90 ? ['m.rossi', 'LAPTOP-9'] : few(i); return { time: at(i), user, host, did: i === 90 ? 'delete' : 'open', file: i === 90 ? 'payroll.xlsx' : 'notes.txt' } }
+  const each = (f, n = 170) => Array.from({ length: n }, (_, i) => JSON.stringify(f(i))).join('\n')
+  const office = project('office', { 'My Cases/may 4/ticket 88.json': JSON.stringify({ id: 88, opened: at(89), machine: 'LAPTOP-9', text: 'virus warning' }), 'My Cases/may 4/logins.jsonl': each(line), 'My Cases/may 4/files.ndjson': each(act) })
+  for (const q of ['Please find out what happened in My Cases/may 4/ticket 88.json across logins.jsonl and files.ndjson', 'Look into the alert in My Cases/may 4/ticket 88.json.', 'What happened on LAPTOP-9? See files.ndjson and My Cases/may 4/logins.jsonl']) {
+    const r = trail.report(trail.follow({ ask: q, folder: office }))
+    pass(/logins\.jsonl line 89:.*user=m\.rossi/.test(r) && /files\.ndjson line 91:.*did=delete/.test(r) && !/Named nowhere.*login_failed/.test(r), 'a small office is followed: ' + q.slice(0, 40))
+  }
+  const pasted = Array.from({ length: 6000 }, (_, i) => `Investigate file${i}.json and other${i}.csv here`).join('\n'), began = Date.now()
+  trail.follow({ ask: pasted, folder: office })
+  pass(Date.now() - began < 3000, 'a long text that names thousands of files is no work: ' + (Date.now() - began) + ' ms')
 }
 main().then(() => console.log('Trail checks passed.')).catch((e) => { console.error(e); process.exit(1) })

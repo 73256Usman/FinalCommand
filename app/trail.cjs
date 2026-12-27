@@ -9,7 +9,7 @@ const records = require('./records.cjs')
 const HOUR = 3600
 const ROOM = 11000
 const INTENT = /\b(?:investigat\w*|look(?:ing)? (?:in|at)?to|look at (?:this|the) (?:alert|incident|case)|what (?:has )?happened|find out|trac(?:e|ing)|track down|incidents?|alerts?|attack\w*|suspicious|breach\w*|fraud\w*|compromis\w*|hacked|root cause|why (?:did|was|is|were|does)|who (?:did|was|changed|deleted|sent|made)|false (?:alarm|positive)s?|timeline|unusual|anomal\w*)\b/i
-const NAMED = /(?<![\w\\/:.])((?:[\w .-]+[\\/])*[\w-]+\.(?:json|csv|tsv|txt|md|log|eml|xml|ya?ml))\b/gi
+const NAMED = /(?<![\w\\/:.])((?:[\w .-]+[\\/])*[\w .-]*?[\w-]\.(?:jsonl?|ndjson|csv|tsv|txt|md|log|eml|xml|ya?ml))\b/gi
 const MARK = '\n\n<system-reminder>Trail through the records. '
 const lower = (s) => String(s).toLowerCase()
 const say = (t) => new Date(t * 1000).toISOString().slice(0, 19).replace('T', ' ')
@@ -22,6 +22,24 @@ const small = (file) => {
     const text = fs.readFileSync(file, 'utf8')
     return text.includes('\0') ? undefined : text.replace(/^\uFEFF/, '')
   } catch {}
+}
+// The files that the request names, and the request without them. A name may hold spaces, so "look into the alert in case/alert.json"
+// is tried from its longest form to its shortest. "auth.log" named next to it may lie in the same folder.
+function called(ask, folder) {
+  const found = new Map(), dirs = [path.resolve(folder)], open = [], known = new Map()
+  // A pasted text can name thousands of files. The disk is asked once for each name and not without end.
+  const file = (f) => { if (!known.has(f) && known.size < 3000) known.set(f, !!fs.statSync(f, { throwIfNoEntry: false })?.isFile()); return known.get(f) }
+  const at = (words) => { for (let i = 0; i < words.length; i++) for (const d of dirs) { const n = words.slice(i).join(' '), f = path.resolve(d, n); if (n && file(f)) return [i, n, f] } }
+  const take = ([, n, f]) => { found.set(f, path.dirname(f) === dirs[0] ? n : path.relative(dirs[0], f).replaceAll('\\', '/')); if (!dirs.includes(path.dirname(f))) dirs.push(path.dirname(f)) }
+  // What stands before a found name is looked at again: "a.json and case/b.json" are two.
+  const cut = (text) => text.replace(NAMED, (m, name) => {
+    const all = name.split(' '), words = all.slice(-12), hit = at(words)
+    if (hit) take(hit)
+    else open.push(words)
+    return cut(all.slice(0, all.length - words.length + (hit ? hit[0] : words.length - 1)).join(' ')) + ' '
+  }), rest = cut(ask)
+  for (const words of open) { const hit = at(words); if (hit) take(hit) }
+  return { found: [...found].map(([f, n]) => [n, f]), rest }
 }
 // The file that the question starts from is one thing (an alert, a case, an order), not a list of them.
 function origin(name, text) {
@@ -41,7 +59,11 @@ function unpack(v) {
 }
 
 // A value that stands for one thing: a person, a computer, an address. "connected" or "Canada" is none.
-const stands = (col, v, most = 0.3) => col.kind === 'name' && col.spread >= Math.min(8, col.full / 6) && (col.all.get(v) || 0) <= Math.max(3, col.full * most) && col.sentences < 0.5
+const many = (col) => col.spread >= Math.min(8, col.full / 6)
+// Where only five computers write the log, a name is told by its form (WS-FIN-14, j.lee, 10.0.0.5) and by being rare.
+// "login_failed", "read-only" and "cmd.exe" are written with parts as well and name nobody.
+const formed = (v) => v.length > 3 && !/[\s\\/_]/.test(v) && !/\.(?:exe|dll|ps1|bat|cmd|sh|py|js|msi|docx?m?|xlsx?m?|pdf|zip)\W*$/i.test(v) && (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(v) || /^(?=.*\p{L}).+@./u.test(v) || /^\p{L}+\d*\.\p{L}[\p{L}\d-]*(?:\.[\p{L}\d-]+)*$/u.test(v) || /^(?=.*\p{L})(?=.*\d)[\p{L}\d]+(?:[-.][\p{L}\d]+)+$/u.test(v))
+const stands = (col, v, most = 0.3) => col.kind === 'name' && (many(col) ? (col.all.get(v) || 0) <= Math.max(3, col.full * most) : formed(v) && col.spread > 1 && (col.all.get(v) || 0) <= Math.max(3, col.full * Math.min(most, 0.5))) && col.sentences < 0.5
 function lookup(sets, values) {
   const ids = new Map(), wanted = new Set(values.map(lower).filter((v) => v.length > 2))
   for (const s of sets) for (const c of Object.values(s.cols)) {
@@ -53,7 +75,7 @@ function lookup(sets, values) {
 // A burst of lines makes its own names common. Outside of the burst they are as rare as before.
 const leads = (g, k, v) => {
   const c = g.set.cols[k], own = g.rows.length, left = c.full - own
-  return c.kind === 'name' && c.spread >= Math.min(8, c.full / 6) && c.sentences < 0.5 && c.all.get(v) - own <= Math.max(3, left * 0.3)
+  return c.kind === 'name' && (many(c) || formed(v)) && c.sentences < 0.5 && c.all.get(v) - own <= Math.max(3, left * (many(c) ? 0.3 : 0.1))
 }
 // A sentence in a field that otherwise holds none. In a column of messages a sentence is normal.
 const { STRAY } = records
@@ -143,8 +165,9 @@ function show(g, ids = new Map()) {
 
 function follow({ ask, folder }) {
   if (!folder || !ask || !INTENT.test(ask)) return
-  const named = [...new Set([...ask.matchAll(NAMED)].map((m) => m[1].trim()))].map((n) => [n, path.resolve(folder, n)]).filter(([, f]) => small(f) !== undefined)
-  const from = named.filter(([n, f]) => origin(n, small(f))), notes = new Map(named.filter((x) => !from.includes(x)).map(([n, f]) => [f, n]))
+  const { found, rest } = called(ask, folder), named = found.filter(([, f]) => small(f) !== undefined)
+  // A log stays a log when somebody names it, however short it is.
+  const from = named.filter(([n, f]) => origin(n, small(f))), notes = new Map(named.filter((x) => !from.includes(x) && !/\.(?:jsonl|ndjson|log)$/i.test(x[0])).map(([n, f]) => [f, n]))
   const files = records.find(folder).filter((f) => !from.some((x) => x[1] === f))
   // Short lists and notes next to the records are read as notes, also when nobody named them.
   for (const f of files) if (!notes.has(f) && path.dirname(f) === path.resolve(folder) && small(f) !== undefined && small(f).split('\n').length < 200 && /\.(?:csv|txt)$/i.test(f)) notes.set(f, path.basename(f))
@@ -156,7 +179,7 @@ function follow({ ask, folder }) {
     for (const s of sets) notes.delete(s.file)
   }
   if (!sets.length) return
-  const start = [ask.replace(NAMED, ' '), ...from.map(([, f]) => small(f))]
+  const start = [rest, ...from.map(([, f]) => small(f))]
   const given = start.flatMap((text) => { try { return Object.values(flatten(JSON.parse(text))) } catch { return [] } })
   const stamps = [...given, ...start.flatMap((s) => s.match(/\d{4}[-/]\d\d[-/]\d\d[T ]\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?(?:Z|[+-]\d\d:?\d\d)?/g) || [])]
   const t0 = stamps.map(records.time).find((t) => t !== undefined)
