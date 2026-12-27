@@ -1251,7 +1251,7 @@ class Bridge {
       if (body.stream) body.stream_options = { include_usage: true }
       // What the model reads. Retries use the same view, so they also reuse the prompt cache.
       const feedback = require('./file-feedback.cjs')
-      if (mode === 'work' && !lookup && !compress) await require('./sheet-results.cjs').settle(body.messages, activeFolder).catch(() => {})
+      if (mode === 'work' && !lookup && !compress) await require('./sheet-results.cjs').settle(body.messages, activeFolder, undefined, liveTurn).catch(() => {})
       noted()
       const sent = mode === 'work' ? { ...body, messages: require('./script-change.cjs').view(require('./plain-results.cjs').view(projects.steady(projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)), liveTurn), activeFolder), this.small) } : body
       if (mode === 'work' && !lookup && !compress) sent.messages = require('./ask-order.cjs').order(sent.messages)

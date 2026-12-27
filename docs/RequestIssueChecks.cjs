@@ -684,9 +684,73 @@ async function writtenOver() {
   check(got === good && /Do not write a script now\. Use doc_analytics build_spreadsheet/.test(JSON.stringify(sent[2]?.messages.slice(-3) || '')), '153: the same script a third time gives way to another tool', [sent.length, text(sent.at(-1)?.messages?.at(-1) || {})])
 }
 
+// Rows of formulas that mix a month with a year, the rent with the price, and a script that looks for its files beside itself.
+async function units() {
+  const dir = path.join(temp, 'units'); fs.mkdirSync(dir)
+  const at = (f) => path.join(dir, f), { defects, grids } = app('defects.cjs'), { correct } = app('sheet-results.cjs')
+  const book = (f, rows) => spawnSync(python, ['-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();s=w.active\nfor r in json.loads(sys.argv[2]): s.append(r)\nw.save(sys.argv[1])', at(f), JSON.stringify(rows)])
+  const formulas = (f) => [...grids(at(f))[0].rows].map(([, row]) => [...row.values()].filter((o) => o.f).map((o) => o.x).join(' ')).filter(Boolean).join(' | ')
+  const look = (f) => defects(at(f), { asked: 'compare them in a sheet', part: 'compare them in a sheet', about: '', twin: '', fresh: true, folder: dir }).join('; ')
+  const heads = ['Property', 'Price USD', 'Monthly Rent', 'Monthly Expenses', 'Annual Gross Income', 'Annual Net Income', 'Cap Rate %'], homes = [['Cedar', 420000, 3600, 1150], ['Elm', 380000, 3400, 1100], ['Pine', 510000, 4100, 1450]]
+  const sheet = (f, cells) => book(f, [heads, ...homes.map((h, i) => [...h, ...cells.map((x) => x.replaceAll('#', i + 2))])]), right = [2, 3, 4].map((r) => `C${r}*12 E${r}-D${r}*12 F${r}/B${r}*100`).join(' | ')
+  for (const [name, cells, said] of [
+    ['price', ['=B#*12', '=E#-D#*12', '=F#/B#*100'], /multiplies "Price USD" by 12, and the amount for a month is "Monthly Rent"/],
+    ['round', ['=C#*12', '=D#*12-E#', '=F#/B#*100'], /takes "Annual Gross Income" away from "Monthly Expenses", the wrong way round/],
+    ['mixed', ['=C#*12', '=E#-D#', '=F#/B#*100'], /mixes "Monthly Expenses", an amount for a month, with "Annual Gross Income", one for a year/],
+    ['under', ['=C#*12', '=E#-D#*12', '=F#/C#*100'], /divides by "Monthly Rent" and not by "Price USD"/],
+    ['all', ['=B#*12', '=D#-E#', '=F#/C#*100'], /by 12/],
+    ['same', ['=C2*12', '=E2-D2*12', '=F2/B2*100'], /calculates with another row/],
+  ]) {
+    sheet(name + '.xlsx', cells)
+    check(said.test(look(name + '.xlsx')), '153: seen in a sheet, ' + name, look(name + '.xlsx'))
+    const done = correct(at(name + '.xlsx'))
+    check(done.length && formulas(name + '.xlsx') === right, '153: and put right, ' + name, [formulas(name + '.xlsx'), done])
+  }
+  // The same sheet lying on its side.
+  book('tall.xlsx', [['Metric', 'Cedar', 'Elm'], ['Purchase Price', 420000, 380000], ['Monthly Rent', 3600, 3400], ['Monthly Expenses', 1150, 1100], ['Annual Net Income', '=B3-B4', '=C3-C4'], ['Cap Rate', '=B5/B2', '=C5/C2']])
+  correct(at('tall.xlsx'))
+  check(formulas('tall.xlsx') === '(B3-B4)*12 (C3-C4)*12 | B5/B2 C5/C2', '153: also with one home in each column', formulas('tall.xlsx'))
+  const fine = {
+    good: [heads, ...homes.map((h, i) => [...h, `=C${i + 2}*12`, `=E${i + 2}-D${i + 2}*12`, `=F${i + 2}/B${i + 2}*100`])],
+    both: [['Name', 'Monthly Rent', 'Monthly Costs', 'Annual Rent', 'Net per Month', 'Annual Net'], ['A', 900, 200, '=B2*12', '=B2-C2', '=E2*12'], ['B', 800, 100, '=B3*12', '=B3-C3', '=E3*12']],
+    group: [['Home', 'Monthly Rent', 'Costs', 'Annual Net'], ['A', 900, 200, '=(B2-C2)*12'], ['B', 800, 100, '=(B3-C3)*12']],
+    loan: [['Loan', 'Principal', 'Annual Rate', 'Term in years', 'Monthly Rate', 'Payments'], ['Car', 20000, 0.06, 5, '=C2/12', '=D2*12'], ['Home', 300000, 0.05, 30, '=C3/12', '=D3*12']],
+    budget: [['Category', 'Budget', 'Actual', 'Difference', '% Used'], ['Rent', 900, 900, '=B2-C2', '=C2/B2'], ['Food', 300, 350, '=B3-C3', '=C3/B3']],
+    loss: [['Quarter', 'Costs', 'Revenue', 'Cost over revenue'], ['Q1', 900, 800, '=B2-C2'], ['Q2', 700, 800, '=B3-C3']],
+    fixed: [['Item', 'Price', 'Units', 'Yearly cost'], ['Coffee', 4, 20, '=B2*12'], ['Tea', 2, 10, '=B3*12']],
+    first: [['Month', 'Sales', 'Growth on January'], ['Jan', 100, '=B2-100'], ['Feb', 120, '=B3-100'], ['Mar', 130, '=B4-100']],
+    one: [['Name', 'Hours', 'Rate used'], ['A', 10, '=B2*2'], ['B', '=B2+5', '=B2*2']],
+  }
+  for (const [name, rows] of Object.entries(fine)) { book(name + '.xlsx', rows); const was = formulas(name + '.xlsx'); check(!correct(at(name + '.xlsx')).length && formulas(name + '.xlsx') === was, '153: nothing to put right in ' + name, [was, formulas(name + '.xlsx')]) }
+
+  // Only a workbook of this request is changed, and the model is told.
+  const { settle } = app('sheet-results.cjs'), code = 'import openpyxl', begun = Date.now() - 60000
+  sheet('homes.xlsx', ['=B#*12', '=D#-E#', '=F#/C#*100'])
+  const messages = [{ role: 'system', content: 's' }, user('compare these homes in homes.xlsx'), ...step('run_python', { code: "wb.save('homes.xlsx')" }, JSON.stringify({ exitCode: 0, stdout: '', stderr: '', fileChanges: ['created homes.xlsx'] }))]
+  const now = turn({ at: Date.now() + 6e5 }); await settle(messages, dir, undefined, now)
+  check(formulas('homes.xlsx') !== right, '153: a workbook from before the request stays as it is', formulas('homes.xlsx'))
+  const own = turn({ at: begun }); await settle(messages, dir, undefined, own)
+  check(formulas('homes.xlsx') === right, '153: a new one is put right after the script', formulas('homes.xlsx'))
+  const told = app('step-notes.cjs').annotate(messages, own, dir), note = text((told || messages).at(-1))
+  check(/The app put \d+ wrong formulas right in homes\.xlsx: E2 =C2\*12 \(it was =B2\*12\)/.test(note), '153: and the model is told what changed', note)
+
+  // The arguments of a call are locked, and the chart is taken out of the sheet.
+  const lock = (o) => (o && typeof o === 'object' && (Object.values(o).forEach(lock), Object.freeze(o)), o)
+  const made = await app('pro-workbench.cjs').docAnalytics(lock({ action: 'build_spreadsheet', outputPath: 'chart.xlsx', sheets: [{ name: 'S', headers: ['Item', 'Amount'], rows: [['Rent', 900], ['Food', 300]], chart: { type: 'bar' } }] }), dir)
+  check(!made.error && app('defects.cjs').book(at('chart.xlsx'))?.charts === 1, '153: a chart inside a sheet of the call works', made)
+
+  // "The folder of this script" is the folder of the work.
+  const { runPython } = app('local-tools.cjs'), run = (code) => runPython({ code, cwd: dir })
+  fs.writeFileSync(at('costs.csv'), 'item,amount\nTitle,1850\n')
+  for (const [name, code] of [['Path', 'from pathlib import Path\nroot = Path(__file__).resolve().parent\nprint((root / "costs.csv").read_text())'], ['os.path', 'import os\nprint(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "costs.csv")).read())']]) { const r = await run(code); check(r.exitCode === 0 && /Title,1850/.test(r.stdout), '171: a file beside the script is found, ' + name, r) }
+  const itself = await run('print(len(open(__file__).read()))'), bad = await run('x = __file__\nprint(1/0)')
+  check(itself.exitCode === 0, '171: a script can still read itself', itself)
+  check(/line 2/.test(bad.stderr) && /ZeroDivisionError/.test(bad.stderr), '171: and an error still names its line', bad)
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

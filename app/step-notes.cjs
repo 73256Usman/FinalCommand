@@ -484,6 +484,8 @@ function annotate(messages, turn, folder) {
         if (mended) turn.mended.delete(path.resolve(file).toLowerCase())
         if (mended?.tied) note += `\nThe app ${mended.tied}. That stands in ${base(file)} already and works, so leave it there.`
         if (mended?.length) note += `\nThe app corrected the brackets of the script in ${base(file)} before it was saved: ${mended.map((p) => (p.out ? `one "${p.ch}" too many taken out of line ${p.line}` : `a missing "${p.ch}" put into line ${p.line}`)).join(', ')}. That is done.`
+        const put = turn.corrected?.get(path.resolve(file).toLowerCase())
+        if (put) turn.corrected.delete(path.resolve(file).toLowerCase()), (note += `\nThe app put ${put.length > 1 ? put.length + ' wrong formulas' : 'a wrong formula'} right in ${base(file)}: ${put.slice(0, 8).map((o) => `${o.here} =${o.now} (it was =${o.was})`).join('; ')}${put.length > 8 ? ` and ${put.length - 8} more` : ''}. The reason: the formula ${put[0].what}. That is done in the file, so do not write it again with the old formulas.`)
         const found = wrong.defects(file, given)
         if (f.name === 'run_python' && /\.xlsx$/i.test(file)) { const seen = require('./sheet-results.cjs'), now = seen.worked(file), rows = !now && given.fresh ? seen.unsaid(file, said) : ''; if (now) note += `\nThe formulas in ${base(file)} give: ${now}. If one is not what it should be, put the cells right. Only these results are true for your answer.`; else if (rows) note += `\n${base(file)} holds now:\n${rows}\nIf a row is missing or in the wrong place, put it right. For your answer take the numbers from here.` }
         const other = cover.miskeyed(file, folder, partOf(file))

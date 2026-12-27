@@ -132,8 +132,38 @@ async function fill(file, signal, { limit = LIMIT, time = 25000 } = {}) {
     try { fs.rmSync(dir, { recursive: true, force: true }) } catch {}
   }
 }
+// The wrong formulas of a new workbook, where the right one is certain, are put right at once. Told of them, a small model writes the whole script anew
+// with other mistakes, or leaves them. Only the text of the formula changes, and a workbook that was there before the request stays as it is.
+const plain = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&'), safe = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+function correct(file) {
+  const done = []
+  try {
+    const { check } = require('./sheet-sums.cjs'), { grids } = require('./defects.cjs')
+    const wrong = () => { const all = grids(file); if (all.length >= 40) return []; const book = new Map(all.map((s) => [s.name.toLowerCase(), Object.assign(s.rows, { sheet: s.name })])); return all.flatMap(({ name, rows }) => check(rows, name, book).map((o) => ({ ...o, name }))) }
+    // One wrong cell can hide another that reads it.
+    for (let round = 0, now = wrong(); round < 3 && now.length; round++) {
+      const sure = now.filter((o) => o.sure && !o.text && !o.only && !o.cells && o.right && o.right !== o.x), info = fs.statSync(file)
+      if (!sure.length || info.size > LIMIT) break
+      const old = fs.readFileSync(file), list = entries(old), parts = sheets(list), put1 = []
+      for (const o of sure) {
+        const e = list.find((x) => x.name === parts.get(o.name) || x.name === parts.get(safe(o.name)))
+        if (!e) continue
+        const xml = text(e), next = xml.replace(CELL, (all, attrs, inside) => (at(attrs) !== o.here ? all : inside.replace(/<f>([^<]*)<\/f>/, (f, x) => (plain(x) === o.x ? `<f>${safe(o.right)}</f>` : f)) === inside ? all : `<c${attrs.replace(/\s*\bt="\w*"/, '')}>${inside.replace(/<f>[^<]*<\/f>/, `<f>${safe(o.right)}</f>`).replace(/<v\b[^>]*\/>|<v\b[^>]*>[^<]*<\/v>/, '<v></v>')}</c>`))
+        if (next !== xml) put(e, next), put1.push(o)
+      }
+      if (!put1.length) break
+      fs.writeFileSync(file, pack(list))
+      const left = wrong()
+      // A correction that brings a new fault is none.
+      if (left.length >= now.length) { fs.writeFileSync(file, old); break }
+      done.push(...put1.map((o) => ({ here: (parts.size > 1 ? o.name + '!' : '') + o.here, was: o.x, now: o.right, what: o.what })))
+      now = left
+    }
+  } catch {}
+  return done
+}
 // The workbooks that the last steps made or changed.
-async function settle(messages, folder, signal) {
+async function settle(messages, folder, signal, turn) {
   if (!folder) return
   const last = messages.findLastIndex((m) => m.role === 'assistant'), calls = new Map((messages[last]?.tool_calls || []).map((c) => [c.id, c.function]))
   for (const m of messages.slice(last + 1)) {
@@ -141,7 +171,10 @@ async function settle(messages, folder, signal) {
     if (!f || !/\.xlsx\b/i.test(said + f.arguments)) continue
     let input = {}
     try { input = JSON.parse(f.arguments) } catch {}
-    for (const file of require('./step-notes.cjs').results(f.name, input, said, folder).slice(0, 6)) if (!/^\.\.|:/.test(path.relative(folder, file))) await fill(file, signal)
+    for (const file of require('./step-notes.cjs').results(f.name, input, said, folder).slice(0, 6)) if (!/^\.\.|:/.test(path.relative(folder, file))) {
+      if (turn?.at && f.name === 'run_python' && /\.xlsx$/i.test(file) && isNew(file, turn)) { const done = correct(file); if (done.length) (turn.corrected ??= new Map()).set(path.resolve(file).toLowerCase(), done) }
+      await fill(file, signal)
+    }
   }
 }
 // What a person sees when the file is opened. Without it a model guesses what its formulas give, and says so.
@@ -187,7 +220,8 @@ function unsaid(file, said) {
 }
 // Whether formulas stand there without their results.
 const lacks = (file) => !!open(file, Infinity)
-module.exports = { fill, lacks, settle, table, worked, unsaid, shown }
+const isNew = (file, turn) => { try { return fs.statSync(file).birthtimeMs >= turn.at - 1000 } catch { return false } }
+module.exports = { correct, fill, lacks, settle, table, worked, unsaid, shown }
 
 if (require.main === module) {
   const kit = path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js')

@@ -708,7 +708,14 @@ function repeated(at, r, c, x) {
 function moved(at, r, c, x) {
   if (!x || /[!"]/.test(x) || r <= at.top || at.label(r)) return ''
   const refs = [...x.matchAll(/(?<![A-Z\d$])\$?([A-Z]{1,3})(\$?)(\d{1,5})(?![\d(A-Z])/gi)].map((m) => ({ c: column(m[1]), fix: m[2], r: +m[3] }))
-  if (new Set(refs.map((o) => o.c)).size < 2 || refs.some((o) => o.fix || o.r !== refs[0].r || o.c === c || !at.number(at.cell(o.c, r)))) return ''
+  if (!refs.length || refs.some((o) => o.fix || o.r !== refs[0].r || o.c === c || !at.number(at.cell(o.c, r)))) return ''
+  // One cell alone may be meant for every row. When the row of that cell has the very same formula, the loop forgot the number of the row.
+  if (new Set(refs.map((o) => o.c)).size < 2) {
+    const from = refs[0].r, k = refs[0].c
+    if (from >= r || from <= at.top || at.cell(c, from)?.x !== x) return ''
+    for (let i = from; i <= r; i++) if (at.cell(c, i)?.x !== x || !at.number(at.cell(k, i))) return ''
+    if (at.cell(k, from).v === at.cell(k, r).v || at.cell(k, r).f) return ''
+  }
   // "Left from last month" has no formula in its first row and looks one row up on purpose.
   if (refs[0].r === r - 1 && r > at.top + 1 && !at.cell(c, at.top + 1)?.f) return ''
   return refs[0].r === r ? '' : x.replace(/(?<![A-Z\d$])(\$?[A-Z]{1,3})\d{1,5}(?![\d(A-Z])/gi, `$1${r}`)
@@ -902,6 +909,8 @@ function check(rows, name = '', book = null, strict = false) {
     const refused = refuses(x) || nowhere(x, book), next = repeated(at, r, c, x), word = wordless(at, r, c, x, book) || misnamed(at, r, c, x, book) || require('./sheet-form.cjs').parted(at, r, c, x, book)
     if (refused) { out.push({ what: refused, sure: true, never: true, here: letter(c) + r, x, right: '' }); continue }
     if (word?.right) { out.push({ ...word, here: letter(c) + r, x }); continue }
+    const units = require('./sheet-units.cjs').fault(at, r, c, x)
+    if (units) { out.push({ ...units, here: letter(c) + r, x }); continue }
     const signs = require('./sheet-signs.cjs').fault(at, r, c, x, book)
     if (signs) { out.push({ ...signs, here: letter(c) + r, x }); continue }
     if (next) { out.push({ what: 'is the same as in the row above, so the running total stands still', sure: true, here: letter(c) + r, x, right: next }); continue }

@@ -1,0 +1,67 @@
+'use strict'
+// "Annual_Net_Income =D2-E2" where D holds the monthly expenses and E the yearly rent: Excel works it out without a word, and the sheet says that every
+// house loses money. The headings say which amounts are for a month and which for a year, which one is a cost and which one the price, so a formula
+// that mixes them up can be seen, and most of the time put right.
+const S = () => require('./sheet-sums.cjs')
+const MONTH = /\b(?:monthly|(?:per|a|each) month)\b|\/ ?mo(?:nth)?\b/i, YEAR = /\b(?:annual(?:ly|i[sz]ed)?|yearly|(?:per|a|each) year|per annum)\b|\/ ?y(?:ea)?r\b/i
+const COST = /\b(?:expenses?|costs?|opex|outgoings|spending)\b/i, GAIN = /\b(?:gross|income|revenues?|rents?|earnings|sales)\b/i, NET = /\b(?:net|noi|profit|cash ?flow)\b/i, RATE = /\bcap(?:itali[sz]ation)? ?rate\b|\b(?:net|gross|rental) yield\b|\bcash on cash\b/i, PRICE = /\b(?:price|purchase|(?:market|property|asset) value|value)\b/i
+const plain = (t) => String(t || '').replace(/[_-]+/g, ' ').trim()
+const unit = (t) => (MONTH.test(t) === YEAR.test(t) ? 0 : MONTH.test(t) ? 1 : 12)
+const REF = String.raw`\$?[A-Z]{1,3}\$?\d+`, ONE = new RegExp(String.raw`^(?:(12)\*)?(${REF})(?:([*/])12)?$`, 'i')
+// "C2*12-D2" in parts, or null for everything that is more than that.
+function parts(x) {
+  const all = x.split(/(?=[+-])/).map((s) => { const m = ONE.exec(s.replace(/^[+-]/, '')); return m && !(m[1] && m[3]) ? { sign: s[0] === '-' ? '-' : '+', ref: m[2].replaceAll('$', '').toUpperCase(), by: m[1] || m[3] === '*' ? 12 : m[3] === '/' ? 1 / 12 : 1 } : null })
+  return all.length && all.every(Boolean) && all[0].sign === '+' ? all : null
+}
+function read(x) {
+  const bare = x.replace(/\s+/g, ''), round = /^ROUND\((.*),(-?\d)\)$/i.exec(bare), inner = round ? round[1] : bare
+  const m = new RegExp(String.raw`^(.*?)(?:/(${REF})(\*100)?)?$`, 'i').exec(inner), whole = /^\(([^()]*)\)(\*12)?$/.exec(m[1])
+  const terms = parts(whole ? whole[1] : m[1])
+  return terms && { terms, times: whole?.[2] ? 12 : 1, under: m[2]?.replaceAll('$', '').toUpperCase(), hundred: m[3] || '', round: round?.[2] }
+}
+const one = (t) => t.ref + (t.by === 12 ? '*12' : t.by === 1 ? '' : '/12')
+function write({ terms, times, under, hundred, round }) {
+  let x = terms.map((t, i) => (i ? t.sign : '') + one(t)).join('')
+  if (times === 12 || (under && terms.length > 1)) x = `(${x})`
+  x += (times === 12 ? '*12' : '') + (under ? '/' + under + hundred : '')
+  return round === undefined ? x : `ROUND(${x},${round})`
+}
+function fault(at, r, c, x) {
+  if (!at.top || !/[-+*/]|^\s*\$?[A-Z]+\$?\d+\s*$/i.test(x) || /[!:"]/.test(x)) return null
+  const f = read(x), { letter } = S()
+  if (!f) return null
+  const spot = (ref) => { const m = /^([A-Z]+)(\d+)$/.exec(ref); return [[...m[1]].reduce((n, l) => n * 26 + l.charCodeAt(0) - 64, 0), +m[2]] }, refs = [...f.terms.map((t) => t.ref), ...(f.under ? [f.under] : [])]
+  // One house in each row, or one house in each column.
+  const flat = refs.every((a) => spot(a)[1] === r), tall = !flat && refs.every((a) => spot(a)[0] === c)
+  if (!flat && !tall) return null
+  const head = (a) => plain(flat ? at.title(spot(a)[0]) : at.name(spot(a)[1])), own = plain(flat ? at.title(c) : at.name(r))
+  if (!own || refs.some((a) => !head(a))) return null
+  const others = (flat ? [...at.rows.get(r).keys()].filter((k) => k !== c).map((k) => letter(k) + r) : [...at.rows].filter(([i, row]) => i > at.top && i !== r && row.has(c)).map(([i]) => letter(c) + i)).map((a) => [a, head(a)]).filter(([, h]) => h)
+  const named = (a) => `"${head(a)}"`, wrong = [], rate = RATE.test(own)
+  // A year is twelve months of the rent and never twelve times the price.
+  if (!f.under && f.terms.length === 1 && f.terms[0].by === 12 && f.times === 1 && unit(own) === 12 && !NET.test(own) && unit(head(f.terms[0].ref)) !== 1) {
+    const fits = others.filter(([, h]) => unit(h) === 1 && (COST.test(own) ? COST.test(h) : GAIN.test(own) && GAIN.test(h) && !COST.test(h)))
+    if (fits.length === 1) wrong.push(`multiplies ${named(f.terms[0].ref)} by 12, and the amount for a month is "${fits[0][1]}"`), (f.terms[0].ref = fits[0][0])
+  }
+  // Costs less income under "Net".
+  const [a, b] = f.terms
+  if (f.terms.length === 2 && b.sign === '-' && (NET.test(own) || rate) && COST.test(head(a.ref)) && !GAIN.test(head(a.ref)) && GAIN.test(head(b.ref)) && !COST.test(head(b.ref))) wrong.push(`takes ${named(b.ref)} away from ${named(a.ref)}, the wrong way round`), (f.terms = [{ ...b, sign: '+' }, { ...a, sign: '-' }])
+  // A month and a year in one sum.
+  const span = (t) => { const u = unit(head(t.ref)); return u && (u === 1 && t.by === 12 ? 12 : u === 12 && t.by < 1 ? 1 : t.by === 1 ? u : 0) }, spans = f.terms.map(span), known = [...new Set(spans.filter(Boolean))], goal = rate ? 12 : unit(own)
+  if (known.length === 2 && f.times === 1) {
+    const to = goal || 12, month = f.terms.find((t) => span(t) === 1), year = f.terms.find((t) => span(t) === 12)
+    wrong.push(`mixes ${named(month.ref)}, an amount for a month, with ${named(year.ref)}, one for a year`)
+    for (const t of f.terms) { const s = span(t); if (s && s !== to) t.by = to === 12 ? t.by * 12 : t.by / 12, (t.by = t.by > 1.5 ? 12 : t.by < 0.5 ? 1 / 12 : 1) }
+  } else if (known.length === 1 && spans.every(Boolean) && goal && known[0] * f.times !== goal && (known[0] === 1 || f.times === 1)) {
+    wrong.push(`gives the amount for a ${known[0] * f.times === 1 ? 'month' : 'year'} under "${own}"`)
+    if (goal === 12) f.terms.length === 1 ? (f.terms[0].by = 12) : (f.times = 12)
+    else for (const t of f.terms) t.by = t.by === 12 ? 1 : 1 / 12
+  }
+  // A cap rate is what a house earns in a year for what it costs.
+  if (rate && f.under && !PRICE.test(head(f.under))) {
+    const price = others.filter(([, h]) => PRICE.test(h) && !unit(h))
+    if (unit(head(f.under)) && price.length === 1) wrong.push(`divides by ${named(f.under)} and not by "${price[0][1]}"`), (f.under = price[0][0])
+  }
+  return wrong.length ? { what: wrong.join(', and '), sure: true, right: write(f) } : null
+}
+module.exports = { fault }

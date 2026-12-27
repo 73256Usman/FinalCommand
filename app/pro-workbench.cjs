@@ -260,6 +260,8 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     }
   }
   if (action === 'build_spreadsheet' && payload.sheets) {
+    // The call itself is locked, and the steps below take charts out of the sheets.
+    payload.sheets = structuredClone(payload.sheets)
     let had = 0
     try { if (payload.outputPath && fs.existsSync(payload.outputPath)) had = require('./defects.cjs').book(payload.outputPath)?.charts || 0 } catch {}
     require('./sheet-charts.cjs').take(payload, wish.ask, had)
