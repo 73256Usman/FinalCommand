@@ -35,10 +35,22 @@ async function main() {
   const other = put('Other words.md', '# Priya Raman\n\nLeeds\n\nLed the change to another payroll system for 900 staff. Worked 6 years for Harwick.\n\nLead at Harwick from 2020 until 2026, Clerk at Dunmore from 2017 until 2020, degree from Sheffield Hallam in 2016.\n')
   check(!dropped(other, turn, home), 'the same facts in other words are there', dropped(other, turn, home))
   for (const ask of ['Turn cv_notes.txt into a short summary in Word', 'Convert cv_notes.txt into a Word file with only the highlights', 'Turn cv_notes.txt into a 3 slide deck', 'Make cv_notes.txt into a Word file without the experience', 'Read cv_notes.txt and tell me what is in it']) check(!dropped(thin, ask, home), 'less is wanted: ' + ask, dropped(thin, ask, home))
+  // The same in a PDF, whose words have to be read first, and the address that was lost on the way.
+  const page = async (name, lines) => { const r = await word.runPython({ code: 'from fpdf import FPDF\np = FPDF(); p.add_page(); p.set_font("helvetica", size=11)\nfor l in ' + JSON.stringify(lines) + ':\n    p.cell(0, 7, l, new_x="LMARGIN", new_y="NEXT")\np.output(r"' + at(name) + '")', cwd: home }); if (r.exitCode) throw Error(r.stderr); return dropped(at(name), turn, home) }
+  const kept = NOTES.trim().split('\n'), less = await page('thin.pdf', ['Priya Raman', 'Leeds, UK', 'Experience', 'Education', 'Skills'])
+  check(/^leaves out 5 of the 7 lines of cv_notes\.txt[^]*doc_analytics convert_doc to thin\.pdf/.test(less), 'the lines that a PDF left out are named', less)
+  check(!(await page('whole.pdf', kept)), 'a PDF with all of them is left alone')
+  put('cv_mail.txt', NOTES + 'Email: priya.raman@example.org\n'); fs.utimesSync(at('cv_mail.txt'), new Date('2026-01-01'), new Date('2026-01-01'))
+  const mail = turn.replace('cv_notes', 'cv_mail'), bare = put('Bare.md', TRUE), whole = put('Whole.md', TRUE + '\n\npriya.raman@example.org\n')
+  check(/^leaves out priya\.raman@example\.org, which stands in cv_mail\.txt/.test(dropped(bare, mail, home)) && !dropped(whole, mail, home), 'a resume without the address is not complete', dropped(bare, mail, home))
   // Headings with nothing under them, in a real Word file.
   const doc = async (name, code) => { const r = await word.runPython({ code: 'from docx import Document\nd = Document()\n' + code + '\nd.save(r"' + at(name) + '")', cwd: home }); if (r.exitCode) throw Error(r.stderr); return defects(at(name), { asked: 'write the report as a Word file', fresh: true, folder: home }).filter((s) => /nothing under/.test(s)).join() }
   check(/^has nothing under the headings "Work", "School"\. /.test(await doc('a.docx', 'd.add_heading("Priya Raman", 0)\nd.add_paragraph("Leeds")\nfor h in ["Work", "School"]: d.add_heading(h, 1)')), 'empty headings are named')
   check(!(await doc('b.docx', 'd.add_heading("Work", 1)\nd.add_heading("Harwick", 2)\nd.add_paragraph("Payroll")\nd.add_heading("Figures", 1)\nd.add_table(2, 2)\nd.add_heading("Open", 1)')), 'a heading with others below it, a table and a single empty one are no fault')
+  const plain = ['Name: Priya Raman', 'Leeds, UK', 'Work:', 'Payroll Lead, 2020 to 2026', 'Payroll Clerk, 2017 to 2020', 'Skills: Excel'].map((l) => 'd.add_paragraph("' + l + '")').join('\n')
+  await doc('plain.docx', plain); await doc('styled.docx', 'd.add_heading("Priya Raman", 0)\n' + plain)
+  const nice = (f, asked) => defects(at(f), { asked, part: asked, fresh: true, folder: home }).some((s) => /only plain lines/.test(s))
+  check(nice('plain.docx', 'write me a clean Word resume') && !nice('styled.docx', 'write me a clean Word resume') && !nice('plain.docx', 'type this letter into a Word file'), 'plain lines are no clean resume, and a letter may be plain')
   check(!defects(at('a.docx'), { asked: 'make a Word outline with headings only', fresh: true, folder: home }).length && !defects(at('a.docx'), { asked: 'write the report', folder: home }).length, 'an outline and an older file are left alone')
   put('short.txt', 'buy milk\ncall Anna\npay the rent\n')
   check(foreign(bad, 'Turn short.txt into a Word document', home) === '', 'a list without names says too little to judge by')

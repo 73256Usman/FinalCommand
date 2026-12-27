@@ -636,9 +636,52 @@ async function lastOnes() {
   check(!/empty rows/.test(look('gaps.docx', 'make a form as a Word file with empty rows to fill in')), '171: in a form they are not', look('gaps.docx', 'make a form as a Word file with empty rows to fill in'))
 }
 
+// The next round of the same requests: what a script writes over, a total that stops a row early, and credits that were taken off twice.
+async function writtenOver() {
+  const dir = path.join(temp, 'over'); fs.mkdirSync(dir)
+  const at = (f) => path.join(dir, f), { defects } = app('defects.cjs'), { settle } = app('sheet-sums.cjs'), { wrong } = app('credits.cjs')
+  const book = (f, rows) => spawnSync(python, ['-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();s=w.active\nfor r in json.loads(sys.argv[2]): s.append(r)\nw.save(sys.argv[1])', at(f), JSON.stringify(rows)])
+  // The costs of the file come to 50,500 before any credit.
+  fs.writeFileSync(at('fees.csv'), 'item,amount\nDown payment,42000\nLoan,3200\nTitle,1850\nAppraisal,650\nTaxes,2400\nRecording,400\n')
+  const ask = 'Reconcile fees.csv with the $4,500 inspection credit, add a $2,500 roof credit, and give me the total closing costs and the net cash to close.', credit = (said, folder = dir) => wrong(ask, said, folder)
+  check(/before any credit\. After them it is 50,500 - 4,500 - 2,500 = 43,500/.test(credit('Closing costs after credits: $43,500. Net cash to close: $50,500.')), '171: the amounts of the file say which one is before the credits', credit('Closing costs after credits: $43,500. Net cash to close: $50,500.'))
+  check(/taken off twice: [^]*50,500 - 4,500 - 2,500 = 43,500/.test(credit('Total closing costs: $43,500. Net cash to close: $36,500.')), '171: credits that were taken off twice', credit('Total closing costs: $43,500. Net cash to close: $36,500.'))
+  check(!/36,500/.test(credit('Closing costs: $43,500. Net cash to close: $50,500.', '')), '171: without the file no wrong sum is given', credit('Closing costs: $43,500. Net cash to close: $50,500.', ''))
+  for (const said of ['Total closing costs: $50,500. Net cash to close: $43,500.', 'Total closing costs: $43,500 after the credits. Net cash to close: $43,500.']) check(!credit(said), '171: nothing is wrong with: ' + said, credit(said))
+
+  // A total named after its side that leaves out the last row, and the net that uses the same sum.
+  const rows = [['Income', 'Salary', 5400], ['Income', 'Consulting', 950], ['Expense', 'Rent', 1950], ['Expense', 'Groceries', 420], ['Expense', 'Utilities', 185]]
+  const summed = (sum, data = rows) => settle([{ name: 'T', headers: ['Type', 'Category', 'Amount'], rows: data }, { name: 'Summary', headers: ['Metric', 'Value'], rows: sum }], 'all', 'make a budget with totals').sheets[1].rows.map((r) => r[1])
+  const every = 'SUMIF(T!A2:A6,"Expense",T!C2:C6)', short = summed([['Total Income', '=SUM(T!C2:C3)'], ['Total Expenses', '=SUM(T!C4:C5)'], ['Net Savings', '=SUM(T!C2:C3)-SUM(T!C4:C5)']])
+  check(short.join() === ['=SUM(T!C2:C3)', '=' + every, '=SUM(T!C2:C3)-' + every].join(), '165: a total of the expenses takes in every row of them, and so does the net', short)
+  const words = summed([['Total Income', '=SUM(T!B2:B3)'], ['Total Expenses', '=SUM(T!B4:B5)'], ['Net Savings', '=SUM(T!B2:B3)-SUM(T!B4:B5)']])
+  check(words.join() === short.join(), '165: also where the column was wrong, too', words)
+  for (const sum of [[['Total Income', '=SUM(T!C2:C3)'], ['Total Expenses', '=SUM(T!C4:C6)'], ['Net', '=B2-B3']], [['Total Income', '=SUM(T!C2:C3)'], ['First two expenses', '=SUM(T!C4:C5)']], [['Total Income', '=SUM(T!C2:C3)'], ['Expenses until 10 March', '=SUM(T!C4:C5)']], [['Total Income', '=SUM(T!C2:C3)'], ['Rent and food', '=SUM(T!C4:C5)']]]) check(summed(sum).slice(0, sum.length).join() === sum.map((r) => r[1]).join(), '165: left as it is: ' + sum.map((r) => r[0]).join(', '), summed(sum))
+  const apart = settle([{ name: 'S', headers: ['Metric', 'Value'], rows: [['Income', '=SUM(T!C2:C3)'], ['Expenses', '=SUM(T!C4:C6)']] }, { name: 'T', headers: ['Type', 'Category', 'Amount'], rows }], 'all', 'make a budget with totals').sheets[0].rows
+  check(apart.length === 2, '165: income and expenses are not added up with each other', apart)
+
+  // The heading written over the first name, and a second table below that holds what the first one lacks.
+  const look = (f, asked = 'compare these three rental properties and build me a clean Excel comparison sheet') => defects(at(f), { asked, part: asked, about: '', twin: '', fresh: true, folder: dir }).join('; ')
+  book('torn.xlsx', [['Property', 'Rent', 'Costs', 'Cap rate'], ['Property', null, null, 0.07], ['Elm', null, null, 0.0726], ['Pine', null, null, 0.0624], ['Property', 'Rent', 'Costs', 'Cap rate'], ['Elm', 2300, 27600, 380000]])
+  check(/row 2 says "Property" where the name itself belongs[^]*row 6? ?|row 2 says "Property"[^]*nothing stands under "Rent", "Costs"/.test(look('torn.xlsx')), '153: a torn table is a fault', look('torn.xlsx'))
+  book('two.xlsx', [['Item', 'Amount', 'Day'], ['Salary', 3200, '2026-03-01'], ['Bonus', 100, '2026-03-02'], [], ['Item', 'Amount', 'Day'], ['Rent', 900, '2026-03-01'], ['Food', 300, '2026-03-04']])
+  check(!/headings once more|where the name itself/.test(look('two.xlsx')), '153: two filled tables with the same headings are none', look('two.xlsx'))
+
+  // Even with the error in sight the same script came back: then a tool without a script makes the file.
+  const code = 'import openpyxl\nprint({"a":1}["b"])', bad = { choices: [{ message: { tool_calls: [{ id: 'w1', function: { name: 'run_python', arguments: JSON.stringify({ code }) } }] } }] }, sent = []
+  const good = { choices: [{ message: { tool_calls: [{ id: 'w2', function: { name: 'doc_analytics', arguments: JSON.stringify({ action: 'build_spreadsheet', outputPath: 'homes.xlsx', headers: ['Home', 'Rent'], rows: [['Elm', 2300], ['Pine', 2650]] }) } }] } }] }
+  const messages = [{ role: 'system', content: 's' }, user('compare these homes and build me an Excel sheet'), ...step('run_python', { code }, JSON.stringify({ exitCode: 1, stdout: '', stderr: 'Traceback (most recent call last):\n  File "x.py", line 2, in <module>\nKeyError: \'b\'' }))]
+  const tools = ['run_python', 'doc_analytics', 'write'].map((name) => all.find((t) => t.function.name === name))
+  const call = app('required-call.cjs'), insist = call.insist, answer = async (_, b) => (sent.push(b), sent.length < 3 ? bad : good)
+  call.insist = answer
+  const got = await final.resume({ url: 'x', json: answer }, { messages, tools }, { messages }, { folder: dir, turn: turn({ at: Date.now() + 1e6 }), said: 'The sheet is ready.', room: 9000 })
+  call.insist = insist
+  check(got === good && /Do not write a script now\. Use doc_analytics build_spreadsheet/.test(JSON.stringify(sent[2]?.messages.slice(-3) || '')), '153: the same script a third time gives way to another tool', [sent.length, text(sent.at(-1)?.messages?.at(-1) || {})])
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

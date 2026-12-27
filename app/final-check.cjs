@@ -189,7 +189,7 @@ function notice(messages, folder, said = '', turn = null) {
   const done = folder && work(messages, folder)
   if (!done) return ''
   const blind = actions.unread(said, messages), never = actions.unseen(said, messages, folder), cited = require('./cited.cjs').check(String(said || ''), 'answer.md', folder)
-  const credit = require('./credits.cjs').wrong(done.ask, String(said || ''))
+  const credit = require('./credits.cjs').wrong(done.ask, String(said || ''), folder)
   const open = (credit ? `\n\n> **Look again:** this answer ${credit.split(/\. (?=A credit)/)[0]}.` : '') + (cited.length ? `\n\n> **Look again:** ${cited.slice(0, 4).map((s) => s.split('\n').map((x) => x.trim()).join(' ').replaceAll('`', "'")).join(' ')}` : '') + (actions.unfinished(said, done.failed) || actions.refused(said, done.tries)) +
     (require('./verdict.cjs').absent(done.ask, String(said || '')) ? '\n\n> **Checked by the app:** this is open, not refuted. The answer names no record that shows the opposite, only that nothing was found, and a missing entry proves nothing.' : '') +
     (blind.length ? `\n\n> **Not confirmed:** ${blind.join(', ')} could not be read, so nothing in this answer about ${blind.length > 1 ? 'them' : 'it'} is proven.` : '') +
@@ -729,7 +729,15 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
         if (!measure || capacity - (await measure(other.messages)) - 128 >= 900) reply = engine.url ? await require('./required-call.cjs').insist(engine, other, signal, { prefer: 'run_python', max: other.max_tokens }) : await engine.json('/v1/chat/completions', other, signal)
         trace('missing kind again', why, reply)
         const next = reply?.choices?.[0]?.message?.tool_calls?.[0]
-        if (next && same(next)) return null
+        if (next && same(next)) {
+          // A third time the same script: then another tool makes the file, and no script at all.
+          const way = lacks.some((k) => /excel/i.test(k.name || k)) ? ['doc_analytics', 'doc_analytics build_spreadsheet: type the headings and the rows yourself, and give a formula for each figure that is worked out'] : lacks.some((k) => /power/i.test(k.name || k)) ? ['doc_analytics', 'doc_analytics build_slides: type the title and the content of each slide yourself'] : lacks.some((k) => /word|pdf/i.test(k.name || k)) ? ['write', 'write: put the whole content into a .md file with # and ## for the headings, and turn it into the file that is wanted with doc_analytics convert_doc after that'] : null
+          if (!way || !engine.url || !(body.tools || []).some((t) => t.function?.name === way[0])) return null
+          const plainly = { ...request, messages: [...messages, { role: 'user', content: `<system-reminder>The same script came once more, and it does not work. Do not write a script now. Use ${way[1]}. Take every value from what was read above.</system-reminder>` }] }
+          if (measure && capacity - (await measure(plainly.messages)) - 128 < 900) return null
+          reply = await require('./required-call.cjs').insist(engine, plainly, signal, { prefer: way[0], max: plainly.max_tokens })
+          trace('missing kind without a script', kinds.list(lacks), reply)
+        }
       }
       if (fits(reply, ask, folder, false)) { turn.kindAsked = true; return reply }
     }

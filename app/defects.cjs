@@ -488,6 +488,28 @@ function unmet(file, asked) {
     return ''
   }
 }
+// The names of the headings stand once more among the rows: "Cedar Duplex" was written over with "Property", or a second table with values in other
+// columns hangs below the first one, and columns of the first one stay empty.
+const LATER = /^\W*(?:notes?|comments?|remarks?|status|done|paid|check\w*|sign\w*|actual\w*|dates?|bemerkung\w*|notizen?)\W*$/i
+function repeats(rows, top) {
+  const heads = [...(rows.get(top) || [])].filter(([, o]) => !o.f && /\p{L}/u.test(o.v)), low = (s) => String(s).trim().toLowerCase()
+  if (heads.length < 3) return ''
+  const below = [...rows.keys()].filter((r) => r > top).sort((a, b) => a - b), same = (r) => heads.filter(([c, o]) => low(rows.get(r).get(c)?.v ?? '') === low(o.v)), again = below.find((r) => same(r).length >= 2 && same(r).length >= heads.length - 1), said = [], own = again ? below.filter((r) => r < again) : below
+  const over = own.find((r) => same(r).length === 1 && same(r)[0][0] === heads[0][0] && [...rows.get(r).values()].some((o) => /^-?[$€£]?\d[\d,.]*$/.test(String(o.v).trim())))
+  if (over) said.push(`row ${over} says "${heads[0][1].v}" where the name itself belongs, because a script wrote the heading over it`)
+  if (again) said.push(`row ${again} holds the headings once more, and what stands below it is in columns that mean something else`)
+  const empty = said.length ? heads.filter(([c, o]) => !LATER.test(o.v) && !own.some((r) => rows.get(r).has(c))).map(([, o]) => `"${o.v}"`) : []
+  if (empty.length) said.push(`nothing stands under ${few(empty, 5)}`)
+  // Two tables with the same headings on one sheet, both filled, are fine.
+  return over || (again && empty.length) ? `${said.join('; ')}. Make the sheet anew with doc_analytics build_spreadsheet and not with that script: one row of headings, one row for each thing, one column for each figure, and a formula where a figure is worked out from others` : ''
+}
+// A "clean" or "professional" document that is only the lines of the notes, one below the other.
+function plainLines(file, asked) {
+  if (!/\b(?:clean|polish\w*|professional\w*|nice\w*|well[- ]formatted|beautiful\w*|modern|resume|cv)\b/i.test(asked)) return ''
+  const body = unzip(file)?.read('word/document.xml') || '', lines = [...body.matchAll(/<w:p\b(?:[^>]*[^/])?>[^]*?<\/w:p>/g)].map((m) => m[0]).filter((p) => /<w:t[ >]/.test(p))
+  if (lines.length + (body.match(/<w:br\s*\/>/g) || []).length < 6 || body.length > 5e6 || /<w:(?:tbl|drawing|pict|b|bCs|sz|color)[ />]/.test(body) || lines.some((p) => /<w:pStyle w:val="(?!(?:BodyText|FirstParagraph|Compact|Normal|PlainText)")/.test(p))) return ''
+  return `holds only plain lines without one heading or any design, and the request wants more than that. Write the same content to a .md file with # for the name or title, ## for each section and - for lists, then turn that file into ${path.basename(file)} with doc_analytics convert_doc`
+}
 function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '', sources = [] } = {}) {
   let out = []
   try {
@@ -545,7 +567,9 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'xlsx' && info.size < 3e6) { const own = require('./sheet-below.cjs'), all = grids(file), s = [own.below(all, asked), fresh && own.hollow(all)].filter(Boolean); out.push(...s) }
     // "Total cost" stands above a column, and nothing stands under it.
     if (fresh && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && !BLANK.test(asked) && !require('./wanted-kind.cjs').blank(asked)) for (const { rows } of grids(file).slice(0, 8)) {
-      const top = Math.min(...rows.keys()), body = [...rows.keys()].filter((r) => r > top), bare = body.length > 1 ? [...rows.get(top)].filter(([c, o]) => AMOUNT.test(o.v) && !body.some((r) => rows.get(r).has(c))).map(([, o]) => `"${o.v}"`) : []
+      const top = Math.min(...rows.keys()), torn = repeats(rows, top)
+      if (torn) { out.push(torn); break }
+      const body = [...rows.keys()].filter((r) => r > top), bare = body.length > 1 ? [...rows.get(top)].filter(([c, o]) => AMOUNT.test(o.v) && !body.some((r) => rows.get(r).has(c))).map(([, o]) => `"${o.v}"`) : []
       if (bare.length && !out.some((s) => /empty column/.test(s))) out.push(`has nothing under ${few(bare, 4)}. Fill ${bare.length > 1 ? 'these columns' : 'this column'} from the request, or check whether the numbers stand under the wrong heading`)
     }
     if (fresh && folder && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = unpriced(file, folder); if (s) out.push(s) }
@@ -560,10 +584,10 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'xlsx' && info.size < 3e6) { const own = require('./as-asked.cjs'), all = grids(file), s = own.astray(all) || own.scattered(all) || require('./row-shift.cjs').found(all); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))
     if (fresh && folder) { const from = require('./source-text.cjs'), s = from.foreign(file, part || asked, folder) || from.dropped(file, part || asked, folder); if (s) return [s] }
-    if (fresh && ext === 'docx' && !BLANK.test(asked) && !FORM.test(asked)) { const s = unfilled(file); if (s) out.push(s) }
+    if (fresh && ext === 'docx' && !BLANK.test(asked) && !FORM.test(asked)) { const s = unfilled(file) || plainLines(file, asked); if (s) out.push(s) }
     if (fresh && /^(?:pptx|docx)$/.test(ext) && !out.length) { const s = require('./given.cjs').unsaid(lettering(file), asked, path.basename(file)); if (s) out.push(s) }
     if (ext === 'pptx') { const s = [offSlide(file), crammed(file)].filter(Boolean); out.push(...s) }
-    if (/^(?:docx|pptx|xlsx|md|txt)$/.test(ext) && info.size < 3e6) { const s = require('./credits.cjs').wrong(asked, ext === 'xlsx' ? grids(file).flatMap(({ rows }) => [...rows.values()].map((r) => [...r.values()].map((o) => o.v).join(' | '))).join('\n') : /x$/.test(ext) ? lettering(file) : fs.readFileSync(file, 'utf8')); if (s) out.push(s) }
+    if (/^(?:docx|pptx|xlsx|md|txt)$/.test(ext) && info.size < 3e6) { const s = require('./credits.cjs').wrong(asked, ext === 'xlsx' ? grids(file).flatMap(({ rows }) => [...rows.values()].map((r) => [...r.values()].map((o) => o.v).join(' | '))).join('\n') : /x$/.test(ext) ? lettering(file) : fs.readFileSync(file, 'utf8'), folder); if (s) out.push(s) }
     if (/^(?:pptx|docx)$/.test(ext)) { const s = [coded(file), uneven(lettering(file)), ...(fresh ? rawMarks(file, BLANK.test(asked) || FORM.test(asked)) : [])].filter(Boolean); out.push(...s) }
     if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf']; out.push(...crossed(file, info)) }
     const single = onePage(file, ext, part)
