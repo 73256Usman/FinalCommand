@@ -311,7 +311,9 @@ async function one(job, run, { base, engine, Bridge, opts }) {
     site = `http://127.0.0.1:${web.address().port}/`
   }
   const ask = typeof spec.ask === 'function' ? spec.ask({ site, places }) : spec.ask
-  const bridge = new Bridge(engine, () => ({ ...opts }), path.join(dir, 'home'), cwd)
+  // In the app this process and the chats share one home. Without this it would look for older copies of a file in the home of the installed app.
+  process.env.DSH_HOME = path.join(dir, 'home')
+  const bridge = new Bridge(engine, () => ({ ...opts }), process.env.DSH_HOME, cwd)
   // The desktop reports every new turn and runs the app's own tools. Do both here.
   let active = ''
   const request = bridge.request.bind(bridge)
