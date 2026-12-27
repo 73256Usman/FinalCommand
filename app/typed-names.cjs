@@ -88,7 +88,24 @@ function given(call, seen, folder) {
     if (same.length === 1) call.function.arguments = JSON.stringify(Object.assign(args, { [key]: path.normalize(same[0]) }))
   }
 }
+// Inside C:\\work\\Projects\\General a model writes "Projects/General/guide.pdf". Unless there is such a folder in it, the folder itself is meant.
+// One name alone may be a new folder, such as app in a project called app. So that counts only for a file that is there and is read.
+function own(value, folder, reads) {
+  if (typeof value !== 'string' || !folder || !/^(?:\.[\\/])?[^\\/:*?"<>|]+[\\/]/.test(value)) return value
+  const parts = value.replace(/^\.[\\/]/, '').split(/[\\/]+/), here = path.resolve(folder).split(path.sep).map((s) => s.toLowerCase())
+  if (fs.existsSync(path.join(folder, parts[0]))) return value
+  for (let n = Math.min(parts.length - 1, here.length - 1); n > 0; n--) if (parts.slice(0, n).every((p, i) => p.toLowerCase() === here[here.length - n + i]) && (n > 1 || (reads && fs.existsSync(path.join(folder, ...parts.slice(1)))))) return parts.slice(n).join('/')
+  return value
+}
+function inside(call, folder) {
+  if (/^(?:run_python|pwsh|bash)$/.test(call.function.name)) return
+  const args = JSON.parse(call.function.arguments)
+  let changed = false
+  for (const key of ['file_path', 'path', 'file', 'output', 'outputPath', 'output_path']) { const good = own(args?.[key], folder, /^(?:file_path|path|file)$/.test(key) && call.function.name !== 'write'); if (good !== args?.[key]) { args[key] = good; changed = true } }
+  if (changed) call.function.arguments = JSON.stringify(args)
+}
 function correct(call, ask, seen = '', folder = '') {
+  inside(call, folder)
   given(call, seen, folder)
   // Only what is opened can be a slip. A new file, also inside a script, may have a name that looks like the old one.
   const key = { read: 'file_path', edit: 'file_path', run_python: 'file', doc_analytics: 'file' }[call.function.name]

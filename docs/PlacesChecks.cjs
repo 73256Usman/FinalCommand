@@ -5,6 +5,18 @@ const { real, fix, describe, note, typed } = require('../app/places.cjs')
 const places = { Home: 'C:\\Users\\Sam', Desktop: 'C:\\Users\\Sam\\OneDrive\\Desktop', Documents: 'D:\\Docs', Downloads: 'C:\\Users\\Sam\\Downloads', drives: ['C:\\', 'D:\\'] }
 const there = (...list) => (p) => list.includes(p)
 
+test('The end of the project folder is not repeated in a path', () => {
+  const { correct } = require('../app/typed-names.cjs')
+  // A path that repeats the end of the project folder means the folder itself.
+  const fs = require('node:fs'), path = require('node:path'), top = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fc-own-')), folder = path.join(top, 'Projects', 'General')
+  fs.mkdirSync(path.join(folder, 'src'), { recursive: true }); fs.writeFileSync(path.join(folder, 'a.md'), 'x')
+  const to = (name, input) => { const call = { function: { name, arguments: JSON.stringify(input) } }; correct(call, '', '', folder); return Object.values(JSON.parse(call.function.arguments))[0] }
+  assert.ok(to('doc_analytics', { outputPath: 'Projects/General/guide.pdf' }) === 'guide.pdf' && to('write', { file_path: './Projects/General/sub/b.md' }) === 'sub/b.md' && to('read', { file_path: 'General\\a.md' }) === 'a.md', 'the end of the own folder is not repeated in a path')
+  assert.ok(to('write', { file_path: 'General/a.md' }) === 'General/a.md' && to('write', { file_path: 'src/a.md' }) === 'src/a.md' && to('write', { file_path: 'Projects/Other/a.md' }) === 'Projects/Other/a.md', 'any other path stays as it is')
+  fs.mkdirSync(path.join(folder, 'Projects'))
+  assert.ok(to('write', { file_path: 'Projects/General/a.md' }) === 'Projects/General/a.md', 'a folder of that name in the project is meant when it is there')
+  fs.rmSync(top, { recursive: true })
+})
 test('An attached file is found by the name that the person sees', () => {
   // The first call was grep on "server.log" in the project, where it does not lie, and the model gave up on the right file.
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { correct } = require('../app/typed-names.cjs'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-given-')), copy = path.join(dir, 'files', 'server.log'), work = path.join(dir, 'work')
