@@ -269,7 +269,7 @@ function signs() {
     ['right with a plus', bank, [['Total Income', up], ['Total Expenses', down], ['Net', '=B2+B3']], [up, down, '=B2+B3']],
     ['right with the costs made positive', bank, [['Total Income', up], ['Total Expenses', '=ABS(SUMIF(Transactions!C2:C5,"<0"))'], ['Net', '=B2-B3']], [up, '=ABS(SUMIF(Transactions!C2:C5,"<0"))', '=B2-B3']],
     ['one line for everything', bank, [['Balance of the month', every]], [every]],
-    ['a cost that no line counts', plan, [['Total Income', "=SUM('Q3 Budget'!$B$2:$B$3)"], ['Total Expenses', "=SUM('Q3 Budget'!$B$4:$B$5)"], ['Net Savings', "=SUM('Q3 Budget'!$B$2:$B$3)-SUM('Q3 Budget'!$B$4:$B$5)"]], ["=SUM('Q3 Budget'!$B$2:$B$3)", "=SUM('Q3 Budget'!B4:B6)", "=SUM('Q3 Budget'!B2:B3)-SUM('Q3 Budget'!B4:B6)"]],
+    ['a cost that no line counts', plan, [['Total Income', "=SUM('Q3 Budget'!$B$2:$B$3)"], ['Total Expenses', "=SUM('Q3 Budget'!$B$4:$B$5)"], ['Net Savings', "=SUM('Q3 Budget'!$B$2:$B$3)-SUM('Q3 Budget'!$B$4:$B$5)"]], ["=SUM('Q3 Budget'!$B$2:$B$3)", "=SUM('Q3 Budget'!B4:B6)", "=SUM('Q3 Budget'!$B$2:$B$3)-SUM('Q3 Budget'!B4:B6)"]],
     ['savings left out on purpose', { ...plan, rows: [...plan.rows, ['Emergency Fund', 300]] }, [['Total Income', "=SUM('Q3 Budget'!B2:B3)"], ['Total Expenses', "=SUM('Q3 Budget'!B4:B6)"], ['Net', '=B2-B3']], ["=SUM('Q3 Budget'!B2:B3)", "=SUM('Q3 Budget'!B4:B6)", '=B2-B3']],
     ['a row that has a line of its own', plan, [['Total Income', "=SUM('Q3 Budget'!B2:B3)"], ['Living Expenses', "=SUM('Q3 Budget'!B4:B5)"], ['Utilities', "='Q3 Budget'!B6"]], ["=SUM('Q3 Budget'!B2:B3)", "=SUM('Q3 Budget'!B4:B5)", "='Q3 Budget'!B6"]],
   ]) is('153, 165: ' + what, run(data, rows), want)

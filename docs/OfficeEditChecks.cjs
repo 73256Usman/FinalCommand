@@ -289,6 +289,22 @@ print(json.dumps([sorted(set(re.findall(r"<(?:c:)?f>([^<]+)<",x))), str(s.data_v
   await no('other.xlsx', { old: 'row 1: Income | Amount', new: 'row 1: Income | Date | Amount' }, /other table from row 5 on \(Costs \| Budget\).*Income \| Amount \| Date/)
   await edit('same.xlsx', 'row 1: Income | Amount\nrow 2: Salary | 5400', 'row 1: Income | Date | Amount\nrow 2: Salary | 2026-07-01 | 5400'); is(cells('same.xlsx', 'Both').filter((x) => x[0]), [['Income', 'Date', 'Amount'], ['Salary', '2026-07-01 00:00:00', 5400], ['Total', null, '=SUM(C2:C2)'], ['Income', 'Date', 'Amount'], ['Rent', null, 1850], ['Food', null, 700], ['Total', null, '=SUM(C6:C7)'], ['Note', null, 'paid in cash']])
 }
+// Income in rows 2 and 3, expenses from row 4 on, each with a sum of its own: a new row between them belongs to the side that its words name.
+async function between() {
+  const make = () => py(`import openpyxl
+w=openpyxl.Workbook(); s=w.active; s.title="T"
+for r in [["Type","Category","Amount"],["Income","Salary",5400],["Income","Consulting",950],["Expense","Rent",1950],["Expense","Groceries",420]]: s.append(r)
+t=w.create_sheet("Summary")
+for r in [["Metric","Value"],["Total Income","=SUM(T!C2:C3)"],["Total Expenses","=SUM(T!C4:C5)"]]: t.append(r)
+w.save("between.xlsx")`)
+  const sums = () => JSON.parse(py('import openpyxl,json; print(json.dumps([c.value for c in openpyxl.load_workbook("between.xlsx")["Summary"]["B"]][1:]))'))
+  for (const [old, added, want] of [
+    ['row 4: Expense | Rent | 1950', 'row 4: Expense | Car insurance | 165\nrow 5: Expense | Rent | 1950', ['=SUM(T!C2:C3)', '=SUM(T!C4:C6)']],
+    ['row 3: Income | Consulting | 950', 'row 3: Income | Consulting | 950\nrow 4: Expense | Car insurance | 165', ['=SUM(T!C2:C3)', '=SUM(T!C4:C6)']],
+    ['row 3: Income | Consulting | 950', 'row 3: Income | Consulting | 950\nrow 4: Income | Tips | 40', ['=SUM(T!C2:C4)', '=SUM(T!C5:C6)']],
+    ['row 5: Expense | Groceries | 420', 'row 5: Expense | Groceries | 420\nrow 6: Expense | Phone | 40', ['=SUM(T!C2:C3)', '=SUM(T!C4:C6)']],
+  ]) { make(); const r = await edit('between.xlsx', old, added); is(sums(), want, r.note) }
+}
 // Who may do it, and what is left to other tools.
 function rules() {
   const access = require('../app/file-access.cjs'), key = process.env.FINALCOMMAND_KEY; process.env.FINALCOMMAND_KEY = 'x'
@@ -300,7 +316,7 @@ function rules() {
   } finally { if (key === undefined) delete process.env.FINALCOMMAND_KEY; else process.env.FINALCOMMAND_KEY = key }
 }
 ;(async () => {
-  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), behind(), asShown(), photo(), words(), slides(), columns()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
+  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), behind(), asShown(), photo(), words(), slides(), columns(), between()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
   console.log(`Office edits: ${checks} checks ${process.exitCode ? 'done, with faults' : 'passed'}.`)
   process.exit(process.exitCode || 0)
 })().catch((e) => { console.error(e); process.exit(1) })

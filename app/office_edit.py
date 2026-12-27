@@ -557,10 +557,15 @@ class Shift:
     """A row more or a row less at one place of one sheet, for every reference in the workbook."""
 
     def __init__(self, sheet, row, by):
-        self.sheet, self.row, self.by, self.grown, self.broken = sheet, row, by, 0, False
+        self.sheet, self.row, self.by, self.grown, self.broken, self.below = sheet, row, by, 0, False, False
 
     def ends(self, lo, hi, grow):
         if self.by > 0:
+            if self.below and hi > lo and (hi == self.row - 1 or lo == self.row):
+                # The new row is one of the rows below it: their sum begins one row earlier now, and the sum of the rows above stays as it is.
+                more = grow and lo == self.row
+                self.grown += more
+                return lo + (lo >= self.row and not more), hi + (hi >= self.row)
             more = grow and hi == self.row - 1
             self.grown += more
             return lo + (lo >= self.row), hi + (hi >= self.row or more)
@@ -713,9 +718,27 @@ class Book:
             line.attrib.pop("spans", None)
         return found
 
-    def move(self, sheet, row, by, amounts=()):
+    def nearer(self, sheet, row, new, prev, follow):
+        """Income in rows 2 and 3, expenses from row 4 on, each with a sum of its own, and a new expense between them: does it belong to the rows below?"""
+        if not prev or not follow or prev[0] != row - 1 or follow[0] != row:
+            return False
+        said = lambda v: str(v).strip().lower() if re.search(r"[^\W\d_]", str(v)) else None
+        above, below = (sum(said(v[0]) is not None and said(v[0]) == said(new.get(c, "")) for c, v in x[1].items()) for x in (prev, follow))
+        if below <= above:
+            return False
+        ends, starts = set(), set()
+        for name, part in self.sheets.items():
+            for f in self.pack.tree(part).iter(S + "f"):
+                for m in REF.finditer(f.text or ""):
+                    if m[9] and (m[1][:-1].strip("'").replace("''", "'") if m[1] else name).lower() == sheet.lower():
+                        ends |= {m[3]} if int(m[9]) == row - 1 else set()
+                        starts |= {m[3]} if int(m[5]) == row else set()
+        return bool(ends & starts)
+
+    def move(self, sheet, row, by, amounts=(), below=False):
         """Makes room for a row, or closes the gap of one that was taken out."""
         move = Shift(sheet, row, by)
+        move.below = below
         for name, part in self.sheets.items():
             tree, own = self.pack.tree(part), name.lower() == sheet.lower()
             for f in tree.iter(S + "f"):
@@ -1062,7 +1085,7 @@ class Book:
         if model:
             line = next(r for r in self.pack.tree(self.sheets[sheet]).iter(S + "row") if int(r.get("r")) == model[0])
             looks = {number(re.match(r"[A-Z]+", c.get("r"))[0]): (c.get("s"), self.kind(c, model[1].get(number(re.match(r"[A-Z]+", c.get("r"))[0]), ("", False))[1]), c.findtext(S + "f")) for c in line.iterfind(S + "c")}
-        self.move(sheet, row, 1)
+        self.move(sheet, row, 1, below=self.nearer(sheet, row, dict(zip(cols, new)), prev, follow))
         from openpyxl.formula.translate import Translator
 
         shown, source = [], model and model[0] + (model[0] >= row)

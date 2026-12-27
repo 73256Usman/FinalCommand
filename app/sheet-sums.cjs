@@ -538,7 +538,10 @@ function misnamed(at, r, c, x, book) {
     const table = [...at.rows.values()].map((row) => row.get(c)).filter((v) => v?.f && v.x !== x), taken = ({ i }) => table.some((v) => reads(v.x).some((p) => p.sheet?.toLowerCase() === o.sheet.toLowerCase() && p.c1 <= o.c1 && p.c2 >= o.c1 && p.r1 <= i && p.r2 >= i))
     const near = ` ${[at.tab, at.title(c), ...[...at.rows].filter(([i]) => i <= at.top || i === r).flatMap(([, row]) => [...row.values()].filter((v) => !v.f).map((v) => v.v))].join(' ').toLowerCase().replace(/[^\p{L}\d]+/gu, ' ')} `
     const chosen = [...words].some(([n, w]) => n !== k && [...new Set(w.values())].some((v) => near.includes(` ${v.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim()} `)))
-    if (!fits || found.score < 3 || chosen || missing.some(taken) || /(?<!\p{L})(?:latest|last|first|newest|next|max|highest|biggest|largest|open|paid|unpaid|due|pending|half|until|before|after|since|week\p{L}*|quarter\p{L}*|bis|hälfte|woche\p{L}*|quartal\p{L}*|letzte\p{L}*|erste\p{L}*|offen\p{L}*|bezahlt\p{L}*)(?!\p{L})/iu.test(near)) return null
+    // Where the column says of every row whether it is income or a cost, all rows of that side belong to "Total Expenses", and nothing has to be asked.
+    const sides = sided(own) !== 0 && inside.length > 0 && [...new Set(of.values())].every((v) => sided(v))
+    if (!fits || (found.score < 3 && !sides) || chosen || missing.some(taken) || /(?<!\p{L})(?:latest|last|first|newest|next|max|highest|biggest|largest|open|paid|unpaid|due|pending|half|until|before|after|since|week\p{L}*|quarter\p{L}*|bis|hälfte|woche\p{L}*|quartal\p{L}*|letzte\p{L}*|erste\p{L}*|offen\p{L}*|bezahlt\p{L}*)(?!\p{L})/iu.test(near)) return null
+    if (sides) return { what: `stands beside "${of.get(mine[0].i)}" and leaves out rows of this name (${missing.slice(0, 4).map(({ i }) => letter(o.c1) + i).join(', ')})`, sure: true, right: only }
     return { what: `stands beside "${of.get(mine[0].i)}" and leaves out other rows of this name (${missing.slice(0, 4).map(({ i }) => letter(o.c1) + i).join(', ')}), which is right only if that is meant`, sure: false, right: '', only, when: 'if all of them are meant' }
   }
   return sure ? { what, sure, right: only } : { what: `${what}, which is right only if they belong to it`, sure, right: '', only }
@@ -803,6 +806,9 @@ function lacking(rows, want) {
   // A "Volleyball net" with its number and its price is an item like the others, and so are "Balance savings" and "Balance checking", each from its own sheet.
   const net = [...rows].filter(([r]) => r > at.top && NET.test(at.name(r))).map(([r, row]) => [...row.values()].flatMap((o) => (o.f && !/LOOKUP|INDEX/i.test(o.x) ? reads(o.x) : [])).filter((p) => p.sheet !== undefined || (p.r2 > at.top && (p.r1 !== r || p.r2 !== r)))).filter((l) => l.length)
   if (net.length === 1 || net.flat().some((p) => p.sheet === undefined)) return null
+  // "Income" and "Expenses" below each other, both above zero: the two added up are nothing that anybody asks for.
+  const both = new Set([...rows].filter(([r, row]) => r > at.top && ![...row.values()].some((o) => /^[-(]/.test(o.v) && at.number(o))).map(([r]) => sided(at.name(r))))
+  if (rows.size - 1 <= 4 && both.has(1) && both.has(-1)) return null
   // A row that adds up the rows above it is the total, whatever it is called.
   if ([...rows].some(([r, row]) => [...row].some(([c, o]) => [...String(o.x || '').matchAll(/\bSUM\(\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)\)/gi)].some((m) => m[1].toUpperCase() === letter(c) && m[1].toUpperCase() === m[3].toUpperCase() && +m[4] < r && +m[2] <= at.top + 1 && +m[4] >= r - 2)))) return null
   const body = [...rows.keys()].filter((r) => r > at.top), cols = []
@@ -886,7 +892,11 @@ function check(rows, name = '', book = null, strict = false) {
     const meant = category(at, r, c, x, book) || lone(at, r, c, x, book)
     if (meant) { out.push({ ...meant, here: letter(c) + r, x }); continue }
     const amount = reworded(x, rows, c, book)
-    if (amount !== x) { out.push({ what: 'adds up a column of words, so it is 0, and the amounts stand in the column beside it', sure: true, here: letter(c) + r, x, right: amount }); continue }
+    if (amount !== x) {
+      // In the right column it can still stop one row early.
+      const more = misnamed(at, r, c, amount, book)
+      out.push({ what: 'adds up a column of words, so it is 0, and the amounts stand in the column beside it', sure: true, here: letter(c) + r, x, moved: amount, right: (more?.sure && more.right) || amount }); continue
+    }
     const days = ofDays(at, r, c, x, book)
     if (days) { out.push({ ...days, here: letter(c) + r, x }); continue }
     const refused = refuses(x) || nowhere(x, book), next = repeated(at, r, c, x), word = wordless(at, r, c, x, book) || misnamed(at, r, c, x, book) || require('./sheet-form.cjs').parted(at, r, c, x, book)
@@ -899,6 +909,17 @@ function check(rows, name = '', book = null, strict = false) {
     if (row) { out.push({ what: 'calculates with another row', sure: true, here: letter(c) + r, x, right: row }); continue }
     const wrong = words ? { what: 'uses the words ABOVE or LEFT, which only build_spreadsheet understands' } : fault(at, r, c, x, book), bad = wrong?.never ? wrong : word || wrong
     if (bad) out.push({ ...bad, here: letter(c) + r, x, title: bad.cells && +RANGE.exec(x)[2] === r ? at.title(column(bad.cells[0].replace(/\d+/, ''))) : '', right: bad.right ?? (words ? resolve(at, r, c, x) : right(at, r, c, x)) })
+  }
+  // "Net" is worked out from the same sums. Where one of them was wrong in its own line, it is wrong here too.
+  const repaired = new Map(out.filter((o) => o.sure && !o.text && o.right && /^SUM\([^()]*\)$/i.test(o.x)).flatMap((o) => [o.x, o.moved].filter(Boolean).map((x) => [x.toLowerCase(), o.right]))), swap = (x) => x.replace(/(?<![\w.])SUM\([^()]*\)/gi, (p) => repaired.get(p.toLowerCase()) || p)
+  // "=SUM(B2:B2)" in every row of a running total means another range in each row.
+  for (const o of out) for (const x of [o.x, o.moved]) if (x && repaired.has(x.toLowerCase()) && repaired.get(x.toLowerCase()) !== o.right) repaired.delete(x.toLowerCase())
+  for (const o of out) if (o.moved && !/^SUM\([^()]*\)$/i.test(o.x)) o.right = swap(o.right)
+  const told = new Set(out.map((o) => o.here))
+  if (repaired.size) for (const [r, row] of rows) for (const [c, { x: said, a }] of row) {
+    if (a || !said || told.has(letter(c) + r)) continue
+    const now = swap(said)
+    if (now !== said && now.length < 8000) out.push({ what: 'uses a sum that is wrong in its own line too', sure: true, here: letter(c) + r, x: said, right: now })
   }
   return out
 }
