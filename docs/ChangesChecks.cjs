@@ -1,7 +1,7 @@
 'use strict'
 // What a chat changed in its files: found for every kind of tool, counted right, and safe to take back.
 const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path')
-const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-changes-'))
+const base = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-changes-'))
 process.env.DSH_HOME = path.join(base, 'home')
 process.env.FC_KEEP = path.join(process.env.DSH_HOME, 'temp', 'undo', 'commands')
 process.env.FC_KEEP_SCRIPT = path.join(__dirname, '../app/keep.ps1')

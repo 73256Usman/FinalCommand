@@ -362,6 +362,36 @@ def _cells(path):
         return {s.title: {str(v) for row in s.iter_rows(values_only=True) for v in row if v is not None} for s in openpyxl.load_workbook(f).worksheets}
 
 
+def covered(old, new):
+    """Typed amounts that the script wrote over with formulas that read their own cell. Such a formula was meant for another sheet, and the
+    amounts are gone: told with their numbers, so that they can go back."""
+    if not new.lower().endswith((".xlsx", ".xlsm")) or max(os.path.getsize(old), os.path.getsize(new)) > 1 << 20:
+        return ""
+    import openpyxl
+    from openpyxl.utils import range_boundaries
+
+    # The kept copy is called .bak, and openpyxl takes such a name only as an open file.
+    with open(old, "rb") as a, open(new, "rb") as b:
+        was, now, out = openpyxl.load_workbook(a), openpyxl.load_workbook(b), []
+    for s in now.worksheets:
+        if s.title not in was.sheetnames or not hasattr(was[s.title], "_cells"):
+            continue
+        gone, own = [], False
+        for (r, c), cell in s._cells.items():
+            before = was[s.title]._cells.get((r, c))
+            if cell.data_type != "f" or not isinstance(cell.value, str) or before is None or isinstance(before.value, bool) or not isinstance(before.value, (int, float)):
+                continue
+            gone.append(f"{cell.coordinate} was {before.value:.10g}")
+            for name, area in re.findall(r"((?:'(?:[^']|'')+'|[\w.]+)!)?(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3})(?![\w(])", re.sub(r'"[^"]*"', "", cell.value)):
+                if name and name[:-1].strip("'").replace("''", "'").lower() != s.title.lower():
+                    continue
+                a, b, x, y = range_boundaries(area.replace("$", ""))
+                own = own or a <= c <= x and (b or 1) <= r <= (y or r)
+        if own:
+            out.append(f'on "{s.title}" {", ".join(gone[:8])}' + (f" and {len(gone) - 8} more" if len(gone) > 8 else ""))
+    return f" (OVERWRITTEN amounts: formulas stand now where typed numbers were, and they count themselves: {'; '.join(out)}. Put these numbers back into their cells first, and write the formulas to the sheet or row where the total belongs: wb[\"name of that sheet\"][\"B3\"])" if out else ""
+
+
 def newer(was, back):
     """Sheets that were made after the kept copy. Putting it back takes them away."""
     now, then = _cells(was), _cells(back)

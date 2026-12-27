@@ -1020,14 +1020,22 @@ class Book:
             if formula := as_shown(value)[1]:
                 if same(formula, self.first.get((sheet, first or row, col))) or f is not None and same(formula, f.text):
                     continue
-                value = "=" + formula
+                value = "=" + self.followed(sheet, formula, f.text if f is not None else "")
                 self.sound(value)
+                if f is not None and same(value[1:], f.text):
+                    continue
             if f is not None and not value.startswith("="):
-                kept.append(f"{at} ={f.text}")
-                continue
+                # A formula that counts itself or shows an error was put over a number by mistake, and the number may come back.
+                if not (re.fullmatch(r"[$€£]?-?\d[\d.,]*", value) and (was.startswith("#") or self.own(sheet, row, col, f.text or ""))):
+                    kept.append(f"{at} ={f.text}")
+                    continue
+                c.remove(f)
+                like = "number"
+            else:
+                like = None
             if c is None:
                 c = self.cell(sheet, row, col)
-            like = self.kind(c, date)
+            like = like or self.kind(c, date)
             value = self.parted(sheet, row, col, value, like, cells)
             like = like or self.day(sheet, col, c, value)
             # A row that is added next to this one takes its kinds from here.
@@ -1038,6 +1046,25 @@ class Book:
             self.said += self.aside
             self.aside = []
         return kept
+
+    def followed(self, sheet, formula, was):
+        """The same edit put a new column in front of the amounts and wrote the total with their old letter: =SUM(B2:B7) means C2:C7 now."""
+        ref, places = r"(?<![\w!'.$])(\$?)([A-Z]{1,3})(?=\$?\d)", [col for name, col, _, _ in self.fresh if name == sheet]
+        used = lambda x: {m[1] for m in re.findall(ref, x)}
+        now = formula
+        for col in places:
+            now = re.sub(ref, lambda m: m[1] + (letter(number(m[2]) + 1) if number(m[2]) >= col else m[2]), now)
+        return now if places and '"' not in formula and used(was) and used(formula) != used(was) == used(now) else formula
+
+    def own(self, sheet, row, col, formula):
+        """Whether a formula reads the cell that it stands in."""
+        for name, a, b in re.findall(r"((?:'(?:[^']|'')+'|[\w.]+)!)?\$?([A-Z]{1,3}\$?\d*)(?::\$?([A-Z]{1,3}\$?\d*))?(?![\w(])", re.sub(r'"[^"]*"', "", formula)):
+            if name and name[:-1].strip("'").replace("''", "'").lower() != sheet.lower():
+                continue
+            (c1, r1), (c2, r2) = [re.fullmatch(r"([A-Z]+)\$?(\d*)", x).groups() for x in (a, b or a)]
+            if (r1 or b) and number(c1) <= col <= number(c2) and int(r1 or 1) <= row <= int(r2 or 1 << 20):
+                return True
+        return False
 
     def parted(self, sheet, row, col, value, like, cells=None):
         """"165 (2026-07-25)" in a column of amounts would be words, and no sum counts words. The amount stays in the cell, and what stands
@@ -1151,6 +1178,8 @@ class Book:
 
     def add(self, sheet, row, new, prev, follow, head):
         """prev and follow: the rows around it as they stand now, (number, cells) or None."""
+        if m := re.match(r"(?:number[ _])?format(?:s|ting)?\s*:\s*(?:(?:'?[^'!]+'?!)?([A-Z]{1,3}\d+(?::[A-Z]{1,3}\d+)?))?", " ".join(new), re.I):
+            raise No(f'"{" | ".join(new)[:80]}" says how cells look and is no row, so nothing was changed. Set the look with run_python: from openpyxl import load_workbook; wb = load_workbook(...); ws = wb["{sheet}"]; for row in ws["{m[1] or "B2:B9"}"]: then for c in row: c.number_format = "$#,##0.00", or "yyyy-mm-dd" for days; wb.save(...)')
         numeric = lambda x: x and any(self.kind(there.get((x[0], c)), d) in ("number", "date", "formula") for c, (_, d) in x[1].items())
         there = self.cells(sheet)
         total = lambda x: x and re.match(r"(?:grand |sub)?\s*-?\s*(?:total|sum)\b", next(iter(x[1].values()))[0], re.I)
@@ -1160,6 +1189,9 @@ class Book:
         if model:
             line = next(r for r in self.pack.tree(self.sheets[sheet]).iter(S + "row") if int(r.get("r")) == model[0])
             looks = {number(re.match(r"[A-Z]+", c.get("r"))[0]): (c.get("s"), self.kind(c, model[1].get(number(re.match(r"[A-Z]+", c.get("r"))[0]), ("", False))[1]), c.findtext(S + "f")) for c in line.iterfind(S + "c")}
+        # The row around it has an empty cell, such as the day under a heading that is new, and this row fills all columns.
+        if len(cols) < len(new) == len(head) and set(cols) < set(head):
+            cols = list(head)
         if len(cols) > 1 and numeric(model) and not total(model) and not re.match(r"(?:grand |sub)?\s*(?:total|sum)\b", new[0], re.I):
             new, note = self.arranged(sheet, new, cols, looks, model, head)
         if len(cols) != len(new):

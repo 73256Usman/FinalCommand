@@ -49,6 +49,12 @@ async function two() {
   const own = await run(pretty('Budget_formatted.xlsx'))
   check(there() === 'Budget.xlsx Budget_formatted.xlsx' && /^created /.test((own.fileChanges || []).join('')), '148: a file of the person is not touched', [there(), own.fileChanges])
 }
+// The totals of the summary were written over the amounts of the list, and nothing said so (issue 165).
+async function covered() {
+  start(); await says('make a budget'); await run('from openpyxl import Workbook\nw = Workbook(); s = w.active; s.title = "List"\nfor r in [("Item", "Amount"), ("Salary", 5400), ("Rent", 1950), ("Food", 420)]: s.append(r)\nq = w.create_sheet("Summary"); q.append(["Metric", "Value"]); q.append(["Total", "=SUM(List!B2:B4)"])\nw.save("Plan.xlsx")')
+  const r = await run('from openpyxl import load_workbook\nw = load_workbook("Plan.xlsx"); s = w["List"]\ns["B3"] = "=SUM(List!B2:B4)"\nw.save("Plan.xlsx")')
+  check(/^changed Plan\.xlsx[^]*OVERWRITTEN amounts[^]*on "List" B3 was 1950\. Put these numbers back/.test((r.fileChanges || []).join('')), '165: the lost amount is named with its number', [r.fileChanges, r.stderr])
+}
 // "0.00" shows no currency, also when another sheet still has one.
 async function signs() {
   const { defects } = app('defects.cjs'), ask = 'can you make it look better with proper currency formatting', plain = 'for c in [c for row in wb.worksheets[0].iter_rows(min_row=2) for c in row]: c.number_format = "0.00"'
@@ -137,7 +143,7 @@ async function thinned() {
   check(!/before this script/.test(said = await now(full.replace('Cut the', 'Lowered the').replace('d.add_heading("Resume")', 'd.add_heading("My resume")'), 'make it sound better')), '171: a few new words are no loss', said)
 }
 async function main() {
-  for (const part of [same, two, signs, idle, stated, vain, thinned]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [same, two, signs, idle, stated, vain, thinned, covered]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

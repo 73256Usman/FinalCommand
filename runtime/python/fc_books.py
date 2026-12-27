@@ -272,6 +272,16 @@ class Cells(tuple):
         out = [[c.value for c in x] if isinstance(x, tuple) else x.value for x in self]
         return [x[0] for x in out] if all(isinstance(x, list) and len(x) == 1 for x in out) else out
 
+    @property
+    def row(self):
+        """"for row in ws.iter_rows(): ws.cell(row=row.row_number, column=3)" asks for the number of this row."""
+        rows = {c.row for c in self._all()}
+        if len(rows) != 1:
+            raise AttributeError("this range has more than one row: use cell.row of one of its cells")
+        return rows.pop()
+
+    row_number = row_index = row
+
     def __setattr__(self, name, value):
         # "for row in ws.iter_rows(): row.height = 25" means the height of these rows, and a width the one of the columns.
         if name in ("height", "width"):
@@ -325,6 +335,8 @@ def ready(moving=True):
                             idx = said.pop(k)
                         elif amount == 1 and k in ("count", "n", "num", "number", "shift", "shifts", "cols", "columns", "rows", "how_many"):
                             amount = said.pop(k)
+                    # "insert_cols(2, title="Date")": the new column and its heading in one.
+                    title = next((said.pop(k) for k in list(said) if k in ("title", "header", "heading", "name", "value")), None) if axis == "column" and sign > 0 and len(said) == 1 else None
                     if axis == "column" and isinstance(idx, str) and idx.isalpha():
                         idx = column_index_from_string(idx)
                     if said or idx is None:
@@ -332,6 +344,9 @@ def ready(moving=True):
                     out = real(self, idx, amount)
                     if amount > 0 and self.parent is not None:
                         shift(self, axis, idx, sign * amount)
+                    if isinstance(title, str) and title:
+                        first = next((r for r in range(1, min(self.max_row, 20) + 1) if sum(c.value is not None for c in self[r]) > 1), 1)
+                        self.cell(first, idx).value = title
                     return out
                 return move
             return made

@@ -761,6 +761,49 @@ async function otherSheets() {
   check(fits.kind === 'allow', '165: a summary alone that reads the list of the file is let through', fits)
   check(lost.kind === 'deny' && /No such sheet/.test(lost.reason), '165: one that reads a sheet that is nowhere is still turned down', lost)
 }
+// The rows of one side are named, and the line for the other side counted all rows, looked for a word that stands nowhere, or was an error.
+async function otherSide() {
+  const { settle } = app('sheet-sums.cjs'), T = 'Q3 Budget', q = `'${T}'!`, at = (f) => path.join(dir, f), { apply } = app('office-edit.cjs'), { grids } = app('defects.cjs'), given = app('given.cjs')
+  const list = [['Salary', 5400], ['Consulting', 950], ['Rent', 1950], ['Groceries', 420], ['Utilities', 185]], below = list.map(([n, v], i) => [n, i > 1 ? -v : v]), names = (l) => '=' + l.map((n) => `SUMIF(${q}A:A,"${n}",${q}B:B)`).join('+')
+  const summed = (rows, costs, income = `=SUM(${q}B2:B3)`, label = 'Total Expenses') => settle([{ name: T, headers: ['Category', 'Amount'], rows }, { name: 'Summary', headers: ['Metric', 'Value'], rows: [['Total Income', income], [label, costs], ['Net Savings', '=B2-B3']] }], 'all', 'Create a clean Q3 budget').sheets[1].rows.map((r) => r[1])
+  const right = `=SUM(${q}B4:B6)`, every = names(list.map((r) => r[0]))
+  for (const costs of [every, `=SUMIF(${q}A:A,"Expense",${q}B:B)`, `=SUM(${q}B:B)`, `=SUM(${q}B2:B6)`]) check(summed(list, costs)[1] === right, '165: the expenses are the rows that the income leaves, ' + costs.slice(0, 60), summed(list, costs))
+  check(summed(list, right, `=SUM(${q}B:B)`).slice(0, 2).join() === [`=SUM(${q}B2:B3)`, right].join(), '165: the same for an income that counts all', summed(list, right, `=SUM(${q}B:B)`))
+  for (const costs of [names(['Rent', 'Groceries', 'Utilities']), names(['Rent', 'Groceries']), `=SUM(${q}B4:B6)`]) check(summed(list, costs)[1] === costs, '165: a sum of its own rows stays, ' + costs.slice(0, 60), summed(list, costs))
+  check(summed(list, names(['Salary', 'Rent']), undefined, 'Rent and pay')[1] === names(['Salary', 'Rent']), '165: a line with another name stays')
+  check(summed([...list, ['Savings Goal', 300]], `=SUM(${q}B:B)`)[1] === `=SUM(${q}B:B)`, '165: money that is put aside may be left out, so nothing is guessed there')
+  // SUM(ABS()) is an error unless it is a formula over several cells.
+  check(summed(below, `=SUM(ABS(${q}B4:B6))`)[1] === `=ABS(SUM(${q}B4:B6))`, '165: a sum of ABS shows a number', summed(below, `=SUM(ABS(${q}B4:B6))`))
+  check(summed(below.with(3, ['Food back', 20]), `=SUM(ABS(${q}B4:B6))`)[1] === `=SUMPRODUCT(ABS(${q}B4:B6))`, '165: with amounts of both signs it stays the sum of all without their sign')
+  // An edit with a new heading in the middle, a formula in the place of an amount, and a line about the look.
+  const book = (f, sheets) => spawnSync(python, ['-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]).items():\n s=w.create_sheet(n)\n for r in rows: s.append(r)\nw.save(sys.argv[1])', at(f), JSON.stringify(sheets)]), total = { Summary: [['Metric', 'Value'], ['Total Income', '=SUM(T!B2:B3)'], ['Total Expenses', '=ABS(SUM(T!B4:B6))'], ['Net', '=B2-B3']] }
+  const lines = ['Item | Amount', ...below.map((r) => r.join(' | ')), 'Total | =SUM(B2:B6)'], wide = ['Item | Date | Amount', ...below.map((r) => r.join(' | | ')), 'Car Insurance | 2026-07-25 | -165'], send = (f, old, now) => apply(at(f), { old, new: now }).then((r) => r.note, (e) => 'NO ' + e.message), shows = (f) => grids(at(f)).map(({ rows }) => [...rows.values()].map((r) => [...r.values()].map((o) => o.v).join(' ')).join('; ')).join(' | ')
+  for (const [f, last] of [['mid1.xlsx', 'Total | =SUM(B2:B7)'], ['mid2.xlsx', 'Total | | =SUM(C2:C7)']]) {
+    book(f, { T: [['Item', 'Amount'], ...below, ['Total', '=SUM(B2:B6)']], ...total })
+    const note = await send(f, lines.join('\n'), [...wide, last].join('\n'))
+    check(/Car Insurance 46228 -165; Total 3630 \| .*Total Income 6350; Total Expenses 2720; Net 3630/.test(shows(f)), '165: a new column in the middle and a new row in one edit, ' + last, [note, shows(f)])
+  }
+  book('over.xlsx', { T: [['Item', 'Amount'], ['Salary', 5400], ['Rent', '=SUM(B2:B4)'], ['Food', 420], ['Total', '=SUM(B2:B4)']] })
+  await send('over.xlsx', 'row 3: Rent | =SUM(B2:B4)', 'row 3: Rent | 1950')
+  check(/Rent 1950; Food 420; Total 7770/.test(shows('over.xlsx')), '165: an amount takes back the place of a formula that counts itself', shows('over.xlsx'))
+  const fixed = await send('over.xlsx', 'row 5: Total | =SUM(B2:B4)', 'row 5: Total | 9000')
+  check(/comes from the cells it uses/.test(fixed) && /Total 7770/.test(shows('over.xlsx')), '165: a good formula is not replaced by a number', fixed)
+  const styled = await send('over.xlsx', 'row 5: Total | =SUM(B2:B4)', 'row 5: Total | =SUM(B2:B4)\nformat: B2:B5 =$#,##0.00')
+  check(/says how cells look and is no row[^]*ws\["B2:B5"\]/.test(styled) && grids(at('over.xlsx'))[0].rows.size === 5, '165: a line about the look does not become a row', styled)
+  // A script that wrote the totals of the summary over the amounts of the list, and one that changes fixed totals to formulas.
+  book('before.xlsx', { T: [['Item', 'Amount'], ...list, ['Total', 8905]] }); book('after.xlsx', { T: [['Item', 'Amount'], ...list.with(2, ['Rent', '=SUM(T!B2:B4)']).with(3, ['Groceries', '=B4-B6']), ['Total', 8905]] }); book('live.xlsx', { T: [['Item', 'Amount'], ...list, ['Total', '=SUM(B2:B6)']] })
+  const seen = (f) => String(spawnSync(python, ['-c', 'import sys;sys.path.insert(0,sys.argv[1]);import fc_seen;print(fc_seen.covered(sys.argv[2],sys.argv[3]))', path.join(path.dirname(python)), at('before.xlsx'), at(f)]).stdout).trim()
+  check(/OVERWRITTEN amounts[^]*on "T" B4 was 1950, B5 was 420\. Put these numbers back/.test(seen('after.xlsx')), '165: amounts that a script wrote over are named with their numbers', seen('after.xlsx'))
+  check(seen('live.xlsx') === '', '165: a total that becomes a formula is no loss', seen('live.xlsx'))
+  // The day of the new row in a column that is new.
+  const ask = 'Add a new Expense row on 2026-07-25 for Car Insurance ($165) and keep the Summary formulas accurate.', day = '2026-07-25', heads = ['Item', 'Amount', 'Date'], car = ['Car Insurance', 165, day]
+  book('d0.xlsx', { T: [['Item', 'Amount'], ...list] }); book('d1.xlsx', { T: [heads, ...list.map((r) => [...r, day]), car] }); book('d2.xlsx', { T: [heads, ...list, car] })
+  const told = (f, said = ask) => given.moved(grids(at('d0.xlsx')), grids(at(f)), said)
+  check(/gives the day of the new row to rows that were there before \(T!C2, C3/.test(told('d1.xlsx')), '165: a day that nobody named for the old rows is seen', told('d1.xlsx'))
+  check(!told('d2.xlsx') && !told('d1.xlsx', 'Add a row for Car Insurance ($165) and set every date to 2026-07-25'), '165: and not where the old rows have none, or it was asked for', told('d2.xlsx'))
+  const plain = spawnSync(python, ['-c', 'import sys;sys.path.insert(0,sys.argv[1]);import openpyxl,fc_books;fc_books.ready()\nw=openpyxl.Workbook();s=w.active\nfor r in (["Item","Amount"],["Rent",5]): s.append(r)\ns.insert_cols(2, title="Date")\nfor row in s.iter_rows(min_row=2): print(row.row_number, s["B1"].value, s["C2"].value)', path.dirname(python)], { encoding: 'utf8' })
+  check(plain.stdout.trim() === '2 Date 5', '165: a script may name the new column and ask a row for its number', plain.stdout + plain.stderr)
+}
 async function newRows() {
   const dir = path.join(temp, 'rows'); fs.mkdirSync(dir)
   const at = (f) => path.join(dir, f), { grids, defects, unmet } = app('defects.cjs'), given = app('given.cjs'), { apply } = app('office-edit.cjs'), { correct } = app('sheet-results.cjs')
@@ -937,7 +980,7 @@ async function units() {
 
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

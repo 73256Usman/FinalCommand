@@ -140,6 +140,13 @@ function moved(was, now, ask) {
     for (const [r, row] of next) { const k = words(row); if (k) at.set(k, at.has(k) ? 0 : r) }
     const seen = new Map()
     for (const row of rows.values()) seen.set(words(row), (seen.get(words(row)) || 0) + 1)
+    // "Date" is a new column: the day of the new row says nothing about the rows from before.
+    const born = (said.match(DAY) || []).map((d) => days(d).flatMap((x) => x.all)).flat(), stamped = []
+    for (const row of rows.values()) {
+      const k = words(row), r = seen.get(k) === 1 && at.get(k), put = r && [...next.get(r)].find(([c, o]) => !row.get(c)?.v && !o.f && o.v !== '' && (born.includes(Math.floor(o.v) - 25569) || days(o.v).some((d) => d.all.some((n) => born.includes(n)))))
+      if (put && [...row.values()].some((o) => /^-?\d/.test(o.v))) stamped.push(letter(put[0]) + r)
+    }
+    if (stamped.length) return `gives the day of the new row to rows that were there before (${name}!${stamped.slice(0, 8).join(', ')}${stamped.length > 8 ? ` and ${stamped.length - 8} more` : ''}), and nobody named a day for them. Empty these cells, keep the day of the new row, and say in the answer that the days of the older rows are not known`
     for (const row of rows.values()) {
       const k = words(row), r = seen.get(k) === 1 && at.get(k), other = r && [...row].filter(([c, o]) => !o.f && /\d/.test(o.v) && next.get(r).get(c) && !next.get(r).get(c).f && next.get(r).get(c).v !== o.v && !(Number(next.get(r).get(c).v) === Number(o.v)) && !days(o.v).some((d) => d.all.includes(Math.floor(next.get(r).get(c).v) - 25569)))
       if (other?.length) out.push({ name, r, k: [...row.values()].find((o) => /\p{L}{2}/u.test(o.v)).v, cells: other.map(([c, o]) => [letter(c) + r, day(o), day(next.get(r).get(c))]) })
