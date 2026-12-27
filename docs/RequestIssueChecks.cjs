@@ -778,6 +778,15 @@ async function newRows() {
   check(/"Expense" was left out of it, since the table has no column for it/.test((await put(three, 'Expense | 2026-07-25 | Car Insurance | 165')).note), '165: and the word that has no column is named')
   const wide = await put(three, 'Insurance | Car | 2026-07-25 | 165')
   check(wide.rows === 4 && /has 4 values and the table on the sheet "Q3" has 3 columns: Category \| Date \| Amount/.test(wide.note), '165: too many values are refused, with the headings', wide)
+  // The words of the app about a file, sent back as if they stood in it, and a row that is there already.
+  const full = [...three, ['Car Insurance', '2026-07-25', 165]], about = 'row 5: Car Insurance | 2026-07-25 | 165; sheet "Summary", 3 rows: Item | Value / Total Income | =SUMIF(\'Q3\'!C:C,"Income"… / Total Expenses | =SUMIF…'
+  book('noted.xlsx', { Q3: full, Summary: summary })
+  const send = (old, now) => apply(at('noted.xlsx'), { old, new: now }).then((r) => r.note || 'changed', (e) => e.message)
+  const twice = await send(about, about + '\n' + about.replace('row 5', 'row 6')), short = await send('row 5: Car | 165', 'row 5: Car | 165\nrow 6: Car Insurance | 2026-07-25 | 165'), other = await send(about, about + '\nrow 6: Phone | 2026-07-28 | 60')
+  check(/is a note of the app about this file[^]*is in the file already: [^]*Car Insurance \| 2026-07-25[^]*the work is done: give the answer now/.test(twice) && grids(at('noted.xlsx'))[0].rows.size === 5, '165: an edit that quotes the app hears that the row is there', twice)
+  check(/does not stand in it\. Nothing was changed\. What new_string adds is in the file already/.test(short), '165: so does one whose old text is wrong', short)
+  check(/note of the app[^]*Read the file and copy one line/.test(other) && !/already/.test(other), '165: a row that is not there yet is not called there', other)
+  check(/closest lines are/.test(await send('row 3: Rentt | 2026-07-01 | 1950', 'row 3: Rent | 2026-07-01 | 2000')), '165: other wrong lines get the closest ones as before')
   // What a script did to the rows that were there.
   const ask = 'Add a new Expense row on 2026-07-25 for Car Insurance ($165) and keep the Summary formulas accurate.', extra = ['2026-07-25', 'Car Insurance', 'Expense', 165]
   book('was.xlsx', { Q3: four, Summary: summary }); book('good.xlsx', { Q3: [...four, extra], Summary: summary }); book('days.xlsx', { Q3: [four[0], ...four.slice(1).map((r) => ['2026-07-25', ...r.slice(1)]), extra], Summary: summary }); book('bare.xlsx', { Q3: [...four, ['2026-07-25', 'Expense', 'Expense', 165]], Summary: summary })

@@ -257,6 +257,28 @@ def by_slide(text, a, b):
     return on_slide(lines, "\n".join([f"[{title}]"] + [x for x in a if clean(x) in there]), "\n".join(x for x in b if clean(x) in there or clean(x) not in map(clean, a)))
 
 
+# "...; sheet "Summary", 4 rows: Metric | Value / ..." is how the app tells what a file holds now. No line of a file looks like that.
+NOTE = re.compile(r'\s*(?:; sheet "[^"\n]*", \d+ rows?: .*| If it cannot be done with edit, .*)$', re.M)
+
+
+def there_now(text, old, new):
+    """What is to be added stands in the file already. Told only that the old text is missing, a model tries the same again."""
+    noted = NOTE.search(old)
+    if noted:
+        old, new = NOTE.sub("", old), NOTE.sub("", new)
+    plain = lambda s: bare(s).replace(" 00:00:00", "").strip(" .")
+    have = {plain(x): x.strip() for x in text.split("\n") if x.strip()}
+    known = {plain(x) for x in re.split(r"\n| / ", old)}
+    more = [x for x in dict.fromkeys(re.split(r"\n| / ", new)) if x.strip() and (noted or plain(x) not in known)]
+    found = [have.get(plain(x)) for x in more]
+    said = "old_string is a note of the app about this file and no line of it, so nothing was changed. " if noted else "old_string does not stand in it. Nothing was changed. "
+    if more and all(found) and all(len(plain(x)) > 3 for x in more):
+        few = list(dict.fromkeys(found))
+        raise No(f"{said}What new_string adds is in the file already: {' // '.join(few[:4])[:500]}. Do not add it a second time. If the request asks for nothing else, the work is done: give the answer now.\n")
+    if noted:
+        raise No(said + "Read the file and copy one line as it is shown there.\n")
+
+
 def replaced(text, old, new, every):
     """The text with old replaced. Small slips in the old text (line numbers, spaces) do not matter while the place is clear."""
     old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
@@ -274,6 +296,7 @@ def replaced(text, old, new, every):
         raise No(f"old_string stands {count} times in it. Nothing was changed. Give the whole line, or a line more before it, so that only one place fits. It stands in: " + " // ".join(lines))
     if count:
         return text.replace(old, new)
+    there_now(text, old, new)
     lines, want = text.split("\n"), [bare(x) for x in re.split(r"\n| / ", old) if x.strip()]
     shown = [i for i, x in enumerate(lines) if x.strip()]
     found = [n for n in range(len(shown) - len(want) + 1) if want and all(bare(lines[shown[n + k]]) == w for k, w in enumerate(want))]
