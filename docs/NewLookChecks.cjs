@@ -49,6 +49,19 @@ v = DataValidation(type="list", formula1='"open,done"'); ws.add_data_validation(
 o = wb.create_sheet("Tasks"); o.append(["Task", "Owner", "Hours", "Notes"]); o.append(["Paint", "Sam", 4, "a long remark " * 8]); o.append(["Floor", "Ann"]); o.append(["Roof", "Kim", 12.5])
 wb.save("a.xlsx")`)
   const was = await see('a.xlsx')
+  // Only the sign of the money: nothing else of the look is different, and pieces, shares and order numbers have none.
+  await run('import shutil; shutil.copyfile("a.xlsx", "m.xlsx")')
+  r = await run('from fc_look import money; money("m.xlsx", "€")')
+  const paid = await see('m.xlsx'), rest = (s) => JSON.stringify(Object.entries(s.Sales.cells).filter(([k]) => !/^C[4-7]$/.test(k)))
+  check(!r.exitCode && /shows 4 amounts as €1,234\.50 now: Sales!C4, Sales!C5, Sales!C6, Sales!C7/.test(r.stdout), '165: the amounts got their sign', r)
+  check(values(was) === values(paid) && rest(was) === rest(paid) && ['C4', 'C7'].every((k) => /€/.test(paid.Sales.cells[k][1])), '165: and everything else is as it was', [paid.Sales.cells, was.Sales.cells])
+  r = await run('from fc_look import money; money("m.xlsx", "€")')
+  check(/no amount that needs a sign/.test(r.stdout), '165: a second time there is nothing to do', r)
+  // A range and a number format in the places of the money and the color.
+  for (const args of ['"C4:C7", "$#,##0.00"', '["C4:C7"], "currency"', '"$#,##0.00"', '"$C$4:$C$7", "[$$-409]#,##0.00"', '"Sales!C4:C7", "USD"']) {
+    await run('import shutil; shutil.copyfile("a.xlsx", "n.xlsx")'); r = await run(`from fc_look import tidy; tidy("n.xlsx", "Sales", ${args})`)
+    const form = (await see('n.xlsx')).Sales.cells.C4[1]; check(!r.exitCode && form === '"$"#,##0.00;[Red]-"$"#,##0.00', '165: a range is no sign of money: ' + args, [form, r.stderr])
+  }
   r = await run('from fc_look import tidy; tidy("a.xlsx", currency="€", color="green", chart=True)')
   const now = await see('a.xlsx'), c = now.Sales?.cells || {}
   check(!r.exitCode && /new look on the sheets Sales, Tasks/.test(r.stdout) && /Shown as money \(as €1,234\.50\): Revenue\./.test(r.stdout) && /Added a bar chart/.test(r.stdout), 'the result says what was done', r)
@@ -85,7 +98,7 @@ wb.save("a.xlsx")`)
   // The sign that a script took away from some of the amounts, and the ordinary case beside it.
   const ask = 'can you make it look better with proper currency formatting', tells = (f, asked = ask) => D.defects(at(f), { about: asked, asked, fresh: true }).filter((s) => /sign of the money|currency format/.test(s)).join()
   await run('from openpyxl import load_workbook\nwb = load_workbook("Plan.xlsx")\nfor row in range(3, 14):\n    for c in "CD": wb["Budget"][f"{c}{row}"].number_format = "#,##0.00"\nwb.save("e.xlsx")')
-  check(/column C \(Planned\), column D \(Actual\) on the sheet "Budget" without the sign.*tidy\("e\.xlsx"\)/.test(tells('e.xlsx')) && !tells('Plan.xlsx') && !tells('e.xlsx', 'make it look better'), 'amounts that lost their sign are seen', [tells('e.xlsx'), tells('Plan.xlsx')])
+  check(/column C \(Planned\), column D \(Actual\) on the sheet "Budget" without the sign.*money\("e\.xlsx"\)/.test(tells('e.xlsx')) && !tells('Plan.xlsx') && !tells('e.xlsx', 'make it look better'), 'amounts that lost their sign are seen', [tells('e.xlsx'), tells('Plan.xlsx')])
   await run('from fc_look import tidy; tidy("e.xlsx")')
   check(!tells('e.xlsx'), 'and the line that is named sets it right', tells('e.xlsx'))
 }

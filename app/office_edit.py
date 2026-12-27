@@ -1481,6 +1481,37 @@ def as_lines(text):
     return "\n".join(out) or None
 
 
+def only_signs(old, new, text):
+    """The sign of the money where a new text says "$5,400.00" for 5400 of the file and nothing else is different, or ""."""
+    form = r"(?<![\w.,])[$€£¥₹]\s?-?\d[\d,]*(?:\.\d+)?(?![\w.])|(?<![\w.,$€£¥₹])-?\d[\d,]*(?:\.\d+)?(?![\w.])"
+    def level(s):
+        s = re.sub(r"\s*\((?:in |as )?(?:currency|dollars?|euros?)?\s*(?:[$€£¥₹]?#,##0(?:\.0+)?)?\)", "", s)
+        s = re.sub(form, lambda m: str(float(re.sub(r"[^0-9.-]", "", m[0]))) if len(m[0]) < 16 else m[0], s)
+        return re.sub(r"\s+", " ", s).strip()
+    a, b = re.findall(r"[$€£¥₹]\s?-?\d", old), re.findall(r"[$€£¥₹]\s?-?\d", new)
+    # Amounts that the file does not hold are a mistake of another kind, and the text says that.
+    there = set(re.findall(r"-?\d+\.\d+", level(text)))
+    return b[0][0] if len(b) > len(a) and level(old) == level(new) and all(level(x).lstrip("$€£¥₹ ") in there for x in re.findall(r"[$€£¥₹]\s?-?\d[\d,]*(?:\.\d+)?", new)) else ""
+
+
+def signed(path, text, sign):
+    """The amounts stay the same numbers and get the look that the text shows."""
+    import contextlib
+    import io
+
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "python"))
+    import fc_look
+
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            new = fc_look.money(path, sign)
+    except ValueError as e:
+        raise No(str(e))
+    if not new:
+        raise No(f"The amounts show the sign {sign} already, and their values are the same in both texts. Nothing was changed.")
+    return {"before": text, "said": [f"{len(new)} amounts have a currency format with {sign} now ({', '.join(new[:6])}{' and more' if len(new) > 6 else ''}), and their values stay the same numbers"], "kept": []}
+
+
 def told(text):
     """{(sheet, cell): formula} of the lines that begin with "formulas:"."""
     return {(s, a): v for s, a, v in taken_apart("\n".join(x for x in text.replace("\r\n", "\n").split("\n") if MARK.match(x.strip()) or x.strip().startswith("formulas: ")))[1]}
@@ -1568,6 +1599,8 @@ def run(job):
             sets = [(s, a, v) for (s, a), v in told(now).items() if s in data.sheets and not (before.get((s, a)) and same(v[1:], before[s, a][1:]))]
     except No:
         found = loose(data, text, job["old"], job["new"], job.get("all")) if book else None
+        if not found and book and (sign := only_signs(job["old"], job["new"], text)):
+            return signed(path, text, sign)
         if not found:
             raise
         now, sets = found

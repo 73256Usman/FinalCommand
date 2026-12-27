@@ -169,7 +169,7 @@ function unsigned(ask, styles, sheets, file = '') {
   const signs = new Set([5, 6, 7, 8, 42, 44, ...[...styles.matchAll(/<numFmt\b[^>]*>/g)].filter((m) => SIGN.test((/formatCode="([^"]*)"/.exec(m[0])?.[1] || '').replace(/&quot;/g, '"'))).map((m) => Number(/numFmtId="(\d+)"/.exec(m[0])?.[1]))])
   const forms = [...(/<cellXfs\b[\s\S]*?<\/cellXfs>/.exec(styles)?.[0] || '').matchAll(/<xf\b[^>]*>/g)].map((m) => signs.has(Number(/numFmtId="(\d+)"/.exec(m[0])?.[1])))
   const bare = [...(/<cellXfs\b[\s\S]*?<\/cellXfs>/.exec(styles)?.[0] || '').matchAll(/<xf\b[^>]*>/g)].map((m) => Number(/numFmtId="(\d+)"/.exec(m[0])?.[1] || 0) === 0)
-  const line = `This one line in run_python sets it: from fc_look import tidy; tidy("${file || 'FILE.xlsx'}")`
+  const line = `This one line in run_python sets it: from fc_look import money; money("${file || 'FILE.xlsx'}")`
   const used = (rows) => [...rows.values()].some((row) => [...row.values()].some((o) => forms[o.s ?? 0] && (o.f || !o.t))), any = sheets.some(({ rows }) => used(rows))
   for (const { name, rows } of sheets) {
     const top = Math.min(...rows.keys()), heads = []
@@ -184,7 +184,7 @@ function unsigned(ask, styles, sheets, file = '') {
       continue
     }
     const cols = list.map((h, c) => c).filter((c) => sort(list, c) && (!any || PURE.test(list[c])) && [...rows].some(([r, row]) => r > top && (row.get(c + 1)?.f || /^-?\d[\d.,]*$/.test(row.get(c + 1)?.v || ''))))
-    if (cols.length) return `shows its amounts without a currency format, although the request asks for one. Set number_format "${coin(ask)}#,##0.00" on the cells of ${cols.slice(0, 4).map((c) => `column ${letter(c + 1)} (${list[c]})`).join(', ')}${sheets.length > 1 ? ` on the sheet "${name}"` : ''} and on the other amounts`
+    if (cols.length) return `shows its amounts without a currency format, although the request asks for one. This one line in run_python sets it: from fc_look import money; money("${file || 'FILE.xlsx'}", "${coin(ask)}"). It means the cells of ${cols.slice(0, 4).map((c) => `column ${letter(c + 1)} (${list[c]})`).join(', ')}${sheets.length > 1 ? ` on the sheet "${name}"` : ''} and on the other amounts`
   }
   // "Total Income" in a line of "Metric | Value": there the name of the row says that it is money.
   if (any) for (const { name, rows } of sheets) {

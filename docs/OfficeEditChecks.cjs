@@ -285,6 +285,14 @@ print(json.dumps([sorted(set(re.findall(r"<(?:c:)?f>([^<]+)<",x))), str(s.data_v
   await edit('list.xlsx', 'headers: ["Category", "Type", "Amount"]', 'headers: ["Category", "Type", "Date", "Amount"]'); is(q3('list.xlsx').slice(0, 2), [['Category', 'Type', 'Date', 'Amount'], ['Salary', 'Income', null, 5400]])
   await edit('list2.xlsx', '["Groceries", "Expense", 705]', '["Groceries", "Expense", 705],\n["Phone", "Expense", 40]'); is(q3('list2.xlsx').slice(4, 6), [['Groceries', 'Expense', 705], ['Phone', 'Expense', 40]])
   await no('list2.xlsx', { old: 'headers: ["Category", "Colour"]', new: 'headers: ["Category", "Size"]' }, /does not stand in it/)
+  // The same amounts with the sign of the money: they stay numbers and get the look. The whole file as the app tells it is no text of the file.
+  const form = (f) => JSON.parse(py(`import openpyxl,json; w=openpyxl.load_workbook("${f}"); print(json.dumps([[c.value, c.number_format] for s in w for r in s for c in r if c.column_letter in "BC" and c.row > 1 and not (isinstance(c.value, str) and c.value[0] != "=")]))`))
+  py('import openpyxl; w=openpyxl.load_workbook("list2.xlsx")\nfor s in w:\n  for r in s:\n    for c in r: c.number_format="#,##0.00"\nw.save("signs.xlsx")')
+  const paid = await edit('signs.xlsx', 'sheet "Q3 Budget", 6 rows: Category | Type | Amount / Salary | Income | 5400 / Contract | Income | 950', 'sheet "Q3 Budget", 6 rows: Category | Type | Amount (currency $#,##0.00) / Salary | Income | $5,400.00 / Contract | Income | $950.00')
+  ok(/have a currency format with \$ now/.test(paid.note) && q3('signs.xlsx')[1][2] === 5400 && form('signs.xlsx').filter(([v]) => typeof v === 'number').every(([, f]) => /\$/.test(f)), JSON.stringify(form('signs.xlsx')))
+  await no('signs.xlsx', { old: 'sheet "Q3 Budget", 6 rows: Category / Salary | Income | 5400', new: 'sheet "Q3 Budget", 6 rows: Category / Salary | Income | $5,400.00' }, /show the sign \$ already/)
+  for (const [a, b] of [['5400', '$5,400.50'], ['7777', '$7,777.00'], ['1234567', '$1,234,568.00']]) await no('signs.xlsx', { old: 'sheet "Q3 Budget", 6 rows: Category / Salary | Income | ' + a, new: 'sheet "Q3 Budget", 6 rows: Category / Salary | Income | ' + b }, /does not stand in it/)
+  await edit('signs.xlsx', 'Salary | Income | 5400', 'Salary | Income | $5,600.00'); is(q3('signs.xlsx')[1], ['Salary', 'Income', 5600], 'another amount is a new value')
   // No new column: a new name, one more at the end, and a heading that was missing above values that are there.
   await edit('last.xlsx', old, 'row 1: Category | Type | Amount | Date'); is(q3('last.xlsx').slice(0, 2), [['Category', 'Type', 'Amount', 'Date'], ['Salary', 'Income', 5400, null]])
   await edit('words.xlsx', old, 'row 1: Category | Kind | Amount'); is(q3('words.xlsx')[0], ['Category', 'Kind', 'Amount'])

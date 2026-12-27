@@ -43,6 +43,28 @@ def _form(currency, whole=False):
     return f'"{s}"{n};[Red]-"{s}"{n}' if len(s) == 1 else f'{n} "{s}";[Red]-{n} "{s}"'
 
 
+def _meant(currency, color):
+    """tidy("B.xlsx", "Summary", "B2:B4", "$#,##0.00") puts a range and a number format where the money and the color belong. The range stood
+    in every amount as its sign. Gives back what is a sign, and what is a color."""
+    sign = shade = None
+    for v in (currency, color):
+        v = v[0] if isinstance(v, (list, tuple)) and v else v
+        s = str(v or "").strip()
+        if not s or re.fullmatch(r"'?[^'!]*'?!?\$?[A-Za-z]{1,3}\$?\d*:\$?[A-Za-z]{1,3}\$?\d*|\$?[A-Za-z]{1,3}\$?\d+", s):
+            continue
+        found = COIN.search(s)
+        if s.lower() in COLORS or re.fullmatch(r"#?(?:[0-9A-Fa-f]{2})?[0-9A-Fa-f]{6}", s):
+            shade = shade or s
+        elif found:
+            local = re.search(r"\[\$([^\]-]+)", s)
+            sign = sign or (local[1] if local else found[0] if found[0] != "[$" else None)
+        elif re.fullmatch(r"(?:currency|money|accounting|dollars?)", s, re.I):
+            sign = sign or "$"
+        elif re.fullmatch(r"[^\W\d_]{1,8}\.?", s):
+            sign = sign or s
+    return sign, shade
+
+
 def _held(path):
     """What openpyxl does not write back. Then the original stays as it is."""
     import zipfile
@@ -128,8 +150,8 @@ def _money(ws, head, cols, asked, items):
     return pure | signed
 
 
-def dress(ws, currency=None, color=None, keep=None):
-    """One sheet. Gives back the names of the columns with money."""
+def dress(ws, currency=None, color=None, keep=None, plain=False):
+    """One sheet. Gives back the names of the columns with money. plain=True gives the amounts their sign and leaves everything else."""
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.properties import PageSetupProperties
@@ -177,7 +199,7 @@ def dress(ws, currency=None, color=None, keep=None):
                 said = " ".join(str(y.value) for y in full.get(x.row, ()) if _word(y.value))[:80] if not head or c in money else ""
                 old = x.number_format or "General"
                 if hasattr(x.value, "year"):
-                    if "h" in old.lower() and not any(getattr(x.value, k, 0) for k in ("hour", "minute", "second")):
+                    if not plain and "h" in old.lower() and not any(getattr(x.value, k, 0) for k in ("hour", "minute", "second")):
                         x.number_format = "yyyy-mm-dd"
                 elif c in money and "%" not in old and not (_word(x.value)) and not (COUNT.search(said) and not PURE.search(said)):
                     # A sign that is there stays, unless another one is asked for.
@@ -188,6 +210,8 @@ def dress(ws, currency=None, color=None, keep=None):
                 elif currency and old == "General" and head and (_number(x.value) or _formula(x.value)) and VALUE.match(title) and _paid(ws.cell(x.row, first).value):
                     # "Metric | Value": the name of the row says that it is money.
                     x.number_format = _form(currency)
+                elif plain:
+                    continue
                 elif old == "General" and (_number(x.value) or _formula(x.value)) and not NAMES.search(title):
                     if SHARE.search(title or said) and typed and all(-1.5 <= v <= 1.5 for v in typed):
                         x.number_format = "0.0%"
@@ -195,6 +219,13 @@ def dress(ws, currency=None, color=None, keep=None):
                         x.number_format = "0.0%"
                     elif typed and any(abs(v) >= 1000 or v != int(v) for v in typed):
                         x.number_format = "#,##0" if all(v == int(v) for v in typed) else "#,##0.00"
+        if plain:
+            # "$5,400.00" is wider than "5400", and a column that is too narrow shows ####.
+            for c in cols:
+                d, long = ws.column_dimensions[get_column_letter(c)], [len(f"{x.value:,.2f}") + 3 if _number(x.value) else 13 for x in (ws.cell(r, c) for r in items) if COIN.search(x.number_format or "") and (_number(x.value) or _formula(x.value))]
+                if long and not d.hidden and d.width < max(long):
+                    d.width = max(long)
+            continue
         for r in ([head] if head else []) + rows:
             kind, tall = kinds[r], any(isinstance(x.value, str) and not _formula(x.value) and len(x.value) > 60 for x in full[r])
             if r in inside or kind in ("title", "note"):
@@ -231,6 +262,8 @@ def dress(ws, currency=None, color=None, keep=None):
                 size = 10 if hasattr(v, "year") else len(f"{v:,.2f}") + 2 * (c in money) if _number(v) else 12 if _formula(v) else max(map(len, str(v).split("\n")))
                 sizes.append(min(size, 34) if kinds[r] == "head" else size)
             need[c] = max(need.get(c, 0), min(60, max(sizes) + 3))
+    if plain:
+        return list(dict.fromkeys(named))
     for r, kind in kinds.items():
         x = full[r][0]
         if kind == "title" and r not in inside:
@@ -256,6 +289,7 @@ def tidy(file, sheet=None, currency=None, color=None, chart=None, out=None, **_)
     out="New.xlsx" leaves the file as it is and saves the new look there."""
     import openpyxl
 
+    currency, color = _meant(currency, color)
     if hasattr(file, "cell"):
         dress(file, currency or _sign(file.parent), COLORS.get(str(color).lower()) if color else None, currency)
         return file
@@ -295,7 +329,32 @@ def tidy(file, sheet=None, currency=None, color=None, chart=None, out=None, **_)
     return out
 
 
+def money(file, currency=None, sheet=None, **_):
+    """money("Budget.xlsx", "$") shows every amount with the sign of the money. No other look, no value and no formula is changed."""
+    import openpyxl
+
+    own, held = str(file), _held(file)
+    if held:
+        raise ValueError(f"{os.path.basename(own)} holds {' and '.join(held)}, and that would be lost here. Nothing was changed.")
+    wb = openpyxl.load_workbook(own, keep_vba=own.lower().endswith(".xlsm"))
+    coin = _meant(currency, None)[0] or _sign(wb) or "$"
+    named = next((w for w in wb.worksheets if sheet and w.title.lower() == str(sheet).strip().lower()), None)
+    form, had = _form(coin), {(ws.title, c.coordinate): c.number_format for ws in wb.worksheets for row in ws.iter_rows() for c in row}
+    for ws in [named] if named else wb.worksheets:
+        if ws.sheet_state == "visible" and ws.max_row * ws.max_column < 600000:
+            dress(ws, coin, None, coin, True)
+    new = [f"{ws.title}!{c.coordinate}" for ws in wb.worksheets for row in ws.iter_rows() for c in row if c.value is not None and c.number_format != had.get((ws.title, c.coordinate), "General")]
+    if not new:
+        print(f"{os.path.basename(own)} has no amount that needs a sign. Nothing was changed.")
+        return new
+    wb.save(own)
+    print(f"{os.path.basename(own)} shows {len(new)} amount{'s' * (len(new) > 1)} as {form.split(';')[0].replace(chr(34), '').replace('#,##0.00', '1,234.50')} now: {', '.join(new[:8])}{' and more' if len(new) > 8 else ''}. No value and no formula was changed.")
+    return new
+
+
 def __getattr__(name):
+    if re.match(r"(?:apply_|make_|set_|add_|format_)?(?:currency|money|dollar|euro)", name, re.I):
+        return money
     # style_sheet, format_workbook, beautify: small models guess a name that fits.
     if re.match(r"(?:apply_|make_|set_)?(?:style|format|beaut|pretty|polish|clean|look|restyle|theme|design)", name, re.I) and not name.startswith("__"):
         return tidy
