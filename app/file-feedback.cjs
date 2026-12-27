@@ -42,7 +42,7 @@ function repeats(messages, state) {
   const errors = new Map()
   const found = new Map()
   const went = new Map()
-  const edits = new Map(), scripts = new Map(), failures = new Map(), crashes = new Map(), log = []
+  const edits = new Map(), scripts = new Map(), failures = new Map(), crashes = new Map(), lifted = new Map(), log = []
   // After a change to a file the same step is a new test, whether it failed or went well before.
   const changed = (own) => { for (const map of [seen, errors, went, crashes]) for (const k of map.keys()) if (k !== own) map.delete(k) }
   // A script that wrote a file and then crashed has not solved anything. Only a step that failed because of that very file is a new test now.
@@ -52,7 +52,7 @@ function repeats(messages, state) {
     for (const k of seen.keys()) if (k !== own && files.some((x) => failures.get(k)?.includes(x))) seen.delete(k)
   }
   for (const m of messages) {
-    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { for (const map of [seen, errors, went, edits, scripts, failures, crashes]) map.clear(); log.length = 0 }
+    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { for (const map of [seen, errors, went, edits, scripts, failures, crashes, lifted]) map.clear(); log.length = 0 }
     const f = m.role === 'tool' && calls.get(m.tool_call_id)
     if (!f) continue
     const value = text(m) || ''
@@ -71,6 +71,10 @@ function repeats(messages, state) {
         // Which scripts wrote this file before it was corrected by hand.
         if (/^(?:write|edit)$/.test(f.name)) for (const s of scripts.values()) if (s.files.some((x) => f.arguments.includes(x))) s.hand = s.files.find((x) => f.arguments.includes(x))
         continue
+      }
+      // A command that did something, such as a copy or an installation, says nothing about files. What failed before it may work now, but not for ever.
+      if (f.name !== 'run_python' && !require('./harmless.cjs').glances(code(f.arguments))) {
+        for (const k of seen.keys()) if (k !== f.name + f.arguments && (lifted.get(k) || 0) < 2) { seen.delete(k); lifted.set(k, (lifted.get(k) || 0) + 1) }
       }
       const files = wrote(value)
       if (files.length) {

@@ -56,6 +56,12 @@ function crashing() {
   check(!back.stuck([ask, ...runs(3)], next('import numpy as np\nvalues = np.arange(24)\nprint(values.shape)\n' + line)), '166: a short look at the values is no repeat')
   check(!back.stuck([ask, ...runs(3), ...step('write', { file_path: 'rows.csv', content: 'x' }, 'Created file rows.csv')], next(script(9))), '166: a file was made in between')
   check(!back.stuck([ask, ...runs(3), user('try it again please')], next(script(9))), '166: the person asked again')
+  // 153: the script failed because a file was not there. A command then brought it.
+  const missing = { code: "import csv\nprint(list(csv.reader(open('bank.csv'))))" }, gone = step('run_python', missing, crash("FileNotFoundError: No such file or directory: 'bank.csv'", "open('bank.csv')")), shell = (command) => step('pwsh', { command }, '(no output)'), again = call('run_python', missing)
+  check(back.stuck([ask, ...gone], again), '153: nothing happened in between')
+  for (const command of ['Copy-Item "D:\\in\\bank.csv" -Destination "."', 'pip install csvkit', 'Get-Content a.csv > bank.csv', 'if (Test-Path a.csv) { Rename-Item a.csv bank.csv }']) check(!back.stuck([ask, ...gone, ...shell(command)], again), '153: a command changed something: ' + command)
+  for (const command of ['Get-ChildItem', 'dir | Select-Object Name', 'Get-Content a.csv 2>$null', 'Get-ChildItem | Where-Object { $_.Length -gt 3 }']) check(back.stuck([ask, ...gone, ...shell(command)], again), '153: a look changes nothing: ' + command)
+  check(back.stuck([ask, ...[1, 2, 3].flatMap((n) => [...gone, ...shell('Copy-Item x' + n + ' .')])], again), '153: three failures with a copy before each are enough')
   // The very same script counts even when its half done work changed a file.
   const same = { code: script(1) }
   check(back.stuck([ask, ...step('run_python', same, crash(error, line, ['changed part.csv']))], call('run_python', same)), '166: the same letters after a crash that wrote a file')

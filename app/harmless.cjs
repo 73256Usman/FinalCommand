@@ -96,6 +96,8 @@ const LOOK = new Set('get-childitem gci ls dir get-content gc cat type select-st
 const OPENS = new Set('get-childitem gci ls dir get-content gc cat type get-item gi test-path resolve-path get-filehash import-csv select-string sls'.split(' '))
 // These hand on files of the project themselves, and these hand on unchanged what they were given.
 const LISTS = new Set('get-childitem gci ls dir get-item gi resolve-path get-location gl pwd'.split(' ')), KEEPS = new Set('sort-object sort get-unique'.split(' '))
+// Does every part of this command only show something? Rough on purpose: only to tell whether the state of the files may be another one now.
+const glances = (command) => !/(?:^|[^-=\d])>{1,2}(?!\s*(?:\$null|&\d))/.test(String(command || '')) && String(command || '').split(/[;|&(){}\r\n]+/).map((x) => /^\s*([\w.-]+)/.exec(x)?.[1].toLowerCase()).filter(Boolean).every((x) => LOOK.has(x) || /^(?:cd|set-location|start-sleep|sleep|where-object|where|foreach-object|foreach|if|else|echo|findstr|grep|head|tail)$/.test(x))
 // Parameters that reach beyond the files named in the command. PowerShell takes every shorter form of a name, too.
 const BEYOND = 'computername credential stream asjob outvariable pipelinevariable'.split(' ')
 // more judges a command that does something else than look, for Auto.
@@ -196,4 +198,4 @@ const stopped = new Set()
 // A command counts names from its own folder, and that has to be the project.
 const atHome = (args, folder) => !args?.workdir || low(path.resolve(folder, String(args.workdir))) === low(path.resolve(folder))
 const quiet = (name, args, folder) => reads(name, args, folder) || searches(name, args) || looks(name, args, folder) || ((name === 'pwsh' || name === 'bash') && atHome(args, folder) && looksOnly(args?.command, folder))
-module.exports = { shown, show, quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, looksOnly, project, SECRET, GIVEN }
+module.exports = { shown, show, quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, looksOnly, glances, project, SECRET, GIVEN }

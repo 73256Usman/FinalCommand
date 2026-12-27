@@ -37,6 +37,7 @@ async function lists() {
   await R.fill(at('signed_budget.xlsx')); const live = R.worked(at('signed_budget.xlsx')) || ''
   check(/3,?650/.test(live) && /1,?640\.78/.test(live) && /2,?009\.22/.test(live), 'The formulas give income, costs and net', live)
   const more = await run('from fc_budget import budget; budget(["signed.csv", "word.csv"], "both.xlsx", categories={"Birch": "Freelance"}, chart="pie")')
+  for (const given of ['open("signed.csv").read()', 'open("signed.csv", "rb").read()', 'open("signed.csv")']) { const r = await run('from fc_budget import budget; budget(' + given + ', "told.xlsx")'); check(r.exitCode === 0 && /1,640\.78/.test(r.stdout), '144: the payments as ' + given, [r.stdout, r.stderr.slice(-300)]) }
   check(more.exitCode === 0 && /all 9 rows of signed\.csv, word\.csv/.test(more.stdout) && D.book(at('both.xlsx')).charts === 1 && /Freelance/.test(JSON.stringify([...D.grids(at("both.xlsx"))[1].rows.values()].map((r) => [...r.values()].map((o) => o.v)))), 'Two files, a category of the person and a chart in one', [more.stdout, more.stderr])
   check(/^Largest expense: [^\n]*\$?1,\d{3}\.\d\d\.$/m.test(more.stdout), '144: the largest cost is named, so nobody has to look for it', more.stdout)
   const bad = await run('from fc_budget import budget; budget("people.csv")'); put('people.csv', 'Name,City\nAnn,Oslo\nBob,Rome\n')

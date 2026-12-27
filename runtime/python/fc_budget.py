@@ -195,13 +195,33 @@ def _sorted(payments, categories):
     return open_
 
 
+def _named(source):
+    """The payments as text, bytes or an opened file instead of the name of a file: kept as a file of the app, so all goes on the same way."""
+    if hasattr(source, "read"):
+        source = source.read()
+    if isinstance(source, str) and "\n" in source.strip():
+        source = source.encode("utf-8")
+    if not isinstance(source, (bytes, bytearray)):
+        return source
+    import atexit
+    import shutil
+    import tempfile
+
+    folder = tempfile.mkdtemp(prefix="fc-budget-")
+    atexit.register(shutil.rmtree, folder, True)
+    path = os.path.join(folder, "payments.xlsx" if source[:4] == b"PK\x03\x04" else "payments.csv")
+    with open(path, "wb") as f:
+        f.write(source)
+    return path
+
+
 def budget(source, out="Budget.xlsx", categories=None, currency=None, chart=False):
     """Makes the workbook and prints what is in it. categories={"Birch Studio": "Freelance"} sorts by a part of the text."""
     import openpyxl
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
 
-    sources = [source] if isinstance(source, (str, os.PathLike)) else list(source)
+    sources = [_named(s) for s in ([source] if isinstance(source, (str, bytes, bytearray, os.PathLike)) or hasattr(source, "read") else source)]
     payments, told, raw, comma = [], [], "", False
     for s in sources:
         got, said, euro = read(s)
