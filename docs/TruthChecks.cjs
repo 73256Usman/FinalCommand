@@ -92,6 +92,9 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
     await check('a question about one short text file opens it without the model', async () => {
       assert.equal((await go('how heavy is it in contract.txt', -0.1)).turn.truth.open, 'contract.txt')
       for (const ask of ['delete contract.txt', 'how many bytes is contract.txt', 'translate contract.txt', 'how many lines does contract.txt have', 'rename contract.txt to a.txt, what is the result']) assert.equal((await go(ask, -0.1)).turn.truth?.open, undefined, ask)
+      // 171: a document that is made from a text starts with that text, not with a script that guesses how it is laid out.
+      for (const ask of ['Turn contract.txt into a clean Word document', 'convert contract.txt to a one page PDF', 'Make contract.txt into slides.pptx, five slides']) assert.equal((await go(ask, -0.1)).turn.truth?.open, 'contract.txt', ask)
+      for (const ask of ['convert contract.txt to base64', 'move contract.txt into the folder old', 'make a new file called plan.txt in this folder']) assert.equal((await go(ask, -0.1)).turn.truth?.open, undefined, ask)
     })
     await check('any sign inside a name is fine', async () => {
       for (const name of ['Grohul-Stuhiask', "O'Dravik", 'Kel.Vostra', 'Tarn+Weil', 'Bre(n)dak', 'Zu/Lorr', 'Ab*Quil', 'Mor[k]ath', 'Dra\\\\vel', 'Pel$Tor', 'Vi^Karn', 'Sø-Ræn']) {

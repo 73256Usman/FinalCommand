@@ -142,7 +142,17 @@ const PART = 'Of an attached file only some lines are quoted here, so nothing ca
 // A question about what one short text file says. The app opens it at once, so the model answers from the
 // text and never from the file's size or name.
 const OTHER = /\b(?:rename|delete|remove|move|copy|zip|convert|write|create|save|edit|change|fix|update|add|replace|run|execute|install|send|e-?mail|translate|export|bytes?|kb|mb|file ?size|big is (?:the|this) file|modified|encoding|lines?|rows?)\b/i
+// "Turn resume_notes.txt into a Word resume": the whole text goes into the new file. A model that writes the script first guesses how the
+// text is laid out, and fills the holes with a job title and a phone number of its own.
+const AWAY = /\b(?:rename|delete|remove the file|move|zip|compress|run|execute|install|encoding|base64|encrypt|hash)\b/i
+function whole(ask, unread, names, folder) {
+  const others = names.filter((n) => n !== unread[0] && fs.existsSync(path.resolve(folder, n)))
+  if (unread.length !== 1 || others.length || ask.length > 1500 || AWAY.test(ask) || !/\.(?:txt|md|markdown)$/i.test(unread[0]) || !require('./source-text.cjs').TURNS.test(ask)) return
+  try { const { size } = fs.statSync(path.resolve(folder, unread[0])); return size > 0 && size <= 12000 ? unread[0] : undefined } catch {}
+}
 function opens(ask, unread, names, folder) {
+  const made = whole(ask, unread, names, folder)
+  if (made) return made
   if (unread.length !== 1 || names.length !== 1 || ask.length > 300 || OTHER.test(ask) || !/\?|\b(?:who|whose|when|where|which|what|whats|how|why|summari[sz]e|tell me|give me|find|does|is|are|was)\b/i.test(ask)) return
   const file = path.resolve(folder, unread[0])
   if (!/\.(?:txt|md|log|html?|xml|ya?ml|ini|toml)$/i.test(file)) return

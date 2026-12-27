@@ -62,4 +62,4 @@ function dropped(file, ask, folder) {
   if (gone.length < 3 || gone.length * 3 < lines.length) return reach.length && reach.length < 4 ? `leaves out ${reach.join(' and ')}, which stands in ${from.name}. Put it in where it belongs` : ''
   return `leaves out ${gone.length} of the ${lines.length} lines of ${from.name}: ${gone.slice(0, 12).map((l) => `"${l.said.slice(0, 120)}"`).join(', ')}${gone.length > 12 ? ' and others' : ''}. Write the whole file again with every one of them under its heading, typed as they stand here and not cut out of the text by a script${/\.pdf$/i.test(file) ? `: a .md file with headings, and then doc_analytics convert_doc to ${path.basename(file)}` : ''}`
 }
-module.exports = { foreign, dropped, names }
+module.exports = { TURNS, foreign, dropped, names }
