@@ -734,6 +734,18 @@ async function units() {
   const told = app('step-notes.cjs').annotate(messages, own, dir), note = text((told || messages).at(-1))
   check(/The app put \d+ wrong formulas right in homes\.xlsx: E2 =C2\*12 \(it was =B2\*12\)/.test(note), '153: and the model is told what changed', note)
 
+  // A day that is missing in the new row comes with the lines that put it there.
+  const add = 'Add a new Expense row on 2026-07-25 for Car Insurance ($165) and keep the Summary formulas accurate.', { dated } = app('given.cjs'), day = (f, ask = add) => dated(grids(at(f)), ask, f), lines = (s) => /with run_python: ([^]*)$/.exec(s)?.[1] || ''
+  book('car.xlsx', [['Type', 'Category', 'Amount'], ['Income', 'Salary', 5400], ['Expense', 'Rent', 1950], ['Expense', 'Car Insurance', 165]])
+  const car = await app('local-tools.cjs').runPython({ code: lines(day('car.xlsx')).replaceAll('; ', '\n'), cwd: dir })
+  check(car.exitCode === 0 && !day('car.xlsx') && grids(at('car.xlsx'))[0].rows.get(4).get(4)?.v === '46228' && grids(at('car.xlsx'))[0].rows.get(1).get(4)?.v === 'Date', '165: the lines put the day into a new column of the right row', [day('car.xlsx'), car])
+  book('day.xlsx', [['Date', 'Category', 'Amount'], ['2026-07-01', 'Rent', 1950], ['', 'Car Insurance', 165]])
+  check(/ws\["A3"\] = datetime\.date\(2026, 7, 25\)/.test(day('day.xlsx')) && !/= "Date"/.test(day('day.xlsx')), '165: or into the one that is there', day('day.xlsx'))
+  book('none.xlsx', [['Type', 'Category', 'Amount'], ['Expense', 'Rent', 1950]])
+  check(/nowhere/.test(day('none.xlsx')) && !lines(day('none.xlsx')), '165: without the row there are no lines to copy', day('none.xlsx'))
+  book('twins.xlsx', [['Type', 'Category', 'Amount'], ['Expense', 'Car Insurance', 165], ['Expense', 'Car Insurance', 165]])
+  check(!lines(day('twins.xlsx')), '165: nor when two rows fit', day('twins.xlsx'))
+
   // The arguments of a call are locked, and the chart is taken out of the sheet.
   const lock = (o) => (o && typeof o === 'object' && (Object.values(o).forEach(lock), Object.freeze(o)), o)
   const made = await app('pro-workbench.cjs').docAnalytics(lock({ action: 'build_spreadsheet', outputPath: 'chart.xlsx', sheets: [{ name: 'S', headers: ['Item', 'Amount'], rows: [['Rent', 900], ['Food', 300]], chart: { type: 'bar' } }] }), dir)

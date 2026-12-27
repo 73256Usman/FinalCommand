@@ -42,8 +42,29 @@ function days(text) {
 const ENTRY = /\b(?:add(?:ing)?|insert|append|enter|log|record|put|include)\b[^.!?\n]{0,60}?\b(?:rows?|entry|entries|expenses?|payments?|transactions?|lines?|items?|purchases?|sales?|costs?|income|visits?|hours|shifts?|tasks?|events?|appointments?|orders?|invoices?|deposits?|bills?)\b/i
 // "until 2026-07-25" and "between the 1st and the 25th" choose rows, and name none.
 const LIMIT = /\b(?:by|until|till|before|after|since|as of|between|through|to|and|than|from|bis|vor|nach|seit)(?: the)?\s*$/i
+// The lines that put the day into its row. Told only that it is missing, a small model changed other cells and then said that it was done.
+// "Expense" in the column Type fits every row.
+const KIND_OF = /^\W*(?:expenses?|incomes?|payments?|transactions?|items?|costs?|sales?|purchases?|orders?|invoices?|deposits?|bills?|entry|entries|tasks?|events?|visits?|date|row|total)\W*$/i
+const letter = (n) => (n > 26 ? letter(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
+function ready(sheets, line, day, file) {
+  if (!/\.xlsx$/i.test(file) || day.all.length !== 1) return ''
+  const said = ` ${line.toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, ' ')} `, sums = (line.match(NUMBER) || []).map(value), hits = []
+  for (const { name, rows } of sheets) {
+    const top = [...rows].find(([, r]) => [...r.values()].filter((o) => /\p{L}/u.test(o.v) && !o.f).length >= 2)?.[0]
+    if (top) for (const [r, row] of rows) if (r > top) {
+      const cells = [...row.values()].filter((o) => !o.f), words = cells.filter((o) => /\p{L}{3}/u.test(o.v) && !KIND_OF.test(o.v) && said.includes(` ${o.v.toLowerCase().replace(/[^\p{L}\p{N}.]+/gu, ' ').trim()} `)).reduce((n, o) => n + o.v.length, 0)
+      if (words) hits.push({ name, rows, top, r, points: words + (cells.some((o) => o.v !== '' && sums.includes(Number(o.v))) ? 100 : 0) })
+    }
+  }
+  const best = Math.max(0, ...hits.map((h) => h.points)), [row, more] = hits.filter((h) => h.points === best)
+  if (!row || more) return ''
+  const heads = [...row.rows.get(row.top)].filter(([, o]) => o.v), last = Math.max(...heads.map(([c]) => c)), own = heads.find(([, o]) => /^\W*(?:date|day|datum|tag|fecha|data)\W*$/i.test(o.v))?.[0], at = letter(own || last + 1), d = new Date(day.all[0] * 864e5)
+  // A column of days that holds something in this row was filled in another way.
+  if (own ? row.rows.get(row.r).has(own) : [...row.rows.values()].some((r) => r.has(last + 1))) return ''
+  return `. These lines do it with run_python: import openpyxl, datetime, copy; wb = openpyxl.load_workbook(${JSON.stringify(file)}); ws = wb[${JSON.stringify(row.name)}]; ${own ? '' : `ws["${at}${row.top}"] = "Date"; ws["${at}${row.top}"]._style = copy.copy(ws["${letter(last)}${row.top}"]._style); ws.column_dimensions["${at}"].width = 13; `}ws["${at}${row.r}"] = datetime.date(${d.getUTCFullYear()}, ${d.getUTCMonth() + 1}, ${d.getUTCDate()}); ws["${at}${row.r}"].number_format = "yyyy-mm-dd"; wb.save(${JSON.stringify(file)})`
+}
 function dated(sheets, ask, file = '') {
-  const gone = []
+  const gone = [], help = []
   let cells
   for (const line of String(ask || '').slice(0, 4000).split(/\n|(?<=[a-z)][.!?])\s+/)) {
     const other = [...line.matchAll(/[\w-]+\.(?:xlsx|xlsm|csv|tsv|docx|pdf|md)\b/gi)].map((m) => m[0].toLowerCase())
@@ -52,10 +73,10 @@ function dated(sheets, ask, file = '') {
       if (LIMIT.test(line.slice(0, d.at))) continue
       // A workbook holds a day as the number of days since 1899-12-30.
       cells ||= sheets.flatMap((s) => [...s.rows.values()].flatMap((r) => [...r.values()].flatMap((o) => { const m = /DATE\((\d{4}),(\d\d?),(\d\d?)\)/i.exec(o.x || ''); return [...days(o.v).flatMap((x) => x.all), /^\d{5}(?:\.\d+)?$/.test(o.v) ? Math.floor(o.v) - 25569 : NaN, m ? Date.UTC(m[1], m[2] - 1, m[3]) / 864e5 : NaN] })))
-      if (!d.all.some((x) => cells.includes(x))) gone.push(d.said)
+      if (!d.all.some((x) => cells.includes(x))) gone.push(d.said), help.push(ready(sheets, line, d, file))
     }
   }
-  return gone.length ? `holds ${[...new Set(gone)].slice(0, 4).join(' and ')} nowhere, although the request gives ${gone.length > 1 ? 'these days' : 'this day'} for a row to add. Put it into that row as a real date (datetime.date, number_format "yyyy-mm-dd"). If the table has no column for it, add the column Date behind the last one and leave it empty in the rows without a day` : ''
+  return gone.length ? `holds ${[...new Set(gone)].slice(0, 4).join(' and ')} nowhere, although the request gives ${gone.length > 1 ? 'these days' : 'this day'} for a row to add. Put it into that row as a real date (datetime.date, number_format "yyyy-mm-dd"). If the table has no column for it, add the column Date behind the last one and leave it empty in the rows without a day${gone.length === 1 ? help[0] : ''}` : ''
 }
 // "Update slide 3 with the unit economics (4.2-year payback)": a value that a change is about has to stand in the document afterwards.
 const CHANGE = /\b(?:updat\w*|add(?:ing)?|insert\w*|put|includ(?:e|ing)|mention\w*|chang\w*|set|replac\w*|correct\w*|state|write|show)\b/i
