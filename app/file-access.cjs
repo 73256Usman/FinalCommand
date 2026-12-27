@@ -145,6 +145,8 @@ function unfit(exec) {
   if (sums) failed.size > 500 && failed.clear(), failed.set(key, { ask, n: tries })
   if (saved && !saved.odd && saved.gone.length && (saved.left || tries > 2)) form.pass(file)
   else if (sums) out.push(sums)
+  // Headings without one row, although the request names the file that holds them.
+  if (!again && kind === 'build_spreadsheet') { const s = require('./payment-list.cjs').bare(a.sheets, ask, folderOf(exec)); if (s) out.push(s) }
   if (!out.length) return ''
   if (told.size > 500) told.clear()
   told.set(key, ask)

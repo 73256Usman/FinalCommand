@@ -225,7 +225,7 @@ async function shown() {
   cp.spawn = real
   try {
     const deck = await desktopIde({ action: 'open_folder', file: 'Mars Exploration.pptx' }, dir), only = await desktopIde({ action: 'open_folder' }, dir), odd = await desktopIde({ action: 'open_folder', file: 'tool.exe' }, dir)
-    check(/Only the folder was opened[^]*Mars Exploration\.pptx itself is not open\. To show it[^]*web_browser/.test(deck.note) && !only.note && /not open\.$/.test(odd.note), '136: opening the folder does not pass for opening the file', [deck, only, odd])
+    check(/Only the folder was opened[^]*Mars Exploration\.pptx itself is not open\. To show it[^]*web_browser/.test(deck.note) && /only the folder[^]*no file or page is open/.test(only.note) && /not open\.$/.test(odd.note), '136: opening the folder does not pass for opening the file', [deck, only, odd])
     check(started.length === 3, '136: and this check opens no window', started.length)
   } finally { delete require.cache[file] }
   const guard = app('tool-safety.cjs'), state = guard.turn(), list = [user('open it')]

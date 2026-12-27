@@ -440,6 +440,8 @@ function annotate(messages, turn, folder) {
     if (f?.name === 'read' && !bad && folder && !notes.has(m.tool_call_id) && /\.(?:csv|tsv)$/i.test(input.file_path || '')) try {
       const written = require('./table-shape.cjs').shape(content(path.resolve(folder, String(input.file_path))).slice(0, 40000))
       if (written) note += `\nIn ${base(String(input.file_path))} ${written}.`
+      const ready = !turn?.truth?.script && require('./payment-list.cjs').offer(path.resolve(folder, String(input.file_path)), whole(), String(input.file_path))
+      if (ready) note += '\n' + ready
     } catch {}
     if (f?.name === 'run_python' && !notes.has(m.tool_call_id)) note += require('./expected.cjs').note(lastCode, (() => { try { return JSON.parse(said).stdout } catch { return '' } })()) + gaps.credited(turn, input, before, folder)
     if (f && !bad) {

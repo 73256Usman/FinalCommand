@@ -445,8 +445,10 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
       }
     }
     const none = ext === 'xlsx' && fresh && sources.length && info.size < 3e6 ? require('./sheet-source.cjs').rowless(grids(file), sources, asked) : ''
-    if (none) out.push(none)
-    if (ext === 'xlsx' && !none) { const s = unsummed(file, about, { fresh, asked }); if (s) out.push(s) }
+    // Both are what one ready line does right for a list of payments.
+    const ready = (s) => { const one = s && fresh && sources.length ? sources.map((x) => require('./payment-list.cjs').offer(x, asked, folder && !path.relative(folder, x).startsWith('..') ? path.relative(folder, x) : path.basename(x))).find(Boolean) : ''; return one ? `${s}. Or start again: ${one}` : s }
+    if (none) out.push(ready(none))
+    if (ext === 'xlsx' && !none) { const s = unsummed(file, about, { fresh, asked }); if (s) out.push(ready(s)) }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) out.push(...miscounted(file, folder))
     if (fresh && ext === 'xlsx' && info.size < 3e6) for (const { name, rows } of grids(file).slice(0, 8)) {
       const { products, letter } = require('./sheet-sums.cjs'), list = products(rows)
