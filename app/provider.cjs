@@ -1461,6 +1461,7 @@ class Bridge {
             if (args !== given) call.function.arguments = JSON.stringify(args)
             require('./typed-names.cjs').correct(call, stepQuestion, JSON.stringify(body.messages.filter((m) => m.role !== 'assistant')), activeFolder)
             feedback.locate(call, activeFolder)
+            if (mode === 'work') require('./page-script.cjs').before(call, activeFolder, liveTurn)
           },
           retry: !lookup && body.tools?.length && boundary.correction(eng, sent, liveTurn, signal, current, capacity - used - cap),
           record: (k, why) => {

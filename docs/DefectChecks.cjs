@@ -54,6 +54,35 @@ async function main() {
   ]) assert.equal(page(...given), '', what + ': ' + page(...given))
   pass('a page with a broken script, a missing element or a missing function is seen, and pages that work are left alone')
 
+  // The new value takes the name of the old one, and the script stops there.
+  assert.match(page('const mrr = 5;\nfor (let m = 0; m < 3; m++) {\n  const mrr = mrr * 1.05;\n}'), /stops in line 7 \(const mrr = mrr \* 1\.05;\).*it uses "mrr" to work out the new "mrr"/)
+  for (const fine of ['const a = 1, b = a', 'const mrr = +o.mrr, o2 = { mrr: 1 }', 'const f = (n) => n ? f(n - 1) : 0', 'const t = setTimeout(() => clearTimeout(t), 5)', 'let n = "n of n"', 'const n = \x60n of \${1}\x60', 'const list = [1].map((list) => list + 1)', 'const cb = function () { return cb }', 'const total = rows.reduce(\n  (total, r) => total + r, 0)', '// const x = x + 1', 'let n = 1\nn = n + 1', 'const a = a2 + b.a']) assert.equal(page(fine), '', fine)
+  pass('a value that is worked out from itself is seen')
+
+  // The app puts a missing bracket in by itself where its place is certain, before the page is saved.
+  const P = require('../app/page-script.cjs'), html = (code) => '<body><canvas id="box"></canvas>\n<script>\n' + code + '\n</script>\n<p>after</p></body>'
+  const mended = (code) => { const m = P.mend(html(code), 'a.html'); return m && { code: m.text.slice(m.text.indexOf('<script>\n') + 9, m.text.indexOf('\n</script>')), put: m.put.map((p) => (p.out ? '-' : '+') + p.ch + p.line).join(' '), rest: m.text.endsWith('</script>\n<p>after</p></body>') } }
+  assert.deepEqual(mended('new Chart(box, {\n  data: { a: [1] },\n  options: { scales: { y: { min: 0 } } });\nstart()'), { code: 'new Chart(box, {\n  data: { a: [1] },\n  options: { scales: { y: { min: 0 } } }});\nstart()', put: '+}5', rest: true })
+  assert.equal(mended('box.addEventListener("click", () => {\n  if (a) {\n    go()\n  }\n);').code, 'box.addEventListener("click", () => {\n  if (a) {\n    go()\n  }\n});')
+  assert.equal(mended('const s = Math.round(a * (b + 1);\nshow({ v: [1, 2 })'), null, 'one of the two has no certain place')
+  assert.equal(mended('show({ v: [1, 2 })').code, 'show({ v: [1, 2 ]})')
+  assert.deepEqual(mended('function a() {\n  go()\n}\n}\na()'), { code: 'function a() {\n  go()\n}\n\na()', put: '-}6', rest: true })
+  // The block that is not closed is an inner one here. A bracket at the end would hide that nothing starts.
+  assert.equal(mended('(function () {\n  function a() {\n    if (x) {\n      go()\n    }\n  function b() {}\n  a()\n})()'), null)
+  assert.equal(mended('function a() {\n  go()\n'), null)
+  assert.equal(mended('const a = 1\ngo(a)'), null)
+  assert.equal(P.mend('go({ a: 1 )', 'app.js').text, 'go({ a: 1 })')
+  assert.equal(P.mend('import x from "./x.js"\ngo({ a: 1 )', 'app.mjs').put.length, 1)
+  assert.equal(P.mend(html('go({ a: 1 )'), 'notes.md'), null)
+  const call = (name, args) => ({ function: { name, arguments: JSON.stringify(args) } }), told = {}, w = call('write', { file_path: 'out/calc.html', content: html('new Chart(box, { a: { b: 1 });') })
+  P.before(w, home, told)
+  assert.equal(JSON.parse(w.function.arguments).content, html('new Chart(box, { a: { b: 1 }});')); assert.equal(told.mended.size, 1)
+  put('out/calc.html', html('let a = 1\ngo()\nrun()'))
+  const e = call('edit', { file_path: 'out/calc.html', old_string: 'go()', new_string: 'go({ a: [1, 2] )' }); P.before(e, home, {}); assert.equal(JSON.parse(e.function.arguments).new_string, 'go({ a: [1, 2] })')
+  put('out/calc.html', html('let a = 1\ngo({ a: 1 )\nrun()'))
+  const far = call('edit', { file_path: 'out/calc.html', old_string: 'run()', new_string: 'run(2)' }), was = far.function.arguments; P.before(far, home, {}); assert.equal(far.function.arguments, was, 'a fault in another line stays for the model to see')
+  pass('a missing bracket goes in where its place is certain, one too many comes out, and nothing else is touched')
+
   put('ledger.csv', 'id,amount\n' + Array.from({ length: 90 }, (_, i) => `${i},${i * 3}`).join('\n'))
   const about = 'Add up ledger.csv and write out/sum.json', saw = step('read', { file_path: 'ledger.csv' }, 'id,amount'), ran = step('run_python', { code: 'import pandas as p;print(p.read_csv("ledger.csv").amount.sum())' }, { exitCode: 0, stdout: '1' })
   assert.equal(D.byEye(saw, about, at('out/sum.json'), home).length, 1); assert.equal(D.byEye(ran, about, at('out/sum.json'), home).length, 0)

@@ -14,7 +14,7 @@ function scripts(html) {
     const type = /\btype\s*=\s*["']?([^"'\s>]*)/i.exec(m[1])?.[1].toLowerCase() || ''
     if (/\blanguage\s*=\s*["']?(?!java|ecma)/i.test(m[1])) continue
     if (/\bsrc\s*=/i.test(m[1])) out.push({ src: /\bsrc\s*=\s*["']?([^"'\s>]*)/i.exec(m[1])[1], code: '', line: 0 })
-    else if (!type || /^(?:text|application)\/(?:java|ecma)script$|^module$/.test(type)) out.push({ code: m[2], module: type === 'module', line: lineOf(html, m.index + m[0].indexOf('>') + 1) })
+    else if (!type || /^(?:text|application)\/(?:java|ecma)script$|^module$/.test(type)) out.push({ code: m[2], module: type === 'module', at: m.index + m[0].indexOf('>') + 1, line: lineOf(html, m.index + m[0].indexOf('>') + 1) })
   }
   return out
 }
@@ -34,27 +34,112 @@ function bracket(code) {
       continue
     }
     if (ch === '/' && /^[(,=:[!&|?{};+\-*%<>~^]?$/.test(last)) { let set = false; for (i++; i < code.length && code[i] !== '\n' && (set || code[i] !== '/'); i++) { if (code[i] === '\\') i++; else if (code[i] === '[') set = true; else if (code[i] === ']') set = false } last = 'x'; continue }
-    if (END[ch]) open.push({ ch, at: i })
+    if (END[ch]) open.push({ ch, at: i, after: last })
     if (PAIR[ch]) {
       const was = open.pop()
-      if (!was) return { line: line(i), said: `the "${ch}" there closes nothing` }
-      if (was.ch !== PAIR[ch]) return { line: line(i), said: `the "${ch}" there comes while the "${was.ch}" of line ${'\0' + line(was.at) + '\0'} is still open (${short(code.split('\n')[line(was.at) - 1], 70)}), so a "${END[was.ch] || '}'}" is missing before it` }
+      if (!was) return { line: line(i), at: i, extra: true, said: `the "${ch}" there closes nothing` }
+      if (was.ch !== PAIR[ch]) return { line: line(i), at: i, was, said: `the "${ch}" there comes while the "${was.ch}" of line ${'\0' + line(was.at) + '\0'} is still open (${short(code.split('\n')[line(was.at) - 1], 70)}), so a "${END[was.ch] || '}'}" is missing before it` }
     }
     if (!/\s/.test(ch)) last = /[\w$)\]]/.test(ch) ? 'x' : ch
   }
   const was = open.at(-1)
   return was ? { line: line(was.at), said: `the "${was.ch}" of line ${'\0' + line(was.at) + '\0'} is never closed (${short(code.split('\n')[line(was.at) - 1], 70)})` } : null
 }
+// "new Chart(ctx, {type: 'line', options: {...}});" with one "}" too few: small models lose count, and then repair another line. Inside an object the
+// missing bracket can only stand before the one that does not fit. In a block of steps it can stand anywhere, so there the line has to begin with it,
+// just as far in as the line that opened the block. What the app puts in is only kept when the script can be read after it.
+function certain(code, { at, was }) {
+  const text = (i) => { const a = code.lastIndexOf('\n', i - 1) + 1, b = code.indexOf('\n', i); return code.slice(a, b < 0 ? undefined : b) }
+  if (was.ch === '(' || was.ch === '[') return true
+  if (was.ch !== '{') return false
+  const before = code.slice(0, was.at).trimEnd()
+  if (/[(,=:[?]$/.test(before) && !/=>$/.test(before)) return true
+  const far = (l) => /^\s*/.exec(l)[0].length, own = code.lastIndexOf('\n', at - 1) + 1
+  return !code.slice(own, at).trim() && code.lastIndexOf('\n', at) > was.at && far(text(at)) === far(text(was.at))
+}
+function patch(code, module) {
+  const put = []
+  for (let i = 0; i < 4; i++) {
+    try { parse(code, module); return put.length ? { code, put } : null } catch (e) { if (e?.name !== 'SyntaxError') return null }
+    const b = i < 3 && bracket(code)
+    // One bracket too many, with nothing open at all: without it the rest reads as it was meant, or it does not read.
+    if (b?.extra) { put.push({ ch: code[b.at], at: b.at, out: true }); code = code.slice(0, b.at) + code.slice(b.at + 1); continue }
+    if (!b?.was || !certain(code, b)) return null
+    const ch = END[b.was.ch]
+    code = code.slice(0, b.at) + ch + code.slice(b.at)
+    put.push({ ch, at: b.at })
+  }
+  return null
+}
+// The whole text of a page or script with the missing brackets in place, and where they went. Null when there is nothing to do or no certain place.
+function mend(text, file) {
+  const js = /\.[cm]?js$/i.test(file)
+  if ((!js && !/\.html?$/i.test(file)) || text.length > 3e6 || (!js && TEMPLATE.test(text))) return null
+  const list = js ? [{ code: text, at: 0, module: /^\s*(?:import|export)\b/m.test(text) }] : scripts(text).filter((s) => s.src === undefined)
+  const put = []
+  let out = text, moved = 0
+  for (const s of list) {
+    const done = patch(s.code, s.module)
+    if (!done) continue
+    out = out.slice(0, s.at + moved) + done.code + out.slice(s.at + moved + s.code.length)
+    put.push(...done.put.map((p) => ({ ...p, at: p.at + s.at + moved, line: lineOf(out, p.at + s.at + moved) })))
+    moved += done.code.length - s.code.length
+  }
+  return put.length ? { text: out, put } : null
+}
+// The call that is about to write such a file. Changed here, the chat and the file hold the same text.
+function before(call, folder, turn) {
+  const name = call.function?.name
+  if (name !== 'write' && name !== 'edit') return
+  try {
+    const args = JSON.parse(call.function.arguments), file = require('node:path').resolve(folder || '.', String(args.file_path || ''))
+    if (!/\.(?:html?|[cm]?js)$/i.test(file)) return
+    let done
+    if (name === 'write') { done = mend(String(args.content ?? ''), file); if (done) args.content = done.text }
+    else {
+      const fs = require('node:fs'), old = String(args.old_string ?? ''), now = String(args.new_string ?? '')
+      if (!old || !now || args.replace_all || fs.statSync(file).size > 3e6) return
+      const text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'), at = text.indexOf(old)
+      if (at < 0 || text.indexOf(old, at + 1) >= 0) return
+      done = mend(text.slice(0, at) + now + text.slice(at + old.length), file)
+      // Only the lines of this step are the model's to change here.
+      const end = done ? done.text.length - (text.length - at - old.length) : 0
+      if (!done || done.put.some((p) => p.at < at || p.at > end)) return
+      args.new_string = done.text.slice(at, end)
+    }
+    if (!done) return
+    call.function.arguments = JSON.stringify(args)
+    if (turn) (turn.mended ??= new Map()).set(file.toLowerCase(), done.put)
+  } catch {}
+}
 // What an import or export means only a module knows. Everything else in it reads like a function that may wait.
 const plain = (code) => code.replace(/^[ \t]*import\b(?!\s*[(.])[^;\n{]*(?:\{[^}]*\}[^;\n]*)?;?/gm, (s) => s.replace(/[^\n]/g, ' ')).replace(/^([ \t]*)export\s+default\b/gm, '$1void  ').replace(/^([ \t]*)export\s+(?=(?:async|function|class|const|let|var)\b)/gm, '$1')
+const parse = (code, module, line = 1) => new vm.Script(module ? `(async()=>{${plain(code)}\n})` : code, { filename: 'page', lineOffset: line - 1 })
 function broken({ code, module, line }) {
   // The first line stays where it is, so that the numbers of the lines are those of the file.
-  try { new vm.Script(module ? `(async()=>{${plain(code)}\n})` : code, { filename: 'page', lineOffset: line - 1 }); return '' } catch (e) {
+  try { parse(code, module, line); return '' } catch (e) {
     if (e?.name !== 'SyntaxError') return ''
     const at = Number(/^page:(\d+)/.exec(e.stack)?.[1]) || line, text = code.split('\n')[at - line] || '', b = bracket(code)
     const hint = b ? `: ${b.line + line - 1 === at ? '' : `line ${b.line + line - 1}, `}${b.said.replace(/\0(\d+)\0/g, (_, n) => +n + line - 1)}` : ''
     return `has a script that no browser can read, so nothing on the page works and no number shows: ${e.message} in line ${at}${text.trim() ? ` (${short(text)})` : ''}${hint}`
   }
+}
+// "const mrr = mrr * growth": the new name covers the old one from the start of the block, so the script stops there with an error.
+function itself({ code, line }) {
+  for (const m of code.matchAll(/(?<![\w$.])(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=(?![=>])\s*/g)) {
+    const before = code.slice(code.lastIndexOf('\n', m.index) + 1, m.index), from = m.index + m[0].length
+    if (/\/\/|^\s*\*/.test(before) || (before.match(/["'\x60]/g) || []).length % 2) continue
+    let deep = 0, end = from
+    for (; end < code.length && end < from + 400; end++) { const ch = code[end]; if (/[([{]/.test(ch)) deep++; else if (/[)\]}]/.test(ch) && --deep < 0) break; else if (!deep && /[;,\n]/.test(ch)) break }
+    // What a function does later, and what stands in quotation marks, is no use of the name here.
+    const all = code.slice(from, end), cut = all.search(/=>|\bfunction\b|\/\//), first = cut < 0 ? all : all.startsWith('=>', cut) ? all.slice(0, cut).replace(/(?:\([^()]*\)|[\w$]+)\s*$/, '') : all.slice(0, cut)
+    const value = first.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, '""').replace(/`(?:\\.|[^`\\])*`/g, (t) => ' ' + [...t.matchAll(/\$\{([^}]*)\}/g)].map((x) => x[1]).join(' ') + ' ')
+    if (new RegExp(String.raw`(?<![\w$.]|typeof\s)${m[1].replace(/\$/g, '\\$')}(?![\w$]|\s*(?:=>|:(?!:)))`).test(value)) {
+      const at = line + lineOf(code, m.index) - 1
+      return `has a script that stops in line ${at} (${short(code.split('\n')[at - line], 90)}), so what comes after it never runs: it uses "${m[1]}" to work out the new "${m[1]}" of the same name, and that one has no value yet. Give the new one another name`
+    }
+  }
+  return ''
 }
 const bare = (code) => code.replace(/\/\*[^]*?\*\/|(?<![:"'`\\])\/\/[^\n]*/g, '')
 // Names of elements that the script asks for and the page does not have. The first one stops the script.
@@ -86,9 +171,11 @@ function faults(html) {
   if (html.toLowerCase().indexOf('</script', last) < 0) return [`has a <script> in line ${lineOf(html, last)} that is never closed with </script>, so the page stays without it. The file was probably cut off`]
   const list = scripts(html), bad = list.map((s) => (s.src === undefined ? broken(s) : '')).find(Boolean)
   if (bad) return [bad]
+  const own = list.map((s) => (s.src === undefined ? itself(s) : '')).find(Boolean)
+  if (own) return [own]
   const code = bare(list.map((s) => s.code).join('\n')), gone = missing(html, code), none = undone(html, list), out = []
   if (gone.length) out.push(`has a script that asks for ${gone.slice(0, 6).map((s) => `"${s}"`).join(', ')}, and no element of the page has ${gone.length > 1 ? 'these ids' : 'this id'}, so the script stops there and the rest of the page stays empty. Give the right element ${gone.length > 1 ? 'these ids' : 'this id'}, or take the line out`)
   if (none.length) out.push(`has a button or field that calls ${none.slice(0, 4).map((s) => s + '()').join(', ')}, and no script of the page has such a function`)
   return out
 }
-module.exports = { faults, bracket, scripts }
+module.exports = { faults, bracket, scripts, mend, before }
