@@ -1057,6 +1057,14 @@ function settle(given, want = '', ask = '') {
   const cells = (o) => (o.headers.length ? [o.headers, ...o.list] : o.list), odd = sheets[laid.findIndex((o, i) => o && (sheets[i].rows.some(isSheet) || cells(o).some((r) => r.some((v) => v && typeof v === 'object'))))]
   if (odd) return { sheets, fixed, lost, added, odd: `On the sheet "${odd.name || 'Sheet'}" a list or an object stands where one value belongs: write each row as a list with one value for each heading, such as "headers": ["Item", "Cost"], "rows": [["Rent", 900], ["Food", 300]], and give another table a sheet of its own.` }
   const book = new Map(laid.map((o, i) => [titled(sheets[i], i), Object.assign(o ? numbered(cells(o)) : new Map(), { sheet: String(sheets[i]?.name || `Sheet${i + 1}`).slice(0, 31) })]))
+  // "=SUM(Q3 Budget!B2:B3)" without quotes: the first sheet has to know before its own turn who reads it, or it gets a total that nobody can use.
+  for (const [i, o] of laid.entries()) if (o) for (const [n, row] of book.get(titled(sheets[i], i)) || []) for (const [k, v] of row) {
+    const x = v.x && mended(v.x, book)
+    if (!v.x || x === v.x) continue
+    fixed.push(`${letter(k)}${n} =${x} (it was =${v.x})`)
+    cells(o)[n - 1][k - 1] = '=' + x
+    v.x = x
+  }
   const below = []
   sheets = sheets.map((s, nth) => {
     if (!laid[nth]) return s

@@ -28,10 +28,11 @@ function lines(text) {
       continue
     }
     const alone = raw.split(/(?<=[.!?])\s+(?=\p{Lu}|\*)/u).filter((s) => { const l = PAST.test(clean(s)) ? [] : listed(s); all.push(...l); return !l.length }).join(' ')
-    for (const part of alone.split(/(?<=[.!?;])\s+|(?<=\d),?\s+(?:and|while|but|so|with)\s+/)) {
+    for (const part of alone.split(/(?<=[.!?;])\s+|(?<=\d),?\s+(?:and|while|but|so|with)\s+|,\s+so\s+(?:that\s+)?/)) {
       const s = clean(part), m = /^(?:[-•]\s*)?([^:=\d]{3,60}?)\s*(?::|=|\s(?:is|are|comes to|now shows|shows)\s)\s*(.+)$/iu.exec(s)
       if (!m || PAST.test(s)) continue
-      const rest = m[2].replace(/[.!]$/, ''), found = AMOUNT.exec(rest), l = label(m[1])
+      // "$3630 ($6350 - $2720)": the calculation behind the amount says how it came about.
+      const rest = m[2].replace(/[.!]$/, '').replace(/(?<=\d)\s*\([\s\d.,$€£()+*/×÷=−–-]+\)$/, ''), found = AMOUNT.exec(rest), l = label(m[1])
       // "$53,500 - $7,000 = $46,500" is a calculation, and its result stands last.
       if (!found || !good(l) || /^\D*\p{L}{2}/u.test(rest.replace(/\b(?:USD|EUR|GBP)\b/g, '').slice(0, found.index))) continue
       const more = rest.split('=').at(-1), value = /=/.test(rest) ? number(more) : rest.replace(found[0], '').match(/\d/) ? null : number(rest)
@@ -136,12 +137,25 @@ function written(steps, folder) {
   }
   return [...files].filter((f) => { try { return fs.statSync(f).size < 3e6 } catch { return false } }).slice(-3)
 }
+// The ones that were only read. "Confirm the final total", and the answer named one that stands in no cell.
+function looked(steps, folder) {
+  const files = new Set()
+  for (const s of steps) if (s.ok) {
+    let args = {}
+    try { args = JSON.parse(s.args) } catch {}
+    for (const f of [args.file_path, args.file, args.path, ...[...String(args.code || '').matchAll(/["']([^"'\n]+\.(?:xlsx|docx))["']/gi)].map((m) => m[1])]) if (typeof f === 'string' && /\.(?:xlsx|docx)$/i.test(f)) files.add(path.resolve(folder, f))
+  }
+  return [...files].filter((f) => { try { return fs.statSync(f).size < 3e6 } catch { return false } }).slice(-3)
+}
 const money = (n) => (n < 0 ? '-' : '') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })
-async function find(said, steps, folder, signal) {
+// "What are the total expenses of March?" has another answer than the line "Total expenses" of the whole year. Only who wants it confirmed means that line.
+const SURE = /\b(?:confirm\w*|verif\w*|double[ -]?check\w*|re-?check\w*|make sure|validate\w*|bestätig\w*|überprüf\w*)\b/i, OTHER = /\b(?:if|without|except|excluding|only|would|instead|per|average|forecast|convert\w*|in (?:euros?|dollars|pounds)|wenn|ohne|nur)\b/i
+async function find(said, steps, folder, signal, ask = '') {
   if (!said || !/\d{2}/.test(said)) return []
-  const files = [], more = []
-  for (const file of written(steps, folder)) {
-    try { if (/\.xlsx$/i.test(file)) more.push(...crossed(said, require('./defects.cjs').grids(file), file)) } catch {}
+  const files = [], more = [], made = written(steps, folder), read = made.length || !SURE.test(ask) || OTHER.test(ask) ? [] : looked(steps, folder)
+  // Two files that were only read can be two different months, so one of them alone says what is right.
+  for (const file of read.length === 1 ? read : made) {
+    try { if (made.length && /\.xlsx$/i.test(file)) more.push(...crossed(said, require('./defects.cjs').grids(file), file)) } catch {}
     if (!lines(said).length) continue
     try { files.push({ file, text: (await require('./document-search.cjs').parts(file, signal)).list.map((p) => p.text.replace(/\nformulas: [^\n]*/g, '')).join('\n') }) } catch {}
   }
@@ -154,4 +168,4 @@ function warn(turn, said, folder) {
   const open = list.filter((d) => { try { return has.has(Math.abs(d.said)) && fs.statSync(d.path || path.join(folder, d.file)).mtimeMs <= at } catch { return false } })
   return open.length ? '\n\n> **Look again:** ' + open.slice(0, 4).map((d) => `${d.name} is ${money(d.holds)} in ${d.file}, and this answer says ${money(d.said)}`).join('; ') + '.' : ''
 }
-module.exports = { find, differs, lines, crossed, written, told, warn }
+module.exports = { find, differs, lines, crossed, written, looked, told, warn }

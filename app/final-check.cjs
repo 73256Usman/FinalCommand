@@ -507,7 +507,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   }
   // "Total income: $6,350", and the workbook that was just made says $5,900 on the line of that name. One of the two is wrong.
   if (said && body.tools?.length) {
-    const apart = require('./file-totals.cjs'), list = await apart.find(said, require('./claims.cjs').steps(body.messages)?.list || [], folder, signal).catch(() => [])
+    const apart = require('./file-totals.cjs'), list = await apart.find(said, require('./claims.cjs').steps(body.messages)?.list || [], folder, signal, ask).catch(() => [])
     // The person hears it when the second answer does not fit either.
     turn.apart = { list, at: Date.now() }
     if (list.length && !turn.toldTotals) {

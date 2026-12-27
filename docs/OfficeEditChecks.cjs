@@ -100,6 +100,36 @@ for name,last in (("all",["All","=SUM(B2:B4)"]),("without",None),("beside",None)
   ok(!of('all.xlsx'), 'All is a total'); ok(of('without.xlsx')?.row === 5, 'one is missing'); ok(of('beside.xlsx'), 'a sum of another column is no total')
 }
 // #165, #148, #144: the app shows a formula in several ways, and each of them may be sent back to change the file.
+// Issue 165: "Car Insurance | 165 (2026-07-25)" went into the column of amounts as words, so the totals left the 165 out.
+async function behind() {
+  py(`import openpyxl
+from openpyxl.styles import Font
+from openpyxl.worksheet.table import Table
+w=openpyxl.Workbook(); s=w.active; s.title="Q3 Budget"
+for r in (["Category","Amount"],["Salary",5400],["Rent",1950],["Utilities",185],["Total","=SUM(B2:B4)"]): s.append(r)
+s["A1"].font=s["B1"].font=Font(bold=True)
+o=w.create_sheet("Summary")
+for r in (["Metric","Value"],["Total Expenses","=SUM('Q3 Budget'!B3:B4)"]): o.append(r)
+d=w.create_sheet("Log")
+for r in (["Item","Paid on","Amount","Notes"],["Fuel","","40",""],["Taxi",None,25,None],["Bus",None,3,"line 7"]): d.append(r)
+d["C2"]=40
+t=w.create_sheet("Table")
+for r in (["Item","Cost"],["Desk",300],["Lamp",40]): t.append(r)
+t.add_table(Table(displayName="Costs",ref="A1:B3"))
+w.save("behind.xlsx")`)
+  let r = await edit('behind.xlsx', 'row 4: Utilities | 185', 'row 4: Utilities | 185\nrow 5: Car Insurance | 165 (2026-07-25)')
+  is(cells('behind.xlsx', 'Q3 Budget').slice(0, 6), [['Category', 'Amount', 'Date'], ['Salary', 5400, null], ['Rent', 1950, null], ['Utilities', 185, null], ['Car Insurance', 165, '2026-07-25 00:00:00'], ['Total', '=SUM(B2:B5)', null]], 'the amount counts and the day has its own cell')
+  ok(/B5 is an amount that has to count/.test(r.note) && /new heading "Date"/.test(r.note) && /Total Expenses \| 2300/.test(r.after), r.note + r.after)
+  is(JSON.parse(py('import openpyxl,json; s=openpyxl.load_workbook("behind.xlsx")["Q3 Budget"]; print(json.dumps([s["C5"].number_format, s["C1"].font.b, s["B5"].number_format]))')), ['yyyy-mm-dd', true, 'General'], 'the day looks like one')
+  // A column for it that is there already is used, also for words.
+  await edit('behind.xlsx', 'row 3: Taxi | 25', 'row 3: Taxi | 25 - shared with Ann')
+  r = await edit('behind.xlsx', 'row 2: Fuel | 40', 'row 2: Fuel | 45 (paid in cash)')
+  is(cells('behind.xlsx', 'Log'), [['Item', 'Paid on', 'Amount', 'Notes'], ['Fuel', null, 45, 'paid in cash'], ['Taxi', null, 25, 'shared with Ann'], ['Bus', null, 3, 'line 7']], 'words go into the notes')
+  await no('behind.xlsx', { old: 'row 3: Lamp | 40', new: 'row 3: Lamp | 40\nrow 4: Chair | 120 (2026-08-01)' }, /no sum counts/)
+  // Ranges, units and article numbers are what they are.
+  await edit('behind.xlsx', 'row 2: Desk | 300', 'row 2: Desk | 300 - 320')
+  is(cells('behind.xlsx', 'Table')[1], ['Desk', '300 - 320'], 'a range stays words')
+}
 async function asShown() {
   const results = require('../app/sheet-results.cjs'), make = async () => {
     py(`import openpyxl
@@ -196,7 +226,7 @@ function rules() {
   } finally { if (key === undefined) delete process.env.FINALCOMMAND_KEY; else process.env.FINALCOMMAND_KEY = key }
 }
 ;(async () => {
-  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), asShown(), photo(), words(), slides()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
+  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), behind(), asShown(), photo(), words(), slides()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
   console.log(`Office edits: ${checks} checks ${process.exitCode ? 'done, with faults' : 'passed'}.`)
   process.exit(process.exitCode || 0)
 })().catch((e) => { console.error(e); process.exit(1) })

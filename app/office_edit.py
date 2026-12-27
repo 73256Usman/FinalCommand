@@ -571,7 +571,7 @@ class Book:
     def __init__(self, pack):
         import openpyxl
 
-        self.pack, self.said = pack, []
+        self.pack, self.said, self.aside = pack, [], []
         self.main = next(p for _, kind, p in Package.rels(pack, "") if kind == "officeDocument") if "_rels/.rels" in pack.names else "xl/workbook.xml"
         parts = {i: p for i, _, p in pack.rels(self.main)}
         self.sheets = {s.get("name"): parts[s.get(R + "id")] for s in pack.tree(self.main).iter(S + "sheet") if "worksheets/" in parts.get(s.get(R + "id"), "")}
@@ -797,10 +797,63 @@ class Book:
             if c is None:
                 c = self.cell(sheet, row, col)
             like = self.kind(c, date)
+            value = self.parted(sheet, row, col, value, like, cells)
             # Text that looks like a number stays text, such as an article number.
             self.put(c, value, None if like == "formula" or like == "text" and not re.fullmatch(r"[\d.,-]+", was) else like)
             self.said.append(f"{at} {was or '(empty)'} is now {value or '(empty)'}")
+            self.said += self.aside
+            self.aside = []
         return kept
+
+    def parted(self, sheet, row, col, value, like, cells=None):
+        """"165 (2026-07-25)" in a column of amounts would be words, and no sum counts words. The amount stays in the cell, and what stands
+        behind it goes into the column for it, or into a new one beside the table."""
+        m = like == "number" and BEHIND.fullmatch(value.strip())
+        if not m:
+            return value
+        amount, rest, at = m[1].strip(), (m[2] or m[3]).strip(), f"{letter(col)}{row}"
+        day = re.fullmatch(r"(?:(?:on|due|dated?|paid|from)(?: on)?:?\s+)?(\d{4}-\d\d-\d\d)", rest, re.I)
+        # The headings: the last row above with words in this column and in another one.
+        rows = self.values.get(sheet, [])
+        top = next((r for r in reversed(rows) if r[0] < row and col in r[1] and len(r[1]) > 1 and not any(re.search(r"^[$€£=-]?\d", v) for v, _ in r[1].values())), None)
+        goal = next((c for c, (v, _) in sorted(top[1].items()) if c != col and re.search(r"\b(?:date|day|when|due)\b" if day else r"\b(?:notes?|comments?|remarks?|details)\b", v, re.I)), None) if top else None
+        if goal and ((cells or {}).get(goal, ("",))[0] or self.cells(sheet).get((row, goal)) is not None and len(self.cells(sheet)[(row, goal)])):
+            return amount
+        beyond = max((c for _, r in rows for c in r), default=0) + 1
+        if not goal and (not top or any(kind == "table" for _, kind, _ in self.pack.rels(self.sheets[sheet]))):
+            raise No(f'{at} is in a column of amounts, and "{value}" would be words that no sum counts. Nothing was changed. Write {amount} there, and leave "{rest}" out or give it a cell of its own.')
+        made = "" if goal else "Date" if day else "Note"
+        if made:
+            goal, above = beyond, self.cells(sheet).get((top[0], max(top[1])))
+            c = self.cell(sheet, top[0], goal)
+            self.put(c, made)
+            if above is not None and above.get("s"):
+                c.set("s", above.get("s"))
+        c, beside = self.cell(sheet, row, goal), self.cells(sheet).get((row, min(top[1])))
+        self.put(c, day[1] if day else rest, "date" if day else "text")
+        if day and (made or not c.get("s")):
+            c.set("s", self.dated(beside.get("s") if beside is not None else None))
+        self.aside.append(f"{letter(goal)}{row} holds {day[1] if day else rest}" + (f' under the new heading "{made}"' if made else "") + f", because {at} is an amount that has to count")
+        return amount
+
+    def dated(self, base):
+        """The look of a cell with the form of a day."""
+        tree = self.pack.tree(next(p for _, kind, p in self.pack.rels(self.main) if kind == "styles"))
+        forms, looks = tree.find(S + "numFmts"), tree.find(S + "cellXfs")
+        if forms is None:
+            forms = etree.Element(S + "numFmts")
+            tree.insert(0, forms)
+        one = next((f.get("numFmtId") for f in forms if f.get("formatCode") == "yyyy-mm-dd"), None)
+        if one is None:
+            one = str(max([163, *(int(f.get("numFmtId")) for f in forms)]) + 1)
+            etree.SubElement(forms, S + "numFmt", numFmtId=one, formatCode="yyyy-mm-dd")
+            forms.set("count", str(len(forms)))
+        look = copy.deepcopy(looks[int(base or 0)])
+        look.set("numFmtId", one)
+        look.set("applyNumberFormat", "1")
+        looks.append(look)
+        looks.set("count", str(len(looks)))
+        return str(len(looks) - 1)
 
     def add(self, sheet, row, new, prev, follow, head):
         """prev and follow: the rows around it as they stand now, (number, cells) or None."""
@@ -829,12 +882,15 @@ class Book:
             if f and like == "formula" and not value.startswith("=") and re.search(rf"\$?[A-Z]{{1,3}}\$?{model[0]}\b", f):
                 value = Translator("=" + Shift(sheet, row, 1).text(f, sheet), f"{letter(col)}{source}").translate_formula(f"{letter(col)}{row}")
             if value.strip():
+                value = self.parted(sheet, row, col, value, like)
                 self.put(self.cell(sheet, row, col), value, None if like == "formula" or like == "text" and not re.fullmatch(r"[\d.,-]+", model[1].get(col, ("",))[0]) else like)
             shown.append(value)
         for col, (style, _, _) in looks.items():
             if style:
                 self.cell(sheet, row, col).set("s", style)
         self.said.append(f"row {row} is new: {' | '.join(shown)}")
+        self.said += self.aside
+        self.aside = []
         return {c: (v, False) for c, v in zip(cols, new) if v.strip()}
 
     def finish(self):
@@ -862,6 +918,8 @@ class Book:
                         tree.remove(e)
 
 
+# An amount, and behind it a day or some words: "165 (2026-07-25)", "$40 - paid in cash". "10 - 12" and "40 h" are none.
+BEHIND = re.compile(r"([$€£]?\s?-?\d[\d.,]*(?:\s?(?:[$€£]|USD|EUR|GBP))?)\s*(?:\(([^()]{2,80})\)|(?:[-–—,;:]\s+|\s+on\s+)(\d{4}-\d\d-\d\d|[^\W\d_][^|]{2,80}))")
 cut = lambda line: [x.strip() for x in re.split(r"(?:^|(?<=\s))\|(?=\s|$)", re.sub(r"^\s*row \d+:\s*", "", line).strip())]
 PLACE = re.compile(r"^(?:'?([^'!|]+)'?!)?([A-Z]{1,3}[1-9]\d*)\s*(?::|(?==)|\s)\s*(.+)$")
 SUMS = re.compile(r"([A-Z]{1,3}\d+) =(.+?)(?=, [A-Z]{1,3}\d+ =| and \d+ more$|$)")

@@ -162,6 +162,12 @@ async function apart() {
   const told = async (said) => { let seen = ''; await resume({ json: async (_u, b) => { const m = /does not fit the file: ([^<]*?)\. Work out/.exec(JSON.stringify(b.messages)); if (m) seen = m[1]; return {} } }, { messages, tools: [{ function: { name: 'doc_analytics' } }] }, { messages }, { folder: dir, turn: {}, said, room: 9000 }); return seen }
   check(/Total Expenses: you were going to say 2,555, and q3\.xlsx has 2,720; Net: you were going to say 3,795, and q3\.xlsx has 3,630/.test(await told('**Total Income:** $6,350\n**Total Expenses:** $2,555\n**Net:** $3,795')), '165: other totals than in the file', await told('**Total Income:** $6,350\n**Total Expenses:** $2,555\n**Net:** $3,795'))
   for (const said of ['**Total Income:** $6,350\n**Total Expenses:** $2,720\n**Net:** $3,630', 'I made q3.xlsx with your budget.', 'Total expenses were $2,555 before the change.', 'Net: about $3,600', 'Total Expenses: -$2,720.00']) check(!(await told(said)), '165: this answer fits: ' + said.slice(0, 50), await told(said))
+  // 165: "keep the summary accurate", and the answer worked the new totals out by itself. The file did not have them.
+  for (const [said, want] of [['Added Car Insurance as a new row. Total Expenses now includes it, so Net is $3,465 ($6,350 − $2,885).', 'Net: you were going to say 3,465, and q3.xlsx has 3,630'], ['Net is $3,630 ($6,350 - $2,720), so that you can save more.', '']]) is('165: a calculation behind the amount: ' + said.slice(-60), await told(said), want)
+  const only = async (ask, said, name = 'read', args = { file_path: 'q3.xlsx' }) => (await app('file-totals.cjs').find(said, [{ name, args: JSON.stringify(args), said: 'row 1', ok: true }], dir, undefined, ask)).map((d) => [d.name, d.said, d.holds].join(' '))
+  const wrong = '- **Total Expenses:** $2,885\n- **Net:** $3,465', both = ['Total Expenses 2885 2720', 'Net 3465 3630']
+  is('165: a file that was only read, and its totals are to be confirmed', [await only('Confirm the final totals', wrong), await only('double check the totals please', wrong, 'run_python', { code: 'from read_any import table\nprint(table("q3.xlsx", "Q3"))' }), await only('Confirm the final totals', '- **Total Expenses:** $2,720\n- **Net:** $3,630')], [both, both, []])
+  is('165: another question may have another answer', [await only('What are the total expenses in March?', wrong), await only('Confirm what net would be if rent went up by 165', wrong)], [[], []])
   // 153: income and net balance changed places, all in one sentence.
   const A = app('file-totals.cjs'), text = 'row 1: Category | Total\nrow 2: Income | 2925\nrow 3: Expenses | -2075\nrow 4: Net Balance | 5000', other = (said) => A.differs(said, [{ file: path.join(dir, 'b.xlsx'), text }]).map((d) => [d.name, d.said, d.holds].join(' '))
   is('153: a list in one sentence', [other('Done. Income = 5000, Expenses = -2075, Net Balance = 2925.'), other('**Totals:** Income: $5,000, Expenses: $2,075 and Net Balance: $2,925'), other('Income $2925, Expenses $2075, and Net Balance $5000')], [['Income 5000 2925', 'Net Balance 2925 5000'], ['Income 5000 2925', 'Net Balance 2925 5000'], []])
@@ -192,6 +198,17 @@ async function stubborn() {
   // A workbook in which nothing would be left is turned down once more.
   const bare = () => access.gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'doc_analytics', arguments: { action: 'build_spreadsheet', outputPath: 'bare.xlsx', sheets: [sheet('Income', ['Category', 'Amount'], [['Salary', '=SUM(B2:B3)'], ['Freelance', 100]])] }, agent: { session: { id: 'chat1', header: { cwd: dir, createdAt: Date.now() } } } }, { kind: 'allow' })
   is('134: nothing but the broken formula', [bare(), bare(), bare()].map((r) => r.kind), ['deny', 'deny', 'allow'])
+}
+// 165: the summary named the other sheet without quotes, and the list of income and costs got one total over both of them.
+function unquoted() {
+  const { settle } = app('sheet-sums.cjs'), ask = 'Create a Q3 budget with a transactions sheet and a Summary with Total Income, Total Expenses and Net Savings', rows = [['Salary', 5400], ['Consulting', 950], ['Rent', 1950], ['Groceries', 420]]
+  const list = (name, tab, more = [['Total Income', `=SUM(${tab}!B2:B3)`], ['Total Expenses', `=SUM(${tab}!B4:B5)`], ['Net Savings', '=B2-B3']]) => settle([sheet(name, ['Category', 'Amount'], rows.map((r) => [...r])), sheet('Summary', ['Metric', 'Value'], more)], 'all', ask)
+  for (const [name, tab] of [['Q3 Budget', 'Q3 Budget'], ['Q3 Budget', "'Q3 Budget'"], ['Q3', 'Q3'], ['Q3 Budget', '"Q3 Budget"']]) {
+    const r = list(name, tab), own = /^\w+$/.test(name) && !/[A-Z]\d/.test(name) ? name : `'${name}'`
+    is('165: no total over income and costs together: ' + tab, [r.sheets[0].rows.length, r.sheets[1].rows.map((x) => x[1].replaceAll("'", ''))], [4, [`=SUM(${name}!B2:B3)`, `=SUM(${name}!B4:B5)`, '=B2-B3']])
+    check(r.fixed.filter((f) => f.includes('(it was')).length === (tab === name && name.includes(' ') ? 2 : tab[0] === '"' ? 2 : 0), '165: what was put right is told once: ' + tab + own, r.fixed)
+  }
+  is('165: costs alone still get their total', list('Q3 Budget', 'Q3 Budget', [['All costs', '=SUM(Q3 Budget!B2:B5)']]).sheets[0].rows.at(-1), ['Total', '=SUM(B2:B5)'])
 }
 // 134, 144, 148, 165: a last line that reads single rows and not the totals, and a summary beside the sheets it is about.
 function lastLine() {
@@ -283,7 +300,7 @@ async function charts() {
   check(/Amount by Category, rows 6 to 8/.test(two.charts?.[0]), '134: no total in the chart', two)
 }
 async function main() {
-  lastLine(); source(); belowTotal(); signs(); await charts()
+  lastLine(); unquoted(); source(); belowTotal(); signs(); await charts()
   wishes(); empties(); parts(); summaries(); await beside(); await bank(); await hidden(); await apart(); await stubborn()
   fs.rmSync(temp, { recursive: true, force: true })
   assert.deepEqual(failed, [])
