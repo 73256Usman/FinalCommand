@@ -273,8 +273,32 @@ function wrong(answer, asked = '') {
   }
   return found
 }
+// "Approved payouts: €22,000.00" above a table with 12,500.50 and 9,500.00: the amounts of the answer's own table and the total beside them.
+const MONEY = /^[*_\s]*[-+]?(?:[$€£¥₹]|EUR|USD|GBP)?\s?-?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s?(?:[$€£¥₹]|EUR|USD|GBP)?[*_\s]*$/i, amount = (s) => { const m = MONEY.exec(s); return m ? Number(m[1].replaceAll(',', '') + (m[2] || '')) * (/^[^\d]*-/.test(s) ? -1 : 1) : NaN }
+const ALL = /(?<!\p{L})(?:totals?|sum|altogether|in all|overall|combined|payouts?)(?!\p{L})/iu, PART = /(?<!\p{L})(?:top|largest|biggest|highest|first|last|examples?|sample|some|e\.g\.|including|selected|average|mean|median|rounded|about|roughly|approx\w*|excluding|without|before|after|per|remaining|budget|target)(?!\p{L})/iu
+function apart(answer) {
+  const text = plain(answer.replace(/```[\s\S]*?```/g, '')), out = [], tables = [...answer.replace(/```[\s\S]*?```/g, '').matchAll(/(?:^[ \t]*\|.*\|[ \t]*(?:\n|$)){4,}/gm)]
+  // With several tables nobody can say which of them a total is about.
+  if (tables.length !== 1) return out
+  const rows = tables[0][0].trim().split('\n').map((l) => l.trim().slice(1, -1).split('|').map((c) => c.trim())), head = rows[0], body = rows.slice(2).filter((r) => r.length === head.length)
+  if (!/^[\s|:-]+$/.test(rows[1].join('|')) || body.length !== rows.length - 2 || body.some((r) => /^\W*(?:\.\.\.|…)\W*$/.test(r[0]))) return out
+  const foot = ALL.test(body.at(-1)[0]) ? body.at(-1) : null, list = foot ? body.slice(0, -1) : body
+  if (list.length < 2 || list.some((r) => ALL.test(r[0]))) return out
+  const outside = text.split('\n').filter((l) => !l.trim().startsWith('|') && ALL.test(l) && !PART.test(l)).flatMap((l) => [...l.matchAll(/(?<![\w.,/-])[$€£¥₹]?\s?\d{1,3}(?:,\d{3})*\.\d{2}(?![\d%]|,\d|\s?%)|(?<![\w.,/-])[$€£¥₹]?\s?\d{4,}\.\d{2}(?![\d%]|\s?%)/g)].map((m) => m[0].trim()))
+  for (let c = 1; c < head.length; c++) {
+    const nums = list.map((r) => amount(r[c])), small = list.every((r) => /\.\d{2}\D*$/.test(r[c]))
+    if (nums.some(Number.isNaN) || /%|percent|share|rate|average|balance|running|cumulative|year|date/i.test(head[c]) || !small) continue
+    const sum = Math.round(nums.reduce((a, b) => a + b, 0) * 100) / 100, slack = 0.005 * list.length + 0.001
+    // Only a slip: a total that is far away counts something else.
+    const off = (s) => { const n = amount(s); return !Number.isNaN(n) && Math.abs(n - sum) > slack && Math.abs(n - sum) <= Math.abs(sum) * 0.02 }
+    const said = foot && /\.\d{2}\D*$/.test(foot[c]) && off(foot[c]) ? foot[c] : !outside.some((s) => Math.abs(amount(s) - sum) <= slack) && outside.find(off)
+    if (said) out.push(`The amounts under "${head[c].replace(/[*_`]/g, '')}" in the table add up to ${sum.toFixed(2).replace(/\B(?<!\.\d*)(?=(\d{3})+(?!\d))/g, ',')}, not ${said.replace(/[*_`]/g, '').trim()}`)
+  }
+  return out.slice(0, 2)
+}
 function correct(answer, asked) {
-  const list = wrong(answer, asked).slice(0, 4)
+  const list = wrong(answer, asked).slice(0, 4), table = apart(String(answer || ''))
+  if (!list.length && table.length) return '\n\n> **Recalculated:** ' + table.join('. ') + '.'
   return list.length ? '\n\n> **Recalculated:** ' + list.map((x) => `${x.left} = ${x.value.replace(/\B(?<!\.\d*)(?=(\d{3})+(?!\d))/g, ',')}, not ${x.said}`).join('. ') + '. Results that build on ' + (list.length > 1 ? 'these numbers' : 'this number') + ' change too.' : ''
 }
-module.exports = { needed, puzzle, think, plan, work, roots, evaluate, wrong, correct, show }
+module.exports = { needed, puzzle, think, plan, work, roots, evaluate, wrong, correct, apart, show }

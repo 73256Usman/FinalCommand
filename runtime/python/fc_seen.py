@@ -1321,7 +1321,11 @@ def help_for(error, line, scope):
                     pass
     if isinstance(error, ValueError):
         found = re.match(r"(?:could not convert string to float|invalid literal for int\(\) with base 10): (.*)", str(error))
-        if found and re.search(r"\d", found[1]):
+        euro = found and re.search(r"-?\d{1,3}(?:\.\d{3})+(?:,\d+)?(?![\d.])|-?\d+,\d{1,2}(?!\d)", found[1])
+        if euro and "," in euro[0]:
+            # 12.500,50: here the comma is the decimal point, so the usual advice would make 12.50050 of it.
+            out.append(f"  The comma is the decimal point here: {euro[0]} means {euro[0].replace('.', '').replace(',', '.')}. Write float(re.sub(r'[^0-9,-]', '', text).replace(',', '.'))")
+        elif found and re.search(r"\d", found[1]):
             out.append("  The text holds a number with separators or words around it. Clean it first, for example: float(re.search(r'-?\\d[\\d,]*\\.?\\d*', text)[0].replace(',', ''))   (for 1.234,50 remove the points and turn the comma into a point)")
     out += _rows_wanted(error, line, scope) or _list_as_text(error, line, scope)
     out += _unpacked(error, line, scope)
@@ -1366,6 +1370,9 @@ def help_for(error, line, scope):
             value = scope.get(name)
             if type(value).__name__ == "DataFrame":
                 out.append(f"  The columns of {name} are: {list(value.columns)[:40]}, {len(value)} rows.{_spelled(error, list(value.columns)) if isinstance(error, KeyError) else ''}")
+            elif isinstance(value, dict) and len([k for k in value if k is not None]) == 1 and isinstance(next(iter(value)), str) and re.search(r"\w[;\t|]\w", next(iter(value))):
+                mark = re.search(r"\w([;\t|])\w", next(iter(value)))[1]
+                out.append(f"  The columns of this file are parted by {mark!r} and not by a comma: csv.DictReader(f, delimiter={mark!r}) or pd.read_csv(path, sep={mark!r}).")
             elif isinstance(value, dict) and isinstance(error, KeyError):
                 out.append(f"  The keys of {name} are: {[k for k in list(value)[:30]]}" + (f" and {len(value) - 30} more" if len(value) > 30 else "") + ("." + _spelled(error, list(value)) if _spelled(error, list(value)) else ""))
     return out

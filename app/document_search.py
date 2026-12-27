@@ -326,8 +326,71 @@ def near(terms, docs, seconds=6):
         return {}
 
 
+def member(path, name, cache):
+    """The text of one file inside an archive, named the way a path is written: bundle.zip/policy.json."""
+    import hashlib
+
+    with zipfile.ZipFile(path) as z:
+        names, flat = [i for i in z.infolist() if not i.is_dir()], lambda s: s.replace("\\", "/").strip("/").lower()
+        same = [i for i in names if flat(i.filename) == flat(name)] or [i for i in names if flat(i.filename).rsplit("/", 1)[-1] == flat(name).rsplit("/", 1)[-1]]
+        if len(same) != 1:
+            shown = ", ".join(i.filename for i in (same or names)[:40])
+            raise ValueError(f"{'has more than one' if same else 'holds no'} {name}. It holds: {shown}{' and more' if len(same or names) > 40 else ''}")
+        one = same[0]
+        if one.flag_bits & 1:
+            raise ValueError(f"needs a password for {one.filename}")
+        if one.file_size > 64 << 20:
+            raise ValueError(f"holds {one.filename} with {one.file_size >> 20} MB, which is too much to read at once. Work on it with run_python: zipfile.ZipFile(path).open({one.filename!r})")
+        data = z.read(one)
+    kind = os.path.splitext(one.filename)[1].lower()
+    if re.fullmatch(r"\.(?:pdf|doc[xm]|xls[xm]?|ppt[xm]|eml|od[tsp]|epub|rtf|zip)", kind):
+        os.makedirs(cache, exist_ok=True)
+        # Its own name never becomes a path here.
+        kept = os.path.join(cache, "zip-" + hashlib.sha256(data).hexdigest()[:24] + kind)
+        try:
+            with open(kept, "wb") as f:
+                f.write(data)
+            return one.filename, text(kept, cache, 60)
+        finally:
+            if os.path.exists(kept):
+                os.unlink(kept)
+    if b"\0" in data[:8000] and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise ValueError(f"holds {one.filename} with {len(data)} bytes, and that is no text. To use it, take it out with run_python: zipfile.ZipFile(path).extract({one.filename!r}, folder)")
+    for code in ("utf-16",) if data.startswith((b"\xff\xfe", b"\xfe\xff")) else ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            return one.filename, [["text", data.decode(code)]]
+        except UnicodeDecodeError:
+            pass
+
+
+def page(path, number, out):
+    """One page of a PDF as a picture, to look at it."""
+    import pypdfium2
+
+    doc = pypdfium2.PdfDocument(path)
+    try:
+        if not 1 <= number <= len(doc):
+            raise ValueError(f"has {len(doc)} page{'s' if len(doc) != 1 else ''}, so there is no page {number}")
+        one = doc[number - 1]
+        wide, high = one.get_size()
+        one.render(scale=min(2, 2000 / max(wide, high, 1))).to_pil().convert("RGB").save(out, "PNG")
+        return len(doc)
+    finally:
+        doc.close()
+
+
 LEFT, END = 0, 0
 if __name__ == "__main__":
+    if sys.argv[1] in ("--page", "--member"):
+        try:
+            if sys.argv[1] == "--page":
+                print(json.dumps({"pages": page(sys.argv[2], int(sys.argv[3]), sys.argv[4])}))
+            else:
+                name, parts = member(sys.argv[2], sys.argv[3], sys.argv[4])
+                print(json.dumps({"name": name, "parts": parts}))
+        except Exception as e:
+            print(json.dumps({"error": (str(e) if type(e) is ValueError else f"could not be opened: {type(e).__name__}: {e}")[:1500]}))
+        sys.exit()
     if sys.argv[1] == "--near":
         # file, cache, words: where a document says this in other words.
         print(json.dumps(near(sys.argv[4:16], [(sys.argv[2], text(sys.argv[2], sys.argv[3]))])))

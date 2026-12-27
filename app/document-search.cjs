@@ -234,4 +234,30 @@ function around(line, term) {
   const at = Math.max(0, line.toLowerCase().indexOf(term.toLowerCase().split(/\s+/)[0]) - 160)
   return (at ? '… ' : '') + line.slice(at, at + 400) + (at + 400 < line.length ? ' …' : '')
 }
-module.exports = { OPENS, opens, search, near, describe, text, parts, view, whole }
+// Both ask app/document_search.py for one thing and say in plain words why it did not work.
+const asked = (argv, signal) => new Promise((resolve, reject) => execFile(path.join(root, 'runtime', 'python', 'python.exe'), ['-I', path.join(root, 'app', 'document_search.py'), ...argv], { windowsHide: true, timeout: 120000, maxBuffer: 256 * 1024 ** 2, signal, env: { ...process.env, TESSDATA_PREFIX: process.env.TESSDATA_PREFIX || TESS } }, (e, out) => {
+  let r
+  try { r = JSON.parse(out) } catch {}
+  if (!r || r.error) return reject(Error(`"${path.basename(argv[1])}" ${r?.error || 'could not be opened'}.`.replace(/\.\.$/, '.')))
+  resolve(r)
+}))
+const store = () => path.join(process.env.DSH_HOME || path.join(root, 'data', 'harness'), 'cache', 'documents')
+// "bundle.zip/policy.json" is how small models name a file inside an archive. { archive, name } or null.
+function inside(file) {
+  const m = /^(.*?\.zip)[\\/]+(.+)$/i.exec(String(file || ''))
+  return m ? { archive: m[1], name: m[2] } : null
+}
+async function member(archive, name, signal) {
+  const r = await asked(['--member', path.resolve(archive), name, store()], signal)
+  return `[This is ${r.name} out of ${path.basename(archive)}. A script gets it with: zipfile.ZipFile(path).read(${JSON.stringify(r.name)})]\n` + whole(r.parts.map(([place, t]) => ({ place, text: t.replace(/\r\n?/g, '\n') })))
+}
+// A page of a PDF as a PNG: { data, pages }.
+async function page(file, number, signal) {
+  const fs = require('node:fs'), out = path.join(store(), `page-${require('node:crypto').randomUUID()}.png`)
+  fs.mkdirSync(store(), { recursive: true })
+  try {
+    const r = await asked(['--page', path.resolve(file), String(number), out], signal)
+    return { data: fs.readFileSync(out), pages: r.pages }
+  } finally { fs.rmSync(out, { force: true }) }
+}
+module.exports = { OPENS, opens, search, near, describe, text, parts, view, whole, inside, member, page }

@@ -285,10 +285,53 @@ PLAIN, TEXT = (".txt", ".text", ""), ["-f", "markdown+lists_without_preceding_bl
 _ITEM = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]")
 
 
+def _said(f):
+    """The words of a plain text file, also of one that an older Windows program wrote."""
+    raw = f.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252", "replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _wrapped(rows):
     """A paragraph that an editor has broken at its edge: no first word would have had room in the line before, and a sentence goes on."""
     edge = max(map(len, rows))
     return 60 <= edge <= 120 and any(x.lstrip()[:1].islower() for x in rows[1:]) and all(len(a.rstrip()) + 1 + len((b.split() or [""])[0]) > edge for a, b in zip(rows, rows[1:]))
+
+
+def _columns(text):
+    """Text whose look hangs on letters of one width: columns made with spaces, a drawing, a piece of code."""
+    rows = [x for x in text.split("\n") if x.strip()]
+    wide = sum(bool(re.search(r"\S(?: {3,}|\t+)\S", x)) for x in rows)
+    return wide >= 2 or bool(re.search(r"[\u2500-\u259f]|\+--|^[ \t]*\|.*\|[ \t]*$", text, re.M)) or sum(bool(re.search(r"[{};]\s*$|^\s*(?:def|import|function|const|#include)\b", x)) for x in rows) >= 3
+
+
+_CALL = re.compile(r"(?i)(?:dear|hi|hello|hey|to|from|cc|re|subject|date|note|ps|p\.s\.|e\.g\.|i\.e\.|warning|important|please)\b|.*\b(?:said|says|asked|asks|wrote|writes|replied|answered|told|following|follows|below|here|these|this|that|you|we|i|is|are|was|were|do|does|can|should|must|will)\b")
+
+
+def _sections(rows):
+    """The lines that name a part of a plain text: "Highlights:" or "EXPERIENCE" alone on a line, after an empty line, with
+    something below. One such line may be anything. Two or more are how people build a resume or a report without Markdown."""
+    found = {}
+    for i, x in enumerate(rows):
+        name = x.strip()
+        below = next((r for r in rows[i + 1:i + 3] if r.strip()), "")
+        if x[:1].isspace() or not below or (i and rows[i - 1].strip()) or not 3 <= len(name) <= 48 or len(name.split()) > 6 or _ITEM.match(x) or _CALL.match(name):
+            continue
+        loud = name.isupper() and sum(c.isalpha() for c in name) >= 4 and not re.search(r"\d{3}|[.!?,;]$", name)
+        if loud or re.fullmatch(r"[^\W\d_][^:.!?;\"“”]*:", name):
+            found[i] = name.rstrip(":").rstrip()
+    if len(found) < 2:
+        return {}
+    first = next(i for i, x in enumerate(rows) if x.strip())
+    top = rows[first].strip()
+    # A name or a title above the first part.
+    if first not in found and 3 <= len(top) <= 60 and len(top.split()) <= 7 and not re.search(r"[:.!?,;@]|\d{3}", top) and not _CALL.match(top) and not _ITEM.match(rows[first]):
+        found[first] = top
+        return {i: ("# " if i == first else "## ") + v for i, v in found.items()}
+    return {i: "## " + v for i, v in found.items()}
 
 
 def _lines(files, tmp):
@@ -297,13 +340,13 @@ def _lines(files, tmp):
     made = []
     for n, f in enumerate(files):
         out = []
-        try:
-            text = f.read_bytes().decode("utf-8-sig")
-        except UnicodeDecodeError:
-            text = f.read_bytes().decode("cp1252", "replace")
-        text, last = re.sub(r"(?m)^([ \t]*)[•●▪◦‣∙][ \t]*", r"\1- ", text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")), {}
+        text, last = re.sub(r"(?m)^([ \t]*)[•●▪◦‣∙][ \t]*", r"\1- ", _said(f).strip("\n")), {}
         # One paragraph or point that was broken at the edge shows where the edge of the whole text is.
         edge = max((max(map(len, p.split("\n"))) for p in re.split(r"\n(?=[ \t]*\n|[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t])", text) if _wrapped(p.strip("\n").split("\n"))), default=0)
+        parts = text.split("\n")
+        for i, name in _sections(parts).items():
+            parts[i] = f"\n{name}\n"
+        text = "\n".join(parts)
         for block in re.split(r"\n(?:[ \t]*\n)+", text):
             rows = block.split("\n")
             for i, x in enumerate(rows):
@@ -406,7 +449,11 @@ def convert(src, out, exe, level=0, one=False):
     if kind in PLAIN and to not in _NAMES:
         with tempfile.TemporaryDirectory(prefix="fc-text-", ignore_cleanup_errors=True) as tmp:
             got = _convert(src, _lines([src], tmp)[0], out, exe, level, kind, to, TEXT, engine, one)
-        if "error" not in got and not re.search(rb"(?m)^#{1,6} \S|^[=-]{3,}\s*$", src.read_bytes()):
+        rows = _said(src).split("\n")
+        names = [re.sub(r"^#+ ", "", x) for _, x in sorted(_sections(rows).items())]
+        if names and "error" not in got and not (to == ".pdf" and _columns("\n".join(rows))):
+            got["note"] = " ".join(x for x in (got.get("note"), f"{src.name} is plain text. These lines became headings: {', '.join(names[:12])}.") if x)
+        elif "error" not in got and not re.search(rb"(?m)^#{1,6} \S|^[=-]{3,}\s*$", src.read_bytes()):
             got["note"] = " ".join(x for x in (got.get("note"), f"{src.name} is plain text without headings, so the new file shows its lines as they are and has no design. If the request wants more than that, such as a resume or a report that looks professional, write the content to a .md file with # headings, lists and tables and convert that one to the same outputPath.") if x)
         return got
     if kind in (".md", ".markdown"):
@@ -443,10 +490,11 @@ def _convert(src, given, out, exe, level, kind, to, source, engine, one=False):
             page, style = Path(tmp) / "page.html", Path(tmp) / "style.html"
             css = CSS + (f"h{level}{{break-before:page}}body>h{level}:first-child,header+h{level}{{break-before:auto}}" if level else "")
             style.write_text(f"<style>{css}</style>", encoding="utf-8")
-            if kind in (".txt", ".log", ".csv", ".tsv", ".json", ".py", ".js", ".sql", ".ini", ".yaml", ".yml", ".xml"):
+            if kind in (".log", ".csv", ".tsv", ".json", ".py", ".js", ".sql", ".ini", ".yaml", ".yml", ".xml") or (kind == ".txt" and _columns(_said(src))):
                 import html
 
-                text = src.read_bytes().decode("utf-8-sig", "replace")
+                # With the line ends of Windows every line was followed by an empty one.
+                text = _said(src)
                 page.write_text(f"<!DOCTYPE html><html><head><meta charset='utf-8'><style>{CSS}</style></head><body><pre style='background:none;padding:0'>{html.escape(text)}</pre></body></html>", encoding="utf-8")
                 lost, left = [], []
             else:
@@ -458,7 +506,7 @@ def _convert(src, given, out, exe, level, kind, to, source, engine, one=False):
                     p, lost, left = _pandoc(exe, source, ["-t", "html5", "-s", "--embed-resources", "--metadata", "pagetitle=" + src.stem, "-H", str(style), "-o", str(page)], [given], out)
                     if p.returncode:
                         return {"error": (p.stderr or f"pandoc failed ({p.returncode})")[:800]}
-                    if given != src or lost:
+                    if given != src and kind not in PLAIN or lost:
                         page.write_text(re.sub(rf"<p>\s*{BREAK}\s*</p>", "<div style='break-after:page'></div>", _near(page.read_text(encoding="utf-8"))), encoding="utf-8")
             engine = "browser"
             if not _print(page, out, tmp):

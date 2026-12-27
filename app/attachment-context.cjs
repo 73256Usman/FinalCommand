@@ -260,6 +260,8 @@ async function gather(home, frame, choice, capacity, signal) {
       } else if (require('./file-feedback.cjs').LINES.test(choice.question)) part.text = part.text.trimEnd().split('\n').map((l, n) => `#${n + 1} ${l}`).join('\n') // Small models count lines wrong.
       room -= part.text.length
       Object.assign(row, part)
+      const written = /\.(?:csv|tsv|txt)$/i.test(row.name || '') ? require('./table-shape.cjs').shape(data.value.slice(0, 40000)) : ''
+      if (written) row.written = written[0].toUpperCase() + written.slice(1) + '.'
     }
     if (data.file && (!choice.review || data.issue)) row.readOnlyCopy = data.file
     rows.push(row)
@@ -277,6 +279,11 @@ function tabular(row) {
   if (/\.(?:csv|tsv|xlsx|xlsm|xls|ods)$/i.test(row.name)) return true
   const cells = lines.filter((l) => /^\s*\|[^|]*\|/.test(l)).length
   return cells > 4 && cells > lines.length / 2
+}
+// "What went wrong with any unreadable files?" named the damaged one, and never the one with nothing in it. The app knows the sizes.
+function blank(frame, said) {
+  const text = String(said || '').toLowerCase(), list = frame?.current && text ? frame.files.filter((f) => f?.bytes === 0 && f.name && !text.includes(String(f.name).toLowerCase()) && !text.includes(String(f.name).replace(/\.\w+$/, '').toLowerCase())).map((f) => String(f.name).replace(/[`*\n]/g, '')) : []
+  return list.length ? `\n\n> **Checked by the app:** ${list.slice(0, 5).join(', ')}${list.length > 5 ? ` and ${list.length - 5} more` : ''} ${list.length > 1 ? 'are' : 'is'} empty (0 bytes), so there was nothing in ${list.length > 1 ? 'them' : 'it'} to read.` : ''
 }
 function reference(messages, frame) {
   if (!frame?.prior?.length || messages[0]?.role !== 'system') return
@@ -438,4 +445,5 @@ function insert(body, frame, choice, data) {
   }
 }
 module.exports = {
+  blank,
   follow, select, recordings, gather, reference, insert, organize, decode, terms, excerpts, snapshot, address }

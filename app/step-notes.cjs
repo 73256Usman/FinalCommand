@@ -436,6 +436,11 @@ function annotate(messages, turn, folder) {
       const change = require('./script-change.cjs')
       if (!notes.has(m.tool_call_id)) note += change.stillEmpty(runs) + change.hint(String(input.code || ''), said, whole())
     }
+    // "claim;status;amount_eur" with 12.500,50 in it: how such a file is read, before the first script goes wrong.
+    if (f?.name === 'read' && !bad && folder && !notes.has(m.tool_call_id) && /\.(?:csv|tsv)$/i.test(input.file_path || '')) try {
+      const written = require('./table-shape.cjs').shape(content(path.resolve(folder, String(input.file_path))).slice(0, 40000))
+      if (written) note += `\nIn ${base(String(input.file_path))} ${written}.`
+    } catch {}
     if (f?.name === 'run_python' && !notes.has(m.tool_call_id)) note += require('./expected.cjs').note(lastCode, (() => { try { return JSON.parse(said).stdout } catch { return '' } })()) + gaps.credited(turn, input, before, folder)
     if (f && !bad) {
       gaps.answers(turn, f.name, said)
