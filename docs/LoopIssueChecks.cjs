@@ -114,8 +114,69 @@ function circles() {
   check(!back.stuck([ask, ...[one, two].flatMap(edited)], next(one)), '184: undone once only')
 }
 
+// 184, 161, 164: the same search, the same page and the same file again.
+function looking() {
+  const ask = user('so what is his actual counter'), found = JSON.stringify({ query: 'x', count: 8, results: [{ title: 'Counters' }] }), none = '{"results":[],"count":0}'
+  const search = (q, said = found) => step('research_web', { action: 'web_search', query: q }, said), next = (name, args) => call(name, args), find = (q) => next('research_web', { action: 'web_search', query: q })
+  const page = (url, code = 200) => step('web_fetch', { url }, 'Fetched ' + url + ' (HTTP ' + code + ')\n\nExternal web content follows.\n\n' + (code < 400 ? 'Best counters' : 'Just a moment')), open = (url) => next('web_fetch', { url })
+  check(back.stuck([ask, ...search('PhD thesis 2018', none), ...search('phd  thesis 2018', none)], find('PhD thesis 2018')), '184: the same empty search')
+  check(back.stuck([ask, ...search('a'), ...search('b'), ...search('a')], find('a')), '184: the same good search')
+  check(!back.stuck([ask, ...search('a'), ...search('b')], find('a')) && !back.stuck([ask, ...search('a', none), ...search('b', none)], find('c')), '184: another search is free')
+  check(back.stuck([ask, ...page('https://u.gg/yorick', 403), ...search('yorick')], open('https://u.gg/yorick')), '161: a refused page is not asked twice')
+  check(/error 403/.test(back.why([ask, ...page('https://u.gg/yorick', 403)], open('https://u.gg/yorick#top'))), '161: with the reason')
+  check(back.stuck([ask, ...page('https://m.gg/a', 403), ...page('https://m.gg/b', 403)], open('https://www.m.gg/c')) && /m\.gg turns away/.test(back.why([ask, ...page('https://m.gg/a', 403), ...page('https://m.gg/b', 403)], open('https://m.gg/c'))), '161: a site that refused two pages')
+  check(!back.stuck([ask, ...page('https://m.gg/a', 403)], open('https://m.gg/c')) && !back.stuck([ask, ...page('https://m.gg/a', 403), ...page('https://m.gg/b', 403)], open('https://n.gg/c')), '161: one refused page, or another site')
+  check(!back.stuck([ask, ...page('https://m.gg/a', 403), ...page('https://m.gg/x', 403), ...page('https://m.gg/b')], open('https://m.gg/c')), '161: a site that does answer')
+  check(back.stuck([ask, ...page('https://r.com/post'), ...search('x')], open('https://r.com/post/')), '161: a page that was read')
+  check(!back.stuck([ask, ...page('https://r.com/post', 503)], open('https://r.com/post')) && back.stuck([ask, ...page('https://r.com/post', 503), ...page('https://r.com/post', 503)], open('https://r.com/post')), '161: a site that is down gets a second try')
+  check(!back.stuck([ask, ...page('https://r.com/post'), user('look again')], open('https://r.com/post')), '161: the person asked again')
+  check(!back.stuck([user('watch this page until the tickets are there'), ...page('https://r.com/post')], open('https://r.com/post')), '161: the person wants to wait for something')
+  const read = (p, said = '<content>1: a</content>', more) => step('read', { file_path: p, ...more }, said), look = (p, more) => next('read', { file_path: p, ...more })
+  check(back.stuck([ask, ...read('soc/auth.jsonl'), ...read('soc/edr.jsonl'), ...read('C:\\work\\soc\\auth.jsonl')], look('soc/auth.jsonl')), '164: the same file a third time, however it is written')
+  check(!back.stuck([ask, ...read('a.txt')], look('a.txt')), '164: a second look is fine')
+  check(!back.stuck([ask, ...read('a.txt'), ...read('a.txt'), ...step('edit', { file_path: 'a.txt', old_string: 'a', new_string: 'b' }, 'The file a.txt has been updated successfully.')], look('a.txt')), '164: the file was changed')
+  check(!back.stuck([ask, ...read('a.txt'), ...step('pwsh', { command: 'npm run build' }, 'ok'), ...read('a.txt')], look('a.txt')), '164: a command ran in between')
+  check(!back.stuck([ask, ...read('a.txt', undefined, { offset: 1 }), ...read('a.txt', undefined, { offset: 1 })], look('a.txt', { offset: 200 })), '164: another part of the file')
+  // The page itself: a site that refuses is not told as a page with scripts.
+  const web = fs.readFileSync(path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/dsh-tool-web/lib/index.js'), 'utf8'), refuse = Function(web.slice(web.indexOf('function pageRefused'), web.indexOf('/** The truncation notice')) + 'return pageRefused')()
+  check(/turned the request away \(HTTP 403\)/.test(refuse(403)) && /no page at this address/.test(refuse(404)) && /again later/.test(refuse(503)) && !/scripts/i.test(refuse(403)), '161: what the error of a site means')
+}
+// 184, 161: a paused tool stays in the list, and the gate turns it down.
+async function pausing() {
+  const { route } = app('routing.cjs'), names = ['read', 'write', 'edit', 'run_python', 'pwsh', 'web_browser', 'web_fetch', 'research_web']
+  const go = (messages, turn = app('tool-safety.cjs').turn()) => { const body = { messages: [{ role: 'system', content: 'rules' }, ...messages], tools: names.map((name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: {} } } })) }; route(body, 'work', '', turn, 65536); return { list: (body.tools || []).map((t) => t.function.name).join(), turn, last: String(body.messages.at(-1).content) } }
+  const ask = user('so what is his actual counter'), page = (url, code) => step('web_fetch', { url }, 'Fetched ' + url + ' (HTTP ' + code + ')\n\nJust a moment'), empty = (q) => step('research_web', { action: 'web_search', query: q }, '{"results":[],"count":0}')
+  const first = go([ask]), third = go([ask, ...empty('a'), ...empty('b'), ...empty('c')])
+  check(first.list && third.list === first.list, '184: the tools stay the same during a turn', [first.list, third.list])
+  check(third.turn.paused.has('research_web') && /paused/.test(third.last), '184: the search is paused and the model is told', third.last)
+  const blocked = go([ask, ...page('https://a.gg/1', 403), ...page('https://b.gg/1', 403), ...page('https://c.gg/1', 404)])
+  check(blocked.turn.paused.has('web_fetch') && !blocked.turn.paused.has('research_web'), '161: three refused pages in a row pause only the reading of pages', [...blocked.turn.paused.keys()])
+  const many = go([ask, ...Array.from({ length: 8 }, (_, i) => page('https://s' + i + '.gg/1', 200)).flat()])
+  check(many.turn.paused.has('web_fetch'), '161: a short question does not need more than eight pages')
+  const big = go([user('Compare these. ' + 'A long request with many parts. '.repeat(20)), ...Array.from({ length: 8 }, (_, i) => page('https://s' + i + '.gg/1', 200)).flat()])
+  check(!big.turn.paused.size, '161: a long request may read more', [...big.turn.paused.keys()])
+  check(!go([ask, ...empty('a'), ...page('https://b.gg/1', 200)]).turn.paused.size, '184: nothing is paused while the work goes on')
+  // At the gate: the call does not run, the model is asked twice, then the answer comes from what is known.
+  let asked = 0
+  const options = { paused: (c) => third.turn.paused.get(c.function.name) || '', stalled: () => false, retry: async (n, reason, detail) => { asked++; check(/paused/.test(detail), '184: the model is told why', detail); return { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [call('research_web', { action: 'web_search', query: 'd' })] } }] } } }
+  const stopped = await through(asks(call('research_web', { action: 'web_search', query: 'd' })), { ...options, rescue: async () => ({ text: 'Nothing was found about it.' }) })
+  check(!stopped.calls.length && asked === 2 && stopped.words === 'Nothing was found about it.', '184: the answer comes from what is known', [asked, stopped])
+  const other = await through(asks(call('read', { file_path: 'a.txt' })), options)
+  check(other.calls.length === 1, '184: other tools run as before')
+}
+// 169: a page that was checked and is clean needs no second check without a change.
+function pages() {
+  const ask = user('Build a mortgage calculator, open it and verify everything works.'), clean = 'Mortgage\nhttp://localhost:4310/m.html\n\nWhat the check found:\n- No errors while loading.\n- Button "Save": works, the page changed\n- On a phone: fits'
+  const look = (said, args = { action: 'check', url: 'm.html' }) => step('web_browser', args, said), next = (args) => call('web_browser', args), edited = step('edit', { file_path: 'm.html', old_string: 'a', new_string: 'b' }, 'The file m.html has been updated')
+  check(back.stuck([ask, ...look(clean)], next({ action: 'check', url: 'm.html' })) && back.stuck([ask, ...look(clean)], next({ action: 'check' })), '169: a clean page is not checked again')
+  check(!back.stuck([ask, ...look(clean), ...edited], next({ action: 'check', url: 'm.html' })), '169: after a change it is')
+  check(!back.stuck([ask, ...look(clean), ...step('web_browser', { action: 'click', ref: 2 }, 'ok')], next({ action: 'check', url: 'm.html' })), '169: after a click too')
+  check(!back.stuck([ask, ...look(clean)], next({ action: 'check', url: 'other.html' })), '169: another page')
+  check(!back.stuck([ask, ...look(clean.replace('No errors while loading.', 'Error while loading: x is not defined'))], next({ action: 'check', url: 'm.html' })), '169: a page with an error may be tried once more')
+}
+
 async function main() {
-  for (const part of [once, crashing, written, shown, circles]) await part()
+  for (const part of [once, crashing, written, shown, circles, looking, pausing, pages]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)

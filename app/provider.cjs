@@ -1437,6 +1437,7 @@ class Bridge {
           replay: (call) => require('./tool-safety.cjs').replay(liveTurn, call),
           stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call) || (mode === 'work' && feedback.stuck(body.messages, call) ? 'again' : false),
           once: (call) => feedback.once(liveTurn, call),
+          paused: (call) => liveTurn?.paused?.get(call?.function?.name) || '',
           why: (call) => (mode === 'work' ? feedback.why(body.messages, call) : ''),
           reuse: null,
           permits: (call) => require('./task-guard.cjs').permits(guided, call),

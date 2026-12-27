@@ -108,6 +108,7 @@ const SAME = 'That exact step already ran, and nothing has changed since, so it 
 function why(messages, call) {
   const f = call?.function
   if (f?.name === 'web_browser') return seen(messages, f) ? SAME : ''
+  if (/^(?:read|research_web|web_fetch)$/.test(f?.name)) return known(messages, f)
   if (!/^(?:run_python|pwsh|bash|write|edit)$/.test(f?.name)) return ''
   const state = {}, key = f.name + f.arguments
   repeats(messages, state)
@@ -150,18 +151,61 @@ const LOOKS = /^(?:read|read_image|grep|glob|repo_map|todo_write)$/, VIEWS = /"a
 function seen(messages, f) {
   if (!/"action"\s*:\s*"(?:check|reload)"/.test(f.arguments)) return false
   // "Refresh it until there are tickets", "reload it five times".
-  const ask = text(messages.findLast((m) => m.role === 'user' && !/^\s*</.test(text(m) || ''))) || ''
-  if (/\b(?:until|till|wait (?:for|till|until)|watch|monitor|keep (?:\w+ )?(?:refresh|reload|check|look|try)\w*|every (?:\w+ )?(?:second|minute|hour)s?|(?:\d+|two|three|four|five|ten|few|several|many) times|sometimes)\b|(?<!\p{L})(?:bis|warte|mehrmals|immer wieder|\d+ ?mal)(?!\p{L})/iu.test(ask)) return false
+  if (waits(messages)) return false
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), same = []
+  const what = (g) => { try { const { action, url, ...more } = JSON.parse(g.arguments); return [action + JSON.stringify(more), url || ''] } catch { return [g.arguments, ''] } }, [step, page] = what(f)
   for (const m of [...messages].reverse()) {
     if (m.role === 'user' && !/^\s*</.test(text(m) || '')) break
     const g = m.role === 'tool' && calls.get(m.tool_call_id)
     if (!g) continue
-    if (g.name === f.name && g.arguments === f.arguments) same.push(text(m))
+    if (g.name === f.name && what(g)[0] === step && (!page || what(g)[1] === page)) same.push(text(m))
     else if (!LOOKS.test(g.name) && !(g.name === f.name && VIEWS.test(g.arguments)) && !(/^(?:write|edit)$/.test(g.name) && /^\s*(?:<[a-z_]+>)?\s*Error\b/.test(text(m) || ''))) break
   }
+  if (!same[0] || /^The page (?:did not load|has not finished loading)/m.test(same[0])) return false
+  // A check that ran through loads the page anew and presses every button. Without a change it says the same again.
+  if (/"action"\s*:\s*"check"/.test(f.arguments) && /^(?:- )?No errors while loading\.$/m.test(same[0])) return true
   // A server that is still starting answers the next time.
-  return same.length > 1 && !!same[0] && same[0] === same[1] && !/^The page (?:did not load|has not finished loading)/m.test(same[0])
+  return same.length > 1 && same[0] === same[1]
+}
+// "Keep refreshing until there are tickets": then the same look is what the person wants.
+function waits(messages) {
+  const ask = text(messages.findLast((m) => m.role === 'user' && !/^\s*</.test(text(m) || ''))) || ''
+  return /\b(?:until|till|wait (?:for|till|until)|watch|monitor|keep (?:\w+ )?(?:refresh|reload|check|look|try)\w*|every (?:\w+ )?(?:second|minute|hour)s?|(?:\d+|two|three|four|five|ten|few|several|many) times|sometimes)\b|(?<!\p{L})(?:bis|warte|mehrmals|immer wieder|\d+ ?mal)(?!\p{L})/iu.test(ask)
+}
+// The same file, the same search or the same page once more in one turn. What it said still stands in the chat, so reading it again only costs
+// time and room. A site that turns away automatic reading does so for its other pages too.
+const args = (f) => { try { return JSON.parse(f.arguments) || {} } catch { return {} } }
+const page = (f) => (f.name === 'web_fetch' || args(f).action === 'fetch_url') && typeof args(f).url === 'string' ? args(f).url.trim().replace(/^https?:\/\/(?:www\.)?/i, '').replace(/#.*$/, '').replace(/\/$/, '') : ''
+const host = (p) => p.split(/[/?]/)[0].toLowerCase()
+const refused = (value) => Number(/^Fetched \S+ \(HTTP ([45]\d\d)\)/.exec(value)?.[1] || /^\s*\{[^{}]{0,400}?"status":\s*([45]\d\d)\b/.exec(value)?.[1] || (/\bHTTP (4\d\d|5\d\d)\b/.exec(value.slice(0, 300))?.[1])) || 0
+function known(messages, f) {
+  if (waits(messages)) return ''
+  const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), own = page(f), same = [], turned = new Set()
+  const plain = (g) => JSON.stringify(Object.entries(args(g)).sort(([x], [y]) => (x < y ? -1 : 1))).toLowerCase().replace(/\s+/g, ' ')
+  const file = (g) => [String(args(g).file_path || '').replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase(), args(g).offset || 0, args(g).limit || 0, args(g).pages || '']
+  const equal = (g) => {
+    if (f.name !== 'read') return own ? page(g) === own : g.name === f.name && plain(g) === plain(f)
+    if (g.name !== 'read') return false
+    const [x, ...one] = file(f), [y, ...two] = file(g)
+    return !!x && (x === y || x.endsWith('/' + y) || y.endsWith('/' + x)) && String(one) === String(two)
+  }
+  let open = false
+  for (const m of [...messages].reverse()) {
+    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) break
+    const g = m.role === 'tool' && calls.get(m.tool_call_id), value = text(m) || ''
+    if (!g) continue
+    if (equal(g)) same.push(value)
+    else if (f.name === 'read' && !LOOKS.test(g.name) && !/^(?:research_web|web_fetch)$/.test(g.name) && !(/^(?:write|edit)$/.test(g.name) && /^\s*(?:<[a-z_]+>)?\s*Error\b/.test(value)) && !(g.name === 'run_python' && !/"fileChanges"/.test(value))) break
+    if (own && page(g) && host(page(g)) === host(own)) { if (/^(?:401|403|429|451|503)$/.test(refused(value))) turned.add(page(g)); else if (!refused(value) && !/^\s*(?:\{"error"|Error\b)/.test(value)) open = true }
+  }
+  if (f.name === 'read') return same.length > 1 && same[0] === same[1] ? 'You read this same part of the file twice in this turn, and nothing changed it since. Its text stands above. Go on with what you know from it, read another part with offset, or answer.' : ''
+  const else1 = 'Answer from the search results and pages that you already have, look for another source with research_web(action="web_search"), or say plainly what could not be read.'
+  if (own && !open && turned.size > 1) return `${host(own)} turns away automatic reading: ${turned.size} of its pages were refused in this turn, and the next one would be too. ${else1}`
+  if (!same.length) return ''
+  const code = own ? refused(same[0]) : 0, error = /^\s*(?:\{"error"|Error\b)/.test(same[0])
+  if (own && code && ![408, 425, 429, 500, 502, 503, 504].includes(code)) return `This page was already asked for in this turn, and the site answered with error ${code}. It will not give another answer now. ${else1}`
+  if (own && !code && !error) return `This page was already read in this turn, and its text stands above. Reading it again brings the same text. ${else1}`
+  return same.length > 1 ? `This was already asked twice in this turn with the same result. ${own ? '' : 'Search with other words if something is still missing. '}${else1}` : ''
 }
 // Other lines of the script were changed, but not the one that fails.
 function sameError(f, value, errors, crashes) {

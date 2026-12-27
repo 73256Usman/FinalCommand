@@ -48,7 +48,7 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
   let repeat = false
   // Universal loop breaker across ALL tools: detects exact repeats, consecutive empty/error calls
   // even when query arguments are tweaked, A-B-A-B cycles, and runaway web-search loops.
-  const isUnproductive = (resMsg) => {
+  const isUnproductive = (resMsg, name) => {
     if (!resMsg) return false
     if (resMsg.isError) return true
     const txt = content(resMsg).trim()
@@ -62,13 +62,16 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
         if (typeof obj.status === 'number' && obj.status >= 400) return true
       }
     } catch {}
-    return /^(?:No matches(?: found)?\.?|Error:|Command failed)/i.test(txt)
+    // A page that a site refuses comes back like any other page, with its error only in the first line.
+    return /^(?:No matches(?: found)?\.?|Error:|Command failed)/i.test(txt) || (name === 'web_fetch' && /^(?:Fetched \S+ \(HTTP [45]\d\d\)|web fetch failed)/i.test(txt))
   }
   let consecutiveUnprod = 0
   let consecutiveUnprodTool = ''
   const toolCounts = new Map()
   const recentKeys = []
-  const blockedStalledTools = new Set()
+  // A paused tool stays in the list: without it the list is another one, and the engine reads the whole chat again. The gate turns its calls down.
+  const paused = new Map()
+  let nothing = 0
   let loopHint = ''
   // Steps from before the last notice have been dealt with.
   const from = turn?.asideFrom ? calls.findIndex((c) => c.id === turn.asideFrom) + 1 : 0
@@ -85,7 +88,8 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
     recentKeys.push(key)
     if (at >= calls.length - 30 && recentKeys.slice(-30).filter((k) => k === key).length >= 4) repeat = at >= from
     if (resMsg) {
-      if (isUnproductive(resMsg)) {
+      if (isUnproductive(resMsg, fnName)) {
+        if (/^(?:research_web|web_fetch)$/.test(fnName)) nothing++
         if (fnName === consecutiveUnprodTool) consecutiveUnprod++
         else {
           consecutiveUnprodTool = fnName
@@ -102,15 +106,17 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
   if (consecutiveUnprod >= 3 && basic) {
     loopHint = `"${consecutiveUnprodTool}" failed or found nothing ${consecutiveUnprod} times in a row. Read the last error, check the real file or folder, then try something different.`
   } else if (consecutiveUnprod >= 3 && consecutiveUnprodTool) {
-    blockedStalledTools.add(consecutiveUnprodTool)
     loopHint = `Tool "${consecutiveUnprodTool}" returned empty or failed ${consecutiveUnprod} times in a row. It has been paused for this turn. Do NOT retry it; either use a completely different approach or answer honestly from verified evidence and state clearly what could not be retrieved.`
+    paused.set(consecutiveUnprodTool, loopHint)
   } else if (consecutiveUnprod === 2 && consecutiveUnprodTool) {
     loopHint = `Tool "${consecutiveUnprodTool}" returned empty/error twice in a row. Change strategy or answer clearly if the data is unavailable.`
   }
   // A long request may need a lot of research. A short question does not.
-  if ((toolCounts.get('research_web') || 0) >= (content(messages[index]).length > 400 ? 40 : 6)) {
-    blockedStalledTools.add('research_web')
+  const long = content(messages[index]).length > 400, web = toolCounts.get('research_web') || 0, pages = toolCounts.get('web_fetch') || 0
+  const empty = nothing >= 8 && nothing > (web + pages) / 2, full = [(empty || web >= (long ? 40 : 6)) && 'research_web', (empty || pages >= (long ? 40 : 8)) && 'web_fetch'].filter(Boolean)
+  if (full.length) {
     loopHint = 'Web research call limit reached for this turn. Synthesize your final answer now from the verified results already gathered, citing sources and noting any gaps honestly.'
+    for (const name of full) paused.set(name, loopHint)
   }
   let limit = (turn && require('./tool-safety.cjs').track(turn, messages)) || repeat
   if (limit && turn && mode === 'work') {
@@ -228,8 +234,9 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
   if (messages[0]?.role === 'system' && typeof messages[0].content === 'string')
     messages[0].content += '\n' + instruction
   else messages.unshift({ role: 'system', content: instruction })
-  if (blockedStalledTools.size && Array.isArray(body.tools)) {
-    body.tools = body.tools.filter((t) => !blockedStalledTools.has(t.function?.name))
+  if (turn) turn.paused = paused
+  else if (paused.size && Array.isArray(body.tools)) {
+    body.tools = body.tools.filter((t) => !paused.has(t.function?.name))
     if (!body.tools.length) {
       delete body.tools
       delete body.parallel_tool_calls
