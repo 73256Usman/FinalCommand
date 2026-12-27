@@ -127,6 +127,35 @@ function crossed(said, sheets, file) {
   }
   return out
 }
+// "Cedar Duplex wins annual net income at $29,400": the figure is right, and Pine Duplex has 31,800 in the same column.
+const TOP = /\b(?:highest|most|largest|greatest|biggest|top|leads?|leading|leader|wins?|winner|winning|best|strongest)\b/i, LOW = /\b(?:lowest|least|smallest|cheapest|fewest|trails?|weakest|worst)\b/i
+const PLAIN = /\b(?:highest|most|largest|greatest|biggest|lowest|least|smallest|cheapest|fewest)\b/i, COSTS = /\b(?:costs?|price|expenses?|fees?|rent|spend\w*|debt|risk|vacancy|churn|loss\w*|time|days|hours|tax\w*|interest|error\w*|rank\w*|no|nr|id)\b/i
+const PARTLY = /\b(?:second|third|2nd|3rd|next|runner|another|other than|except|besides|among|of the (?:two|other|remaining)|not|no longer|neither|nor|than|combined|overall|balance|middle|between|both|if|would|could|unless|per)\b|n['’]?t\b|\?\s*$/i
+function ranked(said, sheets, file) {
+  const out = [], all = tables(sheets).map(({ heads, body }) => ({ heads, body: body.filter(([n]) => !/\b(?:totals?|sum|average|mean|median|avg|min|max|best|winner)\b/.test(n)) })).filter(({ body }) => body.length > 1)
+  if (!all.length) return out
+  for (const raw of String(said).replace(/```[\s\S]*?(?:```|$)/g, ' ').split(/\r?\n/)) {
+    if (/^\s*\|.*\|\s*$/.test(raw)) continue
+    for (const clause of raw.split(/;\s+|(?<=[.!?])\s+(?=\p{Lu}|\*)|,\s+(?:while|whereas|but|and)\s+|\s+(?:while|whereas|but)\s+/u)) {
+      const s = clean(clause), flat = ` ${bare(clause)} `, top = TOP.test(s), low = LOW.test(s)
+      if (top === low || PARTLY.test(s) || PAST.test(s)) continue
+      for (const { heads, body } of all) {
+        const named = body.filter(([n]) => flat.includes(` ${n} `))
+        if (named.length !== 1) continue
+        // "Highest net income" also means the column "Annual net income".
+        const whole = heads.filter(([, h]) => flat.includes(` ${h} `)), tail = heads.filter(([, h]) => h.split(' ').length > 2 && flat.includes(` ${h.split(' ').slice(-2).join(' ')} `)), list = whole.length ? whole : tail
+        if (list.length !== 1) continue
+        const [c, head] = list[0], nums = body.map(([n, r]) => [n, r.get(c)?.v === '' || r.get(c)?.v == null ? NaN : Number(r.get(c).v)])
+        if (nums.some(([, v]) => Number.isNaN(v)) || (!PLAIN.test(s) && COSTS.test(head))) continue
+        const first = nums.reduce((a, b) => ((top ? b[1] > a[1] : b[1] < a[1]) ? b : a)), own = nums.find(([n]) => n === named[0][0])
+        if (own[1] === first[1] || out.some((d) => d.head === head)) continue
+        const round = (v) => Math.round(v * 1e4) / 1e4
+        out.push({ row: own[0], head, name: `${top ? 'highest' : 'lowest'} ${head}`, clause: clause.trim(), words: `the ${top ? 'highest' : 'lowest'} ${head} is ${first[0]} with ${money(round(first[1]))}, and not ${own[0]} with ${money(round(own[1]))}`, said: own[1], holds: first[1], file: path.basename(file), path: file })
+      }
+    }
+  }
+  return out
+}
 // The workbooks and documents that the steps of this job wrote and that are still there.
 function written(steps, folder) {
   const files = new Set()
@@ -159,17 +188,17 @@ async function find(said, steps, folder, signal, ask = '') {
   const files = [], more = [], made = written(steps, folder), read = made.length || !SURE.test(ask) || OTHER.test(ask) ? [] : looked(steps, folder)
   // Two files that were only read can be two different months, so one of them alone says what is right.
   for (const file of read.length === 1 ? read : made) {
-    try { if (made.length && /\.xlsx$/i.test(file)) more.push(...crossed(said, require('./defects.cjs').grids(file), file)) } catch {}
+    try { if (made.length && /\.xlsx$/i.test(file)) { const sheets = require('./defects.cjs').grids(file); more.push(...crossed(said, sheets, file), ...ranked(said, sheets, file)) } } catch {}
     if (!lines(said).length) continue
     try { files.push({ file, text: (await require('./document-search.cjs').parts(file, signal)).list.map((p) => p.text.replace(/\nformulas: [^\n]*/g, '')).join('\n') }) } catch {}
   }
   return [...differs(said, files), ...more]
 }
-const told = (list) => list.slice(0, 5).map((d) => `${d.name}: you were going to say ${money(d.said)}, and ${d.file} has ${money(d.holds)}`).join('; ')
+const told = (list) => list.slice(0, 5).map((d) => (d.words ? `${d.words}, as ${d.file} shows, and you were going to say the opposite` : `${d.name}: you were going to say ${money(d.said)}, and ${d.file} has ${money(d.holds)}`)).join('; ')
 // For the person, when the last answer still says something else than a file that nobody has changed since it was compared.
 function warn(turn, said, folder) {
   const { list = [], at = 0 } = turn?.apart || {}, has = new Set([...String(said).matchAll(FIGURE)].map((m) => +m[1].replace(/,/g, '')))
-  const open = list.filter((d) => { try { return has.has(Math.abs(d.said)) && fs.statSync(d.path || path.join(folder, d.file)).mtimeMs <= at } catch { return false } })
-  return open.length ? '\n\n> **Look again:** ' + open.slice(0, 4).map((d) => `${d.name} is ${money(d.holds)} in ${d.file}, and this answer says ${money(d.said)}`).join('; ') + '.' : ''
+  const open = list.filter((d) => { try { return (d.clause ? String(said).includes(d.clause) : has.has(Math.abs(d.said))) && fs.statSync(d.path || path.join(folder, d.file)).mtimeMs <= at } catch { return false } })
+  return open.length ? '\n\n> **Look again:** ' + open.slice(0, 4).map((d) => (d.words ? `in ${d.file} ${d.words}` : `${d.name} is ${money(d.holds)} in ${d.file}, and this answer says ${money(d.said)}`)).join('; ') + '.' : ''
 }
-module.exports = { find, differs, lines, crossed, written, looked, told, warn }
+module.exports = { find, ranked, differs, lines, crossed, written, looked, told, warn }
