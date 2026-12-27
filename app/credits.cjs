@@ -38,7 +38,9 @@ function wrong(ask, text, folder = '') {
   const known = sums(ask, folder).filter((n) => n > off), minus = (n) => `${[n, ...list.map((x) => x.n)].map(money).join(' - ')} = ${money(n - off)}`, last = 'A credit lowers what is to be paid, also when the request says "add a credit"'
   // Told that an amount was wrong, the credits were taken off once more.
   const twice = known.find((n) => nets.some((x) => same(x, n - 2 * off)) && !nets.some((x) => same(x, n - off)))
-  if (twice) return `gives ${money(twice - 2 * off)} as the amount after the credits, so they were taken off twice: the amounts add up to ${money(twice)} before any credit, and ${minus(twice)}`
+  if (twice) return `gives ${money(twice - 2 * off)} as the amount after the credits, so they were taken off twice: the amounts add up to ${money(twice)} before any credit, and ${minus(twice)}. Take each credit off once and in one place only, from the sum of all the amounts, and leave the amounts of the source as they are`
+  // The source was changed until the sums fitted to each other, and none of them is the one of the file.
+  if (known.length === 1 && nets.length && !nets.some((x) => same(x, known[0]) || same(x, known[0] - off)) && !totals.some((t) => same(t, known[0])) && totals.some((t) => nets.some((x) => same(t - off, x)))) return `gives ${money(nets[0])} as the amount after the credits, but the amounts of the source add up to ${money(known[0])} before any credit, and ${minus(known[0])}. Work it out from the source as it is`
   for (const net of nets) {
     if (totals.some((t) => same(t, net) || same(t - off, net))) continue
     for (const t of totals) for (let way = 1; way < 1 << list.length; way++) {

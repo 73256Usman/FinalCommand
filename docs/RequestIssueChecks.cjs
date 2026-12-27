@@ -734,6 +734,13 @@ async function units() {
   const told = app('step-notes.cjs').annotate(messages, own, dir), note = text((told || messages).at(-1))
   check(/The app put \d+ wrong formulas right in homes\.xlsx: E2 =C2\*12 \(it was =B2\*12\)/.test(note), '153: and the model is told what changed', note)
 
+  // The source was changed until the sums fitted to each other.
+  fs.writeFileSync(at('fees.csv'), 'item,amount\nDown payment,42000\nLoan,3200\nTitle,1850\nAppraisal,650\nTaxes,2400\nRecording,400\n')
+  const owed = (said) => app('credits.cjs').wrong('Reconcile fees.csv with the $4,500 inspection credit, add a $2,500 roof credit, and give me the total closing costs and the net cash to close.', said, dir)
+  check(/the amounts of the source add up to 50,500 before any credit, and 50,500 - 4,500 - 2,500 = 43,500/.test(owed('Total closing costs: $48,000. Net cash to close: $41,000.')), '171: sums that fit to each other and not to the source', owed('Total closing costs: $48,000. Net cash to close: $41,000.'))
+  check(/in one place only, from the sum of all the amounts, and leave the amounts of the source as they are/.test(owed('Total closing costs: $43,500. Net cash to close: $36,500.')), '171: and what to do about credits taken off twice')
+  check(!owed('Total closing costs: $50,500. Net cash to close: $43,500.'), '171: the right ones are fine', owed('Total closing costs: $50,500. Net cash to close: $43,500.'))
+
   // A day that is missing in the new row comes with the lines that put it there.
   const add = 'Add a new Expense row on 2026-07-25 for Car Insurance ($165) and keep the Summary formulas accurate.', { dated } = app('given.cjs'), day = (f, ask = add) => dated(grids(at(f)), ask, f), lines = (s) => /with run_python: ([^]*)$/.exec(s)?.[1] || ''
   book('car.xlsx', [['Type', 'Category', 'Amount'], ['Income', 'Salary', 5400], ['Expense', 'Rent', 1950], ['Expense', 'Car Insurance', 165]])
