@@ -310,9 +310,15 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     const file = payload.outputPath || '', again = require('./sheet-again.cjs').merge(file, sums.sheets)
     if (again.error) return { error: again.error }
     payload.sheets = again.sheets
+    const results = require('./sheet-results.cjs'), before = file && fs.existsSync(file) ? results.inFull(file) : ''
     const done = await runProPython(payload, base, signal, args.timeoutMs || 45000)
-    const results = require('./sheet-results.cjs')
-    if (done?.created) await results.fill(done.created, signal).catch(() => {}), (done.nowHolds = results.table(done.created))
+    if (done?.created) {
+      await results.fill(done.created, signal).catch(() => {}), (done.nowHolds = results.table(done.created))
+      const looks = /\b(?:format|currency|look|style|dates?|percent)/i.test(wish.ask || '') && results.looks(done.created)
+      if (looks) done.shownAs = `Excel shows these cells with their format: ${looks}`
+      // The same workbook again: the model waits for something that is there already.
+      if (before && before === results.inFull(done.created)) done.sameAsBefore = 'The file held exactly these values, formulas and formats before this call, so nothing is different now. Do not send it again. If one thing of the request is still missing, do only that one. Otherwise the work is done: answer the person now, with the results from nowHolds.'
+    }
     if (done?.created) require('./sheet-again.cjs').keep(done.created, payload.sheets)
     if (done?.created && again.note) done.kept = again.note
     if (done?.created && whole) done.sheetsKept = `${payload.keepSheets.map((k) => `"${k}"`).join(', ')} ${payload.keepSheets.length > 1 ? 'were not in this call and stay in the file as they were' : 'was not in this call and stays in the file as it was'}${payload.patch.length ? `, except that these formulas now fit the new rows: ${payload.patch.slice(0, 8).map((p) => `${p.sheet}!${p.cell} ${p.formula}`).join('; ')}` : ''}`

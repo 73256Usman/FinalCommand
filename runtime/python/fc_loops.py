@@ -272,6 +272,38 @@ def diagonal(source):
     return ""
 
 
+def twice(source):
+    """for row in ws.iter_rows(...): ws.append(list(row)). Each row is meant to be changed, and all of them stand there a second time."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return ""
+    for loop in ast.walk(tree):
+        over = loop.iter if isinstance(loop, ast.For) else None
+        while isinstance(over, ast.Call) and _name(over.func) in ("list", "tuple", "enumerate") and over.args:
+            over = over.args[0]
+        read = over.func if isinstance(over, ast.Call) else over
+        if not (isinstance(read, ast.Attribute) and read.attr in ("iter_rows", "rows", "values")):
+            continue
+        sheet, names = ast.dump(read.value), {t.id for t in ast.walk(loop.target) if isinstance(t, ast.Name)}
+        # What is made out of the row: r = list(row).
+        for _ in range(3):
+            names |= {t.id for s in ast.walk(loop) if isinstance(s, ast.Assign) and any(isinstance(n, ast.Name) and n.id in names for n in ast.walk(s.value)) for t in s.targets if isinstance(t, ast.Name)}
+        for call in ast.walk(loop):
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "append" and len(call.args) == 1 and ast.dump(call.func.value) == sheet):
+                continue
+            whole = call.args[0]
+            if isinstance(whole, ast.Call) and _name(whole.func) in ("list", "tuple") and whole.args:
+                whole = whole.args[0]
+            if _name(whole) not in names:
+                continue
+            return (
+                f"The script was not started: line {call.lineno} adds each row that the loop in line {loop.lineno} reads to the end of the same sheet, so every row would stand there twice, and every total would count it twice. Nothing was changed. "
+                "To change a row, set its cells where they are: for row in ws.iter_rows(min_row=2): row[3].number_format = '$#,##0.00' (without values_only=True). If the copies are really wanted, gather them in a list first and append them after the loop."
+            )
+    return ""
+
+
 def _biggest(frame):
     """A list that has grown without end, in the function where the script stands."""
     big = [(len(v), k) for k, v in frame.f_locals.items() if isinstance(v, (list, dict, set)) and len(v) > 200000]

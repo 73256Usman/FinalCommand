@@ -138,8 +138,31 @@ function emptied(name, cells) {
   const all = cells.map((a) => /^([A-Z]+)(\d+)$/.exec(a)), in1 = all.every((m) => m[1] === all[0][1]) && all.map((m) => +m[2]).sort((a, b) => a - b), whole = in1 && in1.every((n, i) => !i || n === in1[i - 1] + 1)
   return `Empty these cells: call edit with old_string "${name}!${whole && cells.length > 1 ? `${all[0][1]}${in1[0]}:${all[0][1]}${in1.at(-1)}` : cells.slice(0, 40).join(', ')}" and new_string ""`
 }
+// "Format the dates as YYYY-MM-DD", and rows whose day was empty have the day of another row now.
+const FILLS = /\b(?:fill|assign|enter|complete|missing|empty|blank|guess|estimate|spread|put|add|give|same)\b[^.!?\n]{0,60}\b(?:dates?|days?)\b|\b(?:dates?|days?)\b[^.!?\n]{0,40}\b(?:empty|blank|missing|for (?:all|every|each))\b/i
+function copied(was, now, said) {
+  if (FILLS.test(said) || (said.match(DAY) || []).length || said.length > 1500) return ''
+  for (const { name, rows } of was) {
+    const next = now.find((s) => s.name === name)?.rows, words = (row) => [...row.values()].filter((o) => !o.f && /\p{L}{2}/u.test(o.v)).map((o) => o.v.toLowerCase())
+    if (!next) continue
+    const list = [...rows.values()], heads = (all) => new Set([...all.values()].slice(0, 6).flatMap((row) => [...row].filter(([, o]) => /^\P{L}*(?:\p{L}+ )?(?:date|day|datum|tag|fecha)\P{L}*$/iu.test(o.v)).map(([c]) => c)))
+    // A real day is the number 46228 in the column Date.
+    const read = (cols) => (row) => [...row].filter(([, o]) => !o.f).map(([c, o]) => [c, days(o.v)[0]?.all.join() ?? (cols.has(c) && /^[34]\d{4}(?:\.\d+)?$/.test(o.v) ? String(Math.floor(o.v) - 25569) : '')]).filter(([, d]) => d), was1 = read(heads(rows)), now1 = read(heads(next)), there = new Set(list.flatMap((row) => was1(row).map(([, d]) => d)))
+    if (!there.size) continue
+    const spots = []
+    for (const row of list) {
+      const had = words(row), same = list.filter((x) => had.every((w) => words(x).includes(w)))
+      if (!had.length || same.length !== 1 || was1(row).length || ![...row.values()].some((o) => /^-?\d/.test(o.v))) continue
+      const after = [...next].filter(([, x]) => had.every((w) => words(x).includes(w))), put = after.length === 1 && now1(after[0][1]).find(([, d]) => there.has(d))
+      if (put) spots.push(letter(put[0]) + after[0][0])
+    }
+    if (spots.length) return `gives a day to rows that had none (${name}!${spots.slice(0, 8).join(', ')}${spots.length > 8 ? ` and ${spots.length - 8} more` : ''}). It is the day of another row, and nobody named one for them. ${emptied(name, spots)}, and say in the answer that the days of these rows are not known`
+  }
+  return ''
+}
 function moved(was, now, ask) {
-  const said = String(ask || '')
+  const said = String(ask || ''), spread = copied(was, now, said)
+  if (spread) return spread
   if (!ENTRY.test(said) || ONLY.test(said.replace(/\b(?:keep|make sure)\b[^.\n]*/gi, ' ')) || said.length > 1500) return ''
   const out = []
   for (const { name, rows } of was) {

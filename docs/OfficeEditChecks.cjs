@@ -256,7 +256,7 @@ def budget(name, title=False, table=False):
     o=w.create_sheet("Summary")
     for r in (["Metric","Total"],["Income","=SUMIF('Q3 Budget'!B:B,\\"Income\\",'Q3 Budget'!C:C)"],["Expenses",f"=SUMIF('Q3 Budget'!$B\${n+1}:$B\${n+4},\\"Expense\\",'Q3 Budget'!$C\${n+1}:$C\${n+4})"],["Net","=B2-B3"],["Note",'="see C:C and C2"&LEFT(C1,0)']): o.append(r)
     w.save(name)
-budget("q3.xlsx"); budget("title.xlsx", True); budget("table.xlsx", False, True); budget("all.xlsx"); budget("last.xlsx"); budget("words.xlsx")
+budget("q3.xlsx"); budget("title.xlsx", True); budget("table.xlsx", False, True); budget("all.xlsx"); budget("last.xlsx"); budget("words.xlsx"); budget("list.xlsx"); budget("list2.xlsx")
 w=openpyxl.Workbook(); s=w.active; s.title="Costs"
 for r in (["Item","Price"],["Desk","2026-01-02",300],["Chair","2026-01-05",120],["Lamp","2026-01-06",40]): s.append(r)
 w.save("short.xlsx")
@@ -281,6 +281,10 @@ print(json.dumps([sorted(set(re.findall(r"<(?:c:)?f>([^<]+)<",x))), str(s.data_v
   await edit('title.xlsx', 'row 2: Category | Type | Amount', 'row 2: Category | Date | Type | Note | Amount'); is(q3('title.xlsx').slice(0, 3), [['Third quarter', null, null, null, null], ['Category', 'Date', 'Type', 'Note', 'Amount'], ['Salary', null, 'Income', null, 5400]]); is(sums('title.xlsx')[0], "=SUMIF('Q3 Budget'!C:C,\"Income\",'Q3 Budget'!E:E)")
   is(py('import openpyxl; w=openpyxl.load_workbook("title.xlsx"); print(w["Q3 Budget"].merged_cells.ranges)').includes('A1:E1'), true, 'the title still spans the table')
   await edit('table.xlsx', old, now); is(JSON.parse(py('import openpyxl,json; t=openpyxl.load_workbook("table.xlsx")["Q3 Budget"].tables["Plan"]; print(json.dumps([t.ref,[c.name for c in t.tableColumns],t.autoFilter.ref if t.autoFilter else t.ref]))')), ['A1:D5', ['Category', 'Type', 'Date', 'Amount'], 'A1:D5'])
+  // The headings and a row as a list, the way build_spreadsheet takes them.
+  await edit('list.xlsx', 'headers: ["Category", "Type", "Amount"]', 'headers: ["Category", "Type", "Date", "Amount"]'); is(q3('list.xlsx').slice(0, 2), [['Category', 'Type', 'Date', 'Amount'], ['Salary', 'Income', null, 5400]])
+  await edit('list2.xlsx', '["Groceries", "Expense", 705]', '["Groceries", "Expense", 705],\n["Phone", "Expense", 40]'); is(q3('list2.xlsx').slice(4, 6), [['Groceries', 'Expense', 705], ['Phone', 'Expense', 40]])
+  await no('list2.xlsx', { old: 'headers: ["Category", "Colour"]', new: 'headers: ["Category", "Size"]' }, /does not stand in it/)
   // No new column: a new name, one more at the end, and a heading that was missing above values that are there.
   await edit('last.xlsx', old, 'row 1: Category | Type | Amount | Date'); is(q3('last.xlsx').slice(0, 2), [['Category', 'Type', 'Amount', 'Date'], ['Salary', 'Income', 5400, null]])
   await edit('words.xlsx', old, 'row 1: Category | Kind | Amount'); is(q3('words.xlsx')[0], ['Category', 'Kind', 'Amount'])

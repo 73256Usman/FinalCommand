@@ -686,6 +686,20 @@ function netOf(at, r, c) {
   const [plus, minus] = [1, -1].map((s) => [...at.rows.keys()].filter((i) => i !== r && i > at.top && at.label(i) && at.cell(c, i)?.f && sided(at.name(i)) === s))
   return plus.length === 1 && minus.length === 1 ? `${letter(c)}${plus[0]}-${letter(c)}${minus[0]}` : ''
 }
+// "Net Savings =SUM(Data!B2:B3,Data!B4:B7)" below two totals that read column C: a new column came in front, and only the totals went along.
+// Also when it leaves out rows that the totals count. A net that takes something else into account reads other rows, and stays.
+function behind(at, r, c, x, book) {
+  const right = book && !/"/.test(x) ? netOf(at, r, c) : '', all = right ? reads(x) : []
+  if (!all.length || all.some((o) => !o.sheet || !book.has(o.sheet.toLowerCase()))) return null
+  const { value } = require('./sheet-signs.cjs'), [a, b] = right.split('-').map((s) => at.cell(c, +s.replace(/\D+/, ''))), [plus, minus, is] = [a.x, b.x, x].map((s) => value(s, book, at.rows))
+  if (!plus || !minus || is === null) return null
+  const left = minus < 0 ? plus + minus : plus - minus
+  if (Math.abs(is - left) < 0.01) return null
+  const inside = (o) => [...book.get(o.sheet.toLowerCase())].filter(([i]) => i >= o.r1 && i <= o.r2), nothing = all.every((o) => inside(o).every(([, row]) => ![...row].some(([k, v]) => k >= o.c1 && k <= o.c2 && at.number(v))))
+  const plain = [a, b].every((o) => /^SUM\([^()"]*\)$/i.test(o.x.replace(/'(?:[^']|'')+'/g, 's'))), of = [a, b].flatMap((o) => reads(o.x))
+  if (!nothing && !(plain && all.every((o) => inside(o).every(([i]) => of.some((p) => p.sheet?.toLowerCase() === o.sheet.toLowerCase() && i >= p.r1 && i <= p.r2))))) return null
+  return { what: `comes to ${+is.toFixed(2)}, while the totals of the income and of the costs in this column leave ${+left.toFixed(2)}`, sure: true, right: minus < 0 ? right.replace('-', '+') : right }
+}
 // "Net Savings = Data!C3+Data!C4-Data!C5": picked cell by cell from the entries, and it comes to something else than the two totals of this summary.
 function picked(at, r, c, x, book) {
   const right = /[()*/:"]/.test(x.replace(/'(?:[^']|'')+'/g, 's')) || !book ? '' : netOf(at, r, c), all = right ? reads(x) : []
@@ -1000,7 +1014,7 @@ function check(rows, name = '', book = null, strict = false) {
     if (order) { out.push({ what: refused, sure: true, here: letter(c) + r, x, right: order }); continue }
     if (refused) { out.push({ what: refused, sure: true, never: true, here: letter(c) + r, x, right: '' }); continue }
     if (word?.right) { out.push({ ...word, here: letter(c) + r, x }); continue }
-    const far = astray(at, r, c, x, book) || picked(at, r, c, x, book)
+    const far = astray(at, r, c, x, book) || picked(at, r, c, x, book) || behind(at, r, c, x, book)
     if (far) { out.push({ ...far, here: letter(c) + r, x }); continue }
     const units = require('./sheet-units.cjs').fault(at, r, c, x)
     if (units) { out.push({ ...units, here: letter(c) + r, x }); continue }
@@ -1013,20 +1027,22 @@ function check(rows, name = '', book = null, strict = false) {
     if (bad) out.push({ ...bad, here: letter(c) + r, x, title: bad.cells && +RANGE.exec(x)[2] === r ? at.title(column(bad.cells[0].replace(/\d+/, ''))) : '', right: bad.right ?? (words ? resolve(at, r, c, x) : right(at, r, c, x)) })
   }
   // "Net" is worked out from the same sums. Where one of them was wrong in its own line, it is wrong here too.
-  const repaired = new Map(out.filter((o) => o.sure && !o.text && o.right && /^SUM\([^()]*\)$/i.test(o.x)).flatMap((o) => [o.x, o.moved].filter(Boolean).map((x) => [x.toLowerCase(), o.right]))), swap = (x) => x.replace(/(?<![\w.])SUM\([^()]*\)/gi, (p) => repaired.get(p.toLowerCase()) || p)
+  const repaired = new Map(out.filter((o) => o.sure && !o.text && o.right && /^SUM\([^()]*\)$/i.test(o.x)).flatMap((o) => [o.x, o.moved].filter(Boolean).map((x) => [x.toLowerCase(), o.right]))), swap = (x) => x.replace(/(?<![\w.])SUM\([^()]*\)/gi, (p) => repaired.get(p.toLowerCase()) || (/,/.test(p) && !/'[^']*,[^']*'/.test(p) ? `SUM(${p.slice(4, -1).split(',').map((s) => /^SUM\((.+)\)$/i.exec(repaired.get(`sum(${s.trim()})`.toLowerCase()) || '')?.[1] || s).join(',')})` : p))
+  // "Set aside" was taken off by itself, and the longer sum of the costs holds it now too. Then it would count twice.
+  const twiceIn = (x) => { const all = reads(x.replace(/\bSUMIFS?\([^()]*\)/gi, '0')); return all.some((o, i) => all.slice(i + 1).some((p) => o.sheet?.toLowerCase() === p.sheet?.toLowerCase() && o.c1 <= p.c2 && p.c1 <= o.c2 && o.r1 <= p.r2 && p.r1 <= o.r2)) }
   // "=SUM(B2:B2)" in every row of a running total means another range in each row.
   for (const o of out) for (const x of [o.x, o.moved]) if (x && repaired.has(x.toLowerCase()) && repaired.get(x.toLowerCase()) !== o.right) repaired.delete(x.toLowerCase())
   for (const o of out) if (o.moved && !/^SUM\([^()]*\)$/i.test(o.x)) o.right = swap(o.right)
   // "Net Savings" with a sum of words in it: one total of the income and one of the costs stand above it, and nothing else can be meant.
   for (const o of out) {
     const c = column(/^[A-Z]+/.exec(o.here)[0]), r = +o.here.replace(/\D+/, '')
-    if (o.sure && !o.text && /-/.test(o.x) && /[(!]/.test(o.x)) o.right = netOf(at, r, c) || o.right
+    if (o.sure && !o.text && /-/.test(o.x) && /[(!]/.test(o.x) && !/^[A-Z]+\d+\+[A-Z]+\d+$/.test(o.right)) o.right = netOf(at, r, c) || o.right
   }
   const told = new Set(out.map((o) => o.here))
   if (repaired.size) for (const [r, row] of rows) for (const [c, { x: said, a }] of row) {
     if (a || !said || told.has(letter(c) + r)) continue
     const now = swap(said)
-    if (now !== said && now.length < 8000) out.push({ what: 'uses a sum that is wrong in its own line too', sure: true, here: letter(c) + r, x: said, right: now })
+    if (now !== said && now.length < 8000 && (twiceIn(said) || !twiceIn(now))) out.push({ what: 'uses a sum that is wrong in its own line too', sure: true, here: letter(c) + r, x: said, right: now })
   }
   // Who puts a formula right looks for it as it stands in its cell.
   for (const o of out) { const real = o.text ? '' : rows.get(+o.here.replace(/\D+/, ''))?.get(column(/^[A-Z]+/.exec(o.here)[0]))?.x; if (real && once(real) !== real) o.x = real }

@@ -1460,6 +1460,27 @@ def longer(text, old, new):
 CODE = re.compile(r"(?:import [\w., ]+$|from [\w.]+ import .|(?:for .+ in .+|with .+|if .+|def \w+\(.*\)):$|[A-Za-z_]\w* = [\w.]+[(\[]|[A-Za-z_]\w*\.[\w.]+\(.*\)(?:\.\w+)*(?: = .+)?$|\w+\[.+\](?:\.\w+)* = .)")
 
 
+LISTED = re.compile(r'^\s*(?:["\']?(?:headers?|headings?|columns?|rows?|row \d+)["\']?\s*:\s*)?(\[.*\])\s*,?\s*$')
+
+
+def as_lines(text):
+    """'headers: ["Category", "Amount"]' is the way build_spreadsheet takes a row, and here it is "Category | Amount"."""
+    out = []
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if not line.strip():
+            continue
+        m = LISTED.match(line)
+        try:
+            row = json.loads(m[1]) if m else None
+        except ValueError:
+            return None
+        rows = row if row and all(isinstance(x, list) for x in row) else [row]
+        if not row or any(not r or any(isinstance(x, (list, dict)) for x in r) for r in rows):
+            return None
+        out += [" | ".join("" if x is None else str(x) for x in r) for r in rows]
+    return "\n".join(out) or None
+
+
 def told(text):
     """{(sheet, cell): formula} of the lines that begin with "formulas:"."""
     return {(s, a): v for s, a, v in taken_apart("\n".join(x for x in text.replace("\r\n", "\n").split("\n") if MARK.match(x.strip()) or x.strip().startswith("formulas: ")))[1]}
@@ -1533,6 +1554,8 @@ def run(job):
     parts = reader.text(path, job["cache"])
     text = "\n\n".join(("" if place == "text" else f"[{place}]\n") + body.replace("\r\n", "\n").strip() for place, body in parts)
     pack, data, sets = Package(path), None, []
+    if book and "old" in job and job["old"] not in text and (rows := as_lines(job["old"])) and (more := as_lines(job["new"]) or " | " in job["new"] and job["new"]):
+        job["old"], job["new"] = rows, more
     if book and "old" in job:
         job["old"] = longer(text, job["old"], job["new"])
     if book:

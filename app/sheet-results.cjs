@@ -233,6 +233,24 @@ function shown(file) {
     return (n < 0 && /[1-9]/.test(said) ? '-' : '') + (after ? `${said} ${sign}` : sign + said) + (share ? '%' : '')
   }
 }
+// Everything a person sees in the workbook, cell by cell: two files with the same text here are the same for them.
+function inFull(file) {
+  try {
+    const show = shown(file)
+    return JSON.stringify(require('./defects.cjs').grids(file).map(({ name, rows }) => [name, [...rows].map(([r, row]) => [r, [...row].map(([c, o]) => [c, o.f ? o.x : '', show(o)])])]))
+  } catch { return '' }
+}
+// "B2 as $5,400.00, C7 as 2026-07-25": one amount and one day of each sheet, for a request about their look. The rows above are shown without it.
+function looks(file) {
+  try {
+    const show = shown(file), out = []
+    for (const { name, rows } of require('./defects.cjs').grids(file)) for (const form of [/[$€£¥₹]/, /^\d{4}-\d\d-\d\d$/, /%$/]) {
+      const all = [...rows].flatMap(([r, row]) => [...row].filter(([, o]) => (o.f || !o.t) && form.test(show(o)) && show(o) !== o.v).map(([c, o]) => [letter(c) + r, show(o)]))
+      if (all.length) out.push(`${name}!${all[0][0]} as ${all[0][1]}${all.length > 1 ? ` (and ${all.length - 1} more like it)` : ''}`)
+    }
+    return out.slice(0, 6).join(', ')
+  } catch { return '' }
+}
 // The results of the formulas alone, the last ones first of all, since totals stand there.
 function worked(file) {
   try {
@@ -248,7 +266,7 @@ function unsaid(file, said) {
 // Whether formulas stand there without their results.
 const lacks = (file) => !!open(file, Infinity)
 const isNew = (file, turn) => { try { return fs.statSync(file).birthtimeMs >= turn.at - 1000 } catch { return false } }
-module.exports = { correct, numbers, fill, lacks, settle, table, worked, unsaid, shown }
+module.exports = { correct, numbers, fill, lacks, settle, table, worked, unsaid, shown, inFull, looks }
 
 if (require.main === module) {
   const kit = path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js')

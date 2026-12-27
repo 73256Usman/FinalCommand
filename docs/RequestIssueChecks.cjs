@@ -1294,9 +1294,56 @@ async function shownWrong() {
   await apply(at('new.xlsx'), { old: 'row 2: Plan | 4', new: 'row 2: Plan | 4\nrow 3: Draw | 2' })
   check(rows('new.xlsx').join(' / ') === '1:Task,Hours / 2:Plan,4 / 3:Draw,2 / 4:Build,9 / 5:Test,3', '165: a new row between two others is still put in', rows('new.xlsx'))
 }
+// Later turns about the same budget: a column in front, a day copied into old rows, and a call that changes nothing.
+async function budgetTurns(dir, at) {
+  const { defects, grids } = app('defects.cjs'), { docAnalytics } = app('pro-workbench.cjs'), results = app('sheet-results.cjs')
+  const club = (cost = -1) => [['2026-03-02', 'Fees', 1200], ['2026-03-05', 'Tickets', 300], ['2026-03-09', 'Hall', 700 * cost], ['2026-03-12', 'Prizes', 150 * cost]]
+  const ends = (inc, exp, net) => ({ name: 'Summary', headers: ['Metric', 'Value'], rows: [['Total Income', inc], ['Total Expenses', exp], ['Net Savings', net]] })
+  const make = (f, rows, end, ask = 'Build a club budget workbook.') => docAnalytics({ action: 'build_spreadsheet', outputPath: at(f), sheets: structuredClone([{ name: 'Club', headers: ['Date', 'What', 'Amount'], rows }, end]) }, dir, undefined, { ask, since: Date.now() - 60000 })
+  const last = (f) => grids(at(f))[1].rows.get(4).get(2)
+  // The formulas still speak of column B, where the amounts were before the day came in front.
+  await make('front.xlsx', club(), ends('=SUM(Club!B2:B3)', '=SUM(Club!B4:B5)', '=SUM(Club!B2:B3,Club!B4:B5)'))
+  check(+last('front.xlsx').v === 650, '165: the net goes along when a new column stands in front', last('front.xlsx'))
+  await make('front2.xlsx', club(1), ends('=SUM(Club!B2:B3)', '=SUM(Club!B4:B5)', '=SUM(Club!B2:B3)-SUM(Club!B4:B5)'))
+  check(+last('front2.xlsx').v === 650, '165: also with costs above zero', last('front2.xlsx'))
+  // A script leaves it like that, and a net that forgets a row that the totals count.
+  const { check: look } = app('sheet-sums.cjs'), sum = (rows) => { const r = spawnSync(python, ['-B', '-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]).items():\n s=w.create_sheet(n)\n for r in rows: s.append(r)\nw.save(sys.argv[1])', at('net.xlsx'), JSON.stringify(rows)], { windowsHide: true, cwd: dir }); if (r.status) throw Error(String(r.stderr)); const all = grids(at('net.xlsx')), whole = new Map(all.map((s) => [s.name.toLowerCase(), Object.assign(s.rows, { sheet: s.name })])); return look(all[1].rows, 'Summary', whole).filter((o) => o.here === 'B4') }
+  const three = (cost, inc, exp, net) => sum({ Club: [['Date', 'What', 'Amount'], ...club(cost)], Summary: [['Metric', 'Value'], ['Total Income', inc], ['Total Expenses', exp], ['Net Savings', net]] })
+  const A = '=SUM(Club!C2:C3)', B = '=SUM(Club!C4:C5)'
+  check(three(-1, A, B, '=SUM(Club!B2:B3,Club!B4:B5)')[0]?.right === 'B2+B3', '165: costs below zero are added', three(-1, A, B, '=SUM(Club!B2:B3,Club!B4:B5)'))
+  check(three(1, A, B, '=SUM(Club!B2:B3)-SUM(Club!B4:B5)')[0]?.right === 'B2-B3', '165: costs above zero are taken off', three(1, A, B, '=SUM(Club!B2:B3)-SUM(Club!B4:B5)'))
+  check(three(1, A, B, '=SUM(Club!C2:C3)-SUM(Club!C4:C4)')[0]?.right === 'B2-B3', '165: a net without the last row', three(1, A, B, '=SUM(Club!C2:C3)-SUM(Club!C4:C4)'))
+  for (const [cost, net] of [[-1, '=SUM(Club!C2:C5)'], [-1, '=SUM(Club!C2:C3,Club!C4:C5)'], [1, '=SUM(Club!C2:C3)-SUM(Club!C4:C5)'], [1, '=B2-B3']]) check(!three(cost, A, B, net).length, '165: a right net stays: ' + net, three(cost, A, B, net))
+  // A net that also takes off what was set aside reads rows that no total counts.
+  const aside = sum({ Club: [['Date', 'What', 'Amount'], ...club(1), ['2026-03-20', 'Set aside', 90]], Summary: [['Metric', 'Value'], ['Total Income', A], ['Total Expenses', B], ['Net Savings', '=SUM(Club!C2:C3)-SUM(Club!C4:C5)-SUM(Club!C6:C6)']] })
+  check(!aside.length, '165: and so does one with a part of its own', aside)
+
+  // "Format the dates": the day of one row does not belong into the others.
+  const save = (f, rows) => { const r = spawnSync(python, ['-B', '-c', 'import openpyxl,sys,json,datetime\nw=openpyxl.Workbook();s=w.active;s.title="Club"\nfor r in json.loads(sys.argv[2]): s.append([datetime.date.fromisoformat(x[4:]) if isinstance(x,str) and x[:4]=="day:" else x for x in r])\nw.save(sys.argv[1])', at(f), JSON.stringify(rows)], { windowsHide: true, cwd: dir }); if (r.status) throw Error(String(r.stderr)); return at(f) }
+  const head = ['Date', 'What', 'Amount'], some = [head, ['day:2026-03-09', 'Hall', 700], [null, 'Prizes', 150], [null, 'Fees', 1200]]
+  for (const kind of ['day:', '']) {
+    const was = save('was.xlsx', some.map((r) => r.map((v) => (typeof v === 'string' ? v.replace('day:', kind) : v)))), told = (rows, ask) => fs.copyFileSync(was, at('was.bak')) || defects(save('is.xlsx', rows.map((r) => r.map((v) => (typeof v === 'string' ? v.replace('day:', kind) : v)))), { asked: ask, about: ask, twin: at('was.bak') }).filter((s) => /gives a day to rows that had none/.test(s)).join('\n')
+    const all = [head, ['day:2026-03-09', 'Hall', 700], ['day:2026-03-09', 'Prizes', 150], [null, 'Fees', 1200]], plain = 'Format the dates as YYYY-MM-DD and the amounts as currency.'
+    check(/Club!A3\)/.test(told(all, plain)), '165: a day copied into another row is seen', told(all, plain))
+    check(!told(some, plain) && !told([some[0], some[2], some[1], some[3]], plain), '165: other rows and another order are fine')
+    for (const ask of ['Fill in the missing dates with the day of the row above.', 'Use the same date for all rows.', 'The prizes were bought on 2026-03-09.']) check(!told(all, ask), '165: and so is a day that was asked for: ' + ask, told(all, ask))
+  }
+
+  // The same call twice.
+  const say = 'Format dates as YYYY-MM-DD and amounts as currency.', end = ends(A, B, '=B2-B3'), first = await make('twice.xlsx', club(1), end, say), second = await make('twice.xlsx', club(1), end, say), third = await make('twice.xlsx', [...club(1), ['2026-03-20', 'Flowers', 40]], end, say)
+  check(/Club!C2 as [$€£₹]1,200\.00 \(and 3 more/.test(first.shownAs || '') && !first.sameAsBefore, '165: a build says how the amounts look', first)
+  check(/nothing is different now[^]*answer the person now/.test(second.sameAsBefore || ''), '165: the same build again says that nothing changed', second)
+  check(!third.sameAsBefore, '165: one more row is a change', third)
+  check(!(await make('plain.xlsx', club(1), end, 'Build a club budget workbook.')).shownAs, '165: nobody asked about the look')
+  // The notice about a step that went well does not speak of something that could not be found.
+  const { aside: leave } = app('tool-safety.cjs'), turn = () => ({ ids: new Set(), counts: new Map() }), call = { id: 'c1', function: { name: 'doc_analytics', arguments: '{"action":"build_spreadsheet"}' } }
+  check(/It went well[^]*write the answer/.test(leave(turn(), [], [call], new Map([['c1', { content: JSON.stringify(second) }]]), 100)), '165: a step that went well leads to the answer')
+  check(/could not be found/.test(leave(turn(), [], [call], new Map([['c1', { content: 'Error: There is no such sheet.' }]]), 100)), '165: and one that failed to another way')
+}
 async function lastTries() {
   const dir = path.join(temp, 'last-tries'), at = (f) => path.join(dir, f), { defects, grids } = app('defects.cjs'), { check: look, spelled } = app('sheet-sums.cjs'), { days } = app('file-totals.cjs')
   fs.mkdirSync(dir)
+  await budgetTurns(dir, at)
   const book = (f, all) => { spawnSync(python, ['-B', '-c', 'import openpyxl,sys,json,datetime\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]).items():\n s=w.create_sheet(n)\n for r in rows: s.append([datetime.date.fromisoformat(x[4:]) if isinstance(x,str) and x[:4]=="day:" else x for x in r])\nw.save(sys.argv[1])', at(f), JSON.stringify(all)], { windowsHide: true, cwd: dir }); return at(f) }
   const faults = (f, all, asked = 'Build a clean Excel workbook of these flats.') => defects(book(f, all), { asked, fresh: true }).join('\n')
 

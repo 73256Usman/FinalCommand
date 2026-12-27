@@ -172,6 +172,10 @@ function aside(state, messages, calls, results, size = 0) {
   const said = results.get(last?.id)?.content
   const text = (typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join('')).trim()
   const begin = `You are going round in circles. ${last?.function?.name} with ${args} has already given the same result several times and will give it again: "${text.slice(0, 200).replace(/\s+/g, ' ')}${text.length > 200 ? '…' : ''}". Do not run it again. `
+  // The step went well each time. Nothing has to be found any more, and "could not be found" would be untrue.
+  const well = text && !/"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|"error"\s*:/i.test(text) && !pure.has(last?.function?.name) && /"created"|"fileChanges":\s*\["|has been (?:updated|created)/.test(text)
+  if (well && !open.length)
+    return begin + 'It went well, and its result is in place. If one thing of the request is still missing, do only that one, with another step. Otherwise the work is done: write the answer to the person now and say what is there, with the numbers of the last result.'
   if (open.length && state.asides > 1)
     return begin + `This part has to wait. Leave it now and do not touch it again before everything else is ready. These result files were not written yet: ${open.slice(0, 8).join(', ')}${open.length > 8 ? ` and ${open.length - 8} more` : ''}. Read again what the request says about ${open[0]} and begin with it. At the end say which part stayed open.`
   return begin +

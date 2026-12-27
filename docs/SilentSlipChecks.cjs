@@ -175,6 +175,13 @@ async function sloped() {
   assert.match((await make('ws.cell(row=i, column=1, value=h)')).stdout, /\['North', 4, 9\]/)
   assert.match((await make('ws.cell(row=i, column=i, value=h)', '\n# names on the diagonal of the table')).stdout, /North/)
   pass('headings that would run down a slope stop the script before it writes them')
+  // Every row read and added once more to the same sheet.
+  const again = (loop) => runPython({ code: `import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active; other = wb.create_sheet("Copy")\nws.append(["Lab", "Rooms"]); ws.append(["North", 4]); ws.append(["South", 6])\n${loop}\nprint([list(r) for r in ws.iter_rows(values_only=True)])`, cwd: work })
+  for (const loop of ['for row in ws.iter_rows(min_row=2, values_only=True):\n    r = list(row)\n    r[1] = f"{r[1]} rooms"\n    ws.append(r)', 'for row in ws.values:\n    ws.append(row)', 'for i, row in enumerate(list(ws.iter_rows(values_only=True))):\n    ws.append(list(row))']) {
+    const r = await again(loop); assert.notEqual(r.exitCode, 0, loop); assert.match(r.stderr, /was not started: line \d+ adds each row that the loop in line \d+ reads to the end of the same sheet[^]*Nothing was changed/)
+  }
+  for (const loop of ['for row in ws.iter_rows(min_row=2, values_only=True):\n    other.append(row)', 'for row in ws.iter_rows(min_row=2):\n    row[1].number_format = "0"', 'rows = []\nfor row in ws.iter_rows(min_row=2, values_only=True):\n    rows.append(list(row))\nfor r in rows:\n    ws.append(r)', 'total = 0\nfor row in ws.iter_rows(min_row=2, values_only=True):\n    total += row[1]\nws.append(["Total", total])']) assert.equal((await again(loop)).exitCode, 0, loop)
+  pass('a script that would add every row of a sheet a second time is stopped before it starts')
   // A second table over the first one.
   const labs = (more) => runPython({ code: `import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active\nfor c, h in enumerate(["Lab", "Rooms", "Staff"], 1):\n    ws.cell(row=1, column=c, value=h)\nfor r, row in enumerate([["north", 4, 9], ["south", 6, 12], ["east", 5, 7]], 2):\n    for c, v in enumerate(row, 1):\n        ws.cell(row=r, column=c, value=v)\n${more}\nwb.save("lab-rooms.xlsx")`, cwd: work })
   const facts = 'facts = [("Most rooms", 60, "south lab"), ("Fewest staff", 70, "east lab"), ("Labs", 30, "all")]\n'
