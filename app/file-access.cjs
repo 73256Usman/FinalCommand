@@ -124,7 +124,7 @@ function gone(file, sheets) {
 }
 // A new workbook or presentation can be judged before it is made. The model hears it once for a request, so nobody is asked about a
 // wrong one. A formula that no program can work out is turned down every time.
-const told = new Map()
+const told = new Map(), failed = new Map()
 function unfit(exec) {
   const a = exec.arguments || {}, session = exec.agent.session, file = output(exec), key = session?.id + '|' + file
   const kind = exec.name === 'doc_analytics' ? require('./pro-workbench.cjs').meant(a) : ''
@@ -139,8 +139,12 @@ function unfit(exec) {
     if (!String(wish.ask || '').toLowerCase().includes((kind === 'convert_doc' ? name : stem).toLowerCase())) out.push(`${name} was there before this chat, so it stays. For something new use the name "${stem}_${n}${ext}". To change ${name} itself, use edit.`)
     else if (lost.length) out.push(`${name} also holds the sheets ${lost.slice(0, 12).join(', ')}. This call writes the whole file anew, so they would be gone. To add or change something use run_python with openpyxl (load_workbook, create_sheet, save), which keeps the rest. Only if the request wants the whole file replaced, send this call again.`)
   }
-  const S = require('./sheet-sums.cjs'), sums = a.sheets && (S.typed(a.sheets, wish.totals, wish.ask, again) || S.broken(a.sheets, wish.totals, wish.ask, again))
-  if (sums) out.push(sums)
+  const S = require('./sheet-sums.cjs'), sums = a.sheets && (S.typed(a.sheets, wish.totals, wish.ask, again) || S.broken(a.sheets, wish.totals, wish.ask, again)), form = sums && again && require('./sheet-form.cjs')
+  // It heard so once and does not know better: the workbook is written without these cells, as long as other formulas are left.
+  const saved = form && form.rescue(a.sheets, wish.totals, wish.ask), tries = (failed.get(key)?.ask === ask ? failed.get(key).n : 0) + 1
+  if (sums) failed.size > 500 && failed.clear(), failed.set(key, { ask, n: tries })
+  if (saved && !saved.odd && saved.gone.length && (saved.left || tries > 2)) form.pass(file)
+  else if (sums) out.push(sums)
   if (!out.length) return ''
   if (told.size > 500) told.clear()
   told.set(key, ask)

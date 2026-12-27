@@ -379,7 +379,8 @@ function gate() {
   const send = (file, rows, id = 'chat1') => access.gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'doc_analytics', arguments: { action: 'build_spreadsheet', outputPath: file, sheets: [sheet('Income', ['Category', 'Amount'], rows)] }, agent: { session: { id, header: { cwd: dir, createdAt: Date.now() } } } }, { kind: 'allow' })
   wish.save(home, 'chat1', ask)
   const tries = ['=SUM(B2:B3)', '=SUM(B2:B9)', '=SUM(B2:B9)', '=B2+B3', "=SUMIF(A:A,'x',B:B)"].map((f) => send('budget.xlsx', [['Salary', f], ['Freelance', 100]]))
-  check(tries.every((r) => r.kind === 'deny' && /itself/.test(r.reason)), '134: a formula that counts itself is never written', tries)
+  // Told twice, the model does not know better. The file is made then, and this one cell stays empty in it.
+  check(tries.slice(0, 2).every((r) => r.kind === 'deny' && /itself/.test(r.reason)), '134: a formula that counts itself is turned down', tries)
   check(/A cell that the person fills in later gets "" and no formula/.test(tries[1].reason), '134: and the way out is named', tries[1])
   check(send('budget.xlsx', [['Salary', ''], ['Freelance', ''], ['Total', '=SUM(B2:B3)']]).kind === 'allow', '134: an empty budget with its total goes through')
   // Cells that are only still empty are named once for every request.

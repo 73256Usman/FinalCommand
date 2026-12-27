@@ -2,7 +2,7 @@
 // "24 muffins at 2.50, 18 brownies at 3, 30 cookies at 1.20, costs 38": numbers that the person typed have to be in
 // the table made from them. When a good part of them is nowhere in it, rows were left out.
 // "For 4 people", "5 categories" and "font size 11" say how the table is made and are not in it.
-const NUMBER = /(?<![\p{L}\d.,:/_-])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\p{L}\d:/_-])|(?<!\bsize )(?<![\p{L}\d.,:/_-])\d+(?:[.,]\d{1,4})?(?![\p{L}\d:/_-]|[.,]\d|\s+(?:people|persons?|adults?|kids?|children|days?|weeks?|months?|years?|columns?|rows?|categor(?:y|ies)|sheets?|pages?)\b)/gu
+const NUMBER = /(?<![\p{L}\d.,:/_-])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\p{L}\d:/_-])|(?<!\bsize )(?<![\p{L}\d.,:/_-])\d+(?:[.,]\d{1,4})?(?![\p{L}\d:/_-]|[.,]\d|\s+(?:people|persons?|adults?|kids?|children|(?:room|flat|house) ?mates?|friends|siblings|(?:family )?members|tabs|days?|weeks?|months?|years?|columns?|rows?|categor(?:y|ies)|sheets?|pages?)\b)/gu
 const value = (s) => Number(/^\d{1,3}(?:,\d{3})+/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.'))
 // "Change it from 480000 to 525000": the old value is gone on purpose.
 const OLD = /\b(?:(?:from|replac(?:e|ing)|chang(?:e|ing)|instead of|rather than|previously|formerly)\s+[$€£]?\d[\d.,]*%?(?=\s+(?:to|with|by|into)\b|\s*(?:->|→))|(?:instead of|rather than|previously|formerly)\s+[$€£]?\d[\d.,]*\d%?)/gi

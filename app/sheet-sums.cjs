@@ -4,6 +4,7 @@
 // rows is a Map of row number to a Map of column number to { v: shown text, f: has a formula, x: formula without = }.
 const letter = (n) => (n > 26 ? letter(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
 const column = (s) => [...s.toUpperCase()].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0)
+const { cells: wording, plan } = require('./sheet-names.cjs')
 const NUMBER = /^-?\d+(?:\.\d+)?(?:e-?\d+)?$/i
 const SUMMARY = /^\W*(?:[\p{L}\p{N}.,'’&()/-]+ ){0,4}(?:(?:sub|grand|overall) ?-?)?(?:totals?|sums?|averages?|summe|gesamt(?:summe)?|zwischensumme|durchschnitt|total(?:es|e)|somme|suma|promedio|moyenne)\b/iu
 const GRAND = /\b(?:grand|overall|all|whole|complete|gesamt\w*|general|général)\b/iu, BARE = /^\W*(?:totals?|summe|gesamt)\W*$/i
@@ -180,11 +181,17 @@ function nameless(x) {
 function typed(given, want, ask, again) {
   const { sheets: all, odd } = settle(given, want, ask)
   if (odd) return odd
-  for (const s of Array.isArray(all) ? all : []) {
-    for (const [r, row] of Array.isArray(s?.rows) ? numbered([s.headers || [], ...s.rows]) : []) for (const [c, { x }] of row) {
+  const book = new Map((Array.isArray(all) ? all : []).map((s, i) => [titled(s, i), Object.assign(Array.isArray(s?.rows) ? numbered([s.headers || [], ...s.rows]) : new Map(), { sheet: String(s?.name || `Sheet${i + 1}`).slice(0, 31) })]))
+  for (const [nth, s] of (Array.isArray(all) ? all : []).entries()) {
+    for (const [r, row] of book.get(titled(s, nth))) for (const [c, { x }] of row) {
       const name = x && nameless(x)
-      if (/^(?:above|left)$/i.test(name)) return `${letter(c)}${r} on the sheet "${s.name || 'Sheet'}" has the formula =${x}, but no number stands ${/above/i.test(name) ? 'above' : 'to the left of'} it. Put the amounts in first, or leave this total out.`
-      if (name) return `${letter(c)}${r} on the sheet "${s.name || 'Sheet'}" has the formula =${x}, but "${name}" is no cell, so Excel would show an error. Write the cells: =SUM(B2:B5), or =January!B2 for a cell of another sheet.`
+      if (/^(?:above|left)$/i.test(name)) return `${letter(c)}${r} on the sheet "${s.name || 'Sheet'}" has the formula =${x}, but no number stands ${/above/i.test(name) ? 'above' : 'to the left of'} it.${advice(book, book.get(titled(s, nth))) || ' Put the amounts in first, or leave this total out.'}`
+      if (name) {
+        // The headings of the sheet that it names, with their letters: what the model needs to write the cells itself.
+        const said = new RegExp(`('(?:[^']|'')+'|[\\p{L}\\d_.]+)!['"]?${name}`, 'iu').exec(x)?.[1].replace(/^'|'$/g, '').replaceAll("''", "'"), rows = said ? book.get(said.toLowerCase()) : book.get(titled(s, nth)), p = rows && plan(rows)
+        const there = p?.heads.length ? ` The sheet "${rows.sheet}" has ${p.heads.slice(0, 10).map((h) => `${letter(h.c)} "${h.name.slice(0, 30)}"`).join(', ')}, with its rows in ${p.top + 1} to ${p.end}.` : ''
+        return `${letter(c)}${r} on the sheet "${s.name || 'Sheet'}" has the formula =${x}, but "${name}" is no cell${there ? ' and no heading either' : ''}, so Excel would show an error.${there} Write the cells: =SUM(B2:B5), or =January!B2 for a cell of another sheet.`
+      }
     }
     const bad = Array.isArray(s?.rows) && !again ? mistyped(numbered([s.headers || [], ...s.rows])) : [], [b] = bad
     if (b) return `${letter(b.col)}${b.at} holds ${b.said} as the total, but ${letter(b.col)}${b.from} to ${letter(b.col)}${b.to} add up to ${b.sum}${bad.length > 1 ? `, and ${bad.slice(1, 6).map((x) => letter(x.col) + x.at).join(', ')} ${bad.length > 2 ? 'are' : 'is'} wrong as well` : ''}. Write "=SUM(ABOVE)" into every total and a formula into every number that follows from one, such as =B2-B5. If a row is missing, add it.`
@@ -278,7 +285,7 @@ function mixed(at, c, from, to) {
 }
 // A column to fill in later has a heading and nothing with digits yet, and either the whole workbook is still empty or the heading says it. An
 // empty "Revenue" beside filled "Units" is a mistake. An empty "Difference" only waits as long as the spending does: it is worked out.
-const LATER = /(?<!\p{L})(?:actual\p{L}*|spent|spending|ist|ausgegeben|tatsächlich\p{L}*)(?!\p{L})/iu, WORKED = /(?<!\p{L})(?:remaining|left|difference|variance|differenz|rest|übrig)(?!\p{L})/iu, SOME = /^-?(?:[$€£¥₹]|[A-Z]{3})? ?-?\d(?:[\d.,' ]*\d)? ?(?:[$€£¥₹]|[A-Z]{3})?$/
+const LATER = /(?<!\p{L})(?:(?:units?|pieces|items|cups|tickets) sold|actual\p{L}*|spent|spending|ist|ausgegeben|tatsächlich\p{L}*)(?!\p{L})/iu, WORKED = /(?<!\p{L})(?:remaining|left|difference|variance|differenz|rest|übrig)(?!\p{L})/iu, SOME = /^-?(?:[$€£¥₹]|[A-Z]{3})? ?-?\d(?:[\d.,' ]*\d)? ?(?:[$€£¥₹]|[A-Z]{3})?$/
 // The amounts can be had: a file or data is named, or the request wants a file and says more than what a table to fill in is for. Then no cell waits.
 const sourced = (ask) => { const { wanted, blank } = require('./wanted-kind.cjs'); return /\.(?:csv|tsv|json|txt|pdf|docx?|db|sqlite3?|parquet)\b|(?<!\p{L})(?:aus|daten|anhang)(?!\p{L})/iu.test(ask || '') || (wanted(ask).length > 0 && !blank(ask)) }
 function waits(at, c) {
@@ -302,6 +309,8 @@ function fills(at, r, c, c1, r1, c2, r2) {
   const summed = (k) => [...rows.values()].some((row) => row.get(k)?.f)
   return ![...(rows.get(top) || [])].some(([k, o]) => k > 1 && k !== c && !UNIT.test(o.v) && !PIECE.test(o.v) && !summed(k) && [...rows].some(([i, row]) => i > top && i >= r1 && i <= r2 && number(row.get(k))))
 }
+// Savings, debts and the like may be left out of the costs on purpose.
+const KEPT = /sav(?:e|ing)|debt|loan|goal|invest|fund|retire|reserve|contingen|buffer|tax|tip|spar|rücklage|kredit|schuld|steuer/i
 function fault(at, r, c, x, book) {
   const m = RANGE.exec(x || '')
   if (!m) return hollow(at, r, c, x, book)
@@ -316,7 +325,7 @@ function fault(at, r, c, x, book) {
     // Between the sum and its total stands one more row to fill in. The sum of one cell was counted wrongly. Savings below the costs may be left out on purpose.
     const [, first, last = first] = (c1 === c && at.label(r) && /^[A-Z]+(\d+)(?::[A-Z]+(\d+))?$/.exec(later(at, r, c, GRAND.test(at.label(r))))) || []
     const own = sided(at.name(r)), apart = (i) => own && side(at.name(i)) === -own
-    return first && r1 >= +first && r2 < +last && !Array.from({ length: last - r2 }, (_, i) => r2 + 1 + i).some(apart) ? { what: 'leaves out a neighbour', sure: r1 === r2, cells: Array.from({ length: last - r2 }, (_, i) => letter(c) + (r2 + 1 + i)) } : null
+    return first && r1 >= +first && r2 < +last && !Array.from({ length: last - r2 }, (_, i) => r2 + 1 + i).some(apart) ? { what: 'leaves out a neighbour', sure: r1 === r2 || (r1 === +first && !Array.from({ length: last - r2 }, (_, i) => at.name(r2 + 1 + i)).some((n) => !n || KEPT.test(n))), cells: Array.from({ length: last - r2 }, (_, i) => letter(c) + (r2 + 1 + i)) } : null
   }
   if (twice && c1 === c && c2 === c && at.label(r)) return { what: 'adds up another total as well', sure: true }
   const odd = c1 === c && c2 === c && r2 < r && r2 - r1 < 30 ? mixed(at, c, r1, r2) : ''
@@ -456,8 +465,8 @@ function misnamed(at, r, c, x, book) {
   if (more || !rows || rows === at.rows || rows.get(r)?.get(c)?.x === x || o.said !== said || o.c1 !== o.c2 || rows.size > 20000) return null
   const kept = (key, make) => { const all = (at.kept ??= new Map()); if (!all.has(key)) all.set(key, make()); return all.get(key) }
   // The names in front of the formulas of this column, each with its formulas and with the words as they stand there.
-  const own = called(at, r, c), label = (i) => [...at.rows.get(i)].findLast(([k, v]) => k < c && !v.f && /\p{L}/u.test(v.v))?.[1].v.trim().toLowerCase()
-  const here = kept('called' + c, () => { const all = new Map(); for (const [i, row] of at.rows) if (row.get(c)?.f && called(at, i, c)) all.set(called(at, i, c), [...(all.get(called(at, i, c)) || []), { x: row.get(c).x, label: label(i) }]); return all })
+  const own = stem(called(at, r, c)), label = (i) => [...at.rows.get(i)].findLast(([k, v]) => k < c && !v.f && /\p{L}/u.test(v.v))?.[1].v.trim().toLowerCase()
+  const here = kept('called' + c, () => { const all = new Map(); for (const [i, row] of at.rows) if (row.get(c)?.f && called(at, i, c)) { const of = stem(called(at, i, c)); all.set(of, [...(all.get(of) || []), { x: row.get(c).x, label: label(i) }]) } return all })
   if (!own || SALDO.test(at.title(c))) return null
   // The rows with an amount, and for every other column the word that stands there.
   const { lines, words, torn, months, head } = kept(`${o.sheet.toLowerCase()}!${o.c1}`, () => {
@@ -470,24 +479,28 @@ function misnamed(at, r, c, x, book) {
   })
   // "Anna" beside the sum of the sheet or of the column "Anna": all of it is meant, also what she paid for Ben.
   if ([o.sheet, head].some((s) => ` ${s.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ')} `.includes(` ${own} `) && !(INCOME.test(s) && COSTS.test(s)))) return null
-  const says = (of, i) => of.get(i)?.toLowerCase(), inside = lines.filter(({ i }) => i >= o.r1 && i <= o.r2), line = new Set([...at.rows.get(r)].filter(([k, v]) => k < c && !v.f).map(([, v]) => low(v.v)))
+  const says = (of, i) => of.has(i) ? stem(of.get(i)) : undefined, inside = lines.filter(({ i }) => i >= o.r1 && i <= o.r2), line = new Set([...at.rows.get(r)].filter(([k, v]) => k < c && !v.f).map(([, v]) => stem(low(v.v))))
   // "Website | Anna": the rows are those of the project, and Anna only leads it. What Anna gets stands in the column "To" and not in "From".
   // With one name in front of the formula, that is right only when no other row has it.
   if ([...words.values()].some((of) => [inside, lines].map((l) => l.every(({ i }) => line.has(says(of, i)))).join() === 'true,false' && !(line.size === 1 && lines.some((l) => !inside.includes(l) && line.has(says(of, l.i)))))) return null
-  const all = [...words].map(([k, of]) => ({ k, of, mine: lines.filter(({ i }) => says(of, i) === own), score: new Set([...of.values()].map((v) => v.toLowerCase()).filter((v) => here.has(v))).size })).filter((f) => f.mine.length).sort((a, b) => b.score - a.score || b.mine.length - a.mine.length), [found] = all
+  const all = [...words].map(([k, of]) => ({ k, of, mine: lines.filter(({ i }) => says(of, i) === own), score: new Set([...of.values()].map(stem).filter((v) => here.has(v))).size })).filter((f) => f.mine.length).sort((a, b) => b.score - a.score || b.mine.length - a.mine.length), [found] = all
   if (!found || lines.some((l) => l.sum)) return null
-  const { k, of, mine } = found, sign = mine.every((l) => l.sign === mine[0].sign) ? mine[0].sign : 0
+  const { k, of, mine } = found
+  // "Expense" and "Expenses" in one column: SUMIF would find only one of the two.
+  if (new Set(mine.map(({ i }) => of.get(i).toLowerCase())).size > 1) return null
+  const sign = mine.every((l) => l.sign === mine[0].sign) ? mine[0].sign : 0
   const others = inside.filter(({ i, sign: s }) => { const v = says(of, i); return v && v !== own && (here.has(v) || (sign && s === -sign && mine.length > 1 && !BACK.test(v) && !REST.test(own))) }), against = others.filter((l) => sign && l.sign === -sign), name = (list) => [...new Set(list.map(({ i }) => of.get(i)))]
   // "Kitchen, Cabinets, Sink": each name stands there once, and the kitchen is the group of the rows below it.
   const missing = mine.filter((l) => !inside.includes(l))
   if ((!others.length && (!missing.length || inside.some((l) => !mine.includes(l)))) || (!against.length && of.size === lines.length && new Set(of.values()).size === of.size)) return null
   // Certain is: rows of this name are left out, the same sum stands beside another of these names, or income and costs are added up together.
-  const wrong = mine.some((l) => !inside.includes(l)) || others.some(({ i }) => here.get(says(of, i))?.some((o) => o.x === x)) || (against.length > 0 && (inside.length === lines.length || name(against).length > 1) && [own, ...name(against)].some((v) => INCOME.test(v) || COSTS.test(v)))
+  // Rows that the column itself calls expenses are never income, whatever sign they have.
+  const wrong = mine.some((l) => !inside.includes(l)) || (sided(own) && others.some(({ i }) => sided(of.get(i)) === -sided(own))) || others.some(({ i }) => here.get(says(of, i))?.some((o) => o.x === x)) || (against.length > 0 && (inside.length === lines.length || name(against).length > 1) && [own, ...name(against)].some((v) => INCOME.test(v) || COSTS.test(v)))
   // And SUMIF has to give what this cell stands for: one table and one kind of names, no month beside another month, no second
   // line of this name, and no block that another column names, such as the rows of the north.
   const cross = [...at.rows.get(r)].some(([n, v]) => n !== c && v.x !== x && /^SUM\([^()]*\)$/i.test(v.x || '') && reads(v.x).some((p) => p.sheet?.toLowerCase() === o.sheet.toLowerCase() && p.c1 <= o.c1 && p.c2 >= o.c1))
   const block = inside.length > 1 && [...words].some(([n, w]) => n !== k && says(w, inside[0].i) && inside.every(({ i }) => says(w, i) === says(w, inside[0].i)) && !lines.every(({ i }) => says(w, i) === says(w, inside[0].i)))
-  const fits = !torn && !cross && !block && !REST.test(own) && here.get(own).filter((o) => o.label === label(r)).length === 1 && all.every((f) => f.mine.every((l) => mine.includes(l))) && kinds(lines.map((l) => l.i), own, of, (i) => rows.get(i).get(k).v) && !(months !== 1 && inside.length < lines.length && PERIOD.test(`${at.title(c)} ${at.tab}`)), sure = wrong && fits
+  const fits = !torn && !cross && !block && !REST.test(own) && here.get(own).filter((o) => o.label === label(r)).length === 1 && all.every((f) => f.mine.every((l) => mine.includes(l))) && kinds(lines.map((l) => l.i), of.get(mine[0].i).toLowerCase(), of, (i) => rows.get(i).get(k).v) && !(months !== 1 && inside.length < lines.length && PERIOD.test(`${at.title(c)} ${at.tab}`)), sure = wrong && fits
   const to = o.said.slice(0, o.said.lastIndexOf('!') + 1), [from, last] = [lines[0].i, lines.at(-1).i], area = (n) => to + down(n, from, last), what = `stands beside "${of.get(mine[0].i)}" and also adds up rows that are ${name(others).slice(0, 3).map((n) => `"${n}"`).join(', ')}`
   const only = fits ? `SUMIF(${area(k)},"${of.get(mine[0].i).replaceAll('"', '""')}",${area(o.c1)})` : ''
   if (!others.length) {
@@ -500,6 +513,125 @@ function misnamed(at, r, c, x, book) {
     return { what: `stands beside "${of.get(mine[0].i)}" and leaves out other rows of this name (${missing.slice(0, 4).map(({ i }) => letter(o.c1) + i).join(', ')}), which is right only if that is meant`, sure: false, right: '', only, when: 'if all of them are meant' }
   }
   return sure ? { what, sure, right: only } : { what: `${what}, which is right only if they belong to it`, sure, right: '', only }
+}
+// "Total Income | =SUM(ABOVE)" on a sheet that holds no amounts itself. They stand on another sheet, where a column says which rows are income, or
+// which has that name, and "Net savings" is what is left of the two lines above it. Only what is found in exactly one place counts.
+const stem = (s) => s.trim().toLowerCase().replace(/(?<=\p{L}{3})s$/u, '')
+function amountsOf(rows) {
+  const { top, label, title, number } = look(rows), lines = [...rows].filter(([i, row]) => i > top && row.size > 1 && !label(i)), keys = [...new Set(lines.flatMap(([, row]) => [...row.keys()]))]
+  if (top && ![...rows].some(([i, row]) => i > top && [...row].some(([k, o]) => k > 1 && number(o)))) {
+    const names = [...rows].filter(([i, row]) => i > top && !label(i) && [...row.values()].some((o) => /\p{L}/u.test(o.v)))
+    return { lines: names, title, keys, empty: true, amounts: [...rows.get(top)].filter(([k, o]) => k > 1 && AMOUNTS.test(o.v) && !UNIT.test(o.v) && !PLACED.test(o.v) && !LEFTOVER.test(plain(o.v)) && !names.some(([, row]) => row.has(k))).map(([k]) => k) }
+  }
+  return { lines, title, keys, amounts: keys.filter((k) => lines.filter(([, row]) => number(row.get(k))).length * 2 > lines.length && !UNIT.test(title(k)) && !SALDO.test(title(k)) && !PLACED.test(title(k))) }
+}
+const PLACED = /^\W*(?:date|day|datum|tag|qty|quantity|count|units?|menge|anzahl)\W*$/i
+// "Savings" of the overview is the sheet "Savings Goals".
+const AIMS = /^ (?:goals?|plan|list|sheet|items?|details?|breakdown|overview|budget|tracker|log|data|& debts?|and debts?)$/
+// "=SUM(Expenses!G:G)" where that column of the sheet holds nothing, not even a heading: another column was meant.
+function missed(x, book) {
+  const m = /^SUM\(('(?:[^']|'')+'|[\p{L}\d_.]+)!\$?([A-Z]{1,3})\$?\d*:\$?([A-Z]{1,3})\$?\d*\)$/iu.exec(x), rows = m && m[2].toUpperCase() === m[3].toUpperCase() && book?.get(m[1].replace(/^'|'$/g, '').replaceAll("''", "'").toLowerCase())
+  return rows && rows.size > 1 && ![...rows.values()].some((row) => row.has(column(m[2]))) ? rows : null
+}
+function elsewhere(at, r, c, x, book) {
+  // The sum of its own column on such a sheet, =SUM(B2:B5) in B2, was counted on the other one.
+  // So was a cell that reads itself, =B2 in B2. A share such as "% of income" is no amount of that sheet.
+  const gap = missed(x, book)
+  if (!book || !(gap || /^SUM\((?:ABOVE|LEFT)\)$/i.test(x) || RANGE.test(x) || reads(x).some((o) => o.sheet === undefined && o.c1 === c && o.r1 === r && o.r2 === r)) || at.rows.size > 200) return ''
+  const own = called(at, r, c), found = []
+  if (!own || UNIT.test(at.title(c)) || PLACED.test(at.title(c))) return ''
+  if (NET.test(own) || /(?<!\p{L})(?:savings?|cash ?flow|ersparnis\p{L}*)(?!\p{L})/iu.test(own)) {
+    // The line just above may be a part of this one and one more, so exactly one income and one cost line have to stand there.
+    const lines = [...at.rows].filter(([i, row]) => i > at.top && i < r && row.has(c)).map(([i]) => [i, sided(at.name(i))])
+    if (lines.length !== 2 || lines[0][1] + lines[1][1] || !lines[0][1]) return ''
+    const [plus, minus] = [1, -1].map((s) => lines.find((l) => l[1] === s)[0]), taken = worth(at.rows.get(minus).get(c), book)
+    return taken === null ? '' : `${letter(c)}${plus}${taken < 0 ? '+' : '-'}${letter(c)}${minus}`
+  }
+  // "Total Revenue" is the column of that name.
+  if (gap) {
+    const { top, label } = look(gap), k = [...(gap.get(top) || [])].filter(([n, o]) => n > 1 && low(o.v).replace(/^total /, '') === own.replace(/^total /, '')).map(([n]) => n), full = [...gap].filter(([i, row]) => i > top && !label(i) && k.length === 1 && row.has(k[0])).map(([i]) => i)
+    if (full.length) return `SUM('${gap.sheet.replaceAll("'", "''")}'!${down(k[0], full[0], full.at(-1))})`
+  }
+  for (const [key, rows] of book) {
+    if (gap && rows !== gap) continue
+    if (rows === at.rows || rows.get(r)?.get(c)?.x === x || rows.size > 20000) continue
+    const { lines, keys, amounts, empty } = amountsOf(rows)
+    if (amounts.length !== 1 || !lines.length) continue
+    const k = amounts[0], full = empty ? lines : lines.filter(([, row]) => row.has(k)), to = `'${(rows.sheet || key).replaceAll("'", "''")}'!`, area = (n) => to + down(n, full[0][0], full.at(-1)[0])
+    // A sheet of that name is all of it, as long as no other row stands among its rows.
+    if ((stem(key) === stem(own) || (key.startsWith(own + ' ') && ![...book.keys()].some((k) => k !== key && k.startsWith(own)) && AIMS.test(key.slice(own.length)))) && full.length === full.at(-1)[0] - full[0][0] + 1) { found.push(`SUM(${area(k)})`); continue }
+    for (const n of keys) if (n !== k) {
+      const of = new Map(full.filter(([, row]) => /\p{L}/u.test(row.get(n)?.v || '')).map(([i, row]) => [i, row.get(n).v.trim()])), word = [...of.values()].find((v) => stem(v) === stem(own))
+      if (word && kinds(full.map(([i]) => i), word.toLowerCase(), of, (i) => rows.get(i).get(n).v)) found.push(`SUMIF(${area(n)},"${word.replaceAll('"', '""')}",${area(k)})`)
+    }
+  }
+  return found.length === 1 ? found[0] : ''
+}
+// A line of a summary that reads other sheets. =SUM(Expenses!B2:B8) leaves out the last of nine rows, or counts their total once more, and
+// =Income!B5-Expenses!B9 takes two single rows where the totals are meant. Only a line that is a total itself is put right.
+function summed(at, r, c, x, book) {
+  const own = called(at, r, c), rest = NET.test(own) || /(?<!\p{L})(?:savings?|cash ?flow|ersparnis\p{L}*)(?!\p{L})/iu.test(own), list = reads(x)
+  if (!book || !own || !list.length || !(at.label(r) || rest || sided(own))) return ''
+  const sheet = (o) => (o.sheet === undefined ? undefined : book.get(o.sheet.toLowerCase())), to = (o) => o.said.slice(0, o.said.lastIndexOf('!') + 1)
+  // The rows of that sheet that count: named, no total, and either filled or all of them still empty.
+  const data = (rows, k) => {
+    const { top, label, number, name, cell } = look(rows), last = Math.max(...rows.keys()), filled = [...rows.keys()].some((i) => i > top && number(cell(k, i))), out = []
+    if (!top || last > 5000) return null
+    for (let i = top + 1; i <= last; i++) if (!label(i) && (filled ? number(cell(k, i)) : name(i) && !cell(k, i))) out.push(i)
+    // Rows without a gap between them, and no second block.
+    return out.length > 1 && out.at(-1) - out[0] === out.length - 1 ? { from: out[0], to: out.at(-1), top, last, label, cell, name, number } : null
+  }
+  // What other lines of this sheet read there: "Needs" and "Wants" may share the rows between them.
+  const taken = (key, k, from, till) => [...at.rows].some(([i, row]) => [...row].some(([n, o]) => o.f && !(i === r && n === c) && reads(o.x).some((p) => p.sheet?.toLowerCase() === key && p.c1 <= k && p.c2 >= k && p.r1 <= till && p.r2 >= from)))
+  if (/^SUM\([^(),]+\)$/i.test(x) && list.length === 1) {
+    const [o] = list, rows = sheet(o)
+    if (!rows || rows === at.rows || o.c1 !== o.c2) return ''
+    const d = data(rows, o.c1)
+    if (!d) return ''
+    const totals = Array.from({ length: d.last - d.to }, (_, i) => d.to + 1 + i).filter((i) => i >= o.r1 && i <= o.r2 && d.number(d.cell(o.c1, i)))
+    // The total below the rows is counted once more.
+    if (o.r1 <= d.from && totals.length && totals.every((i) => d.label(i))) return `SUM(${to(o)}${letter(o.c1)}${d.from}:${letter(o.c1)}${d.to})`
+    // Only a line that is all of that sheet: "Total Expenses" of "Expenses", or a bare "Total". "Income" of the rows of a bank leaves the rent out.
+    const short = d.to - o.r2, all = BARE.test(own) || GRAND.test(own) || stem(own.replace(/^total /, '')) === stem(o.sheet) || (sided(own) && sided(own) === sided(o.sheet))
+    return all && o.r1 <= d.from && short > 0 && short <= 2 && o.r2 > d.from && !taken(o.sheet.toLowerCase(), o.c1, o.r2 + 1, d.to) ? `SUM(${to(o)}${letter(o.c1)}${o.r1}:${letter(o.c1)}${d.to})` : ''
+  }
+  // Only single cells with + and - between them.
+  const single = /^[\s(]*(?:(?:'[^']*'|[\p{L}\d_.]+)!)?\$?[A-Z]{1,3}\$?\d+(?:[\s()]*[+-][\s()]*(?:(?:'[^']*'|[\p{L}\d_.]+)!)?\$?[A-Z]{1,3}\$?\d+)*[\s)]*$/iu.test(x)
+  if (!single || list.length < 2) return ''
+  let now = x, changed = false
+  for (const o of list) {
+    const rows = sheet(o), d = rows && rows !== at.rows ? data(rows, o.c1) : null
+    if (!rows || rows === at.rows) { if (o.sheet === undefined || rows === at.rows) continue; return '' }
+    // A total over there, or one row that this line names, is meant as it is.
+    if (!d || d.label(o.r1) || o.r1 < d.from || o.r1 > d.to || low(d.name(o.r1)) === own) { if (d && d.label(o.r1)) continue; return '' }
+    const lines = [...at.rows].filter(([i, row]) => i !== r && /^SUM(?:IF)?\(/i.test(row.get(c)?.x || '') && reads(row.get(c).x).every((p) => p.sheet?.toLowerCase() === o.sheet.toLowerCase()) && reads(row.get(c).x).some((p) => p.c1 === o.c1)).map(([i]) => i)
+    if (lines.length > 1) return ''
+    now = now.replace(o.said, lines.length ? letter(c) + lines[0] : `SUM(${to(o)}${letter(o.c1)}${d.from}:${letter(o.c1)}${d.to})`)
+    changed = true
+  }
+  return changed ? now : ''
+}
+const typedIn = (rows, c) => { const { top } = look(rows); return [...rows].some(([i, row]) => i > top && row.has(c) && !row.get(c).f && NUMBER.test(row.get(c).v)) }
+// What a cell comes to, as far as it is typed or a plain sum: only whether it is above or below zero is asked. Unknown is null.
+function worth(cell, book) {
+  if (!cell) return null
+  if (!cell.f) return NUMBER.test(cell.v) ? +cell.v : null
+  const [, cond, list] = /^SUM(IF)?\((.+)\)$/i.exec(cell.x) || [], places = list ? reads(cell.x) : [], o = places.at(-1), rows = o?.sheet && book.get(o.sheet.toLowerCase())
+  if (!rows || places.length !== (cond ? 2 : 1)) return null
+  const word = cond && /"([^"]*)"/.exec(list)?.[1].toLowerCase(), names = places[0], all = [...rows].filter(([i, row]) => i >= o.r1 && i <= o.r2 && (!cond || row.get(names.c1)?.v.trim().toLowerCase() === word)).map(([, row]) => row.get(o.c1)).filter(Boolean)
+  return all.length && all.every((v) => !v.f && NUMBER.test(v.v)) ? all.reduce((n, v) => n + +v.v, 0) : null
+}
+// What to write there instead, with the sheets that this workbook has.
+function advice(book, own) {
+  for (const [key, rows] of book || []) {
+    if (rows === own) continue
+    const { lines, amounts, keys } = amountsOf(rows), to = `'${(rows.sheet || key).replaceAll("'", "''")}'!`
+    if (!amounts.length || !lines.length) continue
+    const span = (n) => `${to}${letter(n)}${lines[0][0]}:${letter(n)}${lines.at(-1)[0]}`, kind = keys.find((n) => { const v = lines.map(([, row]) => row.get(n)).filter((o) => o && !o.f && /\p{L}/u.test(o.v)).map((o) => o.v.trim()); return v.length === lines.length && new Set(v).size > 1 && new Set(v).size < v.length })
+    const word = kind && lines[0][1].get(kind).v.trim()
+    return ` ABOVE and LEFT mean cells of the same sheet, and the amounts stand on "${rows.sheet || key}". Write their cells: =SUM(${span(amounts[0])})${kind ? `, or for one kind of rows =SUMIF(${span(kind)},"${word}",${span(amounts[0])})` : ''}. A difference is written as =B2-B3.`
+  }
+  return ''
 }
 function repeated(at, r, c, x) {
   const end = /^SUM\(\$([A-Z]{1,3})\$\d+:\$?\1(\d+)\)$/i.exec(x)?.[2]
@@ -543,13 +675,18 @@ function hollow(at, r, c, x, book) {
   if (CONDITION.test(x)) return null
   const meant = (i, k) => above(at, i, k, GRAND.test(at.label(i))) || later(at, i, k, GRAND.test(at.label(i)))
   const list = [], several = new Set(reads(x).map((o) => o.r1)).size > 1 && new Set(reads(x).map((o) => o.c1)).size === 1
-  for (const m of x.replace(/(?:'[^']*'|[\p{L}\d_]+)!\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?/giu, '').replace(/\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+/gi, '').matchAll(/(?<![A-Z\d.])\$?([A-Z]{1,2})\$?(\d{1,5})(?![\d(A-Z])/gi)) {
+  for (const m of x.replace(/(?:'(?:[^']|'')*'|[\p{L}\d_.]+)!\$?[A-Z]+(?:\$?\d+)?(?::\$?[A-Z]+(?:\$?\d+)?)?/giu, '').replace(/\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+/gi, '').matchAll(/(?<![A-Z\d.])\$?([A-Z]{1,2})\$?(\d{1,5})(?![\d(A-Z])/gi)) {
     const k = column(m[1]), i = +m[2], o = at.cell(k, i)
     // "=B2-C2" beside an empty budget waits for its numbers. A row without a name, or a total that is missing, does not.
     if (!o && i > at.top && waits(at, k) && (i === r || ((k === c || (at.empty && several)) && at.name(i))) && !at.label(i)) continue
     // The total of that row stands in another column, or nowhere yet.
     const total = !o && at.label(i) ? [...(at.rows.get(i) || [])].filter(([, v]) => v.f).map(([n]) => letter(n) + i) : []
     if (!at.number(o) && !/^-?[\d.,]+ ?%$|^\d{4}-\d|^\d{1,2}[./:]\d/.test(o?.v || '')) list.push(`${m[1].toUpperCase()}${m[2]}${!o && at.label(i) ? (total.length ? `, since the total of that row stands in ${total[0]}` : `, since "${at.label(i)}" has no sum yet${meant(i, k) && `: write =SUM(${meant(i, k)}) there`}`) : ''}`)
+  }
+  // "=B5-B13" where B holds the words "Total Income" and "Total Expenses": the numbers stand beside them, in this column.
+  if (list.length && /^[\s(]*\$?[A-Z]{1,2}\$?\d+(?:[\s()]*[-+*/][\s()]*\$?[A-Z]{1,2}\$?\d+)+[\s)]*$/i.test(x)) {
+    const cells = reads(x), beside = (o) => { const said = at.cell(o.c1, o.r1), row = [...(at.rows.get(o.r1) || [])].filter(([k, v]) => k > o.c1 && at.number(v)); return !!said && !said.f && /\p{L}/u.test(said.v) && o.r1 !== r && o.c1 < c && row.length === 1 && row[0][0] === c }
+    if (cells.length > 1 && cells.every(beside)) return { what: 'counts with the words and not with the numbers beside them', sure: true, right: x.replace(/\$?[A-Z]{1,2}(\$?\d+)/gi, letter(c) + '$1') }
   }
   return list.length ? { what: `counts with a cell that holds no number (${[...new Set(list)].slice(0, 3).join(', ')})`, sure: BARE.test(at.label(r)) } : null
 }
@@ -623,7 +760,7 @@ function check(rows, name = '', book = null, strict = false) {
     if (typo(x) !== x) { out.push({ what: 'has a text in single quotes or a semicolon between its values, and Excel takes only "text" and commas', sure: true, here: letter(c) + r, x: said, right: wordless(at, r, c, typo(x), book)?.right || typo(said) }); continue }
     const meant = category(at, r, c, x, book)
     if (meant) { out.push({ ...meant, here: letter(c) + r, x }); continue }
-    const refused = refuses(x) || nowhere(x, book), next = repeated(at, r, c, x), word = wordless(at, r, c, x, book) || misnamed(at, r, c, x, book)
+    const refused = refuses(x) || nowhere(x, book), next = repeated(at, r, c, x), word = wordless(at, r, c, x, book) || misnamed(at, r, c, x, book) || require('./sheet-form.cjs').parted(at, r, c, x, book)
     if (refused) { out.push({ what: refused, sure: true, never: true, here: letter(c) + r, x, right: '' }); continue }
     if (word?.right) { out.push({ ...word, here: letter(c) + r, x }); continue }
     if (next) { out.push({ what: 'is the same as in the row above, so the running total stands still', sure: true, here: letter(c) + r, x, right: next }); continue }
@@ -639,7 +776,7 @@ function resolve(at, r, c, x) {
   const now = x.replace(WORD, (all, name, where) => {
     let cells = /above/i.test(where) ? above(at, r, c, !/^sum$/i.test(name)) || later(at, r, c, !/^sum$/i.test(name)) : left(at, r, c)
     // One cell to the left is the total of another column. The row of the totals adds up what stands above.
-    if (/left/i.test(where) && at.label(r) && !/[:,]/.test(cells) && /:/.test(above(at, r, c))) cells = above(at, r, c)
+    if (/left/i.test(where) && (at.label(r) || NET.test(at.name(r))) && !/[:,]/.test(cells) && /:/.test(above(at, r, c))) cells = above(at, r, c)
     if (!cells) lost = true
     return `${name.toUpperCase()}(${cells})`
   })
@@ -776,7 +913,7 @@ function trio(heads) {
 const noRest = (name, head) => NET.test(name) && !/differ|varian/i.test(head)
 // What a list of costs begins with. "Take-home pay", "Pension" and "Donations" may be income, and one total over both would be a wrong number.
 const SPENT = /^(?!.*(?<!\p{L})(?:received|sales?|refunds?|benefits?|allowances?|grants?|stamps)(?!\p{L}))\P{L}*(?:fixed|variable|needs|essentials|rent|mortgage|hous(?:e|ing)|food|grocer(?:y|ies)|utilit(?:y|ies)|electricity|power|water|gas|heating|internet|phone|bills?|transport(?:ation)?|car|fuel|insurance|health(?:care)?|medical|venue|catering|flights?|hotels?|accommodation|lodging|materials?|labou?r|equipment|supplies|miete|wohnen|wohnung|essen|lebensmittel|strom|nebenkosten|versicherung(?:en)?|flug|unterkunft|weeks?|days?|months?|quarter|q[1-4]|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)(?:\p{L}*(?:y|er|h|e|il|st))?)(?!\p{L})/iu
-function completed(headers, list, looks) {
+function completed(headers, list, looks, still) {
   if (Object.keys(looks).length || list.some((r) => r.some((v) => v !== '' && v !== null && v !== undefined && typeof v !== 'string'))) return null
   const name = (r) => String(list[r]?.[0] ?? '').trim(), bare = (r) => (list[r] || []).slice(1).every((v) => v === '' || v === null || v === undefined), one = (r) => bare(r) && !!name(r)
   const cols = headers.flatMap((h, c) => (c && money(h) ? [c] : []))
@@ -787,7 +924,8 @@ function completed(headers, list, looks) {
   // Names and then only empty rows, which are there for more of them. Names below an empty row are a part of their own, such as savings or a summary.
   const solid = (a, b) => { const part = names.slice(a, b), end = part.indexOf(''); return end < 0 || part.slice(end).every((n) => !n) }, earned = (n) => INCOME.test(n) || GAINS.test(n)
   let sums = null
-  if (!total && gains === 0 && costs > 1) {
+  if (still) sums = null
+  else if (!total && gains === 0 && costs > 1) {
     // One empty row between the parts stays between them.
     const end = names[costs - 1] ? costs : costs - 1, up = end + 2, low = last + 3
     if (end > 1 && names.slice(costs).filter(Boolean).length > 2 && solid(0, costs) && solid(costs, last) && !names.slice(1, end).some((n) => SPENT.test(n) || COSTS.test(n)) && !names.slice(costs).some(earned)) {
@@ -825,13 +963,34 @@ function settle(given, want = '', ask = '') {
     return { headers, list, looks: quoted ? {} : figures(list, headers, kept, (c) => paired.has(titled(s, i) + '|' + c)) }
   })
   let laid = lay(new Set())
+  for (const [i, o] of laid.entries()) { const more = o && require('./sheet-form.cjs').widened(o); if (more) { fixed.push(`${laid.length > 1 ? `${sheets[i].name || 'Sheet'}: ` : ''}the heading "${o.headers.at(-1)}" stands above its numbers now, and "${more.at(-2)}" above the names in front of them`); o.headers = more } }
   // "101" stays a text under "Room no.". Excel finds no text among numbers, so where a formula looks up or compares, the same "101" stays one everywhere.
   if (paired.size)
     for (let n = -1, kept; (kept = new Set(laid.flatMap((o) => (o ? o.list.flat() : [])).filter((v) => typeof v === 'string' && /\d/.test(v)).map((v) => v.trim()))).size > n; n = kept.size) laid = lay(kept)
-  // Formulas of other sheets would read other rows, so only a workbook without any is completed.
-  if (BUDGET.test(ask) && !UNTOTALLED.test(ask) && require('./wanted-kind.cjs').blank(ask) && !laid.some((o) => o?.list.flat().some((v) => /^=/.test(v)))) for (const [i, o] of laid.entries()) {
-    const full = o?.headers.length ? completed(o.headers, o.list, o.looks) : null
-    if (full) { o.list = full.rows; added.push(`${laid.length > 1 ? `${sheets[i].name || 'Sheet'}: ` : ''}${full.said}`) }
+  // "=" alone is a formula that was never written.
+  for (const o of laid) if (o) o.list = o.list.map((r) => r.map((v) => (typeof v === 'string' && /^\s*=\s*$/.test(v) ? '' : v)))
+  const wish = require('./wanted-kind.cjs')
+  if ((BUDGET.test(ask) || wish.wallet(ask)) && !UNTOTALLED.test(ask) && wish.blank(ask)) {
+    const form = require('./sheet-form.cjs'), where = (i) => (laid.length > 1 ? `${sheets[i].name || 'Sheet'}: ` : '')
+    const early = new Map(laid.map((o, i) => [titled(sheets[i], i), Object.assign(o ? numbered(o.headers.length ? [o.headers, ...o.list] : o.list) : new Map(), { sheet: String(sheets[i]?.name || `Sheet${i + 1}`).slice(0, 31) })]))
+    if (laid.length > 1) for (const [i, o] of laid.entries()) if (o?.headers.length) {
+      const at = Object.assign(open(early.get(titled(sheets[i], i))), { book: early }), now = []
+      o.list.forEach((line, k) => line.forEach((v, n) => { const x = typeof v === 'string' && v[0] === '=' && n > 0 && !at.label(k + 2) && !NET.test(at.name(k + 2)) ? elsewhere(at, k + 2, n + 1, v.slice(1), early) : ''; if (x) now.push([k, n, x, v]) }))
+      for (const [k, n, x, v] of now) { o.list[k][n] = '=' + x; fixed.push(`${sheets[i].name || 'Sheet'}!${letter(n + 1)}${k + 2} =${x} (it was ${v}, which adds up itself or other rows)`) }
+    }
+    for (const [i, o] of laid.entries()) {
+      const free = o && form.freed(o)
+      if (!free) continue
+      o.list = free.list
+      o.back = free.back
+      if (free.emptied.length) fixed.push(`${where(i)}${free.emptied.slice(0, 8).join(', ')}${free.emptied.length > 8 ? ' and others' : ''} are empty for the person to fill in (their formulas added up themselves or nothing)`)
+    }
+    // Formulas of other sheets would read other rows, so only a workbook without any gets new ones.
+    const still = laid.some((o) => o?.back?.length || o?.list.flat().some((v) => /^=/.test(v)))
+    for (const [i, o] of laid.entries()) {
+      const full = o?.headers.length ? completed(o.headers, o.list, o.looks, still) || form.balance(o.headers, o.list) : null
+      if (full) { o.list = full.rows; added.push(where(i) + full.said) }
+    }
   }
   const cells = (o) => (o.headers.length ? [o.headers, ...o.list] : o.list), odd = sheets[laid.findIndex((o, i) => o && (sheets[i].rows.some(isSheet) || cells(o).some((r) => r.some((v) => v && typeof v === 'object'))))]
   if (odd) return { sheets, fixed, lost, added, odd: `On the sheet "${odd.name || 'Sheet'}" a list or an object stands where one value belongs: write each row as a list with one value for each heading, such as "headers": ["Item", "Cost"], "rows": [["Rent", 900], ["Food", 300]], and give another table a sheet of its own.` }
@@ -847,12 +1006,16 @@ function settle(given, want = '', ask = '') {
     // "=40 + 0.20*100 = 60": the result stands behind the formula, and Excel would show TRUE.
     for (const [n, row] of rows) for (const [k, o] of row) { const x = SHOWN.exec(o.x || '')?.[1]; if (x) { fixed.push(`${letter(k)}${n} =${x} (it was =${o.x})`); all[n - 1][k - 1] = '=' + x; o.x = x } }
     for (const [n, row] of rows) for (const [k, o] of row) { const x = o.x && mended(o.x, book); if (o.x && x !== o.x) { fixed.push(`${letter(k)}${n} =${x} (it was =${o.x})`); all[n - 1][k - 1] = '=' + x; o.x = x } }
+    // "TOTAL_EXPENSES", "Fixed!Amount" and "Quantity*Price" name cells in words.
+    for (const [n, row] of rows) for (const [k, o] of row) { const x = o.x && !/(?:ABOVE|LEFT)\)/i.test(o.x) && !category(Object.assign(open(rows), { book }), n, k, o.x, book) ? wording(o.x, { rows, r: n, c: k, book }) : o.x; if (o.x && x !== o.x) { fixed.push(`${letter(k)}${n} =${x} (it was =${o.x})`); all[n - 1][k - 1] = '=' + x; o.x = x } }
     // =SUM(Plan!B2:B9) on the sheet Plan itself is the plain sum.
     for (const [n, row] of rows) for (const [k, o] of row) { const [, sheet, area] = /^SUM\(('(?:[^']|'')+'|[\p{L}\p{N}_.]+)!([^!(),]+)\)$/iu.exec(o.x || '') || []; if (sheet && sheet.replace(/^'|'$/g, '').replaceAll("''", "'").toLowerCase() === titled(s, nth) && RANGE.test(`SUM(${area})`)) { o.x = `SUM(${area})`; all[n - 1][k - 1] = '=' + o.x } }
     // A reference without its equals sign first, since a sum put right may read it.
     for (const { here, x, text } of check(rows)) if (text) { const [, l, n] = /^([A-Z]+)(\d+)$/.exec(here); all[n - 1][column(l) - 1] = '=' + x; rows.get(+n).set(column(l), { v: '', f: true, x }); fixed.push(`${here} =${x} (it was the text ${x})`) }
     for (const { r, c, x } of headers.length ? shifted(rows) : []) { fixed.push(`${letter(c)}${r} =${x} (it was =${rows.get(r).get(c).x}, one row too high)`); all[r - 1][c - 1] = '=' + x; rows.get(r).set(c, { v: '', f: true, x }) }
     for (const { here, x } of beside(rows)) { const [, l, n] = /^([A-Z]+)(\d+)$/.exec(here); fixed.push(`${here} =${x} (it was =${rows.get(+n).get(column(l)).x})`); all[n - 1][column(l) - 1] = '=' + x; rows.get(+n).set(column(l), { v: '', f: true, x }) }
+    // "Income | =SUM(B2:B13)" above its own rows, and "Net" below them.
+    for (const { r, c, x } of require('./sheet-form.cjs').headed(rows)) { const was = rows.get(r).get(c)?.x; fixed.push(`${letter(c)}${r} =${x}${was ? ` (it was =${was})` : ''}`); while (all[r - 1].length < c) all[r - 1].push(''); all[r - 1][c - 1] = '=' + x; rows.get(r).set(c, { v: '', f: true, x }) }
     // "Total income" in a table to fill in, with nothing in it: it gets its sum, under headings that say an amount.
     if (headers.length) {
       const at = Object.assign(open(rows), { strict: sourced(ask), book }), late = []
@@ -869,16 +1032,42 @@ function settle(given, want = '', ask = '') {
       for (const [c, o] of rows.get(at.top) || []) heads[c - 1] = o.v
       const three = late.length ? trio(Array.from(heads, (h) => h ?? '')) : null
       if (three) for (const r of new Set(late.map(([r]) => r))) if (!rows.get(r).has(three[2] + 1) && !noRest(at.name(r), heads[three[2]])) late.push([r, three[2] + 1, `${letter(three[0] + 1)}${r}-${letter(three[1] + 1)}${r}`])
-      for (const [r, c, x] of late) { while (all[r - 1].length < c) all[r - 1].push(''); all[r - 1][c - 1] = '=' + x; rows.get(r).set(c, { v: '', f: true, x }) }
-      if (late.length) added.push((sheets.length > 1 ? `${s.name || 'Sheet'}: ` : '') + late.map(([r, c, x]) => `${letter(c)}${r} =${x}`).join(', '))
+      const write = (r, c, x) => { while (all[r - 1].length < c) all[r - 1].push(''); all[r - 1][c - 1] = '=' + x; rows.get(r).set(c, { v: '', f: true, x }) }
+      for (const [r, c, x] of late) write(r, c, x)
+      // What stood in a total before stays, as long as it can be worked out: savings may be left out of the costs on purpose. The sum of another
+      // column gives way to what belongs there.
+      const news = new Map(late.map(([r, c, x]) => [`${r},${c}`, x])), place = sheets.length > 1 ? `${s.name || 'Sheet'}!` : ''
+      for (const [r, c, x] of laid[nth].back || []) {
+        const row = rows.get(r), now = news.get(`${r},${c}`), m = RANGE.exec(x)
+        news.delete(`${r},${c}`)
+        if (!row || now === x.replaceAll('$', '') || (!now && row.has(c))) continue
+        row.set(c, { v: '', f: true, x })
+        const bad = nameless(x) ? { never: true } : check(rows, '', book).find((o) => o.here === letter(c) + r), wrong = now ? bad?.sure || bad?.never || (m && column(m[1]) !== c) || (bad && NET.test(at.name(r))) : bad?.never || /only empty cells|holds no number/.test(bad?.what || '')
+        if (!wrong) { write(r, c, x); continue }
+        if (now) { write(r, c, now); fixed.push(`${place}${letter(c)}${r} =${now} (it was =${x})`) }
+        else if (/\((?:ABOVE|LEFT)\)/i.test(x)) write(r, c, x)
+        else { row.delete(c); fixed.push(`${place}${letter(c)}${r} is empty (=${x} added up itself or nothing)`) }
+      }
+      if (news.size) added.push((sheets.length > 1 ? `${s.name || 'Sheet'}: ` : '') + [...news].map(([k, x]) => `${letter(+k.split(',')[1])}${k.split(',')[0]} =${x}`).join(', '))
     }
-    for (const { here, x, right: now, sure } of check(rows, '', book)) {
-      const [, l, n] = /^([A-Z]+)(\d+)$/.exec(here), words = x.replace(WORD, '') !== x, place = (sheets.length > 1 ? `${s.name || 'Sheet'}!` : '') + here
-      if (words && !now) { lost.push(`${place} (=${x})`); continue }
+    for (const { r, c, x } of require('./sheet-form.cjs').margins(rows)) { fixed.push(`${letter(c)}${r} =${x} (it was =${rows.get(r).get(c).x}, the costs and not the profit)`); all[r - 1][c - 1] = '=' + x; rows.get(r).set(c, { v: '', f: true, x }) }
+    for (const { here, x, right: now, sure, what } of check(rows, '', book)) {
+      const [, l, n] = /^([A-Z]+)(\d+)$/.exec(here), words = x.replace(WORD, '') !== x || (!now && missed(x, book)) || (RANGE.test(x) && !now && /adds up (?:itself|only empty)/.test(what) && !typedIn(rows, column(l))), place = (sheets.length > 1 ? `${s.name || 'Sheet'}!` : '') + here
+      if (words && !now) {
+        const at = Object.assign(open(rows), { book }), other = elsewhere(at, +n, column(l), x, book)
+        if (!other) { if (x.replace(WORD, '') !== x) lost.push(`${place} (=${x})`); continue }
+        fixed.push(`${place} =${other} (it was =${x}, and no number stands there)`); all[n - 1][column(l) - 1] = '=' + other; rows.get(+n).set(column(l), { v: '', f: true, x: other }); continue
+      }
       if (!words && (!sure || !now || now === x)) continue
       all[n - 1][column(l) - 1] = '=' + now
       if (!words) fixed.push(`${place} =${now} (it was =${x})`)
     }
+    // =SUM(B2:B9) | =SUM(C2:C9) | =SUM(D2:D8) in one row of totals: the last one was counted wrongly.
+    { const at = open(rows); for (const [n, row] of rows) if (at.label(n)) {
+      const list = [...row].map(([k, o]) => [k, RANGE.exec(o.x || '')]).filter(([k, m]) => m && column(m[1]) === k && column(m[3]) === k).map(([k, m]) => ({ k, from: +m[2], to: +m[4] })), far = Math.max(...list.map((o) => o.to)), full = list.filter((o) => o.to === far)
+      if (full.length > 1) for (const o of list) if (o.from === full[0].from && far - o.to > 0 && far - o.to < 3 && full.every((p) => p.from === o.from) && at.number(at.cell(o.k, far))) { const x = `SUM(${letter(o.k)}${o.from}:${letter(o.k)}${far})`; fixed.push(`${sheets.length > 1 ? `${s.name || 'Sheet'}!` : ''}${letter(o.k)}${n} =${x} (it was =${row.get(o.k).x})`); all[n - 1][o.k - 1] = '=' + x; row.get(o.k).x = x }
+    } }
+    if (sheets.length > 1) { const at = Object.assign(open(rows), { book }); for (const [n, row] of rows) for (const [k, o] of row) { const x = o.f && o.x.includes('!') && summed(at, n, k, o.x, book); if (x && x !== o.x) { fixed.push(`${s.name || 'Sheet'}!${letter(k)}${n} =${x} (it was =${o.x})`); all[n - 1][k - 1] = '=' + x; o.x = x } } }
     // The row for the total is there, and some columns of amounts above it got none.
     if (want === 'all' && headers.length) {
       const at = open(rows), late = []
@@ -942,18 +1131,29 @@ function whole(rows, wide) {
   }
   return out
 }
+// The cells of a workbook that no program can work out, one by one: [{ nth, r, c, x, place, name }].
+// all: also a sum of empty cells in an ordinary row, which waits for nothing.
+function faults(sheets, idle) {
+  const all = sheets.map((s) => (Array.isArray(s?.rows) ? numbered(s.headers?.length ? [s.headers, ...s.rows] : s.rows) : new Map())), tab = (i) => String(sheets[i]?.name || `Sheet${i + 1}`).slice(0, 31), out = []
+  const book = new Map(all.map((rows, i) => [titled(sheets[i], i), Object.assign(rows, { sheet: tab(i) })]))
+  all.forEach((rows, nth) => {
+    const at = look(rows), never = new Set(check(rows, tab(nth), book).filter((o) => o.never || (idle && /only empty cells|adds up nothing/.test(o.what) && /^SUM\(/i.test(o.x) && !at.label(+o.here.replace(/\D+/, '')))).map((o) => o.here))
+    for (const [r, row] of rows) for (const [c, o] of row) if (o.x && (never.has(letter(c) + r) || nameless(o.x) || !closed(o.x))) out.push({ nth, r, c, x: o.x, place: `${sheets.length > 1 ? tab(nth) + '!' : ''}${letter(c)}${r}`, name: at.name(r) })
+  })
+  return out
+}
 // Formulas that cannot work, after everything that is certain was put right. Said to the model before a person is asked.
 // "again": it heard so once. A cell may stay empty for now, but what no program can work out is never written.
 function broken(given, want, ask, again) {
   const { sheets } = settle(given, want, ask), name = (i) => String(sheets[i]?.name || `Sheet${i + 1}`).slice(0, 31), out = []
   if (!Array.isArray(sheets)) return ''
-  const all = sheets.map((s) => (Array.isArray(s?.rows) ? numbered(s.headers?.length ? [s.headers, ...s.rows] : s.rows) : new Map())), book = new Map(all.map((rows, i) => [titled(sheets[i], i), rows]))
+  const all = sheets.map((s) => (Array.isArray(s?.rows) ? numbered(s.headers?.length ? [s.headers, ...s.rows] : s.rows) : new Map())), book = new Map(all.map((rows, i) => [titled(sheets[i], i), Object.assign(rows, { sheet: name(i) })]))
   // "Rent 900, food 350" in the request and no such number in the call: they were forgotten, and no cell waits for the person.
   const there = new Set(all.flatMap((rows) => [...rows.values()].flatMap((row) => [...row.values()].flatMap((o) => `${o.v} ${o.x}`.match(/(?<![A-Z$\d.])\d+(?:\.\d+)?/g) || []))).map(Number)), gone = require('./given.cjs').amounts(ask).filter((n) => !there.has(n)), strict = sourced(ask) || gone.length > 1 || gone.some((n) => n >= 100)
   all.forEach((rows, i) => {
-    for (const { here, x, what, never } of check(rows, name(i), book, strict)) if (never || (!again && /nothing stands|only empty cells|holds no number|only the first value|names no column|written as text/.test(what))) out.push([never, `${sheets.length > 1 ? name(i) + '!' : ''}${here} =${x} ${what}`])
+    for (const { here, x, what, never } of check(rows, name(i), book, strict)) if (never || (!again && /nothing stands|only empty cells|holds no number|only the first value|names no column|written as text|which rows are income/.test(what))) out.push([never, `${sheets.length > 1 ? name(i) + '!' : ''}${here} =${x} ${what}`])
   })
   const hard = out.filter(([never]) => never).length
   return out.length ? `These formulas cannot work: ${out.sort((a, b) => !!b[0] - !!a[0]).slice(0, 6).map((x) => x[1]).join('; ')}.${sheets.length > 1 ? ` A cell of another sheet needs the name of that sheet, such as '${name(0)}'!B2.` : ''}${out.some(([, x]) => / names the sheet "/.test(x)) ? ' The whole file is written anew, so all its sheets belong into one call.' : ''}${out.some(([, x]) => /names no column/.test(x)) ? ' SUMIF takes the column with the words, the word, and the column with the numbers.' : ''} Correct the formulas and send the whole call again. ${hard ? 'Only a number that the request or a source gives is typed, what follows from others stays a formula. A cell that the person fills in later gets "" and no formula.' : 'If a cell shall stay empty for now, send the same call once more.'}` : ''
 }
-module.exports = { check, settle, broken, sourced, lacking, products, letter, mistyped, typed, totalled }
+module.exports = { open, look, numbered, reads, column, nameless, faults, RANGE, get words() { return { sided, side, NET, INCOME, COSTS, TAKEN, AMOUNTS, UNIT } }, check, settle, broken, sourced, lacking, products, letter, mistyped, typed, totalled }

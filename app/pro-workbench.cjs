@@ -260,7 +260,9 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     }
   }
   if (action === 'build_spreadsheet' && payload.sheets) {
-    const sums = require('./sheet-sums.cjs').settle(payload.sheets, wish.totals, wish.ask)
+    const form = require('./sheet-form.cjs'), S = require('./sheet-sums.cjs'), first = S.settle(payload.sheets, wish.totals, wish.ask), passed = form.passes(payload.outputPath || '')
+    // Whatever way a call took to get here, a formula that no program can work out never stands in a file.
+    const sums = !first.odd && (passed || (!first.lost.length && S.faults(first.sheets).length)) ? form.rescue(payload.sheets, wish.totals, wish.ask) : first
     if (sums.odd) return { error: `Nothing was written. ${sums.odd}` }
     if (sums.lost.length) return { error: `There are no numbers to add up for ${sums.lost.slice(0, 6).join(', ')}, so nothing was written. ABOVE means the numbers over the cell in the same column, LEFT the numbers before it in the same row. Put the formula into the column or row that holds the numbers.` }
     const file = payload.outputPath || '', again = require('./sheet-again.cjs').merge(file, sums.sheets)
@@ -273,6 +275,7 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     if (done?.created && again.note) done.kept = again.note
     const left = done?.created && require('./given.cjs').hint(require('./defects.cjs').grids(done.created), wish.ask)
     if (left) done.missing = left
+    if (sums.gone?.length && done?.created) done.emptied = form.told(sums.gone)
     if (sums.added.length && done?.created) done.added = `These were missing and were filled in: ${sums.added.slice(0, 12).join('; ')}`
     return sums.fixed.length && done?.created ? { ...done, corrected: `These formulas were wrong and were put right: ${sums.fixed.slice(0, 12).join('; ')}${sums.fixed.length > 12 ? ` and ${sums.fixed.length - 12} more` : ''}` } : done
   }
