@@ -443,6 +443,13 @@ function start(page) {
   if (old.size > 20) old.delete(old.keys().next().value)
   return out
 }
+// "out.table.querySelector is not a function": the name was filled some lines before, with a list of elements, and a list can do other things.
+const ONE = /^(?:querySelector(?:All)?|getContext|addEventListener|appendChild|append|setAttribute|getAttribute|removeAttribute|insertAdjacentHTML|closest|focus|click|remove|matches|getBoundingClientRect|insertRow|replaceChildren)$/
+function ofMany(name, does, code) {
+  if (!ONE.test(does)) return ''
+  const own = name.split('.').at(-1).replace(/\$/g, '\\$'), m = new RegExp(String.raw`(?<![\w$])${own}\s*[:=](?!=)[^;\n]*?\b(querySelectorAll|getElementsBy(?:ClassName|TagName|Name))\s*\(`).exec(code)
+  return m ? `. "${name}" was set in line ${code.slice(0, m.index).split('\n').length} with ${m[1]}, which gives a list of elements, and a list has no ${does}. Set it with querySelector or getElementById to one element there` : ''
+}
 // The error in plain words, or '' where another browser could do better than the stand in.
 function said(e, html, files) {
   const all = [...e.stack.split('\n').filter((l) => /^\s+at /.test(l)).join('\n').matchAll(/(?:^|[\s(])([^\s()]+):(\d+):\d+\)?$/gm)], text = (m) => (m[1] === 'page.html' ? html : files[m[1]] || '').split('\n')[m[2] - 1]?.trim(), cut = (s) => (s.length > 140 ? s.slice(0, 140) + '...' : s)
@@ -456,7 +463,8 @@ function said(e, html, files) {
   // "fmt(n)" is right, and who calls it with nothing is not.
   const from = all.slice(all.indexOf(at) + 1).find((m) => text(m) && m[2] !== at[2])
   const hint = name && LIBRARY.test(name) ? `. The page never loads ${name === 'Chart' ? 'Chart.js' : name}: add its <script src> before this script` : ''
-  return `${e.name}: ${e.message.slice(0, 160)}, in line ${at[2]}${at[1] === 'page.html' ? '' : ' of ' + at[1]}: ${cut(line)}${from ? ` (called in line ${from[2]}: ${cut(text(from))})` : ''}${hint}`
+  const list = /^([\w$.]+)\.(\w+) is not a function$/.exec(e.message), found = list && ofMany(list[1], list[2], at[1] === 'page.html' ? html : files[at[1]] || '')
+  return `${e.name}: ${e.message.slice(0, 160)}, in line ${at[2]}${at[1] === 'page.html' ? '' : ' of ' + at[1]}: ${cut(line)}${from ? ` (called in line ${from[2]}: ${cut(text(from))})` : ''}${hint}${found || ''}`
 }
 const quoted = (l) => l.slice(0, 5).map((x) => `"${x}"`).join(', ')
 // What goes wrong when the page is opened, changed and pressed. Each fault is one that a real browser shows as well.
