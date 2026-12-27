@@ -1092,10 +1092,21 @@ window.addEventListener('DOMContentLoaded', () => {
     },
     true,
   )
+  // Escape says no to an open permission question, also when the card has not been clicked. Whoever is writing, or has a menu open, means something else with it.
+  const refuse = (e) => {
+    if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return false
+    const seen = (el) => el.getClientRects().length > 0, card = [...document.querySelectorAll('.mna1RW_root')].find((el) => el.getAttribute('aria-busy') !== 'true' && seen(el)), no = card?.querySelector('.mna1RW_reject')
+    const field = e.target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')
+    if (!no || no.disabled || card.contains(e.target) || (field && (field.value ?? field.textContent).trim()) || [...document.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"]')].some(seen)) return false
+    e.preventDefault()
+    e.stopPropagation()
+    no.click()
+    return true
+  }
   document.addEventListener(
     'keydown',
     (e) => {
-      if (!pop) return
+      if (!pop) return refuse(e)
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()

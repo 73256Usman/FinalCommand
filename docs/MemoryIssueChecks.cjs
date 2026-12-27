@@ -321,6 +321,20 @@ async function endlessCalls() {
 function search() {
   // 155: the lines of the page itself, with a list that only remembers what was drawn.
   const page = source('app/workspace-preload.cjs'), bar = source('app/bar.js'), cut = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)))
+  // 167: Escape refuses an open permission question, unless the person is writing or has a menu open.
+  {
+    let clicks = 0
+    const box = (o = {}) => ({ getClientRects: () => (o.hidden ? [] : [1]), getAttribute: () => (o.busy ? 'true' : 'false'), contains: (t) => t === o.inside, querySelector: () => ({ disabled: false, click: () => clicks++ }) })
+    const press = (cards, over = [], event = {}) => {
+      clicks = 0
+      const document = { querySelectorAll: (q) => (q.includes('mna1RW_root') ? cards : over) }, refuse = new Function('document', cut('  const refuse = ', "\n  document.addEventListener(\n    'keydown'") + '\nreturn refuse')(document)
+      refuse({ key: 'Escape', target: { closest: () => null }, preventDefault() {}, stopPropagation() {}, ...event })
+      return clicks
+    }
+    const typing = (text) => ({ target: { closest: () => ({ textContent: text }) } }), inside = { closest: () => null }
+    check(press([box()]) === 1 && press([box()], [], typing('')) === 1 && press([box({ hidden: true }), box()]) === 1, '167: Escape says no to an open permission question')
+    check(!press([]) && !press([box({ busy: true })]) && !press([box({ hidden: true })]) && !press([box()], [], typing('and then')) && !press([box()], [box()]) && !press([box()], [], { key: 'Enter' }) && !press([box()], [], { repeat: true }) && !press([box({ inside })], [], { target: inside }), '167: and does nothing in any other case')
+  }
   const run = async (typed, keys) => {
     const did = [], input = { value: '', trim: undefined, setAttribute() {}, removeAttribute() {}, focus() {}, append() {} }, on = {}
     const node = (tag) => ({ tag, attrs: {}, children: [], dataset: {}, classList: { add() {} }, setAttribute(k, v) { this.attrs[k] = v }, removeAttribute() {}, append(...x) { this.children.push(...x) }, insertAdjacentHTML() {}, scrollIntoView() {}, addEventListener(n, f) { on[n] = f }, remove() {}, replaceChildren(...x) { this.children = x }, querySelectorAll() { return this.children.filter((c) => c.attrs?.role === 'option') }, focus() {} })
