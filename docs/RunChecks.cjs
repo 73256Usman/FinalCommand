@@ -93,7 +93,7 @@ function run(name) {
     let out = ''
     child.stdout.on('data', (d) => (out += d))
     child.stderr.on('data', (d) => (out += d))
-    const timer = setTimeout(() => child.kill(), 120000)
+    const timer = setTimeout(() => child.kill(), 300000)
     child.on('close', (code) => {
       clearTimeout(timer)
       resolve({ name, code, out, ms: Date.now() - started })

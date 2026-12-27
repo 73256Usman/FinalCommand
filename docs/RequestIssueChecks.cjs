@@ -1418,9 +1418,25 @@ async function lastTries() {
   check(!said(['', 'Income', 'Salary', '$5,400.00'], ['2026-07-25', 'Expense', 'Car Insurance', '$165.00'], ['2026-07-01', 'Income', 'Gift', '$10']), '165: right rows and rows that are not in the file say nothing')
 }
 
+// The parts do not need each other, and one after the other they take minutes. So this file starts itself once for each share of them.
+const SHARES = 4, mine = Number(/^--share=(\d)$/.exec(process.argv[2] || '')?.[1] ?? NaN)
+async function shares() {
+  const flags = process.execArgv, ends = await Promise.all(Array.from({ length: SHARES }, (_, i) => new Promise((done) => {
+    const child = require('node:child_process').spawn(process.execPath, [...flags, __filename, '--share=' + i], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    for (const s of [child.stdout, child.stderr]) s.on('data', (d) => (out += d))
+    child.on('close', (code) => done({ code, out }))
+  })))
+  const passed = ends.map((e) => Number(/(\d+) checks passed\./.exec(e.out)?.[1] || 0))
+  for (const e of ends) if (e.code !== 0) console.error(e.out.trim())
+  if (ends.some((e, i) => e.code !== 0 || !passed[i])) return (process.exitCode = 1)
+  console.log(`${passed.reduce((a, b) => a + b, 0)} checks passed.`)
+}
 async function main() {
+  if (Number.isNaN(mine)) return shares()
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  const all = [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong]
+  for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }
