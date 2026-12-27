@@ -72,6 +72,8 @@ function doubt({ ask, facts, folder, places, since, failed }) {
   const real = Object.entries(places || {}).filter(([k, v]) => k !== 'drives' && k !== 'Home' && made.some((x) => inside(x.file, v))).map(([k, v]) => `${v} is the person's real ${k} folder.`).join(' ')
   // One download or one new file in the right place needs no second look.
   if (!MANY.test(ask) && !PACK.test(ask)) return
+  // "Clean this bank export into a budget": the word is about the content, and the one file that was wanted is there.
+  if (!PACK.test(ask) && made.length === 1 && made[0].what === 'created' && require('./wanted-kind.cjs').wanted(ask).length === 1 && !/\b(?:every|all|each|both|files|folders?|documents|photos|pictures|images|sheets|exports)\b/i.test(ask)) return
   return {
     sure: false,
     text: told + (real ? real + '\n' : '') +

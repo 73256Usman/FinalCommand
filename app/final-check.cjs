@@ -117,6 +117,8 @@ function work(messages, folder) {
     } else if (name === 'doc_analytics') {
       const made = /"created":\s*"((?:[^"\\]|\\.)*)"/.exec(said)
       if (made) changed.set(path.resolve(folder, parse(`"${made[1]}"`)), [])
+      // A Word or PDF file that was turned out of another one is a made file as well.
+      for (const f of [parse(said).converted].flat().filter((x) => typeof x === 'string').slice(0, 20)) changed.set(path.resolve(folder, f), [])
     } else if (fixes.has(name)) {
       tried = true
       acted ||= name === 'run_python' || !LOOKS.test(String(parse(call.function.arguments).command ?? ''))
@@ -163,6 +165,7 @@ function unproven(now, known) {
 }
 // For the person: a renamed word that is still in a changed file. A fact, not a judgement.
 function notice(messages, folder, said = '', turn = null) {
+  messages = standing(messages, turn)
   const done = folder && work(messages, folder)
   if (!done) return ''
   const blind = actions.unread(said, messages), never = actions.unseen(said, messages, folder), cited = require('./cited.cjs').check(String(said || ''), 'answer.md', folder)
@@ -231,10 +234,44 @@ function written(file, since) {
   }
 }
 // The model did not ask for a correction itself, so tell it where the change came from.
+// The files of this turn in which the app finds nothing wrong, as they are before a correction runs.
+function sound(turn, folder, more = []) {
+  const wrong = require('./defects.cjs'), all = new Map([...more.map((f) => [f, { asked: '' }]), ...(turn?.redone || []), ...(turn?.made || [])]), out = []
+  for (const [file, given] of [...all].slice(-6)) {
+    try {
+      if (path.relative(folder, file).startsWith('..') || !written(file, turn.at) || fs.statSync(file).size > 8e6) continue
+      if (!wrong.defects(file, given).length && !(/\.html?$/i.test(file) && ofPage(file, turn).length)) out.push({ file, given, name: path.relative(folder, file).replaceAll('\\', '/'), data: fs.readFileSync(file) })
+    } catch {}
+  }
+  return out
+}
+// A second look must not make a good file worse. When the correction left faults in a file that had none, the file from before it comes back.
+function guard(messages, turn) {
+  const kept = turn?.sound
+  if (!kept?.files.length || !messages.some((m) => m.role === 'tool' && m.tool_call_id === kept.id)) return
+  turn.sound = null
+  const back = []
+  for (const { file, given, name, data } of kept.files) {
+    try {
+      const there = fs.existsSync(file), now = there && fs.readFileSync(file)
+      if (now && now.equals(data)) continue
+      const bad = there ? [...require('./defects.cjs').defects(file, given), ...(/\.html?$/i.test(file) ? ofPage(file, turn) : [])] : ['was gone']
+      if (!bad.length) continue
+      fs.writeFileSync(file, data)
+      back.push(`${name}: after it the file ${bad.slice(0, 3).join('; it ')}`)
+    } catch {}
+  }
+  if (back.length) (turn.putBack ??= new Map()).set(kept.id, `This step was a second look at finished work, and it made a file worse, so the app has put the version from before it back. ${back.join('. ')}. The file is now exactly as it was when you gave your answer above. Change nothing more. Give that answer again as it was.`)
+}
+// The steps that count: one that was taken back has done nothing.
+const standing = (messages, turn) => (turn?.putBack?.size ? messages.filter((m) => !(m.role === 'tool' && turn.putBack.has(m.tool_call_id))) : messages)
 function explain(messages, turn) {
+  guard(messages, turn)
   const ids = turn?.corrections
   if (!ids?.size) return messages
   return messages.map((m) => {
+    if (m.role === 'assistant' && m.tool_calls?.some((c) => turn.putBack?.has(c.id))) return m
+    if (m.role === 'tool' && turn.putBack?.has(m.tool_call_id)) return { ...m, content: turn.putBack.get(m.tool_call_id) }
     // Its earlier "Done" is no longer true. Left in place, the model tends to undo the correction to match it.
     if (m.role === 'assistant' && m.tool_calls?.some((c) => ids.has(c.id)))
       return { ...m, content: '' } // Any sentence here turns up again in the final answer.
@@ -274,6 +311,7 @@ function pages(files, folder, turn) {
 const peek = (messages, folder, turn) => question(messages, folder, turn && { ...turn })
 // The question for the model, or an empty string when there is nothing to check.
 function question(messages, folder, turn, said = '') {
+  messages = standing(messages, turn)
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion) return ''
   const done = work(messages, folder)
   if (!done) return ''
@@ -351,6 +389,13 @@ function question(messages, folder, turn, said = '') {
     // A script may have printed the right result without saving it.
     const known = named.some((f) => fs.existsSync(path.resolve(folder, f))) ? named.slice(0, FILES) : onlyTried(done, messages, folder) ? opened(messages, folder).slice(0, 8) : []
     if (!CHANGE.test(ask.replace(LIMITS, '')) || ADVICE.test(ask) || !known.length) return ''
+    // What a script has made or changed is something. Told that nothing was saved, the model made a good file a second time, and worse.
+    const wrote = facts.map((f) => /^(?:created|changed) (.+?\.\w{2,5})(?![\w.])/.exec(f)?.[1]).filter(Boolean), same = (a, b) => path.resolve(folder, a).toLowerCase() === path.resolve(folder, b).toLowerCase()
+    if (wrote.length) {
+      const rest = known.filter((f) => !wrote.some((w) => same(w, f)))
+      if (rest.length < known.length || kind.wanted(ask).length || !wrote.some((w) => rest.some((f) => path.extname(f).toLowerCase() === path.extname(w).toLowerCase()))) return ''
+      return `The file that the request names is as it was before: ${rest.slice(0, 4).join(', ')}. The work of this turn is in ${[...new Set(wrote)].slice(0, 6).join(', ')}. If the request wants ${rest[0]} itself changed, do that now with one tool call. If a new file beside it is what the request wants, reply only: OK`
+    }
     // The check starts fresh, so it needs the files and the change that was only shown in chat.
     let space = SIZE
     const files = known.flatMap((f) => {
@@ -845,7 +890,10 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   // Only a correction counts. Another look at the file changes nothing.
   const makes = calls?.[0]?.function?.name === 'doc_analytics' && /^(?:build_|convert_)/.test(parse(calls[0].function.arguments).action || '')
   if (calls && !makes && !fixes.has(calls[0]?.function?.name) && !(ask.startsWith(SURE + MERGE) && calls[0]?.function?.name === 'git_ops')) return { usage: reply.usage }
-  if (calls?.length) (turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
+  if (calls?.length) {
+    ;(turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
+    turn.sound = { id: calls[0].id, files: sound(turn, folder, [...done.changed.keys()]) }
+  }
   return reply
 }
 module.exports = { early, falseNo, ORDER, uses0, HOLD, story, resume, question, peek, still, notice, explain, undoes, run }

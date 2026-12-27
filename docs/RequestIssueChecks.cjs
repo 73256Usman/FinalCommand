@@ -525,9 +525,72 @@ async function creditSide() {
   for (const [q, a] of [[ask, 'Total closing costs $43,500. Net cash to close $43,500.'], ['Add a $200 credit to my income sheet', 'Total income 1,000. Net 1,200.'], ['Make the total cost 20% lower', 'Total 100. Net 120.'], [ask, 'The file is saved.']]) check(!wrong(q, a), '171: nothing is wrong with: ' + a, wrong(q, a))
 }
 
+// 144 and 171: the file was made and right, and the app said that nothing had been saved. So the model made it again, and worse.
+async function madeOnce() {
+  const dir = path.join(temp, 'once'); fs.mkdirSync(dir)
+  const at = (f) => path.join(dir, f), book = (f, rows) => spawnSync(python, ['-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();s=w.active\nfor r in json.loads(sys.argv[2]): s.append(r)\nw.save(sys.argv[1])', at(f), JSON.stringify(rows)])
+  fs.writeFileSync(at('bank.csv'), 'Date,Text,Amount\n2026-03-01,Pay,3200\n2026-03-02,Rent,-1450\n'); fs.utimesSync(at('bank.csv'), new Date('2026-01-01'), new Date('2026-01-01')); fs.writeFileSync(at('notes.txt'), 'Name: Jordan\n'); fs.writeFileSync(at('sorted.csv'), 'Date,Text,Amount\n')
+  book('budget.xlsx', [['Text', 'Amount'], ['Pay', 3200], ['Rent', -1450], ['Net', '=SUM(B2:B3)']])
+  const script = (...changes) => step('run_python', { code: 'print(1)' }, JSON.stringify({ exitCode: 0, stdout: 'done', stderr: '', fileChanges: changes }))
+  const asks = (request, steps, said = 'Done.') => final.question([user(request), ...steps], dir, turn({ defectsAsked: true, changeAsked: true }), said)
+  const one = asks('clean bank.csv into a real monthly budget spreadsheet with totals', script('created budget.xlsx (sheet "Sheet", 4 rows: Text | Amount / Pay | 3200 / Rent | -1450 / Net | =SUM(B2:B3))'))
+  check(!/No file was changed|nothing was saved/.test(one), '144: a file that a script has made is not called missing', one)
+  const two = asks('Turn notes.txt into a Word file', step('doc_analytics', { action: 'convert_doc', file: 'notes.txt', outputPath: 'notes.docx' }, JSON.stringify({ converted: at('notes.docx'), bytes: 9 })))
+  check(!/No file was changed|nothing was saved/.test(two), '171: neither is one that was turned out of another file', two)
+  const three = asks('sort bank.csv by date and fix the headings', script('created sorted.csv (3 rows: Date | Text | Amount)'))
+  check(/^The file that the request names is as it was before: bank\.csv\. The work of this turn is in sorted\.csv/.test(three), '144: a copy beside the file that was to be changed is told as what it is', three)
+  check(/^No file was changed in this turn/.test(asks('sort bank.csv by date and fix the headings', step('read', { file_path: 'bank.csv' }, 'Date,Text,Amount'))), '144: and where nothing was made, that is still said')
+  // One wanted file is there: no second look because of the word "clean".
+  const { doubt } = app('action-check.cjs'), row = 'created budget.xlsx (sheet "Sheet", 4 rows: Text | Amount)', look = (ask, facts) => doubt({ ask, facts, folder: dir, places: {}, since: 0 })
+  check(!look('clean this bank export into a real monthly budget spreadsheet', [row]), '144: one wanted file that is there needs no second look')
+  for (const [ask, facts] of [['convert all csv files to excel', [row]], ['clean up my downloads folder', ['moved a.txt to b/a.txt']], ['clean this into a spreadsheet and zip it', [row]]]) check(look(ask, facts), '144: but this one does: ' + ask)
+
+  // The guard: what a second look makes worse is taken back.
+  const good = fs.readFileSync(at('budget.xlsx')), request = 'make me a budget spreadsheet with live totals', given = { asked: request, part: request, about: '', twin: '', fresh: true, folder: dir }
+  const round = async (spoil, file = 'budget.xlsx') => {
+    const t = turn({ at: Date.now() - 60000, made: new Map([[at(file), given]]) }), first = [user(request), ...script('created ' + file)], call = { id: 'g' + ++ids, type: 'function', function: { name: 'run_python', arguments: '{"code":"x"}' } }
+    const reply = { choices: [{ message: { tool_calls: [call] } }] }, body = { messages: [{ role: 'system', content: 's' }, ...first], tools: all }
+    fs.writeFileSync(at('more.csv'), 'a,b\n1,\n')
+    const r = await final.run({ json: async () => reply }, { ...body, messages: [{ role: 'system', content: 's' }, user('clean and sort all my files into a budget spreadsheet'), ...script('created ' + file, 'created more.csv')] }, { messages: body.messages }, { folder: dir, turn: t, room: 9000, said: 'The net is 1,750.' })
+    if (r !== reply) return { r }
+    spoil()
+    const after = [...body.messages, { role: 'assistant', content: 'The net is 1,750.', tool_calls: [call] }, { role: 'tool', tool_call_id: call.id, content: '{"exitCode":0,"stdout":"","stderr":"","fileChanges":["changed budget.xlsx (gone since your own draft: 1 of its 1 formulas)"]}' }]
+    const seen = final.explain(after, t)
+    return { seen, again: final.explain(after, t), t, after }
+  }
+  const worse = await round(() => book('budget.xlsx', [['Text', 'Amount'], ['Pay', '$3,200.00'], ['Rent', '$-1,450.00'], ['Net', '$1,750.00']])), last = worse.seen?.at(-1).content || ''
+  check(fs.readFileSync(at('budget.xlsx')).equals(good), '144: a file that a second look has made worse comes back', worse.r)
+  check(/put the version from before it back\. budget\.xlsx: after it the file /.test(last) && !/gone since/.test(last) && worse.seen.at(-2).content === 'The net is 1,750.', '144: the model hears it and still sees its answer', worse.seen?.slice(-2))
+  check(worse.again?.at(-1).content === last, '144: also in the steps after that')
+  check(!/gone since/.test(final.question(worse.after, dir, worse.t, 'The net is 1,750.')), '144: and the step that was taken back counts for nothing')
+  const gone = await round(() => fs.rmSync(at('budget.xlsx')))
+  check(fs.existsSync(at('budget.xlsx')) && /was gone/.test(gone.seen?.at(-1).content || ''), '144: so does one that a second look has deleted', gone.r)
+  const better = await round(() => book('budget.xlsx', [['Text', 'Amount'], ['Pay', 3200], ['Food', -50], ['Rent', -1450], ['Net', '=SUM(B2:B4)']]))
+  check(!fs.readFileSync(at('budget.xlsx')).equals(good) && /Keep it\./.test(better.seen?.at(-1).content || ''), '144: a good correction stays', better.r || better.seen?.at(-1))
+}
+
+// 165: the look before a correction shows "A3: Total Expenses | B3: ='Q3 Budget'!C2", and the edit refused a line in just that form.
+async function byPlace() {
+  const file = path.join(dir, 'places.xlsx'), { grids } = app('defects.cjs')
+  const make = () => spawnSync(python, ['-c', 'import openpyxl,sys\nw=openpyxl.Workbook();s=w.active;s.title="Q3 Budget"\nfor r in (["Name","Kind","Amount"],["Pay","Income",5400],["Rent","Expenses",1950],["Food","Expenses",420]): s.append(r)\nt=w.create_sheet("Summary")\nfor r in (["Metric","Value"],["Total Income","=\'Q3 Budget\'!B2"],["Total Expenses","=\'Q3 Budget\'!C2"],["Net","=B2-B3"]): t.append(r)\nw.save(sys.argv[1])', file])
+  const change = (old, now) => JSON.parse(spawnSync(python, ['-X', 'utf8', '-I', '-B', path.join(__dirname, '../app/office_edit.py')], { input: JSON.stringify({ path: file, cache: '', old, new: now, all: false }), encoding: 'utf8' }).stdout || '{"error":"no output"}')
+  const cell = (r, c) => { const o = grids(file).at(-1).rows.get(r)?.get(c); return o?.x || o?.v }
+  make()
+  const one = change("A3: Total Expenses | B3: ='Q3 Budget'!C2", "A3: Total Expenses | B3: =SUM('Q3 Budget'!C3:C4)")
+  check(!one.error && cell(3, 2) === "SUM('Q3 Budget'!C3:C4)" && cell(4, 2) === 'B2-B3', '165: a row with the places of its cells is understood', [one, cell(3, 2)])
+  make()
+  const two = change("A2: Total Income | B2: ='Q3 Budget'!B2\nA3: Total Expenses | B3: ='Q3 Budget'!C2\nA4: Net | B4: =B2-B3", "A2: Total Income | B2: ='Q3 Budget'!C2\nA3: Total Expenses | B3: =SUM('Q3 Budget'!C3:C4)\nA4: Net | B4: =B2-B3")
+  check(!two.error && cell(2, 2) === "'Q3 Budget'!C2" && cell(3, 2) === "SUM('Q3 Budget'!C3:C4)", '165: several of them too', [two, cell(2, 2), cell(3, 2)])
+  make()
+  const three = change("B2 (='Q3 Budget'!B2)", "B2 (='Q3 Budget'!C2)")
+  check(!three.error && cell(2, 2) === "'Q3 Budget'!C2", '165: and the way a fault is shown', three)
+  make()
+  check(change("A3: Total Expenses | B3: =SUM(D1:D9)", 'A3: Total Expenses | B3: 5').error && cell(3, 2) === "'Q3 Budget'!C2", '165: a row that does not stand there is still refused')
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }
