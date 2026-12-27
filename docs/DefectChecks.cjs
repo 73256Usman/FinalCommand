@@ -32,6 +32,28 @@ async function main() {
   put('out/n.json', JSON.stringify([{ a: 1, b: 0 }, { a: 2, b: false }, { a: 3, b: 0 }])); assert.deepEqual(D.defects(at('out/n.json')), [])
   pass('wrong kinds of file, empty cells, lost formulas and broken JSON are seen, good files are left alone')
 
+  // 137: a page whose script no browser can read, or that asks for elements it does not have. Nobody hears of it before a person opens the page.
+  const page = (script, body = '<h1 id="title">Runway</h1><input id="cash" type="range"><b id="left"></b>', kind = '') => { put('out/page.html', '<!DOCTYPE html>\n<html><head><style>p{color:red}</style></head>\n<body>' + body + '\n<script' + kind + '>\n' + script + '\n</script>\n</body></html>'); return D.defects(at('out/page.html')).join('; ') }
+  const helper = 'const el = (id) => document.getElementById(id);\n'
+  assert.match(page(helper + 'function draw() {\n  chart = new Chart(box, {\n    data: { a: [1] },\n    options: { scales: { y: { beginAtZero: true } } });\n}\ndraw()'), /has a script that no browser can read.*Unexpected token '\)' in line 9 .*the "\)" there comes while the "\{" of line 7 is still open \(chart = new Chart\(box, \{\), so a "\}" is missing before it/)
+  assert.match(page('function draw() {\n  if (a) {\n    go()\n}\nlet a = 1'), /Unexpected end of input.*of line 5 is never closed \(function draw\(\) \{\)/)
+  assert.match(page(helper + 'el("cash").oninput = () => { el("left").textContent = 5; el("months").textContent = 3 }'), /asks for "months", and no element of the page has this id/)
+  assert.match(page('const out = document.querySelector("#result")\nout.innerHTML = "x"'), /asks for "result"/)
+  assert.match(page('function calc() {}', '<button onclick="calculate(1)">Go</button>'), /calls calculate\(\), and no script of the page has such a function/)
+  put('out/page.html', '<html><body><p>x</p><script>\nlet a = 1;\nfunction b() {'); assert.match(D.defects(at('out/page.html')).join(), /<script> in line 1 that is never closed/)
+  for (const [what, ...given] of [
+    ['a page that works', helper + 'el("cash").oninput = (e) => { el("left").textContent = "$" + e.target.value }'],
+    ['quotes, slashes and brackets inside texts and patterns', 'const s = "a ) b", r = /[/)}"]+/g, t = `x \${s.replace(r, (m) => `{\${m}`)} }`; // ) fine\nconst n = 6 / 2 / 1, u = "https://example.com/a"; /* } */'],
+    ['a name that is only looked for', helper + 'if (el("extra")) el("extra").hidden = true; el("other")?.remove(); const m = document.getElementById("menu"); if (m) m.remove()', '<p id="x"></p>'.replace('x', 'extra')],
+    ['elements that the script makes itself', helper + 'document.body.innerHTML += ' + "'<i id=\"late\"></i>'" + '; el("late").textContent = 1; const d = document.createElement("p"); d.id = "made"; document.body.append(d); el("made").textContent = 2'],
+    ['names that are put together', helper + 'for (const k of ["a", "b"]) { document.body.innerHTML += `<i id="box-\${k}"></i>`; el("box-" + k).textContent = k }; el("box-a").textContent = 1'],
+    ['a module', 'import { a } from "./a.js"\nimport b, {\n  c\n} from "https://example.com/b.js"\nexport const d = await a(b, c)\nexport default function go() { return import("./x.js") }', undefined, ' type="module"'],
+    ['data in a script', '{"@context": "https://schema.org", "name": "x"}', undefined, ' type="application/ld+json"'],
+    ['a template that a program fills in', 'const rows = {{ rows }}'],
+    ['a function in a file of its own', '', '<script src="app.js"></script><button onclick="start()">Go</button>'],
+  ]) assert.equal(page(...given), '', what + ': ' + page(...given))
+  pass('a page with a broken script, a missing element or a missing function is seen, and pages that work are left alone')
+
   put('ledger.csv', 'id,amount\n' + Array.from({ length: 90 }, (_, i) => `${i},${i * 3}`).join('\n'))
   const about = 'Add up ledger.csv and write out/sum.json', saw = step('read', { file_path: 'ledger.csv' }, 'id,amount'), ran = step('run_python', { code: 'import pandas as p;print(p.read_csv("ledger.csv").amount.sum())' }, { exitCode: 0, stdout: '1' })
   assert.equal(D.byEye(saw, about, at('out/sum.json'), home).length, 1); assert.equal(D.byEye(ran, about, at('out/sum.json'), home).length, 0)

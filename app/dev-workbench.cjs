@@ -549,7 +549,7 @@ async function desktopIde(args = {}, cwd) {
     if (plat.isWin) launchDetached('explorer.exe', [folder], base)
     else if (plat.isMac) launchDetached('open', [folder], base)
     else launchDetached('xdg-open', [folder], base)
-    return { opened: folder, ...(folder !== target && { note: `Only the folder was opened, in Explorer. ${path.basename(target)} itself is not open.${/\.(?:html?|svg|pdf|png|jpe?g|gif|webp)$/i.test(target) || require('./doc-page.cjs').shows(target) ? ' To show it to the person, use web_browser with action "open" and this file.' : ''}` }) }
+    return { opened: folder, ...(folder !== target && { note: `Only the folder was opened, in Explorer. ${path.basename(target)} itself is not open.${/\.(?:html?|svg|pdf|png|jpe?g|gif|webp)$/i.test(target) || require('./doc-page.cjs').shows(target) ? ' To show it to the person, use web_browser with action "open" and this file.' : ''}` }), ...(folder === target && { note: 'This is only the folder in Explorer, and no file or page is open. To show a page or a document to the person, use web_browser with action "open" and that file.' }) }
   }
   return { error: 'Unknown desktop_ide action. Use: detect_ides, open_vscode, open_cursor, open_terminal, or open_folder.' }
 }

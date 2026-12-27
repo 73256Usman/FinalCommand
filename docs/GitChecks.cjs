@@ -173,6 +173,7 @@ async function brought() {
     process.env.FC_NO_WINDOWS = '1'
     const quiet = await desktopIde({ action: 'open_folder' }, root), handed = require('../app/provider.cjs').environment(path.join(root, 'engine home'), 'x').FC_NO_WINDOWS
     delete process.env.FC_NO_WINDOWS
+    ok(/no file or page is open/.test(quiet.note) && /web_browser/.test(quiet.note), 'Opening a folder says that no page is open, and what shows one: ' + quiet.note)
     ok(handed === '1' && !require('../app/provider.cjs').environment(path.join(root, 'engine home'), 'x').FC_NO_WINDOWS, 'The chat engine, which opens the folder, is told so in a test run and never otherwise: ' + handed)
     ok(quiet.opened === root && started.length === before, 'In a test run no window opens: ' + JSON.stringify(quiet))
     // "Open the folder" shows a folder. A file that is named is not started: the folder that holds it is shown.
