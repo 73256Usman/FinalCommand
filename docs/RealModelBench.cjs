@@ -209,6 +209,8 @@ function compare(a, b) {
 
 async function main() {
   process.env.FINALCOMMAND_LOGS = path.join(RESULTS, 'logs')
+  // A job may ask to open a folder or a page. Somebody may work at this computer, so no window opens.
+  process.env.FC_NO_WINDOWS = '1'
   const args = process.argv.slice(2)
   const take = (name, fallback) => {
     const i = args.indexOf(name)

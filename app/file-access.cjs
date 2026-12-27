@@ -183,6 +183,9 @@ function asking(exec) {
 }
 function gate(ctx, exec, base) {
   if (!process.env.FINALCOMMAND_KEY || base.kind !== 'allow' || !exec.agent) return base
+  // In a test run nothing may open a window on the screen of the person who works at this computer.
+  if (process.env.FC_NO_WINDOWS && commands.has(exec.name) && /(?:^|[;&|\n{(])\s*(?:cmd(?:\.exe)?\s+\/c\s+)?(?:Start-Process|saps|start|Invoke-Item|ii|explorer(?:\.exe)?)\s/i.test(String(exec.arguments?.command ?? '')))
+    return { kind: 'deny', reason: 'No window can be opened in this session. Everything else works.' }
   // Small models try to make a folder by writing an empty file. The real files then land on it and are lost.
   if (exec.name === 'write' && !String(exec.arguments?.content ?? '') && /(?:^|[\\/])[^.\\/][^.\\/]*[\\/]?$/.test(String(exec.arguments?.file_path ?? '')))
     return { kind: 'deny', reason: 'write makes files, not folders. Nothing was created. A folder is made by itself when a file is written into it. To make an empty folder or sort files, use pwsh: New-Item -ItemType Directory -Force "PATH".' }

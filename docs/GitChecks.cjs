@@ -168,6 +168,13 @@ async function brought() {
       const wt = started.pop()
       ok(wt[2].cwd === odd && !wt[1].some((x) => x.includes(name)), 'Windows Terminal gets the folder as its place too: ' + JSON.stringify(wt[1]))
     }
+    // A test run with a real model answers the same way and opens no window.
+    const before = started.length
+    process.env.FC_NO_WINDOWS = '1'
+    const quiet = await desktopIde({ action: 'open_folder' }, root), handed = require('../app/provider.cjs').environment(path.join(root, 'engine home'), 'x').FC_NO_WINDOWS
+    delete process.env.FC_NO_WINDOWS
+    ok(handed === '1' && !require('../app/provider.cjs').environment(path.join(root, 'engine home'), 'x').FC_NO_WINDOWS, 'The chat engine, which opens the folder, is told so in a test run and never otherwise: ' + handed)
+    ok(quiet.opened === root && started.length === before, 'In a test run no window opens: ' + JSON.stringify(quiet))
     // "Open the folder" shows a folder. A file that is named is not started: the folder that holds it is shown.
     fs.writeFileSync(path.join(root, 'start.cmd'), '')
     for (const [named, shown] of [['start.cmd', root], ['wt', path.join(root, 'wt')], ['wt/Microsoft/none.exe', path.join(root, 'wt', 'Microsoft')], ['', root]]) {

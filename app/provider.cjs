@@ -18,7 +18,7 @@ function environment(home, token) {
   const env = {}
   for (const [k, v] of Object.entries(process.env))
     if (
-      /^(SystemRoot|ComSpec|Path|PATHEXT|WinDir|ProgramFiles.*|ProgramData|CommonProgramFiles.*|SystemDrive|PROCESSOR_.*|NUMBER_OF_PROCESSORS|USERNAME|COMPUTERNAME|OS|LANG|PSModulePath)$/i.test(
+      /^(SystemRoot|ComSpec|Path|PATHEXT|WinDir|ProgramFiles.*|ProgramData|CommonProgramFiles.*|SystemDrive|PROCESSOR_.*|NUMBER_OF_PROCESSORS|USERNAME|COMPUTERNAME|OS|LANG|PSModulePath|FC_NO_WINDOWS)$/i.test(
         k,
       )
     )

@@ -480,6 +480,8 @@ function detectDesktopIdes() {
 }
 
 function launchDetached(exe, args, cwd, given = process.env) {
+  // A test run answers as always and opens no window on the screen of the person who works at this computer.
+  if (process.env.FC_NO_WINDOWS) return
   let bin = exe
   let argv = args
   if (plat.isWin && /\.(?:cmd|bat)$/i.test(exe)) {
