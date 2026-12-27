@@ -1,0 +1,110 @@
+'use strict'
+// Issues 160, 162, 173, 174, 177 and 183: which questions are looked up on the web, what happens when the first try brings nothing,
+// which are answered without a look, and which name is called unknown. Without a model and without the web.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
+const app = (f) => require('../app/' + f)
+const look = app('look-up.cjs'), truth = app('truth.cjs'), calc = app('worked-out.cjs')
+let passed = 0
+const failed = []
+const check = (ok, what, got) => { if (ok) return passed++; failed.push(what); console.log('NOT OK ' + what + (got === undefined ? '' : '\n   ' + (typeof got === 'string' ? got : JSON.stringify(got)).slice(0, 700))) }
+const user = (content) => ({ role: 'user', content }), said = (content) => ({ role: 'assistant', content })
+let n = 0
+const step = (name, args, content) => { const id = 'c' + ++n; return [{ role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: id, content }] }
+const words = (m) => m.map((x) => (typeof x.content === 'string' ? x.content : '')).join('\n')
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'look-up-'))
+fs.writeFileSync(path.join(dir, 'team.txt'), 'Kofi Maher runs the night shift.\n')
+// "kind" is what the sorting says, also for an earlier question. "sure" is how sure the model is of its own answer.
+async function go(ask, { kind = 'K', sure = -0.05, before = [], after = [], turn = {}, tools = ['read', 'research_web', 'web_fetch'], pieces = 1, mode = 'work', level = 2, thought = 'So he is 14. **14 years ago**' } = {}) {
+  const body = { tool_choice: 'auto', tools: tools.map((name) => ({ function: { name, description: name } })), messages: [{ role: 'system', content: 's' }, ...before, user(ask), ...after] }
+  const engine = { state: {}, sorted: [], measured: 0, json: async (at, b) => {
+    if (at === '/tokenize') return { tokens: Array(typeof pieces === 'function' ? pieces(b.content.trim()) : pieces).fill(1) }
+    const last = b.messages.at(-1).content
+    if (b.max_tokens === 1) { engine.sorted.push(last); const k = typeof kind === 'function' ? kind(last) : kind; return { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: k, logprob: -0.05 }] }] } }] } }
+    if (b.chat_template_kwargs.enable_thinking) { engine.thought = b.messages; return { choices: [{ finish_reason: 'stop', message: { content: thought } }] } }
+    engine.measured++
+    return { choices: [{ finish_reason: 'stop', message: { content: 'none' }, logprobs: { content: Array(5).fill({ logprob: sure }) } }] }
+  } }
+  await truth.prepare({ engine, body, turn, ask, folder: dir, mode, signal: new AbortController().signal, used: 100, level })
+  return { body, turn, engine, must: body.tool_choice === 'required', tool: turn.truth?.tool, text: words(body.messages.slice(before.length + 1)) }
+}
+const web = (r) => r.must && r.tool === 'research_web'
+
+async function first() {
+  // 162: what changes in the world or has to be right is searched for.
+  for (const ask of ['best budget 2tb nvme ssd right now?', 'what is my US federal standard deduction for 2026', 'compare the rtx 4070 super and the rx 7900 gre', 'what is my biggest counter as yorick']) {
+    const r = await go(ask, { kind: 'W' })
+    check(web(r) || (r.must && /Look it up first/.test(r.text)), '162: looked up first: ' + ask, [r.tool, r.text])
+  }
+  const plain = await go('what is my biggest counter as yorick', { kind: 'W' })
+  check(/action web_search/.test(plain.text) && /do not guess the address/.test(plain.text) && /do not fill the gap/.test(plain.text), '162: with a search and without a guess', plain.text)
+  // The person's own names stay here, whatever the sorting says.
+  for (const ask of ['who is svc-backup', 'what happened in INC0012345?', 'who is Kofi Maher']) { const r = await go(ask, { kind: 'W' }); check(r.must && !r.tool && r.turn.truth.home && !/action web_search/.test(r.text), '162: a private name is not searched for: ' + ask, r.text) }
+  const story = await go('Kofi met the client in Hamburg on Monday. The client wants the blue version, but Lena had already ordered the red one from Turin. What should Lena do now?', { kind: 'W' })
+  check(!story.must, '162: an account of the person is no search', story.text)
+  for (const [ask, kind] of [['what is a mutex', 'K'], ['write a poem about autumn', 'K'], ['translate good luck into italian', 'K'], ['hey there', 'T'], ['what is 15% of 80?', 'W']]) { const r = await go(ask, { kind }); check(!r.must, '162: nothing is looked up for: ' + ask, r.text) }
+  check((await go('when was the battle of Waterloo?', { kind: 'W', sure: -0.05 })).must === false && web(await go('when was the battle of Belquar?', { kind: 'W', sure: -0.6 })), '162: the past is only looked up where the model is not sure')
+  check(!(await go('who is the ceo of intel', { kind: 'W', tools: ['read'] })).must, '162: without a web tool nothing is forced')
+  check(!(await go('who is the ceo of intel', { kind: 'W', mode: 'chat', tools: [] })).must, '162: Chat has no tools')
+  const shown = [user('who runs intel and since when'), ...step('research_web', { action: 'web_search', query: 'intel ceo' }, '{"results":[{"title":"Intel names a new CEO","snippet":"The CEO of Intel since March 2025 is Lip-Bu Tan"}]}'), said('Lip-Bu Tan.')]
+  check(!(await go('who is the ceo of intel', { kind: 'W', before: shown })).must && web(await go('who is the ceo of boeing', { kind: 'W', before: shown })), '162: what stands above is not searched for again, another question is')
+}
+async function wrong() {
+  // 160: the first look failed, and the model answered from its own mind.
+  const ask = 'what is my biggest counter as yorick', turn = {}
+  await go(ask, { kind: 'W', turn })
+  const gone = step('web_fetch', { url: 'https://yorick.gg/' }, 'Error: web fetch failed: could not resolve the host name (ENOTFOUND)')
+  const second = await go(ask, { kind: 'W', turn, after: gone })
+  check(second.must && /This address does not exist/.test(second.text) && /Nothing has been looked up yet/.test(second.text), '160: a guessed address leads to a search', second.text)
+  check(!(await go(ask, { turn, after: [...gone, ...step('research_web', { action: 'web_search', query: 'yorick counters' }, '{"results":[]}')] })).must, '160: a search without a result is told and not forced again')
+  check(!(await go(ask, { turn, after: step('web_fetch', { url: 'https://lolalytics.example/yorick' }, 'Yorick loses to Irelia') })).must, '160: a page that loaded is enough')
+  const named = {}
+  await go('what does yorick.gg say about his counters', { kind: 'W', turn: named })
+  check(!(await go('what does yorick.gg say about his counters', { turn: named, after: gone })).must, '160: the page the person named is not replaced')
+  // The answer is doubted.
+  const kind = (m) => (/biggest counter|largest exporter/.test(m) ? 'W' : 'K')
+  const guess = [user(ask), ...gone, said('Riven. She can kite his hooks.')]
+  for (const doubt of ['yorick dosnt have hooks', 'thats wrong', 'are you sure?', "no, that isn't right"]) { const r = await go(doubt, { kind, before: guess }); check(web(r) && r.text.includes(ask) && /Do not repeat it/.test(r.text), '160: a doubt is looked up: ' + doubt, r.text) }
+  const proven = [user(ask), ...step('research_web', { action: 'web_search', query: 'x' }, '{"results":[{"title":"Yorick counters: Irelia"}]}'), said('Irelia.')]
+  check(!(await go('are you sure?', { kind, before: proven })).must, '160: what a page showed is not forced again')
+  check(!(await go("no, it shouldn't rhyme", { kind, before: [user('write a poem about rain'), said('Rain, again')] })).must, '160: a remark about a text is no doubt about a fact')
+  check(!(await go('and what about garen', { kind, before: guess })).tool, '160: another question is no doubt')
+  // A look that failed has shown nothing, so the next request for a look still gets one.
+  check((await go('how full is my disk', { kind: 'L', before: guess })).must && !(await go('how full is my disk', { kind: 'L', before: [user('x'), ...step('this_pc', {}, 'Drive C: 25 GB free'), said('25 GB')] })).must, '160: a failed step does not turn the look off')
+}
+async function questions() {
+  // 173 and 177: the word that asks can stand anywhere, and a long question is one too.
+  for (const ask of ['In the late 1950s, Lygia Pape created a new type of performance named what?', 'For how many centuries did Hindu dynasties rule Kashmir?', 'During World War II, which country was invaded first?', 'According to the charter of 1908, who appoints the harbour master?', 'When did the US enter the war?', 'How old would James Logan have been when the estate of his descendant donated Neshaminy State Park land?', 'The oldest extant football team in Italy plays in a stadium. The stadium is named after a person. Who was the emperor when he was born?', 'As of July 1, 2024, what is the parent company of the current record label of the singer of Edge of Seventeen?'])
+    check(truth.factual(ask), '173, 177: a question about a fact: ' + ask)
+  for (const ask of ['what do you think of this?', 'In which folder did I save it?', 'Which of these two looks better?', 'what should I cook?', 'In that case, what would you do?', 'Write a letter to the landlord. What should the first line say?', 'what does the current folder hold?', 'I have two cats and a dog. The dog is ill. What now?', 'Fix the header. Which file is it in?', 'Anna Berg called on March 3 about invoice 4411. She says the second delivery was two boxes short and wants a credit note. Who has to act next?'])
+    check(!truth.factual(ask), '173, 177: no question for the web: ' + ask)
+  const long = 'A novelist, who studied chemistry between 1951 and 1955, later moved to an island where a festival is held each August. The festival was founded by a violinist whose teacher had played under Mahler in Vienna, and who left the country when the war began, together with a brother who later built boats. In which year did the novelist publish the first book after moving there?'
+  check(long.length > 300 && truth.factual(long) && web(await go(long, { sure: -0.02 })), '177: a long riddle is looked up')
+  const chain = await go('What is the birthplace of the composer of the national anthem of the country that won the 1994 gold medal?', { sure: -0.02 })
+  check(web(chain) && /build on each other/.test(chain.text) && !chain.engine.measured, '177: a chain of facts is looked up without asking how sure the model is', chain.text)
+  for (const ask of ['What is the capital of the Czech Republic?', 'Who wrote Hamlet?', 'What is the name of the capital of the state of Texas?', 'Which planet of the solar system is the largest one?', 'Who was the first person that walked on the moon?']) check(!(await go(ask, { sure: -0.05 })).must && !look.chained(ask), '177: one known fact is answered at once: ' + ask)
+}
+async function apart() {
+  // 174: nothing that could be looked up.
+  for (const ask of ['Resolve the DNS for yahoo.com using the rapidapi DNS resolver endpoint with API key api_key123.', 'Provide the WHOIS data for the IP 192.0.2.7 on VirusTotal using the "elite_api" key, max 7 results, cursor "next_seven".']) { const r = await go(ask, { kind: 'L' }); check(!r.must && /None of your tools is connected/.test(r.text) && /made-up one is a lie/.test(r.text), '174: said and not made up: ' + ask, r.text) }
+  for (const ask of ['Could you retrieve the weather data for some coordinates', 'what is the weather in some city?']) { const r = await go(ask, { kind: 'L' }); check(!r.must && /ask for that in one short question/.test(r.text), '174: asked back: ' + ask, r.text) }
+  for (const ask of ['write a script that calls the OpenAI API with my key', 'add an api endpoint for users to the server', 'get the weather from https://api.x.example/v1 with api key abc', 'why does my api key not work in the app', 'test the api of our server', 'what is the weather in Oslo', 'delete some files in Downloads']) check(!look.foreign(ask) && !look.lacks(ask), '174: an ordinary request: ' + ask)
+  check(!look.foreign('list my issues on GitHub with the API token', [{ function: { name: 'mcp__github__issues', description: 'GitHub issues' } }]) && look.foreign('list my issues on GitLab with the API token', [{ function: { name: 'mcp__github__issues', description: 'GitHub issues' } }]), '174: a connected service is used')
+}
+async function names() {
+  // 183: "I found nothing under the name "Japan"" on a right answer.
+  const size = (w) => (/^(?:Quixvert|Yazdani|Torvashia|brunthavel|Hauptstadt)$/i.test(w) ? 4 : /^(?:Medalist|Kestrel)$/.test(w) ? 2 : 1), pieces = async (s) => size(s.trim())
+  const found = async (ask, ...pages) => { const m = [user(ask), ...pages.flatMap((p) => step('research_web', { action: 'web_search', query: ask }, JSON.stringify({ query: ask, results: [{ title: p }] })))]; return [await truth.nameCheck(m, 0, ask, pieces), words(m.slice(1))] }
+  const ask = 'What is the name of the high school and hometown of the Olympic Gold Medalist winner who won 4-3 against Hassan Yazdani at the Japan Olympics in 2020?'
+  const one = await found(ask, 'David Taylor won gold at the Tokyo 2020 Summer Games defeating Hassan Yazdani 4-3')
+  check(one[0] === '' && !/appears in none/.test(one[1]), '183: another word for the place is no unknown name', one)
+  check((await found('What is the tallest building in Holland?', 'The Zalmhaven tower in Rotterdam is the tallest building of the Netherlands'))[0] === '', '183: nor is an ordinary country')
+  check((await found('Wann wurde Bonn die Hauptstadt der Bundesrepublik und wer war Kanzler?', 'Bonn became the capital in 1949'))[0] === '', '183: German writes every noun large')
+  for (const [q, page, name] of [['who was Tomas Quixvert', 'Tomas Edison was an inventor', 'Quixvert'], ['When was the battle of Torvashia', 'Battle of Torvesia, 1866', 'Torvashia'], ['Who founded the company Kestrel Dynamics in Oslo?', 'Companies in Oslo', 'Kestrel']]) { const r = await found(q, page); check(r[0] === name && r[1].includes(`"${name}`) && /appears in none/.test(r[1]), '183: a thing that no page knows is still told: ' + q, r) }
+  check((await found('Wann war die Schlacht von Torvashia und wer hat sie gewonnen?', 'Die Schlacht von Königgrätz'))[0] === 'Torvashia', '183: and a name in a German question is still a name')
+  check((await found('Who beat Hassan Yazdani in the final?', 'Results of the final', 'Hassan Yazdani lost to David Taylor'))[0] === '', '183: a name that a later page shows is known')
+}
+;(async () => {
+  try { for (const part of [first, wrong, questions, apart, names]) await part() } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  console.log(`LookUpChecks: ${passed} passed, ${failed.length} failed`)
+  process.exit(failed.length ? 1 : 0)
+})().catch((e) => { console.error(e); process.exit(1) })

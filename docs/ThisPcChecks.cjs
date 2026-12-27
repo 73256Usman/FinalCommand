@@ -25,6 +25,7 @@ test('Only a clear answer sorts a message, and a slow computer is asked once', a
   assert.equal(await need.sort(engine({ L: 0.6, K: 0.3 }), 'x'), 'look')
   assert.equal(await need.sort(engine({ ' T': 0.4, T: 0.3, K: 0.2 }), 'x'), 'talk')
   assert.equal(await need.sort(engine({ K: 0.9 }), 'x'), '')
+  assert.equal(await need.sort(engine({ W: 0.7, K: 0.2 }), 'x'), 'web')
   assert.equal(await need.sort(engine({ L: 0.4, K: 0.35 }), 'x'), '')
   const slow = engine({}, true)
   // A timer that keeps the process alive while the limit runs.

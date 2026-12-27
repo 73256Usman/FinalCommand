@@ -101,18 +101,28 @@ function sum(ask) {
 }
 
 // ---- Questions about a fact ----
+const lookup = require('./look-up.cjs')
 const FACT = /^(?:(?:hey|hi|ok|so|and|please|pls|quick question|can you|could you|do you know)[,:]?\s+)*(?:tell me\s+)?(?:who|whos|whom|whose|when|where|wheres|which|what|whats|what['’]s|who['’]s|where['’]s|how (?:many|old|tall|long|far|big|large|high|deep|heavy|fast|hot|cold|much)|why (?:did|was|were|is|are|does|do)|did|was|were|is|are|does|has|(?:give|show|tell) me (?:the |a |an )?(?:main |key |short )?(?:findings?|summary|facts?|history|plot|story|date|biography|definition|details)|(?:summari[sz]e|explain|describe|define) (?:the|what)|tell me about|about)\b/i
 // Opinion, writing and anything about this person, computer or chat has no single known answer.
 const OPEN = /\b(?:i|me|my|mine|we|us|our|ours|you|your|yours|here|this|these|best|better|worst|good|nice|should|could|would|ideas?|suggest\w*|recommend\w*|think|opinion|favou?rite|write|draft|create|make|build|design|translate|rewrite|fix|pros and cons|advantages|differences?|compare|versus|vs|how (?:do|can|to)|folder|files?|disk|drive|desktop|downloads?|clipboard|today|tomorrow|yesterday|tonight|now|weather|news|latest|current(?:ly)?)\b/i
+// These speak against a fact only where no name and no year says what is meant: "the current record label of the singer of Edge of Seventeen".
+const SOFT = /\b(?:my|this|these|best|better|worst|good|nice|should|could|would|advantages|differences?|compare|versus|vs|today|tomorrow|yesterday|tonight|now|weather|news|latest|current(?:ly)?)\b/gi
+// "In the late 1950s, she created a new type of performance named what?": the word that asks can stand anywhere before the question mark.
+const ASKED = /\b(?:who|whom|whose|when|where|which|what|how (?:many|old|tall|long|far|big|large|high|deep|heavy|fast|hot|cold|much))\b/i
+const TASK = /^\W*(?:please\s+)?(?:write|draft|create|make|build|design|translate|rewrite|fix|reply|correct|improve|shorten|turn|convert|add|remove|change|summari[sz]e)\b/i
 const NAMED = /\b[\w$]+(?:\.[\w$]+)+\s*(?:\(\))?|\b\w+\(\)|["“][^"”]{4,}["”]/
 const BACK = /\b(?:it|its|that|those|he|she|they|his|her|hers|their|theirs|him|them|there)\b/i
 function factual(ask) {
-  const line = ask.trim()
-  if (!line || line.length > 300 || line.includes('```') || /[a-z]:[\\/]|https?:|(?:^|\s)[\\/~]\w/i.test(line) || line.match(FILE)) return false
-  const bare = line.replace(/^(?:(?:hey|hi|ok|so|and|please|pls|can you|could you|do you know|tell me|give me|show me)[,:]?\s+)*/i, '')
+  // "US" is a country and not a word for this person.
+  const line = ask.trim().replace(/\bU\.?S\b\.?(?!\w)/g, 'USA')
+  if (!line || line.length > 1200 || line.includes('```') || /[a-z]:[\\/]|https?:|(?:^|\s)[\\/~]\w/i.test(line) || line.match(FILE)) return false
+  const list = lookup.parts(line), last = list.findLast(lookup.asks) || (list.length === 1 ? line : ''), chain = lookup.chained(line)
+  if (lookup.story(line) || lookup.problem(line) || (list.length > 1 && list.some((s) => TASK.test(s))) || (line.length > 300 && !chain)) return false
+  const bare = last.replace(/^(?:(?:hey|hi|ok|so|and|please|pls|can you|could you|do you know|tell me|give me|show me)[,:]?\s+)*/i, '')
   // A named function, paper or product can be checked even inside "how do I use …".
-  if (NAMED.test(line)) return /\b(?:how|what|who|when|where|which|why|findings|summary|explain|describe)\b/i.test(line)
-  return FACT.test(line) && !OPEN.test(bare)
+  if (NAMED.test(line) && line.length <= 300) return /\b(?:how|what|who|when|where|which|why|findings|summary|explain|describe)\b/i.test(line)
+  const said = chain || lookup.names(last).length || lookup.years(last).length ? bare.replace(SOFT, ' ') : bare
+  return (FACT.test(last) || (lookup.asks(last) && ASKED.test(last))) && !OPEN.test(said)
 }
 // "When was the tower built and who paid for it" names what "it" is. "When did he die" does not.
 const PLAIN = /^(?:who|whos|whom|whose|when|where|wheres|which|what|whats|how|why|did|do|does|was|were|is|are|has|have|had|the|a|an|of|in|on|at|to|for|by|from|with|and|or|but|so|please|tell|give|show|me|about|many|much|old|tall|long|far|big|large|high|deep|heavy|fast|s)$/i
@@ -168,24 +178,39 @@ function missingWords(ask, found) {
     return word.length > 3 && !USUAL.has(word) && !pages.includes(word.slice(0, Math.max(4, word.length - 3)))
   }).slice(0, 5)
 }
-// Returns the name in the question that no page contained, if there is one.
-function nameCheck(messages, start, ask) {
-  let last = []
-  const names = new Map(messages.slice(start).flatMap((m) => (m.tool_calls || []).map((c) => [c.id, c.function?.name])))
-  let pages = ''
+// Returns the name in the question that no page contained, if there is one. "Japan" is missing on a page about "Tokyo 2020", and a page about
+// the winner names no school yet. So an ordinary word counts only where the pages name nothing else of the question. A name that the model
+// has to spell in pieces is one that hardly anybody knows, and it is told each time.
+const GERMAN = /(?<!\p{L})(?:der|die|das|dem|den|des|und|ist|sind|war|wann|wer|wie|wo|welche[rsn]?|von|für|ein|eine|im|zu)(?!\p{L})/giu
+async function nameCheck(messages, start, ask, pieces = async () => 3) {
+  const of = new Map(messages.slice(start).flatMap((m) => (m.tool_calls || []).map((c) => [c.id, c.function?.name])))
+  const groups = lookup.names(ask), size = new Map(), many = async (w) => size.get(w) ?? (size.set(w, await pieces(' ' + w)), size.get(w))
+  // Every noun is written large there. One behind an article or an ending is a word and no name.
+  const large = (ask.match(GERMAN) || []).length > 1, word = (g) => large && !/\s/.test(g) && new RegExp(`(?<!\\p{L})(?:der|die|das|dem|den|des|ein(?:e[mnrs]?)?|kein\\p{L}*|welche[mnrs]?|im|zum|zur|am) ${g.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}`, 'iu').test(ask)
+  let last = [], pages = ''
   for (let i = start + 1; i < messages.length; i++) {
     const m = messages[i]
-    if (m.role !== 'tool' || !/^(?:research_web|web_fetch|web_search)$/.test(names.get(m.tool_call_id) || '')) continue
+    if (m.role !== 'tool' || !/^(?:research_web|web_fetch|web_search)$/.test(of.get(m.tool_call_id) || '')) continue
     // The search repeats the question. That is no proof that the thing exists.
-    const body = text(m)
-    pages += ' ' + body.replace(/"query"\s*:\s*"(?:[^"\\]|\\.)*"/g, '')
-    const missing = (last = missingWords(ask, pages))
-    if (!missing.length) continue
-    const add = `\n\n[Compared with the question: "${missing.join('", "')}" appears in none of these results. If that is part of the name of what was asked about, these results are about something else. Then say that nothing was found about it, and do not answer about the similar thing as if it were the same.]`
+    pages += ' ' + text(m).replace(/"query"\s*:\s*"(?:[^"\\]|\\.)*"/g, '')
+    last = []
+    const seen = [...new Set(letters(pages).match(/[a-z]{4,}/g) || [])]
+    const telling = async (g) => { if (missingWords(g, pages).length) return false; for (const w of g.match(/[\p{L}\p{N}'’-]{4,}/gu) || []) if ((await many(w)) > 1) return true; return /\s\p{Lu}/u.test(g) }
+    for (const w of missingWords(ask, pages)) {
+      const group = groups.find((g) => g.includes(w))
+      if (group && word(group)) continue
+      const rare = (await many(/^[\p{Lu}\d]+$/u.test(w) ? w.toLowerCase() : w)) >= 3
+      if (rare ? group || !seen.some((s) => near(letters(w), s)) : group && ((await many(w)) > 1 || /\s\p{Lu}/u.test(group))) {
+        if (!rare) { let other = false; for (const g of groups) if (g !== group && (await telling(g))) { other = true; break } if (other) continue }
+        last.push({ w, group })
+      }
+    }
+    if (!last.length) continue
+    const add = `\n\n[Compared with the question: "${last.map((x) => x.w).join('", "')}" appears in none of these results. If that is part of the name of what was asked about, these results are about something else. Then say that nothing was found about it, and do not answer about the similar thing as if it were the same. If it belongs to a later step of the question, search for it next.]`
     messages[i] = { ...m, content: typeof m.content === 'string' ? m.content + add : [...(m.content || []), { type: 'text', text: add }] }
   }
   // An ordinary word that is missing says nothing. A name inside the sentence does.
-  return last.find((w) => /^\p{Lu}/u.test(w) && new RegExp('[\\p{L}\\p{N},"“]\\s*["“]?' + w.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), 'u').test(ask)) || ''
+  return last.find((x) => x.group)?.w || ''
 }
 // Two words that differ by a slip of the pen.
 function near(a, b) {
@@ -284,7 +309,7 @@ function unopened(ask, before, folder, tools, turn, attached = []) {
   if (dirs.length > 1) return { act: true, tool: 'glob', lists: dirs, note: `${dirs.join(' and ')} are folders in this project. List them with glob, open what the request is about, and say only what you have seen there.` }
   return { act: true, tool: 'glob', lists: dirs, page: { tool: 'glob', input: { pattern: '*', path: dirs[0] } }, note: `${dirs[0]} is a folder in this project. ${LISTED}` }
 }
-async function prepare({ engine, body, turn, ask, folder, mode, signal, used, selected, attached, partial }) {
+async function prepare({ engine, body, turn, ask, folder, mode, signal, used, selected, attached, partial, level = 0 }) {
   if (!turn || !ask || (mode !== 'work' && mode !== 'chat')) return
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   if (start < 0) return
@@ -361,24 +386,43 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // "Text Tomas that I am late": small models take this for a riddle or for a file to write.
     const wish = !turn.truth && require('./claims.cjs').wish(ask)
     if (wish) turn.truth = { note: `The person asks you to ${wish}. If one of your tools can really do that, use it. If none can, write what is needed so that it is ready to copy, and say in one sentence that you could not do the last step yourself. Add no address, phone number or other fact about a place or person that you have not looked up.` }
+    // A service that no tool is connected to, or a place that was not said: a forced look would only make something up.
+    const apart = !turn.truth && mode === 'work' && tools.size && (lookup.foreign(ask, body.tools) || lookup.lacks(ask))
+    if (apart) turn.truth = { note: apart }
     // What changes every day is looked up first. No model knows it by heart.
-    if (!turn.truth && require('./live-facts.cjs').live(ask))
+    if (!turn.truth && !lookup.problem(ask) && require('./live-facts.cjs').live(ask))
       turn.truth = mode === 'work' && tools.size
         ? { act: true, home: !!inner(ask), note: 'The answer to this changes from day to day, so you cannot know it. Look it up first with the tool that fits: a file of the project, a connected service, a web page or a web search. Then say only values that the result shows. If nothing shows it, say that you did not find it, and name the best place to look.' }
         : { note: 'The answer to this changes from day to day, so you cannot know it, and nothing can be looked up in Chat. Say that in one sentence, give no value and no estimate, and mention that Work mode can look it up.' }
     // The model itself sorts a short message first: look, knowledge or small talk.
-    if (!turn.truth && mode === 'work' && tools.size && cheapest && ask.length < 400) {
+    // The names in the person's own files and systems are never searched for on the web.
+    const outside = async (say) => {
+      const own = await ownName(ask, folder, signal), mine = own ? '' : inner(ask)
+      return own || mine
+        ? { act: true, home: true, note: own || `"${mine}" looks like a name from the person's own systems, such as an account, a computer or a case number. The web knows nothing about such a name, and a search would give it away, so do not search the web for it. Look for it in the files of this project: grep finds it in text files, doc_analytics in documents. If they do not show it, say that you found nothing about it.` }
+        : { act: true, tool: 'research_web', note: say }
+    }
+    const web = tools.has('research_web')
+    let need = ''
+    if (!turn.truth && mode === 'work' && tools.size && cheapest && ask.length < 1200) {
       const alone = !before.some((m) => m.role === 'assistant')
-      const need = alone && require('./need.cjs').greeting(ask) ? 'talk' : await require('./need.cjs').sort(engine, ask, signal).catch(() => { signal.throwIfAborted() })
-      // Later in a chat the answer can already stand above, and "ok" can be a go ahead.
-      const fresh = !before.some((m) => m.role === 'tool')
-      if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK, home: !!inner(ask) }
+      need = alone && require('./need.cjs').greeting(ask) ? 'talk' : await require('./need.cjs').sort(engine, ask, signal).catch(() => { signal.throwIfAborted() })
+      // Later in a chat the answer can already stand above, and "ok" can be a go ahead. A look that failed has shown nothing.
+      const fresh = !lookup.showed(before)
+      // "Yorick doesn't have hooks": the answer before came from the model's own mind, so another one from there is no better.
+      const doubted = web && need !== 'look' && lookup.doubted(ask, before)
+      if (doubted && ((await require('./need.cjs').sort(engine, doubted, signal).catch(() => { signal.throwIfAborted() })) === 'web' || factual(doubted))) turn.truth = await outside(lookup.AGAIN + JSON.stringify(doubted))
+      // A question about the past has one answer for good, so it is only looked up where the model is not sure of it.
+      else if (need === 'web' && web && !lookup.story(ask) && !(factual(ask) && /\b(?:was|were|did|had)\b/i.test(ask) && !/\b(?:last|latest|recent|current|this)\b/i.test(ask)) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
+      else if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK, home: !!inner(ask) }
       if (need === 'talk' && alone) {
         turn.truth = { note: TALK }
         // A slow PC answers this without its long list of tools.
         turn.greeting = [{ role: 'system', content: 'You are FinalCommand, a helpful assistant on this PC. ' + TALK }, { role: 'user', content: ask }]
       }
     }
+    // Several facts in a row: the model writes a fluent answer and sounds sure of it, also where one link of the chain is made up.
+    if (!turn.truth && mode === 'work' && web && lookup.chained(ask) && factual(ask) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.CHAIN)
     if (!turn.truth && factual(ask)) {
       // "When did he die?" only makes sense with the answer before it.
       const last = before.filter((m) => (m.role === 'user' && !/^\s*</.test(text(m))) || (m.role === 'assistant' && text(m).trim())).slice(-2).map((m) => ({ role: m.role, content: text(m).slice(0, 400) }))
@@ -406,7 +450,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     }
   }
   if (turn.sure || turn.truth?.tool === 'research_web' || factual(ask)) {
-    turn.unknownName = nameCheck(body.messages, start, ask)
+    turn.unknownName = await nameCheck(body.messages, start, ask, pieces)
     if (!turn.unknownName && !first)
       turn.unknownName = await typedName(body.messages, start, ask, pieces).catch(() => '')
   }
@@ -415,10 +459,14 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   const about = (turn.truth?.lists || []).reduce((s, d) => s.replace(d, 'the folder '), ask)
   const listed = ((turn.discovered && LOCAL.test(ask) && !require('./harness-intel.cjs').noted(ask, turn.savedLines)) || turn.truth?.lists) && calls.length === 1 && calls[0] === 'glob' && tools.has('read') && !(NAMES.test(about) && !CONTENT.test(about)) && !/^No files found/.test(text(body.messages.findLast((m) => m.role === 'tool')))
   if (listed) turn.truth = { ...turn.truth, act: true, tool: 'read', note: turn.truth?.note || LISTED }
+  lookup.hint(body.messages, start)
   if (!turn.truth) return
   if (turn.truth.note) body.messages.splice(start + 1, 0, note(turn.truth.note))
   // Opening the group of web tools is not the look itself.
   const opened = turn.truth.act && turn.truth.tool === 'research_web' && calls.length > 0 && calls.length < 3 && calls.every((n) => n === 'more_tools')
-  if ((first && turn.truth.act && tools.size) || listed || (opened && tools.has('research_web'))) body.tool_choice = 'required'
+  // A guessed address that does not exist is no look either. The next step searches, instead of answering from the model's own mind.
+  const stranded = !first && turn.truth.tool === 'research_web' && tools.has('research_web') && lookup.stranded(ask, body.messages.slice(start + 1))
+  if (stranded) body.messages.push(note(lookup.STRANDED))
+  if ((first && turn.truth.act && tools.size) || stranded || listed || (opened && tools.has('research_web'))) body.tool_choice = 'required'
 }
 module.exports = { onward, missingWords, nameCheck, sum, factual, certainty, prepare, LIMIT }

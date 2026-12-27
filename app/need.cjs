@@ -4,20 +4,27 @@
 // job description with forty tools it sometimes forgets, and then it invents the state of the PC or answers
 // a request that nobody made.
 const RULES = `Sort the last message to a computer assistant. Reply with one letter.
-L = the answer or the work depends on something outside this chat that must be looked at or changed now: files, folders, programs, settings or hardware of this computer, a repository, a web page, an account, prices, weather, news, or any value of today.
-K = it can be answered or written from general knowledge or from the message itself.
+L = something on this computer, in its files, programs, settings or hardware, in a repository, an account, a mailbox, a calendar or an open page has to be looked at, made or changed.
+W = a fact about the real world that changes over time or has to be exactly right: products and how they compare, prices, versions and news, rankings and records, who holds a post, laws, taxes, medicine, opening hours, travel, sport, games, films, places, weather.
+K = it can be written or answered from lasting general knowledge or from the message itself: explanations, school knowledge, texts, ideas, code, translations, calculations.
 T = small talk or a single word without any task: a greeting, thanks, praise, a test, a goodbye.
 Examples:
 disk usage = L
+cheapest 27 inch monitor = W
 what is a hard link = K
 cheers mate = T
+who runs Toyota = W
+new features of Go 1.23 = W
+how much paracetamol per day = W
 is the printer online = L
 write a haiku about rain = K
 rename the photos by date = L
 which python do I have = L
 capital of Peru = K
 hmm ok = T
-yen in pounds now = L
+yen in pounds now = W
+best support hero this patch = W
+make a table of my costs in Excel = L
 translate "good night" into Greek = K`
 // A computer that needs longer than this for one word is not asked again: there it would cost more than it helps.
 const PATIENCE = 1500
@@ -27,14 +34,14 @@ async function kind(engine, ask, signal) {
   const r = await engine.json('/v1/chat/completions', {
     model: 'FinalCommand', stream: false, max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: 12, cache_prompt: true,
     chat_template_kwargs: { enable_thinking: false },
-    messages: [{ role: 'system', content: RULES }, { role: 'user', content: 'Message: ' + String(ask).slice(0, 600) + '\nLetter:' }],
+    messages: [{ role: 'system', content: RULES }, { role: 'user', content: 'Message: ' + String(ask).slice(0, 1200).replace(/^([^]{300})[^]+([^]{300})$/, '$1 … $2') + '\nLetter:' }],
   }, signal ? AbortSignal.any([signal, late]) : late).catch((e) => {
     signal?.throwIfAborted()
     if (late.aborted) engine.sortsSlowly = true
     else throw e
   })
   if (!r) return null
-  const p = { L: 0, K: 0, T: 0 }
+  const p = { L: 0, W: 0, K: 0, T: 0 }
   for (const t of r?.choices?.[0]?.logprobs?.content?.[0]?.top_logprobs || []) {
     const k = String(t.token).trim().toUpperCase()
     if (k in p) p[k] += Math.exp(t.logprob)
@@ -50,9 +57,9 @@ const greeting = (ask) => {
   const said = String(ask).trim(), words = said.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}']+/gu) || []
   return words.length > 0 && words.length < 8 && FIRST.test(said) && words.every((w) => HELLO.has(w))
 }
-// 'look', 'talk' or '' for everything else and for every doubt.
+// 'look' for this PC, 'web' for the world outside, 'talk', or '' for everything else and for every doubt.
 async function sort(engine, ask, signal) {
   const p = await kind(engine, ask, signal)
-  return !p ? '' : p.L > 0.5 ? 'look' : p.T > 0.5 ? 'talk' : ''
+  return !p ? '' : p.L > 0.5 ? 'look' : p.W > 0.5 ? 'web' : p.T > 0.5 ? 'talk' : ''
 }
 module.exports = { kind, sort, greeting }

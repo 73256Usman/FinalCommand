@@ -122,9 +122,9 @@ test('A similar thing is not passed off as the one asked about', async () => {
   assert.equal(await shown('where is lake Torvashia', [], 'I found no lake with that name.', { unknown }), 'I found no lake with that name.')
   const { nameCheck } = require('../app/truth.cjs')
   const web = (ask, said) => nameCheck([{ role: 'user', content: ask }, ...call('research_web', { query: ask }, said)], 0, ask)
-  assert.equal(web('When was the battle of Torvashia', '{"title":"Battle of Torvesia, 1866"}'), 'Torvashia')
-  assert.equal(web('Who painted the ceiling of the chapel', '{"title":"Sistine"}'), '')
-  assert.equal(web('When was the battle of Hastings', '{"title":"Battle of Hastings, 1066"}'), '')
+  assert.equal(await web('When was the battle of Torvashia', '{"title":"Battle of Torvesia, 1866"}'), 'Torvashia')
+  assert.equal(await web('Who painted the ceiling of the chapel', '{"title":"Sistine"}'), '')
+  assert.equal(await web('When was the battle of Hastings', '{"title":"Battle of Hastings, 1066"}'), '')
 })
 test('Text is not saved as a Word file, a picture or a placeholder', () => {
   const { gate } = require('../app/file-access.cjs')

@@ -44,7 +44,7 @@ async function run() {
   check(truth.missingWords('who won the 1961 Figrial medal', 'The Fields Medal of 1962 was won by').includes('Figrial'), 'A name that no result shows')
   check(!truth.missingWords('When was the battle of Waterloo and who won it?', 'The Battle of Waterloo, 1815, was won by').length, 'A real name is left alone')
   const messages = [{ role: 'user', content: 'who was Tomas Quixvert' }, { role: 'assistant', tool_calls: [{ id: 'a', function: { name: 'research_web' } }] }, { role: 'tool', tool_call_id: 'a', content: '{"query": "Tomas Quixvert", "results": ["Tomas Edison"]}' }]
-  truth.nameCheck(messages, 0, messages[0].content)
+  await truth.nameCheck(messages, 0, messages[0].content)
   check(/"Quixvert" appears in none/.test(messages[2].content), 'The search words themselves prove nothing')
 
   // A step that needs a tool: an endless answer is cut and the call is asked for again.
