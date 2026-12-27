@@ -340,7 +340,9 @@ async function reader() {
   const heads = ['Category', 'Budget', 'Actual', 'Difference'], ends = ['Total', '=SUM(B2:B3)', '=SUM(C2:C3)', '=SUM(D2:D3)'], empty = sheet('B', heads, [['Rent', '', '', ''], ['Food', '', '', ''], ends]), gap = /adds up only empty cells/
   for (const ask of ['clean this bank export into a real monthly budget spreadsheet with totals: bank_export.csv', 'mach aus umsaetze.csv ein Monatsbudget', 'a budget with an income of 3200', 'make a spreadsheet of my costs with totals']) check(gap.test(S.broken([empty], '', ask)), '148: the amounts are known: ' + ask)
   for (const ask of ['', 'make me a monthly personal budget excel sheet', 'mach mir ein Monatsbudget in Excel', 'make a budget spreadsheet with formulas and charts', 'a budget for 3 cats']) check(!S.broken([empty], '', ask), '148: a table to fill in: ' + ask, S.broken([empty], '', ask))
-  for (const [what, b] of [['a difference that nobody worked out', sheet('B', heads, [['Rent', 900, 950, ''], ['Food', 300, 280, ''], ends])], ['amounts with a unit', sheet('B', ['Item', 'Cost'], [['Rent', '900 EUR'], ['Food', '300 EUR'], ['Total', '=SUM(B2:B3)']])]]) check(gap.test(says([b])), '148: still named: ' + what, says([b]))
+  const worked = S.settle([sheet('B', heads, [['Rent', 900, 950, ''], ['Food', 300, 280, ''], ends])], '', '').sheets[0].rows.map((r) => r[3]).join()
+  check(worked === '=B2-C2,=B3-C3,=SUM(D2:D3)', '148: a difference that nobody worked out is worked out here', worked)
+  for (const [what, b] of [['amounts with a unit', sheet('B', ['Item', 'Cost'], [['Rent', '900 EUR'], ['Food', '300 EUR'], ['Total', '=SUM(B2:B3)']])]]) check(gap.test(says([b])), '148: still named: ' + what, says([b]))
   // The total of the first block is new, and the formula over the whole column means both blocks.
   const blocks = last([sheet('Data', ['Item', 'Jan', 'Feb'], [['a', 1, 40], ['b', 2, 60], ['Total', '=SUM(B2:B3)', ''], ['', '', ''], ['c', 5, 3], ['d', 6, 4]]), sheet('Sum', ['What', 'Value'], [['Feb', '=SUM(Data!C:C)']])], 1, 'with totals', 'all')
   check(blocks === '=SUM(Data!C:C)', '153: a range does not lose the block below a new total', blocks)

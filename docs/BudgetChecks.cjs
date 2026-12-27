@@ -75,6 +75,46 @@ function summaries() {
   const log = [sheet('Expenses', ['Date', 'Category', 'Amount'], [['2026-01-05', 'Food', 40], ['2026-01-06', 'Bus', 12], ['2026-01-07', 'Food', 30]]), sheet('Summary', ['Category', 'Total'], [['Food', '=SUM(Expenses!G:G)'], ['Bus', '=SUM(Expenses!I:I)']])]
   is('a column where nothing stands', rows(log, 1, 'make an expense tracker spreadsheet for me'), [`Food|=SUMIF('Expenses'!B2:B4,"Food",'Expenses'!C2:C4)`, `Bus|=SUMIF('Expenses'!B2:B4,"Bus",'Expenses'!C2:C4)`])
 }
+// 148 and 153: the totals and the currency stood beside the rows, in fields that the tool did not know, and were lost without a word.
+async function beside() {
+  const { docAnalytics } = app('pro-workbench.cjs'), { defects } = app('defects.cjs'), pretty = 'can you make it look better with proper currency formatting'
+  const list = [['Housing', 1500, 1420, ''], ['Food', 600, 580, ''], ['Fun', 200, 180, ''], ['', '', '', '']], heads = ['Category', 'Monthly Budget', 'Actual Spending', 'Remaining'], sums = { B18: '=SUM(B2:B17)', C18: '=SUM(C2:C17)', D18: '=SUM(D2:D17)' }
+  const call = [{ ...sheet('Budget', heads, list), formulas: sums, styles: { 'B2:D17': { numberFormat: '$#,##0.00' }, B18: { numberFormat: '$#,##0.00', fontColor: 'red', bold: true }, C18: { fill: '#1F4E78' } } }]
+  is('148: the sums stand right below the table, and "Remaining" is worked out', rows(call, 0, pretty), ['Housing|1500|1420|=B2-C2', 'Food|600|580|=B3-C3', 'Fun|200|180|=B4-C4', 'Total|=SUM(B2:B4)|=SUM(C2:C4)|=SUM(D2:D4)'])
+  is('148: the look goes with the cell', [made(call, pretty)[0].looks.D3, made(call, pretty)[0].looks.B5, made(call, pretty)[0].marks], ['$#,##0.00', '$#,##0.00', { B5: { bold: true, color: 'C00000' }, C5: { fill: '1F4E78', color: 'FFFFFF' } }])
+  fine('148: such a call', call, pretty)
+  const done = await docAnalytics({ action: 'build_spreadsheet', outputPath: 'look.xlsx', sheets: call }, dir, undefined, { ask: pretty })
+  const seen = spawnSync(python, ['-X', 'utf8', '-c', `import openpyxl;w=openpyxl.load_workbook(r"${path.join(dir, 'look.xlsx')}").active;print(w["B2"].number_format, w["B5"].font.bold, w["B5"].font.color.rgb, w["C5"].fill.start_color.rgb, w["A1"].font.color.rgb)`], { encoding: 'utf8' }).stdout.trim()
+  check(done.created && seen === '$#,##0.00 True 00C00000 001F4E78 00FFFFFF', '148: the finished file shows it', [seen, done])
+  check(!done.notMade, 'nothing is missing in this file', done.notMade)
+  const drawn = await docAnalytics({ action: 'build_spreadsheet', outputPath: 'drawn.xlsx', sheets: [{ ...sheet('S', ['Item', 'Cost'], [['Bus', 12]]), charts: [{ type: 'bar' }], notes: '' }] }, dir, undefined, { ask: 'costs with a bar chart' })
+  check(/^charts: this tool does not make that/.test(drawn.notMade), 'a chart that was not made is named', drawn)
+  // One set of fields beside the list of sheets, and names in place of cells.
+  const X = app('sheet-extras.cjs'), flat = X.inside({ sheets: [sheet('Log', ['Item', 'Cost'], [['Bus', 12], ['Food', 30]])], formulas: { grand_total: '=SUM(B:B)' }, styles: { Cost: { numberFormat: 'currency' } } })
+  is('fields beside the sheets', [rows(flat, 0, 'list my costs'), made(flat, 'list my costs')[0].looks], [['Bus|12', 'Food|30', 'Total|=SUM(B2:B3)'], { B2: '$#,##0.00', B3: '$#,##0.00', B4: '$#,##0.00' }])
+  is('a field for another sheet stays with it', X.inside({ sheets: [{ name: 'A' }, { name: 'B' }], formulas: { 'B!B9': '=SUM(B2:B8)', C9: '=1' } }), [{ name: 'A' }, { name: 'B', formulas: { 'B!B9': '=SUM(B2:B8)' } }])
+  // 153: a sum of words, a number under no heading, and a cell that is taken.
+  const bank = [{ ...sheet('April', ['Date', 'Description', 'Amount'], [['2026-04-01', 'Paycheck', 4200], ['2026-04-02', 'Rent', -1650]]), formulas: { B4: '=SUM(B2:B3)', C4: '=SUM(C2:C3)', D4: '=SUM(C2:C3)+ABS(C3)', C3: '=C2' } }], put = S.settle(bank, '', 'clean this bank export')
+  is('153: only the sum that means something is written', put.sheets[0].rows.at(-1).join('|'), 'Total||=SUM(C2:C3)')
+  check(['B4 =SUM(B2:B3) was left out, because that column holds words', 'D4 =SUM(C2:C3)+ABS(C3) was left out, because that column has no heading', 'C3 =C2 was left out, because that cell holds -1650'].every((t) => put.fixed.join().includes(t)), '153: and the rest is named', put.fixed)
+  // 144: every row came as a formula and its result, with two kinds of marks around the sheet.
+  const data = sheet('March Budget', ['Description', 'Category', 'Amount'], [['Pay', 'Income', 3200], ['Rent', 'Housing', -1450], ['Shop', 'Food', -96]]), one = (w, v) => ({ formula: `=SUMIF('March Budget'!B2:B4,"${w}","March Budget'!C2:C4)`, value: v })
+  const odd = [data, sheet('Totals', ['Category', 'Total'], [one('Income', 3200), one('Housing', -1450), one('Food', -96), { formula: '=SUM(ABOVE)', value: 1654 }])], want = 'clean bank_march.csv into a real monthly budget spreadsheet with totals'
+  is('144: rows that hold a formula and its result', rows(odd, 1, want), [...['Income', 'Housing', 'Food'].map((w) => `${w}|=SUMIF('March Budget'!B2:B4,"${w}",'March Budget'!C2:C4)`), 'Total|=SUM(B2:B4)'])
+  is('144: and the headings stay', made(odd, want)[1].headers, ['Category', 'Total'])
+  const plainRows = [sheet('Stock', ['Name', 'Value'], [{ name: 'Bolt', value: 4 }, { name: 'Nut', value: 9 }])]
+  is('ordinary rows with these names stay', rows(plainRows, 0, 'list the stock'), ['Bolt|4', 'Nut|9'])
+  // The currency that a request asks for stands on the amounts, and only then.
+  const budget = () => [sheet('Budget', ['Category', 'Budget', 'Actual', '% used', 'Quantity'], [['Rent', 900, 850, 0.9, 1], ['Savings rate %', 20, 25, '', ''], ['Total', '=SUM(B2:B2)', '=SUM(C2:C2)', '', '']])]
+  for (const [q, look] of [[pretty, '$'], ['format the amounts as currency', '$'], ['show all amounts in euros', '€'], ['a budget with pound signs please', '£']]) check(look === '$' ? /^[$€£₹]#,##0\.00$/.test(made(budget(), q)[0].looks?.B2) : made(budget(), q)[0].looks?.B2 === look + '#,##0.00', 'the currency is there: ' + q, made(budget(), q)[0].looks)
+  is('percent, pieces and rates get none', Object.keys(made(budget(), 'format it in dollars')[0].looks), ['B2', 'C2', 'B4', 'C4'])
+  for (const q of ['make me a budget', 'make a sheet of currency exchange rates', 'remove the currency symbols', 'without currency formatting', 'list the currencies of ten countries', 'show me how much money I spend']) check(!made(budget(), q)[0].looks, 'no currency is put in: ' + q, made(budget(), q)[0].looks)
+  // A script that changes the file is told when the format is still missing.
+  await docAnalytics({ action: 'build_spreadsheet', outputPath: 'bare.xlsx', sheets: budget() }, dir, undefined, { ask: 'make me a budget' })
+  const tells = (file, asked) => defects(path.join(dir, file), { about: asked, asked, fresh: true }).filter((s) => /currency format/.test(s)).join()
+  check(/without a currency format.*column B \(Budget\), column C \(Actual\)/.test(tells('bare.xlsx', pretty)), 'a file without the format is named', tells('bare.xlsx', pretty))
+  check(!tells('look.xlsx', pretty) && !tells('bare.xlsx', 'make me a budget'), 'a file with the format, and a request without it, are fine', [tells('look.xlsx', pretty), tells('bare.xlsx', 'make me a budget')])
+}
 // The same broken call again and again: in the end there is a file, it has no broken formula, and the model hears which cells are empty.
 async function stubborn() {
   const access = app('file-access.cjs'), wish = app('wish.cjs'), { docAnalytics } = app('pro-workbench.cjs'), ask = 'make a budget with rent 900 and food 300 in excel'
@@ -94,7 +134,7 @@ async function stubborn() {
   is('134: nothing but the broken formula', [bare(), bare(), bare()].map((r) => r.kind), ['deny', 'deny', 'allow'])
 }
 async function main() {
-  wishes(); empties(); parts(); summaries(); await stubborn()
+  wishes(); empties(); parts(); summaries(); await beside(); await stubborn()
   fs.rmSync(temp, { recursive: true, force: true })
   assert.deepEqual(failed, [])
   console.log(`BudgetChecks: ${count} checks passed`)

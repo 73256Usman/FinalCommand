@@ -1064,6 +1064,11 @@ def action_build_spreadsheet(req: dict) -> dict:
         # "$1,250.00" came as text and is a number now, which looks the same.
         for place, look in (s.get("looks") or {}).items():
             ws[place].number_format = look
+        for place, mark in (s.get("marks") or {}).items():
+            cell = ws[place]
+            cell.font = Font(name="Calibri", size=11, bold=bool(mark.get("bold") or cell.font.bold), color=mark.get("color") or cell.font.color)
+            if mark.get("fill"):
+                cell.fill = PatternFill(start_color=mark["fill"], end_color=mark["fill"], fill_type="solid")
         for col in ws.columns:
             max_len = max((len(str(c.value or "")) + (5 if c.number_format != "General" else 0) for c in col), default=8)
             ws.column_dimensions[col[0].column_letter].width = min(48, max(10, max_len + 3))

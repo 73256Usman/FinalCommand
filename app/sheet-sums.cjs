@@ -162,8 +162,11 @@ const closed = (x) => { const y = x.replace(FIXED, ''); return (y.match(/\(/g) |
 function mended(x, book) {
   const cut = x.replace(/(?<=\))[\s[\]{},]+$/, '')
   let y = cut !== x && closed(cut) ? cut : x
-  for (const { sheet } of book?.values() || []) if (sheet && !sheet.includes("'") && !/^[\p{L}_][\p{L}\d_.]*$/u.test(sheet)) {
+  for (const { sheet } of book?.values() || []) if (sheet && !sheet.includes("'")) {
     const name = sheet.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // "March Budget'!D2 has two kinds of marks around one name.
+    y = y.replace(new RegExp(`"${name}'!|'${name}"!|(?<!['"\\p{L}\\d])${name}['"]!`, 'giu'), `'${sheet}'!`)
+    if (/^[\p{L}_][\p{L}\d_.]*$/u.test(sheet)) continue
     y = y.replace(new RegExp(`"${name}"!`, 'giu'), `'${sheet}'!`).replace(new RegExp(`(?<!['\\p{L}\\d])${name}!`, 'giu'), `'${sheet}'!`)
   }
   return y
@@ -714,6 +717,14 @@ function products(rows) {
     sum(a[0][0], full)
     return out
   }
+  // Budget and actual hold their numbers, and "Remaining" beside them holds nothing.
+  const heads = []
+  for (const [c, v] of top) heads[c - 1] = v
+  const three = trio(Array.from(heads, (h) => String(h ?? '')))
+  if (three) {
+    const [plan, spent, rest] = three.map((c) => c + 1), rows3 = [...body, ...(end && bare(rest, end) ? [end] : [])], full = rows3.filter((r) => [plan, spent].every((c) => at.number(at.cell(c, r))))
+    return full.length > 1 && full.length === rows3.length && rows3.every((r) => bare(rest, r)) ? full.map((row) => ({ row, col: rest, x: `${letter(plan)}${row}-${letter(spent)}${row}` })) : []
+  }
   // Rent, food and transport side by side, and an empty column "Total" at the end.
   const last = top.at(-1)
   if (p.length || q.length || !last || !/^\W*(?:(?:grand|overall) )?(?:totals?|sum|summe|gesamt)\W*$/i.test(last[1]) || body.length < 1 || !body.every((r) => bare(last[0], r))) return []
@@ -952,7 +963,7 @@ function settle(given, want = '', ask = '') {
   sheets = sheets.flatMap((s) => (s && !Array.isArray(s) && Array.isArray(s.sheets) ? [{ ...s, sheets: undefined }, ...s.sheets] : [s]))
   const fixed = [], lost = [], added = [], torn = sheets.map((s) => [s, strays(s)]).find(([, k]) => k.length > 1)
   if (torn) return { sheets, fixed, lost, added, odd: `On the sheet "${torn[0].name || 'Sheet'}" ${torn[1].slice(0, 6).map((k) => `"${k}"`).join(', ')} stand beside "rows" and not in it, so they would be lost. Put every row into "rows" as a list with one value for each heading, such as "rows": [["Rent", 900], ["Food", 300]].` }
-  sheets = together(sheets.flatMap(unpacked), want, ask)
+  sheets = together(sheets.flatMap(unpacked).map(require('./sheet-extras.cjs').rows), want, ask)
   // "=IF(B2="5","top","")" wants the text and no number, and so does a word that is cut out of another one and looked up.
   const quoted = /[=<>(]\s*\\"-?\d[\d.,]*\\"|SWITCH\([^"\\]*\\"-?\d|(?:LOOKUP|MATCH)\((?:(?:LEFT|RIGHT|MID|TEXT\w*|TRIM|CONCAT\w*|SUBSTITUTE)\(|[^,()]*&)/i.test(JSON.stringify(sheets))
   const paired = new Set(sheets.flatMap((s, i) => inner(s?.rows, pairs).map((o) => (o.sheet?.toLowerCase() ?? titled(s, i)) + '|' + o.c1)))
@@ -964,6 +975,8 @@ function settle(given, want = '', ask = '') {
   })
   let laid = lay(new Set())
   for (const [i, o] of laid.entries()) { const more = o && require('./sheet-form.cjs').widened(o); if (more) { fixed.push(`${laid.length > 1 ? `${sheets[i].name || 'Sheet'}: ` : ''}the heading "${o.headers.at(-1)}" stands above its numbers now, and "${more.at(-2)}" above the names in front of them`); o.headers = more } }
+  // Totals and formats that stand beside the rows, by the address of their cell.
+  const extras = require('./sheet-extras.cjs'), moved = laid.map((o, i) => (o ? extras.formulas(sheets[i], o.headers, o.list, fixed) : null))
   // "101" stays a text under "Room no.". Excel finds no text among numbers, so where a formula looks up or compares, the same "101" stays one everywhere.
   if (paired.size)
     for (let n = -1, kept; (kept = new Set(laid.flatMap((o) => (o ? o.list.flat() : [])).filter((v) => typeof v === 'string' && /\d/.test(v)).map((v) => v.trim()))).size > n; n = kept.size) laid = lay(kept)
@@ -1110,7 +1123,10 @@ function settle(given, want = '', ask = '') {
       const part = Math.max(...list.slice(0, i).map((x, j) => (j < n - row1 ? 0 : looks[l + (j + row1)] ? cents(looks[l + (j + row1)]) : /^=/.test(x[k]) || (typeof x[k] === 'number' && !Number.isInteger(x[k])) ? 2 : 0)))
       looks[l + (i + row1)] = part > cents(from) ? from.replace(/0(?:\.0+)?(?=\D*$)/, '0.' + '0'.repeat(part)) : from
     }
-    return { ...s, headers, rows: list, looks: Object.keys(looks).length ? looks : undefined }
+    const worn = extras.styles(s, headers, list, moved[nth])
+    Object.assign(looks, worn.looks)
+    extras.money(ask, headers, list, looks)
+    return { ...s, headers, rows: list, looks: Object.keys(looks).length ? looks : undefined, marks: Object.keys(worn.marks).length ? worn.marks : undefined }
   })
   if (below.length) fixed.push(...ended(sheets, below))
   return { sheets, fixed, lost, added }

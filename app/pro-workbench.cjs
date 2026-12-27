@@ -260,6 +260,8 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     }
   }
   if (action === 'build_spreadsheet' && payload.sheets) {
+    const extras = require('./sheet-extras.cjs'), unknown = extras.unknown(payload.sheets)
+    payload.sheets = extras.inside(payload)
     const form = require('./sheet-form.cjs'), S = require('./sheet-sums.cjs'), first = S.settle(payload.sheets, wish.totals, wish.ask), passed = form.passes(payload.outputPath || '')
     // Whatever way a call took to get here, a formula that no program can work out never stands in a file.
     const sums = !first.odd && (passed || (!first.lost.length && S.faults(first.sheets).length)) ? form.rescue(payload.sheets, wish.totals, wish.ask) : first
@@ -276,6 +278,7 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     const left = done?.created && require('./given.cjs').hint(require('./defects.cjs').grids(done.created), wish.ask)
     if (left) done.missing = left
     if (sums.gone?.length && done?.created) done.emptied = form.told(sums.gone)
+    if (unknown.length && done?.created) done.notMade = `${unknown.join(', ')}: this tool does not make that, so it is not in the file. Add it with run_python and openpyxl if the request needs it`
     if (sums.added.length && done?.created) done.added = `These were missing and were filled in: ${sums.added.slice(0, 12).join('; ')}`
     return sums.fixed.length && done?.created ? { ...done, corrected: `These formulas were wrong and were put right: ${sums.fixed.slice(0, 12).join('; ')}${sums.fixed.length > 12 ? ` and ${sums.fixed.length - 12} more` : ''}` } : done
   }

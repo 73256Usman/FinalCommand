@@ -74,6 +74,12 @@ function freed({ headers, list }) {
     if (rowSum(k)) out[i][k] = `=SUM(B${r}:${letter(k)}${r})`
     else emptied.push(letter(c) + r)
   }))
+  // Housing, Food and Transport each "add up" the two rows below them. When the others are empty now, the last one of them adds up nothing.
+  for (let k = 1; k < headers.length; k++) if (emptied.filter((h) => h.replace(/\d+/, '') === letter(k + 1)).length > 1) out.forEach((line, i) => {
+    const m = /^=SUM\(\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)\)$/i.exec(line[k] || '')
+    if (!m || at.label(i + 2) || block(at, i + 2).length || m[1].toUpperCase() !== letter(k + 1) || m[3].toUpperCase() !== letter(k + 1)) return
+    if (out.slice(+m[2] - 2, +m[4] - 1).every((r) => none(r?.[k]))) { line[k] = ''; emptied.push(letter(k + 1) + (i + 2)) }
+  })
   // The last column "Total" is the sum of its row, over columns that are all one kind of thing.
   function rowSum(k) {
     const side = headers.slice(1, k).map(String)
