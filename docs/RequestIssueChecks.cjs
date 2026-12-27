@@ -718,6 +718,49 @@ async function onTop() {
   check(order([...list, car], summary(`=SUM('${N}'!C2:C3)`, `=SUM('${N}'!C4:C6)`))[0] === 0, '165: a new row at the end stays there')
   check(order([car, ...list], summary(`=SUMIF('${N}'!B:B,"Income",'${N}'!C:C)`, `=SUMIF('${N}'!B:B,"Expense",'${N}'!C:C)`))[0] === 0, '165: totals that go by the type need no place')
 }
+// A call that sends only one of two sheets: the other one stays, and its totals go on counting.
+async function otherSheets() {
+  const { docAnalytics, meant, output } = app('pro-workbench.cjs'), { grids } = app('defects.cjs'), N = 'Q3 Budget transactions', at = (f) => path.join(dir, f), ASK = 'Add a new Expense row on 2026-07-25 for Car Insurance ($165) and keep the Summary formulas accurate.'
+  const list = [['Salary', 'Income', 5400], ['Consulting', 'Income', 950], ['Rent', 'Expense', 1950], ['Groceries', 'Expense', 420], ['Utilities', 'Expense', 185]], car = ['Car Insurance', 'Expense', 165], heads = ['Item', 'Type', 'Amount']
+  const summary = (last) => ({ name: 'Summary', headers: ['Metric', 'Value'], rows: [['Total Income', `=SUM('${N}'!C2:C3)`], ['Total Expenses', `=SUM('${N}'!C4:C${last})`], ['Net Savings', '=B2-B3']] })
+  const call = (f, sheets, ask = ASK, more = {}) => docAnalytics({ action: 'build_spreadsheet', outputPath: at(f), sheets: structuredClone(sheets), ...more }, dir, undefined, { ask, since: Date.now() - 60000 })
+  const shows = (f) => grids(at(f)).map((s) => s.name + ': ' + [...s.rows.values()].map((r) => [...r.values()].map((o) => o.v).join(' ')).join('; ')).join(' | '), start = (f) => call(f, [{ name: N, headers: heads, rows: list }, summary(6)], 'Create a budget file')
+  const TOTALS = /Total Income 6350; Total Expenses 2720; Net Savings 3630/
+  await Promise.all(['list.xlsx', 'sum.xlsx', 'col.xlsx', 'edit.xlsx', 'few.xlsx', 'gone.xlsx', 'fresh.xlsx', 'look.xlsx', 'extra.xlsx', 'bare.xlsx'].map(start))
+  const one = await call('list.xlsx', [{ name: N, headers: heads, rows: [...list, car] }])
+  check(TOTALS.test(shows('list.xlsx')) && /^"Summary" was not in this call and stays in the file as it was, except that these formulas now fit the new rows: Summary!B3 =SUM\('Q3 Budget transactions'!C4:C7\)$/.test(one.sheetsKept || ''), '165: the summary stays when a call sends only the list, and counts the new row', { one, shows: shows('list.xlsx') })
+  await call('list.xlsx', [summary(7)])
+  check(TOTALS.test(shows('list.xlsx')) && /^Q3 Budget transactions: .*Car Insurance Expense 165 \| Summary/.test(shows('list.xlsx')), '165: and the list stays when a call sends only the summary', shows('list.xlsx'))
+  // The new date column stands in front, so the amounts moved to another column.
+  await call('col.xlsx', [{ name: N, headers: ['Date', ...heads], rows: [...list, car].map((r) => ['2026-07-25', ...r]) }])
+  check(TOTALS.test(shows('col.xlsx')), '165: the formulas that stay follow a column that moved', shows('col.xlsx'))
+  const args = { action: 'edit', file: at('edit.xlsx'), sheets: [{ name: N, headers: heads, rows: [...list, car] }] }
+  const edited = await docAnalytics(structuredClone(args), dir, undefined, { ask: ASK, since: Date.now() - 60000 })
+  check(meant(args) === 'build_spreadsheet' && output(args) === at('edit.xlsx') && TOTALS.test(shows('edit.xlsx')), '165: "edit" with whole sheets writes these sheets', { edited, shows: shows('edit.xlsx') })
+  for (const a of [{ action: 'edit', file: 'a.docx', sheets: args.sheets }, { action: 'delete', file: 'a.xlsx', sheets: args.sheets }, { action: 'edit', file: 'a.xlsx' }]) check(meant(a) === a.action, '165: other changes are left to the message, ' + JSON.stringify(a).slice(0, 50), meant(a))
+  const few = await docAnalytics({ action: 'append', file: at('few.xlsx'), sheets: [{ name: N, rows: [car] }] }, dir, undefined, { ask: ASK, since: Date.now() - 60000 })
+  check(/^Nothing was changed\. .*would lose its 5 rows: .*Send the sheet with all its rows/.test(few.error || '') && /Salary Income 5400/.test(shows('few.xlsx')), '165: one new row alone does not replace the list', few)
+  // Where the request wants less, or another file, nothing is kept.
+  await call('gone.xlsx', [{ name: N, headers: heads, rows: list }], 'Remove the Summary sheet')
+  check(!/Summary/.test(shows('gone.xlsx')), '165: a sheet that is to go does go', shows('gone.xlsx'))
+  await call('fresh.xlsx', [{ name: 'Trips', headers: ['Place', 'Cost'], rows: [['Rome', 500], ['Oslo', 700]] }], 'Create a new workbook fresh.xlsx with my trips')
+  check(/^Trips: [^|]*$/.test(shows('fresh.xlsx')), '165: another workbook under the same name keeps nothing', shows('fresh.xlsx'))
+  // The look of a sheet that stays, stays.
+  const run = (code, f) => spawnSync(python, ['-c', code, f], { encoding: 'utf8' })
+  run('import openpyxl,sys\nw=openpyxl.load_workbook(sys.argv[1]);s=w["Summary"];s["B2"].number_format="$#,##0.00";s.column_dimensions["A"].width=33;w.save(sys.argv[1])', at('look.xlsx'))
+  await call('look.xlsx', [{ name: N, headers: heads, rows: [...list, car] }])
+  const look = run('import openpyxl,sys\nw=openpyxl.load_workbook(sys.argv[1]);s=w["Summary"];print(w.sheetnames, s["B2"].number_format, s.column_dimensions["A"].width, s["B3"].value)', at('look.xlsx'))
+  check(String(look.stdout ?? look).trim() === `['${N}', 'Summary'] $#,##0.00 33.0 =SUM('${N}'!C4:C7)`, '165: the look of a sheet that stays is the same', String(look.stdout ?? look))
+  // A new sheet that counts the list, sent alone.
+  await call('extra.xlsx', [{ name: 'By type', headers: ['Type', 'Total'], rows: [['Expense', `=SUMIF('${N}'!B2:B6,"Expense",'${N}'!C2:C6)`]] }], 'Add a sheet with the total by type')
+  check(/Salary Income 5400/.test(shows('extra.xlsx')) && /By type: Type Total; Expense 2555/.test(shows('extra.xlsx')), '165: a new sheet that reads the list does not take its place', shows('extra.xlsx'))
+  // The question before the step knows about it too, so such a call is not turned down.
+  process.env.FINALCOMMAND_KEY ||= 'check'
+  const agent = { session: { id: 'sheets1', header: { cwd: dir, createdAt: Date.now() - 600000 } } }, gate = (sheets) => app('file-access.cjs').gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'doc_analytics', arguments: { action: 'build_spreadsheet', outputPath: 'bare.xlsx', sheets }, agent }, { kind: 'allow' })
+  const fits = gate([summary(6)]), lost = gate([{ name: 'Summary', headers: ['Metric', 'Value'], rows: [['Total Income', "=SUM('No such sheet'!C2:C3)"], ['Total Expenses', "=SUM('No such sheet'!C4:C6)"]] }])
+  check(fits.kind === 'allow', '165: a summary alone that reads the list of the file is let through', fits)
+  check(lost.kind === 'deny' && /No such sheet/.test(lost.reason), '165: one that reads a sheet that is nowhere is still turned down', lost)
+}
 async function newRows() {
   const dir = path.join(temp, 'rows'); fs.mkdirSync(dir)
   const at = (f) => path.join(dir, f), { grids, defects, unmet } = app('defects.cjs'), given = app('given.cjs'), { apply } = app('office-edit.cjs'), { correct } = app('sheet-results.cjs')
@@ -869,7 +912,7 @@ async function units() {
 
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

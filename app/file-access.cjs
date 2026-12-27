@@ -130,6 +130,9 @@ function unfit(exec) {
   const kind = exec.name === 'doc_analytics' ? require('./pro-workbench.cjs').meant(a) : ''
   if (!file || !(/^build_/.test(kind) || (kind === 'convert_doc' && /\.docx$/i.test(file)))) return ''
   const wish = require('./wish.cjs').load(session?.id), ask = wish.ask || '', again = told.get(key) === ask, old = !again && there(file), name = path.basename(file), { ext, name: stem } = path.parse(file), out = []
+  // What the call leaves out stays in the file, so its formulas may read there.
+  const whole = a.sheets && kind === 'build_spreadsheet' && require('./kept-sheets.cjs').join(a.sheets, file, { ask, since: require('./wish.cjs').since(session?.id), edit: /^(?:edit|update|modify|change|add|append|insert)/i.test(String(a.action || '')) }), sheets = whole ? whole.sheets : a.sheets
+  if (whole) require('./kept-sheets.cjs').follow(whole)
   // What was there before this chat stays, unless the request names it.
   if (old && old.birthtimeMs < session?.header?.createdAt) {
     let n = 2
@@ -137,11 +140,11 @@ function unfit(exec) {
     const lost = gone(file, a.sheets)
     // "A short word report" does not name report.docx.
     if (!String(wish.ask || '').toLowerCase().includes((kind === 'convert_doc' ? name : stem).toLowerCase())) out.push(`${name} was there before this chat, so it stays. For something new use the name "${stem}_${n}${ext}". To change ${name} itself, use edit.`)
-    else if (lost.length) out.push(`${name} also holds the sheets ${lost.slice(0, 12).join(', ')}. This call writes the whole file anew, so they would be gone. To add or change something use run_python with openpyxl (load_workbook, create_sheet, save), which keeps the rest. Only if the request wants the whole file replaced, send this call again.`)
+    else if (lost.length) out.push(`${name} also holds the sheets ${lost.slice(0, 12).join(', ')}. ${whole ? `They stay, but this call writes ${sheets.filter((s) => !whole.kept.some((k) => k.name === s.name)).slice(0, 4).map((s) => `"${s.name}"`).join(', ')} anew, so the look and the formats there would be gone` : 'This call writes the whole file anew, so they would be gone'}. To add or change something use run_python with openpyxl (load_workbook, create_sheet, save), which keeps the rest. Only if the request wants the whole file replaced, send this call again.`)
   }
-  const S = require('./sheet-sums.cjs'), sums = a.sheets && (S.typed(a.sheets, wish.totals, wish.ask, again) || S.broken(a.sheets, wish.totals, wish.ask, again)), form = sums && again && require('./sheet-form.cjs')
+  const S = require('./sheet-sums.cjs'), sums = sheets && (S.typed(sheets, wish.totals, wish.ask, again) || S.broken(sheets, wish.totals, wish.ask, again)), form = sums && again && require('./sheet-form.cjs')
   // It heard so once and does not know better: the workbook is written without these cells, as long as other formulas are left.
-  const saved = form && form.rescue(a.sheets, wish.totals, wish.ask), tries = (failed.get(key)?.ask === ask ? failed.get(key).n : 0) + 1
+  const saved = form && form.rescue(sheets, wish.totals, wish.ask), tries = (failed.get(key)?.ask === ask ? failed.get(key).n : 0) + 1
   if (sums) failed.size > 500 && failed.clear(), failed.set(key, { ask, n: tries })
   if (saved && !saved.odd && saved.gone.length && (saved.left || tries > 2)) form.pass(file)
   else if (sums) out.push(sums)

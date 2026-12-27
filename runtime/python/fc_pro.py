@@ -1038,6 +1038,15 @@ def action_build_spreadsheet(req: dict) -> dict:
     out.parent.mkdir(parents=True, exist_ok=True)
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
+    # The sheets that the call leaves out stay as they are, with their look.
+    keep = {str(k).lower() for k in req.get("keepSheets") or []}
+    if keep:
+        wb = openpyxl.load_workbook(str(out), keep_vba=out.suffix.lower() == ".xlsm")
+        for name in wb.sheetnames:
+            if name.lower() not in keep and name.lower() not in {str(s.get("name", "Sheet"))[:31].lower() for s in valid_sheets}:
+                del wb[name]
+        for one in req.get("patch") or []:
+            wb[one["sheet"]][one["cell"]] = one["formula"]
     hdr_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     hdr_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
     gone = []
@@ -1048,7 +1057,11 @@ def action_build_spreadsheet(req: dict) -> dict:
     except Exception:
         pass
     for s in valid_sheets:
-        ws = wb.create_sheet(title=str(s.get("name", "Sheet"))[:31])
+        title = str(s.get("name", "Sheet"))[:31]
+        place = next((i for i, n in enumerate(wb.sheetnames) if keep and n.lower() == title.lower()), None)
+        if place is not None:
+            del wb[wb.sheetnames[place]]
+        ws = wb.create_sheet(title=title, index=place)
         headers = s.get("headers") or []
         raw_rows = s.get("rows") or []
         if not headers and raw_rows and isinstance(raw_rows[0], dict):

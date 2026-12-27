@@ -208,8 +208,15 @@ const ALSO = {
 }
 const meant = (args) => {
   const said = String(args?.action || '').trim().toLowerCase(), known = Object.keys(ALSO).find((k) => ALSO[k].includes(said))
-  // "build_sp readspreadsheet" with sheets in the call. A name that speaks of changing something is left to the message about it.
-  return known || (!KNOWN.has(said) && Array.isArray(args?.sheets) && /build|spreadsheet/.test(said) && !/edit|updat|append|delet|replac|modif|fill|add/.test(said) ? 'build_spreadsheet' : said)
+  // "build_sp readspreadsheet" with sheets in the call. A name that speaks of taking something out is left to the message about it.
+  return known || (changing(args) ? 'build_spreadsheet' : !KNOWN.has(said) && Array.isArray(args?.sheets) && /build|spreadsheet/.test(said) && !/edit|updat|append|delet|replac|modif|fill|add/.test(said) ? 'build_spreadsheet' : said)
+}
+// {"action": "edit", "file": "budget.xlsx", "sheets": [...]} gives whole sheets, so these are written and all others stay.
+function changing(args) {
+  let sheets = args?.sheets
+  if (typeof sheets === 'string') try { sheets = JSON.parse(sheets) } catch {}
+  return /^(?:edit|update|modify|change|add|append|insert)(?:[_ -]?(?:sheets?|spreadsheet|workbook|xlsx|excel|rows?))?$/i.test(String(args?.action || '').trim()) && Array.isArray(sheets) && sheets.length > 0 && sheets.every((s) => s && typeof s === 'object' && Array.isArray(s.rows)) &&
+    /\.xls[xm]$/i.test(String(first(args, 'outputPath', 'output', 'output_path', 'path', 'file', 'file_path') ?? ''))
 }
 // The file that a call writes, under every name that models give it. "path" is the result when a source is there already.
 // The questions, the rules of the person and the tool itself all have to mean the same file.
@@ -217,6 +224,20 @@ function output(args = {}) {
   const action = meant(args), to = ['outputPath', 'output', 'output_path', 'outputFile', 'output_file', 'out', 'destination', 'dest', 'destinationPath', 'target', 'targetPath', 'saveAs', 'save_as']
   if (action === 'convert_doc') return String(first(args, ...to) ?? (first(args, 'file', 'files', 'file_path', 'inputPath', 'input', 'source', 'sourcePath') ? args.path : '') ?? '')
   return /^build_/.test(action) ? String(first(args, ...to, 'path', 'file', 'file_path') ?? '') : ''
+}
+// "append" with only the new row: the sheet would hold this one row and nothing else.
+function rowless(sheets, file) {
+  let old
+  try { old = require('./defects.cjs').grids(file) } catch { return '' }
+  const text = (v) => String(v ?? '').trim().toLowerCase(), K = require('./kept-sheets.cjs')
+  for (const s of sheets) {
+    const was = old.find((o) => text(o.name) === text(String(s.name ?? '').slice(0, 31)))
+    if (!was || !Array.isArray(s.rows) || was.rows.size < 3) continue
+    const had = K.written(was), before = new Set(K.lines(had).data.map(([, k]) => k)), now = K.lines(s).data.map(([, k]) => k)
+    if (before.size > 1 && now.length && now.length < before.size / 2 && !now.some((k) => before.has(k) || k === text(had.headers?.[0])))
+      return `Nothing was changed. A sheet in this call replaces the sheet of that name, and "${s.name}" would lose its ${had.rows.length} rows: ${JSON.stringify([had.headers || [], ...had.rows]).slice(0, 1500)}. Send the sheet with all its rows, the old and the new ones. The other sheets stay as they are.`
+  }
+  return ''
 }
 async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   let action = meant(args)
@@ -267,14 +288,24 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     require('./sheet-charts.cjs').take(payload, wish.ask, had)
     const extras = require('./sheet-extras.cjs'), unknown = extras.unknown(payload.sheets)
     payload.sheets = extras.inside(payload)
+    const K = require('./kept-sheets.cjs'), alter = changing(args), whole = K.join(payload.sheets, payload.outputPath || '', { ask: wish.ask, since: wish.since, edit: alter })
+    if (alter || whole) { const few = rowless(payload.sheets, payload.outputPath); if (few) return { error: few } }
+    if (whole) payload.sheets = whole.sheets
     const aligned = require('./row-shift.cjs').align(payload.sheets)
     let moved = []
     try { if (payload.outputPath && fs.existsSync(payload.outputPath)) moved = require('./new-row-place.cjs').place(payload.sheets, require('./defects.cjs').grids(payload.outputPath)) } catch {}
+    if (whole) K.follow(whole)
     const form = require('./sheet-form.cjs'), S = require('./sheet-sums.cjs'), first = S.settle(payload.sheets, wish.totals, wish.ask), passed = form.passes(payload.outputPath || '')
     // Whatever way a call took to get here, a formula that no program can work out never stands in a file.
     const sums = !first.odd && (passed || (!first.lost.length && S.faults(first.sheets).length)) ? form.rescue(payload.sheets, wish.totals, wish.ask) : first
     if (sums.odd) return { error: `Nothing was written. ${sums.odd}` }
     if (sums.lost.length) return { error: `There are no numbers to add up for ${sums.lost.slice(0, 6).join(', ')}, so nothing was written. ABOVE means the numbers over the cell in the same column, LEFT the numbers before it in the same row. Put the formula into the column or row that holds the numbers.` }
+    if (whole) {
+      payload.keepSheets = whole.kept.map((s) => s.name)
+      payload.patch = K.changes(sums.sheets, whole)
+      const stays = (s) => payload.keepSheets.some((k) => String(s?.name ?? s).slice(0, 31).toLowerCase() === k.toLowerCase()), about = (s) => !payload.keepSheets.some((k) => s.startsWith(k + '!') || s.startsWith(k + ':'))
+      sums.sheets = sums.sheets.filter((s) => !stays(s)), sums.fixed = sums.fixed.filter(about), sums.added = sums.added.filter(about)
+    }
     const file = payload.outputPath || '', again = require('./sheet-again.cjs').merge(file, sums.sheets)
     if (again.error) return { error: again.error }
     payload.sheets = again.sheets
@@ -283,6 +314,7 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     if (done?.created) await results.fill(done.created, signal).catch(() => {}), (done.nowHolds = results.table(done.created))
     if (done?.created) require('./sheet-again.cjs').keep(done.created, payload.sheets)
     if (done?.created && again.note) done.kept = again.note
+    if (done?.created && whole) done.sheetsKept = `${payload.keepSheets.map((k) => `"${k}"`).join(', ')} ${payload.keepSheets.length > 1 ? 'were not in this call and stay in the file as they were' : 'was not in this call and stays in the file as it was'}${payload.patch.length ? `, except that these formulas now fit the new rows: ${payload.patch.slice(0, 8).map((p) => `${p.sheet}!${p.cell} ${p.formula}`).join('; ')}` : ''}`
     if (done?.created && aligned.length) done.aligned = aligned.join('; ')
     if (done?.created && moved.length) done.moved = moved.join('; ')
     const left = done?.created && require('./given.cjs').hint(require('./defects.cjs').grids(done.created), wish.ask)
