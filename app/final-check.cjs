@@ -234,7 +234,7 @@ function still(ask, folder, turn, said) {
   // "Created budget.xlsx", and that one is the older file, which stayed as it was.
   const names = String(said || '').toLowerCase(), mixed = [...(turn.spared || [])].filter(([old, now]) => names.includes(old) && !names.includes(now) && !out.some((s) => s.toLowerCase().startsWith(old + ' has taken the place'))).map(([old, now]) => `The new ${/\.xls[xm]$/i.test(now) ? 'workbook' : 'file'} is ${now}. ${old} is the one from before and stayed as it was.`)
   // The first sentence says what is wrong. The rest tells the model how to repair it.
-  return (mixed.length ? '\n\n> **Checked by the app:** ' + mixed.join(' ') : '') + (out.length ? `\n\n> **Checked by the app, still open:** ${out.slice(0, 6).map((s) => s.split(', and ').map((x) => x.split(/\.\s+(?=[A-Z])/)[0]).join(', and ')).join('. ')}${out.length > 6 ? `. And ${out.length - 6} more files` : ''}.` : '')
+  return (mixed.length ? '\n\n> **Checked by the app:** ' + mixed.join(' ') : '') + (out.length ? `\n\n> **Checked by the app, still open:** ${out.slice(0, 6).map((s) => s.split(', and ').map((x) => x.split(/\.\s+(?=[A-Z])/)[0].replace(/\.+$/, '')).join(', and ')).join('. ')}${out.length > 6 ? `. And ${out.length - 6} more files` : ''}.` : '')
 }
 // Files this job made that still have a fault, also when the request never named them.
 function faulty(turn, folder) {

@@ -507,6 +507,9 @@ function asAsked() {
     const far = step('bins.xlsx', bins, sheet('s.cell(row=r[1].value, column=2).value = 1500')); ok(/B1201 \(1500\)|B1200 \(1500\)/.test(far) && /still holds 1200/.test(far), far)
     const twice = step('bins.xlsx', bins, sheet('r[1].value = 1500')); ok(/holds "Washers" 2 times/.test(twice), twice)
     fs.copyFileSync(at('bins.xlsx.bak'), at('bins.xlsx')); since++; const good = step('bins.xlsx', bins, sheet('r[1].value = 1500')); ok(!good, good)
+    // A script that makes the whole document anew ran twice, and its heading also stands inside the title.
+    fs.copyFileSync(at('crew.docx'), at('crew.docx.bak')); since++; const whole = 'from docx import Document\nd=Document(); d.add_heading("Cedar Closing Summary"); d.add_heading("Closing Summary", 2); d.add_paragraph("Total closing costs"); d.save("crew.docx")'
+    step('crew.docx', 'write the closing summary with the total closing costs', whole); const anew = step('crew.docx', 'write the closing summary with the total closing costs', whole); ok(!/ran again/.test(anew), anew)
     // Not a word about what was asked to be there twice, was there before, or belongs to an earlier request.
     fs.copyFileSync(at('bins.xlsx.bak'), at('bins.xlsx')); since++; const two = 'import openpyxl\nw=openpyxl.load_workbook("bins.xlsx"); s=w["Stock"]\ns.insert_rows(4); s["A4"] = "Nuts"; s["B4"] = 5; s["B5"] = "=SUM(B2:B4)"\nw.save("bins.xlsx")'
     // The same row below the total is no second word about "twice", but no sum counts it there.

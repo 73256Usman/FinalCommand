@@ -36,6 +36,9 @@ function note(file, code, asked, since) {
   if (jobs.size > 100) jobs.delete(jobs.keys().next().value)
   const want = squash(asked), again = !/\.bak\b/i.test(code) && ADDS.test(code)
   if (/\.bak\b/i.test(code)) for (const k of job.puts.keys()) job.puts.set(k, 0)
+  // A script that begins with an empty document writes the whole file anew, however often it runs: nothing of the run before is left in it.
+  const anew = /\b(?:Document|Presentation|Workbook)\(\s*\)/.test(code) && !/\b(?:Document|Presentation|load_workbook)\(\s*[^\s)]|\bfc_\w+/.test(code)
+  if (anew) job.puts.clear()
   // "Dana Ortiz | Counsel" holds two things that the request names.
   for (const s of written(code)) if (s.split(/\s*\|\s*/).every((x) => want.includes(squash(x)))) job.puts.set(s, (job.puts.get(s) || 0) + (again || !job.puts.has(s) ? 1 : 0))
 }
@@ -69,7 +72,7 @@ function faults(file, asked = '') {
   if (gone.length) out.push(`does not hold ${gone.slice(0, 5).map((s) => `"${s.slice(0, 60)}"`).join(', ')}, although the script was to write ${gone.length > 1 ? 'them' : 'it'}. The line was skipped: a condition was never true or a loop found nothing. Put ${gone.length > 1 ? 'them' : 'it'} in with edit on this file: old_string is the line before the new one as read shows it, new_string is that line and the new line below it`)
   // "Total" can be the heading of a column and the name of the last row.
   const twice = [...job.puts].filter(([s, n]) => n > 1 && !/^\W*(?:(?:sub|grand) ?)?(?:totals?|sums?|averages?|balance|amounts?|budget|income|expenses?|costs?|summe|gesamt|kosten|betrag)\W*$/i.test(s) && times(want, squash(s)) === 1 && times(now, squash(s)) - times(was, squash(s)) > 1).map(([s]) => s)
-  if (twice.length) out.push(`holds "${twice[0].slice(0, 60)}" ${times(now, squash(twice[0]))} times, because the script that adds it ran again on a file it had changed already.${back}`)
+  if (twice.length) out.push(`holds "${twice[0].slice(0, 60)}" ${times(now, squash(twice[0]))} times, because the script that adds it ran again on a file it had changed already${back ? '.' + back : ''}`)
   if (/\.pptx$/i.test(file)) {
     const had = kept ? stacked(kept.path) : new Map(), [slide, most] = [...stacked(file)].find(([n]) => !had.has(n)) || []
     if (slide) out.push(`shows the same words in ${most[1]} boxes of slide ${slide} ("${most[0].slice(0, 60)}"), so they lie over each other and nobody can read that slide: the script wrote into every shape, and a slide has a box for its title, one for its list and bars of color without words.${back || ' Give each box its own words and make the file again'}`)
