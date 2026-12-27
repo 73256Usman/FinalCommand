@@ -34,6 +34,12 @@ function bracket(code) {
       continue
     }
     if (ch === '/' && /^[(,=:[!&|?{};+\-*%<>~^]?$/.test(last)) { let set = false; for (i++; i < code.length && code[i] !== '\n' && (set || code[i] !== '/'); i++) { if (code[i] === '\\') i++; else if (code[i] === '[') set = true; else if (code[i] === ']') set = false } last = 'x'; continue }
+    // "new Chart(ctx, {type: 'line', data: {...}}, options: {...}})": every bracket has its partner, and one "}" still stands too early. Between ( and ) or in
+    // a list no name with a colon can follow a comma, so the object before it goes on there.
+    if (ch === ':' && /^[([]$/.test(open.at(-1)?.ch || '')) {
+      const m = /\}(\s*),(\s*)(["']?)([\w$-]+)\3\s*$/.exec(code.slice(Math.max(0, i - 300), i))
+      if (m) { const at = i - m[0].length; return { line: line(at), at, early: true, said: `the last "}" there (${short(code.slice(0, at + 1).split('\n').at(-1), 70)}) closes the object too early, since "${m[4]}:" after it still belongs into it. Take that one "}" out there, and put it in after the last part of the object` } }
+    }
     if (END[ch]) open.push({ ch, at: i, after: last })
     if (PAIR[ch]) {
       const was = open.pop()
@@ -63,7 +69,7 @@ function patch(code, module) {
     try { parse(code, module); return put.length ? { code, put } : null } catch (e) { if (e?.name !== 'SyntaxError') return null }
     const b = i < 3 && bracket(code)
     // One bracket too many, with nothing open at all: without it the rest reads as it was meant, or it does not read.
-    if (b?.extra) { put.push({ ch: code[b.at], at: b.at, out: true }); code = code.slice(0, b.at) + code.slice(b.at + 1); continue }
+    if (b?.extra || b?.early) { put.push({ ch: code[b.at], at: b.at, out: true }); code = code.slice(0, b.at) + code.slice(b.at + 1); continue }
     if (!b?.was || !certain(code, b)) return null
     const ch = END[b.was.ch]
     code = code.slice(0, b.at) + ch + code.slice(b.at)
