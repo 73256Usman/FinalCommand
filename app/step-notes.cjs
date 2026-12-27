@@ -472,7 +472,7 @@ function annotate(messages, turn, folder) {
         const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder, turn.at), asked: whole(), part: partOf(file) }
         if (/\.bak$/i.test(given.twin)) (turn.redone ??= new Map()).set(file, { twin: given.twin, asked: given.asked })
         // Most people never name the file they want. What this job made is checked at the end all the same.
-        try { if (!SOURCE.test(file) && require('node:fs').statSync(file).birthtimeMs >= (turn.at || Infinity) - 1000) (given.fresh = true), (given.folder = folder), (turn.made ??= new Map()).set(file, given) } catch {}
+        try { if (!SOURCE.test(file) && require('node:fs').statSync(file).birthtimeMs >= (turn.at || Infinity) - 1000) (given.fresh = true), (given.folder = folder), (given.sources = [...new Set([...(turn.tables || []), ...[...whole().matchAll(/[\w][\w.-]*\.(?:csv|tsv)\b/gi)].map((x) => path.resolve(folder, x[0]))])]), (turn.made ??= new Map()).set(file, given) } catch {}
         const found = wrong.defects(file, given)
         if (f.name === 'run_python' && /\.xlsx$/i.test(file)) { const now = require('./sheet-results.cjs').worked(file); if (now) note += `\nThe formulas in ${base(file)} give: ${now}. If one is not what it should be, put the cells right. Only these results are true for your answer.` }
         const other = cover.miskeyed(file, folder, partOf(file))

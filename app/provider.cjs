@@ -817,6 +817,7 @@ class Bridge {
           activeCtxHint || o.ctx,
           signal,
         )
+        if (liveTurn) liveTurn.tables = (evidence.tables || []).map((t) => t.file)
         // An order to the assistant that stands in a file is marked before the model reads it.
         evidence.planted = await require('./planted.cjs').screen(eng, evidence.rows, frame.question, signal).catch((e) => signal?.throwIfAborted())
         attachments.insert(body, frame, selected, evidence)

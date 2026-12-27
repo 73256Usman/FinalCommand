@@ -190,8 +190,22 @@ function lastLine() {
   is('144: a row as an object under several amounts', settle([S2('Budget', ['Item', 'Plan', 'Actual', 'Notes'], [['Rent', 900, 900, ''], ['Food', 300, 280, ''], { name: 'Total', formula: '=SUM(ABOVE)' }])], '', '').sheets[0].rows[2].join('|'), 'Total|=SUM(B2:B3)|=SUM(C2:C3)|')
   is('a line that nothing reads stays for the person', settle([S2('Income', H, [['Salary', ''], ['Total Income', '=SUM(B2:B2)']]), S2('Goals', M, [['Income', ''], ['Trip', '']])], '', ask).sheets[1].rows.map((r) => r.join('|')), ['Income|', 'Trip|'])
 }
+// 144: "Clean this bank export into a budget spreadsheet" gave three totals and no transaction, or a list of transactions that the bank never had.
+function source() {
+  const { rowless } = app('sheet-source.cjs'), { numbered } = app('sheet-sums.cjs'), file = path.join(temp, 'bank_march.csv'), euro = path.join(temp, 'konto.csv')
+  const rows = [['2026-03-01', 'Acme Payroll', '3200.00'], ['2026-03-02', 'Rent', '-1450.00'], ['2026-03-04', 'Whole Foods', '-142.18'], ['2026-03-06', 'Internet', '-79.99'], ['2026-03-09', 'Gas', '-48.60'], ['2026-03-15', 'Freelance', '650.00']]
+  fs.writeFileSync(file, 'Date,Description,Amount\n' + rows.map((r) => r.join(',')).join('\n') + '\n')
+  fs.writeFileSync(euro, 'Datum;Text;Betrag\n' + rows.map((r) => [r[0], r[1], r[2].replace('.', ',')].join(';')).join('\n') + '\n')
+  const book = (...sheets) => sheets.map((s, i) => ({ name: 'S' + i, rows: numbered(s) })), ask = 'clean this bank export into a real monthly budget spreadsheet with totals'
+  const totals = [['Category', 'Amount'], ['Income', '3850'], ['Expenses', '1720.77'], ['Net', '2129.23']], full = [['Date', 'Description', 'Amount'], ...rows], split = [['Date', 'Text', 'Income', 'Expense'], ...rows.map((r) => [r[0], r[1], +r[2] > 0 ? r[2] : '', +r[2] < 0 ? String(-r[2]) : ''])]
+  const madeUp = [['Date', 'Description', 'Amount'], ...[4500, 127.5, 200, 15.99, 48, 62.3].map((n, i) => ['2025-03-0' + i, 'Shop ' + i, String(n)])]
+  for (const f of [file, euro]) check(/holds none of the 6 rows of (?:bank_march|konto)\.csv, only what was worked out/.test(rowless(book(totals), [f], ask)), '144: totals without the rows of ' + path.basename(f), rowless(book(totals), [f], ask))
+  check(/amounts in its own rows do not stand in that file/.test(rowless(book(madeUp), [file], ask)), '144: rows that the file does not hold', rowless(book(madeUp), [file], ask))
+  for (const [what, b, f, q] of [['the rows are there', [totals, full], file, ask], ['income and costs in columns of their own', [split], file, ask], ['the rows of a European file', [full], euro, ask], ['a summary was asked for', [totals], file, 'summarize this bank export in an excel sheet with totals'], ['totals per category', [totals], file, 'make a spreadsheet with the totals per category'], ['no source', [totals], '', ask], ['a blank budget', [totals], file, 'what is in it?']])
+    check(rowless(book(...b), f ? [f] : [], q) === '', '144: no word when ' + what, rowless(book(...b), f ? [f] : [], q))
+}
 async function main() {
-  lastLine()
+  lastLine(); source()
   wishes(); empties(); parts(); summaries(); await beside(); await bank(); await hidden(); await apart(); await stubborn()
   fs.rmSync(temp, { recursive: true, force: true })
   assert.deepEqual(failed, [])

@@ -404,7 +404,7 @@ function crossed(file, info) {
   return looked.get(key)
 }
 // "about" is what the request says about this file, "twin" the file it was copied from.
-function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '' } = {}) {
+function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '', sources = [] } = {}) {
   let out = []
   try {
     const info = fs.statSync(file)
@@ -443,7 +443,9 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
         if (!BLANK.test(about) && head.length > 1) out.push(...gaps(head, rest, 0, asked, part))
       }
     }
-    if (ext === 'xlsx') { const s = unsummed(file, about, { fresh, asked }); if (s) out.push(s) }
+    const none = ext === 'xlsx' && fresh && sources.length && info.size < 3e6 ? require('./sheet-source.cjs').rowless(grids(file), sources, asked) : ''
+    if (none) out.push(none)
+    if (ext === 'xlsx' && !none) { const s = unsummed(file, about, { fresh, asked }); if (s) out.push(s) }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) out.push(...miscounted(file, folder))
     if (fresh && ext === 'xlsx' && info.size < 3e6) for (const { name, rows } of grids(file).slice(0, 8)) {
       const { products, letter } = require('./sheet-sums.cjs'), list = products(rows)
