@@ -48,6 +48,14 @@ async function main() {
     assert.doesNotMatch(last.at(-1).content, /Made up\?/)
   }
   pass('a typed value stays unproven when the harness repeats the script or a duration has the same number')
+  // 153: the table is attached, and the first script types the results worked out in the head beside the values of the table.
+  const sent = 'Compare these homes on yearly net income in out/homes.json.\n' + JSON.stringify({ path: 'homes.csv', readOnlyCopy: 'C:\\data\\homes.csv' }) + '\nHome,Price,Rent,Costs\nOak,420000,3600,1150\nFir,380000,3400,1100'
+  const first = (ask, script, made) => { put('out/homes.json', JSON.stringify(made, null, 2)); return annotate([{ role: 'user', content: ask }, call('h', 'run_python', { code: script }), told('h', JSON.stringify({ exitCode: 0, stdout: 'saved', stderr: '', fileChanges: ['created out\\homes.json (2 keys)'] }))], {}, work).at(-1).content }
+  const typed = "import json\nrows = {'Oak': [420000, 31700], 'Fir': [380000, 29800]}\njson.dump(rows, open('out/homes.json', 'w'))", made = { Oak: [420000, 31700], Fir: [380000, 29800] }
+  assert.match(first(sent, typed, made), /Not proven: 31700, 29800 in homes\.json were typed into the script/)
+  assert.doesNotMatch(first(sent, "import csv, json\njson.dump({r['Home']: 12 * (int(r['Rent']) - int(r['Costs'])) for r in csv.DictReader(open('homes.csv'))}, open('out/homes.json', 'w'))", { Oak: 29400, Fir: 27600 }), /Not proven/)
+  assert.doesNotMatch(first('Make out/homes.json with two homes and their yearly income.', typed, made), /Not proven/)
+  pass('results that the first script only typed beside an attached table are named, and calculated ones are not')
   const quiet = (before, script) => assert.doesNotMatch(annotate([...start, ...before, call('z', 'run_python', { code: script }), told('z', '{"exitCode":1,"stdout":"","stderr":"NameError: x"}')], {}, work).at(-1).content, /Made up\?/)
   quiet([call('r', 'doc_analytics', { action: 'extract_doc', path: 'in/tariff.pdf', find: 'berth' }), told('r', 'Berth 437')], code)
   quiet([call('r', 'run_python', { code: "import glob\nfor f in glob.glob('in/*.pdf'): print(open(f,'rb').read())" }), told('r', '{"exitCode":0,"stdout":"437"}')], code)

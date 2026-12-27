@@ -288,7 +288,8 @@ function annotate(messages, turn, folder) {
   const notes = turn ? (turn.notes ??= new Map()) : new Map()
   const seen = new Set(turn?.numbers || [])
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
-  let lists = [], data = false, changed = false
+  // An attached table is a source like one that a step has read, also for the very first script.
+  let lists = [], data = messages.some((m) => person(m) && /\\?"readOnlyCopy\\?":\s*\\?"[^"]+?\.(?:csv|tsv|xls[xm]?|json|pdf|docx|txt)\\?"/i.test(text(m))), changed = false
   const before = []
   const goals = wanted(messages, turn), saved = turn ? (turn.savedFiles ??= new Set()) : new Set(), pieces = new Map()
   let since = 0, runs = []
