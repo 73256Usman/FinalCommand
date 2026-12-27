@@ -810,10 +810,58 @@ async function otherSide() {
   const ask = 'Add a new Expense row on 2026-07-25 for Car Insurance ($165) and keep the Summary formulas accurate.', day = '2026-07-25', heads = ['Item', 'Amount', 'Date'], car = ['Car Insurance', 165, day]
   book('d0.xlsx', { T: [['Item', 'Amount'], ...list] }); book('d1.xlsx', { T: [heads, ...list.map((r) => [...r, day]), car] }); book('d2.xlsx', { T: [heads, ...list, car] })
   const told = (f, said = ask) => given.moved(grids(at('d0.xlsx')), grids(at(f)), said)
-  check(/gives the day of the new row to rows that were there before \(T!C2, C3/.test(told('d1.xlsx')), '165: a day that nobody named for the old rows is seen', told('d1.xlsx'))
+  check(/gives a day to rows that were there before \(T!C2, C3/.test(told('d1.xlsx')), '165: a day that nobody named for the old rows is seen', told('d1.xlsx'))
   check(!told('d2.xlsx') && !told('d1.xlsx', 'Add a row for Car Insurance ($165) and set every date to 2026-07-25'), '165: and not where the old rows have none, or it was asked for', told('d2.xlsx'))
   const plain = spawnSync(python, ['-c', 'import sys;sys.path.insert(0,sys.argv[1]);import openpyxl,fc_books;fc_books.ready()\nw=openpyxl.Workbook();s=w.active\nfor r in (["Item","Amount"],["Rent",5]): s.append(r)\ns.insert_cols(2, title="Date")\nfor row in s.iter_rows(min_row=2): print(row.row_number, s["B1"].value, s["C2"].value)', path.dirname(python)], { encoding: 'utf8' })
   check(plain.stdout.trim() === '2 Date 5', '165: a script may name the new column and ask a row for its number', plain.stdout + plain.stderr)
+}
+// 153 and 165: what a change by edit has to be compared with, a word sought in the wrong column, and averages typed as words.
+async function editedToo() {
+  const dir = path.join(temp, 'edited'); fs.mkdirSync(dir)
+  const at = (f) => path.join(dir, f), { grids, defects, twin } = app('defects.cjs'), given = app('given.cjs'), tools = app('local-tools.cjs'), sums = app('sheet-sums.cjs'), { correct } = app('sheet-results.cjs'), { misstated } = app('as-asked.cjs')
+  const book = (f, all) => spawnSync(python, ['-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]).items():\n s=w.create_sheet(n)\n for r in rows: s.append(r)\nw.save(sys.argv[1])', at(f), JSON.stringify(all)])
+  const ask = 'Add a new Expense row on 2026-07-25 for Car Insurance ($165) and keep the Summary formulas accurate.', day = '2026-07-25', list = [['Salary', 5400], ['Consulting', 950], ['Rent', 1950]], car = ['Car Insurance', 165]
+  // The copy that an edit left is the version from before the request.
+  book('b.xlsx', { T: [['Item', 'Amount'], ...list] }); fs.utimesSync(at('b.xlsx'), new Date(Date.now() - 9e5), new Date(Date.now() - 9e5))
+  await new Promise((r) => setTimeout(r, 1300))
+  const since = Date.now(), first = tools.captureOriginal('edit', at('b.xlsx'))
+  book('b.xlsx', { T: [['Date', 'Item', 'Amount'], ...list.map((r) => [day, ...r]), [day, ...car]] }); tools.saveUndo('chat-edited', first)
+  const old = twin(at('b.xlsx'), ask, dir, since)
+  check(/\.bak$/.test(old) && grids(old)[0].rows.size === 4, '165: a workbook that edit changed is compared with what it was', old)
+  check(defects(at('b.xlsx'), { about: ask, asked: ask, twin: old }).some((s) => /gives a day to rows that were there before \(T!A2, A3/.test(s)), '165: and the days that nobody named are seen there too', defects(at('b.xlsx'), { about: ask, asked: ask, twin: old }))
+  check(tools.onlyChanged(at('b.xlsx'), old) && !tools.firstKept(at('b.xlsx'), Date.now() + 5000), '165: an edit makes no file anew, and a later request has no copy yet')
+  // A new column with the kinds beside it, and days that are all made up.
+  const kinds = ['Income', 'Income', 'Expense'], made = ['2026-07-15', '2026-07-18', '2026-07-20'], heads = ['Date', 'Item', 'Type', 'Amount'], last = [day, 'Car Insurance', 'Expense', 165]
+  book('o.xlsx', { T: [['Item', 'Amount'], ...list] }); book('k1.xlsx', { T: [heads, ...list.map(([n, v], i) => [day, n, kinds[i], v]), last] }); book('k2.xlsx', { T: [heads, ...list.map(([n, v], i) => [made[i], n, kinds[i], v]), last] }); book('k3.xlsx', { T: [heads, ...list.map(([n, v], i) => [null, n, kinds[i], v]), last] })
+  book('p.xlsx', { T: [['Date', 'Item', 'Amount'], ...list.map(([n, v], i) => [made[i], n, v])] }); book('p1.xlsx', { T: [heads, ...list.map(([n, v], i) => [made[i], n, kinds[i], v]), last] })
+  const told = (a, b, said = ask) => given.moved(grids(at(a)), grids(at(b)), said)
+  for (const f of ['k1.xlsx', 'k2.xlsx']) check(/gives a day to rows/.test(told('o.xlsx', f)), '165: a day nobody named, with a new column of kinds: ' + f, told('o.xlsx', f))
+  check(!told('o.xlsx', 'k3.xlsx') && !told('p.xlsx', 'p1.xlsx') && !told('o.xlsx', 'k2.xlsx', 'Give every row a date in July and add a row for Car Insurance ($165)'), '165: empty days, days that were there and days that were asked for are fine', [told('o.xlsx', 'k3.xlsx'), told('p.xlsx', 'p1.xlsx')])
+  // SUMIF looks among the names for a kind.
+  const rows = list.map(([n, v], i) => [n, kinds[i], v]), made1 = (sum, data = rows) => { const out = sums.settle([{ name: 'Q3 Data', headers: ['Category', 'Type', 'Amount'], rows: data }, { name: 'Summary', headers: ['Metric', 'Value'], rows: sum }]); return out.sheets[1].rows.map((r) => r[1]).join(' ; ') }
+  check(made1([['Total Expenses', '=SUMIF(\'Q3 Data\'!A:A,"Expense",\'Q3 Data\'!C:C)']]) === '=SUMIF(\'Q3 Data\'!B:B,"Expense",\'Q3 Data\'!C:C)', '165: a kind is sought in the column of the kinds', made1([['Total Expenses', '=SUMIF(\'Q3 Data\'!A:A,"Expense",\'Q3 Data\'!C:C)']]))
+  check(made1([['Total Expenses', '=SUMIFS(\'Q3 Data\'!C:C,\'Q3 Data\'!A:A,"Expense")']]) === '=SUMIF(\'Q3 Data\'!B:B,"Expense",\'Q3 Data\'!C:C)', '165: also with SUMIFS')
+  const trips = [['Travel', 'Flight', 300], ['Food', 'Lunch', 20], ['Misc', 'Taxi', 15]], fine = [['Travel', '=SUMIF(\'Q3 Data\'!A:A,"Travel",\'Q3 Data\'!C:C)'], ['Taxi', '=SUMIF(\'Q3 Data\'!A:A,"Taxi",\'Q3 Data\'!C:C)']]
+  check(made1(fine, trips) === fine.map((r) => r[1]).join(' ; '), '165: a category without entries stays 0 when the others are found there', made1(fine, trips))
+  const two = '=SUMIFS(\'Q3 Data\'!C:C,\'Q3 Data\'!B:B,"Expense",\'Q3 Data\'!A:A,"Rent")'
+  check(made1([['Rent', two]]) === two, '165: two conditions stay two conditions', made1([['Rent', two]]))
+  const three = [['Total Income', '=SUMIF(\'Q3 Data\'!B:B,"Income",\'Q3 Data\'!C:C)'], ['Total Expenses', '=SUMIF(\'Q3 Data\'!B:B,"Expense",\'Q3 Data\'!C:C)']]
+  check(made1([...three, ['Net Savings', '=Q3-Q2']]).endsWith('=B2-B3'), '165: a net that reads empty cells takes the two totals', made1([...three, ['Net Savings', '=Q3-Q2']]))
+  check(made1([...three, ['Net margin %', '=Q3-Q2']]).endsWith('=Q3-Q2'), '165: a rate is not guessed')
+  // Averages typed as words, and formulas without their equals sign.
+  const sheet = (...more) => { const f = Math.random() + '.xlsx'; book(f, { T: [['Property', 'Price', 'Annual Net Income', 'Cap Rate (%)'], ['Cedar', 420000, 29400, 7], ['Elm', 380000, 27600, 7.26], ['Pine', 510000, 31800, 6.24], ...more] }); return grids(at(f)) }
+  const wrong = misstated(sheet(['Summary', 'Total Price: $1,310,000', 'Avg Annual Net Income: $8,600', 'Avg Cap Rate: 5.34%']))
+  check(/"Avg Annual Net Income: \$8,600" in C5, but the column "Annual Net Income" gives 29600\. Put =AVERAGE\(C2:C4\)/.test(wrong) && /gives 6\.83%/.test(wrong) && !/Total Price/.test(wrong), '153: an average typed as words is compared with its column', wrong)
+  check(!misstated(sheet(['Summary', 'Total Price: 1,310,000', 'Average Annual Net Income: $29,600', 'Avg Cap Rate: 6.8%'])) && !misstated(sheet(['Note: the total price is negotiable'], ['Highest Annual Net Income: Pine (31,800)'], ['Total cost: 500'])), '153: right ones and other words stay', misstated(sheet(['Summary', 'Total Price: 1,310,000', 'Average Annual Net Income: $29,600', 'Avg Cap Rate: 6.8%'])))
+  const net = [['Item', 'Price', 'Rent', 'Cost', 'Net', 'Rate'], ['Cedar', 420000, 3600, 1150, '(C2-D2)*12', '=E2/B2*100'], ['Elm', 380000, 3400, 1100, '(C3-D3)*12', '=E3/B3*100']]
+  book('t.xlsx', { T: net }); correct(at('t.xlsx'))
+  check(grids(at('t.xlsx'))[0].rows.get(2).get(5).x === '(C2-D2)*12', '153: a calculation without its equals sign becomes one', [...grids(at('t.xlsx'))[0].rows.get(2).values()])
+  book('r.xlsx', { T: [['Seat', 'Row', 'Price'], ['A2-B3', 1, 20], ['(C2/D2)', 2, 30]] }); correct(at('r.xlsx'))
+  check(!grids(at('r.xlsx'))[0].rows.get(2).get(1).f && !grids(at('r.xlsx'))[0].rows.get(3).get(1).f, '153: codes that only look like one stay words')
+  // A new formula the wrong way round, and the same one where the person wrote it.
+  const back = { T: [['Metric', 'Value'], ['Total Income', 6350], ['Total Expenses', 2555], ['Net Savings', '=B3-B2']] }
+  book('w1.xlsx', back); book('w2.xlsx', back); correct(at('w1.xlsx')); correct(at('w2.xlsx'), '', 'Set the net savings to =B3 - B2 please')
+  check(grids(at('w1.xlsx'))[0].rows.get(4).get(2).x === 'B2-B3' && grids(at('w2.xlsx'))[0].rows.get(4).get(2).x === 'B3-B2', '165: the wrong way round is put right, but not a formula of the person', [grids(at('w1.xlsx'))[0].rows.get(4).get(2).x, grids(at('w2.xlsx'))[0].rows.get(4).get(2).x])
 }
 async function newRows() {
   const dir = path.join(temp, 'rows'); fs.mkdirSync(dir)
@@ -1009,7 +1057,7 @@ async function units() {
 
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

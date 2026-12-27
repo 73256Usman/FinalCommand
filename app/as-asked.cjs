@@ -115,4 +115,26 @@ function scattered(sheets) {
   }
   return ''
 }
-module.exports = { note, begin, faults, astray, scattered, written, stacked }
+// "Avg Net Income: $8,600" typed into one cell as words, and the column "Net Income" gives another number.
+const FIGURE = /^\s*(total|sum|avg|average|mean|highest|max(?:imum)?|lowest|min(?:imum)?)\.?\s+(?:of\s+)?(\p{L}[^:=]{2,40}?)\s*[:=]\s*[$€£]?\s*(-?\d[\d,]*(?:\.\d+)?)\s*(%?)\s*$/iu
+function misstated(sheets) {
+  const { look } = require('./sheet-sums.cjs'), flat = (s) => String(s).replace(/\([^)]*\)/g, ' ').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), out = []
+  for (const { name, rows } of sheets) {
+    const { top, title, label } = look(rows)
+    if (!top || rows.size > 5000) continue
+    for (const [r, row] of rows) for (const [c, o] of row) {
+      const [, how, what, typed, share] = (!o.f && r > top && FIGURE.exec(o.v)) || []
+      if (!how) continue
+      const col = [...rows.get(top).keys()].filter((k) => flat(title(k)) === flat(what)), list = col.length === 1 ? [...rows].filter(([i, x]) => i > top && i !== r && !label(i) && /^-?\d+(?:\.\d+)?(?:e[-+]?\d+)?$/i.test(x.get(col[0])?.v || '')).map(([, x]) => +x.get(col[0]).v) : []
+      if (list.length < 2) continue
+      const sum = list.reduce((a, b) => a + b, 0), kind = /^(?:t|s)/i.test(how) ? 'SUM' : /^(?:a|me)/i.test(how) ? 'AVERAGE' : /^(?:h|ma)/i.test(how) ? 'MAX' : 'MIN', real = { SUM: sum, AVERAGE: sum / list.length, MAX: Math.max(...list), MIN: Math.min(...list) }[kind]
+      const n = +typed.replaceAll(',', ''), near = (x) => Math.abs(x - n) <= Math.max(10 ** -(typed.split('.')[1] || '').length, Math.abs(x) * 0.002)
+      if (near(real) || (share && near(real * 100))) continue
+      const l = require('./sheet-sums.cjs').letter, at = [...rows].filter(([i, x]) => i > top && i !== r && !label(i) && x.has(col[0])).map(([i]) => i)
+      out.push(`says "${o.v.trim().slice(0, 60)}" in ${sheets.length > 1 ? name + '!' : ''}${l(c)}${r}, but the column "${title(col[0])}" gives ${+(share && real < 1 ? real * 100 : real).toFixed(2)}${share}. Put =${kind}(${l(col[0])}${Math.min(...at)}:${l(col[0])}${Math.max(...at)}) there, and use this number in the answer`)
+    }
+  }
+  return out.slice(0, 4).join('; and ')
+}
+module.exports = {
+  misstated, note, begin, faults, astray, scattered, written, stacked }

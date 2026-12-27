@@ -140,19 +140,28 @@ function moved(was, now, ask) {
   for (const { name, rows } of was) {
     const next = now.find((s) => s.name === name)?.rows
     if (!next) continue
-    const words = (row) => [...row.values()].filter((o) => !o.f && /\p{L}{2}/u.test(o.v)).map((o) => o.v.toLowerCase()).join('|'), at = new Map()
+    const list = (row) => [...row.values()].filter((o) => !o.f && /\p{L}{2}/u.test(o.v)).map((o) => o.v.toLowerCase()), words = (row) => list(row).join('|'), at = new Map()
     for (const [r, row] of next) { const k = words(row); if (k) at.set(k, at.has(k) ? 0 : r) }
+    // The sheet may have a new column with the kind of each row: "Salary" is "Salary | Income" now. The words of the old row are all still there.
+    for (const row of rows.values()) {
+      const k = words(row), had = list(row)
+      if (!k || at.has(k)) continue
+      const same = [...next].filter(([, x]) => { const all = list(x); return had.every((w) => all.includes(w)) })
+      if (same.length === 1) at.set(k, same[0][0])
+    }
     const seen = new Map()
     for (const row of rows.values()) seen.set(words(row), (seen.get(words(row)) || 0) + 1)
     // "Date" is a new column: the day of the new row says nothing about the rows from before.
-    const born = (said.match(DAY) || []).map((d) => days(d).flatMap((x) => x.all)).flat(), stamped = []
+    // Any other day in such a row is made up, when the request does not hold it.
+    const born = (said.match(DAY) || []).map((d) => days(d).flatMap((x) => x.all)).flat(), stamped = [], ofDays = (all) => new Set([...all.values()].slice(0, 6).flatMap((row) => [...row].filter(([, o]) => /^\P{L}*(?:\p{L}+ )?(?:date|day|datum|tag|fecha)\P{L}*$/iu.test(o.v)).map(([c]) => c))), isDay = (cols, c, o) => days(o.v).length > 0 || (cols.has(c) && /^[34]\d{4}(?:\.\d+)?$/.test(o.v)), before = ofDays(rows), after = ofDays(next)
     for (const row of rows.values()) {
-      const k = words(row), r = seen.get(k) === 1 && at.get(k), put = r && [...next.get(r)].find(([c, o]) => !row.get(c)?.v && !o.f && o.v !== '' && (born.includes(Math.floor(o.v) - 25569) || days(o.v).some((d) => d.all.some((n) => born.includes(n)))))
+      const k = words(row), r = seen.get(k) === 1 && at.get(k), put = r && ![...row].some(([c, o]) => isDay(before, c, o)) && [...next.get(r)].find(([c, o]) => !o.f && o.v !== '' && (isDay(after, c, o) || (!row.get(c)?.v && born.includes(Math.floor(o.v) - 25569))))
       if (put && [...row.values()].some((o) => /^-?\d/.test(o.v))) stamped.push(letter(put[0]) + r)
     }
-    if (stamped.length) return `gives the day of the new row to rows that were there before (${name}!${stamped.slice(0, 8).join(', ')}${stamped.length > 8 ? ` and ${stamped.length - 8} more` : ''}), and nobody named a day for them. Empty these cells, keep the day of the new row, and say in the answer that the days of the older rows are not known`
+    if (stamped.length) return `gives a day to rows that were there before (${name}!${stamped.slice(0, 8).join(', ')}${stamped.length > 8 ? ` and ${stamped.length - 8} more` : ''}), and nobody named a day for them. Empty these cells, keep the day of the new row, and say in the answer that the days of the older rows are not known`
+    // A new column in front moves the others, so there a value counts as kept wherever it stands in its row.
     for (const row of rows.values()) {
-      const k = words(row), r = seen.get(k) === 1 && at.get(k), other = r && [...row].filter(([c, o]) => !o.f && /\d/.test(o.v) && next.get(r).get(c) && !next.get(r).get(c).f && next.get(r).get(c).v !== o.v && !(Number(next.get(r).get(c).v) === Number(o.v)) && !days(o.v).some((d) => d.all.includes(Math.floor(next.get(r).get(c).v) - 25569)))
+      const k = words(row), r = seen.get(k) === 1 && at.get(k), kept = r && next.get(r).size > row.size ? new Set([...next.get(r).values()].map((o) => Number(o.v))) : null, other = r && [...row].filter(([c, o]) => !kept?.has(Number(o.v)) && !o.f && /\d/.test(o.v) && next.get(r).get(c) && !next.get(r).get(c).f && next.get(r).get(c).v !== o.v && !(Number(next.get(r).get(c).v) === Number(o.v)) && !days(o.v).some((d) => d.all.includes(Math.floor(next.get(r).get(c).v) - 25569)))
       if (other?.length) out.push({ name, r, k: [...row.values()].find((o) => /\p{L}{2}/u.test(o.v)).v, cells: other.map(([c, o]) => [letter(c) + r, day(o), day(next.get(r).get(c))]) })
     }
   }

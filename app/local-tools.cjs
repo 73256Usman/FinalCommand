@@ -541,7 +541,7 @@ function captureOriginal(toolName, filePath) {
     const file = path.resolve(filePath)
     const stat = fs.statSync(file, { throwIfNoEntry: false })
     if (stat && (!stat.isFile() || stat.size > 20 * 1024 * 1024)) return null
-    return { tool: toolName, file, data: stat ? fs.readFileSync(file) : null }
+    return { tool: toolName, file, data: stat ? fs.readFileSync(file) : null, born: stat?.birthtimeMs }
   } catch {
     return null
   }
@@ -562,7 +562,7 @@ function recordPreMutation(sid, toolName, filePath) {
 function storeOriginal(sid, original) {
   if (!original) return null
   try {
-    const { tool: toolName, file: resolved, data } = original
+    const { tool: toolName, file: resolved, data, born } = original
     const existed = data !== null
     let backupFile = ''
     if (existed) {
@@ -582,6 +582,7 @@ function storeOriginal(sid, original) {
       file: resolved,
       existed,
       backupFile,
+      ...(born && { born }),
     }
     const stack = loadUndoStack(sid)
     stack.push(entry)
@@ -604,15 +605,25 @@ function keptByCommands() {
   } catch {}
   return rows.filter((e) => typeof e.file === 'string' && typeof e.backupFile === 'string' && path.dirname(path.resolve(e.backupFile)) === path.resolve(dir) && fs.existsSync(e.backupFile))
 }
-// The oldest copy of a file since a moment: how it was before this job touched it.
-function firstKept(file, since) {
-  const own = path.resolve(file).toLowerCase()
-  return keptByCommands().find((e) => path.resolve(e.file).toLowerCase() === own && Date.parse(e.ts) >= since - 1000)
+// Every copy of one file, the oldest first: those of commands and scripts, and those that the edits of each chat left. An edit changes a file and
+// never makes it anew, so it counts as one that read it.
+function keptCopies(file, since = 0) {
+  const own = low(file), root = path.join(homeDir(), 'temp', 'undo'), out = keptByCommands().filter((e) => low(e.file) === own)
+  let chats = []
+  try { chats = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && d.name !== 'commands') } catch {}
+  for (const { name } of chats) try {
+    const list = path.join(root, name, 'stack.json')
+    if (fs.statSync(list).mtimeMs < since - 1000) continue
+    for (const e of JSON.parse(fs.readFileSync(list, 'utf8'))) if (e.existed && !/^(?:undo|redo|command)$/.test(e.tool) && low(e.file) === own && fs.existsSync(e.backupFile)) out.push({ ...e, read: e.tool === 'edit' })
+  } catch {}
+  return out.filter((e) => Date.parse(e.ts) >= since - 1000).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts))
 }
+// The oldest copy of a file since a moment: how it was before this job touched it.
+const firstKept = (file, since) => keptCopies(file, since)[0]
 const keptBefore = (file, since) => firstKept(file, since)?.backupFile || ''
 // Every script since this copy read the workbook before it wrote it. So it was changed and not made anew, whatever is left of it.
 function onlyChanged(file, kept) {
-  const own = path.resolve(file).toLowerCase(), all = keptByCommands().filter((e) => path.resolve(e.file).toLowerCase() === own), at = all.findIndex((e) => path.resolve(e.backupFile) === path.resolve(kept))
+  const all = keptCopies(file), at = all.findIndex((e) => path.resolve(e.backupFile) === path.resolve(kept))
   return at >= 0 && all.slice(at).every((e) => e.read)
 }
 // Copies that no list names any more, and long texts that were only put aside for a chat.

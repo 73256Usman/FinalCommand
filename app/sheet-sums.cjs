@@ -392,6 +392,8 @@ function nowhere(x, book) {
   return one?.said === x.trim() && (one.c1 !== one.c2 || one.r1 !== one.r2) ? `names a whole range and not what to do with it, so an error or a single value shows. A total is =SUM(${one.said})` : ''
 }
 // "=SUMIF(D:D,"Income")" adds up the cells that say "Income" themselves, and a word is no number: it stays 0, whatever the sheet holds.
+// SUMIFS with one condition is SUMIF with the sum in front.
+const plural = (x) => x.replace(/(?<![\w.])SUMIFS\(((?:'[^']*'!)?[^,()'"]+),((?:'[^']*'!)?[^,()'"]+),([^,()]+)\)/gi, (_, sum, range, word) => `SUMIF(${range.trim()},${word.trim()},${sum.trim()})`)
 const MATCHES = /(?<![\w.])(?:SUM|AVERAGE)IF\(/gi, SALDO = /balance|saldo|running|cumulative|kumul/i
 function wordless(at, r, c, x, book) {
   const low = (o) => (o && !o.f ? o.v.trim().toLowerCase() : ''), rowsOf = (o) => (o?.sheet === undefined ? at.rows : book?.get(o.sheet.toLowerCase()))
@@ -410,10 +412,18 @@ function wordless(at, r, c, x, book) {
     if (!cols.has(k)) { const list = [...rows].filter(([i, row]) => i > top && row.has(k)).map(([, row]) => row.get(k)); cols.set(k, { n: list.filter(number).length, words: list.map(low).filter((v) => /\p{L}/u.test(v)) }) }
     return cols.get(k)
   }
+  x = plural(x)
   const bad = calls(x).filter((a) => {
     if (!a.word || a.alone || same(a.place, a.add)) return !!a.word
     // "SUMIF(D:D,"Income",C:C)": the numbers and the words have changed places.
     const [among, sum] = [a.place, a.add].map((o) => o && rowsOf(o) && column(rowsOf(o), o.c1))
+    // "SUMIF(Category,"Expense",Amount)" where "Expense" stands under Type: the names in this column are no kinds, and no sum of this sheet finds its word there.
+    // The name of an account may stand under "From" and be missing under "To": nothing went there, and 0 is right.
+    if ((sided(a.word) || /^(?:credits?|debits?)$/.test(a.word)) && among?.words.length && sum?.n && a.place.c1 === a.place.c2 && !among.words.includes(a.word)) {
+      const rows = rowsOf(a.place), others = table(rows).keys.filter((k) => k !== a.place.c1 && column(rows, k).words.includes(a.word))
+      const near = [...at.rows.values()].flatMap((row) => [...row.values()]).flatMap((o) => (o.x ? calls(typo(plural(o.x))) : [])).filter((o) => o.word && same(o.place, a.place))
+      if (rows !== at.rows && others.length === 1 && !near.some((o) => among.words.includes(o.word))) return true
+    }
     return !!among && !!sum && !sum.n && (sum.words.includes(a.word) || (sum.words.length > 0 && among.n > 0 && !among.words.length))
   })
   // The words stand in the column with the same heading as in front of the sum, or in the one that holds what the formulas of this sheet look for
@@ -424,7 +434,7 @@ function wordless(at, r, c, x, book) {
     const near = [...at.rows.get(r)].findLast(([k, o]) => k < c && /\p{L}/u.test(low(o)))?.[0], beside = rows === at.rows && place.r1 <= r && r <= place.r2 ? [c, near] : []
     if (!rows || place.c1 !== place.c2 || beside.includes(place.c1) || /[*?]/.test(word)) return ''
     const { title, keys } = table(rows), alike = (k, m) => !!title(k) && title(k).trim().toLowerCase() === at.title(m).trim().toLowerCase()
-    const asked = kept('asked', () => [...at.rows.values()].flatMap((row) => [...row.values()]).flatMap((o) => (o.x ? calls(typo(o.x)) : []))), sought = new Set(asked.filter((a) => a.word && same(a.place, place)).map((a) => a.word))
+    const asked = kept('asked', () => [...at.rows.values()].flatMap((row) => [...row.values()]).flatMap((o) => (o.x ? calls(typo(plural(o.x))) : []))), sought = new Set(asked.filter((a) => a.word && same(a.place, place)).map((a) => a.word))
     const cols = keys.filter((k) => !beside.includes(k)).map((k) => ({ k, ...column(rows, k) })), numbers = cols.filter((o) => o.n > o.words.length)
     const [words, next] = cols.map((o) => ({ k: o.k, own: o.words.includes(word), kin: alike(o.k, near), hits: o.words.filter((w) => sought.has(w)).length })).filter((o) => o.hits).sort((a, b) => b.kin - a.kin || b.hits - a.hits)
     // Hours and pay may both be meant, or the score and the hours. Then the heading above the formula has to say which. Years, codes and the
@@ -760,10 +770,17 @@ function hollow(at, r, c, x, book) {
     const cells = reads(x), beside = (o) => { const said = at.cell(o.c1, o.r1), row = [...(at.rows.get(o.r1) || [])].filter(([k, v]) => k > o.c1 && at.number(v)); return !!said && !said.f && /\p{L}/u.test(said.v) && o.r1 !== r && o.c1 < c && row.length === 1 && row[0][0] === c }
     if (cells.length > 1 && cells.every(beside)) return { what: 'counts with the words and not with the numbers beside them', sure: true, right: x.replace(/\$?[A-Z]{1,2}(\$?\d+)/gi, letter(c) + '$1') }
   }
+  // "Net Savings =Q3-Q2" where Q2 and Q3 are empty: this column has one total income and one total of the costs, and nothing else can be meant.
+  if (list.length && NET.test(at.name(r)) && !/%|margin|rate|marge/i.test(at.name(r)) && /^\$?[A-Z]{1,2}\$?\d+\s*-\s*\$?[A-Z]{1,2}\$?\d+$/i.test(x) && reads(x).every((o) => !at.cell(o.c1, o.r1))) {
+    const [plus, minus] = [1, -1].map((s) => [...at.rows.keys()].filter((i) => i !== r && at.label(i) && at.number(at.cell(c, i)) && sided(at.name(i)) === s))
+    if (plus.length === 1 && minus.length === 1) return { what: 'reads empty cells, and the two totals stand in this column', sure: true, right: `${letter(c)}${plus[0]}-${letter(c)}${minus[0]}` }
+  }
   return list.length ? { what: `counts with a cell that holds no number (${[...new Set(list)].slice(0, 3).join(', ')})`, sure: BARE.test(at.label(r)) } : null
 }
 // "D5" or "SUM(D2:D4)" written without the equals sign, in a column of numbers.
 function bare(at, r, c, v) {
+  // "(C4-D4)*12": brackets or a product of cells that all hold numbers. "A12-B13" alone may be two rooms.
+  if (r > at.top && /^[\s(]*[A-Z]{1,2}\d{1,4}(?:[\s()]*[-+*/][\s()]*(?:[A-Z]{1,2}\d{1,4}|\d+(?:\.\d+)?))+[\s)]*$/.test(v) && /[(*/]/.test(v) && closed(v)) { const all = reads(v); return all.length > 1 && all.every((o) => at.number(at.cell(o.c1, o.r1))) }
   if (r <= at.top || !/^(?:[A-Z]{1,2}\d{1,4}|(?:SUM|AVERAGE)\([A-Z\d:,$ ]+\))$/.test(v)) return false
   const one = /^([A-Z]+)(\d+)$/.exec(v)
   if (one && !at.number(at.cell(column(one[1]), +one[2]))) return false

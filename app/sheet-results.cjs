@@ -136,21 +136,23 @@ async function fill(file, signal, { limit = LIMIT, time = 25000 } = {}) {
 // with other mistakes, or leaves them. Only the text of the formula changes, and a workbook that was there before the request stays as it is.
 const plain = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&'), safe = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 // With the copy from before the request, only a formula that stood nowhere in it is touched: a script had put a wrong one over the right one of the person.
-function correct(file, before = '') {
+function correct(file, before = '', asked = '') {
   const done = []
   try {
     const { check } = require('./sheet-sums.cjs'), { grids } = require('./defects.cjs')
     const wrong = () => { const all = grids(file); if (all.length >= 40) return []; const book = new Map(all.map((s) => [s.name.toLowerCase(), Object.assign(s.rows, { sheet: s.name })])); return all.flatMap(({ name, rows }) => check(rows, name, book).map((o) => ({ ...o, name }))) }
+    // A formula that the person wrote into the request stays as it is.
+    const said = asked.replace(/[\s$]/g, '').toLowerCase(), wished = (x) => said.includes('=' + x.replace(/[\s$]/g, '').toLowerCase())
     const had = new Set(before ? grids(before).flatMap(({ rows }) => [...rows.values()].flatMap((r) => [...r.values()].filter((o) => o.x).map((o) => o.x))) : [])
     // One wrong cell can hide another that reads it.
     for (let round = 0, now = wrong(); round < 3 && now.length; round++) {
-      const sure = now.filter((o) => o.sure && !o.text && !o.only && !o.cells && o.right && o.right !== o.x && !had.has(o.x)), info = fs.statSync(file)
+      const sure = now.filter((o) => o.sure && (!o.text || !before) && !o.only && !o.cells && o.right && (o.text || o.right !== o.x) && !had.has(o.x) && !wished(o.x)), info = fs.statSync(file)
       if (!sure.length || info.size > LIMIT) break
       const old = fs.readFileSync(file), list = entries(old), parts = sheets(list), put1 = []
       for (const o of sure) {
         const e = list.find((x) => x.name === parts.get(o.name) || x.name === parts.get(safe(o.name)))
         if (!e) continue
-        const xml = text(e), next = xml.replace(CELL, (all, attrs, inside) => (at(attrs) !== o.here ? all : inside.replace(/<f>([^<]*)<\/f>/, (f, x) => (plain(x) === o.x ? `<f>${safe(o.right)}</f>` : f)) === inside ? all : `<c${attrs.replace(/\s*\bt="\w*"/, '')}>${inside.replace(/<f>[^<]*<\/f>/, `<f>${safe(o.right)}</f>`).replace(/<v\b[^>]*\/>|<v\b[^>]*>[^<]*<\/v>/, '<v></v>')}</c>`))
+        const xml = text(e), next = xml.replace(o.text ? WORDS : CELL, (all, attrs, inside) => (at(attrs) !== o.here ? all : o.text ? `<c${attrs.replace(/\s*\bt="\w*"/, '')}><f>${safe(o.right)}</f><v></v></c>` : inside.replace(/<f>([^<]*)<\/f>/, (f, x) => (plain(x) === o.x ? `<f>${safe(o.right)}</f>` : f)) === inside ? all : `<c${attrs.replace(/\s*\bt="\w*"/, '')}>${inside.replace(/<f>[^<]*<\/f>/, `<f>${safe(o.right)}</f>`).replace(/<v\b[^>]*\/>|<v\b[^>]*>[^<]*<\/v>/, '<v></v>')}</c>`))
         if (next !== xml) put(e, next), put1.push(o)
       }
       if (!put1.length) break
@@ -187,6 +189,7 @@ function numbers(file) {
 // The workbooks that the last steps made or changed.
 async function settle(messages, folder, signal, turn) {
   if (!folder) return
+  const asked = messages.filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((x) => x.text || '').join(' '))).join('\n').slice(-200000)
   const last = messages.findLastIndex((m) => m.role === 'assistant'), calls = new Map((messages[last]?.tool_calls || []).map((c) => [c.id, c.function]))
   for (const m of messages.slice(last + 1)) {
     const f = m.role === 'tool' && calls.get(m.tool_call_id), said = typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.map((x) => x.text || '').join('') : ''
@@ -194,7 +197,7 @@ async function settle(messages, folder, signal, turn) {
     let input = {}
     try { input = JSON.parse(f.arguments) } catch {}
     for (const file of require('./step-notes.cjs').results(f.name, input, said, folder).slice(0, 6)) if (!/^\.\.|:/.test(path.relative(folder, file))) {
-      if (turn?.at && f.name === 'run_python' && /\.xlsx$/i.test(file)) { if (isNew(file, turn)) { const words = numbers(file); if (words.length) (turn.numbered ??= new Map()).set(path.resolve(file).toLowerCase(), words) } const was = isNew(file, turn) ? '' : require('./local-tools.cjs').keptBefore(file, turn.at), done = was || isNew(file, turn) ? correct(file, was) : []; if (done.length) (turn.corrected ??= new Map()).set(path.resolve(file).toLowerCase(), done) }
+      if (turn?.at && /^(?:run_python|edit)$/.test(f.name) && /\.xlsx$/i.test(file)) { if (f.name === 'run_python' && isNew(file, turn)) { const words = numbers(file); if (words.length) (turn.numbered ??= new Map()).set(path.resolve(file).toLowerCase(), words) } const was = isNew(file, turn) ? '' : require('./local-tools.cjs').keptBefore(file, turn.at), done = was || isNew(file, turn) ? correct(file, was, asked) : []; if (done.length) (turn.corrected ??= new Map()).set(path.resolve(file).toLowerCase(), done) }
       await fill(file, signal)
     }
   }
