@@ -16,6 +16,7 @@ import re
 import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -57,14 +58,44 @@ def _plain(url: str) -> str:
 
 
 @functools.cache
+@functools.cache
+def _mine() -> frozenset:
+    """The addresses that this PC has, read from the list that Windows keeps. No port is taken for it: a program that does that makes the Windows Firewall ask the person."""
+    found = set()
+    try:
+        import ctypes
+        call, size = ctypes.WinDLL("iphlpapi").GetAdaptersAddresses, ctypes.c_ulong(0)
+        # All families, without the lists of multicast, anycast and name servers. The first call only says how much room the list needs.
+        for _ in range(4):
+            room = ctypes.create_string_buffer(size.value or 1)
+            code = call(0, 0x0E, None, room, ctypes.byref(size))
+            if code != 111:
+                break
+        word, step = ctypes.c_void_p, ctypes.sizeof(ctypes.c_void_p)
+        at = ctypes.addressof(room) if code == 0 and size.value else None
+        while at:  # each network card: its size and number, the next card, its name, its first address
+            one = word.from_address(at + 8 + 2 * step).value
+            while one:  # each address: its size and flags, the next address, where it stands
+                where = word.from_address(one + 8 + step).value
+                kind = ctypes.c_ushort.from_address(where).value
+                if kind in (2, 23):
+                    found.add(ipaddress.ip_address(ctypes.string_at(where + (4 if kind == 2 else 8), 4 if kind == 2 else 16)))
+                one = word.from_address(one + 8).value
+            at = word.from_address(at + 8).value
+    except (AttributeError, OSError, ValueError):  # not Windows
+        pass
+    try:
+        found.update(ipaddress.ip_address(f[4][0].partition("%")[0]) for f in socket.getaddrinfo(socket.gethostname(), None))
+    except (OSError, UnicodeError, ValueError):  # a name of this PC that cannot be looked up
+        pass
+    return frozenset(found)
+
+
 def _near() -> list:
     """The IPv6 networks that this PC has an address in. With IPv6 the devices of a home have public addresses, and the printer or the router beside this PC is the home network all the same."""
     # shortcut: the network is the first 64 bits of an address of this PC, so a neighbour under a public IPv4 address or in another part of the same site
     # counts as the public web, upgrade by asking Windows for the routes of its network cards when such a network is met.
-    try:
-        return [ipaddress.ip_network(f[4][0].partition("%")[0] + "/64", strict=False) for f in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET6)]
-    except (OSError, UnicodeError):  # no IPv6 here, or a name of this PC that cannot be looked up
-        return []
+    return [ipaddress.ip_network(f"{a}/64", strict=False) for a in _mine() if a.version == 6]
 
 
 def _own(ip: str) -> bool:
@@ -74,12 +105,7 @@ def _own(ip: str) -> bool:
         a = a.ipv4_mapped or (ipaddress.ip_address(int(a) & 0xFFFFFFFF) if a in _NAT64 else a)
     if a not in _TUNNEL and (not a.is_global or a.is_multicast or (a.version == 6 and (a not in _WEB6 or any(a in n for n in _near())))):
         return True
-    try:  # IPv6 gives a PC public addresses of its own, and only an address of this PC can be bound here
-        with socket.socket(socket.AF_INET6 if a.version == 6 else socket.AF_INET) as s:
-            s.bind((str(a), 0))
-        return True
-    except OSError:
-        return False
+    return a in _mine()  # IPv6 gives a PC public addresses of its own
 
 
 def _addresses(host: str, port: int) -> list:
@@ -256,11 +282,22 @@ def action_web_search(req: dict) -> dict:
     return {"query": query, "provider": provider, "count": len(results), "results": results}
 
 
-def _openalex(query: str, limit: int) -> list[dict]:
-    # Papers of every field: medicine, law, economics, engineering and more.
+_ARXIV_ID = re.compile(r"(?<![\w.])(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?(?![\w.])")
+
+
+def _openalex(query: str, limit: int, arxiv: bool = False) -> list[dict]:
+    # Papers of every field: medicine, law, economics, engineering and more. With arxiv only those that are on arXiv too, which is there when arXiv itself is busy.
+    _, title, newest = _terms(query)
+    ids, only = _ARXIV_ID.findall(query), []
+    if ids:
+        only.append("doi:" + "|".join("https://doi.org/10.48550/arxiv." + re.sub(r"v\d+$", "", i) for i in ids[:limit]))
+    elif arxiv:
+        only.append("locations.source.id:S4306400194")
+    if newest:
+        only.append(f"from_publication_date:{time.strftime('%Y-%m-%d', time.gmtime(time.time() - 540 * 86400))}")
     status, _, raw = _http_get("https://api.openalex.org/works?" + urllib.parse.urlencode({
-        "search": query, "per-page": limit,
-        "select": "id,display_name,publication_date,doi,authorships,abstract_inverted_index,cited_by_count,primary_location,open_access",
+        **({} if ids else {"search": title}), **({"filter": ",".join(only)} if only else {}), "per-page": limit,
+        "select": "id,display_name,publication_date,doi,authorships,abstract_inverted_index,cited_by_count,primary_location,open_access,locations",
     }), timeout=10.0, max_bytes=4 * 1024 * 1024)
     if status != 200:
         raise RuntimeError(f"OpenAlex HTTP {status}")
@@ -268,15 +305,16 @@ def _openalex(query: str, limit: int) -> list[dict]:
     for w in json.loads(raw.decode("utf-8", "replace")).get("results", []):
         words = {i: t for t, places in (w.get("abstract_inverted_index") or {}).items() for i in places}
         source = ((w.get("primary_location") or {}).get("source") or {}).get("display_name") or ""
+        on = next((m for m in (re.search(r"arxiv(?:\.org/abs/|\.)([a-z.-]*/?\d[\w./]*)", str(u), re.I) for u in [w.get("doi"), *((p or {}).get("landing_page_url") for p in w.get("locations") or [])]) if m), None)
         papers.append({
-            "id": w.get("doi") or w.get("id"),
+            "id": on.group(1) if on else w.get("doi") or w.get("id"),
             "title": re.sub(r"<[^>]+>|\s+", " ", w.get("display_name") or "").strip(),
             "authors": [(a.get("author") or {}).get("display_name") for a in (w.get("authorships") or [])[:6]],
             "published": w.get("publication_date") or "",
             "journal": source,
             "citedBy": w.get("cited_by_count"),
-            "url": w.get("doi") or w.get("id"),
-            "pdfUrl": (w.get("open_access") or {}).get("oa_url") or "",
+            "url": f"https://arxiv.org/abs/{on.group(1)}" if on else w.get("doi") or w.get("id"),
+            "pdfUrl": f"https://arxiv.org/pdf/{on.group(1)}" if on else (w.get("open_access") or {}).get("oa_url") or "",
             "summary": " ".join(words[i] for i in sorted(words))[:500],
         })
     return papers
@@ -287,16 +325,16 @@ def action_arxiv_search(req: dict) -> dict:
     limit = max(1, min(12, int(req.get("limit", 6) or 6)))
     if not query:
         return {"error": "query is required."}
-    # Both sources at once. One that is down or slow must not cost the answer.
+    # All sources at once. One that is down or slow must not cost the answer.
     from concurrent.futures import ThreadPoolExecutor, wait
-    pool = ThreadPoolExecutor(2)
-    jobs = {"OpenAlex": pool.submit(_openalex, query, limit), "arXiv": pool.submit(_arxiv, query, limit)}
-    first = jobs["OpenAlex"]
-    wait([first], timeout=11)
-    good = first.done() and not first.exception() and first.result()
-    # The person or the model asked for arXiv, so a slow answer from there is worth a few seconds.
-    wait([jobs["arXiv"]], timeout=6 if good else 11)
-    papers, seen, failed = [], set(), []
+    pool = ThreadPoolExecutor(3)
+    jobs = {"arXiv": pool.submit(_arxiv, query, limit), "OpenAlex": pool.submit(_openalex, query, limit), "OpenAlex on arXiv": pool.submit(_openalex, query, limit, True)}
+    index = [jobs["OpenAlex"], jobs["OpenAlex on arXiv"]]
+    wait(index, timeout=11)
+    good = all(j.done() and not j.exception() for j in index) and jobs["OpenAlex on arXiv"].result()
+    # arXiv itself is often busy. It gets a few seconds more, and longer when nobody else has its papers.
+    wait([jobs["arXiv"]], timeout=3 if good else 11)
+    papers, seen, failed = [], {}, []
     for name, job in jobs.items():
         if not job.done() or job.exception():
             failed.append(name)
@@ -304,29 +342,54 @@ def action_arxiv_search(req: dict) -> dict:
         for p in job.result():
             key = re.sub(r"\W+", "", p["title"].lower())
             if key and key not in seen:
-                seen.add(key)
-                papers.append({**p, "source": name})
+                seen[key] = {**p, "source": "arXiv" if "arxiv.org/" in p["url"] else "journal, not on arXiv"}
+                papers.append(seen[key])
+            elif key:  # the same paper with more known about it
+                seen[key].update({k: v for k, v in p.items() if v and not seen[key].get(k)})
     pool.shutdown(wait=False, cancel_futures=True)
-    if len(failed) == 2:
+    if len(failed) == 3:
         return {"query": query, "error": "The paper databases OpenAlex and arXiv could not be reached. Try web_search, or say that this could not be checked."}
-    # Titles that hold the words of the query come first.
-    asked = set(re.findall(r"\w{3,}", query.lower()))
-    papers.sort(key=lambda p: -len(asked & set(re.findall(r"\w{3,}", p["title"].lower()))) / max(1, len(asked)))
-    out = {"query": query, "count": len(papers[:limit + 2]), "papers": papers[:limit + 2]}
-    if failed:
-        out["notReached"] = failed
-    out["note"] = "Search results can be about something else. Only a paper whose title really matches is the one that was asked for."
+    asked = [_stem(w) for w in _terms(query)[0]]
+
+    def held(text: str) -> float:
+        words = {_stem(w) for w in re.findall(r"\w+", text.lower())}
+        return sum(w in words for w in asked) / max(1, len(asked))
+
+    # A title that was typed in full comes first, wherever the paper stands. After it what is on arXiv and holds all the words, then the other titles that hold most of them.
+    papers.sort(key=lambda p: (-(re.sub(r"\W+", "", p["title"].lower()) == re.sub(r"\W+", "", query.lower())), -(len(asked) > 3 and held(p["title"]) > 0.9), -(p["source"] == "arXiv" and held(p["title"] + " " + p["summary"]) > 0.9), -held(p["title"])))
+    papers = papers[:limit + 2]
+    out = {"query": query, "count": len(papers), "papers": papers}
+    on = sum(p["source"] == "arXiv" for p in papers)
+    out["note"] = "Search results can be about something else. Only a paper whose title really matches is the one that was asked for." + (
+        "" if on == len(papers) else f" {on} of these {len(papers)} are on arXiv, as source says. Do not call one of the others an arXiv paper.")
     return out
 
 
+def _stem(word: str) -> str:
+    """"Networks" and "network", "editing" and "edit" are one word for a search."""
+    word = word.lower()
+    for end in ("ings", "ing", "ies", "es", "s", "ed"):
+        if word.endswith(end) and len(word) - len(end) > 3:
+            return word[:-len(end)]
+    return word
+
+
+def _terms(query: str) -> tuple[list[str], str, bool]:
+    """The words of a query that say what the paper is about, the same with the little words between them, as in a title, and whether the newest ones are wanted."""
+    title = re.sub(r"^\W*(?:(?:please|find|search|get|show|me|some|two|three|the|a|real|good|arxiv|latest|newest|recent|new|scientific)\s+)*(?:papers?|preprints?|articles?|studies)\s+(?:on|about|of|for)\s+|\b(?:on|from|in)?\s*arxiv\b|^\W*(?:latest|newest|recent)\b", " ", query, flags=re.I).strip() or query
+    words = re.findall(r"[^\W_]+(?:[-'][^\W_]+)*", title)
+    small = set("a an the of in on at to for with from by and or as is are was be its their this that about into how what which do does".split())
+    return ([w for w in words if w.lower() not in small] or words)[:10], " ".join(words), bool(re.search(r"\b(?:latest|newest|recent)\b", query, re.I))
+
+
 def _arxiv(query: str, limit: int) -> list[dict]:
-    url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
-        "search_query": f"all:{query}",
-        "start": 0,
-        "max_results": limit,
-        "sortBy": "relevance",
-    })
-    status, _, raw = _http_get(url, timeout=10.0)
+    words, title, newest = _terms(query)
+    ids = _ARXIV_ID.findall(query)
+    # With plain spaces between the words arXiv looks for any of them, so "CRISPR gene editing" found papers on the names of genes. Every word has to be there.
+    # Somebody who writes ti: or au: knows how arXiv searches.
+    said = query if re.search(r"\b(?:ti|au|abs|cat|all|id):\S", query) else " AND ".join(f'all:"{w}"' if "-" in w else f"all:{w}" for w in words) + (f' OR ti:"{title}"' if len(words) > 2 else "")
+    ask = {"id_list": ",".join(ids[:limit])} if ids else {"search_query": said, "sortBy": "submittedDate" if newest else "relevance"}
+    status, _, raw = _http_get("https://export.arxiv.org/api/query?" + urllib.parse.urlencode({**ask, "start": 0, "max_results": limit}), timeout=10.0)
     if status != 200:
         raise RuntimeError(f"arXiv HTTP {status}")
     root = ET.fromstring(raw.decode("utf-8", "replace"))

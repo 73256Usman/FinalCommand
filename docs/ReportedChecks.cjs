@@ -67,6 +67,33 @@ print(json.dumps([fc_pro.action_wiki_summary({"query": "Jaguar Panthera onca big
   ok(wiki[4].title === 'Apple Inc.' && wiki[5].title === 'The World Is Not Enough', JSON.stringify(wiki.slice(4)))
   ok(wiki[0].title === 'Jaguar' && wiki[0].searchedFor, JSON.stringify(wiki))
   ok(/no article/.test(wiki[1].error), JSON.stringify(wiki))
+  // 170: spaces between the words let arXiv answer with papers on any one of them, and papers of a journal were given as arXiv papers.
+  const papers = run(`
+import urllib.parse
+asked, busy = [], False
+def entry(i, title): return f"<entry><id>http://arxiv.org/abs/{i}</id><title>{title}</title><summary>s</summary><published>2024-01-02</published><author><name>A</name></author></entry>"
+def work(title, doi, arxiv=None): return {"id": "W1", "display_name": title, "publication_date": "2018-03-30", "doi": doi, "cited_by_count": 7, "locations": [{"landing_page_url": "http://arxiv.org/abs/" + arxiv}] if arxiv else []}
+def get(url, **k):
+    q = {a: b[0] for a, b in urllib.parse.parse_qs(url.split("?", 1)[1]).items()}
+    asked.append(q)
+    if "export.arxiv" in url:
+        if busy: return 429, {}, b"Rate exceeded."
+        return 200, {}, ('<feed xmlns="http://www.w3.org/2005/Atom">' + entry("2404.18021v2", "CRISPR agents for gene editing") + "</feed>").encode()
+    on = [work("CRISPR agents for gene editing", "https://doi.org/10.1/a", "2404.18021"), work("Gene editing with CRISPR guides", "https://doi.org/10.48550/arxiv.2305.06769")]
+    return 200, {}, json.dumps({"results": on if "locations.source" in q.get("filter", "") or q.get("filter", "").startswith("doi:") else [work("CRISPR Gene Editing in the Kidney", "https://doi.org/10.1053/k")]}).encode()
+fc_pro._http_get = get
+find = lambda q: fc_pro.action_arxiv_search({"query": q, "limit": 2})
+out = {"both": find("Find two real arXiv papers on CRISPR gene editing")}
+busy = True
+out["busy"], out["id"], out["title"] = find("CRISPR gene editing"), find("arXiv:2404.18021v2"), find("CRISPR Gene Editing in the Kidney")
+print(json.dumps({**out, "asked": asked}))`)
+  const first = papers.asked.find((q) => q.search_query)?.search_query
+  ok(/^all:CRISPR AND all:gene AND all:editing\b/.test(first), 'arXiv has to hold every word: ' + first)
+  ok(papers.both.papers.filter((p) => p.source === 'arXiv').length === 2 && papers.both.papers[0].url.includes('arxiv.org/abs/2404.18021') && papers.both.papers[0].citedBy === 7, 'the papers on arXiv come first, each once: ' + JSON.stringify(papers.both))
+  ok(papers.both.papers.at(-1).source === 'journal, not on arXiv' && /2 of these 3 are on arXiv/.test(papers.both.note), 'the others are named as what they are')
+  ok(papers.busy.papers.slice(0, 2).every((p) => p.url.startsWith('https://arxiv.org/abs/')), 'arXiv is busy and its papers are found all the same: ' + JSON.stringify(papers.busy))
+  ok(papers.asked.some((q) => q.filter === 'doi:https://doi.org/10.48550/arxiv.2404.18021'), 'a number of arXiv is looked up as one')
+  ok(papers.title.papers[0].title === 'CRISPR Gene Editing in the Kidney', 'a full title comes first, wherever it stands')
   const page = run(`
 html = "<html><head><title>T</title></head><body><header><h1>Prices 2026</h1></header><main><section><h2>Plan <b>Pro</b></h2><p>" + "It costs 20 a month and holds all functions of the app for one person. " * 6 + "</p></section></main></body></html>"
 fc_pro._http_get = lambda url, **k: (200, {"Content-Type": "text/html"}, html.encode())
@@ -159,9 +186,11 @@ def connect(self, address):
     dialled.append(address[0])
     if address[0] != WEB and not ipaddress.ip_address(address[0]).is_loopback: raise OSError(address[0] + " is not dialled in a test")
     return dial(self, ("127.0.0.1", address[1]) if address[0] == WEB else address)
-def bind(self, address):
-    if address[0] != HERE: raise OSError(10049, "not an address of this PC")
+taken = []  # 179: a program that takes a port makes the Windows Firewall ask the person
+def bind(self, address): ipaddress.ip_address(address[0]).is_loopback or taken.append(address)  # urllib3 tries ::1 when it is loaded, which no firewall asks about
 socket.getaddrinfo, socket.socket.connect, socket.socket.bind = lookup, connect, bind
+mine = fc_pro._mine()
+fc_pro._mine = lambda: mine | {ipaddress.ip_address(HERE)}
 def said(url):
     try: return fc_pro._http_get(url, timeout=3)[2].decode()
     except Exception as e: return "not read: " + str(e)
@@ -180,8 +209,10 @@ else:
     out["odd"] = {u: said(u) for u in [f"http://{x}:{h}/secret" for x in ("", "127.0.0.1.", *ODD, "user:pw@" + WEB, SIX, PORT, "news.test:x")]}
     out["dialled"] = sorted(set(dialled))
     out["yes"] = {x: said(f"http://{x}:{h}/") for x in ("[2606:4700:4700::1111]", "[2606:4700:4700:0:0:0:0:1111]", "[::ffff:8.8.8.8]", "[64:ff9b::808:808]", "198.18.0.1")}
-print(json.dumps({**out, "seen": seen, "turned": len(asked)}))`)
+print(json.dumps({**out, "seen": seen, "turned": len(asked), "taken": taken, "mine": [str(a) for a in mine]}))`)
   const fee = /fee is 25/, d = net(false)
+  ok(!d.taken.length, '179: no port is taken to look at an address: ' + d.taken)
+  ok(d.mine.includes('127.0.0.1') && Object.values(os.networkInterfaces()).flat().every((a) => d.mine.includes(a.address.split('%')[0])), '179: the addresses of this PC are read from Windows: ' + d.mine.length)
   ok(d.page.status === 200 && fee.test(d.page.text) && d.page.title === 'News', 'a public page: ' + JSON.stringify(d.page)); ok(fee.test(d.moved.text), 'moved to www: ' + JSON.stringify(d.moved))
   ok(d.picky.status === 200 && fee.test(d.picky.text), 'a page that wants a browser: ' + JSON.stringify(d.picky)); ok(d.data.text === '{"fee": 25}', 'JSON: ' + JSON.stringify(d.data))
   // A long row of redirects between public pages arrives as it did, and an @ behind the ? is no name and password.
