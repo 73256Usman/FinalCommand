@@ -1209,9 +1209,57 @@ async function units() {
   check(/line 2/.test(bad.stderr) && /ZeroDivisionError/.test(bad.stderr), '171: and an error still names its line', bad)
 }
 
+// #153, #165: what the last tries left behind in a workbook or said about it.
+async function lastTries() {
+  const dir = path.join(temp, 'last-tries'), at = (f) => path.join(dir, f), { defects, grids } = app('defects.cjs'), { check: look, spelled } = app('sheet-sums.cjs'), { days } = app('file-totals.cjs')
+  fs.mkdirSync(dir)
+  const book = (f, all) => { spawnSync(python, ['-B', '-c', 'import openpyxl,sys,json,datetime\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]).items():\n s=w.create_sheet(n)\n for r in rows: s.append([datetime.date.fromisoformat(x[4:]) if isinstance(x,str) and x[:4]=="day:" else x for x in r])\nw.save(sys.argv[1])', at(f), JSON.stringify(all)], { windowsHide: true, cwd: dir }); return at(f) }
+  const faults = (f, all, asked = 'Build a clean Excel workbook of these flats.') => defects(book(f, all), { asked, fresh: true }).join('\n')
+
+  // A value with its formula behind it, the way the app shows a cell.
+  check(spelled('$6,350.00 (=SUM(C2:C3))') === 'SUM(C2:C3)' && spelled('18% (=B2/B3)') === 'B2/B3' && spelled('-40 (=B2-B3)') === 'B2-B3', '165: the formula behind a value is found', spelled('$6,350.00 (=SUM(C2:C3))'))
+  for (const s of ['12 (=a dozen', '$40 (incl. tax)', 'Rent (=B2)', '3 (=SUM(B2:B3)', '=SUM(B2:B3)', 12, null, '2 (= two)']) check(!spelled(s), '165: other words stay as they are: ' + s, spelled(s))
+  const { docAnalytics } = app('pro-workbench.cjs'), made = await docAnalytics({ action: 'build_spreadsheet', outputPath: at('shown.xlsx'), sheets: [{ name: 'Budget', headers: ['Item', 'Amount'], rows: [['Salary', 5000], ['Bonus', 400], ['Total', '$5,400.00 (=SUM(B2:B3))']] }] }, dir)
+  check(!made.error && grids(at('shown.xlsx'))[0].rows.get(4)?.get(2)?.x === 'SUM(B2:B3)', '165: and stands in the new workbook as a formula', made)
+  check(/shows a value with its formula behind it/.test(faults('typed.xlsx', { Budget: [['Item', 'Amount'], ['Salary', 5000], ['Bonus', 400], ['Total', '$5,400.00 (=SUM(B2:B3))']] })), '165: a script that writes it hears about it')
+  book('mend.xlsx', { Budget: [['Item', 'Amount'], ['Salary', 5000], ['Bonus', 400], ['Total', '$5,400.00 (=SUM(B2:B3))']] })
+  app('sheet-results.cjs').correct(at('mend.xlsx'))
+  check(grids(at('mend.xlsx'))[0].rows.get(4)?.get(2)?.x === 'SUM(B2:B3)', '165: and in a new workbook it is put right', [...grids(at('mend.xlsx'))[0].rows.get(4)])
+
+  // A formula of many parts was cut in the shown rows, and written back like that.
+  const long = ['Rent', 'Food', 'Power', 'Water'].map((n) => 'SUMIF(A:A,"' + n + '",B:B)').join('+')
+  book('long.xlsx', { S: [['Item', 'Amount'], ['Rent', 900], ['Food', 300], ['Costs', '=' + long]] })
+  const { table } = app('sheet-results.cjs')
+  check(table(at('long.xlsx')).includes('(=' + long + ')'), '165: a long formula is shown whole', table(at('long.xlsx')))
+  book('huge.xlsx', { S: [['Item', 'Amount'], ['Rent', 900], ['Costs', '=' + Array(12).fill('SUMIF(A:A,"Rent",B:B)').join('+')]] })
+  check(/ \.\.\. cut here\)/.test(table(at('huge.xlsx'))), '165: and a very long one says that it was cut', table(at('huge.xlsx')))
+
+  // A summary that points below the end of the table, or into the column of something else.
+  const flats = [['Flat', 'Price', 'Annual Rent', 'Cap Rate (%)'], ['Oak', 300000, 24000, 6], ['Ash', 200000, 18000, 6.6], ['Fir', 250000, 21600, 5.8]]
+  const sum = (rows, more = {}) => { const all = grids(book('sum.xlsx', { Flats: flats, Summary: [['Metric', 'Value'], ...rows], ...more })), whole = new Map(all.map((s) => [s.name.toLowerCase(), Object.assign(s.rows, { sheet: s.name })])); return look(all[1].rows, 'Summary', whole).map((o) => o.what).join('\n') }
+  check(/ends in row 4/.test(sum([['Best rent', '=Flats!C9']])), '153: a cell below the end of the other table', sum([['Best rent', '=Flats!C9']]))
+  check(/reads "Annual Rent".*"Cap Rate \(%\)" is column D/.test(sum([['Cap Rate (%)', '=AVERAGE(Flats!C2:C4)']])), '153: the average of another column than the line says', sum([['Cap Rate (%)', '=AVERAGE(Flats!C2:C4)']]))
+  for (const row of [['Cap Rate (%)', '=AVERAGE(Flats!D2:D4)'], ['Annual Rent', '=SUM(Flats!C2:C4)'], ['Rent of Oak', '=Flats!C2'], ['Average rent', '=AVERAGE(Flats!C2:C4)'], ['Cap Rate (%)', '=Flats!C2/Flats!B2*100'], ['Highest price', '=MAX(Flats!B2:B4)']]) check(!/ends in row|stands on the line/.test(sum([row])), '153: a right line stays: ' + row.join(' '), sum([row]))
+
+  // Three rows of numbers and no headings at all.
+  const bare = flats.slice(1)
+  check(/has no headings: the table begins at once with "Oak" in row 1/.test(faults('bare.xlsx', { Flats: bare })), '153: a table without headings', faults('bare.xlsx', { Flats: bare }))
+  check(!/no headings/.test(faults('bare2.xlsx', { Flats: bare }, 'Put these rows into Excel without headers.')), '153: nobody wanted some')
+  check(!/no headings/.test(faults('years.xlsx', { S: [['Year', 2024, 2025, 2026], ['Rent', 900, 950, 990], ['Food', 300, 310, 330]] })), '153: years are headings')
+  check(!/no headings/.test(faults('pairs.xlsx', { S: [['Salary', 5000], ['Rent', 1500], ['Food', 300]] })), '153: names with one value each need none')
+  check(!/no headings/.test(faults('good.xlsx', { Flats: flats })), '153: with headings all is well')
+
+  // The answer gives a day to rows that have none in the file.
+  const list = grids(book('days.xlsx', { Q3: [['Date', 'Type', 'Category', 'Amount'], [null, 'Income', 'Salary', 5400], [null, 'Expense', 'Rent', 1950], ['day:2026-07-25', 'Expense', 'Car Insurance', 165]] }))
+  const said = (...rows) => days('Done.\n\n| Date | Type | Category | Amount |\n|---|---|---|---|\n' + rows.map((r) => '| ' + r.join(' | ') + ' |').join('\n') + '\n', list, 'days.xlsx').map((d) => d.words).join('; ')
+  check(said(['2026-07-25', 'Income', 'Salary', '$5,400.00'], ['2026-07-25', 'Expense', 'Car Insurance', '$165.00']) === 'the row 2 (Salary) has no day, and not 2026-07-25', '165: a day that stands in the answer alone', said(['2026-07-25', 'Income', 'Salary', '$5,400.00']))
+  check(/has the day 2026-07-25, and not 2026-07-01/.test(said(['2026-07-01', 'Expense', 'Car Insurance', '$165.00'])), '165: or another day than the file', said(['2026-07-01', 'Expense', 'Car Insurance', '$165.00']))
+  check(!said(['', 'Income', 'Salary', '$5,400.00'], ['2026-07-25', 'Expense', 'Car Insurance', '$165.00'], ['2026-07-01', 'Income', 'Gift', '$10']), '165: right rows and rows that are not in the file say nothing')
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

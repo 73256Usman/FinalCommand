@@ -740,6 +740,25 @@ function vacant({ sheet, c1, r1, c2, r2 }, at, book) {
   // Of a very long sheet only the first rows are known.
   return r1 > 5000 || list.some((l) => l.some((r) => r >= r1 && r <= r2)) ? '' : !list.length ? (look(rows).top && [...all.get(rows).values()].some((l) => l.length > 3) ? 'bare' : '') : list.some((l) => l.length > 3) && list.every((l) => l.at(-1) < r1) ? 'empty' : ''
 }
+// "$6,350.00 (=SUM(C2:C3))": this is how the app shows a value and its formula, and as the text of a cell it is neither of the two.
+function spelled(v) {
+  const m = /^[-−(]?\s?[$€£]?\s?[-−]?\d[\d.,]*\)?\s?[%€$£]?\s*\(\s*=\s*([^]+)\)$/.exec(String(v ?? '').trim()), x = m?.[1].trim() || ''
+  return x && closed(x) && (x.match(/"/g) || []).length % 2 === 0 && /[A-Z]\$?\d|\(|[-+*/]/i.test(x) ? x : ''
+}
+// "=Rentals!B7" in a list of three houses that ends in row 4, and "=AVERAGE(Rentals!E2:E4)" on the line "Cap rate" while E holds the yearly rent.
+function astray(at, r, c, x, book) {
+  const m = /^(?:(SUM|AVERAGE|MIN|MAX|MEDIAN)\(([^(),]+)\)|([^(),]+))$/i.exec(x), [o, more] = m && x.includes('!') ? reads(x) : []
+  if (!o || more || o.sheet === undefined || o.c1 !== o.c2 || (!m[1] && (o.r1 !== o.r2 || !/^(?:'(?:[^']|'')+'|[^\s+*/^&-]+)!\$?[A-Z]+\$?\d+$/i.test(x)))) return null
+  const rows = book?.get(o.sheet.toLowerCase()), there = rows && look(rows), last = rows ? Math.max(0, ...rows.keys()) : 0
+  if (!there?.top || r <= at.top) return null
+  if (!m[1] && last > there.top && last < 5000 && o.r1 > last) return { what: `reads only empty cells, since "${o.sheet}" ends in row ${last}`, sure: true, right: '' }
+  const same = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}%]+/gu, ' ').trim(), own = same(at.name(r)), head = same(there.title(o.c1))
+  if (own.length < 4 || !head || head === own || head === same(at.title(c)) || at.label(r) || o.r1 <= there.top) return null
+  const right = [...rows.get(there.top).keys()].filter((k) => same(there.title(k)) === own)
+  // Nothing else than the column of that very name can be meant, as long as numbers stand in it.
+  if (right.length !== 1 || ![...rows.keys()].some((i) => i > there.top && there.number(there.cell(right[0], i)))) return null
+  return { what: `stands on the line "${at.name(r)}" and reads "${there.title(o.c1)}" (${o.said}), and "${there.title(right[0])}" is column ${letter(right[0])} of that sheet`, sure: true, right: '' }
+}
 const CONDITION = /\b(?:\w*IF\w*|IS\w+|COUNT\w*|SUBTOTAL|LEN|LEFT|RIGHT|MID|TRIM|TEXT\w*|CONCAT\w*|[VHX]?LOOKUP|INDEX|X?MATCH|INDIRECT|OFFSET|DATE\w*|TODAY|NOW|FILTER|UNIQUE|SORT\w*)\(|&|[<>=]|"/i
 // A calculation that uses a cell with nothing or with words in it.
 function hollow(at, r, c, x, book) {
@@ -909,7 +928,8 @@ function check(rows, name = '', book = null, strict = false) {
     // A formula over several cells that is marked as one works like that.
     if (a) continue
     const x = said && near(said)
-    if (!x && bare(at, r, c, v)) out.push({ what: 'is missing its equals sign', sure: true, here: letter(c) + r, x: v, text: true, right: v })
+    if (!x && spelled(v)) out.push({ what: 'is a text that shows a value with its formula behind it, so nothing can count with it. Write only the formula', sure: true, here: letter(c) + r, x: v, text: true, right: nameless(spelled(v)) ? '' : spelled(v) })
+    else if (!x && bare(at, r, c, v)) out.push({ what: 'is missing its equals sign', sure: true, here: letter(c) + r, x: v, text: true, right: v })
     if (!x) continue
     if (mended(x, book) !== x) { out.push({ what: 'has the name of a sheet without its single quotes, or something behind its last bracket', sure: true, here: letter(c) + r, x: said, right: mended(x, book) }); continue }
     if (typo(x) !== x) { out.push({ what: 'has a text in single quotes or a semicolon between its values, and Excel takes only "text" and commas', sure: true, here: letter(c) + r, x: said, right: wordless(at, r, c, typo(x), book)?.right || typo(said) }); continue }
@@ -928,6 +948,8 @@ function check(rows, name = '', book = null, strict = false) {
     const refused = refuses(x) || nowhere(x, book), next = repeated(at, r, c, x), word = wordless(at, r, c, x, book) || misnamed(at, r, c, x, book) || require('./sheet-form.cjs').parted(at, r, c, x, book) || require('./sheet-form.cjs').unkind(at, r, c, x, book)
     if (refused) { out.push({ what: refused, sure: true, never: true, here: letter(c) + r, x, right: '' }); continue }
     if (word?.right) { out.push({ ...word, here: letter(c) + r, x }); continue }
+    const far = astray(at, r, c, x, book)
+    if (far) { out.push({ ...far, here: letter(c) + r, x }); continue }
     const units = require('./sheet-units.cjs').fault(at, r, c, x)
     if (units) { out.push({ ...units, here: letter(c) + r, x }); continue }
     const signs = require('./sheet-signs.cjs').fault(at, r, c, x, book)
@@ -1381,4 +1403,4 @@ function broken(given, want, ask, again) {
   const hard = out.filter(([never]) => never).length
   return out.length ? `These formulas cannot work: ${out.sort((a, b) => !!b[0] - !!a[0]).slice(0, 6).map((x) => x[1]).join('; ')}.${sheets.length > 1 ? ` A cell of another sheet needs the name of that sheet, such as '${name(0)}'!B2.` : ''}${out.some(([, x]) => / names the sheet "/.test(x)) ? ' The whole file is written anew, so all its sheets belong into one call.' : ''}${out.some(([, x]) => /names no column/.test(x)) ? ' SUMIF takes the column with the words, the word, and the column with the numbers.' : ''} Correct the formulas and send the whole call again. ${hard ? 'Only a number that the request or a source gives is typed, what follows from others stays a formula. A cell that the person fills in later gets "" and no formula.' : 'If a cell shall stay empty for now, send the same call once more.'}` : ''
 }
-module.exports = { open, look, numbered, reads, column, nameless, typedOver, faults, RANGE, get words() { return { sided, side, NET, INCOME, COSTS, TAKEN, AMOUNTS, UNIT } }, check, settle, broken, sourced, lacking, products, letter, mistyped, typed, totalled, amountsOf }
+module.exports = { spelled, open, look, numbered, reads, column, nameless, typedOver, faults, RANGE, get words() { return { sided, side, NET, INCOME, COSTS, TAKEN, AMOUNTS, UNIT } }, check, settle, broken, sourced, lacking, products, letter, mistyped, typed, totalled, amountsOf }

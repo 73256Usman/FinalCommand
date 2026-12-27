@@ -291,7 +291,8 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     const K = require('./kept-sheets.cjs'), alter = changing(args), whole = K.join(payload.sheets, payload.outputPath || '', { ask: wish.ask, since: wish.since, edit: alter })
     if (alter || whole) { const few = rowless(payload.sheets, payload.outputPath); if (few) return { error: few } }
     if (whole) payload.sheets = whole.sheets
-    const aligned = require('./row-shift.cjs').align(payload.sheets)
+    const aligned = require('./row-shift.cjs').align(payload.sheets), formula = (v) => { const x = typeof v === 'string' && require('./sheet-sums.cjs').spelled(v); return x ? '=' + x : v }
+    for (const s of payload.sheets) if (Array.isArray(s?.rows)) s.rows = s.rows.map((r) => (Array.isArray(r) ? r.map(formula) : r && typeof r === 'object' ? Object.fromEntries(Object.entries(r).map(([k, v]) => [k, formula(v)])) : r))
     let moved = []
     try { if (payload.outputPath && fs.existsSync(payload.outputPath)) moved = require('./new-row-place.cjs').place(payload.sheets, require('./defects.cjs').grids(payload.outputPath)) } catch {}
     if (whole) K.follow(whole)

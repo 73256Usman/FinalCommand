@@ -127,6 +127,32 @@ function crossed(said, sheets, file) {
   }
   return out
 }
+// "| 2026-07-25 | Salary | 5,400 |", and the file has no day in the row of the salary.
+const DAY = /^\d{4}-\d\d-\d\d$/
+function days(said, sheets, file) {
+  const out = [], day = (o) => (!o?.v ? '' : /^\d{5}(?:\.0+)?$/.test(o.v) ? new Date(Date.UTC(1899, 11, 30) + Math.floor(+o.v) * 864e5).toISOString().slice(0, 10) : String(o.v).slice(0, 10))
+  let top = null
+  for (const raw of String(said).replace(/```[\s\S]*?(?:```|$)/g, ' ').split(/\r?\n/)) {
+    if (!/^\s*\|.*\|\s*$/.test(raw)) { top = null; continue }
+    const cells = raw.trim().slice(1, -1).split('|').map(clean)
+    if (cells.every((c) => /^:?-*:?$/.test(c))) continue
+    if (!top) { top = cells.map(bare); continue }
+    const i = cells.findIndex((c) => DAY.test(c))
+    if (i < 0 || !top[i] || cells.length !== top.length) continue
+    for (const { rows } of sheets.slice(0, 8)) {
+      const head = [...rows].find(([, r]) => [...r.values()].some((o) => bare(o.v || '') === top[i])), col = head && [...head[1]].find(([, o]) => bare(o.v || '') === top[i])[0]
+      if (!head) continue
+      // The row is found by all its other words, and only one row may fit.
+      const words = top.map((h, k) => [[...head[1]].find(([, o]) => h && bare(o.v || '') === h)?.[0], bare(cells[k])]).filter(([c, w], k) => k !== i && c && /\p{L}{2}/u.test(w)), fit = words.length ? [...rows].filter(([r, row]) => r > head[0] && words.every(([c, w]) => bare(row.get(c)?.v || '') === w)) : []
+      const [r, row] = fit[0] || [], has = day(row?.get(col))
+      if (fit.length !== 1 || (has && !DAY.test(has)) || has === cells[i]) continue
+      const own = cells[top.findIndex((h, k) => k !== i && /\p{L}{2}/u.test(cells[k]) && bare(cells[k]) === words.at(-1)[1])]
+      out.push({ name: `day of ${own}`, clause: raw.trim(), words: `the row ${r} (${own}) has ${has ? `the day ${has}` : 'no day'}, and not ${cells[i]}`, said: 0, holds: 0, file: path.basename(file), path: file })
+      break
+    }
+  }
+  return out
+}
 // "Cedar Duplex wins annual net income at $29,400": the figure is right, and Pine Duplex has 31,800 in the same column.
 const TOP = /\b(?:highest|most|largest|greatest|biggest|top|leads?|leading|leader|wins?|winner|winning|best|strongest)\b/i, LOW = /\b(?:lowest|least|smallest|cheapest|fewest|trails?|weakest|worst)\b/i
 const PLAIN = /\b(?:highest|most|largest|greatest|biggest|lowest|least|smallest|cheapest|fewest)\b/i, COSTS = /\b(?:costs?|price|expenses?|fees?|rent|spend\w*|debt|risk|vacancy|churn|loss\w*|time|days|hours|tax\w*|interest|error\w*|rank\w*|no|nr|id)\b/i
@@ -204,7 +230,7 @@ async function find(said, steps, folder, signal, ask = '') {
   const files = [], more = [], made = written(steps, folder), read = made.length || !SURE.test(ask) || OTHER.test(ask) ? [] : looked(steps, folder)
   // Two files that were only read can be two different months, so one of them alone says what is right.
   for (const file of read.length === 1 ? read : made) {
-    try { if (made.length && /\.xlsx$/i.test(file)) { const sheets = require('./defects.cjs').grids(file); more.push(...crossed(said, sheets, file), ...ranked(said, sheets, file)) } } catch {}
+    try { if (made.length && /\.xlsx$/i.test(file)) { const sheets = require('./defects.cjs').grids(file); more.push(...crossed(said, sheets, file), ...ranked(said, sheets, file), ...days(said, sheets, file)) } } catch {}
     if (!lines(said).length) continue
     try { files.push({ file, text: (await require('./document-search.cjs').parts(file, signal)).list.map((p) => p.text.replace(/\nformulas: [^\n]*/g, '')).join('\n') }) } catch {}
   }
@@ -217,4 +243,4 @@ function warn(turn, said, folder) {
   const open = list.filter((d) => { try { return (d.clause ? String(said).includes(d.clause) : has.has(Math.abs(d.said))) && fs.statSync(d.path || path.join(folder, d.file)).mtimeMs <= at } catch { return false } })
   return open.length ? '\n\n> **Look again:** ' + open.slice(0, 4).map((d) => (d.words ? `in ${d.file} ${d.words}` : `${d.name} is ${money(d.holds)} in ${d.file}, and this answer says ${money(d.said)}`)).join('; ') + '.' : ''
 }
-module.exports = { find, decks, ranked, differs, lines, crossed, written, looked, told, warn }
+module.exports = { find, days, decks, ranked, differs, lines, crossed, written, looked, told, warn }

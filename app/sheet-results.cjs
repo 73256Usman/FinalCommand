@@ -205,11 +205,13 @@ async function settle(messages, folder, signal, turn) {
 // What a person sees when the file is opened. Without it a model guesses what its formulas give, and says so.
 const letter = (n) => (n > 26 ? letter(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
 const round = (v) => (/^-?\d+\.\d{5,}$/.test(v) ? String(+Number(v).toFixed(4)) : v)
+// A formula that was cut here without a mark was written back into a workbook the way it stood here.
+const cut = (x, most) => (x.length > most ? x.slice(0, most) + ' ... cut here' : x)
 function table(file, most = 1600) {
   try {
     const all = require('./defects.cjs').grids(file), parts = []
     for (const { name, rows } of all.slice(0, 4)) {
-      const list = [...rows].map(([r, row]) => `row ${r}: ${Array.from({ length: Math.min(12, Math.max(...row.keys())) }, (_, i) => { const c = row.get(i + 1); return c ? (c.f ? `${round(c.v) || '?'} (=${c.x.slice(0, 60)})` : round(c.v).slice(0, 60)) : '' }).join(' | ')}`)
+      const list = [...rows].map(([r, row]) => `row ${r}: ${Array.from({ length: Math.min(12, Math.max(...row.keys())) }, (_, i) => { const c = row.get(i + 1); return c ? (c.f ? `${round(c.v) || '?'} (=${cut(c.x, rows.size > 12 ? 60 : 200)})` : round(c.v).slice(0, 60)) : '' }).join(' | ')}`)
       const short = list.length > 22 ? [...list.slice(0, 6), `... ${list.length - 16} rows more ...`, ...list.slice(-10)] : list
       parts.push((all.length > 1 ? `Sheet "${name}"\n` : '') + short.join('\n'))
     }

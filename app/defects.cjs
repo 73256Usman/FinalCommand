@@ -160,6 +160,19 @@ function headless(file, sheets) {
     return [`has numbers without a heading in the column${bare.length > 1 ? 's' : ''} ${bare.map(letter).join(' and ')}${sheets.length > 1 ? ` on the sheet "${name}"` : ''} (${bare.slice(0, 3).map((c) => `${letter(c)}${body[0][0]} is ${body[0][1].get(c).v}`).join(', ')}). Write what they are into ${bare.map((c) => letter(c) + top[0]).join(' and ')}`]
   })
 }
+// Three houses with five amounts each from row 1 on, and no headings at all.
+function topless(sheets, asked) {
+  if (/\b(?:no|without|skip|omit|drop|remove)\b[^.\n]{0,20}\bhead(?:er|ing)s?\b|\bohne\b[^.\n]{0,20}(?:überschrift|kopfzeile)/i.test(asked)) return ''
+  for (const { name, rows } of sheets) {
+    const all = [...rows].filter(([, r]) => [...r.values()].some((o) => o.v || o.f)).sort((a, b) => a[0] - b[0]), full = ([, r]) => /\p{L}{2}/u.test(r.get(1)?.v || '') && [...r].filter(([c]) => c > 1).length > 1 && [...r].every(([c, o]) => c === 1 || o.f || /^-?\d+(?:\.\d+)?$/.test(o.v))
+    // "Year, 2024, 2025, 2026" are headings too, although they are numbers.
+    const [first] = all, years = first && [...first[1]].filter(([c]) => c > 1).every(([, o], i, a) => !o.f && Number.isInteger(+o.v) && (!i || +o.v === +a[i - 1][1].v + 1))
+    if (all.length < 2 || years || !full(all[0]) || !full(all[1]) || all[0][1].size !== all[1][1].size) continue
+    const cols = [...all[0][1].keys()]
+    return `has no headings${sheets.length > 1 ? ` on the sheet "${name}"` : ''}: the table begins at once with "${all[0][1].get(1).v}" in row ${all[0][0]}, so nobody can say what the numbers in ${letter(cols[1])} to ${letter(cols.at(-1))} are. Write the file again with the headings side by side in the first row and the rows below them, and move the formulas down with them`
+  }
+  return ''
+}
 // "Property" alone in row 1, the amounts of three houses below it, and under those "Annual Net Income", "Cap Rate" and "Rank" in column A: the
 // headings were written one below the other, and the rows of data over most of them.
 function nameless(name, rows, sheets) {
@@ -595,6 +608,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     const ready = (s) => { const one = s && fresh && sources.length ? sources.map((x) => require('./payment-list.cjs').offer(x, asked, folder && !path.relative(folder, x).startsWith('..') ? path.relative(folder, x) : path.basename(x))).find(Boolean) : ''; return one ? `${s}. Or start again: ${one}` : s }
     if (none) out.push(ready(none))
     if (ext === 'xlsx' && fresh && !none && info.size < 3e6) { const own = require('./sheet-source.cjs'), all = grids(file), s = own.flattened(all) || own.lost(all, sources, asked); if (s) out.push(s) }
+    if (ext === 'xlsx' && fresh && !none && info.size < 3e6) { const s = topless(grids(file), asked); if (s) out.push(s) }
     if (ext === 'xlsx' && !none) { const s = unsummed(file, about, { fresh, asked }); if (s) out.push(ready(s)) }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) out.push(...miscounted(file, folder))
     if (fresh && ext === 'xlsx' && info.size < 3e6) for (const { name, rows } of grids(file).slice(0, 8)) {
