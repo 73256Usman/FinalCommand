@@ -355,6 +355,7 @@ class Engine {
   }
   status(phase, extra = {}) {
     this.state = { ...this.state, phase, ...extra }
+    if (this.state.loaded && this.state.ctx) this.lastCtx = this.state.ctx
     this.send('state', this.state)
   }
 
@@ -489,6 +490,9 @@ class Engine {
       await wait(60)
     }
   }
+  // The size that the next step has to fit in. While the model rests, that is the size it had, and not the one in the settings:
+  // a weak PC would get the long list of tools first and the short one a step later, and read everything twice.
+  room(o) { return (this.state.loaded && this.state.ctx) || (o?.autoContext !== false && this.lastCtx) || Number(o?.ctx) || 0 }
   stop(phase = 'Unloaded') {
     this.ver++
     this.op?.abort()
@@ -765,6 +769,10 @@ class Engine {
       Math.min(8192, Math.max(1024, Math.ceil(c.ctx / 16))),
       '-np',
       1,
+      // A question of the app often begins with the same rules and tools as the chat on screen. Without this the engine takes it for
+      // the same chat, writes over the rest of it, and reads all of that again afterwards. Now it puts the chat aside first.
+      '--slot-prompt-similarity',
+      0.9,
       '-t',
       c.threads,
       '-c',

@@ -175,8 +175,22 @@ function pages() {
   check(!back.stuck([ask, ...look(clean.replace('No errors while loading.', 'Error while loading: x is not defined'))], next({ action: 'check', url: 'm.html' })), '169: a page with an error may be tried once more')
 }
 
+// 168: the size that the first step is made for, and the chat that is put aside before a question of the app.
+function sizes() {
+  const { Engine } = app('engine.cjs'), e = new Engine(() => {}, () => false), auto = { ctx: 32768, autoContext: true }
+  check(e.room(auto) === 32768, '168: before the first start the settings count')
+  e.status('Ready', { loaded: true, ctx: 8192 })
+  check(e.room(auto) === 8192, '168: the size that runs')
+  e.stop()
+  check(e.room(auto) === 8192, '168: while the model rests, the size it had', e.room(auto))
+  check(e.room({ ctx: 16384, autoContext: false }) === 16384, '168: a size picked by hand')
+  clearInterval(e.timer)
+  const text = fs.readFileSync(path.join(__dirname, '../app/engine.cjs'), 'utf8')
+  check(/'--slot-prompt-similarity',\s*0\.9,/.test(text), '168: a question of the app does not write over the chat')
+}
+
 async function main() {
-  for (const part of [once, crashing, written, shown, circles, looking, pausing, pages]) await part()
+  for (const part of [once, crashing, written, shown, circles, looking, pausing, pages, sizes]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)

@@ -58,6 +58,12 @@ class Ahead {
     return e.state?.loaded ? [e.readyAt, e.state.ctx].join() : ''
   }
   again() { this.done = '' }
+  // While a tool runs, the model only looks idle. Reading something else then pushes out the chat it goes on with a moment later.
+  // A job that has not asked for anything in ten minutes is over, also when nobody said so.
+  working() {
+    const b = this.bridge
+    return !!b.turns?.size && Date.now() - (b.engine.last || 0) < 6e5
+  }
   read(system, { tools, think }, signal) {
     return this.bridge.engine.json('/v1/chat/completions', {
       model: 'FinalCommand', stream: false, max_tokens: 1, temperature: 0, cache_prompt: true,
@@ -74,7 +80,7 @@ class Ahead {
   async look() {
     const b = this.bridge, e = b.engine, key = this.key()
     // A long chat that the engine had to drop took the rules and tools with it. The next chat needs them.
-    if (!key || (key === this.done && !e.keep?.dropped) || this.now || b.active || b.learning || e.busy) return false
+    if (!key || (key === this.done && !e.keep?.dropped) || this.now || b.active || b.learning || e.busy || this.working()) return false
     if (e.keep) e.keep.dropped = false
     const head = pick(b.home, e.state.ctx)
     if (!head) return (this.done = key), false

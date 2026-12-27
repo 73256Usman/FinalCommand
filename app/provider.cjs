@@ -487,7 +487,9 @@ class Bridge {
           }
         }
       }
-      const activeCtxHint = eng.state.loaded ? eng.state.ctx : Number(o.ctx) || 0
+      // A model that is just starting says in a moment how much fits.
+      if (!eng.state.loaded && eng.loading) await Promise.race([eng.loading.catch(() => {}), new Promise((r) => signal.addEventListener('abort', r, { once: true }))])
+      const activeCtxHint = eng.room ? eng.room(o) : eng.state.loaded ? eng.state.ctx : Number(o.ctx) || 0
       if (currentTurn) currentTurn.canBrowse = !!this.canBrowse
       const mode = require('./routing.cjs').route(
         body,
@@ -567,7 +569,7 @@ class Bridge {
         // Instructions and files of the project. About a seventh of the context at most, so the work keeps its room.
         if (project) {
           const own = require('./project-settings.cjs')
-          const size = eng.state.loaded ? eng.state.ctx : o.ctx
+          const size = activeCtxHint || o.ctx
           own.inject(
             body.messages,
             await own.context(this.home, project, {
@@ -809,7 +811,7 @@ class Bridge {
           this.home,
           frame,
           selected,
-          eng.state.loaded ? eng.state.ctx : o.ctx,
+          activeCtxHint || o.ctx,
           signal,
         )
         attachments.insert(body, frame, selected, evidence)
