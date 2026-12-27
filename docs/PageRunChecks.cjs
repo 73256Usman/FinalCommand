@@ -71,6 +71,54 @@ function alone() {
   for (let i = 0; i < 50; i++) faults(html, dir)
   check(Date.now() - mid < Math.max(60, mid - from), 'the same page is run once', [mid - from, Date.now() - mid])
 }
-try { broken(); working(); unknown(); alone() } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) }
+// 137: the check found the fault, and the page still stayed as it was: the last check named the file and never showed it, the model asked to read it
+// first, and that was thrown away. Now the page and its lines stand in the question, a new fault may be told as well, and the person is told what stays.
+function repaired() {
+  const { annotate } = require(path.join(app, 'step-notes.cjs')), final = require(path.join(app, 'final-check.cjs')), name = 'runway.html'
+  const at = path.join(dir, 'job'), file = path.join(at, name), ask = 'build a saas runway calculator with sliders and a table, then open it so i can test it'
+  fs.mkdirSync(at)
+  const table = (row) => page('<table><tbody id="rows"></tbody></table>', `const cash = 900, burn = 100, rows = []\nfor (let m = 1; m <= 3; m++) {\n  ${row}\n}\ndocument.getElementById('rows').innerHTML = rows.map((r) => '<tr><td>' + r.m + '</td><td>' + r.left + '</td></tr>').join('')`)
+  const wrong = table('rows.push({ m, cash - burn * m })'), worse = table('rows.push({ m, left: cash - spend * m })'), right = table('rows.push({ m, left: cash - burn * m })')
+  let n = 0
+  const messages = [{ role: 'user', content: ask }], turn = { at: Date.now() - 50 }
+  const step = (tool, input, said) => {
+    messages.push({ role: 'assistant', content: '', tool_calls: [{ id: 'p' + ++n, type: 'function', function: { name: tool, arguments: JSON.stringify(input) } }] }, { role: 'tool', tool_call_id: 'p' + n, content: said })
+    return annotate(messages, turn, at).at(-1).content
+  }
+  const save = (html) => { fs.writeFileSync(file, html); return step('write', { file_path: name, content: html }, `<path>${file}</path>\n<type>file</type>\n<content>\nCreated file\n</content>`) }
+  const first = save(wrong)
+  check(/no browser can read.*cash - burn \* m" has none.*correct this now with edit, before the page is opened/s.test(first), 'the step says it', first)
+  step('desktop_ide', { action: 'open_vscode', file: name }, '{"error":"VS Code was not found on this computer."}')
+  step('pwsh', { command: 'Start-Process runway.html' }, 'Error: No window can be opened in this session.')
+  const q = final.question(messages, at, turn, 'The page is ready to test.')
+  check(q.startsWith('Not done yet. ') && q.includes(wrong) && /<lines>[^]*rows\.push\(\{ m, cash - burn \* m \}\)/.test(q) && /old_string is the wrong line/.test(q), 'the page and its lines stand in the question', q.slice(0, 600))
+  const told = final.notice(messages, at, 'The page is ready to test.', turn)
+  check(/still open:\*\* runway\.html has a script that no browser can read/.test(told), 'the person is told', told)
+  turn.finalChecks = 1
+  check(!/The page runway/.test(final.question(messages, at, turn, 'Ready.')), 'the same fault is not asked for again and again')
+  save(worse); turn.finalChecks = 2
+  const next = final.question(messages, at, turn, 'Ready.')
+  check(/spend is not defined/.test(next) && next.startsWith('Not done yet. '), 'another fault is told as well', next.slice(0, 400))
+  save(right)
+  check(!/The page runway/.test(final.question(messages, at, turn, 'Ready.')) && !/still open/.test(final.notice(messages, at, 'Ready.', turn)), 'a page that works is left alone')
+  // A look must not use the question up.
+  const again = { at: turn.at }
+  save(wrong); check(final.peek(messages, at, again) && /The page runway/.test(final.question(messages, at, again)), 'a look does not use it up')
+  // A page from before: what this job broke in it is told, and an old small thing is not.
+  const old = { at: Date.now() - 50 }, was = page('<b id="t">1</b><input id="t">', "document.getElementById('t').textContent = 2")
+  const made = fs.statSync(file).birthtimeMs; old.at = made + 3000
+  fs.writeFileSync(file, was); fs.utimesSync(file, new Date(old.at + 100), new Date(old.at + 100))
+  const change = [{ role: 'user', content: 'make the title of runway.html bigger' }, { role: 'assistant', content: '', tool_calls: [{ id: 'o1', type: 'function', function: { name: 'edit', arguments: JSON.stringify({ file_path: name, old_string: '1', new_string: '2' }) } }] }, { role: 'tool', tool_call_id: 'o1', content: 'Updated file' }]
+  annotate(change, old, at)
+  check(!/two elements/.test(final.notice(change, at, 'Done.', old)), 'an old small fault is not held against this job', final.notice(change, at, 'Done.', old))
+  fs.writeFileSync(file, wrong); fs.utimesSync(file, new Date(old.at + 100), new Date(old.at + 100))
+  check(/no browser can read/.test(final.notice(change, at, 'Done.', old)), 'a page that no longer works is told', final.notice(change, at, 'Done.', old))
+  // What has a name, and what is no object.
+  for (const [line, has] of [["const a = { b, 'c d': 1, [e]: 2, f() { return 1 }, ...g, get h() { return 2 } } +", 0], ['if (a) { b, c - 1 ', 0], ['x({ a, b.c })', 'b.c'], ['const f = () => { return { total: 1, a / b } }', 'a / b'], ['const o = { "x", y: 1 }', '"x"']]) {
+    const got = faults(page('', line + (has ? '' : '\n}}}')), dir).join(' ')
+    check(has ? got.includes(`"${has}" has none`) : !/has none/.test(got), 'names in ' + line, got)
+  }
+}
+try { broken(); working(); unknown(); alone(); repaired() } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) }
 console.log(failed ? `PageRunChecks: ${failed} FAILED, ${passed} passed` : `PageRunChecks: ${passed} checks passed`)
 process.exit(failed ? 1 : 0)

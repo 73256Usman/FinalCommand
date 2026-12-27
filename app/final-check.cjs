@@ -182,7 +182,8 @@ function still(ask, folder, turn, said) {
     const file = require('./file-place.cjs').place(folder, f, turn.at)
     if (!fs.existsSync(file) || !written(file, turn.at)) continue
     const about = require('./long-check.cjs').about(whole, f).join('\n')
-    const bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder, turn.at), asked: whole })
+    let bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder, turn.at), asked: whole })
+    if (bad.length && /\.html?$/i.test(file)) { const now = ofPage(file, turn), all = require('./page-script.cjs').faults(load(file) || '', path.dirname(file)); bad = bad.filter((s) => now.includes(s) || !all.includes(s)) }
     const typed = require('./step-notes.cjs').typedNumbers(file, turn)
     if (typed.length) bad.push(`holds ${typed.length > 1 ? 'numbers that were' : 'a number that was'} not calculated or found in a source: ${wrong.few(typed, 5)}`)
     if (bad.length) out.push(`${f} ${bad.join(', and ')}`)
@@ -203,6 +204,8 @@ function faulty(turn, folder) {
   const list = [...all].slice(-20).filter(inside).map(([file, given]) => [file, wrong.defects(file, given)])
   // A file that was to be changed, and the edit was refused. Only the value that the request gives for it counts here.
   for (const [file, asked] of [...(turn?.vain || [])].slice(-8).filter(inside)) if (!list.some((x) => x[0] === file && x[1].length)) { const s = wrong.unmet(file, asked); if (s) list.push([file, [s]]) }
+  // A page from before that was changed now: only that its script stops is said about it.
+  for (const file of [...(turn?.pageFiles || [])].slice(-8)) if (!all.has(file) && inside([file])) { const bad = ofPage(file, turn); if (bad.length) list.push([file, bad]) }
   return list.filter((x) => x[1].length)
 }
 function written(file, since) {
@@ -230,14 +233,39 @@ function undoes(turn, call) {
   const input = parse(call.function.arguments)
   return [...turn.corrections.values()].some((c) => c.old_string && c.old_string === input.new_string && c.new_string === input.old_string)
 }
+// What a page of this job shows wrongly. Of a page from before only that its script stops: an old small thing has nothing to do with the request.
+function ofPage(file, turn) {
+  try {
+    const list = require('./page-script.cjs').faults(load(file) || '', path.dirname(file))
+    return fs.statSync(file).birthtimeMs >= (turn?.at || 0) - 1000 ? list : list.filter((s) => /no browser can read|never closed|\bstops\b/.test(s))
+  } catch { return [] }
+}
+// A web page that does not work. The app has read it and has run it once, so this is no question. A small model that has to look for the place first
+// never gets to the correction, so the page and the lines stand right here. Another fault than before may be told as well, three in all.
+function pages(files, folder, turn) {
+  for (const file of new Set([...files, ...(turn.pageFiles || [])])) {
+    if (!/\.html?$/i.test(file) || !written(file, turn.at)) continue
+    const html = load(file) || '', list = ofPage(file, turn), told = turn.pagesTold || []
+    if (!list.length || told.length >= 3 || told.includes(file + list.join())) continue
+    turn.pagesTold = [...told, file + list.join()]
+    const rows = html.split(/\r?\n/), at = [...new Set([...list.join('\n').matchAll(/\bline (\d+)/g)].map((m) => +m[1]))].filter((n) => n && n <= rows.length).slice(0, 6), name = path.relative(folder, file).replaceAll('\\', '/')
+    const near = at.map((n) => `From line ${Math.max(1, n - 4)}:\n<lines>\n${rows.slice(Math.max(0, n - 5), n + 3).map((r) => r.slice(0, 400)).join('\n')}\n</lines>`).join('\n')
+    return `${SURE}The page ${name} does not work as it is. The app has opened it: it ${list.join('; it ')}.\n${html.length <= 2 * SIZE ? `${name} now contains:\n<file>\n${html}\n</file>${at.length ? `\n${near}` : ''}` : near}\n` +
+      `Correct this now with edit: ${at.length ? 'old_string is the wrong line exactly as it stands there, new_string the right one' : 'old_string is the place exactly as it stands there, new_string the right one'}. Look at every place of the script that uses what you change. Leave the rest of the page as it is, and do not write all of it again.`
+  }
+  return ''
+}
 // Only a look. Each reminder is given once, so a look must not use it up.
 const peek = (messages, folder, turn) => question(messages, folder, turn && { ...turn })
 // The question for the model, or an empty string when there is nothing to check.
 function question(messages, folder, turn, said = '') {
-  if (!folder || !turn || (turn.finalChecks || 0) > ROUNDS || turn.userDenied || turn.skippedQuestion) return ''
+  if (!folder || !turn || turn.userDenied || turn.skippedQuestion) return ''
   const done = work(messages, folder)
   if (!done) return ''
   const { ask, changed, ran, tried, failed, facts, acted } = done
+  const page = ask && !require('./long-check.cjs').isLong(ask) ? pages(changed.keys(), folder, turn) : ''
+  if (page) return page
+  if ((turn.finalChecks || 0) > ROUNDS) return ''
   // One more round when a correction itself crashed.
   if (!ask || require('./long-check.cjs').isLong(ask) || ((turn.finalChecks || 0) >= ROUNDS && !failed)) return ''
   const again = failed ? '\nThis script failed. Do not repeat it as it is. Find the cause of the error and run a corrected one:\n' + failed : ''

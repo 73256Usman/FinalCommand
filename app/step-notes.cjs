@@ -194,6 +194,8 @@ function typedInto(f, input) {
   return out.join('\n')
 }
 // The files that a step made or changed, from its own report.
+// A page is source code and also the result that the person opens.
+const PAGE = /\.html?$/i
 const SOURCE = /\.(?:py|js|cjs|mjs|ts|tsx|jsx|html?|css|bat|ps1|sh)$/i
 function results(name, input, said, folder) {
   const out = new Set(), cwd = path.resolve(folder, /^\s*\{\s*"ranIn":/.test(said) ? '.' : String(input.cwd || '.'))
@@ -476,7 +478,8 @@ function annotate(messages, turn, folder) {
         const given = { about: /\bempty\b|\bblank\b|\btemplate\b/i.test(partOf(file)) ? partOf(file) : '', twin: wrong.twin(file, whole(), folder, turn.at), asked: whole(), part: partOf(file) }
         if (/\.bak$/i.test(given.twin)) (turn.redone ??= new Map()).set(file, { twin: given.twin, asked: given.asked })
         // Most people never name the file they want. What this job made is checked at the end all the same.
-        try { if (!SOURCE.test(file) && require('node:fs').statSync(file).birthtimeMs >= (turn.at || Infinity) - 1000) (given.fresh = true), (given.folder = folder), (given.sources = [...new Set([...(turn.tables || []), ...[...whole().matchAll(/[\w][\w.-]*\.(?:csv|tsv)\b/gi)].map((x) => path.resolve(folder, x[0]))])]), (turn.made ??= new Map()).set(file, given) } catch {}
+        if (PAGE.test(file)) (turn.pageFiles ??= new Set()).add(file)
+        try { if ((!SOURCE.test(file) || PAGE.test(file)) && require('node:fs').statSync(file).birthtimeMs >= (turn.at || Infinity) - 1000) (given.fresh = true), (given.folder = folder), (given.sources = [...new Set([...(turn.tables || []), ...[...whole().matchAll(/[\w][\w.-]*\.(?:csv|tsv)\b/gi)].map((x) => path.resolve(folder, x[0]))])]), (turn.made ??= new Map()).set(file, given) } catch {}
         const mended = turn.mended?.get(path.resolve(file).toLowerCase())
         if (mended) turn.mended.delete(path.resolve(file).toLowerCase()), note += `\nThe app corrected the brackets of the script in ${base(file)} before it was saved: ${mended.map((p) => (p.out ? `one "${p.ch}" too many taken out of line ${p.line}` : `a missing "${p.ch}" put into line ${p.line}`)).join(', ')}. That is done.`
         const found = wrong.defects(file, given)
@@ -484,7 +487,7 @@ function annotate(messages, turn, folder) {
         const other = cover.miskeyed(file, folder, partOf(file))
         if (other) found.push(other)
         if (goals.some((g) => base(g) === base(file))) gaps.remember(turn, file, found, given)
-        if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}.${gaps.unused(turn, found)} If the source has ${/ has no value in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`
+        if (found.length) note += `\nLook at ${base(file)}: it ${found.join('; it ')}.${gaps.unused(turn, found)} ${PAGE.test(file) && require('./page-script.cjs').faults(content(file), path.dirname(file)).length ? 'The person sees a page that does not work, so correct this now with edit, before the page is opened or described.' : `If the source has ${/ has no value in /.test(found.join()) ? 'these values, put them in. If it really has none, leave them empty and say so in your answer' : 'more or something else, correct the file now'}.`}`
         // What was typed by hand can lose a third. A script that leaves out a third does so on purpose.
         const less = /\.(?:csv|tsv|json)$/i.test(file) ? cover.lost(file, folder, { least: /^(?:write|edit)$/.test(f.name) ? 0.6 : 0.85 }) : null
         if (less) note += `\nNot all of it? ${base(file)} ${cover.says(less)}. If the request leaves these out on purpose, go on. If not, they were lost on the way${/Typed by hand/.test(note) ? '.' : ': write the file again with run_python from the source, so that no row is copied by hand.'}`

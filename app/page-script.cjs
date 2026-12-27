@@ -115,12 +115,30 @@ function before(call, folder, turn) {
 // What an import or export means only a module knows. Everything else in it reads like a function that may wait.
 const plain = (code) => code.replace(/^[ \t]*import\b(?!\s*[(.])[^;\n{]*(?:\{[^}]*\}[^;\n]*)?;?/gm, (s) => s.replace(/[^\n]/g, ' ')).replace(/^([ \t]*)export\s+default\b/gm, '$1void  ').replace(/^([ \t]*)export\s+(?=(?:async|function|class|const|let|var)\b)/gm, '$1')
 const parse = (code, module, line = 1) => new vm.Script(module ? `(async()=>{${plain(code)}\n})` : code, { filename: 'page', lineOffset: line - 1 })
+// The first part of an object literal in this line that is worked out and has no name.
+function unnamed(text) {
+  for (const m of text.matchAll(/(?:[(,=:[]|\breturn|=>\s*\()\s*\{/g)) {
+    let deep = 0, from = m.index + m[0].length, i = from
+    const parts = []
+    for (; i < text.length; i++) {
+      const ch = text[i]
+      if (/["'`]/.test(ch)) { const end = text.indexOf(ch, i + 1); if (end < 0) break; i = end } else if (/[([{]/.test(ch)) deep++
+      else if (/[)\]}]/.test(ch) && --deep < 0) { parts.push(text.slice(from, i)); break } else if (ch === ',' && !deep) parts.push(text.slice(from, i)), (from = i + 1)
+    }
+    if (deep >= 0 || parts.length < 2 || parts.some((p) => /;|\b(?:const|let|var|if|for|return)\b/.test(p))) continue
+    const bad = parts.map((p) => p.trim()).find((p) => p && !/^(?:[\w$]+|\.\.\.[^]+|(?:(?:async|get|set)\s+)?(?:[\w$]+|"[^"]*"|'[^']*'|\[[^\]]*\])\s*(?::|\()[^]*)$/.test(p))
+    if (bad) return bad
+  }
+  return ''
+}
 function broken({ code, module, line }) {
   // The first line stays where it is, so that the numbers of the lines are those of the file.
   try { parse(code, module, line); return '' } catch (e) {
     if (e?.name !== 'SyntaxError') return ''
     const at = Number(/^page:(\d+)/.exec(e.stack)?.[1]) || line, text = code.split('\n')[at - line] || '', b = bracket(code)
-    const hint = b ? `: ${b.line + line - 1 === at ? '' : `line ${b.line + line - 1}, `}${b.said.replace(/\0(\d+)\0/g, (_, n) => +n + line - 1)}` : ''
+    // "{m, cash - burn * m}": an object needs a name for every value that is worked out.
+    const loose = !b && /^Unexpected (?:token|string|number|identifier)/.test(e.message) ? unnamed(text) : ''
+    const hint = loose ? `: in { } every value that is worked out needs a name in front of it, and "${short(loose, 60)}" has none. Write it as name: ${short(loose, 60)}, with the name that the rest of the script reads` : b ? `: ${b.line + line - 1 === at ? '' : `line ${b.line + line - 1}, `}${b.said.replace(/\0(\d+)\0/g, (_, n) => +n + line - 1)}` : ''
     return `has a script that no browser can read, so nothing on the page works and no number shows: ${e.message} in line ${at}${text.trim() ? ` (${short(text)})` : ''}${hint}`
   }
 }
