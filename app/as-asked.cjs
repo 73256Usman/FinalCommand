@@ -95,4 +95,21 @@ function astray(sheets) {
   }
   return ''
 }
-module.exports = { note, begin, faults, astray, written, stacked }
+// "P | r | i | c | e": a word was handed over where a list of cells belongs. Or each heading stands one row lower than the one before it.
+function scattered(sheets) {
+  const { letter } = require('./sheet-sums.cjs')
+  for (const { name, rows } of sheets) {
+    const all = [...rows.keys()].sort((a, b) => a - b).slice(0, 200), on = name ? ` on the sheet "${name}"` : ''
+    const words = all.map((n) => { const row = rows.get(n), last = Math.max(...row.keys()), cells = Array.from({ length: last }, (_, i) => row.get(i + 1)?.v ?? ' '); return cells.length > 4 && cells.every((v) => String(v).length === 1) ? [n, cells.join('').trim()] : null }).filter((x) => x && /\p{L}\p{Ll}{2}/u.test(x[1]) && /^[\p{L}\d][\p{L}\d ()%$€£.:/&-]+$/u.test(x[1])
+      // Columns that are called a, b, c, d, e are no word.
+      && ![...x[1].toLowerCase()].every((v, i, s) => !i || v.codePointAt(0) === s[i - 1].codePointAt(0) + 1))
+    if (words.length) return `has ${words.length > 1 ? 'words' : 'a word'} split into single letters${on}, one letter in each cell: ${words.slice(0, 6).map(([n, s]) => `row ${n} "${s}"`).join(', ')}. append() takes a whole row as a list: ws.append(["Name", "Price"]), so with headings and rows in two lists write ws.append(headers) first and then for row in data: ws.append(row)`
+    const one = (n) => { const row = rows.get(n); return row?.size === 1 && !/^[-\d.,$€£%\s]*$/.test([...row.values()][0].v || '') ? [...row.keys()][0] : 0 }
+    // The rows of data come right below. In an outline or a tree of people each line has one cell.
+    const under = (n) => { while (one(n)) n++; return (rows.get(n)?.size || 0) > 1 }
+    const at = all.findIndex((n, i) => one(n) && one(n + 1) === one(n) + 1 && one(n + 2) === one(n) + 2 && (i === 0 || !one(n - 1) || one(n - 1) !== one(n) - 1) && under(n))
+    if (at >= 0) { const n = all[at], c = one(n), list = [0, 1, 2].map((k) => `${letter(c + k)}${n + k} "${String(rows.get(n + k).get(c + k).v).slice(0, 40)}"`); return `has its headings${on} one row lower each: ${list.join(', ')}. They belong side by side in row ${n}: ws.cell(row=${n}, column=i, value=heading), and the first row of data in row ${n + 1}` }
+  }
+  return ''
+}
+module.exports = { note, begin, faults, astray, scattered, written, stacked }

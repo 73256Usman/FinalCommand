@@ -540,7 +540,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     }
     // A script that makes an older file look better in this job is asked for the same.
     if (ext === 'xlsx' && info.size < 3e6 && (fresh || /\.bak$/i.test(twin))) { const s = require('./sheet-extras.cjs').unsigned(asked, unzip(file)?.read('xl/styles.xml') || '', grids(file), path.basename(file)); if (s) out.push(s) }
-    if (ext === 'xlsx' && info.size < 3e6) { const s = require('./as-asked.cjs').astray(grids(file)); if (s) out.unshift(s) }
+    if (ext === 'xlsx' && info.size < 3e6) { const own = require('./as-asked.cjs'), all = grids(file), s = own.astray(all) || own.scattered(all); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))
     if (fresh && folder) { const from = require('./source-text.cjs'), s = from.foreign(file, part || asked, folder) || from.dropped(file, part || asked, folder); if (s) return [s] }
     if (fresh && ext === 'docx' && !BLANK.test(asked) && !FORM.test(asked)) { const s = unfilled(file); if (s) out.push(s) }

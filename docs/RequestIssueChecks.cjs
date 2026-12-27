@@ -446,9 +446,26 @@ async function lookFirst() {
   check(built.r?.choices && !only.r?.choices, '153: a workbook made with the table tool counts as a correction, a look with it does not', [!!built.r?.choices, !!only.r?.choices])
 }
 
+// 153: a comparison of three houses had its headings split into letters, and the answer named the file and compared nothing.
+async function compared() {
+  const { scattered } = app('as-asked.cjs'), { note, wanted } = app('wanted-kind.cjs')
+  const sheet = (rows) => [{ name: 'S', rows: new Map(rows.map((r, i) => [i + 1, new Map(r.map((v, c) => [c + 1, { v: String(v) }]).filter((x) => x[1].v))]).filter((x) => x[1].size)) }]
+  check(/split into single letters[^]*row 1 "Property", row 2 "Price \(USD\)"/.test(scattered(sheet([[...'Property'], [...'Price (USD)'], ['Cedar', 420000]]))), '153: headings split into letters are a fault', scattered(sheet([[...'Property'], [...'Price (USD)'], ['Cedar', 420000]])))
+  check(/one row lower each: A1 "Property", B2 "Price", C3 "Rent"/.test(scattered(sheet([['Property'], ['', 'Price'], ['', '', 'Rent'], ['Cedar', 1, 2]]))), '153: headings that go down like stairs are a fault')
+  const fine = { week: [[...'MTWTFSS'], [1, 2, 3, 4, 5, 6, 7]], letters: [[...'abcde'], [1, 2, 3, 4, 5]], outline: [['1 Goals'], ['', '1.1 Sales'], ['', '1.2 Costs'], ['2 Risks']], tree: [['CEO'], ['', 'CFO'], ['', '', 'Accountant'], ['', 'CTO']], table: [['Budget'], ['Name', 'Cost'], ['a', 1]] }
+  for (const [name, rows] of Object.entries(fine)) check(!scattered(sheet(rows)), '153: nothing is wrong with this sheet: ' + name, scattered(sheet(rows)))
+  const book = path.join(dir, 'split.xlsx')
+  spawnSync(python, ['-c', 'import openpyxl,sys\nw=openpyxl.Workbook();s=w.active\nfor r in ["Property","Price"]: s.append(list(r))\ns.append(["Cedar",420000])\nw.save(sys.argv[1])', book])
+  check(app('defects.cjs').defects(book, { fresh: true }).some((s) => /split into single letters/.test(s)), '153: and it is found in the real file', app('defects.cjs').defects(book, { fresh: true }))
+  fs.rmSync(book)
+  const told = (ask) => /numbers of each thing that the request asks about/.test(note(wanted(ask), ask))
+  for (const ask of ['compare these three rental properties on cap rate and build me a clean Excel comparison sheet', 'Work out which loan is cheaper and put it in an Excel file']) check(told(ask), '153: who asks for a comparison hears its result: ' + ask)
+  for (const ask of ['make me an Excel sheet with these names', 'Turn cv_notes.txt into a clean Word resume']) check(!told(ask), '153: and a plain file needs only its name: ' + ask)
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

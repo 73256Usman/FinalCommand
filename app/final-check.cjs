@@ -304,7 +304,7 @@ function question(messages, folder, turn, said = '') {
   const kind = require('./wanted-kind.cjs'), lacks = kind.missing(ask, folder, turn.at, JSON.stringify(facts) + messages.slice(-40).map(text).join('\n').slice(-60000))
   if (lacks.length && !turn.kindAsked) {
     turn.kindAsked = true
-    return `The request asks for ${kind.list(lacks)}, but no such file was made, so the work is not done.\n${kind.note(lacks)}` + again
+    return `The request asks for ${kind.list(lacks)}, but no such file was made, so the work is not done.\n${kind.note(lacks, ask)}` + again
   }
   const blind = turn.blindAsked ? [] : actions.unread(said, messages)
   if (blind.length) {
