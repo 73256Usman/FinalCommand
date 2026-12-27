@@ -761,10 +761,11 @@ function lacking(rows, want) {
 function bothWays(rows, book, c) {
   if (!rows?.sheet || [...rows.values()].some((r) => /^-\d|^\(\d/.test(r.get(c)?.v || ''))) return false
   let came = false, went = false
+  const { amounts } = amountsOf(rows), only = amounts.length === 1 && amounts[0] === c
   for (const other of book.values()) if (other !== rows) {
     const at = look(other)
-    for (const [r, row] of other) for (const o of row.values()) {
-      if (!o.f || !reads(o.x).some((p) => p.sheet?.toLowerCase() === rows.sheet.toLowerCase() && p.c1 <= c && c <= p.c2)) continue
+    for (const [r, row] of other) for (const [k, o] of row) {
+      if (!o.f || !reads(reworded(o.x, other, k, book)).some((p) => p.sheet?.toLowerCase() === rows.sheet.toLowerCase() && (only || (p.c1 <= c && c <= p.c2)))) continue
       const name = at.name(r)
       if (NET.test(name)) continue
       if (INCOME.test(name) && !TAKEN.test(name)) came = true
@@ -772,6 +773,23 @@ function bothWays(rows, book, c) {
     }
   }
   return came && went
+}
+// "=SUM(Budget!B2:B3)" where column B says "Income, Income" and the amounts stand in column C: the column was counted wrongly, and the sum was 0.
+const ONE_COLUMN = /\b(SUM|AVERAGE|MAX|MIN|MEDIAN)\(((?:'(?:[^']|'')+'|[\p{L}\d_.]+)!)\$?([A-Z]{1,3})\$?(\d*):\$?([A-Z]{1,3})\$?(\d*)\)/giu
+function reworded(x, own, c, book) {
+  return String(x || '').replace(ONE_COLUMN, (all, call, tab, a, r1, b, r2) => {
+    const rows = book?.get(tab.slice(0, -1).replace(/^'|'$/g, '').replaceAll("''", "'").toLowerCase()), k = column(a)
+    if (!rows || rows === own || a.toUpperCase() !== b.toUpperCase() || rows.size > 5000) return all
+    const { top, label, number, title } = look(rows), inner = [...rows].filter(([i]) => i > top && !label(i)), said = inner.filter(([, row]) => row.has(k)), part = inner.filter(([i]) => (!r1 || i >= +r1) && (!r2 || i <= +r2))
+    // Words in all of the column, and not one number.
+    if (!top || !said.length || !part.length || !part.every(([, row]) => row.has(k)) || said.some(([, row]) => row.get(k).f || /\d/.test(row.get(k).v) || !/\p{L}/u.test(row.get(k).v))) return all
+    let { amounts, empty } = amountsOf(rows)
+    // Of "Planned" and "Actual" the one of that name is meant.
+    if (amounts.length > 1) { const head = same(open(own).title(c)); amounts = amounts.filter((n) => head && same(title(n)) === head) }
+    if (amounts.length !== 1 || amounts[0] === k || (!empty && !part.some(([, row]) => number(row.get(amounts[0]))))) return all
+    const to = letter(amounts[0])
+    return `${call}(${tab}${to}${r1}:${to}${r2})`
+  })
 }
 const open = (rows) => Object.assign(look(rows), { rows })
 // Every wrong sum of a sheet, with the right formula where it is known. "never" is what no program can work out.
@@ -791,6 +809,8 @@ function check(rows, name = '', book = null, strict = false) {
     if (typo(x) !== x) { out.push({ what: 'has a text in single quotes or a semicolon between its values, and Excel takes only "text" and commas', sure: true, here: letter(c) + r, x: said, right: wordless(at, r, c, typo(x), book)?.right || typo(said) }); continue }
     const meant = category(at, r, c, x, book)
     if (meant) { out.push({ ...meant, here: letter(c) + r, x }); continue }
+    const amount = reworded(x, rows, c, book)
+    if (amount !== x) { out.push({ what: 'adds up a column of words, so it is 0, and the amounts stand in the column beside it', sure: true, here: letter(c) + r, x, right: amount }); continue }
     const refused = refuses(x) || nowhere(x, book), next = repeated(at, r, c, x), word = wordless(at, r, c, x, book) || misnamed(at, r, c, x, book) || require('./sheet-form.cjs').parted(at, r, c, x, book)
     if (refused) { out.push({ what: refused, sure: true, never: true, here: letter(c) + r, x, right: '' }); continue }
     if (word?.right) { out.push({ ...word, here: letter(c) + r, x }); continue }

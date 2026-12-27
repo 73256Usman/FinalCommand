@@ -797,6 +797,16 @@ function added() {
   is_(end(all(rows, "=SUM('Q3 Budget'!B2:B3)", "=SUM('Q3 Budget'!B4:B6)")), 'Utilities 185', '165: no total over income and costs together')
   is_(end([sheet('Costs', ['Category', 'Amount'], rows.slice(2)), sheet('Summary', ['Metric', 'Value'], [['Total Expenses', '=SUM(Costs!B2:B4)']])]), 'Total =SUM(B2:B4)', '165: a list of costs alone still gets its total')
   is_(end([sheet('Q3 Budget', ['Category', 'Amount'], rows)]), 'Total =SUM(B2:B6)', '165: and so does a table that no other sheet reads')
+  // The sum went over the words "Income, Income" of the column Type, and the amounts stood beside them.
+  const typed = [['Salary', 'Income', 5400], ['Consulting', 'Income', 950], ['Rent', 'Expense', 1950], ['Groceries', 'Expense', 420]], T = "'Q3 Budget'!"
+  const both = (formulas) => S.settle([sheet('Q3 Budget', ['Category', 'Type', 'Amount'], typed), sheet('Summary', ['Metric', 'Value'], formulas)], 'all', wish).sheets, second = (formulas) => both(formulas)[1].rows.map((r) => r[1]).join(' ')
+  is_(second([['Total Income', '=SUM(' + T + 'B2:B3)'], ['Total Expenses', '=SUM(' + T + 'B4:B5)'], ['Net Savings', '=B2-B3']]), '=SUM(' + T + 'C2:C3) =SUM(' + T + 'C4:C5) =B2-B3', '165: a sum over words takes the amounts beside them')
+  is_(both([['Total Income', '=SUM(' + T + 'B2:B3)'], ['Total Expenses', '=SUM(' + T + 'B4:B5)'], ['Net Savings', '=B2-B3']])[0].rows.length, 4, '165: and still no total over income and costs')
+  is_(second([['Net', '=SUM(' + T + 'B2:B3)-SUM(' + T + 'B4:B5)']]), '=SUM(' + T + 'C2:C3)-SUM(' + T + 'C4:C5)', '165: also where two of them stand in one formula')
+  is_(second([['Entries', '=COUNTA(' + T + 'B2:B5)'], ['Total Income', '=SUM(' + T + 'C2:C3)']]), '=COUNTA(' + T + 'B2:B5) =SUM(' + T + 'C2:C3)', '165: counting words stays, and a right sum too')
+  const wide = (x, heads = ['Item', 'Group', 'Planned', 'Actual']) => S.settle([sheet('Plan', heads, [['Rent', 'Home', 900, 910], ['Food', 'Life', 300, 280]]), sheet('Summary', ['What', 'Planned', 'Actual'], [['All', x, x]])], '', 'plan and actual').sheets[1].rows[0].slice(1).join(' ')
+  is_(wide('=SUM(Plan!B2:B3)'), '=SUM(Plan!C2:C3) =SUM(Plan!D2:D3)', '165: of two amounts the one with the name of the column is meant')
+  is_(wide('=SUM(Plan!B2:B3)', ['Item', 'Group', 'Offer A', 'Offer B']), '=SUM(Plan!B2:B3) =SUM(Plan!B2:B3)', '165: and where no name says which, nothing is guessed')
 }
 const is_ = (got, want, what) => check(got === want, what, got)
 
