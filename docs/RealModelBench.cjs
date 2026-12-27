@@ -339,21 +339,28 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   let model = 0
   engine.onUsage = (_, x) => { for (const k of ['read', 'write']) if (x[k]?.speed) model += (x[k].tokens / x[k].speed) * 1000 }
   const started = Date.now()
-  const child = bridge.spawn('headless', ['--json', '-'], 'pipe')
-  child.stdin.on('error', () => {})
-  // As in the app: when the engine starts again with another size, the chat has to know when to summarise.
-  let size = 0
-  const tell = setInterval(() => { if (engine.state.loaded && engine.state.ctx !== size && child.connected) child.send({ type: 'fc-capacity', tokens: (size = engine.state.ctx) }, () => {}) }, 400)
-  child.stdin.end(ask)
-  let out = ''
-  let err = ''
-  child.stdout.on('data', (d) => (out += d))
-  child.stderr.on('data', (d) => (err += d))
-  let late = false
-  const timer = setTimeout(() => ((late = true), child.kill()), process.env.FC_BENCH_LIMIT ? LIMIT : spec.limit || LIMIT)
-  await new Promise((r) => child.on('close', r))
-  clearTimeout(timer)
-  clearInterval(tell)
+  let out = '', err = '', late = false
+  const say = async (text, id) => {
+    const child = bridge.spawn('headless', ['--json', ...(id ? ['--session-id', id] : []), '-'], 'pipe')
+    child.stdin.on('error', () => {})
+    // As in the app: when the engine starts again with another size, the chat has to know when to summarise.
+    let size = 0
+    const tell = setInterval(() => { if (engine.state.loaded && engine.state.ctx !== size && child.connected) child.send({ type: 'fc-capacity', tokens: (size = engine.state.ctx) }, () => {}) }, 400)
+    child.stdin.end(text)
+    child.stdout.on('data', (d) => (out += d))
+    child.stderr.on('data', (d) => (err += d))
+    const timer = setTimeout(() => ((late = true), child.kill()), process.env.FC_BENCH_LIMIT ? LIMIT : spec.limit || LIMIT)
+    await new Promise((r) => child.on('close', r))
+    clearTimeout(timer)
+    clearInterval(tell)
+  }
+  await say(ask)
+  // A job may go on in the same chat, as people do: then: ['Now add ...', 'And now ...'].
+  for (const next of spec.then || []) {
+    if (late || !active) break
+    bridge.turns.delete(active)
+    await say(next, active)
+  }
   const ms = Date.now() - started
   web?.close()
   bridge.server.close()
@@ -362,7 +369,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   const events = out.split('\n').filter(Boolean).flatMap((x) => {
     try { return [JSON.parse(x)] } catch { return [] }
   })
-  const answer = events.findLast((e) => e.type === 'final')?.text || ''
+  const answers = events.filter((e) => e.type === 'final').map((e) => e.text || ''), answer = answers.at(-1) || ''
   const ends = events.filter((e) => e.phase === 'step_end')
   const bad = events.filter((e) => e.type === 'tool_result' && e.status !== 'completed')
   const read = (f) => fs.readFileSync(path.join(cwd, f), 'utf8').replaceAll('\r\n', '\n').replace(/^\uFEFF/, '')
@@ -372,7 +379,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
   let missing
   let soc
   try {
-    const result = await spec.check({ read, answer, cwd, places, files: spec.files, built, asked: events.filter((e) => e.type === 'tool_call').map((e) => JSON.stringify(e.input)).join('\n') })
+    const result = await spec.check({ read, answer, answers, cwd, places, files: spec.files, built, asked: events.filter((e) => e.type === 'tool_call').map((e) => JSON.stringify(e.input)).join('\n') })
     pass = !!(result?.pass ?? result)
     score = result?.score
     missing = result?.missing
@@ -392,6 +399,7 @@ async function one(job, run, { base, engine, Bridge, opts }) {
     blocked: bridge.problems || [],
     tools: bridge.stats.tools,
     answer: answer.slice(0, 600),
+    ...(spec.then && { answers: answers.map((a) => a.slice(0, 1500)) }),
     ended: answer ? undefined : (err + out).slice(-900),
     ask: String(ask).slice(0, 400),
     sure: [...bridge.turns.values()].at(-1)?.sure,

@@ -99,6 +99,39 @@ for name,last in (("all",["All","=SUM(B2:B4)"]),("without",None),("beside",None)
   const { grids } = require('../app/defects.cjs'), { lacking } = require('../app/sheet-sums.cjs'), of = (f) => lacking(grids(at(f))[0].rows, 'any')
   ok(!of('all.xlsx'), 'All is a total'); ok(of('without.xlsx')?.row === 5, 'one is missing'); ok(of('beside.xlsx'), 'a sum of another column is no total')
 }
+// #165, #148, #144: the app shows a formula in several ways, and each of them may be sent back to change the file.
+async function asShown() {
+  const results = require('../app/sheet-results.cjs'), make = async () => {
+    py(`import openpyxl
+w=openpyxl.Workbook(); s=w.active; s.title="Budget"
+for r in (["Category","Plan","Real"],["Rent",900,950],["Food",300,280],["Fun",50,None],["Total","=SUM(B2:B3)","=SUM(C2:C3)"]): s.append(r)
+t=w.create_sheet("Summary"); t.append(["Metric","Value"]); t.append(["Spent","=Budget!C5"])
+w.save("shown.xlsx")`); await results.fill(at('shown.xlsx'))
+  }
+  const rows = (sheet = 'Budget') => cells('shown.xlsx', sheet), wide = ['Total', '=SUM(B2:B4)', '=SUM(C2:C4)'], row = 'row 5: Total | 1200 (=SUM(B2:B3)) | 1230 (=SUM(C2:C3))'
+  await make(); ok(results.table(at('shown.xlsx')).includes(row), 'the row is shown this way after writing: ' + results.table(at('shown.xlsx')))
+  for (const [old, now, want] of [
+    [row, 'row 5: Total | =SUM(B2:B4) | =SUM(C2:C4)', wide],
+    [row, 'row 5: Total | 1250 (=SUM(B2:B4)) | 1230 (=SUM(C2:C4))', wide],
+    ['Total | =SUM(B2:B3) | =SUM(C2:C3)', 'Total | =SUM(B2:B4) | =SUM(C2:C4)', wide],
+    ['row 5: Total | 1200 | 1230 // formulas: B5 =SUM(B2:B3), C5 =SUM(C2:C3)', 'row 5: Total | 1200 | 1230 // formulas: B5 =SUM(B2:B4), C5 =SUM(C2:C4)', wide],
+    ['formulas: B5 =SUM(B2:B3), C5 =SUM(C2:C3)', 'formulas: B5 =SUM(B2:B4), C5 =SUM(C2:C4)', wide],
+    ['B5 =SUM(B2:B3)', 'B5 =SUM(B2:B4)', ['Total', '=SUM(B2:B4)', '=SUM(C2:C3)']],
+    ['Budget!B5: =SUM(B2:B3)', 'Budget!B5: =SUM(B2:B4)', ['Total', '=SUM(B2:B4)', '=SUM(C2:C3)']],
+    ['=SUM(B2:B3)', '=SUM(B2:B4)', ['Total', '=SUM(B2:B4)', '=SUM(C2:C3)']],
+    [row, row.replace('Total', 'All'), ['All', '=SUM(B2:B3)', '=SUM(C2:C3)']],
+  ]) { await make(); const r = await edit('shown.xlsx', old, now); is(rows()[4], want, old + ': ' + r.note); is(rows().slice(0, 4), [['Category', 'Plan', 'Real'], ['Rent', 900, 950], ['Food', 300, 280], ['Fun', 50, null]], old); is(rows('Summary')[1], ['Spent', '=Budget!C5'], old) }
+  // A row put in before the total: the total moves down and takes it in, and the other sheet follows.
+  await make(); await edit('shown.xlsx', row, 'row 5: Gym | 40 | 40\nrow 6: Total | 1290 (=SUM(B2:B5)) | 1270 (=SUM(C2:C5))')
+  is(rows().slice(4), [['Gym', 40, 40], ['Total', '=SUM(B2:B5)', '=SUM(C2:C5)']]); is(rows('Summary')[1], ['Spent', '=Budget!C6'])
+  await make(); await edit('shown.xlsx', 'row 2: Spent | 1230 (=Budget!C5)', 'row 2: Spent | =Budget!C5\nrow 3: Planned | =Budget!B5'); is(rows('Summary').slice(1), [['Spent', '=Budget!C5'], ['Planned', '=Budget!B5']])
+  // What does not stand there, stands twice, changes nothing or is cut off stays out.
+  await make()
+  for (const [old, new_, want] of [
+    [row.replace('1230', '9999').replace('C2:C3', 'C2:C9'), 'row 5: Total | 1 | 2', /does not stand in it/], ['=SUM(B2:B9)', '=SUM(B2:B4)', /does not stand in it/], ['D5 =SUM(B2:B3)', 'D5 =SUM(B2:B4)', /does not stand in it/],
+    [row, row, /would change|same/], ['=SUM(B2:B3)', '=SUM(B2:B4', /cut off/], ['Rent (=SUM(B2:B3))', 'x', /does not stand in it/],
+  ]) await no('shown.xlsx', { old, new: new_ }, want)
+}
 // Words beside a photo in a cell leave the photo where it is.
 async function photo() {
   py(`import docx
@@ -141,7 +174,7 @@ function rules() {
   } finally { if (key === undefined) delete process.env.FINALCOMMAND_KEY; else process.env.FINALCOMMAND_KEY = key }
 }
 ;(async () => {
-  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), photo(), words(), slides()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
+  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), asShown(), photo(), words(), slides()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
   console.log(`Office edits: ${checks} checks ${process.exitCode ? 'done, with faults' : 'passed'}.`)
   process.exit(process.exitCode || 0)
 })().catch((e) => { console.error(e); process.exit(1) })

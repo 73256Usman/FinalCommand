@@ -496,6 +496,8 @@ class Book:
                     f.text = Translator("=" + text, origin).translate_formula(at)[1:]
                 for name in ("t", "si", "ref"):
                     f.attrib.pop(name, None)
+        # The formulas as they stand before anything moves.
+        self.first = {(sheet, r, c): e.findtext(S + "f") for sheet in self.sheets for (r, c), e in self.cells(sheet).items() if e.find(S + "f") is not None}
 
     def put(self, c, text, like=None):
         """like: what stands in the same column: number, date or text."""
@@ -640,7 +642,19 @@ class Book:
             if e.text:
                 e.text = move.text(e.text, "", lambda lo, hi: hi > lo)
 
-    def change(self, sheet, row, cells, new, head):
+    def spot(self, a):
+        m = re.match(r"([A-Z]+)(\d+)$", a)
+        return int(m[2]), number(m[1])
+
+    def value(self, sheet, row, col):
+        return next((cells[col][0] for r, cells in self.values.get(sheet, []) if r == row and col in cells), "")
+
+    def sound(self, value):
+        text = re.sub(r'"[^"]*"', "", value)
+        if value.startswith("=") and text.count("(") != text.count(")"):
+            raise No(f"The formula {value[:80]} is cut off: its brackets do not close. Nothing was changed. Write it whole.")
+
+    def change(self, sheet, row, cells, new, head, first=None):
         parts, cols, kept = new, sorted(cells), []
         shown = [cells[c][0] for c in cols]
         if len(parts) != len(cols):
@@ -657,6 +671,12 @@ class Book:
                 continue
             at, c = f"{letter(col)}{row}", there.get((row, col))
             f = c.find(S + "f") if c is not None else None
+            # "1200 (=SUM(B2:B3))", as the app shows it: the formula counts. The one that stood there before a row moved is no change.
+            if formula := as_shown(value)[1]:
+                if same(formula, self.first.get((sheet, first or row, col))) or f is not None and same(formula, f.text):
+                    continue
+                value = "=" + formula
+                self.sound(value)
             if f is not None and not value.startswith("="):
                 kept.append(f"{at} ={f.text}")
                 continue
@@ -688,6 +708,9 @@ class Book:
         shown, source = [], model and model[0] + (model[0] >= row)
         for col, value in zip(cols, new):
             style, like, f = looks.get(col, (None, None, None))
+            if formula := as_shown(value)[1]:
+                value = "=" + formula
+                self.sound(value)
             # A column that is worked out in the rows around it is worked out here too.
             if f and like == "formula" and not value.startswith("=") and re.search(rf"\$?[A-Z]{{1,3}}\$?{model[0]}\b", f):
                 value = Translator("=" + Shift(sheet, row, 1).text(f, sheet), f"{letter(col)}{source}").translate_formula(f"{letter(col)}{row}")
@@ -725,10 +748,116 @@ class Book:
                         tree.remove(e)
 
 
-def edit_book(pack, was, now):
-    book, kept = Book(pack), []
-    book.plain_formulas()
-    cut = lambda line: [x.strip() for x in re.split(r"(?:^|(?<=\s))\|(?=\s|$)", re.sub(r"^\s*row \d+:\s*", "", line).strip())]
+cut = lambda line: [x.strip() for x in re.split(r"(?:^|(?<=\s))\|(?=\s|$)", re.sub(r"^\s*row \d+:\s*", "", line).strip())]
+PLACE = re.compile(r"^(?:'?([^'!|]+)'?!)?([A-Z]{1,3}[1-9]\d*)\s*(?::|(?==)|\s)\s*(.+)$")
+SUMS = re.compile(r"([A-Z]{1,3}\d+) =(.+?)(?=, [A-Z]{1,3}\d+ =| and \d+ more$|$)")
+tight = lambda f: re.sub(r"\s+", "", f).lower()
+
+
+def same(said, real):
+    """Is this the formula that stands there? A long one is shown cut off, so its beginning is enough."""
+    said, real = tight(said), tight(real or "")
+    return bool(real) and (said == real or len(said) >= 45 and real.startswith(said))
+
+
+def as_shown(cell):
+    """The value and the formula of a cell as the app shows it: "1200 (=SUM(B2:B3))", "=SUM(B2:B3)" or "1200"."""
+    m = re.match(r"^(.{0,80}?)\s*\((=[^|]+)\)$", cell)
+    if m and re.search(r"[A-Z]{1,3}\$?\d|[A-Z]\(|^=[\d(]", m[2]):
+        return m[1].strip(), m[2][1:].strip()
+    return (None, cell[1:].strip()) if len(cell) > 1 and cell[0] == "=" else (cell, None)
+
+
+def taken_apart(text):
+    """The sheet, the rows and the single cells that a text about a workbook speaks of, in any way that the app itself shows them."""
+    sheet, rows, cells = None, [], []
+    for line in re.split(r"\n| // (?=formulas: |row \d+: |\[sheet )| / (?=row \d+: )", text.replace("\r\n", "\n")):
+        line = line.strip()
+        if m := MARK.match(line) or re.match(r'^Sheet "(.+)"$', line):
+            sheet = m[1].removeprefix("sheet ")
+        elif line.startswith("formulas: "):
+            cells += [(sheet, a, "=" + f.strip()) for a, f in SUMS.findall(line[10:])]
+        elif " | " not in line and (m := PLACE.match(re.sub(r"^(?:row|cell) (?=[A-Z]+\d)", "", line))):
+            cells.append((m[1] or sheet, m[2], m[3].strip()))
+        elif re.match(r"^=.", line) and " | " not in line:
+            cells.append((sheet, None, line))
+        elif line and not line.startswith("... "):
+            n = re.match(r"^(?:\d+: )?row (\d+):", line)
+            rows.append((sheet, int(n[1]) if n else None, cut(re.sub(r"^\d+: (?=row )", "", line))))
+    return rows, cells
+
+
+def loose(book, text, old, new, every):
+    """The new text and the cells to set, when the old text does not stand there word for word. None when the place is not clear."""
+    (rows, cells), (now, sets) = taken_apart(old), taken_apart(new)
+    real = lambda sheet, a: book.first.get((sheet, *book.spot(a)))
+    if rows:
+        lines, at, places, nth = text.split("\n"), None, [], 0
+        for i, line in enumerate(lines):
+            if m := MARK.match(line.strip()):
+                at, nth = m[1].removeprefix("sheet "), 0
+            elif re.match(r"^\s*row \d+: ", line) and at in book.values and nth < len(book.values[at]):
+                places.append((i, at, *book.values[at][nth]))
+                nth += 1
+
+        def fits(want, there):
+            (sheet, _, parts), (_, name, n, filled) = want, there
+            if sheet and sheet.lower() != name.lower():
+                return False
+            for cols in (sorted(filled), range(1, max(filled) + 1)):
+                got = parts[: len(parts) - next((k for k, x in enumerate(reversed(parts)) if x), 0)]
+                if len(got) == len(cols) and all(same(f, book.first.get((name, n, c))) if f else flat(v or "").lower() == flat(filled.get(c, ("",))[0]).lower() for c, (v, f) in zip(cols, map(as_shown, got))):
+                    return True
+            return False
+
+        found = [k for k in range(len(places) - len(rows) + 1) if all(fits(w, places[k + n]) and places[k + n][1] == places[k][1] for n, w in enumerate(rows))]
+        if len(found) > 1:
+            found = [k for k in found if all(w[1] is None or w[1] == places[k + n][2] for n, w in enumerate(rows))] or found
+        if not found or len(found) > 1 and not every:
+            return None
+        for k in reversed(found):
+            lines[places[k][0] : places[k + len(rows) - 1][0] + 1] = [f"row {n or 0}: " + " | ".join(parts) for _, n, parts in now]
+        name = places[found[0]][1]
+        text = "\n".join(lines)
+        cells = [(s or name, a, v) for s, a, v in cells]
+        sets = [(s or name, a, v) for s, a, v in sets]
+    elif now or not cells or not sets:
+        return None
+    out = []
+    if not rows and any(a is None for _, a, _ in cells + sets):
+        # A formula alone, without its cell: it has to stand in one place, or all of them are meant.
+        if len(cells) != 1 or len(sets) != 1 or cells[0][1] or sets[0][1]:
+            return None
+        found = [(s, r, c) for (s, r, c), f in book.first.items() if same(cells[0][2][1:], f) and (not cells[0][0] or s.lower() == cells[0][0].lower())]
+        if not found or len(found) > 1 and not every:
+            return None
+        return text, [(s, f"{letter(c)}{r}", sets[0][2]) for s, r, c in found]
+    known = {}
+    for sheet, a, value in [] if rows else cells:
+        r, c = book.spot(a)
+        there = [s for s in book.sheets if (not sheet or s.lower() == sheet.lower()) and (same(value.lstrip("= "), book.first.get((s, r, c))) if (s, r, c) in book.first else flat(value).lower() == flat(book.value(s, r, c)).lower())]
+        if len(there) != 1:
+            return None
+        known[a] = there[0]
+    for sheet, a, value in sets:
+        name = next((s for s in book.sheets if sheet and s.lower() == sheet.lower()), known.get(a) or (len(set(known.values())) == 1 and next(iter(known.values()))) or None)
+        if not name or a is None:
+            return None
+        if re.match(r"^=\s*=|^[A-Z]+\(", value):
+            value = "=" + value.lstrip("= ")
+        # What the text only repeats is no change.
+        if not (real(name, a) and same(value.lstrip("= "), real(name, a))) and not (rows and any(x[1] == a and x[2] == value for x in cells)):
+            out.append((name, a, value))
+    return text, out
+
+
+def told(text):
+    """{(sheet, cell): formula} of the lines that begin with "formulas:"."""
+    return {(s, a): v for s, a, v in taken_apart("\n".join(x for x in text.replace("\r\n", "\n").split("\n") if MARK.match(x.strip()) or x.strip().startswith("formulas: ")))[1]}
+
+
+def edit_book(book, was, now, sets=()):
+    kept = []
     for part, lines in was.items():
         new, name = now.get(part), part.removeprefix("sheet ")
         if new is None or [cut(x) for x in new] == [cut(x) for x in lines]:
@@ -753,8 +882,19 @@ def edit_book(pack, was, now):
                 off -= 1
                 continue
             if cut(lines[i]) != cut(new[j]):
-                kept += book.change(name, row, cells, cut(new[j]), head)
+                kept += book.change(name, row, cells, cut(new[j]), head, rows[i][0])
             last = (row, cells)
+    for name, a, value in sets:
+        c = book.cell(name, *book.spot(a))
+        f, date = c.find(S + "f"), next((d for r, cells in book.values.get(name, []) for k, (_, d) in cells.items() if (r, k) == book.spot(a)), False)
+        if f is not None and (same(value[1:], f.text) if value.startswith("=") else True):
+            if not value.startswith("="):
+                kept.append(f"{a} ={f.text}")
+            continue
+        book.sound(value)
+        was_there = f"={f.text}" if f is not None else book.value(name, *book.spot(a)) or "(empty)"
+        book.put(c, value, None if f is not None else book.kind(c, date))
+        book.said.append(f"{a} {was_there} is now {value}")
     if kept and not book.said:
         raise No(f"{', '.join(kept[:4])} {'are formulas' if len(kept) > 1 else 'is a formula'}, so the number comes from the cells it uses. Nothing was changed. Change those cells, or give a new formula that begins with =.")
     book.finish()
@@ -766,7 +906,20 @@ def run(job):
     book = ext in (".xlsx", ".xlsm")
     parts = reader.text(path, job["cache"])
     text = "\n\n".join(("" if place == "text" else f"[{place}]\n") + body.replace("\r\n", "\n").strip() for place, body in parts)
-    now = job["content"] if "content" in job else replaced(text, job["old"], job["new"], job.get("all"))
+    pack, data, sets = Package(path), None, []
+    if book:
+        data = Book(pack)
+        data.plain_formulas()
+    try:
+        now = job["content"] if "content" in job else replaced(text, job["old"], job["new"], job.get("all"))
+        if book:
+            before = told(text)
+            sets = [(s, a, v) for (s, a), v in told(now).items() if s in data.sheets and not (before.get((s, a)) and same(v[1:], before[s, a][1:]))]
+    except No:
+        found = loose(data, text, job["old"], job["new"], job.get("all")) if book else None
+        if not found:
+            raise
+        now, sets = found
     a, b = split(text), split(now)
     if "content" in job:
         size, left = sum(map(len, a.values())), sum(1 for k, v in a.items() for i, j in pairs(v, b.get(k, v)) if i is not None and j is not None)
@@ -775,10 +928,9 @@ def run(job):
     extra = [k for k in b if k not in a and k != "text"]
     if extra:
         raise No(f"There is no {extra[0]} in the file. Nothing was changed. A new {extra[0].split()[0]} is added with run_python ({'openpyxl' if book else 'python-pptx'}).")
-    if a == b:
+    if a == b and not sets:
         raise No("Both texts are the same for this file. Nothing was changed.")
-    pack = Package(path)
-    said, kept = edit_book(pack, a, b) if book else (edit_words(pack, a, b, ext in (".pptx", ".pptm")), [])
+    said, kept = edit_book(data, a, b, sets) if book else (edit_words(pack, a, b, ext in (".pptx", ".pptm")), [])
     if not said:
         raise No("Nothing in the file would change. Nothing was changed.")
     pack.save()
