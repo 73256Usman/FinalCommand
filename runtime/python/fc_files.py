@@ -262,6 +262,19 @@ def _letters(module):
             return real(self, text)
 
     pdf.normalize_text = normal
+    write = pdf.output
+
+    def output(self, name="", *args, **more):
+        # The pages of a PDF under the name of a Word file cannot be opened by any program.
+        end = Path(str(name)).suffix.lower() if isinstance(name, (str, os.PathLike)) else ""
+        if end in (".docx", ".xlsx", ".pptx"):
+            import fc_seen
+
+            kind, how = fc_seen._TOOLS[end]
+            raise ValueError(f"fpdf makes a PDF and no {kind}, so {Path(str(name)).name} was not written. Make it with: {how}")
+        return write(self, name, *args, **more)
+
+    pdf.output = output
 
 
 MONEY = re.compile(r"^\s*(-|\()?\s*(?:([$€£])\s?)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?\s?([€£$])?\s*\)?\s*$")

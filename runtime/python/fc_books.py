@@ -273,6 +273,14 @@ class Cells(tuple):
         return [x[0] for x in out] if all(isinstance(x, list) and len(x) == 1 for x in out) else out
 
     def __setattr__(self, name, value):
+        # "for row in ws.iter_rows(): row.height = 25" means the height of these rows, and a width the one of the columns.
+        if name in ("height", "width"):
+            for c in self._all():
+                if name == "height":
+                    c.parent.row_dimensions[c.row].height = value
+                else:
+                    c.parent.column_dimensions[c.column_letter].width = value
+            return
         if name not in ("font", "fill", "border", "alignment", "number_format", "protection", "style", "value"):
             raise AttributeError(f"a range of cells has no '{name}'")
         for c in self._all():

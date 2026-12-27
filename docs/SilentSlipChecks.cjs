@@ -123,6 +123,20 @@ async function steps() {
   assert.equal(notes([ask, ...did('run_python', script, '1', made), ...did('edit', { file_path: 'other.txt', old_string: 'a', new_string: 'b' }, 'e'), ...did('run_python', script, '2', changed)]), '')
   pass('a script that takes back a correction is named')
 }
+// A line or a row of the source that no part of the script takes, and pages of a PDF under the name of a Word file.
+async function leftOut() {
+  put('notes.txt', 'Name: Ada Bo\nTown: Leeds\nPoints:\n- ran the desk\n- moved the store\n- cut the cost by 18%\nSchool: Leeds College\nSkills: SQL\n')
+  put('flats.csv', 'name,rent,cost\nCedar,3600,1150\nElm,3400,1100\nPine,4100,1450\n')
+  const cut = (a, b) => said(`lines = open("notes.txt").read().split("\\n")\nname, town = lines[0], lines[1]\npoints = lines[2:${a}]\nschool = lines[${b}]\nskills = lines[7]\nprint(name, points, school, skills)`)
+  const rows = (from, use = 'data[i]') => said(`data = [x.strip().split(",") for x in open("flats.csv").readlines()[${from}:]]\nfor i in range(1, len(data)):\n    print(${use})`)
+  const [lost, all, first, head, before, high] = await Promise.all([cut(5, 6), cut(6, 6), rows(1), rows(0), rows(1, 'data[i], data[i-1]'),
+    runPython({ code: 'import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active\nws.append([1, 2]); ws.append([3, 4])\nfor row in ws.iter_rows(min_row=2):\n    row.height = 25\nprint(ws.row_dimensions[2].height, ws.row_dimensions[1].height)\nfrom fpdf import FPDF\np = FPDF(); p.add_page(); p.output("fine.pdf"); p.output("wrong.docx")', cwd: work, timeoutMs: 60000 })])
+  assert.match(lost, /^lines\[5\] \('- cut the cost by 18%'\) is taken by no part of this script/); assert.equal(all, '')
+  assert.match(first, /leaves out the first row of data: \['Cedar', '3600', '1150'\]/); assert.equal(head + before, '')
+  assert.match(high.stdout, /^25(?:\.0)? None/); assert.match(high.stderr, /fpdf makes a PDF and no Word file, so wrong\.docx was not written\. Make it with: from docx import Document/)
+  assert.ok(fs.existsSync(path.join(work, 'fine.pdf')) && !fs.existsSync(path.join(work, 'wrong.docx')))
+  pass('a line and a first row that the script leaves out are named, and no PDF gets the name of a Word file')
+}
 async function results() {
   put('names.csv', 'name,mail\nrow 4: Ada Bo,a@x.test\nrow 5: Cy Dee,b@x.test\nrow 9: Eli Fox,c@x.test\n')
   assert.match(defects(path.join(work, 'names.csv')).join(), /place in the source before the value of name/)
@@ -140,4 +154,4 @@ async function results() {
   assert.doesNotMatch(gaps.silent('pwsh', { command: 'python test_area.py' }, '(no output)', work, Date.now()), /No test ran/)
   pass('a test file that ran no test is no proof')
 }
-Promise.all([scripts(), lineNumbers(), photos(), steps(), results()]).then(() => console.log('SilentSlipChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {} })
+Promise.all([leftOut(), scripts(), lineNumbers(), photos(), steps(), results()]).then(() => console.log('SilentSlipChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {} })

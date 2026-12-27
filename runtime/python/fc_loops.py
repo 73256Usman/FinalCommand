@@ -157,6 +157,55 @@ def _over(body, seen):
     return out[:1]
 
 
+def _left(tree, scope, seen):
+    """lines[3:6] and lines[7:10]: nothing takes lines[6]. And range(1, len(data)) leaves out the first row, where data has no heading any more."""
+    uses, parent = {}, {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and isinstance(scope.get(n.id), list) and 3 <= len(scope[n.id]) <= 400:
+            uses.setdefault(n.id, []).append(n)
+    fixed = lambda x: x is None or isinstance(ast.unparse(x), str) and re.fullmatch(r"-?\d+", ast.unparse(x))
+    whole = lambda x: None if x is None else int(ast.unparse(x))
+    for name, places in uses.items():
+        items, took, sure = scope[name], set(), True
+        loops, subs = [], []
+        for n in places:
+            up = parent.get(n)
+            if isinstance(up, ast.Subscript) and up.value is n:
+                subs.append(up)
+            elif isinstance(up, ast.Call) and _name(up.func) == "len":
+                over = parent.get(up)
+                if isinstance(over, ast.Call) and _name(over.func) == "range" and len(over.args) == 2 and ast.unparse(over.args[0]) == "1" and over.args[1] is up:
+                    loops.append(over)
+            else:
+                sure = False
+        # Every place is a fixed one: what none of them takes is lost.
+        if sure and subs and not loops and all(isinstance(items[i], str) for i in range(len(items))):
+            for s in subs:
+                k = s.slice
+                if isinstance(k, ast.Slice) and k.step is None and fixed(k.lower) and fixed(k.upper):
+                    took |= set(range(len(items))[whole(k.lower) : whole(k.upper)])
+                elif fixed(k) and -len(items) <= whole(k) < len(items):
+                    took.add(range(len(items))[whole(k)])
+                else:
+                    took = None
+                    break
+            if took and any(isinstance(s.slice, ast.Slice) and s.lineno in seen for s in subs):
+                rest = [i for i, x in enumerate(items) if i not in took and re.search(r"\w", x) and not re.match(r"\s*#|.{0,40}:\s*$", x)]
+                if rest and len(rest) <= 3 and len(took) >= 2 * len(rest) + 2:
+                    shown = ", ".join(f"{name}[{i}] ({items[i].strip()[:80]!r})" for i in rest)
+                    return [f"{shown} is taken by no part of this script, so it is missing in the result. The end of a slice is not counted: {name}[3:6] holds the places 3, 4 and 5. Take the lines by what they say, or correct the numbers."]
+        # "for i in range(1, len(data))" is right as long as the first one is the heading.
+        asked = {ast.unparse(s.slice) for s in subs}
+        if not loops or any(re.search(r"(?<!\w)0(?!\w)|[-+]\s*1", k) for k in asked) or loops[0].lineno not in seen or not all(isinstance(x, (list, tuple, dict)) for x in items):
+            continue
+        rows = [list(x.values()) if isinstance(x, dict) else list(x) for x in items]
+        number = lambda v: isinstance(v, (int, float)) or isinstance(v, str) and bool(re.fullmatch(r"\s*-?[$€£]?\d[\d,]*(?:\.\d+)?\s*%?\s*", v))
+        like = [number(v) for v in rows[0]]
+        if any(like) and all(len(r) == len(rows[0]) and [number(v) for v in r] == like for r in rows[1:4]):
+            return [f"The loop over range(1, len({name})) in line {loops[0].lineno} leaves out the first row of {name}: {str(items[0])[:120]}. That is no heading but data like the others, so it is missing in the result. Use: for row in {name}"]
+    return []
+
+
 def report(source, scope, seen):
     if not source or not seen:
         return []
@@ -165,6 +214,6 @@ def report(source, scope, seen):
         out = []
         for body in _bodies(tree):
             out += _counted(body, seen, scope) + _last(body, seen) + _over(body, seen)
-        return out[:2]
+        return (_left(tree, scope, seen) + out)[:2]
     except (SyntaxError, ValueError, RecursionError, AttributeError):
         return []
