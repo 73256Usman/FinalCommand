@@ -123,7 +123,16 @@ const KNOWN = /\b(?:attached|uploaded|existing|files?|folder|reports?|csv|export
 function budget(ask, s, kinds) {
   return kinds.length > 0 && kinds.every((k) => k.ext[0] === '.xlsx') && ask.length <= 300 && MONEY.test(s) && !KNOWN.test(s) && !require('./given.cjs').amounts(ask).length && !/[$€£¥]\s*\d|\d\s*(?:[$€£¥%]|k\b|usd|eur|gbp|dollars?|euros?|bucks)/i.test(s)
 }
-function blank(ask) {
+// "A wedding budget spreadsheet for $15,000": that is the sum to stay within, and what the parts cost is still open.
+const CAP = /(?:\b(?:budget|limit|cap|max(?:imum)?|total|spend(?:ing)?|up to|under|below|within|at most|(?:no|not) more than)\b(?: (?:of|is|to|for|at|about|around))*:? ?[$€£]?\d|\b(?:for|with|on)(?: (?:about|around))? (?:[$€£] ?\d|\d[\d.,]*k? ?(?:[$€£]|(?:dollars?|euros?|pounds?|bucks|usd|eur|gbp)\b))|\d[\d.,]*k? ?(?:[$€£]|dollars?|euros?|pounds?|usd|eur|gbp)? (?:budget|limit|max(?:imum)?)\b)/i
+function limit(ask) {
+  const s = String(ask || ''), all = [...s.replace(/(?<![$€£] ?)\b(?:19|20)\d\d\b(?! ?(?:[$€£]|dollars?|euros?|pounds?|bucks|usd|eur|gbp))/gi, (y) => ' '.repeat(y.length)).matchAll(/[$€£]?\s?(\d[\d,.]*\d|\d)(k)?\b\s?(?:[$€£]|(?:dollars?|euros?|pounds?|bucks|usd|eur|gbp)\b)?/gi)]
+  if (all.length !== 1 || !MONEY.test(s) || !CAP.test(s) || /\b(?:earn\w*|income|salar(?:y|ies)|wages?|paid|get|make \d|months?\b.{0,12}\bof)\b/i.test(s)) return null
+  const [m, n, k] = all[0], sum = Number(n.replace(/[,.](?=\d{3}(?!\d))/g, '').replace(',', '.')) * (k ? 1000 : 1)
+  return sum >= 50 ? { sum, rest: (s.slice(0, all[0].index) + s.slice(all[0].index + m.length)).replace(/\b(?:of|for|with|on|up to|under|below|within|at most|(?:no|not) more than)\s*(?=$|[.,;!?]| (?:in|as|and|with)\b)/gi, ' ').replace(/\s+/g, ' ').trim() } : null
+}
+const blank = (ask) => unknown(ask) || !!(limit(ask) && unknown(limit(ask).rest))
+function unknown(ask) {
   const s = spelled(require('./required-call.cjs').plain(ask)).replace(/\b(?:19|20)\d\d\b/g, ' '), kinds = wanted(ask)
   if (budget(String(ask || ''), s, kinds)) return true
   return kinds.length > 0 && s.length <= 200 && !POINTS.test(s) && !GIVEN.test(s) && !HOLDS.test(s) && (OPEN.test(s) || (kinds.every((k) => k.ext[0] === '.xlsx') && PURPOSE.test(s) && !OWED.test(s)))
@@ -165,4 +174,4 @@ const script = (ask) => {
   if (!m || NOT.test(said)) return ''
   return `The person wants to keep the ${(m[1] || m[2]).toLowerCase()} script. Save it as a file with a short clear name in the project folder with write${/\b(?:run|execute|start|try|test)\b/i.test(said) ? ', then run that file with pwsh and give its result' : ''}. At the end say its name in one sentence.`
 }
-module.exports = { wanted, blank, wallet: (ask) => MONEY.test(spelled(String(ask || ''))), made, missing, list, note, script }
+module.exports = { wanted, blank, limit, wallet: (ask) => MONEY.test(spelled(String(ask || ''))), made, missing, list, note, script }

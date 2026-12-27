@@ -369,7 +369,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     }
     // A spreadsheet, a document or a page that was asked for is a file, also when nobody gave it a name.
     const kinds = mode === 'work' && !turn.truth && tools.size ? require('./wanted-kind.cjs').wanted(ask) : []
-    if (kinds.length) turn.truth = { act: true, note: require('./wanted-kind.cjs').note(kinds, ask) }
+    // A budget or a list of expenses to fill in: the app knows the step, and the model names the rows.
+    if (kinds.length) turn.truth = (tools.has('run_python') && require('./budget-plan.cjs').first(ask, folder)) || { act: true, note: require('./wanted-kind.cjs').note(kinds, ask) }
     const script = !kinds.length && mode === 'work' && !turn.truth && tools.has('write') ? require('./wanted-kind.cjs').script(ask) : ''
     if (script) turn.truth = { act: true, note: script }
     // "Using the numbers here", and they stand in a file that nobody has opened.

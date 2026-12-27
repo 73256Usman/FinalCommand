@@ -2,7 +2,9 @@
 
 "Clean this bank export into a real monthly budget spreadsheet with totals" was the request that failed most often: rows were typed by hand
 or left out, totals were typed as numbers, and costs were added to the income. Every row goes onto a sheet of its own here, the amounts are
-numbers, the dates are dates, and each total is a formula over that sheet, so it follows when somebody changes or adds a row."""
+numbers, the dates are dates, and each total is a formula over that sheet, so it follows when somebody changes or adds a row.
+
+plan() makes a budget to fill in from the names of its rows, and tracker() a list to write payments into."""
 import csv
 import datetime
 import os
@@ -220,7 +222,7 @@ def budget(source, out="Budget.xlsx", categories=None, currency=None, chart=Fals
     wb = openpyxl.Workbook()
     top, log = wb.active, wb.create_sheet("Transactions")
     top.title = "Summary"
-    bold, white, blue = Font(bold=True), Font(bold=True, color="FFFFFF"), PatternFill("solid", start_color="1F4E78")
+    bold, white, blue = Font(name="Calibri", size=11, bold=True), Font(name="Calibri", size=11, bold=True, color="FFFFFF"), PatternFill("solid", start_color="1F4E78")
 
     def heading(ws, r):
         for c in ws[r]:
@@ -311,4 +313,272 @@ def budget(source, out="Budget.xlsx", categories=None, currency=None, chart=Fals
         print(f"In the file twice with the same date, text and amount, and kept: {'; '.join(twice[:5])}. Ask the person if one is a mistake.")
     for t in told:
         print(t)
+    return str(out)
+
+
+def _items(part):
+    """What a call names as rows: ["Rent", ("Food", 400)], {"Rent": 1950}, {"Housing": ["Rent", "Power"]} or {"Housing": {"Rent": 1950}} as (group, name, amount)."""
+    out = []
+
+    def one(group, x):
+        if isinstance(x, dict) and ("name" in x or "item" in x):
+            out.append((group, str(x.get("name", x.get("item"))), number(x.get("amount", x.get("planned")))))
+        elif isinstance(x, dict):
+            for k, v in x.items():
+                many(str(k), v)
+        elif isinstance(x, (list, tuple)) and len(x) == 2 and isinstance(x[1], (dict, list, tuple, set)):
+            many(str(x[0]), x[1])
+        elif isinstance(x, (list, tuple)) and x:
+            out.append((group, str(x[0]), number(x[1]) if len(x) > 1 else None))
+        elif x not in (None, ""):
+            out.append((group, str(x), None))
+
+    def many(name, v):
+        if isinstance(v, (dict, set)) or (isinstance(v, (list, tuple)) and not (len(v) == 1 and number(v[0]) is not None)):
+            for x in v.items() if isinstance(v, dict) and not any(isinstance(y, (dict, list, tuple, set)) for y in v.values()) else v:
+                one(name, x)
+        elif isinstance(v, str) and number(v) is None and re.search(r"[^\W\d_]", v):
+            out.append((name, v, None))
+        else:
+            out.append(("", name, number(v[0] if isinstance(v, (list, tuple)) else v)))
+
+    for x in part.items() if isinstance(part, dict) else ([part] if isinstance(part, str) else part or []):
+        many(str(x[0]), x[1]) if isinstance(part, dict) else one("", x)
+    # "Total Expenses" is made here, and never an entry. "Net salary" is one, and "…" is a name that nobody wrote.
+    made = re.compile(r"^\W*(?:(?:(?:grand |sub)?totals?|sum)(?: (?:of )?(?:income|expenses?|costs?|revenue|spending))?|net(?: (?:income|savings|balance|total|profit|loss|result))?|\W*)\W*$", re.I)
+    return [(g, " ".join(n.split()), a) for g, n, a in out if not made.match(n)]
+
+
+def _sign(currency):
+    s = str(currency or "$").strip()
+    s = {"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "INR": "₹", "DOLLAR": "$", "DOLLARS": "$", "EURO": "€", "EUROS": "€"}.get(s.upper(), s)
+    return f'"{s}"#,##0.00;[Red]-"{s}"#,##0.00' if len(s) == 1 else f'#,##0.00 "{s}";[Red]-#,##0.00 "{s}"'
+
+
+def _look():
+    from openpyxl.styles import Border, Font, PatternFill, Side
+
+    fill, bold = lambda c: PatternFill("solid", start_color=c), lambda c="000000": Font(name="Calibri", size=11, bold=True, color=c)
+    return {"head": (bold("FFFFFF"), fill("1F4E78")), "part": (bold("1F4E78"), fill("DDEBF7")), "total": (bold(), fill("F2F2F2")), "line": Border(top=Side(style="thin", color="7F7F7F"))}
+
+
+def _paint(ws, row, wide, kind):
+    look = _look()
+    for c in range(1, wide + 1):
+        ws.cell(row, c).font, ws.cell(row, c).fill = look[kind]
+        if kind == "total":
+            ws.cell(row, c).border = look["line"]
+
+
+def _finish(ws, wide):
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.properties import PageSetupProperties
+
+    for c in range(1, wide + 1):
+        texts = [str(ws.cell(r, c).value) for r in range(1, ws.max_row + 1) if ws.cell(r, c).value is not None and not str(ws.cell(r, c).value).startswith("=") and not ws.cell(r, c).font.italic]
+        ws.column_dimensions[get_column_letter(c)].width = min(44, max(13, max(map(len, texts), default=0) + 3))
+    from openpyxl.styles import Alignment
+
+    for row in ws.iter_rows():
+        for c in row:
+            under = next((ws.cell(r, c.column) for r in range(c.row + 1, min(c.row + 6, ws.max_row + 1)) if '"' in ws.cell(r, c.column).number_format), None)
+            if c.fill.start_color.rgb == "001F4E78" and under is not None:
+                c.alignment = Alignment(horizontal="right")
+            elif c.column == 1:
+                c.alignment = Alignment(horizontal="left")
+    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    ws.page_setup.orientation, ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = "landscape", 1, 0
+
+
+def plan(out="Budget.xlsx", income=(), costs=(), months=None, currency="$", total=None, chart=False, words=()):
+    """A budget to plan with. It gets the names of the rows, and an amount where one is known: plan("Budget.xlsx", income=["Salary"],
+    costs={"Housing": ["Rent", "Power"], "Food": ["Groceries"]}). Totals, net and layout are made here. months=12 gives a column for each month,
+    total=20000 a sum that must not be passed, such as for a wedding, words=["Revenue", "Costs", "Profit"] other names for income, expenses and net."""
+    import openpyxl
+    from openpyxl.utils import get_column_letter as L
+
+    earned, spent = _items(income), _items(costs)
+    into, away, left = [str(w) for w in words][:3] if len(words) >= 3 else ("Income", "Expenses", "Net (income minus expenses)")
+    if not spent and not earned:
+        raise ValueError('Name the rows: plan("Budget.xlsx", income=["Salary"], costs={"Housing": ["Rent", "Power"], "Food": ["Groceries"]}).')
+    names = [str(m) for m in months] if isinstance(months, (list, tuple)) else [m.capitalize() for m in MONTHS[: int(months) if months not in (True,) and 0 < int(months) <= 12 else 12]] if months else []
+    grouped = any(g for g, _, _ in earned + spent)
+    wb = openpyxl.Workbook()
+    ws, money = wb.active, _sign(currency)
+    ws.title = "Budget"
+    head = (["Category"] if grouped else []) + ["Item"] + (names + ["Total"] if names else ["Planned", "Actual", "Difference"])
+    at, wide = 3 if grouped else 2, len(head)
+    ws.append(head)
+    _paint(ws, 1, wide, "head")
+    ends = {}
+
+    def part(title, rows, sign):
+        r = 2 if ws.max_row == 1 else ws.max_row + 2
+        ws.cell(r, 1, title)
+        _paint(ws, r, wide, "part")
+        first = r + 1
+        for r, (g, n, a) in enumerate(rows, first):
+            if grouped:
+                ws.cell(r, 1, g or title)
+            ws.cell(r, at - 1, n)
+            for c in range(at, at + (len(names) or 1)):
+                ws.cell(r, c, a)
+            if names:
+                ws.cell(r, wide, f"=SUM({L(at)}{r}:{L(wide - 1)}{r})")
+            else:
+                ws.cell(r, wide, f'=IF({L(at + 1)}{r}="","",{L(at + 1)}{r}-{L(at)}{r})' if sign > 0 else f'=IF({L(at + 1)}{r}="","",{L(at)}{r}-{L(at + 1)}{r})')
+        end = first + len(rows)
+        ws.cell(end, 1, f"Total {title}")
+        for c in range(at, wide + 1):
+            ws.cell(end, c, f"=SUM({L(c)}{first}:{L(c)}{end - 1})")
+        _paint(ws, end, wide, "total")
+        ends[title] = (first, end)
+
+    if earned:
+        part(into, earned, 1)
+    if spent:
+        part(away, spent, -1)
+    last = lambda: ws.max_row + 2
+    if earned and spent:
+        r = last()
+        ws.cell(r, 1, left)
+        for c in range(at, wide + 1):
+            # The last column holds how far reality is from the plan. Both parts count what is better as above zero.
+            ws.cell(r, c, f"={L(c)}{ends[into][1]}{'+' if not names and c == wide else '-'}{L(c)}{ends[away][1]}")
+        _paint(ws, r, wide, "total")
+    limit = number(total)
+    if limit is not None or (spent and not earned and not names):
+        r, e = last(), ends[away][1] if spent else ends[into][1]
+        ws.cell(r, 1, "Whole budget")
+        ws.cell(r, at, limit)
+        ws.cell(r + 1, 1, "Left of the budget")
+        spot = L(at)
+        if names:
+            ws.cell(r + 1, at, f'=IF({spot}{r}="","",{spot}{r}-{L(wide)}{e})')
+        else:
+            for c in (at, at + 1):
+                ws.cell(r + 1, c, f'=IF(${spot}{r}="","",${spot}{r}-{L(c)}{e})')
+        _paint(ws, r, wide, "part")
+        _paint(ws, r + 1, wide, "total")
+    for row in ws.iter_rows(min_row=2, min_col=at, max_col=wide):
+        for c in row:
+            c.number_format = money
+    if not names:
+        from openpyxl.styles import Font
+
+        r = last()
+        ws.cell(r, 1, "Difference above zero: more income or less spent than planned.").font = Font(name="Calibri", size=10, italic=True, color="7F7F7F")
+    ws.freeze_panes = ws.cell(2, at)
+    _finish(ws, wide)
+    said, groups = [], list(dict.fromkeys(g for g, _, _ in spent if g))
+    if len(groups) > 1 and len(groups) < len(spent):
+        by, (first, end) = wb.create_sheet("By category"), ends[away]
+        cols = [("Total", wide)] if names else [("Planned", at), ("Actual", at + 1)]
+        by.append(["Category"] + [h for h, _ in cols])
+        _paint(by, 1, len(cols) + 1, "head")
+        for i, g in enumerate(dict.fromkeys(g or away for g, _, _ in spent), 2):
+            by.cell(i, 1, g)
+            for k, (_, c) in enumerate(cols, 2):
+                by.cell(i, k, f"=SUMIF(Budget!$A${first}:$A${end - 1},$A{i},Budget!{L(c)}${first}:{L(c)}${end - 1})").number_format = money
+        n = by.max_row
+        by.append(["Total"] + [f"=SUM({L(k)}2:{L(k)}{n})" for k in range(2, len(cols) + 2)])
+        for k in range(2, len(cols) + 2):
+            by.cell(n + 1, k).number_format = money
+        _paint(by, n + 1, len(cols) + 1, "total")
+        _finish(by, len(cols) + 1)
+        said.append(f"the {away.lower()} by category on the sheet By category")
+    drawn = ""
+    if chart:
+        import fc_chart
+
+        kind = chart if isinstance(chart, str) else ""
+        if len(wb.sheetnames) > 1:
+            drawn = fc_chart.draw(wb, "By category", kind, f"A2:A{n}", [f"B2:B{n}"] if names else [f"B2:B{n}", f"C2:C{n}"], title=f"{away} by category")
+        elif spent:
+            first, end = ends[away]
+            drawn = fc_chart.draw(wb, "Budget", kind, f"{L(at - 1)}{first}:{L(at - 1)}{end - 1}", [f"{L(wide if names else at)}{first}:{L(wide if names else at)}{end - 1}"], title=away)
+    wb.save(out)
+    known = [a for _, _, a in earned + spent if a is not None]
+    print(f"Made {os.path.basename(str(out))}: the sheet Budget with {f'{len(earned)} rows for {into.lower()} and ' if earned else ''}{len(spent)} for {away.lower()}, {'a column for ' + names[0] + ' to ' + names[-1] + ' and a total' if names else 'the columns Planned, Actual and Difference'}{', and ' + said[0] if said else ''}.")
+    print("Live formulas: " + ", ".join([f"Total {t}" for t in ends] + ([left.split(" (")[0]] if len(ends) > 1 else []) + (["Left of the budget"] if limit is not None else [])) + ".")
+    print("The amounts are empty, for the person to fill in." if not known else f"{len(known)} of {len(earned) + len(spent)} rows have an amount" + (", the others are empty for the person to fill in." if len(known) < len(earned) + len(spent) else "."))
+    if drawn:
+        print(f"Added {drawn}." + ("" if known else " It fills once there are amounts."))
+    return str(out)
+
+
+def tracker(out="Expense_Tracker.xlsx", categories=(), income=(), currency="$", year=None, chart=False):
+    """A list to write payments into day by day, with live totals by category and month: tracker("Expenses.xlsx", categories=["Groceries", "Rent"], income=["Salary"])."""
+    import openpyxl
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    spent, earned = [n for _, n, _ in _items(categories)], [n for _, n, _ in _items(income)]
+    if not spent:
+        raise ValueError('Name the categories: tracker("Expenses.xlsx", categories=["Groceries", "Rent", "Transport"], income=["Salary"]).')
+    wb = openpyxl.Workbook()
+    top, log, money, year, ROWS = wb.active, wb.create_sheet("Entries"), _sign(currency), int(year or datetime.date.today().year), 1000
+    top.title = "Summary"
+    head = ["Date", "Description", "Category"] + (["Income", "Expense"] if earned else ["Amount"])
+    log.append(head)
+    _paint(log, 1, len(head), "head")
+    out_, in_ = ("E", "D") if earned else ("D", "")
+    for r in range(2, ROWS + 1):
+        log.cell(r, 1).number_format = "yyyy-mm-dd"
+        for c in range(4, len(head) + 1):
+            log.cell(r, c).number_format = money
+    log.freeze_panes, log.auto_filter.ref = "A2", f"A1:{'E' if earned else 'D'}{ROWS}"
+    whole = lambda x: f"Entries!${x}$2:${x}${ROWS}"
+    if earned:
+        for r in (["Overview", "Amount"], ["Total Income", f"=SUM({whole(in_)})"], ["Total Expenses", f"=SUM({whole(out_)})"], ["Net", "=B2-B3"]):
+            top.append(r)
+        _paint(top, 1, 2, "head")
+        _paint(top, 4, 2, "total")
+    spots = {}
+
+    def table(title, names, x):
+        start = top.max_row + 2 if top.cell(1, 1).value else 1
+        top.cell(start, 1, title)
+        top.cell(start, 2, "Amount")
+        _paint(top, start, 2, "head")
+        for i, n in enumerate(names, start + 1):
+            top.cell(i, 1, n)
+            top.cell(i, 2, f"=SUMIF({whole('C')},A{i},{whole(x)})")
+        end = start + len(names) + 1
+        top.cell(end, 1, "Total")
+        top.cell(end, 2, f"=SUM(B{start + 1}:B{end - 1})")
+        _paint(top, end, 2, "total")
+        spots[title] = (start + 1, end - 1)
+
+    table("Expenses by category", spent, out_)
+    if len(earned) > 1:
+        table("Income by category", earned, in_)
+    list_ = DataValidation(type="list", formula1="=" + (f"Summary!$A${spots['Expenses by category'][0]}:$A${spots['Expenses by category'][1]}"), allow_blank=True, showErrorMessage=False)
+    log.add_data_validation(list_)
+    list_.add(f"C2:C{ROWS}")
+    ws = wb.create_sheet("Months", 1)
+    ws.append(["Month"] + (["Income", "Expenses", "Net"] if earned else ["Expenses"]))
+    _paint(ws, 1, 4 if earned else 2, "head")
+    for i in range(2, 14):
+        when = f'{whole("A")},">="&A{i},{whole("A")},"<"&EDATE(A{i},1)'
+        s = lambda x: f"=SUMIFS({whole(x)},{when})"
+        ws.append([datetime.date(year, i - 1, 1)] + ([s(in_), s(out_), f"=B{i}-C{i}"] if earned else [s(out_)]))
+        ws.cell(i, 1).number_format = "mmm yyyy"
+    ws.append(["Total"] + [f"=SUM({x}2:{x}13)" for x in ("BCD" if earned else "B")])
+    _paint(ws, 14, 4 if earned else 2, "total")
+    for s in (top, ws):
+        for row in s.iter_rows(min_row=2, min_col=2):
+            for c in row:
+                c.number_format = money
+        _finish(s, 4 if s is ws and earned else 2)
+    _finish(log, len(head))
+    log.column_dimensions["B"].width, log.column_dimensions["C"].width = 34, 22
+    drawn = ""
+    if chart:
+        import fc_chart
+
+        a, b = spots["Expenses by category"]
+        drawn = fc_chart.draw(wb, "Summary", chart if isinstance(chart, str) else "", f"A{a}:A{b}", [f"B{a}:B{b}"], title="Expenses by category")
+    wb.save(out)
+    print(f"Made {os.path.basename(str(out))}: the sheet Entries to write every payment into ({', '.join(head)}, with a list to choose the category from), the sheet Summary with live totals for {len(spent)} categories{', income, expenses and net' if earned else ''}, and the sheet Months for {year}.")
+    print("It is empty, for the person to fill in." + (f" Added {drawn}. It fills once there are entries." if drawn else ""))
     return str(out)

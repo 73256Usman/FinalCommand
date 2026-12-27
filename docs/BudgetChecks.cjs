@@ -39,6 +39,11 @@ function empties() {
   is('prices are typed, and the pieces wait for the person', rows(shop, 0, coffee), ['Latte|4||=B2*C2', 'Mocha|5||=B3*C3', 'Tea|3||=B4*C4'])
   is('a column one too far, and a margin that is made of the costs', rows(shop, 2, coffee), ["Total Revenue|=SUM('Revenue'!D2:D4)", "Total Costs|=SUM('Costs'!B2:B4)", 'Net Profit|=B2-B3', 'Profit Margin %|=B4/B2*100'])
   fine('the coffee shop', shop, coffee)
+  // 134: a 0 in every cell, and the totals are typed zeros as well.
+  const zeros = [sheet('Budget', ['Category', 'Planned', 'Actual', 'Remaining'], [['Salary', 0, 0, '=B2-C2'], ['Side job', 0, '0.00', '=B3-C3'], ['Total Income', 0, 0, 0], ['Rent', 0, '$0.00', '=B5-C5'], ['Food', 0, 0, '=B6-C6'], ['Total Expenses', 0, 0, 0]])]
+  is('134: zeros in every cell are cells to fill in', rows(zeros), ['Salary|||=B2-C2', 'Side job|||=B3-C3', 'Total Income|=SUM(B2:B3)|=SUM(C2:C3)|=B4-C4', 'Rent|||=B5-C5', 'Food|||=B6-C6', 'Total Expenses|=SUM(B5:B6)|=SUM(C5:C6)|=B7-C7'])
+  check(JSON.stringify(rows(zeros, 0, ASK + ' and start with zeros in all cells')).includes('Salary|0|0'), 'Zeros that the person wants stay', rows(zeros, 0, ASK + ' and start with zeros in all cells'))
+  check(rows([sheet('Budget', ['Item', 'Planned', 'Actual'], [['Rent', 900, 0], ['Food', 300, 0], ['Gym', 40, 0], ['Total', 1240, 0]])], 0, 'make me a budget with rent 900, food 300 and gym 40 in excel')[0] === 'Rent|900|0', 'A 0 beside real amounts stays')
   // Formulas that work with their own row stay in an empty budget.
   const good = [sheet('Budget', ['Category', 'Planned', 'Actual', 'Difference'], [['Rent', '', '', '=B2-C2'], ['Food', '', '', '=B3-C3'], ['Total', '=SUM(B2:B3)', '=SUM(C2:C3)', '=B4-C4']])]
   is('a good empty budget stays', rows(good), good[0].rows.map((r) => r.join('|')))

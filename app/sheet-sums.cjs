@@ -290,13 +290,17 @@ function mixed(at, c, from, to) {
 // empty "Revenue" beside filled "Units" is a mistake. An empty "Difference" only waits as long as the spending does: it is worked out.
 const LATER = /(?<!\p{L})(?:(?:units?|pieces|items|cups|tickets) sold|actual\p{L}*|spent|spending|ist|ausgegeben|tatsächlich\p{L}*)(?!\p{L})/iu, WORKED = /(?<!\p{L})(?:remaining|left|difference|variance|differenz|rest|übrig)(?!\p{L})/iu, SOME = /^-?(?:[$€£¥₹]|[A-Z]{3})? ?-?\d(?:[\d.,' ]*\d)? ?(?:[$€£¥₹]|[A-Z]{3})?$/
 // The amounts can be had: a file or data is named, or the request wants a file and says more than what a table to fill in is for. Then no cell waits.
-const sourced = (ask) => { const { wanted, blank } = require('./wanted-kind.cjs'); return /\.(?:csv|tsv|json|txt|pdf|docx?|db|sqlite3?|parquet)\b|(?<!\p{L})(?:aus|daten|anhang)(?!\p{L})/iu.test(ask || '') || (wanted(ask).length > 0 && !blank(ask)) }
+// "Salary 4200, rent 1300 and food 450" are the plan. What is really spent nobody knows yet, so that column still waits: 'typed'.
+const sourced = (ask) => { const { wanted, blank } = require('./wanted-kind.cjs'); return /\.(?:csv|tsv|json|txt|pdf|docx?|db|sqlite3?|parquet)\b|(?<!\p{L})(?:aus|daten|anhang)(?!\p{L})/iu.test(ask || '') || (wanted(ask).length > 0 && !blank(ask) && (require('./given.cjs').amounts(ask).length > 1 && !LATER.test(ask) ? 'typed' : true)) }
+// "Whole budget 20000" is the sum to stay within. With nothing else beside it the costs are still to come.
+const STAYS = /^\W*(?:(?:whole|total|overall|available|max(?:imum)?|planned|my|our) )*(?:budget|limit|funds)(?: (?:limit|cap|available|total))?\W*$/i
+const within = (row) => [...row.values()].some((o) => !o.f && STAYS.test(o.v))
 function waits(at, c) {
   const { rows, top, title } = at, all = (at.open ??= new Map())
   if (!all.has(c)) {
-    const bare = !at.strict && (!top || !!title(c)) && !SUMMARY.test(title(c)) && ![...rows].some(([r, row]) => r > top && row.has(c) && !row.get(c).f && /\d/.test(row.get(c).v))
+    const bare = (!at.strict || (at.strict === 'typed' && LATER.test(title(c)))) && (!top || !!title(c)) && !SUMMARY.test(title(c)) && ![...rows].some(([r, row]) => r > top && row.has(c) && !row.get(c).f && /\d/.test(row.get(c).v) && !within(row))
     // Days and other numbers in front of the rows are names.
-    if (bare) at.empty ??= ![...(at.book?.values() || [rows])].some((list) => { const { top } = look(list); return [...list].some(([r, row]) => r > top && [...row].some(([k, o]) => k > 1 && !o.f && (NUMBER.test(o.v) || SOME.test(o.v)) && /[1-9]/.test(o.v) && !YEAR.test(o.v) && !/^\d+\.\d+\.\d{4}$/.test(o.v))) })
+    if (bare) at.empty ??= ![...(at.book?.values() || [rows])].some((list) => { const { top } = look(list); return [...list].some(([r, row]) => r > top && !within(row) && [...row].some(([k, o]) => k > 1 && !o.f && (NUMBER.test(o.v) || SOME.test(o.v)) && /[1-9]/.test(o.v) && !YEAR.test(o.v) && !/^\d+\.\d+\.\d{4}$/.test(o.v))) })
     all.set(c, bare && (at.empty || LATER.test(title(c)) || (WORKED.test(title(c)) && [...rows.get(top).keys()].some((k) => LATER.test(title(k)) && waits(at, k)))))
   }
   return all.get(c)
@@ -988,6 +992,12 @@ function settle(given, want = '', ask = '') {
   const wish = require('./wanted-kind.cjs')
   if ((BUDGET.test(ask) || wish.wallet(ask)) && !UNTOTALLED.test(ask) && wish.blank(ask)) {
     const form = require('./sheet-form.cjs'), where = (i) => (laid.length > 1 ? `${sheets[i].name || 'Sheet'}: ` : '')
+    // A 0 typed into every cell is nobody's amount. It hid which cells the person is to fill in, and the totals were zeros without a formula.
+    const amounts = laid.flatMap((o) => (o ? o.list.flatMap((r) => r.slice(1).filter((v) => v !== '' && v != null && /^\W*\d[\d.,]*\W*$/.test(v))) : []))
+    if (amounts.length > 3 && amounts.every((v) => /^\W*0(?:[.,]0+)?\W*$/.test(v)) && !/\bzero(?:e?s)\b|\bwith 0\b/i.test(ask)) {
+      for (const o of laid) if (o) o.list = o.list.map((r) => r.map((v, k) => (k && /^\W*0(?:[.,]0+)?\W*$/.test(v ?? '') ? '' : v)))
+      fixed.push(`${amounts.length} cells with 0 are empty now, for the person to fill in`)
+    }
     const early = new Map(laid.map((o, i) => [titled(sheets[i], i), Object.assign(o ? numbered(o.headers.length ? [o.headers, ...o.list] : o.list) : new Map(), { sheet: String(sheets[i]?.name || `Sheet${i + 1}`).slice(0, 31) })]))
     if (laid.length > 1) for (const [i, o] of laid.entries()) if (o?.headers.length) {
       const at = Object.assign(open(early.get(titled(sheets[i], i))), { book: early }), now = []
