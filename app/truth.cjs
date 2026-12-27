@@ -374,7 +374,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // A calculator with sliders: the app makes the page, and the model gives the formulas.
     if (!turn.truth && mode === 'work' && tools.has('run_python')) turn.truth = require('./calc-plan.cjs').first(ask, folder)
     // Its numbers stand in a file that the app does not take over by itself, such as a csv. That one is read first.
-    if (turn.truth?.known === 0 && tools.has('read') && require('./given-data.cjs').implied(ask, folder)) turn.truth = { ...turn.truth, tool: undefined }
+    if (turn.truth?.known === 0 && tools.has('read') && require('./given-data.cjs').implied(ask, folder)) turn.truth = { ...turn.truth, tool: undefined, only: undefined }
     // A spreadsheet, a document or a page that was asked for is a file, also when nobody gave it a name.
     const kinds = mode === 'work' && !turn.truth && tools.size ? require('./wanted-kind.cjs').wanted(ask) : []
     // A budget or a list of expenses to fill in: the app knows the step, and the model names the rows.

@@ -9,7 +9,7 @@ import math
 import re
 from pathlib import Path
 
-WORDS = {"min": "Math.min", "max": "Math.max", "abs": "Math.abs", "round": "round", "floor": "Math.floor", "ceil": "Math.ceil", "sqrt": "Math.sqrt", "log": "Math.log", "exp": "Math.exp", "pow": "Math.pow", "payment": "payment", "owed": "owed"}
+WORDS = {"min": "Math.min", "max": "Math.max", "abs": "Math.abs", "round": "round", "floor": "Math.floor", "ceil": "Math.ceil", "sqrt": "Math.sqrt", "log": "Math.log", "exp": "Math.exp", "pow": "Math.pow", "payment": "payment", "owed": "owed", "saved": "saved"}
 OVER = {"first", "last", "total", "highest", "lowest"}
 SHARE = re.compile(r"%|\b(?:pct|percent(?:age)?|rate|growth|margin|yield|interest|churn|inflation|discount|tip|apr|apy|roi|share|ratio|conversion)\b", re.I)
 MONEY = re.compile(r"[$€£¥₹]|\b(?:cash|price|costs?|revenue|sales|mrr|arr|burn|income|salary|wages?|rent|payments?|balance|amount|profit|loss|loan|deposit|down payment|savings?|saved|budget|expenses?|spend(?:ing)?|fees?|value|debt|principal|mortgage|contributions?|bill|pays?|paid|owed|equity|capital|invest(?:ment|ed)|gross|net|wealth|money|usd|eur)\b", re.I)
@@ -27,6 +27,12 @@ def _owed(loan, percent, years, months):
     r, m = percent / 1200, min(months, years * 12)
     left = loan - _payment(loan, percent, years) * m if not r else loan * (1 + r) ** m - _payment(loan, percent, years) * ((1 + r) ** m - 1) / r
     return 0.0 if abs(left) < 0.005 else left
+
+
+def _saved(start, each, percent, months):
+    """What an amount has become after so many months, when something is added at the end of each."""
+    r = percent / 1200
+    return start + each * months if not r else start * (1 + r) ** months + each * ((1 + r) ** months - 1) / r
 
 
 def _name(label):
@@ -120,7 +126,7 @@ class _Formula:
         both = {**self.inputs, **self.columns}
         if n in both or n in (_name(self.step), "step", "period"):
             return n
-        near = [k for k in both if k.replace("_", "") == n.replace("_", "")] or [k for k in both if k.startswith(n + "_") or n.startswith(k + "_")]
+        near = [k for k in both if k.replace("_", "") == n.replace("_", "")] or [k for k in both if k.startswith(n + "_") or n.startswith(k + "_")] or [k for k in both if set(n.split("_")) <= set(k.split("_"))]
         if len(near) == 1:
             return near[0]
         raise ValueError(f'{self.where}: "{name}" in "{self.text}" is not known. The names are: {", ".join(both)}{", " + _name(self.step) if self.step else ""}.')
@@ -131,6 +137,8 @@ class _Formula:
             return repr(n.value)
         if isinstance(n, ast.Constant) and isinstance(n.value, str):
             return w(ast.parse(n.value, mode="eval").body)
+        if isinstance(n, ast.Name) and n.id.lower() == "never":
+            return "Infinity"
         if isinstance(n, ast.Name):
             k = n.id = self._find(n.id)
             self.used.add(k)
@@ -168,8 +176,8 @@ class _Formula:
                     raise ValueError(f"{self.where}: {f}(...) looks at the whole table, so it belongs into results{'' if self.columns else ', and there is no table: give each={...}'}.")
                 n.func = ast.Name(f)
                 return f"{f}(run, (s, n) => {self._write(n.args[0], True)})"
-            if f in ("payment", "owed") and len(n.args) != (3 if f == "payment" else 4):
-                raise ValueError(f'{self.where}: write payment(loan, interest rate in percent, years) or owed(loan, interest rate in percent, years, months paid).')
+            if f in ("payment", "owed", "saved") and len(n.args) != (3 if f == "payment" else 4):
+                raise ValueError(f'{self.where}: write payment(loan, interest rate in percent, years), owed(loan, interest rate in percent, years, months paid) or saved(first amount, added each month, interest rate in percent, months).')
             if f in WORDS and n.args:
                 n.func = ast.Name(f)
                 return f"{WORDS[f]}({', '.join(w(a) for a in n.args)})"
@@ -187,6 +195,8 @@ class _Formula:
         go = lambda y: self.work_on(y, v, s, n, run)
         if isinstance(x, ast.Constant):
             return x.value if not isinstance(x.value, str) else go(ast.parse(x.value, mode="eval").body)
+        if isinstance(x, ast.Name) and x.id.lower() == "never":
+            return math.inf
         if isinstance(x, ast.Name):
             k = self._find(x.id)
             if k in self.columns and (s is not None or k not in self.inputs):
@@ -217,7 +227,7 @@ class _Formula:
         if f == "round":
             d = 10 ** (int(a[1]) if len(a) > 1 else 0)
             return math.floor(a[0] * d + 0.5) / d
-        return {"min": min, "max": max, "abs": abs, "floor": math.floor, "ceil": math.ceil, "sqrt": math.sqrt, "log": math.log, "exp": math.exp, "pow": pow, "payment": _payment, "owed": _owed}[f](*a)
+        return {"min": min, "max": max, "abs": abs, "floor": math.floor, "ceil": math.ceil, "sqrt": math.sqrt, "log": math.log, "exp": math.exp, "pow": pow, "payment": _payment, "owed": _owed, "saved": _saved}[f](*a)
 
 
 def _shares(formulas, fields):
@@ -228,10 +238,10 @@ def _shares(formulas, fields):
         for x in ast.walk(n):
             if isinstance(x, ast.BinOp) and isinstance(x.op, (ast.Div, ast.Mult)) and isinstance(x.right, ast.Constant) and x.right.value in ((100, 1200, 36500, 5200, 400) if isinstance(x.op, ast.Div) else (0.01,)):
                 for y in ast.walk(x.left):
-                    if isinstance(y, ast.Name):
+                    if isinstance(y, ast.Name) and y.id.lower() != "never":
                         seen[f._find(y.id)] = True
-            if isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id in ("payment", "owed"):
-                for y in ast.walk(x.args[1]):
+            if isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id in ("payment", "owed", "saved"):
+                for y in ast.walk(x.args[2 if x.func.id == "saved" else 1]):
                     if isinstance(y, ast.Name):
                         seen[f._find(y.id)] = True
     for f in formulas:
@@ -259,7 +269,9 @@ def calculator(out="calculator.html", title="", inputs=(), each=None, start=None
         raise ValueError('Give the numbers that a person can change: inputs={"Loan amount": 250000, "Interest rate (%)": 6.5, "Years": 30}.')
     if len({f["id"] for f in fields}) < len(fields):
         raise ValueError("Two inputs have the same name.")
-    each, start, results = dict(each or {}), dict(start or {}), dict(results or {})
+    # Several dicts in a list are one.
+    one = lambda d: {k: x for part in d for k, x in part.items()} if isinstance(d, (list, tuple)) and all(isinstance(p, dict) for p in d) else d
+    each, start, results = dict(one(each) or {}), dict(one(start) or {}), dict(one(results) or {})
     if not each and not results:
         raise ValueError('Say what the page works out: results={"Name": "formula"}, and each={"Column": "formula"} for a table month by month.')
     for k, x in list(each.items()) + list(results.items()):
@@ -270,20 +282,31 @@ def calculator(out="calculator.html", title="", inputs=(), each=None, start=None
     long = None
     if isinstance(steps, str):
         long = _Formula("steps", steps, ins, {}, "", False)
-    rows = {k: _Formula(f'each "{l}"', each[l], ins, cols, step, True) for k, l in cols.items()}
+    # All that is wrong with the formulas is said in one go. One fault at a time took a model as many tries as there were faults.
+    wrong = []
+
+    def formula(*given):
+        try:
+            return _Formula(*given)
+        except ValueError as e:
+            wrong.append(str(e))
+    stray = [a for a in start if _name(a) not in cols]
+    if stray:
+        raise ValueError(f'start names "{stray[0]}", but each has no such column. The columns are: {", ".join(cols.values()) or "none"}.')
+    rows = {k: formula(f'each "{l}"', each[l], ins, cols, step, True) for k, l in cols.items()}
     begin = {}
     for k, l in cols.items():
         given = next((x for a, x in start.items() if _name(a) == k), None)
         if given is None and k in ins:
             given = k
         if given is not None:
-            begin[k] = _Formula(f'start "{l}"', given, ins, {}, step, False)
-        elif k in rows[k].used:
-            raise ValueError(f'The column "{l}" goes on from its own last value, so say what it begins with: start={{"{l}": "{next(iter(ins))}"}} or another of {", ".join(ins)}.')
-    stray = [a for a in start if _name(a) not in cols]
-    if stray:
-        raise ValueError(f'start names "{stray[0]}", but each has no such column. The columns are: {", ".join(cols.values()) or "none"}.')
-    cards = [(str(l), _Formula(f'results "{l}"', x, ins, cols, step, False)) for l, x in results.items()]
+            begin[k] = formula(f'start "{l}"', given, ins, {}, "", False)
+        elif rows[k] and k in rows[k].used:
+            wrong.append(f'The column "{l}" goes on from its own last value, so say what it begins with: start={{"{l}": "{next(iter(ins))}"}} or another of {", ".join(ins)}.')
+    cards = [(str(l), formula(f'results "{l}"', x, ins, cols, step, False)) for l, x in results.items()]
+    if wrong:
+        names = [m[1] for w in wrong if (m := re.search(r': "([^"]+)" in ".*" is not known', w))]
+        raise ValueError((f'{", ".join(sorted(set(names)))}: no such name. The inputs are {", ".join(ins)}' + (f' and the columns {", ".join(cols)}' if cols else "") + ". Write each formula with these names only, or add a column for what is missing. " if len(set(names)) > 1 else "") + "\n".join(w if len(set(names)) < 2 else w.split(" is not known.")[0] + "." * (" is not known." in w) for w in wrong[:6]) + "\nNothing was written.")
     every = list(rows.values()) + list(begin.values()) + [f for _, f in cards] + ([long] if long else [])
     _shares(every, fields)
 
@@ -316,7 +339,9 @@ def calculator(out="calculator.html", title="", inputs=(), each=None, start=None
     same, dead = plain((run, values)), []
     for f in fields:
         others = [f["value"] * 2 + (f["value"] == 0), f["value"] / 2, f["min"], f["max"], f["value"] + f["step"]]
-        if all(plain(all_of({**first, f["id"]: x})) == same for x in others if x != f["value"]):
+        still = lambda base, was: all(plain(all_of({**base, f["id"]: x})) == was for x in others if x != f["value"])
+        # With the first values a result can be "never" or be held at zero, and then nothing moves it until another slider has moved.
+        if still(first, same) and all(still(b, plain(all_of(b))) for b in ({**first, g["id"]: x} for g in fields if g is not f for x in (g["min"], g["max"]))):
             dead.append(f["label"])
     if dead:
         raise ValueError(f'{", ".join(dead)}: moving {"this slider" if len(dead) == 1 else "these sliders"} changes no result. Use {"it" if len(dead) == 1 else "them"} in the formula that depends on {"it" if len(dead) == 1 else "them"}, or leave {"it" if len(dead) == 1 else "them"} out of inputs. Nothing was written.')
@@ -330,6 +355,8 @@ def calculator(out="calculator.html", title="", inputs=(), each=None, start=None
     power = {}
 
     def size(x, f):
+        if isinstance(x, ast.Name) and x.id.lower() == "never":
+            return 0
         if isinstance(x, ast.Name):
             k = f._find(x.id)
             if k in cols and (f.inside or k not in ins):
@@ -348,7 +375,7 @@ def calculator(out="calculator.html", title="", inputs=(), each=None, start=None
             if x.func.id in OVER:
                 g = _Formula(f.where, "0", ins, cols, step, True)
                 return size(x.args[0], g)
-            return size(x.args[0], f) if x.func.id in ("payment", "owed", "round", "abs", "floor", "ceil") else max(size(y, f) for y in x.args)
+            return size(x.args[0], f) if x.func.id in ("payment", "owed", "saved", "round", "abs", "floor", "ceil") else max(size(y, f) for y in x.args)
         return 0
     for _ in range(3):
         for k in cols:
@@ -391,7 +418,7 @@ def calculator(out="calculator.html", title="", inputs=(), each=None, start=None
         f"// What happens in {step.lower()} n. A line that stands further down already uses the new values above it.",
         "function next(v, s, n) {\n" + "".join(f"  s.{k} = {f.js}\n" for k, f in rows.items()) + "}",
         "// The cards.",
-        "const CARDS = [\n" + ",\n".join(f"  {{ label: {json.dumps(l, ensure_ascii=False)}, unit: {json.dumps(unit(l, f))}, far: {'true' if 'first(' in f.js and 'last(' not in f.js and 'total(' not in f.js else 'false'}, of: (v, run, end) => {f.js} }}" for l, f in cards) + "\n]",
+        "const CARDS = [\n" + ",\n".join(f"  {{ label: {json.dumps(l, ensure_ascii=False)}, unit: {json.dumps(unit(l, f))}, far: {'true' if 'first(' in f.js and 'last(' not in f.js and 'total(' not in f.js else 'false'}, never: {'true' if 'first(' in f.js or 'Infinity' in f.js else 'false'}, of: (v, run, end) => {f.js} }}" for l, f in cards) + "\n]",
         f"const LINES = {json.dumps(lines)}, STEP = {json.dumps(step)}, SIGN = {json.dumps(currency)}",
     ]
     fields_html = "\n".join(
@@ -497,10 +524,11 @@ const total = (run, of) => run.slice(1).reduce((sum, s, i) => sum + of(s, i + 1)
 const highest = (run, of) => Math.max(...run.map(of))
 const lowest = (run, of) => Math.min(...run.map(of))
 const payment = (loan, percent, years) => { const r = percent / 1200, n = years * 12; return r ? (loan * r) / (1 - (1 + r) ** -n) : loan / n }
+const saved = (start, each, percent, months) => { const r = percent / 1200, up = (1 + r) ** months; return r ? start * up + (each * (up - 1)) / r : start + each * months }
 const owed = (loan, percent, years, months) => { const r = percent / 1200, m = Math.min(months, years * 12), left = r ? loan * (1 + r) ** m - (payment(loan, percent, years) * ((1 + r) ** m - 1)) / r : loan - payment(loan, percent, years) * m; return Math.abs(left) < 0.005 ? 0 : left }
 const digits = (x, d) => Math.abs(x).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
-function show(x, unit, far) {
-  if (x === Infinity && far) return 'Never'
+function show(x, unit, never) {
+  if (x === Infinity && never) return 'Never'
   if (!Number.isFinite(x)) return 'No result'
   const minus = x < 0 && digits(x, 2) !== '0.00' ? '-' : ''
   if (unit === '$') return minus + SIGN + digits(x, Math.abs(x) >= 10000 || Number.isInteger(x) ? 0 : 2)
@@ -518,7 +546,7 @@ function update() {
   const v = Object.fromEntries(INPUTS.map((i) => [i.id, Number(el(i.id + '_box').value) || 0]))
   run = COLUMNS.length ? table(v) : []
   const long = CARDS.some((c) => c.far) ? table(v, 1200) : run
-  if (el('cards')) el('cards').innerHTML = CARDS.map((c) => { const x = c.of(v, c.far ? long : run, run[run.length - 1]); return `<div class="card"><span>${c.label}</span><b class="${x < 0 ? 'bad' : ''}">${show(x, c.unit, c.far)}</b></div>` }).join('')
+  if (el('cards')) el('cards').innerHTML = CARDS.map((c) => { const x = c.of(v, c.far ? long : run, run[run.length - 1]); return `<div class="card"><span>${c.label}</span><b class="${x < 0 ? 'bad' : ''}">${show(x, c.unit, c.never)}</b></div>` }).join('')
   if (el('rows')) {
     el('heads').innerHTML = `<th>${STEP}</th>` + COLUMNS.map((c) => `<th>${c.label}</th>`).join('')
     el('rows').innerHTML = run.map((s, n) => `<tr><td>${n || 'Start'}</td>` + COLUMNS.map((c) => (n || c.from ? `<td class="${s[c.id] < 0 ? 'bad' : ''}">${show(s[c.id], c.unit)}</td>` : '<td>–</td>')).join('') + '</tr>').join('')

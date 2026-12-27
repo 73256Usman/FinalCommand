@@ -149,7 +149,7 @@ function several(calls, fit) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits: inScope = () => true, forbids = () => '', once = () => true, why = () => '', paused = () => '', unread, locate, onUsage, onSkipped, stuck },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, permits: inScope = () => true, forbids = () => '', once = () => true, why = () => '', paused = () => '', unread, locate, onUsage, onSkipped, stuck },
 ) {
   const output = require('./answer-boundary.cjs')
   const permits = (call) => !forbids(call) && !paused(call) && inScope(call)
@@ -279,6 +279,13 @@ async function* gate(
         callMap.delete(endless)
         terminal = 'tool_calls'
       } else reason ||= 'endless tool request'
+      break
+    }
+    // A page typed by hand where one call makes it whole. It is stopped at its first words, and the call is asked for.
+    if (instead && insist && !reason && callMap.size === 1 && instead(callMap.values().next().value.function)) {
+      reason = 'required tool missing'
+      blocked = true
+      closed = true
       break
     }
     if (c?.finish_reason) terminal = c.finish_reason

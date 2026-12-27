@@ -62,6 +62,40 @@ fs.writeFileSync(path.join(folder, 'loan.html'), '<p>mine</p>')
 check(!ask('make loan.html a loan calculator with sliders', folder), 'a page that is there is not written over')
 fs.writeFileSync(path.join(folder, 'loan_calculator.html'), 'x')
 check(/loan_calculator_2\.html/.test(ask('make a loan calculator with sliders', folder)), 'a new page gets a free name')
+// What the app proposes has to be right itself: every draft is run as it stands, and the start values give numbers that somebody has worked out by hand.
+const plans = require('../app/calc-plan.cjs'), tried = (note) => { const c = /^.*?(from fc_calc import calculator; calculator\(.*\))$/m.exec(note)?.[1] || ''; return c && !c.includes('…') ? call(c.slice(c.indexOf('inputs=') , -1).replace(/, (?:theme|currency)="[^"]*"/g, '')) : null }
+const WORTH = { 'make me a mortgage calculator with sliders': /Monthly payment \$2,022\.62/, 'make a credit card payoff calculator': /Paid off in month 32/, 'build me a car loan calculator page': /Monthly payment \$495\.03/, 'make a runway calculator with sliders': /in month 9|burn \(months\) 12\.5/, 'make a saas ltv calculator with sliders': /\(LTV\) \$980/, 'make a savings calculator': /Paid in \$77,000/, 'make an ROI calculator': /Payback \(years\) 6\.06/, 'make a rental cap rate calculator': /6\.45%/, 'make a tip calculator': /Each person pays \$35\.40/, 'make a freelance hourly rate calculator': /Hourly rate \$74\.78/, 'make a break even calculator': /Units to break even 200/, 'make a discount calculator page': /To pay \$103\.68/ }
+check(Object.keys(WORTH).length === plans.DRAFTS.length, 'every draft has its case here')
+for (const [s, want] of Object.entries(WORTH)) { const r = tried(ask(s) || ''); if (r) sound(s, r); check(r && want.test(r.words), 'a draft gives the right first numbers: ' + s, r ? r.error || r.words.slice(0, 400) : ask(s)) }
+const flowing = (json, s) => { const at = path.join(temp, 'f' + Math.random()); fs.mkdirSync(at); fs.writeFileSync(path.join(at, 'm.json'), JSON.stringify(json)); fs.utimesSync(path.join(at, 'm.json'), old, old); return ask(s, at) || '' }
+const runway2 = tried(flowing({ cash_on_hand: 1800000, starting_mrr: 140000, monthly_burn: 255000, monthly_growth_pct: 5.5, gross_margin_pct: 80 }, 'build a saas runway calculator using the numbers here with sliders and a 12 month chart'))
+if (runway2) sound('a runway from a file', runway2)
+check(runway2 && /12\.59/.test(runway2.words) && /\$676,121/.test(runway2.words), 'a runway from a file: 1,800,000 / (255,000 - 112,000) months, and the cash after twelve', runway2?.words.slice(0, 400))
+const share = tried(flowing({ bank_balance: 42000, rent: 3000, payroll: 9000, sales: 11000, growth_rate: 0.03 }, 'make a cash runway calculator with sliders from the numbers here'))
+check(share && /1 \$11,330 \$41,330/.test(share.words), 'two costs, and a growth that is given as a share', share?.words.slice(0, 500))
+check(/"…"/.test(flowing({ cash: 5000, burn: 200, headcount: 7 }, 'make a runway calculator with sliders from the numbers here')), 'a number that has no part in such a flow: the model gives the formulas')
+wrong('all faults at once', 'inputs={"Cash": 100, "Burn": 5}, start={"Balance": "deposit"}, each={"Balance": "Balance + interest_x - burn"}, results={"R": "cash / savingz"}', /deposit[^]*interest_x[^]*savingz/)
+check(/Never/i.test(call('inputs={"Debt": 100, "Pay": 5, "Fees": 9}, results={"Months": "debt / (pay - fees) if pay > fees else never"}').words), 'a thing that never comes is called so')
+// A page typed by hand is stopped at its first words, and the call is asked for in its place.
+async function byHand() {
+  const { gate } = require('../app/tool-gate.cjs'), packet = (delta, finish_reason = null) => 'data: ' + JSON.stringify({ id: 'x', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n'
+  const tools = ['write', 'read', 'run_python'].map((name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), user = { role: 'user', content: 'make a tip calculator' }
+  const go = async (name, args, before = []) => {
+    let asked = 0, read = 0
+    async function* sent() { for (let i = 0; i < args.length; i += 20) { read++; yield Buffer.from(packet({ tool_calls: [{ index: 0, id: i ? undefined : 'c1', type: 'function', function: { name: i ? undefined : name, arguments: args.slice(i, i + 20) } }] })) } yield Buffer.from(packet({}, 'tool_calls') + 'data: [DONE]\n\n') }
+    const made = { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'c2', type: 'function', function: { name: 'run_python', arguments: '{"code":"from fc_calc import calculator"}' } }] } }] }
+    let out = ''
+    for await (const p of gate(sent(), { tools, current: () => true, required: true, instead: plans.instead([user, ...before]), insist: async () => (asked++, made) })) out += p
+    return { asked, read, ran: /fc_calc import/.test(out), own: out.includes(name === 'run_python' ? 'open(' : '"' + name + '"') }
+  }
+  const page = JSON.stringify({ file_path: 'tip.html', content: '<p>'.repeat(400) }), typed = await go('write', page), script = await go('run_python', JSON.stringify({ code: 'open("tip.html","w").write("' + '<p>'.repeat(300) + '")' }))
+  check(typed.asked === 1 && typed.ran && !typed.own && typed.read === 1, 'a page typed by hand becomes the call at its first words', typed)
+  check(script.asked === 1 && script.ran && !script.own, 'also when a script types it', script)
+  const look = await go('read', '{"file_path":"notes.txt"}'), own = await go('run_python', '{"code":"from fc_calc import calculator; calculator(1)"}'), later = await go('write', page, [{ role: 'assistant', tool_calls: [{ function: { name: 'run_python', arguments: 'from fc_calc import x' } }] }])
+  check(!look.asked && !own.asked && !later.asked && later.own, 'a look, the call itself, and a page after the call was tried stay as they are', [look, own, later])
+}
+byHand().then(() => {
 fs.rmSync(temp, { recursive: true, force: true })
 if (failed.length) { console.log(failed.length + ' of ' + (passed + failed.length) + ' failed'); process.exit(1) }
 console.log('PASS CalcPageChecks: ' + passed + ' checks')
+})
