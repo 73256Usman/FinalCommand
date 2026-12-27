@@ -56,7 +56,7 @@ async function main() {
 
   // The new value takes the name of the old one, and the script stops there.
   assert.match(page('const mrr = 5;\nfor (let m = 0; m < 3; m++) {\n  const mrr = mrr * 1.05;\n}'), /stops in line 7 \(const mrr = mrr \* 1\.05;\).*it uses "mrr" to work out the new "mrr"/)
-  for (const fine of ['const a = 1, b = a', 'const mrr = +o.mrr, o2 = { mrr: 1 }', 'const f = (n) => n ? f(n - 1) : 0', 'const t = setTimeout(() => clearTimeout(t), 5)', 'let n = "n of n"', 'const n = \x60n of \${1}\x60', 'const list = [1].map((list) => list + 1)', 'const cb = function () { return cb }', 'const total = rows.reduce(\n  (total, r) => total + r, 0)', '// const x = x + 1', 'let n = 1\nn = n + 1', 'const a = a2 + b.a']) assert.equal(page(fine), '', fine)
+  for (const fine of ['const a = 1, b = a', 'const o = { mrr: 2 }, mrr = +o.mrr, o2 = { mrr: 1 }', 'const f = (n) => n ? f(n - 1) : 0', 'const t = setTimeout(() => clearTimeout(t), 5)', 'let n = "n of n"', 'const n = \x60n of \${1}\x60', 'const list = [1].map((list) => list + 1)', 'const cb = function () { return cb }', 'const rows = [1, 2]\nconst total = rows.reduce(\n  (total, r) => total + r, 0)', '// const x = x + 1', 'let n = 1\nn = n + 1', 'const a2 = 1, b = { a: 2 }\nconst a = a2 + b.a']) assert.equal(page(fine), '', fine)
   pass('a value that is worked out from itself is seen')
 
   // The app puts a missing bracket in by itself where its place is certain, before the page is saved.

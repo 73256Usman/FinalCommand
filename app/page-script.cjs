@@ -165,7 +165,18 @@ function undone(html, list) {
     if (!/^(?:alert|confirm|prompt|print|open|close|if|setTimeout|scrollTo|fetch)$/.test(m[2]) && !new RegExp(String.raw`(?<![\w$])${m[2].replace(/\$/g, '\\$')}(?![\w$])`).test(code)) out.add(m[2])
   return [...out]
 }
-function faults(html) {
+// A card and a field that are both called "cash". The script gets the first of them, and a card has no value.
+function twice(html, code) {
+  const seen = new Map(), out = []
+  const page = html.replace(/<!--[^]*?-->|<(script|template|style)\b[^]*?<\/\1\s*>/gi, (s) => s.replace(/[^\n]/g, ' '))
+  for (const m of page.matchAll(/<([a-z][\w-]*)\b(?:"[^"]*"|'[^']*'|[^"'>])*?\sid\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))/gi)) { const id = m[2] ?? m[3] ?? m[4]; seen.set(id, [...(seen.get(id) || []), { tag: m[1].toLowerCase(), line: lineOf(page, m.index) }]) }
+  for (const [id, list] of seen) {
+    const field = (t) => /^(?:input|select|textarea|canvas)$/.test(t), other = list.findIndex((x) => field(x.tag))
+    if (list.length > 1 && other > 0 && !field(list[0].tag) && new RegExp(String.raw`(["'\x60])#?${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\1`).test(code)) out.push({ id, first: list[0], other: list[other] })
+  }
+  return out
+}
+function faults(html, folder) {
   if (html.length > 3e6 || !/<script\b/i.test(html) || TEMPLATE.test(html)) return []
   const last = html.toLowerCase().lastIndexOf('<script')
   if (html.toLowerCase().indexOf('</script', last) < 0) return [`has a <script> in line ${lineOf(html, last)} that is never closed with </script>, so the page stays without it. The file was probably cut off`]
@@ -176,6 +187,11 @@ function faults(html) {
   const code = bare(list.map((s) => s.code).join('\n')), gone = missing(html, code), none = undone(html, list), out = []
   if (gone.length) out.push(`has a script that asks for ${gone.slice(0, 6).map((s) => `"${s}"`).join(', ')}, and no element of the page has ${gone.length > 1 ? 'these ids' : 'this id'}, so the script stops there and the rest of the page stays empty. Give the right element ${gone.length > 1 ? 'these ids' : 'this id'}, or take the line out`)
   if (none.length) out.push(`has a button or field that calls ${none.slice(0, 4).map((s) => s + '()').join(', ')}, and no script of the page has such a function`)
+  // What only shows when the script runs.
+  if (out.length) return out
+  const same = twice(html, code)
+  if (same.length) out.push(`uses ${same.length > 1 ? 'the ids' : 'the id'} ${same.slice(0, 5).map((s) => `"${s.id}" (<${s.first.tag}> in line ${s.first.line} and <${s.other.tag}> in line ${s.other.line})`).join(', ')} for two elements. getElementById always gives the first one, so the script never reaches the <${same[0].other.tag}>. Give each <${same[0].other.tag}> an id of its own, such as "${same[0].id}-input", and use it in the script`)
+  out.push(...require('./page-run.cjs').tell(html, folder))
   return out
 }
 module.exports = { faults, bracket, scripts, mend, before }

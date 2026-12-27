@@ -1,0 +1,76 @@
+'use strict'
+// 137: a calculator that opened with "NaN" in every card, and the answer said that it is ready to test. A page is now run once, and what a real
+// browser would show is told. Pages that work, and pages that need something the trial run does not have, are left alone.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
+const app = path.join(__dirname, '..', 'app'), { faults } = require(path.join(app, 'page-script.cjs')), { defects } = require(path.join(app, 'defects.cjs'))
+const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-page-run-'))
+let passed = 0, failed = 0
+const check = (ok, what, got) => { if (ok) passed++; else { failed++; console.error('FAIL ' + what + (got === undefined ? '' : ': ' + JSON.stringify(got).slice(0, 900))) } }
+const page = (body, script, head = '') => `<!DOCTYPE html>\n<html>\n<head><title>Page</title>${head}</head>\n<body>\n${body}\n<script>\n${script}\n</script>\n</body>\n</html>\n`
+const CHART = '<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>'
+const bad = (what, html, ...want) => { const got = faults(html, dir); check(got.length && want.every((w) => got.some((g) => w.test(g))), what, got) }
+const fine = (what, html) => { const got = faults(html, dir); check(!got.length, what + ' is left alone', got) }
+
+function broken() {
+  // The page of the report: the card and the field share an id.
+  bad('137: one id on a card and on a field', page('<div class="kpi" id="cash">0</div>\n<label>Cash <input id="cash" type="number" value="50000"></label>', "const cash = document.getElementById('cash')\nfunction show() { document.querySelector('.kpi').textContent = '$' + Number(cash.value) }\nshow()"), /uses the id "cash" \(<div> in line 5 and <input> in line 6\)/, /shows "NaN" to the person in "cash"/)
+  bad('a method that a list of elements does not have', page('<ul><li>One</li></ul><b id="n"></b>', "const tasks = document.querySelectorAll('li')\nfunction count() {\n  document.getElementById('n').textContent = tasks.filter((t) => t).length\n}\ncount()"), /as soon as it is opened.*TypeError: tasks\.filter is not a function, in line 9: .*\(called in line 11: count\(\)\)/)
+  bad('a name that was never made', page('<p id="out"></p>', "const cost = 4\ndocument.getElementById('out').textContent = revenue - cost"), /ReferenceError: revenue is not defined, in line 8/)
+  bad('a chart without its library', page('<canvas id="c"></canvas>', "new Chart(document.getElementById('c'), { type: 'bar', data: { labels: ['a'], datasets: [{ data: [1] }] } })"), /Chart is not defined.*never loads Chart\.js: add its <script src>/)
+  bad('a chart with values that are none', page('<canvas id="c"></canvas>', "const rows = [{ m: 'Jan', total: 4 }, { m: 'Feb', total: 5 }]\nnew Chart(document.getElementById('c'), { type: 'line', data: { labels: rows.map((r) => r.m), datasets: [{ label: 'Sales', data: rows.map((r) => r.sales) }] } })", CHART), /has the chart "c" without one real number in "Sales"/)
+  bad('a second chart on the same canvas', page('<input id="n" type="range" value="3"><canvas id="c"></canvas>', "function draw() { new Chart(document.getElementById('c'), { type: 'bar', data: { labels: ['a'], datasets: [{ data: [+document.getElementById('n').value] }] } }) }\ndocument.getElementById('n').addEventListener('input', draw)\ndraw()", CHART), /when the field "n" is changed.*Canvas is already in use/)
+  bad('a button that stops the script', page('<button onclick="add()">Add</button><ul id="l"></ul>', "const items = null\nfunction add() { items.push('x') }"), /when the button "Add" is pressed.*Cannot read properties of null/)
+  bad('a field of the data with another name', page('<div id="total"></div>', "const data = { monthly_revenue: 900 }\ndocument.getElementById('total').textContent = 'Total: ' + data.monthlyRevenue"), /shows "undefined" to the person in "total"/)
+  bad('an object as text', page('<div id="total"></div>', "document.getElementById('total').innerHTML = `<b>${{ a: 1 }}</b>`"), /shows "\[object Object\]"/)
+  bad('a name used before it is there', page('<div id="t"></div>', 'show()\nconst rate = 3\nfunction show() { document.getElementById("t").textContent = rate }'), /before initialization/)
+  bad('an error after the page is ready', page('<div id="t"></div>', "document.addEventListener('DOMContentLoaded', async () => {\n  await Promise.resolve()\n  document.getElementById('t').textContent = settings.name\n})"), /settings is not defined, in line 9/)
+  fs.writeFileSync(path.join(dir, 'calc.js'), 'const box = document.getElementById("t")\nbox.textContent = rate * 2\n')
+  bad('an error in the file beside it', '<div id="t"></div>\n<script src="calc.js"></script>', /rate is not defined, in line 2 of calc\.js/)
+  // The way it reaches the model: the check of a finished file.
+  const file = path.join(dir, 'runway.html')
+  fs.writeFileSync(file, page('<div id="t"></div>', "document.getElementById('t').textContent = Number('4 months')"))
+  check(defects(file).some((d) => /shows "NaN"/.test(d)), 'a finished file is looked at', defects(file))
+}
+function working() {
+  fine('a calculator', page('<input id="bill" type="number" value="50"><input id="tip" type="range" min="0" max="30" value="15"><output id="o"></output>', "const $ = (id) => document.getElementById(id), money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })\nconst show = () => { $('o').textContent = money.format(+$('bill').value * (1 + $('tip').value / 100)) }\nfor (const e of document.querySelectorAll('input')) e.addEventListener('input', show)\nshow()"))
+  fine('a list that is kept', page('<form id="f"><input id="x" required><button>Add</button></form><ul id="l"></ul><span id="n"></span>', "let list = JSON.parse(localStorage.getItem('list') || '[]')\nconst draw = () => { const l = document.getElementById('l'); l.innerHTML = ''; for (const [i, t] of list.entries()) { const li = document.createElement('li'); li.dataset.i = i; li.textContent = t; li.classList.toggle('odd', i % 2); li.append(Object.assign(document.createElement('button'), { textContent: 'x', onclick: () => { list.splice(i, 1); save() } })); l.appendChild(li) } document.getElementById('n').textContent = `${list.length} open` }\nconst save = () => { localStorage.setItem('list', JSON.stringify(list)); draw() }\ndocument.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); const x = document.getElementById('x'); if (x.value.trim()) { list.push(x.value.trim()); x.value = ''; save() } })\ndraw()"))
+  fine('tabs that use the event of the window', page('<button class="tab" onclick="go(\'a\')">A</button><button class="tab" onclick="go(\'b\')">B</button><section id="a">1</section><section id="b" hidden>2</section>', "function go(id) { document.querySelectorAll('section').forEach((s) => { s.hidden = s.id !== id }); document.querySelectorAll('.tab').forEach((t) => t.classList.remove('on')); event.target.classList.add('on') }"))
+  fine('a game on a canvas', page('<canvas id="g" width="300" height="200"></canvas><p id="s"></p>', "const c = document.getElementById('g'), x = c.getContext('2d')\nlet at = 0, keys = {}\naddEventListener('keydown', (e) => { keys[e.key] = true })\nfunction loop() { x.clearRect(0, 0, c.width, c.height); x.fillStyle = '#0a0'; x.fillRect(at++ % c.width, 20, 10, 10); x.beginPath(); x.arc(20, 20, 5, 0, Math.PI * 2); x.fill(); document.getElementById('s').textContent = 'Score ' + at; requestAnimationFrame(loop) }\nloop()"))
+  fine('a chart that is drawn again', page('<select id="y"><option value="1">One</option><option value="2">Two</option></select><canvas id="c"></canvas>', "let chart\nfunction draw() { chart?.destroy(); chart = new Chart(document.getElementById('c').getContext('2d'), { type: 'line', data: { labels: ['a', 'b', 'c'], datasets: [{ label: 'x', data: [1, 2, 3].map((v) => v * document.getElementById('y').value) }] }, options: { plugins: { tooltip: { callbacks: { label: (i) => i.parsed.y } } } } }) }\ndocument.getElementById('y').onchange = draw\ndraw()", CHART))
+  fine('gaps in a line of a chart', page('<canvas id="c"></canvas>', "new Chart('c', { type: 'line', data: { labels: ['a', 'b', 'c'], datasets: [{ label: 'now', data: [1, null, 3] }, { label: 'later', data: [NaN, NaN, 4] }] } })", CHART))
+  fine('a clock', page('<time id="t"></time>', "const tick = () => { document.getElementById('t').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }\ntick(); setInterval(tick, 1000)"))
+  fine('words about code', page('<p>JavaScript shows <b>NaN</b> and undefined for these.</p><pre>[object Object]</pre>', "document.title = 'Lesson'"))
+  fine('an error that is caught', page('<p id="t"></p>', "try { nothing.here } catch { document.getElementById('t').textContent = 'No data' }"))
+  fine('a card and a part of it with one name in different scripts', page('<div id="cash">0</div><input id="cash-input" value="4">', "document.getElementById('cash').textContent = document.getElementById('cash-input').value"))
+  fine('an icon that is drawn', page('<svg id="s" viewBox="0 0 10 10"></svg>', "const l = document.createElementNS('http://www.w3.org/2000/svg', 'line'); for (const [k, v] of Object.entries({ x1: 0, y1: 0, x2: 9, y2: 9 })) l.setAttribute(k, v); document.getElementById('s').appendChild(l)"))
+  fine('a look from the web', page('<p id="t" class="text-xl"></p>', "tailwind.config = { theme: {} }\ndocument.getElementById('t').textContent = 'x'", '<script src="https://cdn.tailwindcss.com"></script>'))
+}
+// What the trial run cannot know is not told.
+function unknown() {
+  fine('data from a server', page('<p id="t">Loading</p>', "fetch('data.json').then((r) => r.json()).then((d) => { document.getElementById('t').textContent = d.name })"))
+  fine('a library that is not here', page('<div id="m"></div>', "const map = L.map('m').setView([1, 2], 3)\nmap.nothing()", '<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>'))
+  fine('a file that is not here', '<p id="t"></p><script src="gone.js"></script><script>document.getElementById("t").textContent = made.there</script>')
+  fine('a file outside of the folder', '<p id="t"></p><script src="../../x.js"></script><script>document.getElementById("t").textContent = made.there</script>')
+  fine('modules', page('<p id="t"></p>', '').replace('<script>', '<script type="module">\nimport { x } from "./x.js"\nx.y.z()\n'))
+  fine('a part that is loaded later', page('<p id="t"></p>', "import('./x.js').then((m) => m.run())"))
+  fine('an element by its name', page('<p id="box"></p>', "box.textContent = 'x'"))
+  fine('a new part of browsers', page('<p id="t"></p>', "const a = new AudioContext(), g = a.createGain()\ng.connect(a.destination)\nSomethingNew.start()"))
+  fine('a page that a program fills in', page('<p id="t">{{ name }}</p>', "document.getElementById('t').title = missing"))
+  const from = Date.now()
+  fine('a script without an end', page('<p id="t"></p>', 'while (true) {}'))
+  check(Date.now() - from < 9000, 'a script without an end is stopped', Date.now() - from)
+}
+// The page gets nothing of the program that runs it.
+function alone() {
+  fs.writeFileSync(path.join(dir, 'secret.txt'), 'x')
+  const seen = (code) => (/shows "undefined" to the person in "t"|undefined/.exec(faults(page('<p id="t"></p>', `let r = 'undefined'\ntry { r = String(${code}) } catch (e) { r = 'undefined' }\ndocument.getElementById('t').textContent = r`), dir).join(' ')) ? 'nothing' : 'something')
+  for (const code of ["this.constructor.constructor('return typeof process')()", "typeof require", "typeof process", "globalThis.constructor.constructor('return typeof require')()", "document.constructor.constructor('return typeof process')()", "(() => { try { null.x } catch (e) { return e.constructor.constructor('return typeof process')() } })()"]) check(seen(code) === 'nothing', 'a page reaches nothing outside: ' + code, seen(code))
+  const from = Date.now(), html = page('<p id="t"></p>', "document.getElementById('t').textContent = 'same'")
+  faults(html, dir)
+  const mid = Date.now()
+  for (let i = 0; i < 50; i++) faults(html, dir)
+  check(Date.now() - mid < Math.max(60, mid - from), 'the same page is run once', [mid - from, Date.now() - mid])
+}
+try { broken(); working(); unknown(); alone() } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) }
+console.log(failed ? `PageRunChecks: ${failed} FAILED, ${passed} passed` : `PageRunChecks: ${passed} checks passed`)
+process.exit(failed ? 1 : 0)
