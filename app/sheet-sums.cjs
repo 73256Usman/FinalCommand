@@ -680,19 +680,27 @@ function worth(cell, book) {
 }
 // "Total Expenses | 2720" typed over its SUMIF, beside totals that still are formulas: the number is right today, and it stays when an amount changes.
 // Only a line that is found in exactly one place of the workbook counts. Gives [{ here, v, name, right, is }], with "is" where the number is wrong.
+// "B2-B3" for the line "Net Savings", where one total of the income and one of the costs stand in this column as formulas.
+function netOf(at, r, c) {
+  if (!NET.test(at.name(r)) || /%|margin|rate|marge|yield|return/i.test(at.name(r))) return ''
+  const [plus, minus] = [1, -1].map((s) => [...at.rows.keys()].filter((i) => i !== r && i > at.top && at.label(i) && at.cell(c, i)?.f && sided(at.name(i)) === s))
+  return plus.length === 1 && minus.length === 1 ? `${letter(c)}${plus[0]}-${letter(c)}${minus[0]}` : ''
+}
 function typedOver(rows, book) {
   const at = open(rows), out = [], money = (n) => Math.round(n * 100)
   if (rows.size > 5000) return out
   for (const [r, row] of rows) for (const [c, o] of r > at.top ? row : []) {
     if (o.f || !NUMBER.test(o.v) || !+o.v || ![...rows].some(([i, line]) => i !== r && line.get(c)?.f)) continue
-    const name = at.name(r), x = elsewhere(at, r, c, 'SUM(ABOVE)', book), sum = /^([A-Z]+)(\d+)([-+])\1(\d+)$/.exec(x)
+    const name = at.name(r), net = netOf(at, r, c), x = net || elsewhere(at, r, c, 'SUM(ABOVE)', book), sum = /^([A-Z]+)(\d+)([-+])\1(\d+)$/.exec(x)
     let is = null
-    if (sum) { const [a, b] = [sum[2], sum[4]].map((i) => worth(rows.get(+i)?.get(c), book)); is = a === null || b === null ? null : sum[3] === '-' ? a - b : a + b }
+    if (sum) { const [a, b] = [sum[2], sum[4]].map((i) => { const o = rows.get(+i)?.get(c); return worth(o, book) ?? (net && NUMBER.test(o?.v || '') ? +o.v : null) }); is = a === null || b === null ? null : sum[3] === '-' ? a - b : a + b }
     else if (x) is = worth({ f: true, x }, book)
     if (is === null) continue
     // "Total Expenses | 2000" beside rows that add up to 2555 is wrong already. A plan or a limit is typed on purpose.
     const off = money(is) !== money(+o.v)
     if (!off || (/(?<!\p{L})(?:totals?|gesamt\p{L}*|summe)(?!\p{L})/iu.test(name) && ![name, at.title(c)].some((v) => PLANNED.test(v)))) out.push({ here: letter(c) + r, v: o.v, name, right: x, ...(off && { is: +is.toFixed(2) }) })
+    // "Net Savings | 3630" below two totals that are formulas: right today, and wrong with the next row.
+    else if (net && ![name, at.title(c)].some((v) => PLANNED.test(v))) out.push({ here: letter(c) + r, v: o.v, name, right: x, net: true })
   }
   return out
 }
@@ -746,7 +754,22 @@ function spelled(v) {
   return x && closed(x) && (x.match(/"/g) || []).length % 2 === 0 && /[A-Z]\$?\d|\(|[-+*/]/i.test(x) ? x : ''
 }
 // "=Rentals!B7" in a list of three houses that ends in row 4, and "=AVERAGE(Rentals!E2:E4)" on the line "Cap rate" while E holds the yearly rent.
+// "Annual Net Income" down the side, "Cedar Duplex" along the top, and a sheet with a row for each house and a column of that name: only one cell
+// there is meant, and "=SUM(Data!B2:B4)" or "=Data!F2" of the first house in every column is another one.
+function crossed(at, r, c, x, book) {
+  const m = /^(?:(?:SUM|AVERAGE|MIN|MAX|MEDIAN)\(([^(),]+)\)|((?:'(?:[^']|'')+'|[^\s+*/^&'!()-]+)!\$?[A-Z]+\$?\d+))(\*100)?$/i.exec(x), [o, more] = m && x.includes('!') ? reads(m[1] || m[2]) : []
+  const rows = o && !more && o.sheet !== undefined && book?.get(o.sheet.toLowerCase()), there = rows && rows !== at.rows && rows.size < 5000 && look(rows)
+  if (!there?.top || r <= at.top) return null
+  const same = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), side = same(at.name(r)), up = same(at.title(c))
+  if (side.length < 3 || up.length < 3 || at.label(r)) return null
+  const cell = (head, name) => { const cols = [...rows.get(there.top).keys()].filter((k) => same(there.title(k)) === head), lines = [...rows.keys()].filter((i) => i > there.top && same(there.name(i)) === name); return cols.length === 1 && lines.length === 1 && there.number(there.cell(cols[0], lines[0])) ? [cols[0], lines[0]] : null }
+  const [k, i] = cell(side, up) || cell(up, side) || []
+  if (!k || (k >= o.c1 && k <= o.c2 && i >= o.r1 && i <= o.r2)) return null
+  return { what: `reads another cell of "${rows.sheet || o.sheet}" than the one that its own row and column name`, sure: true, right: `'${(rows.sheet || o.sheet).replaceAll("'", "''")}'!${letter(k)}${i}${m[3] || ''}` }
+}
 function astray(at, r, c, x, book) {
+  const cross = crossed(at, r, c, x, book)
+  if (cross) return cross
   const m = /^(?:(SUM|AVERAGE|MIN|MAX|MEDIAN)\(([^(),]+)\)|([^(),]+))$/i.exec(x), [o, more] = m && x.includes('!') ? reads(x) : []
   if (!o || more || o.sheet === undefined || o.c1 !== o.c2 || (!m[1] && (o.r1 !== o.r2 || !/^(?:'(?:[^']|'')+'|[^\s+*/^&-]+)!\$?[A-Z]+\$?\d+$/i.test(x)))) return null
   const rows = book?.get(o.sheet.toLowerCase()), there = rows && look(rows), last = rows ? Math.max(0, ...rows.keys()) : 0
@@ -965,6 +988,11 @@ function check(rows, name = '', book = null, strict = false) {
   // "=SUM(B2:B2)" in every row of a running total means another range in each row.
   for (const o of out) for (const x of [o.x, o.moved]) if (x && repaired.has(x.toLowerCase()) && repaired.get(x.toLowerCase()) !== o.right) repaired.delete(x.toLowerCase())
   for (const o of out) if (o.moved && !/^SUM\([^()]*\)$/i.test(o.x)) o.right = swap(o.right)
+  // "Net Savings" with a sum of words in it: one total of the income and one of the costs stand above it, and nothing else can be meant.
+  for (const o of out) {
+    const c = column(/^[A-Z]+/.exec(o.here)[0]), r = +o.here.replace(/\D+/, '')
+    if (o.sure && !o.text && /-/.test(o.x) && /[(!]/.test(o.x)) o.right = netOf(at, r, c) || o.right
+  }
   const told = new Set(out.map((o) => o.here))
   if (repaired.size) for (const [r, row] of rows) for (const [c, { x: said, a }] of row) {
     if (a || !said || told.has(letter(c) + r)) continue

@@ -688,7 +688,8 @@ async function writtenOver() {
   const every = 'SUMIF(T!A2:A6,"Expense",T!C2:C6)', short = summed([['Total Income', '=SUM(T!C2:C3)'], ['Total Expenses', '=SUM(T!C4:C5)'], ['Net Savings', '=SUM(T!C2:C3)-SUM(T!C4:C5)']])
   check(short.join() === ['=SUM(T!C2:C3)', '=' + every, '=SUM(T!C2:C3)-' + every].join(), '165: a total of the expenses takes in every row of them, and so does the net', short)
   const words = summed([['Total Income', '=SUM(T!B2:B3)'], ['Total Expenses', '=SUM(T!B4:B5)'], ['Net Savings', '=SUM(T!B2:B3)-SUM(T!B4:B5)']])
-  check(words.join() === short.join(), '165: also where the column was wrong, too', words)
+  // The one total less the other is the same amount as both sums written out again.
+  check(words.join() === [...short.slice(0, 2), '=B2-B3'].join(), '165: also where the column was wrong, too', words)
   for (const sum of [[['Total Income', '=SUM(T!C2:C3)'], ['Total Expenses', '=SUM(T!C4:C6)'], ['Net', '=B2-B3']], [['Total Income', '=SUM(T!C2:C3)'], ['First two expenses', '=SUM(T!C4:C5)']], [['Total Income', '=SUM(T!C2:C3)'], ['Expenses until 10 March', '=SUM(T!C4:C5)']], [['Total Income', '=SUM(T!C2:C3)'], ['Rent and food', '=SUM(T!C4:C5)']]]) check(summed(sum).slice(0, sum.length).join() === sum.map((r) => r[1]).join(), '165: left as it is: ' + sum.map((r) => r[0]).join(', '), summed(sum))
   const apart = settle([{ name: 'S', headers: ['Metric', 'Value'], rows: [['Income', '=SUM(T!C2:C3)'], ['Expenses', '=SUM(T!C4:C6)']] }, { name: 'T', headers: ['Type', 'Category', 'Amount'], rows }], 'all', 'make a budget with totals').sheets[0].rows
   check(apart.length === 2, '165: income and expenses are not added up with each other', apart)
@@ -1240,6 +1241,29 @@ async function lastTries() {
   check(/ends in row 4/.test(sum([['Best rent', '=Flats!C9']])), '153: a cell below the end of the other table', sum([['Best rent', '=Flats!C9']]))
   check(/reads "Annual Rent".*"Cap Rate \(%\)" is column D/.test(sum([['Cap Rate (%)', '=AVERAGE(Flats!C2:C4)']])), '153: the average of another column than the line says', sum([['Cap Rate (%)', '=AVERAGE(Flats!C2:C4)']]))
   for (const row of [['Cap Rate (%)', '=AVERAGE(Flats!D2:D4)'], ['Annual Rent', '=SUM(Flats!C2:C4)'], ['Rent of Oak', '=Flats!C2'], ['Average rent', '=AVERAGE(Flats!C2:C4)'], ['Cap Rate (%)', '=Flats!C2/Flats!B2*100'], ['Highest price', '=MAX(Flats!B2:B4)']]) check(!/ends in row|stands on the line/.test(sum([row])), '153: a right line stays: ' + row.join(' '), sum([row]))
+
+  // The price times the costs of a month under "Annual Expenses".
+  const houses = (head, f) => defects(book('houses.xlsx', { S: [head, ...[['Oak', 300000, 2000, 500], ['Ash', 200000, 1500, 400]].map((row, i) => [...row, f(i + 2)])] }), { asked: 'Build a clean sheet of these flats.', fresh: true }).join('\n')
+  const costs = houses(['Flat', 'Price', 'Monthly Rent', 'Monthly Expenses', 'Annual Expenses'], (r) => `=B${r}*D${r}`)
+  check(/"Price" by "Monthly Expenses", two amounts of money/.test(costs) && /E2 =D2\*12/.test(costs), '153: price times costs is no yearly cost', costs)
+  check(!/two amounts of money/.test(houses(['Flat', 'Price', 'Monthly Rent', 'Monthly Cost Rate %', 'Annual Cost'], (r) => `=B${r}*D${r}*12`)), '153: a rate of the price may be multiplied')
+
+  // One line for each figure and one column for each flat: only one cell of the other sheet is meant.
+  const cross = (rows, titles = ['Metric', 'Oak', 'Ash']) => { const all = grids(book('cross.xlsx', { Flats: flats, Side: [titles, ...rows] })), whole = new Map(all.map((s) => [s.name.toLowerCase(), Object.assign(s.rows, { sheet: s.name })])); return look(all[1].rows, 'Side', whole) }
+  const other = cross([['Annual Rent', '=SUM(Flats!B2:B4)', '=Flats!C3'], ['Cap Rate %', '=Flats!C2', '=Flats!D2*100']])
+  check(JSON.stringify(other.map((o) => [o.here, o.right])) === JSON.stringify([['B2', "'Flats'!C2"], ['B3', "'Flats'!D2"], ['C3', "'Flats'!D3*100"]]), '153: the cell of that flat and that figure', other)
+  check(!cross([['Annual Rent', '=Flats!C2', '=SUM(Flats!C2:C4)'], ['Cap Rate (%)', '=Flats!D2', '=Flats!D3'], ['Highest', '=MAX(Flats!B2:B4)', '=Flats!B2']]).length, '153: right cells and other lines stay', cross([['Annual Rent', '=Flats!C2', '=SUM(Flats!C2:C4)']]))
+  check(cross([['Oak', '=Flats!C3']], ['Flat', 'Annual Rent'])[0]?.right === "'Flats'!C2" && !cross([['Oak', '=Flats!C2']], ['Flat', 'Annual Rent']).length, '153: and the other way round')
+
+  // The net below two totals.
+  const quarter = [['Category', 'Type', 'Amount'], ['Salary', 'Income', 5400], ['Rent', 'Expense', 1950], ['Food', 'Expense', 420]], ends = (net, extra = []) => ({ Q3: quarter, Summary: [['Metric', 'Value'], ['Total Income', '=SUMIF(Q3!B:B,"Income",Q3!C:C)'], ['Total Expenses', '=SUMIF(Q3!B:B,"Expense",Q3!C:C)'], ['Net Savings', net], ...extra] })
+  const mended = async (f, net, extra) => { const file = book(f, ends(net, extra)); await app('sheet-results.cjs').fill(file); app('sheet-results.cjs').correct(file); return grids(file)[1].rows.get(4).get(2) }
+  const wrong = await mended('net.xlsx', '=SUM(Q3!B2:B2)-SUMIF(Q3!A:A,"Expense",Q3!C:C)')
+  check(wrong.x === 'B2-B3', '165: a net with words in its sum is the one total less the other', wrong)
+  const plan = book('fixed.xlsx', ends(3030)); await app('sheet-results.cjs').fill(plan)
+  check(/B4 on the sheet "Summary" =B2-B3/.test(defects(plan, { asked: 'Make a budget with a summary with live formulas.', fresh: true }).join('\n')), '165: a typed net below two live totals', defects(plan, { asked: 'x', fresh: true }))
+  const ready = book('live.xlsx', ends('=B2-B3', [['Savings goal', 3030]])); await app('sheet-results.cjs').fill(ready)
+  check(!defects(ready, { asked: 'Make a budget with a summary with live formulas.', fresh: true }).some((s) => /fixed number|counts|adds up/.test(s)), '165: a live net and a typed goal are fine', defects(ready, { asked: 'x', fresh: true }))
 
   // Three rows of numbers and no headings at all.
   const bare = flats.slice(1)

@@ -49,7 +49,9 @@ function fault(at, r, c, x, turned = false) {
   const named = (a) => `"${head(a)}"`, wrong = [], rate = RATE.test(own)
   // "=B2*C2-D2" with the price in B and the rent in C: money times money is no income. "Price" times "Units" is, so both have to be money by their name.
   if (cut) {
-    if (!NET.test(own) && !GAIN.test(own) || !PRICE.test(head(cut.price)) || /\bper\b|\/|\bunit\b|\beach\b/i.test(head(cut.price)) || GAIN.test(head(cut.price)) || !/\b(?:rents?|income|revenues?|earnings)\b/i.test(head(cut.times)) || !unit(head(cut.times)))
+    // "Annual Expenses =B2*D2" beside "Price" and "Monthly Expenses" is the same slip with the costs.
+    const costs = COST.test(own) && unit(own) && COST.test(head(cut.times)) && !/%|\b(?:rate|percent\w*|share|ratio)\b/i.test(head(cut.times))
+    if (!costs && !NET.test(own) && !GAIN.test(own) || !PRICE.test(head(cut.price)) || /\bper\b|\/|\bunit\b|\beach\b/i.test(head(cut.price)) || GAIN.test(head(cut.price)) || (!costs && !/\b(?:rents?|income|revenues?|earnings)\b/i.test(head(cut.times))) || !unit(head(cut.times)))
       return turned ? null : fault(at, r, c, `${x.replace(/\s+/g, '').replace(new RegExp(String.raw`(${REF})\*(${REF})`, 'i'), '$2*$1')}`, true)
     wrong.push(`multiplies ${named(cut.price)} by ${named(cut.times)}, two amounts of money`)
   }
