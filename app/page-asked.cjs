@@ -15,10 +15,10 @@ function shown(text) {
 }
 const there = (n, all) => [n, n * 100].some((v) => all.some(([x, near]) => Math.abs(Math.abs(v) - x) <= near))
 // The numbers of the files that the request means: named in it, or the only data file of the folder where it says "the numbers here".
-function given(asked, folder, page) {
+function given(asked, folder, page, small) {
   const out = []
   try {
-    const all = fs.readdirSync(folder).filter((f) => /\.json$/i.test(f) && !/^(?:package(?:-lock)?|tsconfig|manifest|composer|settings)\b/i.test(f)), low = asked.toLowerCase(), born = fs.statSync(page).birthtimeMs
+    const all = fs.readdirSync(folder).filter((f) => /\.json$/i.test(f) && !/^(?:package(?:-lock)?|tsconfig|manifest|composer|settings)\b/i.test(f)), low = asked.toLowerCase(), born = page ? fs.statSync(page).birthtimeMs : Infinity
     const named = all.filter((f) => low.includes(f.toLowerCase())), mean = named.length ? named : all.length === 1 && /\b(?:numbers?|data|metrics?|figures|values?|file|json)\b[^.!?\n]{0,30}\b(?:here|in (?:this|the|my) (?:folder|directory|project|file)|provided|attached|given)\b|\bthe (?:json|data|metrics) (?:file|here)\b/i.test(asked) ? all : []
     for (const f of mean.slice(0, 2)) {
       const at = path.join(folder, f), info = fs.statSync(at)
@@ -27,7 +27,7 @@ function given(asked, folder, page) {
       walk(JSON.parse(fs.readFileSync(at, 'utf8')), '')
     }
   } catch {}
-  return out.length <= 14 ? out.filter((x) => Math.abs(x.n) > 1) : []
+  return out.length <= 14 ? out.filter((x) => small || Math.abs(x.n) > 1) : []
 }
 // "with sliders, a cash chart and a table": the parts that the request names, and how each one looks in a page.
 const PARTS = [

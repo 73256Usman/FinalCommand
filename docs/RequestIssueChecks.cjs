@@ -252,7 +252,12 @@ async function newPage() {
   fs.rmSync(data, { recursive: true, force: true })
   put('saas_metrics.json', '{"cash_on_hand": 1800000}')
   const start0 = await whole(runway)
-  check(start0.calls[0]?.[0] === 'read' && start0.calls[0][1].file_path === 'saas_metrics.json', '137: the job begins with the file that holds the numbers', [start0.calls, start0.text])
+  check(start0.truth?.tool === 'run_python' && /"Cash on hand": 1800000/.test(start0.truth.note), '137: the job begins with the numbers of the file', start0.truth)
+  // A list is not taken over number by number, so the model reads it first.
+  fs.renameSync(path.join(dir, 'saas_metrics.json'), path.join(dir, 'saas_metrics.csv'))
+  const start1 = await whole(runway)
+  check(start1.calls[0]?.[0] === 'read' && start1.calls[0][1].file_path === 'saas_metrics.csv' && /fc_calc/.test(start1.truth.note), '137: the job begins with the file that holds the numbers', [start1.calls, start1.text])
+  fs.rmSync(path.join(dir, 'saas_metrics.csv'), { force: true })
   fs.rmSync(path.join(dir, 'saas_metrics.json'), { force: true })
   const change = ['edit', { file_path: 'runway.html', old_string: 'x', new_string: 'y' }], wrote = step('write', { file_path: 'runway.html', content: '<p>x</p>' }, '<path>runway.html</path>\n<type>file</type>\n<content>\nCreated file\n</content>')
   put('runway.html', '<p>x</p>')
