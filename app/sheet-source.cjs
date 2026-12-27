@@ -13,9 +13,14 @@ function rowless(sheets, sources, asked) {
   for (const file of sources) {
     let text
     try { if (!/\.(?:csv|tsv)$/i.test(file) || fs.statSync(file).size > 2e6) continue; text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '') } catch { continue }
-    const first = text.slice(0, text.indexOf('\n') + 1 || undefined), mark = [',', ';', '\t', '|'].map((m) => [m, first.split(m).length]).sort((a, b) => b[1] - a[1])[0]
+    // A bank writes its account and the period above the headings, so the first line may have another number of columns than all others.
+    const lines = text.split(/\r?\n/).filter((l) => l.trim()), usual = (m) => { const n = lines.map((l) => l.split(m).length); return n.sort((a, b) => a - b)[Math.floor(n.length / 2)] || 0 }
+    const mark = [',', ';', '\t', '|'].map((m) => [m, usual(m)]).sort((a, b) => b[1] - a[1])[0]
     if (mark[1] < 2) continue
-    const [head, ...rows] = require('./defects.cjs').split(text, mark[0]), list = rows.filter((r) => r.some((c) => String(c).trim()))
+    const all = require('./defects.cjs').split(text, mark[0]).filter((r) => r.some((c) => String(c).trim())), full = (r) => r && r.filter((c) => String(c).trim()).length >= mark[1] - 1, counts = (r) => r.some((c) => /\d[.,]\d\d?$/.test(String(c).trim()) || !Number.isNaN(number(c)))
+    // The headings are the line of words right above the first line with an amount.
+    const above = all.findIndex((r, i) => full(r) && !counts(r) && full(all[i + 1]) && counts(all[i + 1])), top = above >= 0 ? above : all.findIndex(full)
+    const [head, ...list] = all.slice(Math.max(0, top))
     if (list.length < 4 || list.length > 1000) continue
     // The column with the amounts: numbers nearly everywhere, and many different ones.
     const euro = /\d,\d{2}(?!\d)/.test(text) && mark[0] !== ','

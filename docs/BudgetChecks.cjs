@@ -199,10 +199,26 @@ function source() {
   const book = (...sheets) => sheets.map((s, i) => ({ name: 'S' + i, rows: numbered(s) })), ask = 'clean this bank export into a real monthly budget spreadsheet with totals'
   const totals = [['Category', 'Amount'], ['Income', '3850'], ['Expenses', '1720.77'], ['Net', '2129.23']], full = [['Date', 'Description', 'Amount'], ...rows], split = [['Date', 'Text', 'Income', 'Expense'], ...rows.map((r) => [r[0], r[1], +r[2] > 0 ? r[2] : '', +r[2] < 0 ? String(-r[2]) : ''])]
   const madeUp = [['Date', 'Description', 'Amount'], ...[4500, 127.5, 200, 15.99, 48, 62.3].map((n, i) => ['2025-03-0' + i, 'Shop ' + i, String(n)])]
+  // The account and the period stand above the headings.
+  const intro = path.join(temp, 'auszug.csv'); fs.writeFileSync(intro, 'Konto;12345\nZeitraum;Mai 2026\n\n' + fs.readFileSync(euro, 'utf8'))
+  check(/holds none of the 6 rows of auszug\.csv.*\(Datum, Text, Betrag\).*!C2:C7/.test(rowless(book(totals), [intro], ask)), '144: a file with lines above its headings', rowless(book(totals), [intro], ask))
   for (const f of [file, euro]) check(/holds none of the 6 rows of (?:bank_march|konto)\.csv, only what was worked out/.test(rowless(book(totals), [f], ask)), '144: totals without the rows of ' + path.basename(f), rowless(book(totals), [f], ask))
   check(/amounts in its own rows do not stand in that file/.test(rowless(book(madeUp), [file], ask)), '144: rows that the file does not hold', rowless(book(madeUp), [file], ask))
   for (const [what, b, f, q] of [['the rows are there', [totals, full], file, ask], ['income and costs in columns of their own', [split], file, ask], ['the rows of a European file', [full], euro, ask], ['a summary was asked for', [totals], file, 'summarize this bank export in an excel sheet with totals'], ['totals per category', [totals], file, 'make a spreadsheet with the totals per category'], ['no source', [totals], '', ask], ['a blank budget', [totals], file, 'what is in it?']])
     check(rowless(book(...b), f ? [f] : [], q) === '', '144: no word when ' + what, rowless(book(...b), f ? [f] : [], q))
+}
+// 165: "add a row for Car Insurance", and the row stands below the total, where nothing counts it.
+function belowTotal() {
+  const { below } = app('sheet-below.cjs'), { numbered } = app('sheet-sums.cjs'), sum = (x) => ({ f: x })
+  const book = (...lines) => { const rows = new Map(); lines.forEach((l, i) => { if (l.length) rows.set(i + 1, new Map(l.map((v, c) => [c + 1, v?.f ? { v: '1', f: true, x: v.f } : { v: String(v), f: false }]).filter(([, o]) => o.v !== ''))) }); return [{ name: 'Q3 Tx', rows }] }
+  const dated = [['Date', 'Category', 'Amount'], ['2026-07-01', 'Salary', 5400], ['2026-07-02', 'Rent', 1950], ['2026-07-03', 'Food', 420]], total = ['Total', '', sum('SUM(C2:C4)')], ask = 'Add a date column and a row for Car Insurance 165 on 2026-07-25'
+  check(/has the row "Car Insurance" \(row 6 of the sheet "Q3 Tx"\) below the line "Total" in row 5.*ws\.delete_rows\(6\), then ws\.insert_rows\(5\)/.test(below(book(...dated, total, ['2026-07-25', 'Car Insurance', 165]), ask)), '165: a new row below the total', below(book(...dated, total, ['2026-07-25', 'Car Insurance', 165]), ask))
+  const two = [['Item', 'Cost'], ['Rent', 1950], ['Food', 420]], end = ['Total', sum('SUM(B2:B3)')]
+  check(/"Gym"/.test(below(book(...two, end, ['Gym', 45]), 'add Gym for 45')), '165: also with two columns, when the request adds it', below(book(...two, end, ['Gym', 45]), 'add Gym for 45'))
+  for (const [what, b, q] of [
+    ['above the total', book(...dated.slice(0, 3), ['2026-07-25', 'Car Insurance', 165], ['Total', '', sum('SUM(C2:C4)')]), ask], ['a tax line', book(...two, end, ['Tax', 90], ['Net', 2280]), 'add tax'], ['a budget line', book(...two, end, ['Budget', 3000]), 'add my budget'],
+    ['a line of its own', book(...two, end, ['Rooms', 4]), 'make a cost sheet'], ['a second block', book(...dated, total, ['2026-07-04', 'Fuel', 60], ['2026-07-05', 'Car', 165], ['Total', '', sum('SUM(C6:C7)')]), ask], ['a total that counts it', book(...two, ['Total', sum('SUM(B2:B6)')], ['Gym', 45]), 'add Gym for 45'],
+    ['a note', book(...dated, total, ['', 'as told by the bank']), ask]]) check(below(b, q) === '', '165: no word about ' + what, below(b, q))
 }
 // 153, 165: a bank export with a minus before every cost, and a summary that takes no notice of it or skips a row.
 function signs() {
@@ -230,7 +246,7 @@ function signs() {
   is('the value of simple formulas', ['B1+B2', 'SUM(B1:B2)', 'ABS(B1-20)', 'B1*2', 'VLOOKUP(B1,B1:B2,1)', 'B3', 'SUMIF(B1:B2,">0")'].map((x) => value(x, new Map(), own)), [16, 16, 10, null, null, null, 10])
 }
 async function main() {
-  lastLine(); source(); signs()
+  lastLine(); source(); belowTotal(); signs()
   wishes(); empties(); parts(); summaries(); await beside(); await bank(); await hidden(); await apart(); await stubborn()
   fs.rmSync(temp, { recursive: true, force: true })
   assert.deepEqual(failed, [])
