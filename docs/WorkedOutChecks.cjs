@@ -35,6 +35,9 @@ async function run() {
   check(/23,511\.11, not 23,684\.53/.test(w.correct(wrong[0][0])), 'The right number is shown')
   for (const s of ['The ticket is weak (0x17 = 23, RC4).', '| 0x50 = 80 | HTTP |', 'Key check:\n105 ^ 35 = 74', '0x69 ^ 0x23 = 0x4A', '0x10 + 1 = 17']) check(!w.wrong(s).length, 'No alarm: ' + s)
   check(w.wrong('0x10 + 1 = 18').length === 1 && w.wrong('2^10 = 1034').length === 1 && w.wrong('5 x 17 = 23').length === 1, 'Real mistakes are still found')
+  // A root sign or a small base in front belongs to the sum. Read without it, a right line was "recalculated" to a wrong number.
+  for (const s of ['√16 + 1 = 5', '∛27 + 1 = 4', '√9 * 2 = 6', '√(16) + 1 = 5', 'c = √(3^2 + 4^2) = 5', 'Area = √3 / 4 * 6^2 = 15.59', '10 - √16 * 2 = 2', 'log₂8 + 1 = 4', 'x = 5 ± 3 + 1 = 9']) check(!w.wrong(s).length && !w.correct(s), 'No alarm: ' + s)
+  check(w.wrong('16 + 1 = 5').length === 1 && w.wrong('Total: 9 * 2 = 6').length === 1 && w.wrong('2 + 16 * 2 = 2').length === 1, 'The same sums without a root are still found')
   const long = '1 + '.repeat(3000) + '1 = 7'
   const at = Date.now()
   w.wrong(long + '\n' + '(('.repeat(3000) + '\n' + '1 '.repeat(8000))
