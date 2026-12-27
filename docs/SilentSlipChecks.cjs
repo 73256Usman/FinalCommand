@@ -42,6 +42,16 @@ async function scripts() {
   assert.match(inner, /^name is set anew in every round[^]*at which top was found/)
   assert.equal(fine, '')
   pass('counting on top of a price and a value of the last round are named, and right loops stay quiet')
+  const table = 'from docx import Document\nd = Document(); t = d.add_table(rows=1, cols=2)\nitems = [("A", 1), ("B", 2), ("C", 3)]\n', sheet = 'from openpyxl import Workbook\nw = Workbook(); s = w.active\nitems = [("A", 1), ("B", 2), ("C", 3)]\n'
+  const [over, ...own] = await Promise.all([
+    said(table + 'for item, amount in items:\n    row = t.rows[0]\n    row.cells[0].text = item\n    row.cells[1].text = str(amount)'),
+    said(table + 'for item, amount in items:\n    row = t.add_row()\n    row.cells[0].text = item\nfor item, amount in items:\n    t.add_row()\n    t.rows[-1].cells[0].text = item\nfor cell, name in zip(t.rows[0].cells, "ab"):\n    cell.text = name'),
+    said(sheet + 'r, total = 2, 0\nfor n, a in items:\n    s.cell(r, 1).value = n\n    r += 1\n    total += a\n    s["B9"] = total\nfor n, a in items:\n    if n == "B":\n        s["A2"] = n'),
+    said(sheet + 'import io\nfor n, a in items:\n    s["A2"] = n\n    w.save(io.BytesIO())'),
+  ])
+  assert.match(over, /^row\.cells\[0\]\.text in line 6 is the same place in every round of the loop in line 4[^]*only the LAST one stays/)
+  assert.deepEqual(own, ['', '', ''])
+  pass('a loop that writes every round into the same place is named, and rows, growing sums and forms that are saved are not')
   assert.match(place, /^3 of 11 searches with 'Crew: [^]*the very same place[^]*Cut the text where the next entry begins/)
   assert.match(words, /found nothing in 1 of 9 texts[^]*On average the depth came to 17\.5 m/)
   assert.equal(walk, '')

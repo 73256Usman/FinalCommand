@@ -1,6 +1,7 @@
 """Slips in a loop that give a result without any error: counting on top of numbers that mean something else,
 and a value of the last round that is reported as the one that belongs to the best round."""
 import ast
+import re
 
 
 def _name(node):
@@ -105,6 +106,57 @@ def _last(body, seen):
     return out[:1]
 
 
+# What gives the same place back when it is asked for the same thing.
+_SAME = {"cell", "row_cells", "column_cells", "get"}
+# A form that is filled and saved for each person is written into the same places on purpose, and so is a calculator that is asked again and again.
+_OUT = re.compile(r"save|write|export|render|print|copy|calc|send|show|refresh|update|output|build|pdf|run|sleep|wait|display", re.I)
+
+
+def _over(body, seen):
+    """for item, amount in items: row = table.rows[0]; row.cells[0].text = item. Every round writes over the one before."""
+    out = []
+    for loop in _flat(body):
+        if not isinstance(loop, ast.For):
+            continue
+        inside = list(_flat(loop.body))
+        calls = [n for s in loop.body for n in ast.walk(s) if isinstance(n, ast.Call)]
+        said = lambda c: c.func.attr if isinstance(c.func, ast.Attribute) else _name(c.func)
+        if any(isinstance(n, (ast.Break, ast.Return)) for n in inside) or any(_OUT.search(said(c)) for c in calls):
+            continue
+        varies, more = _sets(loop.target), True
+
+        def moves(node):
+            return bool(_uses(node) & varies) or any(isinstance(n, (ast.Call, ast.Await, ast.NamedExpr)) and not (isinstance(n, ast.Call) and said(n) in _SAME) or isinstance(n, ast.USub) for n in ast.walk(node))
+
+        while more:
+            more = False
+            for s in inside:
+                new = _sets(s) - varies
+                if new and (not isinstance(s, ast.Assign) or moves(s.value)):
+                    varies |= new
+                    more = True
+        grown = {_name(s.target) for s in inside if isinstance(s, ast.AugAssign)} | {n for s in inside if isinstance(s, ast.Assign) for n in _sets(s) & _uses(s.value)}
+        for s in loop.body:
+            if not isinstance(s, ast.Assign) or len(s.targets) != 1 or seen.get(s.lineno, 0) < 2:
+                continue
+            to = s.targets[0]
+            cell = isinstance(to, ast.Subscript) and isinstance(to.slice, ast.Constant) and re.fullmatch(r"[A-Z]{1,3}[1-9]\d*", str(to.slice.value))
+            if not (isinstance(to, ast.Attribute) and to.attr in ("text", "value")) and not cell:
+                continue
+            # A sum that grows is right after the last round.
+            if moves(to.value) or not _uses(s.value) & varies or _uses(s.value) & grown:
+                continue
+            place, held = ast.unparse(to), {n.id for n in ast.walk(to) if isinstance(n, ast.Name)}
+            # Read again in the same round, or handed on to something else: then the value was used before it was written over.
+            if any(isinstance(n, (ast.Attribute, ast.Subscript)) and isinstance(n.ctx, ast.Load) and ast.unparse(n) == place for x in loop.body for n in ast.walk(x)):
+                continue
+            if any(_name(a) in held for c in calls for a in c.args):
+                continue
+            out.append(f"{place} in line {s.lineno} is the same place in every round of the loop in line {loop.lineno}, so each round wrote over the one before and only the LAST one stays. Give each round a place of its own, such as a new row (table.add_row() in Word, a row number that grows in Excel)")
+            break
+    return out[:1]
+
+
 def report(source, scope, seen):
     if not source or not seen:
         return []
@@ -112,7 +164,7 @@ def report(source, scope, seen):
         tree = ast.parse(source)
         out = []
         for body in _bodies(tree):
-            out += _counted(body, seen, scope) + _last(body, seen)
+            out += _counted(body, seen, scope) + _last(body, seen) + _over(body, seen)
         return out[:2]
     except (SyntaxError, ValueError, RecursionError, AttributeError):
         return []
