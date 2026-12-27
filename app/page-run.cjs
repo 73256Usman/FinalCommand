@@ -245,7 +245,8 @@ function browser(html, KNOWN, chart, tell) {
     getContext(kind) {
       if (String(kind) !== '2d') { skip('getContext ' + kind); return null }
       const me = this, made = { canvas: this, measureText: (s) => ({ width: String(s).length * 7, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 }), createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }), createPattern: () => ({}), getImageData: () => { skip('getImageData') }, createImageData: () => { skip('createImageData') }, getLineDash: () => [], isPointInPath: () => false }
-      return (this._2d ??= new Proxy(made, { get: (t, p) => (p in t || typeof p === 'symbol' ? t[p] : /^(?:fill|stroke|fillRect|strokeRect|fillText|strokeText|drawImage|putImageData)$/.test(p) ? () => { me._drawn = true } : /^(?:beginPath|closePath|moveTo|lineTo|arc|arcTo|ellipse|rect|roundRect|clip|save|restore|scale|rotate|translate|transform|setTransform|resetTransform|clearRect|setLineDash|bezierCurveTo|quadraticCurveTo|reset)$/.test(p) ? () => {} : /^(?:fillStyle|strokeStyle|font|textAlign|textBaseline|lineCap|lineJoin|shadowColor|globalCompositeOperation|direction|filter)$/.test(p) ? '' : /^(?:lineWidth|globalAlpha|shadowBlur|shadowOffsetX|shadowOffsetY|miterLimit|lineDashOffset)$/.test(p) ? 1 : undefined) }))
+      const note = (p, a) => { if (me._log !== undefined && me._log.length < 20000) me._log += p + a.map((x) => (typeof x === 'object' ? '' : x)).join() + ';' }
+      return (this._2d ??= new Proxy(made, { get: (t, p) => (p in t || typeof p === 'symbol' ? t[p] : /^(?:fill|stroke|fillRect|strokeRect|fillText|strokeText|drawImage|putImageData)$/.test(p) ? (...a) => { me._drawn = true; note(p, a) } : /^(?:beginPath|closePath|moveTo|lineTo|arc|arcTo|ellipse|rect|roundRect|clip|save|restore|scale|rotate|translate|transform|setTransform|resetTransform|clearRect|setLineDash|bezierCurveTo|quadraticCurveTo|reset)$/.test(p) ? (...a) => note(p, a) : /^(?:fillStyle|strokeStyle|font|textAlign|textBaseline|lineCap|lineJoin|shadowColor|globalCompositeOperation|direction|filter)$/.test(p) ? '' : /^(?:lineWidth|globalAlpha|shadowBlur|shadowOffsetX|shadowOffsetY|miterLimit|lineDashOffset)$/.test(p) ? 1 : undefined) }))
     }
   }
   class Details extends Element { get open() { return this.hasAttribute('open') } set open(v) { this.toggleAttribute('open', !!v) } show() { this.open = true } showModal() { this.open = true } close() { this.open = false } }
@@ -366,6 +367,7 @@ function browser(html, KNOWN, chart, tell) {
     if (document._kids[0]) walk(document._kids[0]._kids[1])
     return out
   }
+  const seen = (n, out = []) => { for (const k of n?._kids || []) { if (k.nodeType === 3) { if (k.data.trim()) out.push(k.data.trim()) } else if (!/^(?:script|style|template|noscript)$/.test(k.localName)) seen(k, out) } return out }
   const steps = build(html, document, true)
   const api = {
     next() { const s = steps.next(); if (s.done) return null; const e = current; return JSON.stringify({ at: s.value.at, code: e.textContent, src: e.getAttribute('src'), type: (e.getAttribute('type') || '').toLowerCase(), wait: e.hasAttribute('defer') || (e.getAttribute('type') || '').toLowerCase() === 'module' }) },
@@ -377,6 +379,36 @@ function browser(html, KNOWN, chart, tell) {
     // Every field says that it was changed, and every button is pressed once.
     fields() { let n = 0; for (const e of document._all()) if (/^(?:input|select|textarea)$/.test(e.localName) && !e.disabled && !/^(?:file|button|submit|reset|hidden)$/.test(e.type) && n++ < 14) { fired = 'change ' + (e.id || e.name || e.type); if (e.type === 'checkbox') e.checked = !e.checked; send(e, new Event('input', { bubbles: true })); send(e, new Event('change', { bubbles: true })); run(300) } },
     press() { let n = 0; for (const e of document._all()) if (e.localName === 'button' && !e.disabled && e.isConnected && n++ < 10) { fired = 'click ' + (e._text.slice(0, 40) || e.id); send(e, new Event('click', { bubbles: true })); run(300) } },
+    // What a person sees when the page has opened.
+    look: () => JSON.stringify({ words: seen(document.body).join(' ').slice(0, 20000), fields: document._all().filter((e) => /^(?:input|select|textarea)$/.test(e.localName) && e.type !== 'hidden').slice(0, 40).map((e) => ({ id: e.id || e.name || '', type: e.localName === 'input' ? e.type : e.localName, value: String(e.value).slice(0, 40), set: e._v !== undefined || !e.getAttribute || e.getAttribute('value') !== null })) }),
+    // Every field of numbers gets another value. Where the page answers to the others and nothing at all moves for one, that one does nothing.
+    dead() {
+      const all = document._all(), free = (e) => e.localName === 'input' && /^(?:number|range)$/.test(e.type) && !e.disabled && !e.hasAttribute('readonly'), had = errors.length, sure = unsure, still = waiting
+      const list = all.filter(free).slice(0, 14)
+      // Where a choice decides which fields count, or a button has to be pressed first, a field may rest.
+      // On a page that starts with zeros nothing can move, whatever the script does.
+      if (list.length < 2 || list.filter((e) => !+e.value).length * 2 > list.length || all.some((e) => e.localName === 'button' && /\b(?:add|calc\w*|apply|update|submit|save|go|run|generate|compute|start|search|show|convert)\b/i.test(e._text)) || all.some((e) => e.localName === 'select' || (e.localName === 'input' && /^(?:checkbox|radio)$/.test(e.type)))) return '[]'
+      const num = (s) => { const m = /^[^\d-]*(-?\d[\d,]*(?:\.\d+)?)\s*([kmb])?[^\d]*$/i.exec(s); return m ? +m[1].replace(/,/g, '') * ({ k: 1e3, m: 1e6, b: 1e9 }[(m[2] || '').toLowerCase()] || 1) : NaN }
+      const near = (s, v) => { const n = num(s); return n === v || Math.abs(n - v) <= Math.abs(v) * 0.006 || Math.abs(n - v) < 0.051 }
+      // The text that only repeats the value of the field itself is no answer to it.
+      const same = (a, b) => a.rest === b.rest && a.words.length === b.words.length && a.words.every((s, i) => s === b.words[i] || (near(s, a.v) && near(b.words[i], b.v)))
+      const view = (e) => ({ v: +e.value, words: [...seen(document.body), ...document._all().filter((x) => x !== e && x.localName === 'input').map((x) => String(x.value))], rest: JSON.stringify([document._all().map((x) => x.getAttribute('class') + '|' + x.getAttribute('style') + '|' + (x._log || '')).join('~'), charts.filter((c) => !c.gone).map((c) => [c.data.labels, (c.data.datasets || []).map((d) => d && d.data)])]) })
+      const fresh = () => { for (const x of document._all()) if (x.localName === 'canvas') x._log = '' }
+      const give = (e, v) => { fresh(); e.value = String(v); send(e, new Event('input', { bubbles: true })); send(e, new Event('change', { bubbles: true })); run(600); return view(e) }
+      // Without an id a field is known by the words that stand before it.
+      const label = (e) => { for (let n = e.parentNode, k = 0; n && n.localName !== 'body' && k < 3; n = n.parentNode, k++) { const t = seen(n).join(' ').replace(/\s+/g, ' ').trim(); if (t) return t.slice(0, 40) } return e.type === 'range' ? 'slider ' + (all.filter((x) => x.localName === 'input' && x.type === 'range').indexOf(e) + 1) : e.type }
+      const quiet = [], live = []
+      for (const e of list) {
+        const was = e.value, v = +was || 0, at = (n, d) => { const x = e.getAttribute(n); return x === null || x === '' || !isFinite(x) ? d : +x }, lo = at('min', e.type === 'range' ? 0 : -Infinity), hi = at('max', e.type === 'range' ? 100 : Infinity), whole = Number.isInteger(at('step', 1)) && Number.isInteger(v)
+        const tries = (e.type === 'range' || isFinite(hi - lo) ? [v + (hi - lo) * 0.2, v - (hi - lo) * 0.2, lo + (hi - lo) * 0.02, hi] : [v * 1.3 + (v ? 0 : 10), v * 0.6, v * 4, v * 0.05]).map((x) => (whole ? Math.round(x) : +x.toFixed(4))).filter((x) => x !== v && x >= lo && x <= hi)
+        if (!tries.length) continue
+        const first = give(e, was)
+        ;(tries.some((x) => !same(first, give(e, x))) ? live : quiet).push(e)
+        give(e, was)
+      }
+      errors.length = had; unsure = sure; waiting = still
+      return JSON.stringify(live.length ? quiet.map((e) => ({ id: e.id || e.name || label(e), type: e.type })) : [])
+    },
     state: () => JSON.stringify({ unsure, waiting, errors, shown: unsure || waiting ? [] : shown(), charts: unsure || waiting ? [] : charts.filter((c) => !c.gone && c.canvas.isConnected).map((c) => ({ id: c.canvas.id, labels: Array.isArray(c.data.labels) ? c.data.labels.length : 0, sets: (Array.isArray(c.data.datasets) ? c.data.datasets : []).map((d) => ({ label: String(d?.label ?? ''), size: Array.isArray(d?.data) ? d.data.length : -1, bad: Array.isArray(d?.data) ? d.data.filter((v) => v === undefined || (typeof v === 'number' && !isFinite(v)) || (v && typeof v === 'object' && 'y' in v && typeof v.y === 'number' && !isFinite(v.y))).length : 0 })) })), blank: unsure || waiting ? [] : document._all().filter((e) => e.localName === 'canvas' && !e._drawn && /chart|graph|plot|diagram/i.test(e.id + ' ' + e.className)).map((e) => e.id || 'canvas') }),
   }
   return api
@@ -404,7 +436,7 @@ function child() {
   } catch (e) { out.broken = String(e?.message); return finish() }
   // What a promise brings comes a moment later.
   setImmediate(() => {
-    try { call('wait'); out.open = say(); if (!out.open.errors.length && !out.open.unsure) { call('fields'); out.fields = say(); if (!out.fields.errors.length && !out.fields.unsure) { call('press'); out.press = say() } } } catch (e) { out.broken ||= String(e?.message) }
+    try { call('wait'); out.open = say(); if (!out.open.errors.length && !out.open.unsure) { if (!out.open.waiting) { out.look = JSON.parse(call('look')); try { out.dead = JSON.parse(call('dead')) } catch { return finish() } } call('fields'); out.fields = say(); if (!out.fields.errors.length && !out.fields.unsure) { call('press'); out.press = say() } } } catch (e) { out.broken ||= String(e?.message) }
     setImmediate(finish)
   })
 }
@@ -488,7 +520,16 @@ function tell(html, folder) {
     }
     if (out.length) break
   }
+  if (!out.length && run.dead?.length) {
+    const code = require('./page-script.cjs').scripts(html).map((s) => s.code).join('\n')
+    out.push(`has ${run.dead.length > 1 ? 'fields that change' : 'a field that changes'} nothing on the page: ${quoted(run.dead.map((d) => d.id))}. Every other result stays as it is when a person sets ${run.dead.length > 1 ? 'them' : 'it'} to another value${/\bcompute|\bcalc|\bupdate|\brender/i.test(code) ? ', so the script reads the value and leaves it out of its sums, or never reads it' : ''}. Use ${run.dead.length > 1 ? 'them' : 'it'} in the results that depend on ${run.dead.length > 1 ? 'them' : 'it'}`)
+  }
   return out
 }
+// The words and fields of the page as it stands right after opening. Null where that is not certain.
+function look(html, folder) {
+  const page = whole(html, folder), run = page && start(page)
+  return run && !run.broken && !run.open?.errors.length && run.look ? run.look : null
+}
 if (require.main === module) child()
-module.exports = { tell, LIBRARY }
+module.exports = { tell, look, LIBRARY }

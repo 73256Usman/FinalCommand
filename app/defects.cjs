@@ -521,6 +521,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (/^html?$/.test(ext) && /^(?:other|text)$/.test(real) && holed(fs.readFileSync(file))) return ['holds the bytes of a picture or program in the middle of its text, so nothing can read it: show a picture with <img src="name.png">']
     if (/^(?:csv|tsv|json|md|txt|html?|xml|ics)$/.test(ext) && real !== 'text') return [`is really ${SAID[real]} and no text`]
     if (/^html?$/.test(ext) && info.size < 3e6) out.push(...require('./page-script.cjs').faults(fs.readFileSync(file, 'utf8'), path.dirname(file)))
+    if (/^html?$/.test(ext) && fresh && out.every((s) => /nothing on the page: /.test(s)) && !BLANK.test(asked)) out.unshift(...require('./page-asked.cjs').faults(file, part || asked, folder || path.dirname(file)))
     if (ext === 'json' || ext === 'csv' || ext === 'tsv') {
       const value = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''), raw = garbled(value)
       if (raw) return [raw]

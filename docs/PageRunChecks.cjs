@@ -75,7 +75,7 @@ function alone() {
 // first, and that was thrown away. Now the page and its lines stand in the question, a new fault may be told as well, and the person is told what stays.
 function repaired() {
   const { annotate } = require(path.join(app, 'step-notes.cjs')), final = require(path.join(app, 'final-check.cjs')), name = 'runway.html'
-  const at = path.join(dir, 'job'), file = path.join(at, name), ask = 'build a saas runway calculator with sliders and a table, then open it so i can test it'
+  const at = path.join(dir, 'job'), file = path.join(at, name), ask = 'build a saas runway calculator with a table, then open it so i can test it'
   fs.mkdirSync(at)
   const table = (row) => page('<table><tbody id="rows"></tbody></table>', `const cash = 900, burn = 100, rows = []\nfor (let m = 1; m <= 3; m++) {\n  ${row}\n}\ndocument.getElementById('rows').innerHTML = rows.map((r) => '<tr><td>' + r.m + '</td><td>' + r.left + '</td></tr>').join('')`)
   const wrong = table('rows.push({ m, cash - burn * m })'), worse = table('rows.push({ m, left: cash - spend * m })'), right = table('rows.push({ m, left: cash - burn * m })')
@@ -119,6 +119,46 @@ function repaired() {
     check(has ? got.includes(`"${has}" has none`) : !/has none/.test(got), 'names in ' + line, got)
   }
 }
-try { broken(); working(); unknown(); alone(); repaired() } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) }
+// 137: three calculators ran without an error, and none was right: one without sliders, one that opened with zeros and one with a field that did nothing.
+function asked() {
+  const at = path.join(dir, 'asked'), file = path.join(at, 'runway.html'), ask = 'build a runway calculator using the numbers here with sliders, a cash chart and a projection table'
+  fs.mkdirSync(at)
+  fs.writeFileSync(path.join(at, 'numbers.json'), JSON.stringify({ cash_on_hand: 960000, monthly_burn: 81000, revenue: { start: 23500, growth_pct: 4.5 } }))
+  fs.utimesSync(path.join(at, 'numbers.json'), 1.7e9, 1.7e9)
+  const see = (html, said = ask) => { fs.writeFileSync(file, html); return defects(file, { asked: said, part: said, fresh: true, folder: at }) }
+  const field = (id, value, max, type = 'range') => `<label>${id} <input id="${id}" type="${type}" min="0" max="${max}" step="any"${value === '' ? '' : ` value="${value}"`}></label><b id="${id}Out"></b>`
+  const sum = (burn = 'v.burn') => `const el = (id) => document.getElementById(id), money = (n) => '$' + Math.round(n).toLocaleString('en-US')
+function draw() {
+  const v = {}
+  for (const id of ['cash', 'burn', 'start', 'growth']) v[id] = +el(id).value
+  el('cashOut').textContent = money(v.cash); el('burnOut').textContent = money(v.burn); el('startOut').textContent = money(v.start); el('growthOut').textContent = v.growth + '%'
+  let cash = v.cash, income = v.start, rows = ''
+  const x = el('c').getContext('2d')
+  x.clearRect(0, 0, 300, 100); x.beginPath()
+  for (let m = 1; m <= 12; m++) { cash += income - ${burn}; income *= 1 + v.growth / 100; rows += '<tr><td>' + m + '</td><td>' + money(cash) + '</td></tr>'; x.lineTo(m * 20, 100 - cash / 1e4) }
+  x.stroke(); el('rows').innerHTML = rows
+}
+document.querySelectorAll('input').forEach((i) => i.addEventListener('input', draw))
+draw()`
+  const all = (values, type) => ['cash', 'burn', 'start', 'growth'].map((id, i) => field(id, values[i], [5e6, 5e5, 2e5, 20][i], type)).join('\n') + '<canvas id="c"></canvas><table><tbody id="rows"></tbody></table>'
+  const right = [960000, 81000, 23500, 4.5], is = (what, html, want, said) => { const got = see(html, said); check(want ? got.some((g) => want.test(g)) : !got.length, what, got) }
+  is('a page as it was asked for is left alone', page(all(right), sum()))
+  is('sliders that are only boxes', page(all(right, 'number'), sum()), /has no sliders, although the request names them/)
+  is('boxes where no slider is asked for', page(all(right, 'number'), sum()), null, 'build a runway calculator using the numbers here')
+  is('a page that opens with zeros', page(all([0, 0, 0, 0]), sum()), /does not begin with the numbers of numbers\.json: cash_on_hand 960,000, monthly_burn 81,000/)
+  is('sliders that stand in their middle', page(all(['', '', '', '']), sum()), /cash, burn, start, growth have no value of their own, so a slider stands in its middle/)
+  is('a slider that nothing uses', page(all(right), sum('60000')), /has a field that changes nothing on the page: "burn"/)
+  is('two of them', page(all(right), sum('60000').replace('v.growth / 100', '0.05')), /has fields that change nothing on the page: "burn", "growth"/)
+  is('a slider made by the script', page('<div id="box"></div><canvas id="c"></canvas><table><tbody id="rows"></tbody></table>', `document.getElementById('box').innerHTML = [['cash', 960000, 5e6], ['burn', 81000, 5e5], ['start', 23500, 2e5], ['growth', 4.5, 20]].map(([id, v, max]) => '<input type="range" id="' + id + '" max="' + max + '" step="any" value="' + v + '"><b id="' + id + 'Out"></b>').join('')\n` + sum()))
+  is('values in thousands', page('<input type="range" id="a" max="2000" value="960"><input type="range" id="b" max="200" value="81"><b id="o"></b><p>Cash $960K, burn $81k, income $23.5K, growth 4.5%</p><canvas id="c"></canvas><table></table>', "const el = (id) => document.getElementById(id), go = () => { el('o').textContent = (el('a').value / el('b').value).toFixed(1) + ' months'; el('c').getContext('2d').fillRect(0, 0, +el('a').value, +el('b').value) }\nel('a').oninput = el('b').oninput = go\ngo()"))
+  // A form says something only when its button is pressed, and a choice can put a field to rest.
+  is('a form with a button', page('<input type="number" id="a" value="3"><input type="number" id="b" value="4"><input type="range" id="z" value="5"><b id="o"></b><button id="k">Add</button>', "const el = (id) => document.getElementById(id)\nel('z').oninput = () => { el('o').textContent = el('z').value * 2 }\nel('k').onclick = () => { el('o').textContent = +el('a').value + +el('b').value }"), null, 'a small page with a slider')
+  is('a choice of two ways', page('<select id="s"><option value="1">Flat</option><option value="2">Rate</option></select><input type="number" id="a" value="3"><input type="number" id="b" value="4"><b id="o"></b>', "const el = (id) => document.getElementById(id), go = () => { el('o').textContent = el('s').value === '1' ? el('a').value * 7 : el('b').value * 9 }\nfor (const i of ['s', 'a', 'b']) el(i).addEventListener('input', go)\ngo()"), null, 'a small calculator')
+  is('a goal that only matters above a limit', page('<input type="range" id="a" value="50"><input type="range" id="b" value="99"><b id="o"></b>', "const el = (id) => document.getElementById(id), go = () => { el('o').textContent = +el('a').value * 3 + (el('b').value < 20 ? ' low' : '') }\nel('a').oninput = el('b').oninput = go\ngo()"), null, 'a small calculator with sliders')
+  const { lacks } = require(path.join(app, 'page-asked.cjs')), plain = '<body><div>Hi</div></body>', names = (said) => lacks(plain, said).map((p) => p.name).join()
+  check(names('a landing page with a hero image slider') === '' && names('a page for my table tennis club, book a table online') === '' && names('a site without charts') === '', 'other sliders, tables and charts', [names('a landing page with a hero image slider'), names('a page for my table tennis club, book a table online'), names('a site without charts')])
+  check(names('a dashboard with a bar chart and a data table') === 'chart,table', 'a chart and a table', names('a dashboard with a bar chart and a data table'))
+}
+try { broken(); working(); unknown(); alone(); repaired(); asked() } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) }
 console.log(failed ? `PageRunChecks: ${failed} FAILED, ${passed} passed` : `PageRunChecks: ${passed} checks passed`)
 process.exit(failed ? 1 : 0)
