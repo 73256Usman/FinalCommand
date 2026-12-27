@@ -106,7 +106,7 @@ async function vain() {
     return { no: no.reason, asks: final.question(messages, dir, turn, answer), says: final.notice(messages, dir, answer, turn) }
   }
   let r = await way(ask, 'Pitch.pptx', 'Panels on every roof', 'Done, slide 3 already contains the unit economics (4.2-year payback).')
-  check(/The change of the request is not made yet: Pitch\.pptx says "4\.2-year payback" nowhere.*Send the edit again now/.test(r.no) && !/already holds|end here/.test(r.no), '171: the refusal says what is missing', r.no)
+  check(/The change of the request is not made yet: Pitch\.pptx says "4\.2-year payback" nowhere.*old_string "Panels on every roof".*4\.2-year payback".*Send that edit now/.test(r.no) && !/already holds|end here/.test(r.no), '171: the refusal says what is missing', r.no)
   check(/Pitch\.pptx says "4\.2-year payback" nowhere/.test(r.asks), '171: the model has to do it before it ends', r.asks)
   check(/still open:\*\* Pitch\.pptx says "4\.2-year payback" nowhere/.test(r.says), '171: the person reads that it is not there', r.says)
   check(/the new text was the same as the old one/.test(r.says) && !/old_string/.test(r.says), '171: in words for a person', r.says)

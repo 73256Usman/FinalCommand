@@ -263,6 +263,11 @@ def replaced(text, old, new, every):
     if re.search(r"(?m)^\s*\[slide \d+\]\s*$", text) and not any(DOT.match(x) for x in old.split("\n")):
         # The list of a slide has its own dots, and one typed before a new line would stand there twice.
         new = "\n".join(re.sub(r"^\s*[-*•‣▪]\s+", "", x) for x in new.split("\n"))
+    if old not in text and " 00:00:00" in text:
+        # A day is read as "2026-07-15 00:00:00", and a person or a model writes 2026-07-15.
+        whole = lambda s: re.sub(r"(?<![\d-])(\d{4}-\d\d-\d\d)(?=[ \t]*(?:\||$))", r"\1 00:00:00", s, flags=re.M)
+        if whole(old) in text:
+            old, new = whole(old), whole(new)
     count = text.count(old)
     if count > 1 and not every:
         lines = [x for x in text.split("\n") if old.split("\n")[0] in x][:5]
@@ -1071,6 +1076,56 @@ class Book:
         looks.set("count", str(len(looks)))
         return str(len(looks) - 1)
 
+    def arranged(self, sheet, new, cols, looks, model, head):
+        """"Expense | 2026-07-25 | Car Insurance | 165" for a table of Category, Date and Amount: a word for the kind of the row that has no column, and the
+        rest in another order. Put down as it came, the name stood under Amount and the 165 beside the table, where no sum counts it."""
+        day, amount = r"\d{4}-\d\d-\d\d(?: 00:00:00)?", r"\(?-?\s?[$€£¥₹]?\s?-?\d[\d.,' ]*\s?(?:[$€£¥₹%]|USD|EUR|GBP)?\)?"
+        rows = [cells for r, cells in self.values.get(sheet, []) if r != model[0]] + [model[1]]
+        want = []
+        for c in cols:
+            like = looks.get(c, (None, None, None))[1]
+            held = [cells[c][0] for cells in rows if c in cells]
+            want.append("date" if like == "date" or like == "text" and sum(bool(re.fullmatch(day, v)) for v in held) * 2 > len(held) else like)
+        sort = lambda v: "" if not v.strip() or as_shown(v)[1] else "date" if re.fullmatch(day, v.strip()) else "number" if re.fullmatch(amount, v.strip()) or BEHIND.fullmatch(v.strip()) else "text"
+        fits = lambda v, k: not sort(v) or k in (None, "formula") or sort(v) == k or k == "text" and sort(v) == "number"
+        said = [{cells[c][0].strip().lower() for cells in rows if c in cells} for c in cols]
+        few = [k == "text" and len(said[i]) * 2 <= sum(1 for cells in rows if c in cells) + 1 for i, (c, k) in enumerate(zip(cols, want))]
+
+        def swapped(line):
+            # "Expense" stands in the column of kinds in every row, and the name of the new entry was put there.
+            for i in range(len(cols)):
+                for j in range(len(cols)):
+                    a, b = line[i].strip().lower(), line[j].strip().lower()
+                    if i != j and few[j] and want[i] == "text" and a in said[j] and a not in said[i] and b and b not in said[j]:
+                        return [line[j] if k == i else line[i] if k == j else v for k, v in enumerate(line)]
+            return line
+        if len(new) < len(cols):
+            return new, ""
+        if all(fits(v, k) for v, k in zip(new, want)) and len(new) == len(cols):
+            return swapped(new), ""
+        if len(new) > len(cols) and all(fits(v, k) for v, k in zip(new, want)):
+            return new, ""
+        known, left = {cells[c][0].strip().lower() for cells in rows for c in cols if c in cells}, ""
+        if len(new) == len(cols) + 1:
+            spare = [v for v in new if re.fullmatch(r"\W*(?:expenses?|incomes?|payments?|transactions?|items?|entry|costs?|purchases?|deposits?|bills?|new(?: \w+)?)\W*", v, re.I) and v.strip().lower() not in known]
+            if len(spare) == 1:
+                left, new = spare[0], [v for v in new if v is not spare[0]]
+        if len(new) == len(cols) and not all(fits(v, k) for v, k in zip(new, want)):
+            # The days into the column of days, the amounts into that of amounts. Two values of one kind keep their order.
+            rest, put = list(new), []
+            for k in want:
+                put.append(next((v for v in rest if sort(v) and sort(v) == (k if k in ("date", "number") else "text")), None) if k != "formula" else "")
+                if put[-1] in rest:
+                    rest.remove(put[-1])
+            if None not in put and not [v for v in rest if v.strip()]:
+                new = put
+        if len(new) == len(cols) and all(fits(v, k) for v, k in zip(new, want)):
+            return swapped(new), f'"{left}" was left out of it, since the table has no column for it' if left else ""
+        if len(new) > len(cols):
+            top = next((cells for _, cells in self.values.get(sheet, []) if len(cells) > 1 and set(cols) <= set(cells) and not any(re.match(r"[$€£=-]?\d", v) for v, _ in cells.values())), None)
+            raise No(f'The new row has {len(new)} values and the table on the sheet "{sheet}" has {len(cols)} columns' + (f": {' | '.join(top[c][0] for c in cols)}" if top else "") + f'. Nothing was changed. Write one value for each column in this order, such as in the row {" | ".join(model[1][c][0] for c in cols)}.')
+        return new, ""
+
     def add(self, sheet, row, new, prev, follow, head):
         """prev and follow: the rows around it as they stand now, (number, cells) or None."""
         numeric = lambda x: x and any(self.kind(there.get((x[0], c)), d) in ("number", "date", "formula") for c, (_, d) in x[1].items())
@@ -1078,13 +1133,14 @@ class Book:
         total = lambda x: x and re.match(r"(?:grand |sub)?\s*-?\s*(?:total|sum)\b", next(iter(x[1].values()))[0], re.I)
         near = [x for x in (prev, follow) if x]
         model = next((x for x in near if numeric(x) and not total(x)), next((x for x in near if len(x[1]) == len(new)), near[0] if near else None))
-        cols = sorted(model[1]) if model else []
-        if len(cols) != len(new):
-            cols = list(head) if len(head) == len(new) else cols[: len(new)] if len(new) < len(cols) else list(range(cols[0] if cols else 1, (cols[0] if cols else 1) + len(new)))
-        looks = {}
+        cols, looks, note = sorted(model[1]) if model else [], {}, ""
         if model:
             line = next(r for r in self.pack.tree(self.sheets[sheet]).iter(S + "row") if int(r.get("r")) == model[0])
             looks = {number(re.match(r"[A-Z]+", c.get("r"))[0]): (c.get("s"), self.kind(c, model[1].get(number(re.match(r"[A-Z]+", c.get("r"))[0]), ("", False))[1]), c.findtext(S + "f")) for c in line.iterfind(S + "c")}
+        if len(cols) > 1 and numeric(model) and not total(model) and not re.match(r"(?:grand |sub)?\s*(?:total|sum)\b", new[0], re.I):
+            new, note = self.arranged(sheet, new, cols, looks, model, head)
+        if len(cols) != len(new):
+            cols = list(head) if len(head) == len(new) else cols[: len(new)] if len(new) < len(cols) else list(range(cols[0] if cols else 1, (cols[0] if cols else 1) + len(new)))
         self.move(sheet, row, 1, below=self.nearer(sheet, row, dict(zip(cols, new)), prev, follow))
         from openpyxl.formula.translate import Translator
 
@@ -1105,7 +1161,7 @@ class Book:
                 like = like or self.day(sheet, col, c, value)
                 self.put(c, value, None if like == "formula" or like == "text" and not re.fullmatch(r"[\d.,-]+", model[1].get(col, ("",))[0]) else like)
             shown.append(value)
-        self.said.append(f"row {row} is new: {' | '.join(shown)}")
+        self.said.append(f"row {row} is new: {' | '.join(shown)}" + (f". {note}" if note else ""))
         self.said += self.aside
         self.aside = []
         return {c: (v, False) for c, v in zip(cols, new) if v.strip()}

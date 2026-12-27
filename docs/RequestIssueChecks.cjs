@@ -690,6 +690,54 @@ async function writtenOver() {
 }
 
 // Rows of formulas that mix a month with a year, the rent with the price, and a script that looks for its files beside itself.
+// "Add a new Expense row on 2026-07-25 for Car Insurance ($165)": the name stood under Amount, all rows got the new day, or the new row was called "Expense".
+async function newRows() {
+  const dir = path.join(temp, 'rows'); fs.mkdirSync(dir)
+  const at = (f) => path.join(dir, f), { grids, defects, unmet } = app('defects.cjs'), given = app('given.cjs'), { apply } = app('office-edit.cjs'), { correct } = app('sheet-results.cjs')
+  const book = (f, sheets) => spawnSync(python, ['-c', 'import openpyxl,sys,json,datetime\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]).items():\n s=w.create_sheet(n)\n for r in rows: s.append([datetime.date.fromisoformat(v) if isinstance(v,str) and v[:2]=="20" and len(v)==10 else v for v in r])\nw.save(sys.argv[1])', at(f), JSON.stringify(sheets)])
+  const four = [['Date', 'Category', 'Type', 'Amount'], ['2026-07-01', 'Salary', 'Income', 5400], ['2026-07-05', 'Consulting', 'Income', 950], ['2026-07-02', 'Rent', 'Expense', 1950], ['2026-07-10', 'Groceries', 'Expense', 420], ['2026-07-15', 'Utilities', 'Expense', 185]]
+  const three = [['Category', 'Date', 'Amount'], ['Salary', '2026-07-01', 5400], ['Rent', '2026-07-01', 1950], ['Groceries', '2026-07-10', 420]], after = { 4: '2026-07-15 | Utilities | Expense | 185', 3: 'Groceries | 2026-07-10 | 420' }
+  const summary = [['Item', 'Value'], ['Total Income', "=SUMIF('Q3'!C:C,\"Income\",'Q3'!D:D)"], ['Total Expenses', "=SUMIF('Q3'!C:C,\"Expense\",'Q3'!D:D)"]]
+  const put = async (rows, line) => { const f = `${Math.random()}.xlsx`, old = after[rows[0].length]; book(f, { Q3: rows, Summary: summary }); const r = await apply(at(f), { old, new: old + '\n' + line }).catch((e) => ({ note: e.message })), s = [...grids(at(f))[0].rows.values()]; return { note: r.note, rows: s.length, last: [...s.at(-1).values()].map((o) => o.v).join('|') } }
+  const day = 46228, want4 = `${day}|Car Insurance|Expense|165`, want3 = `Car Insurance|${day}|165`
+  for (const [rows, line, want] of [
+    [four, '2026-07-25 | Car Insurance | Expense | 165', want4], [four, 'Expense | 2026-07-25 | Car Insurance | 165', want4], [four, '2026-07-25 | Expense | Car Insurance | 165', want4],
+    [three, 'Car Insurance | 2026-07-25 | 165', want3], [three, '2026-07-25 | Car Insurance | 165', want3], [three, 'Expense | 2026-07-25 | Car Insurance | 165', want3], [three, '2026-07-25 | 165 | Car Insurance', want3],
+    [three, 'Car Insurance | 2026-07-25 | 165 | paid by card', want3 + '|paid by card'], [three, 'Rent | 2026-07-25 | 165', `Rent|${day}|165`],
+  ]) { const r = await put(rows, line); check(r.last === want && r.rows === rows.length + 1, '165: each value stands in its column, ' + line, r) }
+  check(/"Expense" was left out of it, since the table has no column for it/.test((await put(three, 'Expense | 2026-07-25 | Car Insurance | 165')).note), '165: and the word that has no column is named')
+  const wide = await put(three, 'Insurance | Car | 2026-07-25 | 165')
+  check(wide.rows === 4 && /has 4 values and the table on the sheet "Q3" has 3 columns: Category \| Date \| Amount/.test(wide.note), '165: too many values are refused, with the headings', wide)
+  // What a script did to the rows that were there.
+  const ask = 'Add a new Expense row on 2026-07-25 for Car Insurance ($165) and keep the Summary formulas accurate.', extra = ['2026-07-25', 'Car Insurance', 'Expense', 165]
+  book('was.xlsx', { Q3: four, Summary: summary }); book('good.xlsx', { Q3: [...four, extra], Summary: summary }); book('days.xlsx', { Q3: [four[0], ...four.slice(1).map((r) => ['2026-07-25', ...r.slice(1)]), extra], Summary: summary }); book('bare.xlsx', { Q3: [...four, ['2026-07-25', 'Expense', 'Expense', 165]], Summary: summary })
+  const g = (f) => grids(at(f)), look = (f) => defects(at(f), { asked: ask, part: ask, about: '', twin: at('was.xlsx'), fresh: false, folder: dir }).join('; ')
+  check(/other values in rows that were there before[^]*Q3!A2 \(Salary\) was 2026-07-01 and is 2026-07-25 now/.test(given.moved(g('was.xlsx'), g('days.xlsx'), ask)), '165: rows that got the new day are seen', given.moved(g('was.xlsx'), g('days.xlsx'), ask))
+  check(!given.moved(g('was.xlsx'), g('good.xlsx'), ask) && !given.moved(g('was.xlsx'), g('days.xlsx'), 'Add a row for Car Insurance ($165) and set every date to 2026-07-25'), '165: and not where only a row came, or the days were asked for')
+  check(/The request names it: Car Insurance/.test(given.nameless(g('bare.xlsx'), ask)) && !given.nameless(g('good.xlsx'), ask), '165: a new row without its name is seen')
+  check(!/other values|nothing says what/.test(look('good.xlsx')), '165: the right workbook has none of that', look('good.xlsx'))
+  // A script put a wrong formula over a right one: it is put right, and one that was wrong before the request is left to the person.
+  const homes = (cap) => [['Property', 'Price USD', 'Monthly Rent', 'Monthly Expenses', 'Annual Gross Income', 'Annual Net Income', 'Cap Rate %'], ...[['Cedar', 420000, 3600, 1150], ['Elm', 380000, 3400, 1100]].map((h, i) => [...h, `=C${i + 2}*12`, `=E${i + 2}-D${i + 2}*12`, cap.replaceAll('#', i + 2)])]
+  book('h0.xlsx', { S: homes('=F#/B#*100') }); book('h1.xlsx', { S: homes('=F#/C#*100') }); book('h2.xlsx', { S: homes('=F#/C#*100') })
+  const cap = (f) => g(f)[0].rows.get(2).get(7)?.x
+  const own = correct(at('h2.xlsx'), at('h1.xlsx')), theirs = correct(at('h1.xlsx'), at('h0.xlsx'))
+  check(theirs.length && /^=?F2\/B2\*100$/.test(cap('h1.xlsx')), '165: a wrong formula of a script in a workbook that was there is put right', [theirs, cap('h1.xlsx')])
+  check(!own.length && /C2/.test(cap('h2.xlsx')), '165: one that stood there before is not touched', [own, cap('h2.xlsx')])
+  // The edit that puts new words on the slide that is meant.
+  spawnSync(python, ['-c', `
+from pptx import Presentation
+import sys
+p=Presentation()
+for t,b in (("Sunny Grid","Power for all"),("The Problem","Bills go up\\nPower goes out"),("The Solution","Panels and batteries\\nNeighbours share power"),("The Ask","We raise $2M")):
+    s=p.slides.add_slide(p.slide_layouts[1]); s.shapes.title.text=t; s.placeholders[1].text=b
+p.save(sys.argv[1])`, at('deck.pptx')])
+  const says = unmet(at('deck.pptx'), 'Update slide 3 in place with unit economics (4.2-year payback).')
+  check(says.includes('old_string "Neighbours share power", new_string "Neighbours share power\\nUnit economics: 4.2-year payback"'), '171: the edit that was asked for stands in the message, for the right slide', says)
+  const pair = /old_string (".*?"), new_string (".*")/.exec(says)?.slice(1).map((s) => JSON.parse(s)) || ['', '']
+  const did = await apply(at('deck.pptx'), { old: pair[0], new: pair[1] }).catch((e) => ({ after: e.message }))
+  check(/The Solution\nPanels and batteries\nNeighbours share power\nUnit economics: 4\.2-year payback/.test(did.after) && !unmet(at('deck.pptx'), 'Update slide 3 in place with unit economics (4.2-year payback).'), '171: and it works as it stands', did.after)
+  check(!/For example/.test(unmet(at('deck.pptx'), 'Change the budget in the deck to $3M.')) && !/For example/.test(unmet(at('deck.pptx'), 'Update slide 9 with a 5-year payback.')), '171: without a slide, or with one that is not there, no line is made up')
+}
 async function units() {
   const dir = path.join(temp, 'units'); fs.mkdirSync(dir)
   const at = (f) => path.join(dir, f), { defects, grids } = app('defects.cjs'), { correct } = app('sheet-results.cjs')
@@ -791,7 +839,7 @@ async function units() {
 
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

@@ -103,6 +103,19 @@ function unsaid(text, ask, file = '') {
   }
   return gone.length ? `says ${[...new Set(gone)].slice(0, 4).map((s) => `"${s}"`).join(' and ')} nowhere, although the request gives ${gone.length > 1 ? 'these values' : 'this value'} for the change, so the change is not in the file. Put it in with the tool edit: old_string is a line of the file as read shows it, new_string that line with the new words` : ''
 }
+// "Update slide 3 in place with unit economics (4.2-year payback)": the edit that does it, with a line that really stands on that slide. A small model sent the
+// same long text as the old and the new one three times and was stopped. slides: the lines of each one, in their order.
+function onSlide(slides, ask, name) {
+  for (const said of String(ask || '').slice(0, 4000).split(/\n|(?<=[a-z)\d%][.!?])\s+/)) {
+    const n = CHANGE.test(said) && /\bslide (?:no\.? ?|number |#)?(\d{1,3})\b/i.exec(said), what = n && /\b(?:with|to (?:say|show|include|mention|have|hold)|by adding|: ?)\s*(?!the\b[^,.]*\binstead\b)([^\n]{4,160}?)\s*[.!]?\s*$/i.exec(said.slice(n.index + n[0].length))?.[1]
+    if (!n || !what || !/\d/.test(what)) continue
+    const lines = slides[n[1] - 1] || [], all = slides.flat(), only = (l) => l && l.length > 3 && all.filter((x) => x === l).length === 1, last = lines.slice(1).findLast(only) || lines.find(only)
+    if (!last) return ''
+    const words = what.replace(/^(?:the|an?|our|new|some)\s+/i, '').replace(/^([^()]{3,60}?)\s*\(([^()]+)\)$/, '$1: $2').trim()
+    return `file_path "${name}", old_string ${JSON.stringify(last)}, new_string ${JSON.stringify(last + '\n' + words[0].toUpperCase() + words.slice(1))}`
+  }
+  return ''
+}
 const amounts = (ask) => typedIn(ask).map((m) => value(m[0])).filter((n) => !(n >= 1900 && n < 2100))
 // "Compare these three rentals on cap rate and annual net income": a sheet with the prices and the rents alone compares nothing yet.
 const PLACE = /\b(?:pages?|sheets?|spread ?sheets?|slides?|tabs?|tables?|sides?|files?|screens?|charts?|graphs?|paper|excel|word|web|site|desktop|computer|basis|budget|(?:mon|tues|wednes|thurs|fri|satur|sun)day|^time$|board|map|github|amazon|own|other|same|one|two|three|each|every|all|this|that|these|those|top|average|request|demand|scale|it|them|which|what|how)\b/i
@@ -114,4 +127,42 @@ function against(sheets, ask) {
   const text = sheets.flatMap((s) => [s.name, ...[...s.rows.values()].flatMap((r) => [...r.values()].map((o) => o.v))]).join(' ').toLowerCase().replace(/_/g, ' '), gone = list.filter((s) => !s.toLowerCase().split(/[\s-]+/).filter((w) => w.length > 2).some((w) => text.includes(w.replace(/(?:ies|es|s|y)$/, ''))))
   return gone.length ? `has nothing about ${gone.join(' and ')}, although the request wants the comparison on ${gone.length > 1 ? 'them' : 'it'}. Add a column for ${gone.length > 1 ? 'each of them' : 'it'}, with a formula from the numbers that are there, in every row` : ''
 }
-module.exports = { against, missing, person, hint, dated, amounts, unsaid }
+// "Add a new Expense row on 2026-07-25 for Car Insurance ($165)" is no order for the rows that are there. A small model gave all of them the new day.
+const ONLY = /\b(?:change|update|correct|fix|replace|set|move|clear|convert|sort|format|rename|rows|every|each|all|clean|remove|delete)\b/i
+function moved(was, now, ask) {
+  const said = String(ask || '')
+  if (!ENTRY.test(said) || ONLY.test(said.replace(/\b(?:keep|make sure)\b[^.\n]*/gi, ' ')) || said.length > 1500) return ''
+  const out = []
+  for (const { name, rows } of was) {
+    const next = now.find((s) => s.name === name)?.rows
+    if (!next) continue
+    const words = (row) => [...row.values()].filter((o) => !o.f && /\p{L}{2}/u.test(o.v)).map((o) => o.v.toLowerCase()).join('|'), at = new Map()
+    for (const [r, row] of next) { const k = words(row); if (k) at.set(k, at.has(k) ? 0 : r) }
+    const seen = new Map()
+    for (const row of rows.values()) seen.set(words(row), (seen.get(words(row)) || 0) + 1)
+    for (const row of rows.values()) {
+      const k = words(row), r = seen.get(k) === 1 && at.get(k), other = r && [...row].filter(([c, o]) => !o.f && /\d/.test(o.v) && next.get(r).get(c) && !next.get(r).get(c).f && next.get(r).get(c).v !== o.v && !(Number(next.get(r).get(c).v) === Number(o.v)) && !days(o.v).some((d) => d.all.includes(Math.floor(next.get(r).get(c).v) - 25569)))
+      if (other?.length) out.push({ name, r, k: [...row.values()].find((o) => /\p{L}{2}/u.test(o.v)).v, cells: other.map(([c, o]) => [letter(c) + r, day(o), day(next.get(r).get(c))]) })
+    }
+  }
+  if (!out.length) return ''
+  const all = out.flatMap((o) => o.cells.map(([a, b, c]) => `${o.name}!${a} (${o.k}) was ${b} and is ${c} now`))
+  return `has other values in ${out.length === 1 ? 'a row that was' : 'rows that were'} there before, and the request only adds a row: ${all.slice(0, 6).join(', ')}${all.length > 6 ? ` and ${all.length - 6} more` : ''}. Put these cells back as they were`
+}
+const day = (o) => (/^4\d{4}$/.test(o.v) ? `${new Date((o.v - 25569) * 864e5).toISOString().slice(0, 10)}` : o.v)
+// The new row says "Expense" where the request names what it was for.
+function nameless(sheets, ask) {
+  for (const line of String(ask || '').slice(0, 4000).split(/\n|(?<=[a-z)][.!?])\s+/)) {
+    if (!ENTRY.test(line) || /\brows\b|\bentries\b/i.test(line)) continue
+    const name = /\bfor (?:the |my |our |an? )?(\p{L}[\p{L}&' -]{2,40}?)(?=\s*(?:[(,:$€£.]|\d|\bon\b|\bof\b|\bat\b|\bto\b|\band\b|$))/iu.exec(line)?.[1]?.trim(), sum = (line.replace(DAY, ' ').match(NUMBER) || line.replace(DAY, ' ').match(/\d[\d,.]*\d|\d/g) || []).map(value)
+    if (!name || KIND_OF.test(name) || sum.length !== 1) continue
+    const flat = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), all = sheets.flatMap((s) => [...s.rows].map(([r, row]) => ({ s, r, row })))
+    if (all.some(({ row }) => [...row.values()].some((o) => flat(o.v).includes(flat(name))))) continue
+    const own = all.filter(({ row }) => { const cells = [...row.values()].filter((o) => !o.f && o.v !== ''); return cells.some((o) => Number(o.v) === sum[0]) && cells.some((o) => /\p{L}{3}/u.test(o.v)) && cells.filter((o) => /\p{L}{3}/u.test(o.v)).every((o) => KIND_OF.test(o.v)) })
+    if (own.length !== 1) continue
+    const [c, o] = [...own[0].row].find(([, o]) => KIND_OF.test(o.v) && /\p{L}/u.test(o.v))
+    return `has "${o.v}" in ${own[0].s.name}!${letter(c)}${own[0].r}, and nothing says what this row is for. The request names it: ${name}. Write that name into this row`
+  }
+  return ''
+}
+module.exports = { onSlide, moved, nameless, against, missing, person, hint, dated, amounts, unsaid }

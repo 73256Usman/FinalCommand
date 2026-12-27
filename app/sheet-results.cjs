@@ -135,14 +135,16 @@ async function fill(file, signal, { limit = LIMIT, time = 25000 } = {}) {
 // The wrong formulas of a new workbook, where the right one is certain, are put right at once. Told of them, a small model writes the whole script anew
 // with other mistakes, or leaves them. Only the text of the formula changes, and a workbook that was there before the request stays as it is.
 const plain = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&'), safe = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-function correct(file) {
+// With the copy from before the request, only a formula that stood nowhere in it is touched: a script had put a wrong one over the right one of the person.
+function correct(file, before = '') {
   const done = []
   try {
     const { check } = require('./sheet-sums.cjs'), { grids } = require('./defects.cjs')
     const wrong = () => { const all = grids(file); if (all.length >= 40) return []; const book = new Map(all.map((s) => [s.name.toLowerCase(), Object.assign(s.rows, { sheet: s.name })])); return all.flatMap(({ name, rows }) => check(rows, name, book).map((o) => ({ ...o, name }))) }
+    const had = new Set(before ? grids(before).flatMap(({ rows }) => [...rows.values()].flatMap((r) => [...r.values()].filter((o) => o.x).map((o) => o.x))) : [])
     // One wrong cell can hide another that reads it.
     for (let round = 0, now = wrong(); round < 3 && now.length; round++) {
-      const sure = now.filter((o) => o.sure && !o.text && !o.only && !o.cells && o.right && o.right !== o.x), info = fs.statSync(file)
+      const sure = now.filter((o) => o.sure && !o.text && !o.only && !o.cells && o.right && o.right !== o.x && !had.has(o.x)), info = fs.statSync(file)
       if (!sure.length || info.size > LIMIT) break
       const old = fs.readFileSync(file), list = entries(old), parts = sheets(list), put1 = []
       for (const o of sure) {
@@ -172,7 +174,7 @@ async function settle(messages, folder, signal, turn) {
     let input = {}
     try { input = JSON.parse(f.arguments) } catch {}
     for (const file of require('./step-notes.cjs').results(f.name, input, said, folder).slice(0, 6)) if (!/^\.\.|:/.test(path.relative(folder, file))) {
-      if (turn?.at && f.name === 'run_python' && /\.xlsx$/i.test(file) && isNew(file, turn)) { const done = correct(file); if (done.length) (turn.corrected ??= new Map()).set(path.resolve(file).toLowerCase(), done) }
+      if (turn?.at && f.name === 'run_python' && /\.xlsx$/i.test(file)) { const was = isNew(file, turn) ? '' : require('./local-tools.cjs').keptBefore(file, turn.at), done = was || isNew(file, turn) ? correct(file, was) : []; if (done.length) (turn.corrected ??= new Map()).set(path.resolve(file).toLowerCase(), done) }
       await fill(file, signal)
     }
   }

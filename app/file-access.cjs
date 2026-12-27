@@ -218,7 +218,7 @@ function gate(ctx, exec, base) {
   if (exec.name === 'edit' && typeof exec.arguments?.old_string === 'string' && exec.arguments.old_string === exec.arguments.new_string && exec.host === undefined) {
     // The model wanted a change and sent the old words twice. "The file already holds this" became "the slide already has the new figures".
     const lacks = require('./defects.cjs').unmet(target(exec), String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''))
-    return { kind: 'deny', reason: SAME + (lacks ? `. The change of the request is not made yet: ${path.basename(target(exec))} ${lacks}. Send the edit again now with a new_string that holds the new words.` : ': the file already holds this text. If the file is as it should be, say what was done and end here. If not, send an edit with another new_string.') }
+    return { kind: 'deny', reason: SAME + (lacks ? `. The change of the request is not made yet: ${path.basename(target(exec))} ${lacks}. ${/this edit does it/.test(lacks) ? 'Send that edit now, or a better one with other words. Keep it to one line and do not send the whole slide.' : 'Send the edit again now with a new_string that holds the new words.'}` : ': the file already holds this text. If the file is as it should be, say what was done and end here. If not, send an edit with another new_string.') }
   }
   const guard = require('./protected.cjs'), stop = guard.refuse(exec.name, exec.arguments, guard.all(exec.agent.session?.id, folderOf(exec)), folderOf(exec))
   if (stop) return { kind: 'deny', reason: stop }

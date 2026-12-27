@@ -481,13 +481,19 @@ function lettering(file) {
   const z = unzip(file)
   return (z?.names || []).filter((n) => /^(?:word\/(?:document|header\d*|footer\d*|footnotes)|ppt\/(?:slides|notesSlides|charts)\/[^/]+|word\/charts\/[^/]+)\.xml$/.test(n)).map((n) => z.read(n).replace(/<\/(?:[aw]:p|c:pt|c:v)>|<[aw]:br\b[^>]*>/g, '\n').replace(/<[^>]+>/g, '')).join('\n')
 }
+// The lines of each slide, in the order that a person sees.
+function onSlides(file) {
+  const z = unzip(file), to = new Map([...(z?.read('ppt/_rels/presentation.xml.rels') || '').matchAll(/<Relationship\b[^>]*>/g)].map(([r]) => [/\bId="([^"]+)"/.exec(r)?.[1], 'ppt/' + /\bTarget="([^"]+)"/.exec(r)?.[1].replace(/^\/ppt\//, '')]))
+  return [...(z?.read('ppt/presentation.xml') || '').matchAll(/<p:sldId\b[^>]*\br:id="([^"]+)"/g)].map(([, id]) => plain(z.read(to.get(id)).replace(/<\/a:p>|<a:br\b[^>]*>/g, '\n').replace(/<[^>]+>/g, '')).split('\n').map((l) => l.trim()).filter(Boolean))
+}
 // "Slide 3 already contains the payback" after an edit that changed nothing: the value of the request is looked for in the file itself.
 function unmet(file, asked) {
   try {
     const kind = path.extname(file).toLowerCase()
     if (!asked || fs.statSync(file).size > 3e7) return ''
     const text = /^\.(?:pptx|docx)$/.test(kind) ? lettering(file) : /^\.(?:md|txt|html?)$/.test(kind) ? fs.readFileSync(file, 'utf8').slice(0, 2e6) : ''
-    return text ? require('./given.cjs').unsaid(text, asked, path.basename(file)) : ''
+    const given = require('./given.cjs'), gone = text ? given.unsaid(text, asked, path.basename(file)) : '', call = gone && kind === '.pptx' ? given.onSlide(onSlides(file), asked, path.basename(file)) : ''
+    return gone + (call ? `. For example this edit does it: ${call}` : '')
   } catch {
     return ''
   }
@@ -567,7 +573,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) { const s = require('./per-group.cjs').missing(grids(file), asked); if (s) out.push(s) }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) { const given = require('./given.cjs'), table = grids(file), s = given.missing(table, asked) || given.person(table, asked); if (s) out.push(s) }
-    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = require('./given.cjs').dated(grids(file), asked, path.basename(file)); if (s) out.push(s) }
+    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = require('./given.cjs').dated(grids(file), asked, path.basename(file)) || require('./given.cjs').nameless(grids(file), asked); if (s) out.push(s) }
     if (fresh && ext === 'xlsx' && info.size < 3e6) { const s = require('./given.cjs').against(grids(file), asked); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const s = require('./sheet-charts.cjs').missing(file, asked, book(file)?.charts, grids(file)); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const own = require('./sheet-below.cjs'), all = grids(file), s = [own.below(all, asked), fresh && own.hollow(all)].filter(Boolean); out.push(...s) }
@@ -616,6 +622,8 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
           const { both, beside } = require('./office-edit.cjs'), named = asked.toLowerCase().includes(base(file)), next = beside(twin, file)
           less.splice(0, 9, ...(!named ? [`has taken the place of another workbook that had this name before the request. ${both(twin, file)}. Only if the request is to change that old workbook itself, put just it back`] : next ? [`has taken the place of another workbook that had this name before the request. ${next}. Only if the request is to change that old workbook itself, put it back and change it with edit`] : []))
         } else if (kept && less.length) less[less.length - 1] += `. Before this job it was complete, and the file on disk cannot give that back. ${require('./office-edit.cjs').again(twin, file)}`
+        const other1 = kept && !less.length && info.size < 3e6 ? require('./given.cjs').moved(grids(twin), grids(file), asked) : ''
+        if (other1) less.push(other1)
         out.unshift(...less)
       }
     }
