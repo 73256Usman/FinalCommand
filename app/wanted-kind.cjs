@@ -3,13 +3,13 @@
 // People rarely give such a file a name, so the kind of file is read from the request.
 const fs = require('node:fs')
 const path = require('node:path')
-const MAKE = /\b(?:make|makes|create|creates|build|generate|prepare|produce|draft|write|design|put|turn|convert|export|save|store|set up|need|want|give me|get me|transform|do)\b/i
+const MAKE = /\b(?:make|makes|create|creates|build|generate|prepare|produce|draft|write|design|put|turn|convert|export|save|store|set up|need|want|give me|get me|transform|do|deliver|submit|provide|return|compile|assemble|writing|creating|preparing|(?:should|must|will|has to|needs to) be)\b/i
 // The word for the file has to be the thing itself: "a spreadsheet with ...", never "a spreadsheet formula".
-const END = String.raw`(?=\s*(?:$|[.,;:!?)\n]|(?:with|for|from|that|which|about|of|on|to|in|into|and|or|where|so|using|please|pls|plz|i|we|containing|listing|showing|called|named|by|at|as|including|it|if|then|based|out|comparing|summari[sz]ing|explaining)\b))`
+const END = String.raw`(?=\s*(?:$|[.,;:!?()\n]|(?:with|without|but|no|within|under|over|per|across|between|ready|titled|entitled|addressed|detailing|describing|outlining|covering|highlighting|documenting|presenting|reconciling|analy[sz]ing|recommending|identifying|breaking|walking|telling|tracking|for|from|that|which|about|of|on|to|in|into|and|or|where|so|using|please|pls|plz|i|we|containing|listing|showing|called|named|by|at|as|including|it|if|then|based|out|comparing|summari[sz]ing|explaining)\b))`
 // "A short word report" is a Word file. "A 300 word report" and "a one word summary" are about the length.
 const PAPER = String.raw`(?<!(?:\b(?:\d[\d.,]*k?(?:ish)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)(?:teen|ty)|twenty|forty|hundred|thousand|couple|few|single|double|multi|half|per|by|max(?:imum)?|key|cross|last|swear|english)|letter)[\s-]+)(?:(?:ms|microsoft) )?word (?:(?:cover )?letter|report|r[eé]sum[eé]|cv|memo|summary|brief|proposal|plan|outline|notes?)`
 const KINDS = [
-  { name: 'an Excel file', ext: ['.xlsx', '.xlsm'], words: String.raw`(?:excel|xlsx)(?: (?:(?:comparison|summary|budget|expense|cost|price|sales|data|tracking|planning|calculation|inventory|project) )?(?:file|list|overview|sheet|spread ?sheet|workbook|table|document))?|spr[ea]+d[ -]?sh?[ea]+ts?|workbook`, how: 'doc_analytics with build_spreadsheet, or run_python' },
+  { name: 'an Excel file', ext: ['.xlsx', '.xlsm'], words: String.raw`(?:excel|xlsx)(?: (?:(?:comparison|summary|budget|expense|cost|price|sales|data|tracking|planning|calculation|inventory|project) )?(?:file|list|overview|tracker|planner|calculator|dashboard|model|template|schedule|report|register|log|ledger|budget|forecast|roster|calendar|sheet|spread ?sheet|workbook|table|document))?|spr[ea]+d[ -]?sh?[ea]+ts?|workbook`, how: 'doc_analytics with build_spreadsheet, or run_python' },
   { name: 'a Word file', ext: ['.docx'], words: String.raw`(?:(?:ms|microsoft) )?word(?: (?:file|document|doc))?|${PAPER}|docx(?: file)?`, how: 'doc_analytics with convert_doc from a .md file, or run_python', only: /\b(?:word (?:file|document|doc|(?:cover )?letter|report|r[eé]sum|cv|memo|summary|brief|proposal|plan|outline|note)|docx\b|(?:in|into|to|as|for) (?:(?:ms|microsoft) )?word\b)/i },
   { name: 'a PDF file', ext: ['.pdf'], words: String.raw`pdf(?: (?!files|tools?|readers?|viewers?|editors?|converters?|mergers?)[\p{L}-]+)?`, how: 'doc_analytics with convert_doc from a .md or .html file, or run_python with fpdf (from fpdf import FPDF), never by writing the bytes of a PDF yourself' },
   { name: 'a PowerPoint file', ext: ['.pptx'], words: String.raw`(?:power ?point|pptx)(?: (?:file|presentation|slides|deck))?|presentation|slide ?(?:deck|show)|slides`, how: 'doc_analytics with build_slides, or run_python' },
@@ -20,6 +20,8 @@ const KINDS = [
   // "a budget spreadsheet", "as a Word file", "into slides", "in excel". Words such as "of the" between them mean something else.
   find: new RegExp(String.raw`(?:\b(?:a|an|another|new|one|me|some)\s+(?:to[ -]do\s+|(?!(?:of|from|in|for|with|about|the|this|that|these|my|our|your|his|her|their|to|on|and|or|how|what)\b)[\p{L}\d'’-]+,?\s+){0,6}|\b(?:as|into|to|in(?!\s+(?:this|that|these|those|the|my|our|your)\b))\s+(?:(?:a|an|one)\s+)?(?:[\p{L}\d-]+\s+)?)(?:${k.words})` + END, 'iu'),
   into: new RegExp(String.raw`^(?:(?:please|pls|can you|could you|now|and|then|hi|hey|hello)[, ]+)*(?:compare|list|put|show|track|plan|calculate|work out|sort|collect|sum up|add up|organi[sz]e|lay out|write down|set out|record)\b[^?]*?\b(?:in|into|as|on|to) (?:an?|one|a new) (?:[\p{L}-]+ ){0,2}?(?:${k.words})` + END, 'iu'),
+  // In a list of what has to be handed in: "- A memo to the CFO (.docx)".
+  due: new RegExp(String.raw`(?:\(?\s*\.(?:${k.ext.map((x) => x.slice(1)).join('|')})\b|(?<![\p{L}\d])(?:${k.words})${END})`, 'iu'),
   first: new RegExp(String.raw`^\s*(?:(?:hi|hey|hello|please|pls|plz)[,!]?\s+)*(?:(?!(?:the|my|our|your|his|her|their|in|on|from|for|with|of|to|about)\b)[\p{L}\d'’-]+\s+){0,3}?(?:${k.words})` + END, 'iu'),
 }))
 const DESIGNED = /\b(?:a|an|another|new|one|me|my|us)\s+(?:[\p{L}\d'’-]+,?\s+){0,6}?(?:to[ -]?do(?:s| list)?|(?:check|shopping|grocery|wish|reading|packing|guest|task)[ -]?lists?|lists?|planner|calendar|schedule|timetable|tracker|timer|stop ?watch|countdown|clock|calculator|quiz|game|menu|invitation|invite|flyer|card|dashboard|form|gallery|portfolio|cv|resume|profile|board|notes? app|app)\b/iu
@@ -30,6 +32,23 @@ const CODE = /\b(?:script|code|function|macro|formula|component|scraper|parser|c
 // The building code, a zip code, a class schedule and the script of a film are no program.
 const PLAINLY = /\b(?:(?:building|fire|electrical|plumbing|energy|housing|zoning|safety|health|tax|labou?r|penal|criminal|civil|dress|ethics|zip|postal|post|area|country|city|access|door|qr|promo|discount|coupon|voucher|product|item|colou?r|currency|billing|cpt|icd|ada|ibc|nec|osha)(?: [\p{L}-]+)? code|code (?:of (?:conduct|ethics|practice)|violations?|compliance|requirements?|officials?|inspections?)|class (?:schedules?|lists?|rosters?|timetables?|trips?|photos?|notes|sizes?|averages?|grades?|registers?|reunions?)|(?:yoga|dance|fitness|cooking|art|music|school|first|second|third|business|economy|asset) class|(?:community|social|corporate|charity|church) function|(?:movie|film|video|phone|call|sales|podcast|radio|theat(?:er|re)|speech|wedding) script)\b/giu
 const PROGRAM = /\b(?:generator|converter|scanner|reader|checker|picker|validator|lookup|app|tool|program|python|java(?:script)?)\b/i
+// "Without macros" and "formula-free" say what is not in the file. They are no code and no refusal.
+const LEFTOUT = /\b(?:(?:and|but|with|has|have|having) )?(?:no|without(?: any)?|not any|free of) (?:(?:vba|hidden|complex) )*(?:macros?|vba|formulas?|code|scripts?|functions?|class(?:es)?|quer(?:y|ies))\b|\b(?:macro|formula|code|script)[- ]free\b/gi
+// The script of a film or a speech is a text.
+const SPOKEN = /\b(?:shooting|screenplay|scenes?|voice[- ]?overs?|narrat\w+|dialogues?|actors?|storyboards?|film(?:ing|maker)?|movie|commercial|episode|podcast|speech|presenter|on camera|b-roll)\b/i, COMPUTED = /\b(?:python|powershell|bash|java\w*|code|coding|api|automat\w+|download\w*|convert\w*|pars\w+|scrap\w+)\b/i
+// What stands before the file decides whether it is wanted: "do not make a spreadsheet". What stands after it is only about its content: "a report on why costs rose".
+const ASKS = /\b(?:how (?:do|can|could|would|should|to)|what (?:is|are|would)|why|explain|should i|is it possible|is there (?:a|any) way|can i (?:make|create|turn|convert|export|save))\b/i, REFUSES = /\b(?:do not|don['’]?t|dont|never|without|no need|instead of|rather than)\b/i
+const GIVES = /\b(?:do|did|would|will) you (?:need|want|like|have|expect)\b|\b(?:i|we|they|he|she|who|which|that)(?:['’](?:ll|ve|d)| will| can| must| should| have to| have| had| would| am going to| are going to)? (?:provide|submit|deliver|return|send|compile|give|get|make|create|prepare|write)\b(?! me| us)/i
+const NEXT = /(?:[,;:]|\b(?:and|but|then|instead))\s+(?:(?:please|then|just|instead|and|also|rather|only)\s+)*(?=(?:make|create|build|generate|prepare|produce|draft|write|put|turn|convert|export|save|deliver|submit|provide|return|compile)\b)/gi
+function meant(before, line) {
+  const own = /^\W*(?:(?:hi|hey|ok|so|and|but|please|pls|can you|could you)\W+)*(?:how|what|why|should|explain|tell me|describe|show me)\b/i.test(line) ? 0 : lastOf(NEXT, before)
+  const head = own > 0 ? before.slice(own) : before
+  return !ASKS.test(head) && !REFUSES.test(head) && !GIVES.test(head) && !CODE.test(head) && !/\b(?:not|nor|no|neither|except|besides)\s+(?:(?:to|as|in|into|with|need|want)\s+)*(?:an?\s+)?$/i.test(head) && !/\b(?:ideas?|tips|examples?|names?|titles?|topics?|advice|suggestions?|outlines?|questions?|feedback)\s+(?:for|on|about|to)\s+(?:an?\s+)?$/i.test(head)
+}
+// "an excel to csv script" is a program.
+const TOOL = /^(?:\s+(?!(?:with|without|that|which|explaining|including|containing|where)\b)[\p{L}\d-]+){0,4}\s+(?:script|code|function|macro|formula|component|scraper|parser|class|query|regex)\b/iu
+// "Deliverables:", and the list below it, or "Output format: Excel (.xlsx)".
+const DUE = /^\W*(?:(?:the|your|final|expected|required|requested|main|key) )*(?:deliverables?|outputs?|(?:output |file )?format|submission|end products?|files? to (?:deliver|submit|create|hand in))(?:\(s\))?(?: (?:required|expected|requested|formats?|files?))*\W*?(?::|[-–]\s|$)|^[^:.]{0,60}\b(?:deliver|submit|hand in|turn in|produce|create|provide|send me)(?: (?:the following|these|this|by \w+))?(?: files?)?\s*:/i
 const NOT = /\b(?:how (?:do|can|could|would|should|to)|do not|don['’]?t|dont|never|without|no need|what (?:is|are|would)|why|explain|should i|instead of)\b/i
 // "Build both forecast.xlsx and note.pdf from inputs.csv": the word that stands closest before a name says whether it is made or used.
 const NEW = /\b(?:build|create|generate|produce|make|making|prepare|(?:save|export|convert|turn|write|put)\b[^!?\n]*?\b(?:as|to|into)|called|named)\b/gi, USED = /\b(?:from|in|inside|of|with|using|based on|open|read|update|edit|change|fix|check|convert|compare|the|my|our|this|that|existing|attached)\b/gi
@@ -43,30 +62,42 @@ const byName = (line, k) => [...line.matchAll(/(?:^|[\s"'(\x60])([\w-][\w .-]{0,
   const name = /[\w-]+\.\w+$/.exec(m[0])
   if (!name || !k.ext.includes(m[2].toLowerCase())) return false
   const before = line.slice(0, m.index + m[0].length - name[0].length)
-  return lastOf(NEW, before) > lastOf(USED, before)
+  return meant(before, line) && lastOf(NEW, before) > lastOf(USED, before)
 })
 // The kinds of file that a request wants to have made. Only the clear ones.
 function wanted(ask) {
-  if (String(ask || '').length > 4000) return []
-  const all = spelled(String(ask || ''))
-  const out = []
+  // Of a very long text only the start and the end are read, and a list of what to hand in. The rest is mostly material.
+  const given = spelled(String(ask || '').slice(0, 40000)), all = given.length > 4000 ? given.slice(0, 1000) + '\n' + given.slice(-1500) : given
+  const film = SPOKEN.test(all) && !COMPUTED.test(all), out = []
+  let due = false
+  for (const row of given.split(/\n+/)) {
+    const head = DUE.exec(row)
+    due = !!head || (due && /^\s*(?:[-*•–]|\(?\d+[.)]|\[.?\])\s*\S/.test(row))
+    const item = due ? row.slice(head?.[0].length || 0) : ''
+    if (!item.trim() || REFUSES.test(item.split(/[.(,]/)[0])) continue
+    for (const k of KINDS) {
+      const m = k.due.exec(item)
+      if (m && !/\b(?:from|using|based on|read|open|attached|existing)\s+(?:\S+\s+){0,3}$/i.test(item.slice(0, m.index)) && !out.includes(k)) out.push(k)
+    }
+  }
   for (const said of all.split(/(?<=[.!?;])\s+|\n+/)) {
     // "Explain how it works and make a short Word report": the second half is a wish of its own.
-    const line = said.replace(/^\s*(?:(?:please|can you|could you|now|and|then|hi|hey|hello)[, ]+)*(?:explain|describe|tell me|show me)\b[^!?;]*?(?:,|\b(?:and|then))\s+(?:(?:also|then|please)\s+)*(?=(?:make|create|build|generate|prepare|produce|draft|write|put|turn|convert|export|save)\b)/i, '')
+    const line = said.replace(LEFTOUT, ' ').replace(/(?<=\s)\.(?=(?:xls[xm]|docx|pptx|pdf|csv|html)\s+\p{L})/giu, '').replace(film ? /\bscripts?\b/gi : /$^/, 'text').replace(/^\s*(?:(?:please|can you|could you|now|and|then|hi|hey|hello)[, ]+)*(?:explain|describe|tell me|show me)\b[^!?;]*?(?:,|\b(?:and|then))\s+(?:(?:also|then|please)\s+)*(?=(?:make|create|build|generate|prepare|produce|draft|write|put|turn|convert|export|save)\b)/i, '')
     // A sheet with "a Revenue formula" is still a sheet.
     const plain = (/\.xls[xm]\b/i.test(line) ? line.replace(/\bformula\b/gi, '') : line).replace(PLAINLY, '')
-    if (NOT.test(line) || CODE.test(plain) || (plain.length < line.length && PROGRAM.test(plain))) continue
+    if (plain.length < line.length && PROGRAM.test(plain)) continue
+    const clear = !NOT.test(line) && !CODE.test(plain)
     for (const k of KINDS) if (byName(line, k) && !out.includes(k)) out.push(k)
     // "Excel sheet for our trip please" has no verb and is as clear.
-    if ((/\b(?:please|pls|plz)\b|:/i.test(line) || (line.match(/\d+(?:[.,]\d+)*/g) || []).length >= 3) && !/\?/.test(line) && !OTHER.test(line)) for (const k of KINDS) if (k.first.test(line) && !out.includes(k)) out.push(k)
+    if (clear && (/\b(?:please|pls|plz)\b|:/i.test(line) || (line.match(/\d+(?:[.,]\d+)*/g) || []).length >= 3) && !/\?/.test(line) && !OTHER.test(line)) for (const k of KINDS) if (k.first.test(line) && !out.includes(k)) out.push(k)
     // "A to do list with a black and white theme": colours and buttons only exist on a page.
-    if (MAKE.test(line) && !out.length && DESIGNED.test(line) && STYLED.test(line.replace(/\bof\b.*?(?=\b(?:with|in|for|that|and has)\b|$)/gi, ' ')) && !ELSEWHERE.test(line)) out.push(KINDS.at(-1))
+    if (clear && MAKE.test(line) && !out.length && DESIGNED.test(line) && STYLED.test(line.replace(/\bof\b.*?(?=\b(?:with|in|for|that|and has)\b|$)/gi, ' ')) && !ELSEWHERE.test(line)) out.push(KINDS.at(-1))
     // "Compare the two plans in a spreadsheet": "a" is a new one.
-    for (const k of KINDS) if (k.into.test(line) && !out.includes(k)) out.push(k)
-    if (!MAKE.test(line)) continue
+    for (const k of KINDS) if (k.into.test(plain) && meant(k.into.exec(plain)[0], plain) && !out.includes(k)) out.push(k)
+    if (!MAKE.test(plain)) continue
     for (const k of KINDS) {
-      const m = k.find.exec(line)
-      if (!m || (k.only && !k.only.test(line)) || !MAKE.test(line.slice(0, m.index + 4))) continue
+      const m = k.find.exec(plain)
+      if (!m || (k.only && !k.only.test(plain)) || !MAKE.test(plain.slice(0, m.index + 4)) || !meant(plain.slice(0, m.index), plain) || CODE.test(m[0]) || TOOL.test(plain.slice(m.index + m[0].length))) continue
       if (!out.includes(k)) out.push(k)
     }
   }

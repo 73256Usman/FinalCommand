@@ -330,7 +330,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   // What is asked about a picture, a scan or an attached file stands in it, but not in the file that is named beside it. And a wished-for PDF is still to be made.
   const shown = Array.isArray(body.messages[start].content) && body.messages[start].content.some((p) => p.type !== 'text')
   if (first && turn.truth === undefined && (selected || shown)) {
-    const work = mode === 'work' && ask.length < 2000, kinds = work && tools.size ? require('./wanted-kind.cjs').wanted(ask) : [], intel = require('./harness-intel.cjs'), rows = work && tools.has('run_python') && (partial && intel.needsAll(ask) ? PART : tables?.length && intel.reckons(ask) ? table(tables, folder) : '')
+    const work = mode === 'work' && ask.length < 2000, kinds = mode === 'work' && tools.size ? require('./wanted-kind.cjs').wanted(ask) : [], intel = require('./harness-intel.cjs'), rows = work && tools.has('run_python') && (partial && intel.needsAll(ask) ? PART : tables?.length && intel.reckons(ask) ? table(tables, folder) : '')
     turn.truth = (work && unopened(ask, body.messages.slice(0, start), folder, tools, turn, attached)) || (kinds.length || rows ? { act: true, tool: kinds.length ? undefined : 'run_python', script: !!rows, note: [kinds.length && require('./wanted-kind.cjs').note(kinds, ask), rows].filter(Boolean).join('\n') } : null)
   }
   if (first && turn.truth === undefined) {

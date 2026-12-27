@@ -9,6 +9,61 @@ process.env.DSH_HOME = path.join(home, 'home')
 const docs = require('../app/document-search.cjs')
 let n = 0
 const pass = (name) => { n++; console.log('PASS ' + name) }
+// 178: the words before the file say whether it is wanted. "Without macros", "explaining why" and "what is driving costs" behind it are only about its content.
+{
+  const { wanted } = require('../app/wanted-kind.cjs'), kinds = (s) => wanted(s).map((k) => k.ext[0]).sort().join(' ')
+  for (const [ask, want] of [
+    ['Build a clean Excel workbook without macros explaining why North went over budget.', '.xlsx'],
+    ['Create a Word report detailing what is driving margin loss.', '.docx'],
+    ['You are a film producer. Your task is writing a basic script (not a shooting script) for a 2 minute video. Deliver it as a Word document.', '.docx'],
+    ['Prepare a PowerPoint presentation that explains why churn rose in Q3.', '.pptx'],
+    ['Create an Excel file with no macros and no hidden sheets.', '.xlsx'],
+    ['Deliverable: one workbook (.xlsx) with a tab per region.', '.xlsx'],
+    ['You are an accountant. Review the ledger and find the errors.\nDeliverables:\n- A reconciliation workbook (.xlsx)\n- A memo to the CFO (.docx)', '.xlsx .docx'],
+    ['Please submit your work as a PowerPoint deck. Do not exceed 10 slides.', '.pptx'],
+    ['Write a Word document that tells new staff how to file expenses.', '.docx'],
+    ['Create a PDF guide on how to change a tire.', '.pdf'],
+    ['Make a spreadsheet of our costs, but do not include salaries.', '.xlsx'],
+    ['The final output should be a single Word document (.docx) of two pages, without a cover page.', '.docx'],
+    ['Draft a 1-page Word memo explaining what the new policy is and why it matters.', '.docx'],
+    ['Create a slide deck, no more than 5 slides, that explains what our product is.', '.pptx'],
+    ['Output format: Excel (.xlsx).', '.xlsx'],
+    ['I need an Excel tracker that never shows negative stock.', '.xlsx'],
+    ['You are a nurse manager at a mid-size hospital. Attached is the shift data. Assemble a two-page Word brief for the board that says what the data shows and why overtime doubled.', '.docx'],
+    ['Your output will be an Excel workbook with three tabs: Summary, Data, Notes. Do not hardcode totals.', '.xlsx'],
+    ['Using the attached price list, produce a PDF quote. Never go below the floor price.', '.pdf'],
+    ['Please provide the results in an Excel file and explain the logic in a second tab.', '.xlsx'],
+    ['What you need to hand in:\n1. Slide deck (.pptx), 8 slides\n2. Speaker notes (.docx)', '.pptx .docx'],
+    ['Final deliverable - a PowerPoint presentation for the leadership team.', '.pptx'],
+    ['Create a Word document listing every supplier without a signed contract.', '.docx'],
+    ['We need a spreadsheet that shows which customers have not paid.', '.xlsx'],
+    ['Build an Excel model that answers the question: should I rent or buy?', '.xlsx'],
+    ['Write a podcast script of three minutes about bees and save it as a Word document.', '.docx'],
+    ['Turn these notes into a presentation, but don\'t add pictures.', '.pptx'],
+    ['Explain the changes in the budget, and then create a one page PDF that I can print.', '.pdf'],
+    ['Make me a PDF checklist of what to do when the alarm goes off.', '.pdf'],
+    ['I want an Excel sheet with formulas, not fixed values.', '.xlsx'],
+    ['Create a CSV file of all open tickets, without the closed ones.', '.csv'],
+    ['Prepare a presentation about why sleep matters.', '.pptx'],
+    ['Compile the findings into a Word report; no need for a cover page.', '.docx'],
+    ['Deliver a single .xlsx workbook. Explain any assumptions in a Notes tab.', '.xlsx'],
+    ['Create a web page that explains how to sort waste.', '.html'],
+    ['Produce a commercial lease summary as a Word file, never longer than two pages.', '.docx'],
+    ['x '.repeat(3000) + '\nDeliverables:\n- One workbook (.xlsx)\n' + 'y '.repeat(3000), '.xlsx'],
+  ]) assert.equal(kinds(ask), want.split(' ').sort().join(' '), ask.slice(0, 200))
+  for (const ask of [
+    'How do I make a spreadsheet without Excel?', 'Explain how to create a Word document.', 'Do not create a spreadsheet, just tell me the numbers.', "Don't make a Word file.", 'What is a pivot table in an Excel workbook?',
+    'Should I use a spreadsheet or a Word document?', 'Tell me why my Excel file is slow.', 'Write a script that creates an Excel file.', 'Give me the answer here instead of a Word document.', 'Write a Python function that reads a workbook.',
+    'No need for a spreadsheet.', 'Answer without making a file.', 'Can you explain what is in the attached report.docx?', 'Write an Excel formula that sums column B.', 'Never make a PDF.', 'Write a macro for my Excel workbook.', 'Why is the Word document broken?',
+    'Read the workbook (.xlsx) and tell me the total.', 'Convert the deliverable to plain text in the chat, not to a Word document.', 'What would a good PowerPoint look like?',
+    'How can I turn a Word document into a PDF without Adobe?', 'What would you put in a presentation about bees?', "I don't want a spreadsheet, a short table here is enough.", 'Is it possible to create a PDF from a web page?', 'Write a PowerShell script that exports the user list to a CSV file.',
+    'My boss will send a Word document tomorrow, what should I check first?', 'Tell me how to build a pivot table in an Excel workbook.', 'Please review the attached presentation and tell me what is unclear.', 'The client provided a PDF report. Summarize it in three lines.', 'Give me three ideas for a presentation on sleep.',
+    'Write a regex that finds dates in a CSV file.', 'They gave us an Excel file with 300 rows. How many are overdue?', 'Just answer in the chat, do not create a Word document or a PDF.', 'Why does my spreadsheet show #REF!?', 'Write a function to parse a CSV file.',
+    'Instead of a presentation, write me a short speech right here.', 'Describe how to export a chart to a PowerPoint slide.', 'Which is better for a budget, an Excel sheet or a notebook?', 'Output: only the number, nothing else.', 'I can provide an Excel file if you need one. What do you need from me?',
+    'Our teacher said we must submit a Word document. What font should I use?', 'Do you need an Excel file or is a list enough?', 'I made a presentation. Rate the title "Growth".',
+  ]) assert.equal(kinds(ask), '', ask)
+  pass('A file that is asked for is recognised whatever its content is about, and a question about files is none')
+}
 const MAKE = String.raw`
 import base64, io, mailbox, os, sqlite3, sys, zipfile
 from email.message import EmailMessage
