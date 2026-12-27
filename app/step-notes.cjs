@@ -474,7 +474,7 @@ function annotate(messages, turn, folder) {
         // Most people never name the file they want. What this job made is checked at the end all the same.
         try { if (!SOURCE.test(file) && require('node:fs').statSync(file).birthtimeMs >= (turn.at || Infinity) - 1000) (given.fresh = true), (given.folder = folder), (given.sources = [...new Set([...(turn.tables || []), ...[...whole().matchAll(/[\w][\w.-]*\.(?:csv|tsv)\b/gi)].map((x) => path.resolve(folder, x[0]))])]), (turn.made ??= new Map()).set(file, given) } catch {}
         const found = wrong.defects(file, given)
-        if (f.name === 'run_python' && /\.xlsx$/i.test(file)) { const now = require('./sheet-results.cjs').worked(file); if (now) note += `\nThe formulas in ${base(file)} give: ${now}. If one is not what it should be, put the cells right. Only these results are true for your answer.` }
+        if (f.name === 'run_python' && /\.xlsx$/i.test(file)) { const seen = require('./sheet-results.cjs'), now = seen.worked(file), rows = !now && given.fresh ? seen.unsaid(file, said) : ''; if (now) note += `\nThe formulas in ${base(file)} give: ${now}. If one is not what it should be, put the cells right. Only these results are true for your answer.`; else if (rows) note += `\n${base(file)} holds now:\n${rows}\nIf a row is missing or in the wrong place, put it right. For your answer take the numbers from here.` }
         const other = cover.miskeyed(file, folder, partOf(file))
         if (other) found.push(other)
         if (goals.some((g) => base(g) === base(file))) gaps.remember(turn, file, found, given)

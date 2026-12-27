@@ -165,9 +165,14 @@ function worked(file) {
     return list.slice(-10).join(', ')
   } catch { return '' }
 }
+// The rows of a finished workbook, when the script that wrote them has not printed what it calculated.
+function unsaid(file, said) {
+  const now = table(file, 1200), plain = (s) => s.replace(/(\d),(?=\d{3}(?!\d))/g, '$1'), told = plain(String(said)), all = [...new Set(plain(now.replace(/^row \d+:/gm, '')).match(/\d+(?:\.\d+)?/g) || [])].filter((n) => n.replace('.', '').length > 2)
+  return all.length > 2 && all.filter((n) => told.includes(n)).length < all.length * 0.6 ? now : ''
+}
 // Whether formulas stand there without their results.
 const lacks = (file) => !!open(file, Infinity)
-module.exports = { fill, lacks, settle, table, worked }
+module.exports = { fill, lacks, settle, table, worked, unsaid }
 
 if (require.main === module) {
   const kit = path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js')

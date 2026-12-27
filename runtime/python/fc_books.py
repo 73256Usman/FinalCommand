@@ -6,7 +6,7 @@ import re
 REF = re.compile(r"(?<![\w.!$'\"\]#])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([A-Z]{1,3})(\$?)(\d+)(?::(\$?)([A-Z]{1,3})(\$?)(\d+))?(?![\w(.!])")
 ROWS = re.compile(r"(?<![\w.!$'\"\]:])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)(\d+):(\$?)(\d+)(?![\w(.!:])")
 COLS = re.compile(r"(?<![\w.!$'\"\]:#])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([A-Z]{1,3}):(\$?)([A-Z]{1,3})(?![\w(.!:])")
-_moved, _open, _saved = [], [], []
+_moved, _open, _saved, _lifted = [], [], [], {}
 
 
 def number(letters):
@@ -279,6 +279,18 @@ class Cells(tuple):
             setattr(c, name, value)
 
 
+def _free(ws, own):
+    """The last row that holds something, where "own" is the last one that append() wrote."""
+    last, low = own, ws._current_row
+    for (r, _), c in ws._cells.items():
+        if r > last and c.value is not None:
+            last = r
+    # One coloured line right below the last row is a line between two parts, and it stays free.
+    if low == last + 1 and last and sum(1 for (r, _), c in ws._cells.items() if r == low and c.has_style and c.fill.fill_type) > 1:
+        return low
+    return last
+
+
 def ready(moving=True):
     from openpyxl.chart._chart import ChartBase
     from openpyxl.chart.bar_chart import BarChart
@@ -327,6 +339,32 @@ def ready(moving=True):
         return save
 
     wrap(Workbook, "save", saving)
+
+    # append() writes below the lowest cell that was ever touched, also when that one only got a border. Rows that were
+    # made pretty first pushed the numbers down, and the next lines of the script then wrote over them.
+    def adding_rows(real):
+        def append(self, iterable):
+            try:
+                was, own = self._current_row, getattr(self, "_fc_row", 0)
+                if was > own and len(self._cells) < 200000:
+                    free = _free(self, own)
+                    if free < was:
+                        self._current_row = free
+                        _lifted[self.title] = _lifted.get(self.title, (free + 1, was + 1))
+                # What lands inside of a merged title is gone in the saved file.
+                if self.merged_cells.ranges and isinstance(iterable, (list, tuple)):
+                    put = [c for c, v in enumerate(iterable, 1) if v not in (None, "")]
+                    for m in sorted(self.merged_cells.ranges, key=lambda m: m.min_row):
+                        if m.min_row <= self._current_row + 1 <= m.max_row and any(m.min_col <= c <= m.max_col for c in put):
+                            self._current_row = m.max_row
+            except Exception:
+                pass
+            out = real(self, iterable)
+            self._fc_row = self._current_row
+            return out
+        return append
+
+    wrap(Worksheet, "append", adding_rows)
     wrap(StyleDescriptor, "__set__", lambda real: lambda self, instance, value: real(self, instance, styled(self.collection, value)))
     wrap(RGB, "__set__", lambda real: lambda self, instance, value: real(self, instance, color(value)))
 
@@ -407,7 +445,9 @@ def report():
     for own, cell, text in _moved:
         if cell.value == text and any(cell.parent.parent is b for b in _saved):
             last[(own, cell.coordinate)] = text
+    up = [f"{name}: row {a} on, not row {b}" for name, (a, b) in list(_lifted.items())[:4]]
+    said = ["append() went on right below the last filled row, and not below cells that only have a format (" + "; ".join(up) + ")."] if up and _saved else []
     if not last:
-        return []
+        return said
     shown = [f"{own}!{at} is {text}" for (own, at), text in list(last.items())[:8]]
-    return ["The formulas moved along with the rows and columns, as in Excel, so do not change them again: " + ", ".join(shown) + (f" and {len(last) - 8} more" if len(last) > 8 else "") + "."]
+    return said + ["The formulas moved along with the rows and columns, as in Excel, so do not change them again: " + ", ".join(shown) + (f" and {len(last) - 8} more" if len(last) > 8 else "") + "."]
