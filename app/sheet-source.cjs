@@ -36,4 +36,34 @@ function rowless(sheets, sources, asked) {
   }
   return ''
 }
-module.exports = { rowless }
+// Three houses in the file and two in the sheet: the first row was lost on the way. Only where the new sheet lists most of the names of the file,
+// and where the request does not pick some of them.
+const PICKS = /\b(?:only|just|top|best|worst|highest|lowest|largest|smallest|first|last|filter\w*|where|exclud\w*|except|without|remov\w*|delet\w*|drop|skip|duplicates?|dedup\w*|unique|merge\w*|clean(?:ed|ing)?(?= (?:up|this|these|that|the|my|our|it)\b)|overdue|unpaid|open|over|under|above|below|more than|less than|at least|at most|between|before|after|since|select\w*|shortlist|pick|winners?|qualif\w*|eligible|active|inactive|missing|late|due)\b/i
+function lost(sheets, sources, asked) {
+  if (PICKS.test(asked || '')) return ''
+  const { split } = require('./defects.cjs'), flat = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  for (const file of sources || []) {
+    let text
+    try { if (!/\.(?:csv|tsv)$/i.test(file) || fs.statSync(file).size > 2e5) continue; text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '') } catch { continue }
+    const first = text.split('\n')[0], mark = [',', ';', '\t'].map((m) => [m, first.split(m).length]).sort((a, b) => b[1] - a[1])[0]
+    const [head, ...list] = split(text, mark[0]).filter((r) => r.some((c) => String(c).trim())), names = list.map((r) => String(r[0]).trim()), keys = names.map(flat)
+    if (mark[1] < 2 || list.length < 3 || list.length > 200 || keys.some((k, i) => !/\p{L}{2}/u.test(k) || /^(?:sub ?)?total\b|^sum\b|^average\b/.test(k) || keys.indexOf(k) !== i) || list.some((r) => r.length !== head.length)) continue
+    const cells = new Set(sheets.flatMap(({ rows }) => [...rows.values()].flatMap((r) => [...r.values()].map((o) => flat(o.v))))), all = [...cells].join(' | '), gone = names.filter((_, i) => !cells.has(keys[i]) && !all.includes(keys[i]))
+    if (!gone.length || gone.length > Math.max(1, list.length * 0.4) || names.length - gone.length < 2) continue
+    return `leaves out ${gone.slice(0, 5).join(', ')}${gone.length > 5 ? ` and ${gone.length - 5} more` : ''}, although ${path.basename(file)} has ${list.length} rows and the sheet holds the others. Read the file again with table(path) from read_any and give each of its rows a line`
+  }
+  return ''
+}
+// Headings and values side by side in one row, or a word with each letter in a cell of its own: a script took a text for a list.
+function flattened(sheets) {
+  for (const { name, rows } of sheets) {
+    const where = sheets.length > 1 ? ` on the sheet "${name}"` : '', all = [...rows.values()]
+    const letters = all.find((r) => { const v = [...r.values()].map((o) => o.v); return v.some((_, i) => i + 4 < v.length && v.slice(i, i + 5).every((x) => /^[\p{L}_]$/u.test(x)) && new Set(v.slice(i, i + 5)).size > 2 && v.slice(i, i + 5).filter((x) => /\p{Ll}/u.test(x)).length > 2 && v.slice(i, i + 5).some((x) => !/[a-f]/i.test(x))) })
+    const again = '. Write the table once more with a list for each row: ws.append(headings), then ws.append(row) for every row, with rows from table(path) of read_any'
+    if (letters && all.filter((r) => { const v = [...r.values()]; return v.length > 4 && v.filter((o) => /^[\p{L}_]$/u.test(o.v)).length > v.length * 0.6 }).length > 1) return `has words with every letter in a cell of its own${where} (${[...letters.values()].slice(0, 6).map((o) => o.v).join(' | ')})${again}`
+    const one = all.length === 1 && [...all[0].values()].filter((o) => o.v)
+    if (one && one.length > 6 && one.filter((o) => /\p{L}{3}/u.test(o.v)).length > 3 && one.filter((o) => /^-?\d+(?:\.\d+)?$/.test(o.v)).length > 2) return `holds a single row${where}, with the headings and the values side by side${again}`
+  }
+  return ''
+}
+module.exports = { rowless, lost, flattened }

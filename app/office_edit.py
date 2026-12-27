@@ -1328,9 +1328,41 @@ def taken_apart(text):
     return rows, cells
 
 
+SPOTS = re.compile(r"^(?:cells? )?(?:'?([^'!|\n]+)'?!)?([A-Z]{1,3}[1-9]\d*)(?::([A-Z]{1,3}[1-9]\d*))?$")
+
+
+def spots(book, old, new):
+    """"Budget!A2:A6" as the old text and nothing as the new one: these cells are to be emptied. One cell alone may also get a value."""
+    new, sheet, out = new.strip(), None, []
+    for x in re.split(r"\s*[,;\n]\s*|\s+and\s+", old.strip()):
+        m = SPOTS.match(x)
+        if not m:
+            return None
+        sheet = m[1] or sheet or (next(iter(book.sheets)) if len(book.sheets) == 1 else None)
+        name = next((s for s in book.sheets if sheet and s.lower() == sheet.lower()), None)
+        if not name:
+            return None
+        (r, c), (r2, c2) = book.spot(m[2]), book.spot(m[3] or m[2])
+        if r2 < r or c2 < c or (r2 - r + 1) * (c2 - c + 1) > 200:
+            return None
+        out += [(name, f"{letter(k)}{n}") for n in range(r, r2 + 1) for k in range(c, c2 + 1)]
+    # "Budget!A2: 5" repeats the place before the value.
+    if m := re.match(r"^(?:'?[^'!|\n]+'?!)?([A-Z]{1,3}[1-9]\d*):\s*(.*)$", new):
+        if [m[1]] != [a for _, a in out]:
+            return None
+        new = m[2]
+    if re.fullmatch(r"[\s,;|]*|\(?(?:empty|blank|none|null)\)?|\"\"|''", new, re.I):
+        new = ""
+    elif len(out) != 1 or "\n" in new or " | " in new:
+        return None
+    return [(s, a, new) for s, a in out if new or book.first.get((s, *book.spot(a))) or book.value(s, *book.spot(a))]
+
+
 def loose(book, text, old, new, every):
     """The new text and the cells to set, when the old text does not stand there word for word. None when the place is not clear."""
     # "Salary||5400": the same rows without the spaces around their lines.
+    if (only := spots(book, old, new)) is not None:
+        return text, only
     if all(" | " not in x for x in (old, new)) and re.search(r"\S\|\S|\|\|", old):
         old, new = (re.sub(r"[ \t]*\|[ \t]*", " | ", x) for x in (old, new))
     (rows, cells), (now, sets) = taken_apart(old), taken_apart(new)
@@ -1447,7 +1479,7 @@ def edit_book(book, was, now, sets=()):
         book.sound(value)
         was_there = f"={f.text}" if f is not None else book.value(name, *book.spot(a)) or "(empty)"
         book.put(c, value, None if f is not None else book.kind(c, date))
-        book.said.append(f"{a} {was_there} is now {value}")
+        book.said.append(f"{a} {was_there} is now {value or 'empty'}")
     for sheet, col, name, r in book.fresh:
         lines, none = {}, []
         for (n, k), c in book.cells(sheet).items():

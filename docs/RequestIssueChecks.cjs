@@ -850,6 +850,67 @@ async function lastSlips() {
 }
 // Issue 165: amounts as currency. The edit wrote "$5,400.00" over 5400 and heard that nothing would change, a script that set the look again and
 // again heard the same, and "YYYY-MM-DD" was missing as a text. Issue 153: a net that looks for "Expense" among names, and a script that stops at its headings.
+// 153: a script lost the first row of a .csv, and typed incomes that the rent and the costs beside them contradict stayed unseen.
+// 165: "Budget!A2:A6" as the text to replace was not understood, so days that nobody named stayed in the file.
+async function rowsKept() {
+  const dir = path.join(temp, 'rows-kept'), at = (f) => path.join(dir, f), { defects, grids } = app('defects.cjs'), { apply } = app('office-edit.cjs')
+  fs.mkdirSync(dir)
+  const py = (code, ...more) => spawnSync(python, ['-B', '-c', code, ...more], { encoding: 'utf8', windowsHide: true, cwd: dir, env: { ...process.env, PYTHONPATH: path.dirname(python), PYTHONIOENCODING: 'utf-8' } })
+  const book = (f, all) => { py('import openpyxl,sys,json,datetime\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]).items():\n s=w.create_sheet(n)\n for r in rows: s.append([datetime.date.fromisoformat(x[4:]) if isinstance(x,str) and x[:4]=="day:" else x for x in r])\nw.save(sys.argv[1])', at(f), JSON.stringify(all)); return at(f) }
+  const flats = 'Flat,Price,Monthly Rent,Monthly Costs\nOak,300000,2000,500\nAsh,200000,1500,400\nFir,250000,1800,600\n', ask = 'compare these three flats on cap rate and annual net income and build me a clean Excel sheet'
+  fs.writeFileSync(at('flats.csv'), flats)
+  let r = py('from read_any import find\nprint(find("flats.csv","Flat,Price,Monthly Rent"));print(find("flats.csv","Ash"))').stdout.trim().split(/\r?\n/)
+  check(/\('text', 'Oak,300000,2000,500'\), \('text', 'Ash,/.test(r[0]), '153: a search for the headings gives every row by itself', r)
+  check(r[1] === "[('text', 'Ash,200000,1500,400')]", '153: a search for a name gives its row alone', r)
+  fs.writeFileSync(at('note.txt'), 'The lease ends\nin May 2027. The rent stays the same.\n')
+  r = py('from read_any import find\nprint(find("note.txt","lease ends"))').stdout
+  check(/The lease ends in May 2027\./.test(r), '153: the lines of a sentence still stand together', r)
+
+  const head = ['Flat', 'Price', 'Monthly Rent', 'Monthly Costs', 'Annual Net Income', 'Cap Rate %'], look = (f, rows, asked = ask, more = {}) => defects(book(f, { Flats: [head, ...rows] }), { asked, fresh: true, sources: [at('flats.csv')], ...more }).join('\n')
+  const good = [['Oak', 300000, 2000, 500, 18000, 6], ['Ash', 200000, 1500, 400, 13200, 6.6], ['Fir', 250000, 1800, 600, 14400, 5.76]], bad = good.map((x) => [...x])
+  bad[0][4] = 20500; bad[1][4] = 15000
+  r = look('bad.xlsx', bad)
+  check(/wrong number under "Annual Net Income": E2 is 20500, .* is 18000; E3 is 15000, .* is 13200\. Write =\(C2-D2\)\*12 into E2/.test(r), '153: an income that the rent and the costs contradict', r)
+  check(!/wrong number|leaves out|single row/.test(look('good.xlsx', good)), '153: the right ones are left alone', look('good.xlsx', good))
+  check(!/wrong number/.test(look('text.xlsx', good.map((x) => [...x.slice(0, 4), '$' + x[4].toLocaleString('en-US'), x[5] + '%']))), '153: also as text with a sign')
+  check(/wrong number under "Cap Rate %": F3 is 7\.5%/.test(look('rate.xlsx', good.map((x, i) => [...x.slice(0, 5), i === 1 ? '7.5%' : x[5] + '%']))), '153: a wrong rate')
+  check(!/wrong number/.test(look('fraction.xlsx', good.map((x) => [...x.slice(0, 5), x[5] / 100]))), '153: 0.06 is six percent')
+  check(!/wrong number/.test(look('avg.xlsx', [...good, ['Average', 250000, 1766.67, 500, 15200, 6.12]])), '153: an average of rates is no rate of averages')
+  check(!/wrong number/.test(look('vacant.xlsx', bad, ask + ', with 5% vacancy')), '153: more costs in the request, another income')
+  const taxed = book('tax.xlsx', { Flats: [[...head.slice(0, 4), 'Property Tax', ...head.slice(4)], ...good.map((x) => [...x.slice(0, 4), 1000, x[4] - 1000, 5])] })
+  check(!/wrong number/.test(defects(taxed, { asked: ask, fresh: true }).join()), '153: a tax beside it explains another income')
+
+  check(/leaves out Oak, although flats\.csv has 3 rows/.test(look('lost.xlsx', good.slice(1))), '153: a lost row is named', look('lost.xlsx', good.slice(1)))
+  check(!/leaves out/.test(look('two.xlsx', good.slice(1), 'make an Excel sheet with the top two flats')), '153: a request for some of them gets some')
+  check(!/leaves out/.test(look('code.xlsx', good.map((x, i) => [i ? x[0] : 'Oak (300k)', ...x.slice(1)]))), '153: a longer name is still the name')
+  r = defects(book('one.xlsx', { Flats: [['Flat', 'Price', 'Monthly Rent', 'Monthly Costs Oak', 200000, 1500, '400 Fir', 250000, 1800, 600]] }), { asked: ask, fresh: true }).join()
+  check(/holds a single row, with the headings and the values side by side/.test(r), '153: headings and values in one row', r)
+  r = defects(book('letters.xlsx', { Flats: [[...'Price'], [...'Monthly'], ['Oak', 300000, 2000]] }), { asked: ask, fresh: true }).join()
+  check(/every letter in a cell of its own \(P \| r \| i/.test(r), '153: a word spread over cells', r)
+  r = defects(book('grades.xlsx', { Marks: [['Pupil', 'Art', 'Maths', 'French', 'Music', 'Sport'], ['Ann', 'A', 'B', 'C', 'A', 'D'], ['Ben', 'B', 'A', 'A', 'C', 'B']] }), { asked: 'make an excel sheet of the marks', fresh: true }).join()
+  check(!/every letter/.test(r), '153: marks from A to D are no spread word', r)
+
+  const was = { Budget: [['Date', 'Category', 'Type', 'Amount'], ['day:2026-07-25', 'Pay', 'Income', 5400], ['day:2026-07-25', 'Rent', 'Expense', 1950], ['day:2026-07-25', 'Food', 'Expense', 420], ['day:2026-07-25', 'Bus', 'Expense', 60]], Summary: [['Metric', 'Value'], ['Total', '=SUM(Budget!D2:D5)']] }
+  const days = () => [2, 3, 4, 5].map((n) => (grids(at('days.xlsx'))[0].rows.get(n).get(1)?.v ? 1 : 0)).join(''), swap = async (old, now = '') => { try { return (await apply(at('days.xlsx'), { old, new: now })).note } catch (e) { return 'NO ' + e.message } }
+  book('days.xlsx', was)
+  r = await swap('Budget!A2:A4')
+  check(days() === '0001' && /A2 .* is now empty/.test(r), '165: cells are emptied by their place', r)
+  check(/Nothing stands under "Date" on the sheet "Budget" in row 2 to 4\. An empty cell is not shown/.test(r), '165: and the answer says what stands empty', r)
+  book('days.xlsx', was)
+  await swap("'Budget'!A2, A3 and A4", '(empty)')
+  check(days() === '0001', '165: as a list too', days())
+  r = await swap('A2')
+  check(/^NO /.test(r) && days() === '0001', '165: without the sheet nobody knows which cell is meant', r)
+  r = await swap('Summary!B2')
+  check(/^NO .*is a formula/.test(r), '165: a formula is not emptied', r)
+  await swap('Budget!D5', '65')
+  check(grids(at('days.xlsx'))[0].rows.get(5).get(4).v === '65', '165: one cell gets a value by its place')
+  r = await swap('Budget!D4:D5', '65')
+  check(/^NO /.test(r), '165: one value is not for several cells', r)
+  const { moved } = app('given.cjs'), sheet = (rows) => [{ name: 'Budget', rows: new Map(rows.map((x, i) => [i + 1, new Map(x.map((v, c) => [c + 1, { v: String(v), f: false }]).filter((y) => y[1].v))])) }]
+  r = moved(sheet([['Category', 'Amount'], ['Pay', 5400], ['Rent', 1950]]), sheet([['Date', 'Category', 'Amount'], ['2026-07-25', 'Pay', 5400], ['2026-07-25', 'Rent', 1950], ['2026-07-25', 'Bus', 60]]), 'Add a row on 2026-07-25 for Bus ($60)')
+  check(/call edit with old_string "Budget!A2:A3" and new_string ""/.test(r), '165: the days nobody named come with the call that empties them', r)
+}
 async function sameLook() {
   const dir = path.join(temp, 'same-look'), at = (f) => path.join(dir, f), { defects, grids } = app('defects.cjs'), { apply } = app('office-edit.cjs')
   fs.mkdirSync(dir)
@@ -1150,7 +1211,7 @@ async function units() {
 
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

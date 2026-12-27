@@ -14,6 +14,22 @@ const python = (job, signal) => new Promise((resolve, reject) => {
   child.stdin.on('error', () => {})
   child.stdin.end(JSON.stringify(job))
 })
+// A row is shown without its empty cells, so "Salary | 5400" looks as if Salary stood under "Date". A model that wrote the rows anew moved them all.
+function bare(file) {
+  try {
+    if (!/\.xls[xm]$/i.test(file) || fs.statSync(file).size > 3e6) return ''
+    const out = []
+    for (const { name, rows } of require('./defects.cjs').grids(file)) {
+      const top = [...rows].find(([, r]) => [...r.values()].filter((o) => /\p{L}/u.test(o.v) && !o.f).length >= 3)?.[0]
+      if (!top || rows.size > 60) continue
+      for (const [c, h] of [...rows.get(top)].slice(0, -1)) {
+        const at = [...rows].filter(([n, r]) => n > top && !(r.get(c)?.v || r.get(c)?.f) && [...r].filter(([k, o]) => k > c && (o.v || o.f)).length >= 2).map(([n]) => n)
+        if (at.length) out.push(`under "${h.v}"${name ? ` on the sheet "${name}"` : ''} in row ${at.length > 2 && at.at(-1) - at[0] === at.length - 1 ? `${at[0]} to ${at.at(-1)}` : at.slice(0, 12).join(', ')}`)
+      }
+    }
+    return out.length ? `\nNothing stands ${out.slice(0, 3).join(', and nothing ')}. An empty cell is not shown above, so the values of these rows stand under the headings behind it.` : ''
+  } catch { return '' }
+}
 // job: { old, new, all } or { content }. Gives the text before and after, and what was done.
 async function apply(file, job, signal) {
   const home = process.env.DSH_HOME || path.join(root, 'data', 'harness'), docs = require('./document-search.cjs')
@@ -26,7 +42,7 @@ async function apply(file, job, signal) {
   }
   const after = docs.whole((await docs.parts(file, signal)).list)
   const kept = done.kept?.length ? `\nKept as formulas, because their numbers come from other cells: ${few(done.kept, 6)}. To replace one, give a new formula that begins with =.` : ''
-  return { before: done.before + '\n', after, note: `\nDone in the real file, everything else in it stayed as it was: ${few(done.said, 12)}.${kept}${open}${after.length < 3000 ? `\nIt holds now:\n${after.trim()}` : ''}` }
+  return { before: done.before + '\n', after, note: `\nDone in the real file, everything else in it stayed as it was: ${few(done.said, 12)}.${kept}${open}${after.length < 3000 ? `\nIt holds now:\n${after.trim()}${bare(path.resolve(file))}` : ''}` }
 }
 // How to go on from the copy that was kept before a script spoiled the file.
 const again = (kept, file) => `Put the kept original back with run_python: import shutil; shutil.copyfile(r"${kept}", r"${path.resolve(file)}"). Then make every change of the request with edit on ${path.basename(file)}, line by line as read shows it${/\.xls/i.test(file) ? '. Formulas and totals move along by themselves' : ''}`

@@ -120,6 +120,34 @@ function monthly(sheets) {
   }
   return []
 }
+// "31700" under "Annual Net Income" beside a rent of 3600 and costs of 1150 a month: worked out in the head, and wrong. It counts only where the sheet
+// holds nothing else that such an income could be made of, and where the request names no further costs.
+const MORE = /\b(?:vacanc\w*|tax(?:es)?|insurance|mortgage|loans?|interest|management|manager|reserves?|maintenance|repairs?|depreciation|capex|hoa|fees?|occupancy|down payment|financ\w*|growth|inflation|closing costs?)\b|\d ?%/i
+function contrary(sheets, asked = '') {
+  if (MORE.test(String(asked).slice(0, 6000))) return []
+  const { look, letter } = S(), num = (o) => { const t = String(o?.v ?? '').replace(/[$€£,\s]|%$/g, ''); return /^-?\d+(?:\.\d+)?(?:e[-+]?\d+)?$/i.test(t) ? +t : NaN }
+  for (const { name, rows } of sheets) {
+    const { top, title, label } = look(rows)
+    if (!top || rows.size > 2000) continue
+    const cols = [...rows.get(top).keys()].map((c) => [c, plain(title(c))]).filter(([, h]) => h), body = [...rows].filter(([r, row]) => r > top && !label(r) && ![...row.values()].some((o) => /^\W*(?:the )?(?:average|avg|mean|median|totals?|sum|best|highest|lowest|max|min|portfolio|combined|overall|summary|all)\b/i.test(o.v))), only = (f) => { const all = cols.filter(([, h]) => f(h)); return all.length === 1 ? all[0][0] : 0 }
+    const price = only((h) => PRICE.test(h) && !unit(h) && !NET.test(h) && !RATE.test(h) && !GAIN.test(h) && !COST.test(h)), gain = only((h) => GAIN.test(h) && !COST.test(h) && !NET.test(h) && !PRICE.test(h) && unit(h) === 1), cost = only((h) => COST.test(h) && !GAIN.test(h) && !NET.test(h) && !PRICE.test(h) && unit(h) === 1)
+    const net = only((h) => NET.test(h) && !RATE.test(h) && unit(h) !== 1), rate = only((h) => /\bcap(?:itali[sz]ation)? ?rate\b/i.test(h))
+    if (!gain || !cost || !(net || (rate && price))) continue
+    // Another column with numbers may be part of the income: a tax, or what stands empty. The same amounts for a year are none.
+    const known = (h) => /\b(?:units?|beds?|bedrooms?|baths?|bathrooms?|sq ?ft|sqm|size|area|year built|built|zip|rank|id|no|#)\b/i.test(h) || RATE.test(h) || ((GAIN.test(h) || COST.test(h)) && unit(h) === 12 && !NET.test(h)), rest = cols.filter(([c, h]) => ![price, gain, cost, net, rate].includes(c) && !known(h) && !NET.test(h) && body.some(([, row]) => !isNaN(num(row.get(c)))))
+    if (rest.length) continue
+    for (const c of [net, rate && price ? rate : 0].filter(Boolean)) {
+      const is = (row) => { const m = (num(row.get(gain)) - num(row.get(cost))) * 12; return c === net ? m : m / num(row.get(price)) }, mine = body.filter(([, row]) => row.get(c) && !row.get(c).f && !isNaN(num(row.get(c))) && !isNaN(is(row)) && isFinite(is(row)))
+      // 7.26, 7.3 and 0.0726 are the same rate, and 27,600 is as good as 27,600.4.
+      const ok = (row) => { const v = num(row.get(c)), t = is(row), at = (x) => Math.abs(v - x) <= Math.max(Math.abs(x) * 0.006, 0.5 * 10 ** -(/\.(\d+)/.exec(row.get(c).v)?.[1].length || 0) * (Math.abs(x) < 1 && Number.isInteger(v) ? 0 : 1)); return c === net ? at(t) || at(t / 12) : at(t) || at(t * 100) }
+      const bad = mine.filter(([, row]) => !ok(row))
+      if (!bad.length) continue
+      const [r, row] = bad[0], hundred = c === rate && num(row.get(c)) > 1, income = `(${letter(gain)}${r}-${letter(cost)}${r})*12`, right = c === net ? income : `${net ? letter(net) + r : income}/${letter(price)}${r}${hundred ? '*100' : ''}`
+      return [`has a wrong number under "${title(c)}"${sheets.length > 1 ? ` on the sheet "${name}"` : ''}: ${bad.slice(0, 6).map(([n, x]) => `${letter(c)}${n} is ${x.get(c).v}, and "${plain(title(gain))}" less "${plain(title(cost))}"${c === net ? ' for twelve months' : ' for a year, divided by the price,'} is ${+(is(x) * (hundred ? 100 : 1)).toFixed(c === net ? 2 : 4)}`).join('; ')}. Write =${right} into ${letter(c)}${r} and the same formula into every other row${c === net && rate ? `, let "${plain(title(rate))}" count with it,` : ''} and use the new numbers in the answer`]
+    }
+  }
+  return []
+}
 // "Summary" with one house and its cap rate, and "Details" with all three without it: two of the rates stand nowhere.
 const PICKED = /\b(?:top|best|highest|lowest|winner|recommend\w*|selected|selection|example|sample|chosen|filtered|latest)\b/i
 function partial(sheets, asked = '') {
@@ -137,4 +165,4 @@ function partial(sheets, asked = '') {
   }
   return []
 }
-module.exports = { fault, partial, monthly }
+module.exports = { fault, partial, monthly, contrary }

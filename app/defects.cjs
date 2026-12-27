@@ -189,7 +189,7 @@ function missummed(file, asked) {
   }
   const out = [...found].map(([what, all]) => `has ${all.length > 1 ? all.length + ' cells' : 'a cell'} where the formula ${what}: ${few(all, 3)}`)
   if (typed.length) out.push(`has ${typed.length > 1 ? 'fixed numbers' : 'a fixed number'} where a formula belongs, so nothing follows when an amount changes: ${few(typed.map((o) => `${o.here}${o.where} (${o.v}, "${o.name}"${o.is === undefined ? '' : `, and its rows add up to ${o.is}`})`), 3)}. Write there: ${few(typed.map((o) => `${o.here}${o.where} =${o.right}`), 16)}`)
-  if (book) out.push(...require('./sheet-units.cjs').partial(sheets, asked), ...require('./sheet-units.cjs').monthly(sheets))
+  if (book) out.push(...require('./sheet-units.cjs').partial(sheets, asked), ...(require('./sheet-units.cjs').monthly(sheets).length ? require('./sheet-units.cjs').monthly(sheets) : require('./sheet-units.cjs').contrary(sheets, asked)))
   if (put.length) out[0] += `. The right formula${put.length > 1 ? 's are' : ' is'}: ${few(put, 16)}`
   return out
 }
@@ -594,6 +594,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     // Both are what one ready line does right for a list of payments.
     const ready = (s) => { const one = s && fresh && sources.length ? sources.map((x) => require('./payment-list.cjs').offer(x, asked, folder && !path.relative(folder, x).startsWith('..') ? path.relative(folder, x) : path.basename(x))).find(Boolean) : ''; return one ? `${s}. Or start again: ${one}` : s }
     if (none) out.push(ready(none))
+    if (ext === 'xlsx' && fresh && !none && info.size < 3e6) { const own = require('./sheet-source.cjs'), all = grids(file), s = own.flattened(all) || own.lost(all, sources, asked); if (s) out.push(s) }
     if (ext === 'xlsx' && !none) { const s = unsummed(file, about, { fresh, asked }); if (s) out.push(ready(s)) }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) out.push(...miscounted(file, folder))
     if (fresh && ext === 'xlsx' && info.size < 3e6) for (const { name, rows } of grids(file).slice(0, 8)) {

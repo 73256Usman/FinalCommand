@@ -67,7 +67,9 @@ function glance(name, folder, messages) {
   let value
   if (/\.xls[xm]$/i.test(file)) {
     const at = (n) => (n > 26 ? String.fromCharCode(64 + Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
-    try { value = require('./defects.cjs').grids(file).map((s) => `Sheet "${s.name}"\n` + [...s.rows].map(([r, row]) => [...row].map(([c, x]) => `${at(c)}${r}: ${x.x ? '=' + x.x : x.v}`).join(' | ')).join('\n')).join('\n\n') } catch {}
+    // Excel keeps a day as the number 46228. A correction that copied this number found it nowhere in the file.
+    const days = (rows) => new Set([...rows.values()].slice(0, 6).flatMap((row) => [...row].filter(([, o]) => /^\P{L}*(?:\p{L}+ )?(?:date|day|datum|tag|fecha)\P{L}*$/iu.test(o.v)).map(([c]) => c)))
+    try { value = require('./defects.cjs').grids(file).map((s) => { const day = days(s.rows); return `Sheet "${s.name}"\n` + [...s.rows].map(([r, row]) => [...row].map(([c, x]) => `${at(c)}${r}: ${x.x ? '=' + x.x : day.has(c) && /^[34]\d{4}$/.test(x.v) ? new Date((x.v - 25569) * 864e5).toISOString().slice(0, 10) : x.v}`).join(' | ')).join('\n') }).join('\n\n') } catch {}
   } else value = report(file)
   return value ? (value.length > 9000 ? value.slice(0, 8000) + '\n[...]\n' + value.slice(-900) : value) : ''
 }

@@ -57,8 +57,13 @@ def text(path):
 def find(path, words):
     import fc_meaning
 
-    rows = fc_meaning.sentences(parts(path))
+    # Each line of a .csv is a row. Joined to one text, the first row stood behind the headings and a script lost it.
+    table = os.path.splitext(str(path))[1].lower() in (".csv", ".tsv")
+    rows = [(place, x) for place, body in parts(path) for x in body.splitlines() if x.strip()] if table else fc_meaning.sentences(parts(path))
     exact = [(place, line) for place, line in rows if str(words).lower() in line.lower()]
+    if table and exact and exact[0] == rows[0]:
+        # Whoever looks for the line of headings wants the table below it.
+        return rows
     return exact[:20] or [(place, line) for _, place, line in fc_meaning.nearest([str(words)], rows, 3).get(str(words), [])]
 
 

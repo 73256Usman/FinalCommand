@@ -133,6 +133,11 @@ function against(sheets, ask) {
 }
 // "Add a new Expense row on 2026-07-25 for Car Insurance ($165)" is no order for the rows that are there. A small model gave all of them the new day.
 const ONLY = /\b(?:change|update|correct|fix|replace|set|move|clear|convert|sort|format|rename|rows|every|each|all|clean|remove|delete)\b/i
+// The cells to empty with one call: A2, A3 and A4 are "Budget!A2:A4".
+function emptied(name, cells) {
+  const all = cells.map((a) => /^([A-Z]+)(\d+)$/.exec(a)), in1 = all.every((m) => m[1] === all[0][1]) && all.map((m) => +m[2]).sort((a, b) => a - b), whole = in1 && in1.every((n, i) => !i || n === in1[i - 1] + 1)
+  return `Empty these cells: call edit with old_string "${name}!${whole && cells.length > 1 ? `${all[0][1]}${in1[0]}:${all[0][1]}${in1.at(-1)}` : cells.slice(0, 40).join(', ')}" and new_string ""`
+}
 function moved(was, now, ask) {
   const said = String(ask || '')
   if (!ENTRY.test(said) || ONLY.test(said.replace(/\b(?:keep|make sure)\b[^.\n]*/gi, ' ')) || said.length > 1500) return ''
@@ -158,7 +163,7 @@ function moved(was, now, ask) {
       const k = words(row), r = seen.get(k) === 1 && at.get(k), put = r && ![...row].some(([c, o]) => isDay(before, c, o)) && [...next.get(r)].find(([c, o]) => !o.f && o.v !== '' && (isDay(after, c, o) || (!row.get(c)?.v && born.includes(Math.floor(o.v) - 25569))))
       if (put && [...row.values()].some((o) => /^-?\d/.test(o.v))) stamped.push(letter(put[0]) + r)
     }
-    if (stamped.length) return `gives a day to rows that were there before (${name}!${stamped.slice(0, 8).join(', ')}${stamped.length > 8 ? ` and ${stamped.length - 8} more` : ''}), and nobody named a day for them. Empty these cells, keep the day of the new row, and say in the answer that the days of the older rows are not known`
+    if (stamped.length) return `gives a day to rows that were there before (${name}!${stamped.slice(0, 8).join(', ')}${stamped.length > 8 ? ` and ${stamped.length - 8} more` : ''}), and nobody named a day for them. ${emptied(name, stamped)}, keep the day of the new row, and say in the answer that the days of the older rows are not known`
     // A new column in front moves the others, so there a value counts as kept wherever it stands in its row.
     for (const row of rows.values()) {
       const k = words(row), r = seen.get(k) === 1 && at.get(k), kept = r && next.get(r).size > row.size ? new Set([...next.get(r).values()].map((o) => Number(o.v))) : null, other = r && [...row].filter(([c, o]) => !kept?.has(Number(o.v)) && !o.f && /\d/.test(o.v) && next.get(r).get(c) && !next.get(r).get(c).f && next.get(r).get(c).v !== o.v && !(Number(next.get(r).get(c).v) === Number(o.v)) && !days(o.v).some((d) => d.all.includes(Math.floor(next.get(r).get(c).v) - 25569)))
