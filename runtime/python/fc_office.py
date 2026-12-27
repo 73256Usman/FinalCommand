@@ -680,6 +680,45 @@ def _list(v):
     return [x for x in v or [] if x not in (None, "")] if isinstance(v, (list, tuple)) else [v] if v else []
 
 
+def _table(v):
+    """The rows of a table on a slide, the headings first, in whatever form a call gives it: rows of cells, {"headers", "rows"}, the same inside of a list,
+    one record for each row, or lines with | between the cells."""
+    said = lambda c: "" if c is None else str(c.get("text", c.get("value", ", ".join(str(x) for x in c.values())))) if isinstance(c, dict) else ", ".join(map(said, c)) if isinstance(c, (list, tuple)) else str(c)
+    low = lambda d: {str(k).lower(): x for k, x in d.items()}
+    body = lambda d: next((low(d)[k] for k in ("rows", "data", "body", "values", "cells") if isinstance(low(d).get(k), (list, tuple))), None)
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            v = v.splitlines()
+    if isinstance(v, dict):
+        if body(v) is None and not isinstance(low(v).get("headers"), (list, tuple)):
+            return [[str(k), said(x)] for k, x in v.items() if x not in (None, "")]
+        head, rows = next((low(v)[k] for k in ("headers", "header", "columns", "head") if low(v).get(k)), None), list(body(v) or [])
+        records = rows and all(isinstance(r, dict) and body(r) is None for r in rows)
+        return ([list(map(said, head))] if head and not (records and isinstance(head[0], dict)) else []) + (_table(rows)[1 if head else 0 :] if records else _table(rows))
+    v = [r for r in v if r not in (None, "", [], {})] if isinstance(v, (list, tuple)) else []
+    if v and all(isinstance(r, dict) for r in v):
+        if all(body(r) is not None for r in v):
+            return [row for r in v for row in _table(r)]
+        # One record for each row: the names of its values are the headings.
+        names = list(dict.fromkeys(k for r in v for k in r))
+        return [[str(k) for k in names]] + [[said(r.get(k)) for k in names] for r in v]
+    out = []
+    for r in v:
+        if isinstance(r, str):
+            cells = [c.strip() for c in r.strip().strip("|").split("|")]
+            if len(cells) > 1 and not all(re.fullmatch(r":?-+:?", c) for c in cells):
+                out.append(cells)
+        elif isinstance(r, dict):
+            row = next((low(r)[k] for k in ("cells", "values") if isinstance(low(r).get(k), (list, tuple))), None)
+            out += [[said(c) for c in row]] if row is not None else _table(r) if body(r) is not None else [[said(c) for c in r.values()]]
+        elif isinstance(r, (list, tuple)):
+            # A whole table that lies one list deeper.
+            out += _table(r) if r and all(isinstance(c, (list, tuple)) for c in r) else [[said(c) for c in r]]
+    return [r for r in out if any(r)]
+
+
 # The looks of a deck: a color for its bar, titles and tables on white, and "dark" on a dark page with light text. The first
 # six are calm. Whoever only wants other colors gets the next one of those.
 # app/deck-wish.cjs reads from the request which one is wanted, or that it should be another one than before.
@@ -822,11 +861,7 @@ def slides(req, base):
 
     made, full = 0, []
     for i, (spec, files) in enumerate(zip(specs, pictures)):
-        points, sub, table = _list(spec.get("bullets") or spec.get("points") or spec.get("content") or spec.get("text") or spec.get("body")), str(spec.get("subtitle") or ""), spec.get("table")
-        if isinstance(table, dict):
-            table = [table.get("headers") or []] + list(table.get("rows") or [])
-        table = [list(r.values()) if isinstance(r, dict) else list(r) for r in table or [] if isinstance(r, (list, tuple, dict))]
-        table = [r for r in table if r]
+        points, sub, table = _list(spec.get("bullets") or spec.get("points") or spec.get("content") or spec.get("text") or spec.get("body")), str(spec.get("subtitle") or ""), _table(spec.get("table") or spec.get("tables"))
         words = sum(len(re.findall(r"[^\W_][\w'’-]*", str(p))) for p in [sub, *(p.get("text") or next(iter(p.values()), "") if isinstance(p, dict) else p for p in points)])
         if len(points) > 8 or words > 80:
             full.append(f"slide {i + 1} has {len(points)} bullet{'' if len(points) == 1 else 's'} and {words} words")
