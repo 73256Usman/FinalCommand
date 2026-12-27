@@ -120,7 +120,7 @@ async function beside() {
   const review = 'review these gallery specs, flag any ADA ramp code issue, and put together a clean 1-page architectural review PDF for the project lead', two = await whole(review, [specs]), end = (r, ask, said) => whole(ask, [specs], { session: r.session, step: 2, steps: ran('ok'), said })
   check(two.sent.tool_choice === 'required' && /The person wants a PDF file/.test(JSON.stringify(two.sent.messages)), '151: a wished-for PDF is asked for at once', two.truth)
   const told = await end(two, review, 'from fpdf import FPDF')
-  check(told.asked.some((s) => /asks for a PDF file, but no such file was made/.test(s) && /<attached>[^]*Sculpture Hall/.test(s)) && /The PDF file was not made/.test(told.text), '151: and missed at the end', [told.text, told.asked])
+  check(told.asked.some((s) => /not true yet: a PDF file does not exist/.test(s)) && /The PDF file was not made/.test(told.text), '151: and missed at the end', [told.text, told.asked])
   const rent = 'compare these three rental properties on cap rate and annual net income and build me a clean Excel comparison sheet', sheet = await whole(rent, [specs]), best = await end(sheet, rent, 'North is best.')
   check(sheet.sent.tool_choice === 'required' && /The Excel file was not made/.test(best.text), '151: a workbook too', best.text)
   const plain = await whole('calculate the average slope', [specs]), fine = await end(plain, 'calculate the average slope', 'It is 1:11.')
@@ -400,9 +400,55 @@ async function ownStep() {
   for (const f of made) fs.rmSync(path.join(dir, f))
 }
 
+// 153 and 171: the answer tells of a file, or shows the code for it, and nothing was made.
+async function unmade() {
+  // A folder of its own: the files of the other checks would count as made just now.
+  const dir = path.join(temp, 'resume'), notice = (messages, said) => final.notice(messages, dir, said, turn())
+  fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'cv_notes.txt'), 'Name: Jordan Ellis\nSkills: SQL\n')
+  const ask = 'Turn cv_notes.txt into a clean Word resume and also export a 1-page PDF, checking that no text gets cut off.', source = step('read', { file_path: 'cv_notes.txt' }, 'Name: Jordan Ellis\nSkills: SQL')
+  const code = "from docx import Document\ndoc = Document()\ndoc.add_heading('Jordan Ellis', 0)\ndoc.add_paragraph('SQL')\ndoc.save('resume.docx')", claim = '```python\n' + code + '\n```\n\n**Result:** resume.docx and resume.pdf created. No text is cut off.'
+  const save = { choices: [{ message: { tool_calls: [{ id: 'n1', function: { name: 'run_python', arguments: JSON.stringify({ code }) } }] } }] }
+  const end = async (said, { back = [save], t = turn(), request = ask, steps = source } = {}) => { const seen = [], messages = [{ role: 'system', content: 's' }, user(request), ...steps], body = { messages, tools: all, tool_choice: 'auto' }; const r = await final.run({ json: async (_, b) => (seen.push(b), back[Math.min(seen.length, back.length) - 1]) }, body, body, { folder: dir, turn: t, said, room: 20000 }); return { r, seen, t } }
+  // Is it asked for in the job itself, where the source is in sight?
+  const one = await end(claim), last = text(one.seen[0].messages.at(-1))
+  check(one.r === save && one.seen.length === 1 && one.seen[0].tool_choice === 'required' && one.seen[0].messages.some((m) => m.role === 'tool' && /Jordan Ellis/.test(text(m))), '171: a file that is missing is asked for with the source in sight', [one.seen.length, one.seen[0]?.tool_choice])
+  check(/a Word file and a PDF file do not exist/.test(last) && /The code in it was only text/.test(last), '171: and the model hears that its code did not run', last)
+  check(!/only text, nothing/.test(text((await end('The resume is ready.')).seen[0].messages.at(-1))), '171: that is only said when there was code')
+  // Three times at most, and never against a question or a source that is not there.
+  const often = turn(); let times = 0
+  for (let i = 0; i < 5; i++) if ((await end('Done.', { t: often })).seen.some((b) => /not true yet/.test(text(b.messages.at(-1))))) times++
+  check(times === 3, '171: at most three times', times)
+  const asks = await end('Which of the two jobs should come first?'), gone = await end('cv_notes.txt does not exist in this folder.')
+  check(!asks.seen.some((b) => /not true yet/.test(text(b.messages.at(-1)))), '171: a question to the person is left alone')
+  check(gone.seen[0]?.tool_choice === 'auto', '171: without a source nothing is forced', gone.seen[0]?.tool_choice)
+  check(!(await end('The skills are SQL.', { request: 'What skills are in cv_notes.txt?' })).seen.length, '171: and no file is asked for where none is wanted')
+  // Does the person hear it when it is still missing?
+  const messages = [user(ask), ...source]
+  for (const said of [claim, 'The source has no categories, so I sorted them. File: resume.docx', 'No text is cut off and nothing overlaps.']) check(/The Word file was not made\. The PDF file was not made/.test(notice(messages, said)), '153: a "no" about something else hides nothing: ' + said.slice(-60), notice(messages, said))
+  for (const said of ['The Word file was not created.', "I couldn't make the resume, because the notes are empty.", 'I was unable to save it.', 'There is no Word file yet.']) check(!/was not made/.test(notice(messages, said)), '153: what the answer says itself needs no second word: ' + said, notice(messages, said))
+}
+
+// 165 and 171: the check has proven a fault, and the model first wants to see the file. That look was thrown away, and the fault stayed.
+async function lookFirst() {
+  put('list.csv', 'name,cost\nRent,100\nFood,\n'); put('source.txt', 'Food costs 40')
+  const { grids } = app('defects.cjs'), book = path.join(dir, 'sums.xlsx')
+  spawnSync(python, ['-c', 'import openpyxl,sys\nw=openpyxl.Workbook();s=w.active;s.title="Costs"\nfor r in (["Item","Cost"],["Rent",100],["Food",40],["Total",150]): s.append(r)\nw.save(sys.argv[1])', book])
+  check(grids(book).length === 1, 'the workbook of this check is there')
+  const wrote = step('run_python', { code: "wb.save('sums.xlsx')" }, JSON.stringify({ exitCode: 0, stdout: '', stderr: '', fileChanges: ['created sums.xlsx (sheet "Costs", 4 rows: Item | Cost / Rent | 100 / Food | 40 / Total | 150)'] }))
+  const call = (name, args) => ({ choices: [{ message: { tool_calls: [{ id: 'q' + ++ids, function: { name, arguments: JSON.stringify(args) } }] } }], usage: { completion_tokens: 5 } })
+  const go = async (...back) => { const seen = [], messages = [{ role: 'system', content: 's' }, user('make an excel sums.xlsx with my costs and a total'), ...wrote], body = { messages, tools: all, tool_choice: 'auto' }; const r = await final.run({ json: async (_, b) => (seen.push(JSON.parse(JSON.stringify(b))), back[Math.min(seen.length, back.length) - 1]) }, body, body, { folder: dir, turn: turn(), said: 'Made sums.xlsx.', room: 20000 }); return { r, seen } }
+  const fix = call('edit', { file_path: 'sums.xlsx', old_string: '150', new_string: '=SUM(B2:B3)' }), two = await go(call('read', { file_path: 'sums.xlsx' }), fix)
+  check(two.seen.length === 2 && two.r?.choices?.[0].message.tool_calls[0].function.name === 'edit' && two.r.usage.completion_tokens === 10, '165: after a look comes the correction', [two.seen.length, two.r])
+  check(/Sheet "Costs"[^]*A4: Total \| B4: 150/.test(text(two.seen[1]?.messages.at(-1) || {})), '165: and the look shows the cells', two.seen[1]?.messages.at(-1))
+  check((await go(call('read', { file_path: 'sums.xlsx' }))).seen.length === 3, '165: it looks twice at most')
+  check((await go(call('read', { file_path: path.join(home, 'secret.txt') }))).seen.length === 1 && (await go(call('read', { file_path: '../secret.txt' }))).seen.length === 1, '165: and sees nothing outside of the job')
+  const built = await go(call('doc_analytics', { action: 'build_spreadsheet', outputPath: 'sums.xlsx', sheets: [] })), only = await go(call('doc_analytics', { action: 'extract_doc', path: 'sums.xlsx' }))
+  check(built.r?.choices && !only.r?.choices, '153: a workbook made with the table tool counts as a correction, a look with it does not', [!!built.r?.choices, !!only.r?.choices])
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

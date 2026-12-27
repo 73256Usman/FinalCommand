@@ -107,7 +107,7 @@ async function again(engine, request, signal, max, how, seen = {}) {
       messages: [...request.messages, { role: 'user', content: '<system-reminder>' + REMIND + how + '</system-reminder>' }],
       chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
     }),
-    signal: AbortSignal.any([signal, stop.signal]),
+    signal: AbortSignal.any([signal, stop.signal].filter(Boolean)),
   })
   if (!res.ok) return
   const call = { id: '', type: 'function', function: { name: '', arguments: '' } }

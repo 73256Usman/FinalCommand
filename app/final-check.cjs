@@ -59,6 +59,18 @@ function report(file) {
   if (!/\.docx$/i.test(file)) return load(file)
   try { return require('./defects.cjs').unzip(file).read('word/document.xml').split('</w:p>').map((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)</g)].map((m) => require('./defects.cjs').plain(m[1])).join('')).join('\n') } catch {}
 }
+// What the check may look at once more before it corrects something: a file of the project, one that came with the request, or one that this job has read.
+function glance(name, folder, messages) {
+  const file = path.resolve(folder, String(name || '')), flat = (s) => String(s || '').replaceAll('\\\\', '\\').replaceAll('\\', '/').toLowerCase()
+  const inside = !path.relative(folder, file).startsWith('..') && !path.isAbsolute(path.relative(folder, file))
+  if (!name || !(inside || messages.some((m) => (m.tool_calls || []).some((c) => c.function?.name === 'read' && flat(c.function.arguments).includes(flat(file))) || (m.role === 'user' && /\/attachments\/v1\/files\//.test(flat(file)) && flat(text(m)).includes(flat(file)))))) return ''
+  let value
+  if (/\.xls[xm]$/i.test(file)) {
+    const at = (n) => (n > 26 ? String.fromCharCode(64 + Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
+    try { value = require('./defects.cjs').grids(file).map((s) => `Sheet "${s.name}"\n` + [...s.rows].map(([r, row]) => [...row].map(([c, x]) => `${at(c)}${r}: ${x.x ? '=' + x.x : x.v}`).join(' | ')).join('\n')).join('\n\n') } catch {}
+  } else value = report(file)
+  return value ? (value.length > 9000 ? value.slice(0, 8000) + '\n[...]\n' + value.slice(-900) : value) : ''
+}
 // Office files in the project that the request names, also with spaces in the name.
 const papers = (ask, folder) => require('./file-place.cjs').named(ask, folder, /\.(?:docx|xls[xm]|pptx|pdf)\b/gi)
 const REWORK = /\b(?:change|edit|update|fix|replace|add|remove|delete|correct|rewrite|set|insert|modify|revise|adjust|append|swap|fill in|put)\b/i
@@ -175,6 +187,8 @@ function notice(messages, folder, said = '', turn = null) {
 // "Write a summary of report.txt", and report.txt is attached: it lies in no folder, and nobody wants it made.
 const absent = (whole, folder, turn, list = [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)]) => list.filter((f) => !require('./file-place.cjs').there(folder, f, turn.at) && !turn.attached?.includes(path.basename(f).toLowerCase()))
 // "All done" never stands alone when the app can see that a result is not in order.
+// "The file was not created": the answer says itself that it is missing. "No text is cut off" and "the source has no categories" say nothing of the kind.
+const UNMADE = /(?:\b(?:not|never|unable to|fail(?:ed|s)? to)\b|n['’]t\b)[^.!?\n]{0,40}\b(?:creat|mak(?:e|ing)|made|sav(?:e|ing)|writ(?:e|ing|ten)|export|generat|buil[dt]|produc|finish|complet|exist)\w*|\bno (?:new |such )?(?:\w+ )?(?:file|document|workbook|spreadsheet|presentation|page)s? (?:was|were|is|has|exists?|yet)\b/i
 function still(ask, folder, turn, said) {
   if (!turn) return ''
   const wrong = require('./defects.cjs'), whole = require('./long-check.cjs').original(ask), out = []
@@ -192,7 +206,7 @@ function still(ask, folder, turn, said) {
   // Something that was asked for and is not there. When the answer says so itself, it needs no second word.
   const told = (f) => String(said || '').split(/(?<=[.!?])\s+|\n+/).some((s) => s.toLowerCase().includes(path.basename(f).toLowerCase()) && /\b(?:not|no|never|missing|without|unable|fail\w*|skipped|open)\b|n['’]t\b/i.test(s))
   if (said) for (const f of absent(whole, folder, turn)) if (!told(f)) out.push(`${f} does not exist`)
-  if (said) for (const k of require('./wanted-kind.cjs').missing(whole, folder, turn.at, said)) if (!/\b(?:not|no|unable|fail\w*)\b|n['’]t\b/i.test(said)) out.push(`${k.name.replace(/^an? /, 'The ')} was not made`)
+  if (said) for (const k of require('./wanted-kind.cjs').missing(whole, folder, turn.at, said)) if (!UNMADE.test(said)) out.push(`${k.name.replace(/^an? /, 'The ')} was not made`)
   // "Created budget.xlsx", and that one is the older file, which stayed as it was.
   const names = String(said || '').toLowerCase(), mixed = [...(turn.spared || [])].filter(([old, now]) => names.includes(old) && !names.includes(now) && !out.some((s) => s.toLowerCase().startsWith(old + ' has taken the place'))).map(([old, now]) => `The new ${/\.xls[xm]$/i.test(now) ? 'workbook' : 'file'} is ${now}. ${old} is the one from before and stayed as it was.`)
   // The first sentence says what is wrong. The rest tells the model how to repair it.
@@ -622,6 +636,26 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   // In a long request nothing else asks for a file that was never made.
   // In a short one the job is still in sight here, which the fresh view of the last check does not have.
   const forgotten = missing.length > 0 && turn.askedMissing !== missing.join() && !/\?\s*$/.test(String(said || '').trim())
+  // The same for a file that was only named by its kind. The fresh view of the last check has no source in sight, so nothing came of it there.
+  const kinds = require('./wanted-kind.cjs'), lacks = unread.length || missing.length || /\?\s*$/.test(String(said || '').trim()) ? [] : kinds.missing(ask, folder, turn.at, body.messages.slice(-40).map(text).join('\n').slice(-60000) + '\n' + said)
+  if (lacks.length && (turn.kindTold || 0) < 3) {
+    const own = /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(String(said || '')), gone = /\b(?:can(?:no|['’]?)t|could not|couldn['’]?t|unable|not possible|not found|does not exist)\b/i.test(String(said || ''))
+    const messages = [
+      ...sent.messages,
+      ...(said?.trim() ? [{ role: 'assistant', content: said.trim().slice(0, own ? 6000 : 1200) }] : []),
+      { role: 'user', content: `<system-reminder>That answer was not shown to the person, because it is not true yet: ${kinds.list(lacks)} ${lacks.length > 1 ? 'do' : 'does'} not exist. ${own ? 'The code in it was only text, nothing of it ran. ' : ''}${kinds.note(lacks, ask)} Do it now with a tool call that makes the file, and take every value from what was read above.</system-reminder>` },
+    ]
+    const free = measure ? capacity - (await measure(messages)) - 128 : room
+    if (free >= 900) {
+      turn.kindTold = (turn.kindTold || 0) + 1
+      const request = { ...body, messages, tool_choice: gone ? 'auto' : 'required', stream: false, max_tokens: Math.min(body.max_tokens || 4096, free) }
+      delete request.stream_options
+      let reply = await engine.json('/v1/chat/completions', request, signal)
+      if (!gone && engine.url && !reply?.choices?.[0]?.message?.tool_calls?.length) reply = await require('./required-call.cjs').insist(engine, request, signal, { prefer: 'run_python', max: request.max_tokens })
+      trace('missing kind', kinds.list(lacks), reply)
+      if (fits(reply, ask, folder, false)) { turn.kindAsked = true; return reply }
+    }
+  }
   if (!unread.length && (!missing.length || !(turn.resumed || stopped || forgotten))) return null
   if (forgotten) turn.askedMissing = missing.join()
   // Stop when a round brought nothing new.
@@ -788,11 +822,26 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
     }
   }
   turn.finalChecks = (turn.finalChecks || 0) + 1
-  const reply = await engine.json('/v1/chat/completions', request, signal)
+  let reply = await engine.json('/v1/chat/completions', request, signal)
   trace('', ask, reply)
-  const calls = reply?.choices?.[0]?.message?.tool_calls
+  let calls = reply?.choices?.[0]?.message?.tool_calls
+  // Something is wrong with a file, and the model wants to see that file or its source first. It gets it here and then corrects it.
+  for (let n = 0; n < 2 && calls?.[0]?.function?.name === 'read' && /\n?Correct (?:this|it) now|^The request asks for/m.test(ask); n++) {
+    const now = glance(parse(calls[0].function.arguments).file_path, folder, body.messages)
+    if (!now) break
+    const before = reply.usage
+    request.messages.push({ role: 'assistant', content: null, tool_calls: [calls[0]] }, { role: 'tool', tool_call_id: calls[0].id, content: now })
+    const free = measure ? capacity - (await measure(request.messages)) - 128 : room - now.length / 3
+    if (free < 700) break
+    request.max_tokens = Math.min(body.max_tokens || 2048, Math.floor(free))
+    reply = await engine.json('/v1/chat/completions', request, signal)
+    trace('looked first', ask, reply)
+    if (reply?.usage && before) reply.usage = Object.fromEntries(Object.entries(reply.usage).map(([k, v]) => [k, typeof v === 'number' ? v + (before[k] || 0) : v]))
+    calls = reply?.choices?.[0]?.message?.tool_calls
+  }
   // Only a correction counts. Another look at the file changes nothing.
-  if (calls && !fixes.has(calls[0]?.function?.name) && !(ask.startsWith(SURE + MERGE) && calls[0]?.function?.name === 'git_ops')) return { usage: reply.usage }
+  const makes = calls?.[0]?.function?.name === 'doc_analytics' && /^(?:build_|convert_)/.test(parse(calls[0].function.arguments).action || '')
+  if (calls && !makes && !fixes.has(calls[0]?.function?.name) && !(ask.startsWith(SURE + MERGE) && calls[0]?.function?.name === 'git_ops')) return { usage: reply.usage }
   if (calls?.length) (turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
   return reply
 }
