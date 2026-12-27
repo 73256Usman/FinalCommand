@@ -982,6 +982,7 @@ function settle(given, want = '', ask = '') {
     for (let n = -1, kept; (kept = new Set(laid.flatMap((o) => (o ? o.list.flat() : [])).filter((v) => typeof v === 'string' && /\d/.test(v)).map((v) => v.trim()))).size > n; n = kept.size) laid = lay(kept)
   // "=" alone is a formula that was never written.
   for (const o of laid) if (o) o.list = o.list.map((r) => r.map((v) => (typeof v === 'string' && /^\s*=\s*$/.test(v) ? '' : v)))
+  added.push(...require('./sheet-net.cjs').linked(laid.map((o, i) => (o ? { name: String(sheets[i].name || `Sheet${i + 1}`), headers: o.headers, list: o.list } : null))))
   const wish = require('./wanted-kind.cjs')
   if ((BUDGET.test(ask) || wish.wallet(ask)) && !UNTOTALLED.test(ask) && wish.blank(ask)) {
     const form = require('./sheet-form.cjs'), where = (i) => (laid.length > 1 ? `${sheets[i].name || 'Sheet'}: ` : '')
@@ -1129,6 +1130,13 @@ function settle(given, want = '', ask = '') {
     return { ...s, headers, rows: list, looks: Object.keys(looks).length ? looks : undefined, marks: Object.keys(worn.marks).length ? worn.marks : undefined }
   })
   if (below.length) fixed.push(...ended(sheets, below))
+  // "Remaining =B4-B15" and "Monthly Income ='Budget'!B5" read one row where the total was meant.
+  const last = new Map(sheets.map((s, i) => [titled(s, i), Object.assign(Array.isArray(s?.rows) ? numbered(s.headers?.length ? [s.headers, ...s.rows] : s.rows) : new Map(), { sheet: String(s?.name || `Sheet${i + 1}`).slice(0, 31) })]))
+  for (const o of require('./sheet-net.cjs').net(last)) {
+    const s = sheets.find((x, i) => titled(x, i) === o.key)
+    s.rows[o.r - (s.headers?.length ? 2 : 1)][o.c - 1] = '=' + o.x
+    if (!o.same) fixed.push(`${sheets.length > 1 ? `${s.name || 'Sheet'}!` : ''}${letter(o.c)}${o.r} =${o.x} (it was =${o.was}, which leaves out other rows)`)
+  }
   const both = BUDGET.test(ask) && !UNTOTALLED.test(ask) ? require('./sheet-form.cjs').signed(sheets, ask) : null
   if (both) {
     const s = sheets[both.n], look = s.looks?.[letter(both.c + 1) + (both.end + 2)]

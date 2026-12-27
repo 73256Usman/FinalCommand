@@ -459,7 +459,12 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (fresh && folder && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = unpriced(file, folder); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) out.push(...missummed(file, asked))
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) for (const { name, rows } of grids(file).slice(0, 8)) { const s = require('./sheet-form.cjs').misbalanced(rows); if (s) { out.push(s + (name ? ` (sheet "${name}")` : '')); break } }
-    if (ext === 'xlsx' && info.size < 3e6 && fresh) { const s = require('./sheet-extras.cjs').unsigned(asked, unzip(file)?.read('xl/styles.xml') || '', grids(file)); if (s) out.push(s) }
+    if (ext === 'xlsx' && info.size < 3e6 && fresh) {
+      const all = grids(file), one = require('./sheet-net.cjs').net(new Map(all.map(({ name, rows }) => [String(name).toLowerCase(), Object.assign(rows, { sheet: name })]))).find((o) => !o.same), at = one && `${all.length > 1 ? `${all.find((s) => String(s.name).toLowerCase() === one.key).name}!` : ''}${require('./sheet-sums.cjs').letter(one.c)}${one.r}`
+      if (one) out.push(`leaves out rows in "${one.name}": ${at} is =${one.was}, which reads single rows and not the totals. Set it to =${one.x}`)
+    }
+    // A script that makes an older file look better in this job is asked for the same.
+    if (ext === 'xlsx' && info.size < 3e6 && (fresh || /\.bak$/i.test(twin))) { const s = require('./sheet-extras.cjs').unsigned(asked, unzip(file)?.read('xl/styles.xml') || '', grids(file)); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const s = require('./as-asked.cjs').astray(grids(file)); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))
     if (ext === 'pptx') { const s = offSlide(file); if (s) out.push(s) }

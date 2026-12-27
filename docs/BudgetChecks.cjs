@@ -113,6 +113,9 @@ async function beside() {
   await docAnalytics({ action: 'build_spreadsheet', outputPath: 'bare.xlsx', sheets: budget() }, dir, undefined, { ask: 'make me a budget' })
   const tells = (file, asked) => defects(path.join(dir, file), { about: asked, asked, fresh: true }).filter((s) => /currency format/.test(s)).join()
   check(/without a currency format.*column B \(Budget\), column C \(Actual\)/.test(tells('bare.xlsx', pretty)), 'a file without the format is named', tells('bare.xlsx', pretty))
+  // 148: the second turn changes the file of the first one, so it is not new, and a copy of how it was is there.
+  const again = (twin) => defects(path.join(dir, 'bare.xlsx'), { about: pretty, asked: pretty, twin }).filter((s) => /currency format/.test(s)).length
+  is('148: also when this turn only changed the file', [again(path.join(dir, 'bare.xlsx.bak')), again('')], [1, 0])
   check(!tells('look.xlsx', pretty) && !tells('bare.xlsx', 'make me a budget'), 'a file with the format, and a request without it, are fine', [tells('look.xlsx', pretty), tells('bare.xlsx', 'make me a budget')])
 }
 // 144 and 153: workbooks that a script wrote out of a bank export. Text in place of numbers, costs added to the income, and totals that are typed.
@@ -173,7 +176,22 @@ async function stubborn() {
   const bare = () => access.gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'doc_analytics', arguments: { action: 'build_spreadsheet', outputPath: 'bare.xlsx', sheets: [sheet('Income', ['Category', 'Amount'], [['Salary', '=SUM(B2:B3)'], ['Freelance', 100]])] }, agent: { session: { id: 'chat1', header: { cwd: dir, createdAt: Date.now() } } } }, { kind: 'allow' })
   is('134: nothing but the broken formula', [bare(), bare(), bare()].map((r) => r.kind), ['deny', 'deny', 'allow'])
 }
+// 134, 144, 148, 165: a last line that reads single rows and not the totals, and a summary beside the sheets it is about.
+function lastLine() {
+  const { settle, numbered } = app('sheet-sums.cjs'), { net } = app('sheet-net.cjs'), H = ['Category', 'Amount'], M = ['Metric', 'Value'], ask = 'make me a monthly budget spreadsheet'
+  const found = (o) => net(new Map(Object.entries(o).map(([k, v]) => [k.toLowerCase(), Object.assign(numbered(v), { sheet: k })]))).map((x) => [x.key, x.r, x.x, x.same].join(' ')).join('; ')
+  const one = (last) => ({ Budget: [H, ['Income', ''], ['Salary', ''], ['Freelance', ''], ['Total Income', '=SUM(B3:B4)'], ['', ''], ['Expenses', ''], ['Rent', ''], ['Food', ''], ['Savings', ''], ['Total Expenses', '=SUM(B8:B9)'], last] })
+  for (const [last, want] of [[['Remaining Balance', '=B4-B8'], 'budget 12 B5-B11 false'], [['Net', '=B5-B8-B9'], 'budget 12 B5-B11 true'], [['Net', '=SUM(B5)-SUM(B9)'], 'budget 12 B5-B11 false'], [['Net', '=B5-B11'], ''], [['Net', '=B5-B11-B10'], ''], [['Left after rent', '=B5-B8'], ''], [['Net', '=B5+B11'], ''], [['Net', '=(B5-B11)*2'], ''], [['Savings rate', '=B10/B5'], '']]) is('134: ' + last, found(one(last)), want)
+  const Income = [H, ['Salary', ''], ['Other', ''], ['Total', '=SUM(B2:B3)']], Expenses = [H, ['Rent', ''], ['Food', ''], ['Total', '=SUM(B2:B3)']]
+  for (const [rows, want] of [[[['Monthly Income', '=SUM(Income!B3)'], ['Monthly Expenses', '=Expenses!B4'], ['Monthly Savings', '=Income!B3-Expenses!B4']], 'summary 2 Income!B4 false; summary 4 B2-B3 false'], [[['Net', '=Income!B3-Expenses!B4']], 'summary 2 Income!B4-Expenses!B4 false'], [[['Other income', '=Income!B3'], ['Food costs', '=Expenses!B3']], ''], [[['Total Income', '=Income!B4'], ['Total Expenses', '=Expenses!B4'], ['Net', '=B2-B3']], '']]) is('148: ' + JSON.stringify(rows), found({ Income, Expenses, Summary: [M, ...rows] }), want)
+  // The form that gave no file at all, three times: rows and cells as objects among ordinary rows.
+  const S2 = (name, headers, rows) => ({ name, headers, rows }), all = settle([S2('Income', H, [['Salary', ''], ['Freelance', ''], { name: 'Total Income', formula: '=SUM(ABOVE)' }]), S2('Expenses', H, [['Rent', ''], ['Food', ''], { name: 'Total Expenses', formula: '=SUM(ABOVE)' }]), S2('Summary', M, [['Income', ''], ['Expenses', ''], ['Remaining', { formula: '=B2-B3' }], ['% Spent on Expenses', { formula: '=B3/B2*100' }], [{ name: 'Notes', formula: 'Fill in your numbers.' }]])], '', ask)
+  is('144: rows and cells as objects', all.sheets.map((s) => s.rows.map((r) => r.join('|')).join(' ')), ['Salary| Freelance| Total Income|=SUM(B2:B3)', 'Rent| Food| Total Expenses|=SUM(B2:B3)', "Income|='Income'!B4 Expenses|='Expenses'!B4 Remaining|=B2-B3 % Spent on Expenses|=B3/B2*100 Notes|Fill in your numbers."])
+  is('144: a row as an object under several amounts', settle([S2('Budget', ['Item', 'Plan', 'Actual', 'Notes'], [['Rent', 900, 900, ''], ['Food', 300, 280, ''], { name: 'Total', formula: '=SUM(ABOVE)' }])], '', '').sheets[0].rows[2].join('|'), 'Total|=SUM(B2:B3)|=SUM(C2:C3)|')
+  is('a line that nothing reads stays for the person', settle([S2('Income', H, [['Salary', ''], ['Total Income', '=SUM(B2:B2)']]), S2('Goals', M, [['Income', ''], ['Trip', '']])], '', ask).sheets[1].rows.map((r) => r.join('|')), ['Income|', 'Trip|'])
+}
 async function main() {
+  lastLine()
   wishes(); empties(); parts(); summaries(); await beside(); await bank(); await hidden(); await apart(); await stubborn()
   fs.rmSync(temp, { recursive: true, force: true })
   assert.deepEqual(failed, [])

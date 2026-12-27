@@ -86,8 +86,31 @@ function styles(sheet, headers, list, to = new Map()) {
 // [{"formula": "=SUMIF(Data!C2:C13,\"Housing\",Data!D2:D13)", "value": -1450}] under "Category, Total": each row is one cell, and the name of the
 // row stands in its formula. Written as they came, two columns "formula" and "value" took the place of the headings.
 const ONE = /^(?:formula|value|label|name|category|title|item)$/i
+// ["Salary", ""], …, {"name": "Total Income", "formula": "=SUM(ABOVE)"}, ["Remaining", {"formula": "=B2-B3"}]: most rows are lists, and one row or one cell
+// stands there as an object. No file came of it, three times.
+function mixed(given, headers) {
+  if (!Array.isArray(given) || headers.length < 2 || !given.some(Array.isArray)) return given
+  const single = (v) => plain(v) && Object.keys(v).length > 0 && Object.keys(v).every((k) => /^(?:formula|value|text|content|(?:number_?)?format|style|bold|type)$/i.test(k)) && Object.values(v).every((x) => typeof x !== 'object' || x === null || plain(x)) && ('formula' in v || 'value' in v || 'text' in v || 'content' in v)
+  const word = (r) => r.label ?? r.name ?? r.category ?? r.title ?? r.item, named = (r) => plain(r) && Object.keys(r).every((k) => ONE.test(k)) && typeof word(r) === 'string' && ('formula' in r || 'value' in r) && !Object.keys(r).some((k) => headers.slice(1).some((h) => String(h).toLowerCase() === k.toLowerCase()))
+  let changed = false
+  const rows = given.map((line) => {
+    const r = Array.isArray(line) && line.length === 1 && named(line[0]) ? line[0] : line
+    if (named(r)) {
+      const x = r.formula ?? r.value ?? '', out = headers.map(() => ''), cols = headers.map((h, c) => c).filter((c) => sort(headers, c)), to = /\bABOVE\b/i.test(x) && cols.length ? cols : [cols[0] ?? headers.length - 1]
+      changed = true
+      out[0] = word(r)
+      for (const c of to) out[c] = x
+      return out
+    }
+    if (!Array.isArray(r) || !r.some(single)) return line
+    changed = true
+    return r.map((v) => (single(v) ? v.formula || (v.value ?? v.text ?? v.content ?? '') : v))
+  })
+  return changed ? rows : given
+}
 function rows(sheet) {
-  const given = sheet?.rows, headers = Array.isArray(sheet?.headers) ? sheet.headers : []
+  const headers = Array.isArray(sheet?.headers) ? sheet.headers : [], given = mixed(sheet?.rows, headers)
+  if (given !== sheet?.rows) sheet = { ...sheet, rows: given }
   if (headers.length !== 2 || !Array.isArray(given) || !given.length || !given.every((r) => plain(r) && Object.keys(r).length && Object.keys(r).every((k) => ONE.test(k))) || !given.some((r) => r.formula)) return sheet
   if (given.some((r) => Object.keys(r).some((k) => headers.some((h) => String(h).toLowerCase() === k.toLowerCase()) && !/^(?:category|item|name|label)$/i.test(k)))) return sheet
   return { ...sheet, rows: given.map((r) => {

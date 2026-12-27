@@ -69,7 +69,9 @@ function freed({ headers, list }) {
     const self = list.some((o) => o.c1 <= c && o.c2 >= c && o.r1 <= r && o.r2 >= r), row = list.length && list.every((o) => o.r1 === r && o.r2 === r), words = /\((?:ABOVE|LEFT)\)/i.test(x)
     // "=B2-C2" and "=SUM(B2:M2)" work with their own row, "=B2/B$12" with a total. "=SUM(B3:B5)" of a subheading adds up the rows right below it.
     const useful = !self && (row || (list.some((o) => o.r1 === r && o.r2 === r) && !/^SUM\(/i.test(x)) || (/^SUM\(/i.test(x) && list.length === 1 && list[0].c1 === c && list[0].r1 === r + 1 && list[0].r2 <= Math.max(...rows.keys()) && at.name(list[0].r2)))
-    if (useful || (words && /left/i.test(x) && c > 2) || (!list.length && !words && !require('./sheet-sums.cjs').nameless(x))) return
+    // "% spent =B3/B2" of two totals, or of two cells that read another sheet, is worked out and never typed.
+    const sums = !self && list.length > 1 && !/\w\(/.test(x) && list.every((o) => o.r1 === o.r2 && o.c1 === o.c2 && (at.label(o.r1) || NET.test(at.name(o.r1)) || (at.cell(o.c1, o.r1)?.x || '').includes('!')))
+    if (useful || sums || (words && /left/i.test(x) && c > 2) || (!list.length && !words && !require('./sheet-sums.cjs').nameless(x))) return
     out[i][k] = ''
     if (rowSum(k)) out[i][k] = `=SUM(B${r}:${letter(k)}${r})`
     else emptied.push(letter(c) + r)
