@@ -1143,8 +1143,13 @@ def taken_apart(text):
             sheet = m[1].removeprefix("sheet ")
         elif line.startswith("formulas: "):
             cells += [(sheet, a, "=" + f.strip()) for a, f in SUMS.findall(line[10:])]
+        elif (m := re.match(r"^([A-Z]{1,3}\d+) \((=.+)\)$", line)):
+            cells.append((sheet, m[1], m[2]))
         elif " | " not in line and (m := PLACE.match(re.sub(r"^(?:row|cell) (?=[A-Z]+\d)", "", line))):
             cells.append((m[1] or sheet, m[2], m[3].strip()))
+        elif " | " in line and all(re.match(r"^[A-Z]{1,3}\d+: ?", x.strip()) for x in line.split(" | ")):
+            # "A3: Total Expenses | B3: =SUM(C2:C9)": the cells of a row, each with its place, as the look before a correction shows them.
+            cells += [(sheet, *re.match(r"^([A-Z]{1,3}\d+): ?(.*)$", x.strip()).groups()) for x in line.split(" | ")]
         elif re.match(r"^=.", line) and " | " not in line:
             cells.append((sheet, None, line))
         elif line and not line.startswith("... "):
