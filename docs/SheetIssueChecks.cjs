@@ -782,6 +782,24 @@ s["B1"] = '=SUM(FILTER(Data!B2:B6,Data!A2:A6="Income"))'; s["B2"] = "=COUNTA(UNI
   check(md.headings?.join() === 'Title' && !md.note, '145: a .md file is read as before', md)
 }
 
+// 165: "Add a new Expense row on 2026-07-25" came out without its day, and a total added the income to the costs.
+function added() {
+  const { dated } = app('given.cjs'), ask = 'Add a new Expense row on 2026-07-25 for Car Insurance ($165) and keep the Summary formulas accurate.'
+  const grid = (rows) => [{ name: 'Q3', rows: new Map(rows.map((r, i) => [i + 1, new Map(r.map((v, c) => [c + 1, /^=/.test(v) ? { v: '', f: true, x: v.slice(1) } : { v: String(v), f: false, x: '' }]))])) }]
+  const none = grid([['Category', 'Amount'], ['Car Insurance', 165]])
+  check(/^holds 2026-07-25 nowhere/.test(dated(none, ask)), '165: the day of a new row is missing', dated(none, ask))
+  for (const day of [46228, '2026-07-25', 'July 25, 2026', '25 Jul 2026', '25.07.2026', '7/25/2026', '=DATE(2026,7,25)']) check(!dated(grid([['Category', 'Amount', 'Date'], ['Car Insurance', 165, day]]), ask), '165: the day is there as ' + day)
+  for (const other of ['add a payment of 40 on July 25, 2026 for fuel', 'log a 3 hour shift for 25 Jul 2026', 'insert an entry dated 7/25/2026: rent 900']) check(dated(none, other), '165: the same in other words: ' + other)
+  for (const other of ['Add a column with the costs until 2026-07-25', 'add up all expenses between 2026-07-01 and 2026-07-25', 'Which payments came after 2026-07-25?', 'make a report dated 2026-07-25', 'Add a payment row on 2026-07-25 to log.xlsx', 'add a row for the gym (35)']) check(!dated(none, other, 'q3.xlsx'), '165: no day of a new row: ' + other, dated(none, other, 'q3.xlsx'))
+  const wish = 'Create a clean Q3 budget Excel file with a transactions sheet and a Summary sheet with live formulas for Total Income, Total Expenses, and Net Savings.'
+  const all = (rows, up, down) => [sheet('Q3 Budget', ['Category', 'Amount'], rows), sheet('Summary', ['Metric', 'Value'], [['Total Income', up], ['Total Expenses', down], ['Net Savings', '=B2-B3']])]
+  const rows = [['Salary', 5400], ['Consulting', 950], ['Rent', 1950], ['Groceries', 420], ['Utilities', 185]], end = (sheets, want = 'all') => S.settle(sheets, want, wish).sheets[0].rows.at(-1).join(' ')
+  is_(end(all(rows, "=SUM('Q3 Budget'!B2:B3)", "=SUM('Q3 Budget'!B4:B6)")), 'Utilities 185', '165: no total over income and costs together')
+  is_(end([sheet('Costs', ['Category', 'Amount'], rows.slice(2)), sheet('Summary', ['Metric', 'Value'], [['Total Expenses', '=SUM(Costs!B2:B4)']])]), 'Total =SUM(B2:B4)', '165: a list of costs alone still gets its total')
+  is_(end([sheet('Q3 Budget', ['Category', 'Amount'], rows)]), 'Total =SUM(B2:B6)', '165: and so does a table that no other sheet reads')
+}
+const is_ = (got, want, what) => check(got === want, what, got)
+
 function links() {
   // 153: the model is asked for an address that opens, and one with file:/// opens too.
   const body = { tools: [], messages: [{ role: 'system', content: 'You are FinalCommand.\n\nPrefer showing the primary results within your final response. More.' }] }
@@ -799,7 +817,7 @@ async function run() {
   // Many scripts one after the other: a suite of its own, KeptBookChecks.cjs, runs them beside the rest.
   if (process.env.FC_PART === 'saves') return saves()
   if (process.env.FC_PART === 'papers') return papers()
-  formulas(); honest(); headings(); words(); later(); packed(); digits(); gate(); links()
+  formulas(); honest(); headings(); words(); later(); packed(); digits(); gate(); added(); links()
   await built()
   await reader()
   await completes()

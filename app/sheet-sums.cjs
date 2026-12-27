@@ -757,6 +757,22 @@ function lacking(rows, want) {
   const label = [...rows.get(at.top).keys()].find((c) => !cols.includes(c) && body.every((r) => !at.number(at.cell(c, r)) || at.cell(c, r).v.length <= 4))
   return cols.length && label ? { row: last + 1, label, cols, count: body.length } : null
 }
+// Salary, rent and food stand in one column without a sign, and the sheet Summary adds up the income and the costs of it. A total under that column would be neither.
+function bothWays(rows, book, c) {
+  if (!rows?.sheet || [...rows.values()].some((r) => /^-\d|^\(\d/.test(r.get(c)?.v || ''))) return false
+  let came = false, went = false
+  for (const other of book.values()) if (other !== rows) {
+    const at = look(other)
+    for (const [r, row] of other) for (const o of row.values()) {
+      if (!o.f || !reads(o.x).some((p) => p.sheet?.toLowerCase() === rows.sheet.toLowerCase() && p.c1 <= c && c <= p.c2)) continue
+      const name = at.name(r)
+      if (NET.test(name)) continue
+      if (INCOME.test(name) && !TAKEN.test(name)) came = true
+      else if (/(?<!\p{L})(?:expenses?|costs?|spen[dt](?:ing)?|ausgaben|kosten|gastos|dépenses)(?!\p{L})/iu.test(name)) went = true
+    }
+  }
+  return came && went
+}
 const open = (rows) => Object.assign(look(rows), { rows })
 // Every wrong sum of a sheet, with the right formula where it is known. "never" is what no program can work out.
 // name is the sheet itself, and book holds the rows of all sheets by their small name.
@@ -1109,7 +1125,8 @@ function settle(given, want = '', ask = '') {
     // Pieces and a price are there, the column for the amount is empty.
     for (const { row, col, x } of products(rows)) { if (/^SUM\(([A-Z]+)\d+:\1\d/.test(x)) under(row, col); while (all[row - 1].length < col) all[row - 1].push(''); all[row - 1][col - 1] = '=' + x; rows.get(row).set(col, { v: '', f: true, x }); added.push(`${letter(col)}${row} =${x}`) }
     const more = lacking(rows, want)
-    if (more) {
+    if (more) more.cols = more.cols.filter((c) => !bothWays(book.get(titled(s, nth)), book, c))
+    if (more?.cols.length) {
       const at = open(rows), line = Array(Math.max(...more.cols, more.label)).fill('')
       line[more.label - 1] = 'Total'
       under(more.row, more.label, ...more.cols)

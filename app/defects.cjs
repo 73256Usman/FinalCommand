@@ -456,6 +456,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) { const s = require('./per-group.cjs').missing(grids(file), asked); if (s) out.push(s) }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) { const given = require('./given.cjs'), table = grids(file), s = given.missing(table, asked) || given.person(table, asked); if (s) out.push(s) }
+    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = require('./given.cjs').dated(grids(file), asked, path.basename(file)); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const s = require('./sheet-charts.cjs').missing(file, asked, book(file)?.charts, grids(file)); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const own = require('./sheet-below.cjs'), all = grids(file), s = [own.below(all, asked), fresh && own.hollow(all)].filter(Boolean); out.push(...s) }
     // "Total cost" stands above a column, and nothing stands under it.

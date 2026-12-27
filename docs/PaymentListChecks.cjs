@@ -38,6 +38,7 @@ async function lists() {
   check(/3,?650/.test(live) && /1,?640\.78/.test(live) && /2,?009\.22/.test(live), 'The formulas give income, costs and net', live)
   const more = await run('from fc_budget import budget; budget(["signed.csv", "word.csv"], "both.xlsx", categories={"Birch": "Freelance"}, chart="pie")')
   check(more.exitCode === 0 && /all 9 rows of signed\.csv, word\.csv/.test(more.stdout) && D.book(at('both.xlsx')).charts === 1 && /Freelance/.test(JSON.stringify([...D.grids(at("both.xlsx"))[1].rows.values()].map((r) => [...r.values()].map((o) => o.v)))), 'Two files, a category of the person and a chart in one', [more.stdout, more.stderr])
+  check(/^Largest expense: [^\n]*\$?1,\d{3}\.\d\d\.$/m.test(more.stdout), '144: the largest cost is named, so nobody has to look for it', more.stdout)
   const bad = await run('from fc_budget import budget; budget("people.csv")'); put('people.csv', 'Name,City\nAnn,Oslo\nBob,Rome\n')
   check(bad.exitCode !== 0 && (await run('from fc_budget import budget; budget("people.csv")')).exitCode !== 0 && !fs.existsSync(at('Budget.xlsx')), 'A file without payments is refused, not guessed')
 }

@@ -6,7 +6,8 @@ import sys
 
 
 def _cut(value, size=28):
-    text = "" if value is None else " ".join(str(value).split())
+    # A day without a time is a day. "2026-04-01 00:00:00" ended up in answers as something to be put right.
+    text = "" if value is None else re.sub(r"^(\d{4}-\d\d-\d\d) 00:00:00$", r"\1", " ".join(str(value).split()))
     return text if len(text) <= size else text[: size - 1] + "…"
 
 

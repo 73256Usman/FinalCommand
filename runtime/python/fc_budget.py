@@ -299,6 +299,10 @@ def budget(source, out="Budget.xlsx", categories=None, currency=None, chart=Fals
     print(f"Made {os.path.basename(str(out))} with all {len(payments)} rows of {', '.join(os.path.basename(str(s)) for s in sources)} on the sheet Transactions, and live totals on the sheet Summary{' and by month on the sheet Months' if len(months) > 1 else ''}.")
     print(f"Total income {f(plus)}, total expenses {f(minus)}, net {f(round(plus - minus, 2))}." if came else f"Total {f(minus)}.")
     print(("Spent by category: " if came else "By category: ") + "; ".join(f"{k} {f(round(v, 2))}" for k, v in spent.items()) + ".")
+    # Asked for the largest cost, a model took the one with the smallest number before a minus.
+    paid = sorted((p for p in payments if p["amount"] < 0 or not came), key=lambda p: -abs(p["amount"]))
+    if len(paid) > 1:
+        print(f"Largest {'expense' if came else 'payment'}: {paid[0]['text'] or paid[0]['category']} {f(abs(paid[0]['amount']))}.")
     if drawn:
         print(f"Added {drawn}.")
     if other:
