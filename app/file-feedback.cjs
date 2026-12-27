@@ -101,6 +101,15 @@ function stuck(messages, call) {
   repeats(messages, state)
   return (state.went.get(key)?.times || 0) >= 3 || (state.seen.get(key) || 0) >= (f.name === 'run_python' ? 1 : 2)
 }
+// A blocked step that the model insists on may run one more time. The same step gets that chance once in a turn, and no more than three
+// steps get it in a row, or a script that crashes runs again and again after it was stopped.
+function once(turn, call) {
+  if (!turn) return true
+  const given = (turn.givenAgain ??= new Map()), key = call.function.name + call.function.arguments, now = turn.ids?.size || 0
+  if (given.has(key) || [...given.values()].filter((at) => now - at < 12).length >= 3) return false
+  given.set(key, now)
+  return true
+}
 // A page that was checked or loaded twice with the same result says it a third time too. Only looks may lie in between:
 // an edit, a click, a command or a wait can have changed the page.
 const LOOKS = /^(?:read|read_image|grep|glob|repo_map|todo_write)$/, VIEWS = /"action"\s*:\s*"(?:check|reload|errors|read|find|scroll|screenshot|tabs)"/
@@ -344,4 +353,4 @@ async function remark(files, target, outcome, ...more) {
     return { ...outcome, version }
   } catch { return outcome }
 }
-module.exports = { LINES, MARK, marked, remark, repeats, stuck, stale, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }
+module.exports = { LINES, MARK, marked, remark, repeats, stuck, once, stale, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }

@@ -1433,6 +1433,7 @@ class Bridge {
           seen: liveTurn?.ids,
           replay: (call) => require('./tool-safety.cjs').replay(liveTurn, call),
           stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call) || (mode === 'work' && feedback.stuck(body.messages, call) ? 'again' : false),
+          once: (call) => feedback.once(liveTurn, call),
           reuse: null,
           permits: (call) => require('./task-guard.cjs').permits(guided, call),
           // "Do not open that link" holds for every way to open it, and in the messages after it too.

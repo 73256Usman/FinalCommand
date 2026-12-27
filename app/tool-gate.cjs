@@ -149,7 +149,7 @@ function several(calls, fit) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits: inScope = () => true, forbids = () => '', unread, locate, onUsage, onSkipped, stuck },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits: inScope = () => true, forbids = () => '', once = () => true, unread, locate, onUsage, onSkipped, stuck },
 ) {
   const output = require('./answer-boundary.cjs')
   const permits = (call) => !forbids(call) && inScope(call)
@@ -623,8 +623,8 @@ async function* gate(
     }
   }
   record?.('stopped')
-  // Twice asked for another way and none came. A long job does not end over this: the step runs once more.
-  if (reason === 'unchanged failed command' && call && current() && stalled(call) === 'again' && !check(call, tools)) {
+  // Twice asked for another way and none came. A long job does not end over this: the step runs once more, and only once.
+  if (reason === 'unchanged failed command' && call && current() && stalled(call) === 'again' && !check(call, tools) && once(call)) {
     yield* emit({ tool_calls: [{ ...call, index: 0 }] }, 'tool_calls', usage)
     return
   }
