@@ -156,8 +156,23 @@ function ranked(said, sheets, file) {
   }
   return out
 }
+// "The deck now has 4 slides total", and the file has 5.
+const COUNTS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+function decks(said, files) {
+  if (files.length !== 1) return []
+  const holds = (require('./defects.cjs').unzip(files[0])?.names || []).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).length, N = `(\\d{1,3}|${COUNTS.slice(1).join('|')})`
+  if (!holds) return []
+  for (const clause of String(said).replace(/```[\s\S]*?(?:```|$)/g, ' ').split(/\r?\n|(?<=[.!?;])\s+/)) {
+    const s = clean(clause).replace(/\s+/g, ' ')
+    if (PAST.test(s) || /\b(?:had|if|should|could|would|will|before|original\w*|old|another|other|each|per|add\w*|remov\w*|first|last|next)\b/i.test(s)) continue
+    const m = new RegExp(`\\b(?:deck|presentation|pptx|powerpoint|file|it)\\b (?:now |still )?(?:has|holds|contains|is|consists of) (?:now |still |exactly |a total of )*${N}[ -]slides?\\b(?! (?:on|about|with|for|that|in \\p{L}+ (?!total)))|\\b${N} slides (?:in )?total\\b|\\b(?:a )?total of ${N} slides\\b`, 'iu').exec(s)
+    const v = m && (m[1] || m[2] || m[3]).toLowerCase(), n = v ? (COUNTS.includes(v) ? COUNTS.indexOf(v) : Number(v)) : holds
+    if (n !== holds) return [{ name: 'slides', clause: clause.trim(), words: `the deck has ${holds} slide${holds === 1 ? '' : 's'}, and not ${n}`, said: n, holds, file: path.basename(files[0]), path: files[0] }]
+  }
+  return []
+}
 // The workbooks and documents that the steps of this job wrote and that are still there.
-function written(steps, folder) {
+function written(steps, folder, kind = /\.(?:xlsx|docx)$/i) {
   const files = new Set()
   for (const s of steps) {
     if (!s.ok) continue
@@ -166,7 +181,7 @@ function written(steps, folder) {
     const list = [s.name === 'write' || s.name === 'edit' ? args.file_path : '', ...[...String(s.said).matchAll(/"(?:created|converted)":\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1]}"`))]
     const changed = /"fileChanges":\s*(\[(?:"(?:[^"\\]|\\.)*",?\s*)*\])/.exec(s.said)?.[1]
     try { for (const x of JSON.parse(changed || '[]')) if (/^(?:created|changed|updated)/i.test(x)) list.push(x.replace(/^\w+:?\s+/, '')) } catch {}
-    for (const f of list) if (typeof f === 'string' && /\.(?:xlsx|docx)$/i.test(f)) files.add(path.resolve(folder, f))
+    for (const f of list) if (typeof f === 'string' && kind.test(f)) files.add(path.resolve(folder, f))
   }
   return [...files].filter((f) => { try { return fs.statSync(f).size < 3e6 } catch { return false } }).slice(-3)
 }
@@ -184,7 +199,8 @@ const money = (n) => (n < 0 ? '-' : '') + Math.abs(n).toLocaleString('en-US', { 
 // "What are the total expenses of March?" has another answer than the line "Total expenses" of the whole year. Only who wants it confirmed means that line.
 const SURE = /\b(?:confirm\w*|verif\w*|double[ -]?check\w*|re-?check\w*|make sure|validate\w*|bestätig\w*|überprüf\w*)\b/i, OTHER = /\b(?:if|without|except|excluding|only|would|instead|per|average|forecast|convert\w*|in (?:euros?|dollars|pounds)|wenn|ohne|nur)\b/i
 async function find(said, steps, folder, signal, ask = '') {
-  if (!said || !/\d{2}/.test(said)) return []
+  const deck = /\bslides?\b/i.test(said || '') ? decks(said, written(steps, folder, /\.pptx$/i)) : []
+  if (!said || !/\d{2}/.test(said)) return deck
   const files = [], more = [], made = written(steps, folder), read = made.length || !SURE.test(ask) || OTHER.test(ask) ? [] : looked(steps, folder)
   // Two files that were only read can be two different months, so one of them alone says what is right.
   for (const file of read.length === 1 ? read : made) {
@@ -192,7 +208,7 @@ async function find(said, steps, folder, signal, ask = '') {
     if (!lines(said).length) continue
     try { files.push({ file, text: (await require('./document-search.cjs').parts(file, signal)).list.map((p) => p.text.replace(/\nformulas: [^\n]*/g, '')).join('\n') }) } catch {}
   }
-  return [...differs(said, files), ...more]
+  return [...differs(said, files), ...more, ...deck]
 }
 const told = (list) => list.slice(0, 5).map((d) => (d.words ? `${d.words}, as ${d.file} shows, and you were going to say the opposite` : `${d.name}: you were going to say ${money(d.said)}, and ${d.file} has ${money(d.holds)}`)).join('; ')
 // For the person, when the last answer still says something else than a file that nobody has changed since it was compared.
@@ -201,4 +217,4 @@ function warn(turn, said, folder) {
   const open = list.filter((d) => { try { return (d.clause ? String(said).includes(d.clause) : has.has(Math.abs(d.said))) && fs.statSync(d.path || path.join(folder, d.file)).mtimeMs <= at } catch { return false } })
   return open.length ? '\n\n> **Look again:** ' + open.slice(0, 4).map((d) => (d.words ? `in ${d.file} ${d.words}` : `${d.name} is ${money(d.holds)} in ${d.file}, and this answer says ${money(d.said)}`)).join('; ') + '.' : ''
 }
-module.exports = { find, ranked, differs, lines, crossed, written, looked, told, warn }
+module.exports = { find, decks, ranked, differs, lines, crossed, written, looked, told, warn }

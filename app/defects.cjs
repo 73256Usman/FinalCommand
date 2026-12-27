@@ -316,13 +316,17 @@ function coded(file) {
 // "## Risks" and "**Goal**" in a Word file or on a slide: marks of a text file, which nothing turns into a look there. And a table with several empty
 // rows, because the script made the rows first and then added the filled ones below them.
 function rawMarks(file, form) {
-  const z = unzip(file), marks = [], empty = [], twice = [], word = (x) => plain([...x.matchAll(/<[aw]:t(?: [^>]*)?>([^<]*)<\/[aw]:t>/g)].map((m) => m[1]).join(''))
+  const z = unzip(file), marks = [], empty = [], twice = [], glued = [], word = (x) => plain([...x.matchAll(/<[aw]:t(?: [^>]*)?>([^<]*)<\/[aw]:t>/g)].map((m) => m[1]).join(''))
   for (const n of (z?.names || []).filter((x) => /^(?:ppt\/slides\/slide\d+|word\/document)\.xml$/.test(x))) {
     const xml = z.read(n)
     if (!xml || xml.length > 5e6) continue
     for (const [p] of xml.matchAll(/<([aw]):p[ >][^]*?<\/\1:p>/g)) { const s = word(p).trim(); if (/^#{2,6} \S|^# \p{Lu}|(?<![\w*])\*\*(?=\S)[^*\n]{1,200}\S\*\*(?![\w*])|^\|(?: ?:?-{2,}:? ?\|)+$/u.test(s)) marks.push(s)
       // A point of a list that brings the dash of the notes along: "• - 8 years".
-      else if (/^[-•*–] \S/.test(s) && !/^[-–] ?[$€£]?\d[\d.,]*%?$/.test(s) && /<w:numPr>(?!\s*<w:ilvl[^>]*\/>\s*<w:numId w:val="0")|<w:pStyle w:val="List(?:Bullet|Number)\d?"|<a:buChar\b/.test(p)) twice.push(s) }
+      else if (/^[-•*–] \S/.test(s) && !/^[-–] ?[$€£]?\d[\d.,]*%?$/.test(s) && /<w:numPr>(?!\s*<w:ilvl[^>]*\/>\s*<w:numId w:val="0")|<w:pStyle w:val="List(?:Bullet|Number)\d?"|<a:buChar\b/.test(p)) twice.push(s)
+      // Name, place and email went into one line, one run behind the other: "Jordan EllisLocation: Austin".
+      const runs = [...p.matchAll(/<([aw]):r[ >][^]*?<\/\1:r>|<a:br\b/g)].map(([r]) => plain([...r.matchAll(/<[aw]:t(?: [^>]*)?>([^<]*)<|<(?:w:br|w:cr|w:tab|a:br)\b/g)].map((m) => m[1] ?? ' ').join('')))
+      const i = runs.findIndex((r, k) => k && r.length > 5 && runs[k - 1].length > 5 && /[\p{Ll}\d]$/u.test(runs[k - 1]) && /^\p{Lu}\p{Ll}/u.test(r) && /\s/.test(runs[k - 1].trim() + r.trim()))
+      if (i > 0) glued.push(runs[i - 1].slice(-25) + runs[i].slice(0, 25)) }
     if (form) continue
     for (const [t] of xml.matchAll(/<([aw]):tbl>[^]*?<\/\1:tbl>/g)) {
       const rows = [...t.matchAll(/<([aw]):tr[ >][^]*?<\/\1:tr>/g)].map(([r]) => !word(r).trim() && !/<(?:w:drawing|w:pict|a:blip|w:sdt|w:fldChar)\b/.test(r)), gone = rows.filter(Boolean).length
@@ -331,6 +335,7 @@ function rawMarks(file, form) {
   }
   return [marks.length ? `shows the marks of a text file to the reader, such as "${marks[0].slice(0, 60)}"${marks.length > 1 ? ` and ${marks.length - 1} more` : ''}. Take the marks out and give these parts a real heading, list or bold letters` : '',
     twice.length > 1 ? `has ${twice.length} points of a list with two marks each, a bullet and a "${twice[0][0]}", such as "• ${twice[0].slice(0, 50)}". Take the "${twice[0][0]} " out of the text: the list sets its own mark` : '',
+    glued.length ? `runs separate parts together without a space, such as "${glued[0]}"${glued.length > 1 ? ` and ${glued.length - 1} more` : ''}. Put each part on a line of its own, or a sign such as " | " between them` : '',
     empty.length ? `has ${empty[0]} empty rows in a table${empty.length > 1 ? `, and ${empty.length - 1} more table${empty.length > 2 ? 's' : ''} like that` : ''}. The rows were made first and then filled ones were added below. Take the empty rows out, or make the table with only the row of the headings` : ''].filter(Boolean)
 }
 // "One page for each speaker", and the file has a single page.

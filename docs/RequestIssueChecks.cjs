@@ -644,6 +644,18 @@ async function lastOnes() {
   doc('once.docx', 'd.add_heading("Changes",1)\nfor s in ("-5%","- 12%","Rent - 900","Food"): d.add_paragraph(s, style="List Bullet")\nfor s in ("- a point","- one more"): d.add_paragraph(s)')
   check(/has 3 points of a list with two marks each, a bullet and a "-", such as "• - 8 years in operations"/.test(look('twice.docx')), '171: two marks before one point', look('twice.docx'))
   check(!/two marks/.test(look('once.docx')), '171: a value below zero, and dashes without a list, are fine', look('once.docx'))
+  // Name, place and email in one line, one behind the other.
+  doc('glued.docx', 'd.add_heading("Resume",1)\np=d.add_paragraph()\nfor s in ("Name: Ada Bo","Location: Leeds","Email: ada@example.com"): p.add_run(s)')
+  doc('apart.docx', 'd.add_heading("Resume",1)\np=d.add_paragraph()\nfor s in ("Name: Ada Bo\\n","Location: Leeds"," | ","Email: ada@example.com"): p.add_run(s)\nq=d.add_paragraph()\nq.add_run("Operations Lead ").bold=True\nq.add_run("Northwind Supply")\nr=d.add_paragraph()\nr.add_run("Power");r.add_run("Point")\nw=d.add_paragraph()\nw.add_run("Leeds office");w.add_run().add_break();w.add_run("Second floor")')
+  check(/runs separate parts together without a space, such as "Name: Ada BoLocation: Leeds"/.test(look('glued.docx')), '171: parts that run into each other', look('glued.docx'))
+  check(!/runs separate/.test(look('apart.docx')), '171: parts with a space, a sign or a new line between them are fine', look('apart.docx'))
+  // "The deck now has 4 slides total", and it has 5.
+  run('from pptx import Presentation\nimport sys\np=Presentation()\nfor i in range(5): p.slides.add_slide(p.slide_layouts[1]).shapes.title.text="Part %d" % i\np.save(sys.argv[1])', at('five.pptx'))
+  const T = app('file-totals.cjs'), slides = (said) => T.decks(said, [at('five.pptx')]).map((d) => d.words).join()
+  for (const s of ['Slide 3 is done. The deck now has 4 slides total.', 'The presentation has **four slides**.', 'A total of 6 slides.']) check(/^the deck has 5 slides, and not [46]$/.test(slides(s)), '171: a wrong number of slides: ' + s, slides(s))
+  for (const s of ['The deck now has 5 slides total.', 'Added 2 slides on costs.', 'The deck has 2 slides about money.', 'The deck had 4 slides before.', 'Slide 3 is now Unit Economics.', 'It has 3 slides with charts.']) check(!slides(s), '171: no wrong number of slides: ' + s, slides(s))
+  const found = await T.find('The deck has 4 slides.', [{ name: 'doc_analytics', args: '{}', said: JSON.stringify({ created: at('five.pptx') }), ok: true }], dir)
+  check(found.length === 1 && /five\.pptx/.test(T.told(found)), '171: the count is looked up in the file that the job made', found)
 }
 
 // The next round of the same requests: what a script writes over, a total that stops a row early, and credits that were taken off twice.
