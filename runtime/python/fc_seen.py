@@ -36,6 +36,23 @@ def _sheet(path):
     return "; ".join(out)
 
 
+def looks(path):
+    """The number formats that the cells of a workbook already have. A script that sets them once more changes nothing, and it looked as if they would not stay."""
+    if not path.lower().endswith((".xlsx", ".xlsm")) or os.path.getsize(path) > 1 << 20:
+        return ""
+    import openpyxl
+
+    said = []
+    for sheet in openpyxl.load_workbook(path).worksheets[:5]:
+        for col in sheet.iter_cols(max_col=min(sheet.max_column, 12), max_row=min(sheet.max_row, 2000)):
+            forms = {}
+            for c in col:
+                if c.value is not None and c.number_format not in ("General", "@"):
+                    forms.setdefault(c.number_format, []).append(c.row)
+            said += [f"{sheet.title}!{col[0].column_letter}{rows[0]}" + (f":{col[0].column_letter}{rows[-1]}" if len(rows) > 1 else "") + f" as {form}" for form, rows in forms.items()]
+    return f". These cells already have a number format, and it stands: {'; '.join(said[:10])}. If only that was wanted, it is done and needs no further script" if said else ""
+
+
 def _word(path):
     import docx
 

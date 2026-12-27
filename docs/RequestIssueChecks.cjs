@@ -848,6 +848,67 @@ async function lastSlips() {
   await apply(at('gap.xlsx'), { old: 'row 3: Salary | 5400', new: 'row 3: Salary | 5400 | 2026-07-01' })
   check(/^(?:2026-07-01|46204)[^|]*\|Salary\|5400\|$/.test(list('gap.xlsx')[2]), '165: without a new heading it goes into the only empty cell', list('gap.xlsx'))
 }
+// Issue 165: amounts as currency. The edit wrote "$5,400.00" over 5400 and heard that nothing would change, a script that set the look again and
+// again heard the same, and "YYYY-MM-DD" was missing as a text. Issue 153: a net that looks for "Expense" among names, and a script that stops at its headings.
+async function sameLook() {
+  const dir = path.join(temp, 'same-look'), at = (f) => path.join(dir, f), { defects, grids } = app('defects.cjs'), { apply } = app('office-edit.cjs')
+  fs.mkdirSync(dir)
+  const py = (code, ...more) => spawnSync(python, ['-B', '-c', code, ...more], { encoding: 'utf8', windowsHide: true, cwd: dir, env: { ...process.env, PYTHONPATH: path.dirname(python), PYTHONIOENCODING: 'utf-8' } })
+  const book = (f, all) => { py('import openpyxl,sys,json\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]).items():\n s=w.create_sheet(n)\n for r in rows: s.append(r)\nw.save(sys.argv[1])', at(f), JSON.stringify(all)); return at(f) }
+  const form = (f, ...cells) => py('import openpyxl,sys\nw=openpyxl.load_workbook(sys.argv[1])\nfor a in sys.argv[2:]:\n s,c=a.split("!");c=w[s][c];print(c.value,c.number_format)', at(f), ...cells).stdout.trim().split(/\r?\n/)
+  const no = async (f, old, now) => { try { return await apply(at(f), { old, new: now }) && 'changed' } catch (e) { return e.message } }
+  const all = { Q3: [['Category', 'Date', 'Amount'], ['Salary', null, 5400], ['Consulting', null, 950], ['Rent', null, 1950]], Summary: [['Metric', 'Value'], ['Total Income', "=SUM('Q3'!C2:C3)"], ['Total Expenses', "=SUM('Q3'!C4:C4)"], ['Net Savings', '=B2-B3']] }
+
+  book('a.xlsx', all)
+  let r = await apply(at('a.xlsx'), { old: 'row 2: Salary | 5400\nrow 3: Consulting | 950', new: 'row 2: Salary | $5,400.00\nrow 3: Consulting | $950.00' })
+  check(form('a.xlsx', 'Q3!C2', 'Q3!C3', 'Q3!C4').join() === '5400 $#,##0.00,950 $#,##0.00,1950 General', '165: an amount written with its sign shows with it', [form('a.xlsx', 'Q3!C2', 'Q3!C3', 'Q3!C4'), r])
+  check(/C2 5400 now shows as \$5,400\.00/.test(JSON.stringify(r)), '165: and the edit says so', r)
+  book('b.xlsx', all)
+  await apply(at('b.xlsx'), { old: 'Category|Date|Amount\nSalary||5400\nConsulting||950', new: 'Category|Date|Amount\nSalary||$5,400\nConsulting||€950' })
+  check(form('b.xlsx', 'Q3!C2', 'Q3!C3').join() === '5400 $#,##0,950 €#,##0', '165: also in the short way to write a row', form('b.xlsx', 'Q3!C2', 'Q3!C3'))
+  // The result of a formula: its look changes, the formula stays.
+  py('import openpyxl\nw=openpyxl.load_workbook("a.xlsx")\nw["Summary"]["B2"]=6350\nw["Summary"]["B3"].number_format="$#,##0"\nw.save("c.xlsx")')
+  await apply(at('c.xlsx'), { old: 'row 2: Total Income | 6350', new: 'row 2: Total Income | $6,350.00' })
+  check(form('c.xlsx', 'Summary!B2').join() === '6350 $#,##0.00', '165: a total too', form('c.xlsx', 'Summary!B2'))
+  // Another amount is a new amount, and a wrong one is not taken for a look.
+  await apply(at('a.xlsx'), { old: 'row 4: Rent | 1950', new: 'row 4: Rent | $2,000.00' })
+  check(/^2000(?:\.0)? /.test(form('a.xlsx', 'Q3!C4')[0]), '165: a new amount is one', form('a.xlsx', 'Q3!C4'))
+  book('d.xlsx', { T: [['Part', 'Price'], ['Bolt', 12.4], ['Nut', 3]] })
+  await apply(at('d.xlsx'), { old: 'row 2: Bolt | 12.4', new: 'row 2: Bolt | $12' })
+  check(/^12 /.test(form('d.xlsx', 'T!B2')[0]), '165: a rounded price is a new price', form('d.xlsx', 'T!B2'))
+
+  const lines = 'import openpyxl, copy\nwb = openpyxl.load_workbook("a.xlsx")\nws = wb["Q3"]\nfor r in range(2, 8):\nws.cell(row=r, column=3).number_format = "yyyy-mm-dd"\nwb.save("a.xlsx")'
+  r = await no('b.xlsx', 'row 4: Net Savings | -1950', 'row 4: Net Savings | -1950\nApply formatting:\n' + lines)
+  check(!/^changed/.test(r) && grids(at('b.xlsx'))[1].rows.size === 4, '165: the lines of a script are no rows', r)
+  book('e.xlsx', { T: [['Item', 'Note'], ['Bolt', 'import from Spain'], ['Nut', 'for all sizes']] })
+  r = await no('e.xlsx', 'row 3: Nut | for all sizes', 'row 3: Nut | for all sizes\nrow 4: Screw | import from Italy\nrow 5: Washer | with ring')
+  check(r === 'changed' && grids(at('e.xlsx'))[0].rows.size === 5, '165: rows that only sound like it are rows', r)
+
+  // A net that takes nothing away, because no cell says "Expense".
+  const net = (x, more = {}) => ({ ...all, ...more, Summary: [...all.Summary.slice(0, 3), ['Net Savings', x]] }), faulty = "=SUM('Q3'!C2:C3)-SUMIF('Q3'!A:A,\"Expense\",'Q3'!C:C)"
+  const said = (sheets) => app('sheet-sums.cjs').broken(Object.entries(sheets).map(([name, [headers, ...rows]]) => ({ name, headers, rows })), '', '') || ''
+  check(/looks for "expense", and no cell on that sheet says so[^;]*: B4 /.test(defects(book('n.xlsx', net(faulty)), { fresh: true, asked: 'make a budget' }).join('\n')) && /right formula is: B4 on the sheet "Summary" =B2-B3/.test(defects(at('n.xlsx'), { fresh: true, asked: 'make a budget' }).join('\n')), '165: a net that looks for a kind among names', defects(at('n.xlsx'), { fresh: true, asked: 'make a budget' }))
+  const typed = [['Type', 'Item', 'Amount'], ['Income', 'Salary', 5400], ['Income', 'Consulting', 950], ['Expense', 'Rent', 1950]]
+  for (const [what, s] of [['with a column for the kinds', net(faulty, { Q3: typed })], ['one that has no such row yet', { ...net(faulty.replace('SUM(\'Q3\'!C2:C3)', "SUMIF('Q3'!A:A,\"Income\",'Q3'!C:C)"), { Q3: typed.slice(0, 3) }) }], ['two totals', net('=B2-B3')]]) {
+    const out = [defects(book('m.xlsx', s), { fresh: true, asked: 'make a budget' }).join('\n'), said(s)].join('\n')
+    check(!/no cell on that sheet says so/.test(out), '165: a net is right: ' + what, out)
+  }
+
+  // Openpyxl, as small models write it.
+  const run = (code) => py('import fc_books\nfc_books.watch("")\nfrom openpyxl import Workbook, load_workbook\nfrom openpyxl.styles import PatternFill, Font\nwb = Workbook(); ws = wb.active\nws.append(["Property", "Price (USD)"]); ws.append(["Elm", 380000])\n' + code)
+  r = run('for h, w in zip(["Property", "Price (USD)", "Nothing"], [15, 21, 9]): ws.column_dimensions[h].width = w\nwb.save("w.xlsx")\nd = load_workbook("w.xlsx").active.column_dimensions\nprint(d["A"].width, d["B"].width, sorted(d))')
+  check(/^15\.0 21\.0 \['A', 'B'\]/.test(r.stdout), '153: a width by the heading of its column', [r.stdout, r.stderr])
+  r = run('ws.column_dimensions["B"].width = 30\nws.column_dimensions["AA"].width = 5\nwb.save("w.xlsx")\nd = load_workbook("w.xlsx").active.column_dimensions\nprint(d["B"].width, sorted(d))')
+  check(/^30\.0 \['AA', 'B'\]/.test(r.stdout), '153: a letter is a letter', [r.stdout, r.stderr])
+  r = run('blue = PatternFill("solid", fgColor="1F4E79")\nfor n, row in enumerate(ws.iter_rows()):\n    for c in row:\n        ws[c].fill = blue if n == 0 else None\n        ws[c].font = Font(bold=True) if n == 0 else None\nwb.save("w.xlsx")\nw = load_workbook("w.xlsx").active\nprint(w["A1"].fill.fill_type, w["A2"].fill.fill_type, w["A1"].font.b, bool(w["A2"].font.b))')
+  check(/^solid None True False/.test(r.stdout), '153: no fill is no fill, and a cell names itself', [r.stdout, r.stderr])
+  const { looks } = { looks: (f) => py('import fc_seen,sys\nprint(fc_seen.looks(sys.argv[1]))', at(f)).stdout.trim() }
+  check(/Q3!C2:C3 as \$#,##0\.00/.test(looks('a.xlsx')) && !looks('n.xlsx'), '165: a script that sets a look twice hears that it stands', [looks('a.xlsx'), looks('n.xlsx')])
+  const { note, begin } = app('as-asked.cjs'), ask = 'Format dates as YYYY-MM-DD, amounts as currency', since = Date.now()
+  begin(since); note(at('a.xlsx'), 'ws["C2"].value = "YYYY-MM-DD"\nws["A9"].value = "amounts as currency"', ask, since)
+  const gone = app('as-asked.cjs').faults(at('a.xlsx'), ask).join('\n')
+  check(/does not hold "amounts as currency"/.test(gone) && !/YYYY/.test(gone), '165: the form of a day is no text that is missing', gone)
+}
 async function editedToo() {
   const dir = path.join(temp, 'edited'); fs.mkdirSync(dir)
   const at = (f) => path.join(dir, f), { grids, defects, twin } = app('defects.cjs'), given = app('given.cjs'), tools = app('local-tools.cjs'), sums = app('sheet-sums.cjs'), { correct } = app('sheet-results.cjs'), { misstated } = app('as-asked.cjs')
@@ -1089,7 +1150,7 @@ async function units() {
 
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

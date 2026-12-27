@@ -925,7 +925,7 @@ function check(rows, name = '', book = null, strict = false) {
     }
     const days = ofDays(at, r, c, x, book)
     if (days) { out.push({ ...days, here: letter(c) + r, x }); continue }
-    const refused = refuses(x) || nowhere(x, book), next = repeated(at, r, c, x), word = wordless(at, r, c, x, book) || misnamed(at, r, c, x, book) || require('./sheet-form.cjs').parted(at, r, c, x, book)
+    const refused = refuses(x) || nowhere(x, book), next = repeated(at, r, c, x), word = wordless(at, r, c, x, book) || misnamed(at, r, c, x, book) || require('./sheet-form.cjs').parted(at, r, c, x, book) || require('./sheet-form.cjs').unkind(at, r, c, x, book)
     if (refused) { out.push({ what: refused, sure: true, never: true, here: letter(c) + r, x, right: '' }); continue }
     if (word?.right) { out.push({ ...word, here: letter(c) + r, x }); continue }
     const units = require('./sheet-units.cjs').fault(at, r, c, x)

@@ -234,6 +234,10 @@ def styled(kind, value):
         return PatternFill("solid", fgColor=value.fgColor, bgColor=value.bgColor)
     if kind == "_fills" and isinstance(value, str) and re.fullmatch(r"[0-9A-Fa-f]{6}", color(value)):
         return PatternFill("solid", fgColor=color(value))
+    if value is None:
+        # "cell.fill = header if r == 1 else None": no fill of its own.
+        plain = {"_fonts": Font, "_fills": PatternFill, "_borders": Border, "_alignments": Alignment, "_protections": Protection}.get(kind)
+        return plain() if plain else value
     if not isinstance(value, dict):
         return value
     pick = lambda allowed, d: {allowed[k]: v for k, v in ((str(k).lower().replace("-", "").replace("_", ""), v) for k, v in d.items()) if k in allowed}
@@ -310,6 +314,7 @@ def _free(ws, own):
 
 
 def ready(moving=True):
+    from openpyxl.cell.cell import Cell
     from openpyxl.chart._chart import ChartBase
     from openpyxl.chart.bar_chart import BarChart
     from openpyxl.chart.series import SeriesLabel
@@ -354,8 +359,24 @@ def ready(moving=True):
         for name, axis, sign in (("insert_rows", "row", 1), ("insert_cols", "column", 1), ("delete_rows", "row", -1), ("delete_cols", "column", -1)):
             wrap(Worksheet, name, mover(axis, sign))
 
+    def widths(ws):
+        """ws.column_dimensions["Price (USD)"].width: the column with this heading. A name that is no column made the whole workbook impossible to save."""
+        from openpyxl.utils import get_column_letter
+
+        own = ws.column_dimensions
+        for key in [k for k in own if not (isinstance(k, str) and re.fullmatch(r"[A-Z]{1,3}", k))]:
+            one, want = own.pop(key), " ".join(str(key).split()).lower()
+            at = next((c.column for row in ws.iter_rows(max_row=min(ws.max_row, 10)) for c in row if c.value is not None and " ".join(str(c.value).split()).lower() == want), int(want) if want.isdigit() and 0 < int(want) < 16385 else 0)
+            if at and one.width and get_column_letter(at) not in own:
+                own[get_column_letter(at)].width = one.width
+
     def saving(real):
         def save(self, filename):
+            try:
+                for ws in self.worksheets:
+                    widths(ws)
+            except Exception:
+                pass
             try:
                 settle(self)
                 # Without this Excel draws a chart of this version of openpyxl without its axes.
@@ -404,6 +425,9 @@ def ready(moving=True):
 
     def getting(real):
         def item(self, key):
+            # "ws[cell]" with a cell that the loop has in its hand is this cell.
+            if isinstance(key, Cell) and key.parent is self:
+                return key
             out = real(self, key)
             return Cells(Cells(x) if isinstance(x, tuple) else x for x in out) if isinstance(out, tuple) else out
         return item

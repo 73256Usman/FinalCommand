@@ -18,13 +18,14 @@ function text(file) {
 const STRING = /(?<![\w\\])(["'])((?:[^"'\\\n]|\\.|(?!\1)["'])*)\1/g
 const ADDS = /\b(?:insert_rows|insert_cols|append|add_row|add_paragraph|add_heading|add_slide|insert_paragraph_before)\s*\(/
 const PUTS = /\.(?:text|value)\s*=(?!=)\s*(.+)$|\b(?:append|add_paragraph|add_heading|add_run|insert_paragraph_before|cell)\s*\((.+)$/
+const DAYS = /^[ymdhs]+(?:[-/.: ,]+[ymdhs]+)+$/i
 // The words and values that a script writes into a file as they stand in it.
 function written(code) {
   const out = new Set()
   for (const line of code.split('\n')) {
     const m = /^\s*(?:#|print\b|if\b|elif\b|while\b|assert\b)/.test(line) ? null : PUTS.exec(line)
-    // A text that is put together or replaced is not there as it stands in the script.
-    if (m) for (const s of (m[1] ?? m[2]).matchAll(STRING)) if (!/[{=]/.test(s[2]) && !/\.replace\s*\(|\bre\.sub\s*\(/.test(line) && /[\p{L}\p{N}]{3}/u.test(s[2])) out.add(s[2])
+    // A text that is put together or replaced is not there as it stands in the script, and "YYYY-MM-DD" says how a cell looks.
+    if (m) for (const s of (m[1] ?? m[2]).matchAll(STRING)) if (!/[{=]/.test(s[2]) && !/\.replace\s*\(|\bre\.sub\s*\(/.test(line) && /[\p{L}\p{N}]{3}/u.test(s[2]) && !DAYS.test(s[2])) out.add(s[2])
   }
   return [...out]
 }

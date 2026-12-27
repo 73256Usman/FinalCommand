@@ -235,4 +235,25 @@ function rescue(given, want, ask) {
 const passed = new Set()
 const pass = (file) => { if (passed.size > 200) passed.clear(); passed.add(String(file).toLowerCase()) }, passes = (file) => passed.delete(String(file).toLowerCase())
 const told = (gone) => `These cells had a formula that no program can work out, so they are empty in the file: ${gone.slice(0, 10).map((g) => `${g.place}${g.name ? ` for "${g.name.slice(0, 40)}"` : ''} (it was =${g.x.slice(0, 60)})`).join('; ')}${gone.length > 10 ? ` and ${gone.length - 10} more` : ''}. Put the right formula in with edit if the request needs one there. If they stay empty, say so in the answer.`
-module.exports = { absolute, misbalanced, signed, block, due, headed, freed, widened, margins, parted, balance, rescue, pass, passes, told }
+// "Net Savings" as SUM(B2:B3)-SUMIF(A:A,"Expense",B:B), where column A holds "Rent" and "Groceries" and no cell says "Expense": nothing is taken
+// away, and the net is all of the income. The lines for both sides stand in the same summary, so the net is the one less the other.
+const SUMIFS = /(?<![\w.])SUMIFS?\(((?:'(?:[^']|'')*'|[^()'"])*),\s*"=?([^"<>*?]+)"([^()]*)\)/gi, SAVED = /(?<!\p{L})(?:savings?|cash ?flow)(?!\p{L})/iu
+function unkind(at, r, c, x, book) {
+  const { sided, NET } = S().words, { look, letter, reads } = S()
+  if (!book || !(NET.test(at.name(r)) || SAVED.test(at.name(r)))) return null
+  const calls = (y) => [...y.matchAll(SUMIFS)].map((m) => ({ word: m[2].trim().toLowerCase(), place: reads(m[0].replace(/^SUMIFS\([^,]*,/i, 'SUMIF('))[0] }))
+  const lost = calls(x).find(({ word, place }) => {
+    const rows = place && book.get((place.sheet ?? at.tab ?? '').toLowerCase())
+    if (!rows || rows.size > 5000 || place.c1 !== place.c2 || !(sided(word) || /^(?:credits?|debits?)$/.test(word))) return false
+    const { top, label } = look(rows), said = (o) => (o && !o.f ? String(o.v).trim().toLowerCase() : '')
+    const names = [...rows].filter(([i, row]) => i > top && !label(i) && /\p{L}/u.test(said(row.get(place.c1)))).map(([, row]) => said(row.get(place.c1)))
+    // A line of the same summary that finds its word there shows that the column does name kinds, and this one has no row yet.
+    const found = [...at.rows.values()].flatMap((row) => [...row.values()]).filter((o) => o.f).flatMap((o) => calls(o.x)).some((o) => o.place?.c1 === place.c1 && o.place.sheet?.toLowerCase() === place.sheet?.toLowerCase() && names.includes(o.word))
+    return names.length > 1 && !found && ![...rows.values()].some((row) => [...row.values()].some((o) => said(o) === word))
+  })
+  if (!lost) return null
+  const lines = (mine) => [...at.rows].filter(([i, row]) => i !== r && i > at.top && sided(at.name(i)) === mine && !NET.test(at.name(i)) && row.get(c)?.f).map(([i]) => i), [plus, minus] = [lines(1), lines(-1)]
+  const right = plus.length === 1 && minus.length === 1 ? letter(c) + plus[0] + '-' + letter(c) + minus[0] : ''
+  return { what: 'looks for "' + lost.word + '", and no cell on that sheet says so, so this part of it is 0' + (right ? '' : '. Take the total of the costs away from the total of the income'), sure: true, right }
+}
+module.exports = { unkind, absolute, misbalanced, signed, block, due, headed, freed, widened, margins, parted, balance, rescue, pass, passes, told }

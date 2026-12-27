@@ -1020,7 +1020,7 @@ class Book:
         there = self.cells(sheet)
         for col, value in zip(cols, parts):
             was, date = cells.get(col, ("", False))
-            if flat(value) == flat(was):
+            if flat(value) == flat(was) or not date and self.signed(sheet, row, col, value, was):
                 continue
             at, c = f"{letter(col)}{row}", there.get((row, col))
             f = c.find(S + "f") if c is not None else None
@@ -1054,6 +1054,34 @@ class Book:
             self.said += self.aside
             self.aside = []
         return kept
+
+    def signed(self, sheet, row, col, value, was):
+        """"$5,400.00" over 5400 is the same amount, and it is meant to show as money. Gives True when only the look of the cell was asked for."""
+        said, own = as_shown(value)
+        there, c = as_shown(was)[0] or "", self.cells(sheet).get((row, col))
+        m = re.fullmatch(r"(-?)([$€£]?)\s?(-?)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?)\s?([$€£]?)", (said or "").strip())
+        if c is None or not m or bool(m[2]) == bool(m[6]) or not re.fullmatch(r"-?\d+(?:\.\d+)?", there.strip()):
+            return False
+        f = c.find(S + "f")
+        if self.kind(c) not in ("number", "formula") or own and (f is None or not same(own, f.text)):
+            return False
+        # The result of a formula may be written rounded. A typed number that is another one is a new number.
+        amount = float((m[1] or m[3]) + m[4].replace(",", ""))
+        if abs(amount - float(there)) > (0.5 * 10 ** -len(m[5] or "") if f is not None else 0) + 1e-9:
+            return False
+        digits = "#,##0" + ("." + "0" * len(m[5]) if m[5] else "")
+        code = m[2] + digits if m[2] else f'{digits} "{m[6]}"'
+        # A cell that shows a sign of money already keeps its look.
+        if not re.search(r"[$€£¥₹]", self.look(c)):
+            c.set("s", self.dated(c.get("s"), code))
+            self.said.append(f"{letter(col)}{row} {there} now shows as {said.strip()}")
+        return True
+
+    def look(self, c):
+        """The number format of a cell."""
+        tree = self.pack.tree(next(p for _, kind, p in self.pack.rels(self.main) if kind == "styles"))
+        n = tree.find(S + "cellXfs")[int(c.get("s") or 0)].get("numFmtId") or "0"
+        return "$" if n in ("5", "6", "7", "8", "42", "44") else next((f.get("formatCode") or "" for f in tree.iter(S + "numFmt") if f.get("numFmtId") == n), "")
 
     def followed(self, sheet, formula, was):
         """The same edit put a new column in front of the amounts and wrote the total with their old letter: =SUM(B2:B7) means C2:C7 now."""
@@ -1115,17 +1143,17 @@ class Book:
         c.set("s", self.dated(c.get("s")))
         return "date"
 
-    def dated(self, base):
-        """The look of a cell with the form of a day."""
+    def dated(self, base, code="yyyy-mm-dd"):
+        """The look of a cell with the form of a day, or with another number format."""
         tree = self.pack.tree(next(p for _, kind, p in self.pack.rels(self.main) if kind == "styles"))
         forms, looks = tree.find(S + "numFmts"), tree.find(S + "cellXfs")
         if forms is None:
             forms = etree.Element(S + "numFmts")
             tree.insert(0, forms)
-        one = next((f.get("numFmtId") for f in forms if f.get("formatCode") == "yyyy-mm-dd"), None)
+        one = next((f.get("numFmtId") for f in forms if f.get("formatCode") == code), None)
         if one is None:
             one = str(max([163, *(int(f.get("numFmtId")) for f in forms)]) + 1)
-            etree.SubElement(forms, S + "numFmt", numFmtId=one, formatCode="yyyy-mm-dd")
+            etree.SubElement(forms, S + "numFmt", numFmtId=one, formatCode=code)
             forms.set("count", str(len(forms)))
         look = copy.deepcopy(looks[int(base or 0)])
         look.set("numFmtId", one)
@@ -1302,6 +1330,9 @@ def taken_apart(text):
 
 def loose(book, text, old, new, every):
     """The new text and the cells to set, when the old text does not stand there word for word. None when the place is not clear."""
+    # "Salary||5400": the same rows without the spaces around their lines.
+    if all(" | " not in x for x in (old, new)) and re.search(r"\S\|\S|\|\|", old):
+        old, new = (re.sub(r"[ \t]*\|[ \t]*", " | ", x) for x in (old, new))
     (rows, cells), (now, sets) = taken_apart(old), taken_apart(new)
     real = lambda sheet, a: book.first.get((sheet, *book.spot(a)))
     if rows:
@@ -1364,6 +1395,10 @@ def loose(book, text, old, new, every):
     return text, out
 
 
+# A line of a Python script.
+CODE = re.compile(r"(?:import [\w., ]+$|from [\w.]+ import .|(?:for .+ in .+|with .+|if .+|def \w+\(.*\)):$|[A-Za-z_]\w* = [\w.]+[(\[]|[A-Za-z_]\w*\.[\w.]+\(.*\)(?:\.\w+)*(?: = .+)?$|\w+\[.+\](?:\.\w+)* = .)")
+
+
 def told(text):
     """{(sheet, cell): formula} of the lines that begin with "formulas:"."""
     return {(s, a): v for s, a, v in taken_apart("\n".join(x for x in text.replace("\r\n", "\n").split("\n") if MARK.match(x.strip()) or x.strip().startswith("formulas: ")))[1]}
@@ -1377,6 +1412,10 @@ def edit_book(book, was, now, sets=()):
             continue
         if name not in book.sheets or len(book.values.get(name, [])) != len(lines):
             raise No(f'The sheet "{name}" cannot be changed this way.')
+        # "Apply formatting:" and the lines of a script came as new rows below the totals.
+        fresh = [x for x in ([flat(" ".join(cut(x))) for x in new]) if CODE.match(x)]
+        if len(fresh) > 1 and not any(CODE.match(flat(" ".join(cut(x)))) for x in lines):
+            raise No(f'"{fresh[0][:80]}" and the lines with it are a script and no rows, so nothing was changed. Run them with run_python instead, and give edit only the rows of the sheet.')
         lines = book.inserted(name, lines, new)
         rows = book.values[name]
         head = sorted(max((r[1] for r in rows[:5]), key=len, default={}))
