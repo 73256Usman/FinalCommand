@@ -1435,6 +1435,8 @@ class Bridge {
           stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call) || (mode === 'work' && feedback.stuck(body.messages, call) ? 'again' : false),
           reuse: null,
           permits: (call) => require('./task-guard.cjs').permits(guided, call),
+          // "Do not open that link" holds for every way to open it, and in the messages after it too.
+          forbids: (call) => require('./web-way.cjs').forbids(call, body.messages.filter((m) => m.role === 'user').map((m) => require('./places.cjs').typed(typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))).filter((t) => t && !/^\s*</.test(t))),
           unread: (call) => require('./work-plan.cjs').unread(guided?.projectJob, call),
           undoes: (call) => require('./final-check.cjs').undoes(liveTurn, call),
           locate: (call) => {

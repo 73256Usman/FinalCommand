@@ -140,7 +140,7 @@ function encode(p) {
 const done = 'data: [DONE]\n\n'
 // Nothing of such a reply can be trusted, so the model starts this step again with any tool.
 // The way out of these is mostly another tool, so the next request may use any of them.
-const OPEN = new Set(['duplicate file change', 'undoes a correction', 'unchanged failed command'])
+const OPEN = new Set(['duplicate file change', 'undoes a correction', 'unchanged failed command', 'forbidden address'])
 const FRESH = new Set(['conflicting calls', 'missing tool request', 'legacy tool call', 'oversize tool request', 'endless tool request', 'unavailable tool', 'invalid identity'])
 // What the end check asked for may be several steps, such as seven pictures to look at. All that may run together are taken.
 function several(calls, fit) {
@@ -149,9 +149,10 @@ function several(calls, fit) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits = () => true, unread, locate, onUsage, onSkipped, stuck },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits: inScope = () => true, forbids = () => '', unread, locate, onUsage, onSkipped, stuck },
 ) {
   const output = require('./answer-boundary.cjs')
+  const permits = (call) => !forbids(call) && inScope(call)
   // A call that only names changes to the last script becomes the complete script, before anything looks at it.
   const check = (call, list, leaked) => validate(call, list, leaked) || (expand?.(call), '')
   const inspect = output.inspector()
@@ -478,7 +479,8 @@ async function* gate(
         seen?.has(item.id) ? 'replayed tool request'
         : ids.has(item.id) ? 'conflicting calls'
         : invalid ||
-          (replay(item) || (asked.has(same) && fileChange.has(item.function.name)) ? 'duplicate file change'
+          (forbids(item) ? 'forbidden address'
+          : replay(item) || (asked.has(same) && fileChange.has(item.function.name)) ? 'duplicate file change'
           : undoes(item) ? 'undoes a correction'
           : !permits(item) ? 'unverified scope'
           : stalled(item) ? 'unchanged failed command' : '')
@@ -522,6 +524,7 @@ async function* gate(
       'duplicate file change',
       'undoes a correction',
       'unchanged failed command',
+      'forbidden address',
       'conflicting calls',
       'replayed tool request',
       'missing tool request',
@@ -541,6 +544,8 @@ async function* gate(
         ? 'That exact change was already made earlier in this turn. Do not repeat it. Make the next change that is still needed, or finish with the answer.'
         : reason === 'unchanged failed command'
         ? 'That exact step already ran, and nothing has changed since, so it would bring the same result. Read that result above, then write the step in a different way, use another tool, or go on with the next part of the request.'
+        : reason === 'forbidden address'
+        ? `The person said that ${forbids(call)} must not be opened, so it was not opened. Its owner would see the visit. Judge the address by its text and by what the person wrote, say that you did not open it, and answer now.`
         : reason === 'undoes a correction'
         ? 'That would undo a change that the request needs. Keep the file as it is now and finish with a short answer in text.'
         : reason === 'unavailable tool'
@@ -625,6 +630,10 @@ async function* gate(
   }
   if (reason === 'unchanged failed command') {
     yield* emit({content:'The previous command failed. I stopped an identical retry before it ran. The task is incomplete. Review the command error above before continuing.'},'stop',usage)
+    return
+  }
+  if (reason === 'forbidden address') {
+    yield* emit({ content: 'I did not open that address, because you asked me not to.' }, 'stop', usage)
     return
   }
   if (reason === 'duplicate file change') {

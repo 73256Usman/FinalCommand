@@ -46,8 +46,63 @@ const UNSURE = new RegExp([
 const SEEN = /(?<![\p{L}])hat\b[^.?!\n]{0,40}https?:\/\/\S+[^.?!\n]{0,40}(?<![\p{L}])(?:geöffnet|besucht|aufgerufen|angeklickt|geklickt)(?![\p{L}])/iu
 const evidence = (ask) => { const rest = around(ask), marked = mark(ask); return ABOUT.test(rest) || FEARED.test(rest) || (UNSURE.test(rest) && !OWN.test(marked) && !(READS.test(marked) && !YOURS.test(rest))) || SEEN.test(ask) || LOGGED.test(ask) }
 const distant = (u) => !/^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)
-const asked = (u, ask) => distant(u) && evidence(ask)
-const doubt = (ask) => links(ask).some(distant) && evidence(ask)
+// "Do NOT click or open that link." That holds for every address, on this PC too. "The links do not open" is a fault and no order, so in front
+// of the "do not" stands the start of a sentence and not the thing that fails.
+const GOES = String.raw`(?:click|tap|open|visit|go(?:ing)? to|follow|load|fetch|brows(?:e|ing)(?: to)?|access|connect(?:ing)? to)(?:ing|p?ing)?`
+const PLAINLY = String.raw`(?:$|[.,;:!?)"”\n—–]|${SPOT}|(?:at|itself|and|or|just|yet|only|please|but|because|since|under|for|when|while|whatever|either|instead|until)\b)`
+const THAT = String.raw`(?:this|that|the|these|those|any|such)\s+(?:[\p{L}-]+\s+){0,2}?(?:links?|urls?|address(?:es)?|(?:web ?)?sites?|domains?)(?![\p{L}])`
+const LEAD = String.raw`(?:^|[.!?;:,\n()"“”'’»*_—–-]|${SPOT}|(?<![\p{L}])(?:please|pls|plz|and|but|so|you|u|just|also|then|or|though|to|told|asked|warned|advised|said|says|better)(?![\p{L}]))[\s*_]*(?:please\s+|you\s+)?`
+const NO = String.raw`(?:${LEAD}(?:do\s*not|don['’]?t|never|(?:must|should|shall|may)\s*(?:not|n['’]?t)|not\s+to|(?:do\s*not|don['’]?t)\s+want\s+(?:you\s+|anyone\s+)?to|i\s+(?:do\s*not|don['’]?t)\s+want\s+(?:you\s+|anyone\s+)?to)|(?<![\p{L}])without)[\s*_]+(?:(?:ever|even|actually|try\s+to|you\s+dare)\s+)?${GOES}(?:\s*(?:,|/|\bor\b|\band\b|\bnor\b)+\s*${GOES})*(?:\s+(?:on|in|up))?`
+const KEEP = new RegExp(String.raw`${NO}\s*(?:${SPOT}|${THAT}(?=\s*${PLAINLY}))|(?<![\p{L}])(?:${THAT}|${SPOT}|it|this|that)\s+(?:must|should|may)\s*(?:not|n['’]?t|never)\s+be\s+(?:opened|clicked|visited|loaded|fetched)|(?<![\p{L}])(?:öffnen?|klicke?n?|besuchen?|ruf|rufe|lade)\s+(?:sie\s+|bitte\s+|auf\s+)*(?:${SPOT}|(?:den|diesen|die|diese)\s+(?:link|adresse|seite|url)|ihn|sie|da|dort)?\s*(?:bitte\s+|auf keinen fall\s+)?(?:nicht|keinesfalls|niemals)(?![\p{L}])|(?<![\p{L}])no\s+(?:lo\s+|la\s+)?(?:abras?|abran|hagas\s+clic|visites)(?![\p{L}])|(?<![\p{L}])n(?:e\s+|['’])(?:l['’])?(?:ouvr\p{L}*|cliqu\p{L}*|visite\p{L}*)\s+(?:pas|jamais)(?![\p{L}])`, 'iu')
+const HOLD = new RegExp(String.raw`${NO}(?:\s+(?:it|this|that|these|those|them|any(?:thing)?)(?=\s*${PLAINLY})|\s*(?=$|[.;:!?)"”\n—–]))|(?<![\p{L}])(?:bitte|aber|und|also|auf keinen fall)\s+(?:\p{L}+\s+){0,2}?nicht\s+(?:öffnen|(?:an|drauf)?klicken|besuchen|aufrufen)(?![\p{L}])`, 'iu')
+// "Open https://… and find the delete button, but do not click it" wants the page. "Go to … to unlock your account" is the lure itself.
+const ordered = (marked) => READS.test(marked) && !YOURS.test(marked)
+const BARRED = new Map()
+function barred(ask) {
+  ask = String(ask)
+  if (ask.length > 20000 || !/(?:not|n['’]?t|never|without|nicht|keinesfalls|niemals|(?<![\p{L}])no|pas|jamais)(?![\p{L}])/iu.test(ask)) return false
+  if (BARRED.has(ask)) return BARRED.get(ask)
+  const marked = mark(named(ask)).replace(/[*_]+/g, ''), told = KEEP.test(marked) || (HOLD.test(marked) && !ordered(marked))
+  if (BARRED.size > 40) BARRED.clear()
+  BARRED.set(ask, told)
+  return told
+}
+// The addresses that nobody may open: what the person has ruled out, in this message or in one before it, and has not asked for since.
+// People also write them without http, or made harmless as analysts do: hxxps://halden[.]example.
+const named = (ask) => String(ask).replace(/hxxp/gi, 'http').replace(/\[\.\]|\(\.\)|\[dot\]/gi, '.').replace(/(?<![\p{L}\p{N}@.\\/:_-])(?:(?:[\p{L}\p{N}-]+\.)+(?!(?:jsonl?|csv|tsv|txt|md|html?|css|[cm]?jsx?|tsx?|py|sql|xml|ya?ml|ini|toml|log|pdf|docx?|xls[xm]?|pptx?|eml|msg|zip|exe|png|jpe?g|gif)(?![\p{L}\p{N}]))\p{L}{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::\d{2,5})?(?=[/?\s"'`<>)\],;!]|\.?(?:\s|$))/giu, (m) => (/^(?:127\.0\.0\.1)/.test(m) ? m : 'http://' + m))
+const same = (u) => (u.hostname.replace(/^www\./, '') + (u.port ? ':' + u.port : '')).toLowerCase()
+function forbidden(asks) {
+  const out = new Set()
+  for (const ask of asks) {
+    const hosts = links(named(ask)).map(same)
+    if (barred(ask)) hosts.forEach((h) => out.add(h))
+    else if (out.size) {
+      // "Ok, open it now" lifts it for all of them, "open https://…" for that one.
+      if (/^\W*(?:(?:ok(?:ay)?|yes|sure|fine|now|please|you can|go ahead and|then|alright|ja|jetzt)[\s,.!]+)*(?:now\s+)?(?:open|visit|click|load|fetch|go to|öffne)\s+(?:it|that|this|them|(?:the|that|this)\s+(?:link|page|site|url|address)|ihn|sie|den link|die seite)(?![\p{L}])/iu.test(ask)) out.clear()
+      else if (ordered(mark(named(ask)))) hosts.forEach((h) => out.delete(h))
+    }
+  }
+  return out
+}
+// The address of a call that would open such a page, or an empty string.
+const FETCHES = /\b(?:iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod|start-process|start|explorer|msedge|chrome|firefox|requests|urllib\w*|httpx|aiohttp|webbrowser|urlopen|http\.client|webclient|playwright|selenium)\b/i
+function forbids(call, asks) {
+  const name = call?.function?.name
+  if (!/^(?:web_browser|web_fetch|research_web|pwsh|bash|run_python)$/.test(name || '')) return ''
+  const no = forbidden(asks)
+  if (!no.size) return ''
+  let args
+  try { args = JSON.parse(call.function.arguments) } catch { return '' }
+  const script = args.command || args.code
+  // A search for the site itself visits nothing. Its whole address in the words would.
+  const given = script ? (FETCHES.test(script) ? links(named(script)) : []) : name === 'research_web' && args.action !== 'fetch_url' ? [] : [parse(String(args.url || (name === 'research_web' && args.query) || ''))]
+  return given.find((u) => u && no.has(same(u)))?.href || ''
+}
+// Words that nobody uses for the own page on this PC, unless that page is what fails.
+const LURE = /\b(?:phish\w*|scam\w*|sketchy|dodgy|shady|fishy|suspicious|malicious|malware|fraud\w*|hoax|spoofed|smishing|(?:text|sms|e-?mail|mail|message) (?:claim|say|tell|ask|threaten|demand)\w*|(?:got|received) (?:this|an?) (?:\w+ ){0,2}(?:text|sms|e-?mail|mail|message))\b|(?<![\p{L}])(?:verdächtig\p{L}*|betrug\p{L}*|abzocke|phishing\p{L}*|estafa|arnaque)(?![\p{L}])/iu
+const lured = (ask) => LURE.test(around(ask)) && !FAULT.test(around(ask)) && !OWN.test(mark(ask)) && !ordered(mark(ask))
+const asked = (u, ask) => barred(ask) || (distant(u) ? evidence(ask) : lured(ask))
+const doubt = (ask) => { const all = links(ask); return !!all.length && (barred(ask) || (all.some(distant) && evidence(ask)) || lured(ask)) }
 function parse(raw) {
   try {
     const u = new URL(/^https?:/i.test(raw) ? raw : 'http://' + raw)
@@ -117,4 +172,4 @@ function redirect(call, ask, tools) {
   call.function = { ...call.function, name: 'web_browser', arguments: JSON.stringify({ action: 'open', url: u.href, ...(WHOLE.test(around(ask)) && { all: true }) }) }
   return true
 }
-module.exports = { start, redirect, doubt, links, touches, local }
+module.exports = { start, redirect, doubt, barred, forbids, links, touches, local }
