@@ -170,7 +170,7 @@ function notice(messages, folder, said = '', turn = null) {
   const calls = from.flatMap((m) => m.tool_calls || []), merges = calls.length && actions.saysMerged(said) ? actions.openMerges(done.ask, calls, folder) : []
   const git = actions.uncommitted(said, actions.git(calls, new Map(from.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)])))) ||
     (merges.length ? `\n\n> **This did not happen:** the merge in ${merges.map((f) => (f === '.' ? 'this project' : f)).join(' and ')} is still open. Git waits for the commit that finishes it.` : '')
-  return (turn?.concludes || '') + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || (!ADVICE.test(done.ask) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
+  return (turn?.concludes || '') + require('./file-totals.cjs').warn(turn, said, folder) + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || (!ADVICE.test(done.ask) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
 }
 // "Write a summary of report.txt", and report.txt is attached: it lies in no folder, and nobody wants it made.
 const absent = (whole, folder, turn, list = [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)]) => list.filter((f) => !require('./file-place.cjs').there(folder, f, turn.at) && !turn.attached?.includes(path.basename(f).toLowerCase()))
@@ -506,9 +506,11 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     }
   }
   // "Total income: $6,350", and the workbook that was just made says $5,900 on the line of that name. One of the two is wrong.
-  if (said && body.tools?.length && !turn.toldTotals) {
+  if (said && body.tools?.length) {
     const apart = require('./file-totals.cjs'), list = await apart.find(said, require('./claims.cjs').steps(body.messages)?.list || [], folder, signal).catch(() => [])
-    if (list.length) {
+    // The person hears it when the second answer does not fit either.
+    turn.apart = { list, at: Date.now() }
+    if (list.length && !turn.toldTotals) {
       turn.toldTotals = true
       const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 2048, 2048), messages: [...sent.messages, { role: 'user', content: `<system-reminder>Your answer was not shown, because it does not fit the file: ${apart.told(list)}. Work out from the request which of the two is right. If the file is wrong, correct it now. If the file is right, read it once more, and then answer with its numbers.</system-reminder>` }] }
       delete request.stream_options

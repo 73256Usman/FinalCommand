@@ -9,6 +9,15 @@ const label = (s) => clean(s).toLowerCase().replace(/^\W*(?:\d+[.)]\s+)?/, '').r
 const number = (s) => { const m = AMOUNT.exec(s); return m ? (m[1] || m[2] ? -1 : 1) * +m[3].replace(/,/g, '') : null }
 const only = (s) => { const v = clean(s), m = AMOUNT.exec(v); return !!m && !/[\p{L}\d]/u.test(v.replace(m[0], '').replace(/USD|EUR|GBP|\.00/g, '')) }
 const good = (l) => l.length > 2 && l.length < 60 && l.split(' ').length < 7 && /\p{L}{3}/u.test(l) && !/^(?:row|page|sheet|slide|step|line|column|section|chapter|version|file|item|month|week|day|year|date|january|february|march|april|may|june|july|august|september|october|november|december)\b/.test(l)
+// "Income = 5000, Expenses = -2075, Net Balance = 2925": several of them in one sentence.
+function listed(s) {
+  const parts = clean(s).replace(/^[^:]{3,80}:\s+(?=\p{L})/u, '').split(/\s*[;•·|]\s*|\s*,\s+(?:and\s+)?|\s+and\s+|\s+\/\s+/), all = []
+  for (const p of parts) {
+    const m = /^(?:(?:with|a|an|the|your|and)\s+)*([^:=\d$€£]{3,40}?)\s*(?::|=|\bis\b|\bare\b|\bof\b|\bat\b)?\s*([-−–]?\s?(?:[$€£]|(?:USD|EUR|GBP)\s)?\s?[-−–]?\d[\d,]*(?:\.\d{1,2})?(?:\s?(?:€|USD|EUR|GBP))?)[.!)]*$/iu.exec(p.trim())
+    if (m && good(label(m[1])) && number(m[2]) !== null) all.push([label(m[1]), number(m[2]), m[1].trim()])
+  }
+  return all.length > 1 ? all : []
+}
 // The lines that name one thing and give one number: "Total income: $6,350", "Total income is $6,350", "| Total income | $6,350 |".
 function lines(text) {
   const all = []
@@ -18,7 +27,8 @@ function lines(text) {
       if (numbers.length === 1 && only(numbers[0]) && good(l)) all.push([l, number(numbers[0]), clean(cells[0])])
       continue
     }
-    for (const part of raw.split(/(?<=[.!?;])\s+|(?<=\d),?\s+(?:and|while|but|so|with)\s+/)) {
+    const alone = raw.split(/(?<=[.!?])\s+(?=\p{Lu}|\*)/u).filter((s) => { const l = PAST.test(clean(s)) ? [] : listed(s); all.push(...l); return !l.length }).join(' ')
+    for (const part of alone.split(/(?<=[.!?;])\s+|(?<=\d),?\s+(?:and|while|but|so|with)\s+/)) {
       const s = clean(part), m = /^(?:[-•]\s*)?([^:=\d]{3,60}?)\s*(?::|=|\s(?:is|are|comes to|now shows|shows)\s)\s*(.+)$/iu.exec(s)
       if (!m || PAST.test(s)) continue
       const rest = m[2].replace(/[.!]$/, ''), found = AMOUNT.exec(rest), l = label(m[1])
@@ -30,6 +40,9 @@ function lines(text) {
   }
   return all
 }
+// Income, costs and what is left of them are never the same line.
+const KINDS = [/\b(?:net|balance|left|remaining|surplus|deficit|savings?|profit|cash flow)\b/, /\b(?:expens\w*|costs?|spend\w*|spent|outgo\w*|bills)\b/, /\b(?:income|earnings|revenue|sales|inflow)\b/]
+const kind = (l) => KINDS.findIndex((k) => k.test(l))
 const same = (a, b) => Math.abs(Math.abs(a) - Math.abs(b)) < 0.011 || Math.round(Math.abs(a)) === Math.abs(b) || Math.round(Math.abs(b)) === Math.abs(a)
 // What the answer says otherwise than the file: [{ name, said, holds, file }].
 function differs(said, files) {
@@ -41,8 +54,70 @@ function differs(said, files) {
     for (const [l, n, name] of told) {
       const own = by.get(l)
       // Two lines of that name in the file, or a number that stands somewhere else in it: then it may be meant.
-      if (!own || own.some((v) => !same(v, own[0])) || own.some((v) => same(v, n)) || all.some((v) => same(v, n)) || Math.abs(n) < 10) continue
-      if (!out.some((o) => o.name === name)) out.push({ name, said: n, holds: own[0], file: path.basename(file) })
+      if (!own || own.some((v) => !same(v, own[0])) || own.some((v) => same(v, n)) || Math.abs(n) < 10) continue
+      // The income of the answer is the net balance of the file: that number does stand there, and it is still the wrong one.
+      const at = rows.filter(([, v]) => same(v, n)), swapped = kind(l) >= 0 && at.length > 0 && at.length >= all.filter((v) => same(v, n)).length && at.every(([x]) => kind(x) >= 0 && kind(x) !== kind(l))
+      if (!swapped && all.some((v) => same(v, n))) continue
+      if (!out.some((o) => o.name === name)) out.push({ name, said: n, holds: own[0], file: path.basename(file), path: file })
+    }
+  }
+  return out
+}
+// "Cedar Duplex: $31,200 annual net income", and the row of Cedar Duplex has $29,400 in that column.
+const bare = (s) => clean(s).toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+const FIGURE = /(?<![\w.,/:-])[-−–]?\s?(?:[$€£]\s?)?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?![\d\w]|[.,/:-]\d)\s?%?/gu
+function near(shown, v) {
+  const n = +shown.replace(/,/g, ''), half = 0.5 * 10 ** -((shown.split('.')[1] || '').length) + 1e-9
+  return [v, v * 100].some((x) => Math.abs(Math.abs(x) - n) <= half)
+}
+function tables(sheets) {
+  const out = []
+  for (const { rows } of sheets.slice(0, 8)) {
+    const list = [...rows].sort((a, b) => a[0] - b[0]), word = (o) => o.v && !o.f && Number.isNaN(Number(o.v))
+    const at = list.findIndex(([, r], i) => r.size > 2 && [...r.values()].every(word) && [...(list[i + 1]?.[1].values() || [])].some((o) => o.v && !Number.isNaN(Number(o.v))))
+    if (at < 0) continue
+    const heads = [...list[at][1]].map(([c, o]) => [c, bare(o.v)]).filter(([, h]) => h), body = list.slice(at + 1).map(([, r]) => [bare([...r.values()].find((o) => word(o))?.v || ''), r]).filter(([n]) => n.length > 3 && /\p{L}{3}/u.test(n))
+    // Twelve payments to the same shop have no row that a name could point at.
+    out.push({ heads, body: body.filter(([n]) => body.filter(([x]) => x === n).length === 1) })
+  }
+  return out
+}
+function crossed(said, sheets, file) {
+  const out = [], all = tables(sheets), add = (row, head, shown, o) => {
+    const v = Number(o?.v)
+    if (!o?.v || Number.isNaN(v) || near(shown, v)) return
+    const [name, r] = row
+    // The same figure in another column of that row: then only the words beside it are hard to read.
+    if ([...r.values()].some((x) => x.v && !Number.isNaN(Number(x.v)) && near(shown, Number(x.v)))) return
+    if (!out.some((d) => d.row === name && d.head === head)) out.push({ row: name, head, name: `${name}, ${head}`, said: +shown.replace(/,/g, ''), holds: Math.round(v * 100) / 100, file: path.basename(file), path: file })
+  }
+  if (!all.length) return out
+  let top
+  for (const raw of String(said).replace(/```[\s\S]*?(?:```|$)/g, ' ').split(/\r?\n/)) {
+    if (/^\s*\|.*\|\s*$/.test(raw)) {
+      const cells = raw.trim().slice(1, -1).split('|').map(clean)
+      if (cells.every((c) => /^:?-*:?$/.test(c))) continue
+      if (!top) { top = cells.map(bare); continue }
+      for (const { heads, body } of all) {
+        const row = body.find(([n]) => n === bare(cells[0]))
+        if (row) cells.forEach((c, i) => { const h = i && heads.find(([, x]) => x === top[i]), m = h && [...c.matchAll(FIGURE)]; if (m?.length === 1) add(row, h[1], m[0][1], row[1].get(h[0])) })
+      }
+      continue
+    }
+    top = null
+    for (const part of raw.split(/;\s+|(?<=[.!?])\s+(?=\p{Lu}|\*)/u)) {
+      const s = clean(part), low = s.toLowerCase()
+      if (PAST.test(s.replace(/\([^)]*\)/g, ' '))) continue
+      for (const { heads, body } of all) {
+        const named = body.filter(([n]) => (' ' + bare(s) + ' ').includes(' ' + n + ' '))
+        if (named.length !== 1) continue
+        for (const m of s.matchAll(FIGURE)) {
+          // The words right behind the figure, up to the next one, or the words right before it.
+          const after = bare(low.slice(m.index + m[0].length).split(/[,;.(]|\d|\band\b/)[0]), before = bare(low.slice(0, m.index).split(/[,;(]|\d\S*|\band\b/).at(-1).replace(/\s*(?::|=|\bis\b|\bof\b|\bat\b)\s*$/, ''))
+          const h = heads.filter(([, x]) => x === after || (!after && (before === x || before.endsWith(' ' + x))))
+          if (h.length === 1) add(named[0], h[0][1], m[1], named[0][1].get(h[0][0]))
+        }
+      }
     }
   }
   return out
@@ -63,12 +138,20 @@ function written(steps, folder) {
 }
 const money = (n) => (n < 0 ? '-' : '') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })
 async function find(said, steps, folder, signal) {
-  if (!said || !lines(said).length) return []
-  const files = []
+  if (!said || !/\d{2}/.test(said)) return []
+  const files = [], more = []
   for (const file of written(steps, folder)) {
+    try { if (/\.xlsx$/i.test(file)) more.push(...crossed(said, require('./defects.cjs').grids(file), file)) } catch {}
+    if (!lines(said).length) continue
     try { files.push({ file, text: (await require('./document-search.cjs').parts(file, signal)).list.map((p) => p.text.replace(/\nformulas: [^\n]*/g, '')).join('\n') }) } catch {}
   }
-  return differs(said, files)
+  return [...differs(said, files), ...more]
 }
 const told = (list) => list.slice(0, 5).map((d) => `${d.name}: you were going to say ${money(d.said)}, and ${d.file} has ${money(d.holds)}`).join('; ')
-module.exports = { find, differs, lines, written, told }
+// For the person, when the last answer still says something else than a file that nobody has changed since it was compared.
+function warn(turn, said, folder) {
+  const { list = [], at = 0 } = turn?.apart || {}, has = new Set([...String(said).matchAll(FIGURE)].map((m) => +m[1].replace(/,/g, '')))
+  const open = list.filter((d) => { try { return has.has(Math.abs(d.said)) && fs.statSync(d.path || path.join(folder, d.file)).mtimeMs <= at } catch { return false } })
+  return open.length ? '\n\n> **Look again:** ' + open.slice(0, 4).map((d) => `${d.name} is ${money(d.holds)} in ${d.file}, and this answer says ${money(d.said)}`).join('; ') + '.' : ''
+}
+module.exports = { find, differs, lines, crossed, written, told, warn }
