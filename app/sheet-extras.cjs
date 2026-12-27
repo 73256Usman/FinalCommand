@@ -118,6 +118,13 @@ function rows(sheet) {
     return [word ?? (/^=\s*SUM\(/i.test(x) ? 'Total' : ''), x]
   }) }
 }
+// {"S1": [["Total", 35]]}, one sheet without a list around it, or the list as text: all of them mean a list of sheets.
+function listed(sheets) {
+  if (typeof sheets === 'string') try { sheets = JSON.parse(sheets) } catch { return sheets }
+  if (!plain(sheets)) return sheets
+  if (Array.isArray(sheets.rows) || Array.isArray(sheets.headers)) return [sheets]
+  return Object.entries(sheets).map(([name, v]) => (plain(v) && (Array.isArray(v.rows) || Array.isArray(v.headers)) ? { name, ...v } : { name, rows: Array.isArray(v) ? v : [[v]] }))
+}
 // "formulas" and "styles" beside the list of sheets belong to its only sheet, or to the one whose name stands before the cell.
 function inside(payload) {
   let { sheets } = payload
@@ -211,4 +218,4 @@ function texts(rows, top) {
     return as.length * 2 > all.length ? as.map(([r]) => [r, c + 1]) : []
   })
 }
-module.exports = { formulas, styles, rows, inside, money, unsigned, unknown, texts, coin }
+module.exports = { formulas, styles, rows, inside, listed, money, unsigned, unknown, texts, coin }

@@ -282,7 +282,9 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   }
   if (action === 'build_spreadsheet' && payload.sheets) {
     // The call itself is locked, and the steps below take charts out of the sheets.
-    payload.sheets = structuredClone(payload.sheets)
+    payload.sheets = require('./sheet-extras.cjs').listed(structuredClone(payload.sheets))
+    if (!Array.isArray(payload.sheets) || !payload.sheets.some((s) => s && typeof s === 'object' && !Array.isArray(s))) return { error: 'sheets has to be a list of {name, headers, rows}, so nothing was made. Example: sheets=[{"name":"Summary","headers":["Metric","Value"],"rows":[["Revenue",450000]]}]' }
+    payload.sheets = payload.sheets.filter((s) => s && typeof s === 'object' && !Array.isArray(s))
     let had = 0
     try { if (payload.outputPath && fs.existsSync(payload.outputPath)) had = require('./defects.cjs').book(payload.outputPath)?.charts || 0 } catch {}
     require('./sheet-charts.cjs').take(payload, wish.ask, had)

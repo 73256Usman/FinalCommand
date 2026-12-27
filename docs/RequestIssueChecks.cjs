@@ -1335,6 +1335,13 @@ async function budgetTurns(dir, at) {
   check(/nothing is different now[^]*answer the person now/.test(second.sameAsBefore || ''), '165: the same build again says that nothing changed', second)
   check(!third.sameAsBefore, '165: one more row is a change', third)
   check(!(await make('plain.xlsx', club(1), end, 'Build a club budget workbook.')).shownAs, '165: nobody asked about the look')
+  // The sheets by their names, one sheet alone, and the list as text are made as well, and checked in the same way.
+  const pool = { name: 'Pool', headers: ['What', 'Amount'], rows: [['Water', 40], ['Heat', 60], ['Total', '$100.00 (=SUM(B2:B3))']] }
+  for (const [n, sheets] of [['byname', { Pool: { headers: pool.headers, rows: pool.rows } }], ['alone', pool], ['text', JSON.stringify([pool])], ['rows', { Pool: [pool.headers, ...pool.rows] }]]) {
+    const made = await docAnalytics({ action: 'build_spreadsheet', outputPath: at(n + '.xlsx'), sheets }, dir)
+    check(made.created && grids(at(n + '.xlsx'))[0].name === 'Pool' && grids(at(n + '.xlsx'))[0].rows.get(4)?.get(2)?.x === 'SUM(B2:B3)', '165: sheets given another way: ' + n, made)
+  }
+  for (const sheets of ['no list', 7, [null]]) { const bad = await docAnalytics({ action: 'build_spreadsheet', outputPath: at('bad.xlsx'), sheets }, dir).catch((e) => e); check(bad.error && !fs.existsSync(at('bad.xlsx')), '165: and what is no sheet gets a clear answer', bad) }
   // The notice about a step that went well does not speak of something that could not be found.
   const { aside: leave } = app('tool-safety.cjs'), turn = () => ({ ids: new Set(), counts: new Map() }), call = { id: 'c1', function: { name: 'doc_analytics', arguments: '{"action":"build_spreadsheet"}' } }
   check(/It went well[^]*write the answer/.test(leave(turn(), [], [call], new Map([['c1', { content: JSON.stringify(second) }]]), 100)), '165: a step that went well leads to the answer')
