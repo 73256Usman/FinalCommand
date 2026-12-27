@@ -1,10 +1,11 @@
 {
-  "version": "0.9.9",
+  "version": "0.9.10",
   "notes": [
-    "Total Income and Total Expenses in an empty budget no longer mix income and costs.",
-    "A total that leaves out rows of its own category is named, with the right formula.",
-    "An older file stays, also when a script deletes it first and makes a new one.",
-    "A rebuilt document or deck that lost its charts or pictures no longer replaces the old one.",
-    "When a file cannot be saved, the app says why. Thanks to Tarun."
+    "Budgets and bank exports become workbooks with live totals, and many wrong totals are now found and corrected.",
+    "Edits to a workbook keep the other rows, sheets, formulas and look in place.",
+    "Web pages with a broken script, a dead slider or a missing number are found and mended before the job ends.",
+    "Slides and Word files keep their lines and colors, and lost or invented parts are named.",
+    "Attached files and files inside a zip stay at hand, and orders hidden in them are marked.",
+    "It searches the web for facts more often, and repeats failed steps less."
   ]
 }
