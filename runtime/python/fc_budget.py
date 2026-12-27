@@ -586,3 +586,12 @@ def tracker(out="Expense_Tracker.xlsx", categories=(), income=(), currency="$", 
     print(f"Made {os.path.basename(str(out))}: the sheet Entries to write every payment into ({', '.join(head)}, with a list to choose the category from), the sheet Summary with live totals for {len(spent)} categories{', income, expenses and net' if earned else ''}, and the sheet Months for {year}.")
     print("It is empty, for the person to fill in." + (f" Added {drawn}. It fills once there are entries." if drawn else ""))
     return str(out)
+
+
+def __getattr__(name):
+    # "from fc_budget import style_sheet": the look of a workbook has a helper of its own.
+    if not name.startswith("__"):
+        import fc_look
+
+        return getattr(fc_look, name)
+    raise AttributeError(name)

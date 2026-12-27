@@ -103,7 +103,7 @@ function confirms(questions) {
   })
 }
 const PACKED = {
-  xlsx: 'To change it, use run_python with openpyxl: print every sheet with its rows first, then set the right cells, totals too, and save. For a chart: from fc_chart import add; add("file.xlsx"). To make a new one, use doc_analytics build_spreadsheet.',
+  xlsx: 'To change it, use run_python with openpyxl: print every sheet with its rows first, then set the right cells, totals too, and save. For a chart: from fc_chart import add; add("file.xlsx"). For a better look: from fc_look import tidy; tidy("file.xlsx"). To make a new one, use doc_analytics build_spreadsheet.',
   docx: 'To change it, use run_python with python-docx and keep the rest as it is. To make a new one, write the text to a .md file and turn it into .docx with doc_analytics convert_doc.',
   pptx: 'To change it, use run_python with python-pptx. To make a new one, use doc_analytics build_slides.',
   pdf: 'Change its source and make the PDF again. To make a new one, write the text to a .md file and turn it into .pdf with doc_analytics convert_doc.',

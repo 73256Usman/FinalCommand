@@ -333,7 +333,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     const work = mode === 'work' && ask.length < 2000, kinds = mode === 'work' && tools.size ? require('./wanted-kind.cjs').wanted(ask) : [], intel = require('./harness-intel.cjs'), rows = work && tools.has('run_python') && (partial && intel.needsAll(ask) ? PART : tables?.length && intel.reckons(ask) ? table(tables, folder) : '')
     // A bank export that is to become a budget: the app knows the step that makes it.
     const paid = work && tools.has('run_python') && tables?.length === attached?.length ? require('./payment-list.cjs').first(ask, (tables || []).map((t) => ({ file: t.file, as: fs.existsSync(path.join(folder || '.', t.name)) ? t.file : t.name }))) : null
-    turn.truth = paid || (work && unopened(ask, body.messages.slice(0, start), folder, tools, turn, attached)) || (kinds.length || rows ? { act: true, tool: kinds.length ? undefined : 'run_python', script: !!rows, note: [kinds.length && require('./wanted-kind.cjs').note(kinds, ask), rows].filter(Boolean).join('\n') } : null)
+    const look = work && !partial && tables?.length && tables.length === attached?.length ? require('./new-look.cjs').first(ask, [], folder, tools, tables) : null
+    turn.truth = paid || look || (work && unopened(ask, body.messages.slice(0, start), folder, tools, turn, attached)) || (kinds.length || rows ? { act: true, tool: kinds.length ? undefined : 'run_python', script: !!rows, note: [kinds.length && require('./wanted-kind.cjs').note(kinds, ask), rows].filter(Boolean).join('\n') } : null)
   }
   if (first && turn.truth === undefined) {
     turn.truth = null
@@ -367,6 +368,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const page = require('./web-way.cjs').start(ask, tools, before.map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n'))
       if (page) turn.truth = { act: true, tool: page.tool, page, note: page.input.action === 'check' ? CHECKED : page.tool === 'web_browser' ? PAGE : undefined }
     }
+    // "Make it look better" about a workbook: the app gives it a clean look by itself.
+    const look = !turn.truth && mode === 'work' && folder ? require('./new-look.cjs').first(ask, before, folder, tools) : null
+    if (look) turn.truth = look
     // A spreadsheet, a document or a page that was asked for is a file, also when nobody gave it a name.
     const kinds = mode === 'work' && !turn.truth && tools.size ? require('./wanted-kind.cjs').wanted(ask) : []
     // A budget or a list of expenses to fill in: the app knows the step, and the model names the rows.

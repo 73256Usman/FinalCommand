@@ -5,6 +5,7 @@ import re
 TOTAL = re.compile(r"\b(?:(?:sub|grand )?-?totals?|sums?|net|balance|profit|loss|surplus|deficit|remaining|left ?over|average|mean|summe|gesamt\w*|saldo)\b", re.I)
 REST = re.compile(r"\b(?:remaining|left|difference|variance|balance|saldo|status|notes?|percent\w*|share|rank|id|no|nr|year|date|due|day)\b|%|^#", re.I)
 MONEY = re.compile(r"\b(?:amount|budget\w*|planned|plan|actual|spent|cost|costs|price|value|total|sales|revenue|income|expenses?|hours|count|quantity|qty|units|betrag|kosten|umsatz|wert|menge)\b", re.I)
+PIECES = re.compile(r"\b(?:hours|count|quantity|qty|units|menge|anzahl|stunden)\b", re.I)
 COST = re.compile(r"\b(?:expenses?|costs?|spending|bills|ausgaben|kosten|budget)\b", re.I)
 TIME = re.compile(r"^(?:jan|feb|mar|mär|apr|may|mai|jun|jul|aug|sep|oct|okt|nov|dec|dez)\w*\b|^\d{4}(?:-\d\d)?(?:-\d\d)?$|^q[1-4]\b|^week\b|^kw\b", re.I)
 COLORS = ["1F4E78", "ED7D31", "70AD47", "FFC000", "7F7F7F", "5B9BD5", "A64D79", "2E75B6"]
@@ -94,7 +95,9 @@ def _part(ws, top, end, labels, values):
             return c != name and not REST.search(title[c]) and (sum(map(_amount, cells)) * 2 > len(cells) or (all(v in (None, "") for v in cells) and MONEY.search(title[c])))
 
         picks = [c for c in cols if fits(c)]
-        picks = ([c for c in picks if MONEY.search(title[c])] or picks)[:4]
+        picks = [c for c in picks if MONEY.search(title[c])] or picks
+        # Beside 45,000 in money nobody sees a bar of 400 pieces.
+        picks = ([c for c in picks if not PIECES.search(title[c])] or picks)[:4]
     return (top, first, last, name, picks) if picks else None
 
 
