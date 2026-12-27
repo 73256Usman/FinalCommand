@@ -946,7 +946,7 @@ class Bridge {
       if (body.stream && !compress && !lookup && !planned && !structured && !receipt && !closing && !brief && !publicPage && !proposal && !guided?.namedRead && !guided?.read && this.turns.get(session) === liveTurn)
         // A helper check that breaks must never cost the person the answer.
         await settle('truth', () => require('./truth.cjs').prepare({
-          engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, selected,
+          engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, level: o.level, selected,
           attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false),
         }))
       if (!compress && !lookup) {

@@ -1,5 +1,5 @@
 'use strict'
-// Issues 160, 162, 173, 174, 177 and 183: which questions are looked up on the web, what happens when the first try brings nothing,
+// Issues 160, 162, 172, 173, 174, 177 and 183: which questions are looked up on the web, what happens when the first try brings nothing,
 // which are answered without a look, and which name is called unknown. Without a model and without the web.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const app = (f) => require('../app/' + f)
@@ -103,8 +103,27 @@ async function names() {
   check((await found('Wann war die Schlacht von Torvashia und wer hat sie gewonnen?', 'Die Schlacht von Königgrätz'))[0] === 'Torvashia', '183: and a name in a German question is still a name')
   check((await found('Who beat Hassan Yazdani in the final?', 'Results of the final', 'Hassan Yazdani lost to David Taylor'))[0] === '', '183: a name that a later page shows is known')
 }
+async function sums() {
+  // 172: the quick plan made two problems wrong that the model solves by itself.
+  for (const ask of ['Let $z$ be a complex number such that $z^5 = 1$ and $z \\neq 1$. Compute $z + 1/z + z^2 + 1/z^2$.', 'What is the sum of the roots of x^2 - 5x + 6?', 'Find $\\frac{3}{4}$ of $x$ plus 12 if 2x is 8']) check(!calc.needed(ask), '172: the model thinks about it: ' + ask)
+  for (const ask of ['I paid $20 for lunch and $45 for dinner, how much is that with 10% tip?', 'split $90 between 4 people, what is that in $ per head', 'a loan of 5000 at 4% for 3 years, how much interest?', 'how much is 3 kg at 2.50 a kilo']) check(calc.needed(ask), '172: still calculated: ' + ask)
+  // Where no plain steps come out, the model thinks about the question alone, without the tools in front of it, and answers with that.
+  const riddle = "Raymond was born 6 years before Samantha. Raymond had a son at the age of 23. Samantha is 31. How many years ago was the son born?", solved = await go(riddle)
+  check(!solved.must && solved.engine.thought?.length === 1 && solved.engine.thought[0].content === riddle && /14 years ago/.test(solved.text) && /Answer with this result/.test(solved.text), '172: thought through alone', solved.text)
+  for (const [what, more] of [['with thinking turned off', { level: 0 }], ['with a sum that is not true', { thought: '31 + 6 = 38, so 15' }], ['where something has to be looked up', { kind: 'W' }], ['in Chat, where no tools stand in front', { mode: 'chat', tools: [] }]]) check(!/already thought/.test((await go(riddle, more)).text), '172: not ' + what)
+  for (const ask of ['Let $z$ be a complex number such that $z^5 = 1$ and $z \\neq 1$. Compute $z + 1/z$.', 'Find the minimum value of x^2 - 8x + 21', 'What is the determinant of the matrix [[2, 1], [3, 4]]?']) check(calc.puzzle(ask), '172: a problem with formulas: ' + ask)
+  for (const ask of ['what is the matrix about', 'write a python function that computes x^2', 'which film is Matrix 3 from 2003', 'plot x^2 - 4', 'what is a complex number', 'put $x^2$ into the file notes.md and compute it']) check(!calc.puzzle(ask), '172: no such problem: ' + ask)
+  // A word problem holds all its numbers, also where it says "now". It is no question for the web and no value of the day.
+  for (const ask of ["Raymond and Samantha are cousins. Raymond was born 6 years before Samantha. Raymond had a son at the age of 23. If Samantha is now 31, how many years ago was Raymond's son born?", 'In a car park are cars and motorbikes, 40 vehicles with 130 wheels. How many motorbikes are there?', 'If 8 workers need 15 days for a wall, how many days do 6 workers need now?']) { const r = await go(ask, { sure: -0.9 }); check(!r.must && look.problem(ask), '172: nothing is looked up for: ' + ask, r.text) }
+  for (const ask of ['What does gold cost today in euros?', 'How many seats are free on the 8:30 train today?', 'Who won 4-3 against Hassan Yazdani at the Japan Olympics in 2020?', 'I have 800 euros and need 16 gb of memory. Which laptop is best?', 'On July 1, 2024 it was sold. What is it worth now?']) check(!look.problem(ask), '172: no word problem: ' + ask)
+  const plan = async (yes) => { const asked = []; const r = await calc.plan({ json: async (_at, b) => { asked.push(b.messages.at(-1).content); return b.max_tokens === 1 ? { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: ' Yes', logprob: Math.log(yes) }, { token: 'no', logprob: Math.log(1 - yes) }] }] } }] } : { choices: [{ finish_reason: 'stop', message: { content: 'first = 31 - 6\nyears = 31 - 23' } }] } } }, 'Raymond was born 6 years before Samantha and had a son at 23. Samantha is 31. How old is the son?', '', new AbortController().signal); return { ...r, asked } }
+  const bad = await plan(0.6), good = await plan(0.9)
+  check(!bad.rows && good.rows?.at(-1).value === '8', '172: steps that the model itself does not call right are left out', [bad, good])
+  check(good.asked.length === 2 && /years = 31 - 23 = 8/.test(good.asked[1]) && /Raymond/.test(good.asked[1]), '172: it is shown the question and the calculated steps', good.asked)
+  check((await calc.plan({ json: async (_a, b) => { if (b.max_tokens === 1) throw Error('late'); return { choices: [{ finish_reason: 'stop', message: { content: 'x = 2 * 3' } }] } } }, '2 boxes of 3, how many', '', new AbortController().signal)).rows === undefined, '172: without that answer the steps are not used')
+}
 ;(async () => {
-  try { for (const part of [first, wrong, questions, apart, names]) await part() } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  try { for (const part of [first, wrong, questions, apart, names, sums]) await part() } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   console.log(`LookUpChecks: ${passed} passed, ${failed.length} failed`)
   process.exit(failed.length ? 1 : 0)
 })().catch((e) => { console.error(e); process.exit(1) })

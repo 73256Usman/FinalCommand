@@ -115,9 +115,11 @@ const WORDS = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twel
 const ASKS = /\b(?:how (?:much|many|long|old|far|big|large|fast|high)|what|whats|when|which|calculate|compute|work out|figure out|total|sum|add|subtract|multipl\w+|divide|split|share|convert|percent\w*|average|mean|profit|loss|margin|interest|payment|enough|difference|left|remaining|afford|cost|area|volume|circumference|bmi|rate|speed|ratio|value|per (?:day|week|month|year|hour|person|unit)|in (?:kg|km|miles|pounds|meters|feet|inches|liters|litres|gallons|celsius|fahrenheit|minutes|hours|seconds))\b|[%?=]/i
 // With a single number only these ask for a calculation.
 const ONE = /\b(?:convert|square root|area|volume|circumference|radius|diameter|per (?:day|week|month|hour|year)|(?:in|to|into|as) (?:kg|kilos?|km|kilomet\w+|miles?|pounds?|lbs?|met(?:er|re)s?|feet|inch\w*|cm|lit(?:er|re)s?|gallons?|celsius|fahrenheit|minutes|hours|seconds|days|weeks|grams?|ounces?|gb|mb))\b/i
+// Formulas with letters, complex numbers and proofs are no chain of plain steps. The model thinks them through by itself.
+const SYMBOLS = /\\(?:frac|sqrt|neq?|cdot|sum|int|pi|left|begin|mathbb|leq?|geq?|times)\b|\$\s*(?:\\|\(?[a-z](?![a-z]{2}))[^$\n]*\$|(?<![\p{L}\p{N}])[a-z]\s*\^\s*[\d{(n]|\b(?:let|where|suppose(?: that)?|given that|for all)\s+\$?[a-z]\$?\s+(?:be|is|are|=)|\bcomplex numbers?\b|\b(?:polynomials?|matri(?:x|ces)|eigen\w+|modulo|integers? (?:n|k|m)|prove|derivative|integral)\b/iu
 function needed(ask) {
   const line = ask.trim()
-  if (!line || line.length > 1500 || line.includes('```') || /[a-z]:[\\/]|https?:/i.test(line)) return false
+  if (!line || line.length > 1500 || line.includes('```') || /[a-z]:[\\/]|https?:/i.test(line) || SYMBOLS.test(line)) return false
   const amount = (line.match(DIGITS) || []).length + (line.match(WORDS) || []).length
   return (amount >= 2 && ASKS.test(line)) || (amount === 1 && ONE.test(line))
 }
@@ -181,7 +183,42 @@ async function plan(engine, ask, context, signal) {
   const choice = reply?.choices?.[0]
   if (choice?.finish_reason !== 'stop') return { written: choice?.message?.content || '' }
   const written = choice.message.content || ''
-  return { written, rows: /^none/.test(written) ? undefined : work(written, ask) }
+  const rows = /^none/.test(written) ? undefined : work(written, ask)
+  return { written, rows: rows && (await sound(engine, (context ? context + '\n' : '') + ask.trim(), rows, signal)) ? rows : undefined }
+}
+// The steps were written down without thinking. Where ages, heads and legs or shares of a rest hang together they are often wrong, and the
+// model then trusts them more than its own thinking. Asked once whether the steps are right, it knows: of 40 word problems with such a plan
+// all right ones got 0.81 or more and all wrong ones 0.67 or less.
+const SOUND = 0.75
+async function sound(engine, ask, rows, signal) {
+  const reply = await engine.json('/v1/chat/completions', {
+    model: 'FinalCommand', stream: false, temperature: 0, max_tokens: 1, logprobs: true, top_logprobs: 8, cache_prompt: true,
+    messages: [{ role: 'user', content: `Question: ${ask}\n\nSteps:\n${rows.map((r) => `${r.name} = ${r.how} = ${r.value}`).join('\n')}\n\nIs every step right and is the last line the answer to the question? Reply with yes or no.` }],
+    chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
+  }, AbortSignal.any([signal, AbortSignal.timeout(6000)])).catch(() => { signal.throwIfAborted() })
+  const words = reply?.choices?.[0]?.logprobs?.content?.[0]?.top_logprobs || []
+  return words.reduce((n, w) => n + (/^\W*(?:yes|ja)\W*$/i.test(w.token) ? Math.exp(w.logprob) : 0), 0) >= SOUND
+}
+
+// ---- A problem that is thought through ----
+// "Let z be a complex number with z^5 = 1. Compute z + 1/z": no plain steps, but one result.
+const FINDS = /\b(?:find|compute|calculate|evaluate|simplify|determine|solve|factor|express|how many|how much|what (?:is|are)|which)\b/i
+const MAKES = /\b(?:scripts?|code|program\w*|python|javascript|function that|write|create|build|draw|plot|graph|chart|excel|spreadsheet|sheet|file|folder|explain|movie|film|book)\b/i
+const puzzle = (ask) => ask.length < 1500 && SYMBOLS.test(ask) && FINDS.test(ask) && !MAKES.test(ask) && !/`|https?:|[a-z]:[\\/]/i.test(ask) && (/\\[a-z]+|\$[^$\n]*\$|[a-z]\s*\^\s*[\d{(n]/i.test(ask) || (ask.match(DIGITS) || []).length > 1)
+// With the instructions and some 35 tools in front of it the model thinks shorter and misreads the numbers: of 24 runs of hard word problems
+// it got 17 right, and 22 with nothing but the question. So it gets the question alone first, and answers with that result.
+const THINKS = [0, 512, 1536, 4096]
+async function think(engine, ask, level, signal) {
+  const budget = THINKS[level]
+  if (!budget) return
+  const reply = await engine.json('/v1/chat/completions', {
+    model: 'FinalCommand', stream: false, temperature: 0.2, max_tokens: budget + 900, cache_prompt: true,
+    messages: [{ role: 'user', content: ask.trim() }], chat_template_kwargs: { enable_thinking: true }, reasoning_budget_tokens: budget,
+  }, AbortSignal.any([signal, AbortSignal.timeout(60000)]))
+  const choice = reply?.choices?.[0], said = String(choice?.message?.content || '').replace(/<think>[^]*?<\/think>/g, '').trim()
+  // Cut off, without a number, or with a sum that is not true: then the model starts from the beginning.
+  if (choice?.finish_reason !== 'stop' || !/\d/.test(said) || said.length > 4000 || wrong(said, ask).length) return
+  return said
 }
 
 // ---- Sums inside a finished answer ----
@@ -240,4 +277,4 @@ function correct(answer, asked) {
   const list = wrong(answer, asked).slice(0, 4)
   return list.length ? '\n\n> **Recalculated:** ' + list.map((x) => `${x.left} = ${x.value.replace(/\B(?<!\.\d*)(?=(\d{3})+(?!\d))/g, ',')}, not ${x.said}`).join('. ') + '. Results that build on ' + (list.length > 1 ? 'these numbers' : 'this number') + ' change too.' : ''
 }
-module.exports = { needed, plan, work, roots, evaluate, wrong, correct, show }
+module.exports = { needed, puzzle, think, plan, work, roots, evaluate, wrong, correct, show }

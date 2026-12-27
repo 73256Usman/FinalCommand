@@ -421,6 +421,11 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         turn.greeting = [{ role: 'system', content: 'You are FinalCommand, a helpful assistant on this PC. ' + TALK }, { role: 'user', content: ask }]
       }
     }
+    // All of it stands in the question, and the steps are not plain ones.
+    if (!turn.truth && !need && mode === 'work' && tools.size && cheapest && !ask.match(FILE) && !require('./read-ahead.cjs').slow(engine) && (lookup.problem(ask) || calc.puzzle(ask))) {
+      const said = await calc.think(engine, ask, level, signal).catch(() => { signal.throwIfAborted() })
+      if (said) turn.truth = { worked: true, note: 'You have already thought this question through, with this result:\n' + said + '\nAnswer with this result now, in the language of the person: the result first, then the few steps that lead to it. Do not work it out in another way.' }
+    }
     // Several facts in a row: the model writes a fluent answer and sounds sure of it, also where one link of the chain is made up.
     if (!turn.truth && mode === 'work' && web && lookup.chained(ask) && factual(ask) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.CHAIN)
     if (!turn.truth && factual(ask)) {
