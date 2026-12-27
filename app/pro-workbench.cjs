@@ -268,6 +268,8 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     const extras = require('./sheet-extras.cjs'), unknown = extras.unknown(payload.sheets)
     payload.sheets = extras.inside(payload)
     const aligned = require('./row-shift.cjs').align(payload.sheets)
+    let moved = []
+    try { if (payload.outputPath && fs.existsSync(payload.outputPath)) moved = require('./new-row-place.cjs').place(payload.sheets, require('./defects.cjs').grids(payload.outputPath)) } catch {}
     const form = require('./sheet-form.cjs'), S = require('./sheet-sums.cjs'), first = S.settle(payload.sheets, wish.totals, wish.ask), passed = form.passes(payload.outputPath || '')
     // Whatever way a call took to get here, a formula that no program can work out never stands in a file.
     const sums = !first.odd && (passed || (!first.lost.length && S.faults(first.sheets).length)) ? form.rescue(payload.sheets, wish.totals, wish.ask) : first
@@ -282,6 +284,7 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     if (done?.created) require('./sheet-again.cjs').keep(done.created, payload.sheets)
     if (done?.created && again.note) done.kept = again.note
     if (done?.created && aligned.length) done.aligned = aligned.join('; ')
+    if (done?.created && moved.length) done.moved = moved.join('; ')
     const left = done?.created && require('./given.cjs').hint(require('./defects.cjs').grids(done.created), wish.ask)
     if (left) done.missing = left
     if (sums.gone?.length && done?.created) done.emptied = form.told(sums.gone)

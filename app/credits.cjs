@@ -52,6 +52,9 @@ function wrong(ask, text, folder = '') {
       return `gives ${money(net)} as the amount after the credits, and there ${added.map((x) => `the ${x.name} of ${money(x.n)}`).join(' and ')} was added instead of taken off: ${minus(t)}. ${last}`
     }
   }
+  // "Net cash to close: $50,500" repeats the sum before any credit, and 85,500 counts a part of the costs once more. The request names nothing else that could change it.
+  const only = known.length === 1 && !/[$€£]\s?\d/.test(String(ask).replace(BEFORE, ' ').replace(AFTER, ' ')) ? [...new Set(behind(text, nets.some((x) => same(x, known[0] - off)) ? '(?:net )?(?:cash|amount|balance) (?:due at closing|to close|to pay)' : '(?:net )?(?:cash|amount|balance|total) (?:due at closing|to close|to pay|due|payable)|net (?:cost|price|payable|due)'))] : []
+  if (only.length && !only.some((x) => same(x, known[0] - off))) return `gives ${money(only[0])} as the amount after the credits${same(only[0], known[0]) ? ', but that is the sum before any credit' : ', which does not follow from the source'}: ${minus(known[0])}. ${last}`
   return ''
 }
 module.exports = { named, wrong, sums }

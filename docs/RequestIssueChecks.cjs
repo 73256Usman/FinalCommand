@@ -691,6 +691,21 @@ async function writtenOver() {
 
 // Rows of formulas that mix a month with a year, the rent with the price, and a script that looks for its files beside itself.
 // "Add a new Expense row on 2026-07-25 for Car Insurance ($165)": the name stood under Amount, all rows got the new day, or the new row was called "Expense".
+// The workbook was built again with the new row on top, and the totals still counted the places from before.
+async function onTop() {
+  const { place } = app('new-row-place.cjs'), { docAnalytics } = app('pro-workbench.cjs'), { grids } = app('defects.cjs'), N = 'Q3 Budget', file = path.join(dir, 'ontop.xlsx')
+  const summary = (income, costs) => ({ name: 'Summary', headers: ['Category', 'Value'], rows: [['Total Income', income], ['Total Expenses', costs]] })
+  const list = [['Salary', 'Income', 5400], ['Consulting', 'Income', 950], ['Rent', 'Expense', 1950], ['Groceries', 'Expense', 420]], car = ['Car Insurance', 'Expense', 165], heads = ['Item', 'Type', 'Amount']
+  const build = (rows, sum) => docAnalytics({ action: 'build_spreadsheet', outputPath: file, sheets: [{ name: N, headers: heads, rows: structuredClone(rows) }, sum] }, dir, undefined, { ask: 'Add a row for Car Insurance' })
+  const shows = () => grids(file).map(({ rows }) => [...rows.values()].map((r) => [...r.values()].map((o) => o.v).join(' ')).join('; ')).join(' | ')
+  await build(list, summary(`=SUM('${N}'!C2:C3)`, `=SUM('${N}'!C4:C5)`))
+  const old = grids(file), again = await build([car, ...list], summary(`=SUM('${N}'!C2:C3)`, `=SUM('${N}'!C4:C6)`))
+  check(/"Car Insurance" on "Q3 Budget" now stands below the rows from before/.test(again.moved || '') && /Total Income 6350; Total Expenses 2535/.test(shows()), '165: a new row on top goes to the place that the totals count with', { again, shows: shows() })
+  const order = (rows, sum) => { const s = [{ name: N, headers: heads, rows: structuredClone(rows) }, sum]; return [place(s, old).length, s[0].rows.map((r) => r[0])] }
+  check(order([car, ...list], summary(`=SUM('${N}'!C3:C4)`, `=SUM('${N}'!C2,'${N}'!C5:C6)`))[0] === 0, '165: a new row on top with totals that fit stays there')
+  check(order([...list, car], summary(`=SUM('${N}'!C2:C3)`, `=SUM('${N}'!C4:C6)`))[0] === 0, '165: a new row at the end stays there')
+  check(order([car, ...list], summary(`=SUMIF('${N}'!B:B,"Income",'${N}'!C:C)`, `=SUMIF('${N}'!B:B,"Expense",'${N}'!C:C)`))[0] === 0, '165: totals that go by the type need no place')
+}
 async function newRows() {
   const dir = path.join(temp, 'rows'); fs.mkdirSync(dir)
   const at = (f) => path.join(dir, f), { grids, defects, unmet } = app('defects.cjs'), given = app('given.cjs'), { apply } = app('office-edit.cjs'), { correct } = app('sheet-results.cjs')
@@ -809,6 +824,9 @@ async function units() {
   const owed = (said) => app('credits.cjs').wrong('Reconcile fees.csv with the $4,500 inspection credit, add a $2,500 roof credit, and give me the total closing costs and the net cash to close.', said, dir)
   check(/the amounts of the source add up to 50,500 before any credit, and 50,500 - 4,500 - 2,500 = 43,500/.test(owed('Total closing costs: $48,000. Net cash to close: $41,000.')), '171: sums that fit to each other and not to the source', owed('Total closing costs: $48,000. Net cash to close: $41,000.'))
   check(/in one place only, from the sum of all the amounts, and leave the amounts of the source as they are/.test(owed('Total closing costs: $43,500. Net cash to close: $36,500.')), '171: and what to do about credits taken off twice')
+  check(/^gives 50,500 as the amount after the credits, but that is the sum before any credit: 50,500 - 4,500 - 2,500 = 43,500/.test(owed('Total closing costs: $50,500. Credits: $4,500 and $2,500. Net cash to close: $50,500.')), '171: the sum before the credits named as the one after them')
+  check(/^gives 85,500 [^:]*does not follow from the source: 50,500 - 4,500 - 2,500 = 43,500/.test(owed('Total closing costs: $50,500. Net closing costs: $43,500. Down payment: $42,000. Net cash to close: $85,500.')), '171: a part of the costs counted once more')
+  check(!owed('Total due before the credits: $50,500. Net cash to close: $43,500.'), '171: a sum that is named as the one before the credits')
   check(!owed('Total closing costs: $50,500. Net cash to close: $43,500.'), '171: the right ones are fine', owed('Total closing costs: $50,500. Net cash to close: $43,500.'))
 
   // A day that is missing in the new row comes with the lines that put it there.
@@ -839,7 +857,7 @@ async function units() {
 
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }
