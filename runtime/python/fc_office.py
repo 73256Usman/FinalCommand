@@ -401,6 +401,12 @@ def _pictures(pdf, out):
     return made
 
 
+def _holds(src):
+    """What a short text says. Whoever is to write it better has often not opened it, and then makes up another one."""
+    text = "\n".join(_said(src).split("\n")).strip()
+    return f"Use only what it says and add nothing: {text}" if len(text) <= 4000 else f"Read {src.name} first and use only what it says."
+
+
 def convert(src, out, exe, level=0, one=False):
     kind, to = src.suffix.lower(), out.suffix.lower()
     if to not in WRITES:
@@ -454,7 +460,7 @@ def convert(src, out, exe, level=0, one=False):
         if names and "error" not in got and not (to == ".pdf" and _columns("\n".join(rows))):
             got["note"] = " ".join(x for x in (got.get("note"), f"{src.name} is plain text. These lines became headings: {', '.join(names[:12])}.") if x)
         elif "error" not in got and not re.search(rb"(?m)^#{1,6} \S|^[=-]{3,}\s*$", src.read_bytes()):
-            got["note"] = " ".join(x for x in (got.get("note"), f"{src.name} is plain text without headings, so the new file shows its lines as they are and has no design. If the request wants more than that, such as a resume or a report that looks professional, write the content to a .md file with # headings, lists and tables and convert that one to the same outputPath.") if x)
+            got["note"] = " ".join(x for x in (got.get("note"), f"{src.name} is plain text without headings, so the new file shows its lines as they are and has no design. If the request wants more than that, such as a resume or a report that looks professional, write the content to a .md file with # headings, lists and tables and convert that one to the same outputPath. " + _holds(src)) if x)
         return got
     if kind in (".md", ".markdown"):
         text = src.read_bytes().decode("utf-8-sig", "replace")

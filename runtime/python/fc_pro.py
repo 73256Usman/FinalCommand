@@ -1031,6 +1031,10 @@ def action_build_spreadsheet(req: dict) -> dict:
     if not valid_sheets:
         return {"error": 'Each item in sheets must be an object {name, headers, rows}. Example: sheets=[{"name":"Summary","headers":["Metric","Value"],"rows":[["Revenue",450000]]}]'}
     out = Path(out_raw)
+    # Excel in a file that is called .docx opens nowhere.
+    ways = {**dict.fromkeys((".docx", ".doc", ".pdf", ".odt", ".rtf", ".html", ".htm"), "write its text to a .md file with # headings, lists and tables, and turn that one into {0} with convert_doc"), **dict.fromkeys((".pptx", ".ppt"), "use build_slides"), **dict.fromkeys((".md", ".txt", ".json"), "use write")}
+    if out.suffix.lower() in ways:
+        return {"error": f"build_spreadsheet makes Excel files (.xlsx), so {out.name} was not written. For {out.name} {ways[out.suffix.lower()].format(out.name)}."}
     out.parent.mkdir(parents=True, exist_ok=True)
     wb = openpyxl.Workbook()
     wb.remove(wb.active)

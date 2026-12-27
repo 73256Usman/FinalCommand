@@ -474,6 +474,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'xlsx' && info.size < 3e6 && (fresh || /\.bak$/i.test(twin))) { const s = require('./sheet-extras.cjs').unsigned(asked, unzip(file)?.read('xl/styles.xml') || '', grids(file)); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const s = require('./as-asked.cjs').astray(grids(file)); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))
+    if (fresh && folder) { const s = require('./source-text.cjs').foreign(file, part || asked, folder); if (s) return [s] }
     if (ext === 'pptx') { const s = offSlide(file); if (s) out.push(s) }
     if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf']; out.push(...crossed(file, info)) }
     const single = onePage(file, ext, part)
