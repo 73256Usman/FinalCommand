@@ -321,6 +321,16 @@ function unrunScript(question, assistantText, tools, messages) {
   if (/\.py\b|\b(?:script|code|program|function|example|show me|how (?:do|can|to))\b/i.test(question)) return false
   return /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText) && requestedFiles(question).length > 0 && !quoted(question, assistantText, messages)
 }
+// "run_python code='…'" in a code block is a step that was only written down. Nothing ran, and the person gets a line they cannot use.
+// It is never started from here: the model is asked to make the call. Gives the name of the tool, or nothing.
+function writtenCall(question, assistantText, tools) {
+  for (const [, block] of String(assistantText || '').matchAll(/```[\w-]*[ \t]*\r?\n([\s\S]*?)(?:```|$)/g)) {
+    const m = /^\s*(?:[>$]\s*)?([a-z]\w*)(?:\s*\(\s*|\s+(?:--?)?|\s*(?=\{))(?:\{\s*)?["']?(\w+)["']?\s*[=:]/i.exec(block)
+    const tool = m && (tools || []).find((t) => t.function?.name === m[1])
+    if (tool && m[2] in (tool.function.parameters?.properties || {}) && !String(question || '').includes(m[1])) return m[1]
+  }
+  return ''
+}
 // The only Python script in a reply, ready to run as it stands. Asking a small model to repeat it costs time and can loop.
 function shownScript(assistantText) {
   const blocks = [...String(assistantText || '').matchAll(/```(?:python|py)\s*\r?\n([\s\S]*?)```/gi)].map((m) => m[1].trim())
@@ -406,4 +416,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { flat, fitting, noted, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, needsAll, unrunScript, shownScript, ownScript }
+module.exports = { flat, fitting, noted, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, needsAll, unrunScript, shownScript, ownScript, writtenCall }

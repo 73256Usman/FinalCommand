@@ -42,21 +42,29 @@ function repeats(messages, state) {
   const errors = new Map()
   const found = new Map()
   const went = new Map()
-  const edits = new Map(), scripts = new Map()
+  const edits = new Map(), scripts = new Map(), failures = new Map(), crashes = new Map(), log = []
   // After a change to a file the same step is a new test, whether it failed or went well before.
-  const changed = (own) => { for (const map of [seen, errors, went]) for (const k of map.keys()) if (k !== own) map.delete(k) }
+  const changed = (own) => { for (const map of [seen, errors, went, crashes]) for (const k of map.keys()) if (k !== own) map.delete(k) }
+  // A script that wrote a file and then crashed has not solved anything. Only a step that failed because of that very file is a new test now.
+  const half = (own, value) => {
+    const files = wrote(value)
+    for (const k of went.keys()) if (k !== own) went.delete(k)
+    for (const k of seen.keys()) if (k !== own && files.some((x) => failures.get(k)?.includes(x))) seen.delete(k)
+  }
   for (const m of messages) {
-    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { seen.clear(); errors.clear(); went.clear(); edits.clear(); scripts.clear() }
+    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { for (const map of [seen, errors, went, edits, scripts, failures, crashes]) map.clear(); log.length = 0 }
     const f = m.role === 'tool' && calls.get(m.tool_call_id)
     if (!f) continue
     const value = text(m) || ''
-    if (/"fileChanges":\s*\["/.test(value)) changed(f.name + f.arguments)
-    if (!/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(value)) {
+    const bad = BAD.test(value)
+    if (/"fileChanges":\s*\["/.test(value)) { if (bad) half(f.name + f.arguments, value); else changed(f.name + f.arguments); log.push(shape(f.name + f.arguments)) }
+    if (!bad) {
       // A step that went well and still brings nothing new.
       if (/^(?:write|edit|str_replace\w*|apply_patch)$/.test(f.name)) {
         changed()
         const times = (edits.get(f.arguments) || 0) + 1
         edits.set(f.arguments, times)
+        log.push(shape(f.name + f.arguments))
         if (f.name === 'edit' && times > 1) found.set(m, `\n\nThis very change was already made before and taken back since (${times} times now). Going back and forth between two versions solves nothing: the cause lies in another place, so look for it there.`)
       }
       if (!/^(?:run_python|pwsh|bash)$/.test(f.name)) {
@@ -64,7 +72,7 @@ function repeats(messages, state) {
         if (/^(?:write|edit)$/.test(f.name)) for (const s of scripts.values()) if (s.files.some((x) => f.arguments.includes(x))) s.hand = s.files.find((x) => f.arguments.includes(x))
         continue
       }
-      const files = [...value.matchAll(/"(?:created|changed) ([^"\\(]+?)(?: \([^"]*)?"/g)].map((x) => x[1].split(/[\\/]/).at(-1)).filter((x) => x.length > 3)
+      const files = wrote(value)
       if (files.length) {
         const old = scripts.get(f.arguments)
         if (old?.hand && files.includes(old.hand)) found.set(m, `\n\nThis script already wrote ${old.hand} before, and you corrected that file by hand afterwards. Your correction is gone now, because the script wrote the old values again. Put the correction into the script itself, or make it once more and do not run this script again.`)
@@ -82,24 +90,50 @@ function repeats(messages, state) {
     const key = f.name + f.arguments
     const times = (seen.get(key) || 0) + 1
     seen.set(key, times)
+    failures.set(key, value)
     if (times > 1) found.set(m, `\n\nThis is the same call as before, letter for letter, and it failed again (${times} times now). No file was changed in between, so running it once more cannot work. Read the error, name the wrong value, and write the step in a different way.`)
     else {
-      const same = sameError(f, value, errors)
+      const same = sameError(f, value, errors, crashes)
       if (same) found.set(m, same)
     }
   }
-  if (state) Object.assign(state, { went, seen })
+  if (state) Object.assign(state, { went, seen, crashes, log })
   return found
 }
 // Would this step only bring what it brought before? One failure of a script, two of a command or three identical results are enough.
 // A step that waits for something may well give another result later.
-function stuck(messages, call) {
+const stuck = (messages, call) => !!why(messages, call)
+// The reason in words for the model, or an empty string.
+const SAME = 'That exact step already ran, and nothing has changed since, so it would bring the same result. Read that result above, then write the step in a different way, use another tool, or go on with the next part of the request.'
+function why(messages, call) {
   const f = call?.function
-  if (f?.name === 'web_browser') return seen(messages, f)
-  if (!/^(?:run_python|pwsh|bash)$/.test(f?.name) || /\b(?:sleep|wait|poll|watch|retry|random|now|today|urlopen|requests|fetch|https?:)\b/i.test(f.arguments)) return false
+  if (f?.name === 'web_browser') return seen(messages, f) ? SAME : ''
+  if (!/^(?:run_python|pwsh|bash|write|edit)$/.test(f?.name)) return ''
   const state = {}, key = f.name + f.arguments
   repeats(messages, state)
-  return (state.went.get(key)?.times || 0) >= 3 || (state.seen.get(key) || 0) >= (f.name === 'run_python' ? 1 : 2)
+  if (/\*\.bak/.test(shape(key)) && state.log.length > 1 && state.log.slice(-2).every((k) => k === shape(key))) return 'A kept copy was already put back twice in a row, and each time the app only keeps one more copy of what was there before. Do not copy any of them again. Read the file as it is now, and change only what is still missing in it with the edit tool.'
+  if (circle(state.log, shape(key))) return 'This step and the ones after it have already taken turns with each other: one takes back what the other one does, so the files only go back and forth. Do not run any of them again. Look at the file as it is now, decide which version is right, and change only what is still missing in it.'
+  if (/^(?:write|edit)$/.test(f.name) || /\b(?:sleep|wait|poll|watch|retry|random|now|today|urlopen|requests|fetch|https?:)\b/i.test(f.arguments)) return ''
+  if ((state.went.get(key)?.times || 0) >= 3 || (state.seen.get(key) || 0) >= (f.name === 'run_python' ? 1 : 2)) return SAME
+  // Not the same letters, but the line that failed three times with one error is still in it, and next to nothing else is new.
+  for (const c of state.crashes.values()) if (c.times >= 3 && c.at && code(f.arguments).includes(c.at) && alike(code(f.arguments), code(c.script)) >= 0.9)
+    return `This script is almost the same as the last ones, and it still has the line that failed ${c.times} times with ${c.why.slice(0, 160)}:\n${c.at.slice(0, 200)}\nIt would fail there again. First look at the values that this line gets with a short script, or do this part in another way. Leave out the parts that are already done.`
+  return ''
+}
+const BAD = /"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i
+const wrote = (value) => [...value.matchAll(/"(?:created|changed) ([^"\\(]+?)(?: \([^"]*)?"/g)].map((x) => x[1].split(/[\\/]/).at(-1)).filter((x) => x.length > 3)
+const code = (args) => { try { const a = JSON.parse(args); return String(a.code ?? a.command ?? args) } catch { return String(args) } }
+// How many lines two scripts have in common.
+function alike(a, b) {
+  const lines = (s) => s.split('\n').map((x) => x.trim()).filter(Boolean), one = lines(a), two = new Set(lines(b))
+  return one.length ? one.filter((x) => two.has(x)).length / Math.max(one.length, two.size) : 0
+}
+// Each time a kept copy is put back, the app keeps the file from before under one more name. For a circle they are all the same step.
+const shape = (key) => key.replace(/[0-9a-f]{32}(?=\.bak)/gi, '*')
+// A, B, A, B and now A again, with nothing new in between.
+function circle(log, key) {
+  const last = log.lastIndexOf(key), first = log.indexOf(key), after = log.slice(last + 1)
+  return last > first && after.length > 0 && after.every((k) => log.indexOf(k) < last)
 }
 // A blocked step that the model insists on may run one more time. The same step gets that chance once in a turn, and no more than three
 // steps get it in a row, or a script that crashes runs again and again after it was stopped.
@@ -130,7 +164,7 @@ function seen(messages, f) {
   return same.length > 1 && !!same[0] && same[0] === same[1] && !/^The page (?:did not load|has not finished loading)/m.test(same[0])
 }
 // Other lines of the script were changed, but not the one that fails.
-function sameError(f, value, errors) {
+function sameError(f, value, errors, crashes) {
   if (!/^(?:run_python|pwsh|bash)$/.test(f.name)) return ''
   const plainText = value.replace(/\\r|\r/g, '').replace(/\\n/g, '\n').replace(/\\"/g, '"')
   const why = plainText.match(/^\w*(?:Error|Exception|Warning)\b.*$/gm)?.at(-1)?.trim()
@@ -142,6 +176,7 @@ function sameError(f, value, errors) {
   const key = why + '\n' + at
   const times = (errors.get(key) || 0) + 1
   errors.set(key, times)
+  crashes?.set(key, { times, at, why, script: f.arguments })
   if (times < 2 || !at) return ''
   // The code turned the value down by itself. That line is right, a case before it is missing.
   if (/^raise\b/.test(at)) {
@@ -353,4 +388,4 @@ async function remark(files, target, outcome, ...more) {
     return { ...outcome, version }
   } catch { return outcome }
 }
-module.exports = { LINES, MARK, marked, remark, repeats, stuck, once, stale, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }
+module.exports = { LINES, MARK, marked, remark, repeats, stuck, why, once, stale, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }

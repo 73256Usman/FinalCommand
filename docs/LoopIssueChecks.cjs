@@ -43,8 +43,62 @@ async function once() {
   check(back.once(t, a(5)) && !back.once(t, a(1)), 'Later there is a new chance for another step')
 }
 
+// 166: a script that crashes at the same line again and again, although it writes a part of its files each time.
+function crashing() {
+  const ask = user('Clean the sensor data and save a chart and a table.'), error = 'IndexError: shape index out of range', line = 'grid = values.reshape(rows, cols)[0][9]'
+  const script = (n) => ['import numpy as np', 'rows, cols = 4, 6', 'values = np.arange(24)', "open('part.csv', 'w').write('a')", 'mean = values.mean()', 'spread = values.std()', 'low = values.min()', 'high = values.max()', 'print(mean, spread, low, high)', line, 'title = "Run ' + n + '"', 'print(title)'].join('\n')
+  const runs = (n, files = ['changed part.csv']) => Array.from({ length: n }, (_, i) => step('run_python', { code: script(i) }, crash(error, line, files))).flat(), next = (code) => call('run_python', { code })
+  check(back.stuck([ask, ...runs(3)], next(script(9))), '166: nearly the same script after three equal crashes is refused')
+  check(/IndexError/.test(back.why([ask, ...runs(3)], next(script(9)))) && back.why([ask, ...runs(3)], next(script(9))).includes(line), '166: the model is told which line and which error', back.why([ask, ...runs(3)], next(script(9))))
+  check(back.stuck([ask, ...runs(3, [])], next(script(9))), '166: the same without any file')
+  check(!back.stuck([ask, ...runs(2)], next(script(9))), '166: two crashes are not enough')
+  check(!back.stuck([ask, ...runs(3)], next(script(9).replace(line, 'grid = values.reshape(rows, cols)[0][5]'))), '166: the failing line was changed')
+  check(!back.stuck([ask, ...runs(3)], next('import numpy as np\nvalues = np.arange(24)\nprint(values.shape)\n' + line)), '166: a short look at the values is no repeat')
+  check(!back.stuck([ask, ...runs(3), ...step('write', { file_path: 'rows.csv', content: 'x' }, 'Created file rows.csv')], next(script(9))), '166: a file was made in between')
+  check(!back.stuck([ask, ...runs(3), user('try it again please')], next(script(9))), '166: the person asked again')
+  // The very same script counts even when its half done work changed a file.
+  const same = { code: script(1) }
+  check(back.stuck([ask, ...step('run_python', same, crash(error, line, ['changed part.csv']))], call('run_python', same)), '166: the same letters after a crash that wrote a file')
+  // One script fails because of a file, another one repairs that file and then crashes itself: the first one is a new test.
+  const reads = { code: "import json\njson.load(open('part.json'))" }
+  check(!back.stuck([ask, ...step('run_python', reads, crash("ValueError: part.json is empty", "json.load(open('part.json'))")), ...step('run_python', { code: 'fix()' }, crash('KeyError: 1', 'fix()', ['changed part.json']))], call('run_python', reads)), '166: the file that it failed on was changed')
+}
+
+// 166: a call that was only written down in a code block.
+function written() {
+  const { writtenCall } = app('harness-intel.cjs'), fence = '```', offer = [['run_python', ['code', 'cwd']], ['doc_analytics', ['action', 'path']], ['read', ['file_path']], ['write', ['file_path', 'content']]].map(([name, keys]) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: Object.fromEntries(keys.map((k) => [k, { type: 'string' }])) } } }))
+  const got = (text, ask = 'Fix the failing tests.') => writtenCall(ask, text, offer)
+  for (const [text, want] of [
+    [fence + "powershell\nrun_python code='import os\nprint(1)'\n" + fence, 'run_python'], [fence + '\nrun_python(code="print(1)")\n' + fence, 'run_python'], ['Next step:\n' + fence + 'json\nrun_python {"code": "print(1)"}\n' + fence, 'run_python'],
+    [fence + 'bash\ndoc_analytics --action=query path=a.csv\n' + fence, 'doc_analytics'], [fence + '\nread(file_path="a.py")', 'read'],
+    [fence + 'python\ndef read(path):\n    return open(path).read()\n' + fence, ''], [fence + 'python\nwrite(name="x")\n' + fence, ''], [fence + 'powershell\npython app.py --code=1\n' + fence, ''], ['I used run_python with code="x" to check it.', ''], [fence + 'python\nread = 5\n' + fence, ''],
+  ]) check(got(text) === want, '166: ' + JSON.stringify(text), got(text))
+  check(got(fence + '\nrun_python code="x"\n' + fence, 'What does run_python code="x" do?') === '', '166: a question about the tool itself')
+}
+
+// 148: a copy goes back and forth between two versions, and each step takes back the other one.
+function circles() {
+  const ask = user('Add a row for the car insurance and keep the colours.')
+  const a = ['run_python', { code: "import shutil\nshutil.copyfile('undo/1.bak', 'budget.xlsx')" }], b = ['run_python', { code: "add_row('Car Insurance')" }], c = ['run_python', { code: 'colours()' }]
+  const ran = ([name, args]) => step(name, args, good('ok', ['changed budget.xlsx'])), next = ([name, args]) => call(name, args), turns = (...list) => list.flatMap(ran)
+  check(back.stuck([ask, ...turns(a, b, a, b)], next(a)), '148: A, B, A, B and A again')
+  check(/back and forth/.test(back.why([ask, ...turns(a, b, a, b)], next(a))), '148: and the reason is told', back.why([ask, ...turns(a, b, a, b)], next(a)))
+  check(back.stuck([ask, ...turns(a, b, c, a, b, c)], next(a)), '148: three steps that take turns')
+  check(!back.stuck([ask, ...turns(a, b)], next(a)), '148: one time back is allowed')
+  check(!back.stuck([ask, ...turns(a, b, a, c)], next(a)), '148: something new came in between')
+  check(!back.stuck([ask, ...turns(a, b, a, b)], next(c)), '148: another step is free')
+  // The kept copy has another name each time, as in the report.
+  const kept = (n) => ['run_python', { code: 'import shutil\nshutil.copyfile(r"C:\\\\fc\\\\undo\\\\commands\\\\' + String(n).repeat(32) + '.bak", r"budget.xlsx")' }]
+  check(back.stuck([ask, ...turns(c, kept(1), c, kept(2))], next(c)), '148: the same formatting after each new copy')
+  check(back.stuck([ask, ...turns(kept(1), kept(2))], next(kept(3))) && /twice in a row/.test(back.why([ask, ...turns(kept(1), kept(2))], next(kept(3)))), '148: one copy after another')
+  check(!back.stuck([ask, ...turns(c, kept(1))], next(kept(2))) && !back.stuck([ask, ...turns(c, kept(1), b)], next(kept(2))), '148: a copy that is put back once or twice is fine')
+  const one = ['edit', { file_path: 'x.py', old_string: '1', new_string: '2' }], two = ['edit', { file_path: 'x.py', old_string: '2', new_string: '1' }], edited = ([name, args]) => step(name, args, 'The file x.py has been updated successfully.')
+  check(back.stuck([ask, ...[one, two, one, two].flatMap(edited)], next(one)), '184: two edits that undo each other')
+  check(!back.stuck([ask, ...[one, two].flatMap(edited)], next(one)), '184: undone once only')
+}
+
 async function main() {
-  for (const part of [once]) await part()
+  for (const part of [once, crashing, written, circles]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)

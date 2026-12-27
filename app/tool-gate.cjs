@@ -149,7 +149,7 @@ function several(calls, fit) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits: inScope = () => true, forbids = () => '', once = () => true, unread, locate, onUsage, onSkipped, stuck },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, permits: inScope = () => true, forbids = () => '', once = () => true, why = () => '', unread, locate, onUsage, onSkipped, stuck },
 ) {
   const output = require('./answer-boundary.cjs')
   const permits = (call) => !forbids(call) && inScope(call)
@@ -543,7 +543,7 @@ async function* gate(
       const detail = reason === 'duplicate file change'
         ? 'That exact change was already made earlier in this turn. Do not repeat it. Make the next change that is still needed, or finish with the answer.'
         : reason === 'unchanged failed command'
-        ? 'That exact step already ran, and nothing has changed since, so it would bring the same result. Read that result above, then write the step in a different way, use another tool, or go on with the next part of the request.'
+        ? why(call) || 'That exact step already ran, and nothing has changed since, so it would bring the same result. Read that result above, then write the step in a different way, use another tool, or go on with the next part of the request.'
         : reason === 'forbidden address'
         ? `The person said that ${forbids(call)} must not be opened, so it was not opened. Its owner would see the visit. Judge the address by its text and by what the person wrote, say that you did not open it, and answer now.`
         : reason === 'undoes a correction'
