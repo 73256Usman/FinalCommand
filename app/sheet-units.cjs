@@ -14,7 +14,8 @@ function parts(x) {
   return all.length && all.every(Boolean) && all[0].sign === '+' ? all : null
 }
 function read(x) {
-  const bare = x.replace(/\s+/g, ''), round = /^ROUND\((.*),(-?\d)\)$/i.exec(bare), inner = round ? round[1] : bare
+  // "12*(B2-C2)" is "(B2-C2)*12", and "*100%" is times one.
+  const bare = x.replace(/\s+/g, '').replace(/\*100%(?=\)|,|$)/, '').replace(/^12\*(\([^()]*\))/, '$1*12'), round = /^ROUND\((.*),(-?\d)\)$/i.exec(bare), inner = round ? round[1] : bare
   const m = new RegExp(String.raw`^(.*?)(?:/(${REF})(\*100)?)?$`, 'i').exec(inner), whole = /^\(([^()]*)\)(\*12)?$/.exec(m[1])
   const terms = parts(whole ? whole[1] : m[1])
   return terms && { terms, times: whole?.[2] ? 12 : 1, under: m[2]?.replaceAll('$', '').toUpperCase(), hundred: m[3] || '', round: round?.[2] }
@@ -43,6 +44,15 @@ function fault(at, r, c, x) {
     const fits = others.filter(([, h]) => unit(h) === 1 && (COST.test(own) ? COST.test(h) : GAIN.test(own) && GAIN.test(h) && !COST.test(h)))
     if (fits.length === 1) wrong.push(`multiplies ${named(f.terms[0].ref)} by 12, and the amount for a month is "${fits[0][1]}"`), (f.terms[0].ref = fits[0][0])
   }
+  // "=12*(B2-C2)" with the price in B and the rent in C, and the costs in D: a net income has nothing to do with the price, and what it leaves out is the costs.
+  // "=C2*12" under "Annual Net Income" beside a column with the costs is the income before them.
+  const gains = others.filter(([, h]) => GAIN.test(h) && !COST.test(h) && !NET.test(h) && !PRICE.test(h)), spent = others.filter(([, h]) => COST.test(h) && !GAIN.test(h) && !NET.test(h) && !PRICE.test(h)), used = f.terms.map((t) => head(t.ref))
+  if (NET.test(own) && !rate && !f.under && !/\bnet (?:sales|revenues?|price|worth|value|cost)\b/i.test(own) && spent.length === 1 && !refs.includes(spent[0][0]) && f.terms.every((t, i) => !i || t.sign === '-')) {
+    const priced = f.terms.length === 2 && PRICE.test(used[0]) && !GAIN.test(used[0]) && !NET.test(used[0]) && gains.some(([g]) => g === f.terms[1].ref)
+    const before = f.terms.length === 1 && gains.some(([g]) => g === f.terms[0].ref)
+    if (priced) wrong.push(`takes ${named(f.terms[1].ref)} away from ${named(f.terms[0].ref)} and leaves out "${spent[0][1]}"`), (f.terms = [{ ...f.terms[1], sign: '+' }, { sign: '-', ref: spent[0][0], by: 1 }])
+    else if (before) wrong.push(`is the same as ${named(f.terms[0].ref)} and leaves out "${spent[0][1]}"`), f.terms.push({ sign: '-', ref: spent[0][0], by: unit(spent[0][1]) === unit(used[0]) ? f.terms[0].by : 1 })
+  }
   // Costs less income under "Net".
   const [a, b] = f.terms
   if (f.terms.length === 2 && b.sign === '-' && (NET.test(own) || rate) && COST.test(head(a.ref)) && !GAIN.test(head(a.ref)) && GAIN.test(head(b.ref)) && !COST.test(head(b.ref))) wrong.push(`takes ${named(b.ref)} away from ${named(a.ref)}, the wrong way round`), (f.terms = [{ ...b, sign: '+' }, { ...a, sign: '-' }])
@@ -59,7 +69,9 @@ function fault(at, r, c, x) {
   }
   // "=B2/C2", the price for each dollar of rent, or a cell divided by itself: the income of the year is missing in it.
   const earns = others.filter(([, h]) => NET.test(h) && !RATE.test(h) && unit(h) !== 1), costs = others.filter(([, h]) => PRICE.test(h) && !unit(h) && !NET.test(h))
-  if (rate && f.under && f.terms.length === 1 && PRICE.test(head(a.ref)) && !NET.test(head(a.ref)) && earns.length === 1 && costs.length === 1) {
+  // So is the costs or the whole rent for what the house costs, where a column with the net income stands beside it.
+  const ofAll = /\bcap(?:itali[sz]ation)? ?rate\b|\bnet yield\b/i.test(own) && (COST.test(head(a.ref)) || GAIN.test(head(a.ref)))
+  if (rate && f.under && f.terms.length === 1 && (PRICE.test(head(a.ref)) || ofAll) && !NET.test(head(a.ref)) && earns.length === 1 && costs.length === 1) {
     wrong.length = 0
     wrong.push(a.ref === f.under ? `divides ${named(a.ref)} by itself` : `divides ${named(a.ref)} by ${named(f.under)}`)
     f.terms = [{ sign: '+', ref: earns[0][0], by: 1 }], (f.times = 1), (f.under = costs[0][0])

@@ -838,6 +838,18 @@ async function units() {
     const done = correct(at(name + '.xlsx'))
     check(done.length && formulas(name + '.xlsx') === right, '153: and put right, ' + name, [formulas(name + '.xlsx'), done])
   }
+  // Without a column for the gross income: the price in place of the rent, the costs in place of the net income, and costs that are left out.
+  const short = heads.filter((h) => !/Gross/.test(h)), few = (f, cells) => book(f, [short, ...homes.map((h, i) => [...h, ...cells.map((x) => x.replaceAll('#', i + 2))])])
+  for (const [name, cells, said, want] of [
+    ['price2', ['=12*(B#-C#)', '=D#/B#*100%'], /takes "Monthly Rent" away from "Price USD" and leaves out "Monthly Expenses"[^]*divides "Monthly Expenses" by "Price USD"/, '(C#-D#)*12 E#/B#'],
+    ['before', ['=C#*12', '=E#/B#'], /is the same as "Monthly Rent" and leaves out "Monthly Expenses"/, 'C#*12-D#*12 E#/B#'],
+    ['gross', ['=(C#-D#)*12', '=C#*12/B#'], /divides "Monthly Rent" by "Price USD"/, '(C#-D#)*12 E#/B#'],
+  ]) {
+    few(name + '.xlsx', cells)
+    check(said.test(look(name + '.xlsx')), '153: seen in a sheet, ' + name, look(name + '.xlsx'))
+    correct(at(name + '.xlsx'))
+    check(formulas(name + '.xlsx') === [2, 3, 4].map((r) => want.replaceAll('#', r)).join(' | '), '153: and put right, ' + name, formulas(name + '.xlsx'))
+  }
   // The same sheet lying on its side.
   book('tall.xlsx', [['Metric', 'Cedar', 'Elm'], ['Purchase Price', 420000, 380000], ['Monthly Rent', 3600, 3400], ['Monthly Expenses', 1150, 1100], ['Annual Net Income', '=B3-B4', '=C3-C4'], ['Cap Rate', '=B5/B2', '=C5/C2']])
   correct(at('tall.xlsx'))
@@ -845,6 +857,10 @@ async function units() {
   const fine = {
     good: [heads, ...homes.map((h, i) => [...h, `=C${i + 2}*12`, `=E${i + 2}-D${i + 2}*12`, `=F${i + 2}/B${i + 2}*100`])],
     both: [['Name', 'Monthly Rent', 'Monthly Costs', 'Annual Rent', 'Net per Month', 'Annual Net'], ['A', 900, 200, '=B2*12', '=B2-C2', '=E2*12'], ['B', 800, 100, '=B3*12', '=B3-C3', '=E3*12']],
+    front: [short, ...homes.map((h, i) => [...h, `=12*(C${i + 2}-D${i + 2})`, `=E${i + 2}/B${i + 2}*100%`])],
+    yields: [[...short, 'Gross Yield'], ...homes.map((h, i) => [...h, `=(C${i + 2}-D${i + 2})*12`, `=E${i + 2}/B${i + 2}`, `=C${i + 2}*12/B${i + 2}`])],
+    gain: [['Asset', 'Purchase Price', 'Rent income', 'Sale value', 'Costs', 'Net gain'], ['Flat', 200000, 9000, 260000, 3000, '=D2-B2'], ['House', 300000, 12000, 340000, 5000, '=D3-B3']],
+    sales: [['Shop', 'Sales', 'Costs', 'Net sales'], ['North', 900, 200, '=B2*1'], ['South', 800, 100, '=B3*1']],
     group: [['Home', 'Monthly Rent', 'Costs', 'Annual Net'], ['A', 900, 200, '=(B2-C2)*12'], ['B', 800, 100, '=(B3-C3)*12']],
     loan: [['Loan', 'Principal', 'Annual Rate', 'Term in years', 'Monthly Rate', 'Payments'], ['Car', 20000, 0.06, 5, '=C2/12', '=D2*12'], ['Home', 300000, 0.05, 30, '=C3/12', '=D3*12']],
     budget: [['Category', 'Budget', 'Actual', 'Difference', '% Used'], ['Rent', 900, 900, '=B2-C2', '=C2/B2'], ['Food', 300, 350, '=B3-C3', '=C3/B3']],
