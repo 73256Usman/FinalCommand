@@ -734,6 +734,23 @@ async function units() {
   const told = app('step-notes.cjs').annotate(messages, own, dir), note = text((told || messages).at(-1))
   check(/The app put \d+ wrong formulas right in homes\.xlsx: E2 =C2\*12 \(it was =B2\*12\)/.test(note), '153: and the model is told what changed', note)
 
+  // A rate made of the price and the rent, one house of three, and a comparison without what it compares.
+  const about = (f, asked) => defects(at(f), { asked, part: asked, about: '', twin: '', fresh: true, folder: dir }).join('; ')
+  for (const x of ['=B2/C2', '=B2/B2']) { book('rate.xlsx', [['Property', 'Price USD', 'Monthly Rent', 'Annual Net Income', 'Cap Rate'], ['Elm', 380000, 3400, 27600, x], ['Pine', 510000, 4100, 31800, x.replaceAll('2', '3')]]); correct(at('rate.xlsx')); check(formulas('rate.xlsx') === 'D2/B2 | D3/B3', '153: a rate is the income of a year for the price, ' + x, formulas('rate.xlsx')) }
+  const many = (f, name, sheets) => spawnSync(python, ['-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]):\n s=w.create_sheet(n)\n for r in rows: s.append(r)\nw.save(sys.argv[1])', at(f), JSON.stringify(sheets(name))])
+  const three = (name) => [[name, [['Home', 'Price', 'Rent', 'Net', 'Rate'], ['Elm', 380000, 3400, 27600, '=D2/B2']]], ['Details', [['Home', 'Price', 'Rent', 'Net'], ['Elm', 380000, 3400, 27600], ['Cedar', 420000, 3600, 29400], ['Pine', 510000, 4100, 31800]]]]
+  many('some.xlsx', 'Summary', three); many('best.xlsx', 'Best home', three)
+  check(/shows only Elm on the sheet "Summary", although "Details" has 3 rows, so "rate" is missing for Cedar, Pine/.test(about('some.xlsx', 'compare my homes')), '153: a summary with one row of three', about('some.xlsx', 'compare my homes'))
+  check(!/shows only/.test(about('best.xlsx', 'compare my homes')) && !/shows only/.test(about('some.xlsx', 'show me the best home and all of them')), '153: the best one alone is fine', about('best.xlsx', 'compare my homes'))
+  const { against } = app('given.cjs'), has = (...h) => [{ name: 'S', rows: new Map([[1, new Map(h.map((v, i) => [i + 1, { v }]))]]) }], raw = has('Property', 'Price_USD', 'Monthly_Rent', 'Monthly_Expenses')
+  check(/^has nothing about cap rate and annual net income/.test(against(raw, 'compare these three rental properties on cap rate and annual net income and build me a clean Excel comparison sheet')), '153: a comparison without what it compares', against(raw, 'compare them on cap rate and annual net income'))
+  check(!against(has('Property', 'Cap_Rate_%', 'Net Income (annual)'), 'compare these on cap rate and annual net income'), '153: other words for it are fine')
+  for (const said of ['compare these on one page', 'compare my phones on a sheet', 'compare them on Monday', 'compare our plan with the one on github and make a sheet', 'compare the vendors on price', 'compare sales on each region']) check(!against(raw, said), '153: nothing is missing for: ' + said, against(raw, said))
+
+  // "insert_cols(col="E", shifts=1)": other names for the same thing.
+  const wide = await app('local-tools.cjs').runPython({ code: 'import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active\nws.append([1, 2, 3])\nws.insert_cols(col="B", shifts=2)\nws.insert_rows(index=1)\nprint([c.value for c in ws[2]])\nws.insert_cols(2, amount=1)\nprint([c.value for c in ws[2]])\ntry: ws.insert_cols(2, colour=1)\nexcept TypeError as e: print(e)', cwd: dir })
+  check(/\[1, None, None, 2, 3\]\s+\[1, None, None, None, 2, 3\]\s+insert_cols\(\) is called as insert_cols\(place, amount\)/.test(wide.stdout), '153: new columns under other names', wide)
+
   // The source was changed until the sums fitted to each other.
   fs.writeFileSync(at('fees.csv'), 'item,amount\nDown payment,42000\nLoan,3200\nTitle,1850\nAppraisal,650\nTaxes,2400\nRecording,400\n')
   const owed = (said) => app('credits.cjs').wrong('Reconcile fees.csv with the $4,500 inspection credit, add a $2,500 roof credit, and give me the total closing costs and the net cash to close.', said, dir)

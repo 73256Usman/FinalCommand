@@ -165,6 +165,7 @@ function missummed(file, asked) {
   }
   const out = [...found].map(([what, all]) => `has ${all.length > 1 ? all.length + ' cells' : 'a cell'} where the formula ${what}: ${few(all, 3)}`)
   if (typed.length) out.push(`has ${typed.length > 1 ? 'fixed numbers' : 'a fixed number'} where a formula belongs, so nothing follows when an amount changes: ${few(typed.map((o) => `${o.here}${o.where} (${o.v}, "${o.name}"${o.is === undefined ? '' : `, and its rows add up to ${o.is}`})`), 3)}. Write there: ${few(typed.map((o) => `${o.here}${o.where} =${o.right}`), 16)}`)
+  if (book) out.push(...require('./sheet-units.cjs').partial(sheets, asked))
   if (put.length) out[0] += `. The right formula${put.length > 1 ? 's are' : ' is'}: ${few(put, 16)}`
   return out
 }
@@ -567,6 +568,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) { const s = require('./per-group.cjs').missing(grids(file), asked); if (s) out.push(s) }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) { const given = require('./given.cjs'), table = grids(file), s = given.missing(table, asked) || given.person(table, asked); if (s) out.push(s) }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = require('./given.cjs').dated(grids(file), asked, path.basename(file)); if (s) out.push(s) }
+    if (fresh && ext === 'xlsx' && info.size < 3e6) { const s = require('./given.cjs').against(grids(file), asked); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const s = require('./sheet-charts.cjs').missing(file, asked, book(file)?.charts, grids(file)); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const own = require('./sheet-below.cjs'), all = grids(file), s = [own.below(all, asked), fresh && own.hollow(all)].filter(Boolean); out.push(...s) }
     // "Total cost" stands above a column, and nothing stands under it.

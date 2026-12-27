@@ -297,6 +297,7 @@ def ready(moving=True):
     from openpyxl.chart.series import SeriesLabel
     from openpyxl.styles.colors import RGB
     from openpyxl.styles.styleable import StyleDescriptor
+    from openpyxl.utils import column_index_from_string
     from openpyxl.workbook.workbook import Workbook
     from openpyxl.worksheet.worksheet import Worksheet
 
@@ -309,7 +310,17 @@ def ready(moving=True):
     if moving:
         def mover(axis, sign):
             def made(real):
-                def move(self, idx, amount=1):
+                def move(self, idx=None, amount=1, **said):
+                    # "insert_cols(col="E", shifts=1)" and a letter for the column say clearly what is meant.
+                    for k in list(said):
+                        if idx is None and k in ("col", "column", "row", "index", "idx", "before", "position"):
+                            idx = said.pop(k)
+                        elif amount == 1 and k in ("count", "n", "num", "number", "shift", "shifts", "cols", "columns", "rows", "how_many"):
+                            amount = said.pop(k)
+                    if axis == "column" and isinstance(idx, str) and idx.isalpha():
+                        idx = column_index_from_string(idx)
+                    if said or idx is None:
+                        raise TypeError(f"{real.__name__}() is called as {real.__name__}(place, amount), such as {real.__name__}(3, 1)")
                     out = real(self, idx, amount)
                     if amount > 0 and self.parent is not None:
                         shift(self, axis, idx, sign * amount)

@@ -57,6 +57,13 @@ function fault(at, r, c, x) {
     if (goal === 12) f.terms.length === 1 ? (f.terms[0].by = 12) : (f.times = 12)
     else for (const t of f.terms) t.by = t.by === 12 ? 1 : 1 / 12
   }
+  // "=B2/C2", the price for each dollar of rent, or a cell divided by itself: the income of the year is missing in it.
+  const earns = others.filter(([, h]) => NET.test(h) && !RATE.test(h) && unit(h) !== 1), costs = others.filter(([, h]) => PRICE.test(h) && !unit(h) && !NET.test(h))
+  if (rate && f.under && f.terms.length === 1 && PRICE.test(head(a.ref)) && !NET.test(head(a.ref)) && earns.length === 1 && costs.length === 1) {
+    wrong.length = 0
+    wrong.push(a.ref === f.under ? `divides ${named(a.ref)} by itself` : `divides ${named(a.ref)} by ${named(f.under)}`)
+    f.terms = [{ sign: '+', ref: earns[0][0], by: 1 }], (f.times = 1), (f.under = costs[0][0])
+  }
   // A cap rate is what a house earns in a year for what it costs.
   if (rate && f.under && !PRICE.test(head(f.under))) {
     const price = others.filter(([, h]) => PRICE.test(h) && !unit(h))
@@ -64,4 +71,21 @@ function fault(at, r, c, x) {
   }
   return wrong.length ? { what: wrong.join(', and '), sure: true, right: write(f) } : null
 }
-module.exports = { fault }
+// "Summary" with one house and its cap rate, and "Details" with all three without it: two of the rates stand nowhere.
+const PICKED = /\b(?:top|best|highest|lowest|winner|recommend\w*|selected|selection|example|sample|chosen|filtered|latest)\b/i
+function partial(sheets, asked = '') {
+  const tables = sheets.map(({ name, rows }) => {
+    const top = [...rows].find(([, r]) => [...r.values()].filter((o) => /\p{L}/u.test(o.v) && !o.f).length >= 3)?.[0], heads = top ? [...rows.get(top)].map(([c, o]) => [c, plain(o.v).toLowerCase()]) : []
+    return { name, heads, list: heads.length ? [...rows].filter(([r, row]) => r > top && row.get(heads[0][0])?.v && !/^\W*(?:total|sum|average|mean|max|min)/i.test(row.get(heads[0][0]).v)).map(([, row]) => row) : [] }
+  })
+  const key = (t, row) => row.get(t.heads[0][0]).v.trim(), says = String(asked)
+  for (const a of tables) for (const b of tables) {
+    if (a === b || !a.list.length || a.list.length >= b.list.length || b.list.length > 40 || a.heads[0]?.[1] !== b.heads[0]?.[1] || PICKED.test(plain(a.name)) || PICKED.test(says)) continue
+    const more = a.heads.filter(([, h]) => h && !b.heads.some(([, x]) => x === h)), all = b.list.map((r) => key(b, r)), own = new Set(a.list.map((r) => key(a, r)))
+    if (!more.length || a.heads.length - more.length < 3 || ![...own].every((k) => all.includes(k)) || new Set(all).size < all.length) continue
+    const gone = all.filter((k) => !own.has(k))
+    return [`shows only ${[...own].slice(0, 4).join(', ')} on the sheet "${a.name}", although "${b.name}" has ${all.length} rows, so ${more.slice(0, 4).map(([, h]) => `"${h}"`).join(' and ')} ${more.length > 1 ? 'are' : 'is'} missing for ${gone.slice(0, 6).join(', ')}${gone.length > 6 ? ` and ${gone.length - 6} more` : ''}. Give "${a.name}" a row for each of them too, with the same formulas`]
+  }
+  return []
+}
+module.exports = { fault, partial }
