@@ -134,6 +134,10 @@ function named(ask) {
   return words > 1 || (words === 1 && /\S\s*(?:,|;|\band\b|\bbut\b)/i.test(front))
 }
 const LIMIT = -0.28
+// A script opens an attached file by its plain name: the app puts in where the copy lies, see typed-names.cjs.
+const table = (tables, folder) => 'What is attached is a table. Do not count, add up or compare its rows yourself, not even in your thoughts. Work it out with one run_python script first. It may open these by the names given here:\n' +
+  require('./table-copy.cjs').about(tables, require('./long-request.cjs').keepAs, (n) => !fs.existsSync(path.join(folder || '.', n))) +
+  '\nKeep only the rows that the question is about, such as one month, one name or one state. Take every number out of the rows by the name of its row and column, and never type one in yourself. Print what the answer needs with a label, and answer from that.'
 const PART = 'Of an attached file only some lines are quoted here, so nothing can be counted, added up, compared or ruled out from them. Read the whole readOnlyCopy with run_python first, and answer from what the script prints.'
 // A question about what one short text file says. The app opens it at once, so the model answers from the
 // text and never from the file's size or name.
@@ -309,7 +313,14 @@ function unopened(ask, before, folder, tools, turn, attached = []) {
   if (dirs.length > 1) return { act: true, tool: 'glob', lists: dirs, note: `${dirs.join(' and ')} are folders in this project. List them with glob, open what the request is about, and say only what you have seen there.` }
   return { act: true, tool: 'glob', lists: dirs, page: { tool: 'glob', input: { pattern: '*', path: dirs[0] } }, note: `${dirs[0]} is a folder in this project. ${LISTED}` }
 }
-async function prepare({ engine, body, turn, ask, folder, mode, signal, used, selected, attached, partial, level = 0 }) {
+// The last step was a script of the model that stopped with an error, and not the third one.
+const AGAIN = 'Your script stopped with an error, so the numbers for the answer are not there yet. Do not work them out yourself. Repair the script and call run_python once more now: put each row into a list first, pick a row by the text in its first column and then a value by the name of its column, and print the results with labels.'
+function broke(steps, calls) {
+  const last = steps.findLast((m) => m.role === 'tool'), own = steps.findLast((m) => m.role === 'assistant' && m.tool_calls?.length)
+  if (!last || own?.tool_calls.length !== 1 || own.tool_calls[0].function?.name !== 'run_python' || last.tool_call_id !== own.tool_calls[0].id || calls.filter((n) => n === 'run_python').length > 2) return ''
+  try { const r = JSON.parse(text(last).slice(0, text(last).lastIndexOf('}') + 1)); return r.exitCode > 0 && !r.timedOut ? AGAIN : '' } catch { return /^\s*\{"exitCode":[1-9]/.test(text(last)) ? AGAIN : '' }
+}
+async function prepare({ engine, body, turn, ask, folder, mode, signal, used, selected, attached, partial, tables, level = 0 }) {
   if (!turn || !ask || (mode !== 'work' && mode !== 'chat')) return
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   if (start < 0) return
@@ -319,8 +330,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   // What is asked about a picture, a scan or an attached file stands in it, but not in the file that is named beside it. And a wished-for PDF is still to be made.
   const shown = Array.isArray(body.messages[start].content) && body.messages[start].content.some((p) => p.type !== 'text')
   if (first && turn.truth === undefined && (selected || shown)) {
-    const work = mode === 'work' && ask.length < 2000, kinds = work && tools.size ? require('./wanted-kind.cjs').wanted(ask) : [], rows = work && partial && tools.has('run_python') && require('./harness-intel.cjs').needsAll(ask)
-    turn.truth = (work && unopened(ask, body.messages.slice(0, start), folder, tools, turn, attached)) || (kinds.length || rows ? { act: true, tool: kinds.length ? undefined : 'run_python', note: [kinds.length && require('./wanted-kind.cjs').note(kinds, ask), rows && PART].filter(Boolean).join('\n') } : null)
+    const work = mode === 'work' && ask.length < 2000, kinds = work && tools.size ? require('./wanted-kind.cjs').wanted(ask) : [], intel = require('./harness-intel.cjs'), rows = work && tools.has('run_python') && (partial && intel.needsAll(ask) ? PART : tables?.length && intel.reckons(ask) ? table(tables, folder) : '')
+    turn.truth = (work && unopened(ask, body.messages.slice(0, start), folder, tools, turn, attached)) || (kinds.length || rows ? { act: true, tool: kinds.length ? undefined : 'run_python', script: !!rows, note: [kinds.length && require('./wanted-kind.cjs').note(kinds, ask), rows].filter(Boolean).join('\n') } : null)
   }
   if (first && turn.truth === undefined) {
     turn.truth = null
@@ -465,6 +476,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   const listed = ((turn.discovered && LOCAL.test(ask) && !require('./harness-intel.cjs').noted(ask, turn.savedLines)) || turn.truth?.lists) && calls.length === 1 && calls[0] === 'glob' && tools.has('read') && !(NAMES.test(about) && !CONTENT.test(about)) && !/^No files found/.test(text(body.messages.findLast((m) => m.role === 'tool')))
   if (listed) turn.truth = { ...turn.truth, act: true, tool: 'read', note: turn.truth?.note || LISTED }
   lookup.hint(body.messages, start)
+  // A script that broke off has found nothing out. Its error is no reason to go on in the head.
+  const broken = !first && (turn.truth?.script || turn.calculate) && tools.has('run_python') && broke(body.messages.slice(start + 1), calls)
+  if (broken) { body.messages.push(note(broken)); body.tool_choice = 'required' }
   if (!turn.truth) return
   if (turn.truth.note) body.messages.splice(start + 1, 0, note(turn.truth.note))
   // Opening the group of web tools is not the look itself.

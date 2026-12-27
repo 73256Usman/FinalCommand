@@ -627,6 +627,8 @@ function tidyRest() {
     each(dir, (file, n) => { if (/\.bak(?:-wal)?$/.test(n) && !named.has(n.replace(/-wal$/, '')) && old(file, 1)) fs.unlinkSync(file) })
   })
   for (const d of ['spill', 'requests', path.join('requests', 'parts')]) each(path.join(temp, d), (file, n) => { if (n.endsWith('.txt') && old(file, 30)) fs.unlinkSync(file) })
+  // The clean copies of attached tables lie in folders of their own, see table-copy.cjs.
+  each(path.join(temp, 'requests'), (dir, name) => { if (/^[\da-f]{16,}$/.test(name)) each(dir, (file, n) => { if (/-table\d?\.csv$/.test(n) && old(file, 30)) { fs.unlinkSync(file); fs.rmdirSync(dir) } }) })
   // The text of a document is read again when it is needed.
   each(path.join(homeDir(), 'cache', 'documents'), (file) => { if (old(file, 30)) fs.unlinkSync(file) })
 }

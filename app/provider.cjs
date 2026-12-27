@@ -674,7 +674,10 @@ class Bridge {
                   liveTurn,
                   projects.lookup(this.home, session)?.folder,
                 ))
-      if (mode === 'work') require('./outside.cjs').sift(body.messages)
+      if (mode === 'work') {
+        require('./outside.cjs').sift(body.messages)
+        await require('./planted.cjs').results(this.engine, body.messages, signal).catch(() => signal?.throwIfAborted())
+      }
       const publicPage =
         mode === 'work' &&
         body.stream &&
@@ -814,6 +817,8 @@ class Bridge {
           activeCtxHint || o.ctx,
           signal,
         )
+        // An order to the assistant that stands in a file is marked before the model reads it.
+        evidence.planted = await require('./planted.cjs').screen(eng, evidence.rows, frame.question, signal).catch((e) => signal?.throwIfAborted())
         attachments.insert(body, frame, selected, evidence)
         if (reviewing) require('./replies.cjs').style(body.messages, o.replyStyle, mode, o.max, o.level)
       }
@@ -947,7 +952,7 @@ class Bridge {
         // A helper check that breaks must never cost the person the answer.
         await settle('truth', () => require('./truth.cjs').prepare({
           engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, level: o.level, selected,
-          attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false),
+          attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables,
         }))
       if (!compress && !lookup) {
         const long = require('./long-request.cjs')

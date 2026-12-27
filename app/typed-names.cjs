@@ -59,11 +59,28 @@ function repair(text, ask, seen, folder, opened) {
 }
 // An attached file lies outside the project, and the model calls it by the name that the person sees. Only for tools that read.
 const READERS = /^(?:read\w*|grep|inspect_table|doc_analytics|data_profile|log_profile|sec_lab|compare_sources|file_identity|ocr_page|capture_summary|transcribe_audio)$/
+// A script that writes a file of this name means one in the project.
+const WRITES = String.raw`(?:\bto_\w+|\bsave\w*|\bwrite_\w+|\bremove|\bunlink)\s*\(\s*`
+function script(code, copies, folder) {
+  for (const file of copies) {
+    const name = path.basename(file), safe = name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'), said = String.raw`[rR]?['"](?:\.[\\/]{1,2})?${safe}['"]`
+    if (!code.toLowerCase().includes(name.toLowerCase()) || copies.filter((f) => path.basename(f).toLowerCase() === name.toLowerCase()).length > 1 || fs.existsSync(path.resolve(folder, name)) || !fs.existsSync(file)) continue
+    if (new RegExp(WRITES + said + '|' + said + String.raw`\s*,\s*(?:mode\s*=\s*)?['"][wax]`, 'i').test(code)) continue
+    code = code.replace(new RegExp(said, 'gi'), () => JSON.stringify(file))
+  }
+  return code
+}
 function given(call, seen, folder) {
-  if (!READERS.test(call.function.name) || !seen.includes('readOnlyCopy')) return
+  const runs = call.function.name === 'run_python'
+  if ((!runs && !READERS.test(call.function.name)) || !seen.includes('readOnlyCopy')) return
   const args = JSON.parse(call.function.arguments)
   if (/^build_|^convert/.test(require('./pro-workbench.cjs').meant(args))) return
   const copies = [...new Set([...seen.matchAll(/readOnlyCopy\\*"\s*:\s*\\*"([^"]+?)\\*"/g)].map((m) => m[1].replace(/\\+/g, '/')))]
+  if (runs) {
+    const code = typeof args.code === 'string' ? script(args.code, copies, folder) : args.code
+    if (code !== args.code) call.function.arguments = JSON.stringify({ ...args, code })
+    return
+  }
   for (const key of ['file_path', 'path', 'file']) {
     const name = typeof args[key] === 'string' ? args[key].replace(/^\.[\\/]/, '') : ''
     if (!name || /[\\/:*]/.test(name) || fs.existsSync(path.resolve(folder, name))) continue

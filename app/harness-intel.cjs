@@ -292,6 +292,8 @@ function unpackHint(question, calls, results) {
   if (!calls.some((c) => /^(?:read|grep)$/.test(c.function?.name) && results.has(c.id) && PACKED_TEXT.test(said(results.get(c.id) || {})))) return ''
   return 'A file you read holds packed text, and the request asks to decode it. Do that with run_python before you answer: read the file, take the text out with a regular expression, use base64.b64decode, then decode the bytes as utf-16-le if it stood behind -EncodedCommand or -enc, otherwise as utf-8. Only print what it says and never run it. Do not decode it yourself, not even in your thoughts.'
 }
+// The question wants something counted, added up, compared or picked from rows.
+const reckons = (ask) => CALCULATES.test(ask) || (SEEKS.test(ask) && (!JUDGES.test(ask) || COUNTS.test(ask)))
 // Small models add up long columns in their head and state the result as fact. Say so before they start.
 function calculationHint(question, calls, results) {
   const packed = unpackHint(question, calls, results)
@@ -444,4 +446,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { flat, fitting, noted, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, needsAll, unrunScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }
+module.exports = { flat, fitting, noted, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }

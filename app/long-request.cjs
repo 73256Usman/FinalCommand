@@ -130,6 +130,12 @@ function keepRows(rows) {
   store(file, rows.join('\n') + '\n')
   return file
 }
+// A text under a name of its own, so that a script can open it by that name.
+function keepAs(name, text) {
+  const file = path.join(home(), hash(text).slice(0, 24), name)
+  store(file, text)
+  return file
+}
 const names = (text, capacity) => {
   const id = hash(text)
   return { id, full: path.join(home(), id + '.txt'), list: path.join(home(), `${id}-list.txt`), short: path.join(home(), `${id}-${capacity}.short.txt`) }
@@ -232,4 +238,4 @@ async function shorten(text, { capacity, ask, script = false, note = () => {} })
   store(file.short, short)
   return short
 }
-module.exports = { shorten, cached, isLong, lines, pasted, keepRows, unlike, excerpt, MARK }
+module.exports = { shorten, cached, isLong, lines, pasted, keepRows, keepAs, unlike, excerpt, MARK }
