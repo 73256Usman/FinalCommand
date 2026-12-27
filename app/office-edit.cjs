@@ -29,7 +29,7 @@ async function apply(file, job, signal) {
   return { before: done.before + '\n', after, note: `\nDone in the real file, everything else in it stayed as it was: ${few(done.said, 12)}.${kept}${open}${after.length < 3000 ? `\nIt holds now:\n${after.trim()}` : ''}` }
 }
 // How to go on from the copy that was kept before a script spoiled the file.
-const again = (kept, file) => `Put the kept original back with run_python: import shutil; shutil.copyfile(r"${kept}", r"${path.resolve(file)}"). Then make every change of the request with edit on ${path.basename(file)}, line by line as read shows it. Formulas and totals move along by themselves`
+const again = (kept, file) => `Put the kept original back with run_python: import shutil; shutil.copyfile(r"${kept}", r"${path.resolve(file)}"). Then make every change of the request with edit on ${path.basename(file)}, line by line as read shows it${/\.xls/i.test(file) ? '. Formulas and totals move along by themselves' : ''}`
 // A new file took the name of an older one that has nothing to do with it: the person gets both. The whole path is given, since a file of the same
 // name may lie in the folder where the script runs.
 function both(kept, file) {

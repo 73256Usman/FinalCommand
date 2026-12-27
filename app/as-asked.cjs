@@ -39,6 +39,21 @@ function note(file, code, asked, since) {
   // "Dana Ortiz | Counsel" holds two things that the request names.
   for (const s of written(code)) if (s.split(/\s*\|\s*/).every((x) => want.includes(squash(x)))) job.puts.set(s, (job.puts.get(s) || 0) + (again || !job.puts.has(s) ? 1 : 0))
 }
+// "for shape in slide.shapes: tf.text = ..." puts the new words into every box of the slide, so they lie over each other, also in a colored bar.
+// { slide: [the words, how many boxes hold them] }
+function stacked(file) {
+  const z = require('./defects.cjs').unzip(file), out = new Map()
+  for (const n of z?.names.filter((x) => /^ppt\/slides\/slide\d+\.xml$/.test(x)) || []) {
+    const said = new Map()
+    for (const [box] of z.read(n).matchAll(/<p:sp>[\s\S]*?<\/p:sp>/g)) {
+      const words = [...box.matchAll(/<a:t>([^<]*)<\/a:t>|<\/a:p>/g)].map((m) => m[1] ?? ' ').join('').replace(/\s+/g, ' ').trim()
+      if (words.length >= 25) said.set(words, (said.get(words) || 0) + 1)
+    }
+    const most = [...said].sort((a, b) => b[1] - a[1])[0]
+    if (most?.[1] > 1) out.set(Number(/(\d+)\.xml$/.exec(n)[1]), most)
+  }
+  return out
+}
 // Files of an earlier request are not measured by it any more.
 function begin(since) {
   for (const [k, job] of jobs) if (job.since !== since) jobs.delete(k)
@@ -55,6 +70,10 @@ function faults(file, asked = '') {
   // "Total" can be the heading of a column and the name of the last row.
   const twice = [...job.puts].filter(([s, n]) => n > 1 && !/^\W*(?:(?:sub|grand) ?)?(?:totals?|sums?|averages?|balance|amounts?|budget|income|expenses?|costs?|summe|gesamt|kosten|betrag)\W*$/i.test(s) && times(want, squash(s)) === 1 && times(now, squash(s)) - times(was, squash(s)) > 1).map(([s]) => s)
   if (twice.length) out.push(`holds "${twice[0].slice(0, 60)}" ${times(now, squash(twice[0]))} times, because the script that adds it ran again on a file it had changed already.${back}`)
+  if (/\.pptx$/i.test(file)) {
+    const had = kept ? stacked(kept.path) : new Map(), [slide, most] = [...stacked(file)].find(([n]) => !had.has(n)) || []
+    if (slide) out.push(`shows the same words in ${most[1]} boxes of slide ${slide} ("${most[0].slice(0, 60)}"), so they lie over each other and nobody can read that slide: the script wrote into every shape, and a slide has a box for its title, one for its list and bars of color without words.${back || ' Give each box its own words and make the file again'}`)
+  }
   if (kept) {
     const had = numbers(before), has = numbers(raw), left = new Map()
     for (const m of job.asked.matchAll(FROM)) {
@@ -76,4 +95,4 @@ function astray(sheets) {
   }
   return ''
 }
-module.exports = { note, begin, faults, astray, written }
+module.exports = { note, begin, faults, astray, written, stacked }

@@ -857,6 +857,8 @@ def slides(req, base):
             if sub:
                 box = s.shapes.add_textbox(M, top, W - 2 * M, Inches(0.5))
                 say(box, [sub], 18, soft)
+                # A reader takes the parts of a slide in their order in the file: the line under the title comes before the list.
+                title._element.addnext(box._element)
                 top += Inches(0.55)
             room, side = H - top - Inches(0.5), bool(files or table)
             left = (W - 2 * M) * (0.42 if side else 1)

@@ -162,6 +162,21 @@ q=p.slides.add_slide(p.slide_layouts[1]); q.shapes.title.text="Risks"; q.placeho
   await edit('deck.pptx', 'Cost 5 M', 'Cost 6 M'); const r = await edit('deck.pptx', 'Rain', 'Rain\nLate steel')
   is(JSON.parse(py('from pptx import Presentation\nimport json; p=Presentation("deck.pptx"); print(json.dumps([[x.text for sh in s.shapes for x in sh.text_frame.paragraphs] for s in p.slides]+[p.slides[0].placeholders[1].text_frame.paragraphs[0].runs[0].font.bold]))')), [['Plan', 'Cost 6 M', 'Start in May'], ['Risks', 'Rain', 'Late steel'], true], r.note)
   await no('deck.pptx', { content: docs.whole((await docs.parts(at('deck.pptx'))).list) + '\n[slide 3]\nMore\n' }, /no slide 3/)
+  // Issue 171: the line under the title stood behind the list, so nobody who gave the lines of a slide in their order found them.
+  const pro = require('../app/pro-workbench.cjs'), made = await pro.docAnalytics({ action: 'build_slides', outputPath: 'sun.pptx', slides: [{ title: 'Sun for all', subtitle: 'Power', bullets: ['One', 'Two'] }, { title: 'The answer', subtitle: 'Shared grids', bullets: ['Fifty homes on one grid', 'Batteries in every street', 'An app for all'] }, { title: 'The ask', bullets: ['One', 'Money'] }] }, dir)
+  ok(made.created, JSON.stringify(made)); const said = async () => docs.whole((await docs.parts(at('sun.pptx'))).list).split('[slide 2]')[1].split('[slide 3]')[0].trim().split('\n')
+  is(await said(), ['The answer', 'Shared grids', 'Fifty homes on one grid', 'Batteries in every street', 'An app for all'], 'the order in which a slide is read')
+  await edit('sun.pptx', 'An app for all\n- Fifty homes on one grid\nThe answer', 'An app for you\n- Sixty homes on one grid\nOur answer')
+  is(await said(), ['Our answer', 'Shared grids', 'Sixty homes on one grid', 'Batteries in every street', 'An app for you'], 'lines in another order, with dots of their own')
+  await edit('sun.pptx', '[slide 2]\nOur answer\nShared grids\nSixty homes on one grid\nBatteries in every street\nAn app for you', '[slide 2]\nUnit economics\nPayback in 4.2 years\n• A system costs $18,500\n• It saves $4,400 a year')
+  is(await said(), ['Unit economics', 'Payback in 4.2 years', 'A system costs $18,500', 'It saves $4,400 a year'], 'fewer lines')
+  await edit('sun.pptx', 'It saves $4,400 a year\nA system costs $18,500', 'It saves $4,500 a year\nA system costs $18,000\nThe loan costs $300')
+  ok((await said()).includes('The loan costs $300') && (await said()).length === 5, 'one line more')
+  await no('sun.pptx', { old: 'Unit economics\nSomething else\nThe loan costs $300', new: 'a\nb\nc' }, /Slide 2 holds these lines[^]*Unit economics\nPayback in 4\.2 years/)
+  // The same words in every box, as a script leaves them that goes through all shapes.
+  const own = require('../app/as-asked.cjs'), wrong = require('../app/defects.cjs'), code = (all) => `from pptx import Presentation\np=Presentation("sun.pptx")\nfor sh in p.slides[1].shapes:\n    if ${all ? 'hasattr(sh, "text_frame")' : 'sh.has_text_frame and "4.2" in sh.text_frame.text'}:\n        sh.text_frame.text = "Payback in 4.2 years for every single home"\np.save("sun.pptx")`
+  const since = Date.now(), look = (all) => { py(code(all)); own.note(at('sun.pptx'), code(all), 'put the payback of 4.2 years on slide 2', since); return wrong.defects(at('sun.pptx'), { asked: 'put the payback of 4.2 years on slide 2' }).join('; ') }
+  is(look(false), '', 'one box is changed'); ok(/shows the same words in \d boxes of slide 2/.test(look(true)), 'every box is changed')
 }
 // Who may do it, and what is left to other tools.
 function rules() {

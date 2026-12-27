@@ -139,9 +139,65 @@ def bare(line):
     return flat(re.sub(r"^\s*(?:\d+: )?row \d+: ", "", line)).lower()
 
 
+DOT = re.compile(r"^\s*(?:[-*•‣▪–]|\d+[.)])\s+")
+
+
+def slides_of(lines):
+    """[(slide 3, places of its lines)]. What is said beside a slide belongs to it, too."""
+    out = []
+    for i, x in enumerate(lines):
+        m = re.fullmatch(r"\s*\[(slide \d+)\]\s*", x)
+        if m:
+            out.append((m[1], []))
+        elif out and x.strip():
+            out[-1][1].append(i)
+    return out
+
+
+def on_slide(lines, old, new):
+    """The boxes of a slide have no fixed order, so its lines may come in any. Each new line takes the place of the old one at the same place in the call."""
+    cut = lambda s: [x for x in s.split("\n") if x.strip()]
+    head = re.compile(r"\s*\[slide \d+\]\s*")
+    a, b = cut(old), cut(new)
+    name = a[0].strip() if a and head.fullmatch(a[0]) else ""
+    a, b = [x for x in a if not head.fullmatch(x)], [x for x in b if not head.fullmatch(x)]
+    if len(a) < 2:
+        return None
+    fits = []
+    for title, at in slides_of(lines):
+        left, places = list(at), []
+        for w in a:
+            i = next((i for i in left if bare(lines[i]) == bare(w)), None)
+            if i is None:
+                i = next((i for i in left if bare(DOT.sub("", lines[i])) == bare(DOT.sub("", w))), None)
+            if i is None:
+                break
+            left.remove(i)
+            places.append(i)
+        else:
+            if not name or name == f"[{title}]":
+                fits.append(places)
+    if len(fits) != 1:
+        return None
+    lines, places, gone = list(lines), fits[0], []
+    # A list keeps its own dots, so the ones of the call are not written.
+    put = [x if DOT.match(lines[places[min(k, len(places) - 1)]]) else DOT.sub("", x) for k, x in enumerate(b)]
+    for k, i in enumerate(places):
+        if k < len(put):
+            lines[i] = put[k]
+        else:
+            gone.append(i)
+    if len(put) > len(places):
+        lines[places[-1]] = "\n".join(put[len(places) - 1 :])
+    return "\n".join(x for i, x in enumerate(lines) if i not in gone)
+
+
 def replaced(text, old, new, every):
     """The text with old replaced. Small slips in the old text (line numbers, spaces) do not matter while the place is clear."""
     old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
+    if re.search(r"(?m)^\s*\[slide \d+\]\s*$", text) and not any(DOT.match(x) for x in old.split("\n")):
+        # The list of a slide has its own dots, and one typed before a new line would stand there twice.
+        new = "\n".join(re.sub(r"^\s*[-*•‣▪]\s+", "", x) for x in new.split("\n"))
     count = text.count(old)
     if count > 1 and not every:
         lines = [x for x in text.split("\n") if old.split("\n")[0] in x][:5]
@@ -156,6 +212,15 @@ def replaced(text, old, new, every):
         for n in reversed(found):
             lines[shown[n] : shown[n + len(want) - 1] + 1] = put
         return "\n".join(lines)
+    slide = on_slide(lines, old, new)
+    if slide:
+        return slide
+    # The slide that is meant, with its lines in the order of the file.
+    parts = slides_of(lines)
+    said = [bare(DOT.sub("", x)) for x in want]
+    best = max(parts, key=lambda p: sum(bare(DOT.sub("", lines[i])) in said for i in p[1]), default=None)
+    if best and any(bare(DOT.sub("", lines[i])) in said for i in best[1]):
+        raise No(f"old_string does not stand in it. Nothing was changed. {best[0].capitalize()} holds these lines, each of them can be changed by itself:\n" + "\n".join(lines[i] for i in best[1])[:1500] + "\n")
     near = difflib.get_close_matches(want[0] if want else "", [bare(x) for x in lines if x.strip()], 3, 0.5)
     raise No("old_string does not stand in it. Nothing was changed. " + ("The closest lines are: " + " // ".join(x for x in lines if bare(x) in near)[:600] if near else "Read the file again and copy the line as it is shown."))
 
