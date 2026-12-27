@@ -632,11 +632,16 @@ def _list(v):
 LOOKS = {"navy": ACCENT, "teal": "0F5E5A", "burgundy": "7A1F3D", "dark gray": "374151", "dark green": "2F5D3A", "purple": "553C8B", "brown": "6B4423", "red": "B91C1C", "orange": "C2410C", "pink": "BE185D", "dark": "2F6FDE"}
 
 
-def _look(deck):
-    """The look of a deck, when it was built here."""
+def _look(deck, n=1):
+    """The look of a deck, when it was built here: a name of LOOKS or a color of its own such as "#0B3D2E". With 2 its second color."""
     try:
-        color = re.search(rb'<a:accent1>\s*<a:srgbClr val="(\w{6})', zipfile.ZipFile(deck).read("ppt/theme/theme1.xml"))[1].decode()
-        return next(k for k, v in LOOKS.items() if v == color)
+        with zipfile.ZipFile(deck) as z:
+            color = re.search(rb'<a:accent%d>\s*<a:srgbClr val="(\w{6})' % n, z.read("ppt/theme/theme1.xml"))[1].decode()
+            # A deck that nothing gave a color has the ones of python-pptx.
+            if color in ("4F81BD", "C0504D"):
+                return ""
+            own = b">FinalCommand</cp:lastModifiedBy>" in z.read("docProps/core.xml")
+        return (color if own else "") if n > 1 else next((k for k, v in LOOKS.items() if v == color), "#" + color if own else "")
     except Exception:
         return ""
 
@@ -668,6 +673,7 @@ def slides(req, base):
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.enum.text import MSO_ANCHOR
     from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    from pptx.oxml import parse_xml
     from pptx.util import Emu, Inches, Pt
 
     raw = str(req.get("outputPath") or req.get("output") or req.get("file") or req.get("path") or "").strip()
@@ -713,22 +719,36 @@ def slides(req, base):
     look = before or "navy"
     # shortcut: a deck that another tool changed in this job counts as a first try, too. Keep the job in the deck if that happens.
     second = bool(old) and old.stat().st_mtime >= since > 0
-    if said in LOOKS:
-        look = said
+    tint = _look(old, 2)
+    if said in LOOKS or re.fullmatch(r"#[0-9A-F]{6}", said):
+        look, tint = said, str(req.get("second") or "")
     # A second try of the same job keeps the colors of the first one.
     elif said and not second:
         calm = list(LOOKS)[:6]
-        look = calm[(calm.index(look) + 1) % 6] if look in calm else "navy"
-    accent, paper, ink, soft = map(RGBColor.from_string, (LOOKS[look], *(("14213D", "F1F5F9", "A9B8CC") if look == "dark" else ("FFFFFF", INK, "64748B"))))
+        look, tint = calm[(calm.index(look) + 1) % 6] if look in calm else "navy", ""
+    tint = tint if re.fullmatch(r"[0-9A-F]{6}", tint) else ""
+    accent, paper, ink, soft = map(RGBColor.from_string, (LOOKS.get(look, look[1:]), *(("14213D", "F1F5F9", "A9B8CC") if look == "dark" else ("FFFFFF", INK, "64748B"))))
     head = ink if look == "dark" else accent
     # The tables of PowerPoint take their color from the design.
     design = prs.slide_master.part.part_related_by(RT.THEME)
     design._blob = re.sub(rb'(<a:accent1>\s*<a:srgbClr val=")\w{6}', rb"\g<1>" + str(accent).encode(), design.blob)
+    if tint:
+        design._blob = re.sub(rb'(<a:accent2>\s*<a:srgbClr val=")\w{6}', rb"\g<1>" + tint.encode(), design.blob)
+    # The second color is for the small things: the line under a title, the edge of the bar and the dots of a list.
+    extra = RGBColor.from_string(tint) if tint else accent
 
     def place(shape, x, y, w, h):
         shape.left, shape.top, shape.width, shape.height = Emu(int(x)), Emu(int(y)), Emu(int(w)), Emu(int(h))
 
-    def say(shape, lines, size, color, bold=False):
+    def block(s, color, x, y, w, h):
+        b = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, *(Emu(int(v)) for v in (x, y, w, h)))
+        b.fill.solid()
+        b.fill.fore_color.rgb = color
+        b.line.fill.background()
+        b.shadow.inherit = False
+        b.name = "Color"
+
+    def say(shape, lines, size, color, bold=False, dots=None):
         tf = shape.text_frame
         tf.word_wrap = True
         for i, line in enumerate(lines):
@@ -743,6 +763,8 @@ def slides(req, base):
                     r = p.add_run()
                     r.text, r.font.size, r.font.color.rgb, r.font.bold = part, Pt(size), color, bold or n % 2 == 1
             p.space_after = Pt(size * 0.4)
+            if dots:
+                p._p.get_or_add_pPr().append(parse_xml(f'<a:buClr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:srgbClr val="{dots}"/></a:buClr>'))
 
     made, full = 0, []
     for i, (spec, files) in enumerate(zip(specs, pictures)):
@@ -757,29 +779,32 @@ def slides(req, base):
         cover = i == 0 and not (points or files or table)
         s = prs.slides.add_slide(prs.slide_layouts[0 if cover else 1 if points else 5])
         made += 1
-        if look == "dark":
+        # The first page carries the color itself, with light letters on it.
+        if look == "dark" or cover:
             s.background.fill.solid()
-            s.background.fill.fore_color.rgb = paper
-        bar = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, Inches(0.22), H)
-        bar.fill.solid()
-        bar.fill.fore_color.rgb = accent
-        bar.line.fill.background()
+            s.background.fill.fore_color.rgb = paper if look == "dark" else accent
+        bright = RGBColor.from_string("FFFFFF") if cover else ink
+        block(s, extra if cover or look == "dark" else accent, 0, 0, Inches(0.22), H)
+        if tint and not cover and look != "dark":
+            block(s, extra, Inches(0.22), 0, Inches(0.07), H)
         title = s.shapes.title
         text = str(spec.get("title") or spec.get("heading") or "")
         if cover:
             place(title, M, H * 0.3, W - 2 * M, H * 0.24)
             title.text_frame.vertical_anchor = MSO_ANCHOR.BOTTOM
-            say(title, [text], 44, head, True)
+            say(title, [text], 44, bright, True)
             title.text_frame.paragraphs[0].alignment = 1
-            place(s.placeholders[1], M, H * 0.56, W - 2 * M, H * 0.18)
+            block(s, extra if tint or look == "dark" else bright, M + Inches(0.1), H * 0.55, Inches(1.6), Inches(0.07))
+            place(s.placeholders[1], M, H * 0.58, W - 2 * M, H * 0.18)
             if sub:
-                say(s.placeholders[1], [sub], 22, ink)
+                say(s.placeholders[1], [sub], 22, bright)
                 s.placeholders[1].text_frame.paragraphs[0].alignment = 1
         else:
             place(title, M, Inches(0.4), W - 2 * M, Inches(0.95))
             title.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
             say(title, [text], 30 if len(text) < 55 else 24, head, True)
             title.text_frame.paragraphs[0].alignment = 1
+            block(s, extra, M + Inches(0.1), Inches(1.33), Inches(1.1), Inches(0.05))
             top = Inches(1.45)
             if sub:
                 box = s.shapes.add_textbox(M, top, W - 2 * M, Inches(0.5))
@@ -790,7 +815,7 @@ def slides(req, base):
             if points:
                 size = 22 if len(points) <= 6 and not side else 18 if len(points) <= 9 else 14
                 place(s.placeholders[1], M, top, left, room)
-                say(s.placeholders[1], points, size, ink)
+                say(s.placeholders[1], points, size, ink, dots=tint or str(accent))
             x = M + (left + Inches(0.3) if points else 0)
             wide = W - M - x
             blocks = len(files) + bool(table)
@@ -825,5 +850,9 @@ def slides(req, base):
     want = int(req.get("count") or 0)
     # Only the first try is sent back. A model that cannot do it would build the same deck again and again.
     missing = {"missing": f"The request asks for {want} slides, and this deck has {made}. " + ("Say so in the answer." if tried else f"Build it again with all {want}.")} if made < want else {}
-    colors = {"colors": f"The deck is {look} now" + (f", it was {before} before." if before not in ("", look) else ".")} if said else {}
-    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **got, **colors, **missing, **lost, **note}
+    colors = {"colors": f"The deck is {look} now" + (f" with #{tint} as the second color" if tint else "") + (f", it was {before} before." if before not in ("", look) else ".")} if said else {}
+    # The same list on two slides is a slide that nobody wrote.
+    lists = [json.dumps(_list(x.get("bullets") or x.get("points") or x.get("content") or x.get("text") or x.get("body")), sort_keys=True) for x in specs]
+    twice = next(((lists.index(v) + 1, i + 1) for i, v in enumerate(lists) if len(v) > 12 and lists.index(v) < i), None)
+    same = {"same": f"Slides {twice[0]} and {twice[1]} have the same points. " + ("Say so in the answer." if tried else f"Give slide {twice[1]} its own.")} if twice else {}
+    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **got, **colors, **same, **missing, **lost, **note}
