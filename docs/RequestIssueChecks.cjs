@@ -634,6 +634,11 @@ async function lastOnes() {
   check(!/marks of a text file|empty rows/.test(look('fine.docx')), '153: ordinary signs and one empty row are not', look('fine.docx'))
   check(/has 6 empty rows in a table/.test(look('gaps.docx')), '171: empty rows above the filled ones are a fault', look('gaps.docx'))
   check(!/empty rows/.test(look('gaps.docx', 'make a form as a Word file with empty rows to fill in')), '171: in a form they are not', look('gaps.docx', 'make a form as a Word file with empty rows to fill in'))
+  // The dash of the notes came along into a list that has its own bullets.
+  doc('twice.docx', 'd.add_heading("Highlights",1)\nfor s in ("- 8 years in operations","- Led a move","- Cut cost by 18%"): d.add_paragraph(s, style="List Bullet")')
+  doc('once.docx', 'd.add_heading("Changes",1)\nfor s in ("-5%","- 12%","Rent - 900","Food"): d.add_paragraph(s, style="List Bullet")\nfor s in ("- a point","- one more"): d.add_paragraph(s)')
+  check(/has 3 points of a list with two marks each, a bullet and a "-", such as "• - 8 years in operations"/.test(look('twice.docx')), '171: two marks before one point', look('twice.docx'))
+  check(!/two marks/.test(look('once.docx')), '171: a value below zero, and dashes without a list, are fine', look('once.docx'))
 }
 
 // The next round of the same requests: what a script writes over, a total that stops a row early, and credits that were taken off twice.
