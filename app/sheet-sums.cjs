@@ -219,7 +219,7 @@ const says = (t) => [/^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$|^\d+(?:\.\d+)?$/.test(
 function figures(list, headers, kept, paired) {
   const looks = {}, first = headers.length ? 0 : Math.max(1, look(numbered(list)).top), heads = (headers.length ? headers : list[first - 1] || []).map((h) => String(h ?? '').trim())
   for (let c = 0; c < Math.max(0, ...list.map((r) => r.length)); c++) {
-    const found = []
+    const found = [], shares = []
     let full = 0, sure = 0, off = CODED.test(heads[c] || '') || NAMED_BY.test(heads[c] || '')
     for (const [i, r] of off ? [] : list.entries()) {
       const t = typeof r[c] === 'string' ? r[c].trim() : r[c]
@@ -230,11 +230,21 @@ function figures(list, headers, kept, paired) {
       if (dated(r) || (!headers.length && i < first && THESE.test(t)) || (/^\d+$/.test(t) && (CODED.test(name) || (t.length > 6 && DIALLED.test(name))))) continue
       full++
       const [, less, sign, minus, digits, after] = /^([-−]?)([$€£¥₹]?) ?([-−]?)(\d[\d.,]*) ?([$€£¥₹]?)$/.exec(t) || []
-      if (/^-?[\d.,]+ ?%$/.test(t)) sure++
+      if (/^-?[\d.,]+ ?%$/.test(t)) sure++, shares.push([i, t])
       else if (!digits) off ||= /\d/.test(t)
       else if (/^(?:0\d|\d{12})/.test(digits) || (/^\d{6,}$/.test(digits) && DIALLED.test(heads[c] || '')) || (less && minus) || (sign && after)) off = true
       else found.push({ i, t, digits, less: less || minus, sign, after })
     }
+    // "7.00%" is the number 0.07 that looks like that. As a text it can neither be compared nor drawn in a chart.
+    const parts = shares.map(([i, t]) => [i, /^(-?)(\d+)(?:([.,])(\d+))? ?%$/.exec(t), t]), comma2 = parts.some(([, m]) => m?.[3] === ',')
+    if (!off && parts.length && parts.every(([, m]) => m && !(m[3] === ',' && m[4].length === 3)) && !(comma2 && parts.some(([, m]) => m[3] === '.')) && !(paired(c + 1) && parts.some(([, , t]) => kept.has(t))))
+      for (const [i, m] of parts) {
+        // One "19%" between amounts stays a text, or a total would count it. A row of nothing but shares is one kind of number.
+        const beside = list[i].filter((v, k) => k !== c && /\d/.test(v ?? '') && !/^=/.test(v)), share = (v) => /%$/.test(String(v).trim()) || (typeof v === 'number' && Object.keys(looks).some((k) => /%$/.test(looks[k]) && k.endsWith(String(i + (headers.length ? 2 : 1)))))
+        if (found.length + sure > parts.length && !(beside.length && beside.every(share))) continue
+        list[i][c] = +((m[1] ? -1 : 1) * (+`${m[2]}.${m[4] || 0}` / 100)).toFixed(12)
+        looks[letter(c + 1) + (i + (headers.length ? 2 : 1))] = '0' + (m[4] ? '.' + '0'.repeat(m[4].length) : '') + '%'
+      }
     const texts = found.map((o) => o.digits), all = texts.join(' '), [point, comma] = [0, 1].map((k) => texts.every((t) => says(t)[k] >= 0)), german = GERMAN.test(heads.join(' ')), money = found.some((o) => o.sign || o.after)
     const english = !german && !found.some((o) => o.after) && (ENGLISH.test(heads.join(' ')) || found.some((o) => /[$£₹¥]/.test(o.sign)))
     // "1.9" and "1.10" are versions or chapters, and as numbers 1.10 would come before 1.9.
@@ -467,6 +477,18 @@ function category(at, r, c, x, book) {
   }
   return found.length === 1 ? { what: `names the sheet "${o.sheet}", which is not there`, sure: true, right: found[0] } : null
 }
+// "Total Income" that reads one single cell of the sheet with the entries: a word, a heading, or a row that is something else. The sum of all rows
+// with that name is meant, when the column of the kinds has it.
+function lone(at, r, c, x, book) {
+  const [o, more] = reads(x), rows = o?.sheet === undefined ? null : book?.get(o.sheet.toLowerCase())
+  if (more || !rows || rows === at.rows || o.said !== x.trim() || o.c1 !== o.c2 || o.r1 !== o.r2 || rows.size > 20000 || UNIT.test(at.title(c))) return null
+  const own = called(at, r, c), v = rows.get(o.r1)?.get(o.c1), { label, number } = look(rows)
+  if (!own || !at.label(r) || label(o.r1)) return null
+  const word = !v || (!v.f && !number(v)), said = [...(rows.get(o.r1) || [])].filter(([, w]) => !w.f && /\p{L}/u.test(w.v)).map(([, w]) => stem(low(w.v)))
+  if (!word && (!said.length || said.includes(stem(own)))) return null
+  const now = byName(own, book, at.rows)
+  return now ? { what: word ? 'reads a cell that holds no number, so the total is missing' : `stands beside "${own}" and reads one row that is something else`, sure: true, right: now } : null
+}
 function misnamed(at, r, c, x, book) {
   const said = /^SUM\((.+)\)$/i.exec(x)?.[1].trim(), [o, more] = said ? reads(said) : [], rows = o?.sheet === undefined ? null : book?.get(o.sheet.toLowerCase())
   if (more || !rows || rows === at.rows || rows.get(r)?.get(c)?.x === x || o.said !== said || o.c1 !== o.c2 || rows.size > 20000) return null
@@ -539,6 +561,21 @@ const AIMS = /^ (?:goals?|plan|list|sheet|items?|details?|breakdown|overview|bud
 function missed(x, book) {
   const m = /^SUM\(('(?:[^']|'')+'|[\p{L}\d_.]+)!\$?([A-Z]{1,3})\$?\d*:\$?([A-Z]{1,3})\$?\d*\)$/iu.exec(x), rows = m && m[2].toUpperCase() === m[3].toUpperCase() && book?.get(m[1].replace(/^'|'$/g, '').replaceAll("''", "'").toLowerCase())
   return rows && rows.size > 1 && ![...rows.values()].some((row) => row.has(column(m[2]))) ? rows : null
+}
+// The rows of that name on the one sheet that has them, as a sum.
+function byName(own, book, not) {
+  const found = []
+  for (const [key, rows] of book) {
+    if (rows === not || rows.size > 20000) continue
+    const { lines, keys, amounts, empty } = amountsOf(rows)
+    if (amounts.length !== 1 || !lines.length) continue
+    const k = amounts[0], full = empty ? lines : lines.filter(([, row]) => row.has(k)), area = (n) => `'${(rows.sheet || key).replaceAll("'", "''")}'!` + down(n, full[0][0], full.at(-1)[0])
+    for (const n of keys) if (n !== k) {
+      const of = new Map(full.filter(([, row]) => /\p{L}/u.test(row.get(n)?.v || '')).map(([i, row]) => [i, row.get(n).v.trim()])), word = [...of.values()].find((v) => stem(v) === stem(own))
+      if (word && kinds(full.map(([i]) => i), word.toLowerCase(), of, (i) => rows.get(i).get(n).v)) found.push(`SUMIF(${area(n)},"${word.replaceAll('"', '""')}",${area(k)})`)
+    }
+  }
+  return found.length === 1 ? found[0] : ''
 }
 function elsewhere(at, r, c, x, book) {
   // The sum of its own column on such a sheet, =SUM(B2:B5) in B2, was counted on the other one.
@@ -846,7 +883,7 @@ function check(rows, name = '', book = null, strict = false) {
     if (!x) continue
     if (mended(x, book) !== x) { out.push({ what: 'has the name of a sheet without its single quotes, or something behind its last bracket', sure: true, here: letter(c) + r, x: said, right: mended(x, book) }); continue }
     if (typo(x) !== x) { out.push({ what: 'has a text in single quotes or a semicolon between its values, and Excel takes only "text" and commas', sure: true, here: letter(c) + r, x: said, right: wordless(at, r, c, typo(x), book)?.right || typo(said) }); continue }
-    const meant = category(at, r, c, x, book)
+    const meant = category(at, r, c, x, book) || lone(at, r, c, x, book)
     if (meant) { out.push({ ...meant, here: letter(c) + r, x }); continue }
     const amount = reworded(x, rows, c, book)
     if (amount !== x) { out.push({ what: 'adds up a column of words, so it is 0, and the amounts stand in the column beside it', sure: true, here: letter(c) + r, x, right: amount }); continue }
