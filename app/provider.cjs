@@ -1385,7 +1385,8 @@ class Bridge {
                   const unsaved = require('./final-check.cjs').peek(body.messages, activeFolder, liveTurn).startsWith('No file was changed')
                   const written = harnessIntel.writtenCall(stepQuestion, proseText, body.tools)
                   const wantExec = !written && (wantRun || (!wantWrite && !unsaved && !ran && harnessIntel.needsCodeExecution(stepQuestion, proseText, body.tools, body.messages)))
-                  if ((!wantWrite && !wantExec && !written) || !harnessIntel.mayAskToRun(liveTurn, body.messages))
+                  const bare = !wantWrite && !wantExec && !written && body.tools.some((t) => t.function?.name === 'run_python') && harnessIntel.onlyScript(stepQuestion, proseText, body.messages)
+                  if ((!wantWrite && !wantExec && !written && !bare) || !harnessIntel.mayAskToRun(liveTurn, body.messages))
                     return current()
                       ? require('./final-check.cjs').run(eng, body, sent, {
                           folder: activeFolder, turn: liveTurn, signal, room: capacity - used - cap, said: proseText, measure: measurePrompt, capacity,
@@ -1395,7 +1396,7 @@ class Bridge {
                   const targetToolName = written || (wantWrite ? 'write' : 'run_python')
                   if (!body.tools.some((t) => t.function?.name === targetToolName)) return null
                   // What the answer may have taken from a file, a mail or the person is never started by the app. The model is asked and may leave it.
-                  const own = !written && (wantWrite || harnessIntel.ownScript(stepQuestion, proseText, body.messages))
+                  const own = !written && !bare && (wantWrite || harnessIntel.ownScript(stepQuestion, proseText, body.messages))
                   const script = wantExec && own && harnessIntel.shownScript(proseText)
                   if (script)
                     return {
@@ -1412,6 +1413,8 @@ class Bridge {
                     }
                   const reminder = written
                     ? `<system-reminder>You wrote the call of ${written} as text in a code block, so nothing ran and nothing changed. If this step is your own next step, make it now as a real tool call. If the request is done, tell the person in plain words what was done. If the line comes from a file or from the message of the person, leave it.</system-reminder>`
+                    : bare
+                    ? '<system-reminder>Your answer is only a script, so the person gets no result, and nothing in it ran. If it is a step that is still needed, call run_python with it now, once. If the work is done, answer in plain words: which file you made and what it shows, with the values the person asked about.</system-reminder>'
                     : wantWrite
                     ? '<system-reminder>You printed file code in chat instead of saving it. Do NOT print code as a final answer when asked to write a file. Call the write tool right now to save the file to disk.</system-reminder>'
                     : own ? '<system-reminder>You printed a Python code block instead of executing it. Do not return unexecuted code as a final answer. Any output shown with it is a guess. Call run_python right now to compute the exact result, and let the script write any requested result file.</system-reminder>'
@@ -1420,7 +1423,7 @@ class Bridge {
                     ...body,
                     messages: [
                       ...sent.messages,
-                      { role: 'assistant', content: proseText },
+                      { role: 'assistant', content: bare ? proseText.slice(0, 1500) : proseText },
                       { role: 'user', content: reminder },
                     ],
                     // The list of tools stays whole. With another one the engine reads the whole chat again, now and in the next step.
@@ -1435,7 +1438,7 @@ class Bridge {
                   }
                   delete reqBody.stream_options
                   const reply = await eng.json('/v1/chat/completions', reqBody, signal)
-                  if (written || reply?.choices?.[0]?.message?.tool_calls?.[0]?.function?.name === targetToolName) return reply
+                  if (written || bare || reply?.choices?.[0]?.message?.tool_calls?.[0]?.function?.name === targetToolName) return reply
                   return (own && (await require('./required-call.cjs').insist(eng, reqBody, signal, { prefer: targetToolName, max: reqBody.max_tokens }))) || null
                 }
               : null,

@@ -119,11 +119,15 @@ function onSlide(slides, ask, name) {
 const amounts = (ask) => typedIn(ask).map((m) => value(m[0])).filter((n) => !(n >= 1900 && n < 2100))
 // "Compare these three rentals on cap rate and annual net income": a sheet with the prices and the rents alone compares nothing yet.
 const PLACE = /\b(?:pages?|sheets?|spread ?sheets?|slides?|tabs?|tables?|sides?|files?|screens?|charts?|graphs?|paper|excel|word|web|site|desktop|computer|basis|budget|(?:mon|tues|wednes|thurs|fri|satur|sun)day|^time$|board|map|github|amazon|own|other|same|one|two|three|each|every|all|this|that|these|those|top|average|request|demand|scale|it|them|which|what|how)\b/i
-function against(sheets, ask) {
+function measures(ask) {
   const said = /\bcompar(?:e|es|ing|ison)\b[^.!?;\n]{0,120}?\b(?:on|in terms of|based on|regarding|with respect to) ([^.!?;:\n(]{3,160})/i.exec(String(ask || '').slice(0, 4000))?.[1]
-  if (!said) return ''
+  if (!said) return []
   const list = said.split(/\b(?:and|then|to|so|for|in|into|from|as|using|with|by)\b(?=\s+(?:then\s+)?(?:build|make|create|give|put|write|export|show|tell|send|save|add|draw|recommend|pick|rank|let|i|we|a|an|the|me|my|our|excel|which|what)\b)/i)[0].split(/\s*(?:,|&|\/|\band\b|\bor\b)\s*/i).map((s) => s.trim().replace(/^(?:the|their|its|both)\s+/i, '')).filter(Boolean)
-  if (!list.length || list.some((s) => !/^[\p{L}][\p{L}' -]*$/u.test(s) || s.split(/\s+/).length > 4 || PLACE.test(s))) return ''
+  return list.some((s) => !/^[\p{L}][\p{L}' -]*$/u.test(s) || s.split(/\s+/).length > 4 || PLACE.test(s)) ? [] : list
+}
+function against(sheets, ask) {
+  const list = measures(ask)
+  if (!list.length) return ''
   const text = sheets.flatMap((s) => [s.name, ...[...s.rows.values()].flatMap((r) => [...r.values()].map((o) => o.v))]).join(' ').toLowerCase().replace(/_/g, ' '), gone = list.filter((s) => !s.toLowerCase().split(/[\s-]+/).filter((w) => w.length > 2).some((w) => text.includes(w.replace(/(?:ies|es|s|y)$/, ''))))
   return gone.length ? `has nothing about ${gone.join(' and ')}, although the request wants the comparison on ${gone.length > 1 ? 'them' : 'it'}. Add a column for ${gone.length > 1 ? 'each of them' : 'it'}, with a formula from the numbers that are there, in every row` : ''
 }
@@ -172,4 +176,4 @@ function nameless(sheets, ask) {
   }
   return ''
 }
-module.exports = { onSlide, moved, nameless, against, missing, person, hint, dated, amounts, unsaid }
+module.exports = { onSlide, moved, nameless, against, measures, missing, person, hint, dated, amounts, unsaid }

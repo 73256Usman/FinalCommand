@@ -485,6 +485,8 @@ function annotate(messages, turn, folder) {
         if (mended) turn.mended.delete(path.resolve(file).toLowerCase())
         if (mended?.tied) note += `\nThe app ${mended.tied}. That stands in ${base(file)} already and works, so leave it there.`
         if (mended?.length) note += `\nThe app corrected the brackets of the script in ${base(file)} before it was saved: ${mended.map((p) => (p.out ? `one "${p.ch}" too many taken out of line ${p.line}` : `a missing "${p.ch}" put into line ${p.line}`)).join(', ')}. That is done.`
+        const words = turn.numbered?.get(path.resolve(file).toLowerCase())
+        if (words) turn.numbered.delete(path.resolve(file).toLowerCase()), (note += `\nThe app made plain numbers of ${words.length} cells in ${base(file)} that held them as text: ${words.slice(0, 6).join(', ')}${words.length > 6 ? ' and more' : ''}. That is done in the file. A later script has to write them with float(...).`)
         const put = turn.corrected?.get(path.resolve(file).toLowerCase())
         if (put) turn.corrected.delete(path.resolve(file).toLowerCase()), (note += `\nThe app put ${put.length > 1 ? put.length + ' wrong formulas' : 'a wrong formula'} right in ${base(file)}: ${put.slice(0, 8).map((o) => `${o.here} =${o.now} (it was =${o.was})`).join('; ')}${put.length > 8 ? ` and ${put.length - 8} more` : ''}. The reason: the formula ${put[0].what}. That is done in the file, so do not write it again with the old formulas.`)
         const found = wrong.defects(file, given)

@@ -171,12 +171,19 @@ function figures(done, folder, said, turn) {
   const books = [...new Set([...done.changed.keys(), ...(turn.made?.keys() || []), ...done.facts.map((f) => /^(?:created|changed) (.+?\.xlsx)(?![\w.])/i.exec(f)?.[1]).filter(Boolean).map((f) => path.resolve(folder, f))])].filter((f) => /\.xlsx$/i.test(f) && written(f, turn.at))
   if (books.length !== 1) return ''
   try {
-    const all = require('./defects.cjs').grids(books[0]), { rows } = all[0] || {}, wide = rows && Math.max(...[...rows.values()].flatMap((r) => [...r.keys()]))
-    if (!rows || rows.size < 3 || rows.size > 9 || wide < 2 || wide > 8) return ''
+    // The table alone: a title above it, the empty row below it and the notes under that are no part of it.
+    const first = require('./defects.cjs').grids(books[0])[0]?.rows, list0 = [...(first || [])].sort((a, b) => a[0] - b[0]), filled = ([, r]) => [...r.values()].filter((o) => o.v !== '' || o.f).length >= 2
+    const top = list0.findIndex(filled), stop = top < 0 ? -1 : list0.findIndex((e, i) => i > top && (!filled(e) || e[0] !== list0[i - 1][0] + 1)), rows = new Map(top < 0 ? [] : list0.slice(top, stop < 0 ? undefined : stop))
+    const wide = rows.size && Math.max(...[...rows.values()].flatMap((r) => [...r].filter(([, o]) => o.v !== '' || o.f).map(([c]) => c)))
+    if (rows.size < 3 || rows.size > 12 || wide < 2 || wide > 10) return ''
     const real = (v) => (/^-?\d+(?:\.\d+)?(?:e-?\d+)?$/i.test(v) ? +v : NaN), forms = require('./sheet-results.cjs').shown(books[0]), list = [...rows.values()].flatMap((r) => [...r.values()].map((o) => real(o.v))).filter((n) => Number.isFinite(n) && Math.abs(n) >= 0.001)
     const told = (String(said).replace(/(\d),(?=\d{3}(?!\d))/g, '$1').match(/\d+(?:\.\d+)?/g) || []).map(Number)
     // Counts such as "3 properties" are no result.
-    if (list.length < 3 || told.some((t) => list.some((n) => (t >= 10 || !Number.isInteger(t)) && [Math.abs(n), Math.abs(n) * 100].some((x) => Math.abs(x - t) <= Math.max(0.006, x * 0.0006))))) return ''
+    const says = (n) => told.some((t) => (t >= 10 || !Number.isInteger(t)) && [Math.abs(n), Math.abs(n) * 100].some((x) => Math.abs(x - t) <= Math.max(0.006, x * 0.0006)))
+    // "On cap rate and annual net income": the answer gave the rates and not one of the incomes. Where the request names what it compares, each of them has to be in the answer.
+    const words = (s) => s.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim(), asked = require('./given.cjs').measures(done.ask).map(words), body = [...rows.values()].slice(1)
+    const meant = [...rows.values()][0], named = [...meant].filter(([, o]) => { const h = words(o.v).replace(/ (?:usd|eur|gbp)$/, ''); return h && asked.some((a) => ` ${h} `.includes(` ${a} `) || ` ${a} `.includes(` ${h} `)) }).map(([c]) => body.map((r) => real(r.get(c)?.v)).filter((n) => Number.isFinite(n) && Math.abs(n) >= 0.001)).filter((l) => l.length > 1)
+    if (list.length < 3 || (list.some(says) && named.every((l) => l.some(says)))) return ''
     // A formula without its result would only show an empty place.
     if ([...rows.values()].some((r) => [...r.values()].some((o) => o.f && !o.v))) return ''
     const cell = (r, c) => { return forms(rows.get(r)?.get(c)).replace(/\s+/g, ' ').replaceAll('|', '/').slice(0, 60) }, lines = [...rows.keys()].sort((a, b) => a - b).map((r) => `| ${Array.from({ length: wide }, (_, i) => cell(r, i + 1)).join(' | ')} |`)

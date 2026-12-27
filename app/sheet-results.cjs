@@ -164,6 +164,26 @@ function correct(file, before = '') {
   } catch {}
   return done
 }
+// A script that copies a .csv writes "420000" as a word, and every sum over such a column is 0. In a new workbook the app makes numbers of them,
+// only where the column is one of amounts. Gives the cells it changed.
+const WORDS = /<c\b((?:[^>]*?[^>/])?)>((?:(?!<\/c>)[\s\S])*?)<\/c>/g
+function numbers(file) {
+  try {
+    if (fs.statSync(file).size > LIMIT) return []
+    const { grids } = require('./defects.cjs'), { texts } = require('./sheet-extras.cjs'), all = grids(file)
+    if (all.length >= 40) return []
+    const list = entries(fs.readFileSync(file)), parts = sheets(list), done = []
+    for (const { name, rows } of all) {
+      const top = [...rows].find(([, r]) => [...r.values()].filter((c) => /\p{L}/u.test(c.v)).length >= 2), found = new Map(top ? texts(rows, top[0]).map(([r, c]) => [letter(c) + r, rows.get(r).get(c).v]) : [])
+      const e = found.size > 1 && list.find((x) => x.name === parts.get(name) || x.name === parts.get(safe(name)))
+      if (!e) continue
+      const xml = text(e), next = xml.replace(WORDS, (all, attrs) => { const v = found.get(at(attrs)); if (v === undefined || !/^-?(?:0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?$/.test(v) || !/\bt="(?:s|inlineStr|str)"/.test(attrs)) return all; done.push((parts.size > 1 ? name + '!' : '') + at(attrs)); return `<c${attrs.replace(/\s*\bt="\w*"/, '')}><v>${v.replaceAll(',', '')}</v></c>` })
+      if (next !== xml) put(e, next)
+    }
+    if (done.length) fs.writeFileSync(file, pack(list))
+    return done
+  } catch { return [] }
+}
 // The workbooks that the last steps made or changed.
 async function settle(messages, folder, signal, turn) {
   if (!folder) return
@@ -174,7 +194,7 @@ async function settle(messages, folder, signal, turn) {
     let input = {}
     try { input = JSON.parse(f.arguments) } catch {}
     for (const file of require('./step-notes.cjs').results(f.name, input, said, folder).slice(0, 6)) if (!/^\.\.|:/.test(path.relative(folder, file))) {
-      if (turn?.at && f.name === 'run_python' && /\.xlsx$/i.test(file)) { const was = isNew(file, turn) ? '' : require('./local-tools.cjs').keptBefore(file, turn.at), done = was || isNew(file, turn) ? correct(file, was) : []; if (done.length) (turn.corrected ??= new Map()).set(path.resolve(file).toLowerCase(), done) }
+      if (turn?.at && f.name === 'run_python' && /\.xlsx$/i.test(file)) { if (isNew(file, turn)) { const words = numbers(file); if (words.length) (turn.numbered ??= new Map()).set(path.resolve(file).toLowerCase(), words) } const was = isNew(file, turn) ? '' : require('./local-tools.cjs').keptBefore(file, turn.at), done = was || isNew(file, turn) ? correct(file, was) : []; if (done.length) (turn.corrected ??= new Map()).set(path.resolve(file).toLowerCase(), done) }
       await fill(file, signal)
     }
   }
@@ -223,7 +243,7 @@ function unsaid(file, said) {
 // Whether formulas stand there without their results.
 const lacks = (file) => !!open(file, Infinity)
 const isNew = (file, turn) => { try { return fs.statSync(file).birthtimeMs >= turn.at - 1000 } catch { return false } }
-module.exports = { correct, fill, lacks, settle, table, worked, unsaid, shown }
+module.exports = { correct, numbers, fill, lacks, settle, table, worked, unsaid, shown }
 
 if (require.main === module) {
   const kit = path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js')

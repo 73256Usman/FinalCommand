@@ -611,7 +611,18 @@ async function lastOnes() {
   const ask = 'compare these three rental properties on cap rate and annual net income and build me a clean Excel comparison sheet', tell = (said, request = ask) => final.notice(made(request), dir, said, turn())
   const bare = tell('I made homes.xlsx with the columns Property, Annual net and Cap rate for the 3 properties.')
   check(/What homes\.xlsx shows:\n\n\| Property \| Annual net \| Cap rate \|\n\| --- \| --- \| --- \|\n\| Cedar \| \$29,400 \| 7\.00% \|\n\| Elm \| \$27,600 \| 7\.26% \|/.test(bare), '153: a comparison without a number shows the sheet', bare)
-  for (const said of ['homes.xlsx is ready. Elm has the best cap rate with 7.26%.', 'Pine earns most, $31,800 a year. See homes.xlsx.', 'Which year do you mean?']) check(!/What homes/.test(tell(said)), '153: an answer with its result gets none: ' + said, tell(said))
+  for (const said of ['homes.xlsx is ready. Elm has the best cap rate with 7.26%.', 'Pine earns most, $31,800 a year. See homes.xlsx.', 'Which year do you mean?']) check(!/What homes/.test(tell(said, 'compare these three rental properties and build me an Excel sheet')), '153: an answer with its result gets none: ' + said, tell(said))
+  // Where the request names what it compares, an answer with one of the two is half an answer.
+  check(/\$27,600/.test(tell('homes.xlsx is ready. Elm (7.26%) wins over Cedar (7.00%) and Pine (6.24%).')), '153: the rates alone, although the incomes were asked for too', tell('homes.xlsx is ready. Elm (7.26%) wins over Cedar (7.00%) and Pine (6.24%).'))
+  check(!/What homes/.test(tell('Elm has the best cap rate (7.26%), and Pine the highest net income ($31,800).')), '153: both of them in the answer are enough')
+  // A title above the table and a note below it, as the third try had them.
+  run('import openpyxl,sys\nw=openpyxl.Workbook();s=w.active\nfor r in (["Rentals"],[],["Property","Annual Net Income","Cap Rate (%)"],["Cedar",29400,7.000000000000001],["Elm",27600,7.263157894736842],["Pine",31800,6.235],[],["Note: a year has twelve months"],["Source: the file"]): s.append(r)\nw.save(sys.argv[1])', at('homes.xlsx'))
+  const noted = tell('homes.xlsx: three properties with net income and cap rate, and a footer.')
+  check(/shows:\n\n\| Property \| Annual Net Income \| Cap Rate \(%\) \|\n[^\n]*\n\| Cedar \| 29400 \| 7 \|\n\| Elm \| 27600 \| 7\.26 \|\n\| Pine \| 31800 \| 6\.2\d \|$/m.test(noted) && !/Note:/.test(noted), '153: only the table itself is shown', noted)
+  // An answer that is a script and nothing else.
+  const { onlyScript } = app('harness-intel.cjs'), script = '```python\nimport openpyxl\nprint(list(ws.values))\n```\n'
+  check(onlyScript(ask, script + script) && onlyScript(ask, 'Here it is:\n' + script) && onlyScript(ask, script.replace(/```\n$/, '')), '153: an answer that is only code is seen')
+  check(!onlyScript('write me a python script that lists a sheet', script) && !onlyScript(ask, 'The sheet is ready, Elm has the best rate with 7.26 percent.\n' + script) && !onlyScript(ask, 'homes.xlsx is ready.'), '153: and not where code was asked for or the result stands beside it')
   check(!/What homes/.test(tell('homes.xlsx is ready.', 'make me an excel list of my rental properties')), '153: and neither does a request that compares nothing')
 
   // The script that has failed comes again: it is not run, and the model hears which error it was.
@@ -887,6 +898,9 @@ async function units() {
     ['price2', ['=12*(B#-C#)', '=D#/B#*100%'], /takes "Monthly Rent" away from "Price USD" and leaves out "Monthly Expenses"[^]*divides "Monthly Expenses" by "Price USD"/, '(C#-D#)*12 E#/B#'],
     ['before', ['=C#*12', '=E#/B#'], /is the same as "Monthly Rent" and leaves out "Monthly Expenses"/, 'C#*12-D#*12 E#/B#'],
     ['gross', ['=(C#-D#)*12', '=C#*12/B#'], /divides "Monthly Rent" by "Price USD"/, '(C#-D#)*12 E#/B#'],
+    ['times', ['=B#*C#-D#', '=E#/B#*100'], /multiplies "Price USD" by "Monthly Rent", two amounts of money, and gives the amount for a month under "Annual Net Income"/, '(C#-D#)*12 E#/B#*100'],
+    ['times2', ['=(C#*B#)-D#*12', '=E#/B#'], /multiplies "Price USD" by "Monthly Rent"/, 'C#*12-D#*12 E#/B#'],
+    ['times3', ['=(B#*C#-D#)*12', '=E#/B#'], /multiplies "Price USD" by "Monthly Rent"/, '(C#-D#)*12 E#/B#'],
   ]) {
     few(name + '.xlsx', cells)
     check(said.test(look(name + '.xlsx')), '153: seen in a sheet, ' + name, look(name + '.xlsx'))
@@ -905,6 +919,8 @@ async function units() {
     gain: [['Asset', 'Purchase Price', 'Rent income', 'Sale value', 'Costs', 'Net gain'], ['Flat', 200000, 9000, 260000, 3000, '=D2-B2'], ['House', 300000, 12000, 340000, 5000, '=D3-B3']],
     sales: [['Shop', 'Sales', 'Costs', 'Net sales'], ['North', 900, 200, '=B2*1'], ['South', 800, 100, '=B3*1']],
     group: [['Home', 'Monthly Rent', 'Costs', 'Annual Net'], ['A', 900, 200, '=(B2-C2)*12'], ['B', 800, 100, '=(B3-C3)*12']],
+    shop: [['Item', 'Price', 'Monthly sales', 'Monthly costs', 'Monthly net income'], ['Mug', 12, 40, 100, '=B2*C2-D2'], ['Cup', 9, 70, 100, '=B3*C3-D3']],
+    each: [['Item', 'Price per unit', 'Monthly rent days', 'Monthly costs', 'Net income'], ['Van', 60, 20, 100, '=B2*C2-D2'], ['Car', 40, 25, 100, '=B3*C3-D3']],
     loan: [['Loan', 'Principal', 'Annual Rate', 'Term in years', 'Monthly Rate', 'Payments'], ['Car', 20000, 0.06, 5, '=C2/12', '=D2*12'], ['Home', 300000, 0.05, 30, '=C3/12', '=D3*12']],
     budget: [['Category', 'Budget', 'Actual', 'Difference', '% Used'], ['Rent', 900, 900, '=B2-C2', '=C2/B2'], ['Food', 300, 350, '=B3-C3', '=C3/B3']],
     loss: [['Quarter', 'Costs', 'Revenue', 'Cost over revenue'], ['Q1', 900, 800, '=B2-C2'], ['Q2', 700, 800, '=B3-C3']],
@@ -928,6 +944,19 @@ async function units() {
   // A rate made of the price and the rent, one house of three, and a comparison without what it compares.
   const about = (f, asked) => defects(at(f), { asked, part: asked, about: '', twin: '', fresh: true, folder: dir }).join('; ')
   for (const x of ['=B2/C2', '=B2/B2']) { book('rate.xlsx', [['Property', 'Price USD', 'Monthly Rent', 'Annual Net Income', 'Cap Rate'], ['Elm', 380000, 3400, 27600, x], ['Pine', 510000, 4100, 31800, x.replaceAll('2', '3')]]); correct(at('rate.xlsx')); check(formulas('rate.xlsx') === 'D2/B2 | D3/B3', '153: a rate is the income of a year for the price, ' + x, formulas('rate.xlsx')) }
+  // Prices as text and two columns without a heading: what a script leaves that copies a .csv line by line.
+  const typed = [['Property', 'Price_USD', 'Monthly_Rent', 'Zip no', '', ''], ['Cedar', '420000', '3600', '07302', 29400, 7], ['Elm', '380,000', '3400', '07304', 27600, 7.26], ['Pine', '510000', '4100', '07306', 31800, 6.24]]
+  book('typed.xlsx', typed); const bareColumns = about('typed.xlsx', 'compare my homes')
+  check(/has numbers without a heading in the columns E and F \(E2 is 29400, F2 is 7\)\. Write what they are into E1 and F1/.test(bareColumns), '153: columns without a heading are named', bareColumns)
+  messages[2].tool_calls[0].function.arguments = JSON.stringify({ code: "wb.save('typed.xlsx')" }); messages[3].content = JSON.stringify({ exitCode: 0, stdout: '', stderr: '', fileChanges: ['created typed.xlsx'] })
+  const counted = turn({ at: begun }); await settle(messages, dir, undefined, counted)
+  const cellsOf = () => [...grids(at('typed.xlsx'))[0].rows.values()].map((r) => [...r.values()].map((o) => o.v + (o.t ? 't' : '')).join(' ')).join('; ')
+  check(/^Propertyt Price_USDt Monthly_Rentt Zip not; Cedart 420000 3600 07302t 29400 7; Elmt 380000 3400 07304t/.test(cellsOf()), '153: amounts that were saved as text become numbers, and a zip code stays', cellsOf())
+  const heard = text((app('step-notes.cjs').annotate(messages, counted, dir) || messages).at(-1))
+  check(/The app made plain numbers of 6 cells in typed\.xlsx that held them as text: B2, C2, B3, C3/.test(heard), '153: the model hears it', heard.slice(-600))
+  book('labels.xlsx', [['Region', 'Q1', 'Q2'], ['North', 5, 6], ['South', 7, 8]]); check(!/without a heading/.test(about('labels.xlsx', 'compare my homes')), '153: a table with all its headings is fine')
+  spawnSync(python, ['-c', 'import openpyxl,sys\nw=openpyxl.Workbook();s=w.active\nfor r in (["Region","Plan","","Real",""],["North",5,6,7,8],["South",7,8,9,1]): s.append(r)\ns.merge_cells("B1:C1");s.merge_cells("D1:E1");w.save(sys.argv[1])', at('joined.xlsx')])
+  check(!/without a heading/.test(about('joined.xlsx', 'compare my homes')), '153: so is one heading over two columns', about('joined.xlsx', 'compare my homes'))
   const many = (f, name, sheets) => spawnSync(python, ['-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]):\n s=w.create_sheet(n)\n for r in rows: s.append(r)\nw.save(sys.argv[1])', at(f), JSON.stringify(sheets(name))])
   const three = (name) => [[name, [['Home', 'Price', 'Rent', 'Net', 'Rate'], ['Elm', 380000, 3400, 27600, '=D2/B2']]], ['Details', [['Home', 'Price', 'Rent', 'Net'], ['Elm', 380000, 3400, 27600], ['Cedar', 420000, 3600, 29400], ['Pine', 510000, 4100, 31800]]]]
   many('some.xlsx', 'Summary', three); many('best.xlsx', 'Best home', three)

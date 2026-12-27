@@ -323,6 +323,12 @@ function unrunScript(question, assistantText, tools, messages) {
   if (/\.py\b|\b(?:script|code|program|function|example|show me|how (?:do|can|to))\b/i.test(question)) return false
   return /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText) && requestedFiles(question).length > 0 && !quoted(question, assistantText, messages)
 }
+// An answer that is a script and nothing else, one time or four times over. The person asked for a result and gets something to run.
+function onlyScript(question, assistantText, messages) {
+  const all = String(assistantText || ''), rest = all.replace(/```[\s\S]*?(?:```|$)/g, ' ')
+  if (!/```(?:python|py)\s*\r?\n/i.test(all) || (rest.match(/\p{L}/gu) || []).length > 25) return false
+  return !/\.py\b|\b(?:python|scripts?|code|program\w*|functions?|snippets?|examples?|show me|how (?:do|can|would|should|to))\b/i.test(String(question || '')) && !quoted(question, all, messages)
+}
 // The steps of the running request with what came back.
 function stepsNow(messages) {
   const list = Array.isArray(messages) ? messages : [], now = list.slice(list.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(said(m))) + 1)
@@ -446,4 +452,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { flat, fitting, noted, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }
+module.exports = { flat, fitting, noted, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, onlyScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }

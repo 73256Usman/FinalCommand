@@ -144,8 +144,23 @@ function miscounted(file, folder) {
     for (const [at, row] of rows) for (const [col, cell] of row)
       if (at > top[0] && col > end && !Number.isNaN(num(cell)) && [...rows.values()].filter((r) => r.has(col)).length <= 2) out.push(`has ${cell.v} in ${letter(col)}${at}${where}, beside the table in a column without a name. Put it into the cell where it belongs and empty this one`)
   }
+  out.push(...headless(file, sheets))
   return out.slice(0, 4)
 }
+// Whole columns of numbers with an empty cell above them, beside others that have a heading: nobody can say what they are.
+function headless(file, sheets) {
+  if (!/\.xlsx$/i.test(file)) return []
+  return sheets.flatMap(({ name, rows }) => {
+    const top = [...rows].find(([, r]) => [...r.values()].filter((o) => o.t && /\p{L}/u.test(o.v)).length >= 2)
+    if (!top) return []
+    const heads = [...top[1]].filter(([, o]) => o.v).map(([c]) => c), body = [...rows].filter(([r]) => r > top[0]), under = [...body.slice(0, 1)].flatMap(([, r]) => [...r]).filter(([, o]) => /^-?\d+(?:\.\d+)?$/.test(o.v) || o.f).map(([c]) => c)
+    const bare = under.filter((c) => c > 1 && !heads.includes(c) && body.filter(([, r]) => r.get(c)?.v || r.get(c)?.f).length > Math.max(1, body.length * 0.6))
+    // One heading over several columns leaves the others empty on purpose.
+    if (!bare.length || heads.length < 2 || body.length < 2 || joined(file, top[0])) return []
+    return [`has numbers without a heading in the column${bare.length > 1 ? 's' : ''} ${bare.map(letter).join(' and ')}${sheets.length > 1 ? ` on the sheet "${name}"` : ''} (${bare.slice(0, 3).map((c) => `${letter(c)}${body[0][0]} is ${body[0][1].get(c).v}`).join(', ')}). Write what they are into ${bare.map((c) => letter(c) + top[0]).join(' and ')}`]
+  })
+}
+const joined = (file, row) => { const book = unzip(file); return !book || (book.names || []).filter((n) => /^xl\/worksheets\/[^/]+\.xml$/.test(n)).some((n) => new RegExp(`<mergeCell ref="[A-Z]+${row}:`).test(book.read(n) || '')) }
 // Formulas that add up the wrong cells, each with the right one where that is certain. And cells that show an error.
 function missummed(file, asked) {
   const found = new Map(), put = [], typed = [], say = (key, one) => found.set(key, [...(found.get(key) || []), one]), sheets = grids(file)

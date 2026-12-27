@@ -20,6 +20,14 @@ function read(x) {
   const terms = parts(whole ? whole[1] : m[1])
   return terms && { terms, times: whole?.[2] ? 12 : 1, under: m[2]?.replaceAll('$', '').toUpperCase(), hundred: m[3] || '', round: round?.[2] }
 }
+// "B2*C2-D2" without the "B2*", or without the "*C2" where the price stands second. The headings say below whether that is right.
+function priceTimes(x) {
+  x = x.replace(/\s+/g, '').replace(new RegExp(String.raw`(?<![A-Z])\((${REF}\*${REF})\)`, 'i'), '$1')
+  const m = new RegExp(String.raw`(${REF})\*(${REF})`, 'i').exec(x), bare = (r) => r.replaceAll('$', '').toUpperCase()
+  if (!m) return null
+  const f = read(x.replace(m[0], m[2]))
+  return f && { f, price: bare(m[1]), times: bare(m[2]) }
+}
 const one = (t) => t.ref + (t.by === 12 ? '*12' : t.by === 1 ? '' : '/12')
 function write({ terms, times, under, hundred, round }) {
   let x = terms.map((t, i) => (i ? t.sign : '') + one(t)).join('')
@@ -27,11 +35,11 @@ function write({ terms, times, under, hundred, round }) {
   x += (times === 12 ? '*12' : '') + (under ? '/' + under + hundred : '')
   return round === undefined ? x : `ROUND(${x},${round})`
 }
-function fault(at, r, c, x) {
+function fault(at, r, c, x, turned = false) {
   if (!at.top || !/[-+*/]|^\s*\$?[A-Z]+\$?\d+\s*$/i.test(x) || /[!:"]/.test(x)) return null
-  const f = read(x), { letter } = S()
+  const { letter } = S(), whole = read(x), cut = whole ? null : priceTimes(x), f = whole || cut?.f
   if (!f) return null
-  const spot = (ref) => { const m = /^([A-Z]+)(\d+)$/.exec(ref); return [[...m[1]].reduce((n, l) => n * 26 + l.charCodeAt(0) - 64, 0), +m[2]] }, refs = [...f.terms.map((t) => t.ref), ...(f.under ? [f.under] : [])]
+  const spot = (ref) => { const m = /^([A-Z]+)(\d+)$/.exec(ref); return [[...m[1]].reduce((n, l) => n * 26 + l.charCodeAt(0) - 64, 0), +m[2]] }, refs = [...f.terms.map((t) => t.ref), ...(f.under ? [f.under] : []), ...(cut ? [cut.price] : [])]
   // One house in each row, or one house in each column.
   const flat = refs.every((a) => spot(a)[1] === r), tall = !flat && refs.every((a) => spot(a)[0] === c)
   if (!flat && !tall) return null
@@ -39,6 +47,12 @@ function fault(at, r, c, x) {
   if (!own || refs.some((a) => !head(a))) return null
   const others = (flat ? [...at.rows.get(r).keys()].filter((k) => k !== c).map((k) => letter(k) + r) : [...at.rows].filter(([i, row]) => i > at.top && i !== r && row.has(c)).map(([i]) => letter(c) + i)).map((a) => [a, head(a)]).filter(([, h]) => h)
   const named = (a) => `"${head(a)}"`, wrong = [], rate = RATE.test(own)
+  // "=B2*C2-D2" with the price in B and the rent in C: money times money is no income. "Price" times "Units" is, so both have to be money by their name.
+  if (cut) {
+    if (!NET.test(own) && !GAIN.test(own) || !PRICE.test(head(cut.price)) || /\bper\b|\/|\bunit\b|\beach\b/i.test(head(cut.price)) || GAIN.test(head(cut.price)) || !/\b(?:rents?|income|revenues?|earnings)\b/i.test(head(cut.times)) || !unit(head(cut.times)))
+      return turned ? null : fault(at, r, c, `${x.replace(/\s+/g, '').replace(new RegExp(String.raw`(${REF})\*(${REF})`, 'i'), '$2*$1')}`, true)
+    wrong.push(`multiplies ${named(cut.price)} by ${named(cut.times)}, two amounts of money`)
+  }
   // A year is twelve months of the rent and never twelve times the price.
   if (!f.under && f.terms.length === 1 && f.terms[0].by === 12 && f.times === 1 && unit(own) === 12 && !NET.test(own) && unit(head(f.terms[0].ref)) !== 1) {
     const fits = others.filter(([, h]) => unit(h) === 1 && (COST.test(own) ? COST.test(h) : GAIN.test(own) && GAIN.test(h) && !COST.test(h)))
