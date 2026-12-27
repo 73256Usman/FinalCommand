@@ -5,12 +5,52 @@ const HERE = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const START = String.raw`(?:(?:hey|hi|ok|okay|so|and|please|pls|well|actually|no|sorry)[,!.]?\s+)*(?:(?:can|could|would|will) (?:you|u) (?:please )?|(?:do|did) (?:you|u) (?:know|have) |i (?:want|need|would like) to know |i asked )?(?:(?:tell|give|show) me |check |say )?`
 const PART = String.raw`(?:(?:the|my|today'?s|current|exact|right|correct|local|actual|full|system) )*(?:time zone|timezone|time|date|day(?: of the week)?|weekday|month|year|hour)`
 const THING = String.raw`(?:${PART}(?:\s*(?:,\s*and|,|and|&|or|plus)\s*${PART}){0,3}|o'?clock)`
-const AFTER = String.raw`(?:\s*,?\s*(?:is it|it is|it's|is|are we (?:in|on)|am i (?:in|on)|do (?:we|you|i) have|today|tonight|now|right now|currently|at the moment|here|exactly|please|pls|again|for me|on (?:my|this) (?:pc|computer|laptop)|where i (?:am|live)|my time))*`
-const PLACE = String.raw`(?:\s+(?:in|at|for|over in)\s+(?:the\s+)?(?<place>[\p{L}][\p{L} .'-]{1,40}?))?`
+// A space or a comma stands in front of each, or "Paris" would be the place "Par" and the word "is".
+const AFTER = String.raw`(?:(?:\s+|\s*,\s*)(?:is it|it is|it's|is|are we (?:in|on)|am i (?:in|on)|do (?:we|you|i) have|today|tonight|now|right now|currently|at the moment|here|exactly|please|pls|again|for me|on (?:my|this) (?:pc|computer|laptop)|where i (?:am|live)|my time))*`
+const PLACE = String.raw`(?:\s+(?:in|at|for|over in)\s+(?:the\s+)?(?<place>[\p{L}][\p{L} .,'-]{1,40}?))?`
 const ASK = new RegExp(String.raw`^\W*${START}(?:(?:what(?:'?s| is| are)?|which|the|my|today'?s|todays|current(?:ly)?)\s+)*${THING}${AFTER}${PLACE}${AFTER}\W*$`, 'iu')
 // The same question in some other languages.
 const OTHER = /^\W*(?:wie ?viel uhr ist es|wie sp[äa]t ist es|welche[rsn]? (?:tag|datum) (?:ist|haben wir)(?: heute)?|qu[ée] hora(?:s)? (?:es|son)|qu[ée] (?:d[ií]a|fecha) es(?: hoy)?|(?:il est )?quelle heure(?: est[- ]il)?|quel jour (?:sommes[- ]nous|est[- ]on)|que horas s[ãa]o|che ore? (?:sono|[èe])|hva er klokk[ae]n?|hvor mye er klokk[ae]n?|vad [äa]r klockan|hoe laat is het|kt[óo]ra (?:jest )?godzina|saat ka[çc]|kitne baje (?:hain|hai|hue)|kya time (?:hai|hua)|time kya (?:hai|hua)|jam berapa)\b[^\d]{0,24}$/iu
 const NAMES = { eastern: 'America/New_York', est: 'America/New_York', edt: 'America/New_York', et: 'America/New_York', central: 'America/Chicago', cst: 'America/Chicago', cdt: 'America/Chicago', ct: 'America/Chicago', mountain: 'America/Denver', mst: 'America/Denver', mdt: 'America/Denver', pacific: 'America/Los_Angeles', pst: 'America/Los_Angeles', pdt: 'America/Los_Angeles', pt: 'America/Los_Angeles', utc: 'UTC', gmt: 'UTC', zulu: 'UTC', cet: 'Europe/Paris', cest: 'Europe/Paris', jst: 'Asia/Tokyo', england: 'Europe/London', scotland: 'Europe/London', wales: 'Europe/London', britain: 'Europe/London', uk: 'Europe/London',  uae: 'AE', nyc: 'America/New_York', la: 'America/Los_Angeles' }
+// The list of countries has "Türkiye", "Czechia" and "Myanmar (Burma)". People also write these.
+const ALSO = { turkey: 'TR', turkiye: 'TR', 'czech republic': 'CZ', czechia: 'CZ', korea: 'KR', holland: 'NL', myanmar: 'MM', burma: 'MM', 'ivory coast': 'CI', 'cote d ivoire': 'CI', swaziland: 'SZ', eswatini: 'SZ', macedonia: 'MK', 'east timor': 'TL', 'timor leste': 'TL', vatican: 'VA', palestine: 'PS', bosnia: 'BA', 'bosnia and herzegovina': 'BA', trinidad: 'TT', 'trinidad and tobago': 'TT', 'great britain': 'GB', emirates: 'AE', 'cape verde': 'CV', 'cabo verde': 'CV', 'dr congo': 'CD' }
+// Big cities and states that have no zone of their own name: each lies in the zone of a neighbour.
+const WITHIN = {
+  'America/New_York': 'washington dc, washington d c, boston, miami, atlanta, philadelphia, orlando, charlotte, pittsburgh, baltimore, cleveland, tampa, new york city, manhattan, brooklyn, new jersey, massachusetts, pennsylvania, virginia, north carolina, ohio, connecticut, maryland',
+  'America/Chicago': 'houston, dallas, austin, san antonio, minneapolis, new orleans, nashville, st louis, kansas city, milwaukee, memphis, illinois, minnesota, wisconsin, louisiana, alabama, missouri, oklahoma',
+  'America/Denver': 'salt lake city, albuquerque, colorado, utah, new mexico, wyoming, montana',
+  'America/Phoenix': 'arizona, tucson',
+  'America/Los_Angeles': 'san francisco, seattle, san diego, las vegas, sacramento, silicon valley, california, nevada',
+  'America/Anchorage': 'alaska',
+  'Pacific/Honolulu': 'hawaii',
+  'America/Toronto': 'montreal, ottawa',
+  'America/Edmonton': 'calgary, alberta',
+  'America/Mexico_City': 'guadalajara',
+  'America/Sao_Paulo': 'rio de janeiro, rio, brasilia',
+  'Europe/London': 'manchester, liverpool, edinburgh, glasgow, cardiff, belfast, leeds',
+  'Europe/Berlin': 'munich, frankfurt, hamburg, cologne, stuttgart, dusseldorf',
+  'Europe/Paris': 'marseille, lyon',
+  'Europe/Madrid': 'barcelona, seville',
+  'Europe/Rome': 'milan, venice, florence, turin',
+  'Europe/Amsterdam': 'rotterdam, hague',
+  'Europe/Zurich': 'geneva, bern, basel',
+  'Europe/Moscow': 'st petersburg',
+  'Europe/Istanbul': 'ankara, izmir',
+  'Asia/Kolkata': 'mumbai, bombay, delhi, new delhi, bangalore, bengaluru, hyderabad, chennai, madras, pune, ahmedabad',
+  'Asia/Shanghai': 'beijing, peking, shenzhen, guangzhou, chengdu, wuhan, hangzhou',
+  'Asia/Tokyo': 'osaka, kyoto, yokohama',
+  'Asia/Seoul': 'busan',
+  'Asia/Karachi': 'islamabad, lahore',
+  'Asia/Ho_Chi_Minh': 'hanoi',
+  'Asia/Dubai': 'abu dhabi',
+  'Asia/Riyadh': 'mecca, jeddah',
+  'Asia/Jerusalem': 'tel aviv',
+  'Asia/Makassar': 'bali',
+  'Australia/Sydney': 'canberra',
+  'Pacific/Auckland': 'wellington, christchurch',
+  'Africa/Johannesburg': 'cape town, pretoria, durban',
+  'Africa/Lagos': 'abuja',
+}
 const plain = (s) => String(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim()
 let table
 function zones(place) {
@@ -27,19 +67,27 @@ function zones(place) {
     // Two well-known places have this name, and the list knows one.
     for (const [name, zone] of [['san juan', 'America/Puerto_Rico'], ['cordoba', 'Europe/Madrid'], ['la rioja', 'Europe/Madrid'], ['merida', 'Europe/Madrid']]) if (table.has(name)) table.set(name, [zone, ...table.get(name)])
     table.set('georgia', ['America/New_York', 'Asia/Tbilisi'])
+    // The capital and the state, and two states that lie in two zones.
+    for (const [name, list] of [['washington', ['America/New_York', 'America/Los_Angeles']], ['texas', ['America/Chicago', 'America/Denver']], ['florida', ['America/New_York', 'America/Chicago']]]) if (!table.has(name)) table.set(name, list)
     // Nearly everybody means Saint Petersburg, and this one lies in Indiana.
     table.delete('petersburg')
     const names = new Intl.DisplayNames('en', { type: 'region', fallback: 'none' })
+    const inside = (code) => { try { const l = new Intl.Locale('und-' + code); return l.getTimeZones?.() || l.timeZones || [] } catch { return [] } }
     for (let a = 65; a < 91; a++) for (let b = 65; b < 91; b++) {
       const code = String.fromCharCode(a, b)
       let name
       try { name = names.of(code) } catch {}
       if (!name) continue
-      const l = new Intl.Locale('und-' + code), list = l.getTimeZones?.() || l.timeZones
-      if (list?.length && !table.has(plain(name))) { table.set(plain(name), list); table.set(code, list) }
+      const list = inside(code)
+      if (list.length && !table.has(plain(name))) { table.set(plain(name), list); table.set(code, list) }
     }
+    for (const [name, code] of Object.entries(ALSO)) { const list = inside(code); if (list.length && !table.has(name)) table.set(name, list) }
+    // A zone that this PC does not know is left out, and a real zone of that name comes first.
+    const known = (zone) => { try { return !!new Intl.DateTimeFormat('en', { timeZone: zone }) } catch { return false } }
+    for (const [zone, places] of Object.entries(WITHIN)) if (known(zone)) for (const name of places.split(', ')) if (!table.has(name)) table.set(name, [zone])
   }
-  return table.get(short || key) || []
+  // "Saint Louis" and "St. Louis" are one place.
+  return table.get(short || key) || table.get(key.replace(/^saint /, 'st ')) || []
 }
 const offset = (at, zone) => (new Intl.DateTimeFormat('en', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value || 'GMT').replace('GMT', 'UTC')
 function say(at, zone) {
@@ -50,6 +98,14 @@ function say(at, zone) {
   return `${time} on ${d.weekday}, ${d.day} ${d.month} ${d.year}`
 }
 const named = (at, zone) => { const long = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'long' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value; return /^GMT|^UTC/.test(long || 'UTC') ? offset(at, zone) : `${long}, ${offset(at, zone)}` }
+// "Sydney, Australia" is the city, since it lies in that country. "Paris, Texas" is not the Paris that has a zone, so Texas answers.
+// Where the second half is unknown, the first one alone could be another town of that name, as in "London, Ontario".
+function where(place, at) {
+  const whole = zones(place), cut = place.lastIndexOf(',')
+  if (whole.length || cut < 0) return whole
+  const land = zones(place.slice(cut + 1)), there = new Set(land.map((z) => offset(at, z))), town = zones(place.slice(0, cut)).filter((z) => there.has(offset(at, z)))
+  return town.length ? town : land
+}
 // The note for such a question, or '' for every other request.
 function answer(ask, at = new Date(), here = HERE()) {
   const s = String(ask || '').trim().replace(/[’‘]/g, "'")
@@ -61,7 +117,7 @@ function answer(ask, at = new Date(), here = HERE()) {
   const end = ' Answer in one short sentence with only the part that was asked for. No tool is needed.'
   if (!place || /^(?:here|my (?:area|city|town|place|zone|time ?zone)|this (?:area|city|place))$/i.test(place)) return own + ' That is the local time of the person. Say this time and not UTC.' + end
   const seen = new Map()
-  for (const z of zones(place)) { const o = offset(at, z); if (!seen.has(o)) seen.set(o, z) }
+  for (const z of where(place, at)) { const o = offset(at, z); if (!seen.has(o)) seen.set(o, z) }
   // "The date in the report" is no place. "What time is it in Islamabad" is one, also when no zone has its name.
   if (!seen.size) return /\btime\b.*\b(?:is it|now)\b/i.test(s) && !/\.\w{1,5}\b/.test(place) ? `${own} In UTC it is ${say(at, 'UTC')}. The app has no time zone stored under the name ${place}. If you know its difference to UTC, add it to the UTC time and say which difference you used. No tool is needed.` : ''
   if (seen.size === 1) { const z = [...seen.values()][0]; return `${own} In ${place} it is ${say(at, z)} (${offset(at, z)}). Say the time in ${place}.` + end }
