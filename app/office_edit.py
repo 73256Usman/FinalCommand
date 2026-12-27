@@ -154,6 +154,31 @@ def slides_of(lines):
     return out
 
 
+# Marks before a line of a slide: it came in behind the one above, and here one went out.
+MORE, GONE = "\x01", "\x02"
+
+
+def partners(old, new):
+    """pairs() for paragraphs. A paragraph with all new words still takes the place, and the look, of the one that it replaces."""
+    if any(x[:1] in (MORE, GONE) for x in new):
+        out, i = [], 0
+        for j, x in enumerate(new):
+            out.append((None, j) if x.startswith(MORE) else (i, None) if x == GONE else (i, j))
+            i += not x.startswith(MORE)
+        return out
+    kind = lambda x: (len(re.match(r"#*(?= )|", x)[0]), x.count(" | "))
+    out, run = [], []
+    for step in pairs(old, new) + [(0, 0)]:
+        if None in step:
+            run.append(step)
+            continue
+        gone, came = [i for i, j in run if j is None], [j for i, j in run if i is None]
+        n = next((k for k, (i, j) in enumerate(zip(gone, came)) if kind(old[i]) != kind(new[j])), min(len(gone), len(came)))
+        out += (list(zip(gone[:n], came[:n])) + [x for x in run if x[0] not in gone[:n] and x[1] not in came[:n]] if n else run) + [step]
+        run = []
+    return out[:-1]
+
+
 def on_slide(lines, old, new):
     """The boxes of a slide have no fixed order, so its lines may come in any. Each new line takes the place of the old one at the same place in the call."""
     cut = lambda s: [x for x in s.split("\n") if x.strip()]
@@ -161,7 +186,7 @@ def on_slide(lines, old, new):
     a, b = cut(old), cut(new)
     name = a[0].strip() if a and head.fullmatch(a[0]) else ""
     a, b = [x for x in a if not head.fullmatch(x)], [x for x in b if not head.fullmatch(x)]
-    if len(a) < 2:
+    if not a:
         return None
     fits = []
     for title, at in slides_of(lines):
@@ -179,17 +204,14 @@ def on_slide(lines, old, new):
                 fits.append(places)
     if len(fits) != 1:
         return None
-    lines, places, gone = list(lines), fits[0], []
+    lines, places = list(lines), fits[0]
     # A list keeps its own dots, so the ones of the call are not written.
     put = [x if DOT.match(lines[places[min(k, len(places) - 1)]]) else DOT.sub("", x) for k, x in enumerate(b)]
     for k, i in enumerate(places):
-        if k < len(put):
-            lines[i] = put[k]
-        else:
-            gone.append(i)
-    if len(put) > len(places):
-        lines[places[-1]] = "\n".join(put[len(places) - 1 :])
-    return "\n".join(x for i, x in enumerate(lines) if i not in gone)
+        lines[i] = put[k] if k < len(put) else GONE
+    # Which line became which one is known here, and no longer once the lines are only compared by their words.
+    lines[places[-1]] = "\n".join([lines[places[-1]]] + [MORE + x for x in put[len(places) :]])
+    return "\n".join(lines)
 
 
 def as_slide(said):
@@ -490,7 +512,8 @@ def edit_words(pack, was, now, slides):
                 if e is not None and beside[i] is None:
                     beside[i] = e
         levels = [(e, len(re.match(r"#*(?= )|", lines[i])[0])) for i, e in enumerate(beside) if e is not None]
-        steps, last = pairs(lines, new), None
+        steps, last = partners(lines, new), None
+        new = [x.lstrip(MORE) for x in new]
         # Old elements stay in place until the end, so that every new line finds its neighbour.
         drops = []
         for n, (i, j) in enumerate(steps):
@@ -515,6 +538,7 @@ def edit_words(pack, was, now, slides):
 # ---------------------------------------------------------------- Excel
 
 REF = re.compile(r"(?<![\w.!$'\"\]])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([A-Z]{1,3})(\$?)(\d+)(?::(\$?)([A-Z]{1,3})(\$?)(\d+))?(?![\w(.!])")
+COLS = re.compile(r"(?<![\w.!$'\"\]:])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([A-Z]{1,3}):(\$?)([A-Z]{1,3})(?![\w(.!:])")
 LINES = re.compile(r"(?<![\w.!$'\"\]:])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)(\d+):(\$?)(\d+)(?![\w(.!:])")
 
 
@@ -567,11 +591,25 @@ class Shift:
         return "".join(x if x.startswith('"') else LINES.sub(rows, REF.sub(cell, x)) for x in re.split(r'("(?:[^"]|"")*")', formula))
 
 
+class Beside:
+    """A column more at one place of one sheet, for every reference in the workbook. A range that holds this place grows with it."""
+
+    def __init__(self, sheet, col):
+        self.sheet, self.col = sheet, col
+
+    def text(self, formula, own=""):
+        mine = lambda s: (s[:-1].strip("'").replace("''", "'") if s else own).lower() == self.sheet.lower()
+        on = lambda c: letter(number(c) + (number(c) >= self.col))
+        cell = lambda m: m[0] if not mine(m[1]) else f"{m[1] or ''}{m[2]}{on(m[3])}{m[4]}{m[5]}" + (f":{m[6]}{on(m[7])}{m[8]}{m[9]}" if m[9] else "")
+        cols = lambda m: m[0] if not mine(m[1]) else f"{m[1] or ''}{m[2]}{on(m[3])}:{m[4]}{on(m[5])}"
+        return "".join(x if x.startswith('"') else COLS.sub(cols, REF.sub(cell, x)) for x in re.split(r'("(?:[^"]|"")*")', formula))
+
+
 class Book:
     def __init__(self, pack):
         import openpyxl
 
-        self.pack, self.said, self.aside = pack, [], []
+        self.pack, self.said, self.aside, self.fresh = pack, [], [], []
         self.main = next(p for _, kind, p in Package.rels(pack, "") if kind == "officeDocument") if "_rels/.rels" in pack.names else "xl/workbook.xml"
         parts = {i: p for i, _, p in pack.rels(self.main)}
         self.sheets = {s.get("name"): parts[s.get(R + "id")] for s in pack.tree(self.main).iter(S + "sheet") if "worksheets/" in parts.get(s.get(R + "id"), "")}
@@ -689,6 +727,7 @@ class Book:
                 before, col = f.text, re.match(r"[A-Z]+", f.getparent().get("r"))[0]
                 # A sum that ends right above the new row is meant to hold it. One in or above that row is a running sum.
                 grow = lambda lo, hi: not own or at >= row
+                move.grown = 0
                 f.text = move.text(f.text, name, grow)
                 if move.broken:
                     raise No(f'The formula ={before} in {col}{at} on the sheet "{name}" uses row {row}, which would be gone. Nothing was changed. Change that formula first or keep the row.')
@@ -756,6 +795,145 @@ class Book:
             if e.text:
                 e.text = move.text(e.text, "", lambda lo, hi: hi > lo)
 
+    def widen(self, sheet, col, name, top):
+        """Puts a whole new column in, as Excel does: what stands from there on moves one to the right, and every formula, chart and range goes along."""
+        move, at = Beside(sheet, col), lambda c: number(re.match(r"[A-Z]+", c.get("r"))[0])
+        for own, part in self.sheets.items():
+            tree, here = self.pack.tree(part), own.lower() == sheet.lower()
+            for f in tree.iter(S + "f"):
+                if f.text:
+                    f.text = move.text(f.text, own)
+            for e in tree.iter():
+                tag = local(e)
+                if here and e.tag not in (S + "c", S + "row", S + "f"):
+                    for a in ("ref", "sqref", "activeCell", "topLeftCell"):
+                        if e.get(a):
+                            e.set(a, " ".join(move.text(x, own) for x in e.get(a).split()))
+                if e.text and (tag in ("formula", "formula1", "formula2") or (tag in ("f", "sqref") and e.tag != S + "f")):
+                    e.text = move.text(e.text, own)
+            if not here:
+                continue
+            for r in tree.iter(S + "row"):
+                r.attrib.pop("spans", None)
+                looks = {at(c): c.get("s") for c in r.iterfind(S + "c")}
+                for c in r.iterfind(S + "c"):
+                    if at(c) >= col:
+                        c.set("r", letter(at(c) + 1) + r.get("r"))
+                # The new cells look like the ones beside them. A row that holds nothing there, such as a title, gets none.
+                look = looks.get(col - 1) if looks.get(col - 1) and any(k >= col for k in looks) else looks.get(col) if col == 1 else None
+                if look:
+                    self.cell(sheet, int(r.get("r")), col).set("s", look)
+            wide = tree.find(S + "cols")
+            if wide is not None:
+                for e in list(wide):
+                    lo, hi = int(e.get("min")), int(e.get("max"))
+                    if lo >= col:
+                        e.set("min", str(lo + 1))
+                    if hi >= col:
+                        e.set("max", str(min(hi + 1, 16384)))
+                if not any(int(e.get("min")) <= col <= int(e.get("max")) for e in wide):
+                    one = etree.Element(S + "col", min=str(col), max=str(col), width="14", customWidth="1")
+                    wide.insert(next((i for i, e in enumerate(wide) if int(e.get("min")) > col), len(wide)), one)
+            for _, kind, p in self.pack.rels(part):
+                if p not in self.pack.names:
+                    continue
+                if kind == "table":
+                    t = self.pack.tree(p)
+                    lo, hi = [number(x) for x in re.findall(r"[A-Z]+", t.get("ref"))][:2]
+                    for e in t.iter():
+                        if e.get("ref"):
+                            e.set("ref", move.text(e.get("ref"), own))
+                        if local(e) in ("calculatedColumnFormula", "totalsRowFormula") and e.text:
+                            e.text = move.text(e.text, own)
+                    if lo < col <= hi:
+                        heads = t.find(S + "tableColumns")
+                        one = etree.Element(S + "tableColumn", id=str(max(int(x.get("id")) for x in heads) + 1), name=name)
+                        heads.insert(col - lo, one)
+                        heads.set("count", str(len(heads)))
+                        for e in t.iter(S + "filterColumn"):
+                            if int(e.get("colId")) >= col - lo:
+                                e.set("colId", str(int(e.get("colId")) + 1))
+                elif kind in ("comments", "threadedComment"):
+                    for e in self.pack.tree(p).iter():
+                        if e.get("ref"):
+                            e.set("ref", move.text(e.get("ref"), own))
+                elif kind == "drawing":
+                    for e in self.pack.tree(p).iter():
+                        if local(e) == "col" and e.text and int(e.text) >= col - 1:
+                            e.text = str(int(e.text) + 1)
+        for p in self.pack.names:
+            if re.search(r"/charts/[^/]+\.xml$", p):
+                for e in self.pack.tree(p).iter():
+                    if local(e) == "f" and e.text:
+                        e.text = move.text(e.text, "")
+            elif re.search(r"/pivotCache/pivotCacheDefinition\d*\.xml$", p):
+                for e in self.pack.tree(p).iter():
+                    if local(e) == "worksheetSource" and (e.get("sheet") or "").lower() == sheet.lower() and e.get("ref"):
+                        e.set("ref", move.text(e.get("ref"), sheet))
+        for e in self.pack.tree(self.main).iter(S + "definedName"):
+            if e.text:
+                e.text = move.text(e.text, "")
+        # What the rest of this edit knows about the sheet moves along as well.
+        self.values[sheet] = [(r, {k + (k >= col): v for k, v in cells.items()}) for r, cells in self.values[sheet]]
+        self.first = {(s, r, c + (s == sheet and c >= col)): f for (s, r, c), f in self.first.items()}
+        self.put(self.cell(sheet, top, col), name, "text")
+        for r, cells in self.values[sheet]:
+            if r == top:
+                cells[col] = (name, False)
+
+    def inserted(self, sheet, was, now):
+        """The heading row came back with a new heading between the old ones: "Type | Amount" is "Type | Date | Amount" now. Written cell by cell,
+        the amounts below would stand under "Date". Gives the lines of the sheet with these headings in place."""
+        rows, plain = self.values.get(sheet, []), lambda s: re.sub(r"\([^)]*\)|[^\w]+", " ", s.lower()).strip()
+        counts = lambda cells: any(re.search(r"^[$€£-]?\d|^=", v) or d for v, d in cells.values())
+        heads = lambda cells: len(cells) > 1 and not counts(cells)
+        for n, (i, j) in enumerate(pairs([" | ".join(cut(x)) for x in was], [" | ".join(cut(x)) for x in now])):
+            if i is None or j is None or i >= len(rows) or not heads(rows[i][1]):
+                continue
+            (top, cells), new = rows[i], cut(now[j])
+            cols = sorted(cells)
+            if len(new) <= len(cols) or not all(new) or cols != list(range(cols[0], cols[-1] + 1)):
+                continue
+            # Every old heading is still there, in the same order.
+            found, k = [], 0
+            for c in cols:
+                k = next((x for x in range(k, len(new)) if plain(new[x]) == plain(cells[c][0])), None)
+                if k is None:
+                    break
+                found.append(k)
+                k += 1
+            if len(found) < len(cols) or found[-1] == len(cols) - 1:
+                continue
+            below = []
+            for r, line in rows[i + 1 :]:
+                if r != (below[-1][0] if below else top) + 1:
+                    break
+                below.append((r, line))
+            # Rows that hold more than the headings say: the heading was what was missing, and the cells stand right.
+            if not below or sum(any(c > cols[-1] and c <= cols[-1] + len(new) - len(cols) for c in line) for _, line in below) * 2 > len(below):
+                continue
+            rest = [(r, line) for r, line in rows[i + 1 + len(below) :] if len(line) > 1 and max(line) > cols[0] + found[0] and min(line) <= cols[-1]]
+            # A line of words with values right below it.
+            tables = [(r, line) for r, line in rest if heads(line) and any(n == r + 1 and counts(x) for n, x in rows)]
+            other = next(iter(tables), None)
+            spots = [x for x in range(found[-1]) if x not in found]
+            # Another table below with headings of its own would be torn apart. When it has the same ones, it gets the new column too.
+            if other and any([plain(v) for _, (v, _) in sorted(line.items())] != [plain(cells[c][0]) for c in cols] for _, line in tables):
+                raise No(f'A new column "{new[spots[0]]}" on the sheet "{sheet}" would also go through the other table from row {other[0]} on ({" | ".join(v for v, _ in other[1].values())[:80]}). Nothing was changed. Add the new column behind the last one instead, as "{" | ".join([cells[c][0] for c in cols] + [new[x] for x in spots])}".')
+            tops = [top] + [r for r, _ in tables]
+            for x in spots:
+                self.widen(sheet, cols[0] + x, new[x], top)
+                for r in tops[1:]:
+                    self.put(self.cell(sheet, r, cols[0] + x), new[x], "text")
+                    next(line for n, line in self.values[sheet] if n == r)[cols[0] + x] = (new[x], False)
+            last = cols[0] + found[-1]
+            names = " and ".join(f'"{new[x]}" (column {letter(cols[0] + x)})' for x in spots)
+            self.said.append(f'the sheet "{sheet}" has the new column{"s" if len(spots) > 1 else ""} {names}. "{new[found[-1]]}" with all its values is column {letter(last)} now, and every formula that uses it went along')
+            self.fresh += [(sheet, cols[0] + x, new[x], below[0][0]) for x in spots]
+            keep = " | ".join(new[: found[-1] + 1])
+            return [keep if n == i else x for n, x in enumerate(was)]
+        return was
+
     def spot(self, a):
         m = re.match(r"([A-Z]+)(\d+)$", a)
         return int(m[2]), number(m[1])
@@ -772,7 +950,9 @@ class Book:
         parts, cols, kept = new, sorted(cells), []
         shown = [cells[c][0] for c in cols]
         if len(parts) != len(cols):
-            if len(parts) > len(cols) and parts[: len(cols) - 1] == shown[:-1] and all(p for p in parts):
+            if len(parts) == len(head) and set(cols) < set(head):
+                cols = list(head)
+            elif len(parts) > len(cols) and parts[: len(cols) - 1] == shown[:-1] and all(p for p in parts):
                 cols += [c for c in range(cols[-1] + 1, cols[-1] + 1 + len(parts) - len(cols))]
             elif len(parts) == len(head):
                 cols = list(head)
@@ -798,6 +978,9 @@ class Book:
                 c = self.cell(sheet, row, col)
             like = self.kind(c, date)
             value = self.parted(sheet, row, col, value, like, cells)
+            like = like or self.day(sheet, col, c, value)
+            # A row that is added next to this one takes its kinds from here.
+            cells.setdefault(col, (value, like == "date"))
             # Text that looks like a number stays text, such as an article number.
             self.put(c, value, None if like == "formula" or like == "text" and not re.fullmatch(r"[\d.,-]+", was) else like)
             self.said.append(f"{at} {was or '(empty)'} is now {value or '(empty)'}")
@@ -836,6 +1019,16 @@ class Book:
         self.aside.append(f"{letter(goal)}{row} holds {day[1] if day else rest}" + (f' under the new heading "{made}"' if made else "") + f", because {at} is an amount that has to count")
         return amount
 
+    def day(self, sheet, col, c, value):
+        """A day in a cell that was empty is a real date, so that it can be sorted and counted. Where the column holds its days as words, it stays one of them."""
+        if not re.fullmatch(r"\d{4}-\d\d-\d\d", value.strip()):
+            return None
+        there = self.cells(sheet)
+        if any(self.kind(there.get((r, col))) == "text" and re.fullmatch(r"\d{4}-\d\d-\d\d", cells[col][0]) for r, cells in self.values.get(sheet, []) if col in cells):
+            return None
+        c.set("s", self.dated(c.get("s")))
+        return "date"
+
     def dated(self, base):
         """The look of a cell with the form of a day."""
         tree = self.pack.tree(next(p for _, kind, p in self.pack.rels(self.main) if kind == "styles"))
@@ -873,8 +1066,11 @@ class Book:
         from openpyxl.formula.translate import Translator
 
         shown, source = [], model and model[0] + (model[0] >= row)
+        for col, (style, _, _) in looks.items():
+            if style:
+                self.cell(sheet, row, col).set("s", style)
         for col, value in zip(cols, new):
-            style, like, f = looks.get(col, (None, None, None))
+            _, like, f = looks.get(col, (None, None, None))
             if formula := as_shown(value)[1]:
                 value = "=" + formula
                 self.sound(value)
@@ -882,12 +1078,10 @@ class Book:
             if f and like == "formula" and not value.startswith("=") and re.search(rf"\$?[A-Z]{{1,3}}\$?{model[0]}\b", f):
                 value = Translator("=" + Shift(sheet, row, 1).text(f, sheet), f"{letter(col)}{source}").translate_formula(f"{letter(col)}{row}")
             if value.strip():
-                value = self.parted(sheet, row, col, value, like)
-                self.put(self.cell(sheet, row, col), value, None if like == "formula" or like == "text" and not re.fullmatch(r"[\d.,-]+", model[1].get(col, ("",))[0]) else like)
+                value, c = self.parted(sheet, row, col, value, like), self.cell(sheet, row, col)
+                like = like or self.day(sheet, col, c, value)
+                self.put(c, value, None if like == "formula" or like == "text" and not re.fullmatch(r"[\d.,-]+", model[1].get(col, ("",))[0]) else like)
             shown.append(value)
-        for col, (style, _, _) in looks.items():
-            if style:
-                self.cell(sheet, row, col).set("s", style)
         self.said.append(f"row {row} is new: {' | '.join(shown)}")
         self.said += self.aside
         self.aside = []
@@ -1034,9 +1228,10 @@ def edit_book(book, was, now, sets=()):
         new, name = now.get(part), part.removeprefix("sheet ")
         if new is None or [cut(x) for x in new] == [cut(x) for x in lines]:
             continue
-        rows = book.values.get(name, [])
-        if name not in book.sheets or len(rows) != len(lines):
+        if name not in book.sheets or len(book.values.get(name, [])) != len(lines):
             raise No(f'The sheet "{name}" cannot be changed this way.')
+        lines = book.inserted(name, lines, new)
+        rows = book.values[name]
         head = sorted(max((r[1] for r in rows[:5]), key=len, default={}))
         steps, off, last = pairs([" | ".join(cut(x)) for x in lines], [" | ".join(cut(x)) for x in new]), 0, None
         for n, (i, j) in enumerate(steps):
@@ -1067,6 +1262,18 @@ def edit_book(book, was, now, sets=()):
         was_there = f"={f.text}" if f is not None else book.value(name, *book.spot(a)) or "(empty)"
         book.put(c, value, None if f is not None else book.kind(c, date))
         book.said.append(f"{a} {was_there} is now {value}")
+    for sheet, col, name, r in book.fresh:
+        lines, none = {}, []
+        for (n, k), c in book.cells(sheet).items():
+            if len(c):
+                lines.setdefault(n, {})[k] = c
+        while r in lines:
+            # A row of totals needs no day and no name.
+            if col not in lines[r] and not any(re.match(r"\s*(?:SUM|SUBTOTAL)\(", c.findtext(S + "f") or "") for c in lines[r].values()):
+                none.append(r)
+            r += 1
+        if none:
+            book.said.append(f'"{name}" is still empty in {letter(col)}{none[0]}' + (f" to {letter(col)}{none[-1]}" if len(none) > 1 else "") + ": fill in what is known, one value for each row")
     if kept and not book.said:
         raise No(f"{', '.join(kept[:4])} {'are formulas' if len(kept) > 1 else 'is a formula'}, so the number comes from the cells it uses. Nothing was changed. Change those cells, or give a new formula that begins with =.")
     book.finish()

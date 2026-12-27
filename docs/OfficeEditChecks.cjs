@@ -210,10 +210,84 @@ q=p.slides.add_slide(p.slide_layouts[1]); q.shapes.title.text="Risks"; q.placeho
   is(await third('"bullets": ["Ready in 6 months", "An app for all"]', '"bullets": ["Ready in 6 months", "An app for all", "Payback in 4.2 years"]'), ['Our Solution', 'Solar and storage', 'Ready in 6 months', 'An app for all', 'Payback in 4.2 years'], 'a part of it with one line more')
   is(await third(spec('Our Solution', 'A line that is not there', 'Ready in 6 months', 'An app for all'), spec('Unit economics', 'A line that is not there', 'Payback in 4.2 years', 'An app for all')), ['Unit economics', 'Solar and storage', 'Payback in 4.2 years', 'An app for all'], 'a line that the slide does not have is left out')
   await no('grid.pptx', { old: JSON.stringify({ title: 'Unit economics', bullets: ['Payback in 4.2 years'] }), new: spec('Unit economics', '', 'Payback in 4.2 years') }, /hold the same lines[^]*Slide 2 holds these lines:\nUnit economics\nSolar and storage/)
+  // Issue 171: a slide with all new words and one line more than before. Every line has to stand in the box of the one that it replaces: once all six
+  // stood in the title. The table of another slide came as a list in a list, and its cells showed the code.
+  const table = [{ headers: ['Stream', 'Year 1'], rows: [['Setup', '$1.2M'], ['Service', '$0.3M']] }], boxes = (n) => JSON.parse(py(`from pptx import Presentation
+import json; s=Presentation("solar.pptx").slides[${n}]; print(json.dumps([[p.text for p in x.text_frame.paragraphs if p.text] for x in s.shapes if x.has_text_frame and x.text_frame.text]+[[c.text for c in r.cells] for x in s.shapes if x.has_table for r in x.table.rows]))`))
+  const solar = async (o, n) => { const r = await pro.docAnalytics({ action: 'build_slides', outputPath: 'solar.pptx', overwrite: true, slides: [{ title: 'Solar', bullets: ['One', 'Two'] }, { title: 'Our Solution', subtitle: 'Resilient grids', bullets: ['Batteries for 12 hours', 'Smart balancing', 'An app for residents'] }, { title: 'Business', subtitle: 'Streams', bullets: ['Fees'], table }] }, dir); ok(r.created, JSON.stringify(r)); if (o) await edit('solar.pptx', o, n); return boxes(1) }
+  const were = ['Our Solution', 'Resilient grids', ['Batteries for 12 hours', 'Smart balancing', 'An app for residents']], fresh = ['Unit Economics', 'Payback in 4.2 years', 'Costs: $0.12 for each kWh', 'Return: 138% in 20 years', 'Break even at 2,100 kWh', 'No debt'], full = [['Unit Economics'], ['Payback in 4.2 years'], fresh.slice(2)]
+  is(await solar(spec(were[0], were[1], ...were[2]), spec(...fresh)), full, 'a slide in the form of build_slides'); is(boxes(2).slice(-3), [['Stream', 'Year 1'], ['Setup', '$1.2M'], ['Service', '$0.3M']], 'a table in a list')
+  is(await solar(were.flat().join('\n'), fresh.join('\n')), full, 'the lines of a slide'); is(await solar('[slide 2]\n' + were.flat().join('\n'), '[slide 2]\n' + fresh.join('\n')), full, 'with the name of the slide')
+  is(await solar('Batteries for 12 hours', 'Costs are low\nThe sun is free'), [['Our Solution'], ['Resilient grids'], ['Costs are low', 'The sun is free', 'Smart balancing', 'An app for residents']], 'one line by two others')
+  is(await solar(were.flat().join('\n'), fresh.slice(0, 3).join('\n')), [['Unit Economics'], ['Payback in 4.2 years'], ['Costs: $0.12 for each kWh']], 'fewer lines')
+  is(await solar('Resilient grids\nBatteries for 12 hours', 'Batteries for 12 hours'), [['Our Solution'], ['Batteries for 12 hours', 'Smart balancing', 'An app for residents']], 'a line less')
+  // A deck that a script left like that is named, and an ordinary one is not.
+  const faults = (f, code) => { py(`from pptx import Presentation\nfrom pptx.util import Inches\np=Presentation(); s=p.slides.add_slide(p.slide_layouts[1]); t=s.shapes.title.text_frame; b=s.placeholders[1].text_frame; g=lambda *r: [setattr(c, "text", str(v)) for q in [s.shapes.add_table(len(r), len(r[0]), Inches(1), Inches(4), Inches(6), Inches(1)).table] for a, row in zip(q.rows, r) for c, v in zip(a.cells, row)]\n${code}\np.save("${f}")`); return require('../app/defects.cjs').defects(at(f), { asked: 'a deck' }).join('; ') }
+  ok(/whole list inside of a title.*slide 1 \("Unit" and 3 more lines\)/.test(faults('t1.pptx', 't.text="Unit\\nPayback\\nCost\\nReturn"')), 'a list in the title'); is(faults('t2.pptx', 't.text="A long title\\nand its second line"; b.text="One\\nTwo\\nThree\\nFour"; g(["A","B"],["[draft]","1, 2"])'), '', 'two lines in a title')
+  ok(/shows the code of a list in 2 cells/.test(faults('t3.pptx', 't.text="T"; g([["Stream","Year 1"], [["Setup","$1"],["Fee",2]]],["x","y"])')), 'code in a table')
+  ok(/says "4\.2 years \(54 months\)", but 4\.2 times 12 is 50\.4/.test(faults('t4.pptx', 't.text="T"; b.text="Payback: 4.2 years (54 months) at current rates"')), 'one time said in two ways')
+  for (const said of ['4.2 years (50 months)', '4.2 years (about 51 months)', '1.5 hours (90 minutes)', '2 years (24 months)', '3 years (30 months of it paid)', '2 years (6 months free)', '1 to 2 years (18 months)', '2.5 hours, 30 minutes']) is(faults('t5.pptx', `t.text="T"; b.text="Payback in ${said}."`), '', said)
   // The same words in every box, as a script leaves them that goes through all shapes.
   const own = require('../app/as-asked.cjs'), wrong = require('../app/defects.cjs'), code = (all) => `from pptx import Presentation\np=Presentation("sun.pptx")\nfor sh in p.slides[1].shapes:\n    if ${all ? 'hasattr(sh, "text_frame")' : 'sh.has_text_frame and "4.2" in sh.text_frame.text'}:\n        sh.text_frame.text = "Payback in 4.2 years for every single home"\np.save("sun.pptx")`
   const since = Date.now(), look = (all) => { py(code(all)); own.note(at('sun.pptx'), code(all), 'put the payback of 4.2 years on slide 2', since); return wrong.defects(at('sun.pptx'), { asked: 'put the payback of 4.2 years on slide 2' }).join('; ') }
   is(look(false), '', 'one box is changed'); ok(/shows the same words in \d boxes of slide 2/.test(look(true)), 'every box is changed')
+}
+// 165: "Category | Type | Amount" came back as "Category | Type | Date | Amount". Written cell by cell the amounts stood under "Date", and later
+// every sum was 0. A new heading between the old ones is a new column.
+async function columns() {
+  py(`import openpyxl, datetime
+from openpyxl.chart import BarChart, Reference
+from openpyxl.styles import Font, PatternFill
+from openpyxl.worksheet.table import Table
+from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.workbook.defined_name import DefinedName
+def budget(name, title=False, table=False):
+    w=openpyxl.Workbook(); s=w.active; s.title="Q3 Budget"
+    if title: s.append(["Third quarter"]); s.merge_cells("A1:C1")
+    for r in (["Category","Type","Amount"],["Salary","Income",5400],["Contract","Income",950],["Rent","Expense",1850],["Groceries","Expense",705]): s.append(r)
+    n=1+title
+    for c in s[n]: c.font=Font(bold=True); c.fill=PatternFill("solid",fgColor="1F3A5F")
+    for r in range(n+1,n+5): s.cell(r,3).number_format="$#,##0.00"
+    s.column_dimensions["A"].width=20; s.column_dimensions["C"].width=17
+    c=BarChart(); c.add_data(Reference(s,min_col=3,min_row=n,max_row=n+4),titles_from_data=True); c.set_categories(Reference(s,min_col=1,min_row=n+1,max_row=n+4)); s.add_chart(c,"F2")
+    v=DataValidation(type="decimal",operator="greaterThan",formula1="0"); v.add(f"C{n+1}:C{n+4}"); s.add_data_validation(v)
+    w.defined_names["Spent"]=DefinedName("Spent",attr_text=f"'Q3 Budget'!$C\${n+1}:$C\${n+4}")
+    if table: s.add_table(Table(displayName="Plan",ref=f"A{n}:C{n+4}"))
+    o=w.create_sheet("Summary")
+    for r in (["Metric","Total"],["Income","=SUMIF('Q3 Budget'!B:B,\\"Income\\",'Q3 Budget'!C:C)"],["Expenses",f"=SUMIF('Q3 Budget'!$B\${n+1}:$B\${n+4},\\"Expense\\",'Q3 Budget'!$C\${n+1}:$C\${n+4})"],["Net","=B2-B3"],["Note",'="see C:C and C2"&LEFT(C1,0)']): o.append(r)
+    w.save(name)
+budget("q3.xlsx"); budget("title.xlsx", True); budget("table.xlsx", False, True); budget("all.xlsx"); budget("last.xlsx"); budget("words.xlsx")
+w=openpyxl.Workbook(); s=w.active; s.title="Costs"
+for r in (["Item","Price"],["Desk","2026-01-02",300],["Chair","2026-01-05",120],["Lamp","2026-01-06",40]): s.append(r)
+w.save("short.xlsx")
+def two(name, second):
+    w=openpyxl.Workbook(); s=w.active; s.title="Both"
+    for r in (["Income","Amount"],["Salary",5400],["Total","=SUM(B2:B2)"],[None],second,["Rent",1850],["Food",700],["Total","=SUM(B6:B7)"],[None],["Note","paid in cash"]): s.append(r)
+    w.save(name)
+two("other.xlsx",["Costs","Budget"]); two("same.xlsx",["Income","Amount"])`)
+  const old = 'row 1: Category | Type | Amount', now = 'row 1: Category | Type | Date | Amount', q3 = (f) => cells(f, 'Q3 Budget'), sums = (f) => cells(f, 'Summary').slice(1).map((r) => r[1])
+  const r = await edit('q3.xlsx', old, now)
+  is(q3('q3.xlsx').slice(0, 3), [['Category', 'Type', 'Date', 'Amount'], ['Salary', 'Income', null, 5400], ['Contract', 'Income', null, 950]], r.note)
+  is(sums('q3.xlsx'), ["=SUMIF('Q3 Budget'!B:B,\"Income\",'Q3 Budget'!D:D)", "=SUMIF('Q3 Budget'!$B$2:$B$5,\"Expense\",'Q3 Budget'!$D$2:$D$5)", '=B2-B3', '="see C:C and C2"&LEFT(C1,0)'], 'the sums go along, and other sheets and texts stay')
+  ok(/new column "Date" \(column C\)\. "Amount" with all its values is column D/.test(r.note) && /"Date" is still empty in C2 to C5/.test(r.note) && /Income \| 6350/.test(r.after) && /Net \| 3795/.test(r.after), r.note + r.after)
+  is(JSON.parse(py(`import openpyxl,json,zipfile,re
+w=openpyxl.load_workbook("q3.xlsx"); s=w["Q3 Budget"]; z=zipfile.ZipFile("q3.xlsx"); x=z.read("xl/charts/chart1.xml").decode()
+print(json.dumps([sorted(set(re.findall(r"<(?:c:)?f>([^<]+)<",x))), str(s.data_validations.dataValidation[0].sqref), w.defined_names["Spent"].attr_text, s["C1"].fill.fgColor.rgb, s["D2"].number_format, s.column_dimensions["D"].width, z.testzip()]))`)), [["'Q3 Budget'!$A$2:$A$5", "'Q3 Budget'!$D$2:$D$5", "'Q3 Budget'!D1"], 'D2:D5', "'Q3 Budget'!$D$2:$D$5", '001F3A5F', '$#,##0.00', 17, null], 'chart, checks, names and looks go along')
+  // The next steps of that job: a row with a day, and the days of the others.
+  const add = await edit('q3.xlsx', 'row 5: Groceries | Expense | 705', 'row 5: Groceries | Expense | 2026-07-08 | 705\nrow 6: Car insurance | Expense | 2026-07-25 | 165')
+  is(q3('q3.xlsx').slice(4), [['Groceries', 'Expense', '2026-07-08 00:00:00', 705], ['Car insurance', 'Expense', '2026-07-25 00:00:00', 165]], add.note); ok(/Expenses \| 2720/.test(add.after) && /Net \| 3630/.test(add.after), add.after)
+  // All in one edit, under a title, and in a table of Excel.
+  const all = await edit('all.xlsx', old + '\nrow 2: Salary | Income | 5400', now + '\nrow 2: Salary | Income | 2026-07-01 | 5400'); is(q3('all.xlsx')[1], ['Salary', 'Income', '2026-07-01 00:00:00', 5400], all.note); ok(/still empty in C3 to C5/.test(all.note), all.note)
+  await edit('title.xlsx', 'row 2: Category | Type | Amount', 'row 2: Category | Date | Type | Note | Amount'); is(q3('title.xlsx').slice(0, 3), [['Third quarter', null, null, null, null], ['Category', 'Date', 'Type', 'Note', 'Amount'], ['Salary', null, 'Income', null, 5400]]); is(sums('title.xlsx')[0], "=SUMIF('Q3 Budget'!C:C,\"Income\",'Q3 Budget'!E:E)")
+  is(py('import openpyxl; w=openpyxl.load_workbook("title.xlsx"); print(w["Q3 Budget"].merged_cells.ranges)').includes('A1:E1'), true, 'the title still spans the table')
+  await edit('table.xlsx', old, now); is(JSON.parse(py('import openpyxl,json; t=openpyxl.load_workbook("table.xlsx")["Q3 Budget"].tables["Plan"]; print(json.dumps([t.ref,[c.name for c in t.tableColumns],t.autoFilter.ref if t.autoFilter else t.ref]))')), ['A1:D5', ['Category', 'Type', 'Date', 'Amount'], 'A1:D5'])
+  // No new column: a new name, one more at the end, and a heading that was missing above values that are there.
+  await edit('last.xlsx', old, 'row 1: Category | Type | Amount | Date'); is(q3('last.xlsx').slice(0, 2), [['Category', 'Type', 'Amount', 'Date'], ['Salary', 'Income', 5400, null]])
+  await edit('words.xlsx', old, 'row 1: Category | Kind | Amount'); is(q3('words.xlsx')[0], ['Category', 'Kind', 'Amount'])
+  await edit('short.xlsx', 'row 1: Item | Price', 'row 1: Item | Bought | Price').catch((e) => e); is(cells('short.xlsx', 'Costs').slice(1, 3), [['Desk', '2026-01-02', 300], ['Chair', '2026-01-05', 120]], 'values under a missing heading stay where they are')
+  // Another table below.
+  await no('other.xlsx', { old: 'row 1: Income | Amount', new: 'row 1: Income | Date | Amount' }, /other table from row 5 on \(Costs \| Budget\).*Income \| Amount \| Date/)
+  await edit('same.xlsx', 'row 1: Income | Amount\nrow 2: Salary | 5400', 'row 1: Income | Date | Amount\nrow 2: Salary | 2026-07-01 | 5400'); is(cells('same.xlsx', 'Both').filter((x) => x[0]), [['Income', 'Date', 'Amount'], ['Salary', '2026-07-01 00:00:00', 5400], ['Total', null, '=SUM(C2:C2)'], ['Income', 'Date', 'Amount'], ['Rent', null, 1850], ['Food', null, 700], ['Total', null, '=SUM(C6:C7)'], ['Note', null, 'paid in cash']])
 }
 // Who may do it, and what is left to other tools.
 function rules() {
@@ -226,7 +300,7 @@ function rules() {
   } finally { if (key === undefined) delete process.env.FINALCOMMAND_KEY; else process.env.FINALCOMMAND_KEY = key }
 }
 ;(async () => {
-  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), behind(), asShown(), photo(), words(), slides()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
+  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), behind(), asShown(), photo(), words(), slides(), columns()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
   console.log(`Office edits: ${checks} checks ${process.exitCode ? 'done, with faults' : 'passed'}.`)
   process.exit(process.exitCode || 0)
 })().catch((e) => { console.error(e); process.exit(1) })

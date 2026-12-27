@@ -23,8 +23,12 @@ function lines(text) {
   const all = []
   for (const raw of String(text).replace(/```[\s\S]*?(?:```|$)/g, ' ').split(/\r?\n/)) {
     if (/\|/.test(raw)) {
-      const cells = raw.replace(/^row \d+:/, '').split('|').map(clean).filter((v, i, a) => v || (i && i < a.length - 1)), l = label(cells[0] || ''), numbers = cells.slice(1).filter(Boolean)
-      if (numbers.length === 1 && only(numbers[0]) && good(l)) all.push([l, number(numbers[0]), clean(cells[0])])
+      // "$2,720.00 (=SUMIF)": the formula behind the amount says how it is worked out.
+      const cells = raw.replace(/^row \d+:/, '').split('|').map((v) => clean(v).replace(/(?<=\d)\s*\(\s*=(?:[^()]|\([^()]*\))*\)$/, '')).filter((v, i, a) => v || (i && i < a.length - 1)), l = label(cells[0] || ''), numbers = cells.slice(1).filter(Boolean)
+      if (numbers.length === 1 && only(numbers[0]) && good(l)) { all.push([l, number(numbers[0]), clean(cells[0])]); continue }
+      // "| Summary | B3 | Total Expenses | $2,720.00 |": the one amount of the row belongs to the name right in front of it.
+      const money = cells.map((v, i) => (i && only(v) && /[$€£]|\b(?:USD|EUR|GBP)\b|\.\d\d$/.test(v) ? i : 0)).filter(Boolean), [k] = money
+      if (money.length === 1 && k === cells.length - 1 && k > 1 && kind(label(cells[k - 1])) >= 0 && good(label(cells[k - 1]))) all.push([label(cells[k - 1]), number(cells[k]), clean(cells[k - 1])])
       continue
     }
     const alone = raw.split(/(?<=[.!?])\s+(?=\p{Lu}|\*)/u).filter((s) => { const l = PAST.test(clean(s)) ? [] : listed(s); all.push(...l); return !l.length }).join(' ')

@@ -628,6 +628,24 @@ function worth(cell, book) {
   const word = cond && /"([^"]*)"/.exec(list)?.[1].toLowerCase(), names = places[0], all = [...rows].filter(([i, row]) => i >= o.r1 && i <= o.r2 && (!cond || row.get(names.c1)?.v.trim().toLowerCase() === word)).map(([, row]) => row.get(o.c1)).filter(Boolean)
   return all.length && all.every((v) => !v.f && NUMBER.test(v.v)) ? all.reduce((n, v) => n + +v.v, 0) : null
 }
+// "Total Expenses | 2720" typed over its SUMIF, beside totals that still are formulas: the number is right today, and it stays when an amount changes.
+// Only a line that is found in exactly one place of the workbook counts. Gives [{ here, v, name, right, is }], with "is" where the number is wrong.
+function typedOver(rows, book) {
+  const at = open(rows), out = [], money = (n) => Math.round(n * 100)
+  if (rows.size > 5000) return out
+  for (const [r, row] of rows) for (const [c, o] of r > at.top ? row : []) {
+    if (o.f || !NUMBER.test(o.v) || !+o.v || ![...rows].some(([i, line]) => i !== r && line.get(c)?.f)) continue
+    const name = at.name(r), x = elsewhere(at, r, c, 'SUM(ABOVE)', book), sum = /^([A-Z]+)(\d+)([-+])\1(\d+)$/.exec(x)
+    let is = null
+    if (sum) { const [a, b] = [sum[2], sum[4]].map((i) => worth(rows.get(+i)?.get(c), book)); is = a === null || b === null ? null : sum[3] === '-' ? a - b : a + b }
+    else if (x) is = worth({ f: true, x }, book)
+    if (is === null) continue
+    // "Total Expenses | 2000" beside rows that add up to 2555 is wrong already. A plan or a limit is typed on purpose.
+    const off = money(is) !== money(+o.v)
+    if (!off || (/(?<!\p{L})(?:totals?|gesamt\p{L}*|summe)(?!\p{L})/iu.test(name) && ![name, at.title(c)].some((v) => PLANNED.test(v)))) out.push({ here: letter(c) + r, v: o.v, name, right: x, ...(off && { is: +is.toFixed(2) }) })
+  }
+  return out
+}
 // What to write there instead, with the sheets that this workbook has.
 function advice(book, own) {
   for (const [key, rows] of book || []) {
@@ -791,6 +809,27 @@ function reworded(x, own, c, book) {
     return `${call}(${tab}${to}${r1}:${to}${r2})`
   })
 }
+// A column with the days was put in, and "=SUMIF(B:B,"Income",C:C)" still names the letter that held the amounts before. Days as text add up to 0,
+// and real days are numbers such as 46204, so the sum is far too big.
+const DAY_SAID = /^(?:\d{4}([-/.])\d{1,2}\1\d{1,2}(?:[T ]\d{1,2}:\d\d(?::\d\d)?)?|\d{1,2}([-/.])\d{1,2}\2(?:19|20)?\d\d)$/, DAY_HEAD = /(?<!\p{L})(?:dates?|datum|fecha|fechas|data di|tag|day|due|paid on|bought on)(?!\p{L})/iu
+function ofDays(at, r, c, x, book) {
+  let now = x, found = ''
+  for (const m of [...x.matchAll(/(?<![\w.])(SUM|SUMIFS?)\(/gi)].reverse()) {
+    const from = m.index + m[0].length, { list } = inside(x, from), nth = /^sumif$/i.test(m[1]) && list.length > 2 ? 2 : 0, o = reads(list[nth]).find((p) => p.said === list[nth].trim())
+    const rows = !o || o.c1 !== o.c2 || (nth === 0 && /^sum$/i.test(m[1]) && list.length > 1) ? null : o.sheet === undefined ? at.rows : book?.get(o.sheet.toLowerCase())
+    if (!rows || rows.size > 5000) continue
+    const { top, label, title } = look(rows), k = o.c1, head = title(k), cells = [...rows].filter(([i, row]) => i > top && i >= o.r1 && i <= o.r2 && row.has(k) && !(rows === at.rows && i === r) && !label(i)).map(([, row]) => row.get(k))
+    if (!top || !cells.length || !cells.every((v) => !v.f && (DAY_SAID.test(v.v) || (DAY_HEAD.test(head) && !AMOUNT.test(head) && /^\d{5}(?:\.\d+)?$/.test(v.v) && v.v > 20000 && v.v < 80000)))) continue
+    let { amounts } = amountsOf(rows)
+    amounts = amounts.filter((n) => n !== k && !(rows === at.rows && n === c) && !CODED.test(title(n)))
+    // Of "Planned" and "Actual" the one of that name is meant.
+    if (amounts.length > 1) { const own = same(open(at.rows).title(c)); amounts = amounts.filter((n) => own && same(title(n)) === own) }
+    found = head || letter(k)
+    const start = from + list.slice(0, nth).join(',').length + (nth ? 1 : 0), i = list[nth].lastIndexOf('!') + 1
+    now = now && amounts.length === 1 ? now.slice(0, start) + list[nth].slice(0, i) + list[nth].slice(i).replace(/[A-Z]{1,3}/gi, letter(amounts[0])) + now.slice(start + list[nth].length) : ''
+  }
+  return found ? { what: `adds up the column "${found}", which holds days and no amounts`, sure: true, right: now } : null
+}
 const open = (rows) => Object.assign(look(rows), { rows })
 // Every wrong sum of a sheet, with the right formula where it is known. "never" is what no program can work out.
 // name is the sheet itself, and book holds the rows of all sheets by their small name.
@@ -811,6 +850,8 @@ function check(rows, name = '', book = null, strict = false) {
     if (meant) { out.push({ ...meant, here: letter(c) + r, x }); continue }
     const amount = reworded(x, rows, c, book)
     if (amount !== x) { out.push({ what: 'adds up a column of words, so it is 0, and the amounts stand in the column beside it', sure: true, here: letter(c) + r, x, right: amount }); continue }
+    const days = ofDays(at, r, c, x, book)
+    if (days) { out.push({ ...days, here: letter(c) + r, x }); continue }
     const refused = refuses(x) || nowhere(x, book), next = repeated(at, r, c, x), word = wordless(at, r, c, x, book) || misnamed(at, r, c, x, book) || require('./sheet-form.cjs').parted(at, r, c, x, book)
     if (refused) { out.push({ what: refused, sure: true, never: true, here: letter(c) + r, x, right: '' }); continue }
     if (word?.right) { out.push({ ...word, here: letter(c) + r, x }); continue }
@@ -1254,4 +1295,4 @@ function broken(given, want, ask, again) {
   const hard = out.filter(([never]) => never).length
   return out.length ? `These formulas cannot work: ${out.sort((a, b) => !!b[0] - !!a[0]).slice(0, 6).map((x) => x[1]).join('; ')}.${sheets.length > 1 ? ` A cell of another sheet needs the name of that sheet, such as '${name(0)}'!B2.` : ''}${out.some(([, x]) => / names the sheet "/.test(x)) ? ' The whole file is written anew, so all its sheets belong into one call.' : ''}${out.some(([, x]) => /names no column/.test(x)) ? ' SUMIF takes the column with the words, the word, and the column with the numbers.' : ''} Correct the formulas and send the whole call again. ${hard ? 'Only a number that the request or a source gives is typed, what follows from others stays a formula. A cell that the person fills in later gets "" and no formula.' : 'If a cell shall stay empty for now, send the same call once more.'}` : ''
 }
-module.exports = { open, look, numbered, reads, column, nameless, faults, RANGE, get words() { return { sided, side, NET, INCOME, COSTS, TAKEN, AMOUNTS, UNIT } }, check, settle, broken, sourced, lacking, products, letter, mistyped, typed, totalled, amountsOf }
+module.exports = { open, look, numbered, reads, column, nameless, typedOver, faults, RANGE, get words() { return { sided, side, NET, INCOME, COSTS, TAKEN, AMOUNTS, UNIT } }, check, settle, broken, sourced, lacking, products, letter, mistyped, typed, totalled, amountsOf }

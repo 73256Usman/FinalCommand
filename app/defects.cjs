@@ -148,12 +148,13 @@ function miscounted(file, folder) {
 }
 // Formulas that add up the wrong cells, each with the right one where that is certain. And cells that show an error.
 function missummed(file, asked) {
-  const found = new Map(), put = [], say = (key, one) => found.set(key, [...(found.get(key) || []), one]), sheets = grids(file)
+  const found = new Map(), put = [], typed = [], say = (key, one) => found.set(key, [...(found.get(key) || []), one]), sheets = grids(file)
   // grids shows the first 40 sheets, so of a longer book nobody knows here which ones are missing.
   const book = sheets.length < 40 ? new Map(sheets.map((s) => [s.name.toLowerCase(), Object.assign(s.rows, { sheet: s.name })])) : null, strict = require('./sheet-sums.cjs').sourced(asked)
   for (const { name, rows } of sheets) {
     const where = sheets.length > 1 ? ` on the sheet "${name}"` : ''
     for (const [r, row] of rows) for (const [c, { v, f }] of row) if (f && /^#(?:REF|DIV\/0|VALUE|NAME|N\/A|NUM|NULL)/.test(v)) say('shows an error', `${letter(c)}${r}${where} (${v})`)
+    if (book && !/\b(?:values only|as (?:plain |fixed )?values|(?:no|without|remove|replace)(?: \w+){0,2} formulas?|formulas? (?:to|into|with) (?:plain |fixed )?values)\b/i.test(asked)) typed.push(...require('./sheet-sums.cjs').typedOver(rows, book).map((o) => ({ ...o, where })))
     for (const bad of require('./sheet-sums.cjs').check(rows, name, book, strict)) {
       if (bad.right && bad.right !== bad.x) put.push(`${bad.here}${where} =${bad.right}`)
       if (bad.only) put.push(`${bad.here}${where} =${bad.only} ${bad.when || 'if only this name is meant'}`)
@@ -163,6 +164,7 @@ function missummed(file, asked) {
     }
   }
   const out = [...found].map(([what, all]) => `has ${all.length > 1 ? all.length + ' cells' : 'a cell'} where the formula ${what}: ${few(all, 3)}`)
+  if (typed.length) out.push(`has ${typed.length > 1 ? 'fixed numbers' : 'a fixed number'} where a formula belongs, so nothing follows when an amount changes: ${few(typed.map((o) => `${o.here}${o.where} (${o.v}, "${o.name}"${o.is === undefined ? '' : `, and its rows add up to ${o.is}`})`), 3)}. Write there: ${few(typed.map((o) => `${o.here}${o.where} =${o.right}`), 16)}`)
   if (put.length) out[0] += `. The right formula${put.length > 1 ? 's are' : ' is'}: ${few(put, 16)}`
   return out
 }
@@ -284,6 +286,31 @@ function offSlide(file) {
   return `has text or tables that reach beyond the edge of the slide, where nobody sees them (${few(out, 5)}). ` +
     (wide ? `They were placed for a slide of 13.33 x 7.5 inches, but the slides of this file are ${(w / 914400).toFixed(2)} x ${(h / 914400).toFixed(2)}. Put prs.slide_width = Inches(13.333) and prs.slide_height = Inches(7.5) directly after prs = Presentation() and make the file again`
       : `A slide is ${(w / 914400).toFixed(2)} x ${(h / 914400).toFixed(2)} inches: move or shrink these parts, or spread them over more slides, and make the file again`)
+}
+// "4.2 years (54 months)": the same time said twice, and 4.2 years are about 50 months. Days are left out, since a week may mean 5 working days.
+const SPANS = [['years?|yrs?', 'months?', 12], ['hours?|hrs?', 'minutes?|mins?', 60], ['minutes?|mins?', 'seconds?|secs?', 60]]
+function uneven(text) {
+  for (const [big, small, times] of SPANS) for (const m of String(text).matchAll(new RegExp(`(?<![\\d.,–-]|(?:to|and|or|bis|–|-) )(\\d+(?:\\.\\d+)?)[ -](?:${big})\\s*(?:\\(|= ?)(?:(?:about|around|or|i\\.e\\.|approx\\.?|~|≈|=) ?)?(\\d+(?:\\.\\d+)?)[ -](?:${small})(?=\\)|[.,;]|\\s*$)`, 'gim'))) {
+    const [, a, b] = m, one = (s) => (s.includes('.') ? 10 ** -s.split('.')[1].length : 1), slack = (a.includes('.') ? (one(a) * times) / 2 : 0) + one(b)
+    if (Math.abs(a * times - b) > slack + 1e-9) return `says "${m[0].trim()}${m[0].includes('(') ? ')' : ''}", but ${a} times ${times} is ${+(a * times).toFixed(1)}. Take the value that the request or the source gives, and work out the other one from it`
+  }
+  return ''
+}
+// All lines of a slide went into its title: they run over the line below it and out of the slide.
+function crammed(file) {
+  const z = unzip(file), number = (n) => Number(/(\d+)\.xml$/.exec(n)[1]), out = []
+  for (const n of (z?.names || []).filter((x) => /^ppt\/slides\/slide\d+\.xml$/.test(x)).sort((a, b) => number(a) - number(b))) for (const [s] of z.read(n).matchAll(/<p:sp>[\s\S]*?<\/p:sp>/g)) {
+    const lines = /<p:ph\b[^>]*\btype="(?:title|ctrTitle)"/.test(s) ? s.split('</a:p>').map((p) => [...p.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((m) => m[1]).join('').trim()).filter(Boolean) : []
+    if (lines.length > 3 || (lines.length > 2 && lines.join('').length > 90)) out.push(`slide ${number(n)} ("${plain(lines[0]).slice(0, 50)}" and ${lines.length - 1} more lines)`)
+  }
+  return out.length ? `has a whole list inside of a title, where it runs over the other parts: ${few(out, 4)}. Keep one line in the title and put the others into the text box below it, each as a paragraph of its own` : ''
+}
+// "['Revenue Stream', 'Year 1']" in one cell: a list of the script went in as one piece, and the table shows code.
+function coded(file) {
+  const z = unzip(file), CODE = /^\s*(?:\[\s*(?:\[\s*)?(?:'[^']*'|"[^"]*"|-?\d[\d.]*|None)\s*,[\s\S]*\]|\{\s*(?:'[^']*'|"[^"]*")\s*:[\s\S]*\})\s*$/, cells = []
+  for (const n of (z?.names || []).filter((x) => /^(?:ppt\/slides\/slide\d+|word\/document)\.xml$/.test(x))) for (const [c] of z.read(n).matchAll(/<([aw]):tc\b[^>]*>[\s\S]*?<\/\1:tc>/g)) cells.push(plain([...c.matchAll(/<[aw]:t\b[^>]*>([^<]*)<\/[aw]:t>/g)].map((m) => m[1]).join('')))
+  const bad = cells.filter((c) => CODE.test(c))
+  return bad.length ? `shows the code of a list in ${bad.length > 1 ? bad.length + ' cells' : 'a cell'} of a table, such as "${bad[0].slice(0, 60)}". Give every value a cell of its own` : ''
 }
 // "One page for each speaker", and the file has a single page.
 function onePage(file, ext, about) {
@@ -518,7 +545,8 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (fresh && folder) { const from = require('./source-text.cjs'), s = from.foreign(file, part || asked, folder) || from.dropped(file, part || asked, folder); if (s) return [s] }
     if (fresh && ext === 'docx' && !BLANK.test(asked) && !FORM.test(asked)) { const s = unfilled(file); if (s) out.push(s) }
     if (fresh && /^(?:pptx|docx)$/.test(ext) && !out.length) { const s = require('./given.cjs').unsaid(lettering(file), asked, path.basename(file)); if (s) out.push(s) }
-    if (ext === 'pptx') { const s = offSlide(file); if (s) out.push(s) }
+    if (ext === 'pptx') { const s = [offSlide(file), crammed(file)].filter(Boolean); out.push(...s) }
+    if (/^(?:pptx|docx)$/.test(ext)) { const s = [coded(file), uneven(lettering(file))].filter(Boolean); out.push(...s) }
     if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf']; out.push(...crossed(file, info)) }
     const single = onePage(file, ext, part)
     if (single) out.push(single)

@@ -823,11 +823,51 @@ function links() {
   check([...['https://a.example/b.xlsx', 'file://server/share/a.xlsx', 'file:////server/share/a.xlsx', 'javascript:alert(1)']].every((x) => link(x) === undefined), '153: a web page and another computer are no file of this PC')
 }
 
+// 165: a column with days came in where the amounts had been, a script typed numbers over the totals, and the answer still gave the right ones.
+function days() {
+  py(`import openpyxl, datetime
+ref = "'Q3 Budget'!"
+def make(name, metric, days=lambda i: datetime.date(2026, 7, i), head="Date", asked=None):
+    w = openpyxl.Workbook(); s = w.active; s.title = "Q3 Budget"
+    for i, r in enumerate((["Category", "Type", head, "Amount"], ["Salary", "Income", 0, 5400], ["Contract", "Income", 0, 950], ["Rent", "Expense", 0, 1850], ["Groceries", "Expense", 0, 705])):
+        if i: r[2] = days(i)
+        s.append(r)
+    o = w.create_sheet("Summary"); o.append(["Metric", "Total"])
+    for r in metric: o.append(r)
+    w.save(name)
+three = lambda a, b, c="=B2-B3": (["Total Income", a], ["Total Expenses", b], ["Net Savings", c])
+inc, exp = [f'=SUMIF({ref}B:B,"{k}",{ref}%s:%s)' for k in ("Income", "Expense")]
+make("real.xlsx", three(inc % ("C", "C"), exp % ("C", "C")))
+make("text.xlsx", three(inc % ("C", "C"), exp % ("C", "C")), lambda i: f"2026-07-0{i}")
+make("slash.xlsx", three(f"=SUM({ref}C2:C3)", f"=SUM({ref}$C$4:$C$5)"), lambda i: f"7/{i}/2026")
+make("ifs.xlsx", three(f'=SUMIFS({ref}C:C,{ref}B:B,"Income")', f'=SUMIFS({ref}C:C,{ref}B:B,"Expense")'))
+make("fine.xlsx", three(inc % ("D", "D"), exp % ("D", "D")))
+make("last.xlsx", three(inc % ("D", "D"), exp % ("D", "D")) + (["Last day", f"=MAX({ref}C:C)"], ["Entries", f"=COUNT({ref}C:C)"]))
+make("hours.xlsx", three(inc % ("C", "C"), exp % ("C", "C")), lambda i: i * 10, "Hours")
+make("large.xlsx", three(inc % ("C", "C"), exp % ("C", "C")), lambda i: 40000 + i, "Planned")
+make("typed.xlsx", three(inc % ("D", "D"), 2555, 3795))
+make("net.xlsx", three(inc % ("D", "D"), exp % ("D", "D"), 3795))
+make("off.xlsx", three(inc % ("D", "D"), 2000))
+make("goal.xlsx", three(inc % ("D", "D"), exp % ("D", "D")) + (["Budget", 2555], ["Planned total expenses", 2000], ["Savings goal", 4000]))`)
+  const D = app('defects.cjs'), of = (f, asked = 'add the car insurance and confirm the totals') => D.defects(path.join(dir, f), { asked }).join(' // ')
+  const right = { real: /=SUMIF\('Q3 Budget'!B:B,"Income",'Q3 Budget'!D:D\)/, text: /=SUMIF\('Q3 Budget'!B:B,"Expense",'Q3 Budget'!D:D\)/, slash: /=SUM\('Q3 Budget'!D2:D3\).*=SUM\('Q3 Budget'!\$D\$4:\$D\$5\)/, ifs: /=SUMIFS\('Q3 Budget'!D:D,'Q3 Budget'!B:B,"Income"\)/ }
+  for (const [f, now] of Object.entries(right)) { const s = of(f + '.xlsx'); check(/adds up the column "Date", which holds days and no amounts/.test(s) && now.test(s), '165: a sum over the days: ' + f, s) }
+  for (const f of ['fine', 'last', 'hours', 'large', 'goal']) { const s = of(f + '.xlsx'); check(!/holds days|fixed number/.test(s), '165: stays as it is: ' + f, s) }
+  const typed = of('typed.xlsx'), net = of('net.xlsx'), off = of('off.xlsx')
+  check(/has fixed numbers where a formula belongs.*B3 on the sheet "Summary" \(2555, "Total Expenses"\), B4.*=SUMIF\('Q3 Budget'!B2:B5,"Expense",'Q3 Budget'!D2:D5\), B4 on the sheet "Summary" =B2-B3/.test(typed), '165: numbers typed over the totals', typed)
+  check(/a fixed number where.*B4 on the sheet "Summary" \(3795, "Net Savings"\)\. Write there: B4 on the sheet "Summary" =B2-B3/.test(net), '165: a number typed over the balance', net)
+  check(/2000, "Total Expenses", and its rows add up to 2555/.test(off), '165: a typed total that is wrong', off)
+  check(!/fixed number/.test(of('typed.xlsx', 'replace the formulas with values')) && !/fixed number/.test(of('typed.xlsx', 'send it with values only')), '165: values were asked for', of('typed.xlsx', 'replace the formulas with values'))
+  // The answer gave its totals in tables that name the formula or the cell as well.
+  const T = app('file-totals.cjs'), text = 'row 1: Metric | Value\nrow 2: Total Income | 0\nrow 3: Total Expenses | 2720\nrow 4: Net Savings | 3630', apart = (said) => T.differs(said, [{ file: path.join(dir, 'q3.xlsx'), text }]).map((d) => [d.name, d.said, d.holds].join(' ')).join()
+  for (const said of ['| Total Income | **$6,350.00** (=SUMIF) |', '| Total Income | $6,350.00 (=SUM(B2:B3)) |', '| Summary | B2 | Total Income | **$6,350.00** (=SUMIF) |\n| Summary | B3 | Total Expenses | **$2,720.00** |']) check(apart(said) === 'Total Income 6350 0', '165: a total in a table of the answer', [said, apart(said)])
+  for (const said of ['| Rent | Expense | 2026-07-01 | $1,950.00 |', '| Total Income | $5,000.00 | $6,350.00 |', '| Summary | B3 | Total Expenses | $2,720.00 |', '| Q2 | Total Income | 12 |']) check(!apart(said), '165: no contradiction', [said, apart(said)])
+}
 async function run() {
   // Many scripts one after the other: a suite of its own, KeptBookChecks.cjs, runs them beside the rest.
   if (process.env.FC_PART === 'saves') return saves()
   if (process.env.FC_PART === 'papers') return papers()
-  formulas(); honest(); headings(); words(); later(); packed(); digits(); gate(); added(); links()
+  formulas(); honest(); headings(); words(); later(); packed(); digits(); gate(); added(); links(); days()
   await built()
   await reader()
   await completes()
