@@ -106,7 +106,7 @@ function grids(file) {
       for (const c of r[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const at = [...(/\br="([A-Z]+)/.exec(c[1])?.[1] || '')].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0), raw = /<v>([\s\S]*?)<\/v>/.exec(c[2] || '')?.[1]
         const v = String((/\bt="s"/.test(c[1]) ? shared[raw] : /\bt="inlineStr"/.test(c[1]) ? plain(c[2] || '') : raw && plain(raw)) ?? '').trim(), f = /<f[\s>/]/.test(c[2] || '')
-        if (at && (v || f)) row.set(at, { v, f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '', ...(/<f\b[^>]*\bt="array"/.test(c[2] || '') && { a: true }), ...(!f && /\bt="(?:s|inlineStr)"/.test(c[1]) && { t: true }) })
+        if (at && (v || f)) row.set(at, { v, f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '', ...(/<f\b[^>]*\bt="array"/.test(c[2] || '') && { a: true }), ...(!f && /\bt="(?:s|inlineStr)"/.test(c[1]) && { t: true }), s: Number(/\bs="(\d+)"/.exec(c[1])?.[1] || 0) })
       }
       if (row.size) rows.set(Number(/\br="(\d+)"/.exec(r[1])?.[1]), row)
     }

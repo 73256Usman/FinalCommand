@@ -511,6 +511,21 @@ def _keep_files():
         for new, old in moved.items():
             if os.path.lexists(new) and old != new:
                 rows.append([new, f"moved {short(old)} to {short(new)}"])
+        same = {}
+        for path in [p for p, was in first.items() if not was and p.lower().endswith((".xlsx", ".xlsm", ".docx", ".pptx")) and os.path.isfile(p)][:8]:
+            try:
+                import fc_seen
+
+                meant = fc_seen.twin(path, first)
+                if meant:
+                    save(meant)
+                    kept = state["copies"].get(os.path.normcase(meant))
+                    if kept:
+                        shutil.copyfile(path, meant)
+                        os.unlink(path)
+                        first[meant], copies[meant], same[meant] = True, [kept, "", True, os.stat(meant).st_ctime], path
+            except Exception:
+                pass
         for path, before in first.items():
             now, paper = os.path.lexists(path), path.lower().endswith((".docx", ".pptx"))
             # A file that was moved over one of the person took its place.
@@ -565,6 +580,8 @@ def _keep_files():
                     looked += bool(inside)
                 except Exception:
                     pass
+            if path in same:
+                inside = f" (the script had named it {os.path.basename(same[path])}. The request wants this file changed and no second one beside it, so the app put the result into {os.path.basename(path)}. {os.path.basename(same[path])} is gone, so go on with {os.path.basename(path)} and name only that in the answer)" + inside
             rows.append([path, f"{word} {short(path)}" + (f" ({real[path]})" if path in real else "") + inside])
         with open(os.environ["FC_CHANGES"], "w", encoding="utf-8") as f:
             json.dump(rows, f)

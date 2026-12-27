@@ -557,6 +557,31 @@ def unwanted(path):
     return bool(re.search(rf"(?i){way}(?:[^.\n]|\.(?=\w)){{0,40}}?\b{what}\b|{way} (?:it|them|everything|es|sie|alles)\b|{tidy}", os.environ.get("FC_ASK", "")))
 
 
+# The endings that a script gives a workbook or a deck when it only changed it.
+_AGAIN = r"formatt?ed|formatiert|styled|pretty|clean(?:ed)?|improved|better|updated?|new|neu|final|polished|enhanced|fixed|corrected|korrigiert|edited|modified|changed|revised|redesigned|überarbeitet|aktualisiert|with[_ -]?charts?|charts?|currency|professional|pro|v?\d{1,2}|out(?:put)?|result|tmp|temp"
+# The words of somebody who wants both, or a file under another name.
+_BOTH = r"(?i)\b(?:cop(?:y|ies)|duplicate\w*|versions?|variants?|separate\w*|another|second|both|original|side by side|export\w*|save\w* (?:it |this |that )?(?:as|under|to)|(?:as|in|into) an?(?:other)? new|new (?:file|one|workbook|spread ?sheet|document|deck|presentation)|keep (?:the|my|this|it)|kopie|fassung|variante|beide|zweite\w*|weitere\w*|neue (?:datei|mappe)|behalt\w*)\b"
+
+
+def twin(path, first):
+    """ "Make it look better" about a file of this chat, and the script saved the result beside it as Budget_formatted.xlsx. The person then has two
+    of them and opens the old one. Gives the file that was meant, or nothing."""
+    began, ask = float(os.environ.get("FC_BEGAN") or 0), os.environ.get("FC_ASK", "")
+    stem, ext = os.path.splitext(os.path.basename(path))
+    if not began or not ask or re.search(_BOTH, ask) or os.path.basename(path).lower() in ask.lower() or re.search(rf"(?i)(?<!\w){re.escape(stem)}(?!\w)", ask):
+        return ""
+    m = re.fullmatch(rf"(?i)(.+?)(?:[ _-]+(?:{_AGAIN}))+", stem)
+    while m:
+        # Its name as it stands on the disk: "budget_new" was made from "Budget".
+        there = next((f for f in os.listdir(os.path.dirname(path)) if f.lower() == (m[1] + ext).lower()), "")
+        old = os.path.join(os.path.dirname(path), there)
+        # Only what this chat made itself. A file of the person is never changed because of a guess, and one that the script changed too is a second result.
+        if there and os.path.isfile(old):
+            return "" if old in first or os.path.getctime(old) < began or _another(old, path) else old
+        m = re.fullmatch(rf"(?i)(.+?)[ _-]+(?:{_AGAIN})", m[1])
+    return ""
+
+
 def back(kept, path):
     """A script took away the file that was put back in this job, to make room for its own. Gives the name of the new one."""
     import shutil
