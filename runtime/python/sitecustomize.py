@@ -132,7 +132,7 @@ def _show_values():
             import fc_joins
 
             said = fc_marks.report() + seen.missed() + seen.swallowed() + seen.same_place() + seen.uneven() + seen.skipped() + _COUNTED[:1] + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
-            said += fc_charts.report() + fc_counts.report()
+            said += fc_charts.report() + fc_counts.report() + fc_books.report()
             if told[0]:
                 import fc_loops
 
@@ -150,6 +150,7 @@ def _show_values():
 
         seen.watch_patterns()
         atexit.register(nothing)
+        import fc_books
         import fc_branches
         import fc_charts
         import fc_counts
@@ -164,6 +165,8 @@ def _show_values():
         if entry and os.path.isfile(entry):
             with open(entry, encoding="utf-8-sig", errors="replace") as f:
                 told = (f.read(), vars(sys.modules["__main__"]))
+            if "openpyxl" in told[0]:
+                fc_books.watch(told[0])
             if re_run(entry):
                 import fc_names
 
