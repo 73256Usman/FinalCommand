@@ -100,8 +100,13 @@ function before(call, folder, turn) {
   try {
     const args = JSON.parse(call.function.arguments), file = require('node:path').resolve(folder || '.', String(args.file_path || ''))
     if (!/\.(?:html?|[cm]?js)$/i.test(file)) return
-    let done
-    if (name === 'write') { done = mend(String(args.content ?? ''), file); if (done) args.content = done.text }
+    const page = /\.html?$/i.test(file), dir = require('node:path').dirname(file)
+    let done, tied = null
+    if (name === 'write') {
+      done = mend(String(args.content ?? ''), file); if (done) args.content = done.text
+      if (page) tied = require('./page-run.cjs').tie(String(args.content ?? ''), dir)
+      if (tied) args.content = tied.text
+    }
     else {
       const fs = require('node:fs'), old = String(args.old_string ?? ''), now = String(args.new_string ?? '')
       if (!old || !now || args.replace_all || fs.statSync(file).size > 3e6) return
@@ -109,13 +114,17 @@ function before(call, folder, turn) {
       if (at < 0 || text.indexOf(old, at + 1) >= 0) return
       done = mend(text.slice(0, at) + now + text.slice(at + old.length), file)
       // Only the lines of this step are the model's to change here.
-      const end = done ? done.text.length - (text.length - at - old.length) : 0
-      if (!done || done.put.some((p) => p.at < at || p.at > end)) return
-      args.new_string = done.text.slice(at, end)
+      let all = done?.text ?? text.slice(0, at) + now + text.slice(at + old.length), end = all.length - (text.length - at - old.length)
+      if (done?.put.some((p) => p.at < at || p.at > end)) done = null, (all = text.slice(0, at) + now + text.slice(at + old.length)), (end = at + now.length)
+      // A block can follow these lines when they do not end inside a script, a style or a tag.
+      const open = all.slice(0, end).replace(/<!--[^]*?-->/g, ''), out = open.lastIndexOf('>') > open.lastIndexOf('<') && !/<(script|style|select|textarea|svg)\b(?![^]*<\/\1\s*>)/i.test(open.slice(Math.max(...['script', 'style', 'select', 'textarea', 'svg'].map((t) => open.toLowerCase().lastIndexOf('</' + t)), 0)))
+      if (page && out) tied = require('./page-run.cjs').tie(all, dir, (block) => all.slice(0, end) + '\n' + block.trimEnd() + all.slice(end))
+      if (!done && !tied) return
+      args.new_string = tied ? tied.text.slice(at, tied.text.length - (text.length - at - old.length)) : all.slice(at, end)
     }
-    if (!done) return
+    if (!done && !tied) return
     call.function.arguments = JSON.stringify(args)
-    if (turn) (turn.mended ??= new Map()).set(file.toLowerCase(), done.put)
+    if (turn) (turn.mended ??= new Map()).set(file.toLowerCase(), Object.assign(done?.put || [], { tied: tied?.tied || '' }))
   } catch {}
 }
 // What an import or export means only a module knows. Everything else in it reads like a function that may wait.

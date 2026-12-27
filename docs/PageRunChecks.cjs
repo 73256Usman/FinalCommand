@@ -159,6 +159,41 @@ draw()`
   check(names('a landing page with a hero image slider') === '' && names('a page for my table tennis club, book a table online') === '' && names('a site without charts') === '', 'other sliders, tables and charts', [names('a landing page with a hero image slider'), names('a page for my table tennis club, book a table online'), names('a site without charts')])
   check(names('a dashboard with a bar chart and a data table') === 'chart,table', 'a chart and a table', names('a dashboard with a bar chart and a data table'))
 }
-try { broken(); working(); unknown(); alone(); repaired(); asked() } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) }
+// #137: the sliders and their boxes were two things that knew nothing of each other, or only a press on the button counted. The app connects them and runs the page again as proof.
+function tied() {
+  const { tie, tell } = require(path.join(app, 'page-run.cjs')), { before } = require(path.join(app, 'page-script.cjs')), at = path.join(dir, 'tied')
+  fs.mkdirSync(at)
+  const pair = (id, v, max) => `<div><label>${id}</label><input type="range" id="${id}" min="0" max="${max}" value="${v}"><input type="number" id="${id}Num" value="${v}"></div>`
+  const body = pair('cash', 9000, 20000) + pair('burn', 700, 5000) + '<b id="o"></b>', sum = (end = 'Num') => `const el = (id) => document.getElementById(id)\nfunction update() { el('o').textContent = (el('cash${end}').value / el('burn${end}').value).toFixed(2) }\n`
+  const all = "document.querySelectorAll('input').forEach((i) => i.addEventListener('input', update))\nupdate()"
+  const no = (what, html) => { const got = tie(html, at); check(!got, what, got?.tied) }, yes = (what, html, want) => { const got = tie(html, at); check(got && want.test(got.tied) && !tell(got.text, at).length && !tie(got.text, at), what, got && [got.tied, tell(got.text, at)]); return got }
+  const loose = page(body, sum() + all)
+  check(/changes? nothing on the page: "cash", "burn"/.test(tell(loose, at).join()), 'the sliders move nothing', tell(loose, at))
+  yes('a script that reads only the boxes', loose, /^connected the sliders "cash", "burn" with their boxes "cashNum", "burnNum"/)
+  yes('a script that reads only the sliders', page(body, sum('') + all), /^connected the sliders/)
+  yes('boxes that get the name of an element and not the element', page(body, sum() + "function sync(from, to) { to.value = from.value; update() }\n;['cash', 'burn'].forEach((id) => { el(id).addEventListener('input', (e) => sync(e.target, id + 'Num')); el(id + 'Num').addEventListener('input', (e) => sync(e.target, id)) })\nupdate()"), /^connected the sliders/)
+  yes('sliders behind a button', page(body.replace(/<input type="number"[^>]*>/g, '') + '<button onclick="update()">Recalculate</button>', sum('') + 'update()'), /^made the sliders call update\(\) while they move/)
+  no('pairs that follow each other already', page(body, sum() + "for (const id of ['cash', 'burn']) { el(id).oninput = () => { el(id + 'Num').value = el(id).value; update() }; el(id + 'Num').oninput = () => { el(id).value = el(id + 'Num').value; update() } }\nupdate()"))
+  no('sliders without boxes that work', page(body.replace(/<input type="number"[^>]*>/g, ''), sum('') + all))
+  no('a button that adds a line each time', page(body.replace(/<input type="number"[^>]*>/g, '') + '<ul id="l"></ul><button onclick="add()">Add</button>', "function add() { const li = document.createElement('li'); li.textContent = document.getElementById('cash').value + ' ' + document.getElementById('burn').value; document.getElementById('l').append(li) }"))
+  no('a form of boxes with a button', page('<input type="number" id="a" value="3"><input type="number" id="b" value="4"><b id="o"></b><button onclick="go()">Calculate</button>', "function go() { document.getElementById('o').textContent = document.getElementById('a').value * document.getElementById('b').value }"))
+  no('a slider next to a box for something else', page('<div><input type="range" id="size" value="20"><input type="number" id="copies" value="3"></div><b id="o"></b><i id="p"></i>', "const el = (id) => document.getElementById(id)\nel('size').oninput = () => { el('o').textContent = el('size').value * 2 }\nel('copies').oninput = () => { el('p').textContent = el('copies').value * 2 }"))
+  no('a page with an error is not touched', page(body, sum() + all + '\nnothing.here()'))
+  // The step that writes the page brings the lines along, and so does an edit that ends outside the script.
+  const file = path.join(at, 'p.html'), turn = {}, call = (name, args) => { const c = { function: { name, arguments: JSON.stringify(args) } }; before(c, at, turn); return JSON.parse(c.function.arguments) }
+  const made = call('write', { file_path: 'p.html', content: loose }).content
+  check(made !== loose && !tell(made, at).length && /^connected/.test(turn.mended.get(file.toLowerCase())?.tied), 'the written page is connected', [...(turn.mended || [])])
+  const boxes = loose.replace(/<input type="range"[^>]*>/g, ''), old = body.replace(/<input type="range"[^>]*>/g, '')
+  fs.writeFileSync(file, boxes)
+  const next = call('edit', { file_path: 'p.html', old_string: old, new_string: body }).new_string, now = boxes.replace(old, () => next)
+  check(next !== body && !tell(now, at).length, 'an edit that adds the sliders', [next, tell(now, at)])
+  fs.writeFileSync(file, loose)
+  const inside = call('edit', { file_path: 'p.html', old_string: 'toFixed(2)', new_string: 'toFixed(1)' }).new_string
+  check(inside === 'toFixed(1)', 'an edit inside the script stays as it is', inside)
+  // Where the value of a field ends.
+  const lost = tell(page('<input type="range" id="a" value="30"><input type="range" id="b" value="40"><b id="o"></b>', "const el = (id) => document.getElementById(id)\nfunction go() {\nconst a = +el('a').value\nconst b = +document.getElementById('b').value\nconst more = a * b\nel('o').textContent = a * 3\n}\nel('a').oninput = el('b').oninput = go\ngo()"), at).join()
+  check(/"b" is read in line \d+ into b, which stands after that only in line \d+ \(const more = a \* b\), and more of line \d+ is used nowhere/.test(lost), 'the way of a value that changes nothing', lost)
+}
+try { broken(); working(); unknown(); alone(); repaired(); asked(); tied() } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) }
 console.log(failed ? `PageRunChecks: ${failed} FAILED, ${passed} passed` : `PageRunChecks: ${passed} checks passed`)
 process.exit(failed ? 1 : 0)

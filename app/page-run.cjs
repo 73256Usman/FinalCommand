@@ -369,6 +369,19 @@ function browser(html, KNOWN, chart, tell) {
   }
   const seen = (n, out = []) => { for (const k of n?._kids || []) { if (k.nodeType === 3) { if (k.data.trim()) out.push(k.data.trim()) } else if (!/^(?:script|style|template|noscript)$/.test(k.localName)) seen(k, out) } return out }
   const steps = build(html, document, true)
+  const num = (s) => { const m = /^[^\d-]*(-?\d[\d,]*(?:\.\d+)?)\s*([kmb])?[^\d]*$/i.exec(s); return m ? +m[1].replace(/,/g, '') * ({ k: 1e3, m: 1e6, b: 1e9 }[(m[2] || '').toLowerCase()] || 1) : NaN }
+  const near = (s, v) => { const n = num(s); return n === v || Math.abs(n - v) <= Math.abs(v) * 0.006 || Math.abs(n - v) < 0.051 }
+  // The text that only repeats the value of the field itself is no answer to it.
+  const same = (a, b) => a.rest === b.rest && a.words.length === b.words.length && a.words.every((s, i) => s === b.words[i] || (near(s, a.v) && near(b.words[i], b.v)))
+  const view = (e) => ({ v: +e.value, words: [...seen(document.body), ...document._all().filter((x) => x !== e && x.localName === 'input').map((x) => String(x.value))], rest: JSON.stringify([document._all().map((x) => x.getAttribute('class') + '|' + x.getAttribute('style') + '|' + (x._log || '')).join('~'), charts.filter((c) => !c.gone).map((c) => [c.data.labels, (c.data.datasets || []).map((d) => d && d.data)])]) })
+  const fresh = () => { for (const x of document._all()) if (x.localName === 'canvas') x._log = '' }
+  const give = (e, v) => { fresh(); e.value = String(v); send(e, new Event('input', { bubbles: true })); send(e, new Event('change', { bubbles: true })); run(600); return view(e) }
+  const free = (e) => e.localName === 'input' && /^(?:number|range)$/.test(e.type) && !e.disabled && !e.hasAttribute('readonly')
+  // Other values that the field can take.
+  const others = (e) => {
+    const v = +e.value || 0, at = (n, d) => { const x = e.getAttribute(n); return x === null || x === '' || !isFinite(x) ? d : +x }, lo = at('min', e.type === 'range' ? 0 : -Infinity), hi = at('max', e.type === 'range' ? 100 : Infinity), whole = Number.isInteger(at('step', 1)) && Number.isInteger(v)
+    return (e.type === 'range' || isFinite(hi - lo) ? [v + (hi - lo) * 0.2, v - (hi - lo) * 0.2, lo + (hi - lo) * 0.02, hi] : [v * 1.3 + (v ? 0 : 10), v * 0.6, v * 4, v * 0.05]).map((x) => (whole ? Math.round(x) : +x.toFixed(4))).filter((x) => x !== v && x >= lo && x <= hi)
+  }
   const api = {
     next() { const s = steps.next(); if (s.done) return null; const e = current; return JSON.stringify({ at: s.value.at, code: e.textContent, src: e.getAttribute('src'), type: (e.getAttribute('type') || '').toLowerCase(), wait: e.hasAttribute('defer') || (e.getAttribute('type') || '').toLowerCase() === 'module' }) },
     fail: (e) => fail(e, 'load'),
@@ -383,24 +396,16 @@ function browser(html, KNOWN, chart, tell) {
     look: () => JSON.stringify({ words: seen(document.body).join(' ').slice(0, 20000), fields: document._all().filter((e) => /^(?:input|select|textarea)$/.test(e.localName) && e.type !== 'hidden').slice(0, 40).map((e) => ({ id: e.id || e.name || '', type: e.localName === 'input' ? e.type : e.localName, value: String(e.value).slice(0, 40), set: e._v !== undefined || !e.getAttribute || e.getAttribute('value') !== null })) }),
     // Every field of numbers gets another value. Where the page answers to the others and nothing at all moves for one, that one does nothing.
     dead() {
-      const all = document._all(), free = (e) => e.localName === 'input' && /^(?:number|range)$/.test(e.type) && !e.disabled && !e.hasAttribute('readonly'), had = errors.length, sure = unsure, still = waiting
+      const all = document._all(), had = errors.length, sure = unsure, still = waiting
       const list = all.filter(free).slice(0, 14)
       // Where a choice decides which fields count, or a button has to be pressed first, a field may rest.
       // On a page that starts with zeros nothing can move, whatever the script does.
       if (list.length < 2 || list.filter((e) => !+e.value).length * 2 > list.length || all.some((e) => e.localName === 'button' && /\b(?:add|calc\w*|apply|update|submit|save|go|run|generate|compute|start|search|show|convert)\b/i.test(e._text)) || all.some((e) => e.localName === 'select' || (e.localName === 'input' && /^(?:checkbox|radio)$/.test(e.type)))) return '[]'
-      const num = (s) => { const m = /^[^\d-]*(-?\d[\d,]*(?:\.\d+)?)\s*([kmb])?[^\d]*$/i.exec(s); return m ? +m[1].replace(/,/g, '') * ({ k: 1e3, m: 1e6, b: 1e9 }[(m[2] || '').toLowerCase()] || 1) : NaN }
-      const near = (s, v) => { const n = num(s); return n === v || Math.abs(n - v) <= Math.abs(v) * 0.006 || Math.abs(n - v) < 0.051 }
-      // The text that only repeats the value of the field itself is no answer to it.
-      const same = (a, b) => a.rest === b.rest && a.words.length === b.words.length && a.words.every((s, i) => s === b.words[i] || (near(s, a.v) && near(b.words[i], b.v)))
-      const view = (e) => ({ v: +e.value, words: [...seen(document.body), ...document._all().filter((x) => x !== e && x.localName === 'input').map((x) => String(x.value))], rest: JSON.stringify([document._all().map((x) => x.getAttribute('class') + '|' + x.getAttribute('style') + '|' + (x._log || '')).join('~'), charts.filter((c) => !c.gone).map((c) => [c.data.labels, (c.data.datasets || []).map((d) => d && d.data)])]) })
-      const fresh = () => { for (const x of document._all()) if (x.localName === 'canvas') x._log = '' }
-      const give = (e, v) => { fresh(); e.value = String(v); send(e, new Event('input', { bubbles: true })); send(e, new Event('change', { bubbles: true })); run(600); return view(e) }
       // Without an id a field is known by the words that stand before it.
       const label = (e) => { for (let n = e.parentNode, k = 0; n && n.localName !== 'body' && k < 3; n = n.parentNode, k++) { const t = seen(n).join(' ').replace(/\s+/g, ' ').trim(); if (t) return t.slice(0, 40) } return e.type === 'range' ? 'slider ' + (all.filter((x) => x.localName === 'input' && x.type === 'range').indexOf(e) + 1) : e.type }
       const quiet = [], live = []
       for (const e of list) {
-        const was = e.value, v = +was || 0, at = (n, d) => { const x = e.getAttribute(n); return x === null || x === '' || !isFinite(x) ? d : +x }, lo = at('min', e.type === 'range' ? 0 : -Infinity), hi = at('max', e.type === 'range' ? 100 : Infinity), whole = Number.isInteger(at('step', 1)) && Number.isInteger(v)
-        const tries = (e.type === 'range' || isFinite(hi - lo) ? [v + (hi - lo) * 0.2, v - (hi - lo) * 0.2, lo + (hi - lo) * 0.02, hi] : [v * 1.3 + (v ? 0 : 10), v * 0.6, v * 4, v * 0.05]).map((x) => (whole ? Math.round(x) : +x.toFixed(4))).filter((x) => x !== v && x >= lo && x <= hi)
+        const was = e.value, tries = others(e)
         if (!tries.length) continue
         const first = give(e, was)
         ;(tries.some((x) => !same(first, give(e, x))) ? live : quiet).push(e)
@@ -408,6 +413,38 @@ function browser(html, KNOWN, chart, tell) {
       }
       errors.length = had; unsure = sure; waiting = still
       return JSON.stringify(live.length ? quiet.map((e) => ({ id: e.id || e.name || label(e), type: e.type })) : [])
+    },
+    // A slider with a box for the same number, where one does not follow the other, and sliders that count only when a button is pressed.
+    loose() {
+      const all = document._all(), list = all.filter(free), had = errors.length, sure = unsure, still = waiting, ranges = list.filter((e) => e.type === 'range' && e.id).slice(0, 24), pairs = []
+      let press = ''
+      const stem = (e) => e.id.toLowerCase().replace(/(?:number|num|input|inp|value|val|range|slider|sld|box|field|text|txt)/g, '').replace(/[^a-z\d]/g, ''), set = (e, v) => { const old = e.value; e.value = String(v); send(e, new Event('input', { bubbles: true })); send(e, new Event('change', { bubbles: true })); run(100); return old }
+      for (const r of ranges) {
+        let box = null
+        for (let n = r.parentNode, k = 0; n && n.localName !== 'body' && k < 3 && !box; n = n.parentNode, k++) { const own = list.filter((e) => n.contains(e)); if (own.length > 2) break; if (own.length === 2) box = own.find((e) => e.type === 'number') }
+        if (!box && stem(r)) { const alike = list.filter((e) => e !== r && stem(e) === stem(r)); if (alike.length === 1 && alike[0].type === 'number') box = alike[0] }
+        if (!box?.id || +box.value !== +r.value) continue
+        const v = others(r)[0]
+        if (v === undefined) continue
+        const a = r.value, b = box.value
+        set(r, v); const led = +box.value === +r.value
+        r.value = a; box.value = b
+        set(box, v); const back = +box.value === +r.value
+        r.value = a; box.value = b; set(box, b); r.value = a; box.value = b
+        if (!led || !back) pairs.push([r.id, box.id, led])
+      }
+      if (!pairs.length && ranges.length > 1) {
+        const buttons = all.filter((e) => e.localName === 'button' && !e.disabled && /^\s*[\w$]+\(\s*\)\s*;?\s*$/.test(e.getAttribute('onclick') || '') && !/reset|clear|default|export|download|print|theme|load/i.test(e._text + e.getAttribute('onclick')))
+        const quiet = buttons.length && ranges.every((r) => { const was = r.value, first = give(r, was), v = others(r)[0], ok = v === undefined || same(first, give(r, v)); give(r, was); return ok })
+        // Pressed twice it has to show the same, or it adds something each time.
+        const push = (b) => { fresh(); send(b, new Event('click', { bubbles: true })); run(600); return view(ranges[0]) }
+        for (const b of quiet ? buttons : []) {
+          const one = push(b), two = push(b), moves = ranges.filter((r) => { const was = r.value, v = others(r)[0]; if (v === undefined) return false; r.value = String(v); const now = push(b); r.value = was; push(b); return JSON.stringify(now.words) !== JSON.stringify(one.words) || now.rest !== one.rest })
+          if (JSON.stringify([one.words, one.rest]) === JSON.stringify([two.words, two.rest]) && moves.length * 2 > ranges.length) { press = b.getAttribute('onclick').trim().replace(/;$/, ''); break }
+        }
+      }
+      errors.length = had; unsure = sure; waiting = still
+      return JSON.stringify({ pairs, press })
     },
     state: () => JSON.stringify({ unsure, waiting, errors, shown: unsure || waiting ? [] : shown(), charts: unsure || waiting ? [] : charts.filter((c) => !c.gone && c.canvas.isConnected).map((c) => ({ id: c.canvas.id, labels: Array.isArray(c.data.labels) ? c.data.labels.length : 0, sets: (Array.isArray(c.data.datasets) ? c.data.datasets : []).map((d) => ({ label: String(d?.label ?? ''), size: Array.isArray(d?.data) ? d.data.length : -1, bad: Array.isArray(d?.data) ? d.data.filter((v) => v === undefined || (typeof v === 'number' && !isFinite(v)) || (v && typeof v === 'object' && 'y' in v && typeof v.y === 'number' && !isFinite(v.y))).length : 0 })) })), blank: unsure || waiting ? [] : document._all().filter((e) => e.localName === 'canvas' && !e._drawn && /chart|graph|plot|diagram/i.test(e.id + ' ' + e.className)).map((e) => e.id || 'canvas') }),
   }
@@ -436,7 +473,7 @@ function child() {
   } catch (e) { out.broken = String(e?.message); return finish() }
   // What a promise brings comes a moment later.
   setImmediate(() => {
-    try { call('wait'); out.open = say(); if (!out.open.errors.length && !out.open.unsure) { if (!out.open.waiting) { out.look = JSON.parse(call('look')); try { out.dead = JSON.parse(call('dead')) } catch { return finish() } } call('fields'); out.fields = say(); if (!out.fields.errors.length && !out.fields.unsure) { call('press'); out.press = say() } } } catch (e) { out.broken ||= String(e?.message) }
+    try { call('wait'); out.open = say(); if (!out.open.errors.length && !out.open.unsure) { if (!out.open.waiting) { out.look = JSON.parse(call('look')); try { out.loose = JSON.parse(call('loose')); out.dead = JSON.parse(call('dead')) } catch { return finish() } } call('fields'); out.fields = say(); if (!out.fields.errors.length && !out.fields.unsure) { call('press'); out.press = say() } } } catch (e) { out.broken ||= String(e?.message) }
     setImmediate(finish)
   })
 }
@@ -498,6 +535,23 @@ function said(e, html, files) {
   const list = /^([\w$.]+)\.(\w+) is not a function$/.exec(e.message), found = list && ofMany(list[1], list[2], at[1] === 'page.html' ? html : files[at[1]] || '')
   return `${e.name}: ${e.message.slice(0, 160)}, in line ${at[2]}${at[1] === 'page.html' ? '' : ' of ' + at[1]}: ${cut(line)}${from ? ` (called in line ${from[2]}: ${cut(text(from))})` : ''}${hint}${found || ''}`
 }
+// Where the script reads a field that changes nothing, and where the value goes from there.
+function trail(id, html) {
+  const own = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), lines = html.split('\n'), cut = (s) => (s.trim().length > 110 ? s.trim().slice(0, 110) + '...' : s.trim())
+  for (const s of require('./page-script.cjs').scripts(html)) {
+    const from = html.slice(0, s.at).split('\n').length, m = new RegExp(String.raw`(?<![\w$.])([\w$]+)\s*=(?!=)[^;,\n]*?\(\s*["'\`]#?${own(id)}["'\`]\s*\)[^;,\n]*`).exec(s.code)
+    if (!m || !/value/.test(m[0])) continue
+    // Several statements in one line leave nothing to point at.
+    const at = s.code.slice(0, m.index).split('\n').length - 1, used = (name) => s.code.split('\n').flatMap((l, i) => (new RegExp(String.raw`(?<![\w$.'"-])${own(name)}(?![\w$'"-]|\s*:(?!:))`).test(l) ? [i] : []))
+    const rest = used(m[1]).filter((i) => i !== at)
+    if ((s.code.split('\n')[at].match(/;/g) || []).length > 2) return ''
+    if (!rest.length) return `"${id}" is read in line ${at + from} into ${m[1]}, and ${m[1]} is used nowhere after that`
+    if (rest.length > 4) return ''
+    const ends = rest.flatMap((i) => { const y = /^\s*(?:const|let|var)\s+([\w$]+)\s*=/.exec(s.code.split('\n')[i])?.[1]; return y && used(y).length === 1 ? [`${y} of line ${i + from} is used nowhere`] : [] })
+    return `"${id}" is read in line ${at + from} into ${m[1]}, which stands after that only in ${rest.map((i) => `line ${i + from} (${cut(lines[i + from - 1])})`).join(', ')}${ends.length ? ', and ' + ends.join(', and ') : ''}`
+  }
+  return ''
+}
 const quoted = (l) => l.slice(0, 5).map((x) => `"${x}"`).join(', ')
 // What goes wrong when the page is opened, changed and pressed. Each fault is one that a real browser shows as well.
 function tell(html, folder) {
@@ -521,8 +575,8 @@ function tell(html, folder) {
     if (out.length) break
   }
   if (!out.length && run.dead?.length) {
-    const code = require('./page-script.cjs').scripts(html).map((s) => s.code).join('\n')
-    out.push(`has ${run.dead.length > 1 ? 'fields that change' : 'a field that changes'} nothing on the page: ${quoted(run.dead.map((d) => d.id))}. Every other result stays as it is when a person sets ${run.dead.length > 1 ? 'them' : 'it'} to another value${/\bcompute|\bcalc|\bupdate|\brender/i.test(code) ? ', so the script reads the value and leaves it out of its sums, or never reads it' : ''}. Use ${run.dead.length > 1 ? 'them' : 'it'} in the results that depend on ${run.dead.length > 1 ? 'them' : 'it'}`)
+    const code = require('./page-script.cjs').scripts(html).map((s) => s.code).join('\n'), way = run.dead.slice(0, 3).map((d) => trail(d.id, html)).filter(Boolean)
+    out.push(`has ${run.dead.length > 1 ? 'fields that change' : 'a field that changes'} nothing on the page: ${quoted(run.dead.map((d) => d.id))}. Every other result stays as it is when a person sets ${run.dead.length > 1 ? 'them' : 'it'} to another value${/\bcompute|\bcalc|\bupdate|\brender/i.test(code) ? ', so the script reads the value and leaves it out of its sums, or never reads it' : ''}.${way.length ? ' ' + way.join('. ') + '.' : ''} Use ${run.dead.length > 1 ? 'them' : 'it'} in the results that depend on ${run.dead.length > 1 ? 'them' : 'it'}`)
   }
   return out
 }
@@ -531,5 +585,42 @@ function look(html, folder) {
   const page = whole(html, folder), run = page && start(page)
   return run && !run.broken && !run.open?.errors.length && run.look ? run.look : null
 }
+// "cash" is a slider and "cashNum" its box, and the script reads only the box. Or the sliders count only after a press on "Recalculate".
+// The page with a few lines that connect them, or null when there is nothing to connect or the page run again does not show that it works.
+const TIE = (pairs) => `<script>
+// Each slider and its box always hold the same number.
+document.addEventListener('DOMContentLoaded', () => {
+  for (const [a, b] of ${JSON.stringify(pairs)}) {
+    const slider = document.getElementById(a), box = document.getElementById(b)
+    let busy = false
+    const lead = (from, to) => from.addEventListener('input', () => {
+      if (busy || to.value === from.value) return
+      busy = true
+      to.value = from.value
+      to.dispatchEvent(new Event('input', { bubbles: true }))
+      to.dispatchEvent(new Event('change', { bubbles: true }))
+      busy = false
+    })
+    lead(slider, box)
+    lead(box, slider)
+  }
+})
+</script>
+`
+const LIVE = (press) => `<script>
+// The page answers while a slider moves, without a press on the button.
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('input[type="range"]').forEach((slider) => slider.addEventListener('input', () => { ${press} }))
+})
+</script>
+`
+function tie(html, folder, put = (block) => { const at = html.search(/<\/body\s*>(?![^]*<\/body\s*>)/i); return at < 0 ? '' : html.slice(0, at) + block + html.slice(at) }) {
+  if (!/\brange\b/.test(html)) return null
+  const page = whole(html, folder), run = page && start(page), found = run && !run.broken && !run.open?.errors.length && !run.fields?.errors.length && run.loose
+  if (!found || (!found.pairs.length && !found.press)) return null
+  const text = put(found.pairs.length ? TIE(found.pairs.map((p) => p.slice(0, 2))) : LIVE(found.press)), next = text && whole(text, folder), now = next && start(next)
+  if (!now || now.broken || now.open?.errors.length || now.fields?.errors.length || !now.loose || now.loose.pairs.length || now.loose.press) return null
+  return { text, tied: found.pairs.length ? `connected ${found.pairs.length > 1 ? 'the sliders' : 'the slider'} ${quoted(found.pairs.map((p) => p[0]))} with ${found.pairs.length > 1 ? 'their boxes' : 'its box'} ${quoted(found.pairs.map((p) => p[1]))}, because one did not follow the other` : `made the sliders call ${found.press} while they move, because they only counted after a press on the button` }
+}
 if (require.main === module) child()
-module.exports = { tell, look, LIBRARY }
+module.exports = { tell, look, tie, LIBRARY }
