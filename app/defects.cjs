@@ -312,6 +312,23 @@ function coded(file) {
   const bad = cells.filter((c) => CODE.test(c))
   return bad.length ? `shows the code of a list in ${bad.length > 1 ? bad.length + ' cells' : 'a cell'} of a table, such as "${bad[0].slice(0, 60)}". Give every value a cell of its own` : ''
 }
+// "## Risks" and "**Goal**" in a Word file or on a slide: marks of a text file, which nothing turns into a look there. And a table with several empty
+// rows, because the script made the rows first and then added the filled ones below them.
+function rawMarks(file, form) {
+  const z = unzip(file), marks = [], empty = [], word = (x) => plain([...x.matchAll(/<[aw]:t(?: [^>]*)?>([^<]*)<\/[aw]:t>/g)].map((m) => m[1]).join(''))
+  for (const n of (z?.names || []).filter((x) => /^(?:ppt\/slides\/slide\d+|word\/document)\.xml$/.test(x))) {
+    const xml = z.read(n)
+    if (!xml || xml.length > 5e6) continue
+    for (const [p] of xml.matchAll(/<([aw]):p[ >][^]*?<\/\1:p>/g)) { const s = word(p).trim(); if (/^#{2,6} \S|^# \p{Lu}|(?<![\w*])\*\*(?=\S)[^*\n]{1,200}\S\*\*(?![\w*])|^\|(?: ?:?-{2,}:? ?\|)+$/u.test(s)) marks.push(s) }
+    if (form) continue
+    for (const [t] of xml.matchAll(/<([aw]):tbl>[^]*?<\/\1:tbl>/g)) {
+      const rows = [...t.matchAll(/<([aw]):tr[ >][^]*?<\/\1:tr>/g)].map(([r]) => !word(r).trim() && !/<(?:w:drawing|w:pict|a:blip|w:sdt|w:fldChar)\b/.test(r)), gone = rows.filter(Boolean).length
+      if (gone > 1 && gone < rows.length) empty.push(gone)
+    }
+  }
+  return [marks.length ? `shows the marks of a text file to the reader, such as "${marks[0].slice(0, 60)}"${marks.length > 1 ? ` and ${marks.length - 1} more` : ''}. Take the marks out and give these parts a real heading, list or bold letters` : '',
+    empty.length ? `has ${empty[0]} empty rows in a table${empty.length > 1 ? `, and ${empty.length - 1} more table${empty.length > 2 ? 's' : ''} like that` : ''}. The rows were made first and then filled ones were added below. Take the empty rows out, or make the table with only the row of the headings` : ''].filter(Boolean)
+}
 // "One page for each speaker", and the file has a single page.
 function onePage(file, ext, about) {
   if (!/^(?:pdf|pptx)$/.test(ext)) return ''
@@ -547,7 +564,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (fresh && /^(?:pptx|docx)$/.test(ext) && !out.length) { const s = require('./given.cjs').unsaid(lettering(file), asked, path.basename(file)); if (s) out.push(s) }
     if (ext === 'pptx') { const s = [offSlide(file), crammed(file)].filter(Boolean); out.push(...s) }
     if (/^(?:docx|pptx|xlsx|md|txt)$/.test(ext) && info.size < 3e6) { const s = require('./credits.cjs').wrong(asked, ext === 'xlsx' ? grids(file).flatMap(({ rows }) => [...rows.values()].map((r) => [...r.values()].map((o) => o.v).join(' | '))).join('\n') : /x$/.test(ext) ? lettering(file) : fs.readFileSync(file, 'utf8')); if (s) out.push(s) }
-    if (/^(?:pptx|docx)$/.test(ext)) { const s = [coded(file), uneven(lettering(file))].filter(Boolean); out.push(...s) }
+    if (/^(?:pptx|docx)$/.test(ext)) { const s = [coded(file), uneven(lettering(file)), ...(fresh ? rawMarks(file, BLANK.test(asked) || FORM.test(asked)) : [])].filter(Boolean); out.push(...s) }
     if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf']; out.push(...crossed(file, info)) }
     const single = onePage(file, ext, part)
     if (single) out.push(single)
