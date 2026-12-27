@@ -508,8 +508,11 @@ function asAsked() {
     const twice = step('bins.xlsx', bins, sheet('r[1].value = 1500')); ok(/holds "Washers" 2 times/.test(twice), twice)
     fs.copyFileSync(at('bins.xlsx.bak'), at('bins.xlsx')); since++; const good = step('bins.xlsx', bins, sheet('r[1].value = 1500')); ok(!good, good)
     // Not a word about what was asked to be there twice, was there before, or belongs to an earlier request.
-    fs.copyFileSync(at('bins.xlsx.bak'), at('bins.xlsx')); since++; const two = 'import openpyxl\nw=openpyxl.load_workbook("bins.xlsx"); s=w["Stock"]\ns.append(["Nuts", 5])\nw.save("bins.xlsx")'
-    ok(!step('bins.xlsx', 'add another row Nuts 5 to bins.xlsx', two), 'once more on purpose'); since++; own.begin(since); ok(!own.faults(at('bins.xlsx')).length, 'an earlier request')
+    fs.copyFileSync(at('bins.xlsx.bak'), at('bins.xlsx')); since++; const two = 'import openpyxl\nw=openpyxl.load_workbook("bins.xlsx"); s=w["Stock"]\ns.insert_rows(4); s["A4"] = "Nuts"; s["B4"] = 5; s["B5"] = "=SUM(B2:B4)"\nw.save("bins.xlsx")'
+    // The same row below the total is no second word about "twice", but no sum counts it there.
+    const under = step('bins.xlsx', 'add another row Nuts 5 to bins.xlsx', two.replace('s.insert_rows(4); s["A4"] = "Nuts"; s["B4"] = 5; s["B5"] = "=SUM(B2:B4)"', 's.append(["Nuts", 5])')); ok(/^has the row "Nuts" \(row 5 [^;]*below the line "Total" in row 4[^;]*$/.test(under), under)
+    fs.copyFileSync(at('bins.xlsx.bak'), at('bins.xlsx')); since++
+    { const s = step('bins.xlsx', 'add another row Nuts 5 to bins.xlsx', two); ok(!s, 'once more on purpose: ' + s) }; since++; own.begin(since); ok(!own.faults(at('bins.xlsx')).length, 'an earlier request')
     ok(!/below the table/.test(wrong.defects(at('bins.xlsx')).join()), 'a normal sheet')
     // The reader shows a formula whose result was never stored, and where it stands.
     fs.copyFileSync(at("bins.xlsx.bak"), at("read.xlsx")); const read = py(`import sys; sys.path.insert(0, r"${path.join(root, 'app')}"); import document_search as s; print(s.sheets("read.xlsx")[0][1])`); ok(/row 4: Total \| =SUM\(B2:B3\)/.test(read) && /formulas: B4 =SUM/.test(read), read)
