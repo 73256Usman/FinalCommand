@@ -158,6 +158,21 @@ function table(file, most = 1600) {
     return parts.join('\n').slice(0, most)
   } catch { return '' }
 }
+// How Excel shows a cell of a finished file: "$29,400", "7.00%" or a day. Takes the cells of grids().
+function shown(file) {
+  const xml = require('./defects.cjs').unzip(file)?.read('xl/styles.xml') || '', own = new Map([...xml.matchAll(/<numFmt\b[^>]*>/g)].map(([m]) => [/numFmtId="(\d+)"/.exec(m)?.[1], (/formatCode="([^"]*)"/.exec(m)?.[1] || '').replaceAll('&quot;', '"').replaceAll('&amp;', '&')]))
+  const fixed = { 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%', 14: 'yyyy-mm-dd', 15: 'yyyy-mm-dd', 16: 'yyyy-mm-dd', 17: 'yyyy-mm-dd', 22: 'yyyy-mm-dd' }
+  const list = [...(/<cellXfs\b[^>]*>([^]*?)<\/cellXfs>/.exec(xml)?.[1] || '').matchAll(/<xf\b[^>]*>/g)].map(([m]) => { const id = /numFmtId="(\d+)"/.exec(m)?.[1]; return own.get(id) || fixed[id] || '' })
+  return (o) => {
+    if (!o || o.t || !/^-?\d+(?:\.\d+)?(?:e[-+]?\d+)?$/i.test(o.v)) return o?.v || ''
+    const form = (list[o.s] || '').split(';')[0].replace(/\[(?!\$)[^\]]*\]/g, ''), bare = form.replace(/"[^"]*"|\[[^\]]*\]|\\./g, ''), n = +o.v
+    if (/[yd]/i.test(bare)) return new Date(Math.round((n - 25569) * 864e5)).toISOString().slice(0, 10)
+    const part = /\.(0+)/.exec(bare)?.[1].length ?? (/0/.test(bare) ? 0 : null), share = bare.includes('%'), value = Math.abs(share ? n * 100 : n)
+    const said = part === null ? String(+value.toFixed(2)) : value.toLocaleString('en-US', { minimumFractionDigits: part, maximumFractionDigits: part, useGrouping: bare.includes(',') })
+    const sign = /[$€£¥₹]/.exec(form)?.[0] || '', after = sign && form.indexOf(sign) > form.search(/[0#]/)
+    return (n < 0 && /[1-9]/.test(said) ? '-' : '') + (after ? `${said} ${sign}` : sign + said) + (share ? '%' : '')
+  }
+}
 // The results of the formulas alone, the last ones first of all, since totals stand there.
 function worked(file) {
   try {
@@ -172,7 +187,7 @@ function unsaid(file, said) {
 }
 // Whether formulas stand there without their results.
 const lacks = (file) => !!open(file, Infinity)
-module.exports = { fill, lacks, settle, table, worked, unsaid }
+module.exports = { fill, lacks, settle, table, worked, unsaid, shown }
 
 if (require.main === module) {
   const kit = path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/libreoffice-kit/lib/index.js')

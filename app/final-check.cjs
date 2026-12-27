@@ -164,6 +164,26 @@ function unproven(now, known) {
   return [...new Set(found)].slice(0, 8)
 }
 // For the person: a renamed word that is still in a changed file. A fact, not a judgement.
+// "Compare these three": the answer named the file and its columns, and not one of the numbers that the person asked about.
+function figures(done, folder, said, turn) {
+  const kind = require('./wanted-kind.cjs')
+  if (!turn || !kind.TELLS.test(done.ask) || !String(said || '').trim() || /\?\s*$/.test(String(said).trim())) return ''
+  const books = [...new Set([...done.changed.keys(), ...(turn.made?.keys() || []), ...done.facts.map((f) => /^(?:created|changed) (.+?\.xlsx)(?![\w.])/i.exec(f)?.[1]).filter(Boolean).map((f) => path.resolve(folder, f))])].filter((f) => /\.xlsx$/i.test(f) && written(f, turn.at))
+  if (books.length !== 1) return ''
+  try {
+    const all = require('./defects.cjs').grids(books[0]), { rows } = all[0] || {}, wide = rows && Math.max(...[...rows.values()].flatMap((r) => [...r.keys()]))
+    if (!rows || rows.size < 3 || rows.size > 9 || wide < 2 || wide > 8) return ''
+    const real = (v) => (/^-?\d+(?:\.\d+)?(?:e-?\d+)?$/i.test(v) ? +v : NaN), forms = require('./sheet-results.cjs').shown(books[0]), list = [...rows.values()].flatMap((r) => [...r.values()].map((o) => real(o.v))).filter((n) => Number.isFinite(n) && Math.abs(n) >= 0.001)
+    const told = (String(said).replace(/(\d),(?=\d{3}(?!\d))/g, '$1').match(/\d+(?:\.\d+)?/g) || []).map(Number)
+    // Counts such as "3 properties" are no result.
+    if (list.length < 3 || told.some((t) => list.some((n) => (t >= 10 || !Number.isInteger(t)) && [Math.abs(n), Math.abs(n) * 100].some((x) => Math.abs(x - t) <= Math.max(0.006, x * 0.0006))))) return ''
+    // A formula without its result would only show an empty place.
+    if ([...rows.values()].some((r) => [...r.values()].some((o) => o.f && !o.v))) return ''
+    const cell = (r, c) => { return forms(rows.get(r)?.get(c)).replace(/\s+/g, ' ').replaceAll('|', '/').slice(0, 60) }, lines = [...rows.keys()].sort((a, b) => a - b).map((r) => `| ${Array.from({ length: wide }, (_, i) => cell(r, i + 1)).join(' | ')} |`)
+    lines.splice(1, 0, '|' + ' --- |'.repeat(wide))
+    return `\n\nWhat ${path.basename(books[0])} shows:\n\n${lines.join('\n')}`
+  } catch { return '' }
+}
 function notice(messages, folder, said = '', turn = null) {
   messages = standing(messages, turn)
   const done = folder && work(messages, folder)
@@ -186,7 +206,7 @@ function notice(messages, folder, said = '', turn = null) {
   const calls = from.flatMap((m) => m.tool_calls || []), merges = calls.length && actions.saysMerged(said) ? actions.openMerges(done.ask, calls, folder) : []
   const git = actions.uncommitted(said, actions.git(calls, new Map(from.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)])))) ||
     (merges.length ? `\n\n> **This did not happen:** the merge in ${merges.map((f) => (f === '.' ? 'this project' : f)).join(' and ')} is still open. Git waits for the commit that finishes it.` : '')
-  return (turn?.concludes || '') + require('./file-totals.cjs').warn(turn, said, folder) + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || (!ADVICE.test(done.ask) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
+  return (turn?.concludes || '') + figures(done, folder, said, turn) + require('./file-totals.cjs').warn(turn, said, folder) + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || (!ADVICE.test(done.ask) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
 }
 // "Write a summary of report.txt", and report.txt is attached: it lies in no folder, and nobody wants it made.
 const absent = (whole, folder, turn, list = [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)]) => list.filter((f) => !require('./file-place.cjs').there(folder, f, turn.at) && !turn.attached?.includes(path.basename(f).toLowerCase()))
@@ -701,6 +721,16 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
       let reply = await engine.json('/v1/chat/completions', request, signal)
       if (!gone && engine.url && !reply?.choices?.[0]?.message?.tool_calls?.length) reply = await require('./required-call.cjs').insist(engine, request, signal, { prefer: 'run_python', max: request.max_tokens })
       trace('missing kind', kinds.list(lacks), reply)
+      // The very script that has just failed, once more: it is not run again, and the job ended there without a file.
+      const again = reply?.choices?.[0]?.message?.tool_calls?.[0], same = (c) => require('./turn-journal.cjs').stalled(turn, c) || require('./file-feedback.cjs').stuck(body.messages, c), broke = again && same(again) && body.messages.findLast((m) => m.role === 'tool' && /error|exitCode/i.test(text(m)))
+      if (broke) {
+        const why = text(broke).replace(/\\n/g, '\n').split('\n').filter((l) => /\w*(?:Error|Exception)\b|^\s*File .*line \d+/.test(l)).slice(-3).join('\n').slice(0, 500)
+        const other = { ...request, temperature: Math.max(0.7, request.temperature || 0), messages: [...messages, { role: 'user', content: `<system-reminder>That was the same script which has already failed, so it did not run.${why ? ` Its error: ${why}` : ''} Find the line that failed and write it another way: look at which names the data really has, and use exactly these everywhere. Then send the whole corrected script.</system-reminder>` }] }
+        if (!measure || capacity - (await measure(other.messages)) - 128 >= 900) reply = engine.url ? await require('./required-call.cjs').insist(engine, other, signal, { prefer: 'run_python', max: other.max_tokens }) : await engine.json('/v1/chat/completions', other, signal)
+        trace('missing kind again', why, reply)
+        const next = reply?.choices?.[0]?.message?.tool_calls?.[0]
+        if (next && same(next)) return null
+      }
       if (fits(reply, ask, folder, false)) { turn.kindAsked = true; return reply }
     }
   }

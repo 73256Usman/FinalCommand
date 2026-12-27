@@ -588,9 +588,57 @@ async function byPlace() {
   check(change("A3: Total Expenses | B3: =SUM(D1:D9)", 'A3: Total Expenses | B3: 5').error && cell(3, 2) === "'Q3 Budget'!C2", '165: a row that does not stand there is still refused')
 }
 
+// 153, 165, 137 and 171: what the tries with a real model still did wrong.
+async function lastOnes() {
+  const dir = path.join(temp, 'last'), at = (f) => path.join(dir, f); fs.mkdirSync(dir)
+  const run = (code, ...a) => { const r = spawnSync(python, ['-X', 'utf8', '-c', code, ...a], { encoding: 'utf8' }); check(r.status === 0, 'the file of a check is made', r.stderr?.slice(-300)) }
+  // A total that reads one single cell. The kinds and the amounts stand on the other sheet.
+  const S = app('sheet-sums.cjs'), fixed = (inc, exp, data = [['Pay', 'Income', 5400], ['Side job', 'Income', 950], ['Rent', 'Expenses', 1950], ['Food', 'Expenses', 770]]) => S.settle([{ name: 'Entries', headers: ['Name', 'Category', 'Amount'], rows: data }, { name: 'Summary', headers: ['Metric', 'Value'], rows: [['Total Income', inc], ['Total Expenses', exp], ['Net Savings', '=B2-B3']] }], '', 'q3 budget').sheets[1].rows.map((r) => r[1])
+  const right = ["=SUMIF('Entries'!B2:B5,\"Income\",'Entries'!C2:C5)", "=SUMIF('Entries'!B2:B5,\"Expenses\",'Entries'!C2:C5)", '=B2-B3'], one = fixed('=Entries!B2', '=Entries!C2')
+  check(JSON.stringify(one) === JSON.stringify(right), '165: a total that reads one word or one wrong row becomes the sum of its rows', one)
+  check(fixed(right[0], right[1]).join() === right.join(), '165: a right one stays', fixed(right[0], right[1]))
+  const single = fixed('=Entries!C2', '=Entries!C4', [['Pay', 'Income', 5400], ['Other', 'Refund', 5], ['Rent', 'Expenses', 1950], ['Food', 'Food', 1]])
+  check(single.slice(0, 2).join() === '=Entries!C2,=Entries!C4', '165: one row that is all of its kind may be read by itself', single)
+
+  // A comparison without its numbers gets them from the file, as Excel shows them.
+  run('import openpyxl,sys\nw=openpyxl.Workbook();s=w.active\nfor r in (["Property","Annual net","Cap rate"],["Cedar",29400,0.07],["Elm",27600,0.0726],["Pine",31800,0.0624]): s.append(r)\nfor r in (2,3,4): s.cell(r,2).number_format=\'"$"#,##0\';s.cell(r,3).number_format="0.00%"\nw.save(sys.argv[1])', at('homes.xlsx'))
+  const made = (request) => [user(request), ...step('run_python', { code: 'x' }, JSON.stringify({ exitCode: 0, stdout: '', stderr: '', fileChanges: ['created homes.xlsx (sheet "Sheet", 4 rows: Property | Annual net | Cap rate)'] }))]
+  const ask = 'compare these three rental properties on cap rate and annual net income and build me a clean Excel comparison sheet', tell = (said, request = ask) => final.notice(made(request), dir, said, turn())
+  const bare = tell('I made homes.xlsx with the columns Property, Annual net and Cap rate for the 3 properties.')
+  check(/What homes\.xlsx shows:\n\n\| Property \| Annual net \| Cap rate \|\n\| --- \| --- \| --- \|\n\| Cedar \| \$29,400 \| 7\.00% \|\n\| Elm \| \$27,600 \| 7\.26% \|/.test(bare), '153: a comparison without a number shows the sheet', bare)
+  for (const said of ['homes.xlsx is ready. Elm has the best cap rate with 7.26%.', 'Pine earns most, $31,800 a year. See homes.xlsx.', 'Which year do you mean?']) check(!/What homes/.test(tell(said)), '153: an answer with its result gets none: ' + said, tell(said))
+  check(!/What homes/.test(tell('homes.xlsx is ready.', 'make me an excel list of my rental properties')), '153: and neither does a request that compares nothing')
+
+  // The script that has failed comes again: it is not run, and the model hears which error it was.
+  const code = 'from openpyxl import Workbook\nw=Workbook()\nw.save("cmp.xlsx")\nprint({"Price_USD":1}["Price (USD)"])', call = (c) => ({ choices: [{ message: { tool_calls: [{ id: 'k' + ++ids, function: { name: 'run_python', arguments: JSON.stringify({ code: c }) } }] } }] }), same = call(code), other = call(code.replace('Price (USD)', 'Price_USD'))
+  const failed = step('run_python', { code }, JSON.stringify({ exitCode: 1, stdout: '', stderr: 'Traceback (most recent call last):\n  File "x.py", line 4, in <module>\nKeyError: \'Price (USD)\'' }))
+  const again = async (...back) => { const seen = [], t = turn(), messages = [{ role: 'system', content: 's' }, user('compare these homes and build me an Excel sheet'), ...failed]
+    const empty = path.join(temp, 'none'); fs.mkdirSync(empty, { recursive: true })
+    const r = await final.resume({ json: async (_, b) => (seen.push(b), back[Math.min(seen.length, back.length) - 1]) }, { messages, tools: all }, { messages }, { folder: empty, turn: t, said: 'The sheet is ready.', room: 9000 }); return { r, seen } }
+  const two = await again(same, other)
+  check(two.r === other && two.seen.length === 2 && /same script which has already failed[^]*KeyError: 'Price \(USD\)'/.test(text(two.seen[1].messages.at(-1))) && two.seen[1].temperature >= 0.7, '153: the same failed script is asked for anew, with its error', [two.seen.length, two.seen[1] && text(two.seen[1].messages.at(-1))])
+  check((await again(other)).seen.length === 1, '153: another script goes on at once')
+
+  // A list of elements is no element.
+  const { faults } = app('page-script.cjs'), page = (js) => '<!doctype html><html><body><table id="t"><tbody><tr><td>1</td></tr></tbody></table><script>\n' + js + '\n</script></body></html>'
+  const list = faults(page("const out = {};\nout.table = document.querySelectorAll('tbody tr');\nout.table.querySelector('td').textContent = '2';"), dir).join()
+  check(/is not a function/.test(list) && /"out\.table" was set in line 3 with querySelectorAll, which gives a list of elements/.test(list), '137: the error names the line where the list came from', list)
+  check(!faults(page("const table = document.querySelector('tbody');\ntable.querySelector('td').textContent = '2';"), dir).length, '137: one element is fine')
+
+  // Marks of a text file and empty rows in a Word file.
+  const doc = (f, body) => run('from docx import Document\nimport sys\nd=Document()\n' + body + '\nd.save(sys.argv[1])', at(f)), { defects } = app('defects.cjs'), look = (f, asked = 'write a strategy brief as a Word file') => defects(at(f), { asked, part: asked, about: '', twin: '', fresh: true, folder: dir }).join('; ')
+  doc('raw.docx', 'd.add_heading("Brief",0)\nd.add_paragraph("## Phases")\nd.add_paragraph("The **main goal** is speed.")')
+  doc('fine.docx', 'd.add_heading("Brief",0)\nd.add_heading("Phases",1)\nd.add_paragraph("# of units: 4, 2**3 is 8, see note **")\nt=d.add_table(rows=1,cols=2)\nt.rows[0].cells[0].text="Item"\nt.add_row().cells[0].text="Rent"\nt.add_row()')
+  doc('gaps.docx', 'd.add_heading("Closing costs",0)\nd.add_paragraph("All costs of the closing.")\nt=d.add_table(rows=6,cols=2)\nfor a in ("Title","Tax","Fees"):\n  c=t.add_row().cells\n  c[0].text=a;c[1].text="$5"')
+  check(/marks of a text file to the reader, such as "## Phases" and 1 more/.test(look('raw.docx')), '153: raw marks in a Word file are a fault', look('raw.docx'))
+  check(!/marks of a text file|empty rows/.test(look('fine.docx')), '153: ordinary signs and one empty row are not', look('fine.docx'))
+  check(/has 6 empty rows in a table/.test(look('gaps.docx')), '171: empty rows above the filled ones are a fault', look('gaps.docx'))
+  check(!/empty rows/.test(look('gaps.docx', 'make a form as a Word file with empty rows to fill in')), '171: in a form they are not', look('gaps.docx', 'make a form as a Word file with empty rows to fill in'))
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

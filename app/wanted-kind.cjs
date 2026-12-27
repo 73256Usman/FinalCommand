@@ -176,4 +176,4 @@ const script = (ask) => {
   if (!m || NOT.test(said)) return ''
   return `The person wants to keep the ${(m[1] || m[2]).toLowerCase()} script. Save it as a file with a short clear name in the project folder with write${/\b(?:run|execute|start|try|test)\b/i.test(said) ? ', then run that file with pwsh and give its result' : ''}. At the end say its name in one sentence.`
 }
-module.exports = { wanted, blank, limit, wallet: (ask) => MONEY.test(spelled(String(ask || ''))), made, missing, list, note, script }
+module.exports = { wanted, blank, limit, wallet: (ask) => MONEY.test(spelled(String(ask || ''))), made, missing, list, note, script, TELLS }
