@@ -433,6 +433,17 @@ function lettering(file) {
   const z = unzip(file)
   return (z?.names || []).filter((n) => /^(?:word\/(?:document|header\d*|footer\d*|footnotes)|ppt\/(?:slides|notesSlides|charts)\/[^/]+|word\/charts\/[^/]+)\.xml$/.test(n)).map((n) => z.read(n).replace(/<\/(?:[aw]:p|c:pt|c:v)>|<[aw]:br\b[^>]*>/g, '\n').replace(/<[^>]+>/g, '')).join('\n')
 }
+// "Slide 3 already contains the payback" after an edit that changed nothing: the value of the request is looked for in the file itself.
+function unmet(file, asked) {
+  try {
+    const kind = path.extname(file).toLowerCase()
+    if (!asked || fs.statSync(file).size > 3e7) return ''
+    const text = /^\.(?:pptx|docx)$/.test(kind) ? lettering(file) : /^\.(?:md|txt|html?)$/.test(kind) ? fs.readFileSync(file, 'utf8').slice(0, 2e6) : ''
+    return text ? require('./given.cjs').unsaid(text, asked, path.basename(file)) : ''
+  } catch {
+    return ''
+  }
+}
 function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '', sources = [] } = {}) {
   let out = []
   try {
@@ -581,4 +592,4 @@ function byEye(messages, about, file, folder) {
     return !ran.some((c) => c.includes(name) || c.includes('*' + ext) || c.includes(`endswith("${ext}`) || c.includes(`endswith(\\"${ext}`) || c.includes(`endswith('${ext}`))
   })
 }
-module.exports = { defects, kind, unzip, book, named, twin, byEye, split, few, grids, plain }
+module.exports = { defects, unmet, kind, unzip, book, named, twin, byEye, split, few, grids, plain }

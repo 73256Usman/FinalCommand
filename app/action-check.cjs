@@ -94,7 +94,7 @@ function refused(said, tries) {
   const claim = said.replace(/```[\s\S]*?```|^>.*$/gm, ' ').split(/(?<=[.!?])\s+|\n+/).find((s) => DONE.test(s) && !NOT.test(s) && !/\?\s*$/.test(s))
   if (!claim) return ''
   const last = tries.at(-1)
-  const raw = last.said.replace(/^\s*(?:<[a-z_]+>)?\s*Error:?\s*/i, '').split(/\r?\n/)[0].replaceAll('`', "'"), why = require('./claims.cjs').near(raw).slice(0, 160)
+  const raw = last.said.replace(/^\s*(?:<[a-z_]+>)?\s*Error:?\s*/i, '').split(/\r?\n/)[0].replaceAll('`', "'"), why = /old_string and new_string are the same/.test(raw) ? 'the new text was the same as the old one' : require('./claims.cjs').near(raw).slice(0, 160)
   return `\n\n> **This did not happen:** every try with ${[...new Set(tries.map((t) => t.name))].join(' and ')} was refused` + (why ? ` (${why})` : '') + ', so ' + (tries.some((t) => /^(?:pwsh|bash|run_python)$/.test(t.name)) ? 'this is not confirmed.' : 'nothing was sent or changed.')
 }
 // "capture.pcap: 104 beacons" after the only try to read it failed. Every name of such a file that the answer still describes.

@@ -465,6 +465,7 @@ function annotate(messages, turn, folder) {
         if (files) lists.push({ files, opened: new Set() })
       }
     }
+    if (f?.name === 'edit' && bad && folder && turn && input.file_path) (turn.vain ??= new Map()).set(path.resolve(folder, String(input.file_path)), whole())
     if (f && !bad && folder && turn && !notes.has(m.tool_call_id)) {
       const wrong = require('./defects.cjs'), cover = require('./coverage.cjs')
       const older = String((f.name === 'read' ? input.file_path : f.name === 'doc_analytics' && input.file) || ''), newer = turn.spared?.get(base(older))

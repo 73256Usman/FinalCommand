@@ -90,6 +90,41 @@ async function stated() {
   for (const ask of ['update slide 1 with the cost of $150,000 for each', 'add a slide for $18,500', 'make the title 20% bigger and add a border', 'set the line spacing to 1.5', 'update section 3.2 with our address', 'remove the 4.5% fee and add a table', 'raise all prices by 10% and update the deck', 'update the budget sheet with $49 and the deck', 'add a row for $75 to budget.xlsx', 'change the letter to 950 euros', 'What does 4.2 mean?']) check(!look('Pitch.pptx', ask), '171: nothing is missing: ' + ask, look('Pitch.pptx', ask))
   check(/950 euros/.test(look('Offer.docx', 'change the price to 950 euros')) && !look('Offer.docx', 'change the price to 900 euros') && !look('Offer.docx', 'put the $49 on slide 2'), '171: the same for a Word file', look('Offer.docx', 'change the price to 950 euros'))
 }
+// Issue 171: the edit for slide 3 held the old words twice. It was refused with "the file already holds this text", and "slide 3 already contains the
+// unit economics" stood in the answer.
+async function vain() {
+  process.env.FINALCOMMAND_KEY = 'x' // Without it the gate lets everything through.
+  const { gate } = app('file-access.cjs'), { annotate } = app('step-notes.cjs'), final = app('final-check.cjs'), ask = 'Update slide 3 in place with unit economics (4.2-year payback).'
+  const make = 'from pptx import Presentation\np = Presentation()\nfor t, b in [("Solar", "For the street"), ("Problem", "Power is dear"), ("Our Solution", "Panels on every roof")]:\n    s = p.slides.add_slide(p.slide_layouts[1]); s.shapes.title.text = t; s.placeholders[1].text = b\np.save("Pitch.pptx")\nfrom docx import Document\nd = Document(); d.add_paragraph("The price is 900 euros"); d.save("Offer.docx")\nopen("page.html", "w").write("<p>From $30</p>")'
+  const send = (file, from, to) => gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'edit', arguments: { file_path: file, old_string: from, new_string: to }, agent: { session: { id: chat, header: { cwd: dir, createdAt: Date.now() } } } }, { kind: 'allow' })
+  // The whole way: the request, the refused edit, and what the model and the person read afterwards.
+  const way = async (asked, file, words, answer) => {
+    start(); await run(make); await wait(60); await says(asked)
+    const turn = { at: Date.now() }, no = send(file, words, words)
+    const messages = [{ role: 'user', content: asked }, { role: 'assistant', content: '', tool_calls: [{ id: 'e1', function: { name: 'edit', arguments: JSON.stringify({ file_path: file, old_string: words, new_string: words }) } }] }, { role: 'tool', tool_call_id: 'e1', content: 'Error: ' + no.reason }]
+    annotate(messages, turn, dir)
+    return { no: no.reason, asks: final.question(messages, dir, turn, answer), says: final.notice(messages, dir, answer, turn) }
+  }
+  let r = await way(ask, 'Pitch.pptx', 'Panels on every roof', 'Done, slide 3 already contains the unit economics (4.2-year payback).')
+  check(/The change of the request is not made yet: Pitch\.pptx says "4\.2-year payback" nowhere.*Send the edit again now/.test(r.no) && !/already holds|end here/.test(r.no), '171: the refusal says what is missing', r.no)
+  check(/Pitch\.pptx says "4\.2-year payback" nowhere/.test(r.asks), '171: the model has to do it before it ends', r.asks)
+  check(/still open:\*\* Pitch\.pptx says "4\.2-year payback" nowhere/.test(r.says), '171: the person reads that it is not there', r.says)
+  check(/the new text was the same as the old one/.test(r.says) && !/old_string/.test(r.says), '171: in words for a person', r.says)
+  for (const [asked, file, words] of [['change the price to 950 euros', 'Offer.docx', 'The price is 900 euros'], ['change the price to $45', 'page.html', '<p>From $30</p>']]) {
+    r = await way(asked, file, words, 'Done, the price is right.')
+    check(/not made yet/.test(r.no) && /nowhere/.test(r.asks) && /still open/.test(r.says), '171: the same in ' + file, r)
+  }
+  // The value is there, or the request gives none: then nothing is missing.
+  for (const [asked, file, words] of [['change the price to 900 euros', 'Offer.docx', 'The price is 900 euros'], ['make the text of slide 3 friendlier', 'Pitch.pptx', 'Panels on every roof'], ['make the title 20% bigger', 'Pitch.pptx', 'Our Solution']]) {
+    r = await way(asked, file, words, 'It is right as it is.')
+    check(/the file already holds this text/.test(r.no) && !/nowhere/.test(r.asks + r.says), '171: nothing is missing: ' + asked, r)
+  }
+  // A second edit that works ends it.
+  start(); await run(make); await wait(60); await says(ask)
+  const turn = { at: Date.now(), vain: new Map([[path.join(dir, 'Pitch.pptx'), ask]]) }
+  await run('from pptx import Presentation\np = Presentation("Pitch.pptx")\np.slides[2].placeholders[1].text = "4.2-year payback"\np.save("Pitch.pptx")')
+  check(!final.still(ask, dir, turn, 'Slide 3 has the 4.2-year payback now.'), '171: done is done', final.still(ask, dir, turn, 'Done.'))
+}
 // Issue 171: a good resume was made anew by a second script that lost nearly all of it, and "all words intact" stood in the answer.
 async function thinned() {
   const full = 'from docx import Document\nd = Document(); d.add_heading("Resume")\nfor t in ["8 years in operations at Northwind", "Led the warehouse move for 40 people", "Cut the shipping cost by 18%", "Shift Supervisor at Cedar Logistics", "BBA from Texas State University"]: d.add_paragraph(t)\nd.save("Resume.docx")'
@@ -102,7 +137,7 @@ async function thinned() {
   check(!/before this script/.test(said = await now(full.replace('Cut the', 'Lowered the').replace('d.add_heading("Resume")', 'd.add_heading("My resume")'), 'make it sound better')), '171: a few new words are no loss', said)
 }
 async function main() {
-  for (const part of [same, two, signs, idle, stated, thinned]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [same, two, signs, idle, stated, vain, thinned]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

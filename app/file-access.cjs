@@ -154,6 +154,7 @@ function unfit(exec) {
 }
 // An edit that can only fail. Small models try to delete a file with an empty one, and nobody has to say yes to that.
 const ERASE = /\b(?:delete|remove|erase|trash|get rid of)\b|(?<!\p{L})(?:lösch|entfern|borr|elimin|supprim|cancell)\p{L}*/iu
+const SAME = 'old_string and new_string are the same, so this edit changes nothing'
 function futile(name, file, { old_string: old, new_string: now, content }, office, ask) {
   // An empty file is not a deleted one. Only where the request wants this very file gone.
   const bare = (s) => s.replace(/\r\n/g, '\n').trim(), holds = () => { try { return bare(fs.readFileSync(file, 'utf8')) } catch {} }
@@ -214,7 +215,11 @@ function gate(ctx, exec, base) {
   const newer = ['edit', 'write'].includes(exec.name) && exec.host === undefined && typeof exec.arguments?.file_path === 'string' && require('./local-tools.cjs').spared(chatOf(exec, ctx), path.resolve(folderOf(exec), exec.arguments.file_path))
   if (newer) return { kind: 'deny', reason: `${path.basename(exec.arguments.file_path)} is the ${/\.xls[xm]$/i.test(newer) ? 'workbook' : 'file'} from before the request, so it stays as it is. Nothing was changed. Your own ${/\.xls[xm]$/i.test(newer) ? 'workbook' : 'file'} is ${newer}: read and change that one, and name it in the answer.` }
   // The same text twice changes nothing. Said once and plainly, a model stops instead of sending it again.
-  if (exec.name === 'edit' && typeof exec.arguments?.old_string === 'string' && exec.arguments.old_string === exec.arguments.new_string && exec.host === undefined) return { kind: 'deny', reason: 'old_string and new_string are the same, so this edit changes nothing: the file already holds this text. If the file is as it should be, say what was done and end here. If not, send an edit with another new_string.' }
+  if (exec.name === 'edit' && typeof exec.arguments?.old_string === 'string' && exec.arguments.old_string === exec.arguments.new_string && exec.host === undefined) {
+    // The model wanted a change and sent the old words twice. "The file already holds this" became "the slide already has the new figures".
+    const lacks = require('./defects.cjs').unmet(target(exec), String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''))
+    return { kind: 'deny', reason: SAME + (lacks ? `. The change of the request is not made yet: ${path.basename(target(exec))} ${lacks}. Send the edit again now with a new_string that holds the new words.` : ': the file already holds this text. If the file is as it should be, say what was done and end here. If not, send an edit with another new_string.') }
+  }
   const guard = require('./protected.cjs'), stop = guard.refuse(exec.name, exec.arguments, guard.all(exec.agent.session?.id, folderOf(exec)), folderOf(exec))
   if (stop) return { kind: 'deny', reason: stop }
   if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })
