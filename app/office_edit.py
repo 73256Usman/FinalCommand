@@ -192,6 +192,49 @@ def on_slide(lines, old, new):
     return "\n".join(x for i, x in enumerate(lines) if i not in gone)
 
 
+def as_slide(said):
+    """The lines of a slide that was given in the form build_slides takes: {"title": …, "bullets": […]}. None for any other text."""
+    said = said.strip().rstrip(",")
+    if not re.match(r"[\[{]|\"\w+\"\s*:", said):
+        return None
+    for whole in (said, "{" + said + "}"):
+        try:
+            data = json.loads(whole, strict=False)
+            break
+        except ValueError:
+            continue
+    else:
+        return None
+    lines = []
+
+    def walk(v, name=""):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, str(k).lower())
+        elif isinstance(v, list):
+            for x in v:
+                walk(x, name)
+        elif v is not None and not isinstance(v, bool) and str(v).strip() and not re.search(r"image|picture|icon|layout|style|theme|colou?r|background|notes?$|chart|type|^id$", name):
+            lines.extend(x.strip() for x in str(v).split("\n") if x.strip())
+
+    walk(data)
+    return lines or None
+
+
+def by_slide(text, a, b):
+    """The same for two slides in that form. What only one of them holds is changed, and every other line stays."""
+    lines = text.split("\n")
+    parts, clean = slides_of(lines), lambda x: bare(DOT.sub("", x))
+    hits = [sum(clean(lines[i]) in map(clean, a) for i in at) for _, at in parts]
+    if not hits or not max(hits) or hits.count(max(hits)) > 1:
+        return None
+    title, at = parts[hits.index(max(hits))]
+    there = {clean(lines[i]) for i in at}
+    if a == b:
+        raise No(f"old_string and new_string hold the same lines, so nothing would change. {title.capitalize()} holds these lines:\n" + "\n".join(lines[i] for i in at)[:1500] + "\nGive one of them as old_string, and as new_string that line with what the request asks for, or with a new line below it.\n")
+    return on_slide(lines, "\n".join([f"[{title}]"] + [x for x in a if clean(x) in there]), "\n".join(x for x in b if clean(x) in there or clean(x) not in map(clean, a)))
+
+
 def replaced(text, old, new, every):
     """The text with old replaced. Small slips in the old text (line numbers, spaces) do not matter while the place is clear."""
     old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
@@ -215,6 +258,12 @@ def replaced(text, old, new, every):
     slide = on_slide(lines, old, new)
     if slide:
         return slide
+    a, b = as_slide(old), as_slide(new)
+    if a and b and slides_of(lines):
+        slide = by_slide(text, a, b)
+        if slide:
+            return slide
+        old, want = "\n".join(a), [bare(x) for x in a]
     # The slide that is meant, with its lines in the order of the file.
     parts = slides_of(lines)
     said = [bare(DOT.sub("", x)) for x in want]

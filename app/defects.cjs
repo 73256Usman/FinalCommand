@@ -404,6 +404,11 @@ function crossed(file, info) {
   return looked.get(key)
 }
 // "about" is what the request says about this file, "twin" the file it was copied from.
+// All words of a Word file or a deck, also those of its charts, tables, headers and notes.
+function lettering(file) {
+  const z = unzip(file)
+  return (z?.names || []).filter((n) => /^(?:word\/(?:document|header\d*|footer\d*|footnotes)|ppt\/(?:slides|notesSlides|charts)\/[^/]+|word\/charts\/[^/]+)\.xml$/.test(n)).map((n) => z.read(n).replace(/<\/(?:[aw]:p|c:pt|c:v)>|<[aw]:br\b[^>]*>/g, '\n').replace(/<[^>]+>/g, '')).join('\n')
+}
 function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '', sources = [] } = {}) {
   let out = []
   try {
@@ -476,6 +481,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'xlsx' && info.size < 3e6) { const s = require('./as-asked.cjs').astray(grids(file)); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))
     if (fresh && folder) { const s = require('./source-text.cjs').foreign(file, part || asked, folder); if (s) return [s] }
+    if (fresh && /^(?:pptx|docx)$/.test(ext) && !out.length) { const s = require('./given.cjs').unsaid(lettering(file), asked, path.basename(file)); if (s) out.push(s) }
     if (ext === 'pptx') { const s = offSlide(file); if (s) out.push(s) }
     if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf']; out.push(...crossed(file, info)) }
     const single = onePage(file, ext, part)

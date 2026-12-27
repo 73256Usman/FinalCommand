@@ -57,5 +57,30 @@ function dated(sheets, ask, file = '') {
   }
   return gone.length ? `holds ${[...new Set(gone)].slice(0, 4).join(' and ')} nowhere, although the request gives ${gone.length > 1 ? 'these days' : 'this day'} for a row to add. Put it into that row as a real date (datetime.date, number_format "yyyy-mm-dd"). If the table has no column for it, add the column Date behind the last one and leave it empty in the rows without a day` : ''
 }
+// "Update slide 3 with the unit economics (4.2-year payback)": a value that a change is about has to stand in the document afterwards.
+const CHANGE = /\b(?:updat\w*|add(?:ing)?|insert\w*|put|includ(?:e|ing)|mention\w*|chang\w*|set|replac\w*|correct\w*|state|write|show)\b/i
+// "$18,500", "35%" and "4.2": a bare whole number may be a place, a count or a size.
+const FIGURE = /(?<![\p{L}\d.,:/_-])(?:[$€£]\s?\d[\d.,]*\d|[$€£]\s?\d|\d[\d.,]*\s?(?:[€£%]|percent\b|euros?\b|eur\b|dollars?\b|usd\b|pounds?\b|gbp\b)|\d+\.\d{1,3}(?![\d.]))/giu
+// Said about the look, about a share to work out, or about a value that goes.
+const NO_FACT = /\b(?:by|to scale|scale\w*(?: to)?|zoom|opacity|transparen\w*|spacing|margins?|padding|font|size|height|width|indent|version|python|figure|section|chapter|table|below|under|over|above|remov\w*|delet\w*|without)\W{0,2}(?:\w+ )?(?:of |to |at |about |around )?$/i
+const LOOK = /^\s*(?:pt|px|cm|mm|em|inch\w*|in\b|"|x\b|times|bigger|smaller|larger|wider|narrower|taller|darker|lighter|transparen\w*|opacity|line|spacing|of (?:the|its) (?:page|slide|width|height|size|space))/i
+const number = (s) => { const d = s.replace(/[^\d.,]/g, '').replace(/[.,]$/, ''); return /^\d{1,3}(?:[.,]\d{3})+$/.test(d) ? Number(d.replace(/[.,]/g, '')) : Number(/,\d{1,2}$/.test(d) ? d.replace(/\./g, '').replace(',', '.') : d.replace(/,/g, '')) }
+const SLIDES = /\b(?:slides?|deck|presentation|pptx?|folien?)\b/i, SHEETS = /\b(?:spread ?sheets?|excel|work ?books?|xlsx|csv|sheets?|cells?|columns?)\b/i, PAPERS = /\b(?:docx?|word|letter|resume|cv|report|contract|offer|pdf)\b/i
+function unsaid(text, ask, file = '') {
+  const gone = [], deck = /\.pptx$/i.test(file)
+  let there
+  for (const said of String(ask || '').slice(0, 4000).split(/\n|(?<=[a-z)\d%][.!?])\s+/)) {
+    const other = [...said.matchAll(/[\w-]+\.(?:xlsx|xlsm|csv|tsv|docx|pptx|pdf|md|html?)\b/gi)].map((m) => m[0].toLowerCase()), line = said.replace(OLD, ' ')
+    if (!CHANGE.test(said) || (file && (other.length ? !other.includes(file.toLowerCase()) : SHEETS.test(said) || (deck ? PAPERS : SLIDES).test(said)))) continue
+    for (const m of line.matchAll(FIGURE)) {
+      if (NO_FACT.test(line.slice(0, m.index)) || LOOK.test(line.slice(m.index + m[0].length))) continue
+      there ||= new Set((text.match(/\d+(?:[.,]\d+)*/g) || []).map(number))
+      const n = number(m[0])
+      // 18,500 may stand there as 18.5k, and 1.2 million as 1,200,000.
+      if (n && ![1, 1e3, 1e6].some((k) => there.has(n * k) || there.has(+(n / k).toFixed(6)))) gone.push(line.slice(m.index).match(/^\S+(?:[ -][\p{L}-]+){0,2}/u)[0].replace(/(?: (?:to|of|in|on|for|and|as|with|at|from|into|the|a|an))+$/i, '').replace(/[).,;:]+$/, ''))
+    }
+  }
+  return gone.length ? `says ${[...new Set(gone)].slice(0, 4).map((s) => `"${s}"`).join(' and ')} nowhere, although the request gives ${gone.length > 1 ? 'these values' : 'this value'} for the change, so the change is not in the file. Put it in with the tool edit: old_string is a line of the file as read shows it, new_string that line with the new words` : ''
+}
 const amounts = (ask) => typedIn(ask).map((m) => value(m[0])).filter((n) => !(n >= 1900 && n < 2100))
-module.exports = { missing, person, hint, dated, amounts }
+module.exports = { missing, person, hint, dated, amounts, unsaid }

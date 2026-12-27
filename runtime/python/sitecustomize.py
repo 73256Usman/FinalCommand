@@ -556,7 +556,7 @@ def _keep_files():
                     import fc_seen
 
                     if fc_seen.unchanged(copies[path][0], path):
-                        rows.append([path, f"saved {short(path)}, but NOTHING in it is different from before this script. If something was to change, it did not happen: no condition held or no text was found. Look at the real content and change it there" + (fc_seen.inside(path) if looked < 8 and os.path.getsize(path) else "")])
+                        rows.append([path, f"saved {short(path)}, but NOTHING in it is different from before this script. If something was to change, it did not happen: no condition held or no text was found. Look at the real content and change it there" + (f", single lines with the tool edit on {short(path)}" if paper else "") + (fc_seen.inside(path) if looked < 8 and os.path.getsize(path) else "")])
                         looked += 1
                         continue
                 except Exception:

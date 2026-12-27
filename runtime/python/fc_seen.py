@@ -1368,6 +1368,27 @@ def _spelled(error, names):
     return f" {wanted!r} is written {same[0]!r} there." if same and same[0] != wanted else ""
 
 
+def _boxes(error, scope):
+    """What stands in the boxes of the slide that a failed line worked with. python-pptx names a box by a number, and "the subtitle" was guessed in five ways."""
+    if "pptx" not in sys.modules or not isinstance(error, (AttributeError, KeyError, IndexError, TypeError)):
+        return []
+    try:
+        slide = next((v for v in reversed(scope.values()) if type(v).__name__ == "Slide" and type(v).__module__.startswith("pptx.")), None)
+        shape = next((v for v in reversed(scope.values()) if type(v).__module__.startswith("pptx.shapes.") and hasattr(v, "shape_id")), None)
+        slide = getattr(shape.part, "slide", slide) if shape is not None else slide
+        if slide is None:
+            return []
+        out = []
+        for s in list(slide.shapes)[:12]:
+            place = f"placeholder {s.placeholder_format.idx} ({str(s.placeholder_format.type).split(' ')[0].split('.')[-1]})" if s.is_placeholder else s.name
+            words = [p.text for p in s.text_frame.paragraphs if p.text.strip()] if s.has_text_frame else []
+            out.append(place + (f': "{_cut(words[0], 60)}"' + (f" and {len(words) - 1} more lines" if len(words) > 1 else "") if words else " without text"))
+        body = next((s.placeholder_format.idx for s in slide.placeholders if s.placeholder_format.idx and s.has_text_frame), None)
+        return ["  The boxes of this slide: " + "; ".join(out) + ". Use " + ("slide.shapes.title.text and " if slide.shapes.title is not None else "") + (f"slide.placeholders[{body}].text_frame" if body is not None else "shape.text_frame") + ", or change single lines with the tool edit on the .pptx file, as read shows them."]
+    except Exception:
+        return []
+
+
 def help_for(error, line, scope):
     """How the failed function is really called, or which names the object really has."""
     import difflib
@@ -1399,6 +1420,7 @@ def help_for(error, line, scope):
     out += _unpacked(error, line, scope)
     out += _database(error, line, scope)
     out += _names(error, line, scope)
+    out += _boxes(error, scope)
     if isinstance(error, (TypeError, ValueError)) and re.search(r"\bdict\(\s*zip\(", line):
         out.append("  dict(zip(rows)) needs two lists. For rows of pairs write dict(rows).")
     reads = _reads_only(error, line)

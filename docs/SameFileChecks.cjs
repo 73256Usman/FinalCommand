@@ -70,6 +70,8 @@ async function idle() {
   check(nothing.test(said) && /3 Unit economics/.test(said) && !/changed Pitch/.test(said), '171: a deck that was saved as it was is not changed', said)
   for (const [what, line] of Object.entries({ text: 's.placeholders[1].text = "4.2-year payback"', look: 's.shapes.title.text_frame.paragraphs[0].runs[0].font.bold = True', notes: 's.notes_slide.notes_text_frame.text = "4.2 years"', title: 'p.core_properties.title = "SunGrid 2027"' }))
     check(/^changed Pitch\.pptx/.test(said = await now(open + line + save, deck)), '171: a change is a change: ' + what, said)
+  said = await now(open + 'for x in s.placeholders:\n    if x.type.name == "TITLE": x.text = "Payback"' + save, deck)
+  check(/The boxes of this slide: placeholder 0 \(TITLE\): "Unit economics"; placeholder 1 \(OBJECT\): "Payback is open"\. Use slide\.shapes\.title\.text and slide\.placeholders\[1\]\.text_frame, or change single lines with the tool edit/.test(said), '171: a wrong guess gets the real boxes', said)
   const word = 'from docx import Document\nd = Document(); d.add_heading("Offer"); d.add_paragraph("Price: 900 euros"); d.save("Offer.docx")'
   const swap = (a, b) => 'from docx import Document\nd = Document("Offer.docx")\nfor p in d.paragraphs:\n    if "' + a + '" in p.text: p.text = p.text.replace("' + a + '", "' + b + '")\nd.save("Offer.docx")'
   check(nothing.test(said = await now(swap('800', '950'), word, 'change the price to 950')), '171: the same for a Word file', said)
@@ -79,8 +81,17 @@ async function idle() {
   check(/^changed a\.csv/.test(said = await now('t = open("a.csv").read().replace("Paris", "Bergen")\nopen("a.csv", "w").write(t)', 'open("a.csv", "w").write("Town,Sum\\nParis,3\\n")', 'replace Paris with Bergen')), '171: where the words stood it is changed', said)
   check(/^created /.test(said = await now('open("b.csv", "w").write("x")', 'open("a.csv", "w").write("x")', 'make b.csv')), '171: a new file is new', said)
 }
+// Issue 171: the value that the change is about stands nowhere in the file.
+async function stated() {
+  const { defects } = app('defects.cjs'), look = (f, asked) => defects(path.join(dir, f), { fresh: true, asked, folder: dir, twin: '' }).filter((s) => /nowhere, although the request gives/.test(s)).join()
+  start(); await run('from pptx import Presentation\np = Presentation()\ns = p.slides.add_slide(p.slide_layouts[1]); s.shapes.title.text = "Our Solution"; t = s.placeholders[1].text_frame; t.text = "$150k per microgrid in 2 years"; r = t.add_paragraph(); r.add_run().text = "18,"; r.add_run().text = "500 homes"\np.save("Pitch.pptx")\nfrom docx import Document\nd = Document(); d.add_paragraph("The price is 900 euros"); d.save("Offer.docx")')
+  check(/^says "4\.2-year payback" nowhere, .*tool edit/.test(look('Pitch.pptx', 'Update slide 3 in place with unit economics (4.2-year payback).')), '171: the payback is not in the deck', look('Pitch.pptx', 'Update slide 3 in place with unit economics (4.2-year payback).'))
+  for (const ask of ['add a slide with the price of $49 per month', 'change the price from $30 to $45', 'replace 4.2 with 5.1', 'Put the 35% discount on slide 1']) check(look('Pitch.pptx', ask), '171: the same in other words: ' + ask)
+  for (const ask of ['update slide 1 with the cost of $150,000 for each', 'add a slide for $18,500', 'make the title 20% bigger and add a border', 'set the line spacing to 1.5', 'update section 3.2 with our address', 'remove the 4.5% fee and add a table', 'raise all prices by 10% and update the deck', 'update the budget sheet with $49 and the deck', 'add a row for $75 to budget.xlsx', 'change the letter to 950 euros', 'What does 4.2 mean?']) check(!look('Pitch.pptx', ask), '171: nothing is missing: ' + ask, look('Pitch.pptx', ask))
+  check(/950 euros/.test(look('Offer.docx', 'change the price to 950 euros')) && !look('Offer.docx', 'change the price to 900 euros') && !look('Offer.docx', 'put the $49 on slide 2'), '171: the same for a Word file', look('Offer.docx', 'change the price to 950 euros'))
+}
 async function main() {
-  for (const part of [same, two, signs, idle]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [same, two, signs, idle, stated]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }
