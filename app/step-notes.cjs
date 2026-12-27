@@ -482,7 +482,7 @@ function annotate(messages, turn, folder) {
         try { if ((!SOURCE.test(file) || PAGE.test(file)) && require('node:fs').statSync(file).birthtimeMs >= (turn.at || Infinity) - 1000) (given.fresh = true), (given.folder = folder), (given.sources = [...new Set([...(turn.tables || []), ...[...whole().matchAll(/[\w][\w.-]*\.(?:csv|tsv)\b/gi)].map((x) => path.resolve(folder, x[0]))])]), (turn.made ??= new Map()).set(file, given) } catch {}
         const mended = turn.mended?.get(path.resolve(file).toLowerCase())
         if (mended) turn.mended.delete(path.resolve(file).toLowerCase())
-        if (mended?.tied) note += `\nThe app ${mended.tied}. The lines for that stand in ${base(file)} already and work, so leave them there.`
+        if (mended?.tied) note += `\nThe app ${mended.tied}. That stands in ${base(file)} already and works, so leave it there.`
         if (mended?.length) note += `\nThe app corrected the brackets of the script in ${base(file)} before it was saved: ${mended.map((p) => (p.out ? `one "${p.ch}" too many taken out of line ${p.line}` : `a missing "${p.ch}" put into line ${p.line}`)).join(', ')}. That is done.`
         const found = wrong.defects(file, given)
         if (f.name === 'run_python' && /\.xlsx$/i.test(file)) { const seen = require('./sheet-results.cjs'), now = seen.worked(file), rows = !now && given.fresh ? seen.unsaid(file, said) : ''; if (now) note += `\nThe formulas in ${base(file)} give: ${now}. If one is not what it should be, put the cells right. Only these results are true for your answer.`; else if (rows) note += `\n${base(file)} holds now:\n${rows}\nIf a row is missing or in the wrong place, put it right. For your answer take the numbers from here.` }

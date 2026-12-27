@@ -204,7 +204,11 @@ function browser(html, KNOWN, chart, tell) {
       const t = this.type, v = this._v ?? this.getAttribute('value')
       if (t !== 'range') return this._fit(v ?? (/^(?:checkbox|radio)$/.test(t) ? 'on' : ''))
       const num = (n, d) => { const x = this.getAttribute(n); return x === null || x === '' || !isFinite(x) ? d : +x }, lo = num('min', 0), hi = Math.max(lo, num('max', 100))
-      return String(v === null || v === '' || !isFinite(v) ? lo + (hi - lo) / 2 : Math.min(hi, Math.max(lo, +v)))
+      // A slider stands only on its steps, which begin at min, or at the first value where there is no min.
+      const x = v === null || v === '' || !isFinite(v) ? lo + (hi - lo) / 2 : Math.min(hi, Math.max(lo, +v)), each = this.getAttribute('step') === 'any' ? 0 : num('step', 1) > 0 ? num('step', 1) : 1, from = num('min', num('value', 0))
+      if (!each) return String(x)
+      const k = Math.floor((x - from) / each + 0.5 + 1e-9), at = from + (from + k * each > hi + 1e-9 ? k - 1 : k) * each
+      return String(+(at < lo - 1e-9 ? at + each : at).toFixed(9))
     }
     set value(v) { this._v = v === null ? '' : String(v) }
     _fit(v) { const t = this.type; return t === 'number' ? (v.trim() !== '' && /^-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(v) ? v : '') : t === 'date' ? (/^\d{4}-\d\d-\d\d$/.test(v) ? v : '') : t === 'month' ? (/^\d{4}-\d\d$/.test(v) ? v : '') : v }
@@ -607,6 +611,25 @@ document.addEventListener('DOMContentLoaded', () => {
 })
 </script>
 `
+// A slider that cannot stand on the value it is given: value="255000" with min="50000" and step="10000" opens as 260000. The first smaller step that reaches it is taken, and a limit that lies before it moves.
+function reach(html) {
+  const said = []
+  const text = html.replace(/<!--[^]*?-->|<(script|style|textarea|template)\b[^]*?<\/\1\s*>|<input\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, (tag) => {
+    if (!/^<input/i.test(tag)) return tag
+    const get = (n) => { const m = new RegExp(String.raw`\s${n}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`, 'i').exec(tag); return m ? (m[1] ?? m[2] ?? m[3]).trim() : null }, n = (k, d) => { const x = get(k); return x === null || x === '' ? d : +x }
+    if (!/^range$/i.test(get('type') || '') || !get('value') || get('min') === null) return tag
+    const v = +get('value'), lo = n('min', 0), hi = n('max', 100), step = n('step', 1)
+    if (![v, lo, hi].every(Number.isFinite) || hi <= lo) return tag
+    const put = (k, x) => { x = String(+x.toFixed(9)); tag = get(k) === null ? tag.replace(/\s*\/?>$/, (e) => ` ${k}="${x}"${e}`) : tag.replace(new RegExp(String.raw`(\s${k}\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s"'>]+)`, 'i'), (_, a) => `${a}"${x}"`) }, name = get('id') || get('name') || 'a slider', was = []
+    if (v > hi) put('max', v * 2), was.push(`max from ${hi} to ${v * 2}`)
+    if (v < lo) put('min', v < 0 ? v * 2 : 0), was.push(`min from ${lo} to ${v < 0 ? v * 2 : 0}`)
+    const from = Math.min(lo, v < lo ? (v < 0 ? v * 2 : 0) : lo), fits = (s) => { const k = (v - from) / s; return Math.abs(k - Math.round(k)) < 1e-6 }
+    if (step > 0 && !fits(step)) { const next = [2, 5, 10, 20, 50, 100, 200, 500, 1000, 10000, 100000].map((d) => step / d).find(fits); if (next) put('step', next), was.push(`step from ${step} to ${+next.toFixed(9)}`) }
+    if (was.length) said.push(`"${name}" got its ${was.join(' and its ')}, because it could not stand on ${v}`)
+    return tag
+  })
+  return said.length ? { text, said: `changed ${said.length > 1 ? 'some sliders' : 'a slider'}: ${said.slice(0, 5).join('; ')}` } : null
+}
 const LIVE = (press) => `<script>
 // The page answers while a slider moves, without a press on the button.
 document.addEventListener('DOMContentLoaded', () => {
@@ -623,4 +646,4 @@ function tie(html, folder, put = (block) => { const at = html.search(/<\/body\s*
   return { text, tied: found.pairs.length ? `connected ${found.pairs.length > 1 ? 'the sliders' : 'the slider'} ${quoted(found.pairs.map((p) => p[0]))} with ${found.pairs.length > 1 ? 'their boxes' : 'its box'} ${quoted(found.pairs.map((p) => p[1]))}, because one did not follow the other` : `made the sliders call ${found.press} while they move, because they only counted after a press on the button` }
 }
 if (require.main === module) child()
-module.exports = { tell, look, tie, LIBRARY }
+module.exports = { tell, look, tie, reach, LIBRARY }

@@ -104,11 +104,15 @@ function before(call, folder, turn) {
     let done, tied = null
     if (name === 'write') {
       done = mend(String(args.content ?? ''), file); if (done) args.content = done.text
-      if (page) tied = require('./page-run.cjs').tie(String(args.content ?? ''), dir)
-      if (tied) args.content = tied.text
+      if (page) {
+        const run = require('./page-run.cjs'), near = run.reach(String(args.content ?? ''))
+        if (near) args.content = near.text
+        tied = run.tie(String(args.content ?? ''), dir) || near && { text: near.text, tied: '' }
+        if (tied) (args.content = tied.text), (tied.tied = [near?.said, tied.tied].filter(Boolean).join(', and it '))
+      }
     }
     else {
-      const fs = require('node:fs'), old = String(args.old_string ?? ''), now = String(args.new_string ?? '')
+      const fs = require('node:fs'), old = String(args.old_string ?? ''), near = page && require('./page-run.cjs').reach(String(args.new_string ?? '')), now = near?.text ?? String(args.new_string ?? '')
       if (!old || !now || args.replace_all || fs.statSync(file).size > 3e6) return
       const text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'), at = text.indexOf(old)
       if (at < 0 || text.indexOf(old, at + 1) >= 0) return
@@ -119,7 +123,8 @@ function before(call, folder, turn) {
       // A block can follow these lines when they do not end inside a script, a style or a tag.
       const open = all.slice(0, end).replace(/<!--[^]*?-->/g, ''), out = open.lastIndexOf('>') > open.lastIndexOf('<') && !/<(script|style|select|textarea|svg)\b(?![^]*<\/\1\s*>)/i.test(open.slice(Math.max(...['script', 'style', 'select', 'textarea', 'svg'].map((t) => open.toLowerCase().lastIndexOf('</' + t)), 0)))
       if (page && out) tied = require('./page-run.cjs').tie(all, dir, (block) => all.slice(0, end) + '\n' + block.trimEnd() + all.slice(end))
-      if (!done && !tied) return
+      if (!done && !tied && !near) return
+      if (near) (tied ||= { text: all, tied: '' }).tied = [near.said, tied.tied].filter(Boolean).join(', and it ')
       args.new_string = tied ? tied.text.slice(at, tied.text.length - (text.length - at - old.length)) : all.slice(at, end)
     }
     if (!done && !tied) return
