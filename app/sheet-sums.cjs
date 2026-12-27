@@ -896,6 +896,8 @@ function check(rows, name = '', book = null, strict = false) {
     if (!x) continue
     if (mended(x, book) !== x) { out.push({ what: 'has the name of a sheet without its single quotes, or something behind its last bracket', sure: true, here: letter(c) + r, x: said, right: mended(x, book) }); continue }
     if (typo(x) !== x) { out.push({ what: 'has a text in single quotes or a semicolon between its values, and Excel takes only "text" and commas', sure: true, here: letter(c) + r, x: said, right: wordless(at, r, c, typo(x), book)?.right || typo(said) }); continue }
+    const plain = require('./sheet-form.cjs').absolute(at, x, book)
+    if (plain !== x) { out.push({ what: 'takes ABS of many cells at once, which shows an error', sure: true, here: letter(c) + r, x: said, right: plain }); continue }
     const meant = category(at, r, c, x, book) || lone(at, r, c, x, book)
     if (meant) { out.push({ ...meant, here: letter(c) + r, x }); continue }
     const amount = reworded(x, rows, c, book)

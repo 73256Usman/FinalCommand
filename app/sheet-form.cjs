@@ -162,19 +162,24 @@ function balance(headers, list) {
   for (const [i, r] of rows.entries()) if (!none(r[0]) && !r.some(isFormula) && none(r[rest[0]]) && r.every((v, k) => k < 1 || none(v) || isFormula(v))) { while (r.length <= rest[0]) r.push(''); put.push(r[rest[0]] = `=${letter(plus[0] + 1)}${i + 2}-${letter(minus[0] + 1)}${i + 2}`) }
   return put.length ? { rows, said: [`"${headers[rest[0]]}" ${put[0]} and so on in ${put.length} rows`, ...sums].join('; ') } : null
 }
+// Money that is put aside or owed may be left out of the expenses on purpose.
+const KEPT = /sav(?:e|ing)|debt|loan|goal|invest|fund|retire|reserve|contingen|buffer|tax|tip|spar|rücklage|kredit|schuld|steuer|transfer/i
 // "Total Income" on a summary, over a sheet that only has names and amounts: Salary, Consulting, Rent, Groceries. Nothing there says which rows
 // are income, so the model adds up all of them, or looks for the word "Income" that stands nowhere.
 function parted(at, r, c, x, book) {
   const { sided, side, NET } = S().words, { look, letter, reads } = S(), own = sided(at.name(r))
   if (!book || !own || !/^SUMIFS?\(|^SUM\([^()]*\)$/i.test(x)) return null
+  // SUMIF(A:A,"Salary",B:B)+SUMIF(A:A,"Rent",B:B): one name after the other.
+  const names = /^(?:SUMIF\([^()]*,\s*"[^"<>=*?]+"\s*,[^()]*\)\s*(?:\+\s*|$)){2,}$/i.test(x.replace(/'[^']*'/g, 'x')) ? [...x.matchAll(/,\s*"([^"]+)"/g)].map((m) => m[1].trim().toLowerCase()) : null
   const list = reads(x), key = list[0]?.sheet?.toLowerCase(), rows = book.get(key)
   if (!key || !rows || rows === at.rows || rows.size > 5000 || list.some((o) => o.sheet?.toLowerCase() !== key)) return null
   const { top, label, number, name, cell, title } = look(rows), k = list.at(-1).c1, sum = /^SUM\(/i.test(x)
   const data = [...rows.keys()].filter((i) => i > top && !label(i) && name(i) && number(cell(k, i)) && !cell(k, i).f)
   // One column of names, and every name once: with a column "Type" or a sheet of its own there is a better way.
   if (!top || data.length < 3 || sided(rows.sheet || key) || sided(title(k)) || new Set(data.map(name)).size < data.length || data.some((i) => [...rows.get(i)].filter(([n, o]) => n !== k && !o.f && /\p{L}/u.test(o.v)).length > 1)) return null
-  const read = sum ? data.filter((i) => list.some((o) => o.c1 <= k && o.c2 >= k && o.r1 <= i && o.r2 >= i)) : []
-  if (!sum) { const word = /,\s*"=?([^"<>*?]+)"/.exec(x)?.[1].trim().toLowerCase(); if (!word || list[0].c1 !== list[0].c2 || data.some((i) => cell(list[0].c1, i)?.v.trim().toLowerCase() === word)) return null }
+  const read = names ? data.filter((i) => names.includes(name(i).trim().toLowerCase())) : sum ? data.filter((i) => list.some((o) => o.c1 <= k && o.c2 >= k && o.r1 <= i && o.r2 >= i)) : []
+  if (names && (read.length < names.length || list.some((o) => o.c1 !== o.c2))) return null
+  if (!sum && !names) { const word = /,\s*"=?([^"<>*?]+)"/.exec(x)?.[1].trim().toLowerCase(); if (!word || list[0].c1 !== list[0].c2 || data.some((i) => cell(list[0].c1, i)?.v.trim().toLowerCase() === word)) return null }
   const to = x.match(/(?:'(?:[^']|'')+'|[\p{L}\d_.]+)!/u)[0], row = (l) => (l.length && l.at(-1) - l[0] === l.length - 1 ? `SUM(${to}${letter(k)}${l[0]}:${letter(k)}${l.at(-1)})` : '')
   // The line "Net" of the same summary may take one group from the other, row by row: this says it for certain.
   for (const [i, line] of at.rows) for (const o of line.values()) if (o.f && NET.test(at.name(i)) && /^[^(),:*/]+$/.test(o.x)) {
@@ -186,10 +191,28 @@ function parted(at, r, c, x, book) {
     }
   }
   const sides = data.map((i) => side(name(i))), wrong = read.filter((i) => side(name(i)) === -own), mine = data.filter((_, n) => sides[n] === own)
-  if (sum && !wrong.length) return null
+  // The line of the other side names its rows, from the first one on or up to the last one. All that is left belongs here.
+  const lines = [...at.rows].flatMap(([i, line]) => (i !== r && sided(at.name(i)) === -own ? [...line.values()].filter((o) => o.f).map((o) => (/^SUM\([^(),]*\)$/i.test(o.x) ? reads(o.x) : [])) : []))
+  const [o] = lines[0] || [], theirs = lines.length === 1 && o?.sheet?.toLowerCase() === key && o.c1 === k && o.c2 === k ? data.filter((i) => o.r1 <= i && o.r2 >= i) : [], rest = data.filter((i) => !theirs.includes(i))
+  const others = theirs.length > 0 && rest.length > 0 && (theirs[0] === data[0] || theirs.at(-1) === data.at(-1)) && !theirs.some((i) => side(name(i)) === own) && !rest.some((i) => side(name(i)) === -own || KEPT.test(name(i))) && row(rest)
+  if (theirs.length && rest.length && theirs.every((i) => read.includes(i)) && !theirs.some((i) => side(name(i)) === own)) return { what: `also adds up "${name(theirs[0]).slice(0, 40)}", which the line for the other side counts`, sure: true, right: others || '' }
+  if (names || (sum && !wrong.length)) return null
   if (sides.every(Boolean) && row(mine)) return { what: sum ? 'also adds up the other side' : 'looks for a word that stands nowhere', sure: true, right: row(mine) }
+  if (others && !sum) return { what: 'looks for a word that stands nowhere', sure: true, right: others }
   const said = sum ? `also adds up "${name(wrong[0]).slice(0, 40)}"` : `looks for a word that stands nowhere on the sheet "${rows.sheet || key}", so it is 0`
   return { what: `${said}: nothing on that sheet says which rows are income and which are costs. Name the rows, such as =SUM(${to}${letter(k)}${data[0]}:${letter(k)}${data[1]}), or give that sheet a column "Type" with Income or Expense and add up with SUMIF`, right: '' }
+}
+// =SUM(ABS(B4:B6)) is an error in Excel unless it is marked as a formula over several cells. The same without that.
+function absolute(at, x, book) {
+  const { reads } = S()
+  return x.replace(/\bSUM\(\s*ABS\(\s*([^()]*:[^()]*)\)\s*\)/gi, (all, inner) => {
+    const [o, more] = reads(inner), rows = !o ? null : o.sheet === undefined ? at.rows : book?.get(o.sheet.toLowerCase())
+    if (more || !rows || o.said.trim() !== inner.trim()) return all
+    const held = [...rows].filter(([r]) => r >= o.r1 && r <= o.r2).flatMap(([, row]) => [...row].filter(([c]) => c >= o.c1 && c <= o.c2).map(([, v]) => v)), typed = held.every((v) => !v.f && (v.v === '' || !Number.isNaN(+v.v)))
+    // With costs only the sum has one sign. A refund among them would be taken off instead of added.
+    if (typed && !(held.some((v) => +v.v > 0) && held.some((v) => +v.v < 0))) return `ABS(SUM(${inner.trim()}))`
+    return held.some((v) => !v.f && v.v !== '' && Number.isNaN(+v.v)) ? all : `SUMPRODUCT(ABS(${inner.trim()}))`
+  })
 }
 // The second time a workbook has formulas that no program can work out, the model does not know better. Everything else in it is good, so it is
 // written with these few cells empty, and the model hears which ones they are.
@@ -212,4 +235,4 @@ function rescue(given, want, ask) {
 const passed = new Set()
 const pass = (file) => { if (passed.size > 200) passed.clear(); passed.add(String(file).toLowerCase()) }, passes = (file) => passed.delete(String(file).toLowerCase())
 const told = (gone) => `These cells had a formula that no program can work out, so they are empty in the file: ${gone.slice(0, 10).map((g) => `${g.place}${g.name ? ` for "${g.name.slice(0, 40)}"` : ''} (it was =${g.x.slice(0, 60)})`).join('; ')}${gone.length > 10 ? ` and ${gone.length - 10} more` : ''}. Put the right formula in with edit if the request needs one there. If they stay empty, say so in the answer.`
-module.exports = { misbalanced, signed, block, due, headed, freed, widened, margins, parted, balance, rescue, pass, passes, told }
+module.exports = { absolute, misbalanced, signed, block, due, headed, freed, widened, margins, parted, balance, rescue, pass, passes, told }
