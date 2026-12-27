@@ -1364,20 +1364,20 @@ class Bridge {
                     return { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'call_' + require('node:crypto').randomUUID().replaceAll('-', ''), type: 'function', function: { name: 'write', arguments: JSON.stringify(page) } }] } }] }
                   }
                   // A script shown in chat with its supposed output was never run. Saving that output would save a guess.
-                  const wantRun = harnessIntel.unrunScript(stepQuestion, proseText, body.tools, body.messages)
+                  const ran = harnessIntel.ranAlready(proseText, body.messages)
+                  const wantRun = !ran && harnessIntel.unrunScript(stepQuestion, proseText, body.tools, body.messages)
                   const wantWrite = !wantRun && harnessIntel.needsFileWrite(stepQuestion, proseText, body.tools)
                   // A corrected file that is shown in chat has to be saved, not run.
                   const unsaved = require('./final-check.cjs').peek(body.messages, activeFolder, liveTurn).startsWith('No file was changed')
                   const written = harnessIntel.writtenCall(stepQuestion, proseText, body.tools)
-                  const wantExec = !written && (wantRun || (!wantWrite && !unsaved && harnessIntel.needsCodeExecution(stepQuestion, proseText, body.tools, body.messages)))
-                  if ((!wantWrite && !wantExec && !written) || liveTurn?.codeExecRetried)
+                  const wantExec = !written && (wantRun || (!wantWrite && !unsaved && !ran && harnessIntel.needsCodeExecution(stepQuestion, proseText, body.tools, body.messages)))
+                  if ((!wantWrite && !wantExec && !written) || !harnessIntel.mayAskToRun(liveTurn, body.messages))
                     return current()
                       ? require('./final-check.cjs').run(eng, body, sent, {
                           folder: activeFolder, turn: liveTurn, signal, room: capacity - used - cap, said: proseText, measure: measurePrompt, capacity,
                         })
                       : null
                   if (!current() || capacity - used - cap < 200) return null
-                  if (liveTurn) liveTurn.codeExecRetried = true
                   const targetToolName = written || (wantWrite ? 'write' : 'run_python')
                   if (!body.tools.some((t) => t.function?.name === targetToolName)) return null
                   // What the answer may have taken from a file, a mail or the person is never started by the app. The model is asked and may leave it.

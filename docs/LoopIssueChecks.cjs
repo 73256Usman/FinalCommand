@@ -76,6 +76,23 @@ function written() {
   check(got(fence + '\nrun_python code="x"\n' + fence, 'What does run_python code="x" do?') === '', '166: a question about the tool itself')
 }
 
+// 185: a script in the answer that never ran, after the model was asked once already.
+function shown() {
+  const { ranAlready, mayAskToRun } = app('harness-intel.cjs'), block = (s) => 'Here it is:\n```python\n' + s + '\n```\nOutput: 42'
+  const script = 'import csv\nrows = list(csv.reader(open("a.csv")))\nprint(sum(float(r[1]) for r in rows))', ask = user('Compute the total and check it.')
+  const run = (code, ok = true) => step('run_python', { code }, ok ? good('42') : crash('ValueError: x', 'print(1)')), write = step('write', { file_path: 'solution.py', content: script }, 'Created file solution.py')
+  check(ranAlready(block(script), [ask, ...run(script)]), '185: the script of the answer ran')
+  check(ranAlready(block(script + '\n# the total'), [ask, ...write, ...step('pwsh', { command: 'python solution.py' }, '42')]), '185: the file was written and then run')
+  for (const [what, steps] of [['nothing ran', []], ['it crashed', run(script, false)], ['only written', write], ['another one ran', run('import json\nprint(json.dumps(dict(a=1)))')], ['it ran for an earlier request', [...run(script), user('Now compute it for b.csv')]]])
+    check(!ranAlready(block(script), [ask, ...steps]), '185: ' + what)
+  const turn = {}, sofar = [ask]
+  check(mayAskToRun(turn, sofar) && !mayAskToRun(turn, sofar), '185: asked once when nothing happened since')
+  sofar.push(...run('print(6 * 7)')); check(!mayAskToRun(turn, sofar), '185: a script that ran well is no reason to ask again')
+  sofar.push(...write); check(mayAskToRun(turn, sofar) && !mayAskToRun(turn, sofar), '185: asked again after a file was changed')
+  sofar.push(...run('print(1)', false)); check(mayAskToRun(turn, sofar), '185: and after a script failed')
+  sofar.push(...write); check(!mayAskToRun(turn, sofar), '185: three times at most')
+}
+
 // 148: a copy goes back and forth between two versions, and each step takes back the other one.
 function circles() {
   const ask = user('Add a row for the car insurance and keep the colours.')
@@ -98,7 +115,7 @@ function circles() {
 }
 
 async function main() {
-  for (const part of [once, crashing, written, circles]) await part()
+  for (const part of [once, crashing, written, shown, circles]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)

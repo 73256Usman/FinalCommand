@@ -321,6 +321,34 @@ function unrunScript(question, assistantText, tools, messages) {
   if (/\.py\b|\b(?:script|code|program|function|example|show me|how (?:do|can|to))\b/i.test(question)) return false
   return /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText) && requestedFiles(question).length > 0 && !quoted(question, assistantText, messages)
 }
+// The steps of the running request with what came back.
+function stepsNow(messages) {
+  const list = Array.isArray(messages) ? messages : [], now = list.slice(list.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(said(m))) + 1)
+  const back = new Map(now.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, said(m)]))
+  return now.flatMap((m) => m.tool_calls || []).filter((c) => back.has(c.id)).map((c) => {
+    let args = {}
+    try { args = JSON.parse(c.function.arguments) } catch {}
+    const value = back.get(c.id)
+    return { name: c.function.name, args, ok: !/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(value) }
+  })
+}
+// An answer may show the script that it really ran, or the file that it wrote and then ran. Only a script that never ran is a guess.
+function ranAlready(assistantText, messages) {
+  const rows = (s) => String(s || '').split('\n').map((r) => flat(r.replace(/(?:^|\s)#.*$/, '')).trim()).filter((r) => r.length >= 6)
+  const steps = stepsNow(messages), last = steps.findLastIndex((s) => s.ok && /^(?:run_python|pwsh|bash)$/.test(s.name))
+  const ran = new Set(steps.filter((s, i) => s.ok && (s.name === 'run_python' || (i < last && /^(?:write|edit)$/.test(s.name)))).flatMap((s) => rows(s.args.code ?? s.args.content ?? s.args.new_string)))
+  const blocks = [...String(assistantText || '').matchAll(/```(?:python|py)\s*\r?\n([\s\S]*?)```/gi)].map((m) => rows(m[1])).filter((r) => r.length)
+  return blocks.length > 0 && blocks.every((b) => b.filter((r) => ran.has(r)).length >= b.length * 0.8)
+}
+// The model is asked to run what it only showed. Once in a turn, and again after a file was changed or a script failed since: what ran before
+// says nothing about the new one. Three times at most.
+function mayAskToRun(turn, messages) {
+  if (!turn) return true
+  const steps = stepsNow(messages), before = turn.askedToRun
+  if (before && (before.times >= 3 || !steps.slice(before.steps).some((s) => (s.ok ? /^(?:write|edit)$/ : /^(?:run_python|pwsh|bash)$/).test(s.name)))) return false
+  turn.askedToRun = { times: (before?.times || 0) + 1, steps: steps.length }
+  return true
+}
 // "run_python code='…'" in a code block is a step that was only written down. Nothing ran, and the person gets a line they cannot use.
 // It is never started from here: the model is asked to make the call. Gives the name of the tool, or nothing.
 function writtenCall(question, assistantText, tools) {
@@ -416,4 +444,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { flat, fitting, noted, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, needsAll, unrunScript, shownScript, ownScript, writtenCall }
+module.exports = { flat, fitting, noted, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, needsAll, unrunScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }
