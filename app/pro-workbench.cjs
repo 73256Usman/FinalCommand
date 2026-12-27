@@ -260,6 +260,9 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     }
   }
   if (action === 'build_spreadsheet' && payload.sheets) {
+    let had = 0
+    try { if (payload.outputPath && fs.existsSync(payload.outputPath)) had = require('./defects.cjs').book(payload.outputPath)?.charts || 0 } catch {}
+    require('./sheet-charts.cjs').take(payload, wish.ask, had)
     const extras = require('./sheet-extras.cjs'), unknown = extras.unknown(payload.sheets)
     payload.sheets = extras.inside(payload)
     const form = require('./sheet-form.cjs'), S = require('./sheet-sums.cjs'), first = S.settle(payload.sheets, wish.totals, wish.ask), passed = form.passes(payload.outputPath || '')

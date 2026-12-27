@@ -87,8 +87,8 @@ async function beside() {
   const seen = spawnSync(python, ['-X', 'utf8', '-c', `import openpyxl;w=openpyxl.load_workbook(r"${path.join(dir, 'look.xlsx')}").active;print(w["B2"].number_format, w["B5"].font.bold, w["B5"].font.color.rgb, w["C5"].fill.start_color.rgb, w["A1"].font.color.rgb)`], { encoding: 'utf8' }).stdout.trim()
   check(done.created && seen === '$#,##0.00 True 00C00000 001F4E78 00FFFFFF', '148: the finished file shows it', [seen, done])
   check(!done.notMade, 'nothing is missing in this file', done.notMade)
-  const drawn = await docAnalytics({ action: 'build_spreadsheet', outputPath: 'drawn.xlsx', sheets: [{ ...sheet('S', ['Item', 'Cost'], [['Bus', 12]]), charts: [{ type: 'bar' }], notes: '' }] }, dir, undefined, { ask: 'costs with a bar chart' })
-  check(/^charts: this tool does not make that/.test(drawn.notMade), 'a chart that was not made is named', drawn)
+  const drawn = await docAnalytics({ action: 'build_spreadsheet', outputPath: 'drawn.xlsx', sheets: [{ ...sheet('S', ['Item', 'Cost'], [['Bus', 12]]), charts: [{ type: 'bar' }], sparklines: ['B2'], notes: '' }] }, dir, undefined, { ask: 'costs with a bar chart' })
+  check(/^sparklines: this tool does not make that/.test(drawn.notMade) && /no table with names and amounts to draw/.test(drawn.noChart), 'what was not made is named, also a chart over one single row', drawn)
   // One set of fields beside the list of sheets, and names in place of cells.
   const X = app('sheet-extras.cjs'), flat = X.inside({ sheets: [sheet('Log', ['Item', 'Cost'], [['Bus', 12], ['Food', 30]])], formulas: { grand_total: '=SUM(B:B)' }, styles: { Cost: { numberFormat: 'currency' } } })
   is('fields beside the sheets', [rows(flat, 0, 'list my costs'), made(flat, 'list my costs')[0].looks], [['Bus|12', 'Food|30', 'Total|=SUM(B2:B3)'], { B2: '$#,##0.00', B3: '$#,##0.00', B4: '$#,##0.00' }])
@@ -257,8 +257,28 @@ function signs() {
   const own = new Map([[1, new Map([[2, { v: '10', f: false, x: '' }]])], [2, new Map([[2, { v: '', f: true, x: 'B1-4' }]])], [3, new Map([[2, { v: '', f: true, x: 'B3' }]])]])
   is('the value of simple formulas', ['B1+B2', 'SUM(B1:B2)', 'ABS(B1-20)', 'B1*2', 'VLOOKUP(B1,B1:B2,1)', 'B3', 'SUMIF(B1:B2,">0")'].map((x) => value(x, new Map(), own)), [16, 16, 10, null, null, null, 10])
 }
+// 134: "add a chart to it". The tool had none, so the same rows were sent eight times, and the answer said that the chart was there.
+async function charts() {
+  const C = app('sheet-charts.cjs'), D = app('defects.cjs'), { docAnalytics } = app('pro-workbench.cjs'), { runPython } = app('local-tools.cjs')
+  for (const [want, ask] of [['pie', 'Make a budget spreadsheet with a pie chart'], ['any', 'now add a chart to it'], ['bar line', 'add a bar chart and a line chart'], ['pie', 'Mach mir ein Budget in Excel mit einem Kreisdiagramm'], ['any', 'Can you add a chart?'], ['any', 'a budget workbook with a dashboard tab that has charts'], ['any', 'Make budget.xlsx and add a chart into the workbook, then a pdf report'],
+    ['', 'make a spreadsheet of my chart of accounts'], ['', 'build an org chart in excel'], ['', 'make me an excel budget, no charts'], ['', 'Make a budget excel. Do not add any charts.'], ['', 'Create sales.xlsx and a slide deck with a chart of the revenue'], ['', 'plot this data as a png image'], ['', 'what does this chart show?'], ['', 'how do i make a chart in excel?'], ['', 'remove the chart from budget.xlsx'], ['', 'put a chart of it on slide 3 of the deck'], ['', 'chore chart spreadsheet for my kids'], ['', 'write an html page with chart.js']]) is('134: a chart in the workbook: ' + ask, C.wish(ask), want)
+  is('134: the ways a call names its chart', [C.one(true, 'S'), C.one({ chartType: 'column', categories: "'Q3'!A2:A6", series: [{ name: 'Amt', values: "='Q3'!B2:B6" }], anchor: 'D2' }, 'S'), C.one({ type: 'bar', x: 'Month', y: ['Income', 'Costs'], position: 'right' }, 'S'), C.one(false, 'S'), C.one('none', 'S')], [{ sheet: 'S' }, { sheet: 'Q3', type: 'bar', labels: "'Q3'!A2:A6", values: ['Amt'], at: 'D2' }, { sheet: 'S', type: 'bar', labels: 'Month', values: ['Income', 'Costs'] }, null, null])
+  const cost = [['Rent', 1950], ['Groceries', 420], ['Utilities', 185]], go = async (file, ask, more = {}, rows = cost) => { const r = await docAnalytics({ action: 'build_spreadsheet', outputPath: file, sheets: [{ name: 'Budget', headers: ['Item', 'Amount'], rows: [...rows, ['Total', '=SUM(ABOVE)']], ...more }] }, dir, undefined, { ask }); return [r.charts || [], D.book(path.join(dir, file))?.charts, r.notMade || ''] }
+  is('134: the request wants one, and the call forgot it', await go('c1.xlsx', 'make a budget excel with a pie chart'), [['a pie chart on the sheet "Budget" at D2: Amount by Item, rows 2 to 4'], 1, ''])
+  is('134: a chart of the call', await go('c2.xlsx', 'make a budget excel', { chart: { type: 'bar', labels: 'Item', values: 'Amount' } }), [['a bar chart on the sheet "Budget" at D2: Amount by Item, rows 2 to 4'], 1, ''])
+  is('134: a file that is built again keeps its chart', await go('c2.xlsx', 'add gym 40', {}, [...cost, ['Gym', 40]]), [['a bar chart on the sheet "Budget" at D2: Amount by Item, rows 2 to 5'], 1, ''])
+  is('134: without the wish there is none', await go('c3.xlsx', 'make a budget excel'), [[], 0, ''])
+  const file = path.join(dir, 'c3.xlsx'), found = (ask) => D.defects(file, { asked: ask, about: ask, fresh: true }).filter((s) => /chart/.test(s)).join()
+  check(/holds no chart.*from fc_chart import add; add\("c3\.xlsx", type="pie"\)/.test(found('make a budget excel with a pie chart')), '134: a workbook without the chart that was asked for', found('make a budget excel with a pie chart'))
+  is('134: and nothing when none was asked for', found('make a budget excel'), '')
+  const r = await runPython({ code: 'from fc_chart import add\nadd("c3.xlsx", type="pie")', cwd: dir })
+  check(r.exitCode === 0 && /Added a pie chart on the sheet "Budget"/.test(r.stdout) && D.book(file).charts === 1 && !found('make a budget excel with a pie chart'), '134: the line it names draws it', [r.stdout, r.stderr])
+  // Income and costs stand under one heading: the chart shows the costs, never a total.
+  const two = await docAnalytics({ action: 'build_spreadsheet', outputPath: 'c4.xlsx', sheets: [{ name: 'Budget', headers: ['Category', 'Amount'], rows: [['Income', ''], ['Salary', 5400], ['Total Income', '=SUM(B3:B3)'], ['Expenses', ''], ...cost, ['Total Expenses', '=SUM(B6:B8)'], ['Net', '=B4-B9']] }] }, dir, undefined, { ask: 'make a budget excel with a chart' })
+  check(/Amount by Category, rows 6 to 8/.test(two.charts?.[0]), '134: no total in the chart', two)
+}
 async function main() {
-  lastLine(); source(); belowTotal(); signs()
+  lastLine(); source(); belowTotal(); signs(); await charts()
   wishes(); empties(); parts(); summaries(); await beside(); await bank(); await hidden(); await apart(); await stubborn()
   fs.rmSync(temp, { recursive: true, force: true })
   assert.deepEqual(failed, [])

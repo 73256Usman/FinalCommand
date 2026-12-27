@@ -1072,9 +1072,19 @@ def action_build_spreadsheet(req: dict) -> dict:
         for col in ws.columns:
             max_len = max((len(str(c.value or "")) + (5 if c.number_format != "General" else 0) for c in col), default=8)
             ws.column_dimensions[col[0].column_letter].width = min(48, max(10, max_len + 3))
+    drawn, bare = [], 0
+    for c in req.get("charts") or []:
+        import fc_chart
+        try:
+            said = fc_chart.draw(wb, **c)
+        except Exception:
+            said = ""
+        drawn += [said] if said else []
+        bare += not said
     wb.save(str(out))
     gone = [n for n in gone if n not in wb.sheetnames]
-    return {"created": str(out), "sheets": wb.sheetnames, "bytes": out.stat().st_size, **({"oldSheetsGone": gone} if gone else {})}
+    more = {**({"charts": drawn} if drawn else {}), **({"noChart": "There is no table with names and amounts to draw, so no chart is in the file."} if bare and not drawn else {})}
+    return {"created": str(out), "sheets": wb.sheetnames, "bytes": out.stat().st_size, **({"oldSheetsGone": gone} if gone else {}), **more}
 
 
 def action_build_slides(req: dict) -> dict:
