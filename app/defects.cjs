@@ -546,6 +546,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (fresh && ext === 'docx' && !BLANK.test(asked) && !FORM.test(asked)) { const s = unfilled(file); if (s) out.push(s) }
     if (fresh && /^(?:pptx|docx)$/.test(ext) && !out.length) { const s = require('./given.cjs').unsaid(lettering(file), asked, path.basename(file)); if (s) out.push(s) }
     if (ext === 'pptx') { const s = [offSlide(file), crammed(file)].filter(Boolean); out.push(...s) }
+    if (/^(?:docx|pptx|xlsx|md|txt)$/.test(ext) && info.size < 3e6) { const s = require('./credits.cjs').wrong(asked, ext === 'xlsx' ? grids(file).flatMap(({ rows }) => [...rows.values()].map((r) => [...r.values()].map((o) => o.v).join(' | '))).join('\n') : /x$/.test(ext) ? lettering(file) : fs.readFileSync(file, 'utf8')); if (s) out.push(s) }
     if (/^(?:pptx|docx)$/.test(ext)) { const s = [coded(file), uneven(lettering(file))].filter(Boolean); out.push(...s) }
     if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf']; out.push(...crossed(file, info)) }
     const single = onePage(file, ext, part)

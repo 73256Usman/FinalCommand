@@ -487,9 +487,47 @@ function closedEarly() {
   for (const code of ['f(a ? { x: 1 } : b, { y: 2 })', 'f(q ? g({ a: 1 }, b) : c)', 'const l = [{ a: 1 }, { b: 2 }]', 'f({ a: { b: 1 } }, c ? d : e)', 'const o = { a: { b: 1 }, c: 2 }', 'go: for (;;) { f({ a: 1 }, b); break go }', "f('}, b: 1')"]) check(!bracket(code), '137: nothing is wrong with ' + code, bracket(code))
 }
 
+// 165: a new column went into the headings and not into the rows, so each value stood under the wrong heading and every right formula gave 0.
+async function apart() {
+  const { shifted, found, align } = app('row-shift.cjs'), { grids } = app('defects.cjs'), head = ['Date', 'Description', 'Category', 'Amount']
+  const rows = [['2026-07-25', 'Car Insurance', 'Expenses', 165], ['Salary', 'Income', 5400], ['Consulting', 'Income', 950], ['Rent', 'Expenses', 1950]]
+  const book = path.join(dir, 'apart.xlsx'), write = (list) => spawnSync(python, ['-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();s=w.active\nfor r in json.loads(sys.argv[2]): s.append(r)\nw.save(sys.argv[1])', book, JSON.stringify(list)])
+  write([head, ...rows])
+  const said = found(grids(book)), move = /ws\.move_range\("([A-Z\d:]+)", cols=1\)/.exec(said)?.[1]
+  check(/has 3 rows[^]*in row 3 Salary stands under "Date"[^]*5400 stands under "Category"/.test(said) && move === 'A3:C5', '165: rows that stand one column off are found', said)
+  check(app('defects.cjs').defects(book, { fresh: true }).some((s) => /one column too far/.test(s)), '165: also as a fault of the file')
+  // Does the line that the model gets really repair the file?
+  spawnSync(python, ['-c', 'import openpyxl,sys\nw=openpyxl.load_workbook(sys.argv[1]);w.active.move_range(sys.argv[2], cols=1);w.save(sys.argv[1])', book, move])
+  check(!found(grids(book)) && grids(book)[0].rows.get(3).get(4).v === '5400', '165: and the given step puts them right', [...grids(book)[0].rows.get(3)])
+  const { docAnalytics } = app('pro-workbench.cjs'), sheets = [{ name: 'Items', headers: head, rows }, { name: 'Summary', headers: ['Metric', 'Value'], rows: [['Income', "=SUMIF(Items!C:C,\"Income\",Items!D:D)"]] }]
+  const made = await docAnalytics({ action: 'build_spreadsheet', sheets, outputPath: 'aligned.xlsx' }, dir), sheet = grids(path.join(dir, 'aligned.xlsx'))
+  check(/under "Date" was left empty/.test(made.aligned || '') && sheet[0].rows.get(3).get(2).v === 'Salary' && Number(sheet[1].rows.get(2).get(2).v) === 6350, '165: a call with such rows is put right before it writes', [made.aligned, sheet[1] && [...sheet[1].rows.get(2)]])
+  const fine = { months: [['Item', 'Jan', 'Feb', 'Mar'], [['Rent', 900, 900], ['Food', 300, 310, 290]]], notes: [['Item', 'Cost', 'Note'], [['Rent', 900], ['Food', 300, 'x']]], open: [['Task', 'Owner', 'Cost'], [['A', 'Ann'], ['B', 'Bob', 5]]], total: [head, [['2026-07-25', 'Car', 'Expenses', 165], ['Total', '', '', 165]]] }
+  for (const [name, [h, r]] of Object.entries(fine)) check(!shifted(h, r) && !align([{ name, headers: h, rows: r }]).length, '165: nothing is wrong with this table: ' + name, shifted(h, r))
+  const own = [{ name: 'S', headers: head, rows: [['Salary', 'Income', '=B2*2'], ['Rent', 'Expenses', 5]] }]
+  align(own)
+  check(own[0].rows[0].length === 3, '165: a formula that counts with its own place is not moved')
+  for (const f of ['apart.xlsx', 'aligned.xlsx']) fs.rmSync(path.join(dir, f), { force: true })
+}
+
+// 171: "add a $2,500 roof credit": the script added it to what is to be paid.
+async function creditSide() {
+  const { wrong } = app('credits.cjs'), { defects } = app('defects.cjs'), ask = 'Reconcile costs.csv with the $4,500 inspection credit, add a $2,500 roof credit, and export closing.docx with the total closing costs and the net cash to close.'
+  const file = path.join(dir, 'closing.docx'), write = (net) => spawnSync(python, ['-c', 'from docx import Document\nimport sys\nd=Document();t=d.add_table(rows=0,cols=2)\nfor a in (["Total closing costs","50500.0"],["Net cash to close",sys.argv[2]]):\n  c=t.add_row().cells;c[0].text,c[1].text=a\nd.save(sys.argv[1])', file, net])
+  write('48500.0')
+  check(defects(file, { asked: ask, fresh: true }).some((s) => /roof credit of 2,500 was added instead of taken off: 50,500 - 4,500 - 2,500 = 43,500/.test(s)), '171: a credit that was added is found in the file', defects(file, { asked: ask, fresh: true }))
+  write('43500.0')
+  check(!defects(file, { asked: ask, fresh: true }).some((s) => /taken off/.test(s)), '171: and the right sum is left alone')
+  fs.rmSync(file)
+  check(/Look again:[^]*43,500/.test(notice([user(ask), ...ran('ok')], 'Total closing costs: $50,500. Net cash to close: $48,500.')), '171: and in the answer', notice([user(ask), ...ran('ok')], 'Total closing costs: $50,500. Net cash to close: $48,500.'))
+  const one = 'What do I owe on this invoice of $900 after a $100 discount?'
+  check(/800/.test(wrong(one, 'Total: $900. You owe, after the discount: $1,000')) && !wrong(one, 'Total: $900. After the discount: $800'), '171: also with one discount')
+  for (const [q, a] of [[ask, 'Total closing costs $43,500. Net cash to close $43,500.'], ['Add a $200 credit to my income sheet', 'Total income 1,000. Net 1,200.'], ['Make the total cost 20% lower', 'Total 100. Net 120.'], [ask, 'The file is saved.']]) check(!wrong(q, a), '171: nothing is wrong with: ' + a, wrong(q, a))
+}
+
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

@@ -166,7 +166,8 @@ function notice(messages, folder, said = '', turn = null) {
   const done = folder && work(messages, folder)
   if (!done) return ''
   const blind = actions.unread(said, messages), never = actions.unseen(said, messages, folder), cited = require('./cited.cjs').check(String(said || ''), 'answer.md', folder)
-  const open = (cited.length ? `\n\n> **Look again:** ${cited.slice(0, 4).map((s) => s.split('\n').map((x) => x.trim()).join(' ').replaceAll('`', "'")).join(' ')}` : '') + (actions.unfinished(said, done.failed) || actions.refused(said, done.tries)) +
+  const credit = require('./credits.cjs').wrong(done.ask, String(said || ''))
+  const open = (credit ? `\n\n> **Look again:** this answer ${credit.split(/\. (?=A credit)/)[0]}.` : '') + (cited.length ? `\n\n> **Look again:** ${cited.slice(0, 4).map((s) => s.split('\n').map((x) => x.trim()).join(' ').replaceAll('`', "'")).join(' ')}` : '') + (actions.unfinished(said, done.failed) || actions.refused(said, done.tries)) +
     (require('./verdict.cjs').absent(done.ask, String(said || '')) ? '\n\n> **Checked by the app:** this is open, not refuted. The answer names no record that shows the opposite, only that nothing was found, and a missing entry proves nothing.' : '') +
     (blind.length ? `\n\n> **Not confirmed:** ${blind.join(', ')} could not be read, so nothing in this answer about ${blind.length > 1 ? 'them' : 'it'} is proven.` : '') +
     (never.length ? `\n\n> **Not confirmed:** ${never.slice(0, 4).join(', ')} ${never.length > 1 ? 'were' : 'was'} never opened, so nothing in this answer about ${never.length > 1 ? 'them' : 'it'} is proven.` : '') +
