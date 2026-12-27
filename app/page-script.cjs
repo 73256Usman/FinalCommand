@@ -78,6 +78,8 @@ function patch(code, module) {
   return null
 }
 // The whole text of a page or script with the missing brackets in place, and where they went. Null when there is nothing to do or no certain place.
+// What the reader of a browser says about a script, and in which line of it.
+function reader(code) { try { parse(code, false); return '' } catch (e) { reader.line = Number(/^page:(\d+)/m.exec(e.stack || '')?.[1] || 1); return e?.name === 'SyntaxError' ? String(e.message) : '' } }
 function mend(text, file) {
   const js = /\.[cm]?js$/i.test(file)
   if ((!js && !/\.html?$/i.test(file)) || text.length > 3e6 || (!js && TEMPLATE.test(text))) return null
@@ -107,8 +109,10 @@ function before(call, folder, turn) {
       if (page) {
         const run = require('./page-run.cjs'), near = run.reach(String(args.content ?? ''))
         if (near) args.content = near.text
-        tied = run.tie(String(args.content ?? ''), dir) || near && { text: near.text, tied: '' }
-        if (tied) (args.content = tied.text), (tied.tied = [near?.said, tied.tied].filter(Boolean).join(', and it '))
+        const fit = run.heal(String(args.content ?? ''), dir)
+        if (fit) args.content = fit.text
+        tied = run.tie(String(args.content ?? ''), dir) || (near || fit) && { text: String(args.content), tied: '' }
+        if (tied) (args.content = tied.text), (tied.tied = [near?.said, fit?.said, tied.tied].filter(Boolean).join(', and it '))
       }
     }
     else {
@@ -121,6 +125,15 @@ function before(call, folder, turn) {
       let all = done?.text ?? text.slice(0, at) + now + text.slice(at + old.length), end = all.length - (text.length - at - old.length)
       if (done?.put.some((p) => p.at < at || p.at > end)) done = null, (all = text.slice(0, at) + now + text.slice(at + old.length)), (end = at + now.length)
       // A block can follow these lines when they do not end inside a script, a style or a tag.
+      // The line that declares a name often stands above these lines, and then the step takes in both.
+      const fit = page && require('./page-run.cjs').heal(all, dir)
+      if (fit && Math.max(end + fit.text.length - all.length, fit.end) - Math.min(at, fit.at) < 9000) {
+        const from = Math.min(at, fit.at), rest = Math.min(all.length - end, fit.text.length - fit.end)
+        args.old_string = text.slice(from, text.length - rest); args.new_string = fit.text.slice(from, fit.text.length - rest)
+        call.function.arguments = JSON.stringify(args)
+        if (turn) (turn.mended ??= new Map()).set(file.toLowerCase(), Object.assign(done?.put || [], { tied: [near?.said, fit.said].filter(Boolean).join(', and it ') }))
+        return
+      }
       const open = all.slice(0, end).replace(/<!--[^]*?-->/g, ''), out = open.lastIndexOf('>') > open.lastIndexOf('<') && !/<(script|style|select|textarea|svg)\b(?![^]*<\/\1\s*>)/i.test(open.slice(Math.max(...['script', 'style', 'select', 'textarea', 'svg'].map((t) => open.toLowerCase().lastIndexOf('</' + t)), 0)))
       if (page && out) tied = require('./page-run.cjs').tie(all, dir, (block) => all.slice(0, end) + '\n' + block.trimEnd() + all.slice(end))
       if (!done && !tied && !near) return
@@ -232,4 +245,4 @@ function faults(html, folder) {
   out.push(...require('./page-run.cjs').tell(html, folder))
   return out
 }
-module.exports = { faults, bracket, scripts, mend, before }
+module.exports = { reader, faults, bracket, scripts, mend, before }

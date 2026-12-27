@@ -202,6 +202,40 @@ function tied() {
   const lost = tell(page('<input type="range" id="a" value="30"><input type="range" id="b" value="40"><b id="o"></b>', "const el = (id) => document.getElementById(id)\nfunction go() {\nconst a = +el('a').value\nconst b = +document.getElementById('b').value\nconst more = a * b\nel('o').textContent = a * 3\n}\nel('a').oninput = el('b').oninput = go\ngo()"), at).join()
   check(/"b" is read in line \d+ into b, which stands after that only in line \d+ \(const more = a \* b\), and more of line \d+ is used nowhere/.test(lost), 'the way of a value that changes nothing', lost)
 }
-try { broken(); working(); unknown(); alone(); repaired(); asked(); tied() } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) }
+// #137: "const mrr" that the loop raises each month, and a name declared twice. The app puts that right and runs the page as proof.
+function healed() {
+  const { heal, tell } = require(path.join(app, 'page-run.cjs')), { before } = require(path.join(app, 'page-script.cjs')), at = path.join(dir, 'healed')
+  fs.mkdirSync(at)
+  const box = '<input type="number" id="a" value="100"><b id="o"></b>', first = "const el = (id) => document.getElementById(id)\nfunction go() {\n  const mrr = +el('a').value\n", loop = "  for (let i = 0; i < 3; i++) {\n    mrr = mrr * 2\n  }\n", last = "  el('o').textContent = mrr\n}\nel('a').oninput = go\ngo()"
+  const yes = (what, code, want) => { const html = page(box, code), got = heal(html, at); check(got && want.test(got.said) && !tell(got.text, at).length && !heal(got.text, at), what, got && [got.said, tell(got.text, at)]); return got },
+    no = (what, code) => { const got = heal(page(box, code), at); check(!got, what, got?.said) }
+  const fixed = yes('a fixed value that gets a new one', first + loop + last, /^made "mrr" in line \d+ a "let", because line \d+ gives it a new value$/)
+  check(/let mrr = \+el/.test(fixed?.text) && fixed.text.replace('let mrr', 'const mrr') === page(box, first + loop + last), 'and nothing else changes', fixed?.text)
+  yes('one that counts up', first + "  const n = 0\n  n++\n  ++n\n" + last, /^made "n" in line \d+ a "let"/)
+  yes('two of them', first + "  const sum = 0\n  for (const x of [1, 2]) sum += x\n" + loop + last, /"sum"[^]*and made "mrr"/)
+  const twice = yes('a name declared twice', first + '  const start = mrr\n  let mrr = start, left = 5\n' + loop + last, /^took the second declaration of "mrr" out, in line \d+, because line \d+ declares it already/)
+  check(/\n {2}mrr = start; let left = 5\n/.test(twice?.text), 'and its neighbour keeps its own', twice?.text)
+  no('a page that works', first + last)
+  no('the same name in another function', "function a() { const x = 1; return x }\nfunction b() { const x = 2; return x }\ndocument.getElementById('o').textContent = a() + b()")
+  no('another error', first + loop.replace('mrr * 2', 'nothing.here') + last)
+  no('an import that nobody may change', "const list = Object.freeze([1])\n'use strict'\nlist.push(2)")
+  // The step brings the change along, also where the declaration stands above the edited lines.
+  const file = path.join(at, 'p.html'), turn = {}, call = (name, args) => { const c = { function: { name, arguments: JSON.stringify(args) } }; before(c, at, turn); return JSON.parse(c.function.arguments) }
+  const made = call('write', { file_path: 'p.html', content: page(box, first + loop + last) }).content
+  check(!tell(made, at).length && /^made "mrr"/.test(turn.mended.get(file.toLowerCase())?.tied), 'the written page works', [...turn.mended])
+  const was = page(box, first + last)
+  fs.writeFileSync(file, was)
+  const step = call('edit', { file_path: 'p.html', old_string: "  el('o').textContent = mrr\n", new_string: loop + "  el('o').textContent = mrr\n" }), now = was.replace(step.old_string, () => step.new_string)
+  check(was.split(step.old_string).length === 2 && now === page(box, (first + loop + last).replace('const mrr', 'let mrr')), 'and so does an edit', [step, now])
+  // Which names an object has, when the script asks for another one.
+  const other = tell(page(box, "const els = { cashIn: 'a', burnIn: 'a' }\nconst read = () => els.cashInput.value\nread()"), at)
+  check(/"els" has no "cashInput", its names are cashIn, burnIn/.test(other), 'the names that are there', other)
+  // One number of the file that the request is about, and that the page forgot.
+  const { faults } = require(path.join(app, 'page-asked.cjs')), five = (list) => { const f = path.join(at, 'calc' + list.length + '.html'); fs.writeFileSync(f, page(list.map((v) => `<p>${v}</p>`).join('') + '<canvas></canvas><table></table>', '1')); return faults(f, 'build a calculator using the numbers here', at).join() }
+  fs.writeFileSync(path.join(at, 'metrics.json'), '{"cash": 1800000, "mrr": 140000, "burn": 255000, "growth": 5.5, "margin": 80}'); fs.utimesSync(path.join(at, 'metrics.json'), new Date(Date.now() - 9e6), new Date(Date.now() - 9e6))
+  check(/leaves out margin 80 of metrics\.json/.test(five(['1,800,000', '140,000', '255,000', '5.5'])), 'one of five numbers is missing', five(['1,800,000', '140,000', '255,000', '5.5']))
+  check(!five(['1,800,000', '140,000', '255,000', '5.5', '80%']), 'all five are there', five(['1,800,000', '140,000', '255,000', '5.5', '80%']))
+}
+try { broken(); working(); unknown(); alone(); repaired(); asked(); tied(); healed() } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) }
 console.log(failed ? `PageRunChecks: ${failed} FAILED, ${passed} passed` : `PageRunChecks: ${passed} checks passed`)
 process.exit(failed ? 1 : 0)

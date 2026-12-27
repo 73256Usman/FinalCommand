@@ -470,7 +470,15 @@ function child() {
     try { vm.runInContext(s.type === 'module' ? `(async()=>{${code}\n})()` : code, ctx, { filename: s.src || 'page.html', lineOffset: line, timeout: 2500 }) } catch (e) { if (e?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw e; api.fail(e) }
   }
   const say = () => { const s = JSON.parse(api.state()); return s }
-  const finish = () => { process.stdout.write(JSON.stringify(out)); process.exit(0) }
+  // "els.cashInput.value" where the object calls it cashIn: which names it has instead says more than the error.
+  const names = (e) => {
+    const prop = /^Cannot (?:read|set) properties of undefined \((?:reading|setting) '([\w$]+)'\)$/.exec(e.message)?.[1], at = /page\.html:(\d+):\d+/.exec(e.stack)?.[1], line = at && html.split('\n')[at - 1]
+    for (const m of prop ? line.matchAll(new RegExp(String.raw`(?<![\w$.\])])([A-Za-z_$][\w$]*)\.([\w$]+)\.${prop.replace(/\$/g, '\\$&')}(?![\w$])`, 'g')) : []) try {
+      const has = JSON.parse(vm.runInContext(`JSON.stringify(${m[1]} && typeof ${m[1]} === 'object' && !(${JSON.stringify(m[2])} in ${m[1]}) ? Object.keys(${m[1]}) : [])`, ctx, { timeout: 500 }))
+      if (has.length) return { of: m[1], no: m[2], has: has.slice(0, 40) }
+    } catch {}
+  }
+  const finish = () => { for (const s of [out.open, out.fields, out.press]) for (const e of s?.errors.slice(0, 2) || []) e.names = names(e); process.stdout.write(JSON.stringify(out)); process.exit(0) }
   try {
     for (let s; (s = call('next')); ) { s = JSON.parse(s); s.wait ? late.push(s) : run(s) }
     call('parsed'); late.forEach(run); call('ready')
@@ -537,7 +545,7 @@ function said(e, html, files) {
   const from = all.slice(all.indexOf(at) + 1).find((m) => text(m) && m[2] !== at[2])
   const hint = name && LIBRARY.test(name) ? `. The page never loads ${name === 'Chart' ? 'Chart.js' : name}: add its <script src> before this script` : ''
   const list = /^([\w$.]+)\.(\w+) is not a function$/.exec(e.message), found = list && ofMany(list[1], list[2], at[1] === 'page.html' ? html : files[at[1]] || '')
-  return `${e.name}: ${e.message.slice(0, 160)}, in line ${at[2]}${at[1] === 'page.html' ? '' : ' of ' + at[1]}: ${cut(line)}${from ? ` (called in line ${from[2]}: ${cut(text(from))})` : ''}${hint}${found || ''}`
+  return `${e.name}: ${e.message.slice(0, 160)}, in line ${at[2]}${at[1] === 'page.html' ? '' : ' of ' + at[1]}: ${cut(line)}${from ? ` (called in line ${from[2]}: ${cut(text(from))})` : ''}${hint}${found || ''}${e.names ? `. "${e.names.of}" has no "${e.names.no}", its names are ${e.names.has.slice(0, 14).join(', ')}${e.names.has.length > 14 ? ' and more' : ''}` : ''}`
 }
 // Where the script reads a field that changes nothing, and where the value goes from there.
 function trail(id, html) {
@@ -646,4 +654,44 @@ function tie(html, folder, put = (block) => { const at = html.search(/<\/body\s*
   return { text, tied: found.pairs.length ? `connected ${found.pairs.length > 1 ? 'the sliders' : 'the slider'} ${quoted(found.pairs.map((p) => p[0]))} with ${found.pairs.length > 1 ? 'their boxes' : 'its box'} ${quoted(found.pairs.map((p) => p[1]))}, because one did not follow the other` : `made the sliders call ${found.press} while they move, because they only counted after a press on the button` }
 }
 if (require.main === module) child()
-module.exports = { tell, look, tie, reach, LIBRARY }
+// "const mrr = ..." and later "mrr = mrr * 1.05", or the same name declared twice in one block: no line of the page runs then. The model that wrote it took five
+// tries at other lines. A name that gets a new value is one that may change, so "let" is what was meant. Kept only when the page runs without an error after it.
+function heal(html, folder) {
+  const { scripts, reader } = require('./page-script.cjs'), did = []
+  let text = html, at = html.length, end = 0
+  const swap = (from, to, put) => { text = text.slice(0, from) + put + text.slice(to); const by = put.length - (to - from); at = Math.min(at, from); end = Math.max(end >= to ? end + by : end, from + put.length) }
+  const line = (i) => text.slice(0, i).split('\n').length, own = (s) => s.replace(/\$/g, '\\$')
+  // The "const" above this place that declares the name.
+  const loosen = (name, before) => {
+    const s = scripts(text).find((x) => x.src === undefined && x.at <= before && before <= x.at + x.code.length), all = s ? [...text.slice(s.at, before).matchAll(new RegExp(String.raw`(?<![\w$.])(const|let)(\s+(?:[^;\n]*?[,{[]\s*)?${own(name)}\s*(?=[=,}\]]|\bof\b))`, 'g'))] : [], m = all.at(-1)
+    if (!m) return 0
+    const from = s.at + m.index
+    if (m[1] === 'const') swap(from, from + 5, 'let')
+    return line(from)
+  }
+  for (let i = 0; i < 5; i++) {
+    const twice = scripts(text).filter((s) => s.src === undefined && !s.module).map((s) => { const m = /^(?:SyntaxError: )?Identifier '([\w$]+)' has already been declared/m.exec(reader(s.code) || ''); return m && { s, name: m[1], line: reader.line } }).find(Boolean)
+    if (twice) {
+      const from = twice.s.at + twice.s.code.split('\n').slice(0, twice.line - 1).join('\n').length, stop = text.indexOf('\n', from + 1), row = text.slice(from, stop < 0 ? undefined : stop), m = new RegExp(String.raw`(?<![\w$.])(?:const|let)\s+(${own(twice.name)}\s*=(?!=)[^,;()[\]{}]*)([,;]|$)`).exec(row)
+      if (!m) return null
+      const b = from + m.index
+      swap(b, b + m[0].length, m[1].trimEnd() + ';' + (m[2] === ',' ? ' let' : ''))
+      const first = loosen(twice.name, b - 1)
+      if (!first) return null
+      did.push(`took the second declaration of "${twice.name}" out, in line ${line(b)}, because line ${first} declares it already`)
+      continue
+    }
+    const page = whole(text, folder), run = page && start(page)
+    if (!run || run.broken) return null
+    const e = [run.open, run.fields, run.press].flatMap((s) => s?.errors || [])[0]
+    if (!e) return did.length ? { text, said: did.join(', and '), at, end } : null
+    const place = /page\.html:(\d+):(\d+)/.exec(e.stack)
+    if (!/^Assignment to constant variable/.test(e.message) || !place) return null
+    const from = text.split('\n').slice(0, place[1] - 1).join('\n').length + (place[1] > 1 ? 1 : 0), row = text.slice(from).split('\n')[0]
+    const name = [...row.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?:(?:[-+*/%]|\*\*|&&|\|\||\?\?)?=(?![=>])|\+\+|--)|(?:\+\+|--)([A-Za-z_$][\w$]*)/g)].filter((m) => !/\b(?:const|let|var)\s+$/.test(row.slice(0, m.index))).sort((a, b) => Math.abs(a.index - place[2] + 1) - Math.abs(b.index - place[2] + 1)).map((m) => m[1] || m[2])[0], first = name && loosen(name, from)
+    if (!first) return null
+    did.push(`made "${name}" in line ${first} a "let", because line ${place[1]} gives it a new value`)
+  }
+  return null
+}
+module.exports = { heal, tell, look, tie, reach, LIBRARY }

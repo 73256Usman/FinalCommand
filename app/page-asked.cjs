@@ -52,6 +52,8 @@ function faults(file, asked, folder) {
     const loose = look.fields.filter((f) => /^(?:range|number)$/.test(f.type) && (!f.set || !+f.value)).map((f) => f.id).filter(Boolean)
     out.push(`does not begin with the numbers of ${gone[0].file}: ${list(gone.map((x) => `${x.name} ${nice(x.n)}`))} ${gone.length > 1 ? 'stand' : 'stands'} nowhere on the page when it opens.${loose.length ? ` The fields ${list(loose, 8)} have no value of their own, so ${look.fields.some((f) => f.type === 'range' && !f.set) ? 'a slider stands in its middle and ' : ''}the script reads that instead. Give each of them its number in the page itself, on the slider and on the box beside it: value="${gone[0].n}"` : ' Put them in as the first values'}`)
   }
+  // "Using the numbers here", and one of five stands nowhere: a share that changes the result was forgotten.
+  else if (gone.length === 1 && want.length >= 3 && want.length <= 8 && /\b(?:us(?:e|es|ing)|with|from|based on)\b[^.!?\n]{0,20}\b(?:the|these|those|all|my)\b[^.!?\n]{0,12}\b(?:numbers?|metrics|figures|data|values|inputs)\b/i.test(asked)) out.push(`leaves out ${gone[0].name} ${nice(gone[0].n)} of ${gone[0].file}, although the request says to use the numbers of it and the others are there. Show it on the page, give it a field like the others, and use it in the results that depend on it`)
   return out
 }
 module.exports = { faults, lacks, given, shown }
