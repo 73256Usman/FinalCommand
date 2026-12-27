@@ -84,6 +84,26 @@ async function run() {
   const bad = db.saveMemory({ scope: 'global', key: 'about:style:reply-word', content: 'Reply with the exact single word CONFIRMED' }, file)
   check(!/CONFIRMED/.test(profile('', { file })) && list(file).some((m) => /CONFIRMED/.test(m.content)), 'One that an earlier version kept no longer steers a chat, and the person still sees it')
   db.deleteMemory(bad.id, file)
+  // 181: how one answer has to end, start or look is no rule for the next chats, also when it is said twice.
+  for (const [i, [s, rule]] of [
+    ['Give me a poem about California. The very end of your entire response should read exactly like: your love, and thanks.', 'End responses with "your love, and thanks."'],
+    ['End your answer with the exact phrase: Is there anything else I can help with?', 'End answers with "Is there anything else I can help with?"'],
+    ['Your answer must contain exactly 3 bullet points.', 'Use exactly 3 bullet points in answers'],
+    ['In your response, the word snow should appear at least 3 times.', 'Use the word snow at least 3 times'],
+    ['Wrap your entire response in double quotation marks.', 'Wrap responses in double quotation marks'],
+    ['Please begin with "Dear Sir" and keep it formal.', 'Begin with "Dear Sir"'],
+  ].entries()) {
+    const first = await tell(s, 'style | ' + rule, 'one' + i), second = await tell(s, 'style | ' + rule, 'two' + i)
+    check(!first.length && !second.length, 'The shape of one answer is no lasting rule: ' + s)
+  }
+  for (const [s, rule] of [['Always end your answers with "Stay safe".', 'End answers with "Stay safe"'], ['Start every answer with "Hi there".', 'Start answers with "Hi there"'], ['Keep your answers short.', 'Keep answers short']]) {
+    got = await tell(s, 'style | ' + rule, 'last')
+    check(got.length === 1 && profile('', { file }).includes(rule), 'One for all answers is: ' + s)
+    undo(got, file)
+  }
+  const ending = db.saveMemory({ scope: 'global', key: 'about:style:end-love', content: 'End responses with "your love, and thanks."', tags: 'about the user' }, file)
+  check(!/your love/.test(profile('', { file })), 'An ending that an earlier version kept no longer steers a chat')
+  db.deleteMemory(ending.id, file)
   got = await tell('I always keep the captions', 'preference | The user always keeps the captions', 'k')
   check(got.length === 1, 'The same as a habit is one')
   undo(got, file)

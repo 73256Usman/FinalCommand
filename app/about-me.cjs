@@ -14,7 +14,7 @@ const ORDER = /(?:^|[,;:]\s*)(?:(?:and|also|but|please|pls|ok(?:ay)?|hey|so|next
 // Orders about how to talk, whatever the topic is.
 const TALK = /\b(?:answer(?:s|ing)?|repl(?:y|ies|ying)|respon(?:d|se|ses|ding)|say(?:ing)?|talk(?:ing)?|speak(?:ing)?|tell(?:ing)? me|call(?:ing)? me|explain(?:ing)?|ask(?:ing)?(?: me)?|start(?:ing)? (?:every|each|with)|intros?|introductions?|words?|sentences?|paragraphs?|the point|thank(?:ing)?|warn(?:ing)?s?|remind(?:ing|ers?)?)\b/i
 const FORBID = /\b(?:hate|dislike|can'?t stand|tired of|sick of|don'?t|do not|never|stop|avoid|no more|no|quit|without|skip|leave out)\b/i
-const FOREVER = /\b(?:always|never|from now on|in general|every time|in every|all (?:chats|answers|replies)|going forward|ever|stop|again|like i said|i (?:already )?(?:said|told you)|next time|when(?:ever)? you|with me|your (?:answers?|repl(?:y|ies)|responses?|explanations?)|that'?s (?:how|what) i (?:like|want)|in future|in the future|by default)\b/i
+const FOREVER = /\b(?:always|never|from now on|in general|every time|in every|all (?:chats|answers|replies)|going forward|ever|stop|again|like i said|i (?:already )?(?:said|told you)|next time|when(?:ever)? you|with me|your (?:answers|replies|responses|explanations)|that'?s (?:how|what) i (?:like|want)|in future|in the future|by default)\b/i
 // A date or a deadline passes. What depends on it is not lasting.
 const PASSING = /\b(?:today|tonight|tomorrow|yesterday|(?:this|next|by|on|until|before) (?:the )?(?:morning|afternoon|evening|week(?:end)?|month|end|noon|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|right now|deadline|due|asap|waiting|at \d{1,2}(?::\d\d)?(?: ?[ap]m)?)\b/i
 // What somebody else wants, and things that happened once, say nothing lasting about the person.
@@ -33,10 +33,17 @@ const FIXED = /\b(?:[Rr]eply|[Rr]espond|[Aa]nswer|[Ss]ay|[Oo]utput|[Rr]eturn|[Pp
 // "Never say 'delve'" is a rule, and so is "start every answer with 'Hi'".
 const fixed = (s) => FIXED.test(s) && !FORBID.test(s.slice(0, FIXED.exec(s).index)) && !EVERYWHERE.test(s) && !/\b(?:start|begin|end|sign)\b/i.test(s)
 const tied = (s) => fixed(s) || ((NAMED.test(s) || PART.test(s)) && !EVERYWHERE.test(s) && !/\bi (?:always|usually|mostly|never)\b/i.test(s))
+// "The very end of your entire response should read exactly like: ..." orders one answer. "Your answers" means all of them.
+const ANSWER = /\b(?:your|the) (?:(?:entire|whole|full|final|complete) )*(?:answer|reply|response|output)\b/i
+const EDGE = /(?:^\W*(?:(?:and|also|please|pls|then|but|so|the user wants (?:you|me|the assistant) to)\W+)*|\b(?:should|must|to|can you|could you) )(?:end|finish|conclude|close|start|begin|open|sign off|wrap)\b/i
+const QUOTED = /["“\x60'‘][^"”\x60'’\n]{2,}["”\x60'’]|\b(?:exact(?:ly)?|the (?:words?|phrase|sentence|line|text|letters?)|quotation marks|quotes)\b|\bP\. ?S\b|\bpostscript\b|:\s*\S/i
+const COUNTED = /\b(?:exactly|at least|at most|no (?:more|less|fewer) than|fewer than|less than|more than|under|over|only)\s+(?:\d+|a|one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty)\b|\b(?:words?|phrases?|letters?|keywords?)\b.*\b(?:appears?|contains?|includes?|used?)\b|\b(?:contains?|includes?|uses?|add)\b.*\b(?:words?|phrases?|letters?|keywords?|postscript|P\. ?S)\b/i
+const LASTS = /\b(?:always|never|stop|again|whenever|i (?:always|usually|never|like|love|prefer|hate)|(?:your|my|all) (?:answers|replies|responses|messages|e-?mails|letters))\b/i
+const once = (s) => ((EDGE.test(s) && QUOTED.test(s)) || (ANSWER.test(s) && (QUOTED.test(s) || COUNTED.test(s)))) && !LASTS.test(s) && !EVERYWHERE.test(s)
 // Is it a rule for every chat, a wish that counts once it is repeated, or only about the thing at hand?
 function reach(sentence) {
-  if (tied(sentence)) return 'once'
-  if (FOREVER.test(sentence)) return 'always'
+  if (tied(sentence) || once(sentence)) return 'once'
+  if (FOREVER.test(sentence) || EVERYWHERE.test(sentence)) return 'always'
   if (HERE.test(sentence)) return 'once'
   return FORBID.test(sentence) || /\bi (?:love|like|prefer|want|need)\b|\blike an? \w+/i.test(sentence) ? 'always' : 'maybe'
 }
@@ -178,6 +185,7 @@ async function learn(text, { ask, session = '', file, slow = false } = {}) {
   const rules = own.filter(styled), busy = job(text)
   for (const { kind, fact } of found) {
     const known = list(file), key = place(kind, fact, known)
+    let asked = false
     // "Keep the chart" and "use the names as in the file" are orders for the job at hand. They say nothing about the person.
     if (/^(?:style|preference|tool|goal|project|interest)$/.test(kind)) {
       const about = new Set(strip(fact)), from = own.map((s) => [strip(s).filter((w) => about.has(w)).length, s]).sort((a, b) => b[0] - a[0])[0]
@@ -188,6 +196,7 @@ async function learn(text, { ask, session = '', file, slow = false } = {}) {
       const about = new Set(strip(fact)), near = (kind === 'style' && rules.length ? rules : own).map((s) => [strip(s).filter((w) => about.has(w)).length, s]).sort((a, b) => b[0] - a[0])[0]
       const from = near?.[0] ? near[1] : source
       if (reach(from) === 'once') continue
+      asked = EVERYWHERE.test(from) || LASTS.test(from)
       // An order beside a piece of work counts at once only when it says that it is for every chat.
       const far = busy && styled(from) && !EVERYWHERE.test(from) && !/\b(?:i|always)\b/i.test(from) ? 'maybe' : reach(from)
       // "Keep it short" may be meant for one answer. Said in two chats, it is a habit.
@@ -199,7 +208,7 @@ async function learn(text, { ask, session = '', file, slow = false } = {}) {
     if (kind === 'name' && before && /\n/.test(String(text).trim())) continue
     // A preference that says less than the saved one adds nothing.
     if (before && !SINGLE.has(kind) && before.content.toLowerCase().includes(fact.toLowerCase())) continue
-    const { id } = db.saveMemory({ scope: 'global', sessionId: session, key, content: fact, tags: 'about the user' }, file)
+    const { id } = db.saveMemory({ scope: 'global', sessionId: session, key, content: fact, tags: asked ? 'about the user, for every chat' : 'about the user' }, file)
     saved.push({ id, kind, fact, before: before?.content })
   }
   return saved
@@ -213,8 +222,8 @@ function undo(items, file) {
 // The short profile for a new chat: who they are and how they like answers, then what fits the question.
 // Rules for answers are orders, so they stand apart from facts, which are only background.
 function profile(question = '', { file, room = 1100 } = {}) {
-  // Earlier versions also kept an order for one fixed answer, which spoiled every chat after it.
-  const all = list(file).filter((m) => !fixed(m.content))
+  // Earlier versions also kept an order for one fixed answer or one fixed ending, which spoiled every chat after it.
+  const all = list(file).filter((m) => !fixed(m.content) && !(EDGE.test(m.content) && QUOTED.test(m.content) && !/every chat/.test(m.tags) && !EVERYWHERE.test(m.content)))
   if (!all.length) return ''
   const asked = new Set(strip(question))
   const kind = (m) => m.key.slice(KEY.length).split(':')[0]
