@@ -325,7 +325,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
   fs.mkdirSync(scratch || path.dirname(report), { recursive: true })
   if (scratch) fs.mkdirSync(pyEnv().MPLCONFIGDIR, { recursive: true })
   const started = Date.now()
-  const env = { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_CHAT: chat, FC_SINCE: String(require('./wish.cjs').since(chat, homeDir()) / 1000), FC_BEGAN: String(require('./wish.cjs').since(chat, homeDir(), 'birthtimeMs') / 1000), FC_SPARED: sparedIn(chat).map((x) => x.join('>')).join('|'), FC_ASK: String(require('./wish.cjs').load(chat, homeDir()).ask || '').replace(/\0/g, ''), FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '', FC_GIVEN: away.filter((f) => !require('./file-place.cjs').all(root || workdir, path.basename(f)).length).join('|'),
+  const env = { ...pyEnv(), FC_SHOW_VALUES: '1', FC_CHANGES: report, FC_CHILD: '', FC_UNTIL: String((started + limitMs) / 1000), FC_CHAT: chat, FC_SINCE: String(require('./wish.cjs').since(chat, homeDir()) / 1000), FC_BEGAN: String(require('./wish.cjs').since(chat, homeDir(), 'birthtimeMs') / 1000), FC_SPARED: sparedIn(chat).map((x) => x.join('>')).join('|'), FC_ASK: String(require('./wish.cjs').load(chat, homeDir()).ask || '').replace(/\0/g, ''), FC_ROOT: root || workdir, FC_PROTECT: protect.length ? JSON.stringify(protect) : '', FC_GIVEN: away.filter((f) => !require('./file-place.cjs').all(root || workdir, path.basename(f)).length).join('|'),
     ...(quiet && { ...(scratch ? { FC_QUIET: 'write', TEMP: scratch, TMP: scratch } : { FC_QUIET: '1', FC_KEEP: '', FC_CHANGES: '' }), PYTHONSAFEPATH: '1', PYTHONPATH: pyEnv().PYTHONPATH || '', FC_ATTACHED: [...require('./harmless.cjs').GIVEN.map((d) => path.join(homeDir(), d)), ...(require('./harmless.cjs').shown.get(chat) || [])].join('|') }) }
   // Nobody is asked before such a script runs, so it gets no name that looks like a secret. The same rule as for commands.
   if (quiet) for (const k of Object.keys(env)) if (/KEY|PASSWORD|SECRET|TOKEN/i.test(k)) delete env[k]
@@ -375,7 +375,9 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
         const timedOut = stopped === 'time'
         const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0
         const out = boundStream('run_python_stdout', String(stdout || ''))
-        const errOut = boundStream('run_python_stderr', require('./exit-noise.cjs').quieted(stderr), 6000)
+        let where = ''
+        const heardOf = require('./exit-noise.cjs').quieted(stderr).replace(/\n?FC_TIME: ([^\r\n]*)\r?\n?/g, (_, s) => ((where = s), ''))
+        const errOut = boundStream('run_python_stderr', heardOf, 6000)
         // The facts about files, whatever the script itself printed.
         const run = noted(report + '.noted')
         let rows
@@ -389,6 +391,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
         for (const f of [report, report + '.noted']) try { fs.unlinkSync(f) } catch {}
         if (scratch) try { fs.rmSync(scratch, { recursive: true, force: true }) } catch {}
         const restored = [...new Set(back.values())].map((f) => near(f, workdir)), changed = rows.filter((r) => !/^created/.test(r[1])).map((r) => near(r[0], workdir))
+        if (timedOut) errOut.text += `${errOut.text ? '\n' : ''}It was not done after ${Math.round(limitMs / 1000)} seconds and was stopped.${where ? ' ' + where : ''}`
         if (stopped === 'output') errOut.text += '\nIt was stopped because it printed more than 64 MB. Print only what is needed.'
         if (stopped && restored.length) errOut.text += `\n${named(restored)} ${restored.length > 1 ? 'were not finished, so they are again as they were' : 'was not finished, so it is again as it was'} before the script.`
         if (stopped && rows.length) errOut.text += `\nWhat it did until then stays: ${named(rows.map((r) => near(r[0], workdir)))}. The last file can be incomplete. Let the next script go on from there, and do not do the finished part a second time.`

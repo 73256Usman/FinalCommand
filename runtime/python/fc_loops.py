@@ -206,6 +206,81 @@ def _left(tree, scope, seen):
     return []
 
 
+def _grown(loop):
+    """The list of a loop, when every round puts one more thing into that same list. Such a loop never ends."""
+    if not isinstance(loop, (ast.For, ast.AsyncFor)):
+        return None
+    over = loop.iter
+    if isinstance(over, ast.Call) and _name(over.func) == "enumerate" and over.args:
+        over = over.args[0]
+    name = _name(over)
+    # A way out of the loop, or a list that is made anew, may bring it to an end. So may a round that is cut short.
+    if not name or any(isinstance(n, (ast.Break, ast.Return, ast.Raise, ast.Continue, ast.Assert)) for n in ast.walk(loop)):
+        return None
+    if any(isinstance(n, ast.Name) and n.id == name and not isinstance(n.ctx, ast.Load) for s in loop.body for n in ast.walk(s) if not isinstance(s, ast.AugAssign)):
+        return None
+    if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("pop", "remove", "clear", "popleft", "exit", "_exit") for n in ast.walk(loop)):
+        return None
+    for s in loop.body:
+        call = s.value if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call) else None
+        if call and isinstance(call.func, ast.Attribute) and call.func.attr in ("append", "insert") and _name(call.func.value) == name:
+            return name, s.lineno
+    return None
+
+
+def endless(source):
+    """for name, amount in items: ... items.append(...) runs until the time is up. Said before the script starts."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return ""
+    lists = {n.targets[0].id for n in ast.walk(tree) if isinstance(n, ast.Assign) and len(n.targets) == 1 and _name(n.targets[0]) and isinstance(n.value, (ast.List, ast.ListComp))}
+    lists |= {n.targets[0].id for n in ast.walk(tree) if isinstance(n, ast.Assign) and len(n.targets) == 1 and _name(n.targets[0]) and isinstance(n.value, ast.Call) and _name(n.value.func) in ("list", "sorted")}
+    for n in ast.walk(tree):
+        found = _grown(n)
+        if found and found[0] in lists:
+            name, line = found
+            return (
+                f"The script was not started, because it would never end: the loop in line {n.lineno} goes through {name}, and line {line} adds to {name} in every round. "
+                f"Nothing was changed. Put the results into a new list: write new_{name} = [] before the loop, new_{name}.append(...) in it, and use new_{name} after it."
+            )
+    return ""
+
+
+def _biggest(frame):
+    """A list that has grown without end, in the function where the script stands."""
+    big = [(len(v), k) for k, v in frame.f_locals.items() if isinstance(v, (list, dict, set)) and len(v) > 200000]
+    return "".join(f" {k} holds {n:,} entries by now." for n, k in sorted(big, reverse=True)[:1])
+
+
+def watch_time(entry, until):
+    """Shortly before the time is up, say in which line the script is. The app shows that only when it really stopped it."""
+    import os
+    import sys
+    import threading
+    import time
+
+    main = threading.main_thread().ident
+
+    def tell():
+        time.sleep(max(0, until - time.time()))
+        try:
+            frame = sys._current_frames().get(main)
+            while frame and os.path.realpath(frame.f_code.co_filename) != entry:
+                frame = frame.f_back
+            if not frame:
+                return
+            with open(entry, encoding="utf-8-sig", errors="replace") as f:
+                line = f.read().splitlines()[frame.f_lineno - 1].strip()
+            sys.stderr.write(f"\nFC_TIME: The script was in line {frame.f_lineno} then: {line[:160]}.{_biggest(frame)}\n")
+            sys.stderr.flush()
+        except Exception:
+            pass
+
+    if until - time.time() > 0.2:
+        threading.Thread(target=tell, daemon=True).start()
+
+
 def report(source, scope, seen):
     if not source or not seen:
         return []

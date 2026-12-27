@@ -277,6 +277,32 @@ def _letters(module):
     pdf.output = output
 
 
+def _below(module):
+    """heading.add_paragraph("...") is what small models write. It can only mean: a new paragraph below this one."""
+    part = module.Paragraph
+    if hasattr(part, "add_paragraph"):
+        return
+    from docx.oxml import OxmlElement
+
+    after = {}
+
+    def add_paragraph(self, text="", style=None):
+        last = self._p
+        while last in after and after[last].getparent() is not None:
+            last = after[last]
+        new = OxmlElement("w:p")
+        last.addnext(new)
+        after[last] = new
+        made = part(new, self._parent)
+        if text:
+            made.add_run(text)
+        if style is not None:
+            made.style = style
+        return made
+
+    part.add_paragraph = add_paragraph
+
+
 MONEY = re.compile(r"^\s*(-|\()?\s*(?:([$€£])\s?)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?\s?([€£$])?\s*\)?\s*$")
 
 
@@ -330,7 +356,7 @@ def _leftovers(module):
     atexit.register(quiet)
 
 
-ADDED = {"fpdf.fpdf": _letters, "subprocess": lambda module: _commands(), "openpyxl.workbook.workbook": _amounts, "openpyxl.worksheet._writer": _leftovers}
+ADDED = {"fpdf.fpdf": _letters, "docx.text.paragraph": _below, "subprocess": lambda module: _commands(), "openpyxl.workbook.workbook": _amounts, "openpyxl.worksheet._writer": _leftovers}
 
 
 class _After:

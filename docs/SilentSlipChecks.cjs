@@ -66,6 +66,34 @@ async function scripts() {
   assert.match(await said('peak = 0\nfor p in (100, 120, 80):\n    if p > peak: peak = p\n    now = p\nprint("largest", peak, "last", now)'), /^now is set anew[^]*If the last one is meant, go on\./)
   pass('lines that end alike and a second loop with the same names get no remark')
 }
+// A loop over a list that it fills itself never ends. That is said before the script starts, and a script that hangs elsewhere names its line.
+async function endless() {
+  const run = (code, timeoutMs = 60000) => runPython({ code, cwd: work, timeoutMs }), costs = 'items = [("Inspection", 5000), ("Roof", 2500)]\n'
+  const [same, counted, right, copy, queue, cut, taken, hangs, short, doc, pdf] = await Promise.all([
+    run(costs + 'for name, amt in items:\n    if name == "Roof": amt += 1\n    items.append((name, amt))\nopen("never.txt", "w").write("x")'),
+    run('rows = list(range(3))\nfor i, r in enumerate(rows):\n    rows.insert(0, r)'),
+    run(costs + 'new = []\nfor name, amt in items:\n    new.append((name, amt))\nprint(len(new))'),
+    run(costs + 'for name, amt in list(items):\n    items.append((name, amt))\nfor x in items[:]:\n    items.append(x)\nprint(len(items))'),
+    run('next = {"a": ["b", "c"], "b": ["d"], "c": [], "d": []}\nqueue = ["a"]\nfor n in queue:\n    for m in next[n]:\n        queue.append(m)\nprint(queue)'),
+    run('found = [1]\nfor n in found:\n    if n > 50: break\n    found.append(n * 2)\nprint(len(found))'),
+    run('todo = [3, 1]\nfor n in todo:\n    if len(todo) > 8: todo.clear()\n    else: todo.append(n)\nprint(todo)'),
+    run('seen = [1]\nwhile seen:\n    seen.append(seen[-1] + 1)', 5000),
+    run('import time\ntime.sleep(1.2)\nprint("done")', 2000),
+    run('from docx import Document\nd = Document()\nh = d.add_heading("Experience", 1)\nh.add_paragraph("one")\nh.add_paragraph("two", style="List Bullet").add_paragraph("three")\nh.add_paragraph("four")\nd.add_paragraph("end")\nd.save("below.docx")\nprint([(p.text, p.style.name) for p in Document("below.docx").paragraphs])'),
+    run('from fpdf import FPDF\np = FPDF(); p.add_page(); p.set_font("Arial", size=12)\nfor i in range(5): p.cell(200, 10, txt="line", ln=True)\np.output("quiet.pdf")'),
+  ])
+  assert.equal(same.exitCode, 1); assert.ok(same.durationMs < 20000); assert.ok(!fs.existsSync(path.join(work, 'never.txt')))
+  assert.match(same.stderr, /never end: the loop in line 2 goes through items, and line 4 adds to items in every round[^]*new_items = \[\]/)
+  assert.match(counted.stderr, /the loop in line 2 goes through rows, and line 3 adds to rows/)
+  for (const [r, out] of [[right, '2'], [copy, '8'], [queue, "['a', 'b', 'c', 'd']"], [cut, '7'], [taken, '[]']]) { assert.equal(r.exitCode, 0, r.stderr); assert.equal(r.stdout.trim(), out); assert.equal(r.stderr.trim(), '') }
+  pass('a loop that fills its own list is not started, and lists of work that end are left alone')
+  assert.equal(hangs.timedOut, true); assert.match(hangs.stderr, /It was not done after 5 seconds and was stopped\. The script was in line [23] then: (?:while seen:|seen\.append\(seen\[-1\] \+ 1\))\. seen holds [\d,]+ entries by now\./); assert.doesNotMatch(hangs.stderr, /FC_TIME/)
+  assert.equal(short.stdout.trim(), 'done'); assert.equal(short.stderr.trim(), '')
+  pass('a script that was stopped says in which line it stood')
+  assert.equal(doc.stdout.trim(), "[('Experience', 'Heading 1'), ('one', 'Normal'), ('two', 'List Bullet'), ('three', 'Normal'), ('four', 'Normal'), ('end', 'Normal')]", doc.stderr)
+  assert.equal(pdf.exitCode, 0, pdf.stderr); assert.equal(pdf.stderr.trim(), '')
+  pass('a paragraph below a heading is written there, and fpdf says nothing about later versions')
+}
 async function photos() {
   put('draw.py', `from PIL import Image, ImageDraw, ImageFont, ImageFilter
 import random
@@ -154,4 +182,4 @@ async function results() {
   assert.doesNotMatch(gaps.silent('pwsh', { command: 'python test_area.py' }, '(no output)', work, Date.now()), /No test ran/)
   pass('a test file that ran no test is no proof')
 }
-Promise.all([leftOut(), scripts(), lineNumbers(), photos(), steps(), results()]).then(() => console.log('SilentSlipChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {} })
+Promise.all([endless(), leftOut(), scripts(), lineNumbers(), photos(), steps(), results()]).then(() => console.log('SilentSlipChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {} })

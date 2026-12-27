@@ -167,7 +167,21 @@ def _show_values():
                 told = (f.read(), vars(sys.modules["__main__"]))
             if "openpyxl" in told[0]:
                 fc_books.watch(told[0])
+            if os.environ.get("FC_UNTIL") and not _CHILD and not os.environ.get("FC_QUIET"):
+                import fc_loops
+
+                fc_loops.watch_time(os.path.realpath(entry), float(os.environ["FC_UNTIL"]) - 0.8)
             if re_run(entry):
+                import fc_loops
+
+                never = fc_loops.endless(told[0]) if "append" in told[0] or "insert" in told[0] else ""
+                if never:
+                    print(never, file=sys.stderr, flush=True)
+                    os._exit(1)
+                import warnings
+
+                # What a module will do another way some day is of no use here, and fpdf says it for every line of a page.
+                warnings.filterwarnings("ignore", category=DeprecationWarning)
                 import fc_names
 
                 fc_names.supply(told[0], told[1])
