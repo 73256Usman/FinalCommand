@@ -152,13 +152,22 @@ function headless(file, sheets) {
   if (!/\.xlsx$/i.test(file)) return []
   return sheets.flatMap(({ name, rows }) => {
     const top = [...rows].find(([, r]) => [...r.values()].filter((o) => o.t && /\p{L}/u.test(o.v)).length >= 2)
-    if (!top) return []
+    if (!top) return nameless(name, rows, sheets.length)
     const heads = [...top[1]].filter(([, o]) => o.v).map(([c]) => c), body = [...rows].filter(([r]) => r > top[0]), under = [...body.slice(0, 1)].flatMap(([, r]) => [...r]).filter(([, o]) => /^-?\d+(?:\.\d+)?$/.test(o.v) || o.f).map(([c]) => c)
     const bare = under.filter((c) => c > 1 && !heads.includes(c) && body.filter(([, r]) => r.get(c)?.v || r.get(c)?.f).length > Math.max(1, body.length * 0.6))
     // One heading over several columns leaves the others empty on purpose.
     if (!bare.length || heads.length < 2 || body.length < 2 || joined(file, top[0])) return []
     return [`has numbers without a heading in the column${bare.length > 1 ? 's' : ''} ${bare.map(letter).join(' and ')}${sheets.length > 1 ? ` on the sheet "${name}"` : ''} (${bare.slice(0, 3).map((c) => `${letter(c)}${body[0][0]} is ${body[0][1].get(c).v}`).join(', ')}). Write what they are into ${bare.map((c) => letter(c) + top[0]).join(' and ')}`]
   })
+}
+// "Property" alone in row 1, the amounts of three houses below it, and under those "Annual Net Income", "Cap Rate" and "Rank" in column A: the
+// headings were written one below the other, and the rows of data over most of them.
+function nameless(name, rows, sheets) {
+  const all = [...rows].filter(([, r]) => [...r.values()].some((o) => o.v || o.f)).sort((a, b) => a[0] - b[0]), full = ([, r]) => [...r.values()].filter((o) => /^-?\d+(?:\.\d+)?$/.test(o.v) || o.f).length >= 2 && /\p{L}/u.test(r.get(1)?.v || '')
+  const at = all.findIndex(full), body = all.filter(full), single = ([, r]) => { const has = [...r.values()].filter((o) => o.v || o.f); return has.length === 1 && has[0] === r.get(1) && /\p{L}/u.test(has[0].v) ? has[0].v.trim() : '' }
+  if (at !== 1 || body.length < 2 || !single(all[0])) return []
+  const [r, row] = body[0], cols = [...row].filter(([c, o]) => c > 1 && (o.v || o.f)).map(([c]) => c), after = all.slice(all.indexOf(body.at(-1)) + 1).map(single).filter(Boolean)
+  return [`has no heading above the columns ${letter(cols[0])} to ${letter(cols.at(-1))}${sheets > 1 ? ` on the sheet "${name}"` : ''}, so nobody can say what the numbers are${after.length > 1 ? `. ${few(after.map((s) => `"${s.slice(0, 40)}"`), 5)} stand below each other in column A, as if they were rows` : ''}. The headings belong side by side in row ${r - 1}, ws.cell(row=${r - 1}, column=i, value=heading), and column A holds only the names below them`]
 }
 const joined = (file, row) => { const book = unzip(file); return !book || (book.names || []).filter((n) => /^xl\/worksheets\/[^/]+\.xml$/.test(n)).some((n) => new RegExp(`<mergeCell ref="[A-Z]+${row}:`).test(book.read(n) || '')) }
 // Formulas that add up the wrong cells, each with the right one where that is certain. And cells that show an error.
@@ -180,7 +189,7 @@ function missummed(file, asked) {
   }
   const out = [...found].map(([what, all]) => `has ${all.length > 1 ? all.length + ' cells' : 'a cell'} where the formula ${what}: ${few(all, 3)}`)
   if (typed.length) out.push(`has ${typed.length > 1 ? 'fixed numbers' : 'a fixed number'} where a formula belongs, so nothing follows when an amount changes: ${few(typed.map((o) => `${o.here}${o.where} (${o.v}, "${o.name}"${o.is === undefined ? '' : `, and its rows add up to ${o.is}`})`), 3)}. Write there: ${few(typed.map((o) => `${o.here}${o.where} =${o.right}`), 16)}`)
-  if (book) out.push(...require('./sheet-units.cjs').partial(sheets, asked))
+  if (book) out.push(...require('./sheet-units.cjs').partial(sheets, asked), ...require('./sheet-units.cjs').monthly(sheets))
   if (put.length) out[0] += `. The right formula${put.length > 1 ? 's are' : ' is'}: ${few(put, 16)}`
   return out
 }

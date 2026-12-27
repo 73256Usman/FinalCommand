@@ -97,6 +97,29 @@ function fault(at, r, c, x, turned = false) {
   }
   return wrong.length ? { what: wrong.join(', and '), sure: true, right: write(f) } : null
 }
+// The same slip as typed numbers: a script worked out "Cap Rate" from the income of a month, 0.61 % for a house that brings 7.26 % a year.
+// It counts only when every row of the column is such a number, and the amounts for it stand beside it.
+function monthly(sheets) {
+  const { look, letter } = S(), num = (o) => (/^-?\d+(?:\.\d+)?(?:e[-+]?\d+)?$/i.test(String(o?.v ?? '').trim()) ? +o.v : NaN), near = (x, y) => y && Math.abs(x - y) <= Math.abs(y) * 0.01
+  for (const { name, rows } of sheets) {
+    const { top, title, label } = look(rows)
+    if (!top || rows.size > 2000) continue
+    const cols = [...rows.get(top).keys()].map((c) => [c, plain(title(c))]).filter(([, h]) => h), only = (f) => { const all = cols.filter(([, h]) => f(h)); return all.length === 1 ? all[0][0] : 0 }
+    const price = only((h) => PRICE.test(h) && !unit(h) && !NET.test(h) && !RATE.test(h)), year = only((h) => NET.test(h) && !RATE.test(h) && unit(h) === 12), month = only((h) => NET.test(h) && !RATE.test(h) && unit(h) === 1)
+    const gain = only((h) => GAIN.test(h) && !COST.test(h) && !NET.test(h) && unit(h) === 1), cost = only((h) => COST.test(h) && !GAIN.test(h) && !NET.test(h) && unit(h) === 1), body = [...rows].filter(([r]) => r > top && !label(r))
+    const left = (row) => (gain && cost ? num(row.get(gain)) - num(row.get(cost)) : month ? num(row.get(month)) : NaN)
+    for (const [c, h] of cols) {
+      const rate = /\bcap(?:itali[sz]ation)? ?rate\b|\bnet yield\b/i.test(h), net = !rate && c === year
+      if (!(rate && price) && !net) continue
+      const mine = body.filter(([, row]) => row.get(c) && !row.get(c).f && !isNaN(num(row.get(c))) && (net || num(row.get(price)) > 0)), of = (row) => { const m = left(row); return isNaN(m) && rate && year ? num(row.get(year)) / 12 : m }
+      if (mine.length < 2 || !mine.every(([, row]) => { const v = num(row.get(c)), m = of(row); return net ? near(v, m) : near(v, m / num(row.get(price))) || near(v, (m / num(row.get(price))) * 100) })) continue
+      const [r, row] = mine[0], hundred = rate && near(num(row.get(c)), (of(row) / num(row.get(price))) * 100), income = gain && cost ? `(${letter(gain)}${r}-${letter(cost)}${r})*12` : month ? `${letter(month)}${r}*12` : letter(year) + r
+      const right = net ? income : `${income}/${letter(price)}${r}${hundred ? '*100' : ''}`, is = net ? of(row) * 12 : ((of(row) * 12) / num(row.get(price))) * (hundred ? 100 : 1)
+      return [`gives the amount for a month under "${h}"${sheets.length > 1 ? ` on the sheet "${name}"` : ''}: ${letter(c)}${r} is ${row.get(c).v}, and for the whole year it is ${+is.toFixed(4)}. Write =${right} into ${letter(c)}${r}, the same into the ${mine.length - 1} rows after it, and use the new numbers in the answer`]
+    }
+  }
+  return []
+}
 // "Summary" with one house and its cap rate, and "Details" with all three without it: two of the rates stand nowhere.
 const PICKED = /\b(?:top|best|highest|lowest|winner|recommend\w*|selected|selection|example|sample|chosen|filtered|latest)\b/i
 function partial(sheets, asked = '') {
@@ -114,4 +137,4 @@ function partial(sheets, asked = '') {
   }
   return []
 }
-module.exports = { fault, partial }
+module.exports = { fault, partial, monthly }

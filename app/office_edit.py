@@ -1001,7 +1001,15 @@ class Book:
         parts, cols, kept = new, sorted(cells), []
         shown = [cells[c][0] for c in cols]
         if len(parts) != len(cols):
-            if len(parts) == len(head) and set(cols) < set(head):
+            # "Salary | 5400" stands under "Category" and "Amount", with nothing under "Date", and comes back as "Salary | 5400 | Income". What was there
+            # keeps its place. The new value goes under the heading behind it, and without one into the only cell that is still empty.
+            more, tops = len(parts) - len(cols), {c for _, line in self.values.get(sheet, [])[:5] for c in line}
+            if cols and cols[0] > 1 and more > 0 and all(parts) and [flat(p) for p in parts[: len(cols)]] == [flat(s) for s in shown] and set(cols) < set(head):
+                after, gaps = list(range(cols[-1] + 1, cols[-1] + 1 + more)), [c for c in head if c not in cols]
+                if not set(after) <= tops and len(gaps) != more:
+                    raise No(f'Row {row} on the sheet "{sheet}" has empty cells in {", ".join(letter(c) + str(row) for c in gaps)}, and it is not clear where "{parts[-1][:40]}" belongs. Nothing was changed. Write the row with all its cells, an empty one as nothing between two |.')
+                cols += after if set(after) <= tops else gaps
+            elif len(parts) == len(head) and set(cols) < set(head):
                 cols = list(head)
             elif len(parts) > len(cols) and parts[: len(cols) - 1] == shown[:-1] and all(p for p in parts):
                 cols += [c for c in range(cols[-1] + 1, cols[-1] + 1 + len(parts) - len(cols))]

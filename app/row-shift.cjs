@@ -25,6 +25,18 @@ function shifted(head, body) {
   // "Item | Category | Amount" above "Food | 7": the first value most likely stands right.
   return at.length ? { at: at.at(-1), sure: at.length === 1, rows: wrong.map((x) => x.i), first: wrong[0].r } : null
 }
+// One row of a filled table slipped to the left: "Salary | 5400 | Income" between rows such as "| Rent | 1950 | Expense". The other rows say what belongs where.
+function slipped(head, body) {
+  const width = head.length, kinds = body.map((r) => Array.from({ length: width }, (_, c) => kind(r[c]))), out = []
+  if (width < 3 || body.length < 4) return null
+  for (const [i, own] of kinds.entries()) {
+    if (own[width - 1] || !own[0] || TOTAL.test(String(body[i][0]))) continue
+    const base = head.map((_, c) => { const seen = [...new Set(kinds.filter((k, j) => j !== i && k[width - 1]).map((k) => k[c]).filter(Boolean))]; return seen.length === 1 ? seen[0] : '' })
+    const wrong = own.filter((k, c) => k && base[c] && k !== base[c]).length, right = own.slice(0, -1).filter((k, c) => k && k === base[c + 1]).length
+    if (wrong >= 2 && right >= 2 && own.slice(0, -1).every((k, c) => !k || !base[c + 1] || k === base[c + 1])) out.push(i)
+  }
+  return out.length && out.length * 3 <= body.length ? { at: 0, rows: out, first: body[out[0]] } : null
+}
 const letter = (n) => require('./sheet-sums.cjs').letter(n)
 // The same in a file that was written.
 function found(sheets) {
@@ -34,7 +46,7 @@ function found(sheets) {
     const cols = [...rows.get(top).keys()].sort((a, b) => a - b), from = cols[0], last = cols.at(-1), line = (n) => Array.from({ length: last - from + 1 }, (_, i) => { const o = rows.get(n)?.get(from + i); return o?.x ? '=' + o.x : o?.v })
     const body = []
     for (let n = top + 1; rows.has(n) && n < top + 400; n++) body.push(line(n))
-    const head = line(top), bad = shifted(head, body)
+    const head = line(top), bad = shifted(head, body) || slipped(head, body)
     if (!bad) continue
     const r = top + 1 + bad.rows[0], end = top + 1 + bad.rows.at(-1), shows = bad.first.slice(0, -1).map((v, c) => [v, head[c]])
     return `has ${bad.rows.length === 1 ? 'a row' : bad.rows.length + ' rows'}${name ? ` on the sheet "${name}"` : ''} whose values stand one column too far to the left, so nothing stands under "${head.at(-1)}": in row ${r} ${shows.slice(0, 5).map(([v, h]) => `${String(v).slice(0, 30)} stands under "${h}"`).join(', ')}. ` +

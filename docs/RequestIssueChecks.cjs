@@ -816,6 +816,38 @@ async function otherSide() {
   check(plain.stdout.trim() === '2 Date 5', '165: a script may name the new column and ask a row for its number', plain.stdout + plain.stderr)
 }
 // 153 and 165: what a change by edit has to be compared with, a word sought in the wrong column, and averages typed as words.
+// What the tries with the real model left behind on the way to a right budget and a right comparison.
+async function lastSlips() {
+  const dir = path.join(temp, 'last-slips'), at = (f) => path.join(dir, f), wrong = app('defects.cjs')
+  fs.mkdirSync(dir)
+  const book = (f, sheets) => { const r = spawnSync(python, ['-B', '-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]).items():\n s=w.create_sheet(n)\n for r in rows: s.append(r)\nw.save(sys.argv[1])', at(f), JSON.stringify(sheets)], { encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return at(f) }
+  const said = (sheets) => wrong.defects(book(`b${count}.xlsx`, sheets), { fresh: true, asked: 'compare these three houses and make an Excel file' }).join('\n')
+  const houses = [['Cedar', 420000, 3600, 1150], ['Elm', 380000, 3400, 1100], ['Pine', 510000, 4100, 1450]], heads = ['Property', 'Price (USD)', 'Monthly Rent', 'Monthly Expenses', 'Annual Net Income', 'Cap Rate']
+  const homes = (net, cap, h = heads) => ({ S: [h, ...houses.map((x) => [...x, net(x), cap(x)])] }), year = (x) => (x[2] - x[3]) * 12, month = (x) => x[2] - x[3]
+  for (const [by, end] of [[1, ''], [100, '\\*100']]) check(new RegExp(`for a month under "Cap Rate": F2 is 0\\.\\d+, and for the whole year it is ${by === 1 ? '0\\.07' : '7'}\\. Write =\\(C2-D2\\)\\*12/B2${end} into F2`).test(said(homes(year, (x) => (month(x) / x[1]) * by))), '153: a cap rate from the income of a month', said(homes(year, (x) => (month(x) / x[1]) * by)))
+  check(/for a month under "Annual Net Income": E2 is 2450, and for the whole year it is 29400\. Write =\(C2-D2\)\*12 into E2/.test(said(homes(month, (x) => year(x) / x[1]))), '153: a yearly income that is the one of a month', said(homes(month, (x) => year(x) / x[1])))
+  for (const [name, s] of [['a right cap rate', homes(year, (x) => year(x) / x[1])], ['one in percent', homes(year, (x) => (year(x) / x[1]) * 100)], ['a rate of the month that says so', homes(month, (x) => month(x) / x[1], [...heads.slice(0, 4), 'Monthly Net Income', 'Return per month'])]]) check(!/for a month under/.test(said(s)), '153: nothing about ' + name, said(s))
+
+  // The headings one below the other, and the rows over most of them.
+  const down = { S: [['Property'], ...houses.map((x) => [...x, month(x)]), ['Annual Net Income'], ['Cap Rate (%)'], ['Rank']] }
+  check(/no heading above the columns B to E.*"Annual Net Income", "Cap Rate \(%\)", "Rank" stand below each other in column A.*side by side in row 1/.test(said(down)), '153: headings that run down', said(down))
+  for (const s of [{ S: [['Rentals'], heads.slice(0, 4), ...houses] }, { S: [['Notes'], ['One'], ['Two']] }, { S: [heads.slice(0, 4), ...houses] }]) check(!/no heading above/.test(said(s)), '153: a title above a table is fine', said(s))
+
+  // One row of five stands a column too far to the left.
+  const rows = (salary) => ({ T: [['Date', 'Category', 'Amount', 'Type'], ['2026-07-25', 'Car Insurance', 165, 'Expense'], salary, [null, 'Consulting', 950, 'Income'], [null, 'Rent', 1950, 'Expense'], [null, 'Food', 420, 'Expense']] })
+  check(/a row .*one column too far to the left.*in row 3 Salary stands under "Date", 5400 stands under "Category"[^]*move_range\("A3:C3", cols=1\)/.test(said(rows(['Salary', 5400, 'Income']))), '165: a single row that slipped', said(rows(['Salary', 5400, 'Income'])))
+  check(!/too far to the left/.test(said(rows([null, 'Salary', 5400, 'Income']))) && !/too far to the left/.test(said(rows(['2026-07-01', 'Salary', 5400]))), '165: a row without a day or without a kind is none', said(rows(['2026-07-01', 'Salary', 5400])))
+
+  // So the edit itself keeps the values of a row where they stand.
+  const { apply } = app('office-edit.cjs'), list = (f) => [...wrong.grids(at(f))[0].rows].map(([, r]) => [1, 2, 3, 4].map((c) => r.get(c)?.v ?? '').join('|'))
+  const start = [['Date', 'Category', 'Amount'], ['2026-07-25', 'Car Insurance', 165], [null, 'Salary', 5400], [null, 'Rent', 1950]]
+  book('wide.xlsx', { T: start })
+  await apply(at('wide.xlsx'), { old: 'row 1: Date | Category | Amount\nrow 2: 2026-07-25 | Car Insurance | 165\nrow 3: Salary | 5400', new: 'row 1: Date | Category | Amount | Type\nrow 2: 2026-07-25 | Car Insurance | 165 | Expense\nrow 3: Salary | 5400 | Income' })
+  check(list('wide.xlsx')[2] === '|Salary|5400|Income' && list('wide.xlsx')[0] === 'Date|Category|Amount|Type', '165: a new value goes under the new heading', list('wide.xlsx'))
+  book('gap.xlsx', { T: start })
+  await apply(at('gap.xlsx'), { old: 'row 3: Salary | 5400', new: 'row 3: Salary | 5400 | 2026-07-01' })
+  check(/^(?:2026-07-01|46204)[^|]*\|Salary\|5400\|$/.test(list('gap.xlsx')[2]), '165: without a new heading it goes into the only empty cell', list('gap.xlsx'))
+}
 async function editedToo() {
   const dir = path.join(temp, 'edited'); fs.mkdirSync(dir)
   const at = (f) => path.join(dir, f), { grids, defects, twin } = app('defects.cjs'), given = app('given.cjs'), tools = app('local-tools.cjs'), sums = app('sheet-sums.cjs'), { correct } = app('sheet-results.cjs'), { misstated } = app('as-asked.cjs')
@@ -1057,7 +1089,7 @@ async function units() {
 
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }
