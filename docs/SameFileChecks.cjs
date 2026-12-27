@@ -61,8 +61,26 @@ async function signs() {
   await run('from openpyxl import load_workbook\nwb = load_workbook("Budget.xlsx")\nws = wb.create_sheet("Team")\nfor x in [("Team", "Total"), ("North", 3), ("South", 5)]: ws.append(x)\nwb.save("Budget.xlsx")')
   check(!look('Budget.xlsx', ask).length, '148: a total of people is no money', look('Budget.xlsx', ask))
 }
+// Issue 171: "Update slide 3 with the payback". No condition of the loop held, the deck was saved as it was, and "changed" was believed.
+async function idle() {
+  const deck = 'from pptx import Presentation\np = Presentation()\nfor t in ["SunGrid", "Problem", "Unit economics"]:\n    s = p.slides.add_slide(p.slide_layouts[1]); s.shapes.title.text = t; s.placeholders[1].text = "Payback is open"\np.save("Pitch.pptx")'
+  const open = 'from pptx import Presentation\np = Presentation("Pitch.pptx")\ns = p.slides[2]\n', save = '\np.save("Pitch.pptx")'
+  const nothing = /^saved [\w.]+, but NOTHING in it is different from before this script/, now = async (code, first, ask = 'update slide 3 with the unit economics (4.2-year payback)') => { const r = await second(ask, code, first); return r.exitCode ? 'ERROR ' + r.stderr : r.said }
+  let said = await now(open + 'for x in s.placeholders:\n    if x.placeholder_format.type == "BODY" and "old" in x.text: x.text = "4.2-year payback"' + save, deck)
+  check(nothing.test(said) && /3 Unit economics/.test(said) && !/changed Pitch/.test(said), '171: a deck that was saved as it was is not changed', said)
+  for (const [what, line] of Object.entries({ text: 's.placeholders[1].text = "4.2-year payback"', look: 's.shapes.title.text_frame.paragraphs[0].runs[0].font.bold = True', notes: 's.notes_slide.notes_text_frame.text = "4.2 years"', title: 'p.core_properties.title = "SunGrid 2027"' }))
+    check(/^changed Pitch\.pptx/.test(said = await now(open + line + save, deck)), '171: a change is a change: ' + what, said)
+  const word = 'from docx import Document\nd = Document(); d.add_heading("Offer"); d.add_paragraph("Price: 900 euros"); d.save("Offer.docx")'
+  const swap = (a, b) => 'from docx import Document\nd = Document("Offer.docx")\nfor p in d.paragraphs:\n    if "' + a + '" in p.text: p.text = p.text.replace("' + a + '", "' + b + '")\nd.save("Offer.docx")'
+  check(nothing.test(said = await now(swap('800', '950'), word, 'change the price to 950')), '171: the same for a Word file', said)
+  check(/^changed Offer\.docx/.test(said = await now(swap('900', '950'), word, 'change the price to 950')), '171: and a new price is one', said)
+  check(nothing.test(said = await now('from openpyxl import load_workbook\nwb = load_workbook("Budget.xlsx")\nfor r in wb.worksheets[0].iter_rows():\n    for c in r:\n        if c.value == "Holidays": c.value = "Travel"\nwb.save("Budget.xlsx")', plan, 'rename Holidays to Travel')), '171: and for a workbook', said)
+  check(nothing.test(said = await now('t = open("a.csv").read().replace("Oslo", "Bergen")\nopen("a.csv", "w").write(t)', 'open("a.csv", "w").write("Town,Sum\\nParis,3\\n")', 'replace Oslo with Bergen')), '171: and for a plain file', said)
+  check(/^changed a\.csv/.test(said = await now('t = open("a.csv").read().replace("Paris", "Bergen")\nopen("a.csv", "w").write(t)', 'open("a.csv", "w").write("Town,Sum\\nParis,3\\n")', 'replace Paris with Bergen')), '171: where the words stood it is changed', said)
+  check(/^created /.test(said = await now('open("b.csv", "w").write("x")', 'open("a.csv", "w").write("x")', 'make b.csv')), '171: a new file is new', said)
+}
 async function main() {
-  for (const part of [same, two, signs]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [same, two, signs, idle]) await part().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

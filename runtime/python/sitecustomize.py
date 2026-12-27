@@ -551,6 +551,16 @@ def _keep_files():
                 except Exception:
                     pass
             inside = ""
+            if word == "changed" and path in copies and path not in same and not state["back"].get(os.path.normcase(path)) and time.process_time() < end and time.time() < latest:
+                try:
+                    import fc_seen
+
+                    if fc_seen.unchanged(copies[path][0], path):
+                        rows.append([path, f"saved {short(path)}, but NOTHING in it is different from before this script. If something was to change, it did not happen: no condition held or no text was found. Look at the real content and change it there" + (fc_seen.inside(path) if looked < 8 and os.path.getsize(path) else "")])
+                        looked += 1
+                        continue
+                except Exception:
+                    pass
             if now and os.path.isfile(path) and not os.path.getsize(path):
                 inside = "" if path.endswith(("__init__.py", ".gitkeep")) else " (EMPTY, 0 bytes)"
             elif now and path.lower().endswith(".zip"):

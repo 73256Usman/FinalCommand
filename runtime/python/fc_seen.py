@@ -379,6 +379,48 @@ HELD = {"chart": ("chart", "chart|graph|diagram"), "picture": ("pic", "picture|i
 
 
 @functools.lru_cache(8)
+def unchanged(old, new):
+    """Whether a script saved a file and nothing in it is different. A loop whose conditions held for no slide still ends with save(), and "changed" was believed."""
+    import filecmp
+
+    if not old or not os.path.isfile(old) or max(os.path.getsize(old), os.path.getsize(new)) > 60 << 20:
+        return False
+    if filecmp.cmp(old, new, shallow=False):
+        return True
+    if not new.lower().endswith((".xlsx", ".xlsm", ".docx", ".pptx")):
+        return False
+    import zipfile
+
+    from lxml import etree
+
+    def plain(data, name):
+        root = etree.fromstring(data)
+        # A new title or author is a change, the time of saving and the place of the cursor are none.
+        etree.strip_elements(root, "{*}modified", "{*}lastModifiedBy", "{*}revision", "{*}selection", with_tail=False)
+        # The app works out the results of formulas and puts them beside, openpyxl leaves them out.
+        for c in root.iter("{*}c") if name.startswith("xl/worksheets/") else ():
+            if c.find("{*}f") is not None:
+                etree.strip_elements(c, "{*}v", with_tail=False)
+                c.attrib.pop("t", None)
+        if name.endswith((".rels", "[Content_Types].xml")):
+            return sorted(etree.tostring(e, method="c14n") for e in root)
+        return etree.tostring(root, method="c14n")
+
+    try:
+        with zipfile.ZipFile(old) as a, zipfile.ZipFile(new) as b:
+            # The name of the program and a small picture of the first page tell nothing about the content.
+            names = [sorted(n for n in z.namelist() if not re.match(r"docProps/(?:app\.xml|thumbnail)|.*/$", n)) for z in (a, b)]
+            if names[0] != names[1]:
+                return False
+            for n in names[0]:
+                x, y = a.read(n), b.read(n)
+                if x != y and not (n.endswith((".xml", ".rels")) and plain(x, n) == plain(y, n)):
+                    return False
+        return True
+    except Exception:
+        return False
+
+
 def _paper(path):
     """The lines of a Word or PowerPoint file, those in its tables, and how much it holds that no text can give back. Read from its parts: python-docx
     takes seconds for a book, and sees no text box, no logo in the header and no picture that floats. A file that cannot be opened has no lines."""

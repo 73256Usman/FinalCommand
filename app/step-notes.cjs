@@ -201,7 +201,8 @@ function results(name, input, said, folder) {
   if (name === 'write' || name === 'edit') add(String(input.file_path || ''), folder)
   const report = /"fileChanges":\s*(\[(?:"(?:[^"\\]|\\.)*",?\s*)*\])/.exec(said)
   if (report) for (const line of parse(report[1])) {
-    const m = /^(?:created|changed|moved .+? to) (.+)$/.exec(line)
+    // "saved plan.xlsx, but NOTHING in it is different": what was wrong with it still is.
+    const m = /^(?:created|changed|moved .+? to) (.+)$/.exec(line) || /^saved (.+), but NOTHING in it is different/.exec(line)
     if (m) add(m[1]) || add(m[1].split(' (')[0]) || line.split(' to ').some((_, i, all) => line.startsWith('moved ') && i && add(all.slice(i).join(' to ')))
   }
   for (const m of said.matchAll(/"(?:converted|created)":\s*("(?:[^"\\]|\\.)*")/g)) add(String(parse(m[1])), folder)
