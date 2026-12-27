@@ -774,6 +774,8 @@ function check(rows, name = '', book = null, strict = false) {
     const refused = refuses(x) || nowhere(x, book), next = repeated(at, r, c, x), word = wordless(at, r, c, x, book) || misnamed(at, r, c, x, book) || require('./sheet-form.cjs').parted(at, r, c, x, book)
     if (refused) { out.push({ what: refused, sure: true, never: true, here: letter(c) + r, x, right: '' }); continue }
     if (word?.right) { out.push({ ...word, here: letter(c) + r, x }); continue }
+    const signs = require('./sheet-signs.cjs').fault(at, r, c, x, book)
+    if (signs) { out.push({ ...signs, here: letter(c) + r, x }); continue }
     if (next) { out.push({ what: 'is the same as in the row above, so the running total stands still', sure: true, here: letter(c) + r, x, right: next }); continue }
     const words = x.replace(WORD, '') !== x, row = words ? '' : moved(at, r, c, x)
     if (row) { out.push({ what: 'calculates with another row', sure: true, here: letter(c) + r, x, right: row }); continue }
@@ -1075,6 +1077,7 @@ function settle(given, want = '', ask = '') {
       if (!words && (!sure || !now || now === x)) continue
       all[n - 1][column(l) - 1] = '=' + now
       if (!words) fixed.push(`${place} =${now} (it was =${x})`)
+      if (/^leaves out "/.test(what)) for (const [i, k, y] of require('./sheet-signs.cjs').follow(rows, x, now)) { fixed.push(`${(sheets.length > 1 ? `${s.name || 'Sheet'}!` : '') + letter(k) + i} =${y}`); all[i - 1][k - 1] = '=' + y; rows.get(i).set(k, { v: '', f: true, x: y }) }
     }
     // =SUM(B2:B9) | =SUM(C2:C9) | =SUM(D2:D8) in one row of totals: the last one was counted wrongly.
     { const at = open(rows); for (const [n, row] of rows) if (at.label(n)) {
@@ -1136,6 +1139,15 @@ function settle(given, want = '', ask = '') {
     const s = sheets.find((x, i) => titled(x, i) === o.key)
     s.rows[o.r - (s.headers?.length ? 2 : 1)][o.c - 1] = '=' + o.x
     if (!o.same) fixed.push(`${sheets.length > 1 ? `${s.name || 'Sheet'}!` : ''}${letter(o.c)}${o.r} =${o.x} (it was =${o.was}, which leaves out other rows)`)
+    last.get(o.key).get(o.r).set(o.c, { v: '', f: true, x: o.x })
+  }
+  // Income less costs that are below zero already. Only now it is certain which cells the line "Net" reads.
+  if (last.size > 1) for (const [key, rows] of last) for (const [r, row] of rows) for (const [c, o] of row) {
+    const s = o.f && NET.test(look(rows).name(r)) && sheets.find((x, i) => titled(x, i) === key), signs = s && require('./sheet-signs.cjs').fault(open(rows), r, c, o.x, last)
+    if (!signs?.right) continue
+    fixed.push(`${s.name || 'Sheet'}!${letter(c)}${r} =${signs.right} (it was =${o.x})`)
+    s.rows[r - (s.headers?.length ? 2 : 1)][c - 1] = '=' + signs.right
+    row.set(c, { v: '', f: true, x: signs.right })
   }
   const both = BUDGET.test(ask) && !UNTOTALLED.test(ask) ? require('./sheet-form.cjs').signed(sheets, ask) : null
   if (both) {
@@ -1187,4 +1199,4 @@ function broken(given, want, ask, again) {
   const hard = out.filter(([never]) => never).length
   return out.length ? `These formulas cannot work: ${out.sort((a, b) => !!b[0] - !!a[0]).slice(0, 6).map((x) => x[1]).join('; ')}.${sheets.length > 1 ? ` A cell of another sheet needs the name of that sheet, such as '${name(0)}'!B2.` : ''}${out.some(([, x]) => / names the sheet "/.test(x)) ? ' The whole file is written anew, so all its sheets belong into one call.' : ''}${out.some(([, x]) => /names no column/.test(x)) ? ' SUMIF takes the column with the words, the word, and the column with the numbers.' : ''} Correct the formulas and send the whole call again. ${hard ? 'Only a number that the request or a source gives is typed, what follows from others stays a formula. A cell that the person fills in later gets "" and no formula.' : 'If a cell shall stay empty for now, send the same call once more.'}` : ''
 }
-module.exports = { open, look, numbered, reads, column, nameless, faults, RANGE, get words() { return { sided, side, NET, INCOME, COSTS, TAKEN, AMOUNTS, UNIT } }, check, settle, broken, sourced, lacking, products, letter, mistyped, typed, totalled }
+module.exports = { open, look, numbered, reads, column, nameless, faults, RANGE, get words() { return { sided, side, NET, INCOME, COSTS, TAKEN, AMOUNTS, UNIT } }, check, settle, broken, sourced, lacking, products, letter, mistyped, typed, totalled, amountsOf }

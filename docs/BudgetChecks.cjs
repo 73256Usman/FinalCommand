@@ -204,8 +204,33 @@ function source() {
   for (const [what, b, f, q] of [['the rows are there', [totals, full], file, ask], ['income and costs in columns of their own', [split], file, ask], ['the rows of a European file', [full], euro, ask], ['a summary was asked for', [totals], file, 'summarize this bank export in an excel sheet with totals'], ['totals per category', [totals], file, 'make a spreadsheet with the totals per category'], ['no source', [totals], '', ask], ['a blank budget', [totals], file, 'what is in it?']])
     check(rowless(book(...b), f ? [f] : [], q) === '', '144: no word when ' + what, rowless(book(...b), f ? [f] : [], q))
 }
+// 153, 165: a bank export with a minus before every cost, and a summary that takes no notice of it or skips a row.
+function signs() {
+  const { settle } = app('sheet-sums.cjs'), { value } = app('sheet-signs.cjs'), ask = 'clean this bank export into a monthly budget spreadsheet with real totals'
+  const bank = { name: 'Transactions', headers: ['Date', 'Description', 'Amount'], rows: [['2026-04-01', 'Paycheck', 4200], ['2026-04-02', 'Rent', -1650], ['2026-04-05', 'Groceries', -280], ['2026-04-15', 'Freelance', 800]] }
+  const plan = { name: 'Q3 Budget', headers: ['Category', 'Amount'], rows: [['Salary', 5400], ['Consulting', 950], ['Rent', 1950], ['Groceries', 420], ['Utilities', 185]] }
+  const run = (data, rows, q = ask) => { const s = JSON.parse(JSON.stringify([data, { name: 'Summary', headers: ['What', 'Total'], rows }])); return settle(s, 'xlsx', q).sheets.at(-1).rows.map((r) => r[1]) }
+  const up = '=SUMIF(Transactions!C2:C5,">0")', down = '=SUMIF(Transactions!C2:C5,"<0")', every = '=SUM(Transactions!C2:C5)'
+  for (const [what, data, rows, want] of [
+    ['income over a whole list is the income alone', bank, [['Total Income', every], ['Total Expenses', every], ['Net', '=B2-B3']], [up, '=SUM(Transactions!C3:C4)', '=B2+B3']],
+    ['costs that do not stand together', { ...bank, rows: [...bank.rows, ['2026-04-20', 'Gas', -50]] }, [['Total Income', '=SUM(Transactions!C2:C6)'], ['Total Expenses', '=SUM(Transactions!C2:C6)'], ['Net', '=B2-B3']], ['=SUMIF(Transactions!C2:C6,">0")', '=-SUMIF(Transactions!C2:C6,"<0")', '=B2-B3']],
+    ['a column where nothing stands, and a net of two single payments', bank, [['Income', '=SUM(Transactions!G:G)'], ['Expenses', '=SUMIF(Transactions!B:B,"Rent",Transactions!G:G)+SUMIF(Transactions!B:B,"Groceries",Transactions!G:G)'], ['Net Balance', '=Transactions!G5-Transactions!G6']], [up, '=SUMIF(Transactions!B:B,"Rent",Transactions!C:C)+SUMIF(Transactions!B:B,"Groceries",Transactions!C:C)', '=B2+B3']],
+    ['costs below zero are not taken away twice', bank, [['Total Income', up], ['Total Expenses', down], ['Net', '=B2-B3']], [up, down, '=B2+B3']],
+    ['right with a plus', bank, [['Total Income', up], ['Total Expenses', down], ['Net', '=B2+B3']], [up, down, '=B2+B3']],
+    ['right with the costs made positive', bank, [['Total Income', up], ['Total Expenses', '=ABS(SUMIF(Transactions!C2:C5,"<0"))'], ['Net', '=B2-B3']], [up, '=ABS(SUMIF(Transactions!C2:C5,"<0"))', '=B2-B3']],
+    ['one line for everything', bank, [['Balance of the month', every]], [every]],
+    ['a cost that no line counts', plan, [['Total Income', "=SUM('Q3 Budget'!$B$2:$B$3)"], ['Total Expenses', "=SUM('Q3 Budget'!$B$4:$B$5)"], ['Net Savings', "=SUM('Q3 Budget'!$B$2:$B$3)-SUM('Q3 Budget'!$B$4:$B$5)"]], ["=SUM('Q3 Budget'!$B$2:$B$3)", "=SUM('Q3 Budget'!B4:B6)", "=SUM('Q3 Budget'!B2:B3)-SUM('Q3 Budget'!B4:B6)"]],
+    ['savings left out on purpose', { ...plan, rows: [...plan.rows, ['Emergency Fund', 300]] }, [['Total Income', "=SUM('Q3 Budget'!B2:B3)"], ['Total Expenses', "=SUM('Q3 Budget'!B4:B6)"], ['Net', '=B2-B3']], ["=SUM('Q3 Budget'!B2:B3)", "=SUM('Q3 Budget'!B4:B6)", '=B2-B3']],
+    ['a row that has a line of its own', plan, [['Total Income', "=SUM('Q3 Budget'!B2:B3)"], ['Living Expenses', "=SUM('Q3 Budget'!B4:B5)"], ['Utilities', "='Q3 Budget'!B6"]], ["=SUM('Q3 Budget'!B2:B3)", "=SUM('Q3 Budget'!B4:B5)", "='Q3 Budget'!B6"]],
+  ]) is('153, 165: ' + what, run(data, rows), want)
+  is('a stock list with plus and minus is no budget', run({ name: 'Moves', headers: ['Item', 'Change'], rows: [['Bolts', 40], ['Nuts', -12], ['Nails', 7]] }, [['Net change', '=SUM(Moves!B2:B4)']], 'make a stock sheet'), ['=SUM(Moves!B2:B4)'])
+  is('153: a condition over an empty column is no amount', run(bank, [['Paychecks', '=COUNTIF(Transactions!G:G,"Income")'], ['Rent paid', '=SUMIF(Transactions!G2:G5,"Rent",Transactions!C2:C5)']], 'make a sheet').slice(0, 2), ['=COUNTIF(Transactions!G:G,"Income")', '=SUMIF(Transactions!G2:G5,"Rent",Transactions!C2:C5)'])
+  // What a cell comes to is only told where it is certain.
+  const own = new Map([[1, new Map([[2, { v: '10', f: false, x: '' }]])], [2, new Map([[2, { v: '', f: true, x: 'B1-4' }]])], [3, new Map([[2, { v: '', f: true, x: 'B3' }]])]])
+  is('the value of simple formulas', ['B1+B2', 'SUM(B1:B2)', 'ABS(B1-20)', 'B1*2', 'VLOOKUP(B1,B1:B2,1)', 'B3', 'SUMIF(B1:B2,">0")'].map((x) => value(x, new Map(), own)), [16, 16, 10, null, null, null, 10])
+}
 async function main() {
-  lastLine(); source()
+  lastLine(); source(); signs()
   wishes(); empties(); parts(); summaries(); await beside(); await bank(); await hidden(); await apart(); await stubborn()
   fs.rmSync(temp, { recursive: true, force: true })
   assert.deepEqual(failed, [])

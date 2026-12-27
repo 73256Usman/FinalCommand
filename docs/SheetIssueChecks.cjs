@@ -98,7 +98,9 @@ function reread() {
   doubt('one region of two', /"Ink"/, sheet('Data', ['Region', 'Product', 'Sales'], [['North', 'Pen', 1], ['North', 'Pen', 2], ['North', 'Ink', 9], ['South', 'Pen', 4], ['South', 'Ink', 8]]), sheet('North', ['Product', 'Total'], [['Pen', '=SUM(Data!C2:C4)'], ['Ink', '=SUM(Data!C4:C4)']]))
   doubt('a word in two columns', /"Rent"/, sheet('Bank', ['Text', 'Category', 'Amount'], [['Groceries', 'Groceries', -20], ['Rent', 'Housing', -900], ['Rewe', 'Groceries', -30], ['Groceries', 'Pets', -8]]), sum(['Groceries', '=SUM(Bank!C2:C5)'], ['Rent', '=SUM(Bank!C3)']))
   doubt('two tables on one sheet', /"Food"/, sheet('Data', ['Category', 'Planned'], [['Rent', 900], ['Food', 300], ['Rent', 40], ['Actual', 'Amount'], ['Rent', 950], ['Food', 280]]), sum(['Rent', '=SUM(Data!B2:B3)'], ['Food', '=SUM(Data!B3)']))
-  doubt('a name with a blank behind it, which SUMIF does not find', /"Rent"/, data(['Income ', 3000], ['Rent', -900], ['Income', 200]), sum(['Total Income', '=SUM(Data!D2:D4)'], ['Rent', '=SUM(Data!D3)']))
+  doubt('a name with a blank behind it, which SUMIF does not find', /"Rent"/, data(['Income ', 3000], ['Rent', 900], ['Income', 200]), sum(['Total Income', '=SUM(Data!D2:D4)'], ['Rent', '=SUM(Data!D3)']))
+  const signed = put(data(['Income ', 3000], ['Rent', -900], ['Income', 200]), sum(['Total Income', '=SUM(Data!D2:D4)'], ['Rent', '=SUM(Data!D3)']))
+  check(/^Summary!B2 =SUMIF\(Data!D2:D4,">0"\) \(it was/.test(signed), '153: with a minus before every cost the signs settle it', signed)
   doubt('one month of two', /"Housing"/, sheet('Data', ['Date', 'Category', 'Amount'], [['2026-02-01', 'Income', 3100], ['2026-03-01', 'Income', 3200], ['2026-03-02', 'Housing', -1450], ['2026-03-09', 'Income', 90]]), sheet('March', ['What', 'Total'], [['Income', '=SUM(Data!C3:C4)'], ['Housing', '=SUM(Data!C4)']]))
   // Certain are also the same sum beside several names, and income with costs in it.
   const same = [data(['Rent', -900], ['Food', -30], ['Food', -20], ['Fun', -10]), sum(['Rent', '=SUM(Data!D2:D5)'], ['Food', '=SUM(Data!D2:D5)'], ['Fun', '=SUM(Data!D2:D5)'])]
