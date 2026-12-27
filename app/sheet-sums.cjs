@@ -673,7 +673,7 @@ const typedIn = (rows, c) => { const { top } = look(rows); return [...rows].some
 function worth(cell, book) {
   if (!cell) return null
   if (!cell.f) return NUMBER.test(cell.v) ? +cell.v : null
-  const [, cond, list] = /^SUM(IF)?\((.+)\)$/i.exec(cell.x) || [], places = list ? reads(cell.x) : [], o = places.at(-1), rows = o?.sheet && book.get(o.sheet.toLowerCase())
+  const [, cond, list] = /^SUM(IF)?\((.+)\)$/i.exec(once(cell.x)) || [], places = list ? reads(once(cell.x)) : [], o = places.at(-1), rows = o?.sheet && book.get(o.sheet.toLowerCase())
   if (!rows || places.length !== (cond ? 2 : 1)) return null
   const word = cond && /"([^"]*)"/.exec(list)?.[1].toLowerCase(), names = places[0], all = [...rows].filter(([i, row]) => i >= o.r1 && i <= o.r2 && (!cond || row.get(names.c1)?.v.trim().toLowerCase() === word)).map(([, row]) => row.get(o.c1)).filter(Boolean)
   return all.length && all.every((v) => !v.f && NUMBER.test(v.v)) ? all.reduce((n, v) => n + +v.v, 0) : null
@@ -685,6 +685,15 @@ function netOf(at, r, c) {
   if (!NET.test(at.name(r)) || /%|margin|rate|marge|yield|return/i.test(at.name(r))) return ''
   const [plus, minus] = [1, -1].map((s) => [...at.rows.keys()].filter((i) => i !== r && i > at.top && at.label(i) && at.cell(c, i)?.f && sided(at.name(i)) === s))
   return plus.length === 1 && minus.length === 1 ? `${letter(c)}${plus[0]}-${letter(c)}${minus[0]}` : ''
+}
+// "Net Savings = Data!C3+Data!C4-Data!C5": picked cell by cell from the entries, and it comes to something else than the two totals of this summary.
+function picked(at, r, c, x, book) {
+  const right = /[()*/:"]/.test(x.replace(/'(?:[^']|'')+'/g, 's')) || !book ? '' : netOf(at, r, c), all = right ? reads(x) : []
+  if (all.length < 2 || !/^\s*-?[^-+]+(?:[-+][^-+]+)+$/.test(x.replace(/'(?:[^']|'')+'/g, 's')) || all.some((o) => o.sheet === undefined || !book.has(o.sheet.toLowerCase()))) return null
+  const [plus, minus] = right.split('-').map((a) => worth(at.cell(c, +a.replace(/\D+/, '')), book)), signs = [...x.replace(/'(?:[^']|'')+'/g, (s) => '_'.repeat(s.length)).matchAll(/([-+]?)\s*[\w.$]+!/g)].map((m) => (m[1] === '-' ? -1 : 1))
+  if (plus === null || minus === null || signs.length !== all.length) return null
+  const is = all.reduce((n, o, i) => n + signs[i] * (+book.get(o.sheet.toLowerCase()).get(o.r1)?.get(o.c1)?.v || 0), 0)
+  return Math.abs(is - (plus - minus)) < 0.01 ? null : { what: `comes to ${+is.toFixed(2)}, while the totals of the income and of the costs in this column leave ${+(plus - minus).toFixed(2)}`, sure: true, right }
 }
 function typedOver(rows, book) {
   const at = open(rows), out = [], money = (n) => Math.round(n * 100)
@@ -940,13 +949,31 @@ function ofDays(at, r, c, x, book) {
   return found ? { what: `adds up the column "${found}", which holds days and no amounts`, sure: true, right: now } : null
 }
 const open = (rows) => Object.assign(look(rows), { rows })
+// "=SUMIFS(Data!B:B,Data!C:C,"Income",Data!D:D)" has one value too many. The word stands in one column of that sheet and the amounts in one other, so
+// only one formula can be meant.
+function ordered(x, book) {
+  let now = x
+  for (const m of [...x.matchAll(/(?<![\w.])(?:SUMIFS?|SUM)\(/gi)].reverse()) {
+    const from = m.index + m[0].length, { list, end } = inside(x, from), said = list.map((p) => p.trim())
+    if (!refuses(x.slice(m.index, end + 1))) continue
+    const words = said.filter((p) => /^"[^"<>=*?~]+"$/.test(p)), others = said.filter((p) => !words.includes(p)), spots = others.map((p) => reads(p).find((o) => o.said === p)), key = spots[0]?.sheet?.toLowerCase(), rows = key === undefined ? null : book?.get(key)
+    if (words.length !== 1 || !rows || rows.size > 5000 || spots.some((o) => !o || o.sheet?.toLowerCase() !== key || o.c1 !== o.c2)) return ''
+    const { lines, amounts } = amountsOf(rows), word = words[0].slice(1, -1).trim().toLowerCase(), cols = [...new Set(lines.flatMap(([, row]) => [...row].filter(([, o]) => !o.f && String(o.v).trim().toLowerCase() === word).map(([k]) => k)))]
+    if (amounts.length !== 1 || cols.length !== 1) return ''
+    const area = (k) => `'${(rows.sheet || key).replaceAll("'", "''")}'!${letter(k)}:${letter(k)}`
+    now = now.slice(0, m.index) + `SUMIF(${area(cols[0])},${words[0]},${area(amounts[0])})` + now.slice(end + 1)
+  }
+  return now === x ? '' : now
+}
+// "Data!C2:Data!C5" is the range Data!C2:C5.
+const once = (x) => x.replace(TWICE, '$1$2:$3'), TWICE = /((?:'(?:[^']|'')+'|[\p{L}\p{N}_.]+)!)(\$?[A-Z]{1,3}\$?\d*):\1(\$?[A-Z]{1,3}\$?\d*)(?![\w(!])/giu
 // Every wrong sum of a sheet, with the right formula where it is known. "never" is what no program can work out.
 // name is the sheet itself, and book holds the rows of all sheets by their small name.
 // strict: amounts of the request were forgotten, so an empty cell is none to fill in later.
 function check(rows, name = '', book = null, strict = false) {
   const at = Object.assign(open(rows), { strict, book, tab: name || rows.sheet || '' }), out = [], own = name.toLowerCase()
   // "=Gesamt!C2/3" on the sheet Gesamt means its own cell.
-  const near = (x) => (own ? x.replace(/'((?:[^']|'')+)'!|([\p{L}\p{N}_.]+)!/gu, (all, a, b) => ((a || b).replaceAll("''", "'").toLowerCase() === own ? '' : all)) : x)
+  const near = (x) => (own ? once(x).replace(/'((?:[^']|'')+)'!|([\p{L}\p{N}_.]+)!/gu, (all, a, b) => ((a || b).replaceAll("''", "'").toLowerCase() === own ? '' : all)) : once(x))
   for (const [r, row] of rows) for (const [c, { x: said, v, a }] of row) {
     // A formula over several cells that is marked as one works like that.
     if (a) continue
@@ -969,9 +996,11 @@ function check(rows, name = '', book = null, strict = false) {
     const days = ofDays(at, r, c, x, book)
     if (days) { out.push({ ...days, here: letter(c) + r, x }); continue }
     const refused = refuses(x) || nowhere(x, book), next = repeated(at, r, c, x), word = wordless(at, r, c, x, book) || misnamed(at, r, c, x, book) || require('./sheet-form.cjs').parted(at, r, c, x, book) || require('./sheet-form.cjs').unkind(at, r, c, x, book)
+    const order = refused && ordered(x, book)
+    if (order) { out.push({ what: refused, sure: true, here: letter(c) + r, x, right: order }); continue }
     if (refused) { out.push({ what: refused, sure: true, never: true, here: letter(c) + r, x, right: '' }); continue }
     if (word?.right) { out.push({ ...word, here: letter(c) + r, x }); continue }
-    const far = astray(at, r, c, x, book)
+    const far = astray(at, r, c, x, book) || picked(at, r, c, x, book)
     if (far) { out.push({ ...far, here: letter(c) + r, x }); continue }
     const units = require('./sheet-units.cjs').fault(at, r, c, x)
     if (units) { out.push({ ...units, here: letter(c) + r, x }); continue }
@@ -999,6 +1028,8 @@ function check(rows, name = '', book = null, strict = false) {
     const now = swap(said)
     if (now !== said && now.length < 8000) out.push({ what: 'uses a sum that is wrong in its own line too', sure: true, here: letter(c) + r, x: said, right: now })
   }
+  // Who puts a formula right looks for it as it stands in its cell.
+  for (const o of out) { const real = o.text ? '' : rows.get(+o.here.replace(/\D+/, ''))?.get(column(/^[A-Z]+/.exec(o.here)[0]))?.x; if (real && once(real) !== real) o.x = real }
   return out
 }
 function resolve(at, r, c, x) {

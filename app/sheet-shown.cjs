@@ -1,0 +1,39 @@
+'use strict'
+// What a finished workbook shows a person, where the cells alone look right.
+const letter = (n) => (n > 26 ? letter(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
+const RATE = /%|\b(?:rate|percent\w*|pct|share|margin|yield|interest|apr|apy|discount|occupancy|vacancy|anteil|quote|zins\w*|prozent)\b/i
+// "Growth 250%" may well be meant.
+const GROWS = /\b(?:growth|increase|change|return|roi|markup|multiple|progress|of (?:plan|budget|target|goal)|vs)\b/i
+// A cap rate of 7 with the format "0.00%" shows as 700.00%. Excel multiplies by 100 itself, so the cell has to hold 0.07.
+function hundredfold(file, sheets) {
+  const show = require('./sheet-results.cjs').shown(file)
+  for (const { name, rows } of sheets.slice(0, 8)) {
+    const top = [...rows].find(([, r]) => [...r.values()].filter((o) => /\p{L}/u.test(o.v) && !o.f).length >= 2)?.[0]
+    if (!top) continue
+    for (const [c, head] of rows.get(top)) {
+      const cells = [...rows].filter(([r, row]) => r > top && row.has(c)).map(([r, row]) => [r, row.get(c), row]).filter(([, o]) => !o.t && /^-?\d+(?:\.\d+)?$/.test(o.v))
+      if (!cells.length || !cells.every(([, o]) => /%$/.test(show(o)))) continue
+      const nums = cells.map(([, o]) => Math.abs(+o.v)), mid = [...nums].sort((a, b) => a - b)[nums.length >> 1]
+      // One amount of the row divided by another one gives the rate: then nothing is left to guess.
+      const near = (row, v) => { const all = [...row].filter(([k, o]) => k !== c && !o.t && /^-?\d+(?:\.\d+)?$/.test(o.v)).map(([, o]) => Math.abs(+o.v)); return all.some((a) => all.some((b) => a && b && a !== b && Math.abs(a / b - v / 100) <= Math.max(6e-5, v * 6e-5))) }
+      const sure = nums.every((v) => v >= 0.3) && cells.length > 1 && cells.every(([, o, row]) => near(row, Math.abs(+o.v)))
+      if (!sure && !(RATE.test(head.v) && !GROWS.test(head.v) && nums.every((v) => v > 1) && mid >= 3)) continue
+      const [first] = cells, places = cells.map(([r]) => r), at = letter(c) + places[0] + (places.length > 1 ? ' to ' + letter(c) + places.at(-1) : '')
+      return 'shows ' + show(first[1]) + ' under "' + head.v.slice(0, 40) + '" (' + letter(c) + first[0] + (sheets.length > 1 ? ' on the sheet "' + name + '"' : '') + ') where ' + +(+first[1].v).toFixed(2) + '% is meant: the format with % multiplies by 100 by itself. ' + (cells.some(([, o]) => o.f) ? 'Take the *100 out of the formulas in ' + at + ' and keep the format' : 'Divide the values in ' + at + ' by 100 and keep the format')
+    }
+  }
+  return ''
+}
+// "Highest Annual Net Income | Cedar Duplex", and Pine Duplex has more in the table above it.
+function winners(sheets, file) {
+  const { ranked } = require('./file-totals.cjs'), out = []
+  for (const { name, rows } of sheets.slice(0, 8)) for (const [r, row] of rows) {
+    const cells = [...row].filter(([, o]) => o.v)
+    if (cells.length < 2 || cells.length > 3) continue
+    const [[, a], [c, b]] = cells
+    if (a.f || b.f || !/\p{L}{2}/u.test(a.v) || !/\p{L}/u.test(b.v) || a.v.length > 60 || b.v.length > 80) continue
+    for (const w of ranked(a.v + ': ' + b.v, sheets, file)) out.push(letter(c) + r + (sheets.length > 1 ? ' on the sheet "' + name + '"' : '') + ' says "' + a.v.slice(0, 40) + ': ' + b.v.slice(0, 40) + '", but ' + w.words)
+  }
+  return out.length ? 'names the wrong row: ' + out.slice(0, 4).join('; ') + '. Correct ' + (out.length > 1 ? 'these cells' : 'this cell') : ''
+}
+module.exports = { hundredfold, winners }

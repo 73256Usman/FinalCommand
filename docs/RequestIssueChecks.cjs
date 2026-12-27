@@ -1211,6 +1211,62 @@ async function units() {
 }
 
 // #153, #165: what the last tries left behind in a workbook or said about it.
+async function shownWrong() {
+  const dir = path.join(temp, 'shown-wrong'), at = (f) => path.join(dir, f), { defects, grids } = app('defects.cjs'), { settle, broken } = app('sheet-sums.cjs')
+  fs.mkdirSync(dir)
+  // looks: the number format of a column, from the second row on.
+  const book = (f, all, looks = {}) => { const r = spawnSync(python, ['-B', '-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();w.remove(w.active)\nlooks=json.loads(sys.argv[3])\nfor n,rows in json.loads(sys.argv[2]).items():\n s=w.create_sheet(n)\n for r in rows: s.append(r)\n for c,l in looks.items():\n  for x in s[c][1:]: x.number_format=l\nw.save(sys.argv[1])', at(f), JSON.stringify(all), JSON.stringify(looks)], { encoding: 'utf8' }); if (r.status) throw new Error(r.stderr); return at(f) }
+  const faults = (f, all, looks) => defects(book(f, all, looks), { asked: 'Build a clean Excel workbook of these loans.', fresh: true }).join('\n')
+
+  // A rate of 6.5 in a cell that shows percent is 650%.
+  const loans = (head, rates) => [['Bank', 'Loan', 'Interest paid', head], ...rates.map((v, i) => [['North', 'South', 'East'][i], 20000 + i * 5000, 1300 + i * 210, v])]
+  const high = faults('loans.xlsx', { Loans: loans('Interest rate (%)', [6.5, 6.04, 5.73]) }, { D: '0.00%' })
+  check(/shows 650\.00% under "Interest rate \(%\)" \(D2\) where 6\.5% is meant[^]*Divide the values in D2 to D4 by 100/.test(high), '153: a rate that shows a hundred times too high', high)
+  check(/Divide the values/.test(faults('part.xlsx', { Loans: loans('Paid of loan', [6.5, 6.04, 5.733]) }, { D: '0.0%' })), '153: also under another name, when the row says what it is')
+  for (const [f, head, rates, look] of [['a.xlsx', 'Interest rate (%)', [0.065, 0.0604, 0.0573], '0.00%'], ['b.xlsx', 'Interest rate (%)', [6.5, 6.04, 5.73], '0.00'], ['c.xlsx', 'Growth', [3.5, 4.1, 5.2], '0%'], ['d.xlsx', 'Occupancy rate', [1, 0.94, 0.88], '0%'], ['e.xlsx', 'Interest rate (%)', [6.5, 6.04, 5.73], '0.00"%"']])
+    { const said = faults(f, { Loans: loans(head, rates) }, { D: look }); check(!/is meant/.test(said), '153: this percentage is right: ' + f + ' ' + head, said) }
+
+  // "Highest" and the name of another row.
+  const farms = [['Farm', 'Fields', 'Cows', 'Milk'], ['Hill', 12, 40, 900], ['Lake', 9, 55, 1300], ['Moor', 15, 31, 700], []], tops = (a, b) => faults('farms.xlsx', { Farms: [...farms, ['Highest milk', a], ['Fewest fields', b]] })
+  check(/B6 says "Highest milk: Hill", but the highest milk is lake with 1,300/.test(tops('Hill', 'Lake')) && !/Fewest/.test(tops('Hill', 'Lake')), '153: the wrong name behind "Highest"', tops('Hill', 'Lake'))
+  check(/B7 says "Fewest fields: Moor"/.test(tops('Lake', 'Moor')) && !/names the wrong row/.test(tops('Lake', 'Lake')), '153: and behind "Fewest", and right names stay', tops('Lake', 'Moor'))
+
+  // Two totals that both count a row which may be either.
+  const ask = 'Create a budget workbook with live formulas for Total Income, Total Expenses and Net Savings.', flat = (names) => ({ name: 'Items', headers: ['Item', 'Amount'], rows: names.map((n, i) => [n, 1000 - i * 100]) })
+  const sums = (names, plus, minus) => JSON.stringify([flat(names), { name: 'Summary', headers: ['Metric', 'Value'], rows: [['Total Income', '=SUM(Items!' + plus + ')'], ['Total Expenses', '=SUM(Items!' + minus + ')'], ['Net Savings', '=B2-B3']] }])
+  const open = sums(['Wages', 'Tutoring', 'Rent', 'Food'], 'B2:B5', 'B3:B5'), told = broken(open, 'all', ask)
+  check(/both count "Tutoring", and nothing on that sheet says which rows are income/.test(told) && settle(open, 'all', ask).sheets[1].rows[0][1] === '=SUM(Items!B2:B5)', '165: nobody guesses whether tutoring is earned', told)
+  check(settle(sums(['Wages', 'Rent', 'Food', 'Phone'], 'B2:B5', 'B3:B5'), 'all', ask).sheets[1].rows[0][1] === '=SUM(Items!B2:B2)', '165: with costs only on the other side the total is put right as before', settle(sums(['Wages', 'Rent', 'Food', 'Phone'], 'B2:B5', 'B3:B5'), 'all', ask).sheets[1].rows)
+
+  // SUMIFS with a value too many, a range that names its sheet twice, and a net picked cell by cell.
+  const kinds = { name: 'My Items', headers: ['Item', 'Kind', 'Amount'], rows: [['Wages', 'Income', 3000], ['Shop', 'Income', 500], ['Rent', 'Expense', 1100], ['Food', 'Expense', 400]] }, fixed = (rows) => settle(JSON.stringify([kinds, { name: 'Summary', headers: ['Metric', 'Value'], rows }]), 'all', ask).sheets[1].rows.map((r) => r[1])
+  const slid = fixed([['Total Income', "=SUMIFS('My Items'!A:A,'My Items'!B:B,\"Income\",'My Items'!C:C)"], ['Total Expenses', "=SUMIFS('My Items'!C:C,'My Items'!B:B,\"Expense\")"], ['Net Savings', '=B2-B3']])
+  check(slid.join() === "=SUMIF('My Items'!B:B,\"Income\",'My Items'!C:C),=SUMIFS('My Items'!C:C,'My Items'!B:B,\"Expense\"),=B2-B3", '165: the word and the amounts say how SUMIFS was meant', slid)
+  const twice = fixed([['Total Income', '=SUM(My Items!$C$2:My Items!$C$3)'], ['Total Expenses', '=SUM(My Items!$C$4:My Items!$C$4)'], ['Net Savings', '=My Items!$C$3+My Items!$C$4-My Items!$C$5']])
+  check(/^=SUM\('My Items'!\$C\$2:'My Items'!\$C\$3\),=SUM\('My Items'!C4:C5\),=B2-B3$/.test(twice.join()), '165: a range that names its sheet twice is read like any other, and the net follows the totals', twice)
+  const right = ["='My Items'!C2+'My Items'!C3-'My Items'!C4-'My Items'!C5"], kept = fixed([['Total Income', "=SUM('My Items'!C2:C3)"], ['Total Expenses', "=SUM('My Items'!C4:C5)"], ['Net Savings', right[0]]])
+  check(kept[2] === right[0] || kept[2] === '=B2-B3', '165: a net that is right stays right', kept)
+
+  // The old text ends early and the new one repeats the rows below with their numbers.
+  const { apply } = app('office-edit.cjs'), rows = (f) => [...grids(at(f))[0].rows].map(([r, row]) => r + ':' + [...row.values()].map((o) => o.v || '=' + o.x).join(','))
+  const start = [['Task', 'Hours'], ['Plan', 4], ['Build', 9], ['Test', 3]]
+  book('tasks.xlsx', { Work: start })
+  await apply(at('tasks.xlsx'), { old: 'row 1: Task | Hours\nrow 2: Plan | 4', new: 'row 1: Task | Hours | Who\nrow 2: Plan | 4 | Ann\nrow 3: Build | 9 | Bo\nrow 4: Test | 3 | Cy\nrow 5: Ship | 1 | Ann' })
+  check(rows('tasks.xlsx').join(' / ') === '1:Task,Hours,Who / 2:Plan,4,Ann / 3:Build,9,Bo / 4:Test,3,Cy / 5:Ship,1,Ann', '165: the rows below are changed and not put in a second time', rows('tasks.xlsx'))
+  book('total.xlsx', { Work: [...start, ['Total', '=SUM(B2:B4)']] })
+  await apply(at('total.xlsx'), { old: 'row 2: Plan | 4\nrow 3: Build | 9', new: 'row 2: Plan | 4\nrow 3: Build | 10\nrow 4: Test | 3\nrow 5: Ship | 1\nrow 6: Total | =SUM(B2:B5)' })
+  check(/^1:Task,Hours \/ 2:Plan,4 \/ 3:Build,10 \/ 4:Test,3 \/ 5:Ship,1 \/ 6:Total,/.test(rows('total.xlsx').join(' / ')) && grids(at('total.xlsx'))[0].rows.get(6).get(2).x === 'SUM(B2:B5)', '165: also with a total below them', rows('total.xlsx'))
+  // The day of a row that was asked for one turn earlier.
+  const { forgotten } = app('given.cjs'), { question } = app('final-check.cjs'), costs = (f, more = []) => grids(book(f, { Costs: [['Item', 'Amount', ...(more.length ? ['Date'] : [])], ['Rent', 900], ['Boat hire', 240, ...more]] })), first = ['Add a new expense row on 2026-05-14 for Boat hire ($240).'], next = 'Show the amounts as currency.'
+  const day = forgotten(costs('boat.xlsx'), first, next, 'boat.xlsx')
+  check(/holds 2026-05-14 nowhere, although an earlier request of this chat gives this day[^]*ws\["C3"\] = datetime\.date\(2026, 5, 14\)/.test(day), '165: a day from the request before is still wanted', day)
+  check(!forgotten(costs('day.xlsx', ['2026-05-14']), first, next, 'day.xlsx') && !forgotten(costs('boat.xlsx'), first, 'Remove the date column.', 'boat.xlsx') && !forgotten(costs('boat.xlsx'), ['Add a new expense row on 2026-05-14 for Diesel ($60).'], 'Sort it.', 'boat.xlsx'), '165: a day that is there, one that shall go and a row that is gone are left alone')
+  const chat = (ask) => question([{ role: 'user', content: ask }, { role: 'assistant', content: 'Done.' }, { role: 'user', content: next }, { role: 'assistant', content: '', tool_calls: [{ id: 'e', type: 'function', function: { name: 'edit', arguments: JSON.stringify({ file_path: at('boat.xlsx'), old_string: 'row 2: Rent | 900', new_string: 'row 2: Rent | 900.0' }) } }] }, { role: 'tool', tool_call_id: 'e', content: 'The file ' + at('boat.xlsx') + ' has been updated successfully.' }], dir, { at: Date.now() - 60000 }, 'Done.')
+  check(/although an earlier request of this chat gives this day/.test(chat(first[0])) && !/earlier request of this chat/.test(chat('Add a new expense row for Boat hire ($240).')), '165: and the second look at the file says so', chat(first[0]))
+  book('new.xlsx', { Work: start })
+  await apply(at('new.xlsx'), { old: 'row 2: Plan | 4', new: 'row 2: Plan | 4\nrow 3: Draw | 2' })
+  check(rows('new.xlsx').join(' / ') === '1:Task,Hours / 2:Plan,4 / 3:Draw,2 / 4:Build,9 / 5:Test,3', '165: a new row between two others is still put in', rows('new.xlsx'))
+}
 async function lastTries() {
   const dir = path.join(temp, 'last-tries'), at = (f) => path.join(dir, f), { defects, grids } = app('defects.cjs'), { check: look, spelled } = app('sheet-sums.cjs'), { days } = app('file-totals.cjs')
   fs.mkdirSync(dir)
@@ -1283,7 +1339,7 @@ async function lastTries() {
 
 async function main() {
   await open()
-  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
+  for (const part of [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong]) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
 }

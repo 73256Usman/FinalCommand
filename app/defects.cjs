@@ -630,6 +630,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     }
     if (fresh && folder && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = unpriced(file, folder); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) out.push(...missummed(file, asked))
+    if (ext === 'xlsx' && info.size < 3e6 && fresh) { const own = require('./sheet-shown.cjs'), all = grids(file); out.push(...[own.hundredfold(file, all), own.winners(all, file)].filter(Boolean)) }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) for (const { name, rows } of grids(file).slice(0, 8)) { const s = require('./sheet-form.cjs').misbalanced(rows); if (s) { out.push(s + (name ? ` (sheet "${name}")` : '')); break } }
     if (ext === 'xlsx' && info.size < 3e6 && fresh) {
       const all = grids(file), one = require('./sheet-net.cjs').net(new Map(all.map(({ name, rows }) => [String(name).toLowerCase(), Object.assign(rows, { sheet: name })]))).find((o) => !o.same), at = one && `${all.length > 1 ? `${all.find((s) => String(s.name).toLowerCase() === one.key).name}!` : ''}${require('./sheet-sums.cjs').letter(one.c)}${one.r}`

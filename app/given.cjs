@@ -190,4 +190,15 @@ function nameless(sheets, ask) {
   }
   return ''
 }
-module.exports = { onSlide, moved, nameless, against, measures, missing, person, hint, dated, amounts, unsaid }
+// "Add an expense on 2026-07-25" was asked earlier in this chat. The row is there, and its day got lost on the way.
+const NO_DAYS = /\b(?:remov|delet|drop|clear|without|hid)\w*\b[^.!?\n]{0,40}\b(?:dates?|days?|columns?)\b/i
+function forgotten(sheets, earlier, ask, file) {
+  for (const [i, said] of earlier.entries()) {
+    if ([...earlier.slice(i + 1), ask].some((s) => NO_DAYS.test(s))) continue
+    const s = dated(sheets, said, file)
+    // Only a row that surely is the one of that request, and that holds no day at all.
+    if (/ These lines do it with run_python: /.test(s)) return s.replace('although the request gives', 'although an earlier request of this chat gives')
+  }
+  return ''
+}
+module.exports = { forgotten, onSlide, moved, nameless, against, measures, missing, person, hint, dated, amounts, unsaid }

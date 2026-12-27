@@ -158,11 +158,11 @@ const TOP = /\b(?:highest|most|largest|greatest|biggest|top|leads?|leading|leade
 const PLAIN = /\b(?:highest|most|largest|greatest|biggest|lowest|least|smallest|cheapest|fewest)\b/i, COSTS = /\b(?:costs?|price|expenses?|fees?|rent|spend\w*|debt|risk|vacancy|churn|loss\w*|time|days|hours|tax\w*|interest|error\w*|rank\w*|no|nr|id)\b/i
 const PARTLY = /\b(?:second|third|2nd|3rd|next|runner|another|other than|except|besides|among|of the (?:two|other|remaining)|not|no longer|neither|nor|than|combined|overall|balance|middle|between|both|if|would|could|unless|per)\b|n['’]?t\b|\?\s*$/i
 function ranked(said, sheets, file) {
-  const out = [], all = tables(sheets).map(({ heads, body }) => ({ heads, body: body.filter(([n]) => !/\b(?:totals?|sum|average|mean|median|avg|min|max|best|winner)\b/.test(n)) })).filter(({ body }) => body.length > 1)
+  const out = [], all = tables(sheets).map(({ heads, body }) => ({ heads, body: body.filter(([n]) => !/\b(?:totals?|sum|average|mean|median|avg|min|max|best|winner|highest|lowest|most|least|largest|smallest|biggest|cheapest|fewest|top|worst|leader)\b/.test(n)).filter(([, r]) => r.size > 1 && r.size * 2 >= heads.length) })).filter(({ body }) => body.length > 1)
   if (!all.length) return out
   for (const raw of String(said).replace(/```[\s\S]*?(?:```|$)/g, ' ').split(/\r?\n/)) {
     if (/^\s*\|.*\|\s*$/.test(raw)) continue
-    for (const clause of raw.split(/;\s+|(?<=[.!?])\s+(?=\p{Lu}|\*)|,\s+(?:while|whereas|but|and)\s+|\s+(?:while|whereas|but)\s+/u)) {
+    for (const clause of raw.split(/;\s+|(?<=[.!?])\s+(?=\p{Lu}|\*)|,\s+(?:while|whereas|but|and)\s+|\s+(?:while|whereas|but)\s+|,\s+(?:and\s+)?(?=[^,;]{2,60}\s(?:for|as|has|with)\s+(?:the\s+)?(?:best|highest|lowest|most|largest|smallest|cheapest|top)\b)/u)) {
       const s = clean(clause), flat = ` ${bare(clause)} `, top = TOP.test(s), low = LOW.test(s)
       if (top === low || PARTLY.test(s) || PAST.test(s)) continue
       for (const { heads, body } of all) {

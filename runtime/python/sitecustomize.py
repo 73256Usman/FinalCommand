@@ -175,6 +175,7 @@ def _show_values():
                 import fc_loops
 
                 never = fc_loops.endless(told[0]) if "append" in told[0] or "insert" in told[0] else ""
+                never = never or (fc_loops.diagonal(told[0]) if "enumerate" in told[0] and ".cell(" in told[0] else "")
                 if never:
                     print(never, file=sys.stderr, flush=True)
                     os._exit(1)

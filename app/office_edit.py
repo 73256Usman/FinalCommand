@@ -1427,6 +1427,35 @@ def loose(book, text, old, new, every):
     return text, out
 
 
+def longer(text, old, new):
+    """Old: rows 1 and 2. New: rows 1 to 7, and 3 to 6 are the ones that stand below already. They are the same rows, so the old text takes them in."""
+    number = lambda line: int(m[1]) if (m := re.match(r"^\s*(?:\d+: )?row (\d+): ", line)) else None
+    was, now = ([x for x in t.replace("\r\n", "\n").split("\n") if x.strip()] for t in (old, new))
+    if len(was) < 1 or len(now) <= len(was) or any(number(x) is None for x in was + now) or number(was[0]) != number(now[0]):
+        return old
+    if any(b != a + 1 for t in (was, now) for a, b in zip(map(number, t), list(map(number, t))[1:])):
+        return old
+    cells = lambda line: [flat(x).lower() for x in cut(line) if x]
+    name = lambda line: (cells(line) or [""])[0]
+    lines = text.split("\n")
+    tidy = [bare(x) for x in was]
+    found = [i for i in range(len(lines)) if [bare(x) for x in lines[i : i + len(was)]] == tidy and number(lines[i]) == number(was[0])]
+    if len(found) != 1:
+        return old
+    end, rest, more = found[0] + len(was), now[len(was) :], []
+    names = [name(x) for x in lines if number(x) is not None]
+    # "Expense" stands in front of many rows. There all the words of the row have to be the same ones.
+    alike = lambda a, b: bool(name(a)) and name(a) == name(b) and (names.count(name(a)) == 1 or all(x in cells(b) for x in cells(a) if re.search(r"[^\W\d]", x)) and len([x for x in cells(a) if re.search(r"[^\W\d]", x)]) > 1)
+    # Only rows that follow at once, each with its own number and its own name.
+    while end < len(lines) and rest and number(lines[end]) == number(rest[0]) and alike(lines[end], rest[0]):
+        more.append(lines[end])
+        end, rest = end + 1, rest[1:]
+    # A total that comes later in the new text is still the one of the file.
+    if more and rest and end < len(lines) and number(lines[end]) is not None and any(alike(lines[end], x) for x in rest[1:]):
+        more.append(lines[end])
+    return "\n".join(lines[found[0] : found[0] + len(was)] + more) if more else old
+
+
 # A line of a Python script.
 CODE = re.compile(r"(?:import [\w., ]+$|from [\w.]+ import .|(?:for .+ in .+|with .+|if .+|def \w+\(.*\)):$|[A-Za-z_]\w* = [\w.]+[(\[]|[A-Za-z_]\w*\.[\w.]+\(.*\)(?:\.\w+)*(?: = .+)?$|\w+\[.+\](?:\.\w+)* = .)")
 
@@ -1504,6 +1533,8 @@ def run(job):
     parts = reader.text(path, job["cache"])
     text = "\n\n".join(("" if place == "text" else f"[{place}]\n") + body.replace("\r\n", "\n").strip() for place, body in parts)
     pack, data, sets = Package(path), None, []
+    if book and "old" in job:
+        job["old"] = longer(text, job["old"], job["new"])
     if book:
         data = Book(pack)
         data.plain_formulas()

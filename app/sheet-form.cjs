@@ -140,6 +140,8 @@ function margins(rows) {
   return out
 }
 // "Income, Expense, Balance" beside each other: what is left in every row that has a name.
+// Work that a person is paid for, or pays for.
+const EITHER = /(?<!\p{L})(?:consult\p{L}*|contract(?:ing|or|ors|s)?|coaching|tutoring|teaching|commissions?|royalt(?:y|ies)|gigs?|side \p{L}+|beratung|provision(?:en)?|honorare?)(?!\p{L})/iu
 function balance(headers, list) {
   const { INCOME, COSTS, NET, AMOUNTS, TAKEN } = S().words, { letter } = S(), of = (ok) => headers.flatMap((h, c) => (c && ok(String(h)) ? [c] : []))
   const [plus, minus, rest] = [of((h) => INCOME.test(h) && !TAKEN.test(h)), of((h) => COSTS.test(h) && !INCOME.test(h)), of((h) => /^\P{L}*(?:balance|net|remaining|difference|saldo|differenz)\P{L}*$/iu.test(h))]
@@ -195,6 +197,9 @@ function parted(at, r, c, x, book) {
   const lines = [...at.rows].flatMap(([i, line]) => (i !== r && sided(at.name(i)) === -own ? [...line.values()].filter((o) => o.f).map((o) => (/^SUM\([^(),]*\)$/i.test(o.x) ? reads(o.x) : [])) : []))
   const [o] = lines[0] || [], theirs = lines.length === 1 && o?.sheet?.toLowerCase() === key && o.c1 === k && o.c2 === k ? data.filter((i) => o.r1 <= i && o.r2 >= i) : [], rest = data.filter((i) => !theirs.includes(i))
   const others = theirs.length > 0 && rest.length > 0 && (theirs[0] === data[0] || theirs.at(-1) === data.at(-1)) && !theirs.some((i) => side(name(i)) === own) && !rest.some((i) => side(name(i)) === -own || KEPT.test(name(i))) && row(rest)
+  // A line of the income that counts "Consulting" says itself that it is earned. The costs that count it say nothing for certain.
+  const open = own > 0 && theirs.length && rest.length ? theirs.find((i) => side(name(i)) === 0 && EITHER.test(name(i))) : 0
+  if (open && read.includes(open)) return { what: `does not fit the line for the other side: both count "${name(open).slice(0, 40)}", and nothing on that sheet says which rows are income and which are costs. Name the rows of each side, such as =SUM(${to}${letter(k)}${data[0]}:${letter(k)}${open}), or give that sheet a column "Type" with Income or Expense and add up with SUMIF`, right: '' }
   if (theirs.length && rest.length && theirs.every((i) => read.includes(i)) && !theirs.some((i) => side(name(i)) === own)) return { what: `also adds up "${name(theirs[0]).slice(0, 40)}", which the line for the other side counts`, sure: true, right: others || '' }
   if (names || (sum && !wrong.length)) return null
   if (sides.every(Boolean) && row(mine)) return { what: sum ? 'also adds up the other side' : 'looks for a word that stands nowhere', sure: true, right: row(mine) }

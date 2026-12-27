@@ -339,6 +339,8 @@ function pages(files, folder, turn) {
 // Only a look. Each reminder is given once, so a look must not use it up.
 const peek = (messages, folder, turn) => question(messages, folder, turn && { ...turn })
 // The question for the model, or an empty string when there is nothing to check.
+// The workbooks of this turn without the day that an earlier request gave for one of their rows.
+const forgotten = (files, before, ask) => [...new Set(files)].filter((f) => before.length && /\.xlsx$/i.test(f) && fs.existsSync(f) && fs.statSync(f).size < 3e6).map((f) => [f, require('./given.cjs').forgotten(require('./defects.cjs').grids(f), before, ask, path.basename(f))]).filter((x) => x[1])
 function question(messages, folder, turn, said = '') {
   messages = standing(messages, turn)
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion) return ''
@@ -399,6 +401,7 @@ function question(messages, folder, turn, said = '') {
   if (!changed.size && (now.length || turn.made?.size || turn.redone?.size || turn.vain?.size) && !failed && !ADVICE.test(ask) && !turn.defectsAsked) {
     const files = [...new Set(now.map((f) => /^changed (.+?\.(?:xlsx|csv|tsv|json)) \(/.exec(f)?.[1]).filter(Boolean))]
     const wrong = files.map((f) => [f, require('./defects.cjs').defects(path.resolve(folder, f), { about: ask, twin: require('./defects.cjs').twin(path.resolve(folder, f), ask, folder, turn.at) })]).filter((x) => x[1].length)
+    for (const [f, day] of forgotten([...files.map((f) => path.resolve(folder, f)), ...(turn.redone?.keys() || []), ...(turn.made?.keys() || [])], done.before, ask)) wrong.push([path.relative(folder, f).replaceAll('\\', '/'), [day]])
     for (const [file, list] of faulty(turn, folder)) if (!files.some((f) => path.resolve(folder, f) === file)) wrong.push([path.relative(folder, file).replaceAll('\\', '/'), list])
     if (wrong.length) {
       turn.defectsAsked = true
@@ -449,6 +452,7 @@ function question(messages, folder, turn, said = '') {
     const large = require('./long-check.cjs')
     const files = [...new Set([...changed.keys(), ...intel.requestedFiles(ask).map((f) => require('./file-place.cjs').place(folder, f, turn.at))])].filter((f) => written(f, turn.at))
     const found = files.map((f) => [path.relative(folder, f), large.facts(f, [ask], { ask, folder, turn })]).filter((x) => x[1])
+    for (const [f, day] of forgotten([...changed.keys()], done.before, ask)) found.push([path.relative(folder, f).replaceAll('\\', '/'), `\nChecked by the app: this file ${day}.`])
     // A second file of the job, made by a script beside the one that was edited, and a file whose edit was refused.
     for (const [file, list] of faulty(turn, folder)) if (!files.some((f) => path.resolve(f) === path.resolve(file))) found.push([path.relative(folder, file).replaceAll('\\', '/'), `\nChecked by the app: this file ${list.join('; it ')}.`])
     if (found.length) {

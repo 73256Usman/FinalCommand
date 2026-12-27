@@ -247,6 +247,31 @@ def endless(source):
     return ""
 
 
+def diagonal(source):
+    """for i, h in enumerate(headers, 1): ws.cell(row=i, column=i, value=h). The headings run down a slope, and the rows of data land on top of them."""
+    if re.search(r"diagonal|matrix", source, re.I):
+        return ""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return ""
+    for loop in ast.walk(tree):
+        over = loop.iter if isinstance(loop, ast.For) else None
+        if not (isinstance(over, ast.Call) and _name(over.func) == "enumerate" and isinstance(loop.target, ast.Tuple) and len(loop.target.elts) == 2 and all(_name(t) for t in loop.target.elts)):
+            continue
+        n, item = (t.id for t in loop.target.elts)
+        for call in ast.walk(loop):
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "cell"):
+                continue
+            said = {k.arg: k.value for k in call.keywords} | dict(zip(("row", "column", "value"), call.args))
+            if _name(said.get("row")) == n == _name(said.get("column")) and _name(said.get("value")) == item:
+                return (
+                    f"The script was not started: line {call.lineno} gives .cell() row={n} and column={n}, so each {item} would stand one row lower than the one before, on a slope, and not side by side. "
+                    f"Nothing was changed. Headings stand in one row: write row=1, column={n} there (and in every line that formats these cells) and run the whole script again."
+                )
+    return ""
+
+
 def _biggest(frame):
     """A list that has grown without end, in the function where the script stands."""
     big = [(len(v), k) for k, v in frame.f_locals.items() if isinstance(v, (list, dict, set)) and len(v) > 200000]

@@ -165,6 +165,17 @@ async function leftOut() {
   assert.ok(fs.existsSync(path.join(work, 'fine.pdf')) && !fs.existsSync(path.join(work, 'wrong.docx')))
   pass('a line and a first row that the script leaves out are named, and no PDF gets the name of a Word file')
 }
+// Headings along a slope: one row and one column further for each of them.
+async function sloped() {
+  const make = (cell, more = '') => runPython({ code: `import openpyxl${more}\nwb = openpyxl.Workbook(); ws = wb.active\nheads = ["Lab", "Rooms", "Staff"]\nfor i, h in enumerate(heads, 1):\n    ${cell}\nfor r, row in enumerate([["North", 4, 9], ["South", 6, 12]], 2):\n    for c, v in enumerate(row, 1):\n        ws.cell(row=r, column=c, value=v)\nwb.save("labs.xlsx")\nprint([[c.value for c in r] for r in ws.iter_rows()])`, cwd: work })
+  const bad = await make('ws.cell(row=i, column=i, value=h)')
+  assert.notEqual(bad.exitCode, 0); assert.match(bad.stderr, /line 5 gives \.cell\(\) row=i and column=i[^]*Nothing was changed\. Headings stand in one row: write row=1, column=i/); assert.ok(!fs.existsSync(path.join(work, 'labs.xlsx')))
+  assert.match((await make('ws.cell(i, i, h).font = openpyxl.styles.Font(bold=True)')).stderr, /row=1, column=i/)
+  assert.match((await make('ws.cell(row=1, column=i, value=h)')).stdout, /\[\['Lab', 'Rooms', 'Staff'\], \['North', 4, 9\]/)
+  assert.match((await make('ws.cell(row=i, column=1, value=h)')).stdout, /\['North', 4, 9\]/)
+  assert.match((await make('ws.cell(row=i, column=i, value=h)', '\n# names on the diagonal of the table')).stdout, /North/)
+  pass('headings that would run down a slope stop the script before it writes them')
+}
 async function results() {
   put('names.csv', 'name,mail\nrow 4: Ada Bo,a@x.test\nrow 5: Cy Dee,b@x.test\nrow 9: Eli Fox,c@x.test\n')
   assert.match(defects(path.join(work, 'names.csv')).join(), /place in the source before the value of name/)
@@ -182,4 +193,4 @@ async function results() {
   assert.doesNotMatch(gaps.silent('pwsh', { command: 'python test_area.py' }, '(no output)', work, Date.now()), /No test ran/)
   pass('a test file that ran no test is no proof')
 }
-Promise.all([endless(), leftOut(), scripts(), lineNumbers(), photos(), steps(), results()]).then(() => console.log('SilentSlipChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {} })
+Promise.all([endless(), leftOut(), scripts(), lineNumbers(), photos(), steps(), sloped(), results()]).then(() => console.log('SilentSlipChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {} })
