@@ -96,14 +96,17 @@ async function run() {
     const first = await tell(s, 'style | ' + rule, 'one' + i), second = await tell(s, 'style | ' + rule, 'two' + i)
     check(!first.length && !second.length, 'The shape of one answer is no lasting rule: ' + s)
   }
-  for (const [s, rule] of [['Always end your answers with "Stay safe".', 'End answers with "Stay safe"'], ['Start every answer with "Hi there".', 'Start answers with "Hi there"'], ['Keep your answers short.', 'Keep answers short']]) {
+  for (const [s, rule] of [['Always end your answers with "Stay safe".', 'End answers with "Stay safe"'], ['Start every answer with "Hi there".', 'Start answers with "Hi there"'], ['Keep your answers formal.', 'Keep answers formal']]) {
     got = await tell(s, 'style | ' + rule, 'last')
     check(got.length === 1 && profile('', { file }).includes(rule), 'One for all answers is: ' + s)
     undo(got, file)
   }
-  const ending = db.saveMemory({ scope: 'global', key: 'about:style:end-love', content: 'End responses with "your love, and thanks."', tags: 'about the user' }, file)
-  check(!/your love/.test(profile('', { file })), 'An ending that an earlier version kept no longer steers a chat')
-  db.deleteMemory(ending.id, file)
+  // Earlier versions also lost the last quotation mark.
+  for (const content of ['End responses with "your love, and thanks."', 'End responses with "your love, and thanks.']) {
+    const ending = db.saveMemory({ scope: 'global', key: 'about:style:end-love', content, tags: 'about the user' }, file)
+    check(!/your love/.test(profile('', { file })), 'An ending that an earlier version kept no longer steers a chat')
+    db.deleteMemory(ending.id, file)
+  }
   got = await tell('I always keep the captions', 'preference | The user always keeps the captions', 'k')
   check(got.length === 1, 'The same as a habit is one')
   undo(got, file)
