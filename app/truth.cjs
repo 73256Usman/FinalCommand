@@ -68,12 +68,19 @@ function show({ n, d }) {
   const rest = String(scaled % scale).padStart(10, '0').replace(/0+$/, '')
   return { value: minus + scaled / scale + (rest ? '.' + rest : ''), exact: (n * scale) % d === 0n }
 }
+// "The square root of 16 + 9", "half of 10 + 2" and "negative 3 + 5": the word in front changes what the signs say.
+const WRAPS = /(?<![a-z])(?:(?:roots?|logarithm|log|factorial|reciprocal|inverse|opposite|negative|absolute value|average|mean|median|half|halves|thirds?|quarters?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?|hundredths?|double|twice|triple|squares?|cubes?|percent(?:age)?|remainder|modulus|sine|cosine|tangent)\s+of|(?:sqrt|cbrt|ln|log|sin|cos|tan|abs|roots?|double|twice|triple|thrice|half|negative)(?:\s+of)?)\s*$/
+// "3 + 4 factorial", "3 + 4 dozen", "6 + 3 over 3", "4 + 2 times three", "3 + 4 all squared" and "3 + 4 then doubled": the sum goes on in words.
+// "The sum of 3 + 4 and 5" and "divide 3 + 4 by 7" have one more number. "To 2 decimals" only says how to write the result.
+const GOES_ON = /^\s*(?:[+*/^]\s*[a-z(]|-\s*(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|itself|pi)\b|,?\s*(?:factorial|hundred|thousand|million|billion|trillion|dozen|mod(?:ulo)?|over|halves|thirds|quarters|fourths|fifths|sixths|sevenths|eighths|ninths|tenths|hundredths|thousandths|raised|negative|doubled|tripled|halved)\b|to the (?!nearest)|all\s*(?:[+*/^-]|over\b|to the\b|raised\b)|,?\s*(?:and )?then\s*(?:[+*/^-]|\w+ed\b|add|subtract|multipl|divid|double|triple|halve|square|cube)|(?:and|to|from|by|with|into)\s+\(?-?\d[\d.,]*(?!\s*(?:decimal|place|digit|dp\b|d\.p|sig|s\.f)))/
 // The sum in a short question, written in words or signs. A date or a version number is not a sum.
 function sum(ask) {
   if (ask.length > 300) return null
   const line = ask.toLowerCase()
     .replace(/\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b|\b\d+(?:\.\d+){2,}\b/g, ' _ ')
-    .replace(/(\d)\s*(?:percent|%)\s*(?:of)\s*(?=[\d(])/g, '$1% * ')
+    // "150 times 20 percent" is 30. Without its last word it would be 3000.
+    .replace(/(\d)\s*(?:percent|per cent|pct)\b/g, '$1%')
+    .replace(/(\d)\s*%\s*(?:of)\s*(?=[\d(])/g, '$1% * ')
     .replace(/\b(?:times|multiplied by)\b|[×·]|(?<=\d\s*)x(?=\s*\d)|\*(?!\*)/g, '*')
     .replace(/\bdivided by\b|÷/g, '/').replace(/\bplus\b/g, '+').replace(/\bminus\b|[−–]/g, '-')
     .replace(/\b(?:to the power of)\b|\*\*/g, '^').replace(/\bsquared\b/g, '^2').replace(/\bcubed\b/g, '^3')
@@ -92,6 +99,8 @@ function sum(ask) {
   const signs = source.replace(/[^+\-*/^]/g, '')
   // "24/7", "2020-2024" and "3-5 pages" are no sums unless the question asks for one.
   if (!asks && !/[*^]/.test(signs) || /^\d+\s*[-/]\s*\d+$/.test(source) && !/\d\s+[-/]\s+\d/.test(source) && !new RegExp('^\\W*(?:what(?:[\'’]?s| is)?|calculate|compute|solve|how much is)?\\s*' + source.replace(/[^\w\s]/g, '\\$&') + '\\s*[=?.!]*\\s*$').test(line)) return null
+  // Only a part of what is asked: its result alone would be passed on as the answer. "Add 5 to 3 * 4" and "ten times 3 + 2" begin before the signs.
+  if (WRAPS.test(before) || /[a-z)]\s*[+*/^]\s*$|\d\s*(?:to|from|by|and|with|into)\s+$/.test(before) || GOES_ON.test(behind)) return null
   try {
     const { value, exact } = show(evaluate(source))
     return value.length > 400 ? null : { source: source.replace(/\s+/g, ' '), value, exact }
