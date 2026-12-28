@@ -87,6 +87,55 @@ function eight() {
   check(back.stuck(pause('run_python', { code: 'print(1)' }), glance) && !back.stuck(pause('run_python', { code: 'import time; time.sleep(30)' }), glance) && !back.stuck(pause('pwsh', { command: 'Start-Sleep 30' }), glance), '188: after a pause the next look is a new one')
   for (const words of ['Merge pull request 5 as soon as the checks are green', 'Tell me when the checks are green', 'let me know when the build is done', 'keep an eye on the build', 'sag mir wenn der build fertig ist', 'Lade es hoch, sobald alles grün ist', 'Merge PR 5 once the checks have passed', 'notify me when the printer is back online', 'poll the build status', 'Is the build done? If not, look again in a minute', 'check again in five minutes and tell me if it is green', 'merge PR 5 when checks pass', 'merge PR 5 once CI passes', 'once PR 5 is approved, merge it', 'wait 30 seconds between the looks and tell me if the build went green', 'check again and again if the build is done']) check(!back.stuck([user(words), ...state, ...state], next('git_ops', { action: 'status' })), '188: waiting is what the person wants: ' + words)
 }
+// 189: the code of a file stands in the chat instead of in the file.
+function code() {
+  const { shownCode, needsFileWrite } = app('harness-intel.cjs'), tools = [{ function: { name: 'write' } }, { function: { name: 'run_python' } }]
+  const ask = 'Implement `satisfies(version, constraint)` in `semver_match.py` supporting `X.Y.Z` versions against comma-separated AND clauses', stub = 'def satisfies(version, constraint):\n    raise NotImplementedError\n'
+  const good = 'def parts(v):\n    return tuple(map(int, v.split(".")))\n\ndef satisfies(version, constraint):\n    return all(check(parts(version), c) for c in constraint.split(","))', shown = (s, tag = 'python') => 'Here is the file:\n```' + tag + '\n' + s + '\n```\nIt is done.'
+  const at = (text, file = stub, q = ask) => shownCode(q, text, (f) => (f === 'semver_match.py' ? file : ''))
+  check(needsFileWrite(ask, shown(good), tools) && at(shown(good))?.file_path === 'semver_match.py' && at(shown(good)).content === good + '\n', '189: the new code is saved into the file of the request', at(shown(good)))
+  check(at('```json\n{"title":"semver_match.py"}\n```\n' + shown(good))?.content === good + '\n', '189: also with a stray line of data before it')
+  check(at(shown(good), good + '\n') === 'same' && at(shown(good), good.replaceAll('\n', '  \n')) === 'same', '189: what the file holds already is no news')
+  // A file with real code is only touched when the model has written it itself in this turn. "A cleaner version of it" may be meant for the chat.
+  const first = good.replace('return all', 'return any'), wrote = step('write', { file_path: 'C:/work/semver_match.py', content: first }, 'Created file'), test = (code) => step('run_python', { code: 'import semver_match' }, `{"exitCode":${code},"stdout":"","stderr":""}`), mine = [user(ask), ...wrote, ...test(1)], turn = (text, file, messages) => shownCode(ask, text, () => file, messages, 'C:/work')
+  check(turn(shown(good), first, mine)?.content === good + '\n' && turn(shown(good), first, [user(ask)]) === null, '189: the own file of this turn is corrected, and one of the person is not')
+  check(turn(shown(good), first, [user(ask), ...wrote]) === null && turn(shown(good), first, [user(ask), ...wrote, ...test(1), ...test(0)]) === null, '189: a file that was not tested or whose last test went well is left alone')
+  // Any other step that fails is no test of this file, and neither is a script that was refused.
+  const other = (name, a, text) => [user(ask), ...wrote, ...test(0), ...step(name, a, text)]
+  check(turn(shown(good), first, other('pwsh', { command: 'git commit -m done' }, '{"exitCode":128,"stdout":"","stderr":"not a git repository"}')) === null && turn(shown(good), first, other('run_python', { code: 'import semver_match' }, 'Error: The user did not allow this.')) === null, '189: a failed commit or a refused script is no failed test')
+  // The file was there before. With empty functions it is a start to fill in, with code it belongs to the person.
+  const replaced = step('write', { file_path: 'C:/work/semver_match.py', content: first }, '<path>C:/work/semver_match.py</path>\n<content>\nUpdated file\n</content>'), seen = (text, end = 'End of file - total 2 lines') => step('read', { file_path: 'semver_match.py' }, '<content>\n' + text.split('\n').map((r, i) => i + 1 + ': ' + r).join('\n') + `\n\n(${end})\n</content>`)
+  const after = (...before) => turn(shown(good), first, [user(ask), ...before, ...replaced, ...test(1)])
+  const load = '\n\ndef load():\n    # opened once a day\n    return [1, 2]'
+  check(after(...seen(stub))?.content === good + '\n' && after(...seen(stub + load)) === null && after() === null && after(...seen(stub, 'Showing lines 1-2 of 90. Use offset=3 to continue.')) === null, '189: what the person had in the file before is not lost, and what is not known is left alone')
+  // The model deleted the file first, so "Created file" says nothing.
+  check(turn(shown(good), first, [user(ask), ...step('pwsh', { command: 'Remove-Item semver_match.py' }, '{"exitCode":0}'), ...wrote, ...test(1)]) === null, '189: a file that was made anew after a command may have been there')
+  // A complete new version with all of the person's lines is saved, and one without any single one of them is not.
+  const both = stub + load, full = good + load, lines = load.trim().split('\n')
+  check(at(shown(full), both)?.content === full + '\n', '189: the function that was asked for is filled in, and the finished one stays')
+  for (const gone of lines) check(at(shown(full.replace(gone + (full.endsWith(gone) ? '' : '\n'), '')), both) === null, '189: this line of the person would be lost: ' + gone)
+  const old2 = 'def total(rows):\n    # Old way, keep it until the audit is over:\n    # return sum(rows) * 0.9\n    pass\n'
+  check(at(shown(good + '\n\ndef total(rows):\n    return sum(rows)'), old2 + stub) === null, '189: old code in a comment of an empty function stays')
+  // Only a run of this file is a test of it.
+  const ran = (name, a, text) => turn(shown(good), first, [user(ask), ...wrote, ...step(name, a, text)]), bad = '{"exitCode":1,"stdout":"","stderr":"x"}'
+  for (const [name, a, text] of [['pwsh', { command: 'python semver_match.py; git push origin main' }, bad], ['pwsh', { command: 'git commit -m "add semver_match"' }, bad], ['pwsh', { command: 'ruff check semver_match.py' }, bad], ['pwsh', { command: 'python -m pytest' }, '{"exitCode":1,"stderr":"No module named pytest"}'], ['pwsh', { command: 'pytest tests/test_mail.py' }, '{"exitCode":1,"stdout":"tests/test_mail.py:3: AssertionError"}']]) check(ran(name, a, text) === null, '189: no test of this file: ' + a.command)
+  for (const [name, a, text] of [['pwsh', { command: 'python semver_match.py' }, bad], ['pwsh', { command: 'python -m pytest' }, '{"exitCode":1,"stdout":"semver_match.py:12: AssertionError"}'], ['run_python', { code: 'import sys\nfrom semver_match import satisfies\nassert satisfies("1.4.2", "^1.2.0")' }, bad]]) check(ran(name, a, text)?.content === good + '\n', '189: a failed test of this file: ' + (a.command || a.code))
+  const edit = step('edit', { file_path: 'C:/work/semver_match.py', old_string: 'any', new_string: 'all' }, 'Edited file')
+  check(turn(shown(good), first, [user(ask), ...edit, ...test(1)]) === null && turn(shown(good), first, [user(ask), ...wrote, ...edit, ...test(1)])?.content === good + '\n', '189: a file that was only changed in one place still holds code of the person')
+  const head = '# Rules of the shop, do not remove\nimport json\n@cached\n'
+  check(turn(shown(good), head + first, mine) === null && turn(shown(head + good), head + first, mine)?.content.startsWith('# Rules'), '189: a comment, an import or a decorator that is missing in the new code is not lost')
+  for (const q of ['Can you fix semver_match.py so that every test passes?', 'please complete semver_match.py. Here are the rules: ==, >=, <=. Do not use other packages and explain what you did', 'ok now write the function in semver_match.py']) check(at(shown(good), stub, q)?.content === good + '\n', '189: an order to fill the file in: ' + q)
+  for (const q of ['how would you implement satisfies in semver_match.py? only explain it, i want to write it myself', 'implement satisfies from semver_match.py but leave the file alone, show me here', 'dont solve semver_match.py for me, write a similar example', 'show me in the chat how to write semver_match.py', 'write some hints for semver_match.py', 'implement satisfies from semver_match.py without saving it', 'write the function for semver_match.py here, not in the file', 'write semver_match.py but let me check it before you save it', 'explain what i have to write in semver_match.py', 'what should i write in semver_match.py?', 'write the solution for semver_match.py into solution.txt', 'write the solution of semver_match.py to answers.md', 'create a word file with the solution for semver_match.py', 'implement semver_match.py but ask first', 'write semver_match.py, but wait for my ok', 'write semver_match.py but save nothing yet', 'implement semver_match.py, no changes to the file please', 'write down how semver_match.py could be solved', 'write a step by step explanation of semver_match.py']) check(at(shown(good), stub, q) === null, '189: meant for the chat: ' + q)
+  for (const other of ['C:/work/other_semver_match.py', 'C:/work/tests/semver_match.py']) check(turn(shown(good), first, [user(ask), ...step('write', { file_path: other, content: first }, 'Created file'), ...test(1)]) === null, '189: this is another file: ' + other)
+  check(turn(shown(good.replace('    return all', '        return all')), good, mine)?.content.includes('        return all'), '189: a change of the indentation is a change')
+  check(turn('1. Put this in:\n   ```python\n   ' + good.replaceAll('\n', '\n   ') + '\n   ```', first, mine) === null, '189: a block in a list is not saved with its indentation')
+  check(turn(shown(good.replace(/return tuple.*/, '# implementation omitted\n    pass  # see the code in the file above, nothing new here')), first, mine) === null, '189: a function that is only named again is not saved empty')
+  for (const [what, text, file, q] of [
+    ['only a part of the file', shown(good), stub + '\ndef compare(a, b):\n    return a > b\n'], ['a part that is left out', shown(good + '\n# ... rest of the file'), stub], ['two blocks', shown(good) + shown('print(satisfies("1.0.0", "==1.0.0"))  # an example of its use'), stub], ['another language', shown(good, 'bash'), stub],
+    ['code beside the functions that would be lost', shown(good), stub + '\nif __name__ == "__main__":\n    print(satisfies("1.0.0", "==1.0.0"))\n'], ['a table that would be lost', shown(good), 'SIGNS = [">=", "<="]\n' + stub], ['much shorter than the file', shown('def satisfies(version, constraint):\n    pass  # does the check'), good + '\n'],
+    ['a file that is not there', shown(good), ''], ['two files in the request', shown(good), stub, ask + ' and test it in `test_semver.py`'], ['a new name', shown(good), stub, ask + ', and save it under a new name'], ['a method of two classes with one name', shown('class A:\n    def run(self):\n        return "first of the two"\nclass B:\n    pass'), 'class A:\n    def run(self):\n        return 1\nclass B:\n    def run(self):\n        return 2\n'], ['an example of how to use it', shown('from semver_match import satisfies\nprint(satisfies("1.2.3", ">=1.0.0"))'), stub]])
+    check(at(text, file, q) === null, '189: not written by the app: ' + what, at(text, file, q))
+}
 // One yes to a file outside the project is enough for the chat.
 function allowed() {
   const access = app('file-access.cjs'), calm = app('harmless.cjs'), out = path.join(temp, 'outside'), work = path.join(temp, 'work')
@@ -257,7 +306,7 @@ function sizes() {
 }
 
 async function main() {
-  for (const part of [once, eight, allowed, crashing, written, shown, circles, looking, pausing, pages, sizes]) await part()
+  for (const part of [once, eight, allowed, code, crashing, written, shown, circles, looking, pausing, pages, sizes]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)

@@ -337,7 +337,7 @@ function stepsNow(messages) {
     let args = {}
     try { args = JSON.parse(c.function.arguments) } catch {}
     const value = back.get(c.id)
-    return { name: c.function.name, args, ok: !/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(value) }
+    return { name: c.function.name, args, value, ok: !/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(value) }
   })
 }
 // An answer may show the script that it really ran, or the file that it wrote and then ran. Only a script that never ran is a guess.
@@ -438,6 +438,48 @@ function needsFileWrite(question, assistantText, tools) {
   return /```[a-z0-9_-]*\s*\r?\n[\s\S]{12,}?```/i.test(assistantText)
 }
 
+// The new code of the one Python file that the request names stands in the chat, and the file is there. Asked to send all of it once more, a small
+// model sends what it wrote before. That was dropped as a repetition, and the person got a wall of code instead of a file that works.
+// Gives the step that saves it, 'same' where the file holds this code already, or null. Nothing that stood in the file before this request gets lost that
+// way: each of its lines has to be in the new code, except "pass" and other marks of an empty function. What the model itself has made of the file in this
+// turn is only replaced after a test of it failed.
+const DO = 'implement|write|complete|finish|fix|fill in|create|make|build|code|correct|repair|update|change|refactor|extend|improve'
+const ORDER = new RegExp(`^\\W*(?:(?:please|now|ok(?:ay)?|then|and|hey|hi|can you|could you|would you)\\b\\W*)*(?:add|${DO})\\b`, 'i')
+const FRONT = new RegExp(`\\b(?:${DO}|in|into|inside)\\s+(?:the\\s+)?(?:file\\s+)?[\`'"]?$`, 'i')
+const CHAT = /\b(?:without (?:saving|writing|changing|touching|editing|overwriting|storing)|not (?:in|into|to) (?:the|a|that|this|any) (?:file|disk)|(?:don['’]?t|do not|never) (?:solve|change|touch|edit|write|save|store|modify|overwrite|fill|update|put|do)|(?:save|write|change) nothing|no changes?|here(?!\s+(?:is|are)\b|['’]s\b)|before (?:you|i|we|sav|writ|chang)\w*|let me|show me|ask|wait|paste|in(?:to)? (?:the|this|our) chat|(?:only|just) (?:explain|print|show)|an? (?:similar )?example|draft|hints?|alone|myself|(?:word|excel|pdf|powerpoint|text|markdown) (?:file|doc\w*))\b|(?<![\w./\\-])[\w-]+\.(?!py\b)[a-z]{2,4}\b/i
+const FILL = /^\s*(?:pass|\.\.\.|raise\s+NotImplementedError(?:\(.*\))?|#\s*(?:TODO|FIXME|your code here|write your code here)\W*(?:implement(?: this| me)?)?\W*)$/i
+const rows = (t) => t.split(/\r?\n/).map((r) => r.trimEnd().replace(/:\s*(?:pass|\.\.\.)$/, ':')).filter((r) => r && !FILL.test(r))
+const holds = (now, old) => { const left = rows(now); return rows(old).every((r) => left.includes(r) && left.splice(left.indexOf(r), 1)) }
+// The file as it was before this request, or null where this turn does not show that.
+function start(messages, file, folder, now) {
+  const at = (f) => path.resolve(folder, String(f || '')).toLowerCase(), base = file.split('/').at(-1).replace(/\.py$/i, ''), run = (s) => /^(?:run_python|pwsh|bash)$/.test(s.name), change = (s) => /^(?:write|edit)$/.test(s.name)
+  const steps = stepsNow(messages).filter((s) => !/^(?:read|write|edit)$/.test(s.name) || (s.ok && at(s.args.file_path) === at(file))), first = steps.findIndex(change)
+  if (first < 0) return now
+  // Only a script or a command that runs this file is a test of it, and one that the person refused has shown nothing.
+  const runs = new RegExp(`(?:^|[\\n;"'])\\s*(?:from|import)\\s+(?:\\w+\\.)*${base}\\b|^\\s*(?:\\S*[\\\\/])?python[\\w.]*"?\\s+(?:-\\w+\\s+)*"?(?:[^\\s"]*[\\\\/])?${base}(?:\\.py)?\\b[^;&|\\n]*$`, 'i')
+  const test = steps.slice(steps.findLastIndex(change) + 1).findLast((s) => { const t = Object.values(s.args).join('\n'); return run(s) && (runs.test(t) || (/\b(?:pytest|unittest)\b/.test(t) && new RegExp(`(?<!\\w)${base}\\.py\\b`).test(s.value))) })
+  if (!test || test.ok || /^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(test.value)) return null
+  const read = steps.slice(0, first).findLast((s) => s.name === 'read')?.value
+  if (read) return /^1: /m.test(read) && /\(End of file\b/.test(read) ? [...read.matchAll(/^\d+: ?(.*)$/gm)].map((m) => m[1]).join('\n') : null
+  return /\bCreated file\b/.test(steps[first].value) && !steps.slice(0, first).some(run) ? '' : null
+}
+function shownCode(question, assistantText, read, messages = [], folder = '.') {
+  const names = new Set([...String(question).matchAll(/(?<![\w./\\-])((?:[\w-]+\/)*[\w-]+\.py)\b/gi)].map((m) => m[1])), [file] = names
+  if (names.size !== 1 || /\b(?:new|other|another|separate|different|second) (?:file|name|script|module)\b|\bcop(?:y|ies)\b|\brename/i.test(question)) return null
+  if (!ORDER.test(question) || !FRONT.test(question.slice(0, question.indexOf(file))) || CHAT.test(question)) return null
+  const blocks = [...String(assistantText).matchAll(/```(?:python3?|py)[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```/gi)].map((m) => m[1])
+  const old = blocks.length === 1 && blocks[0].length >= 40 ? String(read(file) || '') : ''
+  if (!old.trim()) return null
+  const now = blocks[0], code = (t) => t.split('\n').map((r) => r.trimEnd()).filter(Boolean).join('\n')
+  if (code(old) === code(now)) return 'same'
+  const first = start(messages, file, folder, old), empty = (t) => (t.match(/^\s*(?:pass|\.\.\.)\s*(?:#.*)?$/gm) || []).length, made = (t) => [...t.matchAll(/^\s*(?:async\s+)?(?:def|class)\s+(\w+)/gm)].map((m) => m[1])
+  if (first === null || !holds(now, first) || /^\s/.test(now) || empty(now) > empty(old)) return null
+  // Of its own version the model may change lines, but no function, decorator or line at the left edge may be missing.
+  const left = made(now), edge = (t) => rows(t).filter((r) => !/^(?:\s+[^\s@]|[)\]}]|(?:async|def|class)\s)/.test(r)), whole = made(old).every((n) => left.includes(n) && left.splice(left.indexOf(n), 1)) && edge(old).every((r) => rows(now).includes(r))
+  if (!made(old).length || !whole || now.length < old.length * 0.6 || /^\s*(?:#\s*)?\.\.\.|\b(?:rest of|existing code|as before|unchanged|same as (?:above|before))\b/im.test(now)) return null
+  return { file_path: file, content: now + '\n' }
+}
+
 // "Make me a to do list" was answered with a complete page in the chat. The person cannot open that, so it becomes a file.
 function shownPage(question, assistantText, tools, exists = () => false) {
   if (!question || question.length > 4000 || !tools?.some((t) => t.function?.name === 'write')) return null
@@ -452,4 +494,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { flat, fitting, noted, shownPage, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, onlyScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }
+module.exports = { flat, fitting, noted, shownPage, shownCode, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, onlyScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }
