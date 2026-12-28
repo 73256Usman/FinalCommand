@@ -226,7 +226,8 @@ const plain = (s) => s.replace(/(?<![\w.])0x([\da-f]{1,12})\b/gi, (_, h) => Stri
   .replace(/\\(?:times|cdot)\b/g, '*').replace(/\\div\b/g, '/').replace(/\\(?:approx|simeq)\b/g, '≈').replace(/\\left|\\right|\\,|\\;|\\!|\\text\{[^}]*\}/g, '')
   .replace(/\\%/g, '%').replace(/(?<=[\d)])\*\*(?=\d)/g, '^').replace(/\*\*|__|`|\$|[€£¥]/g, '').replace(/[×·]|(?<=[\d)]\s*)x(?=\s*[\d(])/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-').replace(/\^\{([^{}]+)\}/g, '^($1)').replace(/≈|≃|~=/g, '=')
 // What follows the result can be its second half: 5 remainder 3, 2 3/4, 11:30, 1.8e19, 1 500, 1 hour 40 minutes.
-const EQUATION = /(?<!\d:)(?<![\w.,)^*/+-]\s*)((?:\(\s*)*-?\d[\d,]*(?:\.\d+)?%?(?:(?:\s*[)(+\-*/^])+\s*\d[\d,]*(?:\.\d+)?%?|\s*\))+)\s*=\s*(-?\d[\d,]*(?:\.\d+)?)(%?)(?!\s*[*/^+(]|[\d,.]*\d|\s*-\s*\d|:\d|\s+\d+\/\d|\s*[¼-¾⅐-⅞]|e[+]?\d|p\b|[\s'’]\d{3}(?!\d)|\s*(?:h|hours?|hrs?|days?|weeks?|months?|years?|min(?:ute)?s?|ft|feet|lbs?|pounds?)\s*(?:and\s*)?\d)/gi
+// A root sign or a small base in front belongs to the sum: "√16 + 1 = 5" and "log₂8 + 1 = 4" are right, and 16 + 1 is not what they say.
+const EQUATION = /(?<!\d:)(?<![\w.,)^*/+\-√∛∜±∓₀-₉]\s*)((?:\(\s*)*-?\d[\d,]*(?:\.\d+)?%?(?:(?:\s*[)(+\-*/^])+\s*\d[\d,]*(?:\.\d+)?%?|\s*\))+)\s*=\s*(-?\d[\d,]*(?:\.\d+)?)(%?)(?!\s*[*/^+(]|[\d,.]*\d|\s*-\s*\d|:\d|\s+\d+\/\d|\s*[¼-¾⅐-⅞]|e[+]?\d|p\b|[\s'’]\d{3}(?!\d)|\s*(?:h|hours?|hrs?|days?|weeks?|months?|years?|min(?:ute)?s?|ft|feet|lbs?|pounds?)\s*(?:and\s*)?\d)/gi
 // "1.2 million", "3 km", "2.25 hours": the word behind the number carries a power of the unit.
 const SCALES = [24, 60, 100, 1000, 1024, 3600, 1e6, 1024 ** 2, 1e9, 1e12]
 const short = (x, n) => Number(x.toFixed(n)) || show(x)

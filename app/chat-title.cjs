@@ -9,6 +9,7 @@ const setting = /^(?:in|inside|under|from) (?:the |my |this )?(?:[\w.-]+ )?(?:fo
 const verbs = 'add|analy[sz]e|audit|build|calculate|change|check|clean|combine|compare|convert|copy|count|create|delete|design|draft|draw|edit|explain|export|extract|fill|find|fix|format|get|give|go through|group|import|install|list|look|make|match|merge|move|open|organi[sz]e|plan|plot|prepare|read|reconcile|remove|rename|repair|replace|research|review|rewrite|run|search|show|solve|sort|split|sum|summari[sz]e|tell me|test|track|translate|turn|update|verify|work out|write'
 const telling = /^(?:there|here|this|these|those|that|it|i(?:'ve|'m| have| am| got| had)?|we(?:'ve|'re)?|you|my|our|in|inside|under|from|the|a|an|on|attached|every|all|some)\b/i
 const order = new RegExp(String.raw`(?:^|[.!?,;]\s+(?:(?:so|and|then|now|please|pls)\s+)*)(?=(?:${verbs})\b)|\b(?:(?:can|could|would|will) (?:you|u)(?: please| pls)?|please|pls|i (?:want|need) (?:(?:you|u) )?to|help me(?: to)?)\s+`, 'i')
+const SHORT = /(?:^|[\s(])(?:vs|e\.g|i\.e|dr|mr|mrs|ms|prof|st|approx|inc|ltd|fig)$|(?:^|[\s(.])\p{L}$/iu
 const small = new Set('a an the of to in on at for from with and or by as is are was my our your that this which into about if when than then it its be'.split(' '))
 
 function nameOf(text, most = 44) {
@@ -41,9 +42,13 @@ function nameOf(text, most = 44) {
   // What the chat is about says more than what comes on top of it.
   t = t.replace(/^(.{16,}?),? (?:and|then) (?:then )?(?:tell|show|give|let) (?:me|us)\b.*$/is, '$1')
   if (!/[\p{L}\p{N}]{2}/u.test(t)) t = whole
-  // Only the first sentence, unless it says almost nothing.
-  const end = t.search(/[.!?;](?=\s|$)|\s[-–—]\s|:\s/)
-  if (end > 14) t = t.slice(0, end)
+  // Only the first sentence, unless it says almost nothing: then the one behind it belongs to the name.
+  // The dot of "vs.", "e.g.", "Dr." and "U.S." ends none.
+  for (const m of t.matchAll(/[.!?;](?=\s|$)|\s[-–—]\s|:\s/g)) {
+    if (m.index <= 14 || (m[0] === '.' && SHORT.test(t.slice(Math.max(0, m.index - 8), m.index)))) continue
+    t = t.slice(0, m.index)
+    break
+  }
   if (about) most -= about.length + 3
   if (t.length > most) {
     const words = []
@@ -55,6 +60,7 @@ function nameOf(text, most = 44) {
     t = words.length ? words.join(' ') : [...t].slice(0, most).join('')
   }
   t = t.replace(/[\s,;:.!?-]+$/, '') + (about ? ' · ' + about : '')
-  return t.replace(/^\p{Ll}(?=\p{Ll}*(?:\s|$))/u, (c) => c.toUpperCase())
+  // "what's" and "it's" are plain words too.
+  return t.replace(/^\p{Ll}(?=[\p{Ll}'’]*(?:\s|$))/u, (c) => c.toUpperCase())
 }
 module.exports = { nameOf }

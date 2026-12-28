@@ -20,6 +20,19 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       'Wie viel ist 12,5 * 4?', 'what is 3,5 * 2', 'what is 8:30 + 2:45?', 'what is 6.02e23 * 2', 'what is 2 * 1.5e3', 'What is the 50-30-20 budget rule?', 'what is a 3-4-5 triangle', 'What is a 4-4-2 formation', 'What is a 2x4?', 'what does 5x5 mean in weight training', 'What is 9/11?', 'what is 24/7'])
       assert.equal(sum(ask), null, ask)
   })
+  await check('the word percent counts, also at the end', () => {
+    for (const [ask, want] of [['what is 150 times 20 percent', '30'], ['what is 50 plus 20 percent', '60'], ['what is 80 minus 25 percent', '60'], ['what is 200 divided by 50 percent', '400'], ['what is 20 percent times 150', '30'], ['what is 20 percent plus 5 percent', '0.25'], ['what is 20 percent of 150 plus 10', '40']])
+      assert.equal(sum(ask)?.value, want, ask)
+  })
+  await check('signs that are only a part of the question are not answered alone', () => {
+    for (const ask of ['what is the square root of 16 + 9', 'what is the cube root of 20 + 7', 'what is sqrt of 9 * 4', 'what is half of 10 + 2', 'what is a third of 9 + 3', 'what is double 3 + 4', 'what is twice 5 + 1', 'what is negative 3 + 5', 'what is the average of 80 + 90', 'what is the square of 3 + 1', 'what is the factorial of 3 + 2', 'what is the absolute value of 3 - 8', 'what is ten percent of 50 + 5',
+      'what is ten times 3 + 2', 'what is 4 + 2 times three', 'what is 1 + 2 minus three', 'what is 3 + 4 factorial', 'what is 3 + 4 dozen', 'what is 20 + 5 thousand', 'what is 3 + 4 mod 5', 'what is 6 + 3 over 3', 'what is 3 + 4 halves', 'what is 3 + 4 all squared', 'what is 3 + 4 then doubled', 'what is 3 + 4, doubled', 'what is 3 + 4 and then times 2', 'what is 2 * 3 to the 4th', 'what is 2 + 2 raised to 3',
+      'add 5 to 3 * 4', 'subtract 5 from 10 + 2', 'multiply 5 by 3 + 4', 'divide 3 + 4 by 7', 'what is the sum of 3 + 4 and 5', 'what is the sum of 5 and 3 * 4'])
+      assert.equal(sum(ask), null, ask)
+    // The honest twins: a word that names the result or says how to write it changes nothing.
+    for (const [ask, want] of [['what is the sum of 3 + 4', '7'], ['what is the result of 12 * 12?', '144'], ['what is the product of 3 * 4', '12'], ['what is 3 + 4 then?', '7'], ['what is 12 * 12 to 2 decimals', '144'], ['what is 7 / 2 to the nearest whole number', '3.5'], ['what is 12 + 5 hours', '17'], ['what is 2 + 2 and is it even', '4'], ['what is 3 + 4 by the way', '7'], ['what is 3 + 4 - thanks', '7'], ['what is minus 3 + 5', '2'], ['what is 3 + 4 squared', '19']])
+      assert.equal(sum(ask)?.value, want, ask)
+  })
   await check('questions about facts are found', () => {
     for (const ask of ['who was elmar vostrikov-hale', 'whats the capital of australia', 'when did the berlin wall fall', 'how do i use the pandas function DataFrame.autoclean() on my table', 'give me the main findings of the 2019 paper "Gradient Tides in Sparse Kelp Networks"', 'why did einstein get the nobel prize for relativity', 'tell me about the treaty of osterwald', 'hey who invented the telephone', 'how many people live in norway'])
       assert.ok(factual(ask), ask)

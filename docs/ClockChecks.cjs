@@ -10,9 +10,24 @@ test('The local time is given in many wordings and languages', () => {
   assert.match(answer('what day is it', at, 'Pacific/Honolulu'), /Tuesday, 22 December/)
 })
 test('Another place gets its own time', () => {
-  for (const [s, want] of [['time in tokyo right now', /In tokyo it is 0?(?:4|16):59/], ['what time is it in Norway', /UTC\+01:00/], ['what time is it in pakistan right now', /UTC\+05:00/], ['what time is it in india', /UTC\+05:30/], ['what is the time in the UK', /UTC\+00:00/], ['what time is it in the us', /New York.*Chicago.*Denver.*Los Angeles/], ['what time is it in islamabad', /no time zone stored under the name islamabad/],
+  for (const [s, want] of [['time in tokyo right now', /In tokyo it is 0?(?:4|16):59/], ['what time is it in Norway', /UTC\+01:00/], ['what time is it in pakistan right now', /UTC\+05:00/], ['what time is it in india', /UTC\+05:30/], ['what is the time in the UK', /UTC\+00:00/], ['what time is it in the us', /New York.*Chicago.*Denver.*Los Angeles/], ['what time is it in islamabad', /In islamabad it is .*UTC\+05:00/], ['what time is it in springfield', /no time zone stored under the name springfield/],
     ['what time is it in San Juan?', /Puerto Rico 0?3:59 .*San Juan 0?4:59/], ['what time is it in georgia', /New York 0?2:59 .*Tbilisi 11:59/], ['what time is it in Córdoba', /Madrid 0?8:59 .*Cordoba 0?4:59/], ['time in petersburg now', /no time zone stored under the name petersburg/]]) assert.match(ny(s), want, s)
   assert.match(answer('what time is it in new york', new Date('2026-07-01T12:00:00Z'), 'Asia/Tokyo'), /In new york it is 0?8:00/, 'Summer time counts')
+})
+test('A place that ends in "is" keeps its name', () => {
+  for (const [s, want] of [['what time is it in Paris', /In Paris it is 0?8:59 .*UTC\+01:00/], ['what time is it in Paris?', /In Paris it is/], ['what time is it in Tunis', /In Tunis it is .*UTC\+01:00/], ['what time is it in Indianapolis', /In Indianapolis it is 0?2:59/], ['time in Memphis right now', /In Memphis it is 0?1:59/], ['what time is it in Atlantis', /no time zone stored under the name Atlantis/],
+    ['what time is it in Paris now', /In Paris it is/], ['what time in Rome is it', /In Rome it is/], ['what time is it in Tokyo, please', /In Tokyo it is/]]) assert.match(ny(s), want, s)
+})
+test('Countries by their other names, and big cities and states inside the zone of a neighbour', () => {
+  for (const [s, want] of [['what time is it in Turkey', /In Turkey it is .*UTC\+03:00/], ['what time is it in the Czech Republic', /UTC\+01:00/], ['what time is it in Korea', /UTC\+09:00/], ['what time is it in Holland', /UTC\+01:00/], ['what time is it in Myanmar', /UTC\+06:30/], ['what time is it in Bosnia and Herzegovina', /UTC\+01:00/],
+    ['what time is it in Mumbai', /In Mumbai it is .*UTC\+05:30/], ['what time is it in Beijing', /UTC\+08:00/], ['what time is it in San Francisco', /UTC-08:00/], ['what time is it in Washington DC', /UTC-05:00\)\. Say/], ['what time is it in St. Petersburg', /UTC\+03:00/], ['what time is it in Saint Petersburg', /UTC\+03:00/], ['what time is it in Saint Louis', /UTC-06:00/],
+    ['what time is it in Hawaii', /UTC-10:00/], ['what time is it in Texas', /Chicago .*Denver /], ['what time is it in Washington', /New York .*Los Angeles /]]) assert.match(ny(s), want, s)
+})
+test('A town with its country or state', () => {
+  for (const [s, want] of [['what time is it in Sydney, Australia', /In Sydney, Australia it is 0?6:59 .*UTC\+11:00/], ['what time is it in Paris, France', /UTC\+01:00\)\. Say/], ['what time is it in Georgia, USA', /UTC-05:00\)\. Say/], ['what time is it in Springfield, Illinois', /UTC-06:00\)\. Say/],
+    // Not the Paris that has a zone, and a London that the app cannot place.
+    ['what time is it in Paris, Texas', /Chicago .*Denver /], ['what time is it in London, Ontario', /no time zone stored under the name London, Ontario/]]) assert.match(ny(s), want, s)
+  assert.equal(ny('what is the date in the report, and who wrote it'), '')
 })
 test('Everything else stays a normal request', () => {
   for (const s of ['what time is the meeting', 'what is the date format in iso', 'what time does the store close today', 'time complexity of quicksort', 'what day is christmas', 'set the time on my pc', 'day trading tips', 'what is the time limit', 'rename files by date', 'what is a time zone', 'what is the date in report.pdf', 'what is the date in the letter', 'convert 1700000000 to utc', 'write a script that prints the current time', 'how long until 5pm'])
