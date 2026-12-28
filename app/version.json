@@ -1,10 +1,11 @@
 {
-  "version": "0.9.11",
+  "version": "0.9.12",
   "notes": [
-    "Sums with the word percent and sums behind a root sign are right.",
-    "The time in Paris, Mumbai, Boston and many more cities, states and countries is found.",
-    "Comparisons of specs and prices are looked up on the web more often.",
-    "\"Wait, double check ...\" starts a new search instead of repeating the answer.",
-    "Names of chats no longer stop at \"vs.\" or \"Dr.\". Thanks to Tarun for all of these."
+    "Your name and private details are kept out of web searches.",
+    "Units like kWh to BTU are converted by the app and no longer guessed.",
+    "Ask mode no longer asks again and again for the same file or the same step.",
+    "Corrected code that was only shown in the chat is now saved into your file.",
+    "Short memos made of plain lines are noticed, and several cities each get their own time.",
+    "Thanks to Tarun for all of these."
   ]
 }
