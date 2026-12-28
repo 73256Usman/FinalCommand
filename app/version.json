@@ -1,11 +1,11 @@
 {
-  "version": "0.9.12",
+  "version": "0.9.13",
   "notes": [
-    "Your name and private details are kept out of web searches.",
-    "Units like kWh to BTU are converted by the app and no longer guessed.",
-    "Ask mode no longer asks again and again for the same file or the same step.",
-    "Corrected code that was only shown in the chat is now saved into your file.",
-    "Short memos made of plain lines are noticed, and several cities each get their own time.",
-    "Thanks to Tarun for all of these."
+    "Important: 0.9.12 could rebuild an existing Excel file and lose its colors and notes. That is repaired.",
+    "Copies and backups of Office files are real copies and keep everything.",
+    "A new number goes into the right cell and no longer over the name of its row.",
+    "Changing one row of a table leaves the other rows alone.",
+    "It also answers when little graphics memory is free, such as beside a game.",
+    "A wish to stay off the web is kept. Thanks to Tarun for all of these."
   ]
 }
