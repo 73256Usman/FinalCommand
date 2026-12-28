@@ -176,7 +176,8 @@ function typedNumbers(file, turn, code = null) {
   const loose = code || turn.loose
   if (!loose?.size) return []
   const seen = turn.numbers || new Set()
-  const value = content(file)
+  // "101,120.5" in a .csv file is two cells and not 101120.5. In quotes it is one, and beside semicolons the comma stands in the number.
+  const whole = content(file), value = /\.csv$/i.test(file) && !/^[^\n]*;/.test(whole) ? whole.replace(/"[^"\n]*"|,/g, (s) => (s === ',' ? ' , ' : s)) : whole
   const odd = claims(value).filter(([, n, d, u]) => loose.has(n) && !known(n, d, seen, u))
   if (!odd.length) return []
   // "Three months' rent" beside the rent: a small multiple of a proven number in the same row is right as it stands.

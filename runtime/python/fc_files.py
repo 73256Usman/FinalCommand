@@ -262,7 +262,20 @@ def _letters(module):
             return real(self, text)
 
     pdf.normalize_text = normal
-    write = pdf.output
+    write, cell = pdf.output, pdf.cell
+
+    def one(self, *args, **more):
+        # A table whose cells each end their line stands in one column. Cells that follow each other directly and whose sides (left, right) change back and forth tell it from a list or a letterhead.
+        wide, ln, side = (more.get(k, args[i] if len(args) > i else None) for k, i in (("w", 0), ("ln", 4), ("align", 5)))
+        ends = ln in (True, 1) or str(more.get("new_y", "")).upper().endswith("NEXT")
+        row = getattr(self, "_fc_row", []) if (self.x, self.y) == getattr(self, "_fc_at", None) else []
+        row = row[-7:] + [str(side or "L").rsplit(".", 1)[-1][:1].upper()] if ends and isinstance(wide, (int, float)) and 0 < wide < self.epw / 2 else []
+        out = cell(self, *args, **more)
+        self._fc_row, self._fc_at = row, (self.x, self.y)
+        self._fc_stacked = getattr(self, "_fc_stacked", False) or sum(a != b for a, b in zip(row, row[1:])) > 2
+        return out
+
+    pdf.cell = one
 
     def output(self, name="", *args, **more):
         # The pages of a PDF under the name of a Word file cannot be opened by any program.
@@ -272,6 +285,8 @@ def _letters(module):
 
             kind, how = fc_seen._TOOLS[end]
             raise ValueError(f"fpdf makes a PDF and no {kind}, so {Path(str(name)).name} was not written. Make it with: {how}")
+        if getattr(self, '_fc_stacked', False):
+            print(f'In {Path(str(name)).name} the columns of a table stand below each other, because every pdf.cell(...) ends its line. Only the last cell of a row may have ln=True. Easier: with pdf.table() as t: [t.row([str(v) for v in r]) for r in rows]', file=sys.stderr)
         return write(self, name, *args, **more)
 
     pdf.output = output

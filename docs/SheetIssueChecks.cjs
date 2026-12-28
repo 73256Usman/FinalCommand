@@ -256,6 +256,9 @@ function later() {
   ]) check(re.test(says([b])), '148: still named: ' + what, says([b]))
   const part = [sheet('Sales', ['Product', 'Amount'], [['Pen', 40]]), sheet('Sum', ['Product', 'Amount'], [['Pen', ''], ['Ink', ''], ['Total', '=SUM(B2:B3)']])]
   check(/Sum!B4 =SUM\(B2:B3\) adds up only empty cells/.test(says(part)), '148: a workbook with numbers is no empty template', says(part))
+  // Issue 103: the rows of a source without its headings, and every total began in row 2.
+  const bare103 = (rows) => { py(`import openpyxl\nw = openpyxl.Workbook(); s = w.active; s.title = "Data"\nfor r in ${JSON.stringify(rows)}: s.append(r)\nt = w.create_sheet("Sum")\nfor r in [["What", "Value"], ["Revenue", "=SUM(Data!C2:C5)"], ["Open", "=SUMIF(Data!D2:D5,0,Data!C2:C5)"]]: t.append(r)\nw.save("bare.xlsx")`); return app('defects.cjs').defects(path.join(dir, 'bare.xlsx'), { asked: 'summarize it' }).join('; ') }, lines = [[1, 'A', 1231, 1], [2, 'B', 1262, 0], [3, 'A', 1293, 1], [4, 'B', 1324, 1], [5, 'A', 1355, 0]]
+  check(/leaves out row 1 of "Data"[^]*=SUM\(Data!C1:C5\)/.test(bare103(lines)) && !/leaves out row 1/.test(bare103([['id', 'who', 'value', 'approved'], ...lines.slice(0, 4)])) && !/leaves out row 1/.test(bare103([['Who', 2024, 2025, 2026], ...lines.slice(0, 4).map((r) => ['A' + r[0], ...r.slice(1)])])), '103: a first row that is data belongs into the total', bare103(lines))
   // The request gives the amounts, and they stand nowhere: then the cells do not wait for anybody.
   const told = (ask, b) => S.broken([b], '', ask), empty = sheet('B', heads, [...blank, ends])
   check(/adds up only empty cells/.test(told('a budget: housing 900, food 350, savings 200', empty)) && !told('a budget: housing 900, food 350, savings 200', sheet('B', heads, [['Housing', 900, '', ''], ['Food', 350, '', ''], ['Savings', 200, '', ''], ends])) && !told('a budget for 2026', empty), '148: amounts of the request that were forgotten are still noticed')
@@ -572,9 +575,9 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   await run(fresh('homes.xlsx', [['Homes', [['House', 'Price', 'Rent', 'Year'], ['Cedar', 420000, 3600, '=B2*12'], ['Elm', 380000, 3400, '=B3*12']]]]))
   const typed = await change(fresh('homes.xlsx', [['Homes', [['House', 'Price', 'Rent', 'Year'], ['Cedar', 420000, 3600, 43200], ['Elm', 380000, 3400, 40800]]]]))
   check(/gone since your own draft: 2 of its 2 formulas\. If the draft was wrong, stay with this file/.test(typed) && !/LOST|do not go on with it/.test(typed), '153: a better version of an own draft may stay', typed)
+  await run(fresh('homes.xlsx', [['Homes', [['House', 'Rent', 'Year'], ['Cedar', 3600, '=B2*12'], ['Elm', 3400, '=B3*12']]]]))
   wish.save(home, 'c1', 'now add a column for the costs')
   await new Promise((r) => setTimeout(r, 30))
-  await run(fresh('homes.xlsx', [['Homes', [['House', 'Rent', 'Year'], ['Cedar', 3600, '=B2*12'], ['Elm', 3400, '=B3*12']]]]))
   const later = await change(fresh('homes.xlsx', [['Homes', [['House', 'Rent', 'Year'], ['Cedar', 3600, 43200], ['Elm', 3400, 40800]]]]))
   check(/LOST 2 of its 2 formulas\. The file on disk no longer has them/.test(later), '153: what stood there before the request is still kept with force', later)
   await run(fresh('grown.xlsx', theirs)); await run(fresh('grown.xlsx', [...theirs, anew2[0]]))
@@ -584,6 +587,31 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   const first = local.keptBefore(path.join(dir, 'grown.xlsx'), start), older = await change(`import shutil\nshutil.copyfile(r"${first}", "grown.xlsx")`)
   check(/LOST the sheet Transactions/.test(small), '148: a sheet that is taken out is still named', small)
   check(!/LOST/.test(older), '148: and going back is still no loss', older)
+  // A script put blank rows between the rows of the person and then wrote over one of them. Nobody said so, and the next script hid it.
+  {
+    const plan = 'import openpyxl\nw = openpyxl.Workbook(); s = w.active; s.title = "Budget"\nfor r in [["Item", "Plan", "Actual"], ["Rent", 1200, 1200], ["Food", 400, 455], ["Travel", 150, 90], ["Total", "=SUM(B2:B4)", "=SUM(C2:C4)"]]: s.append(r)\nw.save("rows.xlsx")', told = async (ask, code) => { py(plan); await new Promise((r) => setTimeout(r, 30)); app('wish.cjs').save(home, 'c1', ask); await new Promise((r) => setTimeout(r, 30)); return change(code) }
+    const spread = 'import openpyxl\nw = openpyxl.load_workbook("rows.xlsx"); s = w["Budget"]\nfor r in range(6, 1, -1): s.insert_rows(r)\ns["A5"] = "Orders"; s["B5"] = ""; s["C5"] = 555.75\nw.save("rows.xlsx")', cell = (at, v) => `import openpyxl\nw = openpyxl.load_workbook("rows.xlsx"); w["Budget"]["${at}"] = ${v}; w.save("rows.xlsx")`
+    const gap = await told('Update rows.xlsx: add a row Orders with 555.75', spread), later = await change(cell('E1', '"x"'))
+    check(/the row Budget row 3: Food \| 400 \| 455 stood in the workbook before the request/.test(gap) && !/copyfile/.test(gap) && /row 3: Food/.test(later), 'a row that a script wrote over is named, also after the next script', [gap, later])
+    const total = await told('Update rows.xlsx: add a row Orders with the total 555.75 and keep the rest as it is', 'import openpyxl\nw = openpyxl.load_workbook("rows.xlsx"); s = w["Budget"]\nfor c, v in enumerate(["Orders", "=SUM(Orders!B2:B5)", "=SUM(Orders!B2:B5)"], 1): s.cell(5, c, v)\nw.save("rows.xlsx")')
+    check(/the row Budget row 5: Total \| =SUM\(B2:B4\) \| =SUM\(C2:C4\) stood in the workbook[^]*with the ranges that fit the rows/.test(total), 'the row of the total, too', total)
+    for (const [ask, code] of [['Add a column and make Total the grand total in rows.xlsx', cell('A5', '"Grand total"')], ['Add a column Share to rows.xlsx and call the row Total "Sum of all"', cell('A5', '"Sum of all"')], ['Rename Food in rows.xlsx to Groceries', cell('A3', '"Groceries"')], ['Write the names in rows.xlsx in capitals', cell('A3', '"FOOD"')], ['Remove the smallest entry from rows.xlsx', 'import openpyxl\nw = openpyxl.load_workbook("rows.xlsx"); w["Budget"].delete_rows(4); w.save("rows.xlsx")'], ['Sort rows.xlsx', 'import openpyxl\nw = openpyxl.load_workbook("rows.xlsx"); s = w["Budget"]; s["A2"], s["A3"] = "Food", "Rent"; s["B2"], s["C2"], s["B3"], s["C3"] = 400, 455, 1200, 1200; w.save("rows.xlsx")']]) { const now = await told(ask, code); check(!/stood in the workbook/.test(now), 'nothing was lost here: ' + ask, now) }
+    // A second script that spoils the draft of the first one takes nothing from the person, and the copy between them is no original.
+    const put = (last) => `import openpyxl\nw = openpyxl.load_workbook("rows.xlsx"); s = w["More"] if "More" in w.sheetnames else w.create_sheet("More")\ns.delete_rows(1, 9)\nfor r in [["Order", "Amount"], [101, 20], [102, 30], ["Total", ${last}]]: s.append(r)\nw.save("rows.xlsx")`
+    await told('Add a sheet More to rows.xlsx', put('"=SUM(B2:B3)"')); await new Promise((r) => setTimeout(r, 30))
+    const typed = await change(put('50'))
+    check(/gone since your own draft: 1 of its 3 formulas/.test(typed) && !/LOST/.test(typed), 'a draft of this job is no original of the person', typed)
+    // Written anew with the same sheets and formulas: the note and the colors were gone, and nobody said so.
+    py('import openpyxl\nfrom openpyxl.comments import Comment\nfrom openpyxl.styles import PatternFill\nw = openpyxl.Workbook(); s = w.active; s.title = "Budget"\nfor r in [["Item", "Plan"], ["Rent", 1200], ["Food", 400], ["Total", "=SUM(B2:B3)"]]: s.append(r)\ns["A1"].fill = PatternFill("solid", fgColor="FFCC00"); s["B3"].comment = Comment("More guests", "me"); w.save("look2.xlsx")')
+    await new Promise((r) => setTimeout(r, 30)); app('wish.cjs').save(home, 'c1', 'Add ops.csv as a new sheet to look2.xlsx, with formulas for the totals'); await new Promise((r) => setTimeout(r, 30))
+    const more = '\nt = w.create_sheet("Orders"); t.append(["Order", "Amount"]); t.append([101, 20]); t.append(["Total", "=SUM(B2:B2)"]); w.save("look2.xlsx")'
+    const added = await change('import openpyxl\nw = openpyxl.load_workbook("look2.xlsx")' + more), anew3 = await change('import openpyxl\nw = openpyxl.Workbook(); s = w.active; s.title = "Budget"\nfor r in [["Item", "Plan"], ["Rent", 1200], ["Food", 400], ["Total", "=SUM(B2:B3)"]]: s.append(r)' + more)
+    check(!/LOST/.test(added) && /LOST 1 note and all its colors/.test(anew3), 'a workbook that was written anew has lost its notes and colors', [added, anew3])
+    // Formulas on a new sheet do not make up for those of the person that are gone.
+    await told('Add a sheet More to rows.xlsx', put('"=SUM(B2:B3)", "=B2", "=B3"')); await new Promise((r) => setTimeout(r, 30))
+    const own = await change('import openpyxl\nw = openpyxl.load_workbook("rows.xlsx"); s = w["Budget"]; s["B5"], s["C5"] = 1750, 1745; w.save("rows.xlsx")')
+    check(/LOST 2 of its 5 formulas/.test(own), 'formulas of the person that a second script typed over are still lost', own)
+  }
 }
 
 // 148: Word and PowerPoint files that were there before the request. "Rebuild my pitch.pptx in green" made a new deck, and the chart was gone without a word.
@@ -853,7 +881,11 @@ make("large.xlsx", three(inc % ("C", "C"), exp % ("C", "C")), lambda i: 40000 + 
 make("typed.xlsx", three(inc % ("D", "D"), 2555, 3795))
 make("net.xlsx", three(inc % ("D", "D"), exp % ("D", "D"), 3795))
 make("off.xlsx", three(inc % ("D", "D"), 2000))
-make("goal.xlsx", three(inc % ("D", "D"), exp % ("D", "D")) + (["Budget", 2555], ["Planned total expenses", 2000], ["Savings goal", 4000]))`)
+make("goal.xlsx", three(inc % ("D", "D"), exp % ("D", "D")) + (["Budget", 2555], ["Planned total expenses", 2000], ["Savings goal", 4000]))
+for f, total in (("said.xlsx", "=555.75"), ("live.xlsx", "=SUM(C2:C5)")):
+    b = openpyxl.Workbook(); s = b.active; s.title = "Orders"
+    for r in [["Order", "Date", "Amount"], ["101", "2026-06-01", 120.5], ["102", "2026-06-03", 80], ["103", "2026-06-09", 310.25], ["104", "2026-06-11", 45], ["Total", None, total]]: s.append(r)
+    b.save(f)`)
   const D = app('defects.cjs'), of = (f, asked = 'add the car insurance and confirm the totals') => D.defects(path.join(dir, f), { asked }).join(' // ')
   const right = { real: /=SUMIF\('Q3 Budget'!B:B,"Income",'Q3 Budget'!D:D\)/, text: /=SUMIF\('Q3 Budget'!B:B,"Expense",'Q3 Budget'!D:D\)/, slash: /=SUM\('Q3 Budget'!D2:D3\).*=SUM\('Q3 Budget'!\$D\$4:\$D\$5\)/, ifs: /=SUMIFS\('Q3 Budget'!D:D,'Q3 Budget'!B:B,"Income"\)/ }
   for (const [f, now] of Object.entries(right)) { const s = of(f + '.xlsx'); check(/adds up the column "Date", which holds days and no amounts/.test(s) && now.test(s), '165: a sum over the days: ' + f, s) }
@@ -862,6 +894,8 @@ make("goal.xlsx", three(inc % ("D", "D"), exp % ("D", "D")) + (["Budget", 2555],
   check(/has fixed numbers where a formula belongs.*B3 on the sheet "Summary" \(2555, "Total Expenses"\), B4.*=SUMIF\('Q3 Budget'!B2:B5,"Expense",'Q3 Budget'!D2:D5\), B4 on the sheet "Summary" =B2-B3/.test(typed), '165: numbers typed over the totals', typed)
   check(/a fixed number where.*B4 on the sheet "Summary" \(3795, "Net Savings"\)\. Write there: B4 on the sheet "Summary" =B2-B3/.test(net), '165: a number typed over the balance', net)
   check(/2000, "Total Expenses", and its rows add up to 2555/.test(off), '165: a typed total that is wrong', off)
+  const said = of('said.xlsx'), live = of('live.xlsx')
+  check(/a fixed number where a formula belongs.*C6 \(555\.75, "Total"\)\. Write there: C6 =SUM\(C2:C5\)/.test(said) && !/fixed number/.test(live), 'a total written as =555.75 is typed as well', [said, live])
   check(!/fixed number/.test(of('typed.xlsx', 'replace the formulas with values')) && !/fixed number/.test(of('typed.xlsx', 'send it with values only')), '165: values were asked for', of('typed.xlsx', 'replace the formulas with values'))
   // The answer gave its totals in tables that name the formula or the cell as well.
   const T = app('file-totals.cjs'), text = 'row 1: Metric | Value\nrow 2: Total Income | 0\nrow 3: Total Expenses | 2720\nrow 4: Net Savings | 3630', apart = (said) => T.differs(said, [{ file: path.join(dir, 'q3.xlsx'), text }]).map((d) => [d.name, d.said, d.holds].join(' ')).join()

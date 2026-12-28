@@ -205,6 +205,39 @@ async function askMode({ world, call }) {
   const lost = await call('doc_analytics', book('home.xlsx', ['Auto'])), twice = await call('doc_analytics', book('home.xlsx', ['Auto'])), whole = await call('doc_analytics', book('home2.xlsx', ['Notes', 'Rent', 'Auto']))
   check(!lost.asked && !lost.ran && /Rent, Notes.*openpyxl/s.test(JSON.stringify(lost.result)), 'The other sheets are named before they are gone: ' + JSON.stringify(lost.result).slice(0, 300))
   check(twice.asked === 1 && whole.asked === 1, 'Nobody is told twice, and a file with all its sheets goes ahead')
+  // Asked for one more row, a small model sent all sheets anew, and the note, the colors and a total of the person were gone.
+  wish.save(process.env.DSH_HOME, 'access-checks', 'Update home2.xlsx: one more row in Rent')
+  const anew = await call('doc_analytics', book('home2.xlsx', ['Notes', 'Rent'])), sure = await call('doc_analytics', book('home2.xlsx', ['Notes', 'Rent']))
+  check(!anew.asked && !anew.ran && /writes it anew: its look, its notes.*load_workbook/s.test(JSON.stringify(anew.result)) && sure.asked === 1, 'A workbook of the person is changed and not made anew: ' + JSON.stringify(anew.result).slice(0, 400))
+  // Asked for a new copy a second time, Copy-Item wrote it over the first one without a word.
+  for (const f of ['offer.docx', 'offer_copy.docx']) fs.writeFileSync(path.join(temp, f), f)
+  await new Promise((r) => setTimeout(r, 30)); wish.save(process.env.DSH_HOME, 'access-checks', 'Edit offer.docx in a new copy: other price')
+  const copy = (command) => access.gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'pwsh', arguments: { command }, agent: { session: { id: 'access-checks', header: { cwd: temp } } } }, { kind: 'allow' })
+  const first = copy("Copy-Item -LiteralPath 'offer.docx' -Destination 'offer_copy.docx'"), free = copy("Copy-Item -LiteralPath 'offer.docx' 'offer_copy_2.docx'"), meant = copy('copy offer.docx offer_copy.docx')
+  check(first.kind === 'deny' && /offer_copy\.docx was there before this request.*Copy-Item -LiteralPath 'offer\.docx' 'offer_copy_2\.docx'/.test(first.reason) && free.kind === 'allow' && meant.kind === 'allow', 'A copy takes a free name: ' + JSON.stringify([first, free, meant]))
+  // The same request once more is a new one.
+  await new Promise((r) => setTimeout(r, 30)); wish.save(process.env.DSH_HOME, 'access-checks', ''); wish.save(process.env.DSH_HOME, 'access-checks', 'Edit offer.docx in a new copy: other price')
+  check(copy('copy offer.docx offer_copy.docx').kind === 'deny', 'Also when the same request comes again')
+  for (const f of ['plan a.md', 'plan a_copy.md']) fs.writeFileSync(path.join(temp, f), 'price 20\nend\n')
+  await new Promise((r) => setTimeout(r, 30)); wish.save(process.env.DSH_HOME, 'access-checks', 'Edit plan a.md in a new copy: price 25')
+  const put = (name, file, more) => access.gate({ get: () => ({ current: () => 'full-files' }) }, { name, arguments: { file_path: file, ...more }, agent: { session: { id: 'access-checks', header: { cwd: temp } } } }, { kind: 'allow' })
+  const into = put('write', 'plan a_copy.md', { content: 'price 25\nend\n' }), sent = put('edit', 'plan a_copy.md', { old_string: 'price 20', new_string: 'price 25' })
+  check(into.kind === 'deny' && /plan a_copy\.md was there before this request, and this would change it.*'plan a\.md' 'plan a_copy_2\.md'/.test(into.reason) && sent.kind === 'allow' && put('write', 'plan a_copy_2.md', { content: 'price 25\nend\n' }).kind === 'allow', 'A new copy is not written into an older one: ' + JSON.stringify([into, sent]))
+  // The copy that is there may be meant, and so may another file of the same job.
+  fs.writeFileSync(path.join(temp, 'login.md'), 'x\n'); await new Promise((r) => setTimeout(r, 30))
+  for (const [ask, file] of [['Change the price in the copy of plan a.md to 25.', 'plan a_copy.md'], ['I made a copy of plan a.md. Set the price in the copy to 25.', 'plan a_copy.md'], ['Save plan a.md as a copy first, then fix the login page.', 'login.md']]) {
+    wish.save(process.env.DSH_HOME, 'access-checks', ask); const now = put('edit', file, { old_string: 'price 20', new_string: 'price 25' })
+    check(!/was there before this request/.test(now.reason || ''), 'This file is meant: ' + ask + ' ' + JSON.stringify(now))
+  }
+  // The copy was meant, and the original was changed with it.
+  for (const [ask, kept] of [['Change the price in the copy of plan a.md to 25.', true], ['I made a copy of plan a.md. Set the price in the copy to 25.', true], ['Make a copy of plan a.md first, then set the price to 25.', false], ['Set the price in the copy of plan a.md to 25, and in plan a.md too.', false], ['Set the price in the copy of plan a.md and in the original to 25.', false]]) {
+    await new Promise((r) => setTimeout(r, 5)); wish.save(process.env.DSH_HOME, 'access-checks', ask); const [first, again] = [1, 2].map(() => put('edit', 'plan a.md', { old_string: 'price 20', new_string: 'price 25' }))
+    check(/is the original, and the request wants its copy changed/.test(first.reason || '') === kept && again.kind === 'allow', 'The original of a copy: ' + ask + ' ' + JSON.stringify([first, again]))
+  }
+  wish.save(process.env.DSH_HOME, 'access-checks', 'Put my backup back, please.')
+  check(copy('Copy-Item offer_copy.docx offer.docx').kind === 'allow', 'A backup may take its place again')
+  wish.save(process.env.DSH_HOME, 'access-checks', 'Copy offer.docx over offer_copy.docx')
+  check(copy("Copy-Item offer.docx offer_copy.docx").kind === 'allow', 'A file that the request names may be written over')
   wish.save(process.env.DSH_HOME, 'access-checks', '')
   const over = await call('write', { file_path: 'plan.xlsx.txt', content: 'x' })
   fs.writeFileSync(path.join(temp, 'there.txt'), 'x')

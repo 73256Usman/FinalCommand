@@ -360,6 +360,8 @@ async function main() {
   const know = { numbers: new Set([860, 915]), loose: new Set([2580, 1830]) }
   assert.deepEqual(typedNumbers(dep, know), []); put('dep.csv', 'unit,rent,deposit\nOak,860,2590\nElm,915,1830\n'); know.loose.add(2590)
   assert.deepEqual(typedNumbers(dep, know), ['2590'])
+  put('open.csv', 'order,amount,paid\n101,120.5,yes\n103,310.25,\n104,"7,120.5",yes\n'); assert.deepEqual(typedNumbers(path.join(work, 'open.csv'), { numbers: new Set([101, 103, 104, 120.5, 310.25]), loose: new Set([101120.5, 103310.25, 7120.5]) }), ['7120.5'])
+  put('half.csv', 'order;amount\n101;2590,5\n'); assert.equal(typedNumbers(path.join(work, 'half.csv'), { numbers: new Set([101]), loose: new Set([2590.5]) }).length, 1)
   put('case.md', '- Failed sign-in, event 4625\n- A success would be event ID 4624, 4634 or 4647, a new account EventCode=4720.\n- Port 4444, KB5034441, status 403, event 4688 and 412 recipients\n- The event had 733 guests\n- Event 1 was a new account 4722, a cleared log 1102 and 4705 mails\n')
   assert.deepEqual(typedNumbers(path.join(work, 'case.md'), { numbers: new Set(), loose: new Set([4625, 4624, 4634, 4647, 4720, 4444, 403, 4688, 412, 733, 4722, 1102, 4705]) }), ['412', '733', '4705'])
   put('case.md', '- Total events: 4820, failed events 1234\n| Events | 4812 |\n- Event 4625 cost us $4,650, and port 4444 had 2500 users\n- Port 4444 and 1500 connections\n- Event 4625 shows a failed login, process ID 4312, exit code 137\n')

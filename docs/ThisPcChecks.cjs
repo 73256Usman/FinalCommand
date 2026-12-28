@@ -33,6 +33,7 @@ test('Only a clear answer sorts a message, and a slow computer is asked once', a
   await need.sort(own, 'where do I live?')
   assert.match(own.rules, /^where do I live = K$/m)
   assert.match(own.rules, /^who is my dentist = K$/m)
+  assert.match(own.rules, /^how much is the rent and when is it due = L$/m)
   const slow = engine({}, true)
   // A timer that keeps the process alive while the limit runs.
   const alive = setInterval(() => {}, 100)

@@ -11,7 +11,7 @@ const GRAND = /\b(?:grand|overall|all|whole|complete|gesamt\w*|general|général
 const SURE = /^\W*(?:(?:sub|grand|overall|net)[ -]?totals?|averages?|zwischensumme|gesamtsumme|durchschnitt|promedio|moyenne)\W*$/i
 const SUB = /\b(?:sub ?-?total|zwischensumme|net total|sous-total)/i, LESS = /discount|rabatt|less|deduct|minus|refund|credit|paid|deposit/i
 // Numbers of one piece, a share or a name. They are not added up.
-const UNIT = /price|rate|average|avg|mean|share|percent|%|year|\bid\b|number|\bno\b|\bnr\b|median|\bper\b|\beach\b|\/|date|phone|\bzip|code|\bmin|\bmax|\bage\b|temperature|score/i
+const UNIT = /^\W*(?:order|booking|account)\W*$|price|rate|average|avg|mean|share|percent|%|year|\bid\b|number|\bno\b|\bnr\b|median|\bper\b|\beach\b|\/|date|phone|\bzip|code|\bmin|\bmax|\bage\b|temperature|score/i
 const APART = /total|sum|median|\bmax|\bmin|price|rate|average|avg|mean|share|percent|%|year|\bid\b|number|\bno\b|quantity|\bqty\b|count/i
 // "Share per flatmate" is money, although it says "share" and "per".
 const PART = /\b(?:share|cost|amount|pays|owes|costs) (?:per|of|for) (?:person|each|flat ?mate|room ?mate|head|member|guest|friend|player|people|participant|traveller|house ?mate)|\b(?:each|per person) (?:pays|owes)\b|\bper person\b/i
@@ -282,6 +282,9 @@ function right(at, r, c, x) {
     for (let k = c - 1; k > 0 && at.number(at.cell(k, r)); k--) if (APART.test(at.title(k))) return ''
     return `SUM(${cells})`
   }
+  // One letter off, in a row without a name: "=SUM(D2:D5)" right below the amounts C2 to C5, and nothing stands in D.
+  const [k, r1, r2] = m ? [column(m[1]), +m[2], +m[4]] : []
+  if (m && k !== c && k === column(m[3]) && r1 <= r2 && r2 < r && !at.title(k) && !UNIT.test(at.title(c)) && Array.from({ length: r2 - r1 + 1 }, (_, i) => r1 + i).every((i) => at.number(at.cell(c, i)) && !at.cell(k, i))) return `SUM(${letter(c)}${r1}:${letter(c)}${r2})`
   return ''
 }
 // What is wrong with the sum in this cell: { what, sure, cells }.
@@ -719,17 +722,23 @@ function typedOver(rows, book) {
   const at = open(rows), out = [], money = (n) => Math.round(n * 100)
   if (rows.size > 5000) return out
   for (const [r, row] of rows) for (const [c, o] of r > at.top ? row : []) {
-    if (o.f || !NUMBER.test(o.v) || !+o.v || ![...rows].some(([i, line]) => i !== r && line.get(c)?.f)) continue
+    // "=555.75" is typed as well, and it says itself that a formula was wanted there.
+    const v = o.f ? (/^-?\d+(?:\.\d+)?$/.test(o.x) ? o.x : '') : o.v
+    if (!NUMBER.test(v) || !+v || (!o.f && ![...rows].some(([i, line]) => i !== r && line.get(c)?.f))) continue
+    // Only the block right above: across a subtotal, one SUM over all counts it twice.
+    const above = []
+    for (let i = r - 1; o.f && i > at.top && !rows.get(i)?.get(c)?.f; i--) if (NUMBER.test(rows.get(i)?.get(c)?.v || '')) above.unshift([i, rows.get(i)])
+    if (above.length > 1 && /^$|(?<!\p{L})(?:(?:sub|grand)?[ -]?totals?|sums?|gesamt\p{L}*|summe)(?!\p{L})/iu.test(at.name(r) || '') && money(above.reduce((n, [, line]) => n + +line.get(c).v, 0)) === money(+v)) { out.push({ here: letter(c) + r, v, name: at.name(r), right: `SUM(${letter(c)}${above[0][0]}:${letter(c)}${above.at(-1)[0]})` }); continue }
     const name = at.name(r), net = netOf(at, r, c), x = net || elsewhere(at, r, c, 'SUM(ABOVE)', book), sum = /^([A-Z]+)(\d+)([-+])\1(\d+)$/.exec(x)
     let is = null
     if (sum) { const [a, b] = [sum[2], sum[4]].map((i) => { const o = rows.get(+i)?.get(c); return worth(o, book) ?? (net && NUMBER.test(o?.v || '') ? +o.v : null) }); is = a === null || b === null ? null : sum[3] === '-' ? a - b : a + b }
     else if (x) is = worth({ f: true, x }, book)
     if (is === null) continue
     // "Total Expenses | 2000" beside rows that add up to 2555 is wrong already. A plan or a limit is typed on purpose.
-    const off = money(is) !== money(+o.v)
-    if (!off || (/(?<!\p{L})(?:totals?|gesamt\p{L}*|summe)(?!\p{L})/iu.test(name) && ![name, at.title(c)].some((v) => PLANNED.test(v)))) out.push({ here: letter(c) + r, v: o.v, name, right: x, ...(off && { is: +is.toFixed(2) }) })
+    const off = money(is) !== money(+v)
+    if (!off || (/(?<!\p{L})(?:totals?|gesamt\p{L}*|summe)(?!\p{L})/iu.test(name) && ![name, at.title(c)].some((s) => PLANNED.test(s)))) out.push({ here: letter(c) + r, v, name, right: x, ...(off && { is: +is.toFixed(2) }) })
     // "Net Savings | 3630" below two totals that are formulas: right today, and wrong with the next row.
-    else if (net && ![name, at.title(c)].some((v) => PLANNED.test(v))) out.push({ here: letter(c) + r, v: o.v, name, right: x, net: true })
+    else if (net && ![name, at.title(c)].some((s) => PLANNED.test(s))) out.push({ here: letter(c) + r, v, name, right: x, net: true })
   }
   return out
 }
@@ -796,7 +805,19 @@ function crossed(at, r, c, x, book) {
   if (!k || (k >= o.c1 && k <= o.c2 && i >= o.r1 && i <= o.r2)) return null
   return { what: `reads another cell of "${rows.sheet || o.sheet}" than the one that its own row and column name`, sure: true, right: `'${(rows.sheet || o.sheet).replaceAll("'", "''")}'!${letter(k)}${i}${m[3] || ''}` }
 }
+// "=SUM(Data!C2:C501)", and the script wrote no headings: row 1 holds data as well, and every total left it out. It is sure where the first column counts on from there: 1, 2, 3.
+function headless(x, book) {
+  const all = !book || !x.includes('!') ? [] : reads(x).filter((o) => {
+    if (o.sheet === undefined || o.r1 !== 2 || o.r2 < 4) return false
+    const rows = book.get(o.sheet.toLowerCase()), n = (i, k) => { const q = rows?.get(i)?.get(k); return q && !q.f && /^\d+$/.test(q.v) ? +q.v : NaN }, a = n(1, 1)
+    // A grid that counts on to the right as well, such as a times table, has its headings there.
+    return n(2, 1) === a + 1 && n(3, 1) === a + 2 && !(n(1, 2) === a + 1 && n(1, 3) === a + 2)
+  })
+  return all.length ? { what: `leaves out row 1 of "${all[0].sheet}", which holds data and no headings`, sure: true, right: all.reduce((s, o) => s.replaceAll(o.said, o.said.replace(/2(?=:[^:]*$)/, '1')), x) } : null
+}
 function astray(at, r, c, x, book) {
+  const short = headless(x, book)
+  if (short) return short
   const cross = crossed(at, r, c, x, book)
   if (cross) return cross
   const m = /^(?:(SUM|AVERAGE|MIN|MAX|MEDIAN)\(([^(),]+)\)|([^(),]+))$/i.exec(x), [o, more] = m && x.includes('!') ? reads(x) : []

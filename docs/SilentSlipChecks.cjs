@@ -158,12 +158,13 @@ async function leftOut() {
   const cut = (a, b) => said(`lines = open("notes.txt").read().split("\\n")\nname, town = lines[0], lines[1]\npoints = lines[2:${a}]\nschool = lines[${b}]\nskills = lines[7]\nprint(name, points, school, skills)`)
   const rows = (from, use = 'data[i]') => said(`data = [x.strip().split(",") for x in open("flats.csv").readlines()[${from}:]]\nfor i in range(1, len(data)):\n    print(${use})`)
   const [lost, all, first, head, before, high] = await Promise.all([cut(5, 6), cut(6, 6), rows(1), rows(0), rows(1, 'data[i], data[i-1]'),
-    runPython({ code: 'import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active\nws.append([1, 2]); ws.append([3, 4])\nfor row in ws.iter_rows(min_row=2):\n    row.height = 25\nprint(ws.row_dimensions[2].height, ws.row_dimensions[1].height)\nfrom fpdf import FPDF\np = FPDF(); p.add_page(); p.output("fine.pdf"); p.output("wrong.docx")', cwd: work, timeoutMs: 60000 })])
+    runPython({ code: 'import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active\nws.append([1, 2]); ws.append([3, 4])\nfor row in ws.iter_rows(min_row=2):\n    row.height = 25\nprint(ws.row_dimensions[2].height, ws.row_dimensions[1].height)\nfrom fpdf import FPDF\ndef grid(name, ends):\n    q = FPDF(); q.add_page(); q.set_font("Helvetica", size=9)\n    for i in range(6): q.cell(30, 5, "x", border=1, align="LRC"[i % 3], ln=ends or i % 3 == 2)\n    q.output(name)\ngrid("stack.pdf", True); grid("rows.pdf", False)\np = FPDF(); p.add_page(); p.output("fine.pdf"); p.output("wrong.docx")', cwd: work, timeoutMs: 60000 })])
   assert.match(lost, /^lines\[5\] \('- cut the cost by 18%'\) is taken by no part of this script/); assert.equal(all, '')
   assert.match(first, /leaves out the first row of data: \['Cedar', '3600', '1150'\]/); assert.equal(head + before, '')
   assert.match(high.stdout, /^25(?:\.0)? None/); assert.match(high.stderr, /fpdf makes a PDF and no Word file, so wrong\.docx was not written\. Make it with: from docx import Document/)
   assert.ok(fs.existsSync(path.join(work, 'fine.pdf')) && !fs.existsSync(path.join(work, 'wrong.docx')))
-  pass('a line and a first row that the script leaves out are named, and no PDF gets the name of a Word file')
+  assert.match(high.stderr, /In stack\.pdf the columns of a table stand below each other/); assert.doesNotMatch(high.stderr, /In (?:rows|fine)\.pdf/)
+  pass('a line and a first row that the script leaves out are named, no PDF gets the name of a Word file, and a table in one column is named')
 }
 // Headings along a slope: one row and one column further for each of them.
 async function sloped() {

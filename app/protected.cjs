@@ -67,7 +67,8 @@ function named(sentence, folder, folders) {
 function rules(ask, folder) {
   let folders = []
   try { folders = fs.readdirSync(folder, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name).slice(0, 200) } catch { return [] }
-  const said = ask.replace(/\r\n/g, '\n').split(/(?<=[.!?;])\s+(?=\S)|\n+/).map((s) => s.trim()).filter(Boolean).slice(0, 6000)
+  // A sentence can end inside a quote: ... that says "Reviewed in May." report.docx must remain unchanged.
+  const said = ask.replace(/\r\n/g, '\n').split(/(?<=[.!?;])\s+(?=\S)|(?<=[.!?]["'”’)])\s+(?=[A-Z]|[\w-]*[\\/.]\w)|\n+/).map((s) => s.trim()).filter(Boolean).slice(0, 6000)
   const out = new Map()
   said.forEach((s, i) => {
     if (s.length > 600 || !(BAN.test(s) || KEEP.test(s)) || FINER.test(s) || THING.test(s)) return
@@ -88,8 +89,17 @@ function rules(ask, folder) {
     for (const f of found) out.set(f, { path: f, said: quote, fresh: /\bexisting\b/i.test(s) })
     if (!found.length) for (const k of part.flatMap((x) => ofKind(x, folder))) out.set('kind:' + k.kind, { path: folder, said: quote, fresh: true, ...k })
   })
+  // "Edit report.docx in a new copy": the file itself stays as it is, unless the request wants it changed elsewhere.
+  if (!/\boverwrite\b|\breplace\s+(?:it\b|(?:the|my|our)\s+(?:original|old one|file|document|workbook)\b)/i.test(ask)) for (const n of require('./file-place.cjs').named(ask, folder, new RegExp('\\.\\w{1,5}' + COPY, 'gi'))) {
+    const f = path.resolve(folder, n), base = path.basename(f), s = said.find((x) => x.includes(base)) || '', to = s.search(new RegExp(esc(base) + COPY, 'i')), before = s.slice(0, Math.max(0, to)), as = /^["'\x60”)]*\s+as\b/i.test(s.slice(to + base.length))
+    // "Save it as a copy first, then change report.docx" and "put the sheet into budget.xlsx as a copy" want the file itself changed.
+    const rest = said.filter((x) => !KEEP.test(x) && !BAN.test(x)).join('\n').replace(new RegExp(esc(base) + COPY, 'gi'), ' ')
+    if (out.has(f) || (as && !/\b(?:edit|chang|updat|fix|correct|revis|modif|rework|translat)\w*\b/i.test(before)) || (as && /\binto\s+["'\x60“]*$/i.test(before)) || /\b(?:not|never)\b|n['’]t\b/i.test(before) || new RegExp('(?<![\\w-])' + esc(base) + '(?![\\w-]|\\.\\w)', 'i').test(rest) || /\b(?:in|into|to|of|over|on|change|update|fix|edit) the original\b/i.test(rest)) continue
+    out.set(f, { path: f, said: s.length > 200 ? s.slice(0, 200) + '…' : s, fresh: false, copy: true })
+  }
   return [...out.values()]
 }
+const COPY = '(?=["\'`”)]*\\s+(?:in|into|as) an? (?:(?:new|separate|second) )?copy\\b)'
 // "Fix test_a.py and leave the other tests as they are."
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // With a folder, the name has to mean the file in there: "web/settings.json" is not "config/settings.json".
@@ -161,7 +171,7 @@ function guarded(messages, folder, turn) {
       const spoken = last ? ('/' + at).endsWith('/' + last) || (last + '/').startsWith(at + '/') : dir && new RegExp(`(?<![\\w.-])${esc(base)}(?![\\w-]|\\.\\w)`, 'i').test(answer)
       return before.some((m) => m.role === 'tool' && text(m).includes(`${dir ? 'The folder ' : ''}${path.relative(folder, f).replaceAll('\\', '/')} must stay as it is. The person said: "`)) && spoken && (IT.test(ask) || (YES.test(ask) && OFFER.test(answer.split(/(?<=[.!?])\s+|\n+/).at(-1))))
     }
-    for (const f of [...open.keys()]) if (!open.get(f).kind && lift(f)) open.delete(f)
+    for (const f of [...open.keys()]) if (!open.get(f).kind && (lift(f) || (open.get(f).copy && !BAN.test(ask) && !KEEP.test(ask) && (low.includes(path.basename(f).toLowerCase()) || /\boriginal\b/.test(low))))) open.delete(f)
     for (const r of now) open.set(r.kind ? 'kind:' + r.kind : r.path, { ...r, from: mark(ask) })
     const goals = require('./harness-intel.cjs').requestedFiles(ask).map((g) => path.resolve(folder, g))
     for (const [f, r] of [...open]) {
@@ -217,7 +227,7 @@ function all(session, folder) {
     { path: top, but: [path.join(top, 'workspace'), ...NEEDED.map((d) => path.join(home, d)), ...(folder && inside(folder, top) ? [folder] : [])], own: 'This is the folder of the app itself. Nobody finds a result in it, and the next update can remove it. Nothing was changed there. Save results in the project folder, by their name alone. Files of the app can be read or copied.' + here },
   ] : []).filter((r) => path.dirname(r.path) !== r.path)]
 }
-const why = (r) => r.own ? r.own : r.kind ? `${r.name} must stay as it is, and so must its copies. The person said: "${r.said}" Nothing in it was changed. Change the other files so that they fit to it.` : `${r.name} must stay as it is. The person said: "${r.said}" Nothing in it was changed. Copy what you need to the folder for the results first and change the copy there. If the person wants it changed after all, they can write "change ${r.name.replace(/^The /, 'the ')}".`
+const why = (r) => r.own ? r.own : r.kind ? `${r.name} must stay as it is, and so must its copies. The person said: "${r.said}" Nothing in it was changed. Change the other files so that they fit to it.` : `${r.name} must stay as it is. The person said: "${r.said}" Nothing in it was changed. Copy it first, with pwsh: Copy-Item -LiteralPath 'NAME' 'NAME OF THE COPY'. That keeps its tables and its look. Then change only the copy. If the person wants it changed after all, they can write "change ${r.name.replace(/^The /, 'the ')}".`
 const hit = (list, file, from) => {
   if (!file || typeof file !== 'string') return
   const full = path.resolve(from, file)

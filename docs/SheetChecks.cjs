@@ -37,6 +37,7 @@ w.save("a.xlsx")`)
   const wrong = [
     [/E2 is =SUM\(B2:C2\) without D2 \("Transport"\)/, [['Month', 'Rent', 'Food', 'Transport', 'Total'], ['Jan', 900, 350, 80, '=SUM(B2:C2)']]],
     [/B6 is =SUM\(B2:B4\) without B5/, [['Item', 'Cost'], ['a', 1], ['b', 2], ['c', 3], ['d', 4], ['Total', '=SUM(B2:B4)']]],
+    [/adds up only empty cells: C4 \(=SUM\(D2:D3\)\)\. The right formula is: C4 =SUM\(C2:C3\)/, [['Order', 'Date', 'Amount'], ['101', '2026-06-01', 120.5], ['102', '2026-06-03', 80], ['', '', '=SUM(D2:D3)']]],
     [/adds up only empty cells: B4 \(=SUM\(B5:B9\)\)\. The right formula is: B4 =SUM\(B2:B3\)/, [['Item', 'Cost'], ['a', 1], ['b', 2], ['Total', '=SUM(B5:B9)']]],
     [/adds up itself: B4 \(=SUM\(B2:B4\)\)\. The right formula is: B4 =SUM\(B2:B3\)/, [['Item', 'Cost'], ['a', 1], ['b', 2], ['Total', '=SUM(B2:B4)']]],
   ]

@@ -79,9 +79,13 @@ function level(ctx, session) {
   if (!session) return 'ask'
   return { 'full-files': 'full', 'auto-files': 'auto' }[ctx.get('permissionPresets')?.current(session)] || 'ask'
 }
+const one = (s) => s.replace(/['‘’‚‛]/g, '$&$&')
 // Text saved as a Word file or a picture cannot be opened, and "[content of the report]" is no content.
-function unreal(file, content) {
+// "Edit report.docx in a new copy": put together from its text, the copy had lost the table. Only a real copy keeps everything.
+function unreal(file, content, asked = '', folder = '') {
   const ext = /\.(docx?|xlsx?|pptx?|pdf|zip|7z|png|jpe?g|gif|webp|mp[34]|wav|mov|exe|parquet|sqlite|db)$/i.exec(file)?.[1].toLowerCase()
+  const from = /^(?:docx|xlsx|pptx)$/.test(ext) && require('./file-place.cjs').copyOf(asked, folder, file)
+  if (from) return `write only saves plain text. Nothing was created. A copy made from the text of ${from} would lose its tables and its look. Copy the file itself with pwsh: Copy-Item -LiteralPath '${one(from)}' '${one(file)}'. Then change the copy with edit.`
   if (ext && !content.startsWith('%PDF'))
     return `write only saves plain text, and a .${ext} file made that way cannot be opened. Nothing was created. ` +
       (/^(?:docx?|xlsx?|pptx?|pdf)$/.test(ext) ? 'Make it with doc_analytics or run_python. ' : 'Make it with run_python. ') + 'To rename, move or copy a file, use pwsh. If the file it should come from does not exist, say so.'
@@ -141,6 +145,8 @@ function unfit(exec) {
     // "A short word report" does not name report.docx.
     if (!String(wish.ask || '').toLowerCase().includes((kind === 'convert_doc' ? name : stem).toLowerCase())) out.push(`${name} was there before this chat, so it stays. For something new use the name "${stem}_${n}${ext}". To change ${name} itself, use edit.`)
     else if (lost.length) out.push(`${name} also holds the sheets ${lost.slice(0, 12).join(', ')}. ${whole ? `They stay, but this call writes ${sheets.filter((s) => !whole.kept.some((k) => k.name === s.name)).slice(0, 4).map((s) => `"${s.name}"`).join(', ')} anew, so the look and the formats there would be gone` : 'This call writes the whole file anew, so they would be gone'}. To add or change something use run_python with openpyxl (load_workbook, create_sheet, save), which keeps the rest. Only if the request wants the whole file replaced, send this call again.`)
+    // With all its sheets in the call the workbook was made anew too: a note, the colors and a total that the call had left out were gone.
+    else if (kind === 'build_spreadsheet' && !/\b(?:overwrite|rebuild|redo|recreate|anew|from scratch|start over)\b|\breplace\s+(?:it\b|(?:(?:the|my|our)\s+)?(?:(?:old|existing|whole|entire)\s+)?(?:original|one|file|workbook|spreadsheet|[\w-]+\.xls[xm])\b)/i.test(ask)) out.push(`${name} was there before this chat, and this call writes it anew: its look, its notes and every formula that is not in the call would be gone. A new sheet is added by run_python with openpyxl (load_workbook, create_sheet, save). Rows of a sheet that is there are added or changed with edit, line by line as read shows it. Both keep the rest. Only if the request wants the whole file replaced, send this call again.`)
   }
   const S = require('./sheet-sums.cjs'), sums = sheets && (S.typed(sheets, wish.totals, wish.ask, again) || S.broken(sheets, wish.totals, wish.ask, again)), form = sums && again && require('./sheet-form.cjs')
   // It heard so once and does not know better: the workbook is written without these cells, as long as other formulas are left.
@@ -174,6 +180,56 @@ function futile(name, file, { old_string: old, new_string: now, content }, offic
     return /[\0\ufffd]/.test(text) || text.includes(flat(old)) ? '' : `old_string was not found in "${path.basename(file)}". Nothing was changed.` + f.missed(file, old)
   } catch { return '' }
 }
+// "Edit report.docx in a new copy", asked a second time: Copy-Item wrote the new copy over the first one without a word, and write changed the first one. Said once for a request.
+// A command asks the person first, except with full access.
+const BACK = /\b(?:restor|undo|revert|roll(?:ed)? back)/i, RENEW = /\b(?:(?:put|bring|go|get|take)\b[^.\n]{0,40}\bback|replac|overwrit|updat|sync|refresh|deploy|publish|build|install|releas)/i
+// "Change the title in the copy of report.docx", "I made a copy of it": that copy is there, and it is meant.
+const THERE = /\b(?:the|that|this|my|our|your|his|her|their|old|existing|first|last|earlier|previous|same|\w+['’]s) (?:[\w-]+ )?cop(?:y|ies) of\b|\b(?:(?:I|we|you)(?:['’]ve)?(?: already| just)? (?:have|had|made|saved|created|got|kept)(?! to\b)|there(?:['’]s| is| was| are))\b(?:[^.,;:\n]|\.(?=\w)){0,40}\b(?:cop(?:y|ies)|duplicate)\b/i
+// app.test.js is no copy of app.js. report_copy.docx, "report (2).docx" and report_new.docx are.
+const like = (file, src) => { const name = path.parse(file).name.toLowerCase(), rest = name.replace(path.parse(src).name.toLowerCase(), ''); return /cop(?:y|ie)|kopie|duplicat/.test(rest) || (rest !== name && /^[\W_]*(?:new|edit\w*|chang\w*|version|v)?[\W_]*\d*[\W_]*$/.test(rest)) }
+// "Change the law in the copy of report.docx": the copy was changed, and then report.docx as well. Said once for a request.
+// "Not in the original", "don't change the copy": that one stays.
+const NOT = "(?<!(?:\\b(?:not|never|without|nothing|leave|keep)|n['’]t)\\b[^.,;\\n]{0,30})"
+const INSIDE = /\b(?:in|on|to|into|within|inside|change|edit|fix|correct|update|translate|shorten|format|polish|proofread|rewrite) (?:the|that|this|my|our|your|his|her|their) (?:[\w-]+ )?copy\b/i, WANTS = new RegExp(NOT + INSIDE.source, 'i'), BOTH = new RegExp(String.raw`\bboth\b|\bmerge|${NOT}\b(?:the|my|our) (?:original|main (?:file|document|version))\b(?![^.,;\n]{0,25}\b(?:stays?|remains?|untouched|unchanged|not|alone|as (?:it )?is)\b)`, 'i')
+function original(exec) {
+  const { file_path: at } = exec.arguments || {}, id = exec.agent.session?.id, wish = require('./wish.cjs'), ask = wish.load(id).ask || '', since = wish.since(id)
+  if (!['write', 'edit'].includes(exec.name) || exec.host !== undefined || typeof at !== 'string' || !WANTS.test(ask) || BOTH.test(ask)) return ''
+  const file = path.resolve(folderOf(exec), at), name = path.basename(file), key = id + '|original|' + file, old = there(file)
+  // Named only as "the copy of report.docx", and nowhere on its own.
+  const said = new RegExp(`\\bcop(?:y|ies) of (?:(?:the|my|our|this) )?(?:(?:file|workbook|document) )?["'\\x60“(]*([^\\s"'\\x60“(]*[\\\\/])?${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'gi'), rest = ask.replace(said, ''), hit = said.exec(ask)
+  // The copy often has the same name in another folder.
+  if (hit && path.resolve(folderOf(exec), hit[1] || '', name).toLowerCase() !== file.toLowerCase()) return ''
+  if (!old || !old.isFile() || !(old.birthtimeMs < since) || rest === ask || rest.toLowerCase().includes(name.toLowerCase()) || told.get(key) === since) return ''
+  told.size > 500 && told.clear(), told.set(key, since)
+  return `${name} is the original, and the request wants its copy changed. Nothing was changed in ${name}. Leave it as it is and change only the copy. Only if the request wants ${name} itself changed as well, send this call again.`
+}
+// A guard that fails must never stop the work itself.
+const mild = (guard, exec) => { try { return guard(exec) } catch { return '' } }
+function tramples(exec, full) {
+  const text = ['write', 'edit'].includes(exec.name), pairs = []
+  if (!(text || (full && commands.has(exec.name))) || exec.host !== undefined) return ''
+  const a = exec.arguments || {}, id = exec.agent.session?.id, wish = require('./wish.cjs'), ask = wish.load(id).ask || '', since = wish.since(id), from = path.resolve(folderOf(exec), String((!text && (a.cwd || a.workdir)) || '.'))
+  // "Put my backup back" and "update the backup" want the file there replaced. "Update the totals in a separate copy" does not.
+  if (BACK.test(ask) || (RENEW.test(ask) && !/\b(?:cop(?:y|ies)\b|duplicat)/i.test(ask))) return ''
+  const src = text && typeof a.file_path === 'string' && !THERE.test(ask) && require('./file-place.cjs').copyOf(ask, from, path.resolve(from, a.file_path))
+  if (src && like(a.file_path, src)) pairs.push([src, a.file_path])
+  for (const piece of text ? [] : String(a.command ?? '').split(/[|;\n]|&&/)) {
+    if (!/^\s*(?:Copy-Item|cp|copy|cpi)\s/i.test(piece)) continue
+    const words = piece.match(/"[^"]+"|'(?:[^']|'')+'|\S+/g).slice(1).map((w) => (/^'.*'$/.test(w) ? w.slice(1, -1).replaceAll("''", "'") : w.replace(/^"(.*)"$/, '$1'))), at = words.findIndex((w) => /^-dest/i.test(w)), [src, next] = words.filter((w, i) => !/^-|^\/[a-z]$/i.test(w) && (at < 0 || i !== at + 1))
+    const to = at < 0 ? next : words[at + 1]
+    if (src && to) pairs.push([src, there(path.resolve(from, to))?.isDirectory?.() ? path.join(to, path.basename(src)) : to])
+  }
+  for (const [src, to] of pairs) {
+    if (!src) continue
+    const file = path.resolve(from, to), old = there(file), name = path.basename(file), { name: stem, ext } = path.parse(file), key = id + '|copy|' + file
+    if (!old || !old.isFile() || !(old.birthtimeMs < since) || new RegExp('(?<![\\w.-])' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])', 'i').test(ask) || told.get(key) === since) continue
+    told.size > 500 && told.clear(), told.set(key, since)
+    let n = 2
+    while (fs.existsSync(path.join(path.dirname(file), `${stem}_${n}${ext}`))) n++
+    return `${name} was there before this request, and this ${text ? 'would change it' : 'command would write over it'}. Nothing was ${text ? 'changed' : 'copied'}. ${text ? 'The new copy needs' : 'Take'} a free name${text ? ', with pwsh' : ''}: Copy-Item -LiteralPath '${one(src)}' '${one(path.join(path.dirname(to), `${stem}_${n}${ext}`))}'. ${text ? 'Then change that copy with edit. ' : ''}Only if the request wants ${name} ${text ? 'changed' : 'replaced'}, send this ${text ? 'call' : 'command'} again.`
+  }
+  return ''
+}
 // Who hears no tries another way, and a small script can empty the file that was not to be deleted. So after a no, Auto asks
 // for everything until the person writes again. A question that was never followed by its step was answered with no.
 const open = new Map()
@@ -197,14 +253,14 @@ function gate(ctx, exec, base) {
     return { kind: 'deny', reason: 'write makes files, not folders. Nothing was created. A folder is made by itself when a file is written into it. To make an empty folder or sort files, use pwsh: New-Item -ItemType Directory -Force "PATH".' }
   // A Word, Excel or PowerPoint file that is there is changed by its text, see office-edit.cjs.
   const office = ['edit', 'write'].includes(exec.name) && exec.host === undefined && require('./office-edit.cjs').takes(target(exec))
-  const wrong = exec.name === 'write' && !office && unreal(String(exec.arguments?.file_path ?? ''), String(exec.arguments?.content ?? ''))
+  const wrong = exec.name === 'write' && !office && unreal(String(exec.arguments?.file_path ?? ''), String(exec.arguments?.content ?? ''), String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''), exec.agent.session?.header?.cwd)
   if (wrong) return { kind: 'deny', reason: wrong }
   // These files are packed. The text tools cannot change them, so nobody has to be asked for it.
   const packed = !office && ['edit', 'write'].includes(exec.name) && /\.(xlsx|xlsm|docx|pptx|pdf)$/i.exec(String(exec.arguments?.file_path ?? ''))
   if (packed) return { kind: 'deny', reason: `${exec.name} works on plain text, not on .${packed[1].toLowerCase()} files. Nothing was changed. ${PACKED[packed[1].toLowerCase().replace('xlsm', 'xlsx')]}` }
   const vain = ['edit', 'write'].includes(exec.name) && exec.host === undefined && futile(exec.name, target(exec), exec.arguments || {}, office, String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''))
   if (vain) return { kind: 'deny', reason: vain }
-  const bad = unfit(exec)
+  const bad = unfit(exec) || mild(original, exec) || tramples(exec, level(ctx, exec.agent.session) === 'full')
   if (bad) return { kind: 'deny', reason: bad }
   const access = level(ctx, exec.agent.session), full = access === 'full'
   // In Ask the app asks before every change. The same question from the model would mean two answers for one step.

@@ -659,6 +659,10 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
       const n = (fs.readFileSync(file, 'latin1').match(/\/Type\s*\/Page(?![\w])/g) || []).length
       if (n > 1 && n < 4) out.push(`has ${n} pages, but the request wants one page. Write the text to a .md file and use doc_analytics convert_doc, which prints it smaller by itself, or shorten it. What the request needs stays in it: then say in the answer why it takes ${n} pages`)
     }
+    if (ext === 'docx' && twin && !/\b(?:delet|remov|drop|without|get rid of|tak\w* out|cut|replac|shorten|only)\w*\b[^.\n]{0,80}\b(?:tables?|pictures?|images?|photos?|logos?|charts?|graphics?|pages?|sections?|chapters?|parts?)\b/i.test(asked)) {
+      const [was, now] = [twin, file].map((f) => (unzip(f)?.read('word/document.xml')?.toString().match(/<w:tbl>|<w:drawing\b/g) || []).length)
+      if (now < was) out.unshift(`has ${now || 'none'} of the ${was} tables and pictures of ${path.basename(twin)}. A copy is made with pwsh: Copy-Item, which keeps everything, and is then changed with edit`)
+    }
     if (/^xls[xm]$/.test(ext) && twin) {
       const was = book(twin), now = book(file)
       if (was && now) {
@@ -702,7 +706,9 @@ function named(text, folder) {
 // A file that this job made has no version from before it. Its first draft may have been wrong, so that is no original. When the first copy was made,
 // it knew how old the file was. One that was deleted and made anew is as new as a draft.
 const own = (file, since) => { try { const e = require('./local-tools.cjs').firstKept(file, since); return (e?.born ?? Math.min(fs.statSync(file).birthtimeMs, e ? fs.statSync(e.backupFile).mtimeMs : Infinity)) >= since } catch { return false } }
-const twin = (file, text, folder, since) => named(text, folder).find((x) => base(x) === base(file) && path.resolve(x) !== path.resolve(file)) || (since && /\.xls[xm]$/i.test(file) && !own(file, since) ? require('./local-tools.cjs').keptBefore(file, since) : '')
+// "Make a copy of plan.xlsx named plan 2.xlsx": the new file is measured by the one it was copied from.
+const copied = (file, text, folder) => { const f = /\.(?:xlsx|docx)$/i.test(file) && require('./file-place.cjs').copyOf(text, folder, file); return f ? path.resolve(folder, f) : '' }
+const twin = (file, text, folder, since) => named(text, folder).find((x) => base(x) === base(file) && path.resolve(x) !== path.resolve(file)) || copied(file, text, folder) || (since && /\.xls[xm]$/i.test(file) && !own(file, since) ? require('./local-tools.cjs').keptBefore(file, since) : '')
 function rows(file) {
   const ext = path.extname(file).toLowerCase()
   if (/^\.(?:db|sqlite3?|parquet|gz)$/.test(ext)) return Infinity

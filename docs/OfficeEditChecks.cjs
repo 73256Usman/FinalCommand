@@ -325,6 +325,9 @@ function rules() {
   try {
     ok(ask('full-files', 'edit', { file_path: 'x.docx', old_string: 'a', new_string: 'b' }).kind === 'allow', 'full access'); ok(ask('ask', 'edit', { file_path: 'x.docx', old_string: 'a', new_string: 'b' }).kind === 'ask', 'asks first')
     ok(/only saves plain text/.test(ask('full-files', 'write', { file_path: 'new.docx', content: 'a' }).reason), 'a new one is made another way'); ok(/not on \.pdf/.test(ask('full-files', 'edit', { file_path: 'a.pdf', old_string: 'a', new_string: 'b' }).reason), 'no PDF')
+    // A copy put together from the text of the file had lost its table.
+    const wish = require('../app/wish.cjs'), copy = (said) => { wish.save(process.env.DSH_HOME, 's', said); return ask('full-files', 'write', { file_path: 'x2.docx', content: 'a' }).reason }
+    ok(/Copy-Item -LiteralPath 'x\.docx' 'x2\.docx'/.test(copy('Edit x.docx in a new copy')) && !/Copy-Item/.test(copy('Write the ad copy from x.docx as x2.docx')) && !/Copy-Item/.test(copy('Write a letter as x2.docx')) && !/Copy-Item/.test(copy('Edit gone.docx in a new copy')), 'a copy is made of the file itself')
   } finally { if (key === undefined) delete process.env.FINALCOMMAND_KEY; else process.env.FINALCOMMAND_KEY = key }
 }
 ;(async () => {

@@ -689,6 +689,94 @@ def parted(old, new, name):
     return f". It has lost {' and '.join(gone)} of the old one. To keep them, open {name} with {'python-pptx' if new.lower().endswith('.pptx') else 'python-docx'}, change in it what the request names, such as colors or words, and save it" if gone else ""
 
 
+_LESS = r"(?i)(?:\b(?:delet|remov|drop|clear|clean|dedup|duplicat|filter|only|merg|combin|replac|summar|group|consolidat|condens|shorten|trim|reduc|take|get rid|without|strip|empt|reset|anew|scratch|keep|mov|archiv|exclud|left|leav|instead|in place of|swap|correct|typo|spell|translat|renam|split|convert|turn|fill|template|roll|refresh|sync|cut|omit|eras|wip|throw|no longer|any ?more|n.t need|not need)|(?<!\w)(?:lösch|entfern|ohne|nur|verschieb|übersetz|korrigier|ausfüll))\w*"
+# "Keep the rest as it is" and "without losing a row" take nothing out.
+_REST = r"(?i)\bempty (?:rows?|lines?)\b|\b(?:keep|leave)\s+(?:the (?:rest|others?)|every\s?thing(?: else)?|all else)\b|\b(?:without|not|never|don.t)\s+(?:chang|touch|los|delet|remov|dropp?)\w*"
+# Only a job that adds something or changes the look has to leave every row where it is.
+_ADDS = r"(?i)\b(?:add|insert|append|blank|empty (?:row|line)|spac(?:e|ing)|format|colou?r|highlight|bold|border|chart|graph|column|sort)\w*|(?<!\w)(?:füg|einfüg|hinzu|leerzeile|farb|spalte|sortier|diagramm)\w*"
+
+
+def _rows_gone(old, new):
+    """Rows of the person, a name with typed numbers or formulas, that stand nowhere in the workbook any more. A script had put blank rows between them and written over one."""
+    ask = os.environ.get("FC_ASK", "").lower()
+    # "summary.xlsx" is a name and no wish.
+    wish = re.sub(r"\S+\.\w{2,5}\b", " ", ask)
+    if re.search(_LESS, re.sub(_REST, "", wish)) or not re.search(_ADDS, wish) or max(os.path.getsize(old), os.path.getsize(new)) >= 1 << 20:
+        return []
+    import openpyxl
+
+    def rows(path):
+        with open(path, "rb") as f:
+            book = openpyxl.load_workbook(f)
+        for s in book.worksheets:
+            lines = {}
+            # Only the cells that are there: one stray cell at the bottom made a million rows.
+            for (r, c), cell in s._cells.items():
+                if cell.value is not None:
+                    lines.setdefault(r, {})[c] = cell.value
+            for r, line in lines.items():
+                row = [line[c] for c in sorted(line)]
+                yield s.title, r, row, [v.strip() for v in row if isinstance(v, str) and v[:1] != "=" and re.search(r"[^\W\d_]", v)], frozenset(v for v in row if isinstance(v, (int, float)) and not isinstance(v, bool))
+
+    had, has = [x for x in rows(old) if x[3] and (x[4] or any(isinstance(v, str) and v[:1] == "=" for v in x[2]))], list(rows(new))
+    names, sets = {w.lower() for x in has for w in x[3]}, {x[4] for x in has}
+    gone = [x for x in had if x[3][0].lower() not in names and (not x[4] or (x[3][0].lower() not in ask and x[4] not in sets))]
+    # Where most rows are other ones, the table was filled anew.
+    if len(gone) * 2 > len(had) or len(gone) > 200:
+        return []
+    # A total has no numbers of its own. "Total" may be the "Grand total" now, and the same functions under a name that was not there before are a new name.
+    # A total that was overwritten by "Orders | =SUM(Orders!C2:C5)" is none: that one reads another sheet.
+    before = {w.lower() for x in had for w in x[3]}
+
+    def uses(x):
+        said = [v for v in x[2] if isinstance(v, str) and v[:1] == "="]
+        return {f for v in said for f in re.findall(r"[A-Z]+(?=\()", v)}, any("!" in v for v in said), bool(said)
+
+    fresh = [uses(x) for x in has if x[3] and x[3][0].lower() not in before]
+
+    def renamed(x):
+        name, (mine, away, _) = x[3][0].lower(), uses(x)
+        return any(name in w for w in names) or any(own and mine <= f and away == a for f, a, own in fresh)
+
+    gone = [x for x in gone if x[4] or not renamed(x)]
+    # The same numbers under another name are a new name.
+    return [f'{sheet} row {r}: {" | ".join(map(str, row[:6]))}' for sheet, r, row, _, n in gone if not n or not any(n <= m for m in sets)]
+
+
+def _stripped(old, new):
+    """Notes and colors of a workbook that are gone. A script wrote it anew with the same sheets and formulas, and nobody said so."""
+    import zipfile
+
+    # "new look.xlsx" is a name and no wish.
+    ask, out = re.sub(r"\S+\.\w{2,5}\b", " ", os.environ.get("FC_ASK", "")), []
+    if re.search(_LESS, re.sub(_REST, "", ask)):
+        return out
+
+    # Only the fills of cells: a workbook from an older Excel names thirty colors of cell styles that no cell uses.
+    def colors(z):
+        cells = re.search(rb"(?s)<cellXfs.*?</cellXfs>", z.read("xl/styles.xml")) if "xl/styles.xml" in z.namelist() else None
+        return len({x for x in re.findall(rb'fillId="(\d+)"', cells.group())} - {b"0", b"1"}) if cells else 0
+
+    def has(path):
+        with zipfile.ZipFile(path) as z:
+            return sum(len(re.findall(rb"<comment[\s>]", z.read(n))) for n in z.namelist() if re.match(r"xl/(?:comments/)?comments?\d*\.xml$", n)), colors(z)
+
+    (notes, fills), (left, now) = has(old), has(new)
+    if left < notes and not re.search(r"(?i)\b(?:notes?|comments?|notiz\w*|kommentar\w*)\b", ask):
+        out.append(f"{notes - left} note{'s' if notes - left > 1 else ''}")
+    if fills and not now and not re.search(r"(?i)colou?r|farb|format|styl|look|plain|design", ask):
+        out.append("all its colors")
+    return out
+
+
+def _each(path):
+    """Formulas and charts of every sheet. Counted for the whole workbook, eight new ones on a sheet of their own hid that the six of the person were gone."""
+    import openpyxl
+
+    with open(path, "rb") as f:
+        return {s.title: (sum(c.data_type == "f" for c in s._cells.values()), len(s._charts)) for s in openpyxl.load_workbook(f).worksheets}
+
+
 def lost(old, new, read=False, born=0):
     """What a workbook had before the script changed it and does not have any more."""
     if new.lower().endswith(PAPER):
@@ -714,6 +802,15 @@ def lost(old, new, read=False, born=0):
     # What was there before the request belongs to the person. A draft of the same job may have been wrong, so nobody is sent back to it.
     since = float(os.environ.get("FC_SINCE") or 0) or float("inf")
     own, first = os.path.getctime(new) >= since, _first(old, new, since)
+    rows, bare = [], []
+    try:
+        bare = [] if own else _stripped(old, new)
+        rows = [] if own else _rows_gone(first, new)
+        if rows and not said and not bare:
+            # Only these rows go back. The whole first copy would take the good work of the scripts before with it.
+            return f" (the row{'s' if len(rows) > 1 else ''} {'; '.join(rows[:4])} stood in the workbook before the request and stands nowhere in it any more. If the request did not want that, a script wrote over it: put it back into its place with its values{', its formulas with the ranges that fit the rows as they stand now' if any('| =' in r for r in rows) else ''}, and leave the rest of the file as it is.)"
+    except Exception:
+        pass
     try:
         # A script that read the workbook before it wrote it has most likely changed that one: what got lost is told below, and a doubt here.
         if not (read and said) and _another(first, new):
@@ -729,8 +826,18 @@ def lost(old, new, read=False, born=0):
             return f" ({'LOST ' + ' and '.join(said) if said and first == old else 'OVERWRITTEN'}: another workbook had this name before the request. Run this, then the person has both: {both}. After that go on with {free} and name it in the answer. Only if the request is to change the old workbook itself, put just that one back and make the changes with the edit tool.)"
     except Exception:
         pass
+    if bare and not said:
+        return f" (LOST {' and '.join(bare)}, because the script wrote the workbook anew. If the request wants it like that, go on. If not, put the kept original back: import shutil; shutil.copyfile({_said(old)}, {_said(new)}). Then open it with openpyxl.load_workbook, change only the cells of the request and save it: that keeps notes and colors. pandas cannot change a workbook, it writes a new one.)"
+    said += bare
     if not said:
         return f" (the sheet {', '.join(f'{a} is now called {b}' for a, b in list(names.items())[:4])}: ws.title is the name of the tab, a heading goes into a cell)" if names else ""
+    if not own and first != old and not rows and not bare and max(os.path.getsize(first), os.path.getsize(new)) < 1 << 20:
+        # A second script of this job spoiled what the first one had made. The copy between them is a draft, and nothing of the person is missing.
+        try:
+            here = _each(new)
+            own = all(t in here and here[t][0] >= n and here[t][1] >= c for t, (n, c) in _each(first).items())
+        except Exception:
+            pass
     if own:
         return f" (gone since your own draft: {' and '.join(said)}. If the draft was wrong, stay with this file and write the right formulas into its cells instead of fixed numbers. Only if it was right, take it back: import shutil; shutil.copyfile({_said(old)}, {_said(new)}))"
     return f" (LOST {' and '.join(said)}. The file on disk no longer has them, so do not go on with it. Put the kept original back: import shutil; shutil.copyfile({_said(old)}, {_said(new)}). Then make the changes with the edit tool on that file, line by line as read shows it: formulas and totals move along by themselves. pandas cannot change a workbook, it writes a new one.)"
@@ -1267,7 +1374,7 @@ def _database(error, line, scope):
         return _tables(scope)
     # DuckDB itself offers ANY_VALUE here. A small model took it, and the ID beside the highest value was that of some other row.
     if "must appear in the GROUP BY clause" in str(error) and re.search(r"(?i)\b(?:max|min)\s*\(", str(error)):
-        return ["  MAX(x) is one value, and the other column has one in every row. For the row with the highest x write SELECT other, x FROM t ORDER BY x DESC LIMIT 1, or arg_max(other, x). ANY_VALUE(other) would be the value of some other row."]
+        return ["  MAX(x) or MIN(x) is one value, and the other column has one in every row. For the row with the highest x write SELECT other, x FROM t ORDER BY x DESC LIMIT 1, for the lowest ORDER BY x LIMIT 1. For one row in each group keep the GROUP BY and write arg_max(other, x) or arg_min(other, x). ANY_VALUE(other) would be the value of some other row."]
     if not re.search(r"(?i)sqlite|connect|execut|duckdb", line):
         return []
     for name in dict.fromkeys(re.findall(r"[A-Za-z_]\w*", line)):
