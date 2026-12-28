@@ -996,7 +996,7 @@ def action_extract_doc(req: dict) -> dict:
             sheets[name] = {"sampleRows": rows, "maxRow": ws.max_row, "maxCol": ws.max_column}
         wb.close()
         return {"file": str(fp), "type": "xlsx", "sheetNames": list(sheets.keys()), "sheets": sheets}
-    return {"error": f"extract_doc cannot open '{ext}' files. It opens PDF, Word (.docx), Excel, PowerPoint (.pptx), OpenDocument, mails (.eml, .mbox), .epub, .rtf, .zip, SQLite, Parquet and pictures. For a plain text file use read."}
+    return {"error": f"extract_doc cannot open '{ext}' files. It opens PDF, Word (.docx), Excel, PowerPoint (.pptx), OpenDocument, mails (.eml, .msg, .mbox), .epub, .rtf, .zip, SQLite, Parquet and pictures. For a plain text file use read."}
 
 
 def action_convert_doc(req: dict) -> dict:

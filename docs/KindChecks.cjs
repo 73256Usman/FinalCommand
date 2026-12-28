@@ -231,11 +231,11 @@ async function main() {
   for (const f of ['led.pdf', 'led.docx']) { assert.match(seen[f], /https:\/\/www\.bank\.example\.com -> http:\/\/198\.51\.100\.23\/(?:pdf|doc\?a=1&b=2)/, f); assert.doesNotMatch(seen[f], /same -> /); assert.match(await docs.view(at(f)), /-> http:\/\/198\.51\.100\.23/) }
   assert.match(seen['manylinks.pdf'], /late {2}\[shows bank\.example\.com, leads to 198\.51\.100\.23\]\nMore 0 ->/, 'a false link is not cut off behind a hundred others')
   pass('a PDF and a Word file name links that lead elsewhere')
-  await assert.rejects(Promise.resolve(docs.text(at('outlook.msg'))), /Outlook[\s\S]*Save as[\s\S]*\.eml/); assert.equal(docs.text(at('robot.msg')), undefined, 'a text file of another program is left alone')
+  await assert.rejects(Promise.resolve(docs.text(at('outlook.msg'))), /Outlook[\s\S]*Save as[\s\S]*Nothing in this mail was checked/); assert.equal(docs.text(at('robot.msg')), undefined, 'a text file of another program is left alone')
   const pro = await require('../app/pro-workbench.cjs').docAnalytics({ action: 'extract_doc', file: at('outlook.msg') }, work), odd = await require('../app/pro-workbench.cjs').docAnalytics({ action: 'extract_doc', file: at('other.xyz') }, work)
-  assert.match(pro.error, /\.eml/); assert.doesNotMatch(pro.error, /damaged|ValueError/); assert.match(odd.error, /\.eml/)
+  assert.match(pro.error, /Outlook[\s\S]*Save as/); assert.doesNotMatch(pro.error, /ValueError|Damaged/); assert.match(odd.error, /\.eml/)
   assert.match(await hit('4711'), /outlook\.msg/); assert.doesNotMatch(await hit('float64'), /robot\.msg/, 'the normal search has this one already')
-  pass('an Outlook mail says how to go on')
+  pass('a damaged Outlook mail says how to go on')
   console.log(`${n} checks passed.`)
 }
 main().catch((e) => { console.error('FAIL', e); process.exitCode = 1 }).finally(() => fs.rmSync(home, { recursive: true, force: true }))

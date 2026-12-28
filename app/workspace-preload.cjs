@@ -502,7 +502,7 @@ function welcome() {
 }
 // Files named in an answer can be opened with a click. The text itself stays untouched: it is only marked.
 const kinds =
-  'pdf|docx?|xlsx?|xlsm|pptx?|csv|tsv|json|jsonl|md|txt|log|html?|css|jsx?|tsx?|cjs|mjs|py|ps1|bat|sh|sql|ya?ml|toml|xml|ini|rtf|odt|ods|epub|eml|ics|png|jpe?g|gif|webp|svg|bmp|zip|c|h|cpp|cs|java|go|rs|rb|php|ipynb|tex'
+  'pdf|docx?|xlsx?|xlsm|pptx?|csv|tsv|json|jsonl|md|txt|log|html?|css|jsx?|tsx?|cjs|mjs|py|ps1|bat|sh|sql|ya?ml|toml|xml|ini|rtf|odt|ods|epub|eml|msg|ics|png|jpe?g|gif|webp|svg|bmp|zip|c|h|cpp|cs|java|go|rs|rb|php|ipynb|tex'
 const wholeName = new RegExp('^[^<>|?*"\\n]{1,300}\\.(?:' + kinds + ')$', 'i')
 const inText = new RegExp('(?:[A-Za-z]:[\\\\/])?[^\\s<>|?*"\'`(),;:]+\\.(?:' + kinds + ')(?![\\w/\\\\-]|\\.\\w)', 'gi')
 const linked = globalThis.Highlight && CSS.highlights ? new Highlight() : null

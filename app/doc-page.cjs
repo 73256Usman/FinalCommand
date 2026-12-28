@@ -6,7 +6,8 @@ const root = path.resolve(__dirname, '..')
 const SHOWS = /\.(?:xls[xm]?|csv|tsv|doc[xm]|od[tsp]|rtf|epub|ppt[xm]|eml)$/i
 const MARK = 'as-page'
 const kept = new Map()
-const shows = (file) => SHOWS.test(file)
+// An Outlook mail is one only by its content: robots and other programs call plain text files .msg too.
+const shows = (file) => SHOWS.test(file) || (/\.msg$/i.test(file) && require('./document-search.cjs').opens(file))
 // The page for a file as it is now. A file that has not changed is not worked out again.
 function html(file) {
   const s = fs.statSync(file), key = file.toLowerCase(), stamp = s.size + '.' + s.mtimeMs, had = kept.get(key)
