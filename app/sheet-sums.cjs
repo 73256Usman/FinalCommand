@@ -131,8 +131,11 @@ function mistyped(rows) {
   for (const [at, row] of rows) {
     // "Total growth", "Total items" and "Total points possible" are other things than a sum.
     if (!total(at) || has(at, /^\W*(?:(?:sub|grand|overall) ?)?totals?\b.*\b(?:growth|change|increase|decrease|possible|available|items|entries|rows|days|number|count)\b/i)) continue
+    // "Total revenue" further right, behind a free column, belongs to the figures beside the table and not to this row of it. "Monthly total" before them is their own name.
+    const name = [...row].find(([, c]) => /^\W*(?:(?:sub|grand|overall) ?)?totals?\b/i.test(c.v))?.[0], apart = (col) => { if ([...row].some(([c, x]) => c < col && /\b(?:total|sum)\b/i.test(x.v))) return false; while (++col < name) if (![...rows.values()].some((r) => r.has(col))) return true; return false }
     for (const [col, cell] of row) {
       const said = num(cell), list = []
+      if (apart(col)) continue
       if (Number.isNaN(said) || /price|rate|average|avg|mean|share|percent|%|year|median|balance|saldo|running|cumulative|highest|lowest|\bbest\b|\bmax(?:imum)?\b|\bmin(?:imum)?\b|\brank|score/i.test(top?.[1].get(col)?.v || '')) continue
       let r = at - 1
       while (r > 0 && !total(r) && !other(at, r) && !Number.isNaN(num(rows.get(r)?.get(col)))) list.push(num(rows.get(r--).get(col)))
@@ -283,7 +286,7 @@ function right(at, r, c, x) {
 }
 // What is wrong with the sum in this cell: { what, sure, cells }.
 // "Total value 50146, outlier transaction ID 88, peak latency 942 ms" below each other in one column: their sum means nothing.
-const NAMED = /\b(?:id|ids|identifier)\b\W*$|\b(?:id|identifier) (?:of|with|for)\b/i, TIMED = /\bms\b|\bmilliseconds?\b|\blatency\b/i, MONEY = /[$€£]|\b(?:usd|eur|gbp|dollars?|revenue|amount|cost|spend|sales|income)\b/i
+const NAMED = /\b(?:id|ids|identifier)\b\W*$|\b(?:id|identifier) (?:of|with|for)\b/i, MS = /(?<!\d ?)\bms\b|\b[Mm]illiseconds?\b/, TIMED = /\blatency\b/i, CASH = /[$€£¥₹]|\b(?:usd|eur|gbp|chf|cad|aud|jpy|inr|dollars?|euros?)\b/i, MONEY = /[$€£]|\b(?:usd|eur|gbp|dollars?|revenue|amount|cost|spend|sales|income)\b/i
 function mixed(at, c, from, to) {
   const list = []
   for (let i = from; i <= to; i++) {
@@ -292,7 +295,8 @@ function mixed(at, c, from, to) {
     const said = [...row].filter(([k, o]) => k < c && !at.number(o) && /\p{L}/u.test(o.v)).map(([, o]) => o.v).join(' ').replaceAll('_', ' ').trim()
     if (said) list.push(said)
   }
-  const ids = list.filter((s) => NAMED.test(s)), slow = list.filter((s) => TIMED.test(s) && !NAMED.test(s)), paid = list.filter((s) => MONEY.test(s) && !NAMED.test(s))
+  // "Latency penalty (USD)" is an amount of money, and so is a "Latency penalty" below "Cost (USD)". "Peak latency (ms)" is none anywhere, and "MS Office" is no time.
+  const ids = list.filter((s) => NAMED.test(s)), slow = list.filter((s) => (MS.test(s) || (TIMED.test(s) && !MONEY.test(s) && !CASH.test(at.title(c)))) && !NAMED.test(s) && !CASH.test(s)), paid = list.filter((s) => MONEY.test(s) && !NAMED.test(s) && !slow.includes(s))
   const found = ids.length && ids.length < list.length ? [ids[0], list.find((s) => !NAMED.test(s))] : slow.length && paid.length ? [slow[0], paid[0]] : []
   return found.map((s) => `"${s.slice(0, 50)}"`).join(' and ')
 }
@@ -367,7 +371,9 @@ function inside(x, i) {
   const list = ['']
   for (let depth = 1, quote = ''; i < x.length; i++) {
     const c = x[i]
-    if (quote) { if (c === quote) quote = '' } else if (c === '"' || c === "'") quote = c; else if ('({'.includes(c)) depth++; else if (')}'.includes(c) && !--depth) break
+    // "Table1[Order '#]": inside the name of a column the ' only marks the sign after it.
+    if (c === "'" && !quote && /\[[^\]]*$/.test(list[list.length - 1])) { list[list.length - 1] += c + (x[++i] ?? ''); continue }
+    if (quote) { if (c === quote) quote = '' } else if (c === '"' || c === "'") quote = c; else if ('({['.includes(c)) depth++; else if (')}]'.includes(c) && !--depth) break
     if (c === ',' && depth === 1 && !quote) list.push('')
     else list[list.length - 1] += c
   }

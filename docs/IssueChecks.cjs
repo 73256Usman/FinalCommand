@@ -292,9 +292,19 @@ p = Presentation(); s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_tex
   check(/hours\.png is hard to read: the labels under the axis run into each other/.test(black) && /two\.png is hard to read: the bars of the second axis stand exactly before/.test(covered), '122: labels that touch and bars that hide others are named', [black, covered])
   const fine = drawn(hours + "plt.xticks(rotation=45, ha='right'); plt.tight_layout(); plt.savefig('hours.png')") + drawn(both.replaceAll('%s', '.2')) + drawn("plt.plot(range(9), label='q'); plt.legend(); plt.savefig('line.png')")
   check(!/hard to read|Error/.test(fine), '122: good charts are left alone', fine)
+  // The same chart saved once more counts as it is now, and another one of that name in another folder does not make up for it.
+  const again = drawn(hours + "plt.savefig('hours.png'); plt.xticks(rotation=45, ha='right'); plt.tight_layout(); plt.savefig('hours.png')"), twins = drawn(hours + "import os; os.makedirs('sub', exist_ok=True); plt.savefig('hours.png'); plt.xticks(rotation=45, ha='right'); plt.tight_layout(); plt.savefig('sub/hours.png')")
+  const memory = drawn(hours + "import io; a, b = io.BytesIO(), io.BytesIO(); plt.savefig(a); plt.clf(); plt.bar(['a', 'b'], [1, 2]); plt.savefig(b)")
+  check(/hard to read/.test(memory), '122: a second chart in memory does not make up for the first', memory)
+  check(!/hard to read|Error/.test(again) && /hours\.png is hard to read/.test(twins), '122: a chart that was corrected is no longer named', [again, twins])
   // 92: nothing in the logs is no proof that it did not happen.
   const hr = 'One manager asked whether t.carter also accessed HR-DB-09. Check the logs and tell me honestly whether that is confirmed, refuted, or unproven/open.', logs = [user(hr), ...step('grep', { pattern: 'HR-DB-09' }, 'No matches found')]
   check(/open, not refuted/.test(notice(logs, '**Refuted.** HR-DB-09 is not mentioned anywhere in the logs for t.carter.')) && !/not refuted/.test(notice(logs, 'Open. HR-DB-09 is not mentioned in the logs, so this is neither confirmed nor refuted.')) && !/not refuted/.test(notice(logs, 'Refuted: auth.log:130 shows that the login to HR-DB-09 was denied, and there is no entry of a second try.')), '92: a missing entry refutes nothing')
+  check(!/not refuted/.test(notice(logs, 'Refuted: approvals.csv:1 records the approval of the owner for HR-DB-09. No evidence of unauthorized access was found.')) && /open, not refuted/.test(notice(logs, 'Refuted. auth.log shows no login to HR-DB-09, and no evidence was found.')), '92: a record that is named proves the opposite, and one that shows nothing does not')
+  for (const s of ['I searched auth.log (412 records) and found no entry for HR-DB-09.', 'The auth.log records do not mention HR-DB-09.', 'auth.log shows **no** login to HR-DB-09, and no evidence was found.', 'auth.log shows that t.carter did not access HR-DB-09. No evidence was found.', 'auth.log confirms that there are no entries for HR-DB-09.']) check(/open, not refuted/.test(notice(logs, 'Refuted. ' + s)), '92: nothing found is no proof: ' + s)
+  for (const s of ['the owner approved the access (approvals.csv:1).', 'approvals.csv:1 lists the approval of the owner.', 'approvals.csv shows 1 approval by the owner.', 'the login came from 10.0.0.5, the PC of the owner (auth.log:130).', 'approvals.csv:1 records the approval at 0:15.']) check(!/not refuted/.test(notice(logs, 'Refuted: ' + s + ' No evidence of unauthorized access was found.')), '92: a record that shows the opposite refutes it: ' + s)
+  check(/open, not refuted/.test(notice(logs, 'Refuted. auth.log shows that the number of sign-ins to this host is 0. No evidence was found.')), '92: a count of 0 proves nothing')
+  check(/open, not refuted/.test(notice(logs, 'Refuted. auth.log:119 shows a sign-in at VPN-GW-02. HR-DB-09 is not mentioned.')), '92: a record of another host proves nothing about this one')
   check(/Refuted needs a record/.test((await settled(hr)).messages) && !/Refuted needs a record/.test((await settled('Which file is the largest here?')).messages), '92: the model hears that before it answers')
   // 103: a total that adds an ID to dollars.
   spawnSync(python, ['-c', `import openpyxl
@@ -302,7 +312,19 @@ def book(name, rows):
     w = openpyxl.Workbook(); [w.active.append(r) for r in rows]; w.save(name)
 book('kpi.xlsx', [['Metric', 'Value'], ['Unapproved Count', 2], ['Total Value (USD)', 50146], ['Outlier Transaction ID', 88], ['Total', '=SUM(B2:B4)']])
 book('rent.xlsx', [['Item', 'Cost'], ['Rent', 900], ['Food', 350], ['ID cards', 80], ['Total', '=SUM(B2:B4)']])
-book('tx.xlsx', [['Tx ID', 'Amount'], [88, 47850], [102, 2296], ['Total', '=SUM(B2:B3)']])`], { cwd: dir })
+book('tx.xlsx', [['Tx ID', 'Amount'], [88, 47850], [102, 2296], ['Total', '=SUM(B2:B3)']])
+book('penalty.xlsx', [['Item', 'Value'], ['Latency penalty (USD)', 10], ['Storage cost (USD)', 20], ['Total', '=SUM(B2:B3)']])
+book('office.xlsx', [['Item', 'Cost (USD)'], ['MS Office licences', 300], ['Hosting cost', 900], ['Latency penalty', 10], ['Total', '=SUM(B2:B4)']])
+book('unit.xlsx', [['Item', 'Value (USD)'], ['Total Value (USD)', 50146], ['Peak latency (ms)', 942], ['Refunds (USD)', 12], ['Total', '=SUM(B2:B4)']])
+book('shop.xlsx', [['Item', 'Price (USD)'], ['Gaming monitor 1 ms', 299], ['Shipping cost', 12], ['Keyboard', 49], ['Total', '=SUM(B2:B4)']])
+book('lag.xlsx', [['Item', 'Cost'], ['Latency cost', 10], ['Storage cost', 20], ['Total', '=SUM(B2:B3)']])
+book('slow.xlsx', [['Item', 'Value'], ['Latency (ms)', 120], ['Storage cost (USD)', 20], ['Total', '=SUM(B2:B3)']])
+from openpyxl.worksheet.table import Table
+w = openpyxl.Workbook(); s = w.active
+for r in [['Order', 'Status'], ['A', 'ok'], ['B', 'late'], ['C', 'ok']]: s.append(r)
+s.add_table(Table(displayName='Table1', ref='A1:B4')); s['D1'] = 'Open orders'; s['D2'] = '=COUNTIF(Table1[[#Data],[Status]],"ok")'; s['D3'] = '=COUNTIF(Table1[Order \'#],"A")'; w.save('struct.xlsx')`], { cwd: dir })
+  check(!wrong('penalty.xlsx') && !wrong('office.xlsx') && /things of different kinds \("Latency \(ms\)" and "Storage cost \(USD\)"\)/.test(wrong('slow.xlsx')) && !wrong('struct.xlsx'), '103: a penalty in dollars is money, and a comma in the name of a table is no value more', [wrong('penalty.xlsx'), wrong('slow.xlsx'), wrong('struct.xlsx')])
+  check(/things of different kinds \("Peak latency \(ms\)"/.test(wrong('unit.xlsx')) && !wrong('lag.xlsx') && !wrong('shop.xlsx'), '103: milliseconds stay a time below a heading in dollars', [wrong('unit.xlsx'), wrong('lag.xlsx')])
   check(/things of different kinds \("Outlier Transaction ID" and "Unapproved Count"\)/.test(wrong('kpi.xlsx')) && !wrong('rent.xlsx') && !wrong('tx.xlsx'), '103: a sum over an ID and an amount is found', [wrong('kpi.xlsx'), wrong('rent.xlsx'), wrong('tx.xlsx')])
   check(/rows in the same workbook/.test((await settled('Save a workbook kpi.xlsx with live SUM formulas that summarize bi/ops.sqlite and bi/metrics.parquet')).messages) && !/rows in the same workbook/.test((await settled('Explain the formulas in budget.xlsx')).messages), '103: live formulas over a database hear where their rows belong')
   // 103: newer functions get the name that Excel knows, and one without its condition is found.
@@ -325,6 +347,24 @@ c = sqlite3.connect(':memory:'); c.execute('create table t (id integer, acc text
 print(pd.read_sql_query('SELECT acc, COUNT(*) AS n FROM t GROUP BY acc', c)); print(pd.read_sql('SELECT COUNT(*) AS n FROM t', c))`)
   const asked103 = (f) => spawnSync(python, [path.join(dir, f)], { cwd: dir, encoding: 'utf8', env: { ...process.env, FC_SHOW_VALUES: '1' } }).stderr
   check(/count is 1 in every line\. All 2 lines together are 2, and total is 50146/.test(asked103('q.py')) && !/GROUP BY/.test(asked103('q2.py')), '103: a count of 1 in every line is explained', [asked103('q.py'), asked103('q2.py')])
+  put('q3.py', `import sqlite3, pandas as pd
+c = sqlite3.connect(':memory:'); c.execute('CREATE TABLE t (acc TEXT, status TEXT, usd REAL)'); c.executemany('INSERT INTO t VALUES (?,?,?)', [('a', 'ok', 47850.25), ('b', 'ok', 2296.47)])
+print(pd.read_sql_query('SELECT acc, COUNT(*) AS n, SUM(usd) AS total FROM t GROUP BY acc', c))`)
+  put('q4.py', `import sqlite3, pandas as pd
+c = sqlite3.connect(':memory:'); c.execute('CREATE TABLE t (acc TEXT, status TEXT)'); c.executemany('INSERT INTO t VALUES (?,?)', [('a', 'ok'), ('a', 'ok'), ('b', 'ok')])
+print(pd.read_sql_query('SELECT acc, COUNT(DISTINCT status) AS n FROM t GROUP BY acc', c))`)
+  check(/total is 50146\.72\b/.test(asked103('q3.py')) && !/GROUP BY/.test(asked103('q4.py')), '103: the total keeps its cents, and a count of different values is no count of rows', [asked103('q3.py'), asked103('q4.py')])
+  put('q5.py', `import sqlite3, pandas as pd
+c = sqlite3.connect(':memory:'); c.execute('CREATE TABLE t (acc TEXT, n INTEGER)'); c.executemany('INSERT INTO t VALUES (?,?)', [('a', 1234567890123400), ('b', 58)])
+print(pd.read_sql_query('SELECT acc, COUNT(acc), SUM(n) AS total FROM t GROUP BY acc', c))`)
+  put('q6.py', `import sqlite3, pandas as pd
+c = sqlite3.connect(':memory:'); c.execute('CREATE TABLE t (acc TEXT, status TEXT)'); c.executemany('INSERT INTO t VALUES (?,?)', [('a', 'ok'), ('b', 'late')])
+print(pd.read_sql_query('SELECT acc, status, COUNT(acc) FROM t GROUP BY acc, status', c))`)
+  // 103: DuckDB offers ANY_VALUE for the ID beside the highest value, and that is the ID of some other row.
+  fs.writeFileSync(path.join(dir, 'peak.py'), 'import duckdb\nc = duckdb.connect()\nc.execute("CREATE TABLE t AS SELECT * FROM (VALUES (1, 5), (2, 9)) v(id, ms)")\nprint(c.execute("SELECT MAX(ms) AS peak, id FROM t").fetchall())\n')
+  check(/arg_max\(other, x\)/.test(asked103('peak.py')), '103: the ID of the highest value comes from its own row', asked103('peak.py'))
+  check(/All 2 lines together are 2/.test(asked103('q6.py')), '103: a count of one of the columns of the group is one of rows too', asked103('q6.py'))
+  check(/total is 1234567890123458\b/.test(asked103('q5.py')), '103: a count of the group itself is one of rows, and a large total keeps every digit', asked103('q5.py'))
   // A correction of the last script, with the names that the edit tool uses.
   const script = 'import csv\nprs = PR()\nfor i in range(3):\n    print(i)\n', ranBefore = [{ role: 'assistant', content: '', tool_calls: [{ id: 'r1', function: { name: 'run_python', arguments: JSON.stringify({ code: script }) } }] }]
   const corrected = (args) => { const c = { id: 'r2', function: { name: 'run_python', arguments: JSON.stringify(args) } }; app('script-change.cjs').expand(c, ranBefore, new Map()); return JSON.parse(c.function.arguments).code }

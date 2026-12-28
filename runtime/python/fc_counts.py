@@ -10,18 +10,23 @@ def ones(sql, columns, rows):
     if len(rows) < 2 or not group:
         return ""
     found = {}
-    for kind, name in re.findall(r"\b(count|sum)\s*\([^()]*\)\s+(?:as\s+)?[\"\[`]?(?!from\b)(\w+)", sql, re.I):
-        found.setdefault(kind.lower(), []).append(name)
+    by = " ".join(group.group(1).split())
+    parts = [p.strip().lower() for p in by.split(",")]
+    for kind, what, name in re.findall(r"\b(count|sum)\s*\(([^()]*)\)\s+(?:as\s+)?[\"\[`]?(?!from\b)(\w+)", sql, re.I):
+        # COUNT(DISTINCT status) and COUNT(note) are 1 for a group of many rows as well.
+        if kind.lower() == "sum" or re.fullmatch(r"\s*(?:\*|\d+)\s*", what) or what.strip().lower() in parts:
+            found.setdefault(kind.lower(), []).append(name)
     at = {str(c).lower(): i for i, c in enumerate(columns)}
-    counts = [at[n.lower()] for n in found.get("count", []) if n.lower() in at] or [i for i, c in enumerate(columns) if re.match(r"count(?:_star)?\s*\(", str(c), re.I)]
+    whole = r"count(?:_star)?\s*\(\s*(?:\*|\d+|" + "|".join(map(re.escape, parts)) + r")?\s*\)"
+    counts = [at[n.lower()] for n in found.get("count", []) if n.lower() in at] or [i for i, c in enumerate(columns) if re.fullmatch(whole, str(c), re.I)]
     if not counts or any(row[counts[0]] != 1 for row in rows):
         return ""
-    by = " ".join(group.group(1).split())
     said = f"GROUP BY {by} puts each row into a group of its own, so the count is 1 in every line. All {len(rows)} lines together are {len(rows)}"
     for name in found.get("sum", []):
         i = at.get(name.lower())
         if i is not None and all(isinstance(row[i], (int, float)) for row in rows):
-            said += f", and {name} is {round(sum(row[i] for row in rows), 6):g}" if abs(sum(row[i] for row in rows)) < 1e6 else f", and {name} is {round(sum(row[i] for row in rows), 2)}"
+            total = sum(row[i] for row in rows)
+            said += f", and {name} is " + (str(total) if isinstance(total, int) else f"{round(total, 6 if abs(total) < 1e6 else 2):.15g}")
     return said + ". Leave GROUP BY out to get the whole."
 
 

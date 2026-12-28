@@ -60,6 +60,13 @@ const offers = (ask) => new RegExp(`\\b${AGAINST}\\b[^?]*\\b${OPEN}\\b|\\b${OPEN
 const RULED = new RegExp(`(?<!\\b(?:not|nor|neither|cannot|can['’]t|never|or)\\s(?:[\\w'’]+\\s){0,3})\\b${AGAINST}\\b`, 'i')
 const NOTHING = /\bnot (?:mentioned|found|present|listed|recorded|seen|logged)\b|\bno (?:\w+ ){0,3}(?:entr(?:y|ies)|records?|mentions?|evidence|traces?|signs?|lines?|events?|logs?)\b|\bnever (?:appears?|mentioned)\b|\b(?:do(?:es)? not|did not|doesn['’]t) (?:appear|show|mention|contain)\b|\bnowhere\b|\babsent\b/i
 const OTHERWISE = /\b(?:denied|blocked|refused|rejected|offline|shut down|switched off|decommissioned)\b/i
+// "Refuted: the owner approved it (approvals.csv:1)" names a record that shows the opposite. A sentence with a "no" in it, such as "auth.log shows
+// that he did not log in", or one that only says what was searched, names none.
+const SOURCE = /\b[\w-]+\.(?:csv|tsv|jsonl?|log|txt|xml|ya?ml|evtx|md|xlsx|pdf|docx|eml|db|sqlite)\b(?::\d+|[^.!?\n]{0,40}\b(?:records (?:that|the|an?)|shows|states|says|proves|confirms|documents)\b)/i
+const DENIES = /\b(?:no|not|never|nothing|none|nobody|neither|nor|without|any|zero|(?<![.\d])0(?![.:]?\d)|only|absent|missing|lacks?|search(?:ed)?|checked|reviewed|examined)\b|n['’]t\b/i
+const sentences = (said) => said.split(/(?<=[.!?])\s+|\n+/), record = (said) => sentences(said).some((s) => SOURCE.test(s) && !DENIES.test(s))
+// "HR-DB-09 is not mentioned" stays open when that is what was asked about, whatever a record shows of another host.
+const missed = (ask, said) => { const names = ask.match(/\b(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{4,}/gi) || []; return sentences(said).some((s) => NOTHING.test(s) && names.some((n) => s.includes(n))) }
 const CHOICE = 'Refuted needs a record that shows the opposite. If the records hold nothing about it, the answer is open (unproven): say so, name what was searched, and say which record could settle it.'
-const absent = (ask, said) => offers(ask) && RULED.test(said) && NOTHING.test(said) && !OTHERWISE.test(said)
+const absent = (ask, said) => offers(ask) && RULED.test(said) && NOTHING.test(said) && !OTHERWISE.test(said) && (missed(ask, said) || !record(said))
 module.exports = { read, question, note, offers, absent, CHOICE }

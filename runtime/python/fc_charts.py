@@ -1,7 +1,7 @@
 """Looks at a chart in the moment it is saved: labels that run into each other, bars that hide other bars, a legend that
 lies over the data. A finished picture shows none of that to a model that cannot look at it."""
 
-_said = []
+_said = {}
 
 
 def _boxes(items, renderer):
@@ -44,7 +44,9 @@ def _hidden(fig, renderer):
     return False
 
 
-def look(fig, name):
+def look(fig, name, key):
+    # The same chart saved once more counts as it is now, not as it was before.
+    _said.pop(key, None)
     fig.canvas.draw()
     renderer, found = fig.canvas.get_renderer(), []
     for ax in fig.get_axes():
@@ -59,7 +61,7 @@ def look(fig, name):
     if _hidden(fig, renderer):
         found.append("the bars of the second axis stand exactly before those of the first and hide them. Put them side by side (x - w/2 and x + w/2), or draw the second row of values as a line")
     if found:
-        _said.append(f"The chart {name} is hard to read: " + "; ".join(dict.fromkeys(found)) + ". Then save it again and use savefig(..., bbox_inches='tight').")
+        _said[key] = (f"The chart {name} is hard to read: " + "; ".join(dict.fromkeys(found)) + ". Then save it again and use savefig(..., bbox_inches='tight').")
 
 
 def watch():
@@ -86,7 +88,10 @@ def watch():
                         try:
                             import os
 
-                            look(self, os.path.basename(str(fname)) if isinstance(fname, (str, os.PathLike)) else "of this step")
+                            named = isinstance(fname, (str, os.PathLike))
+                            # A chart in memory counts by its place there, and every page of a PDF is a chart of its own.
+                            key = os.path.abspath(str(fname)) if named else (fname, getattr(fname, "get_pagecount", int)())
+                            look(self, os.path.basename(str(fname)) if named else "of this step", key)
                         except Exception:
                             pass
                         return out
@@ -100,4 +105,4 @@ def watch():
 
 
 def report():
-    return _said[-3:]
+    return list(_said.values())[-3:]

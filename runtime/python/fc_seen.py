@@ -1265,6 +1265,9 @@ def _database(error, line, scope):
     """sqlite3 or duckdb was given the content of a file, or something else than a path. Or a name in the query is wrong."""
     if type(error).__module__ == "sqlite3" and re.search(r"no such (?:column|table)|has no column", str(error)):
         return _tables(scope)
+    # DuckDB itself offers ANY_VALUE here. A small model took it, and the ID beside the highest value was that of some other row.
+    if "must appear in the GROUP BY clause" in str(error) and re.search(r"(?i)\b(?:max|min)\s*\(", str(error)):
+        return ["  MAX(x) is one value, and the other column has one in every row. For the row with the highest x write SELECT other, x FROM t ORDER BY x DESC LIMIT 1, or arg_max(other, x). ANY_VALUE(other) would be the value of some other row."]
     if not re.search(r"(?i)sqlite|connect|execut|duckdb", line):
         return []
     for name in dict.fromkeys(re.findall(r"[A-Za-z_]\w*", line)):
