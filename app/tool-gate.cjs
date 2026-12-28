@@ -639,14 +639,14 @@ async function* gate(
     yield* emit({ tool_calls: [{ ...call, index: 0 }] }, 'tool_calls', usage)
     return
   }
-  // Another look was turned down, and the model wants nothing else. What was found so far is still worth an answer.
-  if (reason === 'paused tool' || (reason === 'unchanged failed command' && /^(?:read|research_web|web_fetch|web_browser)$/.test(call?.function?.name))) {
+  // Another look or the same entry was turned down, and the model wants nothing else. What was found and done so far is still worth an answer.
+  if (reason === 'paused tool' || (reason === 'unchanged failed command' && !/^(?:run_python|pwsh|bash|write|edit)$/.test(call?.function?.name))) {
     let made
     try { made = await rescue?.() } catch {}
     if (!current()) throw Error('The request ended before recovery.')
     let warn = ''
     if (made?.text) try { warn = truthVerify?.(made.text) || '' } catch {}
-    yield* emit({ content: made?.text ? made.text + warn : 'I stopped here, because the same look came again and again without anything new. What I found so far stands above. Tell me where else to look, or send "continue".' }, 'stop', output.totals(usage, made?.usage))
+    yield* emit({ content: made?.text ? made.text + warn : 'I stopped here, because the same step came again and again without anything new. What I found and did so far stands above. Tell me what to do next, or send "continue".' }, 'stop', output.totals(usage, made?.usage))
     return
   }
   if (reason === 'unchanged failed command') {

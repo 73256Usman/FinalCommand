@@ -112,8 +112,8 @@ const SAME = 'That exact step already ran, and nothing has changed since, so it 
 function why(messages, call) {
   const f = call?.function
   if (f?.name === 'web_browser') return seen(messages, f) ? SAME : ''
-  if (/^(?:read|research_web|web_fetch)$/.test(f?.name)) return known(messages, f)
-  if (!/^(?:run_python|pwsh|bash|write|edit)$/.test(f?.name)) return ''
+  if (!f || LIVE.test(f.name)) return ''
+  if (!/^(?:run_python|pwsh|bash|write|edit)$/.test(f.name)) return known(messages, f)
   const state = {}, key = f.name + f.arguments
   repeats(messages, state)
   if (/\*\.bak/.test(shape(key)) && state.log.length > 1 && state.log.slice(-2).every((k) => k === shape(key))) return 'A kept copy was already put back twice in a row, and each time the app only keeps one more copy of what was there before. Do not copy any of them again. Read the file as it is now, and change only what is still missing in it with the edit tool.'
@@ -144,6 +144,7 @@ function circle(log, key) {
 // steps get it in a row, or a script that crashes runs again and again after it was stopped.
 function once(turn, call) {
   if (!turn) return true
+  if (saves(call.function)) return false
   const given = (turn.givenAgain ??= new Map()), key = call.function.name + call.function.arguments, now = turn.ids?.size || 0
   if (given.has(key) || [...given.values()].filter((at) => now - at < 12).length >= 3) return false
   given.set(key, now)
@@ -172,20 +173,31 @@ function seen(messages, f) {
   return same.length > 1 && same[0] === same[1]
 }
 // "Keep refreshing until there are tickets": then the same look is what the person wants.
+const asked = (messages) => text(messages.findLast((m) => m.role === 'user' && !/^\s*</.test(text(m) || ''))) || ''
 function waits(messages) {
-  const ask = text(messages.findLast((m) => m.role === 'user' && !/^\s*</.test(text(m) || ''))) || ''
-  return /\b(?:until|till|wait (?:for|till|until)|watch|monitor|keep (?:\w+ )?(?:refresh|reload|check|look|try)\w*|every (?:\w+ )?(?:second|minute|hour)s?|(?:\d+|two|three|four|five|ten|few|several|many) times|sometimes)\b|(?<!\p{L})(?:bis|warte|mehrmals|immer wieder|\d+ ?mal)(?!\p{L})/iu.test(ask)
+  const ask = asked(messages)
+  return /\b(?:until|till|wait (?:for|till|until)|watch|monitor|keep (?:\w+ )?(?:refresh|reload|check|look|try)\w*|every (?:\w+ )?(?:second|minute|hour)s?|(?:\d+|two|three|four|five|ten|few|several|many) times|sometimes|as soon as|(?:tell|let) me (?:know )?(?:when|once)|(?:when|once)\b[^.!?\n]{0,40}\b(?:done|green|finished|ready|complete\w*|pass(?:es|ed)?|succeed\w*|approved|merged|through|over|up|back|online)|(?:notify|ping|alert) me|poll\w*|again and again|(?:again in|wait) \w+(?: (?:second|minute|hour)s?)?|keep an eye)\b|(?<!\p{L})(?:bis|warte|sobald|mehrmals|immer wieder|\d+ ?mal|(?:sag|gib|melde?)\b[^.!?\n]{0,30}\bwenn)(?!\p{L})/iu.test(ask)
 }
 // The same file, the same search or the same page once more in one turn. What it said still stands in the chat, so reading it again only costs
 // time and room. A site that turns away automatic reading does so for its other pages too.
 const args = (f) => { try { return JSON.parse(f.arguments) || {} } catch { return {} } }
 const page = (f) => (f.name === 'web_fetch' || args(f).action === 'fetch_url') && typeof args(f).url === 'string' ? args(f).url.trim().replace(/^https?:\/\/(?:www\.)?/i, '').replace(/#.*$/, '').replace(/\/$/, '') : ''
 const host = (p) => p.split(/[/?]/)[0].toLowerCase()
+// What lies behind these tools changes by itself or with each call: the same click, question or undo once more is a step of its own, and a job or a helper
+// goes on working. What the tools of the person's own connections (mcp__) do is not known here.
+const LIVE = /^(?:run_app|desktop_ide|control_app|open_browser|workspace_undo|ask_user_question|exit_plan_mode|send_message|wait_agent|list_agents|subagent\w*|job_\w+|mcp__.+)$/
+// The same entry a second time is a copy of the first one, and each one asks the person again.
+const act = (f) => String(args(f).action || '').trim()
+// Another call of the same tool in between may have changed what this one shows, unless it only looked as well.
+const glance = (f) => !act(f) || /^(?:extract_doc|auth_status|(?:repo|pr|issue)_(?:list|view)|status|diff|log|list|search)$/i.test(act(f))
+const saves = (f) => /^(?:memory_save|compose_email|case_record|save_reference)$/.test(f.name) || (f.name === 'engagement_findings' && /^(?:add|create|new|log|save)$/i.test(act(f)))
 const refused = (value) => Number(/^Fetched \S+ \(HTTP ([45]\d\d)\)/.exec(value)?.[1] || /^\s*\{[^{}]{0,400}?"status":\s*([45]\d\d)\b/.exec(value)?.[1] || (/\bHTTP (4\d\d|5\d\d)\b/.exec(value.slice(0, 300))?.[1])) || 0
 function known(messages, f) {
-  if (waits(messages)) return ''
-  const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), own = page(f), same = [], turned = new Set()
-  const plain = (g) => JSON.stringify(Object.entries(args(g)).sort(([x], [y]) => (x < y ? -1 : 1))).toLowerCase().replace(/\s+/g, ' ')
+  const save = saves(f)
+  if (save ? /\b(?:twice|(?:\d+|two|three|four|five|ten|few|several) times)\b/i.test(asked(messages)) : waits(messages)) return ''
+  const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), own = page(f), same = [], turned = new Set(), web = /^(?:research_web|web_fetch)$/.test(f.name)
+  // 'open' and 'OPEN' are two questions for a table or a search in files, and for the web they are one.
+  const plain = (g) => { const s = JSON.stringify(Object.entries(args(g)).sort(([x], [y]) => (x < y ? -1 : 1))); return web ? s.toLowerCase().replace(/\s+/g, ' ') : s }
   const file = (g) => [String(args(g).file_path || '').replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase(), args(g).offset || 0, args(g).limit || 0, args(g).pages || '']
   const equal = (g) => {
     if (f.name !== 'read') return own ? page(g) === own : g.name === f.name && plain(g) === plain(f)
@@ -196,13 +208,19 @@ function known(messages, f) {
   let open = false
   for (const m of [...messages].reverse()) {
     if (m.role === 'user' && !/^\s*</.test(text(m) || '')) break
-    const g = m.role === 'tool' && calls.get(m.tool_call_id), value = text(m) || ''
+    const g = m.role === 'tool' && calls.get(m.tool_call_id), value = require('./project-evidence.cjs').before.get(m) ?? (text(m) || '')
     if (!g) continue
     if (equal(g)) same.push(value)
-    else if (f.name === 'read' && !LOOKS.test(g.name) && !/^(?:research_web|web_fetch)$/.test(g.name) && !(/^(?:write|edit)$/.test(g.name) && /^\s*(?:<[a-z_]+>)?\s*Error\b/.test(value)) && !(g.name === 'run_python' && !/"fileChanges"/.test(value))) break
+    // After a pause the next look is a new one.
+    else if (!save && /\bsleep\b/i.test(g.arguments || '')) break
+    // Only a change of the entries themselves makes room for the same one again: one was taken out, or the note of this name got another text.
+    else if (save) { if (/^(?:delete|remove|update|clear|undo\w*)$/i.test(act(g)) || (g.name === f.name && args(f).key && args(g).key === args(f).key)) break }
+    else if (!web && !(g.name === f.name && glance(g)) && !LOOKS.test(g.name) && !/^(?:research_web|web_fetch)$/.test(g.name) && !(/^(?:write|edit)$/.test(g.name) && /^\s*(?:<[a-z_]+>)?\s*Error\b/.test(value)) && !(g.name === 'run_python' && !/"fileChanges"/.test(value))) break
     if (own && page(g) && host(page(g)) === host(own)) { if (/^(?:401|403|429|451|503)$/.test(refused(value))) turned.add(page(g)); else if (!refused(value) && !/^\s*(?:\{"error"|Error\b)/.test(value)) open = true }
   }
   if (f.name === 'read') return same.length > 1 && same[0] === same[1] ? 'You read this same part of the file twice in this turn, and nothing changed it since. Its text stands above. Go on with what you know from it, read another part with offset, or answer.' : ''
+  if (save && same.length && !BAD.test(same[0]) && !/^\s*\{"error"/.test(same[0])) return 'The same step above already did exactly this, so it was not done a second time. Go on with the next part of the request, or write the answer.'
+  if (!web) return same.length > 1 && same[0] === same[1] ? SAME : ''
   const else1 = 'Answer from the search results and pages that you already have, look for another source with research_web(action="web_search"), or say plainly what could not be read.'
   if (own && !open && turned.size > 1) return `${host(own)} turns away automatic reading: ${turned.size} of its pages were refused in this turn, and the next one would be too. ${else1}`
   if (!same.length) return ''

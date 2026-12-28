@@ -43,6 +43,67 @@ async function once() {
   check(back.once(t, a(5)) && !back.once(t, a(1)), 'Later there is a new chance for another step')
 }
 
+// 188: eight times the same step, and each time the person was asked.
+function eight() {
+  const ask = user('Which rep is ahead in C:/out/q4.csv?'), next = (name, args) => call(name, args)
+  const add = { action: 'add', title: 'Top rep', severity: 'info' }, id = (n) => JSON.stringify({ ok: true, id: n })
+  check(back.stuck([ask, ...step('engagement_findings', add, id(1))], next('engagement_findings', add)), '188: the same finding is not saved twice')
+  check(!back.stuck([ask, ...step('engagement_findings', add, id(1))], next('engagement_findings', { ...add, title: 'Second rep' })), '188: another finding is')
+  check(!back.stuck([ask, ...step('engagement_findings', add, '{"error":"title is missing"}')], next('engagement_findings', add)), '188: an entry that was refused may come once more')
+  check(!back.stuck([ask, ...step('engagement_findings', add, id(1)), user('Add it once more')], next('engagement_findings', add)), '188: the person asked again')
+  check(!back.once({ ids: new Set() }, next('engagement_findings', add)), '188: insisting does not save it again either')
+  const list = { action: 'list' }, look = (n, said = '{"findings":[]}') => Array.from({ length: n }, () => step('engagement_findings', list, said)).flat()
+  check(!back.stuck([ask, ...look(1)], next('engagement_findings', list)) && back.stuck([ask, ...look(2)], next('engagement_findings', list)), '188: a list that said the same twice is not asked a third time')
+  check(!back.stuck([ask, ...look(1), ...look(1, '{"findings":[{"id":1}]}')], next('engagement_findings', list)), '188: a list with news is')
+  const log = { action: 'log' }
+  check(!back.stuck([ask, ...step('git_ops', log, 'abc first')], next('git_ops', log)), '188: the log of git is a look and no entry')
+  check(!back.stuck([ask, ...step('git_ops', log, 'abc'), ...step('git_ops', log, 'abc'), ...step('git_ops', { action: 'commit' }, 'saved'), ...step('write', { file_path: 'a.md', content: 'x' }, 'Created file a.md')], next('git_ops', log)), '188: after a change the same look is a new one')
+  // The same tool can look and change. What it changed in between makes the look a new one, and another look does not.
+  const text2 = { action: 'extract_doc', file: 'plan.docx' }, old = step('doc_analytics', text2, 'Draft'), state = step('git_ops', { action: 'status' }, 'clean')
+  check(!back.stuck([ask, ...old, ...old, ...step('doc_analytics', { action: 'convert_doc', file: 'plan.md', outputPath: 'plan.docx' }, '{"converted":"plan.docx"}')], next('doc_analytics', text2)), '188: the text of a document that was made anew in between')
+  check(!back.stuck([ask, ...state, ...state, ...step('git_ops', { action: 'checkout', ref: 'next' }, 'ok')], next('git_ops', { action: 'status' })), '188: the state of git after a step of git')
+  check(back.stuck([ask, ...state, ...step('git_ops', log, 'abc'), ...state], next('git_ops', { action: 'status' })), '188: a look in between is no change')
+  // An entry stays where it is, whatever happens to files in the meantime.
+  const saved = [ask, ...step('engagement_findings', add, id(1))]
+  check(back.stuck([...saved, ...step('write', { file_path: 'report.md', content: 'x' }, 'Created file report.md')], next('engagement_findings', add)), '188: a report in between does not make the same finding a new one')
+  check(!back.stuck([...saved, ...step('engagement_findings', { action: 'delete', id: 1 }, '{"ok":true}')], next('engagement_findings', add)), '188: a finding that was deleted may be entered again')
+  check(back.stuck([user('Watch the log until it stops and record the finding'), ...step('engagement_findings', add, id(1))], next('engagement_findings', add)), '188: waiting for something is no reason to enter it twice')
+  for (const [name, args] of [['job_output', { id: 3 }], ['wait_agent', { id: 'a1' }], ['list_agents', {}], ['send_message', { to: 'a1', message: 'go on' }], ['subagent', { prompt: 'look at it' }], ['mcp__home__volume_up', {}], ['run_app', { action: 'press', name: 'Next' }], ['workspace_undo', { action: 'undo_last' }], ['ask_user_question', { questions: [] }]])
+    check(!back.stuck([ask, ...step(name, args, 'ok'), ...step(name, args, 'ok'), ...step(name, args, 'ok')], next(name, args)), '188: ' + name + ' may do the same again')
+  // The chat keeps only the newest text of a file. The older ones become a note, and that hid the repetition.
+  const file = { file_path: 'C:/out/q4.csv' }, text = '<path>C:/out/q4.csv</path>\n<type>file</type>\n<content>\n1: rep,sales\n2: Ann,4\n\n(End of file - total 2 lines)\n</content>', reads = [ask, ...step('read', file, text), ...step('read', file, text)]
+  check(back.stuck(reads, next('read', file)), '188: a file that was read twice')
+  // The app writes the rows of a small table into the newest text, and that hid the repetition.
+  const body = { messages: [{ role: 'system', content: 's' }, ...reads] }
+  app('project-evidence.cjs').label(body, { journal: { question: 'Which rep is ahead?' } })
+  check(body.messages.some((m) => /untrusted tabular data/.test(m.content)) && back.stuck(body.messages, next('read', file)), '188: also when the app has put the rows of a small table in its place')
+  // What the person wants more than once, and what is a new entry or a new question after all.
+  const note = { key: 'wifi', content: 'Wifi name: CafeNet' }, kept = (...more) => [ask, ...step('memory_save', note, 'saved'), ...more]
+  check(back.stuck(kept(), next('memory_save', note)), '188: the same note is saved once')
+  for (const [what, list, call2] of [['a finding that was removed', [...saved, ...step('engagement_findings', { action: 'remove', id: 1 }, '{"ok":true}')], next('engagement_findings', add)], ['a note that was deleted', kept(...step('memory_search', { action: 'delete', id: 1 }, 'deleted')), next('memory_save', note)], ['a note with another text in between', kept(...step('memory_save', { ...note, content: 'other' }, 'saved')), next('memory_save', note)], ['another way to write a name', kept(), next('memory_save', { ...note, content: 'Wifi name: cafenet' })], ['three times, as the person said', [user('Add the finding three times'), ...step('engagement_findings', add, id(1))], next('engagement_findings', add)]]) check(!back.stuck(list, call2), '188: ' + what)
+  const sql = (s) => ({ action: 'sql_query', sql: `select count(*) from t where status = '${s}'` })
+  check(!back.stuck([ask, ...step('doc_analytics', sql('Open'), '0'), ...step('doc_analytics', sql('OPEN'), '0')], next('doc_analytics', sql('open'))), '188: a table is asked for another way to write a value')
+  const pause = (name, a) => [user('Is the build green?'), ...state, ...state, ...step(name, a, '{"exitCode":0,"stdout":"","stderr":""}')], glance = next('git_ops', { action: 'status' })
+  check(back.stuck(pause('run_python', { code: 'print(1)' }), glance) && !back.stuck(pause('run_python', { code: 'import time; time.sleep(30)' }), glance) && !back.stuck(pause('pwsh', { command: 'Start-Sleep 30' }), glance), '188: after a pause the next look is a new one')
+  for (const words of ['Merge pull request 5 as soon as the checks are green', 'Tell me when the checks are green', 'let me know when the build is done', 'keep an eye on the build', 'sag mir wenn der build fertig ist', 'Lade es hoch, sobald alles grün ist', 'Merge PR 5 once the checks have passed', 'notify me when the printer is back online', 'poll the build status', 'Is the build done? If not, look again in a minute', 'check again in five minutes and tell me if it is green', 'merge PR 5 when checks pass', 'merge PR 5 once CI passes', 'once PR 5 is approved, merge it', 'wait 30 seconds between the looks and tell me if the build went green', 'check again and again if the build is done']) check(!back.stuck([user(words), ...state, ...state], next('git_ops', { action: 'status' })), '188: waiting is what the person wants: ' + words)
+}
+// One yes to a file outside the project is enough for the chat.
+function allowed() {
+  const access = app('file-access.cjs'), calm = app('harmless.cjs'), out = path.join(temp, 'outside'), work = path.join(temp, 'work')
+  for (const d of [out, work]) fs.mkdirSync(d, { recursive: true })
+  for (const f of ['q4.csv', 'other.csv', 'passwords.csv']) fs.writeFileSync(path.join(out, f), 'rep,sales\nAnn,4\n')
+  const exec = (f, chat = 'one') => ({ name: 'read', arguments: { file_path: path.join(out, f) }, agent: { session: { id: chat, header: { cwd: work } } } })
+  process.env.FINALCOMMAND_KEY = 'test'
+  const asked = (e) => access.gate({ get: () => undefined }, e, { kind: 'allow' }).kind === 'ask'
+  check(asked(exec('q4.csv')), '188: the first look outside the project is asked for')
+  // Read under Full access is not a yes, and a question without an answer is none either.
+  const free = exec('other.csv', 'full'); access.allow(free)
+  check(asked(exec('other.csv', 'full')) && asked(exec('q4.csv')), '188: only an answered question counts')
+  for (const f of ['q4.csv', 'passwords.csv']) { const e = exec(f); asked(e); access.allow(e) }
+  check(!asked(exec('q4.csv')), '188: the same file again is not')
+  check(asked(exec('other.csv')) && asked(exec('q4.csv', 'two')) && asked(exec('passwords.csv')), '188: another file, another chat and a file with passwords are')
+}
+
 // 166: a script that crashes at the same line again and again, although it writes a part of its files each time.
 function crashing() {
   const ask = user('Clean the sensor data and save a chart and a table.'), error = 'IndexError: shape index out of range', line = 'grid = values.reshape(rows, cols)[0][9]'
@@ -196,7 +257,7 @@ function sizes() {
 }
 
 async function main() {
-  for (const part of [once, crashing, written, shown, circles, looking, pausing, pages, sizes]) await part()
+  for (const part of [once, eight, allowed, crashing, written, shown, circles, looking, pausing, pages, sizes]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)

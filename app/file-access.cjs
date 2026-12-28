@@ -230,7 +230,9 @@ function gate(ctx, exec, base) {
   // Looking at the open project and calculating changes nothing, so nobody is asked for it.
   const calm = require('./harmless.cjs'), a = exec.arguments || {}, folder = folderOf(exec)
   const code = exec.host === undefined && exec.name === 'run_python' && !a.change ? calm.kind(a, folder) : ''
-  if (exec.host === undefined && (code ? code === 'harmless' : calm.quiet(exec.name, a, folder))) {
+  // One yes to a file outside the project is enough for this chat. A script may read it again, and so may the same step. Keys and passwords are asked for each time.
+  const again = exec.name === 'read' && calm.shown.get(exec.agent.session?.id || 'default')?.has(calm.real(target(exec))) && ![target(exec), calm.real(target(exec))].some((f) => calm.SECRET.test(f))
+  if (exec.host === undefined && (code ? code === 'harmless' : again || calm.quiet(exec.name, a, folder))) {
     calm.silent.add(exec)
     return base
   }
@@ -243,11 +245,12 @@ function gate(ctx, exec, base) {
   // A yes counts for the whole command, so only for one that was shown whole.
   if (commands.has(exec.name) && String(a.command ?? '').length <= 4000) decisions.set(exec, { full, accepted: false })
   if (access === 'auto') asking(exec)
+  questions.add(exec)
   return { kind: 'ask', reason: detail ? title + '\n' + detail : title }
 }
 // The engine calls this after approval, immediately before the tool runs. The undo copy
 // is taken here so that a declined change is never recorded as something to undo.
-const originals = new WeakMap(), started = new WeakMap()
+const originals = new WeakMap(), started = new WeakMap(), questions = new WeakSet()
 const startOf = (exec) => started.get(exec)
 // These only wait for the person, who may well work in the project meanwhile.
 const waits = new Set(['ask_user_question', 'exit_plan_mode'])
@@ -268,7 +271,8 @@ function allow(exec) {
     const calm = require('./harmless.cjs'), a = exec.arguments || {}, cwd = exec.agent?.session?.header?.cwd || ''
     if (!exec.agent || waits.has(exec.name) || calm.silent.has(exec) || calm.quiet(exec.name, a, cwd)) return
     const folder = folderOf(exec)
-    if (exec.name === 'read' && target(exec)) calm.show(exec.agent.session?.id || 'default', target(exec))
+    // What was read under Full access was never asked for, so it is no yes for later.
+    if (exec.name === 'read' && target(exec) && questions.has(exec)) calm.show(exec.agent.session?.id || 'default', target(exec))
     return void started.set(exec, require('./changes.cjs').begin(folder, commands.has(exec.name) ? a.command : '', a.workdir ? path.resolve(folder, a.workdir) : folder))
   }
   if (exec.agent) started.set(exec, { from: Date.now() })

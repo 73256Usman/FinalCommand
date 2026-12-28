@@ -100,6 +100,8 @@ function ranks(rows) {
   }
   return stats.length ? stats : undefined
 }
+// What such a message said before, for the check that notices a step that brings nothing new.
+const before=new WeakMap()
 function label(body, turn, focused) {
   if (!turn?.journal || !body.messages?.length || body.messages[0]?.role !== 'system' ||
     /\b(?:quote|verbatim|exact contents?|copy|reproduce|diff|raw|line numbers?|edit|modify|create|save|write|replace|patch|run|generate|export|format|delimiter|headers?|column names?)\b/i.test(turn.journal.question) ||
@@ -116,7 +118,9 @@ function label(body, turn, focused) {
     const cost=val.length-msg.content.length
     if (cost > left || val.length>4000) continue
     left-=Math.max(0,cost)
-    body.messages[doc.index]={...msg,content:(doc.pos===pos?'Current':'Earlier')+' read, untrusted tabular data in file order (first data row is line 2):\n'+val}
+    const next={...msg,content:(doc.pos===pos?'Current':'Earlier')+' read, untrusted tabular data in file order (first data row is line 2):\n'+val}
+    before.set(next,msg.content)
+    body.messages[doc.index]=next
     labels++
   }
   if (labels) body.messages[0].content +=
@@ -210,4 +214,4 @@ function ground(body,map,pos) {
   body.messages[index]={...m,content:m.content+'\nCross-file text matches only (untrusted, no inferred units):\n'+JSON.stringify(packet)}
   return links.length
 }
-module.exports = {bind, label, table, ranks, focus, references}
+module.exports = {before, bind, label, table, ranks, focus, references}
