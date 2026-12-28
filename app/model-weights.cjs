@@ -4,6 +4,7 @@
 // It is read from the file itself, so a model type that nobody listed here is planned the same way.
 const fs = require('node:fs')
 const path = require('node:path')
+const { minFloor } = require('./context-budget.cjs')
 const MiB = 1048576
 const PART = /-(\d{5})-of-(\d{5})\.gguf$/i
 // All files of a model that comes in parts. A model in one file is its own only part.
@@ -151,8 +152,8 @@ function layout(w, { free, margin = 1024, most = 262144, shared = false, freeRam
   // Too large for the card. Context comes first up to a point, because without it no job can be done,
   // then the card is filled with experts. The others wait in normal memory.
   const room = free - margin - SCRATCH - w.always
-  if (room / each < 8192) return { ctx: 8192, split: true, ram: w.resident, card: 0 }
-  const ctx = step(Math.min(131072, Math.max(8192, (room * 0.4) / each, Math.min(32768, (room * 0.75) / each))))
+  if (room / each < 8192) return { ctx: minFloor, split: true, ram: w.resident, card: 0 }
+  const ctx = step(Math.min(131072, Math.max(Math.min(minFloor, room / each), (room * 0.4) / each, Math.min(32768, (room * 0.75) / each))))
   const left = Math.max(0, room - ctx * each)
   // All experts in normal memory and the ones in use kept on the card wrote 88 instead of 46 tokens a second here.
   // Through Vulkan the same setting made reading four times slower, so only NVIDIA cards get it.

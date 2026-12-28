@@ -5,7 +5,7 @@ const fs = require('node:fs'),
   path = require('node:path')
 const root = path.resolve(__dirname, '..')
 const COMFORT = 60 // Reading a full context again should take about a minute at most.
-const SMALLEST = 8192 // Below this, Work mode has no room for a job.
+const SMALLEST = require('./context-budget.cjs').minFloor // Below this, Work mode has no room for a job.
 const FORGET = 7 * 86400000
 const place = () => path.join(process.env.FINALCOMMAND_STATE || path.join(root, 'data'), 'devices.json')
 let cache, from, ways = {}

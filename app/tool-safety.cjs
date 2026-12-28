@@ -132,6 +132,21 @@ function track(state, messages) {
       loops.set(key, 1 + (loops.get(key) || 0))
       // The same step with the same error will not go well the fourth time either.
       const said = results.get(c.id)?.content, bad = /"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error":/i.test(typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join(''))
+      // The middle of a long file did not reach the model. Reading on fills the gap, and any other step that names the file may have shown it.
+      const file = typeof said === 'string' && /^<path>(.+)<\/path>/.exec(said)?.[1]
+      if (file) {
+        const id = file.toLowerCase(), had = (state.partly ??= new Map()).get(id) || { file, seen: new Set(), cut: new Set() }, gap = require('./plain-results.cjs').missing(said)
+        // The last line before the gap is there only in part.
+        for (const [, n] of said.matchAll(/^(\d+): /gm)) if (+n !== gap?.from) had.seen.add(+n), had.cut.delete(+n)
+        for (let n = gap?.from; n <= gap?.to; n++) if (!had.seen.has(n)) had.cut.add(n)
+        state.partly.set(id, had)
+      } else if (said?.length && !bad && !/^(?:glob|write|todo_write|ask_user_question)$/.test(c.function?.name)) {
+        const about = JSON.stringify(c.function?.arguments || '').toLowerCase()
+        for (const [id, { cut }] of state.partly || []) if (cut.size && new RegExp(`(?<![\\p{L}\\p{N}_.-])${id.split(/[\\/]/).at(-1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_-]|\\.\\p{L})`, 'u').test(about)) cut.clear()
+      }
+      // Opening a group of tools or listing names shows nothing of what was asked.
+      const shown = typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join('')
+      if (said?.length && !/^\s*(?:Error: |\{"error":(?!null)|\[exit code:|\{"exitCode":\s*-?[1-9]\d*,"stdout":"")/.test(shown) && !/^(?:more_tools|glob|todo_write|ask_user_question)$/.test(c.function?.name)) state.looked = true
       // A command may meet a program that is still starting. Every other tool gives the same error for the same words again.
       // A window that was opened is there. The same one again only fills the desktop of the person.
       const most = !bad ? c.function?.name === 'desktop_ide' ? 2 : (LOOKS.test(String(c.function?.arguments && (typeof c.function.arguments === 'string' ? c.function.arguments : JSON.stringify(c.function.arguments)))) && c.function?.name === 'web_browser' ? 3 : 5) : /^(?:pwsh|bash|run_python)$/.test(c.function?.name) ? 3 : 2

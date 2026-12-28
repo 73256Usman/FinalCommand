@@ -193,6 +193,18 @@ const me = require('../app/about-me.cjs')
     check(names(first.tools) === names(x.tools), 'The shipped start has the tools of a new chat')
     check(settle([x.system, U('Hi')])[0].content === x.system.content, 'Nothing in it belongs to one chat')
   }
+  // Both starts leave half of the smallest window that gets them for the job. Beside a game, at 14,592 tokens, the full list took 13,900, and every step was refused as too long.
+  const { SMALL } = require('../app/tool-groups.cjs'), { minFloor } = require('../app/context-budget.cjs'), starts = JSON.parse(read('app', 'opening.json'))
+  for (const x of starts) {
+    const least = x.ctx > SMALL ? SMALL + 1 : minFloor, size = Math.round((JSON.stringify(x.tools).length + x.system.content.length) / 3.1)
+    check(size < least / 2, `Rules and tools take about ${size} of ${least} tokens`)
+  }
+  const at = (ctx) => { const b = { messages: [{ role: 'system', content: '' }, U('hello there')], tools: starts.find((x) => x.ctx > SMALL).tools.map((t) => t) }; b.tools.push({ type: 'function', function: { name: 'more_tools', parameters: {} } }); route(b, 'work', '', { ids: new Set(), counts: new Map(), at: Date.now(), canBrowse: true }, ctx); return b.tools.length }
+  check([14592, 16384, 24576].every((c) => at(c) === at(8192)) && at(SMALL + 1) > 2 * at(8192), 'A window that is too small for the full list gets the short one')
+  // The web tools that the app itself brought back stay where they are after the search. In another place the engine would read everything again.
+  const late = { ids: new Set(), counts: new Map(), at: Date.now(), canBrowse: true, late: true }, call = { id: 'w', type: 'function', function: { name: 'research_web', arguments: '{}' } }
+  route({ messages: [{ role: 'system', content: '' }, U('hello there'), { role: 'assistant', content: '', tool_calls: [call] }, { role: 'tool', tool_call_id: 'w', content: 'Found' }], tools: [...starts.find((x) => x.ctx > SMALL).tools, { type: 'function', function: { name: 'more_tools', parameters: {} } }] }, 'work', '', late, 12288)
+  check(late.hiddenTools.some((t) => t.function.name === 'research_web'), 'A search that the app asked for leaves the list as it is')
   // Without internet one look settles it, and the model hears it once.
   const { tell, NOTE } = require('../app/offline.cjs'), web = (...said) => [U('what is the weather in Oslo'), ...said.flatMap((t, i) => [{ role: 'assistant', content: '', tool_calls: [{ id: 'w' + i, function: { name: 'web_fetch' } }] }, { role: 'tool', tool_call_id: 'w' + i, content: t }])]
   const dead = async () => false, alive = async (h) => h === 'github.com', lost = 'Error: web fetch failed: getaddrinfo ENOTFOUND www.bbc.com'

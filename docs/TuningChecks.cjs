@@ -38,7 +38,7 @@ async function run() {
   tuning.learn(desk, model, { read: { tokens: 9000, speed: 300 } })
   check(size(desk) === 17920, 'A slow device gets a size that it can read again in about a minute')
   tuning.learn({ ...desk, cpu: 'Slow' }, model, { read: { tokens: 9000, speed: 20 } })
-  check(size({ ...desk, cpu: 'Slow' }) === 8192, 'Slow devices still keep room for a job')
+  check(size({ ...desk, cpu: 'Slow' }) === 12288, 'Slow devices still keep room for a job')
   tuning.learn({ ...desk, cpu: 'Fast' }, model, { read: { tokens: 9000, speed: 3600 } })
   check(size({ ...desk, cpu: 'Fast' }) === full, 'Speed never gives more than memory allows')
   check(size({ ...desk, cpu: 'New' }) === full, 'Another device is not affected')
@@ -47,11 +47,11 @@ async function run() {
 
   // Processor only
   const cpu = { ...desk, cpu: 'Workstation', gpu: null, freeRam: 40000 }
-  check(size(cpu) === 8192, 'An unmeasured processor starts careful')
+  check(size(cpu) === 12288, 'An unmeasured processor starts careful')
   tuning.learn(cpu, model, { read: { tokens: 4000, speed: 400 } })
   check(size(cpu) === 23808, 'A fast processor gets more')
-  check(size({ ...cpu, battery: true }) <= 8192, 'Battery stays careful')
-  check(size({ ...cpu, freeRam: 10500 }) <= 24000 && size({ ...cpu, freeRam: 10500 }) >= 8192, 'Little free memory limits it')
+  check(size({ ...cpu, battery: true }) <= 12288, 'Battery stays careful')
+  check(size({ ...cpu, freeRam: 10500 }) <= 24000 && size({ ...cpu, freeRam: 10500 }) >= 12288, 'Little free memory limits it')
 
   // Sizes that did not start
   const odd = { ...desk, cpu: 'Odd' }
@@ -66,7 +66,7 @@ async function run() {
   const fresh = { ...desk, cpu: 'Pictures' }
   const seen = size(fresh, { vision: true, ...long })
   check(seen > 32768 && seen < size(fresh, long), 'A picture keeps most of the context')
-  check(contextFor({ ...fresh, gpu: { ...fresh.gpu, free: 6000 } }, model, 512, true) === 8192, 'Little graphics memory stays careful with pictures')
+  check(contextFor({ ...fresh, gpu: { ...fresh.gpu, free: 6000 } }, model, 512, true) === 12288, 'Little graphics memory stays careful with pictures')
 
   // The engine's own lines, in broken pieces
   const got = []
@@ -323,7 +323,7 @@ async function run() {
   check([8192, 12288, 14080, 16384, 32768, 65536, 262144].every((n) => start(n) >= n * 0.68), 'Every size uses at least two thirds before it summarises')
   check(start(65536) === 52428, 'A roomy context is unchanged')
   check(pressure('other', 8192, 8192, 1024).reserved === 8192, 'Other providers keep their own rule')
-  check(contextFor({ gpu: null, freeRam: 5000, battery: true }) === 8192, 'Work mode always gets the least that it needs')
+  check(contextFor({ gpu: null, freeRam: 5000, battery: true }) === 12288, 'Work mode always gets the least that it needs')
 
   fs.writeFileSync(tuning.place(), '{broken')
   tuning.reset()

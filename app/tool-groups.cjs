@@ -65,7 +65,9 @@ const COMFORT = {
   project: { tools: ['repo_map', 'workspace_undo', 'check_python'], about: 'code map of the project, lint a Python file, undo recent file changes', words: /\b(?:check_python|ruff|lint\w*|static(?:ally)? (?:check|analy\w+|review)|project|codebase|repo|architecture|structure|refactor|rename|undo|revert|restore|roll ?back)\b/i, guide: 'Use repo_map to get oriented in a codebase and workspace_undo to take back file changes.' },
   jobs: { tools: ['job_output', 'job_list', 'job_kill'], about: 'follow or stop commands running in the background', words: /\b(?:server|background|watch|long[- ]running|dev|start|run)\b/i },
 }
-const SMALL = 12288
+// Up to this size the short list is shown. The rules and the full list take about 13,900 tokens, and that has to be less than half: at 14,592
+// every step was refused as too long, and at 24,576 a long file was cut before the model had seen it.
+const SMALL = 28671
 const has = (g, name) => g.tools.some((t) => (typeof t === 'string' ? t === name : t.test(name)))
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
 function groups(small) {
@@ -120,11 +122,12 @@ function trim(tool, full) {
     : 'Run a PowerShell command and return its output. Each call starts a fresh process in the project folder; pass `workdir` instead of using cd. Long output keeps its end, and the full text is saved to a file whose path is shown. Before any delete or move, check the exact path first. Names such as $HOME are reserved.'
   return { ...tool, function: { ...f, description, parameters: { ...f.parameters, properties } } }
 }
-function select(body, ctx, full) {
+function select(body, ctx, full, late) {
   if (!body.tools?.length) return { guides: [], hidden: [] }
   const small = ctx > 0 && ctx <= SMALL
   const all = groups(small)
   const open = wanted(body.messages, small)
+  if (late) open.delete('web')
   const hidden = []
   const closed = new Set()
   const canOpen = body.tools.some((t) => t.function?.name === 'more_tools')

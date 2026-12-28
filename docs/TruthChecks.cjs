@@ -43,12 +43,13 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
   })
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'truth-'))
   fs.writeFileSync(path.join(dir, 'contract.txt'), 'Fee: 10\n')
-  const engine = (p, pieces, kind = 'K') => ({ calls: 0, async json(at, body) { if (at === '/tokenize') return { tokens: Array(pieces || 1) }; if (body?.max_tokens === 1) return { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: kind, logprob: -0.1 }] }] } }] }; this.calls++; return { timings: { predicted_per_second: 90 }, choices: [{ logprobs: { content: Array(10).fill({ logprob: p }) } }] } } })
+  const names = (r) => r.body.tools.map((t) => t.function.name).join()
+  const engine = (p, pieces, kind = 'K', wish = 'N') => ({ calls: 0, async json(at, body) { if (at === '/tokenize') return { tokens: Array(pieces || 1) }; if (body?.max_tokens === 1) return { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: /keep off the internet/.test(body.messages[0].content) ? wish : kind, logprob: -0.1 }] }] } }] }; this.calls++; return { timings: { predicted_per_second: 90 }, choices: [{ logprobs: { content: Array(10).fill({ logprob: p }) } }] } } })
   const tool = (name) => ({ type: 'function', function: { name } })
-  const go = async (ask, p, { mode = 'work', before = [], after = [], turn = {}, tools = ['read', 'research_web'], pieces, kind, beside = [] } = {}) => {
+  const go = async (ask, p, { mode = 'work', before = [], after = [], turn = {}, tools = ['read', 'research_web'], pieces, kind, wish, used = 100, state, beside = [] } = {}) => {
     const body = { messages: [{ role: 'system', content: 's' }, ...before, { role: 'user', content: [{ type: 'text', text: ask }, ...beside] }, ...after], tools: tools.map(tool), tool_choice: 'auto' }
-    const e = engine(p, pieces, kind)
-    await prepare({ engine: e, body, turn, ask, folder: dir, mode, signal: new AbortController().signal, used: 100 })
+    const e = Object.assign(engine(p, pieces, kind, wish), { state })
+    await prepare({ engine: e, body, turn, ask, folder: dir, mode, signal: new AbortController().signal, used })
     return { body, turn, calls: e.calls, said: body.messages.map((m) => (typeof m.content === 'string' ? m.content : m.content[0].text)).join('\n') }
   }
   try {
@@ -100,6 +101,34 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       assert.equal((await go('what does nothere.txt say', -0.1)).body.tool_choice, 'auto')
       const before = [{ role: 'user', content: 'read contract.txt' }, { role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'read', arguments: '{"file_path":"contract.txt"}' } }] }, { role: 'tool', tool_call_id: '1', content: 'Fee: 10' }]
       assert.equal((await go('and what is the fee in contract.txt', -0.1, { before })).body.tool_choice, 'auto')
+      // Nor after a summary, which takes the steps of the request out of the chat.
+      const turn = {}, ask = 'summarize contract.txt in five points'
+      assert.equal((await go(ask, -0.1, { turn })).body.tool_choice, 'required')
+      turn.looked = true
+      assert.equal((await go(ask, -0.1, { turn, before: [{ role: 'user', content: '<summary>contract.txt was read. Fee: 10</summary>' }] })).body.tool_choice, 'auto')
+    })
+    await check('the short list of a small device gives the web tools back for a fact that has to be looked up', async () => {
+      const turn = () => ({ hiddenTools: ['git_ops', 'research_web', 'web_fetch'].map(tool) })
+      const fact = await go('who was elmar vostrikov-hale', -0.6, { turn: turn(), tools: ['read', 'more_tools'] })
+      assert.equal(names(fact), 'read,more_tools,research_web,web_fetch'); assert.equal(fact.body.tool_choice, 'required')
+      assert.ok(fact.turn.late && names(await go('Does Lidl open on Sunday in Berlin?', -0.1, { turn: turn(), tools: ['read', 'more_tools'] })).endsWith('research_web,web_fetch'))
+      assert.equal(names(await go('what penalty do we pay according to contract.txt', -0.1, { turn: turn(), tools: ['read', 'more_tools'] })), 'read,more_tools')
+    })
+    await check('the app demands no web search where the person wants none', async () => {
+      // Which sentences are such a wish is up to the model. Here it only says yes or no.
+      for (const [ask, p, kind] of [['who was elmar vostrikov-hale', -0.6, 'K'], ['cheapest 27 inch monitor', -0.1, 'W'], ['Does Lidl open on Sunday in Berlin?', -0.1, 'K']])
+        for (const at of [{ tools: ['read', 'research_web'] }, { hidden: [tool('research_web')], tools: ['read', 'more_tools'] }]) {
+          const run = (wish) => go(ask, p, { tools: at.tools, turn: { hiddenTools: at.hidden }, kind, wish }), kept = await run('Y'), free = await run('N')
+          assert.equal(free.body.tool_choice, 'required', ask); assert.ok(names(free).includes('research_web'), ask); assert.doesNotMatch(free.said, /wants nothing about this on the web/)
+          assert.equal(kept.body.tool_choice, 'auto', ask); assert.equal(names(kept), at.tools.join(), ask); assert.match(kept.said, /wants nothing about this on the web/, ask); assert.doesNotMatch(kept.said, /research_web/, ask)
+        }
+      // What the person keeps on this PC is still looked up there.
+      assert.match((await go('How much is my rent now? Keep this private.', -0.1, { tools: ['read', 'research_web'], wish: 'Y' })).said, /wants nothing about this on the web.*in a file of the project/)
+      // Where one more question makes the engine read a long chat again, it needs a word that speaks of such a wish.
+      const costly = async (ask) => (await go(ask, -0.1, { tools: ['read', 'research_web'], wish: 'Y', used: 20000, state: { cacheRam: 0 } })).body.tool_choice
+      assert.equal(await costly('Does Lidl open on Sunday in Berlin?'), 'required'); assert.equal(await costly('Does Lidl open on Sunday in Berlin? Stay offline.'), 'auto')
+      // A file of the person is opened as before, and nobody asks about the web.
+      assert.equal((await go('what penalty do we pay according to contract.txt', -0.1, { wish: 'Y' })).body.tool_choice, 'required')
     })
     await check('a named file is opened first, also beside a picture or a scan', async () => {
       // Issue 87: with a scanned PDF attached the model made up the totals of a file that it never opened.

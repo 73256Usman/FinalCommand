@@ -151,6 +151,14 @@ for i in range(10):
     const mine = await step('mine', [{ role: 'system', content: 's' }, { role: 'user', content: 'Calculate 17.5 % of 2,340 and add 12' }], 'Here it is:\n\n```python\nprint(2340 * 17.5 / 100 + 12)  # the result that the request asks for\n```\n\nThe result is 421.5.')
     assert.ok(/"name":"run_python"/.test(mine.heard) && /2340 \* 17\.5/.test(mine.heard), 'its own calculation in a chat that holds nothing from outside still runs at once: ' + mine.heard.slice(-300))
     pass('the app starts no script that an answer only shows, and still runs its own calculation')
+    // Beside a game the app has 12,288 tokens. "Mark it as done" needs write and edit also after the look into the folder.
+    eng.state.ctx = 12288; mode = 'work'
+    bridge.turns.set('mark', require('../app/tool-safety.cjs').turn())
+    const seen = [{ role: 'assistant', content: '', tool_calls: [{ id: 'g1', type: 'function', function: { name: 'glob', arguments: '{"pattern":"**/*"}' } }] }, { role: 'tool', tool_call_id: 'g1', content: 'records.csv' }]
+    await (await fetch(`http://127.0.0.1:${bridge.port}/v1/chat/completions`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': 'mark' }, body: JSON.stringify({ model: 'local', stream: true, tools, messages: [{ role: 'system', content: 's' }, { role: 'user', content: 'Which record is the oldest? Mark it as done' }, ...seen] }) })).text()
+    assert.ok(['write', 'edit'].every((n) => sentOn.at(-1).tools.some((t) => t.function.name === n)), 'write and edit stay: ' + sentOn.at(-1).tools.map((t) => t.function.name))
+    eng.state.ctx = 8192; mode = 'chat'
+    pass('beside a game a request to look and change keeps the tools for the change')
     // Issue 106: a no to the last step does not throw away what the steps before it found.
     const no = async (sid, ask, found) => {
       const calls = [['read', '{"file_path":"plans.csv"}', found], ['write', '{"file_path":"draft.md","content":"x"}', 'Error: the user rejected tool write']]

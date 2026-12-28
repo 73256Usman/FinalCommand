@@ -40,6 +40,9 @@ check(run('Go on', { history: used }).names.includes('sec_lab'), 'A tool already
 check(run('Go on', { history: [{ role: 'user', content: '<system-reminder>git pdf scan</system-reminder>' }] }).names.join() === plain.names.join(), 'App reminders do not open tools')
 
 const menu = plain.body.tools.at(-1).function
+// The app itself showed the web tools at the end of the list. In the next step the list has to be the same, or everything is read again.
+const late = (history) => { const body = { tools: catalog(), messages: [{ role: 'user', content: 'Who founded Bexio' }, ...history] }; const { hidden } = select(body, 12288, true, history.length > 0); return [...body.tools, ...hidden.filter((t) => /^web_fetch|^research_web/.test(t.function.name))].map((t) => t.function.name).join() }
+check(late([]) === late([{ role: 'assistant', content: '', tool_calls: [{ id: '3', function: { name: 'research_web', arguments: '{}' } }] }]), 'The list stays the same after a search that the app asked for')
 check(menu.name === 'more_tools' && menu.parameters.properties.group.enum.includes('security'), 'The menu lists what is closed')
 check(!run('Scan ports', {}).body.tools.at(-1).function.parameters.properties.group.enum.includes('security'), 'The menu leaves out what is open')
 check(run('Hello', { tools: catalog().filter((t) => t.function.name !== 'more_tools') }).names.includes('sec_lab'), 'Without the menu nothing is hidden')
@@ -63,6 +66,8 @@ check(after('What is in C:\\Data\\till.csv').length < 6 && !after('What is in C:
 const opened1 = step('1', 'read', { file_path: 'config.json' }, 'dark: false')
 check(can(after('open config.json and turn on dark mode', opened1), 'edit', 'run_python'), 'The second half of a request keeps its tools')
 check(!after('show me config.json', opened1).length, 'A file that was only to be shown needs no more tools')
+const part = '<path>C:\\Data\\log.md</path>\n1: a\n2: b\n\n[... tool result middle pruned ...]\n\nx\n90: y\n(End of file - total 90 lines)'
+check(can(after('show me C:\\Data\\log.md', step('1', 'read', { file_path: 'C:\\Data\\log.md' }, part)), 'read', 'grep'), 'A file of which only a part fits keeps the way to the rest')
 // The same with the full address of the file, after it was read.
 const opened2 = (f) => step('1', 'read', { file_path: f }, 'a,b\n1,2')
 for (const q of ['what is the average of the prices in C:\\Data\\till.csv', 'add up the prices in C:\\Data\\till.csv', 'read C:\\Users\\Jörg Müller\\My Files\\till.csv and work out the average']) check(can(after(q, opened2(/C:\S.*?csv/.exec(q)[0])), 'run_python'), 'What has to be worked out keeps Python after the file was read: ' + q)

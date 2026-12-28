@@ -282,7 +282,8 @@ async function run(home) {
   )
   check(choose('Q4_K_M', { vision: true, needs: 60000 }).ctx < choose('Q4_K_M', { needs: 60000 }).ctx, 'Vision reserves room for the projector')
   check(choose('Q4_K_M', {}, { battery: true }).ctx === 16384, 'Battery profile')
-  check(choose('Q4_K_M', {}, { gpu: null }).ctx === 8192, 'CPU profile')
+  check(choose('Q4_K_M', {}, { gpu: null }).ctx === 12288, 'CPU profile')
+  check(choose('Q4_K_M', {}, { gpu: null, freeRam: 5600 }).ctx === 8192, 'Where the last 100 MB are missing the app still starts')
   check(
     choose('Q4_K_M', {}, { gpu: { ...h.gpu, free: 6500 } }).ctx <= 24576,
     'Busy GPU uses smaller context',

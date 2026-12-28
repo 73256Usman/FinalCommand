@@ -363,7 +363,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   if (start < 0) return
   const first = !body.messages.slice(start + 1).some((m) => m.role === 'tool' || m.role === 'assistant')
-  const tools = new Set((body.tools || []).map((t) => t.function?.name))
+  // The short list puts the web tools away until they are needed. A fact that has to be looked up needs them.
+  const away = (mode === 'work' && body.tools?.length && turn.hiddenTools?.filter((t) => /^(?:research_web|web_fetch)$/.test(t.function?.name))) || []
+  const tools = new Set([...(body.tools || []), ...away].map((t) => t.function?.name))
   const pieces = async (content) => (await engine.json('/tokenize', { content, add_special: false }, signal))?.tokens?.length || 0
   // What is asked about a picture, a scan or an attached file stands in it, but not in the file that is named beside it. And a wished-for PDF is still to be made.
   const shown = Array.isArray(body.messages[start].content) && body.messages[start].content.some((p) => p.type !== 'text')
@@ -485,7 +487,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // What changes every day is looked up first. No model knows it by heart.
     if (!turn.truth && !lookup.problem(ask) && require('./live-facts.cjs').live(ask))
       turn.truth = mode === 'work' && tools.size
-        ? { act: true, home: !!inner(ask), note: 'The answer to this changes from day to day, so you cannot know it. Look it up first with the tool that fits: a file of the project, a connected service, a web page or a web search. Then say only values that the result shows. If nothing shows it, say that you did not find it, and name the best place to look.' + (inner(ask) ? '' : year()) }
+        ? { act: true, web: !inner(ask), home: !!inner(ask), note: 'The answer to this changes from day to day, so you cannot know it. Look it up first with the tool that fits: a file of the project, a connected service, a web page or a web search. Then say only values that the result shows. If nothing shows it, say that you did not find it, and name the best place to look.' + (inner(ask) ? '' : year()) }
         : { note: 'The answer to this changes from day to day, so you cannot know it, and nothing can be looked up in Chat. Say that in one sentence, give no value and no estimate, and mention that Work mode can look it up.' }
     // The model itself sorts a short message first: look, knowledge or small talk.
     // The names in the person's own files and systems are never searched for on the web.
@@ -550,6 +552,14 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       }
     }
   }
+  // The person may want nothing about this on the web. That is only asked where the app itself is about to demand a search, and where one more question
+  // costs the engine a lot, only with a word in the message that speaks of it.
+  if (first && !turn.looked && turn.truth?.act && (turn.truth.web || turn.truth.tool === 'research_web') &&
+    ((((engine.state?.cacheRam ?? 4096) > 0 || used < 6000) && !engine.sortsSlowly) || /web|internet|online|offline|googl|look|search|brows|memory|knowledge|local|network|upload|computer|\bpc\b|laptop|privat|confiden|secret/i.test(ask)) &&
+    (await require('./need.cjs').offline(engine, ask, signal).catch(() => { signal.throwIfAborted() }))) {
+    const none = ' The person wants nothing about this on the web, so do not search there. '
+    turn.truth = { note: turn.truth.web ? 'The answer to this changes from day to day, so you cannot know it.' + none + 'Look it up in a file of the project or with a connected service. If nothing there shows it, say that you did not find it, and name the best place to look.' : UNSURE + none + 'Say briefly that you do not know this for certain, and add only what you are sure of.' }
+  }
   // It stands behind everything above, so that no other step is left out because of it.
   if (first && mode === 'work' && tools.size && ROWS.test(ask) && BOTH.test(ask) && !/\b(?:bold|highlight|freeze|colou?r|rename|hide)\b/i.test(ask.slice(0, BOTH.exec(ask).index)) && !turn.truth?.note?.includes(TWO)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, TWO].filter(Boolean).join('\n') }
   // "Where do I live and what is the weather there?" needs the look, and the part about the person is no question for the web. A riddle that ends
@@ -571,12 +581,18 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   const broken = !first && (turn.truth?.script || turn.calculate) && tools.has('run_python') && broke(body.messages.slice(start + 1), calls)
   if (broken) { body.messages.push(note(broken)); body.tool_choice = 'required' }
   if (!turn.truth) return
+  if (away.length && turn.truth.act && (turn.truth.web || turn.truth.tool === 'research_web')) {
+    // The list stays as it is for the rest of the request. Another one would mean that the engine reads everything again.
+    turn.late = true
+    body.tools.push(...away)
+  }
   if (turn.truth.note) body.messages.splice(start + 1, 0, note(turn.truth.note))
   // Opening the group of web tools is not the look itself.
   const opened = turn.truth.act && turn.truth.tool === 'research_web' && calls.length > 0 && calls.length < 3 && calls.every((n) => n === 'more_tools')
   // A guessed address that does not exist is no look either. The next step searches, instead of answering from the model's own mind.
   const stranded = !first && turn.truth.tool === 'research_web' && tools.has('research_web') && lookup.stranded(ask, body.messages.slice(start + 1))
   if (stranded) body.messages.push(note(lookup.STRANDED))
-  if ((first && turn.truth.act && tools.size) || stranded || listed || (opened && tools.has('research_web'))) body.tool_choice = 'required'
+  // After a summary the chat holds no step of this request any more, but the look was taken. Insisting on it again opened the same file 13 times.
+  if ((first && !turn.looked && turn.truth.act && tools.size) || stranded || listed || (opened && tools.has('research_web'))) body.tool_choice = 'required'
 }
 module.exports = { onward, missingWords, nameCheck, sum, factual, certainty, prepare, LIMIT }

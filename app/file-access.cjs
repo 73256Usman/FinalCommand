@@ -468,6 +468,8 @@ function focus(body, turn, frame, roomy) {
     !directory &&
     (named || q.match(/[A-Za-z]:[\\/]/g)?.length === 1) &&
     calls.length &&
+    // A long file of which only a part is there still needs the way to the rest.
+    !active.some((m) => m.role === 'tool' && require('./plain-results.cjs').missing(value(m))) &&
     // What has to be worked out needs Python after the file was read.
     !/\b(?:all|more|compare|every|last|end|again and|other|count|entire|whole|search|average|mean|median|sum|total|add(?:ed)? up|calculate|compute|how (?:many|much)|percent\w*|plus|minus|difference|tax|vat|together)\b|%/i.test(bare)
   if (done) {

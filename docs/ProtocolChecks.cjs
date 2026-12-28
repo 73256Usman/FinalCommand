@@ -174,6 +174,9 @@ async function benchmark() {
     const refused = safety.turn(), pdf = piece('w1', 'write', '{"file":"a.pdf"}')
     safety.track(refused, [{ role: 'user', content: 'x' }, { role: 'assistant', tool_calls: [pdf] }, { role: 'tool', tool_call_id: 'w1', content: 'Error: write only saves plain text, and a .pdf file made that way cannot be opened. Nothing was created. Make it with run_python.' }])
     pass(!safety.replay(refused, { ...pdf, id: 'w2' }), 'A refused write is not taken for a change that was made')
+    // What counts as a look at what was asked for: a result that shows something of it.
+    const looks = (name, content) => { const state = safety.turn(); safety.track(state, [{ role: 'user', content: 'x' }, { role: 'assistant', tool_calls: [piece('l1', name, '{}')] }, ...(content ? [{ role: 'tool', tool_call_id: 'l1', content }] : [])]); return !!state.looked }
+    pass(looks('read', '1: Fee: 10') && looks('research_web', 'Found 3 pages') && !looks('read') && !looks('read', 'Error: cannot read "a.txt": not found') && looks('read', '1: {"exitCode": 1}') && looks('run_python', '{"exitCode":1,"stdout":"a,b","stderr":"KeyError"}') && !looks('run_python', '{"exitCode":1,"stdout":"","stderr":"KeyError"}') && !looks('glob', 'a.txt') && !looks('more_tools', 'web is open now'), 'Only a result that shows something counts as a look')
     const asked = []
     const other = await run(proposal(changedId), { replay, retry: async (name, why, detail, go) => (asked.push([name, go]), { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [go ? good : changedId] } }] }) })
     pass(other.calls.length === 1 && other.calls[0].function.name === 'read' && asked.join('|') === ',0|,1', 'After a repeated change any tool may follow, and it is asked for twice')

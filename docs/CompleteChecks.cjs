@@ -38,6 +38,27 @@ async function views() {
   assert.equal(plain(cut + '\nremark'), 'It failed (exit code 1).\nOutput:\na "b"\n\n[900 characters are left out here to save space. The complete output is in C:\\temp\\new.txt.]\nc\n\nMessages:\nE: C:\\x\n\nremark')
   assert.equal(plain('{"a":1,"b":"two"}'), '{"a":1,"b":"two"}')
   assert.equal(plain('<path>x.json</path>'), '<path>x.json</path>')
+  // A long file whose middle the chat program cut out: the model hears which lines are missing and how to read them.
+  const rows = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}: ${'word '.repeat(50)}`).join('\n'), CUT = '\n\n[... tool result middle pruned ...]\n\n'
+  const half = `<path>C:\\x\\a.txt</path>\n<content>\n${rows(1, 16)}${CUT}word word\n${rows(89, 92)}\n(End of file - total 92 lines)`, long = plain(half)
+  assert.match(long, /\[Lines 16 to 88 are left out here [^\]]*offset 16 and limit 19, /)
+  // The person hears it as well, until a later step looks into the file again.
+  const safety = require('../app/tool-safety.cjs'), { notice } = require('../app/final-check.cjs'), turn = safety.turn(), chat = [{ role: 'user', content: 'Summarize a.txt' }, call('r1', 'read', { file_path: 'a.txt' }), { role: 'tool', tool_call_id: 'r1', content: half }]
+  const under = () => { safety.track(turn, chat); return notice(chat, work, 'It is about words.', turn) }
+  assert.match(under(), /lines 16 to 88 of C:\/x\/a\.txt did not fit into this chat/)
+  const next = (id, name, input, content) => { chat.push(call(id, name, input), { role: 'tool', tool_call_id: id, content }); return under() }
+  // Neither a list of names nor another file or a failed step shows the missing lines. Reading on makes the gap smaller.
+  assert.match(next('g1', 'glob', { pattern: 'a.txt' }, 'a.txt'), /lines 16 to 88/)
+  assert.match(next('g2', 'grep', { pattern: 'x', path: 'data.txt' }, 'Found 1 match'), /lines 16 to 88/)
+  assert.match(next('g3', 'grep', { pattern: 'x', path: 'a.txt' }, 'Error: no such file'), /lines 16 to 88/)
+  assert.match(next('r2', 'read', { file_path: 'a.txt', offset: 16, limit: 19 }, `<path>C:\\x\\a.txt</path>\n<content>\n${rows(16, 34)}\n(Showing lines 16-34 of 92. Use offset=35 to continue.)`), /lines 35 to 88/)
+  // Two gaps are two gaps, whatever is read first.
+  const part = (from, to, gap) => `<path>C:\\x\\a.txt</path>\n<content>\n${rows(from, gap ? gap[0] : to)}${gap ? `${CUT}word\n${rows(gap[1] + 1, to)}` : ''}\n(Showing lines ${from}-${to} of 300. Use offset=${to + 1} to continue.)`
+  assert.match(next('r3', 'read', { file_path: 'a.txt', offset: 101 }, part(101, 200, [120, 180])), /lines 35 to 88, 120 to 180 of/)
+  assert.match(next('r4', 'read', { file_path: 'a.txt', offset: 130, limit: 11 }, part(130, 140)), /lines 35 to 88, 120 to 129, 141 to 180 of/)
+  assert.doesNotMatch(next('g4', 'pwsh', { command: 'Get-Content A.txt' }, 'line 1'), /did not fit/)
+  assert.match(plain(`<path>a.txt</path>\n${rows(501, 505)}${CUT}16: 30 word\n(Showing lines 501-540 of 900. Use offset=541 to continue.)`), /\[Lines 505 to 540 are left out [^\]]*offset 505 and limit 19, /)
+  assert.equal(plain(`Output of a program${CUT}the end`), `Output of a program${CUT}the end`)
   assert.match(plain(JSON.stringify({ exitCode: 0, stdout: '', stderr: '' })), /It printed nothing/)
   assert.equal(plain(JSON.stringify({ rowCount: 1, rows: [{ time: '10:00', path: 'C:\\a.exe' }] })), 'rowCount: 1\nrows:\nresult row 1:\ntime: 10:00\npath: C:\\a.exe')
   const failed = await py('import helper\nhelper.go()').then(async () => { put('helper.py', 'def go():\n    raise ValueError("no berth")\n'); return py('import helper\nhelper.go()') })

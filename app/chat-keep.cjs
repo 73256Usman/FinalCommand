@@ -11,7 +11,7 @@ class Keep {
   // Memory in MiB that a saved chat of this length takes: its tokens and its saved states.
   size(tokens) {
     const s = this.engine.state || {}, step = Math.min(8192, Math.max(1024, Math.ceil((s.ctx || 32768) / 16)))
-    return (tokens * (s.tokenBytes || 21000)) / MiB + Math.min(s.ctx <= 8192 ? 8 : 16, Math.ceil(tokens / step) + 2) * (this.engine.savedState || 0)
+    return (tokens * (s.tokenBytes || 21000)) / MiB + Math.min(s.ctx <= require('./context-budget.cjs').minFloor ? 8 : 16, Math.ceil(tokens / step) + 2) * (this.engine.savedState || 0)
   }
   room() { return this.engine.state?.cacheRam ?? 4096 }
   // Can the chat wait in memory while something else is asked? Small ones are read again in no time.

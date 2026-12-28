@@ -73,9 +73,9 @@ async function test() {
   ok(contextFor(h) === 32768, 'Desktop context')
   for (const [extra, ctx] of [
     [{ battery: true }, 16384],
-    [{ gpu: null }, 8192],
-    [{ gpu: null, battery: true }, 8192],
-    [{ gpu: { free: 3200 } }, 8192],
+    [{ gpu: null }, 12288],
+    [{ gpu: null, battery: true }, 12288],
+    [{ gpu: { free: 3200 } }, 12288],
     [{ freeRam: 7400 }, 32768], // The model runs on the graphics card, so system memory does not limit it.
   ])
     ok(contextFor({ ...h, ...extra }) === ctx, 'Memory budget ' + JSON.stringify(extra))

@@ -356,7 +356,7 @@ function budget(body, turn, ctxHint = 0) {
   if (!j || !body.messages?.length) return 0
   const exact = sensitive.test(j.question)
   if (exact) return 0
-  const compact = ctxHint > 0 && ctxHint <= 8192
+  const compact = ctxHint > 0 && ctxHint <= require('./context-budget.cjs').minFloor
   const thresh = compact ? 3000 : 8000
   const headLen = compact ? 1000 : 2500
   const tailLen = compact ? 600 : 1500

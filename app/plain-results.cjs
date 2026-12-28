@@ -60,7 +60,23 @@ function broken(value) {
     .replace(/",?"stderr":""/g, '\n').replace(/(?:^|",?)"?stdout":"/g, 'Output:\n').replace(/",?"stderr":"/g, '\nMessages:\n')
     .replace(/"?,?"timedOut":[^{}\n]*\}$/, '').replace(/"?,?"fileChanges":\["/g, '\nFiles:\n- ').replace(/"\]?$/, ''))).join('') + value.slice(stop)
 }
+// When a chat gets full, the chat program cuts the middle out of a long file before the model has seen it, and does not say how much
+// is missing. The model then summarized the beginning and the end as if that were all.
+const CUT = '\n\n[... tool result middle pruned ...]\n\n'
+function missing(value) {
+  const at = value.startsWith('<path>') ? value.indexOf(CUT) : -1, a = value.slice(0, at), b = value.slice(at + CUT.length), seen = [...a.matchAll(/^(\d+): /gm)]
+  const from = +seen.at(-1)?.[1], to = /\n(\d+): /.exec(b)?.[1] - 1 || +/(?:total |Showing lines \d+-)(\d+)/.exec(b)?.[1]
+  return at > 0 && to >= from ? { a, b, seen, from, to } : null
+}
+function gap(value) {
+  const { a, b, seen, from, to } = missing(value) || {}
+  if (!to) return value
+  // Not more lines at a time than stay whole. From 8,192 letters on, a result is cut again.
+  const some = Math.min(to - from + 1, Math.floor((seen.length * 5000) / a.length) || 1)
+  return `${a}\n\n[Lines ${from} to ${to} are left out here to save space. Before you say anything about the whole file, read them: the same file with offset ${from} and limit ${some}, then the lines after that. If you do not, tell the person which lines you have not seen.]\n\n${b}`
+}
 function plain(value) {
+  if (value.startsWith('<path>')) return gap(value)
   if (!/^\{"\w+":/.test(value)) return value
   const at = end(value)
   if (at > 0) {
@@ -94,4 +110,4 @@ const view = (messages, folder) => messages.map((m) => {
   }
   return shown === value ? m : { ...m, content: typeof m.content === 'string' ? shown : [{ ...m.content[0], text: shown }, ...m.content.slice(1)] }
 })
-module.exports = { view, plain, open }
+module.exports = { view, plain, missing, open }

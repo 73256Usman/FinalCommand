@@ -490,6 +490,8 @@ class Bridge {
       // A model that is just starting says in a moment how much fits.
       if (!eng.state.loaded && eng.loading) await Promise.race([eng.loading.catch(() => {}), new Promise((r) => signal.addEventListener('abort', r, { once: true }))])
       const activeCtxHint = eng.room ? eng.room(o) : eng.state.loaded ? eng.state.ctx : Number(o.ctx) || 0
+      // Only the smallest windows, chosen by hand or for the last free memory, have to leave out tools step by step.
+      const roomy = activeCtxHint >= require('./context-budget.cjs').minFloor
       if (currentTurn) currentTurn.canBrowse = !!this.canBrowse
       const mode = require('./routing.cjs').route(
         body,
@@ -534,7 +536,7 @@ class Bridge {
         }
       }
       const directRead =
-        mode === 'work' && !selected && require('./file-access.cjs').focus(body, currentTurn, frame, activeCtxHint > require('./tool-groups.cjs').SMALL)
+        mode === 'work' && !selected && require('./file-access.cjs').focus(body, currentTurn, frame, roomy)
       const projects = require('./projects.cjs')
       const harnessIntel = require('./harness-intel.cjs')
       // A summary starts with the same rules and tools as the chat. The full catalog alone can be
@@ -672,7 +674,7 @@ class Bridge {
               }
             : directRead
               ? { namedRead: directRead }
-              : require('./task-guard.cjs')[activeCtxHint > require('./tool-groups.cjs').SMALL ? 'steady' : 'narrow'](
+              : require('./task-guard.cjs')[roomy ? 'steady' : 'narrow'](
                   body,
                   liveTurn,
                   projects.lookup(this.home, session)?.folder,

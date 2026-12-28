@@ -255,21 +255,23 @@ function plan(h, o, files = available()) {
   const kvDiv = isHybridModel
     ? (tuning.kvType === 'q4_0' ? 68 : 44)
     : (tuning.kvType === 'q4_0' ? 36 : 24)
-  const kvRam = !gpu || gpu.shared || gpu.unified ? ctx / kvDiv : 0
+  const kvRam = (n) => (!gpu || gpu.shared || gpu.unified ? n / kvDiv : 0)
   const modelRamNeed = gpu?.unified
     ? Math.max(0, size - 250)
     : spread
       ? experts.ram
       : Math.max(0, size - 450 - Math.max(0, effectiveSpace - margin))
-  const required = modelRamNeed + kvRam + (free < 5000 ? 400 : 650)
+  const required = (n) => modelRamNeed + kvRam(n) + (free < 5000 ? 400 : 650)
   const minTotalRam = Math.max(3200, Math.floor(size + 1200))
-  if (
-    (gpu?.shared && free < size + 2600 + ctx / kvDiv) ||
+  const lacks = (n) =>
+    (gpu?.shared && free < size + 2600 + n / kvDiv) ||
     (!gpu && t < minTotalRam) ||
     free < 1200 ||
-    (!gpu?.unified && required > free + 550) ||
-    (gpu?.unified && size + kvRam > effectiveSpace + 768)
-  )
+    (!gpu?.unified && required(n) > free + 550) ||
+    (gpu?.unified && size + kvRam(n) > effectiveSpace + 768)
+  // Where the last 100 MB are missing, a smaller chat is better than no start at all.
+  if (o.autoContext && lacks(ctx) && ctx <= budget.minFloor) ctx = Math.min(ctx, 8192)
+  if (lacks(ctx))
     throw Error(
       'Low free memory for this model (' +
         Math.round(size) +
@@ -300,8 +302,8 @@ function plan(h, o, files = available()) {
   }
 }
 function contextFor(h, model, margin = 768, vision = false, kvType = 'q8_0') {
-  if (!h.gpu || h.gpu.free < 1800) return 8192
-  if (h.gpu.shared) return h.freeRam >= 12000 && !h.battery ? 16384 : 8192
+  if (!h.gpu || h.gpu.free < 1800) return budget.minFloor
+  if (h.gpu.shared) return h.freeRam >= 12000 && !h.battery ? 16384 : budget.minFloor
   const caps = model ? capabilities(model) : null
   const isHybrid = !!profile(model) || !!caps?.isQwen35
   // The file itself says how much each token takes. A guess is only for files that do not.
@@ -314,12 +316,12 @@ function contextFor(h, model, margin = 768, vision = false, kvType = 'q8_0') {
     const family = isHybrid && inside.fixed
       ? budget.initial(h.gpu.free, inside.resident, margin + (vision ? 384 : 0) + Math.max(0, inside.resident * 0.08 - 433), { isHybrid, maxCtx: most, kvType }) * Math.min(1, 17408 / inside.tokenBytes)
       : 0
-    if (room > 0 || family) return Math.max(Math.min(8192, most), Math.min(most, Math.floor(Math.max(family, (room * MiB) / (inside.tokenBytes * 1.15)) / 256) * 256))
+    if (room > 0 || family) return Math.max(Math.min(budget.minFloor, most), Math.min(most, Math.floor(Math.max(family, (room * MiB) / (inside.tokenBytes * 1.15)) / 256) * 256))
   }
   const fullBudget = isHybrid || !!(caps && caps.arch && caps.ctxTrain >= 8192)
   const maxCtx = caps?.ctxTrain > 0 ? Math.min(budget.ceiling, caps.ctxTrain) : budget.ceiling
-  if (h.battery) return Math.min(maxCtx, h.gpu.free >= 8000 ? 16384 : 8192)
-  if (!fullBudget) return Math.min(maxCtx, h.gpu.free >= 8000 ? 32768 : 8192)
+  if (h.battery) return Math.min(maxCtx, h.gpu.free >= 8000 ? 16384 : budget.minFloor)
+  if (!fullBudget) return Math.min(maxCtx, h.gpu.free >= 8000 ? 32768 : budget.minFloor)
   // The image reader runs on the processor. Only its larger work buffers need graphics memory.
   if (vision) margin += 384
   const raw = budget.initial(h.gpu.free, model ? model.size / MiB : 6000, margin, { isHybrid, maxCtx, kvType })
@@ -763,7 +765,7 @@ class Engine {
         ? ['--cache-disk', kvCacheDir, '--cache-disk-max-size', diskCap, '--cache-disk-min-tokens', 1024]
         : []),
       '--ctx-checkpoints',
-      c.ctx <= 8192 ? 8 : 16,
+      c.ctx <= budget.minFloor ? 8 : 16,
       // Saved states spread over the whole context, so a change in the middle costs only the part behind it.
       '--checkpoint-min-step',
       Math.min(8192, Math.max(1024, Math.ceil(c.ctx / 16))),

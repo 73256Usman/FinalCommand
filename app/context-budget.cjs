@@ -3,7 +3,7 @@
 // 4 GB VRAM / 8 GB RAM budget laptops -> 10 GB RTX 3080 -> Apple Silicon Metal -> 24-48 GB workstations,
 // and ANY GGUF architecture (hybrid Qwen3.5 or arbitrary dense/MoE user models).
 const page = 256,
-  minFloor = 8192, // Rules and tools take about 4,300 tokens, so Work mode cannot run with less.
+  minFloor = 12288, // Rules and tools take up to 6,800 tokens. With 8,192, reading one short file went round in circles: too long, summarize, read again.
   floor = 24576,
   ceiling = 262144
 

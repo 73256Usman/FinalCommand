@@ -66,6 +66,7 @@ async function main() {
     assert.ok(used <= free, `${free} MiB card would hold ${used}`)
     assert.ok(x.ctx >= 8192)
   }
+  assert.ok(Array.from({ length: 100 }, (_, i) => put({ free: 3000 + i * 10, cuda: true })).some((x) => x.card && x.ctx >= 8192 && x.ctx < 12288), 'A card with room for 10,000 tokens still holds a part of the model')
   assert.equal(weights.layout({ ...big, moe: false }, { free: 9000 }), null)
   pass('Context first, then experts, never more than the card holds')
 
