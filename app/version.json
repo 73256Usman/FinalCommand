@@ -1,11 +1,10 @@
 {
-  "version": "0.9.10",
+  "version": "0.9.11",
   "notes": [
-    "Budgets and bank exports become workbooks with live totals, and many wrong totals are now found and corrected.",
-    "Edits to a workbook keep the other rows, sheets, formulas and look in place.",
-    "Web pages with a broken script, a dead slider or a missing number are found and mended before the job ends.",
-    "Slides and Word files keep their lines and colors, and lost or invented parts are named.",
-    "Attached files and files inside a zip stay at hand, and orders hidden in them are marked.",
-    "It searches the web for facts more often, and repeats failed steps less."
+    "Sums with the word percent and sums behind a root sign are right.",
+    "The time in Paris, Mumbai, Boston and many more cities, states and countries is found.",
+    "Comparisons of specs and prices are looked up on the web more often.",
+    "\"Wait, double check ...\" starts a new search instead of repeating the answer.",
+    "Names of chats no longer stop at \"vs.\" or \"Dr.\". Thanks to Tarun for all of these."
   ]
 }
