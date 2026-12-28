@@ -57,14 +57,21 @@ function named(said, folder, ends, kind = 'isFile') {
   return [...out]
 }
 // "Edit report.docx in a new copy", "make a copy of plan.xlsx named plan 2.xlsx": the one file that a new file is to be a copy of, or an empty string.
+// report_copy.docx, "report (2).docx", report_final.docx and report_de.docx are called like a copy of report.docx. budget_summary.xlsx, letter.docx and app.test.js are other files.
+const like = (file, src) => { const name = path.parse(file).name.toLowerCase(), rest = name.replace(path.parse(src).name.toLowerCase(), ''); return /cop(?:y|ie)|kopie|duplicat/.test(rest) || (rest !== name && /^[\W_]*(?:new|old|final|clean|backup|bak|edit\w*|chang\w*|fix\w*|correct\w*|translat\w*|german|english|french|spanish|de|en|fr|es|version|v)?[\W_]*\d*[\W_]*$/.test(rest)) }
 function copyOf(said, folder, file) {
   const ext = path.extname(file).toLowerCase(), all = folder && /^\.\w{1,5}$/.test(ext) ? named(said, folder, new RegExp(`\\${ext}(?![\\p{L}\\p{N}])`, 'giu')).filter((f) => path.resolve(folder, f) !== path.resolve(folder, file)) : []
   if (all.length !== 1) return ''
-  const low = said.toLowerCase(), name = all[0].toLowerCase(), at = low.indexOf(name), before = low.slice(0, at), after = low.slice(at + name.length), to = low.indexOf(path.basename(file).toLowerCase())
-  // Another file that the request names has a content of its own.
-  if (to >= 0 && !(to > at && /^["'`”)]*(?:,? call it|\s+(?:as|to|into|called|named|with the name|under the name))\s+["'`“]*(?:[\w.-]+[\\/])*$/.test(low.slice(at + name.length, to)))) return ''
-  // Without its name in the request, a new file is the copy when it is called like it: report-copy.docx.
-  const stem = path.basename(name, ext)
-  return ((to >= 0 || path.basename(file).toLowerCase().includes(stem)) && /\b(?:copy|duplicate) (?:of )?(?:(?:the|my|our|this) )?(?:(?:file|workbook|document) )?["'`“(]*$/.test(before) && !/(?:\b(?:not|never|without|e-?mail|send|print|attach|share|give)|n['’]t)\b[^.,;\n]{0,25}$/.test(before)) || /^["'`”)]*\s+(?:in|into|as) an? (?:(?:new|separate|second) )?copy\b/.test(after) ? all[0] : ''
+  const low = said.toLowerCase(), name = all[0].toLowerCase(), base = path.basename(file).toLowerCase(), to = low.indexOf(base)
+  // Every place counts: "change it in plan.xlsx first, then copy plan.xlsx to plan 2.xlsx".
+  for (let at = low.indexOf(name); at >= 0; at = low.indexOf(name, at + name.length)) {
+    const before = low.slice(0, at), after = low.slice(at + name.length)
+    // Another file that the request names has a content of its own.
+    if (to >= 0 && !(to > at && /^["'`”)]*(?:\s+first)?(?:,? (?:and )?call it|,?\s+(?:as|to|into|called|named|with the name|under the name))\s+["'`“]*(?:[\w.-]+[\\/])*$/.test(low.slice(at + name.length, to)))) continue
+    // Without its name in the request, a new file is the copy when it is called like it: report-copy.docx.
+    // Who wants it "in a new copy" gets one file, and the model may call it report_new_york.docx.
+    if ((to >= 0 || like(base, name) || (base.includes(path.basename(name, ext)) && !/summar|letter|chart|graph|list|bill|overview|handout|memo|agenda|minutes|dashboard|pivot|analy/.test(base.replace(path.basename(name, ext), '')) && /^["'`”)]*\s+in an? (?:(?:new|separate|second) )?copy\b/.test(after))) && ((/\b(?:copy|duplicate) (?:of )?(?:(?:the|my|our|this) )?(?:(?:file|workbook|document) )?["'`“(]*$/.test(before) && !/(?:\b(?:not|never|without|e-?mail|send|print|attach|share|give)|n['’]t)\b[^.,;\n]{0,25}$/.test(before)) || /^["'`”)]*\s+(?:in|into|as) an? (?:(?:new|separate|second) )?copy\b/.test(after))) return all[0]
+  }
+  return ''
 }
 module.exports = { place, there, all, alike, named, copyOf }

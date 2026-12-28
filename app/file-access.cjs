@@ -80,12 +80,13 @@ function level(ctx, session) {
   return { 'full-files': 'full', 'auto-files': 'auto' }[ctx.get('permissionPresets')?.current(session)] || 'ask'
 }
 const one = (s) => s.replace(/['‘’‚‛]/g, '$&$&')
+const real = (from, file) => `Copy the file itself with pwsh: Copy-Item -LiteralPath '${one(from)}' '${one(file)}'. Then change the copy with edit`
 // Text saved as a Word file or a picture cannot be opened, and "[content of the report]" is no content.
 // "Edit report.docx in a new copy": put together from its text, the copy had lost the table. Only a real copy keeps everything.
 function unreal(file, content, asked = '', folder = '') {
   const ext = /\.(docx?|xlsx?|pptx?|pdf|zip|7z|png|jpe?g|gif|webp|mp[34]|wav|mov|exe|parquet|sqlite|db)$/i.exec(file)?.[1].toLowerCase()
   const from = /^(?:docx|xlsx|pptx)$/.test(ext) && require('./file-place.cjs').copyOf(asked, folder, file)
-  if (from) return `write only saves plain text. Nothing was created. A copy made from the text of ${from} would lose its tables and its look. Copy the file itself with pwsh: Copy-Item -LiteralPath '${one(from)}' '${one(file)}'. Then change the copy with edit.`
+  if (from) return `write only saves plain text. Nothing was created. A copy made from the text of ${from} would lose its tables and its look. ${real(from, file)}.`
   if (ext && !content.startsWith('%PDF'))
     return `write only saves plain text, and a .${ext} file made that way cannot be opened. Nothing was created. ` +
       (/^(?:docx?|xlsx?|pptx?|pdf)$/.test(ext) ? 'Make it with doc_analytics or run_python. ' : 'Make it with run_python. ') + 'To rename, move or copy a file, use pwsh. If the file it should come from does not exist, say so.'
@@ -148,6 +149,9 @@ function unfit(exec) {
     // With all its sheets in the call the workbook was made anew too: a note, the colors and a total that the call had left out were gone.
     else if (kind === 'build_spreadsheet' && !/\b(?:overwrite|rebuild|redo|recreate|anew|from scratch|start over)\b|\breplace\s+(?:it\b|(?:(?:the|my|our)\s+)?(?:(?:old|existing|whole|entire)\s+)?(?:original|one|file|workbook|spreadsheet|[\w-]+\.xls[xm])\b)/i.test(ask)) out.push(`${name} was there before this chat, and this call writes it anew: its look, its notes and every formula that is not in the call would be gone. A new sheet is added by run_python with openpyxl (load_workbook, create_sheet, save). Rows of a sheet that is there are added or changed with edit, line by line as read shows it. Both keep the rest. Only if the request wants the whole file replaced, send this call again.`)
   }
+  // "Copy budget.xlsx to budget_final.xlsx": built anew from its text, the copy had no total row and no colors.
+  const from = !again && /\.(?:xlsx|docx|pptx)$/i.test(file) && !there(file) && require('./file-place.cjs').copyOf(ask, folderOf(exec), file)
+  if (from) out.push(`${name} is to be a copy of ${from}, and this call makes a new file: formulas, colors and notes that are not in the call would be missing. ${real(from, path.relative(folderOf(exec), file))}, if the request wants that. Only if the request wants a new file, send this call again.`)
   const S = require('./sheet-sums.cjs'), sums = sheets && (S.typed(sheets, wish.totals, wish.ask, again) || S.broken(sheets, wish.totals, wish.ask, again)), form = sums && again && require('./sheet-form.cjs')
   // It heard so once and does not know better: the workbook is written without these cells, as long as other formulas are left.
   const saved = form && form.rescue(sheets, wish.totals, wish.ask), tries = (failed.get(key)?.ask === ask ? failed.get(key).n : 0) + 1
@@ -257,6 +261,9 @@ function gate(ctx, exec, base) {
   if (wrong) return { kind: 'deny', reason: wrong }
   // These files are packed. The text tools cannot change them, so nobody has to be asked for it.
   const packed = !office && ['edit', 'write'].includes(exec.name) && /\.(xlsx|xlsm|docx|pptx|pdf)$/i.exec(String(exec.arguments?.file_path ?? ''))
+  // "Then copy budget.xlsx to budget_final.xlsx": edit was called for the copy that was not there yet, and this answer sent the model to build it by hand.
+  const from = packed && !/pdf/i.test(packed[1]) && !there(target(exec)) && require('./file-place.cjs').copyOf(String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''), folderOf(exec), target(exec))
+  if (from) return { kind: 'deny', reason: `${exec.arguments.file_path} is not there yet. ${real(from, exec.arguments.file_path)}, if the request wants that.` }
   if (packed) return { kind: 'deny', reason: `${exec.name} works on plain text, not on .${packed[1].toLowerCase()} files. Nothing was changed. ${PACKED[packed[1].toLowerCase().replace('xlsm', 'xlsx')]}` }
   const vain = ['edit', 'write'].includes(exec.name) && exec.host === undefined && futile(exec.name, target(exec), exec.arguments || {}, office, String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''))
   if (vain) return { kind: 'deny', reason: vain }

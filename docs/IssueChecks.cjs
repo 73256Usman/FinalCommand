@@ -425,13 +425,30 @@ print(pd.read_sql_query('SELECT acc, status, COUNT(acc) FROM t GROUP BY acc, sta
   const next = (ask) => app('protected.cjs').guarded([user('Edit prices.csv in a new copy: add a line.'), { role: 'assistant', content: 'Done, the copy is prices 2.csv.' }, user(ask)], dir, turn()).length
   check(!next('Now add the same line to prices.csv.') && !next('Great, now do the same in the original.') && next('Thanks, and one more line.') === 1, '132: the next message can order the change')
   const { copyOf } = app('file-place.cjs')
-  check(['Here is a copy of main.py. Write a summary.', 'Copy main.py to the folder old and write a new script.', 'Do not copy main.py, write a new one.'].every((a) => !copyOf(a, dir, path.join(dir, 'other.py'))) && ['Edit main.py in a new copy.', 'Make a copy of main.py, call it other.py, and change it.', 'Copy main.py to other.py'].every((a) => copyOf(a, dir, path.join(dir, 'other.py')) === 'main.py'), '132: only a file that is to be a copy counts as one')
+  check(['Here is a copy of main.py. Write a summary.', 'Copy main.py to the folder old and write a new script.', 'Do not copy main.py, write a new one.'].every((a) => !copyOf(a, dir, path.join(dir, 'other.py'))) && ['Make a copy of main.py, call it other.py, and change it.', 'Copy main.py to other.py'].every((a) => copyOf(a, dir, path.join(dir, 'other.py')) === 'main.py') && copyOf('Edit main.py in a new copy: change the city to New York.', dir, path.join(dir, 'main_new_york.py')) === 'main.py', '132: only a file that is to be a copy counts as one')
+  // Only the first place that names the file counted, so nobody said how a real copy is made.
+  const other = (a) => copyOf(a, dir, path.join(dir, 'other.py'))
+  check(['Change the title in main.py first, then copy main.py to other.py.', 'Make a copy of main.py first, called other.py, then change main.py.'].every((a) => other(a) === 'main.py') && !other('Read main.py. Copy the first function of main.py to other.py.') && !other('Copy main.py to old/main.py and then make other.py from main.py.'), 'every place that names the file counts')
+  // A right summary was called a damaged copy: "lost the sheet Costs".
+  check(!copyOf('Make a backup copy of main.py, then write a summary into a new file.', dir, path.join(dir, 'main_summary.py')) && !copyOf('Save main.py as a copy first, then write a letter about it.', dir, path.join(dir, 'letter.py')) && copyOf('Edit main.py in a new copy.', dir, path.join(dir, 'main_final.py')) === 'main.py', 'another file of the same job is no copy')
   // A copy put together from the text or from one sheet had lost the table and the other sheets, and nobody said so.
   spawnSync(python, ['-c', `import docx, openpyxl
 d = docx.Document(); d.add_paragraph('Terms'); d.save('terms v2.docx'); d.add_table(2, 2); d.save('terms.docx')
-w = openpyxl.Workbook(); w.active.append(['a', 1]); w.save('plan v2.xlsx'); w.create_sheet('Team').append(['b']); w.save('plan.xlsx')`], { cwd: dir })
+w = openpyxl.Workbook(); w.active.append(['a', 1]); w.save('plan v2.xlsx'); w.create_sheet('Team').append(['b']); w.save('plan.xlsx')
+import os, shutil
+from openpyxl.comments import Comment
+from openpyxl.styles import PatternFill
+os.mkdir('old'); [shutil.copy2('plan.xlsx', f) for f in ('goal.xlsx', 'old/goal.xlsx', 'goal backup.xlsx')]
+w.save('cost final.xlsx'); w.active['A1'].fill = PatternFill('solid', fgColor='FFCC00'); w.active['B1'].comment = Comment('new', 'x'); w.save('cost.xlsx'); shutil.copy2('cost.xlsx', 'cost backup.xlsx'); w.create_sheet('Costs'); del w['Team']; w.save('goal.xlsx')
+for f in ('cost final.xlsx', 'terms v2.docx', 'plan v2.xlsx'): shutil.copyfile(f, 'x'); os.replace('x', f)`], { cwd: dir })
   const { defects, twin } = app('defects.cjs'), copies = (file, ask) => defects(path.join(dir, file), { about: ask, asked: ask, twin: twin(path.join(dir, file), ask, dir, 0) }).join('; ')
   check(/has none of the 1 tables and pictures of terms\.docx/.test(copies('terms v2.docx', 'Edit terms.docx in a new copy: add a line')) && /lost the sheet "?Team/.test(copies('plan v2.xlsx', 'Make a copy of plan.xlsx named plan v2.xlsx')) && !/lost the sheet/.test(copies('plan v2.xlsx', 'Make plan v2.xlsx from plan.xlsx with the first sheet')), '132: a copy that lost something is named', [copies('terms v2.docx', 'Edit terms.docx in a new copy: add a line'), copies('plan v2.xlsx', 'Make a copy of plan.xlsx named plan v2.xlsx')])
+  // Put together from its cells, a copy had every number, but no color and no note. A good backup was called damaged once the original had a new sheet.
+  const bare = copies('cost final.xlsx', 'Copy cost.xlsx to cost final.xlsx')
+  check(/none of the notes and colors of cost\.xlsx/.test(bare) && !copies('cost backup.xlsx', 'Copy cost.xlsx to cost backup.xlsx') && !copies('cost final.xlsx', 'Copy cost.xlsx to cost final.xlsx without colors') && !copies('plan v2.xlsx', 'Copy plan.xlsx to plan v2.xlsx with only the first sheet'), 'a copy without its look is named, one that was changed as ordered is not', bare)
+  // Neither is the backup measured by the changed original, nor the original by its backup.
+  const unharmed = ['goal backup.xlsx', 'old/goal.xlsx', 'goal.xlsx'].map((f) => copies(f, `Copy goal.xlsx to ${f === 'goal.xlsx' ? 'old/goal.xlsx' : f}, then put a sheet Costs in the place of Team in goal.xlsx`))
+  check(!unharmed.join(''), 'a backup and its original are no copies of each other once one was changed', unharmed)
   // 125: the answer after a broken step does not work anything out by itself.
   const journal = app('turn-journal.cjs'), broken = turn(), log = step('read', { file_path: 'a.log' }, '1: powershell -EncodedCommand SQBuAHYA'); journal.observe(broken, 'Decode the command', [user('Decode the command'), ...log], log[0].tool_calls, new Map([[log[1].tool_call_id, log[1]]]))
   const asked = JSON.stringify(journal.answer(broken, true) || '')

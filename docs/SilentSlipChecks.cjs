@@ -209,6 +209,10 @@ async function results() {
   assert.match(gaps.silent('pwsh', { command: 'python test_area.py' }, '(no output)', work, Date.now()), /No test ran[^]*python -m pytest test_area\.py/)
   put('test_area.py', "def test_a():\n    assert 1\nif __name__ == '__main__':\n    test_a()\n")
   assert.doesNotMatch(gaps.silent('pwsh', { command: 'python test_area.py' }, '(no output)', work, Date.now()), /No test ran/)
+  // A copy over an older file was called a command without effect.
+  const later = Date.now() + 60000, quiet = (command) => gaps.silent('pwsh', { command }, '(no output)', work, later)
+  for (const c of ["Rename-Item 'copy.txt' 'b.txt'", 'Copy-Item *.nope b.txt', 'Copy-Item a.txt b.txt -ErrorAction SilentlyContinue']) assert.match(quiet(c), /had no effect/)
+  assert.equal(quiet("Copy-Item -LiteralPath 'a.txt' 'b.txt'") + quiet('$n = 1; cp a.txt b.txt'), '')
   pass('a test file that ran no test is no proof')
 }
 Promise.all([endless(), leftOut(), scripts(), lineNumbers(), photos(), steps(), sloped(), results()]).then(() => console.log('SilentSlipChecks passed'), (e) => { console.error(e); process.exitCode = 1 }).finally(() => { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {} })

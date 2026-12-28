@@ -28,6 +28,8 @@ function touched(folder, since, most = 4000) {
 }
 // Commands that work somewhere else than in files of the project.
 const ELSEWHERE = /\b(?:git|gh|winget|npm|npx|pip|reg|setx|start|Start-\w+|Stop-\w+|Set-ItemProperty|Set-Service|Set-Clipboard|taskkill|net|sc|schtasks|Register-\w+|Import-Module|Test-\w+)\b/i
+// A copy gets every date of its source, so a copy over an older file looked like nothing, and the model built the file by hand. One that fails says so, unless a wildcard found nothing or errors are switched off.
+const COPIED = /(?:^|[;&|{(\n])\s*(?:Copy-Item|cpi|cp|copy|xcopy|robocopy)\s/i
 function silent(name, input, said, folder, since) {
   if (!/^(?:pwsh|bash)$/.test(name) || !/^\s*\(no output\)\s*$/.test(said) || !since || !folder) return ''
   const command = String(input.command || '')
@@ -38,7 +40,7 @@ function silent(name, input, said, folder, since) {
     for (const at of [input.cwd, folder]) try { code ||= fs.readFileSync(path.resolve(folder, String(at || '.'), tests), 'utf8') } catch {}
     if (/^\s*(?:async )?def test/m.test(code) && !/__main__/.test(code)) return `\nNo test ran: ${tests} only defines its tests and never starts them, so this says nothing about the code. Run them with: python -m ${/unittest/.test(code) ? 'unittest' : 'pytest'} ${tests}`
   }
-  if (ELSEWHERE.test(command) || /[a-z]:[\\/]/i.test(command.replaceAll(folder, ''))) return ''
+  if (ELSEWHERE.test(command) || (COPIED.test(command) && !/[*?]|SilentlyContinue|\bIgnore\b|2>/i.test(command)) || /[a-z]:[\\/]/i.test(command.replaceAll(folder, ''))) return ''
   return touched(folder, since - 50) === false
     ? '\nThis command printed nothing and no file in the project was created or changed by it. So it had no effect. Do not report it as done. Do this step in another way.' : ''
 }

@@ -209,6 +209,12 @@ async function askMode({ world, call }) {
   wish.save(process.env.DSH_HOME, 'access-checks', 'Update home2.xlsx: one more row in Rent')
   const anew = await call('doc_analytics', book('home2.xlsx', ['Notes', 'Rent'])), sure = await call('doc_analytics', book('home2.xlsx', ['Notes', 'Rent']))
   check(!anew.asked && !anew.ran && /writes it anew: its look, its notes.*load_workbook/s.test(JSON.stringify(anew.result)) && sure.asked === 1, 'A workbook of the person is changed and not made anew: ' + JSON.stringify(anew.result).slice(0, 400))
+  // "Copy home2.xlsx to home3.xlsx": built anew from its text, the copy had lost its total and its colors.
+  wish.save(process.env.DSH_HOME, 'access-checks', 'Set the rent in home2.xlsx to 2 first, then copy home2.xlsx to home3.xlsx')
+  const built = await call('doc_analytics', book('home3.xlsx', ['Notes', 'Rent'])), still = await call('doc_analytics', book('home3.xlsx', ['Notes', 'Rent']))
+  check(!built.asked && !built.ran && /Copy-Item -LiteralPath 'home2\.xlsx' 'home3\.xlsx'/.test(JSON.stringify(built.result)) && still.asked === 1, 'A copy is copied and not built: ' + JSON.stringify(built.result).slice(0, 400))
+  const early = await call('edit', { file_path: 'home3.xlsx', old_string: '', new_string: '' })
+  check(!early.ran && /home3\.xlsx is not there yet\. Copy the file itself with pwsh: Copy-Item -LiteralPath 'home2\.xlsx' 'home3\.xlsx'/.test(JSON.stringify(early.result)), 'The copy cannot be edited before it is there: ' + JSON.stringify(early.result).slice(0, 400))
   // Asked for a new copy a second time, Copy-Item wrote it over the first one without a word.
   for (const f of ['offer.docx', 'offer_copy.docx']) fs.writeFileSync(path.join(temp, f), f)
   await new Promise((r) => setTimeout(r, 30)); wish.save(process.env.DSH_HOME, 'access-checks', 'Edit offer.docx in a new copy: other price')

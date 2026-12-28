@@ -56,6 +56,15 @@ function book(file) {
   for (const n of z.names) if (/^xl\/worksheets\/[^/]+\.xml$/.test(n)) { const x = z.read(n); formulas += (x.match(/<f[\s>/]/g) || []).length; rows += (x.match(/<row\b/g) || []).length }
   return { sheets, formulas, rows, charts }
 }
+// Only a file that was made from the other one as it stands now is measured by it. A backup from before a change lacks what is new there, and an original is no copy of its backup.
+// An editor puts a new file in the place of the old one, so its birth is the one that was noted before the change.
+const madeFrom = (src, file) => { try { const s = fs.statSync(src); return Math.max(s.mtimeMs, s.birthtimeMs) <= Math.min(fs.statSync(file).birthtimeMs, require('./local-tools.cjs').firstKept(file, s.mtimeMs)?.born ?? Infinity) } catch { return false } }
+const TAKES = /\b(?:delet|remov|drop|without|get rid|cut|omit|except|strip|empt|clear|hid|short|summar|condens|merg|combin|anonym|blank|template|black and white)\w*|\bvalues\b|\b(?:only|just) (?:the )?(?:[\w-]+ )?(?:sheets?|tabs?|rows?|columns?|totals?|numbers?|tables?|first|last)\b|\b(?:tak|leav)\w*\b[^.\n]{0,40}\bout\b/i
+// Notes and colored cells. A copy that was put together from the cells has neither.
+function notesAndColors(file) {
+  const z = unzip(file)
+  return { notes: z.names.some((n) => /^xl\/(?:comments\/)?comments?\d*\.xml$/.test(n)), colors: /fillId="(?:[2-9]|\d\d)/.test(z.read('xl/styles.xml').match(/<cellXfs[\s\S]*?<\/cellXfs>/)?.[0] || '') }
+}
 // A request that wants totals, and a workbook that adds up nothing.
 const TOTALS = /\b(?:(?:sub|grand )?totals?|sums?|add(?:s|ed)? (?:it|them|everything|all)?\s*up)\b/i, ADDED = /\b(?:(?:sub)?totals?|sums?|overall|altogether|combined|all together|balance)\b/i
 const FORMULAS = /\b(?:live|real|working|with|using)\b[^.;\n]{0,40}\bformulas\b/i
@@ -567,6 +576,7 @@ function plainLines(file, asked) {
 // openpyxl begins with an empty sheet called "Sheet", and a small model leaves it there.
 const surplus = (all) => (all.some((s) => s.bare && s.name === 'Sheet') && all.some((s) => s.rows.size) ? 'has an empty sheet "Sheet" that nobody asked for. Remove it with del wb["Sheet"] and save' : '')
 function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '', sources = [] } = {}) {
+  if (twin && !/\.bak$/i.test(twin) && !madeFrom(twin, file)) twin = ''
   let out = []
   try {
     const info = fs.statSync(file)
@@ -661,17 +671,24 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     }
     if (ext === 'docx' && twin && !/\b(?:delet|remov|drop|without|get rid of|tak\w* out|cut|replac|shorten|only)\w*\b[^.\n]{0,80}\b(?:tables?|pictures?|images?|photos?|logos?|charts?|graphics?|pages?|sections?|chapters?|parts?)\b/i.test(asked)) {
       const [was, now] = [twin, file].map((f) => (unzip(f)?.read('word/document.xml')?.toString().match(/<w:tbl>|<w:drawing\b/g) || []).length)
-      if (now < was) out.unshift(`has ${now || 'none'} of the ${was} tables and pictures of ${path.basename(twin)}. A copy is made with pwsh: Copy-Item, which keeps everything, and is then changed with edit`)
+      if (now < was) out.unshift(`has ${now || 'none'} of the ${was} tables and pictures of ${path.basename(twin)}. A copy is made with pwsh: Copy-Item, which keeps everything. Change it with edit after that`)
     }
     if (/^xls[xm]$/.test(ext) && twin) {
       const was = book(twin), now = book(file)
-      if (was && now) {
+      // In a copy nobody can tell what the request wanted gone.
+      if (was && now && (/\.bak$/i.test(twin) || !TAKES.test(asked.replace(/\S+\.\w{2,5}\b/g, ' ')))) {
         const other = was.sheets.some((s) => !now.sheets.includes(s)) && info.size < 3e6 ? renamed(twin, file) : [], gone = was.sheets.filter((s) => !now.sheets.includes(s) && !other.includes(plain(s))), kept = /\.bak$/i.test(twin), less = []
         // What the person wants to have taken out is no loss.
         const wanted = (what) => new RegExp(`\\b(?:delete|remove|drop|without|get rid of|take out|clear|merge|combine|rename|replace)\\b[^.\\n]{0,80}\\b(?:${what})`, 'i').test(asked)
         if (gone.length && !(kept && wanted('sheets?|tabs?'))) less.push(`lost the sheet ${few(gone, 4)}`)
         if (now.formulas < was.formulas && !(kept && (wanted('formulas?|sheets?|tabs?') || (now.formulas && wanted('rows?|columns?|duplicates?|entr(?:y|ies)|lines?')) || /\b(?:values only|as (?:plain )?values|formulas? (?:to|into|with) (?:plain |fixed )?values)\b/i.test(asked)))) less.push(`has ${now.formulas || 'no'} formulas, the original has ${was.formulas}`)
         if (now.charts < was.charts && !(kept && wanted('charts?|graphs?|diagrams?|sheets?|tabs?'))) less.push(`has ${now.charts || 'no'} chart${now.charts === 1 ? '' : 's'}, the original has ${was.charts}`)
+        // twin() gives a file with another name only when the request calls this one its copy.
+        if (!kept && base(twin) !== base(file)) {
+          const [a, b] = [twin, file].map(notesAndColors), bare = [a.notes && !b.notes && 'notes', a.colors && !b.colors && 'colors'].filter(Boolean)
+          if (bare.length && !/colou?r|highlight|\bfill|format|styl|\blook|plain|design|\bnotes?\b|\bcomments?\b/i.test(asked.replace(/\S+\.\w{2,5}\b/g, ' '))) less.push(`has none of the ${bare.join(' and ')} of ${path.basename(twin)}`)
+          if (less.length) less[less.length - 1] += '. A copy is made with pwsh: Copy-Item, which keeps everything. Change it with edit after that'
+        }
         if (kept && info.size < 3e6 && !require('./local-tools.cjs').onlyChanged(file, twin) && another(twin, file)) {
           const { both, beside } = require('./office-edit.cjs'), named = asked.toLowerCase().includes(base(file)), next = beside(twin, file)
           less.splice(0, 9, ...(!named ? [`has taken the place of another workbook that had this name before the request. ${both(twin, file)}. Only if the request is to change that old workbook itself, put just it back`] : next ? [`has taken the place of another workbook that had this name before the request. ${next}. Only if the request is to change that old workbook itself, put it back and change it with edit`] : []))
