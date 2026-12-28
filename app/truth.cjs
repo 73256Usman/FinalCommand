@@ -370,8 +370,10 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     const before = body.messages.slice(0, start)
     const clock = !total && require('./clock.cjs').answer(ask)
     const lists = !total && !clock && mode === 'work' && ask.length < 2000 && folder && tools.has('run_python') ? require('./payment-list.cjs') : null, paid = lists?.first(ask, lists.named(ask, folder).map((file) => ({ file, as: path.relative(folder, file) })))
+    const exact = !total && !clock && !paid ? await require('./quantitative.cjs').settled(ask, signal) : ''
     if (paid) turn.truth = paid
     else if (clock) turn.truth = { note: clock }
+    else if (exact) turn.truth = { note: `The app calculated this exactly: ${exact}. Give this result, rounded as usual. Do not calculate it yourself.` }
     else if (total) turn.truth = { note: `The app calculated this ${total.exact ? 'exactly' : 'to 10 decimals'}: ${total.source} = ${total.value}. Use this number. Do not calculate it yourself.` }
     else if (mode === 'work' && ask.length < 2000) {
       const names = [...new Set([...ask.matchAll(FILE)].map((m) => m[1]))]

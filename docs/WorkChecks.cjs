@@ -75,6 +75,8 @@ async function run() {
       const r = offered(text)
       ok(r.names.includes('compose_email') && r.names.length === usual.names.length + 1 && !r.body.tool_choice, 'A draft can be made in every language · ' + text)
     }
+    ok(!offered('convert 25 kWh to BTU').names.includes('convert_units') && !offered('convert 25 kWh to BTU').body.messages.some((m) => /convert_units/.test(m.content)), '186: what the app converts by itself needs no tool')
+    ok(offered('convert 5 tons to kg').names.includes('convert_units'), '186: a unit with several sizes stays with the tool')
     ok(!offered('do not write to bob@example.com').names.includes('compose_email'), 'Not when the person says no')
     ok(!offered('how do i transcribe demo.wav').names.includes('transcribe_audio'), 'A question about a helper does not offer it')
     ok(offered('how do i sign in to github').names.includes('read'), 'Questions keep the usual tools')

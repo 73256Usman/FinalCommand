@@ -66,6 +66,14 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       assert.equal((await go('disk usage please', -0.1, { kind: 'L', before: seen })).body.tool_choice, 'auto')
       assert.equal((await go('disk usage please', -0.1, { kind: 'L', mode: 'chat', tools: [] })).body.tool_choice, 'auto')
     })
+    await check('186: a unit is converted by the app and not in the head of the model', async () => {
+      for (const mode of ['work', 'chat']) {
+        const r = await go('convert 25 kWh to BTU', -0.05, { mode, ...(mode === 'chat' && { tools: [] }) })
+        assert.match(r.said, /The app calculated this exactly: 25 kWh = 85303\.52\d* BTU\. Give this result, rounded as usual/)
+        assert.equal(r.body.tool_choice, 'auto')
+      }
+      assert.doesNotMatch((await go('10 ways to relax', -0.05)).said, /calculated/)
+    })
     await check('a guess has to be looked up, a known fact is answered at once', async () => {
       const guess = await go('who was elmar vostrikov-hale', -0.6)
       assert.equal(guess.body.tool_choice, 'required')

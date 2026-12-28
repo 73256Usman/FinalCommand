@@ -739,7 +739,8 @@ const named = [
   ...Object.keys(require('./web-archive.cjs').desc),
 ]
 function onDemand(i) {
-  if (!i.explicit || require('./request.cjs').advice(i.text)) return ''
+  // What the app works out by itself needs no tool any more.
+  if (!i.explicit || require('./request.cjs').advice(i.text) || require('./quantitative.cjs').settles(i.extension, i.text)) return ''
   if (i.extension) return i.extension.name === 'ocr_page' || named.includes(i.extension.name) ? i.extension.name : ''
   if (i.fileTool === 'transcribe_audio') return i.fileTool
   return i.browser ? 'open_browser' : ''

@@ -34,6 +34,31 @@ const labels = {
   check_workbook: 'Workbook checks',
   analyze_model: 'Scenario result',
 }
+// How people write units, behind the name that the library knows. Only what means one thing to everybody: a ton, a calorie, a barrel, a month and a year
+// have several sizes, and "nm" may be a nautical mile. The library alone reads "mb" as millibarn, "mbps" as millibit and "kmph" as 1000 miles per hour.
+const UNITS = new Map(
+  `millimeter mm,centimeter cm,meter m,kilometer km,micrometer um µm micron,inch in inches,foot ft feet,yard yd,mile mi,nmi nautical_mile,ly light_year lightyear,milligram mg,gram g gm,kilogram kg kilo,microgram mcg ug µg,ounce oz,pound lb,stone st,tonne t metric_ton,carat,grain
+milliliter ml cc,centiliter cl,deciliter dl,liter l ltr,gallon gal,quart qt,pint pt,cup,floz fl_oz fluid_ounce,tablespoon tbsp,teaspoon tsp,acre,hectare ha,nanosecond ns,microsecond us µs,millisecond ms,second s sec,minute min,hour h hr,day d,week wk,fortnight,degree deg,radian rad
+joule j,kilojoule kj,megajoule,Wh watt_hour,kWh kilowatt_hour,MWh megawatt_hour,BTU british_thermal_unit,kcal kilocalorie,watt w,milliwatt,kilowatt kw,megawatt,gigawatt gw,horsepower hp,pascal pa,hectopascal hpa,kilopascal kpa,megapascal mpa,bar,millibar mbar,psi pounds_per_square_inch,atmosphere atm,torr,mmHg,inHg
+mile/hour mph,kilometer/hour kph kmh kmph km/hr,knot kt,bit,kilobit kbit,megabit mbit,gigabit gbit,terabit tbit,byte,kilobyte kb,megabyte mb meg,gigabyte gb gig,terabyte tb,petabyte pb,kilobit/second kbps,megabit/second mbps,gigabit/second gbps
+hertz hz,kilohertz khz,megahertz mhz,gigahertz ghz,newton n,kilonewton,volt v,millivolt mv,kilovolt kv,ampere amp,milliampere ma milliamp`
+    .split(/[,\n]/)
+    .flatMap((row) => row.split(' ').map((word, _, [name]) => [word.toLowerCase().replaceAll('_', ' '), name])),
+)
+// Here the size of a letter decides, and some are not certain even then.
+const CASED = new Map(Object.entries({ Kb: 'kilobit', Mb: 'megabit', Gb: 'gigabit', Tb: 'terabit', kBps: 'kilobyte/second', KBps: 'kilobyte/second', MBps: 'megabyte/second', GBps: 'gigabyte/second', mW: 'milliwatt', MW: 'megawatt', mJ: 'millijoule', MJ: 'megajoule', mPa: '', mHz: '', MV: '', MA: '' }))
+function unit(text) {
+  const s = text.trim().replaceAll('-', ' '), low = s.toLowerCase().replaceAll('metre', 'meter').replaceAll('litre', 'liter')
+  const known = CASED.get(s) ?? UNITS.get(low) ?? UNITS.get(low.replace(/s$/, ''))
+  if (known !== undefined) return known
+  const per = s.split(/ ?\/ ?| per /i), power = /^(?:(sq|cu)(?:uare|bic)? ?(.+)|(.+?)\^?([23]))$/.exec(low), of = per.length === 2 ? /^[kmgt]b$/.test(per[0]) ? [] : per.map(unit) : power ? [unit(power[2] || power[3])] : []
+  if (!of.length || !of.every((x) => /^\w+$/.test(x))) return ''
+  return of[1] ? of.join('/') : `${of[0]}^${power[4] || (power[1] === 'sq' ? 2 : 3)}`
+}
+// Alone F and C are farad and coulomb. Beside each other or K they are temperatures.
+const HEAT = new Map(Object.entries({ f: 'degF', fahrenheit: 'degF', c: 'degC', celsius: 'degC', centigrade: 'degC', k: 'kelvin', kelvin: 'kelvin' }))
+const heat = (text) => HEAT.get(text.trim().toLowerCase().replace(/^(?:deg(?:rees?)?\s*|°\s*)/, ''))
+const both = (x) => { const list = [x.src, x.target], warm = list.map(heat); return warm.every(Boolean) ? warm : list.map(unit) }
 function parse(text) {
   if (typeof text !== 'string' || text.length > 450 || /[\n\r\x00-\x1f]/.test(text)) return
   const s = text
@@ -56,10 +81,18 @@ function parse(text) {
     return request('solve_equation', { expr: m[1].toLowerCase() })
   if (
     (m = s.match(
-      /^(?:convert |how much is |what is |what['’]?s )?(-?\d{1,14}(?:\.\d{1,12})?)\s*([a-zA-Z°µ0-9/*^ -]{1,25}?) (?:to|in|into) ([a-zA-Z°µ0-9/*^ -]{1,25})$/i,
+      /^(?:convert |how much is |what is |what['’]?s )?(-?(?:[1-9]\d{0,2}(?:,\d{3})+|\d{1,14})(?:\.\d{1,12})?)\s*([a-zA-Z°µ0-9/*^ -]{1,25}?) (?:to|in|into) ([a-zA-Z°µ0-9/*^ -]{1,25})$/i,
     ))
   )
-    return request('convert_units', { value: m[1], src: m[2], target: m[3] })
+    return request('convert_units', { value: m[1].replaceAll(',', ''), src: m[2], target: m[3] })
+  // "How many BTU is 25 kWh" and "how many feet are in a mile". "How many files are in a folder" is something else.
+  if (
+    (m = s.match(
+      /^how many ([a-zA-Z°µ0-9/*^ -]{1,25}?) (?:is|are|are in|are there in|in|equals?|make) (?:an? |one |(-?(?:[1-9]\d{0,2}(?:,\d{3})+|\d{1,14})(?:\.\d{1,12})?)\s*)([a-zA-Z°µ0-9/*^ -]{1,25})$/i,
+    )) &&
+    both({ src: m[3], target: m[1] }).every(Boolean)
+  )
+    return request('convert_units', { value: (m[2] || '1').replaceAll(',', ''), src: m[3], target: m[1] })
   if (
     (m = s.match(
       /^(?:(?:calculate|compute|find|check) (?:the )?)?(npv|irr|stats|statistics)(?: (?:at )?(-?\d+(?:\.\d+)?)%)?(?: for| of)?[: ]+(-?[\d., \-]+)$/i,
@@ -113,6 +146,10 @@ function parse(text) {
 }
 async function evaluate(x, opts) {
   if (x.file) return require('./research.cjs').examine(x, opts.folder, opts)
+  if (x.name === 'convert_units') {
+    const [src, target] = both(x)
+    x = { ...x, src: src || x.src, target: target || x.target }
+  }
   const bridge = require('./pro-bridge.cjs')
   return bridge.scratch(async (dir) => {
     await opts.check()
@@ -128,4 +165,20 @@ async function evaluate(x, opts) {
     return { label: labels[x.name], evidence: out.lines.join('\n'), observed: new Date().toISOString() }
   })
 }
-module.exports = { parse, descriptions, extensions, limits, labels, evaluate }
+// What the app works out by itself before the model answers, see truth.cjs: beside forty other tools a small model leaves the exact one alone and
+// calculates in its head. Sums and equations have rules of their own there. "12.500 km", "1,000, 500", "1,5, 2,5" and "1 Tb" can be read in two ways.
+const settles = (x, text) => (x?.name === 'convert_units' ? both(x).every(Boolean) && !/\.\d{3}$/.test(x.value) && ![x.src, x.target].some((u) => /^\s*[KMGT]b\b/.test(u)) : /^(?:cashflows|sample_stats|check_balance)$/.test(x?.name) && x.values.length > 2 && !/\d[.,]\d{3}(?!\d)/.test(text) && !(/\d,\d/.test(text) && /,\s/.test(text)))
+async function settled(text, signal) {
+  const x = parse(text)
+  if (!settles(x, text)) return ''
+  try {
+    const { evidence } = await evaluate(x, { signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]), check: async () => signal.throwIfAborted() })
+    if (x.name !== 'convert_units') return evidence.trim().split('\n').join('; ')
+    const pair = both(x), size = /\b(?:gallon|quart|pint|cup|floz|tablespoon|teaspoon)\b/.test(pair.join(' ')) ? ' (US size)' : pair.every((u) => /byte$/.test(u)) && pair[0] !== pair[1] ? ' (1000 to each step, not 1024)' : ''
+    return `${x.value} ${x.src} = ${/ = (\S+)/.exec(evidence)[1]} ${x.target}${size}`
+  } catch {
+    signal.throwIfAborted()
+    return ''
+  }
+}
+module.exports = { parse, descriptions, extensions, limits, labels, evaluate, unit, settles, settled }

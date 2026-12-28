@@ -81,6 +81,70 @@ async function test(folder) {
   await good('convert 72 km/h to m/s', /= 20 /)
   await good('convert 32 degF to degC', /= (?:0|-?[0-9.]+e-1[23456]) /)
   await bad('convert 12 kg to m', /Incompatible/)
+  // "mb" is a size of a file and no unit of nuclear physics, and "degrees F" is a temperature and no angle.
+  await good('convert 5 mb to kb', /= 5000 /)
+  await good('2 GB in MB', /= 2000 /)
+  await good('convert 100 Mb to MB', /= 12\.5 /)
+  await good('what is 72 degrees fahrenheit in celsius', /= 22\.2222/)
+  await good('convert 90 degrees to radians', /= 1\.5707/)
+  // 186: what the app works out by itself before the model answers.
+  const signal = new AbortController().signal
+  for (const [text, want] of [
+    ['convert 25 kWh to BTU', /^25 kWh = 85303\.52\d* BTU$/],
+    ['how many BTU is 25 kWh?', /^25 kWh = 85303\.52\d* BTU$/],
+    ['how many feet are in a mile', /^1 mile = 5280 feet$/],
+    ['how many inches in one foot', /^1 foot = 12 inches$/],
+    ['convert 100 mbps to MB/s', /^100 mbps = 12\.5 MB\/s$/],
+    ['60 mph in kmph', /^60 mph = 96\.56\d* kmph$/],
+    ['1500 sqft to square meters', /^1500 sqft = 139\.35\d* square meters$/],
+    ['how many liters in a gallon', /^1 gallon = 3\.785\d* liters \(US size\)$/],
+    ['2 gb to mb', /^2 gb = 2000 mb \(1000 to each step, not 1024\)$/],
+    ['convert 1 gb to bytes', /^1 gb = 1000000000 bytes \(1000 to each step, not 1024\)$/],
+    ['0.25 l in ml', /^0\.25 l = 250 ml$/],
+    ['stats for 1000, 2000, 3000', /mean 2000/],
+    ['stats: 4,8,15,16', /mean 10\.75/],
+    ['convert 1,500 m to km please', /^1500 m = 1\.5 km$/],
+    ['npv at 10% for -100, 55, 60.5', /NPV · 0\.00/],
+    ['assets 100, liabilities 60, equity 40', /Balanced/],
+    // These have more than one size: a ton, a calorie, a month, a year, "gr", "nm" and "mb/s". The library knows one and says so as if it were the only one.
+    ['500 calories to kJ', /^$/],
+    ['how many kg in a ton', /^$/],
+    ['how many days in a month', /^$/],
+    ['how many days are in 2 years', /^$/],
+    ['100 gr to kg', /^$/],
+    ['convert 10 nm to km', /^$/],
+    ['convert 100 mb/s to gb/s', /^$/],
+    ['what is 5 pm in am', /^$/],
+    // Many write "Tb" and mean bytes. A comma or a point before three digits is a decimal one for half of the world.
+    ['1 Tb to GB', /^$/],
+    ['0,250 l in ml', /^$/],
+    ['convert 0,500 kg to g', /^$/],
+    ['how many ml is 0,330 l', /^$/],
+    ['10.000 km to miles', /^$/],
+    ['12.500 km in miles', /^$/],
+    ['stats 1,5, 2,5, 3,5', /^$/],
+    ['stats 1,5 , 2,5 , 3,5', /^$/],
+    ['npv at 10% for -100 , 60,5 , 60,5', /^$/],
+    ['stats for 1.000, 2.000, 3.000', /^$/],
+    ['npv at 10% for -1.000, 500, 600', /^$/],
+    ['assets 1.000, liabilities 600, equity 400', /^$/],
+    ['npv at 10% for -1,000, 500, 600', /^$/],
+    ['stats for 1,000, 2,000, 3,000', /^$/],
+    ['statistics for 2024, 2025', /^$/],
+    ['5 constructor to m', /^$/],
+    // Money has a price of the day, and the rest are no units. Sums have their own rules.
+    ['convert 100 usd to eur', /^$/],
+    ['10 ways to relax', /^$/],
+    ['how many people are in 5 cars', /^$/],
+    ['what is 9/11', /^$/],
+    ['check ledger.csv', /^$/],
+  ]) {
+    const got = await q.settled(text, signal)
+    ok(want.test(got), 'Settled before the answer: ' + text + ' ' + got)
+  }
+  const stop = new AbortController()
+  stop.abort()
+  await assert.rejects(() => q.settled('convert 25 kWh to BTU', stop.signal))
   await good('npv at 10% for -100, 55, 60.5', /NPV · 0\.00/)
   await good('irr for -100, 110', /IRR · 10%/)
   await bad('irr for -100, 220, -120', /sign change/)
@@ -192,6 +256,9 @@ async function test(folder) {
     'run scenario ../plan.json',
     'IRR for 3, xyz',
     'calc 6 and save a file',
+    'how many tools are available',
+    'how many files are in a folder',
+    'how many people are in 5 cars',
   ])
     ok(!q.parse(text), 'No automatic route for ' + text)
 }
