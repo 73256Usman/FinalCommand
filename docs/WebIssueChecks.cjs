@@ -1,7 +1,10 @@
 'use strict'
 // Issues 193 to 202: questions about the world that were taken for work on files, answers from memory where a look on the web was due, and steps that came
 // again although nothing changed. Each is checked with what its report shows and with ordinary work that must stay as it was. Without a model and without the web.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const app = (f) => require('../app/' + f)
+// An empty project. In this folder the search for the names of a question would find the question itself.
+const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'web-issue-'))
 const look = app('look-up.cjs'), truth = app('truth.cjs'), { live } = app('live-facts.cjs'), { wanted } = app('wanted-kind.cjs'), back = app('file-feedback.cjs')
 let count = 0, ids = 0
 const failed = [], check = (ok, what, got) => { count++; if (!ok) failed.push(what + (got === undefined ? '' : ': ' + JSON.stringify(got)?.slice(0, 300))) }
@@ -13,7 +16,7 @@ const list = (names) => names.map((name) => ({ type: 'function', function: { nam
 // 193: "records" and "reports" of the world are no files in the folder.
 function worldly() {
   const { steady } = app('task-guard.cjs')
-  const forced = (q) => { const body = { tools: list(['read', 'glob', 'grep', 'write', 'edit', 'research_web', 'run_python']), messages: [{ role: 'system', content: 's' }, user(q)] }; steady(body, { fileAccess: 'full', ids: new Set(), integrationIntent: { text: q } }, __dirname); return body.tools.length === 1 && body.tools[0].function.name === 'glob' }
+  const forced = (q) => { const body = { tools: list(['read', 'glob', 'grep', 'write', 'edit', 'research_web', 'run_python']), messages: [{ role: 'system', content: 's' }, user(q)] }; steady(body, { fileAccess: 'full', ids: new Set(), integrationIntent: { text: q } }, empty); return body.tools.length === 1 && body.tools[0].function.name === 'glob' }
   for (const q of ['Could you please tell me the current governor (as of April 2025) of the hometown of the female player who won the most racquetball world championships, according to the 2024 Guinness World Records?', 'Which player holds the most Olympic records?', 'Which singer signed with Atlantic Records in 1952?', 'Which element of the periodic table was found last?', 'What do the weather reports say about Oslo?', 'Which band signed with Harvest Records?']) check(!forced(q), '193: no search for files: ' + q)
   for (const q of ['Which reports mention Anna?', 'Which records mention the Guinness brewery?', 'Which of my weather reports mention hail?', 'Which Patient Records mention a fall?', 'Which Incident Records mention a fire?', 'Which weather reports mention hail?', 'Which Vaccination Records are out of date?', 'Which reports in this folder cite the Guinness World Records?']) check(forced(q), '193: still looked for in the folder: ' + q)
 }
@@ -87,11 +90,14 @@ function lookups() {
 
 // 202: such a question is really sent to the web, also in the past tense.
 async function sent() {
-  for (const ask of Object.values(CHAINS)) {
+  // How sure the model is that the person wants to stay offline. Without such a wish these questions scored up to 0.68 on a real PC, and a real wish 1.00.
+  const kept = (ask) => /offline|without|nobody/i.test(ask)
+  for (const [ask, wish] of [...Object.values(CHAINS).flatMap((q) => [[q, 0.01], [q, 0.68]]), [CHAINS.met, 1], [CHAINS.sqlite + ' Do it without the web.', 0.68], [CHAINS.novel + ' Stay offline please.', 1], [CHAINS.museum + ' Nobody outside may learn that I ask this.', 0.7]]) {
   const body = { tool_choice: 'auto', tools: list(['read', 'research_web', 'web_fetch']), messages: [{ role: 'system', content: 's' }, user(ask)] }, turn = {}
-  const engine = { state: {}, json: async (at, b) => at === '/tokenize' ? { tokens: [1] } : b.max_tokens === 1 ? { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'K', logprob: -0.05 }] }] } }] } : { choices: [{ finish_reason: 'stop', message: { content: 'none' }, logprobs: { content: Array(5).fill({ logprob: -0.05 }) } }] } }
-  await truth.prepare({ engine, body, turn, ask, folder: __dirname, mode: 'work', signal: new AbortController().signal, used: 100, level: 2 })
-  check(body.tool_choice === 'required' && turn.truth?.tool === 'research_web', '202: the first step is a search: ' + ask.slice(0, 40), [body.tool_choice, turn.truth])
+  const engine = { state: {}, json: async (at, b) => at === '/tokenize' ? { tokens: [1] } : b.max_tokens === 1 ? { choices: [{ logprobs: { content: [{ top_logprobs: /keep off the internet/.test(b.messages[0].content) ? [{ token: 'Y', logprob: Math.log(wish) }, { token: 'N', logprob: Math.log(1.001 - wish) }] : [{ token: 'K', logprob: -0.05 }] }] } }] } : { choices: [{ finish_reason: 'stop', message: { content: 'none' }, logprobs: { content: Array(5).fill({ logprob: -0.05 }) } }] } }
+  await truth.prepare({ engine, body, turn, ask, folder: empty, mode: 'work', signal: new AbortController().signal, used: 100, level: 2 })
+  const web = body.tool_choice === 'required' && turn.truth?.tool === 'research_web', stay = kept(ask) || wish > 0.9
+  check(web === !stay, `202: ${stay ? 'no search against the wish' : 'the first step is a search'} (${wish}): ` + ask.slice(0, 40) + ' ... ' + ask.slice(-40), [body.tool_choice, turn.truth])
   }
 }
 
@@ -178,6 +184,7 @@ async function scripts() {
 
 async function main() {
   for (const part of [worldly, reading, kinds, described, lookups, sent, stubs, leaked, circles, scripts]) try { await part() } catch (e) { failed.push(part.name + ' crashed: ' + e.stack) }
+  fs.rmSync(empty, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); console.error(`${failed.length} of ${count} failed`); process.exitCode = 1 } else console.log(`WebIssueChecks: ${count} checks passed`)
 }
 main()
