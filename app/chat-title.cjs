@@ -16,6 +16,9 @@ function nameOf(text, most = 44) {
   let t = String(text || '')
     .replace(/```[\s\S]*?(?:```|$)/g, ' ')
     .replace(/^\s*(?:#+|[-*>]|\d+[.)])\s+/gm, '')
+    .replace(/(^|[\s(-])(\*\*?)(?=[^\s*])([^*\n]*[^\s*])\2(?!\*)/g, '$1$3')
+    // "12 * 12" is a sum and no Markdown.
+    .replace(/(?<=[\d)%])(\s?)(\*\*?)(?=\1[\d(])/g, (_, gap, star) => gap + (star[1] ? '^' : '×'))
     .replace(/[*_`"“”]+/g, '')
     // A model page is named by the model, any other link by its site.
     .replace(/https?:\/\/(?:www\.)?(?:huggingface\.co|hf\.co|modelscope\.cn\/models|ollama\.com\/library)\/(?:[^\s/?#]+\/)?([^\s/?#:]+)\S*/g, (_, m) => m.replace(/[-_.]?gguf$/i, '').replace(/[-_]+/g, ' '))

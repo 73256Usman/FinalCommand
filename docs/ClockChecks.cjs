@@ -27,6 +27,11 @@ test('A town with its country or state', () => {
   for (const [s, want] of [['what time is it in Sydney, Australia', /In Sydney, Australia it is 0?6:59 .*UTC\+11:00/], ['what time is it in Paris, France', /UTC\+01:00\)\. Say/], ['what time is it in Georgia, USA', /UTC-05:00\)\. Say/], ['what time is it in Springfield, Illinois', /UTC-06:00\)\. Say/],
     // Not the Paris that has a zone, and a London that the app cannot place.
     ['what time is it in Paris, Texas', /no time zone stored under the name Paris, Texas/], ['what time is it in Sochi, Russia', /no time zone stored under the name Sochi, Russia/], ['what time is it in Russia', /has several time zones/], ['what time is it in Kingston, Jamaica', /In Kingston, Jamaica it is/], ['what time is it in London, Ontario', /no time zone stored under the name London, Ontario/]]) assert.match(ny(s), want, s)
+  // The model knows how far such a town is from UTC. The time stands beside each difference, because it takes seven hours away where five are right.
+  assert.match(ny('what time is it in London, Ontario'), /do not calculate: UTC-11:00 .*UTC-05:00 0?2:59 .*UTC\+00:00 0?7:59 .*UTC\+05:45 (?:13:44|1:44 PM)/)
+  for (const s of ["what's the time in London, Ontario", 'current time in London, Ontario', 'What is the current time in the Bay Area?']) assert.match(ny(s), /do not calculate: UTC-11:00/)
+  for (const s of ['What is the time in the last log entry?', 'what is the time in my calendar for the dentist', 'What is the time in minutes for a soft boiled egg?', 'what is the time in 24 hour format']) assert.doesNotMatch(ny(s), /no time zone/, s)
+  assert.equal(ny('what is the time in report.txt'), '')
   assert.equal(ny('what is the date in the report, and who wrote it'), '')
 })
 test('Several places in one question', () => {

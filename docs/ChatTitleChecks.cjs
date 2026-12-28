@@ -20,6 +20,7 @@ for (const s of ['hi', 'Hello there', 'fix', 'ok', '1. Read a.md\n2. Write b', '
   assert.ok(!/\s$|[,;:]$|^\s/.test(n), 'clean ends: ' + n)
   if (/[\p{L}]{2}/u.test(s) && !s.startsWith('`')) assert.ok(n.length > 1, 'never empty for real words: ' + s.slice(0, 20))
 }
+for (const [s, n] of [['12 * 12 to 2 decimals', '12 × 12 to 2 decimals'], ['what is 2**10', 'What is 2^10'], ['15% * 240', '15% × 240'], ['Compare **2024**-**2025** revenue', 'Compare 2024-2025 revenue'], ['Find 4*-5* hotels in Rome', 'Find 4-5 hotels in Rome'], ['Summarize **Chapter 3**(pages 40-60)', 'Summarize Chapter 3(pages 40-60)'], ['what is 2 * (3 + 4)', 'What is 2 × (3 + 4)'], ['explain chapter 3 **4 rules** of chess', 'Explain chapter 3 4 rules of chess']]) assert.equal(nameOf(s), n, 'a sum keeps its sign, Markdown goes')
 assert.ok(!/[\\:]/.test(nameOf('look at C:\\a b\\c d\\budget.xlsx and tell me the highest month')), 'no long path in a name')
 assert.ok(!/\b(?:the|of|to|and|with)$/i.test(nameOf('write a very detailed report about the history and the future of trains')), 'no hanging small word')
 assert.equal(nameOf(''), '')

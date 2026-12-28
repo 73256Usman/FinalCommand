@@ -118,6 +118,8 @@ function each(place, at) {
   const all = list.map((p) => [p, zones(p)])
   return all.every(([, z]) => new Set(z.map((x) => offset(at, x))).size === 1) ? all.map(([p, z]) => [p, z[0]]) : []
 }
+// The time for every difference to UTC that is in use. A small model knows that Ontario is five hours behind, and then takes seven away.
+const ready = (at) => [...new Map(Intl.supportedValuesOf('timeZone').map((z) => [offset(at, z), z]))].map(([o, z]) => [/[+-]/.test(o) ? parseInt(o.slice(3).replace(':', ''), 10) : 0, `${o} ${say(at, z).replace(/,.*/, '')}`]).sort(([a], [b]) => a - b).map(([, t]) => t).join('; ')
 // The note for such a question, or '' for every other request.
 function answer(ask, at = new Date(), here = HERE()) {
   const s = String(ask || '').trim().replace(/[’‘]/g, "'")
@@ -133,7 +135,7 @@ function answer(ask, at = new Date(), here = HERE()) {
   const seen = new Map()
   for (const z of where(place, at)) { const o = offset(at, z); if (!seen.has(o)) seen.set(o, z) }
   // "The date in the report" is no place. "What time is it in Islamabad" is one, also when no zone has its name.
-  if (!seen.size) return /\btime\b.*\b(?:is it|now)\b/i.test(s) && !/\.\w{1,5}\b/.test(place) ? `${own} In UTC it is ${say(at, 'UTC')}. The app has no time zone stored under the name ${place}. If you know its difference to UTC, add it to the UTC time and say which difference you used. No tool is needed.` : ''
+  if (!seen.size) return /\btime\b.*\b(?:is it|now)\b|\b(?:what(?:'s| is)|current|local) (?:the )?(?:current |local )?time in\b/i.test(s) && !/\bin (?:the|my|our|your|an?|this|that) \p{Ll}/u.test(s) && !/\.\w{1,5}\b|\d|\b(?:minutes|seconds|hours|format|when)\b/i.test(place) ? `${own} The app has no time zone stored under the name ${place}. If you know its difference to UTC on this day, read its time off this list and do not calculate: ${ready(at)}. Say which difference you used. No tool is needed.` : ''
   if (seen.size === 1) { const z = [...seen.values()][0]; return `${own} In ${place} it is ${say(at, z)} (${offset(at, z)}). Say the time in ${place}.` + end }
   return `${own} ${place} has several time zones: ${[...seen.values()].slice(0, 8).map((z) => `${z.split('/').at(-1).replaceAll('_', ' ')} ${say(at, z)}`).join('; ')}. Name the main ones briefly. No tool is needed.`
 }
