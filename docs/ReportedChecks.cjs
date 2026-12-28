@@ -105,6 +105,8 @@ print(json.dumps(fc_pro.action_fetch_url({"url": "https://example.com"})))`)
 async function publicWeb() {
   // As the app calls it. The listener is a page of this PC, and it must never be asked.
   const { researchWeb, docAnalytics } = app('pro-workbench.cjs'), came = [], mine = require('node:http').createServer((q, r) => { came.push(q.url); r.end('<p>A page of this PC.</p>') }), port = await app('ports.cjs').listen(mine)
+  // The name of a patient stays out of a search, and one that holds nothing else is not sent at all. Stopped at once, so nothing is sent.
+  for (const [query, ask, want] of [['metformin dose Anna Schulz', 'the metformin dose for my patient Anna Schulz', /^{"error":"[^"]*abort/i], ['Anna Schulz', 'the dose for my patient Anna Schulz', /only the name of a private person/], ['metformin dose', 'metformin?', /^{"error":"[^"]*abort/i]]) { const r = JSON.stringify(await researchWeb({ action: 'web_search', query }, dir, AbortSignal.abort(), ask)); ok(want.test(r), query + ' ' + r) }
   for (const host of ['127.0.0.1', 'localhost']) { const r = await researchWeb({ action: 'fetch_url', url: `http://${host}:${port}/` }, dir); ok(/^research_web reads the public web only/.test(r.error) && /web_browser/.test(r.error), host + ' ' + JSON.stringify(r)) }
   // A query of doc_analytics works on files. It fetches no address and takes nothing from one, and it changes no setting, since one of them says
   // through which address DuckDB fetches for itself. HTTP_PROXY leads such a fetch to the listener, so these rows ask nobody else whatever the code under test does.

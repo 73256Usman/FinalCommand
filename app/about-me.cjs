@@ -219,14 +219,59 @@ function undo(items, file) {
     else db.restore(x.id, x.before, file)
   }
 }
+const kindOf = (m) => m.key.slice(KEY.length).split(':')[0]
+// Earlier versions also kept an order for one fixed answer or one fixed ending, which spoiled every chat after it.
+const kept = (file) => list(file).filter((m) => !fixed(m.content) && !(EDGE.test(m.content) && QUOTED.test(m.content) && !/every chat/.test(m.tags) && !EVERYWHERE.test(m.content)))
+// All that is known, for a question about the person, who they are first. The profile leaves the town out unless the question names it.
+const facts = (file) => kept(file).filter((m) => kindOf(m) !== 'style').sort((a, b) => SINGLE.has(kindOf(b)) - SINGLE.has(kindOf(a))).map((m) => kindOf(m) + ': ' + m.content).join('; ').slice(0, 1500)
+// A search with the name of the person who asks tells the web who that is, and the web knows nothing about them. A small model takes the name from the
+// profile or from the folder of the Windows account. It stays where the person wants it searched, where the request itself holds it, and where a word
+// follows that is not theirs: "Tim Cook" is somebody else, "Tim Leeds" is Tim, who lives there. "Admin" is nobody, and "mark scheme" is no Mark.
+const NOBODY = /^(?:\d+|van|von|der|den|del|dos|bin|admin\w*|users?|owner|home|office|guest|tests?|default|public|windows|laptop|work|name|the|family|students?|gam(?:er|ing)|dell|lenovo|asus|acer)$/i
+const WORDY = /^(?:mark|will|may|art|grace|rose|bill|jack|rob|pat|sue|frank|gene|drew|chase|hunter|mason|baker|cook|young|king|long|brown|green|white|black)$/
+const WANTED = /\bmy (?:\w+ )?name\b|\b(?:google|look up|search for|find) me\b(?! (?:an?|the|some)\b)|\bknows? about me\b/i
+// The web does not know the patient, the colleague or the friend either, and a full name tells it whose trouble this is. Such a name is written with
+// capitals, behind such a word in small letters: "my student loan forgiveness" and "National Patient Safety Goals" hold none.
+// shortcut: "for Anna Schulz" alone and "my patient anna schulz" are not seen, only the model could tell that this is nobody famous.
+const KIN = /(?<!\p{L})(?:(?:[Mm]y|[Oo]ur)\s+(?:[\w-]+\s+){0,2}?(?:step|ex-)?(?:colleague|co-?worker|employee|boss|manager|student|pupil|tenant|roommate|wife|husband|fianc[ée]e?|girlfriend|boyfriend|son|daughter|child|mother|father|mom|mum|dad|brother|sister|uncle|aunt|cousin|nephew|niece|grand\p{Ll}+|friend|neighbou?r)(?:-in-law)?,?|((?:(?:[Mm]y|[Oo]ur|[Tt]he|an?|this)\s+(?:[\w-]+\s+){0,2}?)?patients?(?:['’]s)?(?:\s+name)?(?:\s+is)?[:,]?|Patient(?:\s+name)?:))\s+\(?(?:(?:named|called)\s+)?(?:(?:Mrs?|Ms|Miss|Dr|Prof)\.?\s+)*(\p{Lu}[\p{L}'’-]+)\s+((?:(?:\p{Lu}\.|van|von|der|den|de|del|della|di|da|dos|du|la|le|el|al|bin|ben|ter|ten|zu)\s+)*)(?!(?:Disease|Syndrome|Disorder|Infection|Failure|Cancer)\b)(\p{Lu}[\p{L}'’-]+(?:\s+\p{Lu}[\p{L}'’-]+)?)(?![\p{L}\d])/gu
+// "My daughter Harry Potter party ideas" and "my mom, Apple Watch or Garmin" name nobody of theirs. Behind a name the sentence goes on.
+const GOES = /^(?:['’]s?)?(?:\s*(?:[,.;:?!)]|$)|\s+(?:and|who|in|at|from|on|with|without|for|to|about|as|if|when|because|after|before|an?|is|was|has|had|have|does|did|can|could|should|will|would|may|might|must|needs?|wants?|likes?|loves?|hates?|takes?|got|gets?|lives?|works?|says?|said|asks?|asked|moved?|moves|turns?|turned|suffers?|seems?|feels?|plays?|just|still|also|now|today|hardly|never|always|often|\p{L}+(?:s|ed)\s+(?:an?|the|my|our|his|her|me|us|very|too|so|not|no))(?!\p{L}))/iu
+// "Look up my new boss Karl Meier" wants it searched. Of "give my patient Tylenol Extra" and "get my friend Taylor Swift tickets" the name is the thing.
+const SEEK = /\b(?:google|look up|find|locate|who (?:is|was)|search(?: the (?:web|internet))?(?: for)?|(?:information|info|news|anything|more|out) (?:about|on)|(?:number|address|profile|page|account|website|obituary) of)\s+$/i, HIM = /\b(?:google|look|search|find)\b[^.?!\n]{0,30}\b(?:him|her|them)\b(?!\s+(?:an?|some|the)\b)/i
+const GIVES = /\b(?:buy|get|give|teach|show|send|bring|make|cook|offer|tell|prescribe)\s+$/i, WHAT = /\b(?:what|which|how (?:much|many))\b[^.?!\n]{0,40}\b(?:can|could|should|shall|do|would|may|might|must) (?:i|we) \w+\s+$/i
+function strangers(query, before, ask) {
+  const said = before + '\n' + ask
+  for (const m of said.matchAll(KIN)) {
+    const [all, sick, a, mid, b] = m, head = said.slice(0, m.index), after = said.slice(m.index + all.length), one = /^\s+an?\s/i.test(after)
+    if (!one && GIVES.test(head) && !WHAT.test(head)) continue
+    if (!sick && (!GOES.test(after) || (!one && SEEK.test(head)) || HIM.test(ask) || ask.split(`${a} ${mid}${b}`).slice(0, -1).some((s) => SEEK.test(s)))) continue
+    const last = [...new Set([mid + b, b, b.split(/\s+/).at(-1)])].map((w) => w.replaceAll('.', '\\.').replace(/\s+/g, '\\s+')).join('|')
+    query = query.replace(new RegExp(`["“]?(?<![\\p{L}\\d])(?:${a}[\\s._+-]*(?:${last})|(?:${last}),?\\s+${a})(?:['’]s)?(?![\\p{L}\\d])["”]?`, 'giu'), ' ')
+  }
+  return query.replace(/\s+/g, ' ').trim()
+}
+function nameless(query, ask = '', { file, account, before = '' } = {}) {
+  query = strangers(String(query), before, String(ask))
+  if (WANTED.test(ask) && !/\bwhat(?:['’]?s| is) my\b/i.test(ask)) return query
+  let names = [], known = ''
+  try { names.push(account ?? require('node:os').userInfo().username) } catch {}
+  try { names.push(...list(file).filter((m) => kindOf(m) === 'name').map((m) => m.content)); known = facts(file) } catch {}
+  const word = (n) => new RegExp(`(?<![\\p{L}\\d])${n}(?![\\p{L}\\d])`, 'iu')
+  // A surname stands behind the first name of somebody else, so only a first name can be theirs.
+  const first = new Set(names.map((n) => String(n).match(/[\p{L}\d]{3,}/u)?.[0].toLowerCase()))
+  names = [...new Set(names.flatMap((n) => String(n).match(/[\p{L}\d]{3,}/gu) || []))].filter((n) => !NOBODY.test(n) && !word(n).test(ask))
+  if (!names.length) return query
+  const one = `(?:${names.join('|')})(?:['’]s)?`, theirs = new Set((known + ' ' + names.join(' ')).toLowerCase().match(/[\p{L}\d]+/gu))
+  const other = (rest) => { const next = /^\s+(\p{Lu}[\p{L}\d]*)/u.exec(rest)?.[1]; return !!next && !theirs.has(next.toLowerCase()) }
+  return query.replace(new RegExp(`(?<![\\p{L}\\d])${one}(?:[\\s._-]*${one})*(?![\\p{L}\\d])`, 'giu'), (hit, at, all) => (WORDY.test(hit) || (first.has(hit.toLowerCase()) && other(all.slice(at + hit.length))) ? hit : ' ')).replace(/\s+/g, ' ').trim()
+}
 // The short profile for a new chat: who they are and how they like answers, then what fits the question.
 // Rules for answers are orders, so they stand apart from facts, which are only background.
 function profile(question = '', { file, room = 1100 } = {}) {
-  // Earlier versions also kept an order for one fixed answer or one fixed ending, which spoiled every chat after it.
-  const all = list(file).filter((m) => !fixed(m.content) && !(EDGE.test(m.content) && QUOTED.test(m.content) && !/every chat/.test(m.tags) && !EVERYWHERE.test(m.content)))
+  const all = kept(file)
   if (!all.length) return ''
   const asked = new Set(strip(question))
-  const kind = (m) => m.key.slice(KEY.length).split(':')[0]
+  const kind = kindOf
   const score = (m) => ({ name: 100, pronouns: 95, style: 97, preference: 90, job: 80, language: 75, field: 70, employer: 60, level: 55 })[kind(m)] || strip(m.content).filter((w) => asked.has(w)).length * 40
   const picked = all.map((m) => [score(m), m]).filter(([n]) => n > 0).sort((a, b) => b[0] - a[0])
   const lines = [], rules = []
@@ -245,4 +290,4 @@ function profile(question = '', { file, room = 1100 } = {}) {
 // How the note reads for the person: "The user works in Lyon" becomes "you work in Lyon".
 const IRREGULAR = { is: 'are', was: 'were', has: 'have', does: 'do', goes: 'go' }
 const toYou = (fact) => fact.replace(/^The user(?:'s|’s)\b/, 'your').replace(/^The user (\w+)/, (_, v) => 'you ' + (IRREGULAR[v] || v.replace(/([^aeiou])ies$/, '$1y').replace(/(ss|sh|ch|x|z)es$/, '$1').replace(/([^s])s$/, '$1'))).replace(/\btheir\b/g, 'your').replace(/\bthemselves\b/g, 'yourself')
-module.exports = { toYou, reach, learn, undo, profile, list, own, sentences, parse, NAMED, PART, PASSING }
+module.exports = { toYou, reach, learn, undo, profile, facts, nameless, list, own, sentences, parse, NAMED, PART, PASSING }

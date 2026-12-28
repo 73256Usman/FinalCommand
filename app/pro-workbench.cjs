@@ -162,7 +162,7 @@ function runProPython(payload, cwd, signal, timeoutMs = 45000) {
   })
 }
 
-async function researchWeb(args = {}, cwd, signal) {
+async function researchWeb(args = {}, cwd, signal, ask, before) {
   let action = String(args.action || '').trim().toLowerCase()
   if (['search', 'web', 'google', 'ddg', 'lookup', 'find'].includes(action)) action = 'web_search'
   else if (['arxiv', 'papers', 'paper_search', 'scholar'].includes(action)) action = 'arxiv_search'
@@ -174,9 +174,15 @@ async function researchWeb(args = {}, cwd, signal) {
   }
   const norm = { ...args, action }
   if (!norm.query && (args.q || args.topic || args.term)) norm.query = args.q || args.topic || args.term
+  const query = /_search$|^wiki/.test(action) && norm.query && require('./about-me.cjs').nameless(norm.query, ask, { before })
+  if (String(norm.query || '').trim() && query === '') return { error: 'This search holds only the name of a private person, and the web knows nothing about them. Nothing was sent. Ask the person who wrote the request instead.' }
+  const less = query && query !== String(norm.query).replace(/\s+/g, ' ').trim()
+  if (query) norm.query = query
   if (!norm.url && args.target && /^https?:\/\//i.test(String(args.target))) norm.url = args.target
   if (!norm.repo && (args.repository || args.username || args.user)) norm.repo = args.repository || args.username || args.user
-  return runProPython(norm, cwd, signal, args.timeoutMs || 30000)
+  const found = await runProPython(norm, cwd, signal, args.timeoutMs || 30000)
+  // Without this the model said "nothing found about Anna Schulz" and left the question about the dose open.
+  return less && !found?.error ? { left_out: 'The name of a private person was left out of this search, because the web knows nothing about them. Answer the question itself from these results, and do not say that nothing was found about the person.', ...found } : found
 }
 
 const KNOWN = new Set(['sql_query', 'extract_doc', 'convert_doc', 'build_spreadsheet', 'build_slides', 'plan_tracker'])

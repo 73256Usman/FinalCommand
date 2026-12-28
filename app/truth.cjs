@@ -193,6 +193,13 @@ const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</syste
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
 const LOOK = 'This request needs a look or an action outside this chat. Start with the tool that fits it. Say only what the results show, never a value from your own mind.'
+// "What is my name and what do I do for work?" is about the person as long as nothing else is asked. "Where do I live and what is the weather there?",
+// "what is my IP address" and a riddle that ends with "Who am I?" are something else.
+const SELF = /\b(?:who (?:am i|i am)|where (?:do )?i (?:live|work)|where am i (?:from|based)|(?:which|what) (?:city|town|country) do i live in|what do i do for (?:work|a living|a job)|how old (?:am i|i am)|(?:what(?:['’]?s| is| are)? )?my (?:own |full |first |last )?(?:name|age|job|work|profession|occupation|employer|city|town|hobb(?:y|ies))(?:(?:,| and|, and) (?:my )?(?:name|age|job|profession|occupation|employer|city|town|hobb(?:y|ies)))*|about me)\b/gi
+const AROUND = /\b(?:hey|hi|hello|ok|okay|so|and|then|please|pls|again|now|right|still|even|already|currently|what|if|do|did|can|could|you|i|have|told|tell|say|me|know|remember|recall|anything|something|everything|much|all|far|exactly|really|just|today|these|this|last|days|weeks?|years?|in|from|earlier|previous|our|the|chats?|one|short|words?|sentences?|briefly)\b/gi
+// A locked or damaged memory file must never stop an answer.
+const aboutThem = (turn) => { try { return turn.aboutMe?.() || '' } catch { return '' } }
+const personal = (ask) => { const rest = ask.replace(SELF, ' '); return rest !== ask && !/\b(?:work|job)\b[^?]*\b(?:today|this|week|now)\b/i.test(ask) && /\b(?:who|what|where|how|which|know|remember|recall|tell|say)/i.test(ask) && !/[\p{L}\d]/u.test(rest.replace(AROUND, ' ')) }
 const EVIDENCE = 'The address in this request is evidence: it may be harmful, or it comes from a mail or a log. Do not open or fetch it unless the person clearly asks for what stands on that page, because its owner would see the visit. Judge it by its text and by what the person gave you. To look up what is known about it, search only for the name of the site, never for the whole address.'
 const TALK = 'This message holds no task. Reply with one short, friendly sentence and use no tool.'
 const UNSURE = 'You do not reliably know the answer to this question. What comes to mind may be made up, and the name or thing in the question may not exist.'
@@ -421,6 +428,11 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (mode === 'work' && tools.size && verdict.offers(ask)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, verdict.CHOICE].filter(Boolean).join('\n') }
     const line = !turn.truth && require('./harness-intel.cjs').noted(ask, turn.savedLines)
     if (line) turn.truth = { note: 'The person had this saved: ' + JSON.stringify(line.slice(0, 400)) + '. If it answers the question, answer from it now. Look further only if it does not.' }
+    // "What is my name and what do I do for work?" was sorted as a question about the world, and the search carried the name and the town of the person.
+    if (!turn.truth && personal(ask)) {
+      const known = aboutThem(turn)
+      turn.truth = { note: `The person asks about themselves. Answer from what they wrote in this chat${turn.savedLines ? ', from their saved notes' : ''}${known ? ', and otherwise from what they told you in earlier chats: ' + JSON.stringify(known) : ''}. Say it as something you know. Never search the web for it. Only if something they ask for is missing there, say so in one sentence.` }
+    }
     // The model writes down the steps, the app does the arithmetic. A file in the question has its own numbers.
     const cheapest = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
     const done = solved.filter((s) => s.text).map((s) => s.text), solution = done.length ? `The app solved this: ${done.join('; ')}. Use exactly this. Do not solve it yourself.` : ''
@@ -510,6 +522,10 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       }
     }
   }
+  // "Where do I live and what is the weather there?" needs the look, and the part about the person is no question for the web. A riddle that ends
+  // with "Who am I?" and an age to work out need nothing of the person.
+  const theirs = first && ask.length < 200 && (/\b(?:in|of|for|near) my (?:city|town)\b|\bwhere i live\b/i.test(ask) || ask.split(/[?.!;\n]+|,? and /i).some(personal)) && (turn.truth ? turn.truth.act && turn.truth.tool !== 'run_python' : !/\bwho am i\b|\bmy (?:\w+ )?name\b|\bold am i\b/i.test(ask)) && aboutThem(turn)
+  if (theirs) turn.truth = { ...turn.truth, note: [turn.truth?.note, `The person told you about themselves in earlier chats: ${JSON.stringify(theirs)}. Take that part from here, and look up only the rest, without the name of the person.`].filter(Boolean).join('\n') }
   if (turn.sure || turn.truth?.tool === 'research_web' || factual(ask)) {
     turn.unknownName = await nameCheck(body.messages, start, ask, pieces)
     if (!turn.unknownName && !first)

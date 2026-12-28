@@ -20,7 +20,9 @@ async function stop(fn, re, label) {
 async function run() {
   const { defineTool } = await import('../runtime/harness/node_modules/@deepseek-ai/dsh-tools/lib/index.js')
   const list = []
-  tools.register({ tools: { register: (t) => list.push(t.name) } }, defineTool)
+  const said = new Map()
+  tools.register({ tools: { register: (t) => { list.push(t.name); said.set(t.name, JSON.stringify(t)) } } }, defineTool)
+  ok(['web_search', 'research_web'].every((n) => !said.has(n) || /Never include private information/.test(said.get(n))), 'Every web search says that nothing private belongs into it')
   ok(
     list.length === tools.names.length &&
       new Set(list).size === list.length &&

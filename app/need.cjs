@@ -2,7 +2,8 @@
 // Before the first step the model says in one word what kind of message this is. Whether something has to be
 // looked at is clear to it when it is asked just that, also in two words and in any language. Inside a long
 // job description with forty tools it sometimes forgets, and then it invents the state of the PC or answers
-// a request that nobody made.
+// a request that nobody made. Without the examples about the person, "where do I live?" was a question for the web in every language, and what
+// the app knows about them went into the search.
 const RULES = `Sort the last message to a computer assistant. Reply with one letter.
 L = something on this computer, in its files, programs, settings or hardware, in a repository, an account, a mailbox, a calendar or an open page has to be looked at, made or changed.
 W = a fact about the real world that changes over time or has to be exactly right: products and how they compare, prices, versions and news, rankings and records, who holds a post, laws, taxes, medicine, opening hours, travel, sport, games, films, places, weather.
@@ -23,6 +24,8 @@ which python do I have = L
 capital of Peru = K
 hmm ok = T
 yen in pounds now = W
+where do I live = K
+who is my dentist = K
 best support hero this patch = W
 make a table of my costs in Excel = L
 translate "good night" into Greek = K`

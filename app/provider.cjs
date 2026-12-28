@@ -632,7 +632,10 @@ class Bridge {
         }
         // What is saved stands in the prompt already. A question about it needs no look anywhere else.
         const asking = this.turns.get(session)
-        if (asking) asking.savedLines = [memory.shared, memory.pinned, project?.note, autoCtx].filter(Boolean).join('\n')
+        if (asking) {
+          asking.savedLines = [memory.shared, memory.pinned, project?.note, autoCtx].filter(Boolean).join('\n')
+          asking.aboutMe = () => (memory.enabled && !memory.private ? require('./about-me.cjs').facts() : '')
+        }
       }
       if (mode === 'work' && registered?.length) {
         this.registry = registered
