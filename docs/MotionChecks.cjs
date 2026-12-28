@@ -69,7 +69,7 @@ const bar = read('bar.js'), cut = (s, from, to) => s.slice(s.indexOf(from), s.in
 const own = [...cut(bar, 'const sections = {', '\n}').matchAll(/^  (?:'([^']+)'|(\w+)): \['M/gm)].map((m) => m[1] || m[2])
 const inChat = [...cut(read('workspace-preload.cjs'), "['look', 'Personalize'", '\n  ])').matchAll(/\['\w+', '([^']+)', '\w+'\]/g)].map((m) => m[1])
 assert.ok(inChat.length >= 8); assert.deepEqual(own, ['General', ...inChat], 'the two lists of the settings differ')
-for (const name of own.filter((x) => !['General', 'Plugins', 'Connectors'].includes(x))) assert.match(bar + read('stats.js'), new RegExp(`\\n\\s+'${name}',\\n\\s*\\)`), name + ' does not open inside the settings')
+for (const name of own.filter((x) => !['General', 'Plugins', 'Connectors'].includes(x))) assert.match(bar + read('stats.js') + read('voice.js'), new RegExp(`\\n\\s+'${name}',\\n\\s*\\)`), name + ' does not open inside the settings')
 const box = cut(bar, 'function toolbox()', '\n}\n'), groups = Object.values(Function('return ' + cut(box, '{\n    \'Read and find\'', '\n  }\n') + '}')()).flat()
 const tools = [...cut(box, 'for (const [title, subtitle', '\n  ])').matchAll(/\[\s*'([^']+)',\s*'[^']+',/g)].map((m) => m[1])
 assert.equal(tools.length, 16); assert.deepEqual([...tools].sort(), [...groups].sort(), 'a tool without a group, or a group with a tool that is gone')

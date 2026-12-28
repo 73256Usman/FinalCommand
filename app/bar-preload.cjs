@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 const api = { onStatus: (f) => ipcRenderer.on('status', (_, s) => f(s)), onAsk: (f) => ipcRenderer.on('fc-ask', (_, q) => f(q)), onInstall: (f) => ipcRenderer.on('fc-install', (_, s) => f(s)) }
 for (const n of [
   'browser',
+  'voice',
   'localFile',
   'localLab',
   'github',
@@ -68,6 +69,10 @@ api.onProject = (f) => ipcRenderer.on('project', (_, id) => f(id))
 api.onMore = (f) => ipcRenderer.on('fc-more', (_, id) => f(id))
 api.onBehind = (f) => ipcRenderer.on('fc-behind', (_, s) => f(s))
 api.onPanel = (f) => ipcRenderer.on('fc-panel', (_, which) => f(which))
+// The sound of the microphone goes out, the spoken answer comes in.
+api.voiceSound = (sound) => ipcRenderer.send('fc-voice-sound', new Uint8Array(sound))
+api.voicePlayed = (id) => ipcRenderer.send('fc-voice-played', id)
+api.onVoice = (f) => ipcRenderer.on('fc-voice', (_, v) => f(v))
 contextBridge.exposeInMainWorld('desk', api)
 
 ipcRenderer.on('fc-theme', (_, light) => document.documentElement.classList.toggle('light', light))

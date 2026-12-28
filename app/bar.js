@@ -635,7 +635,7 @@ $('moreBtn').onclick = () => {
     }),
   )
 }
-const direct = { project: () => showProjects(), unload: () => switchModel('unload'), load: () => switchModel('load'), projectOwn: () => projectPanel(), look: () => lookPanel(), device: () => panelPrefs(), memory: () => api.openMemory(), browser: () => $('browserBtn').click(), changes: () => $('changesBtn').click(), models: () => window.modelWindows?.manage(), research: () => webPanel(), library: () => showLibrary(), reports: () => exportPanel(), sources: () => sourcePanel(), github: () => githubPanel('home'), storage: () => storagePanel(), notifications: () => notificationPanel() }
+const direct = { project: () => showProjects(), unload: () => switchModel('unload'), load: () => switchModel('load'), projectOwn: () => projectPanel(), look: () => lookPanel(), device: () => panelPrefs(), memory: () => api.openMemory(), browser: () => $('browserBtn').click(), changes: () => $('changesBtn').click(), models: () => window.modelWindows?.manage(), research: () => webPanel(), library: () => showLibrary(), reports: () => exportPanel(), sources: () => sourcePanel(), github: () => githubPanel('home'), storage: () => storagePanel(), notifications: () => notificationPanel(), voice: () => window.showVoice() }
 api.onMore((id) => (more[id]?.[3] || direct[id])?.())
 // A picture of the chat stays behind a dialog, so the window never turns black.
 api.onBehind((s) => {
@@ -671,6 +671,8 @@ api.onPanel((which) =>
                         ? window.showStats()
                       : which === 'storage'
                         ? storagePanel()
+                        : which === 'voice'
+                          ? window.showVoice()
                         : which === 'notifications'
                           ? notificationPanel()
                           : which === 'look'
@@ -760,6 +762,7 @@ const sections = {
   Plugins: ['M7 8H17v5a5 5 0 0 1-10 0zM9 8V3m6 5V3m-3 15v4', () => (hide(), api.integrations('Installed'))],
   Connectors: ['M9 14l6-6m-4 0L7 12a4 4 0 0 0 6 6l3-3m-3 1 4-4a4 4 0 1 0-6-6l-3 3', () => (hide(), api.integrations('Connectors'))],
   Memory: ['M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 17h14M9 7h6M9 11h4', () => api.openMemory()],
+  Voice: ['M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V21M9 21h6', () => window.showVoice()],
   Notifications: ['M5 11V8a7 7 0 0 1 14 0v3l2 5H3zM9 20a3 3 0 0 0 6 0', () => notificationPanel()],
   Stats: ['M4 20h16M6 20v-6m4 6V8m4 12v-9m4 9V4', () => window.showStats()],
   'Storage and backup': ['M3 12l3-8h12l3 8v7H3zM3 12h18m-14 3.5h.3m3 0h.3', () => storagePanel()],

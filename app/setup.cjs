@@ -49,7 +49,8 @@ const SITES = {
 const PARTS = {
   project_search: { label: 'Project search by meaning', words: /\b(?:project (?:search|index)|index (?:this|my|the) (?:project|folder)|search by meaning)\b/i },
   pictures: { label: 'Reading pictures', words: /\b(?:vision|(?:read(?:ing)?|see(?:ing)?|look(?:ing)? at|understand(?:ing)?) (?:pictures?|images?|photos?|screenshots?)|(?:picture|image) (?:reading|support))\b/i },
-  recordings: { label: 'Writing down recordings', words: /\b(?:transcri\w+|speech (?:recognition|to text|input)|voice(?: recognition| input| control)?|recordings?|dictation)\b/i },
+  recordings: { label: 'Writing down recordings', words: /\b(?:transcri\w+|speech (?:recognition|to text)|voice (?:memos?|notes?|messages?|recordings?)|recordings?|dictation)\b/i },
+  voice: { label: 'Voice', words: /\b(?:(?:hey )?jarvis|speech input|voice(?: (?:recognition|input|output|control|assistant|mode))?|(?:your|the|my) microphone|read(?:ing)? (?:your |the |all )?answers aloud)\b/i },
   backup: { label: 'Backup of the chats', words: /\bback ?ups?\b/i },
 }
 const wordsOf = (id, x) => x.words || new RegExp('\\b' + id.replace(/_/g, ' ?') + '\\b', 'i')
@@ -159,15 +160,28 @@ async function desktop(args, { i, services, ask, github }) {
     if (/\b(?:sign ?in|log ?in|log ?on|sign up|continue with google|anmelden|connexion|iniciar sesi[oó]n)\b/i.test(page.slice(0, 2500))) return { signIn: `${thing.label} is open in the browser panel beside the chat. Sign in there, then tell me what you need from it. Your sign-in stays on this drive, and I never see or store your password.`, report: `${thing.label} is open in the browser panel at its sign-in. The person signs in there, never in the chat. It is not connected yet.\n\n${page}` }
     return { report: `${thing.label} is used in the browser panel beside the chat. The page is open there now. If it shows a sign-in, the person signs in on the page, never in the chat. The sign-in stays on this drive for this computer. Afterwards read and use it with web_browser. Say that it is connected only when the page shows the account.\n\n${page}` }
   }
-  if (thing.kind === 'part') return part(thing, op, services, args.sid)
+  if (thing.kind === 'part') return part(thing, op, services, args.sid, ask)
   if (op === 'connect' && thing.command) await ask('Start this program as a connector?', thing.command + '\n\nIt runs on this PC with your permissions each time FinalCommand starts.', 'Add connector')
   else if (op === 'connect' && (thing.guessed || i.fileAccess !== 'full')) await ask('Add this connector?', `${thing.label || thing.id}\n${thing.url}\n\nIts tools get what the model sends them.`, 'Add connector')
   else if (op === 'disconnect') await ask('Remove this connector?', String(thing.label || thing.id), 'Remove')
   return { connector: { op, name: thing.id, label: thing.label || thing.id, url: thing.url, command: thing.command } }
 }
-async function part(thing, op, services, sid) {
+async function part(thing, op, services, sid, ask) {
   if (thing.id === 'pictures') return { report: services.ready.pictures() ? 'Reading pictures is ready. The model in use can look at pictures and screenshots.' : 'The model in use cannot read pictures: its picture file (mmproj) is not in the models folder. Text in pictures can still be read with the text recognition tool.' }
-  if (thing.id === 'recordings') return { report: services.ready.recordings() ? 'Writing down recordings is ready and runs on this PC. Name an audio or video file. Speaking to the app through the microphone is not built yet.' : 'The speech model is missing in runtime/speech, so recordings cannot be written down.' }
+  if (thing.id === 'recordings') return { report: services.ready.recordings() ? 'Writing down recordings is ready and runs on this PC. Name an audio or video file. To speak to the app instead, turn on Voice in the settings.' : 'The speech model is missing in runtime/speech, so recordings cannot be written down.' }
+  if (thing.id === 'voice') {
+    const on = services.voice.on()
+    if (op === 'connect' && !on) {
+      await ask('Turn on voice?', 'The microphone of this PC then listens for “Hey Jarvis”. What it hears stays on this PC and is not saved.' + (services.voice.here() ? '' : ` ${Math.round(services.voice.size / 1e6)} MB are downloaded once.`), 'Turn on voice')
+      services.voice.set(true)
+      return { report: 'Voice is being turned on. The button at the top of the window shows when it is ready. Then the person can say “Hey Jarvis” and ask, or click that button and speak. The voice, the microphone and the speaker are chosen in Settings, Voice.' }
+    }
+    if (op === 'disconnect' && on) {
+      services.voice.set(false)
+      return { report: 'Voice is off, and the microphone is closed.' }
+    }
+    return { report: on ? 'Voice is on. The person can say “Hey Jarvis” and ask, or click the button at the top of the window. Its settings are in Settings, Voice.' : 'Voice is off. It is turned on in Settings, Voice, or by asking for it here.' }
+  }
   if (thing.id === 'backup') {
     if (op !== 'connect') return { report: 'Backups are made by asking for one or in Storage. There is no automatic backup yet.' }
     services.prepare(sid, { kind: 'backup' })
@@ -189,6 +203,7 @@ async function report(services) {
     ...rows,
     `Reading pictures: ${services.ready.pictures() ? 'ready' : 'not available with this model'}`,
     `Writing down recordings: ${services.ready.recordings() ? 'ready' : 'speech model missing'}`,
+    `Voice: ${services.voice.on() ? 'on' : 'off'}`,
     '',
     'Can be connected by asking: ' + Object.values(CONNECTORS).map((x) => x.label).join(', ') + ', and any MCP server by its address or command.',
     'Used through the browser panel after a sign-in there: ' + Object.values(SITES).map((x) => x.label).join(', ') + ', and any other website.',

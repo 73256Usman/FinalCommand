@@ -74,6 +74,7 @@ const icons = {
   storage: 'M3 12l3-8h12l3 8v7H3zM3 12h18m-14 3.5h.3m3 0h.3',
   plug: 'M7 8H17v5a5 5 0 0 1-10 0zM9 8V3m6 5V3m-3 15v4',
   memory: 'M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 17h14M9 7h6M9 11h4',
+  mic: 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V21M9 21h6',
   bell: 'M5 11V8a7 7 0 0 1 14 0v3l2 5H3zM9 20a3 3 0 0 0 6 0',
   code: 'M16 18l6-6-6-6M8 6l-6 6 6 6',
   folder: 'M3 6a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10.5v5M9.5 13h5',
@@ -409,12 +410,12 @@ async function page(dest) {
   // These open in the main window, at the same place and with the same list. The settings of the page close unseen below.
   // Only Personalize shows the chat clearly behind it, so there they close at once.
   if (dest === 'look') $('.VOzbGW_close')?.click()
-  else if (['device', 'memory', 'notifications', 'stats', 'storage'].includes(dest)) setTimeout(() => $('.VOzbGW_close')?.click(), 300)
+  else if (['device', 'memory', 'notifications', 'voice', 'stats', 'storage'].includes(dest)) setTimeout(() => $('.VOzbGW_close')?.click(), 300)
   if (dest === 'memory') {
     ipcRenderer.send('fc-panel', 'memory', $('[data-fc-session]')?.dataset.fcSession)
     return
   }
-  if (dest === 'look' || dest === 'device' || dest === 'storage' || dest === 'stats' || dest === 'notifications') {
+  if (dest === 'look' || dest === 'device' || dest === 'storage' || dest === 'stats' || dest === 'notifications' || dest === 'voice') {
     ipcRenderer.send('fc-panel', dest)
     return
   }
@@ -447,6 +448,7 @@ function settings() {
     ['Installed', 'Plugins', 'plug'],
     ['Connectors', 'Connectors', 'link'],
     ['memory', 'Memory', 'memory'],
+    ['voice', 'Voice', 'mic'],
     ['notifications', 'Notifications', 'bell'],
     ['stats', 'Stats', 'chart'],
     ['storage', 'Storage and backup', 'storage'],
@@ -789,6 +791,48 @@ async function goArea(area) {
 }
 ipcRenderer.on('fc-area', (_, area) => void goArea(area))
 
+// What was said aloud goes through the message box of a Work chat, like typed text. So it follows the same rules.
+const messageBox = () => [...document.querySelectorAll('[data-composer-input=true][contenteditable=true]')].find((e) => e.isConnected && !e.closest('[hidden], [inert]'))
+const until = async (check, ms) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 40))) {
+    const found = check()
+    if (found) return found
+  }
+}
+async function hearRequest({ text, fresh }) {
+  if (!current) return 'The app is still opening. Please try again in a moment.'
+  const inWork = () => !!visibleSid && current.work.includes(visibleSid)
+  if (messageBox()?.innerText.trim() && !fresh && current.area === 'work') return 'There is unsent text in the message box. Please send or clear it first.'
+  if (fresh || !inWork() || !messageBox()) {
+    const empty = isBlank(visibleSid)
+    if (current.area !== 'work') {
+      ipcRenderer.send('fc-area', 'work')
+      await until(() => current.area === 'work', 2000)
+    }
+    // An empty chat simply moves along.
+    if (empty) {
+      visibleSid = null
+      enqueue()
+    } else askPage({ fresh: true })
+    if (!(await until(() => inWork() && isBlank(visibleSid) && messageBox(), 6000))) return 'I could not open a chat for this. Please open one in Work and try again.'
+  }
+  const box = messageBox()
+  if (box.innerText.trim()) return 'There is unsent text in the message box. Please send or clear it first.'
+  const send = () => $('button[aria-label="Send message"]:not([disabled]):not([aria-disabled="true"])')
+  const before = document.activeElement
+  box.focus({ preventScroll: true })
+  getSelection().selectAllChildren(box)
+  if (!document.execCommand('insertText', false, text)) return 'That did not reach the message box. Please try again.'
+  const go = await until(send, 2500)
+  if (!go) return 'The message is in the box, but it could not be sent. Please press Send.'
+  go.click()
+  if (!(await until(() => !messageBox()?.innerText.trim(), 4000))) return 'The message is in the box, but it could not be sent. Please press Send.'
+  if (before && before !== box && before.isConnected) before.focus?.({ preventScroll: true })
+  return ''
+}
+ipcRenderer.on('fc-voice-ask', async (_, id, q) => ipcRenderer.send('fc-voice-asked', id, await hearRequest(q).catch(() => 'That did not reach the chat. Please try it again.')))
+ipcRenderer.on('fc-voice-halt', () => $('button[aria-label="Stop generating"]')?.click())
+
 // One search for everything: what the app can do, the chats, the files of the project and the words inside the chats.
 const actions = [
   ['New chat', 'chat', 'start begin conversation', () => askPage({ fresh: true })],
@@ -808,6 +852,7 @@ const actions = [
   ['Stats', 'chart', 'tokens usage time', 'stats'],
   ['Storage and backup', 'storage', 'disk space restore', 'storage'],
   ['Notifications', 'bell', 'sounds alerts', 'notifications'],
+  ['Voice', 'mic', 'hey jarvis talk speak listen microphone read aloud speech timer', 'voice'],
   ['Open in VS Code', 'code', 'editor', 'editor'],
   ['Personalize', 'look', 'theme colors light dark glow movement animation text size appearance', 'look'],
   ['Settings', 'gear', 'preferences theme look memory', 'settings'],

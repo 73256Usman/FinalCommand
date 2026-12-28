@@ -13,6 +13,7 @@ In **Work**, ask for the result in your own words. You can use Tools to inspect 
 | GitHub | Device-specific sign-in, repository review, cloning, Git branches, diff, commit, pull and a push review | Sign-in and publication each need their own checks. No live repository was modified as a test. |
 | Documents and data | Selected PDF pages and images, Word, CSV, TSV, Excel, charts, text and code exports, report export to Word and PDF | Verify scanned values. Reading an image is different from extracting searchable text from a whole scanned book. |
 | Research notes | Local project sources, keyword and meaning search, saved notes, chat and project memory, compaction and backups | Keep source material and a separate physical backup. Summary accuracy is limited. |
+| Voice | A wake word, speech recognition and a spoken answer, all on the processor of this PC | English only. The microphone is open while “Hey Jarvis” is switched on, and nothing it hears is saved. Questions about a permission are answered on the screen. |
 | Everyday tasks | Local audio transcription, unsent email drafts, calendar files, notifications and Windows app permissions | The Gmail handoff reached Google's sign-in page. Saving inside an authenticated mailbox and automatic desktop form filling are unverified. |
 
 ## Installed extensions

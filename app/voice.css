@@ -1,0 +1,101 @@
+/* The voice: the button at the top and its page in the settings. */
+#voiceBtn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 380px;
+  white-space: nowrap;
+}
+#voiceBtn svg {
+  flex: none;
+}
+#voiceBtn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+#voiceBtn span:empty,
+#voiceBtn i {
+  display: none;
+}
+#voiceBtn:is([data-phase='listen'], [data-phase='write'], [data-phase='think'], [data-phase='speak']) {
+  color: var(--text);
+  background: var(--box);
+}
+#voiceBtn[data-phase='trouble'] {
+  color: var(--c-amber-168);
+}
+/* The small bars move with what the microphone hears. */
+#voiceBtn[data-phase='listen'] svg {
+  display: none;
+}
+#voiceBtn[data-phase='listen'] i {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+}
+#voiceBtn i b {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: currentColor;
+  transform: scaleY(var(--h, 0.18));
+  transition: transform 90ms linear;
+}
+body.starting #voiceBtn {
+  visibility: hidden;
+}
+#vcMeter,
+#vcGet {
+  height: 4px;
+  margin: 10px 0 14px;
+  border-radius: 2px;
+  background: var(--box);
+  overflow: hidden;
+}
+#vcMeter i,
+#vcGet i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(var(--w, 0));
+  transform-origin: left;
+  transition: transform 90ms linear;
+}
+#vcHeard {
+  min-height: 1.4em;
+}
+#vcTimers h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+#vcTimers p {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#vcTimers span {
+  flex: 1;
+}
+#vcTimers b {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1240px) {
+  #voiceBtn {
+    max-width: 220px;
+  }
+}
+@media (max-width: 1010px) {
+  #voiceBtn {
+    max-width: 130px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #voiceBtn i b,
+  #vcMeter i,
+  #vcGet i {
+    transition: none;
+  }
+}

@@ -500,6 +500,9 @@ class Bridge {
         this.turns.get(session),
         activeCtxHint,
       )
+      // An answer to something that was said aloud is also read aloud.
+      const spoken = session && !compress && body.stream && mode !== 'internal' ? this.voice?.hears(session) : null
+      spoken?.tap(res)
       if (mode === 'limited' && body.stream && currentTurn && !signal.aborted && !res.destroyed &&
           this.turns.get(session)===currentTurn && this.opts(session).mode==='work') {
         const limit = currentTurn.stalled
@@ -878,6 +881,7 @@ class Bridge {
         const caps = eng.state.capabilities || require('./model-library.cjs').capabilities(eng.state.model)
         if (!caps?.hasThink && !require('./model-library.cjs').profile(eng.state.model)) o.level = 0
       }
+      if (spoken) o.level = spoken.level(o.level)
       signal.throwIfAborted()
       this.stats = {
         budgeted,
@@ -1261,6 +1265,7 @@ class Bridge {
       const sent = mode === 'work' ? { ...body, messages: require('./script-change.cjs').view(require('./plain-results.cjs').view(projects.steady(projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)), liveTurn), activeFolder), this.small) } : body
       if (mode === 'work' && !lookup && !compress) sent.messages = require('./ask-order.cjs').order(sent.messages)
       if (mode === 'work' && !lookup && !compress) await require('./asked-enough.cjs').stop(eng, sent, body.messages, stepQuestion, signal, activeFolder).catch(() => {})
+      if (mode === 'work' && !compress && this.voice) sent.messages = this.voice.mark(sent.messages)
       if (!eng.ownTemplate) sent.messages = require('./added.cjs').fold(sent.messages)
       if (mode === 'work' && !lookup && session && sent.messages[0]?.role === 'system' && body.tools?.length) {
         this.heads.delete(session)

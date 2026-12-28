@@ -68,6 +68,7 @@ if (!app.requestSingleInstanceLock()) {
     server,
     bridge,
     engine,
+    voice,
     closed = false,
     show = false,
     overlay = false,
@@ -172,6 +173,16 @@ if (!app.requestSingleInstanceLock()) {
     'glow',
     'motion',
     'textSize',
+    'voice',
+    'voiceWake',
+    'voiceEar',
+    'voiceName',
+    'voiceSpeed',
+    'voiceVolume',
+    'voiceFollow',
+    'voiceAll',
+    'voiceMic',
+    'voiceOut',
   ]
   const themes = require('./themes.cjs')
   function applyPrefs(p) {
@@ -184,9 +195,13 @@ if (!app.requestSingleInstanceLock()) {
       glow: ['always', 'work', 'off'],
       motion: ['normal', 'calm', 'off'],
       textSize: ['normal', 'large', 'larger'],
+      voiceEar: ['low', 'normal', 'high'],
+      voiceName: require('./voice.cjs').VOICES,
     }
     const ranges = {
       volume: [0, 100],
+      voiceVolume: [5, 100],
+      voiceSpeed: [0.8, 1.5],
       sideWidth: [0, 3000],
       temp: [0, 2],
       topP: [0.01, 1],
@@ -198,6 +213,7 @@ if (!app.requestSingleInstanceLock()) {
       const v = p[k]
       if (typeof v !== typeof options[k]) continue
       if (allowed[k] && !allowed[k].includes(v)) continue
+      if (typeof v === 'string' && v.length > 300) continue
       if (ranges[k] && (!Number.isFinite(v) || v < ranges[k][0] || v > ranges[k][1])) continue
       options[k] = v
     }
@@ -282,6 +298,7 @@ if (!app.requestSingleInstanceLock()) {
       install: setup?.status() || null,
       installed: setup?.store.last || null,
       update: updates.state(),
+      voice: voice?.status() || null,
       requests: bridge?.requests || 0,
       working: busy(),
       chat: visibleSid,
@@ -422,11 +439,13 @@ if (!app.requestSingleInstanceLock()) {
     bridge.onWorkTool = act
     bridge.onModels = (q) => setup.message(q)
     bridge.canBrowse = true
+    bridge.voice = voice
     bridge.onEvent = (kind, sid) => {
       if (closed || id !== bootId) return
       if (kind !== 'approval' && view && !view.webContents.isDestroyed())
         view.webContents.send('fc-turn-motion', sid, kind)
       if (kind !== 'approval') usage.job(kind, sid)
+      voice?.chat(kind, sid)
       if (kind === 'start') turns.add(sid)
       else if (kind !== 'approval') turns.delete(sid)
       if (kind === 'complete' && deferred.has(sid)) void finishAction(sid, deferred.get(sid))
@@ -771,7 +790,23 @@ if (!app.requestSingleInstanceLock()) {
       require('./notices.cjs').register(at('app', 'mark.png'))
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
       win.webContents.on('will-navigate', (e) => e.preventDefault())
+      voice = require('./voice-window.cjs').create({
+        win,
+        root: at('.'),
+        data,
+        options,
+        save: () => save(),
+        chat: () => (view && online && !view.webContents.isDestroyed() ? view.webContents : null),
+        visible: () => visibleSid,
+        busy,
+        wake: () => void Promise.resolve(wake()).catch(() => {}),
+        changed: publish,
+        set: applyPrefs,
+        models: () => catalog.length > 0,
+        problem: (e) => problems.note('voice', e),
+      })
       const calls = {
+        voice: (op, value) => voice.do(op, value),
         localLab: (key, input) => {
           const lab = require('./lab.cjs')
           if (!key) return Object.entries(lab.helpers).map(([id, [description]]) => ({ id, description }))
@@ -1316,6 +1351,7 @@ if (!app.requestSingleInstanceLock()) {
           pictures: () => require('./vision.cjs').exists(),
           recordings: () => fs.existsSync(at('runtime', 'speech')) && fs.readdirSync(at('runtime', 'speech')).length > 0,
         },
+        voice: { on: () => !!options.voice, set: (on) => voice.do(on ? 'on' : 'off'), here: () => voice.files.here(), size: require('./voice-files.cjs').total },
         prepare: (sid, op) => deferred.set(sid, op),
         save,
         report: publish,
@@ -1487,7 +1523,7 @@ if (!app.requestSingleInstanceLock()) {
           view &&
           e.sender === view.webContents &&
           e.senderFrame === e.sender.mainFrame &&
-          ['look', 'device', 'storage', 'stats', 'notifications', 'github', 'githubRepos', 'githubChanges'].includes(which) &&
+          ['look', 'device', 'storage', 'stats', 'notifications', 'voice', 'github', 'githubRepos', 'githubChanges'].includes(which) &&
           !overlay
         )
           win.webContents.send('fc-panel', which)
@@ -1573,6 +1609,7 @@ if (!app.requestSingleInstanceLock()) {
         notices?.clear()
         require('./usage-stats.cjs').flush()
         closed = true
+        voice?.close()
         require('./desk-tools.cjs').stop()
         require('./pro-bridge.cjs').stop()
         apps?.close()
@@ -1605,6 +1642,7 @@ if (!app.requestSingleInstanceLock()) {
         }
       }, 5000).unref()
       start()
+      voice.wakeUp()
       updates.begin()
     })
     .catch((e) => {

@@ -23,6 +23,7 @@ Many AI tools depend on big online models, so your files leave your PC. Others r
 - **Reads what you give it.** Drop in a contract, a long PDF, a photo or a screenshot and ask about it.
 - **Builds things that work.** A web page, a small tool, a game. It opens what it made in a browser next to the chat, presses the buttons itself and repairs what it finds.
 - **Looks things up.** For questions about today it searches the web and shows where the answer came from.
+- **Listens and answers aloud.** Turn on Voice, say "Hey Jarvis, what time is it?" and hear the answer. Your voice is understood on your PC. It is never saved and never sent anywhere.
 - **Changes nothing behind your back.** It asks before it changes or deletes a file. In Auto it makes changes inside your project by itself and asks only before risky steps, such as deleting, sending, or running a program or a script that changes files. You can see every change afterwards and undo it with one click. Where the app could keep no copy of the old content, for example of a very large file, that change has no Undo button.
 - **Remembers you.** Say "remember that I like short answers" and every chat knows it. You can read and delete what it remembers.
 - **Fits your PC.** A strong graphics card makes it fast, but it also runs without one.
@@ -80,6 +81,7 @@ We would rather tell you now than have you find out later.
 - **Long, complicated jobs can go wrong.** One thing at a time works much better than ten things in one message.
 - **Without a graphics card it is slow.** A short answer takes seconds, but making a file can take several minutes.
 - **Web answers are only as good as the pages it finds.** Look at the sources when it matters.
+- **Voice speaks English only** for now, and it cannot tell who is speaking.
 - **Windows only**, for now.
 - **Windows may warn you.** The app is new and not signed yet. PCs with Smart App Control or strict company rules may not let it run. The setup tries this first and tells you before it downloads anything big.
 

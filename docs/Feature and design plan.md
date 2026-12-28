@@ -176,7 +176,7 @@ Described in part 4.
 7. **Next.** Search through all chats, pin, archive, group and export.
 8. **Next.** Paste or drag anything: pictures, files, folders, tables from Excel, links.
 9. **Next.** Screenshot key that adds the current window to the chat.
-10. **Next, ready made.** Talk to it with local speech recognition. Read answers aloud.
+10. **Done.** Talk to it after "Hey Jarvis" or a click, and hear the answer. Speech is understood and made on the processor of this PC. The time, timers and the volume are answered at once, everything else goes into a Work chat with the permission of that chat.
 11. **Next.** Suggested next steps after an answer, made without a second model call where possible.
 12. **Next.** Saved prompts with blanks to fill in.
 13. **Next.** Quick window over other programs with a global key.

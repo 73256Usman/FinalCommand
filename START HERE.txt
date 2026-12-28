@@ -35,6 +35,18 @@ WHAT IT MAY DO
   Full access   It works without asking. Use this only for things you trust.
   You switch below the message box.
 
+TALK TO IT
+  Click the microphone at the top, or write "turn on voice". The first time
+  it downloads about 410 MB. After that it needs no internet.
+  Say "Hey Jarvis" and then what you want:
+
+    hey jarvis, what time is it?
+    hey jarvis, set a pasta timer for ten minutes
+    hey jarvis, how much did i spend on food in budget.xlsx?
+
+  Say "Hey Jarvis, stop" to end an answer. When it asks whether it may do
+  something, you answer on the screen. Your voice stays on this PC.
+
 UNDO
   When files changed, a button at the top right shows how many. Click it to
   see what is different, and to undo one file or all of them. Things done by

@@ -11,6 +11,7 @@ const KINDS = {
   graphics: 'The graphics card stopped drawing',
   engine: 'The model stopped or did not start',
   closed: 'The app closed without a warning',
+  voice: 'The voice stopped or did not start',
 }
 const plain = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // Folder names of the person that are ordinary words would only blot out harmless text.

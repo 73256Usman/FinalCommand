@@ -247,4 +247,4 @@ async function hybrid(db, query, lexical, stats) {
     .slice(0, 20)
     .map((i) => rows[i])
 }
-module.exports = { localPath, python, stop, inspect, review, hybrid, extensions }
+module.exports = { environment, localPath, python, stop, inspect, review, hybrid, extensions }
