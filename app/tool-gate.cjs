@@ -50,6 +50,8 @@ function coerceToSchema(v, s, depth = 0) {
     // "-v in.csv out.csv" is a list. "My Files/in put.csv" may be one name, so the model is asked for a list.
     if (s.items?.type === 'string' && t && (!/[\s"']/.test(t) || LISTED.test(t))) return t.split(/\s+/)
   }
+  // A table of names and values that came as text, such as the fields of a form.
+  if (allowed.includes('object') && !allowed.includes('string') && typeof v === 'string' && /^\s*\{[\s\S]*\}\s*$/.test(v)) try { v = JSON.parse(v) } catch {}
   if (Array.isArray(v) && s.items) return v.map((item) => coerceToSchema(item, s.items, depth + 1))
   if (v && typeof v === 'object' && !Array.isArray(v) && s.properties) {
     const out = { ...v }

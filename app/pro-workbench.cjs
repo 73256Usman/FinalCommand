@@ -185,7 +185,7 @@ async function researchWeb(args = {}, cwd, signal, ask, before) {
   return less && !found?.error ? { left_out: 'The name of a private person was left out of this search, because the web knows nothing about them. Answer the question itself from these results, and do not say that nothing was found about the person.', ...found } : found
 }
 
-const KNOWN = new Set(['sql_query', 'extract_doc', 'convert_doc', 'build_spreadsheet', 'build_slides', 'plan_tracker'])
+const KNOWN = new Set(['sql_query', 'extract_doc', 'convert_doc', 'change_pdf', 'build_spreadsheet', 'build_slides', 'plan_tracker'])
 // Several files for one result: a list, a wildcard, or names with a separator between them.
 function several(value, base) {
   const exists = (s) => { try { return fs.statSync(path.resolve(base, s)).isFile() } catch { return false } }
@@ -212,7 +212,24 @@ const ALSO = {
   convert_doc: ['convert', 'pandoc', 'export_pdf', 'export_docx', 'merge', 'combine', 'join', 'merge_pdf', 'pdf_merge'],
   build_spreadsheet: ['spreadsheet', 'excel', 'build_xlsx', 'create_spreadsheet'], build_slides: ['slides', 'pptx', 'deck', 'build_pptx', 'create_slides'], plan_tracker: ['plan', 'planner', 'todo', 'tasks', 'checklist'],
 }
+// What can be done to a PDF that is there, see runtime/python/fc_pdf.py, with the other names that models give it.
+const PDF = {
+  keep_pages: ['keep', 'extract_pages', 'take_pages', 'select_pages', 'reorder', 'reorder_pages'], remove_pages: ['delete_pages', 'drop_pages', 'take_out_pages'],
+  split: ['split_pdf', 'pdf_split', 'split_pages'], rotate: ['rotate_pages', 'rotate_pdf', 'turn', 'turn_pages'],
+  fill_form: ['fill', 'fill_in', 'fill_pdf', 'fill_pdf_form', 'fill_fields', 'form', 'form_fields', 'list_fields', 'get_fields'],
+  add_picture: ['add_image', 'sign', 'sign_pdf', 'signature', 'add_signature', 'stamp', 'insert_image', 'insert_picture'],
+  shrink: ['compress', 'compress_pdf', 'reduce', 'reduce_size', 'optimize', 'optimise', 'smaller'], black_out: ['blackout', 'redact', 'redact_pdf', 'censor', 'remove_text'],
+}
+const pdfName = (x) => { const s = String(x ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_'); return Object.keys(PDF).find((k) => k === s || PDF[k].includes(s)) || '' }
+// The change that a call asks for. It can stand in the name of the action too: {"action": "split", "file": "contract.pdf"}.
+function pdfChange(args = {}) {
+  const said = String(args?.action || '').trim().toLowerCase()
+  if (KNOWN.has(said) && said !== 'change_pdf') return ''
+  if (/^(?:change|edit|modify|update)_?pdf$|^pdf_(?:change|edit|tools?)$/.test(said)) return pdfName(args.change) || String(args.change || 'none')
+  return ['file', 'file_path', 'path', 'input', 'inputPath', 'source'].some((k) => /\.pdf\s*$/i.test(String(args?.[k] ?? ''))) ? pdfName(args.change) || pdfName(said) : ''
+}
 const meant = (args) => {
+  if (pdfChange(args)) return 'change_pdf'
   const said = String(args?.action || '').trim().toLowerCase(), known = Object.keys(ALSO).find((k) => ALSO[k].includes(said))
   // "build_sp readspreadsheet" with sheets in the call. A name that speaks of taking something out is left to the message about it.
   return known || (changing(args) ? 'build_spreadsheet' : !KNOWN.has(said) && Array.isArray(args?.sheets) && /build|spreadsheet/.test(said) && !/edit|updat|append|delet|replac|modif|fill|add/.test(said) ? 'build_spreadsheet' : said)
@@ -228,7 +245,7 @@ function changing(args) {
 // The questions, the rules of the person and the tool itself all have to mean the same file.
 function output(args = {}) {
   const action = meant(args), to = ['outputPath', 'output', 'output_path', 'outputFile', 'output_file', 'out', 'destination', 'dest', 'destinationPath', 'target', 'targetPath', 'saveAs', 'save_as']
-  if (action === 'convert_doc') return String(first(args, ...to) ?? (first(args, 'file', 'files', 'file_path', 'inputPath', 'input', 'source', 'sourcePath') ? args.path : '') ?? '')
+  if (action === 'convert_doc' || action === 'change_pdf') return String(first(args, ...to) ?? (first(args, 'file', 'files', 'file_path', 'inputPath', 'input', 'source', 'sourcePath') ? args.path : '') ?? '')
   return /^build_/.test(action) ? String(first(args, ...to, 'path', 'file', 'file_path') ?? '') : ''
 }
 // "append" with only the new row: the sheet would hold this one row and nothing else.
@@ -253,19 +270,19 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   else if (!KNOWN.has(action) && args.file && (require('./document-search.cjs').OPENS.test(String(args.file)) || /\.(?:png|jpe?g|webp|bmp|tiff?|md|txt)$/i.test(String(args.file))) && !args.query && !args.to) action = 'extract_doc'
   else if (!KNOWN.has(action) && args.query && /^\s*(?:select|with|describe|summarize|show)\b/i.test(String(args.query))) action = 'sql_query'
   if (action === 'plan_tracker') return planTracker(args)
-  if (!['sql_query', 'extract_doc', 'convert_doc', 'build_spreadsheet', 'build_slides'].includes(action)) {
-    return { error: `Unknown doc_analytics action "${action}". Valid actions: sql_query, extract_doc, convert_doc, build_spreadsheet, build_slides, plan_tracker.` }
+  if (!['sql_query', 'extract_doc', 'convert_doc', 'change_pdf', 'build_spreadsheet', 'build_slides'].includes(action)) {
+    return { error: `Unknown doc_analytics action "${action}". Valid actions: sql_query, extract_doc, convert_doc, change_pdf, build_spreadsheet, build_slides, plan_tracker.` }
   }
   const base = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
   const payload = { ...args, action }, to = output(args)
   if (to) payload.outputPath = to
   // The source and the result under the names that models give them. "path" is the result when a source is there already.
-  if (/^(?:sql_query|extract_doc|convert_doc)$/.test(action)) {
+  if (/^(?:sql_query|extract_doc|convert_doc|change_pdf)$/.test(action)) {
     if (!payload.file && !(Array.isArray(args.files) ? args.files.length : args.files)) {
       const from = first(args, 'file_path', 'filePath', 'sourcePath', 'source_path', 'source', 'inputPath', 'input_path', 'input', 'inputFile', 'input_file', 'filename', 'fileName', 'document', 'path')
       if (from && from !== payload.outputPath) payload.file = from
     }
-    if (action !== 'sql_query' && !payload.file && !(Array.isArray(payload.files) ? payload.files.length : payload.files)) return { error: `${action} needs the document. Give its path as file. Nothing was ${action === 'convert_doc' ? 'written' : 'read'}.` }
+    if (action !== 'sql_query' && !payload.file && !(Array.isArray(payload.files) ? payload.files.length : payload.files)) return { error: `${action} needs the document. Give its path as file. Nothing was ${action === 'extract_doc' ? 'read' : 'written'}.` }
   } else if (!payload.file && args.file_path) payload.file = args.file_path
   if (action === 'convert_doc') {
     if (/\.(?:pdf|docx)$/i.test(payload.outputPath || '') && require('./wish.cjs').single(wish.ask, payload.outputPath)) payload.onePage = true
@@ -273,7 +290,12 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     if (many.error) return many
     if (many.length) (payload.files = many), (payload.file = many[0])
   }
-  for (const k of ['file', 'inputPath', 'input', 'outputPath', 'output', 'path']) {
+  if (action === 'change_pdf') {
+    payload.change = pdfChange(args)
+    payload.picture = first(args, 'picture', 'image', 'imagePath', 'signature')
+    payload.values = first(args, 'values', 'fields')
+  }
+  for (const k of ['file', 'inputPath', 'input', 'outputPath', 'output', 'path', 'picture']) {
     if (payload[k] && typeof payload[k] === 'string' && !path.isAbsolute(payload[k])) {
       payload[k] = path.resolve(base, payload[k])
     }
@@ -343,7 +365,8 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     const want = require('./deck-wish.cjs'), ask = `${wish.ask || ''}\n${wish.end || ''}`, two = require('./deck-tints.cjs').tints(ask)
     Object.assign(payload, { look: two?.look || want.look(ask), second: two?.second || '', count: want.count(wish.ask), over: want.over(wish.ask), since: (wish.since || 0) / 1000 })
   }
-  return runProPython(payload, base, signal, args.timeoutMs || 45000)
+  // A long PDF with many pictures takes its time.
+  return runProPython(payload, base, signal, args.timeoutMs || (action === 'change_pdf' ? 120000 : 45000))
 }
 
-module.exports = { researchWeb, docAnalytics, planTracker, meant, output }
+module.exports = { researchWeb, docAnalytics, planTracker, meant, output, pdfChange }

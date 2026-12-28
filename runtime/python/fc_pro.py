@@ -1136,6 +1136,12 @@ def _replacing(make):
     return run
 
 
+def action_change_pdf(req: dict) -> dict:
+    import fc_pdf
+
+    return fc_pdf.change(req, os.getcwd())
+
+
 DISPATCH = {
     "web_search": action_web_search,
     "arxiv_search": action_arxiv_search,
@@ -1145,6 +1151,7 @@ DISPATCH = {
     "sql_query": action_sql_query,
     "extract_doc": action_extract_doc,
     "convert_doc": _replacing(action_convert_doc),
+    "change_pdf": _replacing(action_change_pdf),
     "build_spreadsheet": _replacing(action_build_spreadsheet),
     "build_slides": _replacing(action_build_slides),
 }

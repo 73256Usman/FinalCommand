@@ -8,14 +8,19 @@ const DO = {
     clone: 'Download this repository?', stage: 'Mark the changes for the next commit?', commit: 'Commit the changes?', merge: 'Merge another branch into this one?', fetch: 'Look up what is new on the server?', pull: 'Fetch the newest version into this folder?', push: 'Push the commits to the server?',
     pr_create: 'Open this pull request?', issue_create: 'Open this issue?',
   },
-  doc_analytics: { sql_query: 'Run this query on the data?', extract_doc: 'Read this document?', convert_doc: 'Convert this document?', build_spreadsheet: 'Create this spreadsheet?', build_slides: 'Create these slides?' },
+  doc_analytics: { sql_query: 'Run this query on the data?', extract_doc: 'Read this document?', convert_doc: 'Convert this document?', change_pdf: 'Change this PDF?', build_spreadsheet: 'Create this spreadsheet?', build_slides: 'Create these slides?' },
   research_web: { fetch_url: 'Open this web page?', github_api: 'Look this up on GitHub?', web_search: 'Search the web?' },
   desktop_ide: { open_vscode: 'Open VS Code?', open_cursor: 'Open Cursor?', open_terminal: 'Open a terminal window?', open_folder: 'Open the folder in Explorer?' },
   workspace_undo: { undo_last: 'Undo the last changes?', undo_file: 'Undo the changes to this file?' },
   memory_search: { delete: 'Delete this memory?' },
 }
+// What a change to a PDF does, in the words of the person.
+const PDF = {
+  keep_pages: 'Make a PDF of these pages?', remove_pages: 'Take these pages out of the PDF?', split: 'Split this PDF into several files?', rotate: 'Turn pages of this PDF?',
+  fill_form: 'Fill in this PDF form?', add_picture: 'Put this picture into the PDF?', shrink: 'Make this PDF smaller?', black_out: 'Take this text out of the PDF for good?',
+}
 const ONE = { run_app: 'Start this app?', download_app: 'Install this program?', read_document: 'Read this document?' }
-const NAMES = { outputPath: 'Save as', file_path: 'File', dest: 'Into folder', ref: 'Version', setUpstream: 'Set upstream', newPageAt: 'New page at heading level', sql: 'Query', args: 'Arguments', op: 'Task', id: 'Number', url: 'Address' }
+const NAMES = { outputPath: 'Save as', file_path: 'File', dest: 'Into folder', ref: 'Version', setUpstream: 'Set upstream', newPageAt: 'New page at heading level', near: 'Next to', texts: 'Text to take out', widthCm: 'Width in cm', maxMB: 'At most, in MB', sql: 'Query', args: 'Arguments', op: 'Task', id: 'Number', url: 'Address' }
 
 // Signs that nobody can see or that turn the text around are taken out, and wide gaps closed, so nothing can hide.
 function plain(value, max, lines = false) {
@@ -66,7 +71,7 @@ function leaves(name, args) {
   return ''
 }
 function words(name, args) {
-  const action = name === 'doc_analytics' ? require('./pro-workbench.cjs').meant(args) : String(args.action ?? '').trim(), known = own(own(DO, name), action === 'stash' && /^(?:pop|apply)$/i.test(args.op || args.name) ? 'stash_pop' : action.toLowerCase()) || own(ONE, name)
+  const action = name === 'doc_analytics' ? require('./pro-workbench.cjs').meant(args) : String(args.action ?? '').trim(), known = (action === 'change_pdf' && own(PDF, require('./pro-workbench.cjs').pdfChange(args))) || own(own(DO, name), action === 'stash' && /^(?:pop|apply)$/i.test(args.op || args.name) ? 'stash_pop' : action.toLowerCase()) || own(ONE, name)
   const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(name) || []
   const spaced = (s) => plain(s, 80).replace(/[_-]+/g, ' ').trim()
   const title = known || (server ? `Use ${spaced(server)}: ${spaced(tool)}?` : `Use ${spaced(name)}?`)
