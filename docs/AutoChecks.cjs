@@ -26,7 +26,7 @@ fs.symlinkSync(away, path.join(dir, 'link'), 'junction')
 const access = require('../app/file-access.cjs'), calm = require('../app/harmless.cjs'), auto = require('../app/auto-mode.cjs'), local = require('../app/local-tools.cjs'), wish = require('../app/wish.cjs')
 let n = 0
 const bad = [], check = (ok, what) => { n++; if (!ok) bad.push(what) }
-const session = { id: 'auto-checks', header: { cwd: dir, createdAt: Date.now() + 5000 } }
+const session = { id: 'auto-checks', header: { cwd: dir, createdAt: Date.now() + 600000 } }
 wish.save(home, session.id, 'Read https://example.com/prices and example.org, then write report.md')
 auto.remember(session.id, { results: [{ url: 'https://news.example.net/a?id=4' }, { url: 'http://plain.example.net/' }] })
 const call = (name, args, preset = 'auto-files', more = {}) => {

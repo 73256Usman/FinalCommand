@@ -36,7 +36,7 @@ async function pipeline() {
   await ctx.plugin(Tools, {})
   const native = await import(engine + 'dsh-tool-registry-native/lib/index.js')
   await ctx.plugin(native.default || native, {})
-  const session = { id: 'access-checks', header: { cwd: temp, createdAt: Date.now() + 5000 } }
+  const session = { id: 'access-checks', header: { cwd: temp, createdAt: Date.now() + 600000 } }
   const agent = { session, ctx }
   await ctx.inject(['tools'], (c) => {
     require('../app/work-connectors.cjs').register(c, (definition) =>
