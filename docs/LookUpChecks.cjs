@@ -1,5 +1,5 @@
 'use strict'
-// Issues 160, 162, 172, 173, 174, 177 and 183: which questions are looked up on the web, what happens when the first try brings nothing,
+// Issues 160, 162, 172, 173, 174, 177, 183 and 187: which questions are looked up on the web, what happens when the first try brings nothing,
 // which are answered without a look, and which name is called unknown. Without a model and without the web.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const app = (f) => require('../app/' + f)
@@ -122,8 +122,45 @@ async function sums() {
   check(good.asked.length === 2 && /years = 31 - 23 = 8/.test(good.asked[1]) && /Raymond/.test(good.asked[1]), '172: it is shown the question and the calculated steps', good.asked)
   check((await calc.plan({ json: async (_a, b) => { if (b.max_tokens === 1) throw Error('late'); return { choices: [{ finish_reason: 'stop', message: { content: 'x = 2 * 3' } }] } } }, '2 boxes of 3, how many', '', new AbortController().signal)).rows === undefined, '172: without that answer the steps are not used')
 }
+// 187: two named things side by side are a question about facts, and "wait double check the ..." is a doubt that names what to check.
+async function side() {
+  const T1 = 'compare USB4 vs Thunderbolt 4 minimum speed and connector specs', T2 = 'wait double check the minimum mandatory PCIe tunneling bandwidth required for Thunderbolt 4 certification'
+  const guess = [user(T1), said('USB4 needs 20 Gbps and Thunderbolt 4 needs 40 Gbps. Both use USB-C.')]
+  // The comparison of the report, however the model sorts it and however sure it is.
+  check(truth.factual(T1) && web(await go(T1, { kind: 'K' })) && web(await go(T1, { kind: 'K', sure: -0.9 })) && web(await go(T1, { kind: 'W' })), '187: the comparison of the report is looked up', await go(T1, { kind: 'K' }))
+  for (const ask of [T1.toLowerCase(), 'USB4 vs Thunderbolt 4 minimum speed', 'compare iPhone 16 vs Pixel 9 camera specs', 'iphone 16 vs pixel 9 battery life', 'compare Wi-Fi 6 and Wi-Fi 7 maximum speeds', 'difference between HDMI 2.1 and DisplayPort 2.1 bandwidth', 'Python 3.12 vs 3.13 benchmarks', 'compare the prices of iPhone 16 and Pixel 9', 'compare Model 3 vs Model Y range'])
+    check(truth.factual(ask) && look.specs(ask) && web(await go(ask, { kind: 'K' })), '187: two generations side by side are looked up: ' + ask, [truth.factual(ask), look.sides(ask)])
+  // Named, but no generation with a number: a question about facts that the model answers itself where it is sure.
+  for (const ask of ['compare Netflix vs Hulu prices', 'compare TCP vs UDP speed']) {
+    check(truth.factual(ask) && !look.specs(ask) && !(await go(ask, { kind: 'K', sure: -0.05 })).must && web(await go(ask, { kind: 'K', sure: -0.9 })), '187: named things without a number are looked up only where the model is unsure: ' + ask, look.sides(ask))
+  }
+  // The person's own things, a matter of taste, a text to write, and a file or an address are none of this.
+  for (const ask of ['compare both contracts and list the changes', 'compare these two files', 'compare my resume to the job description', 'compare the Q3 and Q4 numbers', 'compare Q3 vs Q4 prices', 'compare my iPhone 13 vs iPhone 16 battery life', 'tabs vs spaces', 'compare tcp vs udp speed', 'compare python vs rust for web backends', 'compare Table 1 vs Table 2 prices', 'compare option A and option B costs', 'compare Plan A vs Plan B pricing', 'compare Team A vs Team B speed',
+    'compare 2 vs 3 bedroom prices', 'compare 2023 vs 2024 costs', 'compare the price of 5 apples vs 3 oranges', 'renting vs buying costs', 'compare sales.xlsx vs budget.xlsx totals', 'write an article comparing iPhone 16 vs Pixel 9 prices', 'write an article comparing HDMI 2.1 vs DisplayPort 2.1 specs', 'how do I compare USB4 vs Thunderbolt 4 speeds in python', 'compare https://a.example/usb4 vs Thunderbolt 4 specs',
+    'I compared USB4 vs Thunderbolt 4 specs yesterday. Which cable do I need for my dock?']) {
+    const r = await go(ask, { kind: 'K', sure: -0.9 })
+    check(!truth.factual(ask) && r.tool !== 'research_web', '187: no comparison for the web: ' + ask, [look.sides(ask), r.tool])
+  }
+  // The doubt of the report: the question before is looked up, and the search is for what the message names.
+  const again = await go(T2, { kind: 'K', before: guess })
+  check(look.doubted(T2, guess) === T1 && web(again) && again.text.includes(T1) && /Do not repeat it/.test(again.text) && again.text.includes('What the person wants checked now: "the minimum mandatory PCIe tunneling bandwidth required for Thunderbolt 4 certification". Search for exactly that.'), '187: "wait double check the ..." is looked up, with what it names', again.text)
+  const phone = [user('who invented the telephone?'), said('Antonio Meucci in 1849.')], sorted = (m) => (/telephone/.test(m) ? 'W' : 'K')
+  for (const [doubt, what] of [['hold on verify the year the first telephone patent was granted', 'the year the first telephone patent was granted'], ['please double check the year he was born', 'the year he was born'], ['can you fact check the claim about Meucci', 'the claim about Meucci'], ['hang on, confirm the year of the patent', 'the year of the patent'], ['recheck the date please', 'the date'],
+    ['wait, are you sure?', ''], ['hmm that is wrong', ''], ['hold on, double-check that year', ''], ['is that right?', ''], ['please verify that', ''], ['double check please', '']]) {
+    const r = await go(doubt, { kind: sorted, before: phone })
+    check(look.checks(doubt) === what && web(r) && /Do not repeat it/.test(r.text) && r.text.includes('What the person wants checked now') === !!what, '187: a doubt is looked up: ' + doubt, [look.checks(doubt), r.text])
+  }
+  // A go ahead, thanks, another question and a job of the person's own are no doubt.
+  for (const calm of ['no problem', 'no thanks', 'no worries, thanks', 'wait what', 'well done', 'but why', 'hold on, what about Edison', 'wait, write it as a poem', 'double check my essay for typos', 'double check the spelling', 'double check the math', 'recheck the totals in the sheet', 'wait check the logs', 'verify the totals', 'confirm the meeting'])
+    check(look.doubted(calm, phone) === '' && !(await go(calm, { kind: sorted, before: phone })).must, '187: no doubt about the answer: ' + calm, look.checks(calm))
+  // What a page has shown is not doubted into a second search, and a look at the PC stays a look.
+  const proven = [user('who invented the telephone?'), ...step('research_web', { action: 'web_search', query: 'telephone inventor' }, '{"results":[{"title":"Alexander Graham Bell patented the telephone in 1876"}]}'), said('Bell, in 1876.')]
+  check(!(await go('wait double check the year of the patent', { kind: sorted, before: proven })).must, '187: what a page showed is not forced again')
+  const looked = await go(T2, { kind: 'L', before: guess })
+  check(looked.must && !looked.tool && !/Do not repeat it/.test(looked.text), '187: a message that the model sorts as a look stays one', looked.text)
+}
 ;(async () => {
-  try { for (const part of [first, wrong, questions, apart, names, sums]) await part() } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  try { for (const part of [first, wrong, questions, apart, names, sums, side]) await part() } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   console.log(`LookUpChecks: ${passed} passed, ${failed.length} failed`)
   process.exit(failed.length ? 1 : 0)
 })().catch((e) => { console.error(e); process.exit(1) })

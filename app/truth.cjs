@@ -128,10 +128,12 @@ function factual(ask) {
   const list = lookup.parts(line), last = list.findLast(lookup.asks) || (list.length === 1 ? line : ''), chain = lookup.chained(line)
   if (lookup.story(line) || lookup.problem(line) || (list.length > 1 && list.some((s) => TASK.test(s))) || (line.length > 300 && !chain)) return false
   const bare = last.replace(/^(?:(?:hey|hi|ok|so|and|please|pls|can you|could you|do you know|tell me|give me|show me)[,:]?\s+)*/i, '')
-  // A named function, paper or product can be checked even inside "how do I use …".
-  if (NAMED.test(line) && line.length <= 300) return /\b(?:how|what|who|when|where|which|why|findings|summary|explain|describe)\b/i.test(line)
-  const said = chain || lookup.names(last).length || lookup.years(last).length ? bare.replace(SOFT, ' ') : bare
-  return (FACT.test(last) || (lookup.asks(last) && ASKED.test(last))) && !OPEN.test(said)
+  // "Compare USB4 vs Thunderbolt 4 minimum speed": two named things and a value that has to be right, also without a word that asks.
+  const sided = !!lookup.sides(last)
+  const said = chain || sided || lookup.names(last).length || lookup.years(last).length ? bare.replace(SOFT, ' ') : bare
+  // A named function, paper or product can be checked even inside "how do I use …". The "2.1" of "HDMI 2.1" is no such name.
+  if (NAMED.test(line) && line.length <= 300 && !(sided && !OPEN.test(said))) return /\b(?:how|what|who|when|where|which|why|findings|summary|explain|describe)\b/i.test(line)
+  return (FACT.test(last) || (lookup.asks(last) && ASKED.test(last)) || sided) && !OPEN.test(said)
 }
 // "When was the tower built and who paid for it" names what "it" is. "When did he die" does not.
 const PLAIN = /^(?:who|whos|whom|whose|when|where|wheres|which|what|whats|how|why|did|do|does|was|were|is|are|has|have|had|the|a|an|of|in|on|at|to|for|by|from|with|and|or|but|so|please|tell|give|show|me|about|many|much|old|tall|long|far|big|large|high|deep|heavy|fast|s)$/i
@@ -457,9 +459,12 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const fresh = !lookup.showed(before)
       // "Yorick doesn't have hooks": the answer before came from the model's own mind, so another one from there is no better.
       const doubted = web && need !== 'look' && lookup.doubted(ask, before)
-      if (doubted && ((await require('./need.cjs').sort(engine, doubted, signal).catch(() => { signal.throwIfAborted() })) === 'web' || factual(doubted))) turn.truth = await outside(lookup.AGAIN + JSON.stringify(doubted))
+      // "Wait, double check the minimum bandwidth": then the search is for what the message names.
+      const point = doubted && lookup.checks(ask)
+      if (doubted && ((await require('./need.cjs').sort(engine, doubted, signal).catch(() => { signal.throwIfAborted() })) === 'web' || factual(doubted))) turn.truth = await outside(lookup.AGAIN + JSON.stringify(doubted) + (point ? lookup.POINT + JSON.stringify(point) + '. Search for exactly that.' : ''))
       // A question about the past has one answer for good, so it is only looked up where the model is not sure of it.
-      else if (need === 'web' && web && !lookup.story(ask) && !(factual(ask) && /\b(?:was|were|did|had)\b/i.test(ask) && !/\b(?:last|latest|recent|current|this)\b/i.test(ask)) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
+      // Two generations side by side, such as "USB4 vs Thunderbolt 4 specs", are looked up also where the model sorted them as known.
+      else if ((need === 'web' || (!need && lookup.specs(ask) && factual(ask))) && web && !lookup.story(ask) && !(factual(ask) && /\b(?:was|were|did|had)\b/i.test(ask) && !/\b(?:last|latest|recent|current|this)\b/i.test(ask)) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
       else if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK, home: !!inner(ask) }
       if (need === 'talk' && alone) {
         turn.truth = { note: TALK }
