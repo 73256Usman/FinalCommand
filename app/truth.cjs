@@ -69,10 +69,10 @@ function show({ n, d }) {
   return { value: minus + scaled / scale + (rest ? '.' + rest : ''), exact: (n * scale) % d === 0n }
 }
 // "The square root of 16 + 9", "half of 10 + 2" and "negative 3 + 5": the word in front changes what the signs say.
-const WRAPS = /(?<![a-z])(?:(?:roots?|logarithm|log|factorial|reciprocal|inverse|opposite|negative|absolute value|average|mean|median|half|halves|thirds?|quarters?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?|hundredths?|double|twice|triple|squares?|cubes?|percent(?:age)?|remainder|modulus|sine|cosine|tangent)\s+of|(?:sqrt|cbrt|ln|log|sin|cos|tan|abs|roots?|double|twice|triple|thrice|half|negative)(?:\s+of)?)\s*$/
+const WRAPS = /(?<![a-z])(?:(?:roots?|logarithm|log|factorial|reciprocal|inverse|opposite|negative|absolute value|average|mean|median|half|halves|thirds?|quarters?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?|hundredths?|double|twice|triple|squares?|cubes?|percent(?:age)?|remainder|modulus|sine|cosine|tangent)\s+of|(?:sqrt|cbrt|ln|log|sin|cos|tan|abs|roots?|double|twice|triple|thrice|half|negative)(?:\s+of)?)\s*$|[√∛∜±]\s*$/
 // "3 + 4 factorial", "3 + 4 dozen", "6 + 3 over 3", "4 + 2 times three", "3 + 4 all squared" and "3 + 4 then doubled": the sum goes on in words.
 // "The sum of 3 + 4 and 5" and "divide 3 + 4 by 7" have one more number. "To 2 decimals" only says how to write the result.
-const GOES_ON = /^\s*(?:[+*/^]\s*[a-z(]|-\s*(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|itself|pi)\b|,?\s*(?:factorial|hundred|thousand|million|billion|trillion|dozen|mod(?:ulo)?|over|halves|thirds|quarters|fourths|fifths|sixths|sevenths|eighths|ninths|tenths|hundredths|thousandths|raised|negative|doubled|tripled|halved)\b|to the (?!nearest)|all\s*(?:[+*/^-]|over\b|to the\b|raised\b)|,?\s*(?:and )?then\s*(?:[+*/^-]|\w+ed\b|add|subtract|multipl|divid|double|triple|halve|square|cube)|(?:and|to|from|by|with|into)\s+\(?-?\d[\d.,]*(?!\s*(?:decimal|place|digit|dp\b|d\.p|sig|s\.f)))/
+const GOES_ON = /^\s*(?:[+*/^]\s*[a-z(]|-\s*(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|itself|pi)\b|,?\s*(?:factorial|hundred|thousand|million|billion|trillion|dozen|mod(?:ulo)?|over|halves|thirds|quarters|fourths|fifths|sixths|sevenths|eighths|ninths|tenths|hundredths|thousandths|raised|negative|doubled|tripled|halved)\b|to the (?!nearest)|all\s*(?:[+*/^-]|over\b|to the\b|raised\b)|,?\s*(?:and )?then\s*(?:[+*/^-]|\w+ed\b|add|subtract|multipl|divid|double|triple|halve|square|cube)|(?:and|to|from|by|with|into)\s+\(?-?\d[\d.,]*(?![\d.,]|\s*(?:decimal|place|digit|dp\b|d\.p|sig|s\.f)))/
 // The sum in a short question, written in words or signs. A date or a version number is not a sum.
 function sum(ask) {
   if (ask.length > 300) return null
@@ -89,6 +89,9 @@ function sum(ask) {
     .filter((s) => /[\d)%]\s*[+\-*/^]\s*[\d(.-]/.test(s))
   if (found.length !== 1) return null
   const [source] = found
+  // "A tip of 15-20 percent" is a range, also in "15-20 percent of 80".
+  const range = /(?<![\d.)%])(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)%/.exec(source)
+  if (range && +range[1] < +range[2]) return null
   const at = line.indexOf(source), before = line.slice(0, at), behind = line.slice(at + source.length)
   // Half of "8:30", "6e23" or "CVE-2024-3094", the "2 - 14" of "3x^2 - 14x", and a comma that may be a decimal point.
   if (/\d[:e]$|\^\s*$/.test(before) || /^[a-z](?![a-z])/.test(behind) || (/^-/.test(source) && /[a-z]$/.test(before)) || /^[:e]\d/.test(behind) || /,(?!\d{3}(?!\d))/.test(source)) return null

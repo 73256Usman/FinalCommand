@@ -14,17 +14,17 @@ const OTHER = /^\W*(?:wie ?viel uhr ist es|wie sp[äa]t ist es|welche[rsn]? (?:t
 const NAMES = { eastern: 'America/New_York', est: 'America/New_York', edt: 'America/New_York', et: 'America/New_York', central: 'America/Chicago', cst: 'America/Chicago', cdt: 'America/Chicago', ct: 'America/Chicago', mountain: 'America/Denver', mst: 'America/Denver', mdt: 'America/Denver', pacific: 'America/Los_Angeles', pst: 'America/Los_Angeles', pdt: 'America/Los_Angeles', pt: 'America/Los_Angeles', utc: 'UTC', gmt: 'UTC', zulu: 'UTC', cet: 'Europe/Paris', cest: 'Europe/Paris', jst: 'Asia/Tokyo', england: 'Europe/London', scotland: 'Europe/London', wales: 'Europe/London', britain: 'Europe/London', uk: 'Europe/London',  uae: 'AE', nyc: 'America/New_York', la: 'America/Los_Angeles' }
 // The list of countries has "Türkiye", "Czechia" and "Myanmar (Burma)". People also write these.
 const ALSO = { turkey: 'TR', turkiye: 'TR', 'czech republic': 'CZ', czechia: 'CZ', korea: 'KR', holland: 'NL', myanmar: 'MM', burma: 'MM', 'ivory coast': 'CI', 'cote d ivoire': 'CI', swaziland: 'SZ', eswatini: 'SZ', macedonia: 'MK', 'east timor': 'TL', 'timor leste': 'TL', vatican: 'VA', palestine: 'PS', bosnia: 'BA', 'bosnia and herzegovina': 'BA', trinidad: 'TT', 'trinidad and tobago': 'TT', 'great britain': 'GB', emirates: 'AE', 'cape verde': 'CV', 'cabo verde': 'CV', 'dr congo': 'CD' }
-// Big cities and states that have no zone of their own name: each lies in the zone of a neighbour.
+// Big cities and states that have no zone of their own name: each lies in the zone of a neighbour. The states stand behind the semicolon.
 const WITHIN = {
-  'America/New_York': 'washington dc, washington d c, boston, miami, atlanta, philadelphia, orlando, charlotte, pittsburgh, baltimore, cleveland, tampa, new york city, manhattan, brooklyn, new jersey, massachusetts, pennsylvania, virginia, north carolina, ohio, connecticut, maryland',
-  'America/Chicago': 'houston, dallas, austin, san antonio, minneapolis, new orleans, nashville, st louis, kansas city, milwaukee, memphis, illinois, minnesota, wisconsin, louisiana, alabama, missouri, oklahoma',
-  'America/Denver': 'salt lake city, albuquerque, colorado, utah, new mexico, wyoming, montana',
-  'America/Phoenix': 'arizona, tucson',
-  'America/Los_Angeles': 'san francisco, seattle, san diego, las vegas, sacramento, silicon valley, california, nevada',
-  'America/Anchorage': 'alaska',
-  'Pacific/Honolulu': 'hawaii',
+  'America/New_York': 'washington dc, washington d c, boston, miami, atlanta, philadelphia, orlando, charlotte, pittsburgh, baltimore, cleveland, tampa, new york city, manhattan, brooklyn; new jersey, massachusetts, pennsylvania, virginia, north carolina, ohio, connecticut, maryland',
+  'America/Chicago': 'houston, dallas, austin, san antonio, minneapolis, new orleans, nashville, st louis, kansas city, milwaukee, memphis; illinois, minnesota, wisconsin, louisiana, alabama, missouri, oklahoma',
+  'America/Denver': 'salt lake city, albuquerque; colorado, utah, new mexico, wyoming, montana',
+  'America/Phoenix': 'tucson; arizona',
+  'America/Los_Angeles': 'san francisco, seattle, san diego, las vegas, sacramento, silicon valley; california, nevada',
+  'America/Anchorage': '; alaska',
+  'Pacific/Honolulu': '; hawaii',
   'America/Toronto': 'montreal, ottawa',
-  'America/Edmonton': 'calgary, alberta',
+  'America/Edmonton': 'calgary; alberta',
   'America/Mexico_City': 'guadalajara',
   'America/Sao_Paulo': 'rio de janeiro, rio, brasilia',
   'Europe/London': 'manchester, liverpool, edinburgh, glasgow, cardiff, belfast, leeds',
@@ -53,10 +53,14 @@ const WITHIN = {
 }
 const plain = (s) => String(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim()
 let table
+// Countries and states. Singapore is a city as well and is not one of them.
+const lands = new Set(['texas', 'florida', 'uk', 'england', 'scotland', 'wales', 'britain'])
+const AMERICA = /^(?:usa?|america|(?:united )?states|united states of america)$/
+const land = (place) => { const key = plain(place); return lands.has(key) || lands.has(NAMES[key]) || AMERICA.test(key) }
 function zones(place) {
   const key = plain(place).replace(/ (?:time|standard time|time zone)$/, '')
   // The four that nearly everybody means.
-  if (/^(?:usa?|america|(?:united )?states|united states of america)$/.test(key)) return ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles']
+  if (AMERICA.test(key)) return ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles']
   const short = NAMES[key]
   if (short?.length > 2) return [short]
   if (!table) {
@@ -79,12 +83,12 @@ function zones(place) {
       try { name = names.of(code) } catch {}
       if (!name) continue
       const list = inside(code)
-      if (list.length && !table.has(plain(name))) { table.set(plain(name), list); table.set(code, list) }
+      if (list.length && !table.has(plain(name))) { table.set(plain(name), list); table.set(code, list); lands.add(plain(name)).add(code) }
     }
-    for (const [name, code] of Object.entries(ALSO)) { const list = inside(code); if (list.length && !table.has(name)) table.set(name, list) }
+    for (const [name, code] of Object.entries(ALSO)) { const list = inside(code); if (list.length && !table.has(name)) { table.set(name, list); lands.add(name) } }
     // A zone that this PC does not know is left out, and a real zone of that name comes first.
     const known = (zone) => { try { return !!new Intl.DateTimeFormat('en', { timeZone: zone }) } catch { return false } }
-    for (const [zone, places] of Object.entries(WITHIN)) if (known(zone)) for (const name of places.split(', ')) if (!table.has(name)) table.set(name, [zone])
+    for (const [zone, places] of Object.entries(WITHIN)) if (known(zone)) places.split('; ').forEach((part, i) => { for (const name of part.split(', ')) if (name && !table.has(name)) { table.set(name, [zone]); if (i) lands.add(name) } })
   }
   // "Saint Louis" and "St. Louis" are one place.
   return table.get(short || key) || table.get(key.replace(/^saint /, 'st ')) || []
@@ -102,9 +106,17 @@ const named = (at, zone) => { const long = new Intl.DateTimeFormat('en-US', { ti
 // Where the second half is unknown, the first one alone could be another town of that name, as in "London, Ontario".
 function where(place, at) {
   const whole = zones(place), cut = place.lastIndexOf(',')
-  if (whole.length || cut < 0) return whole
-  const land = zones(place.slice(cut + 1)), there = new Set(land.map((z) => offset(at, z))), town = zones(place.slice(0, cut)).filter((z) => there.has(offset(at, z)))
-  return town.length ? town : land
+  if (whole.length || cut < 0 || /,|\band\b/i.test(place.slice(0, cut))) return whole
+  const behind = zones(place.slice(cut + 1)), there = new Set(behind.map((z) => offset(at, z))), town = zones(place.slice(0, cut)).filter((z) => there.has(offset(at, z)))
+  // Which of the zones of Russia or Texas an unknown town lies in is not known here.
+  return town.length ? town : there.size === 1 ? behind : []
+}
+// "London and Tokyo" and "New York, London, Tokyo" are asked for one by one. "Paris, Texas" is one place.
+function each(place, at) {
+  const list = place.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).filter(Boolean)
+  if (list.length < 2 || zones(place).length || (list.length === 2 && place.includes(',') && land(list[1]))) return []
+  const all = list.map((p) => [p, zones(p)])
+  return all.every(([, z]) => new Set(z.map((x) => offset(at, x))).size === 1) ? all.map(([p, z]) => [p, z[0]]) : []
 }
 // The note for such a question, or '' for every other request.
 function answer(ask, at = new Date(), here = HERE()) {
@@ -116,6 +128,8 @@ function answer(ask, at = new Date(), here = HERE()) {
   const place = m?.groups?.place?.trim()
   const end = ' Answer in one short sentence with only the part that was asked for. No tool is needed.'
   if (!place || /^(?:here|my (?:area|city|town|place|zone|time ?zone)|this (?:area|city|place))$/i.test(place)) return own + ' That is the local time of the person. Say this time and not UTC.' + end
+  const several = each(place, at)
+  if (several.length) return `${own} ${several.map(([p, z]) => `In ${p} it is ${say(at, z)} (${offset(at, z)}).`).join(' ')} Say each of these times.` + end
   const seen = new Map()
   for (const z of where(place, at)) { const o = offset(at, z); if (!seen.has(o)) seen.set(o, z) }
   // "The date in the report" is no place. "What time is it in Islamabad" is one, also when no zone has its name.

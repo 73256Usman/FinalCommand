@@ -26,8 +26,13 @@ test('Countries by their other names, and big cities and states inside the zone 
 test('A town with its country or state', () => {
   for (const [s, want] of [['what time is it in Sydney, Australia', /In Sydney, Australia it is 0?6:59 .*UTC\+11:00/], ['what time is it in Paris, France', /UTC\+01:00\)\. Say/], ['what time is it in Georgia, USA', /UTC-05:00\)\. Say/], ['what time is it in Springfield, Illinois', /UTC-06:00\)\. Say/],
     // Not the Paris that has a zone, and a London that the app cannot place.
-    ['what time is it in Paris, Texas', /Chicago .*Denver /], ['what time is it in London, Ontario', /no time zone stored under the name London, Ontario/]]) assert.match(ny(s), want, s)
+    ['what time is it in Paris, Texas', /no time zone stored under the name Paris, Texas/], ['what time is it in Sochi, Russia', /no time zone stored under the name Sochi, Russia/], ['what time is it in Russia', /has several time zones/], ['what time is it in Kingston, Jamaica', /In Kingston, Jamaica it is/], ['what time is it in London, Ontario', /no time zone stored under the name London, Ontario/]]) assert.match(ny(s), want, s)
   assert.equal(ny('what is the date in the report, and who wrote it'), '')
+})
+test('Several places in one question', () => {
+  // Each with its own time, and never the time of the last one for all of them.
+  for (const [s, want] of [['what time is it in New York, London, Tokyo', /In New York it is 0?2:59.*In London it is 0?7:59.*In Tokyo it is 0?4:59/], ['what time is it in London and Tokyo', /In London it is .*UTC\+00:00.*In Tokyo it is .*UTC\+09:00/], ['what time is it in London, Tokyo', /In London it is .*In Tokyo it is/], ['what time is it in Tokyo, Singapore', /In Tokyo it is .*UTC\+09:00.*In Singapore it is .*UTC\+08:00/], ['what time is it in Boston, Seattle, and Paris', /In Boston .*In Seattle .*In Paris/],
+    ['what time is it in Dublin, Ohio', /In Dublin, Ohio it is .*UTC-05:00/], ['what time is it in Shibuya, Tokyo', /In Shibuya, Tokyo it is .*UTC\+09:00/], ['what time is it in Munich, Germany', /In Munich, Germany it is .*UTC\+01:00/], ['what time is it in London, UK', /In London, UK it is .*UTC\+00:00/], ['what time is it in Springfield, London, Tokyo', /no time zone stored under the name Springfield, London, Tokyo/]]) assert.match(ny(s), want, s)
 })
 test('Everything else stays a normal request', () => {
   for (const s of ['what time is the meeting', 'what is the date format in iso', 'what time does the store close today', 'time complexity of quicksort', 'what day is christmas', 'set the time on my pc', 'day trading tips', 'what is the time limit', 'rename files by date', 'what is a time zone', 'what is the date in report.pdf', 'what is the date in the letter', 'convert 1700000000 to utc', 'write a script that prints the current time', 'how long until 5pm'])
