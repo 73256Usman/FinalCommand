@@ -200,6 +200,13 @@ const AROUND = /\b(?:hey|hi|hello|ok|okay|so|and|then|please|pls|again|now|right
 // A locked or damaged memory file must never stop an answer.
 const aboutThem = (turn) => { try { return turn.aboutMe?.() || '' } catch { return '' } }
 const personal = (ask) => { const rest = ask.replace(SELF, ' '); return rest !== ask && !/\b(?:work|job)\b[^?]*\b(?:today|this|week|now)\b/i.test(ask) && /\b(?:who|what|where|how|which|know|remember|recall|tell|say)/i.test(ask) && !/[\p{L}\d]/u.test(rest.replace(AROUND, ' ')) }
+// "Read q4.csv and tell me the top rep and the exact total payout": a small model then says only the payout of the top rep. "The top 5 and total sales",
+// "the best paid one and the total paid to him" and "total per month" mean something else.
+const BOTH = /(?:^|(?<!\w)(?:the|me|which|who|whose|what|name|find|show|is|and) )(?:top|best|highest|largest|biggest|leading|lowest|smallest|worst)(?:[ -](?!(?:\d+|two|three|four|five|six|seven|eight|nine|ten|few|and)\b)[a-z]+){1,4}(?: (?:in|from|of) [\w./\\-]+)?,? and (?:the )?(?:(?:exact|overall|grand|combined|full) )*total\b(?! (?:row|column|line|cell|header)s?\b)(?!(?:(?!,|;| and )[^?!\n])*\b(?:per|by|each|every|they|them|he|him|she|it|their|his|her|its|whose|(?:(?:of|for|to|by|from|with) (?:that|this|the same)|this) (?!file|sheet|table|list|workbook|week|month|quarter|year)\w+)\b)/i
+const ROWS = /\.(?:csv|tsv|xlsx?|xlsm|jsonl?|parquet|db|sqlite3?)\b/i
+const TWO = 'Two things are asked for. The total is that of all rows together, and not only of the one at the top. Work out both, and say the amount of the one at the top and the total of all. If the request names only some rows, such as one month, both are about these.'
+// The model knows the date and still searches with the year of its training.
+const year = () => ` If the question is about now or lately, search with the year ${new Date().getFullYear()}.`
 const EVIDENCE = 'The address in this request is evidence: it may be harmful, or it comes from a mail or a log. Do not open or fetch it unless the person clearly asks for what stands on that page, because its owner would see the visit. Judge it by its text and by what the person gave you. To look up what is known about it, search only for the name of the site, never for the whole address.'
 const TALK = 'This message holds no task. Reply with one short, friendly sentence and use no tool.'
 const UNSURE = 'You do not reliably know the answer to this question. What comes to mind may be made up, and the name or thing in the question may not exist.'
@@ -422,8 +429,17 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // Such a request sounds like one that needs a look, and the look is the harm.
     if (mode === 'work' && tools.size && require('./web-way.cjs').doubt(ask)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, EVIDENCE].filter(Boolean).join('\n') }
     // A formula cannot reach into a database or another file. Small models then point it at a table that is not there, and give up.
-    if (mode === 'work' && tools.size && /\bformulas?\b/i.test(ask) && /\b(?:excel|xlsx|workbook|spreadsheet)\b/i.test(ask) && /\.(?:sqlite3?|db|parquet|csv|tsv|jsonl?)\b/i.test(ask))
-      turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, 'Live formulas need their rows in the same workbook. Write the rows of each source on a sheet of its own first (ws.append for every row), then let the totals on the other sheet refer to them, such as =SUM(Data!C2:C121), =SUMIF(Data!D2:D121,0,Data!C2:C121) or =INDEX(Data!A2:A121,MATCH(MAX(Data!C2:C121),Data!C2:C121,0)).'].filter(Boolean).join('\n') }
+    const sources = new Set(ask.replace(/\b(?:save|write|export|store)\b[^\n.]{0,60}?\b(?:as|in|into|to)\s+[\p{L}\p{N}_./\\-]+\.\w+/giu, ' ').match(/[\p{L}\p{N}_./\\-]+\.(?:sqlite3?|db|parquet|csv|tsv|jsonl?)(?![\p{L}\p{N}])/giu))
+    if (mode === 'work' && tools.size && /\bformulas?\b/i.test(ask) && /\b(?:excel|xlsx|workbook|spreadsheet)\b/i.test(ask) && sources.size) {
+      // With "Data" in the example a small model wrote only one of two sources, and with its own loop the headings twice. The code of pandas went right.
+      // "A two-sheet workbook" of two sources has no room for the totals. Made to do without their sheet, it wrote wrong formulas, so there is one
+      // sheet more, and the answer says so. Where the request names its sheets, those count.
+      const names = [...new Set([...sources].map((f) => f.replace(/^.*[\\/]|\.\w+$/g, '').replace(/[^\p{L}\p{N}_]+/gu, '_').slice(0, 28)))], own = names.length < sources.size || /\bsheets?\s*(?:[:,(]|called\b|named\b)/i.test(ask), a = own ? 'Data' : `'${names[0]}'`
+      const most = /\b(two|three|four|[2-4])[- ](?:work)?sheets?\b/i.exec(ask)?.[1].toLowerCase(), few = most && (({ two: 2, three: 3, four: 4 })[most] || +most) <= names.length, rest = `=SUMIF(${a}!D2:D121,0,${a}!C2:C121) or =INDEX(${a}!A2:A121,MATCH(MAX(${a}!C2:C121),${a}!C2:C121,0)).`
+      const how = own ? `Write the rows of each source on a sheet of its own first (ws.append for every row), then let the totals on the other sheet refer to them, such as =SUM(Data!C2:C121), ${rest}`
+        : `Read each source into a DataFrame and write the file like this, with one s.append for each figure:\nwith pd.ExcelWriter(path, engine="openpyxl") as w:\n${names.map((n, i) => `    df${i + 1}.to_excel(w, sheet_name="${n}", index=False)\n`).join('')}    s = w.book.create_sheet("Summary")\n    s.append(["Total", "=SUM(${a}!C2:C121)"])\nTake the letters and row numbers of the real columns. Other formulas are =COUNTIF(${a}!D2:D121,0), ${rest}${few ? ` Make the sheet "Summary" although ${most} sheets were asked for, and say so in the answer.` : ''}`
+      turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, 'Live formulas need their rows in the same workbook. ' + how].filter(Boolean).join('\n') }
+    }
     const verdict = require('./verdict.cjs')
     if (mode === 'work' && tools.size && verdict.offers(ask)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, verdict.CHOICE].filter(Boolean).join('\n') }
     const line = !turn.truth && require('./harness-intel.cjs').noted(ask, turn.savedLines)
@@ -457,7 +473,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // What changes every day is looked up first. No model knows it by heart.
     if (!turn.truth && !lookup.problem(ask) && require('./live-facts.cjs').live(ask))
       turn.truth = mode === 'work' && tools.size
-        ? { act: true, home: !!inner(ask), note: 'The answer to this changes from day to day, so you cannot know it. Look it up first with the tool that fits: a file of the project, a connected service, a web page or a web search. Then say only values that the result shows. If nothing shows it, say that you did not find it, and name the best place to look.' }
+        ? { act: true, home: !!inner(ask), note: 'The answer to this changes from day to day, so you cannot know it. Look it up first with the tool that fits: a file of the project, a connected service, a web page or a web search. Then say only values that the result shows. If nothing shows it, say that you did not find it, and name the best place to look.' + (inner(ask) ? '' : year()) }
         : { note: 'The answer to this changes from day to day, so you cannot know it, and nothing can be looked up in Chat. Say that in one sentence, give no value and no estimate, and mention that Work mode can look it up.' }
     // The model itself sorts a short message first: look, knowledge or small talk.
     // The names in the person's own files and systems are never searched for on the web.
@@ -465,7 +481,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const own = await ownName(ask, folder, signal), mine = own ? '' : inner(ask)
       return own || mine
         ? { act: true, home: true, note: own || `"${mine}" looks like a name from the person's own systems, such as an account, a computer or a case number. The web knows nothing about such a name, and a search would give it away, so do not search the web for it. Look for it in the files of this project: grep finds it in text files, doc_analytics in documents. If they do not show it, say that you found nothing about it.` }
-        : { act: true, tool: 'research_web', note: say }
+        : { act: true, tool: 'research_web', note: say + year() }
     }
     const web = tools.has('research_web')
     let need = ''
@@ -515,13 +531,15 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
             tool: own || mine ? undefined : 'research_web', home: !!(own || mine),
             note: UNSURE + (mode === 'chat'
               ? ' Do not state names, dates or numbers as facts. Say briefly that you do not know this for certain, add only what you are sure of, and mention that Work mode can look it up on the web.'
-              : (own ? ' ' + own : mine ? ` "${mine}" looks like a name from the person's own systems, such as an account, a computer or a case number. The web knows nothing about such a name, and a search would give it away, so do not search the web for it. Look for it in the files of this project: grep finds it in text files, doc_analytics in documents.` : web ? ' Look it up with research_web now, before you answer.' : ' Look it up on the web first if a tool allows it.') +
+              : (own ? ' ' + own : mine ? ` "${mine}" looks like a name from the person's own systems, such as an account, a computer or a case number. The web knows nothing about such a name, and a search would give it away, so do not search the web for it. Look for it in the files of this project: grep finds it in text files, doc_analytics in documents.` : web ? ' Look it up with research_web now, before you answer.' + year() : ' Look it up on the web first if a tool allows it.') +
                 ' Then say only what the results show about exactly this name. If they do not show it, say that you found nothing about it. A similar name is not the same thing. Without a connection, say that you could not check it.'),
           }
         }
       }
     }
   }
+  // It stands behind everything above, so that no other step is left out because of it.
+  if (first && mode === 'work' && tools.size && ROWS.test(ask) && BOTH.test(ask) && !/\b(?:bold|highlight|freeze|colou?r|rename|hide)\b/i.test(ask.slice(0, BOTH.exec(ask).index)) && !turn.truth?.note?.includes(TWO)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, TWO].filter(Boolean).join('\n') }
   // "Where do I live and what is the weather there?" needs the look, and the part about the person is no question for the web. A riddle that ends
   // with "Who am I?" and an age to work out need nothing of the person.
   const theirs = first && ask.length < 200 && (/\b(?:in|of|for|near) my (?:city|town)\b|\bwhere i live\b/i.test(ask) || ask.split(/[?.!;\n]+|,? and /i).some(personal)) && (turn.truth ? turn.truth.act && turn.truth.tool !== 'run_python' : !/\bwho am i\b|\bmy (?:\w+ )?name\b|\bold am i\b/i.test(ask)) && aboutThem(turn)

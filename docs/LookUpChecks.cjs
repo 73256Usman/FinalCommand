@@ -37,6 +37,12 @@ async function first() {
   }
   const plain = await go('what is my biggest counter as yorick', { kind: 'W' })
   check(/action web_search/.test(plain.text) && /do not guess the address/.test(plain.text) && /do not fill the gap/.test(plain.text), '162: with a search and without a guess', plain.text)
+  // "This month" was searched with the year in which the training of the model ended.
+  const lately = await go('any news about Taylor Swift this month?', { kind: 'W' })
+  check(web(lately) && lately.text.includes(`search with the year ${new Date().getFullYear()}`), 'a search about now has the year of today', lately.text)
+  for (const [ask, o] of [['What is the current price of a Tesla Model 3?', { kind: 'W' }], ['Who is the mayor of Belquar?', { kind: 'K', sure: -0.6 }]]) { const r = await go(ask, o); check(r.must && r.text.includes(`search with the year ${new Date().getFullYear()}`), 'the year of today, whichever way the search comes about: ' + ask, r.text) }
+  // The note about two amounts once took the place of this step.
+  check(web(await go('Who is the top scorer in NBA history and total points scored?', { kind: 'W' })), 'a top one and a total are looked up like anything else')
   // "What is my name and what do I do for work?" was searched for as "<name> <town> work profession", with what the app knows about the person.
   for (const ask of ['what is my name and what do I do for work?', 'what is my name?', "what's my job", 'who am I?', 'where do I live?', 'how old am I', 'do you remember my name?', 'what do you know about me?', 'where do I live now?', 'do you know where I live?', 'tell me where I live', 'where am I from?', "what's my name and age?", 'What do you know about me so far?', 'How old am I exactly?', 'What do I do for work these days?']) { const r = await go(ask, { kind: 'W' }); check(!r.must && !r.tool && /asks about themselves/.test(r.text), 'the person is not searched for: ' + ask, r.text) }
   // "Where do I live?" got "that is not stored anywhere" while the town was stored.

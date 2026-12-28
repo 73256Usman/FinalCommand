@@ -100,8 +100,8 @@ function grids(file) {
   const shared = [...z.read('xl/sharedStrings.xml').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => plain(m[1]))
   const goes = new Map([...z.read('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b[^>]*>/g)].map((m) => [/\bId="([^"]*)"/.exec(m[0])?.[1], /\bTarget="\/?(?:xl\/)?([^"]*)"/.exec(m[0])?.[1]]))
   return [...z.read('xl/workbook.xml').matchAll(/<sheet\b[^>]*>/g)].slice(0, 40).map((m) => {
-    const rows = new Map()
-    for (const r of [...z.read('xl/' + goes.get(/\br:id="([^"]*)"/.exec(m[0])?.[1])).matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)].slice(0, 5000)) {
+    const rows = new Map(), xml = z.read('xl/' + goes.get(/\br:id="([^"]*)"/.exec(m[0])?.[1]))
+    for (const r of [...xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)].slice(0, 5000)) {
       const row = new Map()
       for (const c of r[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const at = [...(/\br="([A-Z]+)/.exec(c[1])?.[1] || '')].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0), raw = /<v>([\s\S]*?)<\/v>/.exec(c[2] || '')?.[1]
@@ -110,7 +110,7 @@ function grids(file) {
       }
       if (row.size) rows.set(Number(/\br="(\d+)"/.exec(r[1])?.[1]), row)
     }
-    return { name: plain(/\bname="([^"]*)"/.exec(m[0])?.[1] || ''), rows }
+    return { name: plain(/\bname="([^"]*)"/.exec(m[0])?.[1] || ''), rows, ...(!/<(?:c|drawing)\b/.test(xml) && { bare: true }) }
   })
 }
 const letter = (n) => (n > 26 ? letter(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
@@ -564,6 +564,8 @@ function plainLines(file, asked) {
   if (lines.length + (body.match(/<w:br\s*\/>/g) || []).length < (TITLED.test(asked) && !/\b(?:letters?|e-?mails?)\b/i.test(asked) && lines.every((p) => p.replace(/<[^>]*>/g, '').length < 120) ? 3 : 6) || body.length > 5e6 || /<w:(?:tbl|drawing|pict|b|bCs|i|u|jc|sz|color)[ />]/.test(body) || lines.some((p) => /<w:pStyle w:val="(?!(?:BodyText|FirstParagraph|Compact|Normal|PlainText)")/.test(p))) return ''
   return `holds only plain lines without one heading or any design, and the request wants more than that. Write the same content to a .md file with # for the name or title, ## for each section and - for lists, then turn that file into ${path.basename(file)} with doc_analytics convert_doc`
 }
+// openpyxl begins with an empty sheet called "Sheet", and a small model leaves it there.
+const surplus = (all) => (all.some((s) => s.bare && s.name === 'Sheet') && all.some((s) => s.rows.size) ? 'has an empty sheet "Sheet" that nobody asked for. Remove it with del wb["Sheet"] and save' : '')
 function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '', sources = [] } = {}) {
   let out = []
   try {
@@ -611,6 +613,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (none) out.push(ready(none))
     if (ext === 'xlsx' && fresh && !none && info.size < 3e6) { const own = require('./sheet-source.cjs'), all = grids(file), s = own.flattened(all) || own.lost(all, sources, asked); if (s) out.push(s) }
     if (ext === 'xlsx' && fresh && !none && info.size < 3e6) { const s = topless(grids(file), asked); if (s) out.push(s) }
+    if (ext === 'xlsx' && fresh && info.size < 3e6) { const s = surplus(grids(file)); if (s) out.push(s) }
     if (ext === 'xlsx' && !none) { const s = unsummed(file, about, { fresh, asked }); if (s) out.push(ready(s)) }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) out.push(...miscounted(file, folder))
     if (fresh && ext === 'xlsx' && info.size < 3e6) for (const { name, rows } of grids(file).slice(0, 8)) {

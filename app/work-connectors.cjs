@@ -534,9 +534,9 @@ function register(ctx, defineTool) {
         else if (['remove', 'rm'].includes(act)) act = 'delete'
         const norm = { ...args, outputPath: args?.outputPath || args?.output || args?.file || args?.path || '' }
         try {
-          if (act === 'add') return engagementsDb.addFinding(norm)
+          if (act === 'add') return engagementsDb.proven(engagementsDb.addFinding(norm), norm, wd)
           if (act === 'list') return { findings: engagementsDb.listFindings(norm) }
-          if (act === 'update') return engagementsDb.updateFinding(norm.id, norm)
+          if (act === 'update') return engagementsDb.proven(engagementsDb.updateFinding(norm.id, norm), norm, wd)
           if (act === 'delete') return engagementsDb.deleteFinding(norm.id)
           if (act === 'export_report') return engagementsDb.exportReport({ ...norm, cwd: wd })
           return { error: `Unknown engagement_findings action "${act}". Valid actions: add, list, update, delete, export_report.` }

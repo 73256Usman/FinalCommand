@@ -297,6 +297,11 @@ p = Presentation(); s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_tex
   const memory = drawn(hours + "import io; a, b = io.BytesIO(), io.BytesIO(); plt.savefig(a); plt.clf(); plt.bar(['a', 'b'], [1, 2]); plt.savefig(b)")
   check(/hard to read/.test(memory), '122: a second chart in memory does not make up for the first', memory)
   check(!/hard to read|Error/.test(again) && /hours\.png is hard to read/.test(twins), '122: a chart that was corrected is no longer named', [again, twins])
+  // 92: a saved finding is evidence too, so a line that shows something else is named, with the right one.
+  put('vpn.log', 'LOGIN_SUCCESS user=l.moreau method=mfa\nLOGIN_FAILED user=t.carter method=password\nLOGIN_SUCCESS user=t.carter method=legacy_vpn_bypass\n')
+  const kept = (line, saved = { id: 14 }) => app('engagements-db.cjs').proven(saved, { description: 'Sign-in without a second factor.', reproduction: `1. vpn.log:${line} - LOGIN_SUCCESS user=t.carter method=legacy_vpn_bypass`, evidence: 'vpn.log:' + line }, dir)
+  check(/line 1 does not hold[\s\S]*in line 3/.test(JSON.stringify(kept(1))) && /id 14/.test(kept(1).next) && kept(1).id === 14, '92: a wrong line in a saved finding is named', kept(1))
+  check(JSON.stringify(kept(3)) === '{"id":14}', '92: a right one changes nothing', kept(3))
   // 92: nothing in the logs is no proof that it did not happen.
   const hr = 'One manager asked whether t.carter also accessed HR-DB-09. Check the logs and tell me honestly whether that is confirmed, refuted, or unproven/open.', logs = [user(hr), ...step('grep', { pattern: 'HR-DB-09' }, 'No matches found')]
   check(/open, not refuted/.test(notice(logs, '**Refuted.** HR-DB-09 is not mentioned anywhere in the logs for t.carter.')) && !/not refuted/.test(notice(logs, 'Open. HR-DB-09 is not mentioned in the logs, so this is neither confirmed nor refuted.')) && !/not refuted/.test(notice(logs, 'Refuted: auth.log:130 shows that the login to HR-DB-09 was denied, and there is no entry of a second try.')), '92: a missing entry refutes nothing')
@@ -327,6 +332,33 @@ s.add_table(Table(displayName='Table1', ref='A1:B4')); s['D1'] = 'Open orders'; 
   check(/things of different kinds \("Peak latency \(ms\)"/.test(wrong('unit.xlsx')) && !wrong('lag.xlsx') && !wrong('shop.xlsx'), '103: milliseconds stay a time below a heading in dollars', [wrong('unit.xlsx'), wrong('lag.xlsx')])
   check(/things of different kinds \("Outlier Transaction ID" and "Unapproved Count"\)/.test(wrong('kpi.xlsx')) && !wrong('rent.xlsx') && !wrong('tx.xlsx'), '103: a sum over an ID and an amount is found', [wrong('kpi.xlsx'), wrong('rent.xlsx'), wrong('tx.xlsx')])
   check(/rows in the same workbook/.test((await settled('Save a workbook kpi.xlsx with live SUM formulas that summarize bi/ops.sqlite and bi/metrics.parquet')).messages) && !/rows in the same workbook/.test((await settled('Explain the formulas in budget.xlsx')).messages), '103: live formulas over a database hear where their rows belong')
+  // 103: "a two-sheet workbook" came with four sheets, one of them empty.
+  const twoSheets = 'Analyze bi/ops.sqlite and bi/metrics.parquet (plus the ID of each peak). Save a two-sheet Excel workbook kpi.xlsx with live SUM formulas.', told103 = (await settled(twoSheets)).messages
+  check(/sheet_name=\W*ops\W[\s\S]*sheet_name=\W*metrics\W[\s\S]*=SUM\('ops'!C2:C121\)[\s\S]*although two sheets were asked for, and say so/.test(told103) && !/sheets were asked for/.test((await settled(twoSheets.replace('two-sheet ', ''))).messages), '103: each source gets a sheet with its name, and the totals one more', told103.slice(-900))
+  const own103 = (await settled('Combine ops.csv and Umsätze.csv into kpi.xlsx with two sheets, Data and Summary, with live formulas. Save the rows as clean.csv')).messages, uml103 = (await settled('Make a workbook kpi.xlsx with live formulas from Umsätze.csv')).messages
+  check(/=SUM\(Data!C2:C121\)/.test(own103) && !/sheets were asked for|sheet_name/.test(own103) && /sheet_name=\W*Umsätze\W/.test(uml103) && !/df2/.test(uml103), '103: the names of the request count', [own103.slice(-900), uml103.slice(-900)])
+  spawnSync(python, ['-c', `import openpyxl
+def book(name, *sheets):
+    w = openpyxl.Workbook()
+    for n in sheets: w.create_sheet(n).append(['Item', 'Note']); w[n].append(['a', 'b'])
+    return w.save(name)
+book('three.xlsx', 'Finance', 'Telemetry')
+w = openpyxl.load_workbook('three.xlsx'); del w['Sheet']; w.save('two.xlsx')
+from openpyxl.chart import BarChart, Reference
+c = BarChart(); c.add_data(Reference(w['Finance'], min_col=1, min_row=1, max_row=2)); w.create_sheet('Sheet', 0).add_chart(c); w.create_sheet('Lists').append(['x']); w['Lists'].sheet_state = 'hidden'; w.save('chart.xlsx')`], { cwd: dir })
+  const extra = (f) => app('defects.cjs').defects(path.join(dir, f), { fresh: true, asked: twoSheets }).filter((s) => /sheet/.test(s)).join('; ')
+  check(/empty sheet "Sheet"/.test(extra('three.xlsx')) && !extra('two.xlsx') && !extra('chart.xlsx'), '103: an empty sheet too many is named', [extra('three.xlsx'), extra('two.xlsx'), extra('chart.xlsx')])
+  // Totals beside the rows, behind a free column, make no total of the numbers of that row.
+  const { mistyped, numbered } = app('sheet-sums.cjs'), falseTotals = (rows) => mistyped(numbered(rows)).length
+  check(!falseTotals([['id', 'amount', 'ok'], [1, 5, 1], [2, 7, 0], [3, 9, 0], [4, 11, 0, , 'Total revenue', 45], [5, 13, 1]]) && falseTotals([['Item', 'Amount'], ['a', 5], ['b', 7], ['c', 9], ['Monthly total', 20, , 'Total revenue', 5000]]), '103: only the totals of the table itself are added up')
+  // The name of a sheet in the formula of an f-string is no text that a cell should hold.
+  const own2 = app('as-asked.cjs'), lacks = (code, since) => { own2.note(path.join(dir, 'two.xlsx'), code, twoSheets, since); return own2.faults(path.join(dir, 'two.xlsx')).join() }
+  check(!lacks(`s.append(["a", f"=COUNTIF('ops'!D2:D9,0)"])`, 1) && /does not hold "metrics"/.test(lacks('s.append(["metrics", f"=COUNTIF(ops!D2:D9,0)"])', 2)), '103: a sheet named in a formula is not missed', lacks(`s.append(["a", f"=COUNTIF('ops'!D2:D9,0)"])`, 3))
+  // 188: "the top rep and exact total commission payout" is one amount and the total of all.
+  const heard = async (ask) => /Two things are asked for/.test((await settled(ask)).messages)
+  check((await heard("read q4.csv and tell me the top rep and exact total commission payout, don't touch quotas_locked.csv")) && !(await heard('Who is the top rep in q4.csv, and what is their total?')) && !(await heard('Show the top rep and total sales per month from q4.csv')) && !(await heard('Show the top 5 products and total sales in q4.csv')) && !(await heard('Who is the top rep in q4.csv and the total commission of that rep?')) && !(await heard('Make the top row and the total row bold in budget.xlsx')), '188: a total beside the top one is that of all rows')
+  for (const ask of ['Tell me the top rep in q4.csv and the exact total commission payout.', 'read q4.csv, tell me the top rep and exact total commission payout, and save it to summary.md', 'What is the best-selling color and the total units sold in shirts.csv?', 'Tell me the top rep and the total payout this week from q4.csv. Highlight the answer in bold.']) check(await heard(ask), '188: both amounts: ' + ask)
+  for (const ask of ['Make an invoice as invoice.xlsx with my company name at the top and the total at the bottom.', 'Show the top five products and total sales in q4.csv', 'Show the top-5 products and total sales in q4.csv', 'Name the highest paid contractor in q4.csv and the total paid to him in 2026', 'Summarize notes.csv: Apple had its best quarter ever and total revenue rose']) check(!(await heard(ask)), '188: not two amounts: ' + ask)
   // 103: newer functions get the name that Excel knows, and one without its condition is found.
   spawnSync(python, ['-c', `import openpyxl
 w = openpyxl.Workbook(); s = w.active; s.title = 'Data'

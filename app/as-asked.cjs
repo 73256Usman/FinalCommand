@@ -15,7 +15,8 @@ function text(file) {
   if (!/\.xls[xm]$/i.test(kind)) return require('./step-notes.cjs').content(at, kind)
   try { return require('./defects.cjs').grids(at).flatMap((s) => [...s.rows.values()].flatMap((r) => [...r.values()].filter((c) => !c.f).map((c) => c.v))).join(' | ') } catch { return '' }
 }
-const STRING = /(?<![\w\\])(["'])((?:[^"'\\\n]|\\.|(?!\1)["'])*)\1/g
+// With the letter in front, or f"=SUM('Orders'!B:B)" gives the text 'Orders'.
+const STRING = /(?<![\w\\])[rbfu]{0,2}(["'])((?:[^"'\\\n]|\\.|(?!\1)["'])*)\1/gi
 const ADDS = /\b(?:insert_rows|insert_cols|append|add_row|add_paragraph|add_heading|add_slide|insert_paragraph_before)\s*\(/
 const PUTS = /\.(?:text|value)\s*=(?!=)\s*(.+)$|\b(?:append|add_paragraph|add_heading|add_run|insert_paragraph_before|cell)\s*\((.+)$/
 const DAYS = /^[ymdhs]+(?:[-/.: ,]+[ymdhs]+)+$/i

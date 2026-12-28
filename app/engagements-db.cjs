@@ -188,4 +188,10 @@ function exportReport({ engagement = '', outputPath = '', cwd = process.cwd() } 
   return { count: rows.length, counts, markdown: text }
 }
 
-module.exports = { openDb, addFinding, listFindings, updateFinding, deleteFinding, exportReport, dbFile }
+// The lines that a finding names go into the report as evidence, so each one has to show what the finding says of it.
+function proven(saved, input, folder) {
+  const wrong = require('./cited.cjs').check([input.description, input.reproduction, input.evidence].filter(Boolean).join('\n\n'), 'finding.md', folder)
+  return wrong.length ? { ...saved, wrong_lines: wrong.slice(0, 5), next: `Correct these lines with action "update" and id ${saved.id}.` } : saved
+}
+
+module.exports = { proven, openDb, addFinding, listFindings, updateFinding, deleteFinding, exportReport, dbFile }
