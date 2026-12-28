@@ -316,7 +316,7 @@ function stale(after, oldText, newText) {
     return false
   }
   const rows = after.split(/\r?\n/).filter(whole)
-  return rows.length && rows.length <= 40 ? { words, rows } : null
+  return rows.length && rows.length <= 40 ? { words, rows, to: swapped(newText, oldText) } : null
 }
 function remaining(after, oldText, newText) {
   const left = stale(after, oldText, newText)
@@ -324,7 +324,7 @@ function remaining(after, oldText, newText) {
   const { words, rows } = left
   return `\nNote: "${words}" still appears on ${rows.length} other line${rows.length > 1 ? 's' : ''} of this file:\n` +
     rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join('\n') + (rows.length > 5 ? '\n[…]' : '') +
-    '\nIf the old words are now wrong everywhere, such as a changed name, change these lines too. Leave a line only when the request excludes it.'
+    '\nIf the request means these lines too, such as for a changed name, change them as well. If it is about one entry only, leave them as they are.'
 }
 // After replacing a whole file: name the lines that disappeared, so a loss is noticed.
 function replaced(before, after) {
@@ -454,4 +454,4 @@ async function remark(files, target, outcome, ...more) {
     return { ...outcome, version }
   } catch { return outcome }
 }
-module.exports = { LINES, MARK, marked, remark, repeats, stuck, why, once, stale, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }
+module.exports = { LINES, MARK, marked, remark, repeats, stuck, why, once, stale, swapped, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }

@@ -323,6 +323,28 @@ await final.run(engine, { messages: talk, tools: [], max_tokens: 2048 }, { messa
 check(sentBody.max_tokens === 1064 && sentBody.reasoning_budget_tokens === 354, 'It uses only the room that is left')
 const none = {}
 check((await final.run(engine, { messages: talk, tools: [] }, { messages: talk }, { ...tight, turn: none, measure: async () => 7600 })) === null && !none.finalChecks, 'Without any room it is skipped')
+// "Mark the oldest one as done": whether the request means the other rows too, the model says in one word.
+fs.writeFileSync(path.join(desk, 'tasks.csv'), 'id,record,status\n1,Lamp,open\n2,Locks,done\n3,Fence,open\n')
+const marked = turnOf('Which open record in tasks.csv is the oldest? Mark it as done.', ['edit', { file_path: 'tasks.csv', old_string: '2,Locks,open', new_string: '2,Locks,done' }, 'The file tasks.csv has been updated successfully.'])
+const closing = async (letter, oldest = marked) => {
+  const sent = [], turn = {}, says = (b) => (b.max_tokens === 1 ? { logprobs: { content: [{ top_logprobs: [{ token: letter, logprob: -0.1 }] }] } } : { message: { content: 'OK' } })
+  await final.run({ json: async (_, b) => (sent.push(b.messages.at(-1).content), { choices: [says(b)], usage: {} }) }, { messages: oldest, tools: [] }, { messages: oldest }, { folder: desk, turn, room: 9000 })
+  return { sent, told: final.notice(oldest, desk, 'Done.', turn) }
+}
+const only = await closing('N'), every = await closing('Y')
+check(only.sent.length === 1 && only.sent[0].includes('Changed: "open" to "done"\nStill there: 1,Lamp,open / 3,Fence,open') && !only.told.includes('Left unchanged'), 'Nobody asks the model to change the other entries')
+check(every.sent.length === 2 && every.sent[1].includes('"open" in tasks.csv') && every.told.includes('Left unchanged'), 'Old words that the request means are named as before')
+const after = (last) => closing('N', [{ role: 'user', content: 'Close number 2 in tasks.csv' }, { role: 'assistant', content: 'Shall I?' }, { ...marked[0], content: last }, ...marked.slice(1)])
+check((await after('Yes, please do it.')).sent[0].startsWith('Request: Close number 2 in tasks.csv\nYes, please do it.\n') && (await after('Mark the locks as done')).sent[0].startsWith('Request: Mark the locks as done\n'), 'A mere yes is read with the message before it')
+fs.writeFileSync(path.join(desk, 'title.txt'), 'Huber GmbH, formerly Miller\nHuber pays.\nMiller calls.\n')
+const formerly = await closing('Y', turnOf('Miller is now called Huber. Put "formerly Miller" into the title', ['edit', { file_path: 'title.txt', old_string: 'Miller GmbH', new_string: 'Huber GmbH, formerly Miller' }, 'The file title.txt has been updated successfully.'], ['edit', { file_path: 'title.txt', old_string: 'Miller pays', new_string: 'Huber pays' }, 'The file title.txt has been updated successfully.']))
+check(formerly.told.includes('`Miller calls.`') && !formerly.told.includes('formerly'), 'What was written on purpose is no leftover, what was forgotten is one')
+// One answer counts for one change in one file, and what stands around another change was not put there on purpose.
+fs.writeFileSync(path.join(desk, 'names.csv'), '1,Huber,open\n2,Miller,done\n3,Miller,open\n')
+fs.writeFileSync(path.join(desk, 'names.txt'), 'Huber pays.\nMiller calls.\n')
+const swap = (file, a, b) => ['edit', { file_path: file, old_string: a, new_string: b }, `The file ${file} has been updated successfully.`]
+const mixed = await closing('Y', turnOf('Mark number 2 as done and rename Miller to Huber', swap('names.csv', '2,Miller,open', '2,Miller,done'), swap('names.csv', '1,Miller', '1,Huber'), swap('names.txt', 'Miller pays', 'Huber pays')))
+check(mixed.sent.length === 4 && mixed.sent[3].includes('"Miller" in names.csv') && mixed.sent[3].includes('"Miller" in names.txt') && mixed.sent[3].includes('"open" in names.csv'), 'Each change is asked about once')
 const typed = ['write', { file_path: 'out.csv', content: 'a,b' }, 'Created file']
 check(asked(turnOf('Sort in.csv by date and save it as out.csv', typed)).startsWith('The result was written by hand'), 'A table typed by hand is redone by a script')
 const fixedTurn = { corrections: new Map([['c0', change[1]]]) }

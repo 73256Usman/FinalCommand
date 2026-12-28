@@ -134,9 +134,9 @@ function fault(x, found) {
 }
 // What a reply can be after the app refused a change: "Yes, change it", or a plain yes to "Should I change it anyway?".
 // The whole reply has to be the order: "Yes, change it.", "Change it anyway, please." "No need to change it", "Change it, but in a copy" and
-// "then fix stats.py and update it" are not, and neither is a yes to "Should I go on without changing it?".
-const IT = /^\W*(?:(?:yes|yep|yeah|ok(?:ay)?|sure|fine|alright|all right|please|pls|then|well|so|just|go ahead and|i said|(?:can|could|will|would) you(?: please)?|you (?:can|may))[\s,.!:-]*)*(?:(?:fix|repair|rewrite|update|change|edit|correct|replace|redo|overwrite|modify)\s+(?:it|that|this|them|those|these|both|(?:the|that|this) (?:file|folder|one)|(?:the|these|those) files)|i allow (?:it|that|this))(?:[\s,]+(?:anyway|please|pls|now|then|after all|though|regardless|nevertheless|still|for me|thanks|thank you|as i (?:asked|said)|like i said))*\W*$/i
-const YES = /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|please do|please|do it|do that|go ahead|go on)(?:[\s,]+(?:please do|please|do it|do that|go ahead|go on|sure|thanks|thank you))*\W*$/i
+// "then fix stats.py and update it" are not, and neither is a yes to "Should I go on without changing it?". Letters of every script count: "не надо, ok" is a no.
+const IT = /^[^\p{L}\p{N}_]*(?:(?:yes|yep|yeah|ok(?:ay)?|sure|fine|alright|all right|please|pls|then|well|so|just|go ahead and|i said|(?:can|could|will|would) you(?: please)?|you (?:can|may))[\s,.!:-]*)*(?:(?:fix|repair|rewrite|update|change|edit|correct|replace|redo|overwrite|modify)\s+(?:it|that|this|them|those|these|both|(?:the|that|this) (?:file|folder|one)|(?:the|these|those) files)|i allow (?:it|that|this))(?:[\s,]+(?:anyway|please|pls|now|then|after all|though|regardless|nevertheless|still|for me|thanks|thank you|as i (?:asked|said)|like i said))*[^\p{L}\p{N}_]*$/iu
+const YES = /^[^\p{L}\p{N}_]*(?:yes|yep|yeah|sure|ok(?:ay)?|please do|please|do it|do that|go ahead|go on)(?:[\s,]+(?:please do|please|do it|do that|go ahead|go on|sure|thanks|thank you))*[^\p{L}\p{N}_]*$/iu
 const OFFER = /^(?!.*\b(?:not|never|without|skip|leave|keep|stop|refrain|or|instead|cop(?:y|ies)|another|other|new|different|separate|else|rather|backup|delete|remove)\b)(?=.*(?:\b(?:should|shall|can|could|may) i\b|\b(?:want|like) me to\b)).*\b(?:change|edit|overwrite|update|modify|rewrite|replace|fix)\s+(?:it|that|this|them|(?:the|that|this) (?:file|folder))\b[^?]*\b(?:anyway|after all|nevertheless|regardless|all the same|despite)\b[^?]*\?\W*$/i
 const NAMES = /[\w.()-]+(?:[\\/][\w.()-]+)+|[\w()-]+\.[a-z]\w{1,5}\b/gi
 const mark = (s) => require('node:crypto').createHash('sha1').update(s).digest('hex').slice(0, 12)
@@ -277,4 +277,4 @@ function refuse(name, input, list, folder) {
   }
   return ''
 }
-module.exports = { rules, guarded, save, load, all, refuse }
+module.exports = { rules, guarded, save, load, all, refuse, YES, IT }

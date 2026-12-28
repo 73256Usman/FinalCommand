@@ -150,13 +150,26 @@ function opened(messages, folder) {
 }
 // Asked to repair a program, and nothing but scripts of its own ran.
 const onlyTried = (done, messages, folder) => !done.changed.size && REPAIR.test(done.ask.replace(LIMITS, '')) && !ADVICE.test(done.ask) && done.facts.every((f) => /changed no files\.$/.test(f)) && done.tries.every((t) => t.name === 'run_python') && opened(messages, folder).length > 0
-function leftovers(file, now, pairs, folder) {
-  return pairs.flatMap((p, at) => {
-    const rest = feedback.stale(now, String(p.old_string ?? ''), String(p.new_string ?? ''))
-    // Words that a later edit put there on purpose are not leftovers.
-    if (rest && pairs.some((q, i) => i !== at && String(q.new_string ?? '').includes(rest.words))) return []
-    return rest ? [{ ...rest, name: path.relative(folder, file) }] : []
+function leftovers(file, now, pairs, folder, turn) {
+  // "Formerly Miller": a line into which an edit put the old words itself is no leftover. Where they only stand around another change, it is one.
+  const lines = (s) => String(s ?? '').split(/\r?\n/)
+  const meant = (row, words) => pairs.some((q) => { const was = lines(q.old_string); return lines(q.new_string).some((l, i) => l.includes(words) && row.includes(l) && !was.includes(l) && feedback.swapped(l, was[i] ?? '').includes(words)) })
+  return pairs.flatMap((p) => {
+    const rest = feedback.stale(now, String(p.old_string ?? ''), String(p.new_string ?? '')), rows = rest?.rows.filter((r) => !meant(r, rest.words))
+    const id = rest && [file, rest.words, rest.to].join('\n')
+    return rows?.length && !turn?.single?.get(id) ? [{ ...rest, rows, id, name: path.relative(folder, file) }] : []
   })
+}
+// The other entries of a table are nothing that was left over. Asked to look for old text, the model closed a second record.
+async function entries(engine, messages, folder, turn, signal) {
+  const done = folder && turn && work(standing(messages, turn), folder), { YES, IT } = require('./protected.cjs')
+  // "Yes, please do it" says nothing without the message before it. In front of a request of its own, an earlier one only misleads.
+  const ask = done && (YES.test(done.ask) || IT.test(done.ask)) ? [done.before.findLast((s) => !YES.test(s) && !IT.test(s)), done.ask].filter(Boolean).join('\n') : done?.ask
+  for (const [file, pairs] of done?.changed || []) {
+    const now = pairs.length ? load(file) : undefined
+    for (const rest of now === undefined ? [] : leftovers(file, now, pairs, folder, turn))
+      if (!(turn.single ??= new Map()).has(rest.id)) turn.single.set(rest.id, await require('./need.cjs').single(engine, ask, rest, signal).catch(() => { signal?.throwIfAborted() }))
+  }
 }
 // Numbers in a new file that stand in no source and that no script calculated.
 function unproven(now, known) {
@@ -220,7 +233,7 @@ function notice(messages, folder, said = '', turn = null) {
   for (const [file, pairs] of done.changed) {
     const now = pairs.length ? load(file) : undefined
     if (now === undefined) continue
-    for (const { words, rows, name } of leftovers(file, now, pairs, folder))
+    for (const { words, rows, name } of leftovers(file, now, pairs, folder, turn))
       if (!/\d/.test(words) && rows.length <= 5) seen.add(`"${words}" is still in ${name}: ` + rows.map((r) => '`' + r.trim().slice(0, 120).replaceAll('`', "'") + '`').join(', '))
   }
   const from = messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))) + 1)
@@ -497,7 +510,7 @@ function question(messages, folder, turn, said = '') {
     const name = path.relative(folder, file)
     if (!ran && /\.(?:json|csv|tsv|txt|md|xml|ya?ml)$/i.test(name) && COUNTS.test(topic)) guessed.push(...(pairs.length ? unproven(pairs.map((p) => String(p.new_string ?? '')).join('\n'), sources + '\n' + pairs.map((p) => String(p.old_string ?? '')).join('\n')) : unproven(now, sources)))
     edits += pairs.length || 1
-    for (const { words, rows } of leftovers(file, now, pairs, folder))
+    for (const { words, rows } of leftovers(file, now, pairs, folder, turn))
       stale.push(`"${words}" in ${name}:\n` + rows.slice(0, 6).map((r) => r.trim().slice(0, 160)).join('\n'))
     if (now.length > left) continue
     left -= now.length
@@ -890,6 +903,7 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   const contrary = await verdict(engine, body, { folder, turn, signal, said })
   const long = !contrary && (await checkLong(engine, body, sent, { folder, turn, signal, measure, capacity }))
   if (long) return long.reply
+  if (!contrary) await entries(engine, body.messages, folder, turn, signal)
   const ask = contrary || question(body.messages, folder, turn, said)
   if (!ask || (!measure && room < ask.length / 3 + 900)) return null
   const done = work(body.messages, folder), records = require('./trail.cjs').seen(turn)
