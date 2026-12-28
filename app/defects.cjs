@@ -555,11 +555,13 @@ function repeats(rows, top) {
   // Two tables with the same headings on one sheet, both filled, are fine.
   return over || (again && empty.length) ? `${said.join('; ')}. Make the sheet anew with doc_analytics build_spreadsheet and not with that script: one row of headings, one row for each thing, one column for each figure, and a formula where a figure is worked out from others` : ''
 }
-// A "clean" or "professional" document that is only the lines of the notes, one below the other.
+// A "clean" or "professional" document that is only the lines of the notes, one below the other. A memo of four lines still has a title and names what
+// each line is about. A short letter has neither.
+const TITLED = /\b(?:memos?|memorand(?:um|a)|reports?|briefs?|briefings?|summar(?:y|ies)|overviews?|minutes|agendas?|one[- ]?pagers?|fact ?sheets?|hand-?outs?|resume|cv)\b/i
 function plainLines(file, asked) {
-  if (!/\b(?:clean|polish\w*|professional\w*|nice\w*|well[- ]formatted|beautiful\w*|modern|resume|cv)\b/i.test(asked)) return ''
+  if (!/\b(?:clean|polish\w*|professional\w*|nice\w*|well[- ]formatted|beautiful\w*|modern|resume|cv)\b/i.test(asked) || /\b(?:no|without) (?:any )?(?:headings?|titles?|formatting|design|styling)\b|\b(?:plain|paragraphs?|sentences?)\b/i.test(asked)) return ''
   const body = unzip(file)?.read('word/document.xml') || '', lines = [...body.matchAll(/<w:p\b(?:[^>]*[^/])?>[^]*?<\/w:p>/g)].map((m) => m[0]).filter((p) => /<w:t[ >]/.test(p))
-  if (lines.length + (body.match(/<w:br\s*\/>/g) || []).length < 6 || body.length > 5e6 || /<w:(?:tbl|drawing|pict|b|bCs|sz|color)[ />]/.test(body) || lines.some((p) => /<w:pStyle w:val="(?!(?:BodyText|FirstParagraph|Compact|Normal|PlainText)")/.test(p))) return ''
+  if (lines.length + (body.match(/<w:br\s*\/>/g) || []).length < (TITLED.test(asked) && !/\b(?:letters?|e-?mails?)\b/i.test(asked) && lines.every((p) => p.replace(/<[^>]*>/g, '').length < 120) ? 3 : 6) || body.length > 5e6 || /<w:(?:tbl|drawing|pict|b|bCs|i|u|jc|sz|color)[ />]/.test(body) || lines.some((p) => /<w:pStyle w:val="(?!(?:BodyText|FirstParagraph|Compact|Normal|PlainText)")/.test(p))) return ''
   return `holds only plain lines without one heading or any design, and the request wants more than that. Write the same content to a .md file with # for the name or title, ## for each section and - for lists, then turn that file into ${path.basename(file)} with doc_analytics convert_doc`
 }
 function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '', sources = [] } = {}) {

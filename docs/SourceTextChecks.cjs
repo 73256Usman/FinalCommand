@@ -51,6 +51,15 @@ async function main() {
   await doc('plain.docx', plain); await doc('styled.docx', 'd.add_heading("Priya Raman", 0)\n' + plain)
   const nice = (f, asked) => defects(at(f), { asked, part: asked, fresh: true, folder: home }).some((s) => /only plain lines/.test(s))
   check(nice('plain.docx', 'write me a clean Word resume') && !nice('styled.docx', 'write me a clean Word resume') && !nice('plain.docx', 'type this letter into a Word file'), 'plain lines are no clean resume, and a letter may be plain')
+  // 190: four lines of notes, copied into a Word file as they are.
+  const four = ['Parties: Harbor Labs and Crestline Partners', 'Term: 3 years', 'Governing Law: Delaware', 'Return of materials: within 15 business days'].map((l) => 'd.add_paragraph("' + l + '")')
+  await doc('memo.docx', four.join('\n')); await doc('titled.docx', 'd.add_heading("NDA key terms", 0)\n' + four.join('\n')); await doc('bold.docx', 'd.add_paragraph().add_run("NDA key terms").bold = True\n' + four.join('\n')); await doc('two.docx', four.slice(0, 2).join('\n'))
+  const ask = 'turn these notes into a clean short Word memo summarizing the NDA key terms'
+  check(nice('memo.docx', ask) && !nice('titled.docx', ask) && !nice('bold.docx', ask) && !nice('two.docx', ask), '190: a memo of four plain lines is no clean memo, one with a title is')
+  await doc('flow.docx', [1, 2, 3].map((n) => `d.add_paragraph("${'The two firms have agreed on the terms of the contract and will sign it soon. '.repeat(3)}${n}")`).join('\n')); await doc('middle.docx', 'from docx.enum.text import WD_ALIGN_PARAGRAPH\nd.add_paragraph("NDA key terms").alignment = WD_ALIGN_PARAGRAPH.CENTER\n' + four.join('\n'))
+  check(!nice('flow.docx', 'write a professional summary of the contract') && !nice('middle.docx', ask), '190: flowing text and a title in the middle are no plain list')
+  for (const other of ['write a professional summary in three paragraphs, no headings', 'turn the report into clean plain text without formatting']) check(!nice('memo.docx', other), '190: the person wants it like that: ' + other)
+  for (const other of ['turn these notes into a short Word memo', 'write a clean short letter to Crestline about the NDA', 'write a professional letter with a summary of the NDA', 'type these four lines into a clean Word file']) check(!nice('memo.docx', other), '190: nothing is said about four plain lines after: ' + other)
   check(!defects(at('a.docx'), { asked: 'make a Word outline with headings only', fresh: true, folder: home }).length && !defects(at('a.docx'), { asked: 'write the report', folder: home }).length, 'an outline and an older file are left alone')
   put('short.txt', 'buy milk\ncall Anna\npay the rent\n')
   check(foreign(bad, 'Turn short.txt into a Word document', home) === '', 'a list without names says too little to judge by')
