@@ -215,6 +215,10 @@ async function askMode({ world, call }) {
   check(!built.asked && !built.ran && /Copy-Item -LiteralPath 'home2\.xlsx' 'home3\.xlsx'/.test(JSON.stringify(built.result)) && still.asked === 1, 'A copy is copied and not built: ' + JSON.stringify(built.result).slice(0, 400))
   const early = await call('edit', { file_path: 'home3.xlsx', old_string: '', new_string: '' })
   check(!early.ran && /home3\.xlsx is not there yet\. Copy the file itself with pwsh: Copy-Item -LiteralPath 'home2\.xlsx' 'home3\.xlsx'/.test(JSON.stringify(early.result)), 'The copy cannot be edited before it is there: ' + JSON.stringify(early.result).slice(0, 400))
+  // The backup with the same name in another folder was built anew too, and that folder may not be there yet.
+  wish.save(process.env.DSH_HOME, 'access-checks', 'Copy home2.xlsx to safe/home2.xlsx, then set the rent in home2.xlsx to 3')
+  const safe = await call('doc_analytics', book('safe/home2.xlsx', ['Notes', 'Rent']))
+  check(!safe.ran && /mkdir -Force 'safe'; Copy-Item -LiteralPath 'home2\.xlsx' 'safe[\\/]+home2\.xlsx'/.test(JSON.stringify(safe.result)), 'A backup in another folder is copied and not built: ' + JSON.stringify(safe.result).slice(0, 400))
   // Asked for a new copy a second time, Copy-Item wrote it over the first one without a word.
   for (const f of ['offer.docx', 'offer_copy.docx']) fs.writeFileSync(path.join(temp, f), f)
   await new Promise((r) => setTimeout(r, 30)); wish.save(process.env.DSH_HOME, 'access-checks', 'Edit offer.docx in a new copy: other price')

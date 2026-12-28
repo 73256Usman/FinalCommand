@@ -89,6 +89,29 @@ function faults(file, asked = '') {
   }
   return out
 }
+// "Raise the rent to 1300 for the plan" put 1300 under "Actual" as well, and the answer said done. Both can be meant, so nothing is called wrong: this names the two cells if they are all that changed
+// in the workbook, because then no row can have moved. Every rule and question that tried to tell from the request which one is meant also undid right work.
+function twice(was, file) {
+  const { grids } = require('./defects.cjs'), { shown } = require('./sheet-results.cjs'), [old, now] = [was, file].map(grids), cells = []
+  if (old.map((s) => s.name).join('\n') !== now.map((s) => s.name).join('\n')) return null
+  for (const [i, { rows }] of now.entries()) for (const n of new Set([...old[i].rows.keys(), ...rows.keys()])) {
+    const a = old[i].rows.get(n) || new Map(), b = rows.get(n) || new Map()
+    for (const c of new Set([...a.keys(), ...b.keys()])) {
+      const [x, y] = [a.get(c), b.get(c)]
+      if (x?.f && y?.f ? x.x && y.x && x.x !== y.x : x?.v !== y?.v && !(x && y && Number(x.v) === Number(y.v))) cells.push({ rows, n, c, x, y })
+      if (cells.length > 2) return null
+    }
+  }
+  const [p, q] = cells, number = (o) => !!o && !o.f && !o.t && /^-?\d+(?:\.\d+)?$/.test(o.v), word = (o) => !!o && !o.f && /\p{L}/u.test(o.v)
+  // TRUE and FALSE stand in the file as 1 and 0.
+  if (!q || p.rows !== q.rows || p.n !== q.n || !cells.every(({ x, y }) => number(x) && number(y) && !/^[01]{2}$/.test(x.v + y.v)) || Number(p.y.v) !== Number(q.y.v)) return null
+  // Remarks in both columns look like headings too, and years may be the headings: so only one row above may hold words in both, with no number above it.
+  const above = [...p.rows].filter(([n]) => n < p.n).map(([, r]) => cells.map(({ c }) => r.get(c))), heads = above.filter((l) => l.every(word)), row = [...p.rows.get(p.n).values()].find(word), said = (o) => o.v.replace(/\s+/g, ' ').slice(0, 60)
+  if (heads.length !== 1 || above.slice(0, above.indexOf(heads[0])).flat().some((o) => o && !word(o)) || !row || said(heads[0][0]) === said(heads[0][1])) return null
+  // shown() rounds a plain number to two places: 0.3195 and 0.3245 would both be "0.32".
+  const [a, b] = [shown(was), shown(file)], tell = (say, o) => (/^-?\d+(?:\.\d+)?$/.test(say(o)) || cells.some(({ x }) => a(x) === b(p.y)) ? String(+Number(o.v).toPrecision(15)) : say(o))
+  return { sheet: now.length > 1 ? now.find((s) => s.rows === p.rows).name : '', row: said(row), now: tell(b, p.y), cells: cells.map(({ x }, i) => ({ head: said(heads[0][i]), was: tell(a, x) })) }
+}
 // A cell thousands of rows below its table: its value was taken for the number of a row.
 function astray(sheets) {
   const { letter } = require('./sheet-sums.cjs')
@@ -139,4 +162,4 @@ function misstated(sheets) {
   return out.slice(0, 4).join('; and ')
 }
 module.exports = {
-  misstated, note, begin, faults, astray, scattered, written, stacked }
+  misstated, twice, note, begin, faults, astray, scattered, written, stacked }

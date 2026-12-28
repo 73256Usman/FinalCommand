@@ -642,7 +642,7 @@ class Book:
     def __init__(self, pack):
         import openpyxl
 
-        self.pack, self.said, self.aside, self.fresh = pack, [], [], []
+        self.pack, self.said, self.aside, self.fresh, self.over = pack, [], [], [], []
         self.main = next(p for _, kind, p in Package.rels(pack, "") if kind == "officeDocument") if "_rels/.rels" in pack.names else "xl/workbook.xml"
         parts = {i: p for i, _, p in pack.rels(self.main)}
         self.sheets = {s.get("name"): parts[s.get(R + "id")] for s in pack.tree(self.main).iter(S + "sheet") if "worksheets/" in parts.get(s.get(R + "id"), "")}
@@ -1017,6 +1017,7 @@ class Book:
                 cols = list(head)
             else:
                 raise No(f'Row {row} on the sheet "{sheet}" has {len(cells)} filled cells ({" | ".join(shown)[:120]}) and the new line has {len(parts)}. Keep one value per cell, divided by " | ".')
+        self.named(sheet, row, cells, dict(zip(cols, parts)), first or row)
         there = self.cells(sheet)
         for col, value in zip(cols, parts):
             was, date = cells.get(col, ("", False))
@@ -1054,6 +1055,23 @@ class Book:
             self.said += self.aside
             self.aside = []
         return kept
+
+    def named(self, sheet, row, cells, new, first):
+        """"Change Food to 420" put 420 over the word "Food", and the answer said done. The name of a row that has numbers does not become a number."""
+        number, lines = r"[$€£]?\s?-?\d[\d.,]*\s?[%€$£]?", self.values.get(sheet, [])
+        figure = lambda v: bool(re.fullmatch(number + r"|=.*", v, re.S))
+        col, beside = next((c for c in sorted(cells) if re.search(r"[^\W\d_]{2}", cells[c][0]) and not figure(cells[c][0])), 0), [c for c in sorted(cells) if figure(cells[c][0]) and not cells[c][1]]
+        was, value = cells.get(col, ("",))[0], new.get(col, "")
+        # "Week 15" may become 16 and "Last year" 2025, and "TBD" waits for a number.
+        if not beside or re.search(r"['!,;|]|^\s|\s$", sheet) or not re.fullmatch(number, value) or re.search(r"(?i)\d|\byears?\b", was) or re.fullmatch(r"(?i)\W*(?:tb[acd]|n/?a|none|open|unknown|pending|missing|empty|later|to ?do|xx+|to be .+|not .+ yet|offen|fehlt|unbekannt)\W*", was):
+            return
+        # A column that holds numbers too, or is called "Price", waits for a number as well. In "1 | waiting | 20" a word that comes again is no name.
+        top = next((line for n, line in reversed(lines) if n < first and any(c in line and not figure(line[c][0]) for c in beside)), {})
+        if any(n != first and col in line and (figure(line[col][0]) or beside[0] < col and flat(line[col][0]) == flat(was)) for n, line in lines) or re.search(r"(?i)\b(?:price|amount|points|score|hours|days|qty|quantity|pieces|count)\W*(?:\(.*\))?\W*$", top.get(col, ("",))[0]):
+            return
+        head = lambda c: next((f" ({line[c][0][:40]})" for n, line in lines if n < first and c in line and not figure(line[c][0])), "")
+        held = ", ".join(f'"{sheet}!{letter(c)}{first}" is {cells[c][0]}{head(c)}' for c in ([c for c in beside if c > col] or beside)[:6])
+        self.over.append(f'{letter(col)}{first} holds the name "{was[:60]}", and {value} would take its place. Nothing was changed. Give the place of the cell that is meant as old_string, and only {value} as new_string: {held}. Only if the name itself is to become {value}, old_string is "{sheet}!{letter(col)}{first}".')
 
     def signed(self, sheet, row, col, value, was):
         """"$5,400.00" over 5400 is the same amount, and it is meant to show as money. Gives True when only the look of the cell was asked for."""
@@ -1550,6 +1568,9 @@ def edit_book(book, was, now, sets=()):
             if cut(lines[i]) != cut(new[j]):
                 kept += book.change(name, row, cells, cut(new[j]), head, rows[i][0])
             last = (row, cells)
+    # Names that become numbers in several rows at once are meant that way.
+    if len(book.over) == 1:
+        raise No(book.over[0])
     for name, a, value in sets:
         c = book.cell(name, *book.spot(a))
         f, date = c.find(S + "f"), next((d for r, cells in book.values.get(name, []) for k, (_, d) in cells.items() if (r, k) == book.spot(a)), False)

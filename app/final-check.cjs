@@ -193,6 +193,18 @@ function figures(done, folder, said, turn) {
     return `\n\nWhat ${path.basename(books[0])} shows:\n\n${lines.join('\n')}`
   } catch { return '' }
 }
+// The same new number under two headings of a row. The person sees both cells and what stood there before.
+function doubled(done, folder, turn) {
+  if (!turn?.at) return ''
+  const books = new Set([...done.changed.keys(), ...done.facts.map((f) => /^changed (.+?\.xls[xm])(?![\w.])/i.exec(f)?.[1]).filter(Boolean).map((f) => path.resolve(folder, f))])
+  return [...books].filter((f) => /\.xls[xm]$/i.test(f)).slice(0, 3).map((f) => {
+    try {
+      if (!written(f, turn.at) || fs.statSync(f).size > 1e6) return ''
+      const was = require('./defects.cjs').twin(f, '', folder, turn.at), x = was && require('./as-asked.cjs').twice(was, f), [a, b] = x?.cells || []
+      return x ? `\n\n> **Changed in two places:** in ${path.relative(folder, f).replaceAll('\\', '/')}${x.sheet ? `, sheet "${x.sheet}"` : ''}, "${x.row}" is now ${x.now} under "${a.head}" (${a.was} before) and under "${b.head}" (${b.was} before).`.replaceAll('`', "'") : ''
+    } catch { return '' }
+  }).join('')
+}
 function notice(messages, folder, said = '', turn = null) {
   messages = standing(messages, turn)
   const done = folder && work(messages, folder)
@@ -215,7 +227,7 @@ function notice(messages, folder, said = '', turn = null) {
   const calls = from.flatMap((m) => m.tool_calls || []), merges = calls.length && actions.saysMerged(said) ? actions.openMerges(done.ask, calls, folder) : []
   const git = actions.uncommitted(said, actions.git(calls, new Map(from.filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)])))) ||
     (merges.length ? `\n\n> **This did not happen:** the merge in ${merges.map((f) => (f === '.' ? 'this project' : f)).join(' and ')} is still open. Git waits for the commit that finishes it.` : '')
-  return (turn?.concludes || '') + figures(done, folder, said, turn) + require('./file-totals.cjs').warn(turn, said, folder) + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || (!ADVICE.test(done.ask) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
+  return (turn?.concludes || '') + figures(done, folder, said, turn) + doubled(done, folder, turn) + require('./file-totals.cjs').warn(turn, said, folder) + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || (!ADVICE.test(done.ask) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
 }
 // "Write a summary of report.txt", and report.txt is attached: it lies in no folder, and nobody wants it made.
 const absent = (whole, folder, turn, list = [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)]) => list.filter((f) => !require('./file-place.cjs').there(folder, f, turn.at) && !turn.attached?.includes(path.basename(f).toLowerCase()))

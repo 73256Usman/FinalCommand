@@ -683,8 +683,8 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
         if (gone.length && !(kept && wanted('sheets?|tabs?'))) less.push(`lost the sheet ${few(gone, 4)}`)
         if (now.formulas < was.formulas && !(kept && (wanted('formulas?|sheets?|tabs?') || (now.formulas && wanted('rows?|columns?|duplicates?|entr(?:y|ies)|lines?')) || /\b(?:values only|as (?:plain )?values|formulas? (?:to|into|with) (?:plain |fixed )?values)\b/i.test(asked)))) less.push(`has ${now.formulas || 'no'} formulas, the original has ${was.formulas}`)
         if (now.charts < was.charts && !(kept && wanted('charts?|graphs?|diagrams?|sheets?|tabs?'))) less.push(`has ${now.charts || 'no'} chart${now.charts === 1 ? '' : 's'}, the original has ${was.charts}`)
-        // twin() gives a file with another name only when the request calls this one its copy.
-        if (!kept && base(twin) !== base(file)) {
+        // twin() gives a file with another name only when the request calls this one its copy. A backup has the same name in another folder.
+        if (!kept && (base(twin) !== base(file) || copied(file, asked, folder))) {
           const [a, b] = [twin, file].map(notesAndColors), bare = [a.notes && !b.notes && 'notes', a.colors && !b.colors && 'colors'].filter(Boolean)
           if (bare.length && !/colou?r|highlight|\bfill|format|styl|\blook|plain|design|\bnotes?\b|\bcomments?\b/i.test(asked.replace(/\S+\.\w{2,5}\b/g, ' '))) less.push(`has none of the ${bare.join(' and ')} of ${path.basename(twin)}`)
           if (less.length) less[less.length - 1] += '. A copy is made with pwsh: Copy-Item, which keeps everything. Change it with edit after that'

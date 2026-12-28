@@ -43,7 +43,7 @@ const runs = [
   ['doc_analytics', sheet('a.xlsx')], ['doc_analytics', { action: 'build_slides', outputPath: 'a.pptx', slides: [{ title: 'A', image: 'data/chart.png' }] }], ['doc_analytics', { action: 'convert_doc', file: 'plain.md', outputPath: 'plain.docx' }],
   ['research_web', { action: 'fetch_url', url: 'https://example.com/prices' }], ['research_web', { action: 'fetch_url', url: 'example.org' }], ['research_web', { action: 'fetch_url', url: 'https://news.example.net/a?id=4' }],
   ['git_ops', { action: 'stage' }], ['git_ops', { action: 'commit', message: 'm' }], ['git_ops', { action: 'branch', name: 'topic' }],
-  ...['New-Item -ItemType Directory -Path out', 'mkdir out\\deep', 'mkdir "my files" -Force', 'New-Item notes2.txt -ItemType File', 'Copy-Item notes.txt copy.txt', 'Copy-Item -Path notes.txt -Destination data', 'Move-Item notes.txt data', "Move-Item '*.txt' 'texts'", 'Rename-Item notes.txt new.txt', 'mkdir out; Get-ChildItem'].map((command) => ['pwsh', { command }]),
+  ...['New-Item -ItemType Directory -Path out', 'mkdir out\\deep', 'mkdir "my files" -Force', 'New-Item notes2.txt -ItemType File', 'Copy-Item notes.txt copy.txt', 'Copy-Item -Path notes.txt -Destination data', "mkdir -Force 'safe'; Copy-Item -LiteralPath 'notes.txt' 'safe\\notes.txt'", 'Move-Item notes.txt data', "Move-Item '*.txt' 'texts'", 'Rename-Item notes.txt new.txt', 'mkdir out; Get-ChildItem'].map((command) => ['pwsh', { command }]),
 ]
 const asks = [
   ['write', { file_path: 'there.txt', content: '' }], ['write', { file_path: 'there.txt', content: ' \n' }], ['edit', { file_path: 'notes.txt', old_string: 'hello', new_string: '' }],

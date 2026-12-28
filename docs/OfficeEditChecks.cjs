@@ -160,7 +160,13 @@ w.save("shown.xlsx")`); await results.fill(at('shown.xlsx'))
   for (const [old, new_, want] of [
     [row.replace('1230', '9999').replace('C2:C3', 'C2:C9'), 'row 5: Total | 1 | 2', /does not stand in it/], ['=SUM(B2:B9)', '=SUM(B2:B4)', /does not stand in it/], ['D5 =SUM(B2:B3)', 'D5 =SUM(B2:B4)', /does not stand in it/],
     [row, row, /would change|same/], ['=SUM(B2:B3)', '=SUM(B2:B4', /cut off/], ['Rent (=SUM(B2:B3))', 'x', /does not stand in it/],
+    // "Change Food to 420" put the number over the word, and the answer said done.
+    ['Food', '420', /A3 holds the name "Food".*"Budget!B3" is 300 \(Plan\), "Budget!C3" is 280 \(Real\)\. Only if the name itself is to become 420, old_string is "Budget!A3"/], ['row 3: Food | 300 | 280', 'row 3: 420 | 300 | 280', /A3 holds the name "Food"/],
   ]) await no('shown.xlsx', { old, new: new_ }, want)
+  await edit('shown.xlsx', 'Budget!A3: Food\nBudget!B3: 300', 'Budget!A3: 7\nBudget!B3: 310'); is(rows()[2], ['7', 310, 280], 'named by its place, the name becomes a number, and one edit changes two cells'); await make()
+  await edit('shown.xlsx', 'Category', 'Price'); await edit('shown.xlsx', 'Food', '420'); is(String(rows()[2][0]), '420', 'a word below "Price" waits for its number'); await make()
+  await edit('shown.xlsx', 'Plan', '2027'); await edit('shown.xlsx', 'row 2: Rent | 900 | 950\nrow 3: Food | 300 | 280', 'row 2: 1 | 900 | 950\nrow 3: 2 | 300 | 280')
+  is(rows().slice(0, 3).map((x) => x.map(String)), [['Category', '2027', 'Real'], ['1', '900', '950'], ['2', '300', '280']], 'a heading may be a year, and rows may get numbers for names')
 }
 // Words beside a photo in a cell leave the photo where it is.
 async function photo() {

@@ -431,6 +431,9 @@ print(pd.read_sql_query('SELECT acc, status, COUNT(acc) FROM t GROUP BY acc, sta
   check(['Change the title in main.py first, then copy main.py to other.py.', 'Make a copy of main.py first, called other.py, then change main.py.'].every((a) => other(a) === 'main.py') && !other('Read main.py. Copy the first function of main.py to other.py.') && !other('Copy main.py to old/main.py and then make other.py from main.py.'), 'every place that names the file counts')
   // A right summary was called a damaged copy: "lost the sheet Costs".
   check(!copyOf('Make a backup copy of main.py, then write a summary into a new file.', dir, path.join(dir, 'main_summary.py')) && !copyOf('Save main.py as a copy first, then write a letter about it.', dir, path.join(dir, 'letter.py')) && copyOf('Edit main.py in a new copy.', dir, path.join(dir, 'main_final.py')) === 'main.py', 'another file of the same job is no copy')
+  // "Copy budget.xlsx to backup/budget.xlsx": with the same name in another folder nobody saw that it is a copy, and the backup was put together by hand.
+  const old2 = (a, to = 'old') => copyOf(a, dir, path.join(dir, to, 'main.py'))
+  check(['Copy main.py to old/main.py, then change main.py.', 'Copy main.py to old\\main.py', 'Make a backup of main.py in the folder old.', 'Back up main.py first.'].every((a) => old2(a) === 'main.py') && !old2('Copy main.py to old/main.py, then make new/main.py with only the first function.', 'new') && !old2('Do not back up main.py, write old/main.py anew.') && !old2('Copy the first function of main.py to old/main.py.') && old2('Copy main.py into the folder monday.', 'monday') === 'main.py' && old2('Create a folder called January and copy main.py into it.', 'January') === 'main.py' && !old2('Back up main.py. Then write another main.py in the folder garden.', 'garden'), 'a backup in another folder is a copy')
   // A copy put together from the text or from one sheet had lost the table and the other sheets, and nobody said so.
   spawnSync(python, ['-c', `import docx, openpyxl
 d = docx.Document(); d.add_paragraph('Terms'); d.save('terms v2.docx'); d.add_table(2, 2); d.save('terms.docx')
@@ -439,16 +442,47 @@ import os, shutil
 from openpyxl.comments import Comment
 from openpyxl.styles import PatternFill
 os.mkdir('old'); [shutil.copy2('plan.xlsx', f) for f in ('goal.xlsx', 'old/goal.xlsx', 'goal backup.xlsx')]
-w.save('cost final.xlsx'); w.active['A1'].fill = PatternFill('solid', fgColor='FFCC00'); w.active['B1'].comment = Comment('new', 'x'); w.save('cost.xlsx'); shutil.copy2('cost.xlsx', 'cost backup.xlsx'); w.create_sheet('Costs'); del w['Team']; w.save('goal.xlsx')
+w.save('cost final.xlsx'); w.active['A1'].fill = PatternFill('solid', fgColor='FFCC00'); w.active['B1'].comment = Comment('new', 'x'); w.save('cost.xlsx'); shutil.copy2('cost.xlsx', 'cost backup.xlsx'); shutil.copyfile('cost final.xlsx', 'old/cost.xlsx'); w.create_sheet('Costs'); del w['Team']; w.save('goal.xlsx')
 for f in ('cost final.xlsx', 'terms v2.docx', 'plan v2.xlsx'): shutil.copyfile(f, 'x'); os.replace('x', f)`], { cwd: dir })
   const { defects, twin } = app('defects.cjs'), copies = (file, ask) => defects(path.join(dir, file), { about: ask, asked: ask, twin: twin(path.join(dir, file), ask, dir, 0) }).join('; ')
   check(/has none of the 1 tables and pictures of terms\.docx/.test(copies('terms v2.docx', 'Edit terms.docx in a new copy: add a line')) && /lost the sheet "?Team/.test(copies('plan v2.xlsx', 'Make a copy of plan.xlsx named plan v2.xlsx')) && !/lost the sheet/.test(copies('plan v2.xlsx', 'Make plan v2.xlsx from plan.xlsx with the first sheet')), '132: a copy that lost something is named', [copies('terms v2.docx', 'Edit terms.docx in a new copy: add a line'), copies('plan v2.xlsx', 'Make a copy of plan.xlsx named plan v2.xlsx')])
   // Put together from its cells, a copy had every number, but no color and no note. A good backup was called damaged once the original had a new sheet.
   const bare = copies('cost final.xlsx', 'Copy cost.xlsx to cost final.xlsx')
   check(/none of the notes and colors of cost\.xlsx/.test(bare) && !copies('cost backup.xlsx', 'Copy cost.xlsx to cost backup.xlsx') && !copies('cost final.xlsx', 'Copy cost.xlsx to cost final.xlsx without colors') && !copies('plan v2.xlsx', 'Copy plan.xlsx to plan v2.xlsx with only the first sheet'), 'a copy without its look is named, one that was changed as ordered is not', bare)
+  const same = (ask) => defects(path.join(dir, 'old/cost.xlsx'), { about: ask, asked: ask, folder: dir, twin: twin(path.join(dir, 'old/cost.xlsx'), ask, dir, 0) }).join('; ')
+  check(/none of the notes and colors of cost\.xlsx/.test(same('Copy cost.xlsx to old/cost.xlsx')) && !same('Put the numbers of cost.xlsx into old/cost.xlsx'), 'a backup without its look is named', same('Copy cost.xlsx to old/cost.xlsx'))
   // Neither is the backup measured by the changed original, nor the original by its backup.
   const unharmed = ['goal backup.xlsx', 'old/goal.xlsx', 'goal.xlsx'].map((f) => copies(f, `Copy goal.xlsx to ${f === 'goal.xlsx' ? 'old/goal.xlsx' : f}, then put a sheet Costs in the place of Team in goal.xlsx`))
   check(!unharmed.join(''), 'a backup and its original are no copies of each other once one was changed', unharmed)
+  // "Raise the rent to 1300 for the plan" changed what was paid as well, and the answer said done. Both can be meant, so the person sees both cells and nothing is called wrong.
+  spawnSync(python, ['-c', `import openpyxl
+def book(name, change=lambda s: None):
+    w = openpyxl.Workbook(); s = w.active; s.title = 'Budget'
+    for r in (['Item', 'Plan', 'Actual', 'Share', 'Note'], ['Rent', 1200, 1210, '=B2/B4', 'open'], ['Food', 400, 455, '=B3/B4', None], ['Food', 1300, 1300, '=B4/B4', None]): s.append(r)
+    for c in ('B2', 'C2'): s[c].number_format = '$#,##0'
+    change(s); w.save(name)
+def put(**cells):
+    def change(s):
+        for c, v in cells.items(): s[c] = v
+    return change
+book('rent.xlsx'); book('both.xlsx', put(B2=1300, C2=1300)); book('one.xlsx', put(B2=1300)); book('two.xlsx', put(B2=1300, C2=1250)); book('sum.xlsx', put(B2=1300, C2='=B2'))
+book('more.xlsx', put(B2=1300, C2=1300, B3=420)); book('gone.xlsx', lambda s: s.delete_rows(3)); book('same.xlsx', put(B2=1300, C2=1300, C1='Plan')); book('rows.xlsx', put(B2=1300, B3=1300)); book('late.xlsx', put(B4=1400, C4=1400))
+for name, price in (('gas.xlsx', 1.789), ('gas2.xlsx', 1.785)):
+    book(name, lambda s: (put(B2=price, C2=price)(s), s.parent.create_sheet('Plan 2027')))
+for name, code in (('code.xlsx', 4006381333931), ('code2.xlsx', 4006381333948)):
+    book(name, put(B4=code, C4=code))
+for name, rent in (('years.xlsx', 1200), ('years2.xlsx', 1300)):
+    book(name, lambda s: (put(B1='closed', C1='open', B2=rent, C2=rent)(s), s.insert_rows(1), put(B1=2025, C1=2026)(s)))`], { cwd: dir })
+  const place = (f) => path.join(dir, f), pair = (f) => app('as-asked.cjs').twice(place('rent.xlsx'), place(f)), quiet = ['rent.xlsx', 'one.xlsx', 'two.xlsx', 'sum.xlsx', 'more.xlsx', 'gone.xlsx', 'same.xlsx', 'rows.xlsx'].filter((f) => fs.existsSync(place(f)) && !pair(f))
+  const versus = (a, b) => app('as-asked.cjs').twice(place(a), place(b))
+  check(JSON.stringify(versus('gas.xlsx', 'gas2.xlsx')) === '{"sheet":"Budget","row":"Rent","now":"1.785","cells":[{"head":"Plan","was":"1.789"},{"head":"Actual","was":"1.789"}]}' && fs.existsSync(place('years.xlsx')) && versus('years.xlsx', 'years2.xlsx') === null, 'small numbers are not rounded, and years stay the headings', [versus('gas.xlsx', 'gas2.xlsx'), versus('years.xlsx', 'years2.xlsx')])
+  check(versus('code.xlsx', 'code2.xlsx')?.now === '4006381333948' && versus('code.xlsx', 'code2.xlsx').cells[0].was === '4006381333931', 'long numbers keep every digit', versus('code.xlsx', 'code2.xlsx'))
+  check(JSON.stringify(pair('both.xlsx')) === '{"sheet":"","row":"Rent","now":"$1,300","cells":[{"head":"Plan","was":"$1,200"},{"head":"Actual","was":"$1,210"}]}' && quiet.length === 8, 'the same new number under two headings', [pair('both.xlsx'), quiet])
+  check(pair('late.xlsx')?.row === 'Food' && pair('late.xlsx').cells[0].was === '1300', 'a row further down', pair('late.xlsx'))
+  const rent = turn(), raise = [user('Raise the rent in rent.xlsx to 1300 for the plan.'), ...step('edit', { file_path: 'rent.xlsx', old_string: 'Rent | 1200 | 1210', new_string: 'Rent | 1300 | 1300' }, 'The file has been updated')]
+  app('local-tools.cjs').recordPreMutation('rent', 'edit', place('rent.xlsx')); fs.copyFileSync(place('both.xlsx'), place('rent.xlsx'))
+  check(notice(raise, 'Done.', rent).includes('> **Changed in two places:** in rent.xlsx, "Rent" is now $1,300 under "Plan" ($1,200 before) and under "Actual" ($1,210 before).'), 'the person sees both cells', notice(raise, 'Done.', rent))
+  fs.copyFileSync(place('one.xlsx'), place('rent.xlsx')); check(!/two places/.test(notice(raise, 'Done.', rent)), 'one cell needs no line', notice(raise, 'Done.', rent))
   // 125: the answer after a broken step does not work anything out by itself.
   const journal = app('turn-journal.cjs'), broken = turn(), log = step('read', { file_path: 'a.log' }, '1: powershell -EncodedCommand SQBuAHYA'); journal.observe(broken, 'Decode the command', [user('Decode the command'), ...log], log[0].tool_calls, new Map([[log[1].tool_call_id, log[1]]]))
   const asked = JSON.stringify(journal.answer(broken, true) || '')
