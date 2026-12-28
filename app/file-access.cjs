@@ -134,8 +134,8 @@ const told = new Map(), failed = new Map()
 function unfit(exec) {
   const a = exec.arguments || {}, session = exec.agent.session, file = output(exec), key = session?.id + '|' + file
   const kind = exec.name === 'doc_analytics' ? require('./pro-workbench.cjs').meant(a) : ''
-  // A changed PDF takes no place of another one that was there before this chat, unless the request names that.
-  if (kind === 'change_pdf') {
+  // A changed PDF and the page of a comparison take no place of another file that was there before this chat, unless the request names that.
+  if (kind === 'change_pdf' || kind === 'compare_files') {
     const was = there(file), from = path.resolve(folderOf(exec), String(a.file ?? '')), said = String(require('./wish.cjs').load(session?.id).ask || '').toLowerCase()
     if (!was || !was.isFile() || file.toLowerCase() === from.toLowerCase() || !(was.birthtimeMs < session?.header?.createdAt) || said.includes(path.basename(file).toLowerCase())) return ''
     const { dir, name: stem, ext } = path.parse(file)

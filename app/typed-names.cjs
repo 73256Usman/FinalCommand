@@ -101,7 +101,7 @@ function inside(call, folder) {
   if (/^(?:run_python|pwsh|bash)$/.test(call.function.name)) return
   const args = JSON.parse(call.function.arguments)
   let changed = false
-  for (const key of ['file_path', 'path', 'file', 'output', 'outputPath', 'output_path']) { const good = own(args?.[key], folder, /^(?:file_path|path|file)$/.test(key) && call.function.name !== 'write'); if (good !== args?.[key]) { args[key] = good; changed = true } }
+  for (const key of ['file_path', 'path', 'file', 'other', 'output', 'outputPath', 'output_path']) { const good = own(args?.[key], folder, /^(?:file_path|path|file|other)$/.test(key) && call.function.name !== 'write'); if (good !== args?.[key]) { args[key] = good; changed = true } }
   if (changed) call.function.arguments = JSON.stringify(args)
 }
 function correct(call, ask, seen = '', folder = '') {

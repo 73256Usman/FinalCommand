@@ -37,7 +37,7 @@ function resolveBatch(body, turn, folder, calls) {
     folder.startsWith('\\\\') ||
     path.parse(folder).root === folder ||
     q.length > 600 ||
-    /[\\/:<>\r\n]|\b(?:except|dont|don['’]t|do not|never|no tools|without|skip|ignore|avoid|exclude|only read|rather than|if|unless|instead|might|secret|password|token|credential|private|browser|web|github|online|send|run|execute|test|tests|pytest|install|ruff|lint|compile|build the|powershell|git|shell|make(?!\s+sure\b)|write|create|save as|generate|new file|move|delete|rename|search|download|upload|export|script|compare to the previous|commit|push|audit|bandit|serena|directory|folder|elsewhere)\b/i.test(
+    /[\\/:<>\r\n]|\b(?:except|dont|don['’]t|do not|never|no tools|without|skip|ignore|avoid|exclude|only read|rather than|if|unless|instead|might|secret|password|token|credential|private|browser|web|github|online|send|run|execute|test|tests|pytest|install|ruff|lint|compile|build the|powershell|git|shell|make(?!\s+sure\b)|write|create|save as|generate|new file|move|delete|rename|search|download|upload|export|script|compare to the previous|commit|push|audit|bandit|serena|directory|folder|elsewhere|side by side|html)\b/i.test(
       q,
     )
   )

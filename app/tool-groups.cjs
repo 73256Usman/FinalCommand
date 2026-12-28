@@ -5,9 +5,9 @@
 const GROUPS = {
   documents: {
     tools: ['doc_analytics'],
-    about: 'SQL over CSV, Excel and Parquet; read and create PDF, Word, Excel and PowerPoint; convert documents; saved plans',
-    words: /\b(?:sql|duckdb|parquet|excel|xlsx?|spreadsheets?|workbooks?|pdfs?|docx?|word (?:doc|file|document)|(?<!\dk?(?:ish)?[ -])word (?:(?:cover )?letter|summary|brief|proposal|plan|outline|notes?)|pptx?|powerpoint|slides?|slide deck|presentation|pandoc|convert|invoices?|ledgers?|accounting|trackers?|contracts?|reports?|memos?|r[eé]sum(?:es?)?|cv)\b/i,
-    guide: 'Use doc_analytics for SQL over tables, PDF, DOCX, XLSX, PPTX, pandoc conversion and persistent plans.',
+    about: 'SQL over CSV, Excel and Parquet; read and create PDF, Word, Excel and PowerPoint; convert documents; what differs between two versions of a file; saved plans',
+    words: /\b(?:sql|duckdb|parquet|excel|xlsx?|spreadsheets?|workbooks?|pdfs?|docx?|word (?:doc|file|document)|(?<!\dk?(?:ish)?[ -])word (?:(?:cover )?letter|summary|brief|proposal|plan|outline|notes?)|pptx?|powerpoint|slides?|slide deck|presentation|pandoc|convert|invoices?|ledgers?|accounting|trackers?|contracts?|reports?|memos?|r[eé]sum(?:es?)?|cv|compar\w+ (?:the |these |those |both |two |my )*(?:files?|versions?|documents?|drafts?|tables?)|(?:differ\w*|chang\w+) between|(?:two|both|old(?:er)?|new(?:er)?|previous) versions?)\b/i,
+    guide: 'Use doc_analytics for SQL over tables, PDF, DOCX, XLSX, PPTX, pandoc conversion, comparing two versions of a file and persistent plans.',
   },
   web: {
     tools: ['research_web', 'web_fetch'],

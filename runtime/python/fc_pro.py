@@ -1142,6 +1142,15 @@ def action_change_pdf(req: dict) -> dict:
     return fc_pdf.change(req, os.getcwd())
 
 
+def action_compare_files(req: dict) -> dict:
+    import fc_compare
+
+    try:
+        return fc_compare.compare(req, os.getcwd())
+    except fc_compare.Refused as e:
+        return {"error": f"{e} Nothing was compared."}
+
+
 DISPATCH = {
     "web_search": action_web_search,
     "arxiv_search": action_arxiv_search,
@@ -1152,6 +1161,7 @@ DISPATCH = {
     "extract_doc": action_extract_doc,
     "convert_doc": _replacing(action_convert_doc),
     "change_pdf": _replacing(action_change_pdf),
+    "compare_files": _replacing(action_compare_files),
     "build_spreadsheet": _replacing(action_build_spreadsheet),
     "build_slides": _replacing(action_build_slides),
 }

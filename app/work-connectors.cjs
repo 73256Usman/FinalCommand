@@ -582,11 +582,12 @@ function register(ctx, defineTool) {
     defineTool({
       name: 'doc_analytics',
       description:
-        'Cross-domain analytics, writing & planning workbench: sql_query (DuckDB SQL over CSV/Parquet/JSON/Excel), extract_doc (all text of a PDF/DOCX/PPTX/XLSX, scans too; for long ones use find or pages), convert_doc (pandoc MD/DOCX/HTML/LaTeX/EPUB & PDF, also several files into one), change_pdf (pages, forms, signature, size or private text of a PDF that is there), build_spreadsheet (styled .xlsx with formulas), build_slides (.pptx deck), plan_tracker (persistent SQLite multi-step plans in data/plans.db).',
+        'Cross-domain analytics, writing & planning workbench: sql_query (DuckDB SQL over CSV/Parquet/JSON/Excel), extract_doc (all text of a PDF/DOCX/PPTX/XLSX, scans too; for long ones use find or pages), convert_doc (pandoc MD/DOCX/HTML/LaTeX/EPUB & PDF, also several files into one), change_pdf (pages, forms, signature, size or private text of a PDF that is there), compare_files (what differs between two versions of a file: text, Word and PDF by words, Excel and CSV by cell), build_spreadsheet (styled .xlsx with formulas), build_slides (.pptx deck), plan_tracker (persistent SQLite multi-step plans in data/plans.db).',
       parameters: {
-        action: string('One of: sql_query, extract_doc, convert_doc, change_pdf, build_spreadsheet, build_slides, plan_tracker.'),
+        action: string('One of: sql_query, extract_doc, convert_doc, change_pdf, compare_files, build_spreadsheet, build_slides, plan_tracker.'),
         sql: string('DuckDB SQL query for sql_query.', false),
-        file: string('Input file path for extract_doc, convert_doc or change_pdf. For convert_doc also several, such as letters/*.docx or a.md|b.md, to make one file.', false),
+        file: string('Input file path for extract_doc, convert_doc, change_pdf or compare_files (the older version). For convert_doc also several, such as letters/*.docx or a.md|b.md, to make one file.', false),
+        other: string('For compare_files: path of the newer version.', false),
         find: string('For extract_doc: words or phrases separated by commas. Gives every place with its page and sentence.', false),
         pages: string('For extract_doc: pages, slides or sheets to read in full, for example "3" or "10-20". For change_pdf: the pages that are meant, in the order that is wanted, or "every 5" for split.', false),
         change: string('For change_pdf: keep_pages, remove_pages, split (outputPath is a folder), rotate, fill_form (without values it lists the fields), add_picture (a signature), shrink, or black_out (takes the texts out for good).', false),
@@ -597,7 +598,7 @@ function register(ctx, defineTool) {
         widthCm: { type: 'number', description: 'For add_picture: width, 5 when left out.' },
         degrees: { type: 'number', description: 'For rotate: 90 to the right, -90 to the left, or 180.' },
         maxMB: { type: 'number', description: 'For shrink: the size that must not be passed.' },
-        outputPath: string('Output file path for convert_doc, change_pdf, build_spreadsheet, or build_slides.', false),
+        outputPath: string('Output file path for convert_doc, change_pdf, build_spreadsheet, or build_slides. For compare_files only when a page is wanted that shows both side by side, ending in .html.', false),
         newPageAt: { type: 'number', description: 'For convert_doc to PDF or Word: start a new page at every heading of this level, for example 1 when each "# Name" gets its own page.' },
         sheets: { type: 'array', description: 'Array of {name, headers, rows} objects for build_spreadsheet, with chart: "bar", "line" or "pie" on a sheet to draw one. A cell may hold a formula. For totals never count cells yourself: write "=SUM(ABOVE)" in a Total row and "=SUM(LEFT)" in a Total column, and the right cells are put in.' },
         slides: { type: 'array', description: 'Array of {title, subtitle, bullets, image, table, notes} objects for build_slides. image is the path of a picture, table is a list of rows. To change a deck that build_slides made, also its colors, build it again with all its slides and pictures: the colors come from the request.' },
