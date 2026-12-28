@@ -15,7 +15,7 @@ const NAME = new RegExp(`(?<=[\\p{L}\\p{N},;:"'“”’)]\\s["'“‘(]?)(?!(?:
 const names = (s) => [...new Set((String(s).match(NAME) || []).map((w) => w.replace(/['’.]s?$/, '')))]
 const years = (s) => [...new Set(String(s).match(/\b(?:1\d|20)\d\d(?:s\b)?/g) || [])]
 const LINK = /\b(?:who|whom|whose|which|that|when|where)\b|\bof (?:the|an?|his|her|their|its|this|that)\b/gi
-const parts = (s) => String(s).trim().split(/(?<=[.?!]["”)]?)\s+(?=["“(]?[\p{Lu}\p{N}])|\n+/u).filter((x) => /\p{L}/u.test(x))
+const parts = (s) => String(s).trim().split(/(?<=[.?!]["”)]?)(?<!\b[Vv]s\.)\s+(?=["“(]?[\p{Lu}\p{N}])|\n+/u).filter((x) => /\p{L}/u.test(x))
 const asks = (s) => /\?["”)]?\s*$/.test(s.trim())
 // "A potter founded a workshop. What was the name of the workshop?": a thing without a name that the question comes back to.
 function riddle(ask) {
@@ -44,34 +44,24 @@ function problem(ask) {
   return WANTS.test(last) && (bare.match(COUNT) || []).length > 1 && COUNT.test((COUNT.lastIndex = 0, told)) && /\p{L}{2,}\s+\p{L}{2,}\s+\p{L}*/u.test(told)
 }
 
-// "Compare USB4 vs Thunderbolt 4 minimum speed and connector specs": two named things side by side, asked for values that have to be
-// exactly right. That is a question about facts, also without a word that asks. "Compare both contracts", "my plan vs Netflix prices"
-// and "Q3 vs Q4 costs" are about the person's own things, "tabs vs spaces" is a matter of taste, and "tcp vs udp speed" names nothing.
+// "Compare USB4 vs Thunderbolt 4 minimum speed and connector specs": two generations of things that everybody knows, side by side, asked for a
+// value that has to be exactly right. Small models mix up the values of one with those of the next and sound sure of it, so this is looked up
+// however the model sorted it. Only the names of this list count. "Week 1 vs Week 2 costs", "January and February costs" and "SRV01 vs SRV02
+// latency" have the same form, belong to the person, and must not reach a search engine.
 const EXACT = /\b(?:specs?|specifications?|speeds?|bandwidth|throughput|(?:data|transfer|refresh|bit) ?rates?|limits?|maximum|minimum|max|min|capacity|capacities|range|resolution|dimensions?|sizes?|weight|wattage|power (?:delivery|draw|consumption)|voltage|frequenc(?:y|ies)|latency|pric(?:e|es|ing)|costs?|fees?|requirements?|connectors?|ports?|battery life|storage|benchmarks?|(?:release|launch) dates?)\b/i
-const OWN = /\b(?:i|me|my|mine|we|us|our|ours|this|these|those|both|here|attached|above|below|files?|folders?|sheets?|tables?|columns?|rows?|documents?|contracts?|invoices?|reports?|drafts?|chapters?|sections?|pages?|slides?|figures?|options?|scenarios?|quotes?|offers?|plans?|q[1-4]|h[12]|fy\d*|(?:team|group|option|scenario|variant|version|sample|candidate|vendor|supplier|site|store|branch|region|product|item|test|run|batch|set) (?:[a-z]|\d+))\b/i
-const SPLIT = [/^(.*?)\s+(?:vs\.?|versus)\s+(.*)$/isu, /^(.*?\bcompar(?:e|es|ed|ing|ison of)\b.*?)\s+(?:and|with|to|against)\s+(.*)$/isu, /^(.*?\bdifferences? between\b.*?)\s+and\s+(.*)$/isu]
-const WORD = /[\p{L}\p{N}][\p{L}\p{N}.'’+-]*/gu
-// What stands right beside the word that parts the two: its name is written large or carries a number, as in "usb4" and "pixel 9".
-function beside(words, lead) {
-  const numbered = words.some((w, i) => (/\p{L}/u.test(w) && /\d/.test(w)) || (i > 0 && /^\d+(?:\.\d+)*\p{L}{0,2}\+?$/u.test(w) && /^\p{L}{2,}/u.test(words[i - 1]) && !/^(?:vs|and|or|than|of|to|in|at|for|with|under|over|about|around|top|last|first|next|compare|contrast)$/i.test(words[i - 1])))
-  // The first word of a message is written large anyway.
-  return { named: numbered || words.some((w, i) => /\p{Lu}/u.test(w) && (!(lead && i === 0) || /\p{Lu}.*\p{Lu}/u.test(w))), numbered }
+const MADE = /(?<![\p{L}\p{N}-])(?:(?:usb|thunderbolt|hdmi|display ?port|pci(?:-?e| express)|(?:lp|g)?ddr|wi-?fi|bluetooth|sata|iphone|ipad|airpods|galaxy|pixel|playstation|rtx|gtx|ryzen|snapdragon|android|ios|macos|ubuntu|python|node\.?js|java|php|postgres(?:ql)?|mysql|tls|ipv|gpt|claude|llama|qwen|gemini)(?:[ -]?|[ -][a-z])(?!0\d)\d{1,4}(?:\.\d{1,3}){0,2}[a-z]{0,2}|ps ?[1-6]|rx ?\d{3,4}|core i\d|cat ?[5-8][ae]?|windows (?:7|8|10|11)|http\/?[1-3]|[345]g)(?![\p{L}\p{N}]|[._@-][\p{L}\p{N}])/giu
+// General words. They say nothing about a person, a firm or a machine of theirs. A search is only forced when every word that is left beside the
+// names of the list above is one of these: "latency on FIN-DB01", "cost at Crestline" and "price for patient Miller" have another one.
+const GENERAL = /^(?:an?|the|and|or|of|in|on|at|to|by|for|from|with|than|then|between|both|each|vs|versus|is|are|was|were|be|do|does|did|has|have|had|can|could|would|will|should|it|its|he|she|his|her|him|they|them|their|this|that|these|those|there|which|what|whats|when|where|who|whom|how|much|many|you|your|me|tell|give|show|hey|hi|please|pls|compar(?:e|ed|es|ing|ison)|difference|different|differ|better|best|faster|slower|cheaper|bigger|smaller|newer|older|worse|good|more|less|most|main|key|exact|exactly|real|really|actual|actually|official|latest|current|correct|right|again|about|only|also|just|not|no|need|needed|want|know|get|said|gave|make|made|table|side|spec|specification|speed|bandwidth|throughput|data|transfer|refresh|bit|rate|limit|maximum|minimum|max|min|mandatory|required|requirement|capacity|capacitie|range|resolution|dimension|size|length|width|height|depth|weight|wattage|watt|power|delivery|draw|consumption|voltage|volt|frequency|frequencie|latency|price|pricing|cost|fee|connector|port|cable|battery|life|storage|memory|ram|benchmark|performance|feature|support|version|compatibility|charging|camera|screen|display|release|released|launch|launched|date|time|day|month|year|century|number|figure|value|amount|percent|percentage|unit|order|first|last|name|place|city|country|population|distance|area|age|born|died|founded|claim|fact|answer|patent|patented|granted|issued|invented|discovered|built|opened|published|tunnell?ing|certification|certified|gen|pro|plus|ultra|mini|air|lite|pcie|usb|hdmi|wi-?fi|bluetooth|lane|[kmgt]b(?:ps|it)?|[mg]hz|km|mile|kg|pound|dollar|euro)s?$/i
+const PLAIN = /^\d{1,4}(?:\.\d{1,3}){0,2}%?$/
+const words = (s) => (String(s).normalize('NFC').match(/[\p{L}\p{N}][\p{L}\p{N}._@:\/\\'’-]*/gu) || []).map((w) => w.replace(/['’]s$|[^\p{L}\p{N}]+$/gu, ''))
+const general = (w) => GENERAL.test(w) || PLAIN.test(w)
+function specs(ask) {
+  const s = String(ask || '').trim(), made = new Set((s.match(MADE) || []).map((w) => w.toLowerCase().replace(/[\s.-]/g, '')))
+  if (!made.size || s.length > 300 || !EXACT.test(s) || !words(s.replace(MADE, ' ')).every(general) || !/\b(?:vs|versus|compar\w+|differences?\b.{0,30}? between)\b/i.test(s)) return false
+  // "Python 3.12 vs 3.13": the second number belongs to the same name.
+  return made.size > 1 || /\b(?:vs\.?|versus|and|with|to|against)\s+\d+(?:\.\d+)*\b/i.test(s)
 }
-function sides(ask) {
-  const s = String(ask || '').trim()
-  if (!s || s.length > 300 || parts(s).length !== 1 || !EXACT.test(s) || OWN.test(s)) return null
-  for (const split of SPLIT) {
-    const m = split.exec(s)
-    if (!m) continue
-    const left = m[1].match(WORD) || [], right = m[2].match(WORD) || [], a = beside(left.slice(-3), left.length <= 3), b = beside(right.slice(0, 3), false)
-    // "Python 3.12 vs 3.13": the second number belongs to the same name.
-    if (a.named && (b.named || (a.numbered && /^\d+(?:\.\d+)*\p{L}{0,2}\+?$/u.test(right[0] || '')))) return { numbered: a.numbered || b.numbered }
-  }
-  return null
-}
-// A generation with a number, such as "USB4", "Wi-Fi 6" or "iPhone 16": small models mix up the values of one with those of the next
-// and sound sure of it. So this is looked up, however the model sorted it.
-const specs = (ask) => !!sides(ask)?.numbered
 
 // "Get it from the VirusTotal API with my key": no tool here is connected to that service, and results from elsewhere are not its answer.
 const API = /\b(?:using|via|through|with|on|from|over|by|call|query|hit|ask)\b[^.?!\n]{0,90}?\b(?:api|endpoint|web ?service)s?\b/i
@@ -101,23 +91,38 @@ function covered(ask, before, missing) {
   const seen = step(before).filter((s) => !failed(s.m)).map((s) => text(s.m).replace(/"query"\s*:\s*"(?:[^"\\]|\\.)*"/g, '')).join(' ')
   return !!seen && !missing(ask, seen).length
 }
-const DOUBT = /^\W*(?:(?:wait|hold on|hang on|hmm+|uh+|um+|hey|sorry|but|well)\b[\s,.!…-]*)*(?:no\b(?!\s+(?:problem|worries|thanks|thank you|need|rush|biggie|sweat|more questions?)\b)|nope|nah|wrong|incorrect|false|not (?:true|right|correct)|(?:that|this|it)(?:['’]?s| is)? (?:not|wrong|false|incorrect|outdated|old|bs|bullshit)|are you sure|you sure|really\b|actually|(?:please )?(?:double.?)?check (?:it|that|this|again)|you(?:['’]re| are) wrong|look it up|says who|source\b|(?:is|was) (?:that|this|it) (?:really |actually )?(?:right|correct|true|accurate)\b|(?:please )?(?:verify|confirm) (?:it|that|this)\b|(?:please )?(?:double|re|cross|fact)[ -]?check(?:\s+(?:please|pls))?\W*$)|\b(?:is|are|was|were|does|do|did|has|have|had|can|could|will)(?:n['’]?t| not)\b|\b(?:dosnt|dosn['’]t|aint|ain['’]t|cannot)\b|\b(?:wrong|incorrect|outdated|made (?:that |it )?up|not (?:true|right|correct))\b/i
+const DOUBT = /^\W*(?:(?:wait|hold on|hang on|hmm+|uh+|um+|hey|sorry|but|well)\b[\s,.!…-]*)*(?:(?:no|nope|nah)\b(?![\s,.!…-]+(?:idea|clue)\W*$)(?![\s,.!…-]+(?:but\s+)?(?:problem|worries|thanks?|thx|need|rush|biggie|sweat|more questions?|sorry|i mean\w*|i['’]?m (?:good|fine|ok\w*|done)|that(?:['’]?s| is) (?:all|it|fine|ok\w*|enough))\b[^\d]*$)|wrong|incorrect|false|not (?:true|right|correct)|(?:that|this|it)(?:['’]?s| is)? (?:not|wrong|false|incorrect|outdated|old|bs|bullshit)|are you sure|you sure|really\b(?!\s+(?:cool|nice|good|great|helpful|interesting|funny|awesome|amazing|useful|like|love|appreciate|helped|sorry)\b)|actually\b|(?:please )?(?:double.?)?check (?:it|that|this|again)|you(?:['’]re| are) wrong|look it up|says who|source\b|(?:is|was) (?:that|this|it) (?:really |actually )?(?:right|correct|true|accurate)(?=\s*(?:[?.!]|$))|(?:please )?(?:verify|confirm) (?:it|that|this)(?:\s+(?:please|pls))?\W*$|(?:(?:can|could|would) you )?(?:please |pls )?(?:double|re|cross|fact)[ -]?check(?:\s+(?:please|pls))?\W*$)|\b(?:is|are|was|were|does|do|did|has|have|had|can|could|will)(?:n['’]?t| not)\b|\b(?:dosnt|dosn['’]t|aint|ain['’]t|cannot)\b|\b(?:wrong|incorrect|outdated|made (?:that |it )?up|not (?:true|right|correct))\b/i
 // "Wait, double check the minimum PCIe bandwidth that Thunderbolt 4 needs": the message names what to check. It is a doubt where that is
 // a fact of the answer before, and not the person's own text, file or sum.
 const RECHECK = /^\W*(?:(?:wait|hold on|hang on|hmm+|uh+|um+|hey|sorry|but|well|ok(?:ay)?|so|actually)\b[\s,.!…-]*)*(?:(?:can|could|would) you\s+)?(?:please\s+|pls\s+)?(?:double|re|cross|fact)[ -]?check\b[\s,:]*(?:that\s+|if\s+|whether\s+)?(.*)$/isu
 // "Hold on, verify the ...": after such a word a plain "check" or "verify" is about the answer before as well.
 const HALT = /^\W*(?:wait|hold on|hang on)\b[\s,.!…-]*(?:(?:can|could|would) you\s+)?(?:please\s+|pls\s+)?(?:verify|confirm|check|make sure of)\b[\s,:]*(?:that\s+|if\s+|whether\s+)?(.*)$/isu
 const MINE = /\b(?:my|our|this|these|attached|files?|folders?|code|scripts?|essays?|e-?mails?|letters?|drafts?|documents?|sheets?|spelling|grammar|typos?|math|calculations?|totals?|sums?|logs?|tests?|builds?|installation|settings?|output)\b/i
-function checks(ask) {
+function named(ask) {
   const line = String(ask || '').trim(), what = line.length <= 300 ? ((RECHECK.exec(line) || HALT.exec(line))?.[1] || '').replace(/(?:[\s,]+(?:please|pls|for me|again|thanks|thx))*[\s.?!]*$/i, '') : ''
   return what.split(/\s+/).length > 1 && !MINE.test(what) ? what : ''
 }
-// The question before this message, where its answer came from the model's own mind and the person now doubts it.
+const asked = (before) => before.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+// Is each word of it a general one or one of these texts? In small letters nobody can tell a name from another word.
+function within(what, texts, numbers) {
+  const pieces = (w) => w.split(/[^\p{L}\p{N}]+/u).filter(Boolean), root = (w) => w.toLowerCase().replace(/(?<=\p{L}{3})s$/u, '')
+  const said = new Set(texts.flatMap(words).flatMap((w) => [w, ...pieces(w)]).map(root)), known = (w) => GENERAL.test(w) || (numbers && PLAIN.test(w)) || said.has(root(w))
+  return words(what).every((w) => known(w) || (/\p{L}/u.test(w) && pieces(w).every(known)))
+}
+// What of the message may go to a search engine: only general words and those of the question before, which is searched for anyway. "Double check the
+// metformin dose for Anna Schulz" has words of the person, also where the answer had repeated them from a file, a picture or a memory.
+function checks(ask, before = []) {
+  const what = named(ask), at = asked(before)
+  return what && at >= 0 && within(what, [text(before[at])]) ? what : ''
+}
+// "Actually what is the capital of Chile" is a new question. "Actually where did you get that from" is a doubt.
+const moved = (ask) => /^\W*(?:(?:wait|hold on|hang on|hmm+|uh+|um+|hey|sorry|but|well)\b[\s,.!…-]*)*actually\W+(?:what|who|when|where|which|why|how|tell|show|give|do you|let|can|could|i (?:want|need|have|meant?)|my|never)\w*\b/i.test(ask) && !/\d|\b(?:that|source|right|true|(?<!\b(?:can|could|would) )you)\b/i.test(ask)
+// The question before this message, where its answer came from the model's own mind and the person now doubts it. The message says so, or it names
+// only what stands in that question or answer. The search is then for that question, and nothing else of the message goes into it.
 function doubted(ask, before) {
-  if (ask.length > 300 || !(DOUBT.test(ask) || checks(ask))) return ''
-  const at = before.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
-  if (at < 0 || !before.slice(at + 1).some((m) => m.role === 'assistant' && text(m).trim()) || showed(before.slice(at + 1))) return ''
-  return text(before[at]).trim().slice(0, 600)
+  const at = asked(before), answers = at < 0 ? [] : before.slice(at + 1).filter((m) => m.role === 'assistant').map(text), what = named(ask)
+  if (ask.length > 300 || !answers.some((t) => t.trim()) || showed(before.slice(at + 1))) return ''
+  return (DOUBT.test(ask) && !moved(ask)) || (what && within(what, [text(before[at]), ...answers], true)) ? text(before[at]).trim().slice(0, 600) : ''
 }
 // The model guessed the address of a page, the page is not there, and nothing was searched for yet.
 function stranded(ask, steps) {
@@ -135,4 +140,4 @@ function hint(messages, start) {
     if (m.role === 'tool' && typeof m.content === 'string' && m.content.length < 1500 && !m.content.includes(NOHOST) && /\bENOTFOUND\b|could not resolve the host name/i.test(m.content) && /\bweb fetch failed|WebError|WEB_FETCH|fetch/i.test(m.content)) messages[i] = { ...m, content: m.content + NOHOST }
   }
 }
-module.exports = { WEB, CHAIN, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, story, chained, problem, sides, specs, foreign, lacks, showed, covered, doubted, checks, stranded, hint }
+module.exports = { WEB, CHAIN, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, story, chained, problem, specs, foreign, lacks, showed, covered, doubted, checks, stranded, hint }
