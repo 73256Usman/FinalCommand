@@ -303,6 +303,8 @@ function gate(ctx, exec, base) {
   }
   if (access === 'auto' && exec.host === undefined && !declined(exec.agent.session) && (code ? require('./auto-mode.cjs').scripts.on && code === 'writes' && !calm.stopped.delete(chatOf(exec, ctx)) : require('./auto-mode.cjs').fine(exec.name, a, folder, exec.agent.session?.id))) {
     if (code) calm.writing.add(exec)
+    const only = exec.name === 'doc_analytics' && require('./auto-mode.cjs').query(a, folder)
+    if (only) calm.only.set(exec, only)
     if (commands.has(exec.name)) decisions.set(exec, { full, accepted: false })
     return base
   }

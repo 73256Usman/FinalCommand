@@ -609,7 +609,7 @@ function register(ctx, defineTool) {
       async execute(args, exec) {
         const wd = exec.agent?.session?.header?.cwd || process.cwd()
         const wish = require('./wish.cjs'), id = exec.agent?.session?.id
-        return proWorkbench.docAnalytics(args || {}, wd, exec.signal, { ...wish.load(id), since: wish.since(id) })
+        return proWorkbench.docAnalytics(args || {}, wd, exec.signal, { ...wish.load(id), since: wish.since(id), only: require('./harmless.cjs').only.get(exec) })
       },
     }),
   )
