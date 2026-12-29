@@ -209,6 +209,9 @@ function results(name, input, said, folder) {
     if (m) add(m[1]) || add(m[1].split(' (')[0]) || line.split(' to ').some((_, i, all) => line.startsWith('moved ') && i && add(all.slice(i).join(' to ')))
   }
   for (const m of said.matchAll(/"(?:converted|created)":\s*("(?:[^"\\]|\\.)*")/g)) add(String(parse(m[1])), folder)
+  // The parts of a PDF that was split.
+  const parts = /"created":\s*(\[(?:\s*"(?:[^"\\]|\\.)*",?)+\s*\])/.exec(said)
+  if (parts) for (const f of [parse(parts[1])].flat()) if (typeof f === 'string') add(f, folder)
   return [...out]
 }
 // What still stands in the files at the end of a job.
