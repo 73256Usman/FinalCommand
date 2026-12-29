@@ -283,7 +283,9 @@ async function typedName(messages, start, ask, pieces) {
   for (const w of missingWords(ask, pages)) {
     const word = letters(w)
     if (word.length < 5 || !/^[a-z'’-]+$/.test(word) || seen.some((s) => near(word, s))) continue
-    if ((await pieces(' ' + w)) >= 3) return w
+    // "top-performing" takes three pieces only because of its hyphen. A made-up name still has a part that is one by itself.
+    const parts = w.includes('-') ? missingWords(w.replace(/-+/g, ' '), pages) : [w]
+    for (const part of parts) if (!seen.some((s) => near(letters(part), s)) && (await pieces(' ' + part)) >= 3) return w
   }
   return ''
 }
