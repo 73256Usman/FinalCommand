@@ -541,7 +541,56 @@ async function tool() {
     const ide = await fresh.desktopIde({ action: 'open_cursor' }, at('git')), env = seen.at(-1)[1]; ok(ide.launched === 'cursor' && env.USERPROFILE === at('person') && env.APPDATA === at('person', 'AppData', 'Roaming') && env.LOCALAPPDATA === at('person', 'AppData', 'Local'), JSON.stringify(ide))
   } finally { Object.assign(cp, real); for (const k of ['FC_USER_HOME', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE']) was[k] === undefined ? delete process.env[k] : (process.env[k] = was[k]); delete require.cache[require.resolve(file)] }
 }
-run()
+// The app is a repository itself and every project lies below it. No request about a project may end there.
+// The app is a copy with an empty .git folder, and a stand-in takes every call that would go to GitHub.
+async function apart() {
+  const home = path.join(root, 'the app'), general = path.join(home, 'workspace', 'Projects', 'General'), linked = path.join(home, 'workspace', 'Projects', 'Linked'), two = path.join(home, 'workspace', 'Projects', 'Two')
+  for (const d of [path.join(home, '.git'), path.join(general, 'notes'), path.join(linked, 'src'), path.join(linked, '.git'), path.join(two, 'one', '.git'), path.join(two, 'more')]) fs.mkdirSync(d, { recursive: true })
+  fs.cpSync(path.resolve(__dirname, '../app'), path.join(home, 'app'), { recursive: true })
+  const cp = require('node:child_process'), real = cp.execFile, seen = []
+  cp.execFile = (bin, args, options, done) => {
+    const hub = /^gh(?:\.exe)?$/i.test(path.basename(bin))
+    if (hub) seen.push({ args: args.join(' '), cwd: options.cwd })
+    // Git finds nothing in an empty .git folder.
+    setImmediate(() => hub ? done(null, '{}', '') : done(Object.assign(Error('git'), { code: 128 }), '', 'fatal: not a git repository'))
+  }
+  try {
+    const { gitOps } = require(path.join(home, 'app', 'dev-workbench.cjs'))
+    const go = async (a, cwd) => { seen.length = 0; const r = await gitOps(a, cwd); return { said: r.error || '', calls: seen.map((x) => x.args), at: seen[0]?.cwd, r } }
+    const hub = [{ action: 'issue_list', limit: 50 }, { action: 'issues' }, { action: 'pr_list' }, { action: 'pr_view' }, { action: 'pr_view', ref: '7' }, { action: 'issue_create', title: 'x' }, { action: 'pr_create', title: 'x' }]
+    for (const a of hub) {
+      const r = await go(a, general)
+      ok(!r.calls.length && /no Git repository in this project yet/.test(r.said), `${JSON.stringify(a)} in a project without Git does not reach the repository of the app: ${JSON.stringify(r)}`)
+      for (const folder of ['.', 'notes', general]) {
+        const r = await go({ ...a, folder }, general)
+        ok(!r.calls.length && /no Git repository in the folder/.test(r.said), `Nor with a folder that was named: ${JSON.stringify({ ...a, folder })} ${JSON.stringify(r)}`)
+      }
+    }
+    for (const action of ['status', 'commit', 'push']) ok(/no Git repository in the folder notes/.test((await go({ action, message: 'x', folder: 'notes' }, general)).said), `Nor does ${action} with a folder`)
+    let r = await go({ action: 'issue_list' }, general)
+    ok(/owner\/name/.test(r.said) && !/action init/.test(r.said), 'Who asks for issues is not told to start a repository')
+    // Each project with a repository still gets its own.
+    for (const [a, cwd, at] of [[{}, linked, linked], [{ folder: 'src' }, linked, path.join(linked, 'src')], [{}, path.join(linked, 'src'), path.join(linked, 'src')], [{}, two, path.join(two, 'one')], [{ folder: '.' }, two, path.join(two, 'one')], [{}, home, home], [{ folder: 'app' }, home, path.join(home, 'app')]]) {
+      r = await go({ action: 'issue_list', ...a }, cwd)
+      ok(r.calls.join() === 'issue list --limit 15' && r.at === at, `The repository of the project is used: ${JSON.stringify([a, cwd, r])}`)
+    }
+    // A repository that is named is the one that is asked, wherever the project lies.
+    for (const cwd of [general, linked]) for (const [a, want] of [
+      [{ action: 'issue_list', repo: 'octo/demo', limit: 50 }, 'issue list --limit 50 -R octo/demo'],
+      [{ action: 'pr_list', url: 'https://github.com/octo/demo.git', limit: 900 }, 'pr list --limit 50 -R octo/demo'],
+      [{ action: 'issue_list', owner: 'octo', repo: 'demo' }, 'issue list --limit 15 -R octo/demo'],
+      [{ action: 'issue_create', repo: 'octo/demo', title: 'x', body: 'y' }, 'issue create --title x --body y -R octo/demo'],
+      [{ action: 'pr_view', ref: 'https://github.com/octo/demo/pull/7' }, 'pr view https://github.com/octo/demo/pull/7 --json number,title,state,url,body,author,headRefName,baseRefName -R octo/demo'],
+      [{ action: 'pr_view', url: 'https://github.com/octo/demo/pull/7' }, 'pr view 7 --json number,title,state,url,body,author,headRefName,baseRefName -R octo/demo'],
+    ]) {
+      r = await go(a, cwd)
+      ok(r.calls.join() === want, `${JSON.stringify(a)}: ${JSON.stringify(r)}`)
+    }
+    for (const repo of ['demo', 'https://example.invalid/octo/demo', '--web']) { r = await go({ action: 'issue_create', title: 'x', repo }, linked); ok(!r.calls.length && /owner\/name/.test(r.said), `${repo} names no repository, so no other one is taken`) }
+  } finally { cp.execFile = real }
+}
+apart()
+  .then(run)
   .then(tool)
   .then(() => console.log(n + ' Git and device checks passed.'))
   .catch((e) => {
