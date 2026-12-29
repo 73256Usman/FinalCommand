@@ -3,6 +3,7 @@
   --fc-light: var(--c-white);
 }
 .hHd-Xa_root {
+  --dsw-specific-sidebar-fill: var(--c-gray-22); /* The list fades out into this color above Settings. */
   background: var(--c-gray-22) !important;
 }
 .hHd-Xa_newSession {
@@ -28,9 +29,8 @@
   display: none !important;
 }
 .hHd-Xa_brand.hHd-Xa_wide::after {
-  content: 'RESEARCH LAB';
-  font: 600 11px/1 'Segoe UI';
-  letter-spacing: 1.55px;
+  content: 'Research lab';
+  font: 600 13px/1 'Segoe UI';
   color: var(--c-gray-192);
 }
 .hHd-Xa_brand:not(.hHd-Xa_wide)::after {
@@ -39,6 +39,8 @@
 }
 .uV2eYG_card {
   position: relative !important;
+  left: var(--fc-x, 0);
+  top: var(--fc-y, 0);
   border-radius: 24px !important;
   background-color: var(--c-gray-36c) !important;
   transition:
@@ -52,11 +54,17 @@
     inset 0 0 0 1px color-mix(in srgb, var(--fc-accent) 58%, transparent) !important;
 }
 /* The light of the message box: one soft round spot that follows the edge. On the start screen, and while the model works.
-   The halo is a band of the same width all the way round, corners included, and the spot travels under it. A round spot
-   has no direction, so nothing can stick out. Both lie behind the box. Whatever reaches past the page would make it
-   scroll, so the halo ends with the window: --fc-low is the room below the box. */
+   Both parts lie behind the box, so nothing that holds them may be a layer of its own (an opacity, a transform, an
+   isolation on the box itself): then they would shine through its face. The halo fades on each of its four sides, and the
+   four fades are multiplied. That is the shape of a blurred box, with round corners and without a seam at any display
+   scaling. Whatever reaches past the page would make it scroll, so the halo ends with the window: --fc-low is the room
+   below the box, and the light has faded out by there. */
 .wSkVaW_composerSeat {
+  --dsw-alias-bg-base: var(--c-gray-22); /* The answer fades out into this color behind the box. */
   overflow-x: clip;
+}
+.uV2eYG_root:not(.uV2eYG_hero) {
+  padding-bottom: 16px;
 }
 .fc-halo,
 .fc-edge {
@@ -67,31 +75,45 @@
   transition: opacity var(--fc-slow) linear;
 }
 .fc-edge {
-  inset: -1.5px;
-  border-radius: 25.5px;
+  /* A whole number of the screen's own dots, or the edge is thicker on one side. workspace-preload.cjs works it out. */
+  inset: calc(-1 * var(--fc-line, 1px));
+  border-radius: calc(24px + var(--fc-line, 1px));
   overflow: hidden;
-  background: color-mix(in srgb, var(--fc-light) 46%, transparent);
+  background: color-mix(in srgb, var(--fc-light) 34%, transparent);
 }
 .fc-halo {
-  /* The page rounds its corners a little fuller than a circle. A circle of 18px runs along the 24px corner of the box. */
-  --fc-side: #000, rgb(0 0 0 / 0.78) 2px, rgb(0 0 0 / 0.54) 5px, rgb(0 0 0 / 0.33) 9px, rgb(0 0 0 / 0.18) 14px, rgb(0 0 0 / 0.075) 20px, rgb(0 0 0 / 0.02) 26px, transparent 30px;
-  --fc-bend: #000 18px, rgb(0 0 0 / 0.78) 20px, rgb(0 0 0 / 0.54) 23px, rgb(0 0 0 / 0.33) 27px, rgb(0 0 0 / 0.18) 32px, rgb(0 0 0 / 0.075) 38px, rgb(0 0 0 / 0.02) 44px, transparent 48px;
-  --fc-low: 4px;
-  inset: -30px -30px calc(-1 * var(--fc-low));
-  overflow: hidden;
-  background: color-mix(in srgb, var(--fc-light) 30%, transparent);
+  /* A bell curve that begins 14px inside the box. There its lines of equal light run along the round corner. */
+  --fc-side: transparent, rgb(0 0 0 / 0.03) 6px, rgb(0 0 0 / 0.08) 12px, rgb(0 0 0 / 0.18) 18px, rgb(0 0 0 / 0.34) 24px, rgb(0 0 0 / 0.57) 30px, rgb(0 0 0 / 0.73) 34px, rgb(0 0 0 / 0.87) 38px, rgb(0 0 0 / 0.96) 42px, #000 46px;
+  --fc-under: transparent, rgb(0 0 0 / 0.03) 3.9px, rgb(0 0 0 / 0.08) 7.8px, rgb(0 0 0 / 0.18) 11.7px, rgb(0 0 0 / 0.34) 15.7px, rgb(0 0 0 / 0.57) 19.6px, rgb(0 0 0 / 0.73) 22.2px, rgb(0 0 0 / 0.87) 24.8px, rgb(0 0 0 / 0.96) 27.4px, #000 30px;
+  --fc-low: 16px;
+  inset: -32px -32px calc(-1 * var(--fc-low));
+  overflow: clip;
+  overflow-clip-margin: content-box;
+  background: color-mix(in srgb, var(--fc-light) 34%, transparent);
   mask:
-    radial-gradient(circle at 100% 100%, var(--fc-bend)) 0 0 / 48px 48px no-repeat,
-    radial-gradient(circle at 0 100%, var(--fc-bend)) 100% 0 / 48px 48px no-repeat,
-    radial-gradient(circle at 100% 0, var(--fc-bend)) 0 calc(100% + 30px - var(--fc-low)) / 48px 48px no-repeat,
-    radial-gradient(circle at 0 0, var(--fc-bend)) 100% calc(100% + 30px - var(--fc-low)) / 48px 48px no-repeat,
-    linear-gradient(to top, var(--fc-side)) 48px 0 / calc(100% - 96px) 30px no-repeat,
-    linear-gradient(to bottom, var(--fc-side)) 48px calc(100% + 30px - var(--fc-low)) / calc(100% - 96px) 30px no-repeat,
-    linear-gradient(to left, var(--fc-side)) 0 48px / 30px calc(100% - 66px - var(--fc-low)) no-repeat,
-    linear-gradient(to right, var(--fc-side)) 100% 48px / 30px calc(100% - 66px - var(--fc-low)) no-repeat;
+    linear-gradient(to right, var(--fc-side)),
+    linear-gradient(to left, var(--fc-side)),
+    linear-gradient(to bottom, var(--fc-side)),
+    linear-gradient(to top, var(--fc-under));
+  mask-repeat: no-repeat;
+  mask-composite: intersect;
+  /* Nothing is drawn in the outermost 3px. Where the scaling is not a whole number, the last dots lie half beside the
+     mask, and they would show as a thin line. */
+  padding: 3px;
+  background-clip: content-box;
+}
+/* Before a project is chosen, the whole box is a button. Its dashed line made the light look torn. */
+.uV2eYG_cardWorkspaceTrigger::after {
+  border-style: solid !important;
+  border-radius: inherit !important;
+  color: transparent !important;
+}
+.uV2eYG_cardWorkspaceTrigger:hover::after {
+  color: color-mix(in srgb, var(--fc-light) 45%, transparent) !important;
 }
 .uV2eYG_hero .fc-halo {
-  --fc-low: 30px;
+  --fc-under: var(--fc-side);
+  --fc-low: 32px;
 }
 /* Personalize says when: always, only while the model works, or never. */
 @container not style(--fc-glow: off) {
@@ -114,10 +136,10 @@
   /* A PC without a working graphics card keeps the even light. Its processor is needed for the model. */
   @container not style(--fc-still: 1) {
     .fc-edge {
-      background: color-mix(in srgb, var(--fc-light) 24%, transparent);
+      background: color-mix(in srgb, var(--fc-light) 22%, transparent);
     }
     .fc-halo {
-      background: color-mix(in srgb, var(--fc-light) 13%, transparent);
+      background: color-mix(in srgb, var(--fc-light) 12%, transparent);
     }
     :is(.fc-halo, .fc-edge)::before {
       content: '';
@@ -126,7 +148,8 @@
       top: 0;
       width: min(440px, 60%);
       aspect-ratio: 1;
-      offset-path: inset(0 round 19px);
+      opacity: 0.85;
+      offset-path: inset(0 round 24px);
       offset-anchor: 50% 50%;
       offset-rotate: 0deg;
       background: radial-gradient(
@@ -141,10 +164,11 @@
         transparent
       );
       will-change: transform;
-      animation: fcAlong calc(10s * var(--fc-pace, 1)) steps(300) infinite paused;
+      animation: fcAlong calc(14s * var(--fc-pace, 1)) steps(560) infinite paused;
     }
     .fc-halo::before {
-      offset-path: inset(30px 30px var(--fc-low) round 18px);
+      opacity: 0.7;
+      offset-path: inset(32px 32px var(--fc-low) round 24px);
     }
     .wSkVaW_root:is([data-phase='hero'], :has([data-chat-running]:not([data-holding]))) :is(.fc-halo, .fc-edge)::before {
       animation-play-state: running;
@@ -170,26 +194,26 @@
     --fc-sky,
     radial-gradient(
       ellipse 34% 34% at 50% 57%,
-      color-mix(in srgb, var(--fc-light) 13.0%, transparent) 0%,
-      color-mix(in srgb, var(--fc-light) 12.2%, transparent) 12%,
-      color-mix(in srgb, var(--fc-light) 10.0%, transparent) 25%,
-      color-mix(in srgb, var(--fc-light) 7.1%, transparent) 38%,
-      color-mix(in srgb, var(--fc-light) 4.4%, transparent) 50%,
-      color-mix(in srgb, var(--fc-light) 2.4%, transparent) 62%,
-      color-mix(in srgb, var(--fc-light) 1.0%, transparent) 75%,
-      color-mix(in srgb, var(--fc-light) 0.3%, transparent) 88%,
+      color-mix(in srgb, var(--fc-light) 7.2%, transparent) 0%,
+      color-mix(in srgb, var(--fc-light) 6.7%, transparent) 12%,
+      color-mix(in srgb, var(--fc-light) 5.5%, transparent) 25%,
+      color-mix(in srgb, var(--fc-light) 3.9%, transparent) 38%,
+      color-mix(in srgb, var(--fc-light) 2.4%, transparent) 50%,
+      color-mix(in srgb, var(--fc-light) 1.3%, transparent) 62%,
+      color-mix(in srgb, var(--fc-light) 0.6%, transparent) 75%,
+      color-mix(in srgb, var(--fc-light) 0.2%, transparent) 88%,
       transparent
     ),
     radial-gradient(
       ellipse 78% 56% at 50% 56%,
-      color-mix(in srgb, var(--fc-light) 11.0%, transparent) 0%,
-      color-mix(in srgb, var(--fc-light) 10.3%, transparent) 12%,
-      color-mix(in srgb, var(--fc-light) 8.4%, transparent) 25%,
-      color-mix(in srgb, var(--fc-light) 6.0%, transparent) 38%,
-      color-mix(in srgb, var(--fc-light) 3.7%, transparent) 50%,
-      color-mix(in srgb, var(--fc-light) 2.0%, transparent) 62%,
-      color-mix(in srgb, var(--fc-light) 0.9%, transparent) 75%,
-      color-mix(in srgb, var(--fc-light) 0.3%, transparent) 88%,
+      color-mix(in srgb, var(--fc-light) 6.1%, transparent) 0%,
+      color-mix(in srgb, var(--fc-light) 5.7%, transparent) 12%,
+      color-mix(in srgb, var(--fc-light) 4.6%, transparent) 25%,
+      color-mix(in srgb, var(--fc-light) 3.3%, transparent) 38%,
+      color-mix(in srgb, var(--fc-light) 2.0%, transparent) 50%,
+      color-mix(in srgb, var(--fc-light) 1.1%, transparent) 62%,
+      color-mix(in srgb, var(--fc-light) 0.5%, transparent) 75%,
+      color-mix(in srgb, var(--fc-light) 0.2%, transparent) 88%,
       transparent
     )
   );
@@ -210,7 +234,7 @@
   background: var(--c-gray-59) !important;
 }
 .uV2eYG_placeholder {
-  color: var(--c-gray-173b) !important;
+  color: var(--c-gray-196) !important;
 }
 .hHd-Xa_brand {
   opacity: 0.75;
@@ -345,7 +369,7 @@
 .fc-switch button:disabled,
 .fc-config button:disabled {
   cursor: default;
-  opacity: 0.64;
+  opacity: 0.8;
 }
 .fc-switch button:focus-visible,
 .fc-config button:focus-visible,
@@ -543,6 +567,12 @@ body:not([data-ds-dark-theme]) {
 body:not([data-ds-dark-theme]) :is(.hHd-Xa_root, .wSkVaW_root, .pI_x6G_mainPanel) {
   background: var(--c-gray-246b) !important;
   border-color: var(--c-gray-223) !important;
+}
+body:not([data-ds-dark-theme]) .hHd-Xa_root {
+  --dsw-specific-sidebar-fill: var(--c-gray-246b);
+}
+body:not([data-ds-dark-theme]) .wSkVaW_composerSeat {
+  --dsw-alias-bg-base: var(--c-gray-246b);
 }
 body:not([data-ds-dark-theme]) .hHd-Xa_newSession {
   background: var(--c-white) !important;
@@ -950,7 +980,8 @@ html.fc-in .hHd-Xa_root {
 html.fc-in .pXSMma_titleGroup {
   animation: fcFromBelow 0.62s 0.16s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
-html.fc-in .uV2eYG_card {
+/* The holder moves, not the box: a box that moves is a layer of its own, and the light would lie on its face. */
+html.fc-in .uV2eYG_root.uV2eYG_hero {
   animation: fcFromBelow 0.7s 0.24s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 @keyframes fcArrive {
@@ -981,7 +1012,7 @@ html.fc-in .uV2eYG_card {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  html.fc-in :is(body, .hHd-Xa_root, .pXSMma_titleGroup, .uV2eYG_card, .fc-word) {
+  html.fc-in :is(body, .hHd-Xa_root, .pXSMma_titleGroup, .uV2eYG_root, .fc-word) {
     animation: none;
   }
 }
