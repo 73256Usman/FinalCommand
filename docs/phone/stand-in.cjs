@@ -201,7 +201,8 @@ class Chats {
         content.push({ type: 'text', text: p })
         if (!pace) continue
         chunk({ type: 'block-start', index, blockType: 'text' })
-        for (const text of p.split(/(?<=\s)/)) { if (c.stop) break; chunk({ type: 'text-delta', index, text }); await wait(pace) }
+        content.at(-1).text = ''
+        for (const text of p.split(/(?<=\s)/)) { if (c.stop) break; content.at(-1).text += text; chunk({ type: 'text-delta', index, text }); await wait(pace) }
       } else if (p.think) {
         if (pace) { chunk({ type: 'block-start', index, blockType: 'reasoning' }); await wait(p.think) }
       } else {
@@ -211,10 +212,12 @@ class Chats {
         if (pace) chunk({ type: 'tool-call-delta', index, id, name: p[0], argumentsDelta: JSON.stringify(p[1]) })
       }
     }
-    if (c.stop) return send({ type: 'end', outcome: { kind: 'abandoned' } })
-    this.write(c, 'assistant/message', { ...at, message: { content } }, {}, time)
+    // After a stop the engine keeps the words that were written so far, and no step.
+    const left = content.filter((b) => b.type === 'text' && b.text.trim()), type = c.stop && !left.length ? 'assistant/attempt' : 'assistant/message'
+    this.write(c, type, { ...at, ...(type === 'assistant/message' && { message: { content: c.stop ? left : content } }), ...(c.stop && { interrupted: true }) }, {}, time)
     c.live = null
-    send({ type: 'end', outcome: { kind: 'committed', eventType: 'assistant/message', seq: c.seq } })
+    send({ type: 'end', outcome: { kind: 'committed', eventType: type, seq: c.seq } })
+    if (c.stop) return
     for (const [callId, name, args, result = 'done', bad] of calls) {
       this.write(c, 'tool/call', { ...at, callId, name, arguments: JSON.stringify(args) }, {}, time)
       for (let i = 0; pace && i < 25 && !c.stop; i++) await wait(pace)
@@ -252,7 +255,9 @@ class Chats {
       'session/list': () => ({ items: [...this.all.values()].map((c) => ({ sessionId: c.id, updatedAt: c.at, running: c.run, projections: { values: { title: c.title, permissions: { currentValue: c.preset }, sessionListMetadata: { blank: false, lastPromptAt: c.at }, subagent: null } } })) }),
       'session/create': ({ request }) => ({ sessionId: this.add('new' + ++this.made, { preset: 'full-files', place: request.workspaceId }).id }),
       'permissionPresets/set': ({ request }) => { const c = get(request); c.preset = request.preset; this.write(c, 'permission/preset', { preset: request.preset }); return {} },
-      'session/prompt': ({ request }) => {
+      'session/prompt': async ({ request }) => {
+        // late: a promise that a check holds back, for an engine that takes its time.
+        await this.late
         const c = get(request), text = request.content[0].text, m = { id: 'm' + ++this.made, role: 'user', content: request.content, source: { kind: 'user', rpcId: request.requestId } }
         this.write(c, 'agent/inbox/spliced', { target: 'next-turn', start: c.inbox.length, inserted: [m] })
         c.inbox.push(m)

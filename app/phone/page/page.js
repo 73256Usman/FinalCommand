@@ -8,7 +8,7 @@ const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/
 const pause = (ms) => new Promise((r) => setTimeout(r, ms))
 // The icon on the Home Screen opens the page without the bars of Safari.
 const fromHome = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches
-const UNUSED = 'It was locked because nobody used it for a while.'
+const UNUSED = 'It was locked because nobody used it for a while.', ANEW = 'FinalCommand was started again on your PC, or half a day has passed.'
 // One half of the sign-in. The other one is a cookie that no script can read, not even this one.
 let half = sessionStorage.getItem('half') || ''
 // What is on the screen: start, pair, stranger, away, locked or inside.
@@ -16,33 +16,36 @@ let screen = 'start', idle = 5 * 60000, used = 0, told = 0, since = 0, newer = '
 
 // ---- Asking the PC
 const sent = (body, signal) => ({ method: 'POST', cache: 'no-store', credentials: 'same-origin', signal, body: JSON.stringify(body), headers: { 'content-type': 'application/json', 'x-finalcommand': '1', ...(half && { 'x-finalcommand-key': half }) } })
-async function heard(res) {
+async function heard(res, key) {
   // The app on the PC may be newer than this page. Each new one is fetched once, so the page never turns in a circle.
   const other = res.headers.get('x-finalcommand-page')
   if (other && other !== version && other !== sessionStorage.getItem('tried')) newer = other
   if (res.ok) return
   const said = await res.json().catch(() => ({}))
-  if (said.locked) fell()
-  throw Object.assign(Error(said.error || 'Your PC does not answer.'), { status: res.status, locked: !!said.locked, away: res.status >= 500 && !said.error })
+  // A late answer to the sign-in before this one says nothing about the new one. Whoever asked may ask again.
+  const late = said.locked && key !== half
+  if (said.locked && !late) fell()
+  throw Object.assign(Error(said.error || 'Your PC does not answer.'), { status: res.status, locked: !!said.locked && !late, lost: !!said.lost, away: late || (res.status >= 500 && !said.error) })
 }
 async function ask(name, body = {}, wait = 20000) {
+  const key = half
   let res
   try { res = await fetch('/api/' + name, sent(body, AbortSignal.timeout(wait))) } catch { throw Object.assign(Error('Your PC does not answer.'), { away: true }) }
-  await heard(res)
+  await heard(res, key)
   return res.json().catch(() => { throw Object.assign(Error('Your PC does not answer.'), { away: true }) })
 }
-/** One chat, line by line, until one side ends it. Gives back what ends it. */
+/** One chat, line by line, until one side ends it. Gives back what ends it. `over` hears why, and if the chat is gone. */
 function follow(chat, on, over) {
-  const line = new AbortController()
+  const line = new AbortController(), key = half
   let ended = false, watch
   // The PC sends a sign of life every 15 seconds. Without one the way to it is gone, even if nobody said so.
   const alive = () => { clearTimeout(watch); watch = setTimeout(() => line.abort(), 40000) }
   void (async () => {
-    let why = ''
+    let why = '', lost = false
     try {
       alive()
       const res = await fetch('/api/chat', sent({ chat }, line.signal))
-      await heard(res)
+      await heard(res, key)
       const reader = res.body.getReader(), text = new TextDecoder()
       for (let rest = ''; ; ) {
         const { done, value } = await reader.read()
@@ -55,10 +58,11 @@ function follow(chat, on, over) {
           const m = JSON.parse(l)
           if (m.t === 'locked') return fell()
           if (m.t !== 'over') on(m)
+          else if (m.lost) lost = true
         }
       }
-    } catch (e) { why = e.status ? e.message : '' } finally { clearTimeout(watch) }
-    if (!ended) over(why)
+    } catch (e) { why = e.status ? e.message : ''; lost = !!e.lost } finally { clearTimeout(watch) }
+    if (!ended) over(why, lost)
   })()
   return () => { ended = true; clearTimeout(watch); line.abort() }
 }
@@ -106,11 +110,12 @@ function locked(slip = '') {
   sessionStorage.removeItem('half')
   gate('locked', { text: 'Locked. Your chats stay on your PC.', go: ['Open with Face ID', open], slip })
 }
-/** The PC has locked the page. Either nobody used it, or this iPhone was signed out there. */
+/** The PC has locked the page: nobody used it, FinalCommand was started again, or this iPhone was signed out there. */
 function fell() {
   if (screen !== 'inside') return
-  // A sign-in that is gone after a few seconds was never kept.
-  locked(Date.now() - since < 6000 ? 'Safari did not keep the sign-in. Allow cookies in the settings of Safari.' : UNUSED)
+  const now = Date.now()
+  // A sign-in that is gone after a few seconds was never kept. The PC hears of a touch up to 30 seconds late.
+  locked(now - since < 5000 ? 'Safari did not keep the sign-in. Allow cookies in the settings of Safari.' : now - used > idle - 35000 ? UNUSED : ANEW)
   ask('state').then((now) => now.paired || screen !== 'locked' || stranger(), () => {})
 }
 
@@ -258,7 +263,7 @@ async function start(still = false) {
   if (now.open && half) return enter()
   locked()
   // iOS allows Face ID without a tap most of the time. Where it does not, the button is there.
-  if (!document.hidden) await open().catch((e) => e.away && away())
+  if (!document.hidden) await open().catch((e) => { if (e.away) away(); else if (screen === 'locked') $('slip').textContent = words(e) })
 }
 addEventListener('hashchange', () => location.hash && start())
 void start()

@@ -78,7 +78,7 @@ async function main() {
     slow: { run: async () => { await wait(60); return { late: true } } },
     fails: { run: () => { throw Error('C:\\Users\\someone\\secret.txt is missing') } },
     told: { note: 'message', run: () => ({}) },
-    watch: { use: true, live: true, run: (body, { send, over }) => { ran.push('watch'); send({ t: 'hello' }); if (body.end) over(); if (body.bad) throw acts.wrong('This chat is not there any more.'); const t = setInterval(() => send({ t: 'tick' }), 5); return () => { clearInterval(t); ran.push('left') } } },
+    watch: { use: true, live: true, run: (body, { send, over }) => { ran.push('watch'); send({ t: 'hello' }); if (body.end) over(); if (body.lost) setTimeout(over, body.lost, acts.wrong('Gone', { lost: true })); if (body.lost === 0) over(acts.wrong('Gone', { lost: true })); if (body.bad) throw acts.wrong('This chat is not there any more.'); const t = setInterval(() => send({ t: 'tick' }), 5); return () => { clearInterval(t); ran.push('left') } } },
   }
   const files = new Map([['/', { type: 'text/html; charset=utf-8', body: Buffer.from('<!doctype html>') }]])
   // What the private network says about an address: which device has it.
@@ -229,6 +229,11 @@ async function main() {
   const bad = await stream(phone, { bad: true })
   assert.equal(bad.status, 400)
   assert.equal((await stream(phone, { end: true })).status, 503)
+  // A chat that is gone is told apart from a gap, before the first line and after it.
+  const never = await say(phone, 'watch', { lost: 0 }), deleted = await stream(phone, { lost: 30 })
+  assert.deepEqual([never.status, never.json.lost], [400, true])
+  await until(() => deleted.over, 'the end of a chat that was deleted')
+  assert.deepEqual(deleted.lines.at(-1), { t: 'over', lost: true })
   live = await stream(phone)
   live.leave()
   await until(() => ran.at(-1) === 'left', 'the phone that went away')
@@ -436,6 +441,9 @@ async function chats() {
   await can.stop.run({ chat: 's1' }, ctx)
   assert.equal(said().at(-1), 'session/cancel')
   await assert.rejects(can.stop.run({ chat: '../../x' }, ctx), /not there any more/)
+  calls.length = 0
+  for (const [name, more] of Object.entries({ chat: {}, send: { text: 'x', req: req() }, back: { id: 'm1' }, stop: {}, mode: { mode: 'ask' }, older: { before: 4 } })) await assert.rejects(can[name].run({ chat: 's7', ...more }, { phone, send() {}, over() {} }), (e) => e.lost && /not there any more/.test(e.message), name)
+  assert.deepEqual(said().filter((name) => name !== 'session/list'), [], 'a chat that was deleted here is gone, even while the engine still knows it')
   assert.equal((await can.model.run({ model: 'auto' }, ctx)).model, 'auto')
   await assert.rejects(can.model.run({ model: 'C:\\evil.gguf' }, ctx), /not on your PC/)
   assert.equal((await can.level.run({ level: 0 }, ctx)).level, 0)
@@ -448,10 +456,11 @@ async function chats() {
   stop()
   await until(() => calls.at(-1)[0] === 'cancel', 'the end of listening')
   const none = []
-  await can.chat.run({ chat: 'nowhere' }, { phone, send: () => {}, over: () => none.push('over') })
+  await can.chat.run({ chat: 'nowhere' }, { phone, send: () => {}, over: (why) => none.push(why.lost) })
   await until(() => none.length === 1, 'a chat that does not exist')
+  assert.equal(none[0], true)
   got.length = 0
-  await can.chat.run({ chat: 's1' }, { phone, send: (m) => got.push(m), over: () => got.push('over') })
+  await can.chat.run({ chat: 's1' }, { phone, send: (m) => got.push(m), over: (why) => got.push(why ? 'gone' : 'over') })
   await until(() => got.length >= 2, 'the open chat again')
   for (const s of pc.sockets) s.destroy()
   await until(() => got.at(-1) === 'over', 'the end when the engine goes away')

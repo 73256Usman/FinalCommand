@@ -31,7 +31,7 @@ class Door {
       this.answer(req, res).catch((e) => {
         if (!e.said && !e.gone) this.problem(e)
         if (res.headersSent) return res.destroy()
-        this.reply(res, e.status || (e.gone ? 503 : 400), { error: e.said || e.gone ? e.message : 'That did not work. Try again, or look at your PC.', ...(e.full && { full: true }), ...(e.gone && { wait: true }) }, req.complete ? {} : { connection: 'close' })
+        this.reply(res, e.status || (e.gone ? 503 : 400), { error: e.said || e.gone ? e.message : 'That did not work. Try again, or look at your PC.', ...(e.full && { full: true }), ...(e.lost && { lost: true }), ...(e.gone && { wait: true }) }, req.complete ? {} : { connection: 'close' })
       })
     })
     // Nobody asks to be led past the door, neither to another protocol nor to another place.
@@ -174,10 +174,11 @@ class Door {
   }
   async live(act, { res, body, phone }, session) {
     if (session.streams.size >= 3) [...session.streams][0]({ t: 'over' })
-    let stop, over = false, early = []
-    const end = (last) => {
+    let stop, over = false, reason, early = []
+    const end = (last, why) => {
       if (over) return
       over = true
+      reason = why
       clearInterval(beat)
       session.streams.delete(end)
       stop?.()
@@ -195,17 +196,18 @@ class Door {
     session.streams.add(end)
     res.on('close', () => end())
     try {
-      stop = await act.run(body, { phone, session, send: (m) => write(JSON.stringify(m) + '\n'), over: () => end({ t: 'over' }) })
+      stop = await act.run(body, { phone, session, send: (m) => write(JSON.stringify(m) + '\n'), over: (why) => end({ t: 'over', ...(why && { lost: true }) }, why) })
     } catch (e) {
       end()
       throw e
     }
     // It ended before it began: the chat is gone, or the phone was signed out in this moment.
-    if (over) { stop?.(); throw wrong('This chat could not be opened. Try again.', { gone: true }) }
+    if (over) { stop?.(); throw reason || wrong('This chat could not be opened. Try again.', { gone: true }) }
     res.writeHead(200, { ...SAFE, 'content-type': 'application/x-ndjson; charset=utf-8' })
     const first = early
     early = null
-    write('\n' + first.join(''))
+    // Apple's network code may hold back the first 512 bytes to guess what they are. Empty lines fill them.
+    write('\n'.repeat(1024) + first.join(''))
   }
 }
 // What works before Face ID, and what ends it.

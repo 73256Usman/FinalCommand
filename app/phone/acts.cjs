@@ -5,10 +5,12 @@ const path = require('node:path'), { createHash } = require('node:crypto')
 const { Story, mode, MODES } = require('./story.cjs')
 const ID = /^[a-zA-Z0-9_.-]{1,144}$/, LEVELS = ['Ping', 'Triage', 'Analysis', 'Forensics'], LONGEST = 40000
 const wrong = (text, more) => Object.assign(Error(text), { said: true, ...more })
-const chatId = (id) => { if (typeof id !== 'string' || !ID.test(id)) throw wrong('This chat is not there any more.'); return id }
+const lost = () => wrong('This chat is not there any more.', { lost: true })
 // host: link, areas, home folder of new chats (work), models(), state(), change(id), level(n), removed()
 module.exports = (host) => {
   const { link, areas } = host
+  // The engine may still know a chat that was deleted here. For the phone it is gone at once.
+  const chatId = (id) => { if (typeof id !== 'string' || !ID.test(id) || host.removed().includes(id)) throw lost(); return id }
   const PRESET = Object.fromEntries(Object.entries(MODES).map(([preset, m]) => [m, preset]))
   // Ask and Auto, and nothing above them.
   const allowed = (m) => { if (m !== 'ask' && m !== 'auto') throw wrong('Full access can only be switched on at the PC.'); return m }
@@ -66,7 +68,8 @@ module.exports = (host) => {
       async run({ chat }, { send, over }) {
         const story = new Story(), sessionId = chatId(chat)
         let waiting = [], stop
-        const end = () => { over(); stop?.() }
+        // Only the engine itself knows that a chat is gone. Everything else is a gap, and the page asks again.
+        const end = (e) => { over(e?.code === 'session/not-found' && lost()); stop?.() }
         stop = await link.follow('session/follow', { request: { address: { kind: 'session', sessionId }, maxMessages: 40, activate: true, assistantStream: true } }, (value) => {
           if (value?.type !== 'snapshot') return waiting ? waiting.push(value) : story.take(value).forEach(send)
           link.call('session/state', { request: { sessionId } }).then(({ running }) => {
@@ -74,7 +77,7 @@ module.exports = (host) => {
             const late = waiting
             waiting = null
             for (const v of late) story.take(v).forEach(send)
-          }).catch(end)
+          }).catch(() => end())
         }, end)
         return stop
       },
@@ -100,7 +103,7 @@ module.exports = (host) => {
           let sid = chat
           if (sid) {
             const row = (await rows()).find((r) => r.sessionId === chatId(sid))
-            if (!row) throw wrong('This chat is not there any more.')
+            if (!row) throw lost()
             const now = mode(row.projections?.values?.permissions?.currentValue)
             if (now !== 'ask' && now !== 'auto') throw wrong('This chat has Full access. From your phone you can write to it in Ask or Auto.', { full: true })
           } else {

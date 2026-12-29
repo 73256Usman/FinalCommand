@@ -87,6 +87,7 @@ function take(r) {
     for (const c of r.chats) if (before.get(c.id) && !c.run && c.id !== at) news.add(c.id); else if (c.run) news.delete(c.id)
     chats = r.chats
     projects = r.projects
+    if (before.has(at) && !chats.some((c) => c.id === at)) closed()
   }
   pc = { ...pc, ...r }
   have = r.have
@@ -182,13 +183,18 @@ function listen() {
   stop?.()
   const chat = at, t = talk
   let mine = true, again
-  const end = host.follow(chat, (m) => mine && hear(t, m), (why) => {
+  const end = host.follow(chat, (m) => mine && hear(t, m), (why, lost) => {
     if (!mine || !on) return
-    if (++tries > 3 && have && !chats.some((c) => c.id === chat)) { toast('This chat is not there any more.'); return go(null, { way: 'replace' }) }
-    if (tries > 1) line(why || 'Your PC does not answer. Trying again.')
+    if (lost) return closed()
+    if (++tries > 1) line(why || 'Your PC does not answer. Trying again.')
     again = setTimeout(listen, Math.min(8000, 300 * 2 ** tries))
   })
   stop = () => { mine = false; stop = null; clearTimeout(again); end() }
+}
+/** The open chat was deleted or put away at the PC. */
+function closed() {
+  toast('This chat is not there any more.')
+  go(null, { way: 'replace' })
 }
 function hear(t, m) {
   if (m.t === 'open') {
@@ -377,7 +383,12 @@ async function post(x) {
     // Every message has a number of its own, so the PC takes it once, however often it arrives.
     const body = { text: x.text, req: x.req, ...(x.chat ? { chat: x.chat } : { mode: x.mode, area: x.area, ...(x.area === 'work' && x.project && { project: x.project }) }) }
     let r
-    for (let go = 0; !r; go++) try { r = await host.ask('send', body, 30000) } catch (e) { if (!e.away || go > 3 || !on) throw e; await pause(800 * 2 ** go) }
+    for (let go = 0; !r; go++) try { r = await host.ask('send', body, 30000) } catch (e) {
+      if (!e.away || go > 3 || !on) throw e
+      await pause(800 * 2 ** go)
+      // The PC has it already. Only its answer got lost.
+      if (posts.get(x.req) !== x) return
+    }
     x.state = 'sent'
     if (!x.chat) {
       const here = at === '' && talk.chat === ''
@@ -394,7 +405,7 @@ async function post(x) {
       void tick()
     }
   } catch (e) {
-    // The page has locked in the meantime. The words are not lost, they are in the message box again after Face ID.
+    // The page is locked. The words are not lost, they are in the message box again after Face ID.
     if (e.locked || !on) { posts.delete(x.req); return keep(x.chat, x.text) }
     Object.assign(x, { state: 'fail', note: e.away ? 'Your PC did not answer.' : e.message })
   }
@@ -502,9 +513,13 @@ function bind() {
   // A tap on a button of the box does not close the keyboard first, which would move the button away.
   $('box').addEventListener('pointerdown', (e) => e.target.closest('button') && e.preventDefault())
   const s = $('chatScroll')
+  let was = 0
   s.addEventListener('scroll', () => {
-    low = s.scrollHeight - s.scrollTop - s.clientHeight < 60
-    $('down').hidden = s.scrollHeight - s.scrollTop - s.clientHeight < 240
+    const left = s.scrollHeight - s.scrollTop - s.clientHeight
+    // On the way down to the newest line more of the answer comes in. Only who goes up again leaves it.
+    low = left < 60 || (low && s.scrollTop >= was)
+    was = s.scrollTop
+    $('down').hidden = left < 240
     if (s.scrollTop < 30 && talk.ready && !low) void older()
   }, { passive: true })
   s.addEventListener('touchstart', () => (held = true), { passive: true })
@@ -540,11 +555,15 @@ export function leave() {
   $('inside').hidden = true
   for (const id of ['rows', 'flow']) { $(id).had = undefined; $(id).replaceChildren() }
   for (const id of ['name', 'welcome', 'said', 'toast', 'line']) $(id).textContent = ''
-  for (const x of posts.values()) if (x.state === 'fail') keep(x.chat, x.text)
+  for (const x of [...posts.values()]) {
+    if (x.state === 'fail') keep(x.chat, x.text)
+    // What is on its way right now goes on, and is on the screen again after Face ID.
+    if (x.state !== 'go') posts.delete(x.req)
+  }
   chats = projects = []
   have = ''
   talk = empty()
-  for (const m of [talks, posts, news, open]) m.clear()
+  for (const m of [talks, news, open]) m.clear()
 }
 /** The page is in front again, or it is not. In the background nothing is loaded. */
 export function wake() {

@@ -58,10 +58,10 @@ async function pc({ place, port }) {
   }
   const state = { model: 'auto', actual: 'big', level: 2, busy: false, loaded: true, phase: 'Ready' }, options = { phone: false, phoneHost: '', phoneGuard: false }
   const areas = { area: 'work', kept: {}, of: (id) => areas.kept[id] || 'work', set: (id, a) => (areas.kept[id] = a) }
-  const it = { net, chats, state, options, areas, asked: [], problems: [], answer: () => true, port }
+  const it = { net, chats, state, options, areas, asked: [], problems: [], gone: [], answer: () => true, port }
   const made = desk({
     options, home: path.join(place, 'home'), work: 'C:\\FC\\General', areas, save() {}, models: () => [{ id: 'big', label: 'Sentinel', hint: 'The better answers' }, { id: 'quick', label: 'Vector', hint: 'The faster answers' }], state: () => state,
-    change: async (id) => { state.model = id }, level: (n) => (state.level = n), removed: () => [], outside() {}, problem: (e) => it.problems.push(String(e.stack || e)),
+    change: async (id) => { state.model = id }, level: (n) => (state.level = n), removed: () => it.gone, outside() {}, problem: (e) => it.problems.push(String(e.stack || e)),
     confirm: async (title, text, yes) => { it.asked.push({ title, text, yes }); return it.answer(title) },
     net: { PORT: OWNER.port, look: async () => ({ step: 'ready', name: SITE, login: OWNER.login, addresses: OWNER.addresses, sealed: true, ends: '', phones: [{ name: 'iphone-17', online: true }] }), who: async (a) => { const d = net.devices[a]; if (!d) throw Error('unknown'); return d }, locked: async () => false, served: async () => ({ here: true, open: false }), reach: async () => true, Way },
     Book: class extends Book { constructor(x) { super({ ...x, accounts }) } },
