@@ -733,7 +733,7 @@ $('moreBtn').onclick = () => {
     }),
   )
 }
-const direct = { project: () => showProjects(), unload: () => switchModel('unload'), load: () => switchModel('load'), projectOwn: () => projectPanel(), look: () => lookPanel(), voice: () => voicePanel(), device: () => panelPrefs(), memory: () => api.openMemory(), browser: () => $('browserBtn').click(), changes: () => $('changesBtn').click(), models: () => window.modelWindows?.manage(), research: () => webPanel(), library: () => showLibrary(), reports: () => exportPanel(), sources: () => sourcePanel(), github: () => githubPanel('home'), storage: () => storagePanel(), notifications: () => notificationPanel() }
+const direct = { project: () => showProjects(), unload: () => switchModel('unload'), load: () => switchModel('load'), projectOwn: () => projectPanel(), look: () => lookPanel(), voice: () => voicePanel(), phone: () => window.showPhone(), device: () => panelPrefs(), memory: () => api.openMemory(), browser: () => $('browserBtn').click(), changes: () => $('changesBtn').click(), models: () => window.modelWindows?.manage(), research: () => webPanel(), library: () => showLibrary(), reports: () => exportPanel(), sources: () => sourcePanel(), github: () => githubPanel('home'), storage: () => storagePanel(), notifications: () => notificationPanel() }
 api.onMore((id) => (more[id]?.[3] || direct[id])?.())
 // A picture of the chat stays behind a dialog, so the window never turns black.
 api.onBehind((s) => {
@@ -775,6 +775,8 @@ api.onPanel((which) =>
                             ? lookPanel()
                           : which === 'voice'
                             ? voicePanel()
+                          : which === 'phone'
+                            ? window.showPhone()
                           : panelPrefs(),
 )
 $('retry').onclick = () => api.retry()
@@ -858,6 +860,7 @@ const sections = {
   Personalize: ['M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18M12 8h7M12 12h9M12 16h7', () => lookPanel()],
   'Model and device': ['M3 18a10 10 0 1 1 18 0M12 14l5-6M3 18h18', () => panelPrefs()],
   Voice: ['M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11.500a6.500 6.500 0 0 0 13 0M12 18v3', () => voicePanel()],
+  Phone: ['M8 3h8a1.500 1.500 0 0 1 1.500 1.500v15A1.500 1.500 0 0 1 16 21H8a1.500 1.500 0 0 1-1.500-1.500v-15A1.500 1.500 0 0 1 8 3zM11 18h2', () => window.showPhone()],
   Plugins: ['M7 8H17v5a5 5 0 0 1-10 0zM9 8V3m6 5V3m-3 15v4', () => (hide(), api.integrations('Installed'))],
   Connectors: ['M9 14l6-6m-4 0L7 12a4 4 0 0 0 6 6l3-3m-3 1 4-4a4 4 0 1 0-6-6l-3 3', () => (hide(), api.integrations('Connectors'))],
   Memory: ['M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 17h14M9 7h6M9 11h4', () => api.openMemory()],

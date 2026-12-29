@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>FinalCommand</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#161617" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f6f6f7" media="(prefers-color-scheme: light)" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="apple-mobile-web-app-title" content="FinalCommand" />
+    <link rel="apple-touch-icon" href="/icon.png" />
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <link rel="manifest" href="/app.webmanifest" />
+    <link rel="stylesheet" href="/page.css" />
+    <script type="module" src="/page.js"></script>
+  </head>
+  <body>
+    <section id="gate" aria-live="polite">
+      <div class="middle">
+        <svg class="mark" viewBox="0 0 512 512" aria-hidden="true">
+          <path d="M56 44H470L390 155H188V228H360L275 339H188V470H56Z" />
+          <path d="M464 222V470H268Z" />
+          <path class="shine" d="M56 44H232L56 128Z" />
+        </svg>
+        <h1 id="title">FinalCommand</h1>
+        <p id="text"></p>
+        <output id="number" hidden></output>
+      </div>
+      <div class="foot">
+        <p id="slip" role="alert"></p>
+        <button id="go" class="main" hidden></button>
+        <button id="other" hidden></button>
+      </div>
+    </section>
+    <main id="inside" hidden></main>
+    <div id="cover" aria-hidden="true"></div>
+    <noscript>This page needs JavaScript. Switch it on for Safari in the settings of your iPhone.</noscript>
+  </body>
+</html>

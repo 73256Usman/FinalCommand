@@ -8,51 +8,9 @@ process.env.FINALCOMMAND_LOGS = path.join(place, 'logs')
 process.on('exit', () => fs.rmSync(place, { recursive: true, force: true }))
 const at = (...p) => path.join(__dirname, '..', 'app', 'phone', ...p)
 const guard = require(at('guard.cjs')), passkey = require(at('passkey.cjs')), logger = require('../app/logger.cjs')
-const { Book } = require(at('book.cjs')), { Door, IDLE, DAY, COOKIE } = require(at('door.cjs')), { Link } = require(at('link.cjs')), { Story, names } = require(at('story.cjs'))
+const { Book } = require(at('book.cjs')), { Door, IDLE, DAY } = require(at('door.cjs')), { Link } = require(at('link.cjs')), { Story, names } = require(at('story.cjs'))
 const acts = require(at('acts.cjs'))
-const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-const until = async (test, what) => { for (let i = 0; i < 200; i++) { if (await test()) return; await wait(10) } throw Error('Waited in vain: ' + what) }
-const OWNER = { name: 'pc.example-net.ts.net', port: 7443, login: 'me@example.com' }, HOST = OWNER.name + ':7443', ORIGIN = 'https://' + HOST, SITE = OWNER.name
-const PHONE = '100.101.102.103', PHONE6 = 'fd7a:115c:a1e0::6601:1'
-
-// A phone made of code: it makes a passkey and answers with it, as an iPhone does after Face ID.
-const head = (kind, n) => (n < 24 ? Buffer.from([(kind << 5) | n]) : n < 256 ? Buffer.from([(kind << 5) | 24, n]) : Buffer.from([(kind << 5) | 25, n >> 8, n & 255]))
-const cbor = (v) => typeof v === 'number' ? (v < 0 ? head(1, -1 - v) : head(0, v)) : Buffer.isBuffer(v) ? Buffer.concat([head(2, v.length), v]) : typeof v === 'string' ? Buffer.concat([head(3, Buffer.byteLength(v)), Buffer.from(v)]) : Buffer.concat([head(5, v.size), ...[...v].flatMap(([k, x]) => [cbor(k), cbor(x)])])
-class Phone {
-  constructor(address = PHONE) {
-    Object.assign(this, { address, id: crypto.randomBytes(20), count: 0, cookie: '', half: '', ...crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }) })
-  }
-  data({ site = SITE, flags = 0x1d, more = Buffer.alloc(0), count = this.count }) {
-    const n = Buffer.alloc(4)
-    n.writeUInt32BE(count)
-    return Buffer.concat([crypto.createHash('sha256').update(site).digest(), Buffer.from([flags]), n, more])
-  }
-  said(type, { challenge, origin = ORIGIN, ...more }) {
-    return Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false, ...more }))
-  }
-  make(challenge, { key = {}, flags = 0x5d, site, tail = Buffer.alloc(0), said = {}, id = this.id } = {}) {
-    const { x, y } = this.publicKey.export({ format: 'jwk' }), jwk = { 1: 2, 3: -7, '-1': 1, '-2': Buffer.from(x, 'base64url'), '-3': Buffer.from(y, 'base64url'), ...key }
-    const cose = cbor(new Map(Object.entries(jwk).map(([k, v]) => [+k, v]))), size = Buffer.from([id.length >> 8, id.length & 255])
-    const authData = this.data({ site, flags, more: Buffer.concat([Buffer.alloc(16), size, id, cose, tail]) })
-    return { id: passkey.b64(this.id), response: { clientDataJSON: passkey.b64(this.said('webauthn.create', { challenge, ...said })), attestationObject: passkey.b64(cbor(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', authData]]))) } }
-  }
-  sign(challenge, { said = {}, key = this.privateKey, id = this.id, spoil, type = 'webauthn.get', ...data } = {}) {
-    const raw = this.said(type, { challenge, ...said }), auth = this.data(data)
-    const signature = crypto.sign('sha256', Buffer.concat([auth, crypto.createHash('sha256').update(raw).digest()]), { key, dsaEncoding: 'der' })
-    if (spoil) auth[32] ^= 0x80
-    return { id: passkey.b64(id), response: { clientDataJSON: passkey.b64(raw), authenticatorData: passkey.b64(auth), signature: passkey.b64(signature) } }
-  }
-}
-// Windows seals the list of phones. Here a stand-in does it, and a list that somebody wrote by hand does not open.
-const secret = crypto.randomBytes(32), seal = (t) => crypto.createHmac('sha256', secret).update(t).digest('hex') + t
-const accounts = {
-  temporary: false,
-  device: async () => ({ id: 'pc1', temporary: accounts.temporary }),
-  storage: (read, write) => ({
-    readFile: async (f) => { const s = (await read(f)).toString('utf8'), t = s.slice(64); if (seal(t) !== s) throw Error('Invalid account store.'); return t },
-    writeFileAtomic: (f, t) => write(f, Buffer.from(seal(t))),
-  }),
-}
+const { wait, until, OWNER, HOST, ORIGIN, SITE, PHONE, PHONE6, COOKIE, Phone, accounts, visitor, from } = require('./phone/stand-in.cjs')
 async function main() {
   // ---- Who may knock
   assert(['100.64.0.1', '100.127.255.254', PHONE6, 'fd7a:115c:a1e0:ab12:4843:cd96:6258:b240'].every(guard.inside))
@@ -90,7 +48,7 @@ async function main() {
   // ---- The list of phones
   const home = path.join(place, 'home'), book = await new Book({ home, accounts }).open()
   const mine = await book.add({ name: '  My   iPhone ', node: 'n1', addresses: [PHONE, PHONE6], key: kept })
-  assert.deepEqual(Object.keys(book.list()[0]), ['id', 'name', 'added', 'seen'])
+  assert.deepEqual(Object.keys(book.list()[0]), ['id', 'name', 'added', 'seen', 'home'])
   assert.equal(book.list()[0].name, 'My iPhone')
   assert.equal(book.at(PHONE6), mine)
   const again = await new Book({ home, accounts }).open()
@@ -123,25 +81,11 @@ async function main() {
     watch: { use: true, live: true, run: (body, { send, over }) => { ran.push('watch'); send({ t: 'hello' }); if (body.end) over(); if (body.bad) throw acts.wrong('This chat is not there any more.'); const t = setInterval(() => send({ t: 'tick' }), 5); return () => { clearInterval(t); ran.push('left') } } },
   }
   const files = new Map([['/', { type: 'text/html; charset=utf-8', body: Buffer.from('<!doctype html>') }]])
-  const door = new Door({ book, owner: () => who, acts: list, files, now: () => clock })
+  // What the private network says about an address: which device has it.
+  const devices = { [PHONE]: 'n1', [PHONE6]: 'n1', '100.64.0.88': 'n2' }, device = async (address) => { if (!devices[address]) throw Error('unknown device'); return { node: devices[address] } }
+  const door = new Door({ book, owner: () => who, device, acts: list, files, now: () => clock })
   await door.open()
-  const from = (p, more = {}) => ({ host: HOST, 'x-forwarded-host': HOST, 'x-forwarded-proto': 'https', 'x-forwarded-for': p.address, 'tailscale-user-login': OWNER.login, origin: ORIGIN, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-finalcommand': '1', ...(p.cookie && { cookie: COOKIE + '=' + p.cookie }), ...(p.half && { 'x-finalcommand-key': p.half }), ...more })
-  const knock = (name, headers, body = '{}', method = 'POST') => new Promise((done, no) => {
-    const list = Array.isArray(headers) ? headers : Object.entries(headers).filter(([, v]) => v !== undefined).flat()
-    const req = http.request({ host: '127.0.0.1', port: door.port, method, path: name.startsWith('/') ? name : '/api/' + name, headers: list, setHost: false }, (res) => {
-      let text = ''
-      res.on('data', (d) => (text += d)); res.on('end', () => { let json; try { json = JSON.parse(text) } catch {} done({ status: res.statusCode, headers: res.headers, text, json }) }); res.on('error', no)
-    })
-    req.on('error', no)
-    req.end(method === 'GET' ? undefined : typeof body === 'string' ? body : JSON.stringify(body))
-  })
-  const say = (p, name, body, more) => knock(name, from(p, more), body)
-  const openIt = async (p, change) => {
-    const { json } = await say(p, 'open/begin')
-    const r = await say(p, 'open/finish', { passkey: p.sign(json.challenge, change) })
-    if (r.status === 200) { p.half = r.json.half; p.cookie = /__Host-finalcommand=([^;]+)/.exec(r.headers['set-cookie'][0])[1]; p.flags = r.headers['set-cookie'][0] }
-    return { ...r, challenge: json.challenge }
-  }
+  const { knock, say, openIt } = visitor(door)
   assert.equal((await say(phone, 'peek')).status, 401)
   const first = await openIt(phone)
   assert.equal(first.status, 200)
@@ -225,7 +169,7 @@ async function main() {
   assert.equal((await say({ address: PHONE }, 'open/finish', { passkey: phone.sign(challenge) })).status, 403, 'a question that was used up')
   assert.equal((await say({ address: PHONE }, 'open/finish', { passkey: phone.sign(first.challenge) })).status, 403, 'a copied answer')
   assert.equal((await say({ address: PHONE }, 'open/finish', { passkey: phone.sign(passkey.question()) })).status, 403, 'a question nobody asked')
-  for (const change of [{ flags: 0x19 }, { said: { origin: 'https://evil.example' } }, { site: 'evil.example' }, { key: stranger.privateKey }, { spoil: true }]) assert.equal((await openIt({ ...phone, sign: phone.sign, data: phone.data, said: phone.said, cookie: '', half: '' }, change)).status, 403, JSON.stringify(change).slice(0, 80))
+  for (const change of [{ flags: 0x19 }, { said: { origin: 'https://evil.example' } }, { site: 'evil.example' }, { key: stranger.privateKey }, { spoil: true }]) assert.equal((await openIt(Object.assign(new Phone(), phone, { cookie: '', half: '' }), change)).status, 403, JSON.stringify(change).slice(0, 80))
   for (const body of [{}, { passkey: null }, { passkey: 'x' }, { passkey: { response: { clientDataJSON: 'e30' } } }]) assert.equal((await say({ address: PHONE }, 'open/finish', body)).status, 403)
   const late = (await say(phone, 'open/begin')).json.challenge
   clock += 121000

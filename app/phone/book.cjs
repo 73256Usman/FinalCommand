@@ -31,7 +31,7 @@ class Book {
   }
   /** What the settings page shows. The passkeys stay in here. */
   list() {
-    return this.phones.map(({ id, name, added, seen }) => ({ id, name, added, seen }))
+    return this.phones.map(({ id, name, added, seen, home }) => ({ id, name, added, seen, home: !!home }))
   }
   at(address) {
     return this.phones.find((p) => p.addresses.includes(address))
@@ -62,6 +62,12 @@ class Book {
   async used(phone, counter) {
     phone.seen = Date.now()
     phone.key.counter = counter
+    await this.save()
+  }
+  /** The page was opened from its icon on the Home Screen, so that step of the setup is done. */
+  async placed(phone) {
+    if (phone.home) return
+    phone.home = true
     await this.save()
   }
   /** Who did what, without a word of what was written. */

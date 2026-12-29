@@ -19,9 +19,10 @@ const SAFE = {
 const COOKIE = '__Host-finalcommand'
 class Door {
   // book: the paired phones. owner(): who this PC is in the private network, or nothing while that is unknown.
+  // device(address): which device has this address right now. pairing: connects a new phone, while the person wants that.
   // acts: what a phone may do. files: the parts of the page by name, each { type, body }. changed(): somebody came or went.
-  constructor({ book, owner, acts, files = new Map(), changed = () => {}, now = Date.now, problem = () => {} }) {
-    Object.assign(this, { book, owner, acts, files, changed, now, problem, sessions: new Map(), asked: new Map() })
+  constructor({ book, owner, device, pairing, acts, files = new Map(), changed = () => {}, now = Date.now, problem = () => {} }) {
+    Object.assign(this, { book, owner, device, pairing, acts, files, changed, now, problem, sessions: new Map(), asked: new Map() })
   }
   async open() {
     if (this.server) return this.port
@@ -157,6 +158,17 @@ class Door {
     await this.book.used(phone, counter).catch(this.problem)
     return about
   }
+  /** Opens the page for this phone. Safari and the icon on the Home Screen each have a sign-in of their own. */
+  enter({ res }, phone) {
+    const secret = passkey.question(), half = passkey.question(), now = this.now(), key = passkey.b64(passkey.hash(secret))
+    const mine = [...this.sessions.values()].filter((s) => s.phone === phone)
+    // The oldest one makes room.
+    if (mine.length > 2) this.end(mine[0])
+    this.sessions.set(key, { key, half, phone, opened: now, used: now, streams: new Set() })
+    this.book.note('open', phone)
+    this.changed()
+    this.reply(res, 200, { half, idle: IDLE }, { 'set-cookie': `${COOKIE}=${secret}; Path=/; Secure; HttpOnly; SameSite=Strict` })
+  }
   async live(act, { res, body, phone }, session) {
     if (session.streams.size >= 3) [...session.streams][0]({ t: 'over' })
     let stop, over = false, early = []
@@ -200,19 +212,33 @@ const OWN = {
   },
   'open/begin'(ctx) {
     if (!ctx.phone) throw wrong('This phone is not connected to your PC.', { status: 403 })
-    this.reply(ctx.res, 200, { challenge: this.ask(ctx.phone.id, 'open'), site: ctx.site, key: ctx.phone.key.id })
+    // An address can move to another device. While the person looks at the phone, Tailscale is asked who has it now.
+    const device = this.device(ctx.address).catch(() => null)
+    this.reply(ctx.res, 200, { challenge: this.ask(ctx.phone.id, 'open', device), site: ctx.site, key: ctx.phone.key.id })
   },
   async 'open/finish'(ctx) {
     if (!ctx.phone) throw wrong('This phone is not connected to your PC.', { status: 403 })
-    await this.checked(ctx, 'open')
-    const secret = passkey.question(), half = passkey.question(), now = this.now(), key = passkey.b64(passkey.hash(secret))
-    const mine = [...this.sessions.values()].filter((s) => s.phone === ctx.phone)
-    // Safari and the icon on the Home Screen each have their own. The oldest one makes room.
-    if (mine.length > 2) this.end(mine[0])
-    this.sessions.set(key, { key, half, phone: ctx.phone, opened: now, used: now, streams: new Set() })
-    this.book.note('open', ctx.phone)
-    this.changed()
-    this.reply(ctx.res, 200, { half, idle: IDLE }, { 'set-cookie': `${COOKIE}=${secret}; Path=/; Secure; HttpOnly; SameSite=Strict` })
+    const device = await this.checked(ctx, 'open')
+    if (!device) throw wrong('Your PC could not check this phone. Try again.', { status: 403 })
+    if (device.node !== ctx.phone.node || !this.book.phones.includes(ctx.phone)) {
+      this.book.refused('another device with the address of ' + ctx.phone.name, ctx.address)
+      throw wrong('This phone is not connected to your PC.', { status: 403 })
+    }
+    if (ctx.body.home === true) await this.book.placed(ctx.phone).catch(this.problem)
+    this.enter(ctx, ctx.phone)
+  },
+  // Connecting a new phone. These three answer only while the PC shows a code.
+  async 'pair/begin'(ctx) {
+    this.reply(ctx.res, 200, { ...(await this.pairing.begin(ctx.body, ctx)), site: ctx.site })
+  },
+  'pair/finish'(ctx) {
+    this.pairing.done(ctx.body, ctx)
+    this.reply(ctx.res, 200, {})
+  },
+  'pair/wait'(ctx) {
+    const how = this.pairing.wait(ctx.body, ctx)
+    if (how.phone) this.enter(ctx, how.phone)
+    else this.reply(ctx.res, 200, how)
   },
   lock(ctx) {
     const s = this.session(ctx)

@@ -17,6 +17,22 @@ exists only inside the person's private network (Tailscale), and it opens with F
 Every request that does not fit gets the same answer, "Nothing is here.", and a line in `phone.jsonl` in the log folder.
 What was written is never logged.
 
+## Setting it up
+
+Settings, Phone leads through five steps, and each of them gets its tick by itself.
+
+1. **Tailscale on the PC.** The app looks whether it is there and signed in, and says what is missing.
+2. **An address.** The name of the PC in the private network becomes part of a public list, as with every sealed website.
+   So the page opens only after the person has agreed to this name, and closes again when it changes. Tailscale asks for one
+   yes on its own website when sealed pages are used for the first time.
+3. **Tailscale on the iPhone,** with a code that leads to the App Store.
+4. **Connecting the iPhone.** The PC shows a code that works for one phone and for two minutes. The iPhone makes its passkey
+   with Face ID, both screens show the same number, and nothing counts before somebody presses Allow at the PC.
+5. **The Home Screen.**
+
+`tailscale serve` runs only as long as the app does. When the app ends, however it ends, the page is gone from the network.
+The app changes no setting of Tailscale and never reads its keys.
+
 ## What a phone may do
 
 The list is in `app/phone/acts.cjs`. What is not in it does not exist for a phone.
@@ -39,6 +55,14 @@ The list is in `app/phone/acts.cjs`. What is not in it does not exist for a phon
 | `acts.cjs` | Everything a phone may ask for |
 | `link.cjs` | Signs in to the engine as a second program beside the window. Its key never leaves the PC |
 | `story.cjs` | Turns the engine's record into small messages: who said what, and which step runs |
+| `desk.cjs` | Joins everything with the app: the switch, the way through the network, the settings page |
+| `tailscale.cjs` | Asks the Tailscale program how things stand, and opens and closes the way |
+| `pair.cjs` | Connects a new phone: the code, the number, the yes at the PC |
+| `qr.cjs` | Draws the code for the camera |
+| `page/` | What the iPhone loads. It is text, styles and one script, without anything from elsewhere |
 
-`docs/PhoneChecks.cjs` tests all of it, with a phone made of code and a small stand-in for the engine. Every way of breaking
-in is in there, and each of them has to fail.
+The settings page itself is `app/phone.js` with `app/phone.css`.
+
+`docs/PhoneChecks.cjs` tests the door, and `docs/PhonePairChecks.cjs` the connecting, with a phone made of code and small
+stand-ins for the engine and for Tailscale (`docs/phone/stand-in.cjs`). Every way of breaking in is in there, and each of them
+has to fail.
