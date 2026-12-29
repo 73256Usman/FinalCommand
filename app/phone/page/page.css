@@ -494,7 +494,7 @@ body.busy #gate .mark {
   position: absolute;
   inset: calc(var(--top) + 56px) 0 var(--below);
   display: grid;
-  place-content: center;
+  place-content: safe center;
   padding: 0 32px 24px;
   font-size: var(--title);
   font-weight: 650;
@@ -505,6 +505,9 @@ body.busy #gate .mark {
 }
 #welcome:empty {
   display: none;
+}
+#welcome.tight {
+  visibility: hidden;
 }
 #older {
   display: block;
@@ -1185,6 +1188,16 @@ math .boxed {
   box-shadow: none;
 }
 
+/* The place under the clock, for an app on the Home Screen. See strip() in inside.js. */
+#strip {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 4;
+  height: var(--top);
+  background: var(--back);
+  pointer-events: none;
+}
+
 /* ---- Choices come up from below */
 #sheet {
   width: 100%;
@@ -1266,7 +1279,7 @@ math .boxed {
   color: var(--red);
 }
 
-/* What the phone keeps as a small picture of its open apps shows no chat. */
+/* When the phone comes back to the page after a while, nothing of a chat flashes up before the page is locked. */
 #cover {
   position: fixed;
   inset: 0;
