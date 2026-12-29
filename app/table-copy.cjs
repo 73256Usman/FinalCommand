@@ -79,4 +79,7 @@ function about(tables, keep, free = () => true) {
   }
   return out.join('\n')
 }
-module.exports = { about, drawn, plain }
+// A table with figures to work with. One that only explains words is none, and the first column only names or counts the rows.
+const FIGURE = /^[^\p{L}\d]*\d[\d.,\s]*\D{0,12}$/u
+const figures = (text) => drawn(text).some((t) => t.rows.length > 1 && t.rows.reduce((n, r) => n + r.slice(1).filter((c) => FIGURE.test(c)).length, 0) > 1)
+module.exports = { about, drawn, plain, figures }

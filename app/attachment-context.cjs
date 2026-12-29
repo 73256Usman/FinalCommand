@@ -223,6 +223,7 @@ async function gather(home, frame, choice, capacity, signal) {
   let left = 16 * MiB,
     read = 0,
     partial = 0
+  const among = new Set()
   const picker = require('./document-pick.cjs')
   const documents = refs.some((r) => DOCUMENT.test(r?.name || ''))
   const usual = Math.max(
@@ -260,6 +261,7 @@ async function gather(home, frame, choice, capacity, signal) {
       } else if (require('./file-feedback.cjs').LINES.test(choice.question)) part.text = part.text.trimEnd().split('\n').map((l, n) => `#${n + 1} ${l}`).join('\n') // Small models count lines wrong.
       room -= part.text.length
       Object.assign(row, part)
+      if (part.full && REPORT.test(row.name || '') && require('./table-copy.cjs').figures(data.value)) among.add(row)
       const written = /\.(?:csv|tsv|txt)$/i.test(row.name || '') ? require('./table-shape.cjs').shape(data.value.slice(0, 40000)) : ''
       if (written) row.written = written[0].toUpperCase() + written.slice(1) + '.'
     }
@@ -270,8 +272,10 @@ async function gather(home, frame, choice, capacity, signal) {
       Number.isSafeInteger(ref?.bytes) && ref.bytes > 0 && ref.bytes <= 8 * MiB ? ref.bytes : 0,
     )
   }
-  return { rows, read, partial, total: frame.count || refs.length, prior: choice.previous, tables: rows.filter(tabular).map((r) => ({ name: r.name, file: r.readOnlyCopy })) }
+  return { rows, read, partial, total: frame.count || refs.length, prior: choice.previous, tables: rows.filter((r) => tabular(r) || (r.readOnlyCopy && among.has(r))).map((r) => ({ name: r.name, file: r.readOnlyCopy, ...(!tabular(r) && { among: true }) })) }
 }
+// A report holds its table among headings and notes, and often has more lines of those. Its figures are work for a script all the same.
+const REPORT = /\.(?:md|markdown|txt)$/i
 // A file that is mostly rows with values. Adding them up or counting them is work for a script, also when all of them are quoted.
 function tabular(row) {
   const lines = String(row.text || '').split('\n').filter((l) => l.trim())
