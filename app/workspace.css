@@ -1354,6 +1354,79 @@ body:not([data-ds-dark-theme]) #fc-install .fc-stop {
     animation: fcInstallBusy 1.6s ease-in-out infinite;
   }
 }
+/* What the voice does, at the same place. The microphone breathes while somebody is being listened to. */
+#fc-voice {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 6px 0 14px;
+  transform: translateX(-50%);
+  overflow: hidden;
+  white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--fc-accent) 26%, transparent);
+  border-radius: 19px;
+  background: var(--c-gray-32);
+  color: var(--c-gray-245d);
+  box-shadow: 0 0 19px -4px color-mix(in srgb, var(--fc-accent) 40%, transparent);
+  font: 500 13px/1 'Segoe UI';
+}
+#fc-voice svg,
+#fc-voice b,
+#fc-voice .fc-stop {
+  flex: none;
+}
+/* The newest words are at the end, so the beginning gives way. */
+#fc-voice span {
+  min-width: 0;
+  overflow: hidden;
+  opacity: 0.7;
+  direction: rtl;
+  unicode-bidi: plaintext;
+  text-overflow: ellipsis;
+  line-height: 1.4;
+}
+#fc-voice span:empty {
+  display: none;
+}
+#fc-voice .fc-stop {
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  color: var(--c-red-166);
+  font: inherit;
+  cursor: pointer;
+}
+#fc-voice .fc-stop:hover {
+  background: var(--c-red-166-a34);
+}
+body:not([data-ds-dark-theme]) #fc-voice {
+  background: var(--c-white);
+  color: var(--c-gray-41);
+}
+body:not([data-ds-dark-theme]) #fc-voice .fc-stop {
+  color: var(--c-red-105);
+}
+.fc-mic[aria-pressed='true'] {
+  color: var(--fc-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #fc-voice {
+    animation: fcTopNotice var(--fc-slow) var(--fc-in);
+  }
+  #fc-voice.leave {
+    animation: fcTopNoticeOut var(--fc-smooth) var(--fc-out) forwards;
+  }
+  #fc-voice[data-phase='listening'] svg,
+  .fc-mic[aria-pressed='true'] svg {
+    animation: fcInstallBusy 1.6s ease-in-out infinite;
+  }
+}
 @keyframes fcInstallBusy {
   50% {
     opacity: 0.4;

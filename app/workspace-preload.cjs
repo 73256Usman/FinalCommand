@@ -78,6 +78,7 @@ const icons = {
   code: 'M16 18l6-6-6-6M8 6l-6 6 6 6',
   folder: 'M3 6a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10.5v5M9.5 13h5',
   gear: 'M4 7h9m5 0h2M4 17h2m5 0h9M15.5 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8.500 14.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z',
+  mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11.500a6.500 6.500 0 0 0 13 0M12 18v3',
   link: 'M9 14l6-6m-4 0L7 12a4 4 0 0 0 6 6l3-3m-3 1 4-4a4 4 0 1 0-6-6l-3 3',
 }
 const svg = (key, size = 16) =>
@@ -175,6 +176,77 @@ ipcRenderer.on('fc-install', (_, s) => {
   installLine()
 })
 window.addEventListener('resize', installPlace)
+// The voice: what it does right now stands above the message box, with the words it has heard so far.
+let voice = null
+function voiceLine() {
+  const text = { listening: 'Listening', writing: 'Listening', speaking: voice?.name + ' is talking' }[voice?.phase]
+  let n = $('#fc-voice')
+  if (!text) {
+    if (n && !n.classList.contains('leave')) {
+      n.classList.add('leave')
+      setTimeout(() => n.remove(), 260)
+    }
+    return
+  }
+  if (n?.classList.contains('leave')) n = n.remove()
+  if (!n) {
+    n = document.createElement('div')
+    n.id = 'fc-voice'
+    n.role = 'status'
+    n.innerHTML = svg('mic', 15) + '<b></b><span></span>'
+    n.append(button('fc-stop', 'Stop', 'Stop', () => ipcRenderer.send('fc-voice', 'stop')))
+    document.body.append(n)
+  }
+  n.dataset.phase = voice.phase
+  n.children[1].textContent = text
+  n.children[2].textContent = voice.words || ''
+  voicePlace()
+}
+function voicePlace() {
+  const n = $('#fc-voice'), card = n && $('.uV2eYG_card')?.getBoundingClientRect()
+  if (!card?.width) return
+  const below = !!$('.pXSMma_titleGroup'), next = $('#fc-install') ? 46 : 0
+  n.style.maxWidth = Math.round(card.width) + 'px'
+  n.style.left = Math.round(card.x + card.width / 2) + 'px'
+  n.style.top = Math.round(below ? card.bottom + 14 + next : card.y - 52 - next) + 'px'
+}
+window.addEventListener('resize', voicePlace)
+ipcRenderer.on('fc-voice', (_, v) => {
+  const drawn = voice?.on !== v.on || voice?.phase !== v.phase
+  voice = v
+  if (drawn) enqueue()
+  voiceLine()
+})
+// A spoken request goes the same way as a typed one: into the message box, and then off with the same button.
+ipcRenderer.on('fc-voice-put', async (_, id, text) => {
+  const done = (r) => ipcRenderer.send('fc-voice-put', id, { sid: $('[data-fc-session]')?.dataset.fcSession || '', ...r })
+  const editor = $('[data-composer-input=true][contenteditable=true]')
+  if (!editor?.offsetWidth) return done({ problem: 'Open a chat first, then say it again.' })
+  const draft = editor.innerText.trim(), dt = new DataTransfer()
+  editor.focus()
+  const end = document.createRange()
+  end.selectNodeContents(editor)
+  end.collapse(false)
+  getSelection().removeAllRanges()
+  getSelection().addRange(end)
+  dt.setData('text/plain', (draft && !/\s$/.test(editor.innerText) ? ' ' : '') + text)
+  editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  const flat = (t) => t.replace(/\s+/g, ' ').trim()
+  for (let i = 0; i < 40 && !flat(editor.innerText).includes(flat(text)); i++) await pause(25)
+  if (!flat(editor.innerText).includes(flat(text))) return done({ problem: 'Your words could not be written into the message box. Please try again.' })
+  // What the person had begun to type is theirs to finish.
+  if (draft) return done({ problem: 'Added to your draft. Send it when you are ready.' })
+  for (let i = 0; i < 80; i++) {
+    const b = editor.closest('.uV2eYG_card')?.querySelector('button[aria-label="Send message"]')
+    if (b && !b.disabled && b.getAttribute('aria-disabled') !== 'true') {
+      b.click()
+      for (let j = 0; j < 40 && editor.isConnected && editor.innerText.trim(); j++) await pause(25)
+      return done(editor.isConnected && editor.innerText.trim() ? { problem: 'Your words are in the message box. Send them when you are ready.' } : {})
+    }
+    await pause(50)
+  }
+  done({ problem: 'Your words are in the message box. Send them when you are ready.' })
+})
 function closePop() {
   if (pop) {
     const p = pop
@@ -367,7 +439,21 @@ function draw(row) {
     effort.setAttribute('aria-label', effort.title)
     effort.innerHTML = svg('focus') + '<span>' + level + '</span>' + svg('down', 12)
   }
-  for (const b of [...left.children, ...right.children])
+  let mic = right.querySelector('.fc-mic')
+  if (!voice?.on) mic?.remove()
+  else {
+    if (!mic) {
+      mic = button('fc-chip fc-mic', svg('mic', 17), 'Talk', () => ipcRenderer.send('fc-voice', 'talk'))
+      right.append(mic)
+    }
+    const hint = voice.phase === 'listening' ? 'Done talking' : 'Talk to ' + voice.name
+    mic.setAttribute('aria-pressed', String(voice.phase === 'listening'))
+    if (mic.title !== hint) {
+      mic.title = hint
+      mic.setAttribute('aria-label', hint)
+    }
+  }
+  for (const b of [...left.children, ...right.children].filter((b) => b !== mic))
     b.disabled = !sid || current.busy || row.dataset.fcLocked === 'yes'
   if (current.chatOnly || !current.catalog?.length) {
     effort.disabled = true
@@ -409,12 +495,12 @@ async function page(dest) {
   // These open in the main window, at the same place and with the same list. The settings of the page close unseen below.
   // Only Personalize shows the chat clearly behind it, so there they close at once.
   if (dest === 'look') $('.VOzbGW_close')?.click()
-  else if (['device', 'memory', 'notifications', 'stats', 'storage'].includes(dest)) setTimeout(() => $('.VOzbGW_close')?.click(), 300)
+  else if (['device', 'voice', 'memory', 'notifications', 'stats', 'storage'].includes(dest)) setTimeout(() => $('.VOzbGW_close')?.click(), 300)
   if (dest === 'memory') {
     ipcRenderer.send('fc-panel', 'memory', $('[data-fc-session]')?.dataset.fcSession)
     return
   }
-  if (dest === 'look' || dest === 'device' || dest === 'storage' || dest === 'stats' || dest === 'notifications') {
+  if (dest === 'look' || dest === 'device' || dest === 'voice' || dest === 'storage' || dest === 'stats' || dest === 'notifications') {
     ipcRenderer.send('fc-panel', dest)
     return
   }
@@ -444,6 +530,7 @@ function settings() {
   for (const [id, name, ico] of [
     ['look', 'Personalize', 'look'],
     ['device', 'Model and device', 'gauge'],
+    ['voice', 'Voice', 'mic'],
     ['Installed', 'Plugins', 'plug'],
     ['Connectors', 'Connectors', 'link'],
     ['memory', 'Memory', 'memory'],
@@ -641,6 +728,7 @@ function refresh() {
   tellArea()
   welcome()
   installPlace()
+  voicePlace()
   void fileLinks()
   onceOnly()
   integrations()
@@ -801,6 +889,7 @@ const actions = [
   ['Connections', 'link', 'github accounts sign in connectors', 'connections'],
   ['GitHub', 'link', 'repositories push pull clone', 'github'],
   ['Model and device', 'gauge', 'gpu speed context quant', 'device'],
+  ['Voice', 'mic', 'talk speak microphone listen read aloud assistant name alfred', 'voice'],
   ['Manage models', 'gauge', 'add download gguf', 'models'],
   ['Load the model', 'power', 'start wake', 'load'],
   ['Unload the model', 'power', 'free memory stop close eject', 'unload'],

@@ -1,0 +1,126 @@
+'use strict'
+// What is said aloud. The full answer stands on the screen, and the voice tells it the way a person would:
+// the result first, everything important, no lists. What it says is checked against the answer before anybody hears it.
+const STYLE = {
+  butler: 'calm, warm and quick-witted, with the manners of an old friend of the family and a dry sense of humor that shows only now and then',
+  friendly: 'relaxed, warm and encouraging, like a good friend who happens to know a lot',
+  facts: 'brief and factual, without jokes and without small talk',
+}
+const system = (name, style) => `You are ${name}, the voice of a computer assistant. Your character: ${STYLE[style] || STYLE.butler}.
+A person asked something aloud. The finished answer is on their screen. You now say it to them, the way one person tells another.
+
+Rules:
+- Begin with the result, in your own words. Never repeat the question and never comment on it.
+- Keep everything that matters: the answer itself, warnings, what did not work, amounts, dates, and any question that waits for the person.
+- Leave out what is only for reading: code, links, long paths, tables and side details. If something like that matters, say in a few words that it is on the screen.
+- Length: a few words when something was simply done, one or two sentences for a simple question, three to five sentences when there are several points. Never more than 80 words.
+- Speak in whole, natural sentences with contractions. No lists, no symbols, no headings, no emojis.
+- Use only facts from the answer. Copy numbers and names exactly as they are written there. If the answer is not sure, neither are you.
+- When something went wrong, or the subject is serious or sad, there are no jokes.
+Reply with the spoken words only.`
+const EXAMPLES = [
+  ['How much space is left on my drive?', '**Drive G:** has 212 GB free of 931 GB (23%).\n\n| Folder | Size |\n|---|---|\n| Games | 402 GB |\n| Models | 96 GB |', "You've got 212 GB free on drive G, out of 931. Games are the big eater, with 402 GB. I'd start there if you ever run short."],
+  ['Rename the holiday photos by date', 'Done. I renamed 48 photos in `Pictures\\Holiday` by the date they were taken. 2 files had no date and were left as they are: `scan1.jpg` and `scan2.jpg`.', "All 48 photos carry their dates now. Two scans had no date in them, so I left those alone."],
+]
+// What a picture, a table or code would sound like helps nobody, so only their place is kept.
+function plain(answer) {
+  return String(answer || '')
+    .replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '')
+    .replace(/```[\s\S]*?(?:```|$)/g, '\n(code, on the screen)\n')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '(picture, on the screen)')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/(?:www\.)?([^\s/)]+)\S*/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+// Taken as it is, without the marks that only a screen needs.
+const sayable = (t) => plain(t).replace(/\((?:code|picture), on the screen\)/g, '').replace(/^\s*\|.*$/gm, '').replace(/^\s*(?:#+|[-*•]|\d+[.)])\s+/gm, '').replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, ' ').replace(/[*_`#~]+/g, '').replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/[ \t]+/g, ' ').replace(/ ?\n+ ?/g, '\n').trim().replace(/(?<=[\p{L}\p{N})%"'\u201d])\n/gu, '.\n')
+// "Mr. Wayne", "3.5" and "e.g. this" do not end a sentence.
+function sentences(text) {
+  const out = []
+  let from = 0
+  for (const m of text.matchAll(/[.!?\u2026]+["')\u201d]*(?=\s|$)|\n/g)) {
+    const end = m.index + m[0].length, part = text.slice(from, end)
+    if (m[0] !== '\n' && /(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|approx|No)|\b[a-z]\.[a-z]|(?:^|\s)[A-Z])\.$/.test(part)) continue
+    if (/[\p{L}\p{N}]/u.test(part)) out.push(part.trim())
+    from = end
+  }
+  if (/[\p{L}\p{N}]/u.test(text.slice(from))) out.push(text.slice(from).trim())
+  return out
+}
+const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
+const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
+const written = new RegExp(`\\b(?:(${TENS.join('|')})(?:[ -](${ONES.slice(1, 10).join('|')}))?|(${ONES.slice(11).join('|')}))\\b`, 'gi')
+// Every number of a text, as digits. Small number words are left out, because people count along when they talk.
+function numbers(text) {
+  const t = String(text).replace(/(\d)[,\u202f\u00a0](?=\d{3}\b)/g, '$1'), out = new Set()
+  for (const [n] of t.matchAll(/\d+(?:[.,:]\d+)*/g)) out.add(n.replace(',', '.').replace(/\.0+$/, '').replace(/^0+(?=\d)/, ''))
+  for (const m of t.matchAll(written)) out.add(String(m[1] ? (TENS.indexOf(m[1].toLowerCase()) + 2) * 10 + Math.max(0, ONES.indexOf(m[2]?.toLowerCase())) : ONES.indexOf(m[3].toLowerCase())))
+  return out
+}
+const has = (n, known) => {
+  if (known.has(n)) return true
+  // "About 2.4" for 2.37 and "931" for 931.5 are rounded, not made up.
+  const places = (n.split('.')[1] || '').length
+  if (n.includes(':')) return false
+  for (const k of known) if (!k.includes(':') && k.includes('.') && (+k).toFixed(places) === (+n).toFixed(places)) return true
+  return false
+}
+// "12%" must not become "12 degrees". Only what stands right behind or before a number counts.
+const UNITS = [['percent', /^ ?(?:%|percent)/i], ['degrees', /^ ?(?:\u00b0|degrees?)/i], ['money', /^ ?(?:dollars?|euros?|bucks|pounds?|\u20ac)/i, /[$\u20ac\u00a3] ?$/], ['size', /^ ?(?:[KMGT]i?B\b|(?:kilo|mega|giga|tera)bytes?)/i], ['time', /^ ?(?:ms|s|sec(?:ond)?s?|min(?:ute)?s?|h|hours?|days?|weeks?|months?|years?)\b/i]]
+function units(text) {
+  const t = String(text).replace(/(\d)[,\u202f\u00a0](?=\d{3}\b)/g, '$1'), out = []
+  for (const m of t.matchAll(/\d+(?:\.\d+)?/g)) for (const [name, behind, before] of UNITS) if (behind.test(t.slice(m.index + m[0].length, m.index + m[0].length + 14)) || before?.test(t.slice(Math.max(0, m.index - 2), m.index))) out.push([m[0], name])
+  return out
+}
+const COMMON = new Set("i i'm i'd i'll i've ok pc gb mb tb kb ai windows monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december".split(' '))
+// The sentences whose numbers and names stand in the question or in the answer.
+function checked(said, question, answer, name) {
+  const source = `${question}\n${answer}\n${name}`, known = numbers(source), kinds = units(source), words = new Set(source.toLowerCase().replace(/['\u2019]s\b/g, '').match(/[\p{L}\p{N}]+/gu) || [])
+  const all = sentences(said)
+  const kept = all.filter((s) => {
+    if (![...numbers(s)].every((n) => has(n, known))) return false
+    // The same number stands in the answer with another unit, and never with this one.
+    if (units(s).some(([n, kind]) => kinds.some(([k, other]) => k === n && other !== kind) && !kinds.some(([k, other]) => k === n && other === kind))) return false
+    // A name is a word with a capital that does not begin the sentence.
+    return [...s.matchAll(/(?<=[\p{L}\p{N},;:]["'\u201c]? ["'\u201c]?)\p{Lu}[\p{L}\p{N}]*(?:['\u2019]\p{L}+)?/gu)].every(([w]) => { const x = w.toLowerCase().replace('\u2019', "'"); return COMMON.has(x) || words.has(x.replace(/'\p{L}+$/u, '')) || words.has(x.replace(/s$/, '')) })
+  })
+  return { text: kept.join(' '), lost: all.length - kept.length }
+}
+const MOST = 110
+const count = (t) => t.split(/\s+/).filter(Boolean).length
+// Without the model, the beginning of the answer is read as it is.
+function opening(answer) {
+  const all = sentences(sayable(answer)), out = []
+  for (const s of all) { if (out.length && count([...out, s].join(' ')) > 45) break; out.push(s); if (count(s) > 45) break }
+  const text = out.join(' ').split(/\s+/).slice(0, 60).join(' '), more = out.length < all.length || /```|^\s*\|/m.test(answer)
+  return text ? text + (more ? ' The rest is on your screen.' : '') : 'It is done. You can see it on your screen.'
+}
+// "ask" puts one short question to the model that is loaded. If that fails or takes too long, the answer itself is read.
+async function spoken({ question, answer, name, style, ask }) {
+  const shown = plain(answer)
+  if (!shown) return ''
+  // The end of a long answer often holds the result or a question, so its middle is left out.
+  const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
+  const pair = (q, a) => `The person said: ${q}\n\nThe answer on the screen:\n${a}`
+  try {
+    const messages = [{ role: 'system', content: system(name, style) }, ...EXAMPLES.flatMap(([q, a, s]) => [{ role: 'user', content: pair(q, a) }, { role: 'assistant', content: s }]), { role: 'user', content: pair(String(question).slice(0, 1200), text) }]
+    const said = sayable(await ask(messages, 220)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
+    const { text: good, lost } = checked(said, question, answer, name)
+    if (good && count(good) <= MOST && lost <= 2) return good + (lost ? ' The exact details are on your screen.' : '')
+  } catch (e) { if (e.name === 'AbortError') throw e }
+  return opening(answer)
+}
+// One piece for the voice is one sentence. A very long one is split at a comma, because the voice makes at most 35 seconds in one go.
+function pieces(text) {
+  return sentences(text).flatMap((s) => {
+    const out = []
+    while (s.length > 240) { const near = Math.max(s.lastIndexOf(', ', 240), s.lastIndexOf('; ', 240)), at = near > 60 ? near + 1 : Math.max(60, s.lastIndexOf(' ', 240)); out.push(s.slice(0, at)); s = s.slice(at).trim() }
+    return s ? [...out, s] : out
+  })
+}
+// Said instead of a request: it ends the talk and is not sent.
+const enough = (text) => /^(?:please )?(?:stop|be quiet|quiet|shut up|enough|never ?mind|cancel|that's all|that is all|nothing|forget it)(?: please)?$/i.test(String(text).replace(/[.!?,\u2026]+/g, ' ').replace(/\s+/g, ' ').trim())
+// "What is the weather in" is not over yet, and neither is the name alone.
+const unfinished = (t) => !/[\p{L}\p{N}]/u.test(t) || /(?:^|\s)(?:and|or|but|the|a|an|to|of|for|with|in|on|at|from|my|your|is|are|was|that|because|if|about|what|what's|how|who|where|when|which|so|then|like|can|could|would|will|you|please|me|tell me|show me|i)[,.?!\u2026]*$/i.test(t.trim()) || /,$/.test(t.trim())
+module.exports = { STYLE, units, system, plain, sayable, sentences, numbers, checked, opening, spoken, pieces, enough, unfinished }

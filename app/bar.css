@@ -1759,3 +1759,23 @@ html.light :is(#actions button.softRed:not(:disabled), #panel button.danger, #as
   color: var(--dim);
   opacity: 1;
 }
+/* Voice: how loud the microphone hears, and how far the download is. */
+#voice :is(.level, .bar) {
+  height: 4px;
+  margin: 14px 0 6px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+#voice :is(.level, .bar) i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent, currentColor);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform var(--fc-instant) linear;
+}
+#voiceHint {
+  min-height: 2.6em;
+}

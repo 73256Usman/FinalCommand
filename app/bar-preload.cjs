@@ -37,6 +37,13 @@ for (const n of [
   'init',
   'notifications',
   'openMemory',
+  'voice',
+  'voiceSet',
+  'voiceGet',
+  'voiceCancel',
+  'voiceSample',
+  'voiceTest',
+  'voiceRemove',
   'looks',
   'look',
   'notificationTest',
@@ -63,6 +70,8 @@ for (const n of [
   api[n] = (...a) => ipcRenderer.invoke(n, ...a)
 api.onMemory = (f) => ipcRenderer.on('fc-memory', (_, m) => f(m))
 api.onAlert = (f) => ipcRenderer.on('fc-alert', (_, kind) => f(kind))
+api.onVoice = (f) => ipcRenderer.on('fc-voice', (_, s) => f(s))
+api.onVoiceLevel = (f) => ipcRenderer.on('fc-voice-level', (_, n) => f(n))
 api.onBrowser = (f) => ipcRenderer.on('fc-browser', (_, s) => f(s))
 api.onProject = (f) => ipcRenderer.on('project', (_, id) => f(id))
 api.onMore = (f) => ipcRenderer.on('fc-more', (_, id) => f(id))

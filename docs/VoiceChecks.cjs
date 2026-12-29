@@ -1,0 +1,182 @@
+'use strict'
+// The voice: nothing of it is there while it is off, what it hears, what it says, and that it always makes room.
+// The parts that need the downloaded models run only where models/voice is filled.
+const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto'), http = require('node:http')
+const root = path.resolve(__dirname, '..'), at = (...p) => path.join(root, 'app', 'voice', ...p), read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8')
+const S = require(at('spoken.cjs')), words = require(at('words.cjs')), { Parts, list, needed } = require(at('parts.cjs')), { Pace } = require(at('pace.cjs')), { Voice } = require(at('index.cjs'))
+const wait = (ms) => new Promise((r) => setTimeout(r, ms)), pass = (t) => console.log('PASS ' + t)
+const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(10)) if (f()) return; assert.fail('it never came: ' + f) }
+;(async () => {
+  // ---- off means off
+  const start = require('../app/start-options.cjs')(), host = read('app', 'host.cjs'), desk = read('app', 'voice', 'desk.cjs'), preload = read('app', 'workspace-preload.cjs')
+  assert.equal(start.voice, false)
+  assert.match(desk, /async function sync\(\) \{\s*if \(!options\.voice && !voice\) return/)
+  assert.ok(desk.indexOf("require('./index.cjs')") > desk.indexOf('const make = () =>'), 'the voice is only loaded when somebody wants it')
+  assert.match(preload, /if \(!voice\?\.on\) mic\?\.remove\(\)/)
+  assert.doesNotMatch(read('app', 'provider.cjs'), /\bvoice\b/i, 'the model is told nothing about it')
+  for (const k of Object.keys(start).filter((k) => /^voice/.test(k))) assert.match(desk, new RegExp(`CHOICES = \\[[^\\]]*'${k}'`), k + ' is not kept')
+  pass('while the voice is off nothing of it is loaded, shown or told to the model')
+  assert.match(host, /wc\.session\.setPermissionRequestHandler\(\(_w, _p, cb\) => cb\(false\)\)/, 'the chat page itself never gets the microphone')
+  assert.match(desk, /e\.sender === wc && e\.senderFrame === wc\.mainFrame/); assert.match(desk, /includes\('video'\)/); assert.match(desk, /cancel: !\/\^\(\?:file\|blob\|devtools\):\//)
+  assert.match(host, /ipcMain\.on\('fc-voice', \(e, what\) => \{\s*if \(view && e\.sender === view\.webContents && e\.senderFrame === e\.sender\.mainFrame\)/)
+  pass('only the hidden page has the microphone, and it reaches no network')
+
+  // ---- the name
+  for (const n of ['Alfred', 'Jo', "O'Neil", 'José', 'Mary Ann']) assert.ok(words.usable(n), n)
+  for (const n of ['', 'A', '<b>x</b>', 'R2D2', 'x'.repeat(25), 'Al\nfred;', '../../x']) assert.ok(!words.usable(n), n)
+  for (const [said, want] of [['Hey Alfred, what time is it?', 'what time is it?'], ['Hey Alfred.', ''], ['Hey, Alfred open the door', 'open the door'], ['Alfred stop', 'stop'], ['Hey Elfred, stop.', 'stop.'], ['is there a red car', 'is there a red car'], ['What is Alfred Hitchcock known for?', 'What is Alfred Hitchcock known for?']]) assert.equal(words.withoutName(said, 'Alfred'), want)
+  assert.equal(words.withoutName('Hey Mary Ann, call the bank', 'Mary Ann'), 'call the bank')
+  pass('every usable name is heard and taken off, and everything else is refused')
+  for (const t of ['Stop.', 'never mind', 'Please be quiet', "That's all."]) assert.ok(S.enough(t), t)
+  for (const t of ['Stop the server', 'cancel my meeting', 'nothing works on this PC']) assert.ok(!S.enough(t), t)
+  for (const t of ['What is the weather in', 'open the', 'and', 'tell me', 'Hey,', 'in?', '']) assert.ok(S.unfinished(t), t)
+  for (const t of ['What time is it?', 'Open my downloads folder.', 'yes']) assert.ok(!S.unfinished(t), t)
+  pass('a request is over when it is over, and "stop" is never sent')
+
+  // ---- what is said
+  const answer = '**Drive C:** has 9 GB free of 476 GB (2%).\n\n```js\nlet secret = 5\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nMr. Holm said version 3.5 is from [the page](https://www.example.com/a/b?c=1). \u{1F600}\n\n- `report_final.docx`\n- second'
+  const plain = S.sayable(answer)
+  assert.doesNotMatch(plain, /[*`|#_\u{1F600}]|https?:|secret|---/u); assert.match(plain, /the page/)
+  assert.deepEqual(S.sentences('Mr. Holm has version 3.5. It works! e.g. here\nNext'), ['Mr. Holm has version 3.5.', 'It works!', 'e.g. here', 'Next'])
+  assert.ok(S.pieces('word, '.repeat(200) + 'end.').every((p) => p.length <= 241)); assert.equal(S.pieces('word, '.repeat(200) + 'end.').join(' ').replace(/ /g, ''), ('word, '.repeat(200) + 'end.').replace(/ /g, ''))
+  pass('code, tables, links and marks are never read out')
+  const q = 'how is my PC', a = 'Drive C: has 9 GB free of 1,476 GB. CPU 12%, 48 °C. It cost $450. Anna wrote it on December 30. 2.37 million rows, twenty-five files, at 14:05.'
+  const good = ['You have 9 GB free.', 'It has 1476 GB.', 'The CPU is at 12 percent and 48 degrees.', "I'd say 450 dollars is fine.", 'Anna did it on December 30.', 'About 2.4 million rows.', 'There are 25 files.', 'At 14:05, three things happened.', "Well, Alfred isn't sure."]
+  for (const s of good) assert.equal(S.checked(s, q, a, 'Alfred').lost, 0, s)
+  for (const s of ['You have 10 GB free.', 'The CPU is at 12 degrees.', 'It cost 45 dollars.', 'I asked Peter about it.', 'There are forty files.', 'It was at 14:06.', 'That is 9 percent.']) assert.equal(S.checked(s, q, a, 'Alfred').lost, 1, s)
+  pass('a number, unit or name that is not in the answer is never said')
+  const tell = (ask, more = {}) => S.spoken({ question: q, answer: a, name: 'Alfred', style: 'butler', ask, ...more })
+  let seen
+  assert.equal(await tell(async (m) => { seen = m; return '"You have 9 GB free, which is not much."' }), 'You have 9 GB free, which is not much.')
+  assert.match(seen[0].content, /You are Alfred/); assert.ok(seen.at(-1).content.includes(a) && seen.at(-1).content.includes(q))
+  assert.match(await tell(async () => 'You have 9 GB free. Peter has 77.'), /^You have 9 GB free\. The exact details are on your screen\.$/)
+  for (const bad of [async () => { throw Error('busy') }, async () => '', async () => '77. 88. 99.', async () => 'word '.repeat(300)]) assert.match(await tell(bad), /^Drive C: has 9 GB free/)
+  await assert.rejects(tell(async () => { throw new DOMException('x', 'AbortError') }))
+  assert.equal(await tell(async () => 'x', { answer: '' }), ''); assert.match(S.opening('```\ncode\n```'), /on your screen/); assert.match(S.opening('One. '.repeat(100)), /The rest is on your screen\.$/)
+  assert.ok(S.opening('a '.repeat(500)).split(' ').length < 70)
+  assert.ok((await (async () => { let n; await tell(async (m) => { n = m.at(-1).content.length; return 'Done.' }, { answer: 'x'.repeat(100000) }); return n })()) < 8000)
+  pass('without the model, or when it says something odd, the answer itself is read')
+
+  // ---- faster and slower
+  const tone = Float32Array.from({ length: 48000 }, (_, i) => Math.sin((i * 2 * Math.PI * 200) / 24000) * 0.5)
+  for (const speed of [0.9, 1, 1.1, 1.2]) {
+    const p = new Pace(speed), out = []
+    for (let i = 0; i < tone.length; i += 7001) out.push(...p.push(tone.slice(i, i + 7001)))
+    out.push(...p.end())
+    assert.ok(Math.abs(out.length - tone.length / speed) < 2400, `${speed}: ${out.length}`)
+    let cross = 0
+    for (let i = 4801; i < out.length - 4800; i++) if (out[i - 1] < 0 && out[i] >= 0) cross++
+    assert.ok(Math.abs(cross / ((out.length - 9600) / 24000) - 200) < 4, 'the pitch changed at ' + speed)
+    assert.ok(out.every((x) => Math.abs(x) <= 0.56))
+  }
+  pass('another speed keeps the voice as high as it was')
+
+  // ---- downloads
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-voice-')), body = crypto.randomBytes(300000)
+  for (const p of Object.values(list)) for (const f of p.files) { assert.match(f.url, /^https:\/\/(?:github\.com|huggingface\.co|files\.pythonhosted\.org)\//); assert.match(f.sha256, /^[a-f0-9]{64}$/); assert.ok(f.size > 1000 && (f.as || f.unpack)); if (f.as) assert.ok(!f.as.includes('..')) }
+  assert.ok(!needed(false).includes('main') && needed(true).includes('main'))
+  const old = { ...list }
+  for (const k of Object.keys(list)) delete list[k]
+  const file = (as, data = body) => ({ url: 'https://x.test/' + as, as, size: data.length, sha256: crypto.createHash('sha256').update(data).digest('hex') })
+  Object.assign(list, { name: { label: 'A', files: [file('a.bin'), file('b.bin', body.subarray(0, 5000))] }, main: { label: 'M', files: [file('m.bin')] } })
+  let cut = true, asked = []
+  const get = async (url, { headers }) => {
+    asked.push([url.slice(-5), headers.range || ''])
+    const all = url.endsWith('b.bin') ? body.subarray(0, 5000) : body, from = Number(/(\d+)-/.exec(headers.range || '')?.[1] || 0), part = all.subarray(from)
+    const give = async function* () { yield part.subarray(0, 100000); if (cut && url.endsWith('a.bin')) { cut = false; throw Error('reset') } yield part.subarray(100000) }
+    return { status: from ? 206 : 200, body: give() }
+  }
+  const p = new Parts(path.join(dir, 'voice'), { get, free: async () => 9e9, pause: 5 }), told = []
+  assert.equal(p.size(false), 305000); assert.equal(p.all(false), false)
+  await p.fetch(false, undefined, (x) => told.push(x.done))
+  assert.ok(p.all(false) && !p.all(true)); assert.deepEqual(asked, [['a.bin', ''], ['a.bin', 'bytes=100000-'], ['b.bin', '']]); assert.equal(told.at(-1), 305000)
+  asked = []; await p.fetch(false); assert.equal(asked.length, 0, 'what is here is not fetched again')
+  list.name.files[1].sha256 = 'f'.repeat(64); assert.equal(p.ready('name'), false, 'a part that changed is fetched again')
+  await assert.rejects(p.fetch(false), /damaged twice/); assert.equal(asked.filter(([n]) => n === 'b.bin').length, 2)
+  await assert.rejects(new Parts(path.join(dir, 'full'), { get, free: async () => 2.0001e9 }).fetch(false), /free up/)
+  const stop = new AbortController(); stop.abort(); await assert.rejects(new Parts(path.join(dir, 'stop'), { get, free: async () => 9e9 }).fetch(false, stop.signal))
+  for (const k of Object.keys(list)) delete list[k]
+  Object.assign(list, old)
+  pass('downloads are checked, go on where they were, and never fill the drive')
+
+  // ---- a talk, with helpers that only pretend
+  const make = ({ options: own, ...more } = {}) => {
+    const log = [], options = { ...start, voice: true, voiceKind: 'Hugh', ...own }, parts = { at: (id) => path.join(dir, id), all: () => true, size: () => 0, fetch: async () => {}, drop() {} }
+    const v = new Voice({ root: dir, dir, temp: dir, node: '', python: '', engine: '', options, parts, tell: (s) => log.push(['phase', s.phase]), note: (t) => log.push(['note', t]), put: async (t) => (log.push(['put', t]), { sid: 's1' }), answer: async () => 'Done. The folder is on your desktop.', ask: async () => { throw Error('no') }, page: async (from) => { v.from = from; return { send: (m) => log.push(['page', m.do, m]), close: () => log.push(['page', 'close']) } }, ...more })
+    v.listen = async () => { v.ear = { connected: true, kill() {}, send: (m) => log.push(['ear', Object.keys(m)[0], m]) }; v.hears = true }
+    v.write = async () => v.text || 'Make a folder on my desktop.'
+    v.writer = async () => {}
+    v.light = () => ({ load: async () => {}, say: async (t, who) => (log.push(['say', t, who]), { rate: 24000, pcm: Buffer.alloc(4800) }) })
+    v.log = log
+    return v
+  }
+  const last = (v, kind) => v.log.findLast((x) => x[0] === kind)
+  let v = make()
+  await v.sync(); assert.ok(v.ear && last(v, 'page')[2].mic, 'with the name on, the microphone is open')
+  await v.heard({ what: 'wake' }); assert.equal(v.phase, 'listening'); assert.deepEqual(last(v, 'ear')[2], { open: 'name' })
+  v.text = 'Hey Alfred, make a folder on my desktop.'
+  await v.heard({ what: 'pause', sound: Buffer.alloc(100), part: 1, why: 'name' }); assert.deepEqual(last(v, 'ear')[2], { whole: 1 }); assert.equal(v.words, 'make a folder on my desktop.')
+  await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 1, why: 'name' }); assert.equal(last(v, 'put')[1], 'make a folder on my desktop.'); assert.equal(v.phase, 'idle')
+  v.event('start', 's1'); v.event('complete', 'other'); await wait(20); assert.ok(!last(v, 'say'), 'only the spoken request is answered aloud')
+  v.event('complete', 's1'); await until(() => last(v, 'page')[1] === 'last'); assert.deepEqual(v.log.filter((x) => x[0] === 'say').map((x) => x.slice(1)), [['Done.', 'Hugh'], ['The folder is on your desktop.', 'Hugh']])
+  v.from('playing', v.turn); assert.equal(v.phase, 'speaking'); v.from('ended', v.turn); assert.equal(v.phase, 'idle')
+  v.log.length = 0; v.event('complete', 's1'); await wait(20); assert.ok(!last(v, 'say'), 'an answer is told once')
+  pass('a spoken request is written, sent and answered aloud once')
+  // Stopping, talking over it, and saying never mind.
+  v.lastWake = 0; await v.heard({ what: 'wake' }); await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 2, why: 'name' }); v.event('complete', 's1'); await until(() => last(v, 'page')[1] === 'last')
+  v.from('playing', v.turn); const turn = v.turn; v.lastWake = 0; await v.heard({ what: 'stop' }); assert.equal(v.phase, 'idle'); assert.ok(v.turn > turn); assert.ok(v.log.some((x) => x[1] === 'hush' && x[2].turn === v.turn))
+  v.from('ended', turn); v.from('playing', turn); assert.equal(v.phase, 'idle', 'old sound changes nothing any more')
+  await v.talk(); assert.equal(v.phase, 'listening'); await v.talk(); assert.deepEqual(last(v, 'ear')[2], { finish: true }); v.text = 'Never mind.'; v.log.length = 0
+  await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 3, why: 'button' }); assert.ok(!last(v, 'put')); assert.equal(v.phase, 'idle')
+  await v.talk(); v.stop(); v.text = 'late words'; await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 4, why: 'button' }); assert.ok(!last(v, 'put'), 'after Stop nothing is sent')
+  pass('Stop, "never mind" and talking over it work at once')
+  // Trouble never stays: the chat goes on, and the next try works.
+  v.text = 'Hello there.'; v.put = async () => ({ problem: 'Open a chat first.' }); await v.talk(); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 5, why: 'button' }); assert.equal(last(v, 'note')[1], 'Open a chat first.'); assert.equal(v.phase, 'idle'); assert.equal(v.asked.size, 0)
+  await v.talk(); v.from('problem', 'No microphone was found.'); assert.equal(v.phase, 'idle'); assert.equal(v.state().problem, 'No microphone was found.'); await v.talk(); assert.equal(v.phase, 'listening'); assert.equal(v.problem, '')
+  v.put = async () => ({ sid: 's2' }); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 6, why: 'button' }); v.log.length = 0
+  v.event('approval', 's2'); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /screen/); v.log.length = 0; v.event('error', 's2'); await until(() => last(v, 'say')); assert.match(v.log.find((x) => x[0] === 'say')[1], /did not work/)
+  pass('trouble is said in one sentence and the next try works')
+  // The card belongs to the model.
+  let freed = 0, room = false
+  v = make({ options: { voiceKind: 'natural', voiceWake: false }, card: () => room }); await v.sync(); assert.ok(!v.sheet, 'without the name, no microphone is open until the button is pressed')
+  v.big = { state: 'free', jobs: new Map(), load: async () => { if (!room) throw Error('no room'); v.big.state = 'ready' }, say: async (t, f) => (v.log.push(['say', t, 'natural']), f(Buffer.alloc(4800)), { end: 'ok' }), stop() {}, rest() {}, kill() {}, free: async () => { freed++; v.big.state = 'free' } }
+  await v.talk(); assert.ok(last(v, 'page')[2].mic !== false); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 1, why: 'button' }); await wait(5); assert.equal(v.log.findLast((x) => x[1] === 'set')[2].mic, false, 'the microphone closes after the request')
+  v.event('complete', 's1'); await until(() => last(v, 'page')[1] === 'last'); assert.ok(v.log.filter((x) => x[0] === 'say').every((x) => x[2] === 'Hugh'), 'without room the light voice speaks')
+  room = true; v.asked.set('s1', 'x'); v.log.length = 0; v.event('complete', 's1'); await until(() => last(v, 'page')[1] === 'last'); assert.ok(v.log.filter((x) => x[0] === 'say').every((x) => x[2] === 'natural'))
+  v.from('playing', v.turn); assert.ok(v.held() && v.speaking()); await v.leave(); assert.equal(freed, 1); assert.equal(v.phase, 'idle'); assert.ok(!v.held())
+  v.options.voice = false; await v.sync(); assert.ok(!v.ear && !v.sheet && last(v, 'page')[1] === 'close'); v.log.length = 0; await v.talk(); v.event('complete', 's1'); assert.ok(!last(v, 'say') && !last(v, 'ear'))
+  pass('the natural voice makes room for the model, and off closes everything')
+  const { Engine } = require('../app/engine.cjs'), engine = read('app', 'engine.cjs')
+  assert.match(engine, /async start\(v, o\) \{\s*await this\.guest\?\.leave\(\)/); assert.match(engine, /if \(this\.guest\?\.speaking\(\)\) return 0/)
+  const e = new Engine(() => {}, () => false); clearInterval(e.timer)
+  Object.assign(e, { proc: {}, adaptive: true, sampleMemory: async () => { e.sampled = true; return 100 }, guest: { held: () => true } }); e.state = { loaded: true, backend: 'cuda', phase: 'Ready', hardware: { gpu: {} }, ctx: 65536 }
+  await e.pulse(); assert.ok(!e.sampled && !e.state.resize, 'the memory of the voice is no reason for a shorter chat')
+  pass('the voice never makes a chat shorter')
+
+  // ---- the natural voice fits the engine that the app ships
+  const parts = JSON.parse(read('setup', 'parts.json')), text = JSON.stringify(parts), program = fs.readFileSync(at('alfred-voice.exe'))
+  assert.match(text, /llama-b13559-bin-win-cuda/, 'the engine changed: build docs/voice again for it, and put the new checksum of ggml-base.dll into card.cjs')
+  assert.equal(program.toString('latin1', 0, 2), 'MZ'); assert.equal(fs.statSync(at('alfred.spk')).size, 4096)
+  for (const f of ['LICENSE-qwentts.txt', 'build.sh', 'alfred-voice.cpp']) assert.ok(fs.existsSync(path.join(root, 'docs', 'voice', f)), f)
+  pass('the program of the natural voice belongs to this version of the engine')
+  const setup = require('../app/setup.cjs')
+  for (const [s, op] of [['turn on voice', 'connect'], ['turn on voice control', 'connect'], ['turn off voice', 'disconnect'], ['is voice on', 'status']]) { const w = setup.wants(s); assert.equal(w?.op, op, s); assert.equal(w.id, 'voice', s) }
+  for (const s of ['transcribe this voice recording', 'write a song about her voice', 'add a voice actor to the credits']) assert.notEqual(setup.wants(s)?.id, 'voice', s)
+  pass('"turn on voice" in the chat opens its page')
+
+  // ---- the real ear
+  const real = new Parts(path.join(root, 'models', 'voice')), sherpa = path.join(root, 'runtime', 'harness', 'node_modules', 'sherpa-onnx-node'), samples = path.join(root, 'models', 'voice', 'hear', 'test_wavs')
+  if (real.all(false) && fs.existsSync(samples)) {
+    const events = [], r = new Voice({ root, dir: path.join(root, 'models', 'voice'), temp: dir, node: process.execPath, python: '', engine: sherpa, options: { ...start, voice: true, voiceKind: 'Hugh', voiceWake: false }, tell: (s) => events.push(s), page: async () => ({ send() {}, close() {} }), put: async (t) => (events.sent = t, { sid: 'x' }) })
+    r.light = () => ({ load: async () => {} })
+    await r.sync(); await r.talk()
+    const wav = fs.readFileSync(path.join(samples, fs.readdirSync(samples).find((f) => /\.wav$/.test(f)))), sound = Buffer.concat([wav.subarray(44), Buffer.alloc(16000 * 2 * 3)])
+    for (let i = 0; i < sound.length; i += 3200) r.fromPage('sound', sound.subarray(i, i + 3200))
+    await until(() => events.sent, 60000); assert.ok(events.sent.split(' ').length > 3, events.sent)
+    const { ear, pen } = r; r.close(); await until(() => ear.killed && pen.child.killed)
+    pass('a real recording is written down: ' + events.sent.slice(0, 60))
+  } else console.log('SKIP the real ear, because models/voice is not filled')
+  fs.rmSync(dir, { recursive: true, force: true })
+  console.log('Voice checks passed.')
+  process.exit(0)
+})().catch((e) => { console.error(e); process.exit(1) })

@@ -381,14 +381,15 @@ class Engine {
       !['cuda', 'vulkan'].includes(this.state.backend) ||
       this.state.hardware?.gpu?.shared ||
       !this.adaptive ||
-      this.state.phase !== 'Ready'
+      this.state.phase !== 'Ready' ||
+      this.guest?.held() // The voice leaves the card by itself, so its memory is no reason for a shorter chat.
     )
       return
     const version = this.ver
     this.polling = true
     try {
       const free = await this.sampleMemory()
-      if (version !== this.ver || !this.state.loaded || !Number.isFinite(free)) return
+      if (version !== this.ver || !this.state.loaded || !Number.isFinite(free) || this.guest?.held()) return
       const pending = this.busy
         ? this.trend
         : budget.next(
@@ -411,7 +412,9 @@ class Engine {
     const s = this.state
     if (!this.adaptive || !s.model || !(o.needs > s.ctx * 0.5) || this.onBattery()) return 0
     if (Date.now() - (this.grewAt || 0) < 60000) return 0
+    if (this.guest?.speaking()) return 0
     this.grewAt = Date.now()
+    await this.guest?.leave()
     const free = await this.sampleMemory().catch(() => undefined)
     if (!Number.isFinite(free)) return 0
     // A model of an unknown kind keeps its careful size.
@@ -567,6 +570,7 @@ class Engine {
     return this.loading
   }
   async start(v, o) {
+    await this.guest?.leave()
     if (this.retiring.size) {
       await this.drain(v)
       await wait(480)

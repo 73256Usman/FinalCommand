@@ -84,6 +84,7 @@ if (!app.requestSingleInstanceLock()) {
   const deferred = new Map()
   let act, finishAction
   let hub,
+    voice,
     hubTime = 0,
     hubState = 'checking',
     checking = null
@@ -172,6 +173,7 @@ if (!app.requestSingleInstanceLock()) {
     'glow',
     'motion',
     'textSize',
+    ...require('./voice/desk.cjs').CHOICES,
   ]
   const themes = require('./themes.cjs')
   function applyPrefs(p) {
@@ -184,8 +186,13 @@ if (!app.requestSingleInstanceLock()) {
       glow: ['always', 'work', 'off'],
       motion: ['normal', 'calm', 'off'],
       textSize: ['normal', 'large', 'larger'],
+      voiceKind: ['natural', 'Hugh', 'Edwin', 'Spencer', 'Reuben', 'Toby', 'Aldric'],
+      voiceStyle: ['butler', 'friendly', 'facts'],
+      voiceSpeed: [0.9, 1, 1.1, 1.2],
+      voiceKey: ['off', ...Object.keys(require('./voice/desk.cjs').KEYS)],
     }
     const ranges = {
+      voiceVolume: [10, 100],
       volume: [0, 100],
       sideWidth: [0, 3000],
       temp: [0, 2],
@@ -198,6 +205,7 @@ if (!app.requestSingleInstanceLock()) {
       const v = p[k]
       if (typeof v !== typeof options[k]) continue
       if (allowed[k] && !allowed[k].includes(v)) continue
+      if (typeof v === 'string' && v.length > 200) continue
       if (ranges[k] && (!Number.isFinite(v) || v < ranges[k][0] || v > ranges[k][1])) continue
       options[k] = v
     }
@@ -442,6 +450,7 @@ if (!app.requestSingleInstanceLock()) {
           view.webContents.send('fc-note', 'Remembered: ' + saved.map((x) => (x.kind === 'name' ? 'your name is ' : '') + require('./about-me.cjs').toYou(x.fact)).join(' · ').slice(0, 220), 'undo')
         }, 1500)
       if (kind !== 'start' && kind !== 'stop') void notices.show(kind)
+      voice?.event(kind, sid)
       publish()
     }
     await bridge.listen()
@@ -592,6 +601,7 @@ if (!app.requestSingleInstanceLock()) {
       if (marks.model) require('./logger.cjs').logEvent('app_start', marks)
     }
     void keepAccount(true)
+    void voice.sync()
     stage = 'window'
     size()
     publish()
@@ -1314,9 +1324,12 @@ if (!app.requestSingleInstanceLock()) {
         links: () => [...runtimeLinks.values()].map(({ label, count, status }) => ({ label, count, status })),
         ready: {
           pictures: () => require('./vision.cjs').exists(),
+          voice: () => voice.ready(),
           recordings: () => fs.existsSync(at('runtime', 'speech')) && fs.readdirSync(at('runtime', 'speech')).length > 0,
         },
         prepare: (sid, op) => deferred.set(sid, op),
+        // Its page in the settings holds the one switch, so nothing is downloaded and no microphone opens without a click.
+        voice: (op) => (op === 'off' ? calls.voiceSet({ voice: false }) : win.webContents.send('fc-panel', 'voice')),
         save,
         report: publish,
         notify: () => {
@@ -1379,6 +1392,9 @@ if (!app.requestSingleInstanceLock()) {
       })
       ipcMain.on('fc-wake', (e) => {
         if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame) void Promise.resolve(wake()).catch(() => {})
+      })
+      ipcMain.on('fc-voice', (e, what) => {
+        if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame) voice.act(what)
       })
       ipcMain.on('fc-more', (e, id) => {
         if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame && typeof id === 'string') win.webContents.send('fc-more', id)
@@ -1487,11 +1503,16 @@ if (!app.requestSingleInstanceLock()) {
           view &&
           e.sender === view.webContents &&
           e.senderFrame === e.sender.mainFrame &&
-          ['look', 'device', 'storage', 'stats', 'notifications', 'github', 'githubRepos', 'githubChanges'].includes(which) &&
+          ['look', 'device', 'voice', 'storage', 'stats', 'notifications', 'github', 'githubRepos', 'githubChanges'].includes(which) &&
           !overlay
         )
           win.webContents.send('fc-panel', which)
       })
+      voice = require('./voice/desk.cjs').desk({
+        at, options, win, home, save, problems, view: () => view, engine: () => engine, bridge: () => bridge, online: () => online, models: () => catalog.length, apply: applyPrefs,
+      })
+      engine.guest = voice.guest
+      Object.assign(calls, voice.calls)
       for (const [k, f] of Object.entries(calls))
         ipcMain.handle(k, (e, ...args) => {
           if (e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame)
@@ -1573,6 +1594,7 @@ if (!app.requestSingleInstanceLock()) {
         notices?.clear()
         require('./usage-stats.cjs').flush()
         closed = true
+        voice?.close()
         require('./desk-tools.cjs').stop()
         require('./pro-bridge.cjs').stop()
         apps?.close()

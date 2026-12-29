@@ -49,7 +49,8 @@ const SITES = {
 const PARTS = {
   project_search: { label: 'Project search by meaning', words: /\b(?:project (?:search|index)|index (?:this|my|the) (?:project|folder)|search by meaning)\b/i },
   pictures: { label: 'Reading pictures', words: /\b(?:vision|(?:read(?:ing)?|see(?:ing)?|look(?:ing)? at|understand(?:ing)?) (?:pictures?|images?|photos?|screenshots?)|(?:picture|image) (?:reading|support))\b/i },
-  recordings: { label: 'Writing down recordings', words: /\b(?:transcri\w+|speech (?:recognition|to text|input)|voice(?: recognition| input| control)?|recordings?|dictation)\b/i },
+  voice: { label: 'Voice', words: /\bvoice(?: (?:control|input|mode|assistant|chat))?\b(?! (?:recognition|recordings?|memos?|messages?|notes?|mails?|files?))|\btalk(?:ing)? (?:to|with) (?:you|the app)\b/i },
+  recordings: { label: 'Writing down recordings', words: /\b(?:transcri\w+|speech (?:recognition|to text|input)|voice recognition|recordings?|dictation)\b/i },
   backup: { label: 'Backup of the chats', words: /\bback ?ups?\b/i },
 }
 const wordsOf = (id, x) => x.words || new RegExp('\\b' + id.replace(/_/g, ' ?') + '\\b', 'i')
@@ -167,7 +168,13 @@ async function desktop(args, { i, services, ask, github }) {
 }
 async function part(thing, op, services, sid) {
   if (thing.id === 'pictures') return { report: services.ready.pictures() ? 'Reading pictures is ready. The model in use can look at pictures and screenshots.' : 'The model in use cannot read pictures: its picture file (mmproj) is not in the models folder. Text in pictures can still be read with the text recognition tool.' }
-  if (thing.id === 'recordings') return { report: services.ready.recordings() ? 'Writing down recordings is ready and runs on this PC. Name an audio or video file. Speaking to the app through the microphone is not built yet.' : 'The speech model is missing in runtime/speech, so recordings cannot be written down.' }
+  if (thing.id === 'voice') {
+    const on = services.ready.voice()
+    if (op === 'status' || (op === 'connect' && on) || (op === 'disconnect' && !on)) return { report: `Voice is ${on ? 'on' : 'off'}. It is found in the settings under Voice.` }
+    await services.voice(op === 'connect' ? 'on' : 'off')
+    return { report: op === 'connect' ? 'The Voice page of the settings is open. The person chooses a name and a voice there and presses Turn on. It is not on before that, and the first time it downloads its parts.' : 'Voice is off now. The microphone is closed.' }
+  }
+  if (thing.id === 'recordings') return { report: services.ready.recordings() ? 'Writing down recordings is ready and runs on this PC. Name an audio or video file. To speak to the app itself, turn on Voice in the settings.' : 'The speech model is missing in runtime/speech, so recordings cannot be written down.' }
   if (thing.id === 'backup') {
     if (op !== 'connect') return { report: 'Backups are made by asking for one or in Storage. There is no automatic backup yet.' }
     services.prepare(sid, { kind: 'backup' })
@@ -188,6 +195,7 @@ async function report(services) {
     `GitHub: ${STATES[git] || git}`,
     ...rows,
     `Reading pictures: ${services.ready.pictures() ? 'ready' : 'not available with this model'}`,
+    `Voice: ${services.ready.voice?.() ? 'on' : 'off'}`,
     `Writing down recordings: ${services.ready.recordings() ? 'ready' : 'speech model missing'}`,
     '',
     'Can be connected by asking: ' + Object.values(CONNECTORS).map((x) => x.label).join(', ') + ', and any MCP server by its address or command.',
