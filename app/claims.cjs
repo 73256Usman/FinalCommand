@@ -130,7 +130,15 @@ const TALK = new RegExp(String.raw`\b(?=to\s)(?<=(?<!\b(?:i|we) (?:(?:was|were|a
   + String.raw`|\b(?:e-?mail|mail|message|ping|sms|post|publish|submit|upload|deploy|transfer|call)(?=\s*:|\s+(?:(?:logs?|gateways?|headers?|servers?|traffic|records?|entries|events?|traces?|flows?|requests?|accounts?|addresses|attachments?|senders?|subjects?|sizes?|volumes?|times|security)\b(?![^.!?\n]{0,30}\sto\b|\s+about\b)|(?:from(?! my\b)|was|is|were|are|came|went|arrived|reached|sent|received)\b))`, 'gi')
 // "Mask names, email addresses and phone numbers" names parts of a text. "Email addresses.csv to Anna" and "email logs to Bo" are orders.
 const PARTS = /\b(?:e-?mail|mail|text|message|sms|phone|call|order|book|post|transfer)(?=\s+(?:address(?:es)?|numbers?|headers?|logs?|bod(?:y|ies)|threads?|archives?|attachments?|messages?|records?|fields?|columns?|domains?|accounts?|subjects?|senders?|ids?|codes?|histor(?:y|ies)|metadata|servers?|traffic|content)\b(?!\.\w)(?![^.,;!?\n]{0,30}\sto\s+(?!(?:(?:an?|the|one)\s+)?(?:(?:new|separate)\s+)?(?:file|folder|csv|json|list|table|sheet|column|report)\b|\S+\.\w{2,5}\b)))/gi
-const own = (ask) => { const s = ask.replace(PARTS, ' '); return INCIDENT.test(ask) ? s.replace(TALK, ' ') : s }
+// "Its label has to send them to the substitute copy", "the tenant has to pay the rent": what a thing or a person in the text does, and
+// nothing for the app. "I have to send it" and "my report has to go to Bo" are orders, and so is a duty that names a mail, somebody by
+// name, the person or today. "The report has to send to Bo" means that it has to be sent.
+const DUTY = new RegExp(String.raw`\b(?:(?:the|its|their|his|her|this|that|these|those|each|every|an?)\s+(?:(?!(?:i|we|you|us|me|and|or|but|is|are|was|were|has|have|had|needs?|to|it|they|he|she)\b)[\w'’-]+\s+){1,4}|(?:it|they|he|she)\s+)`
+  + String.raw`(?:(?:also|then|now|still|always|only)\s+)?(?:has|have|had|needs?|(?:is|are|was|were)\s+(?:meant|designed|supposed|intended|made|used))\s+to\s+(?!(?:e-?mail|mail|text|sms|whatsapp|message|dm|ping|notify)\b)[\w-]+\b(?!\s+to\b)(?=([^.;!?]*))`, 'gi')
+const REAL = /@|\b(?:e-?mails?|mails?|messages?|sms|whatsapp|my|me|our|us|now|today|tomorrow|tonight|please|pls|asap)\b/i
+const NAMED = /^\s+\p{Lu}|\bto\s+\p{Lu}[\p{L}'’-]*(?!\s+\d|[\p{L}'’-])/u
+const duty = (all, rest) => (REAL.test(rest) || NAMED.test(rest) ? all : ' it ')
+const own = (ask) => { const s = ask.replace(PARTS, ' ').replace(DUTY, duty); return INCIDENT.test(ask) ? s.replace(TALK, ' ') : s }
 // "The mail was sent to 40 people at 08:17": a detail that only the evidence shows tells what others did.
 // A sentence with "I", or with the thing or the person of the order, is still about the order.
 function reported(sentence, ask, list) {

@@ -219,6 +219,22 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       }
       assert.match((await go('When did anna.berg log in today? what time', -0.1)).said, /a file of the project, a connected service/)
     })
+    await check('231: where something is mentioned is looked up in the own files, also in small letters', async () => {
+      fs.writeFileSync(path.join(dir, 'notes_b.txt'), 'Call Ines on Monday.\nThe Harbor Contract ends in May.\nLove and osmosis.\n')
+      for (const ask of ['wheres the harbor contract mentioned', "Where's the harbor contract mentioned?", 'where is our harbor contract referenced in my files', 'hey, can you tell me where the harbor contract is mentioned', 'where do we mention the harbor contract?', 'Where is "Harbor Contract" mentioned here?'])
+        // Whatever the model would sort it as, and however sure it is.
+        for (const [p, kind] of [[-0.1, 'W'], [-0.1, 'L'], [-0.6, 'K'], [-0.1, 'K']]) {
+          const r = await go(ask, p, { kind })
+          assert.equal(r.body.tool_choice, 'required', ask); assert.equal(r.turn.truth.tool, undefined, ask); assert.equal(r.turn.truth.home, true, ask)
+          assert.match(r.said, /"harbor contract" stands in notes_b\.txt of this project/i, ask); assert.doesNotMatch(r.said, /research_web/, ask)
+        }
+      // A place that is named, other questions, and what no file holds go the way they went before.
+      for (const ask of ['where is love mentioned in the bible', 'where was love recorded', 'where is osmosis used', 'where is the silver treaty mentioned', 'where is it mentioned'])
+        assert.doesNotMatch((await go(ask, -0.6, { kind: 'W' })).said, /mentioned in their own files/, ask)
+      assert.equal((await go('where is love mentioned in the bible', -0.6, { kind: 'W' })).turn.truth.tool, 'research_web')
+      // Chat has no tools and no project to look in.
+      assert.doesNotMatch((await go('wheres the harbor contract mentioned', -0.6, { mode: 'chat', tools: [] })).said, /notes_b/)
+    })
     await check('an address that is evidence starts no step, and the model is told so', async () => {
       const web = ['read', 'web_fetch', 'research_web', 'web_browser']
       for (const ask of ['Do not open it. Is this link phishing? https://invoice.example.org/view?id=77', 'Alert from the proxy: ben visited https://invoice.example.org/view?id=77 at 09:14', 'Summarise this mail.\nFrom: Bank <a@b.example>\nSubject: Locked\nSign in at https://a.example/x or https://b.example/y']) {

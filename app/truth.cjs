@@ -121,6 +121,8 @@ const OPEN = /\b(?:i|me|my|mine|we|us|our|ours|you|your|yours|here|this|these|be
 const SOFT = /\b(?:my|this|these|best|better|worst|good|nice|should|could|would|advantages|differences?|compare|versus|vs|today|tomorrow|yesterday|tonight|now|weather|news|latest|current(?:ly)?)\b/gi
 // "In the late 1950s, she created a new type of performance named what?": the word that asks can stand anywhere before the question mark.
 const ASKED = /\b(?:who|whom|whose|when|where|which|what|how (?:many|old|tall|long|far|big|large|high|deep|heavy|fast|hot|cold|much))\b/i
+// "Can you tell me the full name of the author of this thesis?" has no word that asks. It counts only behind several clues to one public thing.
+const TELL = /^\W*(?:(?:so|and|please|can you|could you)[,:]?\s+)*(?:(?:tell|give) me|name|identify)\s+(?:the|its|his|her|their)\s+(?:[\p{L}-]+\s+){0,2}?(?:name|title|author|identity|year|date|city|town|country|place)\b/iu
 const TASK = /^\W*(?:please\s+)?(?:write|draft|create|make|build|design|translate|rewrite|fix|reply|correct|improve|shorten|turn|convert|add|remove|change|summari[sz]e)\b/i
 const NAMED = /\b[\w$]+(?:\.[\w$]+)+\s*(?:\(\))?|\b\w+\(\)|["“][^"”]{4,}["”]/
 const BACK = /\b(?:it|its|that|those|he|she|they|his|her|hers|their|theirs|him|them|there)\b/i
@@ -136,11 +138,12 @@ function factual(ask) {
   if (!lookup.asks(last) && lookup.clued(line)) return true
   const bare = last.replace(/^(?:(?:hey|hi|ok|so|and|please|pls|can you|could you|do you know|tell me|give me|show me)[,:]?\s+)*/i, '')
   // "Compare USB4 vs Thunderbolt 4 minimum speed" is a question about facts, also without a word that asks.
+  // It may go on with "and tell me which release is newer", which is no word about the person.
   const sided = lookup.specs(last)
-  const said = chain || sided || lookup.names(last).length || lookup.years(last).length ? bare.replace(SOFT, ' ') : bare
+  const said = chain || sided || lookup.names(last).length || lookup.years(last).length ? (sided ? bare.replace(/\b(?:tell|give|show) me\b/gi, ' ') : bare).replace(SOFT, ' ') : bare
   // A named function, paper or product can be checked even inside "how do I use …". The "2.1" of "HDMI 2.1" is no such name.
   if (NAMED.test(line) && line.length <= 300 && !(sided && !OPEN.test(said))) return /\b(?:how|what|who|when|where|which|why|findings|summary|explain|describe)\b/i.test(line)
-  return (FACT.test(last) || (lookup.asks(last) && ASKED.test(last)) || sided) && !OPEN.test(said)
+  return (FACT.test(last) || (lookup.asks(last) && ASKED.test(last)) || sided || (TELL.test(last) && lookup.clued(line))) && !OPEN.test(said)
 }
 // "When was the tower built and who paid for it" names what "it" is. "When did he die" does not.
 const PLAIN = /^(?:who|whos|whom|whose|when|where|wheres|which|what|whats|how|why|did|do|does|was|were|is|are|has|have|had|the|a|an|of|in|on|at|to|for|by|from|with|and|or|but|so|please|tell|give|show|me|about|many|much|old|tall|long|far|big|large|high|deep|heavy|fast|s)$/i
@@ -153,10 +156,12 @@ function named(ask) {
 }
 const LIMIT = -0.28
 // A script opens an attached file by its plain name: the app puts in where the copy lies, see typed-names.cjs.
-const table = (tables, folder) => 'What is attached is a table. Do not count, add up or compare its rows yourself, not even in your thoughts. Work it out with one run_python script first. It may open these by the names given here:\n' +
+const table = (tables, folder) => `What is attached ${tables.every((t) => t.among) ? 'holds a table' : 'is a table'}. ` + 'Do not count, add up or compare its rows yourself, not even in your thoughts. Work it out with one run_python script first. It may open these by the names given here:\n' +
   require('./table-copy.cjs').about(tables, require('./long-request.cjs').keepAs, (n) => !fs.existsSync(path.join(folder || '.', n))) +
-  '\nKeep only the rows that the question is about, such as one month, one name or one state. Take every number out of the rows by the name of its row and column, and never type one in yourself. Print what the answer needs with a label, and answer from that.'
+  '\nKeep only the rows that the question is about, such as one month, one name or one state. Take every number out of the rows by the name of its row and column, and never type one in yourself' + (tables.some((t) => t.among) ? ', unless it only stands in the text around the table' : '') + '. Print what the answer needs with a label, and answer from that.'
 const PART = 'Of an attached file only some lines are quoted here, so nothing can be counted, added up, compared or ruled out from them. Read the whole readOnlyCopy with run_python first, and answer from what the script prints.'
+// "What did I buy before the Air Fryer?" needs no count, and the lines picked by its words may leave out the one that says it.
+const REST = 'Of an attached file only some lines are quoted here. If they show the answer, give it. If they do not, the rest of the file may: search the whole readOnlyCopy with grep, with several words for the same thing, or read it with run_python. Only after that say that something is not mentioned or not there.'
 // A question about what one short text file says. The app opens it at once, so the model answers from the
 // text and never from the file's size or name.
 const OTHER = /\b(?:rename|delete|remove|move|copy|zip|convert|write|create|save|edit|change|fix|update|add|replace|run|execute|install|send|e-?mail|translate|export|bytes?|kb|mb|file ?size|big is (?:the|this) file|modified|encoding|lines?|rows?)\b/i
@@ -197,6 +202,7 @@ const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</syste
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
 const LOOK = 'This request needs a look or an action outside this chat. Start with the tool that fits it. Say only what the results show, never a value from your own mind.'
+const PC = 'This asks what this computer has or how it stands right now. You cannot know that, and any number from your own mind is wrong. Look at the computer first, with this_pc if you have it, otherwise with a command. Then give the values exactly as the result shows them, and only those that were asked for. If it does not show them, say so and give no estimate.'
 // "What is my name and what do I do for work?" is about the person as long as nothing else is asked. "Where do I live and what is the weather there?",
 // "what is my IP address" and a riddle that ends with "Who am I?" are something else.
 const SELF = /\b(?:who (?:am i|i am)|where (?:do )?i (?:live|work)|where am i (?:from|based)|(?:which|what) (?:city|town|country) do i live in|what do i do for (?:work|a living|a job)|how old (?:am i|i am)|(?:what(?:['’]?s| is| are)? )?my (?:own |full |first |last )?(?:name|age|job|work|profession|occupation|employer|city|town|hobb(?:y|ies))(?:(?:,| and|, and) (?:my )?(?:name|age|job|profession|occupation|employer|city|town|hobb(?:y|ies)))*|about me)\b/gi
@@ -283,7 +289,9 @@ async function typedName(messages, start, ask, pieces) {
   for (const w of missingWords(ask, pages)) {
     const word = letters(w)
     if (word.length < 5 || !/^[a-z'’-]+$/.test(word) || seen.some((s) => near(word, s))) continue
-    if ((await pieces(' ' + w)) >= 3) return w
+    // "top-performing" takes three pieces only because of its hyphen. A made-up name still has a part that is one by itself.
+    const parts = w.includes('-') ? missingWords(w.replace(/-+/g, ' '), pages) : [w]
+    for (const part of parts) if (!seen.some((s) => near(letters(part), s)) && (await pieces(' ' + part)) >= 3) return w
   }
   return ''
 }
@@ -308,12 +316,29 @@ const MACHINE = /^\p{L}{2,}(?:[-_][\p{L}\p{N}]+)*[-_](?=\p{L}*\p{N})[\p{L}\p{N}]
 const THEIRS = /^\W*(?:who|whos|whose|which (?:user|person|employee|colleague|department|team|account))\b(?![^]*\b(?:makes?|made|sells?|sold|builds?|built|produces?|manufactur\w+|invented|designed|developed|created|released|introduced|launched|programmed|first)\b)[^]*\b(?:hosts?|servers?|machines?|computers?|pcs?|laptops?|notebooks?|workstations?|clients?|devices?|vms?) (?:named |called )?$/i
 const HOST = /^(?:DESKTOP|LAPTOP|WIN|PC|NB|LT|WS|SRV|VM)[-_]|^\p{L}+[-_]\p{L}+[-_]/iu, USED = /^\W*(?:who|whose|which (?:user|person|employee|colleague|department|team|account))\b[^]*\b(?:owns?|uses?|using|(?:logged|signed) (?:in|on)(?: (?:on|to|at))?|(?:computer|laptop|pc) is) $/i, TICKET = /\b(?:tickets?|cases?|incidents?) $/i
 const inner = (ask) => (ask.match(OWN) || []).find((w) => !PUBLIC.test(w) && (INNER.test(w) || (MACHINE.test(w) && ((before) => THEIRS.test(before) || TICKET.test(before) || (HOST.test(w) && USED.test(before)))(ask.slice(0, ask.indexOf(w)))))) || ''
+// The files of the project that hold one of these words, each with the word as it stands there. Case does not count.
+async function stands(words, folder, signal) {
+  const said = await new Promise((done) => require('node:child_process').execFile(path.join(__dirname, '../runtime/harness/node_modules/@vscode/ripgrep-win32-x64/bin/rg.exe'), ['-iwFoNH0', '-m1', '--no-ignore', '--no-messages', '--max-filesize', '50M', '-g', '!node_modules', ...words.flatMap((w) => ['-e', w]), folder], { windowsHide: true, timeout: 2000, signal }, (_e, out) => done(String(out || ''))))
+  return said.split(/\r?\n/).filter((l) => l.includes('\0')).map((l) => l.split('\0')).map(([file, word]) => ({ file: path.relative(folder, file), word }))
+}
 async function ownName(ask, folder, signal) {
   const names = [...new Set((ask.match(OWN) || []).filter((w) => !PUBLIC.test(w)))].slice(0, 6)
   if (!folder || !names.length) return ''
-  const said = await new Promise((done) => require('node:child_process').execFile(path.join(__dirname, '../runtime/harness/node_modules/@vscode/ripgrep-win32-x64/bin/rg.exe'), ['-iwFoNH0', '-m1', '--no-ignore', '--no-messages', '--max-filesize', '50M', '-g', '!node_modules', ...names.flatMap((w) => ['-e', w]), folder], { windowsHide: true, timeout: 2000, signal }, (_e, out) => done(String(out || ''))))
-  const [file, name] = said.split(/\r?\n/)[0].split('\0')
-  return name ? `"${name}" stands in ${path.relative(folder, file)} of this project. If the question is about that, read the file and answer from it. People, accounts and computers of the project are never searched on the web. If the question is about something that the whole world knows, look it up with research_web.` : ''
+  const [hit] = await stands(names, folder, signal)
+  return hit ? `"${hit.word}" stands in ${hit.file} of this project. If the question is about that, read the file and answer from it. People, accounts and computers of the project are never searched on the web. If the question is about something that the whole world knows, look it up with research_web.` : ''
+}
+// "wheres the harbor contract mentioned" names no place to look in, so it means the files of the project, however the name is written.
+// "Where is love mentioned in the Bible" names one. "Where was it recorded" or "listed" can ask about the world, so those words are left out.
+const TOLD = String.raw`(?:mentioned|referenced|referred to|cited|quoted|noted|written down|documented|discussed|brought up)`
+const HERE = String.raw`(?:\s+(?:here|(?:in|across|inside) (?:(?:all|any) (?:of )?)?(?:my|our|the|this|these) (?:project|workspace|folder|files?|documents?|docs|notes)))?(?:[, ]+(?:please|pls|thanks|thx))?\s*[?.!]*\s*$`
+const LEADS = String.raw`^\W*(?:(?:hey|hi|ok|so|and|please|pls|quick question|(?:can|could) you (?:tell me|find|show me)|tell me|show me|find|do you know)[,:]?\s+)*where`
+const MENTION = [new RegExp(LEADS + String.raw`(?:['’]?s|['’]?re|\s+(?:is|are|was|were|has|have))?\s+([^\n?!;:]{3,80}?)\s+(?:is |are |was |were |been |being |get |gets )?` + TOLD + HERE, 'i'),
+  new RegExp(LEADS + String.raw`\s+(?:do|does|did)\s+(?:it|we|i|they|anyone|anybody|someone)\s+(?:mention|reference|refer to|cite|quote|note|document|discuss|bring up)\s+([^\n?!;:]{3,80}?)` + HERE, 'i')]
+async function mentioned(ask, folder, signal) {
+  const what = MENTION.map((r) => r.exec(ask)?.[1]).find(Boolean)?.replace(/^(?:(?:the|my|our|an?|this|that|these|those|is|are|was|were)\s+)+/i, '').replace(/^["'“‘`]+|["'”’`]+$/g, '').trim()
+  if (!folder || !what || what.length < 3 || /^(?:it|this|that|these|those|they|them|he|she|him|her|one|ones|all|everything|anything|something)$/i.test(what)) return ''
+  const hits = await stands([what], folder, signal)
+  return hits.length ? `"${what}" stands in ${hits.slice(0, 5).map((h) => h.file).join(', ')} of this project${hits.length > 5 ? ' and in more of its files' : ''}. The person asks where it is mentioned in their own files, so do not search the web for it. Look it up in the project: grep finds every place in text files, doc_analytics in documents. Then name each file and what it says about it.` : ''
 }
 const OPENED = 'The app opened the file that the request names in the browser panel, so this part is done. The result shows what is in it. Now do the rest of the request and say the answer. If the result does not show enough, read the file itself with a tool.'
 const SHOWN = 'The app opened the file of this chat that the person means. The result shows whether that worked. If it did, say so in one short sentence with the name of the file but without its address, and change nothing. If it did not, say what the result says.'
@@ -381,7 +406,10 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // A bank export that is to become a budget: the app knows the step that makes it.
     const paid = work && tools.has('run_python') && tables?.length === attached?.length ? require('./payment-list.cjs').first(ask, (tables || []).map((t) => ({ file: t.file, as: fs.existsSync(path.join(folder || '.', t.name)) ? t.file : t.name }))) : null
     const look = work && !partial && tables?.length && tables.length === attached?.length ? require('./new-look.cjs').first(ask, [], folder, tools, tables) : null
-    turn.truth = paid || look || (work && unopened(ask, body.messages.slice(0, start), folder, tools, turn, attached)) || (kinds.length || rows ? { act: true, tool: kinds.length ? undefined : 'run_python', script: !!rows, note: [kinds.length && require('./wanted-kind.cjs').note(kinds, ask), rows].filter(Boolean).join('\n') } : null)
+    // "Put the result in A6:C6 and save the finished workbook": the attached one is changed, and no new one is made in its place.
+    const books = mode === 'work' && tools.has('run_python') ? require('./attached-book.cjs').wanted(ask, kinds.some((k) => k.ext[0] === '.xlsx'), attached, tables, folder) : null
+    const change = books && { act: true, tool: kinds.some((k) => k.ext[0] !== '.xlsx') ? undefined : 'run_python', books, note: [require('./wanted-kind.cjs').note(kinds, ask, books), rows === PART && rows].filter(Boolean).join('\n') }
+    turn.truth = paid || look || (work && unopened(ask, body.messages.slice(0, start), folder, tools, turn, attached)) || change || (kinds.length || rows ? { act: true, tool: kinds.length ? undefined : 'run_python', script: !!rows, note: [kinds.length && require('./wanted-kind.cjs').note(kinds, ask), rows].filter(Boolean).join('\n') } : null)
   }
   if (first && turn.truth === undefined) {
     turn.truth = null
@@ -410,7 +438,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (want) turn.truth = { act: true, tool: 'set_up', page: { tool: 'set_up', input: require('./setup.cjs').input(want) } }
     // "Profile sign-ins.jsonl top src_ip" says it all: the helper reads the file, and the model explains what it found.
     const helper = mode === 'work' && turn.integrationIntent?.extension?.name
-    if (helper && tools.has(helper) && require('./research.cjs').names.includes(helper)) turn.truth = { act: true, tool: helper, page: { tool: helper, input: {} } }
+    // The same for the saved pages. Their result is shown as it is, so the model never reads a list of tools with one more in it, and what it has read stays in the cache.
+    if (helper && tools.has(helper) && (require('./research.cjs').names.includes(helper) || Object.hasOwn(require('./web-archive.cjs').desc, helper))) turn.truth = { act: true, tool: helper, page: { tool: helper, input: {} } }
     const again = !turn.truth && mode === 'work' && require('./open-again.cjs').start(ask, before, folder, tools)
     if (again) turn.truth = again.note ? { act: true, tool: 'write', note: again.note } : { act: true, tool: again.tool, page: again, note: again.more ? OPENED : SHOWN }
     if (!turn.truth && mode === 'work') {
@@ -492,6 +521,10 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // A service that no tool is connected to, or a place that was not said: a forced look would only make something up.
     const apart = !turn.truth && mode === 'work' && tools.size && (lookup.foreign(ask, body.tools) || lookup.lacks(ask))
     if (apart) turn.truth = { note: apart }
+    // The state of this PC is read from Windows before anything is said about it. The app takes that step by itself, so it also happens where the model
+    // sorts the question wrongly or is too slow to be asked. "Right now" would otherwise send it to the web. Right after such a look the answer is there, unless it is asked how it stands now.
+    if (!turn.truth && mode === 'work' && tools.size && require('./live-facts.cjs').pc(ask) && (!lookup.readPc(before) || /\b(?:now|still|current(?:ly)?|at the moment|at present|today)\b/i.test(ask)))
+      turn.truth = { act: true, home: true, note: PC, ...(tools.has('this_pc') ? { tool: 'this_pc', page: { tool: 'this_pc', input: { view: 'overview' } } } : {}) }
     // What changes every day is looked up first. No model knows it by heart.
     if (!turn.truth && !lookup.problem(ask) && require('./live-facts.cjs').live(ask))
       turn.truth = mode === 'work' && tools.size
@@ -506,6 +539,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         : { act: true, tool: 'research_web', note: say + year() }
     }
     const web = tools.has('research_web')
+    // Asked before the model sorts the message: it took such a question for one about the world. A file that only sounds like it is not opened instead.
+    const told = (!turn.truth || turn.truth.open) && mode === 'work' && tools.size && (await mentioned(ask, folder, signal))
+    if (told) turn.truth = { act: !lookup.showed(before), home: true, note: told }
     let need = ''
     if (!turn.truth && mode === 'work' && tools.size && cheapest && ask.length < 1200) {
       const alone = !before.some((m) => m.role === 'assistant')
@@ -574,6 +610,11 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   // with "Who am I?" and an age to work out need nothing of the person.
   const theirs = first && ask.length < 200 && (/\b(?:in|of|for|near) my (?:city|town)\b|\bwhere i live\b/i.test(ask) || ask.split(/[?.!;\n]+|,? and /i).some(personal)) && (turn.truth ? turn.truth.act && turn.truth.tool !== 'run_python' : !/\bwho am i\b|\bmy (?:\w+ )?name\b|\bold am i\b/i.test(ask)) && aboutThem(turn)
   if (theirs) turn.truth = { ...turn.truth, note: [turn.truth?.note, `The person told you about themselves in earlier chats: ${JSON.stringify(theirs)}. Take that part from here, and look up only the rest, without the name of the person.`].filter(Boolean).join('\n') }
+  // Of an attached file only a part is quoted. A script that is asked for already reads all of it.
+  if (first && partial && mode === 'work' && ['grep', 'run_python'].some((t) => tools.has(t))) {
+    turn.excerpts = true
+    if (turn.truth?.tool !== 'run_python') turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, REST].filter(Boolean).join('\n') }
+  }
   if (turn.sure || turn.truth?.tool === 'research_web' || factual(ask)) {
     turn.unknownName = await nameCheck(body.messages, start, ask, pieces)
     if (!turn.unknownName && !first)

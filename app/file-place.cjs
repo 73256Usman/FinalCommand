@@ -32,9 +32,9 @@ function place(folder, file, since = 0) {
 const there = (folder, file, since) => fs.existsSync(place(folder, file, since))
 // Every file of that name in the project.
 const all = (folder, name) => (names(folder).get(name.toLowerCase()) || []).filter((f) => { try { return fs.statSync(f).isFile() } catch { return false } })
-// Files whose name shares a word with a missing one: "report-final.html" and "Final report v2.docx".
+// Files whose name shares a word with a missing one: "report-final.html" and "Final report v2.docx". A Mac may save ü as u and two dots.
 function alike(folder, name) {
-  const parts = (s) => new Set(s.toLowerCase().replace(/\.[a-z]\w{1,4}$/, '').match(/\p{L}{3,}|\d{2,}/gu) || []), want = parts(name), rows = []
+  const parts = (s) => new Set(s.normalize('NFC').toLowerCase().replace(/\.[a-z]\w{1,4}$/, '').match(/\p{L}{3,}|\d{2,}/gu) || []), want = parts(name), rows = []
   for (const list of names(folder).values()) for (const f of list) {
     const same = [...parts(path.basename(f))].filter((w) => want.has(w)).length
     if (same) rows.push([same, f])
