@@ -139,6 +139,10 @@ function track(state, messages) {
       loops.set(key, 1 + (loops.get(key) || 0))
       // The same step with the same error will not go well the fourth time either.
       const said = results.get(c.id)?.content, bad = /"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error":/i.test(typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join(''))
+      if (failing(state, c, results.get(c.id), !!bad, count === 1)) {
+        state.limited = true
+        return true
+      }
       // The middle of a long file did not reach the model. Reading on fills the gap, and any other step that names the file may have shown it.
       const file = typeof said === 'string' && /^<path>(.+)<\/path>/.exec(said)?.[1]
       if (file) {
@@ -168,10 +172,56 @@ function track(state, messages) {
   }
   return state.limited
 }
+// One new version of a script after the other, and each one fails. No two are the same letters, so the counts of equal steps never see it.
+// A script or another step that goes well ends the row, and so does a new file. A look at a file does neither: the script still fails after it.
+const HINT = 3, // failed scripts in a row until the model is told to look at its data first
+  LEAVE = 6, // until it is told to leave this part
+  ROW = 10, // until the job ends, when at least half of the errors had been there before
+  ROWS = 20 // until it ends in any case. A new error each time may mean that the one before was solved.
+function failing(state, call, result, bad, fresh) {
+  if (!result) return false
+  const name = call.function?.name, said = typeof result.content === 'string' ? result.content : (result.content || []).map((p) => p.text || '').join('')
+  const row = (state.failed ??= { n: 0, known: 0, errors: new Set(), files: new Set() })
+  row.last = false
+  if (name !== 'run_python' || !bad) {
+    if (!bad && fresh && !pure.has(name) && !/^(?:more_tools|todo_write|ask_user_question)$/.test(name)) row.n = row.known = 0, row.errors.clear()
+    return false
+  }
+  let ran = {}
+  try { ran = JSON.parse(said) || {} } catch {}
+  // This script did not run yet. It comes once more, and then the person is asked.
+  if (/the user has to allow that\. Send exactly/.test(said)) return false
+  const made = (Array.isArray(ran.fileChanges) ? ran.fileChanges : []).map((s) => /^created (.+?)(?: \(|$)/.exec(s)?.[1]).filter((f) => f && !row.files.has(f))
+  for (const f of made) row.files.add(f)
+  if (made.length) row.n = row.known = 0, row.errors.clear()
+  const report = String(ran.stderr || ran.stdout || said).replace(/\r/g, '')
+  let error = report.match(/^[\w.]*(?:Error|Exception|Exit|Interrupt)\b.*$/gm)?.at(-1)?.trim() || report.trim().split('\n').at(-1).trim()
+  // "AssertionError" alone is another one on each line.
+  if (/^[\w.]+:?$/.test(error)) error += ' at ' + ([...report.matchAll(/File "[^"]+", line \d+.*\n\s+(\S.*)/g)].at(-1)?.[1].trim() || '')
+  const again = row.errors.has(error)
+  row.errors.add(error)
+  row.n++
+  if (again) row.known++
+  row.last = true
+  row.script = String(call.function.arguments || '')
+  return (row.over = (row.n >= ROW && again && row.known >= ROW / 2) || row.n >= ROWS)
+}
+// What the model is told while its scripts go on failing.
+function failedHint(state) {
+  const row = state?.failed
+  if (!row?.last || row.n < HINT) return ''
+  const begin = `${row.n} scripts in a row failed: ${[...row.errors].slice(-3).map((s) => s.slice(0, 120)).join(' | ')}. `
+  if (row.n < LEAVE)
+    return begin + 'Do not send another version of the whole script. First run a script of a few lines that only prints what is really there: for a table its column names, the first two rows and the types. Then write the step with exactly the names that it shows.'
+  const script = row.script.toLowerCase(), next = (state.wanted?.files || []).filter((f) => !state.savedFiles?.has(f) && !script.includes(f.split(/[\\/]/).at(-1).toLowerCase()))
+  return begin + (next.length
+    ? `Leave this part open now and go on with ${next.slice(0, 3).join(', ')}. Come back to it at the end, and say so in your answer if it stays open.`
+    : 'This way does not work. Do only the smallest piece of it now, in a script of a few lines that uses nothing you have not printed before, and add the next piece when that one went well. If that is not possible, tell the person plainly what is missing.')
+}
 // A repeated step is a reason to do it differently or to leave it for later. It is no reason to give up the rest of a job.
 // Each notice has to lead to something new. After three in a row that did not, the job ends.
 function aside(state, messages, calls, results, size = 0) {
-  if (!state || state.userDenied) return ''
+  if (!state || state.userDenied || state.failed?.over) return ''
   const fresh = state.ids.size - (state.asideAt ?? -99)
   const news = state.counts.size - (state.asideKnown ?? 0)
   state.asides = state.asideAt !== undefined && (news < 3 || fresh < 4) ? (state.asides || 0) + 1 : 1
@@ -371,5 +421,5 @@ function reuse(engine, turn, signal, current) {
 module.exports = {
   answerable,
   mutation, previous, reuse, keyOf, malformed, unleak, track, turn, identity, observation, outcomes, replay,
-  aside,
+  aside, failedHint,
 }

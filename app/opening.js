@@ -3,7 +3,7 @@
 window.opening = (() => {
   const by = (id) => document.getElementById(id)
   const calm = matchMedia('(prefers-reduced-motion: reduce)')
-  const steps = { window: [0.12, 'Checking files', 0.56], harness: [0.62, 'Opening your projects', 0.8], page: [0.84, 'Loading your chats', 0.96], chat: [1, 'Ready'] }
+  const steps = { window: [0.12, 'Checking files', 0.56], backup: [0.3, 'Saving a copy of your chats before the new version opens them', 0.6], harness: [0.62, 'Opening your projects', 0.8], page: [0.84, 'Loading your chats', 0.96], chat: [1, 'Ready'] }
   let gone = false, shown = '', later
   function step(name, error) {
     if (error) return (by('note').textContent = error)

@@ -94,7 +94,7 @@ if (!app.requestSingleInstanceLock()) {
   let visibleSid = '',
     learned = []
   const updates = new (require('./updates.cjs').Updates)({ root: at('.'), tell: () => publish(), on: () => options.updates })
-  const problems = new (require('./problems.cjs').Problems)({ root: at('.'), folder: data, version: updates.version })
+  const problems = new (require('./problems.cjs').Problems)({ root: at('.'), folder: data, version: updates.name })
   problems.begin()
   setInterval(() => problems.alive(), 60000).unref()
   // An error inside the app is written down, and the app goes on where it can.
@@ -138,6 +138,7 @@ if (!app.requestSingleInstanceLock()) {
   }
   let notices,
     backingUp = false,
+    unsaved = '',
     closing = false
   const busy = () => !!(bridge?.active || turns.size)
   // A model that was unloaded comes back with the next message, or a little earlier, as soon as someone writes one.
@@ -410,6 +411,24 @@ if (!app.requestSingleInstanceLock()) {
       last = plain(e)
       publish()
     })
+    // Nothing has opened the chats yet. A backup that fails never keeps the app from opening, but the person is told.
+    const before = require('./before-update.cjs'), now = updates.version + ' ' + updates.commit
+    if (before.due(data, now)) {
+      backingUp = true
+      if (before.any(data)) stage = 'backup'
+      publish()
+      try {
+        await before.keepChats(data, now)
+        unsaved = ''
+      } catch (e) {
+        unsaved = plain(e)
+        problems.note('app', e)
+      } finally {
+        backingUp = false
+        stage = 'window'
+      }
+      if (id !== bootId || closed) return
+    }
     bridge = new Bridge(engine, (id) => ({ ...options, mode: areas.of(id) }), home, work)
     turns.clear()
     bridge.places = Object.fromEntries(
@@ -607,6 +626,8 @@ if (!app.requestSingleInstanceLock()) {
     publish()
     repaint(true)
     wc.send('fc-enter')
+    if (unsaved) wc.send('fc-note', 'This is a new version, and no backup of your chats could be made before it opened them. ' + unsaved)
+    unsaved = ''
     if (win.isFocused()) wc.focus()
     setTimeout(async () => {
       if (closed || id !== bootId || wc.isDestroyed()) return

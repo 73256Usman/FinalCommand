@@ -1519,7 +1519,7 @@ header :is(#updateBtn, #problemBtn)[hidden] {
   border-radius: 10px;
   background: var(--box);
 }
-.lkSwitch label {
+#panel .lkSwitch label {
   position: relative;
   display: block;
   margin: 0;

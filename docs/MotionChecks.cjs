@@ -46,7 +46,7 @@ const known = [...read('colors.css').matchAll(/^  (--c-[\w-]+): [^;]+;$/gm)].map
 for (const f of fs.readdirSync(app).filter((f) => f.endsWith('.css') && f !== 'colors.css'))
   for (const [, name, value] of read(f).replace(/\/\*[\s\S]*?\*\/|"[^"]*"|'[^']*'/g, '').matchAll(/(?<![\w-])([\w-]+)\s*:([^;{}]*)(?=[;}])/g)) {
     for (const [, x] of value.matchAll(/var\((--c-[\w-]+)/g)) known.includes(x) ? used.add(x) : loose.push(`${f} uses an unknown ${x}`)
-    if (!/mask|^--fc-(?:side|bend)$/.test(name)) for (const [x] of value.matchAll(/#[\da-f]{3,8}\b|\b(?:rgb|hsl)a?\(|(?<![\w-])(?:white|black)(?![\w-])/gi)) loose.push(`${f} ${name}: ${x}`)
+    if (!/mask|^--fc-(?:side|under)$/.test(name)) for (const [x] of value.matchAll(/#[\da-f]{3,8}\b|\b(?:rgb|hsl)a?\(|(?<![\w-])(?:white|black)(?![\w-])/gi)) loose.push(`${f} ${name}: ${x}`)
   }
 assert.deepEqual(loose, []); assert.equal(new Set(known).size, known.length)
 assert.deepEqual(known.filter((x) => !used.has(x)), [], 'a color nobody uses')

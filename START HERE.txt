@@ -51,7 +51,8 @@ GOOD TO KNOW
   Unload        Click "Ready" to free the memory of your PC. The model loads
                 again with your next message.
   Update        A small Update button appears at the top when there is a new
-                version. Chats, projects, settings and models stay.
+                version. Chats, projects, settings and models stay. Before the
+                new version opens your chats, it saves a copy in "backups".
   Problem?      The three dots, then "Report a problem". You see everything
                 before it is sent, and nothing is sent without you.
 
@@ -68,7 +69,8 @@ YOUR DATA
   workspace\Projects   your files
   data                 chats with their files, memories and settings
   models               the models you downloaded
-  backups              copies of data, made in Settings, Storage and backup
+  backups              copies of data, made in Settings, Storage and backup,
+                       and by itself before a new version opens your chats
   app, runtime         the program itself, please leave these as they are
 
   A backup lies on the same drive as your chats. Copy the folder "backups" to
