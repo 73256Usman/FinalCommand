@@ -222,6 +222,24 @@ function needsCodeExecution(question, assistantText, tools, messages) {
 
 // End-of-turn deterministic truth check: verify edited code was tested if tests ran earlier,
 // and check that any explicitly written workspace deliverables exist on disk.
+// "Deliver the repaired source, a `repo/report.json` for every case, and `repo/NOTES.md`": a list of results, often over several lines.
+// "Deliver a summary of a.csv and b.csv" names what is read. Of each part only the first name counts, and none that is a source.
+const DELIVER = /(?:^|[.!?;:]\s+|\n|,\s*|\b(?:and|then|please|also|you (?:must|should|need to|have to))\s+)[\s>#*\d.)-]*deliver\b:?\s*((?:[^.!?\n]|[.!?](?=[^\s])|\n(?!\s*\n)){1,1500})/gi
+function delivered(question) {
+  const found = []
+  for (const [, list] of question.matchAll(DELIVER)) {
+    let chain = true
+    for (const part of list.split(/[,;]|\band\b|\bplus\b|\n\s*(?:[-*]|\d+[.)])\s/i)) {
+      const names = [...part.matchAll(/(?<![\w\\/:.])((?:[\w-]+[\\/])*[\w-]+\.(?:ps1|bat|sh|ics|json|csv|tsv|txt|md|html|css|js|cjs|mjs|ts|tsx|py|sql|xml|ya?ml|ini|toml|docx|xlsx|pptx|pdf|png|svg))\b/gi)]
+      if (!names.length) continue
+      const before = part.slice(0, names[0].index), bare = !/\w/.test(before.replace(/\b(?:an?|the|also|then)\b/gi, ''))
+      const good = (chain || !bare) && !/\b(?:from|of|using|with|like|per|see|against|based on|about|not|never|without|unchanged|instead)\b/i.test(before)
+      if (good) found.push(names[0][1])
+      chain = good && names.length === 1
+    }
+  }
+  return found
+}
 // Files the user asked to have created: "write result.json", "save it as clean.csv".
 function requestedFiles(question) {
   const found = new Set()
@@ -250,6 +268,7 @@ function requestedFiles(question) {
     if (!/^as$/i.test(m[1]) && /\b(?:(?:the|this|that|my|our|your|existing)\s+(?:[\w-]+\s+){0,2}|(?:from|using|on|with)\s+(?:(?:an?|some|all|these|those)\s+)?(?:(?!\S*\.\w)[\w-]+\s+){1,3}|(?:was|were|is|are|already|had|have|has|been)\s+)$/i.test(clause)) continue
     found.add(m[2])
   }
+  for (const f of delivered(question)) found.add(f)
   return [...found].slice(0, 60)
 }
 // Folders that the request wants as a result: "copy every photo to ready/photos", "create a folder named archive".
@@ -321,6 +340,8 @@ function calculationHint(question, calls, results) {
 function unrunScript(question, assistantText, tools, messages) {
   if (!question || !assistantText || !tools?.some((t) => t.function?.name === 'run_python')) return false
   if (/\.py\b|\b(?:script|code|program|function|example|show me|how (?:do|can|to))\b/i.test(question)) return false
+  // The repaired functions themselves belong into their file. Running them defines something and saves nothing.
+  if (ordersRepair(question) && !forData(question, assistantText) && onlyDefines(assistantText)) return false
   return /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText) && fileDue(question) && !quoted(question, assistantText, messages)
 }
 // A file that the request names, or one of a kind such as a workbook.
@@ -377,6 +398,26 @@ function shownScript(assistantText) {
   return blocks[0]
 }
 const said = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
+// "All 2 tests pass" as a fact. "Once this is saved, all tests should pass" and "the tests do not pass yet" claim nothing.
+const PASSES = /\btests?\s+(?:(?:now|all|have|are|still|also|suite)\s+)*pass(?:e[sd]|ing)?\b|\ball\s+\d+\s+pass(?:ed|ing)?\b|\b\d+(?:\s*(?:\/|of|out of)\s*\d+)?\s+(?:tests?\s+)?passed\b/i
+function claimsTests(assistantText) {
+  const plain = String(assistantText).replace(/```[\s\S]*?(?:```|$)/g, '\n').replace(/[*_`]/g, '')
+  return plain.split(/(?<=[.!?])\s+|\n+/).some((s) => {
+    const at = PASSES.exec(s)
+    if (!at || /\?\s*$/.test(s) || /\b(?:if|once|unless|until|when(?:ever)?|as soon as|after (?:you|that|this|saving|applying))\b/i.test(s)) return false
+    const clause = s.slice(0, at.index + at[0].length).split(/[,;:]|\bbut\b/).at(-1), before = s.slice(0, at.index)
+    return !/\b(?:not|never|no|cannot|none)\b|n['’]t\b/i.test(clause) && !/\b(?:will|would|should|could|may|might|must|expect\w*|ensure|make sure|makes?|lets?|whether|confirm that|check that|verify that)\b/i.test(before)
+  })
+}
+// The request wants the tests run, and says so as an order: "Run `python -m unittest` from repo/".
+const RUN_TESTS = /(?:^|[.!?;:,]\s+|\n|\b(?:and|then|please|also)\s+)[\s>#*\d.)-]*(?:re-?run|run|execute)\b[^.!?\n]{0,80}?\b(?:tests?|unittest|pytest)\b/i
+const PROGRAM = /\.(?:py|[cm]?js|jsx|tsx?|go|rs|c|h|cpp|cs|java|ps1|sh|sql|php|rb)$/i
+// Did anything run that can have been a test? In doubt yes: a script of its own with checks in it, or any result that speaks of passed tests.
+const tested = (steps) => steps.some((s) => {
+  if (/\bRan \d+ tests?\b|\b\d+ (?:tests? )?pass(?:ed|ing)\b/i.test(s.value)) return true
+  if (/^(?:read|glob|grep|write|edit)$/.test(s.name) || /^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(s.value)) return false
+  return /test|spec|assert|check|verif/i.test(JSON.stringify(s.args).replace(/\bTest-(?:Path|Connection|NetConnection)\b/gi, '')) || /\bpass(?:ed|es)?\b|\bok\b/i.test(s.value)
+})
 // "told" is what the end check has said about missing files already. Nobody has to read it twice.
 function verifyTurnClaims(turn, messages, assistantText, folder, told) {
   if (!turn || !assistantText || !Array.isArray(messages)) return ''
@@ -399,7 +440,7 @@ function verifyTurnClaims(turn, messages, assistantText, folder, told) {
         lastEditIdx = i
         if (args.file_path) (writtenFiles.add(args.file_path), at.set(args.file_path, i))
       }
-      if ((n === 'run_python' || n === 'pwsh') && /pytest|unittest|test_/i.test(JSON.stringify(args))) {
+      if ((n === 'run_python' || n === 'pwsh') && !refused.has(tc.id) && /pytest|unittest|test_/i.test(JSON.stringify(args))) {
         lastTestIdx = i
       }
     }
@@ -407,6 +448,12 @@ function verifyTurnClaims(turn, messages, assistantText, folder, told) {
   const warnings = []
   if (lastEditIdx >= 0 && lastTestIdx >= 0 && lastEditIdx > lastTestIdx && /\b(?:tests?\s+(?:now\s+)?pass|all\s+\d+\s+tests?\s+pass)/i.test(assistantText)) {
     warnings.push('Code was edited after the last test run; test-pass claim was not re-verified after the final edit.')
+  }
+  if (lastTestIdx < 0 && claimsTests(assistantText)) {
+    // Tests of an earlier message still count as long as nothing was changed since.
+    const ask = require('./places.cjs').typed(said(messages[lastUserIdx]))
+    const due = [...writtenFiles].some((f) => PROGRAM.test(f)) || RUN_TESTS.test(ask) || ordersRepair(ask) || delivered(ask).length > 0
+    if (due && !tested(stepsNow(lastEditIdx >= 0 ? messages : messages.map((m) => (m.role === 'user' ? { ...m, content: '<earlier>' } : m))))) warnings.push('The answer says that tests pass, but no test was run.')
   }
   if (folder) {
     for (const f of writtenFiles) {
@@ -426,15 +473,29 @@ function verifyTurnClaims(turn, messages, assistantText, folder, told) {
   return warnings.length ? '\n\n> **[Harness verification notice]** ' + warnings.join(' ') : ''
 }
 
+// "Repair the reconciler", "please fix app.py": an order to change what is there. "How do I fix app.py?" and "Fix: see app.py" are none.
+const REPAIRS = /(?:^|[.!?;]\s+|\n|\b(?:and|then)\s+)[\s>#*\d.)-]*(?:(?:please|now|then|also|can you|could you|would you)\s+)*(?:repair|fix|patch|update)\s+(?!me\b)(?=[\w`'"])/i
+const ordersRepair = (question) => REPAIRS.test(question) && !/\b(?:how (?:do|can|could|would|should|to)|explain how|(?:only|just) (?:explain|tell|show)|show me|in (?:the|this|our) chat|(?:do not|don['’]?t|without|never) (?:chang|edit|modif|touch|writ|sav)\w* (?:it\b|any(?:thing| files?)|(?:the|this|that|my) (?:file|code))|(?:change|edit|save|write) nothing)\b/i.test(question)
+// The request orders a repair, and this turn has saved nothing. An answer that shows a part of what was saved already is in order, and so is
+// one about code that stands in the message itself. "Fix the headings in bank.csv" with a script: that one is to be run, not saved.
+const onlyDefines = (assistantText) => {
+  const blocks = [...String(assistantText).matchAll(/```(?:python|py)\s*\r?\n([\s\S]*?)```/gi)].map((m) => m[1])
+  return blocks.length > 0 && blocks.every((b) => /^(?:async\s+)?(?:def|class)\s/m.test(b) && !/^(?!(?:async\s+)?(?:def|class|import|from|if __name__)\b|[@#)\]}"'\s]|[A-Za-z_]\w*\s*(?::[^=]+)?=(?!=))\S/m.test(b))
+}
+const SAVES = /\b(?:Set-Content|Add-Content|Out-File|Copy-Item|Move-Item|WriteAll\w+|git (?:apply|checkout|restore)|sed -i)\b|(?<![-=\d])>/i
+const forData = (question, assistantText) => /```(?:python|py)\b/i.test(assistantText) && !/\.py\b/i.test(question) && /\.(?:csv|tsv|xls[xm]?|jsonl|log|docx|pptx|pdf)\b/i.test(question)
+const unsavedRepair = (question, assistantText, messages) => ((ordersRepair(question) && !forData(question, assistantText)) || delivered(question).length > 0) && !/```/.test(question) &&
+  !stepsNow(messages).some((s) => (s.ok && (/^(?:write|edit)$/.test(s.name) || (/^(?:pwsh|bash)$/.test(s.name) && SAVES.test(String(s.args.command ?? ''))))) || /"fileChanges":\s*\[\s*[^\]\s]/.test(s.value))
+
 // Detect when a model emits a raw code block in prose instead of calling write
 // on a prompt that explicitly asks to write/create/save a named file.
-function needsFileWrite(question, assistantText, tools) {
+function needsFileWrite(question, assistantText, tools, messages = []) {
   if (!question || !assistantText || !Array.isArray(tools)) return false
   if (!tools.some((t) => t.function?.name === 'write')) return false
   if (/\b(?:example only|just show|do not (?:write|save|create) (?:any )?(?:files?|to disk)|don['’]t (?:write|save|create) (?:any )?(?:files?|to disk)|without (?:writing|saving) (?:any )?files?)\b/i.test(question))
     return false
   const wantsFile =
-    /\b(?:write|create|save|implement|generate)\b/i.test(question) &&
+    (/\b(?:write|create|save|implement|generate)\b/i.test(question) || unsavedRepair(question, assistantText, messages)) &&
     /(?:["'`]?[\w./-]+\.(?:py|js|cjs|mjs|ts|tsx|go|rs|c|cpp|h|java|sh|ps1|svg|html|css|json|ya?ml|sql|md|csv|tsv|txt|ini|toml|xml)["'`]?)/i.test(question)
   if (!wantsFile) return false
   return /```[a-z0-9_-]*\s*\r?\n[\s\S]{12,}?```/i.test(assistantText)
@@ -551,4 +612,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { fileDue, flat, fitting, noted, shownPage, shownCode, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, onlyScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }
+module.exports = { delivered, fileDue, flat, fitting, noted, shownPage, shownCode, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, onlyScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }

@@ -242,7 +242,7 @@ function notice(messages, folder, said = '', turn = null) {
     (merges.length ? `\n\n> **This did not happen:** the merge in ${merges.map((f) => (f === '.' ? 'this project' : f)).join(' and ')} is still open. Git waits for the commit that finishes it.` : '')
   const spans = (cut) => [...cut].sort((a, b) => a - b).reduce((r, n) => (r.at(-1)?.[1] === n - 1 ? (r.at(-1)[1] = n) : r.push([n, n]), r), []).map(([a, b]) => (a < b ? `${a} to ${b}` : a)).join(', ').replace(/^((?:[^,]+, ){4}[^,]+),.+/, '$1 and more')
   const partly = [...(turn?.partly?.values() || [])].filter((p) => p.cut.size).slice(0, 3).map(({ file: f, cut }) => `line${cut.size > 1 ? 's' : ''} ${spans(cut)} of ${/^\.\.|:/.test(path.relative(folder, f)) ? f : path.relative(folder, f)}`.replaceAll('\\', '/')).join(', ')
-  return (turn?.concludes || '') + (partly ? `\n\n> **Not confirmed:** ${partly} did not fit into this chat and were not read, so something may be missing here.` : '') + figures(done, folder, said, turn) + doubled(done, folder, turn) + require('./file-totals.cjs').warn(turn, said, folder) + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || (!ADVICE.test(done.ask) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
+  return (turn?.concludes || '') + (partly ? `\n\n> **Not confirmed:** ${partly} did not fit into this chat and were not read, so something may be missing here.` : '') + figures(done, folder, said, turn) + doubled(done, folder, turn) + require('./file-totals.cjs').warn(turn, said, folder) + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || ((!ADVICE.test(done.ask) || intel.delivered(done.ask).length > 0) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
 }
 // "Write a summary of report.txt", and report.txt is attached: it lies in no folder, and nobody wants it made.
 const absent = (whole, folder, turn, list = [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)]) => list.filter((f) => !require('./file-place.cjs').there(folder, f, turn.at) && !turn.attached?.includes(path.basename(f).toLowerCase()))
@@ -389,7 +389,8 @@ function question(messages, folder, turn, said = '') {
       if (!changed.has(file) && written(file, turn.at) && !/\.(?:py|js|cjs|mjs|ts)$/i.test(f)) changed.set(file, [])
     }
   // The clearest gap of all: a file the request names was never made.
-  const missing = ADVICE.test(ask) ? [] : absent(ask, folder, turn, intel.requestedFiles(ask))
+  // "Deliver NOTES.md. Explain the rules in it" orders a file, whatever else the request says about explaining.
+  const missing = absent(ask, folder, turn, ADVICE.test(ask) ? intel.delivered(ask) : intel.requestedFiles(ask))
   if (missing.length) {
     const runs = new Set(messages.flatMap((m) => m.tool_calls || []).filter((c) => ['run_python', 'pwsh', 'bash'].includes(c.function?.name)).map((c) => c.id))
     const shown = messages.filter((m) => m.role === 'tool' && runs.has(m.tool_call_id)).map(text).at(-1) || ''

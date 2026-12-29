@@ -305,8 +305,43 @@ function sizes() {
   check(/'--slot-prompt-similarity',\s*0\.9,/.test(text), '168: a question of the app does not write over the chat')
 }
 
+// 233: a repair with files to deliver was only shown in the chat, and "all 2 tests pass" stood there although nothing ever ran.
+function repair() {
+  const intel = app('harness-intel.cjs'), final = app('final-check.cjs'), tools = [{ function: { name: 'write' } }, { function: { name: 'run_python' } }]
+  const ask = '# Repair event-time window reconciliation\n\nA streaming backfill assigns records by ingestion time, double-counts replays,\nand mutates already-final windows. Repair the deterministic local reconciler.\n\nWork only in `repo/`. Read the contract, prior-window snapshots, visible batches,\nand public tests. Preserve\n`reconcile_event_windows(events, prior_windows, watermark_ms, allowed_lateness_ms, window_ms)`.\n\nDeliver the repaired source, an ordered `repo/window_report.json` for every\nvisible `case_id`, and `repo/REPAIR_NOTES.md`. Explain event-time assignment,\nwatermark and exact allowed-lateness boundaries, replay/conflict behavior,\nrevision rules, exact verification command/result, and risk.\n\nRun `python -m unittest discover -s tests -v` from\n`repo/`. Do not edit evidence or claim a stream replay, checkpoint commit, or\nproduction deployment.\n\nEverything is in my folder.'
+  const block = '```python\ndef reconcile_event_windows(events, prior_windows, watermark_ms, allowed_lateness_ms, window_ms):\n    return []\n```', reply = 'The reconciler is repaired.\n\n' + block + '\n\n**Verification:** `python -m unittest discover -s tests -v`, all 2 tests pass.'
+  const dir = path.join(temp, 'repair'), src = path.join(dir, 'repo', 'windows.py')
+  fs.mkdirSync(path.dirname(src), { recursive: true })
+  fs.writeFileSync(src, 'def reconcile_event_windows():\n    return 1\n')
+  const look = step('read', { file_path: src }, '1: def reconcile_event_windows():\n2:     return 1\n(End of file - total 2 lines)'), turn = () => ({ at: Date.now(), ids: new Set(['x']) })
+  const files = (q) => intel.requestedFiles(q).join()
+  check(files(ask) === 'repo/window_report.json,repo/REPAIR_NOTES.md', '233: the files to deliver are known', files(ask))
+  check(files('Deliver:\n\n- out/a.json\n- out/b.md\n- out/c.csv') === 'out/a.json,out/b.md,out/c.csv' && files('Please deliver report.md comparing a.csv with b.csv.') === 'report.md', '233: also as a list, and beside the files that are compared')
+  for (const q of ['Deliver a summary of a.csv and b.csv.', 'Do not deliver notes.md.', 'How do we deliver parcels? See routes.csv.', 'What deliverables does plan.md name?', 'Deliver the answer here, based on sales.csv and costs.csv.']) check(files(q) === '', '233: nothing is to be made by "' + q + '"', files(q))
+  check(final.peek([user(ask), ...look], dir, turn()).startsWith('The request asks for repo/window_report.json, repo/REPAIR_NOTES.md'), '233: the end check asks for the files, although the request also says "Explain"')
+  check(/window_report\.json does not exist\. repo\/REPAIR_NOTES\.md does not exist/.test(final.notice([user(ask), ...look], dir, reply, turn())), '233: and the answer says that they are missing', final.notice([user(ask), ...look], dir, reply, turn()))
+  // Code in the chat instead of in the file.
+  const saves = (q, a = reply, steps = []) => intel.needsFileWrite(q, a, tools, [user(q), ...steps])
+  check(saves(ask, reply, look) && intel.needsFileWrite(ask, reply, tools) && ['Fix the crash in app.py', 'Please update utils.js so that it sorts by date', 'Read the log. Then patch src/main.go.', 'Could you fix app.py?'].every((q) => saves(q)), '233: a repair that only stands in the chat has to be saved')
+  for (const q of ['How do I fix the crash in app.py?', 'Explain how to repair app.py', 'What does app.py do?', 'Why did the last update break app.py?', 'Show me a fix for app.py', 'Fix app.py, but only show me the change', 'Fix the crash in app.py but do not change the file yet', 'Update me on app.py', 'Fix this from app.py:\n```python\nx = 1\n```', 'Deliver a short explanation of app.py.', 'Fix the sentence I gave you', 'Sort bank.csv by date and fix the headings', 'Fix the formulas in kpi.xlsx, the numbers are in ops.csv']) check(!saves(q), '233: nothing is to be saved for "' + q.split('\n')[0] + '"')
+  check(!saves('Fix the crash in app.py', reply, step('edit', { file_path: 'app.py', old_string: 'a', new_string: 'b' }, 'Edited file')) && !saves('Fix the crash in app.py', reply, step('run_python', { code: 'x' }, good('', ['changed app.py']))) && !saves('Fix the crash in app.py', reply, step('pwsh', { command: 'Set-Content app.py "x"' }, good(''))), '233: an answer that shows what was saved is not saved again')
+  check(saves('Fix the crash in app.py', reply, step('edit', { file_path: 'app.py', old_string: 'a', new_string: 'b' }, 'Error: old_string not found')) && saves('Fix the crash in app.py', reply, step('run_python', { code: 'x' }, JSON.stringify({ exitCode: 0, stdout: '', stderr: '', fileChanges: [] }))), '233: a step that changed nothing saved nothing')
+  // Repaired functions are saved, and a script that makes a file is run.
+  check(!intel.unrunScript(ask, reply, tools, [user(ask)]) && intel.unrunScript(ask, 'Here:\n```python\nimport json\nwith open("repo/window_report.json", "w") as f:\n    json.dump({"case_id": 1}, f)\n```', tools, [user(ask)]), '233: the repaired code is not run as if it were a calculation')
+  // Tests that never ran.
+  const claim = (q, a, ...steps) => /no test was run/.test(intel.verifyTurnClaims({}, [user(q), ...steps.flat()], a, dir, '')), order = 'Fix app.py and run the tests.', edit = step('edit', { file_path: 'app.py', old_string: 'a', new_string: 'b' }, 'Edited file')
+  check(claim(ask, reply, look), '233: tests that never ran did not pass')
+  for (const a of ['All tests passed.', 'All 14 tests now pass.', '2/2 tests passed', 'I changed no evidence, and the tests pass.', 'After the fix, all 3 tests are passing.', '- Tests: 5 passed']) check(claim(order, a, edit), '233: a claim is "' + a + '"')
+  for (const a of ['Once you save this, all 2 tests pass.', 'All 2 tests should pass now.', 'The tests do not pass yet.', 'I could not run the tests, so I cannot say whether the tests pass.', 'If the limit is raised, the tests pass.', 'Do the tests pass for you?', 'This will make all tests pass.', 'Done.\n```\nall 2 tests pass\n```', 'The file app.py is fixed.']) check(!claim(order, a, edit), '233: no claim is "' + a.split('\n')[0] + '"')
+  const ran = [step('pwsh', { command: 'python -m unittest' }, good('')), step('pwsh', { command: 'npm test' }, good('')), step('run_python', { code: 'import app\nassert app.f(1) == 2' }, good('')), step('pwsh', { command: 'python run_all.py' }, good('Ran 2 tests in 0.1s\nOK')), step('git_ops', { action: 'checks' }, '14 passed')]
+  for (const r of ran) check(!claim(order, 'All 2 tests pass.', edit, r), '233: a test did run', r[0].tool_calls[0].function)
+  check(claim(order, 'All 2 tests pass.', edit, step('pwsh', { command: 'Test-Path app.py' }, good('True'))) && claim(order, 'All 2 tests pass.', edit, step('pwsh', { command: 'python -m unittest' }, 'Error: the person refused this step')), '233: a look or a refused step is no test')
+  check(!claim('What does ci.log say?', 'All 14 tests passed.', step('read', { file_path: 'ci.log' }, '1: green')) && !claim('Did it work?', 'Yes, all 14 tests passed.'), '233: a question about tests is only answered')
+  const before = [user(order), ...edit, ...ran[0], { role: 'assistant', content: 'All 2 tests pass.' }, user('Run the tests')], later = (...more) => /no test was run/.test(intel.verifyTurnClaims({}, [...before, ...more.flat()], 'All 2 tests pass.', dir, ''))
+  check(!later() && later(edit), '233: tests of an earlier message count until something is changed')
+}
 async function main() {
-  for (const part of [once, eight, allowed, code, crashing, written, shown, circles, looking, pausing, pages, sizes]) await part()
+  for (const part of [once, eight, allowed, code, repair, crashing, written, shown, circles, looking, pausing, pages, sizes]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)
