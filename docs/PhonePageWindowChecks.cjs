@@ -274,8 +274,8 @@ const CHECKS = {
     const took = await s.until(`const start = testTrail.findIndex(([what]) => what === 'touchstart'), next = testTrail.find(([what], i) => what === 'draw' && i > start); return next && next[1] - testTrail[start][1]`, 'the rest of the answer')
     assert(took < 900, 'at once, not after ' + took)
     await s.lift()
-    // It may roll on for a moment.
-    const up = await s.until(`const was = ${top}; await new Promise((r) => setTimeout(r, 150)); return ${left} > 150 && was === ${top} && was`, 'the chat that was moved')
+    // It may roll on for a moment, even up to the first line, which lies at 0.
+    const [up] = await s.until(`const was = ${top}; await new Promise((r) => setTimeout(r, 150)); return ${left} > 150 && was === ${top} && [was]`, 'the chat that was moved')
     await wait(300)
     assert.equal(await s.js(top), up, 'whoever reads further up is left alone')
     assert(pc.chats.all.get('plan').run, 'all of this while the answer is written')
