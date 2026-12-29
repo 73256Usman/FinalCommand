@@ -638,15 +638,51 @@ const CHECKS = {
     await s.tap('#level'); await s.tap('Ping')
     await s.until(`level.innerText.trim() === 'Ping'`, 'the other level')
     assert.deepEqual([pc.state.model, pc.state.level], ['quick', 0])
+    // The sheet goes with what the PC is doing, also while it is open.
+    const free = () => s.js(`document.querySelectorAll('.choices button:not(:disabled)').length`)
     pc.state.busy = true
     await s.tap('#model')
-    await s.sees('This changes it for all chats')
-    await s.tap('#shut')
-    await s.away(true); await s.away(false)
-    await wait(200)
-    await s.tap('#model')
     await s.sees('Your PC is working')
-    assert.equal(await s.js(`document.querySelectorAll('.choices button:not(:disabled)').length`), 0)
+    assert.equal(await free(), 0)
+    pc.state.busy = false
+    await s.sees('This changes it for all chats', 3000)
+    assert.equal(await free(), 3)
+  },
+  async 'With the keyboard of an iPhone open, the head, the newest line and the message box share what is left'() {
+    const { s } = await world({ chats: async (c) => { await few(c); for (let i = 0; i < 8; i++) await c.turn('plan', 'More ' + i, [['Fine, more of it.']], { time: ago(1.5) }) } })
+    await s.chat('Plan for the week', 'More 7')
+    await s.js(`window.testFocus = 'by itself'; words.focus = function (how) { window.testFocus = how; HTMLElement.prototype.focus.call(this, how) }`)
+    await s.tap('#words')
+    assert.deepEqual(await s.js('[document.activeElement.id, testFocus]'), ['words', { preventScroll: true }], 'Safari gets no reason to push the page up')
+    // Safari lays the keyboard over the page, which keeps its size. It only tells how much of the page can be seen, and from where on.
+    const keys = (tall, from = 0) => s.js(`
+      const own = window.testOwn ||= Object.getOwnPropertyDescriptor(window, 'innerHeight'), say = (o, name, value) => Object.defineProperty(o, name, { configurable: true, get: () => value })
+      if (${tall}) { say(window, 'innerHeight', ${tall}); say(visualViewport, 'height', ${tall}); say(visualViewport, 'pageTop', ${from}); say(visualViewport, 'offsetTop', ${from}) }
+      else { Object.defineProperty(window, 'innerHeight', own); for (const n of ['height', 'pageTop', 'offsetTop']) delete visualViewport[n] }
+      visualViewport.dispatchEvent(new Event('resize'))
+      await new Promise(requestAnimationFrame)
+      const place = (n) => { const r = n.getBoundingClientRect(); return { top: Math.round(r.top), end: Math.round(r.bottom) } }
+      return { head: place(chat.querySelector('header')), last: place(flow.lastElementChild), below: place(below), box: place(box), name: place(document.getElementById('name')) }`)
+    const whole = await keys(0)
+    assert(whole.head.top === 0 && whole.below.end === s.height && whole.last.end < whole.box.top, JSON.stringify(whole))
+    for (const from of [0, 330]) {
+      const at = await keys(384, from)
+      assert(at.head.top === from && at.below.end === from + 384 && at.box.end > from + 370 && at.name.end < at.last.top && at.last.end < at.box.top, JSON.stringify([from, at]))
+    }
+    assert.deepEqual(await keys(0), whole)
+  },
+  async 'Nothing is fixed to the whole screen, or Safari keeps its colour behind the bars'() {
+    const { s } = await world({ chats: few })
+    const fixed = () => s.js(`[...document.querySelectorAll('body *')].filter((n) => getComputedStyle(n).position === 'fixed' && n.checkVisibility() && n.offsetHeight >= innerHeight).map((n) => n.id || n.tagName)`)
+    await s.here()
+    await s.tap('#more')
+    await s.sees('Lock now')
+    await s.tap('#shut')
+    await s.until('!sheet.open')
+    assert.deepEqual(await fixed(), [])
+    await s.tap('Plan for the week')
+    await s.sees('Can you plan')
+    assert.deepEqual(await fixed(), [])
   },
   async 'Without reception everything stays, goes on by itself, and nothing is sent twice'() {
     const { pc, s } = await world({ chats: few }), { net } = pc

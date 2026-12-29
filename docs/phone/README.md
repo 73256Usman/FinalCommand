@@ -79,6 +79,10 @@ of the model or a file cannot bring in a script or a picture. Links lead out onl
   engine takes a number only once. While a job runs, a message waits at the PC, and "Take back" fetches it from there.
 - **The lock.** The page covers itself in the background and locks after five minutes without a touch. Then every chat leaves
   the screen and the memory. Only what the person has typed or chosen and not sent yet waits for the next Face ID.
+- **The keyboard.** iOS lays it over the page and tells how much of the page can still be seen. The head, the chat and the
+  message box then share that part. Safari would push the whole page up as well, so the page takes the tap on the message box
+  itself, and a finger always finds something else to move. Nothing is fixed to the whole screen, because Safari paints the
+  space behind its bars in the colour of whatever was last fixed there.
 - **What stays on the phone.** The empty page (`worker.js` keeps it, so it opens without the PC too), one half of the
   sign-in until the page closes, and two settings: Chat or Work, and Ask or Auto. No chat, no name of a chat, no password.
   "Sign out this iPhone" removes all of it.

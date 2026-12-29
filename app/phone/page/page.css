@@ -60,6 +60,7 @@ html {
   font-size: 17px;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  overscroll-behavior: none;
 }
 /* On an iPhone the letters are as large as the person has set them for all apps. */
 @supports (font: -apple-system-body) {
@@ -242,8 +243,10 @@ body.busy #gate .mark {
 /* ---- Open. Two sheets lie on each other, the list and the chat, and the message box stays in its place below both. */
 #inside {
   --below: 130px;
-  position: fixed;
-  inset: 0;
+  /* Not fixed, although it fills the screen. Behind its own bars Safari would then keep the colour of a sheet that was open. */
+  position: absolute;
+  inset: 0 0 auto;
+  height: max(100%, 100dvh);
   overflow: clip;
 }
 #views,
@@ -340,6 +343,26 @@ body.busy #gate .mark {
   overscroll-behavior: contain;
   padding: calc(var(--top) + 64px) var(--side) calc(var(--below) + 20px);
   scroll-padding: calc(var(--top) + 64px) 0 calc(var(--below) + 20px);
+}
+/* Behind an open keyboard the page goes on, so a finger that finds nothing to move would push all of it. The head and the
+   message box give it nothing, and the chats always have a little to move. */
+#views header,
+#below,
+#words {
+  touch-action: none;
+}
+#words.long {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+.scroll::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: calc(100% + 1px);
+  pointer-events: none;
 }
 
 /* ---- The list */
