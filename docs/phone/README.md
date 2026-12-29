@@ -24,7 +24,8 @@ Settings, Phone leads through five steps, and each of them gets its tick by itse
 1. **Tailscale on the PC.** The app looks whether it is there and signed in, and says what is missing.
 2. **An address.** The name of the PC in the private network becomes part of a public list, as with every sealed website.
    So the page opens only after the person has agreed to this name, and closes again when it changes. Tailscale asks for one
-   yes on its own website when sealed pages are used for the first time.
+   yes on its own website when sealed pages are used for the first time. Its page there also offers Funnel and has it
+   switched on already. The app says that it should be switched off, because nothing here needs it.
 3. **Tailscale on the iPhone,** with a code that leads to the App Store.
 4. **Connecting the iPhone.** The PC shows a code that works for one phone and for two minutes. The iPhone makes its passkey
    with Face ID, both screens show the same number, and nothing counts before somebody presses Allow at the PC.
