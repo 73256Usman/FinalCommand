@@ -125,6 +125,12 @@ async function forms() {
   check(r.count === 6 && /Nothing was written/.test(r.note) && JSON.stringify(r.fields).includes('Full name') && !JSON.stringify(r).includes('created'), 'without values it lists the fields with their printed names', r)
   r = await pdf('fill_form', 'form.pdf', { outputPath: 'filled.pdf', values: { 'Full name': 'Łukasz Müller', f1_02: '12345', c1: true, land: 'Norway', pay: 'cash', born: '1990-02-03' } }); s = look('filled.pdf')
   check(s.fields.f1_01 === 'Łukasz Müller' && s.fields.f1_02 === '12345' && s.fields.c1 === '/Ja' && s.fields.land === 'NO' && s.fields.pay === '/cash' && s.fields.born === '1990-02-03', 'text, box, list, choice and a field on two pages', [r, s.fields])
+  // The model looks at what it made. A form that looked empty there was thrown away and replaced by a page of plain text.
+  const seen = (f) => { const to = path.join(temp, 'seen.png'), r = spawnSync(python, [path.join(root, 'app', 'document_search.py'), '--page', at(f), '1', to], { encoding: 'utf8', windowsHide: true }); return r.status ? r.stderr : fs.readFileSync(to).toString('base64') }
+  check(seen('form.pdf') !== seen('filled.pdf') && seen('form.pdf').length > 500, 'a filled form is not drawn as an empty one')
+  const read = (f) => JSON.parse(spawnSync(python, [path.join(root, 'app', 'document_search.py'), '--text', at(f), path.join(temp, 'cache'), '5'], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' }, windowsHide: true }).stdout).parts?.map((x) => x[1]).join('\n') || ''
+  const told = read('filled.pdf')
+  check(/Filled into the form on this page:/.test(told) && told.includes(': Łukasz Müller') && /pay: cash/.test(told) && /land: Norway/.test(told) && !/Filled into/.test(read('form.pdf')) && read('filled.pdf') === told, 'and its values are read with the text', told)
   r = await pdf('fill_form', 'form.pdf', { outputPath: 'part.pdf', values: { c1: 'yes' } })
   check(r.requiredButEmpty?.length === 1 && r.stillEmpty?.length === 5, 'what is still empty is said', r)
   for (const [values, what] of [[{ f1_02: '123456' }, 'a value that is too long'], [{ zzz: '1' }, 'a field that is not there'], [{ land: 'Mars' }, 'a value that the list does not have']]) {
@@ -148,6 +154,7 @@ async function rest() {
   check(fs.statSync(at('small.pdf')).size < big * 0.7 && look('small.pdf').text[1].includes('Anna Berg'), 'a scan gets smaller and its text stays text', r)
   r = await pdf('black_out', 'turned.pdf', { texts: ['Anna Berg', 'DE89370400440532013000', 'Nobody'], outputPath: 'black.pdf' }); s = look('black.pdf')
   check(!/Anna|0532/.test(s.whole + s.text.join()) && s.text.length === 6 && words(s.text[3]) === '4' && r.notFound?.join() === 'Nobody', 'the words are gone from the whole file, also from its title', r)
+  check(/^\d+ in all: 1 on page 1, /.test(r.blackedOut?.['Anna Berg']), 'how often on which page', r.blackedOut)
   check(look('turned.pdf').text.join().includes('Anna Berg'), 'the original stays as it is')
   r = await pdf('black_out', 'filled.pdf', { texts: 'Łukasz Müller', outputPath: 'black2.pdf' }); s = look('black2.pdf')
   check(r.created && !s.whole.includes('ukasz') && !Object.values(s.fields).join().includes('ukasz'), 'also a value in a form', r)
@@ -169,7 +176,7 @@ async function rest() {
   r = await pdf('merge', 'six.pdf', { outputPath: 'x.pdf' })
   check(/convert_doc/.test(r.error), 'putting files together is the work of convert_doc', r)
   r = await pdf('rotate', 'six.pdf', { degrees: 90 })
-  check(/outputPath/.test(r.error), 'no place for the result', r)
+  check(path.basename(r.created || '') === 'six_turned.pdf' && has('six_turned.pdf'), 'without a place the result goes beside the original', r)
   r = await docAnalytics({ action: 'change_pdf', change: 'shrink', outputPath: 'x.pdf' }, dir)
   check(/needs the document/.test(r.error), 'no PDF', r)
   // In place, and back again.
@@ -187,6 +194,9 @@ function names() {
     [{ action: 'extract', file: 'a.pdf' }, 'extract_doc:'], [{ action: 'extract_doc', file: 'a.pdf', change: 'split' }, 'extract_doc:'], [{ action: 'fill', file: 'a.xlsx' }, 'fill:'],
   ]) check(say(a) === want, 'which work a call means ' + JSON.stringify(a), say(a))
   check(output({ action: 'split', file: 'a.pdf', output: 'parts' }) === 'parts' && output({ action: 'change_pdf', change: 'fill_form', file: 'a.pdf' }) === '', 'where the result goes')
+  const goes = (change, more = {}) => output({ action: 'change_pdf', change, file: 'docs/a.pdf', ...more })
+  check(goes('rotate') === 'docs/a_turned.pdf' && goes('split') === 'docs/a_parts' && goes('fill_form', { values: { a: 1 } }) === 'docs/a_filled.pdf' && goes('fill_form', { values: {} }) === '' && goes('shrink', { outputPath: 'b.pdf' }) === 'b.pdf', 'a place that was left out')
+  check(/Save as: docs\/a_small\.pdf/.test(app('ask-words.cjs').words('doc_analytics', { action: 'change_pdf', change: 'shrink', file: 'docs/a.pdf' })[1]), 'and the question names it')
   const ask = app('ask-words.cjs').words('doc_analytics', { action: 'change_pdf', change: 'black_out', file: 'a.pdf', texts: ['Anna Berg'], outputPath: 'b.pdf' })
   check(ask[0] === 'Take this text out of the PDF for good?' && /Text to take out: Anna Berg/.test(ask[1]) && /Save as: b\.pdf/.test(ask[1]), 'the question says what is done', ask)
   const { intent } = app('work-connectors.cjs')

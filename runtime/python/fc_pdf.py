@@ -856,7 +856,7 @@ def _black_out(job):
         note += " Tell the person what is named here as not found or not searched, and that they should look through the file before they pass it on."
     return {
         "created": str(job.out), "pages": len(doc),
-        "blackedOut": {t: f"{sum(p.values())} times on page {_spans(sorted(p))}" for t, p in seen.items() if p},
+        "blackedOut": {t: f"{sum(p.values())} in all: " + ", ".join(f"{n} on page {i + 1}" for i, n in sorted(p.items())[:40]) + (" and more" if len(p) > 40 else "") for t, p in seen.items() if p},
         **({"notFound": lost} if lost else {}),
         **({"leftInLongerWords": [f"{w} (page {i + 1})" for w, i in list(inside.items())[:12]]} if inside else {}),
         **({"notSearchedBecauseScanned": _spans(bare)} if bare else {}),

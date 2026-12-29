@@ -242,10 +242,18 @@ function changing(args) {
     /\.xls[xm]$/i.test(String(first(args, 'outputPath', 'output', 'output_path', 'path', 'file', 'file_path') ?? ''))
 }
 // The file that a call writes, under every name that models give it. "path" is the result when a source is there already.
+// Models forget where the changed PDF goes. The person was then asked to allow a step that could only fail. It goes beside the original.
+const BESIDE = { keep_pages: '_pages', remove_pages: '_pages', split: '_parts', rotate: '_turned', fill_form: '_filled', add_picture: '_signed', shrink: '_small', black_out: '_blacked_out' }
+function beside(args) {
+  const change = pdfChange(args), file = String(first(args, 'file', 'file_path', 'path', 'input', 'inputPath', 'source') ?? '').trim(), values = first(args, 'values', 'fields')
+  if (!Object.hasOwn(BESIDE, change) || !/\.pdf$/i.test(file) || (change === 'fill_form' && (!values || (typeof values === 'object' && !Object.keys(values).length) || /^\s*(?:\{\s*\}|\[\s*\])\s*$/.test(String(values))))) return ''
+  return file.slice(0, -4) + BESIDE[change] + (change === 'split' ? '' : '.pdf')
+}
 // The questions, the rules of the person and the tool itself all have to mean the same file.
 function output(args = {}) {
   const action = meant(args), to = ['outputPath', 'output', 'output_path', 'outputFile', 'output_file', 'out', 'destination', 'dest', 'destinationPath', 'target', 'targetPath', 'saveAs', 'save_as']
-  if (action === 'convert_doc' || action === 'change_pdf') return String(first(args, ...to) ?? (first(args, 'file', 'files', 'file_path', 'inputPath', 'input', 'source', 'sourcePath') ? args.path : '') ?? '')
+  if (action === 'change_pdf') return String(first(args, ...to) ?? (first(args, 'file', 'file_path', 'inputPath', 'input', 'source') ? args.path : '') ?? '').trim() || beside(args)
+  if (action === 'convert_doc') return String(first(args, ...to) ?? (first(args, 'file', 'files', 'file_path', 'inputPath', 'input', 'source', 'sourcePath') ? args.path : '') ?? '')
   return /^build_/.test(action) ? String(first(args, ...to, 'path', 'file', 'file_path') ?? '') : ''
 }
 // "append" with only the new row: the sheet would hold this one row and nothing else.
