@@ -183,8 +183,15 @@ t.close()`, tarball])
   v.text = 'Hello there.'; v.put = async () => ({ problem: 'Open a chat first.' }); await v.talk(); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 5, why: 'button' }); assert.equal(last(v, 'note')[1], 'Open a chat first.'); assert.equal(v.phase, 'idle'); assert.equal(v.asked.size, 0)
   await v.talk(); v.from('problem', 'No microphone was found.'); assert.equal(v.phase, 'idle'); assert.equal(v.state().problem, 'No microphone was found.'); await v.talk(); assert.equal(v.phase, 'listening'); assert.equal(v.problem, '')
   v.put = async () => ({ sid: 's2' }); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 6, why: 'button' }); v.log.length = 0
-  v.event('approval', 's2'); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /screen/); v.from('ended', v.turn); v.log.length = 0; v.event('error', 's2'); await until(() => last(v, 'say')); assert.match(v.log.find((x) => x[0] === 'say')[1], /did not work/)
+  v.event('approval', 's2'); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /screen/); v.from('ended', v.turn); v.log.length = 0; v.event('error', 's2'); await until(() => last(v, 'say')); assert.match(v.log.find((x) => x[0] === 'say')[1], /did not (?:work|go as planned)/i)
   pass('trouble is said in one sentence and the next try works')
+  // Work that takes a while: one word that it goes on, and never over the answer or over somebody who talks.
+  v = make(); await v.sync(); v.patience = 30; const ask1 = async () => { v.lastWake = 0; await v.talk(); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 1, why: 'button' }); v.log.length = 0 }
+  await ask1(); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /moment|on it|looking|little while/i); await until(() => last(v, 'page')?.[1] === 'last'); v.from('playing', v.turn); v.from('ended', v.turn); await wait(60); assert.equal(v.log.filter((x) => x[0] === 'say').length <= 2, true); assert.equal(v.phase, 'idle')
+  v.log.length = 0; v.event('complete', 's1'); await until(() => v.log.some((x) => x[0] === 'say' && /folder/.test(x[1])))
+  await ask1(); v.event('complete', 's1'); await wait(80); assert.ok(!v.log.some((x) => x[0] === 'say' && /moment|on it\b|looking into|little while/i.test(x[1])), 'nothing is said over the answer'); v.stop()
+  await ask1(); await v.talk(); await wait(60); assert.ok(!last(v, 'say'), 'nothing is said while somebody talks'); v.close()
+  pass('work that takes a while is not silent')
   // No microphone: it is tried once and not again and again.
   for (const voiceWake of [true, false]) {
     let sets = 0
