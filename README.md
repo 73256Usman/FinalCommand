@@ -74,7 +74,7 @@ You see how far it is and how long it still takes. Then FinalCommand opens and h
 
 ## Talk to it
 
-Turn on **Voice** in the settings, say "Hey Alfred" and ask. It writes down what you say, does the work in the open chat, and tells you the answer aloud. Give it any name you like and pick a voice. It is off until you turn it on, and everything it hears stays on your PC. It understands English.
+Turn on **Voice** in the settings, say "Hey Alfred" and ask. It writes down what you say, does the work in the open chat, and tells you the answer aloud. It also hears its name from across the room, and "open Spotify" or "open my downloads" does just that. Give it any name you like, pick a voice and a character, and choose what it calls you. It is off until you turn it on, and everything it hears stays on your PC. It understands English.
 
 ## What it is not good at yet
 

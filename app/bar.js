@@ -402,6 +402,7 @@ async function voicePanel() {
       '<div class="grid"><label>Name<input id="f_voiceName" maxlength="24" spellcheck="false" autocomplete="off" value="' + esc(o.voiceName) + '"></label>' +
       field('voiceKind', 'Voice', voices, kind) +
       field('voiceStyle', 'Character', [['butler', 'Butler, with dry humor'], ['friendly', 'Friendly'], ['facts', 'Only the facts']], o.voiceStyle) +
+      '<label>Calls you<input id="f_voiceCall" maxlength="24" spellcheck="false" autocomplete="off" placeholder="nothing" value="' + esc(o.voiceCall) + '"></label>' +
       field('voiceSpeed', 'Speed', [[0.9, 'Slower'], [1, 'Normal'], [1.1, 'Faster'], [1.2, 'Fast']], o.voiceSpeed) +
       '</div><p id="voiceHint" role="status"></p><div id="voiceGet" hidden><div class="bar"><i></i></div><small></small></div>' +
       '<div id="voiceMore" hidden><div class="grid">' +
@@ -433,7 +434,7 @@ async function voicePanel() {
   }
   async function turnOn() {
     if (voiceNow.getting) return api.voiceCancel()
-    if (!(await set({ voice: true, voiceName: $('f_voiceName').value, voiceKind: $('f_voiceKind').value, voiceStyle: $('f_voiceStyle').value, voiceSpeed: Number($('f_voiceSpeed').value) }))) return
+    if (!(await set({ voice: true, voiceName: $('f_voiceName').value, voiceKind: $('f_voiceKind').value, voiceStyle: $('f_voiceStyle').value, voiceCall: $('f_voiceCall').value, voiceSpeed: Number($('f_voiceSpeed').value) }))) return
     if (!voiceNow.ready) await api.voiceGet()
   }
   const fill = (id, list, chosen) => {
@@ -472,7 +473,7 @@ async function voicePanel() {
   }
   own.onchange = async (e) => {
     const f = e.target, key = f.id.slice(2), value = f.type === 'checkbox' ? f.checked : /Speed|Volume/.test(key) ? Number(f.value) : f.value
-    if (!(await set({ [key]: value })) && key === 'voiceName') f.value = voiceNow.name
+    if (!(await set({ [key]: value })) && /Name$|Call$/.test(key)) f.value = key === 'voiceName' ? voiceNow.name : voiceNow.call
     if (key === 'voiceKind' && voiceNow.on && !voiceNow.ready && !voiceNow.getting) await api.voiceGet()
   }
   own.closest('dialog').addEventListener('close', () => own.dataset.meter && api.voiceTest(false).catch(() => {}), { once: true })

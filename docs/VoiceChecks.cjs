@@ -61,6 +61,23 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
   assert.equal(await tell(async () => 'x', { answer: '' }), ''); assert.match(S.opening('```\ncode\n```'), /on your screen/); assert.match(S.opening('One. '.repeat(100)), /The rest is on your screen\.$/)
   assert.ok(S.opening('a '.repeat(500)).split(' ').length < 70)
   assert.ok((await (async () => { let n; await tell(async (m) => { n = m.at(-1).content.length; return 'Done.' }, { answer: 'x'.repeat(100000) }); return n })()) < 8000)
+  // ---- the manner
+  const M = require(at('manner.cjs')), say = (t, c = 'sir', style = 'butler') => M.address(t, style, c, S.sentences)
+  assert.equal(say('The folder is ready. It is on the desktop.'), 'The folder is ready, sir. It is on the desktop.')
+  assert.equal(say('Good evening, sir. It is done, sir. Anything else, sir?'), 'Good evening, sir. It is done. Anything else?')
+  assert.equal(say('Sir, the tests failed. Shall I look, sir?'), 'Sir, the tests failed. Shall I look?')
+  assert.equal(say('It is done.', ''), 'It is done.'); assert.equal(say('It is done.', 'sir', 'facts'), 'It is done.'); assert.equal(say('All set.', "ma'am"), "All set, ma'am.")
+  for (const [x, y] of [['Sir', 'sir'], ['  Master Wayne ', 'Master Wayne'], ["Ma\u2019am", "ma'am"], ['', ''], ['<b>', ''], ['x'.repeat(30), '']]) assert.equal(M.call(x), y, x)
+  assert.ok(M.fits('') && M.fits('boss') && !M.fits('a"b') && !M.fits('{n}'))
+  for (const style of Object.keys(M.LINES)) for (const kind of Object.keys(M.LINES.butler)) for (let k = 0; k < 8; k++) { const t = M.line(kind, { style, call: 'sir', n: 'Alfred' }); assert.ok(!/[{}]|undefined|,,/.test(t), t); assert.ok(kind === 'wait' && style === 'facts' ? !t : t, style + ' ' + kind) }
+  assert.ok(new Set(Array.from({ length: 4 }, () => M.line('opened', { style: 'butler', n: 'Spotify' }))).size > 1, 'he does not say the same words each time')
+  assert.match(await S.spoken({ question: 'open spotify', answer: 'Opened Spotify.', name: 'Alfred', style: 'butler', call: 'sir', ask: () => assert.fail('no model is needed for this') }), /Spotify/)
+  assert.match(await S.spoken({ question: q, answer: 'The folder is ready.', name: 'Alfred', style: 'butler', call: 'sir', ask: async () => { throw Error('busy') } }), /^The folder is ready, sir\.$/, 'also without the model')
+  assert.equal(S.checked('It is ready. That is a little more than a third of it.', 'q', 'It is ready.', 'Alfred').text, 'It is ready.', 'no sum of its own')
+  assert.ok(S.system('Alfred', 'butler', 'sir').includes('"sir"') && !S.system('Alfred', 'facts', 'sir').includes('"sir"'))
+  const joined = S.pieces('One is here. Two is there. '.repeat(20), 200); assert.ok(joined.length < 5 && joined.every((x) => x.length <= 230), 'sentences are spoken together'); assert.equal(joined.join(' ').split('One').length, 21)
+  assert.equal(S.pieces('One is here. Two is there.').length, 2)
+  pass('it has manners, calls the person what they want, and speaks whole answers in one go')
   pass('without the model, or when it says something odd, the answer itself is read')
 
   // ---- faster and slower
@@ -137,7 +154,7 @@ t.close()`, tarball])
   await v.heard({ what: 'pause', sound: Buffer.alloc(100), part: 1, why: 'name' }); assert.deepEqual(last(v, 'ear')[2], { whole: 1 }); assert.equal(v.words, 'make a folder on my desktop.')
   await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 1, why: 'name' }); assert.equal(last(v, 'put')[1], 'make a folder on my desktop.'); assert.equal(v.phase, 'idle')
   v.event('start', 's1'); v.event('complete', 'other'); await wait(20); assert.ok(!last(v, 'say'), 'only the spoken request is answered aloud')
-  v.event('complete', 's1'); await until(() => last(v, 'page')?.[1] === 'last'); assert.deepEqual(v.log.filter((x) => x[0] === 'say').map((x) => x.slice(1)), [['Done.', 'Hugh'], ['The folder is on your desktop.', 'Hugh']])
+  v.event('complete', 's1'); await until(() => last(v, 'page')?.[1] === 'last'); assert.deepEqual(v.log.filter((x) => x[0] === 'say').map((x) => x.slice(1)), [['Done, sir.', 'Hugh'], ['The folder is on your desktop.', 'Hugh']])
   v.from('playing', v.turn); assert.equal(v.phase, 'speaking'); v.from('ended', v.turn); assert.equal(v.phase, 'idle')
   v.log.length = 0; v.event('complete', 's1'); await wait(20); assert.ok(!last(v, 'say'), 'an answer is told once')
   // Heard from across the room: the first words of somebody who begins to talk are written down, and the name stands in front.

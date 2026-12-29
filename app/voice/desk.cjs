@@ -4,7 +4,7 @@
 const { app, BrowserWindow, ipcMain, globalShortcut, session } = require('electron')
 const fs = require('node:fs'), path = require('node:path')
 const KEYS = { 'Alt+Shift+V': 'Alt + Shift + V', 'Control+Alt+V': 'Ctrl + Alt + V', 'Control+Shift+Space': 'Ctrl + Shift + Space', F9: 'F9' }
-const CHOICES = ['voice', 'voiceName', 'voiceKind', 'voiceMic', 'voiceSpeaker', 'voiceSpeed', 'voiceVolume', 'voiceWake', 'voiceKey', 'voiceStyle']
+const CHOICES = ['voice', 'voiceName', 'voiceKind', 'voiceMic', 'voiceSpeaker', 'voiceSpeed', 'voiceVolume', 'voiceWake', 'voiceKey', 'voiceStyle', 'voiceCall']
 // host: at, options, view(), win, engine(), bridge(), home, online(), models(), save, apply, problems
 function desk(host) {
   const { at, options } = host
@@ -129,6 +129,11 @@ function desk(host) {
           const words = require('./words.cjs')
           if (!words.usable(p.voiceName)) throw Error('Use letters only for the name, between 2 and 24 of them.')
           p = { ...p, voiceName: words.clean(p.voiceName) }
+        }
+        if (typeof p?.voiceCall === 'string') {
+          const manner = require('./manner.cjs')
+          if (!manner.fits(p.voiceCall)) throw Error('Use letters only for what you are called, at most 24 of them, or leave it empty.')
+          p = { ...p, voiceCall: manner.call(p.voiceCall) }
         }
         host.apply(Object.fromEntries(CHOICES.filter((k) => k in (p || {})).map((k) => [k, p[k]])))
         if (options.voiceKind === 'natural' && !can()) options.voiceKind = before.voiceKind === 'natural' ? 'Hugh' : before.voiceKind

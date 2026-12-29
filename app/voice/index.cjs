@@ -2,7 +2,7 @@
 // Talking with the app. A request is spoken, written into the message box and sent like a typed one. The answer is then
 // told aloud in a few sentences. Nothing of this is loaded, and no microphone is opened, while the voice is off.
 const os = require('node:os'), path = require('node:path'), fs = require('node:fs'), { fork } = require('node:child_process')
-const { Parts, list: PARTS } = require('./parts.cjs'), words = require('./words.cjs'), speech = require('./spoken.cjs'), { Pace } = require('./pace.cjs')
+const { Parts, list: PARTS } = require('./parts.cjs'), words = require('./words.cjs'), speech = require('./spoken.cjs'), manner = require('./manner.cjs'), { Pace } = require('./pace.cjs')
 const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./light.cjs')
 const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 // The part that writes words down and the light voice leave the memory after ten minutes without a word.
@@ -21,12 +21,14 @@ class Voice {
     this.crashes = 0
   }
   get name() { return words.usable(this.options.voiceName) ? words.clean(this.options.voiceName) : 'Alfred' }
+  get call() { return manner.call(this.options.voiceCall) }
+  line(kind) { return manner.line(kind, { style: this.options.voiceStyle, call: this.call, n: this.name }) }
   get main() { return this.options.voiceKind === MAIN }
   get on() { return !!this.options.voice }
   get ready() { return this.on && this.parts.all(this.main) }
   state() {
     return {
-      on: this.on, ready: this.ready, phase: this.phase, name: this.name, words: this.words || '', wake: !!this.options.voiceWake, main: this.main,
+      on: this.on, ready: this.ready, phase: this.phase, name: this.name, call: this.call, words: this.words || '', wake: !!this.options.voiceWake, main: this.main,
       need: this.parts.size(this.main), all: Object.values(PARTS).flatMap((p) => p.files).reduce((n, f) => n + f.size, 0), needs: { light: this.parts.size(false), natural: this.parts.size(true) }, getting: this.getting || null, problem: this.problem || '', devices: this.devices || null, key: this.keyWorks !== false, names: NAMES,
     }
   }
@@ -285,6 +287,19 @@ class Voice {
       else this.asked.set(sid, queued ? [null, text] : [text])
     }
     if (turn === this.turn) this.quiet()
+    if (sid && !problem && !queued) this.soon(sid)
+  }
+  // Somebody who stands across the room cannot see that the work goes on. Once, after a while, it is said.
+  soon(sid) {
+    clearTimeout(this.waitLine)
+    this.waitLine = setTimeout(() => {
+      const list = this.asked.get(sid), text = list && list[0] !== null && this.ready && this.phase === 'idle' && !this.telling && this.line('wait')
+      if (!text) return
+      this.hush()
+      this.telling = true
+      void this.say(text).catch((e) => this.trouble(e))
+    }, this.patience ?? 7000)
+    this.waitLine.unref?.()
   }
   // The chat says how it goes. Only a request that was spoken gets a spoken answer.
   event(kind, sid) {
@@ -292,6 +307,7 @@ class Voice {
     if (!list) return
     if (kind === 'start') return clearTimeout(list.late)
     const question = list[0]
+    clearTimeout(this.waitLine)
     if (kind !== 'approval') {
       list.shift()
       if (!list.length) this.asked.delete(sid)
@@ -310,14 +326,14 @@ class Voice {
     const turn = this.turn, abort = (this.abort = new AbortController())
     // No answer takes this long. A sound device that hangs must not keep the ones behind it waiting.
     setTimeout(() => { if (turn === this.turn && this.telling) this.stop() }, 180000).unref?.()
-    if (kind === 'approval') return this.say('I need your okay for the next step. It is on your screen.', turn)
-    if (kind === 'error') return this.say('That did not work. What went wrong is on your screen.', turn)
+    if (kind === 'approval') return this.say(this.line('approval'), turn)
+    if (kind === 'error') return this.say(this.line('error'), turn)
     // The voice gets ready while the words are found.
     this.using = this.pick()
     const answer = await this.answer(sid)
     if (turn !== this.turn) return
-    const text = await speech.spoken({ question, answer, name: this.name, style: this.options.voiceStyle, ask: (m, max) => this.ask(m, max, abort.signal) })
-    if (turn === this.turn) await this.say(text || 'It is done. You can see it on your screen.', turn)
+    const text = await speech.spoken({ question, answer, name: this.name, style: this.options.voiceStyle, call: this.call, ask: (m, max) => this.ask(m, max, abort.signal) })
+    if (turn === this.turn) await this.say(text || this.line('done'), turn)
   }
   // One answer keeps one voice from its first word to its last.
   async pick() {
@@ -329,7 +345,7 @@ class Voice {
     const who = await (this.using ??= this.pick()), page = await this.open()
     await this.mics()
     const send = (pcm, rate) => page.send({ do: 'play', turn, rate, sound: pcm })
-    for (const [i, piece] of speech.pieces(text).entries()) {
+    for (const [i, piece] of speech.pieces(text, who === MAIN ? 200 : 0).entries()) {
       if (turn !== this.turn) return
       const pace = new Pace(this.options.voiceSpeed), out = (pcm, rate) => { const s = pace.push(Float32Array.from(new Int16Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + (pcm.length & ~1))), (x) => x / 32768)); if (s.length) send(s, rate) }
       if (who === MAIN) {
@@ -353,7 +369,7 @@ class Voice {
   async sample() {
     if (!this.ready) return
     this.hush()
-    await this.say(`Hello. I'm ${this.name}. This is how I sound.`).catch((e) => this.trouble(e))
+    await this.say(this.line('hello')).catch((e) => this.trouble(e))
   }
   async test(on) {
     clearTimeout(this.meterEnd)
@@ -377,7 +393,7 @@ class Voice {
     this.waits = []
     this.crashes = 0
     this.waiting?.()
-    for (const t of [this.writerRest, this.lightRest, this.meterEnd]) clearTimeout(t)
+    for (const t of [this.writerRest, this.lightRest, this.meterEnd, this.waitLine]) clearTimeout(t)
     ear?.kill()
     pen?.child.kill()
     small?.end()

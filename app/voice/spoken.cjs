@@ -1,13 +1,9 @@
 'use strict'
 // What is said aloud. The full answer stands on the screen, and the voice tells it the way a person would:
 // the result first, everything important, no lists. What it says is checked against the answer before anybody hears it.
-const STYLE = {
-  butler: 'calm, warm and quick-witted, with the manners of an old friend of the family and a dry sense of humor that shows only now and then',
-  friendly: 'relaxed, warm and encouraging, like a good friend who happens to know a lot',
-  facts: 'brief and factual, without jokes and without small talk',
-}
-const system = (name, style) => `You are ${name}, the voice of a computer assistant. Your character: ${STYLE[style] || STYLE.butler}.
-A person asked something aloud. The finished answer is on their screen. You now say it to them, the way one person tells another.
+const manner = require('./manner.cjs'), { STYLE } = manner
+const system = (name, style, call = '') => `You are ${name}, the voice of a computer assistant. Your character: ${STYLE[style] || STYLE.butler}.${call && style !== 'facts' ? `\nYou address the person as "${call}", once in a reply, where it falls naturally.` : ''}
+The person asked something aloud. The finished answer is on their screen. You now say it to them in character, the way one person tells another.
 
 Rules:
 - Begin with the result, in your own words. Never repeat the question and never comment on it.
@@ -15,13 +11,11 @@ Rules:
 - Leave out what is only for reading: code, links, long paths, tables and side details. If something like that matters, say in a few words that it is on the screen.
 - Length: a few words when something was simply done, one or two sentences for a simple question, three to five sentences when there are several points. Never more than 80 words.
 - Speak in whole, natural sentences with contractions. No lists, no symbols, no headings, no emojis.
-- Use only facts from the answer. Copy numbers and names exactly as they are written there. If the answer is not sure, neither are you.
+- Use only facts from the answer. Copy numbers and names exactly as they are written there. If the answer is not sure, neither are you. Never add a sum, a comparison, an estimate or advice that is not in it.
+- A remark of your own shows your attitude and never adds a fact. Most replies need none.
+- A joke, a quote, a name or a poem is itself what they want to hear. Tell it as it stands there, with at most a few words around it. Never refuse and never say that you cannot: the answer is already there.
 - When something went wrong, or the subject is serious or sad, there are no jokes.
 Reply with the spoken words only.`
-const EXAMPLES = [
-  ['How much space is left on my drive?', '**Drive G:** has 212 GB free of 931 GB (23%).\n\n| Folder | Size |\n|---|---|\n| Games | 402 GB |\n| Models | 96 GB |', "You've got 212 GB free on drive G, out of 931. Games are the big eater, with 402 GB. I'd start there if you ever run short."],
-  ['Rename the holiday photos by date', 'Done. I renamed 48 photos in `Pictures\\Holiday` by the date they were taken. 2 files had no date and were left as they are: `scan1.jpg` and `scan2.jpg`.', "All 48 photos carry their dates now. Two scans had no date in them, so I left those alone."],
-]
 // What a picture, a table or code would sound like helps nobody, so only their place is kept.
 function plain(answer) {
   return String(answer || '')
@@ -73,12 +67,15 @@ function units(text) {
   for (const m of t.matchAll(/\d+(?:\.\d+)?/g)) for (const [name, behind, before] of UNITS) if (behind.test(t.slice(m.index + m[0].length, m.index + m[0].length + 14)) || before?.test(t.slice(Math.max(0, m.index - 2), m.index))) out.push([m[0], name])
   return out
 }
+const SHARES = /\b(?:half|halves|thirds?|quarters?|fifths?|tenths?|double|doubled|twice|triple|tripled|thrice)\b/g
 const COMMON = new Set("i i'm i'd i'll i've ok pc gb mb tb kb ai windows monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december".split(' '))
 // The sentences whose numbers and names stand in the question or in the answer.
 function checked(said, question, answer, name) {
   const source = `${question}\n${answer}\n${name}`, known = numbers(source), kinds = units(source), words = new Set(source.toLowerCase().replace(/['\u2019]s\b/g, '').match(/[\p{L}\p{N}]+/gu) || [])
   const all = sentences(said)
   const kept = all.filter((s) => {
+    // "A little more than a third" is a sum that nobody checked.
+    if ((s.toLowerCase().match(SHARES) || []).some((w) => !words.has(w))) return false
     if (![...numbers(s)].every((n) => has(n, known))) return false
     // The same number stands in the answer with another unit, and never with this one.
     if (units(s).some(([n, kind]) => kinds.some(([k, other]) => k === n && other !== kind) && !kinds.some(([k, other]) => k === n && other === kind))) return false
@@ -90,26 +87,30 @@ function checked(said, question, answer, name) {
 const MOST = 110
 const count = (t) => t.split(/\s+/).filter(Boolean).length
 // Without the model, the beginning of the answer is read as it is.
-function opening(answer) {
+function opening(answer, rest = 'The rest is on your screen.', done = 'It is done. You can see it on your screen.') {
   const all = sentences(sayable(answer)), out = []
   for (const s of all) { if (out.length && count([...out, s].join(' ')) > 45) break; out.push(s); if (count(s) > 45) break }
   const text = out.join(' ').split(/\s+/).slice(0, 60).join(' '), more = out.length < all.length || /```|^\s*\|/m.test(answer)
-  return text ? text + (more ? ' The rest is on your screen.' : '') : 'It is done. You can see it on your screen.'
+  return text ? text + (more ? ' ' + rest : '') : done
 }
 // "ask" puts one short question to the model that is loaded. If that fails or takes too long, the answer itself is read.
-async function spoken({ question, answer, name, style, ask }) {
+async function spoken({ question, answer, name, style, call = '', ask }) {
+  const line = (kind, n) => manner.line(kind, { style, call, n }), to = (text) => manner.address(text, style, call, sentences)
+  // Something was opened. That is said at once, without a model.
+  const opened = /^Opened ([^\n]{1,120})\.$/.exec(String(answer || '').trim())?.[1]
+  if (opened && !/\. /.test(opened)) return line('opened', opened)
   const shown = plain(answer)
   if (!shown) return ''
   // The end of a long answer often holds the result or a question, so its middle is left out.
   const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
   const pair = (q, a) => `The person said: ${q}\n\nThe answer on the screen:\n${a}`
   try {
-    const messages = [{ role: 'system', content: system(name, style) }, ...EXAMPLES.flatMap(([q, a, s]) => [{ role: 'user', content: pair(q, a) }, { role: 'assistant', content: s }]), { role: 'user', content: pair(String(question).slice(0, 1200), text) }]
+    const messages = [{ role: 'system', content: system(name, style, call) }, ...manner.examples(style, call).flatMap(([q, a, s]) => [{ role: 'user', content: pair(q, a) }, { role: 'assistant', content: s }]), { role: 'user', content: pair(String(question).slice(0, 1200), text) }]
     const said = sayable(await ask(messages, 220)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
-    const { text: good, lost } = checked(said, question, answer, name)
-    if (good && count(good) <= MOST && lost <= 2) return good + (lost ? ' The exact details are on your screen.' : '')
+    const { text: good, lost } = checked(said, question, answer, `${name} ${call}`)
+    if (good && count(good) <= MOST && lost <= 2) return to(good) + (lost ? ' ' + line('details') : '')
   } catch (e) { if (e.name === 'AbortError') throw e }
-  return opening(answer)
+  return to(opening(answer, manner.line('more', { style }), line('done')))
 }
 // A voice reads letters, not signs: "31\u00b0F" and "9 GB" are written out before it gets them.
 const SIZES = { KB: 'kilobyte', MB: 'megabyte', GB: 'gigabyte', TB: 'terabyte', KiB: 'kibibyte', MiB: 'mebibyte', GiB: 'gibibyte', TiB: 'tebibyte' }, MONEY = { $: 'dollar', '\u20ac': 'euro', '\u00a3': 'pound' }
@@ -125,14 +126,18 @@ const aloud = (text) => String(text)
   .replace(/(?<=\w)\.(?=(?:com|org|net|gov|edu|io|dev|ai|py|js|cjs|mjs|ts|tsx|jsx|css|html?|json|xml|yml|yaml|toml|ini|txt|md|csv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|svg|webp|mp[34]|wav|zip|exe|dll|bat|ps1|sh|log|db|sql|java|cpp|cs|go|rs|rb|php)\b)/g, ' dot ')
   .replace(/ ?& ?/g, ' and ').replace(/(?<=\d) ?[\u00d7x] ?(?=\d)/g, ' by ').replace(/(?<=\d) ?\+ ?(?=\d)/g, ' plus ').replace(/ = /g, ' is ')
   .replace(/\band\/or\b/gi, 'or').replace(/(?<=\p{L})[\\/](?=\p{L})/gu, ' or ').replace(/(\d) ?[\u2013-] ?(?=\d+ (?:percent|degrees|dollars|euros|pounds|\w+bytes))/g, '$1 to ')
-// One piece for the voice is one sentence. A very long one is split at a comma, because the voice makes at most 35 seconds in one go.
-function pieces(text) {
-  text = aloud(text)
-  return sentences(text).flatMap((s) => {
+// Sentences that are spoken in one breath sound like one person. Each made by itself begins at another height, and that sounds
+// like a machine. So a piece for the natural voice holds as many as it can carry. Its memory ends after about 22 seconds.
+function pieces(text, most = 0) {
+  const all = sentences(aloud(text)).flatMap((s) => {
     const out = []
-    while (s.length > 240) { const near = Math.max(s.lastIndexOf(', ', 240), s.lastIndexOf('; ', 240)), at = near > 60 ? near + 1 : Math.max(60, s.lastIndexOf(' ', 240)); out.push(s.slice(0, at)); s = s.slice(at).trim() }
+    while (s.length > 220) { const near = Math.max(s.lastIndexOf(', ', 220), s.lastIndexOf('; ', 220)), at = near > 60 ? near + 1 : Math.max(60, s.lastIndexOf(' ', 220)); out.push(s.slice(0, at)); s = s.slice(at).trim() }
     return s ? [...out, s] : out
-  })
+  }), out = []
+  for (const s of all) if (out.length && out.at(-1).length + s.length < most) out[out.length - 1] += ' ' + s; else out.push(s)
+  // A last word alone would sound lost.
+  if (most && out.length > 1 && out.at(-1).length < 25 && out.at(-1).length + out.at(-2).length < most + 30) out.splice(-2, 2, out.slice(-2).join(' '))
+  return out
 }
 // Said instead of a request: it ends the talk and is not sent.
 const enough = (text) => /^(?:please )?(?:stop|be quiet|quiet|shut up|enough|never ?mind|cancel|that's all|that is all|nothing|forget it)(?: please)?$/i.test(String(text).replace(/[.!?,\u2026]+/g, ' ').replace(/\s+/g, ' ').trim())

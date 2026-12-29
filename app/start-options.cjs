@@ -45,4 +45,5 @@ module.exports = () => ({
   voiceWake: true,
   voiceKey: 'Alt+Shift+V',
   voiceStyle: 'butler',
+  voiceCall: 'sir',
 })
