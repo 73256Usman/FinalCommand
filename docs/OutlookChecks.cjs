@@ -245,6 +245,18 @@ async function main() {
   assert.equal(again('sent.msg')?.input.url, at('sent.msg')); assert.equal(again('carrier.eml')?.input.url, at('carrier.eml'))
   for (const s of ['open sent.msg so that I can see it', 'please open sent.msg', 'show me the mail sent.msg', 'open "sent.msg" for me']) assert.equal(require('../app/open-again.cjs').start(s, [], work, new Set(['web_browser']))?.input.url, at('sent.msg'), s)
   for (const s of ['open sent.msg in outlook', 'open sent.msg and tell me who wrote it', 'open robot.msg', 'read sent.msg']) assert.equal(require('../app/open-again.cjs').start(s, [], work, new Set(['web_browser'])), null, s)
+  // The whole way of a request, as the provider goes it: which tools are offered, and which step the app takes first.
+  const first = async (ask, folder = work) => {
+    const body = { messages: [{ role: 'system', content: 's' }, { role: 'user', content: ask }], tools: ['read', 'glob', 'grep', 'run_python', 'doc_analytics', 'web_browser', 'run_app'].map((name) => ({ function: { name } })) }, turn = { ids: new Set(), at: Date.now() - 5000, fileAccess: 'full', canBrowse: true }
+    require('../app/work-connectors.cjs').route(body, turn, ask, [])
+    await require('../app/truth.cjs').prepare({ engine: { json: async () => ({}), state: { cacheRam: 4096 } }, body, turn, ask, folder, mode: 'work', used: 0 })
+    return { tool: turn.truth?.page?.tool, url: turn.truth?.page?.input.url, offered: body.tools.some((t) => t.function.name === 'web_browser') }
+  }
+  for (const s of ['open sent.msg so that I can see it', 'show sent.msg in the browser', 'please open sent.msg']) assert.deepEqual(await first(s), { tool: 'web_browser', url: at('sent.msg'), offered: true }, s)
+  for (const s of ['who wrote sent.msg?', 'open sent.msg and tell me who wrote it', 'compare sent.msg and phish.msg', 'open robot.msg']) assert.equal((await first(s)).tool, undefined, s)
+  // A small context hides the browser until a request needs it.
+  const small = (ask) => { const body = { messages: [{ role: 'user', content: ask }], tools: ['read', 'web_browser', 'more_tools'].map((name) => ({ function: { name } })) }; require('../app/tool-groups.cjs').select(body, 16384, true); return body.tools.some((t) => t.function.name === 'web_browser') }
+  assert.equal(small('open sent.msg so that I can see it'), true); assert.equal(small('who wrote sent.msg?'), false)
   // A click on the name in an answer.
   const { Side } = require('../app/side-panel.cjs'), did = []
   const click = (f, url = '') => Side.prototype.mail.call({ browser: { current: { url }, open: () => did.push('tab'), serve: async (x) => { await page.html(x); return 'page:' + path.basename(x) } }, do: async (op, v) => { did.push(op + ' ' + v); return true } }, f)

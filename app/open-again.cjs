@@ -78,4 +78,6 @@ function start(ask, before, folder, tools) {
 // "Open it in the browser and add a total": opening it is only the first half.
 const MORE = /^\W*(?:and|then|also)\s+(?:(?:then|also|please|pls)\s+)*(?:tell|say|find|list|sum\w*|calculate|check (?:if|whether|that|the|for)|compare|give|make|change|fix|add|write|count|explain|save|create|remove|delete|sort|update|edit|replace|rename)\b/i
 const NOTE = 'The person means what this chat showed last. No file of it exists yet, so there is nothing to open. Save it now as one complete page with write (an .html file with a short clear name, with the look that was asked for), then open that file with web_browser. Open nothing else: no address, no other file and nothing from a memory.'
-module.exports = { start, asked, files }
+// One mail is named. Such a request says itself which file it means, also without the word browser.
+const mail = (ask) => (String(ask || '').match(new RegExp(MAIL.source, 'gi')) || []).length === 1
+module.exports = { start, asked, files, mail }
