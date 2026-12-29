@@ -42,16 +42,34 @@ const PERSONAL = /\b(?:my|mine|our|ours|us|we|colleagues?|clients?|customers?|in
 const PREFACE = /^\W*(?:i['’]?m|i am|we['’]?re|we are) (?:putting together|writing|preparing|working on|compiling|making|doing|researching)\b[^.?!:]*[.:]\s+/i
 const HIDDEN = new RegExp(`\\bname (?:of )?(?:the|an?) (?:[\\p{L}'’-]+ ){0,3}?(?:${THING})\\b|\\ban? (?:[\\p{L}'’-]+ ){0,3}?(?:${THING}),? (?:that|which|who|whose|where|published|released|unveiled|built|founded|incorporated|based on the following)\\b`, 'iu')
 // What stands in a picture or in the message itself is not looked for on the web.
-const HERE = /\b(?:pictures?|photos?|images?|screenshots?|attached|sign say|bug|class|variable|field|guess what|a second|the (?:first|second|other) one|is older|was longer)\b/i
+const HERE = /\b(?:pictures?|photos?|images?|screenshots?|attached|sign say|bug|class|variable|field|guess what|a second|the (?:first|second|other) one)\b/i
 const MAKER = /\b(?:creator|inventor|author|founder|developer|composer|director|designer|architect)s? of (?:the )?\p{Lu}/u
 // "It sold 300 tickets a day at 5 euros each. How much more ..." is a sum with its own numbers, and "Write a story about a novel that ..." is no question.
 const COUNTS = /\b(?:each|per (?:day|week|month|year|hour|person|piece)|an? (?:day|week|month|hour)|how much|in (?:this|the) (?:sentence|text)|above)\b/i, MAKES = /^\W*(?:please\s+)?(?:write|draft|create|make|build|compose|translate|summari[sz]e|rewrite|proofread|invent)\b/i
 const SOUGHT = /^\W*(?:(?:can|could) you\s+|please\s+)*(?:name|identify|find|guess)\b|\b(?:search|look)ing for (?:the )?(?:name|title|identity)\b/i
 const WHICH = /^\W*(?:(?:and|so|then|now|please)\s+)*(?:who|whom|whose|which|what|when|where|how|in|on|at|by|from|to|name|identify|tell|can|could|do you know)\b/i
+// "Who is older, Jack or Jill?" is worked out from the message. "Which film was longer - The Godfather or his film" is about works with a title.
+const AGAINST = /\b(?:is older|was longer)\b/i
+const TITLED = (last) => /\b(?:films?|movies?|novels?|books?|songs?|albums?|operas?|symphon(?:y|ies)|series)\b/i.test(last) && /\bThe \p{Lu}|\p{Lu}[\p{L}'’-]+ \p{Lu}|["“]\p{Lu}/u.test(last.replace(/^\W*\w+\s/, ''))
+// "This individual won a Best Director Award at the 33rd Japan Academy Prize ceremony": a person who is not named, known for something public.
+const WHO = '(?:individual|person|man|woman|figure)'
+const SOMEONE = new RegExp(`\\bthis (?:[\\p{L}'’-]+ ){0,3}?${WHO},? (?:(?:who|that|has|had|was|is|also|once|both) )*(?:won|directed|composed|invented|discovered|founded|published|released|recorded|awarded|nominated|(?:best |well |widely )?known (?:for|as)|famous for)\\b`, 'iu')
+const FAME = /\b(?:awards?|prizes?|medals?|championships?|olympics?|world cup|films?|movies?|novels?|albums?|operas?|symphon(?:y|ies))\b/i
+const TITLES = /\p{Lu}[\p{L}'’-]+ \p{Lu}[\p{L}'’-]+/u
+// "As of December 31, 2013, the following information is true about an individual: - ...": a list of clues, as a quiz gives it.
+const LISTED = new RegExp(`\\bfollowing (?:\\p{L}+ ){0,2}?(?:is|are|was|were|holds?) (?:all )?true (?:about|of|for) an? (?:[\\p{L}'’-]+ ){0,3}?${WHO}\\b`, 'iu')
+// Money, health and work of somebody without a name are a private matter all the same, and so is advice about them.
+const PRIVATE = /\b(?:salar\w+|incomes?|wages?|tax\w*|insur\w*|pensions?|benefits?|eligib\w*|diagnos\w*|symptoms?|medicat\w*|treatments?|prescri\w*|employees?|applicants?|candidates?|suspects?|should)\b/i
+function person(s, last) {
+  if (PRIVATE.test(s) || AFFAIRS.test(last)) return false
+  if (LISTED.test(s)) return (s.match(ERA) || []).length > 0
+  return SOMEONE.test(s) && FAME.test(s) && TITLES.test(s)
+}
 function clued(ask) {
   const s = String(ask).replace(PREFACE, ' ').trim(), last = parts(s).findLast(asks) || ''
-  if (s.length < 120 || PERSONAL.test(s) || COUNTS.test(s) || MAKES.test(s) || HERE.test(s) || !(WHICH.test(last) || SOUGHT.test(s))) return false
+  if (s.length < 120 || PERSONAL.test(s) || COUNTS.test(s) || MAKES.test(s) || HERE.test(s) || (AGAINST.test(s) && !TITLED(last)) || !(WHICH.test(last) || SOUGHT.test(s))) return false
   if (HIDDEN.test(s) && (s.match(EVENT) || []).length > 0 && (s.match(EVENT) || []).length + (s.match(ERA) || []).length > 1) return true
+  if (person(s, last)) return true
   // "Consider the creator of SQLite, who ... In what year was it released, and where did its creator study?"
   return MAKER.test(s) && names(last).length > 0 && last.search(EVENT) >= 0
 }
