@@ -23,8 +23,9 @@ class Screen {
     s.wc.setWindowOpenHandler(({ url }) => { s.went.push(url); return { action: 'deny' } })
     s.wc.on('console-message', (e) => { if (['error', 'warning'].includes(e.level)) s.errors.push(e.message) })
     s.wc.on('will-navigate', (e) => s.went.push(e.url))
-    // There is something to talk to only after a first page.
-    await s.wc.loadURL('about:blank')
+    // There is something to talk to only after a first page. It allows as little as the page of the phone, because the window
+    // program warns of every page without such rules, and no warning is let through.
+    await s.wc.loadURL(`data:text/html,<meta http-equiv="Content-Security-Policy" content="default-src 'none'">`)
     s.wc.debugger.attach('1.3')
     const cdp = (s.cdp = (name, more) => s.wc.debugger.sendCommand(name, more))
     await cdp('Page.enable')

@@ -43,7 +43,8 @@ const temp = path.join(copy, 'temp')
 fs.mkdirSync(temp)
 const run = (part, port) => new Promise((done) => {
   let out = ''
-  const env = { ...process.env, FC_APP: path.join(root, 'app'), FC_PART: part + '/' + PARTS, FC_PORT: port, TEMP: temp, TMP: temp, TMPDIR: temp, FINALCOMMAND_LOGS: path.join(temp, 'logs' + part) }
+  // Windows shows the warnings of the window program by itself, and other systems only when they are asked for.
+  const env = { ...process.env, ELECTRON_ENABLE_SECURITY_WARNINGS: '1', FC_APP: path.join(root, 'app'), FC_PART: part + '/' + PARTS, FC_PORT: port, TEMP: temp, TMP: temp, TMPDIR: temp, FINALCOMMAND_LOGS: path.join(temp, 'logs' + part) }
   const p = spawn(program, [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), path.join(__dirname, 'PhonePageWindowChecks.cjs')], { env, windowsHide: true })
   p.stdout.on('data', (d) => (out += d))
   p.stderr.on('data', (d) => (out += d))
