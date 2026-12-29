@@ -29,7 +29,33 @@ Some names cannot be guessed from their letters: "Joaquin" is written as "Wakeen
 
 Every pause of 0.2 seconds is judged by two parts at the same time: the words (`unfinished` in `app/voice/spoken.cjs`) and the tone (Smart Turn, `app/voice/turn.py`, in the Python of the app). `patience` turns both answers into the silence that has to follow. Smart Turn is an extra part: without it the words decide alone.
 
+| What was said last | Silence that ends it |
+|---|---|
+| "um", "like", "let me think" | 4.5 to 6 seconds |
+| A sentence that misses its thing, "Can you remind me to" | up to 4 seconds |
+| A whole sentence, and the voice went down | 0.7 seconds |
+| A whole sentence, and the voice stayed up | up to 2.6 seconds |
+| Words without a dot, so the writing itself is not sure | 0.9 to 4 seconds, by the tone |
+
+A guess can still be wrong, so it can be taken back: when the person goes on within four seconds of the first sound of the answer, the answer stops and the new words are joined to the request (`EARLY` in `app/voice/index.cjs`). That is not done once a tool that changes something has begun.
+
 While somebody talks, the words so far are written every 0.4 seconds by the same Parakeet model, never two at once. After a sentence end behind ten seconds, the words before it are fixed and that sound is not written again.
+
+## How it answers
+
+`app/voice/flow.cjs` takes the answer apart while the model writes it, and the voice begins with the first sentence. The model gets `aloud` from `app/voice/manner.cjs` for that: the first sentence is one that can be spoken. It thinks less for a spoken request (`level`), because silent thinking is silence for the person.
+
+After an answer the app listens for eight seconds without the name. Talking over the voice stops it, and what was said is the next request. What the voice itself says comes back through the microphone when there are no headphones, so words that are the voice's own are dropped (`echo` in `app/voice/spoken.cjs`). The option "Keep the talk going" in the settings turns both off.
+
+## When it seems slow or deaf
+
+`app/voice/diary.cjs` writes one line for every talk into `logs/voice.jsonl`: how loud the microphone was, how much sound was lost, every pause with what the words and the tone said, and when the request was sent, when the model wrote its first word and when the first sound came. Sound is never kept. The words of the request are in the line, and the file stays on the PC.
+
+```
+node docs/voice/Report.cjs 20
+```
+
+prints the last 20 talks in plain words and names the slowest part of each. On a PC without Node, `runtime\harness\node.exe` of the app does it.
 
 ## How it speaks
 

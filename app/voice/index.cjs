@@ -9,6 +9,8 @@ const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 const SILENT = 3500, SOON = 1200, EARLY = 4000
 // Steps that only look at something. They can be stopped and done again. After any other step something may have changed already.
 const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
+// How near two voices are, from -1 to 1. The same person comes to 0.22 in 98 of 100 short sentences, somebody else in 9 of 100 (docs/voice/README.md).
+const alike = (a, b) => { let d = 0, p = 0, q = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; p += a[i] * a[i]; q += b[i] * b[i] } return d / Math.sqrt(p * q || 1) }
 const flat = (t) => String(t || '').replace(/\s+/g, ' ').trim()
 // The part that writes words down and the light voice leave the memory after ten minutes without a word.
 // The light voices speak at another rate than the part that writes.
@@ -164,9 +166,26 @@ class Voice {
   }
   // Hearing the name with it takes 0.7 GB of memory all the time. A PC with little memory uses the small detector alone.
   sharp() { return os.totalmem() > 11e9 }
-  async write(sound) {
+  async write(sound, who) {
     const pen = await this.writer()
-    return new Promise((ok, no) => { pen.open.set(++pen.n, { ok, no }); pen.child.send({ id: pen.n, sound: sound.toString('base64') }) })
+    return new Promise((ok, no) => { pen.open.set(++pen.n, { ok, no }); pen.child.send({ id: pen.n, sound: sound.toString('base64'), ...(who && { who }) }) })
+  }
+  // ---- whose voice it is
+  // While he listens without the name, a TV or somebody else in the room could be taken for the person. So the voice is compared with the one
+  // that asked before. It is a list of 256 numbers that no sound can be made from, and it is only kept in memory, until the next call by name.
+  async voice(sound) {
+    if (!this.flows || !this.parts.ready?.('who')) return
+    const v = await this.write(sound, path.join(this.parts.at('who'), 'model.onnx')).catch(() => {})
+    return Array.isArray(v) ? v : undefined
+  }
+  // Yes, no, or undefined when there was too little to tell.
+  async his(sound, limit = 0.22) {
+    const v = this.caller && (await this.voice(sound))
+    return v && this.caller ? alike(v, this.caller) >= limit : undefined
+  }
+  async learnVoice(sound, why) {
+    const v = await this.voice(sound), old = this.caller
+    if (v && (!old || why !== 'again' || alike(v, old) > 0.35)) this.caller = old ? old.map((x, i) => x + v[i]) : v
   }
   // One request without the name in front. Sometimes only the name is written although more was said. Then the sound after it is written by itself.
   // "Cuts" is how many parts of a long request are written down for good. They stand in front.
@@ -310,7 +329,7 @@ class Voice {
     this.diary.end('stopped')
     this.quiet()
   }
-  fresh() { this.sure = ['']; this.full = ''; this.breath = 0; this.look = this.grew = undefined }
+  fresh() { this.sure = ['']; this.full = ''; this.breath = 0; this.look = this.grew = this.others = undefined }
   // Ends what is being said at once.
   hush() {
     this.fresh()
@@ -391,6 +410,10 @@ class Voice {
       if (why === 'on') return
       this.fresh()
       if (this.first) this.sure = [this.first]
+      // Who calls by name or presses the button is the person from now on. After an answer it has to be the same voice.
+      if (why === 'name' || why === 'button') this.caller = undefined
+      this.known = why !== 'again' || !!this.checked
+      this.checked = false
       if (why !== 'more') this.diary.begin(why, { fed: this.fed, ...(this.first && { joined: 1 }) })
       this.first = ''
       if (why === 'name' || why === 'button') this.sheet?.send({ do: 'tone' })
@@ -406,6 +429,9 @@ class Voice {
       if (this.options.voiceWake && words.called(text, this.name, this.also) === 2) return this.wake(text, from)
       // Talking over the answer. What the microphone hears of the voice itself, and a "yeah" of somebody who listens, do not count.
       if (!this.flows || !this.now || speech.nod(more) || speech.hesitates(more) || speech.count(more) < (live ? 3 : 2) || speech.echo(more, this.now.told)) return
+      // The microphone hears the voice of the answer with it, so less has to fit.
+      if ((await this.his(sound, 0.15)) === false || turn !== this.turn || this.phase !== 'speaking') return
+      this.checked = true
       // Into the first words of the answer: the person was not done yet, so both parts are one request. When something was already done, they are not.
       const s = this.now
       return this.wake(text, from, 'again', s.heard && Date.now() - s.heard < EARLY && !this.live.get(s.sid)?.tool ? s.question : '')
@@ -419,6 +445,13 @@ class Voice {
       this.breath = 2 * Date.now() - began
       if (turn !== this.turn || this.phase !== 'listening' || this.look?.newer(cuts, length)) return
       const text = tail ? words.joined(had, heard) : heard
+      if (!this.known) {
+        const his = await this.his(sound)
+        if (turn !== this.turn || this.phase !== 'listening') return
+        // Somebody else, or a TV. When it goes on and on, he stops listening. Then the name calls him again.
+        if (his === false) return length - (this.others ??= length) > 3 * 16000 ? this.other() : undefined
+        this.known = his === true
+      }
       if (!text) return this.tellEar({ full: true })
       this.full = text
       // Music and noise sound like somebody who never stops. When no new word comes for a while, the request is over.
@@ -433,7 +466,13 @@ class Voice {
       if (this.look !== mine || this.phase !== 'listening') return
       if (!text && why === 'name' && !cuts) return this.tellEar({ empty: part })
       // The last words of the voice itself can still be in the room.
-      if (why === 'again' && !cuts && speech.count(text) > 2 && speech.echo(text, this.said)) return this.tellEar({ empty: part })
+      if (why === 'again' && !cuts && speech.count(text) > 2 && speech.echo(text, this.said)) return this.tellEar({ empty: part, drop: true })
+      if (!this.known) {
+        const his = await this.his(sound)
+        if (this.look !== mine || this.phase !== 'listening') return
+        if (his === false) { this.full = ''; this.others = undefined; this.go('listening', ''); this.diary.add('others', speech.count(text)); return this.tellEar({ empty: part, drop: true }) }
+        this.known = his === true
+      }
       this.full = text
       this.reveal(text)
       const over = await tone, after = speech.patience(text, over, why === 'again' && !this.sure[0])
@@ -459,8 +498,10 @@ class Voice {
     }
     // The talk is over: nothing of this is a question to the chat.
     if (speech.enough(text) || (speech.hesitates(text) && !speech.nod(text)) || (why === 'again' && (speech.bye(text) || (speech.nod(text) && !asks)))) { this.diary.end('no request'); return this.quiet() }
+    void this.learnVoice(sound, why)
     return this.send(text)
   }
+  other() { this.tellEar({ shut: true }); this.diary.end('somebody else'); return this.quiet() }
   // Into the chat with it. The answer is told from its first sentence on.
   async send(text) {
     const turn = this.turn, over = !!this.over
@@ -508,6 +549,8 @@ class Voice {
       return
     }
     if (speech.enough(text)) return this.stop()
+    if ((await this.his(sound)) === false) { if (what === 'pause') { this.person = false; this.tellEar({ empty: part, drop: true }) } return }
+    if (c !== this.carried || this.phase !== 'thinking') return
     // The chat has only begun to think: it stops, and both parts become one request. When it is at work already, the words are a request of their own.
     const one = !this.live.get(c.sid)?.tool
     if (!one) this.diary.begin('more', { fed: this.fed, voice: Date.now() })
@@ -521,7 +564,7 @@ class Voice {
     if (one && times) { times.joined = (times.joined || 0) + 1; for (const k of ['sent', 'put', 'start', 'word', 'sentence', 'tell', 'lastWord']) delete times[k] }
     this.full = one ? speech.glue(c.text, text) : text
     this.go('listening', this.full)
-    this.talking = true
+    this.talking = this.known = true
     if (what === 'pause') return this.heard({ what, sound, part, why: 'on', cuts })
   }
   // Somebody talks while an answer is on its way. If it is only being written, it makes room for the next request. Real work goes on.

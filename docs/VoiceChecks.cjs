@@ -287,6 +287,18 @@ t.close()`, tarball])
     // Each request left one line of times, and no sound.
     const told = lines.find((x) => x.text === 'What is the capital of Australia?'); assert.equal(told.end, 'told'); for (const k of ['sent', 'put', 'start', 'word', 'sentence', 'sound']) assert.ok(Number.isInteger(told[k]) && told[k] < 5000, k + ' ' + told[k]); assert.equal(told.pauses.length, 1); assert.ok(lines.some((x) => x.joined === 1)); assert.ok(lines.every((x) => JSON.stringify(x).length < 1500)); w.close() }
   pass('a talk flows: the answer begins with its first sentence, more words join the request, and it goes on without the name')
+  // Without the name, only the person who asked before is listened to. The voice is a list of numbers here: [1, 0] is the person, [0, 1] a TV.
+  { const puts = [], w = make(); w.parts.ready = (id) => id === 'who'; w.put = async (x) => (puts.push(x), { sid: 's1' }); let who = [1, 0]; const words = w.write; w.write = async (sound, file) => (file ? who : words()); await w.sync()
+    const say = async (text, why) => { w.text = text; await w.heard({ what: 'pause', sound: Buffer.alloc(32000), part: 1, why }); if (w.phase === 'listening' && !last(w, 'ear')[2].drop) await w.heard({ what: 'said', sound: Buffer.alloc(32000), part: 1, why }) }
+    const answered = async () => { w.event('start', 's1'); const give = w.follow('s1'); give({ text: 'It is Canberra. ' }); give({ end: true }); w.event('complete', 's1'); await until(() => last(w, 'page')[1] === 'last'); w.from('playing', w.turn) }
+    await w.talk(); await w.heard({ what: 'open', why: 'button' }); await say('What is the capital of Australia?', 'button'); await until(() => w.caller); await answered()
+    who = [0, 1]; w.text = 'and now the weather for you'; await w.heard({ what: 'aside', sound: Buffer.alloc(9), from: 3, live: true }); assert.equal(w.phase, 'speaking', 'a TV does not stop the voice')
+    w.from('ended', w.turn); await w.heard({ what: 'open', why: 'again' }); await say('And now the weather for you.', 'again'); assert.equal(puts.length, 1); assert.deepEqual(last(w, 'ear')[2], { empty: 1, drop: true }); assert.equal(w.words, '')
+    who = undefined; assert.equal(await w.his(Buffer.alloc(9)), undefined, 'too short to tell'); who = [0.9, 0.1]; w.log.length = 0; await say('And of Austria?', 'again'); assert.deepEqual(puts, ['What is the capital of Australia?', 'And of Austria?']); await answered()
+    // A TV that never pauses closes the window. Somebody else who says the name is the person from then on.
+    who = [0, 1]; w.from('ended', w.turn); await w.heard({ what: 'open', why: 'again' }); for (const length of [16000, 40000, 70000]) { w.breath = 0; await w.heard({ what: 'sofar', sound: Buffer.alloc(9), why: 'again', length }) } assert.equal(w.phase, 'idle')
+    await w.heard({ what: 'wake' }); await w.heard({ what: 'open', why: 'name' }); assert.equal(w.caller, undefined); await say('Hey Alfred, stop the music in the kitchen.', 'name'); assert.equal(puts.length, 3); await until(() => w.caller); assert.deepEqual(w.caller, [0, 1]); w.close() }
+  pass('somebody else in the room, or a TV, is not taken for the person')
   // With the switch off it is as before: one request, one answer, and the microphone rests.
   { const w = make({ options: { voiceFlow: false } }); await w.sync(); await w.talk(); await w.heard({ what: 'said', sound: Buffer.alloc(9), part: 1, why: 'button' }); assert.ok(!w.log.some((x) => x[0] === 'ear' && x[2].open === 'on')); w.event('complete', 's1'); await until(() => last(w, 'page')?.[1] === 'last'); w.from('playing', w.turn); w.from('ended', w.turn); assert.equal(w.phase, 'idle'); w.close() }
   pass('the talk only goes on where the person wants it')

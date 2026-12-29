@@ -53,7 +53,7 @@ class Listener {
     this.lastVoice = more ? this.voiceAt : late ? this.clock : 0
     this.looked = this.lived = this.nearAsk = 0
     this.limit = LONG
-    this.began = this.cuts = this.overAt = this.power = this.powered = 0
+    this.began = this.cuts = this.drops = this.overAt = this.power = this.powered = 0
     this.wait = WAITS[why] ?? WAIT
     this.begun = more
     this.vad.reset()
@@ -163,8 +163,16 @@ class Listener {
   }
   // How long the silence after this part has to be until the request is over.
   ends(part, after) { if (this.mode === 'open' && this.lastVoice === part) this.limit = after }
-  // It was only the name. The request is still to come.
-  empty(part) { if (this.mode === 'open' && this.lastVoice === part) { this.lastVoice = 0; this.begun = false } }
+  // It was only the name. The request is still to come. "Drop" also forgets the sound, because it was somebody else or the voice itself.
+  empty(part, drop) {
+    if (this.mode !== 'open' || this.lastVoice !== part) return
+    this.lastVoice = 0
+    this.begun = false
+    if (!drop) return
+    while (this.sound.length && this.length - this.sound[0].length > 0.3 * RATE) this.length -= this.sound.shift().length
+    // The person gets four more seconds, a few times.
+    if (++this.drops <= 3) this.openAt = Math.max(this.openAt, this.clock - this.wait + 4)
+  }
   // The words up to this pause are written down for good. A long request is not written again and again from its beginning.
   cut(part) {
     if (this.mode !== 'open' || this.looked !== part) return

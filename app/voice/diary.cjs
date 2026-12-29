@@ -28,7 +28,7 @@ class Diary {
     const x = this.x
     this.x = undefined
     // Opened and closed without a word is worth nothing.
-    if (!x || (!x.sent && !x.pauses && (how === 'dropped' || x.how === 'again'))) return
+    if (!x || (!x.sent && !x.pauses && !x.others && (how === 'dropped' || x.how === 'again'))) return
     const { from, lastWord, ...rest } = x, out = { ts: new Date(from).toISOString(), end: how }
     // All times count from the last word that was said, because that is when the waiting begins.
     for (const [k, v] of Object.entries(rest)) out[k] = typeof v === 'number' && v > 1e12 ? v - (lastWord || from) : v
