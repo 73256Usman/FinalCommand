@@ -157,6 +157,7 @@ function go(to, { way = 'push', still = false } = {}) {
   if (to === null) {
     box.value = drafts.get('') || ''
     list()
+    arrow()
   } else {
     talk = talks.get(to) || empty(to)
     if (to) {
@@ -382,7 +383,7 @@ const cards = {
     }
     const own = () => { a.own = field.value; if (!q.many && a.own.trim()) a.pick = []; show() }
     field.onfocus = own
-    field.oninput = () => { own(); grow(field) }
+    field.oninput = () => { own(); grow(field); follow() }
     show()
     return [
       ...(x.questions.length > 1 ? [make('p', { className: 'count' }, ...(g.i ? [make('button', { type: 'button', className: 'round', ariaLabel: 'Previous question', disabled: off, onclick: () => { g.i--; paint() } }, icon('back'))] : []), g.i + 1 + ' of ' + x.questions.length)] : []),
@@ -450,8 +451,11 @@ function follow() {
   }
   // A long text and the keyboard may leave no room for the greeting.
   hello.classList.toggle('tight', hello.scrollHeight > hello.clientHeight)
-  $('down').hidden = at === null || s.scrollHeight - s.scrollTop - s.clientHeight < 240
+  arrow()
 }
+const under = () => { const s = $('chatScroll'); return s.scrollHeight - s.scrollTop - s.clientHeight }
+/** The way back to the newest line. The list has none, also while the chat below it still moves. */
+const arrow = () => ($('down').hidden = at === null || under() < 240)
 /**
  * A finger is on the chat. As long as it rests, nothing new is drawn, so nothing moves away under a tap. The events of a finger
  * go to what it touched first, even when that is not in the page any more, so they are heard there.
@@ -596,9 +600,10 @@ function sheet(title, ...parts) {
 }
 const shutSheet = () => { soon = false; $('sheet').close() }
 /**
- * On the Home Screen iOS blurs what lies under the clock, and a part of the title row with it. It leaves that where something
- * is fixed to the upper edge, and takes the colour of that for the place under the clock. It would keep this colour when a
- * sheet darkens the page or the phone changes to its dark look, so the strip is taken away for a moment before that.
+ * On the Home Screen iOS blurs the place under the clock, and the upper part of the title row with it. It leaves that where
+ * something is fixed to the upper edge that is as wide as the screen and more than 10 pixels high, and takes the colour of it
+ * for the place under the clock. It would keep this colour when a sheet darkens the page or the phone changes to its dark
+ * look, so the strip is taken away for a moment before that.
  */
 function strip(then) {
   const back = () => ($('strip').hidden = !on || !host.fromHome || up())
@@ -643,23 +648,33 @@ function menu() {
 // lines and the message box share that place. An app on the Home Screen keeps its size below the keyboard. Safari may make the
 // page smaller by itself and push it up as well. So the height without a keyboard is remembered, and what can be seen counts.
 const view = window.visualViewport
-let tall = 0, wide = 0, room = ''
+let tall = 0, wide = 0, room = '', glide
 const writes = () => !!document.activeElement?.matches('textarea, input')
 function fit() {
   const box = $('inside'), root = document.documentElement
   if (!view || view.scale > 1.02) return
-  if (root.clientWidth !== wide) [wide, tall] = [root.clientWidth, 0]
+  // Without a keyboard the height is learnt anew each time. A phone that is turned tells a wrong one for a moment.
+  if (root.clientWidth !== wide || !(writes() || room)) [wide, tall] = [root.clientWidth, 0]
   tall = Math.max(tall, root.clientHeight, view.height)
   const over = writes() && (tall - view.height > 1 || view.pageTop > 1)
   if (!over && view.pageTop > 0) scrollTo(0, 0)
   box.style.top = over ? view.pageTop + 'px' : ''
   const now = over ? view.height + 'px' : ''
   if (now === room) return
-  const from = box.offsetHeight
+  const from = box.offsetHeight, lists = [$('listScroll'), $('chatScroll')], places = lists.map((s) => s.scrollTop)
+  // A keyboard that comes back while the page still moves is measured without that movement.
+  glide?.cancel()
   box.style.height = room = now
+  box.style.setProperty('--room', now)
   box.classList.toggle('keys', over)
+  box.classList.toggle('slim', over && view.height < 240)
+  grow()
+  const to = box.offsetHeight
+  if (!from || from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) return
   // The keyboard takes a moment to come and to go, and the message box goes along with it.
-  if (from && !matchMedia('(prefers-reduced-motion: reduce)').matches) box.animate([{ height: from + 'px' }, { height: box.offsetHeight + 'px' }], { duration: 280, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
+  glide = box.animate([{ height: from + 'px' }, { height: to + 'px' }], { duration: 280, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'backwards' })
+  // To measure the end the lists were as tall as there, and a taller list has less to scroll. They go on where they were.
+  lists.forEach((s, i) => (s.scrollTop = places[i]))
 }
 /** Safari would push the whole page up to show a box that gets the keyboard. The page makes room by itself, so nothing has to move. */
 const type = (box) => box.focus({ preventScroll: true })
@@ -692,21 +707,22 @@ function bind() {
   box.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() } }
   $('box').onsubmit = (e) => { e.preventDefault(); submit() }
   $('inside').addEventListener('mousedown', (e) => { if (e.target.matches('textarea, input') && e.target !== document.activeElement) { e.preventDefault(); type(e.target) } })
-  // A tap on a button of the box does not close the keyboard first, which would move the button away.
-  for (const id of ['box', 'flow']) $(id).addEventListener('pointerdown', (e) => e.target.closest('#box button, .ask button') && e.preventDefault())
+  // A tap on a button down there or on a card does not close the keyboard first, which would move the button away.
+  for (const id of ['below', 'flow']) for (const name of ['pointerdown', 'mousedown']) $(id).addEventListener(name, (e) => e.target.closest('#below button, .ask button') && e.preventDefault())
   const s = $('chatScroll')
   s.addEventListener('scroll', () => {
-    const left = s.scrollHeight - s.scrollTop - s.clientHeight
     // On the way down to the newest line more of the answer comes in. Only who goes up again leaves it.
-    low = left < 60 || (low && s.scrollTop >= was)
+    low = under() < 60 || (low && s.scrollTop >= was)
     was = s.scrollTop
-    $('down').hidden = left < 240
+    arrow()
     if (s.scrollTop < 30 && talk.ready && !low) void older()
   }, { passive: true })
   s.addEventListener('touchstart', touch, { passive: true })
   // The lists end above the message box, however high it is, and the newest line stays above it.
   const sizes = new ResizeObserver(() => { $('inside').style.setProperty('--below', $('below').offsetHeight + 'px'); follow() })
   for (const id of ['below', 'chatScroll']) sizes.observe($(id), { box: 'border-box' })
+  // The person may make all letters larger or smaller while the page is open.
+  new ResizeObserver(() => requestAnimationFrame(() => { for (const b of $('inside').querySelectorAll('textarea')) grow(b); follow() })).observe($('said'))
   for (const name of ['resize', 'scroll']) view?.addEventListener(name, fit)
   for (const name of ['focusin', 'focusout', 'resize', 'scroll']) addEventListener(name, fit)
   // Not every change is told, for example the narrow bar that comes with a keyboard from outside.
@@ -761,6 +777,8 @@ export function sleep() {
   clearTimeout(poll)
   round++
   stop?.()
+  // A keyboard from outside only has a narrow bar. When the page is back, iOS lays it over the message box and says nothing.
+  if (writes() && tall - view.height < 120) document.activeElement.blur()
 }
-/** Whether something would be lost if the page loaded anew right now. */
-export const quiet = () => !on || (!$('words').value.trim() && !drafts.size && !posts.size && !given.size && !talk.asks.length && !up() && document.activeElement !== $('words'))
+/** Whether nothing would be lost if the page loaded anew right now. What waits for the next Face ID would be. */
+export const quiet = () => !drafts.size && !posts.size && !given.size && (!on || (!$('words').value.trim() && !talk.asks.length && !up() && document.activeElement !== $('words')))
