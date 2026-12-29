@@ -967,7 +967,7 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
     calls = reply?.choices?.[0]?.message?.tool_calls
   }
   // Only a correction counts. Another look at the file changes nothing.
-  const makes = calls?.[0]?.function?.name === 'doc_analytics' && /^(?:build_|convert_|change_)/.test(parse(calls[0].function.arguments).action || '')
+  const makes = calls?.[0]?.function?.name === 'doc_analytics' && /^(?:build_|convert_|change_|compare_)/.test(parse(calls[0].function.arguments).action || '')
   if (calls && !makes && !fixes.has(calls[0]?.function?.name) && !(ask.startsWith(SURE + MERGE) && calls[0]?.function?.name === 'git_ops')) return { usage: reply.usage }
   if (calls?.length) {
     ;(turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))

@@ -185,7 +185,7 @@ async function researchWeb(args = {}, cwd, signal, ask, before) {
   return less && !found?.error ? { left_out: 'The name of a private person was left out of this search, because the web knows nothing about them. Answer the question itself from these results, and do not say that nothing was found about the person.', ...found } : found
 }
 
-const KNOWN = new Set(['sql_query', 'extract_doc', 'convert_doc', 'change_pdf', 'build_spreadsheet', 'build_slides', 'plan_tracker'])
+const KNOWN = new Set(['sql_query', 'extract_doc', 'convert_doc', 'change_pdf', 'compare_files', 'build_spreadsheet', 'build_slides', 'plan_tracker'])
 // Several files for one result: a list, a wildcard, or names with a separator between them.
 function several(value, base) {
   const exists = (s) => { try { return fs.statSync(path.resolve(base, s)).isFile() } catch { return false } }
@@ -210,6 +210,7 @@ function several(value, base) {
 const ALSO = {
   sql_query: ['sql', 'query', 'duckdb', 'analyze_csv'], extract_doc: ['extract', 'read', 'read_doc', 'inspect', 'parse', 'pdf', 'docx', 'xlsx'],
   convert_doc: ['convert', 'pandoc', 'export_pdf', 'export_docx', 'merge', 'combine', 'join', 'merge_pdf', 'pdf_merge'],
+  compare_files: ['compare', 'compare_file', 'compare_docs', 'compare_documents', 'compare_versions', 'compare_doc', 'compare_pdf', 'compare_excel', 'compare_sheets', 'compare_spreadsheets', 'compare_tables', 'diff', 'diff_files', 'file_diff', 'differences'],
   build_spreadsheet: ['spreadsheet', 'excel', 'build_xlsx', 'create_spreadsheet'], build_slides: ['slides', 'pptx', 'deck', 'build_pptx', 'create_slides'], plan_tracker: ['plan', 'planner', 'todo', 'tasks', 'checklist'],
 }
 // What can be done to a PDF that is there, see runtime/python/fc_pdf.py, with the other names that models give it.
@@ -227,6 +228,16 @@ function pdfChange(args = {}) {
   if (KNOWN.has(said) && said !== 'change_pdf') return ''
   if (/^(?:change|edit|modify|update)_?pdf$|^pdf_(?:change|edit|tools?)$/.test(said)) return pdfName(args.change) || String(args.change || 'none')
   return ['file', 'file_path', 'path', 'input', 'inputPath', 'source'].some((k) => /\.pdf\s*$/i.test(String(args?.[k] ?? ''))) ? pdfName(args.change) || pdfName(said) : ''
+}
+// The two versions of a comparison, the older one first: file and other, a list, or "old.docx|new.docx".
+function pair(args = {}) {
+  const other = first(args, 'other', 'otherFile', 'other_file', 'file2', 'file_2', 'second', 'newer', 'new', 'newFile', 'new_file', 'after', 'right', 'b', 'with', 'compareTo', 'compare_to', 'compare_with')
+  let file = first(args, 'file', 'file1', 'file_1', 'older', 'old', 'oldFile', 'old_file', 'before', 'left', 'a', 'file_path', 'path'), list = args.files ?? args.paths
+  if (typeof list === 'string' && /^\s*\[/.test(list)) try { list = JSON.parse(list) } catch {}
+  if (typeof list === 'string') list = list.split(/[|;\n]/)
+  if (!Array.isArray(list) && !other) list = Array.isArray(file) ? file : typeof file === 'string' && file.includes('|') ? file.split('|') : list
+  list = Array.isArray(list) ? list.map((x) => String(x).trim()).filter(Boolean) : []
+  return list.length ? (other && list.length === 1 ? [list[0], String(other)] : list) : [file, other].filter((x) => x !== undefined && x !== null).map((x) => String(x).trim())
 }
 const meant = (args) => {
   if (pdfChange(args)) return 'change_pdf'
@@ -262,6 +273,7 @@ function lacks(args = {}) {
 // The questions, the rules of the person and the tool itself all have to mean the same file.
 function output(args = {}) {
   const action = meant(args), to = ['outputPath', 'output', 'output_path', 'outputFile', 'output_file', 'out', 'destination', 'dest', 'destinationPath', 'target', 'targetPath', 'saveAs', 'save_as']
+  if (action === 'compare_files') return String(first(args, ...to) ?? '')
   if (action === 'change_pdf') return String(first(args, ...to) ?? (first(args, 'file', 'file_path', 'inputPath', 'input', 'source') ? args.path : '') ?? '').trim() || beside(args)
   if (action === 'convert_doc') return String(first(args, ...to) ?? (first(args, 'file', 'files', 'file_path', 'inputPath', 'input', 'source', 'sourcePath') ? args.path : '') ?? '')
   return /^build_/.test(action) ? String(first(args, ...to, 'path', 'file', 'file_path') ?? '') : ''
@@ -288,8 +300,8 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   else if (!KNOWN.has(action) && args.file && (require('./document-search.cjs').OPENS.test(String(args.file)) || /\.(?:png|jpe?g|webp|bmp|tiff?|md|txt)$/i.test(String(args.file))) && !args.query && !args.to) action = 'extract_doc'
   else if (!KNOWN.has(action) && args.query && /^\s*(?:select|with|describe|summarize|show)\b/i.test(String(args.query))) action = 'sql_query'
   if (action === 'plan_tracker') return planTracker(args)
-  if (!['sql_query', 'extract_doc', 'convert_doc', 'change_pdf', 'build_spreadsheet', 'build_slides'].includes(action)) {
-    return { error: `Unknown doc_analytics action "${action}". Valid actions: sql_query, extract_doc, convert_doc, change_pdf, build_spreadsheet, build_slides, plan_tracker.` }
+  if (!['sql_query', 'extract_doc', 'convert_doc', 'change_pdf', 'compare_files', 'build_spreadsheet', 'build_slides'].includes(action)) {
+    return { error: `Unknown doc_analytics action "${action}". Valid actions: sql_query, extract_doc, convert_doc, change_pdf, compare_files, build_spreadsheet, build_slides, plan_tracker.` }
   }
   const base = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
   const payload = { ...args, action }, to = output(args)
@@ -308,12 +320,18 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     if (many.error) return many
     if (many.length) (payload.files = many), (payload.file = many[0])
   }
+  if (action === 'compare_files') {
+    const two = pair(args)
+    if (two.length !== 2) return { error: `compare_files needs two files and got ${two.length === 1 ? 'only one' : two.length || 'none'}: file is the older version and other the newer one.${two.length > 2 ? ' Compare more than two one pair after the other.' : ''}` }
+    ;[payload.file, payload.other] = two
+    delete payload.files
+  }
   if (action === 'change_pdf') {
     payload.change = pdfChange(args)
     payload.picture = first(args, 'picture', 'image', 'imagePath', 'signature')
     payload.values = first(args, 'values', 'fields')
   }
-  for (const k of ['file', 'inputPath', 'input', 'outputPath', 'output', 'path', 'picture']) {
+  for (const k of ['file', 'inputPath', 'input', 'outputPath', 'output', 'path', 'picture', 'other']) {
     if (payload[k] && typeof payload[k] === 'string' && !path.isAbsolute(payload[k])) {
       payload[k] = path.resolve(base, payload[k])
     }
@@ -383,14 +401,14 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     const want = require('./deck-wish.cjs'), ask = `${wish.ask || ''}\n${wish.end || ''}`, two = require('./deck-tints.cjs').tints(ask)
     Object.assign(payload, { look: two?.look || want.look(ask), second: two?.second || '', count: want.count(wish.ask), over: want.over(wish.ask), since: (wish.since || 0) / 1000 })
   }
-  // A long PDF with many pictures takes its time.
+  // A long PDF with many pictures takes its time, and so do two long files.
   // Said by the app alone: the files that a query without a question may read.
   delete payload.only
   if (action === 'sql_query' && wish.only) payload.only = wish.only
-  const done = await runProPython(payload, base, signal, args.timeoutMs || (action === 'change_pdf' ? 120000 : 45000))
+  const done = await runProPython(payload, base, signal, args.timeoutMs || (/^(?:change_pdf|compare_files)$/.test(action) ? 120000 : 45000))
   if (!done?.beyond) return done
   require('./harmless.cjs').refuse(String(args.sql || args.query || '').trim(), 'sql')
   return { error: 'Nothing was read or changed. This query does more than read data files of the project, and the user has to allow that. Send exactly the same query once more, then the user is asked.' }
 }
 
-module.exports = { researchWeb, docAnalytics, planTracker, meant, output, pdfChange, lacks }
+module.exports = { researchWeb, docAnalytics, planTracker, meant, output, pdfChange, pair, lacks }

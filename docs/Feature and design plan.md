@@ -90,7 +90,7 @@ Marks: **Now** is the first round. **Next** follows it. **Later** comes after ve
 3. **Now.** Files made in a turn appear as cards under the answer. *Ready made.*
 4. **Now.** Formula results show in every workbook the app makes.
 5. **Next.** Select a cell range, a paragraph or a region and choose Ask, Change or Explain.
-6. **Next.** Compare two versions side by side: text, Word, PDF and Excel by cell.
+6. **Built 2026-12-28, still to be tried in the real app with a local model.** Compare two versions side by side: text, Word and PDF by words, Excel and CSV by cell. Asked for in the chat, the page with both sides is an HTML file. Checked by `docs/CompareChecks.cjs`. **Next.** A button for it in the preview.
 7. **Next.** Search in PDF and spreadsheet previews, page thumbnails, page number box.
 8. **Next.** Charts and pictures in the spreadsheet preview. Today a notice says they are left out.
 9. **Next.** Edit simple files in the preview: text, Markdown, CSV, code.

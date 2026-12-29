@@ -132,6 +132,7 @@ function pictures(slides, folder) {
 }
 function documents(a, folder) {
   const { meant, output, pdfChange } = require('./pro-workbench.cjs'), action = meant(a)
+  if (action === 'compare_files') return calm.compares(a, folder, 'outputPath') && (!a.outputPath || (/\.html?$/i.test(String(a.outputPath).trim()) && written(output(a), folder)))
   if (action === 'change_pdf') return pdf(a, pdfChange(a), output(a), folder)
   if (!/^(?:build_spreadsheet|build_slides|convert_doc)$/.test(action) || !written(output(a), folder)) return false
   if (action === 'build_spreadsheet') return true

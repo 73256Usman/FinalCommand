@@ -53,11 +53,14 @@ function mine(file, folder) {
 // ---- Tools that only read ----
 const READS = new Set('read read_image grep glob present inspect_table read_document project_lookup capture_summary code_symbols compare_sources data_profile dependency_review file_identity inventory_summary log_profile ocr_page repo_map review_skill bandit_review'.split(' '))
 const PLACE = /path|file|folder|dir|root|source|^(?:left|right|before|after|a|b|cwd|name)s?$/i
+const compares = (a, folder, ...more) => [a.file, a.other].every((f) => typeof f === 'string' && f.trim() && !f.includes('|') && mine(f, folder)) && Object.keys(a).every((k) => ['action', 'file', 'other', ...more].includes(k) || a[k] === undefined || a[k] === null || a[k] === '')
 function reads(name, args, folder, known = READS) {
   if (!project(folder)) return false
   if (name === 'doc_analytics' && String(args?.action).trim() === 'extract_doc') return !args.outputPath && !!args.file && String(args.file).split('|').every((f) => mine(f, folder))
   // Which fields a PDF form has. Without a result and without values nothing is written.
   if (name === 'doc_analytics' && String(args?.action).trim() === 'change_pdf') return String(args.change).trim() === 'fill_form' && !!args.file && mine(args.file, folder) && Object.keys(args).every((k) => ['action', 'change', 'file'].includes(k) || args[k] === undefined || args[k] === null || args[k] === '')
+  // What differs between two files of the project. Without a page nothing is written.
+  if (name === 'doc_analytics' && String(args?.action).trim() === 'compare_files') return compares(args, folder)
   if (!known.has(name)) return false
   const fine = (v, key) =>
     Array.isArray(v) ? v.every((x) => fine(x, key))
@@ -215,4 +218,4 @@ const atHome = (args, folder) => !args?.workdir || low(path.resolve(folder, Stri
 const quiet = (name, args, folder) => reads(name, args, folder) || searches(name, args) || looks(name, args, folder) || ((name === 'pwsh' || name === 'bash') && atHome(args, folder) && looksOnly(args?.command, folder))
 // The files that a query in Auto may read, see query() in auto-mode.cjs. Its engine opens no other.
 const only = new WeakMap(), again = (code, args) => refused.has(mark(code, args))
-module.exports = { reads, only, again, shown, show, quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, looksOnly, glances, project, SECRET, GIVEN }
+module.exports = { reads, only, again, shown, show, quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, compares, looksOnly, glances, project, SECRET, GIVEN }
