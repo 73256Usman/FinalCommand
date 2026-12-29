@@ -468,6 +468,8 @@ const holds = (now, old) => { const left = rows(now); return rows(old).every((r)
 const NONE = String.raw`(?:None|0(?:\.0+)?|""|''|\[\s*\]|\(\s*\)|\{\s*\}|(?:dict|list|set|tuple|str)\(\))`, KEY = String.raw`\s*(?:"[\w -]+"|'[\w -]+')\s*:\s*`
 const BLANK = new RegExp(`^(?:${NONE}|\\{${KEY}${NONE}(?:\\s*,${KEY}${NONE})*\\s*,?\\s*\\})?$`)
 const KEEP = /\b(?:stays?|keep|leave|unchanged|untouched|as (?:it|they) (?:is|are)|(?:not|don['’]?t|never|without) (?:chang|touch|alter|edit|modif)\w*)\b/i
+// "return True  # BUG: stub". Only a comment that says nothing else than that the line is a stand-in is left out. Any other one may be a note of the person.
+const STUB = /(?:^|\s)#\s*(?=\w)(?:(?:bug|todo|fixme)\b[\s:,-]*)?(?:(?:(?:this is |just |only )?(?:an? )?(?:stub|placeholder|dummy)(?: (?:value|only|for now))?|not (?:yet )?implemented(?: yet)?|implement(?: (?:this|me|it))?)\b)?[\s.!]*$/i
 // Which lines begin inside of a text that goes over several lines. What looks like a function there is none.
 function inside(all) {
   const out = []
@@ -504,17 +506,23 @@ function opened(text, question) {
     const first = m[4].trim(), body = first && !first.startsWith('#') ? [[i, first]] : []
     if (!body.length) for (let j = i + 1; j < all.length && (within[j] || !all[j].trim() || deep(all[j]) > m[1].length); j++) if (!within[j] && all[j].trim()) body.push([j, all[j].trim()])
     // The description of the function stays, and it has to be in the new code as well.
-    const does = body.filter(([, r], n) => !(n === 0 && /^[rbuf]*["']/i.test(r)) && !FILL.test(r)), value = does.length === 1 && /^return\b(.*)$/.exec(does[0][1]), empty = !!value && BLANK.test(value[1].trim())
-    const guess = !!value && !empty && guessed(value[1].trim(), m[3])
+    const does = body.filter(([, r], n) => !(n === 0 && /^[rbuf]*["']/i.test(r)) && !FILL.test(r)), value = does.length === 1 && /^return\b(.*)$/.exec(does[0][1]), result = value && value[1].replace(STUB, '').trim(), empty = !!value && BLANK.test(result)
+    const guess = !!value && !empty && guessed(result, m[3])
     list.push({ name, own, works: does.length > 0 && !empty, at: empty || guess ? does[0][0] : -1, line: i, guess })
   }
   // "Implement `total(x)` with `tax()`" is about total. The other one is only used, and its value stays.
   const item = '`?[\\w.]+(?:\\([^)]*\\))?`?', count = new Map()
   for (const x of list) count.set(x.name, (count.get(x.name) || 0) + 1)
   const code = (name, order = 'implement|complete|fill in|finish|write') => new RegExp(`\\b(?:${order})\\s+(?:the\\s+)?(?:(?:function|method|class)(?:e?s)?\\s+)?(?:${item}\\s*(?:,\\s*(?:and\\s+)?|and\\s+|&\\s*)){0,8}\`?${name}\\b(?!\\.\\w)`, 'i').test(question)
+  // A class that only sets itself up does nothing yet. "Implement `Bucket(size)` in `b.py` with `allow(n)`" orders allow as well, but a guess in a method
+  // that is not named there may be a setting.
+  const along = (f) => f.guess && code(f.name, 'with|having|including')
+  const bare = (f, order) => f.own && code(f.own.name, order) && !list.some((x) => x.own === f.own && x.works && x.name !== '__init__' && !(f.guess ? x.guess : along(x)))
+  const strict = 'implement|complete|fill in|finish'
   for (const f of list) {
     if (!(f.at >= 0)) continue
-    if (f.guess ? code(f.name, 'implement|complete|fill in|finish') && count.get(f.name) === 1 : (code(f.name) && count.get(f.name) === 1) || (f.own && code(f.own.name) && !list.some((x) => x.own === f.own && x.works))) all[f.at] = f.at === f.line ? all[f.at].replace(/:\s*return\b.*$/, ':') : ''
+    const named = (order) => code(f.name, order) && count.get(f.name) === 1
+    if (f.guess ? named(strict) || (along(f) && bare(f, strict)) : named() || bare(f)) all[f.at] = f.at === f.line ? all[f.at].replace(/:\s*return\b.*$/, ':') : ''
   }
   return all.join('\n')
 }
