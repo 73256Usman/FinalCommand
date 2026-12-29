@@ -120,7 +120,7 @@ int main(int argc, char ** argv) {
     }
     std::vector<int32_t> codes;
     int                  frames = 0;
-    if (spk.empty() || !rvq_read_file(argv[4], qt_num_codebooks(q), 11, codes, &frames)) return fail("voice files");
+    if (spk.empty() || !rvq_read_file(argv[4], qt_num_codebooks(q), 11, codes, &frames) || frames > 200) return fail("voice files");
 
     auto speak = [&](Job & j, bool quiet) {
         qt_tts_params p;
@@ -133,8 +133,9 @@ int main(int argc, char ** argv) {
         p.ref_codes      = codes.data();
         p.ref_T          = frames;
         p.seed           = 5;
-        // 12.5 steps are one second. The voice memory holds 512 steps, and the clip needs 63 of them.
-        p.max_new_tokens = 440;
+        // 12.5 steps are one second. The voice memory holds 512 steps, and the clip needs its own and ten more.
+        // Past the end the engine would stop the whole program.
+        p.max_new_tokens = 496 - frames;
         p.cancel         = on_cancel;
         p.cancel_user_data   = &j;
         p.on_chunk           = quiet ? [](const float *, int, void *) { return true; } : on_sound;
