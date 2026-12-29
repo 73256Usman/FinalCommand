@@ -112,7 +112,7 @@ const PACKED = {
   xlsx: 'To change it, use run_python with openpyxl: print every sheet with its rows first, then set the right cells, totals too, and save. For a chart: from fc_chart import add; add("file.xlsx"). For a better look: from fc_look import tidy; tidy("file.xlsx"). To make a new one, use doc_analytics build_spreadsheet.',
   docx: 'To change it, use run_python with python-docx and keep the rest as it is. To make a new one, write the text to a .md file and turn it into .docx with doc_analytics convert_doc.',
   pptx: 'To change it, use run_python with python-pptx. To make a new one, use doc_analytics build_slides.',
-  pdf: 'Change its source and make the PDF again. To make a new one, write the text to a .md file and turn it into .pdf with doc_analytics convert_doc.',
+  pdf: 'For its pages, a form, a signature, its size or private text use doc_analytics change_pdf. For other words change its source and make the PDF again. To make a new one, write the text to a .md file and turn it into .pdf with doc_analytics convert_doc.',
 }
 // The file that a call makes, and whether one of that name is there already.
 function output(exec) {
@@ -134,6 +134,17 @@ const told = new Map(), failed = new Map()
 function unfit(exec) {
   const a = exec.arguments || {}, session = exec.agent.session, file = output(exec), key = session?.id + '|' + file
   const kind = exec.name === 'doc_analytics' ? require('./pro-workbench.cjs').meant(a) : ''
+  // A changed PDF and the page of a comparison take no place of another file that was there before this chat, unless the request names that.
+  if (kind === 'change_pdf' || kind === 'compare_files') {
+    const lack = require('./pro-workbench.cjs').lacks(a)
+    if (lack) return lack
+    const was = there(file), from = path.resolve(folderOf(exec), String(a.file ?? '')), said = String(require('./wish.cjs').load(session?.id).ask || '').toLowerCase()
+    if (!was || !was.isFile() || file.toLowerCase() === from.toLowerCase() || !(was.birthtimeMs < session?.header?.createdAt) || said.includes(path.basename(file).toLowerCase())) return ''
+    const { dir, name: stem, ext } = path.parse(file)
+    let n = 2
+    while (fs.existsSync(path.join(dir, `${stem}_${n}${ext}`))) n++
+    return `${path.basename(file)} was there before this chat, so it stays. Use the name "${stem}_${n}${ext}" as outputPath.`
+  }
   if (!file || !(/^build_/.test(kind) || (kind === 'convert_doc' && /\.docx$/i.test(file)))) return ''
   const wish = require('./wish.cjs').load(session?.id), ask = wish.ask || '', again = told.get(key) === ask, old = !again && there(file), name = path.basename(file), { ext, name: stem } = path.parse(file), out = []
   // What the call leaves out stays in the file, so its formulas may read there.
@@ -303,10 +314,12 @@ function gate(ctx, exec, base) {
   }
   if (access === 'auto' && exec.host === undefined && !declined(exec.agent.session) && (code ? require('./auto-mode.cjs').scripts.on && code === 'writes' && !calm.stopped.delete(chatOf(exec, ctx)) : require('./auto-mode.cjs').fine(exec.name, a, folder, exec.agent.session?.id))) {
     if (code) calm.writing.add(exec)
+    const only = exec.name === 'doc_analytics' && require('./auto-mode.cjs').query(a, folder)
+    if (only) calm.only.set(exec, only)
     if (commands.has(exec.name)) decisions.set(exec, { full, accepted: false })
     return base
   }
-  const [title, what] = describe(exec, ctx), detail = what + (!office && there(output(exec)) ? '\nThis replaces the file that is there now.' : '')
+  const [title, what] = describe(exec, ctx), detail = what + (!office && there(output(exec))?.isFile?.() ? '\nThis replaces the file that is there now.' : '')
   // A yes counts for the whole command, so only for one that was shown whole.
   if (commands.has(exec.name) && String(a.command ?? '').length <= 4000) decisions.set(exec, { full, accepted: false })
   if (access === 'auto') asking(exec)

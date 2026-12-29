@@ -37,6 +37,61 @@ def _pdf(path):
     return pypdfium2.PdfDocument(open(path, "rb").read() if os.environ.get("FC_QUIET") else path)
 
 
+def forms(doc):
+    """Without this a filled form is drawn as if it were empty. It has to come before the first page is opened."""
+    try:
+        if doc.get_formtype():
+            doc.init_forms()
+    except Exception:
+        pass
+    return getattr(doc, "formenv", None)
+
+
+def filled(path, parts):
+    """What was filled into a form is no part of the text of a page, so it is told behind it."""
+    import ctypes
+
+    import pypdfium2.raw as raw
+
+    doc = _pdf(path)
+    try:
+        env = forms(doc)
+        for i in range(min(len(doc), len(parts), 500)) if env else ():
+            rows, one = [], doc[i]
+            for n in range(min(raw.FPDFPage_GetAnnotCount(one), 1000)):
+                a = raw.FPDFPage_GetAnnot(one, n)
+
+                def said(get):
+                    size = get(env, a, None, 0)
+                    if size <= 2:
+                        return ""
+                    room = ctypes.create_string_buffer(size)
+                    get(env, a, ctypes.cast(room, ctypes.POINTER(raw.FPDF_WCHAR)), size)
+                    return re.sub(r"\s+", " ", room.raw[: size - 2].decode("utf-16-le", "replace")).strip()
+
+                try:
+                    kind = raw.FPDFAnnot_GetFormFieldType(env, a) if raw.FPDFAnnot_GetSubtype(a) == raw.FPDF_ANNOT_WIDGET else -1
+                    if kind in (raw.FPDF_FORMFIELD_CHECKBOX, raw.FPDF_FORMFIELD_RADIOBUTTON):
+                        value = (said(raw.FPDFAnnot_GetFormFieldExportValue) or "yes") if raw.FPDFAnnot_IsChecked(env, a) else ""
+                    else:
+                        value = said(raw.FPDFAnnot_GetFormFieldValue) if kind in (raw.FPDF_FORMFIELD_TEXTFIELD, raw.FPDF_FORMFIELD_COMBOBOX, raw.FPDF_FORMFIELD_LISTBOX) else ""
+                    # A list keeps a short sign and shows a word: "NO" for Norway.
+                    if kind in (raw.FPDF_FORMFIELD_COMBOBOX, raw.FPDF_FORMFIELD_LISTBOX):
+                        value = ", ".join(said(lambda e, x, room, size, k=k: raw.FPDFAnnot_GetOptionLabel(e, x, k, room, size)) for k in range(min(raw.FPDFAnnot_GetOptionCount(env, a), 2000)) if raw.FPDFAnnot_IsOptionSelected(env, a, k)) or value
+                    if value:
+                        rows.append(f"{said(raw.FPDFAnnot_GetFormFieldAlternateName) or said(raw.FPDFAnnot_GetFormFieldName)}: {value}")
+                finally:
+                    raw.FPDFPage_CloseAnnot(a)
+            told = "Filled into the form on this page:\n" + "\n".join(dict.fromkeys(rows))
+            if rows and told not in parts[i][1]:
+                parts[i] = [parts[i][0], parts[i][1].rstrip() + "\n\n" + told]
+    except Exception:
+        # The text of the pages is there all the same.
+        pass
+    finally:
+        doc.close()
+
+
 def pdf(path):
     doc = _pdf(path)
     try:
@@ -222,7 +277,7 @@ def sheets(path):
 
 def text(path, cache, seconds=0):
     info = os.stat(path)
-    key = hashlib.sha256(f"7|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
+    key = hashlib.sha256(f"8|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
     kept = os.path.join(cache, key + ".json")
     ext = os.path.splitext(path)[1].lower()
     if ext in more.FRESH:
@@ -242,6 +297,8 @@ def text(path, cache, seconds=0):
         if left:
             global LEFT
             LEFT = left
+    if ext == ".pdf":
+        filled(path, parts)
     if not cache:
         return parts
     os.makedirs(cache, exist_ok=True)
@@ -368,6 +425,7 @@ def page(path, number, out):
     import pypdfium2
 
     doc = pypdfium2.PdfDocument(path)
+    forms(doc)
     try:
         if not 1 <= number <= len(doc):
             raise ValueError(f"has {len(doc)} page{'s' if len(doc) != 1 else ''}, so there is no page {number}")

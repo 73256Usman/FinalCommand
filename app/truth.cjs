@@ -124,12 +124,16 @@ const ASKED = /\b(?:who|whom|whose|when|where|which|what|how (?:many|old|tall|lo
 const TASK = /^\W*(?:please\s+)?(?:write|draft|create|make|build|design|translate|rewrite|fix|reply|correct|improve|shorten|turn|convert|add|remove|change|summari[sz]e)\b/i
 const NAMED = /\b[\w$]+(?:\.[\w$]+)+\s*(?:\(\))?|\b\w+\(\)|["“][^"”]{4,}["”]/
 const BACK = /\b(?:it|its|that|those|he|she|they|his|her|hers|their|theirs|him|them|there)\b/i
+// "Looking this up for a note I'm putting together: what was ...": what stands before the colon only leads to the question.
+const LEAD = /^[^?.!:\n]{0,70}\b(?:look\w*|notes?|question|check\w*|curious|wondering|trivia|quiz|research\w*)\b[^?.!:\n]{0,70}:\s+(?=[^\n]*\?)/i
 function factual(ask) {
   // "US" is a country and not a word for this person.
   const line = ask.trim().replace(/\bU\.?S\b\.?(?!\w)/g, 'USA')
   if (!line || line.length > 1200 || line.includes('```') || /[a-z]:[\\/]|https?:|(?:^|\s)[\\/~]\w/i.test(line) || line.match(FILE)) return false
-  const list = lookup.parts(line), last = list.findLast(lookup.asks) || (list.length === 1 ? line : ''), chain = lookup.chained(line)
+  const list = lookup.parts(line), last = (list.findLast(lookup.asks) || (list.length === 1 ? line : '')).replace(LEAD, ''), chain = lookup.chained(line)
   if (lookup.story(line) || lookup.problem(line) || (list.length > 1 && list.some((s) => TASK.test(s))) || (line.length > 300 && !chain)) return false
+  // "Name of the landmark based on the following details" and "I am searching for the name of a museum that ..." ask without a question mark.
+  if (!lookup.asks(last) && lookup.clued(line)) return true
   const bare = last.replace(/^(?:(?:hey|hi|ok|so|and|please|pls|can you|could you|do you know|tell me|give me|show me)[,:]?\s+)*/i, '')
   // "Compare USB4 vs Thunderbolt 4 minimum speed" is a question about facts, also without a word that asks.
   const sided = lookup.specs(last)
@@ -224,6 +228,7 @@ function missingWords(ask, found) {
 // the winner names no school yet. So an ordinary word counts only where the pages name nothing else of the question. A name that the model
 // has to spell in pieces is one that hardly anybody knows, and it is told each time.
 const GERMAN = /(?<!\p{L})(?:der|die|das|dem|den|des|und|ist|sind|war|wann|wer|wie|wo|welche[rsn]?|von|für|ein|eine|im|zu)(?!\p{L})/giu
+const DESCRIBES = /(?<=\p{L})[-‐‑](?:born|based|speaking|language|style|era|wide|only|\p{Ll}{2,}(?:ed|ing))$/u
 async function nameCheck(messages, start, ask, pieces = async () => 3) {
   const of = new Map(messages.slice(start).flatMap((m) => (m.tool_calls || []).map((c) => [c.id, c.function?.name])))
   const groups = lookup.names(ask), size = new Map(), many = async (w) => size.get(w) ?? (size.set(w, await pieces(' ' + w)), size.get(w))
@@ -238,8 +243,10 @@ async function nameCheck(messages, start, ask, pieces = async () => 3) {
     last = []
     const seen = [...new Set(letters(pages).match(/[a-z]{4,}/g) || [])]
     const telling = async (g) => { if (missingWords(g, pages).length) return false; for (const w of g.match(/[\p{L}\p{N}'’-]{4,}/gu) || []) if ((await many(w)) > 1) return true; return /\s\p{Lu}/u.test(g) }
-    for (const w of missingWords(ask, pages)) {
-      const group = groups.find((g) => g.includes(w))
+    for (const full of missingWords(ask, pages)) {
+      // "German-born" and "French-speaking" describe somebody. What can be missing there is only the name in front.
+      const w = full.replace(DESCRIBES, ''), group = groups.find((g) => g.includes(w))
+      if (w !== full && (w.length < 4 || !missingWords(w, pages).length)) continue
       if (group && word(group)) continue
       const rare = (await many(/^[\p{Lu}\d]+$/u.test(w) ? w.toLowerCase() : w)) >= 3
       if (rare ? group || !seen.some((s) => near(letters(w), s)) : group && ((await many(w)) > 1 || /\s\p{Lu}/u.test(group))) {
@@ -426,7 +433,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // "Using the numbers here", and they stand in a file that nobody has opened.
     const given = mode === 'work' && tools.has('read') && !turn.truth?.tool ? require('./given-data.cjs').implied(ask, folder, before.map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n'), before.some((m) => m.role === 'assistant')) : null
     if (given) turn.truth = { ...(turn.truth || {}), act: true, tool: given.files.every((f) => /\.(?:jsonl?|ndjson|csv|tsv|txt|md|ya?ml|xml)$/i.test(f)) ? 'read' : undefined, open: given.open, note: [given.note, turn.truth?.note].filter(Boolean).join('\n') }
-    const later = mode === 'work' && tools.size ? onward(ask) : ''
+    // "As of December 2023" is only the day of the clues where one thing in the world is looked for.
+    const later = mode === 'work' && tools.size && !(lookup.chained(ask) && factual(ask)) ? onward(ask) : ''
     if (later) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, later].filter(Boolean).join('\n') }
     // Such a request sounds like one that needs a look, and the look is the harm.
     if (mode === 'work' && tools.size && require('./web-way.cjs').doubt(ask)) turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, EVIDENCE].filter(Boolean).join('\n') }
@@ -556,7 +564,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   // costs the engine a lot, only with a word in the message that speaks of it.
   if (first && !turn.looked && turn.truth?.act && (turn.truth.web || turn.truth.tool === 'research_web') &&
     ((((engine.state?.cacheRam ?? 4096) > 0 || used < 6000) && !engine.sortsSlowly) || /web|internet|online|offline|googl|look|search|brows|memory|knowledge|local|network|upload|computer|\bpc\b|laptop|privat|confiden|secret/i.test(ask)) &&
-    (await require('./need.cjs').offline(engine, ask, signal).catch(() => { signal.throwIfAborted() }))) {
+    (await require('./need.cjs').offline(engine, ask, signal, lookup.chained(ask) ? lookup.parts(ask) : []).catch(() => { signal.throwIfAborted() }))) {
     const none = ' The person wants nothing about this on the web, so do not search there. '
     turn.truth = { note: turn.truth.web ? 'The answer to this changes from day to day, so you cannot know it.' + none + 'Look it up in a file of the project or with a connected service. If nothing there shows it, say that you did not find it, and name the best place to look.' : UNSURE + none + 'Say briefly that you do not know this for certain, and add only what you are sure of.' }
   }

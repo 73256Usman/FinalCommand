@@ -582,14 +582,23 @@ function register(ctx, defineTool) {
     defineTool({
       name: 'doc_analytics',
       description:
-        'Cross-domain analytics, writing & planning workbench: sql_query (DuckDB SQL over CSV/Parquet/JSON/Excel), extract_doc (all text of a PDF/DOCX/PPTX/XLSX, scans too; for long ones use find or pages), convert_doc (pandoc MD/DOCX/HTML/LaTeX/EPUB & PDF, also several files into one), build_spreadsheet (styled .xlsx with formulas), build_slides (.pptx deck), plan_tracker (persistent SQLite multi-step plans in data/plans.db).',
+        'Cross-domain analytics, writing & planning workbench: sql_query (DuckDB SQL over CSV/Parquet/JSON/Excel), extract_doc (all text of a PDF/DOCX/PPTX/XLSX, scans too; for long ones use find or pages), convert_doc (pandoc MD/DOCX/HTML/LaTeX/EPUB & PDF, also several files into one), change_pdf (pages, forms, signature, size or private text of a PDF that is there), compare_files (what differs between two versions of a file: text, Word and PDF by words, Excel and CSV by cell), build_spreadsheet (styled .xlsx with formulas), build_slides (.pptx deck), plan_tracker (persistent SQLite multi-step plans in data/plans.db).',
       parameters: {
-        action: string('One of: sql_query, extract_doc, convert_doc, build_spreadsheet, build_slides, plan_tracker.'),
+        action: string('One of: sql_query, extract_doc, convert_doc, change_pdf, compare_files, build_spreadsheet, build_slides, plan_tracker.'),
         sql: string('DuckDB SQL query for sql_query.', false),
-        file: string('Input file path for extract_doc or convert_doc. For convert_doc also several, such as letters/*.docx or a.md|b.md, to make one file.', false),
+        file: string('Input file path for extract_doc, convert_doc, change_pdf or compare_files (the older version). For convert_doc also several, such as letters/*.docx or a.md|b.md, to make one file.', false),
+        other: string('For compare_files: path of the newer version.', false),
         find: string('For extract_doc: words or phrases separated by commas. Gives every place with its page and sentence.', false),
-        pages: string('For extract_doc: pages, slides or sheets to read in full, for example "3" or "10-20".', false),
-        outputPath: string('Output file path for convert_doc, build_spreadsheet, or build_slides.', false),
+        pages: string('For extract_doc: pages, slides or sheets to read in full, for example "3" or "10-20". For change_pdf: the pages that are meant, in the order that is wanted, or "every 5" for split.', false),
+        change: string('For change_pdf: keep_pages, remove_pages, split (outputPath is a folder), rotate, fill_form (without values it lists the fields), add_picture (a signature), shrink, or black_out (takes the texts out for good).', false),
+        values: { type: 'object', additionalProperties: true, description: 'For fill_form: field and value, such as {"Name": "Anna Berg", "Agreed": "yes"}. Only what the request or a file says.' },
+        texts: { type: 'array', items: { type: 'string' }, description: 'For black_out: every name, number or phrase that has to go, spelled as in the PDF.' },
+        picture: string('For add_picture: path of the PNG or JPG.', false),
+        near: string('For add_picture: words on the page that it goes next to, such as "Signature".', false),
+        widthCm: { type: 'number', description: 'For add_picture: width, 5 when left out.' },
+        degrees: { type: 'number', description: 'For rotate: 90 to the right, -90 to the left, or 180.' },
+        maxMB: { type: 'number', description: 'For shrink: the size that must not be passed.' },
+        outputPath: string('Output file path for convert_doc, change_pdf, build_spreadsheet, or build_slides. For compare_files only when a page is wanted that shows both side by side, ending in .html.', false),
         newPageAt: { type: 'number', description: 'For convert_doc to PDF or Word: start a new page at every heading of this level, for example 1 when each "# Name" gets its own page.' },
         sheets: { type: 'array', description: 'Array of {name, headers, rows} objects for build_spreadsheet, with chart: "bar", "line" or "pie" on a sheet to draw one. A cell may hold a formula. For totals never count cells yourself: write "=SUM(ABOVE)" in a Total row and "=SUM(LEFT)" in a Total column, and the right cells are put in.' },
         slides: { type: 'array', description: 'Array of {title, subtitle, bullets, image, table, notes} objects for build_slides. image is the path of a picture, table is a list of rows. To change a deck that build_slides made, also its colors, build it again with all its slides and pictures: the colors come from the request.' },
@@ -609,7 +618,7 @@ function register(ctx, defineTool) {
       async execute(args, exec) {
         const wd = exec.agent?.session?.header?.cwd || process.cwd()
         const wish = require('./wish.cjs'), id = exec.agent?.session?.id
-        return proWorkbench.docAnalytics(args || {}, wd, exec.signal, { ...wish.load(id), since: wish.since(id) })
+        return proWorkbench.docAnalytics(args || {}, wd, exec.signal, { ...wish.load(id), since: wish.since(id), only: require('./harmless.cjs').only.get(exec) })
       },
     }),
   )
@@ -747,6 +756,11 @@ function onDemand(i) {
   return i.browser ? 'open_browser' : ''
 }
 const SOUND = /\.(?:wav|m4a|mp3|flac|ogg|webm|mp4)\b/
+// "Extract pages 2-4 of contract.pdf" makes a new PDF, "extract the text of page 2" reads one. The first is no job for a reader.
+const reshapes = (s) =>
+  /\.pdf\b/.test(s) &&
+  (/\b(?:split|rotate|compress|shrink|redact|censor|black ?out|reorder|smaller|fill (?:in|out)|fill (?:the|this|my) form)\b|^(?:please |can (?:yo)?u |could you )*sign\b/.test(s) ||
+    /\b(?:remove|delete|drop|take out|cut out|pull out|extract|keep|turn)\b(?! (?:the |all |any )?(?:text|words?|tables?|numbers?|data|figures?|names?|dates?|amounts?|totals?|content)\b)[^.!?\n]{0,30}\bpages?\b/.test(s))
 const intent = (text, attached = []) => {
   const s = require('./request.cjs').normalize(text)
   const github = /\b(?:github|git hub|github_account)\b/.test(s)
@@ -832,6 +846,7 @@ const intent = (text, attached = []) => {
   const fileTool =
     require('./file-access.cjs').literal(text) ||
     crossFiles ||
+    reshapes(s) ||
     /\b(?:never|do not|don't|dont|without) (?:read|inspect|check|open|scan|search|transcribe|use|review)\b|\b(?:create|generate|write|save|make|convert)\b|https?:\/\//.test(
       s,
     )
@@ -871,7 +886,7 @@ const intent = (text, attached = []) => {
   // Louder, shorter, how long: that is work on the sound itself, and nobody needs its words for it.
   const works = /\b(?:loud\w*|quiet\w*|volume|normali[sz]e|split|join|merge|mix|loop|reverse|speed|faster|slow\w*|pitch|fade|noise|bpm|tempo|waveform|spectrogram|sample rate|bitrate|mono|stereo|channels?|how long|length|duration|size|smaller|gif|frames?|screenshot|thumbnail|ringtone|extract the audio|what song|title|artist|cover|page)\b/.test(s)
   const listen = recording && !moves && !other && (hears || (!works && attached.some((x) => x.now)))
-  const extension = pro.parse(text)
+  const extension = reshapes(s) ? undefined : pro.parse(text)
   const select =
     market && !market.compound
       ? 'search_sources'

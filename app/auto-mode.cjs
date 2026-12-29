@@ -49,6 +49,70 @@ function makes(words, folder) {
   return !fs.existsSync(fs.statSync(goal, { throwIfNoEntry: false })?.isDirectory() ? path.join(goal, path.basename(from)) : goal)
 }
 
+// ---- Commands that only look, as people and models write them ----
+// "cd" to the folder where the command starts anyway, the version of a program, and what Git can tell without starting anything.
+const VERSIONS = /^(?:python3?|node|pip3?|git|java|pwsh)$/
+const GIT = {
+  status: /^(?:-s|-b|-sb|--short|--branch|--porcelain|--long)$/,
+  log: /^(?:-\d{1,4}|-n|--oneline|--stat|--shortstat|--name-only|--name-status|--graph|--decorate|--all|--reverse|--no-merges|--merges|--)$/,
+  diff: /^(?:--cached|--staged|--stat|--shortstat|--name-only|--name-status|--word-diff|-w|--)$/,
+  branch: /^(?:-a|-r|-v|-vv|--all|--list|--show-current)$/,
+  'rev-parse': /^(?:--short|--abbrev-ref|--show-toplevel|--is-inside-work-tree)$/,
+}
+function looks(words, folder) {
+  const name = words[0].text.toLowerCase(), rest = words.slice(1).filter((w) => !/^-(?:literal)?path$/i.test(w.text) || w.quoted)
+  if (/^(?:cd|chdir|sl|set-location)$/.test(name)) return rest.length === 1 && !!calm.project(folder) && path.resolve(folder, rest[0].text).toLowerCase() === path.resolve(folder).toLowerCase()
+  if (VERSIONS.test(name) && words.length === 2 && /^(?:--version|-V)$/i.test(words[1].text)) return true
+  if (name !== 'git') return false
+  const said = words.slice(1).map((w) => w.text)
+  if (said[0] === '--no-pager') said.shift()
+  const verb = said.shift(), flags = Object.hasOwn(GIT, verb ?? '') && GIT[verb]
+  if (!flags || !said.every((s) => (/^-/.test(s) ? flags.test(s) : verb !== 'branch' && /^[\w./\\~^@ -]+$/.test(s) && calm.mine(s, folder)))) return false
+  // Git also starts what lies in its folder for hooks, even to show the state. The tool git_ops switches that off, a command does not.
+  const at = path.join(folder, '.git')
+  try {
+    return !/hookspath/i.test(fs.readFileSync(path.join(at, 'config'), 'utf8')) && !hooks(at) && calm.repository({ folder: '.' }, folder) === path.resolve(folder)
+  } catch { return false }
+}
+function hooks(at) {
+  try { return fs.readdirSync(path.join(at, 'hooks')).some((f) => !f.endsWith('.sample')) } catch (e) { return e.code !== 'ENOENT' }
+}
+
+// ---- Questions to tables, in SQL ----
+// The engine opens only the files of this list (see _run_sql in fc_pro.py), whatever the query says. So the look at its text only has to find them.
+const DATA = /\.(?:csv|tsv|jsonl?|ndjson|parquet|xls[xm])(?:\.gz)?$/i
+function query(a, folder) {
+  const pro = require('./pro-workbench.cjs'), sql = String(a.sql || a.query || '').trim()
+  if (pro.meant(a) !== 'sql_query' || sql.length > 20000 || !/^(?:\s|\(|--[^\n]*\n)*(?:select|with|from|describe|summarize|show|values)\b/i.test(sql) || calm.again(sql, 'sql')) return
+  const files = new Set(), folders = new Set(), add = (f) => { files.add(f); files.add(path.resolve(folder, f)); files.add(calm.real(path.resolve(folder, f))) }
+  for (const [k, v] of Object.entries(a)) {
+    if (k === 'sql' || k === 'query' || k === 'action') continue
+    for (const f of Array.isArray(v) ? v : [v]) {
+      if (f === undefined || f === null || f === '' || typeof f === 'number' || typeof f === 'boolean') continue
+      if (typeof f !== 'string' || !calm.mine(f, folder)) return
+      add(f)
+    }
+  }
+  for (const m of sql.matchAll(/'((?:[^']|'')*)'|"((?:[^"]|"")*)"/g)) {
+    const f = (m[1] ?? m[2]).replace(/''/g, "'").replace(/""/g, '"')
+    // A place elsewhere is asked for. Everything else is a word, unless it is a file of the project.
+    if (/^(?:[a-z][\w+.-]*:\/\/|[a-z]:[\\/]|[\\/]{2}|~[\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)/i.test(f) && !calm.mine(f, folder)) return
+    if (calm.SECRET.test(f) && /[\\/.]/.test(f)) return
+    if (!DATA.test(f) && !/^[^\n*?%]{1,300}\.\w{1,8}$/.test(f)) continue
+    if (!calm.mine(f, folder)) { if (DATA.test(f)) return; continue }
+    if (!/[*?[{]/.test(f)) { add(f); continue }
+    // "data/*.csv": the engine needs the whole folder for it, so nothing in there may be private or lead elsewhere.
+    const top = path.resolve(folder, /^(?:[^*?[{]*[\\/])?/.exec(f)[0] || '.')
+    let left = 2000
+    const plain = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }).every((e) => { const at = path.join(dir, e.name); return --left > 0 && !e.isSymbolicLink() && !calm.SECRET.test(at) && (!e.isDirectory() || plain(at)) }) } catch { return false } }
+    if (!plain(top)) return
+    folders.add(top); folders.add(calm.real(top))
+  }
+  // A table that is named like a file of this folder is that file.
+  try { for (const e of fs.readdirSync(folder, { withFileTypes: true })) if (e.isFile() && DATA.test(e.name) && files.size < 600 && calm.mine(e.name, folder)) add(e.name) } catch { return }
+  return { files: [...files], folders: [...folders] }
+}
+
 // ---- Documents ----
 // A page that is turned into a document can load pictures and run scripts. Then something leaves this PC at once.
 function plainText(file, folder) {
@@ -67,12 +131,23 @@ function pictures(slides, folder) {
   return Array.isArray(slides) && slides.every((s) => !s || typeof s !== 'object' || Object.entries(s).every(([k, v]) => !/image|picture|photo|path|file|src|logo|background|video|audio/i.test(k) || !v || (typeof v === 'string' && calm.mine(v, folder))))
 }
 function documents(a, folder) {
-  const { meant, output } = require('./pro-workbench.cjs'), action = meant(a)
+  const { meant, output, pdfChange } = require('./pro-workbench.cjs'), action = meant(a)
+  if (action === 'compare_files') return calm.compares(a, folder, 'outputPath') && (!a.outputPath || (/\.html?$/i.test(String(a.outputPath).trim()) && written(output(a), folder)))
+  if (action === 'change_pdf') return pdf(a, pdfChange(a), output(a), folder)
   if (!/^(?:build_spreadsheet|build_slides|convert_doc)$/.test(action) || !written(output(a), folder)) return false
   if (action === 'build_spreadsheet') return true
   if (action === 'build_slides') return pictures(a.slides, folder) && Object.entries(a).every(([k, v]) => k === 'slides' || !/image|picture|logo|template|theme|background/i.test(k) || !v)
   const known = new Set(['action', 'file', 'outputPath', 'newPageAt'])
   return Object.keys(a).every((k) => known.has(k) || a[k] === undefined || a[k] === null || a[k] === '') && typeof a.file === 'string' && a.file.split('|').every((f) => plainText(f.trim(), folder))
+}
+
+// The PDF and the picture lie in the project, and so does the result. A file that is replaced can be brought back, and splitting replaces none.
+const PDFKEYS = new Set(['action', 'change', 'file', 'outputPath', 'pages', 'degrees', 'values', 'picture', 'near', 'widthCm', 'maxMB', 'texts'])
+function pdf(a, change, to, folder) {
+  if (typeof a.file !== 'string' || !/\.pdf$/i.test(a.file.trim()) || !calm.mine(a.file, folder) || Object.keys(a).some((k) => !PDFKEYS.has(k) && a[k] !== undefined && a[k] !== null && a[k] !== '')) return false
+  if (a.picture && (typeof a.picture !== 'string' || !calm.mine(a.picture, folder))) return false
+  if (change === 'split') return inProject(to, folder) || (!!to.trim() && !!calm.project(folder) && path.resolve(folder, to.trim()) === path.resolve(folder))
+  return /\.pdf$/i.test(to.trim()) && written(to, folder)
 }
 
 // ---- Web pages: only addresses that the person wrote or that a search has found. ----
@@ -111,12 +186,15 @@ function commits(a, folder) {
   try { return fs.existsSync(path.join(at, '.git', 'config')) && !fs.readdirSync(path.join(at, '.git', 'hooks')).some((f) => !f.endsWith('.sample')) } catch (e) { return e.code === 'ENOENT' }
 }
 
+// These read one file that they are given, and nothing else. They change nothing.
+const READS = new Set(['check_python', 'convert_document', 'test_coverage'])
 // Whether this call may run in Auto without a question. Scripts are judged by fc_quiet.py, see harmless.cjs.
 function fine(name, a, folder, session) {
   if (!calm.project(folder) || !a) return false
   if (name === 'write' || name === 'edit') return written(a.file_path, folder) && !empties(name, a, folder)
-  if (name === 'pwsh') return calm.looksOnly(a.command, folder, (words) => makes(words, folder)) && calm.atHome(a, folder)
-  if (name === 'doc_analytics') return documents(a, folder)
+  if (name === 'pwsh') return calm.looksOnly(a.command, folder, (words) => makes(words, folder) || looks(words, folder)) && calm.atHome(a, folder)
+  if (name === 'doc_analytics') return documents(a, folder) || !!query(a, folder)
+  if (READS.has(name)) return calm.reads(name, a, folder, READS)
   if (name === 'research_web') return page(a, session)
   if (name === 'git_ops') return commits(a, folder)
   return false
@@ -125,4 +203,4 @@ function fine(name, a, folder, session) {
 // knows many ways out and not all of them.
 // shortcut: off until such a script runs behind a wall of Windows itself. Then this can be turned on.
 const scripts = { on: false }
-module.exports = { fine, remember, scripts }
+module.exports = { fine, query, remember, scripts }

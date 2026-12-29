@@ -20,6 +20,13 @@ const ONE = new RegExp(CHANGE + String.raw`[^.?!]{0,60}\b(?:(?:right|correct|pro
 const NAMED = new RegExp(CHANGE + '((?:(?!' + CHANGE + ')[^.?!]){0,60}?)' + String.raw`\b(?:right|correct|proper|appropriate) (files?|drafts?|copy|copies|documents?|reports?|notes?|versions?|spreadsheets?|folders?|projects?)\b(?!\s+(?:names?|numbers?|dates?|titles?|formats?|types?|sizes?|paths?|extensions?|endings?|headers?|footers?)\b)`, 'gi')
 // An order about all of them: "send both files to ...", "update both to ...", "fix every one so ...".
 const ALL = /^\s+(?:both|all|each)(?=\s+(?:to|in|into|onto|on|so|with|for|and)\b)|\b(?:(?:both|all|the (?:2|two|3|three)|each|every)(?: of)?(?: the| these| those| my)?(?: (?:2|two|3|three))?(?: (drafts?|files?|copy|copies|versions?|documents?|reports?|notes?|spreadsheets?|folders?|projects?|one)| of them)|them (?:both|all))\b/i
+// "The 2024 Guinness World Records", "the weather reports" and "the periodic table" are no files of the person. Neither is a label such as "Atlantic Records".
+// Where the message speaks of a folder, of files or of something that belongs to the person, the words count as they stand.
+const PUBLIC = /\b(?:guinness(?: book of)?|olympic|vinyl|all[- ]time)(?: world)? records?\b|\bworld records?\b/gi
+const PRESS = /\b(?:(?:weather|news|press|media|traffic) reports?|(?:periodic|league|multiplication|times) tables?)\b/gi, LOOK = /\b(?:mention\w*|check|find|review|compare|search|list|open|show|contain\w*)\b/i
+const LABEL = /\b(?:Atlantic|Columbia|Capitol|Motown|Sun|Stax|Chess|Def Jam|Decca|Epic|Elektra|Geffen|Interscope|Parlophone|Reprise|Arista|Warner|Sub Pop|Rough Trade) Records\b|(?<=\b(?:signed (?:with|to|by)|singers?|bands?|albums?|songs?|label|rappers?|musicians?)\b[^.?!]{0,60})\p{Lu}[\p{L}&'’-]+ Records\b/gu
+const LOCAL = /\b(?:my|our|ours|here|these|files?|folders?|director(?:y|ies)|projects?|workspace|attached|uploaded|saved)\b/i
+const worldly = (q) => { if (LOCAL.test(q)) return q; const s = q.replace(PUBLIC, ' ').replace(LABEL, ' '); return LOOK.test(q) ? s : s.replace(PRESS, ' ') }
 const kind = (noun) => (/^(?:folder|project)/i.test(noun) ? 'place' : /^(?:draft|version|cop)/i.test(noun) ? 'variant' : 'file')
 function ambiguity(q) {
   if (q.length >= 200 || /\b(?:newest|latest|recent|oldest|newer|older|marked|named|called|whose|containing|with the|where the)\b|\.(?:txt|md|csv|tsv|docx|json|xlsx)\b/i.test(q)) return false
@@ -297,12 +304,12 @@ function narrow(body, turn, folder) {
   // Limit narrow, read-only inspection requests to project tools. An ordinary Work
   // request still keeps its complete toolbox, including the shell when requested.
   // "Compare two phone plans in a spreadsheet" is no question about files that are there. It wants a new one.
-  const fileQuestion = !require('./wanted-kind.cjs').wanted(q).length &&
+  const fileQuestion = !require('./wanted-kind.cjs').wanted(q).length && ((q) =>
     // The "report currency" that somebody saved is no report, and neither is a "record label". "Which report mentions Anna?" asks for one.
     (/\b(?:files?|folders?|exports|(?:spread)?sheets|drafts|records|logs|documents|reports|tables|datasets|(?:export|(?:spread)?sheet|draft|record|log|document|report|table|dataset)(?! +(?!(?:is|are|was|were|has|have|had|do|does|did|and|or|in|on|from|for|of|with|that|which|about|to|by|at|here|again|now|please|say|show|hold|contain|we|i|you|the|a|an|this|my|our)\b|\w+(?:s|ing|ed|ly)\b)[a-z]))\b/i.test(q) ||
       (/\b(?:here|in this project|in this workspace|in this directory)\b/i.test(q) &&
        /\b(?:look|read|find|review|check|compare|inspect|go thro?u(?:gh)?)\b/i.test(q))) &&
-    /\b(?:check|find|which|compare|review|read|inspect|go thro?u(?:gh)?|how many|look|whats?|who)\b/i.test(q)
+    /\b(?:check|find|which|compare|review|read|inspect|go thro?u(?:gh)?|how many|look|whats?|who)\b/i.test(q))(worldly(q))
   // A combined local inspection and deliverable needs both discovery and the
   // ordinary tools on subsequent steps. Only for an untouched Work project.
   // Keep out of restricted turns, attachments, remote and hypothetical tasks.
