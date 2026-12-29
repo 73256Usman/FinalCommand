@@ -12,7 +12,9 @@ const UNUSED = 'It was locked because nobody used it for a while.', ANEW = 'Fina
 // One half of the sign-in. The other one is a cookie that no script can read, not even this one.
 let half = sessionStorage.getItem('half') || ''
 // What is on the screen: start, pair, stranger, away, locked or inside.
-let screen = 'start', idle = 5 * 60000, used = 0, told = 0, since = 0, newer = '', signing, retry
+let screen = 'start', idle = 5 * 60000, used = 0, told = 0, newer = '', signing, retry
+// Whether the PC has taken this sign-in at least once.
+let taken = false
 
 // ---- Asking the PC
 const sent = (body, signal) => ({ method: 'POST', cache: 'no-store', credentials: 'same-origin', signal, body: JSON.stringify(body), headers: { 'content-type': 'application/json', 'x-finalcommand': '1', ...(half && { 'x-finalcommand-key': half }) } })
@@ -20,7 +22,7 @@ async function heard(res, key) {
   // The app on the PC may be newer than this page. Each new one is fetched once, so the page never turns in a circle.
   const other = res.headers.get('x-finalcommand-page')
   if (other && other !== version && other !== sessionStorage.getItem('tried')) newer = other
-  if (res.ok) return
+  if (res.ok) return void (taken ||= key === half)
   const said = await res.json().catch(() => ({}))
   // A late answer to the sign-in before this one says nothing about the new one. Whoever asked may ask again.
   const late = said.locked && key !== half
@@ -113,10 +115,10 @@ function locked(slip = '') {
 /** The PC has locked the page: nobody used it, FinalCommand was started again, or this iPhone was signed out there. */
 function fell() {
   if (screen !== 'inside') return
-  const now = Date.now()
-  // A sign-in that is gone after a few seconds was never kept. The PC hears of a touch up to 30 seconds late.
-  locked(now - since < 5000 ? 'Safari did not keep the sign-in. Allow cookies in the settings of Safari.' : now - used > idle - 35000 ? UNUSED : ANEW)
-  ask('state').then((now) => now.paired || screen !== 'locked' || stranger(), () => {})
+  // The PC hears of a touch up to 30 seconds late.
+  locked(!taken ? 'Safari did not keep the sign-in. Allow cookies in the settings of Safari.' : Date.now() - used > idle - 35000 ? UNUSED : ANEW)
+  // It says goodbye like this too when FinalCommand is closed there.
+  ask('state').then((now) => now.paired || screen !== 'locked' || stranger(), () => screen === 'locked' && !signing && away())
 }
 
 // ---- Face ID
@@ -136,12 +138,13 @@ async function open() {
 }
 function entered(r) {
   half = r.half
+  taken = false
   idle = r.idle || idle
   sessionStorage.setItem('half', half)
   enter()
 }
 function enter() {
-  used = told = since = Date.now()
+  used = told = Date.now()
   screen = 'inside'
   document.body.classList.remove('busy')
   $('gate').hidden = true

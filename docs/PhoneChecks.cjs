@@ -316,6 +316,25 @@ async function main() {
   assert.equal(Story.older({ records: records.slice(6, 7) }).items[0].state, 'ok')
   console.log('PASS the phone hears who said what and which step runs. Instructions, thoughts and raw results stay on the PC')
 
+  // ---- Questions that the job waits for
+  const asks = [
+    event('turn/start', 1, { turn: 1 }), event('tool/call', 2, { turn: 1, step: 1, callId: 'c1', name: 'pwsh', arguments: '{"command":"del a.txt"}' }),
+    event('approval/asked', 3, { id: 'y1', toolName: 'pwsh', callId: 'c1', reason: 'Run this command?\ndel a.txt\ndel b.txt' }),
+  ], card = { k: 'ask', id: 'qy1', at: 1003, text: 'Run this command?', about: 'del a.txt\ndel b.txt', code: true }, waiting = new Story()
+  assert.deepEqual(waiting.open({ records: asks }, true).items.at(-1), card)
+  assert.deepEqual(waiting.take(event('approval/decided', 4, { id: 'y1', outcome: 'rejected' })), [{ t: 'drop', id: 'qy1' }])
+  assert.deepEqual(new Story().open({ records: [...asks, event('approval/decided', 4, { id: 'y1', outcome: 'allowed-once' })] }, true).items.map((x) => x.k), ['step'])
+  assert.deepEqual(new Story().open({ records: asks }, false).items.map((x) => x.k), ['step'], 'after a power cut nobody waits for the answer')
+  assert.deepEqual(waiting.take(asks[2]), [{ t: 'add', item: card }])
+  assert.deepEqual(waiting.take(event('turn/end', 5, { turn: 1, reason: { kind: 'aborted' } })).filter((m) => m.t === 'drop'), [{ t: 'drop', id: 'qy1' }], 'a stop takes the question away')
+  const model = (questions) => new Story().take(event('tool/call', 1, { turn: 1, step: 1, callId: 'c2', name: 'ask_user_question', arguments: typeof questions === 'string' ? questions : JSON.stringify({ questions }) })).at(-1).item, one = { question: 'Which one?', options: [{ label: 'The red one' }, { label: 'The blue one' }] }
+  assert.deepEqual(model([one]), { k: 'ask', id: 'qc2', at: 1001, text: 'Which one?', about: 'The red one\nThe blue one' })
+  assert.deepEqual([model(JSON.stringify({ questions: JSON.stringify([one]) })).about, model([one, { question: 'How many?' }]).text, model('{"que').text, model([null]).text], ['The red one\nThe blue one', 'Which one?\nHow many?', 'Your PC has a question.', 'Your PC has a question.'])
+  const told = new Story()
+  told.take(event('tool/call', 1, { turn: 1, step: 1, callId: 'c2', name: 'ask_user_question', arguments: '{}' }))
+  assert.deepEqual(told.take(event('tool/result', 2, { turn: 1, step: 1, message: { toolCallId: 'c2', content: text('{}') } })).at(-1), { t: 'drop', id: 'qc2' })
+  console.log('PASS a question of the PC is on the phone for as long as the job waits for the answer')
+
   // ---- Messages that wait
   const letter = (id, words, kind = 'user') => ({ id, role: 'user', content: text(words), source: { kind, ...(kind === 'user' && { rpcId: 'r-' + id }) } })
   let seq = 0
@@ -341,10 +360,13 @@ async function main() {
   assert.deepEqual(waits(moves('next-turn', 0, [letter('b', 'Second')])), [['b waits']], 'given back, because the job was stopped before it began')
   moves('next-turn', 0, [], { removedCount: 1 })
   assert.deepEqual(waits(hear('turn/end', { turn: 2, reason: { kind: 'blocked' } })), [[]], 'not allowed, so it does not wait any more')
-  // Opened while the PC shortens a long chat: the message has left the list and is in no record yet.
+  // Opened while the PC sums up a long chat: the message has left the list and is in no record yet.
   const inbox = (m) => ({ values: { inbox: { 'next-turn': m, 'next-step': [] } } }), moved = (n, target, start, inserted, more) => event('agent/inbox/spliced', n, { target, start, inserted, ...more })
   const between = [moved(1, 'next-turn', 0, [letter('e', 'Fifth')]), event('turn/start', 2, { turn: 1 }), moved(3, 'next-turn', 0, [], { removedCount: 1 })]
   assert.deepEqual(new Story().open({ records: between, projections: inbox([letter('f', 'Sixth')]) }, true).waits, [{ id: 'e', text: 'Fifth', req: 'r-e', on: true }, { id: 'f', text: 'Sixth', req: 'r-f' }])
+  const sums = event('compaction/start', 4, { compactionId: 'k', turn: 1 }), summed = event('compaction/end', 5, { compactionId: 'k', turn: 1 }), doing = (records, works = true) => new Story().open({ records }, works).now
+  assert.deepEqual([doing([...between, sums]), doing([...between, sums, summed]), doing([sums, ...between]), doing([...between, sums], false)], ['sum', '', '', ''])
+  assert.deepEqual([sums, summed].flatMap((e) => new Story().take(e)), [{ t: 'now', what: 'sum' }, { t: 'now', what: '' }])
   // The beginning of the list may lie before what the phone gets. What the engine says about it counts.
   assert.deepEqual(new Story().open({ records: [event('turn/start', 1, { turn: 1 }), moved(2, 'next-turn', 1, [letter('g', 'Seventh')]), moved(3, 'next-turn', 0, [], { removedCount: 1 })], projections: inbox([letter('g', 'Seventh')]) }, true).waits, [{ id: 'g', text: 'Seventh', req: 'r-g' }])
   assert.deepEqual(new Story().open({ records: between, projections: inbox([]) }, false).waits, undefined)

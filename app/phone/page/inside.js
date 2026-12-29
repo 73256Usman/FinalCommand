@@ -206,7 +206,10 @@ function hear(t, m) {
     for (const x of posts.values()) if (x.chat === t.chat && x.state === 'sent') posts.delete(x.req)
     tries = 0
     line('')
-  } else if (m.t === 'add') t.items.set(m.item.id, m.item)
+  } else if (m.t === 'add') {
+    t.items.set(m.item.id, m.item)
+    if (m.item.k === 'ask') $('said').textContent = m.item.text
+  }
   else if (m.t === 'waits') t.waits = m.items
   else if (m.t === 'text') t.items.set(m.id, { k: 'say', id: m.id, at: t.items.get(m.id)?.at || Date.now(), text: (t.items.get(m.id)?.text || '') + m.add })
   else if (m.t === 'drop') t.items.delete(m.id)
@@ -261,6 +264,10 @@ const rowsOf = {
       else if (!ends && n.lastChild.classList.contains('copy')) n.lastChild.remove()
     },
   }),
+  // The PC waits for a yes or for an answer, and nothing goes on without it.
+  ask: (x) => ({ key: x.id, sign: x.text + '\n' + x.about, make: () => make('div', { className: 'ask' }), fill: (n) => {
+    n.replaceChildren(make('strong', { dir: 'auto', textContent: x.text }), ...(x.about ? [make('p', { dir: 'auto', className: x.code ? 'run' : '', textContent: x.about })] : []), make('small', { textContent: 'Answer this at your PC.' }))
+  } }),
   end: (x) => ({ key: x.id, sign: x.text, make: () => make('p', { className: 'end' }), fill: (n) => (n.textContent = x.text) }),
   steps: (g) => ({ key: 's' + g[0].id, sign: g.map((s) => s.id + s.state + s.title + s.detail).join() + open.has(g[0].id), make: () => make('div', { className: 'steps' }), fill: (n) => steps(n, g) }),
   now: (text) => ({ key: 'now', sign: text, make: () => make('p', { className: 'now' }, drawing('think'), make('span')), fill: (n) => (n.lastChild.textContent = text) }),
@@ -286,12 +293,13 @@ function steps(n, g) {
   n.replaceChildren(b, ...(whole || runs ? [make('ul', {}, ...(whole ? g : g.slice(-1)).map(step))] : []))
 }
 const AFTER = 'Comes after the answer that is being written'
-const DOING = { think: 'Thinking', write: 'Writing', step: 'Choosing the next step' }
+const DOING = { think: 'Thinking', write: 'Writing', step: 'Choosing the next step', sum: 'Summing up this chat to make room' }
 function paint() {
   cancelAnimationFrame(frame)
   frame = 0
   if (!on || at === null) return
-  const t = talk, rows = [], s = $('chatScroll'), all = [...t.items.values()], end = all.at(-1), full = locked()
+  // The card with a question stands for the step that waits for its answer. That one does not run yet.
+  const t = talk, rows = [], s = $('chatScroll'), all = [...t.items.values()].filter((x, i, list) => !(x.state === 'run' && list[i + 1]?.k === 'ask')), end = all.at(-1), full = locked()
   // A message is on the screen as soon as it was sent, long before the PC has begun with it. The ones that wait come last.
   const later = [], place = (x, on) => (on ? all : later).push(x)
   for (const w of t.waits) place({ ...w, k: 'you', id: 'p' + (w.req || w.id), ...(!w.on && { note: t.run ? AFTER : 'Waits until you send the next message', ...(!full && !w.files && { back: () => void recall(w) }) }) }, w.on)
@@ -307,10 +315,10 @@ function paint() {
       rows.push(rowsOf.steps(g))
     } else if (x.k === 'say') {
       const next = all[i + 1]
-      rows.push(rowsOf.say(x, t.run && !next, next ? next.k !== 'say' && next.k !== 'step' : !t.run))
+      rows.push(rowsOf.say(x, t.run && !next, next ? !['say', 'step', 'ask'].includes(next.k) : !t.run))
     } else rows.push(rowsOf[x.k](x))
   }
-  if (works() && !(end?.k === 'step' && end.state === 'run') && !(end?.k === 'say' && t.now === 'write')) rows.push(rowsOf.now(DOING[t.now] || (pc.loaded === false && /^(?:Load|Check|Choos)/.test(pc.phase || '') ? pc.phase : 'Reading')))
+  if (works() && end?.k !== 'ask' && !(end?.k === 'step' && end.state === 'run') && !(end?.k === 'say' && t.now === 'write')) rows.push(rowsOf.now(DOING[t.now] || (pc.loaded === false && /^(?:Load|Check|Choos)/.test(pc.phase || '') ? pc.phase : 'Reading')))
   else if (at && !t.ready && !all.length) rows.push(rowsOf.now('Opening the chat'))
   rows.push(...later.map(rowsOf.you))
   set($('flow'), rows)

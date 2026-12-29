@@ -40,9 +40,28 @@ The list is in `app/phone/acts.cjs`. What is not in it does not exist for a phon
 | From the phone | Only at the PC |
 | --- | --- |
 | Read chats and write messages | Full access |
-| Start and stop jobs in Ask or Auto | Terminal and safety settings |
-| Choose the model and how long it thinks | Installing programs, connecting services |
-| Sign this phone out | Payments, sign-ins, publishing, deleting, pairing a phone |
+| Take back a message that still waits | Terminal and safety settings |
+| Start and stop jobs in Ask or Auto | Installing programs, connecting services |
+| Choose the model and how long it thinks | Payments, sign-ins, publishing, deleting, pairing a phone |
+| Sign this phone out | The yes before a step (the phone shows the question) |
+
+## The page
+
+`page/` is plain text, styles and scripts. Nothing in it comes from elsewhere, and the rules that the door sends along
+(`Content-Security-Policy`) forbid it. Whatever stands in a chat becomes text and never a part of the page, so an answer
+of the model or a file cannot bring in a script or a picture. Links lead out only with a tap, and only to the web or to mail.
+
+- **Live answers.** `api/chat` stays open and sends one line of JSON for each small change. An empty line comes every 15
+  seconds, so the page knows when the way is gone. It asks again by itself then.
+- **Messages.** Each one carries a number that the page makes. The page sends it again when the answer got lost, and the
+  engine takes a number only once. While a job runs, a message waits at the PC, and "Take back" fetches it from there.
+- **The lock.** The page covers itself in the background and locks after five minutes without a touch. Then every chat leaves
+  the screen and the memory. Words that were typed and not sent yet are the only thing that waits for the next Face ID.
+- **What stays on the phone.** The empty page (`worker.js` keeps it, so it opens without the PC too), one half of the
+  sign-in until the page closes, and two settings: Chat or Work, and Ask or Auto. No chat, no name of a chat, no password.
+  "Sign out this iPhone" removes all of it.
+- **A new version.** Every answer names the version of the page on the PC. When it is another one, the page throws away what
+  it kept and loads itself once, but never while somebody writes.
 
 ## The files
 
@@ -59,10 +78,19 @@ The list is in `app/phone/acts.cjs`. What is not in it does not exist for a phon
 | `tailscale.cjs` | Asks the Tailscale program how things stand, and opens and closes the way |
 | `pair.cjs` | Connects a new phone: the code, the number, the yes at the PC |
 | `qr.cjs` | Draws the code for the camera |
-| `page/` | What the iPhone loads. It is text, styles and one script, without anything from elsewhere |
+| `page/page.js` | Face ID, the lock, the connection to the PC |
+| `page/inside.js` | The list of the chats, one chat, the message box and the choices |
+| `page/text.js`, `page/formula.js` | Draw the answers: text, tables, code, formulas |
+| `page/worker.js` | Keeps the empty page on the phone |
 
 The settings page itself is `app/phone.js` with `app/phone.css`.
+
+## The tests
 
 `docs/PhoneChecks.cjs` tests the door, and `docs/PhonePairChecks.cjs` the connecting, with a phone made of code and small
 stand-ins for the engine and for Tailscale (`docs/phone/stand-in.cjs`). Every way of breaking in is in there, and each of them
 has to fail.
+
+`docs/PhonePageChecks.cjs` opens the real page in a small separate copy of the window program. It has the size of an iPhone,
+fingers and Face ID, and behind it is a PC with chats that are made up (`docs/phone/pc.cjs`). A check can cut the connection,
+lose an answer or start FinalCommand anew. `FC_ONLY` runs only the checks with these words in their name.

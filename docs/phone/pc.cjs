@@ -23,8 +23,8 @@ async function pc({ place, port }) {
   // What a check may change on the way between the phone and the door.
   const net = {
     // away: nothing gets through. deaf: no live answers do, and `live` counts them. lose: the next answer to this
-    // question does not come back.
-    from: PHONE, devices: { [PHONE]: DEVICE }, away: false, deaf: false, live: 0, lose: '', heard: [], version: '', change: (_name, text) => text,
+    // question does not come back. crumbs: the browser keeps no cookies. bye: the last words still arrive when the way ends.
+    from: PHONE, devices: { [PHONE]: DEVICE }, away: false, deaf: false, live: 0, lose: '', crumbs: false, bye: false, heard: [], version: '', change: (_name, text) => text,
     /** The way breaks in this moment, as in a tunnel. */
     cut() { for (const s of open) s.destroy() },
   }
@@ -43,6 +43,7 @@ async function pc({ place, port }) {
             if (name === 'chat' && r.statusCode === 200) { net.live++; res.on('close', () => net.live--).writeHead(200, r.rawHeaders); r.pipe(res); return void r.on('error', () => res.destroy()) }
             // The door has done it, and its answer does not reach the phone.
             if (net.lose === name) { net.lose = ''; r.resume(); return void r.on('end', () => res.destroy()) }
+            if (net.crumbs) delete r.headers['set-cookie']
             if (net.version && r.headers['x-finalcommand-page']) r.headers['x-finalcommand-page'] = net.version
             const all = []
             r.on('data', (d) => all.push(d)).on('end', () => { const body = /\.png$/.test(name) ? Buffer.concat(all) : Buffer.from(net.change(name, Buffer.concat(all).toString())); res.writeHead(r.statusCode, { ...r.headers, 'content-length': body.length }); res.end(body) })
@@ -52,7 +53,7 @@ async function pc({ place, port }) {
         req.pipe(up)
       })
       server.on('connection', (s) => { if (net.away) return s.destroy(); open.add(s); s.on('close', () => open.delete(s)).on('error', () => {}) })
-      const child = (this.child = { kill() { net.cut(); server.close() } })
+      const child = (this.child = { kill() { net.bye ? setTimeout(net.cut, 60) : net.cut(); server.close() } })
       this.set('starting')
       server.listen(port, '127.0.0.1', () => this.child === child && this.set('open'))
     }

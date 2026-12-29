@@ -699,6 +699,33 @@ math .boxed {
   border: 1px solid var(--dim);
 }
 
+/* What the PC wants to know before it goes on. */
+.ask {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--box);
+}
+.ask strong {
+  font-weight: 600;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.ask p {
+  font-size: var(--small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ask p.run {
+  font: var(--tiny) / 1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+}
+.ask small {
+  color: var(--dim);
+  font-size: var(--tiny);
+}
+
 /* What it does on the way there. */
 .steps {
   color: var(--dim);

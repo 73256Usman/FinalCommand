@@ -2,7 +2,7 @@
 // Turns what the engine reports about a chat into the few small messages a phone needs: who said what, which step runs
 // and when it ends. The instructions of the model, whole files and raw results stay on this PC.
 const fs = require('node:fs'), path = require('node:path')
-const LONGEST = 60000
+const LONGEST = 60000, SUMS = /^compaction\/(?:start|end)$/, ASKS = 'ask_user_question', RUNS = /^(?:pwsh|bash|run_python)$/
 const MODES = { 'read-only': 'ask', 'auto-files': 'auto', 'full-files': 'full' }
 const mode = (preset) => MODES[preset] || 'other'
 const ENDS = {
@@ -56,6 +56,19 @@ const letter = ({ content, source } = {}) => {
   const files = parts(content).filter((c) => c?.type !== 'text').length
   return { text: words(content, '\n'), ...(files && { files }), ...(source?.rpcId && { req: String(source.rpcId) }) }
 }
+// What the PC asks the person before it goes on: one line with the question, and below it what the question is about.
+const question = (id, at, text, about, code) => ({ t: 'add', item: { k: 'ask', id: 'q' + id, at, text: String(text).slice(0, 600), ...(about && { about: String(about).slice(0, 6000) }), ...(code && { code }) } })
+// The model itself asks: which of these, or what exactly.
+function choices(raw) {
+  try {
+    let { questions } = JSON.parse(raw)
+    if (typeof questions === 'string') questions = JSON.parse(questions)
+    const all = questions.map((q) => [String(q.question ?? ''), (Array.isArray(q.options) ? q.options : []).map((o) => String(o?.label ?? o ?? ''))])
+    return all.length === 1 ? [all[0][0], all[0][1].join('\n')] : [all.map(([text]) => text).join('\n')]
+  } catch {
+    return ['Your PC has a question.']
+  }
+}
 // The messages as they lie one below the other.
 function shelf() {
   const items = new Map()
@@ -69,8 +82,9 @@ function shelf() {
 const page = (items, records, more) => ({ items: [...items.values()], ...(more && records.length && { before: records[0].event.seq }) })
 class Story {
   constructor() {
-    // The steps that have begun and not ended, and the answer that is being written.
+    // The steps that have begun and not ended, the questions that wait for an answer, and the answer that is being written.
     this.steps = new Map()
+    this.asks = new Set()
     this.live = null
     // What was written while a job runs lies in two lists of the engine. taken: what it has picked up, but not begun yet.
     this.lists = { 'next-step': [], 'next-turn': [] }
@@ -91,11 +105,19 @@ class Story {
     this.steps.set(id, { at, name, args })
     return { t: 'add', item: { k: 'step', id, at, ...step(name, args, 'run') } }
   }
-  /** A step that a job left behind when it was cut off does not turn for ever. */
+  /** A step that a job left behind when it was cut off does not turn for ever, and nobody waits for an answer any more. */
   leave(state = 'off') {
-    const left = [...this.steps].map(([id, s]) => ({ t: 'add', item: { k: 'step', id, at: s.at, ...step(s.name, s.args, state) } }))
+    const left = [...[...this.steps].map(([id, s]) => ({ t: 'add', item: { k: 'step', id, at: s.at, ...step(s.name, s.args, state) } })), ...[...this.asks].map((id) => ({ t: 'drop', id }))]
     this.steps.clear()
+    this.asks.clear()
     return left
+  }
+  ask(id, ...more) {
+    this.asks.add('q' + id)
+    return question(id, ...more)
+  }
+  answered(id) {
+    return this.asks.delete('q' + id) ? [{ t: 'drop', id: 'q' + id }] : []
   }
   /** What one line of the record means for the phone. Most lines mean nothing to it. */
   record({ type, seq, time, data, surfaceOp } = {}) {
@@ -119,12 +141,17 @@ class Story {
       if (this.live?.id === id) this.live.text = false
       return text.trim() ? [{ t: 'add', item: { k: 'say', id, at: time, text } }] : shown ? [{ t: 'drop', id }] : []
     }
-    if (type === 'tool/call') return [this.begin('t' + data.turn + '.' + data.step + '.' + data.callId, time, data.name, data.arguments)]
+    if (type === 'tool/call') return [this.begin('t' + data.turn + '.' + data.step + '.' + data.callId, time, data.name, data.arguments), ...(data.name === ASKS ? [this.ask(data.callId, time, ...choices(data.arguments))] : [])]
+    if (type === 'approval/asked') {
+      const [text, ...about] = String(data.reason || 'May it go on?').split('\n')
+      return [this.ask(data.id, time, text, about.join('\n'), RUNS.test(data.toolName))]
+    }
+    if (type === 'approval/decided') return this.answered(data.id)
     if (type === 'tool/result') {
       const id = 't' + data.turn + '.' + data.step + '.' + data.message?.toolCallId, s = this.steps.get(id)
       if (!s) return []
       this.steps.delete(id)
-      return [{ t: 'add', item: { k: 'step', id, at: s.at, ...step(s.name, s.args, data.error || data.message?.isError ? 'bad' : 'ok', words(data.message?.content, '\n')) } }]
+      return [{ t: 'add', item: { k: 'step', id, at: s.at, ...step(s.name, s.args, data.error || data.message?.isError ? 'bad' : 'ok', words(data.message?.content, '\n')) } }, ...this.answered(data.message?.toolCallId)]
     }
     if (type === 'turn/start') {
       this.runs = true
@@ -137,6 +164,8 @@ class Story {
       const waits = this.moved(() => { this.taken = []; for (const list of Object.values(this.lists)) for (const x of list) x.on = false })
       return [...this.leave(), ...(why ? [{ t: 'add', item: { k: 'end', id: 'e' + seq, at: time, text: why } }] : []), ...waits, { t: 'run', on: false }]
     }
+    // A long chat is summed up before the model goes on. That takes a while, so the phone says it.
+    if (SUMS.test(type)) return [{ t: 'now', what: type === 'compaction/start' ? 'sum' : '' }]
     if (type === 'session/title') return typeof data.title === 'string' ? [{ t: 'title', title: data.title.slice(0, 200) }] : []
     if (type === 'permission/preset') return [{ t: 'mode', mode: mode(data.preset) }]
     return []
@@ -180,7 +209,7 @@ class Story {
     const running = !!works && turn !== 'turn/end'
     for (const r of records) take(this.record(r.event))
     const active = running && assistantStream?.activeAttempt
-    let now = ''
+    let now = running && records.findLast((r) => r.event?.type === 'turn/start' || SUMS.test(r.event?.type))?.event.type === 'compaction/start' ? 'sum' : ''
     if (active) {
       const feed = (c) => { const list = this.chunk(c); for (const m of list) if (m.t === 'now') now = m.what; take(list) }
       now = this.draft({ type: 'start', ...active })[0].what

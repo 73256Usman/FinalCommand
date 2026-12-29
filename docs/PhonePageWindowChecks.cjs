@@ -104,8 +104,6 @@ async function anew(words) {
   const { pc, s } = await world({ chats: few })
   slow(pc.chats)
   await s.chat('Plan for the week', 'Can you plan')
-  // A sign-in that ends right after the beginning means something else.
-  await wait(5000)
   await pc.calls.phoneSet({ phone: false })
   await s.send(words)
   await s.sees(words)
@@ -176,10 +174,12 @@ const CHECKS = {
   async 'An answer comes in while it is written, and the newest line stays in sight'() {
     const { pc, s } = await world({ chats: async (c) => { await few(c); for (let i = 0; i < 8; i++) await c.turn('plan', 'More ' + i, [['Fine, more of it.']], { time: ago(1.5) }) } })
     pc.chats.pace = 12
+    pc.chats.before = 400
     pc.chats.reply = () => [[{ think: 500 }, ['read', { file_path: 'a.md' }]], [['read', { file_path: 'b.md' }]], [['read', { file_path: 'c.md' }]], [WORDS + '\n\n' + WORDS]]
     await s.chat('Plan for the week', 'More 7')
     await s.send('Go on')
     assert.equal((await s.flow()).at(-2), 'Go on', 'what was sent is there at once')
+    await s.sees('Summing up this chat')
     await s.sees('Thinking')
     const size = () => s.js(`document.querySelector('#flow .say:last-child')?.innerText.length || 0`), low = () => s.js(`chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight`)
     await s.until(`document.querySelector('#flow .say:last-child')?.innerText.includes('word9')`, 'the first words')
@@ -227,6 +227,25 @@ const CHECKS = {
     assert.deepEqual((await s.flow()).slice(-4), ['quick Second', 'Quick answer.', 'quick Fourth', 'Quick answer.'])
     assert.match(await s.js(`document.querySelectorAll('#flow .say')[1].innerText`), /^word0 word1 /, 'what was written before the stop stays')
     assert.equal(said(pc, 'plan', 'quick Third'), 0)
+  },
+  async 'A question of the PC is shown word for word, and says where to answer it'() {
+    const { pc, s } = await world({ chats: few }), c = pc.chats, plan = c.all.get('plan'), bad = '<b>rm</b> -r "$HOME/old"\n  && echo done'
+    c.pace = 10
+    c.reply = () => [[['pwsh', { command: bad, description: 'Tidy up' }, 'ok', false, 'Run this command?\n' + bad]], ['All tidy.']]
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.send('Tidy up')
+    await s.sees('Answer this at your PC.')
+    assert.deepEqual(await s.js(`return [document.querySelector('.ask strong').textContent, document.querySelector('.ask p').textContent, flow.lastChild.previousSibling.className, said.textContent, send.ariaLabel]`), ['Run this command?', bad, 'you', 'Run this command?', 'Stop'], 'and nothing looks as if it ran already')
+    await s.away(true); await s.away(false)
+    await s.sees('Answer this at your PC.')
+    plan.answer('allowed-once')
+    await s.sees('All tidy.')
+    assert.equal(await s.js(`document.querySelectorAll('.ask').length`), 0)
+    await s.send('And again')
+    await s.sees('Answer this at your PC.')
+    await s.tap('#send')
+    await s.sees('Stopped.')
+    assert.equal(await s.js(`document.querySelectorAll('.ask').length`), 0, 'nobody waits for it any more')
   },
   async 'A new chat begins where and how the person wants it'() {
     const { pc, s } = await world({ chats: few }), c = pc.chats
@@ -551,6 +570,23 @@ const CHECKS = {
     await s.tap('#send')
     await s.sees('Quick answer.')
     assert.equal(said(pc, 'plan', 'quick On its way'), 1)
+  },
+  async 'When FinalCommand is closed the chats leave the screen, and they come back with it'() {
+    const { pc, s } = await world({ chats: few })
+    await s.chat('Plan for the week', 'Can you plan')
+    pc.net.bye = true
+    await pc.calls.phoneSet({ phone: false })
+    await s.sees('Your PC does not answer')
+    assert(!(await s.all()).includes('Can you plan'))
+    await pc.calls.phoneSet({ phone: true })
+    await s.sees('Can you plan', 9000)
+  },
+  async 'A browser that keeps no cookies is told so'() {
+    const { pc, s } = await world({ chats: few })
+    pc.net.crumbs = true
+    await s.open()
+    await s.sees('Safari did not keep the sign-in.')
+    assert(!(await s.all()).includes('Plan for the week'))
   },
   async 'In Safari it says how the page gets onto the Home Screen'() {
     const { s } = await world({ home: false, chats: few })

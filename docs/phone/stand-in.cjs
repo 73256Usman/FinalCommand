@@ -190,7 +190,7 @@ class Chats {
     c.records.push({ type: 'event', event })
     this.tell(c, { type: 'event', event })
   }
-  /** One step of an answer. parts: words, or a step as [name, arguments, result]. pace: how long a word takes. */
+  /** One step of an answer. parts: words, or a step as [name, arguments, result, failed, question]. pace: how long a word takes. */
   async step(c, parts, pace = 0, time) {
     const n = ++c.step, attemptId = c.id + '.' + c.turn + '.' + n, at = { turn: c.turn, step: n }, send = (frame) => this.tell(c, { type: 'assistant-stream', frame: { attemptId, ...frame } })
     const live = (c.live = { attemptId, ...at, stream: [] }), chunk = (chunk) => { live.stream.push({ type: 'chunk', chunk }); send({ type: 'chunk', chunk }) }
@@ -218,8 +218,15 @@ class Chats {
     c.live = null
     send({ type: 'end', outcome: { kind: 'committed', eventType: type, seq: c.seq } })
     if (c.stop) return
-    for (const [callId, name, args, result = 'done', bad] of calls) {
+    for (const [callId, name, args, result = 'done', bad, ask] of calls) {
       this.write(c, 'tool/call', { ...at, callId, name, arguments: JSON.stringify(args) }, {}, time)
+      if (ask) {
+        // The job waits until a check gives the answer, or until a stop.
+        const id = 'y' + ++this.made
+        this.write(c, 'approval/asked', { id, toolName: name, callId, reason: ask })
+        this.write(c, 'approval/decided', { id, outcome: await new Promise((ok) => (c.answer = ok)) })
+        c.answer = null
+      }
       for (let i = 0; pace && i < 25 && !c.stop; i++) await wait(pace)
       if (!c.stop) this.write(c, 'tool/result', { ...at, message: { toolCallId: callId, content: [{ type: 'text', text: result }], isError: !!bad } }, {}, time)
     }
@@ -232,8 +239,8 @@ class Chats {
     if (m) {
       this.write(c, 'agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
       c.inbox.shift()
-      // The engine may shorten a long chat first. The message has left the inbox then and is in no record yet.
-      if (this.before) await wait(this.before)
+      // The engine may sum up a long chat first. The message has left the inbox then and is in no record yet.
+      if (this.before) { this.write(c, 'compaction/start', { compactionId: 'k', turn: c.turn }); await wait(this.before); this.write(c, 'compaction/end', { compactionId: 'k', turn: c.turn }) }
     }
     this.write(c, 'user/message', m || { id: 'm' + ++this.made, content: [{ type: 'text', text }], source: { kind: 'user' } }, { surfaceOp: 'append' }, time)
     for (const s of steps) if (!c.stop) await this.step(c, s, pace, time)
@@ -272,7 +279,7 @@ class Chats {
         this.write(c, 'agent/inbox/spliced', { target: 'next-turn', start, removedCount: 1, inserted: [], outcome: 'canceled' })
         return { accepted: true }
       },
-      'session/cancel': ({ request }) => { get(request).stop = true; return {} },
+      'session/cancel': ({ request }) => { const c = get(request); c.stop = true; c.answer?.('cancelled'); return {} },
       'session/state': ({ request }) => ({ running: get(request).run }),
       'session/events': ({ request }) => { const c = get(request), before = c.records.filter((r) => r.event.seq < request.beforeSeq); return { records: before.slice(-request.maxMessages), hasMore: before.length > request.maxMessages } },
     }
