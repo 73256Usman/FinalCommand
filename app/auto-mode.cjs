@@ -131,12 +131,22 @@ function pictures(slides, folder) {
   return Array.isArray(slides) && slides.every((s) => !s || typeof s !== 'object' || Object.entries(s).every(([k, v]) => !/image|picture|photo|path|file|src|logo|background|video|audio/i.test(k) || !v || (typeof v === 'string' && calm.mine(v, folder))))
 }
 function documents(a, folder) {
-  const { meant, output } = require('./pro-workbench.cjs'), action = meant(a)
+  const { meant, output, pdfChange } = require('./pro-workbench.cjs'), action = meant(a)
+  if (action === 'change_pdf') return pdf(a, pdfChange(a), output(a), folder)
   if (!/^(?:build_spreadsheet|build_slides|convert_doc)$/.test(action) || !written(output(a), folder)) return false
   if (action === 'build_spreadsheet') return true
   if (action === 'build_slides') return pictures(a.slides, folder) && Object.entries(a).every(([k, v]) => k === 'slides' || !/image|picture|logo|template|theme|background/i.test(k) || !v)
   const known = new Set(['action', 'file', 'outputPath', 'newPageAt'])
   return Object.keys(a).every((k) => known.has(k) || a[k] === undefined || a[k] === null || a[k] === '') && typeof a.file === 'string' && a.file.split('|').every((f) => plainText(f.trim(), folder))
+}
+
+// The PDF and the picture lie in the project, and so does the result. A file that is replaced can be brought back, and splitting replaces none.
+const PDFKEYS = new Set(['action', 'change', 'file', 'outputPath', 'pages', 'degrees', 'values', 'picture', 'near', 'widthCm', 'maxMB', 'texts'])
+function pdf(a, change, to, folder) {
+  if (typeof a.file !== 'string' || !/\.pdf$/i.test(a.file.trim()) || !calm.mine(a.file, folder) || Object.keys(a).some((k) => !PDFKEYS.has(k) && a[k] !== undefined && a[k] !== null && a[k] !== '')) return false
+  if (a.picture && (typeof a.picture !== 'string' || !calm.mine(a.picture, folder))) return false
+  if (change === 'split') return inProject(to, folder) || (!!to.trim() && !!calm.project(folder) && path.resolve(folder, to.trim()) === path.resolve(folder))
+  return /\.pdf$/i.test(to.trim()) && written(to, folder)
 }
 
 // ---- Web pages: only addresses that the person wrote or that a search has found. ----

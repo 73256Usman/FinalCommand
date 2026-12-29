@@ -50,6 +50,8 @@ function coerceToSchema(v, s, depth = 0) {
     // "-v in.csv out.csv" is a list. "My Files/in put.csv" may be one name, so the model is asked for a list.
     if (s.items?.type === 'string' && t && (!/[\s"']/.test(t) || LISTED.test(t))) return t.split(/\s+/)
   }
+  // A table of names and values that came as text, such as the fields of a form.
+  if (allowed.includes('object') && !allowed.includes('string') && typeof v === 'string' && /^\s*\{[\s\S]*\}\s*$/.test(v)) try { v = JSON.parse(v) } catch {}
   if (Array.isArray(v) && s.items) return v.map((item) => coerceToSchema(item, s.items, depth + 1))
   if (v && typeof v === 'object' && !Array.isArray(v) && s.properties) {
     const out = { ...v }
@@ -106,6 +108,7 @@ function validate(call, tools, leaked = []) {
   }
   return ''
 }
+const UNRUN = 'This is not finished. The model only wrote a script here, and it did not run in this step. Check which files are there already, then send "continue" to go on.'
 const parallelSafe = new Set([
   'read', 'glob', 'grep', 'read_image', 'search_sources', 'github_repository',
   'code_symbols', 'find_reference', 'file_identity', 'log_profile', 'data_profile',
@@ -149,7 +152,7 @@ function several(calls, fit) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, permits: inScope = () => true, forbids = () => '', once = () => true, why = () => '', paused = () => '', unread, locate, onUsage, onSkipped, stuck },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, permits: inScope = () => true, forbids = () => '', once = () => true, why = () => '', paused = () => '', unread, locate, onUsage, onSkipped, stuck },
 ) {
   const output = require('./answer-boundary.cjs')
   const permits = (call) => !forbids(call) && !paused(call) && inScope(call)
@@ -442,8 +445,10 @@ async function* gate(
         return
       }
     }
+    const bare = replacement?.text && onlyCode(replacement.text)
+    if (bare) replacement = { usage: replacement.usage }
     record?.(replacement?.text ? 'recovered' : 'stopped')
-    const notice = reason === 'required tool missing'
+    const notice = bare ? UNRUN : reason === 'required tool missing'
       ? 'The model did not request the required tool. This step was not completed.'
       : reason === 'token limit reached'
         ? 'Reached the output token limit during reasoning. Increase Max tokens or lower Reasoning level and send "continue" to resume.'
@@ -612,6 +617,17 @@ async function* gate(
         next.forEach((c) => locate?.(c))
         record?.('code_exec_guarded')
         yield* emit({ tool_calls: next.map((c, index) => ({ ...c, index })) }, 'tool_calls', spent)
+        return
+      }
+      // Only a script again, and it may not run: the person gets what was done so far in words, never a wall of code.
+      if (onlyCode(words)) {
+        let made
+        try { made = await rescue?.() } catch {}
+        if (!current()) throw Error('The request ended before recovery.')
+        const said = made?.text && !onlyCode(made.text) ? made.text : ''
+        if (said) try { warn = truthVerify?.(said) || '' } catch {}
+        record?.(said ? 'recovered' : 'stopped')
+        yield* emit({ content: said ? said + warn : UNRUN }, 'stop', output.totals(spent, made?.usage))
         return
       }
       try { warn = truthVerify?.(words) || '' } catch {}

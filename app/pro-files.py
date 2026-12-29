@@ -24,6 +24,9 @@ def ocr(p, page):
     if p.suffix.lower() == '.pdf':
         import pypdfium2 as pdf
         doc = pdf.PdfDocument(p)
+        # Without this a filled form is read as an empty one.
+        if doc.get_formtype():
+            doc.init_forms()
         pages = len(doc)
         if not (1 <= page <= pages):
             raise ValueError('page')

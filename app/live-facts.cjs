@@ -4,6 +4,16 @@
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
 const NOW = /\b(?:today(?:['’]s)?|tonight(?:['’]s)?|tomorrow(?:['’]s)?|right now|now|currently|current|at the moment|at present|as of|latest|live|so far|this (?:morning|afternoon|evening|week|weekend|month|year)|(?:on |this |next )(?:mon|tues|wednes|thurs|fri|satur|sun)day|next (?:bus|train|flight|ferry|tram|show|game|match))\b/i
 const VALUE = /\b(?:when|what time|until when|how (?:much|many|warm|cold|hot|high|low|late|early|long|full|strong|fast)|price[sd]?|costs?|rates?|worth|scores?|weather|temperatures?|forecast|humidity|wind|rain|snow|open(?:s|ed|ing)?|clos(?:e[sd]?|ing)|arriv\w*|depart\w*|leaves?|schedule|timetable|delay\w*|tides?|sunrise|sunset|stocks?|traffic|population|percent\w*)\b/i
+// Who holds a post and which version is the newest changes as well. The latest version of an essay or of an app of the person is nothing for that.
+const POST = /\bwho\b[^.?!\n]{0,60}\b(?:ceo|president|prime minister|chancellor|governor|mayor|champions?|record holder)\b/i, NEWEST = /\b(?:latest|newest|current|most recent)\b[^.?!\n]{0,40}\b(?:versions?|releases?)\b/i
+// "The latest version of the letter" is a text in this chat. A program has a name.
+const PROGRAM = /\b(?:python|node(?:\.?js)?|java(?:script)?|typescript|php|ruby|rust|golang|linux|ubuntu|debian|windows|macos|ios|android|chrome|firefox|docker|git|react|angular|vue|django|postgres\w*|mysql|sqlite)\b/i
+// "The current version of Obsidian?", "the latest Obsidian version". Not "the latest version in German" and not "the current version of the Miller contract".
+const PRODUCT = /\b(?:[Ll]atest|[Nn]ewest|[Cc]urrent|[Mm]ost recent)(?: stable| official)? (?:\p{Lu}[\p{L}\d.+-]*(?: [\p{Lu}\d][\p{L}\d.+-]*){0,3} (?:version|release)|(?:version|release)s? of (?:the )?\p{Lu}[\p{L}\d.+-]*(?: [\p{Lu}\d][\p{L}\d.+-]*){0,3}(?=\s*(?:[?!,]|\.?$|and\b|right now|now\b|today)))/u
+const PAPER = /\b(?:versions?|releases?) (?:notes?\b|of (?:the|a|an|this|that|it)\b(?! (?:\p{Ll}+ )?\p{Lu}))|\.(?:xlsx?|docx?|pptx?|pdf|md|html?)\b|\b(?:we|pasted?|discussed|wrote|sent|joined|up to date|letters?|plans?|budgets?|drafts?|clubs?|now that)\b/iu
+// Both words in one sentence: "The client wants the blue version. What should Lena do now?" asks about something else.
+const holds = (s) => !PAPER.test(s) && s.split(/(?<=[.?!])\s+|\n+/).some((x) => (NEWEST.test(x) && (PROGRAM.test(x) || PRODUCT.test(x))) || (NOW.test(x) && POST.test(x) && !/\b(?:should|or|my|game)\b/i.test(x)))
+const OWN = /\b(?:my|our|this|these) (?:[\w-]+ ){0,2}?(?:files?|documents?|docs?|drafts?|essays?|reports?|notes?|contracts?|projects?|repo\w*|branch|apps?|code|site|websites?|team|company|club|class|school|build|pc|computer|laptop|machine)\b|\b(?:installed|files?|documents?|drafts?|repo(?:sitory)?|branch|commit)\b/i
 // These always mean the value of this day, also without the word "today".
 const ALWAYS = /\b(?:weather|forecast|exchange rate|(?:share|stock|bitcoin|gold|oil|gas|fuel|electricity) price|sunrise|sunset|(?:high|low) tide|opening hours|timetable)\b/i
 const ASK = /\?|^\W*(?:(?:hey|hi|ok|so|and|please|pls|can you|could you|do you know)[,:]?\s+)*(?:tell me|give me|show me|check|look up|find(?: out)?|get me|when|what|whats|how|which|until|is|are|does|did|will|current|latest|today|weather|price)\b/i
@@ -18,7 +28,7 @@ const DATA = /(?<!\b(?:save|put|store|write|add|append|export|enter|note|copy)\b
 const stamped = (args, said) => /[\w-]\.(?:log|jsonl|ndjson|evtx|pcap\w*)\b/i.test(args + '\n' + String(said).slice(0, 2000)) || (String(said).match(/\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d|\b1[5-9]\d{8}(?:\d{3})?\b|^\W*(?:(?:Line )?\d+: )?(?:[01]?\d|2[0-3]):[0-5]\d\b|\b\d{1,2}[.\/](?:\d{1,2}|[A-Z][a-z]{2})[.\/]\d{4}[ ,;:T]+\d{1,2}:\d\d|\b[A-Z][a-z]{2} {1,2}\d{1,2} \d\d:\d\d:\d\d/gm) || []).length >= 2
 function live(ask) {
   const s = String(ask || '').trim()
-  return !!s && s.length < 500 && !DATA.test(s) && !s.includes('```') && ASK.test(s) && !OTHER.test(s) && !PAST.test(s) && (ALWAYS.test(s) || (NOW.test(s) && VALUE.test(s)))
+  return !!s && s.length < 500 && !DATA.test(s) && !s.includes('```') && ASK.test(s) && !OTHER.test(s) && !PAST.test(s) && (ALWAYS.test(s) || (NOW.test(s) && (VALUE.test(s) || (holds(s) && !OWN.test(s) && !require('./look-up.cjs').chained(s)))))
 }
 const CLOCK = /(?<![\d:.,-])(?:([01]?\d|2[0-3])[:.h]([0-5]\d)(?::[0-5]\d)?(?!\d|[.:]\d|\s*(?:%|°|percent|degrees|euros?|dollars?|usd|eur|kr))(?:\s*([ap])\.?\s?m\b)?|(1[0-2]|0?[1-9])\s*([ap])\.?\s?m\b)/gi
 const AMOUNT = /[$€£¥₹]\s?(\d[\d.,]*)|(?<![\w.,-])(-?\d[\d.,]*)\s*(?:(?:thousand|million|billion|k|m|bn)\s+)?(%|°\s?[CF]?|(?:percent|degrees|celsius|fahrenheit|USD|EUR|GBP|NOK|SEK|DKK|CHF|JPY|INR|PKR|euros?|dollars?|pounds?|cents?|kr(?:oner|onor)?|km\/h|kph|mph|m\/s|knots?|mm|cm|points?|goals?)\b)/gi

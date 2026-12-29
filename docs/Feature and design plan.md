@@ -123,7 +123,7 @@ Described in part 4.
    - **Done.** PDF files with page design, tables, pictures and every letter, made by the browser that is part of Windows, with a simple way as reserve.
    - **Done.** Slides with pictures, tables, a second line, notes and levels, in one design. A missing picture is an error and not an empty slide.
    - **Done.** The app also reads mails and mailboxes, archives, databases, e-books, RTF and OpenDocument files.
-2. **Next.** PDF tools: merge, split, rotate, fill in forms, sign with an image, compress, remove private text for good.
+2. **Built 2026-12-28, still to be tried in the real app with a local model.** PDF tools: merge, keep or take out pages, split, rotate, fill in forms, sign with an image, compress, remove private text for good. Checked by `docs/PdfChecks.cjs`.
 3. **Next.** Templates: use the person's own Word, Excel or PowerPoint file as the model for new ones.
 4. **Next.** Guided jobs for each field, each with its own checks:
    - Finance and accounting: reconciliation, budgets, forecasts, variance reports, invoices.

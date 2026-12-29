@@ -321,8 +321,10 @@ function calculationHint(question, calls, results) {
 function unrunScript(question, assistantText, tools, messages) {
   if (!question || !assistantText || !tools?.some((t) => t.function?.name === 'run_python')) return false
   if (/\.py\b|\b(?:script|code|program|function|example|show me|how (?:do|can|to))\b/i.test(question)) return false
-  return /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText) && requestedFiles(question).length > 0 && !quoted(question, assistantText, messages)
+  return /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText) && fileDue(question) && !quoted(question, assistantText, messages)
 }
+// A file that the request names, or one of a kind such as a workbook.
+const fileDue = (question) => requestedFiles(question).length > 0 || require('./wanted-kind.cjs').wanted(question).length > 0
 // An answer that is a script and nothing else, one time or four times over. The person asked for a result and gets something to run.
 function onlyScript(question, assistantText, messages) {
   const all = String(assistantText || ''), rest = all.replace(/```[\s\S]*?(?:```|$)/g, ' ')
@@ -450,6 +452,52 @@ const CHAT = /\b(?:without (?:saving|writing|changing|touching|editing|overwriti
 const FILL = /^\s*(?:pass|\.\.\.|raise\s+NotImplementedError(?:\(.*\))?|#\s*(?:TODO|FIXME|your code here|write your code here)\W*(?:implement(?: this| me)?)?\W*)$/i
 const rows = (t) => t.split(/\r?\n/).map((r) => r.trimEnd().replace(/:\s*(?:pass|\.\.\.)$/, ':')).filter((r) => r && !FILL.test(r))
 const holds = (now, old) => { const left = rows(now); return rows(old).every((r) => left.includes(r) && left.splice(left.indexOf(r), 1)) }
+// "def get(self, key): return None" in a file to be filled in is an empty function too. Only a value without any content counts: 250, 0.19 and True may be
+// settings of the person. And only a function that the request orders, or one of a class that it names and in which nothing works yet.
+const NONE = String.raw`(?:None|0(?:\.0+)?|""|''|\[\s*\]|\(\s*\)|\{\s*\}|(?:dict|list|set|tuple|str)\(\))`, KEY = String.raw`\s*(?:"[\w -]+"|'[\w -]+')\s*:\s*`
+const BLANK = new RegExp(`^(?:${NONE}|\\{${KEY}${NONE}(?:\\s*,${KEY}${NONE})*\\s*,?\\s*\\})?$`)
+const KEEP = /\b(?:stays?|keep|leave|unchanged|untouched|as (?:it|they) (?:is|are)|(?:not|don['’]?t|never|without) (?:chang|touch|alter|edit|modif)\w*)\b/i
+// Which lines begin inside of a text that goes over several lines. What looks like a function there is none.
+function inside(all) {
+  const out = []
+  let open = ''
+  for (const row of all) {
+    out.push(!!open)
+    for (const m of row.matchAll(/\\.|"""|'''|#|(["'])(?:\\.|(?!\1)[^\\])*\1/g)) {
+      if (open) { if (m[0] === open) open = '' } else if (m[0] === '#') break
+      else if (m[0] === '"""' || m[0] === "'''") open = m[0]
+    }
+  }
+  return out
+}
+function opened(text, question) {
+  const all = text.split(/\r?\n/)
+  if (KEEP.test(question) || all.some((r) => r.length > 500)) return text
+  const within = inside(all), deep = (r) => /^\s*/.exec(r)[0].length, list = [], classes = []
+  for (let i = 0; i < all.length; i++) {
+    if (within[i] || !all[i].trim()) continue
+    while (classes.length && deep(all[i]) <= classes.at(-1).depth && !/^\s*[#)]/.test(all[i])) classes.pop()
+    const c = /^(\s*)class\s+(\w+)/.exec(all[i])
+    if (c) { classes.push({ depth: c[1].length, name: c[2] }); continue }
+    if (!/^\s*(?:async\s+)?def\s/.test(all[i])) continue
+    const own = classes.at(-1), m = /^(\s*)(?:async\s+)?def\s+(\w+)\s*\([^()]*\)\s*(?:->\s*[^:()]+)?:(.*)$/.exec(all[i]), name = /def\s+(\w+)/.exec(all[i])?.[1]
+    if (!m) { list.push({ name, own, works: true }); continue }
+    const first = m[3].trim(), body = first && !first.startsWith('#') ? [[i, first]] : []
+    if (!body.length) for (let j = i + 1; j < all.length && (within[j] || !all[j].trim() || deep(all[j]) > m[1].length); j++) if (!within[j] && all[j].trim()) body.push([j, all[j].trim()])
+    // The description of the function stays, and it has to be in the new code as well.
+    const does = body.filter(([, r], n) => !(n === 0 && /^[rbuf]*["']/i.test(r)) && !FILL.test(r)), value = does.length === 1 && /^return\b(.*)$/.exec(does[0][1]), empty = !!value && BLANK.test(value[1].trim())
+    list.push({ name, own, works: does.length > 0 && !empty, at: empty ? does[0][0] : -1, line: i })
+  }
+  // "Implement `total(x)` with `tax()`" is about total. The other one is only used, and its value stays.
+  const item = '`?[\\w.]+(?:\\([^)]*\\))?`?', count = new Map()
+  for (const x of list) count.set(x.name, (count.get(x.name) || 0) + 1)
+  const code = (name) => new RegExp(`\\b(?:implement|complete|fill in|finish|write)\\s+(?:the\\s+)?(?:(?:function|method|class)(?:e?s)?\\s+)?(?:${item}\\s*(?:,\\s*(?:and\\s+)?|and\\s+|&\\s*)){0,8}\`?${name}\\b(?!\\.\\w)`, 'i').test(question)
+  for (const f of list) {
+    if (!(f.at >= 0) || f.works) continue
+    if ((code(f.name) && count.get(f.name) === 1) || (f.own && code(f.own.name) && !list.some((x) => x.own === f.own && x.works))) all[f.at] = f.at === f.line ? all[f.at].replace(/:\s*return\b.*$/, ':') : ''
+  }
+  return all.join('\n')
+}
 // The file as it was before this request, or null where this turn does not show that.
 function start(messages, file, folder, now) {
   const at = (f) => path.resolve(folder, String(f || '')).toLowerCase(), base = file.split('/').at(-1).replace(/\.py$/i, ''), run = (s) => /^(?:run_python|pwsh|bash)$/.test(s.name), change = (s) => /^(?:write|edit)$/.test(s.name)
@@ -473,7 +521,7 @@ function shownCode(question, assistantText, read, messages = [], folder = '.') {
   const now = blocks[0], code = (t) => t.split('\n').map((r) => r.trimEnd()).filter(Boolean).join('\n')
   if (code(old) === code(now)) return 'same'
   const first = start(messages, file, folder, old), empty = (t) => (t.match(/^\s*(?:pass|\.\.\.)\s*(?:#.*)?$/gm) || []).length, made = (t) => [...t.matchAll(/^\s*(?:async\s+)?(?:def|class)\s+(\w+)/gm)].map((m) => m[1])
-  if (first === null || !holds(now, first) || /^\s/.test(now) || empty(now) > empty(old)) return null
+  if (first === null || !holds(now, opened(first, question)) || /^\s/.test(now) || empty(now) > empty(old)) return null
   // Of its own version the model may change lines, but no function, decorator or line at the left edge may be missing.
   const left = made(now), edge = (t) => rows(t).filter((r) => !/^(?:\s+[^\s@]|[)\]}]|(?:async|def|class)\s)/.test(r)), whole = made(old).every((n) => left.includes(n) && left.splice(left.indexOf(n), 1)) && edge(old).every((r) => rows(now).includes(r))
   if (!made(old).length || !whole || now.length < old.length * 0.6 || /^\s*(?:#\s*)?\.\.\.|\b(?:rest of|existing code|as before|unchanged|same as (?:above|before))\b/im.test(now)) return null
@@ -494,4 +542,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { flat, fitting, noted, shownPage, shownCode, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, onlyScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }
+module.exports = { fileDue, flat, fitting, noted, shownPage, shownCode, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, onlyScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }

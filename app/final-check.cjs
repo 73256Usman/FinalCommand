@@ -119,8 +119,8 @@ function work(messages, folder) {
     } else if (name === 'doc_analytics') {
       const made = /"created":\s*"((?:[^"\\]|\\.)*)"/.exec(said)
       if (made) changed.set(path.resolve(folder, parse(`"${made[1]}"`)), [])
-      // A Word or PDF file that was turned out of another one is a made file as well.
-      for (const f of [parse(said).converted].flat().filter((x) => typeof x === 'string').slice(0, 20)) changed.set(path.resolve(folder, f), [])
+      // A Word or PDF file that was turned out of another one is a made file as well, and so is each part of a PDF that was split.
+      for (const f of [parse(said).converted, Array.isArray(parse(said).created) ? parse(said).created : []].flat().filter((x) => typeof x === 'string').slice(0, 20)) changed.set(path.resolve(folder, f), [])
     } else if (fixes.has(name)) {
       tried = true
       acted ||= name === 'run_python' || !LOOKS.test(String(parse(call.function.arguments).command ?? ''))
@@ -967,7 +967,7 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
     calls = reply?.choices?.[0]?.message?.tool_calls
   }
   // Only a correction counts. Another look at the file changes nothing.
-  const makes = calls?.[0]?.function?.name === 'doc_analytics' && /^(?:build_|convert_)/.test(parse(calls[0].function.arguments).action || '')
+  const makes = calls?.[0]?.function?.name === 'doc_analytics' && /^(?:build_|convert_|change_)/.test(parse(calls[0].function.arguments).action || '')
   if (calls && !makes && !fixes.has(calls[0]?.function?.name) && !(ask.startsWith(SURE + MERGE) && calls[0]?.function?.name === 'git_ops')) return { usage: reply.usage }
   if (calls?.length) {
     ;(turn.corrections ||= new Map()).set(calls[0].id, parse(calls[0].function.arguments))
