@@ -7,6 +7,9 @@ const root = path.resolve(process.env.FINALCOMMAND_ROOT || path.join(__dirname, 
 const { parts } = require(path.join(root, 'app', 'phone', 'desk.cjs')), kept = /PARTS = \[([^\]]+)\]/.exec(fs.readFileSync(path.join(root, 'app', 'phone', 'page', 'worker.js'), 'utf8'))[1].match(/'[^']+'/g).map((x) => x.slice(1, -1))
 assert.deepEqual([...kept].sort(), [...parts().files.keys()].filter((x) => x !== '/worker.js').sort())
 console.log('ok   The phone keeps every part of the page, and nothing else')
+// Safari takes a part that is named in advance out of its memory when the page loads itself anew, and parts of two versions come together.
+assert(!/preload|prefetch/.test(parts().files.get('/').body), 'the page names a part in advance')
+console.log('ok   No part of the page is named in advance')
 
 let from = path.join(root, 'runtime', 'desktop')
 // A new installation only has the window program under the name of the app. The copy never opens the app itself.

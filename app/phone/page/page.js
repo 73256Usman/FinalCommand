@@ -8,6 +8,7 @@ const bytes = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/
 const pause = (ms) => new Promise((r) => setTimeout(r, ms))
 // The icon on the Home Screen opens the page without the bars of Safari.
 const fromHome = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches
+document.documentElement.classList.toggle('home', fromHome)
 const UNUSED = 'It was locked because nobody used it for a while.', ANEW = 'FinalCommand was started again on your PC, or half a day has passed.'
 // One half of the sign-in. The other one is a cookie that no script can read, not even this one.
 let half = sessionStorage.getItem('half') || ''
@@ -19,9 +20,9 @@ let taken = false
 // ---- Asking the PC
 const sent = (body, signal) => ({ method: 'POST', cache: 'no-store', credentials: 'same-origin', signal, body: JSON.stringify(body), headers: { 'content-type': 'application/json', 'x-finalcommand': '1', ...(half && { 'x-finalcommand-key': half }) } })
 async function heard(res, key) {
-  // The app on the PC may be newer than this page. Each new one is fetched once, so the page never turns in a circle.
-  const other = res.headers.get('x-finalcommand-page')
-  if (other && other !== version && other !== sessionStorage.getItem('tried')) newer = other
+  // The app on the PC may be newer than this page. Each new one is fetched once an hour, so the page never turns in a circle.
+  const other = res.headers.get('x-finalcommand-page'), [last, at] = (sessionStorage.getItem('tried') || '').split(' ')
+  if (other && other !== version && (other !== last || Date.now() - at > 3600000)) newer = other
   if (res.ok) return void (taken ||= key === half)
   const said = await res.json().catch(() => ({}))
   // A late answer to the sign-in before this one says nothing about the new one. Whoever asked may ask again.
@@ -249,7 +250,7 @@ setInterval(() => {
 }, 1000)
 /** Lets go of the page that the phone kept, and loads the one that the PC has now. */
 async function renew() {
-  sessionStorage.setItem('tried', newer)
+  sessionStorage.setItem('tried', newer + ' ' + Date.now())
   newer = ''
   await globalThis.caches?.delete('page').catch(() => {})
   location.reload()
@@ -266,7 +267,7 @@ async function start(still = false) {
   let now
   try { now = await ask('state', {}, 8000) } catch { return screen === from && away() }
   if (screen !== from) return
-  if (newer) return renew()
+  if (newer && inside.quiet()) return renew()
   if (!now.paired) return stranger()
   idle = now.idle || idle
   if (now.open && half) return enter()

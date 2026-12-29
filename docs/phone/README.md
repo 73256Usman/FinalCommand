@@ -79,19 +79,25 @@ of the model or a file cannot bring in a script or a picture. Links lead out onl
 - **Messages.** Each one carries a number that the page makes. The page sends it again when the answer got lost, and the
   engine takes a number only once. While a job runs, a message waits at the PC, and "Take back" fetches it from there.
 - **The lock.** The page covers itself in the background and locks after five minutes without a touch. Then every chat leaves
-  the screen and the memory. Only what the person has typed or chosen and not sent yet waits for the next Face ID.
+  the screen and the memory. Only what the person has typed or chosen and not sent yet waits for the next Face ID. The small
+  picture among the open apps of the iPhone still shows the chat, because iOS takes it before the page hears that it went into
+  the background. No page can change that.
 - **The keyboard.** iOS lays it over the page and tells how much of the page can still be seen. The head, the chat and the
   message box then share that part, and they go there together with the keyboard. Safari would push the whole page up as well,
   so the page takes the tap on the message box itself, and a finger always finds something else to move. Safari may also make
-  the page smaller by itself. So the page remembers how tall it is without a keyboard, and only what can be seen counts.
+  the page smaller by itself. So the page remembers how tall it is without a keyboard, and only what can be seen counts. On its
+  side the phone leaves about 110 points above the keyboard. The page then shows only the newest line and a box of one line.
 - **The upper edge.** Nothing is fixed to the whole screen, because Safari paints the space behind its bars in the colour of
-  whatever was last fixed there. On the Home Screen iOS blurs what lies under the clock, and a part of the title with it. A
-  strip in the colour of the page lies there and prevents that. It makes way for a sheet, which darkens this place too.
+  whatever was last fixed there. On the Home Screen iOS blurs the place under the clock, and a part of the title with it. A
+  strip in the colour of the page prevents that. iOS only heeds it when it is as wide as the screen and more than 10 points
+  high. It makes way for a sheet, which darkens this place too.
 - **What stays on the phone.** The empty page (`worker.js` keeps it, so it opens without the PC too), one half of the
   sign-in until the page closes, and two settings: Chat or Work, and Ask or Auto. No chat, no name of a chat, no password.
   "Sign out this iPhone" removes all of it.
 - **A new version.** Every answer names the version of the page on the PC. When it is another one, the page throws away what
-  it kept and loads itself once, but never while somebody writes.
+  it kept and loads itself once an hour at most, but never while somebody writes or while words wait that were not sent. The
+  page must not name its scripts in advance (`modulepreload`): Safari takes those out of its memory when a page loads anew, so
+  old scripts would run next to new ones.
 
 ## Within reach
 

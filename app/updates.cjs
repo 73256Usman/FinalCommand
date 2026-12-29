@@ -1,7 +1,7 @@
 'use strict'
 // Looks now and then whether a newer version was released, and starts the setup that brings it.
 // Nothing about the person or the PC is sent. A copy that someone develops in is left alone.
-// Who installed from the branch "main" to test gets every change there. Everyone else only gets released versions.
+// Who installed from the branch "testing" gets every change there. Everyone else only gets released versions.
 const fs = require('fs'), path = require('path')
 const { spawn } = require('child_process')
 const REPO = '73256Usman/FinalCommand', BRANCH = 'release'
@@ -21,12 +21,13 @@ function build(root) {
   const head = git('HEAD').trim(), ref = /^ref: (refs\/[\w./-]+)$/.exec(head)?.[1]
   if (head) {
     const commit = ref ? git(ref).trim() || git('packed-refs').split('\n').find((l) => l.endsWith(' ' + ref))?.slice(0, 40) : head
-    return { main: false, commit: COMMIT.test(commit) ? commit : '' }
+    return { testing: false, commit: COMMIT.test(commit) ? commit : '' }
   }
   try {
     const b = JSON.parse(fs.readFileSync(path.join(root, 'setup', 'build.json'), 'utf8'))
-    return { main: b.branch === 'main', commit: COMMIT.test(b.commit) ? b.commit : '' }
-  } catch { return { main: false, commit: '' } }
+    // The branch was called "main" before. A copy from then goes on with "testing".
+    return { testing: b.branch === 'testing' || b.branch === 'main', commit: COMMIT.test(b.commit) ? b.commit : '' }
+  } catch { return { testing: false, commit: '' } }
 }
 const line = (t) => String(t).replace(/[\u0000-\u001f\u200b-\u202e\u2066-\u2069]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 160)
 class Updates {
@@ -39,7 +40,7 @@ class Updates {
     this.version = '0'
     try { this.version = JSON.parse(fs.readFileSync(path.join(root, 'app', 'version.json'), 'utf8')).version } catch {}
     Object.assign(this, build(root))
-    this.name = this.version + (this.main ? ` (main${this.commit && ' ' + this.commit.slice(0, 7)})` : '')
+    this.name = this.version + (this.testing ? ` (testing${this.commit && ' ' + this.commit.slice(0, 7)})` : '')
     this.next = null
   }
   at(...p) { return path.join(this.root, ...p) }
@@ -49,7 +50,7 @@ class Updates {
   async look(asked = false) {
     if (!this.able() || (!asked && !this.on())) return this.state()
     try {
-      if (this.main) await this.lookAtMain()
+      if (this.testing) await this.lookAtTesting()
       else await this.lookAtRelease()
     } catch { this.reached = false }
     this.tell()
@@ -62,8 +63,8 @@ class Updates {
     this.reached = !!v
     if (v) this.next = newer(v.version, this.version) ? { version: v.version, notes: (Array.isArray(v.notes) ? v.notes : []).filter((x) => typeof x === 'string').map(line).filter(Boolean).slice(0, 6) } : null
   }
-  async lookAtMain() {
-    const r = await this.get(`https://api.github.com/repos/${REPO}/commits?sha=main&per_page=30`)
+  async lookAtTesting() {
+    const r = await this.get(`https://api.github.com/repos/${REPO}/commits?sha=testing&per_page=30`)
     const text = r.ok ? await r.text() : ''
     const all = text && text.length < 2e6 ? JSON.parse(text) : null, list = Array.isArray(all) ? all.filter((c) => COMMIT.test(c?.sha)) : []
     this.reached = !!list.length
@@ -71,10 +72,10 @@ class Updates {
     const at = list.findIndex((c) => c.sha === this.commit), fresh = at < 0 ? list : list.slice(0, at)
     // A pull request says in its title what it brings. Its single steps are only named where there is no pull request.
     const says = fresh.map((c) => String(c.commit?.message || '').split(/\n+/)), asked = says.filter((m) => /^Merge pull request #/.test(m[0]) && m[1]).map((m) => m[1])
-    this.next = fresh.length ? { version: 'main ' + list[0].sha.slice(0, 7), notes: (asked.length ? asked : says.map((m) => m[0]).filter((m) => !/^Merge /.test(m))).map(line).filter(Boolean).slice(0, 6) } : null
+    this.next = fresh.length ? { version: 'testing ' + list[0].sha.slice(0, 7), notes: (asked.length ? asked : says.map((m) => m[0]).filter((m) => !/^Merge /.test(m))).map(line).filter(Boolean).slice(0, 6) } : null
   }
   begin() {
-    const soon = setTimeout(() => void this.look(), 20000), often = setInterval(() => void this.look(), (this.main ? 1 : 12) * 36e5)
+    const soon = setTimeout(() => void this.look(), 20000), often = setInterval(() => void this.look(), (this.testing ? 1 : 12) * 36e5)
     soon.unref?.(); often.unref?.()
   }
   // The setup works beside the app. It asks for the app to close only when everything is ready to change places.
@@ -84,7 +85,7 @@ class Updates {
     if (!this.next) throw Error('There is no newer version right now.')
     const env = { ...process.env, FC_FOLDER: this.root, FC_UPDATE: '1' }
     for (const k of ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'FC_PLAIN', 'FC_BRANCH']) delete env[k]
-    if (this.main) env.FC_BRANCH = 'main'
+    if (this.testing) env.FC_BRANCH = 'testing'
     const shell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     // Windows ends whatever the app starts together with the app. What this first step starts lives on.
     const step = "$p = Start-Process -FilePath $env:FC_SHELL -WindowStyle Hidden -PassThru -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File \"' + $env:FC_FOLDER + '\\setup\\install.ps1\"'); [Console]::Out.WriteLine($p.Id); $p.WaitForExit()"
