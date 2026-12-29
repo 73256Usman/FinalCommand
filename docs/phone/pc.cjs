@@ -39,12 +39,12 @@ async function pc({ place, port }) {
         net.heard.push(name)
         if (net.deaf && name === 'chat') return req.destroy()
         const up = http.request({ host: '127.0.0.1', port: to, method: req.method, path: req.url, headers, setHost: false }, (r) => {
+            if (net.version && r.headers['x-finalcommand-page']) r.headers['x-finalcommand-page'] = net.version
             // Only the live answers go on piece by piece.
-            if (name === 'chat' && r.statusCode === 200) { net.live++; res.on('close', () => net.live--).writeHead(200, r.rawHeaders); r.pipe(res); return void r.on('error', () => res.destroy()) }
+            if (name === 'chat' && r.statusCode === 200) { net.live++; res.on('close', () => net.live--).writeHead(200, r.headers); r.pipe(res); return void r.on('error', () => res.destroy()) }
             // The door has done it, and its answer does not reach the phone.
             if (net.lose === name) { net.lose = ''; r.resume(); return void r.on('end', () => res.destroy()) }
             if (net.crumbs) delete r.headers['set-cookie']
-            if (net.version && r.headers['x-finalcommand-page']) r.headers['x-finalcommand-page'] = net.version
             const all = []
             r.on('data', (d) => all.push(d)).on('end', () => { const body = /\.png$/.test(name) ? Buffer.concat(all) : Buffer.from(net.change(name, Buffer.concat(all).toString())); res.writeHead(r.statusCode, { ...r.headers, 'content-length': body.length }); res.end(body) })
           })

@@ -32,7 +32,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms).unref())
 // outside(url), problem(e). net, Book and pace only change in the tests.
 function desk(host) {
   const { options, problem, pace = 2000 } = host, net = host.net || require('./tailscale.cjs')
-  let book, door, link, way, pairing, owner = null, seen = { step: 'starting' }, files, url = '', cert = '', lock = null, lockAt = 0, trouble = '', slip = ''
+  let book, door, link, asks, way, pairing, owner = null, seen = { step: 'starting' }, files, url = '', cert = '', lock = null, lockAt = 0, trouble = '', slip = ''
   let timer, store, waiting = null, looking = 0, tries = 0, next = 0, proved = 0, closed = false
   const list = async () => (book ??= await new (host.Book || require('./book.cjs').Book)({ home: host.home }).open())
   const question = (name, number, signal) => host.confirm('Does your iPhone show ' + number + '?', '“' + name + '” wants to open FinalCommand on this PC. Allow it only when you are holding this phone right now and it shows the same number.', 'Allow', signal, 'No')
@@ -46,15 +46,17 @@ function desk(host) {
   }
   async function make() {
     if (door) return
-    const kept = await list(), { Door } = require('./door.cjs'), { Link } = require('./link.cjs'), { Pairing } = require('./pair.cjs')
+    const kept = await list(), { Door } = require('./door.cjs'), { Link } = require('./link.cjs'), { Asks } = require('./asks.cjs'), { Pairing } = require('./pair.cjs')
     const page = parts()
     files = page.files
     link = new Link()
     link.at(url)
+    asks = new Asks({ home: host.home, problem })
+    asks.at(url)
     way = new net.Way(moved)
     pairing = new Pairing({ book: kept, device: net.who, question })
-    const acts = require('./acts.cjs')({ link, areas: host.areas, work: host.work, models: host.models, state: host.state, change, level: host.level, removed: host.removed })
-    door = new Door({ book: kept, owner: () => owner, device: net.who, pairing, acts, ...page, problem })
+    const acts = require('./acts.cjs')({ link, asks, areas: host.areas, work: host.work, models: host.models, state: host.state, change, level: host.level, removed: host.removed })
+    door = new Door({ book: kept, owner: () => owner, device: net.who, pairing, acts, ...page, problem, changed: () => asks.watch(door.sessions.size > 0) })
   }
   // The way changed: it stands, it needs a yes on the website of Tailscale, or it is gone.
   function moved(state) {
@@ -140,12 +142,14 @@ function desk(host) {
     engine(at) {
       url = at || ''
       link?.at(url)
+      asks?.at(url)
     },
     async close() {
       closed = true
       clearTimeout(timer)
       if (!door) return
       leave()
+      asks.close()
       link.close()
       await door.close()
     },

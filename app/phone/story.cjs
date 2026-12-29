@@ -2,13 +2,15 @@
 // Turns what the engine reports about a chat into the few small messages a phone needs: who said what, which step runs
 // and when it ends. The instructions of the model, whole files and raw results stay on this PC.
 const fs = require('node:fs'), path = require('node:path')
-const LONGEST = 60000, SUMS = /^compaction\/(?:start|end)$/, ASKS = 'ask_user_question', RUNS = /^(?:pwsh|bash|run_python)$/
+const LONGEST = 60000, SUMS = /^compaction\/(?:start|end)$/
 const MODES = { 'read-only': 'ask', 'auto-files': 'auto', 'full-files': 'full' }
 const mode = (preset) => MODES[preset] || 'other'
 const ENDS = {
   aborted: 'Stopped.', interrupted: 'Stopped before it was done.', blocked: 'This was not allowed.',
   'max-tokens': 'The answer reached its longest length.', error: 'This stopped with an error. Your PC shows what happened.',
 }
+// What never ran did not fail either: the person said no, or the job was stopped before it came to that.
+const UNDONE = new Map([['APPROVAL_REJECTED', 'no'], ['SANDBOX_ESCALATION_REJECTED', 'no'], ['ABORTED_BEFORE_DISPATCH', 'off'], ['ASK_ABORTED', 'off']])
 // The steps have the names and the drawings of the chat page on the PC. They are read from its file, so both look the same.
 let table
 function names() {
@@ -33,6 +35,11 @@ function about(args) {
     return said ? short(said) : rows === 1 ? short(args.code) : rows + ' lines'
   }
   for (const k of ['file_path', 'outputPath', 'file', 'path', 'folder']) if (typeof args[k] === 'string' && args[k].trim()) return short(args[k].split('|').map(last).join(', '))
+  // What the model wanted to know. The window for the answer is a card of its own, see asks.cjs.
+  let list = args.questions
+  // Some models send the list as a text.
+  if (typeof list === 'string') try { list = JSON.parse(list) } catch {}
+  if (Array.isArray(list)) return short(list.map((q) => q?.question || '').join(' '))
   if (typeof args.url === 'string') try { return new URL(args.url).host.replace(/^www\./, '') } catch {}
   for (const k of ['command', 'query', 'question', 'find', 'expression', 'equation', 'plan', 'title', 'name', 'repo', 'message', 'text', 'goal', 'group']) if (typeof args[k] === 'string' && args[k].trim()) return short(args[k])
   return ''
@@ -44,7 +51,7 @@ function step(name, raw, state, output = '') {
   const [kind, doing, done] = act ? act[String(args?.action ?? '').trim().toLowerCase()] || act[''] || ['tool', 'Working', 'Done'] : steps.get(name) || ['tool', 'Using ' + plain, 'Used ' + plain]
   // A script that stopped with an error is not shown as if all went well.
   const broke = state === 'bad' || (kind === 'code' && state === 'ok' && /"exitCode":\s*-?[1-9]/.test(output))
-  return { kind, title: state === 'run' ? doing : state === 'off' ? doing + ' stopped' : broke ? (kind === 'ask' ? 'No question needed' : doing + ' failed') : done, detail: about(args), state: broke ? 'bad' : state }
+  return { kind, title: state === 'run' ? doing : state === 'no' ? 'Not allowed' : state === 'off' ? doing + ' stopped' : broke ? (kind === 'ask' ? 'No question needed' : doing + ' failed') : done, detail: about(args), state: broke ? 'bad' : state === 'no' ? 'off' : state }
 }
 const parts = (content) => (Array.isArray(content) ? content : typeof content === 'string' ? [{ type: 'text', text: content }] : [])
 const words = (content, gap) => {
@@ -55,19 +62,6 @@ const words = (content, gap) => {
 const letter = ({ content, source } = {}) => {
   const files = parts(content).filter((c) => c?.type !== 'text').length
   return { text: words(content, '\n'), ...(files && { files }), ...(source?.rpcId && { req: String(source.rpcId) }) }
-}
-// What the PC asks the person before it goes on: one line with the question, and below it what the question is about.
-const question = (id, at, text, about, code) => ({ t: 'add', item: { k: 'ask', id: 'q' + id, at, text: String(text).slice(0, 600), ...(about && { about: String(about).slice(0, 6000) }), ...(code && { code }) } })
-// The model itself asks: which of these, or what exactly.
-function choices(raw) {
-  try {
-    let { questions } = JSON.parse(raw)
-    if (typeof questions === 'string') questions = JSON.parse(questions)
-    const all = questions.map((q) => [String(q.question ?? ''), (Array.isArray(q.options) ? q.options : []).map((o) => String(o?.label ?? o ?? ''))])
-    return all.length === 1 ? [all[0][0], all[0][1].join('\n')] : [all.map(([text]) => text).join('\n')]
-  } catch {
-    return ['Your PC has a question.']
-  }
 }
 // The messages as they lie one below the other.
 function shelf() {
@@ -82,9 +76,8 @@ function shelf() {
 const page = (items, records, more) => ({ items: [...items.values()], ...(more && records.length && { before: records[0].event.seq }) })
 class Story {
   constructor() {
-    // The steps that have begun and not ended, the questions that wait for an answer, and the answer that is being written.
+    // The steps that have begun and not ended, and the answer that is being written.
     this.steps = new Map()
-    this.asks = new Set()
     this.live = null
     // What was written while a job runs lies in two lists of the engine. taken: what it has picked up, but not begun yet.
     this.lists = { 'next-step': [], 'next-turn': [] }
@@ -105,19 +98,11 @@ class Story {
     this.steps.set(id, { at, name, args })
     return { t: 'add', item: { k: 'step', id, at, ...step(name, args, 'run') } }
   }
-  /** A step that a job left behind when it was cut off does not turn for ever, and nobody waits for an answer any more. */
+  /** A step that a job left behind when it was cut off does not turn for ever. */
   leave(state = 'off') {
-    const left = [...[...this.steps].map(([id, s]) => ({ t: 'add', item: { k: 'step', id, at: s.at, ...step(s.name, s.args, state) } })), ...[...this.asks].map((id) => ({ t: 'drop', id }))]
+    const left = [...this.steps].map(([id, s]) => ({ t: 'add', item: { k: 'step', id, at: s.at, ...step(s.name, s.args, state) } }))
     this.steps.clear()
-    this.asks.clear()
     return left
-  }
-  ask(id, ...more) {
-    this.asks.add('q' + id)
-    return question(id, ...more)
-  }
-  answered(id) {
-    return this.asks.delete('q' + id) ? [{ t: 'drop', id: 'q' + id }] : []
   }
   /** What one line of the record means for the phone. Most lines mean nothing to it. */
   record({ type, seq, time, data, surfaceOp } = {}) {
@@ -141,17 +126,12 @@ class Story {
       if (this.live?.id === id) this.live.text = false
       return text.trim() ? [{ t: 'add', item: { k: 'say', id, at: time, text } }] : shown ? [{ t: 'drop', id }] : []
     }
-    if (type === 'tool/call') return [this.begin('t' + data.turn + '.' + data.step + '.' + data.callId, time, data.name, data.arguments), ...(data.name === ASKS ? [this.ask(data.callId, time, ...choices(data.arguments))] : [])]
-    if (type === 'approval/asked') {
-      const [text, ...about] = String(data.reason || 'May it go on?').split('\n')
-      return [this.ask(data.id, time, text, about.join('\n'), RUNS.test(data.toolName))]
-    }
-    if (type === 'approval/decided') return this.answered(data.id)
+    if (type === 'tool/call') return [this.begin('t' + data.turn + '.' + data.step + '.' + data.callId, time, data.name, data.arguments)]
     if (type === 'tool/result') {
       const id = 't' + data.turn + '.' + data.step + '.' + data.message?.toolCallId, s = this.steps.get(id)
       if (!s) return []
       this.steps.delete(id)
-      return [{ t: 'add', item: { k: 'step', id, at: s.at, ...step(s.name, s.args, data.error || data.message?.isError ? 'bad' : 'ok', words(data.message?.content, '\n')) } }, ...this.answered(data.message?.toolCallId)]
+      return [{ t: 'add', item: { k: 'step', id, at: s.at, ...step(s.name, s.args, UNDONE.get(data.error?.code) || (data.error || data.message?.isError ? 'bad' : 'ok'), words(data.message?.content, '\n')) } }]
     }
     if (type === 'turn/start') {
       this.runs = true

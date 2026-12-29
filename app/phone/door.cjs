@@ -101,11 +101,23 @@ class Door {
     if (!act) return this.refuse(req, res, 'not on the list', phone)
     if (act.use) session.used = this.now()
     if (act.live) return this.live(act, ctx, session)
-    const value = await act.run(body, { phone, session })
+    // The phone may be signed out while something else is waited for.
+    const here = () => this.sessions.get(session.key) === session && !this.stale(session)
+    const shut = () => { if (here()) return false; this.reply(res, 401, { error: 'Open the page with Face ID again.', locked: true }); return true }
+    let about, value
+    if (act.face) {
+      // Such an act needs the face of the person each time. The first request gets a question for the phone, and the second one
+      // brings the answer. What the yes is about was kept here with the question, so the second request cannot change it.
+      if (!body.passkey) {
+        about = await act.face(body, { phone, session })
+        return shut() || this.reply(res, 200, { challenge: this.ask(phone.id, name, about), site: ctx.site, key: phone.key.id })
+      }
+      about = await this.checked(ctx, name)
+      if (shut()) return
+    }
+    try { value = await act.run(body, { phone, session, about, here }) } catch (e) { if (shut()) return; throw e }
     if (act.note) this.book.note(act.note, phone)
-    // The phone may have been signed out while this ran.
-    if (!this.sessions.has(session.key) || this.stale(session)) return this.reply(res, 401, { error: 'Open the page with Face ID again.', locked: true })
-    this.reply(res, 200, value || {})
+    if (!shut()) this.reply(res, 200, value || {})
   }
   // A stranger learns nothing, not even that this is FinalCommand.
   refuse(req, res, why, phone) {

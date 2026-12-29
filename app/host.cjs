@@ -744,7 +744,7 @@ if (!app.requestSingleInstanceLock()) {
             signal?.addEventListener('abort', stop, { once: true })
             if (win.isMinimized()) win.flashFrame(true)
             win.webContents.send('fc-ask', { id, message, detail, label, no })
-          }), given),
+          }), given, { title: message, text: detail }),
       })
       const { Side, GITHUB } = require('./side-panel.cjs')
       side = new Side({

@@ -52,6 +52,7 @@ function patchTargets(a) {
   const patch = String(a.patch || a.input || a.patch_text || '')
   return [...patch.matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)].map((x) => x[1])
 }
+const REPLACES = 'This replaces the file that is there now.'
 function describe(exec, ctx) {
   const a = exec.arguments || {}
   if (writes.has(exec.name))
@@ -319,7 +320,7 @@ function gate(ctx, exec, base) {
     if (commands.has(exec.name)) decisions.set(exec, { full, accepted: false })
     return base
   }
-  const [title, what] = describe(exec, ctx), detail = what + (!office && there(output(exec))?.isFile?.() ? '\nThis replaces the file that is there now.' : '')
+  const [title, what] = describe(exec, ctx), detail = what + (!office && there(output(exec))?.isFile?.() ? '\n' + REPLACES : '')
   // A yes counts for the whole command, so only for one that was shown whole.
   if (commands.has(exec.name) && String(a.command ?? '').length <= 4000) decisions.set(exec, { full, accepted: false })
   if (access === 'auto') asking(exec)
@@ -619,5 +620,5 @@ function verifyExport(body, turn, frame, folder) {
   return file
 }
 module.exports = {
-  confirms, OWN_QUESTION, ANSWERED, NEEDLESS,
+  confirms, OWN_QUESTION, ANSWERED, NEEDLESS, REPLACES, describe, files,
   startOf, chatOf, verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal }

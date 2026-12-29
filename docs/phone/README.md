@@ -40,10 +40,30 @@ The list is in `app/phone/acts.cjs`. What is not in it does not exist for a phon
 | From the phone | Only at the PC |
 | --- | --- |
 | Read chats and write messages | Full access |
-| Take back a message that still waits | Terminal and safety settings |
-| Start and stop jobs in Ask or Auto | Installing programs, connecting services |
-| Choose the model and how long it thinks | Payments, sign-ins, publishing, deleting, pairing a phone |
-| Sign this phone out | The yes before a step (the phone shows the question) |
+| Take back a message that still waits | A terminal, and settings that protect or run the PC |
+| Start and stop jobs in Ask or Auto | Sign-ins, stored passwords and connected services |
+| Allow one step with Face ID, or turn it down | The folder of FinalCommand, with the chats and settings in it |
+| Answer a question of the model | Steps that the phone cannot show whole |
+| Choose the model and how long it thinks | The screen, the mouse and the keyboard of the PC |
+| Sign this phone out | Pairing a phone |
+
+## The yes before a step
+
+In Ask, and in Auto before anything risky, the PC waits for a yes. The window shows the question, and so does the phone. The
+first answer counts, and the card on the other side goes away.
+
+- **The whole step.** The phone shows the command, the script or the text of the file word for word. For a command that starts
+  a script, it shows what stands in the script too. The PC compares the question with the step that the engine has written
+  down. Where the two differ, only the PC may say yes.
+- **What it can do.** A step that deletes, installs or sends something says so, and so does one that uses the internet, reaches
+  outside the project or touches a file with keys. The signs are in `signs.cjs`. Such a list has gaps. What protects is that
+  the person reads the step and gives the yes with their face.
+- **One yes, one step.** Face ID is asked anew each time. The yes fits only to this phone, this chat, this step and what the
+  phone has shown of it. It counts once and for two minutes. Before the step runs, the PC looks again whether anything changed.
+- **What stays at the PC** is in `may.cjs`, and the card gives the reason. From the phone the person can still turn such a
+  step down. In a chat with Full access the phone gives no yes and no answer.
+- **A no** needs no Face ID, only the open page. It ends the job, as at the PC.
+- **Questions of the model** can be answered with a tap or in own words. Questions from windows of the app itself are only told.
 
 ## The page
 
@@ -57,7 +77,7 @@ of the model or a file cannot bring in a script or a picture. Links lead out onl
 - **Messages.** Each one carries a number that the page makes. The page sends it again when the answer got lost, and the
   engine takes a number only once. While a job runs, a message waits at the PC, and "Take back" fetches it from there.
 - **The lock.** The page covers itself in the background and locks after five minutes without a touch. Then every chat leaves
-  the screen and the memory. Words that were typed and not sent yet are the only thing that waits for the next Face ID.
+  the screen and the memory. Only what the person has typed or chosen and not sent yet waits for the next Face ID.
 - **What stays on the phone.** The empty page (`worker.js` keeps it, so it opens without the PC too), one half of the
   sign-in until the page closes, and two settings: Chat or Work, and Ask or Auto. No chat, no name of a chat, no password.
   "Sign out this iPhone" removes all of it.
@@ -73,6 +93,9 @@ of the model or a file cannot bring in a script or a picture. Links lead out onl
 | `book.cjs` | The list of phones, sealed by Windows for the person who is signed in |
 | `door.cjs` | The server on 127.0.0.1, the sign-in and its end |
 | `acts.cjs` | Everything a phone may ask for |
+| `asks.cjs` | The questions that the jobs wait with, and the way of an answer back to the engine |
+| `may.cjs` | What a step looks like on the phone, and whether a yes from there counts |
+| `signs.cjs` | What the words of a command or a script tell about it |
 | `link.cjs` | Signs in to the engine as a second program beside the window. Its key never leaves the PC |
 | `story.cjs` | Turns the engine's record into small messages: who said what, and which step runs |
 | `desk.cjs` | Joins everything with the app: the switch, the way through the network, the settings page |
@@ -91,6 +114,9 @@ The settings page itself is `app/phone.js` with `app/phone.css`.
 `docs/PhoneChecks.cjs` tests the door, and `docs/PhonePairChecks.cjs` the connecting, with a phone made of code and small
 stand-ins for the engine and for Tailscale (`docs/phone/stand-in.cjs`). Every way of breaking in is in there, and each of them
 has to fail.
+
+`docs/PhoneAskChecks.cjs` tests the yes before a step: a few hundred sample steps with what the phone has to say about them
+(`docs/phone/steps.cjs`), and then every way to get a yes without the person. New signs belong into the samples first.
 
 `docs/PhonePageChecks.cjs` opens the real page in a small separate copy of the window program. It has the size of an iPhone,
 fingers and Face ID, and behind it is a PC with chats that are made up (`docs/phone/pc.cjs`). A check can cut the connection,

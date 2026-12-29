@@ -70,7 +70,8 @@ function leaves(name, args) {
   if (name === 'net_recon' && /^(?:ip_intel|intel|whois|rdap|rdns|ip_lookup|lookup)$/i.test(String(args.action || '').trim())) return '\nA public address is sent to a name server and to arin.net.'
   return ''
 }
-function words(name, args) {
+// The window shows long values shortened. A phone, where the person can scroll, asks for more of them.
+function words(name, args, { one = 800, all = 4000 } = {}) {
   const action = name === 'doc_analytics' ? require('./pro-workbench.cjs').meant(args) : String(args.action ?? '').trim(), known = (action === 'change_pdf' && own(PDF, require('./pro-workbench.cjs').pdfChange(args))) || own(own(DO, name), action === 'stash' && /^(?:pop|apply)$/i.test(args.op || args.name) ? 'stash_pop' : action.toLowerCase()) || own(ONE, name)
   const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(name) || []
   const spaced = (s) => plain(s, 80).replace(/[_-]+/g, ' ').trim()
@@ -81,9 +82,9 @@ function words(name, args) {
     .filter(([key, value]) => value !== undefined && value !== null && value !== '' && !(key === 'action' && known))
     // Further lines of a value stand further in, so they never look like a line of the question itself.
     .map(([key, value]) => {
-      const v = opened(key, value), text = plain(show(v), 800, true)
+      const v = opened(key, value), text = plain(show(v), one, true)
       return `${label(key)}:${!flat(v) && text.includes('\n') ? '\n    ' : ' '}${text.replace(/\n/g, '\n    ')}`
     })
-  return [title, plain(lines.join('\n'), 4000, true) + leaves(name, args)]
+  return [title, plain(lines.join('\n'), all, true) + leaves(name, args)]
 }
 module.exports = { words, plain }

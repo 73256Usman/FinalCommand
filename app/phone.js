@@ -68,6 +68,7 @@
   const DID = {
     on: 'The phone page was switched on', off: 'The phone page was switched off', paired: '{} was connected', removed: '{} was signed out at the PC', left: '{} signed itself out', open: '{} opened the page',
     message: '{} sent a message', back: '{} took a message back', stop: '{} stopped a job', mode: '{} changed between Ask and Auto', model: '{} chose a model', level: '{} changed how long the model thinks',
+    allow: '{} allowed a step', deny: '{} said no to a step', answer: '{} answered a question',
   }
   // The door writes down in short why it turned somebody away.
   const did = (l) => (l.what === 'refused' ? 'Turned away: ' + esc(l.why) + (l.from ? ', ' + esc(l.from) : '') : (DID[l.what] || '{} ' + esc(l.what)).replace('{}', l.phone ? quoted(l.phone) : 'A phone'))
@@ -89,7 +90,7 @@
     now = s
     if (!own?.isConnected) return
     if (!going(s) || s.pair.step !== 'code') code = null
-    put('phIntro', s.on ? '' : `<p>Read your chats, write to them and stop a job from your iPhone, wherever you are. Everything stays on this PC. The iPhone only shows it.</p><ul class="phFacts"><li><b>Only your devices reach it.</b> The page lives in a private network of your own (Tailscale). It is not on the internet.</li><li><b>Only you open it.</b> Each iPhone is connected once here at the PC, and the page asks for Face ID.</li><li><b>Some things stay here.</b> Full access, safety settings, new programs, payments and sign-ins cannot be touched from the phone.</li></ul>`)
+    put('phIntro', s.on ? '' : `<p>Read your chats, write to them and stop a job from your iPhone, wherever you are. Everything stays on this PC. The iPhone only shows it.</p><ul class="phFacts"><li><b>Only your devices reach it.</b> The page lives in a private network of your own (Tailscale). It is not on the internet.</li><li><b>Only you open it.</b> Each iPhone is connected once here at the PC, and the page asks for Face ID.</li><li><b>Your yes counts once.</b> When a step needs your permission, the iPhone shows the step and asks for Face ID, each time.</li><li><b>Some things stay here.</b> Full access, safety settings, payments and sign-ins cannot be touched from the phone.</li></ul>`)
     put('phTrouble', s.trouble ? `<p>${esc(s.trouble)}</p>` : s.lost ? '<p>The list of your phones could not be opened, so nobody gets in. Connect your iPhone again.</p>' : '')
     put('phSteps', s.on ? `<ol>${steps(s)}</ol>` : '')
     put('phEnds', soon(s) ? `<p>Tailscale signs this PC out on ${esc(new Date(s.ends).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }))}, and your page stops then. You can switch that off for this PC.</p>${act('expiry', 'How it works')}` : '')

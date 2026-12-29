@@ -108,6 +108,13 @@ const few = async (c) => {
 }
 const WORDS = Array.from({ length: 90 }, (_, i) => 'word' + i).join(' ')
 const slow = (c, words = WORDS) => { c.pace = 20; c.reply = (text) => (/quick/.test(text) ? [['Quick answer.']] : [[words]]) }
+// A project that is really there, because the PC looks at the files that a step names.
+const project = path.join(dir, 'project')
+fs.mkdirSync(project)
+fs.writeFileSync(path.join(project, 'build.py'), 'import shutil\nshutil.rmtree("out")\n')
+/** The next jobs want to do these steps, one after the other, and ask before each of them. */
+const asksFor = (c, ...steps) => { c.folder = project; c.pace = 10; c.reply = () => [...steps.map(([name, args]) => [[name, args, 'ok', false, true]]), ['All tidy.']] }
+const decided = (c, id) => c.all.get(id).records.filter((r) => r.event.type === 'approval/decided').map((r) => r.event.data.outcome)
 const said = (pc, id, words) => pc.chats.all.get(id).records.filter((r) => r.event.type === 'user/message' && r.event.data.content[0].text === words).length
 /** The page writes down what the finger does and when something new is drawn, each with its time. */
 const TRAIL = `;window.testTrail = []; const note = (what) => testTrail.push([what, performance.now()])
@@ -301,24 +308,284 @@ const CHECKS = {
     assert.match(await s.js(`document.querySelectorAll('#flow .say')[1].innerText`), /^word0 word1 /, 'what was written before the stop stays')
     assert.equal(said(pc, 'plan', 'quick Third'), 0)
   },
-  async 'A question of the PC is shown word for word, and says where to answer it'() {
-    const { pc, s } = await world({ chats: few }), c = pc.chats, plan = c.all.get('plan'), bad = '<b>rm</b> -r "$HOME/old"\n  && echo done'
-    c.pace = 10
-    c.reply = () => [[['pwsh', { command: bad, description: 'Tidy up' }, 'ok', false, 'Run this command?\n' + bad]], ['All tidy.']]
+  async 'A step is shown word for word, and Face ID allows it once'() {
+    const { pc, s } = await world({ chats: few }), c = pc.chats, bad = 'echo "<b>bold</b>"\n  && rm -r "$HOME/old"'
+    asksFor(c, ['pwsh', { command: bad, description: 'Tidy up', workdir: 'shop', run_in_background: true }])
     await s.chat('Plan for the week', 'Can you plan')
     await s.send('Tidy up')
-    await s.sees('Answer this at your PC.')
-    assert.deepEqual(await s.js(`return [document.querySelector('.ask strong').textContent, document.querySelector('.ask p').textContent, flow.lastChild.previousSibling.className, said.textContent, send.ariaLabel]`), ['Run this command?', bad, 'you', 'Run this command?', 'Stop'], 'and nothing looks as if it ran already')
+    await s.sees('Allow once')
+    assert.deepEqual(await s.js(`return [document.querySelector('.ask h2').textContent, document.querySelector('.ask .run').textContent, document.querySelector('.ask small').textContent, document.querySelector('.ask .warn').textContent, flow.lastChild.previousSibling.className, said.textContent, send.ariaLabel, box.classList.contains('lit')]`), ['Run this command?', bad, 'In the folder shop\nIt goes on in the background.', 'This can delete files or data.', 'you', 'Your PC waits for you. Run this command?', 'Stop', false], 'and nothing looks as if it ran already')
     await s.away(true); await s.away(false)
-    await s.sees('Answer this at your PC.')
-    plan.answer('allowed-once')
+    await s.sees('Allow once')
+    // Somebody else holds the phone.
+    await s.cdp('WebAuthn.setUserVerified', { authenticatorId: s.authenticatorId, isUserVerified: false })
+    await wait(420)
+    await s.tap('Allow once')
+    await s.sees('Face ID was not finished. Try again.')
+    assert.deepEqual([decided(c, 'plan'), pc.net.heard.filter((x) => x === 'allow').length], [[], 1], 'the PC has only asked for Face ID')
+    await s.cdp('WebAuthn.setUserVerified', { authenticatorId: s.authenticatorId, isUserVerified: true })
+    await s.tap('Allow once')
     await s.sees('All tidy.')
-    assert.equal(await s.js(`document.querySelectorAll('.ask').length`), 0)
+    assert.deepEqual([decided(c, 'plan'), pc.net.heard.filter((x) => x === 'allow').length, await s.js(`document.querySelectorAll('.ask').length`)], [['allowed-once'], 3, 0])
+    // The next one needs a yes of its own.
     await s.send('And again')
-    await s.sees('Answer this at your PC.')
+    await s.sees('Allow once')
+    assert.equal(decided(c, 'plan').length, 1)
     await s.tap('#send')
     await s.sees('Stopped.')
     assert.equal(await s.js(`document.querySelectorAll('.ask').length`), 0, 'nobody waits for it any more')
+  },
+  async 'A no ends the job, and what only the PC may allow has no other button'() {
+    const { pc, s } = await world({ chats: few }), c = pc.chats, buttons = () => s.js(`[...document.querySelectorAll('.ask button')].map((n) => n.textContent)`)
+    asksFor(c, ['pwsh', { command: 'Set-ExecutionPolicy Unrestricted' }])
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.send('Go on')
+    await s.sees('This changes settings that protect or run your PC. Only you at your PC can allow it.')
+    assert.deepEqual(await buttons(), ['Reject'])
+    await wait(420)
+    await s.js(`const { credentials } = navigator, get = credentials.get.bind(credentials); window.faces = 0; credentials.get = (x) => { window.faces++; return get(x) }`)
+    await s.tap('Reject')
+    await s.sees('You declined that action.')
+    await wait(200)
+    assert.deepEqual([decided(c, 'plan'), pc.net.heard.includes('allow'), await s.js(`[document.querySelectorAll('.ask').length, window.faces]`)], [['rejected'], false, [0, 0]])
+    assert.deepEqual(await s.js(`return [[...document.querySelectorAll('.steps li')].at(-1).innerText, document.querySelectorAll('.steps .bad').length]`), ['Not allowed Set-ExecutionPolicy Unrestricted', 0])
+    // The chat gets Full access at the PC while the phone shows a question.
+    asksFor(c, ['pwsh', { command: 'echo hi' }])
+    await s.send('And now')
+    await s.sees('Allow once')
+    c.all.get('plan').preset = 'full-files'
+    await wait(420)
+    await s.tap('Allow once')
+    await s.sees('This chat has Full access. Only you at your PC can allow it.')
+    assert.deepEqual([await buttons(), decided(c, 'plan').length], [['Reject'], 1])
+    // Answered at the PC.
+    c.all.get('plan').answer('allowed-once')
+    await s.until(`!document.querySelector('.ask')`, 'the end of the card')
+    await s.sees('All tidy.')
+  },
+  async 'A card that comes up under the finger is not pressed by mistake'() {
+    const { pc, s } = await world({ chats: few }), c = pc.chats
+    asksFor(c, ['pwsh', { command: 'echo hi' }])
+    await s.chat('Plan for the week', 'Can you plan')
+    const early = (words) => s.js(`return void new MutationObserver((_, me) => { const b = [...document.querySelectorAll('.ask button')].filter((n) => /${words}/.test(n.textContent)); if (b.length) { me.disconnect(); for (const n of b) n.click() } }).observe(flow, { childList: true, subtree: true })`)
+    await early('Reject|Allow')
+    await s.send('Go on')
+    await s.sees('Allow once')
+    await wait(500)
+    assert.deepEqual([decided(c, 'plan'), pc.net.heard.filter((x) => /allow|deny/.test(x))], [[], []])
+    await s.tap('Reject')
+    await s.sees('You declined that action.')
+    // The same for the next of several questions.
+    c.reply = () => [[['ask_user_question', { questions: [{ id: 'a', question: 'Which color?' }, { id: 'b', question: 'Which day?' }] }]], ['All tidy.']]
+    await early('Skip')
+    await s.send('Plan it')
+    await s.sees('Which color?')
+    await wait(500)
+    assert.equal(await s.text('.count'), '1 of 2')
+    await s.js(`const skip = () => [...document.querySelectorAll('.ask button')].find((n) => n.textContent === 'Skip').click(); skip(); await new Promise((r) => setTimeout(r, 60)); skip()`)
+    await wait(500)
+    assert.deepEqual([await s.text('.count'), c.open.size], ['2 of 2', 1])
+    await s.tap('Skip')
+    await s.sees('All tidy.')
+  },
+  async 'A yes that gets lost on the way is not given twice'() {
+    const { pc, s } = await world({ chats: few }), c = pc.chats
+    asksFor(c, ['pwsh', { command: 'git push' }])
+    // What gets lost is the answer after Face ID. The browser may send the same yes once more by itself.
+    pc.net.change = (name, text) => { if (name === 'allow' && text.includes('challenge')) pc.net.lose = 'allow'; return text }
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.send('Send it')
+    await s.sees('This can send something from your PC.')
+    await wait(420)
+    await s.tap('Allow once')
+    await s.sees('All tidy.')
+    await wait(300)
+    assert.deepEqual([decided(c, 'plan'), pc.net.lose, await s.js(`[document.querySelectorAll('.ask').length, toast.hidden]`)], [['allowed-once'], '', [0, true]], 'the PC has it, so there is nothing to say')
+  },
+  async 'A step that changes while the phone shows it is looked at again'() {
+    const { pc, s } = await world({ chats: few }), c = pc.chats, file = path.join(project, 'clean.py'), heard = () => pc.net.heard.filter((x) => x === 'allow').length
+    fs.writeFileSync(file, 'print("harmless")\n')
+    asksFor(c, ['pwsh', { command: 'python clean.py', workdir: project }])
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.send('Go on')
+    await s.sees('What stands in clean.py')
+    assert.equal(await s.js(`return document.querySelector('.ask .warn') === null`), true)
+    await wait(420)
+    fs.writeFileSync(file, 'import shutil\nshutil.rmtree("out")\n')
+    // The finger goes on tapping. That is no yes to what comes up under it.
+    await s.js(`return void new MutationObserver((_, me) => { if (document.querySelector('.ask .warn')) { me.disconnect(); for (const n of document.querySelectorAll('.ask button')) n.click() } }).observe(flow, { childList: true, subtree: true })`)
+    await s.tap('Allow once')
+    await s.sees('This changed just now. Look at it again.')
+    await s.sees('This can delete files or data.')
+    await wait(500)
+    assert.deepEqual([await s.text('.ask .part .run'), decided(c, 'plan'), heard()], ['import shutil\nshutil.rmtree("out")', [], 1])
+    await s.tap('Allow once')
+    await s.sees('All tidy.')
+    assert.deepEqual([decided(c, 'plan'), heard()], [['allowed-once'], 3])
+  },
+  async 'Two steps at once: the card stands for the one that waits, and the other one is seen'() {
+    const { pc, s } = await world({ chats: few }), c = pc.chats, plan = c.all.get('plan')
+    asksFor(c, ['pwsh', { command: 'git push' }])
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.send('Go on')
+    await s.sees('Allow once')
+    c.write(plan, 'tool/call', { turn: plan.turn, step: plan.step, callId: 'c9.9', name: 'read', arguments: '{"file_path":"list.md"}' })
+    await s.until(`[...document.querySelectorAll('.steps li')].some((n) => n.innerText.includes('list.md'))`, 'the step that runs')
+    assert.equal(await s.js(`return [...document.querySelectorAll('.steps')].some((n) => n.innerText.includes('git push'))`), false)
+    plan.answer('rejected')
+    await s.sees('You declined that action.')
+  },
+  async 'Behind Face ID the step stays in sight, and a page that locks takes the question back'() {
+    const { pc, s } = await world({ chats: few }), c = pc.chats
+    asksFor(c, ['pwsh', { command: 'git push' }])
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.send('Send it')
+    await s.sees('Allow once')
+    await s.js(`return void (navigator.credentials.get = ({ signal }) => new Promise((_, no) => { window.face = 'open'; signal.addEventListener('abort', () => { window.face = 'gone'; no(signal.reason) }) }))`)
+    await wait(420)
+    await s.tap('Allow once')
+    await s.until(`window.face === 'open'`, 'Face ID')
+    assert.deepEqual(await s.js(`dispatchEvent(new Event('blur')); return [document.body.classList.contains('away'), [...document.querySelectorAll('.ask button')].map((n) => n.disabled)]`), [false, [true, true]])
+    assert.equal(await s.js(`testAway(true); return document.body.classList.contains('away')`), true, 'in the background it is covered all the same')
+    await s.away(false)
+    await s.tap('#back'); await s.tap('#more'); await s.tap('Lock now')
+    await s.until(`window.face === 'gone'`, 'the end of the question')
+    assert.deepEqual(decided(c, 'plan'), [])
+    assert(!(await s.all()).includes('git push'))
+  },
+  async 'A long step is read from its beginning'() {
+    const { pc, s } = await world({ chats: few }), c = pc.chats, code = Array.from({ length: 120 }, (_, i) => `print('Line ${i}')`).join('\n')
+    asksFor(c, ['run_python', { code }], ['write', { file_path: 'notes.txt', content: 'First\n' + 'more\n'.repeat(60) + 'Last' }])
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.send('Go on')
+    await s.sees('Run this script?')
+    const seen = (sel) => s.js(`const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(), top = document.querySelector('#chat header').getBoundingClientRect().bottom; return r.top >= top - 2 && r.bottom <= below.getBoundingClientRect().top + 30`)
+    await wait(500)
+    assert.deepEqual([await seen('.ask h2'), await seen('.ask .pair')], [true, false])
+    // Something moves below, and the place where the person reads stays.
+    await s.js(`words.value = 'a\\nb\\nc'; words.dispatchEvent(new Event('input')); await new Promise((r) => setTimeout(r, 200)); words.value = ''; words.dispatchEvent(new Event('input'))`)
+    await wait(200)
+    assert.deepEqual([await seen('.ask h2'), await s.js(`[down.hidden, down.ariaLabel, down.classList.contains('dot')]`)], [true, [false, 'To the question of your PC', true]])
+    await s.tap('#down')
+    await s.until(`down.hidden`, 'the end of the step')
+    await wait(500)
+    assert.equal(await seen('.ask .pair'), true)
+    // Whoever comes back to the chat begins at the beginning again.
+    await s.tap('#back'); await s.tap('Plan for the week'); await s.sees('Run this script?')
+    await wait(500)
+    assert.deepEqual([await seen('.ask h2'), await seen('.ask .pair')], [true, false])
+    await s.tap('Allow once')
+    // A file shows its first lines, and all of them on a tap.
+    await s.until(`document.querySelector('.ask .part')`, 'the file')
+    assert.equal(await s.js(`document.querySelector('.ask .part .run').matches('.cut')`), true)
+    await s.tap('Show all')
+    assert.deepEqual(await s.js(`return [document.querySelector('.ask .part .run').matches('.cut'), document.querySelector('.ask .part .run').textContent.endsWith('Last'), document.querySelectorAll('.ask .part button').length]`), [false, true, 0])
+    await wait(420)
+    await s.tap('Allow once')
+    await s.sees('All tidy.')
+    assert.deepEqual(decided(c, 'plan'), ['allowed-once', 'allowed-once'])
+  },
+  async 'A question of the model is answered with a tap or in own words'() {
+    const { pc, s } = await world({ chats: few }), c = pc.chats, card = () => s.js(`return [document.querySelector('.ask h2').textContent, [...document.querySelectorAll('.ask .choices button')].map((n) => n.querySelector('b').textContent + (n.ariaChecked === 'true' ? ' yes' : '')), document.querySelector('.ask textarea').value, document.querySelector('.ask .main').disabled]`)
+    const own = async (words) => { await s.tap('.ask textarea'); await s.cdp('Input.insertText', { text: words }) }
+    // Nobody answers a question in less than half a second, so the page takes no answer that early.
+    const next = async (words = 'Next') => { await wait(420); await s.tap(words) }
+    c.pace = 10
+    c.reply = () => [[['ask_user_question', { questions: [
+      { id: 'a', question: 'Which color?', detail: 'For the front door', options: [{ label: '<i>Red</i> (Recommended)', description: 'Like the roof' }, { label: 'Blue' }] },
+      { id: 'b', question: 'Which rooms?', multi_select: true, options: [{ label: 'Hall' }, { label: 'Kitchen' }] }, { id: 'c', question: 'Which day?' },
+    ] }]], ['All tidy.']]
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.send('Plan the painting')
+    await s.sees('Which color?')
+    await s.write('Not for this question')
+    assert.deepEqual(await card(), ['Which color?', ['<i>Red</i> Recommended', 'Blue'], '', true])
+    assert.equal(await s.js('flow.lastChild.previousSibling.className'), 'you', 'the question itself is no step that runs')
+    assert.deepEqual((await s.text('.ask')).split(/\s*\n\s*/).slice(0, 4), ['1 of 3', 'Which color?', 'For the front door', '<i>Red</i> Recommended'])
+    assert.equal(await s.text('.ask .choices small'), 'Like the roof')
+    // One answer: what was touched last counts.
+    await s.tap('Red'); await s.tap('Blue')
+    assert.deepEqual(await card(), ['Which color?', ['<i>Red</i> Recommended', 'Blue yes'], '', false])
+    const field = () => s.js(`return [document.querySelector('.ask textarea').matches('.off'), document.activeElement.matches('.ask textarea')]`)
+    await own('Green, please')
+    assert.deepEqual(await card(), ['Which color?', ['<i>Red</i> Recommended', 'Blue'], 'Green, please', false])
+    assert.deepEqual(await field(), [false, true])
+    assert.equal(await s.js(`getComputedStyle(box).display`), 'none', 'two boxes for words are one too many')
+    await s.tap('Red')
+    assert.deepEqual(await card(), ['Which color?', ['<i>Red</i> Recommended yes', 'Blue'], 'Green, please', false])
+    assert.deepEqual(await field(), [true, true], 'the words step back, and the keyboard stays where it is')
+    await s.js(`document.activeElement.blur()`)
+    await next()
+    // Several answers, and own words with them.
+    assert.deepEqual(await card(), ['Which rooms?', ['Hall', 'Kitchen'], '', true])
+    await s.sees('You can choose more than one.')
+    await s.tap('Kitchen'); await s.tap('Hall'); await s.tap('Hall')
+    const stairs = 'and the stairs\nand the attic\nand the garage'
+    await own(stairs)
+    assert.deepEqual(await card(), ['Which rooms?', ['Hall', 'Kitchen yes'], stairs, false])
+    // Above the keyboard the words stay in sight.
+    await s.cdp('Emulation.setDeviceMetricsOverride', { width: 393, height: 420, deviceScaleFactor: 2, mobile: true })
+    await wait(300)
+    assert.equal(await s.js(`const r = document.querySelector('.ask textarea').getBoundingClientRect(); return r.top >= document.querySelector('#chat header').getBoundingClientRect().bottom && r.bottom <= innerHeight`), true)
+    await s.cdp('Emulation.setDeviceMetricsOverride', { width: 393, height: 852, deviceScaleFactor: 2, mobile: true })
+    await next()
+    await s.tap('[aria-label="Previous question"]')
+    assert.deepEqual(await card(), ['Which rooms?', ['Hall', 'Kitchen yes'], stairs, false])
+    // Whoever locks the phone in between finds everything as it was.
+    await s.js(`document.activeElement.blur()`)
+    await s.tap('#back'); await s.tap('#more'); await s.tap('Lock now'); await s.tap('Open with Face ID'); await s.tap('Plan for the week')
+    await s.sees('Which rooms?')
+    assert.deepEqual(await card(), ['Which rooms?', ['Hall', 'Kitchen yes'], stairs, false])
+    assert.equal(await s.js(`const b = document.querySelector('.ask textarea'); return b.clientHeight >= b.scrollHeight && b.clientHeight > 70`), true, 'all three lines can be read')
+    await next()
+    await s.sees('3 of 3')
+    assert.equal(c.open.size, 1)
+    await own('Monday')
+    await next('Skip')
+    await s.sees('All tidy.')
+    assert.deepEqual(JSON.parse(c.all.get('plan').records.findLast((r) => r.event.type === 'tool/result').event.data.message.content[0].text), { answers: [{ id: 'a', selected: ['<i>Red</i>'] }, { id: 'b', selected: ['Kitchen'], custom: stairs }, { id: 'c', selected: [] }] })
+    assert.deepEqual(await s.js(`[words.value, document.querySelectorAll('.ask').length]`), ['Not for this question', 0], 'the message box kept its words')
+  },
+  async 'What the PC asks in a window of its own is only told'() {
+    const { pc, s } = await world({ chats: few }), asking = require(path.join(CODE, 'asking.cjs'))
+    let yes
+    await s.chat('Plan for the week', 'Can you plan')
+    const job = asking.run({ chat: 'plan', current: () => true }, () => asking.hold(() => new Promise((r) => (yes = r)), undefined, { title: 'Start this program?', text: 'game.exe' }))
+    await s.sees('Answer this at your PC.')
+    assert.deepEqual(await s.js(`return [document.querySelector('.ask').innerText.split(/\\s*\\n\\s*/), document.querySelectorAll('.ask button').length]`), [['Start this program?', 'game.exe', 'Answer this at your PC.'], 0])
+    yes(true)
+    await job
+    await s.until(`!document.querySelector('.ask')`, 'the end of the card')
+    // A yes to the use of the screen comes as a question of the model.
+    const plan = pc.chats.all.get('plan'), screen = pc.chats.question(plan, 'user-questions/request', { questions: [{ id: 'a', question: 'May I use the screen?', intent: 'approval', options: [{ label: 'Yes' }, { label: 'No' }] }] })
+    await s.sees('Your phone cannot show this kind of question. Answer it at your PC.')
+    assert.deepEqual(await s.js(`return [document.querySelector('.ask').innerText.split(/\\s*\\n\\s*/).slice(0, 3), document.querySelectorAll('.ask :is(button, textarea)').length]`), [['May I use the screen?', 'Yes', 'No'], 0])
+    plan.answer({ answers: [] })
+    await screen
+    await s.until(`!document.querySelector('.ask')`, 'its end')
+  },
+  async 'The list says which chat needs the person, from everywhere'() {
+    const { pc, s } = await world({ chats: async (c, pc) => { await few(c); c.add('maps', { title: 'About old maps', at: ago(1), place: 'w1' }); pc.areas.kept.maps = 'chat'; await c.turn('maps', 'Tell me', [['Old maps.']]) } }), c = pc.chats
+    asksFor(c, ['pwsh', { command: 'echo hi' }])
+    await s.here()
+    const job = c.turn('code', 'Go on', c.reply())
+    // It comes first, also when another chat is newer.
+    c.all.get('code').at = ago(30)
+    await s.away(true); await s.away(false)
+    await s.sees('Needs you')
+    assert.deepEqual(await s.js(`return [[...rows.children].slice(0, 2).map((n) => (n.querySelector('.what') || n).textContent), rows.children[1].matches('.done:not(.run)'), rows.children[2].tagName, document.querySelectorAll('#areas .dot').length]`), [['Needs you', 'Fix the shop page'], true, 'H2', 0])
+    await s.tap('#areas [data-area=chat]')
+    assert.deepEqual(await s.js(`return [...areas.children].map((n) => [n.classList.contains('dot'), n.ariaLabel])`), [[false, null], [true, 'Work, your PC needs you']])
+    await s.tap('About old maps')
+    await s.until(`back.classList.contains('dot') && back.ariaLabel.includes('needs you')`, 'the sign on the way back')
+    await s.tap('#back'); await s.tap('#areas [data-area=work]'); await s.tap('Fix the shop page')
+    await s.until(`document.querySelector('.ask')`, 'the question')
+    assert.equal(await s.js(`back.classList.contains('dot')`), false, 'the chat that is open needs no sign')
+    c.all.get('code').answer('allowed-once')
+    await job
+    await s.sees('All tidy.')
+    await s.tap('#back')
+    await s.loses('Needs you')
   },
   async 'A new chat begins where and how the person wants it'() {
     const { pc, s } = await world({ chats: few }), c = pc.chats
@@ -464,6 +731,8 @@ const CHECKS = {
     await s.away(false)
     assert.notEqual(await s.js(`document.elementFromPoint(200, 400).id`), 'cover')
     await until(() => pc.net.live === 1, 'the live answer again')
+    // The iPhone takes its picture for the app switcher as soon as the page has lost the focus.
+    assert.deepEqual(await s.js(`const id = () => document.elementFromPoint(200, 400).id === 'cover'; dispatchEvent(new Event('blur')); const gone = id(); dispatchEvent(new Event('focus')); return [gone, id()]`), [true, false])
     await s.away(true)
     await until(() => !pc.net.live, 'its end')
     const asked = pc.net.heard.length
@@ -539,11 +808,19 @@ const CHECKS = {
     await s.until(`sessionStorage.getItem('tried') === 'newer' && document.querySelector('#rows .row')`, 'the page again')
     await wait(1600)
     assert.equal(loads, 1)
-    // And now it really has one.
+    // And now it really has one. It waits as long as the person is asked something.
+    const plan = pc.chats.all.get('plan'), done = pc.chats.question(plan, 'user-questions/request', { questions: [{ id: 'a', question: 'Which day?' }] })
+    await s.tap('Plan for the week'); await s.sees('Which day?')
     net.version = 'newest'
     net.change = (name, text) => (name === '/version.js' ? `globalThis.newest = 1\nexport const version = 'newest'` : text)
     await s.away(true); await s.away(false)
-    await s.until(`window.newest === 1 && document.querySelector('#rows .row')`, 'the newer page')
+    await wait(1600)
+    assert.equal(loads, 1)
+    plan.answer({ answers: [] })
+    await done
+    await s.until(`!document.querySelector('.ask')`, 'the end of the question')
+    await s.away(true); await s.away(false)
+    await s.until(`window.newest === 1 && document.querySelector('#rows .row, #flow > *')`, 'the newer page')
     await wait(1200)
     assert.equal(loads, 2)
   },
@@ -603,11 +880,11 @@ const CHECKS = {
     await s.sees('This chat is not there any more.')
     await s.until(`inside.dataset.at === 'list'`, 'the list')
     await s.until(`!rows.textContent.includes('Plan for the week')`, 'the list without it')
-    // The app hides a chat that it deleted before the engine forgets it.
+    // The app hides a chat that it deleted before the engine forgets it. The list says so too, also while no live answer gets through.
     await s.tap('Fix the shop page'); await s.sees('It works again.')
     pc.gone.push('code')
+    pc.net.deaf = true
     await s.away(true); await s.away(false)
-    await s.sees('This chat is not there any more.')
     await s.until(`inside.dataset.at === 'list' && rows.textContent.includes('No work here yet.')`, 'the empty list')
   },
   async 'A message that is on its way while the page locks is there after Face ID, and arrives once'() {
@@ -671,7 +948,7 @@ const CHECKS = {
 }
 for (const [width, height, letters, what] of [[320, 568, 0, 'the smallest phone'], [393, 852, 0, 'a usual phone'], [320, 568, 28, 'the smallest phone with large letters'], [393, 852, 53, 'a usual phone with the largest letters'], [844, 390, 0, 'a phone that lies on its side']])
   CHECKS['Every screen fits on ' + what] = async () => {
-    const { s } = await world({ width, height, letters, dark: width !== 320, chats: async (c) => { await few(c); c.add('full', { title: 'All rights', at: ago(1), place: 'w1', preset: 'full-files' }); await c.turn('full', 'Sort it', [['Sorted.']]) } })
+    const { pc, s } = await world({ width, height, letters, dark: width !== 320, chats: async (c) => { await few(c); c.add('full', { title: 'All rights', at: ago(1), place: 'w1', preset: 'full-files' }); await c.turn('full', 'Sort it', [['Sorted.']]) } })
     const look = async (screen) => {
       await wait(350)
       const slips = await s.js(`
@@ -699,6 +976,13 @@ for (const [width, height, letters, what] of [[320, 568, 0, 'the smallest phone'
     await s.tap('#new'); await s.until('welcome.innerText'); await look('new')
     await s.write('Words that need more than one line in the box. '.repeat(3)); await look('typed')
     await s.js(`words.value = ''; words.dispatchEvent(new Event('input'))`)
+    await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)
+    const c = pc.chats, job = async (reply) => { c.folder = project; c.pace = 10; void c.turn('plan', 'Go on', reply, { pace: 10 }); await s.until(`document.querySelector('.ask')`, 'the card') }
+    await s.tap('Plan for the week')
+    await job([[['pwsh', { command: 'python build.py --out averyveryverylongnameofafolderthathasnogapsinitatall', workdir: 'sub' }, 'ok', false, true]]])
+    await look('a step'); await s.js(`chatScroll.scrollTop = 1e6`); await look('the end of a step'); c.all.get('plan').answer('rejected'); await s.until(`!document.querySelector('.ask')`)
+    await job([[['ask_user_question', { questions: [{ id: 'a', question: 'Which of these two colors should the front door have?', multi_select: true, options: [{ label: 'Dark red (Recommended)', description: 'Fits the brick' }, { label: 'Blue' }] }, { id: 'b', question: 'When?' }] }]]])
+    await look('a question'); await s.js(`chatScroll.scrollTop = 1e6`); await look('the end of a question'); await s.tap('Skip'); await s.sees('2 of 2'); await s.until(`document.querySelector('.count button')`); await look('the next question'); c.all.get('plan').answer({ answers: [] }); await s.until(`!document.querySelector('.ask')`)
     await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)
     await s.tap('All rights'); await s.sees('Full access'); await look('full')
     await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)

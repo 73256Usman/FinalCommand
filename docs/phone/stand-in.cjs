@@ -176,9 +176,10 @@ function engine({ answers, streams, calls = [] }) {
 }
 /** Chats that live: whoever listens to one hears what is said in it, letter by letter, as from the engine. */
 class Chats {
-  constructor() { Object.assign(this, { all: new Map(), places: [], pinned: [], hears: new Set(), made: 0, reply: null }) }
-  add(id, { title = '', preset = 'read-only', at = Date.now(), pin = false, place } = {}) {
-    const c = { id, title, preset, at, records: [], seq: 0, turn: 0, live: null, run: false, inbox: [] }
+  // folder: where the chats work, unless one of them has another place. open: the questions that a job waits with.
+  constructor() { Object.assign(this, { all: new Map(), places: [], pinned: [], hears: new Set(), made: 0, reply: null, folder: '', open: new Map(), rings: new Set() }) }
+  add(id, { title = '', preset = 'read-only', at = Date.now(), pin = false, place, cwd } = {}) {
+    const c = { id, title, preset, at, cwd, records: [], seq: 0, turn: 0, live: null, run: false, inbox: [] }
     this.all.set(id, c)
     if (pin) this.pinned.push(id)
     this.places.find((p) => p.workspaceId === place)?.sessionIds.push(id)
@@ -189,6 +190,24 @@ class Chats {
     const event = { type, seq: ++c.seq, time, data, ...more }
     c.records.push({ type: 'event', event })
     this.tell(c, { type: 'event', event })
+  }
+  /**
+   * A job waits for a yes or for an answer. Everybody who signed in to answer hears of it. The first answer counts, and the
+   * others hear that it is over. c.answer is the window on the PC.
+   */
+  question(c, event, request) {
+    const eventId = 'y' + ++this.made, q = { type: 'waterfall', event, eventId, agentId: c.id, request }
+    return new Promise((ok) => {
+      const over = (value, who) => {
+        if (!this.open.delete(eventId)) return
+        c.answer = null
+        for (const ring of this.rings) if (ring.id !== who) ring.item({ type: 'cancel', eventId })
+        ok(value)
+      }
+      this.open.set(eventId, { q, over })
+      c.answer = over
+      for (const ring of this.rings) ring.item(q)
+    })
   }
   /** One step of an answer. parts: words, or a step as [name, arguments, result, failed, question]. pace: how long a word takes. */
   async step(c, parts, pace = 0, time) {
@@ -218,14 +237,23 @@ class Chats {
     c.live = null
     send({ type: 'end', outcome: { kind: 'committed', eventType: type, seq: c.seq } })
     if (c.stop) return
-    for (const [callId, name, args, result = 'done', bad, ask] of calls) {
+    // A step that never ran has a result too, with the reason in it.
+    const undone = (callId, text, name, code) => void this.write(c, 'tool/result', { ...at, message: { toolCallId: callId, content: [{ type: 'text', text: 'Error: ' + text }], isError: true }, error: { name, code } }, {}, time)
+    for (let [callId, name, args, result = 'done', bad, ask] of calls) {
       this.write(c, 'tool/call', { ...at, callId, name, arguments: JSON.stringify(args) }, {}, time)
-      if (ask) {
-        // The job waits until a check gives the answer, or until a stop.
-        const id = 'y' + ++this.made
-        this.write(c, 'approval/asked', { id, toolName: name, callId, reason: ask })
-        this.write(c, 'approval/decided', { id, outcome: await new Promise((ok) => (c.answer = ok)) })
-        c.answer = null
+      if (name === 'ask_user_question') {
+        result = JSON.stringify(await this.question(c, 'user-questions/request', { questions: args.questions.map(({ multi_select, ...q }) => ({ ...q, ...(multi_select && { multiSelect: true }) })) }) || {})
+        if (c.stop) return undone(callId, name + ' was aborted before the user answered', 'UserQuestionError', 'ASK_ABORTED')
+      } else if (ask) {
+        // The job waits until somebody gives the answer, or until a stop. ask: the words of the question, true for those of the
+        // app, or everything that the engine says when it asks for itself.
+        const [title, detail] = require('../../app/file-access.cjs').describe({ name, arguments: args }), { reason, ...more } = ask.reason ? ask : { reason: ask === true ? title + '\n' + detail : ask }, id = 'a' + ++this.made
+        this.write(c, 'approval/asked', { id, toolName: name, callId, reason })
+        const outcome = await this.question(c, 'approval/request', { toolName: name, callId, reason, ...more })
+        this.write(c, 'approval/decided', { id, outcome })
+        if (c.stop) return undone(callId, 'tool call aborted before dispatch', 'AbortError', 'ABORTED_BEFORE_DISPATCH')
+        // A no ends the job. The app says so in the place of the model.
+        if (outcome === 'rejected') { undone(callId, `the user rejected tool "${name}"`, 'ApprovalError', 'APPROVAL_REJECTED'); c.no = true; return this.step(c, ['You declined that action. I stopped without retrying it.'], pace, time) }
       }
       for (let i = 0; pace && i < 25 && !c.stop; i++) await wait(pace)
       if (!c.stop) this.write(c, 'tool/result', { ...at, message: { toolCallId: callId, content: [{ type: 'text', text: result }], isError: !!bad } }, {}, time)
@@ -234,7 +262,7 @@ class Chats {
   /** A question of the person and what is done about it. m: the message, when it lay in the inbox before. */
   async turn(id, text, steps = [], { pace = 0, m, time, end = 'completed' } = {}) {
     const c = this.all.get(id)
-    Object.assign(c, { turn: c.turn + 1, step: 0, run: true, stop: false, at: time || Date.now() })
+    Object.assign(c, { turn: c.turn + 1, step: 0, run: true, stop: false, no: false, at: time || Date.now() })
     this.write(c, 'turn/start', { turn: c.turn }, {}, time)
     if (m) {
       this.write(c, 'agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
@@ -243,7 +271,7 @@ class Chats {
       if (this.before) { this.write(c, 'compaction/start', { compactionId: 'k', turn: c.turn }); await wait(this.before); this.write(c, 'compaction/end', { compactionId: 'k', turn: c.turn }) }
     }
     this.write(c, 'user/message', m || { id: 'm' + ++this.made, content: [{ type: 'text', text }], source: { kind: 'user' } }, { surfaceOp: 'append' }, time)
-    for (const s of steps) if (!c.stop) await this.step(c, s, pace, time)
+    for (const s of steps) if (!c.stop && !c.no) await this.step(c, s, pace, time)
     Object.assign(c, { run: false, live: null })
     this.write(c, 'turn/end', { turn: c.turn, reason: { kind: c.stop ? 'aborted' : end } }, {}, time)
   }
@@ -259,7 +287,7 @@ class Chats {
   get answers() {
     const get = (r) => { const c = this.all.get(r.sessionId ?? r.address?.sessionId); if (!c) throw Error('no such session'); return c }
     return {
-      'session/list': () => ({ items: [...this.all.values()].map((c) => ({ sessionId: c.id, updatedAt: c.at, running: c.run, projections: { values: { title: c.title, permissions: { currentValue: c.preset }, sessionListMetadata: { blank: false, lastPromptAt: c.at }, subagent: null } } })) }),
+      'session/list': () => ({ items: [...this.all.values()].map((c) => ({ sessionId: c.id, updatedAt: c.at, running: c.run, cwd: c.cwd || this.folder, projections: { values: { title: c.title, permissions: { currentValue: c.preset }, sessionListMetadata: { blank: false, lastPromptAt: c.at }, subagent: null } } })) }),
       'session/create': ({ request }) => ({ sessionId: this.add('new' + ++this.made, { preset: 'full-files', place: request.workspaceId }).id }),
       'permissionPresets/set': ({ request }) => { const c = get(request); c.preset = request.preset; this.write(c, 'permission/preset', { preset: request.preset }); return {} },
       'session/prompt': async ({ request }) => {
@@ -280,6 +308,11 @@ class Chats {
         return { accepted: true }
       },
       'session/cancel': ({ request }) => { const c = get(request); c.stop = true; c.answer?.('cancelled'); return {} },
+      // An answer to something that is over already is taken without a word.
+      '$events/result': ({ clientId, eventId, outcome }) => {
+        if (![...this.rings].some((ring) => ring.id === clientId) || outcome?.kind !== 'result') throw Error('no such client')
+        this.open.get(eventId)?.over(outcome.value, clientId)
+      },
       'session/state': ({ request }) => ({ running: get(request).run }),
       'session/events': ({ request }) => { const c = get(request), before = c.records.filter((r) => r.event.seq < request.beforeSeq); return { records: before.slice(-request.maxMessages), hasMore: before.length > request.maxMessages } },
     }
@@ -287,6 +320,14 @@ class Chats {
   get streams() {
     return {
       'workspace/follow': (_args, item) => { item({ type: 'baseline', value: { items: this.places, archivedSessionIds: [], pinnedSessionIds: this.pinned } }) },
+      '$events': (_args, item) => {
+        const ring = { id: 'client' + ++this.made, item }
+        item({ type: 'ready', clientId: ring.id })
+        item({ type: 'emit', event: 'something/else', args: [] })
+        for (const { q } of this.open.values()) item(q)
+        this.rings.add(ring)
+        return () => this.rings.delete(ring)
+      },
       'session/follow': ({ request }, item, fail) => {
         const c = this.all.get(request.address.sessionId), hears = { id: c?.id, item }
         if (!c) return void fail('session/not-found')
