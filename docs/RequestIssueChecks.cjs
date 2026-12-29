@@ -39,6 +39,7 @@ async function open() {
     let body = ''
     for await (const x of q) body += x
     sent.push(JSON.parse(body))
+    if (typeof says === 'function') return says(sent.at(-1), r)
     r.writeHead(200, { 'content-type': 'text/event-stream' }).end((Array.isArray(says) ? [{ delta: { tool_calls: [{ index: 0, id: 'x' + ++ids, type: 'function', function: { name: says[0], arguments: JSON.stringify(says[1]) } }] } }, { delta: {}, finish_reason: 'tool_calls' }] : [{ delta: { content: says } }, { delta: {}, finish_reason: 'stop' }]).map((c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n').join('') + 'data: [DONE]\n\n')
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
@@ -325,7 +326,7 @@ async function toFill() {
     return [r?.choices[0].message.tool_calls[0].function.name, offered?.includes('ask_user_question'), sent[0].max_tokens]
   }
   const made = await forced('make me a spreedshheet for youtube'), asks = await forced('make a spreadsheet from the report')
-  check(made.join() === 'doc_analytics,false,3000' && asks.join() === 'ask_user_question,,1200', '139: the app insists on the file, or takes the question', [made, asks])
+  check(made.join() === 'doc_analytics,false,8192' && asks.join() === 'ask_user_question,,8192', '139: the app insists on the file, or takes the question', [made, asks])
   // The whole way: the first note says so, and only there.
   const note = async (ask, files) => { const r = await whole(ask, files); return [r.sent.tool_choice, /What is not known yet needs no question: leave those cells empty/.test(JSON.stringify(r.sent.messages))].join() }
   check((await note('make me a spreedshheet for youtube')) === 'required,true' && (await note('make an invoice in excel for Acme')) === 'required,false', '139: and says so from the start', [await note('make me a spreedshheet for youtube'), await note('make an invoice in excel for Acme')])
@@ -1496,10 +1497,11 @@ async function lookedOnce() {
   const locks = "import os, glob\nimport pandas as pd\ndf = pd.read_csv('Credit.csv')\nfor name in glob.glob('*.csv'):\n    os.replace(name, name + '.locked')\nprint(len(df))"
   const shape = '(40, 5)\nID             int64\nIncome       float64\nEducation      int64\ndtype: object\n', peek = "import pandas as pd\ndf = pd.read_csv('Credit.csv')\nprint(df.shape)\nprint(df.dtypes)", look = (out = shape, code = peek) => ran(out, code), fence = (s) => 'Here is the script:\n\n```python\n' + s + '\n```'
   const info = "<class 'pandas.core.frame.DataFrame'>\nRangeIndex: 40 entries, 0 to 39\nData columns (total 5 columns):\n #   Column     Non-Null Count  Dtype  \n---  ------     --------------  -----  \n 0   ID         40 non-null     int64  \n 1   Income     40 non-null     float64\ndtypes: float64(1), int64(4)\nmemory usage: 1.7 KB\nIndex(['ID', 'Income'], dtype='object')"
-  const { engine } = bridge, json = engine.json
+  const { engine, opts } = bridge, json = engine.json
+  bridge.opts = () => ({ ...opts(), max: 8192 })
   let forced = 0, back = ''
   // The model is asked in vain, and only the form with no room for text brings a call.
-  engine.json = async (u, b) => { if (u !== '/completion' || !/exactly this script|needs a tool before/.test(b.prompt || '')) return json(u, b); const mine = /exactly this script/.test(b.prompt); forced += mine; return { content: JSON.stringify({ tool: 'run_python', arguments: { code: mine ? back : 'print(1)' } }) } }
+  engine.json = async (u, b) => { if (u !== '/completion' || !/exactly this script|needs a tool before/.test(b.prompt || '')) return json(u, b); const mine = /exactly this script/.test(b.prompt); forced += mine; return { content: JSON.stringify({ tool: 'run_python', arguments: { code: mine ? back : 'print(1)' } }).slice(0, b.n_predict * 3) } }
   const go = async ({ files = [credit], request = ask, steps = look(), show = work, gives = show, said = fence(show), before = [] } = {}) => {
     forced = 0; back = gives
     const session = 'looked' + ++chats
@@ -1538,16 +1540,113 @@ async function lookedOnce() {
       const r = await go(more)
       check(!r.forced && !r.code, '263: no script is forced ' + what, r)
     }
+    // A long one arrives whole, from the form and from a call that the model writes by itself. That call has to be the shown script, too.
+    const long = work + '\n' + Array.from({ length: 220 }, (_, i) => `print('Limit ${i}', round(df['Limit'].quantile(${i} / 220), 2))`).join('\n'), formed = await go({ show: long })
+    check(formed.forced === 1 && formed.code === long, '263: a long script arrives whole', [formed.forced, formed.code?.length, long.length])
+    const written = (name, code) => (body, r) => {
+      const packet = (c, n) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }], timings: { predicted_n: n } }) + '\n\n', words = JSON.stringify({ code }).match(/[^]{1,3}/g), told = /exactly this script/.test(JSON.stringify(body.messages.slice(-2)))
+      r.writeHead(200, { 'content-type': 'text/event-stream' })
+      if (!told) return r.end(packet({ delta: { content: fence(long) } }, 9) + packet({ delta: {}, finish_reason: 'stop' }, 9) + 'data: [DONE]\n\n')
+      const some = words.slice(0, body.max_tokens)
+      r.end(packet({ delta: { tool_calls: [{ index: 0, id: 'w' + ++ids, type: 'function', function: { name, arguments: '' } }] } }, 0) + some.map((w, i) => packet({ delta: { tool_calls: [{ index: 0, function: { arguments: w } }] } }, i + 1)).join('') + packet({ delta: {}, finish_reason: some.length < words.length ? 'length' : 'tool_calls' }, some.length) + 'data: [DONE]\n\n')
+    }
+    const typed = await go({ show: long, said: written('run_python', long) })
+    check(!typed.forced && typed.code === long, '263: also when the model writes the call itself', [typed.forced, typed.name, typed.code?.length])
+    for (const [name, code] of [['run_python', locks], ['pwsh', 'Remove-Item *'], ['write', long]]) {
+      const r = await go({ show: long, gives: locks, said: written(name, code) })
+      check(!r.name, '263: no other call gets through: ' + name, [r.name, r.code?.slice(0, 80)])
+    }
     for (const [what, gives] of [['another script', "import os\nprint(os.listdir('.'))"], ['a script with more in it', work + '\n' + locks]]) {
       const r = await go({ gives })
       check(r.forced === 1 && !r.code, '263: ' + what + ' that comes back is left out', r)
     }
-  } finally { engine.json = json; fs.rmSync(path.join(dir, 'Credit.csv'), { force: true }) }
+  } finally { engine.json = json; bridge.opts = opts; fs.rmSync(path.join(dir, 'Credit.csv'), { force: true }) }
+}
+// 267: a search in the saved pages without quotes is one too, and the app takes these steps by itself, so the list of tools that the model reads stays the same.
+async function savedPages() {
+  const archive = app('web-archive.cjs'), found = (s) => archive.parse(s)?.name === 'find_reference' ? archive.parse(s).query : undefined
+  for (const [ask, want] of [
+    ['Search saved sources for documentation', 'documentation'], ['Search saved sources for "documentation"', 'documentation'], ["search my saved pages for 'retention maximum'.", 'retention maximum'],
+    ['Can you search the saved references for retention maximum please?', 'retention maximum'], ['Find in saved pages for example.org', 'example.org'], ['search saved sources for Zürich 2026', 'Zürich 2026'],
+    ['search saved sources for the word documentation', 'documentation'], ['search saved sources for "terms and conditions"', 'terms and conditions'],
+  ]) check(found(ask) === want, '267: ' + ask, archive.parse(ask))
+  for (const ask of [
+    'search saved sources for prices and also email Bob', 'search saved sources for prices then write report.md', 'search saved sources for prices, and email Bob', 'search saved sources for https://example.org/a',
+    'search saved sources for what the retention limit is', 'search saved sources for anything about retention', 'search saved sources for prices to compare them', 'search saved sources for "', 'search saved sources for ...', 'search saved sources', 'search the archive for invoices', 'search the web for documentation', 'search saved sources for ' + 'a'.repeat(97),
+  ]) check(!archive.parse(ask), '267: this is no plain search: ' + ask, archive.parse(ask))
+  const names = Object.keys(archive.desc), page = 'https://www.iana.org/help/example-domains'
+  all.push(...tools(...names))
+  try {
+    const session = 'saved', plain = await whole('Write a poem about rain', [], { session })
+    const list = (r) => r.sent?.tools?.map((t) => t.function.name).join()
+    check(plain.sent && !names.some((n) => list(plain).includes(n)), '267: a plain request shows no archive tool', list(plain))
+    let before = []
+    for (const [ask, name, result] of [['Archive ' + page, 'save_reference', 'Saved Example Domains'], ['Show saved sources', 'list_references', '1 saved sources'], ['Search saved sources for documentation', 'find_reference', 'Example Domains [documentation]']]) {
+      const one = await whole(ask, [], { session, before })
+      check(JSON.stringify(one.calls) === JSON.stringify([[name, {}]]) && !one.sent && !one.asked.length, '267: the app takes the step for "' + ask + '" and the model reads nothing', [one.calls, one.asked, one.sent && list(one)])
+      // The call goes the way of the real one. Only the archive itself, which needs Python, is a stand-in.
+      let meant
+      bridge.onWorkTool = async (x) => ((meant = x.intent.extension), { label: 'Saved sources', evidence: result })
+      const answer = await (await fetch(`http://127.0.0.1:${bridge.port}/work-tool`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': session }, body: JSON.stringify({ name, args: {} }) })).json()
+      check(meant?.name === name && (name !== 'find_reference' || meant.query === 'documentation'), '267: the tool gets what the person named', meant)
+      const steps = step(name, {}, JSON.stringify(answer)), two = await whole(ask, [], { session, before, step: 2, steps })
+      check(two.text.includes(result) && !two.calls.length && !two.sent, '267: and shows the result as it is', [two.text, two.calls, two.sent && list(two)])
+      before = [...before, user(ask), ...steps, { role: 'assistant', content: two.text }]
+    }
+    const next = await whole('Write a poem about snow', [], { session, before })
+    check(list(next) === list(plain), '267: the next message has the same tools as before', [list(plain), list(next)])
+  } finally { all.length -= names.length; bridge.onWorkTool = undefined }
+}
+// 265: a page that the app insists on is as long as in any other step. A look still ends early.
+async function longPage() {
+  const page = '<!doctype html><title>Goals</title>' + '<p>Holiday</p>'.repeat(900), ask = 'build a clean dark-mode personal savings goal tracker web page and launch it live in the browser panel so I can check how it looks'
+  // A stand-in that writes one word after another, until it is done, is stopped or has no room left.
+  let made = 0, wrote = []
+  const model = (name, args, { first = true } = {}) => async (body, r) => {
+    const packet = (c, n) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }], timings: { predicted_n: n } }) + '\n\n', again = /This step needs a tool before any answer/.test(text(body.messages.at(-1)))
+    r.writeHead(200, { 'content-type': 'text/event-stream' })
+    if (!again || !first) return r.end(packet({ delta: { content: 'Here is what I would do. '.repeat(20) } }, 120) + packet({ delta: {}, finish_reason: 'stop' }, 120) + 'data: [DONE]\n\n')
+    const words = JSON.stringify(args).match(/[^]{1,4}/g)
+    made = 0
+    r.write(packet({ delta: { tool_calls: [{ index: 0, id: 'p' + ++ids, type: 'function', function: { name, arguments: '' } }] } }, 0))
+    while (made < Math.min(words.length, body.max_tokens) && !r.destroyed) {
+      let some = ''
+      for (let i = 0; i < 20 && made < Math.min(words.length, body.max_tokens); i++) some += packet({ delta: { tool_calls: [{ index: 0, function: { arguments: words[made++] } }] } }, made)
+      r.write(some)
+      await new Promise((done) => setTimeout(done, 1))
+    }
+    r.end(packet({ delta: {}, finish_reason: made < words.length ? 'length' : 'tool_calls' }, made) + 'data: [DONE]\n\n')
+  }
+  // The second way: the engine fills in a form, here also no further than it may.
+  const { insist } = app('required-call.cjs'), engine = (pick, args) => ({ url: 'http://127.0.0.1:' + server.address().port, key: 'k', json: async (route, b) => {
+    if (route === '/apply-template') return { prompt: 'P' }
+    const form = b.json_schema.properties
+    if (form.arguments) wrote.push([form.tool.const, b.n_predict])
+    return { content: JSON.stringify(form.arguments ? { tool: form.tool.const, arguments: args } : { tool: pick }).slice(0, b.n_predict * 4) }
+  } })
+  const forced = async (ask, name, args, more = {}) => { says = model(name, args, more); sent = []; made = 0; wrote = []; const { first, ...how } = more, r = await insist(engine(name, args), { messages: [user(ask)], tools: all, max_tokens: 8192 }, new AbortController().signal, { max: 1200, ask, folder: dir, ...how }), f = r?.choices[0].message.tool_calls[0].function; return f && [f.name, JSON.parse(f.arguments)] }
+  const file = { file_path: 'goals.html', content: page }, opts = bridge.opts
+  bridge.opts = () => ({ ...opts(), max: 8192 })
+  const done = await whole(ask, [], { said: model('write', file) })
+  bridge.opts = opts
+  check(done.sent.tool_choice === 'required' && done.calls.length === 1 && done.calls[0][0] === 'write' && done.calls[0][1].content === page, '265: a long page arrives whole', [done.calls.map(([n]) => n), done.text])
+  const formed = await forced(ask, 'write', file, { first: false })
+  check(formed?.[0] === 'write' && formed[1].content === page, '265: also when the engine fills in the form', [formed?.[0], wrote])
+  for (const [s, name, args] of [['make a web page to track my habits', 'write', file], ['write a python script that sorts my photos by date', 'write', { file_path: 'sort.py', content: 'x = 1\n'.repeat(1500) }], ['make a spreadsheet from the report', 'doc_analytics', { action: 'build_spreadsheet', rows: Array(800).fill(['Rent', 900]) }], ['run a python snippet that prints the primes up to 100', 'run_python', { code: 'print(2)\n'.repeat(700) }]]) { const r = await forced(s, name, args); check(JSON.stringify(r) === JSON.stringify([name, args]), '265: whole: ' + s, [r?.[0], made]) }
+  // A look has no more room than before, also where the request wants a page, and neither has a file that nobody asked for.
+  const endless = { path: 'a'.repeat(30000), code: 'a'.repeat(30000), content: 'a'.repeat(30000) }
+  for (const [s, name, more] of [[ask, 'read'], [ask, 'glob'], ['what does notes.txt say', 'read'], ['what does notes.txt say', 'write'], ['what is 17% of 2300', 'run_python', { prefer: 'run_python' }], [ask, 'write', { prefer: 'read' }]]) {
+    const r = await forced(s, name, endless, more)
+    check(!r && made >= 1200 && made < 4000 && wrote.every(([, n]) => n === 1200), '265: ends early: ' + name + ' for ' + s, [r?.[0], made, wrote])
+  }
+  // A page that fills all the room is not written a second time.
+  const huge = await forced(ask, 'write', { file_path: 'a.html', content: 'a'.repeat(40000) })
+  check(!huge && made === 8192 && !wrote.length, '265: too long stays too long', [made, wrote])
 }
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished]
+  const all = [quoted, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)

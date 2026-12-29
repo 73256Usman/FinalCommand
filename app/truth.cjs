@@ -435,7 +435,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (want) turn.truth = { act: true, tool: 'set_up', page: { tool: 'set_up', input: require('./setup.cjs').input(want) } }
     // "Profile sign-ins.jsonl top src_ip" says it all: the helper reads the file, and the model explains what it found.
     const helper = mode === 'work' && turn.integrationIntent?.extension?.name
-    if (helper && tools.has(helper) && require('./research.cjs').names.includes(helper)) turn.truth = { act: true, tool: helper, page: { tool: helper, input: {} } }
+    // The same for the saved pages. Their result is shown as it is, so the model never reads a list of tools with one more in it, and what it has read stays in the cache.
+    if (helper && tools.has(helper) && (require('./research.cjs').names.includes(helper) || Object.hasOwn(require('./web-archive.cjs').desc, helper))) turn.truth = { act: true, tool: helper, page: { tool: helper, input: {} } }
     const again = !turn.truth && mode === 'work' && require('./open-again.cjs').start(ask, before, folder, tools)
     if (again) turn.truth = again.note ? { act: true, tool: 'write', note: again.note } : { act: true, tool: again.tool, page: again, note: again.more ? OPENED : SHOWN }
     if (!turn.truth && mode === 'work') {
