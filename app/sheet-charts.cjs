@@ -54,4 +54,4 @@ function take(payload, ask, had = 0) {
 const AMOUNT = /\b(?:amounts?|budget\w*|plan(?:ned)?|actuals?|spent|costs?|prices?|values?|totals?|sales|revenue|income|expenses?|hours|counts?|quantity|qty|units|weight|score|betrag|kosten|umsatz)\b/i
 const drawable = (sheets) => sheets.some(({ rows }) => { const all = [...rows.values()].flatMap((r) => [...r.values()]); return rows.size > 2 && (all.filter((o) => o.f || (o.v !== '' && !Number.isNaN(Number(o.v)))).length > 1 || all.some((o) => AMOUNT.test(o.v))) })
 const missing = (file, ask, charts, sheets) => (!charts && wish(ask) && drawable(sheets) ? `holds no chart, although the request asks for one. Add it with run_python: from fc_chart import add; add("${require('node:path').basename(file)}"${/^(?:pie|line|bar)$/.test(wish(ask)) ? `, type="${wish(ask)}"` : ''}). It finds the table by itself, and sheet="Name", labels="Category", values=["Amount"] point it at another one` : '')
-module.exports = { wish, one, take, missing }
+module.exports = { REAL, wish, one, take, missing }

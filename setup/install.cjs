@@ -130,7 +130,7 @@ class Setup {
   origin() {
     if (!this.branch) return
     fs.mkdirSync(path.join(this.source, 'setup'), { recursive: true })
-    fs.writeFileSync(path.join(this.source, 'setup', 'build.json'), JSON.stringify({ branch: this.branch === 'main' ? 'main' : 'release', commit: /^[0-9a-f]{40}$/.test(this.commit) ? this.commit : '' }))
+    fs.writeFileSync(path.join(this.source, 'setup', 'build.json'), JSON.stringify({ branch: ['testing', 'main'].includes(this.branch) ? 'testing' : 'release', commit: /^[0-9a-f]{40}$/.test(this.commit) ? this.commit : '' }))
   }
   async free() { const s = await fs.promises.statfs(this.root); return s.bavail * s.bsize }
   // Windows locks the files of a running program.
