@@ -596,6 +596,9 @@ const fits = (reply, ask, folder, look = true) => {
   const f = reply?.choices?.[0]?.message?.tool_calls?.[0]?.function
   return !!f && (!(look || f.name === 'net_recon') || require('./required-call.cjs').fine(f.name, parse(f.arguments), { ask, folder }))
 }
+// "There is no clear mention of another gadget", said after a look at a few lines of a long file.
+const LACKING = /\bno (?:[\w-]+ ){0,3}(?:mentions?|records?|information|info|details?|evidence|references?|entr(?:y|ies)|indications?|traces?)\b|(?:\b(?:not|never|cannot)|n['’]t) (?:[\w-]+ ){0,3}(?:mention(?:ed|s)?|found|find|listed|stated|specif(?:y|ied)|recorded|shown?|say|appears?|contain(?:ed)?|included?|see|identif(?:y|ied)|determined?|provided?|given)\b|\bnothing (?:about|in the)\b|\bnowhere\b|(?<!\p{L})(?:nicht|kein\p{L}*|nirgends)(?!\p{L})[^.!?\n]{0,60}(?<!\p{L})(?:erwähn\p{L}*|gefunden|finden|genannt|angegeben|enthalten|hinweise?)(?!\p{L})/iu
+const SEARCHES = /^(?:read|grep|run_python|doc_analytics|pwsh|bash)$/
 async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
   const facts = require('./live-facts.cjs')
   const from = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -646,6 +649,19 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
     const reply = await engine.json('/v1/chat/completions', request, signal)
     return fits(reply, ask, folder) ? reply : null
+  }
+  // Only some lines of an attached file were quoted, and nobody has looked into the rest of it.
+  if (turn.excerpts && !turn.toldPart && body.tools?.length && LACKING.test(String(said || '')) && !body.messages.slice(start).some((m) => (m.tool_calls || []).some((c) => SEARCHES.test(c.function?.name)))) {
+    turn.toldPart = true
+    const request = {
+      ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 1024, 1024),
+      messages: [...sent.messages, { role: 'user', content: '<system-reminder>Your answer was going to say that something is not there, but only some lines of the attached file were quoted and nobody has looked into the rest. Search the whole readOnlyCopy now: grep with several words for the same thing, such as "word|other word", or run_python. Then answer from what it shows.</system-reminder>' }],
+    }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) >= 500) {
+      const reply = await engine.json('/v1/chat/completions', request, signal)
+      if (fits(reply, ask, folder)) return reply
+    }
   }
   // A sum from before a row was added is wrong now.
   const older = said && (turn.toldOld || 0) < 2 && require('./old-value.cjs').find(said, require('./claims.cjs').steps(body.messages)?.list || [], ask)
