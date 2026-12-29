@@ -314,12 +314,29 @@ const MACHINE = /^\p{L}{2,}(?:[-_][\p{L}\p{N}]+)*[-_](?=\p{L}*\p{N})[\p{L}\p{N}]
 const THEIRS = /^\W*(?:who|whos|whose|which (?:user|person|employee|colleague|department|team|account))\b(?![^]*\b(?:makes?|made|sells?|sold|builds?|built|produces?|manufactur\w+|invented|designed|developed|created|released|introduced|launched|programmed|first)\b)[^]*\b(?:hosts?|servers?|machines?|computers?|pcs?|laptops?|notebooks?|workstations?|clients?|devices?|vms?) (?:named |called )?$/i
 const HOST = /^(?:DESKTOP|LAPTOP|WIN|PC|NB|LT|WS|SRV|VM)[-_]|^\p{L}+[-_]\p{L}+[-_]/iu, USED = /^\W*(?:who|whose|which (?:user|person|employee|colleague|department|team|account))\b[^]*\b(?:owns?|uses?|using|(?:logged|signed) (?:in|on)(?: (?:on|to|at))?|(?:computer|laptop|pc) is) $/i, TICKET = /\b(?:tickets?|cases?|incidents?) $/i
 const inner = (ask) => (ask.match(OWN) || []).find((w) => !PUBLIC.test(w) && (INNER.test(w) || (MACHINE.test(w) && ((before) => THEIRS.test(before) || TICKET.test(before) || (HOST.test(w) && USED.test(before)))(ask.slice(0, ask.indexOf(w)))))) || ''
+// The files of the project that hold one of these words, each with the word as it stands there. Case does not count.
+async function stands(words, folder, signal) {
+  const said = await new Promise((done) => require('node:child_process').execFile(path.join(__dirname, '../runtime/harness/node_modules/@vscode/ripgrep-win32-x64/bin/rg.exe'), ['-iwFoNH0', '-m1', '--no-ignore', '--no-messages', '--max-filesize', '50M', '-g', '!node_modules', ...words.flatMap((w) => ['-e', w]), folder], { windowsHide: true, timeout: 2000, signal }, (_e, out) => done(String(out || ''))))
+  return said.split(/\r?\n/).filter((l) => l.includes('\0')).map((l) => l.split('\0')).map(([file, word]) => ({ file: path.relative(folder, file), word }))
+}
 async function ownName(ask, folder, signal) {
   const names = [...new Set((ask.match(OWN) || []).filter((w) => !PUBLIC.test(w)))].slice(0, 6)
   if (!folder || !names.length) return ''
-  const said = await new Promise((done) => require('node:child_process').execFile(path.join(__dirname, '../runtime/harness/node_modules/@vscode/ripgrep-win32-x64/bin/rg.exe'), ['-iwFoNH0', '-m1', '--no-ignore', '--no-messages', '--max-filesize', '50M', '-g', '!node_modules', ...names.flatMap((w) => ['-e', w]), folder], { windowsHide: true, timeout: 2000, signal }, (_e, out) => done(String(out || ''))))
-  const [file, name] = said.split(/\r?\n/)[0].split('\0')
-  return name ? `"${name}" stands in ${path.relative(folder, file)} of this project. If the question is about that, read the file and answer from it. People, accounts and computers of the project are never searched on the web. If the question is about something that the whole world knows, look it up with research_web.` : ''
+  const [hit] = await stands(names, folder, signal)
+  return hit ? `"${hit.word}" stands in ${hit.file} of this project. If the question is about that, read the file and answer from it. People, accounts and computers of the project are never searched on the web. If the question is about something that the whole world knows, look it up with research_web.` : ''
+}
+// "wheres the harbor contract mentioned" names no place to look in, so it means the files of the project, however the name is written.
+// "Where is love mentioned in the Bible" names one. "Where was it recorded" or "listed" can ask about the world, so those words are left out.
+const TOLD = String.raw`(?:mentioned|referenced|referred to|cited|quoted|noted|written down|documented|discussed|brought up)`
+const HERE = String.raw`(?:\s+(?:here|(?:in|across|inside) (?:(?:all|any) (?:of )?)?(?:my|our|the|this|these) (?:project|workspace|folder|files?|documents?|docs|notes)))?(?:[, ]+(?:please|pls|thanks|thx))?\s*[?.!]*\s*$`
+const LEADS = String.raw`^\W*(?:(?:hey|hi|ok|so|and|please|pls|quick question|(?:can|could) you (?:tell me|find|show me)|tell me|show me|find|do you know)[,:]?\s+)*where`
+const MENTION = [new RegExp(LEADS + String.raw`(?:['’]?s|['’]?re|\s+(?:is|are|was|were|has|have))?\s+([^\n?!;:]{3,80}?)\s+(?:is |are |was |were |been |being |get |gets )?` + TOLD + HERE, 'i'),
+  new RegExp(LEADS + String.raw`\s+(?:do|does|did)\s+(?:it|we|i|they|anyone|anybody|someone)\s+(?:mention|reference|refer to|cite|quote|note|document|discuss|bring up)\s+([^\n?!;:]{3,80}?)` + HERE, 'i')]
+async function mentioned(ask, folder, signal) {
+  const what = MENTION.map((r) => r.exec(ask)?.[1]).find(Boolean)?.replace(/^(?:(?:the|my|our|an?|this|that|these|those|is|are|was|were)\s+)+/i, '').replace(/^["'“‘`]+|["'”’`]+$/g, '').trim()
+  if (!folder || !what || what.length < 3 || /^(?:it|this|that|these|those|they|them|he|she|him|her|one|ones|all|everything|anything|something)$/i.test(what)) return ''
+  const hits = await stands([what], folder, signal)
+  return hits.length ? `"${what}" stands in ${hits.slice(0, 5).map((h) => h.file).join(', ')} of this project${hits.length > 5 ? ' and in more of its files' : ''}. The person asks where it is mentioned in their own files, so do not search the web for it. Look it up in the project: grep finds every place in text files, doc_analytics in documents. Then name each file and what it says about it.` : ''
 }
 const OPENED = 'The app opened the file that the request names in the browser panel, so this part is done. The result shows what is in it. Now do the rest of the request and say the answer. If the result does not show enough, read the file itself with a tool.'
 const SHOWN = 'The app opened the file of this chat that the person means. The result shows whether that worked. If it did, say so in one short sentence with the name of the file but without its address, and change nothing. If it did not, say what the result says.'
@@ -516,6 +533,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         : { act: true, tool: 'research_web', note: say + year() }
     }
     const web = tools.has('research_web')
+    // Asked before the model sorts the message: it took such a question for one about the world. A file that only sounds like it is not opened instead.
+    const told = (!turn.truth || turn.truth.open) && mode === 'work' && tools.size && (await mentioned(ask, folder, signal))
+    if (told) turn.truth = { act: !lookup.showed(before), home: true, note: told }
     let need = ''
     if (!turn.truth && mode === 'work' && tools.size && cheapest && ask.length < 1200) {
       const alone = !before.some((m) => m.role === 'assistant')
