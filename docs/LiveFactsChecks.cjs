@@ -81,3 +81,19 @@ test('What stands in a log file is no value of the day', async () => {
   // The file that takes the value does not hold it.
   for (const s of ['What is the bitcoin price right now? Save it to btc.txt', 'what does gold cost today, put it into prices.csv', 'How warm is it in Oslo today? add it to data/weather.csv', 'look up the current dollar rate and append it to the file rates.csv']) assert.equal(live(s), true, s)
 })
+test('What the person did, worked out from their attached records, is no value of the day (#259)', async () => {
+  const chats = 'can you look through my old chats? The attached file holds my old chats. ', spent = 'How much did I spend on car wash and parking ticket?'
+  const ran = call('run_python', { code: 'print(open("chats.txt").read())' }, '{"exitCode":0,"stdout":"car wash $15\\nparking ticket $50"}')
+  for (const ask of [`${chats}Today is 2023/05/30 (Tue) 04:05. ${spent}\n\nKeep the answer short.`, `${chats}Today is May 30, 2023. ${spent}`, `${chats}It is Tuesday, 30 May 2023 now. ${spent}`, `${chats}How much did I spend on car wash and parking this month?`, 'See the attached receipts. How much have we paid so far this year?']) {
+    assert.equal(live(ask), false, ask)
+    assert.equal(await shown(ask, [ran], 'You spent $65 in total.', 'C:/x'), 'You spent $65 in total.', ask)
+  }
+  // The file and the date excuse nothing that changes from day to day.
+  for (const q of ['What is the weather in Berlin?', 'What does bitcoin cost right now?', `${spent.slice(0, -1)} and what does bitcoin cost right now?`, `${spent.slice(0, -1)}, and how much is a car wash today?`, 'How much have I made with my shares as of now?', 'How much did I spend on bitcoin at the current rate?', 'When does the pharmacy close today?']) {
+    const ask = `${chats}Today is 2023/05/30 (Tue) 04:05. ${q}`
+    assert.equal(live(ask), true, ask)
+    assert.match(await shown(ask, [ran], 'It is $912 at 23:47.', 'C:/x'), /^I found no source/, ask)
+  }
+  // Without such records nothing shows a sum, so it stays watched.
+  for (const s of ['Today is 2023/05/30. How much is bitcoin?', 'How much did I spend this month?', 'What is the weather in Berlin today?', 'What is the current Bitcoin price today?']) assert.equal(live(s), true, s)
+})

@@ -82,20 +82,27 @@ const wanted = (messages, turn) => {
   if (turn) turn.wanted = { said, files }
   return files
 }
-function elsewhere(said, folder) {
+// Whether a file is a result that the request wants made. An older pattern reads größe.txt as e.txt, so a name counts as well when it was cut at an umlaut.
+const isResult = (name, results) => { const low = name.toLowerCase(); return results.some((r) => { const b = base(r); return low === b || (low.endsWith(b) && /[^\x00-\x7f]$/.test(low.slice(0, -b.length))) }) }
+function elsewhere(said, folder, results = []) {
   const lost = /(?:cannot (?:read|open|find)|no such file[^"'\n]*?|not found:?|does not exist:?)\s*\\*["']([^"'\n]+?)\\*["']/i.exec(said)?.[1]
   if (!lost || !/not found|no such file|does not exist|cannot find/i.test(said)) return ''
-  const at = require('./file-place.cjs').all(folder, path.basename(lost.replace(/\\+/g, '/')))
-  if (!at.length) return ''
+  const name = path.basename(lost.replace(/\\+/g, '/')), at = require('./file-place.cjs').all(folder, name)
+  // "The überweisungen file" is called "Überweisungen (März) – final v2.csv". Without a hint, the model gives up and asks for the path.
+  if (!at.length) {
+    const near = isResult(name, results) ? [] : require('./file-place.cjs').alike(folder, name)
+    return near.length ? `\nNo file here has exactly this name. Files with a similar name: ${near.map((f) => `"${f}"`).join(', ')}. If the request clearly means one of them, use it with its name exactly as it stands here, and say which one it was. If not, name these to the person.` : ''
+  }
   return `\nIt is not in that folder. ${at.length > 1 ? 'Files with this name' : 'The file with this name'} in the project: ${at.slice(0, 4).map((x) => path.relative(folder, x).replaceAll('\\', '/')).join(', ')}. Use ${at.length > 1 ? 'the right one' : 'this path'}.`
 }
 // Asked to open or read a file that is not there, a model likes to write one and then shows its own invention.
 const MAKES = /\b(?:create|creating|new|start|set up|add|append|log|otherwise|if (?:it|there|you|none))\b/i
 function absent(said, asked, folder) {
   if (!asked || !/not found|no such file|does not exist|cannot find/i.test(said)) return ''
-  const results = require('./harness-intel.cjs').requestedFiles(asked).map((f) => path.basename(f.replaceAll('\\', '/')).toLowerCase())
-  const gone = [...asked.matchAll(/(?<![\w@/\\-])(?:[\w-]+[\\/])*[\w-][\w.-]*\.(?!com\b|org\b|net\b|io\b)[a-z]\w{1,4}\b/gi)].map((m) => path.basename(m[0].replaceAll('\\', '/')))
-    .find((n) => said.toLowerCase().includes(n.toLowerCase()) && !MAKES.test(asked.replaceAll(n, ' ')) && !results.includes(n.toLowerCase()) && !require('./file-place.cjs').all(folder, n).length)
+  const results = require('./harness-intel.cjs').requestedFiles(asked)
+  // Letters such as ü belong to a name. Chinese and other writing without capitals often stands right before one, with no space.
+  const gone = [...asked.matchAll(/(?<![\p{Ll}\p{Lu}\p{M}\w@/\\-])(?:[\p{Ll}\p{Lu}\p{M}\w-]+[\\/])*[\p{Ll}\p{Lu}\p{M}\w-][\p{Ll}\p{Lu}\p{M}\w.-]*\.(?!com\b|org\b|net\b|io\b)[a-z]\w{1,4}\b/giu)].map((m) => path.basename(m[0].replaceAll('\\', '/')))
+    .find((n) => said.toLowerCase().includes(n.toLowerCase()) && !MAKES.test(asked.replaceAll(n, ' ')) && !isResult(n, results) && !require('./file-place.cjs').all(folder, n).length)
   if (!gone) return ''
   const near = require('./file-place.cjs').alike(folder, gone)
   return `\n${gone} is not in this project, and the request only asks for the one that exists. Do not write a file with this name, and do not make up what it says. ` +
@@ -505,8 +512,9 @@ function annotate(messages, turn, folder) {
       }
     }
     // "Not found" where the same file lies one folder further: say where, or the model asks again and again.
-    if (f && bad && folder && !notes.has(m.tool_call_id) && /^(?:read|edit|read_document|read_image|inspect_table|doc_analytics|convert_document|inspect_local)$/.test(f.name)) note += elsewhere(said, folder)
-    if (f && bad && folder && !notes.has(m.tool_call_id)) note += absent(said, whole(), folder)
+    const missing = f && bad && folder && !notes.has(m.tool_call_id) ? absent(said, whole(), folder) : ''
+    if (f && bad && folder && !missing && !notes.has(m.tool_call_id) && /^(?:read|edit|read_document|read_image|inspect_table|doc_analytics|convert_document|inspect_local)$/.test(f.name)) note += elsewhere(said, folder, goals)
+    note += missing
     const shut = f && folder && !notes.has(m.tool_call_id) && (bad && /^(?:write|edit)$/.test(f.name) && /: permission denied/i.test(said) ? String(input.file_path || '') : /PermissionError: \[Errno 13\] Permission denied: '([^'\n]+)'/.exec(said)?.[1])
     if (shut) note += closed(path.resolve(folder, shut.replaceAll('\\\\', '\\')))
     if (/^(?:pwsh|bash)$/.test(f?.name) && !bad && turn && !notes.has(m.tool_call_id)) note += notThere(String(input.command || ''), folder)

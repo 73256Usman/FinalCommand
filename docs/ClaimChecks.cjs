@@ -286,6 +286,21 @@ test('An everyday order is watched, however it is put', async () => {
   assert.match(await shown('Check logs/edge.log. Submit the report to the portal.', [log], 'The report was submitted at 08:19.'), /^Nothing was published/)
   assert.match(await shown('We were asked to send the summary of logs/edge.log to Bo, please do.', [log], 'The summary was sent.'), /^Nothing was sent/)
 })
+test('What a thing in the document has to do is no order to send', async () => {
+  // Issue 232: the lines of the prompt that made "Nothing was sent." out of the "Done." of a finished slide deck.
+  const deck = 'labels.pptx is in my folder. Do the job below in the file itself and save it under the same name.\n\n2. Case 1 again, the line\n       "Consult surrogate: reference to be confirmed"\n   Readers may no longer see the banner itself, so its label has to send them to\n   the substitute copy that stands in for it. An archive calls that copy a\n   surrogate, and it has its own reference. Put it in place of\n   "reference to be confirmed".'
+  const edited = call('edit', { file_path: 'labels.pptx' }, 'Edited labels.pptx')
+  for (const ask of [
+    deck, 'Change the sign on slide 2. It needs to send guests to the side door.', 'Change slide 2. The card has to tell visitors where the case stands.', 'Change slide 3. Each page that has to send readers on gets an arrow.', 'Change slide 4. The arrows are meant to send visitors upstairs.',
+    'Correct clause 4: the tenant has to pay the rent by the third day.', 'Correct the form: the applicant has to submit two copies.',
+  ]) for (const answer of ['Done. The five lines read as asked.', 'Done.']) assert.equal(await shown(ask, [edited], answer), answer, ask)
+  // An order beside such a sentence, a duty of the person, and one that names a mail or somebody stay watched.
+  for (const ask of [
+    deck + '\n\nThen send the deck to Alice.', deck + '\n\nEmail it to the printer when it is ready.', 'Change slide 2. The label has to send people to the desk, and I need to send it to the client.', 'Change slide 2. I have to send it to the client, so do that too.', 'You need to send the deck to the client.',
+    'The report has to send to bo.', 'The report I need to send to Bo is a.docx', 'The bot has to send Bo the summary', 'The script has to send a mail to the client', 'The page has to email the client', 'Someone has to send this to the client', 'The deck is done and you have to send it to the client', 'The office needs to send it to my boss today',
+  ]) for (const answer of ['Done.', 'I sent it.']) assert.match(await shown(ask, [edited], answer), /^Nothing was sent/, ask)
+  assert.match(await shown('We have to pay the bill', [], 'The bill was paid.'), /^Nothing was booked/)
+})
 test('A name in the mail of the person is shown as it is', async () => {
   const before = [[{ role: 'user', content: 'The mail holds invioce_2026.pdf' }]]
   assert.equal(await shown('Is invoice_2026.pdf in this mail fine?', [], 'It holds invioce_2026.pdf.', { before }), 'It holds invioce_2026.pdf.')

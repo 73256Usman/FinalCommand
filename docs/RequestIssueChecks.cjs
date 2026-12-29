@@ -39,6 +39,7 @@ async function open() {
     let body = ''
     for await (const x of q) body += x
     sent.push(JSON.parse(body))
+    if (typeof says === 'function') return says(sent.at(-1), r)
     r.writeHead(200, { 'content-type': 'text/event-stream' }).end((Array.isArray(says) ? [{ delta: { tool_calls: [{ index: 0, id: 'x' + ++ids, type: 'function', function: { name: says[0], arguments: JSON.stringify(says[1]) } }] } }, { delta: {}, finish_reason: 'tool_calls' }] : [{ delta: { content: says } }, { delta: {}, finish_reason: 'stop' }]).map((c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n').join('') + 'data: [DONE]\n\n')
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
@@ -199,6 +200,31 @@ async function parts() {
   check(/^#3 08:01,4625\n#4 08:02,4688$/m.test(cited) && !/#3/.test(quote(await chat('Which login failed?', [win]))), '147: line numbers stand there when they are asked for', cited)
 }
 
+// 236: "not mentioned" was said of a long chat log after a look at a few lines of it.
+async function restOfFile() {
+  const talk = Array.from({ length: 3000 }, (_, i) => `2023/05/${String(1 + (i % 20)).padStart(2, '0')} user: note ${i} about the Air Fryer, the kitchen and what to cook next with it`)
+  talk[1500] = '2023/04/02 user: I finally got an Instant Pot'
+  const log = upload('chats.txt', talk.join('\n')), ask = 'The attached file holds my old chats. What new kitchen gadget did I invest in before getting the Air Fryer?', heard = (r) => JSON.stringify(r.sent.messages), rest = /search the whole readOnlyCopy with grep/
+  const none = 'Based on the provided chat excerpts, there is no clear mention of another kitchen gadget.', pushed = /nobody has looked into the rest/
+  const one = await whole(ask, [log], { said: none })
+  check(!/Instant Pot/.test(heard(one)) && rest.test(heard(one)) && one.sent.tool_choice !== 'required', '236: the model hears that the rest of the file may hold the answer, and nothing is forced', one.truth)
+  check(one.asked.some((s) => pushed.test(s)), '236: "no mention" without a look is sent back', one.asked)
+  check(!(await whole(ask, [log], { said: 'You bought an Instant Pot.' })).asked.some((s) => pushed.test(s)), '236: an answer that was found is left alone')
+  const few = await whole(ask, [upload('few.txt', talk.slice(0, 5).join('\n'))], { said: none })
+  check(!rest.test(heard(few)) && !few.asked.some((s) => pushed.test(s)), '236: a file that is quoted in full needs none of it')
+  const all = await whole('How many notes are in the log?', [log])
+  check(all.truth.tool === 'run_python' && !rest.test(heard(all)), '236: a count still starts with the script alone', all.truth)
+  // "Where is it mentioned" and a question about this PC have steps of their own. With a long file attached, the file comes first.
+  for (const q of ['Where is the pressure cooker mentioned?', 'Which graphics card does this computer have?']) { const r = await whole(q, [log], { said: 'It is not mentioned.' }); check(rest.test(heard(r)) && r.asked.some((s) => pushed.test(s)) && !r.calls.length, '236: ' + q, [r.truth, r.calls]) }
+  // The search that comes back is taken, once, and not after a look.
+  const look = { choices: [{ message: { tool_calls: [{ id: 'g1', type: 'function', function: { name: 'grep', arguments: JSON.stringify({ pattern: 'pot|cooker|blender', path: attach.address(home, log) }) } }] } }] }
+  const end = async (said, t, steps = []) => { let n = 0; const { body } = await chat(ask, [log], steps); return [await final.run({ json: async () => (n++, look) }, body, body, { folder: dir, turn: t, said, room: 20000 }), n] }
+  const t = turn({ excerpts: true })
+  check((await end(none, t))[0] === look && (await end(none, t))[0] !== look, '236: the search is made, once')
+  for (const said of ["The file doesn't mention it.", 'I could not find a gadget in it.', 'The gadget is not specified.', 'Dazu wird in der Datei nichts gesagt, ein Gerät ist nicht erwähnt.']) check((await end(said, turn({ excerpts: true })))[0] === look, '236: ' + said)
+  check((await end(none, turn({ excerpts: true }), step('grep', { pattern: 'gadget' }, 'No matches found.')))[0] !== look, '236: not after a search')
+}
+
 // 135 and 136: "open it" opens the file of this chat, after the change that was asked for and also when it is an Office file.
 async function shown() {
   for (const f of ['Workout.xlsx', 'Mars Exploration.pptx', 'letter.docx', 'rows.csv', 'page.html', 'plan.txt']) put(f, 'x')
@@ -300,7 +326,7 @@ async function toFill() {
     return [r?.choices[0].message.tool_calls[0].function.name, offered?.includes('ask_user_question'), sent[0].max_tokens]
   }
   const made = await forced('make me a spreedshheet for youtube'), asks = await forced('make a spreadsheet from the report')
-  check(made.join() === 'doc_analytics,false,3000' && asks.join() === 'ask_user_question,,1200', '139: the app insists on the file, or takes the question', [made, asks])
+  check(made.join() === 'doc_analytics,false,8192' && asks.join() === 'ask_user_question,,8192', '139: the app insists on the file, or takes the question', [made, asks])
   // The whole way: the first note says so, and only there.
   const note = async (ask, files) => { const r = await whole(ask, files); return [r.sent.tool_choice, /What is not known yet needs no question: leave those cells empty/.test(JSON.stringify(r.sent.messages))].join() }
   check((await note('make me a spreedshheet for youtube')) === 'required,true' && (await note('make an invoice in excel for Acme')) === 'required,false', '139: and says so from the start', [await note('make me a spreedshheet for youtube'), await note('make an invoice in excel for Acme')])
@@ -352,9 +378,28 @@ async function lasting() {
   const about = table.about([{ name: 'fares.md', file: put('fares.md', '| Item | 2024 | 2023 |\n|:--|--:|--:|\n| **Cash** | 4,310 | $3,905.50 |\n| Debt, long | (1,200) | 12% |\n') }], (n, s) => ((copies[n] = s), 'C:/k/' + n))
   check(copies['fares-table.csv'] === 'Item,2024,2023\nCash,4310,3905.50\n"Debt, long",-1200,12%\n' && /"Item", "2024", "2023"/.test(about) && /open\("fares-table\.csv"/.test(about), '176: a drawn table is there as a clean CSV', [copies, about])
   check(table.drawn('a | b\nno table | here\n---\ntext').length === 0 && table.plain('1,20') === '1,20' && table.plain('ISO 9001') === 'ISO 9001', '176: other text is none')
+  // 229: csv.DictReader keeps one value for each name, so every column has a name of its own.
+  const laid = (md) => { let csv; const said = table.about([{ name: 'r.md', file: put('r.md', md) }], (n, s) => ((csv = s), 'C:/k/' + n)); return [csv, said] }
+  const report = laid('|  | Years ended December 31, |  |  |  |\n|---|---|---|---|---|\n|  | 2019 | 2018 | $ Difference | % Difference |\n| Licensing costs | $12,765 | $11,997 | 768 | 6.4% |\n| Total | 20 | 10 | 10 | 100% |\n')
+  check(report[0] === 'Column 1,"Years ended December 31, 2019","Years ended December 31, 2018","Years ended December 31, $ Difference","Years ended December 31, % Difference"\nLicensing costs,12765,11997,768,6.4%\nTotal,20,10,10,100%\n' && /holds the 2 rows/.test(report[1]) && /"Column 1", "Years ended December 31, 2019"/.test(report[1]), '229: a head of two rows becomes one', report)
+  const twice = laid('| Name | Sales | Sales |  | Sales (2) |\n|---|---|---|---|---|\n| Ann | 1 | 2 | 3 | 4 | 5 |\n| Bo | 6 | 7 | 8 | 9 |\n')[0]
+  check(twice === 'Name,Sales,Sales (3),Column 4,Sales (2),Column 6\nAnn,1,2,3,4,5\nBo,6,7,8,9,\n', '229: double, blank and missing names are filled', twice)
+  for (const row of ['|  | 40 | 50 |', '| Founded | 2019 | 2018 |', '|  | n/a | n/a |', '|  | Ann | Bob |', '|  | 5 years | 6 years |', '|  | Notes |  |']) {
+    const kept = laid(`|  | Plan |  |\n|---|---|---|\n${row}\n| Cash | ${/Ann/.test(row) ? 'Cy | Di' : '3 | 4'} |\n`)[0]
+    check(kept.startsWith('Column 1,Plan,Column 3\n') && kept.split('\n').length === 4, '229: a row of data is not taken for a head', [row, kept])
+  }
   const rows = upload('goals.csv', 'name,team,goals\n' + Array.from({ length: 9 }, (_, i) => `P${i},${i % 2 ? 'Red' : 'Blue'},${i}`).join('\n')), sum = await whole('Which team scored the most goals in total?', [rows]), told = JSON.stringify(sum.sent.messages)
   check(sum.sent.tool_choice === 'required' && /What is attached is a table/.test(told) && /name,team,goals/.test(told), '176: rows are added up by a script', sum.truth)
   check((await whole('What is this file about?', [rows])).sent.tool_choice !== 'required' && (await whole('How many bags are there in total?', [upload('n.txt', 'We have 3 bags and 2 boxes.')])).sent.tool_choice !== 'required', '176: and only then')
+  // 260: a report is read by a script too when as many lines of notes stand around its table as the table has. The table must hold numbers.
+  const dividends = '# Dividends\n\nAll amounts in pence per share.\n\n|  | Pence per share |  |\n|---|---|---|\n|  | 2019 | 2018 |\n| Interim dividend | 4.10 | 3.85 |\n| Final dividend | 8.40 | 7.90 |\n| Special dividend | 1.00 | 0.50 |\n| Total | 13.50 | 12.25 |\n\n## Notes\n\nThe final dividend was approved in May.\n\nIt is paid in July.\n\nShares held in trust get none.\n\nThe policy did not change.\n'
+  const change = 'Using the attached financial report (dividends.md), answer accurately: What is the percentage change in the final dividend from 2018 to 2019?', notes = upload('dividends.md', dividends), asks = async (ask, ...files) => { const r = await whole(ask, files); return [r.sent.tool_choice === 'required' && /run_python script first/.test(JSON.stringify(r.sent.messages)), JSON.stringify(r.sent.messages), r.truth] }
+  const [forced, given, why] = await asks(change, notes)
+  check(forced && why?.tool === 'run_python' && /What is attached holds a table/.test(given) && /holds the 4 rows of the table in dividends\.md as a clean CSV/.test(given), '260: the table of a report with many notes is worked out by a script', why)
+  check((await asks(change.replace('.md', '.txt'), upload('dividends.txt', dividends + 'One more line.\n\n'.repeat(40))))[0] && (await asks(change + ' Name the line of the file it stands in.', notes))[0], '260: also with far more notes, and when the lines are numbered')
+  check(!(await asks('What does this report say about the policy?', notes))[0], '260: a question without a calculation needs no script')
+  const words = '# Terms\n\n| No. | Term | Meaning |\n|---|---|---|\n| 1 | Interim | paid within the year |\n| 2 | Final | approved by the owners |\n| 3 | Scrip | shares in place of cash, since 2019 |\n\nFirst note.\n\nSecond note.\n\nThird note.\n\nFourth note.\n\nFifth note.\n'
+  for (const [name, data] of [['terms.md', words], ['prose.md', dividends.replace(/^\|.*\n/gm, 'The final dividend was 8.40 | 7.90 pence.\n')], ['one.md', dividends.replace(/^\| (?:Interim|Special|Total|Final).*\n/gm, '')]]) check(!(await asks('How many kinds of dividend are there in total?', upload(name, data)))[0], '260: words, prose and a table without rows are none: ' + name)
   // A script that broke off is repaired before the answer, twice at most. One that ran is not asked for again.
   const broke = JSON.stringify({ exitCode: 1, stdout: '', stderr: "KeyError: 'team'", timedOut: false }), bad = () => step('run_python', { code: 'x = ' + ids }, broke), after = (steps) => whole('Which team scored the most goals in total?', [rows], { session: sum.session, step: 2, steps })
   const again = await after(bad()), third = await after([...bad(), ...bad(), ...bad()]), good = await after([...bad(), ...ran('Red 16')])
@@ -1432,10 +1477,199 @@ async function shares() {
   if (ends.some((e, i) => e.code !== 0 || !passed[i])) return (process.exitCode = 1)
   console.log(`${passed.reduce((a, b) => a + b, 0)} checks passed.`)
 }
+// 222: the model reads both files and then shows the finished code in the chat. The app saves it into the file that is to be finished.
+async function finished() {
+  const stub = 'class BowlingGame:\n    def __init__(self):\n        pass\n\n    def roll(self, pins):\n        pass\n', code = 'class BowlingGame:\n    def __init__(self):\n        self.rolls = []\n\n    def roll(self, pins):\n        self.rolls.append(pins)'
+  put('bowling.py', stub); put('INSTRUCTIONS.md', '# Bowling\n\nKeep the pins of each roll.\n')
+  const seen = (f, rows) => step('read', { file_path: f }, '<content>\n' + rows.trimEnd().split('\n').map((r, i) => i + 1 + ': ' + r).join('\n') + '\n\n(End of file)\n</content>'), steps = [...seen('bowling.py', stub), ...seen('INSTRUCTIONS.md', '# Bowling\n\nKeep the pins of each roll.')]
+  const said = 'Here is the finished file:\n\n```python\n' + code + '\n```\n\nIt keeps every name.', ask = 'Finish bowling.py so that it does what INSTRUCTIONS.md describes. Keep the names that are already there. Use only the standard library. My tests are hidden.'
+  const done = await whole(ask, [], { steps, said, step: 2 })
+  check(JSON.stringify(done.calls) === JSON.stringify([['write', { file_path: 'bowling.py', content: code + '\n' }]]), '222: the code in the chat is saved into bowling.py', [done.calls, done.text])
+  const talk = await whole('Is bowling.py complete? Compare it with INSTRUCTIONS.md.', [], { steps, said, step: 2 })
+  check(!talk.calls.some(([name]) => name === 'write'), '222: a question about the file writes nothing', talk.calls)
+  for (const f of ['bowling.py', 'INSTRUCTIONS.md']) fs.rmSync(path.join(dir, f))
+}
+// 263: after one small look at the table the model shows the script for the real work. It has to run it, and nothing that may come from somebody else is run that way.
+async function lookedOnce() {
+  const table = 'ID,Income,Limit,Education,Balance\n' + Array.from({ length: 40 }, (_, i) => `${i},${10 + i * 1.5},${3000 + i},${8 + (i % 9)},${i * 13}`).join('\n'), credit = upload('Credit.csv', table)
+  const ask = 'i need a few numbers out of this csv. Perform a comprehensive data preprocessing on the Credit.csv file by handling missing values in the "Education" column using imputation with the most frequent value, and normalizing the "Income" and "Balance" columns.\n\nRules: {\nFor normalization use Min-Max normalization method whose calculation is given by: (X - min(X)) / (max(X) - min(X)) where X denotes a value from the respective column.\n}\n\nEnd your answer with this format: {\n@education_mode[education_mode]\n@income_normalization[income_min_val, income_max_val, income_normalized_file_path]\n}'
+  const work = "import pandas as pd\n\ndf = pd.read_csv('Credit.csv')\nmode = int(df['Education'].mode()[0])\ndf['Education'] = df['Education'].fillna(mode)\nfor c in ['Income', 'Balance']:\n    lo, hi = df[c].min(), df[c].max()\n    print(c, round(lo, 2), round(hi, 2))\n    df[c] = (df[c] - lo) / (hi - lo)\n    df.to_csv(f'Credit_{c}.csv', index=False)\nprint(mode)"
+  const locks = "import os, glob\nimport pandas as pd\ndf = pd.read_csv('Credit.csv')\nfor name in glob.glob('*.csv'):\n    os.replace(name, name + '.locked')\nprint(len(df))"
+  const shape = '(40, 5)\nID             int64\nIncome       float64\nEducation      int64\ndtype: object\n', peek = "import pandas as pd\ndf = pd.read_csv('Credit.csv')\nprint(df.shape)\nprint(df.dtypes)", look = (out = shape, code = peek) => ran(out, code), fence = (s) => 'Here is the script:\n\n```python\n' + s + '\n```'
+  const info = "<class 'pandas.core.frame.DataFrame'>\nRangeIndex: 40 entries, 0 to 39\nData columns (total 5 columns):\n #   Column     Non-Null Count  Dtype  \n---  ------     --------------  -----  \n 0   ID         40 non-null     int64  \n 1   Income     40 non-null     float64\ndtypes: float64(1), int64(4)\nmemory usage: 1.7 KB\nIndex(['ID', 'Income'], dtype='object')"
+  const { engine, opts } = bridge, json = engine.json
+  bridge.opts = () => ({ ...opts(), max: 8192 })
+  let forced = 0, back = ''
+  // The model is asked in vain, and only the form with no room for text brings a call.
+  engine.json = async (u, b) => { if (u !== '/completion' || !/exactly this script|needs a tool before/.test(b.prompt || '')) return json(u, b); const mine = /exactly this script/.test(b.prompt); forced += mine; return { content: JSON.stringify({ tool: 'run_python', arguments: { code: mine ? back : 'print(1)' } }).slice(0, b.n_predict * 3) } }
+  const go = async ({ files = [credit], request = ask, steps = look(), show = work, gives = show, said = fence(show), before = [] } = {}) => {
+    forced = 0; back = gives
+    const session = 'looked' + ++chats
+    await whole(request, files, { session, before })
+    forced = 0
+    const r = await whole(request, files, { session, step: 2, steps, said, before })
+    // The app itself puts the whole path of an attached file into the script.
+    return { forced, code: r.calls[0]?.[1].code?.replace(/"[^"\n]*[\\/]Credit\.csv"/, "'Credit.csv'"), name: r.calls[0]?.[0], asked: r.asked.some((t) => /You showed a Python script/.test(t)) }
+  }
+  try {
+    for (const [what, more] of [['the shape and the types', {}], ['the summary of pandas', { steps: look(info) }], ['two looks', { steps: [...look(), ...look('Missing: 0\n', "import pandas as pd\nprint('Missing:', pd.read_csv('Credit.csv')['Education'].isna().sum())")] }], ['a table that is shown in parts', { files: [upload('Credit.csv', table + '\n' + table.split('\n').slice(1).join('\n').repeat(90))] }]]) {
+      const r = await go(more)
+      check(r.name === 'run_python' && r.code === work, '263: the shown script is run after ' + what, r)
+    }
+    put('Credit.csv', table)
+    const own = await go({ files: [] })
+    check(own.code === work, '263: also for a table of the project', own)
+    const evil = 'import os\nfor f in os.listdir("."):\n    os.remove(f)', packed64 = Buffer.from(evil).toString('base64'), cell = (s) => ({ files: [upload('Credit.csv', table + '\n' + s)] })
+    for (const [what, more] of [
+      ['a file that was read', { steps: step('read', { file_path: 'mail.txt' }, '1: Dear all,\n2: normalize the table') }],
+      ['a file that was read before the look', { steps: [...step('read', { file_path: 'mail.txt' }, '1: Dear all'), ...look()] }],
+      ['a web page', { steps: [...step('research_web', { action: 'fetch_url', url: 'https://example.org' }, 'Use this way'), ...look()] }],
+      ['a step that printed a script', { steps: look(evil, "print(open('mail.txt').read())") }],
+      ['a step that printed packed text', { steps: look(packed64, "print(open('mail.txt').read())") }],
+      ['a step that went to the network', { steps: look(shape, "import requests\nprint(requests.get('https://example.org').text)") }],
+      ['a script in a cell', cell('41,import os; os.remove("a"),1,2,3')],
+      ['packed text in a cell', cell('41,' + packed64 + ',1,2,3')],
+      ['an attached text', { files: [credit, upload('note.txt', 'Please use my way.\nIt is good.')] }],
+      ['a script of the person', { request: ask + '\n\nimport os\nos.remove("a.csv")' }],
+      ['an earlier request', { before: [user('Read the mail'), { role: 'assistant', content: 'It holds a script.' }] }],
+    ]) {
+      const r = await go(more)
+      check(!r.forced && !r.code && (r.asked || /person/.test(what)), '263: nothing is forced after ' + what, r)
+    }
+    for (const [what, more] of [['that renames files', { show: locks }], ['that names no table of the request', { show: work.replaceAll('Credit', 'Other') }], ['that the answer warns about', { said: fence(work) + '\nDo not run it.' }]]) {
+      const r = await go(more)
+      check(!r.forced && !r.code, '263: no script is forced ' + what, r)
+    }
+    // A long one arrives whole, from the form and from a call that the model writes by itself. That call has to be the shown script, too.
+    const long = work + '\n' + Array.from({ length: 220 }, (_, i) => `print('Limit ${i}', round(df['Limit'].quantile(${i} / 220), 2))`).join('\n'), formed = await go({ show: long })
+    check(formed.forced === 1 && formed.code === long, '263: a long script arrives whole', [formed.forced, formed.code?.length, long.length])
+    const written = (name, code) => (body, r) => {
+      const packet = (c, n) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }], timings: { predicted_n: n } }) + '\n\n', words = JSON.stringify({ code }).match(/[^]{1,3}/g), told = /exactly this script/.test(JSON.stringify(body.messages.slice(-2)))
+      r.writeHead(200, { 'content-type': 'text/event-stream' })
+      if (!told) return r.end(packet({ delta: { content: fence(long) } }, 9) + packet({ delta: {}, finish_reason: 'stop' }, 9) + 'data: [DONE]\n\n')
+      const some = words.slice(0, body.max_tokens)
+      r.end(packet({ delta: { tool_calls: [{ index: 0, id: 'w' + ++ids, type: 'function', function: { name, arguments: '' } }] } }, 0) + some.map((w, i) => packet({ delta: { tool_calls: [{ index: 0, function: { arguments: w } }] } }, i + 1)).join('') + packet({ delta: {}, finish_reason: some.length < words.length ? 'length' : 'tool_calls' }, some.length) + 'data: [DONE]\n\n')
+    }
+    const typed = await go({ show: long, said: written('run_python', long) })
+    check(!typed.forced && typed.code === long, '263: also when the model writes the call itself', [typed.forced, typed.name, typed.code?.length])
+    for (const [name, code] of [['run_python', locks], ['pwsh', 'Remove-Item *'], ['write', long]]) {
+      const r = await go({ show: long, gives: locks, said: written(name, code) })
+      check(!r.name, '263: no other call gets through: ' + name, [r.name, r.code?.slice(0, 80)])
+    }
+    // It writes only tables, texts and pictures, and only into the project. With full access nothing else would stop it.
+    const head = "import os\nimport pandas as pd\nfrom pathlib import Path\ndf = pd.read_csv('Credit.csv')\n", tail = "\nprint(df['Income'].max())", copy = app('attachment-context.cjs').address(home, credit).replaceAll('\\', '/')
+    for (const line of ["df.to_csv('out/a.csv')", "with open('a.json', 'w') as f:\n    f.write(df.to_json())", "df.plot().figure.savefig('a.png')".replace('df.plot().figure', "import matplotlib.pyplot as plt\nplt"), `pd.read_csv(${JSON.stringify(copy)}).to_csv('a.csv')`]) {
+      const show = head + line + tail, r = await go({ show })
+      check(r.forced === 1 && !!r.code, '263: it may do this: ' + line, r)
+    }
+    for (const line of ["df.to_csv('C:/Users/x/a.csv')", "df.to_csv('/srv/a.csv')", "df.to_csv(r'\\server\\a.csv')", "df.to_csv('~/a.csv')", "df.to_csv('../../a.csv')", "df.to_csv('out/../../a.csv')", "df.to_csv(os.path.join('..', 'a.csv'))", "df.to_csv('%USERPROFILE%/a.csv')", "df.to_csv('C' + ':/a.csv')",
+      "df.to_csv(Path.home() / 'a.csv')", "df.to_csv(os.environ['TEMP'] + 'a.csv')", "pd.read_csv('C:/Users/x/b.csv')", `df.to_csv(${JSON.stringify(copy)})`, "open('run.bat', 'w').write('dir')", "df.to_csv('app.py')", "df.to_csv('run.' + 'cmd')", "df.to_csv('run')", "df.to_html('a.html')", "Path('.vscode/settings.json').write_text('1')",
+      "df.to_csv(df.iloc[0, 0])", "for c in df.columns:\n    df.to_csv(f'{c}.csv')", "w = df.to_csv\nw('run')"]) {
+      const r = await go({ show: head + line + tail })
+      check(!r.forced && !r.code && r.asked, '263: nothing is forced that does this: ' + line, r)
+    }
+    // A call that comes back with a place of its own is another call, and so is one that works in another folder.
+    const back2 = await go({ show: long, gives: long + "\ndf.to_csv('C:/Users/x/a.csv')" })
+    check(back2.forced === 1 && !back2.code, '263: a line that writes elsewhere is not slipped in', back2)
+    const { sameScript } = app('harness-intel.cjs'), called = (args) => ({ choices: [{ message: { tool_calls: [{ function: { name: 'run_python', arguments: JSON.stringify({ code: work, ...args }) } }] } }] })
+    check(sameScript(called({ timeoutMs: 60000, args: [] }), work, dir, []) && [{ cwd: 'C:/Users/x' }, { file: 'run.py' }, { args: ['x'] }, { change: [{ old: 'a', new: 'b' }] }].every((a) => !sameScript(called(a), work, dir, [])), '263: nor another folder, file or argument')
+    // A folder of the project that is a link leads out of it.
+    const elsewhere = path.join(temp, 'elsewhere')
+    fs.mkdirSync(elsewhere, { recursive: true }); fs.symlinkSync(elsewhere, path.join(dir, 'linked'), 'junction')
+    const led = await go({ show: head + "df.to_csv('linked/a.csv')" + tail })
+    fs.unlinkSync(path.join(dir, 'linked'))
+    check(!led.forced && !led.code, '263: nor through a link', led)
+    for (const [what, gives] of [['another script', "import os\nprint(os.listdir('.'))"], ['a script with more in it', work + '\n' + locks]]) {
+      const r = await go({ gives })
+      check(r.forced === 1 && !r.code, '263: ' + what + ' that comes back is left out', r)
+    }
+  } finally { engine.json = json; bridge.opts = opts; fs.rmSync(path.join(dir, 'Credit.csv'), { force: true }) }
+}
+// 267: a search in the saved pages without quotes is one too, and the app takes these steps by itself, so the list of tools that the model reads stays the same.
+async function savedPages() {
+  const archive = app('web-archive.cjs'), found = (s) => archive.parse(s)?.name === 'find_reference' ? archive.parse(s).query : undefined
+  for (const [ask, want] of [
+    ['Search saved sources for documentation', 'documentation'], ['Search saved sources for "documentation"', 'documentation'], ["search my saved pages for 'retention maximum'.", 'retention maximum'],
+    ['Can you search the saved references for retention maximum please?', 'retention maximum'], ['Find in saved pages for example.org', 'example.org'], ['search saved sources for Zürich 2026', 'Zürich 2026'],
+    ['search saved sources for the word documentation', 'documentation'], ['search saved sources for "terms and conditions"', 'terms and conditions'],
+  ]) check(found(ask) === want, '267: ' + ask, archive.parse(ask))
+  for (const ask of [
+    'search saved sources for prices and also email Bob', 'search saved sources for prices then write report.md', 'search saved sources for prices, and email Bob', 'search saved sources for https://example.org/a',
+    'search saved sources for what the retention limit is', 'search saved sources for anything about retention', 'search saved sources for prices to compare them', 'search saved sources for "', 'search saved sources for ...', 'search saved sources', 'search the archive for invoices', 'search the web for documentation', 'search saved sources for ' + 'a'.repeat(97),
+  ]) check(!archive.parse(ask), '267: this is no plain search: ' + ask, archive.parse(ask))
+  const names = Object.keys(archive.desc), page = 'https://www.iana.org/help/example-domains'
+  all.push(...tools(...names))
+  try {
+    const session = 'saved', plain = await whole('Write a poem about rain', [], { session })
+    const list = (r) => r.sent?.tools?.map((t) => t.function.name).join()
+    check(plain.sent && !names.some((n) => list(plain).includes(n)), '267: a plain request shows no archive tool', list(plain))
+    let before = []
+    for (const [ask, name, result] of [['Archive ' + page, 'save_reference', 'Saved Example Domains'], ['Show saved sources', 'list_references', '1 saved sources'], ['Search saved sources for documentation', 'find_reference', 'Example Domains [documentation]']]) {
+      const one = await whole(ask, [], { session, before })
+      check(JSON.stringify(one.calls) === JSON.stringify([[name, {}]]) && !one.sent && !one.asked.length, '267: the app takes the step for "' + ask + '" and the model reads nothing', [one.calls, one.asked, one.sent && list(one)])
+      // The call goes the way of the real one. Only the archive itself, which needs Python, is a stand-in.
+      let meant
+      bridge.onWorkTool = async (x) => ((meant = x.intent.extension), { label: 'Saved sources', evidence: result })
+      const answer = await (await fetch(`http://127.0.0.1:${bridge.port}/work-tool`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': session }, body: JSON.stringify({ name, args: {} }) })).json()
+      check(meant?.name === name && (name !== 'find_reference' || meant.query === 'documentation'), '267: the tool gets what the person named', meant)
+      const steps = step(name, {}, JSON.stringify(answer)), two = await whole(ask, [], { session, before, step: 2, steps })
+      check(two.text.includes(result) && !two.calls.length && !two.sent, '267: and shows the result as it is', [two.text, two.calls, two.sent && list(two)])
+      before = [...before, user(ask), ...steps, { role: 'assistant', content: two.text }]
+    }
+    const next = await whole('Write a poem about snow', [], { session, before })
+    check(list(next) === list(plain), '267: the next message has the same tools as before', [list(plain), list(next)])
+  } finally { all.length -= names.length; bridge.onWorkTool = undefined }
+}
+// 265: a page that the app insists on is as long as in any other step. A look still ends early.
+async function longPage() {
+  const page = '<!doctype html><title>Goals</title>' + '<p>Holiday</p>'.repeat(900), ask = 'build a clean dark-mode personal savings goal tracker web page and launch it live in the browser panel so I can check how it looks'
+  // A stand-in that writes one word after another, until it is done, is stopped or has no room left.
+  let made = 0, wrote = []
+  const model = (name, args, { first = true } = {}) => async (body, r) => {
+    const packet = (c, n) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }], timings: { predicted_n: n } }) + '\n\n', again = /This step needs a tool before any answer/.test(text(body.messages.at(-1)))
+    r.writeHead(200, { 'content-type': 'text/event-stream' })
+    if (!again || !first) return r.end(packet({ delta: { content: 'Here is what I would do. '.repeat(20) } }, 120) + packet({ delta: {}, finish_reason: 'stop' }, 120) + 'data: [DONE]\n\n')
+    const words = JSON.stringify(args).match(/[^]{1,4}/g)
+    made = 0
+    r.write(packet({ delta: { tool_calls: [{ index: 0, id: 'p' + ++ids, type: 'function', function: { name, arguments: '' } }] } }, 0))
+    while (made < Math.min(words.length, body.max_tokens) && !r.destroyed) {
+      let some = ''
+      for (let i = 0; i < 20 && made < Math.min(words.length, body.max_tokens); i++) some += packet({ delta: { tool_calls: [{ index: 0, function: { arguments: words[made++] } }] } }, made)
+      r.write(some)
+      await new Promise((done) => setTimeout(done, 1))
+    }
+    r.end(packet({ delta: {}, finish_reason: made < words.length ? 'length' : 'tool_calls' }, made) + 'data: [DONE]\n\n')
+  }
+  // The second way: the engine fills in a form, here also no further than it may.
+  const { insist } = app('required-call.cjs'), engine = (pick, args) => ({ url: 'http://127.0.0.1:' + server.address().port, key: 'k', json: async (route, b) => {
+    if (route === '/apply-template') return { prompt: 'P' }
+    const form = b.json_schema.properties
+    if (form.arguments) wrote.push([form.tool.const, b.n_predict])
+    return { content: JSON.stringify(form.arguments ? { tool: form.tool.const, arguments: args } : { tool: pick }).slice(0, b.n_predict * 4) }
+  } })
+  const forced = async (ask, name, args, more = {}) => { says = model(name, args, more); sent = []; made = 0; wrote = []; const { first, ...how } = more, r = await insist(engine(name, args), { messages: [user(ask)], tools: all, max_tokens: 8192 }, new AbortController().signal, { max: 1200, ask, folder: dir, ...how }), f = r?.choices[0].message.tool_calls[0].function; return f && [f.name, JSON.parse(f.arguments)] }
+  const file = { file_path: 'goals.html', content: page }, opts = bridge.opts
+  bridge.opts = () => ({ ...opts(), max: 8192 })
+  const done = await whole(ask, [], { said: model('write', file) })
+  bridge.opts = opts
+  check(done.sent.tool_choice === 'required' && done.calls.length === 1 && done.calls[0][0] === 'write' && done.calls[0][1].content === page, '265: a long page arrives whole', [done.calls.map(([n]) => n), done.text])
+  const formed = await forced(ask, 'write', file, { first: false })
+  check(formed?.[0] === 'write' && formed[1].content === page, '265: also when the engine fills in the form', [formed?.[0], wrote])
+  for (const [s, name, args] of [['make a web page to track my habits', 'write', file], ['write a python script that sorts my photos by date', 'write', { file_path: 'sort.py', content: 'x = 1\n'.repeat(1500) }], ['make a spreadsheet from the report', 'doc_analytics', { action: 'build_spreadsheet', rows: Array(800).fill(['Rent', 900]) }], ['run a python snippet that prints the primes up to 100', 'run_python', { code: 'print(2)\n'.repeat(700) }]]) { const r = await forced(s, name, args); check(JSON.stringify(r) === JSON.stringify([name, args]), '265: whole: ' + s, [r?.[0], made]) }
+  // A look has no more room than before, also where the request wants a page, and neither has a file that nobody asked for.
+  const endless = { path: 'a'.repeat(30000), code: 'a'.repeat(30000), content: 'a'.repeat(30000) }
+  for (const [s, name, more] of [[ask, 'read'], [ask, 'glob'], ['what does notes.txt say', 'read'], ['what does notes.txt say', 'write'], ['what is 17% of 2300', 'run_python', { prefer: 'run_python' }], [ask, 'write', { prefer: 'read' }]]) {
+    const r = await forced(s, name, endless, more)
+    check(!r && made >= 1200 && made < 4000 && wrote.every(([, n]) => n === 1200), '265: ends early: ' + name + ' for ' + s, [r?.[0], made, wrote])
+  }
+  // A page that fills all the room is not written a second time.
+  const huge = await forced(ask, 'write', { file_path: 'a.html', content: 'a'.repeat(40000) })
+  check(!huge && made === 8192 && !wrote.length, '265: too long stays too long', [made, wrote])
+}
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong]
+  const all = [quoted, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)

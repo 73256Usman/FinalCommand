@@ -26,8 +26,11 @@ const call = (name, args, preset = 'auto-files', more = {}) => {
   return { exec, gate }
 }
 const pwsh = (command) => ['pwsh', { command }], sql = (text, more = {}) => ['doc_analytics', { action: 'sql_query', sql: text, ...more }]
+// PowerShell takes a path without quotes for one word only while nothing in it means something else. The temp folder of a PC may well
+// have brackets in its name, as in "C:\Users\first (pc)", and PowerShell would run what stands in them.
+const typed = (p) => (/[\s|;(),'"`$&<>{}@[\]%#]/.test(p) ? `"${p}"` : p)
 const runs = [
-  ...[`cd "${dir}"; Get-ChildItem`, `Set-Location -Path '${dir}' && Get-ChildItem`, `cd ${dir} && git status`, 'cd .; Get-Content notes.txt', 'Get-ChildItem && Get-Location', 'Get-ChildItem 2>$null', 'Get-Content notes.txt 2>&1 | Measure-Object -Line', 'Get-ChildItem missing 2> $null | Select-Object Name; Get-Date',
+  ...[`cd "${dir}"; Get-ChildItem`, `Set-Location -Path '${dir}' && Get-ChildItem`, `cd ${typed(dir)} && git status`, 'cd .; Get-Content notes.txt', 'Get-ChildItem && Get-Location', 'Get-ChildItem 2>$null', 'Get-Content notes.txt 2>&1 | Measure-Object -Line', 'Get-ChildItem missing 2> $null | Select-Object Name; Get-Date',
     'Get-ChildItem -Recurse | Where-Object { $_.Length -gt 10KB }', "Get-ChildItem | Where-Object { $_.Name -like '*.csv' -and -not $_.PSIsContainer } | Get-Content", 'Get-ChildItem | ? { !$_.PSIsContainer }', 'Get-Content notes.txt | Where-Object { $_ -match "hel" }', 'Get-ChildItem | Where-Object Length -gt 10', 'Get-ChildItem | where Name -like "*.txt" | Get-Content',
     'Get-ChildItem | ForEach-Object { $_.Name }', 'Get-ChildItem | % { $_.FullName } | Sort-Object', 'python --version', 'node --version; git --version', 'python -V',
     'git status', 'git status -s', 'git --no-pager log --oneline -5', 'git log -n 3 --stat -- notes.txt', 'git diff', 'git diff --cached --stat', 'git diff HEAD~1 notes.txt', 'git branch', 'git branch --show-current', 'git rev-parse --abbrev-ref HEAD', 'git status; git diff --stat'].map(pwsh),
@@ -59,6 +62,13 @@ async function main() {
     check(call(name, args, 'auto-files', { host: 'other' }).gate.kind === 'ask', 'On another computer it is asked for: ' + label(name, args))
   }
   for (const [name, args] of asks) check(call(name, args).gate.kind === 'ask', 'Auto must ask: ' + label(name, args))
+  // A project with brackets in its path, whatever the temp folder of this PC is called. In quotes it is a look, without them it is not.
+  const round = path.join(temp, 'project (pc)'), there = (command) => call('pwsh', { command }, 'auto-files', { agent: { session: { ...session, header: { ...session.header, cwd: round } } } }).gate.kind
+  execFileSync(git, ['init', '-q', round], { env, stdio: 'pipe' })
+  for (const next of ['git status', 'Get-ChildItem']) {
+    check(there(`cd ${typed(round)} && ${next}`) === 'allow', 'Auto must run at once in a folder with brackets: ' + next)
+    check(there(`cd ${round} && ${next}`) === 'ask', 'Brackets without quotes are asked for: ' + next)
+  }
   // Git starts what the folder of a repository names. Then even its state is asked for.
   const hook = path.join(dir, '.git', 'hooks', 'post-index-change')
   fs.mkdirSync(path.dirname(hook), { recursive: true }); put(hook, 'calc')
