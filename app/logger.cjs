@@ -45,4 +45,19 @@ function logEvent(kind, payload = {}) {
   append('proxy-turns.jsonl', line)
 }
 
-module.exports = { dir, logEngine, logEvent }
+// What was done from a phone, and who knocked in vain. Never what was written.
+function logPhone(entry) {
+  append('phone.jsonl', JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n')
+}
+function phoneLines(most = 50) {
+  try {
+    return fs.readFileSync(path.join(dir, 'phone.jsonl'), 'utf8').trim().split('\n').slice(-most).reverse().flatMap((line) => {
+      // The last line can be half written when the PC lost power.
+      try { return [JSON.parse(line)] } catch { return [] }
+    })
+  } catch {
+    return []
+  }
+}
+
+module.exports = { dir, logEngine, logEvent, logPhone, phoneLines }

@@ -1,0 +1,499 @@
+'use strict'
+// The door for the phone: who gets in, what a phone may do, and every way of breaking in that must fail.
+const fs = require('node:fs'), http = require('node:http'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto'), assert = require('node:assert/strict')
+// A run that stops halfway has not passed.
+process.exitCode = 1
+const place = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-phone-'))
+process.env.FINALCOMMAND_LOGS = path.join(place, 'logs')
+process.on('exit', () => fs.rmSync(place, { recursive: true, force: true }))
+const at = (...p) => path.join(__dirname, '..', 'app', 'phone', ...p)
+const guard = require(at('guard.cjs')), passkey = require(at('passkey.cjs')), logger = require('../app/logger.cjs')
+const { Book } = require(at('book.cjs')), { Door, IDLE, DAY, COOKIE } = require(at('door.cjs')), { Link } = require(at('link.cjs')), { Story, names } = require(at('story.cjs'))
+const acts = require(at('acts.cjs'))
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+const until = async (test, what) => { for (let i = 0; i < 200; i++) { if (await test()) return; await wait(10) } throw Error('Waited in vain: ' + what) }
+const OWNER = { name: 'pc.example-net.ts.net', port: 7443, login: 'me@example.com' }, HOST = OWNER.name + ':7443', ORIGIN = 'https://' + HOST, SITE = OWNER.name
+const PHONE = '100.101.102.103', PHONE6 = 'fd7a:115c:a1e0::6601:1'
+
+// A phone made of code: it makes a passkey and answers with it, as an iPhone does after Face ID.
+const head = (kind, n) => (n < 24 ? Buffer.from([(kind << 5) | n]) : n < 256 ? Buffer.from([(kind << 5) | 24, n]) : Buffer.from([(kind << 5) | 25, n >> 8, n & 255]))
+const cbor = (v) => typeof v === 'number' ? (v < 0 ? head(1, -1 - v) : head(0, v)) : Buffer.isBuffer(v) ? Buffer.concat([head(2, v.length), v]) : typeof v === 'string' ? Buffer.concat([head(3, Buffer.byteLength(v)), Buffer.from(v)]) : Buffer.concat([head(5, v.size), ...[...v].flatMap(([k, x]) => [cbor(k), cbor(x)])])
+class Phone {
+  constructor(address = PHONE) {
+    Object.assign(this, { address, id: crypto.randomBytes(20), count: 0, cookie: '', half: '', ...crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }) })
+  }
+  data({ site = SITE, flags = 0x1d, more = Buffer.alloc(0), count = this.count }) {
+    const n = Buffer.alloc(4)
+    n.writeUInt32BE(count)
+    return Buffer.concat([crypto.createHash('sha256').update(site).digest(), Buffer.from([flags]), n, more])
+  }
+  said(type, { challenge, origin = ORIGIN, ...more }) {
+    return Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false, ...more }))
+  }
+  make(challenge, { key = {}, flags = 0x5d, site, tail = Buffer.alloc(0), said = {}, id = this.id } = {}) {
+    const { x, y } = this.publicKey.export({ format: 'jwk' }), jwk = { 1: 2, 3: -7, '-1': 1, '-2': Buffer.from(x, 'base64url'), '-3': Buffer.from(y, 'base64url'), ...key }
+    const cose = cbor(new Map(Object.entries(jwk).map(([k, v]) => [+k, v]))), size = Buffer.from([id.length >> 8, id.length & 255])
+    const authData = this.data({ site, flags, more: Buffer.concat([Buffer.alloc(16), size, id, cose, tail]) })
+    return { id: passkey.b64(this.id), response: { clientDataJSON: passkey.b64(this.said('webauthn.create', { challenge, ...said })), attestationObject: passkey.b64(cbor(new Map([['fmt', 'none'], ['attStmt', new Map()], ['authData', authData]]))) } }
+  }
+  sign(challenge, { said = {}, key = this.privateKey, id = this.id, spoil, type = 'webauthn.get', ...data } = {}) {
+    const raw = this.said(type, { challenge, ...said }), auth = this.data(data)
+    const signature = crypto.sign('sha256', Buffer.concat([auth, crypto.createHash('sha256').update(raw).digest()]), { key, dsaEncoding: 'der' })
+    if (spoil) auth[32] ^= 0x80
+    return { id: passkey.b64(id), response: { clientDataJSON: passkey.b64(raw), authenticatorData: passkey.b64(auth), signature: passkey.b64(signature) } }
+  }
+}
+// Windows seals the list of phones. Here a stand-in does it, and a list that somebody wrote by hand does not open.
+const secret = crypto.randomBytes(32), seal = (t) => crypto.createHmac('sha256', secret).update(t).digest('hex') + t
+const accounts = {
+  temporary: false,
+  device: async () => ({ id: 'pc1', temporary: accounts.temporary }),
+  storage: (read, write) => ({
+    readFile: async (f) => { const s = (await read(f)).toString('utf8'), t = s.slice(64); if (seal(t) !== s) throw Error('Invalid account store.'); return t },
+    writeFileAtomic: (f, t) => write(f, Buffer.from(seal(t))),
+  }),
+}
+async function main() {
+  // ---- Who may knock
+  assert(['100.64.0.1', '100.127.255.254', PHONE6, 'fd7a:115c:a1e0:ab12:4843:cd96:6258:b240'].every(guard.inside))
+  assert(!['', undefined, '100.63.0.1', '100.128.0.1', '100.64.0.256', '10.0.0.1', '127.0.0.1', 'fd7a:115c:a1e1::1', '::1', '100.64.0.1, 100.64.0.2', ' 100.64.0.1', 'fd7a:115c:a1e0::1%eth0', 'fd7a:115c:a1e0:zz::1'].some(guard.inside))
+  const plain = { socket: { remoteAddress: '127.0.0.1' }, headers: { host: HOST, 'x-forwarded-host': HOST, 'x-forwarded-proto': 'https', 'tailscale-user-login': OWNER.login, 'x-forwarded-for': PHONE }, rawHeaders: [] }
+  assert.equal(guard.stranger(plain, OWNER), '')
+  assert.equal(guard.stranger({ ...plain, socket: { remoteAddress: '192.168.1.20' } }, OWNER), 'not from this PC')
+  assert.equal(guard.stranger(plain, { ...OWNER, login: '' }), 'closed')
+  console.log('PASS only addresses of the private network count as such')
+
+  // ---- The passkey
+  const phone = new Phone(), q = passkey.question(), own = { challenge: q, origin: ORIGIN, site: SITE }
+  const kept = passkey.create(phone.make(q), own)
+  assert.equal(kept.id, passkey.b64(phone.id))
+  const curve = (() => { const { x } = phone.publicKey.export({ format: 'jwk' }); return { '-3': Buffer.from(x, 'base64url') } })()
+  for (const [why, make] of Object.entries({
+    'another question': phone.make(passkey.question()), 'another page': phone.make(q, { said: { origin: 'https://evil.example' } }), 'the same name on another port': phone.make(q, { said: { origin: 'https://' + SITE } }),
+    'inside a frame': phone.make(q, { said: { crossOrigin: true } }), 'another site': phone.make(q, { site: 'evil.example' }), 'no Face ID': phone.make(q, { flags: 0x59 }), 'nobody there': phone.make(q, { flags: 0x5c }),
+    'no key in it': phone.make(q, { flags: 0x1d }), 'another kind of key': phone.make(q, { key: { 3: -257 } }), 'a point that is not on the curve': phone.make(q, { key: curve }),
+    'something behind the key': phone.make(q, { tail: Buffer.from([1]) }), 'another id': { ...phone.make(q), id: passkey.b64(crypto.randomBytes(20)) }, 'an answer to a sign-in': phone.make(q, { said: { type: 'webauthn.get' } }),
+    'cut off': (() => { const m = phone.make(q); m.response.attestationObject = m.response.attestationObject.slice(0, 200); return m })(), nothing: {}, 'not text': { response: { clientDataJSON: 5 } },
+  })) assert.throws(() => passkey.create(make, own), /passkey did not fit/, why)
+  assert.equal(passkey.check(phone.sign(q), kept, own), 0)
+  const other = new Phone()
+  for (const [why, answer] of Object.entries({
+    'an older question': phone.sign(passkey.question()), 'another page': phone.sign(q, { said: { origin: 'https://evil.example' } }), 'inside a frame': phone.sign(q, { said: { crossOrigin: true } }), 'a frame of another page': phone.sign(q, { said: { topOrigin: 'https://evil.example' } }),
+    'another site': phone.sign(q, { site: 'example-net.ts.net' }), 'no Face ID': phone.sign(q, { flags: 0x19 }), 'nobody there': phone.sign(q, { flags: 0x1c }), 'the key of another phone': phone.sign(q, { key: other.privateKey }),
+    'another phone': other.sign(q), 'the name of another passkey': phone.sign(q, { id: other.id }), 'changed afterwards': phone.sign(q, { spoil: true }), 'an answer to something else': phone.sign(q, { type: 'webauthn.create' }), nothing: {}, 'no signature': { ...phone.sign(q), response: { ...phone.sign(q).response, signature: '' } },
+  })) assert.throws(() => passkey.check(answer, kept, own), /passkey did not fit/, why)
+  assert.equal(passkey.check(phone.sign(q, { count: 5 }), { ...kept, counter: 4 }, own), 5)
+  for (const count of [5, 4, 0]) assert.throws(() => passkey.check(phone.sign(q, { count }), { ...kept, counter: 5 }, own), /used before/)
+  for (const bytes of ['9f01ff', '5f4101ff', 'bf0102ff', '1b0000000000000001', 'a201020103', 'fb3ff0000000000000', '818181818181818101', '5901', 'c001']) assert.throws(() => passkey.cbor(Buffer.from(bytes, 'hex')), /passkey did not fit/, bytes)
+  console.log('PASS a passkey counts only for this phone, this page, this question and with Face ID')
+
+  // ---- The list of phones
+  const home = path.join(place, 'home'), book = await new Book({ home, accounts }).open()
+  const mine = await book.add({ name: '  My   iPhone ', node: 'n1', addresses: [PHONE, PHONE6], key: kept })
+  assert.deepEqual(Object.keys(book.list()[0]), ['id', 'name', 'added', 'seen'])
+  assert.equal(book.list()[0].name, 'My iPhone')
+  assert.equal(book.at(PHONE6), mine)
+  const again = await new Book({ home, accounts }).open()
+  assert.equal(again.at(PHONE).key.id, kept.id)
+  const file = again.file, good = fs.readFileSync(file)
+  fs.writeFileSync(file, JSON.stringify({ v: 1, phones: [{ id: 'x', name: 'Thief', addresses: ['100.99.99.99'], key: kept }] }))
+  const forged = await new Book({ home, accounts }).open()
+  assert.equal(forged.phones.length, 0)
+  assert.equal(forged.lost, true)
+  fs.writeFileSync(file, good)
+  accounts.temporary = true
+  await assert.rejects(new Book({ home, accounts }).open(), /cannot protect/)
+  accounts.temporary = false
+  for (let i = 2; i < 6; i++) await again.add({ name: 'P' + i, node: 'n' + i, addresses: ['100.64.0.' + i], key: kept })
+  await assert.rejects(again.add({ name: 'P6', node: 'n6', addresses: ['100.64.0.6'], key: kept }), /Five phones/)
+  await again.add({ name: 'New name', node: 'n1', addresses: [PHONE], key: kept })
+  assert.equal(again.phones.length, 5)
+  assert.equal(again.phones.filter((p) => p.node === 'n1').length, 1)
+  fs.writeFileSync(file, good)
+  console.log('PASS the list of phones is sealed, a list written by hand lets nobody in')
+
+  // ---- The door. This is how the private network brings a request to it.
+  let clock = Date.now(), who = OWNER, ran = []
+  const list = {
+    touch: { use: true, run: () => ({}) },
+    peek: { run: () => ({ fine: true }) },
+    slow: { run: async () => { await wait(60); return { late: true } } },
+    fails: { run: () => { throw Error('C:\\Users\\someone\\secret.txt is missing') } },
+    told: { note: 'message', run: () => ({}) },
+    watch: { use: true, live: true, run: (body, { send, over }) => { ran.push('watch'); send({ t: 'hello' }); if (body.end) over(); if (body.bad) throw acts.wrong('This chat is not there any more.'); const t = setInterval(() => send({ t: 'tick' }), 5); return () => { clearInterval(t); ran.push('left') } } },
+  }
+  const files = new Map([['/', { type: 'text/html; charset=utf-8', body: Buffer.from('<!doctype html>') }]])
+  const door = new Door({ book, owner: () => who, acts: list, files, now: () => clock })
+  await door.open()
+  const from = (p, more = {}) => ({ host: HOST, 'x-forwarded-host': HOST, 'x-forwarded-proto': 'https', 'x-forwarded-for': p.address, 'tailscale-user-login': OWNER.login, origin: ORIGIN, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-finalcommand': '1', ...(p.cookie && { cookie: COOKIE + '=' + p.cookie }), ...(p.half && { 'x-finalcommand-key': p.half }), ...more })
+  const knock = (name, headers, body = '{}', method = 'POST') => new Promise((done, no) => {
+    const list = Array.isArray(headers) ? headers : Object.entries(headers).filter(([, v]) => v !== undefined).flat()
+    const req = http.request({ host: '127.0.0.1', port: door.port, method, path: name.startsWith('/') ? name : '/api/' + name, headers: list, setHost: false }, (res) => {
+      let text = ''
+      res.on('data', (d) => (text += d)); res.on('end', () => { let json; try { json = JSON.parse(text) } catch {} done({ status: res.statusCode, headers: res.headers, text, json }) }); res.on('error', no)
+    })
+    req.on('error', no)
+    req.end(method === 'GET' ? undefined : typeof body === 'string' ? body : JSON.stringify(body))
+  })
+  const say = (p, name, body, more) => knock(name, from(p, more), body)
+  const openIt = async (p, change) => {
+    const { json } = await say(p, 'open/begin')
+    const r = await say(p, 'open/finish', { passkey: p.sign(json.challenge, change) })
+    if (r.status === 200) { p.half = r.json.half; p.cookie = /__Host-finalcommand=([^;]+)/.exec(r.headers['set-cookie'][0])[1]; p.flags = r.headers['set-cookie'][0] }
+    return { ...r, challenge: json.challenge }
+  }
+  assert.equal((await say(phone, 'peek')).status, 401)
+  const first = await openIt(phone)
+  assert.equal(first.status, 200)
+  assert.match(phone.flags, /; Path=\/; Secure; HttpOnly; SameSite=Strict$/)
+  assert.deepEqual((await say(phone, 'peek')).json, { fine: true })
+  // The same phone can come over its other address in the next moment.
+  assert.equal((await say({ ...phone, address: PHONE6 }, 'peek')).status, 200)
+  assert.deepEqual((await say(phone, 'state')).json, { paired: true, open: true })
+  console.log('PASS the paired phone gets in with Face ID')
+
+  const safe = (await knock('/', from(phone, { origin: undefined }), undefined, 'GET')).headers
+  assert.match(safe['content-security-policy'], /^default-src 'none'; script-src 'self';.*frame-ancestors 'none'/)
+  for (const [k, v] of Object.entries({ 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cross-origin-resource-policy': 'same-origin' })) assert.equal(safe[k], v)
+  assert(!Object.keys(safe).some((k) => k.startsWith('access-control')))
+
+  // ---- Breaking in. Every one of these has a signed-in phone's own cookie and key, and still gets nothing.
+  const closed = async (why, headers, name = 'peek', body, method) => { const r = await knock(name, headers, body, method); assert.equal(r.status, 404, why + ' got ' + r.status); assert.deepEqual(r.json, { error: 'Nothing is here.' }, why) }
+  await closed('from the internet, by mistake public', from(phone, { 'tailscale-funnel-request': '?1' }))
+  await closed('from the internet, with another spelling', from(phone, { Tailscale_Funnel_Request: '?1' }))
+  await closed('no name of an account', from(phone, { 'tailscale-user-login': undefined }))
+  await closed('another account', from(phone, { 'tailscale-user-login': 'you@example.com' }))
+  await closed('almost the same account', from(phone, { 'tailscale-user-login': 'ME@example.com' }))
+  await closed('two accounts', [...Object.entries(from(phone)).flat(), 'tailscale-user-login', 'you@example.com'])
+  await closed('an account in another spelling', [...Object.entries(from(phone)).flat(), 'Tailscale_User_Login', OWNER.login])
+  await closed('from outside the network', from(phone, { 'x-forwarded-for': '203.0.113.5' }))
+  await closed('from the home network', from(phone, { 'x-forwarded-for': '192.168.1.20' }))
+  await closed('over two stations', from(phone, { 'x-forwarded-for': PHONE + ', 100.64.0.9' }))
+  await closed('two addresses', [...Object.entries(from(phone)).flat(), 'x-forwarded-for', '100.64.0.9'])
+  await closed('no address', from(phone, { 'x-forwarded-for': undefined }))
+  await closed('straight to this PC', from(phone, { host: '127.0.0.1:' + door.port }))
+  await closed('a website that points its name to this PC', from(phone, { host: 'evil.example:' + door.port, 'x-forwarded-host': 'evil.example' }))
+  await closed('another name on the way', from(phone, { 'x-forwarded-host': 'nas.example-net.ts.net' }))
+  await closed('the right name on another port', from(phone, { host: OWNER.name, 'x-forwarded-host': OWNER.name }))
+  await closed('not sealed on the way', from(phone, { 'x-forwarded-proto': 'http' }))
+  console.log('PASS nobody gets in from outside the network, with another account or while the page is public by mistake')
+  await closed('a strange website', from(phone, { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' }))
+  await closed('another PC of the same network', from(phone, { origin: 'https://nas.example-net.ts.net', 'sec-fetch-site': 'same-site' }))
+  await closed('another page of this PC', from(phone, { origin: 'https://' + OWNER.name, 'sec-fetch-site': 'same-site' }))
+  await closed('a page that hides where it is', from(phone, { origin: 'null' }))
+  await closed('a neighbour that says it is this page', from(phone, { 'sec-fetch-site': 'same-site' }))
+  await closed('no page at all', from(phone, { origin: undefined }))
+  await closed('a form of another website', from(phone, { 'content-type': 'text/plain' }))
+  await closed('without the sign of the page', from(phone, { 'x-finalcommand': undefined }))
+  await closed('a plain link', from(phone), 'peek', undefined, 'GET')
+  await closed('a question for leave', from(phone), 'peek', undefined, 'OPTIONS')
+  await closed('something behind a question mark', from(phone), '/api/peek?as=owner')
+  console.log('PASS other websites and other pages of the same network get nothing')
+  for (const name of ['terminal', 'full', 'settings', 'constructor', '__proto__', 'toString', 'own', 'pair', '../peek', 'peek/', 'PEEK', '%70eek', 'session/list', 'remote.mux']) {
+    const r = await say(phone, name)
+    assert([404, 401].includes(r.status) && !r.json?.fine, name + ' got ' + r.status)
+  }
+  for (const name of ['/app.js', '/index.html', '/../host.cjs', '/%2e%2e/host.cjs', '//evil.example/', '/?token=x', '/connect']) assert.equal((await knock(name, from(phone), undefined, 'GET')).status, 404, name)
+  const upgrade = await new Promise((done) => { const r = http.request({ host: '127.0.0.1', port: door.port, path: '/api/remote.mux', headers: { ...from(phone), connection: 'Upgrade', upgrade: 'websocket' } }, () => done('answered')); r.on('upgrade', () => done('open')); r.on('error', () => done('shut')); r.end(); setTimeout(() => done('left waiting'), 2000).unref() })
+  assert.equal(upgrade, 'shut')
+  console.log('PASS what is not on the list does not exist, not even a terminal')
+
+  // ---- The sign-in itself
+  const thief = (more) => say({ ...phone, ...more }, 'peek')
+  assert.equal((await thief({ half: '' })).status, 401, 'only the cookie')
+  assert.equal((await thief({ cookie: '' })).status, 401, 'only the half of the page')
+  assert.equal((await thief({ half: passkey.question() })).status, 401, 'a guessed half')
+  assert.equal((await thief({ cookie: passkey.question() })).status, 401, 'a guessed cookie')
+  assert.equal((await thief({ address: '100.64.0.77' })).status, 401, 'another device with the same account and a stolen sign-in')
+  assert.equal((await say(phone, 'peek', '{}', { cookie: `${COOKIE}=${phone.cookie}; ${COOKIE}=${phone.cookie}` })).status, 401, 'two cookies')
+  const stranger = new Phone('100.64.0.77')
+  assert.deepEqual((await say(stranger, 'state')).json, { paired: false, open: false })
+  assert.equal((await say(stranger, 'open/begin')).status, 403)
+  // A second phone of the same person has its own sign-in and its own questions.
+  const second = new Phone('100.64.0.88'), two = await book.add({ name: 'Second', node: 'n2', addresses: [second.address], key: passkey.create(second.make(q), own) })
+  assert.equal((await openIt(second)).status, 200)
+  assert.equal((await say({ ...second, cookie: phone.cookie, half: phone.half }, 'peek')).status, 401, 'the sign-in of the first phone on the second one')
+  await openIt(phone)
+  assert.equal((await say(second, 'open/finish', { passkey: second.sign((await say(phone, 'open/begin')).json.challenge) })).status, 403, 'the question of the first phone')
+  await book.drop(two.id)
+  // An answer for one purpose does not count for another.
+  const asked = door.ask(mine.id, 'open')
+  assert.throws(() => door.taken(phone.sign(asked), mine.id, 'something else'), /too long/)
+  const { challenge } = (await say(phone, 'open/begin')).json
+  // A program on this PC can make up the account and the address of the phone. It cannot make up Face ID.
+  assert.equal((await say({ address: PHONE }, 'open/finish', { passkey: stranger.sign(challenge) })).status, 403)
+  assert.equal((await say({ address: PHONE }, 'open/finish', { passkey: phone.sign(challenge) })).status, 403, 'a question that was used up')
+  assert.equal((await say({ address: PHONE }, 'open/finish', { passkey: phone.sign(first.challenge) })).status, 403, 'a copied answer')
+  assert.equal((await say({ address: PHONE }, 'open/finish', { passkey: phone.sign(passkey.question()) })).status, 403, 'a question nobody asked')
+  for (const change of [{ flags: 0x19 }, { said: { origin: 'https://evil.example' } }, { site: 'evil.example' }, { key: stranger.privateKey }, { spoil: true }]) assert.equal((await openIt({ ...phone, sign: phone.sign, data: phone.data, said: phone.said, cookie: '', half: '' }, change)).status, 403, JSON.stringify(change).slice(0, 80))
+  for (const body of [{}, { passkey: null }, { passkey: 'x' }, { passkey: { response: { clientDataJSON: 'e30' } } }]) assert.equal((await say({ address: PHONE }, 'open/finish', body)).status, 403)
+  const late = (await say(phone, 'open/begin')).json.challenge
+  clock += 121000
+  assert.equal((await say(phone, 'open/finish', { passkey: phone.sign(late) })).status, 403, 'an answer after two minutes')
+  assert.equal((await say(phone, 'peek')).status, 200)
+  console.log('PASS without Face ID, with a copied sign-in or with an old answer nobody gets in')
+
+  // ---- Limits
+  assert.equal((await say(phone, 'peek', 'x'.repeat(300000))).status, 413)
+  assert.equal((await say(phone, 'peek', '[1]')).status, 400)
+  assert.equal((await say(phone, 'peek', '{"a"')).status, 400)
+  const broken = await say(phone, 'fails')
+  assert.equal(broken.status, 400)
+  assert(!/secret|Users/.test(broken.text), 'An error must not tell anything about this PC')
+  await say(phone, 'told')
+  const lines = logger.phoneLines(200)
+  assert(lines.some((l) => l.what === 'message' && l.phone === 'My iPhone'))
+  assert(lines.some((l) => l.what === 'refused' && l.why === 'public'))
+  assert(lines.some((l) => l.what === 'refused' && l.why === 'not on the list'))
+  const many = logger.phoneLines(9999).length
+  for (let i = 0; i < 20; i++) await closed('again', from(phone, { 'tailscale-user-login': 'you@example.com' }))
+  assert(logger.phoneLines(9999).length <= many + 1)
+  console.log('PASS the log says who did what, and not a word of what was written')
+
+  // ---- Five minutes, half a day, and the switch at the PC
+  const stream = (p, body = {}) => new Promise((done) => {
+    const got = { lines: [], over: false }, req = http.request({ host: '127.0.0.1', port: door.port, method: 'POST', path: '/api/watch', headers: from(p), setHost: false }, (res) => {
+      got.status = res.statusCode; got.type = res.headers['content-type']; got.policy = res.headers['content-security-policy']; let text = ''
+      res.on('data', (d) => { text += d; got.lines = text.split('\n').filter(Boolean).map((l) => JSON.parse(l)) }); res.on('close', () => (got.over = true)); done(got)
+    })
+    got.leave = () => req.destroy()
+    req.on('error', () => {}); req.end(JSON.stringify(body))
+  })
+  let live = await stream(phone)
+  assert.equal(live.type, 'application/x-ndjson; charset=utf-8')
+  assert(live.policy)
+  await until(() => live.lines.length > 3, 'live lines')
+  assert.equal(live.lines[0].t, 'hello')
+  clock += IDLE - 1000
+  await say(phone, 'peek')
+  await say(phone, 'touch')
+  clock += IDLE - 1000
+  assert.equal((await say(phone, 'peek')).status, 200, 'a touch starts the five minutes again')
+  clock += 2000
+  door.sweep()
+  await until(() => live.over, 'the end of the live answer')
+  assert.equal(live.lines.at(-1).t, 'locked')
+  assert.equal(ran.at(-1), 'left')
+  assert.equal((await say(phone, 'peek')).status, 401, 'five minutes without a touch')
+  await openIt(phone)
+  // Used all the time, and over after half a day all the same.
+  for (const end = clock + DAY; clock <= end; clock += 200000) for (const s of door.sessions.values()) s.used = clock
+  assert.equal((await say(phone, 'peek')).status, 401, 'half a day later')
+  await openIt(phone)
+  const bad = await stream(phone, { bad: true })
+  assert.equal(bad.status, 400)
+  assert.equal((await stream(phone, { end: true })).status, 503)
+  live = await stream(phone)
+  live.leave()
+  await until(() => ran.at(-1) === 'left', 'the phone that went away')
+  const three = [await stream(phone), await stream(phone), await stream(phone), await stream(phone)]
+  await until(() => three[0].over, 'the oldest of four')
+  assert.equal(three[0].lines.at(-1).t, 'over')
+  const running = say(phone, 'slow')
+  await wait(20)
+  await book.drop(mine.id)
+  assert.equal((await running).status, 401, 'signed out while something ran')
+  assert.equal((await say(phone, 'peek')).status, 401, 'a phone that was removed')
+  door.sweep()
+  await until(() => three.every((t) => t.over), 'the end after signing out')
+  assert.deepEqual((await say(phone, 'state')).json, { paired: false, open: false })
+  assert.equal((await say(phone, 'open/begin')).status, 403)
+  await book.add({ name: 'My iPhone', node: 'n1', addresses: [PHONE, PHONE6], key: kept })
+  await openIt(phone)
+  assert.equal((await say(phone, 'peek')).status, 200)
+  await say(phone, 'lock')
+  assert.equal((await say(phone, 'peek')).status, 401, 'locked by hand')
+  await openIt(phone)
+  assert.equal((await say(phone, 'leave')).status, 200)
+  assert.equal(book.phones.length, 0)
+  await book.add({ name: 'My iPhone', node: 'n1', addresses: [PHONE, PHONE6], key: kept })
+  await openIt(phone)
+  who = null
+  await closed('the door is closed', from(phone))
+  who = OWNER
+  live = await stream(phone)
+  await door.close()
+  await until(() => live.over, 'the end after the switch')
+  await assert.rejects(say(phone, 'peek'), /ECONNREFUSED/)
+  await door.open()
+  assert.equal((await say(phone, 'peek')).status, 401, 'nothing survives the switch')
+  await door.close()
+  console.log('PASS the page locks after five minutes, and signing out at the PC ends everything at once')
+
+  // ---- What the engine reports becomes a few small messages
+  const story = new Story(), text = (t) => [{ type: 'text', text: t }]
+  const event = (type, seq, data, more) => ({ type: 'event', event: { type, seq, time: 1000 + seq, data, ...more } })
+  const records = [
+    event('system/message', 1, { message: { role: 'system', content: text('SECRET INSTRUCTIONS') } }),
+    event('turn/start', 2, { turn: 1 }),
+    event('user/message', 3, { content: text('Add it up'), source: { kind: 'user', rpcId: 'r1' } }, { surfaceOp: 'append' }),
+    event('user/message', 4, { content: text('<system-reminder>SECRET NOTE</system-reminder>'), source: { kind: 'time-context' } }, { surfaceOp: 'append' }),
+    event('request/header', 5, { header: { tools: ['SECRET TOOLS'] } }),
+    event('assistant/message', 6, { turn: 1, step: 1, message: { content: [{ type: 'reasoning', text: 'SECRET THOUGHT' }, { type: 'tool-call', id: 'c1', name: 'run_python', arguments: '{"code":"# Add up the hours\\nprint(1)"}' }] } }),
+    event('tool/call', 7, { turn: 1, step: 1, callId: 'c1', name: 'run_python', arguments: '{"code":"# Add up the hours\\nprint(1)"}' }),
+    event('tool/result', 8, { turn: 1, step: 1, message: { toolCallId: 'c1', content: text('SECRET RESULT {"exitCode": 0}') } }),
+    event('assistant/message', 9, { turn: 1, step: 2, message: { content: text('It is **42**.') } }),
+    event('turn/end', 10, { turn: 1, reason: { kind: 'completed' } }),
+  ]
+  const opened = story.open({ records, hasMore: true, projections: { values: { title: 'Hours', permissions: { currentValue: 'auto-files' } } } }, false)
+  assert(!/SECRET/.test(JSON.stringify(opened)), 'Instructions, thoughts and raw results stay on the PC')
+  assert.deepEqual(opened, { t: 'open', title: 'Hours', mode: 'auto', run: false, now: '', before: 1, items: [
+    { k: 'you', id: 'u3', at: 1003, text: 'Add it up', req: 'r1' },
+    { k: 'step', id: 't1.1.c1', at: 1007, title: names().steps.get('run_python')?.[2] || 'Used run python', detail: 'Add up the hours', state: 'ok' },
+    { k: 'say', id: 'a1.2', at: 1009, text: 'It is **42**.' },
+  ] })
+  const draft = (frame) => ({ type: 'assistant-stream', frame: { attemptId: 'x', ...frame } }), chunk = (c) => draft({ type: 'chunk', chunk: c })
+  const all = [
+    event('turn/start', 11, { turn: 2 }), draft({ type: 'start', turn: 2, step: 1 }), chunk({ type: 'block-start', index: 0, blockType: 'reasoning' }), chunk({ type: 'reasoning-delta', index: 0, text: 'SECRET' }),
+    chunk({ type: 'block-start', index: 1, blockType: 'text' }), chunk({ type: 'text-delta', index: 1, text: 'One ' }), chunk({ type: 'text-delta', index: 1, text: 'moment.' }),
+    chunk({ type: 'tool-call-delta', index: 2, id: 'c1', name: 'read', argumentsDelta: '{"fi' }), chunk({ type: 'tool-call-delta', index: 2, id: 'c1', argumentsDelta: 'le_path"' }),
+    event('assistant/message', 12, { turn: 2, step: 1, message: { content: text('One moment.') } }), draft({ type: 'end', outcome: { kind: 'committed', eventType: 'assistant/message', seq: 12 } }),
+    event('tool/call', 13, { turn: 2, step: 1, callId: 'c1', name: 'read', arguments: '{"file_path":"C:\\\\a\\\\plan.md"}' }), event('turn/end', 14, { turn: 2, reason: { kind: 'aborted' } }),
+  ].flatMap((f) => story.take(f))
+  assert(!/SECRET/.test(JSON.stringify(all)))
+  assert.deepEqual(all.filter((m) => m.t === 'text').map((m) => [m.id, m.add]), [['a2.1', 'One '], ['a2.1', 'moment.']])
+  assert.deepEqual(all.filter((m) => m.t === 'now').map((m) => m.what), ['wait', 'think', 'write', ''])
+  assert.deepEqual(all.filter((m) => m.t === 'add').map((m) => [m.item.k, m.item.id, m.item.state || m.item.text]), [['step', 't2.1.c1', 'run'], ['say', 'a2.1', 'One moment.'], ['step', 't2.1.c1', 'run'], ['step', 't2.1.c1', 'off'], ['end', 'e14', 'Stopped.']])
+  assert.deepEqual(all.filter((m) => m.t === 'run').map((m) => m.on), [true, false])
+  // An answer that the engine throws away and begins again leaves nothing behind.
+  const lostOne = [draft({ type: 'start', turn: 3, step: 1 }), chunk({ type: 'text-delta', index: 0, text: 'Wrong' }), draft({ type: 'end', outcome: { kind: 'abandoned' } })].flatMap((f) => story.take(f))
+  assert.deepEqual(lostOne.at(-2), { t: 'drop', id: 'a3.1' })
+  // Opened in the middle of an answer.
+  const middle = new Story().open({ records: [event('turn/start', 1, { turn: 1 })], assistantStream: { activeAttempt: { attemptId: 'x', turn: 1, step: 1, stream: [{ type: 'chunk', chunk: { type: 'block-start', index: 0, blockType: 'text' } }, { type: 'text-chunks', index: 0, texts: ['Half ', 'an answer'] }] } } }, true)
+  assert.deepEqual([middle.run, middle.now, middle.items], [true, 'write', [{ k: 'say', id: 'a1.1', text: 'Half an answer' }]])
+  assert.equal(new Story().open({ records: [event('turn/start', 1, { turn: 1 })] }, false).run, false, 'a job that a power cut ended does not run')
+  assert.equal(Story.older({ records: records.slice(6, 7) }).items[0].state, 'ok')
+  console.log('PASS the phone hears who said what and which step runs. Instructions, thoughts and raw results stay on the PC')
+
+  await engine()
+}
+
+// A small stand-in for the engine: the same way of signing in, asking and listening, with chats that this file makes up.
+async function engine() {
+  const TOKEN = passkey.question(), KEY = 'dsh=' + passkey.question(), calls = [], sockets = new Set()
+  const chats = {
+    s1: { title: 'Taxes', preset: 'auto-files' }, s2: { title: 'All rights', preset: 'full-files' }, s3: { title: 'Old', preset: 'read-only' }, s4: { title: 'Helper', preset: 'read-only', parent: 's1' }, s5: { title: '', preset: 'read-only', blank: true }, s6: { title: 'Put away', preset: 'read-only' }, s7: { title: 'Deleted', preset: 'read-only' },
+  }
+  const awake = new Set(['s1'])
+  const answers = {
+    'session/list': () => ({ items: Object.entries(chats).map(([sessionId, c], i) => ({ sessionId, updatedAt: 100 + i, running: sessionId === 's1', ...(c.parent && { parentSessionId: c.parent }), projections: { values: { title: c.title, permissions: { currentValue: c.preset }, sessionListMetadata: { blank: !!c.blank, lastPromptAt: 100 + i }, subagent: null } } })) }),
+    'session/create': ({ request }) => { chats.s8 = { title: '', preset: 'full-files', workspace: request.workspaceId }; awake.add('s8'); return { sessionId: 's8' } },
+    'permissionPresets/set': ({ request }) => { if (!awake.has(request.sessionId)) throw Error('no live session'); chats[request.sessionId].preset = request.preset; return { currentValue: request.preset } },
+    'session/prompt': () => ({ accepted: true }), 'session/cancel': () => ({}), 'session/state': () => ({ running: true }),
+    'session/events': () => ({ records: [{ type: 'event', event: { type: 'user/message', seq: 1, time: 1, data: { content: [{ type: 'text', text: 'Older' }], source: { kind: 'user' } } } }], hasMore: false }),
+  }
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x')
+    if (url.pathname === '/connect') { const ok = url.searchParams.get('token') === TOKEN; calls.push('sign-in ' + ok); res.writeHead(ok ? 302 : 401, ok ? { 'set-cookie': KEY + '; HttpOnly' } : {}); return res.end() }
+    if (req.headers.cookie !== KEY) { res.writeHead(401); return res.end() }
+    let text = ''
+    req.on('data', (d) => (text += d)).on('end', () => {
+      const { rpcId, method, payload } = JSON.parse(text)
+      assert.equal(req.url, '/api/' + method)
+      calls.push([method, payload.args])
+      let result
+      try { result = { ok: true, value: answers[method](payload.args) } } catch (e) { result = { ok: false, error: { code: 'gateway/bad-request', message: e.message } } }
+      res.end(JSON.stringify({ type: 'server-response', rpcId, result }))
+    })
+  })
+  const frame = (text) => { const b = Buffer.from(text); return Buffer.concat([b.length < 126 ? Buffer.from([0x81, b.length]) : Buffer.from([0x81, 126, b.length >> 8, b.length & 255]), b]) }
+  server.on('upgrade', (req, socket) => {
+    if (req.headers.cookie !== KEY || req.url !== '/api/remote.mux') return socket.destroy()
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64') + '\r\n\r\n')
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket)).on('error', () => {})
+    let rest = Buffer.alloc(0)
+    socket.on('data', (d) => {
+      for (rest = Buffer.concat([rest, d]); rest.length >= 6; ) {
+        const short = rest[1] & 127, from = short === 126 ? 4 : 2, n = short === 126 ? rest.readUInt16BE(2) : short
+        if (rest.length < from + 4 + n) return
+        const mask = rest.subarray(from, from + 4), body = Buffer.from(rest.subarray(from + 4, from + 4 + n).map((x, i) => x ^ mask[i % 4])), kind = rest[0] & 15
+        rest = rest.subarray(from + 4 + n)
+        if (kind === 8) return socket.destroy()
+        if (kind !== 1) continue
+        const m = JSON.parse(body), item = (value) => socket.write(frame(JSON.stringify({ type: 'item', streamId: m.streamId, value })))
+        calls.push([m.type, m.endpoint])
+        if (m.endpoint === 'workspace/follow') item({ type: 'baseline', value: { items: [{ workspaceId: 'w1', path: 'C:\\FC\\General', title: '', sessionIds: ['s1'] }, { workspaceId: 'w2', path: 'C:\\FC\\House', title: 'My house', sessionIds: ['s3'] }], archivedSessionIds: ['s6'], pinnedSessionIds: ['s3'] } })
+        if (m.endpoint === 'session/follow') {
+          const { sessionId } = m.payload.args.request.address
+          if (!chats[sessionId]) { socket.write(frame(JSON.stringify({ type: 'error', streamId: m.streamId, error: { code: 'session/not-found', message: 'no such session', details: {} } }))); continue }
+          setTimeout(() => awake.add(sessionId), 150)
+          item({ type: 'snapshot', records: [{ type: 'event', event: { type: 'turn/start', seq: 1, time: 1, data: { turn: 1 } } }], projections: { values: { title: chats[sessionId].title, permissions: { currentValue: chats[sessionId].preset } } } })
+          item({ type: 'event', event: { type: 'assistant/message', seq: 2, time: 2, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'Hello' }] } } } })
+        }
+      }
+    })
+  })
+  const port = await require('../app/ports.cjs').listen(server)
+  const link = new Link({ patience: 3000 }), areas = { area: 'work', kept: { s1: 'work' }, of: (id) => areas.kept[id] || 'chat', set: (id, a) => (areas.kept[id] = a) }
+  const state = { model: 'big', level: 2, busy: false, loaded: true, phase: 'Ready' }
+  const can = acts({ link, areas, work: 'C:\\FC\\General', models: () => [{ id: 'big', label: 'Sentinel', hint: 'Better', size: 5 }], state: () => state, change: (id) => (state.model = id), level: (n) => (state.level = n), removed: () => ['s7'] })
+  assert.deepEqual(Object.keys(can), ['touch', 'chats', 'chat', 'older', 'send', 'stop', 'mode', 'model', 'level'], 'A new action needs a decision, and its own tests')
+  const phone = { id: 'p1' }, ctx = { phone }
+  await assert.rejects(can.chats.run({}, ctx), /still opening/)
+  link.at(`http://127.0.0.1:${port}/?token=wrong`)
+  await assert.rejects(can.chats.run({}, ctx), /still opening/)
+  link.at(`http://127.0.0.1:${port}/?token=${TOKEN}`)
+  const [a, b] = await Promise.all([can.chats.run({}, ctx), can.chats.run({}, ctx)])
+  assert.deepEqual(a, b)
+  assert.equal(calls.filter((c) => c === 'sign-in true').length, 1, 'two questions at once sign in once')
+  assert.deepEqual(a.chats.map((c) => [c.id, c.title, c.mode, c.area, c.project, !!c.pin, c.run]), [['s3', 'Old', 'ask', 'chat', 'w2', true, false], ['s2', 'All rights', 'full', 'chat', undefined, false, false], ['s1', 'Taxes', 'auto', 'work', 'w1', false, true]])
+  assert.deepEqual(a.projects, [{ id: 'w1', title: process.platform === 'win32' ? 'General' : 'C:\\FC\\General' }, { id: 'w2', title: 'My house' }])
+  assert(!JSON.stringify(a).includes(TOKEN) && !JSON.stringify(a).includes('"size"'))
+  console.log('PASS the list holds the chats of the person, without helpers, empty, archived and deleted ones')
+
+  const said = () => calls.filter((c) => Array.isArray(c) && !['open', 'cancel'].includes(c[0])).map((c) => c[0])
+  const req = () => crypto.randomUUID()
+  calls.length = 0
+  await can.send.run({ chat: 's1', text: ' Go on ', req: req() }, ctx)
+  assert.deepEqual(calls.at(-1)[1].request.content, [{ type: 'text', text: 'Go on' }])
+  await assert.rejects(can.send.run({ chat: 's2', text: 'Delete it all', req: req() }, ctx), (e) => e.full && /Full access/.test(e.message))
+  await assert.rejects(can.send.run({ chat: 'nowhere', text: 'x', req: req() }, ctx), /not there any more/)
+  for (const text of ['', '   ', 5, undefined, 'x'.repeat(40001)]) await assert.rejects(can.send.run({ chat: 's1', text, req: req() }, ctx), /message/)
+  await assert.rejects(can.send.run({ chat: 's1', text: 'x', req: 'again' }, ctx), /could not be sent/)
+  for (const m of ['full', 'full-files', 'other', '', undefined, '__proto__']) {
+    await assert.rejects(can.mode.run({ chat: 's1', mode: m }, ctx), /only be switched on at the PC/)
+    await assert.rejects(can.send.run({ text: 'x', mode: m, req: req() }, ctx), /only be switched on at the PC/)
+  }
+  assert(!chats.s8, 'Nothing is made for a chat that is not allowed')
+  console.log('PASS Full access is out of reach for a phone')
+  calls.length = 0
+  const twice = req(), made = await Promise.all([0, 1].map(() => can.send.run({ text: 'New one', mode: 'ask', project: 'w2', area: 'work', req: twice }, ctx)))
+  assert.deepEqual(made, [{ chat: 's8' }, { chat: 's8' }])
+  assert.deepEqual(said(), ['session/create', 'permissionPresets/set', 'session/prompt'], 'Ask is set before the first word, and the message arrives once')
+  assert.equal(chats.s8.preset, 'read-only')
+  assert.equal(chats.s8.workspace, 'w2')
+  assert.equal(areas.of('s8'), 'work')
+  await assert.rejects(can.send.run({ text: 'x', mode: 'ask', project: 'w9', req: req() }, ctx), /project is not there/)
+  awake.delete('s3')
+  assert.deepEqual(await can.mode.run({ chat: 's3', mode: 'auto' }, ctx), { mode: 'auto' })
+  assert.equal(chats.s3.preset, 'auto-files', 'A chat that slept is woken first')
+  await can.stop.run({ chat: 's1' }, ctx)
+  assert.equal(said().at(-1), 'session/cancel')
+  await assert.rejects(can.stop.run({ chat: '../../x' }, ctx), /not there any more/)
+  assert.equal((await can.model.run({ model: 'auto' }, ctx)).model, 'auto')
+  await assert.rejects(can.model.run({ model: 'C:\\evil.gguf' }, ctx), /not on your PC/)
+  assert.equal((await can.level.run({ level: 0 }, ctx)).level, 0)
+  for (const level of [4, -1, '__proto__', undefined]) assert.throws(() => can.level.run({ level }, ctx), /four levels/)
+  assert.equal((await can.older.run({ chat: 's1', before: 40 }, ctx)).items[0].text, 'Older')
+  await assert.rejects(can.older.run({ chat: 's1', before: 'x' }, ctx), /Older messages/)
+  const got = [], stop = await can.chat.run({ chat: 's1' }, { phone, send: (m) => got.push(m), over: () => got.push('over') })
+  await until(() => got.length >= 2, 'the open chat')
+  assert.deepEqual([got[0].t, got[0].run, got[0].title, got[1].item.text], ['open', true, 'Taxes', 'Hello'])
+  stop()
+  await until(() => calls.at(-1)[0] === 'cancel', 'the end of listening')
+  const none = []
+  await can.chat.run({ chat: 'nowhere' }, { phone, send: () => {}, over: () => none.push('over') })
+  await until(() => none.length === 1, 'a chat that does not exist')
+  got.length = 0
+  await can.chat.run({ chat: 's1' }, { phone, send: (m) => got.push(m), over: () => got.push('over') })
+  await until(() => got.length >= 2, 'the open chat again')
+  for (const s of sockets) s.destroy()
+  await until(() => got.at(-1) === 'over', 'the end when the engine goes away')
+  assert.equal((await can.chats.run({}, ctx)).chats.length, 4, 'signs in again by itself')
+  link.close()
+  await until(() => !sockets.size, 'signing out')
+  server.close()
+  console.log('PASS messages, stop, model and live answers go through the short list')
+}
+main().then(() => (process.exitCode = 0), (e) => console.error(e)).finally(() => setTimeout(() => process.exit(), 50))
