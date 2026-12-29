@@ -6,7 +6,7 @@ const { Parts, list: PARTS } = require('./parts.cjs'), words = require('./words.
 const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./light.cjs'), { Tone } = require('./turn.cjs'), { Flow } = require('./flow.cjs'), { Diary } = require('./diary.cjs')
 const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 // After this long without a word of the answer one sentence says that the work goes on. The voice of the graphics card gets SOON to be there.
-const SILENT = 3500, SOON = 1200, flat = (t) => String(t || '').replace(/\s+/g, ' ').trim()
+const SILENT = 3500, SOON = 1200, EARLY = 4000, flat = (t) => String(t || '').replace(/\s+/g, ' ').trim()
 // The part that writes words down and the light voice leave the memory after ten minutes without a word.
 // The light voices speak at another rate than the part that writes.
 function slower(pcm, rate) {
@@ -263,7 +263,7 @@ class Voice {
       this.fed += body.byteLength / 32000
       this.tellEar({ sound: Buffer.from(body.buffer, body.byteOffset, body.byteLength).toString('base64') })
     } else if (what === 'devices') { this.devices = body; this.show() }
-    else if (what === 'playing') { if (body === this.turn) { this.diary.mark('sound'); this.go('speaking'); this.shutCarry(); this.tellEar({ talking: true }); void this.mics().catch(() => {}) } }
+    else if (what === 'playing') { if (body === this.turn) { this.diary.mark('sound'); this.go('speaking'); if (this.now) this.now.heard ??= Date.now(); this.tellEar({ talking: true, going: this.person && !!this.carried }); this.shutCarry(); void this.mics().catch(() => {}) } }
     // Nothing more to say for the moment, while the work goes on.
     else if (what === 'dry') { if (body === this.turn && this.now && this.phase === 'speaking') { this.tellEar({ talking: false }); this.go('thinking', ''); void this.mics().catch(() => {}) } }
     else if (what === 'ended') { if (body === this.turn) { this.tellEar({ talking: false }); this.again() } }
@@ -324,6 +324,7 @@ class Voice {
   }
   quiet(mics = true) {
     this.telling = this.talking = false
+    this.first = ''
     this.now = this.carried = undefined
     this.over = ''
     this.big.rest()
@@ -381,7 +382,9 @@ class Voice {
       this.early()
       if (why === 'on') return
       this.fresh()
-      if (why !== 'more') this.diary.begin(why, { fed: this.fed })
+      if (this.first) this.sure = [this.first]
+      if (why !== 'more') this.diary.begin(why, { fed: this.fed, ...(this.first && { joined: 1 }) })
+      this.first = ''
       if (why === 'name' || why === 'button') this.sheet?.send({ do: 'tone' })
       return
     }
@@ -395,7 +398,9 @@ class Voice {
       if (this.options.voiceWake && words.called(text, this.name, this.also) === 2) return this.wake(text, from)
       // Talking over the answer. What the microphone hears of the voice itself, and a "yeah" of somebody who listens, do not count.
       if (!this.flows || !this.now || speech.nod(more) || speech.hesitates(more) || speech.count(more) < (live ? 3 : 2) || speech.echo(more, this.now.told)) return
-      return this.wake(text, from, 'again')
+      // Into the first words of the answer: the person was not done yet, so both parts are one request. When something was already done, they are not.
+      const s = this.now
+      return this.wake(text, from, 'again', s.heard && Date.now() - s.heard < EARLY && !this.live.get(s.sid)?.tool ? s.question : '')
     }
     if (this.phase !== 'listening') return
     if (what === 'sofar') {
@@ -423,7 +428,7 @@ class Voice {
       if (why === 'again' && !cuts && speech.count(text) > 2 && speech.echo(text, this.said)) return this.tellEar({ empty: part })
       this.full = text
       this.reveal(text)
-      const over = await tone, after = speech.patience(text, over, why === 'again')
+      const over = await tone, after = speech.patience(text, over, why === 'again' && !this.sure[0])
       this.tellEar({ ends: part, after })
       this.diary.add('pauses', { at: Math.round((length / 16000) * 10) / 10, words: speech.count(text), ...(over !== undefined && { over: Math.round(over * 100) / 100 }), wait: after, took: Date.now() - began, level })
       // A long request is not written again and again from its beginning. It is only divided where a sentence ends.
@@ -525,9 +530,10 @@ class Voice {
     this.ending.add(sid)
     void this.halt(sid)
   }
-  shutCarry() { if (!this.carried) return; this.carried = undefined; this.person = false; this.tellEar({ shut: true }); void this.mics().catch(() => {}) }
+  shutCarry() { if (!this.carried) return; this.carried = undefined; this.person = false; if (this.phase !== 'speaking') this.tellEar({ shut: true }); void this.mics().catch(() => {}) }
   // The name stood in the words, and maybe a request behind it.
-  wake(text, from, why = 'name') {
+  // "First" is what the person had asked when they went on.
+  wake(text, from, why = 'name', first = '') {
     const more = words.withoutName(text, this.name, this.also, why === 'name'), talked = /[\p{L}\p{N}]/u.test(more)
     this.lastWake = Date.now()
     this.cut()
@@ -535,7 +541,8 @@ class Voice {
     if (this.over && why === 'again') this.end(this.over)
     this.problem = ''
     this.go('listening', '')
-    if (talked) this.reveal(more)
+    this.first = first
+    if (talked) this.reveal(first ? speech.glue(first, more) : more)
     this.tellEar({ open: why, from, more: talked })
   }
   // ---- the answer
@@ -711,25 +718,25 @@ class Voice {
   async speak(text, who, turn) {
     const page = await this.open()
     await this.mics()
-    const send = (pcm, rate) => page.send({ do: 'play', turn, rate, sound: pcm })
+    const send = (pcm, rate) => page.send({ do: 'play', turn, rate, sound: pcm }), mine = () => turn === this.turn
+    // The person may have gone on while the first sound was made. Then it waits.
+    let gate = Promise.resolve()
+    const later = (f) => { gate = gate.then(() => this.lull(mine)).then(() => { if (mine()) f() }) }
     for (const piece of speech.pieces(text, who === MAIN ? 200 : 0)) {
-      if (turn !== this.turn) return
+      if (!mine()) return
       const pace = new Pace(this.options.voiceSpeed), out = (pcm, rate) => { const s = pace.push(Float32Array.from(new Int16Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + (pcm.length & ~1))), (x) => x / 32768)); if (s.length) send(s, rate) }
       if (who === MAIN) {
-        const { end } = await this.big.say(piece, (pcm) => { if (turn === this.turn) out(pcm, 24000) })
-        if (turn !== this.turn) return
+        const { end } = await this.big.say(piece, (pcm) => later(() => out(pcm, 24000)))
+        if (!mine()) return
         if (end !== 'ok') return this.quiet()
-        send(pace.end(), 24000)
+        later(() => send(pace.end(), 24000))
       } else {
         const r = await this.light().say(piece, who)
-        if (turn !== this.turn) return
-        out(r.pcm, r.rate)
-        const last = pace.end()
-        if (last.length) send(last, r.rate)
         // A short breath between two sentences. The natural voice makes its own.
-        send(new Float32Array(Math.round(r.rate * 0.12)), r.rate)
+        later(() => { out(r.pcm, r.rate); const last = pace.end(); if (last.length) send(last, r.rate); send(new Float32Array(Math.round(r.rate * 0.12)), r.rate) })
       }
     }
+    await gate
   }
   // Settings: how it sounds, and whether the microphone hears something.
   async sample() {

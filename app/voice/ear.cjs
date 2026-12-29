@@ -35,7 +35,7 @@ if (role === 'write') {
       else if (m.full && ear) ear.full = true
       else if (m.finish) ear?.finish()
       else if (m.shut) ear?.shut()
-      else if (typeof m.talking === 'boolean' && ear) ear.talking = m.talking
+      else if (typeof m.talking === 'boolean' && ear) ear.talking(m.talking, m.going)
     } catch (e) { send({ error: String(e.message || e) }) }
   })
 }

@@ -60,7 +60,15 @@ class Listener {
     this.on('open', { why })
   }
   // While the voice talks, short calls are passed on too, because "stop" must never be missed.
-  set talking(on) { if (on && !this.watch && this.mode === 'idle') this.vad.reset(); this.overAt = 0; this.watch = on }
+  // "Going" means that somebody was in the middle of a sentence when the voice began. Then the sentence counts from its beginning.
+  talking(on, going) {
+    going = going && this.begun && this.vad.isDetected()
+    if (on) this.shut()
+    if (on && !this.watch && !going) this.vad.reset()
+    this.overs = 0
+    this.overAt = on && going ? this.begunAt : 0
+    this.watch = on
+  }
   shut() { this.mode = 'idle'; this.sound = [] }
   feed(samples) {
     this.clock += samples.length / RATE
@@ -103,7 +111,7 @@ class Listener {
       this.lastVoice = this.clock
       for (const v of samples) this.power += v * v
       this.powered += samples.length
-      if (!this.begun) { this.begun = true; this.on('begin', { why: this.why }) }
+      if (!this.begun) { this.begun = true; this.begunAt = this.clock; this.on('begin', { why: this.why }) }
     }
     const talked = this.lastVoice > 0, quiet = this.clock - (this.lastVoice || this.openAt)
     if (talked && quiet >= LOOK && this.looked !== this.lastVoice) { this.looked = this.lived = this.lastVoice; this.limit = LONG; this.cutAt = this.length - Math.round(LOOK * RATE); this.on('pause', { samples: this.joined(), part: this.lastVoice, why: this.why, cuts: this.cuts, level: this.level() }) }
