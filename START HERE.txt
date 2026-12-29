@@ -60,7 +60,8 @@ ON YOUR IPHONE
   Settings, Phone opens a private page with your chats for your iPhone. Only
   the phones that you connect get in, and only with Face ID.
   From then on FinalCommand stays within reach when you close its window. You
-  find it near the clock of Windows. Right-click its sign there to quit it.
+  find its sign near the clock of Windows, often behind the small arrow.
+  Right-click it to quit.
 
 ON A USB DRIVE
   The whole folder can live on a fast USB drive and works on other Windows

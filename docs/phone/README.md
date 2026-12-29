@@ -93,10 +93,11 @@ of the model or a file cannot bring in a script or a picture. Links lead out onl
   time to read the answer and to write again. The screen may go dark. A switch keeps the PC awake all the time, as long as it
   is plugged in.
 - **What it cannot do.** It wakes no PC that sleeps already. Closing a laptop or choosing Sleep still does what it always did.
-- **The window is closed.** With a connected phone the app goes on, with its sign near the clock of Windows. The model leaves
-  the graphics card at once, unless the person has chosen to keep it there, and the next message brings it back. What plays in
-  the browser beside the chat goes silent. "Hey Alfred" goes on listening when the person has switched it on. A right click on
-  the sign ends the app, and so does another program that closes the hidden window.
+- **The window is closed.** With a connected phone the app goes on, with its sign near the clock of Windows, which Windows 11
+  often keeps behind the small arrow. The model leaves the graphics card at once, unless the person has chosen to keep it
+  there, and the next message brings it back. What plays in the browser beside the chat goes silent. "Hey Alfred" goes on
+  listening when the person has switched it on. A right click on the sign ends the app, and so does another program that
+  closes the hidden window.
 - **It ends by itself** when the last phone is signed out, when the phone page is switched off, and when a setup waits for it.
   A job is always finished first.
 - **The chats stopped.** Nobody is there to press "Try again", so the app does it: at once, and then with longer and longer

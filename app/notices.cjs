@@ -4,7 +4,7 @@ const messages = {
   approval: ['Waiting for your OK', 'The next step needs your permission.'],
   error: ['A task needs attention', 'Click to see what happened.'],
   test: ['Notifications are on', 'You will see messages like this one.'],
-  aside: ['FinalCommand goes on running', 'Your phone still reaches it. To quit, right-click its sign near the clock.'],
+  aside: ['FinalCommand goes on running', 'Your phone still reaches it. To quit, right-click its sign near the clock. It may be behind the small arrow.'],
 }
 // Windows shows the name and icon that are registered for an app. Without that it shows the name of the program file.
 const ID = 'FinalCommand.Portable.Desktop'

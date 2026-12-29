@@ -74,7 +74,7 @@
   const did = (l) => (l.what === 'refused' ? 'Turned away: ' + esc(l.why) + (l.from ? ', ' + esc(l.from) : '') : (DID[l.what] || '{} ' + esc(l.what)).replace('{}', l.phone ? quoted(l.phone) : 'A phone'))
   // What keeps the PC within reach of the phone.
   const STAY = [
-    ['open', 'stayOpen', 'Go on when the window is closed', 'FinalCommand then shows its sign near the clock. Right-click it there to quit.'],
+    ['open', 'stayOpen', 'Go on when the window is closed', 'You find it near the clock then, often behind the small arrow. Right-click it to quit.'],
     ['awake', 'stayAwake', 'Keep this PC awake all the time', 'It stays awake anyway during a job, while you use the page, and for half an hour after that. The screen may go dark. On battery this switch does not count.'],
     ['start', 'stayStart', 'Start together with Windows', 'It starts after you sign in to Windows, and its window stays closed.'],
   ]
