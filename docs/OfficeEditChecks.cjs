@@ -323,6 +323,26 @@ w.save("between.xlsx")`)
     ['row 5: Expense | Groceries | 420', 'row 5: Expense | Groceries | 420\nrow 6: Expense | Phone | 40', ['=SUM(T!C2:C3)', '=SUM(T!C4:C6)']],
   ]) { make(); const r = await edit('between.xlsx', old, added); is(sums(), want, r.note) }
 }
+// Borders and colors can carry the meaning, and the text has none of them. The reader says so and names the way that shows them.
+async function looks() {
+  py(`import openpyxl, docx, pptx
+from openpyxl.styles import Border, Side
+w=openpyxl.Workbook(); s=w.active; s.title="Runs"; s.append(["8:30","JOB-1","JOB-2"])
+s["B1"].border=Border(top=Side(style="double",color="1F3864")); s["C1"].border=Border(right=Side(style="dashDot",color="1F3864")); w.save("ink.xlsx"); w.save("ink.xlsm")
+for i in range(5000): s.append([i,"some words here"])
+w.save("ink-long.xlsx")
+d=docx.Document(); d.add_paragraph().add_run("late").font.color.rgb=docx.shared.RGBColor(255,0,0); d.save("ink.docx")
+p=pptx.Presentation(); p.slides.add_slide(p.slide_layouts[5]).shapes.title.text="Hi"; p.save("ink.pptx")`)
+  fs.writeFileSync(at('ink.rtf'), '{\\rtf1 plain}')
+  const first = async (f) => (await docs.text(at(f))).split('\n')[0]
+  for (const [f, by] of [['ink.xlsx', 'openpyxl'], ['ink.xlsm', 'openpyxl'], ['ink-long.xlsx', 'openpyxl'], ['ink.docx', 'python-docx'], ['ink.pptx', 'python-pptx']]) {
+    const top = await first(f)
+    ok(/Borders, colors, fonts[^.]* are not in this text, and read_any does not give them either\./.test(top) && top.includes(`in run_python with ${by} and look at `) && top.endsWith(']'), f + ': ' + top)
+  }
+  ok(!/Borders/.test(await first('ink.rtf')), 'only where one of the three opens the file')
+  // What the note names for a workbook does give the ink.
+  is(JSON.parse(py('import openpyxl,json; r=openpyxl.load_workbook("ink.xlsx")["Runs"][1]; print(json.dumps([r[1].border.top.style,r[1].border.top.color.rgb,r[2].border.right.style,r[2].border.left and r[2].border.left.style]))')), ['double', '001F3864', 'dashDot', null])
+}
 // Who may do it, and what is left to other tools.
 function rules() {
   const access = require('../app/file-access.cjs'), key = process.env.FINALCOMMAND_KEY; process.env.FINALCOMMAND_KEY = 'x'
@@ -337,7 +357,7 @@ function rules() {
   } finally { if (key === undefined) delete process.env.FINALCOMMAND_KEY; else process.env.FINALCOMMAND_KEY = key }
 }
 ;(async () => {
-  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), behind(), asShown(), photo(), words(), slides(), columns(), between()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
+  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), behind(), asShown(), photo(), words(), slides(), columns(), between(), looks()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
   console.log(`Office edits: ${checks} checks ${process.exitCode ? 'done, with faults' : 'passed'}.`)
   process.exit(process.exitCode || 0)
 })().catch((e) => { console.error(e); process.exit(1) })

@@ -25,8 +25,37 @@ function drawn(text) {
   }
   return found
 }
+// Reports draw their head over two rows: "Years ended December 31," stands over "2019 | 2018 | Change". The second row is only
+// taken for a part of the head when it looks like nothing else. Otherwise it stays a row, so nothing gets lost.
+const YEAR = /^(?:19|20)\d\d$/
+function under(head, [row, ...below]) {
+  const same = (c, k) => !c || head.indexOf(c) !== k
+  const at = row.map((_, k) => k).filter((k) => k && row[k])
+  return below.length > 0 && (!row[0] || /^\(.*\p{L}.*\)$/u.test(row[0])) && at.length > 1 && at.some((k) => same(head[k] || '', k)) &&
+    at.every((k) => YEAR.test(row[k]) || /^[$€£%#]$/.test(row[k]) || (/\p{L}/u.test(row[k]) && !/^(?:[($€£+−-]*\d|n\.?\/?a\.?$)/i.test(row[k].replace(/^(?:19|20)\d\d\b/, '')))) &&
+    at.every((k) => below.some((r) => /^[($€£+−\s-]*\d/.test(r[k] || '')))
+}
+// csv.DictReader keeps one value for each name. Two columns without a name, or with the same one, would lose all but the last.
+function named({ head, rows }) {
+  const width = Math.max(head.length, ...rows.map((r) => r.findLastIndex((c) => c) + 1)), all = Array.from({ length: width }, (_, k) => head[k] || '')
+  let body = rows, names = all
+  if (under(all, rows)) {
+    let over = ''
+    names = all.map((c, k) => { over = c || over; return [over, rows[0][k]].filter(Boolean).join(' ') })
+    body = rows.slice(1)
+  }
+  const taken = new Set(names), seen = new Set()
+  names = names.map((c, k) => {
+    if (c && !seen.has(c)) { seen.add(c); return c }
+    let n = c ? 2 : k + 1, name
+    do name = c ? `${c} (${n++})` : `Column ${n++}`; while (taken.has(name) || seen.has(name))
+    seen.add(name)
+    return name
+  })
+  return { head: names, rows: body }
+}
 // A short view of the columns, so that the script does not have to guess their names.
-const columns = (list) => list.slice(0, 24).map((c) => JSON.stringify(c.slice(0, 60))).join(', ')
+const columns = (list) => list.slice(0, 24).map((c) => JSON.stringify(c.slice(0, 200))).join(', ')
 function first(file) {
   const fd = fs.openSync(file, 'r')
   try { const b = Buffer.alloc(4096), n = fs.readSync(fd, b, 0, 4096, 0); return b.toString('utf8', 0, n).replace(/^\uFEFF/, '').split(/\r?\n/)[0] } finally { fs.closeSync(fd) }
@@ -39,7 +68,7 @@ function about(tables, keep, free = () => true) {
     try {
       if (/\.(?:xlsx|xlsm|xls|ods)$/i.test(name)) { out.push(`pandas.read_excel(${opens}, sheet_name=None) reads the attached workbook.`); continue }
       if (/\.[ct]sv$/i.test(name)) { out.push(`open(${opens}, encoding="utf-8-sig") reads the attached file. Its first line: ${first(file).slice(0, 600)}`); continue }
-      const list = fs.statSync(file).size > 4e6 ? [] : drawn(fs.readFileSync(file, 'utf8')).filter((t) => t.rows.length > 1).slice(0, 4)
+      const list = fs.statSync(file).size > 4e6 ? [] : drawn(fs.readFileSync(file, 'utf8')).filter((t) => t.rows.length > 1).slice(0, 4).map(named)
       if (!list.length) { out.push(`open(${opens}, encoding="utf-8") reads the attached file.`); continue }
       list.forEach((t, i) => {
         const copy = `${path.parse(name).name}-table${list.length > 1 ? i + 1 : ''}.csv`
@@ -50,4 +79,7 @@ function about(tables, keep, free = () => true) {
   }
   return out.join('\n')
 }
-module.exports = { about, drawn, plain }
+// A table with figures to work with. One that only explains words is none, and the first column only names or counts the rows.
+const FIGURE = /^[^\p{L}\d]*\d[\d.,\s]*\D{0,12}$/u
+const figures = (text) => drawn(text).some((t) => t.rows.length > 1 && t.rows.reduce((n, r) => n + r.slice(1).filter((c) => FIGURE.test(c)).length, 0) > 1)
+module.exports = { about, drawn, plain, figures }

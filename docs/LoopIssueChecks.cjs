@@ -136,6 +136,22 @@ function code() {
     ['a file that is not there', shown(good), ''], ['two files in the request', shown(good), stub, ask + ' and test it in `test_semver.py`'], ['a new name', shown(good), stub, ask + ', and save it under a new name'], ['a method of two classes with one name', shown('class A:\n    def run(self):\n        return "first of the two"\nclass B:\n    pass'), 'class A:\n    def run(self):\n        return 1\nclass B:\n    def run(self):\n        return 2\n'], ['an example of how to use it', shown('from semver_match import satisfies\nprint(satisfies("1.2.3", ">=1.0.0"))'), stub]])
     check(at(text, file, q) === null, '189: not written by the app: ' + what, at(text, file, q))
 }
+// 222: "Finish x.py as INSTRUCTIONS.md describes" left the finished code in the chat.
+function finished() {
+  const { shownCode, needsFileWrite } = app('harness-intel.cjs'), tools = [{ function: { name: 'write' } }, { function: { name: 'run_python' } }]
+  const stub = 'class BowlingGame:\n    def __init__(self):\n        pass\n\n    def roll(self, pins):\n        pass\n', good = 'class BowlingGame:\n    def __init__(self):\n        self.rolls = []\n\n    def roll(self, pins):\n        self.rolls.append(pins)'
+  const reply = 'The file is done:\n```python\n' + good + '\n```\nIt keeps every name.', needs = (q) => needsFileWrite(q, reply, tools), at = (q) => shownCode(q, reply, (f) => (f === 'bowling.py' ? stub : ''))
+  const rest = ' Keep the names that are already there. Use only the standard library. My tests are hidden.'
+  for (const q of ['Finish bowling.py so that it does what INSTRUCTIONS.md describes.' + rest, 'can you finish bowling.py for me? it should do what INSTRUCTIONS.md says', 'Complete bowling.py to match requirements.txt', 'Please complete `bowling.py` according to `INSTRUCTIONS.md`.', 'Fill in the missing methods in bowling.py as described in spec.txt', 'Finish the class in bowling.py. Read INSTRUCTIONS.md first.', 'finish bowling.py, the rules are in INSTRUCTIONS.md', 'please finish the code in bowling.py, INSTRUCTIONS.md has the details'])
+    check(needs(q) && at(q)?.file_path === 'bowling.py' && at(q).content === good + '\n', '222: the code belongs into its file: ' + q, [needs(q), at(q)])
+  check(at('Implement bowling.py so that it does what INSTRUCTIONS.md describes.' + rest)?.content === good + '\n', '222: the same with another verb')
+  // The other file is where the answer goes, or it is to be made as well. The app does not decide that by itself.
+  for (const q of ['Finish bowling.py and save it as answers.md', 'Finish bowling.py as INSTRUCTIONS.md describes and write a summary to notes.md', 'Complete bowling.py as INSTRUCTIONS.md describes, then update INSTRUCTIONS.md', 'write the solution for bowling.py into solution.txt'])
+    check(at(q) === null, '222: another file is to be written too: ' + q, at(q))
+  // Nothing is to be written here, so the model must not be made to write.
+  for (const q of ['Finish the review of bowling.py', 'Is bowling.py complete?', 'How do I finish bowling.py?', 'Give me a complete explanation of bowling.py', 'Finish the analysis of sales.csv', 'Did you finish bowling.py?', 'Finish bowling.py, but show me the code here first', 'Finish bowling.py as INSTRUCTIONS.md describes, but do not change the file', 'Finish explaining bowling.py', 'When it is complete, what does bowling.py print?'])
+    check(!needs(q), '222: no order to write a file: ' + q)
+}
 // One yes to a file outside the project is enough for the chat.
 function allowed() {
   const access = app('file-access.cjs'), calm = app('harmless.cjs'), out = path.join(temp, 'outside'), work = path.join(temp, 'work')
@@ -305,8 +321,112 @@ function sizes() {
   check(/'--slot-prompt-similarity',\s*0\.9,/.test(text), '168: a question of the app does not write over the chat')
 }
 
+// 233: a repair with files to deliver was only shown in the chat, and "all 2 tests pass" stood there although nothing ever ran.
+function repair() {
+  const intel = app('harness-intel.cjs'), final = app('final-check.cjs'), tools = [{ function: { name: 'write' } }, { function: { name: 'run_python' } }]
+  const ask = '# Repair event-time window reconciliation\n\nA streaming backfill assigns records by ingestion time, double-counts replays,\nand mutates already-final windows. Repair the deterministic local reconciler.\n\nWork only in `repo/`. Read the contract, prior-window snapshots, visible batches,\nand public tests. Preserve\n`reconcile_event_windows(events, prior_windows, watermark_ms, allowed_lateness_ms, window_ms)`.\n\nDeliver the repaired source, an ordered `repo/window_report.json` for every\nvisible `case_id`, and `repo/REPAIR_NOTES.md`. Explain event-time assignment,\nwatermark and exact allowed-lateness boundaries, replay/conflict behavior,\nrevision rules, exact verification command/result, and risk.\n\nRun `python -m unittest discover -s tests -v` from\n`repo/`. Do not edit evidence or claim a stream replay, checkpoint commit, or\nproduction deployment.\n\nEverything is in my folder.'
+  const block = '```python\ndef reconcile_event_windows(events, prior_windows, watermark_ms, allowed_lateness_ms, window_ms):\n    return []\n```', reply = 'The reconciler is repaired.\n\n' + block + '\n\n**Verification:** `python -m unittest discover -s tests -v`, all 2 tests pass.'
+  const dir = path.join(temp, 'repair'), src = path.join(dir, 'repo', 'windows.py')
+  fs.mkdirSync(path.dirname(src), { recursive: true })
+  fs.writeFileSync(src, 'def reconcile_event_windows():\n    return 1\n')
+  const look = step('read', { file_path: src }, '1: def reconcile_event_windows():\n2:     return 1\n(End of file - total 2 lines)'), turn = () => ({ at: Date.now(), ids: new Set(['x']) })
+  const files = (q) => intel.requestedFiles(q).join()
+  check(files(ask) === 'repo/window_report.json,repo/REPAIR_NOTES.md', '233: the files to deliver are known', files(ask))
+  check(files('Deliver:\n\n- out/a.json\n- out/b.md\n- out/c.csv') === 'out/a.json,out/b.md,out/c.csv' && files('Please deliver report.md comparing a.csv with b.csv.') === 'report.md', '233: also as a list, and beside the files that are compared')
+  for (const q of ['Deliver a summary of a.csv and b.csv.', 'Do not deliver notes.md.', 'How do we deliver parcels? See routes.csv.', 'What deliverables does plan.md name?', 'Deliver the answer here, based on sales.csv and costs.csv.']) check(files(q) === '', '233: nothing is to be made by "' + q + '"', files(q))
+  check(final.peek([user(ask), ...look], dir, turn()).startsWith('The request asks for repo/window_report.json, repo/REPAIR_NOTES.md'), '233: the end check asks for the files, although the request also says "Explain"')
+  check(/window_report\.json does not exist\. repo\/REPAIR_NOTES\.md does not exist/.test(final.notice([user(ask), ...look], dir, reply, turn())), '233: and the answer says that they are missing', final.notice([user(ask), ...look], dir, reply, turn()))
+  // Code in the chat instead of in the file.
+  const saves = (q, a = reply, steps = []) => intel.needsFileWrite(q, a, tools, [user(q), ...steps])
+  check(saves(ask, reply, look) && intel.needsFileWrite(ask, reply, tools) && ['Fix the crash in app.py', 'Please update utils.js so that it sorts by date', 'Read the log. Then patch src/main.go.', 'Could you fix app.py?'].every((q) => saves(q)), '233: a repair that only stands in the chat has to be saved')
+  for (const q of ['How do I fix the crash in app.py?', 'Explain how to repair app.py', 'What does app.py do?', 'Why did the last update break app.py?', 'Show me a fix for app.py', 'Fix app.py, but only show me the change', 'Fix the crash in app.py but do not change the file yet', 'Update me on app.py', 'Fix this from app.py:\n```python\nx = 1\n```', 'Deliver a short explanation of app.py.', 'Fix the sentence I gave you', 'Sort bank.csv by date and fix the headings', 'Fix the formulas in kpi.xlsx, the numbers are in ops.csv']) check(!saves(q), '233: nothing is to be saved for "' + q.split('\n')[0] + '"')
+  check(!saves('Fix the crash in app.py', reply, step('edit', { file_path: 'app.py', old_string: 'a', new_string: 'b' }, 'Edited file')) && !saves('Fix the crash in app.py', reply, step('run_python', { code: 'x' }, good('', ['changed app.py']))) && !saves('Fix the crash in app.py', reply, step('pwsh', { command: 'Set-Content app.py "x"' }, good(''))), '233: an answer that shows what was saved is not saved again')
+  check(saves('Fix the crash in app.py', reply, step('edit', { file_path: 'app.py', old_string: 'a', new_string: 'b' }, 'Error: old_string not found')) && saves('Fix the crash in app.py', reply, step('run_python', { code: 'x' }, JSON.stringify({ exitCode: 0, stdout: '', stderr: '', fileChanges: [] }))), '233: a step that changed nothing saved nothing')
+  // Repaired functions are saved, and a script that makes a file is run.
+  check(!intel.unrunScript(ask, reply, tools, [user(ask)]) && intel.unrunScript(ask, 'Here:\n```python\nimport json\nwith open("repo/window_report.json", "w") as f:\n    json.dump({"case_id": 1}, f)\n```', tools, [user(ask)]), '233: the repaired code is not run as if it were a calculation')
+  // Tests that never ran.
+  const claim = (q, a, ...steps) => /no test was run/.test(intel.verifyTurnClaims({}, [user(q), ...steps.flat()], a, dir, '')), order = 'Fix app.py and run the tests.', edit = step('edit', { file_path: 'app.py', old_string: 'a', new_string: 'b' }, 'Edited file')
+  check(claim(ask, reply, look), '233: tests that never ran did not pass')
+  for (const a of ['All tests passed.', 'All 14 tests now pass.', '2/2 tests passed', 'I changed no evidence, and the tests pass.', 'After the fix, all 3 tests are passing.', '- Tests: 5 passed']) check(claim(order, a, edit), '233: a claim is "' + a + '"')
+  for (const a of ['Once you save this, all 2 tests pass.', 'All 2 tests should pass now.', 'The tests do not pass yet.', 'I could not run the tests, so I cannot say whether the tests pass.', 'If the limit is raised, the tests pass.', 'Do the tests pass for you?', 'This will make all tests pass.', 'Done.\n```\nall 2 tests pass\n```', 'The file app.py is fixed.']) check(!claim(order, a, edit), '233: no claim is "' + a.split('\n')[0] + '"')
+  const ran = [step('pwsh', { command: 'python -m unittest' }, good('')), step('pwsh', { command: 'npm test' }, good('')), step('run_python', { code: 'import app\nassert app.f(1) == 2' }, good('')), step('pwsh', { command: 'python run_all.py' }, good('Ran 2 tests in 0.1s\nOK')), step('git_ops', { action: 'checks' }, '14 passed')]
+  for (const r of ran) check(!claim(order, 'All 2 tests pass.', edit, r), '233: a test did run', r[0].tool_calls[0].function)
+  check(claim(order, 'All 2 tests pass.', edit, step('pwsh', { command: 'Test-Path app.py' }, good('True'))) && claim(order, 'All 2 tests pass.', edit, step('pwsh', { command: 'python -m unittest' }, 'Error: the person refused this step')), '233: a look or a refused step is no test')
+  check(!claim('What does ci.log say?', 'All 14 tests passed.', step('read', { file_path: 'ci.log' }, '1: green')) && !claim('Did it work?', 'Yes, all 14 tests passed.'), '233: a question about tests is only answered')
+  const before = [user(order), ...edit, ...ran[0], { role: 'assistant', content: 'All 2 tests pass.' }, user('Run the tests')], later = (...more) => /no test was run/.test(intel.verifyTurnClaims({}, [...before, ...more.flat()], 'All 2 tests pass.', dir, ''))
+  check(!later() && later(edit), '233: tests of an earlier message count until something is changed')
+}
+
+// 225: one new version of a script after the other fails. The job ends in time, and a job that makes progress goes on.
+function failing() {
+  const { route } = app('routing.cjs'), safety = app('tool-safety.cjs')
+  const lines = ["ws['E2'] = pivot.columns.get_loc('WTD ST%')", "rate = pivot['WTD Sales'] / pivot['Stock']"], errors = ["KeyError: 'WTD ST%'", "KeyError: 'WTD Sales'"]
+  // Most of the script is the same each time, and no two are the same letters.
+  const script = (i) => ['run_python', { code: Array.from({ length: 20 }, (_, k) => `row_${k} = data.iloc[${k}]`).concat(Array.from({ length: 8 }, (_, k) => `title_${k} = "v${i} ${k}"`), lines[i % 2]).join('\n') }]
+  const fails = (i, error = errors[i % 2], files) => step(...script(i), crash(error, lines[i % 2], files)), works = (i, files) => step('run_python', { code: `print(data.head(${i}))` }, good('Brand  Sales ' + i, files))
+  const job = (size, count, make, turn = safety.turn()) => {
+    const list = [user('Build the workbook from the data. '.padEnd(size, 'Include the totals. '))], told = []
+    for (let i = 0; i < count; i++) {
+      for (const m of make(i)) list.push(m)
+      const body = { messages: structuredClone(list), tools: structuredClone(tools) }, end = route(body, 'work', '', turn), said = body.messages.at(-1).content
+      told.push(/scripts in a row failed/.test(said) ? said : '')
+      if (end === 'limited') return { ran: i + 1, told, turn }
+    }
+    return { ran: Infinity, told, turn }
+  }
+  for (const size of [100, 1600]) {
+    const r = job(size, 60, (i) => fails(i))
+    check(r.ran === 10, `225: two errors in turn end the job, request of ${size} characters`, r.ran)
+    check(!r.told[1] && /only prints what is really there/.test(r.told[2]) && r.told[2].includes(errors[0]) && r.told[2].includes(errors[1]), '225: after three the model is told to look at the data first', r.told)
+    check(/This way does not work/.test(r.told[5]), '225: after six it is told to do it another way', r.told[5])
+    check(r.turn.failed?.over && r.turn.failed.n === 10, '225: the answer can say how many failed')
+  }
+  check(job(1600, 60, (i) => [...step('read', { file_path: `part${i}.csv` }, 'a,b'), ...fails(i)]).ran === 10, '225: looking at a file in between does not start the count again')
+  check(job(1600, 60, (i) => fails(i, errors[i % 2], ['changed sales.xlsx'])).ran === 10 && job(1600, 60, (i) => fails(i, errors[i % 2], ['created sales.xlsx (4 rows)'])).ran <= 11, '225: neither does the same half finished file each time')
+  const open = safety.turn(); Object.assign(open, { wanted: { files: ['sales.xlsx', 'summary.docx'] }, savedFiles: new Set(['sales.xlsx']) })
+  check(/Leave this part open now and go on with summary\.docx/.test(job(1600, 6, (i) => fails(i), open).told[5]), '225: a file that is still open is named')
+  // The other side: long jobs that get on.
+  const on = (what, make, count = 120) => { const r = job(1600, count, make); check(r.ran === Infinity, '225: goes on: ' + what, r.ran); return r }
+  on('five failures and then a script that works', (i) => (i % 6 === 5 ? works(i) : fails(i)))
+  on('nine failures and then a script that works', (i) => (i % 10 === 9 ? works(i) : fails(i)))
+  on('each script saves a new file before it fails', (i) => fails(i, errors[i % 2], [`created part${i}.csv (4 rows)`]))
+  on('the code is corrected between the runs', (i) => (i % 2 ? fails(i) : step('edit', { file_path: 'a.py', old_string: 'x' + i, new_string: 'y' }, 'The file a.py has been updated successfully.')))
+  on('fifteen different errors, each solved', (i) => (i % 16 === 15 ? works(i) : fails(i, `ValueError: row ${i} has no date`)))
+  on('bare assertions on other lines', (i) => (i % 16 === 15 ? works(i) : step('run_python', { code: `t(${i})` }, crash('AssertionError', `assert total(${i}) == 4`))))
+  check(!on('scripts that work', (i) => works(i, [`created out${i}.csv`])).told.some(Boolean), '225: scripts that work get no word about failures')
+  check(job(1600, 60, (i) => fails(i, `ValueError: row ${i} has no date`)).ran === 20, '225: with a new error each time it takes twice as long')
+  const wait = job(1600, 4, (i) => step(...script(i), crash('This script changes a.csv, and the user has to allow that. Send exactly the same script once more, then the user is asked.', 'x')))
+  check(!wait.told.some(Boolean) && !wait.turn.failed?.n, '225: a script that waits for a yes has not failed')
+}
+
+// 211: the app's own text helpers were taken for tools whose result may change, so the same count ran until the turn was ended.
+async function helpers() {
+  const lab = app('lab.cjs'), safety = app('tool-safety.cjs'), ask = user('Wrap your whole response with double quotation marks.'), text = 'I wear a mask to hide my face,\nWhat am I?\n\nAnswer: façade', name = 'mcp__lab__frequencies'
+  const run = (n, s = text) => step('mcp__lab__' + n, { text: s }, lab.execute(n, s)), next = (n = 'frequencies', s = text) => call('mcp__lab__' + n, { text: s }), twice = [...run('frequencies'), ...run('frequencies')]
+  for (const n of ['sha256', 'frequencies', 'log_counts', 'redact', 'text_stats']) check(!back.stuck([ask, ...run(n)], next(n)) && back.stuck([ask, ...run(n), ...run(n)], next(n)), '211: ' + n + ' with the same text gave the same twice')
+  check(!back.stuck([ask, ...twice], next('frequencies', text + '!')) && !back.stuck([ask, ...twice], next('text_stats')), '211: another text or another helper is a new step')
+  check(!back.stuck([ask, ...twice, user('Count it again')], next()), '211: the person asked again')
+  check(!back.stuck([user('Run the count five times'), ...twice], next()), '211: the person wants it several times')
+  check(back.stuck([user('Rewrite the riddle until it has three italic phrases'), ...twice], next()), '211: waiting does not change the result')
+  check(back.stuck([ask, ...run('frequencies'), ...run('text_stats'), ...step('write', { file_path: 'a.md', content: 'x' }, 'Created file a.md'), ...run('frequencies')], next()), '211: nothing in between changes the result')
+  const state = step('git_ops', { action: 'status' }, 'clean')
+  check(back.stuck([ask, ...state, ...state, ...run('text_stats')], call('git_ops', { action: 'status' })), '211: a helper in between is no change for another look')
+  check(!back.stuck([ask, ...[1, 2, 3].flatMap(() => step('mcp__labels__next', {}, 'ok'))], call('mcp__labels__next', {})), '211: the connections of the person stay free')
+  // Through the gate, as in a chat: the model hears why and answers, and the job is not ended.
+  const messages = [ask], turn = safety.turn(), offered = [{ type: 'function', function: { name, parameters: { type: 'object', properties: { text: { type: 'string' } } } } }]
+  let ran = 0, last, ended = false
+  for (let i = 0; i < 12 && !ended; i++) {
+    last = await through(asks(next()), { tools: offered, stalled: (x) => (back.stuck(messages, x) ? 'again' : false), why: (x) => back.why(messages, x), once: (x) => back.once(turn, x), retry: async () => ({ choices: [{ finish_reason: 'stop', message: { content: '"The riddle."' } }] }) })
+    if (!last.calls.length) break
+    ran++
+    messages.push(...run('frequencies'))
+    ended = safety.track(turn, messages)
+  }
+  check(ran === 2 && !ended && last.words.includes('The riddle.'), '211: after two equal results the model answers', { ran, ended, words: last.words })
+}
+
 async function main() {
-  for (const part of [once, eight, allowed, code, crashing, written, shown, circles, looking, pausing, pages, sizes]) await part()
+  for (const part of [helpers, once, eight, allowed, code, finished, repair, crashing, failing, written, shown, circles, looking, pausing, pages, sizes]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)

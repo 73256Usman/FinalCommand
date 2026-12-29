@@ -97,6 +97,18 @@ function orders(list) {
 // A link in a PDF or Word file can show one address and lead to another.
 const targets = (links) => (links.length ? `\n[Not part of the text: links whose address the text does not show, as shown text -> real address]\n${links.join('\n')}\n` : '')
 const unread = (left) => (left ? `\n${left} page${left > 1 ? 's are pictures and were' : ' is a picture and was'} not read in time. Open the file again to go on.\n` : '')
+// The text of an Office file has none of its looks, and read_any gives the same text. A model that does not know it asks read_any again and again
+// for borders or colors that carry the meaning.
+const LOOKS = {
+  x: ['openpyxl', 'cell.border (left, right, top, bottom: each None or with style and color), cell.fill.fgColor or cell.font'],
+  d: ['python-docx', 'run.font.color.rgb, run.font.highlight_color or run.font.strike'],
+  p: ['python-pptx', 'shape.fill, shape.line or run.font.color'],
+}
+function looks(file) {
+  if (!require('./office-edit.cjs').KIND.test(file)) return ''
+  const [by, at] = LOOKS[path.extname(file)[1].toLowerCase()]
+  return `. Borders, colors, fonts and other looks are not in this text, and read_any does not give them either. If the job depends on them, open the file in run_python with ${by} and look at ${at}`
+}
 // The text of one document for the read tool, or undefined for any other kind of file.
 function text(file, signal) {
   if (!opens(file)) return
@@ -104,10 +116,10 @@ function text(file, signal) {
     const all = whole(r.list), pages = r.list.length
     if (all.length < 60000) {
       const mark = pages > 1 && all.includes(`[${r.list[0].place}]`) ? ` The marks like [${r.list[0].place}] stand only here, not in the file.` : ''
-      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}${/\.(?:xlsx|xlsm)$/i.test(file) ? `. To work with the rows, use from read_any import table; table(path, ${JSON.stringify((r.list[0]?.place || '').replace(/^sheet /, '') || 'Sheet1')}) gives one dict per row by column name. Without a sheet name it gives the rows of all sheets` : ''}${require('./office-edit.cjs').KIND.test(file) ? `. To change it, use edit on this file with these lines: change, add or take out a line, and the ${/\.x/i.test(file) ? 'row, with formulas and totals,' : 'text, or the table row where a line has |,'} changes in the real file` : ''}]\n` + orders(r.list) + all + targets(r.links) + unread(r.left)
+      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}${/\.(?:xlsx|xlsm)$/i.test(file) ? `. To work with the rows, use from read_any import table; table(path, ${JSON.stringify((r.list[0]?.place || '').replace(/^sheet /, '') || 'Sheet1')}) gives one dict per row by column name. Without a sheet name it gives the rows of all sheets` : ''}${require('./office-edit.cjs').KIND.test(file) ? `. To change it, use edit on this file with these lines: change, add or take out a line, and the ${/\.x/i.test(file) ? 'row, with formulas and totals,' : 'text, or the table row where a line has |,'} changes in the real file` : ''}${looks(file)}]\n` + orders(r.list) + all + targets(r.links) + unread(r.left)
     }
     // Reading a long document line by line fills the context before the job has begun.
-    return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + targets(r.links) + unread(r.left)
+    return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages${looks(file)}. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + targets(r.links) + unread(r.left)
   })
 }
 // The plain text of a document in a file, so that a script can work on all of it.

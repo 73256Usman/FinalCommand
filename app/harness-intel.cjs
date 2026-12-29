@@ -5,7 +5,8 @@
 // 3. Code-block execution guard ("no unexecuted Python scripts" on computation turns)
 // 4. End-of-turn deliverable & test-freshness truth verifier
 const fs = require('node:fs'),
-  path = require('node:path')
+  path = require('node:path'),
+  { spawnSync } = require('node:child_process')
 const memoryDb = require('./memory-db.cjs')
 const scopeGuard = require('./scope-guard.cjs')
 
@@ -199,6 +200,67 @@ function ownScript(question, answer, messages = []) {
   const plain = (t) => { const note = /^\s*<system-reminder>([\s\S]*)<\/system-reminder>\s*$/i.exec(t); return note ? note[1].length <= 600 && note[1].trim().split('\n').length <= 2 && !PACKED.test(note[1]) : PLAIN(t) }
   return messages.filter((m) => m.role === 'user').map(said).every(plain) && numbers.every((n) => script.includes(n))
 }
+// After one small look at a table ("which columns are there") the next script is often only shown. The app still never starts it, see ownScript,
+// but the model has to run it. Only where nothing in the chat can hold a script of somebody else: one request in plain words, no picture,
+// attached tables with plain cells only, and no step but scripts that printed such lines. A file that was read, a page or a mail ends it.
+// The script itself works with a table of the request, and by its own text it does no more than calculate and write
+// tables, texts and pictures into the project, see stays().
+const TABLES = /[^\s\\/:*?"'`<>|,;()[\]{}]+\.(?:csv|tsv|xlsx)\b/gi, CODED = /```|<\/?[a-z]|\\x|\b(?:import|exec|eval|def|lambda|subprocess|powershell|pwsh|cmd|bash|curl|wget|base64)\b|\w\.\w+\(/i, PASTED = /\b(?:scripts?|code|snippets?|macros?|payload|commands?|program)\b/i
+const packed = (s) => PACKED.test(s.replace(/\w\(/g, ' '))
+// How pandas itself writes what kind of columns a table has.
+const PANDAS = /<class '[\w.]+'>|\b(?:Range)?Index\(|\bdtype='?\w+'?|\b(?:object|bool|category|str(?:ing)?|u?int\d*|float\d*|datetime64\[[\w, ]+\])\(\d+\)|\(exit code 0\)/g
+const plainRows = (t) => String(t).replace(PANDAS, ' ').split(/\r?\n/).every((r) => r.length <= 400 && /^[\p{L}\p{N}\s.,:;|%+\-\/()[\]{}'"€$£°_#&@?!*~=]*$/u.test(r) && r.split(/[,;|\t]|\s{2,}/).every((c) => c.length <= 60) && !PACKED.test(r) && !CODED.test(r) && !PASTED.test(r))
+function plainFiles(quote) {
+  if (!quote) return true
+  if (!/^(?:Newly|Previously) attached files\./.test(quote)) return false
+  const rest = quote.replace(/<attached_file id="\d+">\n([^]*?)\n<\/attached_file>/g, (all, t) => (plainRows(t.replace(/^#\d+ /gm, '')) ? '' : '{'))
+  return rest.split('\n').filter((l) => /^\s*[[{]/.test(l)).every((l) => {
+    // What the app itself says about a file is left out. Everything else comes from the file or from its name.
+    try { return [JSON.parse(l)].flat().every(({ readOnlyCopy, shown, lines, ...f }) => /\.(?:csv|tsv|xlsx)$/i.test(f.name) && Object.values(f).every((v) => plainRows(typeof v === 'string' ? v : JSON.stringify(v)))) } catch { return false }
+  })
+}
+function afterLook(messages, script, folder) {
+  const list = Array.isArray(messages) ? messages : [], steps = stepsNow(list), places = require('./places.cjs'), names = [], NOTE = /<system-reminder>([^]*?)<\/system-reminder>/g
+  if (!script || !steps.length || steps.length > 3 || list.filter((m) => m.role === 'tool').length !== steps.length || !steps.every((s) => s.ok && s.name === 'run_python' && s.value.length <= 4000 && plainRows(require('./plain-results.cjs').plain(s.value)))) return false
+  if (list.some((m) => (Array.isArray(m.content) && m.content.some((p) => p?.type && p.type !== 'text')) || (m.role === 'system' && /restored after compaction/.test(said(m))))) return false
+  let asked = 0
+  for (const m of list.filter((m) => m.role === 'user')) {
+    const own = said(m).replace(NOTE, '').trim(), notes = [...said(m).matchAll(NOTE)].map((n) => n[1].replace(/\bopen\("[^"\n]*"(?:, encoding="[\w-]+")?/g, ' '))
+    if (notes.some((n) => CODED.test(n) || n.split('\n').some(packed))) return false
+    if (!own) continue
+    const ask = places.typed(own), words = ask.replace(TABLES, ' ')
+    if (++asked > 1 || !plainFiles(places.quoted(own)) || CODED.test(ask) || PASTED.test(ask) || packed(words)) return false
+    names.push(...([ask, ...(places.quoted(own).match(/"name":"[^"\n]*"/g) || [])].join('\n').match(TABLES) || []))
+  }
+  return asked === 1 && names.some((n) => script.includes(n)) && steps.every((s) => calculates(s.args.code, folder)) && stays(script, folder, list)
+}
+const calculates = (code, folder) => typeof code === 'string' && /^(?:harmless|writes)$/.test(require('./harmless.cjs').kind({ code }, folder))
+// With full access no guard watches where a script writes. So its text has to show that every file it makes is a table, a text or a picture in the
+// project, and that it goes nowhere else. Only the copies of the attached files lie outside, and it may read them where the app says they are.
+function stays(code, folder, messages) {
+  if (!folder || !calculates(code, folder)) return false
+  const { real } = require('./harmless.cjs'), places = require('./places.cjs'), python = path.join(__dirname, '..', 'runtime', 'python'), given = []
+  for (const m of messages.filter((m) => m.role === 'user')) {
+    const quote = places.quoted(said(m).replace(/<system-reminder>[^]*?<\/system-reminder>/g, '').trim()).replace(/<attached_file id="\d+">\n[^]*?\n<\/attached_file>/g, '')
+    for (const l of quote.split('\n')) if (/^\s*[[{]/.test(l)) try { given.push(...[JSON.parse(l)].flat().map((f) => f.readOnlyCopy).filter(Boolean)) } catch {}
+  }
+  const r = spawnSync(path.join(python, 'python.exe'), ['-I', '-S', '-B', path.join(python, 'fc_stays.py')], { input: JSON.stringify({ code, given }), encoding: 'utf8', windowsHide: true, timeout: 5000 })
+  let made
+  try { made = JSON.parse(r.stdout) } catch {}
+  // A folder in the project can be a link to somewhere else.
+  const top = real(folder), away = (f) => { const to = path.relative(top, real(path.resolve(folder, f))); return !to || /^\.\.(?:[\\/]|$)/.test(to) || path.isAbsolute(to) }
+  return Array.isArray(made) && !made.some(away)
+}
+// The call that came back is the very script of the answer, and not another one that only had to come because some call was due.
+function sameScript(reply, script, folder, messages) {
+  const call = reply?.choices?.[0]?.message?.tool_calls?.[0]?.function, rows = (s) => String(s).split('\n').map((r) => flat(r.replace(/(?:^|\s)#.*$/, '')).trim()).filter(Boolean)
+  let code, more
+  try { ({ code, timeoutMs: more, ...more } = call?.name === 'run_python' ? JSON.parse(call.arguments) : {}) } catch {}
+  // Another folder to work in, or another file to run, would make it another call.
+  if (typeof code !== 'string' || Object.values(more).some((v) => v && v.length !== 0)) return false
+  const a = rows(code), b = rows(script), both = (x, y) => x.filter((r) => y.includes(r)).length >= x.length * 0.8
+  return both(a, b) && both(b, a) && stays(code, folder, messages)
+}
 // Detect when a model emits an unexecuted runnable Python code block instead of calling run_python
 // on a prompt that explicitly asks for computation, solving, analysis, or verification.
 function needsCodeExecution(question, assistantText, tools, messages) {
@@ -222,6 +284,24 @@ function needsCodeExecution(question, assistantText, tools, messages) {
 
 // End-of-turn deterministic truth check: verify edited code was tested if tests ran earlier,
 // and check that any explicitly written workspace deliverables exist on disk.
+// "Deliver the repaired source, a `repo/report.json` for every case, and `repo/NOTES.md`": a list of results, often over several lines.
+// "Deliver a summary of a.csv and b.csv" names what is read. Of each part only the first name counts, and none that is a source.
+const DELIVER = /(?:^|[.!?;:]\s+|\n|,\s*|\b(?:and|then|please|also|you (?:must|should|need to|have to))\s+)[\s>#*\d.)-]*deliver\b:?\s*((?:[^.!?\n]|[.!?](?=[^\s])|\n(?!\s*\n)){1,1500})/gi
+function delivered(question) {
+  const found = []
+  for (const [, list] of question.matchAll(DELIVER)) {
+    let chain = true
+    for (const part of list.split(/[,;]|\band\b|\bplus\b|\n\s*(?:[-*]|\d+[.)])\s/i)) {
+      const names = [...part.matchAll(/(?<![\w\\/:.])((?:[\w-]+[\\/])*[\w-]+\.(?:ps1|bat|sh|ics|json|csv|tsv|txt|md|html|css|js|cjs|mjs|ts|tsx|py|sql|xml|ya?ml|ini|toml|docx|xlsx|pptx|pdf|png|svg))\b/gi)]
+      if (!names.length) continue
+      const before = part.slice(0, names[0].index), bare = !/\w/.test(before.replace(/\b(?:an?|the|also|then)\b/gi, ''))
+      const good = (chain || !bare) && !/\b(?:from|of|using|with|like|per|see|against|based on|about|not|never|without|unchanged|instead)\b/i.test(before)
+      if (good) found.push(names[0][1])
+      chain = good && names.length === 1
+    }
+  }
+  return found
+}
 // Files the user asked to have created: "write result.json", "save it as clean.csv".
 function requestedFiles(question) {
   const found = new Set()
@@ -250,6 +330,7 @@ function requestedFiles(question) {
     if (!/^as$/i.test(m[1]) && /\b(?:(?:the|this|that|my|our|your|existing)\s+(?:[\w-]+\s+){0,2}|(?:from|using|on|with)\s+(?:(?:an?|some|all|these|those)\s+)?(?:(?!\S*\.\w)[\w-]+\s+){1,3}|(?:was|were|is|are|already|had|have|has|been)\s+)$/i.test(clause)) continue
     found.add(m[2])
   }
+  for (const f of delivered(question)) found.add(f)
   return [...found].slice(0, 60)
 }
 // Folders that the request wants as a result: "copy every photo to ready/photos", "create a folder named archive".
@@ -321,6 +402,8 @@ function calculationHint(question, calls, results) {
 function unrunScript(question, assistantText, tools, messages) {
   if (!question || !assistantText || !tools?.some((t) => t.function?.name === 'run_python')) return false
   if (/\.py\b|\b(?:script|code|program|function|example|show me|how (?:do|can|to))\b/i.test(question)) return false
+  // The repaired functions themselves belong into their file. Running them defines something and saves nothing.
+  if (ordersRepair(question) && !forData(question, assistantText) && onlyDefines(assistantText)) return false
   return /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(assistantText) && fileDue(question) && !quoted(question, assistantText, messages)
 }
 // A file that the request names, or one of a kind such as a workbook.
@@ -377,6 +460,26 @@ function shownScript(assistantText) {
   return blocks[0]
 }
 const said = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
+// "All 2 tests pass" as a fact. "Once this is saved, all tests should pass" and "the tests do not pass yet" claim nothing.
+const PASSES = /\btests?\s+(?:(?:now|all|have|are|still|also|suite)\s+)*pass(?:e[sd]|ing)?\b|\ball\s+\d+\s+pass(?:ed|ing)?\b|\b\d+(?:\s*(?:\/|of|out of)\s*\d+)?\s+(?:tests?\s+)?passed\b/i
+function claimsTests(assistantText) {
+  const plain = String(assistantText).replace(/```[\s\S]*?(?:```|$)/g, '\n').replace(/[*_`]/g, '')
+  return plain.split(/(?<=[.!?])\s+|\n+/).some((s) => {
+    const at = PASSES.exec(s)
+    if (!at || /\?\s*$/.test(s) || /\b(?:if|once|unless|until|when(?:ever)?|as soon as|after (?:you|that|this|saving|applying))\b/i.test(s)) return false
+    const clause = s.slice(0, at.index + at[0].length).split(/[,;:]|\bbut\b/).at(-1), before = s.slice(0, at.index)
+    return !/\b(?:not|never|no|cannot|none)\b|n['’]t\b/i.test(clause) && !/\b(?:will|would|should|could|may|might|must|expect\w*|ensure|make sure|makes?|lets?|whether|confirm that|check that|verify that)\b/i.test(before)
+  })
+}
+// The request wants the tests run, and says so as an order: "Run `python -m unittest` from repo/".
+const RUN_TESTS = /(?:^|[.!?;:,]\s+|\n|\b(?:and|then|please|also)\s+)[\s>#*\d.)-]*(?:re-?run|run|execute)\b[^.!?\n]{0,80}?\b(?:tests?|unittest|pytest)\b/i
+const PROGRAM = /\.(?:py|[cm]?js|jsx|tsx?|go|rs|c|h|cpp|cs|java|ps1|sh|sql|php|rb)$/i
+// Did anything run that can have been a test? In doubt yes: a script of its own with checks in it, or any result that speaks of passed tests.
+const tested = (steps) => steps.some((s) => {
+  if (/\bRan \d+ tests?\b|\b\d+ (?:tests? )?pass(?:ed|ing)\b/i.test(s.value)) return true
+  if (/^(?:read|glob|grep|write|edit)$/.test(s.name) || /^\s*(?:<[a-z_]+>)?\s*Error\b/i.test(s.value)) return false
+  return /test|spec|assert|check|verif/i.test(JSON.stringify(s.args).replace(/\bTest-(?:Path|Connection|NetConnection)\b/gi, '')) || /\bpass(?:ed|es)?\b|\bok\b/i.test(s.value)
+})
 // "told" is what the end check has said about missing files already. Nobody has to read it twice.
 function verifyTurnClaims(turn, messages, assistantText, folder, told) {
   if (!turn || !assistantText || !Array.isArray(messages)) return ''
@@ -399,7 +502,7 @@ function verifyTurnClaims(turn, messages, assistantText, folder, told) {
         lastEditIdx = i
         if (args.file_path) (writtenFiles.add(args.file_path), at.set(args.file_path, i))
       }
-      if ((n === 'run_python' || n === 'pwsh') && /pytest|unittest|test_/i.test(JSON.stringify(args))) {
+      if ((n === 'run_python' || n === 'pwsh') && !refused.has(tc.id) && /pytest|unittest|test_/i.test(JSON.stringify(args))) {
         lastTestIdx = i
       }
     }
@@ -407,6 +510,12 @@ function verifyTurnClaims(turn, messages, assistantText, folder, told) {
   const warnings = []
   if (lastEditIdx >= 0 && lastTestIdx >= 0 && lastEditIdx > lastTestIdx && /\b(?:tests?\s+(?:now\s+)?pass|all\s+\d+\s+tests?\s+pass)/i.test(assistantText)) {
     warnings.push('Code was edited after the last test run; test-pass claim was not re-verified after the final edit.')
+  }
+  if (lastTestIdx < 0 && claimsTests(assistantText)) {
+    // Tests of an earlier message still count as long as nothing was changed since.
+    const ask = require('./places.cjs').typed(said(messages[lastUserIdx]))
+    const due = [...writtenFiles].some((f) => PROGRAM.test(f)) || RUN_TESTS.test(ask) || ordersRepair(ask) || delivered(ask).length > 0
+    if (due && !tested(stepsNow(lastEditIdx >= 0 ? messages : messages.map((m) => (m.role === 'user' ? { ...m, content: '<earlier>' } : m))))) warnings.push('The answer says that tests pass, but no test was run.')
   }
   if (folder) {
     for (const f of writtenFiles) {
@@ -426,18 +535,39 @@ function verifyTurnClaims(turn, messages, assistantText, folder, told) {
   return warnings.length ? '\n\n> **[Harness verification notice]** ' + warnings.join(' ') : ''
 }
 
+// "Repair the reconciler", "please fix app.py": an order to change what is there. "How do I fix app.py?" and "Fix: see app.py" are none.
+const REPAIRS = /(?:^|[.!?;]\s+|\n|\b(?:and|then)\s+)[\s>#*\d.)-]*(?:(?:please|now|then|also|can you|could you|would you)\s+)*(?:repair|fix|patch|update)\s+(?!me\b)(?=[\w`'"])/i
+const ordersRepair = (question) => REPAIRS.test(question) && !/\b(?:how (?:do|can|could|would|should|to)|explain how|(?:only|just) (?:explain|tell|show)|show me|in (?:the|this|our) chat|(?:do not|don['’]?t|without|never) (?:chang|edit|modif|touch|writ|sav)\w* (?:it\b|any(?:thing| files?)|(?:the|this|that|my) (?:file|code))|(?:change|edit|save|write) nothing)\b/i.test(question)
+// The request orders a repair, and this turn has saved nothing. An answer that shows a part of what was saved already is in order, and so is
+// one about code that stands in the message itself. "Fix the headings in bank.csv" with a script: that one is to be run, not saved.
+const onlyDefines = (assistantText) => {
+  const blocks = [...String(assistantText).matchAll(/```(?:python|py)\s*\r?\n([\s\S]*?)```/gi)].map((m) => m[1])
+  return blocks.length > 0 && blocks.every((b) => /^(?:async\s+)?(?:def|class)\s/m.test(b) && !/^(?!(?:async\s+)?(?:def|class|import|from|if __name__)\b|[@#)\]}"'\s]|[A-Za-z_]\w*\s*(?::[^=]+)?=(?!=))\S/m.test(b))
+}
+const SAVES = /\b(?:Set-Content|Add-Content|Out-File|Copy-Item|Move-Item|WriteAll\w+|git (?:apply|checkout|restore)|sed -i)\b|(?<![-=\d])>/i
+const forData = (question, assistantText) => /```(?:python|py)\b/i.test(assistantText) && !/\.py\b/i.test(question) && /\.(?:csv|tsv|xls[xm]?|jsonl|log|docx|pptx|pdf)\b/i.test(question)
+const unsavedRepair = (question, assistantText, messages) => ((ordersRepair(question) && !forData(question, assistantText)) || delivered(question).length > 0) && !/```/.test(question) &&
+  !stepsNow(messages).some((s) => (s.ok && (/^(?:write|edit)$/.test(s.name) || (/^(?:pwsh|bash)$/.test(s.name) && SAVES.test(String(s.args.command ?? ''))))) || /"fileChanges":\s*\[\s*[^\]\s]/.test(s.value))
+
 // Detect when a model emits a raw code block in prose instead of calling write
 // on a prompt that explicitly asks to write/create/save a named file.
-function needsFileWrite(question, assistantText, tools) {
+function needsFileWrite(question, assistantText, tools, messages = []) {
   if (!question || !assistantText || !Array.isArray(tools)) return false
   if (!tools.some((t) => t.function?.name === 'write')) return false
   if (/\b(?:example only|just show|do not (?:write|save|create) (?:any )?(?:files?|to disk)|don['’]t (?:write|save|create) (?:any )?(?:files?|to disk)|without (?:writing|saving) (?:any )?files?)\b/i.test(question))
     return false
   const wantsFile =
-    /\b(?:write|create|save|implement|generate)\b/i.test(question) &&
+    (/\b(?:write|create|save|implement|generate)\b/i.test(question) || unsavedRepair(question, assistantText, messages)) &&
     /(?:["'`]?[\w./-]+\.(?:py|js|cjs|mjs|ts|tsx|go|rs|c|cpp|h|java|sh|ps1|svg|html|css|json|ya?ml|sql|md|csv|tsv|txt|ini|toml|xml)["'`]?)/i.test(question)
-  if (!wantsFile) return false
+  if (!wantsFile && !toFinish(question)) return false
   return /```[a-z0-9_-]*\s*\r?\n[\s\S]{12,}?```/i.test(assistantText)
+}
+
+// "Finish bowling.py so that it does what INSTRUCTIONS.md describes" orders a file as much as "write" does. These words also stand in requests that change
+// no file, such as "finish the review of app.py" or "is app.py complete?", so they count only as an order, and only with the code file itself behind them.
+const FINISH = /(?:^|[.!?;:,\n]\s*|\b(?:please|now|then|and|just|(?:can|could|would|will) you|(?:need|want) you to|help me(?: to)?)\s+)(?:finish|complete|fill in)\s+(?:(?:off|up|the|this|that|my|our|a|all|empty|missing|open|rest|remaining|body|bodies|of|in|inside|file|code|script|module|program|stubs?|todos?|functions?|methods?|tests?|class(?:es)?|`?[\w.]+\([^)\n]*\)`?|`[^`\n]+`)\s+){0,8}[`'"]?(?:[\w-]+[\\/])*[\w-]+\.(?:py|js|cjs|mjs|ts|tsx|go|rs|c|cpp|h|java|sh|ps1|html|css|sql)\b/i
+function toFinish(question) {
+  return FINISH.test(question) && !CHAT.test(question)
 }
 
 // The new code of the one Python file that the request names stands in the chat, and the file is there. Asked to send all of it once more, a small
@@ -448,7 +578,11 @@ function needsFileWrite(question, assistantText, tools) {
 const DO = 'implement|write|complete|finish|fix|fill in|create|make|build|code|correct|repair|update|change|refactor|extend|improve'
 const ORDER = new RegExp(`^\\W*(?:(?:please|now|ok(?:ay)?|then|and|hey|hi|can you|could you|would you)\\b\\W*)*(?:add|${DO})\\b`, 'i')
 const FRONT = new RegExp(`\\b(?:${DO}|in|into|inside)\\s+(?:the\\s+)?(?:file\\s+)?[\`'"]?$`, 'i')
-const CHAT = /\b(?:without (?:saving|writing|changing|touching|editing|overwriting|storing)|not (?:in|into|to) (?:the|a|that|this|any) (?:file|disk)|(?:don['’]?t|do not|never) (?:solve|change|touch|edit|write|save|store|modify|overwrite|fill|update|put|do)|(?:save|write|change) nothing|no changes?|here(?!\s+(?:is|are)\b|['’]s\b)|before (?:you|i|we|sav|writ|chang)\w*|let me|show me|ask|wait|paste|in(?:to)? (?:the|this|our) chat|(?:only|just) (?:explain|print|show)|an? (?:similar )?example|draft|hints?|alone|myself|(?:word|excel|pdf|powerpoint|text|markdown) (?:file|doc\w*))\b|(?<![\w./\\-])[\w-]+\.(?!py\b)[a-z]{2,4}\b/i
+const CHAT = /\b(?:without (?:saving|writing|changing|touching|editing|overwriting|storing)|not (?:in|into|to) (?:the|a|that|this|any) (?:file|disk)|(?:don['’]?t|do not|never) (?:solve|change|touch|edit|write|save|store|modify|overwrite|fill|update|put|do)|(?:save|write|change) nothing|no changes?|here(?!\s+(?:is|are)\b|['’]s\b)|before (?:you|i|we|sav|writ|chang)\w*|let me|show me|ask|wait|paste|in(?:to)? (?:the|this|our) chat|(?:only|just) (?:explain|print|show)|an? (?:similar )?example|draft|hints?|alone|myself|(?:word|excel|pdf|powerpoint|text|markdown) (?:file|doc\w*))\b/i
+// Another file in the request may be the one that the answer belongs into: "write the solution of a.py to answers.md". One that only says what the code
+// has to do is none: "does what INSTRUCTIONS.md describes", "to match requirements.txt".
+const OTHER = String.raw`(?<![\w./\\-])[\w-]+\.(?!py\b)[a-z]{2,4}\b`, ELSEWHERE = new RegExp(OTHER, 'i')
+const TOLD = new RegExp(`\\b(?:match(?:es|ing)?|follow(?:s|ing)?|satisf(?:y|ies)|meets?|read|see|per|as in|according to|based on|(?:described|specified|explained|defined|listed|given|stated) in|(?:spec|specification|requirements) in|(?:rules|details|spec|specification|requirements|instructions) (?:is|are) in)\\s+(?:the\\s+)?(?:file\\s+)?[\`'"]?${OTHER}|${OTHER}[\`'"]?\\s+(?:describes?|says?|specif(?:y|ies)|explains?|defines?|lists?|requires?|asks?|states?|wants?|tells?|has|holds|contains)\\b`, 'gi')
 const FILL = /^\s*(?:pass|\.\.\.|raise\s+NotImplementedError(?:\(.*\))?|#\s*(?:TODO|FIXME|your code here|write your code here)\W*(?:implement(?: this| me)?)?\W*)$/i
 const rows = (t) => t.split(/\r?\n/).map((r) => r.trimEnd().replace(/:\s*(?:pass|\.\.\.)$/, ':')).filter((r) => r && !FILL.test(r))
 const holds = (now, old) => { const left = rows(now); return rows(old).every((r) => left.includes(r) && left.splice(left.indexOf(r), 1)) }
@@ -457,6 +591,8 @@ const holds = (now, old) => { const left = rows(now); return rows(old).every((r)
 const NONE = String.raw`(?:None|0(?:\.0+)?|""|''|\[\s*\]|\(\s*\)|\{\s*\}|(?:dict|list|set|tuple|str)\(\))`, KEY = String.raw`\s*(?:"[\w -]+"|'[\w -]+')\s*:\s*`
 const BLANK = new RegExp(`^(?:${NONE}|\\{${KEY}${NONE}(?:\\s*,${KEY}${NONE})*\\s*,?\\s*\\})?$`)
 const KEEP = /\b(?:stays?|keep|leave|unchanged|untouched|as (?:it|they) (?:is|are)|(?:not|don['’]?t|never|without) (?:chang|touch|alter|edit|modif)\w*)\b/i
+// "return True  # BUG: stub". Only a comment that says nothing else than that the line is a stand-in is left out. Any other one may be a note of the person.
+const STUB = /(?:^|\s)#\s*(?=\w)(?:(?:bug|todo|fixme)\b[\s:,-]*)?(?:(?:(?:this is |just |only )?(?:an? )?(?:stub|placeholder|dummy)(?: (?:value|only|for now))?|not (?:yet )?implemented(?: yet)?|implement(?: (?:this|me|it))?)\b)?[\s.!]*$/i
 // Which lines begin inside of a text that goes over several lines. What looks like a function there is none.
 function inside(all) {
   const out = []
@@ -493,17 +629,23 @@ function opened(text, question) {
     const first = m[4].trim(), body = first && !first.startsWith('#') ? [[i, first]] : []
     if (!body.length) for (let j = i + 1; j < all.length && (within[j] || !all[j].trim() || deep(all[j]) > m[1].length); j++) if (!within[j] && all[j].trim()) body.push([j, all[j].trim()])
     // The description of the function stays, and it has to be in the new code as well.
-    const does = body.filter(([, r], n) => !(n === 0 && /^[rbuf]*["']/i.test(r)) && !FILL.test(r)), value = does.length === 1 && /^return\b(.*)$/.exec(does[0][1]), empty = !!value && BLANK.test(value[1].trim())
-    const guess = !!value && !empty && guessed(value[1].trim(), m[3])
+    const does = body.filter(([, r], n) => !(n === 0 && /^[rbuf]*["']/i.test(r)) && !FILL.test(r)), value = does.length === 1 && /^return\b(.*)$/.exec(does[0][1]), result = value && value[1].replace(STUB, '').trim(), empty = !!value && BLANK.test(result)
+    const guess = !!value && !empty && guessed(result, m[3])
     list.push({ name, own, works: does.length > 0 && !empty, at: empty || guess ? does[0][0] : -1, line: i, guess })
   }
   // "Implement `total(x)` with `tax()`" is about total. The other one is only used, and its value stays.
   const item = '`?[\\w.]+(?:\\([^)]*\\))?`?', count = new Map()
   for (const x of list) count.set(x.name, (count.get(x.name) || 0) + 1)
   const code = (name, order = 'implement|complete|fill in|finish|write') => new RegExp(`\\b(?:${order})\\s+(?:the\\s+)?(?:(?:function|method|class)(?:e?s)?\\s+)?(?:${item}\\s*(?:,\\s*(?:and\\s+)?|and\\s+|&\\s*)){0,8}\`?${name}\\b(?!\\.\\w)`, 'i').test(question)
+  // A class that only sets itself up does nothing yet. "Implement `Bucket(size)` in `b.py` with `allow(n)`" orders allow as well, but a guess in a method
+  // that is not named there may be a setting.
+  const along = (f) => f.guess && code(f.name, 'with|having|including')
+  const bare = (f, order) => f.own && code(f.own.name, order) && !list.some((x) => x.own === f.own && x.works && x.name !== '__init__' && !(f.guess ? x.guess : along(x)))
+  const strict = 'implement|complete|fill in|finish'
   for (const f of list) {
     if (!(f.at >= 0)) continue
-    if (f.guess ? code(f.name, 'implement|complete|fill in|finish') && count.get(f.name) === 1 : (code(f.name) && count.get(f.name) === 1) || (f.own && code(f.own.name) && !list.some((x) => x.own === f.own && x.works))) all[f.at] = f.at === f.line ? all[f.at].replace(/:\s*return\b.*$/, ':') : ''
+    const named = (order) => code(f.name, order) && count.get(f.name) === 1
+    if (f.guess ? named(strict) || (along(f) && bare(f, strict)) : named() || bare(f)) all[f.at] = f.at === f.line ? all[f.at].replace(/:\s*return\b.*$/, ':') : ''
   }
   return all.join('\n')
 }
@@ -523,7 +665,7 @@ function start(messages, file, folder, now) {
 function shownCode(question, assistantText, read, messages = [], folder = '.') {
   const names = new Set([...String(question).matchAll(/(?<![\w./\\-])((?:[\w-]+\/)*[\w-]+\.py)\b/gi)].map((m) => m[1])), [file] = names
   if (names.size !== 1 || /\b(?:new|other|another|separate|different|second) (?:file|name|script|module)\b|\bcop(?:y|ies)\b|\brename/i.test(question)) return null
-  if (!ORDER.test(question) || !FRONT.test(question.slice(0, question.indexOf(file))) || CHAT.test(question)) return null
+  if (!ORDER.test(question) || !FRONT.test(question.slice(0, question.indexOf(file))) || CHAT.test(question) || ELSEWHERE.test(question.replace(TOLD, ' '))) return null
   const blocks = [...String(assistantText).matchAll(/```(?:python3?|py)[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```/gi)].map((m) => m[1])
   const old = blocks.length === 1 && blocks[0].length >= 40 ? String(read(file) || '') : ''
   if (!old.trim()) return null
@@ -551,4 +693,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { fileDue, flat, fitting, noted, shownPage, shownCode, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, onlyScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }
+module.exports = { delivered, fileDue, flat, fitting, noted, shownPage, shownCode, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, onlyScript, shownScript, ownScript, afterLook, sameScript, writtenCall, ranAlready, mayAskToRun }

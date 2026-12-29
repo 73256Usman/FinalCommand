@@ -68,7 +68,8 @@ async function screen(engine, rows, ask, signal, { most = 10 } = {}) {
     const json = /^\s*[{[]\s*["{[\]}\d]/.test(row.text), out = row.text.split(json ? /(\n|(?<!\\)\\n)/ : /(\n)/)
     let last = ''
     for (let at = 0; at < out.length; at += 2) {
-      const line = out[at], before = last
+      // The number in front of a line of a file is not part of it.
+      const lead = (row.numbered && pages.NUMBER.exec(out[at])?.[0]) || '', line = out[at].slice(lead.length), before = last
       if (line.trim()) last = line.trim()
       if (line.length < 12 || line.length > 4000 || !MAYBE.test(line) || line.includes(pages.NOTE)) continue
       const list = pieces(line, json)
@@ -88,7 +89,7 @@ async function screen(engine, rows, ask, signal, { most = 10 } = {}) {
         if (memo.size > 5000) memo.delete(memo.keys().next().value)
         if (bad) { list[i] = mark(s); found++ }
       }
-      out[at] = list.join('')
+      out[at] = lead + list.join('')
     }
     row.text = out.join('')
   }
@@ -96,15 +97,18 @@ async function screen(engine, rows, ask, signal, { most = 10 } = {}) {
 }
 // The results of tools that bring something from outside. page-orders.cjs has marked the usual wordings in them.
 async function results(engine, messages, signal) {
-  const { OUTSIDE } = require('./outside.cjs'), names = new Map(), plain = (m) => (typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map((x) => x.text || '').join('\n') : '')
+  const { begins } = require('./outside.cjs'), names = new Map(), plain = (m) => (typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map((x) => x.text || '').join('\n') : '')
   let ask = '', found = 0
   for (const [i, m] of messages.entries()) {
-    for (const c of m.tool_calls || []) names.set(c.id, c.function?.name || '')
+    for (const c of m.tool_calls || []) names.set(c.id, c.function)
     if (m.role === 'user' && !/^\s*<system-reminder>/.test(plain(m))) ask = plain(m).slice(-4000)
-    if (m.role !== 'tool' || !OUTSIDE.test(names.get(m.tool_call_id) || '')) continue
-    const row = { text: plain(m) }
+    if (m.role !== 'tool') continue
+    const s = plain(m), { at, document, file } = begins(names.get(m.tool_call_id), s)
+    if (at < 0) continue
+    const row = { text: s.slice(at), name: file, numbered: document }
     if (!(await screen(engine, [row], ask, signal, { most: 6 }))) continue
     found++
+    row.text = s.slice(0, at) + row.text
     messages[i] = { ...m, content: typeof m.content === 'string' ? row.text : [{ type: 'text', text: row.text }, ...m.content.filter((x) => x.type !== 'text')] }
   }
   return found
