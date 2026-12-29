@@ -195,7 +195,12 @@ const missing = (ask, folder, since, said) => (folder && since ? wanted(ask).fil
 const list = (kinds) => kinds.map((k) => k.name).join(' and ')
 // Who asks to compare or to find out something wants to hear the result, too, and not only the name of the file.
 const TELLS = /\b(?:compar\w*|versus|vs\.?|analy[sz]\w*|which (?:one|is|has|of|\w+ (?:is|has|costs?|makes?))|(?:best|cheapest|worst|better) (?:one|option|deal|choice)|recommend\w*|find out|how (?:much|many)|calculate|work out|figure out|reconcil\w*)\b|(?<!\p{L})(?:vergleich|berechn|auswert)\p{L}*/iu
-const note = (kinds, ask) =>
+// "books" are attached workbooks that the person wants to have changed, see attached-book.cjs. No new one is made then.
+const note = (all, ask, books) => {
+  const kinds = books ? all.filter((k) => k.ext[0] !== '.xlsx') : all
+  return [books && require('./attached-book.cjs').way(books) + (kinds.length ? '' : ' At the end say its name and what you changed in one sentence, and answer what else the request asks.'), kinds.length && fresh(kinds, ask)].filter(Boolean).join('\n')
+}
+const fresh = (kinds, ask) =>
   `The person wants ${list(kinds)} (${kinds.map((k) => k.ext[0]).join(', ')}) that can be opened, not text in the chat. Look at the sources first if there are any. Then make the file in the project folder with ${kinds.map((k) => k.how).join('; ')}, under a short clear name. At the end say its name in one sentence${TELLS.test(String(ask || '')) ? ', and then in one to three more what comes out of it, with the numbers of each thing that the request asks about' : ''}.${blank(ask) ? ' What is not known yet needs no question: leave those cells empty for the person to fill in, and make the file now.' + (kinds.some((k) => k.ext[0] === '.xlsx') ? ' Its totals and everything that follows from other cells are formulas from the start: "=SUM(ABOVE)" in each amount column of a total row, and for example =B2-C2 under "Remaining".' : '') : ''}`
 // "Write a python script that ...": the person wants to keep the script, not only its result.
 const SCRIPT = /\b(?:write|make|create|build|code|generate|give me|need|want)\b.{0,30}?\b(?:(python|powershell|batch|bash|shell|node(?:\.?js)?|javascript|js|autohotkey|ahk) (?:script|program|tool)|(?:script|program) in (python|powershell|batch|bash|node(?:\.?js)?|javascript))\b/i
