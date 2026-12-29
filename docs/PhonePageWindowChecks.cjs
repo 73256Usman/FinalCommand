@@ -431,6 +431,101 @@ const CHECKS = {
     await s.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
     assert.deepEqual(await open(), [384, 0, 384, s.height])
   },
+  async 'The keyboard may come and go, and the newest line and the message box are always where they belong'() {
+    const { s } = await world({ chats: async (c) => { await few(c); for (let i = 0; i < 14; i++) await c.turn('plan', 'More ' + i, [['Fine, more of it.']], { time: ago(1.5) }) } })
+    await s.chat('Plan for the week', 'More 13')
+    const look = `const left = Math.round(chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight), end = Math.round(below.getBoundingClientRect().bottom)`
+    // When the page is measured with a height that leaves the chat less to scroll, Safari moves the chat up for good. The program
+    // of this check only does so until the height is another one, so it is made to stay.
+    await s.js(`
+      const { get } = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+      Object.defineProperty(inside, 'offsetHeight', { get() { const high = get.call(this), y = chatScroll.scrollTop; for (const to of [y - 1, y]) chatScroll.scrollTop = to; return high } })`)
+    // With a height it comes and leaves that much, and with 0 it goes. The answer says how far the page moves for it, and where it is afterwards.
+    const keys = (tall, ms = 0) => s.js(`
+      if (${tall}) { words.focus(); Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => ${tall} }) } else { words.blur(); delete visualViewport.height }
+      visualViewport.dispatchEvent(new Event('resize'))
+      const moves = inside.getAnimations(), way = moves.map((m) => m.effect.getKeyframes().map((k) => Math.round(parseFloat(k.height))).join(' to ')).join()
+      await (${ms} ? new Promise((r) => setTimeout(r, ${ms})) : Promise.all(moves.map((m) => m.finished)))
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame)
+      ${look}
+      return { way, end, left }`)
+    for (let i = 0; i < 3; i++) {
+      assert.deepEqual(await keys(384), { way: '852 to 384', end: 384, left: 0 })
+      assert.deepEqual(await keys(0), { way: '384 to 852', end: 852, left: 0 })
+    }
+    // It comes back while the page still goes down.
+    await keys(384)
+    const half = await keys(0, 60)
+    assert(half.end > 384 && half.end < 852, 'still on its way, at ' + half.end)
+    const again = await keys(384)
+    assert(+again.way.split(' ')[0] < 852 && again.way.endsWith(' to 384') && again.end === 384 && again.left === 0, JSON.stringify(again))
+    // The way back to the newest line does not close it, and the list never shows this button.
+    await s.js(`chatScroll.scrollTop = 200`)
+    await s.tap('#down')
+    await s.until(`${look}; return left < 2 && down.hidden`, 'the newest line')
+    assert.equal(await s.js('document.activeElement.id'), 'words')
+    await s.js(`chatScroll.scrollTop = 200`); await s.until('!down.hidden')
+    await keys(0)
+    await s.js(`chatScroll.scrollTop = 200`); await s.until('!down.hidden')
+    await s.tap('#back'); await s.until(`inside.dataset.at === 'list' && down.hidden`)
+    await s.js(`chatScroll.dispatchEvent(new Event('scroll'))`)
+    assert.equal(await s.js('down.hidden'), true)
+    await s.tap('Plan for the week'); await s.sees('More 13'); await wait(450)
+    // Letters that become larger make the box higher, and the newest line goes up with it.
+    const high = await s.js('words.clientHeight')
+    await s.js(`document.documentElement.style.fontSize = '30px'`)
+    await s.until(`${look}; return words.clientHeight > ${high} && words.scrollHeight <= words.clientHeight + 1 && left < 2`, 'the box with larger letters')
+    await s.js(`document.documentElement.style.fontSize = ''`)
+    await s.until(`words.clientHeight === ${high}`, 'the box with usual letters')
+    // A phone that is turned tells a wrong height for a moment. Later that must not look like a keyboard.
+    await s.js(`
+      const root = document.documentElement, say = (name, value) => Object.defineProperty(root, name, { configurable: true, get: () => value })
+      say('clientWidth', 392); say('clientHeight', 914); dispatchEvent(new Event('resize')); delete root.clientHeight; dispatchEvent(new Event('resize'))
+      words.focus()`)
+    await wait(500)
+    assert.deepEqual(await s.js(`${look}; return [inside.classList.contains('keys'), end]`), [false, 852])
+    // A keyboard from outside only has a narrow bar. iOS forgets to tell of it when the page comes back, so the page lets go of it.
+    for (const [tall, stays] of [[384, true], [784, false]]) {
+      await keys(tall)
+      await s.away(true)
+      assert.equal(await s.js(`document.activeElement === words`), stays, 'with ' + tall + ' points left')
+      await s.away(false)
+      await keys(0)
+    }
+  },
+  async 'On its side nothing lies beside the camera, and above a keyboard there is room to write and to search'() {
+    const { s } = await world({ width: 874, height: 402, chats: async (c) => { await few(c); for (let i = 0; i < 9; i++) c.add('x' + i, { title: 'Chat number ' + i, at: ago(50 + i), place: 'w1' }) } })
+    await s.here()
+    await s.js(`for (const n of ['left', 'right']) document.documentElement.style.setProperty('--' + n, '62px');`)
+    const beside = async (screen) => {
+      await wait(450)
+      assert.deepEqual(await s.js(`
+        const shown = [...document.querySelectorAll('body *')].filter((n) => n.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && (n.matches('button, input, textarea, svg') || [...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim())))
+        return shown.filter((n) => { const r = n.getBoundingClientRect(); return r.width > 1 && r.right > 0 && r.left < 874 && (r.left < 62 || r.right > 812) }).map((n) => n.id || n.tagName + ' ' + n.textContent)`), [], screen)
+    }
+    await beside('the list')
+    await s.tap('Plan for the week'); await s.sees('Here is the plan'); await beside('a chat')
+    // Of 402 points a keyboard leaves 110.
+    const keys = async (tall) => { await s.js(`Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => ${tall} }); visualViewport.dispatchEvent(new Event('resize'))`); await wait(450) }
+    const place = (sel) => s.js(`const n = document.querySelector(${JSON.stringify(sel)}), r = n.getBoundingClientRect(); return n.checkVisibility() && [r.top, r.bottom].map(Math.round)`)
+    await s.tap('#words'); await keys(110)
+    const [line, box, send] = [await place('.say:last-child p:last-child'), await place('#box'), await place('#send')]
+    assert(line[0] > 0 && line[1] <= box[0] && box[1] <= 110 && send[0] >= box[0] - 1 && send[1] <= box[1] + 1, JSON.stringify([line, box, send]))
+    assert.equal(await place('#chat header'), false)
+    await s.write('A long text that goes on and on. '.repeat(12)); await wait(200)
+    const long = await place('#box')
+    assert(long[0] >= 0 && long[1] <= 110 && long[1] - long[0] > 60, 'the box with a long text, at ' + long)
+    await s.js(`words.value = ''; words.dispatchEvent(new Event('input')); words.blur()`); await keys(402)
+    await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)
+    await s.tap('#query'); await keys(110)
+    await s.cdp('Input.insertText', { text: 'number 3' })
+    await s.until(`document.querySelectorAll('#rows .row').length === 1`)
+    const [find, row] = [await place('#query'), await place('#rows h2')]
+    assert(find[0] >= 0 && row[0] >= find[1] && row[1] <= 110, JSON.stringify([find, row]))
+    assert.equal(await place('#below'), false)
+    await s.js(`query.value = ''; query.dispatchEvent(new Event('input')); query.blur()`); await keys(402)
+    await s.tap('#more'); await s.tap('Lock now'); await s.sees('Locked'); await beside('the lock')
+  },
   async 'Nothing is fixed to the whole screen, or Safari keeps its colour behind the bars'() {
     const { s } = await world({ chats: few })
     const fixed = () => s.js(`[...document.querySelectorAll('body *')].filter((n) => getComputedStyle(n).position === 'fixed' && n.checkVisibility() && n.offsetHeight >= innerHeight).map((n) => n.id || n.tagName)`)
@@ -603,16 +698,43 @@ const CHECKS = {
     s.wc.on('did-finish-load', () => loads++)
     net.version = 'newer'
     await s.away(true); await s.away(false)
-    await s.until(`sessionStorage.getItem('tried') === 'newer' && document.querySelector('#rows .row')`, 'the page again')
+    await s.until(`sessionStorage.getItem('tried')?.startsWith('newer ') && document.querySelector('#rows .row')`, 'the page again')
     await wait(1600)
     assert.equal(loads, 1)
+    // Something may have gone wrong with that try, so after an hour there is another one.
+    await s.js(`sessionStorage.setItem('tried', 'newer ' + (Date.now() - 3601000))`)
+    await s.away(true); await s.away(false)
+    await s.until(`+sessionStorage.getItem('tried').split(' ')[1] > Date.now() - 60000 && document.querySelector('#rows .row')`, 'the page once more')
+    await wait(1600)
+    assert.equal(loads, 2)
     // And now it really has one.
     net.version = 'newest'
     net.change = (name, text) => (name === '/version.js' ? `globalThis.newest = 1\nexport const version = 'newest'` : text)
     await s.away(true); await s.away(false)
     await s.until(`window.newest === 1 && document.querySelector('#rows .row')`, 'the newer page')
     await wait(1200)
-    assert.equal(loads, 2)
+    assert.equal(loads, 3)
+  },
+  async 'A newer page waits as long as words are typed and not sent, also while it is locked'() {
+    const { pc, s } = await world({ chats: few })
+    let loads = 0
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.write('Not sent yet')
+    await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)
+    s.wc.on('did-finish-load', () => loads++)
+    pc.net.version = 'newer'
+    await s.tap('#more'); await s.tap('Lock now'); await s.sees('Locked')
+    await wait(2300)
+    // Coming back asks for the face by itself.
+    await s.away(true); await s.away(false)
+    await s.tap('Plan for the week')
+    await s.until(`words.value === 'Not sent yet'`, 'the words')
+    await wait(1300)
+    assert.equal(loads, 0)
+    await s.js(`words.value = ''; words.dispatchEvent(new Event('input'))`)
+    await s.tap('#back')
+    await s.until(`sessionStorage.getItem('tried')?.startsWith('newer ') && document.querySelector('#rows .row')`, 'the newer page')
+    assert.equal(loads, 1)
   },
   async 'Older messages come in above, and what is being read does not move'() {
     const { s } = await world({ chats: async (c) => { c.add('long', { title: 'A long talk', at: ago(1), place: 'w1' }); for (let i = 0; i < 60; i++) await c.turn('long', 'Question ' + i, [['Answer ' + i + ' with a few more words to it.']], { time: ago(100 - i) }) } })
@@ -731,23 +853,27 @@ const CHECKS = {
   async 'On the Home Screen a strip in the colour of the page lies under the clock, and makes way for a sheet'() {
     const { s } = await world({ chats: few }), look = () => s.js(`const r = strip.getBoundingClientRect(), c = getComputedStyle(strip); return [r.left, r.top, r.width, r.height, c.position, c.backgroundColor === getComputedStyle(document.body).backgroundColor]`)
     await s.here()
+    // The page begins below the clock there. iOS only heeds a strip of more than 10 points, and nothing of the title row lies under it.
+    assert.deepEqual(await look(), [0, 0, 393, 11, 'fixed', true])
+    assert.deepEqual(await s.js(`[...document.querySelectorAll('#areas, #list header svg')].map((n) => n.getBoundingClientRect().top >= 11)`), [true, true, true])
     await s.js(`document.documentElement.style.setProperty('--top', '62px')`)
-    assert.deepEqual(await look(), [0, 0, 393, 62, 'fixed', true])
+    assert.deepEqual(await look(), [0, 0, 393, 69, 'fixed', true])
     await s.tap('Plan for the week'); await s.sees('Can you plan')
     // iOS keeps the colour of a strip that is still there when the sheet comes, so it is gone for a moment before that.
     await s.js(`
       let frame = 0; window.testGone = 0
       const count = () => { frame++; if (strip.hidden) testGone ||= frame; requestAnimationFrame(count) }, show = sheet.showModal
       count()
-      sheet.showModal = function () { window.testShown = testGone && frame - testGone; show.call(this) }`)
+      sheet.showModal = function () { window.testShown = testGone && frame - testGone; show.call(this); window.testVeil = +getComputedStyle(this, '::backdrop').opacity }`)
     await s.tap('#mode'); await s.until('sheet.open')
-    assert.deepEqual(await s.js('[strip.hidden, testShown > 0]'), [true, true])
+    // It takes its new colour from the veil in the very first moment, if that is dark enough to be seen.
+    assert.deepEqual(await s.js('[strip.hidden, testShown > 0, testVeil >= 0.1]'), [true, true, true])
     await s.tap('#shut'); await s.until('!sheet.open && !strip.hidden')
     // The same goes for the change to the light look.
     await s.js('testGone = 0')
     await s.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
     await s.until('testGone && !strip.hidden')
-    assert.deepEqual(await look(), [0, 0, 393, 62, 'fixed', true])
+    assert.deepEqual(await look(), [0, 0, 393, 69, 'fixed', true])
     await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)
     await s.tap('#more'); await s.tap('Lock now'); await s.sees('Locked')
     assert.equal(await s.js('strip.hidden'), true)
