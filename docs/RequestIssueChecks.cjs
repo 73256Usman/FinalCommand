@@ -352,6 +352,16 @@ async function lasting() {
   const about = table.about([{ name: 'fares.md', file: put('fares.md', '| Item | 2024 | 2023 |\n|:--|--:|--:|\n| **Cash** | 4,310 | $3,905.50 |\n| Debt, long | (1,200) | 12% |\n') }], (n, s) => ((copies[n] = s), 'C:/k/' + n))
   check(copies['fares-table.csv'] === 'Item,2024,2023\nCash,4310,3905.50\n"Debt, long",-1200,12%\n' && /"Item", "2024", "2023"/.test(about) && /open\("fares-table\.csv"/.test(about), '176: a drawn table is there as a clean CSV', [copies, about])
   check(table.drawn('a | b\nno table | here\n---\ntext').length === 0 && table.plain('1,20') === '1,20' && table.plain('ISO 9001') === 'ISO 9001', '176: other text is none')
+  // 229: csv.DictReader keeps one value for each name, so every column has a name of its own.
+  const laid = (md) => { let csv; const said = table.about([{ name: 'r.md', file: put('r.md', md) }], (n, s) => ((csv = s), 'C:/k/' + n)); return [csv, said] }
+  const report = laid('|  | Years ended December 31, |  |  |  |\n|---|---|---|---|---|\n|  | 2019 | 2018 | $ Difference | % Difference |\n| Licensing costs | $12,765 | $11,997 | 768 | 6.4% |\n| Total | 20 | 10 | 10 | 100% |\n')
+  check(report[0] === 'Column 1,"Years ended December 31, 2019","Years ended December 31, 2018","Years ended December 31, $ Difference","Years ended December 31, % Difference"\nLicensing costs,12765,11997,768,6.4%\nTotal,20,10,10,100%\n' && /holds the 2 rows/.test(report[1]) && /"Column 1", "Years ended December 31, 2019"/.test(report[1]), '229: a head of two rows becomes one', report)
+  const twice = laid('| Name | Sales | Sales |  | Sales (2) |\n|---|---|---|---|---|\n| Ann | 1 | 2 | 3 | 4 | 5 |\n| Bo | 6 | 7 | 8 | 9 |\n')[0]
+  check(twice === 'Name,Sales,Sales (3),Column 4,Sales (2),Column 6\nAnn,1,2,3,4,5\nBo,6,7,8,9,\n', '229: double, blank and missing names are filled', twice)
+  for (const row of ['|  | 40 | 50 |', '| Founded | 2019 | 2018 |', '|  | n/a | n/a |', '|  | Ann | Bob |', '|  | 5 years | 6 years |', '|  | Notes |  |']) {
+    const kept = laid(`|  | Plan |  |\n|---|---|---|\n${row}\n| Cash | ${/Ann/.test(row) ? 'Cy | Di' : '3 | 4'} |\n`)[0]
+    check(kept.startsWith('Column 1,Plan,Column 3\n') && kept.split('\n').length === 4, '229: a row of data is not taken for a head', [row, kept])
+  }
   const rows = upload('goals.csv', 'name,team,goals\n' + Array.from({ length: 9 }, (_, i) => `P${i},${i % 2 ? 'Red' : 'Blue'},${i}`).join('\n')), sum = await whole('Which team scored the most goals in total?', [rows]), told = JSON.stringify(sum.sent.messages)
   check(sum.sent.tool_choice === 'required' && /What is attached is a table/.test(told) && /name,team,goals/.test(told), '176: rows are added up by a script', sum.truth)
   check((await whole('What is this file about?', [rows])).sent.tool_choice !== 'required' && (await whole('How many bags are there in total?', [upload('n.txt', 'We have 3 bags and 2 boxes.')])).sent.tool_choice !== 'required', '176: and only then')
