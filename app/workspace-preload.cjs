@@ -442,18 +442,16 @@ function draw(row) {
     effort.innerHTML = svg('focus') + '<span>' + level + '</span>' + svg('down', 12)
   }
   let mic = right.querySelector('.fc-mic')
-  if (!voice?.on) mic?.remove()
-  else {
-    if (!mic) {
-      mic = button('fc-chip fc-mic', svg('mic', 17), 'Talk', () => ipcRenderer.send('fc-voice', 'talk'))
-      right.append(mic)
-    }
-    const hint = voice.phase === 'listening' ? 'Done talking' : 'Talk to ' + voice.name
-    mic.setAttribute('aria-pressed', String(voice.phase === 'listening'))
-    if (mic.title !== hint) {
-      mic.title = hint
-      mic.setAttribute('aria-label', hint)
-    }
+  if (!mic) {
+    mic = button('fc-chip fc-mic', svg('mic', 17), 'Talk', () => ipcRenderer.send('fc-voice', 'talk'))
+    right.append(mic)
+  }
+  // While the voice is off, the same button opens its page.
+  const hint = !voice?.on ? 'Talk instead of typing' : voice.phase === 'listening' ? 'Done talking' : 'Talk to ' + voice.name
+  mic.setAttribute('aria-pressed', String(!!voice?.on && voice.phase === 'listening'))
+  if (mic.title !== hint) {
+    mic.title = hint
+    mic.setAttribute('aria-label', hint)
   }
   for (const b of [...left.children, ...right.children].filter((b) => b !== mic))
     b.disabled = !sid || current.busy || row.dataset.fcLocked === 'yes'

@@ -111,7 +111,7 @@ function desk(host) {
     // What the engine asks before it uses the memory of the card.
     guest: { held: () => !!voice?.held(), speaking: () => !!voice?.speaking(), leave: async () => { await voice?.leave() } },
     event: (kind, sid) => voice?.event(kind, sid),
-    act: (what) => { if (what === 'talk') void voice?.talk(); else if (what === 'stop') voice?.stop() },
+    act: (what) => { if (what === 'talk') { if (voice?.ready) void voice.talk(); else host.win.webContents.send('fc-panel', 'voice') } else if (what === 'stop') voice?.stop() },
     show: () => voice?.show(),
     ready: () => !!voice?.ready,
     close: () => { if (key) globalShortcut.unregister(key); key = ''; voice?.close(); voice = undefined },

@@ -67,6 +67,8 @@ class Voice {
     } catch (e) { if (!stop.signal.aborted) this.problem = e.message }
     this.getting = null
     await this.sync()
+    // The page may have been closed long ago.
+    if (!stop.signal.aborted && (this.problem || this.ready)) this.note(this.problem || `${this.name} is ready. ${this.options.voiceWake ? `Say "Hey ${this.name}"` : 'Press the microphone in the message box'} and ask something.`)
   }
   cancel() { this.stopGet?.abort() }
   // ---- helpers
