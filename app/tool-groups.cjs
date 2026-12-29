@@ -48,9 +48,9 @@ const GROUPS = {
   },
   desktop: {
     tools: ['desktop_ide'],
-    about: 'open the project in VS Code, Cursor, a terminal or a folder window',
-    words: /\b(?:vs ?code|cursor|terminal|ide|editor|explorer|open (?:the |my )?(?:project|folder))\b/i,
-    guide: 'Use desktop_ide to open VS Code, a terminal or the folder.',
+    about: 'open programs, files, folders and web pages on this PC, or the project in VS Code, Cursor or a terminal',
+    words: /\b(?:vs ?code|cursor|terminal|ide|editor|explorer|open (?:the |my )?(?:project|folder)|(?:open|launch|start)(?: up)? (?:my |the )?(?!it\b|this\b|that\b|an?\b|issues?\b|source\b|ports?\b|questions?\b|by\b|with\b|the\b|over\b|from\b)[\w-]+)\b/i,
+    guide: 'Use desktop_ide with action open to start a program or to open a file, a folder or a web page for the person, and its other actions for VS Code or a terminal.',
   },
   checks: {
     tools: [/^mcp__lab__/],

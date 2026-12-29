@@ -10,7 +10,7 @@ const DO = {
   },
   doc_analytics: { sql_query: 'Run this query on the data?', extract_doc: 'Read this document?', convert_doc: 'Convert this document?', change_pdf: 'Change this PDF?', compare_files: 'Compare these two files?', build_spreadsheet: 'Create this spreadsheet?', build_slides: 'Create these slides?' },
   research_web: { fetch_url: 'Open this web page?', github_api: 'Look this up on GitHub?', web_search: 'Search the web?' },
-  desktop_ide: { open_vscode: 'Open VS Code?', open_cursor: 'Open Cursor?', open_terminal: 'Open a terminal window?', open_folder: 'Open the folder in Explorer?' },
+  desktop_ide: { open: 'Open this?', open_vscode: 'Open VS Code?', open_cursor: 'Open Cursor?', open_terminal: 'Open a terminal window?', open_folder: 'Open the folder in Explorer?' },
   workspace_undo: { undo_last: 'Undo the last changes?', undo_file: 'Undo the changes to this file?' },
   memory_search: { delete: 'Delete this memory?' },
 }

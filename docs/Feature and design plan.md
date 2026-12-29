@@ -176,7 +176,7 @@ Described in part 4.
 7. **Next.** Search through all chats, pin, archive, group and export.
 8. **Next.** Paste or drag anything: pictures, files, folders, tables from Excel, links.
 9. **Next.** Screenshot key that adds the current window to the chat.
-10. **Next, ready made.** Talk to it with local speech recognition. Read answers aloud.
+10. **Works, off by default.** Talk to it with local speech recognition. It tells the answers aloud. See `docs/voice`.
 11. **Next.** Suggested next steps after an answer, made without a second model call where possible.
 12. **Next.** Saved prompts with blanks to fill in.
 13. **Next.** Quick window over other programs with a global key.
@@ -205,7 +205,7 @@ The same list feeds the Connections page, so the page and the chat always show t
 
 To cover: GitHub, mail, calendar and cloud drives, MCP servers, plugins, skills, models and their settings, voice, image reading, the browser, VS Code and other installed programs, themes, memory, backups, and updates.
 
-**Works today:** GitHub, connectors by name or address, removing them, and a list of what is connected. Their sign-in pages open in the browser panel. Real sign-ins of GitHub, Gmail and Linear were opened but not completed in tests. Voice, models, backups, plugins and other programs are still to come.
+**Works today:** GitHub, connectors by name or address, removing them, and a list of what is connected. Their sign-in pages open in the browser panel. Real sign-ins of GitHub, Gmail and Linear were opened but not completed in tests. "Turn on voice" opens its page, where one click does the rest. Models, backups, plugins and other programs are still to come.
 
 ### Plain requests
 

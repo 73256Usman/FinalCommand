@@ -72,6 +72,10 @@ You see how far it is and how long it still takes. Then FinalCommand opens and h
 - "Build a simple to do list page and open it."
 - "Look up the opening hours of the Louvre."
 
+## Talk to it
+
+Turn on **Voice** in the settings, say "Hey Alfred" and ask. It writes down what you say, does the work in the open chat, and tells you the answer aloud. It also hears its name from across the room, and "open Spotify" or "open my downloads" does just that. Give it any name you like, pick a voice and a character, and choose what it calls you. It is off until you turn it on, and everything it hears stays on your PC. It understands English.
+
 ## What it is not good at yet
 
 We would rather tell you now than have you find out later.
@@ -95,3 +99,5 @@ We would rather tell you now than have you find out later.
 Click the three dots at the top right and choose **Report a problem**. You see the whole report before it is sent, and it holds no chats, file names or other personal details. You can also open an issue here. Every report helps.
 
 Every program the setup downloads comes from its original maker in a fixed version and is checked before it is used. The full list is in [setup/parts.json](setup/parts.json).
+
+The voice uses Parakeet by NVIDIA (CC BY 4.0) and other open models. They are listed in [docs/voice](docs/voice/README.md).

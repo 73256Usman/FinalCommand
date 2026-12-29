@@ -88,14 +88,14 @@ function forbidden(asks) {
 const FETCHES = /\b(?:iwr|irm|curl|wget|invoke-webrequest|invoke-restmethod|start-process|start|explorer|msedge|chrome|firefox|requests|urllib\w*|httpx|aiohttp|webbrowser|urlopen|http\.client|webclient|playwright|selenium)\b/i
 function forbids(call, asks) {
   const name = call?.function?.name
-  if (!/^(?:web_browser|web_fetch|research_web|pwsh|bash|run_python)$/.test(name || '')) return ''
+  if (!/^(?:web_browser|web_fetch|research_web|pwsh|bash|run_python|desktop_ide)$/.test(name || '')) return ''
   const no = forbidden(asks)
   if (!no.size) return ''
   let args
   try { args = JSON.parse(call.function.arguments) } catch { return '' }
   const script = args.command || args.code
   // A search for the site itself visits nothing. Its whole address in the words would.
-  const given = script ? (FETCHES.test(script) ? links(named(script)) : []) : name === 'research_web' && args.action !== 'fetch_url' ? [] : [parse(String(args.url || (name === 'research_web' && args.query) || ''))]
+  const given = script ? (FETCHES.test(script) ? links(named(script)) : []) : name === 'research_web' && args.action !== 'fetch_url' ? [] : [parse(String(args.url || (name === 'desktop_ide' && args.name) || (name === 'research_web' && args.query) || ''))]
   return given.find((u) => u && no.has(same(u)))?.href || ''
 }
 // Words that nobody uses for the own page on this PC, unless that page is what fails.

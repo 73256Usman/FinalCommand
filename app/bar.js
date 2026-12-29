@@ -387,6 +387,104 @@ function notificationPanel() {
     $('actions').firstChild.disabled = true
   }
 }
+// Talking with the app. One switch, a name and a voice. Every choice counts at once.
+const mb = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB')
+let voiceNow = null
+async function voicePanel() {
+  const first = await api.voice()
+  voiceNow = first
+  const o = first.opts,
+    voices = [...(first.can ? [['natural', 'Natural (graphics card)']] : []), ...first.names.map((n) => [n, n + ' (light)'])],
+    kind = o.voiceKind === 'natural' && !first.can ? first.names[0] : o.voiceKind
+  modal(
+    'Voice',
+    '<div id="voice"><p>Say what you need, and the answer is told to you in a few sentences. It all runs on this PC, and no recording is kept or sent.</p>' +
+      '<div class="grid"><label>Name<input id="f_voiceName" maxlength="24" spellcheck="false" autocomplete="off" value="' + esc(o.voiceName) + '"></label>' +
+      field('voiceKind', 'Voice', voices, kind) +
+      field('voiceStyle', 'Character', [['butler', 'Butler, with dry humor'], ['friendly', 'Friendly'], ['facts', 'Only the facts']], o.voiceStyle) +
+      '<label>Calls you<input id="f_voiceCall" maxlength="24" spellcheck="false" autocomplete="off" placeholder="nothing" value="' + esc(o.voiceCall) + '"></label>' +
+      field('voiceSpeed', 'Speed', [[0.9, 'Slower'], [1, 'Normal'], [1.1, 'Faster'], [1.2, 'Fast']], o.voiceSpeed) +
+      '</div><p id="voiceHint" role="status"></p><div id="voiceGet" hidden><div class="bar"><i></i></div><small></small></div>' +
+      '<div id="voiceMore" hidden><div class="grid">' +
+      field('voiceMic', 'Microphone', [['', 'Windows default']], '') +
+      field('voiceSpeaker', 'Speaker', [['', 'Windows default']], '') +
+      field('voiceKey', 'Key to talk, from any program', [...Object.entries(first.keys), ['off', 'None']], o.voiceKey) +
+      '<label>Volume<input id="f_voiceVolume" type="range" min="10" max="100" value="' + o.voiceVolume + '"></label></div>' +
+      '<div class="level" title="Microphone"><i></i></div>' +
+      toggle('voiceWake', '<span id="wakeText"></span>', o.voiceWake) +
+      '<small>The microphone then stays open while the app runs. Without this it only opens when you press the button or the key.</small></div></div>',
+    [
+      btn('Remove', null, async () => { await api.voiceRemove().catch((e) => toast(err(e))); void voicePanel() }, 'softRed'),
+      btn('Turn off', null, () => set({ voice: false })),
+      btn('Hear the voice', null, () => api.voiceSample().catch((e) => toast(err(e)))),
+      btn('Turn on', null, () => turnOn(), 'primary'),
+      btn('Done', 'Check', hide, 'primary'),
+    ],
+    'Voice',
+  )
+  const own = $('voice'),
+    [remove, off, hear, on, close] = $('actions').children
+  async function set(p) {
+    try {
+      paint((voiceNow = { ...voiceNow, ...(await api.voiceSet(p)) }))
+      return true
+    } catch (e) {
+      toast(err(e))
+    }
+  }
+  async function turnOn() {
+    if (voiceNow.getting) return api.voiceCancel()
+    if (!(await set({ voice: true, voiceName: $('f_voiceName').value, voiceKind: $('f_voiceKind').value, voiceStyle: $('f_voiceStyle').value, voiceCall: $('f_voiceCall').value, voiceSpeed: Number($('f_voiceSpeed').value) }))) return
+    if (!voiceNow.ready) await api.voiceGet()
+  }
+  const fill = (id, list, chosen) => {
+    const s = $(id), key = JSON.stringify([list, chosen])
+    if (s.dataset.key === key) return
+    s.dataset.key = key
+    s.replaceChildren(new Option('Windows default', ''), ...list.map((d) => new Option(d.name, d.id)))
+    s.value = list.some((d) => d.id === chosen) ? chosen : ''
+  }
+  function paint(s) {
+    if (!own.isConnected) return
+    const size = $('f_voiceKind').value === 'natural' ? s.needs.natural : s.needs.light
+    $('voiceMore').hidden = !s.ready
+    off.hidden = hear.hidden = !s.ready
+    remove.hidden = s.on || !!s.getting || s.needs.natural === s.all
+    on.hidden = s.ready
+    close.hidden = !s.ready
+    on.textContent = s.getting ? 'Stop' : size ? 'Turn on, ' + mb(size) + ' to download' : 'Turn on'
+    $('voiceGet').hidden = !s.getting
+    if (s.getting) {
+      $('voiceGet').querySelector('i').style.transform = 'scaleX(' + Math.max(0.01, s.getting.done / (s.getting.total || 1)) + ')'
+      $('voiceGet').querySelector('small').textContent = s.getting.unpack ? 'Unpacking' : mb(s.getting.done) + ' of ' + mb(s.getting.total) + '. You can go on using the app.'
+    }
+    $('wakeText').textContent = 'Listen for “Hey ' + s.name + '”'
+    $('voiceHint').textContent =
+      s.problem || (s.ready ? (s.wake ? 'Say “Hey ' + s.name + '”, ' : 'Press ') + (s.wake ? 'or press ' : '') + 'the microphone in the message box' + ($('f_voiceKey').value === 'off' ? '.' : ' or ' + first.keys[$('f_voiceKey').value] + '.') + (s.key ? '' : ' Another program uses this key already, so choose a different one.')
+        : $('f_voiceKind').value === 'natural' ? 'The natural voice sounds like a person. It uses 1.3 GB of graphics memory while it talks, and leaves again by itself.' : 'The light voices need no graphics card.')
+    if (s.devices) {
+      fill('f_voiceMic', s.devices.mics, $('f_voiceMic').dataset.key ? $('f_voiceMic').value : o.voiceMic)
+      fill('f_voiceSpeaker', s.devices.speakers, $('f_voiceSpeaker').dataset.key ? $('f_voiceSpeaker').value : o.voiceSpeaker)
+    }
+    if (s.ready && !own.dataset.meter) {
+      own.dataset.meter = 'on'
+      void api.voiceTest(true).catch(() => {})
+    }
+  }
+  own.onchange = async (e) => {
+    const f = e.target, key = f.id.slice(2), value = f.type === 'checkbox' ? f.checked : /Speed|Volume/.test(key) ? Number(f.value) : f.value
+    if (!(await set({ [key]: value })) && /Name$|Call$/.test(key)) f.value = key === 'voiceName' ? voiceNow.name : voiceNow.call
+    if (key === 'voiceKind' && voiceNow.on && !voiceNow.ready && !voiceNow.getting) await api.voiceGet()
+  }
+  own.closest('dialog').addEventListener('close', () => own.dataset.meter && api.voiceTest(false).catch(() => {}), { once: true })
+  own.paint = (s) => paint((voiceNow = { ...voiceNow, ...s }))
+  paint(first)
+}
+api.onVoice((s) => $('voice')?.paint?.(s))
+api.onVoiceLevel((n) => {
+  const i = document.querySelector('#voice .level i')
+  if (i) i.style.transform = 'scaleX(' + Math.min(1, Math.sqrt(n)) + ')'
+})
 function panelPrefs() {
   modal(
     'Model and device',
@@ -635,7 +733,7 @@ $('moreBtn').onclick = () => {
     }),
   )
 }
-const direct = { project: () => showProjects(), unload: () => switchModel('unload'), load: () => switchModel('load'), projectOwn: () => projectPanel(), look: () => lookPanel(), device: () => panelPrefs(), memory: () => api.openMemory(), browser: () => $('browserBtn').click(), changes: () => $('changesBtn').click(), models: () => window.modelWindows?.manage(), research: () => webPanel(), library: () => showLibrary(), reports: () => exportPanel(), sources: () => sourcePanel(), github: () => githubPanel('home'), storage: () => storagePanel(), notifications: () => notificationPanel() }
+const direct = { project: () => showProjects(), unload: () => switchModel('unload'), load: () => switchModel('load'), projectOwn: () => projectPanel(), look: () => lookPanel(), voice: () => voicePanel(), device: () => panelPrefs(), memory: () => api.openMemory(), browser: () => $('browserBtn').click(), changes: () => $('changesBtn').click(), models: () => window.modelWindows?.manage(), research: () => webPanel(), library: () => showLibrary(), reports: () => exportPanel(), sources: () => sourcePanel(), github: () => githubPanel('home'), storage: () => storagePanel(), notifications: () => notificationPanel() }
 api.onMore((id) => (more[id]?.[3] || direct[id])?.())
 // A picture of the chat stays behind a dialog, so the window never turns black.
 api.onBehind((s) => {
@@ -675,6 +773,8 @@ api.onPanel((which) =>
                           ? notificationPanel()
                           : which === 'look'
                             ? lookPanel()
+                          : which === 'voice'
+                            ? voicePanel()
                           : panelPrefs(),
 )
 $('retry').onclick = () => api.retry()
@@ -757,6 +857,7 @@ const sections = {
   General: ['M4 7h9m5 0h2M4 17h2m5 0h9M15.5 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8.500 14.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z', () => (hide(), api.preferences())],
   Personalize: ['M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18M12 8h7M12 12h9M12 16h7', () => lookPanel()],
   'Model and device': ['M3 18a10 10 0 1 1 18 0M12 14l5-6M3 18h18', () => panelPrefs()],
+  Voice: ['M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11.500a6.500 6.500 0 0 0 13 0M12 18v3', () => voicePanel()],
   Plugins: ['M7 8H17v5a5 5 0 0 1-10 0zM9 8V3m6 5V3m-3 15v4', () => (hide(), api.integrations('Installed'))],
   Connectors: ['M9 14l6-6m-4 0L7 12a4 4 0 0 0 6 6l3-3m-3 1 4-4a4 4 0 1 0-6-6l-3 3', () => (hide(), api.integrations('Connectors'))],
   Memory: ['M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 17h14M9 7h6M9 11h4', () => api.openMemory()],

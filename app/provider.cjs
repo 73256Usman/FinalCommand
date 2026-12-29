@@ -279,7 +279,7 @@ class Bridge {
     }
     return spawn(node, [cli, '--profile', profile, '--patch', this.file, ...args], {
       cwd: this.cwd,
-      env: { ...this.env, ...(this.places?.Home && { FC_USER_HOME: this.places.Home }), DSH_PERMISSION_MODE: this.fullAccess() ? 'danger-full-access' : 'read-only' },
+      env: { ...this.env, ...(this.places?.Home && { FC_USER_HOME: this.places.Home, FC_PLACES: JSON.stringify(this.places) }), DSH_PERMISSION_MODE: this.fullAccess() ? 'danger-full-access' : 'read-only' },
       windowsHide: true,
       stdio: profile === 'web' ? ['ignore', 'pipe', 'pipe', 'ipc'] : [input, 'pipe', 'pipe', ...(input === 'pipe' ? ['ipc'] : [])],
     })
@@ -742,7 +742,12 @@ class Bridge {
         mode === 'work' &&
         liveTurn?.sourceProof &&
         require('./source-proof.cjs').proposal(liveTurn, projects.lookup(this.home, session)?.folder, body)
-      const needsWork = mode === 'chat' && require('./setup.cjs').wants(liveTurn?.chatQuery)
+      const needsWork = mode === 'chat' && (require('./setup.cjs').wants(liveTurn?.chatQuery) || (await require('./open-thing.cjs').sure(liveTurn?.chatQuery, { places: this.places, signal })))
+      // "Open Spotify" is one plain step. When it names what is really there, no model has to work out how, and none has to say that it is done.
+      const things = mode === 'work' && body.stream && liveTurn && !liveTurn.userDenied && !liveTurn.integrationIntent?.setup && require('./open-thing.cjs')
+      const typedAsk = things ? require('./places.cjs').typed(stepQuestion || '') : ''
+      const opens = things && !liveTurn.opensThing && body.messages.at(-1)?.role === 'user' && !body.messages.some((m, n) => n > lastUserMsgIdx && m.role === 'tool') && body.tools?.some((t) => t.function?.name === 'desktop_ide') && (await things.sure(typedAsk, { cwd: activeFolder, places: this.places, signal }))
+      const openedNow = things && liveTurn.opensThing && body.messages.at(-1)?.role === 'tool' && things.said(body.messages.at(-1).content)
       const heading = mode === 'chat' && require('./passages.cjs').firstHeading(liveTurn?.chatQuery)
       const closing = mode === 'work' && body.stream && !!liveTurn?.userDenied && require('./tool-safety.cjs').answerable(body.messages, require('./places.cjs').typed(stepQuestion))
       if (closing) {
@@ -750,7 +755,7 @@ class Bridge {
         body[Symbol.for('FinalCommand.verifiedLine')] = 'You declined that step, so it was not done.'
         body.messages.push({ role: 'user', content: '<system-reminder>The person said no to the last step. It was not done, and they have been told so. Do not try it again, do not ask about it and do not say that it happened. Answer the rest of the request now, only from the results above.</system-reminder>' })
       }
-      const receipt = closing ? '' : liveTurn?.userDenied
+      const receipt = closing ? '' : openedNow ? openedNow : liveTurn?.userDenied
         ? 'You declined that action. I stopped without retrying it.'
         : chatInfo
           ? 'Chat has no callable tools. Press Continue in Work beside the message box to use them. ' + chatInfo
@@ -1168,6 +1173,12 @@ class Bridge {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
         return res.end(chunks)
       }
+      if (opens && !receipt && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
+        liveTurn.opensThing = true
+        this.stats = { ...this.stats, mode, status: 200 }
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+        return res.end(require('./structured-write.cjs').call('desktop_ide', { action: 'open', name: opens }, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }))
+      }
       if (publicPage && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
         liveTurn.webProposed = true
         const chunks = require('./structured-write.cjs').browse(publicPage, {
@@ -1201,6 +1212,7 @@ class Bridge {
         receipt &&
         body.stream &&
         (liveTurn?.userDenied ||
+          openedNow ||
           guided?.notice ||
           heading ||
           chatInfo ||

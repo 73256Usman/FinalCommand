@@ -479,7 +479,7 @@ function detectDesktopIdes() {
   return found
 }
 
-function launchDetached(exe, args, cwd, given = process.env) {
+function launchDetached(exe, args, cwd, given = process.env, verbatim = false) {
   // A test run answers as always and opens no window on the screen of the person who works at this computer.
   if (process.env.FC_NO_WINDOWS) return
   let bin = exe
@@ -490,18 +490,19 @@ function launchDetached(exe, args, cwd, given = process.env) {
   }
   const home = plat.isWin && process.env.FC_USER_HOME
   const env = home ? { ...given, USERPROFILE: home, HOME: home, APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local') } : given
-  const child = spawn(bin, argv, { cwd, env, detached: true, stdio: 'ignore', windowsHide: false })
+  const child = spawn(bin, argv, { cwd, env, detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: verbatim })
   child.on('error', () => {}) // a program that does not start must not end the app
   child.unref()
 }
 
-async function desktopIde(args = {}, cwd) {
-  let action = String(args.action || 'detect_ides').trim().toLowerCase()
+async function desktopIde(args = {}, cwd, signal) {
+  let action = String(args.action || (args.name ? 'open' : 'detect_ides')).trim().toLowerCase()
   if (['vscode', 'code', 'vs_code'].includes(action)) action = 'open_vscode'
   else if (['cursor'].includes(action)) action = 'open_cursor'
   else if (['terminal', 'shell', 'pwsh', 'cmd'].includes(action)) action = 'open_terminal'
   else if (['folder', 'explorer', 'finder', 'open_dir'].includes(action)) action = 'open_folder'
   else if (['detect', 'list', 'check'].includes(action)) action = 'detect_ides'
+  else if (/^(?:open|launch|start|run)(?:_(?:app|application|program|file|url|website|site|page|browser|it))?$/.test(action)) action = 'open'
   const ides = detectDesktopIdes()
   const base = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
   const fileArg = args.file || args.file_path || args.path || ''
@@ -511,6 +512,11 @@ async function desktopIde(args = {}, cwd) {
       : path.resolve(base, fileArg)
     : base
 
+  if (action === 'open') {
+    const name = args.name || args.app || args.program || args.url || fileArg
+    if (!name) return { error: 'Say in "name" what to open: a program, a file, a folder or a web address.' }
+    return require('./open-thing.cjs').open(name, { cwd: base, signal, start: (exe, argv, verbatim) => launchDetached(exe, argv, base, process.env, verbatim) })
+  }
   if (action === 'detect_ides') {
     return { installed: Object.keys(ides), paths: ides }
   }
@@ -551,7 +557,7 @@ async function desktopIde(args = {}, cwd) {
     else launchDetached('xdg-open', [folder], base)
     return { opened: folder, ...(folder !== target && { note: `Only the folder was opened, in Explorer. ${path.basename(target)} itself is not open.${/\.(?:html?|svg|pdf|png|jpe?g|gif|webp)$/i.test(target) || require('./doc-page.cjs').shows(target) ? ' To show it to the person, use web_browser with action "open" and this file.' : ''}` }), ...(folder === target && { note: 'This is only the folder in Explorer, and no file or page is open. To show a page or a document to the person, use web_browser with action "open" and that file.' }) }
   }
-  return { error: 'Unknown desktop_ide action. Use: detect_ides, open_vscode, open_cursor, open_terminal, or open_folder.' }
+  return { error: 'Unknown desktop_ide action. Use: open, detect_ides, open_vscode, open_cursor, open_terminal, or open_folder.' }
 }
 
 module.exports = { gitOps, repositories, desktopIde, detectDesktopIdes }

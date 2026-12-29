@@ -39,7 +39,7 @@ const ASKED = {
   sec_lab: /\b(?:virus(?:es)?|malware|infected|hacked|trojans?|spyware|suspicious|connections?|listening|open ports?|ports? (?:is|are|\d+)|security)\b|(?<!\p{L})(?:infiziert|gehackt|schadsoftware)/iu,
   pwsh: { test: (ask) => ERASES.test(ask) || /\b(?:run|execute|start|stop|kill|close|restart|install|uninstall|delete|remove|erase|move|rename|copy|sort|tidy|organi[sz]e|clean|zip|unzip|unpack|extract|compress|back ?up|turn|switch|enable|disable|open|launch|shut ?down|reboot|print|mute|connect|disconnect|(?:update|upgrade)(?! (?:on|about|for)\b))\b|\b(?:make|create|add|new|put)\b[^.!?\n]{0,30}\b(?:folders?|director(?:y|ies))\b|\b(?:build|compile|test|deploy) (?:the|this|my|it)\b|(?<!\p{L})(?:(?:benenn|umbenenn|verschieb|kopier|start|stopp|beend|installier|entpack|öffn|schalt|druck|aktualisier|räum|führ|fahr)(?:en?)?(?!\p{L})|erstell\p{L}*[^.!?\n]{0,30} ordner)/iu.test(ask) },
   run_app: /\b(?:run|start|launch|open|serve|host|preview|play|test|try)\b|(?<!\p{L})(?:starte|öffne)n?(?!\p{L})/iu,
-  desktop_ide: /\b(?:vs ?code|cursor|terminal|explorer|editor)\b|\bopen\b[^.!?\n]{0,40}\b(?:folder|project)\b/i,
+  desktop_ide: { test: (ask) => /\b(?:vs ?code|cursor|terminal|explorer|editor)\b|\bopen\b[^.!?\n]{0,40}\b(?:folder|project)\b/i.test(ask) || !!require('./open-thing.cjs').wants(ask) },
   memory_save: /\b(?:remember(?! to)|memori[sz]e)\b|(?<!\p{L})merke? dir\b/iu,
   workspace_undo: /\b(?:undo|revert|roll ?back|restore|(?:take|put|bring) (?:\w+ ){1,3}back)\b|(?<!\p{L})rückgängig/iu,
   compose_email: /\b(?:e-?mail|mail|write to)\b/i,
