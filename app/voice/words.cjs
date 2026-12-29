@@ -59,6 +59,8 @@ function far(a, b) {
   }
   return row[b.length]
 }
+// Through an echo, "Hey Alfred" is sometimes written as "Hey Alphas". Behind a greeting a word that begins the same way and is about as long counts.
+const near = (said, n) => n.length > 4 && said.slice(0, 2) === n.slice(0, 2) && Math.abs(said.length - n.length) <= 2
 // "Hey Alfred, what time is it?" becomes "what time is it?"
 function withoutName(text, name) {
   const n = clean(name).toLowerCase().replace(/[^a-z]/g, ''), words = String(text).trim().split(/\s+/), size = clean(name).split(' ').length
@@ -66,8 +68,19 @@ function withoutName(text, name) {
   for (let i = 0; i < Math.min(3, words.length) && (i === 0 || /^(?:hey|hay|hi|hello|ok|okay|a|eh|and|so)[,.!]*$/i.test(words[i - 1])); i++)
     for (const k of [size, size + 1, 1]) {
       const said = words.slice(i, i + k).join('').toLowerCase().normalize('NFD').replace(/[^a-z]/g, '')
-      if (said && far(said, n) <= Math.max(1, Math.floor(n.length / (i ? 3 : 4)))) return words.slice(i + k).join(' ').replace(/^[\s,.!?;:-]+/, '')
+      if (said && (far(said, n) <= Math.max(1, Math.floor(n.length / (i ? 3 : 4))) || (i && k === size && near(said, n)))) return words.slice(i + k).join(' ').replace(/^[\s,.!?;:-]+/, '')
     }
   return String(text).trim().replace(/^(?:hey|hay|hi)[\s,.!]+/i, '')
 }
-module.exports = { pieces, encode, clean, check, usable, withoutName, far }
+// Whether somebody is being called: "Hey Alfred ...", or "Alfred, ..." with a pause behind the name. "Alfredo sauce" is not.
+function called(text, name) {
+  const n = clean(name).toLowerCase().replace(/[^a-z]/g, ''), words = String(text).trim().split(/\s+/), size = clean(name).split(' ').length
+  const hey = /^(?:hey|hay|hi|hello|ok|okay)[,.!]*$/i.test(words[0]) ? 1 : 0
+  for (const k of new Set([size, size + 1, 1])) {
+    const part = words.slice(hey, hey + k), said = part.join('').toLowerCase().normalize('NFD').replace(/[^a-z]/g, '')
+    if (!said) continue
+    if (((hey && k === size && near(said, n)) || far(said, n) <= (k > size ? 0 : hey ? Math.floor(n.length / 3) : n.length > 5 ? 1 : 0)) && (hey || hey + k >= words.length || /[,.!?]$/.test(part.at(-1)))) return true
+  }
+  return false
+}
+module.exports = { called, pieces, encode, clean, check, usable, withoutName, far }

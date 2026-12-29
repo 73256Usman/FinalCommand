@@ -15,7 +15,7 @@ if (role === 'write') {
     modelConfig: { transducer: { encoder: at('encoder.int8.onnx'), decoder: at('decoder.int8.onnx'), joiner: at('joiner.int8.onnx') }, tokens: at('tokens.txt'), modelType: 'nemo_transducer', numThreads: Math.max(1, Math.min(6, os.availableParallelism() >> 1)), provider: 'cpu', debug: 0 },
   })
   // A quiet microphone is made louder first. Very quiet sound is left alone, because it is only noise.
-  const louder = (x) => { let top = 0; for (const v of x) top = Math.max(top, Math.abs(v)); return top > 0.003 && top < 0.3 ? x.map((v) => (v * 0.5) / top) : x }
+  const louder = (x) => { let top = 0; for (const v of x) top = Math.max(top, Math.abs(v)); return top > 0.002 && top < 0.3 ? x.map((v) => (v * 0.5) / top) : x }
   const write = (samples) => { const t = r.createStream(); t.acceptWaveform({ sampleRate: 16000, samples: louder(samples) }); r.decode(t); return r.getResult(t).text.trim() }
   write(new Float32Array(16000))
   process.on('message', (m) => { try { send({ id: m.id, text: write(floats(m.sound)) }) } catch (e) { send({ id: m.id, error: String(e.message || e) }) } })
@@ -28,7 +28,7 @@ if (role === 'write') {
     try {
       if (m.name) { ear ??= new Listener({ sherpa: engine, wake: dir, ends, file: words, on }); ear.rename(m.name, m.wake); send({ ready: true }) }
       else if (m.sound) ear?.feed(floats(m.sound))
-      else if (m.open) ear?.open(m.open)
+      else if (m.open) ear?.open(m.open, m.from, m.more)
       else if (m.whole) ear?.whole(m.whole)
       else if (m.finish) ear?.finish()
       else if (m.shut) ear?.shut()

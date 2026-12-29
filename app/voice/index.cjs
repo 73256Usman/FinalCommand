@@ -1,7 +1,7 @@
 'use strict'
 // Talking with the app. A request is spoken, written into the message box and sent like a typed one. The answer is then
 // told aloud in a few sentences. Nothing of this is loaded, and no microphone is opened, while the voice is off.
-const path = require('node:path'), fs = require('node:fs'), { fork } = require('node:child_process')
+const os = require('node:os'), path = require('node:path'), fs = require('node:fs'), { fork } = require('node:child_process')
 const { Parts, list: PARTS } = require('./parts.cjs'), words = require('./words.cjs'), speech = require('./spoken.cjs'), { Pace } = require('./pace.cjs')
 const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./light.cjs')
 const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
@@ -42,6 +42,7 @@ class Voice {
     try {
       await this.listen()
       await this.mics()
+      if (this.options.voiceWake && this.sharp()) void this.writer().catch(() => {})
       this.warm()
     } catch (e) { this.trouble(e) }
     this.show()
@@ -111,8 +112,9 @@ class Voice {
   // The part that turns sound into words.
   writer() {
     clearTimeout(this.writerRest)
-    this.writerRest = setTimeout(() => this.pen?.child.kill(), this.rest)
-    this.writerRest.unref?.()
+    // While the name is listened for, it stays at hand.
+    if (!this.options.voiceWake || !this.sharp()) this.writerRest = setTimeout(() => this.pen?.child.kill(), this.rest)
+    this.writerRest?.unref?.()
     if (this.pen) return this.pen.up
     const child = this.helper(['write', this.engine, this.parts.at('hear')]), open = new Map(), pen = (this.pen = { child, open, n: 0 })
     pen.up = new Promise((ok, no) => {
@@ -132,16 +134,16 @@ class Voice {
     pen.up.catch(() => {})
     return pen.up
   }
+  // Hearing the name with it takes 0.7 GB of memory all the time. A PC with little memory uses the small detector alone.
+  sharp() { return os.totalmem() > 11e9 }
   async write(sound) {
     const pen = await this.writer()
     return new Promise((ok, no) => { pen.open.set(++pen.n, { ok, no }); pen.child.send({ id: pen.n, sound: sound.toString('base64') }) })
   }
   // One request without the name in front. Sometimes only the name is written although more was said. Then the sound after it is written by itself.
   async request(sound, why) {
-    const all = await this.write(sound)
-    if (why !== 'name') return all
-    const text = words.withoutName(all, this.name)
-    if (/[\p{L}\p{N}]/u.test(text) || sound.length < 2.2 * 32000) return text
+    const all = await this.write(sound), text = words.withoutName(all, this.name)
+    if (why !== 'name' || /[\p{L}\p{N}]/u.test(text) || sound.length < 2.2 * 32000) return text
     return words.withoutName(await this.write(sound.subarray(1.2 * 32000)), this.name)
   }
   // ---- microphone and speaker
@@ -225,17 +227,27 @@ class Voice {
     this.lightRest.unref?.()
     return (this.small ??= new LightVoice({ python: this.python, engine: this.parts.at('engine'), voices: this.parts.at('voices') }))
   }
-  async heard({ what, sound, why, part }) {
+  async heard({ what, sound, why, part, from }) {
     if (!this.ready) return
     if (what === 'wake' || what === 'stop') {
       // "Hey Alfred, stop" can be heard as both.
-      if ((what === 'stop' && this.phase !== 'speaking') || Date.now() - (this.lastWake || 0) < 700) return
+      if ((what === 'stop' && this.phase !== 'speaking') || Date.now() - (this.lastWake || 0) < (this.phase === 'listening' ? 1500 : 700)) return
       this.lastWake = Date.now()
       if (what === 'stop') return this.stop()
       this.hush()
       this.problem = ''
       this.go('listening', '')
       return this.tellEar({ open: 'name' })
+    }
+    if (what === 'maybe') {
+      if (this.phase !== 'idle' || this.telling || !this.options.voiceWake || !this.sharp()) return
+      const text = await this.write(sound)
+      if (this.phase !== 'idle' || this.telling || !words.called(text, this.name)) return
+      this.lastWake = Date.now()
+      this.hush()
+      this.problem = ''
+      this.go('listening', '')
+      return this.tellEar({ open: 'name', from, more: /[\p{L}\p{N}]/u.test(words.withoutName(text, this.name)) })
     }
     if (what === 'open') { this.early(); if (why !== 'more') this.sheet?.send({ do: 'tone' }); return }
     if (what === 'aside') {
@@ -258,7 +270,7 @@ class Voice {
     const text = (await (this.look?.part === part ? this.look.done : this.request(sound, why))).trim()
     if (turn !== this.turn) return
     if (!/[\p{L}\p{N}]/u.test(text)) {
-      if (why !== 'name') return this.quiet()
+      if (why === 'more') return this.quiet()
       this.go('listening', '')
       return this.tellEar({ open: 'more' })
     }
