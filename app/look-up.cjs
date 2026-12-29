@@ -102,9 +102,15 @@ function chained(ask) {
 const DATED = new RegExp(`\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}|\\b(?:1\\d|20)\\d\\d(?:s\\b)?|\\b\\d+(?:st|nd|rd|th)\\b`, 'g')
 const COUNT = /(?<![\p{L}\p{N}.,])\d[\d.,]*(?:\/\d+)?(?!\p{L}|-\d)|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|dozen|half|quarter|third|double|twice|triple)\b/giu
 const WANTS = /\b(?:how (?:many|much|old|long|far|fast)|what (?:is|was|are|were|does|do|did|will)|find|calculate|compute|after how|in how)\b/i
+// "A player was the oldest of five and came back after 16 months. What is that nickname?" asks for a name. The numbers in it are clues and nothing
+// is worked out from them. An account of the person, and a puzzle that lists its people ("Anna, Ben and Cara sit in a row"), stay as they were.
+const ENTITLED = /\b(?:what (?:is|was|are|were)|find)\s+(?:(?!(?:of|in|on|at|for|per|to|by|from|with|and|or)\b)[\p{L}\p{N}'’-]+\s+){0,3}?(?:names?|nicknames?|surnames?|pseudonyms?|titles?|nationality|profession|occupation|birthplace|hometown|city|town|village|country)(?=\s*(?:[?.!,;"”)]|$)|\s+(?:of|that|which|who|where|in|he|she|it|they|the|given|used)\b)/iu
+const PEOPLE = /\p{Lu}[\p{L}'’-]+, (?:\p{Lu}[\p{L}'’-]+, )*\p{Lu}[\p{L}'’-]+,? (?:and|or) \p{Lu}/u
+const naming = (ask, last) => ENTITLED.test(last) && !WANTS.test(last.replace(ENTITLED, ' ')) && !PERSONAL.test(ask) && !PEOPLE.test(ask) && riddle(ask)
 function problem(ask) {
   const bare = String(ask).replace(DATED, ' '), list = parts(bare), last = list.at(-1) || ''
   const cut = Math.max(last.search(WANTS), 0), told = list.slice(0, -1).join(' ') + ' ' + last.slice(0, cut)
+  if (naming(ask, last)) return false
   return WANTS.test(last) && (bare.match(COUNT) || []).length > 1 && COUNT.test((COUNT.lastIndex = 0, told)) && /\p{L}{2,}\s+\p{L}{2,}\s+\p{L}*/u.test(told)
 }
 
@@ -112,17 +118,19 @@ function problem(ask) {
 // value that has to be exactly right. Small models mix up the values of one with those of the next and sound sure of it, so this is looked up
 // however the model sorted it. Only the names of this list count. "Week 1 vs Week 2 costs", "January and February costs" and "SRV01 vs SRV02
 // latency" have the same form, belong to the person, and must not reach a search engine.
-const EXACT = /\b(?:specs?|specifications?|speeds?|bandwidth|throughput|(?:data|transfer|refresh|bit) ?rates?|limits?|maximum|minimum|max|min|capacity|capacities|range|resolution|dimensions?|sizes?|weight|wattage|power (?:delivery|draw|consumption)|voltage|frequenc(?:y|ies)|latency|pric(?:e|es|ing)|costs?|fees?|requirements?|connectors?|ports?|battery life|storage|benchmarks?|(?:release|launch) dates?)\b/i
+const EXACT = /\b(?:specs?|specifications?|speeds?|bandwidth|throughput|(?:data|transfer|refresh|bit) ?rates?|limits?|maximum|minimum|max|min|capacity|capacities|range|resolution|dimensions?|sizes?|weight|wattage|power (?:delivery|draw|consumption)|voltage|frequenc(?:y|ies)|latency|pric(?:e|es|ing)|costs?|fees?|requirements?|connectors?|ports?|battery life|storage|benchmarks?|(?:release|launch) dates?|features?|changes?|improvements?|additions?|what(?:['’]?s| is) new)\b/i
 const MADE = /(?<![\p{L}\p{N}-])(?:(?:usb|thunderbolt|hdmi|display ?port|pci(?:-?e| express)|(?:lp|g)?ddr|wi-?fi|bluetooth|sata|iphone|ipad|airpods|galaxy|pixel|playstation|rtx|gtx|ryzen|snapdragon|android|ios|macos|ubuntu|python|node\.?js|java|php|postgres(?:ql)?|mysql|tls|ipv|gpt|claude|llama|qwen|gemini)(?:[ -]?|[ -][a-z])(?!0\d)\d{1,4}(?:\.\d{1,3}){0,2}[a-z]{0,2}|ps ?[1-6]|rx ?\d{3,4}|core i\d|cat ?[5-8][ae]?|windows (?:7|8|10|11)|http\/?[1-3]|[345]g)(?![\p{L}\p{N}]|[._@-][\p{L}\p{N}])/giu
 // General words. They say nothing about a person, a firm or a machine of theirs. A search is only forced when every word that is left beside the
 // names of the list above is one of these: "latency on FIN-DB01", "cost at Crestline" and "price for patient Miller" have another one.
 const GENERAL = /^(?:an?|the|and|or|of|in|on|at|to|by|for|from|with|than|then|between|both|each|vs|versus|is|are|was|were|be|do|does|did|has|have|had|can|could|would|will|should|it|its|he|she|his|her|him|they|them|their|this|that|these|those|there|which|what|whats|when|where|who|whom|how|much|many|you|your|me|tell|give|show|hey|hi|please|pls|compar(?:e|ed|es|ing|ison)|difference|different|differ|better|best|faster|slower|cheaper|bigger|smaller|newer|older|worse|good|more|less|most|main|key|exact|exactly|real|really|actual|actually|official|latest|current|correct|right|again|about|only|also|just|not|no|need|needed|want|know|get|said|gave|make|made|table|side|spec|specification|speed|bandwidth|throughput|data|transfer|refresh|bit|rate|limit|maximum|minimum|max|min|mandatory|required|requirement|capacity|capacitie|range|resolution|dimension|size|length|width|height|depth|weight|wattage|watt|power|delivery|draw|consumption|voltage|volt|frequency|frequencie|latency|price|pricing|cost|fee|connector|port|cable|battery|life|storage|memory|ram|benchmark|performance|feature|support|version|compatibility|charging|camera|screen|display|release|released|launch|launched|date|time|day|month|year|century|number|figure|value|amount|percent|percentage|unit|order|first|last|name|place|city|country|population|distance|area|age|born|died|founded|claim|fact|answer|patent|patented|granted|issued|invented|discovered|built|opened|published|tunnell?ing|certification|certified|gen|pro|plus|ultra|mini|air|lite|pcie|usb|hdmi|wi-?fi|bluetooth|lane|[kmgt]b(?:ps|it)?|[mg]hz|km|mile|kg|pound|dollar|euro)s?$/i
+// "Major new features" of two versions. Only for such a comparison: "check the changes" is about the person's own work.
+const NEWS = /^(?:major|minor|new|change[sd]?|improvements?|additions?)$/i
 const PLAIN = /^\d{1,4}(?:\.\d{1,3}){0,2}%?$/
 const words = (s) => (String(s).normalize('NFC').match(/[\p{L}\p{N}][\p{L}\p{N}._@:\/\\'’-]*/gu) || []).map((w) => w.replace(/['’]s$|[^\p{L}\p{N}]+$/gu, ''))
 const general = (w) => GENERAL.test(w) || PLAIN.test(w)
 function specs(ask) {
   const s = String(ask || '').trim(), made = new Set((s.match(MADE) || []).map((w) => w.toLowerCase().replace(/[\s.-]/g, '')))
-  if (!made.size || s.length > 300 || !EXACT.test(s) || !words(s.replace(MADE, ' ')).every(general) || !/\b(?:vs|versus|compar\w+|differences?\b.{0,30}? between)\b/i.test(s)) return false
+  if (!made.size || s.length > 300 || !EXACT.test(s) || !words(s.replace(MADE, ' ')).every((w) => general(w) || NEWS.test(w)) || !/\b(?:vs|versus|compar\w+|differences?\b.{0,30}? between)\b/i.test(s)) return false
   // "Python 3.12 vs 3.13": the second number belongs to the same name.
   return made.size > 1 || /\b(?:vs\.?|versus|and|with|to|against)\s+\d+(?:\.\d+)*\b/i.test(s)
 }
