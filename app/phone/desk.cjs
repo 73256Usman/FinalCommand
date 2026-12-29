@@ -29,7 +29,7 @@ function parts() {
 }
 const pause = (ms) => new Promise((r) => setTimeout(r, ms).unref())
 // host: options, home, work, areas, save(), models(), state(), change(id), level(n), removed(), confirm(title, text, yes, signal, no),
-// outside(url), problem(e). net, Book and pace only change in the tests.
+// outside(url), problem(e), stay: what stay.cjs says about closing and sleeping. net, Book and pace only change in the tests.
 function desk(host) {
   const { options, problem, pace = 2000 } = host, net = host.net || require('./tailscale.cjs')
   let book, door, link, asks, way, pairing, owner = null, seen = { step: 'starting' }, files, url = '', cert = '', lock = null, lockAt = 0, trouble = '', slip = ''
@@ -93,6 +93,8 @@ function desk(host) {
     seen = now
     owner = options.phone && now.step === 'ready' && options.phoneHost === now.name ? { name: now.name, port: net.PORT, login: now.login, addresses: now.addresses } : null
     if (door && before && (!owner || before.name !== owner.name || before.login !== owner.login)) leave()
+    // Read also while Tailscale is away: whether a phone is connected decides what closing the window means.
+    if (options.phone) await list()
     if (!owner) return
     await make()
     if (closed || !owner) return
@@ -133,11 +135,16 @@ function desk(host) {
     named: !!seen.name && options.phoneHost === seen.name, place: net.PORT, way: way?.state || '', cert, lock, guard: options.phoneGuard,
     phones: (book?.list() || []).map((p) => ({ ...p, open: !!door && [...door.sessions.values()].some((s) => s.phone.id === p.id) })),
     lost: !!book?.lost, pair: pairing?.state() || null, trouble: trouble || slip, log: require('../logger.cjs').phoneLines(30),
+    stay: host.stay?.state() || null,
     // The way to Tailscale in the App Store, for the camera of an iPhone that does not have it yet.
     store: options.phone && seen.step === 'ready' && !seen.phones.length ? (store ??= require('./qr.cjs').qr(LINKS.ios)) : null,
   })
   return {
     sync: () => (options.phone ? go() : undefined),
+    /** May a phone come? Yes as long as the list of the phones has not been read. */
+    reach: () => options.phone && (!book || book.phones.length > 0),
+    /** Is the page open on one of them, or was it a moment ago? */
+    used: () => !!door?.sessions.size,
     /** The engine has a new address after every start, and none while it is closed. */
     engine(at) {
       url = at || ''
@@ -177,6 +184,7 @@ function desk(host) {
         // The person read this name on the page and agreed to it, so it has to be the one that is shown there.
         if (typeof p?.phoneHost === 'string' && p.phoneHost === seen.name) options.phoneHost = p.phoneHost
         if (typeof p?.phoneGuard === 'boolean') options.phoneGuard = p.phoneGuard
+        host.stay?.set(p || {})
         host.save()
         await go()
         return state()

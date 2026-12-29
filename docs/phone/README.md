@@ -84,6 +84,28 @@ of the model or a file cannot bring in a script or a picture. Links lead out onl
 - **A new version.** Every answer names the version of the page on the PC. When it is another one, the page throws away what
   it kept and loads itself once, but never while somebody writes.
 
+## Within reach
+
+`app/stay.cjs` keeps the PC and the app there while nobody sits in front of them.
+
+- **Awake during a job.** The PC does not fall asleep while something runs, with a phone or without one. With a connected
+  phone it also stays awake while the page is open, and for half an hour after a job or the last look at the page. So there is
+  time to read the answer and to write again. The screen may go dark. A switch keeps the PC awake all the time, as long as it
+  is plugged in.
+- **What it cannot do.** It wakes no PC that sleeps already. Closing a laptop or choosing Sleep still does what it always did.
+- **The window is closed.** With a connected phone the app goes on, with its sign near the clock of Windows. The model leaves
+  the graphics card at once, unless the person has chosen to keep it there, and the next message brings it back. What plays in
+  the browser beside the chat goes silent. "Hey Alfred" goes on listening when the person has switched it on. A right click on
+  the sign ends the app, and so does another program that closes the hidden window.
+- **It ends by itself** when the last phone is signed out, when the phone page is switched off, and when a setup waits for it.
+  A job is always finished first.
+- **The chats stopped.** Nobody is there to press "Try again", so the app does it: at once, and then with longer and longer
+  pauses.
+- **Together with Windows,** only when the person switches it on. Windows starts `FinalCommand.exe --with-windows` after the
+  sign-in. No window opens and no model is loaded until somebody needs it. Windows keeps this choice, under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. The app takes it back when no phone is left, and the uninstaller does
+  so too.
+
 ## The files
 
 | File | What it does |
@@ -107,13 +129,16 @@ of the model or a file cannot bring in a script or a picture. Links lead out onl
 | `page/text.js`, `page/formula.js` | Draw the answers: text, tables, code, formulas |
 | `page/worker.js` | Keeps the empty page on the phone |
 
-The settings page itself is `app/phone.js` with `app/phone.css`.
+The settings page itself is `app/phone.js` with `app/phone.css`. `app/stay.cjs` lies beside the other parts of the app, because
+staying awake during a job is for everybody.
 
 ## The tests
 
 `docs/PhoneChecks.cjs` tests the door, and `docs/PhonePairChecks.cjs` the connecting, with a phone made of code and small
 stand-ins for the engine and for Tailscale (`docs/phone/stand-in.cjs`). Every way of breaking in is in there, and each of them
 has to fail.
+
+`docs/PhoneStayChecks.cjs` tests staying within reach, with a made-up Windows and a clock that the check turns.
 
 `docs/PhoneAskChecks.cjs` tests the yes before a step: a few hundred sample steps with what the phone has to say about them
 (`docs/phone/steps.cjs`), and then every way to get a yes without the person. New signs belong into the samples first.

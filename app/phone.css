@@ -155,6 +155,9 @@ html.light #phone :is(li.done > i, .phOk) svg {
 #phone label.phRow {
   padding: 12px 0;
 }
+#phone label.phRow + label.phRow {
+  border-top: 0;
+}
 #phone .phRow > span {
   flex: 1;
   min-width: 0;

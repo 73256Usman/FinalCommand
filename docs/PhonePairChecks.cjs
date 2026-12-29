@@ -261,11 +261,12 @@ async function tailscale() {
 async function settings(scale) {
   process.env.ProgramFiles = scale.place
   delete process.env.ProgramW6432
-  const options = Object.fromEntries(CHOICES.map((k) => [k, { phone: false, phoneHost: '', phoneGuard: false }[k]])), went = [], asked = [], problems = []
+  const options = Object.fromEntries(CHOICES.map((k) => [k, { phone: false, phoneHost: '', phoneGuard: false }[k]])), went = [], asked = [], problems = [], stays = []
   let saved = 0, yes = true, reached = true
   const own = () => desk({
     options, pace: 100, home: path.join(place, 'home2'), work: place, areas: { area: 'chat', of: () => 'chat', set() {} }, save: () => saved++, models: () => [], state: () => ({}), change: async () => {}, level() {}, removed: () => [],
-    outside: (url) => went.push(url), problem: (e) => problems.push(e), confirm: async (...x) => { asked.push(x); return yes }, net: { ...net, reach: async () => reached }, Book: class extends Book { constructor(x) { super({ ...x, accounts }) } },
+    outside: (url) => went.push(url), problem: (e) => problems.push(e), confirm: async (...x) => { asked.push(x); return yes }, net: { ...net, reach: async () => reached },
+    stay: { state: () => ({ open: true }), set: (p) => { if (p.stayStart) throw Error('Windows did not take this.'); stays.push(...Object.keys(p).filter((k) => /^stay/.test(k))) } }, Book: class extends Book { constructor(x) { super({ ...x, accounts }) } },
   })
   let it = own()
   const { calls } = it, to = async (test, what) => { for (let i = 0; i < 100; i++) { const s = await calls.phone(); if (test(s)) return s; await wait(40) } throw Error('Waited in vain: ' + what + ' ' + JSON.stringify(await calls.phone())) }
@@ -276,6 +277,7 @@ async function settings(scale) {
   await it.sync()
   let s = await calls.phone()
   assert.deepEqual([s.on, s.pc, s.name, s.way, s.named, s.phones], [false, 'ready', SITE, '', false, []])
+  assert.equal(it.reach(), false)
   assert.throws(() => calls.phonePair(), /Wait until/)
   // On, but the person has not agreed to the name yet. It would stand in a public list.
   s = await calls.phoneSet({ phone: true })
@@ -286,6 +288,11 @@ async function settings(scale) {
   s = await to((x) => x.cert === 'ready', 'the page')
   assert.deepEqual([s.way, s.named, s.trouble, ways() - start], ['open', true, '', 1])
   assert.equal(saved, 3)
+  assert.deepEqual([it.reach(), it.used()], [false, false], 'The page is open, but no phone is connected')
+  // The switches that keep the PC within reach go on to stay.cjs, and a no of Windows is told.
+  assert.deepEqual((await calls.phoneSet({ stayAwake: true })).stay, { open: true })
+  await assert.rejects(calls.phoneSet({ stayStart: true }), /did not take this/)
+  assert.deepEqual([stays, saved], [['stayAwake'], 4])
   const { rows, pair } = calls.phonePair()
   assert.deepEqual([rows.length, pair.step, Object.keys(pair).includes('code')], [37, 'code', false])
   assert.equal(calls.phonePairStop().pair, null)
@@ -341,8 +348,17 @@ async function settings(scale) {
   const book = await new Book({ home: path.join(place, 'home2'), accounts }).open(), phone = new Phone(), made = { challenge: passkey.question(), origin: ORIGIN, site: SITE }
   await book.add({ name: 'iPhone 17', node: 'n1', addresses: [PHONE], key: passkey.create(phone.make(made.challenge), made) })
   await it.close()
+  // The app starts again, and Tailscale is not there yet. Whether a phone is connected is known all the same.
+  scale.set({ status: status({}, { BackendState: 'Stopped' }) })
   it = own()
   Object.assign(calls, it.calls)
+  assert.equal(it.reach(), true, 'Nobody has looked into the list yet, so a phone may come')
+  await it.sync()
+  assert.deepEqual([it.reach(), it.used(), (await calls.phone()).pc], [true, false, 'off'])
+  options.phone = false
+  assert.equal(it.reach(), false, 'The page is switched off')
+  options.phone = true
+  scale.set({ status: status() })
   // As long as a phone is signed in, the app hears the questions of its jobs, also when the engine starts again.
   const chats = new Chats(), pc = engine({ answers: chats.answers, streams: chats.streams }), url = await pc.open()
   it.engine(url)
@@ -351,6 +367,7 @@ async function settings(scale) {
   assert.equal(chats.rings.size, 0)
   const { openIt } = visitor({ port: +scale.asked().at(-1).split(':').at(-1) })
   assert.equal((await openIt(phone)).status, 200)
+  assert.equal(it.used(), true, 'The page is open on the phone')
   await until(() => chats.rings.size === 1, 'somebody who hears the questions')
   it.engine('')
   await until(() => !chats.rings.size, 'the end of the engine')
@@ -362,6 +379,7 @@ async function settings(scale) {
   assert.equal((await calls.phoneDrop(s.phones[0].id)).phones.length, 0)
   assert.match(asked.at(-1)[0], /Sign out “iPhone 17”/)
   await until(() => !chats.rings.size, 'nobody who hears the questions after that')
+  assert.deepEqual([it.reach(), it.used()], [false, false])
   const door = /127\.0\.0\.1:\d+$/.exec(scale.asked().at(-1))[0]
   await fetch('http://' + door)
   await calls.phoneSet({ phone: false })
@@ -371,6 +389,13 @@ async function settings(scale) {
   assert.deepEqual(problems, [])
   await it.close()
   pc.close()
+  // No phone is left, and Tailscale is away. The app knows after its first look that nobody can come.
+  options.phone = true
+  scale.set({ status: status({}, { BackendState: 'Stopped' }) })
+  it = own()
+  await it.sync()
+  assert.equal(it.reach(), false)
+  await it.close()
   console.log('PASS the switch opens the page only under a name the person agreed to, and closes everything again')
 }
 

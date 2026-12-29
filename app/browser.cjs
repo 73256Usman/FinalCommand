@@ -132,7 +132,7 @@ class Browser {
     wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) t.ready = false })
     wc.on('dom-ready', () => (t.ready = true))
     // What the next page sends says nothing any more about the form that led to it.
-    wc.on('did-navigate', (_e, u, status) => { t.refused ||= null; t.status = status >= 400 ? status : 0; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
+    wc.on('did-navigate', (_e, u, status) => { if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
     wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { t.url = u; tell() } })
     wc.on('did-fail-load', (_e, code, why, u, main) => { if (main && code !== -3) { t.error = why || 'error ' + code; t.url = u; tell() } })
     wc.on('page-favicon-updated', async (_e, list) => {
@@ -179,6 +179,11 @@ class Browser {
     if (url !== HOME) wc.loadURL(String(url)).catch(() => {})
     tell()
     return t
+  }
+  // The window was closed. What plays here goes silent until it is back, or until the tab shows another page: that one was
+  // asked for from the phone.
+  hush(on) {
+    for (const t of this.tabs) t.view.webContents.setAudioMuted((t.hushed = on))
   }
   select(id) {
     if (this.tab(id)) this.active = id

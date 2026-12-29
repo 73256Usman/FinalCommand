@@ -72,6 +72,12 @@
   }
   // The door writes down in short why it turned somebody away.
   const did = (l) => (l.what === 'refused' ? 'Turned away: ' + esc(l.why) + (l.from ? ', ' + esc(l.from) : '') : (DID[l.what] || '{} ' + esc(l.what)).replace('{}', l.phone ? quoted(l.phone) : 'A phone'))
+  // What keeps the PC within reach of the phone.
+  const STAY = [
+    ['open', 'stayOpen', 'Go on when the window is closed', 'FinalCommand then shows its sign near the clock. Right-click it there to quit.'],
+    ['awake', 'stayAwake', 'Keep this PC awake all the time', 'It stays awake anyway during a job, while you use the page, and for half an hour after that. The screen may go dark. On battery this switch does not count.'],
+    ['start', 'stayStart', 'Start together with Windows', 'It starts after you sign in to Windows, and its window stays closed.'],
+  ]
   const soon = (s) => s.ends && s.on && s.pc === 'ready' && new Date(s.ends) - Date.now() < 90 * 864e5
 
   let now, code = null, own, timer
@@ -81,10 +87,10 @@
     const n = $(id)
     if (drawn.get(n) === html) return
     drawn.set(n, html)
-    const held = n.contains(document.activeElement) && document.activeElement.dataset.do
+    const at = n.contains(document.activeElement) && document.activeElement, held = at && (at.id ? '#' + at.id : `[data-do="${at.dataset.do}"]`)
     n.innerHTML = html
     n.hidden = !html
-    if (held) n.querySelector(`[data-do="${held}"]`)?.focus()
+    if (held) n.querySelector(held)?.focus()
   }
   function paint(s) {
     now = s
@@ -98,6 +104,7 @@
       <div class="phRow"><span><b>Tailnet Lock${s.lock ? ' is on' : ''}</b><small>${s.lock ? 'No device joins your private network without a signature of yours.' : 'No device can then join your private network without a signature of yours, not even with the help of Tailscale.'}</small></span>${s.lock ? `<i class="phOk">${TICK}</i>` : act('lock', 'How it works')}</div>
       <label class="phRow check"><input type="checkbox" id="f_phoneGuard"${s.guard ? ' checked' : ''}>${act('guard', 'At Apple')}<span><b>Stolen Device Protection</b><small>On your iPhone under Settings, Face ID & Passcode. A thief who saw your passcode still needs your face. Switch this on here when it is on there, as a note to yourself.</small></span></label>` : '')
     put('phList', s.phones.length ? `<h3>Your phones</h3>${s.phones.map((p) => `<div class="phRow"><span><b>${esc(p.name)}</b><small>${p.open ? 'Has the page open right now' : 'Last used ' + esc(when(p.seen))}</small></span><button type="button" data-do="drop" data-id="${esc(p.id)}">Sign out</button></div>`).join('')}` : '')
+    put('phStay', s.on && s.phones.length && s.stay ? '<h3>While you are away</h3>' + STAY.filter(([is]) => s.stay[is] !== null).map(([is, key, title, text]) => `<label class="phRow check"><input type="checkbox" id="f_${key}"${s.stay[is] ? ' checked' : ''}><span><b>${title}</b><small>${text}</small></span></label>`).join('') : '')
     put('phLog', s.log.length ? s.log.map((l) => `<li><time>${esc(when(l.ts))}</time><span>${did(l)}</span></li>`).join('') : '')
     $('phPast').hidden = !s.log.length
     const [off, on, done] = $('actions').children
@@ -136,7 +143,7 @@
     const s = await api.phone()
     modal(
       'Phone',
-      '<div id="phone"><div id="phIntro"></div><div id="phTrouble" role="alert"></div><div id="phSteps"></div><div id="phEnds"></div><div id="phList"></div><div id="phLocks"></div><details id="phPast"><summary>What happened</summary><ul id="phLog"></ul></details></div>',
+      '<div id="phone"><div id="phIntro"></div><div id="phTrouble" role="alert"></div><div id="phSteps"></div><div id="phEnds"></div><div id="phList"></div><div id="phStay"></div><div id="phLocks"></div><details id="phPast"><summary>What happened</summary><ul id="phLog"></ul></details></div>',
       [btn('Turn off', null, () => run(api.phoneSet({ phone: false }))), btn('Turn on', null, () => run(api.phoneSet({ phone: true })), 'primary'), btn('Done', 'Check', hide, 'primary')],
       'Phone',
     )
@@ -149,7 +156,11 @@
       if (DO[what]) return DO[what](b)
       api.phoneOpen(what).catch((x) => toast(err(x)))
     }
-    own.onchange = (e) => e.target.id === 'f_phoneGuard' && run(api.phoneSet({ phoneGuard: e.target.checked }))
+    own.onchange = ({ target: box }) => api.phoneSet({ [box.id.slice(2)]: box.checked }).then(paint, (e) => {
+      // Windows may refuse. Then the switch shows again how things are.
+      box.checked = !box.checked
+      toast(err(e))
+    })
     code = null
     paint(s)
     watch()

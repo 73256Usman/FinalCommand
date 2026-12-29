@@ -9,6 +9,9 @@ const {
   nativeTheme,
   Notification,
   powerMonitor,
+  powerSaveBlocker,
+  Tray,
+  Menu,
   clipboard,
 } = require('electron')
 const fs = require('node:fs'),
@@ -49,7 +52,8 @@ app.setAppUserModelId(require('./notices.cjs').ID)
 const drawing = require('./drawing.cjs').drawing(data)
 let cardDraws = drawing.begin()
 if (!cardDraws) app.disableHardwareAcceleration()
-let drawingLost = 0
+let drawingLost = 0,
+  unseen = null
 app.on('child-process-gone', (_e, gone) => {
   // The card's helper restarts by itself once. If it keeps failing, the next start draws without the card.
   if (gone.type === 'GPU' && gone.reason !== 'clean-exit' && ++drawingLost > 1) drawing.fails()
@@ -86,6 +90,11 @@ if (!app.requestSingleInstanceLock()) {
   let hub,
     voice,
     phone,
+    stay,
+    leaving = false,
+    // Nobody sees the window: Windows started the app after the sign-in, or the window was closed. The model is only loaded
+    // when a message needs it then.
+    quiet = process.argv.includes(require('./stay.cjs').QUIET),
     hubTime = 0,
     hubState = 'checking',
     checking = null
@@ -147,6 +156,13 @@ if (!app.requestSingleInstanceLock()) {
     if (closed || engine.state.loaded || engine.loading || !catalog.length || !engine.state.hardware) return
     return engine.load(options)
   }
+  // Brings the window to the front, wherever it was.
+  const front = () => {
+    if (!win || win.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  }
   const persistent = [
     'alerts',
     'answers',
@@ -177,6 +193,7 @@ if (!app.requestSingleInstanceLock()) {
     'textSize',
     ...require('./voice/desk.cjs').CHOICES,
     ...require('./phone/desk.cjs').CHOICES,
+    ...require('./stay.cjs').CHOICES,
   ]
   const themes = require('./themes.cjs')
   function applyPrefs(p) {
@@ -368,7 +385,7 @@ if (!app.requestSingleInstanceLock()) {
     require('./portable.cjs').lastStart(home, { ctx: options.ctx })
     mark('hardware')
     // The model needs nothing from the chat pages, so both get ready at the same time.
-    if (options.autoLoad && catalog.length)
+    if (options.autoLoad && !quiet && catalog.length)
       void engine.load(options).catch((e) => {
         if (!chosen || options.quant !== chosen || closed || id !== bootId || engine.state.loaded) throw e
         options.quant = 'auto'
@@ -634,15 +651,21 @@ if (!app.requestSingleInstanceLock()) {
     if (unsaved) wc.send('fc-note', 'This is a new version, and no backup of your chats could be made before it opened them. ' + unsaved)
     unsaved = ''
     if (win.isFocused()) wc.focus()
-    setTimeout(async () => {
-      if (closed || id !== bootId || wc.isDestroyed()) return
-      if (view?.webContents === wc) view.setBackgroundColor(themes.frame(options, day).page)
-      if (!cardDraws || win.isMinimized() || !win.isVisible()) return
+    const drawn = async () => {
+      if (closed || id !== bootId || wc.isDestroyed() || !cardDraws || win.isMinimized() || !win.isVisible()) return
       const picture = await wc.capturePage().catch(() => null)
       if (closed) return
       // No picture to look at, but the driver has not failed either.
       if (drawingLost > 1 || (picture && !picture.isEmpty() && require('./drawing.cjs').empty(picture.toBitmap()))) drawing.fails()
       else drawing.works()
+    }
+    setTimeout(() => {
+      if (closed || id !== bootId || wc.isDestroyed()) return
+      if (view?.webContents === wc) view.setBackgroundColor(themes.frame(options, day).page)
+      if (win.isVisible()) return void drawn()
+      // The page may run slowly until somebody looks at it. That the graphics card draws it can only be seen then, too.
+      wc.setBackgroundThrottling(true)
+      unseen = drawn
     }, 1600)
   }
   function start() {
@@ -660,12 +683,11 @@ if (!app.requestSingleInstanceLock()) {
         throw Error('Could not verify ' + m.label + '. Check the file and manifest.')
     return 'Verified ' + list.length + ' files'
   }
-  app.on('second-instance', () => {
-    if (win) {
-      if (win.isMinimized()) win.restore()
-      win.show()
-      win.focus()
-    }
+  app.on('second-instance', (_e, words) => {
+    // Windows starts the app quietly after the sign-in, also when somebody was faster.
+    if (words.includes(require('./stay.cjs').QUIET)) return
+    quiet = false
+    front()
   })
   app
     .whenReady()
@@ -1378,7 +1400,10 @@ if (!app.requestSingleInstanceLock()) {
         }
       }
       app.on('will-quit', () => areas.flush())
-      app.on('before-quit', () => setup.store.close())
+      app.on('before-quit', () => {
+        leaving = true
+        setup.store.close()
+      })
       ipcMain.on('fc-visible', (e, sid, blank) => {
         if (
           view &&
@@ -1540,13 +1565,42 @@ if (!app.requestSingleInstanceLock()) {
       })
       voice = require('./voice/desk.cjs').desk({
         at, options, win, home, save, problems, view: () => view, engine: () => engine, bridge: () => bridge, online: () => online, models: () => catalog.length, apply: applyPrefs,
-        doze: () => view && !view.webContents.isDestroyed() && view.webContents.setBackgroundThrottling(!!overlay || win.isMinimized()),
+        doze: () => view && !view.webContents.isDestroyed() && view.webContents.setBackgroundThrottling(!!overlay || win.isMinimized() || !win.isVisible()),
       })
       engine.guest = voice.guest
       phone = require('./phone/desk.cjs').desk({
         options, home, work, areas, save, confirm: hub.confirm, outside: (url) => shell.openExternal(url), problem: (e) => problems.slip(e) && problems.note('phone', e),
         models: () => catalog, removed: () => bridge?.removed?.list() || [], level: (n) => calls.level(n), change: (quant) => calls.change({ quant, reload: !engine.state.loaded }),
         state: () => ({ model: options.quant, actual: engine.state.quant, level: options.level, busy: busy(), loaded: !!engine.state.loaded, phase: engine.state.phase }),
+        stay: { state: () => stay.state(), set: (p) => stay.set(p) },
+      })
+      const working = () => busy() || backingUp || !!hub.writing
+      // Films and music of the pages. The voice speaks from a page of its own.
+      const hush = (on) => {
+        side.browser.hush(on)
+        if (view && !view.webContents.isDestroyed()) view.webContents.setAudioMuted(on)
+      }
+      stay = require('./stay.cjs').stay({
+        app, Tray, Menu, blocker: powerSaveBlocker, win, options, save, front, icon: at('app', 'mark.ico'), launcher: at('FinalCommand.exe'),
+        busy: working, battery: () => powerMonitor.isOnBatteryPower(), reach: phone.reach, used: phone.used, waits: () => updates.waits(),
+        // A job goes on without the view of the chat. Only when the chats themselves have stopped is there nothing to wait for.
+        lost: () => !online && (last && !(server?.connected && busy()) ? true : null),
+        again: start,
+        quit: () => {
+          leaving = true
+          win.close()
+        },
+        tell: () => void notices.show('aside'),
+        // Silence, and the graphics card is free again at once, as when the app is closed.
+        gone: () => {
+          quiet = true
+          hush(true)
+          if (options.idle && engine.state.loaded && !working() && !phone.used()) engine.stop('Idle')
+        },
+        here: () => {
+          hush(false)
+          if (options.autoLoad) void Promise.resolve(wake()).catch(() => {})
+        },
       })
       Object.assign(calls, voice.calls, phone.calls)
       for (const [k, f] of Object.entries(calls))
@@ -1584,17 +1638,23 @@ if (!app.requestSingleInstanceLock()) {
       ])
         win.on(evt, () => setImmediate(() => repaint(true)))
       win.on('focus', () => repaint())
+      win.on('show', () => {
+        quiet = false
+        stay.opened()
+        if (unseen) setTimeout(unseen, 1600)
+        unseen = null
+      })
       powerMonitor.on('resume', () => {
         repaint(true)
         void phone.sync()
+        stay.woke()
       })
       // Work that is not done yet keeps the window open, and the app itself asks what to do.
       const unfinished = () =>
         hub.writing ? 'git' : closing ? '' : backingUp ? 'backup' : online && busy() ? 'task' : ''
       let asking = false
       const askToClose = async (why) => {
-        if (win.isMinimized()) win.restore()
-        win.focus()
+        front()
         if (asking) return
         asking = true
         const [title, text, yes, no] = {
@@ -1620,12 +1680,15 @@ if (!app.requestSingleInstanceLock()) {
         if (!go || closed) return
         if (why === 'task') closing = true
         while (!closed && ['git', 'backup'].includes(unfinished())) await new Promise((done) => setTimeout(done, 300))
+        leaving = true
         if (!closed && !win.isDestroyed()) win.close()
       }
       win.on('close', (event) => {
+        if (!leaving && stay.aside()) return event.preventDefault()
         const why = unfinished()
         if (why) {
           event.preventDefault()
+          leaving = false
           void askToClose(why)
           return
         }
@@ -1644,7 +1707,10 @@ if (!app.requestSingleInstanceLock()) {
         server?.kill()
       })
       // Windows ends the app itself when the person signs out or turns the PC off.
-      win.on('session-end', () => problems.end())
+      win.on('session-end', () => {
+        problems.end()
+        drawing.left()
+      })
       win.webContents.on('render-process-gone', (_e, gone) => {
         if (closed || gone.reason === 'clean-exit') return
         problems.note('window', gone.reason + ' (' + gone.exitCode + ')')
@@ -1657,12 +1723,13 @@ if (!app.requestSingleInstanceLock()) {
       })
       await win.loadFile(at('app', 'bar.html'))
       await worn.get('bar')
-      win.show()
+      if (!quiet || !stay.mark()) win.show()
       mark('window')
       repaint()
       setInterval(() => {
         if (!closed) {
           publish()
+          stay.look()
           if (online && !hub.login.child && Date.now() - hubTime > 300000) void keepAccount()
         }
       }, 5000).unref()

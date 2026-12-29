@@ -56,10 +56,16 @@ GOOD TO KNOW
   Problem?      The three dots, then "Report a problem". You see everything
                 before it is sent, and nothing is sent without you.
 
+ON YOUR IPHONE
+  Settings, Phone opens a private page with your chats for your iPhone. Only
+  the phones that you connect get in, and only with Face ID.
+  From then on FinalCommand stays within reach when you close its window. You
+  find it near the clock of Windows. Right-click its sign there to quit it.
+
 ON A USB DRIVE
   The whole folder can live on a fast USB drive and works on other Windows
-  PCs. It adjusts itself to each of them. Close the app and use "Safely
-  remove hardware" before you unplug it.
+  PCs. It adjusts itself to each of them. Close the app, near the clock too,
+  and use "Safely remove hardware" before you unplug it.
 
 YOUR DATA
   Chats, files and memories stay in this folder. The model runs on this PC.
@@ -77,7 +83,7 @@ YOUR DATA
   another drive now and then, and your files in workspace\Projects too.
 
 BRING A BACKUP BACK
-  1. Close FinalCommand and open its folder.
+  1. Close FinalCommand, near the clock too, and open its folder.
   2. Rename the folder "data" to "data old". If there is one already,
      call it "data old 2".
   3. Open "backups". Copy the folder you want, its name starts with "chats-"
