@@ -10,7 +10,7 @@ const at = (...p) => path.join(__dirname, '..', 'app', 'phone', ...p)
 const guard = require(at('guard.cjs')), passkey = require(at('passkey.cjs')), logger = require('../app/logger.cjs')
 const { Book } = require(at('book.cjs')), { Door, IDLE, DAY } = require(at('door.cjs')), { Link } = require(at('link.cjs')), { Story, names } = require(at('story.cjs'))
 const acts = require(at('acts.cjs'))
-const { wait, until, OWNER, HOST, ORIGIN, SITE, PHONE, PHONE6, COOKIE, Phone, accounts, visitor, from } = require('./phone/stand-in.cjs')
+const { engine, wait, until, OWNER, HOST, ORIGIN, SITE, PHONE, PHONE6, COOKIE, Phone, accounts, visitor, from } = require('./phone/stand-in.cjs')
 async function main() {
   // ---- Who may knock
   assert(['100.64.0.1', '100.127.255.254', PHONE6, 'fd7a:115c:a1e0:ab12:4843:cd96:6258:b240'].every(guard.inside))
@@ -83,7 +83,7 @@ async function main() {
   const files = new Map([['/', { type: 'text/html; charset=utf-8', body: Buffer.from('<!doctype html>') }]])
   // What the private network says about an address: which device has it.
   const devices = { [PHONE]: 'n1', [PHONE6]: 'n1', '100.64.0.88': 'n2' }, device = async (address) => { if (!devices[address]) throw Error('unknown device'); return { node: devices[address] } }
-  const door = new Door({ book, owner: () => who, device, acts: list, files, now: () => clock })
+  const door = new Door({ book, owner: () => who, device, acts: list, files, version: 'page1', now: () => clock })
   await door.open()
   const { knock, say, openIt } = visitor(door)
   assert.equal((await say(phone, 'peek')).status, 401)
@@ -93,7 +93,9 @@ async function main() {
   assert.deepEqual((await say(phone, 'peek')).json, { fine: true })
   // The same phone can come over its other address in the next moment.
   assert.equal((await say({ ...phone, address: PHONE6 }, 'peek')).status, 200)
-  assert.deepEqual((await say(phone, 'state')).json, { paired: true, open: true })
+  const now = await say(phone, 'state')
+  assert.deepEqual(now.json, { paired: true, open: true, idle: IDLE })
+  assert.equal(now.headers['x-finalcommand-page'], 'page1', 'the page sees whether the PC has a newer one')
   console.log('PASS the paired phone gets in with Face ID')
 
   const safe = (await knock('/', from(phone, { origin: undefined }), undefined, 'GET')).headers
@@ -151,7 +153,7 @@ async function main() {
   assert.equal((await thief({ address: '100.64.0.77' })).status, 401, 'another device with the same account and a stolen sign-in')
   assert.equal((await say(phone, 'peek', '{}', { cookie: `${COOKIE}=${phone.cookie}; ${COOKIE}=${phone.cookie}` })).status, 401, 'two cookies')
   const stranger = new Phone('100.64.0.77')
-  assert.deepEqual((await say(stranger, 'state')).json, { paired: false, open: false })
+  assert.deepEqual((await say(stranger, 'state')).json, { paired: false, open: false, idle: IDLE })
   assert.equal((await say(stranger, 'open/begin')).status, 403)
   // A second phone of the same person has its own sign-in and its own questions.
   const second = new Phone('100.64.0.88'), two = await book.add({ name: 'Second', node: 'n2', addresses: [second.address], key: passkey.create(second.make(q), own) })
@@ -240,7 +242,7 @@ async function main() {
   assert.equal((await say(phone, 'peek')).status, 401, 'a phone that was removed')
   door.sweep()
   await until(() => three.every((t) => t.over), 'the end after signing out')
-  assert.deepEqual((await say(phone, 'state')).json, { paired: false, open: false })
+  assert.deepEqual((await say(phone, 'state')).json, { paired: false, open: false, idle: IDLE })
   assert.equal((await say(phone, 'open/begin')).status, 403)
   await book.add({ name: 'My iPhone', node: 'n1', addresses: [PHONE, PHONE6], key: kept })
   await openIt(phone)
@@ -283,7 +285,7 @@ async function main() {
   assert(!/SECRET/.test(JSON.stringify(opened)), 'Instructions, thoughts and raw results stay on the PC')
   assert.deepEqual(opened, { t: 'open', title: 'Hours', mode: 'auto', run: false, now: '', before: 1, items: [
     { k: 'you', id: 'u3', at: 1003, text: 'Add it up', req: 'r1' },
-    { k: 'step', id: 't1.1.c1', at: 1007, title: names().steps.get('run_python')?.[2] || 'Used run python', detail: 'Add up the hours', state: 'ok' },
+    { k: 'step', id: 't1.1.c1', at: 1007, kind: names().steps.get('run_python')?.[0] || 'tool', title: names().steps.get('run_python')?.[2] || 'Used run python', detail: 'Add up the hours', state: 'ok' },
     { k: 'say', id: 'a1.2', at: 1009, text: 'It is **42**.' },
   ] })
   const draft = (frame) => ({ type: 'assistant-stream', frame: { attemptId: 'x', ...frame } }), chunk = (c) => draft({ type: 'chunk', chunk: c })
@@ -309,13 +311,47 @@ async function main() {
   assert.equal(Story.older({ records: records.slice(6, 7) }).items[0].state, 'ok')
   console.log('PASS the phone hears who said what and which step runs. Instructions, thoughts and raw results stay on the PC')
 
-  await engine()
+  // ---- Messages that wait
+  const letter = (id, words, kind = 'user') => ({ id, role: 'user', content: text(words), source: { kind, ...(kind === 'user' && { rpcId: 'r-' + id }) } })
+  let seq = 0
+  const talk = new Story(), hear = (type, data, more) => talk.take(event(type, ++seq, data, more)), moves = (target, start, inserted, more) => hear('agent/inbox/spliced', { target, start, inserted, ...more })
+  const waits = (list) => list.filter((m) => m.t === 'waits').map((m) => m.items.map((x) => x.id + (x.on ? ' goes' : ' waits')))
+  assert.equal(talk.open({ records: [], projections: { values: { inbox: { 'next-turn': [], 'next-step': [] } } } }, false).waits, undefined)
+  // Nothing runs, so the PC begins with it at once. It stays on the screen until the record has it.
+  assert.deepEqual(waits(moves('next-turn', 0, [letter('a', 'First')])), [['a goes']])
+  hear('turn/start', { turn: 1 })
+  assert.deepEqual(waits(moves('next-turn', 0, [], { removedCount: 1 })), [], 'picked up, and nothing changes on the phone')
+  const began = hear('user/message', letter('a', 'First'), { surfaceOp: 'append' })
+  assert.deepEqual([began[0].item.req, waits(began)], ['r-a', [[]]])
+  assert.deepEqual(moves('next-turn', 0, [letter('b', 'Second')]).at(-1).items, [{ id: 'b', text: 'Second', req: 'r-b' }])
+  assert.deepEqual(waits(moves('next-turn', 1, [letter('c', 'Third')])), [['b waits', 'c waits']])
+  assert.deepEqual(waits(moves('next-step', 0, [letter('n', '<note>', 'notice')])), [], 'a note of the app is no message')
+  assert.deepEqual(waits(moves('next-step', 1, [letter('d', 'Go left')])), [['d goes', 'b waits', 'c waits']], 'a hint from the PC goes into the job that runs')
+  moves('next-step', 0, [], { removedCount: 2 })
+  hear('user/message', letter('d', 'Go left'), { surfaceOp: 'append' })
+  assert.deepEqual(waits(moves('next-turn', 1, [], { removedCount: 1, outcome: 'canceled' })), [['b waits']], 'taken back')
+  assert.deepEqual(waits(hear('turn/end', { turn: 1, reason: { kind: 'aborted' } })), [], 'a stop leaves it there')
+  hear('turn/start', { turn: 2 })
+  assert.deepEqual(waits(moves('next-turn', 0, [], { removedCount: 1 })), [['b goes']])
+  assert.deepEqual(waits(moves('next-turn', 0, [letter('b', 'Second')])), [['b waits']], 'given back, because the job was stopped before it began')
+  moves('next-turn', 0, [], { removedCount: 1 })
+  assert.deepEqual(waits(hear('turn/end', { turn: 2, reason: { kind: 'blocked' } })), [[]], 'not allowed, so it does not wait any more')
+  // Opened while the PC shortens a long chat: the message has left the list and is in no record yet.
+  const inbox = (m) => ({ values: { inbox: { 'next-turn': m, 'next-step': [] } } }), moved = (n, target, start, inserted, more) => event('agent/inbox/spliced', n, { target, start, inserted, ...more })
+  const between = [moved(1, 'next-turn', 0, [letter('e', 'Fifth')]), event('turn/start', 2, { turn: 1 }), moved(3, 'next-turn', 0, [], { removedCount: 1 })]
+  assert.deepEqual(new Story().open({ records: between, projections: inbox([letter('f', 'Sixth')]) }, true).waits, [{ id: 'e', text: 'Fifth', req: 'r-e', on: true }, { id: 'f', text: 'Sixth', req: 'r-f' }])
+  // The beginning of the list may lie before what the phone gets. What the engine says about it counts.
+  assert.deepEqual(new Story().open({ records: [event('turn/start', 1, { turn: 1 }), moved(2, 'next-turn', 1, [letter('g', 'Seventh')]), moved(3, 'next-turn', 0, [], { removedCount: 1 })], projections: inbox([letter('g', 'Seventh')]) }, true).waits, [{ id: 'g', text: 'Seventh', req: 'r-g' }])
+  assert.deepEqual(new Story().open({ records: between, projections: inbox([]) }, false).waits, undefined)
+  for (const data of [{}, { target: '__proto__' }, { target: 'next-turn' }, { target: 'next-turn', start: 0, inserted: 'x' }, { target: 'next-turn', start: 0, inserted: [null] }]) assert.deepEqual(new Story().take(event('agent/inbox/spliced', 1, data)), [])
+  console.log('PASS a message that waits stays on the phone until the PC begins with it, also after a stop')
+
+  await chats()
 }
 
-// A small stand-in for the engine: the same way of signing in, asking and listening, with chats that this file makes up.
-async function engine() {
-  const TOKEN = passkey.question(), KEY = 'dsh=' + passkey.question(), calls = [], sockets = new Set()
-  const chats = {
+// The list of what a phone may do, with an engine that knows a few chats.
+async function chats() {
+  const calls = [], chats = {
     s1: { title: 'Taxes', preset: 'auto-files' }, s2: { title: 'All rights', preset: 'full-files' }, s3: { title: 'Old', preset: 'read-only' }, s4: { title: 'Helper', preset: 'read-only', parent: 's1' }, s5: { title: '', preset: 'read-only', blank: true }, s6: { title: 'Put away', preset: 'read-only' }, s7: { title: 'Deleted', preset: 'read-only' },
   }
   const awake = new Set(['s1'])
@@ -324,66 +360,46 @@ async function engine() {
     'session/create': ({ request }) => { chats.s8 = { title: '', preset: 'full-files', workspace: request.workspaceId }; awake.add('s8'); return { sessionId: 's8' } },
     'permissionPresets/set': ({ request }) => { if (!awake.has(request.sessionId)) throw Error('no live session'); chats[request.sessionId].preset = request.preset; return { currentValue: request.preset } },
     'session/prompt': () => ({ accepted: true }), 'session/cancel': () => ({}), 'session/state': () => ({ running: true }),
+    'session/updateQueue': ({ request }) => { if (request.itemId !== 'm1') throw Object.assign(Error('queued item is no longer pending'), { code: 'session/queue-item-not-found' }); return { accepted: true } },
     'session/events': () => ({ records: [{ type: 'event', event: { type: 'user/message', seq: 1, time: 1, data: { content: [{ type: 'text', text: 'Older' }], source: { kind: 'user' } } } }], hasMore: false }),
   }
-  const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://x')
-    if (url.pathname === '/connect') { const ok = url.searchParams.get('token') === TOKEN; calls.push('sign-in ' + ok); res.writeHead(ok ? 302 : 401, ok ? { 'set-cookie': KEY + '; HttpOnly' } : {}); return res.end() }
-    if (req.headers.cookie !== KEY) { res.writeHead(401); return res.end() }
-    let text = ''
-    req.on('data', (d) => (text += d)).on('end', () => {
-      const { rpcId, method, payload } = JSON.parse(text)
-      assert.equal(req.url, '/api/' + method)
-      calls.push([method, payload.args])
-      let result
-      try { result = { ok: true, value: answers[method](payload.args) } } catch (e) { result = { ok: false, error: { code: 'gateway/bad-request', message: e.message } } }
-      res.end(JSON.stringify({ type: 'server-response', rpcId, result }))
-    })
-  })
-  const frame = (text) => { const b = Buffer.from(text); return Buffer.concat([b.length < 126 ? Buffer.from([0x81, b.length]) : Buffer.from([0x81, 126, b.length >> 8, b.length & 255]), b]) }
-  server.on('upgrade', (req, socket) => {
-    if (req.headers.cookie !== KEY || req.url !== '/api/remote.mux') return socket.destroy()
-    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64') + '\r\n\r\n')
-    sockets.add(socket)
-    socket.on('close', () => sockets.delete(socket)).on('error', () => {})
-    let rest = Buffer.alloc(0)
-    socket.on('data', (d) => {
-      for (rest = Buffer.concat([rest, d]); rest.length >= 6; ) {
-        const short = rest[1] & 127, from = short === 126 ? 4 : 2, n = short === 126 ? rest.readUInt16BE(2) : short
-        if (rest.length < from + 4 + n) return
-        const mask = rest.subarray(from, from + 4), body = Buffer.from(rest.subarray(from + 4, from + 4 + n).map((x, i) => x ^ mask[i % 4])), kind = rest[0] & 15
-        rest = rest.subarray(from + 4 + n)
-        if (kind === 8) return socket.destroy()
-        if (kind !== 1) continue
-        const m = JSON.parse(body), item = (value) => socket.write(frame(JSON.stringify({ type: 'item', streamId: m.streamId, value })))
-        calls.push([m.type, m.endpoint])
-        if (m.endpoint === 'workspace/follow') item({ type: 'baseline', value: { items: [{ workspaceId: 'w1', path: 'C:\\FC\\General', title: '', sessionIds: ['s1'] }, { workspaceId: 'w2', path: 'C:\\FC\\House', title: 'My house', sessionIds: ['s3'] }], archivedSessionIds: ['s6'], pinnedSessionIds: ['s3'] } })
-        if (m.endpoint === 'session/follow') {
-          const { sessionId } = m.payload.args.request.address
-          if (!chats[sessionId]) { socket.write(frame(JSON.stringify({ type: 'error', streamId: m.streamId, error: { code: 'session/not-found', message: 'no such session', details: {} } }))); continue }
-          setTimeout(() => awake.add(sessionId), 150)
-          item({ type: 'snapshot', records: [{ type: 'event', event: { type: 'turn/start', seq: 1, time: 1, data: { turn: 1 } } }], projections: { values: { title: chats[sessionId].title, permissions: { currentValue: chats[sessionId].preset } } } })
-          item({ type: 'event', event: { type: 'assistant/message', seq: 2, time: 2, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'Hello' }] } } } })
-        }
-      }
-    })
-  })
-  const port = await require('../app/ports.cjs').listen(server)
+  const streams = {
+    'workspace/follow': (_args, item) => { item({ type: 'baseline', value: { items: [{ workspaceId: 'w2', path: 'C:\\FC\\House', title: 'My house', sessionIds: ['s3'] }, { workspaceId: 'w1', path: 'C:\\FC\\General', title: '', sessionIds: ['s1'] }], archivedSessionIds: ['s6'], pinnedSessionIds: ['s3'] } }) },
+    'session/follow': ({ request }, item, fail) => {
+      const { sessionId } = request.address
+      if (!chats[sessionId]) return void fail('session/not-found')
+      setTimeout(() => awake.add(sessionId), 150)
+      item({ type: 'snapshot', records: [{ type: 'event', event: { type: 'turn/start', seq: 1, time: 1, data: { turn: 1 } } }], projections: { values: { title: chats[sessionId].title, permissions: { currentValue: chats[sessionId].preset } } } })
+      item({ type: 'event', event: { type: 'assistant/message', seq: 2, time: 2, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'Hello' }] } } } })
+    },
+  }
+  const pc = engine({ answers, streams, calls }), url = await pc.open()
   const link = new Link({ patience: 3000 }), areas = { area: 'work', kept: { s1: 'work' }, of: (id) => areas.kept[id] || 'chat', set: (id, a) => (areas.kept[id] = a) }
-  const state = { model: 'big', level: 2, busy: false, loaded: true, phase: 'Ready' }
+  const state = { model: 'auto', actual: 'big', level: 2, busy: false, loaded: true, phase: 'Ready' }
   const can = acts({ link, areas, work: 'C:\\FC\\General', models: () => [{ id: 'big', label: 'Sentinel', hint: 'Better', size: 5 }], state: () => state, change: (id) => (state.model = id), level: (n) => (state.level = n), removed: () => ['s7'] })
-  assert.deepEqual(Object.keys(can), ['touch', 'chats', 'chat', 'older', 'send', 'stop', 'mode', 'model', 'level'], 'A new action needs a decision, and its own tests')
+  assert.deepEqual(Object.keys(can), ['touch', 'chats', 'chat', 'older', 'send', 'back', 'stop', 'mode', 'model', 'level'], 'A new action needs a decision, and its own tests')
+  assert.deepEqual(Object.keys(can).filter((name) => !can[name].use), ['chats', 'chat'], 'What the page asks for by itself does not keep it open')
   const phone = { id: 'p1' }, ctx = { phone }
   await assert.rejects(can.chats.run({}, ctx), /still opening/)
-  link.at(`http://127.0.0.1:${port}/?token=wrong`)
+  link.at(url.replace(/token=.*/, 'token=wrong'))
   await assert.rejects(can.chats.run({}, ctx), /still opening/)
-  link.at(`http://127.0.0.1:${port}/?token=${TOKEN}`)
+  link.at(url)
   const [a, b] = await Promise.all([can.chats.run({}, ctx), can.chats.run({}, ctx)])
   assert.deepEqual(a, b)
   assert.equal(calls.filter((c) => c === 'sign-in true').length, 1, 'two questions at once sign in once')
   assert.deepEqual(a.chats.map((c) => [c.id, c.title, c.mode, c.area, c.project, !!c.pin, c.run]), [['s3', 'Old', 'ask', 'chat', 'w2', true, false], ['s2', 'All rights', 'full', 'chat', undefined, false, false], ['s1', 'Taxes', 'auto', 'work', 'w1', false, true]])
   assert.deepEqual(a.projects, [{ id: 'w1', title: process.platform === 'win32' ? 'General' : 'C:\\FC\\General' }, { id: 'w2', title: 'My house' }])
-  assert(!JSON.stringify(a).includes(TOKEN) && !JSON.stringify(a).includes('"size"'))
+  assert(!JSON.stringify(a).includes(pc.token) && !JSON.stringify(a).includes('"size"'))
+  assert.deepEqual([a.area, a.home, a.model, a.actual], ['work', false, 'auto', 'big'])
+  // A phone that has the list already gets only what may have changed, and the whole list as soon as something in it did.
+  const same = await can.chats.run({ have: a.have }, { phone: { ...phone, home: true } })
+  assert.deepEqual([same.have, same.chats, same.projects, same.home], [a.have, undefined, undefined, true])
+  chats.s1.title = 'Taxes 2026'
+  assert.equal((await can.chats.run({ have: a.have }, ctx)).chats.length, 3)
+  chats.s1.title = 'Taxes'
+  state.actual = 'gone'
+  assert.equal((await can.chats.run({}, ctx)).actual, '', 'a model that the phone cannot choose has no name there')
+  state.actual = 'big'
   console.log('PASS the list holds the chats of the person, without helpers, empty, archived and deleted ones')
 
   const said = () => calls.filter((c) => Array.isArray(c) && !['open', 'cancel'].includes(c[0])).map((c) => c[0])
@@ -412,6 +428,11 @@ async function engine() {
   awake.delete('s3')
   assert.deepEqual(await can.mode.run({ chat: 's3', mode: 'auto' }, ctx), { mode: 'auto' })
   assert.equal(chats.s3.preset, 'auto-files', 'A chat that slept is woken first')
+  assert.deepEqual(await can.back.run({ chat: 's1', id: 'm1' }, ctx), {})
+  assert.deepEqual(calls.at(-1)[1].request, { sessionId: 's1', itemId: 'm1', action: { kind: 'remove' } })
+  await assert.rejects(can.back.run({ chat: 's1', id: 'm2' }, ctx), /has begun with this message/)
+  for (const id of ['', '../x', 5, undefined]) await assert.rejects(can.back.run({ chat: 's1', id }, ctx), /could not be taken back/)
+  await assert.rejects(can.back.run({ chat: '../../x', id: 'm1' }, ctx), /not there any more/)
   await can.stop.run({ chat: 's1' }, ctx)
   assert.equal(said().at(-1), 'session/cancel')
   await assert.rejects(can.stop.run({ chat: '../../x' }, ctx), /not there any more/)
@@ -432,12 +453,12 @@ async function engine() {
   got.length = 0
   await can.chat.run({ chat: 's1' }, { phone, send: (m) => got.push(m), over: () => got.push('over') })
   await until(() => got.length >= 2, 'the open chat again')
-  for (const s of sockets) s.destroy()
+  for (const s of pc.sockets) s.destroy()
   await until(() => got.at(-1) === 'over', 'the end when the engine goes away')
   assert.equal((await can.chats.run({}, ctx)).chats.length, 4, 'signs in again by itself')
   link.close()
-  await until(() => !sockets.size, 'signing out')
-  server.close()
+  await until(() => !pc.sockets.size, 'signing out')
+  pc.close()
   console.log('PASS messages, stop, model and live answers go through the short list')
 }
 main().then(() => (process.exitCode = 0), (e) => console.error(e)).finally(() => setTimeout(() => process.exit(), 50))

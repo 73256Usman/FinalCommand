@@ -140,7 +140,7 @@ function engine({ answers, streams, calls = [] }) {
       if (req.url !== '/api/' + method) return res.destroy()
       calls.push([method, payload.args])
       let result
-      try { result = { ok: true, value: await answers[method](payload.args) } } catch (e) { result = { ok: false, error: { code: 'gateway/bad-request', message: e.message } } }
+      try { result = { ok: true, value: await answers[method](payload.args) } } catch (e) { result = { ok: false, error: { code: e.code || 'gateway/bad-request', message: e.message } } }
       res.end(JSON.stringify({ type: 'server-response', rpcId, result }))
     })
   })
@@ -178,7 +178,7 @@ function engine({ answers, streams, calls = [] }) {
 class Chats {
   constructor() { Object.assign(this, { all: new Map(), places: [], pinned: [], hears: new Set(), made: 0, reply: null }) }
   add(id, { title = '', preset = 'read-only', at = Date.now(), pin = false, place } = {}) {
-    const c = { id, title, preset, at, records: [], seq: 0, turn: 0, live: null, run: false }
+    const c = { id, title, preset, at, records: [], seq: 0, turn: 0, live: null, run: false, inbox: [] }
     this.all.set(id, c)
     if (pin) this.pinned.push(id)
     this.places.find((p) => p.workspaceId === place)?.sessionIds.push(id)
@@ -221,15 +221,29 @@ class Chats {
       if (!c.stop) this.write(c, 'tool/result', { ...at, message: { toolCallId: callId, content: [{ type: 'text', text: result }], isError: !!bad } }, {}, time)
     }
   }
-  /** A question of the person and what is done about it. */
-  async turn(id, text, steps = [], { pace = 0, rpcId, time, end = 'completed' } = {}) {
+  /** A question of the person and what is done about it. m: the message, when it lay in the inbox before. */
+  async turn(id, text, steps = [], { pace = 0, m, time, end = 'completed' } = {}) {
     const c = this.all.get(id)
     Object.assign(c, { turn: c.turn + 1, step: 0, run: true, stop: false, at: time || Date.now() })
     this.write(c, 'turn/start', { turn: c.turn }, {}, time)
-    this.write(c, 'user/message', { content: [{ type: 'text', text }], source: { kind: 'user', ...(rpcId && { rpcId }) } }, { surfaceOp: 'append' }, time)
+    if (m) {
+      this.write(c, 'agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
+      c.inbox.shift()
+      // The engine may shorten a long chat first. The message has left the inbox then and is in no record yet.
+      if (this.before) await wait(this.before)
+    }
+    this.write(c, 'user/message', m || { id: 'm' + ++this.made, content: [{ type: 'text', text }], source: { kind: 'user' } }, { surfaceOp: 'append' }, time)
     for (const s of steps) if (!c.stop) await this.step(c, s, pace, time)
     Object.assign(c, { run: false, live: null })
     this.write(c, 'turn/end', { turn: c.turn, reason: { kind: c.stop ? 'aborted' : end } }, {}, time)
+  }
+  /** Answers what waits, one after the other. After a stop the rest stays there until somebody writes again. */
+  async drive(c) {
+    while (c.inbox.length) {
+      const m = c.inbox[0], text = m.content[0].text
+      await this.turn(c.id, text, this.reply?.(text) || [['You said: ' + text]], { pace: this.pace || 0, m })
+      if (c.stop) return
+    }
   }
   /** The same as the engine: its questions and what can be listened to. */
   get answers() {
@@ -239,9 +253,18 @@ class Chats {
       'session/create': ({ request }) => ({ sessionId: this.add('new' + ++this.made, { preset: 'full-files', place: request.workspaceId }).id }),
       'permissionPresets/set': ({ request }) => { const c = get(request); c.preset = request.preset; this.write(c, 'permission/preset', { preset: request.preset }); return {} },
       'session/prompt': ({ request }) => {
-        const c = get(request), text = request.content[0].text, go = () => this.turn(c.id, text, this.reply?.(text) || [['You said: ' + text]], { pace: this.pace || 0, rpcId: request.requestId })
-        c.queue = (c.queue || Promise.resolve()).then(go)
+        const c = get(request), text = request.content[0].text, m = { id: 'm' + ++this.made, role: 'user', content: request.content, source: { kind: 'user', rpcId: request.requestId } }
+        this.write(c, 'agent/inbox/spliced', { target: 'next-turn', start: c.inbox.length, inserted: [m] })
+        c.inbox.push(m)
+        if (!c.run) void this.drive(c)
         if (!c.title) setTimeout(() => { c.title = text.slice(0, 40); this.write(c, 'session/title', { title: c.title }) }, 50)
+        return { accepted: true }
+      },
+      'session/updateQueue': ({ request }) => {
+        const c = get(request), start = c.inbox.findIndex((m) => m.id === request.itemId)
+        if (start < 0 || request.action.kind !== 'remove') throw Object.assign(Error('queued item is no longer pending'), { code: 'session/queue-item-not-found' })
+        c.inbox.splice(start, 1)
+        this.write(c, 'agent/inbox/spliced', { target: 'next-turn', start, removedCount: 1, inserted: [], outcome: 'canceled' })
         return { accepted: true }
       },
       'session/cancel': ({ request }) => { get(request).stop = true; return {} },
@@ -255,7 +278,7 @@ class Chats {
       'session/follow': ({ request }, item, fail) => {
         const c = this.all.get(request.address.sessionId), hears = { id: c?.id, item }
         if (!c) return void fail('session/not-found')
-        item({ type: 'snapshot', records: c.records.slice(-request.maxMessages), hasMore: c.records.length > request.maxMessages, projections: { values: { title: c.title, permissions: { currentValue: c.preset } } }, ...(c.live && { assistantStream: { activeAttempt: { ...c.live, stream: [...c.live.stream] } } }) })
+        item({ type: 'snapshot', records: c.records.slice(-request.maxMessages), hasMore: c.records.length > request.maxMessages, projections: { values: { title: c.title, permissions: { currentValue: c.preset }, inbox: { 'next-turn': [...c.inbox], 'next-step': [] } } }, ...(c.live && { assistantStream: { activeAttempt: { ...c.live, stream: [...c.live.stream] } } }) })
         this.hears.add(hears)
         return () => this.hears.delete(hears)
       },

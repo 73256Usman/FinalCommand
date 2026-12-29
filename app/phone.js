@@ -67,7 +67,7 @@
   }
   const DID = {
     on: 'The phone page was switched on', off: 'The phone page was switched off', paired: '{} was connected', removed: '{} was signed out at the PC', left: '{} signed itself out', open: '{} opened the page',
-    message: '{} sent a message', stop: '{} stopped a job', mode: '{} changed between Ask and Auto', model: '{} chose a model', level: '{} changed how long the model thinks',
+    message: '{} sent a message', back: '{} took a message back', stop: '{} stopped a job', mode: '{} changed between Ask and Auto', model: '{} chose a model', level: '{} changed how long the model thinks',
   }
   // The door writes down in short why it turned somebody away.
   const did = (l) => (l.what === 'refused' ? 'Turned away: ' + esc(l.why) + (l.from ? ', ' + esc(l.from) : '') : (DID[l.what] || '{} ' + esc(l.what)).replace('{}', l.phone ? quoted(l.phone) : 'A phone'))

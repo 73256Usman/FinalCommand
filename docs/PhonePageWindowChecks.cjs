@@ -1,0 +1,502 @@
+'use strict'
+// Runs inside the window program, started by PhonePageChecks.cjs. Every check has a PC and an iPhone of its own.
+const { app, BrowserWindow, session } = require('electron')
+const crypto = require('node:crypto'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict')
+const { pc: makePc, DEVICE } = require('./phone/pc.cjs'), { Phone, accounts, wait, SITE, OWNER, PHONE } = require('./phone/stand-in.cjs')
+const CODE = process.env.FC_APP, port = +process.env.FC_PORT, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-phone-page-')), ADDRESS = `https://${SITE}:${OWNER.port}/`
+const { Book } = require(path.join(CODE, 'phone', 'book.cjs')), passkey = require(path.join(CODE, 'phone', 'passkey.cjs'))
+app.setPath('userData', path.join(dir, 'user'))
+// The name of the PC leads to the stand-in on this machine, and nothing else leads anywhere.
+app.commandLine.appendSwitch('host-resolver-rules', `MAP ${SITE} 127.0.0.1:${port}, MAP * ~NOTFOUND`)
+const failed = []
+let count = 0, seen = 0, made = 0
+
+/** An iPhone: its size, its fingers, and Face ID. */
+class Screen {
+  static async open(pc, { width = 393, height = 852, home = true, letters = 0, dark = true, key } = {}) {
+    const s = new Screen(), part = 'phone-' + ++made, ses = session.fromPartition(part)
+    await ses.setProxy({ mode: 'direct' })
+    // Only this session trusts the certificate that was made for this run.
+    ses.setCertificateVerifyProc((_request, answer) => answer(0))
+    s.win = new BrowserWindow({ show: false, width, height, webPreferences: { offscreen: true, partition: part, sandbox: true, contextIsolation: true, nodeIntegration: false } })
+    Object.assign(s, { pc, ses, wc: s.win.webContents, errors: [], went: [], height, width })
+    s.wc.setWindowOpenHandler(({ url }) => { s.went.push(url); return { action: 'deny' } })
+    s.wc.on('console-message', (e) => { if (['error', 'warning'].includes(e.level)) s.errors.push(e.message) })
+    s.wc.on('will-navigate', (e) => s.went.push(e.url))
+    // There is something to talk to only after a first page.
+    await s.wc.loadURL('about:blank')
+    s.wc.debugger.attach('1.3')
+    const cdp = (s.cdp = (name, more) => s.wc.debugger.sendCommand(name, more))
+    await cdp('Page.enable')
+    await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true })
+    await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+    await cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
+    // Whether the page is in front is up to the check.
+    await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `let away = false; Object.defineProperty(document, 'hidden', { get: () => away }); window.testAway = (on) => { away = on; document.dispatchEvent(new Event('visibilitychange', { bubbles: true })) }; ${home ? `Object.defineProperty(navigator, 'standalone', { value: true });` : ''} ${letters ? `document.addEventListener('DOMContentLoaded', () => (document.documentElement.style.fontSize = '${letters}px'));` : ''}` })
+    await cdp('WebAuthn.enable')
+    s.authenticatorId = (await cdp('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } })).authenticatorId
+    if (key) await cdp('WebAuthn.addCredential', { authenticatorId: s.authenticatorId, credential: { credentialId: key.id.toString('base64'), isResidentCredential: true, rpId: SITE, privateKey: key.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'), userHandle: crypto.randomBytes(16).toString('base64'), signCount: 1 } })
+    return s
+  }
+  js(code) { return this.wc.executeJavaScript(`(async () => { ${/^return|;|\n/.test(code) ? code : 'return ' + code} })()`, true) }
+  async until(code, what = code, ms = 6000) {
+    for (const end = Date.now() + ms; ; await wait(25)) {
+      const value = await this.js(code).catch(() => false)
+      if (value) return value
+      if (Date.now() > end) throw Error(`Waited in vain: ${what}\nThe screen shows: ${(await this.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 400)}`)
+    }
+  }
+  text(sel = 'body') { return this.js(`document.querySelector(${JSON.stringify(sel)}).innerText`) }
+  sees(words, ms) { return this.until(`document.body.innerText.includes(${JSON.stringify(words)})`, 'to see: ' + words, ms) }
+  loses(words, ms) { return this.until(`!document.body.innerText.includes(${JSON.stringify(words)})`, 'to see no longer: ' + words, ms) }
+  /** A finger on a button: by its place in the page, or by the words on it. It fails when something lies above it. */
+  async tap(what) {
+    const [x, y] = await this.until(`
+      const all = ${/^[#.[]/.test(what) ? `[...document.querySelectorAll(${JSON.stringify(what)})]` : `[...document.querySelectorAll('button, a, summary')].filter((n) => (n.innerText || n.ariaLabel || '').includes(${JSON.stringify(what)}))`}.filter((n) => n.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+      const n = all.at(-1); if (!n || n.disabled) return
+      n.scrollIntoView({ block: 'nearest' }); const r = n.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, top = document.elementFromPoint(x, y)
+      return n.contains(top) && [x, y]`, 'to tap: ' + what)
+    await this.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    await this.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+  async write(words) { await this.tap('#words'); await this.cdp('Input.insertText', { text: words }) }
+  async send(words) { await this.write(words); await this.tap('#send') }
+  open(place = '') { return this.wc.loadURL(ADDRESS + place) }
+  /** Up to the list of the chats. Face ID comes by itself. */
+  async here() { await this.open(); await this.until(`document.querySelector('#rows .row')`, 'the list') }
+  /** Up to one chat, with its last message on the screen. */
+  async chat(title, words) { await this.here(); await this.tap(title); await this.sees(words); await wait(350) }
+  /** The page goes into the background, or comes back. */
+  away(on) { return this.js(`testAway(${on})`) }
+  /** The rows of the chat, one line each. */
+  flow() { return this.js(`[...document.querySelectorAll('#flow > *')].map((n) => n.innerText.trim().replace(/\\s*\\n\\s*/g, ' | '))`) }
+  /** Everything that is in the page and in its boxes, whether it can be seen or not. */
+  all() { return this.js(`document.documentElement.outerHTML + [...document.querySelectorAll('input, textarea')].map((n) => n.value).join()`) }
+}
+/** A PC with a few chats, and an iPhone that is connected to it already. */
+async function world({ paired = true, chats, ...more } = {}) {
+  const place = path.join(dir, 'pc' + ++made), key = new Phone(), own = { challenge: passkey.question(), origin: ADDRESS.slice(0, -1), site: SITE }
+  if (paired) await (await new Book({ home: path.join(place, 'home'), accounts }).open()).add({ name: DEVICE.name, node: DEVICE.node, addresses: [PHONE], key: passkey.create(key.make(own.challenge), own) })
+  const pc = await makePc({ place, port })
+  pc.chats.places = [{ workspaceId: 'w2', path: 'C:\\FC\\House', title: 'House', sessionIds: [] }, { workspaceId: 'w1', path: 'C:\\FC\\General', title: 'General', sessionIds: [] }]
+  await chats?.(pc.chats, pc)
+  await pc.on()
+  const it = { pc, s: await Screen.open(pc, { ...more, ...(paired && { key }) }) }
+  worlds.push(it)
+  return it
+}
+const worlds = []
+const ago = (hours) => Date.now() - hours * 3600000
+const few = async (c) => {
+  c.add('plan', { title: 'Plan for the week', at: ago(2), place: 'w1' })
+  c.add('code', { title: 'Fix the shop page', at: ago(30), place: 'w2', preset: 'auto-files' })
+  await c.turn('plan', 'Can you plan my week?', [[['read', { file_path: 'C:\\FC\\notes.md' }, 'SECRET RESULT']], ['Here is **the plan** for the week.']], { time: ago(2) })
+  await c.turn('code', 'Fix it, please.', [['It works again.']], { time: ago(30) })
+}
+const WORDS = Array.from({ length: 90 }, (_, i) => 'word' + i).join(' ')
+const slow = (c, words = WORDS) => { c.pace = 20; c.reply = (text) => (/quick/.test(text) ? [['Quick answer.']] : [[words]]) }
+const said = (pc, id, words) => pc.chats.all.get(id).records.filter((r) => r.event.type === 'user/message' && r.event.data.content[0].text === words).length
+
+const CHECKS = {
+  async 'The code of the PC connects this iPhone, and Face ID opens the page'() {
+    const { pc, s } = await world({ paired: false, chats: few })
+    await s.open()
+    await s.sees('Not connected yet')
+    await s.open(pc.link().split('/').at(-1))
+    await s.sees('Connect this iPhone')
+    assert.equal(await s.js('location.href'), ADDRESS, 'the code does not stay in the address')
+    assert(!pc.net.heard.includes('chats'))
+    await s.tap('Go on with Face ID')
+    await s.sees('Now look at your PC')
+    const number = await s.text('#number')
+    await s.sees('Plan for the week')
+    assert.match(number, /^\d{2,6}$/)
+    assert(pc.asked[0].title.includes(number), 'both show the same number')
+  },
+  async 'The list shows what runs, what is pinned and what is done, and finds a chat'() {
+    const { pc, s } = await world({ chats: async (c, pc) => {
+      await few(c)
+      c.add('pin', { title: 'Kept on top', at: ago(900), pin: true, place: 'w1' })
+      c.add('maps', { title: 'About old maps', at: ago(1), place: 'w1' })
+      pc.areas.kept.maps = 'chat'
+    } }), rows = () => s.js(`[...document.querySelectorAll('#rows .row')].map((n) => n.querySelector('.what').innerText + (n.querySelector('.where') ? ' in ' + n.querySelector('.where').innerText : '') + (n.matches('.run') ? ' runs' : n.matches('.done') ? ' done' : ''))`)
+    await s.here()
+    assert.deepEqual(await rows(), ['Kept on top', 'Plan for the week', 'Fix the shop page in House'], 'the first place needs no name')
+    assert.equal(await s.text('#rows h2'), 'Pinned')
+    slow(pc.chats)
+    const job = pc.chats.turn('plan', 'Go on', [[WORDS]], { pace: 10 })
+    await s.away(true); await s.away(false)
+    await s.until(`document.querySelector('.row.run')`, 'the job that runs')
+    assert.deepEqual(await rows(), ['Kept on top', 'Plan for the week runs', 'Fix the shop page in House'])
+    await job
+    await s.away(true); await s.away(false)
+    await s.until(`document.querySelector('.row.done')`, 'the job that ended')
+    await s.tap('Plan for the week'); await s.sees('word89'); await s.tap('#back')
+    await s.until(`inside.dataset.at === 'list' && !document.querySelector('.row.done')`, 'the mark goes when the chat was opened')
+    await s.js(`query.value = 'house shop'; query.dispatchEvent(new Event('input'))`)
+    assert.deepEqual(await rows(), ['Fix the shop page in House'], 'the name of the project counts too')
+    await s.js(`query.value = 'maps'; query.dispatchEvent(new Event('input'))`)
+    await s.sees('No chat has these words in its name.')
+    await s.tap('#areas [data-area=chat]')
+    assert.deepEqual(await rows(), ['About old maps'])
+  },
+  async 'Whatever stands in a chat stays text, and only safe links lead out'() {
+    const bad = '<img src=x onerror="window.hit=1"><script>window.hit=1</script>'
+    const { s } = await world({ chats: async (c) => {
+      c.add('bad', { title: 'Odd ' + bad, at: ago(1), place: 'w1' })
+      await c.turn('bad', 'Mine ' + bad, [[['read', { file_path: bad }, 'x']], [['read', { file_path: bad }, 'x']], [`Look ${bad} [one](javascript:window.hit=1) [two](data:text/html,x) ![three](https://evil.example/x.png) [four](https://example.com/a) and https://example.org/b.\n\n| a | b |\n| - | - |\n| ${bad.replace('|', '')} | 2 |\n\n\`\`\`html\n${bad}\n\`\`\`\n\n$$\\frac{1}{2}$$`]], { time: ago(1) })
+    } })
+    await s.chat('Odd', 'Look')
+    assert.equal(await s.js('window.hit'), undefined)
+    assert.equal(await s.js(`document.querySelectorAll('#inside img, #inside script, #inside iframe, #inside object').length`), 0)
+    assert.equal(await s.js(`document.querySelectorAll('#flow table, #flow pre, #flow math').length`), 3)
+    assert.deepEqual(await s.js(`[...document.querySelectorAll('#flow a')].map((a) => [a.href, a.target, a.rel].join(' '))`), ['https://evil.example/x.png', 'https://example.com/a', 'https://example.org/b'].map((x) => x + ' _blank noopener noreferrer'))
+    assert.deepEqual(s.went, [], 'nothing opens by itself')
+    await s.tap('four')
+    await s.until('true')
+    assert.deepEqual(s.went, ['https://example.com/a'])
+  },
+  async 'An answer comes in while it is written, and the newest line stays in sight'() {
+    const { pc, s } = await world({ chats: async (c) => { await few(c); for (let i = 0; i < 8; i++) await c.turn('plan', 'More ' + i, [['Fine, more of it.']], { time: ago(1.5) }) } })
+    pc.chats.pace = 12
+    pc.chats.reply = () => [[{ think: 500 }, ['read', { file_path: 'a.md' }]], [['read', { file_path: 'b.md' }]], [['read', { file_path: 'c.md' }]], [WORDS + '\n\n' + WORDS]]
+    await s.chat('Plan for the week', 'More 7')
+    await s.send('Go on')
+    assert.equal((await s.flow()).at(-2), 'Go on', 'what was sent is there at once')
+    await s.sees('Thinking')
+    const size = () => s.js(`document.querySelector('#flow .say:last-child')?.innerText.length || 0`), low = () => s.js(`chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight`)
+    await s.until(`document.querySelector('#flow .say:last-child')?.innerText.includes('word9')`, 'the first words')
+    const sizes = []
+    for (let i = 0; i < 4; i++) { sizes.push(await size()); assert(await low() < 4, 'the newest line is in sight'); await wait(150) }
+    assert(sizes.every((n, i) => !i || n > sizes[i - 1]), 'it grows: ' + sizes)
+    // Three steps are one line. A tap shows them.
+    const steps = await s.js(`document.querySelector('.steps:nth-last-child(2)').innerText.trim()`)
+    assert.match(steps, /^3 steps/)
+    await s.js(`chatScroll.scrollTop = 40`)
+    await wait(300)
+    assert.equal(await s.js('chatScroll.scrollTop'), 40, 'whoever reads further up is left alone')
+    await s.tap('#down')
+    await s.until(`chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight < 4`, 'the end again')
+    await s.until(`document.querySelector('#flow .say:last-child .copy')`, 'the end of the answer')
+    assert.equal(await s.text('#flow .say:last-child > div'), WORDS + '\n\n' + WORDS)
+    assert.equal(await s.js(`said.textContent`), 'Done')
+    assert(!/SECRET/.test(await s.all()), 'raw results stay on the PC')
+  },
+  async 'A message that is sent while a job runs waits, comes back on a tap, and stays after a stop'() {
+    const { pc, s } = await world({ chats: few })
+    slow(pc.chats)
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.send('First')
+    await s.sees('word3')
+    await s.send('quick Second')
+    await s.sees('Comes after the answer that is being written')
+    await s.send('quick Third')
+    await s.until(`document.querySelectorAll('.you button').length === 2`, 'two that wait')
+    assert.deepEqual((await s.flow()).slice(-2).map((x) => x.split(' | ')[0]), ['quick Second', 'quick Third'])
+    await s.tap('Take back')
+    await s.until(`words.value === 'quick Third'`, 'the words in the message box')
+    assert.deepEqual(pc.chats.all.get('plan').inbox.map((m) => m.content[0].text), ['quick Second'])
+    await s.js(`words.value = ''; words.dispatchEvent(new Event('input'))`)
+    assert.equal(await s.js('send.ariaLabel'), 'Stop')
+    await s.tap('#send')
+    await s.sees('Stopped.')
+    await s.sees('Waits until you send the next message')
+    assert.deepEqual(await s.js(`[send.ariaLabel, send.disabled, !!document.querySelector('.now')]`), ['Send', true, false], 'nothing looks as if it ran')
+    // After a lock the PC tells about it again.
+    await s.js(`document.querySelector('#more').click()`); await s.tap('Lock now'); await s.sees('Locked'); await s.tap('Open with Face ID')
+    await s.sees('Waits until you send the next message')
+    await s.send('quick Fourth')
+    await s.until(`document.querySelectorAll('#flow .say').length >= 4 && !document.querySelector('.now')`, 'both answers')
+    assert.deepEqual((await s.flow()).slice(-4), ['quick Second', 'Quick answer.', 'quick Fourth', 'Quick answer.'])
+    assert.equal(said(pc, 'plan', 'quick Third'), 0)
+  },
+  async 'A new chat begins where and how the person wants it'() {
+    const { pc, s } = await world({ chats: few }), c = pc.chats
+    slow(c)
+    await s.here()
+    await s.tap('#words')
+    await s.until(`inside.dataset.at === 'chat' && welcome.innerText`, 'the empty chat')
+    await s.tap('#mode'); await s.tap('Changes files in the project by itself')
+    await s.tap('#project'); await s.tap('.choices [aria-checked=false]')
+    await s.until(`!sheet.open && project.innerText.trim() === 'House'`, 'the other project')
+    await s.send('quick Paint the door')
+    await s.sees('Quick answer.')
+    const made = c.all.get('new1')
+    assert.deepEqual([made.preset, pc.areas.kept.new1, c.places.find((p) => p.sessionIds.includes('new1')).title, said(pc, 'new1', 'quick Paint the door')], ['auto-files', 'work', 'House', 1])
+    await s.until(`name.innerText === 'quick Paint the door'`, 'the name that the PC gave it')
+    await s.tap('#back')
+    await s.until(`rows.querySelector('.row .what').innerText === 'quick Paint the door'`, 'the new chat on top of the list')
+    await s.tap('#areas [data-area=chat]')
+    await s.tap('#new')
+    assert.equal(await s.js('project.hidden'), true, 'a plain chat has no project')
+    await s.send('quick Hello')
+    await s.sees('Quick answer.')
+    assert.deepEqual([c.all.get('new2').preset, pc.areas.kept.new2], ['auto-files', 'chat'], 'Ask or Auto stays as it was chosen last')
+  },
+  async 'A chat with Full access can only be watched, stopped, and switched to Ask'() {
+    const { pc, s } = await world({ chats: async (c) => { await few(c); c.add('full', { title: 'All rights', at: ago(1), place: 'w1', preset: 'full-files' }); await c.turn('full', 'Sort it', [['Sorted.']], { time: ago(1) }) } })
+    const job = pc.chats.turn('full', 'Again', [[WORDS]], { pace: 20 })
+    await s.chat('All rights', 'word3')
+    await s.sees('This chat has Full access')
+    assert.equal(await s.js('box.checkVisibility()'), false)
+    await s.tap('#halt')
+    await s.sees('Stopped.')
+    await job
+    await s.tap('#useAsk')
+    await s.until('box.checkVisibility()', 'the message box')
+    assert.equal(pc.chats.all.get('full').preset, 'read-only')
+    assert.equal(await s.text('#mode span'), 'Ask')
+    await s.tap('#mode')
+    assert.equal(await s.until(`document.querySelector('.choices button:disabled b')?.innerText`), 'Full access', 'it cannot be chosen here')
+  },
+  async 'The model and how long it thinks are chosen on the phone'() {
+    const { pc, s } = await world({ chats: few })
+    await s.here()
+    await s.until(`model.innerText.trim() === 'Sentinel' && level.innerText.trim() === 'Analysis'`, 'the model that the PC picked')
+    await s.tap('#model'); await s.tap('The faster answers')
+    await s.until(`model.innerText.trim() === 'Vector'`, 'the other model')
+    await s.tap('#level'); await s.tap('Ping')
+    await s.until(`level.innerText.trim() === 'Ping'`, 'the other level')
+    assert.deepEqual([pc.state.model, pc.state.level], ['quick', 0])
+    pc.state.busy = true
+    await s.tap('#model')
+    await s.sees('This changes it for all chats')
+    await s.tap('#shut')
+    await s.away(true); await s.away(false)
+    await wait(200)
+    await s.tap('#model')
+    await s.sees('Your PC is working')
+    assert.equal(await s.js(`document.querySelectorAll('.choices button:not(:disabled)').length`), 0)
+  },
+  async 'Without reception everything stays, goes on by itself, and nothing is sent twice'() {
+    const { pc, s } = await world({ chats: few }), { net } = pc
+    slow(pc.chats)
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.send('First')
+    await s.sees('word9')
+    await s.js(`document.querySelectorAll('#flow > *').forEach((n) => (n.mark = true))`)
+    net.cut()
+    await s.sees('word30')
+    assert.equal(await s.js(`line.hidden`), true, 'a short gap needs no words')
+    assert.equal(await s.js(`[...document.querySelectorAll('#flow > *')].filter((n) => !n.mark).length`), 0, 'nothing is drawn anew')
+    net.away = true
+    net.cut()
+    await s.sees('Your PC does not answer. Trying again.')
+    await s.send('quick Second')
+    net.away = false
+    await s.until(`line.hidden && document.querySelector('.you:last-child small')`, 'the message that waits for its turn')
+    await s.sees('Quick answer.', 9000)
+    assert.equal(await s.js(`document.querySelectorAll('#flow .say')[1].firstChild.innerText`), WORDS, 'the answer is whole')
+    // The door has taken it, and only its answer got lost.
+    net.lose = 'send'
+    await s.send('quick Third')
+    await s.until(`document.querySelectorAll('#flow .say').length === 4`, 'its answer')
+    await wait(1200)
+    assert.deepEqual([said(pc, 'plan', 'quick Second'), said(pc, 'plan', 'quick Third')], [1, 1])
+    assert.equal(await s.js(`document.querySelectorAll('#flow .you').length`), 4)
+  },
+  async 'A message that the PC refuses says why and can be sent again'() {
+    const { pc, s } = await world({ chats: few }), { net } = pc
+    slow(pc.chats)
+    await s.chat('Plan for the week', 'Can you plan')
+    pc.chats.places = null
+    const list = pc.chats.answers['session/list']
+    assert(list)
+    const all = pc.chats.all, plan = all.get('plan')
+    all.delete('plan')
+    await s.send('quick Hello')
+    await s.sees('This chat is not there any more.')
+    await s.sees('Send again')
+    all.set('plan', plan)
+    await s.tap('Send again')
+    await s.sees('Quick answer.')
+    assert.equal(said(pc, 'plan', 'quick Hello'), 1)
+    assert(net)
+  },
+  async 'It locks by itself, and what was typed is still there after Face ID'() {
+    const { pc, s } = await world({ chats: few })
+    pc.net.change = (_name, text) => text.replace('"idle":300000', '"idle":1200')
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.write('Half a thought')
+    await s.sees('Locked')
+    const all = await s.all()
+    for (const words of ['Plan for the week', 'Can you plan', 'the plan', 'Fix the shop page', 'Half a thought']) assert(!all.includes(words), words + ' is still in the page')
+    assert.equal(await s.js(`sessionStorage.getItem('half')`), null)
+    pc.net.change = (_name, text) => text
+    await s.tap('Open with Face ID')
+    await s.sees('Can you plan')
+    assert.equal(await s.js('words.value'), 'Half a thought')
+  },
+  async 'In the background it is covered, and after a while it is locked before anything can be seen'() {
+    const { pc, s } = await world({ chats: few })
+    pc.net.change = (_name, text) => text.replace('"idle":300000', '"idle":900')
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.away(true)
+    assert.deepEqual(await s.js(`[[20, 20], [200, 400], [200, 840]].map(([x, y]) => document.elementFromPoint(x, y).id)`), ['cover', 'cover', 'cover'])
+    await s.away(false)
+    assert.notEqual(await s.js(`document.elementFromPoint(200, 400).id`), 'cover')
+    await s.away(true)
+    const asked = pc.net.heard.length
+    await wait(1100)
+    assert.deepEqual(pc.net.heard.slice(asked), [], 'in the background nothing is loaded')
+    assert.deepEqual(await s.js(`testAway(false); return [inside.hidden, flow.childElementCount, rows.childElementCount]`), [true, 0, 0])
+    await s.sees('Can you plan')
+  },
+  async 'Signing out at the PC takes the chats off the screen at once'() {
+    const { pc, s } = await world({ chats: few })
+    await s.chat('Plan for the week', 'Can you plan')
+    const { phones } = await pc.calls.phone()
+    await pc.calls.phoneDrop(phones[0].id)
+    await s.sees('Not connected yet')
+    assert(!(await s.all()).includes('Can you plan'))
+    await s.open()
+    await s.sees('Not connected yet')
+  },
+  async 'Without Face ID nothing opens'() {
+    const { pc, s } = await world({ chats: few })
+    await s.cdp('WebAuthn.setUserVerified', { authenticatorId: s.authenticatorId, isUserVerified: false })
+    await s.open()
+    await s.sees('Face ID was not finished. Try again.')
+    await s.tap('Open with Face ID')
+    await wait(300)
+    await s.sees('Face ID was not finished. Try again.')
+    assert(!pc.net.heard.includes('chats'))
+    await s.cdp('WebAuthn.setUserVerified', { authenticatorId: s.authenticatorId, isUserVerified: true })
+    await s.tap('Open with Face ID')
+    await s.sees('Plan for the week')
+  },
+  async 'Nothing of the chats stays on the phone, and signing out leaves nothing at all'() {
+    const { pc, s } = await world({ chats: few })
+    slow(pc.chats)
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.send('quick Remember this')
+    await s.sees('Quick answer.')
+    await s.tap('#back')
+    await s.js(`areas.firstElementChild.click(); areas.lastElementChild.click()`)
+    const kept = () => s.js(`
+      const all = {}, names = await caches.keys()
+      for (const [k, v] of Object.entries({ ...localStorage })) all['local ' + k] = v
+      for (const [k, v] of Object.entries({ ...sessionStorage })) all['session ' + k] = k === 'half' ? '…' : v
+      for (const n of names) for (const r of await (await caches.open(n)).keys()) all[n + ' ' + new URL(r.url).pathname] = await (await (await caches.open(n)).match(r)).text()
+      return { all, base: (await indexedDB.databases()).length, workers: (await navigator.serviceWorker.getRegistrations()).length, cookie: document.cookie }`)
+    await s.until(`(await navigator.serviceWorker.getRegistration())?.active && (await (await caches.open('page')).keys()).length > 8`, 'the page that is kept')
+    const now = await kept(), names = Object.keys(now.all)
+    assert.deepEqual(names.filter((n) => !n.startsWith('page /')), ['local area', 'session half'])
+    assert.deepEqual([now.base, now.workers, now.cookie], [0, 1, ''])
+    for (const words of ['Plan for the week', 'plan my week', 'Remember this', 'Quick answer']) assert(!Object.values(now.all).some((v) => v.includes(words)), words + ' is kept on the phone')
+    await s.tap('#more'); await s.tap('Sign out this iPhone'); await s.sees('you need to scan a new code'); await s.tap('Sign out')
+    await s.sees('Not connected yet')
+    assert.deepEqual(await kept(), { all: {}, base: 0, workers: 0, cookie: '' })
+    assert.equal((await pc.calls.phone()).phones.length, 0)
+  },
+  async 'The page opens without the PC, goes on when it is back, and loads a newer one once'() {
+    const { pc, s } = await world({ chats: few }), { net } = pc
+    await s.here()
+    await s.until(`(await navigator.serviceWorker.getRegistration())?.active && (await (await caches.open('page')).keys()).length > 8`, 'the page that is kept')
+    net.away = true
+    net.cut()
+    await s.open()
+    await s.sees('Your PC does not answer')
+    net.away = false
+    await s.sees('Plan for the week', 9000)
+    // The app on the PC says that it has a newer page. What it has is still the same, so one try has to be enough.
+    let loads = 0
+    s.wc.on('did-finish-load', () => loads++)
+    net.version = 'newer'
+    await s.away(true); await s.away(false)
+    await s.until(`sessionStorage.getItem('tried') === 'newer' && document.querySelector('#rows .row')`, 'the page again')
+    await wait(1600)
+    assert.equal(loads, 1)
+  },
+  async 'Older messages come in above, and what is being read does not move'() {
+    const { s } = await world({ chats: async (c) => { c.add('long', { title: 'A long talk', at: ago(1), place: 'w1' }); for (let i = 0; i < 60; i++) await c.turn('long', 'Question ' + i, [['Answer ' + i + ' with a few more words to it.']], { time: ago(100 - i) }) } })
+    await s.chat('A long talk', 'Question 59')
+    const first = await s.js(`[...document.querySelectorAll('#flow .you')][0].innerText`)
+    assert.notEqual(first, 'Question 0')
+    await s.js(`chatScroll.scrollTop = 0`)
+    await s.until(`[...document.querySelectorAll('#flow .you')][0].innerText !== ${JSON.stringify(first)}`, 'older messages')
+    const y = await s.js(`return [...document.querySelectorAll('#flow .you')].find((n) => n.innerText === ${JSON.stringify(first)}).getBoundingClientRect().y`)
+    assert(y > 60 && y < 260, 'the message that was on top is still in sight, at ' + y)
+    for (let i = 0; i < 8; i++) { await s.js(`chatScroll.scrollTop = 0`); await wait(150) }
+    assert.deepEqual(await s.js(`[[...document.querySelectorAll('#flow .you')].map((n) => n.innerText).join(), older.hidden]`), [Array.from({ length: 60 }, (_, i) => 'Question ' + i).join(), true], 'all of them, each one once')
+  },
+  async 'Going back leads to the list, and a reload to the chat that was open'() {
+    const { s } = await world({ chats: async (c) => { await few(c); for (let i = 0; i < 30; i++) c.add('x' + i, { title: 'Chat number ' + i, at: ago(50 + i), place: 'w1' }) } })
+    await s.here()
+    await s.js(`listScroll.scrollTop = 900`)
+    const top = await s.js('listScroll.scrollTop')
+    await s.js(`[...document.querySelectorAll('.row')].find((n) => n.innerText.includes('Chat number 20')).click()`)
+    await s.until(`inside.dataset.at === 'chat' && name.innerText === 'Chat number 20'`)
+    await s.js('history.back()')
+    await s.until(`inside.dataset.at === 'list'`, 'the list after the swipe')
+    assert.equal(await s.js('listScroll.scrollTop'), top, 'the list is where it was')
+    await s.js(`listScroll.scrollTop = 0`)
+    await s.tap('Plan for the week'); await s.sees('Can you plan')
+    await s.wc.reload()
+    await s.sees('Can you plan')
+    await s.tap('#back')
+    await s.until(`inside.dataset.at === 'list'`, 'the list after the reload')
+    assert.equal(await s.js('history.state?.chat ?? null'), null)
+  },
+  async 'Every screen fits on every phone, with small and with large letters'() {
+    for (const [width, height, letters] of [[320, 568, 0], [393, 852, 0], [320, 568, 28], [393, 852, 53], [844, 390, 0]]) {
+      const { pc, s } = await world({ width, height, letters, dark: width !== 320, chats: async (c) => { await few(c); c.add('full', { title: 'All rights', at: ago(1), place: 'w1', preset: 'full-files' }); await c.turn('full', 'Sort it', [['Sorted.']]) } })
+      const look = async (screen) => {
+        await wait(350)
+        const slips = await s.js(`
+          const out = [], w = innerWidth, h = innerHeight, on = (n) => n.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+          if (document.documentElement.scrollWidth > w || document.body.scrollWidth > w) out.push('wider than the phone')
+          const top = sheet.open ? sheet : inside.hidden ? gate : inside
+          for (const n of top.querySelectorAll('button, input, textarea')) {
+            if (!on(n) || n.closest('.scroll, #views > :not(#' + (inside.dataset.at === 'list' ? 'list' : 'chat') + ')')) continue
+            const r = n.getBoundingClientRect(), what = n.id || n.innerText.slice(0, 20)
+            if (r.left < 0 || r.right > w + 0.5 || r.top < 0 || r.bottom > h + 0.5) out.push(what + ' is outside, at ' + [r.left, r.top, r.right, r.bottom].map(Math.round))
+            if (n.matches('button') && (r.height < 43.5 || r.width < 30)) out.push(what + ' is small, ' + [r.width, r.height].map(Math.round))
+          }
+          const mode = document.querySelector('#mode span')
+          if (on(mode) && mode.scrollWidth > mode.clientWidth) out.push('what it may do is cut off')
+          return out`)
+        assert.deepEqual(slips, [], [width, height, letters, screen].join(' '))
+      }
+      await s.here(); await look('list')
+      await s.tap('Plan for the week'); await s.sees('Can you plan'); await look('chat')
+      await s.tap('#mode'); await look('mode'); await s.tap('#shut'); await s.until('!sheet.open')
+      await s.tap('#new'); await s.until('welcome.innerText'); await look('new')
+      await s.write('Words that need more than one line in the box. '.repeat(3)); await look('typed')
+      await s.js(`words.value = ''; words.dispatchEvent(new Event('input'))`)
+      await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)
+      await s.tap('All rights'); await s.sees('Full access'); await look('full')
+      await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)
+      await s.tap('#more'); await look('menu'); await s.tap('Lock now'); await s.sees('Locked'); await look('locked')
+      s.win.destroy()
+      await pc.close()
+    }
+  },
+}
+
+app.whenReady().then(async () => {
+  for (const [name, run] of Object.entries(CHECKS)) {
+    if (process.env.FC_ONLY && !name.includes(process.env.FC_ONLY)) continue
+    const [mine, parts] = (process.env.FC_PART || '0/1').split('/').map(Number)
+    if (seen++ % parts !== mine) continue
+    count++
+    const from = Date.now()
+    try {
+      await Promise.race([run(), wait(+process.env.FC_WAIT || 30000).then(() => { throw Error('took too long') })])
+      // A page that breaks one of its own rules says so in its console. A request without an answer is no mistake of the page.
+      for (const { pc, s } of worlds) assert.deepEqual([s.errors.filter((e) => !/Failed to load resource|pubKeyCredParams/.test(e)), pc.problems], [[], []])
+      console.log('ok   ' + name + '  ' + (Date.now() - from) + ' ms')
+    } catch (e) {
+      failed.push(name)
+      console.log('FAIL ' + name + '\n     ' + String(e.stack || e).slice(0, 1100).replace(/\n/g, '\n     '))
+    }
+    for (const w of BrowserWindow.getAllWindows()) w.destroy()
+    for (const { pc } of worlds.splice(0)) await pc.close().catch(() => {})
+  }
+  console.log(`${count - failed.length} of ${count} passed`)
+  app.exit(failed.length ? 1 : 0)
+})
+app.on('window-all-closed', () => {})
+setTimeout(() => { console.log('FAIL the whole run took too long'); app.exit(2) }, 110000)
+process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }) } catch {} })

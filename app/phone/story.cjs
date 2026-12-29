@@ -51,6 +51,11 @@ const words = (content, gap) => {
   const text = parts(content).filter((c) => c?.type === 'text' && typeof c.text === 'string').map((c) => c.text).join(gap)
   return text.length > LONGEST ? text.slice(0, LONGEST) + '\n\n… Your PC has the rest.' : text
 }
+// A message of the person: its words, how many files hang on it, and the number under which the phone sent it.
+const letter = ({ content, source } = {}) => {
+  const files = parts(content).filter((c) => c?.type !== 'text').length
+  return { text: words(content, '\n'), ...(files && { files }), ...(source?.rpcId && { req: String(source.rpcId) }) }
+}
 // The messages as they lie one below the other.
 function shelf() {
   const items = new Map()
@@ -67,6 +72,20 @@ class Story {
     // The steps that have begun and not ended, and the answer that is being written.
     this.steps = new Map()
     this.live = null
+    // What was written while a job runs lies in two lists of the engine. taken: what it has picked up, but not begun yet.
+    this.lists = { 'next-step': [], 'next-turn': [] }
+    this.taken = []
+    this.runs = false
+  }
+  /** The messages that wait. on: the PC has picked this one up, or does it in a moment. */
+  waits() {
+    return [...this.taken, ...this.lists['next-step'], ...this.lists['next-turn']].filter(({ m }) => m?.source?.kind === 'user').map(({ m, on }) => ({ id: String(m.id), ...letter(m), ...(on && { on: true }) }))
+  }
+  moved(change) {
+    const before = JSON.stringify(this.waits())
+    change()
+    const items = this.waits()
+    return JSON.stringify(items) === before ? [] : [{ t: 'waits', items }]
   }
   begin(id, at, name, args) {
     this.steps.set(id, { at, name, args })
@@ -84,8 +103,16 @@ class Story {
     if (type === 'user/message') {
       // The app and the engine add notes for the model in this place. Only what the person wrote is shown.
       if (data.source?.kind !== 'user' || (surfaceOp && surfaceOp !== 'append')) return []
-      const files = parts(data.content).filter((c) => c?.type !== 'text').length
-      return [{ t: 'add', item: { k: 'you', id: 'u' + seq, at: time, text: words(data.content, '\n'), ...(files && { files }), ...(data.source.rpcId && { req: String(data.source.rpcId) }) } }]
+      return [{ t: 'add', item: { k: 'you', id: 'u' + seq, at: time, ...letter(data) } }, ...this.moved(() => (this.taken = this.taken.filter(({ m }) => m.id !== data.id)))]
+    }
+    if (type === 'agent/inbox/spliced') {
+      const list = Object.hasOwn(this.lists, data.target) && this.lists[data.target]
+      return !list ? [] : this.moved(() => {
+        const came = (Array.isArray(data.inserted) ? data.inserted : []).map((m) => ({ m, on: data.target === 'next-step' || !this.runs })), ids = came.map(({ m }) => m?.id)
+        const out = list.splice(data.start, data.removedCount || 0, ...came)
+        this.taken = this.taken.filter(({ m }) => !ids.includes(m.id))
+        if (data.outcome !== 'canceled') this.taken.push(...out.map(({ m }) => ({ m, on: true })))
+      })
     }
     if (type === 'assistant/message') {
       const id = 'a' + data.turn + '.' + data.step, text = words(data.message?.content, '\n\n'), shown = this.live?.id === id && this.live.text
@@ -99,10 +126,16 @@ class Story {
       this.steps.delete(id)
       return [{ t: 'add', item: { k: 'step', id, at: s.at, ...step(s.name, s.args, data.error || data.message?.isError ? 'bad' : 'ok', words(data.message?.content, '\n')) } }]
     }
-    if (type === 'turn/start') return [{ t: 'run', on: true }]
+    if (type === 'turn/start') {
+      this.runs = true
+      return [{ t: 'run', on: true }]
+    }
     if (type === 'turn/end') {
       const why = ENDS[data.reason?.kind]
-      return [...this.leave(), ...(why ? [{ t: 'add', item: { k: 'end', id: 'e' + seq, at: time, text: why } }] : []), { t: 'run', on: false }]
+      this.runs = false
+      // After a stop the engine keeps what waits until somebody writes again.
+      const waits = this.moved(() => { this.taken = []; for (const list of Object.values(this.lists)) for (const x of list) x.on = false })
+      return [...this.leave(), ...(why ? [{ t: 'add', item: { k: 'end', id: 'e' + seq, at: time, text: why } }] : []), ...waits, { t: 'run', on: false }]
     }
     if (type === 'session/title') return typeof data.title === 'string' ? [{ t: 'title', title: data.title.slice(0, 200) }] : []
     if (type === 'permission/preset') return [{ t: 'mode', mode: mode(data.preset) }]
@@ -157,9 +190,13 @@ class Story {
         else if (s?.type === 'tool-call-chunks') feed({ type: 'tool-call-delta', index: s.index, id: s.id, name: s.name, argumentsDelta: (s.args || []).join('') })
       }
     }
-    const v = projections?.values || {}
+    const v = projections?.values || {}, ids = new Set()
     if (!running) take(this.leave())
-    return { t: 'open', title: typeof v.title === 'string' ? v.title.slice(0, 200) : '', mode: mode(v.permissions?.currentValue), run: running, now, ...page(items, records, hasMore) }
+    for (const k of Object.keys(this.lists)) this.lists[k] = (Array.isArray(v.inbox?.[k]) ? v.inbox[k] : []).map((m) => { ids.add(m?.id); return { m, on: running && k === 'next-step' } })
+    this.taken = running ? this.taken.filter(({ m }) => !ids.has(m.id)) : []
+    this.runs = running
+    const waits = this.waits()
+    return { t: 'open', title: typeof v.title === 'string' ? v.title.slice(0, 200) : '', mode: mode(v.permissions?.currentValue), run: running, now, ...(waits.length && { waits }), ...page(items, records, hasMore) }
   }
   /** Older messages, one page at a time. A step at the edge has its end on the page that the phone has already. */
   static older({ records = [], hasMore } = {}) {

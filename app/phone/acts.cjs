@@ -121,6 +121,15 @@ module.exports = (host) => {
         return going
       },
     },
+    /** A message that still waits comes back to the person. The page puts its words into the message box again. */
+    back: {
+      use: true, note: 'back',
+      async run({ chat, id }) {
+        if (typeof id !== 'string' || !ID.test(id)) throw wrong('This message could not be taken back.')
+        await link.call('session/updateQueue', { request: { sessionId: chatId(chat), itemId: id, action: { kind: 'remove' } } }).catch((e) => { throw e.gone ? e : wrong('Your PC has begun with this message already.') })
+        return {}
+      },
+    },
     stop: { use: true, note: 'stop', run: async ({ chat }) => { await link.call('session/cancel', { request: { sessionId: chatId(chat) } }); return {} } },
     mode: { use: true, note: 'mode', run: async ({ chat, mode: m }) => { await preset(chatId(chat), m); return { mode: m } } },
     model: {
