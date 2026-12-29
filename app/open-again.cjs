@@ -27,6 +27,8 @@ const PARTS = /\s*(?:[,;]\s|[.!]\s|\b(?:and then|then|and)\b)\s*/i
 const NOT = /\b(?:how (?:do|can|would|to)|why|don['’]?t|do not|never|without|instead of|close|not open|https?:|www\.)\b|\bin (?:chrome|edge|firefox|excel|word|safari)\b/i
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
 
+// "Open sent.msg so that I can see it": no other view here shows a mail, and the model only read it and said that it was open.
+const MAIL = /(?:\b(?:the|my|this|that) )?(?:\b(?:e-?mail|mail|message|file) )?(?:"[^"\n]{1,200}\.(?:eml|msg)"|(?:[a-z]:[\\/])?(?:[\w-]+[\\/])*[\w-]+(?:\.[\w-]+)*\.(?:eml|msg)\b)/i
 const asked = (ask) => {
   const s = String(ask || '').trim()
   if (!s || s.length > 200 || NOT.test(s)) return ''
@@ -34,7 +36,7 @@ const asked = (ask) => {
   if (before.some((p) => MAKES.test(p) && !EDITS.test(p))) return ''
   if (before.some((p) => EDITS.test(p))) return 'after'
   if (HERE.test(s) && (SHOW.test(s) || THING.test(s))) return THING.test(s) || KINDS.some(([w]) => w.test(s.replace(HERE, ' '))) || s.search(FILE) >= 0 ? 'browser' : ''
-  return BARE.test(s) ? 'bare' : ''
+  return BARE.test(s) || (MAIL.test(s) && BARE.test(s.replace(MAIL, 'the file'))) ? 'bare' : ''
 }
 // The files that this chat speaks of, the newest first.
 function files(before, folder) {

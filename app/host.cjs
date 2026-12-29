@@ -1377,6 +1377,10 @@ if (!app.requestSingleInstanceLock()) {
         if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame) return {}
         return require('./file-names.cjs').find(folder, names)
       })
+      ipcMain.handle('fc-mail', (e, file) => {
+        if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame) return false
+        return side.mail(file)
+      })
       ipcMain.on('fc-wake', (e) => {
         if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame) void Promise.resolve(wake()).catch(() => {})
       })

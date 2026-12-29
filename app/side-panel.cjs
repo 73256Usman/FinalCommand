@@ -99,6 +99,16 @@ class Side {
     this.relayout()
     return true
   }
+  // A click on the name of a mail. The viewer beside the chat knows no mails: it showed the raw source of one kind and nothing of the
+  // other. false: this is no mail that can be shown, so the click goes on to that viewer.
+  async mail(file) {
+    if (typeof file !== 'string' || !path.isAbsolute(file) || /^[\\/]{2}/.test(file) || !/\.(?:eml|msg)$/i.test(file)) return false
+    // Made ready first. A damaged file opens no empty panel, and a page that the person has open keeps its tab.
+    let url
+    try { if (!require('./doc-page.cjs').shows(file)) return false; url = await this.browser.serve(file, '', '') } catch { return false }
+    if (this.browser.current?.url) this.browser.open()
+    return this.do('go', url)
+  }
   // The document that is shown, once more in Downloads. Windows copies its own note about where a file came from along with it.
   async copy(file) {
     const to = this.browser.spot(path.basename(file)), name = path.basename(to)

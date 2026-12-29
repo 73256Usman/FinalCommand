@@ -1131,7 +1131,10 @@ window.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('click', (e) => {
     const p = fileAt(e)
     if (!p || String(getSelection())) return
-    document.dispatchEvent(new CustomEvent('fc-file', { detail: JSON.stringify({ sid: p.sid, path: p.path }) }))
+    const beside = () => document.dispatchEvent(new CustomEvent('fc-file', { detail: JSON.stringify({ sid: p.sid, path: p.path }) }))
+    // A mail opens as a readable page in the browser panel. Everything else, and what is no mail after all, opens in the viewer.
+    if (/\.(?:eml|msg)$/i.test(p.path)) ipcRenderer.invoke('fc-mail', p.path).then((shown) => shown || beside(), beside)
+    else beside()
   })
   document.addEventListener('focusin', (e) => {
     if (pop && !pop.contains(e.target) && !anchor.contains(e.target)) closePop()

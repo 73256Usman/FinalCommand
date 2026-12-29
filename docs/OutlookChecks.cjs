@@ -243,6 +243,14 @@ async function main() {
   // "Show sent.msg in the browser" opens it at once, and a text file of another program is not taken for a mail.
   const again = (f) => require('../app/open-again.cjs').start(`show ${f} in the browser`, [], work, new Set(['web_browser']))
   assert.equal(again('sent.msg')?.input.url, at('sent.msg')); assert.equal(again('carrier.eml')?.input.url, at('carrier.eml'))
+  for (const s of ['open sent.msg so that I can see it', 'please open sent.msg', 'show me the mail sent.msg', 'open "sent.msg" for me']) assert.equal(require('../app/open-again.cjs').start(s, [], work, new Set(['web_browser']))?.input.url, at('sent.msg'), s)
+  for (const s of ['open sent.msg in outlook', 'open sent.msg and tell me who wrote it', 'open robot.msg', 'read sent.msg']) assert.equal(require('../app/open-again.cjs').start(s, [], work, new Set(['web_browser'])), null, s)
+  // A click on the name in an answer.
+  const { Side } = require('../app/side-panel.cjs'), did = []
+  const click = (f, url = '') => Side.prototype.mail.call({ browser: { current: { url }, open: () => did.push('tab'), serve: async (x) => { await page.html(x); return 'page:' + path.basename(x) } }, do: async (op, v) => { did.push(op + ' ' + v); return true } }, f)
+  assert.equal(await click(at('sent.msg')), true); assert.equal(await click(at('carrier.eml'), 'http://x.example'), true)
+  for (const f of [at('robot.msg'), at('torn.msg'), at('gone.eml'), 'sent.msg', '\\\\pc\\share\\a.msg', null]) assert.equal(await click(f), false, String(f))
+  assert.deepEqual(did, ['go page:sent.msg', 'tab', 'go page:carrier.eml'])
   const pro = await require('../app/pro-workbench.cjs').docAnalytics({ action: 'extract_doc', file: at('sent.msg') }, work)
   assert.match(JSON.stringify(pro), /4711 kWh/)
   pass('the preview and the document tool show an Outlook mail')
