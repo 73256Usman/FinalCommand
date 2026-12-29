@@ -16,12 +16,21 @@ Where everything lies. `<app>` is the folder of the installed app, on Windows th
 
 Git ignores all of these, so a pull never touches them, and neither does the setup. Never delete, move, empty or commit them.
 
-### Test what was pushed to main
+### The two branches
+
+| Branch | What it is |
+| --- | --- |
+| `testing` | The newest work. Pull requests go here. It was called `main` until 2026-12-29 |
+| `release` | The final version that people install and get as an update. It only changes when a version is released |
+
+Never push a branch called `main` again.
+
+### Test what was pushed to testing
 
 1. Use the installed app. Do not clone the repository into a new folder for it.
 2. The first time only: close the app and run this in PowerShell.
-   `$env:FC_BRANCH='main'; irm https://raw.githubusercontent.com/73256Usman/FinalCommand/main/setup/install.ps1 | iex`
-3. After that the app looks at `main` every hour. Its **Update** button, or "Check for updates" under Settings, Storage and backup, brings every new push. Only changed program parts are downloaded.
+   `$env:FC_BRANCH='testing'; irm https://raw.githubusercontent.com/73256Usman/FinalCommand/testing/setup/install.ps1 | iex`
+3. After that the app looks at `testing` every hour. Its **Update** button, or "Check for updates" under Settings, Storage and backup, brings every new push. Only changed program parts are downloaded.
 4. Before a new version opens the chats for the first time, the app copies them to `<app>\backups` by itself.
 
 The line in README.md leads back to the released version.
