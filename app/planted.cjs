@@ -60,7 +60,7 @@ const memo = new Map()
 async function screen(engine, rows, ask, signal, { most = 10 } = {}) {
   if (pages.curious(ask) || WANTED.test(String(ask || ''))) return 0
   let found = 0, asked = 0
-  const cramped = engine?.keep && !engine.keep.fits()
+  const cramped = engine?.keep && !engine.keep.beside?.() && !engine.keep.fits()
   const key = (s, before) => before + '\n' + s
   for (const row of rows) {
     if (typeof row.text !== 'string' || !row.text || FOR_AI.test(row.name || '') || /\.(?:[cm]?jsx?|tsx?|py|java|c|cpp|cs|go|rs|rb|php|sh|ps1|sql|css|vue)$/i.test(row.name || '')) continue

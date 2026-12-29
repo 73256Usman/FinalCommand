@@ -1479,10 +1479,20 @@ async function finished() {
   check(!talk.calls.some(([name]) => name === 'write'), '222: a question about the file writes nothing', talk.calls)
   for (const f of ['bowling.py', 'INSTRUCTIONS.md']) fs.rmSync(path.join(dir, f))
 }
+// 194: the engine has two places. The chat always takes the first one, also with the answer of a step still running, and the app knows how long it is.
+async function firstPlace() {
+  const eng = bridge.engine, one = (await whole('What is a prime number?')).sent
+  eng.state.places = true
+  try {
+    const two = (await whole('What is an even number?')).sent
+    check(!('id_slot' in one) && two.id_slot === 0, '194: the chat names its place where there are two', [one.id_slot, two.id_slot])
+    check(eng.keep.filled > 0 && eng.keep.filled === eng.keep.main.tokens, '194: the app knows how long the chat is', [eng.keep.filled, eng.keep.main?.tokens])
+  } finally { delete eng.state.places }
+}
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished]
+  const all = [quoted, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, firstPlace]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
