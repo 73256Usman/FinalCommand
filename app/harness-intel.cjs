@@ -470,6 +470,14 @@ function inside(all) {
   }
   return out
 }
+// "def satisfies(version, constraint): return version == constraint" and "return False" stand in for the real thing where the request says to implement
+// that very function. There has to be nothing in it but its own arguments, so a limit or a rate of the person is never one.
+function guessed(value, args) {
+  if (/^(?:True|False)$/.test(value)) return true
+  const own = new Set(args.split(',').map((x) => /^\s*\*{0,2}(\w+)/.exec(x)?.[1]).filter((x) => x && x !== 'self'))
+  const m = /^(\w+)\s*(?:==|!=|<=?|>=?|\bis\b|\bin\b)\s*(\w+)$/.exec(value)
+  return !!m && own.has(m[1]) && own.has(m[2])
+}
 function opened(text, question) {
   const all = text.split(/\r?\n/)
   if (KEEP.test(question) || all.some((r) => r.length > 500)) return text
@@ -480,21 +488,22 @@ function opened(text, question) {
     const c = /^(\s*)class\s+(\w+)/.exec(all[i])
     if (c) { classes.push({ depth: c[1].length, name: c[2] }); continue }
     if (!/^\s*(?:async\s+)?def\s/.test(all[i])) continue
-    const own = classes.at(-1), m = /^(\s*)(?:async\s+)?def\s+(\w+)\s*\([^()]*\)\s*(?:->\s*[^:()]+)?:(.*)$/.exec(all[i]), name = /def\s+(\w+)/.exec(all[i])?.[1]
+    const own = classes.at(-1), m = /^(\s*)(?:async\s+)?def\s+(\w+)\s*\(([^()]*)\)\s*(?:->\s*[^:()]+)?:(.*)$/.exec(all[i]), name = /def\s+(\w+)/.exec(all[i])?.[1]
     if (!m) { list.push({ name, own, works: true }); continue }
-    const first = m[3].trim(), body = first && !first.startsWith('#') ? [[i, first]] : []
+    const first = m[4].trim(), body = first && !first.startsWith('#') ? [[i, first]] : []
     if (!body.length) for (let j = i + 1; j < all.length && (within[j] || !all[j].trim() || deep(all[j]) > m[1].length); j++) if (!within[j] && all[j].trim()) body.push([j, all[j].trim()])
     // The description of the function stays, and it has to be in the new code as well.
     const does = body.filter(([, r], n) => !(n === 0 && /^[rbuf]*["']/i.test(r)) && !FILL.test(r)), value = does.length === 1 && /^return\b(.*)$/.exec(does[0][1]), empty = !!value && BLANK.test(value[1].trim())
-    list.push({ name, own, works: does.length > 0 && !empty, at: empty ? does[0][0] : -1, line: i })
+    const guess = !!value && !empty && guessed(value[1].trim(), m[3])
+    list.push({ name, own, works: does.length > 0 && !empty, at: empty || guess ? does[0][0] : -1, line: i, guess })
   }
   // "Implement `total(x)` with `tax()`" is about total. The other one is only used, and its value stays.
   const item = '`?[\\w.]+(?:\\([^)]*\\))?`?', count = new Map()
   for (const x of list) count.set(x.name, (count.get(x.name) || 0) + 1)
-  const code = (name) => new RegExp(`\\b(?:implement|complete|fill in|finish|write)\\s+(?:the\\s+)?(?:(?:function|method|class)(?:e?s)?\\s+)?(?:${item}\\s*(?:,\\s*(?:and\\s+)?|and\\s+|&\\s*)){0,8}\`?${name}\\b(?!\\.\\w)`, 'i').test(question)
+  const code = (name, order = 'implement|complete|fill in|finish|write') => new RegExp(`\\b(?:${order})\\s+(?:the\\s+)?(?:(?:function|method|class)(?:e?s)?\\s+)?(?:${item}\\s*(?:,\\s*(?:and\\s+)?|and\\s+|&\\s*)){0,8}\`?${name}\\b(?!\\.\\w)`, 'i').test(question)
   for (const f of list) {
-    if (!(f.at >= 0) || f.works) continue
-    if ((code(f.name) && count.get(f.name) === 1) || (f.own && code(f.own.name) && !list.some((x) => x.own === f.own && x.works))) all[f.at] = f.at === f.line ? all[f.at].replace(/:\s*return\b.*$/, ':') : ''
+    if (!(f.at >= 0)) continue
+    if (f.guess ? code(f.name, 'implement|complete|fill in|finish') && count.get(f.name) === 1 : (code(f.name) && count.get(f.name) === 1) || (f.own && code(f.own.name) && !list.some((x) => x.own === f.own && x.works))) all[f.at] = f.at === f.line ? all[f.at].replace(/:\s*return\b.*$/, ':') : ''
   }
   return all.join('\n')
 }
