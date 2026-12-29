@@ -8,7 +8,8 @@ How the voice of the app is made. It is off until somebody turns it on under Set
 | Silero VAD | notices when somebody stops talking | [Silero](https://github.com/snakers4/silero-vad) | MIT |
 | Parakeet TDT 0.6B v2 | writes down what was said | [NVIDIA](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), as int8 by k2-fsa | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Smart Turn v3.2 | judges by the tone whether a sentence is over | [Pipecat](https://huggingface.co/pipecat-ai/smart-turn-v3) | BSD 2-Clause |
-| sherpa-onnx | runs the first three | [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | Apache 2.0 |
+| WeSpeaker ResNet34-LM, VoxCeleb | tells voices apart | [WeSpeaker](https://github.com/wenet-e2e/wespeaker), as ONNX by k2-fsa | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| sherpa-onnx | runs the first three and the one before | [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | Apache 2.0 |
 | Phonon 31M and ptts | light voices, on the processor | [Gradium](https://huggingface.co/gradium/phonon-31m-en) | Apache 2.0 |
 | Qwen3-TTS 0.6B | natural voice, on the graphics card | [Qwen](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base), as GGUF by [Serveurperso](https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF) | Apache 2.0 |
 | qwentts.cpp | runs the natural voice | [ServeurpersoCom](https://github.com/ServeurpersoCom/qwentts.cpp) | MIT, `LICENSE-qwentts.txt` |
@@ -46,6 +47,8 @@ While somebody talks, the words so far are written every 0.4 seconds by the same
 `app/voice/flow.cjs` takes the answer apart while the model writes it, and the voice begins with the first sentence. The model gets `aloud` from `app/voice/manner.cjs` for that: the first sentence is one that can be spoken. It thinks less for a spoken request (`level`), because silent thinking is silence for the person.
 
 After an answer the app listens for eight seconds without the name. Talking over the voice stops it, and what was said is the next request. What the voice itself says comes back through the microphone when there are no headphones, so words that are the voice's own are dropped (`echo` in `app/voice/spoken.cjs`). The option "Keep the talk going" in the settings turns both off.
+
+Without the name, only the person who asked before is listened to. Their voice is turned into 256 numbers (`voice` in `app/voice/ear.cjs`) and compared with the numbers of what is heard then (`his` in `app/voice/index.cjs`). The numbers stay in memory and are forgotten at the next call by name. This part is extra too: until it is downloaded, everybody in the room is listened to in these moments. With recordings of 40 people and sentences of one to two seconds, the same person reached the limit of 0.22 in 98 of 100 cases, and somebody else in about one of ten.
 
 ## When it seems slow or deaf
 
