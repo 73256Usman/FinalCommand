@@ -43,17 +43,19 @@ const answer = (x, ok = true) => async () => ({ ok, text: async () => (typeof x 
   await new Promise((r) => setTimeout(r, 1200)); assert.equal(closes, 0)
   fs.writeFileSync(path.join(v.root, '.setup/ready'), String(process.pid)); await new Promise((r) => setTimeout(r, 1300)); assert.ok(closes >= 1); pass()
   child.emit('exit', 0); assert.equal(v.state().running, false); assert.ok(told >= 3); pass()
-  // Who installed from main to test hears of every change that was pushed there, and the setup is told to stay on main.
+  // Who installed from testing hears of every change that was pushed there, and the setup is told to stay on testing.
   const sha = (n) => String(n).repeat(40), commit = (n, message) => ({ sha: sha(n), commit: { message } }), from = (root, b) => (fs.writeFileSync(path.join(root, 'setup/build.json'), typeof b === 'string' ? b : JSON.stringify(b)), root)
   const pushed = [commit(4, 'Merge pull request #9 from a/b\n\nKeep the light\u202e behind the box'), commit(3, 'A single step'), commit(2, 'Release 0.9.14'), commit(1, 'Older')]
   const main = async (b, get, more) => { const x = new Updates({ root: from(copy('main'), b), get, ...more }); return [x, await x.look()] }
-  let [t, m] = await main({ branch: 'main', commit: sha(2) }, async (url) => (seen.push(url), answer(pushed)()))
-  assert.match(seen.at(-1), /^https:\/\/api\.github\.com\/repos\/[\w/]+\/commits\?sha=main&/); assert.deepEqual(m.next, { version: 'main 4444444', notes: ['Keep the light behind the box'] }); assert.equal(m.version, '1.0 (main 2222222)'); pass()
-  t.spawn = (...x) => (calls.push(x), child); t.install(() => {}); assert.equal(calls.at(-1)[2].env.FC_BRANCH, 'main'); child.emit('exit', 0); assert.equal(calls[0][2].env.FC_BRANCH, undefined); pass()
-  assert.equal((await main({ branch: 'main', commit: sha(4) }, answer(pushed)))[1].next, null, 'Already the newest')
-  assert.deepEqual((await main({ branch: 'main', commit: sha(3) }, answer([commit(5, 'Fix the sound\n\nLong text'), commit(3, 'x')])))[1].next.notes, ['Fix the sound'])
-  assert.equal((await main({ branch: 'main', commit: '' }, answer(pushed)))[1].next.version, 'main 4444444', 'An unknown change counts as old'); pass()
-  for (const get of [answer('', false), answer('{"message":"rate limit"}'), answer([]), answer([{ sha: 'x' }]), async () => { throw Error('offline') }]) { [, m] = await main({ branch: 'main', commit: sha(2) }, get); assert.equal(m.next, null); assert.equal(m.reached, false) }
+  let [t, m] = await main({ branch: 'testing', commit: sha(2) }, async (url) => (seen.push(url), answer(pushed)()))
+  assert.match(seen.at(-1), /^https:\/\/api\.github\.com\/repos\/[\w/]+\/commits\?sha=testing&/); assert.deepEqual(m.next, { version: 'testing 4444444', notes: ['Keep the light behind the box'] }); assert.equal(m.version, '1.0 (testing 2222222)'); pass()
+  t.spawn = (...x) => (calls.push(x), child); t.install(() => {}); assert.equal(calls.at(-1)[2].env.FC_BRANCH, 'testing'); child.emit('exit', 0); assert.equal(calls[0][2].env.FC_BRANCH, undefined); pass()
+  assert.equal((await main({ branch: 'testing', commit: sha(4) }, answer(pushed)))[1].next, null, 'Already the newest')
+  assert.deepEqual((await main({ branch: 'testing', commit: sha(3) }, answer([commit(5, 'Fix the sound\n\nLong text'), commit(3, 'x')])))[1].next.notes, ['Fix the sound'])
+  assert.equal((await main({ branch: 'testing', commit: '' }, answer(pushed)))[1].next.version, 'testing 4444444', 'An unknown change counts as old'); pass()
+  for (const get of [answer('', false), answer('{"message":"rate limit"}'), answer([]), answer([{ sha: 'x' }]), async () => { throw Error('offline') }]) { [, m] = await main({ branch: 'testing', commit: sha(2) }, get); assert.equal(m.next, null); assert.equal(m.reached, false) }
+  // A copy from the time when the branch was called main goes on with testing.
+  [t, m] = await main({ branch: 'main', commit: sha(2) }, async (url) => (seen.push(url), answer(pushed)())); assert.match(seen.at(-1), /commits\?sha=testing&/); assert.equal(m.next.version, 'testing 4444444'); t.spawn = (...x) => (calls.push(x), child); t.install(() => {}); assert.equal(calls.length, 3); assert.equal(calls.at(-1)[2].env.FC_BRANCH, 'testing'); child.emit('exit', 0); pass()
   // Everyone else stays on released versions, whatever the note holds.
   for (const b of [{ branch: 'release', commit: sha(2) }, { branch: 'evil', commit: '../x' }, '{']) { [, m] = await main(b, async (url) => (seen.push(url), answer({ version: '1.3' })())); assert.match(seen.at(-1), /\/release\/app\/version\.json$/); assert.equal(m.version, '1.0'); assert.equal(m.next.version, '1.3') } pass()
 
