@@ -259,8 +259,11 @@ class Voice {
   }
   fromPage(what, body) {
     if (what === 'sound') {
-      if (this.meter) { let top = 0; const s = new Int16Array(body.buffer, body.byteOffset, body.byteLength >> 1); for (const v of s) top = Math.max(top, Math.abs(v)); this.meter(Math.min(1, top / 32768)) }
+      let top = 0
+      for (const v of new Int16Array(body.buffer, body.byteOffset, body.byteLength >> 1)) top = Math.max(top, Math.abs(v))
+      this.meter?.(Math.min(1, top / 32768))
       this.fed += body.byteLength / 32000
+      this.diary.hear(top / 32768, body.byteLength / 32000)
       this.tellEar({ sound: Buffer.from(body.buffer, body.byteOffset, body.byteLength).toString('base64') })
     } else if (what === 'devices') { this.devices = body; this.show() }
     else if (what === 'playing') { if (body === this.turn) { this.diary.mark('sound'); this.go('speaking'); if (this.now) this.now.heard ??= Date.now(); this.tellEar({ talking: true, going: this.person && !!this.carried }); this.shutCarry(); void this.mics().catch(() => {}) } }
@@ -365,6 +368,7 @@ class Voice {
     }
     if (what === 'maybe') {
       const free = () => (this.phase === 'idle' && !this.telling) || this.phase === 'thinking'
+      if (this.diary.tally && last) this.diary.tally.calls++
       if (!free() || !this.options.voiceWake || !this.sharp()) return
       // The first look comes early. When there is no time for it, the second one is enough.
       if (!last && this.pen?.open.size) return
