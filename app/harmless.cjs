@@ -54,14 +54,14 @@ function mine(file, folder) {
 const READS = new Set('read read_image grep glob present inspect_table read_document project_lookup capture_summary code_symbols compare_sources data_profile dependency_review file_identity inventory_summary log_profile ocr_page repo_map review_skill bandit_review'.split(' '))
 const PLACE = /path|file|folder|dir|root|source|^(?:left|right|before|after|a|b|cwd|name)s?$/i
 const compares = (a, folder, ...more) => [a.file, a.other].every((f) => typeof f === 'string' && f.trim() && !f.includes('|') && mine(f, folder)) && Object.keys(a).every((k) => ['action', 'file', 'other', ...more].includes(k) || a[k] === undefined || a[k] === null || a[k] === '')
-function reads(name, args, folder) {
+function reads(name, args, folder, known = READS) {
   if (!project(folder)) return false
   if (name === 'doc_analytics' && String(args?.action).trim() === 'extract_doc') return !args.outputPath && !!args.file && String(args.file).split('|').every((f) => mine(f, folder))
   // Which fields a PDF form has. Without a result and without values nothing is written.
   if (name === 'doc_analytics' && String(args?.action).trim() === 'change_pdf') return String(args.change).trim() === 'fill_form' && !!args.file && mine(args.file, folder) && Object.keys(args).every((k) => ['action', 'change', 'file'].includes(k) || args[k] === undefined || args[k] === null || args[k] === '')
   // What differs between two files of the project. Without a page nothing is written.
   if (name === 'doc_analytics' && String(args?.action).trim() === 'compare_files') return compares(args, folder)
-  if (!READS.has(name)) return false
+  if (!known.has(name)) return false
   const fine = (v, key) =>
     Array.isArray(v) ? v.every((x) => fine(x, key))
     : v && typeof v === 'object' ? Object.entries(v).every(([k, x]) => fine(x, k))
@@ -105,7 +105,12 @@ const LISTS = new Set('get-childitem gci ls dir get-item gi resolve-path get-loc
 const glances = (command) => !/(?:^|[^-=\d])>{1,2}(?!\s*(?:\$null|&\d))/.test(String(command || '')) && String(command || '').split(/[;|&(){}\r\n]+/).map((x) => /^\s*([\w.-]+)/.exec(x)?.[1].toLowerCase()).filter(Boolean).every((x) => LOOK.has(x) || /^(?:cd|set-location|start-sleep|sleep|where-object|where|foreach-object|foreach|if|else|echo|findstr|grep|head|tail)$/.test(x))
 // Parameters that reach beyond the files named in the command. PowerShell takes every shorter form of a name, too.
 const BEYOND = 'computername credential stream asjob outvariable pipelinevariable'.split(' ')
-// more judges a command that does something else than look, for Auto.
+// more judges a command that does something else than look, for Auto. With it, a few more ways of looking are understood as well:
+// "&&" between two commands, errors that are thrown away, and a comparison in curly brackets that only names a property.
+const VALUE = String.raw`(?:'(?:[^'\r\n]|'')*'|"[^"$\`\r\n]*"|-?\d+(?:\.\d+)?(?:[KMGT]B)?|\$(?:true|false|null))`, PROPERTY = String.raw`\$(?:_|PSItem)(?:\.[A-Za-z]\w*)*(?![\w.(\[:])`
+const TEST = String.raw`(?:(?:!|-not\s)\s*)?${PROPERTY}(?:\s+-[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains)\s+${VALUE})?`
+const BLOCK = RegExp(String.raw`^\{\s*(${TEST}(?:\s+-(?:and|or)\s+${TEST})*)\s*\}(?=\s|[|;)]|$)`, 'i')
+const WHERE = /^(?:where-object|where|\?)$/, EACH = /^(?:foreach-object|foreach|%)$/
 function looksOnly(command, folder, more) {
   let rest = String(command || '').trim()
   if (!rest || rest.length > 1500 || !project(folder)) return false
@@ -126,7 +131,11 @@ function looksOnly(command, folder, more) {
         if (!m || rest[m[0].length] === '(') return null
         line.at(-1).at(-1).push({ group, part: m[1] })
       }
-      else if ((m = /^\s*(?:;|\r?\n)\s*/.exec(rest))) line.push([[]])
+      else if ((m = /^\s*(?:;|\r?\n)\s*/.exec(rest) || (more && /^\s*&&\s*/.exec(rest)))) line.push([[]])
+      else if (more && (m = /^\s+2>(?:&1|\s*\$null)(?=\s|[|;)]|$)/i.exec(rest))) {}
+      else if (more && (m = BLOCK.exec(rest))) line.at(-1).at(-1).push({ block: m[1] })
+      // "%" is a name only where a command begins.
+      else if (more && !line.at(-1).at(-1).length && (m = /^%(?=\s*\{)/.exec(rest))) line.at(-1).at(-1).push({ text: '%' })
       else if ((m = /^\s*\|\s*/.exec(rest))) line.at(-1).push([])
       else if ((m = /^'((?:[^'\r\n]|'')*)'/.exec(rest) || /^"([^"$`\r\n]*)"/.exec(rest))) line.at(-1).at(-1).push({ text: m[1], quoted: true })
       // PowerShell reads the long dashes of a text program as the start of a parameter, too.
@@ -146,7 +155,11 @@ function looksOnly(command, folder, more) {
     if (first.group) return w.length === 1 && fed === 'none' && inner(first)
     if (first.quoted) return false
     // For Auto: a command of its own that makes something. Nothing is piped into it, and every word stands there as it is.
-    if (more && fed === 'none' && w.every((x) => !x.group) && more(w)) return 'made'
+    if (more && fed === 'none' && w.every((x) => !x.group && !x.block) && more(w)) return 'made'
+    // What is compared or shown here is a property of what came in. "Where-Object" hands the same files on.
+    if (more && fed !== 'none' && (WHERE.test(name) || EACH.test(name)) && w.length === 2 && w[1].block) return WHERE.test(name) ? fed : /^\$(?:_|PSItem)[\w.]*$/i.test(w[1].block) && 'made'
+    if (more && fed !== 'none' && WHERE.test(name) && /^[A-Za-z]\w*$/.test(w[1]?.text || '') && !w[1].quoted && (w.length === 2 || (w.length === 4 && /^-[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch)$/i.test(w[2].text || '') && w[3].text !== undefined && (w[3].quoted || !/^-[a-z]/i.test(w[3].text))))) return fed
+    if (w.some((x) => x.block)) return false
     if (!LOOK.has(name)) return /^-[a-z]+$/i.test(first.text) && w.every((x, i) => !x.group && fine(x, i, w)) && 'made'
     const opens = OPENS.has(name), pattern = name === 'select-string' || name === 'sls'
     // Lines of text that are searched are no places. Everything else that is piped into such a step would be opened.
@@ -203,4 +216,6 @@ const stopped = new Set()
 // A command counts names from its own folder, and that has to be the project.
 const atHome = (args, folder) => !args?.workdir || low(path.resolve(folder, String(args.workdir))) === low(path.resolve(folder))
 const quiet = (name, args, folder) => reads(name, args, folder) || searches(name, args) || looks(name, args, folder) || ((name === 'pwsh' || name === 'bash') && atHome(args, folder) && looksOnly(args?.command, folder))
-module.exports = { shown, show, quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, compares, looksOnly, glances, project, SECRET, GIVEN }
+// The files that a query in Auto may read, see query() in auto-mode.cjs. Its engine opens no other.
+const only = new WeakMap(), again = (code, args) => refused.has(mark(code, args))
+module.exports = { reads, only, again, shown, show, quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, compares, looksOnly, glances, project, SECRET, GIVEN }

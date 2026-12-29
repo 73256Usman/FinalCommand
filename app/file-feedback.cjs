@@ -36,6 +36,10 @@ function plain(value) {
 }
 // The app keeps the numbered originals for its own checks. Only the outgoing copy changes.
 // The same call failed the same way again. Without a clear word a small model runs it a fifth time.
+const ROW = String.raw`"(?:[^"\\]|\\.)*"`, CHANGES = new RegExp(`"fileChanges":\\s*\\[\\s*(?:${ROW}(?:\\s*,\\s*${ROW})*)?\\s*\\]`)
+// A script that saved nothing but files that stayed as they were. A file that was moved beside them is a change.
+const SAVED = String.raw`"saved (?:[^"\\]|\\.)*?, but NOTHING in it is different(?:[^"\\]|\\.)*"`, IDLE = new RegExp(`"fileChanges":\\s*\\[\\s*${SAVED}(?:\\s*,\\s*${SAVED})*\\s*\\]`)
+const LOST = /^\s*(?:<[a-z_]+>)?\s*Error: old_string\b/
 function repeats(messages, state) {
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
   const seen = new Map()
@@ -57,7 +61,16 @@ function repeats(messages, state) {
     if (!f) continue
     const value = text(m) || ''
     const bad = BAD.test(value)
-    if (/"fileChanges":\s*\["/.test(value)) { if (bad) half(f.name + f.arguments, value); else changed(f.name + f.arguments); log.push(shape(f.name + f.arguments)) }
+    // A script that saved the same file as it was changed nothing.
+    const idle = !bad && IDLE.test(value)
+    if (/"fileChanges":\s*\["/.test(value)) { if (bad) half(f.name + f.arguments, value); else if (!idle) changed(f.name + f.arguments); log.push(shape(f.name + f.arguments)) }
+    // Every other step that is more than a look may have changed what a script reads or what stands in a file. An undo, a command and a download say nothing about it.
+    if ((!bad || /^(?:pwsh|bash)$/.test(f.name)) && !/^(?:run_python|read|glob|grep|research_web|web_fetch|more_tools|todo\w*|ask_\w+)$/.test(f.name) && !(/^(?:pwsh|bash)$/.test(f.name) && require('./harmless.cjs').glances(code(f.arguments)))) {
+      for (const w of went.values()) w.idle = false
+      for (const k of seen.keys()) if (/^(?:write|edit)\{/.test(k)) seen.delete(k)
+    }
+    // "The file has not been read" is no obstacle any more once it was.
+    if (!bad && f.name === 'read') for (const k of seen.keys()) if (/^(?:write|edit)\{/.test(k) && !LOST.test(failures.get(k) || '')) seen.delete(k)
     if (!bad) {
       // A step that went well and still brings nothing new.
       if (/^(?:write|edit|str_replace\w*|apply_patch)$/.test(f.name)) {
@@ -84,11 +97,13 @@ function repeats(messages, state) {
         if (old?.hand && found.has(m)) continue
       }
       const key = f.name + f.arguments, said = value.replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '').replace(/"(?:created|changed) (?=[^"]*")/g, '"wrote ') // The first run makes a file, the next ones change it.
-      const last = went.get(key)
-      if (last?.said === said) {
+      const last = went.get(key), rest = said.replace(CHANGES, '')
+      // The first run says "created" with what is in the file, and the next one that nothing in it is different: that is the same result.
+      if (last && (last.said === said || (idle && last.rest === rest))) {
+        last.idle = idle
         last.times++
         found.set(m, `\n\nThis is the same step as before, letter for letter, with the same result (${last.times} times now). It will never give another one. ${last.times > 2 ? 'Change the approach now: another tool, a simpler script, or go on with the next part of the request.' : 'If something is missing in the result, the step itself has to be written differently.'}`)
-      } else went.set(key, { said, times: 1 })
+      } else went.set(key, { said, rest, times: 1 })
       continue
     }
     const key = f.name + f.arguments
@@ -101,7 +116,7 @@ function repeats(messages, state) {
       if (same) found.set(m, same)
     }
   }
-  if (state) Object.assign(state, { went, seen, crashes, log })
+  if (state) Object.assign(state, { went, seen, failures, crashes, log })
   return found
 }
 // Would this step only bring what it brought before? One failure of a script, two of a command or three identical results are enough.
@@ -109,6 +124,9 @@ function repeats(messages, state) {
 const stuck = (messages, call) => !!why(messages, call)
 // The reason in words for the model, or an empty string.
 const SAME = 'That exact step already ran, and nothing has changed since, so it would bring the same result. Read that result above, then write the step in a different way, use another tool, or go on with the next part of the request.'
+const UNFOUND = 'That exact edit was already refused, and the file has not changed since, so it would be refused again. The text in old_string does not stand in this file like that. Read the file and copy the lines from it, or go on without this change if the text belongs to a script that you only ran.'
+const SEVERAL = 'That exact edit was already refused, and the file has not changed since, so it would be refused again. The text in old_string stands in this file more than once. Take the lines around it into old_string as well, so that only one place fits, or set replace_all to true to change every place.'
+const DONE = 'That exact script already wrote its file, and the last time nothing in the file was different any more. The file is saved. Do not run the script again. If something is still wrong or missing in the file, write a different step for it, otherwise finish with the answer.'
 function why(messages, call) {
   const f = call?.function
   if (f?.name === 'web_browser') return seen(messages, f) ? SAME : ''
@@ -118,6 +136,13 @@ function why(messages, call) {
   repeats(messages, state)
   if (/\*\.bak/.test(shape(key)) && state.log.length > 1 && state.log.slice(-2).every((k) => k === shape(key))) return 'A kept copy was already put back twice in a row, and each time the app only keeps one more copy of what was there before. Do not copy any of them again. Read the file as it is now, and change only what is still missing in it with the edit tool.'
   if (circle(state.log, shape(key))) return 'This step and the ones after it have already taken turns with each other: one takes back what the other one does, so the files only go back and forth. Do not run any of them again. Look at the file as it is now, decide which version is right, and change only what is still missing in it.'
+  // The text was not found, or stands there more than once. The file is still the same, so the same letters fail again.
+  if (/^(?:write|edit)$/.test(f.name) && state.seen.get(key)) {
+    const said = state.failures.get(key) || ''
+    if (LOST.test(said)) return /\bmatched \d+|\btimes\b|more than one|unique/i.test(said) ? SEVERAL : UNFOUND
+    if (state.seen.get(key) >= 3) return SAME
+  }
+  if (state.went.get(key)?.idle && !waits(messages) && !/\b(?:sleep|poll|retry|random|urlopen|requests|fetch|download\w*)\b/i.test(f.arguments)) return DONE
   if (/^(?:write|edit)$/.test(f.name) || /\b(?:sleep|wait|poll|watch|retry|random|now|today|urlopen|requests|fetch|https?:)\b/i.test(f.arguments)) return ''
   if ((state.went.get(key)?.times || 0) >= 3 || (state.seen.get(key) || 0) >= (f.name === 'run_python' ? 1 : 2)) return SAME
   // Not the same letters, but the line that failed three times with one error is still in it, and next to nothing else is new.
