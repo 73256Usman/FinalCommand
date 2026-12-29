@@ -163,7 +163,7 @@ class Voice {
     // One word right behind the name, such as "uh", or a name that was written badly, is not a request yet. "Stop" is.
     if (why === 'name' && sound.length < 2.5 * 32000 && (count(text) < 2 || count(all.trim()) <= 1 + count(this.name)) && !speech.enough(text)) return ''
     if (why !== 'name' || /[\p{L}\p{N}]/u.test(text) || sound.length < 2.2 * 32000) return text
-    return mine(await this.write(sound.subarray(1.2 * 32000)))
+    return words.withoutName(await this.write(sound.subarray(1.2 * 32000)), this.name, this.also)
   }
   // How it sounds, from 0, it goes on, to 1, it is over.
   tone(sound) {

@@ -60,11 +60,17 @@ function find(text, name, also = []) {
 }
 // Without a greeting only the name itself counts.
 const alone = (x, name) => x.how === 'alone' && x.miss <= (clean(name).length > 5 ? 0.12 : 0.02)
+// "Ferrars, can you open YouTube?" is the name without a greeting: nobody greets after a click, and behind the detector the "hey" may be cut off.
+// After a call the name must stand there. Otherwise a pause and something more have to follow, and two words for one name must be very close.
+const addressed = (x, name, called) => {
+  if (x.how !== 'alone' || (called && x.pause)) return x.how === 'alone' && x.miss <= 0.35
+  return !EVERYDAY.test(key(x.said)) && (called ? x.miss <= SURE : x.pause && !!x.rest && x.miss <= (x.words > clean(name).split(/[\s-]+/).length ? 0.15 : 0.23))
+}
 // "Hey Alfred, what time is it?" becomes "what time is it?". When the name was surely called, a badly written one is taken off as well.
 function withoutName(text, name, also, called = false) {
   if (called) text = since(text, name, also)
   const x = find(text, name, also), t = String(text).trim()
-  if ((x.how === 'greeting' && x.miss <= (called ? 0.6 : SURE)) || alone(x, name)) {
+  if ((x.how === 'greeting' && x.miss <= (called ? 0.6 : SURE)) || alone(x, name) || addressed(x, name, called)) {
     const rest = x.rest.replace(/^[\s,.!?;:-]+/, '')
     // Somebody who was not heard at first calls again.
     const again = find(rest, name, also)

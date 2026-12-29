@@ -87,6 +87,6 @@ function find(text, name) {
   if (s[0] === 'h' && isVowel(want[0])) look(s.slice(1), 1, 0.1, 'greeting')
   if (best.miss > 0.3) { const had = best; best = { miss: 9 }; look([], 0, 0, 'alone'); if (had.miss <= best.miss + 0.1) best = had }
   const to = parts[best.words - 1]?.[1] ?? 0
-  return { ...best, rest: all.slice(to).join(' '), pause: to >= all.length || /[,.!?;:]$/.test(all[to - 1] || '') }
+  return { ...best, said: all.slice(0, to).join(' '), rest: all.slice(to).join(' '), pause: to >= all.length || /[,.!?;:]$/.test(all[to - 1] || '') }
 }
 module.exports = { sounds, find }

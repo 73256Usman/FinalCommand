@@ -37,6 +37,11 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
   // A name that nobody could guess from its letters is known by what was written when it was said.
   assert.ok(words.called('Hey Wakeen, open Chrome.', 'Joaquin') < 2); assert.equal(words.called('Hey Wakeen, open Chrome.', 'Joaquin', ['wakeen']), 2); assert.equal(words.withoutName('Hey Wakeen, open Chrome.', 'Joaquin', ['wakeen']), 'open Chrome.')
   assert.equal(words.withoutName('Hey Hassan. Hey Hassan, what is the weather?', 'Hassan'), 'what is the weather?', 'called twice')
+  // The first request on a real PC came as "Ferrars, can you open YouTube": the name without its greeting.
+  for (const t of ['Ferrars, can you open YouTube', 'For us, can you open YouTube', 'Ferris can you open YouTube', 'Faraz can you open YouTube']) assert.equal(words.withoutName(t, 'Faraz', [], true), 'can you open YouTube', t)
+  for (const t of ['Ferrars, can you open YouTube', 'For us, can you open YouTube', 'Ferris, can you open YouTube']) assert.equal(words.withoutName(t, 'Faraz'), 'can you open YouTube', t)
+  for (const [t, name] of [['Ferrars', 'Faraz'], ['Ferraris are fast cars.', 'Faraz'], ['Paris, what is the weather there?', 'Faraz'], ['For work, write a letter', 'Faraz'], ['On Friday, remind me of the call', 'Friday'], ['Now, open Chrome', 'Nova'], ['At home, the lamp is broken', 'Art']]) assert.equal(words.withoutName(t, name), t)
+  assert.equal(words.called('Ferrars, can you open YouTube', 'Faraz'), 0, 'without a greeting only the name itself wakes')
   for (const [t, name, want] of [['Hey Shivan.', 'Siobhan', 'shivan'], ['HayPria', 'Priya', 'pria'], ['Hey there.', 'Priya', ''], ['Hey call me.', 'Kwame', ''], ['Hey Priya.', 'Priya', ''], ['', 'Priya', ''], ['Hey you know what I mean today', 'Priya', '']]) assert.equal(words.spelling(t, name), want, t)
   pass('every usable name is heard and taken off, and everything else is refused')
   for (const t of ['Stop.', 'never mind', 'Please be quiet', "That's all."]) assert.ok(S.enough(t), t)
