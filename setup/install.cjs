@@ -89,6 +89,7 @@ class Setup {
   async run() {
     // An update that was cut off, for example by a power cut, is taken back first.
     await this.undo()
+    this.origin()
     this.have = this.read()
     fs.mkdirSync(path.join(this.work, 'files'), { recursive: true })
     this.say({ e: 'step', text: !this.have.app ? 'Getting ready' : this.update ? 'Checking what is already here' : 'Checking every program file. This can take a few minutes.' })
@@ -124,6 +125,12 @@ class Setup {
     this.have.app = this.version
     this.write()
     this.say({ e: 'done', fresh: todo.length, missed: this.missed })
+  }
+  // Where this version comes from. The note is one more file of the app, so it changes places and goes back together with the rest.
+  origin() {
+    if (!this.branch) return
+    fs.mkdirSync(path.join(this.source, 'setup'), { recursive: true })
+    fs.writeFileSync(path.join(this.source, 'setup', 'build.json'), JSON.stringify({ branch: this.branch === 'main' ? 'main' : 'release', commit: /^[0-9a-f]{40}$/.test(this.commit) ? this.commit : '' }))
   }
   async free() { const s = await fs.promises.statfs(this.root); return s.bavail * s.bsize }
   // Windows locks the files of a running program.

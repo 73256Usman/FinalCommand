@@ -99,6 +99,7 @@ function create({ engine, library, options, data, hardware, busy, change, refres
   const store = new Store({
     library,
     notes: path.join(data, 'model-download.json'),
+    near: () => require('./model-store.cjs').installed(path.dirname(library.dir)),
     hardware,
     options: () => ({ eco: options.eco }),
     changed,

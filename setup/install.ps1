@@ -3,7 +3,7 @@
 # It opens a window that shows every step. Set $env:FC_PLAIN = 1 first for text only.
 & {
 $ErrorActionPreference = 'Stop'
-$repo = '73256Usman/FinalCommand'; $branch = 'release'
+$repo = '73256Usman/FinalCommand'; $branch = if ($env:FC_BRANCH -eq 'main') { 'main' } else { 'release' }
 $nodeUrl = 'https://nodejs.org/dist/v24.24.0/win-x64/node.exe'
 $nodeSum = '48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e'
 
@@ -102,6 +102,9 @@ $work = {
     foreach ($d in $src, "$src.zip", (Join-Path $tmp 'open')) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
     Get-Piece "https://codeload.github.com/$($c.repo)/zip/refs/heads/$($c.branch)" "$src.zip" 'Getting the app' ''
     if ($c.stop) { return }
+    # The package ends with the number of the change on GitHub that it was made from.
+    $z = [IO.File]::OpenRead("$src.zip"); try { $b = [byte[]]::new(40); [void]$z.Seek(-40, 'End'); [void]$z.Read($b, 0, 40) } finally { $z.Close() }
+    $commit = [Text.Encoding]::ASCII.GetString($b)
     [IO.Compression.ZipFile]::ExtractToDirectory("$src.zip", (Join-Path $tmp 'open'))
     Move-Item -LiteralPath (Get-ChildItem -LiteralPath (Join-Path $tmp 'open') -Directory)[0].FullName -Destination $src
     Get-Piece $c.nodeUrl (Join-Path $tmp 'node.exe') 'Getting the setup tools' $c.nodeSum
@@ -115,7 +118,7 @@ $work = {
     $gate = [Net.WebRequest]::GetSystemWebProxy().GetProxy('https://github.com/')
     $proxy = $gate -and $gate.Host -ne 'github.com'
     if ($proxy) { $i.EnvironmentVariables['NODE_USE_ENV_PROXY'] = '1'; $i.EnvironmentVariables['HTTPS_PROXY'] = $gate.AbsoluteUri; $i.EnvironmentVariables['NO_PROXY'] = 'localhost,127.0.0.1' }
-    $i.EnvironmentVariables['FC_SETUP'] = (@{ root = $root; cards = $c.cards; mirror = $c.mirror; proxy = [bool]$proxy; update = $c.update } | ConvertTo-Json -Compress)
+    $i.EnvironmentVariables['FC_SETUP'] = (@{ root = $root; cards = $c.cards; mirror = $c.mirror; proxy = [bool]$proxy; update = $c.update; branch = $c.branch; commit = $commit } | ConvertTo-Json -Compress)
     $p = $c.process = [Diagnostics.Process]::Start($i)
     $err = $p.StandardError.ReadToEndAsync(); $told = $false; $missed = @()
     while ($null -ne ($line = $p.StandardOutput.ReadLine())) {
@@ -440,7 +443,7 @@ function Start-Window {
     if (!$env:FC_NOLINKS) { try { Start-Process ('https://github.com/' + $repo + '/issues/new?title=' + [Uri]::EscapeDataString($s.title_.Text) + '&body=' + [Uri]::EscapeDataString($text)); $s.exact_.Content = 'Opened in your browser' } catch {} }
   })
   $s.stop_.Add_Click({ Stop-Work $s.c; $s.w.Close() })
-  $s.start = { foreach ($n in 'FC_UPDATE', 'FC_FOLDER') { Remove-Item "env:$n" -ErrorAction SilentlyContinue }; Start-Process -FilePath (Join-Path $s.pick.dir 'FinalCommand.exe') -WorkingDirectory $s.pick.dir; $s.w.Close() }
+  $s.start = { foreach ($n in 'FC_UPDATE', 'FC_FOLDER', 'FC_BRANCH') { Remove-Item "env:$n" -ErrorAction SilentlyContinue }; Start-Process -FilePath (Join-Path $s.pick.dir 'FinalCommand.exe') -WorkingDirectory $s.pick.dir; $s.w.Close() }
   $s.open_.Add_Click({ & $s.start })
   $s.more_.Add_Click({
     $on = $s.log_.Visibility -ne 'Visible'

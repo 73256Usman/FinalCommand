@@ -43,5 +43,39 @@ const answer = (x, ok = true) => async () => ({ ok, text: async () => (typeof x 
   await new Promise((r) => setTimeout(r, 1200)); assert.equal(closes, 0)
   fs.writeFileSync(path.join(v.root, '.setup/ready'), String(process.pid)); await new Promise((r) => setTimeout(r, 1300)); assert.ok(closes >= 1); pass()
   child.emit('exit', 0); assert.equal(v.state().running, false); assert.ok(told >= 3); pass()
+  // Who installed from main to test hears of every change that was pushed there, and the setup is told to stay on main.
+  const sha = (n) => String(n).repeat(40), commit = (n, message) => ({ sha: sha(n), commit: { message } }), from = (root, b) => (fs.writeFileSync(path.join(root, 'setup/build.json'), typeof b === 'string' ? b : JSON.stringify(b)), root)
+  const pushed = [commit(4, 'Merge pull request #9 from a/b\n\nKeep the light\u202e behind the box'), commit(3, 'A single step'), commit(2, 'Release 0.9.14'), commit(1, 'Older')]
+  const main = async (b, get, more) => { const x = new Updates({ root: from(copy('main'), b), get, ...more }); return [x, await x.look()] }
+  let [t, m] = await main({ branch: 'main', commit: sha(2) }, async (url) => (seen.push(url), answer(pushed)()))
+  assert.match(seen.at(-1), /^https:\/\/api\.github\.com\/repos\/[\w/]+\/commits\?sha=main&/); assert.deepEqual(m.next, { version: 'main 4444444', notes: ['Keep the light behind the box'] }); assert.equal(m.version, '1.0 (main 2222222)'); pass()
+  t.spawn = (...x) => (calls.push(x), child); t.install(() => {}); assert.equal(calls.at(-1)[2].env.FC_BRANCH, 'main'); child.emit('exit', 0); assert.equal(calls[0][2].env.FC_BRANCH, undefined); pass()
+  assert.equal((await main({ branch: 'main', commit: sha(4) }, answer(pushed)))[1].next, null, 'Already the newest')
+  assert.deepEqual((await main({ branch: 'main', commit: sha(3) }, answer([commit(5, 'Fix the sound\n\nLong text'), commit(3, 'x')])))[1].next.notes, ['Fix the sound'])
+  assert.equal((await main({ branch: 'main', commit: '' }, answer(pushed)))[1].next.version, 'main 4444444', 'An unknown change counts as old'); pass()
+  for (const get of [answer('', false), answer('{"message":"rate limit"}'), answer([]), answer([{ sha: 'x' }]), async () => { throw Error('offline') }]) { [, m] = await main({ branch: 'main', commit: sha(2) }, get); assert.equal(m.next, null); assert.equal(m.reached, false) }
+  // Everyone else stays on released versions, whatever the note holds.
+  for (const b of [{ branch: 'release', commit: sha(2) }, { branch: 'evil', commit: '../x' }, '{']) { [, m] = await main(b, async (url) => (seen.push(url), answer({ version: '1.3' })())); assert.match(seen.at(-1), /\/release\/app\/version\.json$/); assert.equal(m.version, '1.0'); assert.equal(m.next.version, '1.3') } pass()
+
+  // A pull in a folder of git is a new version too, wherever git keeps the number.
+  { const root = copy('pulled', { git: true }), git = (n, x) => { fs.mkdirSync(path.dirname(path.join(root, '.git', n)), { recursive: true }); fs.writeFileSync(path.join(root, '.git', n), x) }, at = () => new Updates({ root }).commit
+    assert.equal(at(), ''); git('HEAD', 'ref: refs/heads/main\n'); git('packed-refs', '# pack-refs\n' + sha(6) + ' refs/heads/main\n'); assert.equal(at(), sha(6)); git('refs/heads/main', sha(7) + '\n'); assert.equal(at(), sha(7)); git('HEAD', sha(8) + '\n'); assert.equal(at(), sha(8)); git('HEAD', 'ref: ../../x\n'); assert.equal(at(), ''); pass() }
+
+  // The first start of another version copies the chats before anything opens them.
+  const { keepChats, due } = require('../app/before-update.cjs'), { verifyLast, snapshot } = require('../app/recovery.cjs'), { DatabaseSync } = require('node:sqlite')
+  const home = path.join(base, 'chats ü'), data = path.join(home, 'data'), put = (n, x) => { fs.mkdirSync(path.dirname(path.join(data, n)), { recursive: true }); fs.writeFileSync(path.join(data, n), x) }, saved = () => (fs.existsSync(path.join(home, 'backups')) ? fs.readdirSync(path.join(home, 'backups')).sort() : [])
+  fs.mkdirSync(data, { recursive: true }); assert.equal(await keepChats(data, '1 a'), null); assert.ok(!due(data, '1 a') && !saved().length, 'Nothing to copy on a new installation'); pass()
+  put('harness/storages/workspace.json', JSON.stringify({ tables: { workspaces: {} } })); put('harness/sessions/one/session.v1.jsonl', 'my chat'); put('device.json', '{"theme":"today"}')
+  { const db = new DatabaseSync(path.join(data, 'memory.db')); db.exec("PRAGMA journal_mode=WAL; CREATE TABLE memories(value TEXT); INSERT INTO memories VALUES('likes short answers')")
+    assert.equal(await keepChats(data, '1 a'), null); assert.equal(saved().length, 0, 'The same version again copies nothing')
+    const name = await keepChats(data, '1 b'), at = path.join(home, 'backups', name); assert.equal((await verifyLast(data)).count, 4); assert.equal(fs.readFileSync(path.join(at, 'harness/sessions/one/session.v1.jsonl'), 'utf8'), 'my chat')
+    const copied = new DatabaseSync(path.join(at, 'memory.db')); assert.equal(copied.prepare('SELECT value FROM memories').get().value, 'likes short answers'); assert.equal(copied.prepare('SELECT count(*) AS n FROM sqlite_master').get().n, 1, 'The memory is copied as the old version left it'); copied.close(); db.close(); pass() }
+  // Three copies of its own are kept. The one that the person made stays.
+  fs.rmSync(path.join(data, 'memory.db'), { force: true }); const own = (await snapshot(data)).name, first = saved().find((n) => n !== own)
+  for (const v of ['c', 'd', 'e', 'f']) { await new Promise((r) => setTimeout(r, 5)); await keepChats(data, '1 ' + v) }
+  assert.equal(saved().length, 4); assert.ok(saved().includes(own) && !saved().includes(first)); pass()
+  // A backup that failed is tried again at the next start, and an old one is not given up for it.
+  const had = saved(); await assert.rejects(keepChats(data, '2', { snapshot: async () => { throw Error('The drive is full.') } })); assert.ok(due(data, '2')); assert.deepEqual(saved(), had); assert.ok(await keepChats(data, '2')); pass()
+  put('last-version.json', '{"version":"2","kept":["../../x","chats-1-abcdef",7]}'); fs.mkdirSync(path.join(base, 'x'), { recursive: true }); for (const v of ['3', '4', '5', '6']) await keepChats(data, v); assert.ok(fs.existsSync(path.join(base, 'x'))); pass()
   console.log(`Updates: ${count} checks passed`)
 })().catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => fs.rmSync(base, { recursive: true, force: true }))
