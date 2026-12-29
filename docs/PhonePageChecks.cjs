@@ -2,7 +2,7 @@
 // Opens the real phone page in a small separate copy of the window program, as an iPhone would: over a sealed way, with
 // Face ID, touch and the size of the phone. The PC behind it holds chats that are made up. Your own app is never opened.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { spawn } = require('node:child_process'), assert = require('node:assert/strict')
-const root = path.resolve(process.env.FINALCOMMAND_ROOT || path.join(__dirname, '..')), PARTS = 3
+const root = path.resolve(process.env.FINALCOMMAND_ROOT || path.join(__dirname, '..')), PARTS = process.env.FC_ONLY ? 1 : 3
 // What the phone keeps has to be all of the page. A part that is missing there would come from another version one day.
 const { parts } = require(path.join(root, 'app', 'phone', 'desk.cjs')), kept = /PARTS = \[([^\]]+)\]/.exec(fs.readFileSync(path.join(root, 'app', 'phone', 'page', 'worker.js'), 'utf8'))[1].match(/'[^']+'/g).map((x) => x.slice(1, -1))
 assert.deepEqual([...kept].sort(), [...parts().files.keys()].filter((x) => x !== '/worker.js').sort())

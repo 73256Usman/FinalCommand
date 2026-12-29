@@ -22,7 +22,9 @@ async function pc({ place, port }) {
   const papers = certificate(SITE), open = new Set(), chats = new Chats(), old = Pairing.prototype.start
   // What a check may change on the way between the phone and the door.
   const net = {
-    from: PHONE, devices: { [PHONE]: DEVICE }, away: false, lose: '', heard: [], version: '', change: (_name, text) => text,
+    // away: nothing gets through. deaf: no live answers do, and `live` counts them. lose: the next answer to this
+    // question does not come back.
+    from: PHONE, devices: { [PHONE]: DEVICE }, away: false, deaf: false, live: 0, lose: '', heard: [], version: '', change: (_name, text) => text,
     /** The way breaks in this moment, as in a tunnel. */
     cut() { for (const s of open) s.destroy() },
   }
@@ -35,14 +37,15 @@ async function pc({ place, port }) {
         if (net.away) return req.destroy()
         const name = req.url.replace('/api/', ''), headers = { ...req.headers, 'x-forwarded-host': req.headers.host, 'x-forwarded-proto': 'https', 'x-forwarded-for': net.from, 'tailscale-user-login': OWNER.login }
         net.heard.push(name)
+        if (net.deaf && name === 'chat') return req.destroy()
         const up = http.request({ host: '127.0.0.1', port: to, method: req.method, path: req.url, headers, setHost: false }, (r) => {
             // Only the live answers go on piece by piece.
-            if (name === 'chat' && r.statusCode === 200) { res.writeHead(200, r.rawHeaders); r.pipe(res); return void r.on('error', () => res.destroy()) }
+            if (name === 'chat' && r.statusCode === 200) { net.live++; res.on('close', () => net.live--).writeHead(200, r.rawHeaders); r.pipe(res); return void r.on('error', () => res.destroy()) }
             // The door has done it, and its answer does not reach the phone.
             if (net.lose === name) { net.lose = ''; r.resume(); return void r.on('end', () => res.destroy()) }
             if (net.version && r.headers['x-finalcommand-page']) r.headers['x-finalcommand-page'] = net.version
             const all = []
-            r.on('data', (d) => all.push(d)).on('end', () => { const body = /^\/api/.test(req.url) ? Buffer.from(net.change(name, Buffer.concat(all).toString())) : Buffer.concat(all); res.writeHead(r.statusCode, { ...r.headers, 'content-length': body.length }); res.end(body) })
+            r.on('data', (d) => all.push(d)).on('end', () => { const body = /\.png$/.test(name) ? Buffer.concat(all) : Buffer.from(net.change(name, Buffer.concat(all).toString())); res.writeHead(r.statusCode, { ...r.headers, 'content-length': body.length }); res.end(body) })
           })
         up.on('error', () => res.destroy())
         res.on('close', () => up.destroy())

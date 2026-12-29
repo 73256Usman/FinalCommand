@@ -2,7 +2,7 @@
 // Runs inside the window program, started by PhonePageChecks.cjs. Every check has a PC and an iPhone of its own.
 const { app, BrowserWindow, session } = require('electron')
 const crypto = require('node:crypto'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict')
-const { pc: makePc, DEVICE } = require('./phone/pc.cjs'), { Phone, accounts, wait, SITE, OWNER, PHONE } = require('./phone/stand-in.cjs')
+const { pc: makePc, DEVICE } = require('./phone/pc.cjs'), { Phone, accounts, until, wait, SITE, OWNER, PHONE } = require('./phone/stand-in.cjs')
 const CODE = process.env.FC_APP, port = +process.env.FC_PORT, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-phone-page-')), ADDRESS = `https://${SITE}:${OWNER.port}/`
 const { Book } = require(path.join(CODE, 'phone', 'book.cjs')), passkey = require(path.join(CODE, 'phone', 'passkey.cjs'))
 app.setPath('userData', path.join(dir, 'user'))
@@ -303,6 +303,8 @@ const CHECKS = {
     net.cut()
     await s.sees('Your PC does not answer. Trying again.')
     await s.send('quick Second')
+    await wait(400)
+    assert.equal(await s.js(`flow.innerText.includes('Send again')`), false, 'it tries again by itself')
     net.away = false
     await s.sees('Quick answer.', 9000)
     assert.equal(await s.js(`line.hidden`), true)
@@ -315,14 +317,27 @@ const CHECKS = {
     assert.deepEqual([said(pc, 'plan', 'quick Second'), said(pc, 'plan', 'quick Third')], [1, 1])
     assert.equal(await s.js(`document.querySelectorAll('#flow .you').length`), 4)
   },
-  async 'A message that the PC refuses says why and can be sent again'() {
+  async 'A message that was answered long ago does not stay at the end of the chat'() {
     const { pc, s } = await world({ chats: few }), { net } = pc
     slow(pc.chats)
     await s.chat('Plan for the week', 'Can you plan')
-    pc.chats.places = null
-    const list = pc.chats.answers['session/list']
-    assert(list)
-    const all = pc.chats.all, plan = all.get('plan')
+    net.deaf = true
+    net.cut()
+    await s.send('quick First')
+    await s.until(`document.querySelector('.you:last-child, .now:last-child') && flow.innerText.includes('quick First')`, 'what was sent')
+    await until(() => said(pc, 'plan', 'quick First') && !pc.chats.all.get('plan').run, 'the answer at the PC')
+    // The phone only loads the last forty messages.
+    for (let i = 0; i < 30; i++) await pc.chats.turn('plan', 'Later ' + i, [['Fine ' + i]])
+    net.deaf = false
+    await s.sees('Later 29', 9000)
+    assert.deepEqual((await s.flow()).slice(-2), ['Later 29', 'Fine 29'])
+    assert.equal(await s.js('flow.innerText.includes("quick First")'), false)
+  },
+  async 'A message that the PC refuses says why and can be sent again'() {
+    const { pc, s } = await world({ chats: few }), { all } = pc.chats
+    slow(pc.chats)
+    await s.chat('Plan for the week', 'Can you plan')
+    const plan = all.get('plan')
     all.delete('plan')
     await s.send('quick Hello')
     await s.sees('This chat is not there any more.')
@@ -331,7 +346,6 @@ const CHECKS = {
     await s.tap('Send again')
     await s.sees('Quick answer.')
     assert.equal(said(pc, 'plan', 'quick Hello'), 1)
-    assert(net)
   },
   async 'It locks by itself, and what was typed is still there after Face ID'() {
     const { pc, s } = await world({ chats: few })
@@ -351,11 +365,15 @@ const CHECKS = {
     const { pc, s } = await world({ chats: few })
     pc.net.change = (_name, text) => text.replace('"idle":300000', '"idle":900')
     await s.chat('Plan for the week', 'Can you plan')
+    assert.equal(pc.net.live, 1)
     await s.away(true)
     assert.deepEqual(await s.js(`[[20, 20], [200, 400], [200, 840]].map(([x, y]) => document.elementFromPoint(x, y).id)`), ['cover', 'cover', 'cover'])
+    await until(() => !pc.net.live, 'the end of the live answer')
     await s.away(false)
     assert.notEqual(await s.js(`document.elementFromPoint(200, 400).id`), 'cover')
+    await until(() => pc.net.live === 1, 'the live answer again')
     await s.away(true)
+    await until(() => !pc.net.live, 'its end')
     const asked = pc.net.heard.length
     await wait(1100)
     assert.deepEqual(pc.net.heard.slice(asked), [], 'in the background nothing is loaded')
@@ -365,8 +383,10 @@ const CHECKS = {
   async 'Signing out at the PC takes the chats off the screen at once'() {
     const { pc, s } = await world({ chats: few })
     await s.chat('Plan for the week', 'Can you plan')
-    const { phones } = await pc.calls.phone()
+    const { phones } = await pc.calls.phone(), from = Date.now()
     await pc.calls.phoneDrop(phones[0].id)
+    await s.until(`inside.hidden`, 'the end')
+    assert(Date.now() - from < 450, 'at once')
     await s.sees('Not connected yet')
     assert(!(await s.all()).includes('Can you plan'))
     await s.open()
@@ -427,6 +447,13 @@ const CHECKS = {
     await s.until(`sessionStorage.getItem('tried') === 'newer' && document.querySelector('#rows .row')`, 'the page again')
     await wait(1600)
     assert.equal(loads, 1)
+    // And now it really has one.
+    net.version = 'newest'
+    net.change = (name, text) => (name === '/version.js' ? `globalThis.newest = 1\nexport const version = 'newest'` : text)
+    await s.away(true); await s.away(false)
+    await s.until(`window.newest === 1 && document.querySelector('#rows .row')`, 'the newer page')
+    await wait(1200)
+    assert.equal(loads, 2)
   },
   async 'Older messages come in above, and what is being read does not move'() {
     const { s } = await world({ chats: async (c) => { c.add('long', { title: 'A long talk', at: ago(1), place: 'w1' }); for (let i = 0; i < 60; i++) await c.turn('long', 'Question ' + i, [['Answer ' + i + ' with a few more words to it.']], { time: ago(100 - i) }) } })

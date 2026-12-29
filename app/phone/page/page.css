@@ -514,6 +514,9 @@ body.busy #gate .mark {
   font-size: var(--small);
   font-weight: 550;
 }
+.you small + button {
+  margin-top: -10px;
+}
 .you.fail p {
   opacity: 0.6;
 }
@@ -921,6 +924,9 @@ math .boxed {
   flex: none;
 }
 @container (max-width: 21.5em) {
+  .chips button {
+    padding: 0 7px;
+  }
   .chips .icon:last-child {
     display: none;
   }
