@@ -58,7 +58,7 @@ function css({ theme: id, glow, motion, textSize }, where) {
       `${page}{${palette(t, scale)};${set(lights)}}`,
       `${body}{${set({ ...Object.fromEntries(engine().map(([k, v]) => [k, move(t, scale, v)])), ...lights, '--fc-sky': t.sky.join(','), '--dsw-alias-bg-base': t.bg, '--dsw-specific-bubble': t.bubble, '--dsw-menu-surface-fill': t.pop, '--dsw-specific-sidebar-fill': t.side, ...(t.day && { '--dsw-alias-state-error-primary': '#8f2828', '--dsw-alias-link': '#155b8a', '--shiki-token-comment': t.mut, '--shiki-token-string-expression': '#155636' }) })}}`,
       `${page} :is(.fc-pop,.fc-find > div,._62tZbq_surface > ._62tZbq_material){--fc-glass:${t.pop}!important}`,
-      `${body} .hHd-Xa_root.hHd-Xa_root{background:${t.side}!important}`,
+      `${body} .hHd-Xa_root.hHd-Xa_root{--dsw-specific-sidebar-fill:${t.side};background:${t.side}!important}`,
     )
     // The app's own menus are dark on a light page too. In a light theme their colors turn around.
     if (t.day) out.push(`${page} .fc-pop{${palette(t, DARK)};color:${t.ink}}`)

@@ -53,7 +53,7 @@ const PAGES = {
   // The bar above the pages, with stand-ins for what the window gives it.
   '/bar': `<title>Bar</title><button id=browserBtn></button><script>const sent=[],api={browser:async(...x)=>{sent.push(x.join(' '))},onBrowser:(f)=>{api.paint=f}},esc=String,err=String,toast=String</script><script>${fs.readFileSync(path.join(CODE, 'side.js'), 'utf8')}</script>`,
   // The message box at the lower edge of a page that scrolls, with the names of the chat page.
-  '/light': `<title>Light</title><style>body{margin:0}#sc{height:400px;overflow:auto}.wSkVaW_composerSeat{position:sticky;bottom:0;padding:0 16px 4px}.uV2eYG_card{height:100px}</style>
+  '/light': `<title>Light</title><style>body{margin:0}#sc{height:400px;overflow:auto}.wSkVaW_composerSeat{position:sticky;bottom:0;padding:0 16px 16px}.uV2eYG_card{height:100px}</style>
     <div id=root class=wSkVaW_root data-phase=active><div id=sc><div style="height:900px">Text</div><div class=wSkVaW_composerSeat><div class=uV2eYG_card>Box</div></div></div></div><script>
     const light = () => { const e = document.querySelector('.fc-edge'), spot = getComputedStyle(e, '::before'); return [getComputedStyle(e).opacity > 0, spot.content !== 'none' && spot.animationPlayState === 'running'].join() }
     const room = () => [sc.scrollHeight, sc.scrollWidth - sc.clientWidth].join()

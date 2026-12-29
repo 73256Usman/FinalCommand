@@ -211,6 +211,22 @@ function voicePlace() {
   n.style.top = Math.round(below ? card.bottom + 14 + next : card.y - 52 - next) + 'px'
 }
 window.addEventListener('resize', voicePlace)
+// The bright edge of the message box in whole dots of this screen, and the box itself on whole dots. In between, one side
+// would be drawn thicker than the other.
+const edgeLine = () => {
+  const dots = window.devicePixelRatio || 1, on = (px) => Math.round(px * dots) / dots
+  const set = (e, k, v) => e.style.getPropertyValue(k) !== v && e.style.setProperty(k, v)
+  set(document.documentElement, '--fc-line', Math.max(1, Math.round(1.25 * dots)) / dots + 'px')
+  for (const card of document.querySelectorAll('.uV2eYG_card')) {
+    if (card.closest('.uV2eYG_root')?.getAnimations().length) continue // Still sliding in. The end of it calls again.
+    const r = card.getBoundingClientRect(), was = (k) => parseFloat(card.style.getPropertyValue(k)) || 0, x = r.x - was('--fc-x'), y = r.y - was('--fc-y')
+    if (!r.width) continue
+    set(card, '--fc-x', (on(x) - x).toFixed(3) + 'px')
+    set(card, '--fc-y', (on(y) - y).toFixed(3) + 'px')
+  }
+}
+window.addEventListener('animationend', (e) => e.animationName === 'fcFromBelow' && edgeLine())
+window.addEventListener('resize', edgeLine)
 ipcRenderer.on('fc-voice', (_, v) => {
   const drawn = voice?.on !== v.on || voice?.phase !== v.phase
   voice = v
@@ -731,6 +747,7 @@ function refresh() {
       light.ariaHidden = 'true'
       card.append(light)
     }
+  edgeLine()
   resumeTurn()
   tellArea()
   welcome()
