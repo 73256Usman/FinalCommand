@@ -505,7 +505,7 @@ class Bridge {
         const limit = currentTurn.stalled
         const claims = require('./claims.cjs'), why = claims.lastProblem(body.messages)
         const changed = claims.steps(body.messages)?.list.some((s) => s.ok && !s.look)
-        const notice = (why ? why + '\n\n' : '') + (limit ? 'I stopped because the last steps brought nothing new.' :
+        const notice = (why ? why + '\n\n' : '') + (currentTurn.failed?.over ? `I stopped because ${currentTurn.failed.n} scripts in a row failed.` : limit ? 'I stopped because the last steps brought nothing new.' :
           'I stopped because the same step was repeated without a new result.') +
           ' The task is not finished.' + (changed ? ' Changes made before that are still there, so check the last result before you go on.' : ' Nothing was changed.')
         res.writeHead(200, { 'content-type':'text/event-stream', 'cache-control':'no-store' })

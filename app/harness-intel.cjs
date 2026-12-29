@@ -497,8 +497,15 @@ function needsFileWrite(question, assistantText, tools, messages = []) {
   const wantsFile =
     (/\b(?:write|create|save|implement|generate)\b/i.test(question) || unsavedRepair(question, assistantText, messages)) &&
     /(?:["'`]?[\w./-]+\.(?:py|js|cjs|mjs|ts|tsx|go|rs|c|cpp|h|java|sh|ps1|svg|html|css|json|ya?ml|sql|md|csv|tsv|txt|ini|toml|xml)["'`]?)/i.test(question)
-  if (!wantsFile) return false
+  if (!wantsFile && !toFinish(question)) return false
   return /```[a-z0-9_-]*\s*\r?\n[\s\S]{12,}?```/i.test(assistantText)
+}
+
+// "Finish bowling.py so that it does what INSTRUCTIONS.md describes" orders a file as much as "write" does. These words also stand in requests that change
+// no file, such as "finish the review of app.py" or "is app.py complete?", so they count only as an order, and only with the code file itself behind them.
+const FINISH = /(?:^|[.!?;:,\n]\s*|\b(?:please|now|then|and|just|(?:can|could|would|will) you|(?:need|want) you to|help me(?: to)?)\s+)(?:finish|complete|fill in)\s+(?:(?:off|up|the|this|that|my|our|a|all|empty|missing|open|rest|remaining|body|bodies|of|in|inside|file|code|script|module|program|stubs?|todos?|functions?|methods?|tests?|class(?:es)?|`?[\w.]+\([^)\n]*\)`?|`[^`\n]+`)\s+){0,8}[`'"]?(?:[\w-]+[\\/])*[\w-]+\.(?:py|js|cjs|mjs|ts|tsx|go|rs|c|cpp|h|java|sh|ps1|html|css|sql)\b/i
+function toFinish(question) {
+  return FINISH.test(question) && !CHAT.test(question)
 }
 
 // The new code of the one Python file that the request names stands in the chat, and the file is there. Asked to send all of it once more, a small
@@ -509,7 +516,11 @@ function needsFileWrite(question, assistantText, tools, messages = []) {
 const DO = 'implement|write|complete|finish|fix|fill in|create|make|build|code|correct|repair|update|change|refactor|extend|improve'
 const ORDER = new RegExp(`^\\W*(?:(?:please|now|ok(?:ay)?|then|and|hey|hi|can you|could you|would you)\\b\\W*)*(?:add|${DO})\\b`, 'i')
 const FRONT = new RegExp(`\\b(?:${DO}|in|into|inside)\\s+(?:the\\s+)?(?:file\\s+)?[\`'"]?$`, 'i')
-const CHAT = /\b(?:without (?:saving|writing|changing|touching|editing|overwriting|storing)|not (?:in|into|to) (?:the|a|that|this|any) (?:file|disk)|(?:don['’]?t|do not|never) (?:solve|change|touch|edit|write|save|store|modify|overwrite|fill|update|put|do)|(?:save|write|change) nothing|no changes?|here(?!\s+(?:is|are)\b|['’]s\b)|before (?:you|i|we|sav|writ|chang)\w*|let me|show me|ask|wait|paste|in(?:to)? (?:the|this|our) chat|(?:only|just) (?:explain|print|show)|an? (?:similar )?example|draft|hints?|alone|myself|(?:word|excel|pdf|powerpoint|text|markdown) (?:file|doc\w*))\b|(?<![\w./\\-])[\w-]+\.(?!py\b)[a-z]{2,4}\b/i
+const CHAT = /\b(?:without (?:saving|writing|changing|touching|editing|overwriting|storing)|not (?:in|into|to) (?:the|a|that|this|any) (?:file|disk)|(?:don['’]?t|do not|never) (?:solve|change|touch|edit|write|save|store|modify|overwrite|fill|update|put|do)|(?:save|write|change) nothing|no changes?|here(?!\s+(?:is|are)\b|['’]s\b)|before (?:you|i|we|sav|writ|chang)\w*|let me|show me|ask|wait|paste|in(?:to)? (?:the|this|our) chat|(?:only|just) (?:explain|print|show)|an? (?:similar )?example|draft|hints?|alone|myself|(?:word|excel|pdf|powerpoint|text|markdown) (?:file|doc\w*))\b/i
+// Another file in the request may be the one that the answer belongs into: "write the solution of a.py to answers.md". One that only says what the code
+// has to do is none: "does what INSTRUCTIONS.md describes", "to match requirements.txt".
+const OTHER = String.raw`(?<![\w./\\-])[\w-]+\.(?!py\b)[a-z]{2,4}\b`, ELSEWHERE = new RegExp(OTHER, 'i')
+const TOLD = new RegExp(`\\b(?:match(?:es|ing)?|follow(?:s|ing)?|satisf(?:y|ies)|meets?|read|see|per|as in|according to|based on|(?:described|specified|explained|defined|listed|given|stated) in|(?:spec|specification|requirements) in|(?:rules|details|spec|specification|requirements|instructions) (?:is|are) in)\\s+(?:the\\s+)?(?:file\\s+)?[\`'"]?${OTHER}|${OTHER}[\`'"]?\\s+(?:describes?|says?|specif(?:y|ies)|explains?|defines?|lists?|requires?|asks?|states?|wants?|tells?|has|holds|contains)\\b`, 'gi')
 const FILL = /^\s*(?:pass|\.\.\.|raise\s+NotImplementedError(?:\(.*\))?|#\s*(?:TODO|FIXME|your code here|write your code here)\W*(?:implement(?: this| me)?)?\W*)$/i
 const rows = (t) => t.split(/\r?\n/).map((r) => r.trimEnd().replace(/:\s*(?:pass|\.\.\.)$/, ':')).filter((r) => r && !FILL.test(r))
 const holds = (now, old) => { const left = rows(now); return rows(old).every((r) => left.includes(r) && left.splice(left.indexOf(r), 1)) }
@@ -518,6 +529,8 @@ const holds = (now, old) => { const left = rows(now); return rows(old).every((r)
 const NONE = String.raw`(?:None|0(?:\.0+)?|""|''|\[\s*\]|\(\s*\)|\{\s*\}|(?:dict|list|set|tuple|str)\(\))`, KEY = String.raw`\s*(?:"[\w -]+"|'[\w -]+')\s*:\s*`
 const BLANK = new RegExp(`^(?:${NONE}|\\{${KEY}${NONE}(?:\\s*,${KEY}${NONE})*\\s*,?\\s*\\})?$`)
 const KEEP = /\b(?:stays?|keep|leave|unchanged|untouched|as (?:it|they) (?:is|are)|(?:not|don['’]?t|never|without) (?:chang|touch|alter|edit|modif)\w*)\b/i
+// "return True  # BUG: stub". Only a comment that says nothing else than that the line is a stand-in is left out. Any other one may be a note of the person.
+const STUB = /(?:^|\s)#\s*(?=\w)(?:(?:bug|todo|fixme)\b[\s:,-]*)?(?:(?:(?:this is |just |only )?(?:an? )?(?:stub|placeholder|dummy)(?: (?:value|only|for now))?|not (?:yet )?implemented(?: yet)?|implement(?: (?:this|me|it))?)\b)?[\s.!]*$/i
 // Which lines begin inside of a text that goes over several lines. What looks like a function there is none.
 function inside(all) {
   const out = []
@@ -554,17 +567,23 @@ function opened(text, question) {
     const first = m[4].trim(), body = first && !first.startsWith('#') ? [[i, first]] : []
     if (!body.length) for (let j = i + 1; j < all.length && (within[j] || !all[j].trim() || deep(all[j]) > m[1].length); j++) if (!within[j] && all[j].trim()) body.push([j, all[j].trim()])
     // The description of the function stays, and it has to be in the new code as well.
-    const does = body.filter(([, r], n) => !(n === 0 && /^[rbuf]*["']/i.test(r)) && !FILL.test(r)), value = does.length === 1 && /^return\b(.*)$/.exec(does[0][1]), empty = !!value && BLANK.test(value[1].trim())
-    const guess = !!value && !empty && guessed(value[1].trim(), m[3])
+    const does = body.filter(([, r], n) => !(n === 0 && /^[rbuf]*["']/i.test(r)) && !FILL.test(r)), value = does.length === 1 && /^return\b(.*)$/.exec(does[0][1]), result = value && value[1].replace(STUB, '').trim(), empty = !!value && BLANK.test(result)
+    const guess = !!value && !empty && guessed(result, m[3])
     list.push({ name, own, works: does.length > 0 && !empty, at: empty || guess ? does[0][0] : -1, line: i, guess })
   }
   // "Implement `total(x)` with `tax()`" is about total. The other one is only used, and its value stays.
   const item = '`?[\\w.]+(?:\\([^)]*\\))?`?', count = new Map()
   for (const x of list) count.set(x.name, (count.get(x.name) || 0) + 1)
   const code = (name, order = 'implement|complete|fill in|finish|write') => new RegExp(`\\b(?:${order})\\s+(?:the\\s+)?(?:(?:function|method|class)(?:e?s)?\\s+)?(?:${item}\\s*(?:,\\s*(?:and\\s+)?|and\\s+|&\\s*)){0,8}\`?${name}\\b(?!\\.\\w)`, 'i').test(question)
+  // A class that only sets itself up does nothing yet. "Implement `Bucket(size)` in `b.py` with `allow(n)`" orders allow as well, but a guess in a method
+  // that is not named there may be a setting.
+  const along = (f) => f.guess && code(f.name, 'with|having|including')
+  const bare = (f, order) => f.own && code(f.own.name, order) && !list.some((x) => x.own === f.own && x.works && x.name !== '__init__' && !(f.guess ? x.guess : along(x)))
+  const strict = 'implement|complete|fill in|finish'
   for (const f of list) {
     if (!(f.at >= 0)) continue
-    if (f.guess ? code(f.name, 'implement|complete|fill in|finish') && count.get(f.name) === 1 : (code(f.name) && count.get(f.name) === 1) || (f.own && code(f.own.name) && !list.some((x) => x.own === f.own && x.works))) all[f.at] = f.at === f.line ? all[f.at].replace(/:\s*return\b.*$/, ':') : ''
+    const named = (order) => code(f.name, order) && count.get(f.name) === 1
+    if (f.guess ? named(strict) || (along(f) && bare(f, strict)) : named() || bare(f)) all[f.at] = f.at === f.line ? all[f.at].replace(/:\s*return\b.*$/, ':') : ''
   }
   return all.join('\n')
 }
@@ -584,7 +603,7 @@ function start(messages, file, folder, now) {
 function shownCode(question, assistantText, read, messages = [], folder = '.') {
   const names = new Set([...String(question).matchAll(/(?<![\w./\\-])((?:[\w-]+\/)*[\w-]+\.py)\b/gi)].map((m) => m[1])), [file] = names
   if (names.size !== 1 || /\b(?:new|other|another|separate|different|second) (?:file|name|script|module)\b|\bcop(?:y|ies)\b|\brename/i.test(question)) return null
-  if (!ORDER.test(question) || !FRONT.test(question.slice(0, question.indexOf(file))) || CHAT.test(question)) return null
+  if (!ORDER.test(question) || !FRONT.test(question.slice(0, question.indexOf(file))) || CHAT.test(question) || ELSEWHERE.test(question.replace(TOLD, ' '))) return null
   const blocks = [...String(assistantText).matchAll(/```(?:python3?|py)[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```/gi)].map((m) => m[1])
   const old = blocks.length === 1 && blocks[0].length >= 40 ? String(read(file) || '') : ''
   if (!old.trim()) return null
