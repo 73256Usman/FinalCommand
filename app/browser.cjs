@@ -132,7 +132,7 @@ class Browser {
     wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) t.ready = false })
     wc.on('dom-ready', () => (t.ready = true))
     // What the next page sends says nothing any more about the form that led to it.
-    wc.on('did-navigate', (_e, u, status) => { if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
+    wc.on('did-navigate', (_e, u, status) => { if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
     wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { t.url = u; tell() } })
     wc.on('did-fail-load', (_e, code, why, u, main) => { if (main && code !== -3) { t.error = why || 'error ' + code; t.url = u; tell() } })
     wc.on('page-favicon-updated', async (_e, list) => {
@@ -377,7 +377,7 @@ class Browser {
     const broken = (always) => fresh.length && (always || local({ hostname: new URL(p.url).hostname })) ? '\nErrors on the page:\n' + fresh.slice(-4).join('\n') : ''
     t.seen = p.url.split('#')[0]
     t.lines = p.lines
-    const head = `${p.title || 'Page without a title'}\n${p.url}${t.status ? `\nThe server answered with error ${t.status}.` : ''}${p.over ? '\nA window lies over the page. Only it is shown here.' : ''}${cookies}${broken(false)}`
+    const head = `${p.title || 'Page without a title'}\n${p.url}${t.status ? `\nThe server answered with error ${t.status}.${t.twice ? ' The app asked a second time after a moment, and it was still so.' : ''}` : ''}${p.over ? '\nA window lies over the page. Only it is shown here.' : ''}${cookies}${broken(false)}`
     // A list that was read to its end stays readable part by part until something else happens.
     let list = ''
     if (all && !p.over) {
@@ -683,7 +683,21 @@ class Browser {
         t.lines = []
         t.file = mine ? { url: u.href, path: mine.file } : null
         const files = this.files.length
-        await Promise.race([t.view.webContents.loadURL(u.href).catch((e) => { if (e.code !== 'ERR_ABORTED' && e.errno !== -3) t.error = String(e.code || e.message).replace(/^ERR_/, '').replaceAll('_', ' ').toLowerCase() }), new Promise((r) => setTimeout(r, 25000))])
+        const wc = t.view.webContents, codes = [], seen = (_e, _u, code) => codes.push(code), late = () => new Promise((r) => setTimeout(r, 25000))
+        wc.on('did-navigate', seen)
+        try {
+          await Promise.race([wc.loadURL(u.href).catch((e) => { if (e.code !== 'ERR_ABORTED' && e.errno !== -3) t.error = String(e.code || e.message).replace(/^ERR_/, '').replaceAll('_', ' ').toLowerCase() }), late()])
+          // Many servers are only away for a moment. The page is asked for once more, unless it or the person went on meanwhile.
+          const away = () => codes.length === 1 && [502, 503, 504].includes(codes[0]) && !t.error && this.files.length === files && this.tab(t.id)
+          if (away()) await new Promise((r) => setTimeout(r, 1000))
+          if (away() && !wc.isLoadingMainFrame()) {
+            // Loading the same address again would only jump inside the page if it has a part after #.
+            await Promise.race([new Promise((r) => { wc.once('did-stop-loading', r); wc.reload() }), late()])
+            if (codes.length > 1) t.twice = codes.length === 2 && codes[1] === t.status
+            // Nothing new arrived: the second answer is a file, or there was none.
+            else if (away() && !wc.isLoadingMainFrame()) t.error = 'failed'
+          }
+        } finally { wc.off('did-navigate', seen) }
         // An address that is a file ends as a failed page, and the download starts a moment later.
         for (let i = 0; t.error && this.files.length === files && i < 10; i++) await new Promise((r) => setTimeout(r, 60))
         if (this.files.length > files) { t.error = ''; return await this.downloaded(files) }

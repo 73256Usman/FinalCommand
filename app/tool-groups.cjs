@@ -43,7 +43,7 @@ const GROUPS = {
   computer: {
     tools: ['this_pc'],
     about: 'facts about this computer: hardware, free space, memory, battery, running and installed programs, network',
-    words: /\b(?:(?:my|this|the) (?:pc|computer|laptop|machine|system|drives?|disks?)|windows version|ram|memory|cpu|processor|gpu|graphics card|battery|disk|drives?|free space|storage|running|installed|programs?|process(?:es)?|services?|uptime|wi-?fi|ip address|specs?|hardware|system info\w*)\b/i,
+    words: /\b(?:(?:my|this|the) (?:pc|computer|laptop|machine|system|drives?|disks?)|windows version|ram|memory|cpu|processor|gpu|graphics card|battery|disk|drives?|free space|storage|running|installed|programs?|process(?:es)?|services?|uptime|wi-?fi|ip address|specs?|hardware|system info\w*|(?:left|free|space) (?:on|in) [a-z](?=:))\b/i,
     guide: 'Use this_pc for every question about this computer: hardware, free space, what runs, what is installed.',
   },
   desktop: {

@@ -53,7 +53,18 @@ function parse(text) {
   m = s.match(
     /^(?:search|find in) (?:my |the )?(?:saved (?:pages|sources|references)|archive) (?:for )?"([\p{L}\p{N}_ .-]{2,96})"$/iu,
   )
-  if (m && /[\p{L}\p{N}]/u.test(m[1])) return { name: 'find_reference', query: m[1] }
+  const query = m ? m[1] : plain(s)
+  if (query && /[\p{L}\p{N}]/u.test(query)) return { name: 'find_reference', query }
+}
+// The same search without quotes. "The archive" alone can also be a folder, so here the saved pages have to be named.
+// The app answers such a search by itself, so a request that goes on after the phrase, or asks a question, is left to the model.
+function plain(s) {
+  const m = s.match(
+    /^(?:search|find in) (?:my |the )?saved (?:pages|sources|references) for (?:the (?:word|phrase|term) )?('?)([\p{L}\p{N}_ .-]{2,96}?)\1(?: please| pls)?[.?!]?$/iu,
+  )
+  if (!m || /^(?:who|what|when|where|which|why|how|whether|if|(?:any|some|every)(?:thing|one|where)?|all|information|info|mentions?)\b/i.test(m[2])) return
+  if (/(?:^| )(?:and|or|then|but|also|plus|to|using|via)(?: |$)|[.] /i.test(m[2])) return
+  return m[2].trim()
 }
 async function handle(x, { home, project, check, ask, signal }, read = require('./sources.cjs').readPublic) {
   const id = project()?.id

@@ -210,7 +210,9 @@ const page = (f) => (f.name === 'web_fetch' || args(f).action === 'fetch_url') &
 const host = (p) => p.split(/[/?]/)[0].toLowerCase()
 // What lies behind these tools changes by itself or with each call: the same click, question or undo once more is a step of its own, and a job or a helper
 // goes on working. What the tools of the person's own connections (mcp__) do is not known here.
-const LIVE = /^(?:run_app|desktop_ide|control_app|open_browser|workspace_undo|ask_user_question|exit_plan_mode|send_message|wait_agent|list_agents|subagent\w*|job_\w+|mcp__.+)$/
+// The app's own text helpers (mcp__lab__) only work out something from the text they are given: the same text always gives the same result.
+const PURE = /^mcp__lab__\w+$/
+const LIVE = /^(?:run_app|desktop_ide|control_app|open_browser|workspace_undo|ask_user_question|exit_plan_mode|send_message|wait_agent|list_agents|subagent\w*|job_\w+|mcp__(?!lab__).+)$/
 // The same entry a second time is a copy of the first one, and each one asks the person again.
 const act = (f) => String(args(f).action || '').trim()
 // Another call of the same tool in between may have changed what this one shows, unless it only looked as well.
@@ -218,8 +220,8 @@ const glance = (f) => !act(f) || /^(?:extract_doc|auth_status|(?:repo|pr|issue)_
 const saves = (f) => /^(?:memory_save|compose_email|case_record|save_reference)$/.test(f.name) || (f.name === 'engagement_findings' && /^(?:add|create|new|log|save)$/i.test(act(f)))
 const refused = (value) => Number(/^Fetched \S+ \(HTTP ([45]\d\d)\)/.exec(value)?.[1] || /^\s*\{[^{}]{0,400}?"status":\s*([45]\d\d)\b/.exec(value)?.[1] || (/\bHTTP (4\d\d|5\d\d)\b/.exec(value.slice(0, 300))?.[1])) || 0
 function known(messages, f) {
-  const save = saves(f)
-  if (save ? /\b(?:twice|(?:\d+|two|three|four|five|ten|few|several) times)\b/i.test(asked(messages)) : waits(messages)) return ''
+  const save = saves(f), pure = PURE.test(f.name)
+  if (save || pure ? /\b(?:twice|(?:\d+|two|three|four|five|ten|few|several) times)\b/i.test(asked(messages)) : waits(messages)) return ''
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), own = page(f), same = [], turned = new Set(), web = /^(?:research_web|web_fetch)$/.test(f.name)
   // 'open' and 'OPEN' are two questions for a table or a search in files, and for the web they are one.
   const plain = (g) => { const s = JSON.stringify(Object.entries(args(g)).sort(([x], [y]) => (x < y ? -1 : 1))); return web ? s.toLowerCase().replace(/\s+/g, ' ') : s }
@@ -236,6 +238,8 @@ function known(messages, f) {
     const g = m.role === 'tool' && calls.get(m.tool_call_id), value = require('./project-evidence.cjs').before.get(m) ?? (text(m) || '')
     if (!g) continue
     if (equal(g)) same.push(value)
+    // No file, command or pause in between changes what a text helper says, and a text helper changes nothing for the others.
+    else if (pure || PURE.test(g.name)) continue
     // After a pause the next look is a new one.
     else if (!save && /\bsleep\b/i.test(g.arguments || '')) break
     // Only a change of the entries themselves makes room for the same one again: one was taken out, or the note of this name got another text.

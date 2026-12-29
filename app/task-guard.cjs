@@ -26,7 +26,9 @@ const PUBLIC = /\b(?:guinness(?: book of)?|olympic|vinyl|all[- ]time)(?: world)?
 const PRESS = /\b(?:(?:weather|news|press|media|traffic) reports?|(?:periodic|league|multiplication|times) tables?)\b/gi, LOOK = /\b(?:mention\w*|check|find|review|compare|search|list|open|show|contain\w*)\b/i
 const LABEL = /\b(?:Atlantic|Columbia|Capitol|Motown|Sun|Stax|Chess|Def Jam|Decca|Epic|Elektra|Geffen|Interscope|Parlophone|Reprise|Arista|Warner|Sub Pop|Rough Trade) Records\b|(?<=\b(?:signed (?:with|to|by)|singers?|bands?|albums?|songs?|label|rappers?|musicians?)\b[^.?!]{0,60})\p{Lu}[\p{L}&'’-]+ Records\b/gu
 const LOCAL = /\b(?:my|our|ours|here|these|files?|folders?|director(?:y|ies)|projects?|workspace|attached|uploaded|saved)\b/i
-const worldly = (q) => { if (LOCAL.test(q)) return q; const s = q.replace(PUBLIC, ' ').replace(LABEL, ' '); return LOOK.test(q) ? s : s.replace(PRESS, ' ') }
+// "Find the exact answer here: ..." points at the question and at no folder.
+const POINTS = /\b(?:answer|question|riddle|puzzle|trivia)s? here\s*:/gi
+const worldly = (q) => { if (LOCAL.test(q.replace(POINTS, ' '))) return q; const s = q.replace(PUBLIC, ' ').replace(LABEL, ' '); return LOOK.test(q) ? s : s.replace(PRESS, ' ') }
 const kind = (noun) => (/^(?:folder|project)/i.test(noun) ? 'place' : /^(?:draft|version|cop)/i.test(noun) ? 'variant' : 'file')
 function ambiguity(q) {
   if (q.length >= 200 || /\b(?:newest|latest|recent|oldest|newer|older|marked|named|called|whose|containing|with the|where the)\b|\.(?:txt|md|csv|tsv|docx|json|xlsx)\b/i.test(q)) return false

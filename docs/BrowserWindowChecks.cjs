@@ -6,7 +6,7 @@ const CODE = process.env.FC_APP, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc
 app.setPath('userData', path.join(dir, 'user'))
 const { Browser, address, typed, ownOnly } = require(path.join(CODE, 'browser.cjs'))
 const { GITHUB } = require(path.join(CODE, 'side-panel.cjs'))
-const sent = []
+const sent = [], hits = []
 const PAGES = {
   '/': `<title>Shop</title><meta name=viewport content='width=device-width'><style>.x{display:none}</style><h1>Shop</h1><nav><a href="/form">Form</a> <a href="/late">Late</a> <a href="/tab" target=_blank>New tab page</a></nav><p>Hello <b>there</b>, 3 items.</p><p class=x>HIDDEN TEXT</p><div aria-hidden=true>NOT FOR READERS</div><table><tr><th>Name<th>Price<tr><td>Pen<td>2.50</table><button onclick="this.innerText='Pressed';document.body.append('Now shown')">Try</button><div role=button tabindex=0 style="cursor:pointer" onclick="document.title='Div clicked'">Fake button</div><a href="/file" download>Get file</a><button onclick="">Buy now</button>`,
   '/form': `<title>Form</title><form method=post action=/post><label>Full name <input name=full></label><label>Mail <input type=email name=mail value="old@example.com"></label><label>Password <input type=password name=pw></label><label>Card number <input name=cc autocomplete=cc-number></label><label>Day <input type=date name=day></label><select name=size aria-label=Size><option>Small<option>Large<option>Extra large</select><label><input type=checkbox name=ok> I agree</label><textarea name=note aria-label=Note></textarea><button disabled>Not yet</button><button>Send form</button></form><div contenteditable aria-label=Editor style="min-height:20px">old words</div>`,
@@ -88,6 +88,18 @@ const PAGES = {
 const server = http.createServer((q, r) => {
   const p = q.url.split('?')[0]
   if (p === '/act') { sent.push(q.method + ' /act'); return r.end('ok') }
+  // Answers with an error so many times, then as usual: /shaky/503/1/name
+  const shaky = /^\/shaky\/(\d+)\/(\d+)\/(\w+)/.exec(p)
+  if (shaky) {
+    hits.push(q.method + ' ' + p)
+    const again = hits.filter((h) => h.endsWith(p)).length > +shaky[2]
+    if (again && shaky[3] === 'gone') return r.destroy()
+    r.setHeader('content-type', 'text/html')
+    if (again && shaky[3] === 'file') r.setHeader('content-disposition', 'attachment; filename="april.txt"')
+    if (!again) r.statusCode = +shaky[1]
+    return r.end(again ? '<title>April</title><p>5,521 units shipped</p>' : shaky[3] === 'moves' ? '<title>Wait</title><script>location.href="/tab"</script>' : '<title>Unavailable</title><h1>Service Unavailable</h1>Please try again in a moment.')
+  }
+  if (p === '/toshaky') { hits.push(q.method + ' ' + p); r.statusCode = 302; r.setHeader('location', '/shaky/503/1/moved'); return r.end() }
   if (p === '/broken') { r.statusCode = 500; r.setHeader('content-type', 'text/html'); return r.end('<title>Oh</title>Something went wrong') }
   if (p === '/silent') return
   if (p === '/moved') { r.statusCode = 303; r.setHeader('location', '/thanks'); return r.end() }
@@ -541,6 +553,29 @@ app.whenReady().then(async () => {
     assert.match(await act({ action: 'open', url: 'http://127.0.0.1:59999' }), /did not load/)
     assert.match(await go('/slow'), /slow page/)
     assert.match(await go('/tab'), /second page/)
+  })
+  const got = (p) => hits.filter((h) => h.split(' ')[1] === p).length
+  await check('A page that is unavailable for a moment is asked for once more', async () => {
+    for (const code of [502, 503, 504]) {
+      const p = `/shaky/${code}/1/a`, t = await go(p)
+      assert.match(t, /5,521 units shipped/); assert.doesNotMatch(t, /answered with error/); assert.equal(got(p), 2)
+    }
+    // The part after # must not turn the second try into a jump inside the page.
+    assert.match(await go('/shaky/503/1/hash#april'), /5,521/)
+    // Only the page that failed is asked for again, not the way that led to it.
+    assert.match(await go('/toshaky'), /5,521/); assert.equal(got('/toshaky'), 1)
+  })
+  await check('An error of the server that lasts is told, and no page is asked for a third time', async () => {
+    // An error that lasts is told after the second try, and every other error at once.
+    const bad = await go('/shaky/503/9/b'); assert.match(bad, /answered with error 503\. The app asked a second time/); assert.match(bad, /Service Unavailable/); assert.equal(got('/shaky/503/9/b'), 2)
+    for (const code of [500, 404, 429]) { const p = `/shaky/${code}/9/c`, t = await go(p); assert.match(t, new RegExp(`error ${code}\\.`)); assert.doesNotMatch(t, /second time/); assert.equal(got(p), 1) }
+    assert.match(await go('/shaky/503/1/gone'), /did not load/)
+    // A page that goes on by itself is left alone.
+    assert.doesNotMatch(await go('/shaky/503/9/moves'), /answered with error/); assert.equal(got('/shaky/503/9/moves'), 1)
+    // What is left of an earlier page never asks for the next address twice.
+    await go('/shaky/503/9/d'); const from = b.files.length; assert.match(await go('/shaky/503/0/file'), /april/); assert.equal(got('/shaky/503/0/file'), 1); assert.equal(b.files.length, from + 1)
+    assert.match(await go('/shaky/503/1/file'), /april/); assert.equal(got('/shaky/503/1/file'), 2); assert.equal(b.files.length, from + 2)
+    assert(hits.every((h) => h.startsWith('GET ')))
   })
   await check('Orders to AI programs are left out and their links stay shut', async () => {
     const r = await go('/orders')
