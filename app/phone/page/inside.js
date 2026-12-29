@@ -75,7 +75,7 @@ function list() {
   set($('rows'), rows)
   const hint = !host.fromHome && !pc.home && !hintGone && !!have
   if (hint && !$('hint').firstChild) {
-    const steps = ['Tap ••• or the share sign in Safari, then Share.', 'Scroll down to Add to Home Screen.', 'Keep Open as Web App switched on, then tap Add.']
+    const steps = ['Tap Share in Safari. It may be in the menu beside the address.', 'Tap Add to Home Screen. It may be further down or behind View More.', 'Keep Open as Web App switched on, then tap Add.']
     $('hint').append(make('strong', { textContent: 'Put it on your Home Screen' }), make('ol', {}, ...steps.map((textContent) => make('li', { textContent }))), make('button', { type: 'button', className: 'round', ariaLabel: 'Hide this', onclick: () => { hintGone = true; list() } }, icon('close')))
   }
   $('hint').hidden = !hint
@@ -89,8 +89,11 @@ function take(r) {
     projects = r.projects
     if (before.has(at) && !chats.some((c) => c.id === at)) closed()
   }
+  const worked = pc.busy
   pc = { ...pc, ...r }
   have = r.have
+  // Whether the model may be changed depends on what the PC does right now, also while its sheet is open.
+  if (worked !== pc.busy && $('sheet').open && $('sheetTitle').textContent === MODEL) pickModel()
   const mine = chats.find((c) => c.id === at)
   if (mine && !talk.title) talk.title = mine.title
   if (at === null) list()
@@ -99,7 +102,7 @@ function take(r) {
 async function tick() {
   clearTimeout(poll)
   const turn = ++round
-  let next = at === null ? 5000 : 10000
+  let next = 0
   try {
     const r = await host.ask('chats', { have }, 15000)
     if (!on || turn !== round) return
@@ -110,7 +113,7 @@ async function tick() {
     line(e.away ? 'Your PC does not answer. Trying again.' : e.message)
     next = 3000
   }
-  poll = setTimeout(tick, next)
+  poll = setTimeout(tick, next || ($('sheet').open && pc.busy ? 1500 : at === null ? 5000 : 10000))
 }
 function line(text) {
   if ($('line').textContent !== text) $('line').textContent = text
@@ -388,6 +391,7 @@ function grow() {
   const box = $('words')
   box.style.height = 'auto'
   box.style.height = box.scrollHeight + 'px'
+  box.classList.toggle('long', box.scrollHeight > box.clientHeight)
 }
 function submit() {
   const box = $('words'), text = box.value.trim()
@@ -481,10 +485,12 @@ function setMode(mode) {
   const t = talk
   host.ask('mode', { chat: at, mode }, 15000).then(() => { t.mode = mode; dress() }, slip)
 }
+const MODEL = 'Model'
 function pickModel() {
-  const off = pc.busy
+  const off = pc.busy, fresh = !$('sheet').open
   const change = (model) => host.ask('model', { model }, 20000).then((r) => { pc = { ...pc, ...r }; dress(); void tick() }, slip)
-  sheet('Model', choices('Model', [['auto', 'Auto', 'The best fit for your PC' + (pc.model === 'auto' && running() ? ', now ' + running().label : ''), off], ...pc.models.map((m) => [m.id, m.label, m.hint, off])], pc.model, change), note(off ? 'Your PC is working. When the answer is done, you can change the model.' : 'This changes it for all chats on your PC. Loading another model takes a moment.'))
+  sheet(MODEL, choices(MODEL, [['auto', 'Auto', 'The best fit for your PC' + (pc.model === 'auto' && running() ? ', now ' + running().label : ''), off], ...pc.models.map((m) => [m.id, m.label, m.hint, off])], pc.model, change), note(off ? 'Your PC is working. When the answer is done, you can change the model.' : 'This changes it for all chats on your PC. Loading another model takes a moment.'))
+  if (fresh) void tick()
 }
 function pickLevel() {
   sheet('How long it thinks', choices('Thinking', pc.levels.map((name, i) => [i, name, HINTS[i]]), pc.level, (level) => host.ask('level', { level }).then((r) => { pc = { ...pc, ...r }; dress() }, slip)), note('This changes it for all chats on your PC.'))
@@ -499,19 +505,19 @@ function menu() {
     make('button', { type: 'button', className: 'red', onclick: () => sheet('Sign out this iPhone?', note('To connect it again, you need to scan a new code at your PC.'), make('div', { className: 'pair' }, make('button', { type: 'button', textContent: 'Cancel', onclick: shutSheet }), make('button', { type: 'button', className: 'red', textContent: 'Sign out', onclick: () => { shutSheet(); host.leave().catch(slip) } }))) }, make('span', {}, make('b', { textContent: 'Sign out this iPhone' })))))
 }
 
-// ---- The keyboard. Newer iPhones make the page smaller by themselves, for the others it is measured here.
+// ---- The keyboard lies on top of the page, and the page keeps its size below it. What is left of it above the keyboard is
+// measured here, and the head, the newest lines and the message box share that place.
 const view = window.visualViewport
-let tall = 0, wide = 0
 function fit() {
-  if (innerWidth !== wide) { wide = innerWidth; tall = 0 }
-  tall = Math.max(tall, innerHeight)
-  const s = $('inside').style, typing = document.activeElement?.matches('textarea, input') && (!view || view.scale < 1.02), over = typing && view && innerHeight - view.height > 120
+  const s = $('inside').style, typing = document.activeElement?.matches('textarea, input') && view?.scale < 1.02
+  const over = !!typing && document.documentElement.clientHeight - view.height > 1
   s.height = over ? view.height + 'px' : ''
-  s.top = over ? view.offsetTop + 'px' : ''
-  s.bottom = over ? 'auto' : ''
-  $('inside').classList.toggle('keys', !!over || (typing && tall - innerHeight > 120))
+  s.top = over ? view.pageTop + 'px' : ''
+  $('inside').classList.toggle('keys', over)
   follow()
 }
+/** Safari would push the whole page up to show a box that gets the keyboard. The page makes room by itself, so nothing has to move. */
+const type = (box) => box.focus({ preventScroll: true })
 
 let bound = false
 function bind() {
@@ -522,7 +528,7 @@ function bind() {
   $('query').oninput = list
   $('more').onclick = menu
   $('back').onclick = back
-  $('new').onclick = () => { go('', { way: at === null ? 'push' : 'replace' }); box.focus() }
+  $('new').onclick = () => { go('', { way: at === null ? 'push' : 'replace' }); type(box) }
   $('older').onclick = older
   $('down').onclick = () => { low = true; $('chatScroll').scrollTo({ top: $('chatScroll').scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }
   $('mode').onclick = pickMode
@@ -538,6 +544,7 @@ function bind() {
   box.onfocus = () => at === null && go('')
   box.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() } }
   $('box').onsubmit = (e) => { e.preventDefault(); submit() }
+  $('inside').addEventListener('mousedown', (e) => { if (e.target.matches('textarea, input') && e.target !== document.activeElement) { e.preventDefault(); type(e.target) } })
   // A tap on a button of the box does not close the keyboard first, which would move the button away.
   $('box').addEventListener('pointerdown', (e) => e.target.closest('button') && e.preventDefault())
   const s = $('chatScroll')
