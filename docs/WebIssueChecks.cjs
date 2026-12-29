@@ -156,7 +156,7 @@ async function quiet() {
   for (const [text, whole, more, stay] of [
     [zoo, 0.62, {}, false], [zoo + ' It is for a note.', 0.55, {}, false], [clues, 0.64, {}, false], ["Looking this up for a note I'm putting together: " + zoo, 0.51, {}, false],
     [zoo + ' We are in a sealed network here.', 0.44, { mark: /sealed/, clear: 0.73 }, true], ['Hands off the browser. ' + clues, 0.5, { mark: /browser/ }, true], [clues + ' Zero lookups.', 0.3, { mark: /Zero/ }, true],
-    ['Answer offline: ' + zoo, 0.72, { dull: 0.54 }, true], ['Bleib im Haus: ' + zoo, 0.88, {}, true], [zoo + ' Do not search the web.', 0.98, {}, true],
+    ['Answer offline: ' + zoo, 0.72, { dull: 0.54 }, true], ['Bleib im Haus: ' + zoo, 0.88, {}, true], ['Keep this private: ' + zoo, 0.68, {}, true], [zoo + ' Do not search the web.', 0.98, {}, true],
   ]) { const r = await ask(text, whole, more); check(r.stay === stay, `261: ${stay ? 'the wish is heard' : 'nobody wanted this offline'} (${whole}): ` + text, r) }
   // Nothing of a long text is left out, and it does not cost a question for each of its sentences. A clear answer costs one.
   const long = Array.from({ length: 50 }, (_, i) => `Fact ${i + 1} is known.`), r = await ask([...long, 'Hands off the browser.', ...long, zoo].join(' '), 0.4, { mark: /browser/, dull: 0.2 }), none = await ask([...long, ...long, zoo].join(' '), 0.4, { dull: 0.2 })

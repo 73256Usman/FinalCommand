@@ -112,7 +112,7 @@ async function sort(engine, ask, signal) {
 // own, beside a plain question, because "leave Google out of it" alone says little. A list of words alone let most wishes go to the web, so here it only
 // makes the app more careful. Issue 261: with 0.5 for everything the model of the setup stopped 35 of 70 lookups that nobody wanted offline and missed 4 of
 // 84 wishes. Now it is 11 and 1. docs/OfflineWishBench.cjs measures it.
-const ALARM = /offline|no (?:web|internet|search|lookup)|don['’]?t (?:search|look|google)|without (?:the )?(?:web|internet)|from memory|keep (?:it )?private|do not (?:search|use the web|leave)|stay local|nicht (?:suchen|googeln)|ohne internet/i
+const ALARM = /offline|no (?:web|internet|search|lookup)|don['’]?t (?:search|look|google)|without (?:the )?(?:web|internet)|from memory|keep (?:it |this |that )?private|do not (?:search|use the web|leave)|stay local|nicht (?:suchen|googeln)|ohne internet/i
 const CLEAR = 0.7
 const PIECES = 24 // A long text is asked about in this many pieces at most. None of it is left out.
 const offline = async (engine, ask, signal, sentences = []) => {
@@ -126,4 +126,4 @@ const offline = async (engine, ask, signal, sentences = []) => {
   return false
 }
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, offline, single, greeting }
+module.exports = { kind, sort, offline, single, greeting, ALARM }

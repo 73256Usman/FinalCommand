@@ -192,7 +192,7 @@ const rule = ({ low = 0.1, high = 0.9, whole = 0.5, one = 0.5, gate, cue, always
   return r.each.some((e) => (!cue || cue.test(e.s)) && e.y > one)
 }
 // What need.cjs does since issue 261 was fixed. The rules below it are compared with the one before.
-const NOW = { always: true, one: 0.7, also: NARROW }
+const NOW = { always: true, one: 0.7, also: need.ALARM }
 const RULES = [
   ['as it is now', NOW], ['before issue 261', {}],
   ["the issue's first word list in front", { gate: NARROW }],
