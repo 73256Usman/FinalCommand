@@ -26,9 +26,18 @@ const DATA = /(?<!\b(?:save|put|store|write|add|append|export|enter|note|copy)\b
 // A file of events of the person: its name says so, or its lines carry the time. A time in another zone or a share that the answer works out
 // from it stands in none of its lines.
 const stamped = (args, said) => /[\w-]\.(?:log|jsonl|ndjson|evtx|pcap\w*)\b/i.test(args + '\n' + String(said).slice(0, 2000)) || (String(said).match(/\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d|\b1[5-9]\d{8}(?:\d{3})?\b|^\W*(?:(?:Line )?\d+: )?(?:[01]?\d|2[0-3]):[0-5]\d\b|\b\d{1,2}[.\/](?:\d{1,2}|[A-Z][a-z]{2})[.\/]\d{4}[ ,;:T]+\d{1,2}:\d\d|\b[A-Z][a-z]{2} {1,2}\d{1,2} \d\d:\d\d:\d\d/gm) || []).length >= 2
+// "The attached file holds my old chats. Today is 2023/05/30 (Tue) 04:05. How much did I spend on car wash and parking?" The date only says where the
+// records end, and what the person did stands in them: a sum of it stands in no line and on no page. Only asked together with such records, and the rest
+// of the message is still looked at: "... and what does bitcoin cost right now?" or "at today's price" needs a source.
+const RECORDS = /\battach(?:ed|ments?)\b|\bmy (?:(?:old|past|earlier|previous|saved|exported) )*(?:chats?|chat (?:logs?|history)|conversations?|messages|diary|journal|receipts|bank statements?)\b/i
+const MONTH = String.raw`(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?`
+const DATED = new RegExp(String.raw`\b(?:today|it) is (?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,? )?(?:the )?(?:\d{4}[/.-]\d{1,2}[/.-]\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|${MONTH} \d{1,2}(?:st|nd|rd|th)?,? \d{4}|\d{1,2}(?:st|nd|rd|th)?\.? (?:of )?${MONTH},? \d{4})(?![\d/])`, 'gi')
+const DID = /\b(?:how (?:much|many|often|long|far)|when|what time)\b(?:(?! and\b)[^,;:?!\n])*? (?:did|have|had) (?:i|we)\b(?:(?! and (?:what|how|when|who|which|is|are|does|do|tell|check)\b)[^,;?!\n])*/gi
+const MARKET = /\b(?:prices?|rates?|worth|value|stocks?|shares?|crypto|bitcoin|gold|market|weather|rain|snow|temperatures?|wind)\b/i
+const beyond = (s) => (RECORDS.test(s) ? s.replace(DATED, ' ').replace(DID, (x) => (MARKET.test(x) ? x : ' ')) : s)
 function live(ask) {
-  const s = String(ask || '').trim()
-  return !!s && s.length < 500 && !DATA.test(s) && !s.includes('```') && ASK.test(s) && !OTHER.test(s) && !PAST.test(s) && (ALWAYS.test(s) || (NOW.test(s) && (VALUE.test(s) || (holds(s) && !OWN.test(s) && !require('./look-up.cjs').chained(s)))))
+  const s = String(ask || '').trim(), rest = beyond(s)
+  return !!s && s.length < 500 && !DATA.test(s) && !s.includes('```') && ASK.test(s) && !OTHER.test(s) && !PAST.test(s) && (ALWAYS.test(s) || (NOW.test(rest) && (VALUE.test(rest) || (holds(s) && !OWN.test(s) && !require('./look-up.cjs').chained(s)))))
 }
 // ---- What this PC itself shows ----
 // "How much free space is left on my c drive" was answered with 106 GB once and 169 GB the next time, and Windows was never asked. Whether such a
