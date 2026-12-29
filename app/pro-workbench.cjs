@@ -249,6 +249,16 @@ function beside(args) {
   if (!Object.hasOwn(BESIDE, change) || !/\.pdf$/i.test(file) || (change === 'fill_form' && (!values || (typeof values === 'object' && !Object.keys(values).length) || /^\s*(?:\{\s*\}|\[\s*\])\s*$/.test(String(values))))) return ''
   return file.slice(0, -4) + BESIDE[change] + (change === 'split' ? '' : '.pdf')
 }
+// What a change of a PDF still needs. Without it the step can only fail, so nobody is asked to allow it.
+function lacks(args = {}) {
+  const change = pdfChange(args), bare = (...keys) => { const v = first(args, ...keys); return v === undefined || v === null || (Array.isArray(v) ? !v.length : !String(v).trim()) }
+  if (!change) return ''
+  const need = !Object.hasOwn(PDF, change) ? `change has to be one of: ${Object.keys(PDF).join(', ')}. Words, pages and values go into their own fields, such as texts. To put several files into one, use convert_doc.`
+    : /^(?:keep|remove)_pages$/.test(change) && bare('pages') ? 'Say which pages as pages, such as "1-3, 7".'
+    : change === 'add_picture' && bare('picture', 'image', 'imagePath', 'signature') ? 'Give the path of the picture as picture.'
+    : change === 'black_out' && bare('texts') ? 'Say what has to go as texts, such as ["Anna Berg", "DE89 3704 0044 0532 0130 00"].' : ''
+  return need && need + ' Nothing was written.'
+}
 // The questions, the rules of the person and the tool itself all have to mean the same file.
 function output(args = {}) {
   const action = meant(args), to = ['outputPath', 'output', 'output_path', 'outputFile', 'output_file', 'out', 'destination', 'dest', 'destinationPath', 'target', 'targetPath', 'saveAs', 'save_as']
@@ -377,4 +387,4 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   return runProPython(payload, base, signal, args.timeoutMs || (action === 'change_pdf' ? 120000 : 45000))
 }
 
-module.exports = { researchWeb, docAnalytics, planTracker, meant, output, pdfChange }
+module.exports = { researchWeb, docAnalytics, planTracker, meant, output, pdfChange, lacks }
