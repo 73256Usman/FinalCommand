@@ -119,6 +119,7 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
     for (const name of full) paused.set(name, loopHint)
   }
   let limit = (turn && require('./tool-safety.cjs').track(turn, messages)) || repeat
+  loopHint = require('./tool-safety.cjs').failedHint(turn) || loopHint
   if (limit && turn && mode === 'work') {
     const other = require('./tool-safety.cjs').aside(turn, messages, calls, results, content(messages[index]).length)
     if (other) {
