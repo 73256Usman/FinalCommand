@@ -1372,6 +1372,7 @@ class Bridge {
             delete more.stream_options
             return eng.json('/v1/chat/completions', more, signal)
           },
+          onlyCode: (words) => mode === 'work' && harnessIntel.fileDue(stepQuestion) && harnessIntel.onlyScript(stepQuestion, words, body.messages),
           codeExecGuard:
             mode === 'work' &&
             !lookup &&

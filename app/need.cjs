@@ -108,6 +108,14 @@ async function sort(engine, ask, signal) {
   const p = await kind(engine, ask, signal)
   return !p ? '' : p.L > 0.5 ? 'look' : p.W > 0.5 ? 'web' : p.T > 0.5 ? 'talk' : ''
 }
-const offline = async (engine, ask, signal) => (await letters(engine, WISH, 'YN', 'Message: ' + String(ask).slice(0, 4000), signal)).Y > 0.5
+// A question with several clues blurs this: without any wish some scored 0.60 to 0.68, and "zero lookups" beside them no more. So each sentence of it is asked
+// about on its own, beside a plain question, because "leave Google out of it" alone says little. A list of words let one wish in five go to the web.
+const offline = async (engine, ask, signal, sentences = []) => {
+  const wish = async (s) => (await letters(engine, WISH, 'YN', 'Message: ' + s.slice(0, 4000), signal)).Y
+  const all = await wish(String(ask))
+  if (!sentences.length || all < 0.1 || all > 0.9) return all > 0.5
+  for (const s of sentences) if ((await wish('Who invented the zipper? ' + s)) > 0.5) return true
+  return false
+}
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
 module.exports = { kind, sort, offline, single, greeting }
