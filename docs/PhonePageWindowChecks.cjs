@@ -733,8 +733,8 @@ const CHECKS = {
     assert.equal(loads, 0)
     await s.js(`words.value = ''; words.dispatchEvent(new Event('input'))`)
     await s.tap('#back')
+    await until(() => loads === 1, 'the newer page')
     await s.until(`sessionStorage.getItem('tried')?.startsWith('newer ') && document.querySelector('#rows .row')`, 'the newer page')
-    assert.equal(loads, 1)
   },
   async 'Older messages come in above, and what is being read does not move'() {
     const { s } = await world({ chats: async (c) => { c.add('long', { title: 'A long talk', at: ago(1), place: 'w1' }); for (let i = 0; i < 60; i++) await c.turn('long', 'Question ' + i, [['Answer ' + i + ' with a few more words to it.']], { time: ago(100 - i) }) } })
