@@ -46,7 +46,7 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
   pass('every usable name is heard and taken off, and everything else is refused')
   for (const t of ['Stop.', 'never mind', 'Please be quiet', "That's all."]) assert.ok(S.enough(t), t)
   for (const t of ['Stop the server', 'cancel my meeting', 'nothing works on this PC']) assert.ok(!S.enough(t), t)
-  for (const t of ['What is the weather in', 'open the', 'and', 'tell me', 'Hey,', 'in?', '']) assert.ok(S.unfinished(t), t)
+  for (const t of ['I was thinking that maybe.', 'I was wondering', 'What is the weather in', 'open the', 'and', 'tell me', 'Hey,', 'in?', '']) assert.ok(S.unfinished(t), t)
   for (const t of ['What time is it?', 'Open my downloads folder.', 'yes']) assert.ok(!S.unfinished(t), t)
   const long = S.patience
   assert.ok(long('What time is it?', 0.95) < long('What time is it?', 0.2) && long('What time is it?', 0.2) < long('What is the weather in', 0.2)); assert.ok(long('What time is it?', 0.95) <= 0.7 && long('Okay.', 0.99) > 1 && long('tell me', 0.1) >= 2)

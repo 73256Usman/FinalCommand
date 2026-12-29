@@ -153,7 +153,7 @@ const hesitates = (text) => HESITATES.test(String(text).trim()) && !/^i (?:think
 const HANGS = /(?:(?:^|[\s,.\u2026-])(?:u+h+m*|u+m+|e+rm*|h+m+)|(?:^|[,.?!\u2026-]\s*)(?:like|so|well|you know|i mean|i guess|let me (?:think|see)|let's see|hold on|hang on|wait|actually|basically|maybe|look|listen|(?:just )?(?:one|a|give me a) (?:second|sec|moment|minute)|how do i say(?: this| that| it)?|what was it|what's it called|what do you call it))[\s,.\u2026-]*$/i
 const hangs = (t) => HANGS.test(t.trim())
 // "What is the weather in" is not over yet, and neither is the name alone. "How are you?" is.
-const OPEN = /(?:^|\s)(?:and|or|but|the|a|an|to|of|for|with|in|on|at|from|my|your|because|if|about|what's|how|who|where|when|which|so|then|than|as|into|between|every|some|any|can|could|would|will|should|tell me|show me|can you|could you|would you|will you|(?:you|me|could|can|^)[\s,]*please|i|i'm|it's|we)[,.?!\u2026]*$/i
+const OPEN = /(?:^|\s)(?:and|or|but|the|a|an|to|of|for|with|in|on|at|from|my|your|because|if|about|what's|how|who|where|when|which|so|then|than|as|into|between|every|some|any|can|could|would|will|should|tell me|show me|can you|could you|would you|will you|(?:you|me|could|can|^)[\s,]*please|i|i'm|it's|we|(?:that|and|or|but|so|if|because) (?:maybe|perhaps)|i was (?:just )?(?:thinking|wondering))[,.?!\u2026]*$/i
 const ENDS = /(?:^|\s)(?:is|are|was|that|what|like|you|me|they|he|she)[,.!\u2026]*$/i
 // "Tell me what the capital of Australia is."
 const WHOLE = /\b(?:what|who|where|which|how|when|why|whose) (?!i )(?:[\w'-]+ )+(?:is|are|was)[.!]*$/i
