@@ -51,17 +51,27 @@ class Screen {
   sees(words, ms) { return this.until(`document.body.innerText.includes(${JSON.stringify(words)})`, 'to see: ' + words, ms) }
   loses(words, ms) { return this.until(`!document.body.innerText.includes(${JSON.stringify(words)})`, 'to see no longer: ' + words, ms) }
   /** A finger on a button: by its place in the page, or by the words on it. It fails when something lies above it. */
-  async tap(what) {
-    // A button that is still on its way is not pressed. A person waits for it as well.
-    const [x, y] = await this.until(`
-      const all = ${/^[#.[]/.test(what) ? `[...document.querySelectorAll(${JSON.stringify(what)})]` : `[...document.querySelectorAll('button, a, summary')].filter((n) => (n.innerText || n.ariaLabel || '').includes(${JSON.stringify(what)}))`}.filter((n) => n.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
-      const n = all.at(-1); if (!n || n.disabled) return
-      n.scrollIntoView({ block: 'nearest' }); const spot = () => { const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }, frame = () => new Promise(requestAnimationFrame), at = spot()
-      await frame(); await frame()
-      const [x, y] = spot(); return x === at[0] && y === at[1] && n.contains(document.elementFromPoint(x, y)) && [x, y]`, 'to tap: ' + what)
-    await this.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
-    await this.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  async tap(what) { await this.touch(what); await this.lift() }
+  finger(type, ...at) { return this.cdp('Input.dispatchTouchEvent', { type, touchPoints: at }) }
+  /** Puts a finger there and leaves it on the glass. */
+  async touch(what) {
+    const all = /^[#.[]/.test(what) ? `[...document.querySelectorAll(${JSON.stringify(what)})]` : `[...document.querySelectorAll('button, a, summary')].filter((n) => (n.innerText || n.ariaLabel || '').includes(${JSON.stringify(what)}))`
+    for (let go = 1; ; go++) {
+      // A button that is still on its way is not pressed. A person waits for it as well.
+      const [x, y] = await this.until(`
+        const n = ${all}.filter((n) => n.checkVisibility({ opacityProperty: true, visibilityProperty: true })).at(-1); if (!n || n.disabled) return
+        n.scrollIntoView({ block: 'nearest' }); const spot = () => { const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }, frame = () => new Promise(requestAnimationFrame), at = spot()
+        await frame(); await frame()
+        const [x, y] = spot(); if (x !== at[0] || y !== at[1] || !n.contains(document.elementFromPoint(x, y))) return
+        document.addEventListener('touchstart', (e) => (window.testTouched = e.target), { capture: true, once: true, passive: true })
+        return [x, y]`, 'to tap: ' + what)
+      await this.finger('touchStart', { x, y })
+      // While something comes in, it may have moved on in the very last moment. A person aims again as well.
+      if (go > 5 || (await this.js(`${all}.some((n) => n.contains(testTouched))`))) return { x, y }
+      await this.finger('touchCancel')
+    }
   }
+  lift() { return this.finger('touchEnd') }
   async write(words) { await this.tap('#words'); await this.cdp('Input.insertText', { text: words }) }
   async send(words) { await this.write(words); await this.tap('#send') }
   open(place = '') { return this.wc.loadURL(ADDRESS + place) }
@@ -99,6 +109,10 @@ const few = async (c) => {
 const WORDS = Array.from({ length: 90 }, (_, i) => 'word' + i).join(' ')
 const slow = (c, words = WORDS) => { c.pace = 20; c.reply = (text) => (/quick/.test(text) ? [['Quick answer.']] : [[words]]) }
 const said = (pc, id, words) => pc.chats.all.get(id).records.filter((r) => r.event.type === 'user/message' && r.event.data.content[0].text === words).length
+/** The page writes down what the finger does and when something new is drawn, each with its time. */
+const TRAIL = `;window.testTrail = []; const note = (what) => testTrail.push([what, performance.now()])
+  for (const name of ['touchstart', 'touchmove', 'touchend', 'click']) document.addEventListener(name, () => note(name), { capture: true, passive: true })
+  new MutationObserver(() => note('draw')).observe(flow, { childList: true, subtree: true, characterData: true })`
 /** FinalCommand is started again in the moment in which a message leaves the phone. */
 async function anew(words) {
   const { pc, s } = await world({ chats: few })
@@ -198,6 +212,65 @@ const CHECKS = {
     assert.equal(await s.text('#flow .say:last-child > div'), WORDS + '\n\n' + WORDS)
     assert.equal(await s.js(`said.textContent`), 'Done')
     assert(!/SECRET/.test(await s.all()), 'raw results stay on the PC')
+  },
+  async 'Nothing moves away under a finger, and what came in meanwhile is there afterwards'() {
+    const { pc, s } = await world({ chats: few })
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.js(TRAIL)
+    // Whatever is drawn between the finger and its tap could move the button away. After the tap it goes on soon.
+    const calm = async () => {
+      const all = await s.js('testTrail.splice(0)'), at = (name, from = 0) => all.findIndex(([what], i) => what === name && i >= from), start = at('touchstart'), click = at('click', start), next = at('draw', click)
+      assert(start >= 0 && click > start && next > click && all[next][1] - all[click][1] < 600 && !all.slice(start, click).some(([what, time]) => what === 'draw' && time - all[start][1] < 990), JSON.stringify(all))
+    }
+    await s.touch('#flow .say')
+    await pc.chats.turn('plan', 'Written at the PC', [['Short words.']])
+    await s.until(`said.textContent === 'Done'`, 'what the PC wrote')
+    await wait(50)
+    await s.lift()
+    await s.sees('Short words.')
+    await calm()
+    slow(pc.chats)
+    await s.send('First')
+    await s.sees('word3')
+    await s.send('quick Second')
+    // The button lies below the answer that is being written. A finger is never quite still, and an iPhone tells the page.
+    await s.js('testTrail.length = 0')
+    const { x, y } = await s.touch('Take back')
+    await s.js(`testTouched.dispatchEvent(new TouchEvent('touchmove', { bubbles: true, touches: [new Touch({ identifier: 9, target: testTouched, clientX: ${x + 3}, clientY: ${y - 4} })] }))`)
+    await wait(300)
+    await s.lift()
+    await s.until(`words.value === 'quick Second'`, 'the words in the message box')
+    await s.until(`document.querySelectorAll('.you button').length === 0`, 'a message less')
+    await calm()
+    await s.until(`document.querySelectorAll('#flow .say .copy').length === 3`, 'the end of the answer')
+    assert.equal(await s.text('#flow .say:last-child > div'), WORDS)
+  },
+  async 'A finger that stays or moves is not disturbed, and then the newest line is in sight again'() {
+    const { pc, s } = await world({ chats: few }), left = `chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight`, top = `chatScroll.scrollTop`, newest = '#flow .say:last-child'
+    slow(pc.chats, Array(12).fill(WORDS).join(' '))
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.js(TRAIL)
+    await s.send('Go on')
+    await s.until(`chatScroll.scrollHeight > chatScroll.clientHeight + 20`, 'a full screen', 12000)
+    // The answer goes on below the finger, and the part under it is drawn anew.
+    await s.touch(newest)
+    const at = await s.js(top)
+    await s.until(`${left} > 60`, 'more of the answer below')
+    assert.equal(await s.js(top), at)
+    await s.finger('touchCancel')
+    await s.until(`${left} < 4`, 'the newest line again')
+    // A finger that moves has the chat to itself, and the answer goes on right away.
+    await s.js('testTrail.length = 0')
+    const { x, y } = await s.touch(newest)
+    for (let i = 1; i <= 20; i++) await s.finger('touchMove', { x, y: y + i * 12 })
+    const took = await s.until(`const start = testTrail.findIndex(([what]) => what === 'touchstart'), next = testTrail.find(([what], i) => what === 'draw' && i > start); return next && next[1] - testTrail[start][1]`, 'the rest of the answer')
+    assert(took < 900, 'at once, not after ' + took)
+    await s.lift()
+    // It may roll on for a moment.
+    const up = await s.until(`const was = ${top}; await new Promise((r) => setTimeout(r, 150)); return ${left} > 150 && was === ${top} && was`, 'the chat that was moved')
+    await wait(300)
+    assert.equal(await s.js(top), up, 'whoever reads further up is left alone')
+    assert(pc.chats.all.get('plan').run, 'all of this while the answer is written')
   },
   async 'A message that is sent while a job runs waits, comes back on a tap, and stays after a stop'() {
     const { pc, s } = await world({ chats: few })

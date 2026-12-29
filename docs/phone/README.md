@@ -52,7 +52,8 @@ The list is in `app/phone/acts.cjs`. What is not in it does not exist for a phon
 of the model or a file cannot bring in a script or a picture. Links lead out only with a tap, and only to the web or to mail.
 
 - **Live answers.** `api/chat` stays open and sends one line of JSON for each small change. An empty line comes every 15
-  seconds, so the page knows when the way is gone. It asks again by itself then.
+  seconds, so the page knows when the way is gone. It asks again by itself then. While a finger rests on the chat, nothing
+  new is drawn for a moment, so a tap meets what the person sees.
 - **Messages.** Each one carries a number that the page makes. The page sends it again when the answer got lost, and the
   engine takes a number only once. While a job runs, a message waits at the PC, and "Take back" fetches it from there.
 - **The lock.** The page covers itself in the background and locks after five minutes without a touch. Then every chat leaves

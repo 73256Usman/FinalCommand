@@ -15,7 +15,7 @@ const WELCOME = {
 
 // host: ask(name, body), follow(chat, on, over), lock(), leave(), fromHome. at: the open chat, '' for a new one, null for the list.
 let host, on = false, at = null, chats = [], projects = [], pc = { models: [], levels: [], level: 2, model: 'auto' }, have = '', talk = empty(), drawings = {}
-let poll, round = 0, stop = null, tries = 0, frame = 0, low = true, held = false, leaving = false, hintGone = false, welcome = ''
+let poll, round = 0, stop = null, tries = 0, frame = 0, low = true, held = false, resting = 0, leaving = false, hintGone = false, welcome = ''
 // What the person chose last for a new chat. These are settings, not words, so the phone may remember them.
 const kept = { get: (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch {} } }
 const first = { mode: kept.get('mode') === 'auto' ? 'auto' : 'ask', project: '' }
@@ -134,6 +134,7 @@ function go(to, { way = 'push', still = false } = {}) {
   at = to
   tries = 0
   low = true
+  held = false
   open.clear()
   if (way === 'push') history.pushState({ chat: to, deep: true }, '')
   else if (way === 'replace') history.replaceState({ ...history.state, chat: to }, '')
@@ -222,7 +223,7 @@ function hear(t, m) {
     t.now = ''
   }
   for (const x of m.t === 'open' ? [...m.items, ...t.waits] : m.t === 'add' ? [m.item] : m.t === 'waits' ? t.waits : []) if (x.req) posts.delete(x.req)
-  frame ||= requestAnimationFrame(paint)
+  if (!resting) frame ||= requestAnimationFrame(paint)
 }
 async function older() {
   const t = talk, b = $('older'), s = $('chatScroll')
@@ -333,6 +334,25 @@ function follow() {
   const s = $('chatScroll')
   if (low && !held) s.scrollTop = s.scrollHeight
   $('down').hidden = at === null || s.scrollHeight - s.scrollTop - s.clientHeight < 240
+}
+/**
+ * A finger is on the chat. As long as it rests, nothing new is drawn, so nothing moves away under a tap. The events of a finger
+ * go to what it touched first, even when that is not in the page any more, so they are heard there.
+ */
+function touch({ target, touches: [{ clientX, clientY }] }) {
+  const over = new AbortController(), when = (name, fn) => target.addEventListener(name, fn, { passive: true, signal: over.signal })
+  held = true
+  rest(1000)
+  when('touchmove', ({ touches: [t] }) => resting && Math.hypot(t.clientX - clientX, t.clientY - clientY) > 8 && rest(0))
+  // The click comes right after the finger has left.
+  for (const name of ['touchend', 'touchcancel']) when(name, () => { over.abort(); held = false; rest(100) })
+}
+/** Draws again after this time. What the person does in the meantime is drawn at once. */
+function rest(ms) {
+  cancelAnimationFrame(frame)
+  clearTimeout(resting)
+  resting = ms && setTimeout(rest, ms, 0)
+  frame = ms ? 0 : requestAnimationFrame(paint)
 }
 
 // ---- The message box
@@ -530,8 +550,7 @@ function bind() {
     $('down').hidden = left < 240
     if (s.scrollTop < 30 && talk.ready && !low) void older()
   }, { passive: true })
-  s.addEventListener('touchstart', () => (held = true), { passive: true })
-  for (const name of ['touchend', 'touchcancel']) s.addEventListener(name, () => (held = false), { passive: true })
+  s.addEventListener('touchstart', touch, { passive: true })
   // The lists end above the message box, however high it is.
   new ResizeObserver(() => { $('inside').style.setProperty('--below', $('below').offsetHeight + 'px'); follow() }).observe($('below'))
   for (const name of ['resize', 'scroll']) view?.addEventListener(name, fit)
