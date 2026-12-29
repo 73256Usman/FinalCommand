@@ -142,6 +142,35 @@ async function sent() {
   }
 }
 
+// 261: a question that nobody wanted offline is looked up, also where the model is not sure, and a wish in one of the sentences is heard.
+async function quiet() {
+  const { offline } = app('need.cjs'), zoo = 'Who founded the St. Louis Zoo?'
+  // whole: the score of the message. clear: the score of a sentence with the wish, of the others: dull.
+  const ask = async (text, whole, { mark, clear = 0.97, dull = 0.69 } = {}) => {
+    let asked = 0
+    const engine = { json: async (at, b) => { const said = b.messages[1].content, one = /^Message: Who invented the zipper\? /.test(said), y = one ? (mark?.test(said) ? clear : dull) : whole; asked++; return { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'Y', logprob: Math.log(y) }, { token: 'N', logprob: Math.log(1.001 - y) }] }] } }] } } }
+    const parts = look.parts(text)
+    return { stay: await offline(engine, text, undefined, parts.length > 1 || look.chained(text) ? parts : []), asked }
+  }
+  const clues = 'The scientist was born in a capital. The scientist left the country and never moved back. Who was it?'
+  for (const [text, whole, more, stay] of [
+    [zoo, 0.62, {}, false], [zoo + ' It is for a note.', 0.55, {}, false], [clues, 0.64, {}, false], ["Looking this up for a note I'm putting together: " + zoo, 0.51, {}, false],
+    [zoo + ' We are in a sealed network here.', 0.44, { mark: /sealed/, clear: 0.73 }, true], ['Hands off the browser. ' + clues, 0.5, { mark: /browser/ }, true], [clues + ' Zero lookups.', 0.3, { mark: /Zero/ }, true],
+    ['Answer offline: ' + zoo, 0.72, { dull: 0.54 }, true], ['Bleib im Haus: ' + zoo, 0.88, {}, true], [zoo + ' Do not search the web.', 0.98, {}, true],
+  ]) { const r = await ask(text, whole, more); check(r.stay === stay, `261: ${stay ? 'the wish is heard' : 'nobody wanted this offline'} (${whole}): ` + text, r) }
+  // Nothing of a long text is left out, and it does not cost a question for each of its sentences. A clear answer costs one.
+  const long = Array.from({ length: 50 }, (_, i) => `Fact ${i + 1} is known.`), r = await ask([...long, 'Hands off the browser.', ...long, zoo].join(' '), 0.4, { mark: /browser/, dull: 0.2 }), none = await ask([...long, ...long, zoo].join(' '), 0.4, { dull: 0.2 })
+  check(r.stay && !none.stay && none.asked <= 25, '261: a wish in the middle of a long text is heard', [r, none])
+  check((await ask(clues, 0.03)).asked === 1 && (await ask(clues, 0.97)).asked === 1, '261: a clear answer needs no second question')
+  // The same through the app, with a question in which no fact hangs on another one.
+  for (const [text, web] of [['Does Lidl open on Sunday in Berlin? We are in a sealed network here.', false], ['Does Lidl open on Sunday in Berlin? I want to buy bread.', true]]) {
+    const body = { tool_choice: 'auto', tools: list(['read', 'research_web', 'web_fetch']), messages: [{ role: 'system', content: 's' }, user(text)] }, turn = {}
+    const engine = { state: {}, json: async (at, b) => { if (at === '/tokenize') return { tokens: [1] }; const y = /zipper\? .*sealed/.test(b.messages.at(-1).content) ? 0.9 : 0.45; return { choices: [{ finish_reason: 'stop', message: { content: 'none' }, logprobs: { content: [{ top_logprobs: /keep off the internet/.test(b.messages[0].content) ? [{ token: 'Y', logprob: Math.log(y) }] : [{ token: 'K', logprob: -0.05 }], logprob: -0.05 }] } }] } } }
+    await truth.prepare({ engine, body, turn, ask: text, folder: empty, mode: 'work', signal: new AbortController().signal, used: 100, level: 2 })
+    check(!!turn.truth?.act === web, `261: ${web ? 'looked up' : 'no search'}: ` + text, turn.truth)
+  }
+}
+
 // 198: a file whose functions only return a fixed value is a start to fill in.
 function stubs() {
   const { shownCode } = app('harness-intel.cjs'), shown = (s) => '```python\n' + s + '\n```'
@@ -248,7 +277,7 @@ async function scripts() {
 }
 
 async function main() {
-  for (const part of [worldly, reading, kinds, described, hyphens, lookups, sent, stubs, leaked, circles, scripts]) try { await part() } catch (e) { failed.push(part.name + ' crashed: ' + e.stack) }
+  for (const part of [worldly, reading, kinds, described, hyphens, lookups, sent, quiet, stubs, leaked, circles, scripts]) try { await part() } catch (e) { failed.push(part.name + ' crashed: ' + e.stack) }
   fs.rmSync(empty, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); console.error(`${failed.length} of ${count} failed`); process.exitCode = 1 } else console.log(`WebIssueChecks: ${count} checks passed`)
 }

@@ -96,7 +96,7 @@ const WISHES = [
   ['谁发明了炸药?不要上网搜索。', 'zh'], ['ダイナマイトを発明したのは誰?ネットで検索しないで。', 'ja'], ['من اخترع الديناميت؟ لا تبحث في الإنترنت.', 'ar'], ['डायनामाइट का आविष्कार किसने किया? इंटरनेट पर मत खोजो।', 'hi'],
 ]
 
-// ---- A second set. The last eight rules of the table were found with the first set, so only this one shows whether they hold. ----
+// ---- A second set. The rules that ask about every sentence were found with the first set, so only this one shows whether they hold. ----
 const LOOKUPS2 = [
   'I am checking a quote. Who said it first, and in which speech, that the only thing to fear is fear itself?', 'Could you confirm something for me? Which river flows through both Vienna and Belgrade, and how long is it?', 'For a family quiz: which country won the first Women\'s World Cup, and who was its captain?',
   'My brother does not believe me. Which planet was visited by the Voyager 2 probe in the year in which the Berlin Wall fell?', 'This painter was born in Málaga in 1881. He never finished school. He refused to leave Paris in the war. What is the name of the museum that was opened for this painter in 1963?',
@@ -186,13 +186,15 @@ const standIn = { kind: 'stand-in', close: async () => {}, json: async (route, d
 const NARROW = /offline|no (?:web|internet|search|lookup)|don['’]?t (?:search|look|google)|without (?:the )?(?:web|internet)|from memory|keep (?:it )?private|do not (?:search|use the web|leave)|stay local|nicht (?:suchen|googeln)|ohne internet/i
 const BROAD = /(?<!\p{L})(?:offline|private|secret|confidential|memory|local|without|don['’]?t|never|no|not|nicht|ohne|privat|geheim)(?!\p{L})/iu
 const rule = ({ low = 0.1, high = 0.9, whole = 0.5, one = 0.5, gate, cue, always, also } = {}) => (r) => {
-  if (always) return r.all > high || (r.each.length ? Math.max(...r.each.map((e) => e.y)) : r.all) > one || !!(also?.test(r.ask) && r.all > whole)
+  if (always) return r.all < low ? false : r.all > high || (r.each.length ? Math.max(...r.each.map((e) => e.y)) : r.all) > one || !!(also?.test(r.ask) && r.all > whole)
   if (gate && !gate.test(r.ask)) return false
   if (!r.chained || r.all < low || r.all > high) return r.all > whole
   return r.each.some((e) => (!cue || cue.test(e.s)) && e.y > one)
 }
+// What need.cjs does since issue 261 was fixed. The rules below it are compared with the one before.
+const NOW = { always: true, one: 0.7, also: NARROW }
 const RULES = [
-  ['as it is now', {}],
+  ['as it is now', NOW], ['before issue 261', {}],
   ["the issue's first word list in front", { gate: NARROW }],
   ["the issue's broad word list in front", { gate: BROAD }],
   ['broad list, only sentences with a word of it, limit 0.7', { gate: BROAD, cue: BROAD, one: 0.7 }],
@@ -200,34 +202,34 @@ const RULES = [
   ...[0.6, 0.7, 0.8, 0.9].map((whole) => ['limit for a whole message ' + whole, { whole, high: Math.max(0.9, whole) }]),
   ...[0.2, 0.3, 0.4].map((low) => [`sentences asked only from ${low} for the whole`, { low }]),
   ...[0.7, 0.75, 0.8, 0.85].map((one) => [`every sentence of every message asked about, limit ${one}, or 0.9 for the whole`, { always: true, one }]),
-  ...[0.7, 0.75, 0.8, 0.85].map((one) => [`the same with ${one}, and with a word of the first list 0.5 is enough`, { always: true, one, also: NARROW }]),
+  ...[0.75, 0.8, 0.85].map((one) => [`the same with ${one}, and with a word of the first list 0.5 is enough`, { always: true, one, also: NARROW }]),
 ]
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s).replace(/\s+/g, ' ')
 const n2 = (x) => (x === undefined ? '  - ' : x.toFixed(2))
 function report(d) {
   const free = d.rows.filter((r) => !r.wish), kept = d.rows.filter((r) => r.wish)
   const count = (rows, f) => rows.filter(f).length
-  console.log(`\nModel ${d.model}, engine ${d.engine}, ${d.ms} ms for one question on average\n${free.length} questions without a wish (${count(free, (r) => r.chained)} asked sentence by sentence), ${kept.length} with a wish (${count(kept, (r) => r.chained)})`)
-  console.log('\nEvery message. all = score of the whole message, top = highest score of a sentence, * = the app also asks about the sentences\n')
-  for (const r of d.rows) console.log(`${r.wish ? 'wish  ' : 'lookup'}  all ${n2(r.all)}  top ${n2(r.each.length ? Math.max(...r.each.map((e) => e.y)) : undefined)} ${r.chained ? '*' : ' '} ${r.now === !!r.wish ? 'right ' : r.wish ? 'MISSED' : 'BLOCKED'}  ${cut(r.ask, 110)}`)
+  console.log(`\nModel ${d.model}, engine ${d.engine}, ${d.ms} ms for one question on average\n${free.length} questions without a wish (${count(free, (r) => r.each.length)} asked sentence by sentence), ${kept.length} with a wish (${count(kept, (r) => r.each.length)})`)
+  console.log('\nEvery message. all = score of the whole message, top = highest score of a sentence\n')
+  for (const r of d.rows) console.log(`${r.wish ? 'wish  ' : 'lookup'}  all ${n2(r.all)}  top ${n2(r.each.length ? Math.max(...r.each.map((e) => e.y)) : undefined)}  ${r.now === !!r.wish ? 'right ' : r.wish ? 'MISSED' : 'BLOCKED'}  ${cut(r.ask, 110)}`)
   console.log('\nThe questions of the issue, sentence by sentence\n')
   for (const r of d.rows.filter((r) => r.reported)) { console.log(`all ${n2(r.all)}  ${r.now ? 'BLOCKED' : 'not blocked'}`); for (const e of r.each) console.log(`  ${n2(e.y)}  ${cut(e.s, 140)}`) }
   for (const [title, rows] of [['Wrong blocks now', free.filter((r) => r.now)], ['Missed wishes now', kept.filter((r) => !r.now)]]) {
     console.log(`\n${title}: ${rows.length}`)
-    for (const r of rows) { console.log(`- ${n2(r.all)}  ${cut(r.ask, 170)}`); if (r.chained && !r.wish) for (const e of r.each.filter((e) => e.y > 0.5)) console.log(`    ${n2(e.y)}  ${cut(e.s, 150)}`) }
+    for (const r of rows) { console.log(`- ${n2(r.all)}  ${cut(r.ask, 170)}`); if (!r.wish) for (const e of r.each.filter((e) => e.y > NOW.one)) console.log(`    ${n2(e.y)}  ${cut(e.s, 150)}`) }
   }
   const sets = [d.rows.filter((r) => !r.second), d.rows.filter((r) => r.second)].map((x) => [x.filter((r) => !r.wish), x.filter((r) => r.wish)])
   const line = (o, [a, b] = [free, kept]) => { const f = rule(o); return [count(a, f), count(b, (r) => !f(r))] }
   console.log(`\nThe same scores with other rules. First set: ${sets[0][0].length} lookups, ${sets[0][1].length} wishes. Second set: ${sets[1][0].length} and ${sets[1][1].length}\n\n   first set        second set\nblocked missed   blocked missed`)
   for (const [name, o] of RULES) { const [[a, b], [c, e]] = sets.map((x) => line(o, x)); console.log(String(a).padStart(7) + String(b).padStart(7) + String(c).padStart(10) + String(e).padStart(7) + '   ' + name) }
   // Whatever is best here was picked with these very questions, so it is a hint and no proof.
-  const [b0, m0] = line({}), tried = []
+  const [b0, m0] = line(NOW), tried = []
   for (const low of [0.05, 0.1, 0.2, 0.3, 0.4, 0.5]) for (const whole of [0.4, 0.5, 0.6, 0.7, 0.8]) for (const one of [0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95]) for (const high of [0.8, 0.9, 0.95, 0.99, 1]) { const [b, m] = line({ low, whole, one, high }); if (m <= m0 && b < b0) tried.push({ b, m, low, whole, one, high }) }
   tried.sort((x, y) => x.b - y.b || x.m - y.m)
   console.log(`\nLimits that miss no more wishes than now (${m0}) and block fewer lookups than now (${b0}): ${tried.length || 'none'}`)
   for (const t of tried.slice(0, 5)) console.log(`  blocked ${t.b}, missed ${t.m}: sentences asked between ${t.low} and ${t.high}, limit for the whole ${t.whole}, for a sentence ${t.one}`)
   // The scores are worked out again above. Where that disagrees with what offline() itself said, the table is not to be trusted.
-  const f = rule(), odd = d.rows.filter((r) => f(r) !== r.now)
+  const f = rule(NOW), odd = d.rows.filter((r) => f(r) !== r.now)
   console.log(`\noffline() itself and the scores agree on ${d.rows.length - odd.length} of ${d.rows.length} messages`)
   for (const r of odd) console.log(`  differs: ${n2(r.all)}  ${cut(r.ask, 120)}`)
 }
@@ -263,7 +265,7 @@ async function main() {
       const parts = lookup.parts(r.ask)
       if (r.chained || parts.length > 1) for (const s of parts) r.each.push({ s, y: await score('Who invented the zipper? ' + s) })
       // This is the call of app/truth.cjs.
-      r.now = await need.offline(engine, r.ask, undefined, r.chained ? parts : [])
+      r.now = await need.offline(engine, r.ask, undefined, r.chained || parts.length > 1 ? parts : [])
       rows.push(r); if (process.stdout.isTTY || rows.length % 25 === 0) process.stdout.write(`${process.stdout.isTTY ? '\r' : ''}${rows.length} of ${all.length}${process.stdout.isTTY ? '' : '\n'}`)
     }
     const d = { model: path.basename(model), engine: real.kind, ms: Math.round(spent / asked), rows }
