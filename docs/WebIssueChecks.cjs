@@ -148,6 +148,24 @@ function stubs() {
   check(at(solved, 'def satisfies(version, constraint): return False\n', two)?.content === solved + '\n', '198: so is a plain False')
   for (const [first, ask] of [[sat, 'Fix `satisfies` in ttl.py'], [sat, 'Implement `satisfies` in ttl.py, but keep the comparison'], [sat.replace('constraint\n', 'constraint  # agreed with Kim\n'), two], [sat.replace('== constraint', '== LIMIT'), two], [sat.replace('== constraint', '== 250'), two], [sat + '\ndef strict():\n    return True\n', two], [sat, 'Implement `other` in ttl.py using `satisfies()`']])
     check(at(first.includes('strict') ? solved + '\n\ndef strict():\n    return False' : solved, first, ask) === null, '198: no placeholder: ' + ask + ' / ' + first.split('\n').slice(1).join(' '))
+  // 215: a comment that marks the stub, and a class that already sets itself up.
+  const set = 'class Bucket:\n    def __init__(self, rate, cap):\n        self.rate = rate\n        self.cap = cap\n', dull = set + '    def allow(self, now, cost=1):\n        return True  # BUG: stub\n'
+  const works = set + '        self.last = 0\n\n    def allow(self, now, cost=1):\n        self.last = now\n        return self.cap >= cost', wish = 'Implement `Bucket(rate, cap)` in `ttl.py` with `allow(now, cost=1)` that refills over time (capped at `cap`)', only = 'Implement allow in ttl.py'
+  for (const ask of [wish, only]) for (const mark of ['  # BUG: stub', '', '  # TODO', '  # TODO: implement this', '  # placeholder', ' # not implemented yet', '  # Just a stub.'])
+    check(at(works, dull.replace('  # BUG: stub', mark), ask)?.content === works + '\n', '215: the stub is filled in: ' + ask.slice(0, 20) + mark, at(works, dull.replace('  # BUG: stub', mark), ask))
+  check(at(works, dull.replace('True', 'None'), 'Implement `Bucket` in ttl.py')?.content === works + '\n', '215: an empty value in a class that sets itself up')
+  const again = '    def reset(self):\n        return None\n', redo = works + '\n\n    def reset(self):\n        self.last = 0'
+  check(at(redo, dull + again, wish)?.content === redo + '\n', '215: the empty method beside the named stub is filled in too')
+  // The model read the file, changed it, and its last test failed, as in the report.
+  const tried = [user(wish), ...step('read', { file_path: 'ttl.py' }, '<content>\n' + dull.trimEnd().split('\n').map((r, i) => i + 1 + ': ' + r).join('\n') + '\n\n(End of file - total 6 lines)\n</content>'), ...step('edit', { file_path: 'ttl.py', old_string: 'a', new_string: 'b' }, 'Edited file'), ...step('run_python', { code: 'from ttl import Bucket' }, '{"exitCode":1,"stdout":"","stderr":"x"}')]
+  check(shownCode(wish, shown(works), () => works.replace('>= cost', '> cost'), tried, '.')?.content === works + '\n', '215: also after an edit whose test failed')
+  for (const [first, now, ask] of [
+    [dull.replace('BUG: stub', 'agreed with Kim'), works, wish], [dull.replace('BUG: stub', 'TODO: ask Kim before this is changed'), works, only], [dull.replace('BUG: stub', 'BUG 4711, customers rely on it'), works, only],
+    [dull, works.replace('        self.rate = rate\n', ''), wish], [dull, works, 'Fix `Bucket` in ttl.py with `allow(now)`'], [dull, works, wish + ', allow stays'],
+    [dull + '    def dry_run(self):\n        return True\n', works + '\n\n    def dry_run(self):\n        return False', wish],
+    [dull + again, redo, 'Implement `Bucket` in ttl.py'],
+    [dull + '    def size(self):\n        return self.cap\n\n    def spare(self):\n        return 0\n', works + '\n\n    def size(self):\n        return self.cap\n\n    def spare(self):\n        return 9', wish],
+  ]) check(at(now, first, ask) === null, '215: nothing of the person is lost: ' + ask + ' / ' + first.split('\n').slice(5).join(' '), at(now, first, ask))
   // Beside working code only the function that is named counts as empty.
   const rest = '\ndef limit():\n    return 0\n\ndef load(rows):\n    return [r for r in rows if r]\n', whole = full + '\n\ndef load(rows):\n    return [r for r in rows if r]\n\ndef limit():\n    return 5'
   check(at(whole, long + rest, 'Implement `size` in `ttl.py`') === null, '198: another function of the person keeps its value')
