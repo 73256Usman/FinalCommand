@@ -5,8 +5,8 @@ const RATE = 16000, WAIT = 6, MOST = 120
 // The detector itself needs 0.1 s to notice a pause. LOOK: a pause this long is judged by its words and its tone (index.cjs), and the
 // answer says how long the silence has to be until the request is over. LONG counts until that answer is there.
 const LOOK = 0.1, LONG = 2
-// While somebody talks, the words so far are written down this often.
-const LIVE = 0.4
+// While somebody talks, the words so far are written down this often. Of a long sentence only the last seconds are written again.
+const LIVE = 0.4, TAIL = 5
 // Somebody begins to talk: so much of it is enough to see whether the name stands in front. A second look follows, for a name that was cut in two.
 // GAP: a shorter silence does not begin a new sentence.
 const CALLS = [1, 1.7], GAP = 0.3, KEEP = 6
@@ -93,7 +93,7 @@ class Listener {
     const talked = this.lastVoice > 0, quiet = this.clock - (this.lastVoice || this.openAt)
     if (talked && quiet >= LOOK && this.looked !== this.lastVoice) { this.looked = this.lived = this.lastVoice; this.limit = LONG; this.cutAt = this.length - Math.round(LOOK * RATE); this.on('pause', { samples: this.joined(), part: this.lastVoice, why: this.why, cuts: this.cuts }) }
     // The words appear while they are said.
-    else if (talked && !quiet && this.clock - Math.max(this.lived, this.openAt) >= LIVE) { this.lived = this.clock; this.on('sofar', { samples: this.joined(), why: this.why, cuts: this.cuts }) }
+    else if (talked && !quiet && this.clock - Math.max(this.lived, this.openAt) >= LIVE) { this.lived = this.clock; const tail = !this.full && this.length > (TAIL + 2) * RATE; this.full = false; this.on('sofar', { samples: this.joined(tail ? this.length - TAIL * RATE : 0), length: this.length, tail, why: this.why, cuts: this.cuts }) }
     if ((talked && quiet >= this.limit) || this.clock - this.openAt >= MOST) return this.close()
     if (!talked && quiet >= WAIT) { const why = this.why; this.shut(); this.on('nothing', { why }) }
   }
@@ -148,10 +148,10 @@ class Listener {
     this.shut()
     this.on('nothing', { why })
   }
-  joined() {
-    const all = new Float32Array(this.length)
-    let i = 0
-    for (const x of this.sound) { all.set(x, i); i += x.length }
+  joined(from = 0) {
+    const all = new Float32Array(this.length - from)
+    let i = -from
+    for (const x of this.sound) { if (i >= 0) all.set(x, i); else if (i + x.length > 0) all.set(x.subarray(-i)); i += x.length }
     return all
   }
   close() {

@@ -43,7 +43,7 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
   for (const t of ['What is the weather in', 'open the', 'and', 'tell me', 'Hey,', 'in?', '']) assert.ok(S.unfinished(t), t)
   for (const t of ['What time is it?', 'Open my downloads folder.', 'yes']) assert.ok(!S.unfinished(t), t)
   const long = S.patience
-  assert.ok(long('What time is it?', 0.95) < long('What time is it?', 0.2) && long('What time is it?', 0.2) < long('What is the weather in', 0.2)); assert.ok(long('What time is it?', 0.95) <= 0.5 && long('tell me', 0.1) >= 2)
+  assert.ok(long('What time is it?', 0.95) < long('What time is it?', 0.2) && long('What time is it?', 0.2) < long('What is the weather in', 0.2)); assert.ok(long('What time is it?', 0.95) <= 0.7 && long('Okay.', 0.99) > 1 && long('tell me', 0.1) >= 2)
   assert.ok(long('What time is it?') < long('open the'), 'without the tone the words decide alone')
   pass('a request is over when it is over, and "stop" is never sent')
 
@@ -175,11 +175,12 @@ t.close()`, tarball])
   pass('a spoken request is written, sent and answered aloud once')
   // The words while somebody talks, a long request that is written in parts, and music that never stops.
   { const w = make(); await w.sync(); await w.talk(); const say = (what, text, sec, more) => { w.text = text; return w.heard({ what, sound: Buffer.alloc(sec * 32000), why: 'button', cuts: 0, ...more }) }
-    await say('sofar', 'Write a', 1); await until(() => w.words === 'Write a'); await say('sofar', 'Write a letter to', 2); assert.equal(w.words, 'Write a letter', 'the next word at once, the others behind it'); await until(() => w.words === 'Write a letter to')
+    await say('sofar', 'Write a', 1); await until(() => w.words === 'Write'); await say('sofar', 'Write a letter to', 2); assert.equal(w.words, 'Write a', 'the next word at once, the others behind it, and the last one when it is sure'); await until(() => w.words === 'Write a letter'); await say('sofar', 'Write a letter to', 3); await until(() => w.words === 'Write a letter to')
     await say('pause', 'Write a letter to Anna.', 12, { part: 5 }); assert.deepEqual(last(w, 'ear')[2], { cut: 5 }); await say('sofar', 'Write a letter to', 11); await until(() => w.words === 'Write a letter to Anna.')
-    await say('sofar', 'Tell her that', 1, { cuts: 1 }); await until(() => w.words === 'Write a letter to Anna. Tell her that')
+    await say('sofar', 'Tell her that I', 1, { cuts: 1 }); await until(() => w.words === 'Write a letter to Anna. Tell her that')
     await say('said', 'Tell her that I am late.', 2, { part: 9, cuts: 1 }); assert.equal(last(w, 'put')[1], 'Write a letter to Anna. Tell her that I am late.')
     await w.talk(); await say('sofar', 'la la', 1); await say('sofar', 'la la', 3); assert.ok(!last(w, 'ear')[2].finish); await say('sofar', 'la la', 6); assert.deepEqual(last(w, 'ear')[2], { finish: true }); w.close() }
+  assert.equal(words.joined('I would like to write a letter to my friend', 'uld a letter to my friend Anna.'), 'I would like to write a letter to my friend Anna.'); assert.equal(words.joined('One two', 'Something else here'), '')
   pass('the words are shown while they are said, a long request loses nothing, and music does not keep the microphone')
   // A new name: the light voices say it, and what is written then counts as the name. The person can teach it as well.
   { let saved = 0; const w = make({ options: { voiceName: 'Siobhan' }, save: () => saved++ }); w.sharp = () => true; w.text = 'Hey Shivan.'; await w.sync(); await until(() => saved); assert.equal(w.options.voiceSounds, 'Siobhan:shivan'); assert.deepEqual(w.also, ['shivan'])

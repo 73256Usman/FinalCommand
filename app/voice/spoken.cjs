@@ -143,13 +143,17 @@ function pieces(text, most = 0) {
 const enough = (text) => /^(?:please )?(?:stop|be quiet|quiet|shut up|enough|never ?mind|cancel|that's all|that is all|nothing|forget it)(?: please)?$/i.test(String(text).replace(/[.!?,\u2026]+/g, ' ').replace(/\s+/g, ' ').trim())
 // "What is the weather in" is not over yet, and neither is the name alone.
 const unfinished = (t) => !/[\p{L}\p{N}]/u.test(t) || /(?:^|\s)(?:and|or|but|the|a|an|to|of|for|with|in|on|at|from|my|your|is|are|was|that|because|if|about|what|what's|how|who|where|when|which|so|then|like|can|could|would|will|you|please|me|tell me|show me|i)[,.?!\u2026]*$/i.test(t.trim()) || /,$/.test(t.trim())
+// "Okay." and "Yeah." sound finished, and yet they are how people begin.
+const OPENER = /^(?:(?:okay|ok|yeah|yes|yep|no|oh|wow|well|so|um+|uh+|hm+|alright|all right|right|great|good|cool|sure|thanks|thank you|hello|hi|hey|please|listen|look|now|wait|actually|sorry)[\s,.!?\u2026]*)+$/i
 // How long the silence has to be until a request is over, in seconds behind the 0.1 s that the detector needs. The words and the tone
-// ("over", from 0 to 1) decide together: when both say that it is over, the answer comes fast. When both say that it goes on, there is time to think.
+// ("over", from 0 to 1) decide together: when both say that it is over, the answer comes fast. When both say that it goes on, there is
+// time to think. The numbers come from 800 pauses of real and generated speech. Without the tone the words decide alone.
 function patience(text, over) {
-  const open = unfinished(text), closed = /[.!?]$/.test(text.trim())
+  const t = text.trim(), open = unfinished(t), closed = /[.!?]$/.test(t)
+  if (OPENER.test(t)) return 1.2
   if (over === undefined) return open ? 2 : closed ? 0.8 : 1.1
   if (open) return over > 0.9 ? 1.4 : 2.4
-  if (closed) return over > 0.8 ? 0.3 : over > 0.4 ? 0.7 : 1.4
-  return over > 0.8 ? 0.6 : over > 0.4 ? 1 : 1.8
+  if (closed) return over > 0.8 ? 0.7 : over > 0.4 ? 1 : 1.6
+  return over > 0.8 ? 0.9 : over > 0.4 ? 1.2 : 2
 }
 module.exports = { patience, STYLE, units, system, plain, sayable, sentences, numbers, checked, opening, spoken, aloud, pieces, enough, unfinished }

@@ -86,6 +86,19 @@ function since(text, name, also) {
   }
   return best.t || text
 }
+const key = (w) => String(w || '').toLowerCase().replace(/[^\p{L}\p{N}%]/gu, ''), same = (a, b) => key(a) === key(b)
+// The last seconds were written by themselves. Their words are put behind the ones before, where both say the same.
+function joined(before, tail) {
+  const a = before.split(/\s+/).filter(Boolean), b = tail.split(/\s+/).filter(Boolean), x = a.map(key), y = b.map(key)
+  let best = { n: 0 }
+  // The first word may have been cut in two.
+  for (let j = 0; j < Math.min(6, y.length); j++) for (let i = Math.max(0, x.length - 40); i < x.length; i++) {
+    let n = 0
+    while (i + n < x.length && j + n < y.length && x[i + n] === y[j + n]) n++
+    if (n > best.n || (n === best.n && n && i > best.i)) best = { n, i, j }
+  }
+  return best.n < 2 ? '' : [...a.slice(0, best.i), ...b.slice(best.j)].join(' ')
+}
 // These words follow a "hey" that is meant for somebody else, so they never become a way to write the name.
 const EVERYDAY = /^(?:there|you|you guys|guys|man|what|that|it|is|the|everyone|everybody|all|sir|look|listen|wait|no|yes|yeah|and|so|how|who|where|when|why|can|do|did|now|this|here|he|she|they|we|i|me|my|baby|babe|honey|mom|dad|buddy|dude|bro)$/
 // What was written when somebody said "Hey" and the name. It is kept as another way to write the name.
@@ -96,4 +109,4 @@ function spelling(text, name) {
   const s = w.join(' ').toLowerCase()
   return w.length <= clean(name).split(' ').length + 1 && s.replace(/[^a-z]/g, '').length > 1 && s.length <= 24 && s !== clean(name).toLowerCase() && !EVERYDAY.test(s) ? s : ''
 }
-module.exports = { called, pieces, encode, clean, check, usable, withoutName, since, spelling, find }
+module.exports = { called, pieces, encode, clean, check, usable, withoutName, since, joined, same, spelling, find }

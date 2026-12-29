@@ -3,7 +3,7 @@
 // Without it, or when it takes too long, the words alone decide.
 const path = require('node:path'), { spawn } = require('node:child_process')
 class Tone {
-  constructor({ python, file }) { Object.assign(this, { python, file, waiting: new Map(), n: 0, fails: 0 }) }
+  constructor({ python, file, most = 600 }) { Object.assign(this, { python, file, most, waiting: new Map(), n: 0, fails: 0 }) }
   load() {
     if (this.child || this.fails > 2) return
     const child = (this.child = spawn(this.python, ['-X', 'utf8', path.join(__dirname, 'turn.py'), this.file], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }))
@@ -32,7 +32,7 @@ class Tone {
     return new Promise((ok) => {
       const id = ++this.n
       this.waiting.set(id, ok)
-      setTimeout(() => { if (this.waiting.delete(id)) ok() }, 600).unref?.()
+      setTimeout(() => { if (this.waiting.delete(id)) ok() }, this.most).unref?.()
       this.child.stdin.write(JSON.stringify({ id, sound: sound.subarray(-256000).toString('base64') }) + '\n')
     })
   }

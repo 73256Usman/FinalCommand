@@ -54,7 +54,7 @@ const GREETING = { hey: 0, hay: 0, hei: 0, hi: 0.02, hello: 0.04, ok: 0.02, okay
 const ABC = Object.fromEntries('a ei b bi c si d di e i f ef g Ji h eiC i ai j Jei k kei l el m em n en o o p pi q kyu r ar s es t ti u yu v vi w dablyu x eks y wai z zi'.match(/\S+ \S+/g).map((p) => p.split(' ')))
 const spoken = (w) => ((/^[A-Z]{2,5}$/.test(w) && w !== 'OK') || /^[B-HJ-Z]$/.test(w) ? [...w.toLowerCase()].flatMap((c) => [...ABC[c]]) : sounds(w))
 const letters = (w) => w.normalize('NFD').replace(/[^A-Za-z]/g, '')
-const BONUS = +(process.env.BON||0.06)
+const BONUS = 0.06
 // Looks for the name at the beginning of a text. "miss" is 0 when it stands there exactly, and "words" is how many words belong to the call.
 function find(text, name) {
   const all = String(text || '').trim().split(/\s+/), parts = all.slice(0, 8).flatMap((w, i) => w.split('-').filter(letters).map((t) => [t, i + 1])), some = parts.map(([t]) => t), want = name.split(/[\s-]+/).flatMap(sounds), full = weight(want)

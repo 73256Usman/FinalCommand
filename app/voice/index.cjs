@@ -171,10 +171,11 @@ class Voice {
   }
   // Words that came together are shown one after the other.
   reveal(text) {
+    if (!text) return
     this.typing = {}
-    const mine = this.typing, all = text.split(' '), old = (this.words || '').split(' ').filter(Boolean), same = (a = '', b = '') => a.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') === b.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+    const mine = this.typing, all = text.split(' '), old = (this.words || '').split(' ').filter(Boolean)
     let n = 0
-    while (n < old.length && n < all.length && same(old[n], all[n])) n++
+    while (n < old.length && n < all.length && words.same(old[n], all[n])) n++
     // A word that was only corrected takes the place of the old one at once.
     n = Math.max(n, Math.min(old.length, all.length))
     const each = Math.min(80, 320 / Math.max(1, all.length - n)), step = () => {
@@ -278,7 +279,7 @@ class Voice {
     this.hush()
     this.quiet()
   }
-  fresh() { this.sure = ['']; this.look = this.grew = undefined }
+  fresh() { this.sure = ['']; this.full = ''; this.breath = 0; this.look = this.grew = undefined }
   // Ends what is being said at once.
   hush() {
     this.fresh()
@@ -312,7 +313,7 @@ class Voice {
     this.lightRest.unref?.()
     return (this.small ??= new LightVoice({ python: this.python, engine: this.parts.at('engine'), voices: this.parts.at('voices') }))
   }
-  async heard({ what, sound, why, part, from, near, inside, last, cuts = 0 }) {
+  async heard({ what, sound, why, part, from, near, inside, last, tail, length = (sound?.length || 0) / 2, cuts = 0 }) {
     if (!this.ready) return
     if (this.teaching && what !== 'open') return what === 'wake' || what === 'stop' ? undefined : this.taught(what, { sound, part })
     if (what === 'wake' || what === 'stop') {
@@ -347,17 +348,25 @@ class Voice {
     if (this.phase !== 'listening') return
     if (what === 'sofar') {
       // The words of a moment ago are worth nothing, so this never waits in line.
-      if (this.pen?.open.size) return
-      const turn = this.turn, text = await this.request(sound, why, cuts)
-      if (turn !== this.turn || this.phase !== 'listening' || this.look?.newer(cuts, sound)) return
+      if (this.pen?.open.size || Date.now() < this.breath) return
+      const turn = this.turn, began = Date.now(), had = this.full || '', heard = tail ? await this.write(sound) : await this.request(sound, why, cuts)
+      // A slow PC gets as much time to rest as it needed.
+      this.breath = 2 * Date.now() - began
+      if (turn !== this.turn || this.phase !== 'listening' || this.look?.newer(cuts, length)) return
+      const text = tail ? words.joined(had, heard) : heard
+      if (!text) return this.tellEar({ full: true })
+      this.full = text
       // Music and noise sound like somebody who never stops. When no new word comes for a while, the request is over.
-      if (this.grew?.text !== text || this.grew.cuts !== cuts) this.grew = { text, cuts, at: sound.length }
-      else if (text && sound.length - this.grew.at > 4 * 32000) return this.tellEar({ finish: true })
-      return this.reveal(text)
+      if (this.grew?.text !== text || this.grew.cuts !== cuts) this.grew = { text, cuts, at: length }
+      else if (length - this.grew.at > 4 * 16000) return this.tellEar({ finish: true })
+      // The last word was cut in the middle more often than not. It is shown when it comes a second time.
+      const now = text.split(' '), was = had.split(' ')
+      return this.reveal((words.same(was[now.length - 1], now.at(-1)) ? now : now.slice(0, -1)).join(' '))
     }
     if (what === 'pause') {
-      const mine = (this.look = { part, done: this.request(sound, why, cuts), newer: (c, s) => c < cuts || (c === cuts && s.length <= sound.length) }), tone = this.tone(sound), text = await mine.done
+      const mine = (this.look = { part, done: this.request(sound, why, cuts), newer: (c, n) => c < cuts || (c === cuts && n <= length) }), tone = this.tone(sound), text = await mine.done
       if (this.look !== mine || this.phase !== 'listening') return
+      this.full = text
       this.reveal(text)
       this.tellEar({ ends: part, after: speech.patience(text, await tone) })
       // A long request is not written again and again from its beginning. It is only divided where a sentence ends.

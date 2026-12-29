@@ -31,6 +31,7 @@ if (role === 'write') {
       else if (m.open) ear?.open(m.open, m.from, m.more)
       else if (m.ends) ear?.ends(m.ends, m.after)
       else if (m.cut) ear?.cut(m.cut)
+      else if (m.full && ear) ear.full = true
       else if (m.finish) ear?.finish()
       else if (m.shut) ear?.shut()
       else if (typeof m.talking === 'boolean' && ear) ear.talking = m.talking
