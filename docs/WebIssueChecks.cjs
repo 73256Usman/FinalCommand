@@ -126,6 +126,12 @@ function stubs() {
     ['class A:\n    def get(self):\n        return 0\nclass B:\n    def get(self):\n        return None\n', 'class A:\n    def get(self):\n        return 1\nclass B:\n    def get(self):\n        return 2', 'Implement get of class B in ttl.py'],
     ['T = """\ndef g():\n    return 0\n"""\n\ndef f(): pass\n', 'T = """\ndef g():\n    return 9\n"""\n\ndef f():\n    return T', 'Implement `g` and `f` in ttl.py'],
   ]) check(at(now, first, ask) === null, '198: a value of the person is not lost: ' + ask, at(now, first, ask))
+  // The guess that stands in for the function to implement. A value with content, another function or another order is none.
+  const sat = 'def satisfies(version, constraint):\n    return version == constraint\n', solved = 'def satisfies(version, constraint):\n    return all(fits(version, c) for c in constraint.split(","))', two = 'Implement `satisfies(version, constraint)` in ttl.py'
+  check(at(solved, sat, two)?.content === solved + '\n', '198: a comparison of its own arguments is a placeholder', at(solved, sat, two))
+  check(at(solved, 'def satisfies(version, constraint): return False\n', two)?.content === solved + '\n', '198: so is a plain False')
+  for (const [first, ask] of [[sat, 'Fix `satisfies` in ttl.py'], [sat, 'Implement `satisfies` in ttl.py, but keep the comparison'], [sat.replace('constraint\n', 'constraint  # agreed with Kim\n'), two], [sat.replace('== constraint', '== LIMIT'), two], [sat.replace('== constraint', '== 250'), two], [sat + '\ndef strict():\n    return True\n', two], [sat, 'Implement `other` in ttl.py using `satisfies()`']])
+    check(at(first.includes('strict') ? solved + '\n\ndef strict():\n    return False' : solved, first, ask) === null, '198: no placeholder: ' + ask + ' / ' + first.split('\n').slice(1).join(' '))
   // Beside working code only the function that is named counts as empty.
   const rest = '\ndef limit():\n    return 0\n\ndef load(rows):\n    return [r for r in rows if r]\n', whole = full + '\n\ndef load(rows):\n    return [r for r in rows if r]\n\ndef limit():\n    return 5'
   check(at(whole, long + rest, 'Implement `size` in `ttl.py`') === null, '198: another function of the person keeps its value')
