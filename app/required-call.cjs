@@ -39,6 +39,7 @@ const ASKED = {
   sec_lab: /\b(?:virus(?:es)?|malware|infected|hacked|trojans?|spyware|suspicious|connections?|listening|open ports?|ports? (?:is|are|\d+)|security)\b|(?<!\p{L})(?:infiziert|gehackt|schadsoftware)/iu,
   pwsh: { test: (ask) => ERASES.test(ask) || /\b(?:run|execute|start|stop|kill|close|restart|install|uninstall|delete|remove|erase|move|rename|copy|sort|tidy|organi[sz]e|clean|zip|unzip|unpack|extract|compress|back ?up|turn|switch|enable|disable|open|launch|shut ?down|reboot|print|mute|connect|disconnect|(?:update|upgrade)(?! (?:on|about|for)\b))\b|\b(?:make|create|add|new|put)\b[^.!?\n]{0,30}\b(?:folders?|director(?:y|ies))\b|\b(?:build|compile|test|deploy) (?:the|this|my|it)\b|(?<!\p{L})(?:(?:benenn|umbenenn|verschieb|kopier|start|stopp|beend|installier|entpack|öffn|schalt|druck|aktualisier|räum|führ|fahr)(?:en?)?(?!\p{L})|erstell\p{L}*[^.!?\n]{0,30} ordner)/iu.test(ask) },
   run_app: /\b(?:run|start|launch|open|serve|host|preview|play|test|try)\b|(?<!\p{L})(?:starte|öffne)n?(?!\p{L})/iu,
+  run_python: { test: (ask) => deeds(ask).some(code) },
   desktop_ide: { test: (ask) => /\b(?:vs ?code|cursor|terminal|explorer|editor)\b|\bopen\b[^.!?\n]{0,40}\b(?:folder|project)\b/i.test(ask) || !!require('./open-thing.cjs').wants(ask) },
   memory_save: /\b(?:remember(?! to)|memori[sz]e)\b|(?<!\p{L})merke? dir\b/iu,
   workspace_undo: /\b(?:undo|revert|roll ?back|restore|(?:take|put|bring) (?:\w+ ){1,3}back)\b|(?<!\p{L})rückgängig/iu,
@@ -51,7 +52,18 @@ const ASKS = new RegExp(FIRST + String.raw`(?:what|which|who|whose|when|where|wh
 // "Show me what starts with Windows" and "find where delete is called" only look.
 const SHOWS = new RegExp(FIRST + String.raw`(?:show|list|find|tell|explain|describe|summari[sz]e|compare|look|search|read|check|count|see|give|zeig\p{L}*|finde|such\p{L}*|liste|sag|erklär\p{L}*|lies|prüf\p{L}*|vergleich\p{L}*|schau)(?!\p{L})`, 'iu')
 const parts = (ask) => ask.split(/[.!?;,]+(?=\s|$)|\n+|\b(?:and|then|but|und|dann|aber)\b/i).filter((s) => !ASKS.test(s))
-const told = (ask) => parts(ask).join('. '), acts = (ask) => parts(ask).filter((s) => !SHOWS.test(s)).join('. ')
+const deeds = (ask) => parts(ask).filter((s) => !SHOWS.test(s)), told = (ask) => parts(ask).join('. '), acts = (ask) => deeds(ask).join('. ')
+// "Run a tiny python snippet" is code that runs once and ends, and no app to start. "The python script" may be a server, so that one can be both.
+const RUNS = /\b(?:run|execute|eval(?:uate)?|start|launch|test|try|use|do)\b|(?<!\p{L})(?:führ|start|teste|nutz|benutz|verwend)(?:en?)?(?!\p{L})/iu
+const ONCE = /\b(?:snippets?|one-?liners?|calculations?|computations?)\b|\bpython3? -c\b|(?<!\b(?:the|this|that|these|those|my|our|your) (?:[\w-]+ ){0,3})\bpython3?[ -](?:code|scripts?|commands?|lines?)\b(?! (?:file|in|from)\b)|(?<!\p{L})(?:(?:code|python)-?)?(?:schnipsel|einzeiler|berechnung)(?!\p{L})|(?<!(?<!\p{L})(?:das|dieses|mein|unser) (?:[\p{L}-]+ ){0,3})(?<!\p{L})python-?(?:skript|code|befehl)(?!\p{L})/iu
+const CODE = /\bpython3?\b[^.!?\n]{0,20}\b(?:code|scripts?|programs?|commands?|files?)\b|\b[\w-]+\.py\b|(?<!\p{L})python-?(?:skript|code|programm|befehl|datei)(?!\p{L})/iu
+const OTHER = /\b(?:node(?:\.?js)?|javascript|js|typescript|powershell|pwsh|bash|shell|batch|cmd|sql|ruby|perl|php|html|css)\b/i
+const LIVE = /\b(?:apps?|\w*servers?|serv(?:e|es|ing)|web\w*|sites?|pages?|games?|gui|ui|windows?|dashboards?|projects?|browser|preview|host(?:s|ing)?|localhost|ports?|html|css|flask|django|fastapi|uvicorn|streamlit|gradio|pygame|tkinter|manager|library|editor|viewer)\b/i
+// What the code is to find out says nothing about its kind: "a snippet to check if port 8080 is open".
+const kind = (s) => s.replace(/\b(?:to|that|which)\b (?:(?:just|only|quickly) )?(?:prints?|checks?|tests?|shows?|tells?|sees?|lists?|counts?|calculates?|computes?|finds?|reads?|gets?|verif(?:y|ies))\b.*/is, ' ')
+const once = (s) => RUNS.test(s) && ONCE.test(s) && !LIVE.test(kind(s)), code = (s) => (once(s) && !OTHER.test(kind(s))) || (RUNS.test(s) && CODE.test(s) && !LIVE.test(kind(s)))
+// Then "run it" means the snippet as well.
+const starts = (ask) => { const all = deeds(ask), bit = all.some((s) => ONCE.test(s) && !LIVE.test(kind(s))); return all.filter((s) => !once(s) && !(bit && /^\W*(?:(?:please|then|just) )*(?:run|execute|test|try|start) (?:it|this|that|them)(?: (?:out|once|now|for me|please))*\W*$/i.test(s))).join('. ') }
 const makes = (ask) => { const w = require('./wanted-kind.cjs'); return DOES.test(acts(ask)) || w.wanted(ask).length > 0 || !!w.script(ask) }
 // "Commit my changes" is an order to Git. "The last commit", "merge the two tables" and "pull the numbers from sales.csv" are none.
 const GIT = /\b(?:git|github|pull requests?|repo(?:s|sitory|sitories)?|branch(?:es)?|commit|origin|upstream)\b|^\W*(?:(?:please|now|ok(?:ay)?|then) )*(?:push|pull)(?: (?:it|this|them|everything|again|now|please|(?:my|the)(?: latest| newest)?(?: changes)?))*\W*$/i
@@ -73,7 +85,7 @@ function can(name, ask, home) {
   // The whole network only for those words. Who asks about one site or computer gets no more than a look at that one.
   if (name === 'net_recon') return lan(ask) || (PROBE.test(ask) && (SITE.test(ask) || HOST.test(ask)) && ['port_scan', 'dns_lookup', 'tls_inspect', 'http_audit', 'ip_intel'])
   if (WRITES.test(name) && makes(ask)) return true
-  return ASKED[name]?.test(/^(?:sec_lab|engagement_findings)$/.test(name) ? ask : /^(?:pwsh|run_app)$/.test(name) ? acts(ask) : told(ask)) || PARTS[name] || false
+  return ASKED[name]?.test(/^(?:sec_lab|engagement_findings)$/.test(name) ? ask : name === 'run_app' ? starts(ask) : /^(?:pwsh|run_python)$/.test(name) ? acts(ask) : told(ask)) || PARTS[name] || false
 }
 // Whether this very call may run. An address, a computer or a page has to stand in the request itself.
 function fine(name, a, { ask, folder, home } = {}) {
