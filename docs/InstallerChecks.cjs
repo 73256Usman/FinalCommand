@@ -212,6 +212,11 @@ async function fails(s) { try { await s.run() } catch (e) { return plain(e).join
   assert.equal(p.text('app/host.cjs'), 'version_two'); assert.equal(p.text('runtime/python/fc.py'), 'ours, newer'); assert.equal(p.text('runtime/tools/made-new.txt'), 'new part'); assert.ok(!p.has('app/old.cjs') && p.has('app/new.cjs')); pass()
   assert.deepEqual(['data/chat.db', 'models/m.gguf', 'workspace/w.txt'].map(p.text), ['my chats', 'model', 'work']); assert.equal(JSON.parse(p.text('setup/installed.json')).app, '1.2'); assert.deepEqual(fs.readdirSync(path.join(p.root, '.setup')), []); pass()
   asked.length = 0; s = setup(p, { list: l2 }); await s.run(); assert.equal(asked.length, 0); pass()
+  // Where a version came from is written down with it, and goes back with it when it does not start. Without that knowledge nothing old stays.
+  { const from = () => (p.has('setup/build.json') ? JSON.parse(p.text('setup/build.json')) : null), fresh = (more) => { fs.rmSync(path.join(p.source, 'setup/build.json'), { force: true }); return setup(p, { list: l2, ...more }) }, c = 'a'.repeat(40)
+    await fresh({ branch: 'main', commit: c }).run(); assert.deepEqual(from(), { branch: 'main', commit: c }); assert.deepEqual(['data/chat.db', 'models/m.gguf', 'workspace/w.txt'].map(p.text), ['my chats', 'model', 'work'])
+    await fails(fresh({ branch: 'release', commit: 'b'.repeat(40), tests: [['The AI engine', process.execPath, ['-e', 'process.exit(1)']]] })); assert.deepEqual(from(), { branch: 'main', commit: c })
+    await fresh({ branch: 'release', commit: 'no number' }).run(); assert.deepEqual(from(), { branch: 'release', commit: '' }); await fresh({ branch: 'main', commit: c }).run(); await fresh().run(); assert.equal(from(), null); pass() }
   // The start program asks for the way back in a process of its own, and so does the setup window.
   { const { spawnSync } = require('node:child_process'), was = state(p), q = setup(p, { list: l2 }), app = path.join(p.root, 'app/host.cjs'), old = path.join(p.root, '.setup/old'); fs.mkdirSync(old, { recursive: true }); fs.renameSync(app, path.join(old, '0')); fs.writeFileSync(app, 'half new'); p.mine('app/extra.cjs', 'half new')
     fs.writeFileSync(q.journal, JSON.stringify({ pid: process.pid, time: Date.now(), have: q.read(), units: [{ to: 'app/host.cjs', was: true }, { to: 'app/extra.cjs', was: false }] }))

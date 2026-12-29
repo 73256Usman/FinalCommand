@@ -27,9 +27,19 @@ const time = (s) => (s < 60 ? 'less than a minute' : s < 5400 ? Math.round(s / 6
 const short = (what, need, room) => `${what} ${gb(need)}, and this drive has ${gb(Math.max(0, room))} free. Please free up about ${gb(Math.max(1e8, need + KEEP - room))} (2 GB stay free for Windows), then ask again.`
 // The unfinished files that a download works with.
 const pieces = (o) => [...o.files.map((f) => f.as), ...(o.eyes ? ['eyes-' + o.eyes.sha256.slice(0, 16)] : [])].map((n) => n + '.part')
+// The models of the app that is installed on this PC, seen from another copy of it, such as one for testing. Windows knows where it lies.
+function installed(root) {
+  return new Promise((done) => {
+    if (process.platform !== 'win32') return done('')
+    require('node:child_process').execFile('reg.exe', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\FinalCommand', '/v', 'InstallLocation'], { windowsHide: true, timeout: 3000, encoding: 'utf8' }, (e, out) => {
+      const at = /InstallLocation\s+REG_SZ\s+(.+?)\s*$/m.exec(e ? '' : out)?.[1]
+      done(at && path.isAbsolute(at) && path.resolve(at).toLowerCase() !== path.resolve(root).toLowerCase() ? path.join(at, 'models') : '')
+    })
+  })
+}
 class Store {
-  constructor({ library, dir = library.dir, notes, hardware, options = () => ({}), changed = () => {}, use, free }) {
-    Object.assign(this, { library, dir, notes, hardware, options, changed, use })
+  constructor({ library, dir = library.dir, notes, hardware, options = () => ({}), changed = () => {}, use, free, near = () => '' }) {
+    Object.assign(this, { library, dir, notes, hardware, options, changed, use, near })
     this.free = free || (async () => { const s = await fs.promises.statfs(fs.existsSync(dir) ? dir : path.dirname(dir)); return s.bavail * s.bsize })
     this.state = null
     this.last = null
@@ -71,7 +81,20 @@ class Store {
     }
     if (!here && o.total - left + KEEP > room) o.full = short(x.name + ' takes', o.total - left, room)
     if (!here) o.full = this.library.blocked() || o.full
+    o.near = !here && (await Promise.all([...files, ...(o.eyes ? [o.eyes] : [])].map((f) => this.twin(f)))).every(Boolean)
     return o
+  }
+  // The same file in the models folder of the installed app. The size finds it, and the checksum is compared while it is copied.
+  async twin(f) {
+    if (!f.size || !f.sha256 || f.local) return ''
+    try {
+      const dir = await this.near()
+      for (const n of dir ? fs.readdirSync(dir) : []) {
+        const file = path.join(dir, n), info = /\.gguf$/i.test(n) && fs.lstatSync(file)
+        if (info && info.isFile() && info.size === f.size) return file
+      }
+    } catch {} // Then it is downloaded.
+    return ''
   }
   // A file that is already somewhere on this PC. It is copied, so the original stays as it is.
   async local(file) {
@@ -240,7 +263,7 @@ class Store {
     if (fs.existsSync(to)) throw new Problem(`There is already another file named ${path.basename(to)} in the models folder. Please rename or remove it first.`)
     // Without a checksum nobody notices when the beginning belongs to another file of the same name.
     if (f.local || (!f.sha256 && !this.job.offer.again)) fs.rmSync(part, { force: true })
-    let fails = 0, restarts = 0, drive = 0
+    let fails = 0, restarts = 0, drive = 0, twin = await this.twin(f)
     for (;;) {
       signal.throwIfAborted()
       const hash = crypto.createHash('sha256')
@@ -254,11 +277,12 @@ class Store {
       const began = at
       this.pace = { at: Date.now(), from: at }
       try {
-        if (!f.size || at < f.size) at = await this.stream(f, part, at, hash, before, signal)
+        if (!f.size || at < f.size) at = await this.stream(twin ? { ...f, local: twin } : f, part, at, hash, before, signal)
         if (f.size && at !== f.size) throw Error('The connection ended early.')
         const sha256 = hash.digest('hex')
         if (f.sha256 && sha256 !== f.sha256) {
           fs.rmSync(part, { force: true })
+          if (twin) { twin = ''; continue }
           if (restarts++) throw new Problem('The file arrived twice with other content than the page promises, so it was thrown away. Something on the way changed or damaged it. Please try again later or use another link.')
           continue
         }
@@ -273,6 +297,7 @@ class Store {
           const rest = (this.state.total || f.size) - before - (fs.existsSync(part) ? fs.statSync(part).size : 0)
           throw new Problem(`The drive became full during the download. ${gb(Math.max(1e8, rest))} are still missing, so please free up about ${gb(Math.max(1e8, rest) + KEEP)} and ask again.${f.local ? '' : ' The download goes on where it stopped.'}`)
         }
+        if (twin) { twin = ''; continue }
         const now = fs.existsSync(part) ? fs.statSync(part).size : 0
         fails = now > began + 5e6 ? 1 : fails + 1
         // An antivirus check lets go after a moment. Anything else about the drive does not get better by waiting.
@@ -351,14 +376,14 @@ const plain = (e) => WINDOWS[e?.code] || (/^[A-Z][^\n]{3,220}$/.test(e?.message 
 const amount = (o) => gb(o.total)
 function question(o) {
   return {
-    title: o.here && !o.eyes ? `Switch to ${o.name}?` : `Download ${o.name}?`,
-    body: [o.note, `File: ${o.files.length > 1 ? o.files.length + ' files, ' : ''}${o.files[0].as}`, `From: ${o.from}${o.repo ? ', ' + o.repo : ''}`, `Size: ${amount(o)}${!o.eyes ? '' : o.here ? ' for the part that reads pictures' : ', with the part that reads pictures'}`, o.fit, o.checked ? '' : 'The page gives no checksum, so only size and format can be checked.'].filter(Boolean).join('\n'),
-    action: o.here && !o.eyes ? 'Switch' : 'Download',
+    title: o.here && !o.eyes ? `Switch to ${o.name}?` : o.near ? `Copy ${o.name}?` : `Download ${o.name}?`,
+    body: [o.note, `File: ${o.files.length > 1 ? o.files.length + ' files, ' : ''}${o.files[0].as}`, o.near ? 'From: the FinalCommand that is installed on this PC. Nothing is downloaded.' : `From: ${o.from}${o.repo ? ', ' + o.repo : ''}`, `Size: ${amount(o)}${!o.eyes ? '' : o.here ? ' for the part that reads pictures' : ', with the part that reads pictures'}`, o.fit, o.checked ? '' : 'The page gives no checksum, so only size and format can be checked.'].filter(Boolean).join('\n'),
+    action: o.here && !o.eyes ? 'Switch' : o.near ? 'Copy' : 'Download',
   }
 }
 function begun(o) {
   if (o.here && !o.eyes) return `${o.name} is already on this drive. I am switching to it now.`
-  if (o.copy) return `${o.name} is being copied and set up.`
+  if (o.copy || o.near) return `${o.name} is being copied and set up.`
   return [
     o.note,
     `I am downloading **${o.name}** now${o.quant ? ' in the version ' + o.quant : ''}, ${amount(o)} from ${o.from}${o.repo ? ` (${o.repo})` : ''}. ${o.fit}`,
@@ -384,4 +409,4 @@ function ended(s) {
   if (s.kept) return `${s.name} is on this drive but did not start here. ${s.kept} The earlier model is back in use.`
   return `${s.name} is ready.${s.blind ? ' The part that reads pictures did not arrive, so it cannot look at any yet. Ask for the model again to get it.' : ''}${s.speed2 ? ` It writes about ${s.speed2} words a second.` : ''}${s.tools === false ? ' It did not use a tool in the short test, so it suits Chat better than Work.' : ''}`
 }
-module.exports = { Store, question, begun, progress, ended, clean, fileNames, sum }
+module.exports = { Store, installed, question, begun, progress, ended, clean, fileNames, sum }
