@@ -1510,10 +1510,45 @@ async function chartPicture() {
   check(!/picture of the chart/.test(question(messages, said) + notice(messages, said)), '266: with the picture there it is done', notice(messages, said))
   for (const f of ['sales.csv', 'sales_chart.png']) fs.rmSync(path.join(dir, f))
 }
+// 267: a search in the saved pages without quotes is one too, and the app takes these steps by itself, so the list of tools that the model reads stays the same.
+async function savedPages() {
+  const archive = app('web-archive.cjs'), found = (s) => archive.parse(s)?.name === 'find_reference' ? archive.parse(s).query : undefined
+  for (const [ask, want] of [
+    ['Search saved sources for documentation', 'documentation'], ['Search saved sources for "documentation"', 'documentation'], ["search my saved pages for 'retention maximum'.", 'retention maximum'],
+    ['Can you search the saved references for retention maximum please?', 'retention maximum'], ['Find in saved pages for example.org', 'example.org'], ['search saved sources for Zürich 2026', 'Zürich 2026'],
+    ['search saved sources for the word documentation', 'documentation'], ['search saved sources for "terms and conditions"', 'terms and conditions'],
+  ]) check(found(ask) === want, '267: ' + ask, archive.parse(ask))
+  for (const ask of [
+    'search saved sources for prices and also email Bob', 'search saved sources for prices then write report.md', 'search saved sources for prices, and email Bob', 'search saved sources for https://example.org/a',
+    'search saved sources for what the retention limit is', 'search saved sources for anything about retention', 'search saved sources for prices to compare them', 'search saved sources for "', 'search saved sources for ...', 'search saved sources', 'search the archive for invoices', 'search the web for documentation', 'search saved sources for ' + 'a'.repeat(97),
+  ]) check(!archive.parse(ask), '267: this is no plain search: ' + ask, archive.parse(ask))
+  const names = Object.keys(archive.desc), page = 'https://www.iana.org/help/example-domains'
+  all.push(...tools(...names))
+  try {
+    const session = 'saved', plain = await whole('Write a poem about rain', [], { session })
+    const list = (r) => r.sent?.tools?.map((t) => t.function.name).join()
+    check(plain.sent && !names.some((n) => list(plain).includes(n)), '267: a plain request shows no archive tool', list(plain))
+    let before = []
+    for (const [ask, name, result] of [['Archive ' + page, 'save_reference', 'Saved Example Domains'], ['Show saved sources', 'list_references', '1 saved sources'], ['Search saved sources for documentation', 'find_reference', 'Example Domains [documentation]']]) {
+      const one = await whole(ask, [], { session, before })
+      check(JSON.stringify(one.calls) === JSON.stringify([[name, {}]]) && !one.sent && !one.asked.length, '267: the app takes the step for "' + ask + '" and the model reads nothing', [one.calls, one.asked, one.sent && list(one)])
+      // The call goes the way of the real one. Only the archive itself, which needs Python, is a stand-in.
+      let meant
+      bridge.onWorkTool = async (x) => ((meant = x.intent.extension), { label: 'Saved sources', evidence: result })
+      const answer = await (await fetch(`http://127.0.0.1:${bridge.port}/work-tool`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': session }, body: JSON.stringify({ name, args: {} }) })).json()
+      check(meant?.name === name && (name !== 'find_reference' || meant.query === 'documentation'), '267: the tool gets what the person named', meant)
+      const steps = step(name, {}, JSON.stringify(answer)), two = await whole(ask, [], { session, before, step: 2, steps })
+      check(two.text.includes(result) && !two.calls.length && !two.sent, '267: and shows the result as it is', [two.text, two.calls, two.sent && list(two)])
+      before = [...before, user(ask), ...steps, { role: 'assistant', content: two.text }]
+    }
+    const next = await whole('Write a poem about snow', [], { session, before })
+    check(list(next) === list(plain), '267: the next message has the same tools as before', [list(plain), list(next)])
+  } finally { all.length -= names.length; bridge.onWorkTool = undefined }
+}
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, chartPicture]
+  const all = [quoted, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, chartPicture]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)

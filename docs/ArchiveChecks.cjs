@@ -84,6 +84,10 @@ async function test(home) {
     (await go('search saved sources for "retention maximum"')).evidence.includes('30 days'),
     'A new offline lookup quotes the source',
   )
+  ok(
+    (await go('Search saved sources for retention maximum')).evidence.includes('30 days'),
+    'The same lookup works without quotes',
+  )
   ok((await go('search saved sources for "untrusted"')).evidence.includes('No matching'), 'Scripts excluded')
   ok(
     (await go('search saved sources for "injected"')).evidence.includes('No matching'),
