@@ -9,16 +9,18 @@ const ENDS = {
   aborted: 'Stopped.', interrupted: 'Stopped before it was done.', blocked: 'This was not allowed.',
   'max-tokens': 'The answer reached its longest length.', error: 'This stopped with an error. Your PC shows what happened.',
 }
-// The steps have the names of the chat page on the PC. They are read from its file, so both always say the same.
+// The steps have the names and the drawings of the chat page on the PC. They are read from its file, so both look the same.
 let table
 function names() {
   if (table) return table
-  table = { steps: new Map(), acts: {} }
+  table = { steps: new Map(), acts: {}, drawings: {} }
   try {
     const page = fs.readFileSync(path.join(__dirname, '..', '..', 'runtime', 'harness', 'node_modules', '@deepseek-ai', 'dsh-client-ui-primitives', 'lib', 'client.js'), 'utf8')
     const list = (name) => { const from = page.indexOf('const ' + name + '='), start = from + name.length + 7; return from < 0 ? 'null' : page.slice(start, page.indexOf(';\n', start)) }
     for (const [all, ...rest] of JSON.parse(list('FC_STEPS')) || []) for (const n of all.split(' ')) table.steps.set(n, rest)
-    table.acts = JSON.parse(list('FC_ACTIONS').replace(/([{,]\s*)([a-z_]+):/g, '$1"$2":')) || {}
+    const object = (name) => JSON.parse(list(name).replace(/([{,]\s*)([a-z_]+):/g, '$1"$2":').replace(/,\.(\d)/g, ',0.$1')) || {}
+    table.acts = object('FC_ACTIONS')
+    table.drawings = object('FC_ICONS')
   } catch {}
   return table
 }
@@ -42,7 +44,7 @@ function step(name, raw, state, output = '') {
   const [kind, doing, done] = act ? act[String(args?.action ?? '').trim().toLowerCase()] || act[''] || ['tool', 'Working', 'Done'] : steps.get(name) || ['tool', 'Using ' + plain, 'Used ' + plain]
   // A script that stopped with an error is not shown as if all went well.
   const broke = state === 'bad' || (kind === 'code' && state === 'ok' && /"exitCode":\s*-?[1-9]/.test(output))
-  return { title: state === 'run' ? doing : state === 'off' ? doing + ' stopped' : broke ? (kind === 'ask' ? 'No question needed' : doing + ' failed') : done, detail: about(args), state: broke ? 'bad' : state }
+  return { kind, title: state === 'run' ? doing : state === 'off' ? doing + ' stopped' : broke ? (kind === 'ask' ? 'No question needed' : doing + ' failed') : done, detail: about(args), state: broke ? 'bad' : state }
 }
 const parts = (content) => (Array.isArray(content) ? content : typeof content === 'string' ? [{ type: 'text', text: content }] : [])
 const words = (content, gap) => {

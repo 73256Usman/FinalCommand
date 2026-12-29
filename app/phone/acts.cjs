@@ -1,7 +1,7 @@
 'use strict'
 // Everything a phone may ask for. What is not in this list does not exist for it: no terminal, no safety settings, no
 // Full access, and nothing that installs, connects, publishes, pays or deletes. Those stay at the PC.
-const path = require('node:path')
+const path = require('node:path'), { createHash } = require('node:crypto')
 const { Story, mode, MODES } = require('./story.cjs')
 const ID = /^[a-zA-Z0-9_.-]{1,144}$/, LEVELS = ['Ping', 'Triage', 'Analysis', 'Forensics'], LONGEST = 40000
 const wrong = (text, more) => Object.assign(Error(text), { said: true, ...more })
@@ -14,7 +14,9 @@ module.exports = (host) => {
   const allowed = (m) => { if (m !== 'ask' && m !== 'auto') throw wrong('Full access can only be switched on at the PC.'); return m }
   const status = () => {
     const s = host.state()
-    return { model: s.model, models: host.models().map(({ id, label, hint }) => ({ id, label, hint })), level: s.level, levels: LEVELS, busy: !!s.busy, loaded: !!s.loaded, phase: String(s.phase || '').slice(0, 80) }
+    const models = host.models().map(({ id, label, hint }) => ({ id, label, hint }))
+    // With Auto the PC picks one of them. The phone shows which one that is.
+    return { model: s.model, actual: models.some((m) => m.id === s.actual) ? s.actual : '', models, level: s.level, levels: LEVELS, busy: !!s.busy, loaded: !!s.loaded, phase: String(s.phase || '').slice(0, 80) }
   }
   const rows = async () => (await link.call('session/list', { _request: {} })).items.filter((r) => !r.parentSessionId && !r.projections?.values?.subagent && !r.projections?.values?.sessionListMetadata?.blank)
   const places = async () => (await link.first('workspace/follow', {})).value
@@ -37,8 +39,9 @@ module.exports = (host) => {
   return {
     /** The person touched the page. Nothing else happens, and the five minutes begin again. */
     touch: { use: true, run: () => ({}) },
+    /** The list of the chats. A phone that has it already gets only what the PC is doing right now. */
     chats: {
-      async run() {
+      async run({ have }, { phone }) {
         const [list, { items = [], archivedSessionIds = [], pinnedSessionIds = [] }] = await Promise.all([rows(), places()])
         const hidden = new Set([...archivedSessionIds, ...host.removed()]), pinned = new Set(pinnedSessionIds), home = new Map()
         for (const w of items) for (const id of w.sessionIds || []) home.set(id, w.workspaceId)
@@ -47,12 +50,19 @@ module.exports = (host) => {
           return { id: r.sessionId, title: String(v.title || 'New chat').slice(0, 200), at: v.sessionListMetadata?.lastPromptAt || r.updatedAt, run: !!r.running, mode: mode(v.permissions?.currentValue), area: areas.of(r.sessionId), ...(home.has(r.sessionId) && { project: home.get(r.sessionId) }), ...(pinned.has(r.sessionId) && { pin: true }) }
         })
         chats.sort((a, b) => !!b.pin - !!a.pin || b.at - a.at)
-        return { chats: chats.slice(0, 400), projects: items.map((w) => ({ id: w.workspaceId, title: String(w.title || path.basename(w.path || '') || 'Project').slice(0, 120) })), area: areas.area, ...status() }
+        // The place where new chats begin comes first.
+        const sorted = [...items].sort((a, b) => (b.path === host.work) - (a.path === host.work))
+        const all = { chats: chats.slice(0, 400), projects: sorted.map((w) => ({ id: w.workspaceId, title: String(w.title || path.basename(w.path || '') || 'Project').slice(0, 120) })) }
+        const now = createHash('sha256').update(JSON.stringify(all)).digest('base64url').slice(0, 16)
+        return { ...(now !== have && all), have: now, area: areas.area, home: !!phone.home, ...status() }
       },
     },
-    /** One chat, from its last messages on, for as long as the page shows it. */
+    /**
+     * One chat, from its last messages on, for as long as the page shows it. This does not count as use, because the
+     * page asks for it by itself whenever the way to the PC was gone for a moment.
+     */
     chat: {
-      use: true, live: true,
+      live: true,
       async run({ chat }, { send, over }) {
         const story = new Story(), sessionId = chatId(chat)
         let waiting = [], stop

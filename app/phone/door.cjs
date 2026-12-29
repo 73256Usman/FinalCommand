@@ -8,7 +8,7 @@ const { wrong } = require('./acts.cjs')
 const IDLE = 5 * 60000, DAY = 12 * 3600000, ASKED = 2 * 60000, BODY = 256 * 1024, BEHIND = 2 * 1024 * 1024
 const SAFE = {
   'cache-control': 'no-store',
-  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types page",
   'cross-origin-opener-policy': 'same-origin',
   'cross-origin-resource-policy': 'same-origin',
   'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), publickey-credentials-get=(self), publickey-credentials-create=(self)',
@@ -20,9 +20,10 @@ const COOKIE = '__Host-finalcommand'
 class Door {
   // book: the paired phones. owner(): who this PC is in the private network, or nothing while that is unknown.
   // device(address): which device has this address right now. pairing: connects a new phone, while the person wants that.
-  // acts: what a phone may do. files: the parts of the page by name, each { type, body }. changed(): somebody came or went.
-  constructor({ book, owner, device, pairing, acts, files = new Map(), changed = () => {}, now = Date.now, problem = () => {} }) {
-    Object.assign(this, { book, owner, device, pairing, acts, files, changed, now, problem, sessions: new Map(), asked: new Map() })
+  // acts: what a phone may do. files: the parts of the page by name, each { type, body }, and version is the print of all
+  // of them. changed(): somebody came or went.
+  constructor({ book, owner, device, pairing, acts, files = new Map(), version = '', changed = () => {}, now = Date.now, problem = () => {} }) {
+    Object.assign(this, { book, owner, device, pairing, acts, files, version, changed, now, problem, sessions: new Map(), asked: new Map() })
   }
   async open() {
     if (this.server) return this.port
@@ -91,6 +92,8 @@ class Door {
     if (other) return this.refuse(req, res, other)
     const body = await this.read(req), name = place.slice(5), address = req.headers['x-forwarded-for'], phone = this.book.at(address)
     const ctx = { req, res, body, address, phone, owner, origin: guard.origin(owner), site: owner.name }
+    // The app on the PC may be newer than the page that the phone kept. The page sees that here and loads itself anew.
+    res.setHeader('x-finalcommand-page', this.version)
     if (Object.hasOwn(OWN, name)) return OWN[name].call(this, ctx)
     const session = this.session(ctx)
     if (!session) return this.reply(res, 401, { error: 'Open the page with Face ID again.', locked: true })
@@ -208,7 +211,7 @@ class Door {
 // What works before Face ID, and what ends it.
 const OWN = {
   state(ctx) {
-    this.reply(ctx.res, 200, { paired: !!ctx.phone, open: !!this.session(ctx) })
+    this.reply(ctx.res, 200, { paired: !!ctx.phone, open: !!this.session(ctx), idle: IDLE })
   },
   'open/begin'(ctx) {
     if (!ctx.phone) throw wrong('This phone is not connected to your PC.', { status: 403 })
