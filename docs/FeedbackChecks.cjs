@@ -128,6 +128,17 @@ check(!asPage('show me how to make a page', '```html\n' + doc + '\n```') && !asP
   check([['open final.html in the browser', 'final.html'], ['fix app.js please', 'app.js'], ['read notes.txt and write the total to sum.txt', 'notes.txt']].every((x) => /Do not write a file with this name[^]*could not find/.test(gone(...x))), 'A file that is only asked for is reported as missing, not made up')
   check(/similar name: Budget plan 2025\.xlsx\./.test(gone('open budget-2026.xlsx', 'budget-2026.xlsx')) && /No file has a similar name either/.test(gone('open final.html', 'final.html')), 'Files with a similar name are named right away')
   check([['read notes.txt and write the total to sum.txt', 'sum.txt'], ['create todo.html', 'todo.html'], ['add milk to list.txt', 'list.txt'], ['open list.txt, if it does not exist create it', 'list.txt'], ['open the menu', 'menu.html']].every((x) => !gone(...x)), 'A file that the request wants made gets no such remark')
+  // Issue 230: "the überweisungen file" is called "Überweisungen (März) – final v2.csv", and the person names no ending.
+  const odd = 'Überweisungen (März) – final v2.csv', { annotate } = require('../app/step-notes.cjs')
+  const away = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-odd-'))
+  for (const f of [odd, 'a b.html']) fs.writeFileSync(path.join(away, f), 'a,b\n1,2\n')
+  const read = (q, name, tool = 'read') => annotate([{ role: 'user', content: q }, { role: 'assistant', content: '', tool_calls: [{ id: 'r', type: 'function', function: { name: tool, arguments: JSON.stringify({ file_path: name }) } }] }, { role: 'tool', tool_call_id: 'r', content: `Error: cannot ${tool} "${path.join(away, name)}": not found` }], { notes: new Map(), at: Date.now() }, away).at(-1).content
+  const names = (said) => said.split('similar name: ').length === 2 && said.includes(odd)
+  check(['überweisungen', 'Überweisungen.csv', 'u\u0308berweisungen', 'überweisungen (märz).csv'].every((x) => names(read('whats the total in the überweisungen file', x))), 'A name with umlauts and brackets is offered when the request names no ending')
+  check(['überweisungen.csv', 'Überweisungen (März).csv'].every((x) => names(read(`open ${x}`, x))) && !/(?<!ü)berweisungen\.csv/i.test(read('open überweisungen.csv', 'überweisungen.csv')), 'and when the request names one, which is not cut at its umlaut')
+  check(/^report\.csv is not in this project/.test(gone('打开report.csv', 'report.csv').trim()), 'A name right after Chinese writing is still found')
+  check(!/similar name|is not in this project/.test(read('read a b.html and write the total to überweisungen.csv', 'überweisungen.csv') + read('sum it up', 'zahlen.csv')), 'A result that is still to be written, and a name like no other, get no such hint')
+  fs.rmSync(away, { recursive: true, force: true })
   fs.rmSync(here, { recursive: true, force: true })
   // Four different steps in turn, each with its known result: one warning, then the end.
   const guard = require('../app/tool-safety.cjs'), circle = (size, n) => {
