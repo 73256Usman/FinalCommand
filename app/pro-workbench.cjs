@@ -384,7 +384,13 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     Object.assign(payload, { look: two?.look || want.look(ask), second: two?.second || '', count: want.count(wish.ask), over: want.over(wish.ask), since: (wish.since || 0) / 1000 })
   }
   // A long PDF with many pictures takes its time.
-  return runProPython(payload, base, signal, args.timeoutMs || (action === 'change_pdf' ? 120000 : 45000))
+  // Said by the app alone: the files that a query without a question may read.
+  delete payload.only
+  if (action === 'sql_query' && wish.only) payload.only = wish.only
+  const done = await runProPython(payload, base, signal, args.timeoutMs || (action === 'change_pdf' ? 120000 : 45000))
+  if (!done?.beyond) return done
+  require('./harmless.cjs').refuse(String(args.sql || args.query || '').trim(), 'sql')
+  return { error: 'Nothing was read or changed. This query does more than read data files of the project, and the user has to allow that. Send exactly the same query once more, then the user is asked.' }
 }
 
 module.exports = { researchWeb, docAnalytics, planTracker, meant, output, pdfChange, lacks }

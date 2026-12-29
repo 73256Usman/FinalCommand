@@ -821,6 +821,18 @@ def _as_table(con, name: str, file: Path, notes: list, more: str = "") -> None:
     con.execute(f"CREATE OR REPLACE VIEW {label} AS SELECT * FROM {_from(file, more)}")
 
 
+class _Beyond(Exception):
+    """A query that runs without a question wants more than the data files it may read."""
+
+
+def _open_to(req: dict, file) -> bool:
+    """Whether this query may read the file. Without a list the person has said yes to the query, and then it may."""
+    if req.get("only") is None:
+        return True
+    at = os.path.normcase(os.path.realpath(file))
+    return at in {os.path.normcase(os.path.realpath(f)) for f in req["only"]["files"]} or any(Path(at).is_relative_to(os.path.normcase(os.path.realpath(d))) for d in req["only"]["folders"])
+
+
 def _run_sql(con, sql: str, req: dict, notes: list, made: dict, limit: int):
     """Runs the query and takes the rows. A table that is not there yet is a file: the one that was given, or one of this folder with that name."""
     import duckdb
@@ -828,6 +840,9 @@ def _run_sql(con, sql: str, req: dict, notes: list, made: dict, limit: int):
     for value in [req.get("file"), req.get("path"), *(req.get("files") if isinstance(req.get("files"), list) else [req.get("files")])]:
         if value and Path(str(value)).is_file() and Path(str(value)) not in given:
             given.append(Path(str(value)))
+    only = req.get("only")
+    if not all(_open_to(req, f) for f in given):
+        raise _Beyond
     whole = False
     # A query works on the files of this PC and reaches nothing else. Left open, DuckDB fetches any address that a query names, and it fetches add-ons
     # from its stores: by itself for a query that uses something of one, and when a query says so, then also from a share that the query names.
@@ -843,7 +858,7 @@ def _run_sql(con, sql: str, req: dict, notes: list, made: dict, limit: int):
         raise ValueError("A query cannot install, load or update add-ons of DuckDB. Files of the kinds csv, json, parquet and xlsx are read as they are.")
     con.execute("SET autoinstall_known_extensions = false; SET autoload_known_extensions = false")
     # The app itself fetches the reader once, from DuckDB's own store, for a query that names a workbook and finds no reader on this PC.
-    for take in ("LOAD excel", *(["INSTALL excel; LOAD excel"] if re.search(r"xls[xm]", sql, re.I) else [])):
+    for take in ("LOAD excel", *(["INSTALL excel; LOAD excel"] if only is None and re.search(r"xls[xm]", sql, re.I) else [])):
         try:
             con.execute(take)
             break
@@ -851,7 +866,11 @@ def _run_sql(con, sql: str, req: dict, notes: list, made: dict, limit: int):
             pass
     folders = [Path.cwd(), *(f.parent for f in given)]  # named beside the drives for a project on a share, which no drive covers
     drives = getattr(os, "listdrives", list)()
-    con.execute("SET allowed_directories = ?", [[*(drives or ["/"]), *{str(p) for d in folders for p in (d.absolute(), d.resolve())}]])
+    if only is None:
+        con.execute("SET allowed_directories = ?", [[*(drives or ["/"]), *{str(p) for d in folders for p in (d.absolute(), d.resolve())}]])
+    else:  # In Auto nobody was asked, so the engine itself opens the data files of the project and nothing else.
+        con.execute("SET allowed_directories = ?", [list(only["folders"])])
+        con.execute("SET allowed_paths = ?", [list(only["files"])])
     con.execute("SET enable_external_access = false")
     # An install also runs where the kinds of the statements do not show it: inside EXPLAIN ANALYZE, and from the files of IMPORT DATABASE.
     # DuckDB looks at the place for add-ons before it fetches one. So that place lies on a drive that is not there: it is not among the allowed
@@ -863,6 +882,9 @@ def _run_sql(con, sql: str, req: dict, notes: list, made: dict, limit: int):
         con.execute(parts.pop(0))
         sql = "".join(p.query for p in parts)
     con.execute("SET lock_configuration = true")
+    # Whatever is no plain look may write: COPY, EXPORT, ATTACH, and EXPLAIN ANALYZE of one of them.
+    if only is not None and any(p.type != duckdb.StatementType.SELECT for p in parts):
+        raise _Beyond
     for _ in range(12):
         try:
             rel = con.execute(sql)
@@ -883,7 +905,7 @@ def _run_sql(con, sql: str, req: dict, notes: list, made: dict, limit: int):
             if not name:
                 raise
             name = name.group(1).strip('"')
-            here = sorted(f for f in Path.cwd().iterdir() if f.is_file() and _unpacked(f).suffix.lower() in _TABLES and not f.name.startswith("~$"))
+            here = sorted(f for f in Path.cwd().iterdir() if f.is_file() and _unpacked(f).suffix.lower() in _TABLES and not f.name.startswith("~$") and _open_to(req, f))
             fits = [f for f in given + here if _bare(name) in (_bare(_unpacked(f).stem), _bare(_unpacked(f).name), _bare(f.name))]
             if not fits and len(given) == 1:
                 fits = given
@@ -915,10 +937,18 @@ def action_sql_query(req: dict) -> dict:
     # In the zone of this PC an event of a log would move to another day, and its time stands nowhere in the file.
     con.execute("SET TimeZone='UTC'")
     notes, made = [], {}
-    named = [Path(f) for f in dict.fromkeys(re.findall(r"['\"]([^'\"\n]+\.(?:csv|tsv|jsonl?|ndjson)(?:\.gz)?)['\"]", sql, re.I))]
+    named = [Path(f) for f in dict.fromkeys(re.findall(r"['\"]([^'\"\n]+\.(?:csv|tsv|jsonl?|ndjson)(?:\.gz)?)['\"]", sql, re.I)) if _open_to(req, f)]
     try:
         try:
             rel, rows = _run_sql(con, sql, req, notes, made, limit)
+        except (_Beyond, duckdb.PermissionException) as error:
+            if req.get("only") is None:
+                raise
+            # For a file that is not there DuckDB looks for a folder of that name, and that is closed.
+            gone = re.search(r'Cannot access file "([^"\n]+?)[\\/]\*\*', str(error))
+            if gone and _open_to(req, gone[1]) and not os.path.exists(gone[1]):
+                return {"error": f"File not found: {gone[1]}"}
+            return {"beyond": True}
         except duckdb.BinderException as error:
             late = [f for f in named if "read_json" in _from(f) and "sample_size" not in sql and "not found in FROM clause" in str(error)]
             if not late:
@@ -933,7 +963,8 @@ def action_sql_query(req: dict) -> dict:
         ]
         # DuckDB opens a workbook that stands in the query by itself.
         for name in {} if re.search(r"\b(?:sheet|range)\s*:?=", sql) else dict.fromkeys(re.findall(r"['\"]([^'\"\n]+\.xls[xm])['\"]", sql, re.I)):
-            _note_book(notes, Path(name))
+            if _open_to(req, name):
+                _note_book(notes, Path(name))
         for file in dict.fromkeys([*made.values(), *([] if re.search(r"\b(?:all_varchar|types|columns|dateformat|timestampformat)\s*:?=", sql) else named)]):
             _note_times(con, notes, file, sql)
         if not truncated:
