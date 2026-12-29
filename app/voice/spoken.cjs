@@ -111,8 +111,23 @@ async function spoken({ question, answer, name, style, ask }) {
   } catch (e) { if (e.name === 'AbortError') throw e }
   return opening(answer)
 }
+// A voice reads letters, not signs: "31\u00b0F" and "9 GB" are written out before it gets them.
+const SIZES = { KB: 'kilobyte', MB: 'megabyte', GB: 'gigabyte', TB: 'terabyte', KiB: 'kibibyte', MiB: 'mebibyte', GiB: 'gibibyte', TiB: 'tebibyte' }, MONEY = { $: 'dollar', '\u20ac': 'euro', '\u00a3': 'pound' }
+const many = (n, word) => (n === '1' ? word : word + 's')
+// Of a path only the name at its end is said.
+const aloud = (text) => String(text)
+  .replace(/(?:\b[A-Z]:[\\/]|(?<![\w.:/\\])[~.]{0,2}[\\/])(?:[^\s\\/"'`,;:]+(?: [^\s\\/"'`,;:]+){0,3}[\\/])+(?=[^\s\\/])/gi, '').replace(/\b[A-Z]:[\\/](?=\w)/gi, '')
+  .replace(/([$\u20ac\u00a3]) ?(\d+(?:[.,]\d+)*)( (?:thousand|million|billion|trillion))?/gi, (_, sign, n, big = '') => `${n}${big} ${big ? MONEY[sign] + 's' : many(n, MONEY[sign])}`)
+  .replace(/(\d) ?\u00b0 ?[CF]?\b/g, '$1 degrees').replace(/\u00b0 ?[CF]?/g, ' degrees')
+  .replace(/(\d) ?%/g, '$1 percent')
+  .replace(/(\d+(?:[.,]\d+)*) ?([KMGT]i?B)\b/g, (_, n, u) => `${n} ${many(n, SIZES[u])}`)
+  .replace(/\b([A-Z]):(?:[\\/]+)?(?=[\s,.!?]|$)/g, '$1')
+  .replace(/(?<=\w)\.(?=(?:com|org|net|gov|edu|io|dev|ai|py|js|cjs|mjs|ts|tsx|jsx|css|html?|json|xml|yml|yaml|toml|ini|txt|md|csv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|svg|webp|mp[34]|wav|zip|exe|dll|bat|ps1|sh|log|db|sql|java|cpp|cs|go|rs|rb|php)\b)/g, ' dot ')
+  .replace(/ ?& ?/g, ' and ').replace(/(?<=\d) ?[\u00d7x] ?(?=\d)/g, ' by ').replace(/(?<=\d) ?\+ ?(?=\d)/g, ' plus ').replace(/ = /g, ' is ')
+  .replace(/\band\/or\b/gi, 'or').replace(/(?<=\p{L})[\\/](?=\p{L})/gu, ' or ').replace(/(\d) ?[\u2013-] ?(?=\d+ (?:percent|degrees|dollars|euros|pounds|\w+bytes))/g, '$1 to ')
 // One piece for the voice is one sentence. A very long one is split at a comma, because the voice makes at most 35 seconds in one go.
 function pieces(text) {
+  text = aloud(text)
   return sentences(text).flatMap((s) => {
     const out = []
     while (s.length > 240) { const near = Math.max(s.lastIndexOf(', ', 240), s.lastIndexOf('; ', 240)), at = near > 60 ? near + 1 : Math.max(60, s.lastIndexOf(' ', 240)); out.push(s.slice(0, at)); s = s.slice(at).trim() }
@@ -123,4 +138,4 @@ function pieces(text) {
 const enough = (text) => /^(?:please )?(?:stop|be quiet|quiet|shut up|enough|never ?mind|cancel|that's all|that is all|nothing|forget it)(?: please)?$/i.test(String(text).replace(/[.!?,\u2026]+/g, ' ').replace(/\s+/g, ' ').trim())
 // "What is the weather in" is not over yet, and neither is the name alone.
 const unfinished = (t) => !/[\p{L}\p{N}]/u.test(t) || /(?:^|\s)(?:and|or|but|the|a|an|to|of|for|with|in|on|at|from|my|your|is|are|was|that|because|if|about|what|what's|how|who|where|when|which|so|then|like|can|could|would|will|you|please|me|tell me|show me|i)[,.?!\u2026]*$/i.test(t.trim()) || /,$/.test(t.trim())
-module.exports = { STYLE, units, system, plain, sayable, sentences, numbers, checked, opening, spoken, pieces, enough, unfinished }
+module.exports = { STYLE, units, system, plain, sayable, sentences, numbers, checked, opening, spoken, aloud, pieces, enough, unfinished }

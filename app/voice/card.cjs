@@ -31,7 +31,7 @@ class CardVoice {
   // Loading twice at the same time gives the same promise.
   load() {
     clearTimeout(this.timer)
-    if (this.state === 'ready') return Promise.resolve(this.facts)
+    if (this.state === 'ready' && !this.closing) return Promise.resolve(this.facts)
     return (this.loading ??= this.open().finally(() => { this.loading = undefined }))
   }
   async open() {

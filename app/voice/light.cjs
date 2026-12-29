@@ -14,7 +14,7 @@ class LightVoice {
       const late = setTimeout(() => child.kill(), 60000)
       const gone = () => {
         clearTimeout(late)
-        const e = Error('The light voice stopped. ' + (tail.trim().split('\n').pop() || ''))
+        const e = Object.assign(Error('The light voice stopped. Please try again.'), { why: tail.trim().split('\n').pop() })
         no(e)
         for (const x of this.waiting.values()) x.no(e)
         this.waiting.clear()

@@ -6,11 +6,21 @@ const finder = require('../model-find.cjs'), { Problem, gb } = finder
 const list = require('./parts.json'), KEEP = 2e9, wait = (ms) => new Promise((r) => setTimeout(r, ms))
 // The natural voice is only needed by who chose it.
 const needed = (main) => Object.keys(list).filter((id) => main || id !== 'main')
-const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
+// Not every Windows can unpack these files by itself, so the Python of the app does it. A packed folder loses its outermost name.
+const UNPACK = `import sys, tarfile, zipfile
+kind, file, to = sys.argv[1:]
+if kind == 'zip':
+    zipfile.ZipFile(file).extractall(to)
+else:
+    with tarfile.open(file, 'r|bz2') as t:
+        for m in t:
+            m.name = m.name.replace('\\\\', '/').removeprefix('./').partition('/')[2]
+            if m.name and (m.isfile() or m.isdir()): t.extract(m, to, filter='data')
+`
 const sum = async (file, hash = crypto.createHash('sha256'), signal) => { for await (const c of fs.createReadStream(file, { highWaterMark: 4194304, signal })) hash.update(c); return hash }
 class Parts {
-  constructor(dir, { get = finder.follow, free, pause } = {}) {
-    Object.assign(this, { dir, get, pause })
+  constructor(dir, { get = finder.follow, free, pause, python } = {}) {
+    Object.assign(this, { dir, get, pause, python })
     this.free = free || (async () => { const at = [dir, path.dirname(dir), path.dirname(path.dirname(dir))].find(fs.existsSync), s = await fs.promises.statfs(at); return s.bavail * s.bsize })
   }
   at(id) { return path.join(this.dir, id) }
@@ -35,9 +45,7 @@ class Parts {
           await this.file(f, part, signal, (have) => tell({ label: list[id].label, done: before + have, total }))
           if (f.unpack) {
             tell({ label: list[id].label, done: before + f.size, total, unpack: true })
-            const args = f.unpack === 'tar' ? ['-xjf', part, '-C', to, '--strip-components', '1'] : ['-xf', part, '-C', to]
-            const [run, how] = f.unpack === 'zip' && process.platform !== 'win32' ? ['unzip', ['-qo', part, '-d', to]] : [tar, args]
-            await new Promise((ok, no) => execFile(run, how, { windowsHide: true, signal }, (e) => (e ? no(signal?.aborted ? e : new Problem(`${list[id].label}: the download could not be unpacked. Please try again.`)) : ok())))
+            await new Promise((ok, no) => execFile(this.python, ['-I', '-c', UNPACK, f.unpack, part, to], { windowsHide: true, signal }, (e) => (e ? no(signal?.aborted ? e : new Problem(`${list[id].label}: the download could not be unpacked. Please try again.`)) : ok())))
             fs.rmSync(part, { force: true })
           } else fs.renameSync(part, done)
         }

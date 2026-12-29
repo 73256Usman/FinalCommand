@@ -11,11 +11,12 @@ class Voice {
   // put: writes a request into the open chat and sends it. answer: the last answer of a chat. ask: one short question to the model.
   constructor({ root, dir, temp, node, python, engine, options, page, put, answer, ask, tell = () => {}, note = () => {}, slip = () => {}, card = () => true, parts, rest = REST }) {
     Object.assign(this, { root, dir, temp, node, python, engine, options, page, put, answer, ask, tell, note, slip, card, rest })
-    this.parts = parts || new Parts(dir)
+    this.parts = parts || new Parts(dir, { python })
     this.big = new CardVoice({ app: root, files: this.parts.at('main'), tell: () => this.show() })
     this.phase = 'idle'
     this.turn = 0
     this.asked = new Map()
+    this.next = []
     this.waits = []
     this.crashes = 0
   }
@@ -34,7 +35,7 @@ class Voice {
   // Brings everything into the state that the settings ask for. It is called at the start and after every change of them.
   async sync() {
     const wanted = this.ready
-    if (!wanted) { this.close(); return this.show() }
+    if (!wanted) { this.close(); this.problem = ''; return this.show() }
     const same = JSON.stringify([this.name, !!this.options.voiceWake])
     if (this.ear && this.same === same) { await this.mics(); return this.show() }
     this.same = same
@@ -161,15 +162,16 @@ class Voice {
     else if (what === 'playing') { if (body === this.turn) { this.tellEar({ talking: true }); this.go('speaking') } }
     else if (what === 'ended') { if (body === this.turn) { this.tellEar({ talking: false }); this.quiet() } }
     else if (what === 'open') { if (this.problem) { this.problem = ''; this.show() } }
-    else if (what === 'problem') this.trouble(Error(body))
+    else if (what === 'problem') this.trouble(Error(body), true)
   }
-  trouble(e) {
+  // Without a microphone, asking for it again at once would never end. The page tries again when one is plugged in.
+  trouble(e, mic = false) {
     if (e?.name === 'AbortError') return
-    this.slip(e)
+    this.slip(e?.why ? Error(e.message + ' ' + e.why) : e)
     this.problem = e.message
-    if (this.phase !== 'idle') this.note(e.message)
+    if (this.phase !== 'idle' || this.telling) this.note(e.message)
     if (this.phase === 'listening') this.tellEar({ shut: true })
-    this.quiet()
+    this.quiet(!mic || !this.options.voiceWake)
   }
   // ---- a talk
   // The button in the message box and the key: they begin, finish what was said, or stop the voice and listen.
@@ -195,11 +197,20 @@ class Voice {
     this.turn++
     this.abort?.abort()
     this.using = undefined
+    this.telling = false
+    this.next = []
     this.big.stop()
     this.tellEar({ talking: false })
     this.sheet?.send({ do: 'hush', turn: this.turn })
   }
-  quiet() { this.big.rest(); this.go('idle', ''); void this.mics().catch(() => {}) }
+  quiet(mics = true) {
+    this.telling = false
+    this.big.rest()
+    this.go('idle', '')
+    if (mics) void this.mics().catch(() => {})
+    const next = this.next.shift()
+    if (next) void this.reply(...next).catch((e) => this.trouble(e))
+  }
   // What will be needed loads while the person still talks.
   early() {
     this.writer().catch(() => {})
@@ -251,22 +262,40 @@ class Voice {
     }
     if (speech.enough(text)) return this.quiet()
     this.go('writing', text)
-    const { sid, problem } = await this.put(text)
+    const { sid, queued, problem } = await this.put(text)
     if (problem) this.note(problem)
-    if (sid && !problem) this.asked.set(sid, text)
+    if (sid && !problem) {
+      // A request that waits behind something typed: the end of that one is not its answer.
+      const list = this.asked.get(sid)
+      if (queued && list) list.push(text)
+      else this.asked.set(sid, queued ? [null, text] : [text])
+    }
     if (turn === this.turn) this.quiet()
   }
   // The chat says how it goes. Only a request that was spoken gets a spoken answer.
   event(kind, sid) {
-    const question = this.asked.get(sid)
-    if (question === undefined || kind === 'start') return
-    if (kind !== 'approval') this.asked.delete(sid)
-    if (!this.ready || kind === 'stop' || this.phase === 'listening' || this.phase === 'writing') return
+    const list = this.asked.get(sid)
+    if (!list) return
+    if (kind === 'start') return clearTimeout(list.late)
+    const question = list[0]
+    if (kind !== 'approval') {
+      list.shift()
+      if (!list.length) this.asked.delete(sid)
+      // The next one starts at once. If it does not, it was taken back.
+      else list.late = setTimeout(() => this.asked.get(sid) === list && this.asked.delete(sid), 8000)
+    }
+    if (question === null || !this.ready || kind === 'stop' || this.phase === 'listening' || this.phase === 'writing') return
+    // Another answer is being told. This one comes after it.
+    if (this.telling) return this.next.push([kind, sid, question])
     void this.reply(kind, sid, question).catch((e) => this.trouble(e))
   }
   async reply(kind, sid, question) {
+    const next = this.next
     this.hush()
+    Object.assign(this, { next, telling: true })
     const turn = this.turn, abort = (this.abort = new AbortController())
+    // No answer takes this long. A sound device that hangs must not keep the ones behind it waiting.
+    setTimeout(() => { if (turn === this.turn && this.telling) this.stop() }, 180000).unref?.()
     if (kind === 'approval') return this.say('I need your okay for the next step. It is on your screen.', turn)
     if (kind === 'error') return this.say('That did not work. What went wrong is on your screen.', turn)
     // The voice gets ready while the words are found.
@@ -291,7 +320,8 @@ class Voice {
       const pace = new Pace(this.options.voiceSpeed), out = (pcm, rate) => { const s = pace.push(Float32Array.from(new Int16Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + (pcm.length & ~1))), (x) => x / 32768)); if (s.length) send(s, rate) }
       if (who === MAIN) {
         const { end } = await this.big.say(piece, (pcm) => { if (turn === this.turn) out(pcm, 24000) })
-        if (turn !== this.turn || end !== 'ok') return
+        if (turn !== this.turn) return
+        if (end !== 'ok') return this.quiet()
         send(pace.end(), 24000)
       } else {
         const r = await this.light().say(piece, who)

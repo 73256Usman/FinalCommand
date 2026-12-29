@@ -45,6 +45,8 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
   for (const s of good) assert.equal(S.checked(s, q, a, 'Alfred').lost, 0, s)
   for (const s of ['You have 10 GB free.', 'The CPU is at 12 degrees.', 'It cost 45 dollars.', 'I asked Peter about it.', 'There are forty files.', 'It was at 14:06.', 'That is 9 percent.']) assert.equal(S.checked(s, q, a, 'Alfred').lost, 1, s)
   pass('a number, unit or name that is not in the answer is never said')
+  for (const [t, want] of [['Highs of 31\u00b0F, 12% rain.', 'Highs of 31 degrees, 12 percent rain.'], ['It cost $450, or $1.2 million.', 'It cost 450 dollars, or 1.2 million dollars.'], ['Drive C: has 1 GB of 476 GB.', 'Drive C has 1 gigabyte of 476 gigabytes.'], ['Look at cart.py and/or example.com.', 'Look at cart dot py or example dot com.'], ['He left.then 5-10% at 14:05, version 3.5', 'He left.then 5 to 10 percent at 14:05, version 3.5'], ['Salt & pepper', 'Salt and pepper'], ['I made C:\\Users\\Jo Doe\\Desktop\\notes.txt and /home/jo/a/Notes for you.', 'I made notes dot txt and Notes for you.'], ['It is in C:\\Temp now, 1/2 done.', 'It is in Temp now, 1/2 done.']]) assert.equal(S.aloud(t), want)
+  pass('signs are written out before the voice reads them')
   const tell = (ask, more = {}) => S.spoken({ question: q, answer: a, name: 'Alfred', style: 'butler', ask, ...more })
   let seen
   assert.equal(await tell(async (m) => { seen = m; return '"You have 9 GB free, which is not much."' }), 'You have 9 GB free, which is not much.')
@@ -94,6 +96,19 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
   list.name.files[1].sha256 = 'f'.repeat(64); assert.equal(p.ready('name'), false, 'a part that changed is fetched again')
   await assert.rejects(p.fetch(false), /damaged twice/); assert.equal(asked.filter(([n]) => n === 'b.bin').length, 2)
   await assert.rejects(new Parts(path.join(dir, 'full'), { get, free: async () => 2.0001e9 }).fetch(false), /free up/)
+  // Packed parts: the outermost folder is left out, and nothing gets beside the folder.
+  const python = require('../app/platform-env.cjs').pythonBin(root), tarball = path.join(dir, 't.bz2')
+  if (python && fs.existsSync(python)) {
+    require('node:child_process').execFileSync(python, ['-c', `import tarfile,io,sys
+t=tarfile.open(sys.argv[1],'w:bz2')
+for n in ['top/a.txt','top/sub/b.txt','top/../../bad.txt']:
+    i=tarfile.TarInfo(n); i.size=2; t.addfile(i,io.BytesIO(b'hi'))
+t.close()`, tarball])
+    const packed = fs.readFileSync(tarball), give = async () => ({ status: 200, body: (async function* () { yield packed })() })
+    delete list.main; list.name = { label: 'T', files: [{ url: 'https://x.test/t', size: packed.length, sha256: crypto.createHash('sha256').update(packed).digest('hex'), unpack: 'tar' }] }
+    await assert.rejects(new Parts(path.join(dir, 'tar'), { get: give, free: async () => 9e9, python }).fetch(false), /could not be unpacked/)
+    assert.equal(fs.readFileSync(path.join(dir, 'tar', 'name', 'sub', 'b.txt'), 'utf8'), 'hi'); assert.ok(!fs.existsSync(path.join(dir, 'bad.txt')) && !fs.existsSync(path.join(dir, 'tar', 'bad.txt')))
+  }
   const stop = new AbortController(); stop.abort(); await assert.rejects(new Parts(path.join(dir, 'stop'), { get, free: async () => 9e9 }).fetch(false, stop.signal))
   for (const k of Object.keys(list)) delete list[k]
   Object.assign(list, old)
@@ -118,31 +133,48 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
   await v.heard({ what: 'pause', sound: Buffer.alloc(100), part: 1, why: 'name' }); assert.deepEqual(last(v, 'ear')[2], { whole: 1 }); assert.equal(v.words, 'make a folder on my desktop.')
   await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 1, why: 'name' }); assert.equal(last(v, 'put')[1], 'make a folder on my desktop.'); assert.equal(v.phase, 'idle')
   v.event('start', 's1'); v.event('complete', 'other'); await wait(20); assert.ok(!last(v, 'say'), 'only the spoken request is answered aloud')
-  v.event('complete', 's1'); await until(() => last(v, 'page')[1] === 'last'); assert.deepEqual(v.log.filter((x) => x[0] === 'say').map((x) => x.slice(1)), [['Done.', 'Hugh'], ['The folder is on your desktop.', 'Hugh']])
+  v.event('complete', 's1'); await until(() => last(v, 'page')?.[1] === 'last'); assert.deepEqual(v.log.filter((x) => x[0] === 'say').map((x) => x.slice(1)), [['Done.', 'Hugh'], ['The folder is on your desktop.', 'Hugh']])
   v.from('playing', v.turn); assert.equal(v.phase, 'speaking'); v.from('ended', v.turn); assert.equal(v.phase, 'idle')
   v.log.length = 0; v.event('complete', 's1'); await wait(20); assert.ok(!last(v, 'say'), 'an answer is told once')
   pass('a spoken request is written, sent and answered aloud once')
   // Stopping, talking over it, and saying never mind.
-  v.lastWake = 0; await v.heard({ what: 'wake' }); await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 2, why: 'name' }); v.event('complete', 's1'); await until(() => last(v, 'page')[1] === 'last')
+  v.lastWake = 0; await v.heard({ what: 'wake' }); await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 2, why: 'name' }); v.event('complete', 's1'); await until(() => last(v, 'page')?.[1] === 'last')
   v.from('playing', v.turn); const turn = v.turn; v.lastWake = 0; await v.heard({ what: 'stop' }); assert.equal(v.phase, 'idle'); assert.ok(v.turn > turn); assert.ok(v.log.some((x) => x[1] === 'hush' && x[2].turn === v.turn))
   v.from('ended', turn); v.from('playing', turn); assert.equal(v.phase, 'idle', 'old sound changes nothing any more')
   await v.talk(); assert.equal(v.phase, 'listening'); await v.talk(); assert.deepEqual(last(v, 'ear')[2], { finish: true }); v.text = 'Never mind.'; v.log.length = 0
   await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 3, why: 'button' }); assert.ok(!last(v, 'put')); assert.equal(v.phase, 'idle')
   await v.talk(); v.stop(); v.text = 'late words'; await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 4, why: 'button' }); assert.ok(!last(v, 'put'), 'after Stop nothing is sent')
   pass('Stop, "never mind" and talking over it work at once')
+  // Said while the chat still works on something typed: the end of that is not the answer.
+  v.lastWake = 0; v.put = async () => ({ sid: 's3', queued: true }); v.text = 'And what then?'; await v.talk(); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 9, why: 'button' }); v.log.length = 0
+  v.event('complete', 's3'); await wait(20); assert.ok(!last(v, 'say')); v.event('start', 's3'); v.event('complete', 's3'); await until(() => last(v, 'say')); v.stop(); assert.equal(v.asked.size, 0)
+  v.log.length = 0; for (const s of ['a', 'b', 'c']) { v.asked.set(s, [s]); v.event('complete', s) }
+  await until(() => last(v, 'page')?.[1] === 'last'); assert.equal(v.log.filter((x) => x[1] === 'last').length, 1); v.from('playing', v.turn); v.log.length = 0; v.from('ended', v.turn); await until(() => last(v, 'page')?.[1] === 'last')
+  v.stop(); v.log.length = 0; await wait(20); assert.ok(!last(v, 'say') && !v.next.length, 'Stop ends the ones that wait as well')
+  pass('answers are told one after the other')
+  pass('a request that waits in line gets its own answer')
   // Trouble never stays: the chat goes on, and the next try works.
   v.text = 'Hello there.'; v.put = async () => ({ problem: 'Open a chat first.' }); await v.talk(); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 5, why: 'button' }); assert.equal(last(v, 'note')[1], 'Open a chat first.'); assert.equal(v.phase, 'idle'); assert.equal(v.asked.size, 0)
   await v.talk(); v.from('problem', 'No microphone was found.'); assert.equal(v.phase, 'idle'); assert.equal(v.state().problem, 'No microphone was found.'); await v.talk(); assert.equal(v.phase, 'listening'); assert.equal(v.problem, '')
   v.put = async () => ({ sid: 's2' }); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 6, why: 'button' }); v.log.length = 0
-  v.event('approval', 's2'); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /screen/); v.log.length = 0; v.event('error', 's2'); await until(() => last(v, 'say')); assert.match(v.log.find((x) => x[0] === 'say')[1], /did not work/)
+  v.event('approval', 's2'); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /screen/); v.from('ended', v.turn); v.log.length = 0; v.event('error', 's2'); await until(() => last(v, 'say')); assert.match(v.log.find((x) => x[0] === 'say')[1], /did not work/)
   pass('trouble is said in one sentence and the next try works')
+  // No microphone: it is tried once and not again and again.
+  for (const voiceWake of [true, false]) {
+    let sets = 0
+    const w = make({ options: { voiceWake }, page: async (from) => (w.from = from, { send: (m) => { if (m.do === 'set' && m.mic) { sets++; setImmediate(() => from('problem', 'No microphone was found.')) } }, close() {} }) })
+    await w.sync(); await w.talk(); await wait(50)
+    assert.ok(sets <= 3, 'asked for the microphone ' + sets + ' times'); assert.equal(w.phase, 'idle'); assert.equal(w.state().problem, 'No microphone was found.'); w.close()
+  }
+  v = make(); await v.sync(); v.light = () => ({ load: async () => {}, say: async () => { throw Error('The light voice stopped.') } }); v.asked.set('s1', ['x']); v.event('complete', 's1'); await until(() => last(v, 'note')); assert.equal(last(v, 'note')[1], 'The light voice stopped.'); assert.ok(!v.telling); v.close()
+  pass('a missing microphone is said once, and a voice that fails is not silent about it')
   // The card belongs to the model.
   let freed = 0, room = false
   v = make({ options: { voiceKind: 'natural', voiceWake: false }, card: () => room }); await v.sync(); assert.ok(!v.sheet, 'without the name, no microphone is open until the button is pressed')
   v.big = { state: 'free', jobs: new Map(), load: async () => { if (!room) throw Error('no room'); v.big.state = 'ready' }, say: async (t, f) => (v.log.push(['say', t, 'natural']), f(Buffer.alloc(4800)), { end: 'ok' }), stop() {}, rest() {}, kill() {}, free: async () => { freed++; v.big.state = 'free' } }
   await v.talk(); assert.ok(last(v, 'page')[2].mic !== false); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 1, why: 'button' }); await wait(5); assert.equal(v.log.findLast((x) => x[1] === 'set')[2].mic, false, 'the microphone closes after the request')
-  v.event('complete', 's1'); await until(() => last(v, 'page')[1] === 'last'); assert.ok(v.log.filter((x) => x[0] === 'say').every((x) => x[2] === 'Hugh'), 'without room the light voice speaks')
-  room = true; v.asked.set('s1', 'x'); v.log.length = 0; v.event('complete', 's1'); await until(() => last(v, 'page')[1] === 'last'); assert.ok(v.log.filter((x) => x[0] === 'say').every((x) => x[2] === 'natural'))
+  v.event('complete', 's1'); await until(() => last(v, 'page')?.[1] === 'last'); assert.ok(v.log.filter((x) => x[0] === 'say').every((x) => x[2] === 'Hugh'), 'without room the light voice speaks')
+  v.from('ended', v.turn); room = true; v.asked.set('s1', ['x']); v.log.length = 0; v.event('complete', 's1'); await until(() => last(v, 'page')?.[1] === 'last'); assert.ok(v.log.filter((x) => x[0] === 'say').every((x) => x[2] === 'natural'))
   v.from('playing', v.turn); assert.ok(v.held() && v.speaking()); await v.leave(); assert.equal(freed, 1); assert.equal(v.phase, 'idle'); assert.ok(!v.held())
   v.options.voice = false; await v.sync(); assert.ok(!v.ear && !v.sheet && last(v, 'page')[1] === 'close'); v.log.length = 0; await v.talk(); v.event('complete', 's1'); assert.ok(!last(v, 'say') && !last(v, 'ear'))
   pass('the natural voice makes room for the model, and off closes everything')

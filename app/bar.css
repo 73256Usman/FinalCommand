@@ -1776,6 +1776,9 @@ html.light :is(#actions button.softRed:not(:disabled), #panel button.danger, #as
   transform-origin: 0 50%;
   transition: transform var(--fc-instant) linear;
 }
+#panel [type='range'] {
+  accent-color: var(--text);
+}
 #voiceHint {
   min-height: 2.6em;
 }

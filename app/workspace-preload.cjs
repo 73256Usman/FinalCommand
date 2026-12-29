@@ -221,7 +221,7 @@ ipcRenderer.on('fc-voice', (_, v) => {
 ipcRenderer.on('fc-voice-put', async (_, id, text) => {
   const done = (r) => ipcRenderer.send('fc-voice-put', id, { sid: $('[data-fc-session]')?.dataset.fcSession || '', ...r })
   const editor = $('[data-composer-input=true][contenteditable=true]')
-  if (!editor?.offsetWidth) return done({ problem: 'Open a chat first, then say it again.' })
+  if (!editor?.offsetWidth) return done({ problem: $('.mna1RW_actions')?.offsetWidth ? 'This chat waits for your okay first. Then say it again.' : 'Open a chat first, then say it again.' })
   const draft = editor.innerText.trim(), dt = new DataTransfer()
   editor.focus()
   const end = document.createRange()
@@ -237,11 +237,13 @@ ipcRenderer.on('fc-voice-put', async (_, id, text) => {
   // What the person had begun to type is theirs to finish.
   if (draft) return done({ problem: 'Added to your draft. Send it when you are ready.' })
   for (let i = 0; i < 80; i++) {
-    const b = editor.closest('.uV2eYG_card')?.querySelector('button[aria-label="Send message"]')
+    // While the chat works on something, the same button puts the message behind it.
+    const b = editor.closest('.uV2eYG_card')?.querySelector('button[aria-label="Send message"], button[aria-label="Queue message"]')
     if (b && !b.disabled && b.getAttribute('aria-disabled') !== 'true') {
+      const queued = b.getAttribute('aria-label') === 'Queue message'
       b.click()
       for (let j = 0; j < 40 && editor.isConnected && editor.innerText.trim(); j++) await pause(25)
-      return done(editor.isConnected && editor.innerText.trim() ? { problem: 'Your words are in the message box. Send them when you are ready.' } : {})
+      return done(editor.isConnected && editor.innerText.trim() ? { problem: 'Your words are in the message box. Send them when you are ready.' } : { queued })
     }
     await pause(50)
   }
