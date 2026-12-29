@@ -174,7 +174,7 @@ t.close()`, tarball])
   v.stop(); await v.talk(); v.text = 'Hey Alfred.'; v.log.length = 0; await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 1, why: 'button' }); assert.ok(!last(v, 'put'), 'the name alone is never sent'); assert.equal(v.phase, 'listening'); assert.deepEqual(last(v, 'ear')[2], { open: 'more' }); v.close(); v = wake
   pass('a spoken request is written, sent and answered aloud once')
   // The words while somebody talks, a long request that is written in parts, and music that never stops.
-  { const w = make(); await w.sync(); await w.talk(); const say = (what, text, sec, more) => { w.text = text; return w.heard({ what, sound: Buffer.alloc(sec * 32000), why: 'button', cuts: 0, ...more }) }
+  { const w = make(); await w.sync(); await w.talk(); const say = (what, text, sec, more) => { w.text = text; w.breath = 0; return w.heard({ what, sound: Buffer.alloc(sec * 32000), why: 'button', cuts: 0, ...more }) }
     await say('sofar', 'Write a', 1); await until(() => w.words === 'Write'); await say('sofar', 'Write a letter to', 2); assert.equal(w.words, 'Write a', 'the next word at once, the others behind it, and the last one when it is sure'); await until(() => w.words === 'Write a letter'); await say('sofar', 'Write a letter to', 3); await until(() => w.words === 'Write a letter to')
     await say('pause', 'Write a letter to Anna.', 12, { part: 5 }); assert.deepEqual(last(w, 'ear')[2], { cut: 5 }); await say('sofar', 'Write a letter to', 11); await until(() => w.words === 'Write a letter to Anna.')
     await say('sofar', 'Tell her that I', 1, { cuts: 1 }); await until(() => w.words === 'Write a letter to Anna. Tell her that')

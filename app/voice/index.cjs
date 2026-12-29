@@ -167,6 +167,9 @@ class Voice {
   tone(sound) {
     const file = path.join(this.parts.at('turn'), 'model.onnx')
     if (!this.parts.ready?.('turn')) return
+    clearTimeout(this.tonerRest)
+    this.tonerRest = setTimeout(() => this.toner?.end(), this.rest)
+    this.tonerRest.unref?.()
     return (this.toner ??= new Tone({ python: this.python, file })).ask(sound)
   }
   // Words that came together are shown one after the other.
@@ -511,7 +514,7 @@ class Voice {
     this.waits = []
     this.crashes = 0
     this.waiting?.()
-    for (const t of [this.writerRest, this.lightRest, this.meterEnd, this.waitLine]) clearTimeout(t)
+    for (const t of [this.writerRest, this.lightRest, this.tonerRest, this.meterEnd, this.waitLine]) clearTimeout(t)
     ear?.kill()
     pen?.child.kill()
     small?.end()
