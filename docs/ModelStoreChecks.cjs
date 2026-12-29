@@ -247,6 +247,20 @@ process.on('exit', () => fs.rmSync(folder, { recursive: true, force: true, maxRe
   // The part that is already here counts from the start, not from zero.
   assert.equal(shown.find((n) => n > 0), half); pass()
 
+  // Another copy on this PC takes the model from the installed app. Nothing is downloaded, and the original stays.
+  const files = () => seen.slice(from).filter((s) => s.startsWith('files.')).length, theirs = path.join(folder, 'installed', 'models')
+  let from = seen.length
+  fs.mkdirSync(theirs, { recursive: true }); fs.writeFileSync(path.join(theirs, 'their name.gguf'), small); fs.writeFileSync(path.join(theirs, 'mmproj-x.gguf'), look); fs.writeFileSync(path.join(theirs, 'pictures.json'), '{}')
+  p = fresh({ near: async () => theirs }); o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q4_K_M')
+  assert.equal(o.near, true); assert.match(question(o).title, /^Copy /); assert.match(question(o).body, /Nothing is downloaded/); assert.match(begun(o), /is being copied/); from = seen.length
+  r = await p.store.start(o); assert.ok(r.ok, r.error); assert.equal(files(), 0); assert.ok(p.lib.present(p.lib.models[0])); assert.equal(sha(fs.readFileSync(path.join(p.dir, 'Tiny-7-3B-Q4_K_M.gguf'))), sha(small)); assert.equal(fs.readdirSync(theirs).length, 3); pass()
+  // A file that only has the same size, or one that went away in the meantime, is noticed, and the model is downloaded.
+  for (const spoil of [() => fs.writeFileSync(path.join(theirs, 'their name.gguf'), Buffer.alloc(small.length, 7)), () => fs.rmSync(path.join(theirs, 'their name.gguf'))]) {
+    spoil(); p = fresh({ near: async () => theirs }); o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q4_K_M'); from = seen.length
+    r = await p.store.start(o); assert.ok(r.ok, r.error); assert.equal(files(), 1); assert.equal(sha(fs.readFileSync(path.join(p.dir, 'Tiny-7-3B-Q4_K_M.gguf'))), sha(small))
+  }
+  p = fresh({ near: async () => { throw Error('no registry') } }); o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q4_K_M'); assert.equal(o.near, false); assert.match(question(o).title, /^Download /); pass()
+
   // Stopped by the person: nothing stays behind.
   p = fresh(); trouble = ['slow']
   o = await get(p, 'install https://huggingface.co/unsloth/Tiny-7-3B-GGUF:Q8_0')

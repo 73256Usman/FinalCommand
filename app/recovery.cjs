@@ -39,7 +39,16 @@ async function info(data) {
   }
   return { data, backups, last, free: free(data) }
 }
-async function snapshot(data) {
+// The memory as it lies there. The usual way opens it for writing, and a new version might change it on the way.
+function copyMemory(memory, out) {
+  const db = new (require('node:sqlite').DatabaseSync)(memory, { readOnly: true })
+  try {
+    db.prepare('VACUUM INTO ?').run(out)
+  } finally {
+    db.close()
+  }
+}
+async function snapshot(data, { untouched = false } = {}) {
   const { home, backups } = folders(data)
   await realDir(data)
   await realDir(home)
@@ -126,7 +135,16 @@ async function snapshot(data) {
     if (known) {
       // The newest facts lie in a second file beside the memory, so SQLite writes one whole copy itself.
       const out = path.join(tmp, 'memory.db')
-      require('./memory-db.cjs').openDb(memory).prepare('VACUUM INTO ?').run(out)
+      const usual = () => require('./memory-db.cjs').openDb(memory).prepare('VACUUM INTO ?').run(out)
+      if (!untouched) usual()
+      else
+        try {
+          copyMemory(memory, out)
+        } catch {
+          // A damaged one cannot be copied as it is. The usual way saves what can still be read.
+          fs.rmSync(out, { force: true })
+          usual()
+        }
       await settle(out)
       files.push({ path: 'memory.db', size: (await p.stat(out)).size, sha256: await digest(out) })
     }

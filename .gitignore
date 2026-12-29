@@ -33,4 +33,5 @@ node_modules/
 
 # What the setup installed on this PC.
 /setup/installed.json
+/setup/build.json
 /.setup/

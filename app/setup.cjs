@@ -176,9 +176,9 @@ async function part(thing, op, services, sid) {
   }
   if (thing.id === 'recordings') return { report: services.ready.recordings() ? 'Writing down recordings is ready and runs on this PC. Name an audio or video file. To speak to the app itself, turn on Voice in the settings.' : 'The speech model is missing in runtime/speech, so recordings cannot be written down.' }
   if (thing.id === 'backup') {
-    if (op !== 'connect') return { report: 'Backups are made by asking for one or in Storage. There is no automatic backup yet.' }
+    if (op !== 'connect') return { report: 'Backups are made by asking for one or in Storage. The app also makes one by itself before a new version opens the chats for the first time. That one cannot be turned off.' }
     services.prepare(sid, { kind: 'backup' })
-    return { report: 'A backup of the chats is queued and runs right after this answer. The app shows a note when it is checked. Automatic backups are not built yet.' }
+    return { report: 'A backup of the chats is queued and runs right after this answer. The app shows a note when it is checked. By itself the app only makes one before a new version opens the chats for the first time.' }
   }
   const p = services.project?.(sid)
   if (!p) return { report: 'Project search needs a project. Choose one first.' }
