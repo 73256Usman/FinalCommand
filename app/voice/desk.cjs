@@ -56,7 +56,7 @@ function desk(host) {
       const got = (e, n, r) => {
         if (e.sender !== wc || e.senderFrame !== wc.mainFrame || n !== id) return
         const sid = /^[a-zA-Z0-9_.-]{1,144}$/.test(r?.sid || '') ? r.sid : ''
-        end({ sid, problem: typeof r?.problem === 'string' ? r.problem.slice(0, 200) : '' })
+        end({ sid, queued: r?.queued === true, problem: typeof r?.problem === 'string' ? r.problem.slice(0, 200) : '' })
       }
       ipcMain.on('fc-voice-put', got)
       // In a small window the page nearly stands still. For this moment it has to work at full speed.

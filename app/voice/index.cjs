@@ -6,7 +6,10 @@ const { Parts, list: PARTS } = require('./parts.cjs'), words = require('./words.
 const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./light.cjs'), { Tone } = require('./turn.cjs'), { Flow } = require('./flow.cjs'), { Diary } = require('./diary.cjs')
 const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 // After this long without a word of the answer one sentence says that the work goes on. The voice of the graphics card gets SOON to be there.
-const SILENT = 3500, SOON = 1200, EARLY = 4000, flat = (t) => String(t || '').replace(/\s+/g, ' ').trim()
+const SILENT = 3500, SOON = 1200, EARLY = 4000
+// Steps that only look at something. They can be stopped and done again. After any other step something may have changed already.
+const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
+const flat = (t) => String(t || '').replace(/\s+/g, ' ').trim()
 // The part that writes words down and the light voice leave the memory after ten minutes without a word.
 // The light voices speak at another rate than the part that writes.
 function slower(pcm, rate) {
@@ -65,7 +68,7 @@ class Voice {
     try {
       await this.listen()
       await this.mics()
-      if (this.options.voiceWake && this.sharp()) void this.writer().catch(() => {})
+      if (this.options.voiceWake && this.sharp()) { void this.writer().catch(() => {}); if (this.parts.ready?.('turn')) void this.tone(Buffer.alloc(3200)) }
       this.warm()
       void this.learn().catch(() => {})
       if (!this.getting && this.parts.size(this.main) && !this.extra) this.extra = this.parts.fetch(this.main).catch(() => {}).finally(() => { setTimeout(() => { this.extra = undefined }, 3600000).unref?.() })
@@ -181,8 +184,9 @@ class Voice {
     const file = path.join(this.parts.at('turn'), 'model.onnx')
     if (!this.parts.ready?.('turn')) return
     clearTimeout(this.tonerRest)
-    this.tonerRest = setTimeout(() => this.toner?.end(), this.rest)
-    this.tonerRest.unref?.()
+    // It stays as long as the part that writes. Loading it takes longer than the first pause of a talk.
+    if (!this.options.voiceWake || !this.sharp()) this.tonerRest = setTimeout(() => this.toner?.end(), this.rest)
+    this.tonerRest?.unref?.()
     return (this.toner ??= new Tone({ python: this.python, file })).ask(sound)
   }
   // Words that came together are shown one after the other.
@@ -505,7 +509,7 @@ class Voice {
     }
     if (speech.enough(text)) return this.stop()
     // The chat has only begun to think: it stops, and both parts become one request. When it is at work already, the words are a request of their own.
-    const one = this.asked.has(c.sid) && !this.live.get(c.sid)?.tool
+    const one = !this.live.get(c.sid)?.tool
     if (!one) this.diary.begin('more', { fed: this.fed, voice: Date.now() })
     // It is still the same talk, so its times go on.
     const times = this.diary.x
@@ -531,6 +535,8 @@ class Voice {
     if (!list) return
     list.shift()
     if (!list.length) this.asked.delete(sid)
+    const l = this.live.get(sid)
+    if (l) l.dead = true
     this.ending.add(sid)
     void this.halt(sid)
   }
@@ -558,9 +564,10 @@ class Voice {
     return (x) => this.word(l, x)
   }
   word(l, x) {
+    if (l.dead) return
     if (x.text) { this.diary.mark('word'); l.out.push(...l.flow.push(x.text)) }
     // What stands before a tool is one sentence such as "Let me look". More of it is not worth telling.
-    else if (x.tool) { if (!l.called) { l.called = l.tool = true; l.out.push(...l.flow.end()); l.out.splice(1) } }
+    else if (x.tool) { if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.out.splice(1) } }
     else if (x.end) { if (!l.called) l.out.push(...l.flow.end()); l.called = false }
     if (l.out.length) this.diary.mark('sentence')
     this.now?.wake?.()
