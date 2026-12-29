@@ -159,7 +159,9 @@ class Voice {
   async request(sound, why, cuts = 0) {
     const all = await this.write(sound), before = this.sure[cuts] || ''
     if (before) return `${before} ${all}`.trim()
-    const mine = (t) => words.withoutName(t, this.name, this.also, why === 'name'), text = mine(all)
+    const mine = (t) => words.withoutName(t, this.name, this.also, why === 'name'), text = mine(all), count = (t) => t.split(/\s+/).length
+    // One word right behind the name, such as "uh", or a name that was written badly, is not a request yet. "Stop" is.
+    if (why === 'name' && sound.length < 2.5 * 32000 && (count(text) < 2 || count(all.trim()) <= 1 + count(this.name)) && !speech.enough(text)) return ''
     if (why !== 'name' || /[\p{L}\p{N}]/u.test(text) || sound.length < 2.2 * 32000) return text
     return mine(await this.write(sound.subarray(1.2 * 32000)))
   }
@@ -369,6 +371,7 @@ class Voice {
     if (what === 'pause') {
       const mine = (this.look = { part, done: this.request(sound, why, cuts), newer: (c, n) => c < cuts || (c === cuts && n <= length) }), tone = this.tone(sound), text = await mine.done
       if (this.look !== mine || this.phase !== 'listening') return
+      if (!text && why === 'name' && !cuts) return this.tellEar({ empty: part })
       this.full = text
       this.reveal(text)
       this.tellEar({ ends: part, after: speech.patience(text, await tone) })

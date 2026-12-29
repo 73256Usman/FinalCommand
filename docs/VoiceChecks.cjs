@@ -36,6 +36,7 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
   assert.equal(words.withoutName('Hypria, what is new?', 'Priya'), 'what is new?'); assert.equal(words.since('and then he said okay Hey Faraz, open Chrome.', 'Faraz'), 'Hey Faraz, open Chrome.')
   // A name that nobody could guess from its letters is known by what was written when it was said.
   assert.ok(words.called('Hey Wakeen, open Chrome.', 'Joaquin') < 2); assert.equal(words.called('Hey Wakeen, open Chrome.', 'Joaquin', ['wakeen']), 2); assert.equal(words.withoutName('Hey Wakeen, open Chrome.', 'Joaquin', ['wakeen']), 'open Chrome.')
+  assert.equal(words.withoutName('Hey Hassan. Hey Hassan, what is the weather?', 'Hassan'), 'what is the weather?', 'called twice')
   for (const [t, name, want] of [['Hey Shivan.', 'Siobhan', 'shivan'], ['HayPria', 'Priya', 'pria'], ['Hey there.', 'Priya', ''], ['Hey call me.', 'Kwame', ''], ['Hey Priya.', 'Priya', ''], ['', 'Priya', ''], ['Hey you know what I mean today', 'Priya', '']]) assert.equal(words.spelling(t, name), want, t)
   pass('every usable name is heard and taken off, and everything else is refused')
   for (const t of ['Stop.', 'never mind', 'Please be quiet', "That's all."]) assert.ok(S.enough(t), t)
@@ -171,6 +172,8 @@ t.close()`, tarball])
   // Heard from across the room: the first words of somebody who begins to talk are written down, and the name stands in front.
   const wake = v; v = make(); await v.sync(); v.sharp = () => true; v.text = 'I met Alfred.'; await v.heard({ what: 'maybe', sound: Buffer.alloc(9), from: 3 }); assert.equal(v.phase, 'idle')
   v.text = 'Hey Alfred, open Chrome.'; await v.heard({ what: 'maybe', sound: Buffer.alloc(9), from: 7 }); assert.equal(v.phase, 'listening'); assert.deepEqual(last(v, 'ear')[2], { open: 'name', from: 7, more: true })
+  v.text = 'Hey Alfred.'; await v.heard({ what: 'pause', sound: Buffer.alloc(100), part: 2, why: 'name' }); assert.deepEqual(last(v, 'ear')[2], { empty: 2 }, 'after the name alone the ear waits for the request')
+  for (const [t, want] of [['Hey Alfred, uh', ''], ['Hail Red', ''], ['Hey Alfred, stop', 'stop'], ['Hey Alfred, open Chrome.', 'open Chrome.']]) { v.text = t; assert.equal(await v.request(Buffer.alloc(100), 'name'), want, t) }
   v.stop(); await v.talk(); v.text = 'Hey Alfred.'; v.log.length = 0; await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 1, why: 'button' }); assert.ok(!last(v, 'put'), 'the name alone is never sent'); assert.equal(v.phase, 'listening'); assert.deepEqual(last(v, 'ear')[2], { open: 'more' }); v.close(); v = wake
   pass('a spoken request is written, sent and answered aloud once')
   // The words while somebody talks, a long request that is written in parts, and music that never stops.

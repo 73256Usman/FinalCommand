@@ -36,6 +36,9 @@ class Listener {
   // Starts to collect a request. After the name, a little sound from before it is kept, so a fast talker loses no word.
   // "Called" means that the name was found in the words since somebody began to talk, and "more" that a request already followed it.
   open(why, called = 0, more = false) {
+    // The detector can be so late that a short request is already over. Then the sound from the beginning of the call is looked at.
+    const late = !called && why === 'name' && this.clock - this.voiceAt < 0.5
+    if (late && this.began && this.clock - this.began < 2.5) called = this.began
     const before = called ? this.clock - called + 1 : why === 'name' ? 1.6 : why === 'more' ? 0.3 : 0
     this.mode = 'open'
     this.why = why
@@ -43,7 +46,7 @@ class Listener {
     this.length = 0
     for (let i = this.old.length - 1; i >= 0 && this.length < before * RATE; i--) { this.sound.unshift(this.old[i]); this.length += this.old[i].length }
     this.openAt = this.clock
-    this.lastVoice = more ? this.voiceAt : 0
+    this.lastVoice = more ? this.voiceAt : late ? this.clock : 0
     this.looked = this.lived = this.nearAsk = 0
     this.limit = LONG
     this.began = this.cuts = 0
@@ -127,6 +130,8 @@ class Listener {
   }
   // How long the silence after this part has to be until the request is over.
   ends(part, after) { if (this.mode === 'open' && this.lastVoice === part) this.limit = after }
+  // It was only the name. The request is still to come.
+  empty(part) { if (this.mode === 'open' && this.lastVoice === part) this.lastVoice = 0 }
   // The words up to this pause are written down for good. A long request is not written again and again from its beginning.
   cut(part) {
     if (this.mode !== 'open' || this.looked !== part) return

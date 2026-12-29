@@ -64,7 +64,12 @@ const alone = (x, name) => x.how === 'alone' && x.miss <= (clean(name).length > 
 function withoutName(text, name, also, called = false) {
   if (called) text = since(text, name, also)
   const x = find(text, name, also), t = String(text).trim()
-  if ((x.how === 'greeting' && x.miss <= (called ? 0.6 : SURE)) || alone(x, name)) return x.rest.replace(/^[\s,.!?;:-]+/, '')
+  if ((x.how === 'greeting' && x.miss <= (called ? 0.6 : SURE)) || alone(x, name)) {
+    const rest = x.rest.replace(/^[\s,.!?;:-]+/, '')
+    // Somebody who was not heard at first calls again.
+    const again = find(rest, name, also)
+    return again.how === 'greeting' && again.miss <= SURE ? withoutName(rest, name, also) : rest
+  }
   return t.replace(/^(?:hey|hay|hi)[\s,.!]+/i, '')
 }
 // Whether somebody is being called: "Hey Alfred ...", or "Alfred, ..." with a pause behind the name. "Alfredo sauce" is not.

@@ -30,6 +30,7 @@ if (role === 'write') {
       else if (m.sound) ear?.feed(floats(m.sound))
       else if (m.open) ear?.open(m.open, m.from, m.more)
       else if (m.ends) ear?.ends(m.ends, m.after)
+      else if (m.empty) ear?.empty(m.empty)
       else if (m.cut) ear?.cut(m.cut)
       else if (m.full && ear) ear.full = true
       else if (m.finish) ear?.finish()
