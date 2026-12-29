@@ -2,7 +2,7 @@
 // "Open it in the browser", "show me the excel here": which file of this chat is meant. The last one that was made or
 // used and that fits the words. The app opens it at once, so that nobody has to guess what "it" is.
 const fs = require('node:fs'), path = require('node:path')
-const FILE = /(?:[a-z]:[\\/][^\r\n"'<>|*?`]{1,300}?|(?<![\w.\-/\\@])(?:[\w-]+[\\/])*[\w][\w ()-]{0,80}?)\.(?:html?|svg|png|jpe?g|gif|webp|pdf|xls[xm]?|csv|tsv|doc[xm]|od[tsp]|rtf|epub|ppt[xm]|txt|md|json|mp3|wav|mp4|webm)\b(?!\.\w)/gi
+const FILE = /(?:[a-z]:[\\/][^\r\n"'<>|*?`]{1,300}?|(?<![\w.\-/\\@])(?:[\w-]+[\\/])*[\w][\w ()-]{0,80}?)\.(?:html?|svg|png|jpe?g|gif|webp|pdf|xls[xm]?|csv|tsv|doc[xm]|od[tsp]|rtf|epub|eml|msg|ppt[xm]|txt|md|json|mp3|wav|mp4|webm)\b(?!\.\w)/gi
 const KINDS = [
   [/\b(?:excel|xlsx?|spr[ea]+d[ -]?sh?[ea]+ts?|sheets?|workbook|csv|tracker)\b/i, /\.(?:xls[xm]?|ods|csv|tsv)$/i],
   [/\bpdf\b/i, /\.pdf$/i],

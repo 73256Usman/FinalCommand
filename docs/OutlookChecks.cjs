@@ -240,6 +240,9 @@ async function main() {
   pass('the search finds words inside Outlook mails, and one in an archive can be read')
   const page = require('../app/doc-page.cjs')
   assert.equal(page.shows(at('sent.msg')), true); assert.equal(page.shows(at('robot.msg')), false); assert.match(await page.html(at('sent.msg')), /<pre>[\s\S]*4711 kWh/)
+  // "Show sent.msg in the browser" opens it at once, and a text file of another program is not taken for a mail.
+  const again = (f) => require('../app/open-again.cjs').start(`show ${f} in the browser`, [], work, new Set(['web_browser']))
+  assert.equal(again('sent.msg')?.input.url, at('sent.msg')); assert.equal(again('carrier.eml')?.input.url, at('carrier.eml'))
   const pro = await require('../app/pro-workbench.cjs').docAnalytics({ action: 'extract_doc', file: at('sent.msg') }, work)
   assert.match(JSON.stringify(pro), /4711 kWh/)
   pass('the preview and the document tool show an Outlook mail')
