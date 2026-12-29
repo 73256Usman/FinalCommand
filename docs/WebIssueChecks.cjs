@@ -1,5 +1,5 @@
 'use strict'
-// Issues 193 to 202: questions about the world that were taken for work on files, answers from memory where a look on the web was due, and steps that came
+// Issues 193 to 202 and 223: questions about the world that were taken for work on files, answers from memory where a look on the web was due, and steps that came
 // again although nothing changed. Each is checked with what its report shows and with ordinary work that must stay as it was. Without a model and without the web.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const app = (f) => require('../app/' + f)
@@ -59,6 +59,22 @@ async function described() {
   const ask = 'What German-born author wrote books about the badger in 1995 and 1999?'
   check(!/German-born/.test(await seen(ask, 'Janosch is a German author of books for children, known for a tiger, a bear and a badger.')), '196: "German-born" is not asked for', await seen(ask, 'Janosch is a German author of books for children, known for a tiger, a bear and a badger.'))
   for (const w of ['French-speaking', 'Oscar-winning', 'London-based']) check(!(await seen(`Which ${w} actor played in Amelie?`, `The film Amelie was made in ${w.split('-')[0]} style. The actor was praised.`)).includes(w), '196: neither is ' + w)
+}
+
+// 223: "top-performing" takes three pieces only because of its hyphen. It is no name that nobody knows. The counts are those of the tokenizer of Qwen3.
+async function hyphens() {
+  const PIECES = { 'top-performing': 3, 'high-performing': 3, 'semi-professional': 3, 'mountain-dwelling': 4, 'state-of-the-art': 4, 'kralov-vornik': 6, kralov: 3, vornik: 3, 'zelmar-quint': 5, zelmar: 3, brunthavel: 3 }
+  const engine = { json: async (at, body) => (at === '/tokenize' ? { tokens: Array(PIECES[body.content.trim()] || 1) } : { choices: [{ logprobs: { content: Array(10).fill({ logprob: -0.6 }) } }] }) }
+  const name = async (ask, title) => {
+    const turn = { sure: true }, body = { tools: list(['read', 'research_web']), tool_choice: 'auto', messages: [{ role: 'system', content: 's' }, user(ask), ...step('research_web', { action: 'web_search', query: ask }, JSON.stringify({ query: ask, results: [{ title }] }))] }
+    await truth.prepare({ engine, body, turn, ask, folder: empty, mode: 'work', signal: new AbortController().signal, used: 100 })
+    return turn.unknownName
+  }
+  // Only the first five missing words are looked at, so these results cover the start of the question, as the real ones did.
+  const nba = 'Basketball leagues play a crucial role in shaping careers. Jayson Tatum averaged 26.9 points per game for the Boston Celtics, the 2024 NBA champion of the United States.'
+  const report = 'Basketball leagues play a crucial role in shaping the careers of top-performing athletes worldwide. In the country with the highest GDP in 2024, what player (as of December 2024) had the highest points per game on the champion team of the main basketball league governing most levels of competition?'
+  for (const ask of [report, ...['high-performing', 'semi-professional', 'mountain-dwelling', 'state-of-the-art'].map((w) => `which ${w} player had the most points in 2024`)]) { const got = await name(ask, nba); check(got === '', '223: no name in: ' + ask.slice(0, 120), got) }
+  for (const w of ['kralov-vornik', 'zelmar-quint', 'brunthavel']) { const got = await name(`when was the battle of ${w} and who won it`, 'The battle of Hastings was won by William'); check(got === w, '223: a made-up name is still told: ' + w, got) }
 }
 
 const NOVEL = 'Do you know the exact answer to this? There is a science-fiction novel that was published in 2010. It was praised in a review for its combat scenes and described as "pulp." It takes place during a conflict on a mountainous planet. During the climax, one of its characters loses a limb. Its author was born in Europe but has since moved to a different continent. Which city was the author living in at the time of publication?'
@@ -142,6 +158,24 @@ function stubs() {
   check(at(solved, 'def satisfies(version, constraint): return False\n', two)?.content === solved + '\n', '198: so is a plain False')
   for (const [first, ask] of [[sat, 'Fix `satisfies` in ttl.py'], [sat, 'Implement `satisfies` in ttl.py, but keep the comparison'], [sat.replace('constraint\n', 'constraint  # agreed with Kim\n'), two], [sat.replace('== constraint', '== LIMIT'), two], [sat.replace('== constraint', '== 250'), two], [sat + '\ndef strict():\n    return True\n', two], [sat, 'Implement `other` in ttl.py using `satisfies()`']])
     check(at(first.includes('strict') ? solved + '\n\ndef strict():\n    return False' : solved, first, ask) === null, '198: no placeholder: ' + ask + ' / ' + first.split('\n').slice(1).join(' '))
+  // 215: a comment that marks the stub, and a class that already sets itself up.
+  const set = 'class Bucket:\n    def __init__(self, rate, cap):\n        self.rate = rate\n        self.cap = cap\n', dull = set + '    def allow(self, now, cost=1):\n        return True  # BUG: stub\n'
+  const works = set + '        self.last = 0\n\n    def allow(self, now, cost=1):\n        self.last = now\n        return self.cap >= cost', wish = 'Implement `Bucket(rate, cap)` in `ttl.py` with `allow(now, cost=1)` that refills over time (capped at `cap`)', only = 'Implement allow in ttl.py'
+  for (const ask of [wish, only]) for (const mark of ['  # BUG: stub', '', '  # TODO', '  # TODO: implement this', '  # placeholder', ' # not implemented yet', '  # Just a stub.'])
+    check(at(works, dull.replace('  # BUG: stub', mark), ask)?.content === works + '\n', '215: the stub is filled in: ' + ask.slice(0, 20) + mark, at(works, dull.replace('  # BUG: stub', mark), ask))
+  check(at(works, dull.replace('True', 'None'), 'Implement `Bucket` in ttl.py')?.content === works + '\n', '215: an empty value in a class that sets itself up')
+  const again = '    def reset(self):\n        return None\n', redo = works + '\n\n    def reset(self):\n        self.last = 0'
+  check(at(redo, dull + again, wish)?.content === redo + '\n', '215: the empty method beside the named stub is filled in too')
+  // The model read the file, changed it, and its last test failed, as in the report.
+  const tried = [user(wish), ...step('read', { file_path: 'ttl.py' }, '<content>\n' + dull.trimEnd().split('\n').map((r, i) => i + 1 + ': ' + r).join('\n') + '\n\n(End of file - total 6 lines)\n</content>'), ...step('edit', { file_path: 'ttl.py', old_string: 'a', new_string: 'b' }, 'Edited file'), ...step('run_python', { code: 'from ttl import Bucket' }, '{"exitCode":1,"stdout":"","stderr":"x"}')]
+  check(shownCode(wish, shown(works), () => works.replace('>= cost', '> cost'), tried, '.')?.content === works + '\n', '215: also after an edit whose test failed')
+  for (const [first, now, ask] of [
+    [dull.replace('BUG: stub', 'agreed with Kim'), works, wish], [dull.replace('BUG: stub', 'TODO: ask Kim before this is changed'), works, only], [dull.replace('BUG: stub', 'BUG 4711, customers rely on it'), works, only],
+    [dull, works.replace('        self.rate = rate\n', ''), wish], [dull, works, 'Fix `Bucket` in ttl.py with `allow(now)`'], [dull, works, wish + ', allow stays'],
+    [dull + '    def dry_run(self):\n        return True\n', works + '\n\n    def dry_run(self):\n        return False', wish],
+    [dull + again, redo, 'Implement `Bucket` in ttl.py'],
+    [dull + '    def size(self):\n        return self.cap\n\n    def spare(self):\n        return 0\n', works + '\n\n    def size(self):\n        return self.cap\n\n    def spare(self):\n        return 9', wish],
+  ]) check(at(now, first, ask) === null, '215: nothing of the person is lost: ' + ask + ' / ' + first.split('\n').slice(5).join(' '), at(now, first, ask))
   // Beside working code only the function that is named counts as empty.
   const rest = '\ndef limit():\n    return 0\n\ndef load(rows):\n    return [r for r in rows if r]\n', whole = full + '\n\ndef load(rows):\n    return [r for r in rows if r]\n\ndef limit():\n    return 5'
   check(at(whole, long + rest, 'Implement `size` in `ttl.py`') === null, '198: another function of the person keeps its value')
@@ -201,7 +235,7 @@ async function scripts() {
 }
 
 async function main() {
-  for (const part of [worldly, reading, kinds, described, lookups, sent, stubs, leaked, circles, scripts]) try { await part() } catch (e) { failed.push(part.name + ' crashed: ' + e.stack) }
+  for (const part of [worldly, reading, kinds, described, hyphens, lookups, sent, stubs, leaked, circles, scripts]) try { await part() } catch (e) { failed.push(part.name + ' crashed: ' + e.stack) }
   fs.rmSync(empty, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); console.error(`${failed.length} of ${count} failed`); process.exitCode = 1 } else console.log(`WebIssueChecks: ${count} checks passed`)
 }
