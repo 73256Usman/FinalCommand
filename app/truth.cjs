@@ -157,6 +157,8 @@ const table = (tables, folder) => 'What is attached is a table. Do not count, ad
   require('./table-copy.cjs').about(tables, require('./long-request.cjs').keepAs, (n) => !fs.existsSync(path.join(folder || '.', n))) +
   '\nKeep only the rows that the question is about, such as one month, one name or one state. Take every number out of the rows by the name of its row and column, and never type one in yourself. Print what the answer needs with a label, and answer from that.'
 const PART = 'Of an attached file only some lines are quoted here, so nothing can be counted, added up, compared or ruled out from them. Read the whole readOnlyCopy with run_python first, and answer from what the script prints.'
+// "What did I buy before the Air Fryer?" needs no count, and the lines picked by its words may leave out the one that says it.
+const REST = 'Of an attached file only some lines are quoted here. If they show the answer, give it. If they do not, the rest of the file may: search the whole readOnlyCopy with grep, with several words for the same thing, or read it with run_python. Only after that say that something is not mentioned or not there.'
 // A question about what one short text file says. The app opens it at once, so the model answers from the
 // text and never from the file's size or name.
 const OTHER = /\b(?:rename|delete|remove|move|copy|zip|convert|write|create|save|edit|change|fix|update|add|replace|run|execute|install|send|e-?mail|translate|export|bytes?|kb|mb|file ?size|big is (?:the|this) file|modified|encoding|lines?|rows?)\b/i
@@ -576,6 +578,11 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   // with "Who am I?" and an age to work out need nothing of the person.
   const theirs = first && ask.length < 200 && (/\b(?:in|of|for|near) my (?:city|town)\b|\bwhere i live\b/i.test(ask) || ask.split(/[?.!;\n]+|,? and /i).some(personal)) && (turn.truth ? turn.truth.act && turn.truth.tool !== 'run_python' : !/\bwho am i\b|\bmy (?:\w+ )?name\b|\bold am i\b/i.test(ask)) && aboutThem(turn)
   if (theirs) turn.truth = { ...turn.truth, note: [turn.truth?.note, `The person told you about themselves in earlier chats: ${JSON.stringify(theirs)}. Take that part from here, and look up only the rest, without the name of the person.`].filter(Boolean).join('\n') }
+  // Of an attached file only a part is quoted. A script that is asked for already reads all of it.
+  if (first && partial && mode === 'work' && ['grep', 'run_python'].some((t) => tools.has(t))) {
+    turn.excerpts = true
+    if (turn.truth?.tool !== 'run_python') turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, REST].filter(Boolean).join('\n') }
+  }
   if (turn.sure || turn.truth?.tool === 'research_web' || factual(ask)) {
     turn.unknownName = await nameCheck(body.messages, start, ask, pieces)
     if (!turn.unknownName && !first)

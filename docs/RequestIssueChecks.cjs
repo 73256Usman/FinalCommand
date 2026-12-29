@@ -199,6 +199,29 @@ async function parts() {
   check(/^#3 08:01,4625\n#4 08:02,4688$/m.test(cited) && !/#3/.test(quote(await chat('Which login failed?', [win]))), '147: line numbers stand there when they are asked for', cited)
 }
 
+// 236: "not mentioned" was said of a long chat log after a look at a few lines of it.
+async function restOfFile() {
+  const talk = Array.from({ length: 3000 }, (_, i) => `2023/05/${String(1 + (i % 20)).padStart(2, '0')} user: note ${i} about the Air Fryer, the kitchen and what to cook next with it`)
+  talk[1500] = '2023/04/02 user: I finally got an Instant Pot'
+  const log = upload('chats.txt', talk.join('\n')), ask = 'The attached file holds my old chats. What new kitchen gadget did I invest in before getting the Air Fryer?', heard = (r) => JSON.stringify(r.sent.messages), rest = /search the whole readOnlyCopy with grep/
+  const none = 'Based on the provided chat excerpts, there is no clear mention of another kitchen gadget.', pushed = /nobody has looked into the rest/
+  const one = await whole(ask, [log], { said: none })
+  check(!/Instant Pot/.test(heard(one)) && rest.test(heard(one)) && one.sent.tool_choice !== 'required', '236: the model hears that the rest of the file may hold the answer, and nothing is forced', one.truth)
+  check(one.asked.some((s) => pushed.test(s)), '236: "no mention" without a look is sent back', one.asked)
+  check(!(await whole(ask, [log], { said: 'You bought an Instant Pot.' })).asked.some((s) => pushed.test(s)), '236: an answer that was found is left alone')
+  const few = await whole(ask, [upload('few.txt', talk.slice(0, 5).join('\n'))], { said: none })
+  check(!rest.test(heard(few)) && !few.asked.some((s) => pushed.test(s)), '236: a file that is quoted in full needs none of it')
+  const all = await whole('How many notes are in the log?', [log])
+  check(all.truth.tool === 'run_python' && !rest.test(heard(all)), '236: a count still starts with the script alone', all.truth)
+  // The search that comes back is taken, once, and not after a look.
+  const look = { choices: [{ message: { tool_calls: [{ id: 'g1', type: 'function', function: { name: 'grep', arguments: JSON.stringify({ pattern: 'pot|cooker|blender', path: attach.address(home, log) }) } }] } }] }
+  const end = async (said, t, steps = []) => { let n = 0; const { body } = await chat(ask, [log], steps); return [await final.run({ json: async () => (n++, look) }, body, body, { folder: dir, turn: t, said, room: 20000 }), n] }
+  const t = turn({ excerpts: true })
+  check((await end(none, t))[0] === look && (await end(none, t))[0] !== look, '236: the search is made, once')
+  for (const said of ["The file doesn't mention it.", 'I could not find a gadget in it.', 'The gadget is not specified.', 'Dazu wird in der Datei nichts gesagt, ein Gerät ist nicht erwähnt.']) check((await end(said, turn({ excerpts: true })))[0] === look, '236: ' + said)
+  check((await end(none, turn({ excerpts: true }), step('grep', { pattern: 'gadget' }, 'No matches found.')))[0] !== look, '236: not after a search')
+}
+
 // 135 and 136: "open it" opens the file of this chat, after the change that was asked for and also when it is an Office file.
 async function shown() {
   for (const f of ['Workout.xlsx', 'Mars Exploration.pptx', 'letter.docx', 'rows.csv', 'page.html', 'plan.txt']) put(f, 'x')
@@ -1435,7 +1458,7 @@ async function shares() {
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong]
+  const all = [quoted, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
