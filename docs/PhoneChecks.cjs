@@ -319,7 +319,9 @@ async function main() {
   // ---- A question that the job waits for has a card of its own, see PhoneAskChecks. Here it is only the step that runs.
   const held = new Story(), one = { question: 'Which one?', options: [{ label: 'The red one' }, { label: 'The blue one' }] }
   assert.deepEqual(held.open({ records: [event('turn/start', 1, { turn: 1 }), event('tool/call', 2, { turn: 1, step: 1, callId: 'c1', name: 'pwsh', arguments: '{"command":"del a.txt"}' }), event('approval/asked', 3, { id: 'y1', toolName: 'pwsh', callId: 'c1', reason: 'Run this command?\ndel a.txt' })] }, true).items.map((x) => [x.k, x.id, x.state]), [['step', 't1.1.c1', 'run']])
-  assert.deepEqual(held.take(event('approval/decided', 4, { id: 'y1', outcome: 'rejected' })), [])
+  assert.deepEqual([held.take(event('approval/decided', 4, { id: 'y1', outcome: 'rejected' })), held.take(event('approval/decided', 5, { id: 'y1', outcome: 'rejected' }))], [[{ t: 'told', step: 't1.1.c1', yes: false }], []], 'what became of it is told once')
+  const became = (outcome, callId = 'c1') => { const story = new Story(); return [event('tool/call', 1, { turn: 1, step: 1, callId: 'c1', name: 'pwsh', arguments: '{}' }), event('approval/asked', 2, { id: 'y1', toolName: 'pwsh', callId }), event('approval/decided', 3, { id: 'y1', outcome })].flatMap((e) => story.take(e)).slice(1) }
+  assert.deepEqual([became('allowed-once'), became('cancelled'), became('unavailable'), became('allowed-once', 'c2')], [[{ t: 'told', step: 't1.1.c1', yes: true }], [], [], []])
   // What never ran did not fail.
   const ended = (code) => {
     const story = new Story()

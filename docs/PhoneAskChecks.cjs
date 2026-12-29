@@ -209,7 +209,7 @@ async function questions() {
   const got = await follow(phone, 'work')
   let j = job('work', 'pwsh', { command: 'git push' }), a = await card(got)
   assert.match(a.mark, /^[\w-]{22}$/)
-  assert.deepEqual(a, { id: a.id, k: 'step', call: 'c1.0', title: 'Run this command?', text: 'git push', code: true, note: 'This can send something from your PC.', mark: a.mark })
+  assert.deepEqual(a, { id: a.id, k: 'step', step: 't2.1.c1.0', title: 'Run this command?', text: 'git push', code: true, note: 'This can send something from your PC.', mark: a.mark })
   assert.deepEqual((await say(phone, 'chats')).json.chats.filter((c) => c.ask).map((c) => c.id), ['work'], 'the list says who waits')
   const later = await follow(phone, 'work')
   assert.deepEqual(later.asks, [a], 'whoever opens the chat now sees it at once')
@@ -220,6 +220,9 @@ async function questions() {
   await none(got)
   assert.equal(j.how, 'allowed-once')
   assert.equal(got.lines.filter((m) => m.t === 'asks').length, 2, 'it comes and it goes')
+  // Who sits in front of the phone hears of every answer that no phone gave.
+  const told = () => got.lines.filter((m) => m.t === 'told').map(({ step, yes }) => [step, yes])
+  assert.deepEqual(told(), [])
   // While the PC still looks at the step, or at the chat, the phone gets nothing that is half done.
   let look = held(asks.link, 'session/events')
   j = job('work', 'pwsh', { command: 'git status' })
@@ -246,7 +249,14 @@ async function questions() {
   a = await card(got)
   assert.equal((await say(phone, 'deny', { chat: 'work', id: a.id })).status, 200, 'a no needs no Face ID')
   await j.done
-  assert.deepEqual([j.how, j.c.records.at(-1).event.data.reason.kind], ['rejected', 'completed'])
+  assert.deepEqual([j.how, j.c.records.at(-1).event.data.reason.kind, told().length], ['rejected', 'completed', 2], 'only the two that the PC turned down')
+  j = job('work', 'pwsh', { command: 'rm b' })
+  a = await card(got)
+  j.c.answer('allowed-once')
+  await j.done
+  await none(got)
+  await until(() => told().length === 3, 'the word of the PC')
+  assert.deepEqual(told().at(-1), [a.step, true])
   console.log('PASS a step is allowed once and with Face ID, or it is turned down')
 
   // ---- Getting a yes past the person

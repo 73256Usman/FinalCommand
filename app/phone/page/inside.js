@@ -25,7 +25,7 @@ const talks = new Map(), drafts = new Map(), news = new Set(), posts = new Map()
 // given: what was chosen for a question of the PC and not sent yet. busy: the questions whose answer is on its way.
 // came: when each card came onto the screen.
 const given = new Map(), busy = new Set(), came = new Map()
-function empty(chat = '') { return { chat, items: new Map(), waits: [], asks: [], run: false, now: '', mode: '', title: '', before: undefined, ready: false } }
+function empty(chat = '') { return { chat, items: new Map(), waits: [], asks: [], cards: new Set(), run: false, now: '', mode: '', title: '', before: undefined, ready: false } }
 
 // ---- Time in words
 const midnight = (ms) => new Date(ms).setHours(0, 0, 0, 0)
@@ -129,8 +129,9 @@ function line(text) {
   $('line').hidden = !text
 }
 let fading
-function toast(text) {
+function toast(text, calm = false) {
   $('toast').textContent = text
+  $('toast').classList.toggle('calm', calm)
   $('toast').hidden = false
   clearTimeout(fading)
   fading = setTimeout(() => ($('toast').hidden = true), 6000)
@@ -223,6 +224,8 @@ function hear(t, m) {
     line('')
   } else if (m.t === 'add') t.items.set(m.item.id, m.item)
   else if (m.t === 'asks') t.asks = m.items
+  // Somebody at the PC was faster. Without a word the card would vanish and the step would run, as if nobody had been asked.
+  else if (m.t === 'told') { if (t.cards.has(m.step)) toast(m.yes ? 'Allowed at your PC.' : 'Turned down at your PC.', true) }
   else if (m.t === 'waits') t.waits = m.items
   else if (m.t === 'text') t.items.set(m.id, { k: 'say', id: m.id, at: t.items.get(m.id)?.at || Date.now(), text: (t.items.get(m.id)?.text || '') + m.add })
   else if (m.t === 'drop') t.items.delete(m.id)
@@ -234,6 +237,7 @@ function hear(t, m) {
     t.run = m.on
     t.now = ''
   }
+  for (const x of t.asks) if (x.step) t.cards.add(x.step)
   const one = t.asks.find((x) => !asked.some((y) => y.id === x.id))
   if (one) $('said').textContent = 'Your PC waits for you. ' + (one.title || one.questions?.[0]?.text || '')
   // What was answered elsewhere needs no answer from here any more.
@@ -398,7 +402,7 @@ function paint() {
   frame = 0
   if (!on || at === null) return
   // The card with a question stands for the step that waits for its answer. That one does not run yet.
-  const t = talk, waits = (x) => t.asks.some((a) => (a.k === 'choice' ? x.kind === 'ask' : a.call && x.id.endsWith('.' + a.call)))
+  const t = talk, waits = (x) => t.asks.some((a) => (a.k === 'choice' ? x.kind === 'ask' : a.step === x.id))
   const rows = [], all = [...t.items.values()].filter((x) => !(x.k === 'step' && x.state === 'run' && waits(x))), end = all.at(-1), full = locked()
   // A message is on the screen as soon as it was sent, long before the PC has begun with it. The ones that wait come last.
   const later = [], place = (x, on) => (on ? all : later).push(x)

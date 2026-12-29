@@ -63,6 +63,8 @@ const letter = ({ content, source } = {}) => {
   const files = parts(content).filter((c) => c?.type !== 'text').length
   return { text: words(content, '\n'), ...(files && { files }), ...(source?.rpcId && { req: String(source.rpcId) }) }
 }
+// The name of a step. A model may use the same number for a call again and again, so the place in the chat belongs to it.
+const place = (at, call) => 't' + at.turn + '.' + at.step + '.' + call
 // The messages as they lie one below the other.
 function shelf() {
   const items = new Map()
@@ -83,6 +85,8 @@ class Story {
     this.lists = { 'next-step': [], 'next-turn': [] }
     this.taken = []
     this.runs = false
+    // The steps that somebody was asked about, by the name of the question.
+    this.asked = new Map()
   }
   /** The messages that wait. on: the PC has picked this one up, or does it in a moment. */
   waits() {
@@ -126,12 +130,21 @@ class Story {
       if (this.live?.id === id) this.live.text = false
       return text.trim() ? [{ t: 'add', item: { k: 'say', id, at: time, text } }] : shown ? [{ t: 'drop', id }] : []
     }
-    if (type === 'tool/call') return [this.begin('t' + data.turn + '.' + data.step + '.' + data.callId, time, data.name, data.arguments)]
+    if (type === 'tool/call') return [this.begin(place(data, data.callId), time, data.name, data.arguments)]
     if (type === 'tool/result') {
-      const id = 't' + data.turn + '.' + data.step + '.' + data.message?.toolCallId, s = this.steps.get(id)
+      const id = place(data, data.message?.toolCallId), s = this.steps.get(id)
       if (!s) return []
       this.steps.delete(id)
       return [{ t: 'add', item: { k: 'step', id, at: s.at, ...step(s.name, s.args, UNDONE.get(data.error?.code) || (data.error || data.message?.isError ? 'bad' : 'ok'), words(data.message?.content, '\n')) } }]
+    }
+    if (type === 'approval/asked') {
+      this.asked.set(data.id, [...this.steps.keys()].findLast((id) => id.endsWith('.' + data.callId)))
+      return []
+    }
+    if (type === 'approval/decided') {
+      const step = this.asked.get(data.id), yes = data.outcome === 'allowed-once'
+      this.asked.delete(data.id)
+      return step && (yes || data.outcome === 'rejected') ? [{ t: 'told', step, yes }] : []
     }
     if (type === 'turn/start') {
       this.runs = true
@@ -153,7 +166,7 @@ class Story {
   /** The answer while it is being written. It is a draft: the record that follows takes its place, or it goes away. */
   draft(frame) {
     if (frame?.type === 'start') {
-      this.live = { attempt: frame.attemptId, id: 'a' + frame.turn + '.' + frame.step, at: frame.turn + '.' + frame.step, text: false, steps: [], block: -1 }
+      this.live = { attempt: frame.attemptId, id: 'a' + frame.turn + '.' + frame.step, at: { turn: frame.turn, step: frame.step }, text: false, steps: [], block: -1 }
       return [{ t: 'now', what: 'wait' }]
     }
     const live = this.live
@@ -175,7 +188,7 @@ class Story {
       live.block = c.index
       return [{ t: 'text', id: live.id, add: gap + c.text }]
     }
-    const id = 't' + live.at + '.' + c.id
+    const id = place(live.at, c.id)
     if (c.type === 'tool-call-delta' && c.id && c.name && !live.steps.includes(id)) {
       live.steps.push(id)
       return [this.begin(id, Date.now(), c.name, c.argumentsDelta)]
@@ -220,4 +233,4 @@ class Story {
     return []
   }
 }
-module.exports = { Story, mode, step, names, MODES }
+module.exports = { Story, mode, step, names, place, MODES }
