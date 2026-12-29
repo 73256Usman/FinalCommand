@@ -1,5 +1,5 @@
 'use strict'
-// Issues 193 to 202: questions about the world that were taken for work on files, answers from memory where a look on the web was due, and steps that came
+// Issues 193 to 202 and 223: questions about the world that were taken for work on files, answers from memory where a look on the web was due, and steps that came
 // again although nothing changed. Each is checked with what its report shows and with ordinary work that must stay as it was. Without a model and without the web.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const app = (f) => require('../app/' + f)
@@ -59,6 +59,22 @@ async function described() {
   const ask = 'What German-born author wrote books about the badger in 1995 and 1999?'
   check(!/German-born/.test(await seen(ask, 'Janosch is a German author of books for children, known for a tiger, a bear and a badger.')), '196: "German-born" is not asked for', await seen(ask, 'Janosch is a German author of books for children, known for a tiger, a bear and a badger.'))
   for (const w of ['French-speaking', 'Oscar-winning', 'London-based']) check(!(await seen(`Which ${w} actor played in Amelie?`, `The film Amelie was made in ${w.split('-')[0]} style. The actor was praised.`)).includes(w), '196: neither is ' + w)
+}
+
+// 223: "top-performing" takes three pieces only because of its hyphen. It is no name that nobody knows. The counts are those of the tokenizer of Qwen3.
+async function hyphens() {
+  const PIECES = { 'top-performing': 3, 'high-performing': 3, 'semi-professional': 3, 'mountain-dwelling': 4, 'state-of-the-art': 4, 'kralov-vornik': 6, kralov: 3, vornik: 3, 'zelmar-quint': 5, zelmar: 3, brunthavel: 3 }
+  const engine = { json: async (at, body) => (at === '/tokenize' ? { tokens: Array(PIECES[body.content.trim()] || 1) } : { choices: [{ logprobs: { content: Array(10).fill({ logprob: -0.6 }) } }] }) }
+  const name = async (ask, title) => {
+    const turn = { sure: true }, body = { tools: list(['read', 'research_web']), tool_choice: 'auto', messages: [{ role: 'system', content: 's' }, user(ask), ...step('research_web', { action: 'web_search', query: ask }, JSON.stringify({ query: ask, results: [{ title }] }))] }
+    await truth.prepare({ engine, body, turn, ask, folder: empty, mode: 'work', signal: new AbortController().signal, used: 100 })
+    return turn.unknownName
+  }
+  // Only the first five missing words are looked at, so these results cover the start of the question, as the real ones did.
+  const nba = 'Basketball leagues play a crucial role in shaping careers. Jayson Tatum averaged 26.9 points per game for the Boston Celtics, the 2024 NBA champion of the United States.'
+  const report = 'Basketball leagues play a crucial role in shaping the careers of top-performing athletes worldwide. In the country with the highest GDP in 2024, what player (as of December 2024) had the highest points per game on the champion team of the main basketball league governing most levels of competition?'
+  for (const ask of [report, ...['high-performing', 'semi-professional', 'mountain-dwelling', 'state-of-the-art'].map((w) => `which ${w} player had the most points in 2024`)]) { const got = await name(ask, nba); check(got === '', '223: no name in: ' + ask.slice(0, 120), got) }
+  for (const w of ['kralov-vornik', 'zelmar-quint', 'brunthavel']) { const got = await name(`when was the battle of ${w} and who won it`, 'The battle of Hastings was won by William'); check(got === w, '223: a made-up name is still told: ' + w, got) }
 }
 
 const NOVEL = 'Do you know the exact answer to this? There is a science-fiction novel that was published in 2010. It was praised in a review for its combat scenes and described as "pulp." It takes place during a conflict on a mountainous planet. During the climax, one of its characters loses a limb. Its author was born in Europe but has since moved to a different continent. Which city was the author living in at the time of publication?'
@@ -204,7 +220,7 @@ async function scripts() {
 }
 
 async function main() {
-  for (const part of [worldly, reading, kinds, described, lookups, sent, stubs, leaked, circles, scripts]) try { await part() } catch (e) { failed.push(part.name + ' crashed: ' + e.stack) }
+  for (const part of [worldly, reading, kinds, described, hyphens, lookups, sent, stubs, leaked, circles, scripts]) try { await part() } catch (e) { failed.push(part.name + ' crashed: ' + e.stack) }
   fs.rmSync(empty, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); console.error(`${failed.length} of ${count} failed`); process.exitCode = 1 } else console.log(`WebIssueChecks: ${count} checks passed`)
 }
