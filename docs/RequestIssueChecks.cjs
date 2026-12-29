@@ -1442,10 +1442,22 @@ async function shares() {
   if (ends.some((e, i) => e.code !== 0 || !passed[i])) return (process.exitCode = 1)
   console.log(`${passed.reduce((a, b) => a + b, 0)} checks passed.`)
 }
+// 222: the model reads both files and then shows the finished code in the chat. The app saves it into the file that is to be finished.
+async function finished() {
+  const stub = 'class BowlingGame:\n    def __init__(self):\n        pass\n\n    def roll(self, pins):\n        pass\n', code = 'class BowlingGame:\n    def __init__(self):\n        self.rolls = []\n\n    def roll(self, pins):\n        self.rolls.append(pins)'
+  put('bowling.py', stub); put('INSTRUCTIONS.md', '# Bowling\n\nKeep the pins of each roll.\n')
+  const seen = (f, rows) => step('read', { file_path: f }, '<content>\n' + rows.trimEnd().split('\n').map((r, i) => i + 1 + ': ' + r).join('\n') + '\n\n(End of file)\n</content>'), steps = [...seen('bowling.py', stub), ...seen('INSTRUCTIONS.md', '# Bowling\n\nKeep the pins of each roll.')]
+  const said = 'Here is the finished file:\n\n```python\n' + code + '\n```\n\nIt keeps every name.', ask = 'Finish bowling.py so that it does what INSTRUCTIONS.md describes. Keep the names that are already there. Use only the standard library. My tests are hidden.'
+  const done = await whole(ask, [], { steps, said, step: 2 })
+  check(JSON.stringify(done.calls) === JSON.stringify([['write', { file_path: 'bowling.py', content: code + '\n' }]]), '222: the code in the chat is saved into bowling.py', [done.calls, done.text])
+  const talk = await whole('Is bowling.py complete? Compare it with INSTRUCTIONS.md.', [], { steps, said, step: 2 })
+  check(!talk.calls.some(([name]) => name === 'write'), '222: a question about the file writes nothing', talk.calls)
+  for (const f of ['bowling.py', 'INSTRUCTIONS.md']) fs.rmSync(path.join(dir, f))
+}
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong]
+  const all = [quoted, ownStep, beside, places, parts, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)

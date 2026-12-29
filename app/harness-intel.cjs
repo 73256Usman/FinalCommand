@@ -436,8 +436,15 @@ function needsFileWrite(question, assistantText, tools) {
   const wantsFile =
     /\b(?:write|create|save|implement|generate)\b/i.test(question) &&
     /(?:["'`]?[\w./-]+\.(?:py|js|cjs|mjs|ts|tsx|go|rs|c|cpp|h|java|sh|ps1|svg|html|css|json|ya?ml|sql|md|csv|tsv|txt|ini|toml|xml)["'`]?)/i.test(question)
-  if (!wantsFile) return false
+  if (!wantsFile && !toFinish(question)) return false
   return /```[a-z0-9_-]*\s*\r?\n[\s\S]{12,}?```/i.test(assistantText)
+}
+
+// "Finish bowling.py so that it does what INSTRUCTIONS.md describes" orders a file as much as "write" does. These words also stand in requests that change
+// no file, such as "finish the review of app.py" or "is app.py complete?", so they count only as an order, and only with the code file itself behind them.
+const FINISH = /(?:^|[.!?;:,\n]\s*|\b(?:please|now|then|and|just|(?:can|could|would|will) you|(?:need|want) you to|help me(?: to)?)\s+)(?:finish|complete|fill in)\s+(?:(?:off|up|the|this|that|my|our|a|all|empty|missing|open|rest|remaining|body|bodies|of|in|inside|file|code|script|module|program|stubs?|todos?|functions?|methods?|tests?|class(?:es)?|`?[\w.]+\([^)\n]*\)`?|`[^`\n]+`)\s+){0,8}[`'"]?(?:[\w-]+[\\/])*[\w-]+\.(?:py|js|cjs|mjs|ts|tsx|go|rs|c|cpp|h|java|sh|ps1|html|css|sql)\b/i
+function toFinish(question) {
+  return FINISH.test(question) && !CHAT.test(question)
 }
 
 // The new code of the one Python file that the request names stands in the chat, and the file is there. Asked to send all of it once more, a small
@@ -448,7 +455,11 @@ function needsFileWrite(question, assistantText, tools) {
 const DO = 'implement|write|complete|finish|fix|fill in|create|make|build|code|correct|repair|update|change|refactor|extend|improve'
 const ORDER = new RegExp(`^\\W*(?:(?:please|now|ok(?:ay)?|then|and|hey|hi|can you|could you|would you)\\b\\W*)*(?:add|${DO})\\b`, 'i')
 const FRONT = new RegExp(`\\b(?:${DO}|in|into|inside)\\s+(?:the\\s+)?(?:file\\s+)?[\`'"]?$`, 'i')
-const CHAT = /\b(?:without (?:saving|writing|changing|touching|editing|overwriting|storing)|not (?:in|into|to) (?:the|a|that|this|any) (?:file|disk)|(?:don['’]?t|do not|never) (?:solve|change|touch|edit|write|save|store|modify|overwrite|fill|update|put|do)|(?:save|write|change) nothing|no changes?|here(?!\s+(?:is|are)\b|['’]s\b)|before (?:you|i|we|sav|writ|chang)\w*|let me|show me|ask|wait|paste|in(?:to)? (?:the|this|our) chat|(?:only|just) (?:explain|print|show)|an? (?:similar )?example|draft|hints?|alone|myself|(?:word|excel|pdf|powerpoint|text|markdown) (?:file|doc\w*))\b|(?<![\w./\\-])[\w-]+\.(?!py\b)[a-z]{2,4}\b/i
+const CHAT = /\b(?:without (?:saving|writing|changing|touching|editing|overwriting|storing)|not (?:in|into|to) (?:the|a|that|this|any) (?:file|disk)|(?:don['’]?t|do not|never) (?:solve|change|touch|edit|write|save|store|modify|overwrite|fill|update|put|do)|(?:save|write|change) nothing|no changes?|here(?!\s+(?:is|are)\b|['’]s\b)|before (?:you|i|we|sav|writ|chang)\w*|let me|show me|ask|wait|paste|in(?:to)? (?:the|this|our) chat|(?:only|just) (?:explain|print|show)|an? (?:similar )?example|draft|hints?|alone|myself|(?:word|excel|pdf|powerpoint|text|markdown) (?:file|doc\w*))\b/i
+// Another file in the request may be the one that the answer belongs into: "write the solution of a.py to answers.md". One that only says what the code
+// has to do is none: "does what INSTRUCTIONS.md describes", "to match requirements.txt".
+const OTHER = String.raw`(?<![\w./\\-])[\w-]+\.(?!py\b)[a-z]{2,4}\b`, ELSEWHERE = new RegExp(OTHER, 'i')
+const TOLD = new RegExp(`\\b(?:match(?:es|ing)?|follow(?:s|ing)?|satisf(?:y|ies)|meets?|read|see|per|as in|according to|based on|(?:described|specified|explained|defined|listed|given|stated) in|(?:spec|specification|requirements) in|(?:rules|details|spec|specification|requirements|instructions) (?:is|are) in)\\s+(?:the\\s+)?(?:file\\s+)?[\`'"]?${OTHER}|${OTHER}[\`'"]?\\s+(?:describes?|says?|specif(?:y|ies)|explains?|defines?|lists?|requires?|asks?|states?|wants?|tells?|has|holds|contains)\\b`, 'gi')
 const FILL = /^\s*(?:pass|\.\.\.|raise\s+NotImplementedError(?:\(.*\))?|#\s*(?:TODO|FIXME|your code here|write your code here)\W*(?:implement(?: this| me)?)?\W*)$/i
 const rows = (t) => t.split(/\r?\n/).map((r) => r.trimEnd().replace(/:\s*(?:pass|\.\.\.)$/, ':')).filter((r) => r && !FILL.test(r))
 const holds = (now, old) => { const left = rows(now); return rows(old).every((r) => left.includes(r) && left.splice(left.indexOf(r), 1)) }
@@ -531,7 +542,7 @@ function start(messages, file, folder, now) {
 function shownCode(question, assistantText, read, messages = [], folder = '.') {
   const names = new Set([...String(question).matchAll(/(?<![\w./\\-])((?:[\w-]+\/)*[\w-]+\.py)\b/gi)].map((m) => m[1])), [file] = names
   if (names.size !== 1 || /\b(?:new|other|another|separate|different|second) (?:file|name|script|module)\b|\bcop(?:y|ies)\b|\brename/i.test(question)) return null
-  if (!ORDER.test(question) || !FRONT.test(question.slice(0, question.indexOf(file))) || CHAT.test(question)) return null
+  if (!ORDER.test(question) || !FRONT.test(question.slice(0, question.indexOf(file))) || CHAT.test(question) || ELSEWHERE.test(question.replace(TOLD, ' '))) return null
   const blocks = [...String(assistantText).matchAll(/```(?:python3?|py)[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```/gi)].map((m) => m[1])
   const old = blocks.length === 1 && blocks[0].length >= 40 ? String(read(file) || '') : ''
   if (!old.trim()) return null

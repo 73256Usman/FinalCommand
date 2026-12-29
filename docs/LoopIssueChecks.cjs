@@ -136,6 +136,22 @@ function code() {
     ['a file that is not there', shown(good), ''], ['two files in the request', shown(good), stub, ask + ' and test it in `test_semver.py`'], ['a new name', shown(good), stub, ask + ', and save it under a new name'], ['a method of two classes with one name', shown('class A:\n    def run(self):\n        return "first of the two"\nclass B:\n    pass'), 'class A:\n    def run(self):\n        return 1\nclass B:\n    def run(self):\n        return 2\n'], ['an example of how to use it', shown('from semver_match import satisfies\nprint(satisfies("1.2.3", ">=1.0.0"))'), stub]])
     check(at(text, file, q) === null, '189: not written by the app: ' + what, at(text, file, q))
 }
+// 222: "Finish x.py as INSTRUCTIONS.md describes" left the finished code in the chat.
+function finished() {
+  const { shownCode, needsFileWrite } = app('harness-intel.cjs'), tools = [{ function: { name: 'write' } }, { function: { name: 'run_python' } }]
+  const stub = 'class BowlingGame:\n    def __init__(self):\n        pass\n\n    def roll(self, pins):\n        pass\n', good = 'class BowlingGame:\n    def __init__(self):\n        self.rolls = []\n\n    def roll(self, pins):\n        self.rolls.append(pins)'
+  const reply = 'The file is done:\n```python\n' + good + '\n```\nIt keeps every name.', needs = (q) => needsFileWrite(q, reply, tools), at = (q) => shownCode(q, reply, (f) => (f === 'bowling.py' ? stub : ''))
+  const rest = ' Keep the names that are already there. Use only the standard library. My tests are hidden.'
+  for (const q of ['Finish bowling.py so that it does what INSTRUCTIONS.md describes.' + rest, 'can you finish bowling.py for me? it should do what INSTRUCTIONS.md says', 'Complete bowling.py to match requirements.txt', 'Please complete `bowling.py` according to `INSTRUCTIONS.md`.', 'Fill in the missing methods in bowling.py as described in spec.txt', 'Finish the class in bowling.py. Read INSTRUCTIONS.md first.', 'finish bowling.py, the rules are in INSTRUCTIONS.md', 'please finish the code in bowling.py, INSTRUCTIONS.md has the details'])
+    check(needs(q) && at(q)?.file_path === 'bowling.py' && at(q).content === good + '\n', '222: the code belongs into its file: ' + q, [needs(q), at(q)])
+  check(at('Implement bowling.py so that it does what INSTRUCTIONS.md describes.' + rest)?.content === good + '\n', '222: the same with another verb')
+  // The other file is where the answer goes, or it is to be made as well. The app does not decide that by itself.
+  for (const q of ['Finish bowling.py and save it as answers.md', 'Finish bowling.py as INSTRUCTIONS.md describes and write a summary to notes.md', 'Complete bowling.py as INSTRUCTIONS.md describes, then update INSTRUCTIONS.md', 'write the solution for bowling.py into solution.txt'])
+    check(at(q) === null, '222: another file is to be written too: ' + q, at(q))
+  // Nothing is to be written here, so the model must not be made to write.
+  for (const q of ['Finish the review of bowling.py', 'Is bowling.py complete?', 'How do I finish bowling.py?', 'Give me a complete explanation of bowling.py', 'Finish the analysis of sales.csv', 'Did you finish bowling.py?', 'Finish bowling.py, but show me the code here first', 'Finish bowling.py as INSTRUCTIONS.md describes, but do not change the file', 'Finish explaining bowling.py', 'When it is complete, what does bowling.py print?'])
+    check(!needs(q), '222: no order to write a file: ' + q)
+}
 // One yes to a file outside the project is enough for the chat.
 function allowed() {
   const access = app('file-access.cjs'), calm = app('harmless.cjs'), out = path.join(temp, 'outside'), work = path.join(temp, 'work')
@@ -374,7 +390,7 @@ async function helpers() {
 }
 
 async function main() {
-  for (const part of [helpers, once, eight, allowed, code, crashing, failing, written, shown, circles, looking, pausing, pages, sizes]) await part()
+  for (const part of [helpers, once, eight, allowed, code, finished, crashing, failing, written, shown, circles, looking, pausing, pages, sizes]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)
