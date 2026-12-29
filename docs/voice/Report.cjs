@@ -6,7 +6,7 @@ const read = (file) => { try { return fs.readFileSync(file, 'utf8').split('\n').
 const mid = (list) => { const l = list.filter(Number.isFinite).sort((a, b) => a - b); return l.length ? l[l.length >> 1] : undefined }
 const sec = (ms) => (Number.isFinite(ms) ? (ms / 1000).toFixed(1) + ' s' : '-')
 const HOW = { name: 'by name', button: 'button', again: 'went on without the name', more: 'added while the app was at work' }
-const END = { told: 'answered', stopped: 'stopped', 'talked over': 'you talked over the answer', 'called again': 'you called again before the answer', nothing: 'nothing was said', empty: 'nothing was said', 'no request': 'a thank you or a stop, not sent', dropped: 'dropped', 'no chat': 'no chat took it', 'waits in line': 'waited behind another request', problem: 'the chat could not take it', closed: 'the voice was turned off' }
+const END = { told: 'answered', stopped: 'stopped', 'talked over': 'you talked over the answer', 'called again': 'you called again before the answer', nothing: 'nothing was said', 'somebody else': 'another voice went on and on, not sent', empty: 'nothing was said', 'no request': 'a thank you or a stop, not sent', dropped: 'dropped', 'no chat': 'no chat took it', 'waits in line': 'waited behind another request', problem: 'the chat could not take it', closed: 'the voice was turned off' }
 function report(talks, turns = [], most = 40) {
   const out = [], all = talks.slice(-most), asked = all.filter((x) => x.end !== 'name not sure' && x.end !== 'listening'), heard = asked.filter((x) => Number.isFinite(x.sound)), gap = (a, b) => (x) => x[b] - x[a]
   const unsure = all.filter((x) => x.end === 'name not sure')
@@ -29,6 +29,7 @@ function report(talks, turns = [], most = 40) {
     if (x.end === 'name not sure') { out.push('', `${when}  heard something like the name, but was not sure (off by ${x.miss}${x.near ? ', the small detector heard it too' : ''})`); continue }
     out.push('', `${when}  ${HOW[x.how] || x.how}: ${END[x.end] || x.end}${x.joined ? `, ${x.joined + 1} parts became one request` : ''}`)
     if (x.text) out.push(`  "${x.text}"`)
+    if (x.others) out.push(`  another voice was left out ${x.others.length} times`)
     if (x.pauses?.length) out.push('  pauses: ' + x.pauses.map((p) => `after ${p.words} words, waits ${p.wait} s${p.over === undefined ? '' : ` (sounds ${Math.round(p.over * 100)}% done)`}, decided in ${sec(p.took)}`).join('; '))
     if (x.sent !== undefined) out.push('  ' + ['sent', 'put', 'start', 'word', 'sentence', 'tell', 'sound'].filter((k) => x[k] !== undefined).map((k) => `${{ put: 'in the chat', start: 'model starts', word: 'first word', sentence: 'first sentence', tell: 'voice starts', sound: 'heard' }[k] || k} ${sec(x[k])}`).join(', '))
     // The steps of the model between sending and hearing.
