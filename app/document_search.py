@@ -400,7 +400,7 @@ def member(path, name, cache):
             raise ValueError(f"holds {one.filename} with {one.file_size >> 20} MB, which is too much to read at once. Work on it with run_python: zipfile.ZipFile(path).open({one.filename!r})")
         data = z.read(one)
     kind = os.path.splitext(one.filename)[1].lower()
-    if re.fullmatch(r"\.(?:pdf|doc[xm]|xls[xm]?|ppt[xm]|eml|od[tsp]|epub|rtf|zip)", kind):
+    if re.fullmatch(r"\.(?:pdf|doc[xm]|xls[xm]?|ppt[xm]|eml|msg|od[tsp]|epub|rtf|zip)", kind):
         os.makedirs(cache, exist_ok=True)
         # Its own name never becomes a path here.
         kept = os.path.join(cache, "zip-" + hashlib.sha256(data).hexdigest()[:24] + kind)

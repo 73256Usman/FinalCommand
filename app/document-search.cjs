@@ -52,7 +52,7 @@ function describe({ found, left, unread, more = {}, words = {}, near = {}, none 
   if (meant.length) parts.push('In other words:\n\n' + meant.join('\n'))
   if (none.length && (by.size || meant.length)) parts.push(`Not found, also not in other words: ${none.map((w) => `"${w}"`).join(', ')}`)
   if (left) parts.push(`${left} more document${left > 1 ? 's were' : ' was'} not searched yet. Search a smaller folder, or run the same search again to go on.`)
-  if (unread.length) parts.push(`No text could be read in: ${unread.slice(0, 10).map(short).join(', ')}${unread.length > 10 ? ` and ${unread.length - 10} more` : ''}. These may be scans, or locked.${unread.some((f) => /\.msg$/i.test(f)) ? ' Outlook mails (.msg) have to be saved as .eml in Outlook first.' : ''}`)
+  if (unread.length) parts.push(`No text could be read in: ${unread.slice(0, 10).map(short).join(', ')}${unread.length > 10 ? ` and ${unread.length - 10} more` : ''}. These may be scans, or locked.${unread.some((f) => /\.msg$/i.test(f)) ? ' An Outlook mail (.msg) in this list is damaged.' : ''}`)
   return parts.join('\n\n')
 }
 // The parts of a document (pages, slides, sheets) with all their text.

@@ -122,7 +122,7 @@ function unused(turn, found) {
 }
 // Rows about files that were listed and never opened. Whatever stands in such a row was made up.
 // "# Prices from terms.pdf (page 1)" above typed numbers, and nothing has ever read terms.pdf.
-const CREDIT = /\b(?:from|in|per|see|source|according to|based on|taken from|read (?:from|in)|listed in)\b[^\n]{0,40}?([\w()-][\w ()-]*\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|rtf|csv|tsv|json|txt|md|mbox|eml|html?|png|jpe?g))\b/i
+const CREDIT = /\b(?:from|in|per|see|source|according to|based on|taken from|read (?:from|in)|listed in)\b[^\n]{0,40}?([\w()-][\w ()-]*\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|rtf|csv|tsv|json|txt|md|mbox|eml|msg|html?|png|jpe?g))\b/i
 function credited(turn, input, calls, folder) {
   const code = String(input.code || '')
   if (!turn || !code) return ''

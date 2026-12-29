@@ -1612,7 +1612,7 @@ def help_for(error, line, scope):
         what = getattr(where, "__name__", None) or type(where).__name__
         if names:
             out.append(f"  {what} has no {wanted}. It has: " + ", ".join((near + rest)[:40]) + (f" and {len(names) - 40} more" if len(names) > 40 else ""))
-    kinds = r"(?i)\.(?:docx|pdf|xlsx|pptx|eml|odt|ods|odp|epub|rtf|xls|png|jpe?g)\b"
+    kinds = r"(?i)\.(?:docx|pdf|xlsx|pptx|eml|msg|odt|ods|odp|epub|rtf|xls|png|jpe?g)\b"
     if isinstance(error, (UnicodeDecodeError, SyntaxError)) or type(error).__name__ in ("ParserError", "BadZipFile", "PackageNotFoundError", "InvalidFileException"):
         near = line + " ".join(str(v) for k, v in scope.items() if k in line and isinstance(v, (str, os.PathLike)))
         if isinstance(error, UnicodeDecodeError) and (re.search(kinds, near) or error.object[:4] in (b"PK\x03\x04", b"%PDF")):

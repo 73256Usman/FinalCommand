@@ -115,7 +115,7 @@ def _targets(text, name, most):
 
 
 # First who wrote to whom, then what shows where a mail really came from.
-WHO = ("From", "Sender", "To", "Cc", "Date", "Subject", "Reply-To")
+WHO = ("From", "Sender", "To", "Cc", "Bcc", "Date", "Subject", "Reply-To")
 WAY = ("Return-Path", "Message-ID", "Authentication-Results", "Received-SPF", "X-Originating-IP", "Received")
 
 
@@ -149,6 +149,16 @@ def _words(part):
         return said if isinstance(said, str) else said.decode("utf-8", "replace")
     except (LookupError, UnicodeError):
         return (part.get_payload(decode=True) or b"").decode("utf-8", "replace")
+
+
+def _outlook(data):
+    """An Outlook mail that is attached to another mail. None when it is something else or damaged: then it is only named."""
+    import outlook_mail
+
+    try:
+        return outlook_mail.parse(data)
+    except outlook_mail.Damaged:
+        return None
 
 
 def _message(m, full=True, deep=0):
@@ -189,7 +199,7 @@ def _message(m, full=True, deep=0):
         if p is body or p.get_content_maintype() == "multipart":
             continue
         data = p.get_payload(decode=True)
-        inner = p.get_payload(0) if kind == "message/rfc822" and p.is_multipart() else BytesParser(policy=policy.default).parsebytes(data) if data and (name or "").lower().endswith(".eml") else None
+        inner = p.get_payload(0) if kind == "message/rfc822" and p.is_multipart() else BytesParser(policy=policy.default).parsebytes(data) if data and (name or "").lower().endswith(".eml") else _outlook(data) if data and (name or "").lower().endswith(".msg") else None
         if inner is not None and not inner.keys() and p["Content-Transfer-Encoding"]:
             # Some mail programs pack an attached mail as base64, which Python leaves as it is.
             inner["Content-Transfer-Encoding"] = p["Content-Transfer-Encoding"]
@@ -220,7 +230,15 @@ def outlook(path):
     # Robots and other programs call plain text files .msg too.
     if raw[:4] != b"\xd0\xcf\x11\xe0":
         return [["text", raw.decode("utf-8-sig", "replace")]]
-    raise ValueError("This is a mail in Outlook's own format (.msg), which cannot be read here. Open it in Outlook, choose File, Save as and the type .eml, or save it as .eml in another mail program. Then read the .eml file. Nothing in this mail was checked.")
+    import outlook_mail
+
+    try:
+        m = outlook_mail.parse(raw)
+    except outlook_mail.Damaged as e:
+        raise ValueError(f"{e} If Outlook can still open it, choose File, Save as there and save it once more. Nothing in this mail was checked.") from e
+    # Outlook keeps the way of a mail only when it came from outside. Without it, nobody can tell a fake sender from the file.
+    said = "" if m["Received"] else "This Outlook file holds no record of the way the mail took. That is normal for sent, internal and unsent mails. It also means that the sender cannot be checked here.\n\n"
+    return [["text", said + _message(m)]]
 
 
 def mails(path):

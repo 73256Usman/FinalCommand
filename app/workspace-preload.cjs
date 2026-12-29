@@ -502,7 +502,7 @@ function welcome() {
 }
 // Files named in an answer can be opened with a click. The text itself stays untouched: it is only marked.
 const kinds =
-  'pdf|docx?|xlsx?|xlsm|pptx?|csv|tsv|json|jsonl|md|txt|log|html?|css|jsx?|tsx?|cjs|mjs|py|ps1|bat|sh|sql|ya?ml|toml|xml|ini|rtf|odt|ods|epub|eml|ics|png|jpe?g|gif|webp|svg|bmp|zip|c|h|cpp|cs|java|go|rs|rb|php|ipynb|tex'
+  'pdf|docx?|xlsx?|xlsm|pptx?|csv|tsv|json|jsonl|md|txt|log|html?|css|jsx?|tsx?|cjs|mjs|py|ps1|bat|sh|sql|ya?ml|toml|xml|ini|rtf|odt|ods|epub|eml|msg|ics|png|jpe?g|gif|webp|svg|bmp|zip|c|h|cpp|cs|java|go|rs|rb|php|ipynb|tex'
 const wholeName = new RegExp('^[^<>|?*"\\n]{1,300}\\.(?:' + kinds + ')$', 'i')
 const inText = new RegExp('(?:[A-Za-z]:[\\\\/])?[^\\s<>|?*"\'`(),;:]+\\.(?:' + kinds + ')(?![\\w/\\\\-]|\\.\\w)', 'gi')
 const linked = globalThis.Highlight && CSS.highlights ? new Highlight() : null
@@ -1131,7 +1131,10 @@ window.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('click', (e) => {
     const p = fileAt(e)
     if (!p || String(getSelection())) return
-    document.dispatchEvent(new CustomEvent('fc-file', { detail: JSON.stringify({ sid: p.sid, path: p.path }) }))
+    const beside = () => document.dispatchEvent(new CustomEvent('fc-file', { detail: JSON.stringify({ sid: p.sid, path: p.path }) }))
+    // A mail opens as a readable page in the browser panel. Everything else, and what is no mail after all, opens in the viewer.
+    if (/\.(?:eml|msg)$/i.test(p.path)) ipcRenderer.invoke('fc-mail', p.path).then((shown) => shown || beside(), beside)
+    else beside()
   })
   document.addEventListener('focusin', (e) => {
     if (pop && !pop.contains(e.target) && !anchor.contains(e.target)) closePop()

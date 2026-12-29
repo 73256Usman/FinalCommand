@@ -2,7 +2,7 @@
 // "Open it in the browser", "show me the excel here": which file of this chat is meant. The last one that was made or
 // used and that fits the words. The app opens it at once, so that nobody has to guess what "it" is.
 const fs = require('node:fs'), path = require('node:path')
-const FILE = /(?:[a-z]:[\\/][^\r\n"'<>|*?`]{1,300}?|(?<![\w.\-/\\@])(?:[\w-]+[\\/])*[\w][\w ()-]{0,80}?)\.(?:html?|svg|png|jpe?g|gif|webp|pdf|xls[xm]?|csv|tsv|doc[xm]|od[tsp]|rtf|epub|ppt[xm]|txt|md|json|mp3|wav|mp4|webm)\b(?!\.\w)/gi
+const FILE = /(?:[a-z]:[\\/][^\r\n"'<>|*?`]{1,300}?|(?<![\w.\-/\\@])(?:[\w-]+[\\/])*[\w][\w ()-]{0,80}?)\.(?:html?|svg|png|jpe?g|gif|webp|pdf|xls[xm]?|csv|tsv|doc[xm]|od[tsp]|rtf|epub|eml|msg|ppt[xm]|txt|md|json|mp3|wav|mp4|webm)\b(?!\.\w)/gi
 const KINDS = [
   [/\b(?:excel|xlsx?|spr[ea]+d[ -]?sh?[ea]+ts?|sheets?|workbook|csv|tracker)\b/i, /\.(?:xls[xm]?|ods|csv|tsv)$/i],
   [/\bpdf\b/i, /\.pdf$/i],
@@ -27,6 +27,8 @@ const PARTS = /\s*(?:[,;]\s|[.!]\s|\b(?:and then|then|and)\b)\s*/i
 const NOT = /\b(?:how (?:do|can|would|to)|why|don['’]?t|do not|never|without|instead of|close|not open|https?:|www\.)\b|\bin (?:chrome|edge|firefox|excel|word|safari)\b/i
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
 
+// "Open sent.msg so that I can see it": no other view here shows a mail, and the model only read it and said that it was open.
+const MAIL = /(?:\b(?:the|my|this|that) )?(?:\b(?:e-?mail|mail|message|file) )?(?:"[^"\n]{1,200}\.(?:eml|msg)"|(?:[a-z]:[\\/])?(?:[\w-]+[\\/])*[\w-]+(?:\.[\w-]+)*\.(?:eml|msg)\b)/i
 const asked = (ask) => {
   const s = String(ask || '').trim()
   if (!s || s.length > 200 || NOT.test(s)) return ''
@@ -34,7 +36,7 @@ const asked = (ask) => {
   if (before.some((p) => MAKES.test(p) && !EDITS.test(p))) return ''
   if (before.some((p) => EDITS.test(p))) return 'after'
   if (HERE.test(s) && (SHOW.test(s) || THING.test(s))) return THING.test(s) || KINDS.some(([w]) => w.test(s.replace(HERE, ' '))) || s.search(FILE) >= 0 ? 'browser' : ''
-  return BARE.test(s) ? 'bare' : ''
+  return BARE.test(s) || (MAIL.test(s) && BARE.test(s.replace(MAIL, 'the file'))) ? 'bare' : ''
 }
 // The files that this chat speaks of, the newest first.
 function files(before, folder) {
@@ -76,4 +78,6 @@ function start(ask, before, folder, tools) {
 // "Open it in the browser and add a total": opening it is only the first half.
 const MORE = /^\W*(?:and|then|also)\s+(?:(?:then|also|please|pls)\s+)*(?:tell|say|find|list|sum\w*|calculate|check (?:if|whether|that|the|for)|compare|give|make|change|fix|add|write|count|explain|save|create|remove|delete|sort|update|edit|replace|rename)\b/i
 const NOTE = 'The person means what this chat showed last. No file of it exists yet, so there is nothing to open. Save it now as one complete page with write (an .html file with a short clear name, with the look that was asked for), then open that file with web_browser. Open nothing else: no address, no other file and nothing from a memory.'
-module.exports = { start, asked, files }
+// One mail is named. Such a request says itself which file it means, also without the word browser.
+const mail = (ask) => (String(ask || '').match(new RegExp(MAIL.source, 'gi')) || []).length === 1
+module.exports = { start, asked, files, mail }
