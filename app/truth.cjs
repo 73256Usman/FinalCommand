@@ -156,9 +156,9 @@ function named(ask) {
 }
 const LIMIT = -0.28
 // A script opens an attached file by its plain name: the app puts in where the copy lies, see typed-names.cjs.
-const table = (tables, folder) => 'What is attached is a table. Do not count, add up or compare its rows yourself, not even in your thoughts. Work it out with one run_python script first. It may open these by the names given here:\n' +
+const table = (tables, folder) => `What is attached ${tables.every((t) => t.among) ? 'holds a table' : 'is a table'}. ` + 'Do not count, add up or compare its rows yourself, not even in your thoughts. Work it out with one run_python script first. It may open these by the names given here:\n' +
   require('./table-copy.cjs').about(tables, require('./long-request.cjs').keepAs, (n) => !fs.existsSync(path.join(folder || '.', n))) +
-  '\nKeep only the rows that the question is about, such as one month, one name or one state. Take every number out of the rows by the name of its row and column, and never type one in yourself. Print what the answer needs with a label, and answer from that.'
+  '\nKeep only the rows that the question is about, such as one month, one name or one state. Take every number out of the rows by the name of its row and column, and never type one in yourself' + (tables.some((t) => t.among) ? ', unless it only stands in the text around the table' : '') + '. Print what the answer needs with a label, and answer from that.'
 const PART = 'Of an attached file only some lines are quoted here, so nothing can be counted, added up, compared or ruled out from them. Read the whole readOnlyCopy with run_python first, and answer from what the script prints.'
 // "What did I buy before the Air Fryer?" needs no count, and the lines picked by its words may leave out the one that says it.
 const REST = 'Of an attached file only some lines are quoted here. If they show the answer, give it. If they do not, the rest of the file may: search the whole readOnlyCopy with grep, with several words for the same thing, or read it with run_python. Only after that say that something is not mentioned or not there.'
