@@ -122,7 +122,11 @@ async function far(r, dir, signal) {
   return { ...r, note: `FinalCommand reaches a server only by https, and this repository has an SSH address. With the consent of the person change it: git remote set-url origin https://github.com/${at?.[1] || 'owner/name'}.git` }
 }
 
-const NEEDS = new Set(['status', 'diff', 'log', 'branch', 'checkout', 'stage', 'commit', 'merge', 'revert', 'fetch', 'pull', 'push', 'stash', 'pr_create'])
+const NEEDS = new Set(['status', 'diff', 'log', 'branch', 'checkout', 'stage', 'commit', 'merge', 'revert', 'fetch', 'pull', 'push', 'stash', 'pr_create', 'pr_list', 'pr_view', 'issue_list', 'issue_create'])
+// These can also be asked about a repository on GitHub that is not in the project.
+const HUB = new Set(['pr_list', 'pr_view', 'issue_list', 'issue_create'])
+// owner/name out of a name or an address, also of one pull request in it.
+const slug = (s) => /^(?:https?:\/\/(?:www\.)?github\.com\/|git@github\.com:)?([\w-]+\/[\w.-]+?)(?:\.git)?(?:[/?#].*)?$/i.exec(s)?.[1] || ''
 // Repositories below a folder, not deeper than a project goes.
 function repositories(top) {
   const out = []
@@ -135,8 +139,10 @@ function repositories(top) {
   walk(top, 0)
   return out
 }
-const within = (dir) => { for (let d = path.dirname(dir); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) return d !== root // never the repository of this app
-    if (d === path.dirname(d)) return false } }
+const isApp = (dir) => path.relative(root, dir) === ''
+// The repository that a folder without one lies in, as Git and gh find it.
+const above = (dir) => { for (let d = path.dirname(dir); ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) return d
+    if (d === path.dirname(d)) return '' } }
 
 async function gitOps(args = {}, cwd, signal, sid = 'default') {
   let action = String(args.action || 'status').trim().toLowerCase()
@@ -164,13 +170,25 @@ async function gitOps(args = {}, cwd, signal, sid = 'default') {
     if (action !== 'init') return { error: `The folder ${place} does not exist.` }
     fs.mkdirSync(dir, { recursive: true })
   }
-  // Without a folder, Git would stop here, or worse, use a repository somewhere above the project.
+  let target = ''
+  if (HUB.has(action)) {
+    const said = String(args.repo).trim()
+    target = slug(said) || slug(`${args.owner}/${said}`) || (action === 'pr_view' && /^https?:/i.test(args.ref) ? slug(String(args.ref)) : '')
+    if (said && !target) return { error: `repo has to be owner/name of a repository on GitHub, not ${said}. Leave it out for the repository of this project. Nothing was done.` }
+    if (action === 'pr_view' && !args.ref) args.ref = /\/pull\/(\d+)/.exec(said)?.[1]
+  }
+  // Without a folder, Git would stop here, or worse, use a repository somewhere above the project. The one of this app
+  // is above every project, so a folder that was named must not lead there either, unless the person works on the app itself.
   let used = ''
-  if (NEEDS.has(action) && !place && !fs.existsSync(path.join(dir, '.git'))) {
-    const below = repositories(dir), name = (f) => path.relative(dir, f).replaceAll('\\', '/')
-    if (below.length === 1) (used = name(below[0])), (dir = below[0])
-    else if (below.length) return { error: `Which repository? This project holds ${below.length}: ${below.slice(0, 8).map(name).join(', ')}. Call git_ops again with the same action and folder set to one of them. Nothing was done.` }
-    else if (!within(dir)) return { error: `There is no Git repository in this project yet, so ${action} did nothing. Start one with action init and folder set to the folder that shall become the repository.` }
+  const base = path.resolve(cwd || process.cwd())
+  if (NEEDS.has(action) && !target && !fs.existsSync(path.join(dir, '.git'))) {
+    const up = above(dir), astray = !up || isApp(up)
+    if (!place || (up && astray && !isApp(base))) {
+      const below = repositories(dir), name = (f) => path.relative(base, f).replaceAll('\\', '/')
+      if (below.length === 1) (used = name(below[0])), (dir = below[0])
+      else if (below.length) return { error: `Which repository? This project holds ${below.length}: ${below.slice(0, 8).map(name).join(', ')}. Call git_ops again with the same action and folder set to one of them. Nothing was done.` }
+      else if (astray) return { error: `There is no Git repository in ${place ? `the folder ${place}` : 'this project yet'}, so ${action} did nothing. ${HUB.has(action) ? 'This action works on GitHub only. For a repository there set repo to its owner/name.' : 'Start one with action init and folder set to the folder that shall become the repository.'}` }
+    }
   }
   if (used) { const { error, ...rest } = await gitOps({ ...args, action, folder: used }, cwd, signal, sid); return { ...(error ? { error } : {}), repositoryFolder: used, ...rest } }
   // Models also name a file as seen from the project, or give the folder of the repository as the file.
@@ -395,8 +413,9 @@ async function gitOps(args = {}, cwd, signal, sid = 'default') {
     const r = await runCmd(gitBin, gitWithCreds(['push', ...extra]), dir, LONG, signal)
     return { action, ...(await far(r, dir, signal)) }
   }
+  const at = target ? ['-R', target] : [], most = String(Math.max(1, Math.min(50, Math.trunc(Number(args.limit)) || 15)))
   if (action === 'pr_list') {
-    const r = await runCmd(ghBin, ['pr', 'list', '--limit', '15'], dir, 25000, signal)
+    const r = await runCmd(ghBin, ['pr', 'list', '--limit', most, ...at], dir, 25000, signal)
     return { action, ...r }
   }
   if (action === 'pr_create') {
@@ -408,7 +427,7 @@ async function gitOps(args = {}, cwd, signal, sid = 'default') {
     return { action, ...(await runCmd(ghBin, cmd, dir, 35000, signal)) }
   }
   if (action === 'issue_list') {
-    const r = await runCmd(ghBin, ['issue', 'list', '--limit', '15'], dir, 25000, signal)
+    const r = await runCmd(ghBin, ['issue', 'list', '--limit', most, ...at], dir, 25000, signal)
     return { action, ...r }
   }
   if (action === 'init') {
@@ -422,7 +441,7 @@ async function gitOps(args = {}, cwd, signal, sid = 'default') {
     return { action, op, ...(await runCmd(gitBin, ['stash', op, ...(op === 'push' ? ['-u', ...(files.length ? ['--', ...files.map((f) => ':(literal)' + f.replaceAll('\\', '/'))] : [])] : [])], dir, LONG, signal)) }
   }
   if (action === 'pr_view') {
-    const cmd = ['pr', 'view', ...(args.ref ? [String(args.ref)] : []), '--json', 'number,title,state,url,body,author,headRefName,baseRefName']
+    const cmd = ['pr', 'view', ...(args.ref ? [String(args.ref)] : []), '--json', 'number,title,state,url,body,author,headRefName,baseRefName', ...at]
     const r = await runCmd(ghBin, cmd, dir, 25000, signal)
     if (r.exitCode === 0) { try { return { action, ...JSON.parse(r.stdout) } } catch {} }
     return { action, ...r }
@@ -430,7 +449,7 @@ async function gitOps(args = {}, cwd, signal, sid = 'default') {
   if (action === 'issue_create') {
     const title = String(args.title || '').trim()
     if (!title) return { error: 'title is required for issue_create.' }
-    const r = await runCmd(ghBin, ['issue', 'create', '--title', title, '--body', String(args.body || '')], dir, 30000, signal)
+    const r = await runCmd(ghBin, ['issue', 'create', '--title', title, '--body', String(args.body || ''), ...at], dir, 30000, signal)
     return { action, ...r }
   }
   return {

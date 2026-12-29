@@ -121,6 +121,8 @@ const OPEN = /\b(?:i|me|my|mine|we|us|our|ours|you|your|yours|here|this|these|be
 const SOFT = /\b(?:my|this|these|best|better|worst|good|nice|should|could|would|advantages|differences?|compare|versus|vs|today|tomorrow|yesterday|tonight|now|weather|news|latest|current(?:ly)?)\b/gi
 // "In the late 1950s, she created a new type of performance named what?": the word that asks can stand anywhere before the question mark.
 const ASKED = /\b(?:who|whom|whose|when|where|which|what|how (?:many|old|tall|long|far|big|large|high|deep|heavy|fast|hot|cold|much))\b/i
+// "Can you tell me the full name of the author of this thesis?" has no word that asks. It counts only behind several clues to one public thing.
+const TELL = /^\W*(?:(?:so|and|please|can you|could you)[,:]?\s+)*(?:(?:tell|give) me|name|identify)\s+(?:the|its|his|her|their)\s+(?:[\p{L}-]+\s+){0,2}?(?:name|title|author|identity|year|date|city|town|country|place)\b/iu
 const TASK = /^\W*(?:please\s+)?(?:write|draft|create|make|build|design|translate|rewrite|fix|reply|correct|improve|shorten|turn|convert|add|remove|change|summari[sz]e)\b/i
 const NAMED = /\b[\w$]+(?:\.[\w$]+)+\s*(?:\(\))?|\b\w+\(\)|["“][^"”]{4,}["”]/
 const BACK = /\b(?:it|its|that|those|he|she|they|his|her|hers|their|theirs|him|them|there)\b/i
@@ -136,11 +138,12 @@ function factual(ask) {
   if (!lookup.asks(last) && lookup.clued(line)) return true
   const bare = last.replace(/^(?:(?:hey|hi|ok|so|and|please|pls|can you|could you|do you know|tell me|give me|show me)[,:]?\s+)*/i, '')
   // "Compare USB4 vs Thunderbolt 4 minimum speed" is a question about facts, also without a word that asks.
+  // It may go on with "and tell me which release is newer", which is no word about the person.
   const sided = lookup.specs(last)
-  const said = chain || sided || lookup.names(last).length || lookup.years(last).length ? bare.replace(SOFT, ' ') : bare
+  const said = chain || sided || lookup.names(last).length || lookup.years(last).length ? (sided ? bare.replace(/\b(?:tell|give|show) me\b/gi, ' ') : bare).replace(SOFT, ' ') : bare
   // A named function, paper or product can be checked even inside "how do I use …". The "2.1" of "HDMI 2.1" is no such name.
   if (NAMED.test(line) && line.length <= 300 && !(sided && !OPEN.test(said))) return /\b(?:how|what|who|when|where|which|why|findings|summary|explain|describe)\b/i.test(line)
-  return (FACT.test(last) || (lookup.asks(last) && ASKED.test(last)) || sided) && !OPEN.test(said)
+  return (FACT.test(last) || (lookup.asks(last) && ASKED.test(last)) || sided || (TELL.test(last) && lookup.clued(line))) && !OPEN.test(said)
 }
 // "When was the tower built and who paid for it" names what "it" is. "When did he die" does not.
 const PLAIN = /^(?:who|whos|whom|whose|when|where|wheres|which|what|whats|how|why|did|do|does|was|were|is|are|has|have|had|the|a|an|of|in|on|at|to|for|by|from|with|and|or|but|so|please|tell|give|show|me|about|many|much|old|tall|long|far|big|large|high|deep|heavy|fast|s)$/i
@@ -197,6 +200,7 @@ const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</syste
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
 const LOOK = 'This request needs a look or an action outside this chat. Start with the tool that fits it. Say only what the results show, never a value from your own mind.'
+const PC = 'This asks what this computer has or how it stands right now. You cannot know that, and any number from your own mind is wrong. Look at the computer first, with this_pc if you have it, otherwise with a command. Then give the values exactly as the result shows them, and only those that were asked for. If it does not show them, say so and give no estimate.'
 // "What is my name and what do I do for work?" is about the person as long as nothing else is asked. "Where do I live and what is the weather there?",
 // "what is my IP address" and a riddle that ends with "Who am I?" are something else.
 const SELF = /\b(?:who (?:am i|i am)|where (?:do )?i (?:live|work)|where am i (?:from|based)|(?:which|what) (?:city|town|country) do i live in|what do i do for (?:work|a living|a job)|how old (?:am i|i am)|(?:what(?:['’]?s| is| are)? )?my (?:own |full |first |last )?(?:name|age|job|work|profession|occupation|employer|city|town|hobb(?:y|ies))(?:(?:,| and|, and) (?:my )?(?:name|age|job|profession|occupation|employer|city|town|hobb(?:y|ies)))*|about me)\b/gi
@@ -511,6 +515,10 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // A service that no tool is connected to, or a place that was not said: a forced look would only make something up.
     const apart = !turn.truth && mode === 'work' && tools.size && (lookup.foreign(ask, body.tools) || lookup.lacks(ask))
     if (apart) turn.truth = { note: apart }
+    // The state of this PC is read from Windows before anything is said about it. The app takes that step by itself, so it also happens where the model
+    // sorts the question wrongly or is too slow to be asked. "Right now" would otherwise send it to the web. Right after such a look the answer is there, unless it is asked how it stands now.
+    if (!turn.truth && mode === 'work' && tools.size && require('./live-facts.cjs').pc(ask) && (!lookup.readPc(before) || /\b(?:now|still|current(?:ly)?|at the moment|at present|today)\b/i.test(ask)))
+      turn.truth = { act: true, home: true, note: PC, ...(tools.has('this_pc') ? { tool: 'this_pc', page: { tool: 'this_pc', input: { view: 'overview' } } } : {}) }
     // What changes every day is looked up first. No model knows it by heart.
     if (!turn.truth && !lookup.problem(ask) && require('./live-facts.cjs').live(ask))
       turn.truth = mode === 'work' && tools.size
