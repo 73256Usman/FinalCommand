@@ -123,6 +123,8 @@ class Listener {
   // The voice talks, and so does somebody else. A long sentence is looked at before it is over, or he would talk against the person.
   over() {
     if (!this.vad.isDetected()) { this.overAt = this.overs = 0; return }
+    // When he is asked to listen now, the pause counts from here.
+    this.voiceAt = this.clock
     if (!this.overAt) { this.overAt = this.clock; this.overs = 0 }
     const long = this.clock - this.overAt
     if (long < (OVER[this.overs] ?? Infinity)) return

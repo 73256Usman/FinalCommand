@@ -182,10 +182,13 @@ function patience(text, over, answers = false) {
   if (closed) return over > 0.8 ? 0.7 : over > 0.4 ? 1.1 : over > 0.1 ? 2 : 2.6
   return over > 0.8 ? 0.9 : over > 0.4 ? 1.4 : over > 0.1 ? 2.6 : 4
 }
-// The microphone can hear the voice itself. Then most of the words stand in what is being said.
+// The microphone can hear the voice itself. Then most of the words stand in what is being said, in the same order. A person who talks
+// about the answer uses some of its words too, but not in a row.
 function echo(text, said) {
-  const list = (x) => aloud(x).toLowerCase().match(/[\p{L}\p{N}']+/gu) || [], mine = new Set(list(said)), all = list(text)
-  return all.length > 0 && all.filter((w) => mine.has(w)).length / all.length >= 0.7
+  const list = (x) => aloud(x).toLowerCase().match(/[\p{L}\p{N}']+/gu) || [], all = list(text), pairs = new Set(), his = list(said)
+  if (all.length < 2) return all.length > 0 && his.includes(all[0])
+  for (let i = 1; i < his.length; i++) pairs.add(his[i - 1] + ' ' + his[i])
+  return all.filter((w, i) => pairs.has(all[i - 1] + ' ' + w) || pairs.has(w + ' ' + all[i + 1])).length / all.length >= 0.6
 }
 // Two parts of one request with a pause between them. The dot behind the first one was only the pause, and so was the "um".
 function glue(a, b) {
