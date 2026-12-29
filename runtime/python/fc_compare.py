@@ -356,6 +356,9 @@ def _sheet(a, b, name):
                     continue
                 if p[0] == q[0] and p[0] and p[1].startswith("=") and not q[1].startswith("="):
                     what = f"the formula {p[1]} is now the typed value {q[0]}"
+                elif not p[0] and q[0] and p[1].startswith("=") and not q[1].startswith("="):
+                    # No Excel worked the old one out, so nobody knows whether the number is the same as before.
+                    what = f"the formula {p[1]}, never worked out in the old file, is now the typed value {q[0]}"
                 elif p[0] == q[0] and p[1].startswith("=") and q[1].startswith("="):
                     what = f"the formula {p[1]} is now {q[1]}" + (f", and the result is still {q[0]}" if q[0] else "")
                 elif p[1].startswith("=") and q[1].startswith("=") and _still(p[1], q[1], *here):

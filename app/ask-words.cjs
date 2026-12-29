@@ -75,7 +75,9 @@ function words(name, args) {
   const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(name) || []
   const spaced = (s) => plain(s, 80).replace(/[_-]+/g, ' ').trim()
   const title = known || (server ? `Use ${spaced(server)}: ${spaced(tool)}?` : `Use ${spaced(name)}?`)
-  const lines = Object.entries(args)
+  // Where a changed PDF goes when the model did not say it.
+  const to = action === 'change_pdf' && !args.outputPath && require('./pro-workbench.cjs').output(args)
+  const lines = Object.entries(to ? { ...args, outputPath: to } : args)
     .filter(([key, value]) => value !== undefined && value !== null && value !== '' && !(key === 'action' && known))
     // Further lines of a value stand further in, so they never look like a line of the question itself.
     .map(([key, value]) => {

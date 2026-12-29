@@ -38,7 +38,7 @@ B=[['Offer 7'],['Rate',0.19],[],['Item','Net','Gross'],['Desk',100,'=B5*(1+$B$2)
 book('offer1.xlsx',{'Offer':A,'Notes':[['x','y'],[1,2]],'Old':[['gone']]},{'C4':119,'C5':59.5,'B6':150,'C6':178.5})
 book('offer2.xlsx',{'Offer':B,'Notes':[['x','y'],[1,2]],'New':[['a'],['b']]},{'C5':119,'C6':11.9,'B8':160,'C8':190.4})
 book('same.xlsx',{'Offer':A,'Notes':[['x','y'],[1,2]],'Old':[['gone']]},{'C4':119,'C5':59.5,'B6':150,'C6':178.5})
-book('raw1.xlsx',{'S':[['a',1,'=B1*2']]}); book('raw2.xlsx',{'S':[['a',1,'=B1*3']]})
+book('raw1.xlsx',{'S':[['a',1,'=B1*2']]}); book('raw2.xlsx',{'S':[['a',1,'=B1*3']]}); book('raw3.xlsx',{'S':[['a',1,2]]})
 book('name1.xlsx',{'Plan':A[2:5],'Rest':[['r',1]]}); book('name2.xlsx',{'Plan 2027':A[2:5],'Rest':[['r',1]]})
 r=random.Random(4); big=[['Number','City','State','Sum']]+[[f'C-{i}',r.choice(['Oslo','Bergen']),r.choice(['open','paid']),r.randint(1,99)] for i in range(3000)]
 book('list1.xlsx',{'L':big}); more=[big[0]]+sorted(big[1:],key=lambda x:(x[3],x[0])); more=[list(x) for x in more]
@@ -82,6 +82,8 @@ async function cells() {
   check(r.same === true && !r.differences && /same/.test(r.result), 'the same cells in two files', r)
   r = await run('raw1.xlsx', 'raw2.xlsx')
   check(list(r) === 'C1, a: the formula =B1*2 is now =B1*3' && /never worked out/.test(r.note), 'formulas that nobody has worked out yet', r)
+  r = await run('raw1.xlsx', 'raw3.xlsx')
+  check(list(r) === 'C1, a: the formula =B1*2, never worked out in the old file, is now the typed value 2', 'a formula without a result that became a typed number', r)
   r = await run('name1.xlsx', 'name2.xlsx')
   check(list(r) === 'The sheet Plan is now called Plan 2027.', 'a sheet with a new name', r)
   r = await run('list1.xlsx', 'list2.xlsx'), s = list(r)
