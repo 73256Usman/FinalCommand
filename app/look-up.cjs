@@ -15,10 +15,56 @@ const NAME = new RegExp(`(?<=[\\p{L}\\p{N},;:"'“”’)]\\s["'“‘(]?)(?!(?:
 const names = (s) => [...new Set((String(s).match(NAME) || []).map((w) => w.replace(/['’.]s?$/, '')))]
 const years = (s) => [...new Set(String(s).match(/\b(?:1\d|20)\d\d(?:s\b)?/g) || [])]
 const LINK = /\b(?:who|whom|whose|which|that|when|where)\b|\bof (?:the|an?|his|her|their|its|this|that)\b/gi
-const parts = (s) => String(s).trim().split(/(?<=[.?!]["”)]?)(?<!\b[Vv]s\.)\s+(?=["“(]?[\p{Lu}\p{N}])|\n+/u).filter((x) => /\p{L}/u.test(x))
+// "World No. 1", "Dr. Smith" and "the U.S. Navy" do not end a sentence. "He works at Acme Inc. What does it make?" does, and the word behind it shows that.
+const TITLE = /(?<!\p{L})(?:Mr|Mrs|Ms|Dr|Prof|Mt|Gen|Sen|Gov|Rev|Capt|Sgt|Lt|vs)\.$/iu, NUMBER = /(?<!\p{L})(?:No|Nos|Fig|Vol|Eq|Ch|Art|Sec)\.$/
+// "George W. Bush", "J. K. Rowling" and "the St. Louis Zoo" go on. "We use plan B. Anna agreed" and "I live on Main St. Parking is bad" do not.
+const SHORT = [/(?:^|(?<!\p{L})\p{Lu}[\p{L}'’-]+\s+|\p{Lu}\.\s?)["“(]?\p{Lu}\.$/u, /(?:^\s*\p{L}+\s+|(?<![\p{L}'’-])\p{Ll}[\p{L}'’-]*\s+|^)St\.$/u, /(?<!\p{L})(?:Jr|Sr)\.$/u]
+const BEGINS = /^["“(]?(?:What|Who|Whom|Whose|Which|When|Where|Why|How|The|This|That|These|Those|It|Its|He|She|They|We|I|You|In|On|At|Is|Are|Was|Were|Did|Do|Does|Has|Have|Had|Can|Could|A|An|And|But|So|If|My|Our|His|Her|Their|Then|There|After|Before|As|For|From|By|To|Please|Tell|Name)\b/
+const goesOn = (front, next) => TITLE.test(front) || (NUMBER.test(front) && /^\d/.test(next)) || (SHORT.some((r) => r.test(front)) && !BEGINS.test(next))
+function parts(text) {
+  const s = String(text).trim(), out = []
+  let from = 0
+  for (const m of s.matchAll(/(?<=[.?!]["”)]?)\s+(?=["“(]?[\p{Lu}\p{N}])|\n+/gu)) {
+    const end = m.index + m[0].length
+    if (!m[0].includes('\n') && goesOn(s.slice(Math.max(from, m.index - 60), m.index), s.slice(end, end + 12))) continue
+    out.push(s.slice(from, m.index))
+    from = end
+  }
+  return [...out, s.slice(from)].filter((x) => /\p{L}/u.test(x))
+}
 const asks = (s) => /\?["”)]?\s*$/.test(s.trim())
+// "There is a novel that was published in 2010. ... Which city was its author living in?", "Name of the landmark based on the following details": several clues
+// to one public thing that is not named, often a page of them and without a question mark. An account of the person names its people or says "my" and "our".
+const THING = 'novels?|books?|poems?|plays?|films?|movies?|documentar(?:y|ies)|series|shows?|songs?|albums?|symphon(?:y|ies)|operas?|paintings?|sculptures?|statues?|monuments?|landmarks?|museums?|galler(?:y|ies)|buildings?|bridges?|towers?|castles?|church(?:es)?|cathedrals?|temples?|stadiums?|airports?|libraries|library|parks?|cit(?:y|ies)|towns?|villages?|islands?|mountains?|rivers?|lakes?|countr(?:y|ies)|universit(?:y|ies)|colleges?|authors?|writers?|novelists?|poets?|singers?|bands?|musicians?|composers?|artists?|painters?|sculptors?|architects?|actors?|actress(?:es)?|directors?|scientists?|physicists?|chemists?|mathematicians?|inventors?|explorers?|athletes?|footballers?|wrestlers?|politicians?|battles?|festivals?|species'
+const EVENT = /\b(?:published|released|founded|established|incorporated|born|built|erected|constructed|opened|unveiled|premiered|awarded|nominated|discovered|invented|composed|directed|renamed|inaugurated|graduated|recorded|completed|sculpted|painted|launched|won|died)\b/gi
+const ERA = /\b(?:1\d|20)\d\d(?:s\b)?|\b\d{1,2}(?:st|nd|rd|th)[ -]century\b/gi
+const PERSONAL = /\b(?:my|mine|our|ours|us|we|colleagues?|clients?|customers?|invoices?|landlord|neighbou?rs?|boss|tenants?|patients?|suppose|imagine|assume|pretend|i (?:have|had|own|run|work|live|need|want|bought|sold|wrote|founded|made))\b/i
+const PREFACE = /^\W*(?:i['’]?m|i am|we['’]?re|we are) (?:putting together|writing|preparing|working on|compiling|making|doing|researching)\b[^.?!:]*[.:]\s+/i
+const HIDDEN = new RegExp(`\\bname (?:of )?(?:the|an?) (?:[\\p{L}'’-]+ ){0,3}?(?:${THING})\\b|\\ban? (?:[\\p{L}'’-]+ ){0,3}?(?:${THING}),? (?:that|which|who|whose|where|published|released|unveiled|built|founded|incorporated|based on the following)\\b`, 'iu')
+// What stands in a picture or in the message itself is not looked for on the web.
+const HERE = /\b(?:pictures?|photos?|images?|screenshots?|attached|sign say|bug|class|variable|field|guess what|a second|the (?:first|second|other) one|is older|was longer)\b/i
+const MAKER = /\b(?:creator|inventor|author|founder|developer|composer|director|designer|architect)s? of (?:the )?\p{Lu}/u
+// "It sold 300 tickets a day at 5 euros each. How much more ..." is a sum with its own numbers, and "Write a story about a novel that ..." is no question.
+const COUNTS = /\b(?:each|per (?:day|week|month|year|hour|person|piece)|an? (?:day|week|month|hour)|how much|in (?:this|the) (?:sentence|text)|above)\b/i, MAKES = /^\W*(?:please\s+)?(?:write|draft|create|make|build|compose|translate|summari[sz]e|rewrite|proofread|invent)\b/i
+const SOUGHT = /^\W*(?:(?:can|could) you\s+|please\s+)*(?:name|identify|find|guess)\b|\b(?:search|look)ing for (?:the )?(?:name|title|identity)\b/i
+const WHICH = /^\W*(?:(?:and|so|then|now|please)\s+)*(?:who|whom|whose|which|what|when|where|how|in|on|at|by|from|to|name|identify|tell|can|could|do you know)\b/i
+function clued(ask) {
+  const s = String(ask).replace(PREFACE, ' ').trim(), last = parts(s).findLast(asks) || ''
+  if (s.length < 120 || PERSONAL.test(s) || COUNTS.test(s) || MAKES.test(s) || HERE.test(s) || !(WHICH.test(last) || SOUGHT.test(s))) return false
+  if (HIDDEN.test(s) && (s.match(EVENT) || []).length > 0 && (s.match(EVENT) || []).length + (s.match(ERA) || []).length > 1) return true
+  // "Consider the creator of SQLite, who ... In what year was it released, and where did its creator study?"
+  return MAKER.test(s) && names(last).length > 0 && last.search(EVENT) >= 0
+}
+// "When X released Y, how old were A and B?" and "How old was A when B was founded?": two dates have to be found before the answer can be worked out.
+const JOINED = /^\W*(?:(?:when|after|before|while)(?! (?:did|do|does|was|were|is|are|will|has|have|had|can|should)\b)|by the time|at the time|in the year)\b[^?]{8,}?,["”'’]?\s+(?:how|who|which|what|where|in (?:what|which))\b|\bhow (?:old|long|many (?:years|months|days))\b[^?]*\b(?:when|before|after|at the time|by the time)\b/iu
+// "When Tom arrived, how many apples did Anna have?" is about nobody that is known: a full name, a quoted title or a year has to stand there, and an event.
+const AFFAIRS = /\b(?:employ\w*|hired|polic(?:y|ies)|claims?|contracts?|leases?|loans?|salar\w+|inherit\w*|house|accounts?|tickets?|projects?|filed|the (?:company|firm|shop|office|school|club))\b/i
+// When something came out or was founded is known to the world. When somebody was born, graduated or won may be a matter of the family.
+const SHOWN = /\b(?:published|released|founded|established|unveiled|premiered|launched|invented|discovered)\b|["“]\p{Lu}/u
+const joined = (last) => JOINED.test(last) && !AFFAIRS.test(last) && SHOWN.test(last) && names(last).length + years(last).length > 1 && (years(last).length > 0 || /["“]\p{Lu}|\p{Lu}[\p{L}'’-]+ \p{Lu}/u.test(last.replace(/^\W*\w+\s/, ''))) && !/\b(?:if|i|you|my|your|we|our)\b/i.test(last)
 // "A potter founded a workshop. What was the name of the workshop?": a thing without a name that the question comes back to.
 function riddle(ask) {
+  if (clued(ask)) return true
   const list = parts(ask)
   if (list.length < 2 || !list.some(asks)) return false
   return list.some((s, i) => [...s.matchAll(/\ban? (?:\p{Ll}[\p{L}-]* |\p{Lu}[\p{L}-]* ){0,3}?(\p{Ll}{3,})\b/giu)].some((m) => new RegExp(`\\b(?:the|that|this)\\s(?:[\\p{L}-]+\\s){0,2}?${m[1]}\\b`, 'iu').test(list.slice(i + 1).join(' '))))
@@ -32,7 +78,7 @@ function story(ask) {
 function chained(ask) {
   if (riddle(ask)) return names(ask).length + years(ask).length > 0
   const last = parts(ask).at(-1) || '', links = (last.replace(/^\W*(?:(?:in|at|on|for|from|of|to|by)\s+)?\p{L}+/iu, '').match(LINK) || []).length, known = names(ask).length + years(ask).length
-  return !story(ask) && asks(last) && ((links > 1 && known > 1) || (links > 2 && known > 0))
+  return !story(ask) && asks(last) && (joined(last) || (links > 1 && known > 1) || (links > 2 && known > 0))
 }
 // "Ben has 14 coins worth 22 euros. How many of them are 2 euro coins?": all that is needed stands in the message, also where it says "now".
 const DATED = new RegExp(`\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}|\\b(?:1\\d|20)\\d\\d(?:s\\b)?|\\b\\d+(?:st|nd|rd|th)\\b`, 'g')
@@ -140,4 +186,4 @@ function hint(messages, start) {
     if (m.role === 'tool' && typeof m.content === 'string' && m.content.length < 1500 && !m.content.includes(NOHOST) && /\bENOTFOUND\b|could not resolve the host name/i.test(m.content) && /\bweb fetch failed|WebError|WEB_FETCH|fetch/i.test(m.content)) messages[i] = { ...m, content: m.content + NOHOST }
   }
 }
-module.exports = { WEB, CHAIN, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, story, chained, problem, specs, foreign, lacks, showed, covered, doubted, checks, stranded, hint }
+module.exports = { WEB, CHAIN, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, clued, story, chained, problem, specs, foreign, lacks, showed, covered, doubted, checks, stranded, hint }

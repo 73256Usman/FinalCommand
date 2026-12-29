@@ -1,5 +1,6 @@
 // Reject an invalid compound generation as a unit. Never split it into
 // new executable commands and never silently rewrite a user's file.
+const CHOICE = /^(?:action|view|op|mode)$/
 function malformed(args) {
   if (!args || typeof args !== 'object') return false
   // Exempt free-text code/content fields so writing harness/parser code with tool tags isn't falsely blocked.
@@ -15,6 +16,12 @@ function malformed(args) {
   for (const [k, v] of Object.entries(args)) {
     if (['content', 'new_string', 'old_string', 'code', 'command'].includes(k)) continue
     checked[k] = v
+  }
+  // "web_search\n<parameter=query>\n...": the next field of the call ran into this one. A choice such as the action is a word and holds no tag at all.
+  // In other fields the tag has to stand on a line of its own and stay open, because a search for "<parameter=" and a complete example are no leak.
+  for (const [k, v] of Object.entries(checked)) {
+    if (typeof v !== 'string') continue
+    if (CHOICE.test(k) ? /<\/?(?:parameter|function|tool_call)\b|[\r\n]/i.test(v.trim()) : !/^(?:body|text|message|prompt|question)$/.test(k) && /\S[ \t]*\r?\n[ \t]*<parameter=[\w.-]+>/i.test(v) && !/<\/parameter>/i.test(v)) return true
   }
   return /<\/(?:parameter|content|function)>\s*(?:<\/function>\s*)?<\/tool_call>\s*<tool_call>|<\/tool_call>\s*<tool_call>\s*<function=|<tool_call>\s*<function=[^>\r\n]+>\s*<parameter=/i.test(
     JSON.stringify(checked).replace(/\\[nrt]/g, ' '),

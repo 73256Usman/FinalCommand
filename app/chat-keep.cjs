@@ -7,15 +7,15 @@ const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content ||
 const MiB = 1048576
 class Keep {
   constructor(engine) { this.engine = engine; this.clear() }
-  clear() { this.main = null; this.sides = 0; this.gone = this.dropped = false }
+  clear() { this.main = null; this.sides = 0; this.most = Infinity; this.gone = this.dropped = false }
   // Memory in MiB that a saved chat of this length takes: its tokens and its saved states.
   size(tokens) {
     const s = this.engine.state || {}, step = Math.min(8192, Math.max(1024, Math.ceil((s.ctx || 32768) / 16)))
     return (tokens * (s.tokenBytes || 21000)) / MiB + Math.min(s.ctx <= require('./context-budget.cjs').minFloor ? 8 : 16, Math.ceil(tokens / step) + 2) * (this.engine.savedState || 0)
   }
   room() { return this.engine.state?.cacheRam ?? 4096 }
-  // Can the chat wait in memory while something else is asked? Small ones are read again in no time.
-  fits(tokens = this.main?.tokens || 0) { return tokens < 6000 || this.size(tokens) + this.size(3000) < this.room() }
+  // Can the chat wait in memory while something else is asked? Small ones are read again in no time. What the engine once turned away as too large does not fit later either.
+  fits(tokens = this.main?.tokens || 0) { return tokens < 6000 || tokens < this.most && this.size(tokens) + this.size(3000) < this.room() }
   // The chat on screen was just read by the engine.
   hold(body, tokens, session) {
     this.main = { body, tokens, session, start: this.start(body) }
@@ -23,7 +23,7 @@ class Keep {
     this.gone = this.dropped = false
   }
   // The engine says that the chat was too large to wait beside a question. Nothing of it is left, not even the rules and tools of Work.
-  drop() { this.gone = true; this.dropped = !!this.main?.body.tools?.length }
+  drop() { if (this.main) this.most = Math.min(this.most, this.main.tokens); this.gone = true; this.dropped = !!this.main?.body.tools?.length }
   start(body) { const m = body?.messages || []; return text(m[0]).slice(0, 4000) + '\0' + text(m[1]).slice(0, 4000) }
   // Before a question of the app. It returns the call that brings the long chat back, or null.
   before(data) {
