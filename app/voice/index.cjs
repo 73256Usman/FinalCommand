@@ -9,9 +9,9 @@ const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 const SILENT = 3500, SOON = 1200, EARLY = 4000
 // Steps that only look at something. They can be stopped and done again. After any other step something may have changed already.
 const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
-// How near two voices are, from -1 to 1. The same person comes to 0.22 in 98 of 100 short sentences, somebody else in one of ten (docs/voice/README.md).
+// How near two voices are, from -1 to 1. The same person comes to 0.25 in 98 of 100 short sentences, somebody else in 5 to 8 (docs/voice/README.md).
 const alike = (a, b) => { let d = 0, p = 0, q = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; p += a[i] * a[i]; q += b[i] * b[i] } return d / Math.sqrt(p * q || 1) }
-const SAME = 0.22
+const SAME = 0.25
 const flat = (t) => String(t || '').replace(/\s+/g, ' ').trim()
 // The part that writes words down and the light voice leave the memory after ten minutes without a word.
 // The light voices speak at another rate than the part that writes.

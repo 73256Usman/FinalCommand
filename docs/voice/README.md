@@ -48,7 +48,7 @@ While somebody talks, the words so far are written every 0.4 seconds by the same
 
 After an answer the app listens for eight seconds without the name. Talking over the voice stops it, and what was said is the next request. What the voice itself says comes back through the microphone when there are no headphones, so words that are the voice's own are dropped (`echo` in `app/voice/spoken.cjs`). The option "Keep the talk going" in the settings turns both off.
 
-Without the name, only the person who asked before is listened to. Their voice is turned into 256 numbers (`voice` in `app/voice/ear.cjs`) and compared with the numbers of what is heard then (`his` in `app/voice/index.cjs`). The numbers stay in memory and are forgotten at the next call by name. This part is extra too: until it is downloaded, everybody in the room is listened to in these moments. With recordings of 40 people and sentences of one to two seconds, the same person reached the limit of 0.22 in 98 of 100 cases, and somebody else in about one of ten.
+Without the name, only the person who asked before is listened to. Their voice is turned into 256 numbers (`voice` in `app/voice/ear.cjs`) and compared with the numbers of what is heard then (`his` in `app/voice/index.cjs`). The numbers stay in memory and are forgotten at the next call by name. This part is extra too: until it is downloaded, everybody in the room is listened to in these moments. With recordings of 40 people and sentences of one to two seconds, the same person reached the limit of 0.25 in 98 of 100 cases, and somebody else in 5 to 8.
 
 ## When it seems slow or deaf
 
