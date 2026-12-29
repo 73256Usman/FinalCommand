@@ -71,17 +71,19 @@ module.exports = (host) => {
         let waiting = [], stop
         // What the PC asks right now. The first message brings it along, and after that every change.
         const quiet = asks.on(sessionId, () => { if (!waiting) send({ t: 'asks', items: asks.of(sessionId) }) })
+        // Who said yes or no is only news when it was not a phone.
+        const tell = (m) => (m.t === 'told' && asks.own.has(sessionId + ' ' + m.step)) || send(m)
         const leave = () => { quiet(); stop?.() }
         // Only the engine itself knows that a chat is gone. Everything else is a gap, and the page asks again.
         const end = (e) => { over(e?.code === 'session/not-found' && lost()); leave() }
         stop = await link.follow('session/follow', { request: { address: { kind: 'session', sessionId }, maxMessages: 40, activate: true, assistantStream: true } }, (value) => {
-          if (value?.type !== 'snapshot') return waiting ? waiting.push(value) : story.take(value).forEach(send)
+          if (value?.type !== 'snapshot') return waiting ? waiting.push(value) : story.take(value).forEach(tell)
           link.call('session/state', { request: { sessionId } }).then(({ running }) => {
             const open = asks.of(sessionId)
             send({ ...story.open(value, running), ...(open.length && { asks: open }) })
             const late = waiting
             waiting = null
-            for (const v of late) story.take(v).forEach(send)
+            for (const v of late) story.take(v).forEach(tell)
           }).catch(() => end())
         }, end).catch((e) => { quiet(); throw e })
         return leave

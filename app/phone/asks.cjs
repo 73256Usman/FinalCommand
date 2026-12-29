@@ -4,7 +4,7 @@
 // that the question is over. While no phone is signed in, nothing here listens.
 const path = require('node:path'), { createHash } = require('node:crypto')
 const { Link, gone } = require('./link.cjs')
-const { mode } = require('./story.cjs'), { wrong } = require('./acts.cjs')
+const { mode, place } = require('./story.cjs'), { wrong } = require('./acts.cjs')
 const KINDS = { 'approval/request': 'step', 'user-questions/request': 'choice' }, NOTES = 40000
 const LATE = 'This was answered already.', OTHER = 'Your phone cannot show this kind of question.', AT_PC = { step: ' Only you at your PC can allow it.', choice: ' Answer it at your PC.' }
 // The mark that the model puts behind the answer it would choose. The window takes it off the answer as well.
@@ -15,10 +15,11 @@ function chosen(options, i) {
   return bare && !options.some((o, k) => k !== i && String(o.label) === bare) ? bare : label
 }
 // home: where the app keeps its data. pc: the questions of the window itself, see asking.cjs. step: what a step looks like, see
-// may.cjs. pause: how long to wait before a new try. patience: how long a look at the step may take.
+// may.cjs. pause: how long to wait before a new try. patience: how long a look at the step may take. own: the steps that a phone
+// has answered.
 class Asks {
   constructor({ home = '', pc = require('../asking.cjs'), step = (x) => require('./may.cjs').step(x), problem = () => {}, pause = 1000, patience = 6000, link = new Link({ interactions: 'answer' }) }) {
-    Object.assign(this, { home, pc, step, problem, pause, patience, link, wanted: false, turn: null, client: '', open: new Map(), watchers: new Map() })
+    Object.assign(this, { home, pc, step, problem, pause, patience, link, wanted: false, turn: null, client: '', open: new Map(), watchers: new Map(), own: new Set() })
     this.quiet = pc.watch((chat) => this.tell(chat))
   }
   /** The engine has a new address after every start, and none while it is closed. */
@@ -125,14 +126,17 @@ class Asks {
     }
     const { callId, toolName, reason } = request, call = await this.call(chat, callId)
     const folder = row?.cwd ? require('../portable.cjs').rebase(row.cwd) : ''
-    return { id, k: 'step', ...(callId && { call: String(callId) }), ...(await this.step({ name: toolName, args: call?.name === toolName ? call.args : null, reason, folder: path.isAbsolute(folder) ? folder : '', home: this.home })), ...shut }
+    return { id, k: 'step', ...(call && { step: call.id }), ...(await this.step({ name: toolName, args: call?.name === toolName ? call.args : null, reason, folder: path.isAbsolute(folder) ? folder : '', home: this.home })), ...shut }
   }
-  // The call as the engine wrote it down before it asked. That is what runs after a yes.
+  // The call as the engine wrote it down before it asked. That is what runs after a yes. id: the name of this step in the chat.
   async call(chat, callId) {
     if (!callId) return null
     const { records = [] } = await this.link.call('session/events', { request: { address: { kind: 'session', sessionId: chat }, beforeSeq: Number.MAX_SAFE_INTEGER, maxMessages: 3 } })
     const e = records.map((r) => r.event).findLast((e) => e?.type === 'tool/call' && e.data?.callId === callId)
-    try { return e && { name: e.data.name, args: JSON.parse(e.data.arguments || '{}') } } catch { return null }
+    if (!e) return null
+    const call = { id: place(e.data, callId), name: e.data.name, args: null }
+    try { call.args = JSON.parse(e.data.arguments || '{}') } catch {}
+    return call
   }
   /** An open question of this chat, or the word that somebody was faster. */
   find(chat, id, kind) {
@@ -152,19 +156,22 @@ class Asks {
   /** Hands the answer to the engine. From this moment on no phone can give another one. */
   async settle(a, value) {
     if (!this.client) throw gone()
+    const step = a.chat + ' ' + a.card?.step
     a.sent = true
+    this.own.add(step)
     this.tell(a.chat)
     try {
       await this.link.call('$events/result', { clientId: this.client, eventId: a.id, outcome: { kind: 'result', value } })
     } catch (e) {
       // It did not arrive, so the question is still open.
       a.sent = false
+      this.own.delete(step)
       this.tell(a.chat)
       throw e
     }
     // An answer that comes too late is taken without a word. But the engine tells only the others that a question is over. When
     // it told this class, somebody at the PC was faster.
-    if (a.late) throw wrong(LATE)
+    if (a.late) { this.own.delete(step); throw wrong(LATE) }
     this.open.delete(a.id)
   }
   /** What the person chose or wrote, for each question: { pick: [numbers], own: 'words' }. Neither of them means skipped. */

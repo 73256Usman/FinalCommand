@@ -995,6 +995,9 @@ math .boxed {
 #toast {
   color: var(--red);
 }
+#toast.calm {
+  color: var(--text);
+}
 #said {
   position: absolute;
   width: 1px;

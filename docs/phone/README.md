@@ -51,7 +51,8 @@ The list is in `app/phone/acts.cjs`. What is not in it does not exist for a phon
 ## The yes before a step
 
 In Ask, and in Auto before anything risky, the PC waits for a yes. The window shows the question, and so does the phone. The
-first answer counts, and the card on the other side goes away.
+first answer counts, and the card on the other side goes away. If somebody at the PC was faster, the phone says so, or the card
+would vanish without a word.
 
 - **The whole step.** The phone shows the command, the script or the text of the file word for word. For a command that starts
   a script, it shows what stands in the script too. The PC compares the question with the step that the engine has written

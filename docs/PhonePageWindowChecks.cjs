@@ -423,6 +423,7 @@ const CHECKS = {
     await s.tap('Allow once')
     await s.sees('All tidy.')
     assert.deepEqual([decided(c, 'plan'), heard()], [['allowed-once'], 3])
+    assert.doesNotMatch(await s.js('toast.textContent'), /at your PC/, 'what this iPhone allowed itself is no news')
   },
   async 'Two steps at once: the card stands for the one that waits, and the other one is seen'() {
     const { pc, s } = await world({ chats: few }), c = pc.chats, plan = c.all.get('plan')
@@ -435,6 +436,7 @@ const CHECKS = {
     assert.equal(await s.js(`return [...document.querySelectorAll('.steps')].some((n) => n.innerText.includes('git push'))`), false)
     plan.answer('rejected')
     await s.sees('You declined that action.')
+    await s.sees('Turned down at your PC.')
   },
   async 'Behind Face ID the step stays in sight, and a page that locks takes the question back'() {
     const { pc, s } = await world({ chats: few }), c = pc.chats
@@ -585,6 +587,7 @@ const CHECKS = {
     c.all.get('code').answer('allowed-once')
     await job
     await s.sees('All tidy.')
+    await s.sees('Allowed at your PC.')
     await s.tap('#back')
     await s.loses('Needs you')
   },
