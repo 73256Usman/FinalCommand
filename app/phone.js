@@ -48,9 +48,11 @@
     const at = list.findIndex((x) => !x.done)
     // Everything is set up: one line is enough, and the way to connect one more phone.
     if (at < 0) return `<li class="done"><i>${TICK}</i><div><b>Your page is open in your private network</b><p>${going(s) ? list[3].text : page}</p>${going(s) ? list[3].more || '' : ''}<div class="phActs">${list[3].acts || ''}</div></div></li>`
+    // Tailscale may not have named the iPhone yet. Whoever asks for the code sees it all the same, and what became of it.
+    const now = s.pair && s.pair.step !== 'done' ? 3 : at
     return list.map((x, i) => {
-      const state = x.done ? 'done' : i === at ? 'now' : 'later'
-      return `<li class="${state}"${i === at ? ' aria-current="step"' : ''}><i>${x.done ? TICK : i + 1}</i><div><b>${x.title}</b>${state !== 'later' && x.text ? `<p>${x.text}</p>` : ''}${state !== 'later' && x.more ? x.more : ''}${(state === 'now' || x.always) && x.acts ? `<div class="phActs">${x.acts}</div>` : ''}</div></li>`
+      const state = x.done ? 'done' : i === now ? 'now' : 'later'
+      return `<li class="${state}"${i === now ? ' aria-current="step"' : ''}><i>${x.done ? TICK : i + 1}</i><div><b>${x.title}</b>${state !== 'later' && x.text ? `<p>${x.text}</p>` : ''}${state !== 'later' && x.more ? x.more : ''}${(state === 'now' || x.always) && x.acts ? `<div class="phActs">${x.acts}</div>` : ''}</div></li>`
     }).join('')
   }
   const tell = ([text, what, label]) => ({ text, ...(what && { acts: act(what, label, true) }) })
