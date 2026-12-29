@@ -43,7 +43,7 @@
       },
       { title: 'Tailscale on your iPhone', done: ready && s.near.length > 0, ...(s.near.length ? { text: near + (s.near.length > 1 ? ' are' : ' is') + ' in your private network.' } : { text: `Scan this with the camera of your iPhone, or look for Tailscale in the App Store. Sign in there as <b>${esc(s.login)}</b> and switch it on.`, more: s.store ? picture(s.store, 'Code that opens Tailscale in the App Store') : '' }) },
       { title: 'Connect your iPhone', done: s.phones.length > 0, ...connect(s, open) },
-      { title: 'Put it on your Home Screen', done: s.phones.some((p) => p.home), text: 'On your iPhone in Safari, tap ••• and then Share. Scroll down to Add to Home Screen, keep Open as Web App switched on and tap Add. From then on it opens like an app.', acts: act('home', 'Show me at Apple') },
+      { title: 'Put it on your Home Screen', done: s.phones.some((p) => p.home), text: 'On your iPhone, tap Share in Safari. It may be in the menu beside the address. Tap Add to Home Screen, which may be further down or behind View More. Keep Open as Web App switched on and tap Add. From then on it opens like an app.', acts: act('home', 'Show me at Apple') },
     ]
     const at = list.findIndex((x) => !x.done)
     // Everything is set up: one line is enough, and the way to connect one more phone.
