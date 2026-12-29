@@ -564,7 +564,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   // costs the engine a lot, only with a word in the message that speaks of it.
   if (first && !turn.looked && turn.truth?.act && (turn.truth.web || turn.truth.tool === 'research_web') &&
     ((((engine.state?.cacheRam ?? 4096) > 0 || used < 6000) && !engine.sortsSlowly) || /web|internet|online|offline|googl|look|search|brows|memory|knowledge|local|network|upload|computer|\bpc\b|laptop|privat|confiden|secret/i.test(ask)) &&
-    (await require('./need.cjs').offline(engine, ask, signal, lookup.chained(ask)).catch(() => { signal.throwIfAborted() }))) {
+    (await require('./need.cjs').offline(engine, ask, signal, lookup.chained(ask) ? lookup.parts(ask) : []).catch(() => { signal.throwIfAborted() }))) {
     const none = ' The person wants nothing about this on the web, so do not search there. '
     turn.truth = { note: turn.truth.web ? 'The answer to this changes from day to day, so you cannot know it.' + none + 'Look it up in a file of the project or with a connected service. If nothing there shows it, say that you did not find it, and name the best place to look.' : UNSURE + none + 'Say briefly that you do not know this for certain, and add only what you are sure of.' }
   }

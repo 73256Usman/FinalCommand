@@ -108,9 +108,14 @@ async function sort(engine, ask, signal) {
   const p = await kind(engine, ask, signal)
   return !p ? '' : p.L > 0.5 ? 'look' : p.W > 0.5 ? 'web' : p.T > 0.5 ? 'talk' : ''
 }
-// A long question with several clues and no such wish scored 0.60 to 0.68 on a real PC, and "do it without the web" scored 1.00. So for a question of that
-// kind the doubt alone is not enough: either the model is sure, or a word in the message speaks of keeping something back.
-const HELD = /(?<!\p{L})(?:without|offline|no (?:web|internet|online|search\p{L}*|google|browsing)|not? (?:use|search|go|look|send|share|tell)|don['’]?t|do not|never|must not|nobody|no one|nothing|avoid|skip|stay|keep|leave|private\p{L}*|privacy|confiden\p{L}*|secret\p{L}*|discreet\p{L}*|locally|only (?:from|with|use|the files)|(?:from|out of) (?:your )?(?:memory|head)|(?:your|own) (?:own )?knowledge|what you know|ohne|kein\p{L}*|nicht|niemand|privat|vertraulich|sans|pas|jamais|confidentiel\p{L}*|sin|nadie|nunca|senza|sem)(?!\p{L})/iu
-const offline = async (engine, ask, signal, several = false) => (await letters(engine, WISH, 'YN', 'Message: ' + String(ask).slice(0, 4000), signal)).Y > (several && !HELD.test(ask) ? 0.9 : 0.5)
+// A question with several clues blurs this: without any wish some scored 0.60 to 0.68, and "zero lookups" beside them no more. So each sentence of it is asked
+// about on its own, beside a plain question, because "leave Google out of it" alone says little. A list of words let one wish in five go to the web.
+const offline = async (engine, ask, signal, sentences = []) => {
+  const wish = async (s) => (await letters(engine, WISH, 'YN', 'Message: ' + s.slice(0, 4000), signal)).Y
+  const all = await wish(String(ask))
+  if (!sentences.length || all < 0.1 || all > 0.9) return all > 0.5
+  for (const s of sentences) if ((await wish('Who invented the zipper? ' + s)) > 0.5) return true
+  return false
+}
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
 module.exports = { kind, sort, offline, single, greeting }
