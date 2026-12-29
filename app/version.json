@@ -1,11 +1,11 @@
 {
-  "version": "0.9.13",
+  "version": "0.9.14",
   "notes": [
-    "Important: 0.9.12 could rebuild an existing Excel file and lose its colors and notes. That is repaired.",
-    "Copies and backups of Office files are real copies and keep everything.",
-    "A new number goes into the right cell and no longer over the name of its row.",
-    "Changing one row of a table leaves the other rows alone.",
-    "It also answers when little graphics memory is free, such as beside a game.",
-    "A wish to stay off the web is kept. Thanks to Tarun for all of these."
+    "New: talk to the app. Turn on Voice in the settings, say \"Hey Alfred\" and ask. It answers aloud, and you choose its name, voice and manner.",
+    "\"Open Spotify\", \"open my downloads\" or \"open youtube\" does just that, spoken or typed in Work.",
+    "PDF files can be changed: pages, forms, a signature, size and private text.",
+    "Two versions of a file can be compared: words in text, Word and PDF, cells in Excel and CSV.",
+    "Mails saved by Outlook (.msg) can be read, searched and shown as a page.",
+    "Auto asks less about steps that only look, and several reported issues are fixed. Thanks to Tarun for these four."
   ]
 }
