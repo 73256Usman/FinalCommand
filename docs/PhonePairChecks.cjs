@@ -390,5 +390,26 @@ function pages() {
   console.log('PASS the parts of the page and of the settings fit together')
 }
 const KNOWN = ['ff8f444986e27897', '2d21897bf5a7ac60', '7ac555feebc5f9fd']
+/** The page in the settings, in a stand-in for the window of the app. */
+async function steps() {
+  const parts = {}, window = {}, $ = (id) => (parts[id] ??= { innerHTML: '', isConnected: true, open: true, children: [{}, {}, {}], contains: () => false, querySelector: () => null })
+  const state = (pair, more) => ({ on: true, pc: 'ready', login: 'me@example.com', name: SITE, place: 7443, named: true, way: 'open', cert: 'ready', near: [], phones: [], log: [], pair, ...more })
+  let now = state(null)
+  const api = { phone: async () => now, phonePair: async () => ({ ...(now = state({ step: 'code', until: Date.now() + 120000 })), rows: qr(ORIGIN + '/#pair=' + 'A'.repeat(22)) }) }
+  require('node:vm').runInNewContext(fs.readFileSync(path.join(root, 'app', 'phone.js'), 'utf8'), { window, $, api, document: {}, esc: String, err: String, modal() {}, btn() {}, hide() {}, toast: assert.fail, setInterval() {}, clearInterval() {} })
+  const open = async (pair, more) => { now = state(pair, more); await window.showPhone() }, current = () => /<li class="now".*?<b>(.*?)<\/b>(.*?)<\/li>/s.exec($('phSteps').innerHTML).slice(1)
+  await open(null)
+  assert.equal(current()[0], 'Tailscale on your iPhone')
+  // Tailscale may hear of the iPhone late. Whoever asks for the code sees it all the same, and also why it was of no use.
+  $('phone').onclick({ target: { closest: () => ({ dataset: { do: 'pair' } }) }, preventDefault() {} })
+  await wait(20)
+  assert.equal(current()[0], 'Connect your iPhone')
+  assert.match(current()[1], /Point the camera.*Code that connects your iPhone.*>Stop</s)
+  await open({ step: 'late' })
+  assert.match(current()[1], /not valid any more/)
+  await open({ step: 'done' }, { phones: [{ id: 'a', name: 'iPhone', seen: 1 }] })
+  assert.equal(current()[0], 'Tailscale on your iPhone')
+  console.log('PASS the settings show the code even before Tailscale has named the iPhone')
+}
 pages()
-pairing().then(tailscale).then(settings).then(() => (process.exitCode = 0), (e) => console.error(e)).finally(() => setTimeout(() => process.exit(), 50))
+pairing().then(tailscale).then(settings).then(steps).then(() => (process.exitCode = 0), (e) => console.error(e)).finally(() => setTimeout(() => process.exit(), 50))
