@@ -100,13 +100,13 @@ function joined(before, tail) {
   return best.n < 2 ? '' : [...a.slice(0, best.i), ...b.slice(best.j)].join(' ')
 }
 // These words follow a "hey" that is meant for somebody else, so they never become a way to write the name.
-const EVERYDAY = /^(?:there|you|you guys|guys|man|what|that|it|is|the|everyone|everybody|all|sir|look|listen|wait|no|yes|yeah|and|so|how|who|where|when|why|can|do|did|now|this|here|he|she|they|we|i|me|my|baby|babe|honey|mom|dad|buddy|dude|bro)$/
+const EVERYDAY = /^(?:there|you|you guys|guys|man|what|that|it|is|the|everyone|everybody|all|sir|look|listen|wait|no|yes|yeah|and|so|how|who|where|when|why|can|do|did|now|this|here|he|she|they|we|i|me|my|baby|babe|honey|mom|dad|buddy|dude|bro|call|come|go|get|give|tell|let|make|take|say|see|to|on|in|of|a|an|name|us|him|her|them|your)$/
 // What was written when somebody said "Hey" and the name. It is kept as another way to write the name.
 function spelling(text, name) {
   const w = String(text || '').normalize('NFD').replace(/[^A-Za-z' -]/g, '').trim().split(/\s+/), glued = /^(?:hey|hay|hei|hai|hy|hi|he|ha)(?=[a-z]{2})/i
   if (/^(?:hey|hay|hei|hi|hello|he|ha|a|ok|okay)$/i.test(w[0])) w.shift()
   else if (glued.test(w[0])) w[0] = w[0].replace(glued, '')
   const s = w.join(' ').toLowerCase()
-  return w.length <= clean(name).split(' ').length + 1 && s.replace(/[^a-z]/g, '').length > 1 && s.length <= 24 && s !== clean(name).toLowerCase() && !EVERYDAY.test(s) ? s : ''
+  return w.length <= clean(name).split(' ').length + 1 && s.replace(/[^a-z]/g, '').length > 1 && s.length <= 24 && s !== clean(name).toLowerCase() && !EVERYDAY.test(s) && !w.every((x) => EVERYDAY.test(x.toLowerCase())) ? s : ''
 }
 module.exports = { called, pieces, encode, clean, check, usable, withoutName, since, joined, same, spelling, find }

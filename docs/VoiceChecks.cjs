@@ -36,7 +36,7 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
   assert.equal(words.withoutName('Hypria, what is new?', 'Priya'), 'what is new?'); assert.equal(words.since('and then he said okay Hey Faraz, open Chrome.', 'Faraz'), 'Hey Faraz, open Chrome.')
   // A name that nobody could guess from its letters is known by what was written when it was said.
   assert.ok(words.called('Hey Wakeen, open Chrome.', 'Joaquin') < 2); assert.equal(words.called('Hey Wakeen, open Chrome.', 'Joaquin', ['wakeen']), 2); assert.equal(words.withoutName('Hey Wakeen, open Chrome.', 'Joaquin', ['wakeen']), 'open Chrome.')
-  for (const [t, name, want] of [['Hey Shivan.', 'Siobhan', 'shivan'], ['HayPria', 'Priya', 'pria'], ['Hey there.', 'Priya', ''], ['Hey Priya.', 'Priya', ''], ['', 'Priya', ''], ['Hey you know what I mean today', 'Priya', '']]) assert.equal(words.spelling(t, name), want, t)
+  for (const [t, name, want] of [['Hey Shivan.', 'Siobhan', 'shivan'], ['HayPria', 'Priya', 'pria'], ['Hey there.', 'Priya', ''], ['Hey call me.', 'Kwame', ''], ['Hey Priya.', 'Priya', ''], ['', 'Priya', ''], ['Hey you know what I mean today', 'Priya', '']]) assert.equal(words.spelling(t, name), want, t)
   pass('every usable name is heard and taken off, and everything else is refused')
   for (const t of ['Stop.', 'never mind', 'Please be quiet', "That's all."]) assert.ok(S.enough(t), t)
   for (const t of ['Stop the server', 'cancel my meeting', 'nothing works on this PC']) assert.ok(!S.enough(t), t)
