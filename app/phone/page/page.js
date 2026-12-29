@@ -219,7 +219,7 @@ function use() {
 for (const name of ['pointerdown', 'keydown', 'input']) addEventListener(name, use, { passive: true, capture: true })
 // Safari shows that a button is pressed only on a page that listens for fingers.
 addEventListener('touchstart', () => {}, { passive: true })
-// Before the phone makes its small picture of the open apps, a plain sheet lies over the chats.
+// While another app is in front, a plain sheet lies over the chats. So nothing of them flashes up when the phone comes back.
 const cover = (on) => document.body.classList.toggle('away', on && screen === 'inside')
 const old = () => screen === 'inside' && Date.now() - used > idle
 function seen() {
@@ -232,12 +232,11 @@ function seen() {
 }
 addEventListener('visibilitychange', seen)
 addEventListener('pageshow', (e) => e.persisted && seen())
-for (const name of ['blur', 'pagehide']) addEventListener(name, () => cover(true))
-for (const name of ['focus', 'pointerdown']) addEventListener(name, () => cover(false))
+addEventListener('pagehide', () => cover(true))
+addEventListener('pointerdown', () => cover(false))
 setInterval(() => {
   if (document.hidden) return
-  // Face ID and other sheets of the phone take the focus and do not always tell that it is back.
-  if (document.hasFocus()) cover(false)
+  cover(false)
   if (old()) lock(UNUSED)
   if (newer && !signing && screen !== 'pair' && screen !== 'start' && inside.quiet()) void renew()
 }, 1000)

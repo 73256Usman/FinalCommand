@@ -387,22 +387,49 @@ const CHECKS = {
     await s.js(`window.testFocus = 'by itself'; words.focus = function (how) { window.testFocus = how; HTMLElement.prototype.focus.call(this, how) }`)
     await s.tap('#words')
     assert.deepEqual(await s.js('[document.activeElement.id, testFocus]'), ['words', { preventScroll: true }], 'Safari gets no reason to push the page up')
-    // Safari lays the keyboard over the page, which keeps its size. It only tells how much of the page can be seen, and from where on.
-    const keys = (tall, from = 0) => s.js(`
+    // The keyboard lies over the page. An app on the Home Screen only tells how much of the page can be seen, and from where on.
+    // Safari may make the page smaller as well. root: whether it does.
+    const keys = (tall, from = 0, root = false) => s.js(`
       const own = window.testOwn ||= Object.getOwnPropertyDescriptor(window, 'innerHeight'), say = (o, name, value) => Object.defineProperty(o, name, { configurable: true, get: () => value })
       if (${tall}) { say(window, 'innerHeight', ${tall}); say(visualViewport, 'height', ${tall}); say(visualViewport, 'pageTop', ${from}); say(visualViewport, 'offsetTop', ${from}) }
       else { Object.defineProperty(window, 'innerHeight', own); for (const n of ['height', 'pageTop', 'offsetTop']) delete visualViewport[n] }
+      if (${root}) say(document.documentElement, 'clientHeight', ${tall}); else delete document.documentElement.clientHeight
       visualViewport.dispatchEvent(new Event('resize'))
+      await Promise.all(inside.getAnimations().map((a) => a.finished))
       await new Promise(requestAnimationFrame)
-      const place = (n) => { const r = n.getBoundingClientRect(); return { top: Math.round(r.top), end: Math.round(r.bottom) } }
+      const place = (n) => { const r = n?.getBoundingClientRect(); return r && { top: Math.round(r.top), end: Math.round(r.bottom) } }
       return { head: place(chat.querySelector('header')), last: place(flow.lastElementChild), below: place(below), box: place(box), name: place(document.getElementById('name')) }`)
     const whole = await keys(0)
     assert(whole.head.top === 0 && whole.below.end === s.height && whole.last.end < whole.box.top, JSON.stringify(whole))
-    for (const from of [0, 330]) {
-      const at = await keys(384, from)
-      assert(at.head.top === from && at.below.end === from + 384 && at.box.end > from + 370 && at.name.end < at.last.top && at.last.end < at.box.top, JSON.stringify([from, at]))
+    for (const [from, root] of [[0, false], [330, false], [0, true], [330, true]]) {
+      const at = await keys(384, from, root)
+      assert(at.head.top === from && at.below.end === from + 384 && at.box.end > from + 370 && at.name.end < at.last.top && at.last.end < at.box.top, JSON.stringify([from, root, at]))
     }
     assert.deepEqual(await keys(0), whole)
+    // The greeting stands between the head and the box, and steps back where a long text leaves no room for it.
+    await s.tap('#new')
+    const hello = () => s.js(`const r = welcome.getBoundingClientRect(); return [welcome.checkVisibility({ visibilityProperty: true }), r.top >= chat.querySelector('header').getBoundingClientRect().bottom - 1, r.bottom <= below.getBoundingClientRect().top + 1]`)
+    await keys(384)
+    assert.deepEqual(await hello(), [true, true, true])
+    await s.write(Array.from({ length: 12 }, (_, i) => 'Line ' + i).join('\n'))
+    await s.until('welcome.classList.contains("tight")')
+    assert.equal((await hello())[0], false)
+    await s.js(`words.value = ''; words.dispatchEvent(new Event('input'))`)
+    await s.until('!welcome.classList.contains("tight")')
+    assert.deepEqual(await hello(), [true, true, true])
+    await keys(0)
+  },
+  async 'The page goes along with the keyboard, and stands still for who wants no movement'() {
+    const { s } = await world({ chats: few })
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.tap('#words')
+    const open = () => s.js(`Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => 384 }); visualViewport.dispatchEvent(new Event('resize'))
+      const early = below.getBoundingClientRect().bottom, moves = inside.getAnimations(); await Promise.all(moves.map((a) => a.finished))
+      const late = below.getBoundingClientRect().bottom; delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')); await Promise.all(inside.getAnimations().map((a) => a.finished))
+      return [early, moves.length, late, below.getBoundingClientRect().bottom]`)
+    assert.deepEqual(await open(), [s.height, 1, 384, s.height])
+    await s.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    assert.deepEqual(await open(), [384, 0, 384, s.height])
   },
   async 'Nothing is fixed to the whole screen, or Safari keeps its colour behind the bars'() {
     const { s } = await world({ chats: few })
@@ -499,6 +526,9 @@ const CHECKS = {
     assert.deepEqual(await s.js(`[[20, 20], [200, 400], [200, 840]].map(([x, y]) => document.elementFromPoint(x, y).id)`), ['cover', 'cover', 'cover'])
     await until(() => !pc.net.live, 'the end of the live answer')
     await s.away(false)
+    assert.notEqual(await s.js(`document.elementFromPoint(200, 400).id`), 'cover')
+    // A sheet of the phone or its keyboard may take the focus and not say when it is back. The page is still in use then.
+    await s.js(`dispatchEvent(new Event('blur'))`)
     assert.notEqual(await s.js(`document.elementFromPoint(200, 400).id`), 'cover')
     await until(() => pc.net.live === 1, 'the live answer again')
     await s.away(true)
@@ -698,12 +728,40 @@ const CHECKS = {
     await s.sees('Safari did not keep the sign-in.')
     assert(!(await s.all()).includes('Plan for the week'))
   },
+  async 'On the Home Screen a strip in the colour of the page lies under the clock, and makes way for a sheet'() {
+    const { s } = await world({ chats: few }), look = () => s.js(`const r = strip.getBoundingClientRect(), c = getComputedStyle(strip); return [r.left, r.top, r.width, r.height, c.position, c.backgroundColor === getComputedStyle(document.body).backgroundColor]`)
+    await s.here()
+    await s.js(`document.documentElement.style.setProperty('--top', '62px')`)
+    assert.deepEqual(await look(), [0, 0, 393, 62, 'fixed', true])
+    await s.tap('Plan for the week'); await s.sees('Can you plan')
+    // iOS keeps the colour of a strip that is still there when the sheet comes, so it is gone for a moment before that.
+    await s.js(`
+      let frame = 0; window.testGone = 0
+      const count = () => { frame++; if (strip.hidden) testGone ||= frame; requestAnimationFrame(count) }, show = sheet.showModal
+      count()
+      sheet.showModal = function () { window.testShown = testGone && frame - testGone; show.call(this) }`)
+    await s.tap('#mode'); await s.until('sheet.open')
+    assert.deepEqual(await s.js('[strip.hidden, testShown > 0]'), [true, true])
+    await s.tap('#shut'); await s.until('!sheet.open && !strip.hidden')
+    // The same goes for the change to the light look.
+    await s.js('testGone = 0')
+    await s.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
+    await s.until('testGone && !strip.hidden')
+    assert.deepEqual(await look(), [0, 0, 393, 62, 'fixed', true])
+    await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)
+    await s.tap('#more'); await s.tap('Lock now'); await s.sees('Locked')
+    assert.equal(await s.js('strip.hidden'), true)
+  },
   async 'In Safari it says how the page gets onto the Home Screen'() {
     const { s } = await world({ home: false, chats: few })
     await s.here()
     await s.sees('Put it on your Home Screen')
     await s.tap('Hide this')
     await s.loses('Put it on your Home Screen')
+    // Safari has its own bars, and the title is sharp there without the strip.
+    assert.equal(await s.js('strip.hidden'), true)
+    await s.tap('#more'); await s.until('sheet.open'); await s.tap('#shut'); await s.until('!sheet.open')
+    assert.equal(await s.js('strip.hidden'), true)
   },
 }
 for (const [width, height, letters, what] of [[320, 568, 0, 'the smallest phone'], [393, 852, 0, 'a usual phone'], [320, 568, 28, 'the smallest phone with large letters'], [393, 852, 53, 'a usual phone with the largest letters'], [844, 390, 0, 'a phone that lies on its side']])

@@ -15,7 +15,7 @@ const WELCOME = {
 
 // host: ask(name, body), follow(chat, on, over), lock(), leave(), fromHome. at: the open chat, '' for a new one, null for the list.
 let host, on = false, at = null, chats = [], projects = [], pc = { models: [], levels: [], level: 2, model: 'auto' }, have = '', talk = empty(), drawings = {}
-let poll, round = 0, stop = null, tries = 0, frame = 0, low = true, held = false, resting = 0, leaving = false, hintGone = false, welcome = ''
+let poll, round = 0, stop = null, tries = 0, frame = 0, low = true, was = 0, held = false, resting = 0, leaving = false, hintGone = false, welcome = ''
 // What the person chose last for a new chat. These are settings, not words, so the phone may remember them.
 const kept = { get: (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch {} } }
 const first = { mode: kept.get('mode') === 'auto' ? 'auto' : 'ask', project: '' }
@@ -93,7 +93,7 @@ function take(r) {
   pc = { ...pc, ...r }
   have = r.have
   // Whether the model may be changed depends on what the PC does right now, also while its sheet is open.
-  if (worked !== pc.busy && $('sheet').open && $('sheetTitle').textContent === MODEL) pickModel()
+  if (worked !== pc.busy && up() && $('sheetTitle').textContent === MODEL) pickModel()
   const mine = chats.find((c) => c.id === at)
   if (mine && !talk.title) talk.title = mine.title
   if (at === null) list()
@@ -113,7 +113,7 @@ async function tick() {
     line(e.away ? 'Your PC does not answer. Trying again.' : e.message)
     next = 3000
   }
-  poll = setTimeout(tick, next || ($('sheet').open && pc.busy ? 1500 : at === null ? 5000 : 10000))
+  poll = setTimeout(tick, next || (up() && pc.busy ? 1500 : at === null ? 5000 : 10000))
 }
 function line(text) {
   if ($('line').textContent !== text) $('line').textContent = text
@@ -177,7 +177,7 @@ function back() {
 }
 addEventListener('popstate', (e) => {
   if (!on) return
-  if ($('sheet').open) $('sheet').close()
+  shutSheet()
   go(e.state?.chat ?? null, { way: '', still: !leaving })
   leaving = false
 })
@@ -334,8 +334,11 @@ function paint() {
 }
 // The newest line stays in sight, unless the person reads further up or has a finger on the screen.
 function follow() {
-  const s = $('chatScroll')
-  if (low && !held) s.scrollTop = s.scrollHeight
+  const s = $('chatScroll'), hello = $('welcome')
+  // What the page moves by itself does not count as the person going up.
+  if (low && !held) { s.scrollTop = s.scrollHeight; was = s.scrollTop }
+  // A long text and the keyboard may leave no room for the greeting.
+  hello.classList.toggle('tight', hello.scrollHeight > hello.clientHeight)
   $('down').hidden = at === null || s.scrollHeight - s.scrollTop - s.clientHeight < 240
 }
 /**
@@ -465,13 +468,28 @@ async function halt() {
 }
 
 // ---- Choices come up from below, where the thumb is
+let soon = false
+const up = () => soon || $('sheet').open
 function sheet(title, ...parts) {
   $('words').blur()
   $('sheetTitle').textContent = title
   $('sheetBody').replaceChildren(...parts)
-  if (!$('sheet').open) $('sheet').showModal()
+  if (up()) return
+  soon = true
+  strip(() => { if (soon) $('sheet').showModal(); soon = false })
 }
-const shutSheet = () => $('sheet').close()
+const shutSheet = () => { soon = false; $('sheet').close() }
+/**
+ * On the Home Screen iOS blurs what lies under the clock, and a part of the title row with it. It leaves that where something
+ * is fixed to the upper edge, and takes the colour of that for the place under the clock. It would keep this colour when a
+ * sheet darkens the page or the phone changes to its dark look, so the strip is taken away for a moment before that.
+ */
+function strip(then) {
+  const back = () => ($('strip').hidden = !on || !host.fromHome || up())
+  if ($('strip').hidden) return then?.(), back()
+  $('strip').hidden = true
+  requestAnimationFrame(() => requestAnimationFrame(() => { then?.(); back() }))
+}
 function choices(label, list, now, pick) {
   return make('div', { className: 'choices', role: 'radiogroup', ariaLabel: label }, ...list.map(([id, name, hint, off]) => make('button', { type: 'button', role: 'radio', ariaChecked: String(id === now), disabled: !!off, onclick: () => { shutSheet(); if (id !== now) pick(id) } }, make('span', {}, make('b', { textContent: name }), ...(hint ? [make('small', { textContent: hint })] : [])), ...(id === now ? [icon('check')] : []))))
 }
@@ -487,7 +505,7 @@ function setMode(mode) {
 }
 const MODEL = 'Model'
 function pickModel() {
-  const off = pc.busy, fresh = !$('sheet').open
+  const off = pc.busy, fresh = !up()
   const change = (model) => host.ask('model', { model }, 20000).then((r) => { pc = { ...pc, ...r }; dress(); void tick() }, slip)
   sheet(MODEL, choices(MODEL, [['auto', 'Auto', 'The best fit for your PC' + (pc.model === 'auto' && running() ? ', now ' + running().label : ''), off], ...pc.models.map((m) => [m.id, m.label, m.hint, off])], pc.model, change), note(off ? 'Your PC is working. When the answer is done, you can change the model.' : 'This changes it for all chats on your PC. Loading another model takes a moment.'))
   if (fresh) void tick()
@@ -505,16 +523,27 @@ function menu() {
     make('button', { type: 'button', className: 'red', onclick: () => sheet('Sign out this iPhone?', note('To connect it again, you need to scan a new code at your PC.'), make('div', { className: 'pair' }, make('button', { type: 'button', textContent: 'Cancel', onclick: shutSheet }), make('button', { type: 'button', className: 'red', textContent: 'Sign out', onclick: () => { shutSheet(); host.leave().catch(slip) } }))) }, make('span', {}, make('b', { textContent: 'Sign out this iPhone' })))))
 }
 
-// ---- The keyboard lies on top of the page, and the page keeps its size below it. What is left of it above the keyboard is
-// measured here, and the head, the newest lines and the message box share that place.
+// ---- The keyboard lies on top of the page. What is left of it above the keyboard is measured here, and the head, the newest
+// lines and the message box share that place. An app on the Home Screen keeps its size below the keyboard. Safari may make the
+// page smaller by itself and push it up as well. So the height without a keyboard is remembered, and what can be seen counts.
 const view = window.visualViewport
+let tall = 0, wide = 0, room = ''
+const writes = () => !!document.activeElement?.matches('textarea, input')
 function fit() {
-  const s = $('inside').style, typing = document.activeElement?.matches('textarea, input') && view?.scale < 1.02
-  const over = !!typing && document.documentElement.clientHeight - view.height > 1
-  s.height = over ? view.height + 'px' : ''
-  s.top = over ? view.pageTop + 'px' : ''
-  $('inside').classList.toggle('keys', over)
-  follow()
+  const box = $('inside'), root = document.documentElement
+  if (!view || view.scale > 1.02) return
+  if (root.clientWidth !== wide) [wide, tall] = [root.clientWidth, 0]
+  tall = Math.max(tall, root.clientHeight, view.height)
+  const over = writes() && (tall - view.height > 1 || view.pageTop > 1)
+  if (!over && view.pageTop > 0) scrollTo(0, 0)
+  box.style.top = over ? view.pageTop + 'px' : ''
+  const now = over ? view.height + 'px' : ''
+  if (now === room) return
+  const from = box.offsetHeight
+  box.style.height = room = now
+  box.classList.toggle('keys', over)
+  // The keyboard takes a moment to come and to go, and the message box goes along with it.
+  if (from && !matchMedia('(prefers-reduced-motion: reduce)').matches) box.animate([{ height: from + 'px' }, { height: box.offsetHeight + 'px' }], { duration: 280, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
 }
 /** Safari would push the whole page up to show a box that gets the keyboard. The page makes room by itself, so nothing has to move. */
 const type = (box) => box.focus({ preventScroll: true })
@@ -539,6 +568,8 @@ function bind() {
   $('halt').onclick = halt
   $('shut').onclick = shutSheet
   $('sheet').onclick = (e) => e.target === $('sheet') && shutSheet()
+  $('sheet').onclose = () => strip()
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => strip())
   box.oninput = () => { grow(); dress() }
   // The box on the list starts a new chat. It stays where it is, so the keyboard stays too.
   box.onfocus = () => at === null && go('')
@@ -548,7 +579,6 @@ function bind() {
   // A tap on a button of the box does not close the keyboard first, which would move the button away.
   $('box').addEventListener('pointerdown', (e) => e.target.closest('button') && e.preventDefault())
   const s = $('chatScroll')
-  let was = 0
   s.addEventListener('scroll', () => {
     const left = s.scrollHeight - s.scrollTop - s.clientHeight
     // On the way down to the newest line more of the answer comes in. Only who goes up again leaves it.
@@ -558,10 +588,13 @@ function bind() {
     if (s.scrollTop < 30 && talk.ready && !low) void older()
   }, { passive: true })
   s.addEventListener('touchstart', touch, { passive: true })
-  // The lists end above the message box, however high it is.
-  new ResizeObserver(() => { $('inside').style.setProperty('--below', $('below').offsetHeight + 'px'); follow() }).observe($('below'))
+  // The lists end above the message box, however high it is, and the newest line stays above it.
+  const sizes = new ResizeObserver(() => { $('inside').style.setProperty('--below', $('below').offsetHeight + 'px'); follow() })
+  for (const id of ['below', 'chatScroll']) sizes.observe($(id), { box: 'border-box' })
   for (const name of ['resize', 'scroll']) view?.addEventListener(name, fit)
-  for (const name of ['focusin', 'focusout', 'resize']) addEventListener(name, fit)
+  for (const name of ['focusin', 'focusout', 'resize', 'scroll']) addEventListener(name, fit)
+  // Not every change is told, for example the narrow bar that comes with a keyboard from outside.
+  setInterval(() => on && writes() && fit(), 400)
   fetch('/steps.json').then((r) => r.json()).then((d) => { drawings = d; if (on) paint() }, () => {})
 }
 
@@ -571,6 +604,7 @@ export function enter(given) {
   bind()
   on = true
   $('inside').hidden = false
+  strip()
   const to = history.state?.chat ?? null
   at = undefined
   go(to, { way: '', still: true })
@@ -583,10 +617,10 @@ export function leave() {
   stop?.()
   clearTimeout(poll)
   round++
-  if ($('sheet').open) $('sheet').close()
+  shutSheet()
   $('words').blur()
   $('words').value = $('query').value = ''
-  $('inside').hidden = true
+  $('inside').hidden = $('strip').hidden = true
   for (const id of ['rows', 'flow']) { $(id).had = undefined; $(id).replaceChildren() }
   for (const id of ['name', 'welcome', 'said', 'toast', 'line']) $(id).textContent = ''
   for (const x of [...posts.values()]) {
@@ -613,4 +647,4 @@ export function sleep() {
   stop?.()
 }
 /** Whether something would be lost if the page loaded anew right now. */
-export const quiet = () => !on || (!$('words').value.trim() && !drafts.size && !posts.size && !$('sheet').open && document.activeElement !== $('words'))
+export const quiet = () => !on || (!$('words').value.trim() && !drafts.size && !posts.size && !up() && document.activeElement !== $('words'))
