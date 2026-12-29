@@ -390,6 +390,15 @@ async function lasting() {
   const rows = upload('goals.csv', 'name,team,goals\n' + Array.from({ length: 9 }, (_, i) => `P${i},${i % 2 ? 'Red' : 'Blue'},${i}`).join('\n')), sum = await whole('Which team scored the most goals in total?', [rows]), told = JSON.stringify(sum.sent.messages)
   check(sum.sent.tool_choice === 'required' && /What is attached is a table/.test(told) && /name,team,goals/.test(told), '176: rows are added up by a script', sum.truth)
   check((await whole('What is this file about?', [rows])).sent.tool_choice !== 'required' && (await whole('How many bags are there in total?', [upload('n.txt', 'We have 3 bags and 2 boxes.')])).sent.tool_choice !== 'required', '176: and only then')
+  // 260: a report is read by a script too when as many lines of notes stand around its table as the table has. The table must hold numbers.
+  const dividends = '# Dividends\n\nAll amounts in pence per share.\n\n|  | Pence per share |  |\n|---|---|---|\n|  | 2019 | 2018 |\n| Interim dividend | 4.10 | 3.85 |\n| Final dividend | 8.40 | 7.90 |\n| Special dividend | 1.00 | 0.50 |\n| Total | 13.50 | 12.25 |\n\n## Notes\n\nThe final dividend was approved in May.\n\nIt is paid in July.\n\nShares held in trust get none.\n\nThe policy did not change.\n'
+  const change = 'Using the attached financial report (dividends.md), answer accurately: What is the percentage change in the final dividend from 2018 to 2019?', notes = upload('dividends.md', dividends), asks = async (ask, ...files) => { const r = await whole(ask, files); return [r.sent.tool_choice === 'required' && /run_python script first/.test(JSON.stringify(r.sent.messages)), JSON.stringify(r.sent.messages), r.truth] }
+  const [forced, given, why] = await asks(change, notes)
+  check(forced && why?.tool === 'run_python' && /What is attached holds a table/.test(given) && /holds the 4 rows of the table in dividends\.md as a clean CSV/.test(given), '260: the table of a report with many notes is worked out by a script', why)
+  check((await asks(change.replace('.md', '.txt'), upload('dividends.txt', dividends + 'One more line.\n\n'.repeat(40))))[0] && (await asks(change + ' Name the line of the file it stands in.', notes))[0], '260: also with far more notes, and when the lines are numbered')
+  check(!(await asks('What does this report say about the policy?', notes))[0], '260: a question without a calculation needs no script')
+  const words = '# Terms\n\n| No. | Term | Meaning |\n|---|---|---|\n| 1 | Interim | paid within the year |\n| 2 | Final | approved by the owners |\n| 3 | Scrip | shares in place of cash, since 2019 |\n\nFirst note.\n\nSecond note.\n\nThird note.\n\nFourth note.\n\nFifth note.\n'
+  for (const [name, data] of [['terms.md', words], ['prose.md', dividends.replace(/^\|.*\n/gm, 'The final dividend was 8.40 | 7.90 pence.\n')], ['one.md', dividends.replace(/^\| (?:Interim|Special|Total|Final).*\n/gm, '')]]) check(!(await asks('How many kinds of dividend are there in total?', upload(name, data)))[0], '260: words, prose and a table without rows are none: ' + name)
   // A script that broke off is repaired before the answer, twice at most. One that ran is not asked for again.
   const broke = JSON.stringify({ exitCode: 1, stdout: '', stderr: "KeyError: 'team'", timedOut: false }), bad = () => step('run_python', { code: 'x = ' + ids }, broke), after = (steps) => whole('Which team scored the most goals in total?', [rows], { session: sum.session, step: 2, steps })
   const again = await after(bad()), third = await after([...bad(), ...bad(), ...bad()]), good = await after([...bad(), ...ran('Red 16')])
@@ -1479,10 +1488,45 @@ async function finished() {
   check(!talk.calls.some(([name]) => name === 'write'), '222: a question about the file writes nothing', talk.calls)
   for (const f of ['bowling.py', 'INSTRUCTIONS.md']) fs.rmSync(path.join(dir, f))
 }
+// 267: a search in the saved pages without quotes is one too, and the app takes these steps by itself, so the list of tools that the model reads stays the same.
+async function savedPages() {
+  const archive = app('web-archive.cjs'), found = (s) => archive.parse(s)?.name === 'find_reference' ? archive.parse(s).query : undefined
+  for (const [ask, want] of [
+    ['Search saved sources for documentation', 'documentation'], ['Search saved sources for "documentation"', 'documentation'], ["search my saved pages for 'retention maximum'.", 'retention maximum'],
+    ['Can you search the saved references for retention maximum please?', 'retention maximum'], ['Find in saved pages for example.org', 'example.org'], ['search saved sources for Zürich 2026', 'Zürich 2026'],
+    ['search saved sources for the word documentation', 'documentation'], ['search saved sources for "terms and conditions"', 'terms and conditions'],
+  ]) check(found(ask) === want, '267: ' + ask, archive.parse(ask))
+  for (const ask of [
+    'search saved sources for prices and also email Bob', 'search saved sources for prices then write report.md', 'search saved sources for prices, and email Bob', 'search saved sources for https://example.org/a',
+    'search saved sources for what the retention limit is', 'search saved sources for anything about retention', 'search saved sources for prices to compare them', 'search saved sources for "', 'search saved sources for ...', 'search saved sources', 'search the archive for invoices', 'search the web for documentation', 'search saved sources for ' + 'a'.repeat(97),
+  ]) check(!archive.parse(ask), '267: this is no plain search: ' + ask, archive.parse(ask))
+  const names = Object.keys(archive.desc), page = 'https://www.iana.org/help/example-domains'
+  all.push(...tools(...names))
+  try {
+    const session = 'saved', plain = await whole('Write a poem about rain', [], { session })
+    const list = (r) => r.sent?.tools?.map((t) => t.function.name).join()
+    check(plain.sent && !names.some((n) => list(plain).includes(n)), '267: a plain request shows no archive tool', list(plain))
+    let before = []
+    for (const [ask, name, result] of [['Archive ' + page, 'save_reference', 'Saved Example Domains'], ['Show saved sources', 'list_references', '1 saved sources'], ['Search saved sources for documentation', 'find_reference', 'Example Domains [documentation]']]) {
+      const one = await whole(ask, [], { session, before })
+      check(JSON.stringify(one.calls) === JSON.stringify([[name, {}]]) && !one.sent && !one.asked.length, '267: the app takes the step for "' + ask + '" and the model reads nothing', [one.calls, one.asked, one.sent && list(one)])
+      // The call goes the way of the real one. Only the archive itself, which needs Python, is a stand-in.
+      let meant
+      bridge.onWorkTool = async (x) => ((meant = x.intent.extension), { label: 'Saved sources', evidence: result })
+      const answer = await (await fetch(`http://127.0.0.1:${bridge.port}/work-tool`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': session }, body: JSON.stringify({ name, args: {} }) })).json()
+      check(meant?.name === name && (name !== 'find_reference' || meant.query === 'documentation'), '267: the tool gets what the person named', meant)
+      const steps = step(name, {}, JSON.stringify(answer)), two = await whole(ask, [], { session, before, step: 2, steps })
+      check(two.text.includes(result) && !two.calls.length && !two.sent, '267: and shows the result as it is', [two.text, two.calls, two.sent && list(two)])
+      before = [...before, user(ask), ...steps, { role: 'assistant', content: two.text }]
+    }
+    const next = await whole('Write a poem about snow', [], { session, before })
+    check(list(next) === list(plain), '267: the next message has the same tools as before', [list(plain), list(next)])
+  } finally { all.length -= names.length; bridge.onWorkTool = undefined }
+}
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished]
+  const all = [quoted, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
