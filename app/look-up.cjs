@@ -42,16 +42,39 @@ const PERSONAL = /\b(?:my|mine|our|ours|us|we|colleagues?|clients?|customers?|in
 const PREFACE = /^\W*(?:i['’]?m|i am|we['’]?re|we are) (?:putting together|writing|preparing|working on|compiling|making|doing|researching)\b[^.?!:]*[.:]\s+/i
 const HIDDEN = new RegExp(`\\bname (?:of )?(?:the|an?) (?:[\\p{L}'’-]+ ){0,3}?(?:${THING})\\b|\\ban? (?:[\\p{L}'’-]+ ){0,3}?(?:${THING}),? (?:that|which|who|whose|where|published|released|unveiled|built|founded|incorporated|based on the following)\\b`, 'iu')
 // What stands in a picture or in the message itself is not looked for on the web.
-const HERE = /\b(?:pictures?|photos?|images?|screenshots?|attached|sign say|bug|class|variable|field|guess what|a second|the (?:first|second|other) one|is older|was longer)\b/i
+const HERE = /\b(?:pictures?|photos?|images?|screenshots?|attached|sign say|bug|class|variable|field|guess what|a second|the (?:first|second|other) one)\b/i
 const MAKER = /\b(?:creator|inventor|author|founder|developer|composer|director|designer|architect)s? of (?:the )?\p{Lu}/u
 // "It sold 300 tickets a day at 5 euros each. How much more ..." is a sum with its own numbers, and "Write a story about a novel that ..." is no question.
 const COUNTS = /\b(?:each|per (?:day|week|month|year|hour|person|piece)|an? (?:day|week|month|hour)|how much|in (?:this|the) (?:sentence|text)|above)\b/i, MAKES = /^\W*(?:please\s+)?(?:write|draft|create|make|build|compose|translate|summari[sz]e|rewrite|proofread|invent)\b/i
 const SOUGHT = /^\W*(?:(?:can|could) you\s+|please\s+)*(?:name|identify|find|guess)\b|\b(?:search|look)ing for (?:the )?(?:name|title|identity)\b/i
 const WHICH = /^\W*(?:(?:and|so|then|now|please)\s+)*(?:who|whom|whose|which|what|when|where|how|in|on|at|by|from|to|name|identify|tell|can|could|do you know)\b/i
+// "This deceased American singer and songwriter who ... How many letters are in his name?" hides its thing behind "this". Prizes and records that the whole world knows count as clues.
+const THIS = new RegExp(`\\bthis (?:[\\p{L}'’-]+ ){0,3}?(?:${THING})(?: and [\\p{L}'’-]+)?,? (?:that|which|who|whose|where)\\b`, 'iu')
+const WORLD = /\b(?:Guinness (?:World Records?|Book)|Olympics?|Nobel|Grammys?|Academy Awards?|Emmys?|Pulitzer|Booker Prize|World Cup|World Championships?|United Nations|UNESCO)\b/g
+// "Who is older, Jack or Jill?" is worked out from the message. "Which film was longer - The Godfather or his film" is about works with a title.
+const AGAINST = /\b(?:is older|was longer)\b/i
+const TITLED = (last) => /\b(?:films?|movies?|novels?|books?|songs?|albums?|operas?|symphon(?:y|ies)|series)\b/i.test(last) && /\bThe \p{Lu}|\p{Lu}[\p{L}'’-]+ \p{Lu}|["“]\p{Lu}/u.test(last.replace(/^\W*\w+\s/, ''))
+// "This individual won a Best Director Award at the 33rd Japan Academy Prize ceremony": a person who is not named, known for something public.
+const WHO = '(?:individual|person|man|woman|figure)'
+const SOMEONE = new RegExp(`\\bthis (?:[\\p{L}'’-]+ ){0,3}?${WHO},? (?:(?:who|that|has|had|was|is|also|once|both) )*(?:won|directed|composed|invented|discovered|founded|published|released|recorded|awarded|nominated|(?:best |well |widely )?known (?:for|as)|famous for)\\b`, 'iu')
+const FAME = /\b(?:awards?|prizes?|medals?|championships?|olympics?|world cup|films?|movies?|novels?|albums?|operas?|symphon(?:y|ies))\b/i
+const TITLES = /\p{Lu}[\p{L}'’-]+ \p{Lu}[\p{L}'’-]+/u
+// "As of December 31, 2013, the following information is true about an individual: - ...": a list of clues, as a quiz gives it.
+const LISTED = new RegExp(`\\bfollowing (?:\\p{L}+ ){0,2}?(?:is|are|was|were|holds?) (?:all )?true (?:about|of|for) an? (?:[\\p{L}'’-]+ ){0,3}?${WHO}\\b`, 'iu')
+// Money, health and work of somebody without a name are a private matter all the same, and so is advice about them.
+const PRIVATE = /\b(?:salar\w+|incomes?|wages?|tax\w*|insur\w*|pensions?|benefits?|eligib\w*|diagnos\w*|symptoms?|medicat\w*|treatments?|prescri\w*|employees?|applicants?|candidates?|suspects?|should)\b/i
+function person(s, last) {
+  if (PRIVATE.test(s) || AFFAIRS.test(last)) return false
+  if (LISTED.test(s)) return (s.match(ERA) || []).length > 0
+  return SOMEONE.test(s) && FAME.test(s) && TITLES.test(s)
+}
 function clued(ask) {
   const s = String(ask).replace(PREFACE, ' ').trim(), last = parts(s).findLast(asks) || ''
-  if (s.length < 120 || PERSONAL.test(s) || COUNTS.test(s) || MAKES.test(s) || HERE.test(s) || !(WHICH.test(last) || SOUGHT.test(s))) return false
-  if (HIDDEN.test(s) && (s.match(EVENT) || []).length > 0 && (s.match(EVENT) || []).length + (s.match(ERA) || []).length > 1) return true
+  if (s.length < 120 || PERSONAL.test(s) || COUNTS.test(s) || MAKES.test(s) || HERE.test(s) || (AGAINST.test(s) && !TITLED(last)) || !(WHICH.test(last) || SOUGHT.test(s))) return false
+  const events = (s.match(EVENT) || []).length, eras = (s.match(ERA) || []).length
+  if (HIDDEN.test(s) && events > 0 && events + eras > 1) return true
+  if (THIS.test(s) && events > 0 && events + eras + (s.match(WORLD) || []).length > 1) return true
+  if (person(s, last)) return true
   // "Consider the creator of SQLite, who ... In what year was it released, and where did its creator study?"
   return MAKER.test(s) && names(last).length > 0 && last.search(EVENT) >= 0
 }
@@ -69,10 +92,17 @@ function riddle(ask) {
   if (list.length < 2 || !list.some(asks)) return false
   return list.some((s, i) => [...s.matchAll(/\ban? (?:\p{Ll}[\p{L}-]* |\p{Lu}[\p{L}-]* ){0,3}?(\p{Ll}{3,})\b/giu)].some((m) => new RegExp(`\\b(?:the|that|this)\\s(?:[\\p{L}-]+\\s){0,2}?${m[1]}\\b`, 'iu').test(list.slice(i + 1).join(' '))))
 }
+// "Badminton has seen countries dominate. Who is the mayor of the largest city of the country that holds the most titles according to the Guinness World Records?":
+// the question says all by itself and asks about something that the whole world knows. What stands before it only leads to it.
+// An account of people names them, and then nothing of it goes to the web.
+function alone(ask) {
+  const list = parts(ask), last = list.at(-1) || '', before = list.slice(0, -1).join(' ').replace(/:\s+\p{Lu}/gu, (m) => m.toLowerCase())
+  return asks(last) && !names(before).length && last.search(WORLD) >= 0 && (last.match(LINK) || []).length > 1 && !PERSONAL.test(ask) && !COUNTS.test(ask) && !MAKES.test(ask) && !HERE.test(ask) && !/\b(?:he|she|they|it|his|her|hers|him|their|them|its)\b/i.test(last)
+}
 // A longer account with a question behind it has its answer in the account. It may be private as well, so it starts no search.
 function story(ask) {
   const told = parts(ask).filter((s) => !asks(s) && s.length > 12)
-  return (told.length > 1 || told.join(' ').length > 120) && !riddle(ask)
+  return (told.length > 1 || told.join(' ').length > 120) && !riddle(ask) && !alone(ask)
 }
 // "The birthplace of the composer of the anthem of the country that won in 1994" is four questions in one.
 function chained(ask) {
@@ -84,9 +114,15 @@ function chained(ask) {
 const DATED = new RegExp(`\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}|\\b(?:1\\d|20)\\d\\d(?:s\\b)?|\\b\\d+(?:st|nd|rd|th)\\b`, 'g')
 const COUNT = /(?<![\p{L}\p{N}.,])\d[\d.,]*(?:\/\d+)?(?!\p{L}|-\d)|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|dozen|half|quarter|third|double|twice|triple)\b/giu
 const WANTS = /\b(?:how (?:many|much|old|long|far|fast)|what (?:is|was|are|were|does|do|did|will)|find|calculate|compute|after how|in how)\b/i
+// "A player was the oldest of five and came back after 16 months. What is that nickname?" asks for a name. The numbers in it are clues and nothing
+// is worked out from them. An account of the person, and a puzzle that lists its people ("Anna, Ben and Cara sit in a row"), stay as they were.
+const ENTITLED = /\b(?:what (?:is|was|are|were)|find)\s+(?:(?!(?:of|in|on|at|for|per|to|by|from|with|and|or)\b)[\p{L}\p{N}'’-]+\s+){0,3}?(?:names?|nicknames?|surnames?|pseudonyms?|titles?|nationality|profession|occupation|birthplace|hometown|city|town|village|country)(?=\s*(?:[?.!,;"”)]|$)|\s+(?:of|that|which|who|where|in|he|she|it|they|the|given|used)\b)/iu
+const PEOPLE = /\p{Lu}[\p{L}'’-]+, (?:\p{Lu}[\p{L}'’-]+, )*\p{Lu}[\p{L}'’-]+,? (?:and|or) \p{Lu}/u
+const naming = (ask, last) => ENTITLED.test(last) && !WANTS.test(last.replace(ENTITLED, ' ')) && !PERSONAL.test(ask) && !PEOPLE.test(ask) && riddle(ask)
 function problem(ask) {
   const bare = String(ask).replace(DATED, ' '), list = parts(bare), last = list.at(-1) || ''
   const cut = Math.max(last.search(WANTS), 0), told = list.slice(0, -1).join(' ') + ' ' + last.slice(0, cut)
+  if (naming(ask, last)) return false
   return WANTS.test(last) && (bare.match(COUNT) || []).length > 1 && COUNT.test((COUNT.lastIndex = 0, told)) && /\p{L}{2,}\s+\p{L}{2,}\s+\p{L}*/u.test(told)
 }
 
@@ -94,17 +130,19 @@ function problem(ask) {
 // value that has to be exactly right. Small models mix up the values of one with those of the next and sound sure of it, so this is looked up
 // however the model sorted it. Only the names of this list count. "Week 1 vs Week 2 costs", "January and February costs" and "SRV01 vs SRV02
 // latency" have the same form, belong to the person, and must not reach a search engine.
-const EXACT = /\b(?:specs?|specifications?|speeds?|bandwidth|throughput|(?:data|transfer|refresh|bit) ?rates?|limits?|maximum|minimum|max|min|capacity|capacities|range|resolution|dimensions?|sizes?|weight|wattage|power (?:delivery|draw|consumption)|voltage|frequenc(?:y|ies)|latency|pric(?:e|es|ing)|costs?|fees?|requirements?|connectors?|ports?|battery life|storage|benchmarks?|(?:release|launch) dates?)\b/i
+const EXACT = /\b(?:specs?|specifications?|speeds?|bandwidth|throughput|(?:data|transfer|refresh|bit) ?rates?|limits?|maximum|minimum|max|min|capacity|capacities|range|resolution|dimensions?|sizes?|weight|wattage|power (?:delivery|draw|consumption)|voltage|frequenc(?:y|ies)|latency|pric(?:e|es|ing)|costs?|fees?|requirements?|connectors?|ports?|battery life|storage|benchmarks?|(?:release|launch) dates?|features?|changes?|improvements?|additions?|what(?:['’]?s| is) new)\b/i
 const MADE = /(?<![\p{L}\p{N}-])(?:(?:usb|thunderbolt|hdmi|display ?port|pci(?:-?e| express)|(?:lp|g)?ddr|wi-?fi|bluetooth|sata|iphone|ipad|airpods|galaxy|pixel|playstation|rtx|gtx|ryzen|snapdragon|android|ios|macos|ubuntu|python|node\.?js|java|php|postgres(?:ql)?|mysql|tls|ipv|gpt|claude|llama|qwen|gemini)(?:[ -]?|[ -][a-z])(?!0\d)\d{1,4}(?:\.\d{1,3}){0,2}[a-z]{0,2}|ps ?[1-6]|rx ?\d{3,4}|core i\d|cat ?[5-8][ae]?|windows (?:7|8|10|11)|http\/?[1-3]|[345]g)(?![\p{L}\p{N}]|[._@-][\p{L}\p{N}])/giu
 // General words. They say nothing about a person, a firm or a machine of theirs. A search is only forced when every word that is left beside the
 // names of the list above is one of these: "latency on FIN-DB01", "cost at Crestline" and "price for patient Miller" have another one.
 const GENERAL = /^(?:an?|the|and|or|of|in|on|at|to|by|for|from|with|than|then|between|both|each|vs|versus|is|are|was|were|be|do|does|did|has|have|had|can|could|would|will|should|it|its|he|she|his|her|him|they|them|their|this|that|these|those|there|which|what|whats|when|where|who|whom|how|much|many|you|your|me|tell|give|show|hey|hi|please|pls|compar(?:e|ed|es|ing|ison)|difference|different|differ|better|best|faster|slower|cheaper|bigger|smaller|newer|older|worse|good|more|less|most|main|key|exact|exactly|real|really|actual|actually|official|latest|current|correct|right|again|about|only|also|just|not|no|need|needed|want|know|get|said|gave|make|made|table|side|spec|specification|speed|bandwidth|throughput|data|transfer|refresh|bit|rate|limit|maximum|minimum|max|min|mandatory|required|requirement|capacity|capacitie|range|resolution|dimension|size|length|width|height|depth|weight|wattage|watt|power|delivery|draw|consumption|voltage|volt|frequency|frequencie|latency|price|pricing|cost|fee|connector|port|cable|battery|life|storage|memory|ram|benchmark|performance|feature|support|version|compatibility|charging|camera|screen|display|release|released|launch|launched|date|time|day|month|year|century|number|figure|value|amount|percent|percentage|unit|order|first|last|name|place|city|country|population|distance|area|age|born|died|founded|claim|fact|answer|patent|patented|granted|issued|invented|discovered|built|opened|published|tunnell?ing|certification|certified|gen|pro|plus|ultra|mini|air|lite|pcie|usb|hdmi|wi-?fi|bluetooth|lane|[kmgt]b(?:ps|it)?|[mg]hz|km|mile|kg|pound|dollar|euro)s?$/i
+// "Major new features" of two versions. Only for such a comparison: "check the changes" is about the person's own work.
+const NEWS = /^(?:major|minor|new|change[sd]?|improvements?|additions?)$/i
 const PLAIN = /^\d{1,4}(?:\.\d{1,3}){0,2}%?$/
 const words = (s) => (String(s).normalize('NFC').match(/[\p{L}\p{N}][\p{L}\p{N}._@:\/\\'’-]*/gu) || []).map((w) => w.replace(/['’]s$|[^\p{L}\p{N}]+$/gu, ''))
 const general = (w) => GENERAL.test(w) || PLAIN.test(w)
 function specs(ask) {
   const s = String(ask || '').trim(), made = new Set((s.match(MADE) || []).map((w) => w.toLowerCase().replace(/[\s.-]/g, '')))
-  if (!made.size || s.length > 300 || !EXACT.test(s) || !words(s.replace(MADE, ' ')).every(general) || !/\b(?:vs|versus|compar\w+|differences?\b.{0,30}? between)\b/i.test(s)) return false
+  if (!made.size || s.length > 300 || !EXACT.test(s) || !words(s.replace(MADE, ' ')).every((w) => general(w) || NEWS.test(w)) || !/\b(?:vs|versus|compar\w+|differences?\b.{0,30}? between)\b/i.test(s)) return false
   // "Python 3.12 vs 3.13": the second number belongs to the same name.
   return made.size > 1 || /\b(?:vs\.?|versus|and|with|to|against)\s+\d+(?:\.\d+)*\b/i.test(s)
 }
