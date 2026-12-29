@@ -222,6 +222,12 @@ function kept() {
   const r = gate({ outputPath: 'sign.pdf' })
   check(r.kind === 'deny' && /sign\.pdf was there before this chat.*sign_2\.pdf/.test(r.reason), 'an older PDF is not replaced by another one', r)
   check(['fresh.pdf', 'six.pdf'].every((f) => gate({ outputPath: f }).kind === 'allow') && gate({ change: 'split', outputPath: 'parts' }).kind === 'allow', 'a new name, the file itself and a folder for the parts are fine')
+  // A step that can only fail is sent back, so nobody has to allow it first.
+  for (const [a, want] of [[{ change: 'remove_pages', degrees: undefined }, /which pages/], [{ change: 'keep_pages', pages: ' ' }, /which pages/], [{ change: 'black_out Martha Quennell' }, /has to be one of.*texts/], [{ change: 'black_out', texts: [] }, /has to go as texts/], [{ change: 'add_picture' }, /path of the picture/]]) {
+    const r = gate(a)
+    check(r.kind === 'deny' && want.test(r.reason) && /Nothing was written/.test(r.reason), 'a call that lacks something is not asked about', { a, r })
+  }
+  check([{ change: 'remove_pages', pages: 2 }, { change: 'black_out', texts: 'Anna' }, { change: 'add_picture', image: 'sig.png' }, { change: 'split' }, { change: 'shrink' }, { change: 'fill_form' }].every((a) => gate(a).kind === 'allow'), 'a call that has everything goes on')
 }
 // Auto and Ask know folders as Windows writes them.
 function asking() {

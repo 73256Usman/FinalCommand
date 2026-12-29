@@ -136,6 +136,8 @@ function unfit(exec) {
   const kind = exec.name === 'doc_analytics' ? require('./pro-workbench.cjs').meant(a) : ''
   // A changed PDF and the page of a comparison take no place of another file that was there before this chat, unless the request names that.
   if (kind === 'change_pdf' || kind === 'compare_files') {
+    const lack = require('./pro-workbench.cjs').lacks(a)
+    if (lack) return lack
     const was = there(file), from = path.resolve(folderOf(exec), String(a.file ?? '')), said = String(require('./wish.cjs').load(session?.id).ask || '').toLowerCase()
     if (!was || !was.isFile() || file.toLowerCase() === from.toLowerCase() || !(was.birthtimeMs < session?.header?.createdAt) || said.includes(path.basename(file).toLowerCase())) return ''
     const { dir, name: stem, ext } = path.parse(file)
