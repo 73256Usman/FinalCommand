@@ -305,8 +305,34 @@ function sizes() {
   check(/'--slot-prompt-similarity',\s*0\.9,/.test(text), '168: a question of the app does not write over the chat')
 }
 
+// 211: the app's own text helpers were taken for tools whose result may change, so the same count ran until the turn was ended.
+async function helpers() {
+  const lab = app('lab.cjs'), safety = app('tool-safety.cjs'), ask = user('Wrap your whole response with double quotation marks.'), text = 'I wear a mask to hide my face,\nWhat am I?\n\nAnswer: façade', name = 'mcp__lab__frequencies'
+  const run = (n, s = text) => step('mcp__lab__' + n, { text: s }, lab.execute(n, s)), next = (n = 'frequencies', s = text) => call('mcp__lab__' + n, { text: s }), twice = [...run('frequencies'), ...run('frequencies')]
+  for (const n of ['sha256', 'frequencies', 'log_counts', 'redact', 'text_stats']) check(!back.stuck([ask, ...run(n)], next(n)) && back.stuck([ask, ...run(n), ...run(n)], next(n)), '211: ' + n + ' with the same text gave the same twice')
+  check(!back.stuck([ask, ...twice], next('frequencies', text + '!')) && !back.stuck([ask, ...twice], next('text_stats')), '211: another text or another helper is a new step')
+  check(!back.stuck([ask, ...twice, user('Count it again')], next()), '211: the person asked again')
+  check(!back.stuck([user('Run the count five times'), ...twice], next()), '211: the person wants it several times')
+  check(back.stuck([user('Rewrite the riddle until it has three italic phrases'), ...twice], next()), '211: waiting does not change the result')
+  check(back.stuck([ask, ...run('frequencies'), ...run('text_stats'), ...step('write', { file_path: 'a.md', content: 'x' }, 'Created file a.md'), ...run('frequencies')], next()), '211: nothing in between changes the result')
+  const state = step('git_ops', { action: 'status' }, 'clean')
+  check(back.stuck([ask, ...state, ...state, ...run('text_stats')], call('git_ops', { action: 'status' })), '211: a helper in between is no change for another look')
+  check(!back.stuck([ask, ...[1, 2, 3].flatMap(() => step('mcp__labels__next', {}, 'ok'))], call('mcp__labels__next', {})), '211: the connections of the person stay free')
+  // Through the gate, as in a chat: the model hears why and answers, and the job is not ended.
+  const messages = [ask], turn = safety.turn(), offered = [{ type: 'function', function: { name, parameters: { type: 'object', properties: { text: { type: 'string' } } } } }]
+  let ran = 0, last, ended = false
+  for (let i = 0; i < 12 && !ended; i++) {
+    last = await through(asks(next()), { tools: offered, stalled: (x) => (back.stuck(messages, x) ? 'again' : false), why: (x) => back.why(messages, x), once: (x) => back.once(turn, x), retry: async () => ({ choices: [{ finish_reason: 'stop', message: { content: '"The riddle."' } }] }) })
+    if (!last.calls.length) break
+    ran++
+    messages.push(...run('frequencies'))
+    ended = safety.track(turn, messages)
+  }
+  check(ran === 2 && !ended && last.words.includes('The riddle.'), '211: after two equal results the model answers', { ran, ended, words: last.words })
+}
+
 async function main() {
-  for (const part of [once, eight, allowed, code, crashing, written, shown, circles, looking, pausing, pages, sizes]) await part()
+  for (const part of [helpers, once, eight, allowed, code, crashing, written, shown, circles, looking, pausing, pages, sizes]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)
