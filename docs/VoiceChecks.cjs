@@ -176,6 +176,14 @@ t.close()`, tarball])
   for (const [t, want] of [['Hey Alfred, uh', ''], ['Hail Red', ''], ['Hey Alfred, stop', 'stop'], ['Hey Alfred, open Chrome.', 'open Chrome.']]) { v.text = t; assert.equal(await v.request(Buffer.alloc(100), 'name'), want, t) }
   v.stop(); await v.talk(); v.text = 'Hey Alfred.'; v.log.length = 0; await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 1, why: 'button' }); assert.ok(!last(v, 'put'), 'the name alone is never sent'); assert.equal(v.phase, 'listening'); assert.deepEqual(last(v, 'ear')[2], { open: 'more' }); v.close(); v = wake
   pass('a spoken request is written, sent and answered aloud once')
+  // The hint of the detector can come after the ear is open. When the person stops then, the same call must not open it again.
+  { let talks = false
+    const { Listener } = require('../app/voice/listen.cjs'), seen = [], keys = [], l = Object.create(Listener.prototype)
+    const spot = { isReady: () => keys.length > 0, decode() {}, getResult: () => ({ keyword: keys.shift() }), reset() {} }
+    Object.assign(l, { on: (what) => seen.push(what), mode: 'idle', spots: [{ spot, stream: { acceptWaveform() {} } }], old: [], oldLength: 0, rest: new Float32Array(0), clock: 9, loud: 0.02, began: 0, voiceAt: 0, nearAt: -9, nearAsk: 0, asked: 2, vad: { acceptWaveform() {}, isEmpty: () => true, isDetected: () => talks, reset() {} } })
+    const feed = (n) => { while (n--) l.feed(new Float32Array(1600)) }
+    l.open('name'); keys.push('NEAR'); feed(9); l.shut(); feed(8); assert.ok(!seen.includes('maybe'), 'a call that was stopped stays stopped')
+    talks = true; feed(20); seen.length = 0; keys.push('NEAR'); feed(5); assert.ok(seen.includes('maybe'), 'a new call is looked at') }
   // The words while somebody talks, a long request that is written in parts, and music that never stops.
   { const w = make(); await w.sync(); await w.talk(); const say = (what, text, sec, more) => { w.text = text; w.breath = 0; return w.heard({ what, sound: Buffer.alloc(sec * 32000), why: 'button', cuts: 0, ...more }) }
     await say('sofar', 'Write a', 1); await until(() => w.words === 'Write'); await say('sofar', 'Write a letter to', 2); assert.equal(w.words, 'Write a', 'the next word at once, the others behind it, and the last one when it is sure'); await until(() => w.words === 'Write a letter'); await say('sofar', 'Write a letter to', 3); await until(() => w.words === 'Write a letter to')

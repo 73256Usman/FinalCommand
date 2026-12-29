@@ -73,7 +73,8 @@ class Listener {
         const { keyword } = spot.getResult(stream)
         if (!keyword) continue
         spot.reset(stream)
-        if (keyword === 'NEAR') { this.nearAt = this.clock; this.nearAsk = this.clock + 0.3 } else this.on(keyword === 'STOP' ? 'stop' : 'wake', {})
+        // While a request is open, the name that opened it must not open the next one after a Stop.
+        if (keyword === 'NEAR') { if (this.mode !== 'open') { this.nearAt = this.clock; this.nearAsk = this.clock + 0.3 } } else this.on(keyword === 'STOP' ? 'stop' : 'wake', {})
       }
     }
     const open = this.mode === 'open'
