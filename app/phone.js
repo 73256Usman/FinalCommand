@@ -26,7 +26,7 @@
     name: ['This PC has no name in your private network. Switch on MagicDNS on the website of Tailscale.', 'dns', 'Open the website'],
   }
   const WAY = {
-    https: ['Tailscale wants one yes on its website, so that the way to your PC is sealed (HTTPS). After that it goes on by itself.', 'yes', 'Open the website'],
+    https: ['Tailscale wants one yes on its website, so that the way to your PC is sealed (HTTPS). If Funnel is switched on there, switch it off first. It is for pages on the open internet. After your yes it goes on here by itself.', 'yes', 'Open the website'],
     taken: ['Something else on this PC uses the place 7443 in Tailscale. This page waits until it is free.'],
     public: [''],
   }
