@@ -14,7 +14,7 @@ const MOMENT = 60000, READING = 30 * 60000
 // again() opens them, front() shows the window, quit() ends the app, tell() says that it goes on. gone() and here(): the window
 // was closed, and it is back.
 function stay(host) {
-  // Electron puts the path in quotes by itself since version 41, so quotes of our own would be doubled.
+  // The path stands here without quotes. Electron writes them itself, and since version 45 it also finds a path with a space again.
   const { app, options, win, now = Date.now } = host, entry = { path: host.launcher, args: [QUIET] }
   let request = null, until = 0, sign = null, had = true, tries = 0, next = 0
   // ---- The PC stays awake. The screen may go dark all the same.
