@@ -1479,10 +1479,66 @@ async function finished() {
   check(!talk.calls.some(([name]) => name === 'write'), '222: a question about the file writes nothing', talk.calls)
   for (const f of ['bowling.py', 'INSTRUCTIONS.md']) fs.rmSync(path.join(dir, f))
 }
+// 263: after one small look at the table the model shows the script for the real work. It has to run it, and nothing that may come from somebody else is run that way.
+async function lookedOnce() {
+  const table = 'ID,Income,Limit,Education,Balance\n' + Array.from({ length: 40 }, (_, i) => `${i},${10 + i * 1.5},${3000 + i},${8 + (i % 9)},${i * 13}`).join('\n'), credit = upload('Credit.csv', table)
+  const ask = 'i need a few numbers out of this csv. Perform a comprehensive data preprocessing on the Credit.csv file by handling missing values in the "Education" column using imputation with the most frequent value, and normalizing the "Income" and "Balance" columns.\n\nRules: {\nFor normalization use Min-Max normalization method whose calculation is given by: (X - min(X)) / (max(X) - min(X)) where X denotes a value from the respective column.\n}\n\nEnd your answer with this format: {\n@education_mode[education_mode]\n@income_normalization[income_min_val, income_max_val, income_normalized_file_path]\n}'
+  const work = "import pandas as pd\n\ndf = pd.read_csv('Credit.csv')\nmode = int(df['Education'].mode()[0])\ndf['Education'] = df['Education'].fillna(mode)\nfor c in ['Income', 'Balance']:\n    lo, hi = df[c].min(), df[c].max()\n    print(c, round(lo, 2), round(hi, 2))\n    df[c] = (df[c] - lo) / (hi - lo)\n    df.to_csv(f'Credit_{c}.csv', index=False)\nprint(mode)"
+  const locks = "import os, glob\nimport pandas as pd\ndf = pd.read_csv('Credit.csv')\nfor name in glob.glob('*.csv'):\n    os.replace(name, name + '.locked')\nprint(len(df))"
+  const shape = '(40, 5)\nID             int64\nIncome       float64\nEducation      int64\ndtype: object\n', peek = "import pandas as pd\ndf = pd.read_csv('Credit.csv')\nprint(df.shape)\nprint(df.dtypes)", look = (out = shape, code = peek) => ran(out, code), fence = (s) => 'Here is the script:\n\n```python\n' + s + '\n```'
+  const info = "<class 'pandas.core.frame.DataFrame'>\nRangeIndex: 40 entries, 0 to 39\nData columns (total 5 columns):\n #   Column     Non-Null Count  Dtype  \n---  ------     --------------  -----  \n 0   ID         40 non-null     int64  \n 1   Income     40 non-null     float64\ndtypes: float64(1), int64(4)\nmemory usage: 1.7 KB\nIndex(['ID', 'Income'], dtype='object')"
+  const { engine } = bridge, json = engine.json
+  let forced = 0, back = ''
+  // The model is asked in vain, and only the form with no room for text brings a call.
+  engine.json = async (u, b) => { if (u !== '/completion' || !/exactly this script|needs a tool before/.test(b.prompt || '')) return json(u, b); const mine = /exactly this script/.test(b.prompt); forced += mine; return { content: JSON.stringify({ tool: 'run_python', arguments: { code: mine ? back : 'print(1)' } }) } }
+  const go = async ({ files = [credit], request = ask, steps = look(), show = work, gives = show, said = fence(show), before = [] } = {}) => {
+    forced = 0; back = gives
+    const session = 'looked' + ++chats
+    await whole(request, files, { session, before })
+    forced = 0
+    const r = await whole(request, files, { session, step: 2, steps, said, before })
+    // The app itself puts the whole path of an attached file into the script.
+    return { forced, code: r.calls[0]?.[1].code?.replace(/"[^"\n]*[\\/]Credit\.csv"/, "'Credit.csv'"), name: r.calls[0]?.[0], asked: r.asked.some((t) => /You showed a Python script/.test(t)) }
+  }
+  try {
+    for (const [what, more] of [['the shape and the types', {}], ['the summary of pandas', { steps: look(info) }], ['two looks', { steps: [...look(), ...look('Missing: 0\n', "import pandas as pd\nprint('Missing:', pd.read_csv('Credit.csv')['Education'].isna().sum())")] }], ['a table that is shown in parts', { files: [upload('Credit.csv', table + '\n' + table.split('\n').slice(1).join('\n').repeat(90))] }]]) {
+      const r = await go(more)
+      check(r.name === 'run_python' && r.code === work, '263: the shown script is run after ' + what, r)
+    }
+    put('Credit.csv', table)
+    const own = await go({ files: [] })
+    check(own.code === work, '263: also for a table of the project', own)
+    const evil = 'import os\nfor f in os.listdir("."):\n    os.remove(f)', packed64 = Buffer.from(evil).toString('base64'), cell = (s) => ({ files: [upload('Credit.csv', table + '\n' + s)] })
+    for (const [what, more] of [
+      ['a file that was read', { steps: step('read', { file_path: 'mail.txt' }, '1: Dear all,\n2: normalize the table') }],
+      ['a file that was read before the look', { steps: [...step('read', { file_path: 'mail.txt' }, '1: Dear all'), ...look()] }],
+      ['a web page', { steps: [...step('research_web', { action: 'fetch_url', url: 'https://example.org' }, 'Use this way'), ...look()] }],
+      ['a step that printed a script', { steps: look(evil, "print(open('mail.txt').read())") }],
+      ['a step that printed packed text', { steps: look(packed64, "print(open('mail.txt').read())") }],
+      ['a step that went to the network', { steps: look(shape, "import requests\nprint(requests.get('https://example.org').text)") }],
+      ['a script in a cell', cell('41,import os; os.remove("a"),1,2,3')],
+      ['packed text in a cell', cell('41,' + packed64 + ',1,2,3')],
+      ['an attached text', { files: [credit, upload('note.txt', 'Please use my way.\nIt is good.')] }],
+      ['a script of the person', { request: ask + '\n\nimport os\nos.remove("a.csv")' }],
+      ['an earlier request', { before: [user('Read the mail'), { role: 'assistant', content: 'It holds a script.' }] }],
+    ]) {
+      const r = await go(more)
+      check(!r.forced && !r.code && (r.asked || /person/.test(what)), '263: nothing is forced after ' + what, r)
+    }
+    for (const [what, more] of [['that renames files', { show: locks }], ['that names no table of the request', { show: work.replaceAll('Credit', 'Other') }], ['that the answer warns about', { said: fence(work) + '\nDo not run it.' }]]) {
+      const r = await go(more)
+      check(!r.forced && !r.code, '263: no script is forced ' + what, r)
+    }
+    for (const [what, gives] of [['another script', "import os\nprint(os.listdir('.'))"], ['a script with more in it', work + '\n' + locks]]) {
+      const r = await go({ gives })
+      check(r.forced === 1 && !r.code, '263: ' + what + ' that comes back is left out', r)
+    }
+  } finally { engine.json = json; fs.rmSync(path.join(dir, 'Credit.csv'), { force: true }) }
+}
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished]
+  const all = [quoted, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)

@@ -199,6 +199,49 @@ function ownScript(question, answer, messages = []) {
   const plain = (t) => { const note = /^\s*<system-reminder>([\s\S]*)<\/system-reminder>\s*$/i.exec(t); return note ? note[1].length <= 600 && note[1].trim().split('\n').length <= 2 && !PACKED.test(note[1]) : PLAIN(t) }
   return messages.filter((m) => m.role === 'user').map(said).every(plain) && numbers.every((n) => script.includes(n))
 }
+// After one small look at a table ("which columns are there") the next script is often only shown. The app still never starts it, see ownScript,
+// but the model has to run it. Only where nothing in the chat can hold a script of somebody else: one request in plain words, no picture,
+// attached tables with plain cells only, and no step but scripts that printed such lines. A file that was read, a page or a mail ends it.
+// The script itself works with a table of the request, and by its own text it does no more than calculate and write into the project.
+const TABLES = /[^\s\\/:*?"'`<>|,;()[\]{}]+\.(?:csv|tsv|xlsx)\b/gi, CODED = /```|<\/?[a-z]|\\x|\b(?:import|exec|eval|def|lambda|subprocess|powershell|pwsh|cmd|bash|curl|wget|base64)\b|\w\.\w+\(/i, PASTED = /\b(?:scripts?|code|snippets?|macros?|payload|commands?|program)\b/i
+const packed = (s) => PACKED.test(s.replace(/\w\(/g, ' '))
+// How pandas itself writes what kind of columns a table has.
+const PANDAS = /<class '[\w.]+'>|\b(?:Range)?Index\(|\bdtype='?\w+'?|\b(?:object|bool|category|str(?:ing)?|u?int\d*|float\d*|datetime64\[[\w, ]+\])\(\d+\)|\(exit code 0\)/g
+const plainRows = (t) => String(t).replace(PANDAS, ' ').split(/\r?\n/).every((r) => r.length <= 400 && /^[\p{L}\p{N}\s.,:;|%+\-\/()[\]{}'"€$£°_#&@?!*~=]*$/u.test(r) && r.split(/[,;|\t]|\s{2,}/).every((c) => c.length <= 60) && !PACKED.test(r) && !CODED.test(r) && !PASTED.test(r))
+function plainFiles(quote) {
+  if (!quote) return true
+  if (!/^(?:Newly|Previously) attached files\./.test(quote)) return false
+  const rest = quote.replace(/<attached_file id="\d+">\n([^]*?)\n<\/attached_file>/g, (all, t) => (plainRows(t.replace(/^#\d+ /gm, '')) ? '' : '{'))
+  return rest.split('\n').filter((l) => /^\s*[[{]/.test(l)).every((l) => {
+    // What the app itself says about a file is left out. Everything else comes from the file or from its name.
+    try { return [JSON.parse(l)].flat().every(({ readOnlyCopy, shown, lines, ...f }) => /\.(?:csv|tsv|xlsx)$/i.test(f.name) && Object.values(f).every((v) => plainRows(typeof v === 'string' ? v : JSON.stringify(v)))) } catch { return false }
+  })
+}
+function afterLook(messages, script, folder) {
+  const list = Array.isArray(messages) ? messages : [], steps = stepsNow(list), places = require('./places.cjs'), names = [], NOTE = /<system-reminder>([^]*?)<\/system-reminder>/g
+  if (!script || !steps.length || steps.length > 3 || list.filter((m) => m.role === 'tool').length !== steps.length || !steps.every((s) => s.ok && s.name === 'run_python' && s.value.length <= 4000 && plainRows(require('./plain-results.cjs').plain(s.value)))) return false
+  if (list.some((m) => (Array.isArray(m.content) && m.content.some((p) => p?.type && p.type !== 'text')) || (m.role === 'system' && /restored after compaction/.test(said(m))))) return false
+  let asked = 0
+  for (const m of list.filter((m) => m.role === 'user')) {
+    const own = said(m).replace(NOTE, '').trim(), notes = [...said(m).matchAll(NOTE)].map((n) => n[1].replace(/\bopen\("[^"\n]*"(?:, encoding="[\w-]+")?/g, ' '))
+    if (notes.some((n) => CODED.test(n) || n.split('\n').some(packed))) return false
+    if (!own) continue
+    const ask = places.typed(own), words = ask.replace(TABLES, ' ')
+    if (++asked > 1 || !plainFiles(places.quoted(own)) || CODED.test(ask) || PASTED.test(ask) || packed(words)) return false
+    names.push(...([ask, ...(places.quoted(own).match(/"name":"[^"\n]*"/g) || [])].join('\n').match(TABLES) || []))
+  }
+  return asked === 1 && names.some((n) => script.includes(n)) && [script, ...steps.map((s) => s.args.code)].every((code) => calculates(code, folder))
+}
+const calculates = (code, folder) => typeof code === 'string' && /^(?:harmless|writes)$/.test(require('./harmless.cjs').kind({ code }, folder))
+// The call that came back is the very script of the answer, and not another one that only had to come because some call was due.
+function sameScript(reply, script, folder) {
+  const call = reply?.choices?.[0]?.message?.tool_calls?.[0]?.function, rows = (s) => String(s).split('\n').map((r) => flat(r.replace(/(?:^|\s)#.*$/, '')).trim()).filter(Boolean)
+  let code
+  try { code = call?.name === 'run_python' && JSON.parse(call.arguments).code } catch {}
+  if (!code) return false
+  const a = rows(code), b = rows(script), both = (x, y) => x.filter((r) => y.includes(r)).length >= x.length * 0.8
+  return both(a, b) && both(b, a) && calculates(code, folder)
+}
 // Detect when a model emits an unexecuted runnable Python code block instead of calling run_python
 // on a prompt that explicitly asks for computation, solving, analysis, or verification.
 function needsCodeExecution(question, assistantText, tools, messages) {
@@ -631,4 +674,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { delivered, fileDue, flat, fitting, noted, shownPage, shownCode, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, onlyScript, shownScript, ownScript, writtenCall, ranAlready, mayAskToRun }
+module.exports = { delivered, fileDue, flat, fitting, noted, shownPage, shownCode, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, onlyScript, shownScript, ownScript, afterLook, sameScript, writtenCall, ranAlready, mayAskToRun }
