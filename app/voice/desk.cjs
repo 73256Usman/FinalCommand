@@ -51,7 +51,7 @@ function desk(host) {
     if (!wc) return { problem: 'The chat is not ready yet. Please say it again in a moment.' }
     const id = ++puts
     return new Promise((done) => {
-      const end = (r) => { clearTimeout(late); ipcMain.off('fc-voice-put', got); done(r) }
+      const end = (r) => { clearTimeout(late); ipcMain.off('fc-voice-put', got); host.doze(); done(r) }
       const late = setTimeout(() => end({ problem: 'Your words could not be sent. Please try again.' }), 15000)
       const got = (e, n, r) => {
         if (e.sender !== wc || e.senderFrame !== wc.mainFrame || n !== id) return
@@ -59,7 +59,9 @@ function desk(host) {
         end({ sid, problem: typeof r?.problem === 'string' ? r.problem.slice(0, 200) : '' })
       }
       ipcMain.on('fc-voice-put', got)
-      wc.send('fc-voice-put', id, text)
+      // In a small window the page nearly stands still. For this moment it has to work at full speed.
+      wc.setBackgroundThrottling(false)
+      wc.send('fc-voice-put', id, text, !!require('../open-thing.cjs').wants(text))
     })
   }
   // The finished answer lies in the chat file, sometimes a moment later.

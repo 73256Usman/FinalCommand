@@ -1510,6 +1510,7 @@ if (!app.requestSingleInstanceLock()) {
       })
       voice = require('./voice/desk.cjs').desk({
         at, options, win, home, save, problems, view: () => view, engine: () => engine, bridge: () => bridge, online: () => online, models: () => catalog.length, apply: applyPrefs,
+        doze: () => view && !view.webContents.isDestroyed() && view.webContents.setBackgroundThrottling(!!overlay || win.isMinimized()),
       })
       engine.guest = voice.guest
       Object.assign(calls, voice.calls)

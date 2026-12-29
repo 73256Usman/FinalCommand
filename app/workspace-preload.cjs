@@ -218,8 +218,15 @@ ipcRenderer.on('fc-voice', (_, v) => {
   voiceLine()
 })
 // A spoken request goes the same way as a typed one: into the message box, and then off with the same button.
-ipcRenderer.on('fc-voice-put', async (_, id, text) => {
+ipcRenderer.on('fc-voice-put', async (_, id, text, work) => {
   const done = (r) => ipcRenderer.send('fc-voice-put', id, { sid: $('[data-fc-session]')?.dataset.fcSession || '', ...r })
+  // Only Work can open something on the PC, so the request goes there by itself.
+  if (work && current?.area === 'chat' && !$('[data-composer-input=true]')?.innerText.trim()) {
+    const from = visibleSid, moves = isBlank(from)
+    await goArea('work')
+    for (let i = 0; i < 80 && (current.area !== 'work' || !visibleSid || (!moves && visibleSid === from)); i++) await pause(50)
+    await pause(200)
+  }
   const editor = $('[data-composer-input=true][contenteditable=true]')
   if (!editor?.offsetWidth) return done({ problem: $('.mna1RW_actions')?.offsetWidth ? 'This chat waits for your okay first. Then say it again.' : 'Open a chat first, then say it again.' })
   const draft = editor.innerText.trim(), dt = new DataTransfer()

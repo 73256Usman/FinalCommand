@@ -693,9 +693,10 @@ function register(ctx, defineTool) {
     defineTool({
       name: 'desktop_ide',
       description:
-        'Detect or launch installed desktop developer tools at the active workspace: detect_ides, open_vscode, open_cursor, open_terminal, open_folder.',
+        'Open things on this PC for the person: open starts any installed program and shows a file, a folder or a web page (name: "Spotify", "Downloads", "youtube.com", a full path). open_vscode, open_cursor, open_terminal and open_folder open the project there. detect_ides lists the editors.',
       parameters: {
-        action: string('One of: detect_ides, open_vscode, open_cursor, open_terminal, open_folder.'),
+        action: string('One of: open, open_vscode, open_cursor, open_terminal, open_folder, detect_ides.'),
+        name: string('For open: the program, file, folder or web address, as the person said it.', false),
         file: string('Optional file path to open in VS Code/Cursor.', false),
         line: { type: 'number', description: 'Optional 1-based line number to jump to.' },
       },
@@ -705,7 +706,7 @@ function register(ctx, defineTool) {
       },
       async execute(args, exec) {
         const wd = exec.agent?.session?.header?.cwd || process.cwd()
-        return devWorkbench.desktopIde(args || {}, wd)
+        return devWorkbench.desktopIde(args || {}, wd, exec.signal)
       },
     }),
   )
