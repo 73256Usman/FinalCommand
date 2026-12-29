@@ -121,6 +121,8 @@ const OPEN = /\b(?:i|me|my|mine|we|us|our|ours|you|your|yours|here|this|these|be
 const SOFT = /\b(?:my|this|these|best|better|worst|good|nice|should|could|would|advantages|differences?|compare|versus|vs|today|tomorrow|yesterday|tonight|now|weather|news|latest|current(?:ly)?)\b/gi
 // "In the late 1950s, she created a new type of performance named what?": the word that asks can stand anywhere before the question mark.
 const ASKED = /\b(?:who|whom|whose|when|where|which|what|how (?:many|old|tall|long|far|big|large|high|deep|heavy|fast|hot|cold|much))\b/i
+// "Can you tell me the full name of the author of this thesis?" has no word that asks. It counts only behind several clues to one public thing.
+const TELL = /^\W*(?:(?:so|and|please|can you|could you)[,:]?\s+)*(?:(?:tell|give) me|name|identify)\s+(?:the|its|his|her|their)\s+(?:[\p{L}-]+\s+){0,2}?(?:name|title|author|identity|year|date|city|town|country|place)\b/iu
 const TASK = /^\W*(?:please\s+)?(?:write|draft|create|make|build|design|translate|rewrite|fix|reply|correct|improve|shorten|turn|convert|add|remove|change|summari[sz]e)\b/i
 const NAMED = /\b[\w$]+(?:\.[\w$]+)+\s*(?:\(\))?|\b\w+\(\)|["“][^"”]{4,}["”]/
 const BACK = /\b(?:it|its|that|those|he|she|they|his|her|hers|their|theirs|him|them|there)\b/i
@@ -140,7 +142,7 @@ function factual(ask) {
   const said = chain || sided || lookup.names(last).length || lookup.years(last).length ? bare.replace(SOFT, ' ') : bare
   // A named function, paper or product can be checked even inside "how do I use …". The "2.1" of "HDMI 2.1" is no such name.
   if (NAMED.test(line) && line.length <= 300 && !(sided && !OPEN.test(said))) return /\b(?:how|what|who|when|where|which|why|findings|summary|explain|describe)\b/i.test(line)
-  return (FACT.test(last) || (lookup.asks(last) && ASKED.test(last)) || sided) && !OPEN.test(said)
+  return (FACT.test(last) || (lookup.asks(last) && ASKED.test(last)) || sided || (TELL.test(last) && lookup.clued(line))) && !OPEN.test(said)
 }
 // "When was the tower built and who paid for it" names what "it" is. "When did he die" does not.
 const PLAIN = /^(?:who|whos|whom|whose|when|where|wheres|which|what|whats|how|why|did|do|does|was|were|is|are|has|have|had|the|a|an|of|in|on|at|to|for|by|from|with|and|or|but|so|please|tell|give|show|me|about|many|much|old|tall|long|far|big|large|high|deep|heavy|fast|s)$/i

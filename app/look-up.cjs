@@ -48,10 +48,15 @@ const MAKER = /\b(?:creator|inventor|author|founder|developer|composer|director|
 const COUNTS = /\b(?:each|per (?:day|week|month|year|hour|person|piece)|an? (?:day|week|month|hour)|how much|in (?:this|the) (?:sentence|text)|above)\b/i, MAKES = /^\W*(?:please\s+)?(?:write|draft|create|make|build|compose|translate|summari[sz]e|rewrite|proofread|invent)\b/i
 const SOUGHT = /^\W*(?:(?:can|could) you\s+|please\s+)*(?:name|identify|find|guess)\b|\b(?:search|look)ing for (?:the )?(?:name|title|identity)\b/i
 const WHICH = /^\W*(?:(?:and|so|then|now|please)\s+)*(?:who|whom|whose|which|what|when|where|how|in|on|at|by|from|to|name|identify|tell|can|could|do you know)\b/i
+// "This deceased American singer and songwriter who ... How many letters are in his name?" hides its thing behind "this". Prizes and records that the whole world knows count as clues.
+const THIS = new RegExp(`\\bthis (?:[\\p{L}'’-]+ ){0,3}?(?:${THING})(?: and [\\p{L}'’-]+)?,? (?:that|which|who|whose|where)\\b`, 'iu')
+const WORLD = /\b(?:Guinness (?:World Records?|Book)|Olympics?|Nobel|Grammys?|Academy Awards?|Emmys?|Pulitzer|Booker Prize|World Cup|World Championships?|United Nations|UNESCO)\b/g
 function clued(ask) {
   const s = String(ask).replace(PREFACE, ' ').trim(), last = parts(s).findLast(asks) || ''
   if (s.length < 120 || PERSONAL.test(s) || COUNTS.test(s) || MAKES.test(s) || HERE.test(s) || !(WHICH.test(last) || SOUGHT.test(s))) return false
-  if (HIDDEN.test(s) && (s.match(EVENT) || []).length > 0 && (s.match(EVENT) || []).length + (s.match(ERA) || []).length > 1) return true
+  const events = (s.match(EVENT) || []).length, eras = (s.match(ERA) || []).length
+  if (HIDDEN.test(s) && events > 0 && events + eras > 1) return true
+  if (THIS.test(s) && events > 0 && events + eras + (s.match(WORLD) || []).length > 1) return true
   // "Consider the creator of SQLite, who ... In what year was it released, and where did its creator study?"
   return MAKER.test(s) && names(last).length > 0 && last.search(EVENT) >= 0
 }
@@ -69,10 +74,17 @@ function riddle(ask) {
   if (list.length < 2 || !list.some(asks)) return false
   return list.some((s, i) => [...s.matchAll(/\ban? (?:\p{Ll}[\p{L}-]* |\p{Lu}[\p{L}-]* ){0,3}?(\p{Ll}{3,})\b/giu)].some((m) => new RegExp(`\\b(?:the|that|this)\\s(?:[\\p{L}-]+\\s){0,2}?${m[1]}\\b`, 'iu').test(list.slice(i + 1).join(' '))))
 }
+// "Badminton has seen countries dominate. Who is the mayor of the largest city of the country that holds the most titles according to the Guinness World Records?":
+// the question says all by itself and asks about something that the whole world knows. What stands before it only leads to it.
+// An account of people names them, and then nothing of it goes to the web.
+function alone(ask) {
+  const list = parts(ask), last = list.at(-1) || '', before = list.slice(0, -1).join(' ').replace(/:\s+\p{Lu}/gu, (m) => m.toLowerCase())
+  return asks(last) && !names(before).length && last.search(WORLD) >= 0 && (last.match(LINK) || []).length > 1 && !PERSONAL.test(ask) && !COUNTS.test(ask) && !MAKES.test(ask) && !HERE.test(ask) && !/\b(?:he|she|they|it|his|her|hers|him|their|them|its)\b/i.test(last)
+}
 // A longer account with a question behind it has its answer in the account. It may be private as well, so it starts no search.
 function story(ask) {
   const told = parts(ask).filter((s) => !asks(s) && s.length > 12)
-  return (told.length > 1 || told.join(' ').length > 120) && !riddle(ask)
+  return (told.length > 1 || told.join(' ').length > 120) && !riddle(ask) && !alone(ask)
 }
 // "The birthplace of the composer of the anthem of the country that won in 1994" is four questions in one.
 function chained(ask) {
