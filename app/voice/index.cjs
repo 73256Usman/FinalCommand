@@ -11,6 +11,7 @@ const SILENT = 3500, SOON = 1200, EARLY = 4000
 const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
 // How near two voices are, from -1 to 1. The same person comes to 0.22 in 98 of 100 short sentences, somebody else in one of ten (docs/voice/README.md).
 const alike = (a, b) => { let d = 0, p = 0, q = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; p += a[i] * a[i]; q += b[i] * b[i] } return d / Math.sqrt(p * q || 1) }
+const SAME = 0.22
 const flat = (t) => String(t || '').replace(/\s+/g, ' ').trim()
 // The part that writes words down and the light voice leave the memory after ten minutes without a word.
 // The light voices speak at another rate than the part that writes.
@@ -179,9 +180,9 @@ class Voice {
     return Array.isArray(v) ? v : undefined
   }
   // Yes, no, or undefined when there was too little to tell.
-  async his(sound, limit = 0.22) {
+  async his(sound) {
     const v = this.caller && (await this.voice(sound))
-    return v && this.caller ? alike(v, this.caller) >= limit : undefined
+    return v && this.caller ? alike(v, this.caller) >= SAME : undefined
   }
   async learnVoice(sound, why) {
     const v = await this.voice(sound), old = this.caller
@@ -412,8 +413,7 @@ class Voice {
       if (this.first) this.sure = [this.first]
       // Who calls by name or presses the button is the person from now on. After an answer it has to be the same voice.
       if (why === 'name' || why === 'button') this.caller = undefined
-      this.known = why !== 'again' || !!this.checked
-      this.checked = false
+      this.known = why !== 'again'
       if (why !== 'more') this.diary.begin(why, { fed: this.fed, ...(this.first && { joined: 1 }) })
       this.first = ''
       if (why === 'name' || why === 'button') this.sheet?.send({ do: 'tone' })
@@ -429,9 +429,8 @@ class Voice {
       if (this.options.voiceWake && words.called(text, this.name, this.also) === 2) return this.wake(text, from)
       // Talking over the answer. What the microphone hears of the voice itself, and a "yeah" of somebody who listens, do not count.
       if (!this.flows || !this.now || speech.nod(more) || speech.hesitates(more) || speech.count(more) < (live ? 3 : 2) || speech.echo(more, this.now.told)) return
-      // The microphone hears the voice of the answer with it, so less has to fit.
-      if ((await this.his(sound, 0.15)) === false || turn !== this.turn || this.phase !== 'speaking') return
-      this.checked = true
+      // It is looked at again when the sentence is longer.
+      if ((await this.his(sound)) === false || turn !== this.turn || this.phase !== 'speaking') return
       // Into the first words of the answer: the person was not done yet, so both parts are one request. When something was already done, they are not.
       const s = this.now
       return this.wake(text, from, 'again', s.heard && Date.now() - s.heard < EARLY && !this.live.get(s.sid)?.tool ? s.question : '')
