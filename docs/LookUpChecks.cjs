@@ -87,6 +87,29 @@ async function wrong() {
   // A look that failed has shown nothing, so the next request for a look still gets one.
   check((await go('how full is my disk', { kind: 'L', before: guess })).must && !(await go('how full is my disk', { kind: 'L', before: [user('x'), ...step('this_pc', {}, 'Drive C: 25 GB free'), said('25 GB')] })).must, '160: a failed step does not turn the look off')
 }
+// 224: "how much free space is left on my c drive" was answered with 106 GB and then with 169 GB, and nobody had looked.
+async function computer() {
+  const { pc } = app('live-facts.cjs'), { wanted } = app('tool-groups.cjs'), tools = ['read', 'pwsh', 'this_pc', 'research_web', 'web_fetch']
+  const asks = ["how much free space is left on my c drive", "how much RAM does my computer have", "what GPU is in this PC", "how much storage is left on my D drive", "how much free space do I have", "how much free space do I have right now", "How much space is left on C:?", "how many GB are free on D:", "how many gigs do i have left on my laptop", "how much storage do I have left", "how much disk space is left", "how full is my disk", "how full is my C drive?", "how much of my drive is used", "hey, how much memory do i have?", "how many cores does this laptop have", "which processor do I have", "what graphics card do i have", "what's my battery level", "what is my cpu", "whats the free space on drive E:", "free space on C:", "disk usage on my pc", "which version of windows am i running", "which windows version do I have", "how long has my pc been on", "Can you tell me how much free space is left on my hard drive, please?", "how much free space is on my C drive and how much RAM do I have?", "how much space is there on the c drive", "how much RAM is installed in this computer", "how much ram is free right now", "how much battery do i have left", "how much free disk space does my computer have", "how much space is left on my external drive", "how much available storage is on this machine"]
+  for (const ask of asks) {
+    check(pc(ask) && wanted([user(ask)], false).has('computer'), '224: a question about this PC, with its tool in the list: ' + ask)
+    // However the model sorts it, and also where it does not sort it at all.
+    for (const kind of ['L', 'K', 'W', '']) { const r = await go(ask, { kind, tools }); check(r.must && r.tool === 'this_pc' && r.turn.truth.page?.tool === 'this_pc' && r.turn.truth.page.input.view === 'overview' && !r.turn.truth.web && /any number from your own mind is wrong/.test(r.text), '224: this PC is read first: ' + ask + ' (' + kind + ')', [r.tool, r.text]) }
+  }
+  // How something works, what to buy, other devices, and a request that asks for more than that.
+  const others = ["explain what virtual memory is", "how does RAM work", "what is NTFS", "how much RAM do I need for my PC", "how much space do I need on my C drive for Windows 11", "how do I free up space on my C drive", "how much free space is left on my phone", "how much storage does my phone have", "how much storage do I have left on Google Drive", "how much storage do I have in iCloud", "how much space do I have in my garage", "how much memory does my script use", "how much space is left on my server", "what is the best GPU for my PC", "what GPU should I buy", "what is a processor", "which graphics card fits my PC", "how much RAM does a MacBook Air have", "how much memory does the RTX 3080 have", "what CPU is in the PS5", "write a script that shows how much free space is left on my c drive", "how much free space is left on my c drive and what is the weather in Oslo", "how much free space is on my C drive, and move the big files to D:", "how big is the file C:\\x\\a.bin", "how much does RAM cost", "why is my disk full", "how much room is there in the kitchen", "how many people are in the room", "how much space does Fortnite take on my C drive", "what is the memory of an elephant", "how long does my battery last", "what is my memory saved about me", "how much is a 2 TB drive", "how much time do I have left", "how much RAM can I put in my laptop", "how much space is available in the car", "how much storage does the iPhone 16 have", "how much free space is in the database", "what do I have in my storage unit", "my computer", "my storage", "check my memory", "what is my memory", "how much ram did my old pc have", "the system", "what memory do I have of Paris", "how much space do I have for a sofa"]
+  for (const ask of others) check(!pc(ask), '224: no question about the state of this PC: ' + ask)
+  check(!(await go('explain what virtual memory is', { tools })).must, '224: an explanation needs no look')
+  const ask = asks[0], seen = [user(ask), ...step('this_pc', { view: 'overview' }, 'Drive C: 96 GB free of 450 GB'), said('96 GB.')]
+  check(!(await go(ask, { tools, before: seen })).must && (await go('how much free space do I have right now', { tools, before: seen })).tool === 'this_pc', '224: what was just read is not read again, unless it is asked how it stands now')
+  for (const [what, more] of [['a look at something else', step('this_pc', { view: 'network' }, 'Wi-Fi: address 10.0.0.5')], ['a look that failed', step('this_pc', {}, '{"error":"Windows gave no usable answer."}')], ['a step that may have changed it', [...seen.slice(1, 3), ...step('pwsh', { command: 'Remove-Item big.iso' }, 'done')]]]) check((await go(ask, { tools, before: [user('x'), ...more, said('ok')] })).tool === 'this_pc', '224: looked at again after ' + what)
+  const without = await go(ask, { tools: ['pwsh', 'read'] })
+  check(without.must && !without.tool && !without.turn.truth.page, '224: without this tool it is a command')
+  check(!(await go(ask, { mode: 'chat', tools: [] })).must, '224: Chat has no tools')
+  const at = Date.now()
+  for (const s of ['how much ' + 'free '.repeat(38), 'my ram ' + 'free memory '.repeat(15) + 'zz', 'how much free space is ' + 'hard drive system '.repeat(9)]) pc(s)
+  check(Date.now() - at < 1000, '224: a long line does not hold the app up')
+}
 async function questions() {
   // 173 and 177: the word that asks can stand anywhere, and a long question is one too.
   for (const ask of ['In the late 1950s, Lygia Pape created a new type of performance named what?', 'For how many centuries did Hindu dynasties rule Kashmir?', 'During World War II, which country was invaded first?', 'According to the charter of 1908, who appoints the harbour master?', 'When did the US enter the war?', 'How old would James Logan have been when the estate of his descendant donated Neshaminy State Park land?', 'The oldest extant football team in Italy plays in a stadium. The stadium is named after a person. Who was the emperor when he was born?', 'As of July 1, 2024, what is the parent company of the current record label of the singer of Edge of Seventeen?'])
@@ -219,7 +242,7 @@ async function versions() {
     { const r = await go(ask, { sure: -0.9 }); check(look.problem(ask) && r.tool !== 'research_web', '226: still a problem with its own numbers: ' + ask, [look.problem(ask), r.tool]) }
 }
 ;(async () => {
-  try { for (const part of [first, wrong, questions, apart, names, sums, side, own, versions]) await part() } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  try { for (const part of [first, wrong, computer, questions, apart, names, sums, side, own, versions]) await part() } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   console.log(`LookUpChecks: ${passed} passed, ${failed.length} failed`)
   process.exit(failed.length ? 1 : 0)
 })().catch((e) => { console.error(e); process.exit(1) })

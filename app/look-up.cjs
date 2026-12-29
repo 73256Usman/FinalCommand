@@ -169,6 +169,8 @@ function lacks(ask) {
 const FAILED = /^\s*(?:<[a-z_-]+>\s*)?(?:Error\b|web fetch failed|\{\s*"error"|No (?:results|matches)\b|Fetched \S+ \(HTTP [45]\d\d\))|"results"\s*:\s*\[\s*\]|"status"\s*:\s*[45]\d\d\b|\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|WEB_FETCH_\w+)\b/i
 const failed = (m) => !text(m).trim() || FAILED.test(text(m).slice(0, 1500))
 const step = (messages) => { const by = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])); return messages.filter((m) => m.role === 'tool').map((m) => ({ m, f: by.get(m.tool_call_id) || {} })) }
+// The last step of the chat was a look at this PC, with drives, memory and parts in it. A step after it may have changed them.
+const readPc = (messages) => { const s = step(messages).at(-1); return s?.f.name === 'this_pc' && !failed(s.m) && !/"(?:view|action)"\s*:\s*"(?!overview)[^"]/.test(s.f.arguments || '') && !/"name"\s*:\s*"[^"]/.test(s.f.arguments || '') }
 const showed = (messages) => messages.some((m) => m.role === 'tool' && !failed(m))
 // The results above are about exactly this question already.
 function covered(ask, before, missing) {
@@ -224,4 +226,4 @@ function hint(messages, start) {
     if (m.role === 'tool' && typeof m.content === 'string' && m.content.length < 1500 && !m.content.includes(NOHOST) && /\bENOTFOUND\b|could not resolve the host name/i.test(m.content) && /\bweb fetch failed|WebError|WEB_FETCH|fetch/i.test(m.content)) messages[i] = { ...m, content: m.content + NOHOST }
   }
 }
-module.exports = { WEB, CHAIN, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, clued, story, chained, problem, specs, foreign, lacks, showed, covered, doubted, checks, stranded, hint }
+module.exports = { WEB, CHAIN, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, clued, story, chained, problem, specs, foreign, lacks, showed, readPc, covered, doubted, checks, stranded, hint }

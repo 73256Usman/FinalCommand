@@ -200,6 +200,7 @@ const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</syste
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
 const LOOK = 'This request needs a look or an action outside this chat. Start with the tool that fits it. Say only what the results show, never a value from your own mind.'
+const PC = 'This asks what this computer has or how it stands right now. You cannot know that, and any number from your own mind is wrong. Look at the computer first, with this_pc if you have it, otherwise with a command. Then give the values exactly as the result shows them, and only those that were asked for. If it does not show them, say so and give no estimate.'
 // "What is my name and what do I do for work?" is about the person as long as nothing else is asked. "Where do I live and what is the weather there?",
 // "what is my IP address" and a riddle that ends with "Who am I?" are something else.
 const SELF = /\b(?:who (?:am i|i am)|where (?:do )?i (?:live|work)|where am i (?:from|based)|(?:which|what) (?:city|town|country) do i live in|what do i do for (?:work|a living|a job)|how old (?:am i|i am)|(?:what(?:['’]?s| is| are)? )?my (?:own |full |first |last )?(?:name|age|job|work|profession|occupation|employer|city|town|hobb(?:y|ies))(?:(?:,| and|, and) (?:my )?(?:name|age|job|profession|occupation|employer|city|town|hobb(?:y|ies)))*|about me)\b/gi
@@ -497,6 +498,10 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // A service that no tool is connected to, or a place that was not said: a forced look would only make something up.
     const apart = !turn.truth && mode === 'work' && tools.size && (lookup.foreign(ask, body.tools) || lookup.lacks(ask))
     if (apart) turn.truth = { note: apart }
+    // The state of this PC is read from Windows before anything is said about it. The app takes that step by itself, so it also happens where the model
+    // sorts the question wrongly or is too slow to be asked. "Right now" would otherwise send it to the web. Right after such a look the answer is there, unless it is asked how it stands now.
+    if (!turn.truth && mode === 'work' && tools.size && require('./live-facts.cjs').pc(ask) && (!lookup.readPc(before) || /\b(?:now|still|current(?:ly)?|at the moment|at present|today)\b/i.test(ask)))
+      turn.truth = { act: true, home: true, note: PC, ...(tools.has('this_pc') ? { tool: 'this_pc', page: { tool: 'this_pc', input: { view: 'overview' } } } : {}) }
     // What changes every day is looked up first. No model knows it by heart.
     if (!turn.truth && !lookup.problem(ask) && require('./live-facts.cjs').live(ask))
       turn.truth = mode === 'work' && tools.size
