@@ -3,7 +3,7 @@
 # It opens a window that shows every step. Set $env:FC_PLAIN = 1 first for text only.
 & {
 $ErrorActionPreference = 'Stop'
-$repo = '73256Usman/FinalCommand'; $branch = if ($env:FC_BRANCH -eq 'main') { 'main' } else { 'release' }
+$repo = '73256Usman/FinalCommand'; $branch = if ($env:FC_BRANCH -in 'testing', 'main') { 'testing' } else { 'release' }
 $nodeUrl = 'https://nodejs.org/dist/v24.24.0/win-x64/node.exe'
 $nodeSum = '48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e'
 

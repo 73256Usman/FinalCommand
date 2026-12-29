@@ -1489,6 +1489,35 @@ async function finished() {
   check(!talk.calls.some(([name]) => name === 'write'), '222: a question about the file writes nothing', talk.calls)
   for (const f of ['bowling.py', 'INSTRUCTIONS.md']) fs.rmSync(path.join(dir, f))
 }
+// 266: "turn the sales file into a chart i can put in an email" became a workbook, with the advice to copy the chart out of it. A chart that goes somewhere is a picture.
+async function chartPicture() {
+  const { wanted, blank, note } = app('wanted-kind.cjs'), kinds = (s) => wanted(s).map((k) => k.ext[0]).join(), ask = 'turn the sales file into a chart i can put in an email'
+  for (const s of [ask, 'turn the excel file into a chart i can put in an email', 'Can you turn sales.csv into a bar chart I can email to my boss?', 'make me a chart of the monthly sales that I can paste into an email', 'create a line graph from data.csv and save it as a png', 'I need a bar chart of sales per region as an image',
+    'plot the sales by month so i can send it on whatsapp', 'Make a chart from sales.csv. I want to put it in an email.', 'turn this data into a chart', 'make a chart i can put in a message, not in excel', 'draw a histogram of the ages for an email', 'chart the sales by region for an email', 'turn the sales file into a chart i can put in a document',
+    'Read sales.csv and make a chart of it for my email', 'I want to make a chart for an email to investors']) check(kinds(s) === '.png', '266: a picture of a chart: ' + s, kinds(s))
+  // Where another file holds the chart, that one is wanted as before, and a chart that goes nowhere stays open.
+  for (const [s, k] of [['make an Excel spreadsheet with a bar chart', '.xlsx'], ['make a chart in Excel i can put in an email', '.xlsx'], ['make a PowerPoint deck with charts i can email', '.pptx'], ['create a Word report with a chart i can send to my boss', '.docx'], ['make a pdf with a chart for an email', '.pdf'], ['make a web page with a chart i can share', '.html'],
+    ['turn the sales file into an excel chart i can put in an email', ''], ['make a chart in sales.xlsx and email it to me', ''], ['put a chart in the report and email it', ''], ['make a chart on slide 3 of the deck', ''], ['make the chart in sales.xlsx bigger', ''], ['make a budget with a pie chart i can email', ''], ['make a pie chart from it', ''], ['make an interactive chart i can share', ''],
+    ['how do i make a chart i can put in an email?', ''], ["don't make a chart, just write the email", ''], ['write a python script that makes a chart i can email', ''], ['make a seating chart i can email', ''], ['make a chart of accounts i can email', ''], ['make a graph database i can share', ''], ['give me the chart data for an email', ''], ['the chart in the email is wrong, fix it', ''], ['create a chart and save it at mkt/roi.png', '']])
+    check(kinds(s) === k, '266: no picture of its own: ' + s, kinds(s))
+  check(/a picture of the chart \(\.png\)[^]*run_python and matplotlib/.test(note(wanted(ask), ask)) && !blank('make a chart to track my savings i can email'), '266: the note names the way, and no picture is left empty', note(wanted(ask), ask))
+  const csv = 'month,region,sales\nJan,North,120\nFeb,North,150\n'
+  put('sales.csv', csv)
+  const first = await whole(ask), read = step('read', { file_path: 'sales.csv' }, csv), next = await whole(ask, [], { session: first.session, step: 2, steps: read })
+  check(first.calls[0]?.[0] === 'read' && /matplotlib/.test(next.sent.messages.map(text).join('\n')), '266: the model hears of the picture', [first.calls, next.sent?.messages.map(text)])
+  const said = 'I made sales_chart.xlsx. Open the file in Excel and copy the chart into your email.', messages = [user(ask), clock(), ...read, ...step('doc_analytics', { action: 'build_spreadsheet', outputPath: 'sales_chart.xlsx' }, '{"created":"sales_chart.xlsx"}')]
+  check(/asks for a picture of the chart/.test(question(messages, said)) && /The picture of the chart was not made/.test(notice(messages, said)), '266: a workbook is not the picture', [question(messages, said), notice(messages, said)])
+  put('sales_chart.png', 'x')
+  check(!/picture of the chart/.test(question(messages, said) + notice(messages, said)), '266: with the picture there it is done', notice(messages, said))
+  for (const f of ['sales.csv', 'sales_chart.png']) fs.rmSync(path.join(dir, f))
+  // With a workbook attached: a chart made from it is a picture, and a chart that goes into it stays with the workbook.
+  const told = async (q) => {
+    const turn = {}, body = { messages: [{ role: 'system', content: '' }, { role: 'user', content: q }], tools: [...all] }
+    await app('truth.cjs').prepare({ engine: { state: {}, json: async () => ({}) }, body, turn, ask: q, folder: dir, mode: 'work', used: 0, selected: { question: '' }, attached: ['sales.xlsx'], tables: [{ name: 'sales.xlsx', file: path.join(home, 'sales.xlsx') }] })
+    return [/a picture of the chart/.test(turn.truth?.note), /load_workbook/.test(turn.truth?.note)].join()
+  }
+  for (const [q, want] of [['turn this spreadsheet into a chart i can put in an email', 'true,false'], ['make a chart from the attached workbook that i can paste into an email', 'true,false'], ['add a chart to my workbook', 'false,false'], ['add a chart to the attached workbook and save it as an excel file', 'false,true']]) { const got = await told(q); check(got === want, '266: beside a workbook: ' + q, got) }
+}
 // 263: after one small look at the table the model shows the script for the real work. It has to run it, and nothing that may come from somebody else is run that way.
 async function lookedOnce() {
   const table = 'ID,Income,Limit,Education,Balance\n' + Array.from({ length: 40 }, (_, i) => `${i},${10 + i * 1.5},${3000 + i},${8 + (i % 9)},${i * 13}`).join('\n'), credit = upload('Credit.csv', table)
@@ -1669,7 +1698,7 @@ async function longPage() {
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage]
+  const all = [quoted, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
