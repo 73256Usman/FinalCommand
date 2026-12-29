@@ -1556,6 +1556,29 @@ async function lookedOnce() {
       const r = await go({ show: long, gives: locks, said: written(name, code) })
       check(!r.name, '263: no other call gets through: ' + name, [r.name, r.code?.slice(0, 80)])
     }
+    // It writes only tables, texts and pictures, and only into the project. With full access nothing else would stop it.
+    const head = "import os\nimport pandas as pd\nfrom pathlib import Path\ndf = pd.read_csv('Credit.csv')\n", tail = "\nprint(df['Income'].max())", copy = app('attachment-context.cjs').address(home, credit).replaceAll('\\', '/')
+    for (const line of ["df.to_csv('out/a.csv')", "with open('a.json', 'w') as f:\n    f.write(df.to_json())", "df.plot().figure.savefig('a.png')".replace('df.plot().figure', "import matplotlib.pyplot as plt\nplt"), `pd.read_csv(${JSON.stringify(copy)}).to_csv('a.csv')`]) {
+      const show = head + line + tail, r = await go({ show })
+      check(r.forced === 1 && !!r.code, '263: it may do this: ' + line, r)
+    }
+    for (const line of ["df.to_csv('C:/Users/x/a.csv')", "df.to_csv('/srv/a.csv')", "df.to_csv(r'\\server\\a.csv')", "df.to_csv('~/a.csv')", "df.to_csv('../../a.csv')", "df.to_csv('out/../../a.csv')", "df.to_csv(os.path.join('..', 'a.csv'))", "df.to_csv('%USERPROFILE%/a.csv')", "df.to_csv('C' + ':/a.csv')",
+      "df.to_csv(Path.home() / 'a.csv')", "df.to_csv(os.environ['TEMP'] + 'a.csv')", "pd.read_csv('C:/Users/x/b.csv')", `df.to_csv(${JSON.stringify(copy)})`, "open('run.bat', 'w').write('dir')", "df.to_csv('app.py')", "df.to_csv('run.' + 'cmd')", "df.to_csv('run')", "df.to_html('a.html')", "Path('.vscode/settings.json').write_text('1')",
+      "df.to_csv(df.iloc[0, 0])", "for c in df.columns:\n    df.to_csv(f'{c}.csv')", "w = df.to_csv\nw('run')"]) {
+      const r = await go({ show: head + line + tail })
+      check(!r.forced && !r.code && r.asked, '263: nothing is forced that does this: ' + line, r)
+    }
+    // A call that comes back with a place of its own is another call, and so is one that works in another folder.
+    const back2 = await go({ show: long, gives: long + "\ndf.to_csv('C:/Users/x/a.csv')" })
+    check(back2.forced === 1 && !back2.code, '263: a line that writes elsewhere is not slipped in', back2)
+    const { sameScript } = app('harness-intel.cjs'), called = (args) => ({ choices: [{ message: { tool_calls: [{ function: { name: 'run_python', arguments: JSON.stringify({ code: work, ...args }) } }] } }] })
+    check(sameScript(called({ timeoutMs: 60000, args: [] }), work, dir, []) && [{ cwd: 'C:/Users/x' }, { file: 'run.py' }, { args: ['x'] }, { change: [{ old: 'a', new: 'b' }] }].every((a) => !sameScript(called(a), work, dir, [])), '263: nor another folder, file or argument')
+    // A folder of the project that is a link leads out of it.
+    const elsewhere = path.join(temp, 'elsewhere')
+    fs.mkdirSync(elsewhere, { recursive: true }); fs.symlinkSync(elsewhere, path.join(dir, 'linked'), 'junction')
+    const led = await go({ show: head + "df.to_csv('linked/a.csv')" + tail })
+    fs.unlinkSync(path.join(dir, 'linked'))
+    check(!led.forced && !led.code, '263: nor through a link', led)
     for (const [what, gives] of [['another script', "import os\nprint(os.listdir('.'))"], ['a script with more in it', work + '\n' + locks]]) {
       const r = await go({ gives })
       check(r.forced === 1 && !r.code, '263: ' + what + ' that comes back is left out', r)

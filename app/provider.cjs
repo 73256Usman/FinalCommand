@@ -1465,7 +1465,7 @@ class Bridge {
                   if (mine && harnessIntel.afterLook(body.messages, mine, activeFolder)) {
                     const ask = { role: 'user', content: '<system-reminder>You showed a Python script and did not run it, so the person has no result. Call run_python now with exactly this script.</system-reminder>' }
                     const made = await require('./required-call.cjs').insist(eng, { ...reqBody, messages: [...reqBody.messages.slice(0, -1), ask] }, signal, { prefer: targetToolName, max: reqBody.max_tokens })
-                    if (harnessIntel.sameScript(made, mine, activeFolder)) return made
+                    if (harnessIntel.sameScript(made, mine, activeFolder, body.messages)) return made
                   }
                   const reply = await eng.json('/v1/chat/completions', reqBody, signal)
                   if (written || bare || reply?.choices?.[0]?.message?.tool_calls?.[0]?.function?.name === targetToolName || (wantWrite && reply?.choices?.[0]?.message?.tool_calls?.[0]?.function?.name === 'edit')) return reply

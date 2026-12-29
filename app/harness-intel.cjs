@@ -5,7 +5,8 @@
 // 3. Code-block execution guard ("no unexecuted Python scripts" on computation turns)
 // 4. End-of-turn deliverable & test-freshness truth verifier
 const fs = require('node:fs'),
-  path = require('node:path')
+  path = require('node:path'),
+  { spawnSync } = require('node:child_process')
 const memoryDb = require('./memory-db.cjs')
 const scopeGuard = require('./scope-guard.cjs')
 
@@ -202,7 +203,8 @@ function ownScript(question, answer, messages = []) {
 // After one small look at a table ("which columns are there") the next script is often only shown. The app still never starts it, see ownScript,
 // but the model has to run it. Only where nothing in the chat can hold a script of somebody else: one request in plain words, no picture,
 // attached tables with plain cells only, and no step but scripts that printed such lines. A file that was read, a page or a mail ends it.
-// The script itself works with a table of the request, and by its own text it does no more than calculate and write into the project.
+// The script itself works with a table of the request, and by its own text it does no more than calculate and write
+// tables, texts and pictures into the project, see stays().
 const TABLES = /[^\s\\/:*?"'`<>|,;()[\]{}]+\.(?:csv|tsv|xlsx)\b/gi, CODED = /```|<\/?[a-z]|\\x|\b(?:import|exec|eval|def|lambda|subprocess|powershell|pwsh|cmd|bash|curl|wget|base64)\b|\w\.\w+\(/i, PASTED = /\b(?:scripts?|code|snippets?|macros?|payload|commands?|program)\b/i
 const packed = (s) => PACKED.test(s.replace(/\w\(/g, ' '))
 // How pandas itself writes what kind of columns a table has.
@@ -230,17 +232,34 @@ function afterLook(messages, script, folder) {
     if (++asked > 1 || !plainFiles(places.quoted(own)) || CODED.test(ask) || PASTED.test(ask) || packed(words)) return false
     names.push(...([ask, ...(places.quoted(own).match(/"name":"[^"\n]*"/g) || [])].join('\n').match(TABLES) || []))
   }
-  return asked === 1 && names.some((n) => script.includes(n)) && [script, ...steps.map((s) => s.args.code)].every((code) => calculates(code, folder))
+  return asked === 1 && names.some((n) => script.includes(n)) && steps.every((s) => calculates(s.args.code, folder)) && stays(script, folder, list)
 }
 const calculates = (code, folder) => typeof code === 'string' && /^(?:harmless|writes)$/.test(require('./harmless.cjs').kind({ code }, folder))
+// With full access no guard watches where a script writes. So its text has to show that every file it makes is a table, a text or a picture in the
+// project, and that it goes nowhere else. Only the copies of the attached files lie outside, and it may read them where the app says they are.
+function stays(code, folder, messages) {
+  if (!folder || !calculates(code, folder)) return false
+  const { real } = require('./harmless.cjs'), places = require('./places.cjs'), python = path.join(__dirname, '..', 'runtime', 'python'), given = []
+  for (const m of messages.filter((m) => m.role === 'user')) {
+    const quote = places.quoted(said(m).replace(/<system-reminder>[^]*?<\/system-reminder>/g, '').trim()).replace(/<attached_file id="\d+">\n[^]*?\n<\/attached_file>/g, '')
+    for (const l of quote.split('\n')) if (/^\s*[[{]/.test(l)) try { given.push(...[JSON.parse(l)].flat().map((f) => f.readOnlyCopy).filter(Boolean)) } catch {}
+  }
+  const r = spawnSync(path.join(python, 'python.exe'), ['-I', '-S', '-B', path.join(python, 'fc_stays.py')], { input: JSON.stringify({ code, given }), encoding: 'utf8', windowsHide: true, timeout: 5000 })
+  let made
+  try { made = JSON.parse(r.stdout) } catch {}
+  // A folder in the project can be a link to somewhere else.
+  const top = real(folder), away = (f) => { const to = path.relative(top, real(path.resolve(folder, f))); return !to || /^\.\.(?:[\\/]|$)/.test(to) || path.isAbsolute(to) }
+  return Array.isArray(made) && !made.some(away)
+}
 // The call that came back is the very script of the answer, and not another one that only had to come because some call was due.
-function sameScript(reply, script, folder) {
+function sameScript(reply, script, folder, messages) {
   const call = reply?.choices?.[0]?.message?.tool_calls?.[0]?.function, rows = (s) => String(s).split('\n').map((r) => flat(r.replace(/(?:^|\s)#.*$/, '')).trim()).filter(Boolean)
-  let code
-  try { code = call?.name === 'run_python' && JSON.parse(call.arguments).code } catch {}
-  if (!code) return false
+  let code, more
+  try { ({ code, timeoutMs: more, ...more } = call?.name === 'run_python' ? JSON.parse(call.arguments) : {}) } catch {}
+  // Another folder to work in, or another file to run, would make it another call.
+  if (typeof code !== 'string' || Object.values(more).some((v) => v && v.length !== 0)) return false
   const a = rows(code), b = rows(script), both = (x, y) => x.filter((r) => y.includes(r)).length >= x.length * 0.8
-  return both(a, b) && both(b, a) && calculates(code, folder)
+  return both(a, b) && both(b, a) && stays(code, folder, messages)
 }
 // Detect when a model emits an unexecuted runnable Python code block instead of calling run_python
 // on a prompt that explicitly asks for computation, solving, analysis, or verification.
