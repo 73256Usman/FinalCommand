@@ -138,8 +138,9 @@ function factual(ask) {
   if (!lookup.asks(last) && lookup.clued(line)) return true
   const bare = last.replace(/^(?:(?:hey|hi|ok|so|and|please|pls|can you|could you|do you know|tell me|give me|show me)[,:]?\s+)*/i, '')
   // "Compare USB4 vs Thunderbolt 4 minimum speed" is a question about facts, also without a word that asks.
+  // It may go on with "and tell me which release is newer", which is no word about the person.
   const sided = lookup.specs(last)
-  const said = chain || sided || lookup.names(last).length || lookup.years(last).length ? bare.replace(SOFT, ' ') : bare
+  const said = chain || sided || lookup.names(last).length || lookup.years(last).length ? (sided ? bare.replace(/\b(?:tell|give|show) me\b/gi, ' ') : bare).replace(SOFT, ' ') : bare
   // A named function, paper or product can be checked even inside "how do I use …". The "2.1" of "HDMI 2.1" is no such name.
   if (NAMED.test(line) && line.length <= 300 && !(sided && !OPEN.test(said))) return /\b(?:how|what|who|when|where|which|why|findings|summary|explain|describe)\b/i.test(line)
   return (FACT.test(last) || (lookup.asks(last) && ASKED.test(last)) || sided || (TELL.test(last) && lookup.clued(line))) && !OPEN.test(said)
