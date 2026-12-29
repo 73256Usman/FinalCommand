@@ -12,7 +12,7 @@ How the voice of the app is made. It is off until somebody turns it on under Set
 | Qwen3-TTS 0.6B | natural voice, on the graphics card | [Qwen](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base), as GGUF by [Serveurperso](https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF) | Apache 2.0 |
 | qwentts.cpp | runs the natural voice | [ServeurpersoCom](https://github.com/ServeurpersoCom/qwentts.cpp) | MIT, `LICENSE-qwentts.txt` |
 
-The sound of Alfred was designed with a written description. It is not the voice of a real person.
+The sound of Alfred was designed with a written description. It is not the voice of a real person. `alfred.spk` is the sound of the voice, and `alfred.rvq` with `alfred.txt` is a clip of ten seconds that shows how it talks. The voice copies the melody and the pauses of that clip, and it needs room for it in its memory: at most 200 steps.
 
 ## How it speaks
 
