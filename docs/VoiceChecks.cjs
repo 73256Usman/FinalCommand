@@ -25,16 +25,26 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
   for (const n of ['Alfred', 'Jo', "O'Neil", 'José', 'Mary Ann']) assert.ok(words.usable(n), n)
   for (const n of ['', 'A', '<b>x</b>', 'R2D2', 'x'.repeat(25), 'Al\nfred;', '../../x']) assert.ok(!words.usable(n), n)
   for (const [said, want] of [['Hey Alfred, what time is it?', 'what time is it?'], ['Hey Alfred.', ''], ['Hey, Alfred open the door', 'open the door'], ['Alfred stop', 'stop'], ['Hey Elfred, stop.', 'stop.'], ['is there a red car', 'is there a red car'], ['What is Alfred Hitchcock known for?', 'What is Alfred Hitchcock known for?']]) assert.equal(words.withoutName(said, 'Alfred'), want)
-  for (const t of ['Hey Alfred.', 'Hey, Alfred, what time is it?', 'Alfred?', 'Alfred, open Chrome.', 'Hey Al Fred', 'Hey Alphas, are you there?']) assert.ok(words.called(t, 'Alfred'), t)
-  for (const t of ['She made Alfredo sauce.', 'Alfredo sauce is good.', 'Hey, all red cars are fast.', 'Alfred Hitchcock made films.', 'Hey all, friends are coming.', 'I met Alfred.', 'Hey, are you alright?', '']) assert.ok(!words.called(t, 'Alfred'), t)
-  assert.ok(words.called('Hey Max, stop', 'Max') && !words.called('Hey Matt', 'Max') && words.called('Hey Mary Ann', 'Mary Ann'))
+  for (const t of ['Hey Alfred.', 'Hey, Alfred, what time is it?', 'Alfred?', 'Alfred, open Chrome.', 'Hey Al Fred', 'Hey Alphas, are you there?']) assert.equal(words.called(t, 'Alfred'), 2, t)
+  for (const t of ['She made Alfredo sauce.', 'Alfredo sauce is good.', 'Hey, all red cars are fast.', 'Alfred Hitchcock made films.', 'Hey all, friends are coming.', 'I met Alfred.', 'Hey, are you alright?', '']) assert.ok(words.called(t, 'Alfred') < 2, t)
+  assert.ok(words.called('Hey Max, stop', 'Max') && words.called('Hey Matt', 'Max') < 2 && words.called('Hey Mary Ann', 'Mary Ann'))
   assert.equal(words.withoutName('Hey Alphas, can you hear me?', 'Alfred'), 'can you hear me?')
   assert.equal(words.withoutName('Hey Mary Ann, call the bank', 'Mary Ann'), 'call the bank')
+  // Speech to text writes a name the way it sounds. Real spellings of it, from the test recordings.
+  for (const [name, all] of Object.entries({ Faraz: ['Hey Pharaohs, what time is it?', 'Hey Farrows.', 'Hey Ferraz, open my mail'], Priya: ['Hypria.', 'Haypriya, what is new?'], Zoe: ['Hayzoe.'], Tarun: ['Hitaroon', 'He Taroon, remind me'], Chidi: ['HED', 'Hey GD, what time is it?'], Kai: ['Heikai.'], Usman: ['Hey Osman, open Chrome.'] })) for (const t of all) assert.equal(words.called(t, name), 2, `${name}: ${t}`)
+  for (const name of ['Alfred', 'Faraz', 'Priya', 'Usman', 'Chidi', 'Zoe']) for (const t of ['Hey, can you help me?', 'Hey guys, dinner is ready.', 'Okay, so what do we do?', 'He said that it works.', 'And then we left.', 'Hey Jarvis, stop.', 'Hello, how are you?']) assert.ok(words.called(t, name) < 2, `${name}: ${t}`)
+  assert.equal(words.withoutName('Hypria, what is new?', 'Priya'), 'what is new?'); assert.equal(words.since('and then he said okay Hey Faraz, open Chrome.', 'Faraz'), 'Hey Faraz, open Chrome.')
+  // A name that nobody could guess from its letters is known by what was written when it was said.
+  assert.ok(words.called('Hey Wakeen, open Chrome.', 'Joaquin') < 2); assert.equal(words.called('Hey Wakeen, open Chrome.', 'Joaquin', ['wakeen']), 2); assert.equal(words.withoutName('Hey Wakeen, open Chrome.', 'Joaquin', ['wakeen']), 'open Chrome.')
+  for (const [t, name, want] of [['Hey Shivan.', 'Siobhan', 'shivan'], ['HayPria', 'Priya', 'pria'], ['Hey there.', 'Priya', ''], ['Hey Priya.', 'Priya', ''], ['', 'Priya', ''], ['Hey you know what I mean today', 'Priya', '']]) assert.equal(words.spelling(t, name), want, t)
   pass('every usable name is heard and taken off, and everything else is refused')
   for (const t of ['Stop.', 'never mind', 'Please be quiet', "That's all."]) assert.ok(S.enough(t), t)
   for (const t of ['Stop the server', 'cancel my meeting', 'nothing works on this PC']) assert.ok(!S.enough(t), t)
   for (const t of ['What is the weather in', 'open the', 'and', 'tell me', 'Hey,', 'in?', '']) assert.ok(S.unfinished(t), t)
   for (const t of ['What time is it?', 'Open my downloads folder.', 'yes']) assert.ok(!S.unfinished(t), t)
+  const long = S.patience
+  assert.ok(long('What time is it?', 0.95) < long('What time is it?', 0.2) && long('What time is it?', 0.2) < long('What is the weather in', 0.2)); assert.ok(long('What time is it?', 0.95) <= 0.5 && long('tell me', 0.1) >= 2)
+  assert.ok(long('What time is it?') < long('open the'), 'without the tone the words decide alone')
   pass('a request is over when it is over, and "stop" is never sent')
 
   // ---- what is said
@@ -142,6 +152,7 @@ t.close()`, tarball])
     v.listen = async () => { v.ear = { connected: true, kill() {}, send: (m) => log.push(['ear', Object.keys(m)[0], m]) }; v.hears = true }
     v.write = async () => v.text || 'Make a folder on my desktop.'
     v.writer = async () => {}
+    if (!own?.voiceName) v.learn = async () => {}
     v.light = () => ({ load: async () => {}, say: async (t, who) => (log.push(['say', t, who]), { rate: 24000, pcm: Buffer.alloc(4800) }) })
     v.log = log
     return v
@@ -151,7 +162,7 @@ t.close()`, tarball])
   await v.sync(); assert.ok(v.ear && last(v, 'page')[2].mic, 'with the name on, the microphone is open')
   await v.heard({ what: 'wake' }); assert.equal(v.phase, 'listening'); assert.deepEqual(last(v, 'ear')[2], { open: 'name' })
   v.text = 'Hey Alfred, make a folder on my desktop.'
-  await v.heard({ what: 'pause', sound: Buffer.alloc(100), part: 1, why: 'name' }); assert.deepEqual(last(v, 'ear')[2], { whole: 1 }); assert.equal(v.words, 'make a folder on my desktop.')
+  await v.heard({ what: 'pause', sound: Buffer.alloc(100), part: 1, why: 'name' }); { const m = last(v, 'ear')[2]; assert.ok(m.ends === 1 && m.after > 0 && m.after < 1.2) } assert.equal(v.words, 'make', 'the words come one after the other'); await until(() => v.words === 'make a folder on my desktop.')
   await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 1, why: 'name' }); assert.equal(last(v, 'put')[1], 'make a folder on my desktop.'); assert.equal(v.phase, 'idle')
   v.event('start', 's1'); v.event('complete', 'other'); await wait(20); assert.ok(!last(v, 'say'), 'only the spoken request is answered aloud')
   v.event('complete', 's1'); await until(() => last(v, 'page')?.[1] === 'last'); assert.deepEqual(v.log.filter((x) => x[0] === 'say').map((x) => x.slice(1)), [['Done, sir.', 'Hugh'], ['The folder is on your desktop.', 'Hugh']])
@@ -162,6 +173,19 @@ t.close()`, tarball])
   v.text = 'Hey Alfred, open Chrome.'; await v.heard({ what: 'maybe', sound: Buffer.alloc(9), from: 7 }); assert.equal(v.phase, 'listening'); assert.deepEqual(last(v, 'ear')[2], { open: 'name', from: 7, more: true })
   v.stop(); await v.talk(); v.text = 'Hey Alfred.'; v.log.length = 0; await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 1, why: 'button' }); assert.ok(!last(v, 'put'), 'the name alone is never sent'); assert.equal(v.phase, 'listening'); assert.deepEqual(last(v, 'ear')[2], { open: 'more' }); v.close(); v = wake
   pass('a spoken request is written, sent and answered aloud once')
+  // The words while somebody talks, a long request that is written in parts, and music that never stops.
+  { const w = make(); await w.sync(); await w.talk(); const say = (what, text, sec, more) => { w.text = text; return w.heard({ what, sound: Buffer.alloc(sec * 32000), why: 'button', cuts: 0, ...more }) }
+    await say('sofar', 'Write a', 1); await until(() => w.words === 'Write a'); await say('sofar', 'Write a letter to', 2); assert.equal(w.words, 'Write a letter', 'the next word at once, the others behind it'); await until(() => w.words === 'Write a letter to')
+    await say('pause', 'Write a letter to Anna.', 12, { part: 5 }); assert.deepEqual(last(w, 'ear')[2], { cut: 5 }); await say('sofar', 'Write a letter to', 11); await until(() => w.words === 'Write a letter to Anna.')
+    await say('sofar', 'Tell her that', 1, { cuts: 1 }); await until(() => w.words === 'Write a letter to Anna. Tell her that')
+    await say('said', 'Tell her that I am late.', 2, { part: 9, cuts: 1 }); assert.equal(last(w, 'put')[1], 'Write a letter to Anna. Tell her that I am late.')
+    await w.talk(); await say('sofar', 'la la', 1); await say('sofar', 'la la', 3); assert.ok(!last(w, 'ear')[2].finish); await say('sofar', 'la la', 6); assert.deepEqual(last(w, 'ear')[2], { finish: true }); w.close() }
+  pass('the words are shown while they are said, a long request loses nothing, and music does not keep the microphone')
+  // A new name: the light voices say it, and what is written then counts as the name. The person can teach it as well.
+  { let saved = 0; const w = make({ options: { voiceName: 'Siobhan' }, save: () => saved++ }); w.sharp = () => true; w.text = 'Hey Shivan.'; await w.sync(); await until(() => saved); assert.equal(w.options.voiceSounds, 'Siobhan:shivan'); assert.deepEqual(w.also, ['shivan'])
+    await w.teach(); assert.equal(w.state().teaching, 3); w.text = 'Hey Shovon.'; for (let i = 3; i; i--) { assert.equal(w.state().teaching, i); await w.heard({ what: 'said', sound: Buffer.alloc(9), part: i, why: 'button' }) }
+    assert.deepEqual(w.also, ['shovon', 'shivan']); assert.ok(!last(w, 'put'), 'teaching sends nothing'); assert.equal(w.phase, 'idle'); w.options.voiceName = 'Alfred'; assert.deepEqual(w.also, [], 'another name begins anew'); w.close() }
+  pass('a new name is learned by its sound')
   v.log.length = 0; await v.get(); assert.match(last(v, 'note')[1], /^Alfred is ready\. Say "Hey Alfred"/)
   // Stopping, talking over it, and saying never mind.
   v.lastWake = 0; await v.heard({ what: 'wake' }); await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 2, why: 'name' }); v.event('complete', 's1'); await until(() => last(v, 'page')?.[1] === 'last')
@@ -170,6 +194,7 @@ t.close()`, tarball])
   await v.talk(); assert.equal(v.phase, 'listening'); await v.talk(); assert.deepEqual(last(v, 'ear')[2], { finish: true }); v.text = 'Never mind.'; v.log.length = 0
   await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 3, why: 'button' }); assert.ok(!last(v, 'put')); assert.equal(v.phase, 'idle')
   await v.talk(); v.stop(); v.text = 'late words'; await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 4, why: 'button' }); assert.ok(!last(v, 'put'), 'after Stop nothing is sent')
+  { const w = make(); await w.sync(); w.from ??= () => {}; w.phase = 'speaking'; w.text = 'The weather is nice.'; await w.heard({ what: 'aside', sound: Buffer.alloc(9), from: 2 }); assert.equal(w.phase, 'speaking'); w.text = 'Hey Alfred, and tomorrow?'; await w.heard({ what: 'aside', sound: Buffer.alloc(9), from: 4 }); assert.equal(w.phase, 'listening'); assert.deepEqual(last(w, 'ear')[2], { open: 'name', from: 4, more: true }); w.close() }
   pass('Stop, "never mind" and talking over it work at once')
   // Said while the chat still works on something typed: the end of that is not the answer.
   v.lastWake = 0; v.put = async () => ({ sid: 's3', queued: true }); v.text = 'And what then?'; await v.talk(); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 9, why: 'button' }); v.log.length = 0

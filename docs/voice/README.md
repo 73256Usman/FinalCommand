@@ -7,12 +7,29 @@ How the voice of the app is made. It is off until somebody turns it on under Set
 | Keyword model, gigaspeech 3.3M | hears the name | [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | Apache 2.0 |
 | Silero VAD | notices when somebody stops talking | [Silero](https://github.com/snakers4/silero-vad) | MIT |
 | Parakeet TDT 0.6B v2 | writes down what was said | [NVIDIA](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), as int8 by k2-fsa | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| sherpa-onnx | runs the three above | [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | Apache 2.0 |
+| Smart Turn v3.2 | judges by the tone whether a sentence is over | [Pipecat](https://huggingface.co/pipecat-ai/smart-turn-v3) | BSD 2-Clause |
+| sherpa-onnx | runs the first three | [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | Apache 2.0 |
 | Phonon 31M and ptts | light voices, on the processor | [Gradium](https://huggingface.co/gradium/phonon-31m-en) | Apache 2.0 |
 | Qwen3-TTS 0.6B | natural voice, on the graphics card | [Qwen](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base), as GGUF by [Serveurperso](https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF) | Apache 2.0 |
 | qwentts.cpp | runs the natural voice | [ServeurpersoCom](https://github.com/ServeurpersoCom/qwentts.cpp) | MIT, `LICENSE-qwentts.txt` |
 
 The sound of Alfred was designed with a written description. It is not the voice of a real person. `alfred.spk` is the sound of the voice, and `alfred.rvq` with `alfred.txt` is a clip of ten seconds that shows how it talks. The voice copies the melody and the pauses of that clip, and it needs room for it in its memory: at most 200 steps.
+
+## How it hears the name
+
+Any name can be set, and speech to text has never seen most of them. It writes "Faraz" as "Pharaohs" and "Hey Priya" as "Hypria". So `app/voice/heard.cjs` turns the name and the written words into sounds and compares those. Consonants count much, vowels little, because they change with every accent. `words.called` says yes below 0.26. That limit was set on 24 practice names with 23 voices, and checked with other names, other voices and hours of speech that is not meant for the app.
+
+1. The small keyword model listens all the time. It wakes by itself when it is sure.
+2. When somebody begins to talk, the first second and then the first 1.7 seconds are written down, and the beginning is compared with the name.
+3. In the middle of a conversation or of music a hint of the keyword model is enough to look at the last seconds.
+
+Some names cannot be guessed from their letters: "Joaquin" is written as "Wakeen". After a change of the name the light voices say it once in silence, and spellings that come up twice are kept with the settings (`voiceSounds`). The button "Teach the name" does the same with the voice of the person. Only letters are kept, never sound. On a PC with less than 11 GB of memory only step 1 is there.
+
+## When a request is over
+
+Every pause of 0.2 seconds is judged by two parts at the same time: the words (`unfinished` in `app/voice/spoken.cjs`) and the tone (Smart Turn, `app/voice/turn.py`, in the Python of the app). `patience` turns both answers into the silence that has to follow. Smart Turn is an extra part: without it the words decide alone.
+
+While somebody talks, the words so far are written every 0.4 seconds by the same Parakeet model, never two at once. After a sentence end behind ten seconds, the words before it are fixed and that sound is not written again.
 
 ## How it speaks
 

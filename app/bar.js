@@ -412,7 +412,7 @@ async function voicePanel() {
       '<label>Volume<input id="f_voiceVolume" type="range" min="10" max="100" value="' + o.voiceVolume + '"></label></div>' +
       '<div class="level" title="Microphone"><i></i></div>' +
       toggle('voiceWake', '<span id="wakeText"></span>', o.voiceWake) +
-      '<small>The microphone then stays open while the app runs. Without this it only opens when you press the button or the key.</small></div></div>',
+      '<small>The microphone then stays open while the app runs. Without this it only opens when you press the button or the key.</small><p id="voiceTeach"><small></small> <button type="button"></button></p></div></div>',
     [
       btn('Remove', null, async () => { await api.voiceRemove().catch((e) => toast(err(e))); void voicePanel() }, 'softRed'),
       btn('Turn off', null, () => set({ voice: false })),
@@ -459,6 +459,10 @@ async function voicePanel() {
       $('voiceGet').querySelector('small').textContent = s.getting.unpack ? 'Unpacking' : mb(s.getting.done) + ' of ' + mb(s.getting.total) + '. You can go on using the app.'
     }
     $('wakeText').textContent = 'Listen for “Hey ' + s.name + '”'
+    const teach = $('voiceTeach')
+    teach.hidden = !s.wake
+    teach.firstChild.textContent = s.teaching ? 'Now say “Hey ' + s.name + '”. ' + (s.teaching > 1 ? s.teaching + ' times to go.' : 'Once more.') : 'It does not always react to the name? Say it three times, and it learns how you say it.'
+    teach.lastChild.textContent = s.teaching ? 'Stop' : 'Teach the name'
     $('voiceHint').textContent =
       s.problem || (s.ready ? (s.wake ? 'Say “Hey ' + s.name + '”, ' : 'Press ') + (s.wake ? 'or press ' : '') + 'the microphone in the message box' + ($('f_voiceKey').value === 'off' ? '.' : ' or ' + first.keys[$('f_voiceKey').value] + '.') + (s.key ? '' : ' Another program uses this key already, so choose a different one.')
         : $('f_voiceKind').value === 'natural' ? 'The natural voice sounds like a person. It uses 1.3 GB of graphics memory while it talks, and leaves again by itself.' : 'The light voices need no graphics card.')
@@ -471,7 +475,15 @@ async function voicePanel() {
       void api.voiceTest(true).catch(() => {})
     }
   }
+  $('voiceTeach').lastChild.onclick = () => api.voiceTeach().catch((e) => toast(err(e)))
+  // A new name counts as soon as the typing stops. Nobody presses Enter in a box without a button.
+  let typed
+  $('f_voiceName').oninput = (e) => {
+    clearTimeout(typed)
+    typed = setTimeout(() => { if (own.isConnected && voiceNow.on && /^\p{L}[\p{L}\p{M}' -]+$/u.test(e.target.value.trim())) void set({ voiceName: e.target.value }) }, 700)
+  }
   own.onchange = async (e) => {
+    clearTimeout(typed)
     const f = e.target, key = f.id.slice(2), value = f.type === 'checkbox' ? f.checked : /Speed|Volume/.test(key) ? Number(f.value) : f.value
     if (!(await set({ [key]: value })) && /Name$|Call$/.test(key)) f.value = key === 'voiceName' ? voiceNow.name : voiceNow.call
     if (key === 'voiceKind' && voiceNow.on && !voiceNow.ready && !voiceNow.getting) await api.voiceGet()

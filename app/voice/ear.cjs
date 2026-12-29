@@ -26,10 +26,11 @@ if (role === 'write') {
   const on = (what, { samples, ...info }) => send({ what, ...info, ...(samples && { sound: ints(samples) }) })
   process.on('message', (m) => {
     try {
-      if (m.name) { ear ??= new Listener({ sherpa: engine, wake: dir, ends, file: words, on }); ear.rename(m.name, m.wake); send({ ready: true }) }
+      if (m.name) { ear ??= new Listener({ sherpa: engine, wake: dir, ends, file: words, on }); ear.rename(m.name, m.wake, m.also, m.hints); send({ ready: true }) }
       else if (m.sound) ear?.feed(floats(m.sound))
       else if (m.open) ear?.open(m.open, m.from, m.more)
-      else if (m.whole) ear?.whole(m.whole)
+      else if (m.ends) ear?.ends(m.ends, m.after)
+      else if (m.cut) ear?.cut(m.cut)
       else if (m.finish) ear?.finish()
       else if (m.shut) ear?.shut()
       else if (typeof m.talking === 'boolean' && ear) ear.talking = m.talking

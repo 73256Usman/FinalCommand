@@ -3,14 +3,20 @@
 // told aloud in a few sentences. Nothing of this is loaded, and no microphone is opened, while the voice is off.
 const os = require('node:os'), path = require('node:path'), fs = require('node:fs'), { fork } = require('node:child_process')
 const { Parts, list: PARTS } = require('./parts.cjs'), words = require('./words.cjs'), speech = require('./spoken.cjs'), manner = require('./manner.cjs'), { Pace } = require('./pace.cjs')
-const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./light.cjs')
+const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./light.cjs'), { Tone } = require('./turn.cjs')
 const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 // The part that writes words down and the light voice leave the memory after ten minutes without a word.
+// The light voices speak at another rate than the part that writes.
+function slower(pcm, rate) {
+  const from = new Int16Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + (pcm.length & ~1))), n = Math.floor((from.length * 16000) / rate), out = Buffer.alloc((n + 8000) * 2)
+  for (let i = 0; i < n; i++) { const x = (i * rate) / 16000, k = Math.floor(x); out.writeInt16LE(Math.round(from[k] + ((from[k + 1] ?? from[k]) - from[k]) * (x - k)), (i + 4000) * 2) }
+  return out
+}
 class Voice {
   // options: the settings of the app. page: opens the hidden page that has the microphone and the speaker.
   // put: writes a request into the open chat and sends it. answer: the last answer of a chat. ask: one short question to the model.
-  constructor({ root, dir, temp, node, python, engine, options, page, put, answer, ask, tell = () => {}, note = () => {}, slip = () => {}, card = () => true, parts, rest = REST }) {
-    Object.assign(this, { root, dir, temp, node, python, engine, options, page, put, answer, ask, tell, note, slip, card, rest })
+  constructor({ root, dir, temp, node, python, engine, options, page, put, answer, ask, save = () => {}, tell = () => {}, note = () => {}, slip = () => {}, card = () => true, parts, rest = REST }) {
+    Object.assign(this, { root, dir, temp, node, python, engine, options, page, put, answer, ask, save, tell, note, slip, card, rest })
     this.parts = parts || new Parts(dir, { python })
     this.big = new CardVoice({ app: root, files: this.parts.at('main'), tell: () => this.show() })
     this.phase = 'idle'
@@ -19,8 +25,12 @@ class Voice {
     this.next = []
     this.waits = []
     this.crashes = 0
+    this.sure = ['']
   }
   get name() { return words.usable(this.options.voiceName) ? words.clean(this.options.voiceName) : 'Alfred' }
+  // Other ways in which the name was written when it was said aloud. They belong to one name only.
+  get also() { const [name, list = ''] = String(this.options.voiceSounds || '').split(':'); return name === this.name ? list.split('|').filter(Boolean) : [] }
+  remember(list) { this.options.voiceSounds = `${this.name}:${[...new Set(list)].slice(0, 6).join('|')}`; this.save() }
   get call() { return manner.call(this.options.voiceCall) }
   line(kind) { return manner.line(kind, { style: this.options.voiceStyle, call: this.call, n: this.name }) }
   get main() { return this.options.voiceKind === MAIN }
@@ -29,7 +39,7 @@ class Voice {
   state() {
     return {
       on: this.on, ready: this.ready, phase: this.phase, name: this.name, call: this.call, words: this.words || '', wake: !!this.options.voiceWake, main: this.main,
-      need: this.parts.size(this.main), all: Object.values(PARTS).flatMap((p) => p.files).reduce((n, f) => n + f.size, 0), needs: { light: this.parts.size(false), natural: this.parts.size(true) }, getting: this.getting || null, problem: this.problem || '', devices: this.devices || null, key: this.keyWorks !== false, names: NAMES,
+      need: this.parts.size(this.main), all: Object.values(PARTS).flatMap((p) => p.files).reduce((n, f) => n + f.size, 0), needs: { light: this.parts.size(false), natural: this.parts.size(true) }, getting: this.getting || null, teaching: this.teaching?.left || 0, problem: this.problem || '', devices: this.devices || null, key: this.keyWorks !== false, names: NAMES,
     }
   }
   show() { this.tell(this.state()) }
@@ -38,7 +48,7 @@ class Voice {
   async sync() {
     const wanted = this.ready
     if (!wanted) { this.close(); this.problem = ''; return this.show() }
-    const same = JSON.stringify([this.name, !!this.options.voiceWake])
+    const same = JSON.stringify([this.name, !!this.options.voiceWake, this.also])
     if (this.ear && this.same === same) { await this.mics(); return this.show() }
     this.same = same
     try {
@@ -46,6 +56,8 @@ class Voice {
       await this.mics()
       if (this.options.voiceWake && this.sharp()) void this.writer().catch(() => {})
       this.warm()
+      void this.learn().catch(() => {})
+      if (!this.getting && this.parts.size(this.main) && !this.extra) this.extra = this.parts.fetch(this.main).catch(() => {}).finally(() => { setTimeout(() => { this.extra = undefined }, 3600000).unref?.() })
     } catch (e) { this.trouble(e) }
     this.show()
   }
@@ -102,7 +114,7 @@ class Voice {
     }
     this.hears = false
     const up = new Promise((r) => { this.waiting = r })
-    this.tellEar({ name: this.name, wake: !!this.options.voiceWake }, true)
+    this.tellEar({ name: this.name, wake: !!this.options.voiceWake, also: this.also, hints: this.sharp() }, true)
     return up
   }
   // What comes in before the ear is there waits for it, so the first word is not lost.
@@ -143,10 +155,78 @@ class Voice {
     return new Promise((ok, no) => { pen.open.set(++pen.n, { ok, no }); pen.child.send({ id: pen.n, sound: sound.toString('base64') }) })
   }
   // One request without the name in front. Sometimes only the name is written although more was said. Then the sound after it is written by itself.
-  async request(sound, why) {
-    const all = await this.write(sound), text = words.withoutName(all, this.name)
+  // "Cuts" is how many parts of a long request are written down for good. They stand in front.
+  async request(sound, why, cuts = 0) {
+    const all = await this.write(sound), before = this.sure[cuts] || ''
+    if (before) return `${before} ${all}`.trim()
+    const mine = (t) => words.withoutName(t, this.name, this.also, why === 'name'), text = mine(all)
     if (why !== 'name' || /[\p{L}\p{N}]/u.test(text) || sound.length < 2.2 * 32000) return text
-    return words.withoutName(await this.write(sound.subarray(1.2 * 32000)), this.name)
+    return mine(await this.write(sound.subarray(1.2 * 32000)))
+  }
+  // How it sounds, from 0, it goes on, to 1, it is over.
+  tone(sound) {
+    const file = path.join(this.parts.at('turn'), 'model.onnx')
+    if (!this.parts.ready?.('turn')) return
+    return (this.toner ??= new Tone({ python: this.python, file })).ask(sound)
+  }
+  // Words that came together are shown one after the other.
+  reveal(text) {
+    this.typing = {}
+    const mine = this.typing, all = text.split(' '), old = (this.words || '').split(' ').filter(Boolean), same = (a = '', b = '') => a.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') === b.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+    let n = 0
+    while (n < old.length && n < all.length && same(old[n], all[n])) n++
+    // A word that was only corrected takes the place of the old one at once.
+    n = Math.max(n, Math.min(old.length, all.length))
+    const each = Math.min(80, 320 / Math.max(1, all.length - n)), step = () => {
+      if (this.typing !== mine || this.phase !== 'listening') return
+      this.go('listening', all.slice(0, ++n).join(' '))
+      if (n < all.length) this.later(step, each)
+    }
+    if (n === all.length) n--
+    step()
+  }
+  later(f, ms) { setTimeout(f, ms).unref?.() }
+  // ---- the sound of a name
+  // Speech to text writes most names in its own way. The light voices say the new name once, and what is written then counts as the name too.
+  async learn() {
+    const name = this.name
+    if (!this.options.voiceWake || !this.sharp() || String(this.options.voiceSounds || '').split(':')[0] === name || this.learning === name) return
+    this.learning = name
+    const seen = new Map()
+    try {
+      for (const voice of NAMES) for (const more of ['.', ', what time is it?']) {
+        const { pcm, rate } = await this.light().say(`Hey ${name}${more}`, voice)
+        // A person comes first.
+        while (this.phase !== 'idle' || this.telling) { await new Promise((r) => this.later(r, 500)); if (!this.ready) return }
+        const text = words.spelling((await this.write(slower(pcm, rate))).replace(/[,.]? ?what time is it\W*$/i, ''), name)
+        if (name !== this.name || !this.ready) return
+        if (text) seen.set(text, (seen.get(text) || 0) + 1)
+      }
+      this.remember([...this.also, ...[...seen].filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([t]) => t)])
+    } finally { if (this.learning === name) this.learning = undefined }
+    if (this.also.length) await this.sync()
+  }
+  // The person says the name three times, the way they say it.
+  async teach() {
+    if (!this.ready || this.opening) return
+    if (this.teaching || this.phase !== 'idle') return this.stop()
+    await this.talk()
+    if (this.phase === 'listening') { this.teaching = { left: 3, list: [] }; this.show() }
+  }
+  async taught(what, { sound, part }) {
+    const t = this.teaching
+    if (what === 'pause') return this.tellEar({ ends: part, after: 0.5 })
+    if (what === 'nothing') { this.teaching = undefined; this.note('Nothing was heard. Please try again.'); return this.quiet() }
+    if (what !== 'said') return
+    const text = await this.write(sound)
+    if (this.teaching !== t) return
+    t.list.push(words.spelling(text, this.name))
+    if (--t.left) { this.show(); return this.tellEar({ open: 'button' }) }
+    this.teaching = undefined
+    this.remember([...t.list.filter(Boolean), ...this.also])
+    this.quiet()
+    this.note(`Thank you. "Hey ${this.name}" is now known the way you say it.`)
+    await this.sync()
   }
   // ---- microphone and speaker
   async open() {
@@ -198,11 +278,13 @@ class Voice {
     this.hush()
     this.quiet()
   }
+  fresh() { this.sure = ['']; this.look = this.grew = undefined }
   // Ends what is being said at once.
   hush() {
+    this.fresh()
     this.turn++
     this.abort?.abort()
-    this.using = undefined
+    this.using = this.teaching = undefined
     this.telling = false
     this.next = []
     this.big.stop()
@@ -220,6 +302,7 @@ class Voice {
   // What will be needed loads while the person still talks.
   early() {
     this.writer().catch(() => {})
+    if (this.parts.ready?.('turn')) void this.tone(Buffer.alloc(3200))
     if (this.main && this.card()) this.big.load().catch(() => this.light().load().catch(() => {}))
     else this.light().load().catch(() => {})
   }
@@ -229,8 +312,9 @@ class Voice {
     this.lightRest.unref?.()
     return (this.small ??= new LightVoice({ python: this.python, engine: this.parts.at('engine'), voices: this.parts.at('voices') }))
   }
-  async heard({ what, sound, why, part, from }) {
+  async heard({ what, sound, why, part, from, near, inside, last, cuts = 0 }) {
     if (!this.ready) return
+    if (this.teaching && what !== 'open') return what === 'wake' || what === 'stop' ? undefined : this.taught(what, { sound, part })
     if (what === 'wake' || what === 'stop') {
       // "Hey Alfred, stop" can be heard as both.
       if ((what === 'stop' && this.phase !== 'speaking') || Date.now() - (this.lastWake || 0) < (this.phase === 'listening' ? 1500 : 700)) return
@@ -243,33 +327,48 @@ class Voice {
     }
     if (what === 'maybe') {
       if (this.phase !== 'idle' || this.telling || !this.options.voiceWake || !this.sharp()) return
-      const text = await this.write(sound)
-      if (this.phase !== 'idle' || this.telling || !words.called(text, this.name)) return
-      this.lastWake = Date.now()
-      this.hush()
-      this.problem = ''
-      this.go('listening', '')
-      return this.tellEar({ open: 'name', from, more: /[\p{L}\p{N}]/u.test(words.withoutName(text, this.name)) })
+      // The first look comes early. When there is no time for it, the second one is enough.
+      if (!last && this.pen?.open.size) return
+      let text = await this.write(sound)
+      if (inside) text = words.since(text, this.name, this.also)
+      // A name that is written differently counts when the detector heard it as well.
+      if (this.phase !== 'idle' || this.telling || words.called(text, this.name, this.also) < (near && !inside ? 1 : 2)) return
+      return this.wake(text, from)
     }
-    if (what === 'open') { this.early(); if (why !== 'more') this.sheet?.send({ do: 'tone' }); return }
+    if (what === 'open') { this.early(); this.fresh(); if (why !== 'more') this.sheet?.send({ do: 'tone' }); return }
     if (what === 'aside') {
       if (this.phase !== 'speaking') return
       const turn = this.turn, text = await this.write(sound)
-      if (turn === this.turn && this.phase === 'speaking' && speech.enough(words.withoutName(text, this.name))) this.stop()
+      if (turn !== this.turn || this.phase !== 'speaking') return
+      if (speech.enough(words.withoutName(text, this.name, this.also))) return this.stop()
+      if (this.options.voiceWake && words.called(text, this.name, this.also) === 2) this.wake(text, from)
       return
     }
     if (this.phase !== 'listening') return
+    if (what === 'sofar') {
+      // The words of a moment ago are worth nothing, so this never waits in line.
+      if (this.pen?.open.size) return
+      const turn = this.turn, text = await this.request(sound, why, cuts)
+      if (turn !== this.turn || this.phase !== 'listening' || this.look?.newer(cuts, sound)) return
+      // Music and noise sound like somebody who never stops. When no new word comes for a while, the request is over.
+      if (this.grew?.text !== text || this.grew.cuts !== cuts) this.grew = { text, cuts, at: sound.length }
+      else if (text && sound.length - this.grew.at > 4 * 32000) return this.tellEar({ finish: true })
+      return this.reveal(text)
+    }
     if (what === 'pause') {
-      const mine = (this.look = { part, done: this.request(sound, why) }), text = await mine.done
+      const mine = (this.look = { part, done: this.request(sound, why, cuts), newer: (c, s) => c < cuts || (c === cuts && s.length <= sound.length) }), tone = this.tone(sound), text = await mine.done
       if (this.look !== mine || this.phase !== 'listening') return
-      if (!speech.unfinished(text)) this.tellEar({ whole: part })
-      return this.go('listening', text)
+      this.reveal(text)
+      this.tellEar({ ends: part, after: speech.patience(text, await tone) })
+      // A long request is not written again and again from its beginning. It is only divided where a sentence ends.
+      if (sound.length > (/[.!?]$/.test(text) ? 10 : 25) * 32000) { this.sure = [...this.sure.slice(0, cuts + 1), text]; this.tellEar({ cut: part }) }
+      return
     }
     if (what === 'nothing') return this.quiet()
     if (what !== 'said') return
     const turn = this.turn
     this.go('writing')
-    const text = (await (this.look?.part === part ? this.look.done : this.request(sound, why))).trim()
+    const text = (await (this.look?.part === part ? this.look.done : this.request(sound, why, cuts))).trim()
     if (turn !== this.turn) return
     if (!/[\p{L}\p{N}]/u.test(text)) {
       if (why === 'more') return this.quiet()
@@ -288,6 +387,16 @@ class Voice {
     }
     if (turn === this.turn) this.quiet()
     if (sid && !problem && !queued) this.soon(sid)
+  }
+  // The name stood in the words, and maybe a request behind it.
+  wake(text, from) {
+    const more = words.withoutName(text, this.name, this.also, true), talked = /[\p{L}\p{N}]/u.test(more)
+    this.lastWake = Date.now()
+    this.hush()
+    this.problem = ''
+    this.go('listening', '')
+    if (talked) this.reveal(more)
+    this.tellEar({ open: 'name', from, more: talked })
   }
   // Somebody who stands across the room cannot see that the work goes on. Once, after a while, it is said.
   soon(sid) {
@@ -387,8 +496,8 @@ class Voice {
     this.turn++
     this.abort?.abort()
     this.asked.clear()
-    const { ear, pen, small, sheet } = this
-    this.ear = this.pen = this.small = this.sheet = this.same = this.using = this.look = this.meter = undefined
+    const { ear, pen, small, sheet, toner } = this
+    this.ear = this.pen = this.small = this.sheet = this.toner = this.teaching = this.learning = this.same = this.using = this.look = this.meter = undefined
     this.hears = this.read = false
     this.waits = []
     this.crashes = 0
@@ -397,6 +506,7 @@ class Voice {
     ear?.kill()
     pen?.child.kill()
     small?.end()
+    toner?.end()
     sheet?.close()
     this.big.kill()
     this.phase = 'idle'

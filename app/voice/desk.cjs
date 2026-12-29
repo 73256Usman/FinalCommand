@@ -4,7 +4,7 @@
 const { app, BrowserWindow, ipcMain, globalShortcut, session } = require('electron')
 const fs = require('node:fs'), path = require('node:path')
 const KEYS = { 'Alt+Shift+V': 'Alt + Shift + V', 'Control+Alt+V': 'Ctrl + Alt + V', 'Control+Shift+Space': 'Ctrl + Shift + Space', F9: 'F9' }
-const CHOICES = ['voice', 'voiceName', 'voiceKind', 'voiceMic', 'voiceSpeaker', 'voiceSpeed', 'voiceVolume', 'voiceWake', 'voiceKey', 'voiceStyle', 'voiceCall']
+const CHOICES = ['voice', 'voiceName', 'voiceKind', 'voiceMic', 'voiceSpeaker', 'voiceSpeed', 'voiceVolume', 'voiceWake', 'voiceKey', 'voiceStyle', 'voiceCall', 'voiceSounds']
 // host: at, options, view(), win, engine(), bridge(), home, online(), models(), save, apply, problems
 function desk(host) {
   const { at, options } = host
@@ -16,7 +16,7 @@ function desk(host) {
     return (voice = new Voice({
       root: at('.'), dir: at('models', 'voice'), temp: app.getPath('temp'), engine: at('runtime', 'harness', 'node_modules', 'sherpa-onnx-node'), options,
       node: at('runtime', 'harness', 'node.exe'), python: require('../platform-env.cjs').pythonBin(at('.')),
-      page, put, tell, card,
+      page, put, tell, card, save: () => host.save(),
       answer: (sid) => answer(sid),
       ask,
       note: (text) => chat()?.send('fc-note', text),
@@ -125,6 +125,8 @@ function desk(host) {
       },
       voiceSet: async (p) => {
         const v = make(), before = { ...options }
+        // Only the voice itself learns how a name sounds.
+        if (p?.voiceSounds !== undefined) p = { ...p, voiceSounds: options.voiceSounds }
         if (typeof p?.voiceName === 'string') {
           const words = require('./words.cjs')
           if (!words.usable(p.voiceName)) throw Error('Use letters only for the name, between 2 and 24 of them.')
@@ -145,6 +147,7 @@ function desk(host) {
       voiceGet: () => { void make().get().then(keys) },
       voiceCancel: () => make().cancel(),
       voiceSample: () => make().sample(),
+      voiceTeach: () => make().teach(),
       // The level of the microphone, while its settings are open.
       voiceTest: (on) => make().test(on && ((level) => { if (Date.now() - metering > 80 && !host.win.isDestroyed()) { metering = Date.now(); host.win.webContents.send('fc-voice-level', level) } })),
       voiceRemove: async () => { const v = make(); options.voice = false; host.save(); await sync(); v.parts.drop(); v.show() },
