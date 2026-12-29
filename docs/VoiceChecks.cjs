@@ -169,10 +169,10 @@ t.close()`, tarball])
   await v.heard({ what: 'wake' }); assert.equal(v.phase, 'listening'); assert.deepEqual(last(v, 'ear')[2], { open: 'name' })
   v.text = 'Hey Alfred, make a folder on my desktop.'
   await v.heard({ what: 'pause', sound: Buffer.alloc(100), part: 1, why: 'name' }); { const m = last(v, 'ear')[2]; assert.ok(m.ends === 1 && m.after > 0 && m.after < 1.2) } assert.equal(v.words, 'make', 'the words come one after the other'); await until(() => v.words === 'make a folder on my desktop.')
-  await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 1, why: 'name' }); assert.equal(last(v, 'put')[1], 'make a folder on my desktop.'); assert.equal(v.phase, 'idle')
+  await v.heard({ what: 'said', sound: Buffer.alloc(100), part: 1, why: 'name' }); assert.equal(last(v, 'put')[1], 'make a folder on my desktop.'); assert.equal(v.phase, 'thinking'); assert.deepEqual(last(v, 'ear')[2], { open: 'on' }, 'the person can still add something')
   v.event('start', 's1'); v.event('complete', 'other'); await wait(20); assert.ok(!last(v, 'say'), 'only the spoken request is answered aloud')
   v.event('complete', 's1'); await until(() => last(v, 'page')?.[1] === 'last'); assert.deepEqual(v.log.filter((x) => x[0] === 'say').map((x) => x.slice(1)), [['Done, sir.', 'Hugh'], ['The folder is on your desktop.', 'Hugh']])
-  v.from('playing', v.turn); assert.equal(v.phase, 'speaking'); v.from('ended', v.turn); assert.equal(v.phase, 'idle')
+  v.from('playing', v.turn); assert.equal(v.phase, 'speaking'); v.from('ended', v.turn); assert.equal(v.phase, 'listening'); assert.deepEqual(last(v, 'ear')[2], { open: 'again' }, 'the talk goes on without the name'); await v.heard({ what: 'nothing', why: 'again' }); assert.equal(v.phase, 'idle')
   v.log.length = 0; v.event('complete', 's1'); await wait(20); assert.ok(!last(v, 'say'), 'an answer is told once')
   // Heard from across the room: the first words of somebody who begins to talk are written down, and the name stands in front.
   const wake = v; v = make(); await v.sync(); v.sharp = () => true; v.text = 'I met Alfred.'; await v.heard({ what: 'maybe', sound: Buffer.alloc(9), from: 3 }); assert.equal(v.phase, 'idle')
@@ -229,11 +229,59 @@ t.close()`, tarball])
   pass('trouble is said in one sentence and the next try works')
   // Work that takes a while: one word that it goes on, and never over the answer or over somebody who talks.
   v = make(); await v.sync(); v.patience = 30; const ask1 = async () => { v.lastWake = 0; await v.talk(); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 1, why: 'button' }); v.log.length = 0 }
-  await ask1(); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /moment|on it|looking|little while/i); await until(() => last(v, 'page')?.[1] === 'last'); v.from('playing', v.turn); v.from('ended', v.turn); await wait(60); assert.equal(v.log.filter((x) => x[0] === 'say').length <= 2, true); assert.equal(v.phase, 'idle')
-  v.log.length = 0; v.event('complete', 's1'); await until(() => v.log.some((x) => x[0] === 'say' && /folder/.test(x[1])))
-  await ask1(); v.event('complete', 's1'); await wait(80); assert.ok(!v.log.some((x) => x[0] === 'say' && /moment|on it\b|looking into|little while/i.test(x[1])), 'nothing is said over the answer'); v.stop()
-  await ask1(); await v.talk(); await wait(60); assert.ok(!last(v, 'say'), 'nothing is said while somebody talks'); v.close()
+  await ask1(); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /moment|on it|looking|little while/i); v.from('playing', v.turn); v.from('dry', v.turn); assert.equal(v.phase, 'thinking'); await wait(60); assert.equal(v.log.filter((x) => x[0] === 'say').length <= 2, true, 'said once')
+  v.log.length = 0; v.event('complete', 's1'); await until(() => v.log.some((x) => x[0] === 'say' && /folder/.test(x[1]))); await until(() => last(v, 'page')?.[1] === 'last'); v.stop()
+  v.patience = 200; await ask1(); v.event('complete', 's1'); await wait(300); assert.ok(!v.log.some((x) => x[0] === 'say' && /moment|on it\b|looking into|little while/i.test(x[1])), 'nothing is said over the answer'); v.stop()
+  v.patience = 30; await ask1(); await v.talk(); await wait(60); assert.ok(!last(v, 'say'), 'nothing is said while somebody talks'); v.close()
   pass('work that takes a while is not silent')
+  // ---- a talk that flows
+  { const { overhear } = require('../app/overhear.cjs'), res = new (require('node:events'))(), sent = [], heard = []
+    res.write = (x) => sent.push(String(x)); res.end = (x) => { if (x) sent.push(String(x)) }
+    overhear(res, (x) => heard.push(x)); const line = (d) => 'data: ' + JSON.stringify({ choices: [{ delta: d }] }) + '\n\n', all = line({ reasoning_content: 'hm' }) + line({ content: 'It is ' }) + ': still working\n\n' + line({ content: 'four\u00b0.' }) + line({ tool_calls: [{ index: 0 }] }) + 'data: [DONE]\n\n', bytes = Buffer.from(all)
+    for (let i = 0; i < bytes.length; i += 7) res.write(bytes.subarray(i, i + 7)); res.end(); res.emit('close')
+    assert.equal(heard.map((x) => x.text || '').join(''), 'It is four\u00b0.'); assert.deepEqual(heard.filter((x) => !x.text), [{ tool: true }, { end: true }]) }
+  const { Flow } = require(at('flow.cjs')), slice = (t, n = 3) => { const f = new Flow(), out = []; for (let i = 0; i < t.length; i += n) out.push(...f.push(t.slice(i, i + n))); const early = out.length; out.push(...f.end()); return { out, early, f } }
+  { const x = slice('The capital is **Canberra**. Mr. Holm has version 3.5 of it. And more'); assert.deepEqual(x.out, ['The capital is Canberra.', 'Mr. Holm has version 3.5 of it.', 'And more']); assert.equal(x.early, 2, 'a whole sentence does not wait for the next one')
+    const y = slice('# Title\nIt is cold.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nlet a = 1. b\n```\n- Bring a coat.\n'); assert.deepEqual(y.out, ['It is cold.', 'Bring a coat.']); assert.ok(y.f.more, 'a table is for the screen')
+    const z = slice('One two three four five six seven eight nine ten. '.repeat(20) + 'Shall I go on?'); assert.ok(z.f.words <= 75 && z.f.more && z.f.last === 'Shall I go on?') }
+  pass('the sentences of an answer are there as soon as they are written')
+  for (const t of ['Um', 'like', 'Like, um', 'So', 'Okay so, um', 'Let me think.', 'Hold on', 'I want to', 'Can you, uh', 'Hey']) assert.ok(S.hesitates(t) && S.patience(t, 0.99) >= 5, t)
+  for (const t of ['Open YouTube', 'Yes', 'No', 'Stop', 'What time is it?', 'I think so', 'like the last one']) assert.ok(!S.hesitates(t), t)
+  for (const t of ['Open the, um', 'Look it up, you know', 'Tell me about the']) assert.ok(S.patience(t, 0.1) >= 4, t)
+  for (const t of ["What's the weather like?", 'How are you?', 'Open YouTube.', 'Turn it on.', 'Who was he?']) assert.ok(S.patience(t, 0.95) <= 0.7, t)
+  for (const t of ['Thanks', "Okay, that's all.", 'Thank you so much!', 'Goodbye']) assert.ok(S.bye(t), t); for (const t of ['Thank you for the file, now open it', 'Is that all?', 'Okay']) assert.ok(!S.bye(t), t)
+  assert.ok(S.nod('Uh-huh.') && S.nod('Okay, right') && !S.nod('Okay, open it')); assert.ok(S.echo('the folder is on your desk', 'Done, sir. The folder is on your desktop.') && !S.echo('no, put it into my documents', 'Done, sir. The folder is on your desktop.'))
+  for (const [a1, b1, want] of [['Can you look up the weather in.', 'Chicago for tomorrow.', 'Can you look up the weather in Chicago for tomorrow.'], ['Open YouTube.', 'And play some music.', 'Open YouTube. And play some music.'], ['I want to, um,', 'open Chrome', 'I want to open Chrome']]) assert.equal(S.glue(a1, b1), want)
+  pass('"um" and "like" are thinking and not a request')
+  { const lines = [], halts = [], puts = [], w = make({ record: (x) => lines.push(x), halt: (sid) => halts.push(sid) }); w.put = async (t, over) => (puts.push([t, over]), { sid: 's1' }); await w.sync(); const said = (k) => w.log.filter((x) => x[0] === 'say').slice(k).map((x) => x[1])
+    const say = async (text, why = 'button', part = 1) => { w.text = text; await w.heard({ what: 'open', why }); await w.heard({ what: 'begin', why }); await w.heard({ what: 'pause', sound: Buffer.alloc(32000), part, why }); await w.heard({ what: 'said', sound: Buffer.alloc(32000), part, why }) }
+    // Only "um": nothing is sent.
+    await w.talk(); await say('Um, like'); assert.equal(puts.length, 0); assert.equal(w.phase, 'idle')
+    // The first sentence is told while the rest is still being written.
+    await w.talk(); assert.equal(w.level('s1', 'chat', 2), 2, 'a typed request thinks as long as before'); await say('What is the capital of Australia?'); assert.deepEqual(puts, [['What is the capital of Australia?', false]]); w.event('start', 's1')
+    assert.equal(w.level('s1', 'chat', 2), 0); assert.equal(w.level('s1', 'work', 3), 1); assert.equal(w.follow('other'), undefined)
+    const messages = [{ role: 'user', content: 'typed' }, { role: 'user', content: 'What is the capital of Australia?' }]; w.aloud('s1', messages); assert.equal(messages[0].content, 'typed'); assert.match(messages[1].content, /^What is the capital of Australia\?\n\n<system-reminder>The person said this aloud/)
+    let give = w.follow('s1'); give({ text: 'It is Canb' }); await wait(20); assert.equal(said().length, 0); give({ text: 'erra. Many people' }); await until(() => said().length); assert.deepEqual(said(), ['It is Canberra, sir.']); assert.equal(last(w, 'page')[1], 'play', 'more is to come')
+    w.from('playing', w.turn); assert.equal(w.phase, 'speaking'); give({ text: ' think of Sydney.' }); give({ end: true }); w.event('complete', 's1'); await until(() => last(w, 'page')[1] === 'last'); assert.deepEqual(said(), ['It is Canberra, sir.', 'Many people think of Sydney.'])
+    // Then it goes on without the name, "okay" is no request, and "that's all" ends it.
+    w.from('ended', w.turn); assert.equal(w.phase, 'listening'); await say('And of Austria?', 'again'); assert.equal(puts.at(-1)[0], 'And of Austria?'); w.event('start', 's1'); give = w.follow('s1'); give({ text: 'Vienna. ' }); give({ end: true }); w.event('complete', 's1'); await until(() => last(w, 'page')[1] === 'last'); w.from('playing', w.turn); w.from('ended', w.turn)
+    await say('Okay.', 'again'); assert.equal(puts.length, 2); assert.equal(w.phase, 'idle')
+    // The person goes on after it was sent: the chat stops, and both parts are one request.
+    await w.talk(); await say('Can you look up the weather in.'); w.event('start', 's1'); w.log.length = 0; w.text = 'um'; await w.heard({ what: 'begin', why: 'on' }); await w.heard({ what: 'sofar', sound: Buffer.alloc(9), why: 'on' }); assert.equal(w.phase, 'thinking'); assert.ok(w.person, 'the voice waits while somebody talks')
+    w.text = 'Chicago for tomorrow'; w.breath = 0; await w.heard({ what: 'sofar', sound: Buffer.alloc(9), why: 'on' }); assert.equal(w.phase, 'listening'); assert.deepEqual(halts, ['s1']); w.event('stop', 's1')
+    await w.heard({ what: 'pause', sound: Buffer.alloc(9), part: 4, why: 'on' }); await w.heard({ what: 'said', sound: Buffer.alloc(9), part: 4, why: 'on' }); assert.deepEqual(puts.at(-1), ['Can you look up the weather in Chicago for tomorrow', true]); assert.deepEqual(w.asked.get('s1'), ['Can you look up the weather in Chicago for tomorrow'])
+    // A real job is not stopped by it: the words are a request of their own.
+    w.event('start', 's1'); give = w.follow('s1'); give({ text: 'Let me look.' }); give({ tool: true }); give({ end: true }); await until(() => said().length); assert.deepEqual(said(), ['Let me look, sir.']); w.text = 'And in Boston too.'; w.breath = 0; await w.heard({ what: 'pause', sound: Buffer.alloc(9), part: 5, why: 'on' }); assert.equal(halts.length, 1); assert.equal(w.words, 'And in Boston too.'); w.stop(); w.event('complete', 's1')
+    // Talking over the voice: "uh-huh" and its own echo change nothing, a real sentence stops it.
+    await w.talk(); await say('Tell me a story.'); w.event('start', 's1'); give = w.follow('s1'); give({ text: 'Once there was a small house in the woods. And' }); await until(() => last(w, 'page')[1] === 'play'); w.from('playing', w.turn)
+    for (const t of ['Uh-huh.', 'there was a small house in', 'um like']) { w.text = t; await w.heard({ what: 'aside', sound: Buffer.alloc(9), from: 3, live: true }); assert.equal(w.phase, 'speaking', t) }
+    w.text = 'no make it about a dog'; await w.heard({ what: 'aside', sound: Buffer.alloc(9), from: 3, live: true }); assert.equal(w.phase, 'listening'); assert.deepEqual(last(w, 'ear')[2], { open: 'again', from: 3, more: true }); assert.equal(halts.length, 2); w.event('stop', 's1'); await say('No, make it about a dog.', 'again'); assert.deepEqual(puts.at(-1), ['No, make it about a dog.', true]); w.stop(); w.event('complete', 's1'); await wait(20); assert.ok(!w.telling && w.phase === 'idle', 'after Stop the answer is not told either')
+    // Each request left one line of times, and no sound.
+    const told = lines.find((x) => x.text === 'What is the capital of Australia?'); assert.equal(told.end, 'told'); for (const k of ['sent', 'put', 'start', 'word', 'sentence', 'sound']) assert.ok(Number.isInteger(told[k]) && told[k] < 5000, k + ' ' + told[k]); assert.equal(told.pauses.length, 1); assert.ok(lines.some((x) => x.joined === 1)); assert.ok(lines.every((x) => JSON.stringify(x).length < 1500)); w.close() }
+  pass('a talk flows: the answer begins with its first sentence, more words join the request, and it goes on without the name')
+  // With the switch off it is as before: one request, one answer, and the microphone rests.
+  { const w = make({ options: { voiceFlow: false } }); await w.sync(); await w.talk(); await w.heard({ what: 'said', sound: Buffer.alloc(9), part: 1, why: 'button' }); assert.ok(!w.log.some((x) => x[0] === 'ear' && x[2].open === 'on')); w.event('complete', 's1'); await until(() => last(w, 'page')?.[1] === 'last'); w.from('playing', w.turn); w.from('ended', w.turn); assert.equal(w.phase, 'idle'); w.close() }
+  pass('the talk only goes on where the person wants it')
   // No microphone: it is tried once and not again and again.
   for (const voiceWake of [true, false]) {
     let sets = 0
@@ -245,7 +293,7 @@ t.close()`, tarball])
   pass('a missing microphone is said once, and a voice that fails is not silent about it')
   // The card belongs to the model.
   let freed = 0, room = false
-  v = make({ options: { voiceKind: 'natural', voiceWake: false }, card: () => room }); await v.sync(); assert.ok(!v.sheet, 'without the name, no microphone is open until the button is pressed')
+  v = make({ options: { voiceKind: 'natural', voiceWake: false, voiceFlow: false }, card: () => room }); await v.sync(); assert.ok(!v.sheet, 'without the name, no microphone is open until the button is pressed')
   v.big = { state: 'free', jobs: new Map(), load: async () => { if (!room) throw Error('no room'); v.big.state = 'ready' }, say: async (t, f) => (v.log.push(['say', t, 'natural']), f(Buffer.alloc(4800)), { end: 'ok' }), stop() {}, rest() {}, kill() {}, free: async () => { freed++; v.big.state = 'free' } }
   await v.talk(); assert.ok(last(v, 'page')[2].mic !== false); await v.heard({ what: 'said', sound: Buffer.alloc(9), part: 1, why: 'button' }); await wait(5); assert.equal(v.log.findLast((x) => x[1] === 'set')[2].mic, false, 'the microphone closes after the request')
   v.event('complete', 's1'); await until(() => last(v, 'page')?.[1] === 'last'); assert.ok(v.log.filter((x) => x[0] === 'say').every((x) => x[2] === 'Hugh'), 'without room the light voice speaks')

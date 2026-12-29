@@ -141,19 +141,48 @@ function pieces(text, most = 0) {
 }
 // Said instead of a request: it ends the talk and is not sent.
 const enough = (text) => /^(?:please )?(?:stop|be quiet|quiet|shut up|enough|never ?mind|cancel|that's all|that is all|nothing|forget it)(?: please)?$/i.test(String(text).replace(/[.!?,\u2026]+/g, ' ').replace(/\s+/g, ' ').trim())
-// "What is the weather in" is not over yet, and neither is the name alone.
-const unfinished = (t) => !/[\p{L}\p{N}]/u.test(t) || /(?:^|\s)(?:and|or|but|the|a|an|to|of|for|with|in|on|at|from|my|your|is|are|was|that|because|if|about|what|what's|how|who|where|when|which|so|then|like|can|could|would|will|you|please|me|tell me|show me|i)[,.?!\u2026]*$/i.test(t.trim()) || /,$/.test(t.trim())
+// Said when the talk is over. In the middle of a talk nobody expects an answer to it.
+const bye = (text) => enough(text) || /^(?:(?:okay|ok|alright|all right|great|good|perfect|cool|nice|no|yes|yeah|got it|well|very good)[\s,.!]+)*(?:thanks?(?: you)?(?: (?:so much|very much|a lot|a bunch|again))?|(?:good ?)?bye(?: bye)?|see you(?: later)?|good ?night|that(?:'s| is| was| will be|'ll be) (?:it|all|everything|enough)(?: for (?:now|today))?|i'm (?:good|done|fine))(?:[\s,.!]+(?:sir|buddy|man|bye|for (?:now|today|that)|that(?:'s| is) all))*[\s,.!]*$/i.test(String(text).trim())
+// Short sounds of somebody who listens. They are no wish to talk.
+const nod = (text) => /^(?:(?:u+h[ -]?hu+h|m+[ -]?h*m+|h+m+|u+h+|u+m+|a+h+|o+h+|yeah|yep|yes|okay|ok|right|sure|wow|nice|cool|great|good|true|really|i see|got it|exactly|interesting|oh okay|ha+)[\s,.!?\u2026]*)+$/i.test(String(text).trim())
+// What only fills a pause while somebody thinks. Nobody wants an answer to it.
+const FILL = "u+h+m*|u+m+|e+r+m*|h+m+|m+h*m+|a+h+|like|so|well|now|okay so|alright so|you know|i mean|i was|i want|i need|let me (?:think|see)|let's see|hold on|hang on|(?:just )?(?:one|a|give me a|wait a) (?:second|sec|moment|minute)|wait|actually|basically|maybe|please|listen|look|hey|sorry|i guess|i think|i don't know|how do i say(?: this| that| it)?|what was it|what's it called|what do you call it"
+const HESITATES = new RegExp(`^(?:(?:${FILL}|okay|ok|oh|yeah|and|but|or|right|alright|the|a|an|to|i|it's|is|can you|could you|i'd like)[\\s,.!?\\u2026-]*)+$`, 'i')
+const hesitates = (text) => HESITATES.test(String(text).trim()) && !/^i (?:think|guess) so\W*$/i.test(String(text).trim())
+// The same at the end of something: "I want to, um". "What is it like?" is a question that is over.
+const HANGS = /(?:(?:^|[\s,.\u2026-])(?:u+h+m*|u+m+|e+rm*|h+m+)|(?:^|[,.?!\u2026-]\s*)(?:like|so|well|you know|i mean|i guess|let me (?:think|see)|let's see|hold on|hang on|wait|actually|basically|maybe|look|listen|(?:just )?(?:one|a|give me a) (?:second|sec|moment|minute)|how do i say(?: this| that| it)?|what was it|what's it called|what do you call it))[\s,.\u2026-]*$/i
+const hangs = (t) => HANGS.test(t.trim())
+// "What is the weather in" is not over yet, and neither is the name alone. "How are you?" is.
+const OPEN = /(?:^|\s)(?:and|or|but|the|a|an|to|of|for|with|in|on|at|from|my|your|because|if|about|what's|how|who|where|when|which|so|then|than|as|into|between|every|some|any|can|could|would|will|should|tell me|show me|can you|could you|would you|will you|(?:you|me|could|can|^)[\s,]*please|i|i'm|it's|we)[,.?!\u2026]*$/i
+const ENDS = /(?:^|\s)(?:is|are|was|that|what|like|you|me|they|he|she)[,.!\u2026]*$/i
+const unfinished = (t) => { t = t.trim(); return !/[\p{L}\p{N}]/u.test(t) || /[,\u2026-]$/.test(t) || (OPEN.test(t) && !/^(?:please )?(?:turn|switch|log|sign|zoom|plug|put)\b.{0,30}\b(?:on|in)\W*$/i.test(t)) || (ENDS.test(t) && !/^(?:(?:what|how)\b.*\blike|.*\bhow are you)\W*$/i.test(t) && !/\b(?:thank|love|about|for|with|to) (?:you|me)\W*$/i.test(t)) }
 // "Okay." and "Yeah." sound finished, and yet they are how people begin.
-const OPENER = /^(?:(?:okay|ok|yeah|yes|yep|no|oh|wow|well|so|um+|uh+|hm+|alright|all right|right|great|good|cool|sure|thanks|thank you|hello|hi|hey|please|listen|look|now|wait|actually|sorry)[\s,.!?\u2026]*)+$/i
+const OPENER = /^(?:(?:okay|ok|yeah|yes|yep|no|nope|oh|wow|alright|all right|right|great|good|cool|sure)[\s,.!?\u2026]*)+$/i, HELLO = /^(?:(?:hello|hi|thanks|thank you)[\s,.!?\u2026]*)+$/i
 // How long the silence has to be until a request is over, in seconds behind the 0.1 s that the detector needs. The words and the tone
 // ("over", from 0 to 1) decide together: when both say that it is over, the answer comes fast. When both say that it goes on, there is
-// time to think. The numbers come from 800 pauses of real and generated speech. Without the tone the words decide alone.
-function patience(text, over) {
+// time to think. Without the tone the words decide alone. THINK: somebody is looking for words, and "um" is never sent.
+// "Answers": the voice has just spoken, so "yes" is a whole reply.
+const THINK = 6
+function patience(text, over, answers = false) {
   const t = text.trim(), open = unfinished(t), closed = /[.!?]$/.test(t)
-  if (OPENER.test(t)) return 1.2
-  if (over === undefined) return open ? 2 : closed ? 0.8 : 1.1
-  if (open) return over > 0.9 ? 1.4 : 2.4
-  if (closed) return over > 0.8 ? 0.7 : over > 0.4 ? 1 : 1.6
-  return over > 0.8 ? 0.9 : over > 0.4 ? 1.2 : 2
+  if (OPENER.test(t)) return answers ? 0.9 : 3
+  if (HELLO.test(t)) return 1.2
+  if (hesitates(t)) return THINK
+  if (hangs(t)) return 4.5
+  if (over === undefined) return open ? 3 : closed ? 0.9 : 1.3
+  if (open) return over > 0.9 ? (closed ? 1.4 : 2.2) : 4
+  if (closed) return over > 0.8 ? 0.7 : over > 0.4 ? 1.1 : 2
+  return over > 0.8 ? 0.9 : over > 0.4 ? 1.4 : 2.6
 }
-module.exports = { patience, STYLE, units, system, plain, sayable, sentences, numbers, checked, opening, spoken, aloud, pieces, enough, unfinished }
+// The microphone can hear the voice itself. Then most of the words stand in what is being said.
+function echo(text, said) {
+  const list = (x) => aloud(x).toLowerCase().match(/[\p{L}\p{N}']+/gu) || [], mine = new Set(list(said)), all = list(text)
+  return all.length > 0 && all.filter((w) => mine.has(w)).length / all.length >= 0.7
+}
+// Two parts of one request with a pause between them. The dot behind the first one was only the pause, and so was the "um".
+function glue(a, b) {
+  a = a.trim()
+  while (hangs(a) && a !== a.replace(HANGS, '')) a = a.replace(HANGS, '').trim()
+  return ((unfinished(a) ? a.replace(/[\s,.!?\u2026-]+$/, '') : a) + ' ' + b.trim()).trim()
+}
+module.exports = { patience, STYLE, units, system, plain, sayable, sentences, numbers, checked, opening, spoken, aloud, pieces, enough, unfinished, hesitates, nod, bye, echo, glue, count }

@@ -425,6 +425,9 @@ class Bridge {
     res.on('close', () => cancel.abort())
     const signal = AbortSignal.any([this.abort.signal, cancel.signal, AbortSignal.timeout(6 * 3600000)])
     const session = req.headers['x-fc-session'] || ''
+    // Whoever wants the words while they are written gets them from here.
+    const follow = body.stream && session && !req.headers['x-fc-purpose'] && this.follow?.(session)
+    if (follow) require('./overhear.cjs').overhear(res, follow)
     const o = { ...this.opts(session) },
       eng = this.engine
     this.requests++
@@ -982,6 +985,7 @@ class Bridge {
       if (session) left.set(session, gone)
       if (left.size > 100) left.delete(left.keys().next().value)
       if (!compress) require('./overflow.cjs').again(body.messages, { kept, gone })
+      if (body.stream && !compress && !lookup) this.aloud?.(session, body.messages)
       let used = await measurePrompt(body.messages)
       // Close to the end of the room, old pictures are the first to go. They have been looked at.
       if (images.count && used + 1280 > capacity) {

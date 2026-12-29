@@ -23,7 +23,7 @@ if (role === 'write') {
 } else {
   const { Listener } = require('./listen.cjs')
   let ear
-  const on = (what, { samples, ...info }) => send({ what, ...info, ...(samples && { sound: ints(samples) }) })
+  const on = (what, { samples, ...info }) => send({ what, ...info, clock: ear?.clock, ...(samples && { sound: ints(samples) }) })
   process.on('message', (m) => {
     try {
       if (m.name) { ear ??= new Listener({ sherpa: engine, wake: dir, ends, file: words, on }); ear.rename(m.name, m.wake, m.also, m.hints); send({ ready: true }) }

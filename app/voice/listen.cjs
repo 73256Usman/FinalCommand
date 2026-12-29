@@ -1,7 +1,11 @@
 'use strict'
 // Follows the sound of the microphone: waits for the name, then collects one request until the person stops talking.
 const fs = require('node:fs'), path = require('node:path'), words = require('./words.cjs')
-const RATE = 16000, WAIT = 6, MOST = 120
+const RATE = 16000, MOST = 120
+// So long nobody has to say anything. "on": the request is sent, and the person may go on with it. "again": the voice has spoken, and an answer to it needs no name.
+const WAITS = { on: 5, again: 8 }, WAIT = 6
+// Somebody talks while the voice does. OVER: so much of it is enough to see that it is meant.
+const OVER = [0.8, 1.3, 1.9]
 // The detector itself needs 0.1 s to notice a pause. LOOK: a pause this long is judged by its words and its tone (index.cjs), and the
 // answer says how long the silence has to be until the request is over. LONG counts until that answer is there.
 const LOOK = 0.1, LONG = 2
@@ -39,7 +43,7 @@ class Listener {
     // The detector can be so late that a short request is already over. Then the sound from the beginning of the call is looked at.
     const late = !called && why === 'name' && this.clock - this.voiceAt < 0.5
     if (late && this.began && this.clock - this.began < 2.5) called = this.began
-    const before = called ? this.clock - called + 1 : why === 'name' ? 1.6 : why === 'more' ? 0.3 : 0
+    const before = called ? this.clock - called + (why === 'again' ? 0.3 : 1) : why === 'name' ? 1.6 : why === 'button' ? 0 : 0.3
     this.mode = 'open'
     this.why = why
     this.sound = []
@@ -49,12 +53,14 @@ class Listener {
     this.lastVoice = more ? this.voiceAt : late ? this.clock : 0
     this.looked = this.lived = this.nearAsk = 0
     this.limit = LONG
-    this.began = this.cuts = 0
+    this.began = this.cuts = this.overAt = this.power = this.powered = 0
+    this.wait = WAITS[why] ?? WAIT
+    this.begun = more
     this.vad.reset()
     this.on('open', { why })
   }
   // While the voice talks, short calls are passed on too, because "stop" must never be missed.
-  set talking(on) { if (on && !this.watch && this.mode === 'idle') this.vad.reset(); this.watch = on }
+  set talking(on) { if (on && !this.watch && this.mode === 'idle') this.vad.reset(); this.overAt = 0; this.watch = on }
   shut() { this.mode = 'idle'; this.sound = [] }
   feed(samples) {
     this.clock += samples.length / RATE
@@ -92,15 +98,31 @@ class Listener {
       // While the voice talks, only a short call can be meant for him.
       if (!open && this.watch && said.length < 2.5 * RATE) this.on('aside', { samples: said, from: this.clock - said.length / RATE - 0.2 })
     }
-    if (!open) return this.watch ? undefined : this.call()
-    if (this.vad.isDetected()) this.lastVoice = this.clock
+    if (!open) return this.watch ? this.over() : this.call()
+    if (this.vad.isDetected()) {
+      this.lastVoice = this.clock
+      for (const v of samples) this.power += v * v
+      this.powered += samples.length
+      if (!this.begun) { this.begun = true; this.on('begin', { why: this.why }) }
+    }
     const talked = this.lastVoice > 0, quiet = this.clock - (this.lastVoice || this.openAt)
-    if (talked && quiet >= LOOK && this.looked !== this.lastVoice) { this.looked = this.lived = this.lastVoice; this.limit = LONG; this.cutAt = this.length - Math.round(LOOK * RATE); this.on('pause', { samples: this.joined(), part: this.lastVoice, why: this.why, cuts: this.cuts }) }
+    if (talked && quiet >= LOOK && this.looked !== this.lastVoice) { this.looked = this.lived = this.lastVoice; this.limit = LONG; this.cutAt = this.length - Math.round(LOOK * RATE); this.on('pause', { samples: this.joined(), part: this.lastVoice, why: this.why, cuts: this.cuts, level: this.level() }) }
     // The words appear while they are said.
     else if (talked && !quiet && this.clock - Math.max(this.lived, this.openAt) >= LIVE) { this.lived = this.clock; const tail = !this.full && this.length > (TAIL + 2) * RATE; this.full = false; this.on('sofar', { samples: this.joined(tail ? this.length - TAIL * RATE : 0), length: this.length, tail, why: this.why, cuts: this.cuts }) }
     if ((talked && quiet >= this.limit) || this.clock - this.openAt >= MOST) return this.close()
-    if (!talked && quiet >= WAIT) { const why = this.why; this.shut(); this.on('nothing', { why }) }
+    if (!talked && quiet >= this.wait) { const why = this.why; this.shut(); this.on('nothing', { why }) }
   }
+  // The voice talks, and so does somebody else. A long sentence is looked at before it is over, or he would talk against the person.
+  over() {
+    if (!this.vad.isDetected()) { this.overAt = this.overs = 0; return }
+    if (!this.overAt) { this.overAt = this.clock; this.overs = 0 }
+    const long = this.clock - this.overAt
+    if (long < (OVER[this.overs] ?? Infinity)) return
+    this.overs++
+    this.on('aside', { samples: this.recent(long + 0.4), from: this.overAt - 0.2, live: true })
+  }
+  // How loud the talking was, in decibels below the loudest sound there is.
+  level() { return this.powered ? Math.round(10 * Math.log10(this.power / this.powered + 1e-10)) : undefined }
   // Nobody is being listened to, and somebody begins to talk: the first moment of it goes to the part that writes words down.
   // That hears the name through echo and noise, where the detector above misses it.
   call() {
@@ -132,7 +154,7 @@ class Listener {
   // How long the silence after this part has to be until the request is over.
   ends(part, after) { if (this.mode === 'open' && this.lastVoice === part) this.limit = after }
   // It was only the name. The request is still to come.
-  empty(part) { if (this.mode === 'open' && this.lastVoice === part) this.lastVoice = 0 }
+  empty(part) { if (this.mode === 'open' && this.lastVoice === part) { this.lastVoice = 0; this.begun = false } }
   // The words up to this pause are written down for good. A long request is not written again and again from its beginning.
   cut(part) {
     if (this.mode !== 'open' || this.looked !== part) return
@@ -163,7 +185,7 @@ class Listener {
   close() {
     const samples = this.joined(), part = this.looked, why = this.why
     this.shut()
-    this.on('said', { samples, why, part, cuts: this.cuts })
+    this.on('said', { samples, why, part, cuts: this.cuts, level: this.level() })
   }
 }
 module.exports = { Listener, RATE }

@@ -412,7 +412,9 @@ async function voicePanel() {
       '<label>Volume<input id="f_voiceVolume" type="range" min="10" max="100" value="' + o.voiceVolume + '"></label></div>' +
       '<div class="level" title="Microphone"><i></i></div>' +
       toggle('voiceWake', '<span id="wakeText"></span>', o.voiceWake) +
-      '<small>The microphone then stays open while the app runs. Without this it only opens when you press the button or the key.</small><p id="voiceTeach"><small></small> <button type="button"></button></p></div></div>',
+      '<small>The microphone then stays open while the app runs. Without this it only opens when you press the button or the key.</small>' +
+      toggle('voiceFlow', 'Keep the talk going', o.voiceFlow) +
+      '<small>After an answer you can go on without the name, and you can talk over the voice. Eight quiet seconds or “that’s all” end the talk.</small><p id="voiceTeach"><small></small> <button type="button"></button></p></div></div>',
     [
       btn('Remove', null, async () => { await api.voiceRemove().catch((e) => toast(err(e))); void voicePanel() }, 'softRed'),
       btn('Turn off', null, () => set({ voice: false })),
