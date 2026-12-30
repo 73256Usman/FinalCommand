@@ -970,6 +970,8 @@ class Bridge {
         }))
       // Somebody may be in danger: they hear whom to call before the look at the web begins, and later every step.
       if (follow && liveTurn?.careful === 'alarm' && !liveTurn.alarmed) (liveTurn.alarmed = true), follow({ alarm: liveTurn.truth?.alarm || false })
+      // A look comes first, and it takes a few seconds. Whoever listens hears that at once, and not after a silence.
+      else if (follow && body.tool_choice === 'required') follow({ look: true })
       // What was asked in the pause before this request has been used by now, or nobody needs it.
       if (body.stream && liveTurn) require('./need.cjs').drop()
       if (!compress && !lookup) {
@@ -1599,6 +1601,7 @@ class Bridge {
     this.server?.close()
     this.server?.closeAllConnections()
     this.engine.stop()
+    this.engine.forget?.()
   }
 }
 module.exports = { Bridge, environment, patch }

@@ -40,6 +40,7 @@ function keep(home, head) {
 // The engine can only go back to a point that it saved, and it saves none inside the rules. Rights, attached files and what is known
 // about the person differ from chat to chat, and they all stand behind this line. So the part before it is read on its own first.
 const DIFFERS = '\nFinalCommand file access: '
+const stamp = ({ system, tools }) => JSON.stringify([system.content.split(DIFFERS)[0], tools])
 class Ahead {
   constructor(bridge) {
     this.bridge = bridge
@@ -77,7 +78,7 @@ class Ahead {
   }
   // Once is enough: every chat that goes on from there keeps the point. "last" is emptied when a chat had to be read from its first word.
   async common(head, signal) {
-    const { system, tools } = head, [same] = system.content.split(DIFFERS), now = JSON.stringify([same, tools])
+    const { system, tools } = head, [same] = system.content.split(DIFFERS), now = stamp(head)
     if (same === system.content || now === this.last) return
     await this.read({ ...system, content: same }, { ...head, first: undefined }, signal)
     this.last = now
@@ -86,9 +87,11 @@ class Ahead {
     const b = this.bridge, e = b.engine, key = this.key()
     // A long chat that the engine had to drop took the rules and tools with it. The next chat needs them.
     if (!key || (key === this.done && !e.keep?.dropped) || this.now || b.active || b.learning || e.busy || Date.now() < this.rests || this.working()) return false
+    const back = e.keep?.back && !e.keep.dropped
     if (e.keep) e.keep.dropped = false
     const head = pick(b.home, e.state.ctx)
-    if (!head) return (this.done = key), false
+    // A chat that waited on the drive brought the point behind these rules along. Reading them now would only push that chat out.
+    if (!head || back && this.last === stamp(head)) return (this.done = key), false
     const stop = (this.now = new AbortController())
     try {
       const signal = AbortSignal.any([stop.signal, b.abort.signal])

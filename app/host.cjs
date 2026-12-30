@@ -153,6 +153,7 @@ if (!app.requestSingleInstanceLock()) {
   const busy = () => !!(bridge?.active || turns.size)
   // A model that was unloaded comes back with the next message, or a little earlier, as soon as someone writes one.
   const wake = () => {
+    engine.last = Date.now() // Somebody is here, so it does not go to rest right now.
     if (closed || engine.state.loaded || engine.loading || !catalog.length || !engine.state.hardware) return
     return engine.load(options)
   }
@@ -698,6 +699,7 @@ if (!app.requestSingleInstanceLock()) {
       engine = new Engine(publish, () => powerMonitor.isOnBatteryPower())
       setTimeout(() => require('./local-tools.cjs').tidyKept(), 60000).unref?.()
       powerMonitor.on('suspend', () => engine.stop('Sleeping'))
+      engine.keep.sweep()
       async function behind(contents, still = () => true) {
         const { width, height } = view.getBounds()
         const picture = await Promise.race([contents.capturePage(undefined, { stayHidden: true }).catch(() => null), new Promise((r) => setTimeout(r, 160))])
@@ -1480,6 +1482,7 @@ if (!app.requestSingleInstanceLock()) {
         if (!removed.asked.delete(q.id)) throw Error('Unknown chat')
         const all = [q.id, ...(Array.isArray(q.family) ? q.family.filter((x) => ID.test(x)).slice(0, 500) : [])]
         removed.add(all)
+        engine.forget(all)
         for (const id of all) areas.forget(id)
         return true
       })
@@ -1567,7 +1570,7 @@ if (!app.requestSingleInstanceLock()) {
           win.webContents.send('fc-panel', which)
       })
       voice = require('./voice/desk.cjs').desk({
-        at, options, win, home, save, problems, view: () => view, engine: () => engine, bridge: () => bridge, mode: () => areas.area, online: () => online, models: () => catalog.length, apply: applyPrefs,
+        at, options, win, home, save, problems, view: () => view, engine: () => engine, bridge: () => bridge, mode: () => areas.area, online: () => online, models: () => catalog.length, wake, apply: applyPrefs,
         doze: () => view && !view.webContents.isDestroyed() && view.webContents.setBackgroundThrottling(!!overlay || win.isMinimized() || !win.isVisible()),
       })
       engine.guest = voice.guest
@@ -1598,7 +1601,7 @@ if (!app.requestSingleInstanceLock()) {
         gone: () => {
           quiet = true
           hush(true)
-          if (options.idle && engine.state.loaded && !working() && !phone.used()) engine.stop('Idle')
+          if (options.idle && engine.state.loaded && !working() && !phone.used()) void engine.rest()
         },
         here: () => {
           hush(false)

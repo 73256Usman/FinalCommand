@@ -7,12 +7,13 @@
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
 const MiB = 1048576
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto')
+const whose = ({ quant, model: m }) => [quant, m?.name, m?.size, m?.sha256].join()
 const folder = () => path.join(process.env.FINALCOMMAND_STATE || path.resolve(__dirname, '../data'), 'cache', 'moving')
 class Keep {
   constructor(engine) { this.engine = engine; this.boot() }
   // A new start of the engine: nothing is in it.
   boot() { this.clear(); this.filled = 0 }
-  clear() { this.main = null; this.sides = 0; this.most = Infinity; this.gone = this.dropped = false }
+  clear() { this.main = null; this.sides = 0; this.most = Infinity; this.gone = this.dropped = this.back = false }
   // Memory in MiB that a saved chat of this length takes: its tokens and its saved states.
   size(tokens) {
     const s = this.engine.state || {}, step = Math.min(8192, Math.max(1024, Math.ceil((s.ctx || 32768) / 16)))
@@ -63,9 +64,10 @@ class Keep {
   }
   // Was the chat of this session pushed out, so that all of it is read again anyway?
   lost(session) { return !!this.main && this.main.session === session && this.gone }
-  // The engine has to start again in the middle of a chat, for the first picture or for more room. The chat goes into a file
-  // and into the new engine, instead of being read once more. The engine's own store on the drive cannot do that: it keeps
-  // chats with and without the part for pictures apart, and Windows ends the engine before it writes. Null means: read it again.
+  // The engine has to start again in the middle of a chat, for the first picture or for more room, or it ends because nobody has asked
+  // for anything in a while. The chat goes into a file and into the new engine, instead of being read once more. The engine's own store
+  // on the drive cannot do that: it keeps chats with and without the part for pictures apart, and Windows ends the engine before it
+  // writes. Null means: read it again.
   async pack() {
     const m = this.main, e = this.engine, s = e.state
     // After a question that went to the first place, the chat is not there.
@@ -77,7 +79,7 @@ class Keep {
       // On a slow drive reading the chat again is faster. Then this gives up in time.
       const r = await e.json('/slots/0?action=save', { filename: name }, AbortSignal.timeout(Math.round(Math.min(30000, again * 500))))
       require('./logger.cjs').logEvent('chat_packed', { tokens: r.n_saved, bytes: r.n_written, ms: Date.now() - began })
-      return { name, quant: s.quant, main: m }
+      return { name, of: whose(s), main: m }
     } catch (x) { require('./logger.cjs').logEvent('chat_pack_failed', { error: x.message, ms: Date.now() - began }); return null }
   }
   async unpack(pack) {
@@ -85,13 +87,15 @@ class Keep {
     const began = Date.now(), e = this.engine
     try {
       // Another model must never get it: it would take the other one's thoughts for its own.
-      if (e.state.quant !== pack.quant) return
+      if (whose(e.state) !== pack.of) return
       const r = await e.json('/slots/0?action=restore', { filename: pack.name }, AbortSignal.timeout(60000))
       this.hold(pack.main.body, r.n_restored, pack.main.session)
+      this.back = true // The points that the engine can go back to came along, the one behind the rules too.
       require('./logger.cjs').logEvent('chat_unpacked', { tokens: r.n_restored, ms: Date.now() - began })
     } catch (x) { require('./logger.cjs').logEvent('chat_unpack_failed', { error: x.message }) }
   }
-  // Every start of the engine cleans up before and after, so nothing of a chat stays behind, also not after a power cut.
+  discard(pack) { if (pack) try { fs.rmSync(path.join(folder(), pack.name), { force: true }) } catch {} }
+  // Every start of the app and of the engine cleans up before and after, so nothing of a chat stays behind, also not after a power cut.
   sweep(but) {
     let names = []
     try { names = fs.readdirSync(folder()) } catch {}
