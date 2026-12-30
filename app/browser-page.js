@@ -476,7 +476,7 @@
     }
     // The words of a box to tick stand in its name already.
     const twice = (l, i) => /^\[\d+\] (?:checkbox|radio|switch) "([^"]+)"/.exec(out[i - 1] || '')?.[1] === l
-    return { over: !!over, lines: days(out.filter((l, i) => !twice(l, i))).filter((l) => /[^\s|\-#]/.test(l) && !/^(?:advertisement|advertising|adverti[sz]ing)$/i.test(l)) }
+    return { over: !!over, lines: days(out.filter((l, i) => !twice(l, i) && /[^\s|\-#]/.test(l) && !/^(?:advertisement|advertising|adverti[sz]ing)$/i.test(l))) }
   }
   const find = (n) => {
     const e = byId.get(+n)?.deref()
@@ -484,7 +484,7 @@
   }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   // What a person would call the way out of a window: a cross, or words that turn its offer down. "Cancel" is none of them: it can end what the request is about.
-  const LEAVE = /^\(?(?:close|dismiss|no,? thanks?(?:[,.!:] ?.{0,80})?|no thank you|not now|maybe later|later|skip(?: (?:ad|this|for now))?|got it|continue (?:to (?:the )?(?:site|page|article)|without (?:accepting|agreeing|subscribing|registering|signing (?:in|up)|logging in|(?:an? )?(?:account|subscription)|ads?|supporting(?: us)?))|remind me later|schließen|nein danke|fermer|non merci|cerrar|no gracias|[x×✕✖⨯╳])\)?(?: (?:this )?(?:ad|dialog|modal|popup|pop-up|window|banner|message|overlay|layer|lightbox))?\)?[.!]?$/i
+  const LEAVE = /^\(?(?:close|dismiss|no,? thanks?(?:[,.!:] ?.{0,80})?|no thank you|not now|maybe later|later|skip(?: (?:ad|this|for now))?|got it|continue (?:to (?:the )?(?:site|page|article)|without (?:accepting|agreeing|subscribing|registering|signing (?:in|up)|logging in|(?:an? )?(?:account|subscription)|ads?|supporting(?: us)?))|remind me later|schließen|nein danke|fermer|non merci|cerrar|no gracias|[x×✕✖⨯╳])\)?(?: (?:[\w'’-]+ ){0,3}(?:ad|dialog|modal|popup|pop-up|window|banner|message|overlay|layer|lightbox|prompt|notice|notification|announcement|info|promo|tooltip|toast))?\)?[.!]?$/i
   const spots = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.2], [0.5, 0.8], [0.08, 0.5], [0.92, 0.5]]
   const hit = (doc, x, y) => {
     let top = doc.elementFromPoint(x, y)
@@ -727,6 +727,10 @@
     // The field that a site put in place of the one where somebody began to type.
     instead(n) { const e = used(), f = find(n); return e && f && e !== f && typing(e) && !secret(e) && !f.contains(e) && !e.contains(f) ? id(e) : 0 },
     blur() { used()?.blur?.() },
+    // Whether the keys go to another part than this field by now, and not to a field that the page put in its place.
+    strays(n) { const e = used() || document.body, f = find(n); return !!f && e !== f && !typing(e) && (e === document.body || !(e.contains(f) || f.contains(e))) },
+    // Back into the field, behind what was typed.
+    back(n) { const e = find(n); e?.focus(); if (e?.isContentEditable) { getSelection().selectAllChildren(e); getSelection().collapseToEnd() } else try { e.setSelectionRange(e.value.length, e.value.length) } catch {} },
     // A field that suggests words while somebody types. sure: only what says so itself, no guess from its name.
     suggests(n, sure) {
       const e = find(n)

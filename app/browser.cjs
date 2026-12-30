@@ -495,6 +495,30 @@ class Browser {
     }
     return { ...r, said }
   }
+  // In its first moments a page can take over a field and empty it, and a window that comes up takes the keys away. What got lost that way is typed once more.
+  async still(t, n, text) {
+    let said = ''
+    const lost = async () => (await this.run(t, `fcPage.value(${n})`).catch(() => null)) === ''
+    for (let i = 0; i < 2 && /[\p{L}\p{N}]/u.test(text) && (await lost()); i++) {
+      await nap(i ? 700 : 300)
+      // Some make a sign of their own out of the words, which stands beside the field.
+      if (!(await lost()) || (await this.run(t, `fcPage.beside(${n})`).catch(() => [])).some((w) => squash(w) === squash(text))) break
+      const r = await this.reach(t, n)
+      said += r.said || ''
+      if (r.error || r.covered || (await this.run(t, `fcPage.ready(${n})`).catch(() => ({ error: 'gone' }))).error) break
+      await t.view.webContents.insertText(text)
+      await nap(150)
+    }
+    return said
+  }
+  // Enter goes to whatever has the keys. A window that came up while somebody typed has them, and Enter would press the button that it wants to be pressed.
+  async free(t, n) {
+    const strays = () => this.run(t, `fcPage.strays(${n})`).catch(() => false)
+    if (!(await strays())) return ''
+    const r = await this.reach(t, n)
+    if (!r.error && !r.covered) { await this.run(t, `fcPage.back(${n})`).catch(() => {}); if (!(await strays())) return r.said }
+    throw Error(`${r.said || ''}${r.covered ? `${r.say} is behind something else: "${r.covered}"` : 'Something else on the page takes the keys now'}. Enter was not pressed, so nothing was sent. ${r.covered ? `Close or answer that first${r.way?.length ? '. It has:\n' + r.way.join('\n') : '.'}` : 'Look at the page again.'}`)
+  }
   // The lines of the page as they are now, without a word about it to the model.
   async lines(t) { return (await this.run(t, 'fcPage.read()').catch(() => ({ lines: [] }))).lines }
   // The mouse leaves the page. Where it still lies from the last click, a list of suggestions would open under it, and Enter would take the one that it points at.
@@ -629,10 +653,16 @@ class Browser {
   brief(url) {
     if (url.length < 120 || !url.includes('?')) return url
     const [, page, asks, rest] = /^([^?]*)\?([^#]*)(#.*)?$/.exec(url)
-    let cut = false
-    const kept = asks.split('&').map((x) => { const [k, ...v] = x.split('='); return COUNTS.test(k) ? '' : VISIT.test(k) && SIGN.test(v.join('=')) ? ((cut = true), '') : x }).filter(Boolean).join('&')
-    const short = page + (kept ? '?' + kept : '') + (rest || '')
-    if (short !== url) { const all = (this.longer ||= new Map()); all.set(short, url); if (all.size > 300) all.delete(all.keys().next().value) }
+    let cut = false, kept = asks.split('&').map((x) => { const [k, ...v] = x.split('='); return COUNTS.test(k) ? '' : VISIT.test(k) && SIGN.test(v.join('=')) ? ((cut = true), '') : x }).filter(Boolean)
+    const all = (this.longer ||= new Map()), whole = (list) => page + (list.length ? '?' + list.join('&') : '') + (rest || '')
+    // Some sites hang on everything they know. Then the longest parts go as well, as long as no other address looks the same without them.
+    if (whole(kept).length > 400) {
+      const less = [...kept]
+      while (less.length && whole(less).length > 250) less.splice(less.indexOf(less.reduce((a, b) => (b.length > a.length ? b : a))), 1)
+      if (!all.has(whole(less)) || all.get(whole(less)) === url) { kept = less; cut = true }
+    }
+    const short = whole(kept)
+    if (short !== url) { all.set(short, url); if (all.size > 300) all.delete(all.keys().next().value) }
     return short + (cut ? ' (shortened)' : '')
   }
   async look(t, { full = false, part = 1, find = '', all = false, waited = false } = {}) {
@@ -1292,11 +1322,13 @@ class Browser {
           if (!text) await this.run(t, `fcPage.set(${n}, "")`)
           await wc.insertText(text)
         }
+        let again = r.direct ? '' : await this.still(t, n, text)
         if (args.quiet) return ''
         // A page can change or refuse what was typed. Only what really stands there is reported.
-        const now = await this.run(t, `fcPage.value(${n})`).catch(() => null)
+        let now = await this.run(t, `fcPage.value(${n})`).catch(() => null)
         const wait1 = args.enter ? await last(t, n, 'press Enter') : ''
         if (wait1) return 'Typed. ' + wait1
+        if (args.enter) again += await this.free(t, n)
         const others = args.enter ? await this.run(t, `fcPage.others(${n})`).catch(() => []) : []
         const was = t.lines, wrote = t.wrote || 0
         // What the field suggested while it was typed is no answer to Enter.
@@ -1304,6 +1336,7 @@ class Browser {
         // The words that a field suggests come a moment after the last letter.
         else if (await this.run(t, `fcPage.suggests(${n})`).catch(() => false)) await nap(500)
         await this.settled(t)
+        if (!args.enter && !r.direct && now) { again += await this.still(t, n, text); now = await this.run(t, `fcPage.value(${n})`).catch(() => now) }
         const meant = text.replace(/\s+/g, ' ').trim(), url = wc.getURL(), got = await shown(t)
         // In a field for several lines, Enter only begins the next one, and in some others it does nothing at all. Neither is said when something went out.
         const kept = args.enter && (t.wrote || 0) === wrote, more = kept && (await this.run(t, `fcPage.lined(${n}, ${JSON.stringify(text)})`).catch(() => false)), by = kept && url === t.url && (more || this.news(t.lines, was, n).length === 0) ? await this.run(t, `fcPage.sender(${n})`).catch(() => null) : null
@@ -1312,7 +1345,7 @@ class Browser {
         // Nothing on a page says that a line without a button is sent with Enter.
         const alone = text && !args.enter && !hints && url === t.url && !this.news(t.lines, was, n).length && !this.news(was, t.lines, n).length && (await this.run(t, `fcPage.alone(${n})`).catch(() => false)) ? 'Not sent yet. No button belongs to this field, so Enter sends it. With enter true, typing and sending are one step.\n' : ''
         const out = args.enter && (t.wrote || 0) > wrote && /\n\nNothing on the page changed\.$/.test(got) ? got.replace(/\.$/, ', but the page sent something when Enter was pressed. Do not send it again.') : got
-        return (now === null || now === meant ? 'Typed.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + alone + (await waits(n))) + out
+        return again + (now === null || now === meant ? 'Typed.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + alone + (await waits(n))) + out
       }
       if (action === 'search') {
         const text = String(args.text ?? args.value ?? args.find ?? args.query ?? '').trim()
@@ -1365,6 +1398,8 @@ class Browser {
           // The suggestions of the site arrive a moment later. They are only needed when it does nothing on Enter.
           await nap((await this.run(t, `fcPage.suggests(${f.n})`).catch(() => false)) ? 500 : 0)
           await this.settled(t, 6000)
+          over.said += await this.still(t, f.n, text)
+          if (enter) over.said += await this.free(t, f.n)
           if (!current()) throw Error('The request ended.')
           const url = wc.getURL()
           was = await this.lines(t)

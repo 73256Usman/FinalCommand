@@ -179,6 +179,10 @@ const PAGES = {
   '/stay': `<title>Stay</title><div style="display:flex"><h3>March 2027</h3><h3>April 2027</h3></div><div id=a></div><div id=b></div><p id=o></p><script>const f=(e,n,m)=>{for(let i=1;i<=n;i++){const x=document.createElement('button');x.textContent=i;x.onclick=()=>o.textContent='Chosen: '+i+' '+m;e.append(x)}};f(a,31,'March');f(b,30,'April')</script>`,
   // The word "menu" on the whole page says nothing about what is hidden in it.
   '/theme': `<title>Theme</title><body class="home mega-menu-primary"><div><h1>Garden</h1><p>Roses</p><div style="display:none"><a href="/act">Delete my account</a></div></div>`,
+  // As on Booking: a moment after the page has loaded, a window comes up that takes the keys and gives them to nobody. Or a script empties the field once it takes over.
+  '/offers': `<title>Offers</title><form action="/results"><input name=q aria-label="Search for a place"><button>Search</button></form><div id=w hidden role=dialog aria-modal=true style="position:fixed;inset:0;background:#fff"><p>Sign in, save money</p><a href="/account" id=a>Sign in or register</a><button id=x onclick="w.remove()">Dismiss sign-in info.</button></div><script>const q=document.querySelector('input'),up=()=>{if(w.isConnected){w.hidden=false;a.focus()}};if(location.search)x.remove();q[/late/.test(location.hash)?'oninput':'onfocus']=up</script>`,
+  '/takeover': `<title>Takeover</title><form action="/results"><input name=q aria-label=Search><button>Go</button></form><input aria-label=Town><script>for(const e of document.querySelectorAll('input'))e.addEventListener('input',()=>setTimeout(()=>e.value='',e.name?150:700),{once:true})</script>`,
+  '/dates': `<title>Dates</title><h3>December 2026</h3><table>${[0, 1, 2, 3, 4].map((w) => `<tr>${Array.from({ length: 7 }, (_, d) => w * 7 + d + 1).map((d) => `<td>${d > 31 ? '' : `<span role=checkbox aria-checked=false tabindex=0 aria-label="${['Tues', 'Wednes', 'Thurs', 'Fri', 'Satur', 'Sun', 'Mon'][(d - 1) % 7]}day, December ${d}, 2026"${d < 29 ? ' aria-disabled=true' : ''}>${d}</span>`}</td>`).join('')}</tr>`).join('')}</table>`,
   '/sealed': `<title>Sealed</title><button onclick="document.title='Sealed off'">Order</button><div style="position:fixed;inset:0;background:#0008">Terms <button>I agree</button></div>`,
 }
 const server = http.createServer((q, r) => {
@@ -611,11 +615,27 @@ app.whenReady().then(async () => {
     assert.match(await act({ action: 'click', ref: +/\b9\[(\d+)\]/.exec(april)[1] }), /Chosen: 9 April/)
   })
   await check('Hidden links are no menu because of a word on the whole page', async () => assert.doesNotMatch(await go('/theme'), /Delete my account/))
+  await check('What a page takes away while somebody types is typed again', async () => {
+    assert.match(await act({ action: 'search', url: base + '/offers', text: 'Lisbon' }), /lay over it, so the app closed that first with button "Dismiss sign-in info\."\.\nTyped "Lisbon" into the field "Search for a place"[^]*Results for Lisbon/)
+    assert.match(await act({ action: 'search', url: base + '/takeover', text: 'plums' }), /Results for plums/)
+    const t = await go('/takeover'); assert.match(await act({ action: 'type', ref: ref(t, 'Town'), text: 'Oslo' }), /^Typed\.[^]*field "Town" = "Oslo"/)
+  })
+  await check('Enter never goes to a window that came up meanwhile', async () => {
+    // Such a window has the keys, and Enter would press its button. Without a way out of it, nothing is pressed.
+    assert.match(await act({ action: 'search', url: base + '/offers#late', text: 'Lisbon' }), /the app closed that first[^]*Results for Lisbon/)
+    for (const p of ['/offers?locked', '/offers?locked#late']) await assert.rejects(act({ action: 'search', url: base + p, text: 'Lisbon' }), /is behind something else: "Sign in, save money[^]*Enter was not pressed, so nothing was sent\. Close or answer that first\. It has:\n\[\d+\] link "Sign in or register"/, p)
+    assert.match(b.current.view.webContents.getURL(), /\/offers/)
+  })
+  await check('The days of a month in a table share one line', async () => assert.match(await go('/dates'), /\nDecember 2026: Tue 29\[\d+\] Wed 30\[\d+\] Thu 31\[\d+\] \(greyed out: 1 to 28\)$/))
   await check('A page without an end is searched further down', async () => assert.match(await act({ action: 'open', url: base + '/feed' }).then(() => act({ action: 'find', find: 'heron' })), /Post 95 with the heron/))
   await check('Long addresses are shown short and opened in full', async () => {
     const long = base + '/tab?id=7&utm_source=letter&gclid=' + 'aB3'.repeat(60), t = await act({ action: 'open', url: long })
     assert(t.includes(base + '/tab?id=7\n'), t); await act({ action: 'open', url: base + '/tab?id=7' })
     assert.equal(b.current.view.webContents.getURL(), long)
+    // Where an address carries all that its site knows, only the short parts are shown, unless another one would look the same.
+    const all = (n) => `${base}/tab?town=Oslo&label=${'mark-'.repeat(60)}${n}&adults=2&track=${'x_'.repeat(80)}`, one = await act({ action: 'open', url: all(1) }), two = await act({ action: 'open', url: all(2) })
+    assert.match(one, /\/tab\?town=Oslo&adults=2&track=\S+ \(shortened\)\n/); assert(two.includes(all(2) + '\n'), two)
+    await act({ action: 'open', url: /^http.*/m.exec(one)[0] }); assert.equal(b.current.view.webContents.getURL(), all(1))
   })
   await check('A link to a new tab, switching and closing', async () => {
     const t = await go('/'), first = b.active
