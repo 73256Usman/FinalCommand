@@ -665,6 +665,11 @@ async function* gate(
     yield* emit({ content: made?.text ? made.text + warn : 'I stopped here, because the same step came again and again without anything new. What I found and did so far stands above. Tell me what to do next, or send "continue".' }, 'stop', output.totals(usage, made?.usage))
     return
   }
+  // "The previous command failed" would be untrue here.
+  if (reason === 'unchanged failed command' && /^That exact (?:step already ran several times and went well|script already wrote its file)/.test(why?.(call) || '')) {
+    yield* emit({ content: 'I stopped here, because the same step came again although it had already gone well. Its result stands above. If something is still missing, tell me what, or send "continue".' }, 'stop', usage)
+    return
+  }
   if (reason === 'unchanged failed command') {
     yield* emit({content:'The previous command failed. I stopped an identical retry before it ran. The task is incomplete. Review the command error above before continuing.'},'stop',usage)
     return

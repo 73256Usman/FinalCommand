@@ -39,6 +39,17 @@ function plain(value) {
 const ROW = String.raw`"(?:[^"\\]|\\.)*"`, CHANGES = new RegExp(`"fileChanges":\\s*\\[\\s*(?:${ROW}(?:\\s*,\\s*${ROW})*)?\\s*\\]`)
 // A script that saved nothing but files that stayed as they were. A file that was moved beside them is a change.
 const SAVED = String.raw`"saved (?:[^"\\]|\\.)*?, but NOTHING in it is different(?:[^"\\]|\\.)*"`, IDLE = new RegExp(`"fileChanges":\\s*\\[\\s*${SAVED}(?:\\s*,\\s*${SAVED})*\\s*\\]`)
+// Another time limit does not make another script. Only one that ran out of time may do better with more of it.
+const limitOf = (f) => Math.max(1000, Math.min(120000, Number(args(f).timeoutMs) || 30000))
+const longer = (slow, f) => { const now = limitOf(f); return now > slow && (now >= slow * 1.5 || now === 120000) }
+function keyOf(f) {
+  if (f.name !== 'run_python') return f.name + f.arguments
+  const { timeoutMs, ...rest } = args(f)
+  return timeoutMs === undefined ? f.name + f.arguments : f.name + JSON.stringify(rest)
+}
+// How long the tests took and where an object lay in memory is no news. A time that the script itself measured is.
+const TIMES = /(Ran \d+ tests? in |\d+ (?:passed|failed|skipped|errors?|warnings?|deselected|xfailed|xpassed)\b[^\r\n"\\]{0,120} in )[\d.]+s/g
+const steady = (value) => value.replace(TIMES, '$1#s').replace(/\bat 0x[0-9a-f]+/gi, 'at #')
 const LOST = /^\s*(?:<[a-z_]+>)?\s*Error: old_string\b/
 function repeats(messages, state) {
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
@@ -46,7 +57,8 @@ function repeats(messages, state) {
   const errors = new Map()
   const found = new Map()
   const went = new Map()
-  const edits = new Map(), scripts = new Map(), failures = new Map(), crashes = new Map(), lifted = new Map(), log = []
+  const several = waits(messages)
+  const edits = new Map(), scripts = new Map(), failures = new Map(), crashes = new Map(), lifted = new Map(), fails = new Map(), log = []
   // After a change to a file the same step is a new test, whether it failed or went well before.
   const changed = (own) => { for (const map of [seen, errors, went, crashes]) for (const k of map.keys()) if (k !== own) map.delete(k) }
   // A script that wrote a file and then crashed has not solved anything. Only a step that failed because of that very file is a new test now.
@@ -56,14 +68,14 @@ function repeats(messages, state) {
     for (const k of seen.keys()) if (k !== own && files.some((x) => failures.get(k)?.includes(x))) seen.delete(k)
   }
   for (const m of messages) {
-    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { for (const map of [seen, errors, went, edits, scripts, failures, crashes, lifted]) map.clear(); log.length = 0 }
+    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) { for (const map of [seen, errors, went, edits, scripts, failures, crashes, lifted, fails]) map.clear(); log.length = 0 }
     const f = m.role === 'tool' && calls.get(m.tool_call_id)
     if (!f) continue
     const value = text(m) || ''
     const bad = BAD.test(value)
     // A script that saved the same file as it was changed nothing.
     const idle = !bad && IDLE.test(value)
-    if (/"fileChanges":\s*\["/.test(value)) { if (bad) half(f.name + f.arguments, value); else if (!idle) changed(f.name + f.arguments); log.push(shape(f.name + f.arguments)) }
+    if (/"fileChanges":\s*\["/.test(value)) { if (bad) half(keyOf(f), value); else if (!idle) changed(keyOf(f)); log.push(shape(keyOf(f))) }
     // Every other step that is more than a look may have changed what a script reads or what stands in a file. An undo, a command and a download say nothing about it.
     if ((!bad || /^(?:pwsh|bash)$/.test(f.name)) && !/^(?:run_python|read|glob|grep|research_web|web_fetch|more_tools|todo\w*|ask_\w+)$/.test(f.name) && !(/^(?:pwsh|bash)$/.test(f.name) && require('./harmless.cjs').glances(code(f.arguments)))) {
       for (const w of went.values()) w.idle = false
@@ -87,6 +99,8 @@ function repeats(messages, state) {
       }
       // A command that did something, such as a copy or an installation, says nothing about files. What failed before it may work now, but not for ever.
       if (f.name !== 'run_python' && !require('./harmless.cjs').glances(code(f.arguments))) {
+        // It may have changed the program that is tested, so the same tests are a new step.
+        for (const [k, w] of went) if (w.tests) went.delete(k)
         for (const k of seen.keys()) if (k !== f.name + f.arguments && (lifted.get(k) || 0) < 2) { seen.delete(k); lifted.set(k, (lifted.get(k) || 0) + 1) }
       }
       const files = wrote(value)
@@ -96,27 +110,29 @@ function repeats(messages, state) {
         scripts.set(f.arguments, { files, hand: '' })
         if (old?.hand && found.has(m)) continue
       }
-      const key = f.name + f.arguments, said = value.replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '').replace(/"(?:created|changed) (?=[^"]*")/g, '"wrote ') // The first run makes a file, the next ones change it.
+      const key = keyOf(f), said = (several ? value : steady(value)).replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '').replace(/"(?:created|changed) (?=[^"]*")/g, '"wrote ') // The first run makes a file, the next ones change it.
       const last = went.get(key), rest = said.replace(CHANGES, '')
       // The first run says "created" with what is in the file, and the next one that nothing in it is different: that is the same result.
       if (last && (last.said === said || (idle && last.rest === rest))) {
         last.idle = idle
         last.times++
         found.set(m, `\n\nThis is the same step as before, letter for letter, with the same result (${last.times} times now). It will never give another one. ${last.times > 2 ? 'Change the approach now: another tool, a simpler script, or go on with the next part of the request.' : 'If something is missing in the result, the step itself has to be written differently.'}`)
-      } else went.set(key, { said, rest, times: 1 })
+      } else went.set(key, { said, rest, times: 1, tests: said.includes(' in #s') })
       continue
     }
-    const key = f.name + f.arguments
-    const times = (seen.get(key) || 0) + 1
+    const key = keyOf(f), slow = /"timedOut":\s*true/.test(value)
+    const last = seen.has(key) ? fails.get(key) : undefined, said = steady(value).replace(/\\?"durationMs\\?":\s*[\d.]+/g, '')
+    const times = longer(last?.slow, f) ? 1 : (seen.get(key) || 0) + 1
     seen.set(key, times)
     failures.set(key, value)
+    fails.set(key, { said, slow: slow ? limitOf(f) : undefined, times: last?.said === said ? last.times + 1 : 1 })
     if (times > 1) found.set(m, `\n\nThis is the same call as before, letter for letter, and it failed again (${times} times now). No file was changed in between, so running it once more cannot work. Read the error, name the wrong value, and write the step in a different way.`)
     else {
       const same = sameError(f, value, errors, crashes)
       if (same) found.set(m, same)
     }
   }
-  if (state) Object.assign(state, { went, seen, failures, crashes, log })
+  if (state) Object.assign(state, { went, seen, failures, fails, crashes, log })
   return found
 }
 // Would this step only bring what it brought before? One failure of a script, two of a command or three identical results are enough.
@@ -124,6 +140,7 @@ function repeats(messages, state) {
 const stuck = (messages, call) => !!why(messages, call)
 // The reason in words for the model, or an empty string.
 const SAME = 'That exact step already ran, and nothing has changed since, so it would bring the same result. Read that result above, then write the step in a different way, use another tool, or go on with the next part of the request.'
+const WELL = 'That exact step already ran several times and went well, and nothing has changed since, so it would bring the same result. Use that result now: go on with the next part of the request, or write the answer.'
 const UNFOUND = 'That exact edit was already refused, and the file has not changed since, so it would be refused again. The text in old_string does not stand in this file like that. Read the file and copy the lines from it, or go on without this change if the text belongs to a script that you only ran.'
 const SEVERAL = 'That exact edit was already refused, and the file has not changed since, so it would be refused again. The text in old_string stands in this file more than once. Take the lines around it into old_string as well, so that only one place fits, or set replace_all to true to change every place.'
 const DONE = 'That exact script already wrote its file, and the last time nothing in the file was different any more. The file is saved. Do not run the script again. If something is still wrong or missing in the file, write a different step for it, otherwise finish with the answer.'
@@ -132,7 +149,7 @@ function why(messages, call) {
   if (f?.name === 'web_browser') return seen(messages, f) ? SAME : ''
   if (!f || LIVE.test(f.name)) return ''
   if (!/^(?:run_python|pwsh|bash|write|edit)$/.test(f.name)) return known(messages, f)
-  const state = {}, key = f.name + f.arguments
+  const state = {}, key = keyOf(f)
   repeats(messages, state)
   if (/\*\.bak/.test(shape(key)) && state.log.length > 1 && state.log.slice(-2).every((k) => k === shape(key))) return 'A kept copy was already put back twice in a row, and each time the app only keeps one more copy of what was there before. Do not copy any of them again. Read the file as it is now, and change only what is still missing in it with the edit tool.'
   if (circle(state.log, shape(key))) return 'This step and the ones after it have already taken turns with each other: one takes back what the other one does, so the files only go back and forth. Do not run any of them again. Look at the file as it is now, decide which version is right, and change only what is still missing in it.'
@@ -143,8 +160,17 @@ function why(messages, call) {
     if (state.seen.get(key) >= 3) return SAME
   }
   if (state.went.get(key)?.idle && !waits(messages) && !/\b(?:sleep|poll|retry|random|urlopen|requests|fetch|download\w*)\b/i.test(f.arguments)) return DONE
-  if (/^(?:write|edit)$/.test(f.name) || /\b(?:sleep|wait|poll|watch|retry|random|now|today|urlopen|requests|fetch|https?:)\b/i.test(f.arguments)) return ''
-  if ((state.went.get(key)?.times || 0) >= 3 || (state.seen.get(key) || 0) >= (f.name === 'run_python' ? 1 : 2)) return SAME
+  if (/^(?:write|edit)$/.test(f.name)) return ''
+  // It ran out of time and gets more of it now.
+  const failed = state.seen.has(key) ? state.fails.get(key) : undefined
+  if (longer(failed?.slow, f)) return ''
+  // Whoever waits for something may get another answer later, and a script that goes by the clock or by chance too. The same result again and again
+  // shows that it does not. A word in a comment of a script does nothing at all.
+  const does = f.name === 'run_python' ? code(f.arguments).replace(/^[ \t]*#.*$/gm, '') : f.arguments
+  if (/\b(?:sleep|wait|poll|watch|retry|urlopen|requests|fetch|https?:)\b/i.test(does)) return ''
+  if (/\b(?:random|now|today)\b/i.test(does)) return waits(messages) ? '' : (state.went.get(key)?.times || 0) >= 3 ? WELL : failed?.times >= 2 ? SAME : ''
+  if ((state.went.get(key)?.times || 0) >= 3) return WELL
+  if ((state.seen.get(key) || 0) >= (f.name === 'run_python' ? 1 : 2)) return SAME
   // Not the same letters, but the line that failed three times with one error is still in it, and next to nothing else is new.
   for (const c of state.crashes.values()) if (c.times >= 3 && c.at && code(f.arguments).includes(c.at) && alike(code(f.arguments), code(c.script)) >= 0.9)
     return `This script is almost the same as the last ones, and it still has the line that failed ${c.times} times with ${c.why.slice(0, 160)}:\n${c.at.slice(0, 200)}\nIt would fail there again. First look at the values that this line gets with a short script, or do this part in another way. Leave out the parts that are already done.`
@@ -170,7 +196,7 @@ function circle(log, key) {
 function once(turn, call) {
   if (!turn) return true
   if (saves(call.function)) return false
-  const given = (turn.givenAgain ??= new Map()), key = call.function.name + call.function.arguments, now = turn.ids?.size || 0
+  const given = (turn.givenAgain ??= new Map()), key = keyOf(call.function), now = turn.ids?.size || 0
   if (given.has(key) || [...given.values()].filter((at) => now - at < 12).length >= 3) return false
   given.set(key, now)
   return true
