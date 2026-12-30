@@ -383,7 +383,7 @@ All three stand in the first part of the prompt, so they are read once per chat 
 2. Only position, scale and opacity move, since these are cheap to draw. Layout sizes do not.
 3. A movement can always be interrupted and turns around from where it is.
 4. Answers are typed letter by letter, as fast as they arrive, without the page jumping.
-5. Tool steps fold together into one line when they are done, with a small check mark that draws itself.
+5. While the model works, its steps take turns in one line below a short message in plain words, and what moves glides. A finished line counts the steps and gets a small check mark that draws itself. A click opens them. The message comes from what the model thinks, so the prompt stays as it is. A model that says nothing gets a message that counts.
 6. One soft light runs along the message box on the start screen and while the model thinks. It replaces spinners. On a PC without a working graphics card it stands still.
 7. Buttons give a little under the pointer. Cards lift by two pixels.
 8. Previews fade in on a dark sheet first, so there is no white flash.
