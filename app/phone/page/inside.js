@@ -656,11 +656,12 @@ function menu() {
 // page smaller by itself and push it up as well. So the height without a keyboard is remembered, and what can be seen counts.
 // A keyboard from outside brings only a narrow bar. It covers the lowest 68 points, and often iOS says nothing about it.
 const view = window.visualViewport, BAR = 68
-let tall = 0, wide = 0, room = '', since = 0, glide
+let tall = 0, wide = 0, room = '', since = 0, turned = -1e4, glide
 const writes = () => !!document.activeElement?.matches('textarea, input')
 function fit() {
   const box = $('inside'), root = document.documentElement
   if (!view || view.scale > 1.02) return
+  if (wide && root.clientWidth !== wide) turned = performance.now()
   // Without a keyboard the height is learnt anew each time. A phone that is turned tells a wrong one for a moment.
   if (root.clientWidth !== wide || !(writes() || room)) [wide, tall] = [root.clientWidth, 0]
   tall = Math.max(tall, root.clientHeight, view.height)
@@ -721,6 +722,8 @@ function bind() {
   for (const id of ['below', 'flow']) for (const name of ['pointerdown', 'mousedown']) $(id).addEventListener(name, (e) => e.target.closest('#below button, .ask button') && e.preventDefault())
   const s = $('chatScroll')
   s.addEventListener('scroll', () => {
+    // While the phone is turned iOS moves the lines by itself for a moment. Whoever was at the end stays there.
+    if (low && !held && performance.now() - turned < 1000) return follow()
     // On the way down to the newest line more of the answer comes in. Only who goes up again leaves it.
     low = under() < 60 || (low && s.scrollTop >= was)
     was = s.scrollTop
@@ -736,6 +739,7 @@ function bind() {
   for (const id of ['said', 'words']) lines.observe($(id))
   for (const name of ['resize', 'scroll']) view?.addEventListener(name, fit)
   for (const name of ['focusin', 'focusout', 'resize', 'scroll']) addEventListener(name, fit)
+  fit()
   // Not every change is told, for example the narrow bar that comes with a keyboard from outside.
   setInterval(() => on && writes() && fit(), 400)
   fetch('/steps.json').then((r) => r.json()).then((d) => { drawings = d; if (on) paint() }, () => {})
