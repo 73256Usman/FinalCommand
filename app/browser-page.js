@@ -184,7 +184,7 @@
   const hand = (e) => !WIDE.test(e.tagName) && pointer(e) && (e.tagName !== 'TD' || clean(e.innerText).length < 3) && !e.querySelector(PARTS)
   // What is there to be pulled to another place, such as a card on a board or an entry of a list to sort, and holds nothing that can be used by itself. The page says so, or the hand over it does and over what stands beside it as well: alone, that hand moves a picture or a map.
   const grabbed = (e) => { const re = /^(?:grab|move)$/; return !!up(e) && re.test(getComputedStyle(e).cursor) && !re.test(getComputedStyle(up(e)).cursor) }
-  const loose = (e) => !/^(?:IMG|HTML|BODY)$/.test(e.tagName) && (e.getAttribute('draggable') === 'true' || (grabbed(e) && [e.previousElementSibling, e.nextElementSibling].some((x) => x && grabbed(x)))) && !e.querySelector(PARTS + ',[draggable=true]') && /[\p{L}\d]{2}/u.test(e.innerText || '') && clean(e.innerText).length < 400
+  const loose = (e) => !/^(?:IMG|HTML|BODY)$/.test(e.tagName) && (e.getAttribute('draggable') === 'true' || (grabbed(e) && [e.previousElementSibling, e.nextElementSibling].some((x) => x && grabbed(x)))) && !e.querySelector(PARTS + ',[draggable=true]') && /[\p{L}\d\p{Extended_Pictographic}]/u.test(e.innerText || '') && clean(e.innerText).length < 400
   // An entry among others of its kind: a card on a board, a row, a tile.
   const LINE = 'li,tr,[draggable=true],[role=listitem],[role=row],[role=option],[role=treeitem]'
   const twins = (a, b) => a !== b && a.tagName === b.tagName && (a.classList[0] || '') === (b.classList[0] || ''), paired = (x) => [...(up(x)?.children || [])].some((o) => twins(o, x))
