@@ -387,6 +387,27 @@ class Browser {
     await Promise.race([this.inPage(t, ACTS(this.sign)).catch(() => {}), nap(1500)])
     return await this.run(t, `fcPage.read(${all})`)
   }
+  // Where to click for a part of the page. What lies over it and only offers something is closed for that, the way the person would do it.
+  async reach(t, n) {
+    const at = (k) => this.run(t, `fcPage.at(${k})`)
+    let r = await at(n), said = ''
+    if (r.error || !r.covered) return { ...r, said }
+    // It may still be moving away.
+    await nap(500)
+    r = await at(n)
+    if (r.covered && /cookie|consent/i.test(r.covered + r.way)) {
+      const cookies = await this.cookies(t)
+      if (cookies) { await this.settled(t, 4000); said = cookies + '\n'; r = await at(n) }
+    }
+    const x = r.covered && r.leave && (await at(r.leave).catch(() => null))
+    if (x && !x.error && !x.covered && !x.hidden) {
+      said += `"${r.covered}" lay over it, so the app closed that first with ${x.say.replace(/^\[\d+\] /, '')}.\n`
+      await this.tap(t, r.leave, x)
+      await this.settled(t, 4000)
+      r = await at(n)
+    }
+    return { ...r, said }
+  }
   // A click the way a person makes it. A window that is hidden gets no mouse, so there the page does it itself, and so it does for what has no place on the screen.
   async tap(t, n, r) {
     if (!r.press && !r.hidden) {
@@ -402,12 +423,13 @@ class Browser {
   // A list that the page draws itself: it is opened, the choice is looked up in it and clicked, the way a person does it.
   async pick(t, n, want) {
     const offers = () => this.run(t, `fcPage.offers(${n}, ${JSON.stringify(want)})`).catch(() => ({ all: [] })), at = (k) => this.run(t, `fcPage.at(${k})`)
-    let o = await offers()
+    let o = await offers(), said = ''
     if (o.error) return o
     if (!o.open || !o.all.length) {
-      await this.run(t, 'fcPage.mark()')
-      const r = await at(n)
+      const r = await this.reach(t, n)
       if (r.error || r.covered) return r
+      said = r.said
+      await this.run(t, 'fcPage.mark()')
       await this.tap(t, n, r)
       for (let i = 0; i < 15 && !(o = await offers()).all.length; i++) await nap(100)
       await this.settled(t, 4000)
@@ -423,13 +445,21 @@ class Browser {
     if (!o.n || o.off || o.on) {
       await this.key(t, 'Escape')
       await this.settled(t, 2000)
-      return { all: o.all, chosen: o.n ? o.name : '', off: o.off }
+      return { all: o.all, chosen: o.n ? o.name : '', off: o.off, said }
     }
     const r = await at(o.n)
     if (r.error || r.covered) return r
     await this.tap(t, o.n, r)
     await this.settled(t)
-    return { chosen: o.name }
+    return { chosen: o.name, said }
+  }
+  // The question about cookies is answered for the person: only what the site cannot do without. What it said is put into words for the model.
+  async cookies(t) {
+    const ask = (further) => this.run(t, `fcPage.noCookies(${further})`).catch(() => null)
+    let r = await ask(false)
+    const way = r?.more
+    for (let i = 0; way && !r?.said && i < 12; i++) { await nap(200); r = await ask(true) }
+    return r?.said ? `The app answered the cookie question with "${r.said}".` : way ? `The app opened "${way}" of the cookie question. Turn down there what is optional and save it.` : ''
   }
   // How often this site came up without any text during the request.
   blanks(t) { return this.blank && this.blank.turn === this.turn && this.blank.site === siteOf(t.view.webContents.getURL()) ? this.blank.n : 0 }
@@ -478,8 +508,8 @@ class Browser {
     p.lines = sort(raw)
     let cookies = ''
     if (p.lines.some((l) => /cookie|consent/i.test(l))) {
-      cookies = await this.run(t, 'fcPage.noCookies()').catch(() => '')
-      if (cookies) { await this.settled(t, 4000); p = await this.sight(t, !!find).catch(() => ({ ...p, lines: raw })); raw = p.lines; p.lines = sort(raw); cookies = `\nThe app answered the cookie question with "${cookies}".` }
+      cookies = await this.cookies(t)
+      if (cookies) { await this.settled(t, 4000); p = await this.sight(t, !!find).catch(() => ({ ...p, lines: raw })); raw = p.lines; p.lines = sort(raw); cookies = '\n' + cookies }
     }
     const same = t.seen === p.url.split('#')[0], before = t.lines
     // A page under development says what is broken at once. On other sites errors are everyday noise.
@@ -733,6 +763,10 @@ class Browser {
       const asked = await this.inPage(t, '(window.fcAsked || []).splice(0)').catch(() => [])
       for (const m of Array.isArray(asked) ? asked.slice(0, 5) : []) (t.dialogs ??= []).push(`The page asked for a text: "${short(String(m), 300)}" ` + (args.answer ? `The answer was "${short(String(args.answer), 200)}".` : 'It got none, so the step counts as cancelled and what the page shows now is not the result. Do it again now: ' + JSON.stringify({ action, ...(args.ref ? { ref: args.ref } : {}), ...(args.key ? { key: args.key } : {}), answer: answered(want) || 'the text' })))
       const said = (t.dialogs || []).splice(0).map((x) => x + '\n').join('')
+      const got = await this.look(t, how)
+      // Some things only show up after a moment, without any request that could be waited for.
+      if (!/^(?:click|press|key|choose|select)$/.test(action) || !/\n\nNothing on the page changed\.$/.test(got) || !(await this.run(t, 'fcPage.stirs(1500)').catch(() => true))) return said + got
+      await this.settled(t, 4000)
       return said + (await this.look(t, how))
     }
     // Paying is always the person's own yes, whatever the chat may do otherwise.
@@ -744,8 +778,13 @@ class Browser {
     }
     const t0 = () => this.current
     // A click that did nothing is mostly tried again and again. The second time it is said plainly.
-    const vain = (t, n, got) => {
-      if (!/\n\nNothing on the page changed\.$/.test(got)) { t.vain = null; return got }
+    const vain = async (t, n, got, was) => {
+      const same = /\n\nNothing on the page changed\.$/
+      // Many pages show only by its look that something was chosen now.
+      const now = was && (await this.run(t, `fcPage.marks(${n})`).catch(() => null))
+      const say = !now || now.look === was.look ? '' : now.chosen > was.chosen ? 'It is marked as chosen now.' : now.chosen < was.chosen ? 'It is no longer marked as chosen.' : same.test(got) ? 'It looks different now, so the click did something.' : ''
+      if (say) { t.vain = null; return same.test(got) ? got.replace(same, `\n\n${say} Nothing else on the page changed.`) : `${say}\n${got}` }
+      if (!same.test(got)) { t.vain = null; return got }
       t.vain = { n, times: t.vain?.n === n ? t.vain.times + 1 : 1 }
       return got + (t.vain.times > 1 ? ` That was click ${t.vain.times} there without any effect, so do not click it again. Use another part of the page.` : ' The click did arrive.')
     }
@@ -915,25 +954,16 @@ class Browser {
         if (r.hidden && !r.link) throw Error(`${r.say} is not visible right now, so it was not clicked. Open the menu or the part in which it stands first.`)
         let closed = ''
         if (r.covered) {
-          // Something may still be moving away.
-          await nap(500)
-          r = await this.run(t, `fcPage.at(${n})`)
+          r = await this.reach(t, n)
           lost(r, n)
-          // A window that only offers something is closed the way the person would do it.
-          const x = r.covered && r.leave && (await this.run(t, `fcPage.at(${r.leave})`).catch(() => null))
-          if (x && !x.error && !x.covered && !x.hidden) {
-            await this.tap(t, r.leave, x)
-            await this.settled(t, 4000)
-            closed = `"${r.covered}" lay over it, so the app closed that first with ${x.say.replace(/^\[\d+\] /, '')}.\n`
-            r = await this.run(t, `fcPage.at(${n})`)
-            lost(r, n)
-          }
+          closed = r.said
           if (r.covered) throw Error(`${closed}${r.say} is behind something else: "${r.covered}". Close or answer that first${r.way?.length ? '. It has:\n' + r.way.join('\n') : '.'}`)
         }
         const sent = r.submit ? await this.run(t, `fcPage.filled(${n})`).catch(() => []) : []
         const others = r.submit ? await this.run(t, `fcPage.others(${n})`).catch(() => []) : []
         // Asked before the click: a form that was sent is often emptied, and then it looks as if everything were missing.
         const early = r.submit ? await this.run(t, `fcPage.missing(${n})`).catch(() => []) : [], wrote = t.wrote || 0
+        const was = await this.run(t, `fcPage.marks(${n})`).catch(() => null)
         t.refused = ''; t.took = false
         await this.tap(t, n, r)
         await this.settled(t)
@@ -946,7 +976,7 @@ class Browser {
         const tick = ['checkbox', 'radio', 'switch'].includes(r.kind) ? '\n' + (await waits(n)).trimEnd() : ''
         const moved = sent.length && !(await this.run(t, 'window.fcSame === true').catch(() => true)), no = t.refused || (moved && t.status && `The server answered with error ${t.status}`)
         const fate = no && t.took && !moved ? `${no} for one thing that the page sent, but another got through. Go by what the page says now. The form held` : no ? `${no}, so this was probably not accepted` : moved || t.wrote > wrote ? 'This was sent' : 'The app did not see this being sent. Go by what the page says now. The form held'
-        return did + tick + (need.length ? '\nIt was not sent. This is still missing:\n' + need.join('\n') : sent.length ? `\n${fate}: ` + sent.map((x) => x.name + ' = ' + (x.empty ? '(empty)' : '"' + x.value + '"')).join(', ') + (sent.some((x) => x.empty) ? '. What is empty was not given. Say so, and do not report a value for it.' : '') : '') + (await gone(t, others)) + '\n' + vain(t, n, await shown(t))
+        return did + tick + (need.length ? '\nIt was not sent. This is still missing:\n' + need.join('\n') : sent.length ? `\n${fate}: ` + sent.map((x) => x.name + ' = ' + (x.empty ? '(empty)' : '"' + x.value + '"')).join(', ') + (sent.some((x) => x.empty) ? '. What is empty was not given. Say so, and do not report a value for it.' : '') : '') + (await gone(t, others)) + '\n' + (await vain(t, n, await shown(t), was))
       }
       // Several fields in one step.
       if (args.fields && ['type', 'fill', 'choose', 'select'].includes(action)) {
@@ -1054,7 +1084,7 @@ class Browser {
           if (p.covered) throw Error(`${p.say} is behind something else: "${p.covered}". Close or answer that first.`)
           if (p.off) throw Error(`"${p.chosen}" is greyed out and cannot be chosen.`)
           if (!p.chosen) throw Error(!p.all?.length ? 'The list did not open. Click it, then click the choice.' : (text ? 'There is no such choice. It offers: ' : `This is a list, and the call did not say what to choose. Use action "choose" again with ref ${n} and text set to one of these: `) + p.all.join(' | '))
-          return args.quiet ? '' : `Chose "${p.chosen}".\n` + (await waits(n)) + (await shown(t))
+          return args.quiet ? '' : `${p.said || ''}Chose "${p.chosen}".\n` + (await waits(n)) + (await shown(t))
         }
         if (r.press !== undefined) {
           if (r.press) await this.run(t, `fcPage.press(${r.press})`)

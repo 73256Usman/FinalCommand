@@ -6,23 +6,31 @@
   let next = 1
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim()
   const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
+  // Many pages draw a list anew with every change. What then stands in the same place with the same words is the same thing for a person, so it keeps its number.
+  const spot = (e) => { let s = ''; for (let p = e; p && p !== document.body; p = up(p)) { let i = 0; for (let x = p.previousElementSibling; x; x = x.previousElementSibling) i++; s = p.tagName + i + '/' + s } const k = kind(e); return `${s} ${k} ${name(e)}${place(e, k)}` }
+  const places = new Map()
   const id = (e) => {
     let n = ids.get(e)
     if (!n) {
-      ids.set(e, (n = next++))
+      const at = spot(e), old = places.get(at)
+      n = old && !byId.get(old)?.deref()?.isConnected ? old : next++
+      ids.set(e, n)
       byId.set(n, new WeakRef(e))
+      places.set(at, n)
     }
     return n
   }
   // What has its place in the page and only fades in on scrolling counts as well. Closed menus and layers lie outside of it.
   // The body can have no height at all, as on YouTube, because everything in it is placed freely. It never cuts anything off: its scroll bar belongs to the window.
-  const seen = (e) => {
+  const there = (e) => {
     const s = getComputedStyle(e)
     if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false
     if (s.display === 'contents') return true
     const b = e.getBoundingClientRect()
     return b.width > 0 && b.height > 0 ? +s.opacity > 0.02 || !!e.matches('input,select,textarea') || !/absolute|fixed/.test(s.position) : s.overflow === 'visible' || e === document.body
   }
+  // On the way down through the page that is enough. Whoever takes a part out of the middle has to ask for the boxes around it as well.
+  const seen = (e) => there(e) && (e.checkVisibility() || getComputedStyle(e).display === 'contents')
   const ROLE = { A: 'link', BUTTON: 'button', SELECT: 'choice', TEXTAREA: 'field', SUMMARY: 'button' }
   const ACT = 'button link checkbox radio switch tab menuitem menuitemcheckbox menuitemradio option combobox textbox searchbox slider spinbutton treeitem'.split(' ')
   // What belongs to the person alone: passwords, cards and one-time codes.
@@ -52,7 +60,8 @@
   const card = (e) => {
     if (WIDE.test(e.tagName) || !(pointer(e) || acts.has(e)) || tall(e) > innerHeight * 0.8) return false
     const all = within(e)
-    return all.length > 0 && all.length < 7 && !all.some((x) => x.tagName === 'A' && /\p{L}{3}/u.test(x.innerText)) && /\p{L}{2}/u.test(all.reduce((t, x) => t.replace(clean(x.innerText) || '\u0000', ' '), clean(e.innerText)))
+    // Around a field such a box is only its frame.
+    return all.length > 0 && all.length < 7 && !all.some((x) => (x.tagName === 'A' && /\p{L}{3}/u.test(x.innerText)) || typing(x) || x.tagName === 'SELECT') && /\p{L}{2}/u.test(all.reduce((t, x) => t.replace(clean(x.innerText) || '\u0000', ' '), clean(e.innerText)))
   }
   // What a person types into. The search fields of Google and many others call themselves "combobox", because they suggest words.
   const typing = (e) => e.isContentEditable || e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !e.readOnly && !/^(?:button|submit|reset|image|checkbox|radio|file|hidden|range|color)$/.test(e.type))
@@ -166,6 +175,7 @@
     if (k === 'choice' && e.options) s += ` = "${clean(e.selectedOptions[0]?.text)}" of ${e.options.length}: ${cut([...e.options].slice(0, 60).map(option).join(' | '), 900)}`
     else if (k === 'choice') { const v = clean(e.tagName === 'INPUT' ? e.value : e.innerText); if (v && v !== name(e)) s += ` = "${cut(v, 90)}"` }
     if (['checkbox', 'radio', 'switch'].includes(k)) s += (e.checked ?? e.getAttribute('aria-checked') === 'true') ? ' (on)' : ' (off)'
+    else if (e.getAttribute('aria-pressed') === 'true') s += ' (on)'
     if (e.getAttribute('aria-expanded') === 'true') s += ' (open)'
     if (e.getAttribute('aria-selected') === 'true' || e.getAttribute('aria-current')) s += ' (current)'
     if (e.disabled || e.getAttribute('aria-disabled') === 'true') s += ' (greyed out)'
@@ -189,7 +199,7 @@
   // A menu that only opens under the mouse is part of the page already. Its links can be used without opening it.
   const MENU = 'nav,header,menu,[role=navigation],[role=menubar],[class*="nav" i],[class*="menu" i],[id*="nav" i],[id*="menu" i]'
   const closed = (n) => {
-    if (!/^(?:UL|OL|DIV|NAV|SECTION|MENU)$/.test(n.tagName) || !n.parentElement?.closest(MENU)) return ''
+    if (!/^(?:UL|OL|DIV|NAV|SECTION|MENU)$/.test(n.tagName) || !(n.parentElement?.tagName === 'LI' || n.parentElement?.closest(MENU))) return ''
     const box = n.parentElement, near = box.children.length < 4 ? clean(box.innerText) : clean(n.previousElementSibling?.innerText), of = near.length < 50 ? near : ''
     if (/^(?:BODY|MAIN)$/.test(box.tagName)) return ''
     const all = [...n.querySelectorAll('a[href]')].filter((a) => !/^(?:#|javascript:)/i.test(a.getAttribute('href')) && clean(a.textContent))
@@ -223,7 +233,7 @@
       // A sign that is drawn right into the page can be a button of its own.
       if (SKIP.test(n.tagName)) { if (n.tagName === 'svg' && seen(n) && kind(n)) { end(); out.push(about(n, kind(n))) } return }
       if (advert(n)) return
-      if (!seen(n)) {
+      if (!there(n)) {
         const menu = closed(n)
         if (menu) { end(); out.push(menu) }
         // The field for a file is mostly hidden behind a button that is easier on the eye.
@@ -264,10 +274,10 @@
       if (n.tagName === 'PRE') { end(); for (const l of n.innerText.split('\n')) out.push(l.trimEnd()) }
       else for (const c of kids) walk(c)
       if (parts) {
-        // With other parts in it, the number stands behind the first words of the card itself.
+        // With other parts in it, the number stands behind the first words of the card itself, and these come before the heart in its corner.
         end()
         const i = out.findIndex((l, j) => j >= from && !/^\[\d+\] /.test(l) && /\p{L}{2}/u.test(l))
-        if (i >= 0) out[i] += ` [${id(n)}]`
+        if (i >= 0) out.splice(from, 0, `${out.splice(i, 1)[0]} [${id(n)}]`)
       } else if (soft && (clean(line) || out.length === from)) line += `[${id(n)}] `
       else if (soft) out[out.length - 1] += `[${id(n)}]`
       if (/^T[DH]$/.test(n.tagName)) line += ' | '
@@ -304,6 +314,18 @@
     }
     return top
   }
+  // A clock, a bar that fills up or an advert changes the same spot again and again. That is no reason to wait for it.
+  const news = (heard) => {
+    const times = new Map(), o = new MutationObserver((all) => {
+      if (all.filter((m) => {
+        const e = m.target.nodeType === 1 ? m.target : m.target.parentElement, n = (times.get(m.target) || 0) + 1
+        times.set(m.target, n)
+        return !e?.closest?.(AD) && (n < 4 || (m.type === 'childList' && m.addedNodes.length > m.removedNodes.length))
+      }).length) heard()
+    })
+    o.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-expanded', 'disabled'] })
+    return o
+  }
   const idle = new WeakSet()
   globalThis.fcPage = {
     // The page's own scripts know which boxes wait for a click. They are pointed out with an event of this name.
@@ -318,16 +340,10 @@
       new Promise((done) => {
         const end = () => { clearTimeout(a); clearTimeout(b); o.disconnect(); done(true) }
         let a = setTimeout(end, quiet)
-        const b = setTimeout(end, most), times = new Map()
-        // A clock, a bar that fills up or an advert changes the same spot again and again. That is no reason to wait for it.
-        const news = (m) => {
-          const e = m.target.nodeType === 1 ? m.target : m.target.parentElement, n = (times.get(m.target) || 0) + 1
-          times.set(m.target, n)
-          return !e?.closest?.(AD) && (n < 4 || (m.type === 'childList' && m.addedNodes.length > m.removedNodes.length))
-        }
-        const o = new MutationObserver((all) => { if (all.filter(news).length) { clearTimeout(a); a = setTimeout(end, quiet) } })
-        o.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-expanded', 'disabled'] })
+        const b = setTimeout(end, most), o = news(() => { clearTimeout(a); a = setTimeout(end, quiet) })
       }),
+    // Whether anything on the page changes at all in this time.
+    stirs: (most) => new Promise((done) => { const end = (yes) => { clearTimeout(a); o.disconnect(); done(yes) }, a = setTimeout(end, most, false), o = news(() => end(true)) }),
     // Something turns or shimmers where the content is going to stand. What does so for ever is no sign of anything.
     busy(enough) {
       const all = [...document.querySelectorAll('[aria-busy=true],[role=progressbar]:not([aria-valuenow]),[class*="spin" i],[class*="skeleton" i],[class*="shimmer" i],[class*="load" i]')].filter((e) => {
@@ -641,9 +657,14 @@
       const b = f && [...f.elements].find((e) => (e.type === 'submit' || e.type === 'image') && seen(e))
       return b ? `[${id(b)}] button "${name(b)}"` : ''
     },
+    // How a part is marked, for pages that show only by its look that it was chosen.
+    marks(n) {
+      const e = find(n), all = e ? [e, up(e), e.firstElementChild].filter((x) => x && !/^(?:BODY|HTML|MAIN)$/.test(x.tagName)).map((x) => [...(x.classList || [])].filter((c) => !/hover|focus|ripple|touch|pressed-?down/i.test(c))) : []
+      return { chosen: all.flat().filter((c) => /(?:^|[-_])(?:selected|active|checked|current|chosen|picked|on|pressed|highlighted)$/i.test(c)).length, look: all.map((c) => c.join(' ')).join('|') }
+    },
     options: (n) => { const e = find(n); return e?.tagName === 'SELECT' ? [...e.options].filter((o) => o.value && !/greyed out/.test(option(o))).slice(0, 40).map((o) => clean(o.text)) : null },
-    // Optional cookies are turned down for the person, the way they would do it themselves.
-    noCookies() {
+    // Optional cookies are turned down for the person, the way they would do it themselves. Many sites hide that one step further, behind the settings.
+    noCookies(further) {
       // The kinds of cookies to tick are no words about them either.
       const words = (b) => [...b.querySelectorAll('a,button,[role=button],label')].reduce((t, x) => t.replace(clean(x.innerText) || '\u0000', ' '), clean(b.innerText))
       // "Decline" also stands on offers and invoices. The words right beside the button have to be about cookies, in a layer or a box of that name.
@@ -654,9 +675,25 @@
         for (let x = box; x && x !== document.body && !own; x = x.parentElement) own = /fixed|sticky/.test(getComputedStyle(x).position) || x.matches('dialog,[role=dialog],[role=alertdialog]') || /cookie|consent/i.test([x.id, x.getAttribute('class'), x.getAttribute('aria-label')].join(' '))
         return own
       }
-      const e = [...document.querySelectorAll('button,[role=button],a')].find((e) => seen(e) && /^(?:(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:reject|decline|refuse|deny)(?: all| optional| non-essential| cookies| all cookies)?|continue without (?:accepting|agreeing)|(?:alle )?ablehnen|nur notwendige(?: cookies)?|tout refuser|rechazar(?: todo)?)$/i.test(name(e)) && asks(e))
-      e?.click()
-      return e ? name(e) : ''
+      // The settings that such a question opens hold many more words.
+      const about = (e) => { const l = layer(e); return !!l && /cookie/i.test(l.innerText) && l.innerText.length < 30000 && !l.querySelector('main,nav') }
+      const stays = (e) => e.tagName !== 'A' || !e.getAttribute('href') || /^(?:#|javascript:)/i.test(e.getAttribute('href'))
+      const all = [...document.querySelectorAll('button,[role=button],a,input[type=button],input[type=submit],span,div')].filter((e) => (!/^(?:SPAN|DIV)$/.test(e.tagName) || e.textContent.length < 50) && seen(e) && !e.disabled)
+      const pick = (re, fits) => all.find((e) => re.test(name(e)) && (/^(?:BUTTON|A|INPUT)$/.test(e.tagName) || kind(e) === 'button') && fits(e))
+      const NO = /^(?:(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:reject|decline|refuse|deny)(?: all| optional| non-essential| cookies| all cookies)?|continue without (?:accepting|agreeing)|(?:alle )?ablehnen|nur notwendige(?: cookies)?|tout refuser|rechazar(?: todo)?)$/i
+      const no = pick(NO, (e) => asks(e) || (further && about(e)))
+      if (no) { no.click(); return { said: name(no) } }
+      if (!further) {
+        const more = pick(/^(?:(?:manage|customi[sz]e|change|edit|adjust|choose|set|view|show|open|review)(?: (?:my|your|all|the|cookies?|privacy|consent))*(?: (?:options?|settings?|preferences?|choices?|purposes?))?|(?:cookies?|privacy|consent|more) (?:options?|settings?|preferences?|choices?)|preferences|settings|options|let me choose|(?:cookie-)?einstellungen(?: (?:verwalten|anpassen|ändern))?|gérer (?:les |mes )?(?:cookies|options|préférences|choix)|personnaliser|configurar(?: cookies)?|gestionar (?:las )?(?:opciones|cookies)|personalizar)$/i, (e) => stays(e) && asks(e))
+        more?.click()
+        return more ? { more: name(more) } : null
+      }
+      const save = pick(/^(?:(?:save|confirm|submit|apply)(?: (?:and|&) (?:exit|close|continue))?(?: (?:my|your|these|the|current|cookie|privacy))*(?: (?:choices?|settings?|preferences?|selection|options?))?(?: (?:and|&) (?:exit|close|continue))?|allow (?:my |the )?(?:current )?selection|auswahl (?:bestätigen|speichern|erlauben)|(?:einstellungen |auswahl )?speichern(?: (?:und|&) schließen)?|enregistrer(?: (?:mes|les|et) .{0,24})?|confirmer(?: mes choix)?|guardar(?: .{0,24})?|confirmar(?: .{0,24})?)$/i, about)
+      if (!save) return null
+      // Nothing that can be left out stays ticked.
+      for (const x of layer(save).querySelectorAll('input[type=checkbox]:checked:not(:disabled),[role=switch][aria-checked=true]:not([aria-disabled=true]):not(:disabled)')) x.click()
+      save.click()
+      return { said: name(save) }
     },
     // The names a script on this page could have meant.
     ids: () => [...document.querySelectorAll('[id]')].map((e) => e.id).filter(Boolean).slice(0, 40),
