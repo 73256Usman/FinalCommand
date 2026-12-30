@@ -40,13 +40,14 @@ const LINES = {
     wait: ['One moment{c}. I am looking into it.', 'Allow me a moment{c}.', "I'm on it{c}. This may take a little while."],
     hello: ['Good {t}{c}. {n}, at your service. I trust this voice will do.'],
     more: ['The rest is on your screen{c}.'],
+    all: ['That was all of it{c}.'],
     details: ['The exact details are on your screen.'],
   },
   friendly: {
     approval: ['I need your okay for the next step{c}. It is on your screen.'], error: ["Sorry{c}, that didn't work. What went wrong is on your screen."], done: ['All done{c}. It is on your screen.'],
-    opened: ['Sure thing{c}. Opening {n}.', 'Here you go{c}. {n}.'], wait: ["Give me a moment{c}. I'm on it.", 'Let me have a look{c}.'], hello: ["Hi{c}! I'm {n}. This is how I sound."], more: ['The rest is on your screen.'], details: ['The exact details are on your screen.'],
+    opened: ['Sure thing{c}. Opening {n}.', 'Here you go{c}. {n}.'], wait: ["Give me a moment{c}. I'm on it.", 'Let me have a look{c}.'], hello: ["Hi{c}! I'm {n}. This is how I sound."], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'],
   },
-  facts: { approval: ['Your okay is needed. It is on your screen.'], error: ['That did not work. What went wrong is on your screen.'], done: ['Done. It is on your screen.'], opened: ['Opened {n}.'], wait: [], hello: ['This is {n}.'], more: ['The rest is on your screen.'], details: ['The exact details are on your screen.'] },
+  facts: { approval: ['Your okay is needed. It is on your screen.'], error: ['That did not work. What went wrong is on your screen.'], done: ['Done. It is on your screen.'], opened: ['Opened {n}.'], wait: [], hello: ['This is {n}.'], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'] },
 }
 const last = {}
 // "at": the hour, for "Good evening".
@@ -74,7 +75,10 @@ function address(text, style, c, sentences) {
   if (!end || first.length > 140) return text
   return text.replace(first, () => first.slice(0, end.index) + ', ' + c + end[0])
 }
-// Goes to the model together with a request that was spoken. Its first sentences are then ready to be told while the rest is still being written.
+// Goes to the model together with a request that was spoken. The voice tells the first paragraph of the reply while the rest is still being
+// written, so everything important has to stand there. "Whole": they want to hear the text itself, such as a story.
 const SHORT = { butler: 'composed, courteous and dry, like an English butler', friendly: 'relaxed and warm, like a good friend', facts: 'brief and factual' }
-const aloud = (style, c = '') => `\n\n<system-reminder>The person said this aloud, and your reply is read to them while you write it. Reply the way one person talks to another: begin with the answer itself, in one to three short sentences that sound natural when spoken. Tone: ${SHORT[style] || SHORT.butler}${c && style !== 'facts' ? `, and you may call them "${c}" once` : ''}. No heading, list, table or link in these sentences, and no comment on the request. If they need something to read, such as steps, a table or code, write it below, after an empty line. Use tools as usual when the request needs them. Never mention this note.</system-reminder>`
-module.exports = { STYLE, fits, call, examples, line, address, aloud, LINES }
+const aloud = (style, c = '', whole = false) => `\n\n<system-reminder>The person said this aloud. ${whole
+  ? 'Your whole reply is read to them while you write it, so write what they want to hear in full, in plain sentences that sound natural when spoken. Begin with it at once.'
+  : 'A voice reads them only the first paragraph of your reply, while you write it. The whole reply stands on their screen. So the first paragraph is a summary that is enough on its own: one to three short sentences, the way one person tells another, with the answer itself, its most important numbers and names, and any warning, anything that did not work and any question for them. Leave details out of it.'} Tone: ${SHORT[style] || SHORT.butler}${c && style !== 'facts' ? `, and you may call them "${c}" once` : ''}. No heading, list, table, link or code ${whole ? 'in it' : 'in these sentences'}, and no comment on the request.${whole ? '' : ' If there is more worth reading, such as steps, a table, details or code, write it below, after an empty line.'} Use tools as usual when the request needs them. Never mention this note.</system-reminder>`
+module.exports = { STYLE, fits, call, examples, line, address, aloud, SHORT, LINES }

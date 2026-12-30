@@ -1,15 +1,20 @@
 'use strict'
-// An answer is told while it is still being written. The first sentence can be spoken as soon as it is whole.
+// An answer is told while it is still being written, but not all of it. Its first paragraph holds what matters, because the model was
+// asked for that (aloud in manner.cjs), and it is spoken from its first sentence on. What stands below is for reading. When the answer
+// is whole, one more look decides whether something important is missing in what was said, see missing in spoken.cjs.
+// "all": the person wants to hear every word of it, such as a story.
 const S = require('./spoken.cjs')
-// So many words are told of an answer. The rest is for reading.
-const MOST = 75
+// So many words are told at once. A first paragraph that is longer was no summary.
+const MOST = 55
 class Flow {
-  constructor(most = MOST) { Object.assign(this, { most, text: '', given: 0, words: 0, full: false, more: false, last: '' }) }
+  constructor({ most = MOST, all = false } = {}) { Object.assign(this, { most, all, text: '', given: 0, words: 0, told: [] }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
   end() { return this.take(true) }
   // The next step of the same answer begins. What the one before had left is not told any more.
-  step() { this.text = ''; this.given = 0 }
+  step() { this.text = ''; this.given = this.words = 0; this.told = [] }
+  // All of it from its beginning, because the person asked for that.
+  anew() { Object.assign(this, { all: true, given: 0, words: 0, told: [] }) }
   // Only up to the last place where a sentence or a line is over. A block of code that is still open is left alone.
   whole(end) {
     let t = this.text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '')
@@ -22,16 +27,16 @@ class Flow {
     return t.slice(0, at)
   }
   take(end) {
-    const t = this.whole(end).replace(/^\s*#+ .*$/gm, ''), all = S.sentences(S.sayable(t)), out = []
+    const t = this.whole(end), all = S.sentences(S.sayable(this.all ? t : S.lead(t))), out = []
     for (; this.given < all.length; this.given++) {
       const s = all[this.given]
       // The number of a list is not a sentence.
       if (/^\d{1,2}[.)]$/.test(s) && (!end || this.given)) continue
-      if (this.full || (this.words && this.words + S.count(s) > this.most)) { this.full = this.more = true; this.last = s; continue }
+      if (!this.all && this.words && this.words + S.count(s) > this.most) break
       this.words += S.count(s)
       out.push(s)
     }
-    if (/^\s*(?:```|\|)/m.test(t)) this.more = true
+    this.told.push(...out)
     return out
   }
 }

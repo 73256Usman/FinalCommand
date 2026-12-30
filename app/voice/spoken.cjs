@@ -42,6 +42,24 @@ function sentences(text) {
   if (/[\p{L}\p{N}]/u.test(text.slice(from))) out.push(text.slice(from).trim())
   return out
 }
+// The first paragraph of an answer, without a heading above it. A list, a table or code ends it, and so does a line that only announces them.
+function lead(answer) {
+  const out = []
+  for (const l of plain(answer).split('\n')) {
+    const t = l.trim()
+    if (!t || /^#/.test(t) || /^(?:[-*_] ?){3,}$/.test(t)) { if (out.length) break; continue }
+    if (/^(?:[-*\u2022+]|\d+[.)])\s|^\||^\((?:code|picture), on the screen\)$/.test(t)) break
+    out.push(t)
+  }
+  return out.join('\n').replace(/(^|[.!?\u2026]["'*_)\u201d]*\s)[^.!?\u2026]*:[*_]*\s*$/, '$1').trim()
+}
+const fold = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+// An answer as it is written, for somebody who wants all of it. "Told" was said before. A table and code are only for the eye.
+function recital(answer, told = '', more = '') {
+  const known = fold(told), all = sentences(sayable(answer)).filter((s) => !/^\d{1,2}[.)]$/.test(s) && !(told && known.includes(fold(s))))
+  if (all.length && more && /```|^\s*\|/m.test(answer)) all.push(more)
+  return all.map((s, i) => (i < all.length - 1 && /[\p{L}\p{N}]$/u.test(s) ? s + '.' : s)).join(' ')
+}
 const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
 const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
 const written = new RegExp(`\\b(?:(${TENS.join('|')})(?:[ -](${ONES.slice(1, 10).join('|')}))?|(${ONES.slice(11).join('|')}))\\b`, 'gi')
@@ -112,6 +130,49 @@ async function spoken({ question, answer, name, style, call = '', ask }) {
   } catch (e) { if (e.name === 'AbortError') throw e }
   return to(opening(answer, manner.line('more', { style }), line('done')))
 }
+// What stands on the screen and was not said. "said" is what the person has heard of the answer.
+const LATER = (name, style, call) => `You are ${name}, the voice of a computer assistant. Your tone is ${manner.SHORT[style] || manner.SHORT.butler}.
+The person asked something aloud. The full answer is on their screen, and you have already told them its beginning. They will not read the rest now, so you say what else matters in it.
+
+Rules:
+- Only what they would miss: a result, an amount, a date, a warning, something that did not work, something they have to do, or the names of the main points.
+- One or two short sentences, at most 40 words. Sum up, never read out: no steps one by one, no list, no code, no links, no headings.
+- Never repeat what you have said, not even in other words. Never mention the screen, the answer or the rest of it.
+- Copy numbers and names exactly as they are written. Never add a fact, a sum or advice that is not in the answer.
+- When you have already said everything that matters, reply with the one word NOTHING.
+Reply with the spoken words only.`
+const MISSED = [
+  ['What did the scan find?', 'The scan is finished, and two of the 340 files are a problem.', 'The scan is finished, and two of the 340 files are a problem.\n\n| File | Finding |\n|---|---|\n| setup_old.exe | unknown maker, moved to quarantine |\n| notes.docm | holds a macro, left where it is |\n\nThe scan took 41 seconds. Do not open notes.docm before you know who sent it.', "The old setup file is in quarantine. The other one, notes.docm, is still there, so don't open it before you know who sent it."],
+  ['How do I clean my keyboard?', 'Unplug it, shake out the crumbs, and wipe the keys with a cloth that is barely damp.', 'Unplug it, shake out the crumbs, and wipe the keys with a cloth that is barely damp.\n\n1. Unplug the keyboard.\n2. Turn it over and shake it.\n3. Wipe the keys with a damp cloth.\n4. Let it dry before you plug it in.', 'Let it dry before you plug it in again.'],
+  ['When was the tower built?', 'It was finished in 1889, for the World Fair in Paris.', 'It was finished in 1889, for the World Fair in Paris.\n\nThe Eiffel Tower was built for the World Fair in Paris. Work ended in 1889, and it has stood there ever since.', 'NOTHING'],
+]
+// How much of a sentence was heard already, from 0 to 1. Little words do not count.
+function heard(sentence, said) {
+  const list = (t) => fold(t).split(' ').filter((w) => w.length > 3 || /\d/.test(w)), stem = (w) => w.slice(0, 5), his = new Set(list(said).map(stem)), all = list(sentence)
+  return all.length ? all.filter((w) => his.has(stem(w))).length / all.length : 1
+}
+// The rest of an answer as it is told: read as it is when it is short, otherwise its important parts. An open question always comes last.
+// Gives '' when nothing is missing.
+async function missing({ question, answer, said, name, style, call = '', ask }) {
+  const first = lead(answer), shown = plain(answer), whole = sentences(sayable(answer)), known = fold(said)
+  const left = whole.filter((s) => !known.includes(fold(s)))
+  if (!left.length) return ''
+  const last = /\?["'*_)\u201d]*$/.test(whole.at(-1)) && left.includes(whole.at(-1)) ? whole.at(-1) : ''
+  const tidy = (t) => (last && !t.includes('?') ? `${t} ${last}`.trim() : t)
+  // Only prose is read as it is. A list below its own summary says the same again.
+  const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#/m.test(answer)
+  if (prose && count(left.join(' ')) <= 25) return left.filter((s) => heard(s, said) < 0.7).join(' ')
+  const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
+  const pair = (q, s, a) => `The person said: ${q}\n\nThe answer on the screen:\n${a}\n\nYou have already said: ${s}`
+  let more = ''
+  try {
+    const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
+    if (/^\W*nothing\b/i.test(got)) return last
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7).join(' ')
+    if (count(more) > 60) more = ''
+  } catch (e) { if (e.name === 'AbortError') throw e; return tidy(manner.line('more', { style })) }
+  return tidy(more)
+}
 // A voice reads letters, not signs: "31\u00b0F" and "9 GB" are written out before it gets them.
 const SIZES = { KB: 'kilobyte', MB: 'megabyte', GB: 'gigabyte', TB: 'terabyte', KiB: 'kibibyte', MiB: 'mebibyte', GiB: 'gibibyte', TiB: 'tebibyte' }, MONEY = { $: 'dollar', '\u20ac': 'euro', '\u00a3': 'pound' }
 const many = (n, word) => (n === '1' ? word : word + 's')
@@ -139,6 +200,14 @@ function pieces(text, most = 0) {
   if (most && out.length > 1 && out.at(-1).length < 25 && out.at(-1).length + out.at(-2).length < most + 30) out.splice(-2, 2, out.slice(-2).join(' '))
   return out
 }
+// Somebody who asks for a story or to have a mail read to them wants every word of it. "Read it and tell me what matters" is no such wish.
+const TEXTS = "story|stories|tale|fairy ?tale|joke|poem|poetry|limerick|haiku|riddle|rhyme|song|lyrics|lullaby|tongue twister|verse|psalm|prayer"
+const EVERY = new RegExp(`\\b(?:tell|give|write|make up|sing|recite|read|say|do|got|know|hear|want)\\b[^.?!]{0,30}\\b(?:a|an|any|another|one more|some|the|your|that|this)\\b[^.?!]{0,30}\\b(?:${TEXTS})s?\\b|\\b(?:recite|sing) |\\bread (?:me|us)\\b|\\bread(?:(?! and )[^.?!]){1,60}\\b(?:to (?:me|us)|out loud|aloud)\\b|\\bread (?:it |that |this )?out\\b|\\b(?:word for word|every (?:single )?word|out loud|don't (?:shorten|summari[sz]e)|without (?:shortening|summari[sz]ing|leaving))\\b`, 'i')
+const wantsAll = (text) => EVERY.test(text) && !/\b(?:summar\w+|important|gist|in short|brief(?:ly)?|(?:main|key) (?:points?|parts?|things?)|what matters|quick(?:ly)?)\b/i.test(text)
+// "Read me all of it", said about the answer that was just told. "rest": only what was not said yet. The chat has it already, so nothing is sent.
+const AGAIN = /^(?:(?:please|okay|ok|and|now|yes|yeah|sure|no|well|so|can you|could you|would you|will you|i want you to|i'd like you to|go ahead and|just|then)[\s,.]+)*(?:read|tell|give|say)(?: (?:me|us|it))?(?: out)?(?: loud| aloud)?(?: to (?:me|us))? ?(?:(all(?: of)?(?: (?:it|that|this))?|(?:the |your )?(?:whole|full|entire|complete)(?: (?:thing|answer|text|reply|response|story|version))?|everything|in full|completely|word for word|from the (?:beginning|start|top))|(the (?:rest|remainder)|(?:some )?more of it|on))(?: of (?:it|that|this|the (?:answer|text)))?(?:[\s,.]+(?:out loud|aloud|out|loud|to me|please|again|word for word|in full|now|then|that(?:'s| is) on (?:my|the) screen|on (?:my|the) screen))*\W*$/i
+const READ = /^(?:(?:please|okay|ok|and|now|yes|can you|could you|would you|will you|just)[\s,.]+)*read (?:it|that|this|(?:the|your) (?:answer|text|reply|response))(?: (?:out|loud|aloud|out loud|to me|for me|please|again|all|completely))*\W*$/i
+const reads = (text) => { const m = AGAIN.exec(text.trim()); return m ? (m[2] ? 'rest' : 'all') : READ.test(text.trim()) ? 'all' : '' }
 // Said instead of a request: it ends the talk and is not sent.
 const enough = (text) => /^(?:please )?(?:stop|be quiet|quiet|shut up|enough|never ?mind|cancel|that's all|that is all|nothing|forget it)(?: please)?$/i.test(String(text).replace(/[.!?,\u2026]+/g, ' ').replace(/\s+/g, ' ').trim())
 // Said when the talk is over. In the middle of a talk nobody expects an answer to it.
@@ -153,11 +222,17 @@ const hesitates = (text) => HESITATES.test(String(text).trim()) && !/^i (?:think
 const HANGS = /(?:(?:^|[\s,.\u2026-])(?:u+h+m*|u+m+|e+rm*|h+m+)|(?:^|[,.?!\u2026-]\s*)(?:like|so|well|you know|i mean|i guess|let me (?:think|see)|let's see|hold on|hang on|wait|actually|basically|maybe|look|listen|(?:just )?(?:one|a|give me a) (?:second|sec|moment|minute)|how do i say(?: this| that| it)?|what was it|what's it called|what do you call it))[\s,.\u2026-]*$/i
 const hangs = (t) => HANGS.test(t.trim())
 // "What is the weather in" is not over yet, and neither is the name alone. "How are you?" is.
-const OPEN = /(?:^|\s)(?:and|or|but|the|a|an|to|of|for|with|in|on|at|from|my|your|because|if|about|what's|how|who|where|when|which|so|then|than|as|into|between|every|some|any|can|could|would|will|should|tell me|show me|can you|could you|would you|will you|(?:you|me|could|can|^)[\s,]*please|i|i'm|it's|we|(?:that|and|or|but|so|if|because) (?:maybe|perhaps)|i was (?:just )?(?:thinking|wondering))[,.?!\u2026]*$/i
+const OPEN = /(?:^|\s)(?:and|or|but|the|a|an|to|of|for|with|in|on|at|from|my|your|because|if|about|what's|how|who|where|when|which|so|then|than|as|into|onto|via|including|whether|unless|our|their|its|between|every|some|any|can|could|would|will|should|tell me|show me|can you|could you|would you|will you|(?:you|me|could|can|^)[\s,]*please|i|i'm|it's|we|(?:that|and|or|but|so|if|because) (?:maybe|perhaps)|i was (?:just )?(?:thinking|wondering))[,.?!\u2026]*$/i
 const ENDS = /(?:^|\s)(?:is|are|was|that|what|like|you|me|they|he|she)[,.!\u2026]*$/i
 // "Tell me what the capital of Australia is."
 const WHOLE = /\b(?:what|who|where|which|how|when|why|whose) (?!i )(?:[\w'-]+ )+(?:is|are|was)[.!]*$/i
-const unfinished = (t) => { t = t.trim(); return !/[\p{L}\p{N}]/u.test(t) || /[,\u2026-]$/.test(t) || (OPEN.test(t) && !/(?:^|\b(?:please|you|to|then|and|just) )(?:turn|switch|log|sign|zoom|plug|put|keep|leave)\b.{0,30}\b(?:on|in)\W*$/i.test(t)) || (ENDS.test(t) && !/^(?:(?:what|how)\b.*\blike|.*\bhow are you)\W*$/i.test(t) && !/\b(?:thank|love|about|for|with|to) (?:you|me)\W*$/i.test(t) && !WHOLE.test(t)) }
+// "Go to the website called." The writing puts a dot behind everything, but the name is still to come. "What is it called?" asks for one.
+const NAMES = /\b(?:called|named|titled|entitled|spelled|labell?ed|(?:user ?name|gamer ?tag|name|title|website|site|page|channel|address|number|password|code|word|file|folder) is)\W*$/i, ASKS = /\b(?:what|how|who|which|whose)\b[^.?!]*$/i
+const names = (t) => { const m = NAMES.exec(t); return !!m && !ASKS.test(t.slice(0, m.index)) }
+// Names are often said in parts, and the first of several things is not the last. "Search for a player called unit." may go on.
+const NAMED = /\b(?:called|named|titled|spelled)(?: [\w'-]+)\W*$/i, FIRST = /(?:^|[.!?,]\s+)(?:first(?:ly| of all)?|step one|number one)\b(?![^]*\b(?:second(?:ly)?|then|next|after(?:wards| that)?|finally|last(?:ly)?|step two|number two)\b)/i, SEVERAL = /\b(?:(?:a (?:few|couple(?: of)?)|two|three|four|several|some) (?:things|steps|tasks|questions)|the following)(?: (?:for me|to do|for you|please|here))*\W*$/i
+const goesOn = (t) => SEVERAL.test(t) || FIRST.test(t) || (NAMED.test(t) && !ASKS.test(t.slice(0, NAMED.exec(t).index)))
+const unfinished = (t) => { t = t.trim(); return !/[\p{L}\p{N}]/u.test(t) || names(t) || /[,\u2026-]$/.test(t) || (OPEN.test(t) && !/(?:^|\b(?:please|you|to|then|and|just) )(?:turn|switch|log|sign|zoom|plug|put|keep|leave)\b.{0,30}\b(?:on|in)\W*$/i.test(t)) || (ENDS.test(t) && !/^(?:(?:what|how)\b.*\blike|.*\bhow are you)\W*$/i.test(t) && !/\b(?:thank|love|about|for|with|to) (?:you|me)\W*$/i.test(t) && !WHOLE.test(t)) }
 // "Can you remind me?" and "I want you to look up" sound finished to every ear, but the thing itself is missing. Somebody who thinks says that.
 // The "um" behind it is often written as a word that sounds like it.
 const DO = 'explain|look|find|check|translate|write|make|remind|tell|show|give|open|send|add|set|create|play|call|read|list|compare|summari[sz]e|start|put|get|buy|order|book|schedule|draft|search|google|change|move|copy|delete|rename|convert|calculate|turn|switch|describe|recommend|suggest|pick|choose|fix|install|download|print|save|edit|email|text|message|ask|figure|run|close|fill|sort|plan|prepare|build|design|use|take|bring|do|see|know|have|need|go|say'
@@ -179,6 +254,8 @@ function patience(text, over, answers = false) {
   if (hesitates(t)) return THINK
   if (hangs(t)) return 4.5
   if (bare(t)) return answers ? 1.4 : over > 0.9 ? 2.8 : 4
+  if (names(t)) return over > 0.9 ? 2.8 : 4
+  if (!open && goesOn(t)) return over === undefined || over > 0.8 ? 1.8 : 3
   if (over === undefined) return open ? 3 : closed ? 0.9 : 1.3
   if (open) return over > 0.9 ? (closed ? 1.6 : 2.4) : 4
   if (closed) return over > 0.8 ? 0.7 : over > 0.4 ? 1.1 : over > 0.1 ? 2 : 2.6
@@ -192,6 +269,40 @@ function echo(text, said) {
   for (let i = 1; i < his.length; i++) pairs.add(his[i - 1] + ' ' + his[i])
   return all.filter((w, i) => pairs.has(all[i - 1] + ' ' + w) || pairs.has(w + ' ' + all[i + 1])).length / all.length >= 0.6
 }
+// Mostly the same letters: speech to text writes "searching" and "search" for the same sound.
+function near(a, b) {
+  if (a === b) return true
+  const long = Math.max(a.length, b.length)
+  if (Math.min(a.length, b.length) < 4) return false
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] !== b[j - 1])); row = next }
+  return row[b.length] <= long * 0.34
+}
+// How many of the first words are the voice's own. They have to stand in a row in what it said, but one may be missing or written badly.
+// "No" and "stop" that it did not say come from the person.
+const THEIRS = /^(?:no|nope|yes|yeah|yep|stop|wait|not|dont|never)$/
+function own(all, his) {
+  let row = Array(his.length + 1).fill(0).map(() => ({ score: 0, same: 0 })), best = { score: 0, n: 0 }
+  for (let i = 1; i <= all.length; i++) {
+    const next = [{ score: i > 1 || THEIRS.test(all[0]) ? -Infinity : -1, same: 0 }]
+    for (let j = 1; j <= his.length; j++) {
+      const same = near(all[i - 1], his[j - 1]), bad = THEIRS.test(all[i - 1]) ? 9 : 1, step = [{ score: row[j - 1].score + (same ? 1 : -bad), same: row[j - 1].same + same, hit: same }, { score: row[j].score - bad, same: row[j].same }, { score: next[j - 1].score - 0.6, same: next[j - 1].same }]
+      next[j] = step.reduce((a, b) => (b.score > a.score ? b : a))
+      if (next[j].score < -1) next[j] = { score: -Infinity, same: 0 }
+      if (next[j].hit && (next[j].same >= 3 || (next[j].same === 2 && i === 2 && (all[0] + all[1]).length >= 14)) && next[j].same / i >= 0.6 && next[j].score >= best.score) best = { score: next[j].score, n: i }
+    }
+    row = next
+  }
+  return best.n
+}
+// What the person said, without the words of the voice that the microphone caught before it. "Back": also those behind it.
+// "I apologize, sir, after the extensive. Alright, let's do it." is "Alright, let's do it." when the voice was just saying the first part.
+function person(text, said, back = false) {
+  const all = String(text).trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)), key = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), his = aloud(said).split(/\s+/).map(key).filter(Boolean), from = own(all.map(key), his), rest = all.slice(from)
+  if (back) rest.length -= own(rest.map(key).reverse(), [...his].reverse())
+  // Written so badly that a few words are left over: that is still only the voice.
+  return all.length > 2 && rest.length < 4 && !rest.some((w) => THEIRS.test(key(w))) && echo(text, said) ? '' : rest.join(' ')
+}
 // Two parts of one request with a pause between them. The dot behind the first one was only the pause, and so was the "um".
 function glue(a, b) {
   a = a.trim()
@@ -201,4 +312,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { patience, STYLE, units, system, plain, sayable, sentences, numbers, checked, opening, spoken, aloud, pieces, enough, unfinished, bare, hesitates, nod, bye, echo, glue, count }
+module.exports = { patience, STYLE, units, system, plain, sayable, sentences, numbers, lead, heard, recital, missing, wantsAll, reads, checked, opening, spoken, aloud, pieces, enough, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }

@@ -6,7 +6,8 @@ const { Parts, list: PARTS } = require('./parts.cjs'), words = require('./words.
 const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./light.cjs'), { Tone } = require('./turn.cjs'), { Flow } = require('./flow.cjs'), { Diary } = require('./diary.cjs')
 const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 // After this long without a word of the answer one sentence says that the work goes on. The voice of the graphics card gets SOON to be there.
-const SILENT = 3500, SOON = 1200, EARLY = 4000
+// LEFT: so long the last words of the voice can still be on their way from the speaker to the microphone.
+const SILENT = 3500, SOON = 1200, EARLY = 4000, LEFT = 700
 // Steps that only look at something. They can be stopped and done again. After any other step something may have changed already.
 const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
 // How near two voices are, from -1 to 1. The same person comes to 0.25 in 98 of 100 short sentences, somebody else in 5 to 8 (docs/voice/README.md).
@@ -191,13 +192,17 @@ class Voice {
   // One request without the name in front. Sometimes only the name is written although more was said. Then the sound after it is written by itself.
   // "Cuts" is how many parts of a long request are written down for good. They stand in front.
   async request(sound, why, cuts = 0) {
-    const all = await this.write(sound), before = this.sure[cuts] || ''
+    const all = this.without(await this.write(sound), cuts), before = this.sure[cuts] || ''
     if (before) return speech.glue(before, all)
     const mine = (t) => words.withoutName(t, this.name, this.also, why === 'name'), text = mine(all), count = (t) => t.split(/\s+/).length
     // One word right behind the name, such as "uh", or a name that was written badly, is not a request yet. "Stop" is.
     if (why === 'name' && sound.length < 2.5 * 32000 && (count(text) < 2 || count(all.trim()) <= 1 + count(this.name)) && !speech.enough(text)) return ''
     if (why !== 'name' || /[\p{L}\p{N}]/u.test(text) || sound.length < 2.2 * 32000) return text
     return words.withoutName(await this.write(sound.subarray(1.2 * 32000)), this.name, this.also)
+  }
+  // The microphone hears the speaker too. What the voice itself has just said is no part of the request, wherever the person came in.
+  without(text, cuts = 0) {
+    return cuts || !this.spoke ? text : speech.person(text, this.spoke.said, this.spoke.back)
   }
   // How it sounds, from 0, it goes on, to 1, it is over.
   tone(sound) {
@@ -334,6 +339,7 @@ class Voice {
   // Ends what is being said at once.
   hush() {
     this.fresh()
+    this.spoke = undefined
     this.turn++
     this.abort?.abort()
     // An answer that was cut off is not told again from its beginning.
@@ -419,21 +425,26 @@ class Voice {
       if (why === 'name' || why === 'button') this.sheet?.send({ do: 'tone' })
       return
     }
-    if (what === 'begin') { this.person = true; return this.diary.mark('voice') }
+    if (what === 'begin') {
+      this.person = true
+      // The voice is over for a while, so what comes now is somebody who takes up its words: "The full text, please."
+      if (Date.now() > this.spoke?.until) this.spoke = undefined
+      return this.diary.mark('voice')
+    }
     if (why === 'on' && this.phase !== 'listening') return this.goesOn({ what, sound, part, cuts })
     if (what === 'aside') {
       if (this.phase !== 'speaking' || (live && this.pen?.open.size)) return
-      const turn = this.turn, text = await this.write(sound), more = words.withoutName(text, this.name, this.also)
+      const turn = this.turn, text = await this.write(sound), all = words.withoutName(text, this.name, this.also), told = this.now?.told || '', more = speech.person(all, told, true)
       if (turn !== this.turn || this.phase !== 'speaking') return
       if (speech.enough(more)) return this.stop()
       if (this.options.voiceWake && words.called(text, this.name, this.also) === 2) return this.wake(text, from)
       // Talking over the answer. What the microphone hears of the voice itself, and a "yeah" of somebody who listens, do not count.
-      if (!this.flows || !this.now || speech.nod(more) || speech.hesitates(more) || speech.count(more) < (live ? 3 : 2) || speech.echo(more, this.now.told)) return
+      if (!this.flows || !this.now || speech.nod(more) || speech.hesitates(more) || speech.count(more) < (live ? 3 : 2)) return
       // It is looked at again when the sentence is longer.
       if ((await this.his(sound)) === false || turn !== this.turn || this.phase !== 'speaking') return
       // Into the first words of the answer: the person was not done yet, so both parts are one request. When something was already done, they are not.
       const s = this.now
-      return this.wake(text, from, 'again', s.heard && Date.now() - s.heard < EARLY && !this.live.get(s.sid)?.tool ? s.question : '')
+      return this.wake(more, from, 'again', s.heard && Date.now() - s.heard < EARLY && !this.live.get(s.sid)?.tool ? s.question : '', { said: told, back: !all.endsWith(more) })
     }
     if (this.phase !== 'listening') return
     if (what === 'sofar') {
@@ -465,7 +476,7 @@ class Voice {
       if (this.look !== mine || this.phase !== 'listening') return
       if (!text && why === 'name' && !cuts) return this.tellEar({ empty: part })
       // The last words of the voice itself can still be in the room.
-      if (why === 'again' && !cuts && speech.count(text) > 2 && speech.echo(text, this.said)) return this.tellEar({ empty: part, drop: true })
+      if (!text && why === 'again' && !cuts && this.spoke) return this.tellEar({ empty: part, drop: true })
       if (!this.known) {
         const his = await this.his(sound)
         if (this.look !== mine || this.phase !== 'listening') return
@@ -503,13 +514,24 @@ class Voice {
   other() { this.tellEar({ shut: true }); this.diary.end('somebody else'); return this.quiet() }
   // Into the chat with it. The answer is told from its first sentence on.
   async send(text) {
-    const turn = this.turn, over = !!this.over
+    const turn = this.turn, over = !!this.over, all = speech.reads(text), l = all && this.live.get(this.over)
+    if (l || (all && this.last)) this.diary.set({ text, over: over || undefined })
+    // It is still being written. Then it is told once more from its beginning, and this time in full.
+    if (l) {
+      const sid = this.over
+      this.over = ''
+      l.flow.anew()
+      l.out = l.flow.push('')
+      return this.story(sid, text)
+    }
+    if (all && this.last) return this.recite(all)
     this.end(this.over)
     this.over = ''
     this.go('writing', text)
     this.mine.add(flat(text))
     if (this.mine.size > 200) this.mine.delete(this.mine.values().next().value)
     this.sending = true
+    this.sends = text
     this.diary.set({ text, over: over || undefined })
     this.diary.mark('sent')
     const { sid, queued, problem } = await this.put(text, over).finally(() => { this.sending = false })
@@ -585,12 +607,15 @@ class Voice {
   shutCarry() { if (!this.carried) return; this.carried = undefined; this.person = false; if (this.phase !== 'speaking') this.tellEar({ shut: true }); void this.mics().catch(() => {}) }
   // The name stood in the words, and maybe a request behind it.
   // "First" is what the person had asked when they went on.
-  wake(text, from, why = 'name', first = '') {
+  // "Spoke": what the voice was saying when they began.
+  wake(text, from, why = 'name', first = '', spoke) {
     const more = words.withoutName(text, this.name, this.also, why === 'name'), talked = /[\p{L}\p{N}]/u.test(more)
     this.lastWake = Date.now()
     this.cut()
     this.hush()
-    if (this.over && why === 'again') this.end(this.over)
+    this.spoke = spoke
+    // Whoever wants to hear all of an answer wants it written to its end as well.
+    if (this.over && why === 'again' && !speech.reads(more)) this.end(this.over)
     this.problem = ''
     this.go('listening', '')
     this.first = first
@@ -622,7 +647,7 @@ class Voice {
     for (const m of messages) {
       if (m.role !== 'user') continue
       const part = typeof m.content === 'string' ? m : (m.content || []).findLast((p) => p.type === 'text'), key = part === m ? 'content' : 'text'
-      if (part && this.mine.has(flat(part[key]))) part[key] += manner.aloud(this.options.voiceStyle, this.call)
+      if (part && this.mine.has(flat(part[key]))) part[key] += manner.aloud(this.options.voiceStyle, this.call, speech.wantsAll(part[key]))
     }
   }
   // Tells an answer while it is still being written. What the person adds before the first word of it belongs to the request.
@@ -667,22 +692,53 @@ class Voice {
       await new Promise((r) => { s.wake = r; this.later(r, s.said || s.patient ? 60000 : Math.max(20, left)) })
       if (!mine()) return
     }
-    const l = this.live.get(s.sid)
-    this.said = l?.flow.last || s.told
-    // Nothing of the answer came along the way, so it is taken from the chat.
-    if (s.over === 'complete' && !l?.flow.given) {
-      const answer = await this.answer(s.sid)
+    const flow = this.live.get(s.sid)?.flow, before = flow?.told.join(' ') || ''
+    this.said = s.told
+    if (s.over === 'complete') {
+      // Nothing of the answer came along the way, so it is taken from the chat. Otherwise what was said may lack something that matters.
+      const answer = (before && flow.text) || await this.answer(s.sid)
       if (!mine()) return
-      const text = await speech.spoken({ question: s.question, answer, name: this.name, style: this.options.voiceStyle, call: this.call, ask: (m, max) => this.ask(m, max, (this.abort = new AbortController()).signal) }) || this.line('done')
+      const text = before ? (flow.all ? '' : await this.lacking(s.question, answer, before)) : await this.brief(s.question, answer)
       if (!mine()) return
-      this.diary.mark('sentence')
-      s.told = this.said = text
-      s.said = true
-      return this.say(text, turn)
+      if (text) {
+        this.diary.mark(before ? 'rest' : 'sentence')
+        s.told = `${s.told} ${text}`.trim()
+        this.said = text
+        s.said = true
+        if (this.last) this.last.told = `${before} ${text}`.trim()
+        await this.speak(text, await (this.using ??= this.pick()), turn)
+      }
+      this.diary.set({ told: speech.count(`${before} ${text}`), of: speech.count(speech.sayable(answer)) })
     }
-    if (l?.flow.more) await this.speak([this.line('more'), /\?\W*$/.test(l.flow.last) ? l.flow.last : ''].join(' ').trim(), await (this.using ??= this.pick()), turn)
     if (mine()) this.sheet?.send({ do: 'last', turn })
   }
+  // One short question to the model. A new request ends it.
+  short(messages, max) { return this.ask(messages, max, (this.abort = new AbortController()).signal) }
+  who() { return { name: this.name, style: this.options.voiceStyle, call: this.call, ask: (m, max) => this.short(m, max) } }
+  // A finished answer in a few sentences, or all of it when the person asked for a story.
+  async brief(question, answer) { return (speech.wantsAll(question) ? speech.recital(answer) : await speech.spoken({ question, answer, ...this.who() })) || this.line('done') }
+  lacking(question, answer, said) { return speech.missing({ question, answer, said, ...this.who() }) }
+  // "Read me all of it." The answer stands in the chat already, so it is read from there, and the model has nothing to do.
+  async recite(which) {
+    const last = this.last, times = this.diary.x
+    this.diary.x = undefined
+    this.hush()
+    this.diary.x = times
+    const { turn } = this
+    Object.assign(this, { telling: true, talking: this.flows, now: { sid: last.sid, question: '', turn, list: [], told: '', said: true, at: Date.now() } })
+    this.go('thinking', '')
+    this.using = this.pick()
+    const answer = await this.answer(last.sid)
+    if (turn !== this.turn) return
+    const text = speech.recital(answer, which === 'rest' ? last.told : '', this.line('more')) || this.line('all')
+    this.now.told = this.said = text
+    this.last = { sid: last.sid, told: speech.sayable(answer) }
+    this.limit(turn, text)
+    this.diary.mark('sentence')
+    await this.say(text, turn)
+  }
+  // No answer takes longer than it takes to say it. A sound device that hangs must not keep the ones behind it waiting.
+  limit(turn, text = '') { setTimeout(() => { if (turn === this.turn && this.telling) this.stop() }, Math.max(180000, 60000 + speech.count(text) * 600)).unref?.() }
   // Nobody talks over a person. A sound that turns out to be nothing only holds the voice back for a moment.
   async lull(mine) { for (const end = Date.now() + 2500; mine() && this.person && this.carried && Date.now() < end;) await new Promise((r) => this.later(r, 50)) }
   // The answer is told. Now the person can go on without the name. After eight quiet seconds the talk is over.
@@ -692,6 +748,7 @@ class Voice {
     if (!goes) return this.quiet()
     this.telling = false
     this.now = undefined
+    this.spoke = { said: this.said || '', until: Date.now() + LEFT }
     this.big.rest()
     this.go('listening', '')
     void this.mics().catch(() => {})
@@ -705,7 +762,8 @@ class Voice {
       if (this.ready && (this.sending || this.asked.has(sid))) {
         this.diary.mark('start')
         if (this.live.size > 20) this.live.delete(this.live.keys().next().value)
-        this.live.set(sid, { flow: new Flow(), out: [], tool: false })
+        const asked = this.asked.get(sid)
+        this.live.set(sid, { flow: new Flow({ all: speech.wantsAll((asked ? asked[0] : this.sends) || '') }), out: [], tool: false })
       }
     } else if (kind !== 'approval' && this.ending.delete(sid)) return
     const list = this.asked.get(sid)
@@ -729,8 +787,9 @@ class Voice {
       if (kind === 'approval' || kind === 'error') { s.list.push(this.line(kind)); s.lines = true; s.waits = kind === 'approval' } else s.waits = false
       if (kind !== 'approval') {
         s.over = kind
-        // No answer takes this long. A sound device that hangs must not keep the ones behind it waiting.
-        setTimeout(() => { if (s.turn === this.turn && this.now === s) this.stop() }, 180000).unref?.()
+        const flow = this.live.get(sid)?.flow
+        if (kind === 'complete') this.last = { sid, told: flow?.told.join(' ') || '' }
+        this.limit(s.turn, flow?.all ? flow.text : '')
       }
       return s.wake?.()
     }
@@ -744,16 +803,19 @@ class Voice {
     const next = this.next
     this.hush()
     Object.assign(this, { next, telling: true })
-    const turn = this.turn, abort = (this.abort = new AbortController())
-    setTimeout(() => { if (turn === this.turn && this.telling) this.stop() }, 180000).unref?.()
+    const turn = this.turn
+    this.limit(turn)
     if (kind === 'approval') return this.say(this.line('approval'), turn)
     if (kind === 'error') return this.say(this.line('error'), turn)
     // The voice gets ready while the words are found.
     this.using = this.pick()
     const answer = await this.answer(sid)
     if (turn !== this.turn) return
-    const text = await speech.spoken({ question, answer, name: this.name, style: this.options.voiceStyle, call: this.call, ask: (m, max) => this.ask(m, max, abort.signal) })
-    if (turn === this.turn) await this.say(text || this.line('done'), turn)
+    const text = await this.brief(question, answer)
+    if (turn !== this.turn) return
+    this.last = { sid, told: text }
+    if (speech.wantsAll(question)) this.limit(turn, text)
+    await this.say(text, turn)
   }
   // One answer keeps one voice from its first word to its last.
   async pick() {
