@@ -156,6 +156,12 @@ test('The time in a question and the numbers it asks for decide between lists wi
   assert.match(ranked(page, 'who did this player recently play with the most?'), /over 4 rows\. Use this[^]*game, highest: 3 games: Cafe Tide/)
   const songs = (l) => l.map(([n, p]) => `${n} | ${p} plays`), charts = ['# Charts', '### Past 24 hours', ...songs([['Low Tide', '1,204'], ['Paper Boats', '2,310'], ['Slow Rain', '880'], ['Glass Hill', '640']]), '### Past 30 days', ...songs([['Low Tide', '41,204'], ['Paper Boats', '22,310'], ['Slow Rain', '90,880'], ['Glass Hill', '30,640']])]
   assert.match(ranked(charts, 'which song was played the most this month?'), /highest: 90,880 plays: Slow Rain/); assert.match(ranked(charts, 'which song was played the most today?'), /highest: 2,310 plays: Paper Boats/)
+  // A line about the page or a sale is no title of the list. What the page has of another week, season or year is no answer.
+  const heroes = (title, more = 0) => [...title, 'Hero | Games |', ...[['Yara', 71], ['Orin', 54], ['Pell', 51], ['Suri', 39]].map(([a, g]) => `${a} | ${g + more} |`)], year = new Date().getFullYear()
+  assert.match(ranked([...heroes(['### S2031 most-played heroes', 'Updated 2 hours ago']), ...heroes(['### Heroes of friends'], 100)], 'which hero has the most games this season?'), /over 4 rows under "S2031 most-played heroes"\. Use this[^]*highest: 71: Yara/)
+  assert.match(ranked(['# Tents', 'Sale ends in 5 hours', 'Fjord 2 | $199', 'Alta 2 | $149', 'Oslo 3 | $249', 'Bodo 3 | $229'], 'which tent is the cheapest?'), /over 4 rows\. Use this[^]*lowest: \$149: Alta 2/)
+  for (const [title, want] of [['### This week', 'last week'], ['### S2031 most-played heroes', 'last season'], ['### 2031', 'in 2030']]) assert.match(ranked(heroes([title]), `which hero had the most games ${want}?`), /over 4 rows\. If the request is about one of these, use this/, want)
+  for (const [a, b, want] of [['This week', 'Last week', 'last week'], [year, year - 1, 'last year'], ['This season', 'Last season', 'last season']]) assert.match(ranked([...heroes(['### ' + a]), ...heroes(['### ' + b], 100)], `which hero had the most games ${want}?`), new RegExp(`over 4 rows under "${b}"\\. Use this[^]*highest: 171: Yara`), want)
 })
 test('Where headings part a list, only the part that the request names is compared', () => {
   const part = (h, l, top = ['Player | Points |']) => [h, ...top, ...l.map((r) => r.join(' | ') + ' |')], one = [['Yara', 31], ['Orin', 44], ['Pell', 12], ['Suri', 28]], two = [['Yara', 9], ['Orin', 7], ['Pell', 15], ['Suri', 11]]
