@@ -364,6 +364,18 @@ const CHECKS = {
     await s.until(`!document.querySelector('.ask')`, 'the end of the card')
     await s.sees('All tidy.')
   },
+  async 'A question that a finger still holds back does not disturb the page'() {
+    const { pc, s } = await world({ chats: few }), plan = pc.chats.all.get('plan')
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.touch('.say:last-child p:last-child')
+    const done = pc.chats.question(plan, 'user-questions/request', { questions: [{ id: 'a', question: 'Which day?', options: [{ label: 'Monday' }, { label: 'Tuesday' }] }] })
+    await wait(250)
+    // The finger leaves, and the message box grows before the card is drawn. The errors of the page are looked at after every check.
+    assert.equal(await s.js(`const n = document.querySelectorAll('.ask').length; testTouched.dispatchEvent(new Event('touchend')); words.value = 'a\\nb\\nc'; words.dispatchEvent(new Event('input')); return n`), 0)
+    await s.sees('Which day?')
+    await s.lift()
+    plan.answer({ answers: [] }); await done
+  },
   async 'A card that comes up under the finger is not pressed by mistake'() {
     const { pc, s } = await world({ chats: few }), c = pc.chats
     asksFor(c, ['pwsh', { command: 'echo hi' }])
