@@ -457,9 +457,29 @@ function follow() {
     // What the page moves by itself does not count as the person going up.
     was = s.scrollTop
   }
+  else if (spot?.n.isConnected && turning()) { const r = spot.n.getBoundingClientRect(); s.scrollTop += r.top + spot.part * r.height + spot.gap - edge(); was = s.scrollTop }
   // A long text and the keyboard may leave no room for the greeting.
   hello.classList.toggle('tight', hello.scrollHeight > hello.clientHeight)
   arrow()
+}
+/**
+ * Lines get longer or shorter when the phone is turned, so the same number is another place then. What stands below the head is
+ * remembered instead, and how much of it has gone by. iOS moves the lines by itself for a moment after a turn, too.
+ */
+let turned = -1e4, spot = null, settle
+const turning = () => !held && performance.now() - turned < 1000
+const edge = () => { const s = $('chatScroll'); return s.getBoundingClientRect().top + parseFloat(getComputedStyle(s).scrollPaddingTop) }
+function seen() {
+  const y = edge()
+  let n = $('flow'), r
+  for (;;) {
+    const next = [...n.children].find((c) => (r = c.getBoundingClientRect()).height && r.bottom > y)
+    if (!next || getComputedStyle(next).display === 'inline') break
+    n = next
+    if (r.top > y) break
+  }
+  r = n.getBoundingClientRect()
+  return n === $('flow') ? null : { n, part: Math.max(0, y - r.top) / r.height, gap: Math.min(0, y - r.top) }
 }
 const under = () => { const s = $('chatScroll'); return s.scrollHeight - s.scrollTop - s.clientHeight }
 /** The way back to the newest line. The list has none, also while the chat below it still moves. */
@@ -471,6 +491,7 @@ const arrow = () => ($('down').hidden = at === null || under() < 240)
 function touch({ target, touches: [{ clientX, clientY }] }) {
   const over = new AbortController(), when = (name, fn) => target.addEventListener(name, fn, { passive: true, signal: over.signal })
   held = true
+  turned = -1e4
   rest(1000)
   when('touchmove', ({ touches: [t] }) => resting && Math.hypot(t.clientX - clientX, t.clientY - clientY) > 8 && rest(0))
   // The click comes right after the finger has left.
@@ -656,7 +677,7 @@ function menu() {
 // page smaller by itself and push it up as well. So the height without a keyboard is remembered, and what can be seen counts.
 // A keyboard from outside brings only a narrow bar. It covers the lowest 68 points, and often iOS says nothing about it.
 const view = window.visualViewport, BAR = 68
-let tall = 0, wide = 0, room = '', since = 0, turned = -1e4, glide
+let tall = 0, wide = 0, room = '', since = 0, glide
 const writes = () => !!document.activeElement?.matches('textarea, input')
 function fit() {
   const box = $('inside'), root = document.documentElement
@@ -722,11 +743,12 @@ function bind() {
   for (const id of ['below', 'flow']) for (const name of ['pointerdown', 'mousedown']) $(id).addEventListener(name, (e) => e.target.closest('#below button, .ask button') && e.preventDefault())
   const s = $('chatScroll')
   s.addEventListener('scroll', () => {
-    // While the phone is turned iOS moves the lines by itself for a moment. Whoever was at the end stays there.
-    if (low && !held && performance.now() - turned < 1000) return follow()
+    if (turning()) return follow()
     // On the way down to the newest line more of the answer comes in. Only who goes up again leaves it.
     low = under() < 60 || (low && s.scrollTop >= was)
     was = s.scrollTop
+    clearTimeout(settle)
+    settle = setTimeout(() => turning() || (spot = low ? null : seen()), 100)
     arrow()
     if (s.scrollTop < 30 && talk.ready && !low) void older()
   }, { passive: true })
