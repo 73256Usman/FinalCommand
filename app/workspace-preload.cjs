@@ -234,19 +234,23 @@ window.addEventListener('animationend', (e) => {
   if (/^fcFrom(Below|Place)$/.test(e.animationName)) edgeLine()
 })
 // The first message sends the box from the middle of the page to its lower end. It glides there from where it was seen last.
+// An old chat that is opened from the start screen has a box of its own, which refresh() finds. That one glides too.
 let boxY = null
 const boxSeen = () => {
   const card = $(".wSkVaW_root[data-phase='hero'] .uV2eYG_card")
-  if (card) boxY = card.getBoundingClientRect().y
+  const r = card?.getBoundingClientRect()
+  if (r?.width) boxY = r.y
 }
 for (const kind of ['keydown', 'pointerdown', 'resize']) window.addEventListener(kind, boxSeen, true)
-const boxMoved = (changes) => {
-  if (!changes.some((c) => c.oldValue === 'hero' && c.target.matches('.wSkVaW_root:not([data-phase=hero])'))) return
-  const card = $('.wSkVaW_root .uV2eYG_card'), holder = card?.closest('.uV2eYG_root'), way = holder && boxY !== null ? boxY - card.getBoundingClientRect().y : 0
+const boxGlides = () => {
+  const card = $(".wSkVaW_root:not([data-phase='hero']) .uV2eYG_card"), holder = card?.closest('.uV2eYG_root'), way = holder && boxY !== null ? boxY - card.getBoundingClientRect().y : 0
   boxY = null
   if (Math.abs(way) < 8) return
   holder.style.setProperty('--fc-way', Math.round(way) + 'px')
   holder.classList.add('fc-glide')
+}
+const boxMoved = (changes) => {
+  if (changes.some((c) => c.oldValue === 'hero' && c.target.matches('.wSkVaW_root:not([data-phase=hero])'))) boxGlides()
 }
 window.addEventListener('resize', edgeLine)
 const seats = new ResizeObserver(edgeLine) // The list at the side takes room from the chat, and the window stays as it is.
@@ -773,7 +777,8 @@ function refresh() {
     ipcRenderer.send('fc-visible', visibleSid, blank)
   }
   // The light lies behind the message box, so it needs places of its own. workspace.css draws it.
-  for (const card of document.querySelectorAll('.uV2eYG_card:not(:has(> .fc-halo))')) {
+  const boxes = document.querySelectorAll('.uV2eYG_card:not(:has(> .fc-halo))')
+  for (const card of boxes) {
     for (const name of ['fc-halo', 'fc-edge']) {
       const light = document.createElement('i')
       light.className = name
@@ -783,6 +788,8 @@ function refresh() {
     const seat = card.closest('.wSkVaW_composerSeat')
     if (seat) seats.observe(seat)
   }
+  if (boxes.length) boxGlides()
+  else if (!$('.uV2eYG_card')) boxY = null // Another page is open. The box does not come from the start screen then.
   edgeLine()
   resumeTurn()
   tellArea()
