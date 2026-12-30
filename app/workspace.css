@@ -83,12 +83,16 @@
 }
 .fc-halo {
   /* A bell curve that begins 14px inside the box. There its lines of equal light run along the round corner. It rises from
-     nothing 4px inside the halo: any light at the halo's own straight end shows as a box around the light. */
-  --fc-side: transparent 4px, rgb(0 0 0 / 0.01) 8px, rgb(0 0 0 / 0.035) 12px, rgb(0 0 0 / 0.08) 16px, rgb(0 0 0 / 0.16) 20px, rgb(0 0 0 / 0.28) 24px, rgb(0 0 0 / 0.44) 28px, rgb(0 0 0 / 0.62) 32px, rgb(0 0 0 / 0.78) 36px, rgb(0 0 0 / 0.91) 40px, rgb(0 0 0 / 0.97) 43px, #000 46px;
+     nothing 4px inside the halo: any light at the halo's own straight end shows as a box around the light. The window
+     cuts it off just as straight, so the halo is never wider than --fc-room, the room beside the box. That is 32px, and less in
+     a narrow window. workspace-preload.cjs measures it. */
+  --fc-room: var(--fc-wide, 32px);
+  --fc-step: calc((var(--fc-room) - 3px) / 29);
+  --fc-side: transparent calc(3px + 1 * var(--fc-step)), rgb(0 0 0 / 0.01) calc(3px + 5 * var(--fc-step)), rgb(0 0 0 / 0.035) calc(3px + 9 * var(--fc-step)), rgb(0 0 0 / 0.08) calc(3px + 13 * var(--fc-step)), rgb(0 0 0 / 0.16) calc(3px + 17 * var(--fc-step)), rgb(0 0 0 / 0.28) calc(3px + 21 * var(--fc-step)), rgb(0 0 0 / 0.44) calc(3px + 25 * var(--fc-step)), rgb(0 0 0 / 0.62) var(--fc-room), rgb(0 0 0 / 0.78) calc(var(--fc-room) + 4px), rgb(0 0 0 / 0.91) calc(var(--fc-room) + 8px), rgb(0 0 0 / 0.97) calc(var(--fc-room) + 11px), #000 calc(var(--fc-room) + 14px);
   --fc-under: transparent 3px, rgb(0 0 0 / 0.01) 5.6px, rgb(0 0 0 / 0.035) 8.1px, rgb(0 0 0 / 0.08) 10.7px, rgb(0 0 0 / 0.16) 13.3px, rgb(0 0 0 / 0.28) 15.9px, rgb(0 0 0 / 0.44) 18.4px, rgb(0 0 0 / 0.62) 21px, rgb(0 0 0 / 0.78) 23.6px, rgb(0 0 0 / 0.91) 26.1px, rgb(0 0 0 / 0.97) 28.1px, #000 30px;
   --fc-low: 16px;
   --fc-even: color-mix(in srgb, var(--fc-light) 34%, transparent);
-  inset: -32px -32px calc(-1 * var(--fc-low));
+  inset: calc(-1 * var(--fc-room)) calc(-1 * var(--fc-room)) calc(-1 * var(--fc-low));
   overflow: clip;
   overflow-clip-margin: content-box;
   background: linear-gradient(var(--fc-even), var(--fc-even)) content-box;
@@ -115,7 +119,7 @@
 }
 .uV2eYG_hero .fc-halo {
   --fc-under: var(--fc-side);
-  --fc-low: 32px;
+  --fc-low: var(--fc-room);
 }
 /* Personalize says when: always, only while the model works, or never. */
 @container not style(--fc-glow: off) {
@@ -170,7 +174,7 @@
     }
     .fc-halo::before {
       opacity: 0.7;
-      offset-path: inset(32px 32px var(--fc-low) round 24px);
+      offset-path: inset(var(--fc-room) var(--fc-room) var(--fc-low) round 24px);
     }
     .wSkVaW_root:is([data-phase='hero'], :has([data-chat-running]:not([data-holding]))) :is(.fc-halo, .fc-edge)::before {
       animation-play-state: running;
