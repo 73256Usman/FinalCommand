@@ -34,6 +34,8 @@ Every pause of 0.2 seconds is judged by two parts at the same time: the words (`
 |---|---|
 | "um", "like", "let me think" | 4.5 to 6 seconds |
 | A sentence that misses its thing, "Can you remind me to" | up to 4 seconds |
+| A name is still to come, "Go to the website called" | 2.8 to 4 seconds |
+| The first of several things, or a name that may go on, "First open the browser" | 1.8 to 3 seconds |
 | A whole sentence, and the voice went down | 0.7 seconds |
 | A whole sentence, and the voice stayed up | up to 2.6 seconds |
 | Words without a dot, so the writing itself is not sure | 0.9 to 4 seconds, by the tone |
@@ -44,9 +46,15 @@ While somebody talks, the words so far are written every 0.4 seconds by the same
 
 ## How it answers
 
-`app/voice/flow.cjs` takes the answer apart while the model writes it, and the voice begins with the first sentence. The model gets `aloud` from `app/voice/manner.cjs` for that: the first sentence is one that can be spoken. It thinks less for a spoken request (`level`), because silent thinking is silence for the person.
+The whole answer stands on the screen, and the voice tells its important part. The model gets `aloud` from `app/voice/manner.cjs` for that: the first paragraph is a summary that is enough on its own, two short sentences with at most 25 words (the model often takes a few more), and everything else stands below it. `app/voice/flow.cjs` takes that paragraph apart while the model writes it, so the voice begins with the first sentence and stops after the paragraph. After 100 words it stops as well and says that the rest is on the screen. Then only a warning or a question is added later. The model thinks less for a spoken request (`level`), because silent thinking is silence for the person. After the first tool it has room for a thought of 48 tokens (`thought`). With more it often wrote its whole answer there, left the reply empty and had to be asked again.
 
-After an answer the app listens for eight seconds without the name. Talking over the voice stops it, and what was said is the next request. What the voice itself says comes back through the microphone when there are no headphones, so words that are the voice's own are dropped (`echo` in `app/voice/spoken.cjs`). The option "Keep the talk going" in the settings turns both off.
+When the answer is complete, `missing` in `app/voice/spoken.cjs` looks at what was not said. A rest of a few words is read as it is. About a longer one the model gets one small question: is there a warning, something that did not work, or something the person has to do? In every other case nothing is added. What the model knows by itself, without a tool, gets no more than a warning (`CARE`), and without one the model is not asked at all. A sentence that begins with "Never" or "Warning:" is told also when the model passes over it (`PLAIN`). Whoever is to be called or paid must be named so in the answer (`meant`). A question comes last, but not an offer such as "Would you like more details?" (`idle`). A sentence for somebody who reads ("Below are the steps.") is never spoken. A list is never read out. When somebody asks for several things ("what files are there"), at least two lines of the list were not told and nothing else is added, one sentence says that it is on the screen (`shows`). Somebody who asks how to do something ("how do I jump start a car") hears that the exact steps are on the screen when 40 words or more of the answer were not told, in front of a warning. What it adds is checked against the answer: its numbers and names, and whether its words stand there at all, because the model once made up a warning ("... is not a mortgage lender"). When the voice was silent for more than 2.5 seconds, because the answer on the screen is long, the addition begins with "One more thing".
+
+"Read me all of it" and "read me the rest" are taken from the chat and do not go to the model (`reads`, `recital`). Code, tables and links are left out. Who asks for a story or wants a mail read to them hears all of it at once (`wantsAll`).
+
+After an answer the app listens for eight seconds without the name. Talking over the voice stops it, and what was said is the next request. The option "Keep the talk going" in the settings turns both off.
+
+What the voice itself says comes back through the microphone when there are no headphones, mostly in the first second, until the browser has learned the sound of the room. Then the own words of the voice stand in front of the words of the person: "I apologize, sir, after the extensive. Alright, let's do it." `person` in `app/voice/spoken.cjs` compares what was heard with what is being said, takes the own words out at the front and at the end, and only what is left can stop the answer or become a request. A sound without a pause is looked at every 0.8 seconds, so that somebody who talks over a voice that leaks is noticed as well.
 
 Without the name, only the person who asked before is listened to. Their voice is turned into 256 numbers (`voice` in `app/voice/ear.cjs`) and compared with the numbers of what is heard then (`his` in `app/voice/index.cjs`). The numbers stay in memory and are forgotten at the next call by name. This part is extra too: until it is downloaded, everybody in the room is listened to in these moments. With recordings of 40 people and sentences of one to two seconds, the same person reached the limit of 0.25 in 98 of 100 cases, and somebody else in 5 to 8.
 
@@ -64,7 +72,9 @@ prints the last 20 talks in plain words and names the slowest part of each. On a
 
 `app/voice/manner.cjs` holds the character: how it talks, what it calls the person, two to four examples for the model, and the few sentences that it knows by heart. `app/voice/spoken.cjs` turns the answer on the screen into what is said and drops every sentence with a number, name or unit that the answer does not have. The word for the person is put in by the app when the model forgets it.
 
-The natural voice speaks up to 200 letters in one go. When each sentence was made by itself, each began at another height, up to five half tones apart, and that sounded like a machine.
+The natural voice speaks up to 300 letters in one go, a digit counts as four. When each sentence was made by itself, each began at another height, up to five half tones apart, and that sounded like a machine. So `gather` in `app/voice/index.cjs` waits up to 0.9 seconds for the next sentences before the first word, and later until only 1.2 seconds of sound are left. It does not wait when the summary is complete, or when the model writes too slowly for a second sentence in that time. Its memory ends after about 29 seconds of speech, and nothing longer may be given to it.
+
+Short sentences sometimes stop in the middle of their last sound. `app/voice/pace.cjs` lets such a sound die away in 0.08 seconds.
 
 ## The natural voice and the engine
 

@@ -29,18 +29,39 @@ function plain(answer) {
 }
 // Taken as it is, without the marks that only a screen needs.
 const sayable = (t) => plain(t).replace(/\((?:code|picture), on the screen\)/g, '').replace(/^\s*\|.*$/gm, '').replace(/^\s*(?:#+|[-*•]|\d+[.)])\s+/gm, '').replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, ' ').replace(/[*_`#~]+/g, '').replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/[ \t]+/g, ' ').replace(/ ?\n+ ?/g, '\n').trim().replace(/(?<=[\p{L}\p{N})%"'\u201d])\n/gu, '.\n')
-// "Mr. Wayne", "3.5" and "e.g. this" do not end a sentence.
+// "Mr. Wayne", "3.5", "Dec. 31" and "e.g. this" do not end a sentence, and neither does a full stop with a small letter behind it: "Acme Inc. is".
 function sentences(text) {
   const out = []
   let from = 0
   for (const m of text.matchAll(/[.!?\u2026]+["')\u201d]*(?=\s|$)|\n/g)) {
     const end = m.index + m[0].length, part = text.slice(from, end)
-    if (m[0] !== '\n' && /(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|approx|No)|\b[a-z]\.[a-z]|(?:^|\s)[A-Z])\.$/.test(part)) continue
+    if (m[0] !== '\n' && (/(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|approx|No|Inc|Ltd|Co|Corp|Jr|Sr|Prof|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)|\b[a-z]\.[a-z]|(?:^|[\s.])[A-Z])\.$/.test(part) || (/^[.\u2026]/.test(m[0]) && /^ +["'(\u201c]?\p{Ll}/u.test(text.slice(end, end + 4))))) continue
     if (/[\p{L}\p{N}]/u.test(part)) out.push(part.trim())
     from = end
   }
   if (/[\p{L}\p{N}]/u.test(text.slice(from))) out.push(text.slice(from).trim())
   return out
+}
+// The first paragraph of an answer, without a heading above it. A list, a table or code ends it, and so does a line that only announces them.
+// "Over": something else follows it already.
+function opened(answer) {
+  const out = []
+  let over = false
+  for (const l of plain(answer).split('\n')) {
+    const t = l.trim()
+    if (!t || /^#/.test(t) || /^(?:[-*_] ?){3,}$/.test(t)) { if (out.length) { over = true; break } continue }
+    if (/^(?:[-*\u2022+]|\d+[.)])\s|^\||^\((?:code|picture), on the screen\)$/.test(t)) { over = true; break }
+    out.push(t)
+  }
+  return { text: out.join('\n').replace(/(^|[.!?\u2026]["'*_)\u201d]*\s)[^.!?\u2026]*:[*_]*\s*$/, '$1').trim(), over }
+}
+const lead = (answer) => opened(answer).text
+const fold = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+// An answer as it is written, for somebody who wants all of it. "Told" was said before. A table and code are only for the eye.
+function recital(answer, told = '', more = '') {
+  const known = fold(told), all = sentences(sayable(answer)).filter((s) => !/^\d{1,2}[.)]$/.test(s) && !(told && known.includes(fold(s))))
+  if (all.length && more && /```|^\s*\|/m.test(answer)) all.push(more)
+  return all.map((s, i) => (i < all.length - 1 && /[\p{L}\p{N}]$/u.test(s) ? s + '.' : s)).join(' ')
 }
 const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
 const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
@@ -112,6 +133,90 @@ async function spoken({ question, answer, name, style, call = '', ask }) {
   } catch (e) { if (e.name === 'AbortError') throw e }
   return to(opening(answer, manner.line('more', { style }), line('done')))
 }
+// What stands on the screen and was not said. "said" is what the person has heard of the answer.
+const LATER = (name, style, call) => `You are ${name}, the voice of a computer assistant. Your tone is ${manner.SHORT[style] || manner.SHORT.butler}.
+The person asked something aloud. You have told them the short version, and the full answer is on their screen. That is enough nearly always.
+Only one thing is worth saying as well: something they would be hurt or misled without. That is a warning, something that did not work or was left out, or something they have to do, with its date or amount.
+
+Rules:
+- One sentence, at most 20 words. No list, no steps, no code, no links.
+- More facts, reasons, examples, tips and main points are not worth it. Neither is anything you have said already, in whatever words.
+- Copy numbers and names exactly as they are written. Never add a fact, a sum or advice that is not in the answer. Never mention the screen or the answer.
+- In every other case reply with the one word NOTHING.
+Reply with the spoken words only.`
+const MISSED = [
+  ['What did the scan find?', 'The scan is finished, and two of the 340 files are a problem.', 'The scan is finished, and two of the 340 files are a problem.\n\n| File | Finding |\n|---|---|\n| setup_old.exe | unknown maker, moved to quarantine |\n| notes.docm | holds a macro, left where it is |\n\nThe scan took 41 seconds. Do not open notes.docm before you know who sent it.', "The old setup file is in quarantine. The other one, notes.docm, is still there, so don't open it before you know who sent it."],
+  ['How do I clean my keyboard?', 'Unplug it, shake out the crumbs, and wipe the keys with a cloth that is barely damp.', 'Unplug it, shake out the crumbs, and wipe the keys with a cloth that is barely damp.\n\n1. Unplug the keyboard.\n2. Turn it over and shake it.\n3. Wipe the keys with a damp cloth.\n4. Let it dry before you plug it in.', 'Let it dry before you plug it in again.'],
+  ['Should I buy or rent?', 'It depends on how long you stay, sir. Buying pays off after about five years, before that renting is cheaper.', 'It depends on how long you stay, sir. Buying pays off after about five years, before that renting is cheaper.\n\n**Buying**\n- You build up wealth\n- You pay for repairs\n\n**Renting**\n- You can move at any time\n- The rent can go up', 'NOTHING'],
+  ['When was the tower built?', 'It was finished in 1889, for the World Fair in Paris.', 'It was finished in 1889, for the World Fair in Paris.\n\nThe Eiffel Tower was built for the World Fair in Paris. Work ended in 1889, and it has stood there ever since.', 'NOTHING'],
+]
+// "Would you like a detailed report?" stands under many answers and can be left to the screen. "Shall I delete them?" waits for an answer.
+const OFFER = /^(?:(?:and|or|so|sir|well)\b[,\s]*)*(?:would you like|do you (?:want|wish)|want me|shall i|should i|may i|can i)\b/i
+const ACTS = /\b(?:delete|remove|clear|empty|move|rename|overwrite|replace|send|post|submit|publish|pay|buy|order|book|sign|install|uninstall|update|close|stop|cancel|restart|proceed|continue|go ahead|retry|try|fix|repair|save|keep)\b/i
+// "Below are the steps." only makes sense to somebody who reads.
+const THINGS = '(?:\\w+ ){0,3}(?:steps?|details?|instructions?|list|table|guide|breakdown|overview|procedure|process|method|explanation)'
+const POINTS = new RegExp(`^(?:\\w+, )?(?:please )?(?:(?:below|here) (?:is|are) (?:how\\b|(?:the|a|some|your) ${THINGS})|(?:the|all) ${THINGS} (?:is|are|stands?|follows?)(?: \\w+)? (?:below|here|follows)|(?:see|follow|find) (?:the |these )?(?:${THINGS} )?below|follow (?:the|these) ${THINGS})\\b[^,:]*(?:, \\w+)?[.!]*$`, 'i')
+const idle = (s) => POINTS.test(s) || (OFFER.test(s) && (!ACTS.test(s) || /\b(?:any (?:other|further|additional)|anything else|more details?)\b/i.test(s)))
+// How much of a sentence was heard already, from 0 to 1. Little words do not count.
+function heard(sentence, said) {
+  const list = (t) => fold(t).split(' ').filter((w) => w.length > 3 || /\d/.test(w)), stem = (w) => w.slice(0, 5), his = new Set(list(said).map(stem)), all = list(sentence)
+  return all.length ? all.filter((w) => his.has(stem(w))).length / all.length : 1
+}
+// What somebody has to be warned of, or has to do in time.
+const CARE = /\b(?:never|not|cannot|avoid|careful|caution|warning|danger\w*|risk\w*|harm\w*|injur\w*|poison\w*|toxic|burns?|fire|shock|unplug|turn off|switch off|safe\w*|secure|doctor|medical|emergency|illegal|penalt\w*|unless|make sure)\b|n['\u2019]t\b/i
+// "You can prepay without penalty" is good news, and "If the car won't start, the battery may be too old" is a tip.
+const MILD = /\b(?:without|no)\s+(?:any\s+)?(?:penalt|risk|harm|danger)\w*|(?<=\b(?:if|when)\b[^,.!?]*)\b(?:won['\u2019]t|will not|(?:does|did)(?:n['\u2019]t| not))(?=\s+(?:start|work|help|turn|fit|come|go|open|load|connect|charge|respond|fix)\b)/gi
+const warns = (s) => CARE.test(s.replace(MILD, ''))
+// A small model passes over a warning now and then, even over "Never mix two of these cleaners".
+const PLAIN = /^(?:warning|caution|danger)\b\s*[:!.]|^never\b/i
+// "If it was not you, call them" stands below a charge of a shop, and them is the bank. Whoever is to be called or paid has to be named so in the answer.
+const TOWARD = /\b([Cc]all|[Cc]ontact|[Pp]hone|[Pp]ay|[Ee]mail|[Aa]sk|[Tt]ell|[Nn]otify|[Ii]nform|[Ww]rite to|[Ss]end \w+ to)\s+(?:the\s+)?(\p{Lu}[\p{L}\p{N}]*)/gu
+const meant = (s, answer) => [...s.matchAll(TOWARD)].every(([, verb, who]) => new RegExp(`\\b${verb}[^.!?\\n]{0,40}\\b${who}\\b`, 'iu').test(answer))
+// "What files are there", "compare the offers": somebody asks for several things. A list or a table is never read out, so when at least two
+// lines of it were not told, they hear that it is there.
+const NOUN = '(?!(?:is|was|does|do|did|has|have|had|can|could|should|shall|will|would|must|may|of|the|my|this|its|in|on|at|to|for)\\b)\\p{L}'
+const MANY = new RegExp(`\\b(?:list|compare|overview|everything|every|all|each)\\b|\\b(?:what|which)\\s+(?:(?:are|were)\\b|(?:${NOUN}+\\s+){0,2}${NOUN}{2,}[^s\\W]s\\b(?!\\s+(?:is|was|has|does)\\b))`, 'iu')
+// "How do I jump start a car?" asks for steps, also where the model knows them by itself. It writes them as a list, below headings or as plain sentences,
+// so what counts is that clearly more stands there than was told. Seen on a real PC: "Connect the cables, then start both cars", and the order of the
+// clamps was only on the screen. "Left": the sentences that were not told.
+const HOW = /\bhow (?:to|(?:do|can|could) (?:i|we|you|one))\b|\b(?:show me how|walk me through|steps?|instructions|recipe)\b/i, MUCH = 40
+function shows(question, answer, said, looked, left) {
+  const all = String(answer).replace(/```[\s\S]*?(?:```|$)/g, '').split('\n'), fresh = (x) => heard(x, said) < 0.5, untold = (l) => l.filter(fresh).length > 1
+  if (/\bscreen\b/i.test(said)) return ''
+  if (HOW.test(question) && (untold(all.filter((l) => /^\s*\d{1,3}[.)]\s+\S/.test(l))) || count(left.filter(fresh).join(' ')) >= MUCH)) return 'steps'
+  if (!looked || !MANY.test(question)) return ''
+  return untold(all.filter((l) => /^\s*\|.*\p{L}/u.test(l)).slice(1)) ? 'table' : untold(all.filter((l) => /^\s*(?:[-*\u2022+]|\d{1,3}[.)])\s+\S/.test(l))) ? 'list' : ''
+}
+// The rest of an answer as it is told: read as it is when it is short, otherwise its important parts. An open question always comes last.
+// "Looked": a tool was used, so the answer is about the things of the person. What the model knows by itself needs no more than a warning.
+// "Cut": they have heard already that the rest is on the screen, so only a warning or a question is worth coming back for.
+// Gives '' when nothing is missing.
+async function missing({ question, answer, said, looked = true, cut = false, name, style, call = '', ask }) {
+  if (cut) looked = false
+  const first = lead(answer), shown = plain(answer), whole = sentences(sayable(answer)), known = fold(said)
+  const left = whole.filter((s) => !known.includes(fold(s)) && !idle(s))
+  // Where nothing has to be added, a list that the person asked for is at least mentioned.
+  const kind = shows(question, answer, said, looked, left), hint = kind ? manner.line(kind, { style }) : ''
+  if (!left.length) return hint
+  const last = /\?["'*_)\u201d]*$/.test(whole.at(-1)) && left.includes(whole.at(-1)) && !idle(whole.at(-1)) ? whole.at(-1) : '', none = `${hint} ${last}`.trim()
+  const tidy = (t) => `${kind === 'steps' ? hint : ''} ${t} ${last && !t.includes('?') ? last : ''}`.replace(/ +/g, ' ').trim()
+  // Only prose is read as it is. A list below its own summary says the same again.
+  const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#|\d = \d/m.test(answer)
+  if (prose && !cut && count(left.join(' ')) <= 12) return left.filter((s) => heard(s, said) < 0.7).join(' ')
+  if (!looked && !left.some(warns)) return none
+  const plainly = left.find((s) => PLAIN.test(s) && count(s) <= 35 && heard(s, said) < 0.7)
+  const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
+  const pair = (q, s, a) => `The person said: ${q}\n\nThe answer on the screen:\n${a}\n\nYou have already said: ${s}`
+  let more = ''
+  try {
+    const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
+    if (/^\W*nothing\b/i.test(got)) return plainly ? tidy(plainly) : none
+    // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said.
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && meant(s, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s))).join(' ')
+    if (count(more) > 30) more = ''
+  } catch (e) { if (e.name === 'AbortError') throw e; return kind === 'steps' ? none : tidy(manner.line('more', { style })) }
+  return more || plainly ? tidy(more || plainly) : none
+}
 // A voice reads letters, not signs: "31\u00b0F" and "9 GB" are written out before it gets them.
 const SIZES = { KB: 'kilobyte', MB: 'megabyte', GB: 'gigabyte', TB: 'terabyte', KiB: 'kibibyte', MiB: 'mebibyte', GiB: 'gibibyte', TiB: 'tebibyte' }, MONEY = { $: 'dollar', '\u20ac': 'euro', '\u00a3': 'pound' }
 const many = (n, word) => (n === '1' ? word : word + 's')
@@ -127,20 +232,32 @@ const aloud = (text) => String(text)
   .replace(/ ?& ?/g, ' and ').replace(/(?<=\d) ?[\u00d7x] ?(?=\d)/g, ' by ').replace(/(?<=\d) ?\+ ?(?=\d)/g, ' plus ').replace(/ = /g, ' is ')
   .replace(/\band\/or\b/gi, 'or').replace(/(?<=\p{L})[\\/](?=\p{L})/gu, ' or ').replace(/(\d) ?[\u2013-] ?(?=\d+ (?:percent|degrees|dollars|euros|pounds|\w+bytes))/g, '$1 to ')
 // Sentences that are spoken in one breath sound like one person. Each made by itself begins at another height, and that sounds
-// like a machine. So a piece for the natural voice holds as many as it can carry. Its memory ends after about 22 seconds.
+// like a machine. So a piece for the natural voice holds as many as it can carry. Its memory ends after about 29 seconds of speech, and
+// a digit takes as long to say as four letters.
+const LONG = 300, size = (t) => t.length + 3 * (t.match(/\d/g) || []).length
 function pieces(text, most = 0) {
   const all = sentences(aloud(text)).flatMap((s) => {
     const out = []
     while (s.length > 220) { const near = Math.max(s.lastIndexOf(', ', 220), s.lastIndexOf('; ', 220)), at = near > 60 ? near + 1 : Math.max(60, s.lastIndexOf(' ', 220)); out.push(s.slice(0, at)); s = s.slice(at).trim() }
     return s ? [...out, s] : out
   }), out = []
-  for (const s of all) if (out.length && out.at(-1).length + s.length < most) out[out.length - 1] += ' ' + s; else out.push(s)
+  for (const s of all) if (out.length && size(out.at(-1)) + size(s) < most) out[out.length - 1] += ' ' + s; else out.push(s)
   // A last word alone would sound lost.
-  if (most && out.length > 1 && out.at(-1).length < 25 && out.at(-1).length + out.at(-2).length < most + 30) out.splice(-2, 2, out.slice(-2).join(' '))
+  if (most && out.length > 1 && out.at(-1).length < 25 && size(out.at(-1)) + size(out.at(-2)) < most + 30) out.splice(-2, 2, out.slice(-2).join(' '))
   return out
 }
+// Somebody who asks for a story or to have a mail read to them wants every word of it. "Read it and tell me what matters" is no such wish.
+const TEXTS = "story|stories|tale|fairy ?tale|joke|poem|poetry|limerick|haiku|riddle|rhyme|song|lyrics|lullaby|tongue twister|verse|psalm|prayer"
+const EVERY = new RegExp(`\\b(?:tell|give|write|make up|sing|recite|read|say|do|got|know|hear|want)\\b[^.?!]{0,30}\\b(?:a|an|any|another|one more|some|the|your|that|this)\\b[^.?!]{0,30}\\b(?:${TEXTS})s?\\b|\\b(?:recite|sing) |\\bread (?:me|us)\\b|\\bread(?:(?! and )[^.?!]){1,60}\\b(?:to (?:me|us)|out loud|aloud)\\b|\\bread (?:it |that |this )?out\\b|\\b(?:word for word|every (?:single )?word|out loud|don't (?:shorten|summari[sz]e)|without (?:shortening|summari[sz]ing|leaving))\\b`, 'i')
+const wantsAll = (text) => EVERY.test(text) && !/\b(?:summar\w+|important|gist|in short|brief(?:ly)?|(?:main|key) (?:points?|parts?|things?)|what matters|quick(?:ly)?)\b/i.test(text)
+// "Read me all of it", said about the answer that was just told. "rest": only what was not said yet. The chat has it already, so nothing is sent.
+const AGAIN = /^(?:(?:please|okay|ok|and|now|yes|yeah|sure|no|well|so|can you|could you|would you|will you|i want you to|i'd like you to|go ahead and|just|then)[\s,.]+)*(?:read|tell|give|say)(?: (?:me|us|it))?(?: out)?(?: loud| aloud)?(?: to (?:me|us))? ?(?:(all(?: of)?(?: (?:it|that|this))?|(?:the |your )?(?:whole|full|entire|complete)(?: (?:thing|answer|text|reply|response|story|version))?|everything|in full|completely|word for word|from the (?:beginning|start|top))|(the (?:rest|remainder)|(?:some )?more of it|on))(?: of (?:it|that|this|the (?:answer|text)))?(?:[\s,.]+(?:out loud|aloud|out|loud|to me|please|again|word for word|in full|now|then|that(?:'s| is) on (?:my|the) screen|on (?:my|the) screen))*\W*$/i
+const READ = /^(?:(?:please|okay|ok|and|now|yes|can you|could you|would you|will you|just)[\s,.]+)*read (?:it|that|this|(?:the|your) (?:answer|text|reply|response))(?: (?:out|loud|aloud|out loud|to me|for me|please|again|all|completely))*\W*$/i
+const reads = (text) => { const m = AGAIN.exec(text.trim()); return m ? (m[2] ? 'rest' : 'all') : READ.test(text.trim()) ? 'all' : '' }
 // Said instead of a request: it ends the talk and is not sent.
 const enough = (text) => /^(?:please )?(?:stop|be quiet|quiet|shut up|enough|never ?mind|cancel|that's all|that is all|nothing|forget it)(?: please)?$/i.test(String(text).replace(/[.!?,\u2026]+/g, ' ').replace(/\s+/g, ' ').trim())
+// "Stop. How many files were clean?" The first part was for the voice, and only the rest is a request.
+function onward(text) { const [, first, rest] = /^([^.!?]{2,24}[.!?]+)\s+(.+)$/s.exec(String(text).trim()) || []; return first && enough(first) ? rest : text }
 // Said when the talk is over. In the middle of a talk nobody expects an answer to it.
 const bye = (text) => enough(text) || /^(?:(?:okay|ok|alright|all right|great|good|perfect|cool|nice|no|yes|yeah|got it|well|very good)[\s,.!]+)*(?:thanks?(?: you)?(?: (?:so much|very much|a lot|a bunch|again))?|(?:good ?)?bye(?: bye)?|see you(?: later)?|good ?night|that(?:'s| is| was| will be|'ll be) (?:it|all|everything|enough)(?: for (?:now|today))?|i'm (?:good|done|fine))(?:[\s,.!]+(?:sir|buddy|man|bye|for (?:now|today|that)|that(?:'s| is) all))*[\s,.!]*$/i.test(String(text).trim())
 // Short sounds of somebody who listens. They are no wish to talk.
@@ -153,11 +270,17 @@ const hesitates = (text) => HESITATES.test(String(text).trim()) && !/^i (?:think
 const HANGS = /(?:(?:^|[\s,.\u2026-])(?:u+h+m*|u+m+|e+rm*|h+m+)|(?:^|[,.?!\u2026-]\s*)(?:like|so|well|you know|i mean|i guess|let me (?:think|see)|let's see|hold on|hang on|wait|actually|basically|maybe|look|listen|(?:just )?(?:one|a|give me a) (?:second|sec|moment|minute)|how do i say(?: this| that| it)?|what was it|what's it called|what do you call it))[\s,.\u2026-]*$/i
 const hangs = (t) => HANGS.test(t.trim())
 // "What is the weather in" is not over yet, and neither is the name alone. "How are you?" is.
-const OPEN = /(?:^|\s)(?:and|or|but|the|a|an|to|of|for|with|in|on|at|from|my|your|because|if|about|what's|how|who|where|when|which|so|then|than|as|into|between|every|some|any|can|could|would|will|should|tell me|show me|can you|could you|would you|will you|(?:you|me|could|can|^)[\s,]*please|i|i'm|it's|we|(?:that|and|or|but|so|if|because) (?:maybe|perhaps)|i was (?:just )?(?:thinking|wondering))[,.?!\u2026]*$/i
+const OPEN = /(?:^|\s)(?:and|or|but|the|a|an|to|of|for|with|in|on|at|from|my|your|because|if|about|what's|how|who|where|when|which|so|then|than|as|into|onto|via|including|whether|unless|our|their|its|between|every|some|any|can|could|would|will|should|tell me|show me|can you|could you|would you|will you|(?:you|me|could|can|^)[\s,]*please|i|i'm|it's|we|(?:that|and|or|but|so|if|because) (?:maybe|perhaps)|i was (?:just )?(?:thinking|wondering))[,.?!\u2026]*$/i
 const ENDS = /(?:^|\s)(?:is|are|was|that|what|like|you|me|they|he|she)[,.!\u2026]*$/i
 // "Tell me what the capital of Australia is."
 const WHOLE = /\b(?:what|who|where|which|how|when|why|whose) (?!i )(?:[\w'-]+ )+(?:is|are|was)[.!]*$/i
-const unfinished = (t) => { t = t.trim(); return !/[\p{L}\p{N}]/u.test(t) || /[,\u2026-]$/.test(t) || (OPEN.test(t) && !/(?:^|\b(?:please|you|to|then|and|just) )(?:turn|switch|log|sign|zoom|plug|put|keep|leave)\b.{0,30}\b(?:on|in)\W*$/i.test(t)) || (ENDS.test(t) && !/^(?:(?:what|how)\b.*\blike|.*\bhow are you)\W*$/i.test(t) && !/\b(?:thank|love|about|for|with|to) (?:you|me)\W*$/i.test(t) && !WHOLE.test(t)) }
+// "Go to the website called." The writing puts a dot behind everything, but the name is still to come. "What is it called?" asks for one.
+const NAMES = /\b(?:called|named|titled|entitled|spelled|labell?ed|(?:user ?name|gamer ?tag|name|title|website|site|page|channel|address|number|password|code|word|file|folder) is)\W*$/i, ASKS = /\b(?:what|how|who|which|whose)\b[^.?!]*$/i
+const names = (t) => { const m = NAMES.exec(t); return !!m && !ASKS.test(t.slice(0, m.index)) }
+// Names are often said in parts, and the first of several things is not the last. "Search for a player called unit." may go on.
+const NAMED = /\b(?:called|named|titled|spelled)(?: [\w'-]+)\W*$/i, FIRST = /(?:^|[.!?,]\s+)(?:first(?:ly| of all)?|step one|number one)\b(?![^]*\b(?:second(?:ly)?|then|next|after(?:wards| that)?|finally|last(?:ly)?|step two|number two)\b)/i, SEVERAL = /\b(?:(?:a (?:few|couple(?: of)?)|two|three|four|several|some) (?:things|steps|tasks|questions)|the following)(?: (?:for me|to do|for you|please|here))*\W*$/i
+const goesOn = (t) => SEVERAL.test(t) || FIRST.test(t) || (NAMED.test(t) && !ASKS.test(t.slice(0, NAMED.exec(t).index)))
+const unfinished = (t) => { t = t.trim(); return !/[\p{L}\p{N}]/u.test(t) || names(t) || /[,\u2026-]$/.test(t) || (OPEN.test(t) && !/(?:^|\b(?:please|you|to|then|and|just) )(?:turn|switch|log|sign|zoom|plug|put|keep|leave)\b.{0,30}\b(?:on|in)\W*$/i.test(t)) || (ENDS.test(t) && !/^(?:(?:what|how)\b.*\blike|.*\bhow are you)\W*$/i.test(t) && !/\b(?:thank|love|about|for|with|to) (?:you|me)\W*$/i.test(t) && !WHOLE.test(t)) }
 // "Can you remind me?" and "I want you to look up" sound finished to every ear, but the thing itself is missing. Somebody who thinks says that.
 // The "um" behind it is often written as a word that sounds like it.
 const DO = 'explain|look|find|check|translate|write|make|remind|tell|show|give|open|send|add|set|create|play|call|read|list|compare|summari[sz]e|start|put|get|buy|order|book|schedule|draft|search|google|change|move|copy|delete|rename|convert|calculate|turn|switch|describe|recommend|suggest|pick|choose|fix|install|download|print|save|edit|email|text|message|ask|figure|run|close|fill|sort|plan|prepare|build|design|use|take|bring|do|see|know|have|need|go|say'
@@ -179,6 +302,8 @@ function patience(text, over, answers = false) {
   if (hesitates(t)) return THINK
   if (hangs(t)) return 4.5
   if (bare(t)) return answers ? 1.4 : over > 0.9 ? 2.8 : 4
+  if (names(t)) return over > 0.9 ? 2.8 : 4
+  if (!open && goesOn(t)) return over === undefined || over > 0.8 ? 1.8 : 3
   if (over === undefined) return open ? 3 : closed ? 0.9 : 1.3
   if (open) return over > 0.9 ? (closed ? 1.6 : 2.4) : 4
   if (closed) return over > 0.8 ? 0.7 : over > 0.4 ? 1.1 : over > 0.1 ? 2 : 2.6
@@ -192,6 +317,54 @@ function echo(text, said) {
   for (let i = 1; i < his.length; i++) pairs.add(his[i - 1] + ' ' + his[i])
   return all.filter((w, i) => pairs.has(all[i - 1] + ' ' + w) || pairs.has(w + ' ' + all[i + 1])).length / all.length >= 0.6
 }
+// Mostly the same letters: speech to text writes "searching" and "search" for the same sound.
+function near(a, b) {
+  if (a === b) return true
+  const long = Math.max(a.length, b.length)
+  if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > long * 0.34) return false
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] !== b[j - 1])); row = next }
+  return row[b.length] <= long * 0.34
+}
+// How many of the first words are the voice's own. They have to stand in a row in what it said, but one may be missing or written badly.
+// A single word that fits behind one that does not is only chance: "and make it short" is not "and carries it into the house".
+// "No" and "stop" that it did not say come from the person.
+const THEIRS = /^(?:no|nope|yes|yeah|yep|stop|wait|not|dont|never)$/
+function own(all, his) {
+  let row = Array(his.length + 1).fill(0).map((_, at) => ({ score: 0, same: 0, run: 0, at })), best = { score: 0, n: 0 }
+  for (let i = 1; i <= all.length; i++) {
+    const next = [{ score: i > 1 || THEIRS.test(all[0]) ? -Infinity : -1, same: 0, run: 0 }]
+    for (let j = 1; j <= his.length; j++) {
+      const hit = near(all[i - 1], his[j - 1]), bad = THEIRS.test(all[i - 1]) ? 9 : 1, a = row[j - 1], b = row[j], c = next[j - 1]
+      next[j] = [{ score: a.score + (hit ? 1 : -bad), same: a.same + hit, run: hit ? a.run + 1 : 0, at: a.at, hit }, { score: b.score - bad, same: b.same, run: 0, at: b.at }, { score: c.score - 0.6, same: c.same, run: c.run, at: c.at }].reduce((x, y) => (y.score > x.score ? y : x))
+      const x = next[j]
+      if (x.score < -1) next[j] = { score: -Infinity, same: 0, run: 0 }
+      else if (x.hit && x.run > 1 && (x.same >= 3 || (x.same === 2 && i === 2 && (all[0] + all[1]).length >= 14)) && x.same / i >= 0.6 && x.score >= best.score) best = { score: x.score, n: i, same: x.same, at: x.at }
+    }
+    row = next
+  }
+  return best
+}
+// "214" may be heard as "two hundred five", so a number is one word, and every number is like every other.
+const COUNTS = /^[^\p{L}\p{N}]*(?:\d[\d.,:]*|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty(?:-\w+)?|hundred|thousand|million)\b[^\p{L}\p{N}]*(?: |$)/iu
+const counts = (t) => t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).reduce((all, w) => (COUNTS.test(w) && all.length && COUNTS.test(all.at(-1)) && !/[.!?,]$/.test(all.at(-1)) ? all.with(-1, all.at(-1) + ' ' + w) : [...all, w]), [])
+// What the person said, without the words of the voice that the microphone caught before it. "Back": also those behind it.
+// "I apologize, sir, after the extensive. Alright, let's do it." is "Alright, let's do it." when the voice was just saying the first part.
+// The person may take up its words too: "The air outside is too cold for that." So its own words are taken out where there is a sentence
+// end between them and the rest, where they are the beginning of one of its sentences, or where they are many.
+function person(text, said, back = false) {
+  const key = (w) => (COUNTS.test(w) ? '#' : w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')), ends = (w) => /[.!?]$/.test(w), theirs = (w) => THEIRS.test(key(w)), all = counts(String(text)), spoken = counts(aloud(said)), his = spoken.map(key)
+  const { n, same, at } = own(all.map(key), his)
+  let rest = all.slice(n)
+  // The end of its sentence, written badly.
+  const end = n ? rest.slice(0, 2).findIndex(ends) : -1, cut = end >= 0 && end < rest.length - 1 && !rest.slice(0, end + 1).some(theirs)
+  if (cut) rest.splice(0, end + 1)
+  const sure = !n || cut || ends(all[n - 1]) || same >= 5 || [0, 1].some((k) => at === k || (at > k && ends(spoken[at - k - 1])))
+  if (back) { const tail = own(rest.map(key).reverse(), his.toReversed()).n; if (tail === rest.length || ends(rest.at(-tail - 1))) rest.length -= tail }
+  // Written so badly that a few words are left over: that is still only the voice.
+  if (!rest.length || (all.length > 2 && rest.length < 4 && !rest.some(theirs) && echo(text, said))) return ''
+  return (sure ? rest : all).join(' ')
+}
 // Two parts of one request with a pause between them. The dot behind the first one was only the pause, and so was the "um".
 function glue(a, b) {
   a = a.trim()
@@ -201,4 +374,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { patience, STYLE, units, system, plain, sayable, sentences, numbers, checked, opening, spoken, aloud, pieces, enough, unfinished, bare, hesitates, nod, bye, echo, glue, count }
+module.exports = { idle, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
