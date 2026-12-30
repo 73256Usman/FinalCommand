@@ -4,9 +4,12 @@
 // job description with forty tools it sometimes forgets, and then it invents the state of the PC or answers
 // a request that nobody made. Without the examples about the person, "where do I live?" was a question for the web in every language, and what
 // the app knows about them went into the search. Without the one about the rent, "how much is the deposit?" beside a contract was answered from the web.
+// Everyday questions ("how long do I boil an egg?", "should I lease or buy a car?") went to the web for an answer that every cookbook holds, 21 of 100.
+// With the last ten examples it is 6 of 100. What belongs on the web still goes there (94 instead of 92 of 100), first aid and dangers do so more often
+// (11 instead of 9 of 12), and so does what stands in the person's own mail and papers to this computer (37 instead of 32 of 45).
 const RULES = `Sort the last message to a computer assistant. Reply with one letter.
 L = something on this computer, in its files, programs, settings or hardware, in a repository, an account, a mailbox, a calendar or an open page has to be looked at, made or changed.
-W = a fact about the real world that changes over time or has to be exactly right: products and how they compare, prices, versions and news, rankings and records, who holds a post, laws, taxes, medicine, opening hours, travel, sport, games, films, places, weather.
+W = a fact about the real world that changes over time or has to be exactly right: products and how they compare, prices, versions and news, rankings and records, who holds a post, laws, taxes, medicine, first aid and dangers, opening hours, travel, sport, games, films, places, weather.
 K = it can be written or answered from lasting general knowledge or from the message itself: explanations, school knowledge, texts, ideas, code, translations, calculations.
 T = small talk or a single word without any task: a greeting, thanks, praise, a test, a goodbye.
 Examples:
@@ -29,7 +32,17 @@ who is my dentist = K
 how much is the rent and when is it due = L
 best support hero this patch = W
 make a table of my costs in Excel = L
-translate "good night" into Greek = K`
+translate "good night" into Greek = K
+how do I store fresh basil = K
+how do I renew my passport = W
+how do I change a tire = K
+what to do when milk burns on = K
+somebody fainted what now = W
+side effects of aspirin = W
+how do I catch Mewtwo = W
+should I buy or lease a bike = K
+what did Tom write to me = L
+does the lease allow dogs = L`
 // "Nothing about this may leave my computer", "don't look it up online". A list of words took "How many people do not use the internet?" for such a wish
 // and missed "Don't do a web search". The model was right for 79 of 80 wishes and for all of 91 other sentences, in five languages.
 const WISH = `Somebody asks a computer assistant a question. Does the message ask the assistant to keep off the internet for the answer? Reply with one letter.
