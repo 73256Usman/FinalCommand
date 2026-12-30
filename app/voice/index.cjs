@@ -7,7 +7,7 @@ const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./
 const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 // After this long without a word of the answer one sentence says that the work goes on. The voice of the graphics card gets SOON to be there.
 // HOLD and SPARE: see gather. LEFT: so long the last words of the voice can still be on their way from the speaker to the microphone.
-const SILENT = 3500, SOON = 1200, EARLY = 4000, LEFT = 700, HOLD = 600, SPARE = 1200, PAUSE = 2500, THOUGHT = 48
+const SILENT = 3500, SOON = 1200, EARLY = 4000, LEFT = 700, HOLD = 900, SPARE = 1200, PAUSE = 2500, THOUGHT = 48
 // Steps that only look at something. They can be stopped and done again. After any other step something may have changed already.
 const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
 // How near two voices are, from -1 to 1. The same person comes to 0.25 in 98 of 100 short sentences, somebody else in 5 to 8 (docs/voice/README.md).
@@ -642,11 +642,12 @@ class Voice {
     const l = this.ready && this.live.get(sid)
     if (!l) return
     l.flow.step()
+    l.first = undefined
     return (x) => this.word(l, x)
   }
   word(l, x) {
     if (l.dead) return
-    if (x.text) { this.diary.mark('word'); l.out.push(...l.flow.push(x.text)) }
+    if (x.text) { this.diary.mark('word'); l.first ??= Date.now(); l.out.push(...l.flow.push(x.text)) }
     // What stands before a tool is one sentence such as "Let me look". More of it is not worth telling.
     else if (x.tool) { l.used = true; if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.out.splice(1) } }
     else if (x.end) { if (!l.called) l.out.push(...l.flow.end()); l.called = false }
@@ -704,8 +705,9 @@ class Voice {
         continue
       }
       if (s.over) break
-      const left = silent - (Date.now() - s.at)
-      // Somebody who stands across the room cannot see that the work goes on. Once, after a while, it is said.
+      // Somebody who stands across the room cannot see that the work goes on. Once, after a while, it is said. When the answer is being written
+      // already, its first sentence comes in a moment, and that one would have to wait behind it.
+      const left = Math.max(s.at + silent, (this.live.get(s.sid)?.first || 0) + PAUSE) - Date.now()
       if (left <= 0 && !s.said && !s.patient) { s.patient = true; const text = this.line('wait'); if (text) { s.list.push(text); s.lines = true }; continue }
       await new Promise((r) => { s.wake = r; this.later(r, s.said || s.patient ? 60000 : Math.max(20, left)) })
       if (!mine()) return
@@ -733,9 +735,10 @@ class Voice {
     if (mine()) this.sheet?.send({ do: 'last', turn })
   }
   // Sentences that are made in one go sound like one person (pieces in spoken.cjs). So the voice waits for the next sentence as long as
-  // nobody notices it: a moment before its first word, and later until it has almost nothing left to say.
+  // nobody notices it: a moment before its first word, and later until it has almost nothing left to say. A model that needs longer for
+  // a sentence of ninety letters is not waited for at the beginning.
   async gather(s, out, mine) {
-    const l = this.live.get(s.sid), end = this.till ? 0 : Date.now() + HOLD
+    const l = this.live.get(s.sid), now = Date.now(), end = this.till ? 0 : (l?.flow.text.length || 0) * HOLD > 90 * (now - (l?.first || now)) ? now + HOLD : now
     while (mine() && l && !s.over && !l.flow.full && out.reduce((n, x) => n + speech.size(x), 0) < speech.LONG) {
       const left = (end || this.till - SPARE) - Date.now()
       if (left <= 0) return

@@ -28,8 +28,8 @@ class Flow {
   }
   take(end) {
     const t = this.whole(end), first = this.all ? { text: t } : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
-    // "Full": no other sentence of this answer will be told.
-    this.full = !!(end || first.over)
+    // "Full": no other sentence of this answer will be told. The empty line below the first paragraph shows it, before anything else is written.
+    this.full = !!(end || first.over || (!this.all && first.text && /\n[ \t]*\n\s*$/.test(t)))
     for (; this.given < all.length; this.given++) {
       const s = all[this.given]
       // The number of a list is not a sentence.
