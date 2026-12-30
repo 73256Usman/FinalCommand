@@ -78,6 +78,7 @@ const icons = {
   code: 'M16 18l6-6-6-6M8 6l-6 6 6 6',
   folder: 'M3 6a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10.5v5M9.5 13h5',
   gear: 'M4 7h9m5 0h2M4 17h2m5 0h9M15.5 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8.500 14.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z',
+  phone: 'M8 3h8a1.500 1.500 0 0 1 1.500 1.500v15A1.500 1.500 0 0 1 16 21H8a1.500 1.500 0 0 1-1.500-1.500v-15A1.500 1.500 0 0 1 8 3zM11 18h2',
   mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11.500a6.500 6.500 0 0 0 13 0M12 18v3',
   link: 'M9 14l6-6m-4 0L7 12a4 4 0 0 0 6 6l3-3m-3 1 4-4a4 4 0 1 0-6-6l-3 3',
 }
@@ -527,12 +528,12 @@ async function page(dest) {
   // These open in the main window, at the same place and with the same list. The settings of the page close unseen below.
   // Only Personalize shows the chat clearly behind it, so there they close at once.
   if (dest === 'look') $('.VOzbGW_close')?.click()
-  else if (['device', 'voice', 'memory', 'notifications', 'stats', 'storage'].includes(dest)) setTimeout(() => $('.VOzbGW_close')?.click(), 300)
+  else if (['device', 'voice', 'phone', 'memory', 'notifications', 'stats', 'storage'].includes(dest)) setTimeout(() => $('.VOzbGW_close')?.click(), 300)
   if (dest === 'memory') {
     ipcRenderer.send('fc-panel', 'memory', $('[data-fc-session]')?.dataset.fcSession)
     return
   }
-  if (dest === 'look' || dest === 'device' || dest === 'voice' || dest === 'storage' || dest === 'stats' || dest === 'notifications') {
+  if (dest === 'look' || dest === 'device' || dest === 'voice' || dest === 'phone' || dest === 'storage' || dest === 'stats' || dest === 'notifications') {
     ipcRenderer.send('fc-panel', dest)
     return
   }
@@ -563,6 +564,7 @@ function settings() {
     ['look', 'Personalize', 'look'],
     ['device', 'Model and device', 'gauge'],
     ['voice', 'Voice', 'mic'],
+    ['phone', 'Phone', 'phone'],
     ['Installed', 'Plugins', 'plug'],
     ['Connectors', 'Connectors', 'link'],
     ['memory', 'Memory', 'memory'],
@@ -923,6 +925,7 @@ const actions = [
   ['GitHub', 'link', 'repositories push pull clone', 'github'],
   ['Model and device', 'gauge', 'gpu speed context quant', 'device'],
   ['Voice', 'mic', 'talk speak microphone listen read aloud assistant name alfred', 'voice'],
+  ['Phone', 'phone', 'iphone mobile remote away tailscale qr code pair', 'phone'],
   ['Manage models', 'gauge', 'add download gguf', 'models'],
   ['Load the model', 'power', 'start wake', 'load'],
   ['Unload the model', 'power', 'free memory stop close eject', 'unload'],

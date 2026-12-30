@@ -1,0 +1,235 @@
+/* The page on the phone. The same grays as the app on the PC, and the light or dark look that the phone has right now. */
+:root {
+  --back: #161617;
+  --box: #232326;
+  --line: #ffffff1a;
+  --text: #f4f4f5;
+  --dim: #a9a9ad;
+  --mark: #c9c9cc;
+  --shine: #ffffff;
+  --main: #f4f4f5;
+  --on-main: #161617;
+  --red: #ff8a80;
+  --green: #7fd6a2;
+  --in: cubic-bezier(0.2, 0.8, 0.2, 1);
+  color-scheme: dark light;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --back: #f6f6f7;
+    --box: #ffffff;
+    --line: #0000001a;
+    --text: #1c1c1e;
+    --dim: #5f5f64;
+    --mark: #48494b;
+    --shine: #1c1c1e;
+    --main: #1c1c1e;
+    --on-main: #ffffff;
+    --red: #b3261e;
+    --green: #1b7a45;
+  }
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+[hidden] {
+  display: none !important;
+}
+html {
+  height: 100%;
+  background: var(--back);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  min-height: 100dvh;
+  background: var(--back);
+  color: var(--text);
+  font: 400 17px/1.45 -apple-system, 'SF Pro Text', system-ui, 'Segoe UI', Roboto, sans-serif;
+  overscroll-behavior: none;
+}
+button {
+  min-height: 52px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 550;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+button.main {
+  background: var(--main);
+  color: var(--on-main);
+}
+button:active {
+  opacity: 0.7;
+}
+button:disabled {
+  opacity: 0.45;
+}
+button:focus-visible {
+  outline: 3px solid var(--dim);
+  outline-offset: 3px;
+}
+
+/* Before the page is open: one thing at a time, and the button where the thumb is. */
+#gate {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px);
+  text-align: center;
+}
+#gate .middle {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+.mark {
+  width: 76px;
+  height: 76px;
+  margin-bottom: 14px;
+  fill: var(--mark);
+}
+.mark .shine {
+  fill: var(--shine);
+}
+h1 {
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.6px;
+  text-wrap: balance;
+}
+#text {
+  max-width: 34ch;
+  color: var(--dim);
+  text-wrap: pretty;
+}
+#number {
+  margin-top: 10px;
+  min-width: 2.4em;
+  padding: 6px 26px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--box);
+  font-size: 64px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: 3px;
+  font-variant-numeric: tabular-nums;
+}
+#gate .foot {
+  display: grid;
+  gap: 6px;
+}
+#slip {
+  min-height: 1.45em;
+  margin-bottom: 8px;
+  color: var(--red);
+  font-size: 15px;
+  text-wrap: balance;
+}
+body.busy .mark {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+/* Open. */
+#inside {
+  max-width: 480px;
+  margin: 0 auto;
+  min-height: 100dvh;
+  padding: calc(env(safe-area-inset-top) + 28px) 24px calc(env(safe-area-inset-bottom) + 24px);
+  display: grid;
+  align-content: start;
+  gap: 18px;
+}
+#inside p {
+  color: var(--dim);
+}
+#inside .card {
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--box);
+}
+#inside .card ol {
+  display: grid;
+  gap: 6px;
+  padding-left: 1.3em;
+  color: var(--dim);
+}
+#inside .row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+#inside .row button {
+  border: 1px solid var(--line);
+}
+#inside button.leave {
+  color: var(--red);
+}
+
+/* What the phone keeps as a small picture of its open apps shows no chat. */
+#cover {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  display: none;
+  background: var(--back);
+}
+body.away #cover {
+  display: block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #gate.new .middle > *,
+  #inside > * {
+    animation: rise 0.42s var(--in) backwards;
+  }
+  #gate.new .middle > :nth-child(3) {
+    animation-delay: 0.05s;
+  }
+  #gate.new .middle > :nth-child(4) {
+    animation-delay: 0.1s;
+  }
+  button {
+    transition:
+      opacity 0.12s linear,
+      scale 0.16s var(--in);
+  }
+  button:active {
+    scale: 0.98;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.busy .mark {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.45;
+  }
+}

@@ -85,6 +85,7 @@ if (!app.requestSingleInstanceLock()) {
   let act, finishAction
   let hub,
     voice,
+    phone,
     hubTime = 0,
     hubState = 'checking',
     checking = null
@@ -175,6 +176,7 @@ if (!app.requestSingleInstanceLock()) {
     'motion',
     'textSize',
     ...require('./voice/desk.cjs').CHOICES,
+    ...require('./phone/desk.cjs').CHOICES,
   ]
   const themes = require('./themes.cjs')
   function applyPrefs(p) {
@@ -388,6 +390,7 @@ if (!app.requestSingleInstanceLock()) {
     last = ''
     detach()
     publish()
+    phone?.engine('')
     server?.kill()
     server = null
     bridge?.close()
@@ -623,6 +626,8 @@ if (!app.requestSingleInstanceLock()) {
     }
     void keepAccount(true)
     void voice.sync()
+    phone.engine(url)
+    void phone.sync()
     stage = 'window'
     size()
     publish()
@@ -1530,7 +1535,7 @@ if (!app.requestSingleInstanceLock()) {
           view &&
           e.sender === view.webContents &&
           e.senderFrame === e.sender.mainFrame &&
-          ['look', 'device', 'voice', 'storage', 'stats', 'notifications', 'github', 'githubRepos', 'githubChanges'].includes(which) &&
+          ['look', 'device', 'voice', 'phone', 'storage', 'stats', 'notifications', 'github', 'githubRepos', 'githubChanges'].includes(which) &&
           !overlay
         )
           win.webContents.send('fc-panel', which)
@@ -1540,7 +1545,12 @@ if (!app.requestSingleInstanceLock()) {
         doze: () => view && !view.webContents.isDestroyed() && view.webContents.setBackgroundThrottling(!!overlay || win.isMinimized()),
       })
       engine.guest = voice.guest
-      Object.assign(calls, voice.calls)
+      phone = require('./phone/desk.cjs').desk({
+        options, home, work, areas, save, confirm: hub.confirm, outside: (url) => shell.openExternal(url), problem: (e) => problems.slip(e) && problems.note('phone', e),
+        models: () => catalog, removed: () => bridge?.removed?.list() || [], level: (n) => calls.level(n), change: (quant) => calls.change({ quant, reload: !engine.state.loaded }),
+        state: () => ({ model: options.quant, level: options.level, busy: busy(), loaded: !!engine.state.loaded, phase: engine.state.phase }),
+      })
+      Object.assign(calls, voice.calls, phone.calls)
       for (const [k, f] of Object.entries(calls))
         ipcMain.handle(k, (e, ...args) => {
           if (e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame)
@@ -1576,7 +1586,10 @@ if (!app.requestSingleInstanceLock()) {
       ])
         win.on(evt, () => setImmediate(() => repaint(true)))
       win.on('focus', () => repaint())
-      powerMonitor.on('resume', () => repaint(true))
+      powerMonitor.on('resume', () => {
+        repaint(true)
+        void phone.sync()
+      })
       // Work that is not done yet keeps the window open, and the app itself asks what to do.
       const unfinished = () =>
         hub.writing ? 'git' : closing ? '' : backingUp ? 'backup' : online && busy() ? 'task' : ''
@@ -1623,6 +1636,7 @@ if (!app.requestSingleInstanceLock()) {
         require('./usage-stats.cjs').flush()
         closed = true
         voice?.close()
+        void phone?.close()
         require('./desk-tools.cjs').stop()
         require('./pro-bridge.cjs').stop()
         apps?.close()
