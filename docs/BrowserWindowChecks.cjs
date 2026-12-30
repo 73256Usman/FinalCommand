@@ -1888,7 +1888,7 @@ app.whenReady().then(async () => {
   })
   await check('Words that are no button are clicked all the same, and what else can be done with them is told', async () => {
     await go('/rightside'); assert.match(await act({ action: 'click', text: 'Show old files' }), /Old plan\.txt/); assert.match(await act({ action: 'click', text: 'Budget.xlsx' }), /These words only stand there as text\.[^]*"right_click" for its menu/)
-    const t = await go('/cells'); assert.match(await act({ action: 'click', text: '12' }), /"double_click" to change it/); assert.doesNotMatch(await act({ action: 'click', ref: ref(t, 'Like') }), /as text/)
+    const t = await go('/cells'); await act({ action: 'find', text: 'lamp' }); assert.match(await act({ action: 'double_click', ref: 77 }), /give them as text, such as \{"action":"double_click","text":"lamp"\}\. This/); assert.match(await act({ action: 'click', text: '12' }), /"double_click" to change it/); assert.doesNotMatch(await act({ action: 'click', ref: ref(t, 'Like') }), /as text/)
     await assert.rejects(act({ action: 'click', text: 'Articl' }), /Nothing to click carries the words "Articl"\. Give ref/)
   })
   await check('The menu of the right button is brought up and used', async () => {

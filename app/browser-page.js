@@ -1188,7 +1188,11 @@
       for (let x = base; x && x !== document.body && chain.length < 5; x = up(x)) chain.push(x)
       const line = chain.findIndex((x) => x.matches(LINE))
       const w = (globalThis.fcPull = { was: chain.map((x, i) => ({ p: x, on: up(x), kin: [...(up(x)?.children || [])], pose: line >= 0 && i > line ? null : sizes(x) ? '' : pose(x), ...away(x) })), start: null, over: null, from: outside(doc, p.x, p.y) })
-      for (const x of worlds()) for (const [type, k] of [['dragstart', 'start'], ['dragover', 'over']]) x.addEventListener(type, (ev) => { if (globalThis.fcPull === w) w[k] = ev }, true)
+      for (const x of worlds()) {
+        // Of words that are marked, only a copy of the text would be carried away. An earlier pull can have marked them.
+        x.getSelection()?.removeAllRanges()
+        for (const [type, k] of [['dragstart', 'start'], ['dragover', 'over']]) x.addEventListener(type, (ev) => { if (globalThis.fcPull === w) w[k] = ev }, true)
+      }
       return { ...w.from, wide: innerWidth, high: innerHeight }
     },
     // The browser itself carries it from here on, and the page has nothing against that.

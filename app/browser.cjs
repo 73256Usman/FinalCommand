@@ -322,7 +322,7 @@ class Browser {
     wc.on('input-event', (_e, x) => { if (/down|up|key|char|wheel/i.test(x?.type)) t[this.working ? 'did' : 'input'] = Date.now() })
     wc.on('dom-ready', () => (t.ready = Date.now()))
     // What the next page sends says nothing any more about the form that led to it.
-    wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = t.mouse = t.hovers = 0; t.prior = t.past = t.vain = t.stuck = null; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
+    wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = t.sought = ''; t.looks = t.mouse = t.hovers = 0; t.prior = t.past = t.vain = t.stuck = null; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
     // Where the person went themselves, their next keys are for the page.
     wc.on('did-navigate', () => { t.went = true; t.crashed = false; t.wants = null; this.unpaper(t); const own = !this.working && this.active === t.id && Date.now() - t.own < 20000; t.own = 0; if (own) this.keys?.(wc) })
     wc.on('focus', () => this.working || this.rest(t))
@@ -1220,6 +1220,7 @@ class Browser {
         const rest = bare ? ' ' + bare : further || ` ${this.whole(t)}, so scrolling does not help.`
         return head + `\n\n"${find}" is not on this page${near.length ? ` word for word.${further} These lines come closest:\n${near.join('\n')}` : '.' + rest + (fields.length ? `\nWhat can be filled in here:\n${fields.join('\n')}` : '')}`
       }
+      t.sought = String(find).trim()
       const show = new Set(hits.slice(0, 20).flatMap((i) => [i - 1, i, i + 1]))
       return say(p.lines.map((l, i) => (show.has(i) ? short(l, 600) : null)).filter((l) => l !== null), `${hits.length} ${hits.length === 1 ? 'place' : 'places'} with "${find}"${p.long?.length ? ', counting only the rows that are drawn now' : ''}`)
     }
@@ -1480,9 +1481,10 @@ class Browser {
     }
     const lost = (r, n, as = 'ref') => {
       const said = r?.said || ''
-      // A number that is not there can also be a guess, mostly at a part that stands there without one. A line of the page that the person spoke of shows how it is done.
-      const line = (this.current?.lines || []).map((l) => l.replace(/^(?:#+|-|\d+\.) /, '').trim()).filter((l) => l.length > 2 && !/\[\d+\]| \| /.test(l) && want.toLowerCase().includes(l.toLowerCase())).sort((a, b) => b.length - a.length)[0]
-      const by = /click$|^(?:hover|drag)$/.test(action) ? ` A part without a number is named by its words: ${as === 'to' ? 'give them as to' : `leave out ref and give them as text${line && action !== 'drag' ? `, such as ${JSON.stringify({ action, text: line })}` : ''}`}.` : ''
+      // A number that is not there can also be a guess, mostly at a part that stands there without one. What was looked for just now, or a line of the page that the person spoke of, shows how it is done.
+      const lines = this.current?.lines || [], sought = this.current?.sought, told = lines.map((l) => l.replace(/^(?:#+|-|\d+\.) /, '').trim()).filter((l) => l.length > 2 && !/\[\d+\]| \| /.test(l) && want.toLowerCase().includes(l.toLowerCase())).sort((a, b) => b.length - a.length)[0]
+      const words = sought && lines.some((l) => !/\[\d+\]/.test(l) && l.toLowerCase().includes(sought.toLowerCase())) ? sought : told
+      const by = /click$|^(?:hover|drag)$/.test(action) ? ` A part without a number is named by its words: ${as === 'to' ? 'give them as to' : `leave out ref and give them as text${words ? `, such as ${JSON.stringify({ action, text: words, ...(action === 'drag' && args.to && { to: args.to }) })}` : ''}`}.` : ''
       if (r?.error === 'gone') throw Object.assign(Error(said + `Number ${n} is not on this page, so ${said ? 'it was not used' : 'nothing was done'}. It belongs to an earlier page or was never given.${by} This is on the page now, with its own numbers:`), { gone: true })
       if (r?.error === 'disabled') throw Error(`${said}${r.say} is greyed out right now. Something else has to be filled in or chosen first.`)
       if (r?.error === 'fixed') throw Error(`${said}${r.say} takes no typing. Click it, then choose from what opens.`)
