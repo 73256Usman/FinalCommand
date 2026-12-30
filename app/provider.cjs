@@ -987,7 +987,7 @@ class Bridge {
       if (!compress) require('./overflow.cjs').again(body.messages, { kept, gone })
       const spoken = body.stream && !compress && !lookup && this.aloud?.(session, body.messages)
       // A thought before the first word is a second of silence. What the model knows by heart needs none, and a step that has to look keeps it.
-      if (spoken && liveTurn?.known && !liveTurn.truth?.act && body.messages.at(-1)?.role !== 'tool') body.chat_template_kwargs.enable_thinking = false
+      if (spoken && liveTurn?.known && !liveTurn.truth?.act && (frame?.step || 1) <= 1) body.chat_template_kwargs.enable_thinking = false
       let used = await measurePrompt(body.messages)
       // Close to the end of the room, old pictures are the first to go. They have been looked at.
       if (images.count && used + 1280 > capacity) {

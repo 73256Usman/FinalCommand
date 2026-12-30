@@ -19,6 +19,14 @@ test('The request comes after the general notes and before its own', () => {
   assert.deepEqual(order([ask, added, session]), [ask, added, session])
   assert.deepEqual(order([user('one'), user('two'), clock]), [user('one'), clock, user('two')])
 })
+test('What the model has read stays as it is when the time is told again ten minutes later', () => {
+  const ask = user([{ type: 'text', text: '<system-reminder>\nActive project: "A".\n</system-reminder>' }, { type: 'text', text: 'git status' }])
+  const later = note('Time sampled while preparing turn 2, step 1: later'), answer = { role: 'assistant', content: 'a' }, chat = [{ role: 'system', content: 's' }, ask, session, clock]
+  const send = (messages, question) => { const body = { messages: structuredClone(messages), tools: [{ function: { name: 'read' } }] }; require('../app/prompt-budget.cjs').fit(body, {}, { question }, 'work'); return order(body.messages) }
+  const one = send(chat, 'git status'), two = send([...chat, answer, user('and now?'), later], 'and now?')
+  assert.deepEqual(two.slice(0, one.length), one)
+  assert.deepEqual(two.slice(one.length), [answer, later, user('and now?')])
+})
 const engine = (letters, wait) => ({ asked: 0, json(_route, body, signal) {
   this.asked++
   this.rules = body.messages[0].content
