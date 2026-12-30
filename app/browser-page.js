@@ -154,11 +154,11 @@
     const sign = clean(own), told = e.getAttribute('aria-label') || said
     return cut(clean(told || (e.title && !/[\p{L}\p{N}]/u.test(sign) ? e.title : own) || e.title || e.alt || (field && !/^(?:submit|button|reset|image)$/.test(e.type) ? above(e) || e.name || meant(e) : hint(e) || (field && e.name))), 110)
   }
-  // Many buttons can carry the same word. Then the row it stands in tells which one it is.
   // The name of a month in some words, with its year.
   const MONTH = /(?<!\p{L})(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mär|mai|okt|dez|ene|abr|ago|dic|fév|avr|juin|juil|aoû|déc|gen|mag|giu|lug|ott)[\p{L}]*/iu
   const YEAR = /(?<!\d)20\d\d(?!\d)/, OF_MONTH = /(?<![\d:.$€£])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th|\.)?(?![\d:])/
   const month = (s) => { const m = MONTH.exec(s); return m ? [m[0], YEAR.exec(s)?.[0]].filter(Boolean).join(' ') : '' }
+  // Many buttons can carry the same word. Then the row it stands in tells which one it is.
   let twins = null
   const alike = () => {
     if (twins) return twins
@@ -593,17 +593,19 @@
     // The field that a site put in place of the one where somebody began to type.
     instead(n) { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; const f = find(n); return e && f && e !== f && typing(e) && !secret(e) && !f.contains(e) && !e.contains(f) ? id(e) : 0 },
     blur() { document.activeElement?.blur?.() },
-    // A field that suggests words while somebody types.
-    suggests(n) {
+    // A field that suggests words while somebody types. sure: only what says so itself, no guess from its name.
+    suggests(n, sure) {
       const e = find(n)
-      return !!e && (e.getAttribute('role') === 'combobox' || /list|both/.test(e.getAttribute('aria-autocomplete')) || !!e.getAttribute('aria-controls') || !!e.getAttribute('aria-owns') || !!e.closest('[role=combobox]') || !!e.list || /search|suche|buscar|recherche|cerca|where|from|to|city|address|name/i.test(e.type + ' ' + name(e)))
+      return !!e && (e.getAttribute('role') === 'combobox' || /list|both/.test(e.getAttribute('aria-autocomplete')) || !!e.getAttribute('aria-controls') || !!e.getAttribute('aria-owns') || !!e.closest('[role=combobox]') || !!e.list || (!sure && /search|suche|buscar|recherche|cerca|where|from|to|city|address|name/i.test(e.type + ' ' + name(e))))
     },
     // The field in which this site searches, or what brings it up: a sign with a glass, else the menu, where a narrow window has it. tried: what was clicked for that already.
     searcher(tried = []) {
       const word = /\b(?:search|find|look ?up|suche\w*|finden|buscar|busca|recherche\w*|chercher|cerca|zoek\w*|keywords?|query)\b/i
       const said = (e) => [name(e), e.placeholder, e.getAttribute('aria-label'), e.title, e.name, e.id, e.getAttribute('data-testid')].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ')
       const all = every('input,textarea,[contenteditable=true],[role=searchbox],[role=combobox]').filter((e) => seen(e) && kind(e) === 'field' && !secret(e) && !e.disabled && !e.readOnly && /^(?:|text|search|textarea|url)$/.test(e.tagName === 'INPUT' ? e.type : ''))
-      const rate = (e) => (e.type === 'search' || e.getAttribute('role') === 'searchbox' ? 6 : 0) + (word.test(said(e)) ? 5 : 0) + (/^(?:q|query|s|k|p|kw|search\w*)$/i.test(e.name || '') ? 4 : 0) + (e.closest('[role=search],search,form[action*="search" i],[class*="search" i],[id*="search" i]') ? 3 : 0) + (e.closest('header,[role=banner]') ? 1 : 0) - (/mail|newsletter|subscribe|phone|zip|password|coupon|comment|reply|message/i.test(said(e)) ? 9 : 0) - (e.closest('footer') ? 2 : 0)
+      // A sign with a glass right beside a field says it as well, whatever the field is called.
+      const glassy = (e) => { for (let p = up(e), i = 0; p && i < 4; p = up(p), i++) { const near = [...p.querySelectorAll('button,a,[role=button],input[type=submit],input[type=image],svg,i,span')].filter((x) => seen(x) && /^(?:button|link)$/.test(kind(x))); if (near.length) return near.length < 5 && near.some((x) => word.test(name(x))) } return false }
+      const rate = (e) => (glassy(e) ? 4 : 0) + (e.type === 'search' || e.getAttribute('role') === 'searchbox' ? 6 : 0) + (word.test(said(e)) ? 5 : 0) + (/^(?:q|query|s|k|p|kw|search\w*)$/i.test(e.name || '') ? 4 : 0) + (e.closest('[role=search],search,form[action*="search" i],[class*="search" i],[id*="search" i]') ? 3 : 0) + (e.closest('header,[role=banner]') ? 1 : 0) - (/mail|newsletter|subscribe|phone|zip|password|coupon|comment|reply|message/i.test(said(e)) ? 9 : 0) - (e.closest('footer') ? 2 : 0)
       const best = all.map((e) => ({ e, r: rate(e) })).filter((x) => x.r > 2).sort((a, b) => b.r - a.r)[0]
       if (best) return { n: id(best.e), name: name(best.e), lines: best.e.tagName === 'TEXTAREA' && best.e.getAttribute('role') !== 'combobox' && best.e.rows > 1, holds: clean(best.e.isContentEditable ? best.e.innerText : best.e.value) }
       const done = tried.map(find), signs = every('a,button,[role=button],summary,[onclick],svg,i,span,div').filter((e) => seen(e) && /^(?:button|link)$/.test(kind(e)) && !done.includes(e))
@@ -626,14 +628,21 @@
       const say = search ? /^\(?(?:search|find|look ?up|go|ok|show|submit|suchen?|finden|buscar|rechercher|cerca|zoeken)\b/i : /^\(?(?:search|send|post|submit|go|find|look ?up|reply|save|add|ok|apply|suchen|senden|buscar|enviar|rechercher|envoyer)\b/i
       const e = find(n), own = e?.form && [...e.form.elements].find((x) => (x.type === 'submit' || x.type === 'image') && seen(x) && (!search || !name(x) || say.test(name(x))))
       if (own) return { n: id(own), name: name(own) }
-      for (let p = e && up(e), i = 0; p && p !== document.body && i < 7; p = up(p), i++) {
+      for (let p = e && up(e), i = 0; p && i < 7; p = up(p), i++) {
         const all = [...p.querySelectorAll('button,a,input[type=button],[role=button],div,span,svg,i')].filter((x) => seen(x) && kind(x) === 'button' && !x.contains(e) && e.compareDocumentPosition(x) & 4)
-        const best = all.find((x) => say.test(name(x)))
+        // Of the whole page, only a button that plainly says search counts.
+        const best = all.find((x) => (p === document.body ? /^\(?(?:search|find|look ?up|suche|buscar|rechercher)\b/i : say).test(name(x)))
         if (best) return { n: id(best), name: name(best) }
       }
       return null
     },
     fields: () => every('input,textarea,select,[contenteditable],[role=combobox],[role=searchbox],[role=textbox]').filter((e) => seen(e) && /^(?:field|choice)$/.test(kind(e))).slice(0, 8).map((e) => about(e, kind(e)).slice(0, 120)),
+    // The part that carries these words, for a click that names no number.
+    called(words) {
+      const w = clean(words).toLowerCase(), all = w ? every('a,button,input,select,textarea,summary,[role],[onclick],[tabindex],label,li,td,div,span,svg').filter((e) => seen(e) && kind(e)) : []
+      const same = all.filter((e) => name(e).toLowerCase() === w), some = same.length ? same : all.filter((e) => name(e).toLowerCase().includes(w))
+      return { n: some.length === 1 ? id(some[0]) : 0, all: some.slice(0, 8).map((e) => about(e, kind(e))) }
+    },
     // Enter begins a new line here, and what was typed still stands in the field.
     lined: (n) => { const e = find(n); return !!e && (e.tagName === 'TEXTAREA' || e.isContentEditable) && !!clean(e.isContentEditable ? e.innerText : e.value) && !/^(?:combobox|searchbox)$/.test(e.getAttribute('role')) },
     // Whether the keys go into a field right now, such as the one inside of an open list.

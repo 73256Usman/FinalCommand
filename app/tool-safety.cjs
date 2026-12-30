@@ -97,7 +97,7 @@ function replay(state, call) {
   return !!(state?.mutations && mutation(call) && state.mutations.has(identity(call)))
 }
 // Steps in the browser that only look. The same answer twice means that a third look gives nothing either.
-const LOOKS = /"action"\s*:\s*"(?:read|find|tabs|errors|screenshot|pdf)"/i
+const LOOKS = /"action"\s*:\s*"(?:read|find|search|tabs|errors|screenshot|pdf)"/i
 // "Saved page 7.pdf (45 KB)" is no news after "Saved page 6.pdf (44 KB)".
 function told(content) {
   const s = JSON.stringify(content ?? '')
