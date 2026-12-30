@@ -122,7 +122,7 @@ test('Values are written in usual units', () => {
   const GB = 1024 ** 3
   const s = pc.overview({ name: 'PC', maker: 'Acme', model: 'Book', windows: 'Windows 11', build: '1.2', boot: '2026-01-01 08:00', up: 1571, zone: 'UTC', cpu: 'Chip', cores: 4, threads: 8, load: 7, total: 8 * 1024 ** 2, free: 2 * 1024 ** 2,
     gpus: [{ name: 'Card', driver: '1' }], drives: [{ id: 'C:', size: 100 * GB, free: 25 * GB, kind: 3 }, { id: 'E:', size: null }], battery: [{ left: 60, status: 1, minutes: 95 }] }, [])
-  for (const part of ['1 day 2 h 11 min', '8.0 GB in total, 2.0 GB free, 75% used', 'Drive C: 25.0 GB free of 100.0 GB\n', 'Battery: 60%, on battery, about 1 h 35 min left', '4 cores, 8 threads']) assert.ok(s.includes(part), part + '\n' + s)
+  for (const part of ['1 day 2 h 11 min', '8.0 GB in total, 2.0 GB free, 75% used', 'Drive C: 25.0 GB free of 100.0 GB, 75% full', 'Battery: 60%, on battery, about 1 h 35 min left', '4 cores, 8 threads']) assert.ok(s.includes(part), part + '\n' + s)
   assert.ok(!s.includes('Drive E'))
 })
 test('The PC really answers, and it is right', { skip: process.platform !== 'win32' }, async () => {

@@ -57,8 +57,9 @@ function overview(d, cards) {
     `Processor: ${String(d.cpu).trim()}, ${d.cores} cores, ${d.threads} threads, ${d.load}% busy now`,
     `Memory: ${size(d.total * 1024)} in total, ${size(d.free * 1024)} free, ${Math.round(100 - (d.free / d.total) * 100)}% used`,
     ...gpu,
-    // Without a percentage: "92% used" was once told aloud as a comfortable 92 percent, and "9% free" once stood on the screen as used.
-    ...list(d.drives).filter((x) => x.size).map((x) => `Drive ${String(x.id).replace(':', '')}${x.label ? ` (${x.label})` : ''}: ${size(x.free)} free of ${size(x.size)}${x.kind === 2 ? ', removable' : ''}`),
+    // "92% used" was once told aloud as a comfortable 92 percent, and "9% free" once stood on the screen as used. Without a percentage the model
+    // counts it itself, and "how full is my disk?" was answered with 84 and with 47 instead of 92 and 95. "Full" has only one meaning.
+    ...list(d.drives).filter((x) => x.size).map((x) => `Drive ${String(x.id).replace(':', '')}${x.label ? ` (${x.label})` : ''}: ${size(x.free)} free of ${size(x.size)}, ${Math.round(100 - (x.free / x.size) * 100)}% full${x.kind === 2 ? ', removable' : ''}`),
     ...(power.length ? power : ['Battery: none']),
   ].join('\n')
 }
