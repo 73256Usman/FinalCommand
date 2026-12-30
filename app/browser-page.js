@@ -185,6 +185,10 @@
   // What is there to be pulled to another place, such as a card on a board or an entry of a list to sort, and holds nothing that can be used by itself. The page says so, or the hand over it does and over what stands beside it as well: alone, that hand moves a picture or a map.
   const grabbed = (e) => { const re = /^(?:grab|move)$/; return !!up(e) && re.test(getComputedStyle(e).cursor) && !re.test(getComputedStyle(up(e)).cursor) }
   const loose = (e) => !/^(?:IMG|HTML|BODY)$/.test(e.tagName) && (e.getAttribute('draggable') === 'true' || (grabbed(e) && [e.previousElementSibling, e.nextElementSibling].some((x) => x && grabbed(x)))) && !e.querySelector(PARTS + ',[draggable=true]') && /[\p{L}\d]{2}/u.test(e.innerText || '') && clean(e.innerText).length < 400
+  // An entry among others of its kind: a card on a board, a row, a tile.
+  const LINE = 'li,tr,[draggable=true],[role=listitem],[role=row],[role=option],[role=treeitem]'
+  const twins = (a, b) => a !== b && a.tagName === b.tagName && (a.classList[0] || '') === (b.classList[0] || ''), paired = (x) => [...(up(x)?.children || [])].some((o) => twins(o, x))
+  const entry = (x) => x.matches(LINE) || grabbed(x) || (x.classList.length > 0 && paired(x))
   // A box with something waiting for a click, but without any sign of it. Only the page's own scripts can tell which ones these are, see ACTS in browser.cjs.
   const acts = new WeakSet()
   const waits = (e) => acts.has(e) && !/^(?:LABEL|UL|OL|DL|TABLE|TBODY|FORM|MAIN|BODY|HTML)$/.test(e.tagName) && !e.querySelector(PARTS) && !e.closest('a[href],button,[role=button],[role=link],[role=option],[role=tab],[role=menuitem]') && clean(e.innerText).length < 400 && tall(e) < innerHeight * 0.7
@@ -932,8 +936,11 @@
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   // What a person would call the way out of a window: a cross, or words that turn its offer down. "Cancel" is none of them: it can end what the request is about.
   const LEAVE = /^\(?(?:close|dismiss|no,? thanks?(?:[,.!:] ?.{0,80})?|no thank you|not now|maybe later|later|skip(?: (?:ad|this|for now))?|got it|continue (?:to (?:the )?(?:site|page|article)|without (?:accepting|agreeing|subscribing|registering|signing (?:in|up)|logging in|(?:an? )?(?:account|subscription)|ads?|supporting(?: us)?))|remind me later|schließen|nein danke|fermer|non merci|cerrar|no gracias|[x×✕✖⨯╳])\)?(?: (?:[\w'’-]+ ){0,3}(?:ad|dialog|modal|popup|pop-up|window|banner|message|overlay|layer|lightbox|prompt|notice|notification|announcement|info|promo|tooltip|toast|cart|basket|bag|menu|navigation|drawer|panel|side ?bar|sheet|filters?|search|gallery|preview|viewer|player|video|chat|widget|details|form))?\)?[.!]?$/i
-  // A riddle that keeps programs out: a piece to pull into its place, or a handle to slide. It stays with the person.
-  const RIDDLE = /captcha|geetest|yidun|datadome|arkose|(?:^|[\s_-])nc_\d|btn_slide|(?:slider?|puzzle|jigsaw)[-_]?(?:verify|verification|puzzle|piece)|(?<!\p{L})(?:slide|drag|swipe|pull|move|schieb\w*|zieh\w*|wisch\w*|gliss\w+|desli[zc]\w+|arrastr\w+)(?!\p{L})[^.!?]{0,60}(?:(?<!\p{L})to (?:verify|unlock|prove|secure your|complete the (?:puzzle|captcha|verification|security))|puzzle ?(?:piece|teil)|(?<!\p{L})(?:human|robot|mensch|roboter|humain|humano)(?!\p{L})|verifizier|entsperr|vérifi|déverrouill|verifica|desbloque)|[拖滑][^。]{0,20}(?:验证|拼图)|验证[^。]{0,10}[拖滑]/iu
+  // A riddle that keeps programs out: a piece to pull into its place, or a handle to slide. It stays with the person. Such checks are known by their names in the code, or by words that ask to pull something and say that it is about being let in.
+  const RIDDLES = /captcha|geetest|yidun|datadome|arkose|(?:^|[\s_-])nc_\d|btn_slide|(?:slider?|puzzle|jigsaw)[-_]?(?:verify|verification|puzzle|piece)/i
+  const TUG = String.raw`(?<!\p{L})(?:slide|drag|swipe|schieb\p{L}*|zieh\p{L}*|wisch\p{L}*|gliss\p{L}+|desli[zc]\p{L}+|arrast\p{L}+|trascin\p{L}+|scorr\p{L}+)(?!\p{L})`
+  const LET = String.raw`(?:(?<!\p{L})to (?:verify|unlock|prove|secure your|(?:complete|fit|solve|fill) the (?:puzzle|captcha|verification|security|gap))|(?<!\p{L})into (?:the gap|place)(?!\p{L})|puzzle|rompecabezas|quebra-cabeça|missing piece|(?:you are|you're|que eres|vous êtes|sei|você é|dass (?:sie|du)) (?:a |ein |un |um )?(?:human|mensch|humain|humano|umano)|are you a robot|human verification|verifizier\p{L}*|entsperr\p{L}*|bestätigen|vérifi\p{L}*|déverrouill\p{L}*|verificar(?!\p{L})|verificare|desbloque\p{L}*|sbloccar\p{L}*)`
+  const RIDDLE = new RegExp(`${TUG}[^!]{0,60}${LET}|${LET}[^!]{0,60}${TUG}|[拖滑][^。]{0,20}(?:验证|拼图|最右)|验证[^。]{0,10}[拖滑]`, 'iu')
   const spots = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.2], [0.5, 0.8], [0.08, 0.5], [0.92, 0.5]]
   const hit = (doc, x, y) => {
     let top = doc.elementFromPoint(x, y)
@@ -950,8 +957,12 @@
     for (let w = doc.defaultView; w !== window && w.frameElement; w = w.parent) { const f = w.frameElement.getBoundingClientRect(); x += f.left; y += f.top }
     return { x, y }
   }
-  // Where a part stands in the box around it. Scrolling is no move.
-  const away = (x) => { const b = x.getBoundingClientRect(), on = up(x), r = on?.getBoundingClientRect(); return { x: b.left - (r?.left || 0) + (on?.scrollLeft || 0), y: b.top - (r?.top || 0) + (on?.scrollTop || 0) } }
+  // The part under a point of the window, with the point as its own page counts it.
+  const under = (p) => { let doc = document, x = hit(doc, p.x, p.y); while (framed(x)) { const r = x.getBoundingClientRect(); p = { x: p.x - r.left, y: p.y - r.top }; doc = framed(x); x = hit(doc, p.x, p.y) } return { x: x || doc.body, p } }
+  // Where a part stands in the box around it. Scrolling is no move, also not for what stays in the window meanwhile.
+  const away = (x) => { const b = x.getBoundingClientRect(), on = up(x), r = on?.getBoundingClientRect(), how = getComputedStyle(x).position; if (how === 'sticky') return { x: 0, y: 0 }; if (how === 'fixed') return { x: b.left, y: b.top }; return { x: b.left - (r?.left || 0) + (on?.scrollLeft || 0), y: b.top - (r?.top || 0) + (on?.scrollTop || 0) } }
+  // What a page writes at a part to put it somewhere else, without giving it to another box.
+  const pose = (x) => { const c = getComputedStyle(x); return [c.position, c.left, c.top, c.transform, c.translate, c.marginLeft, c.marginTop, c.gridArea, c.order, ...(x.ownerSVGElement ? ['transform', 'x', 'y', 'cx', 'cy', 'd', 'points'].map((k) => x.getAttribute(k)) : [])].join() }
   // The page and the frames in it that belong to it. A mouse or a key is heard by the one in which it happens.
   const worlds = () => [window, ...[...document.querySelectorAll('iframe')].flatMap((f) => { try { return f.contentWindow.document ? [f.contentWindow] : [] } catch { return [] } })]
   // A clock, a bar that fills up or an advert changes the same spot again and again. That is no reason to wait for it.
@@ -1030,7 +1041,7 @@
       const doc = e.ownerDocument, box = () => [...spot.getClientRects()].find((r) => r.width > 1 && r.height > 1) || spot.getBoundingClientRect()
       const label = (top) => !!e.labels && [...e.labels].some((l) => l.contains(top)), free = (top) => !top || spot.contains(top) || top.contains(e) || label(top)
       // What is in view and free stays where it is: a menu that opened under the mouse closes when the page moves away from it.
-      const calm = () => { const c = middle(box()), top = hit(doc, c.x, c.y); return !!top && spot.contains(top) && inView(outside(doc, c.x, c.y)) }
+      const calm = () => { const c = middle(box()), top = hit(doc, c.x, c.y), o = outside(doc, c.x, c.y); return !!top && spot.contains(top) && inView(o) && (doc === document || under(o).x === top) }
       if (!calm()) spot.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
       await wait(60)
       const b = box()
@@ -1114,12 +1125,14 @@
     // near: of several, the one that stands closest to this part is meant, such as the entry of the same list.
     spot(words, near) {
       const w = clean(words).toLowerCase(), whole = wordsOf(w), says = (e) => clean(e.tagName === 'IMG' ? e.alt || e.title : kind(e) ? name(e) : clean(e.textContent) || told(e, 'aria-label', 'title')).toLowerCase(), fits = (e) => whole.test(says(e))
-      const all = new Set(w ? every('*').filter((e) => !SKIP.test(e.tagName) && !/^(?:BODY|HTML|OPTION|OPTGROUP|TITLE)$/.test(e.tagName) && (e.tagName === 'IMG' || kind(e) || e.textContent.length < 2000) && fits(e) && seen(e)) : [])
+      const all = new Set(w ? every('*').filter((e) => (!SKIP.test(e.tagName) || e.tagName === 'CANVAS') && !/^(?:BODY|HTML|OPTION|OPTGROUP|TITLE)$/.test(e.tagName) && (e.tagName === 'IMG' || kind(e) || e.textContent.length < 2000) && fits(e) && seen(e)) : [])
       // The innermost one is meant, and not every box around it.
       for (const e of [...all]) for (let p = up(e); p; p = up(p)) all.delete(p)
-      const lift = (e) => { for (let p = e, i = 0; p && i < 5; p = up(p), i++) if (kind(p)) return p.matches('a,button,label,[role=button],[role=link],[role=tab],[role=option],[role^=menuitem]') ? (fits(p) ? p : e) : clean(p.textContent) === clean(e.textContent) ? p : e; return e }
+      const lift = (e) => { for (let p = e, i = 0; p && i < 5; p = up(p), i++) if (kind(p)) return p.matches('a,button,label,[role=button],[role=link],[role=tab],[role=option],[role^=menuitem]') ? p : clean(p.textContent) === clean(e.textContent) ? p : e; return e }
       // Words that only a closed part of it holds are not on the page yet.
-      const some = [...new Set([...all].filter((e) => e.tagName === 'IMG' || kind(e) || !clean(e.textContent) || whole.test(clean(e.innerText ?? e.textContent).toLowerCase())).map(lift))], same = some.filter((e) => says(e) === w)
+      const some = [], known = new Set()
+      for (const e of all) if (e.tagName === 'IMG' || kind(e) || !clean(e.textContent) || whole.test(clean(e.innerText ?? e.textContent).toLowerCase())) { const x = lift(e); if (says(e) === w || says(x) === w) known.add(x); if (!some.includes(x)) some.push(x) }
+      const same = some.filter((e) => known.has(e))
       let left = same.length ? same : some
       const by = left.length > 1 && near && find(near)
       if (by) {
@@ -1128,17 +1141,39 @@
       }
       // Equal ones are told apart by the heading under which they stand.
       const heads = left.length > 1 && new Set(left.map(says)).size < left.length ? every('h1,h2,h3,h4,h5,h6,legend,caption').filter(seen) : [], under = (e) => { const h = heads.findLast((h) => h.compareDocumentPosition(e) & 4); return h ? `, under "${cut(clean(h.innerText), 60)}"` : '' }
-      return { n: left.length === 1 ? id(left[0]) : 0, exact: left.length === 1 && says(left[0]) === w, all: left.slice(0, 15).map((e) => about(e, kind(e) || (e.tagName === 'IMG' ? 'picture' : 'part')) + under(e)) }
+      return { n: left.length === 1 ? id(left[0]) : 0, exact: left.length === 1 && known.has(left[0]), all: left.slice(0, 15).map((e) => about(e, kind(e) || (e.tagName === 'IMG' ? 'picture' : 'part')) + under(e)) }
     },
     // The note that the system shows over a part after a moment. It stands nowhere on the page.
     note(n) { for (let p = find(n), i = 0; p && i < 4; p = up(p), i++) { const s = clean(p.getAttribute('title') || [...p.children].find((c) => c.tagName === 'title')?.textContent); if (s) return s === clean(p.innerText) ? '' : cut(s, 300) } return '' },
-    // Before something is pulled: the place where a hand takes hold of it, whether that is a riddle for a person, and where it stands now.
+    // Whether pulling this is a check that is only meant for a person. Another card that stands beside it says nothing about it.
+    riddle(n) {
+      for (let x = find(n), i = 0; x && x !== document.body && i < 5; x = up(x), i++) {
+        if (RIDDLES.test(told(x, 'id', 'class')) || RIDDLE.test(`${told(x, 'aria-label', 'title')} ${x.textContent.length < 300 ? clean(x.textContent) : ''}`)) return true
+        if (entry(x) && /\p{L}{2}/u.test(x.textContent)) break
+      }
+      return false
+    },
+    // What is written on a part or at a place, for the question before something is pulled there. entry: one of several of its kind, such as a card, whose words are about itself. drawn: a picture that a program draws, and whose change nobody can read.
+    signs(n, x, y) {
+      const e = n ? find(n) : under({ x, y }).x, words = [], says = (s) => /\p{L}{2}/u.test(s)
+      if (!e || /^(?:BODY|HTML)$/.test(e.tagName)) return { words }
+      let own = false
+      for (let p = e, i = 0; p && p !== document.body && i < 4; p = up(p), i++) {
+        own ||= entry(p)
+        // A handle without words belongs to the line around it.
+        for (const s of [name(p), clean(p.innerText)]) if (says(s) && s.length <= 200 && !words.includes(s)) words.push(s)
+        if (says(clean(p.innerText)) || own) break
+      }
+      const c = e.closest('canvas,svg,object,embed') || e.querySelector('canvas'), r = c?.getBoundingClientRect()
+      return { words, entry: own, drawn: !!r && r.width > 100 && r.height > 100 }
+    },
+    // Before something is pulled: the place where a hand takes hold of it, and where it stands now.
     pulls(n) {
       const e = find(n), chain = []
       if (!e) return { error: 'gone' }
-      // Many a row is only taken at its handle, and a card that the browser itself carries not at a link or a picture in it: that would go alone.
-      const grabs = (x) => /^(?:grab|grabbing|move|all-scroll|\w+-resize)$/.test(getComputedStyle(x).cursor), own = e.closest('[draggable=true]'), row = e.closest('li,tr,[role=listitem],[role=row],[role=option],[role=treeitem]') || e
-      const handle = !own && !grabs(e) && [...row.querySelectorAll('*')].find((x) => seen(x) && (grabs(x) || /(?:^|[-_ ])(?:drag|grip|handle|reorder)(?![a-z])/i.test(told(x, 'class', 'aria-label', 'title', 'data-testid'))))
+      // Many a row is only taken at its handle, and a card that the browser itself carries not at a link or a picture in it: that would go alone. A handle for the width moves nothing to another place.
+      const hand = (x) => getComputedStyle(x).cursor, grabs = (x) => /^(?:grab|grabbing|move|all-scroll)$/.test(hand(x)), sizes = (x) => /-resize$/.test(hand(x)), own = e.closest('[draggable=true]'), row = e.closest('th,[role=columnheader]') || e.closest(LINE) || e
+      const handle = !own && !grabs(e) && !sizes(e) && [...row.querySelectorAll('*')].find((x) => seen(x) && !sizes(x) && (grabs(x) || /(?:^|[-_ ])(?:drag|grip|handle|reorder)(?![a-z])/i.test(told(x, 'class', 'aria-label', 'title', 'data-testid').replace(/\S*resiz\S*/gi, ''))))
       let base = own || handle || e, r
       const doc = base.ownerDocument
       const alone = (x) => { for (let p = x; p; p = up(p)) { const d = p.getAttribute('draggable'); if (d === 'true' || (d !== 'false' && p.matches('a[href],img'))) return p } return null }
@@ -1147,13 +1182,14 @@
       if (!inView(outside(doc, middle(base.getBoundingClientRect()).x, middle(base.getBoundingClientRect()).y))) base.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
       const first = base
       let p = take(first)
-      // Of a link or a picture on a card, the card beside it is meant.
-      for (let x = up(first), i = 0; !p && !own && x && x !== document.body && i < 3 && x.getBoundingClientRect().height < innerHeight / 2; x = up(x), i++) p = take(x)
+      // Of a link or a picture on a card, the card beside it is meant, but never the list in which the card stands.
+      for (let x = first, i = 0; !p && !own && !entry(x) && up(x) && up(x) !== document.body && i < 3 && up(x).getBoundingClientRect().height < innerHeight / 2; i++) p = take((x = up(x)))
       if (!p) { take(first); p = at(spots[0]) }
       for (let x = base; x && x !== document.body && chain.length < 5; x = up(x)) chain.push(x)
-      const w = (globalThis.fcPull = { was: chain.map((x) => ({ p: x, on: up(x), i: [...(up(x)?.children || [])].indexOf(x), ...away(x) })), start: null, over: null, from: outside(doc, p.x, p.y) })
+      const line = chain.findIndex((x) => x.matches(LINE))
+      const w = (globalThis.fcPull = { was: chain.map((x, i) => ({ p: x, on: up(x), kin: [...(up(x)?.children || [])], pose: line >= 0 && i > line ? null : sizes(x) ? '' : pose(x), ...away(x) })), start: null, over: null, from: outside(doc, p.x, p.y) })
       for (const x of worlds()) for (const [type, k] of [['dragstart', 'start'], ['dragover', 'over']]) x.addEventListener(type, (ev) => { if (globalThis.fcPull === w) w[k] = ev }, true)
-      return { ...w.from, wide: innerWidth, high: innerHeight, riddle: chain.some((x) => RIDDLE.test(`${told(x, 'id', 'class', 'aria-label', 'title')} ${x.textContent.length < 300 ? clean(x.textContent) : ''}`)) }
+      return { ...w.from, wide: innerWidth, high: innerHeight }
     },
     // The browser itself carries it from here on, and the page has nothing against that.
     lifted: () => !!globalThis.fcPull?.start && !fcPull.start.defaultPrevented,
@@ -1163,34 +1199,65 @@
     async moved() {
       const w = globalThis.fcPull
       if (!w) return true
-      const place = () => w.was.map(({ p }) => (p.isConnected ? Object.values(away(p)).map(Math.round) : '')).join()
+      const place = () => w.was.map(({ p }) => (p.isConnected ? Object.values(away(p)).map(Math.round) : '')).join(), far = (a, b) => Math.abs(a.x - b.x) > 3 || Math.abs(a.y - b.y) > 3
       for (let last = '', i = 0; i < 12; i++) { const at = place(); if (at === last) break; last = at; await wait(100) }
       const left = w.was.filter(({ p }) => p.isConnected)
-      if (left.some(({ p, on, i, x, y }) => { if (up(p) !== on || [...on.children].indexOf(p) !== i) return true; const at = away(p); return Math.abs(at.x - x) > 3 || Math.abs(at.y - y) > 3 })) return true
+      const went = (o) => {
+        if (up(o.p) !== o.on) return true
+        // Its turn among those that stood beside it before. A line that came up there since then does not count, and neither does it when that line pushed everything down.
+        const old = new Set(o.kin), now = [...o.on.children], still = new Set(now), turn = (all) => all.filter((x) => old.has(x) && still.has(x)).indexOf(o.p)
+        return turn(now) !== turn(o.kin) || (o.pose !== null && far(away(o.p), o) && pose(o.p) !== o.pose)
+      }
+      if (left.some(went)) return true
       return left.length < w.was.length && 'anew'
     },
-    // Where to let go: over a part, or, where it is only the name of a column, over the list below that name and the box around both.
+    // The name of the box in which a part stands now, if that is another one than the place that was meant, such as the next column of a board. Two boxes of the same kind have their names at the same spot.
+    lodged(n, on, words, place) {
+      const got = (k, s) => { const x = find(k); if (x?.isConnected) return x; const c = s ? fcPage.spot(s) : null; return c?.n ? find(c.n) : null }, p = got(n, words), e = got(on, place)
+      if (!p || !e) return ''
+      const own = clean(p.innerText)
+      for (let g = e, way = []; g && g !== document.body && up(g); way.unshift([...up(g).children].indexOf(g)), g = up(g)) {
+        if (holds(g, p)) return ''
+        const other = [...up(g).children].find((x) => twins(x, g) && holds(x, p))
+        if (!other) continue
+        let name = other
+        for (const i of way) name = name?.children[i]
+        const said = !name || (name !== other && (holds(name, p) || holds(p, name))) ? '' : clean(way.length ? name.innerText : other.innerText.split('\n').find((l) => clean(l)))
+        return said && said.length < 80 && said !== own && !own.includes(said) && said !== clean(e.innerText) ? said : ''
+      }
+      return ''
+    },
+    // Where to let go: over a part. Of a part that is only the name of a place, such as the heading of a column, the list below it is meant, and the box around both.
     // go: brings it into view, which must not happen before something is taken hold of.
     lands(n, from, go) {
       const e = find(n), f = find(from)
       if (!e) return { error: 'gone' }
-      const big = (x) => { const r = x.getBoundingClientRect(); return seen(x) && r.width > 30 && r.height > 20 }, all = [e]
-      if (!e.closest('li,tr,[draggable=true],[role=listitem],[role=row],[role=option],[role=treeitem]')) for (let p = e, i = 0; p && p !== document.body && i < 3 && !(f && p !== e && holds(p, f)); p = up(p), i++) {
-        for (let x = p.nextElementSibling; x; x = x.nextElementSibling) if (big(x) && !(f && holds(x, f))) { all.push(x); break }
-        const box = up(p)
-        if (box && box !== document.body && big(box) && !(f && holds(box, f))) all.push(box)
+      const box = (x) => x.getBoundingClientRect(), free = (x) => { const r = box(x); return seen(x) && r.width > 30 && r.height > 20 && !(f && holds(x, f)) }
+      let col = null, list = null, around = null, card = !!kind(e)
+      for (let p = e, i = 0; !col && p && p !== document.body && i < 5; p = up(p), i++) if (paired(p)) col = p; else card ||= p.matches(LINE) || grabbed(p)
+      // A heading, or the first words in one of several boxes of the same kind.
+      const own = clean(e.innerText), first = col && col !== e && !card && own && own.length < 80 ? clean(col.innerText) : ''
+      const name = /^(?:H[1-6]|LEGEND|CAPTION|DT|TH|HEADER|SUMMARY)$/.test(e.tagName) || e.getAttribute('role') === 'heading' || (!!first && (first.startsWith(own) || first.replace(/^[^\p{L}]+/u, '').startsWith(own)))
+      for (let p = e, i = 0; p && p !== document.body && i < 4 && !(f && p !== e && holds(p, f)); p = up(p), i++) {
+        // What stands beside it and is of the same kind is another place. Without a name, only an empty box is taken for the place that the words are about.
+        for (let x = p.nextElementSibling; !list && x && !twins(x, p); x = x.nextElementSibling) if (free(x)) { if (name || !/[\p{L}\d]/u.test(x.innerText)) list = x; break }
+        if (p === col) break
+        if (name && up(p) && up(p) !== document.body && free(up(p))) around = up(p)
       }
-      const place = (x) => { const p = middle(x.getBoundingClientRect()); return outside(x.ownerDocument, p.x, p.y) }
+      // Of something that is larger than the window, the part that can be seen, and of a list the spot under its name.
+      const place = (x) => {
+        const r = box(x), v = x.ownerDocument.defaultView, l = Math.max(r.left, 0), t = Math.max(r.top, 0), right = Math.min(r.right, v.innerWidth), low = Math.min(r.bottom, v.innerHeight), p = l < right && t < low ? { x: (l + right) / 2, y: (t + low) / 2 } : middle(r), m = middle(box(e)).x
+        if (x === list && m > l && m < right) p.x = m
+        return outside(x.ownerDocument, p.x, p.y)
+      }
       if (go && !inView(place(e))) e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
-      const places = [...new Set(all)].map(place)
-      return { all: (go ? places.filter(inView) : places).slice(0, 3) }
+      const places = [...new Set((name ? [list, around, e] : [e, list]).filter(Boolean))].map(place)
+      return { all: go ? places.filter(inView) : places }
     },
     // The same without a mouse, for a window that nobody sees: first with the means of the browser, and where the page does not use them, step by step as a mouse goes.
     async carry(ends) {
       const from = globalThis.fcPull?.from
       if (!from || !ends.length) return false
-      // The part under a point, with the point as its own page counts it.
-      const under = (p) => { let doc = document, x = hit(doc, p.x, p.y); while (framed(x)) { const r = x.getBoundingClientRect(); p = { x: p.x - r.left, y: p.y - r.top }; doc = framed(x); x = hit(doc, p.x, p.y) } return { x: x || doc.body, p } }
       const at = (p) => ({ bubbles: true, cancelable: true, composed: true, view: window, clientX: p.x, clientY: p.y }), on = under(from).x
       const mouse = (t, to, held) => { const { x, p } = under(to); for (const k of ['pointer' + t, 'mouse' + t]) x.dispatchEvent(new (k.startsWith('p') ? PointerEvent : MouseEvent)(k, { ...at(p), button: t === 'move' && k.startsWith('p') ? -1 : 0, buttons: held ? 1 : 0, ...(k.startsWith('p') ? { pointerType: 'mouse', isPrimary: true, pointerId: 1 } : {}) })) }
       mouse('down', from, true)
@@ -1449,7 +1516,7 @@
       const e = find(n), own = e?.form && [...e.form.elements].find((x) => (x.type === 'submit' || x.type === 'image') && seen(x) && (!search || !name(x) || say.test(name(x))))
       if (own) return { n: id(own), name: name(own) }
       for (let p = e && up(e), i = 0; p && i < 7; p = up(p), i++) {
-        const all = [...p.querySelectorAll('button,a,input[type=button],[role=button],div,span,svg,i')].filter((x) => seen(x) && kind(x) === 'button' && !x.contains(e) && e.compareDocumentPosition(x) & 4)
+        const all = [...p.querySelectorAll('button,a,input[type=button],[role=button],div,span,svg,i')].filter((x) => seen(x) && kind(x) === 'button' && !loose(x) && !x.contains(e) && e.compareDocumentPosition(x) & 4)
         // Of the whole page, only a button that plainly says search counts.
         const best = all.find((x) => (p === document.body ? /^\(?(?:search|find|look ?up|suche|buscar|rechercher)\b/i : say).test(name(x)))
         if (best) return { n: id(best), name: name(best) }

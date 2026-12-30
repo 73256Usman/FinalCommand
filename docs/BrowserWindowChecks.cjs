@@ -403,6 +403,26 @@ addEventListener('pointermove',move);addEventListener('pointerup',up)}}</script>
   '/order': `<title>Order</title><style>li{height:30px;width:260px;user-select:none}.grip{cursor:grab}</style><h2>Songs</h2><ol id=a><li>River<li>Stone<li>Cloud<li>Ember</ol><h2>Steps</h2><ol id=c><li><span class=grip>⠿</span> Wash<li><span class=grip>⠿</span> Peel<li><span class=grip>⠿</span> Cook</ol><h2>Bag</h2><ul><li class=grip>Bread<li class=grip>Milk</ul><div class=grip>A map of the town</div><script>for(const l of [a,c])l.onmousedown=(e)=>{const k=e.target.closest('li');if(!k||(l===c&&!e.target.matches('.grip')))return;e.preventDefault();const move=(x)=>{const on=[...l.children].find((r)=>{const b=r.getBoundingClientRect();return r!==k&&x.clientY>b.top&&x.clientY<b.bottom});if(on)[...l.children].indexOf(on)>[...l.children].indexOf(k)?on.after(k):on.before(k)};addEventListener('mousemove',move);addEventListener('mouseup',()=>removeEventListener('mousemove',move),{once:true})}</script>`,
   '/crate': `<title>Crate</title><style>.i{width:90px;padding:9px;border:1px solid;position:relative;user-select:none}#z{width:200px;height:120px;border:1px dashed;margin-top:60px}#h{width:12px;height:60px;background:#888;position:absolute;left:300px;top:20px}</style><div class=i id=i>Apples</div><div id=z>Crate: <b id=n>0</b> boxes</div><div class=i id=j>Old notes</div><div id=y style="width:200px;height:60px;border:1px dashed">Trash</div><div id=h aria-label="Width of the side" role=separator></div><p id=w>300 wide</p><script>const drag=(e,end)=>{e.onpointerdown=(d)=>{e.setPointerCapture(d.pointerId);const move=(m)=>{e.style.left=m.clientX-d.clientX+'px';e.style.top=m.clientY-d.clientY+'px'};e.addEventListener('pointermove',move);e.addEventListener('pointerup',(u)=>{e.removeEventListener('pointermove',move);end(u);},{once:true})}},over=(u,x)=>{const b=x.getBoundingClientRect();return u.clientX>b.left&&u.clientX<b.right&&u.clientY>b.top&&u.clientY<b.bottom},home=(e)=>{e.style.transition='all .3s';e.style.left=e.style.top='0px'};drag(i,(u)=>{if(over(u,z))n.textContent=+n.textContent+1;home(i)});drag(j,(u)=>{over(u,y)?j.remove():home(j)});h.onpointerdown=()=>{const move=(m)=>{h.style.left=m.clientX+'px';w.textContent=m.clientX+' wide'};addEventListener('pointermove',move);addEventListener('pointerup',()=>removeEventListener('pointermove',move),{once:true})}</script>`,
   '/slidelock': `<title>Check</title><div class=slide-verify style="width:300px;height:40px;border:1px solid"><div id=k role=button aria-label=Handle style="width:40px;height:40px;background:#48f"></div><span>Slide to verify that you are human</span></div><script>k.onpointerdown=()=>document.title='Touched'</script>`,
+  // The same without a word in the code about what it is, and with a handle that says that it can be set to a number.
+  '/fitpiece': `<title>Check</title><div style="width:300px;height:40px;border:1px solid"><div id=k role=slider tabindex=0 aria-label=Handle aria-valuemin=0 aria-valuemax=100 aria-valuenow=0 style="width:40px;height:40px;background:#48f"></div><span>Drag the slider to fit the puzzle</span></div><script>k.onpointerdown=k.onkeydown=()=>document.title='Touched'</script>`,
+  // A handle without a word about what it does. That stands on the line around it.
+  '/slidepay': `<title>Pay</title><div style="width:320px;height:44px;border:1px solid;position:relative"><div id=h role=button tabindex=0 aria-label=Handle style="width:44px;height:44px;background:#393;position:absolute;left:0;top:0"></div><span style="margin-left:90px">Slide to pay 49,00 €</span></div><script>h.onpointerdown=()=>document.title='Paid'</script>`,
+  // A board on which a card already goes into each list that the mouse crosses. ?full: the last list takes none. ?stuck: a line over the board says no, and the card goes back. ?li: the columns are entries of a list themselves. ?tall: they are longer than the window.
+  '/lanes': `<title>Lanes</title><style>body{margin:8px}#b{display:flex;gap:16px;padding:0;list-style:none}.c{width:170px;border:1px solid}.l{min-height:140px}.k{padding:8px;border:1px solid;margin:4px;user-select:none}h2{font-size:15px;margin:4px}.x{display:none}.l:hover .x{display:block}</style><script>
+const how=location.search,tag=how.includes('li')?'li':'div'
+document.write('<'+(tag=='li'?'ul':'div')+' id=b>'+[['To do',['Pull request: add email verification','Order paint']],['Doing',['Fix the lamp']],['Done',[]]].map(([h,all])=>'<'+tag+' class=c><h2>'+h+'</h2><div class=l'+(how.includes('tall')?' style="height:1900px"':'')+'>'+all.map((x)=>'<div class=k>'+x+'</div>').join('')+'<span class=x>Add a card</span></div></'+tag+'>').join('')+'</'+(tag=='li'?'ul':'div')+'>')
+for(const k of document.querySelectorAll('.k'))k.onmousedown=(e)=>{const was=k.parentElement,next=k.nextSibling,move=(x)=>{const l=document.elementFromPoint(x.clientX,x.clientY)?.closest('.l');if(l&&l!==k.parentElement&&!(how.includes('full')&&l===document.querySelectorAll('.l')[2]))l.prepend(k)};addEventListener('mousemove',move);addEventListener('mouseup',()=>{removeEventListener('mousemove',move);if(how.includes('stuck')){was.insertBefore(k,next);if(!document.getElementById('no'))b.insertAdjacentHTML('beforebegin','<p id=no>You may not move this card</p>')}},{once:true})}</script>`,
+  // Two places beside each other. The first one takes nothing.
+  '/zones': `<title>Zones</title><style>.z{display:inline-block;width:160px;height:70px;border:1px dashed}.f{padding:8px;border:1px solid;width:200px;margin:6px}</style><div><div class=z>Archive</div> <div class=z id=t>Trash</div></div><div class=f id=f draggable=true>Invoice 12</div><script>t.ondragover=(e)=>e.preventDefault();t.ondrop=()=>f.remove()</script>`,
+  // Pictures that fill their tiles, and the head of a table with handles for the width.
+  '/tiles': `<title>Tiles</title><style>#g{display:grid;grid-template-columns:120px 120px 120px;gap:10px;padding:0;list-style:none}li{height:80px}img{width:120px;height:80px;display:block;background:#9bd}th{width:140px;position:relative;border:1px solid;user-select:none}i{position:absolute;right:0;top:0;width:8px;height:100%;cursor:ew-resize}</style><ul id=g>${[1, 2, 3].map((x) => `<li><img alt="Picture ${x}" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>"></li>`).join('')}</ul><table><tr id=h>${['Name', 'Price', 'Date'].map((x) => `<th>${x}<i class=resize-handle></i></th>`).join('')}</tr></table><p id=o></p><script>
+const sort=(l,what)=>l.onmousedown=(e)=>{if(e.target.matches('i'))return void(o.textContent='Another width');const k=e.target.closest(what);if(!k)return;e.preventDefault();const move=(x)=>{const on=document.elementFromPoint(x.clientX,x.clientY)?.closest(what);if(on&&on!==k&&on.parentElement===l)[...l.children].indexOf(on)>[...l.children].indexOf(k)?on.after(k):on.before(k)};addEventListener('mousemove',move);addEventListener('mouseup',()=>removeEventListener('mousemove',move),{once:true})};sort(g,'li');sort(h,'th')</script>`,
+  // What is put on a drawing stands nowhere as text.
+  '/paint': `<title>Paint</title><div id=c1 draggable=true style="width:80px;border:1px solid">Circle</div><canvas id=c aria-label="Drawing" role=img width=400 height=300 style="border:1px solid"></canvas><script>let n=0;c.ondragover=(e)=>e.preventDefault();c.ondrop=(e)=>{document.title='Drawn '+ ++n;c.getContext('2d').fillRect(9,9,30,30)}</script>`,
+  // A bar that lies over the lower end of the window, and under it a part in a frame.
+  '/barred': `<title>Barred</title><body style="height:2200px"><iframe src=/inbar style="position:absolute;top:460px;width:500px;height:300px"></iframe><div id=bar style="position:fixed;bottom:0;left:0;right:0;height:180px;background:#ffc">Our newest offers</div><script>bar.onclick=()=>document.title='Bar'</script>`,
+  '/inbar': `<title>Inner</title><button id=q style="margin-top:210px" onclick="top.document.title='Reached'">Look it up</button>`,
+  '/worded': `<title>Worded</title><form onsubmit="document.title='Sent';return false"><button aria-label="Submit your order"><span>Continue</span></button></form>`,
 }
 const server = http.createServer((q, r) => {
   const p = q.url.split('?')[0]
@@ -1872,7 +1892,8 @@ app.whenReady().then(async () => {
     await assert.rejects(act({ action: 'click', text: 'Articl' }), /Nothing to click carries the words "Articl"\. Give ref/)
   })
   await check('The menu of the right button is brought up and used', async () => {
-    await go('/rightside'); const m = await act({ action: 'right_click', text: 'Budget.xlsx' }); assert.match(m, /^Clicked part "Budget\.xlsx" with the right button\.\n[^]*button "Rename"[^]*button "Copy"/)
+    await go('/rightside'); assert.match(await act({ action: 'right_click', ref: 77 }, { want: 'On the page, rename "Budget.xlsx" to "Old budget.xlsx".' }), /give them as text, such as \{"action":"right_click","text":"Budget\.xlsx"\}\. This is on the page now/)
+    const m = await act({ action: 'right_click', text: 'Budget.xlsx' }); assert.match(m, /^Clicked part "Budget\.xlsx" with the right button\.\n[^]*button "Rename"[^]*button "Copy"/)
     await act({ action: 'click', ref: ref(m, 'Rename') }); assert.equal(await js('document.querySelector("ul").innerText'), 'Trip plan.txt\nRenamed'); assert.match(await act({ action: 'right_click', text: 'Two files' }), /The page has no menu of its own there\.$/)
   })
   for (const way of ['native', 'mouse']) await check(`A card is pulled to another column of a board: ${way}`, async () => {
@@ -1887,7 +1908,46 @@ app.whenReady().then(async () => {
   })
   for (const way of ['native', 'mouse']) await check(`What goes back to its place is not told as moved: ${way}`, async () => {
     await go(`/planks?${way}&stuck`); const go2 = () => act({ action: 'drag', text: 'Order paint', to: way === 'native' ? 'Done' : 'Fix the lamp' }); assert.match(await go2(), /^"Order paint" was pulled to "[^"]+", but it went back to where it was\. Look for/); if (way === 'native') assert.match(await go2(), /This is the second time, so do not try it again\./)
-    if (way === 'native') for (const [stuck, said] of [['&stuck', /, but the page shows the same as before\. Look for/], ['', /^Pulled "Order paint" to "Done"\./]]) { await go('/planks?native&anew' + stuck); assert.match(await go2(), said) }
+  })
+  for (const [stuck, said] of [['&stuck', /, but the page shows the same as before\. Look for/], ['', /^Pulled "Order paint" to "Done"\./]]) await check(`A board that draws all of its cards once more after a pull is ${stuck ? 'not taken for a change' : 'told as changed when it is'}`, async () => {
+    await go('/planks?native&anew' + stuck); assert.match(await act({ action: 'drag', text: 'Order paint', to: 'Done' }), said)
+  })
+  // The answer is no, but not to the question about the site.
+  const no = { full: false, ask: async (x) => { asks.push(x); if (!/^Use /.test(x)) throw Error('Cancelled') } }
+  const lanes = () => js(`[...document.querySelectorAll('.c')].map((c)=>[...c.querySelectorAll('.k')].map((k)=>k.textContent).join('+')).join(' | ')`)
+  for (const how of ['', '?li', '?tall']) await check(`A card reaches the column that was named, and not one that it only crossed: ${how || 'plain'}`, async () => {
+    await go('/lanes' + how); const said = await act({ action: 'drag', text: 'Order paint', to: 'Done' }); assert.equal(await lanes(), 'Pull request: add email verification | Fix the lamp | Order paint', said); assert.match(said, /^Pulled "Order paint" to "Done"\.\n/)
+  })
+  await check('A card that ended in another column is told as such, and one that only speaks of a pull is no check for people', async () => {
+    await go('/lanes?full'); const said = await act({ action: 'drag', text: 'Pull request: add email verification', to: 'Done' }); assert.equal(await lanes(), 'Order paint | Pull request: add email verification+Fix the lamp | ', said); assert.match(said, /^"Pull request: add email verification" was pulled to "Done", but it stands in "Doing" now\./)
+  })
+  await check('A line that says no is no sign that the card moved, and neither is what only shows under the mouse', async () => {
+    await go('/lanes?stuck'); const one = await act({ action: 'drag', text: 'Order paint', to: 'Done' }); assert.match(one, /^Pulled "Order paint" to "Done"\. It stands where it was before, so go by what the page says now\.\n[^]*You may not move this card/); assert.doesNotMatch(one, /Add a card/)
+    assert.match(await act({ action: 'drag', text: 'Order paint', to: 'Fix the lamp' }), /^"Order paint" was pulled to "Fix the lamp", but it went back to where it was\./)
+  })
+  await check('A name of a place is no direction, and the place beside the one that was named gets nothing', async () => {
+    await go('/zones'); await assert.rejects(act({ action: 'drag', text: 'Invoice 12', to: 'Downloads' }), /carries the words "Downloads"/)
+    assert.match(await act({ action: 'drag', text: 'Invoice 12', to: 'Archive' }), /^"Invoice 12" was pulled to "Archive", but it went back/); assert.equal(await js('!!document.getElementById("f")'), true)
+  })
+  await check('What lies at the end of a distance is asked about as well', async () => {
+    await go('/zones'); const [x, y] = await js('(()=>{const m=(e)=>{const r=e.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]},a=m(f),b=m(t);return[b[0]-a[0],b[1]-a[1]].map(Math.round)})()')
+    await assert.rejects(act({ action: 'drag', text: 'Invoice 12', to: `right ${x} and up ${-y}` }, no), /Cancelled/); assert.equal(asks.at(-1), 'Pull "Invoice 12" to "Trash"?'); assert.equal(await js('!!document.getElementById("f")'), true)
+  })
+  await check('A handle that pays is asked about, also where only the line around it says so', async () => {
+    const t = await go('/slidepay'); answer = false; await assert.rejects(act({ action: 'drag', ref: ref(t, 'Handle'), to: 'right 270' }), /Cancelled/); assert.match(asks.at(-1), /^Pull "Handle" to /); assert.equal(await js('document.title'), 'Pay')
+  })
+  await check('A picture that fills its tile is put into another order, and so is a column beside a handle for the width', async () => {
+    await go('/tiles'); await act({ action: 'drag', text: 'Picture 1', to: 'Picture 3' }); assert.equal(await js('[...g.querySelectorAll("img")].map((x)=>x.alt.slice(-1)).join("")'), '231')
+    await act({ action: 'drag', text: 'Price', to: 'Name' }); assert.equal(await js('h.innerText.replace(/\\s+/g," ").trim()+o.textContent'), 'Price Name Date')
+  })
+  await check('What is put on a drawing is put there once, and that nobody can read it is said', async () => {
+    const t = await go('/paint'), said = await act({ action: 'drag', text: 'Circle', to: /\[(\d+)\] \w+ "Drawing"/.exec(t)?.[1] || 'Drawing' }); assert.match(said, /This is a drawing, and what changed in it cannot be read as text/); assert.equal(await js('document.title'), 'Drawn 1')
+  })
+  await check('A part in a frame is not clicked through a bar of the page around it', async () => {
+    const t = await go('/barred'); await act({ action: 'click', ref: ref(t, 'Look it up') }); assert.equal(await js('document.title'), 'Reached')
+  })
+  await check('Words inside of a button that sends are asked about like the button', async () => {
+    await go('/worded'); await assert.rejects(act({ action: 'click', text: 'Continue' }, no), /Cancelled/); assert.match(asks.at(-1), /Submit your order/); assert.equal(await js('document.title'), 'Worded')
   })
   await check('What is there to be pulled has a number, and something that stands alone under the same hand has none', async () => {
     assert.match(await go('/planks?native'), /Write the report\[\d+\]\nCall the plumber\[\d+\]\nOrder paint\[\d+\]/); assert.match(await go('/planks?native&link'), /\n ?Order paint\[\d+\] ?\n/)
@@ -1903,12 +1963,13 @@ app.whenReady().then(async () => {
     await go('/crate'); assert.match(await act({ action: 'drag', text: 'Apples', to: 'boxes' }), /^Pulled "Apples" to /); assert.equal(await js('n.textContent'), '1')
   })
   await check('A handle is pulled by a distance, and the bin is asked about first', async () => {
-    await go('/crate'); await act({ action: 'drag', text: 'Width of the side', to: '120 px to the right' }); assert.match(await js('w.textContent'), /^42\d wide$/)
+    await go('/crate'); await act({ action: 'drag', text: 'Width of the side', to: '120 px to the right' }); assert.match(await js('w.textContent'), /^42\d wide$/); assert.match(await act({ action: 'drag', text: 'Width of the side', to: 'right 5000' }), /to right 5000 \(only \d{3} px, because the page ends there\)\./)
     const said = []; await assert.rejects(act({ action: 'drag', text: 'Old notes', to: 'Trash' }, { full: false, ask: async (x) => { said.push(x); if (/^Pull/.test(x)) throw Error('Cancelled') } }), /Cancelled/); assert.equal(said.at(-1), 'Pull "Old notes" to "Trash"?'); assert.equal(await js("!!document.getElementById('j')"), true)
     await act({ action: 'drag', text: 'Old notes', to: 'Trash' }); assert.equal(await js("!!document.getElementById('j')"), false); await assert.rejects(act({ action: 'drag', text: 'Apples' }), /Say with "to" where it goes/)
   })
   await check('A handle that proves that a person is there is left to the person', async () => {
     const t = await go('/slidelock'); await assert.rejects(act({ action: 'drag', ref: ref(t, 'Handle'), to: 'right 250' }), /only meant for a person/); assert.equal(await js('document.title'), 'Check')
+    const p = await go('/fitpiece'), h = ref(p, 'Handle'); for (const x of [{ action: 'drag', ref: h, to: 'right 100' }, { action: 'type', ref: h, text: '40' }]) await assert.rejects(act(x), /only meant for a person/); assert.equal(await js('document.title'), 'Check')
   })
   if (process.env.FC_LIVE) await check('Real pages', async () => {
     for (const u of process.env.FC_LIVE.split(' ')) { const at = Date.now(), t = await act({ action: 'open', url: u }); console.log('---', u, Date.now() - at, 'ms', t.length, 'characters\n' + t.slice(0, +process.env.FC_SHOW || 700)) }

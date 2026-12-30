@@ -53,8 +53,13 @@ const SIGN = /^(?:[0-9a-f-]{24,}|[^]*[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[^]*|(?=[^]*
 const GATE = /verify(?:ing)? (?:that )?you(?:'re| are) (?:a )?human|are you (?:a )?(?:human|robot)|i'?m not a robot|checking (?:your browser|if the site connection is secure)|just a moment\.\.\.|unusual traffic|press (?:&|and) hold\b[^]{0,80}\b(?:human|robot|bot|verif\w+)|solve the challenge|client challenge|human verification|performing security verification|security checkpoint|(?:prove|confirm) (?:that )?you(?:'re| are) (?:not a (?:ro)?bot|(?:a )?human)|you have been blocked|pardon our interruption|enable javascript and cookies to continue|complete the (?:security check|captcha)/i
 // This PC, a device of the home network by its number, or one word with a port such as nas:5000.
 const NEAR = /^(?:(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?|(?!tel:|sms:)[a-z][\w-]*:(?:80|443|\d{4,5}))(?:[/?#]|$)/i
+// A place that takes something away for good. ONLY: that is all of its name.
+const BINS = String.raw`(?:trash(?: ?can)?|(?:recycl(?:e|ing) |rubbish |waste )bin|garbage|(?:recently |items? )?deleted(?: (?:items|files|messages|photos))?|papierkorb|gelöschte\p{L}*(?: \p{L}+)?|corbeille|poubelle|(?:éléments |messages )?supprimés|papelera|basura|(?:elementos )?eliminados|cestino|(?:posta )?eliminata|lixeira|lixo|(?:itens )?excluídos)`
+const BIN = new RegExp(`(?<!\\p{L})(?:${BINS}|delete|remove|erase|löschen|entfernen|supprimer|eliminar|borrar|elimina(?:re)?|excluir|apagar)(?!\\p{L})|^\\W*bin\\W*$`, 'iu'), ONLYBIN = new RegExp(`^\\W*(?:${BINS}|bin)[^\\p{L}]*$`, 'iu')
+// Words that say that pulling is how something is done there, such as "Slide to pay".
+const SWIPE = /(?<!\p{L})(?:slide|swipe|drag|drop|pull|wisch\p{L}*|schieb\p{L}*|zieh\p{L}*|gliss\p{L}*|desli[zc]\p{L}*|arrast\p{L}*|trascin\p{L}*|scorr\p{L}*)(?!\p{L})/iu
+const ONLYPERSON = 'This is a check that is only meant for a person, so nothing was moved. Say that the person has to do it in the browser panel, then use action "wait".'
 // A button that only takes something away.
-const BIN = /(?<!\p{L})(?:trash|(?:recycle ?)?bin|garbage|papierkorb|corbeille|papelera|basura)(?!\p{L})/iu
 const OFF = /(?<!\p{L})(?:hide|close|less|collapse|dismiss|clear|remove|delete|discard|reset|cancel|got it|ausblenden|schließen|weniger|löschen|entfernen|zurücksetzen|fermer|masquer|effacer|supprimer|cerrar|ocultar|borrar|quitar)(?!\p{L})|^\W*[x×✕✖⨯]\W*$/iu
 const CRASHED = 'The page stopped working. Use action "reload" to load it again.'
 const LATE = 'The page has not finished loading, so nothing on it can be read yet. Use action "wait" to give it more time. If it still does not answer, tell the person that this site does not answer.'
@@ -175,12 +180,15 @@ const swapped = (a, b) => {
 }
 // The same step under another name.
 const STEPS = { doubleclick: 'double_click', dblclick: 'double_click', rightclick: 'right_click', context_menu: 'right_click', contextmenu: 'right_click', mouseover: 'hover', mouse_over: 'hover', hover_over: 'hover', drag_and_drop: 'drag', drag_drop: 'drag', drag_to: 'drag' }
-// "right 200", "200 px to the left", "down 50 and right 20": how far something is to be pulled, and which way.
-const WAY = /(left|right|up|down)(?:wards?)?\D{0,12}?(\d{1,4})|(\d{1,4})\D{0,16}?(left|right|up|down)(?:wards?)?/gi
-const toward = (s) => {
+// "right 200", "200 px to the left", "down 50 and right 20": how far something is to be pulled, and which way. "Downloads" and "Up next (2)" are names of places. only: a direction without a distance.
+const SMALL = String.raw`(?:\s|[,;:+()-]|px|pixels?|points?|by|to|the|and|then|about|a|bit|little|further|more)*`, SIDE = String.raw`(?<!\p{L})(left|right|up|down)(?:wards?)?(?!\p{L})`
+const WAY = new RegExp(`${SIDE}${SMALL}(\\d{1,4})|(\\d{1,4})${SMALL}${SIDE}`, 'giu'), WAYS = new RegExp(`^${SMALL}(?:(?:${SIDE}${SMALL}\\d{1,4}|\\d{1,4}${SMALL}${SIDE})${SMALL})+$`, 'iu'), ONLY = new RegExp(`^${SMALL}${SIDE}${SMALL}$`, 'iu')
+const toward = (s, only) => {
   const by = { x: 0, y: 0 }
-  const rest = String(s).replace(WAY, (_all, a, m, k, b) => { const w = (a || b).toLowerCase(), far = Number(m || k) * (/^(?:left|up)$/.test(w) ? -1 : 1); by[/^(?:left|right)$/.test(w) ? 'x' : 'y'] += far; return ' ' })
-  return (by.x || by.y) && !/[\p{L}\d]/u.test(rest.replace(/\b(?:px|pixels?|points?|by|to|the|and|then|about)\b/gi, ' ')) ? by : null
+  if (only && ONLY.test(s)) s += ' 100'
+  if (!WAYS.test(s)) return null
+  for (const [, a, m, k, b] of String(s).matchAll(WAY)) { const w = (a || b).toLowerCase(); by[/^(?:left|right)$/.test(w) ? 'x' : 'y'] += Number(m || k) * (/^(?:left|up)$/.test(w) ? -1 : 1) }
+  return by.x || by.y ? by : null
 }
 // What else can be done with words that this step does nothing to.
 const ELSE = (step) => 'These words only stand there as text. If that is the right place, use another action with the same words as text: ' + ['"drag" to move it', '"double_click" to change it', '"right_click" for its menu', '"hover" for more about it'].filter((x) => !x.startsWith(`"${step}"`)).join(', ') + '.'
@@ -605,6 +613,7 @@ class Browser {
     const want = bare ? (sign ? -1 : 1) * (/^\d{1,3}(?:[.,]\d{3})+$/.test(bare) ? bare.replace(/[.,]/g, '') : bare.replace(',', '.')) : NaN
     let g = await this.run(t, `fcPage.slides(${n}, true)`)
     lost(g, n)
+    if (await this.run(t, `fcPage.riddle(${n})`)) throw Error(ONLYPERSON)
     if (isNaN(want) || want < g.min || want > g.max) throw Error(`${isNaN(want) ? 'Give a number as text.' : `${want} is too ${want < g.min ? 'low' : 'high'}.`}${g.goes ? ` It goes from ${g.goes}.` : ''}`)
     const end = Date.now() + 9000
     let moved = g.now === want
@@ -821,9 +830,9 @@ class Browser {
   // ends: gives the places to let go, the likeliest first, and brings them into view once it is on its way. did: tells whether that had any effect.
   async pull(t, n, ends, did) {
     const wc = t.view.webContents, d = wc.debugger, late = (p, ms) => Promise.race([p.then((x) => x ?? true), nap(ms)]).catch(() => false)
-    let data = null, at
+    let data = null, at, held = false
     const hear = (_e, what, x) => { if (what === 'Input.dragIntercepted') data = x.data }
-    const mouse = (type, p, held) => { at = p; wc.sendInputEvent({ type, x: Math.round(p.x), y: Math.round(p.y), button: 'left', clickCount: 1, ...(held && { modifiers: ['leftButtonDown'] }) }) }
+    const mouse = (type, p, down) => { at = p; if (type !== 'mouseMove') held = type === 'mouseDown'; wc.sendInputEvent({ type, x: Math.round(p.x), y: Math.round(p.y), button: 'left', clickCount: 1, ...(down && { modifiers: ['leftButtonDown'] }) }) }
     const hang = (type, p) => { at = p; return late(d.sendCommand('Input.dispatchDragEvent', { type, x: Math.round(p.x), y: Math.round(p.y), data }), 2000) }
     const go = async (to, steps, step) => { const from = at; for (let k = 1; k <= steps; k++) { await step({ x: from.x + ((to.x - from.x) * k) / steps, y: from.y + ((to.y - from.y) * k) / steps }); await nap(16) } }
     const move = (p) => mouse('mouseMove', p, true), over = (p) => hang('dragOver', p)
@@ -885,6 +894,8 @@ class Browser {
       }
     } finally {
       d.off('message', hear)
+      // Whatever went wrong, the button does not stay down: the next click would let go of it somewhere.
+      if (held && !wc.isDestroyed()) mouse('mouseUp', at)
       if (d.isAttached()) await late(d.sendCommand('Input.setInterceptDrags', { enabled: false }), 900)
       t.mouse = 0
     }
@@ -1469,8 +1480,9 @@ class Browser {
     }
     const lost = (r, n, as = 'ref') => {
       const said = r?.said || ''
-      // A number that is not there can also be a guess, mostly at a part that stands there without one.
-      const by = /click$|^(?:hover|drag)$/.test(action) ? ` A part without a number is named by its words: ${as === 'to' ? 'give them as to' : 'leave out ref and give them as text'}.` : ''
+      // A number that is not there can also be a guess, mostly at a part that stands there without one. A line of the page that the person spoke of shows how it is done.
+      const line = (this.current?.lines || []).map((l) => l.replace(/^(?:#+|-|\d+\.) /, '').trim()).filter((l) => l.length > 2 && !/\[\d+\]| \| /.test(l) && want.toLowerCase().includes(l.toLowerCase())).sort((a, b) => b.length - a.length)[0]
+      const by = /click$|^(?:hover|drag)$/.test(action) ? ` A part without a number is named by its words: ${as === 'to' ? 'give them as to' : `leave out ref and give them as text${line && action !== 'drag' ? `, such as ${JSON.stringify({ action, text: line })}` : ''}`}.` : ''
       if (r?.error === 'gone') throw Object.assign(Error(said + `Number ${n} is not on this page, so ${said ? 'it was not used' : 'nothing was done'}. It belongs to an earlier page or was never given.${by} This is on the page now, with its own numbers:`), { gone: true })
       if (r?.error === 'disabled') throw Error(`${said}${r.say} is greyed out right now. Something else has to be filled in or chosen first.`)
       if (r?.error === 'fixed') throw Error(`${said}${r.say} takes no typing. Click it, then choose from what opens.`)
@@ -1557,11 +1569,11 @@ class Browser {
       if (!same.test(got)) { t.vain = null; return got }
       // The site was asked for something and is still busy with it. That does not mean that the click did nothing.
       if (this.pending(t).some((x) => x.at >= t.step && x.at < Math.max(t.step, t.did || 0) + 2000)) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed yet, because the site has not answered so far. Do not click again. Use action "wait" once.') }
-      const other = !r.kind ? ' ' + ELSE(action) : r.loose ? ` To move it somewhere else, use action "drag" with ref ${n}, and give as "to" the number or the words of the place.` : ''
+      const other = !r.kind ? ELSE(action) : r.loose ? `To move it somewhere else, use action "drag" with ref ${n}, and give as "to" the number or the words of the place.` : ''
       // It shows nothing, but something went out. Whoever clicks once more may send it twice.
-      if ((t.wrote || 0) > wrote) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed, but the page sent something when this was clicked. Do not click it again, unless it is meant to happen twice.') + other }
+      if ((t.wrote || 0) > wrote) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed, but the page sent something when this was clicked. Do not click it again, unless it is meant to happen twice.') + (other && ' ' + other) }
       t.vain = { n, times: t.vain?.n === n ? t.vain.times + 1 : 1 }
-      return got + (other || (t.vain.times > 1 ? ` That was click ${t.vain.times} there without any effect, so do not click it again. Use another part of the page.` : ' The click did arrive.'))
+      return `${got} ${t.vain.times > 1 ? `That was click ${t.vain.times} there without any effect, so do not click it again. ${other || 'Use another part of the page.'}` : other || 'The click did arrive.'}`
     }
     const gone = async (t, list) => list.length && !(await this.run(t, 'window.fcSame === true').catch(() => true)) ? `\nThe page loaded again, so what stood in its other forms was NOT sent and is gone: ${list.join('; ')}. If the person wants it too, fill it in again now and send it.` : ''
     const last = async (t, n, again) => {
@@ -1801,11 +1813,12 @@ class Browser {
         let r = await again(n, await this.run(t, `fcPage.at(${n})`)), closed = ''
         lost(r, n)
         if (r.frame !== undefined) throw Error(`${r.say} belongs to another site. Use action "click" with ref ${n}: that opens it in a tab of its own, and there it works.`)
+        if (await this.run(t, `fcPage.riddle(${n})`)) throw Error(ONLYPERSON)
         if (/^(?:slider|spinbutton)$/.test(r.kind)) throw Error(`This needs no pulling. Use action "type" with ref ${n} and text set to a number: ${r.say}`)
         if (r.hidden) throw Error(`${r.say} is not visible right now. Open the part in which it stands first.`)
         let by = toward(to), goal = null, on = 0
         if (!by) {
-          on = goes || await named(to, true, 'to', n).catch((e) => { by = toward(to + ' 100'); if (!by) throw e; return 0 })
+          on = goes || await named(to, true, 'to', n).catch((e) => { by = toward(to, true); if (!by) throw e; return 0 })
           if (on === n) throw Error('That is the part itself. Say with "to" where it goes.')
           goal = on && (await this.run(t, `fcPage.at(${on}, true)`))
           if (goal) {
@@ -1816,35 +1829,47 @@ class Browser {
         }
         const hold = await this.run(t, `fcPage.pulls(${n})`)
         lost(hold, n)
-        if (hold.riddle) throw Error('This is a check that is only meant for a person, so nothing was pulled. Say that the person has to do it in the browser panel, then use action "wait".')
         if ((r = await this.run(t, `fcPage.at(${n})`)).covered) {
           r = await this.reach(t, n)
           closed = r.said || ''
           if (r.covered) throw Error(closed + behind(r))
         }
         lost(r, n)
-        // Pulled into the bin, or a handle that pays when it is pulled: the same questions as for a button.
-        const names = goal ? [goal.name] : [r.name], short40 = names.filter((x) => x.length <= 40), pay = short40.some((x) => MONEY.test(x)), final = short40.some((x) => FINAL.test(x) || BIN.test(x)), of = (x) => (x.name ? `"${short(x.name, 80)}"` : plain(x)), place = goal ? of(goal) : to
-        if (pay || (final && !full)) await ask(`Pull "${short(r.name || r.kind || 'this', 60)}" to "${short(goal ? goal.name : to, 60)}"?`, host(t.url) + (pay ? '\n\nThis may cost money. Check the amount in the browser panel first.' : '\n\nThis can send something or change it for good.'), 'Pull it')
+        // Where a pull by a distance ends. The window goes no further.
+        const spot = (g) => ({ x: Math.min(Math.max(g.x + by.x, 3), g.wide - 3), y: Math.min(Math.max(g.y + by.y, 3), g.high - 3) }), stop = by && spot(hold), far = by && [stop.x - hold.x, stop.y - hold.y].map((x) => Math.round(Math.abs(x)))
+        const of = (x) => (x.name ? `"${short(x.name, 80)}"` : plain(x)), name = of(r), place = goal ? of(goal) : to + (Math.abs(far[0] - Math.abs(by.x)) + Math.abs(far[1] - Math.abs(by.y)) > 5 ? ` (only ${far.filter(Boolean).join(' and ') || 0} px, because the page ends there)` : '')
+        // Pulled into the bin, or a handle that pays when it is pulled: the same questions as for a button. A card or a row only tells about itself, unless it is no more than the name of such a place.
+        const signs = goal ? [await this.run(t, `fcPage.signs(${on})`)] : [await this.run(t, `fcPage.signs(${n})`), await this.run(t, `fcPage.signs(0, ${stop.x}, ${stop.y})`)]
+        const said = (re, long) => signs.some((s) => s.words.some((w) => w.length <= long && re.test(w) && (!s.entry || !/\s/.test(w) || SWIPE.test(w))))
+        const pay = said(MONEY, 60), final = said(FINAL, 60) || said(BIN, 200) || signs.some((s) => s.words.some((w) => ONLYBIN.test(w)))
+        if (pay || (final && !full)) await ask(`Pull "${short(r.name || signs[0].words[0] || r.kind || 'this', 60)}" to "${short(goal ? goal.name || signs[0].words[0] : signs[1].words[0] || to, 60)}"?`, host(t.url) + (pay ? '\n\nThis may cost money. Check the amount in the browser panel first.' : '\n\nThis can send something or change it for good.'), 'Pull it')
         if (!current()) throw Error('The request ended.')
-        const wrote = t.wrote || 0, before = await this.lines(t)
+        // What only shows under the mouse does not count, neither before nor after.
+        this.leave(t)
+        const wrote = t.wrote || 0, before = await this.lines(t), ago = (l) => l.replace(/\d+(?= ?(?:s|m|h|d|secs?|seconds?|mins?|minutes?|hours?|days?)\.? ago)/gi, '')
         t.refused = ''; t.took = false; t.dialogs = []
-        let moved = false, news = false, anew = false
-        const ends = by ? async (_go, g) => [{ x: Math.min(Math.max(g.x + by.x, 3), g.wide - 3), y: Math.min(Math.max(g.y + by.y, 3), g.high - 3) }] : async (go) => (await this.run(t, `fcPage.lands(${on}, ${n}, ${go})`)).all || []
+        let moved = false, news = false, anew = false, stray = ''
+        const ends = by ? async (_go, g) => [spot(g)] : async (go) => (await this.run(t, `fcPage.lands(${on}, ${n}, ${go})`)).all || []
         await this.drawn(t, () => this.pull(t, n, ends, async () => {
-          const at = await this.run(t, 'fcPage.moved()').catch(() => true)
+          if (!current()) return true
+          this.leave(t)
+          const at = await this.run(t, 'fcPage.moved()').catch(() => 'anew')
           // Two things that only change places are no new lines, but another order.
-          const now = await this.lines(t), lasts = this.steady(t, before, now), all = (lines) => lines.filter(lasts).map(unnumbered).join('\n'), other = all(now) !== all(before)
+          const now = await this.lines(t), lasts = this.steady(t, before, now), all = (lines) => lines.filter(lasts).map((l) => ago(unnumbered(l))).join('\n'), other = all(now) !== all(before)
           anew = at === 'anew'
-          moved = anew ? other : at
+          moved ||= anew ? other : at
           news = !moved && (!!t.dialogs?.length || (t.wrote || 0) > wrote || other)
-          return moved || news
+          // In another column than the one that was meant.
+          stray = moved && goal ? await this.run(t, `fcPage.lodged(${n}, ${on}, ${JSON.stringify(r.name)}, ${JSON.stringify(goal.name)})`).catch(() => '') : ''
+          return (moved && !stray) || news || signs.some((s) => s.drawn)
         }))
-        const did = moved || news, same = did ? null : t.stuck?.n === n && t.stuck.to === to
+        const did = (moved && !stray) || news, sent = (t.wrote || 0) > wrote, same = did ? null : t.stuck?.n === n && t.stuck.to === to
         t.stuck = did ? null : { n, to }
-        const got = await shown(t), no = t.refused ? ` ${t.refused}, so this was probably not kept.` : ''
-        if (did) return `${closed}Pulled ${of(r)} to ${place}.${no}\n` + got.replace(SAME, moved ? '\n\nIt stands in another place now. Nothing else on the page changed.' : (t.wrote || 0) > wrote ? '\n\nNothing on the page changed, but the page sent something. Do not pull it again, unless it is meant to happen twice.' : '\n\nNothing else on the page changed.')
-        return `${closed}${of(r)} was pulled to ${place}, but ${anew ? 'the page shows the same as before' : 'it went back to where it was'}.${same ? ' This is the second time, so do not try it again.' : ''} Look for a button or a menu that moves it, or for a handle beside it.\n` + got
+        const got = await shown(t), no = t.refused ? ` ${t.refused}, so this was probably not kept.` : '', twice = same ? ' This is the second time, so do not try it again.' : ''
+        if (stray) return `${closed}${name} was pulled to ${place}, but it stands in "${short(stray, 80)}" now.${no}${twice} Look for a button or a menu that moves it.\n` + got
+        if (did) return `${closed}Pulled ${name} to ${place}.${no}${moved || SAME.test(got) ? '' : ' It stands where it was before, so go by what the page says now.'}\n` + got.replace(SAME, moved ? '\n\nIt stands in another place now. Nothing else on the page changed.' : sent ? '\n\nNothing on the page changed, but the page sent something. Do not pull it again, unless it is meant to happen twice.' : '\n\nNothing else on the page changed.')
+        if (signs.some((s) => s.drawn)) return `${closed}Pulled ${name} to ${place}.${no}\n` + got.replace(SAME, '\n\nThe words on the page are the same as before. This is a drawing, and what changed in it cannot be read as text. Say that the person has to look at it in the browser panel.')
+        return `${closed}${name} was pulled to ${place}, but ${anew ? 'the page shows the same as before' : 'it went back to where it was'}.${twice} Look for a button or a menu that moves it, or for a handle beside it.\n` + got
       }
       if (/^(?:double_|right_)?click$/.test(action)) {
         const how = action.slice(0, -5).replace('_', ''), right = how === 'right'
