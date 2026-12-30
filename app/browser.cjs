@@ -99,6 +99,30 @@ function carries(d, words) {
   const sent = Buffer.concat((d.uploadData || []).map((x) => x.bytes || Buffer.alloc(0))).subarray(0, 100000).toString('utf8')
   try { return squash(decodeURIComponent(sent.replace(/\+/g, ' '))).includes(words) } catch { return squash(sent).includes(words) }
 }
+// What is new in the lines b, and what of the lines a is gone, as places in both. solo: whether a line stands a single time in both, so that it can only have moved.
+// Where many lines are equal, such as "In stock" on every card, the one that stands with the new lines is meant.
+const changed = (a, b) => {
+  const count = (all) => { const n = new Map(); for (const l of all) n.set(l, (n.get(l) || 0) + 1); return n }
+  const [x, y] = [count(a), count(b)], solo = (l) => x.get(l) === 1 && y.get(l) === 1
+  let s = 0, m = a.length, n = b.length
+  while (s < m && s < n && a[s] === b[s]) s++
+  while (m > s && n > s && a[m - 1] === b[n - 1]) { m--; n-- }
+  const w = n - s + 1, came = [], left = []
+  if ((m - s) * w < 4e6) {
+    // How many lines both have in common from here on. The longest row of common lines is what stayed.
+    const key = new Map(), num = (l) => key.get(l) ?? (key.set(l, key.size), key.size - 1), p = a.slice(s, m).map(num), q = b.slice(s, n).map(num), t = new Uint16Array((p.length + 1) * w)
+    for (let i = p.length - 1; i >= 0; i--) for (let j = q.length - 1; j >= 0; j--) t[i * w + j] = p[i] === q[j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1])
+    let i = 0, j = 0
+    while (i < p.length || j < q.length) if (i < p.length && j < q.length && p[i] === q[j]) { i++; j++ } else if (j >= q.length || (i < p.length && t[(i + 1) * w + j] >= t[i * w + j + 1])) left.push(s + i++); else came.push(s + j++)
+  } else { for (let i = s; i < m; i++) left.push(i); for (let j = s; j < n; j++) came.push(j) }
+  // Lines in a row belong together. One that only stands somewhere else now is no news, unless something new came with it.
+  const only = (at, all, more, less) => {
+    const runs = []
+    for (const i of at) if (runs.at(-1)?.at(-1) === i - 1) runs.at(-1).push(i); else runs.push([i])
+    return runs.filter((r) => r.some((i) => more.get(all[i]) > (less.get(all[i]) || 0))).flat().filter((i) => !solo(all[i]))
+  }
+  return { came: only(came, b, y, x), left: only(left, a, x, y), solo }
+}
 class Browser {
   // own(): addresses of FinalCommand itself, which no page and no model may open.
   constructor({ View, partition, changed = () => {}, own = () => [], downloads, askDownload = async () => true, note = () => {}, serve }) {
@@ -871,19 +895,16 @@ class Browser {
       const show = new Set(hits.slice(0, 20).flatMap((i) => [i - 1, i, i + 1]))
       return say(p.lines.map((l, i) => (show.has(i) ? short(l, 600) : null)).filter((l) => l !== null), `${hits.length} ${hits.length === 1 ? 'place' : 'places'} with "${find}"`)
     }
-    // Equal lines are counted, so a second equal row is news as well, and a row that went away is said.
-    const extra = (a, b) => { const n = new Map(); for (const l of b) n.set(l, (n.get(l) || 0) + 1); return a.filter((l) => { const k = n.get(l) || 0; if (k) n.set(l, k - 1); return !k }) }
     // Many sites only note a choice in the address, behind the question mark. It is still the same page as long as most of it stays.
-    if ((same || (near && before.length > 12 && extra(p.lines, before).length < p.lines.length * 0.4)) && !full && !came && part === 1 && before.length) {
+    if ((same || (near && before.length > 12 && changed(before, p.lines).came.length < p.lines.length * 0.4)) && !full && !came && part === 1 && before.length) {
       const still = (l) => l.replace(/\[\d+\] ?/g, '').replace(/ \((?:on|off|open|current|greyed out)\)/g, '')
-      const news = extra(p.lines, before), lost = p.over ? [] : extra(before.map(still), p.lines.map(still)).filter((l) => !/^(?:field|choice) /.test(l))
+      const { came: fresh, solo } = changed(before, p.lines), news = fresh.map((i) => p.lines[i]), old = before.map(still), lost = p.over ? [] : changed(old, p.lines.map(still)).left.map((i) => old[i]).filter((l) => !/^(?:field|choice) /.test(l))
       const left = lost.length ? 'No longer on the page:\n' + lost.slice(0, 20).map((l) => short(l, 200)).join('\n') + (lost.length > 20 ? `\nand ${lost.length - 20} more lines` : '') : ''
-      // The same lines in another order, as after a click on "Sort by price". What moved is shown from its first line to its last.
-      const flat = (all, not) => { const n = new Map(); for (const l of not) n.set(l, (n.get(l) || 0) + 1); return all.map((l, i) => [l, i]).filter(([l]) => { const k = n.get(l) || 0; if (k) n.set(l, k - 1); return !k }) }
-      const kept = flat(p.lines, news), was = flat(before, extra(before, p.lines)), first = kept.findIndex(([l], i) => l !== was[i]?.[0]), end = kept.findLastIndex(([l], i) => l !== was[i]?.[0])
-      const moved = first < 0 || p.over ? [] : p.lines.slice(kept[first][1], kept[end][1] + 1)
+      // The same lines in another order, as after a click on "Sort by price". What moved is shown from its first line to its last. Only lines that stand there a single time can tell that.
+      const kept = p.lines.map((l, i) => i).filter((i) => solo(p.lines[i])), was = before.filter(solo), first = kept.findIndex((i, k) => p.lines[i] !== was[k]), from = kept[first], to = kept[kept.findLastIndex((i, k) => p.lines[i] !== was[k]) + 1] ?? p.lines.length
+      const moved = first < 0 || p.over ? [] : p.lines.slice(from, to)
       if (moved.length && news.length < p.lines.length * 0.6 && /^(?:click|press|key|choose|select|type|fill)$/.test(this.doing)) {
-        const rest = news.filter((l) => !moved.includes(l)), text = [...rest, ...moved].join('\n')
+        const rest = fresh.filter((i) => i < from || i >= to).map((i) => p.lines[i]), text = [...rest, ...moved].join('\n')
         return text.length <= 2500 ? say(moved, (left && left + '\n\n') + (rest.length ? 'New on the page:\n' + rest.join('\n') + '\n\n' : '') + 'These lines stand in this order now (the rest is as before):') : say(news.length && news.join('\n').length <= ROOM ? news : [], (left && left + '\n\n') + 'Many lines stand in another order now. Use action "read" to see them.' + (news.length ? '\nNew on the page:' : ''))
       }
       if (!news.length && left) return head + broken(false) + '\n\n' + left + '\nThe rest is as before.'
@@ -1547,7 +1568,9 @@ class Browser {
           const here = () => this.run(t, 'globalThis.fcHere === true').catch(() => false)
           // A clock that goes on is no answer to a search.
           const bare = (all) => all.filter((l) => !l.startsWith(`[${f.n}] `)).map((l) => l.replace(/\[\d+\]/g, '').replace(/\d+/g, '0')), known = new Set(bare(was))
-          const moved = async () => wc.getURL() !== url || this.arriving(t) || !(await here()) || bare(await this.lines(t)).some((l) => /\p{L}{2}/u.test(l) && !known.has(l))
+          // A list that only got shorter is one. What came up with the typing, such as suggestions, goes away again on any key.
+          const stood = bare(before).filter((l) => /\p{L}{2}/u.test(l) && known.has(l))
+          const moved = async () => { if (wc.getURL() !== url || this.arriving(t) || !(await here())) return true; const now = new Set(bare(await this.lines(t))); return [...now].some((l) => /\p{L}{2}/u.test(l) && !known.has(l)) || (now.size > 0 && stood.some((l) => !now.has(l))) }
           let how = 'pressed Enter'
           went = false
           await this.run(t, 'globalThis.fcHere = true').catch(() => {})

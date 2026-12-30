@@ -167,6 +167,9 @@ const PAGES = {
     <hr><p>Two months</p><div class=t><b>May 2027</b><b style="margin-left:150px">June 2027</b></div><div class=t><div class=g>${[...Array(31).keys()].map((i) => `<button>${i + 1}</button>`).join('')}</div><div class=g>${[29, 30, ...Array(30).keys()].map((i) => `<button>${i + 1}</button>`).join('')}</div></div>`,
   '/pickup': `<title>Pick up</title><style>i{font-style:normal;display:inline-block;width:30px;text-align:center}.y,.p-prev-month{cursor:pointer}</style><span class=p-prev-month><svg width=9 height=9><path d="M5 8l7 7"/></svg></span> <b>July </b><input aria-label=Year type=number value=2027>
     <div style="width:210px">${[...Array(31).keys()].map((i) => `<i class=${i < 3 ? 'n' : 'y'} aria-label="July ${i + 1}, 2027">${i + 1}</i>`).join('')}</div>`,
+  // Rows and cards that have a line in common, and a list that only gets shorter when it is searched.
+  '/chores': `<title>Chores</title><style>.t{display:flex}</style><input id=q placeholder="New chore" onkeydown="if(event.key==='Enter'){d.prepend(el(q.value));q.value=''}"><div id=d></div><button onclick="d.append(...[...d.children].reverse())">Turn around</button><script>const el=(n)=>{const e=document.createElement('div');e.className='t';e.innerHTML='<div>'+n+'</div><div>Today</div><button>Done</button>';e.lastChild.onclick=()=>e.remove();return e};d.append(...['Buy milk','Call the bank','Water the plants','Pay the rent'].map(el))</script>`,
+  '/stock': `<title>Stock</title><form id=f role=search><input type=search name=q placeholder="Search products"><button>Search</button></form><p id=n></p><ul id=l></ul><script>let runs=0;const all=['Red plums','Yellow plums','Apples','Pears'],draw=(x)=>{n.textContent='Showing '+x.length+' of 4 products';l.innerHTML=x.map((y)=>'<li>'+y).join('')};f.onsubmit=(e)=>{e.preventDefault();runs++;draw(all.filter((x)=>x.includes(f.q.value)))};draw(all)</script>`,
   '/drawn': `<title>Drawn</title><div style="position:fixed;bottom:0" id=k><p>We use cookies.</p><button onclick="p.hidden=false;k.remove()">Cookie settings</button></div><div style="position:fixed;inset:0" id=p hidden><p>Cookies</p><button role=checkbox aria-checked=true onclick="setTimeout(()=>this.setAttribute('aria-checked',this.ariaChecked!=='true'),300)">Sale of my data to 812 partners</button><button onclick="document.title='Sale '+document.querySelector('[role=checkbox]').ariaChecked;p.remove()">Save</button></div>`,
   '/bakery': `<title>Bakery</title><section id=cookies><div><h3>Box of 12 cookies</h3><p>24.00</p><button onclick="document.title='Pressed'">Customize</button></div></section>`,
   '/liar': `<title>Liar</title><p>We use cookies.</p><script>document.write('<iframe width=500 height=200 src="http://cmp.example:'+location.port+'/lies"></iframe>')</script>`,
@@ -356,6 +359,14 @@ app.whenReady().then(async () => {
     const t = await go('/pier'); assert.match(t, /The new pier opens on Friday/); assert.doesNotMatch(t, /lies over the page/)
     const r = await act({ action: 'click', ref: ref(t, 'Subscribe') }); assert.match(r, /A window lies over the page[^]*Our letter[^]*Your mail/); assert.doesNotMatch(r, /new pier/)
     assert.match(await act({ action: 'click', ref: ref(r, 'Not now') }), /new pier/); assert.match(await act({ action: 'click', ref: ref(t, 'Write to us') }), /A window lies over the page[^]*What is it about/)
+  })
+  await check('What is said to be new or gone is just that', async () => {
+    const t = await go('/chores'), r = await act({ action: 'type', ref: ref(t, 'New chore'), text: 'Walk the dog', enter: true })
+    assert.match(r, /New on the page \(the rest is as before\):\n\n(?:\[\d+\] field [^\n]*\n)?Walk the dog\nToday\n\[\d+\] button "Done"[^\n]*$/)
+    const all = await act({ action: 'read' }), gone = await act({ action: 'click', ref: all.split('\n')[all.split('\n').indexOf('Call the bank') + 2].match(/\d+/)[0] })
+    assert.match(gone, /No longer on the page:\nCall the bank\nToday\nbutton "Done"[^\n]*\nThe rest is as before\.$/)
+    assert.match(await act({ action: 'click', ref: ref(t, 'Turn around') }), /These lines stand in this order now[^\n]*\n\nPay the rent\nToday\n[^\n]*\nWater the plants\nToday\n[^\n]*\nBuy milk\nToday\n[^\n]*\nWalk the dog\nToday\n[^\n]*$/)
+    await go('/stock'); const s = await act({ action: 'search', text: 'plums' }); assert.doesNotMatch(s, /did nothing/); assert.match(s, /No longer on the page:[^]*- Pears\n[^]*Showing 2 of 4/); assert.equal(await b.current.view.webContents.executeJavaScript('runs'), 1)
   })
   await check('A PDF of a website is read like a page, and its copy goes with it', async () => {
     const home = process.env.DSH_HOME; process.env.DSH_HOME = path.join(dir, 'home')
