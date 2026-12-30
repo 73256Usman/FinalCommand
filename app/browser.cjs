@@ -19,7 +19,8 @@ const COOKIE = {
   save: /^(?:(?:save|confirm|submit|apply)(?: (?:and|&) (?:exit|close|continue))?(?: (?:my|your|these|the|current|cookie|privacy))*(?: (?:choices?|settings?|preferences?|selection|options?))?(?: (?:and|&) (?:exit|close|continue))?|allow (?:my |the )?(?:current )?selection|auswahl (?:bestätigen|speichern|erlauben)|(?:einstellungen |auswahl )?speichern(?: (?:und|&) schließen)?|enregistrer(?: (?:mes|les|et) .{0,24})?|confirmer(?: mes choix)?|guardar(?: .{0,24})?|confirmar(?: .{0,24})?)$/i,
 }
 // A line of a calendar: the month and its days.
-const MONTH = /^(?:(?:before|after) )?(?:jan(?:uar[yi]|vier|eiro)?|feb(?:ruar[yi]|rero|braio)?|f[eé]v(?:rier|ereiro)?|m[aä]r(?:ch|z|s|zo|ço)?|maart|mrt|apr(?:ile?)?|abr(?:il)?|avr(?:il)?|ma[iy]o?|mei|maggio|june?|juni|junio|junho|juin|july?|juli|julio|julho|juil(?:let)?|giugno|luglio|aug(?:ust(?:us)?)?|ago(?:sto)?|ao[uû]t|sep(?:t|tem\w+|tiembre)?|sett?i?embre|setembro|o[ck]t(?:ob\w+)?|ottobre|outubro|nov(?:em\w+|iembre)?|d[eé][cz](?:em\w+)?|dic(?:iembre|embre)?|ene(?:ro)?|gen(?:naio)?)\.?(?: 20\d\d)?: /iu
+const NAMES = String.raw`(?:jan(?:uar[yi]|vier|eiro)?|feb(?:ruar[yi]|rero|braio)?|f[eé]v(?:rier|ereiro)?|m[aä]r(?:ch|z|s|zo|ço)?|maart|mrt|apr(?:ile?)?|abr(?:il)?|avr(?:il)?|ma[iy]o?|mei|maggio|june?|juni|junio|junho|juin|july?|juli|julio|julho|juil(?:let)?|giugno|luglio|aug(?:ust(?:us)?)?|ago(?:sto)?|ao[uû]t|sep(?:t|tem\w+|tiembre)?|sett?i?embre|setembro|o[ck]t(?:ob\w+)?|ottobre|outubro|nov(?:em\w+|iembre)?|d[eé][cz](?:em\w+)?|dic(?:iembre|embre)?|ene(?:ro)?|gen(?:naio)?)`
+const MONTH = new RegExp(String.raw`^(?:(?:before|after) )?${NAMES}\.?(?: 20\d\d)?: `, 'iu')
 // The name of a month and nothing else.
 const ALONE = new RegExp(MONTH.source.replace(/: $/, '\\W*$'), 'iu')
 const SCRIPT = `globalThis.fcAds ??= ${ADS};globalThis.fcCookie ??= {${Object.entries(COOKIE).map(([k, v]) => k + ':' + v)}};\n` + fs.readFileSync(path.join(__dirname, 'browser-page.js'), 'utf8')
@@ -219,7 +220,9 @@ const toward = (s, only) => {
   return by.x || by.y ? by : null
 }
 // What a person says who wants something to stand elsewhere.
-const PLACES = /(?<!\p{L})(?:move|drag|pull|put|sort|re-?order|re-?arrange|swap|shift|to the (?:very )?(?:top|bottom|end|front|start|beginning)|verschieb\p{L}*|zieh\p{L}*|schieb\p{L}*|sortier\p{L}*|tausch\p{L}*|(?:nach|ganz) (?:oben|unten))(?!\p{L})/iu
+const PLACES = /(?<!\p{L})(?:move|drag|pull|put|sort|re-?order|re-?arrange|swap|shift|reschedule|postpone|to the (?:very )?(?:top|bottom|end|front|start|beginning)|verschieb\p{L}*|zieh\p{L}*|schieb\p{L}*|sortier\p{L}*|tausch\p{L}*|verleg\p{L}*|(?:nach|ganz) (?:oben|unten))(?!\p{L})/iu
+// The day to which something is to go: "to the 13th", "for January 13". Of "from the 7th to the 13th" it is the last one.
+const dayOf = (want) => [...want.matchAll(new RegExp(String.raw`(?<!\p{L})(?:to|onto|on|for|until|auf|nach|al?|au)\s+(?:(?:the|den|le|el)\s+)?(?:\p{L}+day,?\s+(?:the\s+)?)?(${NAMES}\.?\s+(?:the\s+)?\d\d?(?:st|nd|rd|th)?|\d\d?(?:st|nd|rd|th|\.)?\s+(?:of\s+|de\s+)?${NAMES}|\d\d?(?:st|nd|rd|th|\.))(?![\p{L}\d:])`, 'giu'))].at(-1)?.[1] || ''
 // Where a request names these words, or -1. "To do" is not what "to Done" speaks of, and an address such as example.com/files says nothing about the heading "Files".
 const namedAt = (want, words) => {
   // This is asked for every line of a page, and most of them stand nowhere in the request.
@@ -233,10 +236,24 @@ const mentioned = (lines, want) => lines.filter((l) => !/\[\d+\]| \| /.test(l)).
 }).sort((a, b) => a.at - b.at || a.x.length - b.x.length)
 // Of these, the place to which something is to go: "to Done", "into the column Done".
 const aim = (lines, want) => mentioned(lines, want).filter(({ at }) => /(?:^|\s)(?:to|into|onto|in|under|below|above|before|after|behind|beside|nach|zu[mr]?|auf|unter|über|vor|hinter|neben)\s+(?:(?:the|my|den|die|das|dem|der)\s+)?(?:(?:column|list|section|group|stage|lane|folder|spalte|liste|gruppe|ordner)\s+)?["'“„‘«]?$/iu.test(want.slice(0, at))).at(-1)?.x || ''
+// The place of a pull that fits the request. Only a page with all the days of a month has one for a day.
+const goal = (lines, want) => {
+  const all = new Set(unnumbered(lines.join(' ')).match(/(?<![\d.:,])\d\d?(?![\d.:,])/g))
+  return (Array.from({ length: 28 }, (_, i) => `${i + 1}`).every((d) => all.has(d)) && dayOf(want)) || aim(lines, want)
+}
 // An example for a pull that fits the request: which of these numbers, or else which words, and where to. all: the numbers of what can be pulled.
 const example = (lines, want, all) => {
-  const to = aim(lines, want), n = all.find((n) => namedAt(want, unnumbered(lines.find((l) => l.includes(`[${n}]`)) || '')) >= 0), text = n ? '' : mentioned(lines.filter((l) => !l.startsWith('#')), want).filter((m) => m.x !== to).sort((a, b) => b.x.length - a.x.length)[0]?.x
+  const to = goal(lines, want), n = all.find((n) => namedAt(want, unnumbered(lines.find((l) => l.includes(`[${n}]`)) || '')) >= 0), text = n ? '' : mentioned(lines.filter((l) => !l.startsWith('#')), want).filter((m) => m.x !== to).sort((a, b) => b.x.length - a.x.length)[0]?.x
   return JSON.stringify({ action: 'drag', ...(n ? { ref: n } : text ? { text } : { ref: 'its number' }), to: to || 'words or number of that place' })
+}
+// What the request wants to have elsewhere, although nothing on the page tells that it can be pulled. Many calendars and boards give no sign of it. n: what was clicked in vain.
+const elsewhere = (n, name, lines, want) => {
+  if (!PLACES.test(want) && !(dayOf(want) && /(?<!\p{L})(?:change|set|bring|push|plan|schedule|plane?|änder\p{L}*)(?!\p{L})/iu.test(want))) return ''
+  const plain = /^(?:\d+|move|drag|pull|sort|entry|event|appointment|calendar|task|card|list|item|file|folder|column|board|page|month|week|year|today|with|from|this|that|into|edit|open|view|show|menu|search)s?$/i, words = (s) => (s.match(/[\p{L}\d]{3,}/gu) || []).filter((w) => !plain.test(w))
+  // The time can stand in front of the name of an entry.
+  const known = (l) => { const s = (/"([^"]+)"/.exec(l)?.[1] || unnumbered(l)).replace(/^(?:\d\d?(?:[:.]\d\d)?\s*(?:[ap]\.?m?\.?(?!\p{L}))?[\s–-]*)+(?=\p{L})/iu, ''); return words(s).length && namedAt(want, s) >= 0 ? s.length : 0 }
+  const it = words(name).some((w) => namedAt(want, w) >= 0) ? n : +(lines.filter((l) => l.split('[').length === 2 && known(l)).sort((a, b) => known(b) - known(a))[0]?.match(/\[(\d+)\]/)?.[1] || 0)
+  return it ? ` If it is to stand somewhere else, pull it there: ${JSON.stringify({ action: 'drag', ref: it, to: goal(lines, want) || 'words or number of that place' })}` : ''
 }
 // The longest row of words of what is looked for that stands on one of these lines: "Spirit Rush" of "Spirit Rush mana cost".
 const partly = (sought, lines) => {
@@ -1686,15 +1703,15 @@ class Browser {
       // Many pages show only by its look that something was chosen now.
       const now = was && (await this.run(t, `fcPage.marks(${n})`).catch(() => null))
       const say = !now || now.look === was.look ? '' : now.chosen > was.chosen ? 'It is marked as chosen now.' : now.chosen < was.chosen ? 'It is no longer marked as chosen.' : same.test(got) ? 'It looks different now, so the click did something.' : ''
-      if (say) { t.vain = null; return same.test(got) ? got.replace(same, `\n\n${say} Nothing else on the page changed.`) : `${say}\n${got}` }
+      if (say) { t.vain = null; return same.test(got) ? got.replace(same, () => `\n\n${say} Nothing else on the page changed.${t.stuck || r.loose ? '' : elsewhere(n, r.name || '', t.lines || [], want)}`) : `${say}\n${got}` }
       if (!same.test(got)) { t.vain = null; return got }
       // The site was asked for something and is still busy with it. That does not mean that the click did nothing.
       if (this.pending(t).some((x) => x.at >= t.step && x.at < Math.max(t.step, t.did || 0) + 2000)) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed yet, because the site has not answered so far. Do not click again. Use action "wait" once.') }
-      const other = !r.kind ? ELSE(action) : r.loose ? `To move it somewhere else, use action "drag" with ref ${n}, and give as "to" the number or the words of the place.` : ''
+      const other = !r.kind ? ELSE(action) : r.loose ? `To move it somewhere else, use action "drag" with ref ${n}, and give as "to" the number or the words of the place.` : t.stuck ? '' : elsewhere(n, r.name || '', t.lines || [], want).trim()
       // It shows nothing, but something went out. Whoever clicks once more may send it twice.
       if ((t.wrote || 0) > wrote) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed, but the page sent something when this was clicked. Do not click it again, unless it is meant to happen twice.') + (other && ' ' + other) }
       t.vain = { n, times: t.vain?.n === n ? t.vain.times + 1 : 1 }
-      return `${got} ${t.vain.times > 1 ? `That was click ${t.vain.times} there without any effect, so do not click it again. ${other || 'Use another part of the page.'}` : other || 'The click did arrive.'}`
+      return `${got} ${t.vain.times > 1 ? `That was click ${t.vain.times} there without any effect, so do not click it again. ${other || 'Use another part of the page.'}` : r.kind && !r.loose && other ? `The click did arrive. ${other}` : other || 'The click did arrive.'}`
     }
     const gone = async (t, list) => list.length && !(await this.run(t, 'window.fcSame === true').catch(() => true)) ? `\nThe page loaded again, so what stood in its other forms was NOT sent and is gone: ${list.join('; ')}. If the person wants it too, fill it in again now and send it.` : ''
     const last = async (t, n, again) => {
@@ -1931,12 +1948,11 @@ class Browser {
         return `${closed}The mouse is on ${plain(r)} now.${note ? ` The hint there says: "${note}"` : ''}\n` + got.replace(SAME, `\n\nNothing ${note ? 'else' : 'new'} shows while the mouse is there.`)
       }
       if (action === 'drag') {
-        // Whoever names the part by its number may well give the place as text.
-        const to = String(args.to ?? args.target ?? (numbered ? args.text : '') ?? '').trim()
+        // Whoever names the part by its number may well give the place as text. Some give it as an object, such as {"section":"Done"}.
+        const flat = (x) => { try { const o = /^\s*\{/.test(x) ? JSON.parse(x) : x; if (typeof o !== 'object') return x; const [k, v] = Object.entries(o).find(([, v]) => /^(?:string|number)$/.test(typeof v)) || []; return /day|date/i.test(k) && /^\d\d?$/.test(v) ? `the ${v}` : typeof v === 'number' && /ref|id|number/i.test(k) ? `[${v}]` : (v ?? x) } catch { return x } }
+        const to = String(flat(args.to ?? args.target ?? (numbered ? args.text : '') ?? '')).trim()
         if (!to) throw Error('Say with "to" where it goes: the number or the words of the place, or a direction with a distance such as "right 200".')
         let goes = /^\[?\d+\]?$/.test(to) ? Number(to.replace(/\D/g, '')) : 0
-        // The days of a month are figures as well. A number that is not there can be one of them.
-        if (/^(?:[12]?\d|3[01])$/.test(to) && !(await this.run(t, `fcPage.what(${goes})`))) { const day = await this.run(t, `fcPage.spot("${goes}")`).catch(() => null); if (day?.exact) goes = day.n }
         if (!numbered && words) args = { ...args, ref: await named(words, true, 'ref', goes) }
         const n = ref()
         barred(n)
@@ -1947,6 +1963,14 @@ class Browser {
         if (/^(?:slider|spinbutton)$/.test(r.kind)) throw Error(`This needs no pulling. Use action "type" with ref ${n} and text set to a number: ${r.say}`)
         if (r.hidden) throw Error(`${r.say} is not visible right now. Open the part in which it stands first.`)
         let by = toward(to), goal = null, on = 0
+        // The days of a month are figures, and on such a page nearly every one of them is the number of some part as well.
+        const date = by || !/\d/.test(to) ? null : await this.run(t, `fcPage.day(${n}, ${JSON.stringify(to)}, ${JSON.stringify(short(want, 4000))}, ${!!goes && (t.lines || []).some((l) => l.includes(`[${goes}]`))})`).catch(() => null), th = (d) => d + (/^(?:1|2[1]|31)$/.test(d) ? 'st' : /^2?2$/.test(d) ? 'nd' : /^2?3$/.test(d) ? 'rd' : 'th')
+        if (date?.clash) throw Error(`"${to}" can be the part ${date.clash} or that day of the month, so nothing was done. Give to as "[${goes}]" for the part or as "${th(goes)}" for the day.`)
+        if (date?.unsure) throw Error(`The page does not say which month the calendar shows, so nothing was done. If it is the right one, give to as "${th(+(/\d+/.exec(to.replace(/20\d\d/g, ''))?.[0] || 1))}".`)
+        if (date?.other) throw Error(`The calendar shows ${date.other}, and "${short(to, 60)}" is not a day in it. A pull only reaches what can be seen. Open the entry and change its date there.`)
+        if (date?.n) goes = date.n
+        // Any other figure that is not the number of a part, such as the day of a week.
+        else if (/^\d+$/.test(to) && !(await this.run(t, `fcPage.what(${goes})`))) { const day = await this.run(t, `fcPage.spot("${goes}")`).catch(() => null); if (day?.exact) goes = day.n }
         if (by && Math.hypot(by.x, by.y) < 10 && !/px|pixel|point/i.test(to)) throw Error(`A distance counts pixels, so "${to}" is next to nothing. Give for example "down 120", or as to the words of the entry beside which it goes.`)
         if (!by) {
           on = goes || await named(to, true, 'to', n).catch((e) => { by = toward(to, true); if (!by) throw e; return 0 })
@@ -1968,7 +1992,7 @@ class Browser {
         lost(r, n)
         // Where a pull by a distance ends. The window goes no further.
         const spot = (g) => ({ x: Math.min(Math.max(g.x + by.x, 3), g.wide - 3), y: Math.min(Math.max(g.y + by.y, 3), g.high - 3) }), stop = by && spot(hold), far = by && [stop.x - hold.x, stop.y - hold.y].map((x) => Math.round(Math.abs(x)))
-        const of = (x) => (x.name ? `"${short(x.name, 80)}"` : plain(x)), name = of(r), place = goal ? of(goal) : to + (Math.abs(far[0] - Math.abs(by.x)) + Math.abs(far[1] - Math.abs(by.y)) > 5 ? ` (only ${far.filter(Boolean).join(' and ') || 0} px, because the page ends there)` : '')
+        const of = (x) => (x.name ? `"${short(x.name, 80)}"` : plain(x)), name = of(r), place = goal ? of(goal) + (date?.n && date.of && !/20\d\d/.test(goal.name || '') ? ` of ${date.of}` : '') : to + (Math.abs(far[0] - Math.abs(by.x)) + Math.abs(far[1] - Math.abs(by.y)) > 5 ? ` (only ${far.filter(Boolean).join(' and ') || 0} px, because the page ends there)` : '')
         // Pulled into the bin, or a handle that pays when it is pulled: the same questions as for a button. To a named place, and of a card among others, only what the part itself says about pulling counts.
         const mine = await this.run(t, `fcPage.signs(${n}, 0, 0, ${n})`), there = await this.run(t, goal ? `fcPage.signs(${on}, 0, 0, ${n})` : `fcPage.signs(0, ${stop.x}, ${stop.y}, ${n})`), drawn = mine.drawn || there.drawn
         let yes = null
@@ -2049,7 +2073,7 @@ class Browser {
         if (done && !moved && sent && SAME.test(got)) return `${closed}${name} was pulled to ${place} and stands where it was before, but the page sent something.${no} Do not pull it again, unless it is meant to happen twice. Use action "reload" to see whether it was kept.\n` + got
         if (done) return `${closed}Pulled ${name} to ${place}.${no}${bit ? ` It moved only ${bit} px.` : moved ? '' : ' It stands where it was before, so go by what the page says now.'}\n` + got.replace(SAME, moved ? '\n\nIt stands in another place now. Nothing else on the page changed.' : sent ? '\n\nNothing on the page changed, but the page sent something. Do not pull it again, unless it is meant to happen twice.' : '\n\nNothing else on the page changed.')
         if (drawn) return `${closed}Pulled ${name} to ${place}.${no}\n` + got.replace(SAME, '\n\nThe words on the page are the same as before. This is a drawing, and what changed in it cannot be read as text. Say that the person has to look at it in the browser panel.')
-        return `${closed}${name} was pulled to ${place}, but ${anew ? 'the page shows the same as before' : bit ? `it moved only ${bit} px` : 'it went back to where it was'}.${twice} Look for a button or a menu that moves it, or for a handle beside it.\n` + got
+        return `${closed}${name} was pulled to ${place}, but ${anew ? 'the page shows the same as before' : bit ? `it moved only ${bit} px` : `it went back to where it was${date?.n ? ', or it stood on that day already' : ''}`}.${twice} Look for a button or a menu that moves it, or for a handle beside it.\n` + got
       }
       if (/^(?:double_|right_)?click$/.test(action)) {
         const how = action.slice(0, -5).replace('_', ''), right = how === 'right'
@@ -2080,7 +2104,7 @@ class Browser {
           }
           await this.tap(t, n, r, how)
           await this.settled(t)
-          return `${closed}Clicked ${plain(r)} with the right button.\n` + (await shown(t)).replace(SAME, '\n\nNothing on the page changed. The page has no menu of its own there.')
+          return `${closed}Clicked ${plain(r)} with the right button.\n` + (await shown(t)).replace(SAME, () => `\n\nNothing on the page changed. The page has no menu of its own there.${t.stuck ? '' : elsewhere(n, r.name || '', t.lines || [], want)}`)
         }
         if (r.kind === 'file') throw Error(`This field takes a file. Use action "type" with ref ${n} and text set to the path of the file.`)
         if (/^(?:mailto|tel):/i.test(r.link)) return `${r.say.replace(/^\[\d+\] /, '')} opens no page. It is the address ${short(r.link, 200)}. Nothing was written or sent.`
