@@ -15,12 +15,13 @@
     return n
   }
   // What has its place in the page and only fades in on scrolling counts as well. Closed menus and layers lie outside of it.
+  // The body can have no height at all, as on YouTube, because everything in it is placed freely. It never cuts anything off: its scroll bar belongs to the window.
   const seen = (e) => {
     const s = getComputedStyle(e)
     if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false
     if (s.display === 'contents') return true
     const b = e.getBoundingClientRect()
-    return b.width > 0 && b.height > 0 ? +s.opacity > 0.02 || !!e.matches('input,select,textarea') || !/absolute|fixed/.test(s.position) : s.overflow === 'visible'
+    return b.width > 0 && b.height > 0 ? +s.opacity > 0.02 || !!e.matches('input,select,textarea') || !/absolute|fixed/.test(s.position) : s.overflow === 'visible' || e === document.body
   }
   const ROLE = { A: 'link', BUTTON: 'button', SELECT: 'choice', TEXTAREA: 'field', SUMMARY: 'button' }
   const ACT = 'button link checkbox radio switch tab menuitem menuitemcheckbox menuitemradio option combobox textbox searchbox slider spinbutton treeitem'.split(' ')

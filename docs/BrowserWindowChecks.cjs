@@ -4,6 +4,8 @@ const { app, BrowserWindow, WebContentsView, session } = require('electron')
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), os = require('node:os'), assert = require('node:assert/strict')
 const CODE = process.env.FC_APP, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-browser-'))
 app.setPath('userData', path.join(dir, 'user'))
+// A name that is not this PC, for what only counts on the web.
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP bare.example 127.0.0.1')
 const { Browser, address, typed, ownOnly } = require(path.join(CODE, 'browser.cjs'))
 const { GITHUB } = require(path.join(CODE, 'side-panel.cjs'))
 const sent = [], hits = []
@@ -28,6 +30,10 @@ const PAGES = {
   '/inner': `<button onclick="this.textContent='Frame pressed'">Inside frame</button>`,
   '/long': `<title>Long</title>` + Array.from({ length: 900 }, (_, i) => `<p>Line ${i + 1} about topic ${i === 777 ? 'zebra' : 'plain'}</p>`).join(''),
   '/empty': `<title>Empty</title><div id=a></div><script>setTimeout(()=>{a.textContent='Here is the text that only came after a good while of waiting for it.'},5200)</script>`,
+  // As on YouTube: the body has a scroll bar and no height, because everything in it is placed freely.
+  '/freely': `<title>Films</title><style>body{margin:0;overflow:auto}#app{position:absolute;inset:0 0 auto}</style><div id=app><h1>Arab music</h1><a href="/tab">Two hours of oud</a></div>`,
+  '/bare': `<title>Bare</title><div id=a></div>`,
+  '/soon': `<title>Soon</title><p>The list is on its way</p><p id=a></p><script>setTimeout(()=>{a.textContent='Oud, one hour'},6500)</script>`,
   '/bad': `<title>Bad</title><img src=/missing.png><script>setTimeout(()=>nothing.here(),50)</script>`,
   '/wide': `<title>Wide</title><meta name=viewport content='width=device-width'><button onclick="missingThing()">Menu</button><div class=bar style="width:900px">Opening hours</div>`,
   '/visit': `<title>Visit</title><meta name=viewport content='width=device-width'><form method=get action=/tab><label>Hour <select name=h required><option value=''>Pick</option><option value=8 disabled>8:00</option><option value=9>9:00</option></select></label><label>Note <input name=x></label><label><input type=checkbox name=ok required> Rules read</label><button>Ask for it</button></form>`,
@@ -253,6 +259,27 @@ app.whenReady().then(async () => {
     assert.match(await act({ action: 'click', ref: ref(t, 'Save') }), /Saved it/)
   })
   await check('A page that is empty at first', async () => assert.match(await go('/empty'), /only came after/))
+  await check('A page whose body has no height is read all the same', async () => assert.match(await go('/freely'), /# Arab music[^]*Two hours of oud\[\d+\]/))
+  await check('An empty page is said in words', async () => assert.match(await go('/bare'), /shows no text[^]*Load it again once at most/))
+  await check('Waiting for an empty page is over soon', async () => {
+    await go('/tab'); await b.current.view.webContents.loadURL(base + '/bare')
+    const from = Date.now(); assert.match(await act({ action: 'wait', seconds: 200 }), /shows no text/); assert(Date.now() - from < 16000)
+  })
+  await check('A site that stays empty is given up, a page of this PC is not', async () => {
+    await go('/tab'); const wc = b.current.view.webContents, read = () => act({ action: 'read' }), times = (n) => (b.blank = { turn: b.turn, site: new URL(wc.getURL()).host, n })
+    await wc.loadURL((base + '/bare').replace('127.0.0.1', 'bare.example')); times(2)
+    assert.match(await read(), /empty 3 times now[^]*Stop trying it/)
+    const from = Date.now(); for (const action of ['reload', 'wait', 'read']) assert.match(await act({ action }), /Stop trying it/); assert(Date.now() - from < 2000)
+    // With the first words everything is as usual again.
+    await wc.executeJavaScript("a.textContent='Oud for beginners'"); assert.match(await read(), /Oud for beginners/); assert.equal(b.blank, null)
+    await wc.loadURL(base + '/bare'); times(7); assert.doesNotMatch(await read(), /Stop trying it/)
+  })
+  await check('Waiting without a text ends with new words, and is only long for a person who signs in', async () => {
+    await go('/soon'); const from = Date.now(); assert.match(await act({ action: 'wait' }), /The page changed[^]*Oud, one hour/); assert(Date.now() - from < 12000)
+    await go('/form'); let over = false; const long = act({ action: 'wait' }).then((r) => { over = true; return r })
+    await b.current.view.webContents.executeJavaScript("document.body.append('Something new')"); await new Promise((r) => setTimeout(r, 2500)); assert.equal(over, false)
+    b.current.view.webContents.loadURL(base + '/tab'); assert.match(await long, /The page changed[^]*second page/)
+  })
   await check('Something in the way is named, not clicked by mistake', async () => {
     const t = await go('/over')
     await assert.rejects(act({ action: 'click', ref: ref(t, 'Under') }), /behind something else.*Newsletter/)

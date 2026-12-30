@@ -37,6 +37,9 @@ function typed(raw) {
   return new URL('https://duckduckgo.com/?q=' + encodeURIComponent(s))
 }
 
+// Pages where the person does something and the app waits for it.
+const SIGNS = /\b(?:log-?in|sign-?in|auth\w*|accounts?|sso|captcha|checkout|pay\w*|verif\w+)\b/i
+const PERSON = /\(private, |^\[\d+\] field "[^"]*(?:mail|phone|user ?name|log ?in|account)|captcha|not a robot|are human|verif(?:y|ication)|check your (?:phone|mail|e-?mail|inbox)|approve/i
 const siteOf = (u) => { try { return new URL(u).host } catch { return '' } }
 const family = (u) => siteOf(u).replace(/:\d+$/, '').split('.').slice(-2).join('.')
 // The one text in quotes of a request, such as: answer it with "SAVE25".
@@ -331,6 +334,15 @@ class Browser {
     // A page that keeps loading in the background is read as far as it is.
     await Promise.race([this.run(t, 'fcPage.settle()').catch(() => {}), new Promise((r) => setTimeout(r, 4500))])
   }
+  // How often this site came up without any text during the request.
+  blanks(t) { return this.blank && this.blank.turn === this.turn && this.blank.site === siteOf(t.view.webContents.getURL()) ? this.blank.n : 0 }
+  // An empty page is said in words. A model that only gets the address waits, reloads and reads again for minutes.
+  // A page of this PC is often still being built, or it only draws, so it may be tried as often as wanted.
+  empty(t) {
+    const url = t.view.webContents.getURL(), n = this.blanks(t)
+    if (n >= 3 && !local({ hostname: new URL(url).hostname })) return `This site has come up empty ${n} times now, so it does not work in this browser. Stop trying it. Get the information another way, or tell the person that the page stays empty.`
+    return 'This page shows no text, also after a few seconds. Load it again once at most. If it stays empty, take a screenshot or get the information another way.'
+  }
   // The whole page the first time, afterwards only what is new. That keeps long jobs small.
   async look(t, { full = false, part = 1, find = '', all = false } = {}) {
     if (this.turn) this.given = { turn: this.turn, id: t.id }
@@ -349,10 +361,12 @@ class Browser {
       const kind = /^(image|audio|video)\//.exec(type)?.[1]
       if (kind) return `The ${{ image: 'picture', audio: 'sound file', video: 'film' }[kind]} is open in the browser panel now, so the person can see it there. It has no text to read.\n${t.view.webContents.getURL()}`
       // Some sites show nothing at first and fill the page a few seconds later.
-      for (let i = 0; i < 12 && !p.lines.length; i++) {
+      for (let i = 0; i < (this.blanks(t) ? 4 : 12) && !p.lines.length; i++) {
         await new Promise((r) => setTimeout(r, 500))
         p = await this.run(t, 'fcPage.read()')
       }
+      if (!p.lines.length) this.blank = { turn: this.turn, site: siteOf(p.url), n: this.blanks(t) + 1 }
+      else if (this.blanks(t)) this.blank = null
     } catch { return 'This page cannot be read as text. Take a screenshot instead.' }
     // What a page writes for AI programs is not said by the person.
     const sort = (lines) => {
@@ -363,6 +377,7 @@ class Browser {
     }
     if (t.seen !== p.url.split('#')[0]) t.barred = new Set()
     let raw = p.lines
+    const bare = raw.length ? '' : this.empty(t)
     p.lines = sort(raw)
     let cookies = ''
     if (p.lines.some((l) => /cookie|consent/i.test(l))) {
@@ -393,11 +408,11 @@ class Browser {
     const kept = t.whole || !this.pages(p.lines) ? within(p.lines, this.want || '') : ''
     list += [kept ? '' : this.counted(p.lines, this.want || ''), t.whole || !this.pages(p.lines) ? [kept, totals(p.lines, this.want || ''), ranked(p.lines, this.want || '')].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
     const secret = p.lines.some((l) => /\(private, only the person fills this in\)/.test(l))
-    const goes = (secret && !find ? 'The person signs in or pays on this page themselves, in the browser panel. Never ask for a password, code or card number in the chat.\n' : '') + (find || t.whole ? '' : this.pages(p.lines))
+    const goes = (secret && !find ? 'The person signs in or pays on this page themselves, in the browser panel. Never ask for a password, code or card number in the chat.\n' : '') + (find || t.whole ? '' : bare || this.pages(p.lines))
     const say = (rows, note) => head + '\n' + list + (note ? note + '\n' : '') + '\n' + rows.join('\n') + (goes ? '\n\n' + goes : '')
     if (find) {
       const w = String(find).toLowerCase(), hits = p.lines.map((l, i) => (l.toLowerCase().includes(w) ? i : -1)).filter((i) => i >= 0)
-      if (!hits.length) return head + `\n\n"${find}" is not on this page.`
+      if (!hits.length) return head + `\n\n"${find}" is not on this page.${bare && ' ' + bare}`
       const show = new Set(hits.slice(0, 20).flatMap((i) => [i - 1, i, i + 1]))
       return say(p.lines.map((l, i) => (show.has(i) ? short(l, 600) : null)).filter((l) => l !== null), `${hits.length} ${hits.length === 1 ? 'place' : 'places'} with "${find}"`)
     }
@@ -723,6 +738,8 @@ class Browser {
       await permit(t.url)
       await show()
       const wc = t.view.webContents
+      const nothing = async () => !(await this.run(t, 'fcPage.read()').catch(() => ({ lines: [''] }))).lines.length
+      if (/^(?:wait|reload|read|find|scroll)$/.test(action) && this.blanks(t) >= 3 && !local({ hostname: new URL(wc.getURL()).hostname }) && !wc.isLoadingMainFrame() && await nothing()) return `${wc.getURL()}\n\n${this.empty(t)}`
       if (wc.isLoadingMainFrame() && !/^(?:back|forward|reload|wait|errors)$/.test(action)) { await this.settled(t); if (wc.isLoadingMainFrame()) return await this.look(t) }
       // The window program has no box that asks for a text, so a page that wants one gets it here.
       if (/^(?:click|press|key|choose|select|type)$/.test(action)) await wc.executeJavaScript(`window.prompt = (m) => { (window.fcAsked ||= []).push(String(m ?? '')); return ${args.answer ? JSON.stringify(String(args.answer)) : 'null'} }; 0`).catch(() => {})
@@ -869,9 +886,12 @@ class Browser {
         return `Pressed ${code}.${await gone(t, others)}\n` + (await shown(t))
       }
       if (action === 'wait') {
-        const text = String(args.text || args.find || ''), from = wc.getURL(), coming = !text && wc.isLoadingMainFrame(), end = Date.now() + Math.min(Math.max(Number(args.seconds) || (text ? 60 : coming ? 30 : 180), 1), 220) * 1000
+        const text = String(args.text || args.find || ''), from = wc.getURL(), coming = !text && wc.isLoadingMainFrame(), lines = async () => (await this.run(t, 'fcPage.read()').catch(() => null))?.lines
+        // The long wait is for a person who signs in, and a new address ends it. Any other page only needs a moment: new words end the wait, and so do 20 seconds. An empty page gets 10.
+        const was = text || coming || t.popup ? null : await lines(), bare = was?.length === 0, brief = bare || (was && !args.seconds && !SIGNS.test(from) && !was.some((l) => PERSON.test(l)))
+        const end = Date.now() + Math.min(Math.max(Number(args.seconds) || (text ? 60 : coming ? 30 : brief ? 20 : 180), 1), bare ? 10 : 220) * 1000
         for (;;) {
-          const there = text ? await this.run(t, `fcPage.has(${JSON.stringify(text)})`).catch(() => false) : coming ? !wc.isLoadingMainFrame() : wc.getURL().split(/[?#]/)[0] !== from.split(/[?#]/)[0]
+          const there = text ? await this.run(t, `fcPage.has(${JSON.stringify(text)})`).catch(() => false) : coming ? !wc.isLoadingMainFrame() : wc.getURL().split(/[?#]/)[0] !== from.split(/[?#]/)[0] || (brief && String((await lines()) || was) !== String(was))
           if (there) break
           if (!current()) throw Error('The request ended.')
           // One picture that never comes keeps the text from being read. The text is there, so the rest is given up.
