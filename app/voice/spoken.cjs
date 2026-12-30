@@ -16,19 +16,33 @@ Rules:
 - A joke, a quote, a name or a poem is itself what they want to hear. Tell it as it stands there, with at most a few words around it. Never refuse and never say that you cannot: the answer is already there.
 - When something went wrong, or the subject is serious or sad, there are no jokes.
 Reply with the spoken words only.`
+// An answer from the web names its sources in brackets: "harmed by cold [Serious Eats][Wedge Co-op].", "in 1945 [1]" or a link in round ones.
+// They are for the eye. A name that belongs to its sentence stays, such as "press [Enter]" and "you find it on [Reddit]".
+const NAME = String.raw`\[[^\]\n]{1,80}\]`, SITE = String.raw`${NAME}\(https?:[^()\s]*\)`
+const SOURCES = [
+  new RegExp(String.raw` ?\((?:(?:see|sources?|via):? )?${SITE}(?:(?:[,;]| and)? ?${SITE})*\)`, 'gi'),
+  / ?\[\^?\d{1,3}(?:\]|(?:(?:, ?|[\u2013-])\^?\d{1,3})+\](?=[.,;:!?]|\s*$))(?!\()/gm,
+  new RegExp(String.raw` ?(?:${NAME}(?:\(https?:[^()\s]*\))? ?){2,}(?=[.,;:!?]|\s|$)`, 'g'),
+  / \[[\p{Lu}\d][^\]\n]{1,60}\](?!\()(?=[.;!?]|\s*$)/gmu,
+]
+const BELONGS = /[^\p{L}\p{N}%)"'\u201d.!?]$|(?<!\p{L})(?:a|an|the|my|your|our|his|her|their|this|that|of|in|on|at|to|for|from|by|with|via|as|and|or|then|is|are|was|were|be|called|named|dear|hi|hello|see|use|press|hit|click|tap|type|choose|select|open|enter|hold|key|button)$/iu
+const unsourced = (text) => SOURCES.reduce((t, r, i) => t.replace(r, (m, at, all) => { const before = all.slice(0, at); return before.split('`').length % 2 && !(i === 3 && BELONGS.test(before)) ? '' : m }), text)
+// "It is easy, and if you wish to do it yourself, here is how." The end of it only makes sense to somebody who reads.
+const TAIL = /[,;](?: (?:and|but|so))?(?: (?:if|when|to)\b[^,.;:!?\n]{0,80},)? here(?:['\u2019]s| is| are) (?:how|the steps|the instructions|what to do|a [\w -]{0,20}guide)(?: (?:to|you can|it)\b[^,.;:!?\n]{0,40})?(?:[.!]|:(?=\s*(?:\n|$)))/gi
 // What a picture, a table or code would sound like helps nobody, so only their place is kept.
 function plain(answer) {
-  return String(answer || '')
+  return unsourced(String(answer || '')
     .replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '')
-    .replace(/```[\s\S]*?(?:```|$)/g, '\n(code, on the screen)\n')
+    .replace(/```[\s\S]*?(?:```|$)/g, '\n(code, on the screen)\n'))
+    .replace(TAIL, (m, at, all) => (/^\W*(?:to|if|when|for)\b[^,]*$/i.test(all.slice(0, at).split(/[.!?\n]/).at(-1)) ? m : '.'))
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '(picture, on the screen)')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/https?:\/\/(?:www\.)?([^\s/)]+)\S*/g, '$1')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
-// Taken as it is, without the marks that only a screen needs.
-const sayable = (t) => plain(t).replace(/\((?:code|picture), on the screen\)/g, '').replace(/^\s*\|.*$/gm, '').replace(/^\s*(?:#+|[-*•]|\d+[.)])\s+/gm, '').replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, ' ').replace(/[*_`#~]+/g, '').replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/[ \t]+/g, ' ').replace(/ ?\n+ ?/g, '\n').trim().replace(/(?<=[\p{L}\p{N})%"'\u201d])\n/gu, '.\n')
+// Taken as it is, without the marks that only a screen needs. "Tap [your name]" is said without its brackets.
+const sayable = (t) => plain(t).replace(/(?<![\p{L}\p{N}])\[(\p{L}[^\][\n]{1,60})\]/gu, '$1').replace(/\((?:code|picture), on the screen\)/g, '').replace(/^\s*\|.*$/gm, '').replace(/^\s*(?:#+|[-*•]|\d+[.)])\s+/gm, '').replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, ' ').replace(/[*_`#~]+/g, '').replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/[ \t]+/g, ' ').replace(/ ?\n+ ?/g, '\n').trim().replace(/(?<=[\p{L}\p{N})%"'\u201d])\n/gu, '.\n')
 // "Mr. Wayne", "3.5", "Dec. 31" and "e.g. this" do not end a sentence, and neither does a full stop with a small letter behind it: "Acme Inc. is".
 function sentences(text) {
   const out = []
@@ -155,8 +169,10 @@ const OFFER = /^(?:(?:and|or|so|sir|well)\b[,\s]*)*(?:would you like|do you (?:w
 const ACTS = /\b(?:delete|remove|clear|empty|move|rename|overwrite|replace|send|post|submit|publish|pay|buy|order|book|sign|install|uninstall|update|close|stop|cancel|restart|proceed|continue|go ahead|retry|try|fix|repair|save|keep)\b/i
 // "Below are the steps." only makes sense to somebody who reads.
 const THINGS = '(?:\\w+ ){0,3}(?:steps?|details?|instructions?|list|table|guide|breakdown|overview|procedure|process|method|explanation)'
-const POINTS = new RegExp(`^(?:\\w+, )?(?:please )?(?:(?:below|here) (?:is|are) (?:how\\b|(?:the|a|some|your) ${THINGS})|(?:the|all) ${THINGS} (?:is|are|stands?|follows?)(?: \\w+)? (?:below|here|follows)|(?:see|follow|find) (?:the |these )?(?:${THINGS} )?below|follow (?:the|these) ${THINGS})\\b[^,:]*(?:, \\w+)?[.!]*$`, 'i')
+const POINTS = new RegExp(`^(?:\\w+, )?(?:(?:to|if|when)\\b[^,.;:!?]{0,90}, )?(?:please )?(?:(?:below|here) (?:is|are) (?:how\\b|(?:the|a|some|your) ${THINGS})|(?:the|all) ${THINGS} (?:is|are|stands?|follows?)(?: \\w+)? (?:below|here|follows)|(?:see|follow|find) (?:the |these )?(?:${THINGS} )?below|follow (?:the|these) ${THINGS})\\b[^,:]*(?:, \\w+)?[.!]*$`, 'i')
 const idle = (s) => POINTS.test(s) || (OFFER.test(s) && (!ACTS.test(s) || /\b(?:any (?:other|further|additional)|anything else|more details?)\b/i.test(s)))
+// Was this told already in the same words? Of a longer sentence a part is enough. "No." is not the "no" in "No mail came".
+const repeats = (s, told) => { const now = fold(s); return told.some((t) => { const had = fold(t); return had === now || (count(now) > 5 && had.includes(now)) }) }
 // How much of a sentence was heard already, from 0 to 1. Little words do not count.
 function heard(sentence, said) {
   const list = (t) => fold(t).split(' ').filter((w) => w.length > 3 || /\d/.test(w)), stem = (w) => w.slice(0, 5), his = new Set(list(said).map(stem)), all = list(sentence)
@@ -181,20 +197,22 @@ const MANY = new RegExp(`\\b(?:list|compare|overview|everything|every|all|each)\
 // clamps was only on the screen. "Left": the sentences that were not told.
 const HOW = /\bhow (?:to|(?:do|can|could) (?:i|we|you|one))\b|\b(?:show me how|walk me through|steps?|instructions|recipe)\b/i, MUCH = 40
 function shows(question, answer, said, looked, left) {
-  const all = String(answer).replace(/```[\s\S]*?(?:```|$)/g, '').split('\n'), fresh = (x) => heard(x, said) < 0.5, untold = (l) => l.filter(fresh).length > 1
+  const all = String(answer).replace(/```[\s\S]*?(?:```|$)/g, '').split('\n'), fresh = (x) => heard(x, said) < 0.5, more = (l) => l.filter(fresh).length > 1
   if (/\bscreen\b/i.test(said)) return ''
-  if (HOW.test(question) && (untold(all.filter((l) => /^\s*\d{1,3}[.)]\s+\S/.test(l))) || count(left.filter(fresh).join(' ')) >= MUCH)) return 'steps'
+  if (HOW.test(question) && (more(all.filter((l) => /^\s*\d{1,3}[.)]\s+\S/.test(l))) || count(left.filter(fresh).join(' ')) >= MUCH)) return 'steps'
   if (!looked || !MANY.test(question)) return ''
-  return untold(all.filter((l) => /^\s*\|.*\p{L}/u.test(l)).slice(1)) ? 'table' : untold(all.filter((l) => /^\s*(?:[-*\u2022+]|\d{1,3}[.)])\s+\S/.test(l))) ? 'list' : ''
+  return more(all.filter((l) => /^\s*\|.*\p{L}/u.test(l)).slice(1)) ? 'table' : more(all.filter((l) => /^\s*(?:[-*\u2022+]|\d{1,3}[.)])\s+\S/.test(l))) ? 'list' : ''
 }
+const untold = (answer, said) => { const known = fold(said); return sentences(sayable(answer)).filter((s) => !known.includes(fold(s)) && !idle(s)) }
+// The same while the answer is still being written. Nobody has to sit in silence until all of the steps are there.
+const points = (question, text, said) => HOW.test(question) && shows(question, text, said, false, untold(text, said)) === 'steps'
 // The rest of an answer as it is told: read as it is when it is short, otherwise its important parts. An open question always comes last.
 // "Looked": a tool was used, so the answer is about the things of the person. What the model knows by itself needs no more than a warning.
 // "Cut": they have heard already that the rest is on the screen, so only a warning or a question is worth coming back for.
 // Gives '' when nothing is missing.
 async function missing({ question, answer, said, looked = true, cut = false, name, style, call = '', ask }) {
   if (cut) looked = false
-  const first = lead(answer), shown = plain(answer), whole = sentences(sayable(answer)), known = fold(said)
-  const left = whole.filter((s) => !known.includes(fold(s)) && !idle(s))
+  const first = lead(answer), shown = plain(answer), whole = sentences(sayable(answer)), left = untold(answer, said)
   // Where nothing has to be added, a list that the person asked for is at least mentioned.
   const kind = shows(question, answer, said, looked, left), hint = kind ? manner.line(kind, { style }) : ''
   if (!left.length) return hint
@@ -374,4 +392,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { idle, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
+module.exports = { idle, repeats, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }

@@ -248,7 +248,9 @@ t.close()`, tarball])
   v.patience = 200; await ask1(); v.event('complete', 's1'); await wait(300); assert.ok(!v.log.some((x) => x[0] === 'say' && /moment|on it\b|looking into|little while/i.test(x[1])), 'nothing is said over the answer'); v.stop()
   v.patience = 30; await ask1(); await v.talk(); await wait(60); assert.ok(!last(v, 'say'), 'nothing is said while somebody talks')
   // The answer is being written already: its first sentence does not have to wait behind a filler.
-  await ask1(); v.event('start', 's1'); { const give = v.follow('s1'); give({ text: 'It is in the' }); await wait(120); assert.ok(!last(v, 'say'), JSON.stringify(last(v, 'say'))); give({ text: ' old folder. It' }); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /^It is in the old folder/) } v.close()
+  await ask1(); v.event('start', 's1'); { const give = v.follow('s1'); give({ text: 'It is in the' }); await wait(120); assert.ok(!last(v, 'say'), JSON.stringify(last(v, 'say'))); give({ text: ' old folder. It' }); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /^It is in the old folder/) } v.stop()
+  // A look into the web takes seconds, so the word comes at once. A look into a folder is over before anybody has said it.
+  v.patience = 5000; for (const [tool, soon] of [['glob', false], ['web_search', true]]) { await ask1(); v.event('start', 's1'); const give = v.follow('s1'); give({ tool }); give({ end: true }); if (soon) { await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /moment|on it|looking|little while/i) } else { await wait(120); assert.ok(!last(v, 'say'), tool) } v.stop() } v.close()
   pass('work that takes a while is not silent')
   // ---- a talk that flows
   { const { overhear } = require('../app/overhear.cjs'), res = new (require('node:events'))(), sent = [], heard = []
@@ -270,7 +272,16 @@ t.close()`, tarball])
       const tip = "If the car won't start after this, the battery may be too damaged."; assert.equal(await S.missing({ ...o(tip), ask: async () => tip }), '', 'a tip is no warning'); const gas = "If you can't see the cables, do not touch the battery."; assert.equal(await S.missing({ ...o(gas), ask: async () => gas }), gas)
       assert.equal(await S.missing({ ...o('Dust the hood.'), said: `${car} ${car}`, cut: false, ask: () => assert.fail('no model is needed for this') }), 'Dust the hood.') }
     const all = slice('# Title\nOnce there was a fox.\n\nIt was red.\n\n- It ran.\n', 3, { all: true }); assert.deepEqual(all.out, ['Title', 'Once there was a fox.', 'It was red.', 'It ran.']); assert.equal(all.early, 4)
-    y.f.anew(); assert.deepEqual(y.f.end(), ['Title.', 'It is cold.', 'Bring a coat.'], 'once more, and all of it') }
+    y.f.anew(); assert.deepEqual(y.f.end(), ['Title.', 'It is cold.', 'Bring a coat.'], 'once more, and all of it')
+    // Seen on a real PC: the model answered, searched once more and wrote the same answer again, and the voice said the same sentence twice.
+    const f = new Flow(), lease = 'Lease if you change cars every three to four years; buy if you keep it longer than that.'; assert.deepEqual(f.push(`${lease} It saves money.\n\nMore`), [lease, 'It saves money.']); f.unsaid(['It saves money.']); f.step()
+    assert.deepEqual(f.push(`${lease} It saves money. New cars pay a tax.\n\nMore`), ['It saves money.', 'New cars pay a tax.'], 'what was only written and never heard is told'); assert.equal(f.told.join(' '), `${lease} It saves money. New cars pay a tax.`, 'all of it counts as told')
+    f.step(); assert.deepEqual(f.push('Buy if you keep it longer than that. A tax. Lease if you change cars every five years; buy if you keep it longer than that.\n\nx'), ['A tax.', 'Lease if you change cars every five years; buy if you keep it longer than that.'], 'another number is another answer, and so is a word that only stood in a longer sentence')
+    f.step(); f.anew(); assert.deepEqual(f.push(`${lease}\n\nx`), [lease], 'who wants to hear all of it hears it again') }
+  // The names of sources are for the eye, and so is "here is how". Both were read out on a real PC.
+  for (const [t, want] of [['Basil is harmed by cold [Serious Eats][Wedge Community Co-ops].', 'Basil is harmed by cold.'], ['It ended in 1945 [1]. It began in 1939[2, 3].', 'It ended in 1945. It began in 1939.'], ['It is 5% (see [Reuters](https://www.reuters.com/a), [BBC](https://bbc.com)). Good.', 'It is 5%. Good.'], ['It is cold. [Serious Eats] [BBC](https://bbc.com/x) Take a coat.', 'It is cold. Take a coat.'], ['It rains [Met Office].', 'It rains.'],
+    ['Press [Enter].', 'Press Enter.'], ['You find it on [Reddit].', 'You find it on Reddit.'], ['Dear [Name], thank you.', 'Dear Name, thank you.'], ['Go to [your name] and then iCloud.', 'Go to your name and then iCloud.'], ['It is `list[0]`.', 'It is list[0].'], ['Use [VLC](https://vlc.org), [mpv](https://mpv.io).', 'Use VLC, mpv.'], ['The list [1, 2, 3] is sorted.'],
+    ['The quickest way is a pre-tied one, but if you wish to tie one yourself, here is how.', 'The quickest way is a pre-tied one.'], ['It is easy, and here is how to do it.', 'It is easy.'], ['You need a jack; here are the steps:\n1. Stop.', 'You need a jack.\nStop.'], ['First, here is how: turn the valve to the left.'], ['To tie it, here is how.'], ['I saved it, here is the file.']]) assert.equal(S.sayable(t), want ?? t, t)
   for (const [t, want] of [['# Weather\n\n**It rains.** Take a coat.\nIt is cold.\n\nMore.', '**It rains.** Take a coat.\nIt is cold.'], ['Pack three things. Here is the list:\n- a\n- b', 'Pack three things.'], ['Here is the list:\n\n1. a', ''], ['- a\n- b', ''], ['Look.\n| a |\n|---|', 'Look.'], ['Use this:\n```js\nx\n```\nIt works.', ''], ['It is 14:05.', 'It is 14:05.'], ['', '']]) assert.equal(S.lead(t), want, t)
   pass('the first paragraph is told as soon as its sentences are written, and what stands below it is for reading')
   // ---- what was not said, but matters
@@ -360,7 +371,7 @@ t.close()`, tarball])
     // The first sentence is told while the rest is still being written.
     await w.talk(); assert.equal(w.level('s1', 'chat', 2), 2, 'a typed request thinks as long as before'); await say('What is the capital of Australia?'); assert.deepEqual(puts, [['What is the capital of Australia?', false]]); w.event('start', 's1')
     assert.equal(w.level('s1', 'chat', 2), 0); assert.equal(w.level('s1', 'work', 3), 1); assert.equal(w.thought('s1'), undefined); assert.equal(w.follow('other'), undefined)
-    const messages = [{ role: 'user', content: 'typed' }, { role: 'user', content: 'What is the capital of Australia?' }]; w.aloud('s1', messages); assert.equal(messages[0].content, 'typed'); assert.match(messages[1].content, /^What is the capital of Australia\?\n\n<system-reminder>The person said this aloud/)
+    const messages = [{ role: 'user', content: 'typed' }, { role: 'user', content: 'What is the capital of Australia?' }]; assert.equal(w.aloud('s1', messages), true); assert.equal(messages[0].content, 'typed'); assert.match(messages[1].content, /^What is the capital of Australia\?\n\n<system-reminder>The person said this aloud/)
     let give = w.follow('s1'); give({ text: 'It is Canb' }); await wait(20); assert.equal(said().length, 0); give({ text: 'erra. Many people' }); await until(() => said().length); assert.deepEqual(said(), ['It is Canberra, sir.']); assert.equal(last(w, 'page')[1], 'play', 'more is to come')
     w.from('playing', w.turn); assert.equal(w.phase, 'speaking'); give({ text: ' think of Sydney.' }); give({ end: true }); w.event('complete', 's1'); await until(() => last(w, 'page')[1] === 'last'); assert.deepEqual(said(), ['It is Canberra, sir.', 'Many people think of Sydney.'])
     // Then it goes on without the name, "okay" is no request, and "that's all" ends it.
@@ -374,6 +385,10 @@ t.close()`, tarball])
     w.event('start', 's1'); give = w.follow('s1'); give({ text: 'Let me look.' }); give({ tool: 'run_python' }); give({ end: true }); await until(() => said().length); assert.deepEqual(said(), ['Let me look, sir.']); w.text = 'And in Boston too.'; w.breath = 0; await w.heard({ what: 'pause', sound: Buffer.alloc(9), part: 5, why: 'on' }); assert.equal(halts.length, 1); assert.equal(w.words, 'And in Boston too.'); w.stop(); w.event('complete', 's1')
     // Looking something up can be done again, so more words still join it.
     w.event('start', 's1'); await w.talk(); await say('Look up the weather in Boston.'); w.event('start', 's1'); give = w.follow('s1'); give({ tool: 'web_search' }); assert.ok(w.thought('s1') < 100, 'after the first tool it thinks only for a moment'); assert.equal(w.thought('other'), undefined); w.text = 'And in Chicago too.'; w.breath = 0; await w.heard({ what: 'pause', sound: Buffer.alloc(9), part: 6, why: 'on' }); assert.equal(w.words, 'Look up the weather in Boston. And in Chicago too.'); assert.equal(halts.length, 2); w.stop(); w.event('stop', 's1'); halts.pop()
+    // It answers, looks once more and answers again. What was heard already is not said again, and what comes on top is.
+    { const from = said().length, put = w.put; w.put = (...a) => (w.event('start', 's1'), put(...a)); await w.talk(); await say('When does it open?'); w.put = put
+      for (const [text, tool] of [['It opens at nine. It is a small shop.', 'web_search'], ['It opens at nine. It is a small shop. It closes at five.']]) { give = w.follow('s1'); give({ text }); if (tool) give({ tool }); give({ end: true }); await wait(30) }
+      w.event('complete', 's1'); await until(() => last(w, 'page')[1] === 'last'); assert.deepEqual(said(from), ['It opens at nine, sir.', 'It is a small shop.', 'It closes at five.']); w.from('playing', w.turn); w.from('ended', w.turn) }
     // Talking over the voice: "uh-huh" and its own echo change nothing, a real sentence stops it.
     await w.talk(); await say('Tell me a story.'); w.event('start', 's1'); give = w.follow('s1'); give({ text: 'Once there was a small house in the woods. And' }); await until(() => last(w, 'page')[1] === 'play'); w.from('playing', w.turn)
     for (const t of ['Uh-huh.', 'there was a small house in', 'um like']) { w.text = t; await w.heard({ what: 'aside', sound: Buffer.alloc(9), from: 3, live: true }); assert.equal(w.phase, 'speaking', t) }
@@ -413,6 +428,9 @@ t.close()`, tarball])
     { const [a, ...b] = await tell('What did the scan find?', shown, 4000); assert.equal(a, 'Two of the 340 files are a problem, sir.'); assert.match(b.join(' '), /^(?:There is )?one more thing, sir\. Do not open notes\.docm\.$/i) }
     assert.equal((await tell('What did the scan find?', shown, 1000))[1], 'Do not open notes.docm.')
     w.add = 'NOTHING'; w.tool = 'glob'; { const [, ...b] = await tell('Which files are a problem?', shown, 4000); assert.match(b.join(' '), /^(?:The list is|You will find the list) on your screen\.$/) } w.tool = ''
+    // Who asks how to do something hears where the steps are while they are still being written, and only once.
+    { const cars = 'Connect both cars with cables, then start them.\n\n', steps = `**Step 1**\nFasten the red clamp to the plus pole of the empty battery first. ${Array.from({ length: 9 }, (_, i) => `Clamp ${i + 1} goes to the pole that carries number ${i + 1}. `).join('')}`
+      for (const [question, n] of [['How do I jump start a car?', 2], ['Who made the first jump cable?', 1]]) { await w.talk(); await w.heard({ what: 'open', why: 'button' }); w.log.length = 0; await say(question); w.event('start', 's1'); const give = w.follow('s1'); give({ text: cars }); await until(() => said().length); await wait(30); assert.equal(said().length, 1, 'nothing below it is written yet'); for (const x of steps.match(/.{1,9}/gs)) give({ text: x }); await wait(60); assert.equal(said().length, n, question); if (n > 1) assert.match(said()[1], /exact steps (?:are )?on your screen\.$/); give({ end: true }); w.event('complete', 's1'); await done(); assert.equal(said().length, n, 'it is said once') } }
     // Only an answer about the things of the person is looked through for more than a warning.
     { const facts = 'Bees make honey.\n\n- One hive makes about 25 pounds a year.\n- A bee lives for six weeks in the summer months.'; asks.length = 0; w.add = 'One hive makes about 25 pounds a year.'; assert.deepEqual(await tell('What do bees make?', facts), ['Bees make honey, sir.']); assert.equal(asks.length, 0); w.tool = 'read_document'; assert.deepEqual(await tell('What does the paper say?', facts), ['Bees make honey, sir.', 'One hive makes about 25 pounds a year.']); assert.equal(asks.length, 1); w.tool = '' }
     // A story is told in full.
@@ -478,6 +496,44 @@ t.close()`, tarball])
   Object.assign(e, { proc: {}, adaptive: true, sampleMemory: async () => { e.sampled = true; return 100 }, guest: { held: () => true } }); e.state = { loaded: true, backend: 'cuda', phase: 'Ready', hardware: { gpu: {} }, ctx: 65536 }
   await e.pulse(); assert.ok(!e.sampled && !e.state.resize, 'the memory of the voice is no reason for a shorter chat')
   pass('the voice never makes a chat shorter')
+
+  // ---- less silence before an answer
+  { const early = [], w = make({ soon: (t) => early.push(t) }); await w.sync()
+    const hear = async (text, why = 'button') => { w.text = text; await w.heard({ what: 'open', why }); await w.heard({ what: 'begin', why }); await w.heard({ what: 'pause', sound: Buffer.alloc(32000), part: 1, why }) }
+    await w.talk(); await hear('How does a mortgage work?'); assert.deepEqual(early, ['How does a mortgage work?'], 'most likely that is all of it')
+    await hear('Open my downloads and'); await hear('Um, like'); assert.equal(early.length, 1, 'here more will come')
+    const said = (text) => ({ role: 'user', content: text }), note = said('<system-reminder>\nTime sampled\n</system-reminder>'); w.mine.add('How does a mortgage work?')
+    assert.equal(w.aloud('s1', [said('typed')]), false); assert.equal(w.aloud('s1', [said('How does a mortgage work?'), note]), true, 'a note of the app behind it is no request')
+    assert.equal(w.aloud('s1', [said('How does a mortgage work?'), { role: 'assistant', content: 'So.' }, said('And typed')]), false, 'the last request counts'); w.close() }
+  // The whole way through the app, with a stand-in for the engine: what the model knows is answered without a thought, but only when it was asked aloud.
+  { const { Bridge } = require('../app/provider.cjs'), { Engine } = require('../app/engine.cjs'), sent = [], text = (m) => (typeof m.content === 'string' ? m.content : m.content.map((x) => x.text).join('\n')); let letter = 'K', asked = 0, sure = -9, sign = [7], demands = 0, reply = 'So it is.'
+    const server = require('node:http').createServer(async (q, r) => { let all = ''; for await (const x of q) all += x; sent.push(JSON.parse(all)); r.writeHead(200, { 'content-type': 'text/event-stream' }).end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: reply } }] })}\n\ndata: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n`) })
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    const e = new Engine(() => {}, () => false); Object.assign(e, { url: 'http://127.0.0.1:' + server.address().port, load: async () => {}, state: { ctx: 32768, loaded: true, capabilities: { hasThink: true } } })
+    e.json = async (u, b) => (u === '/apply-template' ? { prompt: b.messages.map(text).join('\n') } : u === '/tokenize' ? { tokens: b.parse_special ? (b.content === '<tool_call>' ? sign : [1, 2, 3]) : { length: Math.ceil(b.content.length / 4) } } : (asked++, (demands += b.tools ? 1 : 0), { choices: [{ finish_reason: 'stop', message: { content: b.max_tokens === 1 ? letter : '' }, logprobs: { content: b.max_tokens === 1 ? [{ top_logprobs: [{ token: letter, logprob: -0.01 }] }] : [' April', ' 15', ' 1912'].map((token) => ({ token, logprob: sure })) } }] }))
+    const home = path.join(dir, 'home'), work = path.join(dir, 'work'); fs.mkdirSync(home); fs.mkdirSync(work)
+    const bridge = new Bridge(e, () => ({ mode: 'work', quant: 'auto', backend: 'auto', ctx: 32768, level: 1, max: 4096, idle: 10 }), home, work); await bridge.listen(); let aloud = true; bridge.aloud = () => aloud
+    const tools = ['read', 'glob', 'run_python'].map((name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: { file_path: { type: 'string' } } } } })), post = (route, sid, body = '') => fetch(`http://127.0.0.1:${bridge.port}${route}`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': sid }, body }).then((r) => r.text()); let n = 0
+    const goes = async (question, ...steps) => { const sid = 'k' + ++n, from = sent.length; await post('/event/start', sid); await post('/v1/chat/completions', sid, JSON.stringify({ model: 'local', stream: true, tools, messages: [{ role: 'system', content: 'You help.' }, { role: 'user', content: question }, ...steps], fc_session: { turn: 1, step: steps.length ? 2 : 1, question, access: 'ask' } })); const b = sent[from]; assert.equal(b.chat_template_kwargs.enable_thinking, b.reasoning_budget_tokens > 0); return b }
+    const thinks = async (...a) => (await goes(...a)).chat_template_kwargs.enable_thinking
+    assert.equal(await thinks('Explain how a mortgage works.'), false, 'known, and asked aloud'); assert.ok(asked > 0)
+    aloud = false; assert.equal(await thinks('Explain how a mortgage works.'), true, 'typed: as before'); aloud = true
+    assert.equal(await thinks('Explain how a mortgage works.', { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read', arguments: '{"file_path":"a.txt"}' } }] }, { role: 'tool', tool_call_id: 'c1', content: 'Rates went up.' }, { role: 'user', content: '<system-reminder>\nTime sampled while preparing turn 1, step 2: now\n</system-reminder>' }), true, 'after a look at something, also when the time is told again behind it')
+    letter = 'L'; assert.equal(await thinks('Is the printer connected to it?'), true, 'something to look at'); letter = '?'; assert.equal(await thinks('Explain how a mortgage works.'), true, 'a doubt')
+    letter = 'W'; assert.equal(await thinks('When did the Titanic sink?'), true, 'the model is not sure of it'); sure = -0.05; assert.equal(await thinks('When did the Titanic sink?'), false, 'a fact that it is sure of')
+    letter = 'K'; assert.equal(await thinks('Make a presentation about volcanoes.'), true, 'sorted as knowledge, but something has to be made'); assert.equal(await thinks('What is 17 times 23? Then save it in a file.'), true, 'a second wish')
+    assert.equal(await thinks('What is 17 times 23?'), false, 'the app has worked it out'); assert.equal(await thinks('I have three boxes. All labels are wrong. One holds apples, one holds pears, one holds both. From which box do I draw one fruit to name all three?'), true, 'a riddle needs its thought')
+    // Behind such an answer the model may not begin a call, and the app asks for none either. Everywhere else the way to the tools stays open.
+    const free = async (...a) => { demands = 0; return (await goes(...a)).logit_bias === undefined }
+    assert.equal(await free('Explain how a mortgage works.'), false); assert.deepEqual(sent.at(-1).logit_bias, [[7, false]]); assert.equal(sent.at(-1).tool_choice ?? 'auto', 'auto')
+    assert.equal(await free('Make a presentation about volcanoes.'), true); letter = 'L'; assert.equal(await free('Is the printer connected to it?'), true); letter = 'K'
+    reply = 'By its key.\n\n```python\nimport hashlib\nprint(hashlib.sha256(open("letter.txt", "rb").read()).hexdigest())\n```'
+    assert.equal(await free('How do people verify a signature?'), false); assert.equal(demands, 0, 'the app wants nothing to be run')
+    aloud = false; assert.equal(await free('How do people verify a signature?'), true, 'typed: as before'); assert.ok(demands > 0); aloud = true
+    // A model that begins a call with several signs, as others do: there it stays as it was.
+    sign = [1, 2]; e.state.model = 'another'; assert.equal(await free('How do people verify a signature?'), true); assert.ok(demands > 0)
+    await bridge.close?.(); server.close() }
+  pass('less silence: sorted in the pause, no thought before what is known, and no tool behind it')
 
   // ---- the natural voice fits the engine that the app ships
   const parts = JSON.parse(read('setup', 'parts.json')), text = JSON.stringify(parts), program = fs.readFileSync(at('alfred-voice.exe'))

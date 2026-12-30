@@ -5,7 +5,7 @@ const { app, BrowserWindow, ipcMain, globalShortcut, session } = require('electr
 const fs = require('node:fs'), path = require('node:path')
 const KEYS = { 'Alt+Shift+V': 'Alt + Shift + V', 'Control+Alt+V': 'Ctrl + Alt + V', 'Control+Shift+Space': 'Ctrl + Shift + Space', F9: 'F9' }
 const CHOICES = ['voice', 'voiceName', 'voiceKind', 'voiceMic', 'voiceSpeaker', 'voiceSpeed', 'voiceVolume', 'voiceWake', 'voiceKey', 'voiceStyle', 'voiceCall', 'voiceSounds', 'voiceFlow']
-// host: at, options, view(), win, engine(), bridge(), home, online(), models(), save, apply, problems
+// host: at, options, view(), win, engine(), bridge(), mode(), home, online(), models(), save, apply, problems
 function desk(host) {
   const { at, options } = host
   let voice, key = '', puts = 0, metering = 0
@@ -18,7 +18,7 @@ function desk(host) {
       node: at('runtime', 'harness', 'node.exe'), python: require('../platform-env.cjs').pythonBin(at('.')),
       page, put, halt, tell, card, record: (x) => require('../logger.cjs').logTalk(x), save: () => host.save(),
       answer: (sid) => answer(sid),
-      ask,
+      ask, soon,
       note: (text) => chat()?.send('fc-note', text),
       slip: (e) => host.problems.slip(e) && host.problems.note('voice', e),
     }))
@@ -90,6 +90,16 @@ function desk(host) {
       chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
     }, AbortSignal.any([signal, bridge.abort.signal, AbortSignal.timeout(9000)]))
     return r?.choices?.[0]?.message?.content || ''
+  }
+  // What the app wants to know about a request in Work before the model answers it. That is asked while the person is still silent for the last moment
+  // of the pause, in the second place of the engine, so the chat in the first one stays as it is. While the first one reads, the second one waits, so
+  // reading ahead for the next chat stops for this moment.
+  function soon(text) {
+    const bridge = host.bridge(), engine = host.engine()
+    if (host.mode() !== 'work' || !engine?.state.loaded || !engine.state.places || !bridge || bridge.active) return
+    bridge.learning?.abort()
+    bridge.ahead.pause(3000)
+    require('../truth.cjs').soon(engine, text)
   }
   // The natural voice needs a graphics card of its own with room beside a model.
   const can = () => { const g = host.engine()?.state.hardware?.gpu; return !!g && !g.shared && (g.total || 0) >= 5500 }

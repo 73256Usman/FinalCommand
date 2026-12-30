@@ -452,6 +452,7 @@ if (!app.requestSingleInstanceLock()) {
     bridge = new Bridge(engine, (id) => { const mode = areas.of(id); return { ...options, mode, level: voice?.level(id, mode, options.level) ?? options.level, thought: voice?.thought(id) } }, home, work)
     bridge.follow = (sid) => voice?.follow(sid)
     bridge.aloud = (sid, messages) => voice?.aloud(sid, messages)
+    bridge.listens = () => !!voice?.ready()
     turns.clear()
     bridge.places = Object.fromEntries(
       ['home', 'desktop', 'documents', 'downloads', 'pictures'].map((k) => [k[0].toUpperCase() + k.slice(1), app.getPath(k)]),
@@ -1566,7 +1567,7 @@ if (!app.requestSingleInstanceLock()) {
           win.webContents.send('fc-panel', which)
       })
       voice = require('./voice/desk.cjs').desk({
-        at, options, win, home, save, problems, view: () => view, engine: () => engine, bridge: () => bridge, online: () => online, models: () => catalog.length, apply: applyPrefs,
+        at, options, win, home, save, problems, view: () => view, engine: () => engine, bridge: () => bridge, mode: () => areas.area, online: () => online, models: () => catalog.length, apply: applyPrefs,
         doze: () => view && !view.webContents.isDestroyed() && view.webContents.setBackgroundThrottling(!!overlay || win.isMinimized() || !win.isVisible()),
       })
       engine.guest = voice.guest

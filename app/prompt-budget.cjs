@@ -167,21 +167,20 @@ function fit(body, turn, frame, mode) {
       end = system.indexOf(b, a)
     if (a >= 0 && end > a && end - a < 18000) system = system.slice(0, a) + system.slice(end + b.length)
   }
-  // Only discard generated helper catalogues and old clock readings. Preserve exact human messages,
+  // Only discard generated helper catalogues. Preserve exact human messages,
   // project rules, policy reminders, attachments and the complete call/result pairs.
+  // The harness tells the time again every ten minutes. An older reading stays where it is, because it stands near the start of the chat:
+  // without it the model had to read the whole chat again, and that was more than ten seconds of silence in a long one.
   const catalog = /^\s*<system-reminder>\s*A skill is a reusable set of task-specific instructions/i
-  const clock = /^\s*<system-reminder>\s*Time sampled while preparing turn /i
-  const latest = body.messages.findLastIndex((m) => m.role === 'user' && clock.test(requestText(m)))
   body.messages = body.messages.filter((m, i) => {
     if (m.role !== 'user' || i === current) return true
     const text = requestText(m)
     if (/AGENTS\.md|CLAUDE\.md|project instructions/i.test(text)) return true
-    if (clock.test(text) && i !== latest) return false
     if (!active.has('skill') && catalog.test(text)) return false
     return true
   })
   body.messages=body.messages.map(m=>sessionView(m,active.has('list_agents') || active.has('send_message'),runtime))
-  // Removed clock and skill messages can move the turn boundary.
+  // Removed skill messages can move the turn boundary.
   current=body.messages.findLastIndex(m=>m.role==='user' && !/^\s*</.test(requestText(m)))
   if ((answerOnly || turn?.projectSources) && !active.size && current >= 0 && !turn?.userDenied && !turn?.skippedQuestion) {
     // Keep the current request last. Generic clock and execution-environment reminders

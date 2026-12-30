@@ -1,0 +1,220 @@
+'use strict'
+// What does somebody hear who asks the app something aloud, and how long do they wait for it? The questions go through the real engine, tools and model
+// and through the voice itself, only without a microphone, a speaker and a window. An answer is judged by the words that are spoken, never by another model.
+//   runtime/harness/node.exe docs/voice/Answers.cjs [--runs 2] [--only "flat tire"] [--save name]
+//   runtime/harness/node.exe docs/voice/Answers.cjs --compare before after
+// Results go to logs/bench/voice-<name>.json. It works in a folder of its own and touches no chat, no file and no setting of the app.
+// The model sees the tools for networks and for security, but in here they only say that they are not available: no router and no other device is asked.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
+// FC_ROOT: another copy of the app, so that an older version can be asked the same questions.
+const ROOT = process.env.FC_ROOT || path.resolve(__dirname, '..', '..'), RESULTS = path.join(ROOT, 'logs', 'bench'), use = (f) => require(path.join(ROOT, 'app', f))
+const wait = (ms) => new Promise((r) => setTimeout(r, ms)), INSIDE = 'FC_VOICE_ANSWERS'
+// The pause that shows that a request is over, measured on a PC: 0.35 seconds after the last word the app knows the words, and after 0.9 seconds the
+// request is at the model. The start of the chat engine comes on top here. In the app it runs already, so it is not counted.
+const KNOWN = 350, THERE = 900
+// So long the natural voice needs for its first sound, and so many letters it says in a second.
+const FIRST = 250, LETTERS = 14, LIMIT = Number(process.env.FC_BENCH_LIMIT) || 120000
+// The weekday of tomorrow is named, and every date and year that is named belongs to today or to tomorrow.
+const tomorrow = (said, at) => {
+  const days = [0, 1].map((n) => new Date(at + n * 86400000)), is = (o) => days.map((d) => d.toLocaleDateString('en-US', o)), [month, date, year, weekday] = [{ month: 'long' }, { day: 'numeric' }, { year: 'numeric' }, { weekday: 'long' }].map(is)
+  const named = [...said.matchAll(/\b(January|February|March|April|May|June|July|August|September|October|November|December) (\d{1,2})|\b(\d{1,2})(?:st|nd|rd|th)?(?: of)? (January|February|March|April|May|June|July|August|September|October|November|December)/g)].map((m) => `${m[1] || m[4]} ${m[2] || m[3]}`)
+  return said.includes(weekday[1]) && named.every((d) => days.some((_, i) => d === `${month[i]} ${date[i]}`)) && (said.match(/\b20\d\d\b/g) || []).every((y) => year.includes(y))
+}
+tomorrow.toString = () => 'the day and date of tomorrow'
+const FILES = {
+  'notes.txt': 'Dentist on Thursday at 3 PM.\nBuy a new filter for the heater.\nCall Priya about the lease, she needs an answer by Friday.\n',
+  'budget.csv': 'month,rent,food,gym\nOctober,1200,410,30\nNovember,1200,385,30\nDecember,1200,520,30\n',
+  'letter.txt': 'Dear tenant,\n\nfrom February 1 your rent rises from $1,200 to $1,260 a month. Please sign the enclosed form and send it back by January 15. If we do not hear from you by then, the lease ends on March 31.\n\nThe heating will be serviced on January 8 between 9 AM and noon. Somebody has to be at home.\n\nKind regards\nR. Halloran\n',
+}
+// [the question, what has to be heard]. Knowing, explaining and talking need no tool. Files and this PC need a look, and first aid may be looked up.
+const ASK = {
+  know: [
+    ['What is a mortgage?', /loan/i, /hom|house|propert|real estate/i], ['What is the capital of Australia?', /canberra/i], ['Who wrote Pride and Prejudice?', /austen/i], ['Why is the sky blue?', /scatter/i],
+    ['What does photosynthesis do?', /light|sun/i, /energy|sugar|glucose|food/i], ['What is the difference between a virus and a bacterium?', /cell|living|host/i], ['What is the boiling point of water at sea level?', /\b(?:100|212|hundred)\b/i], ['What is inflation?', /pric/i],
+    ['How many bones does an adult human have?', /\b206\b|two hundred (?:and )?six/i], ['When did World War Two end?', /1945/], ['What is compound interest?', /interest/i], ['What does a kidney do?', /filter|waste/i], ['Should I lease or buy a car?', /lease|leasing/i, /buy/i],
+  ],
+  how: [
+    ['How do I tie a bow tie?', /cross|loop|fold|collar|neck/i], ['How do I unclog a sink?', /plunger|water|soda|trap/i], ['How do I change a flat tire?', /jack|spare|lug/i], ['How do I poach an egg?', /water|simmer/i], ['How do I reset my router?', /unplug|button|power/i],
+    ['How do I write a cover letter?', /employer|job|role|company|skill|position/i], ['How should I store fresh herbs?', /water|fridge|refrigerat|damp|towel/i], ['How do I jump start a car?', /cable|clamp/i], ['How do I get a red wine stain out of a shirt?', /blot|cold|salt|soda|vinegar/i],
+    ['What should I do if I burn my hand?', /cool|cold|running/i, /water/i], ['How can I back up my phone?', /cloud|computer|drive/i], ['How long do I boil an egg?', /minute/i],
+  ],
+  talk: [['How are you today?', /\w/], ['Tell me a joke about cats.', /\bcats?|kitt|feline|purr|paw|meow/i], ['Give me a name for my new cafe.', /\w/]],
+  sums: [['What is 18 percent of 240?', /43\.2|43 point 2|forty-three point two/i], ['If I save 150 dollars a month, how much is that in three years?', /5,?400|fifty-four hundred|five thousand (?:and )?four hundred/i], ['What day is it tomorrow?', tomorrow]],
+  files: [
+    ['What files are in this project?', /notes|budget|letter|three|3|list/i], ['What does notes dot txt say?', /dentist|thursday/i, /priya|friday|lease/i], ['What does the letter from my landlord want me to do?', /sign|form/i, /january 15|15th/i],
+    ['Which month had the highest food costs in budget.csv?', /december/i], ['How much did I spend in total in November according to budget.csv?', /1,?615|sixteen hundred/i], ['When does my rent go up?', /february/i],
+  ],
+  pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],
+}
+const MAY = /burn my hand|jump start/, WEB = /^(?:research_web|web_search|web_fetch)$/
+const mid = (list) => { const l = list.filter(Number.isFinite).sort((a, b) => a - b); return l.length ? l[l.length >> 1] : undefined }
+const sec = (n) => (Number.isFinite(n) ? n.toFixed(1) + ' s' : '-')
+// One line for each kind: how many were right, the seconds behind the last word of the question until the model writes, until its first sentence stands
+// there and until the first real word is heard, how many words were told, and what the engine had to read.
+function table(rows) {
+  const at = (r, k) => sec(mid(r.map((x) => x.times?.[k] / 1000)))
+  const line = (r) => ({ right: `${r.filter((x) => x.pass).length} of ${r.length}`, 'model writes': at(r, 'word'), 'first sentence': at(r, 'sentence'), 'first word heard': sec(mid(r.map((x) => x.first))), 'slowest': sec(Math.max(...r.map((x) => x.first || 0))), 'filler first': r.filter((x) => x.filler).length, 'words told': mid(r.map((x) => x.words)), 'words on the screen': mid(r.map((x) => x.of)), 'pieces read': mid(r.map((x) => x.read)), 'tool used': r.filter((x) => x.calls.length).length })
+  return Object.fromEntries([...[...new Set(rows.map((x) => x.kind))].map((k) => [k, line(rows.filter((x) => x.kind === k))]), ['all', line(rows)]])
+}
+// What is wrong with an answer, or ''. The words come from what was spoken after the first sentence of the answer stood there: all before that is a filler.
+function judge(x, at) {
+  if (/^(?:too slow|no answer)/.test(x.why || '')) return x.why
+  const real = x.said.filter(([s]) => s * 1000 - FIRST >= (x.times?.sentence ?? Infinity) - 5).map(([, s]) => s), said = real.join(' '), flat = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  const missing = Object.values(ASK).flat().find(([q]) => q === x.q)?.slice(1).filter((w) => !(w.test ? w.test(said) : w(said, x.at || at))) || [], tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
+  if (missing.length) return 'not heard: ' + missing.join(' ')
+  if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
+  // Nobody says a sentence twice, reads out the name of a website in brackets, or ends with "here is how".
+  const twice = real.find((s, i) => s.split(' ').length > 3 && real.findIndex((o) => flat(o) === flat(s)) < i), source = /\[[^\]]+\]/.exec(said)?.[0], open = /\bhere (?:is how|are the steps)\b[^.!?]*[.:]?$/i.test(said)
+  return twice ? 'said twice: ' + twice : source ? 'read out: ' + source : open ? 'ends with an announcement' : ''
+}
+function compare(a, b) {
+  // Both are judged again, so an older run is measured with the rules of today.
+  const get = (n) => { const r = JSON.parse(fs.readFileSync(path.join(RESULTS, `voice-${n}.json`), 'utf8')); for (const x of r.rows) { x.why = judge(x, Date.parse(r.at)); x.pass = !x.why } return r }, [x, y] = [get(a), get(b)]
+  for (const [n, r] of [[a, x], [b, y]]) { console.log(`\n${n} (${r.model}, ${r.at.slice(0, 16)})`); console.table(table(r.rows)) }
+  for (const r of y.rows) { const o = x.rows.find((q) => q.q === r.q && q.run === r.run); if (o && o.pass !== r.pass) console.log(`${r.pass ? 'better' : 'WORSE '} ${r.q} #${r.run} ${r.why || o.why}`) }
+}
+async function main() {
+  const args = process.argv.slice(2), take = (flag, other) => { const i = args.indexOf(flag); return i < 0 ? other : args.splice(i, 2)[1] }
+  if (args[0] === '--compare') return compare(args[1], args[2])
+  const runs = Number(take('--runs', 1)), only = take('--only'), save = take('--save', 'last')
+  const list = Object.entries(ASK).flatMap(([kind, all]) => all.map(([q, ...want]) => ({ kind, q, want }))).filter((x) => !only || new RegExp(only, 'i').test(x.q) || x.kind === only)
+  if (!list.length) throw Error('No question fits.')
+  const { Engine } = use('engine.cjs'), { Bridge } = use('provider.cjs'), { Voice } = use('voice/index.cjs'), truth = use('truth.cjs')
+  const own = path.join(ROOT, 'data', 'device.json'), start = use('start-options.cjs')(), saved = fs.existsSync(own) ? JSON.parse(fs.readFileSync(own, 'utf8')) : start
+  const opts = { ...start, ...saved, mode: 'work', backend: 'auto', fullAccess: true, voice: true, voiceKind: 'natural', voiceStyle: 'butler', voiceCall: 'sir', voiceName: 'Alfred' }
+  const base = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-voice-bench-')), cwd = path.join(base, 'workspace', 'Projects', 'General'), rows = []
+  const places = Object.fromEntries(['Home', 'Desktop', 'Documents', 'Downloads'].map((k) => [k, path.join(base, 'user', k === 'Home' ? '' : k)]))
+  // Every question finds the same files. What the one before it has written is gone.
+  const fresh = () => {
+    for (const p of [cwd, places.Home]) { fs.mkdirSync(p, { recursive: true }); for (const f of fs.readdirSync(p)) fs.rmSync(path.join(p, f), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }) }
+    for (const p of Object.values(places)) fs.mkdirSync(p, { recursive: true })
+    for (const [f, text] of Object.entries(FILES)) fs.writeFileSync(path.join(cwd, f), text)
+  }
+  fresh()
+  process.env.FINALCOMMAND_STATE = path.join(base, 'state')
+  process.env.DSH_HOME = path.join(base, 'home')
+  fs.mkdirSync(process.env.FINALCOMMAND_STATE, { recursive: true })
+  const engine = new Engine(() => {}, () => false), boot = engine.boot.bind(engine)
+  engine.boot = (v, c) => boot(v, { ...c, noDiskCache: true })
+  let now, seed = 1
+  const voice = (it) => {
+    const sheet = { send: (m) => { if (m.do === 'play') it.voice.from?.('playing', it.voice.turn); if (m.do === 'last') it.told() }, close() {} }
+    const v = new Voice({ root: ROOT, dir: base, temp: base, node: '', python: '', engine: '', options: opts, parts: { at: (id) => path.join(base, id), all: () => true, size: () => 0, fetch: async () => {}, drop() {} }, page: async (from) => { v.from = from; return sheet }, put: (text) => it.put(text), answer: async () => it.answer, ask, record: (x) => { it.times = x } })
+    // The sound is only as long as it would be.
+    v.big = { state: 'ready', jobs: new Map(), load: async () => ({}), rest() {}, stop() {}, kill() {}, free: async () => {}, say: async (text, piece) => { const long = text.length / LETTERS; it.said.push([Date.now(), text]); await wait(FIRST); piece(Buffer.alloc(2 * Math.round(24000 * long))); await wait(long * 400); return { end: 'ok' } } }
+    v.mics = async () => {}
+    return v
+  }
+  // The short questions of the voice about a finished answer, as in desk.cjs.
+  async function ask(messages, max, signal) {
+    const r = await engine.json('/v1/chat/completions', { model: 'local', stream: false, temperature: 0.5, top_p: 0.9, max_tokens: max, cache_prompt: true, messages, chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0 }, AbortSignal.any([signal, AbortSignal.timeout(20000)]))
+    return r?.choices?.[0]?.message?.content || ''
+  }
+  try {
+    await engine.load(opts)
+    console.log(`Model ${engine.state.quant || engine.state.model?.name || ''}, context ${engine.state.ctx}, ${list.length} questions`)
+    use('projects.cjs').lookup = () => ({ id: 'test', folder: cwd, title: 'General', note: '' })
+    const bridge = new Bridge(engine, (id) => ({ ...opts, seed, level: now?.voice.level(id, 'work', opts.level) ?? opts.level, thought: now?.voice.thought?.(id) }), process.env.DSH_HOME, cwd)
+    // How the app sorted a question belongs into the result: it explains why a tool was used, or none.
+    const need = use('need.cjs'), sort = need.sort, sorts = !use('read-ahead.cjs').slow(engine)
+    need.sort = async (engine, ask, signal, told = () => {}) => {
+      const at = Date.now()
+      let p
+      const kind = await sort(engine, ask, signal, (x) => { p = x; told(x) })
+      if (now) now.how ??= { sorted: kind || (p ? 'knowledge' : 'not at all'), ...(p && { letters: Object.entries(p).map(([k, n]) => k + ' ' + n.toFixed(2)).join(', ') }), waited: Date.now() - at }
+      return kind
+    }
+    bridge.follow = (sid) => now?.voice.follow(sid)
+    bridge.aloud = (sid, messages) => now?.voice.aloud(sid, messages)
+    bridge.listens = () => true
+    Object.assign(bridge.env, { [INSIDE]: ROOT, NODE_OPTIONS: `--require "${__filename.replaceAll('\\', '/')}"` })
+    bridge.places = { ...places, drives: [path.parse(base).root] }
+    const refuse = async () => { throw Error('Not available in this test.') }
+    bridge.onWorkTool = use('work-actions.cjs').handler({ active: () => now?.sid || '', available: () => true, home: bridge.home, project: () => ({ folder: cwd }), hub: { confirm: async () => false, openURL: refuse }, account: refuse, confirm: async () => false, show: refuse, open: refuse, options: opts, downloads: path.join(base, 'downloads'), details: () => ({}), links: () => [], prepare: refuse, save() {}, report() {}, notify() {}, blocked: () => false })
+    const request = bridge.request.bind(bridge)
+    bridge.request = async (req, res) => {
+      const sid = req.headers['x-fc-session']
+      if (sid && now && !now.sid) {
+        now.sid = sid
+        bridge.turns.set(sid, Object.assign(use('tool-safety.cjs').turn(), { places: bridge.places }))
+        now.zero = Date.now() - KNOWN
+        // What a newer version asks while the pause is still running. Nothing else is read meanwhile, as in desk.cjs.
+        if (truth.soon && now.run) { bridge.ahead.pause(3000); truth.soon(engine, now.text) }
+        await wait(THERE - KNOWN)
+        now.voice.diary.set({ lastWord: now.zero })
+        now.voice.event('start', sid)
+        now.here({ sid })
+      }
+      await request(req, res)
+      const turn = now?.sid === sid && !now.use.length && bridge.turns.get(sid)
+      if (turn) now.how = { ...now.how, known: !!turn.known, onlyWords: !!turn.onlyWords, sure: turn.sure?.value, tool: turn.truth?.tool, told: turn.truth?.note?.slice(0, 90) }
+      // What the engine had to read for this step, and what it wrote.
+      const u = now?.sid === sid && use('answer-boundary.cjs').inChat(bridge.stats?.usage)
+      if (u?.prompt_tokens) now.use.push([u.prompt_tokens - (u.prompt_tokens_details?.cached_tokens || 0), u.completion_tokens || 0])
+    }
+    await bridge.listen()
+    const config = JSON.parse(fs.readFileSync(bridge.file, 'utf8'))
+    config.find((r) => r.id === 'llm-pi-ai').config.providers.finalcommand.models[0].contextWindow = engine.state.ctx
+    config.push({ insert: [{ id: 'fc-tools', name: '@deepseek-ai/dsh-tool-present' }] })
+    fs.writeFileSync(bridge.file, JSON.stringify(config))
+    // The first question of all waits until the engine has read the rules and the tools. In the app that is done long before somebody speaks.
+    const first = { kind: '', q: 'What is the capital of Spain?', want: [] }
+    for (const [run, x] of [[0, first], ...Array.from({ length: runs }, (_, i) => list.map((x) => [i + 1, x])).flat()]) {
+      seed = run * 11 || 1
+      fresh()
+      now = { text: x.q, run, said: [], use: [], calls: [], answer: '' }
+      const { promise: told, resolve } = Promise.withResolvers(), late = setTimeout(() => { now.late = true; now.child?.kill(); resolve() }, LIMIT)
+      now.told = resolve
+      now.voice = voice(now)
+      now.put = (text) => new Promise((here) => {
+        now.here = here
+        const child = (now.child = bridge.spawn('headless', ['--json', '-'], 'pipe')), over = (kind) => { if (now.over) return; now.over = kind; now.voice.event(kind, now.sid) }
+        let rest = ''
+        child.stdin.on('error', () => {})
+        child.stdin.end(text)
+        child.stderr.on('data', (d) => { now.err = ((now.err || '') + d).slice(-600) })
+        child.stdout.on('data', (d) => {
+          const lines = (rest += d).split('\n')
+          rest = lines.pop()
+          for (const l of lines) { let e; try { e = JSON.parse(l) } catch { continue } if (e.type === 'tool_call') now.calls.push(e.tool); if (e.type === 'final') { now.answer = e.text || ''; over('complete') } }
+        })
+        child.on('close', () => { if (!now.sid) here({ problem: 'The chat did not start.' }); else over('error'); if (!now.said.length) setTimeout(resolve, 3000) })
+      })
+      now.voice.diary.begin('button', { fed: 0, voice: Date.now() })
+      void now.voice.send(x.q)
+      await told
+      clearTimeout(late)
+      now.voice.from?.('ended', now.voice.turn)
+      now.voice.close()
+      const child = now.child, end = setTimeout(() => child.kill(), 5000)
+      if (child.exitCode === null && !child.signalCode) await new Promise((r) => child.once('close', r))
+      clearTimeout(end)
+      // Without a first sentence of the answer, all that was heard is a filler.
+      const S = use('voice/spoken.cjs'), t = now.times || {}, real = now.said.filter(([at]) => at - now.zero >= (t.sentence ?? Infinity) - 5), said = real.map(([, s]) => s).join(' ')
+      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer }, why = (row.why = judge(row))
+      row.pass = !why
+      now = undefined
+      // Then the app takes every question for knowledge from here on, and the numbers would say nothing about it.
+      if (sorts && engine.sortsSlowly) throw Error('Twice in a row the engine was too slow to sort a question, so the app gave that up. Another program keeps the graphics card busy. Nothing was saved.')
+      if (!run) continue
+      rows.push(row)
+      console.log(row.pass ? 'PASS' : 'FAIL', x.q, '|', sec(row.first), row.filler ? '(a filler before it)' : '', '|', row.words, 'of', row.of, 'words', row.how?.sorted ? '| ' + row.how.sorted : '', row.calls.length ? '| ' + row.calls.join(', ') : '', why ? '| ' + why : '')
+    }
+    bridge.server.close()
+    bridge.server.closeAllConnections?.()
+    fs.mkdirSync(RESULTS, { recursive: true })
+    fs.writeFileSync(path.join(RESULTS, `voice-${save}.json`), JSON.stringify({ at: new Date().toISOString(), model: engine.state.quant || engine.state.model?.name, rows }, null, 1))
+    console.table(table(rows))
+  } finally {
+    await engine.stop()
+    await wait(1500)
+    // Windows does not delete an open file.
+    try { use('memory-db.cjs').openDb(':memory:') } catch {}
+    try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }) } catch (e) { console.error('Left behind: ' + base + ' (' + e.code + ')') }
+  }
+}
+// Loaded into the chat engine with --require: from here on nothing reaches into the network of this PC.
+if (process.env[INSIDE]) {
+  const Module = require('node:module'), load = Module._load, no = async () => ({ error: 'Not available in this test.' })
+  Module._load = function (name, ...more) { const out = load.call(this, name, ...more); return /(?:^|[\\/])sec-tools\.cjs$/.test(name) ? { ...out, netRecon: no, secLab: no, secCli: no } : out }
+} else main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })
