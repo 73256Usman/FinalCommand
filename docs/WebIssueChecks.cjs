@@ -1,5 +1,5 @@
 'use strict'
-// Issues 193 to 202 and 223: questions about the world that were taken for work on files, answers from memory where a look on the web was due, and steps that came
+// Issues 193 to 202, 223 and 289: questions about the world that were taken for work on files, answers from memory where a look on the web was due, and steps that came
 // again although nothing changed. Each is checked with what its report shows and with ordinary work that must stay as it was. Without a model and without the web.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const app = (f) => require('../app/' + f)
@@ -46,7 +46,7 @@ async function reading() {
 // 194: a stand-in for the engine that keeps chats the way the real one does. It has as many places as it was started with. A chat that has to leave its place
 // waits in memory if it is small enough, and is lost otherwise. All places share the context: when it gets tight, the others are emptied.
 function standIn(limit) {
-  const child = require('node:child_process'), Events = require('node:events'), { spawn } = child, seen = { args: [], asked: [] }
+  const child = require('node:child_process'), Events = require('node:events'), { spawn } = child, seen = { args: [], asked: [], moved: [] }
   const size = (m) => Math.ceil(m.join('').length / 4), shared = (a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return i }
   child.spawn = (file, args, o) => {
     if (!/llama-server/.test(file)) return spawn(file, args, o)
@@ -61,7 +61,16 @@ function standIn(limit) {
       if (q.url === '/health') return say({ status: 'ok' })
       if (!q.headers.authorization) return r.writeHead(401).end()
       if (!body) return say({ data: [{ meta: { n_ctx_train: 262144 } }] })
-      const d = JSON.parse(body), m = [JSON.stringify(d.tools || ''), ...d.messages.map((x) => JSON.stringify(x))]
+      const d = JSON.parse(body), move = /action=(save|restore)/.exec(q.url)?.[1]
+      if (move) {
+        const file = path.join(of('--slot-save-path'), d.filename)
+        seen.moved.push(move)
+        if (move === 'save') { if (seen.slow) return; fs.writeFileSync(file, JSON.stringify(places[0].has)); return say({ n_saved: size(places[0].has), n_written: 1 }) }
+        if (seen.broken) return r.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"message":"No room"}}')
+        places[0].has = JSON.parse(fs.readFileSync(file, 'utf8'))
+        return say({ n_restored: size(places[0].has) })
+      }
+      const m = [JSON.stringify(d.tools || ''), ...d.messages.map((x) => JSON.stringify(x))]
       const place = places[d.id_slot] || places.find((x) => shared(x.has, m) > 1) || places.toSorted((a, b) => a.used - b.used)[0]
       if (place.has.length && shared(place.has, m) < 2) {
         if (size(place.has) > limit) p.stderr.emit('data', Buffer.from('srv alloc: - prompt state size 5000 MiB exceeds cache size limit 4096 MiB, skipping\n'))
@@ -124,6 +133,69 @@ async function besides() {
   check(!keep.gone && !keep.dropped && keep.main.tokens === 31000, '194: a chat that no question pushed out is still there')
   keep.hold({ messages: [], tools: [{}] }, 30000, 's'); keep.sides = 40; keep.drop(); keep.grown(31000)
   check(keep.gone, '194: one that was pushed out is not')
+}
+
+// 289: when the engine starts again for the first picture or for more room, the chat moves along instead of being read once more.
+async function pictures() {
+  const { seen, end } = standIn(9000), file = require.resolve('../app/engine.cjs'), before = require.cache[file], state = process.env.FINALCOMMAND_STATE
+  process.env.FINALCOMMAND_STATE = path.join(empty, 'state')
+  delete require.cache[file]
+  const { active: library } = app('model-library.cjs'), vision = app('vision.cjs'), old = { present: library.present, exists: vision.exists, eyesOf: vision.eyesOf, freemem: os.freemem }
+  const models = [{ id: 'Q4_K_M', name: 'none.gguf', size: 5977979776, sha256: 'a289c02933eed000fbb233abefb22345c89a6b9d4888f054b16997553c33de4c' }, { id: 'Q6_K', name: 'none6.gguf', size: 7930641280, sha256: '33f60b03529e2f58238bb90b288b5ff74432d9e87bee17035bdc9cbc7c68faf2' }]
+  const had = library.models.splice(0, Infinity, ...models)
+  Object.assign(library, { present: () => true }); Object.assign(vision, { exists: () => true, eyesOf: () => 'eyes.gguf' }); os.freemem = () => 20e9
+  try {
+    const { Engine } = require(file), { folder } = app('chat-keep.cjs'), o = { autoContext: true, backend: 'auto', quant: 'Q4_K_M', ctx: 32768 }
+    const long = 'A sentence about the work. '.repeat(1500), tools = list(['read', 'read_image'])
+    // A Work chat of about 10,000 tokens, and then the same chat after the engine was asked for something else.
+    const run = async (name, { first = {}, then, between }) => {
+      const e = new Engine(() => {}, () => false)
+      e.scan = async () => ({ cpu: name, battery: false, totalRam: 32000, freeRam: 20000, logical: 16, gpu: { type: 'cuda', id: 'CUDA0', name: 'Card', total: 10240, free: e.free || 8600 } })
+      e.sampleMemory = async () => 6000
+      seen.moved = []
+      const messages = [{ role: 'system', content: 'Rules.' }, user('Make a plan.'), ...step('read', { file_path: 'a' }, long)]
+      const ask = async () => { const body = { messages: [...messages], tools, max_tokens: 100 }; await e.json('/v1/chat/completions', body); e.keep.hold(body, Math.ceil(JSON.stringify(body).length / 4), 's'); e.keep.grown(e.keep.main.tokens); return seen.asked.at(-1).known }
+      await e.load({ ...o, ...first }); await ask()
+      const starts = seen.args.length
+      await between?.(e)
+      messages.push(...step('read_image', { file_path: 'p.png' }, 'p.png'), user([{ type: 'text', text: 'The picture' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }]))
+      await then(e)
+      const known = await ask(), left = fs.readdirSync(folder())
+      e.stop()
+      return { known, left, starts: seen.args.length - starts, vision: !!e.state.vision, args: seen.args.at(-1) }
+    }
+    const see = (e) => e.load({ ...o, vision: true })
+    let r = await run('First picture', { then: see })
+    check(r.starts === 1 && r.vision && / --mmproj eyes/.test(r.args), '289: the first picture starts the engine once more', r.args)
+    check(r.known > 0.5 && String(seen.moved) === 'save,restore', '289: and the chat is still known', [r.known, seen.moved])
+    check(!r.left.length, '289: nothing of it stays on the drive', r.left)
+    r = await run('More room', { then: (e) => e.load({ ...o, allowGrow: true, needs: e.state.ctx * 0.6 }), between: (e) => { e.state.ctx = 32768; e.grewAt = 0 } })
+    check(r.starts === 1 && r.known > 0.5, '289: so it is after a start for more room', r)
+    r = await run('Other model', { then: (e) => e.load({ ...o, quant: 'Q6_K', vision: true }), between: (e) => { e.free = 11000 } })
+    check(r.starts === 1 && r.known === 0 && String(seen.moved) === 'save' && !r.left.length, '289: another model never gets it', [r.known, seen.moved, r.left])
+    seen.broken = true
+    r = await run('No room', { then: see })
+    check(r.vision && r.known === 0 && !r.left.length, '289: a chat that cannot come back is read again', r)
+    seen.broken = false
+    r = await run('Side question', { then: see, between: (e) => { e.keep.sides = 40 } })
+    check(r.vision && !seen.moved.length, '289: what is not in the first place is not taken for the chat', seen.moved)
+    r = await run('Short chat', { then: see, between: (e) => { e.keep.main.tokens = 900 } })
+    check(r.vision && !seen.moved.length, '289: a short chat is simply read again', seen.moved)
+    // A drive that needs longer than reading the chat again.
+    app('device-tuning.cjs').learn({ cpu: 'Slow drive', gpu: { type: 'cuda', name: 'Card', total: 10240 } }, models[0], { read: { tokens: 9000, speed: 3000 } })
+    seen.slow = true
+    const began = Date.now()
+    r = await run('Slow drive', { then: see })
+    check(r.vision && r.known === 0 && String(seen.moved) === 'save' && Date.now() - began < 12000, '289: a slow drive holds nobody up', [seen.moved, Date.now() - began])
+    seen.slow = false
+    // Two chats that want to see a picture at the same moment start it once.
+    r = await run('Two at once', { then: (e) => Promise.all([see(e), see(e)]) })
+    check(r.starts === 1 && r.known > 0.5, '289: two pictures at once start it once', r)
+  } finally {
+    end(); library.models.splice(0, Infinity, ...had); library.present = old.present; Object.assign(vision, { exists: old.exists, eyesOf: old.eyesOf }); os.freemem = old.freemem
+    if (state === undefined) delete process.env.FINALCOMMAND_STATE; else process.env.FINALCOMMAND_STATE = state
+    require.cache[file] = before; if (!before) delete require.cache[file]
+  }
 }
 
 // 195, 201: how long a file is and what it is about do not hide its kind.
@@ -360,7 +432,7 @@ async function scripts() {
 }
 
 async function main() {
-  for (const part of [worldly, reading, besides, kinds, described, hyphens, lookups, sent, quiet, stubs, leaked, circles, scripts]) try { await part() } catch (e) { failed.push(part.name + ' crashed: ' + e.stack) }
+  for (const part of [worldly, reading, besides, pictures, kinds, described, hyphens, lookups, sent, quiet, stubs, leaked, circles, scripts]) try { await part() } catch (e) { failed.push(part.name + ' crashed: ' + e.stack) }
   fs.rmSync(empty, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); console.error(`${failed.length} of ${count} failed`); process.exitCode = 1 } else console.log(`WebIssueChecks: ${count} checks passed`)
 }
