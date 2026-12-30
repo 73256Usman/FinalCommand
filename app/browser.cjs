@@ -193,7 +193,7 @@ class Browser {
     // What the next page sends says nothing any more about the form that led to it.
     wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
     // Where the person went themselves, their next keys are for the page.
-    wc.on('did-navigate', () => { t.went = true; t.crashed = false; t.wants = null; const own = !this.working && this.active === t.id && Date.now() - t.own < 20000; t.own = 0; if (own) this.keys?.(wc) })
+    wc.on('did-navigate', () => { t.went = true; t.crashed = false; t.wants = null; this.unpaper(t); const own = !this.working && this.active === t.id && Date.now() - t.own < 20000; t.own = 0; if (own) this.keys?.(wc) })
     wc.on('focus', () => this.working || this.rest(t))
     wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { t.url = u; tell() } })
     wc.on('did-fail-load', (_e, code, why, u, main) => { if (main && code !== -3) { t.crashed = false; t.error = why || 'error ' + code; t.url = u; tell() } })
@@ -300,6 +300,7 @@ class Browser {
     if (i < 0) return
     const [t] = this.tabs.splice(i, 1)
     clearTimeout(t.resting)
+    this.unpaper(t)
     if (this.active === id) this.active = (this.tab(t.by) || this.tabs[i] || this.tabs[i - 1])?.id ?? null
     this.gone?.(t.view)
     try { t.view.webContents.close() } catch {}
@@ -693,7 +694,30 @@ class Browser {
     if (short !== url) { all.set(short, url); if (all.size > 300) all.delete(all.keys().next().value) }
     return short + (cut ? ' (shortened)' : '')
   }
-  async look(t, { full = false, part = 1, find = '', all = false, waited = false } = {}) {
+  // A PDF of the web is fetched once more for its text, with the sign-ins of the page that led to it. The copy goes when its tab does.
+  async paper(t, url) {
+    if (t.paper?.url === url) return t.paper.file
+    this.unpaper(t)
+    const r = await t.view.webContents.session.fetch(url, { signal: AbortSignal.timeout(20000) })
+    if (!r.ok || +r.headers.get('content-length') > 5e7) return ''
+    const data = Buffer.from(await r.arrayBuffer())
+    if (data.length > 5e7 || !data.subarray(0, 1024).includes('%PDF')) return ''
+    const all = path.join(process.env.DSH_HOME || path.join(__dirname, '..', 'data', 'harness'), 'cache', 'web')
+    if (!this.papers) fs.rmSync(all, { recursive: true, force: true })
+    this.papers = true
+    fs.mkdirSync(all, { recursive: true })
+    let name = url.replace(/[?#].*$/, '').split('/').at(-1)
+    try { name = decodeURIComponent(name) } catch {}
+    const file = path.join(fs.mkdtempSync(path.join(all, 'p-')), (name.replace(/\.pdf$/i, '').replace(/[^\p{L}\p{N} _.-]+/gu, '_').slice(0, 80) || 'document') + '.pdf')
+    fs.writeFileSync(file, data)
+    t.paper = { url, file }
+    return file
+  }
+  unpaper(t) {
+    if (t.paper) try { fs.rmSync(path.dirname(t.paper.file), { recursive: true, force: true }) } catch {}
+    t.paper = null
+  }
+  async look(t, { full = false, part = 1, sheet = 0, find = '', all = false, waited = false } = {}) {
     if (this.turn) this.given = { turn: this.turn, id: t.id }
     if (t.error) return `The page did not load: ${t.error}\n${t.url}`
     if (this.arriving(t)) return 'The page has not finished loading, so nothing on it can be read yet. Use action "wait" to give it more time. If it still does not answer, tell the person that this site does not answer.'
@@ -703,9 +727,11 @@ class Browser {
       // A picture, sound or film has no text to wait for.
       const type = p.lines.length ? '' : await this.inPage(t, 'document.contentType').catch(() => '')
       if (type === 'application/pdf') {
-        const url = t.view.webContents.getURL(), own = t.file?.url === url && t.file.path
-        const said = own && await require('./document-search.cjs').view(own, find ? { find } : {}).catch(() => '')
-        return `The PDF is open in the browser panel now, so the person can see it there.\n${url}${said ? '\n\n' + said : ''}`
+        const url = t.view.webContents.getURL(), own = t.file?.url === url && t.file.path, file = own || (await this.paper(t, url).catch(() => ''))
+        let said = file && await require('./document-search.cjs').view(file, find ? { find } : sheet ? { pages: String(sheet) } : {}).catch(() => '')
+        if (said && !own && !orders.curious(this.want)) said = orders.sift(said.split('\n')).lines.join('\n')
+        if (said) said = said.replace(/^- pages: for example "1-10"\. It gives these (\w+)s in full\.$/m, '- part: the number of one $1. It gives that $1 in full.')
+        return `The PDF is open in the browser panel now, so the person can see it there.\n${url}${said ? '\n\n' + said : own ? '' : '\n\nIts text could not be read.'}`
       }
       const kind = /^(image|audio|video)\//.exec(type)?.[1]
       if (kind) return `The ${{ image: 'picture', audio: 'sound file', video: 'film' }[kind]} is open in the browser panel now, so the person can see it there. It has no text to read.\n${t.view.webContents.getURL()}`
@@ -1200,7 +1226,7 @@ class Browser {
       const word = action === 'find' ? String(args.find || args.text || '') : action === 'read' ? String(args.find || '') : ''
       if (word) await this.seek(t, word)
       if (action === 'read') {
-        const got = await this.look(t, { full: true, part: Number(args.part) || 1, find: args.find, all: args.all === true })
+        const got = await this.look(t, { full: true, part: Number(args.part) || 1, sheet: Number(args.part), find: args.find, all: args.all === true })
         // Reading again what did not change gives nothing new. What the model may be looking for stands in another tab.
         const mark = JSON.stringify([args.part || 1, args.find || '', !!args.all, got]), again = t.read === mark
         t.read = mark
