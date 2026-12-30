@@ -493,8 +493,8 @@ const CHECKS = {
       await keys(0)
     }
   },
-  async 'Whoever turns the phone at the end of a chat is still at its end'() {
-    const { s } = await world({ home: true, width: 874, height: 402, chats: async (c) => { await few(c); for (let i = 0; i < 9; i++) await c.turn('plan', 'More ' + i, [['Fine, more of it. '.repeat(6)]], { time: ago(1) }) } })
+  async 'Whoever turns the phone still sees the same lines'() {
+    const { s } = await world({ home: true, width: 874, height: 402, chats: async (c) => { await few(c); for (let i = 0; i < 9; i++) await c.turn('plan', 'More ' + i, [['Fine, more of it. '.repeat(5 + 6 * i)]], { time: ago(1) }) } })
     const turn = async (width, height) => { await s.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true }); await s.until(`document.documentElement.clientWidth === ${width}`); await wait(60) }
     const left = () => s.js('return Math.round(chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight)')
     await s.here(); await s.tap('Plan for the week'); await s.sees('More 8'); await wait(700)
@@ -503,10 +503,24 @@ const CHECKS = {
     await wait(1000)
     await s.js('chatScroll.scrollTop -= 90'); await wait(250)
     assert.equal(await left(), 90, 'a moment later it is the person who goes up')
-    // Whoever reads further up stays up there.
-    await s.js('chatScroll.scrollTop = 200'); await wait(100)
-    await turn(874, 402); await s.js('chatScroll.scrollTop -= 30'); await wait(1200)
-    assert(await left() > 400, 'nobody is brought down')
+    // Whoever reads further up keeps the place, although every line gets longer or shorter.
+    const place = () => s.js(`const y = chatScroll.getBoundingClientRect().top + parseFloat(getComputedStyle(chatScroll).scrollPaddingTop), n = [...flow.querySelectorAll('.say p, .you')].find((n) => n.getBoundingClientRect().bottom > y), r = n.getBoundingClientRect(); return [[...flow.children].findIndex((c) => c.contains(n)), Math.round(Math.max(0, y - r.top) / r.height * 100)]`)
+    for (const from of [0.3, 0.6]) {
+      await s.js(`chatScroll.scrollTop = chatScroll.scrollHeight * ${from}`); await wait(200)
+      const read = await place()
+      for (const [width, height] of [[874, 402], [402, 874], [874, 402], [402, 874]]) {
+        await turn(width, height); await s.js('chatScroll.scrollTop -= 30'); await wait(250)
+        const now = await place()
+        assert(now[0] === read[0] && Math.abs(now[1] - read[1]) < 8, `read ${read}, and turned to ${width} it is ${now}`)
+      }
+      await wait(1000)
+    }
+    assert(await left() > 100, 'nobody is brought down')
+    // A finger takes over at once.
+    await s.js('chatScroll.scrollTop = 1e6'); await wait(200); await turn(874, 402)
+    for (const type of ['touchStart', 'touchEnd']) await s.cdp('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 400, y: 150 }] })
+    await s.js('chatScroll.scrollTop -= 90'); await wait(250)
+    assert.equal(await left(), 90, 'the finger moves the lines right after a turn')
   },
   async 'On its side nothing lies beside the camera, and above a keyboard there is room to write and to search'() {
     const { s } = await world({ home: false, width: 874, height: 402, chats: async (c) => { await few(c); for (let i = 0; i < 9; i++) c.add('x' + i, { title: 'Chat number ' + i, at: ago(50 + i), place: 'w1' }) } })
