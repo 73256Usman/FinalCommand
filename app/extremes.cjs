@@ -194,12 +194,21 @@ function numbers(list) {
   if (kinds.size > 1 && !(big && kinds.size === 2 && kinds.has(''))) { const by = !big && family([...kinds])?.[1]; return by ? { is: 'number', n: part.map((x) => x.n * by[x.all]), by } : null }
   return { is: 'number', n: part.map((x) => x.n * ((big && MANY[x.many.toLowerCase()]) || 1)) }
 }
+// "Which game", "how many old games" and "the cheapest used game" name what the rows are.
+const BEHIND = String.raw`(?=\s+(?:on|in|of|for|from|under|over|at|with|that|which|here|there|and|to|by|this|the|is|are|was|were|do|does|did|has|have|had|can|will|costs?|weighs?|lasts?|takes?|gets?|got|won|lost|sold|sells?|scored|needs?|uses?|pays?|runs?|now|today)(?!\p{L})|\s*[?.!,;:]|\s*$)`
+const CALLED = new RegExp(String.raw`(?<!\p{L})(?:(?:which|what|how many|all|every|each)\s+(?:(?:\p{L}+\s+){0,2}?(\p{L}{3,})${BEHIND}|(\p{L}{3,}))|(?:of|among)\s+(?:the|these|those)\s+(?:\p{L}+\s+)?(\p{L}{2,}s)${BEHIND}|(?:${MOST.source.slice(2, -2)})\s+(?:\p{L}+\s+){0,2}?(\p{L}{3,})${BEHIND})`, 'giu')
 const STOP = /^(?:the|and|are|our|your|their|there|with|from|have|has|had|does|did|for|that|this|page|all|what|was|were|you|can|tell|please|list|each|which|who|whose|when|where|how|site|website|put|add|get|give|find|show|want|need|name|names|one|ones|row|rows|item|items|most|least|best|worst|top|bottom|first|last|price|cost|costs|buy|open|look|check|html?|php|index)$/i
 const escape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const JOINS = /^\s*(?:,|&|\/|\b(?:and|or|plus)\b)\s*(?:(?:and|or|the|of|for|from|by|in|on|at|with)\s+)*$/i
+// The name of an entry and its short words, without the sentences that describe it.
+const short = (l) => l.split(/, |\s[|·•]\s/).filter((x) => (x.match(/\p{L}+/gu) || []).length < (/\p{L}[.!?]$/u.test(x.trim()) ? 4 : 7))
+const brief = (all) => all.flatMap((l) => (/^(?:heading|link)$/.test(sort(l)) ? [l] : short(l))).map(clean)
+const briefly = (r) => r.brief || [label(r), ...(cellsOf(r.text) || [clean(r.text)]).flatMap(short)]
+// Where to look is not what to look for: "on example.com/tents".
+const ADDRESS = /https?:\/\/\S+|(?<![\p{L}\d@.-])(?:[\w-]+\.)+[a-z]{2,}\/\S*/giu
 // Words of the request that stand in some of the rows and not in all of them narrow the list down.
-function narrow(rows, want, whole = rows) {
-  const ask = want.replace(/https?:\/\/\S+/g, ' ')
+function narrow(rows, want, whole = rows, kind) {
+  const ask = want.replace(ADDRESS, ' ')
   const tests = []
   for (const m of ask.matchAll(/(?<![\p{L}\p{N}.,])(\d+(?:[.,]\d+)?)[\s-]*(\p{L}+)?/gu)) {
     const both = m[2] && new RegExp(`(?<![\\p{L}\\p{N}.,])${escape(m[1])}[\\s-]*${escape(m[2].replace(/(?:es|s)$/i, ''))}`, 'iu')
@@ -219,9 +228,21 @@ function narrow(rows, want, whole = rows) {
     if (p && JOINS.test(between(p.last, w)) && column(re) >= 0 && column(re) === column(p.re) && !whole.some((r) => re.test(clean(r.text)) && p.re.test(clean(r.text)))) Object.assign(p, { w: p.w + '" or "' + w, last: w, re: new RegExp(p.re.source + '|' + re.source, 'iu') })
     else parts.push({ w, last: w, re })
   }
-  const used = [], none = []
-  let unsure = false
+  const used = [], none = [], called = new Set([...want.matchAll(CALLED)].map((m) => m[1] || m[2] || m[3] || m[4]))
+  let unsure = false, either = ''
   for (const { w, re } of parts) {
+    // "Which bank" asks for one of the rows. That only some of them have the word in their name does not make the others something else, but a column with "bank" and "insurance" does.
+    // "The most comments" asks for a number, "665 comments", that a row has or has not.
+    if (called.has(w) && rows.filter((r) => new RegExp(`\\d\\s?[kmb]?\\s?${re.source}`, 'iu').test(clean(r.text))).length < 2) {
+      const own = new RegExp(`^(?:[\\p{L} ]{2,20}:)?\\s*(?:${re.source})\\s*$`, 'iu'), alone = (r) => briefly(r).some((x) => own.test(x)), said = rows.filter((r) => briefly(r).some((x) => new RegExp(`(?<!_)${re.source}(?!_)`, 'iu').test(x)))
+      if (!said.length ? !whole.some(alone) : said.filter(alone).length < said.length * 0.8) {
+        // Under the heading "Banks" and in the column "Bank", every row is one.
+        if (!said.length || said.length === rows.length || new RegExp(`(?<!\\p{L})${escape(w.replace(/(?<=\p{L}{3})s$/iu, ''))}(?:e?s)?(?!\\p{L})`, 'iu').test(whole.named || '')) continue
+        if (kind) { rows = said; used.push(w) }
+        else either = w
+        continue
+      }
+    }
     const hit = rows.filter((r) => re.test(clean(r.text)))
     if (hit.length && hit.length < rows.length) { rows = hit; used.push(w) }
     // The word is in the list, only not in these rows.
@@ -231,7 +252,7 @@ function narrow(rows, want, whole = rows) {
       if (parts.some((p) => used.includes(p.w) && (JOINS.test(between(p.last, w)) || (column(p.re) >= 0 && column(p.re) === column(re) && /\S/.test(between(p.last, w)))))) unsure = true
     }
   }
-  return { rows, used, none, unsure }
+  return { rows, used, none, unsure, either }
 }
 // The last row of a table adds up the others and is none of them. "Total Recall" is a film.
 const TOTAL = /^\W*(?:(?:grand|sub|overall)[ -]?)?(?:totals?|sum|average|avg|mean|gesamt|insgesamt|summe)(?: (?:costs?|amount|price|spent|spending|expenses?|sales|revenue))?\W*$/i
@@ -266,7 +287,7 @@ function gatherRows(lines, want = '') {
   // Several lists of entries side by side, and nothing in the request says which one: a comparison would mix them up or take the wrong one. Neither can a list be compared whose first places stand elsewhere on the page.
   if (best.part || (same.length && (best.free || (best.n && same.some((x) => x.free && x.rows.length >= best.rows.length))))) return []
   // "At which hour" may well be about something on the page that is no list for the app.
-  return Object.assign(best.rows, { fits: best.n > 0 && (best.it || all.length < 2) && !same.some((x) => x.free) })
+  return Object.assign(best.rows, { named: `${best.head} ${over(best.from ?? best.rows[0].i)}`, fits: best.n > 0 && (best.it || all.length < 2) && !same.some((x) => x.free) })
 }
 // The lists of a page with one line for each row, the longest first. ruled: tables. free: entries whose parts stand side by side.
 function tables(lines) {
@@ -307,7 +328,7 @@ function tables(lines) {
     if (top && !used.has(top) && top.length === 1 && !digit(top[0]) && next(top, table[0]) && (sorts(top[0], table[0][0]) || names(top[0], table[0][0]).length === table[0][0].c.length)) table.unshift(top)
     table.forEach((r) => used.add(r))
     const all = table.flat(), h = names(all[0], all[1]), open = loose.has(main), isHead = !open && !digit(all[0]) && all.slice(1).some(digit)
-    const body = all.slice(isHead ? 1 : 0).filter((x) => !/^[\s|:-]+$/.test(x.l) && (!isHead || x.l !== all[0].l) && width(x.c) >= 2 && !TOTAL.test(x.c.find((c) => /\p{L}/u.test(c)) || ''))
+    const body = all.slice(isHead ? 1 : 0).filter((x) => !/^[\s|:-]+$/.test(x.l) && (!isHead || clean(x.l) !== clean(all[0].l)) && width(x.c) >= 2 && !TOTAL.test(x.c.find((c) => /\p{L}/u.test(c)) || ''))
     // The words that every row has, such as the units, do not name one of them.
     const say = body.map((x) => clean(x.l).match(/\p{L}+/gu) || []), own = (i) => say[i].filter((w) => !say.every((y) => y.includes(w))).join(' ')
     // Where one stock has an arrow up and the other one down in front of its number, the arrow is its sign.
@@ -342,24 +363,38 @@ function cards(lines, ruled, free) {
   while (below < step - 1 && sort(lines[end + below + 1]) === kind[below + 1]) below++
   while (above < step - 1 && sort(lines[at[0] - above - 1]) === kind[step - above - 1]) above++
   let tail = Math.min(below, step - 1 - above)
+  // Where a line would fit to both, the words that it shares with the others decide: "7 reviews" is part of a card, and "21 items" above the first one is not.
+  const bone = (l) => clean(l || '').replace(/\d[\d.,]*/g, '#').replace(/(?<=\p{L}{2})s(?!\p{L})/gu, '').toLowerCase()
+  while (tail < below) {
+    const o = tail + 1, all = at.slice(0, -1).filter((x, i) => at[i + 1] - x === step).map((x) => bone(lines[x + o])), same = most(all)
+    if (all.filter((x) => x === same).length < all.length * 0.6 || bone(lines[end + o]) !== same || bone(lines[at[0] - step + o]) === same) break
+    tail = o
+  }
   // Where both would fit, a card begins with its heading or with the link that is its name.
   const differ = (o) => new Set(at.map((x) => clean(lines[x + o] || ''))).size > at.length * 0.6
   for (let o = tail + 1; o <= Math.min(below + 1, step - 1); o++) if (/^(?:heading|link)$/.test(kind[o]) && differ(o)) { tail = o - 1; break }
   return even(at.map((x) => {
-    const from = Math.max(0, x - (step - 1 - tail)), to = Math.min(x + tail, lines.length - 1), words = lines.slice(from, to + 1).filter((l) => !/^\[\d+\] (?!link)/.test(l)).join(', ')
-    return { text: words, i: from, to, v: values(words) }
+    const from = Math.max(0, x - (step - 1 - tail)), to = Math.min(x + tail, lines.length - 1), all = lines.slice(from, to + 1).filter((l) => !/^\[\d+\] (?!link)/.test(l)), words = all.join(', ')
+    return { text: words, brief: brief(all), i: from, to, v: values(words) }
   }))
 }
 // Where some cards have a line more, such as "Sale", there is no such rhythm. A price alone on its line still belongs to the name right above it, or below it.
 function named(lines, rows, all, most) {
   const said = (r) => (clean(r.text).match(/\p{L}{3,}/gu) || []).filter((w) => !r.v.some(([, v]) => v.toLowerCase().includes(w.toLowerCase())) && !/^(?:from|only|now|nur|crossed|out)$/i.test(w)), name = (i) => /^(?:heading|link|words)$/.test(sort(lines[i])) && !rows.some((r) => r.i === i)
-  if (all.length < rows.length * 0.8 || all.filter((r) => !said(r).length).length < all.length * 0.8) return rows
+  if (all.filter((r) => !said(r).length).length < all.length * 0.8) return rows
+  // Other lines with numbers, such as "Added 5 days ago", make it unsure what belongs to what. Only a heading over every entry tells it then.
+  const mixed = all.length < rows.length * 0.8
   const next = (by) => all.filter((r) => name(r.i + by)).length >= all.length * 0.8 && most(all.map((r) => sort(lines[r.i + by])))
   const by = next(-1) && sort(lines[all[0].i - 1]) === next(-1) ? -1 : next(1) && sort(lines[all.at(-1).i + 1]) === next(1) ? 1 : 0
-  if (!by) return rows
+  // The heading above it is a better name than some words, also with a line or a button between them, and so is a link with nothing but a button between.
+  if (mixed || !by || next(by) === 'words') for (const it of mixed ? ['heading'] : ['heading', 'link']) {
+    const over = all.map((r, n) => { let i = r.i - 1; while (i > Math.max(r.i - 5, n ? all[n - 1].i : -1) && (it === 'heading' ? sort(lines[i]) !== it : /^\[\d+\] (?!link)/.test(lines[i]))) i--; return sort(lines[i]) === it && !(n && all[n - 1].i >= i) ? i : -1 }), has = over.filter((i) => i >= 0)
+    if (over[0] >= 0 && has.length >= all.length * 0.8 && new Set(has.map((i) => clean(lines[i]))).size > has.length * 0.6) return all.map((r, n) => (over[n] >= 0 ? { text: `${lines[over[n]]}, ${r.text}`, brief: brief([lines[over[n]], r.text]), i: over[n], to: r.i, v: r.v } : r))
+  }
+  if (mixed || !by) return rows
   // What can be used in a card stands below its price.
   const used = all.map((r) => { let n = 0; while (/^\[\d+\] (?!link)/.test(lines[r.i + Math.max(by, 0) + n + 1] || '')) n++; return n }), room = Math.max(0, ...used.slice(0, -1))
-  return all.map((r, i) => (name(r.i + by) ? { text: by < 0 ? `${lines[r.i - 1]}, ${r.text}` : `${r.text}, ${lines[r.i + 1]}`, i: r.i + Math.min(by, 0), to: r.i + Math.max(by, 0) + Math.min(used[i], room), v: r.v } : r))
+  return all.map((r, i) => (name(r.i + by) ? { text: by < 0 ? `${lines[r.i - 1]}, ${r.text}` : `${r.text}, ${lines[r.i + 1]}`, brief: brief([lines[r.i + by], r.text]), i: r.i + Math.min(by, 0), to: r.i + Math.max(by, 0) + Math.min(used[i], room), v: r.v } : r))
 }
 // A value in the request: a time, a date or a number with its unit.
 const TIME = String.raw`\d{1,2}:\d{2}(?::\d{2})?(?:\s?[ap]\.?m\b\.?)?|\d{1,2}\s?[ap]\.?m\b\.?`
@@ -382,7 +417,7 @@ const LIMITS = [
 ]
 function limits(want) {
   const out = []
-  let rest = want.replace(/https?:\/\/\S+/g, ' ')
+  let rest = want.replace(ADDRESS, ' ')
   const V = String.raw`(${TIME}|${DATE.replace('(jan', '(?:jan')}|(?:${SIGN})?\s?(?:${NUM})\s?(?:%|\p{L}+)?)`
   rest = rest.replace(new RegExp(String.raw`\bbetween\s+${V}\s+and\s+${V}`, 'iu'), (_all, a, b) => { if (/^\s*[\d.,]+\s*$/.test(a)) a = b.replace(new RegExp(NUM), a.trim()); out.push({ ok: (x, y) => x >= y, by: 'at least', v: a.trim() }, { ok: (x, y) => x <= y, by: 'at most', v: b.trim() }); return ' ' })
   for (const [re, ok, by] of LIMITS) rest = rest.replace(new RegExp(`(?:${re.source})\\s+(?:the (?:year )?)?${V}`, 'giu'), (_all, v) => { out.push({ ok, by, v: v.trim() }); return ' ' })
@@ -422,14 +457,16 @@ const open = (lines, rows, ends) => rows.length > 0 && ends.some((e) => {
   if (at < from && /\bmore\b/i.test(e.name)) return false
   return !(at < from ? lines.slice(at + 1, from) : lines.slice(to + 1, at)).some((l) => /^#+ /.test(l))
 })
-function select(lines, want, ends = []) {
+function select(lines, want, ends = [], see = {}) {
   const { list, rest } = limits(want), all = gatherRows(lines, want), part = open(lines, all, ends)
   if (all.length < 4) return null
   // A month in the request means the date column, wherever the word itself stands.
   const time = period(rest), dates = time && [...new Set(all.flatMap((r) => r.v.map(([k]) => k)))].map((k) => [k, all.map((r) => r.v.find(([x]) => x === k)?.[1])]).filter(([, v]) => v.every(Boolean)).map(([k, v]) => [k, numbers(v)]).filter(([, n]) => n?.is === 'date')
   const then = dates?.length === 1 ? all.filter((_r, i) => time.ok(dates[0][1].n[i])) : null
-  let { rows, used, none, unsure } = narrow(then || all, then ? rest.replace(time.said, ' ') : rest, all)
+  let { rows, used, none, unsure, either } = narrow(then || all, then ? rest.replace(time.said, ' ') : rest, all, see.kind)
+  see.either = either
   if (unsure) return null
+  see.rows = rows
   if (then) used = [time.text, ...used]
   const checks = []
   for (const c of list) {
@@ -442,9 +479,9 @@ function select(lines, want, ends = []) {
 }
 // "How much did we spend on travel in March": adding up by eye goes wrong, so the app does it.
 const SUM = /\b(?:total|sum|altogether|combined|in all|adds? up|add(?:ed|ing)? up|average|mean|how much (?:did|have|has|do|does|was|were|is|are)\b[^?.]{0,60}\b(?:spen[dt]|paid|pay|cost|earn\w*|made|make|sold|sell|owe\w*|received?))\b/i
-function totals(lines, want = '', ends) {
+function added(lines, want, ends, see) {
   if (!SUM.test(want) || lines.length < 4 || lines.length > 6000) return ''
-  const s = select(lines, want, ends)
+  const s = select(lines, want, ends, see)
   if (!s || !s.sure || s.part) return ''
   if (s.none.length || !s.rows.length) return `Checked by the app: no row has ${[...s.used, ...s.none].map((u) => `"${u}"`).join(' and ')} together${s.checks.length ? ' within the limits' : ''}, so there is nothing to add up.`
   const out = []
@@ -465,9 +502,9 @@ function totals(lines, want = '', ends) {
 const round = (x, d) => (Math.round((x + Math.sign(x) * 1e-9) * 10 ** d) / 10 ** d).toFixed(d)
 const label = (r) => { const c = cellsOf(r.text); return (c ? c.find((x) => /\p{L}/u.test(x)) || c[0] : clean(r.text)).slice(0, 60) }
 // Which rows keep to the limits, counted and named.
-function within(lines, want = '', ends) {
+function counted(lines, want, ends, see) {
   if (lines.length < 4 || lines.length > 6000 || !limits(want).list.length) return ''
-  const s = select(lines, want, ends)
+  const s = select(lines, want, ends, see)
   if (s?.part) return ''
   if (s?.none.length && s.used.length) return `Checked by the app: no row has ${[...s.used, ...s.none].map((u) => `"${u}"`).join(' and ')} together.`
   if (!s || !s.checks.length || s.checks.some((x) => !x.cols.length)) return ''
@@ -492,9 +529,9 @@ function before(rows, k) {
 const MEASURE = 'rating|score|review|price|cost|salary|pay|distance|duration|time|length|size|weight|height|speed|age|date|year|view|like|vote|comment|point|star|sale|win|loss|game|goal|kill|death|assist|download|click|visit|rate|level|temperature|population|capacity|power|battery|storage|memory|calorie|discount|profit|revenue|income|balance'
 const ASKED = new RegExp(`(?<!\\p{L})(?:best|worst|most|least|fewest|highest|lowest|greatest|biggest|smallest|largest|top)\\s+(?:(?:${MEASURE}|average|total|overall|user|customer|current|pick|ban|hit|success|market|monthly|annual|hourly)\\s+)*(${MEASURE})s?(?!\\p{L})(?!\\s+(?:${MEASURE})s?(?!\\p{L}))`, 'iu')
 const ALIKE = { rating: 'star|score|point', score: 'point|rating', cost: 'price', pay: 'price|salary', salary: 'price|pay', income: 'price', balance: 'price', revenue: 'price', profit: 'price|%', sale: 'sold|price', time: 'duration|hour|min', duration: 'hour|min|time', length: 'duration|distance|page|time', distance: 'k?m\\b|mile', rate: '%', discount: '%|price', size: '[kmgt]?b\\b|m²', weight: 'k?g\\b|lb', storage: '[kmgt]b\\b', memory: '[kmgt]b\\b', capacity: '[kmgt]b\\b|liter|l\\b', temperature: '°', battery: 'mah|hour|%', power: 'k?w\\b|hp', age: 'year|month|time|date', win: '%', population: 'people' }
-function ranked(lines, want = '', ends) {
+function compared(lines, want, ends, see) {
   if (!MOST.test(want) || lines.length < 4 || lines.length > 6000) return ''
-  const s = select(lines, want, ends)
+  const s = select(lines, want, ends, see)
   // On a later page, neither the first nor the last of the whole list is known.
   if (!s || s.rows.length < 2 || !s.sure || (s.part && ends.some((e) => e.late))) return ''
   const { rows } = s, used = [...s.used, ...s.checks.map((x) => `${x.cols[0].k} ${x.c.by} ${x.c.v}`)]
@@ -542,4 +579,14 @@ function ranked(lines, want = '', ends) {
   if (!meant && !said.some((k) => /^column \d/.test(k))) return ''
   return `Compared by the app over ${s.part ? 'the ' : ''}${rows.length} rows${s.all.sum ? ` without "${s.all.sum}", which looks like the sum of the others (if it is none, it is the highest)` : ''}${used.length ? ' with ' + used.map((u) => `"${u}"`).join(' and ') : ''}${s.part ? ' that are shown. The list goes on, but it is sorted by this' : ''}. ${s.fits && meant ? 'Use' : 'If the request is about one of these, use'} this instead of judging by eye:\n${out.join('\n')}`
 }
+// "Which bank", and only some of the names have the word: then all rows are looked at, and those with the word once more by themselves. If the first one of all is a bank, it is also the first one of the banks.
+const both = (f) => (lines, want = '', ends) => {
+  const see = {}, all = f(lines, want, ends, see)
+  if (!see.either) return all
+  const only = { kind: true }, some = f(lines, want, ends, only), rest = some.replace(/^(?:[^\n]*:\n|Counted by the app: )/, '')
+  if (!all) return some.replace('. Use this', '. If the request is about one of these, use this')
+  if (only.rows?.length === 1) return `${all}\nIf one of these is something else than "${see.either}": only one row has this word: ${clean(only.rows[0].text).replace(/\s*\|\s*/g, ' | ').replace(/[\s|]+$/, '').slice(0, 160)}`
+  return !some || /^Checked/.test(some) || all.endsWith(rest) ? all : `${all}\nIf one of these is something else than "${see.either}", look only at the ${only.rows.length} rows with this word:${rest.startsWith('- ') ? '\n' : ' '}${rest}`
+}
+const totals = both(added), within = both(counted), ranked = both(compared)
 module.exports = { SUM, totals, within, limits, ranked, MOST, day, numbers, gatherRows }

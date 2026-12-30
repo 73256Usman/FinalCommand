@@ -255,6 +255,38 @@ test('Cards over several lines belong together', () => {
   const c = ['# Shop', ...['A 4.5 20.00', 'B 3.9 8.50', 'C 4.9 108.50', 'D 4.1 18.50'].flatMap((x, i) => { const [n, s, p] = x.split(' '); return ['### Lamp ' + n, `Rated ${s} stars`, '$' + p, `[${i + 1}] button "Add"`] }), 'Imprint[9]']
   const t = ranked(c, 'the best rated lamp')
   assert.match(t, /highest: 4.9 stars: ### Lamp C[^\n]*\(its button: \[3\]/); assert(!/# Shop, /.test(t))
+  // The reviews at the end of a card do not go to its neighbour, also where a line with a number stands over the first one.
+  const goods = (over) => ['# Tents', ...over, ...[['Fjord 2', 199, 7], ['Oslo 3', 249, 2], ['Alta 2', 149, 14], ['Bergen 4', 399, 5], ['Kiruna 1', 99, 1]].flatMap(([n, p, r], i) => ['(picture: item)', '$' + p, `#### ${n}[${i + 1}]`, 'Light, dry and quickly put up.', `${r} reviews`]), '[9] button "Support"']
+  for (const over of [[], ['21 items'], ['Sorted by name']]) assert.match(ranked(goods(over), 'which one has the most reviews?'), /over 5 rows\. Use this[^]*review, highest: 14 reviews: \(picture: item\), \$149, #### Alta 2, /, over[0])
+  // The heading is the name of an entry, also with a button or a line between it and the numbers.
+  const parts = [['tide_table', 12, 140], ['harbour_3p', 80, 100], ['knots', 7, 150], ['sail_kit', 31, 90], ['rope', 5, 10]].flatMap(([n, l, p], i) => [`### ${n}[${i * 2 + 1}]`, ...(i % 2 ? ['(picture: new) Added 5 days ago'] : []), `[${i * 2 + 2}] button "Copy"`, `${l} LIKES ${p} POINTS`, 'Draws what a boat needs to know, in a few lines.', ...(i % 3 ? [] : ['MIT'])])
+  assert.match(ranked(parts, 'which one has the most likes?'), /over 5 rows\. Use this[^]*like, highest: 80 LIKES: ### harbour_3p, 80 LIKES 100 POINTS/)
+  // The names of the columns stand in the list once more for every page, with other numbers behind them.
+  const staff = [['Ann', '$210'], ['Bo', '$95'], ['Cy', '$480'], ['Di', '$120']], page = (at, l) => [`Name[${at}] | Salary[${at + 1}] |`, ...l.map((r) => r.join(' | ') + ' |')]
+  assert.match(ranked([...page(1, staff.slice(0, 2)), ...page(7, staff.slice(2))], 'who has the highest salary?'), /over 4 rows\. Use this[^]*Salary, highest: \$480: Cy/)
+})
+test('The noun of a question names all the rows, unless the list itself tells the kinds apart', () => {
+  const banks = [['Bank of Orin', '$310'], ['Pell Holding', '$720'], ['Suri Bank', '$95'], ['Moss and Sons', '$45'], ['Yara Bank', '$410'], ['Birch Trust', '$130']], list = rows(['Name', 'Assets'], banks), want = 'Which bank has the highest assets?'
+  assert.match(ranked(list, want), /^Compared by the app over 6 rows\. Use this[^]*Assets, highest: \$720: Pell Holding[^\n]*\nIf one of these is something else than "bank", look only at the 3 rows with this word:\n[^]*Assets, highest: \$410: Yara Bank/)
+  assert.match(within(list, 'how many of these banks have assets over $100?'), /the number is 4\. Of 6 rows[^\n]*\nIf one of these is something else than "banks", look only at the 3 rows with this word: the number is 2\. Of 3 rows/)
+  assert.match(totals(list, 'what do the assets of all banks add up to?'), /over 6 rows\. Use this[^\n]*\n- Assets: sum 1710 \$[^\n]*\nIf one of these[^]*- Assets: sum 815 \$/)
+  // Under the name "Bank" every row is one.
+  const t = ranked(rows(['Bank', 'Assets'], banks), want); assert.match(t, /over 6 rows\. Use this[^]*highest: \$720: Pell Holding/); assert(!/something else/.test(t))
+  // A column of its own says what is a tent, and "red" says which ones.
+  const goods = [['Kiruna', 'tent', '$210'], ['Pegs', 'parts', '$5'], ['Fjord', 'tent', '$159'], ['Vela', 'stove', '$39'], ['Moss', 'tent', '$99']]
+  assert.match(ranked(rows(['Name', 'Kind', 'Price'], goods), 'which tent is the cheapest?'), /^Compared by the app over 3 rows with "tent"\. Use this[^]*lowest: \$99: Moss \| tent/)
+  const red = ['Red tent K, $210', 'Blue tent L, $50', 'Red tent M, $159', 'Blue tent N, $39', 'Red tent O, $89']
+  assert.match(ranked(red, 'which red tent is the cheapest?'), /^Compared by the app over 3 rows with "red"\. Use this[^]*lowest: \$89: Red tent O/)
+  // In a shop with many things, the second part has the answer.
+  const shop = ['Tent Kiruna, $210', 'Peg set, $5', 'Tent Fjord, $159', 'Stove Vela, $39', 'Tent Moss, $99']
+  assert.match(ranked(shop, 'what is the cheapest tent?'), /over 5 rows[^]*lowest: \$5: Peg set[^]*look only at the 3 rows with this word:\n- price, lowest: \$99: Tent Moss/); assert.match(ranked(shop, 'what is the cheapest stove?'), /If one of these is something else than "stove": only one row has this word: Stove Vela, \$39$/)
+  // The address says where to look, and nothing about the rows.
+  assert.match(ranked([...shop, 'Camping chair, $35'], 'what is the cheapest tent on example.com/camping?'), /over 6 rows\. Use this[^]*lowest: \$5: Peg set[^]*look only at the 3 rows with this word:/)
+  // That the word stands in a description or inside of another name says nothing about the others.
+  const kits = [['tide_package', 12, 'Tables of the tide.'], ['harbour', 80, 'Another package that draws harbours and buoys.'], ['knots', 7, 'Shows how to tie them.'], ['rope', 31, 'A small package for ropes.'], ['sail', 5, 'Sews.']].flatMap(([n, l, d], i) => [`### ${n}[${i + 1}]`, `${l} LIKES`, d])
+  const k = ranked(kits, 'which package has the most likes?'); assert.match(k, /over 5 rows\. Use this[^]*highest: 80 LIKES: ### harbour/); assert(!/something else/.test(k))
+  // "The most comments" asks for a number that some rows do not have.
+  assert.match(ranked(['Rope | 14 points | 6 comments', 'Tide | 962 points | 665 comments', 'Sail | 3 points | discuss', 'Storm | 50 points | 20 comments', 'Knots | 70 points | 12 comments'], 'which post has the most comments?'), /over 4 rows with "comments"\. Use this[^]*comment, highest: 665 comments: Tide/)
 })
 test('Limits in the request are counted by the app', () => {
   const { within } = require('../app/extremes.cjs')
