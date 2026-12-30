@@ -54,6 +54,54 @@ body:not([data-ds-dark-theme]) [data-variant][data-state='error'] .fc-step-icon 
 :is([data-state='running'], [data-state='preparing']) :is(.o3BgMG_leading, .lcKema_leading)::before {
   background: linear-gradient(to top, var(--fc-accent), color-mix(in srgb, var(--fc-accent) 20%, transparent));
 }
+/* While the model works, its steps take turns in one line. Old and new words share one place, so that nothing below them moves. */
+.fc-swap {
+  display: inline-grid;
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: top;
+}
+.fc-swap > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fc-swap > :has(> .fc-step-icon) {
+  display: inline-flex;
+  overflow: visible;
+}
+.fc-swap > .fc-went {
+  opacity: 0;
+  pointer-events: none;
+}
+[data-closed='true'] .fc-went {
+  display: none;
+}
+/* The message above that line reads like an answer: the same typeface, size and room between the lines. */
+.fc-note {
+  max-width: 36em;
+  margin: 0 0 6px;
+  font: 400 calc(16px + var(--dsh-content-font-delta, 0px)) / 1.7 'Atkinson Hyperlegible Next', var(--dsw-font-family);
+  color: color-mix(in srgb, var(--dsw-alias-label-primary) 88%, transparent);
+  overflow-wrap: anywhere;
+}
+.fc-note i {
+  font-style: normal;
+}
+.fc-note .fc-swap {
+  display: block;
+}
+.fc-note .fc-went {
+  position: absolute;
+  inset: 0 0 auto;
+}
+/* A message and its line belong together. What comes before and after keeps its distance. */
+[data-chat-group-part='process']:not([data-group-expanded-mode]):has(.fc-note),
+[data-chat-group-part='process']:not([data-group-expanded-mode]):not([hidden]) + [data-chat-group-part='response'] {
+  --dsh-chat-flow-gap: 18px !important;
+}
 @media (prefers-reduced-motion: no-preference) {
   /* A step glides in while its icon draws itself. When it is done, the light goes out softly. */
   [data-fc-arrive='step'],
@@ -63,6 +111,27 @@ body:not([data-ds-dark-theme]) [data-variant][data-state='error'] .fc-step-icon 
   [data-fc-arrive] .fc-step-icon .fc-a {
     stroke-dasharray: 1;
     animation: fcStepDraw var(--fc-slow) var(--fc-in) backwards;
+  }
+  /* A new line waits until the one below it has made room. */
+  [data-step-process][data-live] {
+    animation: fcStepGlide var(--fc-smooth) var(--fc-instant) var(--fc-in) backwards;
+  }
+  [data-live] .fc-went {
+    animation: fcStepLeave var(--fc-instant) var(--fc-out);
+  }
+  [data-live] .fc-came {
+    animation: fcStepRise var(--fc-smooth) var(--fc-instant) var(--fc-in) backwards;
+  }
+  [data-live] .fc-swap:has(> * > .fc-step-icon) > .fc-came {
+    animation-name: fcStepGrow;
+  }
+  /* The message arrives word by word. */
+  [data-live] .fc-note .fc-came {
+    animation: none;
+  }
+  [data-live] .fc-note :is(.fc-came, .fc-here) i {
+    animation: fcStepShow var(--fc-slow) var(--fc-in) backwards;
+    animation-delay: calc(var(--i) * 22ms);
   }
   .fc-step-icon {
     transition:
@@ -110,6 +179,32 @@ body:not([data-ds-dark-theme]) [data-variant][data-state='error'] .fc-step-icon 
   from {
     opacity: 0;
     translate: -4px 8px;
+  }
+}
+@keyframes fcStepLeave {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+@keyframes fcStepRise {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+@keyframes fcStepGrow {
+  from {
+    opacity: 0;
+    scale: 0.7;
+  }
+}
+@keyframes fcStepShow {
+  from {
+    opacity: 0;
   }
 }
 @keyframes fcStepDraw {
