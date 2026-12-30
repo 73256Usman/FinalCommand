@@ -489,6 +489,14 @@
   // In "you may choose 5" stands no month.
   const month = (s) => { const m = MONTH.exec(s); return m && m[0] !== 'may' ? [m[0], YEAR.exec(s)?.[0]].filter(Boolean).join(' ') : '' }
   const DAY = /^(?:0?[1-9]|[12]\d|3[01])$/, MONTHS = new RegExp(`(?:${MONTH.source})(?:[\\s,]+20\\d\\d(?!\\d))?`, 'giu')
+  // Which month of the year a name is, from 0.
+  const ORDER = [/^(?:jan|ene|gen)/i, /^f/i, /^m(?:[aä]r|aart|r[zt])/i, /^a[pbv]r/i, /^m(?:a[iy]|ei|ag)/i, /^(?:jun|juin|giu)/i, /^(?:jul|juil|lug)/i, /^a[gou]/i, /^s/i, /^o/i, /^n/i, /^d/i], monthNo = (s) => ORDER.findIndex((re) => re.test(s))
+  // How a request names a day: "to the 13th", "January 13", "13. Januar". Not "13 chairs" or "13 o'clock". of: the month that stands beside it.
+  const dayIn = (want, d) => {
+    const n = `(?<![\\d:.])0?${d}`, by = [...want.matchAll(new RegExp(`(?:${MONTH.source})[\\s.,]*(?:the\\s+)?${n}(?:st|nd|rd|th)?(?![\\d\\p{L}:])|${n}(?:st|nd|rd|th|\\.)?\\s*(?:of\\s+|de\\s+)?(?:${MONTH.source})`, 'giu'))].at(-1)
+    if (by) return { of: month(by[0]) }
+    return new RegExp(`${n}(?:st|nd|rd|th)(?!\\p{L})|(?<!\\p{L})(?:to|onto|on|for|by|until|auf|nach|den|am|au|le|al|el|day|tag)\\s+(?:(?:the|den|day)\\s+)*${n}\\.?(?!\\d|[.:/]\\d|\\s*(?:o.?clock|uhr|[ap]\\.?m|h(?!\\p{L})))`, 'iu').test(want) ? { of: '' } : null
+  }
   // Whose month the days in a part of the page are, where they only carry a number. The last days of the month before and the first ones of the next month often stand there as well, and two months can lie side by side.
   const calendar = (p) => {
     const all = (once().months ||= new Map())
@@ -567,11 +575,13 @@
     // Words that run on in the next line can belong to it just as well.
     return x === y || (near(other) && (other.s.nodeType === 3 || /^inline/.test(getComputedStyle(other.s).display))) ? '' : ` for "${(x ? l : r).t}"`
   }
+  const monthOf = (e) => { for (let p = up(e), i = 0; p && p !== document.body && i < 9 && p.textContent.length < 3000; p = up(p), i++) { const m = calendar(p).get(e); if (m !== undefined) return m } }
   const place = (e, k) => {
     const own = name(e)
     if (k === 'radio' || (own && (alike().get(e)?.all.length || 0) < 2)) return ''
     // The day of a calendar belongs to its month. The names of the other days say nothing.
-    if (DAY.test(own)) for (let p = up(e), i = 0; p && p !== document.body && i < 9 && p.textContent.length < 3000; p = up(p), i++) { const m = calendar(p).get(e); if (m !== undefined) return m && ` for "${m}"` }
+    const m = DAY.test(own) ? monthOf(e) : undefined
+    if (m !== undefined) return m && ` for "${m}"`
     const core = (s) => bare(s).toLowerCase().replace(/[\s.^]+/g, '')
     const twins = alike().get(e), other = (p) => (twins ? [twins.all[twins.i - 1], twins.all[twins.i + 1]].some((x) => x && p.contains(x)) : [...p.querySelectorAll(e.tagName)].some((x) => x !== e && kind(x) === k && name(x) === own))
     let links = ''
@@ -1260,6 +1270,72 @@
       const heads = left.length > 1 && new Set(left.map(says)).size < left.length ? every('h1,h2,h3,h4,h5,h6,legend,caption').filter(seen) : [], under = (e) => { const h = heads.findLast((h) => h.compareDocumentPosition(e) & 4); return h ? `, under "${cut(clean(h.innerText), 60)}"` : '' }
       return { n: left.length === 1 ? id(left[0]) : 0, exact: left.length === 1 && known.has(left[0]), all: left.slice(0, 15).map((e) => about(e, kind(e) || (e.tagName === 'IMG' ? 'picture' : 'part')) + under(e)) }
     },
+    // The day that some words name in the calendar where this part stands: "13", "the 13th", "January 13". The figures of a month run from 1 to its end, and a few days of the months beside it can stand before and after them.
+    // want: the request, which can tell what is meant. shown: this number is also the one of a part in the page text, such as the same day of a small calendar beside the big one. clash: nothing tells which of the two is meant.
+    day(n, words, want = '', shown = false) {
+      const f = find(n), card = f && cardOf(f), s = clean(words), figure = (t) => +(DAY.exec(clean(t).replace(MONTH, ' ').replace(/[.,]/g, ' ').trim())?.[0] || 0), many = (p) => p.querySelectorAll('*').length > 4000
+      const days = (p) => {
+        const out = [], go = (x) => { for (const c of drawnIn(x)) if (c.nodeType === 3) { const v = c.data.length < 30 ? figure(c.data) : 0; if (v) out.push({ e: x, v, of: month(clean(c.data)) }) } else if (c.nodeType === 1 && c !== f && !SKIP.test(c.tagName) && there(c)) go(c) }
+        go(p)
+        return out
+      }
+      let p = card && up(card), all = [], r = null, big = 0
+      const at = (k) => middle(all[k].e.getBoundingClientRect()), run = (k) => { const l = []; for (; k < all.length && l.length < 31 && !(all[k].v === 1 && l.length > 27); k++) if (all[k].v === l.length + 1) l.push(k); return l }
+      const size = (l) => { const q = l.map(at), [x, y] = ['x', 'y'].map((k) => [Math.min(...q.map((o) => o[k])), Math.max(...q.map((o) => o[k]))]), c = middle(card.getBoundingClientRect()), w = (x[1] - x[0]) / 6, h = (y[1] - y[0]) / 4; return (c.x > x[0] - w && c.x < x[1] + w && c.y > y[0] - h && c.y < y[1] + h ? 1e9 : 0) + (x[1] - x[0]) * (y[1] - y[0] + 1) }
+      // The one in which the card stands is meant. For a card beside them it is the largest one.
+      for (let q = p, i = 0; q && i < 14 && big < 1e9 && !many(q); q = up(q), i++) {
+        const was = all
+        all = days(q)
+        // The numbers in front of the lines of a list stand below each other.
+        const l = all.length < 28 ? null : all.flatMap((x, k) => (x.v === 1 ? [run(k)] : [])).filter((l) => l.length > 27 && new Set(l.slice(7, 14).map((k) => Math.round(at(k).x / 12))).size > 4).sort((a, b) => size(b) - size(a))[0], much = l ? size(l) : 0
+        if (much > big) [p, r, big] = [q, l, much]
+        else all = was
+      }
+      if (!r) return null
+      // The month that it shows: from a date or a name on one of its days, or from a line near it that says nothing else. "Mar" over a column is a Tuesday.
+      const title = () => {
+        for (let q = all[r[14]].e, i = 0; q && q !== p && i < 4; q = up(q), i++) {
+          const day = [...q.attributes].map((a) => /(?<!\d)(20\d\d)-(0[1-9]|1[0-2])-\d\d(?!\d)/.exec(a.value)).find(Boolean), said = month(told(q, 'aria-label', 'title'))
+          if (day || said) return day ? new Date(+day[1], day[2] - 1, 15).toLocaleString('en-US', { month: 'long', year: 'numeric' }) : said
+        }
+        for (let q = p, from = null; q; from = q, q = up(q)) {
+          const names = [...q.children].filter((x) => x !== from && !SKIP.test(x.tagName) && there(x) && !r.some((k) => holds(x, all[k].e)) && !many(x) && days(x).length < 28).flatMap((x) => linesOf(x)).filter((l) => l.length < 40 && month(l) && (YEAR.test(l) || /\p{L}{4}|ma[iy]/iu.test(l)) && !/[\p{L}\d]/u.test(l.replace(MONTH, ' ').replace(YEAR, ' ').replace(/ del? /g, ' ')))
+          if (names.length) return new Set(names.map((l) => monthNo(month(l)))).size > 1 ? '' : month(names.find((l) => YEAR.test(l)) || names[0])
+        }
+        return all[r[0]].of
+      }
+      const pick = (d, of, sure) => {
+        const now = title(), [a, b] = [of, now].map((m) => ({ m: m ? monthNo(m) : -1, y: +(YEAR.exec(m)?.[0] || 0) })), by = a.m < 0 || b.m < 0 ? 0 : a.y && b.y ? (a.y - b.y) * 12 + a.m - b.m : ((a.m - b.m + 18) % 12) - 6
+        if (sure && !now) return { unsure: true }
+        let e = null
+        if (!by && d <= r.length) {
+          // The number of a week can stand in the same line. The day stands below or above the ones of the other weeks.
+          const beside = r[d + 6] ?? r[d - 8], same = []
+          for (let k = d > 1 ? r[d - 2] + 1 : Math.max(0, r[0] - 8); k < (r[d] ?? all.length); k++) if (all[k].v === d) same.push(k)
+          e = all[same.sort((x, y) => Math.abs(at(x).x - at(beside).x) - Math.abs(at(y).x - at(beside).x))[0]]?.e
+        }
+        if (by === 1) for (let k = r.at(-1) + 1, v = 1; k < all.length && !e; k++) if (all[k].v === v && v++ === d) e = all[k].e
+        if (by === -1) for (let k = r[0] - 1, v = 0; k >= 0 && !e; k--) if (v ? all[k].v === v - 1 : all[k].v > 27) { v = all[k].v; if (v === d) e = all[k].e }
+        if (!e) return { other: now }
+        const own = [e, up(e), up(up(e))].find((x) => x && kind(x) && figure(x.innerText) === d)
+        return { n: id(own || e), of: by ? of : now, own: !!own }
+      }
+      const num = /^(\[?)(\d+)\]?$/.exec(s)
+      if (num) {
+        const v = +num[2], bare = !num[1] && v > 0 && v < 32, said = bare && dayIn(want, v), part = shown ? find(v) : null, small = part && kind(part) && !r.some((k) => holds(part, all[k].e)) ? figure(part.innerText) : 0
+        if (bare && (said || !shown)) return pick(v, said?.of || '')
+        if (small && (!bare || dayIn(want, small))) {
+          const [, side, of] = /^(before |after )?(.*)$/.exec(month(name(part)) || monthOf(part) || ''), m = monthNo(month(of)), y = +(YEAR.exec(of)?.[0] || 0), to = m < 0 ? null : new Date(y || 2027, m + (side ? (/^b/.test(side) ? -1 : 1) : 0), 15)
+          const got = to && pick(small, to.toLocaleString('en-US', y ? { month: 'long', year: 'numeric' } : { month: 'long' }))
+          return got?.n ? got : null
+        }
+        const got = bare && part && pick(v, '')
+        return got?.n && !(got.own && holds(p, part)) ? { clash: about(part, kind(part) || 'part') } : null
+      }
+      const bare = s.replace(YEAR, ' '), d = +(OF_MONTH.exec(bare)?.[1] || 0)
+      if (!d || /[^\s,.]/.test(bare.replace(OF_MONTH, ' ').replace(MONTH, ' ').replace(/(?<!\p{L})(?:the|day|of|on|to|den|der|am|tag|le|jour|el|al|de|d[ií]a|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?)(?!\p{L})/giu, ' '))) return null
+      return pick(d, month(s) || dayIn(want, d)?.of || '', !!month(s))
+    },
     // The note that shows over a part after a moment, from the system or drawn by a style. It stands nowhere on the page.
     note(n) { for (let p = find(n), i = 0; p && i < 4; p = up(p), i++) { const s = clean(p.getAttribute('title') || [...p.children].find((c) => c.tagName === 'title')?.textContent || NOTES.map((a) => p.getAttribute('data-' + a)).find(Boolean)?.replace(/<[^>]*>/g, ' ')); if (s) return s === clean(p.innerText) ? '' : cut(s, 300) } return '' },
     // Whether pulling this is a check that is only meant for a person. Another card that stands beside it says nothing about it.
@@ -1424,7 +1500,7 @@
       // What was found out about the place before it was pulled. Later on it may hang somewhere else.
       const known = w?.known?.n === n && w.known.all.every((x) => !x || x.isConnected) ? w.known : null
       const card = pulled(from, f), own = clean(e.innerText), says = (x) => /[\p{L}\d]/u.test(x.innerText || ''), box = (x) => x.getBoundingClientRect(), kin = (x) => [...(up(x)?.children || [])].filter((o) => twins(o, x))
-      const free = (x) => { const r = box(x); return seen(x) && r.width > 30 && r.height > 20 && !(f && holds(x, f)) }, cards = (x) => [...x.querySelectorAll('*')].slice(0, 300).some((c) => itself(c, card)), way = []
+      const free = (x, wide = 30) => { const r = box(x); return seen(x) && r.width > wide && r.height > Math.min(wide, 20) && !(f && holds(x, f)) }, cards = (x) => [...x.querySelectorAll('*')].slice(0, 300).some((c) => itself(c, card)), way = []
       for (let p = e; p && p !== document.body && way.length < 5 && !(f && p !== e && holds(p, f)); p = up(p)) way.push(p)
       // Whoever names a card, or something on it, means this spot and not the column in which it stands.
       const mine = way.some((p) => itself(p, card)), rows = [], stacked = (a, b) => [[box(a).left, box(b).left], [box(a).right, box(b).right]].every(([x, y]) => Math.abs(x - y) < 5), head = /^(?:H[1-6]|LEGEND|CAPTION|DT|TH|HEADER|SUMMARY)$/.test(e.tagName) || e.getAttribute('role') === 'heading'
@@ -1443,21 +1519,22 @@
         for (const i of steps) x = x?.children[i]
         if (x && x !== col && free(x) && !holds(x, e)) { list = x; along = stacked(x, up(card)) }
       }
-      const names = [e, ...kin(e).filter((x) => Math.abs(box(x).top - box(e).top) < 5)], same = list
+      const names = [e, ...kin(e).filter((x) => Math.abs(box(x).top - box(e).top) < 5)], same = list, m = (x) => middle(box(x)).x, above = (o, x) => Math.min(Math.abs(box(x).left - box(o).left), Math.abs(m(x) - m(o))) < 20, most = (all) => all.length > names.length * 0.6
       // Names in a row of their own, as over a table: the list is what stands straight below. Of several rows it is not the first one, when the card stands in another.
       if (!list && !mine && names.length > 1) for (let x = hit(e.ownerDocument, middle(box(e)).x, box(e).bottom + 30); x && !under && !holds(x, e); x = up(x)) if (free(x) && (cards(x) || kin(x).some(cards))) under = x
       for (let x = under; x && !holds(x, e); x = up(x)) if (kin(x).some((o) => rows.includes(o) && stacked(o, x))) under = null
       if (!list && (head || flat || col) && under) list = under
+      // A row of buttons over a calendar names nothing below it. Real names have a box of their own there, at least most of them.
+      else if (under && !most(names.filter((o) => [under, ...kin(under)].some((x) => above(o, x))))) under = null
       // Names over a grid with several rows, such as the days over the hours or over the people: it stays in its own row and goes to the spot there that lies under the name. That is found out before it is pulled.
       const cell = () => {
-        const m = (x) => middle(box(x)).x, above = (o, x) => Math.min(Math.abs(box(x).left - box(o).left), Math.abs(m(x) - m(o))) < 20, most = (all) => all.length > names.length * 0.6
         const out = (q) => itself(q, card), words = (x) => linesOf(x, out).join(' '), named = (x) => { const t = words(x); return /[\p{L}\d]/u.test(t) && ![...(up(x)?.children || [])].some((o) => o !== x && words(o) === t) }
         // Where each row has such names itself, as the weeks of a month have, the name is the place.
         const top = rows.at(-1), inside = (q) => { for (let p = q; p !== top; p = up(p)) if (out(p)) return true; return out(top) }
         if (!top || [top, ...top.querySelectorAll(e.tagName)].slice(0, 500).some((q) => akin(q, e) && above(e, q) && !inside(q) && named(q))) return null
         for (const b of rows) {
-          // Each of the names has a cell of its own below it. Tabs or folders only stand somewhere above, and what lies there are cards or columns with a name.
-          const h = box(b), all = [b, ...(up(b)?.children || [])].filter((x) => { const r = box(x); return x === b || (free(x) && !holds(x, e) && !out(x) && Math.min(r.bottom, h.bottom) - Math.max(r.top, h.top) > Math.min(r.height, h.height) / 2) })
+          // Each of the names has a cell of its own below it, which is narrow where a plan shows all the days of a month. Tabs or folders only stand somewhere above, and what lies there are cards or columns with a name.
+          const h = box(b), all = [b, ...(up(b)?.children || [])].filter((x) => { const r = box(x); return x === b || (free(x, 11) && !holds(x, e) && !out(x) && Math.min(r.bottom, h.bottom) - Math.max(r.top, h.top) > Math.min(r.height, h.height) / 2) })
           if (most(names.filter((o) => all.some((x) => above(o, x))))) { const x = all.find((x) => x !== b && above(e, x)); return x && !named(x) ? x : null }
           // Or the row is one long strip on which the place is the time, as in a plan with a line for each person.
           if (b !== card && box(b).left <= m(e) && box(b).right >= m(e)) return rows.slice(0, rows.indexOf(b)).some((x) => getComputedStyle(x).position === 'absolute') && h.height < box(card).height * 4 && most(names.filter((o) => h.left <= m(o) && h.right >= m(o))) && rows.slice(rows.indexOf(b)).some((x) => kin(x).some((o) => stacked(o, x))) ? b : null
