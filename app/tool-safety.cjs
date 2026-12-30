@@ -78,6 +78,14 @@ function observation(call, result) {
     return base
   }
 }
+// The same script with another time limit is the same step, unless it ran out of time.
+function untimed(call, result) {
+  if (call.function?.name !== 'run_python' || /"timedOut":\s*true/.test(JSON.stringify(result?.content ?? '').replaceAll('\\"', '"'))) return call
+  try {
+    const { timeoutMs, ...rest } = typeof call.function.arguments === 'string' ? JSON.parse(call.function.arguments) : call.function.arguments
+    return timeoutMs === undefined ? call : { ...call, function: { ...call.function, arguments: rest } }
+  } catch { return call }
+}
 function outcomes(messages) {
   const results = new Map()
   for (const r of messages)
@@ -124,7 +132,7 @@ function track(state, messages) {
       state.onTool?.(c.function?.name)
       remember(state, c, results.get(c.id))
       if (mutation(c) && !unchanged(results.get(c.id), c.function.name)) (state.mutations ??= new Set()).add(identity(c))
-      let key = observation(c, results.get(c.id))
+      let key = observation(untimed(c, results.get(c.id)), results.get(c.id))
       // The same click on a page that has changed since is a new step. Only the same answer makes it a repeat.
       if (c.function?.name === 'web_browser' || c.function?.name === 'run_app') key += '.' + require('node:crypto').createHash('sha256').update(told(results.get(c.id)?.content)).digest('base64')
       const count = 1 + (state.counts.get(key) || 0)

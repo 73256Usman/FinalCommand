@@ -16,4 +16,8 @@ function quieted(text) {
     return ''
   })
 }
-module.exports = { quieted }
+// sys.exit(unittest.main(..., exit=False)) hands an object to sys.exit. Python prints it and ends with 1, also when every test passed, and a model
+// that sees the 1 runs the same tests again and again.
+const PASSED = /(^Ran [1-9]\d* tests? in [\d.]+s\r?\n\r?\nOK(?: \([^\r\n]*\))?\r?\n)<unittest\.main\.TestProgram object at 0x[0-9a-f]+>\s*(?![^])/im
+const passed = (text) => { const s = String(text || ''); return PASSED.test(s) ? s.replace(PASSED, '$1The tests passed. The script ended with 1 only because sys.exit() got the result of unittest.main(exit=False), so this counts as 0.\n') : '' }
+module.exports = { quieted, passed }
