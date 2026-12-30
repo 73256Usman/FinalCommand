@@ -38,6 +38,7 @@ const PAGES = {
   '/wide': `<title>Wide</title><meta name=viewport content='width=device-width'><button onclick="missingThing()">Menu</button><div class=bar style="width:900px">Opening hours</div>`,
   '/visit': `<title>Visit</title><meta name=viewport content='width=device-width'><form method=get action=/tab><label>Hour <select name=h required><option value=''>Pick</option><option value=8 disabled>8:00</option><option value=9>9:00</option></select></label><label>Note <input name=x></label><label><input type=checkbox name=ok required> Rules read</label><button>Ask for it</button></form>`,
   '/cookies': `<title>Garden</title><h1>Tulips</h1><div style="position:fixed;inset:0;background:#fff" id=c><p>We use cookies for ads.</p><button onclick="c.remove();document.title='all'">Accept all</button><button onclick="c.remove()">Reject all</button></div>`,
+  '/line': `<title>Tasks</title><h1>Tasks</h1><input id=n placeholder="What needs to be done?"><ul id=l></ul><script>n.onkeydown=(e)=>{if(e.key==='Enter'){l.innerHTML+='<li>'+n.value+'</li>';n.value=''}}</script>`,
   '/clips': `<title>Clips</title><form action="/clips"><input name=q aria-label="Search clips"></form><script>const q=new URLSearchParams(location.search).get('q')||'',all=['Bread for beginners: the full guide|1.2M','Bread in 10 minutes|804K','A small boat|3.4K'];document.write(all.filter(x=>x.toLowerCase().includes(q)).map(x=>x.split('|')).map(([t,n],i)=>'<p><a href="/clip">'+t+'</a></p><p>'+n+' views</p>').join(''))</script>`,
   '/clip': `<title>Clip</title><h1>Bread for beginners</h1><p id=n>1.2M views</p><button onclick="n.textContent='1,204,318 views, first shown in March';this.remove()">...more</button><p>Next: Bread in 10 minutes</p><p>804K views</p>`,
   '/more': `<title>More</title><h1>Boats</h1><div id=l></div><button id=m>Load more</button><script>const d=Array.from({length:23},(_,i)=>'Boat '+i+(i%3?' (red)':' (blue)'));let n=0;m.onclick=()=>{n+=6;l.innerHTML=d.slice(0,n).map(x=>'<p>'+x+'</p>').join('');m.hidden=n>=23};m.onclick()</script>`,
@@ -578,6 +579,14 @@ app.whenReady().then(async () => {
     const s = await act({ action: 'open', url: base + '/scroll', all: true })
     assert.match(s, /Entry 70/); assert.equal(s.match(/Entry \d+/g).length, 70)
     assert.doesNotMatch(await go('/tab'), /whole list/)
+  })
+  await check('A field without a button is sent with Enter', async () => {
+    const p = await go('/line'), n = ref(p, 'What needs to be done?')
+    assert.match(await act({ action: 'type', ref: n, text: 'Buy milk' }), /^Typed\.\nNot sent yet\. No button belongs to this field, so Enter sends it/)
+    const d = await act({ action: 'type', ref: n, text: 'Call Ann', enter: true }); assert.doesNotMatch(d, /Not sent yet/); assert.match(d, /Call Ann/)
+    // A field with its button, and one that finds while it is typed, say nothing of the kind.
+    const f = await go('/form'); assert.doesNotMatch(await act({ action: 'type', ref: +/\[(\d+)\] field/.exec(f)[1], text: 'Ann' }), /No button belongs/)
+    const g = await go('/filter'); assert.doesNotMatch(await act({ action: 'type', ref: +/\[(\d+)\] field/.exec(g)[1], text: 'Elm' }), /No button belongs/)
   })
   await check('A rounded number is not the exact one', async () => {
     const wish = { want: 'tell me exactly how many views the guide has' }, l = await act({ action: 'search', url: base + '/clips', text: 'bread' }, wish)

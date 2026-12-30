@@ -1198,7 +1198,9 @@ class Browser {
         const more = args.enter && (await this.run(t, `fcPage.lined(${n})`).catch(() => false)), by = args.enter && url === t.url && (more || this.news(t.lines, was, n).length === 0) ? await this.run(t, `fcPage.sender(${n})`).catch(() => null) : null
         const hint = more ? `Enter only began a new line in this field, so nothing was sent. ${by ? `For that, click ref ${by.n} ("${by.name}").` : 'It needs a button.'}\n` : by ? `Enter did nothing here. The button for this field is ref ${by.n} ("${by.name}").\n` : ''
         const hints = !args.enter && (await this.run(t, `fcPage.hints(${n})`).catch(() => 0)) ? ' The field suggests entries now. Click the one that fits: many fields only keep what was clicked there.' : ''
-        return (now === null || now === meant ? 'Typed.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + (await waits(n))) + got
+        // Nothing on a page says that a line without a button is sent with Enter.
+        const alone = text && !args.enter && !hints && url === t.url && !this.news(t.lines, was, n).length && !this.news(was, t.lines, n).length && (await this.run(t, `fcPage.alone(${n})`).catch(() => false)) ? 'Not sent yet. No button belongs to this field, so Enter sends it. With enter true, typing and sending are one step.\n' : ''
+        return (now === null || now === meant ? 'Typed.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + alone + (await waits(n))) + got
       }
       if (action === 'search') {
         const text = String(args.text ?? args.value ?? args.find ?? args.query ?? '').trim()

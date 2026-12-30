@@ -771,6 +771,8 @@
       const b = f && [...f.elements].find((e) => (e.type === 'submit' || e.type === 'image') && seen(e))
       return b ? `[${id(b)}] button "${name(b)}"` : ''
     },
+    // A line that no button belongs to, such as the one of a list of tasks.
+    alone(n) { const e = find(n); return e?.tagName === 'INPUT' && /^(?:text|search|)$/.test(e.getAttribute('type') || '') && !this.unsent(n) && !this.sender(n) },
     // How a part is marked, for pages that show only by its look that it was chosen.
     marks(n) {
       const e = find(n), all = e ? [e, up(e), e.firstElementChild].filter((x) => x && !/^(?:BODY|HTML|MAIN)$/.test(x.tagName)).map((x) => [...(x.classList || [])].filter((c) => !/hover|focus|ripple|touch|pressed-?down/i.test(c))) : []
