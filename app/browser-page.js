@@ -1461,6 +1461,8 @@
     // The field that a site brought up in place of the one where somebody began to type. One that stood there before is only the next one in the row.
     instead(n) { const e = used(), f = find(n); return e && f && e !== f && typing(e) && !stood.has(e) && !secret(e) && !f.contains(e) && !e.contains(f) ? id(e) : 0 },
     blur() { used()?.blur?.() },
+    // The field in which the cursor stands. One for a password is the person's alone.
+    caret() { const e = used(); return e && kind(e) === 'field' && typing(e) && seen(e) && !secret(e) ? id(e) : 0 },
     // Whether the keys go to another part than this field by now, and not to a field that the page put in its place.
     strays(n) { const e = used() || document.body, f = find(n); return !!f && e !== f && !typing(e) && (e === document.body || !(e.contains(f) || f.contains(e))) },
     // Back into the field, behind what was typed.

@@ -1885,6 +1885,9 @@ app.whenReady().then(async () => {
   await check('A cell that opens with a double click is filled in', async () => {
     const t = await go('/cells'), open = await act({ action: 'double_click', text: '12' }); assert.match(open, /^Double clicked part "12"\.\n[^]*field "Pieces of Lamp" = "12"/)
     await act({ action: 'type', ref: ref(open, 'Pieces of Lamp'), text: '30', enter: true }); assert.equal(await js('document.querySelectorAll("td")[1].textContent'), '30')
+    // The cursor stands in the new field already, so no number is needed. Without a cursor it is.
+    await act({ action: 'double_click', text: '7' }); assert.match(await act({ action: 'type', text: '8', enter: true }), /^This went into field "Pieces of Chair", number \d+\.\nTyped\. Pressed Enter\./); assert.equal(await js('document.querySelectorAll("td")[3].textContent'), '8')
+    await assert.rejects(act({ action: 'type', text: '9' }), /Give ref/)
     await act({ action: 'double click', ref: ref(t, 'Like') }); assert.equal(await js('o.textContent'), '2 likes')
   })
   await check('Words that are no button are clicked all the same, and what else can be done with them is told', async () => {

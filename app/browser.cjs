@@ -2014,7 +2014,9 @@ class Browser {
         return 'The form now holds:\n' + said.join('\n') + '\n' + (await waits(first)) + (await shown(t))
       }
       if (action === 'type' || action === 'fill') {
-        const n = ref(), text = String(args.text ?? args.value ?? '')
+        // Without a number, the field is meant in which the cursor stands, such as the one that a double click has just opened, or the only one on the page.
+        const bare = !(args.ref ?? args.id), fields = bare ? t.lines.map((l) => /^\[(\d+)\] field /.exec(l)?.[1]).filter(Boolean) : []
+        const n = (bare && ((await this.run(t, 'fcPage.caret()').catch(() => 0)) || (fields.length === 1 ? +fields[0] : 0))) || ref(), text = String(args.text ?? args.value ?? '')
         const box = await this.run(t, `fcPage.what(${n})`)
         if (/^(?:choice|radio|checkbox|switch)$/.test(box?.kind || '') && !box.typed) return await this.act({ ...args, action: 'choose' }, { sid, full, want, decide, ask, current, folder, show })
         if (/^(?:slider|spinbutton)$/.test(box?.kind || '')) {
@@ -2071,7 +2073,7 @@ class Browser {
         const away = now === null && !args.enter && url === t.url && (await this.run(t, `fcPage.now(${n})`).catch(() => '')) === 'gone'
         // A page that wants something else, such as only digits, puts the old value back without a word.
         const empty = !now && text && (await this.run(t, `fcPage.took(${n}) || fcPage.landed(${n})`).catch(() => false)), did = empty && (t.typing?.sent || (t.wrote || 0) > wrote || other)
-        return again + (away ? 'Typed, but the field is not on the page any more. See below whether the words arrived.' : now === null || now === meant ? 'Typed.' : empty && args.enter ? 'Typed. The page took it, and the field was empty again before Enter was pressed.' : empty ? (did ? 'Typed. The page took it, and the field is empty again. What it did with it stands below.' : 'The page did not keep what was typed: the field is empty, and nothing else on the page changed. It may want it in another form, such as only digits.') : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + alone + (await waits(n))) + out
+        return (bare ? `This went into field "${box?.name || ''}", number ${n}.\n` : '') + again + (away ? 'Typed, but the field is not on the page any more. See below whether the words arrived.' : now === null || now === meant ? 'Typed.' : empty && args.enter ? 'Typed. The page took it, and the field was empty again before Enter was pressed.' : empty ? (did ? 'Typed. The page took it, and the field is empty again. What it did with it stands below.' : 'The page did not keep what was typed: the field is empty, and nothing else on the page changed. It may want it in another form, such as only digits.') : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + alone + (await waits(n))) + out
       }
       if (action === 'search') {
         const text = String(args.text ?? args.value ?? args.find ?? args.query ?? '').trim()
