@@ -161,8 +161,9 @@ function heard(sentence, said) {
 }
 // What somebody has to be warned of, or has to do in time.
 const CARE = /\b(?:never|not|cannot|avoid|careful|caution|warning|danger\w*|risk\w*|harm\w*|injur\w*|poison\w*|toxic|burns?|fire|shock|unplug|turn off|switch off|safe\w*|secure|doctor|medical|emergency|illegal|penalt\w*|unless|make sure)\b|n['\u2019]t\b/i
-// "You can prepay without penalty" is good news.
-const warns = (s) => CARE.test(s.replace(/\b(?:without|no)\s+(?:any\s+)?(?:penalt|risk|harm|danger)\w*/gi, ''))
+// "You can prepay without penalty" is good news, and "If the car won't start, the battery may be too old" is a tip.
+const MILD = /\b(?:without|no)\s+(?:any\s+)?(?:penalt|risk|harm|danger)\w*|(?<=\b(?:if|when)\b[^,.!?]*)\b(?:won['\u2019]t|will not|(?:does|did)(?:n['\u2019]t| not))(?=\s+(?:start|work|help|turn|fit|come|go|open|load|connect|charge|respond|fix)\b)/gi
+const warns = (s) => CARE.test(s.replace(MILD, ''))
 // A small model passes over a warning now and then, even over "Never mix two of these cleaners".
 const PLAIN = /^(?:warning|caution|danger)\b\s*[:!.]|^never\b/i
 // "If it was not you, call them" stands below a charge of a shop, and them is the bank. Whoever is to be called or paid has to be named so in the answer.
@@ -172,9 +173,13 @@ const meant = (s, answer) => [...s.matchAll(TOWARD)].every(([, verb, who]) => ne
 // lines of it were not told, they hear that it is there.
 const NOUN = '(?!(?:is|was|does|do|did|has|have|had|can|could|should|shall|will|would|must|may|of|the|my|this|its|in|on|at|to|for)\\b)\\p{L}'
 const MANY = new RegExp(`\\b(?:list|compare|overview|everything|every|all|each)\\b|\\b(?:what|which)\\s+(?:(?:are|were)\\b|(?:${NOUN}+\\s+){0,2}${NOUN}{2,}[^s\\W]s\\b(?!\\s+(?:is|was|has|does)\\b))`, 'iu')
-function shows(question, answer, said) {
+// "How do I tie a bow tie?" asks for steps, also where the model knows them by itself.
+const HOW = /\bhow (?:to|(?:do|can|could|should|would|must) (?:i|we|you|one))\b|\b(?:show me how|walk me through|steps?|instructions|recipe)\b/i
+function shows(question, answer, said, looked) {
   const all = String(answer).replace(/```[\s\S]*?(?:```|$)/g, '').split('\n'), untold = (l) => l.filter((x) => heard(x, said) < 0.5).length > 1
-  if (!MANY.test(question) || /\bscreen\b/i.test(said)) return ''
+  if (/\bscreen\b/i.test(said)) return ''
+  if (HOW.test(question) && untold(all.filter((l) => /^\s*\d{1,3}[.)]\s+\S/.test(l)))) return 'steps'
+  if (!looked || !MANY.test(question)) return ''
   return untold(all.filter((l) => /^\s*\|.*\p{L}/u.test(l)).slice(1)) ? 'table' : untold(all.filter((l) => /^\s*(?:[-*\u2022+]|\d{1,3}[.)])\s+\S/.test(l))) ? 'list' : ''
 }
 // The rest of an answer as it is told: read as it is when it is short, otherwise its important parts. An open question always comes last.
@@ -186,14 +191,14 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
   const first = lead(answer), shown = plain(answer), whole = sentences(sayable(answer)), known = fold(said)
   const left = whole.filter((s) => !known.includes(fold(s)) && !idle(s))
   // Where nothing has to be added, a list that the person asked for is at least mentioned.
-  const kind = looked && shows(question, answer, said), hint = kind ? manner.line(kind, { style }) : ''
+  const kind = shows(question, answer, said, looked), hint = kind ? manner.line(kind, { style }) : ''
   if (!left.length) return hint
   const last = /\?["'*_)\u201d]*$/.test(whole.at(-1)) && left.includes(whole.at(-1)) && !idle(whole.at(-1)) ? whole.at(-1) : '', none = `${hint} ${last}`.trim()
-  const tidy = (t) => (last && !t.includes('?') ? `${t} ${last}`.trim() : t)
+  const tidy = (t) => `${kind === 'steps' ? hint : ''} ${t} ${last && !t.includes('?') ? last : ''}`.replace(/ +/g, ' ').trim()
   // Only prose is read as it is. A list below its own summary says the same again.
   const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#|\d = \d/m.test(answer)
   if (prose && !cut && count(left.join(' ')) <= 12) return left.filter((s) => heard(s, said) < 0.7).join(' ')
-  if (!looked && !left.some(warns)) return last
+  if (!looked && !left.some(warns)) return none
   const plainly = left.find((s) => PLAIN.test(s) && count(s) <= 25 && heard(s, said) < 0.7)
   const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
   const pair = (q, s, a) => `The person said: ${q}\n\nThe answer on the screen:\n${a}\n\nYou have already said: ${s}`
@@ -204,7 +209,7 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
     // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said.
     more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && meant(s, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s))).join(' ')
     if (count(more) > 30) more = ''
-  } catch (e) { if (e.name === 'AbortError') throw e; return tidy(manner.line('more', { style })) }
+  } catch (e) { if (e.name === 'AbortError') throw e; return kind === 'steps' ? none : tidy(manner.line('more', { style })) }
   return more || plainly ? tidy(more || plainly) : none
 }
 // A voice reads letters, not signs: "31\u00b0F" and "9 GB" are written out before it gets them.
