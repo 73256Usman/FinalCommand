@@ -43,6 +43,7 @@ for (const n of [
   'voiceCancel',
   'voiceSample',
   'voiceTest',
+  'voiceTeach',
   'voiceRemove',
   'looks',
   'look',

@@ -27,7 +27,8 @@ class Parts {
   // The mark is written last and names the content, so a part that changed in a new version is fetched again.
   mark(id) { return list[id].files.map((f) => f.sha256.slice(0, 12)).join(' ') }
   ready(id) { try { return fs.readFileSync(path.join(this.at(id), 'done'), 'utf8') === this.mark(id) } catch { return false } }
-  all(main) { return needed(main).every((id) => this.ready(id)) }
+  // An "extra" part came with a later version. The voice works without it, and it is fetched on the side.
+  all(main) { return needed(main).every((id) => list[id].extra || this.ready(id)) }
   size(main) { return needed(main).filter((id) => !this.ready(id)).flatMap((id) => list[id].files).reduce((n, f) => n + f.size, 0) }
   // Everything that is still missing, one file after the other. "tell" hears how much is done.
   async fetch(main, signal, tell = () => {}) {

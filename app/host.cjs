@@ -429,7 +429,9 @@ if (!app.requestSingleInstanceLock()) {
       }
       if (id !== bootId || closed) return
     }
-    bridge = new Bridge(engine, (id) => ({ ...options, mode: areas.of(id) }), home, work)
+    bridge = new Bridge(engine, (id) => { const mode = areas.of(id); return { ...options, mode, level: voice?.level(id, mode, options.level) ?? options.level } }, home, work)
+    bridge.follow = (sid) => voice?.follow(sid)
+    bridge.aloud = (sid, messages) => voice?.aloud(sid, messages)
     turns.clear()
     bridge.places = Object.fromEntries(
       ['home', 'desktop', 'documents', 'downloads', 'pictures'].map((k) => [k[0].toUpperCase() + k.slice(1), app.getPath(k)]),
