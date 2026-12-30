@@ -373,7 +373,9 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
         if (err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') stopped = 'output'
         if (!err) stopped = ''
         const timedOut = stopped === 'time'
-        const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0
+        let exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0
+        const went = exitCode === 1 && !stopped && require('./exit-noise.cjs').passed(stderr)
+        if (went) exitCode = 0, stderr = went
         const out = boundStream('run_python_stdout', String(stdout || ''))
         let where = ''
         const heardOf = require('./exit-noise.cjs').quieted(stderr).replace(/\n?FC_TIME: ([^\r\n]*)\r?\n?/g, (_, s) => ((where = s), ''))
