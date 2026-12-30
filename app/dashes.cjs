@@ -131,7 +131,11 @@ const wanted = (messages) => {
 
 async function* guard(stream, messages) {
   if (wanted(messages)) return yield* stream
-  const c = cleaner(sources(messages), NONE.test(request(messages))), dec = new StringDecoder('utf8')
+  yield* rewrite(stream, cleaner(sources(messages), NONE.test(request(messages))))
+}
+// Leads the words of an answer through a cleaner and leaves everything else in the stream as it is.
+async function* rewrite(stream, c) {
+  const dec = new StringDecoder('utf8')
   let wait = '', like
   const packet = (content) => 'data: ' + JSON.stringify({ ...(like || {}), choices: [{ index: 0, delta: { content }, finish_reason: null }] }) + '\n\n'
   const line = function* (raw) {
@@ -142,13 +146,13 @@ async function* guard(stream, messages) {
     if (p?.choices) { const { choices, usage, ...rest } = p; like = rest }
     const over = choice?.finish_reason || choice?.delta?.tool_calls || data === '[DONE]'
     if (typeof said === 'string' && said) {
-      const out = c.push(said) + (over ? c.end() : '')
+      const out = c.push(said) + (over ? c.end(choice.finish_reason) : '')
       if (out === said) return yield raw + '\n\n'
       const others = Object.keys(choice.delta).some((k) => k !== 'content')
       if (out || others || over) yield 'data: ' + JSON.stringify({ ...p, choices: [{ ...choice, delta: { ...choice.delta, content: out } }] }) + '\n\n'
       return
     }
-    if (over) { const rest = c.end(); if (rest) yield packet(rest) }
+    if (over) { const rest = c.end(choice?.finish_reason); if (rest) yield packet(rest) }
     yield raw + '\n\n'
   }
   for await (const chunk of stream) {
@@ -163,4 +167,4 @@ async function* guard(stream, messages) {
   const rest = c.end()
   if (rest) yield packet(rest)
 }
-module.exports = { clean, cleaner, guard, sources, wanted }
+module.exports = { clean, cleaner, guard, rewrite, sources, wanted }

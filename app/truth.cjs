@@ -290,7 +290,7 @@ async function nameCheck(messages, start, ask, pieces = async () => 3) {
       }
     }
     if (!last.length) continue
-    const add = `\n\n[Compared with the question: "${last.map((x) => x.w).join('", "')}" appears in none of these results. If that is part of the name of what was asked about, these results are about something else. Then say that nothing was found about it, and do not answer about the similar thing as if it were the same. If it belongs to a later step of the question, search for it next.]`
+    const add = require('./own-notes.cjs').compared(last.map((x) => x.w))
     messages[i] = { ...m, content: typeof m.content === 'string' ? m.content + add : [...(m.content || []), { type: 'text', text: add }] }
   }
   // An ordinary word that is missing says nothing. A name inside the sentence does.
