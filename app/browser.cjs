@@ -284,7 +284,12 @@ class Browser {
     // Leaving a page with unsaved words asks in the same way.
     wc.on('will-prevent-unload', (e) => this.working && e.preventDefault())
     wc.on('render-process-gone', () => { t.error = 'The page stopped working'; t.crashed = true; tell() })
-    wc.debugger.on('message', (_e, what, x) => { if (what === 'Page.fileChooserOpened') t.wants = { node: x.backendNodeId, many: x.mode === 'selectMultiple' } })
+    // A page often makes the field only for this moment and keeps no hold on it. The app holds it until the model has named the file.
+    wc.debugger.on('message', (_e, what, x) => {
+      if (what !== 'Page.fileChooserOpened') return
+      t.wants = { node: x.backendNodeId, many: x.mode === 'selectMultiple' }
+      wc.debugger.sendCommand('DOM.resolveNode', { backendNodeId: x.backendNodeId, objectGroup: 'file' }).catch(() => {})
+    })
     wc.debugger.on('detach', () => (t.catches = false))
     // Some pages close themselves when they are done, such as the last one of a sign-in. Their tab goes with them, and nobody waits for an answer of it.
     wc.once('destroyed', () => { t.shut = true; for (const off of t.open) off(); this.close(t.id) })
@@ -506,8 +511,10 @@ class Browser {
     // The field that the button asked for can be one that stands nowhere on the page.
     if (asked) {
       if (files.length > 1 && !asked.many) throw Error('This takes one file only. Nothing was attached.')
-      await t.view.webContents.debugger.sendCommand('DOM.setFileInputFiles', { files: paths, backendNodeId: asked.node })
+      const d = t.view.webContents.debugger
       t.wants = null
+      await d.sendCommand('DOM.setFileInputFiles', { files: paths, backendNodeId: asked.node }).catch(() => { throw Error('The page does not wait for a file any more. Nothing was attached. Click what asks for the file once more.') })
+      d.sendCommand('Runtime.releaseObjectGroup', { objectGroup: 'file' }).catch(() => {})
       return `Attached ${files.map((f) => f.name).join(', ')}.`
     }
     const r = await this.run(t, `fcPage.give(${n}, ${JSON.stringify(files)})`)
@@ -641,7 +648,7 @@ class Browser {
       const what = r.covered, free = async () => { await this.settled(t, 2000); r = await at(n); return !r.error && !r.covered }
       let how = ''
       if (r.beside.keys) { await this.key(t, 'Escape'); if (await free()) how = 'with Escape' }
-      if (!how && r.beside?.x) { this.spot(t, r.beside); if (await free()) how = 'with a click beside it' }
+      if (!how && r.beside?.x) { this.poke(t, r.beside); if (await free()) how = 'with a click beside it' }
       if (how) said += `"${what}" lay over it, so the app closed that first ${how}.\n`
     }
     return { ...r, said }
@@ -707,7 +714,7 @@ class Browser {
     return ''
   }
   // A click on a place and not on a part.
-  spot(t, { x, y }) { for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) t.view.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 }) }
+  poke(t, { x, y }) { for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) t.view.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 }) }
   // A click the way a person makes it. A window that is hidden gets no mouse, so there the page does it itself, and so it does for what has no place on the screen.
   async tap(t, n, r) {
     if (!r.press && !r.hidden) {
@@ -762,7 +769,7 @@ class Browser {
         const r = o.open && (await at(n).catch(() => null)), beside = r?.covered && (await this.run(t, `fcPage.aside(${n})`).catch(() => null))
         if (r && !r.error && !r.covered && r.kind !== 'field') await this.tap(t, n, r)
         // Many lay a sheet that nobody sees over the whole window as long as the list is open. A click on that closes the list, and Escape does if the list itself has the keys.
-        else if (beside?.x) this.spot(t, beside)
+        else if (beside?.x) this.poke(t, beside)
         else if (beside?.keys) await this.key(t, 'Escape')
         else await this.run(t, 'fcPage.blur()').catch(() => {})
       } else await this.key(t, 'Escape')
