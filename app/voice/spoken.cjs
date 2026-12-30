@@ -41,8 +41,8 @@ function plain(answer) {
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
-// Taken as it is, without the marks that only a screen needs.
-const sayable = (t) => plain(t).replace(/\((?:code|picture), on the screen\)/g, '').replace(/^\s*\|.*$/gm, '').replace(/^\s*(?:#+|[-*•]|\d+[.)])\s+/gm, '').replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, ' ').replace(/[*_`#~]+/g, '').replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/[ \t]+/g, ' ').replace(/ ?\n+ ?/g, '\n').trim().replace(/(?<=[\p{L}\p{N})%"'\u201d])\n/gu, '.\n')
+// Taken as it is, without the marks that only a screen needs. "Tap [your name]" is said without its brackets.
+const sayable = (t) => plain(t).replace(/(?<![\p{L}\p{N}])\[(\p{L}[^\][\n]{1,60})\]/gu, '$1').replace(/\((?:code|picture), on the screen\)/g, '').replace(/^\s*\|.*$/gm, '').replace(/^\s*(?:#+|[-*•]|\d+[.)])\s+/gm, '').replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, ' ').replace(/[*_`#~]+/g, '').replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/[ \t]+/g, ' ').replace(/ ?\n+ ?/g, '\n').trim().replace(/(?<=[\p{L}\p{N})%"'\u201d])\n/gu, '.\n')
 // "Mr. Wayne", "3.5", "Dec. 31" and "e.g. this" do not end a sentence, and neither does a full stop with a small letter behind it: "Acme Inc. is".
 function sentences(text) {
   const out = []
