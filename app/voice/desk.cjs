@@ -91,13 +91,13 @@ function desk(host) {
     }, AbortSignal.any([signal, bridge.abort.signal, AbortSignal.timeout(9000)]))
     return r?.choices?.[0]?.message?.content || ''
   }
-  // The first thing the app wants to know about a request in Work is what kind it is. That is asked while the person is still silent for the last
-  // moment of the pause, in the second place of the engine, so the chat in the first one stays as it is.
+  // What the app wants to know about a request in Work before the model answers it. That is asked while the person is still silent for the last moment
+  // of the pause, in the second place of the engine, so the chat in the first one stays as it is.
   function soon(text) {
     const bridge = host.bridge(), engine = host.engine()
     if (host.mode() !== 'work' || !engine?.state.loaded || !engine.state.places || !bridge || bridge.active) return
     bridge.learning?.abort()
-    require('../need.cjs').soon(engine, text)
+    require('../truth.cjs').soon(engine, text)
   }
   // The natural voice needs a graphics card of its own with room beside a model.
   const can = () => { const g = host.engine()?.state.hardware?.gpu; return !!g && !g.shared && (g.total || 0) >= 5500 }

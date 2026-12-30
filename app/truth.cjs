@@ -198,6 +198,10 @@ async function certainty(engine, ask, before, signal) {
   return list.length < 3 ? undefined : list.reduce((a, b) => a + b, 0) / list.length
 }
 
+// Somebody who talks waits in silence, so both questions about a request are asked while the pause behind it is still running. The second one only
+// where it will be asked: about a fact that stands on its own and needs no look.
+const soon = (engine, ask) => require('./need.cjs').soon(engine, ask, (kind, signal) => (!kind && ask.length < 1200 && factual(ask) && !BACK.test(ask) && !lookup.chained(ask) ? certainty(engine, ask, [], signal) : undefined))
+
 const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</system-reminder>' })
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
@@ -583,7 +587,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const cheap = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
       if (cheap && (!back || context.length || named(ask))) {
         const at = Date.now()
-        const sure = await certainty(engine, ask, context, signal).catch(() => { signal.throwIfAborted() })
+        const told = context.length ? undefined : await require('./need.cjs').early(engine, ask)?.more
+        const sure = told ?? (await certainty(engine, ask, context, signal).catch(() => { signal.throwIfAborted() }))
         const rare = sure !== undefined && sure >= LIMIT && sure < RARE_LIMIT && (await rareName(ask, pieces).catch(() => ''))
         turn.sure = { value: sure, ms: Date.now() - at, ...(rare ? { rare } : {}) }
         if (sure !== undefined && (sure < LIMIT || rare)) {
@@ -648,4 +653,4 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   // After a summary the chat holds no step of this request any more, but the look was taken. Insisting on it again opened the same file 13 times.
   if ((first && !turn.looked && turn.truth.act && tools.size) || stranded || listed || (opened && tools.has('research_web'))) body.tool_choice = 'required'
 }
-module.exports = { onward, missingWords, nameCheck, sum, factual, certainty, prepare, LIMIT }
+module.exports = { onward, missingWords, nameCheck, sum, factual, certainty, prepare, soon, LIMIT }

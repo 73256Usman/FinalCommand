@@ -70,6 +70,15 @@ test('A spoken request is sorted in the pause behind its last word', async () =>
   e.readyAt = 8
   await need.sort(e, 'What did the scan find?')
   assert.equal(e.asked, 3, 'another model says it for itself')
+  // Whether the model is sure of a fact is asked there too, but only for a question that needs no look and that stands on its own.
+  for (const [ask, letters, want] of [['How tall is Mount Everest?', { K: 0.9 }, 'kind,sure'], ['How tall is he?', { K: 0.9 }, 'kind'], ['How tall is Mount Everest?', { W: 0.9 }, 'kind'], ['Rename my photos.', { K: 0.9 }, 'kind']]) {
+    const x = engine(letters), kind = x.json.bind(x), list = []
+    x.json = async (route, body, signal) => { list.push(body.max_tokens > 1 ? 'sure' : 'kind'); return body.max_tokens > 1 ? { choices: [{ logprobs: { content: [-0.1, -0.2, -0.3].map((logprob) => ({ logprob })) } }] } : kind(route, body, signal) }
+    require('../app/truth.cjs').soon(x, ask); await need.sort(x, ask)
+    const sure = await need.early(x, ask).more
+    assert.equal(list.join(), want, ask); assert.equal(sure === undefined, want === 'kind')
+    need.drop(); assert.equal(need.early(x, ask), undefined, 'and then it is forgotten')
+  }
   const broken = Object.assign(engine({}), { readyAt: 9, json: async () => { throw Error('gone') } })
   need.soon(broken, 'y')
   await assert.rejects(need.sort(broken, 'y'), /gone/, 'a failure in the pause is no answer')

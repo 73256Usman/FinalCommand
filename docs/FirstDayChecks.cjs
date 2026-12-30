@@ -177,7 +177,9 @@ const me = require('../app/about-me.cjs')
   engine.state.ctx = 900000; engine.readyAt = 3; check(!(await ahead.look()), 'Nothing that fits')
   // The note about the session stands behind the rules and is the same in the next chat. Who talks to the app gets it read ahead too.
   const info = { role: 'user', content: '<system-reminder>\nThe following information describes your current session:\nx' }, whole = { ...rules('Ask.'), first: first([rules('Ask.').system, info, { role: 'user', content: 'Hi' }]) }
-  check(whole.first.content === info.content && !first([info, { role: 'user', content: 'Hi' }]), 'Only that note is taken for it')
+  check(whole.first.content === info.content && !first([info, { role: 'user', content: 'Hi' }]) && !first([info]), 'Only that note is taken for it')
+  // The harness sends it as a list of parts.
+  { const parts = [{ type: 'text', text: info.content }]; check(first([rules('Ask.').system, { role: 'user', content: parts }]).content === parts, 'Also as a list of parts') }
   engine.state.ctx = 8192; engine.readyAt = 4; check(keep(home, whole) && !keep(home, whole) && !keep(home, rules('Ask.')) && (await ahead.look()) && said().length === 1, 'A fast PC reads only the common part')
   b.listens = () => true; engine.readyAt = 5; await ahead.look()
   check(asked.length === 2 && asked[0].messages.length === 2 && asked[1].messages[1].content === info.content && asked[1].messages.length === 3, 'With the voice on, everything up to the first request'); said()

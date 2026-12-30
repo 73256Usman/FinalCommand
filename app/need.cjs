@@ -103,24 +103,28 @@ const greeting = (ask) => {
   const said = String(ask).trim(), words = said.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}']+/gu) || []
   return words.length > 0 && words.length < 8 && FIRST.test(said) && words.every((w) => HELLO.has(w))
 }
-// A spoken request is sorted in the pause behind its last word, before it is certain that the person is done. When it is sent, the answer is there.
+// What is asked about a spoken request in the pause behind its last word, before it is certain that the person is done. When it is sent, the answer is there.
 let ahead
 const flat = (s) => String(s).replace(/\s+/g, ' ').trim()
-function soon(engine, ask) {
-  if (ahead?.ask === flat(ask) && ahead.at === engine.readyAt) return
-  ahead?.stop.abort()
-  const stop = new AbortController()
-  ahead = { ask: flat(ask), at: engine.readyAt, stop, told: kind(engine, ask, stop.signal).catch(() => null) }
+const early = (engine, ask) => (ahead?.ask === flat(ask) && ahead.at === engine.readyAt ? ahead : undefined)
+// Nobody waits for it any more, and the next question would have to wait behind it.
+const drop = () => { ahead?.stop.abort(); ahead = undefined }
+const named = (p) => (!p ? '' : p.L > 0.5 ? 'look' : p.W > 0.5 ? 'web' : p.T > 0.5 ? 'talk' : '')
+// "Then" gets the kind and asks what comes after it.
+function soon(engine, ask, then = () => {}) {
+  if (early(engine, ask)) return
+  drop()
+  const stop = new AbortController(), told = kind(engine, ask, stop.signal).catch(() => null)
+  ahead = { ask: flat(ask), at: engine.readyAt, stop, told, more: told.then((p) => (p ? then(named(p), stop.signal) : undefined)).catch(() => {}) }
 }
 // 'look' for this PC, 'web' for the world outside, 'talk', or '' for everything else and for every doubt. "Told" gets the numbers behind it.
 async function sort(engine, ask, signal, told = () => {}) {
-  const early = ahead?.ask === flat(ask) && ahead.at === engine.readyAt ? ahead.told : null
-  // The person went on, so nobody needs that answer, and this question would have to wait behind it.
-  if (!early) ahead?.stop.abort()
-  const p = (await early) || (await kind(engine, ask, signal))
+  const now = early(engine, ask)
+  if (!now) drop()
+  const p = (await now?.told) || (await kind(engine, ask, signal))
   signal?.throwIfAborted()
   told(p)
-  return !p ? '' : p.L > 0.5 ? 'look' : p.W > 0.5 ? 'web' : p.T > 0.5 ? 'talk' : ''
+  return named(p)
 }
 // Is there something to work out, so that a thought before the answer pays? A sum, a riddle, "if all of these are those", a comparison of sizes, or code.
 const WORK = /\bif\b[^.?!]*\b(?:are|is|was|were|does|do|did|has|have|how|what|who|which|when|where)\b|\b(?:code|scripts?|functions?|program|algorithm|formula|regex|query|sql|prove|proof|puzzle|riddle|logic\w*|solve|calculate|compute|how (?:many|much)|(?:\w{3,}er|more|less)\b[^.?!]*\bor)\b/i
@@ -144,4 +148,4 @@ const offline = async (engine, ask, signal, sentences = []) => {
   return false
 }
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, soon, works, offline, single, greeting, ALARM }
+module.exports = { kind, sort, soon, early, drop, works, offline, single, greeting, ALARM }

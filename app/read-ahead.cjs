@@ -24,7 +24,7 @@ function pick(home, ctx) {
 const same = (a, b) => JSON.stringify([a.system, a.tools, a.first]) === JSON.stringify([b.system, b.tools, b.first])
 // The note about the session is the same in every chat of a project. It stands between the rules and the request.
 const INFO = /^\s*<system-reminder>\s*The following information describes your current session[:.]/
-const first = (messages) => (typeof messages[1]?.content === 'string' && INFO.test(messages[1].content) ? { role: 'user', content: messages[1].content } : undefined)
+const first = ([, m]) => (INFO.test(typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('')) ? { role: 'user', content: m.content } : undefined)
 // Called with the start of a real new chat. The file follows by itself when an update or a setting changes it.
 function keep(home, head) {
   const all = list(file(home)), known = all.find((x) => Math.abs(Math.log(x.ctx / head.ctx)) < 0.2)

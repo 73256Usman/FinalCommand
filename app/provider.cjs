@@ -968,6 +968,8 @@ class Bridge {
           engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, level: o.level, selected,
           attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables,
         }))
+      // What was asked in the pause before this request has been used by now, or nobody needs it.
+      if (body.stream && liveTurn) require('./need.cjs').drop()
       if (!compress && !lookup) {
         const long = require('./long-request.cjs')
         for (const m of body.messages) {
