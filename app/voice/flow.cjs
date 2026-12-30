@@ -4,8 +4,8 @@
 // is whole, one more look decides whether something important is missing in what was said, see missing in spoken.cjs.
 // "all": the person wants to hear every word of it, such as a story. "rest" is said where a part of the first paragraph is not told.
 const S = require('./spoken.cjs')
-// So many words are told at once. It is enough for the steps to jump start a car. A first paragraph that is longer was no summary.
-const MOST = 90
+// So many words are told at once. It is enough for the steps to jump start a car or to tie a bow tie. A first paragraph that is longer was no summary.
+const MOST = 100
 class Flow {
   constructor({ most = MOST, all = false, rest = '' } = {}) { Object.assign(this, { most, all, rest, text: '', given: 0, words: 0, told: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.

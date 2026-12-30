@@ -179,8 +179,10 @@ function shows(question, answer, said) {
 }
 // The rest of an answer as it is told: read as it is when it is short, otherwise its important parts. An open question always comes last.
 // "Looked": a tool was used, so the answer is about the things of the person. What the model knows by itself needs no more than a warning.
+// "Cut": they have heard already that the rest is on the screen, so only a warning or a question is worth coming back for.
 // Gives '' when nothing is missing.
-async function missing({ question, answer, said, looked = true, name, style, call = '', ask }) {
+async function missing({ question, answer, said, looked = true, cut = false, name, style, call = '', ask }) {
+  if (cut) looked = false
   const first = lead(answer), shown = plain(answer), whole = sentences(sayable(answer)), known = fold(said)
   const left = whole.filter((s) => !known.includes(fold(s)) && !idle(s))
   // Where nothing has to be added, a list that the person asked for is at least mentioned.
@@ -190,7 +192,7 @@ async function missing({ question, answer, said, looked = true, name, style, cal
   const tidy = (t) => (last && !t.includes('?') ? `${t} ${last}`.trim() : t)
   // Only prose is read as it is. A list below its own summary says the same again.
   const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#|\d = \d/m.test(answer)
-  if (prose && count(left.join(' ')) <= 12) return left.filter((s) => heard(s, said) < 0.7).join(' ')
+  if (prose && !cut && count(left.join(' ')) <= 12) return left.filter((s) => heard(s, said) < 0.7).join(' ')
   if (!looked && !left.some(warns)) return last
   const plainly = left.find((s) => PLAIN.test(s) && count(s) <= 25 && heard(s, said) < 0.7)
   const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
