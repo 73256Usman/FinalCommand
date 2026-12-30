@@ -1,11 +1,11 @@
 {
-  "version": "0.9.15",
+  "version": "0.9.16",
   "notes": [
-    "Questions about free space, memory and other parts of this PC are answered from a real look at it.",
-    "More questions are looked up on the web, and attached files are searched whole before the app says something is not in them.",
-    "Finished or repaired code is saved in your file more reliably, and the app says so when tests never ran.",
-    "Orders to the assistant that are hidden in mails and documents are marked and not followed as yours.",
-    "Files with umlauts or brackets in their name are found, and tables keep every column, also blank or double ones.",
-    "The light around the message box is cleaner, and your chats are copied to a backup before a new version opens them."
+    "New: your chats on your iPhone. Turn on Phone in the settings. Only phones that you connect get in, with Face ID.",
+    "With a connected iPhone, FinalCommand goes on when you close its window. Its sign near the clock lets you quit. The PC stays awake during a job.",
+    "Voice: any name wakes it, your words appear while you talk, and it lets you finish more often.",
+    "An Excel file that you attach is changed itself instead of being made anew, and a chart for an email comes as a picture.",
+    "The app's browser reads YouTube again and tries once more when a page is unavailable for a moment.",
+    "Long chats are not read again from the start as often, and the light around the message box has no square edges."
   ]
 }
