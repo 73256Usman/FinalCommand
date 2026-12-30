@@ -433,7 +433,7 @@ t.close()`, tarball])
   // ---- the real ear
   const real = new Parts(path.join(root, 'models', 'voice')), sherpa = path.join(root, 'runtime', 'harness', 'node_modules', 'sherpa-onnx-node'), samples = path.join(root, 'models', 'voice', 'hear', 'test_wavs')
   if (real.all(false) && fs.existsSync(samples)) {
-    const events = [], r = new Voice({ root, dir: path.join(root, 'models', 'voice'), temp: dir, node: process.execPath, python: '', engine: sherpa, options: { ...start, voice: true, voiceKind: 'Hugh', voiceWake: false }, tell: (s) => events.push(s), page: async () => ({ send() {}, close() {} }), put: async (t) => (events.sent = t, { sid: 'x' }) })
+    const events = [], r = new Voice({ root, dir: path.join(root, 'models', 'voice'), temp: dir, node: process.execPath, python: require('../app/platform-env.cjs').pythonBin(root), engine: sherpa, options: { ...start, voice: true, voiceKind: 'Hugh', voiceWake: false }, tell: (s) => events.push(s), page: async () => ({ send() {}, close() {} }), put: async (t) => (events.sent = t, { sid: 'x' }) })
     r.light = () => ({ load: async () => {} })
     await r.sync(); await r.talk()
     const wav = fs.readFileSync(path.join(samples, fs.readdirSync(samples).find((f) => /\.wav$/.test(f)))), sound = Buffer.concat([wav.subarray(44), Buffer.alloc(16000 * 2 * 3)])
