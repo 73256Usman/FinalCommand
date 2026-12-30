@@ -27,6 +27,13 @@ class CardVoice {
     if (found.length) return found
     throw Error('The natural voice needs a graphics card.')
   }
+  // What its sound depends on besides the words: with another one of these files the same sentence sounds different.
+  mark() {
+    const sum = crypto.createHash('sha256').update(ENGINE)
+    for (const f of ['alfred.spk', 'alfred.rvq', 'alfred.txt']) sum.update(fs.readFileSync(path.join(__dirname, f)))
+    for (const f of ['talker.gguf', 'sounds.gguf']) sum.update(String(fs.statSync(path.join(this.files, f)).size))
+    return sum.digest('hex')
+  }
   set(s) { this.state = s; this.tell(s) }
   // Loading twice at the same time gives the same promise.
   load() {

@@ -3,15 +3,14 @@
 // told aloud in a few sentences. Nothing of this is loaded, and no microphone is opened, while the voice is off.
 const os = require('node:os'), path = require('node:path'), fs = require('node:fs'), { fork } = require('node:child_process')
 const { Parts, list: PARTS } = require('./parts.cjs'), words = require('./words.cjs'), speech = require('./spoken.cjs'), manner = require('./manner.cjs'), { Pace } = require('./pace.cjs')
-const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./light.cjs'), { Tone } = require('./turn.cjs'), { Flow } = require('./flow.cjs'), { Diary } = require('./diary.cjs')
+const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./light.cjs'), { Tone } = require('./turn.cjs'), { Flow } = require('./flow.cjs'), { Diary } = require('./diary.cjs'), { Lines } = require('./lines.cjs')
 const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
-// After this long without a word of the answer one sentence says that the work goes on. The voice of the graphics card gets SOON to be there.
+// After this long without a word of the answer one sentence says that the work goes on, and after STILL one more. While the model is still on its way it
+// comes after QUICK. The voice of the graphics card gets SOON to be there, and LATER once somebody has heard it in this answer.
 // HOLD and SPARE: see gather. LEFT: so long the last words of the voice can still be on their way from the speaker to the microphone.
-const SILENT = 3500, SOON = 1200, EARLY = 4000, LEFT = 700, HOLD = 900, SPARE = 1200, PAUSE = 2500, THOUGHT = 48
+const SILENT = 3500, STILL = 10000, QUICK = 600, SOON = 1200, LATER = 4000, EARLY = 4000, LEFT = 700, HOLD = 900, SPARE = 1200, PAUSE = 2500, THOUGHT = 48
 // Steps that only look at something. They can be stopped and done again. After any other step something may have changed already.
 const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
-// A look into the web takes seconds. Who waits for one hears at once that the work goes on.
-const FAR = /^(?:research_web|web_search|web_fetch|browser\w*)$/
 // How near two voices are, from -1 to 1. The same person comes to 0.25 in 98 of 100 short sentences, somebody else in 5 to 8 (docs/voice/README.md).
 const alike = (a, b) => { let d = 0, p = 0, q = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; p += a[i] * a[i]; q += b[i] * b[i] } return d / Math.sqrt(p * q || 1) }
 const SAME = 0.25
@@ -27,10 +26,13 @@ class Voice {
   // options: the settings of the app. page: opens the hidden page that has the microphone and the speaker.
   // put: writes a request into the open chat and sends it. halt: ends what a chat is writing. answer: the last answer of a chat. ask: one short question to the model.
   // record: gets the times of each talk, see diary.cjs. soon: gets the words that are most likely the whole request, a moment before they are sent.
-  constructor({ root, dir, temp, node, python, engine, options, page, put, halt = () => {}, answer, ask, soon = () => {}, record = () => {}, save = () => {}, tell = () => {}, note = () => {}, slip = () => {}, card = () => true, parts, rest = REST }) {
-    Object.assign(this, { root, dir, temp, node, python, engine, options, page, put, halt, answer, ask, soon, save, tell, note, slip, card, rest })
+  // rouse: brings a model back that has left the memory, and is done when it is there. Nothing: it is there. calm: does the model rest? store: a folder for
+  // the sentences that are known by heart.
+  constructor({ root, dir, temp, node, python, engine, options, page, put, halt = () => {}, answer, ask, soon = () => {}, rouse = () => {}, calm = () => true, store, record = () => {}, save = () => {}, tell = () => {}, note = () => {}, slip = () => {}, card = () => true, parts, rest = REST }) {
+    Object.assign(this, { root, dir, temp, node, python, engine, options, page, put, halt, answer, ask, soon, rouse, calm, save, tell, note, slip, card, rest })
     this.parts = parts || new Parts(dir, { python })
     this.big = new CardVoice({ app: root, files: this.parts.at('main'), tell: () => this.show() })
+    if (store) this.kept = new Lines(store, { of: () => this.big.mark(), good: (line, got) => { const own = this.call ? line.replace(', ' + this.call, '') : line; return speech.heard(own, got) >= 0.8 && speech.count(got) <= speech.count(line) + 2 } })
     this.phase = 'idle'
     this.turn = 0
     this.asked = new Map()
@@ -304,7 +306,7 @@ class Voice {
     } else if (what === 'devices') { this.devices = body; this.show() }
     else if (what === 'playing') { if (body === this.turn) { this.diary.mark('sound'); this.go('speaking'); if (this.now) this.now.heard ??= Date.now(); this.tellEar({ talking: true, going: this.person && !!this.carried }); this.shutCarry(); void this.mics().catch(() => {}) } }
     // Nothing more to say for the moment, while the work goes on.
-    else if (what === 'dry') { if (body === this.turn && this.now && this.phase === 'speaking') { this.tellEar({ talking: false }); this.go('thinking', ''); void this.mics().catch(() => {}) } }
+    else if (what === 'dry') { if (body === this.turn && this.now && this.phase === 'speaking') { this.tellEar({ talking: false }); this.go('thinking', ''); this.reopen(); void this.mics().catch(() => {}) } }
     else if (what === 'ended') { if (body === this.turn) { this.tellEar({ talking: false }); this.again() } }
     else if (what === 'open') { if (this.problem) { this.problem = ''; this.show() } }
     else if (what === 'problem') this.trouble(Error(body), true)
@@ -372,15 +374,34 @@ class Voice {
     this.go('idle', '')
     if (mics) void this.mics().catch(() => {})
     const next = this.next.shift()
-    if (next) void this.reply(...next).catch((e) => this.trouble(e))
+    if (next) return void this.reply(...next).catch((e) => this.trouble(e))
+    if (this.kept) this.later(() => void this.rehearse().catch(() => {}), PAUSE)
   }
   // What will be needed loads while the person still talks.
   early() {
     this.writer().catch(() => {})
     if (this.parts.ready?.('turn')) void this.tone(Buffer.alloc(3200))
-    if (this.main && this.card()) this.big.load().catch(() => {})
+    const big = () => { if (this.main && this.card()) this.big.load().catch(() => {}) }
+    big()
+    // After ten quiet minutes the model has left the card, and it takes seconds to come back. The natural voice goes there behind it.
+    const up = this.rouse()
+    if (up) { this.waking = up; void up.catch(() => {}).then(() => { if (this.waking === up) this.waking = undefined; if (this.phase !== 'idle' || this.telling) big() }) }
     // It also stands by for the natural voice, when that finds no room or takes too long.
     this.light().load().catch(() => {})
+  }
+  // Is this sentence there as sound, in the natural voice? An answer that began with the light voice stays with it.
+  knows(text) { return this.main && !!this.kept?.has(text) }
+  async owns(text) { return this.knows(text) && (!this.using || (await this.using) === MAIN) }
+  // The natural voice makes the sentences that it knows by heart in a quiet moment after a talk, while it is still on the card.
+  async rehearse() {
+    const free = () => this.main && this.phase === 'idle' && !this.telling && this.big.state === 'ready' && this.calm()
+    if (!this.kept || this.kept.busy || !free()) return
+    try {
+      await this.kept.make(manner.fixed({ style: this.options.voiceStyle, call: this.call }), {
+        free, hears: (pcm) => this.write(slower(pcm, 24000)),
+        say: async (text) => { const all = [], { end } = await this.big.say(text, (b) => all.push(b)); return end === 'ok' && Buffer.concat(all) },
+      })
+    } finally { if (this.phase === 'idle' && !this.telling) this.big.rest() }
   }
   light() {
     clearTimeout(this.lightRest)
@@ -578,7 +599,7 @@ class Voice {
     const c = this.carried
     if (what === 'nothing' || what === 'said') { this.person = false; if (c && this.phase === 'thinking') this.shutCarry(); return }
     if (!c || (what === 'sofar' && this.pen?.open.size)) return
-    const text = words.withoutName(await this.write(sound), this.name, this.also)
+    const text = this.without(words.withoutName(await this.write(sound), this.name, this.also))
     if (c !== this.carried || this.phase !== 'thinking') return
     // A cough, music or an "um" changes nothing.
     if (!/\p{L}{2}|\d/u.test(text) || speech.hesitates(text) || speech.nod(text) || speech.count(text) < 2 + (what === 'sofar')) {
@@ -592,10 +613,11 @@ class Voice {
     const one = !this.live.get(c.sid)?.tool
     if (!one) this.diary.begin('more', { fed: this.fed, voice: Date.now() })
     // It is still the same talk, so its times go on.
-    const times = this.diary.x
+    const times = this.diary.x, { spoke } = this
     this.diary.x = undefined
     this.cut()
     this.hush()
+    this.spoke = spoke
     if (one) { this.end(c.sid); this.sure = [c.text] }
     this.diary.x = times
     if (one && times) { times.joined = (times.joined || 0) + 1; for (const k of ['sent', 'put', 'start', 'word', 'sentence', 'tell', 'lastWord']) delete times[k] }
@@ -616,9 +638,17 @@ class Voice {
     list.shift()
     if (!list.length) this.asked.delete(sid)
     const l = this.live.get(sid)
-    if (l) l.dead = true
+    if (l) { l.dead = true; l.looks = l.alarm = false }
     this.ending.add(sid)
     void this.halt(sid)
+  }
+  // Behind "One moment" the person can still go on with the request, as before it.
+  reopen() {
+    const s = this.now
+    if (!this.flows || s.waited || !s.question) return
+    this.spoke = { said: s.told, until: Date.now() + LEFT }
+    this.carried = { sid: s.sid, text: s.question }
+    this.tellEar({ open: 'on' })
   }
   shutCarry() { if (!this.carried) return; this.carried = undefined; this.person = false; if (this.phase !== 'speaking') this.tellEar({ shut: true }); void this.mics().catch(() => {}) }
   // The name stood in the words, and maybe a request behind it.
@@ -652,10 +682,11 @@ class Voice {
     if (l.dead) return
     if (x.text) { this.diary.mark('word'); l.first ??= Date.now(); l.out.push(...l.flow.push(x.text)) }
     // What stands before a tool is one sentence such as "Let me look". More of it is not worth telling.
-    else if (x.tool) { l.used = true; l.far ||= FAR.test(x.tool); if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.flow.unsaid(l.out.splice(1)) } }
+    else if (x.tool) { l.used = l.looks = true; if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.flow.unsaid(l.out.splice(1)) } }
     else if (x.end) { if (!l.called) l.out.push(...l.flow.end()); l.called = false }
     // Somebody may be in danger. True: this is the first they hear of it, so whom to call is said at once. 'out': everybody has to get out before that.
     else if (x.alarm !== undefined) { l.alarm = x.alarm; l.flow.hurry() }
+    else if (x.look) l.looks = true
     if (l.out.length) this.diary.mark('sentence')
     this.now?.wake?.()
   }
@@ -697,11 +728,12 @@ class Voice {
       if (out.length) {
         await this.lull(mine)
         if (!mine()) return
-        const who = await (this.using ??= this.pick())
+        const own = out === s.list && await this.owns(out[0]), who = own ? MAIN : await (this.using ??= this.pick(s.own ? LATER : SOON))
         if (!mine()) return
         if (who === MAIN && out !== s.list) { await this.gather(s, out, mine); if (!mine()) return }
         let text = out.shift()
-        while (who === MAIN && out.length && speech.size(text) + speech.size(out[0]) < speech.LONG) text += ' ' + out.shift()
+        while (who === MAIN && !own && out.length && speech.size(text) + speech.size(out[0]) < speech.LONG) text += ' ' + out.shift()
+        if (own) s.own = true
         this.diary.mark('tell')
         this.diary.set({ voice: who })
         const opened = /^Opened ([^\n]{1,120})\.$/.exec(text)?.[1]
@@ -710,6 +742,9 @@ class Voice {
         s.lines = false
         s.told = `${s.told} ${text}`.slice(-600)
         s.said = true
+        // A word that only bridges the silence is not the answer yet.
+        if (s.bridge) s.bridge = false
+        else s.waited = s.begun = true
         await this.speak(text, who, turn)
         if (!mine()) return
         continue
@@ -717,11 +752,21 @@ class Voice {
       if (s.over) break
       const l = this.live.get(s.sid)
       if (s.said && !s.shown && l?.flow.full && speech.points(s.question, l.flow.text, l.flow.told.join(' '))) { s.list.push(s.shown = this.line('steps')); s.lines = true; continue }
-      // Somebody who stands across the room cannot see that the work goes on. Once, after a while, it is said. When the answer is being written
-      // already, its first sentence comes in a moment, and that one would have to wait behind it.
-      const left = l?.far || l?.alarm ? 0 : Math.max(s.at + silent, (l?.first || 0) + PAUSE) - Date.now()
-      if (left <= 0 && !s.said && !s.patient) { s.patient = true; const text = this.line(l?.alarm === 'out' ? 'leave' : l?.alarm ? 'alarm' : 'wait'); if (text) { s.list.push(text); s.lines = true }; continue }
-      await new Promise((r) => { s.wake = r; this.later(r, s.said || s.patient ? 60000 : Math.max(20, left)) })
+      // Somebody who stands across the room cannot see that the work goes on. A look at a file, at this PC or at the web takes a few seconds, so a
+      // short word comes at once, and so it is while the model is still on its way after a break. Without a look it comes after a while. When it takes
+      // long, one more sentence says so. When the answer is being written already, its first sentence comes in a moment and would have to wait behind it.
+      const urgent = l?.alarm && !s.alarmed, slow = this.waking && (!this.main || manner.fixed({ style: this.options.voiceStyle, call: this.call }, ['look']).every((t) => this.knows(t)))
+      const [kind, due] = urgent ? [l.alarm === 'out' ? 'leave' : 'alarm', 0] : s.patient ? ['still', s.patient + (this.patience ? 9 * silent : STILL)] : l?.looks ? ['look', 0] : slow ? ['look', s.at + Math.min(QUICK, silent)] : ['wait', s.at + silent]
+      const left = Math.max(due, due && (l?.first || 0) + PAUSE) - Date.now()
+      if (left <= 0 && !(urgent ? s.begun : s.waited)) {
+        const text = this.line(kind)
+        s.waited = kind === 'still' || !text
+        s.patient = Date.now()
+        if (urgent) s.alarmed = true
+        if (text) { s.list.push(text); s.lines = s.bridge = true }
+        continue
+      }
+      await new Promise((r) => { s.wake = r; this.later(r, s.waited ? 60000 : Math.max(20, left)) })
       if (!mine()) return
     }
     const flow = this.live.get(s.sid)?.flow, before = flow?.told.join(' ') || ''
@@ -740,7 +785,7 @@ class Voice {
         this.said = text
         s.said = true
         if (this.last) this.last.told = `${before} ${text}`.trim()
-        await this.speak(text, await (this.using ??= this.pick()), turn)
+        await this.speak(text, await (this.using ??= this.pick(s.own ? LATER : SOON)), turn)
       }
       this.diary.set({ told: speech.count(`${before} ${text}`), of: speech.count(speech.sayable(answer)) })
     }
@@ -826,7 +871,7 @@ class Voice {
     if (kind !== 'approval') {
       // The next request in this chat begins without the look of this one.
       const l = this.live.get(sid)
-      if (l) l.far = l.alarm = false
+      if (l) l.looks = l.alarm = false
       list.shift()
       if (!list.length) this.asked.delete(sid)
       // The next one starts at once. If it does not, it was taken back.
@@ -835,7 +880,7 @@ class Voice {
     const s = this.now
     if (s?.sid === sid && s.turn === this.turn) {
       if (kind === 'stop') { this.diary.end('stopped'); if (s.said) return this.sheet?.send({ do: 'last', turn: s.turn }); this.tellEar({ shut: true }); this.hush(); return this.quiet() }
-      if (kind === 'approval' || kind === 'error') { s.list.push(this.line(kind)); s.lines = true; s.waits = kind === 'approval' } else s.waits = false
+      if (kind === 'approval' || kind === 'error') { s.list.push(this.line(kind)); s.lines = s.waited = s.begun = true; s.waits = kind === 'approval' } else s.waits = false
       if (kind !== 'approval') {
         s.over = kind
         const flow = this.live.get(sid)?.flow
@@ -869,15 +914,15 @@ class Voice {
     await this.say(text, turn)
   }
   // One answer keeps one voice from its first word to its last.
-  async pick() {
+  async pick(most = SOON) {
     if (!this.main) return this.options.voiceKind
     // The light voice stands by. Silence is worse than another voice.
     const ready = async () => { try { if (!this.card()) throw 0; await this.big.load(); return MAIN } catch (e) { this.diary.set({ why: e?.room ? 'no room on the card' : e ? String(e.message).slice(0, 80) : 'the model is not there yet' }); return LIGHT } }
-    return Promise.race([ready(), new Promise((r) => this.later(() => { if (this.big.state !== 'ready') this.diary.set({ why: 'the natural voice was not there in time' }); r(this.big.state === 'ready' ? MAIN : LIGHT) }, SOON))])
+    return Promise.race([ready(), new Promise((r) => this.later(() => { if (this.big.state !== 'ready') this.diary.set({ why: 'the natural voice was not there in time' }); r(this.big.state === 'ready' ? MAIN : LIGHT) }, most))])
   }
   // Said with the voice of the settings, sentence by sentence. A new request ends it.
   async say(text, turn = this.turn) {
-    const who = await (this.using ??= this.pick())
+    const who = (await this.owns(text)) ? MAIN : await (this.using ??= this.pick())
     await this.speak(text, who, turn)
     if (turn === this.turn) this.sheet?.send({ do: 'last', turn })
   }
@@ -893,7 +938,9 @@ class Voice {
       if (!mine()) return
       const pace = new Pace(this.options.voiceSpeed), out = (pcm, rate) => { const s = pace.push(Float32Array.from(new Int16Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + (pcm.length & ~1))), (x) => x / 32768)); if (s.length) send(s, rate) }
       if (who === MAIN) {
-        const { end } = await this.big.say(piece, (pcm) => later(() => out(pcm, 24000)))
+        const kept = this.kept?.get(piece)
+        if (kept) later(() => out(kept, 24000))
+        const { end } = kept ? { end: 'ok' } : await this.big.say(piece, (pcm) => later(() => out(pcm, 24000)))
         if (!mine()) return
         if (end !== 'ok') return this.quiet()
         later(() => send(pace.end(), 24000))
