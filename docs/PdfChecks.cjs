@@ -228,7 +228,7 @@ async function told() {
   // Two different wishes in one call, or words that name no pages, are never guessed at.
   for (const more of [{ change: 'keep_pages: 2,4', pages: '1' }, { change: 'keep_pages: all but 2' }, { change: 'rotate: 90' }, { change: 'black_out: 4711' }, { pages: '2,4' }]) check(/has to be one of/.test(lack(more)), 'still sent back ' + JSON.stringify(more), lack(more))
   const like = (more) => JSON.parse(/Example: (\{.*?\})/.exec(lack(more))?.[1] || '{}')
-  check(like({ pages: '1, 3' }).change === 'keep_pages' && like({ pages: '1, 3' }).pages === '1, 3' && like({ change: 'remove_pages' }).change === 'remove_pages' && !lack(like({ change: 'remove_pages' })), 'the message shows a call that works', lack({ pages: '1, 3' }))
+  check(like({ pages: '1, 3' }).change === 'keep_pages' && like({ pages: '1, 3' }).pages === '1, 3' && like({ pages: '1, 3' }).outputPath === 'six_pages.pdf' && like({ outputPath: 'b.pdf' }).outputPath === 'b.pdf' && like({ change: 'remove_pages' }).change === 'remove_pages' && !lack(like({ change: 'remove_pages' })), 'the message shows a call that works', lack({ pages: '1, 3' }))
 
   // Through the tool itself, as the engine runs it.
   const tools = []

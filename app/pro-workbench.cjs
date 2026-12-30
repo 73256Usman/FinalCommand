@@ -274,7 +274,7 @@ function lacks(args = {}) {
   const change = pdfChange(args), bare = (...keys) => { const v = first(args, ...keys); return v === undefined || v === null || (Array.isArray(v) ? !v.length : !String(v).trim()) }
   if (!change) return ''
   // The file of the call itself, so that a model can copy the line as it stands.
-  const like = (name) => ` Example: ${JSON.stringify({ action: 'change_pdf', file: String(first(args, 'file', 'file_path', 'path', 'input', 'inputPath', 'source') ?? 'report.pdf'), change: name, pages: bare('pages') ? '2,4' : String(args.pages) })}`
+  const like = (name) => ` Example: ${JSON.stringify({ action: 'change_pdf', file: String(first(args, 'file', 'file_path', 'path', 'input', 'inputPath', 'source') ?? 'report.pdf'), change: name, pages: bare('pages') ? '2,4' : String(args.pages), outputPath: output({ ...args, action: 'change_pdf', change: name }) || 'new.pdf' })}`
   const need = !Object.hasOwn(PDF, change) ? `change has to be one of: ${Object.keys(PDF).join(', ')}. Words, pages and values go into their own fields, such as texts. To put several files into one, use convert_doc.${like('keep_pages')}`
     : /^(?:keep|remove)_pages$/.test(change) && bare('pages') && !joined(args) ? 'Say which pages as pages, such as "1-3, 7".' + like(change)
     : change === 'add_picture' && bare('picture', 'image', 'imagePath', 'signature') ? 'Give the path of the picture as picture.'
