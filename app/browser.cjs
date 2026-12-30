@@ -1,5 +1,5 @@
 'use strict'
-const { local } = require('./web-way.cjs'), { onlyShow } = require('./enough.cjs')
+const { local, aloud } = require('./web-way.cjs'), { onlyShow } = require('./enough.cjs')
 const ownFile = require('./own-file.cjs'), orders = require('./page-orders.cjs'), { ranked, within, totals } = require('./extremes.cjs')
 // What sticks out on the right of a small screen, widest first.
 // "overflow-x: auto" does nothing on a table by itself, and smaller letters only make it harder to read.
@@ -1345,6 +1345,12 @@ class Browser {
     if (/^(?:click|press|key)$/.test(action) && args.answer === undefined && args.value !== undefined) args = { ...args, answer: args.value }
     // The person said in the request what to answer there.
     if (action === 'click' && args.answer === undefined && answered(want)) args = { ...args, answer: answered(want) }
+    // "Zero zero hashtag four eight eight four" was said aloud. A site only knows it as 00 #4884.
+    const signs = /^(?:search|type|fill)$/.test(action) && typeof args.text === 'string' ? aloud(args.text) : args.text
+    if (signs !== args.text) {
+      const out = await this.act({ ...args, text: signs }, { sid, full, want, decide, ask, current, folder, show, turn })
+      return out && `These words were said aloud, so they were typed as signs and digits: ${short(signs, 200)}\n${out}`
+    }
     this.changed()
     let at = this.current
     try {
@@ -1541,6 +1547,7 @@ class Browser {
         if (typeof all === 'string') { try { all = JSON.parse(all) } catch { all = Object.fromEntries(all.split(/[;\n]+/).map((x) => /^\s*\[?(\d+)\]?\s*[=:]\s*(.*)$/.exec(x)).filter(Boolean).map((m) => [m[1], m[2].trim().replace(/^"|"$/g, '')])) } }
         const list = Array.isArray(all) ? all.map((x) => [x.ref, x.text ?? x.value]) : Object.entries(all || {})
         if (!list.length) throw Error('Give fields as {"4": "text", "7": "on"}, with the numbers from the page.')
+        for (const x of list) if (typeof x[1] === 'string') x[1] = aloud(x[1])
         const said = [], typed = []
         // A no of the person ends the step. Whatever else goes wrong only concerns its own field.
         const no = (e) => { if (/^Cancelled\b/.test(e.message)) throw e; return null }

@@ -740,6 +740,13 @@ app.whenReady().then(async () => {
     assert.match(await seek('/glass'), /after a click on "Open search" and pressed Enter\.[^]*Results for Ann #7/)
     assert.match(await seek('/drawer'), /after a click on "Toggle menu"[^]*Results for Ann #7/)
   })
+  await check('Words that were said aloud are typed as signs and digits', async () => {
+    const said = 'kite. zero zero hashtag four eight eight four'
+    assert.match(await seek('/find', said), /^These words were said aloud, so they were typed as signs and digits: kite 00 #4884\nTyped "kite 00 #4884" into[^]*Results for kite 00 #4884/)
+    const t = await go('/find'), n = ref(t, 'Search')
+    assert.match(await act({ action: 'type', ref: n, text: said, enter: true }), /Results for kite 00 #4884/)
+    const m = await go('/find'); assert.match(await act({ action: 'fill', fields: { [ref(m, 'Search')]: 'coral fox hashtag NA one' } }), /Search: "coral fox #NA1"/)
+  })
   await check('A search finds its way without a plain field, and says when there is none', async () => {
     assert.match(await seek('/shell'), /Results for Ann #7/)
     // Without a field, the address that a site gives for it is the way.

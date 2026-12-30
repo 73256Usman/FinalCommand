@@ -272,6 +272,18 @@ test('A site that is named without https:// is opened at once when something is 
   assert(redirect(c, 'add milk to my list, it is at taskpad.app', tools)); assert.equal(c.function.name, 'web_browser')
   const at = Date.now(); assert.equal(spelled('go to halden.com and find a lamp, then '.repeat(48)).slice(0, 25), 'go to https://halden.com '); assert.equal(spelled('on a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q.r.s.t.u.v.w.x.y.z '.repeat(30)), ''); assert(Date.now() - at < 1000)
 })
+test('Signs and digits that were said aloud are typed as such', () => {
+  const { aloud } = require('../app/web-way.cjs')
+  for (const [said, want] of Object.entries({
+    'kite. zero zero hashtag four eight eight four': 'kite 00 #4884', 'Kite 00 hashtag 4884': 'Kite 00 #4884', 'kite 0 0 hashtag 4 8 8 4': 'kite 00 #4884', 'kite double zero hash tag forty eight eighty four': 'kite 00 #4884',
+    'kite oh oh, hashtag, four, eight, eight, four': 'kite 00 #4884', 'coral fox hashtag NA one': 'coral fox #NA1', 'coral fox hashtag N A one': 'coral fox #NA1', 'faker, hashtag kr1': 'faker #kr1', 'Dr. Mundo hashtag E U W': 'Dr. Mundo #EUW',
+    'player one hash four eight eight four': 'player one #4884', 'kite zero zero hashtag four eight eight four and coral fox hashtag NA one': 'kite 00 #4884 and coral fox #NA1', 'issue number sign four two': 'issue #42',
+    'Hi all. My tag is kite zero zero hashtag four eight eight four. See you at nine.': 'Hi all. My tag is kite 00 #4884. See you at nine.',
+  })) { assert.equal(aloud(said), want); assert.equal(aloud(want), want) }
+  // Anything else stays as it is, also the name of a song and words about hashtags and hashes.
+  for (const s of ['one two three', 'seven nation army', 'kite 00 #4884', 'C# 12 features', 'best hashtag tools', 'hashtag generator', 'what does hashtag mean', 'hashtag', 'hashtag for cats', 'hash table in c', 'password hash 12 rounds', 'corned beef hash two eggs', '']) assert.equal(aloud(s), s)
+  const at = Date.now(); aloud('zero hashtag one '.repeat(110)); aloud('hash '.repeat(390)); aloud('one '.repeat(400) + 'hashtag 12'); assert(Date.now() - at < 500)
+})
 test('A list of tasks of the model is no work on the site', () => {
   const { annotate } = require('../app/step-notes.cjs'), user = (content) => ({ role: 'user', content })
   const step = (id, name, input, content) => [{ role: 'assistant', tool_calls: [{ id, function: { name, arguments: JSON.stringify(input) } }] }, { role: 'tool', tool_call_id: id, content }]

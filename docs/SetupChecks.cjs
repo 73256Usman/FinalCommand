@@ -90,6 +90,24 @@ test('A request to set something up starts with the setup list, and only once', 
   assert.equal(setup.first(call('read_file'), { integrationIntent: { setup: setup.wants('connect my gmail') } }, tools), false)
   assert.equal(setup.first(call('web_browser'), { integrationIntent: { setup: null } }, tools), false)
 })
+// A tool that comes for one message and goes for the next changes the beginning of the prompt, and then the model reads the whole chat again.
+test('A message that begins with "Okay" leaves the list of tools as it was', () => {
+  const { route } = require('../app/work-connectors.cjs'), tool = (name) => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })
+  const U = (content) => ({ role: 'user', content }), A = (content, name) => ({ role: 'assistant', content, ...(name && { tool_calls: [{ id: 'c1', type: 'function', function: { name, arguments: '{}' } }] }) }), T = { role: 'tool', tool_call_id: 'c1', content: 'Done.' }
+  const offered = (...messages) => { const body = { tools: ['read', 'research_web', 'set_up', 'compose_email'].map(tool), messages: [{ role: 'system', content: 'Rules.' }, ...messages] }; route(body, {}, messages.at(-1).content, []); return body.tools.map((t) => t.function.name).slice(2).join(' ') }
+  const before = [U('open a new tab and go onto scorebook.gg'), A('I opened scorebook.gg. It shows the tier list.')]
+  for (const said of ['Okay, now go search for a gamer tag called kite 00 #4884', 'Yes, that one. Now scroll down', 'Sure, and what is the weather today?', 'ok', 'Yeah so tell me a joke', 'go search for a gamer tag']) assert.equal(offered(...before, U(said)), '', said)
+  // A yes to an offer still counts, and so does the wish itself.
+  for (const last of ['Your Notion is not connected yet. Shall I connect it?', 'Do you want me to set it up for you?', 'I can turn on project search. Should I?', 'You are not signed in. Should I sign you in to Gmail?', 'Shall I install the connector?'])
+    for (const said of ['yes please', 'Okay', 'sure, go ahead', 'do it']) assert.equal(offered(U('show my notes'), A(last), U(said)), 'set_up', last + ' ' + said)
+  assert.equal(offered(U('connect my notion')), 'set_up'); assert.equal(offered(U('write an email to bob@example.com')), 'compose_email')
+  // What was used stays, whatever the next message is about.
+  assert.equal(offered(U('connect my notion'), A(null, 'set_up'), T, A('It is connected.'), U('tell me a joke')), 'set_up')
+  assert.equal(offered(U('write an email to bob@example.com'), A(null, 'compose_email'), T, A('The draft is open.'), U('thanks')), 'compose_email')
+  // It is not what the app takes by itself for another request then.
+  const { can } = require('../app/required-call.cjs')
+  if (can) { assert.equal(can('set_up', 'tell me a joke'), false); assert.equal(can('set_up', 'connect my notion'), true); assert.equal(can('set_up', 'yes please'), true) }
+})
 test('Asking first follows the mode, and a No changes nothing', async () => {
   assert.equal((await go('connect my linear', { action: 'connect' })).asked.length, 1)
   assert.equal((await go('connect my linear', { action: 'connect' }, { full: true })).asked.length, 0)

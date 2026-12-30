@@ -986,6 +986,13 @@ function stopped(body, turn, calls) {
   delete body.parallel_tool_calls
   return true
 }
+// "Yes" to an offer of the last answer, such as to connect an account. Most messages that begin with "Okay" ask for something of their own, above all spoken ones.
+// A tool that comes for one message and goes for the next makes the model read the whole chat again each time, which takes up to half a minute.
+const YES = /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|do it|go ahead|please do)\b/i, OFFER = /\b(?:connect\w*|set(?:ting)?[ -](?:\w+ ){0,3}up|(?:sign|log)(?:ing|ging)?[ -](?:\w+ )?in|link(?:ing)?|install\w*|enabl\w+|turn(?:ing)? (?:\w+ ){0,3}on)\b/i
+function agrees(text, messages) {
+  const last = YES.test(text) && messages?.findLast((m) => m.role === 'assistant' && m.content), said = last && (typeof last.content === 'string' ? last.content : last.content.map((p) => p.text || '').join('\n'))
+  return !!said && OFFER.test(said)
+}
 function route(body, turn, text, calls) {
   if (stopped(body, turn, calls)) return
   if (!body.tools || !turn) return
@@ -1030,6 +1037,8 @@ function route(body, turn, text, calls) {
     const desktopOnly = new Set(['set_up', 'control_app', 'download_app', 'compose_email', 'github_account', 'integration_status'])
     const wantDesktopAction =
       i.control || i.download || i.email || i.connect || i.integration
+    // What was used in this chat stays in its list.
+    const used = new Set((body.messages || []).flatMap((m) => (m.tool_calls || []).map((c) => c.function?.name)))
     body.tools = body.tools.filter((t) => {
       const n = t.function?.name || ''
       if (n && n === helper) return true
@@ -1039,10 +1048,10 @@ function route(body, turn, text, calls) {
       if (n === 'web_browser' || n === 'run_app') return !!turn.canBrowse
       if (desktopOnly.has(n)) {
         if (n === 'control_app') return !!i.control
-        if (n === 'set_up') return !!i.setup || /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|do it|go ahead|please do)\b/i.test(i.text)
+        if (n === 'set_up') return !!i.setup || (i.agreed ??= agrees(i.text, body.messages)) || used.has(n)
         if (n === 'download_app') return !!i.download
         // An address says enough in every language. It is only offered then, never forced.
-        if (n === 'compose_email') return !!i.email || (i.explicit && i.text.length < 2000 && /[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(i.text))
+        if (n === 'compose_email') return !!i.email || (i.explicit && i.text.length < 2000 && /[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(i.text)) || used.has(n)
         if (n === 'github_account') return !!i.connect
         if (n === 'integration_status') return !!i.integration
         return wantDesktopAction
@@ -1370,7 +1379,7 @@ function route(body, turn, text, calls) {
     body.tools = body.tools.filter((t) => alwaysKeep.has(t.function?.name) || !names.includes(t.function?.name))
   }
 }
-module.exports = { register, intent, route, names, stopped, keeps }
+module.exports = { register, intent, route, names, stopped, keeps, YES }
 
 function observe(ctx, scope) {
   const sid = String(scope?.session?.id || '')

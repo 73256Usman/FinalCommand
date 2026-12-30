@@ -216,4 +216,44 @@ function redirect(call, ask, tools) {
   call.function = { ...call.function, name: 'web_browser', arguments: JSON.stringify({ action: 'open', url: u.href, ...(WHOLE.test(around(ask)) && { all: true }) }) }
   return true
 }
-module.exports = { start, spelled, redirect, doubt, barred, forbids, links, touches, local, ENDS }
+// Signs and digits that were said aloud, as they are typed: "kite. zero zero hashtag four eight eight four" is "kite 00 #4884". Speech recognition
+// writes them as words, and no site finds a name like that. It takes a hash sign with a number or a short code: "one two three" alone can be a song.
+const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' '), TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
+const HASH = new RegExp(String.raw`[\s.,;:]*\b(?:hash ?tag|(?:hash|pound|number) sign|hash(?=(?:[\s.,]+(?:${ONES.slice(0, 10).join('|')}|oh|\d)\b){3}))\b[\s.,;:]*`, 'i')
+const cut = (s) => s.match(/[\p{L}\p{N}]+|[^\p{L}\p{N}]+/gu) || []
+// The digits at the beginning of a row of words and gaps, and how many of these belong to them.
+function count(row, letters) {
+  let out = '', used = 0, words = 0
+  for (let k = 0; k < row.length; k += 2) {
+    if (k && !/^[ ,.-]{1,2}$/.test(row[k - 1])) break
+    const w = row[k].toLowerCase(), many = { double: 2, triple: 3 }[w], n = ONES.indexOf(many ? row[k + 2]?.toLowerCase() : w), ten = TENS.indexOf(w), one = ten >= 0 ? ONES.indexOf(row[k + 2]?.toLowerCase()) : -1
+    if (many && n >= 0 && n < 10) { out += String(n).repeat(many); k += 2; words += many }
+    else if (many) break
+    else if (n >= 0 && (n < 10 || letters)) { out += n; words++ }
+    else if (w === 'oh') { out += 0; words++ }
+    else if (ten >= 0 && letters) { out += one > 0 && one < 10 ? `${ten + 2}${one}` : (ten + 2) * 10; if (one > 0 && one < 10) k += 2; words++ }
+    else if (letters ? /^\d+$/.test(w) : /^\d$/.test(w)) { out += w; words++ }
+    // A code such as "NA one" or "E U W". A longer word is one only in capitals or with digits in it.
+    else if (letters && (w.length === 1 || (!k && w.length < 6 && (/\d/.test(w) || row[0] === row[0].toUpperCase() || (w.length < 5 && count(row.slice(2)).words))))) out += row[k]
+    else break
+    used = k + 1
+  }
+  return { out, used, words }
+}
+function aloud(text) {
+  const parts = text.split(HASH)
+  if (parts.length < 2 || text.length > 2000) return text
+  let done = parts[0]
+  for (const part of parts.slice(1)) {
+    const row = cut(part), tag = count(row, true)
+    // "Best hashtag tools" stays as it is.
+    if (tag.out.length < 2) return text
+    // Digits in the name before it. A point there was only a pause, unless it belongs to a short form such as "Dr."
+    const name = cut(done), from = name.findIndex((w, k) => /^[\p{L}\p{N}]/u.test(w) && count(name.slice(k)).words > 1)
+    if (from >= 0) { const n = count(name.slice(from)); done = name.slice(0, from).join('') + n.out + name.slice(from + n.used).join('') }
+    if (done.length <= 40) done = done.replace(/(?<=\p{L}{4}|\d)[.,;:]+(?=\s|$)|(?<=\p{L})[.,;:]+(?=\s+\d)/gu, '')
+    done += (done ? ' #' : '#') + tag.out + row.slice(tag.used).join('')
+  }
+  return done.trim()
+}
+module.exports = { start, spelled, redirect, doubt, barred, forbids, links, touches, local, aloud, ENDS }
