@@ -799,7 +799,7 @@ class Voice {
         this.diary.mark('start')
         if (this.live.size > 20) this.live.delete(this.live.keys().next().value)
         const asked = this.asked.get(sid)
-        this.live.set(sid, { flow: new Flow({ all: speech.wantsAll((asked ? asked[0] : this.sends) || '') }), out: [], tool: false })
+        this.live.set(sid, { flow: new Flow({ all: speech.wantsAll((asked ? asked[0] : this.sends) || ''), rest: this.line('more') }), out: [], tool: false })
       }
     } else if (kind !== 'approval' && this.ending.delete(sid)) return
     const list = this.asked.get(sid)

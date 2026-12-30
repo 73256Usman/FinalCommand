@@ -2,17 +2,17 @@
 // An answer is told while it is still being written, but not all of it. Its first paragraph holds what matters, because the model was
 // asked for that (aloud in manner.cjs), and it is spoken from its first sentence on. What stands below is for reading. When the answer
 // is whole, one more look decides whether something important is missing in what was said, see missing in spoken.cjs.
-// "all": the person wants to hear every word of it, such as a story.
+// "all": the person wants to hear every word of it, such as a story. "rest" is said where a part of the first paragraph is not told.
 const S = require('./spoken.cjs')
-// So many words are told at once. A first paragraph that is longer was no summary.
-const MOST = 55
+// So many words are told at once. It is enough for the steps to jump start a car. A first paragraph that is longer was no summary.
+const MOST = 90
 class Flow {
-  constructor({ most = MOST, all = false } = {}) { Object.assign(this, { most, all, text: '', given: 0, words: 0, told: [], full: false }) }
+  constructor({ most = MOST, all = false, rest = '' } = {}) { Object.assign(this, { most, all, rest, text: '', given: 0, words: 0, told: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
   end() { return this.take(true) }
   // The next step of the same answer begins. What the one before had left is not told any more.
-  step() { this.text = ''; this.given = this.words = 0; this.told = []; this.full = false }
+  step() { this.text = ''; this.given = this.words = 0; this.told = []; this.full = this.cut = false }
   // All of it from its beginning, because the person asked for that.
   anew() { Object.assign(this, { all: true, given: 0, words: 0, told: [] }) }
   // Only up to the last place where a sentence or a line is over. A block of code that is still open is left alone.
@@ -36,7 +36,12 @@ class Flow {
       if (/^\d{1,2}[.)]$/.test(s) && (!end || this.given)) continue
       // An answer that is nothing but an offer is still an answer.
       if (!this.all && this.words && S.idle(s)) continue
-      if (!this.all && this.words && this.words + S.count(s) > this.most) { this.full = true; break }
+      if (!this.all && this.words && this.words + S.count(s) > this.most) {
+        // It belongs to the summary as well, so nobody may think that this was all of it.
+        if (!this.cut && this.rest) out.push(this.rest)
+        this.cut = this.full = true
+        break
+      }
       this.words += S.count(s)
       out.push(s)
     }
