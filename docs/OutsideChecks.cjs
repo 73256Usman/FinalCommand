@@ -146,6 +146,36 @@ test('"Which hero this season" asks for heroes, also below a table of seasons', 
   assert.match(ranked(page, 'at which hour are the most games played?'), /over 4 rows\. If the request is about one of these, use this/)
   assert.match(ranked(rows(['Player', 'KDA'], [['Kite', '2.61:1'], ['Moss', '3.06:1'], ['Birch', '2.16:1'], ['Slate', '4.55:1']]), 'who has the best KDA?'), /KDA, lowest: 2\.16:1: Birch[^\n]*\n[^\n]*highest: 4\.55:1: Slate/)
 })
+test('The time in a question and the numbers it asks for decide between lists with the same words', () => {
+  // A small table of the past week has "hero" and "win rate" over its columns, the list of the season has the games.
+  const page = ['### S2031 most-played heroes', '[9] choice "S2031 most-played heroes" = "Ranked" of 3: Ranked | Flex | Classic', 'All CS 204 | 2.61:1 KDA, 6.2 / 4.9 / 6.6 | 53% 640 games', 'Yara[1], Yara[2] CS 241 | 2.27:1 KDA, 4.1 / 4.4 / 5.9 | 47% 71 games', 'Orin[3], Orin[4] CS 226 | 3.34:1 KDA, 7.6 / 4.1 / 6.1 | 58% 54 games', 'Pell[5], Pell[6] CS 259 | 2.92:1 KDA, 6.5 / 4.8 / 7.5 | 61% 51 games', 'Suri[7], Suri[8] CS 208 | 4.16:1 KDA, 5.6 / 3.2 / 7.7 | 66% 39 games',
+    'Win rate', '41% -12%', 'Season 53%', 'Avg. game length', '27:05 +0:41', 'Ranked win rate in past 7 days (+ Arena)', 'Hero | Win rate |', 'Orin[10] | 3W, 1L, 75% |', 'Yara[11] | 23W, 21L, 52% |', 'Vela[12] | 2W, 0L, 100% |', 'Moss[13] | 1W, 2L, 33% |', 'Recently played with (recent 20 games)', 'Kiruna 1 #N1 Level 91[14] | 2W / 0L 2 games | 100%', 'Fjord 2 #N2 Level 88[15] | 1W / 1L 2 games | 50%', 'Cafe Tide #N3 Level 382[16] | 1W / 2L 3 games | 33%', 'Nordair #N4 Level 114[17] | 1W / 1L 2 games | 50%']
+  for (const want of ['Which hero does this player play the most this season, how many games, and what win rate?', 'Which hero does Kite play the most, how many games and what win rate?', 'which hero has the most games?', 'the most played hero of Kite']) { const t = ranked(page, want); assert.match(t, /^Compared by the app over 4 rows\. Use this[^]*game, highest: 71 games: Yara/, want); assert(!/640|23W/.test(t), want) }
+  assert.match(ranked(page, 'which hero has the best win rate this season?'), /%, highest: 66 %: Suri/); assert.match(ranked(page, 'which hero has the best win rate?'), /%, highest: 66 %: Suri/)
+  assert(!/66 %|71 games/.test(ranked(page, 'which hero had the best win rate in the last 7 days?')))
+  assert.match(ranked(page, 'who did this player recently play with the most?'), /over 4 rows\. Use this[^]*game, highest: 3 games: Cafe Tide/)
+  const songs = (l) => l.map(([n, p]) => `${n} | ${p} plays`), charts = ['# Charts', '### Past 24 hours', ...songs([['Low Tide', '1,204'], ['Paper Boats', '2,310'], ['Slow Rain', '880'], ['Glass Hill', '640']]), '### Past 30 days', ...songs([['Low Tide', '41,204'], ['Paper Boats', '22,310'], ['Slow Rain', '90,880'], ['Glass Hill', '30,640']])]
+  assert.match(ranked(charts, 'which song was played the most this month?'), /highest: 90,880 plays: Slow Rain/); assert.match(ranked(charts, 'which song was played the most today?'), /highest: 2,310 plays: Paper Boats/)
+})
+test('Where headings part a list, only the part that the request names is compared', () => {
+  const part = (h, l, top = ['Player | Points |']) => [h, ...top, ...l.map((r) => r.join(' | ') + ' |')], one = [['Yara', 31], ['Orin', 44], ['Pell', 12], ['Suri', 28]], two = [['Yara', 9], ['Orin', 7], ['Pell', 15], ['Suri', 11]]
+  const years = ['# League', ...part('### 2031', one), ...part('### 2030', two)]
+  assert.match(ranked(years, 'who scored the most points in 2030?'), /^Compared by the app over 4 rows under "2030"\. Use this[^]*highest: 15: Pell/); assert.match(ranked(years, 'who scored the most points in 2031?'), /under "2031"[^]*highest: 44: Orin/)
+  // Without a word about it, all of them count.
+  assert.match(ranked(years, 'who scored the most points?'), /^Compared by the app over 8 rows\. Use this[^]*highest: 44: Orin/)
+  // A heading over all the parts tells none of them apart, neither does a time that nobody asked for, and a sentence between the rows is no heading.
+  assert.match(ranked(['# Points', ...part('### This week', two), ...part('### Last month', one)], 'who has the most points?'), /^Compared by the app over 8 rows\. Use this[^]*highest: 44: Orin/)
+  assert.match(ranked(['# Points', ...part('You are on page 1. Results of today.', one), ...part('You are on page 2. Results of today.', two, [])], 'who has the fewest points?'), /^Compared by the app over 8 rows\. Use this[^]*lowest: 7: Orin/)
+  const groups = [...part('Group A', one), ...part('Group B', two)]; assert.match(ranked(groups, 'who has the most points in group B?'), /over 4 rows under "Group B"[^]*highest: 15: Pell/)
+  assert.match(totals([...part('### Last week', two), ...part('### This year', one)], 'how many points altogether this year?'), /over 4 rows under "This year"[^]*sum 115/); assert.match(within([...part('### Last week', two), ...part('### This year', one)], 'how many players had more than 10 points last week?'), /the number is 2\. Of 4 rows under "Last week"/)
+  const food = (l) => l.flatMap(([n, p]) => [n, p]), menu = ['# Menu', '## Starters', ...food([['Bread and dips', '€3.50'], ['Soup', '€5.00'], ['Olives', '€4.00'], ['Salad', '€6.50']]), '## Mains', ...food([['Lentil stew', '€11.00'], ['Fish pie', '€14.50'], ['Noodles', '€10.50']]), '## Desserts', ...food([['Sorbet', '€5.50'], ['Apple cake', '€6.00'], ['Cheese plate', '€9.00']])]
+  assert.match(ranked(menu, 'which dessert is the cheapest?'), /over 3 rows under "Desserts"\. Use this[^]*lowest: €5\.50: Sorbet/); assert.match(ranked(menu, 'what is the cheapest dish?'), /over 10 rows\.[^]*lowest: €3\.50: Bread/)
+  // The heading over "3 votes", "1 answer" and "20 views" is the name of that one question.
+  const forum = [['Fastest way over the bay', 3, 1, 155], ['Which votes count', 0, 2, 40], ['Paint for a hull', 7, 0, 23], ['Knots in 2030', 1, 1, 65]].flatMap(([h, a, b, c]) => [`### ${h}`, `${a} votes`, `${b} answers`, `${c} views`]); assert(!/ under "/.test(ranked(forum, 'which question has the most votes in 2030?')))
+  // Two columns without a name: nobody knows which one is meant.
+  assert.match(ranked(['1 | Yara | 54.1% | 6.3% |', '2 | Orin | 51.7% | 3.2% |', '3 | Pell | 47.9% | 8.8% |', '4 | Suri | 50.6% | 1.4% |'], 'who has the best win rate?'), /If the request is about one of these, use this/)
+  assert.match(ranked(['Birch Lane 4, $1,150/mo, 2 bds | 1 ba | 760 sqft', 'Quay 9, $1,480/mo, 2 bds | 2 ba | 910 sqft', 'Mill Road 31, $990/mo, 1 bds | 1 ba | 540 sqft', 'Harbor Way 2, $2,050/mo, 4 bds | 2 ba | 1,340 sqft'], 'which apartment is the cheapest?'), /over 4 rows\. Use this[^]*price, lowest: \$990\/mo: Mill Road 31/)
+})
 test('Two percentages in one row are told apart by the words in front, and the name behind a link belongs to its row', () => {
   const live = [['Kite', 61, 52, 412, 'Yara', 49, 143], ['Moss', 23, 54, 388, 'Orin', 61, 97], ['Birch', 88, 50, 1204, 'Pell', 58, 12], ['Slate', 5, 56, 702, 'Suri', 47, 30]].flatMap(([a, lp, w, g, h, w2, g2]) => [`${a}[1] Level 7`, `Gold (${lp} LP) Season win rate ${w}% (${g} games) ${h} win rate ${w2}% (${g2} games)`])
   const t = ranked(live, 'who has the best win rate?')
