@@ -98,7 +98,8 @@ body:not([data-ds-dark-theme]) [data-variant][data-state='error'] .fc-step-icon 
   inset: 0 0 auto;
 }
 /* A message and its line belong together. What comes before and after keeps its distance. */
-[data-chat-group-part='process']:not([data-group-expanded-mode]):has(.fc-note) {
+[data-chat-group-part='process']:not([data-group-expanded-mode]):has(.fc-note),
+[data-chat-group-part='process']:not([data-group-expanded-mode]):not([hidden]) + [data-chat-group-part='response'] {
   --dsh-chat-flow-gap: 18px !important;
 }
 @media (prefers-reduced-motion: no-preference) {
