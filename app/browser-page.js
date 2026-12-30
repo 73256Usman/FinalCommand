@@ -228,6 +228,15 @@
       if (t) out.push(t)
       line = ''
     }
+    // Right below the words it belongs to, a bare sign such as a heart does not repeat them.
+    const plain = (x) => clean(x.replace(/\[\d+\]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' '))
+    const brief = (s) => {
+      const m = /^\[\d+\] button "(?:\([^"]*\))?"( for "([^"]*?)…?")/.exec(s)
+      if (!m) return s
+      let said = ''
+      for (let j = out.length - 1; j >= 0 && said.length < m[2].length + 60; j--) if (!/^\[\d+\] /.test(out[j])) said = plain(out[j]) + ' ' + said
+      return said.includes(plain(m[2])) ? s.replace(m[1], '') : s
+    }
     // While a window lies over the page, only that window can be used.
     const over = [...document.querySelectorAll('dialog:modal,[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]')].filter((e) => seen(e) && +getComputedStyle(e).opacity > 0.02).at(-1)
     const walk = (n) => {
@@ -251,7 +260,7 @@
         const s = about(n, k)
         // Many links in a row stay on one line. Everything else gets its own.
         if (k === 'link' && line.length < 400) line += ` ${name(n) || leads(n) || (n.querySelector('img,svg') ? '(picture)' : '(link)')}[${id(n)}]${/ \((?:open|current|greyed out)\)$/.exec(s)?.[0] || ''} `
-        else { end(); out.push(s) }
+        else { end(); out.push(brief(s)) }
         if (k !== 'link' && k !== 'button' && n.shadowRoot) for (const c of n.shadowRoot.childNodes) walk(c)
         else for (const c of inside(n, k)) walk(c)
         return

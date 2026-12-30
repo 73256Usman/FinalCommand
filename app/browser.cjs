@@ -144,7 +144,7 @@ class Browser {
       webPreferences: { partition: this.place(), sandbox: true, backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, spellcheck: true, devTools: false, plugins: true },
     })
     view.setBackgroundColor('#161617')
-    const wc = view.webContents, t = { id: ++this.count, view, title: 'New tab', url: '', loading: false, error: '', trouble: [], lines: [], asks: new Map(), ready: 0, step: 0 }
+    const wc = view.webContents, t = { id: ++this.count, view, title: 'New tab', url: '', loading: false, error: '', trouble: [], lines: [], asks: new Map(), open: new Set(), ready: 0, step: 0 }
     this.prepare(wc.session)
     // The first tab was made before its session lost the name of the app.
     wc.setUserAgent(wc.session.getUserAgent())
@@ -157,7 +157,7 @@ class Browser {
     wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) { t.ready = 0; t.asks.clear() } })
     wc.on('dom-ready', () => (t.ready = Date.now()))
     // What the next page sends says nothing any more about the form that led to it.
-    wc.on('did-navigate', (_e, u, status) => { if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
+    wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
     wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { t.url = u; tell() } })
     wc.on('did-fail-load', (_e, code, why, u, main) => { if (main && code !== -3) { t.error = why || 'error ' + code; t.url = u; tell() } })
     wc.on('page-favicon-updated', async (_e, list) => {
@@ -308,15 +308,24 @@ class Browser {
   }
   // The same in the page's own world, where its scripts live.
   inPage(t, code) {
-    return this.early(t, (wc) => wc.executeJavaScript(code))
+    let late
+    return Promise.race([this.early(t, (wc) => wc.executeJavaScript(code)), new Promise((_, no) => { late = setTimeout(() => no(Error('The page does not answer.')), 8000) })]).finally(() => clearTimeout(late))
   }
   // Electron holds every script back until the last picture and the last advert of a page have arrived. The text is there long
   // before that. So once it is, Electron is told for this one call that nothing is loading any more.
   early(t, start) {
     const wc = t.view.webContents
-    if (!t.ready || !wc.isLoadingMainFrame()) return start(wc)
-    wc.isLoadingMainFrame = () => false
-    try { return start(wc) } finally { delete wc.isLoadingMainFrame }
+    // When another page takes the place of this one meanwhile, the answer never comes.
+    return new Promise((yes, no) => {
+      const off = () => no(Object.assign(Error('Another page came up meanwhile.'), { left: true }))
+      const go = () => {
+        if (!t.ready || !wc.isLoadingMainFrame()) return start(wc)
+        wc.isLoadingMainFrame = () => false
+        try { return start(wc) } finally { delete wc.isLoadingMainFrame }
+      }
+      t.open.add(off)
+      go().then(yes, no).finally(() => t.open.delete(off))
+    })
   }
   // No answer within a moment means that the page is on its way to another one, so the click or key did arrive.
   arrived(t, type) {
@@ -387,9 +396,15 @@ class Browser {
   }
   // The page as text. Before that, its own scripts point out the boxes that wait for a click.
   async sight(t, all = false) {
-    await this.run(t, `fcPage.hear(${JSON.stringify(this.sign)})`)
-    await Promise.race([this.inPage(t, ACTS(this.sign)).catch(() => {}), nap(1500)])
-    return await this.run(t, `fcPage.read(${all})`)
+    for (let i = 0; ; i++) try {
+      await this.run(t, `fcPage.hear(${JSON.stringify(this.sign)})`)
+      await Promise.race([this.inPage(t, ACTS(this.sign)).catch(() => {}), nap(1500)])
+      return await this.run(t, `fcPage.read(${all})`)
+    } catch (e) {
+      // Some sites load themselves once more after a first check.
+      if (!e.left || i > 3) throw e
+      await this.settled(t)
+    }
   }
   // Where to click for a part of the page. What lies over it and only offers something is closed for that, the way the person would do it.
   async reach(t, n) {
@@ -464,6 +479,24 @@ class Browser {
     const way = r?.more
     for (let i = 0; way && !r?.said && i < 12; i++) { await nap(200); r = await ask(true) }
     return r?.said ? `The app answered the cookie question with "${r.said}".` : way ? `The app opened "${way}" of the cookie question. Turn down there what is optional and save it.` : ''
+  }
+  // Scrolls down until these words are there or nothing more arrives. The page remembers which of both it was.
+  async seek(t, word) {
+    const has = () => this.run(t, `fcPage.has(${JSON.stringify(word)})`).catch(() => true), roll = (to) => this.run(t, `fcPage.scroll(${JSON.stringify(to)})`).catch(() => ({ at: 0, of: 0 }))
+    if (await has()) return
+    const start = Date.now(), url = t.view.webContents.getURL()
+    let size = -1
+    t.more = ''
+    for (;;) {
+      const at = await roll('bottom')
+      if (at.of > 2 && ((await this.run(t, 'fcPage.stirs(600)').catch(() => false)) || t.asks.size)) await this.settled(t, 4000)
+      if (await has()) return
+      const now = await this.run(t, 'document.body.innerText.length').catch(() => size)
+      if (now <= size + 20 || at.of <= 2) break
+      size = now
+      if (Date.now() - start > 14000) { t.more = url; return }
+    }
+    await roll('top')
   }
   // How often this site came up without any text during the request.
   blanks(t) { return this.blank && this.blank.turn === this.turn && this.blank.site === siteOf(t.view.webContents.getURL()) ? this.blank.n : 0 }
@@ -551,7 +584,8 @@ class Browser {
         const words = [...new Set(w.match(/[\p{L}\p{N}]{3,}/gu) || [])], score = (l) => words.filter((x) => l.toLowerCase().includes(x)).length, best = Math.max(0, ...p.lines.map(score))
         const near = words.length > 1 && best ? p.lines.filter((l) => score(l) === best).slice(0, 6).map((l) => short(l, 300)) : []
         const fields = near.length ? [] : await this.run(t, 'fcPage.fields()').catch(() => [])
-        return head + `\n\n"${find}" is not on this page${near.length ? ` word for word. These lines come closest:\n${near.join('\n')}` : '.' + (bare && ' ' + bare) + (fields.length ? `\nThis was the text of the whole page, so scrolling does not help. What can be filled in here:\n${fields.join('\n')}` : '')}`
+        const rest = bare ? ' ' + bare : t.more === t.view.webContents.getURL() ? ' The app scrolled down for a while, and the page still loads more. Use action "find" once more to go on from there.' : ' This was the text of the whole page, so scrolling does not help.'
+        return head + `\n\n"${find}" is not on this page${near.length ? ` word for word. These lines come closest:\n${near.join('\n')}` : '.' + rest + (fields.length ? `\nWhat can be filled in here:\n${fields.join('\n')}` : '')}`
       }
       const show = new Set(hits.slice(0, 20).flatMap((i) => [i - 1, i, i + 1]))
       return say(p.lines.map((l, i) => (show.has(i) ? short(l, 600) : null)).filter((l) => l !== null), `${hits.length} ${hits.length === 1 ? 'place' : 'places'} with "${find}"`)
@@ -771,7 +805,7 @@ class Browser {
       let got = await this.look(t, how)
       // Some things only show up after a moment, without any request that could be waited for: a list after a click, or all of a page that its scripts draw.
       const step = /^(?:click|press|key|choose|select|type|fill|search|back|forward)$/.test(action), moved = t.seen !== from
-      const most = moved ? ((await this.run(t, 'fcPage.thin()').catch(() => false)) || (step && !this.news(t.lines, before, 0).length) ? 2500 : 0) : step && /^(?!type|fill)/.test(action) && /\n\nNothing on the page changed\.$/.test(got) ? 1500 : 0
+      const most = moved ? (step && !this.news(t.lines, before, 0).length ? 2500 : (await this.run(t, 'fcPage.thin()').catch(() => false)) ? 1200 : 0) : step && /^(?!type|fill)/.test(action) && /\n\nNothing on the page changed\.$/.test(got) ? 1500 : 0
       if (most && (await this.run(t, `fcPage.stirs(${most})`).catch(() => true))) { await this.settled(t, 4000); got = await this.look(t, moved ? { ...how, full: true } : how) }
       return said + got
     }
@@ -915,6 +949,9 @@ class Browser {
       // The window program has no box that asks for a text, so a page that wants one gets it here.
       if (/^(?:click|press|key|choose|select|type)$/.test(action)) await this.inPage(t, `window.prompt = (m) => { (window.fcAsked ||= []).push(String(m ?? '')); return ${args.answer ? JSON.stringify(String(args.answer)) : 'null'} }; 0`).catch(() => {})
       if (action === 'check') { const said = await this.check(t); return (await this.look(t, { full: true })) + '\n\n' + said }
+      // Looking for words goes on further down for as long as the page brings more, the way a person scrolls along.
+      const word = action === 'find' ? String(args.find || args.text || '') : action === 'read' ? String(args.find || '') : ''
+      if (word) await this.seek(t, word)
       if (action === 'read') {
         const got = await this.look(t, { full: true, part: Number(args.part) || 1, find: args.find, all: args.all === true })
         // Reading again what did not change gives nothing new. What the model may be looking for stands in another tab.
@@ -932,8 +969,16 @@ class Browser {
         return await shown(t, { full: true })
       }
       if (action === 'scroll') {
-        const at = await this.run(t, `fcPage.scroll(${JSON.stringify(String(args.to || args.direction || 'down'))})`)
-        await this.settled(t, 4000)
+        const to = String(args.to || args.direction || 'down').toLowerCase(), roll = () => this.run(t, `fcPage.scroll(${JSON.stringify(to)})`), before = t.lines
+        let at = await roll()
+        // What stands further down is in the text already. So it goes on until the page brings something new or ends, instead of leaving each piece to the model.
+        for (let i = 0; to === 'down' && i < 40 && at.at < at.of - 2; i++) {
+          if ((await this.run(t, 'fcPage.stirs(90)').catch(() => true)) || t.asks.size) {
+            await this.settled(t, 4000)
+            if (this.news((await this.run(t, 'fcPage.read()').catch(() => ({ lines: [] }))).lines, before, 0).length) break
+          }
+          at = await roll()
+        }
         // Without this a model scrolls on and on for something that is simply not there.
         const got = await this.look(t), none = /\n\nNothing on the page changed\.$/.test(got)
         return `Scrolled ${at.at <= 0 ? 'to the top' : at.at >= at.of - 2 ? 'to the end of the page' : `to ${Math.round((at.at / at.of) * 100)}% of the page`}.\n` + (none ? got.replace(/Nothing on the page changed\.$/, 'Nothing new came up. The text that you have is the text of the whole page, so scrolling shows nothing more. Use action "find", or a part with a number.') : got)
