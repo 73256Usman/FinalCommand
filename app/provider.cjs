@@ -1512,7 +1512,7 @@ class Bridge {
           undoes: (call) => require('./final-check.cjs').undoes(liveTurn, call),
           locate: (call) => {
             require('./setup.cjs').first(call, liveTurn, new Set((body.tools || []).map((t) => t.function?.name)))
-            require('./web-way.cjs').redirect(call, stepQuestion, new Set((body.tools || []).map((t) => t.function?.name)))
+            require('./web-way.cjs').redirect(call, stepQuestion, new Set((body.tools || []).map((t) => t.function?.name)), liveTurn?.careful)
             const given = JSON.parse(call.function.arguments)
             const args = require('./places.cjs').fix(given, this.places)
             if (args !== given) call.function.arguments = JSON.stringify(args)

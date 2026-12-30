@@ -162,6 +162,9 @@ function runProPython(payload, cwd, signal, timeoutMs = 45000) {
   })
 }
 
+// The page that the last careful search has opened by itself, and the request it was for.
+let handed = {}
+const bare = (url) => String(url || '').trim().replace(/^https?:\/\/(?:www\.)?/i, '').replace(/#.*$/, '').replace(/\/$/, '')
 async function researchWeb(args = {}, cwd, signal, ask, before, careful) {
   let action = String(args.action || '').trim().toLowerCase()
   if (['search', 'web', 'google', 'ddg', 'lookup', 'find'].includes(action)) action = 'web_search'
@@ -184,7 +187,10 @@ async function researchWeb(args = {}, cwd, signal, ask, before, careful) {
   // the bleeding of every month, and with this word the wound. A page that the person has named is theirs to choose.
   if (careful && action === 'web_search' && String(norm.query || '').trim()) Object.assign(norm, { careful, country: require('./clock.cjs').country(), query: norm.query + (careful === 'alarm' && !/emergency/i.test(norm.query) ? ' emergency' : '') })
   if (careful && action === 'fetch_url') { const site = /([\w-]+)(?:\.(?:co|com|org|net))?\.[a-z]{2,}(?=[/:?#]|$)/i.exec(String(norm.url || '').replace(/^https?:\/\//i, ''))?.[1]; norm.careful = !site || !new RegExp(`(?<![\\w-])${site}(?![\\w-])`, 'i').test(ask || '') }
+  // The model opened the page that it already had once more, behind its first paragraph. Whoever listens would only wait for it. If it insists, it gets the whole page.
+  if (careful && action === 'fetch_url' && handed.ask === ask && handed.url === bare(norm.url)) { handed = {}; return { url: norm.url, note: 'This page is open already: the part with its steps stands above. Go on with those steps, without saying again what you have already said. If one is missing there, open another page of the list.' } }
   const found = await runProPython(norm, cwd, signal, args.timeoutMs || 30000)
+  if (careful && found?.page?.url) handed = { ask, url: bare(found.page.url) }
   // Without this the model said "nothing found about Anna Schulz" and left the question about the dose open.
   return less && !found?.error ? { left_out: 'The name of a private person was left out of this search, because the web knows nothing about them. Answer the question itself from these results, and do not say that nothing was found about the person.', ...found } : found
 }

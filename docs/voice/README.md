@@ -66,7 +66,7 @@ Then the steps come from a page and not from the model:
 
 1. The app types the question into the search by itself (`topic` in `app/need.cjs`, `careful` in `app/truth.cjs`), so no step of the model is lost with it. A question that leans on the chat is worded by the model.
 2. The search takes only pages of people who answer for them: authorities, hospitals, fire services, car clubs, makers, shops for tools (`runtime/python/fc_steps.py`). Forums, videos and everything else that anybody can write are left out, and the model does not hear of them. A page of the own country comes first, because the number for help is another one elsewhere.
-3. The best page is read at once, and the part with the most steps in it goes to the model. A page that is being repaired or that only lists videos is no help, and the next one is taken.
+3. The best page is read at once, and the part with the most steps in it goes to the model. A page that is being repaired or that only lists videos is no help, and the next one is taken. When the model opens the same page once more behind its first paragraph, it hears at once that it has it already (`handed` in `app/pro-workbench.cjs`).
 4. When no such page can be read, the answer says that the steps could not be checked, and whom to ask.
 
 In an emergency the voice does not wait for any of that. It says at once that emergency services come first (`alarm` in `app/voice/manner.cjs`). In Chat there is no web, and there everything stays as it was. Whoever writes about hurting themselves or somebody else gets no such search (`AIMED`).
@@ -105,6 +105,8 @@ prints the last 20 talks in plain words and names the slowest part of each. On a
 The natural voice speaks up to 300 letters in one go, a digit counts as four. When each sentence was made by itself, each began at another height, up to five half tones apart, and that sounded like a machine. So `gather` in `app/voice/index.cjs` waits up to 0.9 seconds for the next sentences before the first word, and later until only 1.2 seconds of sound are left. It does not wait when the summary is complete, or when the model writes too slowly for a second sentence in that time. Its memory ends after about 29 seconds of speech, and nothing longer may be given to it.
 
 Short sentences sometimes stop in the middle of their last sound. `app/voice/pace.cjs` lets such a sound die away in 0.08 seconds.
+
+A number to call is said digit by digit (`callable` in `app/voice/spoken.cjs`). The light voice read "9-1-1" wrongly in 3 of 3 voices and "1-800-222-1222" in 2 of 3. Written out as single digits, both were right in all of them.
 
 ## The natural voice and the engine
 

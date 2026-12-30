@@ -1,7 +1,7 @@
 'use strict'
 // Steps that can hurt somebody when one of them is wrong come only from people who answer for them, see runtime/python/fc_steps.py. The web is played here,
 // so this holds without internet. Whether a question is such a one at all is checked in ThisPcChecks, and what the model is told then in TruthChecks.
-const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict'), { execFileSync } = require('node:child_process')
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict'), child = require('node:child_process'), { execFileSync } = child
 const root = path.resolve(__dirname, '..'), app = (n) => require('../app/' + n), dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-steps-')))
 process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }) } catch {} })
 const run = (code) => JSON.parse(execFileSync(app('platform-env.cjs').pythonBin(root), ['-B', '-c', `import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(root, 'runtime', 'python'))}); import fc_steps as s\n${code}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } }))
@@ -81,7 +81,11 @@ const forum = 'https://www.reddit.com/r/cars/1', british = 'https://www.theaa.co
 
 // ---- how the app hands it on
 ;(async () => {
-  const wish = app('wish.cjs'), { researchWeb } = app('pro-workbench.cjs'), { country } = app('clock.cjs')
+  // The program that looks at the web can be played as well.
+  const real = child.execFile, sent = []
+  let play
+  child.execFile = (...a) => (play ? { stdin: { end: (text) => { sent.push(JSON.parse(text)); a.at(-1)(null, JSON.stringify(play(sent.at(-1)))) } } } : real(...a))
+  const wish = app('wish.cjs'), { researchWeb } = app('pro-workbench.cjs'), { country } = app('clock.cjs'), { redirect } = app('web-way.cjs')
   wish.save(dir, 's1', 'How do I jump start a car?', 1, 'risk')
   ok(wish.load('s1', dir).careful === 'risk', 'the tool hears that this one needs care')
   wish.save(dir, 's1', 'How do I poach an egg?', 2)
@@ -91,5 +95,16 @@ const forum = 'https://www.reddit.com/r/cars/1', british = 'https://www.theaa.co
   const open = (ask, careful, signal) => researchWeb({ action: 'fetch_url', url: 'https://www.wikihow.com/Jump-Start-a-Car' }, dir, signal, ask, '', careful)
   ok(/not written by somebody who answers/.test((await open('How do I jump start a car?', 'risk')).error), 'a page that the model had in mind')
   for (const [ask, careful] of [['How do I jump start a car? Take the steps of wikiHow.', 'risk'], ['How do I poach an egg?', undefined]]) ok(!/not written by somebody/.test((await open(ask, careful, AbortSignal.abort())).error), ask)
+  // The search has opened the best page already. Whoever opens it again behind the first paragraph is told so at once, and gets the whole page when that is not enough.
+  play = (req) => (req.action === 'web_search' ? { results: [{ title: 'Jump', url: us }], page: { title: 'Jump', url: us, text: steps } } : { url: req.url, text: 'All of it.' })
+  const ask = 'How do I jump start a car?', page = (url, words = ask) => researchWeb({ action: 'fetch_url', url }, dir, undefined, words, '', 'risk')
+  await researchWeb({ action: 'web_search', query: 'jump start a car' }, dir, undefined, ask, '', 'risk')
+  ok(/open already/.test((await page('http://aaa.com/jump/')).note) && sent.length === 1, 'the same page again: ' + JSON.stringify(sent))
+  ok((await page(us)).text === 'All of it.', 'the model insists')
+  await researchWeb({ action: 'web_search', query: 'jump start a car' }, dir, undefined, ask, '', 'risk')
+  ok((await page(other)).text && (await page(us, 'What does a jump start cost?')).text, 'another page, or another request')
+  // Of the two tools that read a page, only one looks at who has written it.
+  const turned = (careful) => { const c = { function: { name: 'web_fetch', arguments: JSON.stringify({ url: forum }) } }; redirect(c, ask, new Set(['web_fetch', 'research_web', 'web_browser']), careful); return [c.function.name, JSON.parse(c.function.arguments)] }
+  assert.deepEqual(turned('risk'), ['research_web', { action: 'fetch_url', url: forum }]); assert.deepEqual(turned(), ['web_fetch', { url: forum }]); count += 2
   console.log(`Safe steps: ${count} checks passed.`)
 })().catch((e) => { console.error(e); process.exitCode = 1 })
