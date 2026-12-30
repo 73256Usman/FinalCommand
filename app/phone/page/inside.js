@@ -20,7 +20,7 @@ let poll, round = 0, stop = null, tries = 0, frame = 0, low = true, was = 0, hel
 const kept = { get: (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch {} } }
 const first = { mode: kept.get('mode') === 'auto' ? 'auto' : 'ask', project: '' }
 let area = kept.get('area')
-// talks: the chats that were opened last. drafts: words that were not sent yet. posts: messages on their way to the PC.
+// talks: the chats that were opened last. drafts: words that wait for their chat. posts: messages on their way to the PC.
 const talks = new Map(), drafts = new Map(), news = new Set(), posts = new Map(), open = new Set()
 function empty(chat = '') { return { chat, items: new Map(), waits: [], run: false, now: '', mode: '', title: '', before: undefined, ready: false } }
 
@@ -128,11 +128,18 @@ function toast(text) {
 }
 const slip = (e) => e.locked || toast(e.message)
 
+/** The words that wait for this chat. Back in the message box they wait no longer, and belong to the person alone. */
+function draft(chat) {
+  const text = drafts.get(chat) || ''
+  drafts.delete(chat)
+  return text
+}
+
 // ---- From the list into a chat and back. The swipe from the edge of the iPhone works too.
 function go(to, { way = 'push', still = false } = {}) {
   if (to === at) return
   const box = $('words')
-  if (at !== undefined) box.value.trim() ? drafts.set(at || '', box.value) : drafts.delete(at || '')
+  if (at !== undefined && box.value.trim()) drafts.set(at || '', box.value)
   stop?.()
   at = to
   tries = 0
@@ -144,7 +151,7 @@ function go(to, { way = 'push', still = false } = {}) {
   $('inside').classList.toggle('still', still)
   $('inside').dataset.at = to === null ? 'list' : 'chat'
   if (to === null) {
-    box.value = drafts.get('') || ''
+    box.value = draft('')
     list()
     arrow()
   } else {
@@ -157,7 +164,7 @@ function go(to, { way = 'push', still = false } = {}) {
       news.delete(to)
       listen()
     } else welcome = greet()
-    box.value = drafts.get(to) || ''
+    box.value = draft(to)
     $('flow').had = undefined
     $('flow').replaceChildren()
     paint()
@@ -407,7 +414,6 @@ function submit() {
   const x = { k: 'you', id: 'p' + crypto.randomUUID(), at: Date.now(), text, chat: at, state: 'go', mode: first.mode, area, project: (projects.find((p) => p.id === first.project) || projects[0])?.id }
   x.req = x.id.slice(1)
   box.value = ''
-  drafts.delete(at)
   grow()
   // The keyboard goes away, so there is room for the answer.
   box.blur()
@@ -531,8 +537,9 @@ function menu() {
 // ---- The keyboard lies on top of the page. What is left of it above the keyboard is measured here, and the head, the newest
 // lines and the message box share that place. An app on the Home Screen keeps its size below the keyboard. Safari may make the
 // page smaller by itself and push it up as well. So the height without a keyboard is remembered, and what can be seen counts.
-const view = window.visualViewport
-let tall = 0, wide = 0, room = '', glide
+// A keyboard from outside brings only a narrow bar. It covers the lowest 68 points, and often iOS says nothing about it.
+const view = window.visualViewport, BAR = 68
+let tall = 0, wide = 0, room = '', since = 0, glide
 const writes = () => !!document.activeElement?.matches('textarea, input')
 function fit() {
   const box = $('inside'), root = document.documentElement
@@ -540,10 +547,12 @@ function fit() {
   // Without a keyboard the height is learnt anew each time. A phone that is turned tells a wrong one for a moment.
   if (root.clientWidth !== wide || !(writes() || room)) [wide, tall] = [root.clientWidth, 0]
   tall = Math.max(tall, root.clientHeight, view.height)
-  const over = writes() && (tall - view.height > 1 || view.pageTop > 1)
+  since = writes() ? since || performance.now() : 0
+  const told = tall - view.height > 1 || view.pageTop > 1, bar = !told && host.fromHome && performance.now() - since > 1000
+  const over = writes() && (told || bar), high = bar ? tall - BAR : view.height
   if (!over && view.pageTop > 0) scrollTo(0, 0)
   box.style.top = over ? view.pageTop + 'px' : ''
-  const now = over ? view.height + 'px' : ''
+  const now = over ? high + 'px' : ''
   if (now === room) return
   const from = box.offsetHeight, lists = [$('listScroll'), $('chatScroll')], places = lists.map((s) => s.scrollTop)
   // A keyboard that comes back while the page still moves is measured without that movement.
@@ -551,7 +560,7 @@ function fit() {
   box.style.height = room = now
   box.style.setProperty('--room', now)
   box.classList.toggle('keys', over)
-  box.classList.toggle('slim', over && view.height < 240)
+  box.classList.toggle('slim', over && high < 240)
   grow()
   const to = box.offsetHeight
   if (!from || from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) return
