@@ -33,7 +33,7 @@ const engine = (letters, wait) => ({ asked: 0, json(_route, body, signal) {
   if (wait) return new Promise((_, fail) => signal.addEventListener('abort', () => fail(signal.reason)))
   return Promise.resolve({ choices: [{ logprobs: { content: [{ top_logprobs: Object.entries(letters).map(([token, p]) => ({ token, logprob: Math.log(p) })) }] } }] })
 } })
-test('Only a clear answer sorts a message, and a slow computer is asked once', async () => {
+test('Only a clear answer sorts a message, and a slow computer is asked twice at most', async () => {
   assert.equal(await need.sort(engine({ L: 0.6, K: 0.3 }), 'x'), 'look')
   assert.equal(await need.sort(engine({ ' T': 0.4, T: 0.3, K: 0.2 }), 'x'), 'talk')
   assert.equal(await need.sort(engine({ K: 0.9 }), 'x'), '')
@@ -49,9 +49,18 @@ test('Only a clear answer sorts a message, and a slow computer is asked once', a
   // A timer that keeps the process alive while the limit runs.
   const alive = setInterval(() => {}, 100)
   assert.equal(await need.sort(slow, 'x'), '')
+  assert.ok(!slow.sortsSlowly, 'once can be bad luck: the engine may have been reading something else')
   assert.equal(await need.sort(slow, 'x'), '')
+  assert.equal(await need.sort(slow, 'x'), '')
+  assert.equal(slow.asked, 2)
+  // Late once, then in time, then late again: that is no slow computer. And what was asked early, in the pause behind spoken words, never counts.
+  const busy = Object.assign(engine({ L: 0.9 }), { readyAt: 1 }), quick = busy.json, late = slow.json
+  for (const json of [late, quick, late]) { busy.json = json; await need.sort(busy, 'x') }
+  assert.ok(!busy.sortsSlowly)
+  need.soon(busy, 'What did the scan find?'); await need.early(busy, 'What did the scan find?').told
+  busy.json = quick
+  assert.equal(await need.sort(busy, 'What did the scan find?'), 'look', 'asked again when it was late in the pause')
   clearInterval(alive)
-  assert.equal(slow.asked, 1)
   // What stands behind the word is told as well: something the model knows is no reason to look, and no reason for a thought.
   let told; assert.equal(await need.sort(engine({ K: 0.9, W: 0.1 }), 'x', undefined, (p) => { told = p }), ''); assert.ok(told.K > 0.8)
 })

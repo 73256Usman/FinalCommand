@@ -44,6 +44,7 @@ class Ahead {
   constructor(bridge) {
     this.bridge = bridge
     this.done = ''
+    this.rests = 0
   }
   start() {
     this.timer ||= setInterval(() => void this.look(), 1200)
@@ -54,8 +55,8 @@ class Ahead {
     this.timer = null
     this.pause()
   }
-  // A person comes first. What was read so far is not lost.
-  pause() { this.now?.abort() }
+  // A person comes first. What was read so far is not lost. "Rest": so many milliseconds it does not begin again, because a request may follow.
+  pause(rest = 0) { this.now?.abort(); this.rests = Date.now() + rest }
   // One start of the engine is read into once, except when something else had to be read in between.
   key() {
     const e = this.bridge.engine
@@ -84,7 +85,7 @@ class Ahead {
   async look() {
     const b = this.bridge, e = b.engine, key = this.key()
     // A long chat that the engine had to drop took the rules and tools with it. The next chat needs them.
-    if (!key || (key === this.done && !e.keep?.dropped) || this.now || b.active || b.learning || e.busy || this.working()) return false
+    if (!key || (key === this.done && !e.keep?.dropped) || this.now || b.active || b.learning || e.busy || Date.now() < this.rests || this.working()) return false
     if (e.keep) e.keep.dropped = false
     const head = pick(b.home, e.state.ctx)
     if (!head) return (this.done = key), false

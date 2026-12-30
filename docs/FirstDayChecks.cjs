@@ -162,6 +162,8 @@ const me = require('../app/about-me.cjs')
   // Issue 168: while a tool runs the model looks idle, but the job goes on a moment later.
   b.turns = new Map([['s', {}]]); engine.last = Date.now(); check(!(await ahead.look()) && asked.length === 1, 'Not while a tool of a job runs'); engine.last = Date.now() - 7e5; check(!ahead.working(), 'A job that was given up long ago does not count'); b.turns.clear(); engine.last = Date.now()
   engine.waits = true; const half = ahead.look(); await later(5); ahead.pause(); check(!(await half), 'Interrupted'); engine.waits = false
+  // Somebody who talks is asked about in the pause behind the words, a moment before the request comes.
+  ahead.pause(3000); check(!(await ahead.look()) && asked.length === 2, 'It rests while a request may follow'); ahead.pause()
   check((await ahead.look()) && asked.length === 3, 'It goes on afterwards'); engine.readyAt = 2; check(await ahead.look(), 'After a new start of the engine')
   engine.keep = { dropped: true }; const were = asked.length; check((await ahead.look()) && !(await ahead.look()) && asked.length === were + 1, 'Once more after a long chat that the engine had to drop')
   // What is the same in every chat is read on its own first. Then a chat with other rights starts from there.

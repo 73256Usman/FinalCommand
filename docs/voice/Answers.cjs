@@ -83,10 +83,14 @@ async function main() {
   const own = path.join(ROOT, 'data', 'device.json'), start = use('start-options.cjs')(), saved = fs.existsSync(own) ? JSON.parse(fs.readFileSync(own, 'utf8')) : start
   const opts = { ...start, ...saved, mode: 'work', backend: 'auto', fullAccess: true, voice: true, voiceKind: 'natural', voiceStyle: 'butler', voiceCall: 'sir', voiceName: 'Alfred' }
   const base = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-voice-bench-')), cwd = path.join(base, 'workspace', 'Projects', 'General'), rows = []
-  fs.mkdirSync(cwd, { recursive: true })
-  for (const [f, text] of Object.entries(FILES)) fs.writeFileSync(path.join(cwd, f), text)
   const places = Object.fromEntries(['Home', 'Desktop', 'Documents', 'Downloads'].map((k) => [k, path.join(base, 'user', k === 'Home' ? '' : k)]))
-  for (const p of Object.values(places)) fs.mkdirSync(p, { recursive: true })
+  // Every question finds the same files. What the one before it has written is gone.
+  const fresh = () => {
+    for (const p of [cwd, places.Home]) { fs.mkdirSync(p, { recursive: true }); for (const f of fs.readdirSync(p)) fs.rmSync(path.join(p, f), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }) }
+    for (const p of Object.values(places)) fs.mkdirSync(p, { recursive: true })
+    for (const [f, text] of Object.entries(FILES)) fs.writeFileSync(path.join(cwd, f), text)
+  }
+  fresh()
   process.env.FINALCOMMAND_STATE = path.join(base, 'state')
   process.env.DSH_HOME = path.join(base, 'home')
   fs.mkdirSync(process.env.FINALCOMMAND_STATE, { recursive: true })
@@ -111,6 +115,15 @@ async function main() {
     console.log(`Model ${engine.state.quant || engine.state.model?.name || ''}, context ${engine.state.ctx}, ${list.length} questions`)
     use('projects.cjs').lookup = () => ({ id: 'test', folder: cwd, title: 'General', note: '' })
     const bridge = new Bridge(engine, (id) => ({ ...opts, seed, level: now?.voice.level(id, 'work', opts.level) ?? opts.level, thought: now?.voice.thought?.(id) }), process.env.DSH_HOME, cwd)
+    // How the app sorted a question belongs into the result: it explains why a tool was used, or none.
+    const need = use('need.cjs'), sort = need.sort, sorts = !use('read-ahead.cjs').slow(engine)
+    need.sort = async (engine, ask, signal, told = () => {}) => {
+      const at = Date.now()
+      let p
+      const kind = await sort(engine, ask, signal, (x) => { p = x; told(x) })
+      if (now) now.how ??= { sorted: kind || (p ? 'knowledge' : 'not at all'), ...(p && { letters: Object.entries(p).map(([k, n]) => k + ' ' + n.toFixed(2)).join(', ') }), waited: Date.now() - at }
+      return kind
+    }
     bridge.follow = (sid) => now?.voice.follow(sid)
     bridge.aloud = (sid, messages) => now?.voice.aloud(sid, messages)
     bridge.listens = () => true
@@ -125,14 +138,16 @@ async function main() {
         now.sid = sid
         bridge.turns.set(sid, Object.assign(use('tool-safety.cjs').turn(), { places: bridge.places }))
         now.zero = Date.now() - KNOWN
-        // What a newer version asks while the pause is still running.
-        try { truth.soon?.(engine, now.text) } catch {}
+        // What a newer version asks while the pause is still running. Nothing else is read meanwhile, as in desk.cjs.
+        if (truth.soon && now.run) { bridge.ahead.pause(3000); truth.soon(engine, now.text) }
         await wait(THERE - KNOWN)
         now.voice.diary.set({ lastWord: now.zero })
         now.voice.event('start', sid)
         now.here({ sid })
       }
       await request(req, res)
+      const turn = now?.sid === sid && !now.use.length && bridge.turns.get(sid)
+      if (turn) now.how = { ...now.how, known: !!turn.known, sure: turn.sure?.value, tool: turn.truth?.tool, told: turn.truth?.note?.slice(0, 90) }
       // What the engine had to read for this step, and what it wrote.
       const u = now?.sid === sid && use('answer-boundary.cjs').inChat(bridge.stats?.usage)
       if (u?.prompt_tokens) now.use.push([u.prompt_tokens - (u.prompt_tokens_details?.cached_tokens || 0), u.completion_tokens || 0])
@@ -146,7 +161,8 @@ async function main() {
     const first = { kind: '', q: 'What is the capital of Spain?', want: [] }
     for (const [run, x] of [[0, first], ...Array.from({ length: runs }, (_, i) => list.map((x) => [i + 1, x])).flat()]) {
       seed = run * 11 || 1
-      now = { text: x.q, said: [], use: [], calls: [], answer: '' }
+      fresh()
+      now = { text: x.q, run, said: [], use: [], calls: [], answer: '' }
       const { promise: told, resolve } = Promise.withResolvers(), late = setTimeout(() => { now.late = true; now.child?.kill(); resolve() }, LIMIT)
       now.told = resolve
       now.voice = voice(now)
@@ -175,12 +191,14 @@ async function main() {
       clearTimeout(end)
       // Without a first sentence of the answer, all that was heard is a filler.
       const S = use('voice/spoken.cjs'), t = now.times || {}, real = now.said.filter(([at]) => at - now.zero >= (t.sentence ?? Infinity) - 5), said = real.map(([, s]) => s).join(' ')
-      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, calls: now.calls, times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer }, why = (row.why = judge(row))
+      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer }, why = (row.why = judge(row))
       row.pass = !why
       now = undefined
+      // Then the app takes every question for knowledge from here on, and the numbers would say nothing about it.
+      if (sorts && engine.sortsSlowly) throw Error('Twice in a row the engine was too slow to sort a question, so the app gave that up. Another program keeps the graphics card busy. Nothing was saved.')
       if (!run) continue
       rows.push(row)
-      console.log(row.pass ? 'PASS' : 'FAIL', x.q, '|', sec(row.first), row.filler ? '(a filler before it)' : '', '|', row.words, 'of', row.of, 'words', row.calls.length ? '| ' + row.calls.join(', ') : '', why ? '| ' + why : '')
+      console.log(row.pass ? 'PASS' : 'FAIL', x.q, '|', sec(row.first), row.filler ? '(a filler before it)' : '', '|', row.words, 'of', row.of, 'words', row.how?.sorted ? '| ' + row.how.sorted : '', row.calls.length ? '| ' + row.calls.join(', ') : '', why ? '| ' + why : '')
     }
     bridge.server.close()
     bridge.server.closeAllConnections?.()

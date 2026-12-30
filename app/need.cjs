@@ -69,15 +69,20 @@ Request: Replace Tom with Ida in team.json
 Changed: "Tom" to "Ida"
 Still there: "lead": "Tom" / "backup": "Tom"
 Letter: Y`
-// A computer that needs longer than this for one word is not asked again: there it would cost more than it helps.
+// A computer that needs longer than this for one word is not asked again: there it would cost more than it helps. One late answer is no proof of that,
+// because the engine may have been reading something else, so it takes two in a row. "Early" is a question that was asked in the pause behind spoken
+// words, and it never counts. Seen on a fast PC: the first words came while the app still read its rules, and from then on nothing was sorted any more.
 const PATIENCE = 1500
-async function kind(engine, ask, signal) {
+async function kind(engine, ask, signal, early = false) {
   if (engine.sortsSlowly || require('./read-ahead.cjs').slow(engine)) return null
   const late = AbortSignal.timeout(PATIENCE)
-  return letters(engine, RULES, 'LWKT', 'Message: ' + String(ask).slice(0, 1200).replace(/^([^]{300})[^]+([^]{300})$/, '$1 … $2'), signal ? AbortSignal.any([signal, late]) : late).then((p) => (elsewhere(ask) ? { ...p, K: p.K + p.L, L: 0 } : p), (e) => {
+  return letters(engine, RULES, 'LWKT', 'Message: ' + String(ask).slice(0, 1200).replace(/^([^]{300})[^]+([^]{300})$/, '$1 … $2'), signal ? AbortSignal.any([signal, late]) : late).then((p) => {
+    engine.sortedLate = false
+    return elsewhere(ask) ? { ...p, K: p.K + p.L, L: 0 } : p
+  }, (e) => {
     signal?.throwIfAborted()
     if (!late.aborted) throw e
-    engine.sortsSlowly = true
+    if (!early) [engine.sortsSlowly, engine.sortedLate] = [!!engine.sortedLate, true]
     return null
   })
 }
@@ -119,7 +124,7 @@ const named = (p) => (!p ? '' : p.L > 0.5 ? 'look' : p.W > 0.5 ? 'web' : p.T > 0
 function soon(engine, ask, then = () => {}) {
   if (early(engine, ask)) return
   drop()
-  const stop = new AbortController(), told = kind(engine, ask, stop.signal).catch(() => null)
+  const stop = new AbortController(), told = kind(engine, ask, stop.signal, true).catch(() => null)
   ahead = { ask: flat(ask), at: engine.readyAt, stop, told, more: told.then((p) => (p ? then(named(p), stop.signal) : undefined)).catch(() => {}) }
 }
 // 'look' for this PC, 'web' for the world outside, 'talk', or '' for everything else and for every doubt. "Told" gets the numbers behind it.

@@ -92,11 +92,13 @@ function desk(host) {
     return r?.choices?.[0]?.message?.content || ''
   }
   // What the app wants to know about a request in Work before the model answers it. That is asked while the person is still silent for the last moment
-  // of the pause, in the second place of the engine, so the chat in the first one stays as it is.
+  // of the pause, in the second place of the engine, so the chat in the first one stays as it is. While the first one reads, the second one waits, so
+  // reading ahead for the next chat stops for this moment.
   function soon(text) {
     const bridge = host.bridge(), engine = host.engine()
     if (host.mode() !== 'work' || !engine?.state.loaded || !engine.state.places || !bridge || bridge.active) return
     bridge.learning?.abort()
+    bridge.ahead.pause(3000)
     require('../truth.cjs').soon(engine, text)
   }
   // The natural voice needs a graphics card of its own with room beside a model.
