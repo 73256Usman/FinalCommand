@@ -203,7 +203,7 @@ function once(turn, call) {
 }
 // A page that was checked or loaded twice with the same result says it a third time too. Only looks may lie in between:
 // an edit, a click, a command or a wait can have changed the page.
-const LOOKS = /^(?:read|read_image|grep|glob|repo_map|todo_write)$/, VIEWS = /"action"\s*:\s*"(?:check|reload|errors|read|find|scroll|screenshot|tabs)"/
+const LOOKS = /^(?:read|read_image|grep|glob|repo_map|todo_write)$/, VIEWS = /"action"\s*:\s*"(?:check|reload|errors|read|find|hover|scroll|screenshot|tabs)"/
 function seen(messages, f) {
   if (!/"action"\s*:\s*"(?:check|reload)"/.test(f.arguments)) return false
   // "Refresh it until there are tickets", "reload it five times".

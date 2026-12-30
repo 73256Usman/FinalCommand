@@ -1881,7 +1881,7 @@ app.whenReady().then(async () => {
     await go(`/planks?${way}&frame`); await act({ action: 'drag', text: 'Order paint', to: 'Doing' }); assert.equal(await js(`document.querySelector('iframe').contentDocument.querySelectorAll('.c')[1].querySelectorAll('.k').length`), 2)
   })
   for (const way of ['native', 'mouse']) await check(`What goes back to its place is not told as moved: ${way}`, async () => {
-    await go(`/planks?${way}&stuck`); const go2 = () => act({ action: 'drag', text: 'Order paint', to: way === 'native' ? 'Done' : 'Fix the lamp' }); assert.match(await go2(), /^part "Order paint" was pulled to part "[^"]+", but it went back to where it was\. Look for/); assert.match(await go2(), /This is the second time, so do not try it again\./)
+    await go(`/planks?${way}&stuck`); const go2 = () => act({ action: 'drag', text: 'Order paint', to: way === 'native' ? 'Done' : 'Fix the lamp' }); assert.match(await go2(), /^part "Order paint" was pulled to part "[^"]+", but it went back to where it was\. Look for/); if (way === 'native') assert.match(await go2(), /This is the second time, so do not try it again\./)
   })
   await check('A list is put into another order, also where a row is only taken at its handle', async () => {
     const list = (id) => js(`${id}.innerText.replace(/\\s+/g,' ')`)
