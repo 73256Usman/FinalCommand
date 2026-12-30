@@ -94,6 +94,9 @@ const PAGES = {
   '/player': `<title>Player</title><p>Builds of the week</p><div role=combobox aria-expanded=false><input id=w placeholder="Name #TAG"></div><button onclick="location='/results?q='+encodeURIComponent(w.value)"><svg class=icon-search width=20 height=20><circle r=8 cx=10 cy=10 /></svg></button><button><img src=/none.png class=arrow-down width=20 height=20></button>`,
   '/glass': `<title>Glass</title><button aria-label="Open search" onclick="setTimeout(()=>{f.hidden=false;f.q.focus()},300)"></button><form id=f action=/results hidden><input type=search name=q></form>`,
   '/drawer': `<title>Drawer</title><button aria-label="Toggle menu" onclick="m.hidden=false">☰</button><nav id=m hidden><form action=/results><input type=search name=q placeholder="Search this site"></form></nav>`,
+  '/folded': `<title>Folded</title><button>Main</button><button data-target="#top" onclick="top1.hidden=false">Main</button><div id=top><div id=top1 hidden><form action=/results><input type=search name=q></form></div></div>`,
+  '/told': `<title>Told</title><link rel=search type="application/opensearchdescription+xml" href="/told.xml"><p>Nothing to type into</p>`,
+  '/told.xml': `<OpenSearchDescription><Url type="application/json" template="/no?q={searchTerms}"/><Url type="text/html" method="get" template="/results"><Param name="lang" value="en"/><Param name="q" value="{searchTerms}"/></Url></OpenSearchDescription>`,
   '/says': `<title>Says</title><script type="application/ld+json">{"@type":"WebSite","potentialAction":{"@type":"SearchAction","target":{"@type":"EntryPoint","urlTemplate":"/results?q={search_term_string}"}}}</script><p>Nothing to type into</p>`,
   '/once': `<title>Once</title><form action=/results onsubmit="if(!sessionStorage.once){sessionStorage.once=1;location.reload();return false}"><input type=search name=q></form>`,
   '/filter': `<title>Filter</title><input type=search oninput="for(const x of document.querySelectorAll('li'))x.hidden=!x.textContent.includes(this.value)"><ul><li>Oak</li><li>Elm</li><li>Fir</li></ul>`,
@@ -107,6 +110,10 @@ const PAGES = {
   '/aside': `<title>Aside</title><div role=dialog aria-modal=true style="position:fixed;left:-400px;width:300px">Menu <button>Shut</button></div><p>The real words</p>`,
   '/banner': `<title>Banner</title><p>Fresh bread</p><div style="position:fixed;bottom:0" id=k><p>We use cookies to sell you things.</p><button onclick="k.remove();sent('all')">Accept all</button><button onclick="k.remove();p.hidden=false">Manage cookies</button></div><div style="position:fixed;inset:0" id=p hidden><p>Cookies by purpose</p><label><input type=checkbox checked disabled> Necessary</label><label><input type=checkbox id=ads checked> Advertising</label><button onclick="sent('all')">Accept all</button><button onclick="sent('ads '+ads.checked);p.remove()">Save my choices</button></div><p id=o></p><script>const sent=(x)=>o.textContent='Cookies: '+x</script>`,
   '/feed': `<title>Feed</title><style>p{height:60px}</style><div id=a></div><script>let n=0;const add=()=>{for(let i=0;i<20;i++){const p=document.createElement('p');p.textContent='Post '+ ++n+(n===95?' with the heron':'');a.append(p)}};add();addEventListener('scroll',()=>{if(n<200&&scrollY+innerHeight>document.body.scrollHeight-300)setTimeout(add,150)})</script>`,
+  // Parts that another site shows inside of a page: one to use, one where a person has to show to be one, and the question about cookies over all of it.
+  '/widget': `<title>Salon</title><h1>Salon Mira</h1><script>for(const [t,p] of [['Book an appointment','/visit'],['reCAPTCHA','/recaptcha/box']])document.write('<iframe title="'+t+'" width=500 height=200 src="http://bare.example:'+location.port+p+'"></iframe>')</script>`,
+  '/partners': `<title>News</title><h1>Ferries stay in port</h1><button onclick="document.title='Read on'">Read on</button><script>const put=()=>document.body.insertAdjacentHTML('beforeend','<iframe id=c title="SP Consent Message" style="position:fixed;inset:0;width:100%;height:100%" src="http://bare.example:'+location.port+'/consent"></iframe>');location.search?setTimeout(put,2500):put();onmessage=(e)=>{c.remove();document.body.append('Partners: '+e.data)}</script>`,
+  '/consent': `<p>We and our 812 partners store cookies to show you adverts.</p><button onclick="parent.postMessage('all of them','*')">Accept all</button><button onclick="parent.postMessage('none','*')">Reject all</button>`,
   '/sealed': `<title>Sealed</title><button onclick="document.title='Sealed off'">Order</button><div style="position:fixed;inset:0;background:#0008">Terms <button>I agree</button></div>`,
 }
 const server = http.createServer((q, r) => {
@@ -337,6 +344,9 @@ app.whenReady().then(async () => {
     assert.match(await seek('/shell'), /Results for Ann #7/)
     // Without a field, the address that a site gives for it is the way.
     assert.match(await seek('/says'), /with the address that it gives for that\.[^]*Results for Ann #7/)
+    assert.match(await seek('/told'), /with the address that it gives for that\.[^]*lang=en&q=Ann%20%237[^]*Results for Ann #7/)
+    // A field in a closed part of the page: the button that opens this part is the way to it, whatever it is called.
+    assert.match(await seek('/folded'), /after a click on "Main"[^]*Results for Ann #7/)
     const r = await seek('/filter', 'Elm'); assert.match(r, /changed while this was typed/); assert.doesNotMatch(r.split('No longer')[0], /Oak/)
     assert.match(await seek('/tab'), /No field to search in was found[^]*second page/)
     await assert.rejects(act({ action: 'search' }), /Give text/)
@@ -382,6 +392,20 @@ app.whenReady().then(async () => {
   await check('A window that waits outside of the page does not hide it', async () => { const t = await go('/aside'); assert.match(t, /The real words/); assert.doesNotMatch(t, /window lies over/) })
   await check('Cookies are turned down behind the settings as well', async () => {
     const t = await go('/banner'); assert.match(t, /cookie question with "Save my choices"/); assert.match(t, /Cookies: ads false/)
+  })
+  await check('A part from another site is used in a tab of its own', async () => {
+    const t = await go('/widget'), first = b.active
+    assert.match(t, /\[\d+\] part "Book an appointment" from another site, bare\.example:\d+: a click opens it/); assert.match(t, /\n\(part from another site: reCAPTCHA\)/)
+    const got = await act({ action: 'click', ref: ref(t, 'Book an appointment') })
+    assert.match(got, /in a tab of its own\. The page around it is still open in tab \d+\.\nVisit\n[^]*choice "Hour"/); assert.notEqual(b.active, first)
+    b.close()
+  })
+  await check('A cookie question in a frame of another site is answered', async () => {
+    const t = await go('/partners'); assert.match(t, /cookie question with "Reject all"/); assert.match(t, /Partners: none/); assert.doesNotMatch(t, /SP Consent/)
+    assert.match(await act({ action: 'click', ref: ref(t, 'Read on') }), /^Clicked button "Read on"\.\nRead on\n/)
+    // It mostly comes up when the page is read already, and then lies over the part that is meant.
+    const late = await go('/partners?late'); assert.doesNotMatch(late, /SP Consent/); await new Promise((r) => setTimeout(r, 2500))
+    assert.match(await act({ action: 'click', ref: ref(late, 'Read on') }), /^The app answered the cookie question with "Reject all"\.\nClicked button "Read on"\.\nRead on\n/)
   })
   await check('A page without an end is searched further down', async () => assert.match(await act({ action: 'open', url: base + '/feed' }).then(() => act({ action: 'find', find: 'heron' })), /Post 95 with the heron/))
   await check('Long addresses are shown short and opened in full', async () => {

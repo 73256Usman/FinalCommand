@@ -197,6 +197,9 @@
   // Adverts change all the time and hold nothing that anybody asked for.
   const AD = 'ins.adsbygoogle,[id^="google_ads"],[id^="div-gpt-ad"],[data-google-query-id],[data-ad-slot],[aria-label="Advertisement" i],iframe[title*="3rd party ad" i],iframe[title*="advertisement" i],iframe[id*="google_ads"],iframe[name*="google_ads"]'
   const advert = (e) => e.matches(AD) || (e.tagName === 'IFRAME' && !!globalThis.fcAds?.test(e.src || ''))
+  // What another site shows inside of a page cannot be read from here, but it has an address of its own. Where it checks for a person, takes money or a sign-in, it stays with the person.
+  const HUMAN = /captcha|challenge|turnstile|arkose|stripe|paypal|braintree|adyen|checkout|payment|\/gsi\/|sign-?in|log-?in|oauth/i
+  const elsewhere = (e) => { try { const u = new URL(e.src); return /^https?:$/.test(u.protocol) && !HUMAN.test(u.href) ? u : null } catch { return null } }
   // What is inside of a part and does something else: the heart on a card that is a link, the rows below a row of a tree, the field in a button.
   const inside = (e, k) => {
     if (!/^(?:link|button|treeitem|tab|option|menuitem)$/.test(k) || !e.firstElementChild) return []
@@ -324,7 +327,11 @@
         let inner = null
         try { inner = n.contentDocument?.body } catch {}
         if (inner) walk(inner)
-        else if (n.offsetWidth > 60 && n.offsetHeight > 30) line += ` (part from another site: ${cut(clean(n.title || new URL(n.src || location.href, location.href).host), 80)}) `
+        else if (n.offsetWidth > 60 && n.offsetHeight > 30) {
+          const to = elsewhere(n)
+          if (to) { end(); out.push(`${about(n, 'part')} from another site, ${to.host.replace(/^www\./, '')}: a click opens it in a tab of its own`) }
+          else line += ` (part from another site: ${cut(clean(n.title || new URL(n.src || location.href, location.href).host), 80)}) `
+        }
         return
       }
       const kids = n.shadowRoot ? n.shadowRoot.childNodes : n.tagName === 'SLOT' && n.assignedNodes().length ? n.assignedNodes({ flatten: true }) : n.childNodes
@@ -423,6 +430,7 @@
       if (!e) return { error: 'gone' }
       const say = about(e, kind(e) || 'part')
       if (e.disabled || e.getAttribute('aria-disabled') === 'true') return { error: 'disabled', say }
+      if (e.tagName === 'IFRAME') return { say, name: name(e), frame: elsewhere(e)?.href || '' }
       const big = (x) => seen(x) && [...x.getClientRects()].some((r) => r.width > 3 && r.height > 3)
       // What a person presses is the drawn box, the label or the frame around it when the part itself is only a dot.
       let spot = big(e) ? e : [...(e.labels || [])].find(big) || e
@@ -464,7 +472,7 @@
         const f = w.frameElement.getBoundingClientRect()
         x += f.left; y += f.top
       }
-      return { ...what, x, y, press, covered: over ? cut(clean((layer(over, e) || over).innerText || over.getAttribute('aria-label') || over.tagName.toLowerCase()), 80) : '', way, leave }
+      return { ...what, x, y, press, covered: over ? cut(clean((layer(over, e) || over).innerText || over.getAttribute('aria-label') || over.title || (over.tagName === 'IFRAME' && elsewhere(over)?.host) || over.tagName.toLowerCase()), 80) : '', way, leave }
     },
     // A window that is hidden or minimised gets no mouse and no keys. So each one is watched for,
     // and done in the page itself when it did not arrive. A page can swallow the later signs of a click, so the first one counts.
@@ -609,8 +617,13 @@
       const best = all.map((e) => ({ e, r: rate(e) })).filter((x) => x.r > 2).sort((a, b) => b.r - a.r)[0]
       if (best) return { n: id(best.e), name: name(best.e), lines: best.e.tagName === 'TEXTAREA' && best.e.getAttribute('role') !== 'combobox' && best.e.rows > 1, holds: clean(best.e.isContentEditable ? best.e.innerText : best.e.value) }
       const done = tried.map(find), signs = every('a,button,[role=button],summary,[onclick],svg,i,span,div').filter((e) => seen(e) && /^(?:button|link)$/.test(kind(e)) && !done.includes(e))
-      const glass = signs.find((e) => /^\(?(?:open |show |toggle |go to )?(?:the )?(?:site |website )?(?:search|suche|buscar|recherche|zoeken|cerca)\b.{0,24}$/i.test(name(e))), way = glass || signs.find((e) => (e.tagName !== 'A' || /^(?:#|javascript:|$)/i.test(e.getAttribute('href') || '')) && /^\(?(?:(?:open|show|toggle|main|mobile|site|the|hamburger) )*(?:menu|navigation|nav|navigation drawer|menü)\b(?: menu| button| icon)?\)?$/i.test(name(e)))
-      return way ? { open: id(way), name: name(way), menu: !glass } : null
+      const glass = signs.find((e) => /^\(?(?:open |show |toggle |go to )?(?:the )?(?:site |website )?(?:search|suche|buscar|recherche|zoeken|cerca)\b.{0,24}$/i.test(name(e))) || signs.find((e) => name(e).length < 40 && /\b(?:open|show|toggle|expand|display)\b.{0,16}\bsearch\b/i.test(name(e)))
+      // A field that waits in a closed part of the page: the button that opens this part says which one it is.
+      const shut = glass ? [] : every('input[type=search],[role=searchbox],[role=search] input,search input,form[action*="search" i] input,input[name=q],input[name=query]').filter((e) => e.type !== 'hidden' && !seen(e) && !e.disabled && !secret(e))
+      const opened = (e) => ['aria-controls', 'data-bs-target', 'data-target', 'popovertarget', 'href'].flatMap((a) => { const v = e.getAttribute(a) || ''; try { return a === 'href' && !/^#./.test(v) ? [] : v ? [...document.querySelectorAll(/^[#.[]/.test(v) ? v : v.split(/\s+/).map((k) => '#' + CSS.escape(k)).join())] : [] } catch { return [] } })
+      const door = shut.length ? signs.find((e) => opened(e).some((x) => shut.some((f) => x.contains(f)))) : null
+      const way = glass || door || signs.find((e) => (e.tagName !== 'A' || /^(?:#|javascript:|$)/i.test(e.getAttribute('href') || '')) && /^\(?(?:(?:open|show|toggle|main|mobile|site|the|hamburger) )*(?:menu|navigation|nav|navigation drawer|menü)\b(?: menu| button| icon)?\)?$/i.test(name(e)))
+      return way ? { open: id(way), name: name(way), menu: !glass && !door } : null
     },
     // Many sites tell browsers themselves at which address they search: one with a gap for the words.
     template() {
@@ -757,11 +770,14 @@
     },
     options: (n) => { const e = find(n); return e?.tagName === 'SELECT' ? [...e.options].filter((o) => o.value && !/greyed out/.test(option(o))).slice(0, 40).map((o) => clean(o.text)) : null },
     // Optional cookies are turned down for the person, the way they would do it themselves. Many sites hide that one step further, behind the settings.
-    noCookies(further) {
+    // alone: the question fills a frame of its own, which another site shows over the page.
+    noCookies(further, alone) {
+      const whole = alone && /cookie|consent|personal data|privacy/i.test(document.body?.innerText || '')
       // The kinds of cookies to tick are no words about them either.
       const words = (b) => [...b.querySelectorAll('a,button,[role=button],label')].reduce((t, x) => t.replace(clean(x.innerText) || '\u0000', ' '), clean(b.innerText))
       // "Decline" also stands on offers and invoices. The words right beside the button have to be about cookies, in a layer or a box of that name.
       const asks = (e) => {
+        if (alone) return whole
         let box = e.parentElement, own = false
         for (let i = 0; box && i < 7 && !/\p{L}/u.test(words(box)); i++) box = box.parentElement
         if (!box || box === document.body || !/cookie/i.test(words(box)) || words(box).length > 1500 || box.querySelector('h1,main,nav,footer')) return false
@@ -769,7 +785,7 @@
         return own
       }
       // The settings that such a question opens hold many more words.
-      const about = (e) => { const l = layer(e); return !!l && /cookie/i.test(l.innerText) && l.innerText.length < 30000 && !l.querySelector('main,nav') }
+      const about = (e) => { if (alone) return whole; const l = layer(e); return !!l && /cookie/i.test(l.innerText) && l.innerText.length < 30000 && !l.querySelector('main,nav') }
       const stays = (e) => e.tagName !== 'A' || !e.getAttribute('href') || /^(?:#|javascript:)/i.test(e.getAttribute('href'))
       const all = every('button,[role=button],a,input[type=button],input[type=submit],span,div').filter((e) => (!/^(?:SPAN|DIV)$/.test(e.tagName) || e.textContent.length < 50) && seen(e) && !e.disabled)
       const pick = (re, fits) => all.find((e) => re.test(name(e)) && (/^(?:BUTTON|A|INPUT)$/.test(e.tagName) || kind(e) === 'button') && fits(e))
@@ -784,7 +800,7 @@
       const save = pick(/^(?:(?:save|confirm|submit|apply)(?: (?:and|&) (?:exit|close|continue))?(?: (?:my|your|these|the|current|cookie|privacy))*(?: (?:choices?|settings?|preferences?|selection|options?))?(?: (?:and|&) (?:exit|close|continue))?|allow (?:my |the )?(?:current )?selection|auswahl (?:bestätigen|speichern|erlauben)|(?:einstellungen |auswahl )?speichern(?: (?:und|&) schließen)?|enregistrer(?: (?:mes|les|et) .{0,24})?|confirmer(?: mes choix)?|guardar(?: .{0,24})?|confirmar(?: .{0,24})?)$/i, about)
       if (!save) return null
       // Nothing that can be left out stays ticked.
-      for (const x of layer(save).querySelectorAll('input[type=checkbox]:checked:not(:disabled),[role=switch][aria-checked=true]:not([aria-disabled=true]):not(:disabled)')) x.click()
+      for (const x of (alone ? document : layer(save)).querySelectorAll('input[type=checkbox]:checked:not(:disabled),[role=switch][aria-checked=true]:not([aria-disabled=true]):not(:disabled)')) x.click()
       save.click()
       return { said: name(save) }
     },
