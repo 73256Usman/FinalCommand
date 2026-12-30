@@ -103,11 +103,27 @@ const greeting = (ask) => {
   const said = String(ask).trim(), words = said.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}']+/gu) || []
   return words.length > 0 && words.length < 8 && FIRST.test(said) && words.every((w) => HELLO.has(w))
 }
-// 'look' for this PC, 'web' for the world outside, 'talk', or '' for everything else and for every doubt.
-async function sort(engine, ask, signal) {
-  const p = await kind(engine, ask, signal)
+// A spoken request is sorted in the pause behind its last word, before it is certain that the person is done. When it is sent, the answer is there.
+let ahead
+const flat = (s) => String(s).replace(/\s+/g, ' ').trim()
+function soon(engine, ask) {
+  if (ahead?.ask === flat(ask) && ahead.at === engine.readyAt) return
+  ahead?.stop.abort()
+  const stop = new AbortController()
+  ahead = { ask: flat(ask), at: engine.readyAt, stop, told: kind(engine, ask, stop.signal).catch(() => null) }
+}
+// 'look' for this PC, 'web' for the world outside, 'talk', or '' for everything else and for every doubt. "Told" gets the numbers behind it.
+async function sort(engine, ask, signal, told = () => {}) {
+  const early = ahead?.ask === flat(ask) && ahead.at === engine.readyAt ? ahead.told : null
+  const p = (await early) || (await kind(engine, ask, signal))
+  signal?.throwIfAborted()
+  told(p)
   return !p ? '' : p.L > 0.5 ? 'look' : p.W > 0.5 ? 'web' : p.T > 0.5 ? 'talk' : ''
 }
+// Is there something to work out, so that a thought before the answer pays? A sum, a riddle, "if all of these are those", a comparison of sizes, or code.
+const WORK = /\bif\b[^.?!]*\b(?:are|is|was|were|does|do|did|has|have|how|what|who|which|when|where)\b|\b(?:code|scripts?|functions?|program|algorithm|formula|regex|query|sql|prove|proof|puzzle|riddle|logic\w*|solve|calculate|compute|how (?:many|much)|(?:\w{3,}er|more|less)\b[^.?!]*\bor)\b/i
+const COUNT = /\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|dozen|half|quarter|third|double|twice|triple|\d[\d.,]*)\b/gi
+const works = (ask) => ask.length > 220 || WORK.test(ask) || (ask.match(COUNT) || []).length > 1
 // Several sentences blur this: without any wish some scored 0.60 to 0.68, and "zero lookups" beside them no more. So each sentence is asked about on its
 // own, beside a plain question, because "leave Google out of it" alone says little. A list of words alone let most wishes go to the web, so here it only
 // makes the app more careful. Issue 261: with 0.5 for everything the model of the setup stopped 35 of 70 lookups that nobody wanted offline and missed 4 of
@@ -126,4 +142,4 @@ const offline = async (engine, ask, signal, sentences = []) => {
   return false
 }
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, offline, single, greeting, ALARM }
+module.exports = { kind, sort, soon, works, offline, single, greeting, ALARM }

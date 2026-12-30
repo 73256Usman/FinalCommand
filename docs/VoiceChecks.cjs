@@ -360,7 +360,7 @@ t.close()`, tarball])
     // The first sentence is told while the rest is still being written.
     await w.talk(); assert.equal(w.level('s1', 'chat', 2), 2, 'a typed request thinks as long as before'); await say('What is the capital of Australia?'); assert.deepEqual(puts, [['What is the capital of Australia?', false]]); w.event('start', 's1')
     assert.equal(w.level('s1', 'chat', 2), 0); assert.equal(w.level('s1', 'work', 3), 1); assert.equal(w.thought('s1'), undefined); assert.equal(w.follow('other'), undefined)
-    const messages = [{ role: 'user', content: 'typed' }, { role: 'user', content: 'What is the capital of Australia?' }]; w.aloud('s1', messages); assert.equal(messages[0].content, 'typed'); assert.match(messages[1].content, /^What is the capital of Australia\?\n\n<system-reminder>The person said this aloud/)
+    const messages = [{ role: 'user', content: 'typed' }, { role: 'user', content: 'What is the capital of Australia?' }]; assert.equal(w.aloud('s1', messages), true); assert.equal(messages[0].content, 'typed'); assert.match(messages[1].content, /^What is the capital of Australia\?\n\n<system-reminder>The person said this aloud/)
     let give = w.follow('s1'); give({ text: 'It is Canb' }); await wait(20); assert.equal(said().length, 0); give({ text: 'erra. Many people' }); await until(() => said().length); assert.deepEqual(said(), ['It is Canberra, sir.']); assert.equal(last(w, 'page')[1], 'play', 'more is to come')
     w.from('playing', w.turn); assert.equal(w.phase, 'speaking'); give({ text: ' think of Sydney.' }); give({ end: true }); w.event('complete', 's1'); await until(() => last(w, 'page')[1] === 'last'); assert.deepEqual(said(), ['It is Canberra, sir.', 'Many people think of Sydney.'])
     // Then it goes on without the name, "okay" is no request, and "that's all" ends it.
@@ -478,6 +478,31 @@ t.close()`, tarball])
   Object.assign(e, { proc: {}, adaptive: true, sampleMemory: async () => { e.sampled = true; return 100 }, guest: { held: () => true } }); e.state = { loaded: true, backend: 'cuda', phase: 'Ready', hardware: { gpu: {} }, ctx: 65536 }
   await e.pulse(); assert.ok(!e.sampled && !e.state.resize, 'the memory of the voice is no reason for a shorter chat')
   pass('the voice never makes a chat shorter')
+
+  // ---- less silence before an answer
+  { const early = [], w = make({ soon: (t) => early.push(t) }); await w.sync()
+    const hear = async (text, why = 'button') => { w.text = text; await w.heard({ what: 'open', why }); await w.heard({ what: 'begin', why }); await w.heard({ what: 'pause', sound: Buffer.alloc(32000), part: 1, why }) }
+    await w.talk(); await hear('How does a mortgage work?'); assert.deepEqual(early, ['How does a mortgage work?'], 'most likely that is all of it')
+    await hear('Open my downloads and'); await hear('Um, like'); assert.equal(early.length, 1, 'here more will come')
+    const said = (text) => ({ role: 'user', content: text }), note = said('<system-reminder>\nTime sampled\n</system-reminder>'); w.mine.add('How does a mortgage work?')
+    assert.equal(w.aloud('s1', [said('typed')]), false); assert.equal(w.aloud('s1', [said('How does a mortgage work?'), note]), true, 'a note of the app behind it is no request')
+    assert.equal(w.aloud('s1', [said('How does a mortgage work?'), { role: 'assistant', content: 'So.' }, said('And typed')]), false, 'the last request counts'); w.close() }
+  // The whole way through the app, with a stand-in for the engine: what the model knows is answered without a thought, but only when it was asked aloud.
+  { const { Bridge } = require('../app/provider.cjs'), { Engine } = require('../app/engine.cjs'), sent = [], text = (m) => (typeof m.content === 'string' ? m.content : m.content.map((x) => x.text).join('\n')); let letter = 'K', asked = 0
+    const server = require('node:http').createServer(async (q, r) => { let all = ''; for await (const x of q) all += x; sent.push(JSON.parse(all)); r.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: {"choices":[{"index":0,"delta":{"content":"So it is."}}]}\n\ndata: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n') })
+    await new Promise((r) => server.listen(0, '127.0.0.1', r))
+    const e = new Engine(() => {}, () => false); Object.assign(e, { url: 'http://127.0.0.1:' + server.address().port, load: async () => {}, state: { ctx: 32768, loaded: true, capabilities: { hasThink: true } } })
+    e.json = async (u, b) => (u === '/apply-template' ? { prompt: b.messages.map(text).join('\n') } : u === '/tokenize' ? { tokens: { length: Math.ceil(b.content.length / 4) } } : (asked++, { choices: [{ finish_reason: 'stop', message: { content: b.max_tokens === 1 ? letter : '' }, logprobs: { content: [{ top_logprobs: [{ token: letter, logprob: -0.01 }] }] } }] }))
+    const home = path.join(dir, 'home'), work = path.join(dir, 'work'); fs.mkdirSync(home); fs.mkdirSync(work)
+    const bridge = new Bridge(e, () => ({ mode: 'work', quant: 'auto', backend: 'auto', ctx: 32768, level: 1, max: 4096, idle: 10 }), home, work); await bridge.listen(); let aloud = true; bridge.aloud = () => aloud
+    const tools = ['read', 'glob'].map((name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: { file_path: { type: 'string' } } } } })), post = (route, sid, body = '') => fetch(`http://127.0.0.1:${bridge.port}${route}`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': sid }, body }).then((r) => r.text()); let n = 0
+    const thinks = async (question) => { const sid = 'k' + ++n, from = sent.length; await post('/event/start', sid); await post('/v1/chat/completions', sid, JSON.stringify({ model: 'local', stream: true, tools, messages: [{ role: 'system', content: 'You help.' }, { role: 'user', content: question }], fc_session: { turn: 1, step: 1, question, access: 'ask' } })); const b = sent[from]; assert.equal(b.chat_template_kwargs.enable_thinking, b.reasoning_budget_tokens > 0); return b.chat_template_kwargs.enable_thinking }
+    assert.equal(await thinks('Explain how a mortgage works.'), false, 'known, and asked aloud'); assert.ok(asked > 0)
+    aloud = false; assert.equal(await thinks('Explain how a mortgage works.'), true, 'typed: as before'); aloud = true
+    letter = 'L'; assert.equal(await thinks('Is the printer connected to it?'), true, 'something to look at'); letter = '?'; assert.equal(await thinks('Explain how a mortgage works.'), true, 'a doubt')
+    letter = 'K'; assert.equal(await thinks('What is 17 times 23?'), false, 'the app has worked it out'); assert.equal(await thinks('I have three boxes. All labels are wrong. One holds apples, one holds pears, one holds both. From which box do I draw one fruit to name all three?'), true, 'a riddle needs its thought')
+    await bridge.close?.(); server.close() }
+  pass('less silence: sorted in the pause, and no thought before what is known')
 
   // ---- the natural voice fits the engine that the app ships
   const parts = JSON.parse(read('setup', 'parts.json')), text = JSON.stringify(parts), program = fs.readFileSync(at('alfred-voice.exe'))

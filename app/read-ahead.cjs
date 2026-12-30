@@ -21,11 +21,15 @@ function pick(home, ctx) {
     if (best && far(best) < 0.7) return best
   }
 }
-const same = (a, b) => JSON.stringify([a.system, a.tools]) === JSON.stringify([b.system, b.tools])
+const same = (a, b) => JSON.stringify([a.system, a.tools, a.first]) === JSON.stringify([b.system, b.tools, b.first])
+// The note about the session is the same in every chat of a project. It stands between the rules and the request.
+const INFO = /^\s*<system-reminder>\s*The following information describes your current session[:.]/
+const first = (messages) => (typeof messages[1]?.content === 'string' && INFO.test(messages[1].content) ? { role: 'user', content: messages[1].content } : undefined)
 // Called with the start of a real new chat. The file follows by itself when an update or a setting changes it.
 function keep(home, head) {
   const all = list(file(home)), known = all.find((x) => Math.abs(Math.log(x.ctx / head.ctx)) < 0.2)
-  if (known && same(known, head)) return false
+  // A long request stands before that note, so there it is not found. The one of the chat before it still counts.
+  if (known && same(known, { ...head, first: head.first || known.first })) return false
   const next = [head, ...all.filter((x) => x !== known)].slice(0, MOST), at = file(home), tmp = at + '.new'
   try {
     fs.writeFileSync(tmp, JSON.stringify(next))
@@ -64,17 +68,17 @@ class Ahead {
     const b = this.bridge
     return !!b.turns?.size && Date.now() - (b.engine.last || 0) < 6e5
   }
-  read(system, { tools, think }, signal) {
+  read(system, { tools, think, first }, signal) {
     return this.bridge.engine.json('/v1/chat/completions', {
       model: 'FinalCommand', stream: false, max_tokens: 1, temperature: 0, cache_prompt: true,
-      messages: [system, { role: 'user', content: 'Hello' }], tools, chat_template_kwargs: think,
+      messages: [system, ...(first ? [first] : []), { role: 'user', content: 'Hello' }], tools, chat_template_kwargs: think,
     }, signal)
   }
   // Once is enough: every chat that goes on from there keeps the point. "last" is emptied when a chat had to be read from its first word.
   async common(head, signal) {
     const { system, tools } = head, [same] = system.content.split(DIFFERS), now = JSON.stringify([same, tools])
     if (same === system.content || now === this.last) return
-    await this.read({ ...system, content: same }, head, signal)
+    await this.read({ ...system, content: same }, { ...head, first: undefined }, signal)
     this.last = now
   }
   async look() {
@@ -89,8 +93,8 @@ class Ahead {
       const signal = AbortSignal.any([stop.signal, b.abort.signal])
       this.last = ''
       await this.common(head, signal)
-      // A fast PC reads the rest in no time, and one saved point less leaves room for the chats.
-      if (!this.last || slow(e)) await this.read(head.system, head, signal)
+      // A fast PC reads the rest in no time, and one saved point less leaves room for the chats. Only somebody who talks notices the half second.
+      if (!this.last || slow(e) || b.listens?.()) await this.read(head.system, head, signal)
       if (this.key() === key) this.done = key
       return true
     } catch {
@@ -107,4 +111,4 @@ const slow = (engine) => {
   const s = engine.state || {}
   return !!engine.sortsSlowly || ((s.read || require('./device-tuning.cjs').recall(s.hardware, s.model).read || (s.backend === 'cpu' ? 1 : 999)) < 300)
 }
-module.exports = { Ahead, keep, pick, slow }
+module.exports = { Ahead, keep, pick, first, slow }

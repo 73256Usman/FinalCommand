@@ -985,7 +985,9 @@ class Bridge {
       if (session) left.set(session, gone)
       if (left.size > 100) left.delete(left.keys().next().value)
       if (!compress) require('./overflow.cjs').again(body.messages, { kept, gone })
-      if (body.stream && !compress && !lookup) this.aloud?.(session, body.messages)
+      const spoken = body.stream && !compress && !lookup && this.aloud?.(session, body.messages)
+      // A thought before the first word is a second of silence. What the model knows by heart needs none, and a step that has to look keeps it.
+      if (spoken && liveTurn?.known && !liveTurn.truth?.act && body.messages.at(-1)?.role !== 'tool') body.chat_template_kwargs.enable_thinking = false
       let used = await measurePrompt(body.messages)
       // Close to the end of the room, old pictures are the first to go. They have been looked at.
       if (images.count && used + 1280 > capacity) {
@@ -1251,7 +1253,7 @@ class Bridge {
       const isMidToolStep = mode === 'work' && body.messages.at(-1)?.role === 'tool' && !!body.tools?.length
       const adaptedThink = baseThink && isMidToolStep ? Math.max(256, Math.floor(baseThink * 0.65)) : baseThink
       body.reasoning_budget_tokens =
-        lookup || mode === 'internal' ? 0 : Math.min(adaptedThink, Math.floor(cap * 0.5), o.thought ?? Infinity)
+        lookup || mode === 'internal' || !body.chat_template_kwargs.enable_thinking ? 0 : Math.min(adaptedThink, Math.floor(cap * 0.5), o.thought ?? Infinity)
       body.temperature =
         focused ||
         (reviewing && evidence) ||
@@ -1289,7 +1291,7 @@ class Bridge {
             Object.assign(sent, { messages: liveTurn.greeting, tools: undefined, tool_choice: undefined, parallel_tool_calls: undefined, reasoning_budget_tokens: 0, chat_template_kwargs: { enable_thinking: false } })
             this.ahead.again()
           } else {
-            const head = { ctx: eng.state.ctx, system: sent.messages[0], tools: body.tools, think: body.chat_template_kwargs }
+            const head = { ctx: eng.state.ctx, system: sent.messages[0], tools: body.tools, think: body.chat_template_kwargs, first: ahead.first(sent.messages) }
             ahead.keep(this.home, head)
             // The chat before it is over for now, so nothing calls it back.
             eng.keep?.clear()

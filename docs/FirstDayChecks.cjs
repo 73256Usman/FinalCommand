@@ -150,7 +150,7 @@ const me = require('../app/about-me.cjs')
   for (const t of ['hi', 'Hey there!', 'good morning', 'thanks a lot', "what's up", 'hola', '你好', 'how are you?']) check(greeting(t), t)
   for (const t of ['hi, delete the old logs', 'good morning routine for kids', 'test the login page', 'ok', 'thank you letter to my boss', 'hey what is 2+2', 'yo mama joke', '']) check(!greeting(t), t || 'nothing')
   // The start of every chat is read while nobody waits, and a message from the person comes first.
-  const { Ahead, keep, pick, slow: slowPc } = require('../app/read-ahead.cjs'), home = path.join(base, 'home'); fs.mkdirSync(home)
+  const { Ahead, keep, pick, first, slow: slowPc } = require('../app/read-ahead.cjs'), home = path.join(base, 'home'); fs.mkdirSync(home)
   const head = (n, ctx) => ({ ctx, system: { role: 'system', content: 'rules ' + n }, tools: [{ type: 'function', function: { name: 't' + n } }], think: { enable_thinking: true } })
   check(keep(home, head(1, 8192)) && !keep(home, head(1, 8192)) && keep(home, head(2, 50000)), 'Only something new is written')
   check(pick(home, 9000).system.content === 'rules 1' && pick(home, 40000).system.content === 'rules 2', 'The size that fits')
@@ -175,6 +175,12 @@ const me = require('../app/about-me.cjs')
   check((await now4({ ...rules('Ask.'), tools: [] })) === 'You help.' && !(await now4({ ...rules('Auto.'), tools: [] })), 'Other tools need it once')
   ahead.last = ''; check((await now4({ ...rules('Auto.'), tools: [] })) === 'You help.', 'Also after a chat that was read from its first word')
   engine.state.ctx = 900000; engine.readyAt = 3; check(!(await ahead.look()), 'Nothing that fits')
+  // The note about the session stands behind the rules and is the same in the next chat. Who talks to the app gets it read ahead too.
+  const info = { role: 'user', content: '<system-reminder>\nThe following information describes your current session:\nx' }, whole = { ...rules('Ask.'), first: first([rules('Ask.').system, info, { role: 'user', content: 'Hi' }]) }
+  check(whole.first.content === info.content && !first([info, { role: 'user', content: 'Hi' }]), 'Only that note is taken for it')
+  engine.state.ctx = 8192; engine.readyAt = 4; check(keep(home, whole) && !keep(home, whole) && !keep(home, rules('Ask.')) && (await ahead.look()) && said().length === 1, 'A fast PC reads only the common part')
+  b.listens = () => true; engine.readyAt = 5; await ahead.look()
+  check(asked.length === 2 && asked[0].messages.length === 2 && asked[1].messages[1].content === info.content && asked[1].messages.length === 3, 'With the voice on, everything up to the first request'); said()
   check(slowPc({ state: { backend: 'cpu' } }) && slowPc({ sortsSlowly: true }) && !slowPc({ state: { backend: 'cuda' } }), 'What a slow PC is')
   for (const x of JSON.parse(read('app', 'opening.json'))) check(x.tools.length > 3 && !/[A-Z]:\\+Users|\/home\/|@[a-z]+\.com/i.test(JSON.stringify(x)), 'The shipped start holds nothing of a person')
   // It only saves time while it is word for word what the app sends. After a change of a tool, a new one has to be shipped.

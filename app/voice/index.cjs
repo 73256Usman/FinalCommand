@@ -24,9 +24,9 @@ function slower(pcm, rate) {
 class Voice {
   // options: the settings of the app. page: opens the hidden page that has the microphone and the speaker.
   // put: writes a request into the open chat and sends it. halt: ends what a chat is writing. answer: the last answer of a chat. ask: one short question to the model.
-  // record: gets the times of each talk, see diary.cjs.
-  constructor({ root, dir, temp, node, python, engine, options, page, put, halt = () => {}, answer, ask, record = () => {}, save = () => {}, tell = () => {}, note = () => {}, slip = () => {}, card = () => true, parts, rest = REST }) {
-    Object.assign(this, { root, dir, temp, node, python, engine, options, page, put, halt, answer, ask, save, tell, note, slip, card, rest })
+  // record: gets the times of each talk, see diary.cjs. soon: gets the words that are most likely the whole request, a moment before they are sent.
+  constructor({ root, dir, temp, node, python, engine, options, page, put, halt = () => {}, answer, ask, soon = () => {}, record = () => {}, save = () => {}, tell = () => {}, note = () => {}, slip = () => {}, card = () => true, parts, rest = REST }) {
+    Object.assign(this, { root, dir, temp, node, python, engine, options, page, put, halt, answer, ask, soon, save, tell, note, slip, card, rest })
     this.parts = parts || new Parts(dir, { python })
     this.big = new CardVoice({ app: root, files: this.parts.at('main'), tell: () => this.show() })
     this.phase = 'idle'
@@ -500,6 +500,7 @@ class Voice {
       this.reveal(text)
       const over = await tone, after = speech.patience(text, over, why === 'again' && !this.sure[0])
       this.tellEar({ ends: part, after })
+      if (text && after < 1.5) this.soon(why === 'again' ? speech.onward(text) : text)
       this.diary.add('pauses', { at: Math.round((length / 16000) * 10) / 10, words: speech.count(text), ...(over !== undefined && { over: Math.round(over * 100) / 100 }), wait: after, took: Date.now() - began, level })
       // A long request is not written again and again from its beginning. It is only divided where a sentence ends.
       if (sound.length > (/[.!?]$/.test(text) ? 10 : 25) * 32000) { this.sure = [...this.sure.slice(0, cuts + 1), text]; this.tellEar({ cut: part }) }
@@ -659,14 +660,19 @@ class Voice {
   // After the first tool a thought of this many tokens is enough to see what comes next. With more room the model often wrote its whole answer
   // there, left the reply empty and had to be asked again.
   thought(sid) { return this.ready && this.live.get(sid)?.used ? THOUGHT : undefined }
-  // The model hears that these words were spoken, so that its first sentences can be told as they are.
+  // The model hears that these words were spoken, so that its first sentences can be told as they are. True when that is so for the last request.
   aloud(sid, messages) {
-    if (!this.on || !this.mine.size) return
+    if (!this.on || !this.mine.size) return false
+    let last = false
     for (const m of messages) {
       if (m.role !== 'user') continue
       const part = typeof m.content === 'string' ? m : (m.content || []).findLast((p) => p.type === 'text'), key = part === m ? 'content' : 'text'
-      if (part && this.mine.has(flat(part[key]))) part[key] += manner.aloud(this.options.voiceStyle, this.call, speech.wantsAll(part[key]))
+      if (!part) continue
+      const mine = this.mine.has(flat(part[key]))
+      if (mine || !/^\s*</.test(part[key])) last = mine
+      if (mine) part[key] += manner.aloud(this.options.voiceStyle, this.call, speech.wantsAll(part[key]))
     }
+    return last
   }
   // Tells an answer while it is still being written. What the person adds before the first word of it belongs to the request.
   story(sid, question) {

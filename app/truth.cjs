@@ -422,6 +422,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     const clock = !total && require('./clock.cjs').answer(ask)
     const lists = !total && !clock && mode === 'work' && ask.length < 2000 && folder && tools.has('run_python') ? require('./payment-list.cjs') : null, paid = lists?.first(ask, lists.named(ask, folder).map((file) => ({ file, as: path.relative(folder, file) })))
     const exact = !total && !clock && !paid ? await require('./quantitative.cjs').settled(ask, signal) : ''
+    // What the app or the model knows at once. Somebody who talks is not kept waiting with a thought about it.
+    turn.known = !paid && !!(clock || exact || total)
     if (paid) turn.truth = paid
     else if (clock) turn.truth = { note: clock }
     else if (exact) turn.truth = { note: `The app calculated this exactly: ${exact}. Give this result, rounded as usual. Do not calculate it yourself.` }
@@ -542,10 +544,11 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // Asked before the model sorts the message: it took such a question for one about the world. A file that only sounds like it is not opened instead.
     const told = (!turn.truth || turn.truth.open) && mode === 'work' && tools.size && (await mentioned(ask, folder, signal))
     if (told) turn.truth = { act: !lookup.showed(before), home: true, note: told }
-    let need = ''
+    let need = '', sorted
     if (!turn.truth && mode === 'work' && tools.size && cheapest && ask.length < 1200) {
       const alone = !before.some((m) => m.role === 'assistant')
-      need = alone && require('./need.cjs').greeting(ask) ? 'talk' : await require('./need.cjs').sort(engine, ask, signal).catch(() => { signal.throwIfAborted() })
+      need = alone && require('./need.cjs').greeting(ask) ? 'talk' : await require('./need.cjs').sort(engine, ask, signal, (p) => { sorted = p }).catch(() => { signal.throwIfAborted() })
+      turn.known = need === 'talk' || (sorted?.K > 0.5 && !require('./need.cjs').works(ask) && !calc.needed(ask) && !calc.puzzle(ask) && !lookup.problem(ask) && !lookup.riddle(ask))
       // Later in a chat the answer can already stand above, and "ok" can be a go ahead. A look that failed has shown nothing.
       const fresh = !lookup.showed(before)
       // "Yorick doesn't have hooks": the answer before came from the model's own mind, so another one from there is no better.
@@ -566,6 +569,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // All of it stands in the question, and the steps are not plain ones.
     if (!turn.truth && !need && mode === 'work' && tools.size && cheapest && !ask.match(FILE) && !require('./read-ahead.cjs').slow(engine) && (lookup.problem(ask) || calc.puzzle(ask))) {
       const said = await calc.think(engine, ask, level, signal).catch(() => { signal.throwIfAborted() })
+      if (said) turn.known = true
       if (said) turn.truth = { worked: true, note: 'You have already thought this question through, with this result:\n' + said + '\nAnswer with this result now, in the language of the person: the result first, then the few steps that lead to it. Do not work it out in another way.' }
     }
     // Several facts in a row: the model writes a fluent answer and sounds sure of it, also where one link of the chain is made up.
