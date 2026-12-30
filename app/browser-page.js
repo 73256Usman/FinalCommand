@@ -929,6 +929,8 @@
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   // What a person would call the way out of a window: a cross, or words that turn its offer down. "Cancel" is none of them: it can end what the request is about.
   const LEAVE = /^\(?(?:close|dismiss|no,? thanks?(?:[,.!:] ?.{0,80})?|no thank you|not now|maybe later|later|skip(?: (?:ad|this|for now))?|got it|continue (?:to (?:the )?(?:site|page|article)|without (?:accepting|agreeing|subscribing|registering|signing (?:in|up)|logging in|(?:an? )?(?:account|subscription)|ads?|supporting(?: us)?))|remind me later|schließen|nein danke|fermer|non merci|cerrar|no gracias|[x×✕✖⨯╳])\)?(?: (?:[\w'’-]+ ){0,3}(?:ad|dialog|modal|popup|pop-up|window|banner|message|overlay|layer|lightbox|prompt|notice|notification|announcement|info|promo|tooltip|toast|cart|basket|bag|menu|navigation|drawer|panel|side ?bar|sheet|filters?|search|gallery|preview|viewer|player|video|chat|widget|details|form))?\)?[.!]?$/i
+  // A riddle that keeps programs out: a piece to pull into its place, or a handle to slide. It stays with the person.
+  const RIDDLE = /captcha|geetest|yidun|datadome|arkose|(?:^|[\s_-])nc_\d|btn_slide|(?:slider?|puzzle|jigsaw)[-_]?(?:verify|verification|puzzle|piece)|(?<!\p{L})(?:slide|drag|swipe|pull|move|schieb\w*|zieh\w*|wisch\w*|gliss\w+|desli[zc]\w+|arrastr\w+)(?!\p{L})[^.!?]{0,60}(?:(?<!\p{L})to (?:verify|unlock|prove|secure your|complete the (?:puzzle|captcha|verification|security))|puzzle ?(?:piece|teil)|(?<!\p{L})(?:human|robot|mensch|roboter|humain|humano)(?!\p{L})|verifizier|entsperr|vérifi|déverrouill|verifica|desbloque)|[拖滑][^。]{0,20}(?:验证|拼图)|验证[^。]{0,10}[拖滑]/iu
   const spots = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.2], [0.5, 0.8], [0.08, 0.5], [0.92, 0.5]]
   const hit = (doc, x, y) => {
     let top = doc.elementFromPoint(x, y)
@@ -939,6 +941,16 @@
     }
     return top
   }
+  const middle = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 }), inView = ({ x, y }) => x > 4 && y > 4 && x < innerWidth - 4 && y < innerHeight - 4
+  // The place of a point in the window, for what stands in a frame of the page.
+  const outside = (doc, x, y) => {
+    for (let w = doc.defaultView; w !== window && w.frameElement; w = w.parent) { const f = w.frameElement.getBoundingClientRect(); x += f.left; y += f.top }
+    return { x, y }
+  }
+  // Where a part stands in the box around it. Scrolling is no move.
+  const away = (x) => { const b = x.getBoundingClientRect(), on = up(x), r = on?.getBoundingClientRect(); return { x: b.left - (r?.left || 0) + (on?.scrollLeft || 0), y: b.top - (r?.top || 0) + (on?.scrollTop || 0) } }
+  // The page and the frames in it that belong to it. A mouse or a key is heard by the one in which it happens.
+  const worlds = () => [window, ...[...document.querySelectorAll('iframe')].flatMap((f) => { try { return f.contentWindow.document ? [f.contentWindow] : [] } catch { return [] } })]
   // A clock, a bar that fills up or an advert changes the same spot again and again. That is no reason to wait for it.
   // With every step on the page the count starts anew, because the answer to each of them often comes into the same spot as well.
   let times = new WeakMap()
@@ -997,11 +1009,12 @@
       return said.length ? 2 : all.length ? 1 : 0
     },
     // Where to click. Something lying on top of it is reported instead of being clicked by mistake.
-    async at(n) {
+    // any: also something greyed out, for the mouse that only stays over it.
+    async at(n, any) {
       const e = find(n)
       if (!e) return { error: 'gone' }
       const say = about(e, kind(e) || 'part')
-      if (e.disabled || e.getAttribute('aria-disabled') === 'true') return { error: 'disabled', say }
+      if (!any && (e.disabled || e.getAttribute('aria-disabled') === 'true')) return { error: 'disabled', say }
       if (/^I?FRAME$/.test(e.tagName)) return { say, name: name(e), frame: elsewhere(e)?.href || '' }
       const big = (x) => seen(x) && [...x.getClientRects()].some((r) => r.width > 3 && r.height > 3)
       // What a person presses is the drawn box, the label or the frame around it when the part itself is only a dot.
@@ -1011,10 +1024,13 @@
       const what = { say, code: e.getAttribute('onclick') || '', name: name(e), kind: kind(e), secret: secret(e), covered: '', link: e.closest('a')?.href || '', submit: e.type === 'submit' || (e.tagName === 'BUTTON' && !!e.form && e.type !== 'button') }
       // A link in a closed menu has no place on the screen.
       if (!big(spot)) return { ...what, hidden: true }
-      spot.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
-      await wait(60)
-      const b = [...spot.getClientRects()].find((r) => r.width > 1 && r.height > 1) || spot.getBoundingClientRect(), doc = e.ownerDocument
+      const doc = e.ownerDocument, box = () => [...spot.getClientRects()].find((r) => r.width > 1 && r.height > 1) || spot.getBoundingClientRect()
       const label = (top) => !!e.labels && [...e.labels].some((l) => l.contains(top)), free = (top) => !top || spot.contains(top) || top.contains(e) || label(top)
+      // What is in view and free stays where it is: a menu that opened under the mouse closes when the page moves away from it.
+      const calm = () => { const c = middle(box()), top = hit(doc, c.x, c.y); return !!top && spot.contains(top) && inView(outside(doc, c.x, c.y)) }
+      if (!calm()) spot.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+      await wait(60)
+      const b = box()
       let x = b.left + b.width / 2, y = b.top + b.height / 2
       const top = hit(doc, x, y), mine = inside(e, kind(e))
       let over = free(top) ? null : top, press = false
@@ -1052,10 +1068,7 @@
           beside = { keys: !home && !typed, ...spare(l, home) }
         }
       }
-      for (let w = doc.defaultView; w !== window && w.frameElement; w = w.parent) {
-        const f = w.frameElement.getBoundingClientRect()
-        x += f.left; y += f.top
-      }
+      ;({ x, y } = outside(doc, x, y))
       return { ...what, x, y, press, covered: over ? cut(clean(front(over, e).innerText || over.getAttribute('aria-label') || over.title || (over.tagName === 'IFRAME' && elsewhere(over)?.host) || over.tagName.toLowerCase()), 80) : '', way, leave, beside, fades: brief }
     },
     // A window that is hidden or minimised gets no mouse and no keys. So each one is watched for,
@@ -1063,8 +1076,7 @@
     watch(...types) {
       const w = (globalThis.fcSeen = { [types[0]]: false })
       const hear = (e) => { if (e.isTrusted) w[types[0]] = true }
-      const all = [window, ...[...document.querySelectorAll('iframe')].flatMap((f) => { try { return f.contentWindow.document ? [f.contentWindow] : [] } catch { return [] } })]
-      for (const x of all) for (const type of types) x.addEventListener(type, hear, { capture: true, once: true })
+      for (const x of worlds()) for (const type of types) x.addEventListener(type, hear, { capture: true, once: true })
     },
     async arrived(type, ms = 400) {
       const w = globalThis.fcSeen
@@ -1072,14 +1084,132 @@
       for (const end = Date.now() + ms; !w[type] && Date.now() < end; ) await wait(20)
       return w[type]
     },
-    press(n) {
+    // how: double, right, or over for a mouse that only stays there.
+    press(n, how = '') {
       const e = find(n)
       if (!e) return false
+      const b = e.getBoundingClientRect(), right = how === 'right', at = { bubbles: true, cancelable: true, composed: true, view: window, button: right ? 2 : 0, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 }
+      const fire = (x, t, more) => x.dispatchEvent(new (t.startsWith('p') ? PointerEvent : MouseEvent)(t, { ...at, buttons: /down$/.test(t) ? (right ? 2 : 1) : 0, ...(t.startsWith('p') ? { pointerType: 'mouse', isPrimary: true } : {}), ...more }))
+      if (how === 'over') {
+        for (const t of ['pointerover', 'mouseover']) fire(e, t)
+        // Each box around it hears of its own that the mouse came in.
+        for (let p = e; p; p = up(p)) for (const t of ['pointerenter', 'mouseenter']) fire(p, t, { bubbles: false })
+        for (const t of ['pointermove', 'mousemove']) fire(e, t)
+        return true
+      }
       e.focus?.({ preventScroll: true })
-      const b = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 }
-      for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) e.dispatchEvent(new (t.startsWith('p') ? PointerEvent : MouseEvent)(t, { ...at, buttons: /down$/.test(t) ? 1 : 0, ...(t.startsWith('p') ? { pointerType: 'mouse', isPrimary: true } : {}) }))
-      if (e.click) e.click()
-      else e.dispatchEvent(new MouseEvent('click', at))
+      for (let i = 1; i <= (how === 'double' ? 2 : 1); i++) {
+        for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) fire(e, t, { detail: i })
+        if (right) fire(e, 'contextmenu')
+        else if (e.click) e.click()
+        else fire(e, 'click', { detail: i })
+      }
+      if (how === 'double') fire(e, 'dblclick', { detail: 2 })
+      return true
+    },
+    // The one part that carries these words, also where nothing waits for a click: a row, the cell of a table, a picture. What can be clicked is named as such.
+    // near: of several, the one that stands closest to this part is meant, such as the entry of the same list.
+    spot(words, near) {
+      const w = clean(words).toLowerCase(), whole = wordsOf(w), says = (e) => clean(e.tagName === 'IMG' ? e.alt || e.title : kind(e) ? name(e) : clean(e.textContent) || told(e, 'aria-label', 'title')).toLowerCase(), fits = (e) => whole.test(says(e))
+      const all = new Set(w ? every('*').filter((e) => !SKIP.test(e.tagName) && !/^(?:BODY|HTML|OPTION|OPTGROUP|TITLE)$/.test(e.tagName) && (e.tagName === 'IMG' || kind(e) || e.textContent.length < 2000) && fits(e) && seen(e)) : [])
+      // The innermost one is meant, and not every box around it.
+      for (const e of [...all]) for (let p = up(e); p; p = up(p)) all.delete(p)
+      const lift = (e) => { for (let p = e, i = 0; p && i < 5; p = up(p), i++) if (kind(p)) return p.matches('a,button,label,[role=button],[role=link],[role=tab],[role=option],[role^=menuitem]') ? (fits(p) ? p : e) : clean(p.textContent) === clean(e.textContent) ? p : e; return e }
+      // Words that only a closed part of it holds are not on the page yet.
+      const some = [...new Set([...all].filter((e) => e.tagName === 'IMG' || kind(e) || !clean(e.textContent) || whole.test(clean(e.innerText ?? e.textContent).toLowerCase())).map(lift))], same = some.filter((e) => says(e) === w)
+      let left = same.length ? same : some
+      const by = left.length > 1 && near && find(near)
+      if (by) {
+        const far = (e) => { let i = 0; for (let p = by; p && !holds(p, e); p = up(p)) i++; return i }, way = left.map(far), least = Math.min(...way), close = left.filter((e, i) => way[i] === least && e !== by)
+        if (close.length === 1) left = close
+      }
+      // Equal ones are told apart by the heading under which they stand.
+      const heads = left.length > 1 && new Set(left.map(says)).size < left.length ? every('h1,h2,h3,h4,h5,h6,legend,caption').filter(seen) : [], under = (e) => { const h = heads.findLast((h) => h.compareDocumentPosition(e) & 4); return h ? `, under "${cut(clean(h.innerText), 60)}"` : '' }
+      return { n: left.length === 1 ? id(left[0]) : 0, all: left.slice(0, 15).map((e) => about(e, kind(e) || (e.tagName === 'IMG' ? 'picture' : 'part')) + under(e)) }
+    },
+    // The note that the system shows over a part after a moment. It stands nowhere on the page.
+    note(n) { for (let p = find(n), i = 0; p && i < 4; p = up(p), i++) { const s = clean(p.getAttribute('title') || [...p.children].find((c) => c.tagName === 'title')?.textContent); if (s) return s === clean(p.innerText) ? '' : cut(s, 300) } return '' },
+    // Before something is pulled: the place where a hand takes hold of it, whether that is a riddle for a person, and where it stands now.
+    pulls(n) {
+      const e = find(n), chain = []
+      if (!e) return { error: 'gone' }
+      // Many a row is only taken at its handle, and a card that the browser itself carries not at a link or a picture in it: that would go alone.
+      const grabs = (x) => /^(?:grab|grabbing|move|all-scroll|\w+-resize)$/.test(getComputedStyle(x).cursor), own = e.closest('[draggable=true]'), row = e.closest('li,tr,[role=listitem],[role=row],[role=option],[role=treeitem]') || e
+      const handle = !own && !grabs(e) && [...row.querySelectorAll('*')].find((x) => seen(x) && (grabs(x) || /(?:^|[-_ ])(?:drag|grip|handle|reorder)(?![a-z])/i.test(told(x, 'class', 'aria-label', 'title', 'data-testid'))))
+      let base = own || handle || e, r
+      const doc = base.ownerDocument
+      const alone = (x) => { for (let p = x; p; p = up(p)) { const d = p.getAttribute('draggable'); if (d === 'true' || (d !== 'false' && p.matches('a[href],img'))) return p } return null }
+      const at = ([i, j]) => ({ x: r.left + r.width * i, y: r.top + r.height * j }), clear = (p) => { const x = hit(doc, p.x, p.y), c = x?.closest('button,input,select,textarea,[contenteditable]'); return !!x && holds(base, x) && alone(x) === own && (!c || c === base || !holds(base, c)) }
+      const take = (x) => { base = x; r = x.getBoundingClientRect(); return spots.map(at).find(clear) }
+      if (!inView(outside(doc, middle(base.getBoundingClientRect()).x, middle(base.getBoundingClientRect()).y))) base.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+      const first = base
+      let p = take(first)
+      // Of a link or a picture on a card, the card beside it is meant.
+      for (let x = up(first), i = 0; !p && !own && x && x !== document.body && i < 3 && x.getBoundingClientRect().height < innerHeight / 2; x = up(x), i++) p = take(x)
+      if (!p) { take(first); p = at(spots[0]) }
+      for (let x = base; x && x !== document.body && chain.length < 5; x = up(x)) chain.push(x)
+      const w = (globalThis.fcPull = { was: chain.map((x) => ({ p: x, on: up(x), i: [...(up(x)?.children || [])].indexOf(x), ...away(x) })), start: null, over: null, from: outside(doc, p.x, p.y) })
+      for (const x of worlds()) for (const [type, k] of [['dragstart', 'start'], ['dragover', 'over']]) x.addEventListener(type, (ev) => { if (globalThis.fcPull === w) w[k] = ev }, true)
+      return { ...w.from, wide: innerWidth, high: innerHeight, riddle: chain.some((x) => RIDDLE.test(`${told(x, 'id', 'class', 'aria-label', 'title')} ${x.textContent.length < 300 ? clean(x.textContent) : ''}`)) }
+    },
+    // The browser itself carries it from here on, and the page has nothing against that.
+    lifted: () => !!globalThis.fcPull?.start && !fcPull.start.defaultPrevented,
+    // Whether the place over which it hangs takes it. off: the next one is asked anew.
+    takes(off) { const w = globalThis.fcPull, is = !!w?.over?.defaultPrevented; if (off && w) w.over = null; return is },
+    // Whether it stands somewhere else by now, or is gone. Something that is still on its way back has not moved.
+    async moved() {
+      const w = globalThis.fcPull
+      if (!w) return true
+      const place = () => w.was.map(({ p }) => (p.isConnected ? Object.values(away(p)).map(Math.round) : '')).join()
+      for (let last = '', i = 0; i < 12; i++) { const at = place(); if (at === last) break; last = at; await wait(100) }
+      return w.was.some(({ p, on, i, x, y }) => { if (!p.isConnected || up(p) !== on || [...on.children].indexOf(p) !== i) return true; const at = away(p); return Math.abs(at.x - x) > 3 || Math.abs(at.y - y) > 3 })
+    },
+    // Where to let go: over a part, or, where it is only the name of a column, over the list below that name and the box around both.
+    // go: brings it into view, which must not happen before something is taken hold of.
+    lands(n, from, go) {
+      const e = find(n), f = find(from)
+      if (!e) return { error: 'gone' }
+      const big = (x) => { const r = x.getBoundingClientRect(); return seen(x) && r.width > 30 && r.height > 20 }, all = [e]
+      if (!e.closest('li,tr,[draggable=true],[role=listitem],[role=row],[role=option],[role=treeitem]')) for (let p = e, i = 0; p && p !== document.body && i < 3 && !(f && p !== e && holds(p, f)); p = up(p), i++) {
+        for (let x = p.nextElementSibling; x; x = x.nextElementSibling) if (big(x) && !(f && holds(x, f))) { all.push(x); break }
+        const box = up(p)
+        if (box && box !== document.body && big(box) && !(f && holds(box, f))) all.push(box)
+      }
+      const place = (x) => { const p = middle(x.getBoundingClientRect()); return outside(x.ownerDocument, p.x, p.y) }
+      if (go && !inView(place(e))) e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+      const places = [...new Set(all)].map(place)
+      return { all: (go ? places.filter(inView) : places).slice(0, 3) }
+    },
+    // The same without a mouse, for a window that nobody sees: first with the means of the browser, and where the page does not use them, step by step as a mouse goes.
+    async carry(ends) {
+      const from = globalThis.fcPull?.from
+      if (!from || !ends.length) return false
+      // The part under a point, with the point as its own page counts it.
+      const under = (p) => { let doc = document, x = hit(doc, p.x, p.y); while (framed(x)) { const r = x.getBoundingClientRect(); p = { x: p.x - r.left, y: p.y - r.top }; doc = framed(x); x = hit(doc, p.x, p.y) } return { x: x || doc.body, p } }
+      const at = (p) => ({ bubbles: true, cancelable: true, composed: true, view: window, clientX: p.x, clientY: p.y }), on = under(from).x
+      const mouse = (t, to, held) => { const { x, p } = under(to); for (const k of ['pointer' + t, 'mouse' + t]) x.dispatchEvent(new (k.startsWith('p') ? PointerEvent : MouseEvent)(k, { ...at(p), button: t === 'move' && k.startsWith('p') ? -1 : 0, buttons: held ? 1 : 0, ...(k.startsWith('p') ? { pointerType: 'mouse', isPrimary: true, pointerId: 1 } : {}) })) }
+      mouse('down', from, true)
+      await wait(250)
+      const src = on.closest('[draggable=true]'), data = new DataTransfer(), fire = (t, to) => { const { x, p } = under(to); return x.dispatchEvent(new DragEvent(t, { ...at(p), dataTransfer: data })) }
+      if (src && src.dispatchEvent(new DragEvent('dragstart', { ...at(from), dataTransfer: data }))) {
+        let end = ends[0]
+        for (const p of ends) {
+          fire('dragenter', p)
+          await wait(30)
+          // The place says that it takes it by stopping what the browser would do.
+          const no = fire('dragover', p)
+          await wait(30)
+          if (!no) { fire('dragover', p); fire('drop', (end = p)); break }
+          fire('dragleave', p)
+        }
+        src.dispatchEvent(new DragEvent('dragend', { ...at(end), dataTransfer: data }))
+        return true
+      }
+      const to = ends[0]
+      for (let k = 1; k <= 14; k++) { mouse('move', { x: from.x + ((to.x - from.x) * k) / 14, y: from.y + ((to.y - from.y) * k) / 14 }, true); await wait(16) }
+      mouse('move', to, true)
+      await wait(120)
+      mouse('up', to, false)
       return true
     },
     key(key) {
@@ -1327,8 +1457,10 @@
       const w = clean(words).toLowerCase(), all = w ? every('a,button,input,select,textarea,summary,[role],[onclick],[tabindex],label,li,td,div,span,svg').filter((e) => seen(e) && kind(e)) : []
       // "No" is not in "Publish now".
       const whole = wordsOf(w)
-      const same = all.filter((e) => name(e).toLowerCase() === w), some = same.length ? same : all.filter((e) => whole.test(name(e).toLowerCase()))
-      return { n: some.length === 1 ? id(some[0]) : 0, all: some.slice(0, 8).map((e) => about(e, kind(e))) }
+      const same = all.filter((e) => name(e).toLowerCase() === w), near = same.length ? same : all.filter((e) => whole.test(name(e).toLowerCase()))
+      // An entry of a menu and the link in it are one thing.
+      const some = near.filter((e) => !near.some((x) => x !== e && name(x) === name(e) && holds(x, e)))
+      return { n: some.length === 1 ? id(some[0]) : 0, exact: same.length > 0, all: some.slice(0, 8).map((e) => about(e, kind(e))) }
     },
     // Enter begins a new line here, and what was typed still stands in the field. Some keep a hint of their own in it, which is no text of anybody.
     lined: (n, text) => { const e = find(n), t = clean(text); return !!e && !!t && (e.tagName === 'TEXTAREA' || e.isContentEditable) && clean(e.isContentEditable ? e.innerText : e.value).includes(t) && !/^(?:combobox|searchbox)$/.test(e.getAttribute('role')) },
