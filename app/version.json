@@ -1,9 +1,10 @@
 {
-  "version": "0.9.17",
+  "version": "0.9.18",
   "notes": [
-    "The message box glides to the bottom when you send. Before, it jumped there and its frame flashed white.",
-    "In a new chat the box takes its place first. Then its light comes on softly.",
-    "When an answer is finished, the light keeps moving while it fades out.",
-    "In a narrow window there is no hard line beside the message box any more."
+    "While FinalCommand works, its steps take turns in one line. A short message above it says what it is doing.",
+    "The messages and their lines stay above the finished answer. Click a line to see every step.",
+    "Do you prefer the full list of steps? Choose Detailed under Settings, General, Work details.",
+    "The voice gives a short summary in one steady tone. The full answer stays on the screen.",
+    "The voice no longer takes its own words for yours and interrupts itself."
   ]
 }
