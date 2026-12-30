@@ -1392,7 +1392,7 @@ app.whenReady().then(async () => {
     b.select(b.tabs.find((x) => x.id !== mine).id); assert.match(await act({ action: 'read' }, { turn: {} }), /second page/); await act({ action: 'close', tab: mine })
     // A tab that is gone takes its numbers with it, and a page that did not load is the one that is meant next.
     const last = {}, x = await act({ action: 'open', url: base + '/same', new_tab: true }, { turn: last }); b.close(b.active)
-    await assert.rejects(act({ action: 'click', ref: ref(x, 'Add') }, { turn: last }), /tab[^]*closed/); assert.match(await act({ action: 'read' }, { turn: last }), /second page/)
+    await assert.rejects(act({ action: 'click', ref: ref(x, 'Add') }, { turn: last }), /tab[^]*closed/); await assert.rejects(act({ action: 'type', text: 'Oak' }, { turn: last }), /tab[^]*closed/); assert.match(await act({ action: 'read' }, { turn: last }), /second page/)
     await act({ action: 'open', url: 'http://127.0.0.1:9/', new_tab: true }, { turn: last }); const dead = b.active; b.select(b.tabs.find((t) => t.id !== dead).id)
     assert.match(await act({ action: 'read' }, { turn: last }), /did not load/); b.close(dead)
   })

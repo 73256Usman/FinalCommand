@@ -1646,7 +1646,7 @@ class Browser {
     try {
       const given = turn && this.given?.turn === turn && args.tab === undefined && !/^(?:tabs|switch|close)$/.test(action) && this.given.id
       // Without its tab a number would press something else in the one that is left.
-      if (given && !this.tab(given) && this.current && (args.ref ?? args.id ?? args.fields) !== undefined) throw Error('The tab with that number was closed, so nothing was done. Read the page that is open now first.')
+      if (given && !this.tab(given) && this.current && ((args.ref ?? args.id ?? args.fields) !== undefined || /^(?:type|fill)$/.test(action))) throw Error('The tab with that number was closed, so nothing was done. Read the page that is open now first.')
       // The person may look at another tab meanwhile. The steps of a request stay in the tab whose text was given, because every page counts its numbers from 1.
       if (given && given !== this.active) this.select(given)
       if (action === 'open' || (action === 'check' && args.url)) {
