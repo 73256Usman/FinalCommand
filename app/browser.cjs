@@ -824,6 +824,8 @@ class Browser {
     } catch {}
     return ''
   }
+  // The hint of a part is as much the word of the site as every line on it.
+  async hint(t, n) { const s = await this.run(t, `fcPage.note(${n})`).catch(() => ''); return s && this.sifted(t, [s]).join(' ') }
   // What is looked for may only show while the mouse is on a part, such as the cost of a spell under its name. So it goes to the part with the words that come closest, and to the one that the request names.
   async beneath(t, sought, want) {
     const words = [...new Set(sought.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])], names = [partly(sought, t.missed), ...mentioned(t.lines, want || '').sort((a, b) => b.x.length - a.x.length).map((m) => m.x)]
@@ -831,7 +833,7 @@ class Browser {
       const left = words.filter((w) => !on.toLowerCase().includes(w)), tells = (l) => left.some((w) => l.toLowerCase().includes(w))
       const n = left.length && (await this.run(t, `fcPage.spot(${JSON.stringify(on)})`).catch(() => null))?.n
       if (!n || t.barred?.has(n)) continue
-      const note = await this.run(t, `fcPage.note(${n})`).catch(() => '')
+      const note = await this.hint(t, n)
       if (tells(note)) return { on, note }
       const r = await this.run(t, `fcPage.at(${n}, true)`).catch(() => ({ error: 'gone' }))
       if (r.error || r.hidden || r.covered || r.frame !== undefined) continue
@@ -1863,7 +1865,7 @@ class Browser {
           await this.settled(t)
         })
         // A hint that the page has written out by now stands below already.
-        const all = await this.run(t, `fcPage.note(${n})`).catch(() => ''), got = await shown(t), note = got.replace(/\s+/g, ' ').includes(all) ? '' : all
+        const all = await this.hint(t, n), got = await shown(t), note = got.replace(/\s+/g, ' ').includes(all) ? '' : all
         return `${closed}The mouse is on ${plain(r)} now.${note ? ` The hint there says: "${note}"` : ''}\n` + got.replace(SAME, `\n\nNothing ${note ? 'else' : 'new'} shows while the mouse is there.`)
       }
       if (action === 'drag') {
