@@ -342,20 +342,25 @@ function paint() {
 }
 // The newest line stays in sight, unless the person reads further up or has a finger on the screen.
 function follow() {
-  const s = $('chatScroll'), hello = $('welcome')
+  const s = $('chatScroll'), hello = $('welcome'), turn = turning()
   // What the page moves by itself does not count as the person going up.
   if (low && !held) { s.scrollTop = s.scrollHeight; was = s.scrollTop }
-  else if (spot?.n.isConnected && turning()) { const r = spot.n.getBoundingClientRect(); s.scrollTop += r.top + spot.part * r.height + spot.gap - edge(); was = s.scrollTop }
+  else if (turn && spot?.n.isConnected) { const r = spot.n.getBoundingClientRect(); s.scrollTop += r.top + spot.part * r.height + spot.gap - edge(); was = s.scrollTop }
   // A long text and the keyboard may leave no room for the greeting.
   hello.classList.toggle('tight', hello.scrollHeight > hello.clientHeight)
   arrow()
 }
 /**
  * Lines get longer or shorter when the phone is turned, so the same number is another place then. What stands below the head is
- * remembered instead, and how much of it has gone by. iOS moves the lines by itself for a moment after a turn, too.
+ * remembered instead, and how much of it has gone by. iOS moves the lines by itself for a moment after a turn, too, and tells the
+ * page about the turn only when it is over. So the page looks at its width by itself.
  */
-let turned = -1e4, spot = null, settle
-const turning = () => !held && performance.now() - turned < 1000
+let turned = -1e4, across = 0, spot = null, settle
+function turning() {
+  const now = document.documentElement.clientWidth
+  if (now !== across) [across, turned] = [now, across ? performance.now() : turned]
+  return !held && performance.now() - turned < 1000
+}
 const edge = () => { const s = $('chatScroll'); return s.getBoundingClientRect().top + parseFloat(getComputedStyle(s).scrollPaddingTop) }
 function seen() {
   const y = edge()

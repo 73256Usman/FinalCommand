@@ -71,7 +71,8 @@ of the model or a file cannot bring in a script or a picture. Links lead out onl
   page makes room for it by itself.
 - **A turned phone.** Every line gets longer or shorter, and iOS moves the lines by itself for a moment. For one second, or until a
   finger comes, that does not count as the person moving. Whoever was at the end of the chat stays at the end. Whoever was reading
-  further up keeps the same lines below the head.
+  further up keeps the same lines below the head. iOS tells the page about the turn only when it is over, so the page looks at its
+  own width.
 - **The upper edge.** Nothing is fixed to the whole screen, because Safari paints the space behind its bars in the colour of
   whatever was last fixed there. On the Home Screen iOS blurs the place under the clock, and a part of the title with it. A
   strip in the colour of the page prevents that. iOS only heeds it when it is as wide as the screen and more than 10 points
