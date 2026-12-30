@@ -154,7 +154,7 @@ function named(ask) {
   const words = (front.match(/[\p{L}\p{N}]+/gu) || []).filter((w) => !PLAIN.test(w)).length
   return words > 1 || (words === 1 && /\S\s*(?:,|;|\band\b|\bbut\b)/i.test(front))
 }
-const LIMIT = -0.28
+const LIMIT = -0.5
 // A script opens an attached file by its plain name: the app puts in where the copy lies, see typed-names.cjs.
 const table = (tables, folder) => `What is attached ${tables.every((t) => t.among) ? 'holds a table' : 'is a table'}. ` + 'Do not count, add up or compare its rows yourself, not even in your thoughts. Work it out with one run_python script first. It may open these by the names given here:\n' +
   require('./table-copy.cjs').about(tables, require('./long-request.cjs').keepAs, (n) => !fs.existsSync(path.join(folder || '.', n))) +
@@ -181,21 +181,40 @@ function opens(ask, unread, names, folder) {
   if (!/\.(?:txt|md|log|html?|xml|ya?ml|ini|toml)$/i.test(file)) return
   try { return fs.statSync(file).size <= 24000 ? unread[0] : undefined } catch {}
 }
-// How sure the model is, read from its own word probabilities in a short answer without its rules and tools.
-// Known facts come out near 0, invented ones clearly lower. Returns undefined when it could not be measured.
+// How sure the model is, read from its own word probabilities in one short sentence without its rules and tools. Known facts come out near 0, invented
+// ones clearly lower. Returns undefined when it could not be measured.
+// Only the words count that the question, or the answer before it, does not hold already, each with all of its pieces. A model writes "The mayor of
+// Dayton, Ohio in 1974 was" without any doubt, and only the name behind it is made up.
+// Tried on 2026-12-30 with the model of the setup and 140 questions, half of them about things that are made up or hardly known. With two sentences and the
+// mean of all their pieces, 8 of 71 known facts were looked up for nothing, and 12 of 69 wrong answers were not noticed. Now it is 4 and 2, and the model
+// writes 17 pieces instead of 42.
+const folded = (w) => letters(w).replace(/[^\p{L}\p{N}]+/gu, '')
+function sureness(ask, list) {
+  const words = [], mean = (l) => l.reduce((a, b) => a + b, 0) / l.length, asked = new Set(ask.split(/\s+/).map(folded))
+  for (const { token = '', logprob } of list) {
+    if (words.length && !/^\s|^[^\p{L}\p{N}]*$/u.test(token)) { words.at(-1).text += token; words.at(-1).sum += Math.max(logprob, -6) }
+    else words.push({ text: token, sum: Math.max(logprob, -6) })
+  }
+  const told = words.filter((w) => folded(w.text) && !asked.has(folded(w.text)))
+  return mean((told.length ? told : words).map((w) => w.sum))
+}
+// What it does not know, it takes for something that does not exist: it was sure that there is no command "git maintenance". So a denial is no knowledge.
+const DENIED = /\b(?:do|does|did)(?: not|n['’]t) exist\b|\bnever existed\b|\bthere (?:is|was|are|were)(?: no|n['’]t (?:an?|any)) (?:[`"“*]|(?:[\w-]+ ){0,4}(?:such|named|called|titled|known|record|evidence)\b)|\b(?:is|are|was|were)(?: not|n['’]t) (?:an? (?:[\w-]+ )?)?(?:real|recogni[sz]ed|known|standard|built-in|valid|official|established)\b|\b(?:do|does)(?: not|n['’]t) have (?:an?|any) (?:[`"“*]|(?:[\w-]+ ){0,2}(?:function|method|command|property|feature|option)\b)/i
 async function certainty(engine, ask, before, signal) {
   const speed = engine.truthSpeed || 60
   const reply = await engine.json('/v1/chat/completions', {
     model: 'FinalCommand', stream: false, temperature: 0, logprobs: true, top_logprobs: 1, cache_prompt: true,
     // About one second at most, also on a slow computer.
     max_tokens: Math.max(16, Math.min(48, Math.round(speed))),
-    messages: [{ role: 'system', content: 'Answer with the plain facts in one or two sentences.' }, ...before, { role: 'user', content: ask.trim() }],
+    messages: [{ role: 'system', content: 'Answer with the plain fact in one short sentence.' }, ...before, { role: 'user', content: ask.trim() }],
     chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
   }, AbortSignal.any([signal, AbortSignal.timeout(6000)]))
   const seen = reply?.timings?.predicted_per_second
   if (seen > 0) engine.truthSpeed = seen
-  const list = (reply?.choices?.[0]?.logprobs?.content || []).map((x) => Math.max(x.logprob, -6))
-  return list.length < 3 ? undefined : list.reduce((a, b) => a + b, 0) / list.length
+  const list = reply?.choices?.[0]?.logprobs?.content || []
+  if (list.length < 2) return
+  const sure = sureness([...before.map((m) => m.content), ask].join(' '), list)
+  return DENIED.test(reply.choices[0].message?.content || '') ? Math.min(sure, 2 * LIMIT) : sure
 }
 
 // Somebody who talks waits in silence, so both questions about a request are asked while the pause behind it is still running. The second one only
@@ -301,7 +320,7 @@ async function typedName(messages, start, ask, pieces) {
 }
 // A name that the model has to spell in pieces is one it has hardly ever read. It then has to be much surer
 // of itself, because made-up things sound right to it too.
-const RARE_LIMIT = -0.12
+const RARE_LIMIT = -0.25
 async function rareName(ask, pieces) {
   for (const w of missingWords(ask, '')) {
     const word = /^[\p{Lu}\d]+$/u.test(w) ? w.toLowerCase() : w
@@ -653,4 +672,4 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   // After a summary the chat holds no step of this request any more, but the look was taken. Insisting on it again opened the same file 13 times.
   if ((first && !turn.looked && turn.truth.act && tools.size) || stranded || listed || (opened && tools.has('research_web'))) body.tool_choice = 'required'
 }
-module.exports = { onward, missingWords, nameCheck, sum, factual, certainty, prepare, soon, LIMIT }
+module.exports = { onward, missingWords, nameCheck, sum, factual, certainty, sureness, prepare, soon, LIMIT }

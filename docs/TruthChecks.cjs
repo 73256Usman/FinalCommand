@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { sum, factual, prepare } = require(path.join(__dirname, '..', 'app', 'truth.cjs'))
+const { sum, factual, certainty, sureness, prepare, LIMIT } = require(path.join(__dirname, '..', 'app', 'truth.cjs'))
 let n = 0
 const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
 ;(async () => {
@@ -167,9 +167,32 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       assert.equal(await name('who won the election in the province', 'Results by region', 1), '')
     })
     await check('a name spelled in pieces needs more certainty', async () => {
-      assert.equal((await go('who won the 1961 Drovkarn medal', -0.19, { pieces: 4 })).body.tool_choice, 'required')
+      assert.equal((await go('who won the 1961 Drovkarn medal', -0.35, { pieces: 4 })).body.tool_choice, 'required')
       assert.equal((await go('who won the 1961 Drovkarn medal', -0.05, { pieces: 4 })).body.tool_choice, 'auto')
-      assert.equal((await go('who won the first world cup', -0.19, { pieces: 1 })).body.tool_choice, 'auto')
+      assert.equal((await go('who won the first world cup', -0.35, { pieces: 1 })).body.tool_choice, 'auto')
+    })
+    await check('how sure the model is, is read from the words that the question does not hold', async () => {
+      const list = (...l) => l.map(([token, logprob]) => ({ token, logprob })), near = (is, want) => assert.ok(Math.abs(is - want) < 1e-9, `${is} instead of ${want}`)
+      // The words of the question come without any doubt. A name counts with all of its pieces, a sign and a pair of stars count nothing.
+      const made = list(['The', 0], [' mayor', 0], [' of', 0], [' Dayton', 0], [' in', 0], [' ', 0], ['1', 0], ['9', 0], ['7', 0], ['4', 0], [' was', 0], [' **', -0.2], ['Paul', -1.8], [' Leon', -0.3], ['ard', -0.1], ['**', -1], ['.', -1])
+      near(sureness('Who was the mayor of Dayton in 1974?', made), -1.2)
+      // All of it stands in the question already: then these words have to do. A piece that the model hardly believed in counts no more than six.
+      near(sureness('Is water wet?', list(['Water', -0.1], [' is', -0.1], [' wet', -0.1])), -0.1)
+      near(sureness('who was it', list([' Xo', -40])), -6)
+      // The name from the answer before is no news either.
+      const asked = [], engine = { json: async (_, body) => (asked.push(body), { choices: [{ logprobs: { content: list(['Alan', 0], [' Turing', 0], [' died', -0.2], [' in', 0], [' ', 0], ['1954', -0.4], ['.', 0]) } }] }) }
+      const before = [{ role: 'user', content: 'Who was Alan Turing?' }, { role: 'assistant', content: 'Alan Turing was a mathematician.' }], signal = new AbortController().signal
+      near(await certainty(engine, 'when did he die', before, signal), -0.2)
+      near(await certainty(engine, 'when did he die', [], signal), -0.12)
+      assert.equal(asked[0].messages.length, 4)
+      assert.equal(await certainty({ json: async () => ({ choices: [{}] }) }, 'who was turing', [], signal), undefined)
+    })
+    await check('an answer that denies the thing is no knowledge, however sure it sounds', async () => {
+      const says = (content) => certainty({ json: async () => ({ choices: [{ message: { content }, logprobs: { content: Array(9).fill({ token: ' x', logprob: -0.01 }) } }] }) }, 'what does git maintenance do', [], new AbortController().signal)
+      for (const text of ['Git maintenance does not exist as a command.', 'There is no `git maintenance` command in Git.', 'There is no such thing as the Grohul theorem.', 'There is no historical treaty known as the Treaty of Kiel.', "There isn't a function called TOCOL.", 'She never existed.', 'It is not a real medical condition.', 'QZRT is not a recognized abbreviation.', 'The library does not have an `autoclean()` function.', 'NumPy does not have a function named gridfold.', 'The exact number is not known.'])
+        assert.ok((await says(text)) < LIMIT, text)
+      for (const text of ['Git maintenance runs tasks that keep a repository fast.', 'Penguins do not live in the Arctic.', 'Venus does not have any moons.', 'Pluto is not a planet.', 'There is no last digit of pi.', 'It is 13, not the standard 12.', 'Switzerland does not have a coast.'])
+        assert.ok((await says(text)) > LIMIT, text)
     })
     await check('opening the web tools is not the look itself', async () => {
       const turn = {}, open = [{ role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'more_tools', arguments: '{"group":"web"}' } }] }, { role: 'tool', tool_call_id: '1', content: 'open now' }]

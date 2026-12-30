@@ -41,9 +41,11 @@ const ASK = {
 }
 const mid = (list) => { const l = list.filter(Number.isFinite).sort((a, b) => a - b); return l.length ? l[l.length >> 1] : undefined }
 const sec = (n) => (Number.isFinite(n) ? n.toFixed(1) + ' s' : '-')
-// One line for each kind: how many were right, the seconds until the first real word, how many words were told, and what the engine had to read.
+// One line for each kind: how many were right, the seconds behind the last word of the question until the model writes, until its first sentence stands
+// there and until the first real word is heard, how many words were told, and what the engine had to read.
 function table(rows) {
-  const line = (r) => ({ right: `${r.filter((x) => x.pass).length} of ${r.length}`, 'first word heard': sec(mid(r.map((x) => x.first))), 'slowest': sec(Math.max(...r.map((x) => x.first || 0))), 'filler first': r.filter((x) => x.filler).length, 'words told': mid(r.map((x) => x.words)), 'words on the screen': mid(r.map((x) => x.of)), 'pieces read': mid(r.map((x) => x.read)), 'tool used': r.filter((x) => x.calls.length).length })
+  const at = (r, k) => sec(mid(r.map((x) => x.times?.[k] / 1000)))
+  const line = (r) => ({ right: `${r.filter((x) => x.pass).length} of ${r.length}`, 'model writes': at(r, 'word'), 'first sentence': at(r, 'sentence'), 'first word heard': sec(mid(r.map((x) => x.first))), 'slowest': sec(Math.max(...r.map((x) => x.first || 0))), 'filler first': r.filter((x) => x.filler).length, 'words told': mid(r.map((x) => x.words)), 'words on the screen': mid(r.map((x) => x.of)), 'pieces read': mid(r.map((x) => x.read)), 'tool used': r.filter((x) => x.calls.length).length })
   return Object.fromEntries([...[...new Set(rows.map((x) => x.kind))].map((k) => [k, line(rows.filter((x) => x.kind === k))]), ['all', line(rows)]])
 }
 function compare(a, b) {
