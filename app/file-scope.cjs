@@ -20,6 +20,36 @@ function multiple(q) {
     ].length > 1
   )
 }
+// "Update the workbook and the memo" beside two named CSV files: what is to be changed is a file that has no name in the request.
+// The short list of tools below can only edit the named files, so such a job keeps the tools it had, with their usual questions.
+const EDIT = 'fix|align|bring|update|change|modify|edit|adjust|revise|correct|set|sync|apply|replace|patch|repair'
+const PAPER = String.raw`memos?|reports?|briefs?|letters?|proposals?|documents?|docs?`
+const OFFICE = String.raw`work ?books?|spread ?sheets?|(?:excel|xlsx|docx|pptx|pdf|power ?point)(?: (?:files?|documents?|docs?|sheets?|reports?|versions?|presentations?|decks?))?|word (?:files?|documents?|docs?|reports?)|slides|(?:slide ?)?decks?|presentations?|charts?`
+// The word has to be the thing itself: "the report", never "the report title". A named file right behind it, or "in" one, is the thing that is meant.
+const ITSELF = String.raw`(?=\s*(?:$|[.,;:!?)]|(?:and|or|as|up to date|again|too|also|accordingly|now|please|pls|to|so|with|using|from|by|based|for|in|on|of|because|since|after|when|if|while)\b))(?!\s*\(?\0|\s*,\s*\0\s*(?:[,.;]|to\b|$))(?!(?:(?!\b(?:to|so|with|using|from|by|based|because|since)\b)[^.;!?])*\b(?:in|inside|within|of)\s+(?:(?:the|both|my|our|file|files)\s+)*\0)`
+const THING = String.raw`(?<!\p{L})(?<office>${OFFICE})${ITSELF}|(?<!\p{L})(?<paper>${PAPER})${ITSELF}`
+// Everything from the verb up to a word that starts a source, a reason or an exception: "to match the workbook", "but not the memo".
+const CHANGED = new RegExp(String.raw`\b(?:${EDIT}|refresh|redo|rebuild|regenerate)\b(?:(?!\b(?:to|so|with|using|from|by|based|because|since|against|like|that|than|but|not|no|nor|leave|keep|${EDIT})\b)[^.;!?])*?(?:${THING})`, 'iu')
+const APPLIED = new RegExp(String.raw`\bapply\b(?:(?!\b(?:but|not|no|nor|leave|keep|according|compared|similar|equal|identical)\b)[^.;!?])*?\b(?:to|into)\s+(?:the|my|our|both)\s+(?:(?!to\b)[\p{L}\p{N}_-]+\s+){0,3}?(?:${THING})`, 'iu')
+function unnamed(q, files, folder) {
+  // The longer names first: one name can stand inside another.
+  const names = files.toSorted((a, b) => b.length - a.length).map((f) => f.replace(/[.]/g, '\\$&')),
+    text = q.replaceAll('\0', ' ').replace(new RegExp(names.join('|'), 'giu'), '\0'),
+    found = CHANGED.exec(text) || APPLIED.exec(text)
+  if (!found) return false
+  const { office, paper } = found.groups,
+    word = (office || paper).toLowerCase().split(' ')[0].replace(/s$/, '')
+  // "memo.md and plan.csv differ, update the memo" means the named one.
+  if (files.some((f) => f.toLowerCase().includes(word))) return false
+  if (office || !files.some((f) => /\.(?:md|txt)$/i.test(f))) return true
+  // A memo can also be the text file that was named. Here the project has to hold another one.
+  try {
+    return fs.readdirSync(folder).some((f) => /\.(?:docx|pdf|pptx)$/i.test(f) && f.toLowerCase().includes(word))
+  } catch {
+    return false
+  }
+}
+
 // Once automatic reads begin, changes in file eligibility or project scope
 // must stop this turn instead of restoring general commands.
 function scope(body, turn, folder, calls) {
@@ -59,13 +89,12 @@ function resolveBatch(body, turn, folder, calls) {
     )
   )
     return
-  const edit =
-    /\b(?:fix|align|bring|update|change|modify|edit|adjust|revise|correct|set|sync|apply|replace|patch|repair)\b/i.test(
-      q,
-    ) &&
+  const changes =
     !/\b(?:unchanged|as is|leave (?:it|them|the files) alone|read.only|tell me how|how (?:do|to)|no edits|no changes|should (?:we|i)|what would)\b/i.test(
       q,
     )
+  if (changes && unnamed(q, files, folder)) return
+  const edit = changes && new RegExp('\\b(?:' + EDIT + ')\\b', 'i').test(q)
   const list = body.tools.filter((t) =>
     ['read', 'ask_user_question', ...(edit ? ['edit'] : [])].includes(t.function?.name),
   )
@@ -233,6 +262,7 @@ function permits(batch, call) {
   )
 }
 module.exports.fresh = fresh
+module.exports.unnamed = unnamed
 module.exports.permits = permits
 
 // A difference between two files is not a history of either file. For small,
