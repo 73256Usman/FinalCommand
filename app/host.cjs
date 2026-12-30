@@ -1567,7 +1567,7 @@ if (!app.requestSingleInstanceLock()) {
           win.webContents.send('fc-panel', which)
       })
       voice = require('./voice/desk.cjs').desk({
-        at, options, win, home, save, problems, view: () => view, engine: () => engine, bridge: () => bridge, mode: () => areas.of(visibleSid), online: () => online, models: () => catalog.length, apply: applyPrefs,
+        at, options, win, home, save, problems, view: () => view, engine: () => engine, bridge: () => bridge, mode: () => areas.area, online: () => online, models: () => catalog.length, apply: applyPrefs,
         doze: () => view && !view.webContents.isDestroyed() && view.webContents.setBackgroundThrottling(!!overlay || win.isMinimized() || !win.isVisible()),
       })
       engine.guest = voice.guest
