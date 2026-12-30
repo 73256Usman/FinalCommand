@@ -224,10 +224,14 @@ const edgeLine = () => {
     if (!r.width) continue
     set(card, '--fc-x', (on(x) - x).toFixed(3) + 'px')
     set(card, '--fc-y', (on(y) - y).toFixed(3) + 'px')
+    // The light is as wide as the room beside the box. Cut off by the window it would end in a straight line.
+    const seat = card.closest('.wSkVaW_composerSeat')?.getBoundingClientRect()
+    if (seat) set(card, '--fc-wide', Math.max(4, Math.min(32, Math.floor(Math.min(r.x - seat.x, seat.right - r.right)))) + 'px')
   }
 }
 window.addEventListener('animationend', (e) => e.animationName === 'fcFromBelow' && edgeLine())
 window.addEventListener('resize', edgeLine)
+const seats = new ResizeObserver(edgeLine) // The list at the side takes room from the chat, and the window stays as it is.
 ipcRenderer.on('fc-voice', (_, v) => {
   const drawn = voice?.on !== v.on || voice?.phase !== v.phase
   voice = v
@@ -751,13 +755,16 @@ function refresh() {
     ipcRenderer.send('fc-visible', visibleSid, blank)
   }
   // The light lies behind the message box, so it needs places of its own. workspace.css draws it.
-  for (const card of document.querySelectorAll('.uV2eYG_card:not(:has(> .fc-halo))'))
+  for (const card of document.querySelectorAll('.uV2eYG_card:not(:has(> .fc-halo))')) {
     for (const name of ['fc-halo', 'fc-edge']) {
       const light = document.createElement('i')
       light.className = name
       light.ariaHidden = 'true'
       card.append(light)
     }
+    const seat = card.closest('.wSkVaW_composerSeat')
+    if (seat) seats.observe(seat)
+  }
   edgeLine()
   resumeTurn()
   tellArea()

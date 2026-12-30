@@ -738,6 +738,13 @@ app.whenReady().then(async () => {
       await js("sc.firstChild.insertAdjacentHTML('beforeend', '<i data-chat-running></i>')"); await rest(700)
       assert.equal(await js('light()'), 'true,true', 'it runs while the model works')
       assert.equal(await js('room()'), before, 'the light takes no room')
+      // It fades out to nothing right where the drawing ends, also in a narrow window. A rest of light there looks like the side of a second box.
+      for (const [beside, wide] of [[16, 16], [60, 32]]) {
+        await js(`document.querySelector('.wSkVaW_composerSeat').style.padding = '0 ${beside}px 16px'`); await rest(200)
+        const [end, cut, fades] = await js("(() => { const h = document.querySelector('.fc-halo'), c = getComputedStyle(h); return [h.getBoundingClientRect().right - h.parentNode.getBoundingClientRect().right, c.paddingLeft, c.maskImage.split(/linear-gradient/).slice(1)] })()")
+        assert.equal(end, wide, 'the light is as wide as the room beside the box')
+        assert.equal(fades.length, 4); for (const f of fades) assert(parseFloat(/rgba\(0, 0, 0, 0\) ([\d.]+px)/.exec(f)?.[1]) >= parseFloat(cut), f)
+      }
       await js("document.querySelector('[data-chat-running]').dataset.holding = ''"); await rest(700)
       assert.equal(await js('light()'), 'false,false', 'it rests while a question waits for the person')
       await js("root.dataset.phase = 'hero'"); await page.webContents.insertCSS(':root{--fc-still:1}'); await rest(700)
