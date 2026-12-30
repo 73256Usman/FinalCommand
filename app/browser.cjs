@@ -243,7 +243,11 @@ const goal = (lines, want) => {
 }
 // An example for a pull that fits the request: which of these numbers, or else which words, and where to. all: the numbers of what can be pulled.
 const example = (lines, want, all) => {
-  const to = goal(lines, want), n = all.find((n) => namedAt(want, unnumbered(lines.find((l) => l.includes(`[${n}]`)) || '')) >= 0), text = n ? '' : mentioned(lines.filter((l) => !l.startsWith('#')), want).filter((m) => m.x !== to).sort((a, b) => b.x.length - a.x.length)[0]?.x
+  const to = goal(lines, want), said = (n) => unnumbered(lines.find((l) => l.includes(`[${n}]`)) || ''), n = all.find((n) => namedAt(want, said(n)) >= 0)
+  // "Pull A onto B": names as short as these only count where the request writes them in the same way, and where it has two of them.
+  const tiny = n ? [] : all.map((n) => ({ n, x: said(n) })).filter(({ x }) => x && x.length < 3).map((t) => ({ ...t, at: want.search(new RegExp(`(?<![\\p{L}\\d])${t.x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\d])`, 'u')) })).filter((t) => t.at >= 0).sort((a, b) => a.at - b.at)
+  if (tiny.length > 1) return JSON.stringify({ action: 'drag', ref: tiny[0].n, to: tiny[1].x })
+  const text = n ? '' : mentioned(lines.filter((l) => !l.startsWith('#')), want).filter((m) => m.x !== to).sort((a, b) => b.x.length - a.x.length)[0]?.x
   return JSON.stringify({ action: 'drag', ...(n ? { ref: n } : text ? { text } : { ref: 'its number' }), to: to || 'words or number of that place' })
 }
 // What the request wants to have elsewhere, although nothing on the page tells that it can be pulled. Many calendars and boards give no sign of it. n: what was clicked in vain.
@@ -1894,7 +1898,7 @@ class Browser {
         // Without this a model scrolls on and on for something that is simply not there.
         const got = await this.look(t), end = at.at >= at.of - 2
         const say = !end && at.at > 0 && !/^(?:up|top)$/.test(to) ? 'Nothing new came up so far, and the page goes on further down. Use action "find" with a word from what you look for, or scroll once more.' : `Nothing new came up. ${this.whole(t).replace(/^This was/, 'You have')}, so scrolling shows nothing more. Use action "find", or a part with a number.`
-        return `Scrolled ${at.at <= 0 ? 'to the top' : end ? 'to the end of the page' : `to ${Math.round((at.at / at.of) * 100)}% of the page`}.\n` + got.replace(SAME, '\n\n' + say)
+        return `${at.of <= 2 ? 'This page is not longer than the window, so there is nothing to scroll' : `Scrolled ${at.at <= 0 ? 'to the top' : end ? 'to the end of the page' : `to ${Math.round((at.at / at.of) * 100)}% of the page`}`}.\n` + got.replace(SAME, '\n\n' + say)
       }
       // Without a number, the words on a part will do as long as only one carries them. any: also one that nothing waits for a click on, such as the cell of a table.
       const words = String(args.text ?? '').trim(), numbered = /\d/.test(args.ref ?? args.id ?? '')
