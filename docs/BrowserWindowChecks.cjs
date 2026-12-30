@@ -400,7 +400,7 @@ const move=(x)=>{const dx=x.clientX-from[0],dy=x.clientY-from[1];if(!on&&Math.hy
 const up=()=>{removeEventListener('pointermove',move);removeEventListener('pointerup',up);k.style.transform=k.style.pointerEvents='';if(!on||!to||how.includes('stuck'))return;to.matches('.k')?to!==k&&to.before(k):to.append(k);say(k.textContent+' moved')}
 addEventListener('pointermove',move);addEventListener('pointerup',up)}}</script>`,
   // A list that is put in order while the mouse goes along it. The rows of the second one are only taken at their handle.
-  '/order': `<title>Order</title><style>li{height:30px;width:260px;user-select:none}.grip{cursor:grab}</style><h2>Songs</h2><ol id=a><li>River<li>Stone<li>Cloud<li>Ember</ol><h2>Steps</h2><ol id=c><li><span class=grip>⠿</span> Wash<li><span class=grip>⠿</span> Peel<li><span class=grip>⠿</span> Cook</ol><script>for(const l of [a,c])l.onmousedown=(e)=>{const k=e.target.closest('li');if(!k||(l===c&&!e.target.matches('.grip')))return;e.preventDefault();const move=(x)=>{const on=[...l.children].find((r)=>{const b=r.getBoundingClientRect();return r!==k&&x.clientY>b.top&&x.clientY<b.bottom});if(on)[...l.children].indexOf(on)>[...l.children].indexOf(k)?on.after(k):on.before(k)};addEventListener('mousemove',move);addEventListener('mouseup',()=>removeEventListener('mousemove',move),{once:true})}</script>`,
+  '/order': `<title>Order</title><style>li{height:30px;width:260px;user-select:none}.grip{cursor:grab}</style><h2>Songs</h2><ol id=a><li>River<li>Stone<li>Cloud<li>Ember</ol><h2>Steps</h2><ol id=c><li><span class=grip>⠿</span> Wash<li><span class=grip>⠿</span> Peel<li><span class=grip>⠿</span> Cook</ol><h2>Bag</h2><ul><li class=grip>Bread<li class=grip>Milk</ul><div class=grip>A map of the town</div><script>for(const l of [a,c])l.onmousedown=(e)=>{const k=e.target.closest('li');if(!k||(l===c&&!e.target.matches('.grip')))return;e.preventDefault();const move=(x)=>{const on=[...l.children].find((r)=>{const b=r.getBoundingClientRect();return r!==k&&x.clientY>b.top&&x.clientY<b.bottom});if(on)[...l.children].indexOf(on)>[...l.children].indexOf(k)?on.after(k):on.before(k)};addEventListener('mousemove',move);addEventListener('mouseup',()=>removeEventListener('mousemove',move),{once:true})}</script>`,
   '/crate': `<title>Crate</title><style>.i{width:90px;padding:9px;border:1px solid;position:relative;user-select:none}#z{width:200px;height:120px;border:1px dashed;margin-top:60px}#h{width:12px;height:60px;background:#888;position:absolute;left:300px;top:20px}</style><div class=i id=i>Apples</div><div id=z>Crate: <b id=n>0</b> boxes</div><div class=i id=j>Old notes</div><div id=y style="width:200px;height:60px;border:1px dashed">Trash</div><div id=h aria-label="Width of the side" role=separator></div><p id=w>300 wide</p><script>const drag=(e,end)=>{e.onpointerdown=(d)=>{e.setPointerCapture(d.pointerId);const move=(m)=>{e.style.left=m.clientX-d.clientX+'px';e.style.top=m.clientY-d.clientY+'px'};e.addEventListener('pointermove',move);e.addEventListener('pointerup',(u)=>{e.removeEventListener('pointermove',move);end(u);},{once:true})}},over=(u,x)=>{const b=x.getBoundingClientRect();return u.clientX>b.left&&u.clientX<b.right&&u.clientY>b.top&&u.clientY<b.bottom},home=(e)=>{e.style.transition='all .3s';e.style.left=e.style.top='0px'};drag(i,(u)=>{if(over(u,z))n.textContent=+n.textContent+1;home(i)});drag(j,(u)=>{over(u,y)?j.remove():home(j)});h.onpointerdown=()=>{const move=(m)=>{h.style.left=m.clientX+'px';w.textContent=m.clientX+' wide'};addEventListener('pointermove',move);addEventListener('pointerup',()=>removeEventListener('pointermove',move),{once:true})}</script>`,
   '/slidelock': `<title>Check</title><div class=slide-verify style="width:300px;height:40px;border:1px solid"><div id=k role=button aria-label=Handle style="width:40px;height:40px;background:#48f"></div><span>Slide to verify that you are human</span></div><script>k.onpointerdown=()=>document.title='Touched'</script>`,
 }
@@ -764,7 +764,7 @@ app.whenReady().then(async () => {
   await check('Greyed out, vanished and wrong numbers give clear reasons', async () => {
     const t = await go('/form')
     await assert.rejects(act({ action: 'click', ref: ref(t, 'Not yet') }), /greyed out/)
-    assert.match(await act({ action: 'click', ref: 9999 }), /belongs to an earlier page, so nothing was done[\s\S]*with its own numbers/)
+    assert.match(await act({ action: 'click', ref: 9999 }), /^Number 9999 is not on this page, so nothing was done\.[^]*leave out ref and give them as text\.[^]*with its own numbers/)
     await assert.rejects(act({ action: 'choose', ref: ref(t, 'Size'), text: 'Huge' }), /Small \| Large/)
     await assert.rejects(act({ action: 'fly' }), /Unknown action/)
   })
@@ -1877,7 +1877,7 @@ app.whenReady().then(async () => {
   })
   for (const way of ['native', 'mouse']) await check(`A card is pulled to another column of a board: ${way}`, async () => {
     const cols = () => js(`[...document.querySelectorAll('.c')].map((c)=>[...c.querySelectorAll('.k')].map((k)=>k.textContent).join('+')).join(' | ')`)
-    await go('/planks?' + way); const said = await act({ action: 'drag', text: 'Call the plumber', to: 'Done' }); assert.equal(await cols(), 'Write the report+Order paint | Fix the lamp | Call the plumber', said); assert.match(said, /^Pulled part "Call the plumber" to part "Done"\.\n[^]*Call the plumber moved/)
+    await go('/planks?' + way); const said = await act({ action: 'drag', text: 'Call the plumber', to: 'Done' }); assert.equal(await cols(), 'Write the report+Order paint | Fix the lamp | Call the plumber', said); assert.match(said, /^Pulled "Call the plumber" to "Done"\.\n[^]*Call the plumber moved/)
     // Onto another card, with numbers, and with a link on the card.
     const t = await go(`/planks?${way}&link`); await act({ action: 'drag', ref: ref(t, 'Order paint'), to: ref(t, 'Fix the lamp') }); assert.equal(await cols(), 'Write the report+Call the plumber | Order paint+Fix the lamp | ')
   })
@@ -1886,7 +1886,11 @@ app.whenReady().then(async () => {
     await go(`/planks?${way}&frame`); await act({ action: 'drag', text: 'Order paint', to: 'Doing' }); assert.equal(await js(`document.querySelector('iframe').contentDocument.querySelectorAll('.c')[1].querySelectorAll('.k').length`), 2)
   })
   for (const way of ['native', 'mouse']) await check(`What goes back to its place is not told as moved: ${way}`, async () => {
-    await go(`/planks?${way}&stuck`); const go2 = () => act({ action: 'drag', text: 'Order paint', to: way === 'native' ? 'Done' : 'Fix the lamp' }); assert.match(await go2(), /^part "Order paint" was pulled to part "[^"]+", but it went back to where it was\. Look for/); if (way === 'native') assert.match(await go2(), /This is the second time, so do not try it again\./)
+    await go(`/planks?${way}&stuck`); const go2 = () => act({ action: 'drag', text: 'Order paint', to: way === 'native' ? 'Done' : 'Fix the lamp' }); assert.match(await go2(), /^"Order paint" was pulled to "[^"]+", but it went back to where it was\. Look for/); if (way === 'native') assert.match(await go2(), /This is the second time, so do not try it again\./)
+  })
+  await check('What is there to be pulled has a number, and something that stands alone under the same hand has none', async () => {
+    assert.match(await go('/planks?native'), /Write the report\[\d+\]\nCall the plumber\[\d+\]\nOrder paint\[\d+\]/); assert.match(await go('/planks?native&link'), /\n ?Order paint\[\d+\] ?\n/)
+    const t = await go('/order'); assert.match(t, /- Bread\[\d+\]\n- Milk\[\d+\]\nA map of the town(?:\n|$)/); assert.match(t, /- River\n/)
   })
   await check('A list is put into another order, also where a row is only taken at its handle', async () => {
     const list = (id) => js(`${id}.innerText.replace(/\\s+/g,' ')`)
@@ -1894,7 +1898,7 @@ app.whenReady().then(async () => {
     await act({ action: 'drag', text: 'Ember', to: 'Stone' }); assert.equal(await list('a'), 'Ember Stone Cloud River'); await act({ action: 'drag', text: 'Cook', to: 'Wash' }); assert.equal(await list('c'), '⠿ Cook ⠿ Wash ⠿ Peel')
   })
   await check('Something that swings back after it was taken is not put there twice', async () => {
-    await go('/crate'); assert.match(await act({ action: 'drag', text: 'Apples', to: 'boxes' }), /^Pulled part "Apples"/); assert.equal(await js('n.textContent'), '1')
+    await go('/crate'); assert.match(await act({ action: 'drag', text: 'Apples', to: 'boxes' }), /^Pulled "Apples" to /); assert.equal(await js('n.textContent'), '1')
   })
   await check('A handle is pulled by a distance, and the bin is asked about first', async () => {
     await go('/crate'); await act({ action: 'drag', text: 'Width of the side', to: '120 px to the right' }); assert.match(await js('w.textContent'), /^42\d wide$/)

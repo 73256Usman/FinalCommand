@@ -182,6 +182,9 @@
   const WIDE = /^(?:LABEL|TR|UL|OL|DL|TABLE|TBODY|FORM|SECTION|MAIN|BODY|HTML)$/
   const PARTS = 'a,button,input,select,textarea,label,[role],[onclick],[tabindex]'
   const hand = (e) => !WIDE.test(e.tagName) && pointer(e) && (e.tagName !== 'TD' || clean(e.innerText).length < 3) && !e.querySelector(PARTS)
+  // What is there to be pulled to another place, such as a card on a board or an entry of a list to sort, and holds nothing that can be used by itself. The page says so, or the hand over it does and over what stands beside it as well: alone, that hand moves a picture or a map.
+  const grabbed = (e) => { const re = /^(?:grab|move)$/; return !!up(e) && re.test(getComputedStyle(e).cursor) && !re.test(getComputedStyle(up(e)).cursor) }
+  const loose = (e) => !/^(?:IMG|HTML|BODY)$/.test(e.tagName) && (e.getAttribute('draggable') === 'true' || (grabbed(e) && [e.previousElementSibling, e.nextElementSibling].some((x) => x && grabbed(x)))) && !e.querySelector(PARTS + ',[draggable=true]') && /[\p{L}\d]{2}/u.test(e.innerText || '') && clean(e.innerText).length < 400
   // A box with something waiting for a click, but without any sign of it. Only the page's own scripts can tell which ones these are, see ACTS in browser.cjs.
   const acts = new WeakSet()
   const waits = (e) => acts.has(e) && !/^(?:LABEL|UL|OL|DL|TABLE|TBODY|FORM|MAIN|BODY|HTML)$/.test(e.tagName) && !e.querySelector(PARTS) && !e.closest('a[href],button,[role=button],[role=link],[role=option],[role=tab],[role=menuitem]') && clean(e.innerText).length < 400 && tall(e) < innerHeight * 0.7
@@ -235,7 +238,7 @@
     if (e.isContentEditable && !e.parentElement?.isContentEditable) return 'field'
     // A box around half of the page is no button, whatever hangs on it.
     if (e.hasAttribute('onclick') || (e.tabIndex >= 0 && e.hasAttribute('tabindex') && getComputedStyle(e).cursor === 'pointer')) { const n = e.querySelector(PARTS) ? within(e).length : 0; return n > 6 || (n ? tall(e) > innerHeight * 0.8 : tall(e) > innerHeight * 0.9 && blank(e)) ? '' : 'button' }
-    return (hand(e) || waits(e) || card(e)) && !blank(e) && !shell(e) ? 'button' : ''
+    return ((hand(e) || waits(e) || card(e)) && !blank(e) && !shell(e)) || loose(e) ? 'button' : ''
   }
   const chosen = (e) => [...e.selectedOptions].map((o) => clean(o.text)).join(', ')
   // The text of a label without the choices of a list that stands inside it.
