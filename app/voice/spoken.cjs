@@ -254,7 +254,7 @@ const aloud = (text) => String(text)
 // The light voice read "9-1-1", "112" and "1-800-222-1222" wrongly. A number to call is written out digit by digit, so it is right in every voice.
 const DIGIT = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'], single = (n) => n.split(/\D+/).filter(Boolean).map((part) => [...part].map((d) => DIGIT[d]).join(' '))
 const PHONE = /(?<![\w.,$\u20ac\u00a3-]|\d )(?:(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]\d{4}|\+\d{1,3}(?:[ -]\d{2,5}){2,4}|0\d{2,4}[ -]\d{3,4}(?:[ -]\d{3,4})?)(?![\w-]|[.,]\d)/g
-const HELP = /(?<![\w.,$\u20ac\u00a3-]|\d )(?:9-1-1|911|999|112|111|000|988)(?![\w-]|[.,:]\d| (?:\d|percent|people|times|dollars|euros|pounds|degrees)\b)/g, CALLS = /\b(?:call|dial|ring|phone|emergency)/i
+const HELP = /(?<![\w.,$\u20ac\u00a3-]|\d )(?:9-1-1|911|999|112|111|000|988)(?![\w-]|[.,:]\d| (?:\d|percent|people|times|dollars|euros|pounds|degrees)\b)/g, CALLS = /\b(?:call|dial|ring|phone|emergency|operator|dispatch)/i
 const callable = (text) => text.replace(PHONE, (n) => (n[0] === '+' ? 'plus ' : '') + single(n).join(', ')).split(/(?<=[.!?\n])(?=\s)/).map((s) => (CALLS.test(s) ? s.replace(HELP, (n) => single(n).join(' ')) : s)).join('')
 // Sentences that are spoken in one breath sound like one person. Each made by itself begins at another height, and that sounds
 // like a machine. So a piece for the natural voice holds as many as it can carry. Its memory ends after about 29 seconds of speech, and

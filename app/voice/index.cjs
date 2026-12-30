@@ -654,7 +654,7 @@ class Voice {
     // What stands before a tool is one sentence such as "Let me look". More of it is not worth telling.
     else if (x.tool) { l.used = true; l.far ||= FAR.test(x.tool); if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.flow.unsaid(l.out.splice(1)) } }
     else if (x.end) { if (!l.called) l.out.push(...l.flow.end()); l.called = false }
-    // Somebody may be in danger. True: this is the first they hear of it, so whom to call is said at once.
+    // Somebody may be in danger. True: this is the first they hear of it, so whom to call is said at once. 'out': everybody has to get out before that.
     else if (x.alarm !== undefined) { l.alarm = x.alarm; l.flow.hurry() }
     if (l.out.length) this.diary.mark('sentence')
     this.now?.wake?.()
@@ -720,7 +720,7 @@ class Voice {
       // Somebody who stands across the room cannot see that the work goes on. Once, after a while, it is said. When the answer is being written
       // already, its first sentence comes in a moment, and that one would have to wait behind it.
       const left = l?.far || l?.alarm ? 0 : Math.max(s.at + silent, (l?.first || 0) + PAUSE) - Date.now()
-      if (left <= 0 && !s.said && !s.patient) { s.patient = true; const text = this.line(l?.alarm ? 'alarm' : 'wait'); if (text) { s.list.push(text); s.lines = true }; continue }
+      if (left <= 0 && !s.said && !s.patient) { s.patient = true; const text = this.line(l?.alarm === 'out' ? 'leave' : l?.alarm ? 'alarm' : 'wait'); if (text) { s.list.push(text); s.lines = true }; continue }
       await new Promise((r) => { s.wake = r; this.later(r, s.said || s.patient ? 60000 : Math.max(20, left)) })
       if (!mine()) return
     }

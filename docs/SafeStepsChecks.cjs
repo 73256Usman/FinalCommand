@@ -18,13 +18,18 @@ assert.deepEqual(judged[2], [true, true, false, false, false])
 
 // ---- which page is taken. Each case: the results of the search, what the pages say, and what comes out.
 const steps = ['# How to jump start a car', 'Park both cars side by side and turn them off.', '- Clamp the red cable to the dead battery.', '- Connect the other red clamp to the good battery.', '- Attach the black clamp to the good battery.', '- Clamp the last one to bare metal, away from the battery.'].join('\n')
-const look = (first, pages, { second = [], country = 'US', ask = 'How do I jump start a car?', alarm = false } = {}) =>
+const look = (first, pages, { second = [], named = [], country = 'US', ask = 'How do I jump start a car?', alarm = false, late = 0 } = {}) =>
   run(`
-import time
-found, pages, asked, read = ${JSON.stringify([first, second])}, ${JSON.stringify(pages)}, [], []
+import time, types
+passed = 0
+s.time = types.SimpleNamespace(time=lambda: time.time() + passed)
+found, pages, asked, read = ${JSON.stringify({ first, second, named })}, ${JSON.stringify(pages)}, [], []
 def search(query, limit, second):
-    asked.append(second)
-    return {"query": query, "provider": "Test", "results": [{"title": u, "url": u} for u in found[second]]} if found[second] else {"query": query, "results": [], "error": "No connection."}
+    global passed
+    passed += ${late}
+    way = "named" if query != ${JSON.stringify(ask)} else "second" if second else "first"
+    asked.append(way)
+    return {"query": query, "provider": "Test", "results": [{"title": u, "url": u} for u in found[way]]} if found[way] else {"query": query, "results": [], "error": "No connection."}
 def fetch(req):
     read.append(req["url"])
     text = pages.get(req["url"], "")
@@ -43,7 +48,7 @@ const forum = 'https://www.reddit.com/r/cars/1', british = 'https://www.theaa.co
   const { out, read, asked } = look([forum, uk, us, other], { [forum]: steps, [uk]: steps, [us]: steps, [other]: steps })
   ok(out.opened_page.url === us && out.opened_page.text.includes('bare metal') && !out.note, 'the page of this country, although another one stood before it: ' + JSON.stringify(out).slice(0, 300))
   ok(!JSON.stringify(out).includes('reddit') && !read.includes(forum), 'a forum is not read, and the model does not hear of it')
-  assert.deepEqual(out.results.map((r) => r.url), [us, other, uk]); assert.deepEqual(asked, [false])
+  assert.deepEqual(out.results.map((r) => r.url), [us, other, uk]); assert.deepEqual(asked, ['first'])
 }
 {
   // A page that is being repaired, a list of videos and one that breaks off are no help. The next one is.
@@ -51,7 +56,9 @@ const forum = 'https://www.reddit.com/r/cars/1', british = 'https://www.theaa.co
   ok(out.opened_page.url === british, 'the first page that holds steps')
   const videos = look([us], { [us]: ['How to Jump Start a Car', 'Video 2:31', 'How to Change a Tire', 'Video 4:02', 'How to Check Your Oil'].join('\n') })
   ok(/No page of somebody who answers/.test(videos.out.error) && /could not check them/.test(videos.out.error) && !videos.out.opened_page && videos.out.results.length === 1, 'a list of videos shows no steps: ' + JSON.stringify(videos.out))
-  assert.deepEqual(videos.asked, [false, true])
+  assert.deepEqual(videos.asked, ['first', 'named', 'second'])
+  // Nobody waits for a third search when the first two took long.
+  assert.deepEqual(look([us], {}, { late: 5 }).asked, ['first', 'named']); assert.deepEqual(look([us], {}, { late: 9 }).asked, ['first']); count += 2
 }
 {
   const { out } = look([forum], { [uk]: steps }, { second: [uk] })
@@ -60,6 +67,17 @@ const forum = 'https://www.reddit.com/r/cars/1', british = 'https://www.theaa.co
   // Without the web it says so. Only in an emergency nobody is left without the first aid that everybody learns.
   ok(/Give no step from your own mind/.test(look([], {}).out.error))
   ok(/Behind the call to emergency services give only the few steps of first aid that everybody learns/.test(look([], {}, { alarm: true }).out.error))
+}
+{
+  // On a real PC a search for a wall outlet found two shops, and both refused the app. The model opened one of them again, three seconds for nothing.
+  const ask = 'How do I replace a wall outlet?', shops = ['https://www.homedepot.com/outlet', 'https://www.lowes.com/outlet'], near = 'https://www.thisoldhouse.com/how-to-add-a-room', just = 'https://www.dummies.com/how-to-replace-an-outlet'
+  const { out, asked } = look(shops, { [near]: steps, [just]: steps }, { ask, named: [shops[0], near, just] })
+  ok(out.opened_page.url === just && String(asked) === 'first,named', 'the page about just this, from people whose pages can be read: ' + JSON.stringify([asked, out]).slice(0, 300))
+  ok(!JSON.stringify(out.results).includes('homedepot') && out.results.some((r) => r.url === near), 'a page that refused the app is not offered to the model')
+  const none = look(shops, {}, { ask })
+  ok(!none.out.results.length && none.out.count === 0 && /could not check them/.test(none.out.error) && String(none.asked) === 'first,named,second', 'also where nothing else is found: ' + JSON.stringify(none.out))
+  ok(String(look(shops, {}, { ask, country: 'GB' }).asked) === 'first,second', 'these names are of another country there')
+  ok(String(look([], {}).asked) === 'first', 'without the internet nobody waits for three searches')
 }
 {
   // The best page takes long. The one behind it is there, so nobody waits.

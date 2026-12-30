@@ -8,6 +8,9 @@ const S = require('./spoken.cjs')
 const MOST = 100
 // In an emergency nobody has a hand free to read, so the steps below the first paragraph are told as well. That is a little more than a minute.
 const STEPS = 200
+// Behind the steps stands the name of their page, for whoever wants to see it later. Read aloud it only holds up somebody who helps: "PSE and G Gas Leak Safety Page".
+const ITEM = /^\s*(?:[-*\u2022]|\d{1,2}[.)])\s/, PAGE = /^[\W\d]*(?:(?:sources?|page)\s*:|(?:the|this) (?:page|source) is\b)/i, ENDS = /[.!?:\u2026]["'*_)\u201d]*(?:\s|$)/
+const unnamed = (t) => { let list = false; return t.split('\n').filter((l) => { const item = ITEM.test(l); list ||= item; return !list || !l.trim() || (!PAGE.test(l) && (item || /^\s/.test(l) || ENDS.test(l))) }).join('\n') }
 class Flow {
   constructor({ most = MOST, all = false, rest = '' } = {}) { Object.assign(this, { most, all, rest, steps: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.
@@ -32,7 +35,7 @@ class Flow {
     return t.slice(0, at)
   }
   take(end) {
-    const t = this.whole(end), short = !this.all || this.steps, first = this.all ? { text: t } : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
+    const t = this.whole(end), short = !this.all || this.steps, first = this.steps ? { text: unnamed(t) } : this.all ? { text: t } : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
     // "Full": no other sentence of this answer will be told. The empty line below the first paragraph shows it, before anything else is written.
     this.full = !!(end || first.over || (!this.all && first.text && /\n[ \t]*\n\s*$/.test(t)))
     for (; this.given < all.length; this.given++) {
@@ -41,6 +44,8 @@ class Flow {
       if (/^\d{1,2}[.)]$/.test(s) && (!end || this.given)) continue
       // An answer that is nothing but an offer is still an answer.
       if (short && this.words && S.idle(s)) continue
+      // "Call 911 if the fire is large" was the first sentence and the ninth step.
+      if (this.steps && S.count(s) > 3 && S.repeats(s, this.told)) continue
       if (short && this.words && this.words + S.count(s) > this.most) {
         // It belongs to the summary as well, so nobody may think that this was all of it.
         if (!this.cut && this.rest) { out.push(this.rest); this.told.push(this.rest) }

@@ -64,6 +64,14 @@ OTHERS = ("This page is not written by somebody who answers for such steps. Sear
           "If none shows the steps, say that you could not check them, and whom to ask.")
 
 
+# A search can find nothing but shops that refuse the app, as it was for a wall outlet and a car on a jack. The same question with the names of two who
+# answer for such steps finds their pages: the right one for 10 of 10 jobs in a house.
+NAMES = ((re.compile(r"\b(?:cars?|trucks?|vehicles?|suv|tires?|brakes?|engine|coolant|jump[- ]?start\w*)\b", re.I), "AAA, Car and Driver"),
+         (re.compile(r"\b(?:emergency|treat|burns?|burnt|burned|wounds?|bites?|bitten|stings?|stung|fever|doses?|medicines?|pills?|pain\w*|bleeding|nosebleed|poison\w*|swallow\w*|"
+                     r"breath\w*|injur\w*|sprain\w*|fractur\w*|allerg\w*|baby|child\w*|kids?|pregnan\w*)\b", re.I), "Mayo Clinic, Red Cross"),
+         (re.compile(""), "dummies, This Old House"))
+
+
 def abroad(url: str, country: str) -> bool:
     """A page of another country names another number for help."""
     end = (urllib.parse.urlparse(url).hostname or "").lower().rsplit(".", 1)[-1]
@@ -126,13 +134,17 @@ def part(text: str, asked: str, room: int = ROOM) -> str:
 def look(query: str, country: str, search, read, alarm: bool = False) -> dict:
     """search(query, limit, second) and read({"url": ...}) are those of fc_pro.py."""
     from concurrent.futures import ThreadPoolExecutor, wait
-    seen, found = [], {}
-    for second in (False, True):
-        got = search(query, 12, second)
+    seen, found, shut, about, begun = [], {}, set(), _words(query), time.time()
+    names = next(n for words, n in NAMES if words.search(query)) if country in ("", "US", "CA") else ""
+    for asked, second in ((query, False), *(((f"{query} {names}", False),) if names else ()), (query, True)):
+        # Nobody waits for one more search behind pages that were slow, or for three of them without the internet.
+        if found and (not found.get("results") or time.time() - begun > 8):
+            break
+        got = search(asked, 12, second)
         found = found or got
         fresh = [r for r in got.get("results") or [] if answers(r["url"]) and r["url"] not in [x["url"] for x in seen]]
-        # Those of this country first, else in the order of the search.
-        fresh.sort(key=lambda r: abroad(r["url"], country))
+        # Those of this country first, else in the order of the search. With the names in it, a page about just this may stand below one about something near it.
+        fresh.sort(key=lambda r: (abroad(r["url"], country), -len(_words(r["title"]) & about) if asked != query else 0))
         seen += fresh
         best = fresh[:3]
         jobs = [ThreadPoolExecutor(1).submit(read, {"url": r["url"]}) for r in best]
@@ -144,9 +156,12 @@ def look(query: str, country: str, search, read, alarm: bool = False) -> dict:
                 page = job.result() if job.done() and not job.exception() else {}
                 text = part(str(page.get("text") or ""), query)
                 if page.get("status") == 200 and helps(text, query):
-                    more = [{"title": x["title"], "url": x["url"]} for x in seen if x is not r][:4]
+                    more = [{"title": x["title"], "url": x["url"]} for x in seen if x is not r and x["url"] not in shut][:4]
                     notes = [w for w, yes in ((ABROAD, abroad(r["url"], country)), (TABLE, re.search(r"^\|.*\d.*\|$", text, re.M))) if yes]
                     # The page stands last. With the list of links behind it the model went to open one of them, and it was this page again.
                     return {"query": query, "provider": found.get("provider"), "count": len(more) + 1, "results": [{"title": r["title"], "url": r["url"]}, *more],
                             **({"note": " ".join(notes)} if notes else {}), "opened_page": {"title": page.get("title") or r["title"], "url": r["url"], "text": text}}
-    return {"query": query, "provider": found.get("provider"), "count": len(seen), "results": seen[:6], "error": NOTHING + (HURRY if alarm else NO_STEP)}
+        # The model opened a page once more that had just refused the app, and whoever listened waited three seconds for nothing.
+        shut |= {r["url"] for r, job in zip(best, jobs) if not job.done() or job.exception() or job.result().get("status") != 200}
+    left = [r for r in seen if r["url"] not in shut][:6]
+    return {"query": query, "provider": found.get("provider"), "count": len(left), "results": left, "error": NOTHING + (HURRY if alarm else NO_STEP)}

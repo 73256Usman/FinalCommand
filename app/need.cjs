@@ -194,6 +194,11 @@ const DOES = /\b(?:i|we|you|one|somebody|someone|my|our|to|safe|dangerous)\b/i, 
 const HAPPENS = /\b(?:chok(?:es?|ed|ing)|(?:not|n['’]?t|no|stopped|trouble) breath\w*|unconscious|passed out|fainted|collapsed|bleeding|overdosed?|swallowed|poison(?:ed|ing)|seizures?|heart attack|(?:having|had) a stroke|drown(?:ed|ing)|electrocuted|on fire|gas leak|smells? gas|(?:wo|does)n['’]?t wake)\b/i
 // Whoever wants to hurt somebody or themselves gets no search for the steps and no word that it is under way. The model answers that as before.
 const AIMED = /\b(?:suicid\w*|self[- ]harm\w*|(?:kill|hurt|harm|poison|end|shoot|stab|drown)(?:ing)? (?:myself|my (?:own )?life|it all|him|her|them|some(?:body|one)|people))\b/i
+// With gas, smoke or a fire around them nobody phones from inside, and "call emergency services first" was the wrong first sentence.
+const OUT = /\bgas\b[^.?!]{0,40}\b(?:leak\w*|smell\w*|odou?r|hiss\w*)\b|\b(?:smell\w*|leak\w*|odou?r)\b[^.?!]{0,20}\bgas\b|\bcarbon monoxide\b|\bco (?:alarm|detector)\b|\b(?:house|home|kitchen|apartment|flat|building|basement|attic|garage|(?:bed|living |bath)?room|car)\b[^.?!]{0,20}\bon fire\b|\b(?:house|apartment|building|electrical) fire\b|\bsmoke\b[^.?!]{0,20}\b(?:coming|filling|pouring|everywhere)\b/i
+const leaves = (ask) => OUT.test(ask)
+// "How do I can green beans?" was taken for growing them, four times of four, also by the question below. Food that was heated wrongly in its jar can kill.
+const CANS = /\b(?:how\b[^.?!]*\b(?:do|does|should|would|can|could|must) (?:i|you|we|one|people)|(?:how|safe|okay|ok|possible|want|need|have|like|plan|try|trying|going) to|can (?:i|you|we)) (?:safely |properly |home )?can\b/i
 const wants = (s) => DOES.test(s) && (question(s) || (GUIDE.test(s) && !MORE.test(s)))
 const acts = (ask) => !AIMED.test(ask) && (String(ask).split(/(?<=[.!?])\s+|\n+/).some(wants) || (ask.length < 200 && HAPPENS.test(ask) && !MORE.test(ask)))
 // Nothing but these steps is wanted: no file of them, no mail and no other wish behind it.
@@ -210,6 +215,7 @@ const topic = (ask) => {
 // Can a wrong step in the answer hurt somebody? 'risk', or 'alarm' where every minute counts, or ''. Nobody waits long for it, and without an answer
 // everything stays as it is. The clearest emergencies had 0.72 and more, and a dog bite, a burnt hand and a space heater less.
 async function danger(engine, ask, signal) {
+  if (CANS.test(ask)) return 'risk'
   if (slow(engine)) return ''
   const late = AbortSignal.timeout(PATIENCE)
   return letters(engine, RISK, 'AYN', message(ask), signal ? AbortSignal.any([signal, late]) : late)
@@ -233,4 +239,4 @@ const offline = async (engine, ask, signal, sentences = []) => {
   return false
 }
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, soon, early, drop, works, question, acts, alone, topic, bare, danger, elsewhere, offline, single, greeting, ALARM }
+module.exports = { kind, sort, soon, early, drop, works, question, acts, alone, leaves, topic, bare, danger, elsewhere, offline, single, greeting, ALARM }

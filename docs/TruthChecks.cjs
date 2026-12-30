@@ -79,6 +79,7 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       for (const [said, query] of [['What do I do when somebody chokes?', 'What do I do when somebody chokes?'], ['My son is choking!', 'My son is choking, what to do']]) {
         const r = await go(said, -0.1, { danger: 'A' }); assert.equal(r.turn.truth.alarm, true); assert.equal(r.turn.careful, 'alarm'); assert.equal(r.turn.truth.page.input.query, query); assert.match(r.said, /one to call emergency services, and one with what the page says must never be done/); assert.doesNotMatch(r.said, /most important warning/)
       }
+      const gas = await go('What do I do if I smell gas in my house?', -0.1, { danger: 'A' }); assert.equal(gas.turn.truth.alarm, 'out'); assert.match(gas.said, /one to get everybody out at once and to call emergency services from outside, and one with what the page says must never be done/)
       // An everyday question is answered at once. Without a way to the web, and in Chat, all stays as it was.
       const easy = await go('How do I poach an egg?', -0.1); assert.equal(easy.body.tool_choice, 'auto'); assert.equal(easy.turn.known, true); assert.ok(!easy.turn.careful)
       for (const more of [{ tools: ['read'] }, { mode: 'chat', tools: [] }]) { const r = await go(ask, -0.1, { danger: 'Y', ...more }); assert.equal(r.body.tool_choice, 'auto'); assert.doesNotMatch(r.said, risk) }
@@ -102,6 +103,8 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       for (const after of [[], [look()], [look(), opened('How to change a tire. Loosen the nuts first.')], [look(), found({ query: ask, count: 0, results: [], error: 'No page.' })], [look(), found('Cancelled')], [look(), found({ results: [] }), look('2'), found({ opened_page: { text: page } }, '2')]]) assert.equal(await at(ask, after), false, JSON.stringify(after).slice(0, 200))
       for (const said of [ask + ' Put the steps in a file.', 'How do I jump start a car and save it as a PDF?', 'How do I jump start a car with the cable in this document?']) assert.equal(await at(said, [look(), opened(page + ' Cable, steps, put, save, file, document.')]), false, said)
       assert.equal(await at(ask, [look(), opened(page)], { careful: undefined }), false, 'an ordinary question')
+      // Without the internet nobody in danger waits for a thought. Where there are pages left, the model may open one.
+      for (const [left, want] of [[[], true], [[{ url: 'https://www.redcross.org/choking' }], false]]) assert.equal(await at('My son is choking!', [look(), found({ query: 'x', count: left.length, results: left, error: 'No page.' })], { careful: 'alarm' }), want)
     })
     await check('how something is done on a phone or a router is told at once, and no tool is demanded', async () => {
       for (const kind of ['L', 'K']) {
