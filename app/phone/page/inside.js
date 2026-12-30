@@ -443,14 +443,15 @@ function paint() {
 }
 // The newest line stays in sight, unless the person reads further up or has a finger on the screen.
 function follow() {
-  const s = $('chatScroll'), hello = $('welcome'), first = talk.asks[0], box = document.activeElement
+  // The card is missing as long as a finger on the screen holds back what is new.
+  const s = $('chatScroll'), hello = $('welcome'), first = talk.asks[0], card = $('flow').had?.get('q' + first?.id), box = document.activeElement
   if (box?.matches('.ask textarea')) box.scrollIntoView({ block: 'nearest' })
   else if (low && !held) {
     s.scrollTop = s.scrollHeight
-    if (first && first.id !== shown) {
+    if (card && first.id !== shown) {
       shown = first.id
       // A card that is taller than the screen is read from its beginning. The buttons come at its end.
-      const top = s.querySelector('.ask').offsetTop - parseFloat(getComputedStyle(s).scrollPaddingTop)
+      const top = card.offsetTop - parseFloat(getComputedStyle(s).scrollPaddingTop)
       if (top < s.scrollTop) { s.scrollTop = top; low = false }
     }
     // What the page moves by itself does not count as the person going up.
