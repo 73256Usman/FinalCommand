@@ -1038,7 +1038,7 @@ html.fc-in .uV2eYG_root.uV2eYG_hero {
 }
 /* From the middle of the start screen to the lower end of the chat. workspace-preload.cjs measures the way. */
 .uV2eYG_root.fc-glide {
-  animation: fcFromPlace calc(var(--fc-slow) * 1.4) cubic-bezier(0.3, 0.7, 0.1, 1);
+  animation: fcFromPlace calc(var(--fc-slow) * 1.4) cubic-bezier(0.5, 0, 0.1, 1); /* A soft start: the page is being built just then, and a frame may be missing. */
 }
 @keyframes fcFromPlace {
   from {
